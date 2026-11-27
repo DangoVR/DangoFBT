@@ -1150,7 +1150,12 @@ mod tests {
             (73, 101, 73 * 101 * 4)
         );
         assert!(
-            frame.pixels.as_chunks::<4>().0.iter().any(|pixel| pixel[3] == 255),
+            frame
+                .pixels
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .any(|pixel| pixel[3] == 255),
             "painted rig did not draw"
         );
         assert!(
@@ -1174,7 +1179,12 @@ mod tests {
             )
             .expect("draw skeleton line instances");
         assert!(
-            frame.pixels.as_chunks::<4>().0.iter().any(|pixel| pixel[3] == 255),
+            frame
+                .pixels
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .any(|pixel| pixel[3] == 255),
             "bone lines did not draw"
         );
         assert_ne!(frame.pixels, painted);

@@ -22,6 +22,8 @@ use crate::runtime::Control;
 use crate::udp_server::transient;
 use crate::{EngineHandle, IngressError, IngressPort, TopologyUpdate};
 
+#[cfg(windows)]
+pub(super) use crate::windows_ipc::DesktopIpc;
 #[cfg(unix)]
 pub(super) use desktop_ipc::DesktopIpc;
 
@@ -31,6 +33,7 @@ const MAX_RECORDING_FRAMES: usize = 256;
 pub(super) const MAX_HTTP_REQUEST: usize = 8192;
 const REQUEST_DEADLINE: Duration = Duration::from_secs(2);
 const TCP_POLL: Duration = Duration::from_millis(4);
+const IPC_POLL: Duration = Duration::from_millis(4);
 const TCP_IO_TIMEOUT: Duration = Duration::from_millis(20);
 
 pub(super) fn bind_tcp(port: u16) -> io::Result<TcpListener> {
@@ -250,7 +253,8 @@ impl PoseBridge {
                         }
                     }
                 }
-                Err(error) if transient(&error) => {}
+                Err(error)
+                    if transient(&error) || error.kind() == io::ErrorKind::ConnectionReset => {}
                 Err(error) => return Err(error),
             }
             if Instant::now() < next_send {
@@ -851,23 +855,96 @@ pub fn desktop_ipc_socket_path(config_dir: &std::path::Path) -> std::path::PathB
     directory.join(slimevr_protocol::DESKTOP_IPC_SOCKET_NAME)
 }
 
+pub(super) fn run_desktop_ipc<S: Read + Write>(
+    control: &Control,
+    engine: &EngineHandle,
+    mut accept: impl FnMut() -> io::Result<S>,
+) -> io::Result<()> {
+    use slimevr_protocol::ipc::FrameDecoder;
+
+    let mut clients = Vec::new();
+    let mut scratch = [0; 8192];
+    while !control.is_stopping() {
+        match accept() {
+            Ok(stream) => clients.push(DesktopIpcClient {
+                stream,
+                decoder: FrameDecoder::new(),
+                session: crate::solarxr_rpc::Session::default(),
+                output: Vec::new(),
+                written: 0,
+            }),
+            Err(error) if transient(&error) => {}
+            Err(error) => return Err(error),
+        }
+        clients.retain_mut(|client| client.exchange(&mut scratch, engine));
+        thread::sleep(IPC_POLL);
+    }
+    Ok(())
+}
+
+struct DesktopIpcClient<S> {
+    stream: S,
+    decoder: slimevr_protocol::ipc::FrameDecoder,
+    session: crate::solarxr_rpc::Session,
+    output: Vec<u8>,
+    written: usize,
+}
+
+impl<S: Read + Write> DesktopIpcClient<S> {
+    fn exchange(&mut self, scratch: &mut [u8], engine: &EngineHandle) -> bool {
+        use slimevr_protocol::ipc;
+
+        if self.written == self.output.len() {
+            self.output.clear();
+            self.written = 0;
+            match self.stream.read(scratch) {
+                Ok(0) => return false,
+                Ok(count) => {
+                    let mut output_error = false;
+                    if self
+                        .decoder
+                        .push(&scratch[..count], |payload| {
+                            let response = self.session.handle_bundle(payload, engine);
+                            if !response.is_empty()
+                                && ipc::encode(&response, &mut self.output).is_err()
+                            {
+                                output_error = true;
+                            }
+                        })
+                        .is_err()
+                        || output_error
+                    {
+                        return false;
+                    }
+                }
+                Err(error) => return transient(&error),
+            }
+        }
+        if self.written == self.output.len() {
+            return true;
+        }
+        match self.stream.write(&self.output[self.written..]) {
+            Ok(0) => false,
+            Ok(count) => {
+                self.written += count;
+                true
+            }
+            Err(error) => transient(&error),
+        }
+    }
+}
+
 #[cfg(unix)]
 mod desktop_ipc {
     use std::fs;
-    use std::io::{self, Read, Write};
+    use std::io;
     use std::os::unix::fs::FileTypeExt;
     use std::os::unix::net::{UnixListener, UnixStream};
     use std::path::{Path, PathBuf};
-    use std::thread;
-    use std::time::Duration;
 
-    use slimevr_protocol::ipc::{self, FrameDecoder};
-
-    use super::desktop_ipc_socket_path;
+    use super::{desktop_ipc_socket_path, run_desktop_ipc};
     use crate::EngineHandle;
     use crate::runtime::Control;
-    use crate::solarxr_rpc::Session;
-    use crate::udp_server::transient;
 
     struct SocketPath(PathBuf);
 
@@ -910,77 +987,11 @@ mod desktop_ipc {
         }
 
         pub(crate) fn run(&self, control: &Control, engine: &EngineHandle) -> io::Result<()> {
-            let mut clients = Vec::new();
-            let mut scratch = [0; 8192];
-            while !control.is_stopping() {
-                match self.listener.accept() {
-                    Ok((stream, _)) => {
-                        stream.set_nonblocking(true)?;
-                        clients.push(Client {
-                            stream,
-                            decoder: FrameDecoder::new(),
-                            session: Session::default(),
-                            output: Vec::new(),
-                            written: 0,
-                        });
-                    }
-                    Err(error) if transient(&error) => {}
-                    Err(error) => return Err(error),
-                }
-                clients.retain_mut(|client| client.exchange(&mut scratch, engine));
-                thread::sleep(Duration::from_millis(4));
-            }
-            Ok(())
-        }
-    }
-
-    struct Client {
-        stream: UnixStream,
-        decoder: FrameDecoder,
-        session: Session,
-        output: Vec<u8>,
-        written: usize,
-    }
-
-    impl Client {
-        fn exchange(&mut self, scratch: &mut [u8], engine: &EngineHandle) -> bool {
-            if self.written == self.output.len() {
-                self.output.clear();
-                self.written = 0;
-                match self.stream.read(scratch) {
-                    Ok(0) => return false,
-                    Ok(count) => {
-                        let mut output_error = false;
-                        if self
-                            .decoder
-                            .push(&scratch[..count], |payload| {
-                                let response = self.session.handle_bundle(payload, engine);
-                                if !response.is_empty()
-                                    && ipc::encode(&response, &mut self.output).is_err()
-                                {
-                                    output_error = true;
-                                }
-                            })
-                            .is_err()
-                            || output_error
-                        {
-                            return false;
-                        }
-                    }
-                    Err(error) => return transient(&error),
-                }
-            }
-            if self.written == self.output.len() {
-                return true;
-            }
-            match self.stream.write(&self.output[self.written..]) {
-                Ok(0) => false,
-                Ok(count) => {
-                    self.written += count;
-                    true
-                }
-                Err(error) => transient(&error),
-            }
+            run_desktop_ipc(control, engine, || {
+                let (stream, _) = self.listener.accept()?;
+                stream.set_nonblocking(true)?;
+                Ok(stream)
+            })
         }
     }
 }

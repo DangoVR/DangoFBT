@@ -1,0 +1,409 @@
+#![cfg(windows)]
+
+use std::fs::{self, OpenOptions};
+use std::io::{self, Read, Write};
+use std::mem::{MaybeUninit, offset_of, size_of};
+use std::os::windows::fs::OpenOptionsExt;
+use std::os::windows::io::{AsRawHandle, RawHandle};
+use std::path::{Path, PathBuf};
+use std::ptr;
+use std::sync::OnceLock;
+use std::time::Duration;
+
+use crate::EngineHandle;
+use crate::bridges::{desktop_ipc_socket_path, run_desktop_ipc};
+use crate::runtime::Control;
+
+const AF_UNIX: u16 = 1;
+const SOCK_STREAM: i32 = 1;
+const INVALID_SOCKET: usize = usize::MAX;
+const FIONBIO: i32 = 0x8004_667e_u32 as i32;
+const WSAEWOULDBLOCK: i32 = 10035;
+const WSAEADDRINUSE: i32 = 10048;
+const WSAECONNREFUSED: i32 = 10061;
+const SOL_SOCKET: i32 = 0xffff;
+const SO_SNDTIMEO: i32 = 0x1005;
+const SO_RCVTIMEO: i32 = 0x1006;
+const FILE_READ_ATTRIBUTES: u32 = 0x80;
+const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+const FILE_ATTRIBUTE_TAG_INFO_CLASS: i32 = 9;
+const IO_REPARSE_TAG_AF_UNIX: u32 = 0x8000_0023;
+
+#[repr(C)]
+struct SockAddrUn {
+    sun_family: u16,
+    sun_path: [u8; 108],
+}
+
+struct SocketAddress {
+    raw: SockAddrUn,
+    len: i32,
+}
+
+#[repr(C)]
+struct WsaData {
+    versions: [u16; 2],
+    #[cfg(target_pointer_width = "32")]
+    description_and_status: [u8; 257 + 129],
+    max_sockets_and_datagram: [u16; 2],
+    vendor_info: *mut u8,
+    #[cfg(target_pointer_width = "64")]
+    description_and_status: [u8; 257 + 129],
+}
+
+#[repr(C)]
+#[derive(Default)]
+struct FileAttributeTagInfo {
+    attributes: u32,
+    reparse_tag: u32,
+}
+
+#[link(name = "ws2_32")]
+unsafe extern "system" {
+    fn WSAStartup(requested_version: u16, data: *mut WsaData) -> i32;
+    fn WSAGetLastError() -> i32;
+    fn socket(family: i32, kind: i32, protocol: i32) -> usize;
+    fn bind(socket: usize, address: *const SockAddrUn, len: i32) -> i32;
+    fn listen(socket: usize, backlog: i32) -> i32;
+    fn accept(socket: usize, address: *mut SockAddrUn, len: *mut i32) -> usize;
+    fn connect(socket: usize, address: *const SockAddrUn, len: i32) -> i32;
+    fn recv(socket: usize, buf: *mut u8, len: i32, flags: i32) -> i32;
+    fn send(socket: usize, buf: *const u8, len: i32, flags: i32) -> i32;
+    fn closesocket(socket: usize) -> i32;
+    fn ioctlsocket(socket: usize, command: i32, arg: *mut u32) -> i32;
+    fn setsockopt(socket: usize, level: i32, option: i32, value: *const u32, len: i32) -> i32;
+}
+
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn GetFileInformationByHandleEx(
+        file: RawHandle,
+        class: i32,
+        info: *mut FileAttributeTagInfo,
+        len: u32,
+    ) -> i32;
+}
+
+impl SocketAddress {
+    fn from_path(path: &Path) -> io::Result<Self> {
+        let bytes = path
+            .to_str()
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "IPC path is not UTF-8"))?
+            .as_bytes();
+        let mut address = SockAddrUn {
+            sun_family: AF_UNIX,
+            sun_path: [0; 108],
+        };
+        if bytes.len() >= address.sun_path.len() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "IPC path exceeds 107 UTF-8 bytes",
+            ));
+        }
+        if bytes.is_empty() || bytes.contains(&0) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "IPC path must be nonempty and contain no NUL bytes",
+            ));
+        }
+        address.sun_path[..bytes.len()].copy_from_slice(bytes);
+        let len = offset_of!(SockAddrUn, sun_path) + bytes.len() + 1;
+        Ok(Self {
+            raw: address,
+            len: len as i32,
+        })
+    }
+}
+
+fn startup() -> io::Result<()> {
+    // Keep a Winsock startup reference for the lifetime of the process.
+    static WINSOCK: OnceLock<io::Result<()>> = OnceLock::new();
+    WINSOCK
+        .get_or_init(|| {
+            let mut data = MaybeUninit::<WsaData>::uninit();
+            // SAFETY: data provides writable, ABI-aligned storage for Winsock's WSADATA.
+            let result = unsafe { WSAStartup(0x0202, data.as_mut_ptr()) };
+            if result == 0 {
+                Ok(())
+            } else {
+                Err(io::Error::from_raw_os_error(result))
+            }
+        })
+        .as_ref()
+        .copied()
+        .map_err(|error| {
+            io::Error::from_raw_os_error(
+                error.raw_os_error().expect("stored WSAStartup error code"),
+            )
+        })
+}
+
+fn socket_error() -> io::Error {
+    // SAFETY: WSAGetLastError reads the current thread's Winsock error and takes no pointers.
+    let code = unsafe { WSAGetLastError() };
+    if code == WSAEWOULDBLOCK {
+        io::ErrorKind::WouldBlock.into()
+    } else {
+        io::Error::from_raw_os_error(code)
+    }
+}
+
+fn socket_result(result: i32) -> io::Result<usize> {
+    if result < 0 {
+        Err(socket_error())
+    } else {
+        Ok(result as usize)
+    }
+}
+
+#[derive(Debug)]
+struct Socket {
+    raw: usize,
+}
+
+impl Socket {
+    fn new() -> io::Result<Self> {
+        startup()?;
+        // SAFETY: Winsock is initialized, and these constants request an AF_UNIX stream socket.
+        Self::from_result(unsafe { socket(i32::from(AF_UNIX), SOCK_STREAM, 0) })
+    }
+
+    fn from_result(raw: usize) -> io::Result<Self> {
+        if raw == INVALID_SOCKET {
+            Err(socket_error())
+        } else {
+            Ok(Self { raw })
+        }
+    }
+
+    fn bind(&self, address: &SocketAddress) -> io::Result<()> {
+        // SAFETY: self owns a live socket, and the address includes its initialized length.
+        socket_result(unsafe { bind(self.raw, &address.raw, address.len) }).map(|_| ())
+    }
+
+    fn connect(&self, address: &SocketAddress) -> io::Result<()> {
+        // SAFETY: self owns a live socket, and the address includes its initialized length.
+        socket_result(unsafe { connect(self.raw, &address.raw, address.len) }).map(|_| ())
+    }
+
+    fn listen(&self) -> io::Result<()> {
+        // SAFETY: self owns the bound socket for the duration of this call.
+        socket_result(unsafe { listen(self.raw, 128) }).map(|_| ())
+    }
+
+    fn accept(&self) -> io::Result<WinUnixStream> {
+        // SAFETY: self owns a live listener; both null pointers omit the optional peer address.
+        let socket =
+            Self::from_result(unsafe { accept(self.raw, ptr::null_mut(), ptr::null_mut()) })?;
+        socket.set_nonblocking()?;
+        Ok(WinUnixStream { socket })
+    }
+
+    fn set_nonblocking(&self) -> io::Result<()> {
+        let mut enable = 1_u32;
+        // SAFETY: self owns a live socket, and FIONBIO takes a pointer to a Winsock u_long (u32).
+        socket_result(unsafe { ioctlsocket(self.raw, FIONBIO, &mut enable) }).map(|_| ())
+    }
+}
+
+impl Drop for Socket {
+    fn drop(&mut self) {
+        // SAFETY: this is the unique owner of the live socket returned by socket or accept.
+        unsafe { closesocket(self.raw) };
+    }
+}
+
+/// A connected Windows Unix-domain byte stream.
+#[derive(Debug)]
+pub struct WinUnixStream {
+    socket: Socket,
+}
+
+impl WinUnixStream {
+    /// Sets both the read and write timeout for this stream.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if Winsock rejects either timeout option.
+    pub fn set_timeout(&self, timeout: Duration) -> io::Result<()> {
+        let millis = timeout.as_millis().clamp(1, u128::from(u32::MAX)) as u32;
+        for option in [SO_RCVTIMEO, SO_SNDTIMEO] {
+            // SAFETY: self owns a live socket; both timeout options take a DWORD in milliseconds.
+            socket_result(unsafe {
+                setsockopt(
+                    self.socket.raw,
+                    SOL_SOCKET,
+                    option,
+                    &millis,
+                    size_of::<u32>() as i32,
+                )
+            })?;
+        }
+        Ok(())
+    }
+}
+
+impl Read for WinUnixStream {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if buf.is_empty() {
+            return Ok(0);
+        }
+        let len = buf.len().min(i32::MAX as usize) as i32;
+        // SAFETY: self owns a live socket, and buf is writable for at least len bytes.
+        socket_result(unsafe { recv(self.socket.raw, buf.as_mut_ptr(), len, 0) })
+    }
+}
+
+impl Write for WinUnixStream {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        if buf.is_empty() {
+            return Ok(0);
+        }
+        let len = buf.len().min(i32::MAX as usize) as i32;
+        // SAFETY: self owns a live socket, and buf is readable for at least len bytes.
+        socket_result(unsafe { send(self.socket.raw, buf.as_ptr(), len, 0) })
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Connects to the Windows Unix-domain socket at `path`.
+///
+/// # Errors
+///
+/// Returns an error for invalid socket paths or when Winsock cannot connect.
+pub fn connect_desktop_ipc(path: &Path) -> io::Result<WinUnixStream> {
+    connect_addr(&SocketAddress::from_path(path)?)
+}
+
+fn connect_addr(address: &SocketAddress) -> io::Result<WinUnixStream> {
+    let socket = Socket::new()?;
+    socket.connect(address)?;
+    Ok(WinUnixStream { socket })
+}
+
+fn is_socket_file(path: &Path) -> bool {
+    // Open the reparse point itself, not whatever it might refer to.
+    let Ok(file) = OpenOptions::new()
+        .access_mode(FILE_READ_ATTRIBUTES)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)
+    else {
+        return false;
+    };
+    let mut info = FileAttributeTagInfo::default();
+    // SAFETY: file owns a live handle and info is writable FILE_ATTRIBUTE_TAG_INFO storage.
+    let result = unsafe {
+        GetFileInformationByHandleEx(
+            file.as_raw_handle(),
+            FILE_ATTRIBUTE_TAG_INFO_CLASS,
+            &mut info,
+            size_of::<FileAttributeTagInfo>() as u32,
+        )
+    };
+    result != 0 && info.reparse_tag == IO_REPARSE_TAG_AF_UNIX
+}
+
+struct SocketPath(PathBuf);
+
+impl Drop for SocketPath {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
+
+pub(crate) struct DesktopIpc {
+    // Close the listener before removing the reparse point.
+    listener: Socket,
+    path: SocketPath,
+}
+
+impl DesktopIpc {
+    pub(crate) fn bind(directory: &Path) -> io::Result<Self> {
+        Self::bind_path(desktop_ipc_socket_path(directory))
+    }
+
+    fn bind_path(path: PathBuf) -> io::Result<Self> {
+        let address = SocketAddress::from_path(&path)?;
+        let listener = Socket::new()?;
+        let listener = match listener.bind(&address) {
+            Ok(()) => listener,
+            Err(error)
+                if error.raw_os_error() == Some(WSAEADDRINUSE)
+                    && is_socket_file(&path)
+                    && connect_addr(&address)
+                        .is_err_and(|error| error.raw_os_error() == Some(WSAECONNREFUSED)) =>
+            {
+                drop(listener);
+                fs::remove_file(&path)?;
+                let listener = Socket::new()?;
+                listener.bind(&address)?;
+                listener
+            }
+            Err(error) => return Err(error),
+        };
+        let ipc = Self {
+            listener,
+            path: SocketPath(path),
+        };
+        ipc.listener.listen()?;
+        ipc.listener.set_nonblocking()?;
+        Ok(ipc)
+    }
+
+    pub(crate) fn path(&self) -> &Path {
+        &self.path.0
+    }
+
+    pub(crate) fn run(&self, control: &Control, engine: &EngineHandle) -> io::Result<()> {
+        run_desktop_ipc(control, engine, || self.listener.accept())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{DesktopIpc, Socket, SocketAddress, connect_desktop_ipc};
+    use std::fs;
+    use std::path::PathBuf;
+
+    #[test]
+    fn reclaims_only_stale_socket_files() {
+        struct TempDir(PathBuf);
+        impl Drop for TempDir {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
+
+        let directory = std::env::temp_dir().join(format!("svr-ipc-{}", std::process::id()));
+        fs::create_dir(&directory).unwrap();
+        let directory = TempDir(directory);
+        let path = directory.0.join("sock");
+
+        fs::write(&path, b"normal file").unwrap();
+        assert!(DesktopIpc::bind_path(path.clone()).is_err());
+        assert_eq!(fs::read(&path).unwrap(), b"normal file");
+        fs::remove_file(&path).unwrap();
+
+        let address = SocketAddress::from_path(&path).unwrap();
+        let listener = Socket::new().unwrap();
+        listener.bind(&address).unwrap();
+        listener.listen().unwrap();
+        drop(listener);
+        assert!(
+            fs::symlink_metadata(&path).is_ok(),
+            "socket should remain after an unclean shutdown"
+        );
+
+        let ipc = DesktopIpc::bind_path(path.clone()).unwrap();
+        assert!(DesktopIpc::bind_path(path.clone()).is_err());
+        connect_desktop_ipc(&path).unwrap();
+        drop(ipc);
+        assert!(
+            !path.exists(),
+            "dropping the listener must remove the socket"
+        );
+    }
+}

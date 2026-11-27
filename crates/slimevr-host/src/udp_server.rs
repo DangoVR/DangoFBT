@@ -44,7 +44,7 @@ pub(super) fn run(socket: UdpSocket, ingress: IngressPort, control: &Control) ->
                     break;
                 }
             }
-            Err(error) if transient(&error) => {}
+            Err(error) if transient(&error) || error.kind() == io::ErrorKind::ConnectionReset => {}
             Err(error) => return Err(error),
         }
     }

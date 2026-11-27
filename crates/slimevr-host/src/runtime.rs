@@ -4,9 +4,7 @@ use std::fs;
 use std::io;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::num::{NonZeroU64, NonZeroUsize};
-#[cfg(unix)]
-use std::path::Path;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Condvar, Mutex};
@@ -530,7 +528,6 @@ pub struct RunningServer {
     udp_addr: SocketAddr,
     solarxr_ws_addr: Option<SocketAddr>,
     oscquery_addr: Option<SocketAddr>,
-    #[cfg(unix)]
     ipc_path: Option<PathBuf>,
     workers: Vec<Worker>,
 }
@@ -581,7 +578,6 @@ impl RunningServer {
             .as_ref()
             .map(|http| http.local_addr())
             .transpose()?;
-        #[cfg(unix)]
         let ipc = options
             .enable_desktop_ipc
             .then(|| bridges::DesktopIpc::bind(&options.config_dir))
@@ -635,7 +631,6 @@ impl RunningServer {
             udp_addr,
             solarxr_ws_addr,
             oscquery_addr,
-            #[cfg(unix)]
             ipc_path: ipc.as_ref().map(|ipc| ipc.path().to_owned()),
             workers: Vec::with_capacity(8),
         };
@@ -658,7 +653,6 @@ impl RunningServer {
         server.spawn("slimevr-udp", move || {
             udp_server::run(udp, udp_ingress, &udp_control).map_err(Into::into)
         })?;
-        #[cfg(unix)]
         if let Some(ipc) = ipc {
             let control = Arc::clone(&server.handle.inner.control);
             let engine = server.handle();
@@ -718,7 +712,6 @@ impl RunningServer {
     }
 
     /// The bound `SlimeVRRpc` path, when desktop IPC is enabled.
-    #[cfg(unix)]
     #[must_use]
     pub fn ipc_path(&self) -> Option<&Path> {
         self.ipc_path.as_deref()

@@ -394,7 +394,7 @@ fn strict_wifi_pairing_discovery_uses_temporary_windows_and_known_devices() {
 
 // Generated with Google's FlatBufferBuilder using the 77cabf5 and 00c38a6 layouts.
 const HEARTBEAT_REWRITE: &str = "0c0000000800080000000400080000000400000001000000100000000c001000040000000b000c000c0000001100000000000001080000000400040004000000";
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 const HEARTBEAT_LEGACY: &str = "0c00000008000800000004000800000004000000010000001000000000000a00100004000b000c000a0000001100000000000001080000000400040004000000";
 const RESET_REWRITE: &str = "0c0000000800080000000400080000000400000001000000100000000c001200040000000b000c000c0000002a000000000000030c00000000000600080007000600000000000001";
 const RESET_LEGACY: &str = "0c00000008000800000004000800000004000000010000001000000000000a00120004000b000c000a0000002a000000000000030c00000000000600080007000600000000000001";
@@ -534,14 +534,15 @@ fn assert_reset_and_feed(
     assert_eq!(head.tail.is_some(), version == WireVersion::Rewrite);
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 #[test]
-fn unix_ipc_dispatches_solarxr_and_closes_oversized_streams() {
+fn desktop_ipc_dispatches_solarxr_and_closes_oversized_streams() {
+    #[cfg(unix)]
     use std::os::unix::net::UnixStream;
 
     use slimevr_protocol::ipc;
 
-    fn read_bundle(client: &mut UnixStream) -> Vec<u8> {
+    fn read_bundle(client: &mut impl Read) -> Vec<u8> {
         let mut len = [0; 4];
         client.read_exact(&mut len).unwrap();
         let len = u32::from_le_bytes(len) as usize;
@@ -549,6 +550,46 @@ fn unix_ipc_dispatches_solarxr_and_closes_oversized_streams() {
         let mut payload = vec![0; len - 4];
         client.read_exact(&mut payload).unwrap();
         payload
+    }
+
+    fn assert_closed(client: &mut impl Read, reason: &str) {
+        match client.read(&mut [0]) {
+            Ok(0) => {}
+            #[cfg(windows)]
+            Err(error) if error.kind() == io::ErrorKind::ConnectionReset => {}
+            result => panic!("{reason}: {result:?}"),
+        }
+    }
+
+    // Override the desktop socket directory in a child, leaving both the
+    // user's live desktop socket and this process's environment alone.
+    const IPC_TEST_CHILD: &str = "SLIMEVR_HOST_IPC_TEST_CHILD";
+    if std::env::var_os(IPC_TEST_CHILD).is_none() {
+        let dir = TempDir::new();
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "desktop_ipc_dispatches_solarxr_and_closes_oversized_streams",
+                "--nocapture",
+            ])
+            .env(IPC_TEST_CHILD, "1")
+            .env(
+                if cfg!(windows) {
+                    "TEMP"
+                } else {
+                    "XDG_RUNTIME_DIR"
+                },
+                dir.path(),
+            )
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "desktop IPC test subprocess failed:\n{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr),
+        );
+        return;
     }
 
     let dir = TempDir::new();
@@ -560,10 +601,17 @@ fn unix_ipc_dispatches_solarxr_and_closes_oversized_streams() {
     seed_solarxr_tracker(&server);
     let path = server.ipc_path().unwrap().to_owned();
     assert_eq!(path, slimevr_host::desktop_ipc_socket_path(dir.path()));
+    #[cfg(unix)]
     let connect = || {
         let client = UnixStream::connect(&path).unwrap();
         client.set_read_timeout(Some(TIMEOUT)).unwrap();
         client.set_write_timeout(Some(TIMEOUT)).unwrap();
+        client
+    };
+    #[cfg(windows)]
+    let connect = || {
+        let client = slimevr_host::connect_desktop_ipc(&path).unwrap();
+        client.set_timeout(TIMEOUT).unwrap();
         client
     };
     let mut client = connect();
@@ -590,18 +638,10 @@ fn unix_ipc_dispatches_solarxr_and_closes_oversized_streams() {
     let mut bad = connect();
     bad.write_all(&(ipc::DESKTOP_IPC_MAX_FRAME_BYTES as u32 + 1).to_le_bytes())
         .unwrap();
-    assert_eq!(
-        bad.read(&mut [0]).unwrap(),
-        0,
-        "oversized frame must close its connection"
-    );
+    assert_closed(&mut bad, "oversized frame must close its connection");
     server.shutdown().unwrap();
     assert!(!path.exists(), "shutdown must remove the socket path");
-    assert_eq!(
-        client.read(&mut [0]).unwrap(),
-        0,
-        "shutdown must close idle clients"
-    );
+    assert_closed(&mut client, "shutdown must close idle clients");
 }
 
 #[test]

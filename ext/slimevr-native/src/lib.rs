@@ -7,9 +7,13 @@ pub mod engine_bridge;
 pub mod i18n;
 #[cfg(target_os = "linux")]
 pub mod linux_viewport;
+#[cfg(target_os = "macos")]
+pub mod macos_viewport;
 pub mod nsh_exports;
 pub mod runtime_singleton;
 pub mod viewport_presenter;
+#[cfg(target_os = "windows")]
+pub mod windows_viewport;
 
 /// Native Shell import specifier for the engine and localization modules.
 pub const MODULE_SPECIFIER: &str = "slimevr-native";
@@ -29,4 +33,18 @@ fn native(registry: &mut nsh_core::element::Registry) {
 #[nsh_core::element::native_components(linux)]
 fn linux_components(components: &nsh_platform_linux::Components) {
     linux_viewport::register(components);
+}
+
+/// Registers the Windows Direct2D `"slimevr.viewport3d"` native component.
+#[cfg(target_os = "windows")]
+#[nsh_core::element::native_components(windows)]
+fn windows_components(components: &nsh_platform_windows::Components) {
+    windows_viewport::register(components);
+}
+
+/// Registers the macOS AppKit `"slimevr.viewport3d"` native component.
+#[cfg(target_os = "macos")]
+#[nsh_core::element::native_components(macos)]
+fn macos_components(components: &nsh_platform_macos::Components) {
+    macos_viewport::register(components);
 }
