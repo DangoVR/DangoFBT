@@ -493,6 +493,91 @@ fn overview_json(delta: &OverviewDelta<'_>) -> JsonValue {
     .expect("the overview wire format contains only JSON values")
 }
 
+fn supported_locale<'a>(requested: &str, available: &'a [String]) -> Option<&'a str> {
+    let tag = requested.split(['.', '@']).next()?.trim();
+    let normalized = tag.contains('_').then(|| tag.replace('_', "-"));
+    let tag = normalized.as_deref().unwrap_or(tag);
+    let exact = |tag: &str| {
+        available
+            .iter()
+            .find(|locale| locale.eq_ignore_ascii_case(tag))
+            .map(String::as_str)
+    };
+    if let Some(locale) = std::iter::successors(Some(tag), |tag| {
+        tag.rsplit_once('-').map(|(base, _)| base)
+    })
+    .find_map(exact)
+    {
+        return Some(locale);
+    }
+
+    let mut parts = tag.split('-');
+    if !parts.next()?.eq_ignore_ascii_case("zh") {
+        return None;
+    }
+    // An explicit script takes precedence over the region.
+    let script = parts.clone().find_map(|part| {
+        if part.eq_ignore_ascii_case("Hans") {
+            Some("zh-Hans")
+        } else if part.eq_ignore_ascii_case("Hant") {
+            Some("zh-Hant")
+        } else {
+            None
+        }
+    });
+    let preferred = script.unwrap_or_else(|| {
+        if parts.any(|part| {
+            ["TW", "HK", "MO"]
+                .iter()
+                .any(|region| part.eq_ignore_ascii_case(region))
+        }) {
+            "zh-Hant"
+        } else {
+            "zh-Hans"
+        }
+    });
+    exact(preferred)
+}
+
+#[cfg(windows)]
+fn windows_locale() -> Option<String> {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetUserDefaultLocaleName(locale_name: *mut u16, length: i32) -> i32;
+    }
+
+    // LOCALE_NAME_MAX_LENGTH includes the terminating NUL.
+    const MAX_LOCALE_NAME: usize = 85;
+    let mut name = [0; MAX_LOCALE_NAME];
+    // SAFETY: name has room for exactly the number of UTF-16 code units passed to Windows.
+    let length = unsafe { GetUserDefaultLocaleName(name.as_mut_ptr(), MAX_LOCALE_NAME as i32) };
+    if length == 0 {
+        return None;
+    }
+    String::from_utf16(&name[..length as usize - 1]).ok()
+}
+
+fn default_locale() -> String {
+    static LOCALES: LazyLock<Vec<String>> = LazyLock::new(|| available_locales(&I18N_DIR));
+
+    let read_env = |name| std::env::var(name).ok().filter(|value| !value.trim().is_empty());
+    let requested = read_env("SLIMEVR_LOCALE").or_else(|| {
+        #[cfg(windows)]
+        {
+            windows_locale().or_else(|| read_env("LANG"))
+        }
+        #[cfg(not(windows))]
+        {
+            ["LC_ALL", "LC_MESSAGES", "LANG"].into_iter().find_map(read_env)
+        }
+    });
+    requested
+        .as_deref()
+        .and_then(|locale| supported_locale(locale, &LOCALES))
+        .map(str::to_owned)
+        .unwrap_or_else(|| "en".into())
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct UiState {
@@ -509,7 +594,7 @@ impl Default for UiState {
             tracking_paused: false,
             bvh_recording: false,
             theme_id: "slime".into(),
-            locale: "en".into(),
+            locale: default_locale(),
             fast_mode: false,
         }
     }
@@ -933,13 +1018,36 @@ mod tests {
         ] {
             assert_eq!(serde_json::to_value(WireStatus::from(status)).unwrap(), expected);
         }
-        assert_eq!(UiState::default().json(), json!({
+        let state = UiState::default();
+        assert!(available_locales(&I18N_DIR).contains(&state.locale));
+        assert_eq!(state.json(), json!({
             "trackingPaused": false,
             "bvhRecording": false,
             "themeId": "slime",
-            "locale": "en",
+            "locale": state.locale,
             "fastMode": false,
         }));
+    }
+
+    #[test]
+    fn maps_platform_locale_names_to_bundled_catalogues() {
+        let available = available_locales(&I18N_DIR);
+        for (requested, expected) in [
+            ("zh-CN", Some("zh-Hans")),
+            ("zh_CN.UTF-8", Some("zh-Hans")),
+            ("zh-SG", Some("zh-Hans")),
+            ("zh-TW", Some("zh-Hant")),
+            ("zh_HK", Some("zh-Hant")),
+            ("zh-Hant-CN", Some("zh-Hant")),
+            ("ja-JP", Some("ja")),
+            ("ko_KR.UTF-8", Some("ko")),
+            ("nb_NO", Some("nb-NO")),
+            ("en-x-owo", Some("en-x-owo")),
+            ("C.UTF-8", None),
+            ("unknown", None),
+        ] {
+            assert_eq!(supported_locale(requested, &available), expected, "{requested}");
+        }
     }
 
     #[test]

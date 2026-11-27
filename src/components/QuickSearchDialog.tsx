@@ -2,7 +2,7 @@ import { batch, cleanup, computed, effect, keymap, List, platform, reduceMotion,
 import { SETTINGS_SECTIONS, type SettingsRoute, type Translate } from "../store/types";
 import { Button, IconButton } from "../ui/Button";
 import { Input } from "../ui/Controls";
-import { Dialog } from "../ui/Overlays";
+import { Dialog, Tooltip } from "../ui/Overlays";
 
 export interface SettingsSearchDestination {
   readonly route: SettingsRoute;
@@ -117,11 +117,11 @@ export function QuickSearchDialog(props: QuickSearchDialogProps) {
 
   return (
     <>
-      <Button variant="ghost" icon="search" label={props.t(searchTitle)} onPress={openSearch}>
-        <If when={platform.desktop}>
-          <Text class="text-muted-foreground">{keymap.label(shortcut)}</Text>
-        </If>
-      </Button>
+      <IconButton
+        size="sm" icon="search" accessibilityLabel={props.t(searchTitle)}
+        tooltip={<Tooltip label={platform.desktop ? `${props.t(searchTitle)} · ${keymap.label(shortcut)}` : props.t(searchTitle)} />}
+        onPress={openSearch}
+      />
       <Dialog
         open={open()}
         onOpen={() => {

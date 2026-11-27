@@ -51,6 +51,7 @@ impl TempDir {
             udp_tracker_port: 0,
             solarxr_ws_port: None,
             enable_desktop_ipc: false,
+            enable_hid: false,
             auto_allow_unknown_udp: true,
             enable_oscquery: false,
         }

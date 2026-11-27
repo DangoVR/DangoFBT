@@ -1,6 +1,6 @@
 import { computed, Scroll, signal, Text, View } from "nsh";
 import type { AppRouter, RouteId, Translate } from "../../store";
-import { Button, Icon, Sheet, Tooltip, type IconName } from "../../ui";
+import { Button, Icon, Sheet, type IconName } from "../../ui";
 
 interface Destination {
   route: RouteId;
@@ -17,9 +17,10 @@ const vrMode: Destination = { route: "/vr-mode", label: "VR Mode", icon: "activi
 const setup: readonly Destination[] = [
   { route: "/onboarding/trackers-assign", label: "navbar-trackers_assign", icon: "tracker" },
   { route: "/onboarding/mounting/choose", label: "navbar-mounting", icon: "reset", match: "/onboarding/mounting/" },
-  { route: "/onboarding/body-proportions/scaled", label: "navbar-body_proportions", icon: "bone", match: "/onboarding/body-proportions/" },
+  { route: "/onboarding/body-proportions/scaled", label: "navbar-body_proportions", icon: "ruler", match: "/onboarding/body-proportions/" },
+  { route: "/onboarding/connect-trackers", label: "navbar-connect_trackers", icon: "wifi" },
 ];
-const desktopLinks = [home, checklist, ...setup, settings, vrMode];
+const desktopLinks = [home, ...setup];
 const compactLinks = [home, checklist, vrMode, settings];
 
 function isActive(route: RouteId, item: Destination) {
@@ -33,6 +34,24 @@ export interface NavbarProps {
   compact?: boolean;
 }
 
+function RailLink(props: Pick<NavbarProps, "router" | "t"> & { destination: Destination }) {
+  const active = () => isActive(props.router.route(), props.destination);
+  return (
+    <Button
+      testID={`nav-${props.destination.route}`}
+      role="link" variant="ghost" selected={active()} size="sm"
+      accessibilityLabel={props.t(props.destination.label)}
+      class={`min-h-16 flex-col gap-1 px-1 py-2 ${active() ? "bg-primary/20" : ""}`}
+      onPress={() => props.router.navigate(props.destination.route)}
+    >
+      <Icon name={props.destination.icon} size={22} tone={active() ? "primary" : "muted-foreground"} />
+      <Text class={`max-w-full text-center text-xs ${active() ? "font-semibold text-foreground" : "text-muted-foreground"}`}>
+        {props.t(props.destination.label)}
+      </Text>
+    </Button>
+  );
+}
+
 /** Persistent route links, with setup pages gathered into a bottom sheet on narrow surfaces. */
 export function Navbar(props: NavbarProps) {
   const more = signal(false);
@@ -42,26 +61,16 @@ export function Navbar(props: NavbarProps) {
 
   return (
     <If when={props.compact} else={(
-      <Scroll testID="desktop-navbar" class="w-40 shrink-0" contentClass="gap-1 px-2">
-        <Each of={desktopLinks} key={(item) => item.route}>
-          {(item) => (
-            <Button
-              testID={`nav-${item().route}`}
-              role="link"
-              variant={isActive(route(), item()) ? "secondary" : "ghost"}
-              selected={isActive(route(), item())}
-              disabled={item() === vrMode}
-              accessibilityHint={item() === vrMode ? "Available when the window is narrower than 800 points" : undefined}
-              tooltip={item() === vrMode ? <Tooltip label="Available when the window is narrower than 800 points" /> : undefined}
-              class="justify-start"
-              size="sm"
-              icon={item().icon}
-              label={label(item())}
-              onPress={() => props.router.navigate(item().route)}
-            />
-          )}
-        </Each>
-      </Scroll>
+      <View testID="desktop-navbar" class="w-20 shrink-0 gap-2 px-1 py-1">
+        <Scroll class="min-h-0 flex-1" contentClass="gap-2">
+          <Each of={desktopLinks} key={(item) => item.route}>
+            {(item) => <RailLink destination={item()} router={props.router} t={props.t} />}
+          </Each>
+        </Scroll>
+        <View class="mt-auto shrink-0">
+          <RailLink destination={settings} router={props.router} t={props.t} />
+        </View>
+      </View>
     )}>
       <View testID="compact-navbar" class="flex-row items-center border-t border-border bg-background px-1 pb-[env(safe-area-inset-bottom)]">
         <Each of={compactLinks} key={(item) => item.route}>

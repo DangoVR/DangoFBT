@@ -4,6 +4,8 @@
 
 mod bridges;
 pub mod esp_ota;
+#[cfg(feature = "hid")]
+pub mod hid_hardware;
 pub mod hid_receiver;
 mod oscquery_http;
 mod runtime;

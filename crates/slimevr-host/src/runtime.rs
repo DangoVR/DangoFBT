@@ -433,6 +433,13 @@ pub struct IngressPort {
 }
 
 impl IngressPort {
+    pub(super) fn with_origin(&self, origin: TransportOrigin) -> Self {
+        Self {
+            inner: Arc::clone(&self.inner),
+            origin,
+        }
+    }
+
     /// Captures monotonic arrival time relative to the server epoch.
     #[must_use]
     pub fn now(&self) -> CaptureTime {
@@ -500,6 +507,8 @@ pub struct HostOptions {
     pub udp_tracker_port: u16,
     pub solarxr_ws_port: Option<u16>,
     pub enable_desktop_ipc: bool,
+    /// Discover and stream SlimeNRF USB receivers when built with HID support.
+    pub enable_hid: bool,
     /// Admit unknown Wi-Fi trackers without opening a pairing window.
     pub auto_allow_unknown_udp: bool,
     /// Advertise the default VRChat OSC input using OSCQuery HTTP and mDNS.
@@ -507,7 +516,7 @@ pub struct HostOptions {
 }
 
 impl HostOptions {
-    /// Returns the conventional desktop ports and enables desktop IPC.
+    /// Returns the conventional desktop ports and enables desktop IPC and USB HID.
     #[must_use]
     pub fn desktop_default(config_dir: PathBuf) -> Self {
         Self {
@@ -515,6 +524,7 @@ impl HostOptions {
             udp_tracker_port: DEFAULT_UDP_TRACKER_PORT,
             solarxr_ws_port: Some(DEFAULT_SOLARXR_WS_PORT),
             enable_desktop_ipc: true,
+            enable_hid: true,
             auto_allow_unknown_udp: true,
             enable_oscquery: false,
         }
@@ -626,13 +636,14 @@ impl RunningServer {
                 tickets: Mutex::new(BTreeMap::new()),
             }),
         };
+        let enable_hid = cfg!(feature = "hid") && options.enable_hid;
         let mut server = Self {
             handle,
             udp_addr,
             solarxr_ws_addr,
             oscquery_addr,
             ipc_path: ipc.as_ref().map(|ipc| ipc.path().to_owned()),
-            workers: Vec::with_capacity(8),
+            workers: Vec::with_capacity(8 + usize::from(enable_hid)),
         };
         let (saves, jobs) = mpsc::channel();
         let (bvh, recorder) = bridges::recording_queue();
@@ -669,6 +680,15 @@ impl RunningServer {
         }
         if let Some(bridge) = vrchat {
             server.spawn_pose_bridge(bridges::PoseProtocol::VrChat, bridge)?;
+        }
+        #[cfg(feature = "hid")]
+        if enable_hid {
+            let ingress = server.mint_ingress(TransportOrigin::HidLegacy);
+            let control = Arc::clone(&control);
+            server.spawn("slimevr-hid-watcher", move || {
+                crate::hid_hardware::run_hid_watcher(ingress, control);
+                Ok(())
+            })?;
         }
         if let Some(http) = oscquery {
             server.spawn("slimevr-oscquery", move || {

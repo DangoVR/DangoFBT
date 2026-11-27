@@ -101,9 +101,13 @@ impl HidReceiverLoop {
     /// Mints both HID ingress capabilities so negotiation determines the session origin.
     #[must_use]
     pub fn new(server: &RunningServer) -> Self {
+        Self::from_ingress(server.mint_ingress(TransportOrigin::HidLegacy))
+    }
+
+    pub(super) fn from_ingress(legacy_ingress: IngressPort) -> Self {
         Self {
-            legacy_ingress: server.mint_ingress(TransportOrigin::HidLegacy),
-            v3_ingress: server.mint_ingress(TransportOrigin::HidV3),
+            v3_ingress: legacy_ingress.with_origin(TransportOrigin::HidV3),
+            legacy_ingress,
         }
     }
 
@@ -289,6 +293,7 @@ mod tests {
             udp_tracker_port: 0,
             solarxr_ws_port: None,
             enable_desktop_ipc: false,
+            enable_hid: false,
             auto_allow_unknown_udp: false,
             enable_oscquery: false,
         })

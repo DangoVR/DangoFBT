@@ -1,43 +1,116 @@
-import { computed, Text, View } from "nsh";
-import { Badge, Button, Progress, RichLocalizedText } from "../../ui";
+import { computed, LayoutAnimation, reduceMotion, Scroll, signal, Text, View } from "nsh";
+import { Button, Icon, IconButton, Progress, RichLocalizedText, Tooltip } from "../../ui";
 import { ChecklistFixButton } from "./ChecklistStepCard";
-import { readChecklist, type ChecklistProps } from "./checklist";
+import { checklistLinks, readChecklist, setSessionMute, type ChecklistProps } from "./checklist";
 
-/** Shows the actionable count and the first unblocked recommendation. */
+/** Shows the setup timeline, the next available action, and overall readiness. */
 export function ChecklistSidebarWidget(props: ChecklistProps) {
   const report = computed(() => readChecklist(props));
+  const collapsed = signal(false);
+  const collapseLabel = () => props.store.t(collapsed() ? "tracking_checklist-expand" : "tracking_checklist-collapse");
+  const summary = computed(() => {
+    const current = report();
+    if (current.checking) return "Checking tracking setup…";
+    if (props.store.locale() === "en") {
+      if (current.required) return "Setup not complete";
+      if (current.remaining === 0) return "Ready to track";
+    }
+    const key = current.required ? "tracking_checklist-status-incomplete"
+      : current.remaining ? "tracking_checklist-status-partial" : "tracking_checklist-status-complete";
+    return props.store.t(key, { count: current.remaining });
+  });
+
+  function animateTimeline() {
+    if (!reduceMotion()) LayoutAnimation.configureNext(LayoutAnimation.create(120, "easeOut", "opacity"));
+  }
 
   return (
-    <View testID="checklist-sidebar" class="gap-3">
-      <Text role="header" class="font-semibold text-foreground">{props.store.t("tracking_checklist")}</Text>
-      <If when={!report().checking} else={<Text class="text-sm text-muted-foreground">Checking tracking setup…</Text>}>
-        <Badge
-          label={`${report().remaining} ${report().remaining === 1 ? "step" : "steps"} remaining`}
-          status={report().required ? "error" : report().remaining > 0 ? "warning" : "ok"}
+    <View testID="checklist-sidebar" class="min-h-0 flex-1 gap-2">
+      <View class="shrink-0 flex-row items-center gap-1">
+        <Text role="header" class="min-w-0 flex-1 font-semibold text-foreground">{props.store.t("tracking_checklist")}</Text>
+        <IconButton
+          size="sm" icon="wrench" accessibilityLabel={props.store.t("tracking_checklist-settings")}
+          tooltip={<Tooltip label={props.store.t("tracking_checklist-settings")} />}
+          onPress={() => props.router.navigate("/settings/checklist")}
         />
+        <IconButton
+          size="sm" icon={collapsed() ? "chevron-down" : "close"} accessibilityLabel={collapseLabel()}
+          tooltip={<Tooltip label={collapseLabel()} />}
+          onPress={() => {
+            animateTimeline();
+            collapsed.update((value) => !value);
+          }}
+        />
+      </View>
+      <If when={!collapsed() && !report().checking}>
+        <Scroll class="min-h-0 flex-1">
+          <View class="relative">
+            <View class="absolute left-2.5 top-3 bottom-3 border-l border-dashed border-border" />
+            <Each of={report().active} key={(row) => row.step.id}>
+              {(row) => {
+                const done = () => row().status === "clear";
+                const next = () => row().step.id === report().next?.step.id;
+                return (
+                  <View class="flex-row items-start gap-2 py-1.5">
+                    <View class={`size-5 shrink-0 items-center justify-center rounded-full border ${
+                      done() ? "border-primary bg-primary" : next() ? "border-primary bg-card" : "border-border bg-card"
+                    }`}>
+                      <If when={done()} else={(
+                        <If when={next()}><View class="size-2 rounded-full bg-primary" /></If>
+                      )}>
+                        <Icon name="check" size={12} tone="primary-foreground" />
+                      </If>
+                    </View>
+                    <View class="min-w-0 flex-1 gap-2">
+                      <RichLocalizedText
+                        class={next() ? "text-sm font-semibold text-foreground" : done() ? "text-sm text-foreground" : "text-sm text-muted-foreground"}
+                        spans={props.store.tRich(row().step.title)}
+                      />
+                      <If when={next()}>
+                        <RichLocalizedText
+                          class="text-sm text-muted-foreground"
+                          spans={props.store.tRich(row().step.description)}
+                          externalLinks={checklistLinks}
+                        />
+                        <View class="flex-row flex-wrap items-start gap-1">
+                          <ChecklistFixButton store={props.store} router={props.router} step={row().step} primary />
+                          <If when={row().step.ignorable}>
+                            <Button
+                              testID={`checklist-sidebar-ignore-${row().step.id}`}
+                              variant="secondary" size="sm" label={props.store.t("tracking_checklist-ignore")}
+                              onPress={() => {
+                                animateTimeline();
+                                setSessionMute(props.store, row().step, true);
+                              }}
+                            />
+                          </If>
+                        </View>
+                      </If>
+                    </View>
+                  </View>
+                );
+              }}
+            </Each>
+          </View>
+        </Scroll>
+      </If>
+      <View class="mt-auto shrink-0 gap-2 pt-1">
+        <View class="flex-row items-center gap-2">
+          <View class={`size-2 shrink-0 rounded-full ${report().checking ? "bg-muted-foreground"
+            : report().required ? "bg-destructive" : report().remaining ? "bg-warning" : "bg-success"}`} />
+          <Text class="min-w-0 flex-1 text-sm font-semibold text-foreground">{summary()}</Text>
+          <IconButton
+            testID="checklist-open-page"
+            size="sm" icon="arrow-right" accessibilityLabel={props.store.t("tracking_checklist")}
+            tooltip={<Tooltip label={props.store.t("tracking_checklist")} />}
+            onPress={() => props.router.navigate("/checklist")}
+          />
+        </View>
         <Progress
-          value={report().active.length ? 100 * (report().active.length - report().remaining) / report().active.length : 100}
+          value={report().checking ? 0 : report().active.length ? 100 * (1 - report().remaining / report().active.length) : 100}
           accessibilityLabel={props.store.t("tracking_checklist")}
         />
-        <If when={report().next} else={<Text class="text-sm text-muted-foreground">{props.store.t("tracking_checklist-status-complete")}</Text>}>
-          {(next) => (
-            <View class="gap-2">
-              <Text class="text-sm text-muted-foreground">{report().required ? "Next required step" : "Recommended next step"}</Text>
-              <RichLocalizedText class="font-semibold" spans={props.store.tRich(next().step.title)} />
-              <ChecklistFixButton store={props.store} router={props.router} step={next().step} primary={report().required} />
-            </View>
-          )}
-        </If>
-      </If>
-      <Button
-        testID="checklist-open-page"
-        class="self-start"
-        size="sm"
-        variant="ghost"
-        label={props.store.t("tracking_checklist-expand")}
-        icon="arrow-right"
-        onPress={() => props.router.navigate("/checklist")}
-      />
+      </View>
     </View>
   );
 }

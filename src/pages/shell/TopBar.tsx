@@ -1,8 +1,9 @@
-import { computed, Scroll, signal, Text, View, type JSX, type ViewRef } from "nsh";
+import { computed, Image, openUrl, Scroll, signal, Text, View, type JSX, type ViewRef } from "nsh";
 import { currentWindow, isAvailable } from "nsh/desktop";
+import logo from "../../../assets/logo.svg";
 import { QuickSearchDialog } from "../../components";
 import type { AppRouter, EngineStore } from "../../store";
-import { Button, Icon, IconButton, Popover, Sheet } from "../../ui";
+import { Badge, Button, Icon, IconButton, Popover, Sheet, Tooltip } from "../../ui";
 
 const TITLEBAR_HEIGHT = 42;
 const PROFILE_KINDS = ["settings", "user"] as const;
@@ -95,7 +96,7 @@ function ProfileQuickSwitch(props: ProfileProps) {
   const open = signal(false);
   let choices: ViewRef | undefined;
   const title = () => props.store.t("titlebar-profiles");
-  const active = computed(() => [props.store.activeSettingsProfile(), props.store.activeUserProfile()].filter((name) => name != null).join(" / "));
+  const active = computed(() => `${props.store.activeSettingsProfile() ?? "default"} | ${props.store.activeUserProfile() ?? "default"}`);
   const close = () => open.set(false);
 
   return (
@@ -108,8 +109,8 @@ function ProfileQuickSwitch(props: ProfileProps) {
         onOpen={() => choices?.focus()}
         popupClass="w-64"
         trigger={(
-          <Button variant="secondary" size="sm" icon="sliders" selected={open()} accessibilityLabel={title()} accessibilityHint={active()} class="min-w-0">
-            <Text class="max-w-48 truncate">{active() || title()}</Text>
+          <Button variant="secondary" size="sm" selected={open()} accessibilityLabel={title()} accessibilityHint={active()} class="min-w-0 rounded-full px-3">
+            <Text class="max-w-40 truncate">{active()}</Text>
             <Icon name="chevron-down" />
           </Button>
         )}
@@ -130,6 +131,8 @@ function ProfileQuickSwitch(props: ProfileProps) {
 export function TopBar(props: TopBarProps) {
   const surface = currentWindow();
   if (isAvailable) surface.set({ titleBar: { style: "hidden", height: TITLEBAR_HEIGHT } });
+  const needsCaptionButtons = () => isAvailable && surface.titleBar().left === 0 && surface.titleBar().right === 0;
+  const maximized = () => surface.state()?.mode === "maximized";
 
   return (
     <View>
@@ -144,10 +147,11 @@ export function TopBar(props: TopBarProps) {
         }}
       >
         <View class="min-w-0 flex-1 flex-row items-center gap-2">
-          <If when={!props.compact}>
-            <Icon name="home" tone="primary" />
-          </If>
+          <Image src={logo} class="size-7 shrink-0 rounded-md object-contain" accessible={false} />
           <Text class="truncate font-semibold">SlimeVR</Text>
+          <If when={!props.compact}>
+            <Badge label="v0.1.0-rust" status="ok" class="self-center bg-success/15" />
+          </If>
         </View>
         <View desktop={{ windowDrag: false }} class="min-w-0 shrink flex-row items-center gap-1">
           <ProfileQuickSwitch
@@ -157,10 +161,28 @@ export function TopBar(props: TopBarProps) {
           <QuickSearchDialog t={props.store.t} navigate={(route) => props.router.navigate(route)} />
           <If when={!props.compact}>
             <IconButton
-              size="sm"
-              icon="settings"
-              accessibilityLabel={props.store.t("titlebar-settings")}
+              size="sm" icon="settings" accessibilityLabel={props.store.t("titlebar-settings")}
+              tooltip={<Tooltip label={props.store.t("titlebar-settings")} />}
               onPress={() => props.router.navigate("/settings")}
+            />
+            <IconButton
+              size="sm" icon="circle-help" accessibilityLabel={props.store.t("titlebar-docs")}
+              tooltip={<Tooltip label={props.store.t("titlebar-docs")} />}
+              onPress={() => { void openUrl("https://docs.slimevr.dev/"); }}
+            />
+          </If>
+          <If when={needsCaptionButtons()}>
+            <IconButton
+              size="sm" icon="minus" accessibilityLabel={props.store.t("titlebar-minimize")}
+              onPress={() => surface.minimize()}
+            />
+            <IconButton
+              size="sm" icon="maximize" accessibilityLabel={maximized() ? "Restore window" : props.store.t("titlebar-maximize")}
+              onPress={() => surface.setMode(maximized() ? "normal" : "maximized")}
+            />
+            <IconButton
+              size="sm" icon="close" accessibilityLabel={props.store.t("titlebar-close")}
+              onPress={() => surface.close()}
             />
           </If>
         </View>
