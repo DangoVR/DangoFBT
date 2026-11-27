@@ -160,7 +160,7 @@ function MountingEditor(props: {
     const angle = yaw();
     const onApply = props.onApply;
     if (!onApply || !valid() || angle === null || draft() === undefined) return;
-    if (await action.run(() => onApply({ tracker: props.target.tracker, epoch: props.target.epoch, yawDeg: angle }), "Couldn't save the mounting orientation.")) {
+    if (await action.run(() => onApply({ tracker: props.target.tracker, epoch: props.target.epoch, yawDeg: angle }), props.t("calibration-mounting-manual-save_error"))) {
       props.onClose();
     }
   }
@@ -194,17 +194,17 @@ function MountingEditor(props: {
           <Text class="text-muted-foreground">{props.label}</Text>
           <OrientationWheel yaw={yaw()} disabled={!enabled()} t={props.t} onChange={(angle) => draft.set(angle)} />
           <Text class="self-center font-medium text-foreground" accessibilityLiveRegion="polite">
-            {direction() ? props.t(`tracker-rotation-${direction()?.id}`) : yaw() === null ? "No orientation reported" : props.t("tracker-rotation-custom")}
+            {direction() ? props.t(`tracker-rotation-${direction()?.id}`) : yaw() === null ? props.t("calibration-mounting-manual-no_orientation") : props.t("tracker-rotation-custom")}
           </Text>
-          <Text class="text-sm text-muted-foreground">{props.bindGamepad ? "Use the arrow keys or D-pad to choose a direction. Confirm to apply." : "Use the arrow keys when a direction is focused, or enter a custom angle."}</Text>
-          <Text class="font-medium text-foreground">Custom yaw (degrees)</Text>
-          <NumberInput value={yaw()} min={-180} max={180} step={1} disabled={!enabled()} accessibilityLabel="Custom yaw in degrees" onChange={(event) => draft.set(event.value)} />
+          <Text class="text-sm text-muted-foreground">{props.t(props.bindGamepad ? "calibration-mounting-manual-gamepad_hint" : "calibration-mounting-manual-hint")}</Text>
+          <Text class="font-medium text-foreground">{props.t("calibration-mounting-manual-custom_yaw")}</Text>
+          <NumberInput value={yaw()} min={-180} max={180} step={1} disabled={!enabled()} accessibilityLabel={props.t("calibration-mounting-manual-custom_yaw")} onChange={(event) => draft.set(event.value)} />
           <CalibrationError message={action.error()} />
           <View class="flex-row flex-wrap justify-end gap-2">
             <Button label={props.t("step_mounting-cancel")} disabled={action.busy()} onPress={props.onClose} />
             <Button
               testID="apply-mounting-orientation"
-              label="Apply orientation"
+              label={props.t("calibration-mounting-manual-apply")}
               variant="primary"
               busy={action.busy()}
               disabled={!props.onApply || !valid() || draft() === undefined}
@@ -258,7 +258,7 @@ export function ManualMountingPage(props: ManualMountingPageProps) {
           <Text class="text-muted-foreground">{t("onboarding-manual_mounting-assign_link-description")}</Text>
         }>
           <If when={!props.onSetMountingYaw}>
-            <Text class="text-muted-foreground">Mounting orientation changes are unavailable in this session.</Text>
+            <Text class="text-muted-foreground">{t("calibration-mounting-manual-unavailable")}</Text>
           </If>
           <Each of={keys()}>
             {(key) => (
@@ -280,7 +280,7 @@ export function ManualMountingPage(props: ManualMountingPageProps) {
       </Card>
       <View class="flex-row flex-wrap gap-2">
         <Button variant="ghost" icon="arrow-left" label={t("onboarding-previous_step")} onPress={() => goBack(props, "/onboarding/mounting/choose")} />
-        <Button label="Assign trackers" onPress={() => props.router.navigate("/onboarding/trackers-assign")} />
+        <Button label={t("navbar-trackers_assign")} onPress={() => props.router.navigate("/onboarding/trackers-assign")} />
         <Button variant="primary" label={t(props.alonePage ? "onboarding-automatic_mounting-return-home" : "onboarding-manual_mounting-next")} onPress={() => goNext(props, "/onboarding/body-proportions/scaled")} />
       </View>
       <Each of={target() ? [target()!] : []} key={(active) => trackerKeyId(active.tracker)}>

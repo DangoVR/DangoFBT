@@ -31,11 +31,11 @@ export function PoseRecorderDialog(props: PoseRecorderDialogProps) {
   const running = () => attempt() !== null && (result() === null || result()?.phase === "running");
   const ready = () => props.recording !== undefined && props.onCancelPoseRecording !== undefined;
   const countdown = () => elapsed() < COUNTDOWN_MS;
-  const clockLabel = () => countdown() ? "Get into position" : props.store.t("settings-stay_aligned-recorder-live-hold");
+  const clockLabel = () => props.store.t(countdown() ? "settings-stay_aligned-recorder-get_into_position" : "settings-stay_aligned-recorder-live-hold");
   const failure = computed(() => {
     const state = result();
     if (state?.phase === "failed") return state.message ?? props.store.t("settings-stay_aligned-recorder-live-not_still");
-    if (state?.phase === "cancelled") return "Pose recording was cancelled.";
+    if (state?.phase === "cancelled") return props.store.t("settings-stay_aligned-recorder-cancelled");
     return null;
   });
 
@@ -86,7 +86,7 @@ export function PoseRecorderDialog(props: PoseRecorderDialogProps) {
       });
     } catch (cause) {
       if (mounted) batch(() => {
-        commandError.set(cause instanceof Error ? cause.message : "Couldn’t start pose recording.");
+        commandError.set(cause instanceof Error ? cause.message : props.store.t("settings-stay_aligned-recorder-start_error"));
         busy.set(null);
       });
     }
@@ -108,7 +108,7 @@ export function PoseRecorderDialog(props: PoseRecorderDialogProps) {
       await cancel(props.pose);
     } catch (cause) {
       if (mounted) batch(() => {
-        commandError.set(cause instanceof Error ? cause.message : "Couldn’t cancel pose recording.");
+        commandError.set(cause instanceof Error ? cause.message : props.store.t("settings-stay_aligned-recorder-cancel_error"));
         busy.set(null);
       });
       return;
@@ -155,10 +155,10 @@ export function PoseRecorderDialog(props: PoseRecorderDialogProps) {
             </Progress>
           </If>
           <If when={!ready()}>
-            <Text class="text-sm text-muted-foreground">Pose recording is unavailable.</Text>
+            <Text class="text-sm text-muted-foreground">{props.store.t("settings-stay_aligned-recorder-unavailable")}</Text>
           </If>
           <If when={props.recording?.()?.phase === "running" && !running() && !busy()}>
-            <Text class="text-sm text-muted-foreground">A pose recording is already in progress.</Text>
+            <Text class="text-sm text-muted-foreground">{props.store.t("settings-stay_aligned-recorder-already_running")}</Text>
           </If>
           <If when={commandError() ?? failure()}>
             {(error) => <Text class="text-sm text-destructive">{error()}</Text>}

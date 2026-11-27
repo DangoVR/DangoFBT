@@ -1,3 +1,5 @@
+mod profile_controls;
+
 use std::num::NonZeroU64;
 use std::time::Duration;
 
@@ -719,6 +721,97 @@ fn assignment_and_mounting_persist_without_accepting_stale_profile_epoch() {
         effect,
         EngineEffect::CommandReply { ticket_id, result: Err(CommandError::StaleEpoch) } if ticket_id.get() == 4
     )));
+}
+
+#[test]
+fn relaxed_pose_recordings_keep_their_terminal_result_until_the_next_start() {
+    use crate::StayAlignedRecordingPhase::{Cancelled, Completed, Failed, Running};
+    use slimevr_domain::StayAlignedPreset::{SittingChair, Standing};
+
+    let mut core = engine();
+    let mut out = Collect::default();
+    let mut ring = AdmissionRing::new(32, 4);
+    let bones = [
+        Bone::Hip,
+        Bone::LeftUpperLeg,
+        Bone::RightUpperLeg,
+        Bone::LeftLowerLeg,
+        Bone::RightLowerLeg,
+    ];
+    admit(&mut ring, 0, open(channel(1, 0), TransportOrigin::Driver));
+    for (index, bone) in bones.into_iter().enumerate() {
+        let ch = channel(1, index as u16);
+        let id = HardwareTrackerId::Driver {
+            hardware_id: format!("{bone:?}").into(),
+        };
+        admit(&mut ring, 0, registered(ch, id, Some(bone)));
+        admit(&mut ring, 0, sample(ch, 0, 0.0));
+    }
+    admit(&mut ring, 0, command(1, Command::Reset(ResetKind::Full)));
+    core.advance(ring.seal(ms(0)), &mut out);
+    for row in &core.project_overview().trackers {
+        admit(
+            &mut ring,
+            1,
+            command(
+                2,
+                Command::ManualMounting {
+                    tracker: row.key,
+                    mounting: Rotation::from_euler_yxz(0.0, 0.1, 0.0),
+                },
+            ),
+        );
+    }
+    for at in [1, 1003] {
+        for index in 0..bones.len() {
+            let yaw = if index == 1 { 0.12 } else { 0.0 };
+            admit(
+                &mut ring,
+                at,
+                sample(
+                    channel(1, index as u16),
+                    at,
+                    yaw + 0.001 * at as f32 / 1003.0,
+                ),
+            );
+        }
+        core.advance(ring.seal(ms(at)), &mut out);
+    }
+    let start = |pose| Command::StayAlignedRecordPose { pose };
+    let status = |core: &TrackingCore| core.calibration_status().stay_aligned_recording.unwrap();
+    let mut run = |core: &mut TrackingCore, at, cmd| {
+        admit(&mut ring, at, command(at, cmd));
+        core.advance(ring.seal(ms(at)), &mut out);
+    };
+    run(&mut core, 1004, start(Standing));
+    let first = status(&core);
+    assert_eq!(first.phase, Running);
+    run(&mut core, 1005, Command::CancelStayAlignedPoseRecording);
+    assert_eq!(
+        status(&core),
+        crate::StayAlignedRecordingState {
+            phase: Cancelled,
+            ..first
+        }
+    );
+    run(&mut core, 1006, start(Standing));
+    // Advancing to the countdown deadline records the settled standing pose.
+    core.advance(ring.seal(ms(4006)), &mut out);
+    let second = status(&core);
+    assert_eq!(
+        (second.id, second.pose, second.phase),
+        (first.id + 1, Standing, Completed)
+    );
+    assert!(out.effects.iter().any(|effect| matches!(
+        effect, EngineEffect::ScheduleSave { snapshot, .. }
+            if snapshot.user().stay_aligned_poses.get("STANDING").is_some_and(|pose|
+                pose.recorded && pose.enabled && pose.upper_leg_angle_in_deg.abs() > 1.0)
+    )));
+    admit(&mut ring, 4007, command(5, start(SittingChair)));
+    core.advance(ring.seal(ms(17007)), &mut out);
+    let third = status(&core);
+    assert_eq!((third.id, third.pose), (first.id + 2, SittingChair));
+    assert!(matches!(third.phase, Failed(Some(_))));
 }
 
 fn assert_frame_bits(left: &PoseFrame, right: &PoseFrame) {

@@ -79,11 +79,17 @@ struct TrackerListener<'a> {
 
 impl TrackerListener<'_> {
     fn forget(&mut self, id: &str) -> Result<(), IngressError> {
+        self.control.remove_udp_peer(id);
+        self.control.clear_pending_wifi(id);
         let addr = self
             .peers
             .iter()
             .find_map(|(addr, peer)| peer.id.eq_ignore_ascii_case(id).then_some(*addr));
         if let Some(peer) = addr.and_then(|addr| self.peers.remove(&addr)) {
+            self.control.logs().info(
+                "udp",
+                format!("Forgot Wi-Fi tracker {} ({})", peer.id, addr.unwrap()),
+            );
             // Registration for another sensor can already be in flight when the world forgets it.
             for &sensor in peer.sensors.keys() {
                 self.ingress.push_lifecycle(IngressEvent::TrackerUnpaired {
@@ -153,11 +159,13 @@ impl TrackerListener<'_> {
             .is_some_and(|peer| peer.id.as_ref() != id)
             && let Some(peer) = self.peers.remove(&from)
         {
+            self.control.remove_udp_peer(&peer.id);
             self.ingress.push_lifecycle(IngressEvent::SessionClosed {
                 session: peer.session,
             })?;
         }
         if same_device.is_none() && !self.control.wifi_device_allowed(&id) {
+            self.control.record_pending_wifi(&id, handshake.mac, from);
             self.ingress.publish_telemetry(
                 TelemetryTopic::WifiDiscovery,
                 TelemetrySample::WifiDeviceDiscovered {
@@ -175,19 +183,26 @@ impl TrackerListener<'_> {
                 session: peer.session,
             })?;
         }
+        self.control.clear_pending_wifi(&id);
+        self.control.record_udp_peer(&id, from.ip());
         let peer = match self.peers.entry(from) {
             std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
-            std::collections::hash_map::Entry::Vacant(entry) => entry.insert(Peer {
-                session: self.ingress.open_session()?,
-                id: id.into_boxed_str(),
-                firmware: "".into(),
-                protocol_version: 0,
-                imu_type: 0,
-                board_type: 0,
-                mcu_type: 0,
-                last_sequence: 0,
-                sensors: HashMap::new(),
-            }),
+            std::collections::hash_map::Entry::Vacant(entry) => {
+                self.control
+                    .logs()
+                    .info("udp", format!("Connected Wi-Fi tracker {id} from {from}"));
+                entry.insert(Peer {
+                    session: self.ingress.open_session()?,
+                    id: id.into_boxed_str(),
+                    firmware: "".into(),
+                    protocol_version: 0,
+                    imu_type: 0,
+                    board_type: 0,
+                    mcu_type: 0,
+                    last_sequence: 0,
+                    sensors: HashMap::new(),
+                })
+            }
         };
         let imu_type = handshake
             .imu_type

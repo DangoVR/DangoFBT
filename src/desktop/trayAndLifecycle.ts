@@ -1,0 +1,289 @@
+import { cleanup, computed, effect, untracked } from "nsh";
+import { Application, GlobalShortcut, isAvailable as isDesktopAvailable, Tray, type MenuItem, type WindowRef } from "nsh/desktop";
+import logo from "../../assets/logo.svg";
+import type { EngineStore, ResetKind } from "../store";
+import type { Shortcut } from "../pages/settings";
+import { AlertDialog } from "../ui";
+import { resetSoundTypeOf, type SlimeAudioController } from "./audio";
+
+/** Converts SlimeVR keybind token strings (`["CTRL","ALT","SHIFT","Y"]`) into NSH's format (`"ctrl+alt+shift+y"`). */
+export function formatNshShortcut(keys: readonly string[]): string | null {
+  if (keys.length === 0) return null;
+  const parts: string[] = [];
+  for (const raw of keys) {
+    const token = raw.trim().toUpperCase();
+    if (!token) continue;
+    switch (token) {
+      case "CTRL":
+      case "CONTROL": parts.push("ctrl"); break;
+      case "ALT":
+      case "OPTION": parts.push("alt"); break;
+      case "SHIFT": parts.push("shift"); break;
+      case "SUPER":
+      case "META":
+      case "CMD":
+      case "COMMAND":
+      case "WIN": parts.push("meta"); break;
+      default: parts.push(token.toLowerCase()); break;
+    }
+  }
+  return parts.length > 0 ? parts.join("+") : null;
+}
+
+export function countConnectedTrackers(store: EngineStore): number {
+  let connected = 0;
+  for (const key of store.trackerKeys()) {
+    const tracker = store.tracker(key);
+    if (tracker && tracker.status.kind !== "Disconnected") connected++;
+  }
+  return connected;
+}
+
+export interface DesktopIntegrationOptions {
+  store: EngineStore;
+  audio: SlimeAudioController;
+  getWindow: () => WindowRef | null;
+  minimizeToTray: () => boolean;
+  connectedTrackersWarning: () => boolean;
+  shortcuts: () => readonly Shortcut[];
+  shortcutRecording: () => boolean;
+  resetDelaysMs: () => { full: number; yaw: number; mounting: number };
+}
+
+export interface DesktopIntegrationHandle {
+  handleWindowCloseRequest(): void;
+  triggerReset(reset: ResetKind, overrideDelayMs?: number): Promise<void>;
+  triggerTogglePause(): Promise<void>;
+  dispose(): void;
+}
+
+/**
+ * Coordinates desktop OS tray, close-with-connected-trackers confirmation,
+ * reset/pause audio cues, and global shortcuts.
+ */
+export function setupDesktopIntegrations(options: DesktopIntegrationOptions): DesktopIntegrationHandle {
+  const { store, audio } = options;
+  let promptOpen = false;
+  let disposed = false;
+  const activeTimers = new Set<ReturnType<typeof setTimeout>>();
+
+  function schedule(fn: () => void, ms: number) {
+    const handle = setTimeout(() => {
+      activeTimers.delete(handle);
+      if (!disposed) fn();
+    }, ms);
+    activeTimers.add(handle);
+    return handle;
+  }
+
+  async function triggerReset(reset: ResetKind, overrideDelayMs?: number): Promise<void> {
+    const soundType = resetSoundTypeOf(reset);
+    const configured = options.resetDelaysMs();
+    const defaultDelay = soundType === "full" ? configured.full
+      : soundType === "yaw" ? configured.yaw
+      : soundType === "mounting" ? configured.mounting
+      : 0;
+    const delayMs = Math.max(0, overrideDelayMs ?? defaultDelay);
+    if (soundType && delayMs > 0) {
+      audio.playResetInit(soundType);
+      await new Promise<void>((resolve) => {
+        for (let sec = 1; sec * 1000 < delayMs; sec++) {
+          schedule(() => audio.playResetTick(soundType, sec), sec * 1000);
+        }
+        schedule(resolve, delayMs);
+      });
+      if (disposed) return;
+    }
+    await store.requestReset(reset);
+    if (soundType) audio.playResetEnd(soundType);
+  }
+
+  async function triggerTogglePause(): Promise<void> {
+    const next = !store.trackingPaused();
+    await store.setPauseTracking(next);
+    audio.playTrackingPause(next);
+  }
+
+  function showMainWindow() {
+    const win = options.getWindow();
+    if (!win) return;
+    win.show();
+    win.focus();
+  }
+
+  async function confirmQuit(allowMinimize: boolean, fromQuitRequest = false) {
+    if (promptOpen) return;
+    const connected = countConnectedTrackers(store);
+    if (!options.connectedTrackersWarning() || connected === 0) {
+      Application.quit();
+      return;
+    }
+    promptOpen = true;
+    showMainWindow();
+    let approved = false;
+    try {
+      const actions: { id: string; label: string; role?: "cancel" | "destructive" }[] = [
+        { id: "cancel", label: store.t("exit_warning-cancel"), role: "cancel" },
+      ];
+      if (allowMinimize && isDesktopAvailable) {
+        actions.push({ id: "minimize", label: store.t("exit_warning-minimize") });
+      }
+      actions.push({ id: "quit", label: store.t("exit_warning-confirm"), role: "destructive" });
+      const choice = await AlertDialog.show({
+        title: store.t("exit_warning-title"),
+        description: store.t("exit_warning-description", { count: connected }),
+        actions,
+        closeOnEscape: true,
+      });
+      if (choice.action === "quit") {
+        approved = true;
+        Application.quit();
+      } else if (choice.action === "minimize") {
+        options.getWindow()?.hide();
+      }
+    } finally {
+      promptOpen = false;
+      if (fromQuitRequest && !approved) {
+        Application.cancelQuitRequest();
+      }
+    }
+  }
+
+  function handleWindowCloseRequest() {
+    if (!isDesktopAvailable) return;
+    if (options.minimizeToTray()) {
+      options.getWindow()?.hide();
+      return;
+    }
+    void confirmQuit(false);
+  }
+
+  function dispatchShortcutAction(shortcut: Shortcut) {
+    switch (shortcut.id) {
+      case "FULL_RESET":
+        void triggerReset({ kind: "Full" }, shortcut.delayMs).catch(() => {});
+        break;
+      case "YAW_RESET":
+        void triggerReset({ kind: "Yaw" }, shortcut.delayMs).catch(() => {});
+        break;
+      case "MOUNTING_RESET":
+        void triggerReset({ kind: "MountingPose" }, shortcut.delayMs).catch(() => {});
+        break;
+      case "FEET_MOUNTING_RESET":
+        void triggerReset({ kind: "MountingPose", parts: ["LeftFoot", "RightFoot"] }, shortcut.delayMs).catch(() => {});
+        break;
+      case "PAUSE_TRACKING":
+        void triggerTogglePause().catch(() => {});
+        break;
+    }
+  }
+
+  if (isDesktopAvailable) {
+    const stopReopen = Application.on("reopen", () => showMainWindow());
+    const stopSecond = Application.on("secondInstance", () => showMainWindow());
+    const stopQuitRequest = Application.on("quitRequest", () => {
+      void confirmQuit(options.minimizeToTray(), true);
+    });
+    cleanup(() => {
+      stopReopen();
+      stopSecond();
+      stopQuitRequest();
+    });
+
+    // Keep tray icon & quit mode synchronized with `minimizeToTray`, locale, and pause state.
+    effect(() => {
+      const trayEnabled = options.minimizeToTray();
+      const paused = store.trackingPaused();
+      // Read locale reactively so tray menu labels refresh immediately on locale switch.
+      store.locale();
+      Application.setQuitMode(trayEnabled ? "explicit" : "lastWindowClosed");
+      if (!trayEnabled) {
+        Tray.set(null);
+        return;
+      }
+      const menu: MenuItem[] = [
+        { label: store.t("tray-show"), onSelect: showMainWindow },
+        { type: "separator" },
+        { label: store.t("reset-full"), onSelect: () => { void triggerReset({ kind: "Full" }).catch(() => {}); } },
+        { label: store.t("reset-yaw"), onSelect: () => { void triggerReset({ kind: "Yaw" }).catch(() => {}); } },
+        { label: store.t("reset-mounting"), onSelect: () => { void triggerReset({ kind: "MountingPose" }).catch(() => {}); } },
+        {
+          label: store.t(paused ? "tracking-paused" : "tracking-unpaused"),
+          checked: paused,
+          onSelect: () => { void triggerTogglePause().catch(() => {}); },
+        },
+        { type: "separator" },
+        { label: store.t("tray-quit"), onSelect: () => { void confirmQuit(false); } },
+      ];
+      Tray.set({
+        icon: logo,
+        tooltip: store.t("tray-tooltip"),
+        menu,
+        onClick: showMainWindow,
+      });
+    });
+
+    // Register global shortcuts only when bindings or recording state actually change.
+    const shortcutSignature = computed(() =>
+      options.shortcuts()
+        .map((shortcut) => `${shortcut.id}:${formatNshShortcut(shortcut.keys) ?? ""}`)
+        .join("|"),
+    );
+    effect(() => {
+      const recording = options.shortcutRecording();
+      const signature = shortcutSignature();
+      GlobalShortcut.unregisterAll();
+      if (recording || !signature) return;
+      for (const entry of signature.split("|")) {
+        const sep = entry.indexOf(":");
+        const id = sep >= 0 ? entry.slice(0, sep) : "";
+        const chord = sep >= 0 ? entry.slice(sep + 1) : "";
+        if (!id || !chord) continue;
+        void GlobalShortcut.register(chord, () => {
+          const latest = untracked(() => options.shortcuts().find((shortcut) => shortcut.id === id));
+          if (latest) dispatchShortcutAction(latest);
+        }).catch(() => false);
+      }
+    });
+  }
+
+  const dispose = () => {
+    disposed = true;
+    for (const timer of activeTimers) clearTimeout(timer);
+    activeTimers.clear();
+    if (isDesktopAvailable) {
+      Tray.set(null);
+      GlobalShortcut.unregisterAll();
+    }
+    audio.dispose();
+  };
+  cleanup(dispose);
+
+  return {
+    handleWindowCloseRequest,
+    triggerReset,
+    triggerTogglePause,
+    dispose,
+  };
+}
+
+/** Reads or updates OS login auto-start via NSH `Application`, tolerating dev-mode unavailability. */
+export async function syncStartOnBoot(enabled: boolean): Promise<void> {
+  if (!isDesktopAvailable) return;
+  try {
+    await Application.setLaunchAtLogin(enabled);
+  } catch (error) {
+    const code = typeof error === "object" && error !== null && "code" in error ? String(error.code) : "";
+    if (code === "ERR_FEATURE_UNAVAILABLE_ON_PLATFORM") return;
+    throw error;
+  }
+}
+
+export async function readStartOnBoot(): Promise<boolean | null> {
+  if (!isDesktopAvailable) return null;
+  try {
+    return await Application.launchAtLogin();
+  } catch {
+    return null;
+  }
+}

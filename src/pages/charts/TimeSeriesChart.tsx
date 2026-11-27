@@ -1,4 +1,5 @@
 import { Canvas, computed, signal, Text, token, View } from "nsh";
+import type { Translate } from "../../store";
 import { Card, CardTitle, Tabs } from "../../ui";
 import { minMaxBuckets, sampleAt, type ChartSample } from "./samples";
 
@@ -33,6 +34,7 @@ export interface TimeSeriesChartProps {
   bounds?: ChartBounds;
   rightBounds?: ChartBounds;
   emptyLabel?: string;
+  t?: Translate;
 }
 
 type Trace = { series: ChartSeries; points: readonly ChartSample[] };
@@ -56,12 +58,12 @@ const WINDOW_OPTIONS: readonly { value: WindowValue; label: string }[] = [
 ];
 
 /** One selector may control several synchronized time plots. */
-export function ChartWindowPicker(props: { windowSec: ChartWindow; onChange: (window: ChartWindow) => void }) {
+export function ChartWindowPicker(props: { windowSec: ChartWindow; onChange: (window: ChartWindow) => void; t?: Translate }) {
   return (
     <Tabs<WindowValue>
       class="self-start"
       size="sm"
-      accessibilityLabel="History window"
+      accessibilityLabel={props.t ? props.t("charts-history_window") : "History window"}
       options={WINDOW_OPTIONS}
       value={`${props.windowSec}`}
       onChange={(event) => props.onChange(event.value === "10" ? 10 : event.value === "30" ? 30 : 60)}
@@ -211,7 +213,7 @@ export function TimeSeriesChart(props: TimeSeriesChartProps) {
           <View class="flex-row justify-between">
             <Text class="text-sm tabular-nums text-muted-foreground">−{windowSec()} s</Text>
             <Text class="text-sm tabular-nums text-muted-foreground">−{windowSec() / 2} s</Text>
-            <Text class="text-sm text-muted-foreground">Now</Text>
+            <Text class="text-sm text-muted-foreground">{props.t ? props.t("charts-now") : "Now"}</Text>
           </View>
         </View>
         <View class="h-32 w-12 justify-between">
@@ -224,9 +226,13 @@ export function TimeSeriesChart(props: TimeSeriesChartProps) {
           </If>
         </View>
       </View>
-      <If when={hasSamples()} else={<Text class="text-muted-foreground">{props.emptyLabel ?? "No samples in this window"}</Text>}>
+      <If when={hasSamples()} else={<Text class="text-muted-foreground">{props.emptyLabel ?? (props.t ? props.t("charts-no_samples") : "No samples in this window")}</Text>}>
         <Text class="text-sm tabular-nums text-muted-foreground">
-          {cursor() === null ? "Latest samples" : `${((1 - cursor()!) * windowSec()).toFixed(1)} s ago`}
+          {cursor() === null
+            ? (props.t ? props.t("charts-latest_samples") : "Latest samples")
+            : (props.t
+              ? props.t("charts-seconds_ago", { seconds: ((1 - cursor()!) * windowSec()).toFixed(1) })
+              : `${((1 - cursor()!) * windowSec()).toFixed(1)} s ago`)}
         </Text>
         <View class="flex-row flex-wrap gap-x-4 gap-y-1">
           <Each of={props.series} key={(series) => series.id}>

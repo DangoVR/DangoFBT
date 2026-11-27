@@ -34,6 +34,36 @@ use slimevr_state::{BridgeTopology, PersistentSnapshot};
 pub const ACTIVE_TICK: Duration = Duration::from_millis(2); // 500 Hz
 pub const IDLE_TICK: Duration = Duration::from_millis(100); // 10 Hz
 
+/// Latest Stay Aligned recording attempt, including its terminal result until the next start.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StayAlignedRecordingState {
+    pub id: u64,
+    pub pose: StayAlignedPreset,
+    pub phase: StayAlignedRecordingPhase,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StayAlignedRecordingPhase {
+    Running,
+    Completed,
+    Cancelled,
+    Failed(Option<String>),
+}
+
+/// Calibration jobs and routing inputs at one point on the engine timeline.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CalibrationStatusSnapshot {
+    pub mounting_available: bool,
+    pub height_status: slimevr_solver::HeightCalibrationStatus,
+    pub height_result_metres: Option<f32>,
+    pub step_mounting_lifecycle: slimevr_solver::ResetLifecycle,
+    pub step_mounting_status: slimevr_solver::StepMountingStatus,
+    pub driver_connected: bool,
+    /// Active, assigned UDP/HID trackers, indexed by `Bone::index()`.
+    pub tracked_physical_bones: u64,
+    pub stay_aligned_recording: Option<StayAlignedRecordingState>,
+}
+
 /// Inputs admitted to the engine's single ordered world timeline.
 #[derive(Debug, Clone)]
 pub enum WorldInput {

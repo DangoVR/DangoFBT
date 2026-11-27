@@ -203,6 +203,12 @@ impl TrackingCore {
         self.world.project_overview()
     }
 
+    /// Current calibration jobs and physical tracker availability, without pose data.
+    #[must_use]
+    pub fn calibration_status(&self) -> crate::CalibrationStatusSnapshot {
+        self.world.calibration_status()
+    }
+
     /// Ordered external topology. Pose readers should read transitions before applying a pose.
     #[must_use]
     pub const fn topology_log(&self) -> &BridgeTopologyLog {

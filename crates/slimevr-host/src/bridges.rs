@@ -10,12 +10,15 @@ use std::time::{Duration, Instant};
 
 use slimevr_domain::{
     BONE_COUNT, Bone, BoneRegion, CaptureTime, ChannelIndex, EphemeralOrigin, IngressEvent,
-    LiveChannel, Point, PoseFrame, PoseTime, RawRotation, RawSample, Rotation, SessionId,
-    SkeletonProportions, TrackerHardwareMeta, TrackerIdentity, TransportOrigin, Vector, WorldSpace,
+    LiveChannel, Point, PoseFrame, PoseTime, ROUTE_VMC, ROUTE_VRCHAT, RawRotation, RawSample,
+    Rotation, SessionId, SkeletonProportions, TrackerHardwareMeta, TrackerIdentity,
+    TransportOrigin, Vector, WorldSpace,
 };
 use slimevr_protocol::bvh::BvhWriter;
 use slimevr_protocol::osc::{self, OscArg, OscBundle, OscMessage, OscPacket, vrchat};
-use slimevr_protocol::vmc::{UnityBone, VmcDeviceKind, VmcFrame, VmcMessage, VmcTransform};
+use slimevr_protocol::vmc::{
+    UnityBone, VmcDeviceKind, VmcFrame, VmcMessage, VmcTransform, VrmOffsets,
+};
 use slimevr_state::{BridgeTopology, OscBridgeMode};
 
 use crate::runtime::Control;
@@ -191,6 +194,7 @@ pub(super) struct PoseBridge {
     protocol: OscBridgeMode,
     socket: UdpSocket,
     output: SocketAddr,
+    vrm: Option<Arc<VrmOffsets>>,
 }
 
 impl PoseBridge {
@@ -198,6 +202,7 @@ impl PoseBridge {
         protocol: OscBridgeMode,
         input: SocketAddr,
         output: SocketAddr,
+        vrm: Option<Arc<VrmOffsets>>,
     ) -> io::Result<Self> {
         let socket = UdpSocket::bind(input)?;
         socket.set_read_timeout(Some(BRIDGE_INTERVAL))?;
@@ -205,6 +210,7 @@ impl PoseBridge {
             protocol,
             socket,
             output,
+            vrm,
         })
     }
 
@@ -310,12 +316,12 @@ impl PoseBridge {
                 if let Some(bundle) = vrchat::tracking_bundle(
                     |bone| {
                         let available = match bone.region() {
-                            BoneRegion::Toes => topology.active_routes[bone.index()] != 0,
+                            BoneRegion::Toes => topology.active_routes[bone.index()] & ROUTE_VRCHAT != 0,
                             _ => true,
                         };
                         available.then_some(&frame.bones[bone.index()])
                     },
-                    |bone| topology.active_routes[bone.index()] != 0,
+                    |bone| topology.active_routes[bone.index()] & ROUTE_VRCHAT != 0,
                 ) {
                     osc::encode(&OscPacket::Bundle(bundle), out)?;
                 }
@@ -324,7 +330,14 @@ impl PoseBridge {
             OscBridgeMode::Vmc {
                 mirror_tracking,
                 fixed_hip_height,
-            } => encode_vmc(frame, topology, mirror_tracking, fixed_hip_height, out),
+            } => encode_vmc(
+                frame,
+                topology,
+                mirror_tracking,
+                fixed_hip_height,
+                self.vrm.as_deref(),
+                out,
+            ),
         }
     }
 }
@@ -334,6 +347,7 @@ fn encode_vmc(
     topology: &BridgeTopology,
     mirror: bool,
     fixed_hip_height: Option<f32>,
+    vrm: Option<&VrmOffsets>,
     out: &mut Vec<u8>,
 ) -> Result<(), slimevr_protocol::DecodeError> {
     let mut contents = Vec::with_capacity(UnityBone::ALL.len() + 3);
@@ -356,22 +370,41 @@ fn encode_vmc(
         }
         .to_osc(),
     ));
+    let merge_upper_chest = vrm.is_some_and(|offsets| {
+        offsets
+            .offset(UnityBone::UpperChest)
+            .is_none_or(|v| v.length_sq() == 0.0)
+    });
     for &bone in UnityBone::ALL {
         if !bone
             .body_parts()
             .iter()
-            .any(|bone| topology.active_routes[bone.index()] != 0)
+            .any(|part| topology.active_routes[part.index()] & ROUTE_VMC != 0)
         {
             continue;
         }
-        let mut transform = vmc_world(frame, bone, mirror);
+        let mut transform = vmc_world(frame, bone, mirror, merge_upper_chest);
         if let Some(parent) = bone.parent() {
-            let parent = vmc_world(frame, parent, mirror);
+            let parent = vmc_world(frame, parent, mirror, merge_upper_chest);
             let inverse = parent.rotation.inverse();
-            transform.position = inverse.rotate_vector(transform.position - parent.position);
+            transform.position = if let Some(offsets) = vrm {
+                offsets
+                    .offset(bone)
+                    .map_or(Vector::ZERO, |v| Vector::new(v.0[0], v.0[1], v.0[2]))
+            } else {
+                inverse.rotate_vector(transform.position - parent.position)
+            };
             transform.rotation = inverse * transform.rotation;
         } else if let Some(height) = fixed_hip_height {
-            transform.position = Vector::new(0.0, height, 0.0);
+            transform.position = vrm
+                .and_then(|offsets| offsets.offset(UnityBone::Hips))
+                .filter(|v| v.length_sq() > 0.0)
+                .map_or_else(
+                    || Vector::new(0.0, height, 0.0),
+                    |v| Vector::new(v.0[0], v.0[1], v.0[2]),
+                );
+        } else if let Some(offsets) = vrm {
+            transform.position = vrm_hip_position(frame, offsets, mirror, merge_upper_chest);
         }
         contents.push(OscPacket::Message(
             VmcMessage::Bone { bone, transform }.to_osc(),
@@ -386,10 +419,20 @@ fn encode_vmc(
     )
 }
 
-fn vmc_world(frame: &PoseFrame, bone: UnityBone, mirror: bool) -> VmcTransform {
+fn vmc_world(
+    frame: &PoseFrame,
+    bone: UnityBone,
+    mirror: bool,
+    merge_upper_chest: bool,
+) -> VmcTransform {
     let mut position = Vector::ZERO;
     let mut rotation = Rotation::IDENTITY;
-    for (index, &part) in bone.body_parts().iter().enumerate() {
+    let merged: &[Bone] = if merge_upper_chest && matches!(bone, UnityBone::Chest | UnityBone::UpperChest) {
+        &[Bone::LowerChest, Bone::UpperChest]
+    } else {
+        bone.body_parts()
+    };
+    for (index, &part) in merged.iter().enumerate() {
         let part = if mirror {
             part.mirror().unwrap_or(part)
         } else {
@@ -416,6 +459,50 @@ fn vmc_world(frame: &PoseFrame, bone: UnityBone, mirror: bool) -> VmcTransform {
         rotation = rotation * Rotation::from_axis_angle(Vector::Z, adjust);
     }
     VmcTransform { position, rotation }
+}
+
+fn vrm_hip_position(
+    frame: &PoseFrame,
+    offsets: &VrmOffsets,
+    mirror: bool,
+    merge_upper_chest: bool,
+) -> Vector<WorldSpace> {
+    const HIP_TO_HEAD: [UnityBone; 5] = [
+        UnityBone::Spine,
+        UnityBone::Chest,
+        UnityBone::UpperChest,
+        UnityBone::Neck,
+        UnityBone::Head,
+    ];
+    let vrm_offset = |bone: UnityBone| {
+        offsets
+            .offset(bone)
+            .map_or(Vector::ZERO, |v| Vector::new(v.0[0], v.0[1], v.0[2]))
+    };
+    let rest_hip = vrm_offset(UnityBone::Hips);
+    let mut output_rest_height = rest_hip.0[1];
+    let mut head_offset = Vector::ZERO;
+    let mut parent = UnityBone::Hips;
+    for child in HIP_TO_HEAD {
+        let local = vrm_offset(child);
+        output_rest_height += local.0[1];
+        let parent_rot = vmc_world(frame, parent, mirror, merge_upper_chest).rotation;
+        head_offset = head_offset + parent_rot.rotate_vector(local);
+        parent = child;
+    }
+    let head = vmc_world(frame, UnityBone::Head, mirror, merge_upper_chest).position;
+    let skeleton_height = (frame.bones[Bone::Head.index()].head.0[1]
+        - frame.bones[Bone::LeftFoot.index()]
+            .tail
+            .0[1]
+            .min(frame.bones[Bone::RightFoot.index()].tail.0[1]))
+    .max(0.0);
+    let scale = if skeleton_height > 0.1 && output_rest_height > 0.1 {
+        output_rest_height / skeleton_height
+    } else {
+        1.0
+    };
+    head.scale(scale) - head_offset
 }
 
 struct PosePeer {
@@ -1028,15 +1115,15 @@ mod tests {
             active_routes: [0; BONE_COUNT],
             driver_trackers: Box::new([]),
         };
-        topology.active_routes[Bone::Hip.index()] = 1;
-        topology.active_routes[Bone::LeftUpperLeg.index()] = 1;
+        topology.active_routes[Bone::Hip.index()] = ROUTE_VMC;
+        topology.active_routes[Bone::LeftUpperLeg.index()] = ROUTE_VMC;
         for (mirror, anchor, hip, left) in [
             (false, None, [1.0, 2.0, 3.0], [1.0, 0.0, 0.0]),
             (true, None, [-1.0, 2.0, 3.0], [-4.0, 2.0, 0.0]),
             (true, Some(0.91), [0.0, 0.91, 0.0], [-4.0, 2.0, 0.0]),
         ] {
             let mut bytes = Vec::new();
-            encode_vmc(&frame, &topology, mirror, anchor, &mut bytes).unwrap();
+            encode_vmc(&frame, &topology, mirror, anchor, None, &mut bytes).unwrap();
             let mut decoded = VmcFrame::new();
             decoded.decode(&bytes).unwrap();
             assert_eq!(decoded.bone(UnityBone::Hips).unwrap().position.0, hip);
@@ -1045,5 +1132,56 @@ mod tests {
                 left
             );
         }
+    }
+
+    #[test]
+    fn vmc_and_vrchat_respect_independent_routing_bits_and_vrm_offsets() {
+        let mut frame = PoseFrame {
+            sequence: 1,
+            profile_epoch: ProfileEpoch(0),
+            topology_revision: Revision(1),
+            solved_at: PoseTime(MonoTime::ZERO),
+            bones: [BoneState::DEFAULT; BONE_COUNT],
+            head_position: None,
+        };
+        frame.bones[Bone::Hip.index()].head = Point::new(0.0, 1.0, 0.0);
+        frame.bones[Bone::LeftUpperLeg.index()].head = Point::new(-0.1, 0.9, 0.0);
+        let mut topology = BridgeTopology {
+            topology_revision: Revision(1),
+            active_routes: [0; BONE_COUNT],
+            driver_trackers: Box::new([]),
+        };
+        // Route Hip only to VRChat and LeftUpperLeg only to VMC.
+        topology.active_routes[Bone::Hip.index()] = ROUTE_VRCHAT;
+        topology.active_routes[Bone::LeftUpperLeg.index()] = ROUTE_VMC;
+
+        let vrm = VrmOffsets::from_json(
+            r#"{
+              "nodes": [
+                { "translation": [0.0, 0.85, 0.0] },
+                { "translation": [-0.09, -0.05, 0.0] }
+              ],
+              "extensions": {
+                "VRM": {
+                  "humanoid": {
+                    "humanBones": [
+                      { "bone": "hips", "node": 0 },
+                      { "bone": "leftUpperLeg", "node": 1 }
+                    ]
+                  }
+                }
+              }
+            }"#,
+        )
+        .unwrap();
+        let mut bytes = Vec::new();
+        encode_vmc(&frame, &topology, false, Some(0.95), Some(&vrm), &mut bytes).unwrap();
+        let mut decoded = VmcFrame::new();
+        decoded.decode(&bytes).unwrap();
+        assert!(decoded.bone(UnityBone::Hips).is_none());
+        assert_eq!(
+            decoded.bone(UnityBone::LeftUpperLeg).unwrap().position.0,
+            [-0.09, -0.05, 0.0]
+        );
     }
 }

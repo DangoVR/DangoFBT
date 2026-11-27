@@ -7,6 +7,15 @@ export type { StepMountingPageProps, StepMountingProgressModalProps, StepMountin
 export { ManualMountingPage } from "./ManualMountingPage";
 export type { ManualMountingPageProps, ManualMountingUpdate, MountingGamepadAction, MountingGamepadInput } from "./ManualMountingPage";
 export { createLiveMountingAdapter } from "./liveMounting";
+export {
+  createLiveProportionsAdapter,
+  parseImportedProportions,
+  parseUserProportionsSnapshot,
+  resolveProportionUpdate,
+  type LiveProportionsHandle,
+  type NativeProportionsAdapter,
+  type UserProportionsSnapshot,
+} from "./liveProportions";
 export { BodyProportionsScaledPage } from "./BodyProportionsScaledPage";
 export type { BodyProportionsScaledPageProps, HeightCalibrationState } from "./BodyProportionsScaledPage";
 export { BodyProportionsManualPage } from "./BodyProportionsManualPage";

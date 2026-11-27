@@ -1,0 +1,476 @@
+use super::*;
+use crate::StayAlignedRecordingPhase;
+use slimevr_domain::{
+    EphemeralOrigin, Metres, Point, ROUTE_DRIVER, ROUTE_VMC, ROUTE_VRCHAT, RoutingOutput,
+    SkeletonProportions, StayAlignedPreset,
+};
+use slimevr_solver::{HeightCalibrationStatus, ResetLifecycle, StepMountingStatus};
+use slimevr_state::PersistentSnapshot;
+
+struct Rig {
+    core: TrackingCore,
+    ring: AdmissionRing,
+}
+
+impl Rig {
+    fn new() -> Self {
+        Self {
+            core: engine(),
+            ring: AdmissionRing::new(16, 4),
+        }
+    }
+
+    fn advance(&mut self, at: u64, inputs: impl IntoIterator<Item = WorldInput>) -> Collect {
+        for input in inputs {
+            admit(&mut self.ring, at, input);
+        }
+        let mut out = Collect::default();
+        self.core.advance(self.ring.seal(ms(at)), &mut out);
+        out
+    }
+
+    // An edit and its immediate retry must agree on the revision and schedule only one save.
+    fn edit(&mut self, at: u64, edit: Command) -> Collect {
+        let ticket = 2 * at + 1;
+        let out = self.advance(
+            at,
+            [command(ticket, edit.clone()), command(ticket + 1, edit)],
+        );
+        let rev = saved(&out).revision();
+        assert_eq!(
+            reply(&out, ticket),
+            Ok(CommandReceipt::Applied { accepted_rev: rev })
+        );
+        assert_eq!(
+            reply(&out, ticket + 1),
+            Ok(CommandReceipt::Unchanged { current_rev: rev })
+        );
+        out
+    }
+
+    fn route(&self, bone: Bone) -> u8 {
+        self.core.topology_log().latest().active_routes[bone.index()]
+    }
+}
+
+fn saved(out: &Collect) -> &PersistentSnapshot {
+    let mut saves = out.effects.iter().filter_map(|effect| match effect {
+        EngineEffect::ScheduleSave { revision, snapshot } => {
+            assert_eq!(*revision, snapshot.revision());
+            Some(snapshot)
+        }
+        _ => None,
+    });
+    let snapshot = saves.next().expect("missing save");
+    assert!(saves.next().is_none(), "unexpected second save");
+    snapshot
+}
+
+fn reply(out: &Collect, ticket: u64) -> Result<CommandReceipt, CommandError> {
+    out.effects
+        .iter()
+        .find_map(|effect| match effect {
+            EngineEffect::CommandReply { ticket_id, result } if ticket_id.get() == ticket => {
+                Some(*result)
+            }
+            _ => None,
+        })
+        .expect("missing command reply")
+}
+
+fn flag(key: &str, enabled: bool) -> Command {
+    Command::SetEngineSetting {
+        key: key.into(),
+        json: enabled.to_string().into(),
+    }
+}
+
+#[test]
+fn physical_shin_routes_a_foot_to_the_highest_priority_connected_output() {
+    let mut rig = Rig::new();
+    let hid = channel(1, 0);
+    let vmc = channel(2, 0);
+    let driver = channel(3, 0);
+    rig.advance(
+        0,
+        [
+            open(hid, TransportOrigin::HidV3),
+            registered(
+                hid,
+                HardwareTrackerId::HidRadio {
+                    wireless_addr: [1; 6],
+                },
+                None,
+            ),
+        ],
+    );
+    let tracker = rig.core.project_overview().trackers[0].key;
+    rig.advance(
+        2,
+        [
+            command(
+                1,
+                Command::AssignTracker {
+                    tracker,
+                    epoch: ProfileEpoch(0),
+                    bone: Some(Bone::LeftLowerLeg),
+                },
+            ),
+            sample(hid, 2, 0.3),
+            open(vmc, TransportOrigin::Vmc),
+            WorldInput::Ingress(IngressEvent::TrackerRegistered {
+                channel: vmc,
+                identity: TrackerIdentity::Ephemeral {
+                    origin: EphemeralOrigin::Vmc,
+                    name: "RightLowerLeg".into(),
+                },
+                meta: TrackerHardwareMeta {
+                    intended_role: Some(Bone::RightLowerLeg),
+                    ..Default::default()
+                },
+            }),
+            sample(vmc, 2, -0.2),
+            command(2, flag("vrcEnabled", true)),
+            command(3, flag("vmcEnabled", true)),
+        ],
+    );
+    let status = rig.core.calibration_status();
+    assert_eq!(
+        status.tracked_physical_bones,
+        1 << Bone::LeftLowerLeg.index()
+    );
+    assert!(!status.driver_connected);
+    assert_eq!(rig.route(Bone::LeftFoot), ROUTE_VRCHAT | ROUTE_VMC);
+    assert_eq!(rig.route(Bone::RightFoot), ROUTE_VMC); // A loopback shin is not a candidate.
+    assert_eq!(rig.route(Bone::RightLittleToe), ROUTE_VRCHAT | ROUTE_VMC);
+    assert_eq!(rig.route(Bone::LeftIndexDistal), ROUTE_VMC);
+
+    // Merely opening the driver transport changes output priority; it supplies no trackers.
+    rig.advance(4, [open(driver, TransportOrigin::Driver)]);
+    assert!(rig.core.calibration_status().driver_connected);
+    assert_eq!(rig.route(Bone::LeftFoot), ROUTE_DRIVER | ROUTE_VMC);
+    rig.advance(6, [command(4, flag("driverEnabled", false))]);
+    assert_eq!(rig.route(Bone::LeftFoot), ROUTE_VRCHAT | ROUTE_VMC);
+    rig.advance(8, [command(5, flag("driverEnabled", true))]);
+    assert_eq!(rig.route(Bone::LeftFoot), ROUTE_DRIVER | ROUTE_VMC);
+    rig.advance(10, [close(driver)]);
+    assert!(!rig.core.calibration_status().driver_connected);
+    assert_eq!(rig.route(Bone::LeftFoot), ROUTE_VRCHAT | ROUTE_VMC);
+    rig.advance(12, [close(hid)]);
+    assert_eq!(rig.core.calibration_status().tracked_physical_bones, 0);
+    assert_eq!(rig.route(Bone::LeftFoot), ROUTE_VMC);
+}
+
+#[test]
+fn settings_switch_and_manual_edits_republish_routes_without_tracker_events() {
+    let mut rig = Rig::new();
+    let manual = SettingsProfile::from_json(
+        r#"{
+        "version":2, "vrcOscConfig":{"enabled":true},
+        "boneRoutingConfig":{"automatic":false,"manualRoutes":{"HIP":["VRC_OSC"]}}
+    }"#,
+    )
+    .unwrap();
+    rig.core.register_settings_profile("manual".into(), manual);
+    rig.advance(
+        0,
+        [command(1, Command::SwitchSettingsProfile("manual".into()))],
+    );
+    assert_eq!(rig.route(Bone::Hip), ROUTE_VRCHAT);
+    let out = rig.edit(
+        2,
+        Command::SetBoneRouting {
+            bones: Box::new([Bone::LeftUpperArm]),
+            output: RoutingOutput::VrChat,
+            enabled: true,
+            epoch: ProfileEpoch(1),
+        },
+    );
+    assert_eq!(
+        saved(&out)
+            .settings()
+            .manual_routes()
+            .get(&Bone::LeftUpperArm),
+        Some(&ROUTE_VRCHAT)
+    );
+    assert_eq!(rig.route(Bone::LeftUpperArm), ROUTE_VRCHAT);
+    rig.advance(4, [command(10, flag("automaticRouting", true))]);
+    assert_eq!(rig.route(Bone::LeftUpperArm), 0);
+    assert_eq!(rig.route(Bone::Hip), 0);
+    assert_eq!(rig.route(Bone::LeftBigToe), ROUTE_VRCHAT);
+}
+
+#[test]
+fn keybind_warning_and_avatar_commands_save_the_selected_settings() {
+    let mut rig = Rig::new();
+    rig.edit(
+        1,
+        Command::SetKeybind {
+            id: "YAW_RESET".into(),
+            binding: "CTRL+F8".into(),
+            delay_secs: 0.75,
+        },
+    );
+    rig.edit(
+        2,
+        Command::SetVrcWarningMuted {
+            id: "shoulderTrackingOk".into(),
+            muted: true,
+        },
+    );
+    let vrm = r#"{"asset":{"version":"2.0"},"extensionsUsed":["VRMC_vrm"]}"#;
+    let out = rig.edit(
+        3,
+        Command::SetVmcVrmJson {
+            vrm_json: Some(vrm.into()),
+            epoch: ProfileEpoch(0),
+        },
+    );
+    let settings = saved(&out).settings();
+    let yaw = settings
+        .keybinds()
+        .into_iter()
+        .find(|key| key.id == "YAW_RESET")
+        .unwrap();
+    assert_eq!((yaw.binding.as_str(), yaw.delay_secs), ("CTRL+F8", 0.75));
+    assert!(settings.vrc_warning_muted("shoulderTrackingOk"));
+    assert_eq!(settings.vmc_vrm_json(), Some(vrm));
+}
+
+#[test]
+fn height_and_measurement_edits_update_saved_and_solved_geometry() {
+    let mut rig = Rig::new();
+    let epoch = ProfileEpoch(0);
+    let height = 1.78;
+    let out = rig.edit(
+        100,
+        Command::SetUserEyeHeight {
+            eye_height_metres: height,
+            epoch,
+        },
+    );
+    assert_eq!(saved(&out).user().user_height, height);
+    let defaults = SkeletonProportions::for_eye_height(Metres(height));
+    let span = |out: &Collect, bone: Bone| {
+        let pose = out.poses.last().unwrap().bones[bone.index()];
+        pose.head.distance(pose.tail)
+    };
+    assert!((span(&out, Bone::Neck) - defaults.neck).abs() < 1e-5);
+    let out = rig.edit(
+        200,
+        Command::SetBoneProportions {
+            updates: Box::new([("UPPER_ARM".into(), 0.36)]),
+            reset_to_defaults: false,
+            epoch,
+        },
+    );
+    assert_eq!(saved(&out).user().proportions["UPPER_ARM"], 0.36);
+    assert!((span(&out, Bone::LeftUpperArm) - 0.36).abs() < 1e-5);
+    let out = rig.edit(
+        300,
+        Command::SetBoneProportions {
+            updates: Box::new([]),
+            reset_to_defaults: true,
+            epoch,
+        },
+    );
+    assert!((span(&out, Bone::LeftUpperArm) - defaults.upper_arm).abs() < 1e-5);
+}
+
+#[test]
+fn late_profile_edits_cannot_overwrite_a_newly_selected_profile() {
+    let mut rig = Rig::new();
+    let epoch = rig.core.project_overview().profile_epoch;
+    rig.core
+        .register_settings_profile("other".into(), SettingsProfile::default());
+    rig.advance(
+        0,
+        [command(1, Command::SwitchSettingsProfile("other".into()))],
+    );
+    let accepted = rig.core.project_overview().accepted_revision;
+    let edits = [
+        Command::SetBoneRouting {
+            bones: Box::new([Bone::RightHand]),
+            output: RoutingOutput::Driver,
+            enabled: true,
+            epoch,
+        },
+        Command::SetVmcVrmJson {
+            vrm_json: Some("{}".into()),
+            epoch,
+        },
+        Command::SetUserEyeHeight {
+            eye_height_metres: 1.7,
+            epoch,
+        },
+        Command::SetBoneProportions {
+            updates: Box::new([("HIP".into(), 0.12)]),
+            reset_to_defaults: false,
+            epoch,
+        },
+    ];
+    let out = rig.advance(
+        2,
+        edits
+            .into_iter()
+            .enumerate()
+            .map(|(i, edit)| command(i as u64 + 2, edit)),
+    );
+    for ticket in 2..=5 {
+        assert_eq!(reply(&out, ticket), Err(CommandError::StaleEpoch));
+    }
+    assert_eq!(rig.core.project_overview().accepted_revision, accepted);
+    assert!(
+        !out.effects
+            .iter()
+            .any(|effect| matches!(effect, EngineEffect::ScheduleSave { .. }))
+    );
+}
+
+#[test]
+fn kneeling_toggle_and_reset_persist_without_recording_the_default() {
+    let mut rig = Rig::new();
+    let pose = StayAlignedPreset::Kneeling;
+    let out = rig.edit(
+        1,
+        Command::SetStayAlignedPoseEnabled {
+            pose,
+            enabled: false,
+        },
+    );
+    let config = saved(&out).user().stay_aligned_poses["KNEELING"];
+    assert!(!config.enabled && !config.recorded);
+    let out = rig.edit(2, Command::ResetStayAlignedPose { pose });
+    assert!(
+        !saved(&out)
+            .user()
+            .stay_aligned_poses
+            .contains_key("KNEELING")
+    );
+}
+
+fn driver_tracker(ch: LiveChannel, name: &str, bone: Bone) -> WorldInput {
+    registered(
+        ch,
+        HardwareTrackerId::Driver {
+            hardware_id: name.into(),
+        },
+        Some(bone),
+    )
+}
+
+fn positioned(
+    ch: LiveChannel,
+    at: u64,
+    height: f32,
+    rotation: Rotation<WorldSpace, WorldSpace>,
+) -> WorldInput {
+    WorldInput::Ingress(IngressEvent::Sample {
+        channel: ch,
+        sample: RawSample {
+            captured_at: CaptureTime(ms(at)),
+            pose_time: PoseTime(ms(at)),
+            position: Some(Point::new(0.0, height, 0.0)),
+            rotation: Some(RawRotation::from_wire_xyzw(rotation.xyzw())),
+            accel_mps2: None,
+            mag_ut: None,
+        },
+    })
+}
+
+#[test]
+fn height_status_tracks_cancel_and_a_fresh_measurement_from_floor_to_headset() {
+    let mut rig = Rig::new();
+    let head = channel(1, 0);
+    let hand = channel(1, 1);
+    rig.advance(
+        0,
+        [
+            open(head, TransportOrigin::Driver),
+            driver_tracker(head, "HMD", Bone::Head),
+            driver_tracker(hand, "controller-left", Bone::LeftHand),
+            command(1, Command::StartHeightCalibration),
+        ],
+    );
+    assert_eq!(
+        rig.core.calibration_status().height_status,
+        HeightCalibrationStatus::RecordingFloor
+    );
+    rig.advance(1, [command(2, Command::CancelHeightCalibration)]);
+    let status = rig.core.calibration_status();
+    assert_eq!(status.height_status, HeightCalibrationStatus::None);
+    assert_eq!(status.height_result_metres, None);
+    rig.advance(2, [command(3, Command::StartHeightCalibration)]);
+    let down = Rotation::from_two_vectors(Vector::Z.scale(-1.0), Vector::Y.scale(-1.0));
+    for at in (16..=320).step_by(16) {
+        rig.advance(at, [positioned(hand, at, 0.05, down)]);
+    }
+    assert_eq!(
+        rig.core.calibration_status().height_status,
+        HeightCalibrationStatus::WaitingForRise
+    );
+    for at in (336..=944).step_by(16) {
+        rig.advance(at, [positioned(head, at, 1.7, Rotation::IDENTITY)]);
+    }
+    let status = rig.core.calibration_status();
+    assert_eq!(status.height_status, HeightCalibrationStatus::Done);
+    assert!((status.height_result_metres.unwrap() - 1.65).abs() < 1e-5);
+}
+
+#[test]
+fn step_mounting_can_be_cancelled_during_the_wait_for_movement() {
+    let mut rig = Rig::new();
+    let head = channel(1, 0);
+    rig.advance(
+        0,
+        [
+            open(head, TransportOrigin::Driver),
+            driver_tracker(head, "HMD", Bone::Head),
+            positioned(head, 0, 1.7, Rotation::IDENTITY),
+            command(1, Command::Reset(ResetKind::Full)),
+        ],
+    );
+    assert!(rig.core.calibration_status().mounting_available);
+    rig.advance(2, [command(2, Command::Reset(ResetKind::MountingStep))]);
+    let status = rig.core.calibration_status();
+    assert_eq!(status.step_mounting_lifecycle, ResetLifecycle::Running);
+    assert_eq!(
+        status.step_mounting_status,
+        StepMountingStatus::WaitingForMovement
+    );
+    rig.advance(4, [command(3, Command::CancelStepMounting)]);
+    let status = rig.core.calibration_status();
+    assert_eq!(status.step_mounting_lifecycle, ResetLifecycle::Canceled);
+    assert_eq!(status.step_mounting_status, StepMountingStatus::None);
+}
+
+#[test]
+fn rejected_recordings_publish_a_distinct_failed_attempt() {
+    let mut rig = Rig::new();
+    assert!(
+        rig.core
+            .calibration_status()
+            .stay_aligned_recording
+            .is_none()
+    );
+    let mut previous = None;
+    for (at, pose) in [
+        (1, StayAlignedPreset::Standing),
+        (2, StayAlignedPreset::SittingChair),
+    ] {
+        let out = rig.advance(at, [command(at, Command::StayAlignedRecordPose { pose })]);
+        assert!(matches!(
+            reply(&out, at),
+            Err(CommandError::Precondition(_))
+        ));
+        let state = rig
+            .core
+            .calibration_status()
+            .stay_aligned_recording
+            .unwrap();
+        assert_eq!(state.pose, pose);
+        assert!(matches!(state.phase, StayAlignedRecordingPhase::Failed(_)));
+        assert!(previous.is_none_or(|id| id < state.id));
+        previous = Some(state.id);
+    }
+}

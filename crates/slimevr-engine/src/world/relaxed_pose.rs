@@ -5,7 +5,9 @@ use slimevr_solver::{RelaxedPose, RelaxedPoses, YawMotion};
 use slimevr_state::{StayAlignedPoseConfig, UserProfile};
 
 use super::{Orientation, World};
-use crate::{EngineEffect, EngineSink, JobProgress};
+use crate::{
+    EngineEffect, EngineSink, JobProgress, StayAlignedRecordingPhase, StayAlignedRecordingState,
+};
 
 const COUNTDOWN: Duration = Duration::from_secs(3);
 const TIMEOUT: Duration = Duration::from_secs(13);
@@ -24,10 +26,40 @@ const UPPER: [Bone; 6] = [
     Bone::Hip,
 ];
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug)]
 pub(super) struct Recording {
+    id: u64,
     pose: StayAlignedPreset,
     started: MonoTime,
+    status: JobProgress,
+}
+
+impl Recording {
+    pub(super) fn snapshot(&self) -> StayAlignedRecordingState {
+        StayAlignedRecordingState {
+            id: self.id,
+            pose: self.pose,
+            phase: match &self.status {
+                JobProgress::Running { .. } => StayAlignedRecordingPhase::Running,
+                JobProgress::Completed => StayAlignedRecordingPhase::Completed,
+                JobProgress::Cancelled => StayAlignedRecordingPhase::Cancelled,
+                JobProgress::Failed(reason) => {
+                    StayAlignedRecordingPhase::Failed(Some(reason.to_string()))
+                }
+            },
+        }
+    }
+
+    fn running(&self) -> bool {
+        matches!(self.status, JobProgress::Running { .. })
+    }
+
+    fn publish(&self, sink: &mut impl EngineSink) {
+        sink.on_effect(EngineEffect::RelaxedPoseRecording {
+            pose: self.pose,
+            status: self.status.clone(),
+        });
+    }
 }
 
 pub(super) fn configured(user: &UserProfile) -> RelaxedPoses {
@@ -60,6 +92,28 @@ impl World {
         pose: StayAlignedPreset,
         sink: &mut impl EngineSink,
     ) -> Result<(), CommandError> {
+        self.cancel_recording(sink);
+        let id = self.relaxed_recording.as_ref().map_or(1, |r| r.id + 1);
+        let ready = self.recording_ready();
+        let status = match ready {
+            Ok(()) => JobProgress::Running { pct: 0 },
+            Err(reason) => JobProgress::Failed(reason.into()),
+        };
+        let recording = Recording {
+            id,
+            pose,
+            started: at,
+            status,
+        };
+        recording.publish(sink);
+        self.relaxed_recording = Some(recording);
+        if ready.is_err() {
+            self.changed();
+        }
+        ready.map_err(CommandError::Precondition)
+    }
+
+    fn recording_ready(&self) -> Result<(), &'static str> {
         if !LEGS
             .into_iter()
             .all(|bone| self.orientations[bone.index()].is_some())
@@ -67,9 +121,7 @@ impl World {
                 .into_iter()
                 .any(|bone| self.orientations[bone.index()].is_some())
         {
-            return Err(CommandError::Precondition(
-                "upper body and all four leg trackers are required",
-            ));
+            return Err("upper body and all four leg trackers are required");
         }
         if self
             .trackers
@@ -81,30 +133,22 @@ impl World {
                     .is_some_and(|status| status.needs_full_reset || status.needs_mounting_reset)
             })
         {
-            return Err(CommandError::Precondition(
-                "trackers must be calibrated before recording a relaxed pose",
-            ));
+            return Err("trackers must be calibrated before recording a relaxed pose");
         }
-        self.cancel_recording(sink);
-        self.relaxed_recording = Some(Recording { pose, started: at });
-        sink.on_effect(EngineEffect::RelaxedPoseRecording {
-            pose,
-            status: JobProgress::Running { pct: 0 },
-        });
         Ok(())
     }
 
-    pub(super) fn cancel_recording(&mut self, sink: &mut impl EngineSink) {
-        if let Some(recording) = self.relaxed_recording.take() {
-            sink.on_effect(EngineEffect::RelaxedPoseRecording {
-                pose: recording.pose,
-                status: JobProgress::Cancelled,
-            });
-        }
+    pub(super) fn cancel_recording(&mut self, sink: &mut impl EngineSink) -> bool {
+        let Some(recording) = self.relaxed_recording.as_mut().filter(|r| r.running()) else {
+            return false;
+        };
+        recording.status = JobProgress::Cancelled;
+        recording.publish(sink);
+        true
     }
 
     pub(super) fn advance_recording(&mut self, at: MonoTime, sink: &mut impl EngineSink) -> bool {
-        let Some(recording) = self.relaxed_recording else {
+        let Some(recording) = self.relaxed_recording.as_ref().filter(|r| r.running()) else {
             return false;
         };
         let elapsed = at.checked_since(recording.started).unwrap_or_default();
@@ -112,12 +156,9 @@ impl World {
             return false;
         }
         let outcome = if let Some(config) = self.measure_pose(recording.pose) {
-            let key = match recording.pose {
-                StayAlignedPreset::Standing => "STANDING",
-                StayAlignedPreset::SittingChair => "SITTING",
-                StayAlignedPreset::FlatGround => "FLAT",
-            };
-            self.user.stay_aligned_poses.insert(key.into(), config);
+            self.user
+                .stay_aligned_poses
+                .insert(recording.pose.config_key().into(), config);
             self.relaxed = configured(&self.user);
             JobProgress::Completed
         } else if elapsed >= TIMEOUT {
@@ -126,11 +167,15 @@ impl World {
             return false;
         };
         let saved = matches!(outcome, JobProgress::Completed);
-        self.relaxed_recording = None;
-        sink.on_effect(EngineEffect::RelaxedPoseRecording {
-            pose: recording.pose,
-            status: outcome,
-        });
+        let recording = self
+            .relaxed_recording
+            .as_mut()
+            .expect("recording is running");
+        recording.status = outcome;
+        recording.publish(sink);
+        if !saved {
+            self.changed();
+        }
         saved
     }
 
@@ -176,6 +221,13 @@ impl World {
                 && shins_up
             {
                 target == StayAlignedPreset::SittingChair
+            } else if [left_upper, right_upper]
+                .into_iter()
+                .all(|f| matches!(f, Facing::Up | Facing::FrontUp))
+                && left_lower == Facing::FrontDown
+                && right_lower == Facing::FrontDown
+            {
+                target == StayAlignedPreset::Kneeling
             } else {
                 target == StayAlignedPreset::FlatGround
                     && (upright || upper().all(|facing| facing == Facing::FrontUp))
@@ -211,6 +263,7 @@ enum Facing {
     Up,
     Down,
     FrontUp,
+    FrontDown,
     Other,
 }
 
@@ -223,7 +276,7 @@ fn facing(rotation: Orientation) -> Facing {
     } else if z < 0.0 {
         Facing::FrontUp
     } else {
-        Facing::Other
+        Facing::FrontDown
     }
 }
 

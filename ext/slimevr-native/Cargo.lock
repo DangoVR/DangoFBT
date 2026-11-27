@@ -2858,6 +2858,8 @@ dependencies = [
  "serde_json",
  "slimevr-domain",
  "slimevr-host",
+ "slimevr-protocol",
+ "slimevr-solver",
  "slimevr-state",
  "slimevr-viewport",
 ]

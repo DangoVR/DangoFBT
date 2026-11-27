@@ -72,11 +72,11 @@ export function createCalibrationAction() {
 
 export type MountingAvailability = "Available" | "NeedsFullReset" | "NoTrackers" | "NeedsPositionalHead";
 
-export function mountingBlocker(availability: MountingAvailability | undefined) {
+export function mountingBlocker(availability: MountingAvailability | undefined, t?: (key: string) => string) {
   switch (availability) {
-    case "NeedsFullReset": return "Stand upright, look straight ahead, and run a full reset before starting mounting calibration.";
-    case "NoTrackers": return "Connect and assign at least one active tracker before calibrating mounting.";
-    case "NeedsPositionalHead": return "Step mounting requires a headset or head tracker with position tracking.";
+    case "NeedsFullReset": return t ? t("calibration-mounting-blocker-full_reset") : "Stand upright, look straight ahead, and run a full reset before starting mounting calibration.";
+    case "NoTrackers": return t ? t("calibration-mounting-blocker-no_trackers") : "Connect and assign at least one active tracker before calibrating mounting.";
+    case "NeedsPositionalHead": return t ? t("calibration-mounting-blocker-positional_head") : "Step mounting requires a headset or head tracker with position tracking.";
     default: return null;
   }
 }
@@ -89,7 +89,7 @@ export function MountingPreparation(props: {
 }) {
   return (
     <View class="gap-2">
-      <If when={mountingBlocker(props.availability)}>
+      <If when={mountingBlocker(props.availability, props.store.t)}>
         {(blocker) => <Text class="text-muted-foreground">{blocker()}</Text>}
       </If>
       <If when={props.availability === undefined || props.availability === "NeedsFullReset"}>

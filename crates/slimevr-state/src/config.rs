@@ -15,6 +15,9 @@ use slimevr_domain::{
 use crate::PersistentSnapshot;
 use crate::codec::{self, Object, ParseError, Value};
 
+mod profile_controls;
+pub use profile_controls::KeybindConfig;
+
 const GLOBAL_FILE: &str = "global.json";
 const DEVICES_FILE: &str = "devices.json";
 const UI_PREFERENCES_FILE: &str = "ui_preferences.json";
@@ -751,41 +754,54 @@ impl SettingsProfile {
 
     /// Persistent names, including any written by a newer server.
     pub fn muted_checklist_steps(&self) -> Vec<String> {
-        self.fields["mutedChecklistSteps"]
-            .as_array()
-            .expect("validated mute set")
-            .iter()
-            .map(|value| value.as_str().expect("validated step name").to_owned())
+        self.muted_ids("mutedChecklistSteps")
+            .map(str::to_owned)
             .collect()
     }
 
     pub fn checklist_step_muted(&self, step: &str) -> bool {
-        self.fields["mutedChecklistSteps"]
-            .as_array()
-            .expect("validated mute set")
-            .iter()
-            .any(|item| item.as_str() == Some(step))
+        self.muted_ids("mutedChecklistSteps").any(|id| id == step)
     }
 
     pub fn mute_checklist_step(&mut self, step: &str) {
-        if !self.checklist_step_muted(step) {
-            self.muted_steps_mut().push(step.into());
-        }
+        self.set_muted_id("mutedChecklistSteps", step, true);
     }
 
     pub fn unmute_checklist_step(&mut self, step: &str) {
-        self.muted_steps_mut()
-            .retain(|item| item.as_str() != Some(step));
+        self.set_muted_id("mutedChecklistSteps", step, false);
     }
 
-    fn muted_steps_mut(&mut self) -> &mut Vec<Value> {
-        match self.fields.get_mut("mutedChecklistSteps") {
-            Some(Value::Array(steps)) => steps,
-            _ => unreachable!("validated mute set is always an array"),
+    fn muted_ids(&self, key: &str) -> impl Iterator<Item = &str> {
+        self.fields[key]
+            .as_array()
+            .expect("validated mute list")
+            .iter()
+            .map(|item| item.as_str().expect("validated mute ID"))
+    }
+
+    fn array_mut(&mut self, key: &str) -> &mut Vec<Value> {
+        match self.fields.get_mut(key) {
+            Some(Value::Array(items)) => items,
+            _ => unreachable!("validated settings array"),
         }
     }
 
-    fn flag(&self, section: &str, key: &str) -> bool {
+    fn set_muted_id(&mut self, key: &str, id: &str, muted: bool) -> bool {
+        let items = self.array_mut(key);
+        if muted {
+            if items.iter().any(|item| item.as_str() == Some(id)) {
+                return false;
+            }
+            items.push(id.into());
+            true
+        } else {
+            let len = items.len();
+            items.retain(|item| item.as_str() != Some(id));
+            items.len() != len
+        }
+    }
+
+    pub(crate) fn flag(&self, section: &str, key: &str) -> bool {
         self.field(section, key)
             .as_bool()
             .expect("validated settings flag")
@@ -797,12 +813,16 @@ impl SettingsProfile {
             .expect("validated settings section")[key]
     }
 
-    pub(crate) fn set_field(&mut self, section: &str, key: &str, value: Value) {
+    pub(crate) fn field_mut(&mut self, section: &str, key: &str) -> &mut Value {
         self.fields
             .get_mut(section)
             .and_then(Value::as_object_mut)
-            .expect("built-in settings section")
-            .insert(key.to_owned(), value);
+            .and_then(|fields| fields.get_mut(key))
+            .expect("built-in settings field")
+    }
+
+    pub(crate) fn set_field(&mut self, section: &str, key: &str, value: Value) {
+        *self.field_mut(section, key) = value;
     }
 
     pub(crate) fn fields_mut(&mut self) -> &mut Object {
@@ -880,24 +900,7 @@ impl UserProfile {
     /// Resolves height-scaled skeleton geometry with all configured measurement overrides.
     pub fn skeleton_proportions(&self) -> SkeletonProportions {
         let mut proportions = SkeletonProportions::for_eye_height(Metres(self.user_height));
-        for (name, value) in [
-            ("NECK", &mut proportions.neck),
-            ("UPPER_CHEST", &mut proportions.upper_chest),
-            ("LOWER_CHEST", &mut proportions.lower_chest),
-            ("UPPER_WAIST", &mut proportions.upper_waist),
-            ("LOWER_WAIST", &mut proportions.lower_waist),
-            ("HIP", &mut proportions.hip),
-            ("HIPS_WIDTH", &mut proportions.hips_width),
-            ("UPPER_LEG", &mut proportions.upper_leg),
-            ("LOWER_LEG", &mut proportions.lower_leg),
-            ("FOOT_LENGTH", &mut proportions.foot_length),
-            ("FOOT_SHIFT", &mut proportions.foot_shift),
-            ("SHOULDERS_DISTANCE", &mut proportions.shoulders_distance),
-            ("SHOULDERS_WIDTH", &mut proportions.shoulders_width),
-            ("UPPER_ARM", &mut proportions.upper_arm),
-            ("LOWER_ARM", &mut proportions.lower_arm),
-            ("HAND", &mut proportions.hand),
-        ] {
+        for (name, value) in proportion_fields(&mut proportions) {
             if let Some(&configured) = self.proportions.get(name) {
                 *value = configured;
             }
@@ -983,29 +986,32 @@ impl UserProfile {
     }
 }
 
-fn proportions_at(height: f32) -> BTreeMap<String, f32> {
-    let p = SkeletonProportions::for_eye_height(Metres(height));
+fn proportion_fields(p: &mut SkeletonProportions) -> [(&'static str, &mut f32); 16] {
     [
-        ("NECK", p.neck),
-        ("UPPER_CHEST", p.upper_chest),
-        ("LOWER_CHEST", p.lower_chest),
-        ("UPPER_WAIST", p.upper_waist),
-        ("LOWER_WAIST", p.lower_waist),
-        ("HIP", p.hip),
-        ("HIPS_WIDTH", p.hips_width),
-        ("UPPER_LEG", p.upper_leg),
-        ("LOWER_LEG", p.lower_leg),
-        ("FOOT_LENGTH", p.foot_length),
-        ("FOOT_SHIFT", p.foot_shift),
-        ("SHOULDERS_DISTANCE", p.shoulders_distance),
-        ("SHOULDERS_WIDTH", p.shoulders_width),
-        ("UPPER_ARM", p.upper_arm),
-        ("LOWER_ARM", p.lower_arm),
-        ("HAND", p.hand),
+        ("NECK", &mut p.neck),
+        ("UPPER_CHEST", &mut p.upper_chest),
+        ("LOWER_CHEST", &mut p.lower_chest),
+        ("UPPER_WAIST", &mut p.upper_waist),
+        ("LOWER_WAIST", &mut p.lower_waist),
+        ("HIP", &mut p.hip),
+        ("HIPS_WIDTH", &mut p.hips_width),
+        ("UPPER_LEG", &mut p.upper_leg),
+        ("LOWER_LEG", &mut p.lower_leg),
+        ("FOOT_LENGTH", &mut p.foot_length),
+        ("FOOT_SHIFT", &mut p.foot_shift),
+        ("SHOULDERS_DISTANCE", &mut p.shoulders_distance),
+        ("SHOULDERS_WIDTH", &mut p.shoulders_width),
+        ("UPPER_ARM", &mut p.upper_arm),
+        ("LOWER_ARM", &mut p.lower_arm),
+        ("HAND", &mut p.hand),
     ]
-    .into_iter()
-    .map(|(key, value)| (key.to_owned(), value))
-    .collect()
+}
+
+fn proportions_at(height: f32) -> BTreeMap<String, f32> {
+    proportion_fields(&mut SkeletonProportions::for_eye_height(Metres(height)))
+        .into_iter()
+        .map(|(key, value)| (key.to_owned(), *value))
+        .collect()
 }
 
 /// Per-tracker preferences shared between profiles. Quaternions are stored in XYZW order.

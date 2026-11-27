@@ -78,23 +78,23 @@ export function VrModePage(props: VrModePageProps) {
     <View testID="vr-mode-page" class="min-h-0 flex-1">
       <Scroll class="min-h-0 flex-1" contentClass="min-h-full gap-3 p-3">
         <View class="flex-row flex-wrap items-center justify-between gap-2">
-          <Text role="header" class="text-lg font-semibold text-foreground">VR Mode</Text>
+          <Text role="header" class="text-lg font-semibold text-foreground">{props.store.t("navbar-vr_mode")}</Text>
           <Button
             role="link" variant="ghost" size="lg" class="min-h-12 min-w-12" icon="checklist"
             label={props.store.t("tracking_checklist")}
             onPress={() => props.router.navigate("/checklist")}
           />
         </View>
-        <View class="flex-row flex-wrap items-center gap-2" accessibilityLabel="Tracker status summary">
+        <View class="flex-row flex-wrap items-center gap-2" accessibilityLabel={props.store.t("vr_mode-status_summary")}>
           <If when={props.store.trackerKeys().length > 0} else={<Text class="text-muted-foreground">{props.store.t("home-no_trackers-title")}</Text>}>
             <Badge status="ok" label={`${props.store.t("tracker-status-ok")}: ${trackerStatus().online}`} />
             <Badge status="sleeping" label={`${props.store.t("tracker-status-sleeping")}: ${trackerStatus().sleeping}`} />
-            <Badge status="disconnected" label={`Unavailable: ${trackerStatus().unavailable}`} />
+            <Badge status="disconnected" label={props.store.t("vr_mode-unavailable_count", { count: trackerStatus().unavailable })} />
           </If>
         </View>
         <View class="min-h-56 flex-1 overflow-hidden rounded-(--radius) bg-background">
           {renderSkeleton()
-            ?? <View class="min-h-56 items-center justify-center p-4"><Text class="text-muted-foreground">Skeleton preview unavailable</Text></View>}
+            ?? <View class="min-h-56 items-center justify-center p-4"><Text class="text-muted-foreground">{props.store.t("sidebar-skeleton-unavailable")}</Text></View>}
         </View>
         <ResetActionBar
           t={props.store.t}
@@ -130,8 +130,8 @@ export function VrModePage(props: VrModePageProps) {
         <Text role="header" class="font-semibold">{props.store.t("bvh-save_title")}</Text>
         <Input
           class="min-h-12 min-w-12"
-          accessibilityLabel="BVH file path"
-          placeholder="BVH file path"
+          accessibilityLabel={props.store.t("bvh-save_path")}
+          placeholder={props.store.t("bvh-save_path")}
           value={bvhPath()}
           autoCapitalize="none"
           autoCorrect={false}

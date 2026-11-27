@@ -176,7 +176,7 @@ export function OnboardingRouter(props: OnboardingRouterProps) {
       await props.onComplete(outcome);
       if (route() === current) props.router.navigate("/", { replace: true });
     } catch {
-      failure.set("Could not save setup. Try again.");
+      failure.set(t("onboarding-save_error"));
     }
   };
   const finish = async () => {
@@ -210,7 +210,7 @@ export function OnboardingRouter(props: OnboardingRouterProps) {
       });
       if (choice.action === "skip") await complete({ kind: "skipped" });
     } catch {
-      failure.set("Could not open the setup confirmation.");
+      failure.set(t("onboarding-confirm_error"));
     } finally {
       busy.set(false);
     }
@@ -232,7 +232,7 @@ export function OnboardingRouter(props: OnboardingRouterProps) {
       if (choice.action === "continue") navigate("/onboarding/trackers-assign");
       if (choice.action === "more") navigate("/onboarding/quiz/slime-set");
     } catch {
-      failure.set("Could not open the tracker setup confirmation.");
+      failure.set(t("onboarding-confirm_error"));
     } finally {
       busy.set(false);
     }

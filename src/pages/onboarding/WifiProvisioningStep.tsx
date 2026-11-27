@@ -75,14 +75,14 @@ export function WifiProvisioningStep(props: { store: EngineStore; router: AppRou
   };
 
   const statusLabel = () => {
-    if (!props.provisionWifi) return "USB Wi-Fi provisioning is unavailable in this session.";
+    if (!props.provisionWifi) return t("onboarding-wifi-unavailable");
     const current = state();
     switch (current.kind) {
       case "idle": return t("onboarding-connect_tracker-waiting_first_desc");
       case "done": return t("onboarding-connect_tracker-connection_status-done");
       case "pending": return t(`onboarding-connect_tracker-connection_status-${current.phase}`);
       case "error": return current.code ? t(`onboarding-connect_tracker-connection_status-${current.code}`)
-        : "Could not configure the tracker over USB.";
+        : t("onboarding-wifi-generic_error");
     }
   };
   const errorHelp = () => {
@@ -129,7 +129,7 @@ export function WifiProvisioningStep(props: { store: EngineStore; router: AppRou
               disabled={pending() || !props.provisionWifi}
             />
             <If when={!passwordValid()}>
-              <Text class="text-destructive">Enter at least 8 bytes, or leave the password empty for an open network.</Text>
+              <Text class="text-destructive">{t("onboarding-wifi-password_min")}</Text>
             </If>
             <Button
               variant="primary"

@@ -1,15 +1,19 @@
 import { batch, cleanup, computed, Scroll, signal, Text, View } from "nsh";
+import type { Translate } from "../../store";
 import { Badge, Button, Card, CardDescription, CardTitle, Input, Progress, Select, Switch } from "../../ui";
 import { FirmwareProgress, firmwareTransportLabel } from "./FirmwareProgress";
 import { firmwareTargetKey, type FirmwareArtifact, type FirmwareBuildProgress, type FirmwareToolBackend, type TransferProgress } from "./firmwareBackend";
 
 export interface FirmwareToolPageProps {
   backend?: FirmwareToolBackend;
+  t?: Translate;
 }
 
 const steps = [
-  { id: "configure", title: "Configure" }, { id: "build", title: "Build" },
-  { id: "target", title: "Choose device" }, { id: "flash", title: "Flash" },
+  { id: "configure", title: "Configure", key: "firmware-tool-step-configure" },
+  { id: "build", title: "Build", key: "firmware-tool-step-build" },
+  { id: "target", title: "Choose device", key: "firmware-tool-step-target" },
+  { id: "flash", title: "Flash", key: "firmware-tool-step-flash" },
 ] as const;
 type WizardStep = (typeof steps)[number]["id"];
 const buildLabels: Record<FirmwareBuildProgress["stage"], string> = {
@@ -18,6 +22,7 @@ const buildLabels: Record<FirmwareBuildProgress["stage"], string> = {
 
 /** Build a board-specific image and transfer it to a compatible device using the native host. */
 export function FirmwareToolPage(props: FirmwareToolPageProps) {
+  const tr = (key: string, fallback: string) => props.t ? props.t(key) : fallback;
   const step = signal<WizardStep>("configure");
   const sourceId = signal<string | null>(null);
   const boardId = signal<string | null>(null);
@@ -54,9 +59,9 @@ export function FirmwareToolPage(props: FirmwareToolPageProps) {
   const targets = computed(() => {
     const built = artifact();
     return built ? (props.backend?.targets(built.boardId) ?? []).filter((entry) =>
-      entry.boardId === built.boardId || (entry.method === "serial" && entry.boardId === null)) : [];
+      entry.boardId === built.boardId || entry.boardId === null) : [];
   });
-  const targetItems = computed(() => targets().map((entry) => ({ value: firmwareTargetKey(entry), title: `${entry.label} · ${firmwareTransportLabel(entry)}` })));
+  const targetItems = computed(() => targets().map((entry) => ({ value: firmwareTargetKey(entry), title: `${entry.label} · ${firmwareTransportLabel(entry, props.t)}` })));
   const target = computed(() => targets().find((entry) => firmwareTargetKey(entry) === targetId()));
   const wantsWifi = () => target()?.method === "serial" && wifiEnabled();
   const canFlash = () => !!artifact() && !!target() && (!wantsWifi() || wifiSsid().trim().length > 0);
@@ -168,48 +173,48 @@ export function FirmwareToolPage(props: FirmwareToolPageProps) {
 
   return (
     <Scroll testID="firmware-tool-page" class="min-h-0 flex-1" contentClass="gap-4 pb-4">
-      <Text class="text-sm text-muted-foreground">Build firmware for your tracker’s board and IMU, then flash it over a supported connection.</Text>
-      <If when={props.backend} else={<Text class="text-sm text-muted-foreground">Firmware building and flashing are unavailable on this host.</Text>}>
+      <Text class="text-sm text-muted-foreground">{tr("firmware-tool-intro", "Build firmware for your tracker’s board and IMU, then flash it over a supported connection.")}</Text>
+      <If when={props.backend} else={<Text class="text-sm text-muted-foreground">{tr("firmware-tool-unavailable", "Firmware building and flashing are unavailable on this host.")}</Text>}>
         <View class="flex-row flex-wrap items-center gap-2">
           <Each of={steps} key={(entry) => entry.id}>
             {(entry, index) => (
-              <Badge label={`${index() + 1}. ${entry().title}${index() === stepIndex() ? " (current)" : ""}`}
+              <Badge label={`${index() + 1}. ${tr(entry().key, entry().title)}${index() === stepIndex() ? ` ${tr("firmware-tool-current", "(current)")}` : ""}`}
                 status={index() < stepIndex() || (entry().id === "flash" && flashProgress().stage === "complete" && step() === "flash") ? "ok" : index() === stepIndex() ? "info" : undefined} />
             )}
           </Each>
         </View>
         <If when={step() === "configure"}>
           <Card class="gap-3">
-            <CardTitle>Board and IMU</CardTitle>
-            <If when={catalog()?.status === "loading"}><CardDescription>Loading firmware sources…</CardDescription></If>
+            <CardTitle>{tr("firmware-tool-board_imu", "Board and IMU")}</CardTitle>
+            <If when={catalog()?.status === "loading"}><CardDescription>{tr("firmware-tool-loading_sources", "Loading firmware sources…")}</CardDescription></If>
             <If when={catalogError()}>
               <Text class="text-sm text-destructive">{catalogError()}</Text>
-              <Button variant="secondary" class="self-start" label="Reload firmware sources" busy={busy()} onPress={refreshCatalog} />
+              <Button variant="secondary" class="self-start" label={tr("firmware-tool-reload_sources", "Reload firmware sources")} busy={busy()} onPress={refreshCatalog} />
             </If>
             <If when={catalog()?.status === "ready"}>
-              <If when={sources().length === 0}><CardDescription>No firmware sources are available.</CardDescription></If>
-              <Text class="text-sm text-foreground">Firmware source</Text>
-              <Select accessibilityLabel="Firmware source" value={sourceId()} items={sourceItems()} placeholder="Choose a firmware source"
+              <If when={sources().length === 0}><CardDescription>{tr("firmware-tool-no_sources", "No firmware sources are available.")}</CardDescription></If>
+              <Text class="text-sm text-foreground">{tr("firmware_tool-select_source-firmware", "Firmware source")}</Text>
+              <Select accessibilityLabel={tr("firmware_tool-select_source-firmware", "Firmware source")} value={sourceId()} items={sourceItems()} placeholder={tr("firmware-tool-choose_source", "Choose a firmware source")}
                 disabled={sourceItems().length === 0} onChange={({ value }) => chooseSource(value)} />
-              <Text class="text-sm text-foreground">Board</Text>
-              <Select accessibilityLabel="Board" value={boardId()} items={boardItems()} placeholder="Choose your board"
+              <Text class="text-sm text-foreground">{tr("firmware_tool-select_source-board_type", "Board")}</Text>
+              <Select accessibilityLabel={tr("firmware_tool-select_source-board_type", "Board")} value={boardId()} items={boardItems()} placeholder={tr("firmware-tool-choose_board", "Choose your board")}
                 disabled={boardItems().length === 0} onChange={({ value }) => chooseBoard(value)} />
               <If when={imuItems().length > 0}>
-                <Text class="text-sm text-foreground">IMU</Text>
-                <Select accessibilityLabel="IMU" value={imuId()} items={imuItems()} placeholder="Choose an IMU"
+                <Text class="text-sm text-foreground">{tr("tracker-infos-imu", "IMU")}</Text>
+                <Select accessibilityLabel={tr("tracker-infos-imu", "IMU")} value={imuId()} items={imuItems()} placeholder={tr("firmware-tool-choose_imu", "Choose an IMU")}
                   onChange={({ value }) => imuId.set(value)} />
               </If>
-              <Button class="self-start" label="Build firmware" disabled={!canBuild()} onPress={build} />
+              <Button class="self-start" label={tr("firmware-tool-build_button", "Build firmware")} disabled={!canBuild()} onPress={build} />
             </If>
           </Card>
         </If>
         <If when={step() === "build"}>
           <Card class="gap-3">
-            <CardTitle>Build firmware</CardTitle>
+            <CardTitle>{tr("firmware-tool-build_button", "Build firmware")}</CardTitle>
             <If when={busy()} else={(
               <View class="flex-row flex-wrap gap-2">
-                <Button variant="ghost" label="Back to configuration" onPress={() => step.set("configure")} />
-                <Button label="Retry build" disabled={!canBuild()} onPress={build} />
+                <Button variant="ghost" label={tr("firmware-tool-back_configure", "Back to configuration")} onPress={() => step.set("configure")} />
+                <Button label={tr("firmware-tool-retry_build", "Retry build")} disabled={!canBuild()} onPress={build} />
               </View>
             )}>
               <Progress value={buildProgress().percent} accessibilityLabel={buildLabels[buildProgress().stage]}>
@@ -220,52 +225,52 @@ export function FirmwareToolPage(props: FirmwareToolPageProps) {
         </If>
         <If when={step() === "target"}>
           <Card class="gap-3">
-            <CardTitle>Choose a device</CardTitle>
-            <CardDescription>Built image: {artifact()?.label}</CardDescription>
+            <CardTitle>{tr("firmware-tool-choose_device", "Choose a device")}</CardTitle>
+            <CardDescription>{props.t ? props.t("firmware-tool-built_image", { label: artifact()?.label ?? "" }) : `Built image: ${artifact()?.label}`}</CardDescription>
             <If when={targets().length === 0}>
-              <CardDescription>No compatible target found. Connect your board by USB or power on an eligible OTA tracker.</CardDescription>
+              <CardDescription>{tr("firmware-tool-no_targets", "No compatible target found. Connect your board by USB or power on an eligible OTA tracker.")}</CardDescription>
             </If>
-            <Select accessibilityLabel="Flash target" items={targetItems()} value={targetId()} placeholder="Choose a device"
+            <Select accessibilityLabel={tr("firmware-tool-choose_device", "Flash target")} items={targetItems()} value={targetId()} placeholder={tr("firmware-tool-choose_device", "Choose a device")}
               disabled={targetItems().length === 0 || busy()} onChange={({ value }) => targetId.set(value)} />
             <If when={target()?.method === "serial"}>
               <If when={board()?.requiresBootButton}>
-                <Text class="text-sm text-warning-text">Put the board into bootloader mode using its boot button before flashing.</Text>
+                <Text class="text-sm text-warning-text">{tr("firmware-tool-boot_button_hint", "Put the board into bootloader mode using its boot button before flashing.")}</Text>
               </If>
               <If when={target()?.boardId === null}>
-                <Text class="text-sm text-warning-text">The board type cannot be detected over this port. Check that the connected board matches the image.</Text>
+                <Text class="text-sm text-warning-text">{tr("firmware-tool-unknown_board_hint", "The board type cannot be detected over this port. Check that the connected board matches the image.")}</Text>
               </If>
-              <Switch label="Set up Wi-Fi after flashing" checked={wifiEnabled()} onChange={({ checked }) => {
+              <Switch label={tr("firmware-tool-wifi_after_flash", "Set up Wi-Fi after flashing")} checked={wifiEnabled()} onChange={({ checked }) => {
                 batch(() => { wifiEnabled.set(checked); if (!checked) wifiPassword.set(""); });
               }} />
               <If when={wifiEnabled()}>
-                <Text class="text-sm text-muted-foreground">Credentials are sent to the tracker over USB, not to the build service.</Text>
-                <Text class="text-sm text-foreground">Network name (SSID)</Text>
-                <Input accessibilityLabel="Network name (SSID)" value={wifiSsid()} autoCapitalize="none" autoCorrect={false}
+                <Text class="text-sm text-muted-foreground">{tr("firmware-tool-wifi_usb_hint", "Credentials are sent to the tracker over USB, not to the build service.")}</Text>
+                <Text class="text-sm text-foreground">{tr("onboarding-wifi_creds-ssid-label", "Network name (SSID)")}</Text>
+                <Input accessibilityLabel={tr("onboarding-wifi_creds-ssid-label", "Network name (SSID)")} value={wifiSsid()} autoCapitalize="none" autoCorrect={false}
                   onChange={({ value }) => wifiSsid.set(value)} />
-                <Text class="text-sm text-foreground">Wi-Fi password</Text>
-                <Input accessibilityLabel="Wi-Fi password" value={wifiPassword()} masked autoComplete="off"
+                <Text class="text-sm text-foreground">{tr("onboarding-wifi_creds-password.label", "Wi-Fi password")}</Text>
+                <Input accessibilityLabel={tr("onboarding-wifi_creds-password.label", "Wi-Fi password")} value={wifiPassword()} masked autoComplete="off"
                   onChange={({ value }) => wifiPassword.set(value)} />
               </If>
             </If>
-            <Text class="text-sm text-muted-foreground">Keep the device powered and connected during flashing.</Text>
+            <Text class="text-sm text-muted-foreground">{tr("firmware-tool-keep_powered", "Keep the device powered and connected during flashing.")}</Text>
             <View class="flex-row flex-wrap gap-2">
-              <Button variant="ghost" label="Change configuration" onPress={resetWizard} />
-              <Button label={target()?.method === "ota" ? "Flash over Wi-Fi" : "Flash over USB"} disabled={!canFlash()} onPress={flash} />
+              <Button variant="ghost" label={tr("firmware-tool-change_config", "Change configuration")} onPress={resetWizard} />
+              <Button label={target()?.method === "ota" ? tr("firmware-tool-flash_wifi", "Flash over Wi-Fi") : tr("firmware-tool-flash_usb", "Flash over USB")} disabled={!canFlash()} onPress={flash} />
             </View>
           </Card>
         </If>
         <If when={step() === "flash"}>
           <Card class="gap-3">
             <CardTitle>{flashLabel()}</CardTitle>
-            <FirmwareProgress targetLabel={flashLabel()} progress={flashProgress()} />
+            <FirmwareProgress targetLabel={flashLabel()} progress={flashProgress()} t={props.t} />
             <If when={!busy() && flashProgress().stage === "failed"}>
               <View class="flex-row flex-wrap gap-2">
-                <Button variant="secondary" label="Choose device" onPress={() => step.set("target")} />
-                <Button label="Retry flash" disabled={!canFlash()} onPress={flash} />
+                <Button variant="secondary" label={tr("firmware-tool-choose_device", "Choose device")} onPress={() => step.set("target")} />
+                <Button label={tr("firmware-tool-retry_flash", "Retry flash")} disabled={!canFlash()} onPress={flash} />
               </View>
             </If>
             <If when={!busy() && flashProgress().stage === "complete"}>
-              <Button class="self-start" label="Build another image" onPress={resetWizard} />
+              <Button class="self-start" label={tr("firmware-tool-build_another", "Build another image")} onPress={resetWizard} />
             </If>
           </Card>
         </If>

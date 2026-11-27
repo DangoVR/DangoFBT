@@ -90,7 +90,7 @@ function DongleDetails<T>(props: DongleDetailPageProps<T>) {
     <Scroll class="min-h-0 flex-1" testID="dongle-detail">
       <View class="gap-4 p-4">
         <Button class="self-start" variant="ghost" label={t("dongle-settings-back")} onPress={() => props.router.navigate("/")} />
-        <If when={dongle()} else={<Text class="text-muted-foreground">Dongle is no longer available</Text>}>
+        <If when={dongle()} else={<Text class="text-muted-foreground">{t("dongle-detail-unavailable")}</Text>}>
           {(entry) => (
             <>
               <View class="flex-row flex-wrap items-center justify-between gap-2">
@@ -114,20 +114,20 @@ function DongleDetails<T>(props: DongleDetailPageProps<T>) {
                       onChange={(event) => draft.set(event.value)} onSubmit={(event) => rename(event.text)}
                     />
                     <Button
-                      label="Save name" busy={action.busy()}
+                      label={t("dongle-detail-save_name")} busy={action.busy()}
                       disabled={!renameReady() || (draft() ?? currentName()).trim() === currentName()}
                       onPress={() => rename()}
                     />
                   </View>
                   <If when={!props.source?.rename}>
-                    <CardDescription>Renaming this dongle is unavailable.</CardDescription>
+                    <CardDescription>{t("dongle-detail-rename_unavailable")}</CardDescription>
                   </If>
                   <If when={action.error()}>
                     {(message) => <Text class="text-destructive">{message()}</Text>}
                   </If>
                 </Card>
                 <Card>
-                  <CardTitle>Hardware and radio</CardTitle>
+                  <CardTitle>{t("tracker-detail-hardware_radio")}</CardTitle>
                   <View class="grid grid-cols-2 gap-x-3 gap-y-2">
                     <DetailMetric label={t("tracker-infos-hardware_identifier")} value={entry().id} />
                     <DetailMetric label={t("tracker-infos-manufacturer")} value={details.value()?.manufacturer} />
@@ -136,12 +136,12 @@ function DongleDetails<T>(props: DongleDetailPageProps<T>) {
                     <DetailMetric label={t("dongle-infos-hardware_revision")} value={details.value()?.hardwareRevision} />
                     <DetailMetric label={t("dongle-settings-update-title")} value={details.value()?.firmwareVersion} />
                     <DetailMetric label={t("tracker-settings-build-date")} value={details.value()?.firmwareDate} />
-                    <DetailMetric label="RSSI" value={measurement(details.value()?.rssiDbm, " dBm")} />
+                    <DetailMetric label={t("tracker-detail-rssi")} value={measurement(details.value()?.rssiDbm, " dBm")} />
                     <DetailMetric label={t("tracker-infos-packet_loss")} value={percentage(details.value()?.packetLoss, 1)} />
                     <DetailMetric label={t("tracker-infos-packets_lost")} value={details.value()?.packetsLost} />
                     <DetailMetric label={t("tracker-infos-packets_received")} value={details.value()?.packetsReceived} />
                   </View>
-                  <If when={details.failed()}><CardDescription>Could not load dongle information.</CardDescription></If>
+                  <If when={details.failed()}><CardDescription>{t("dongle-detail-info_error")}</CardDescription></If>
                 </Card>
               </View>
               <Card>
@@ -153,7 +153,7 @@ function DongleDetails<T>(props: DongleDetailPageProps<T>) {
                   <Button label={t("dongle-settings-pair")} disabled size="sm" />
                 </View>
                 <If when={details.value()?.pairedTrackers?.length ?? 0} else={
-                  <CardDescription>{entry().pairedCount === 0 ? t("dongle-settings-paired_trackers-empty") : "Paired tracker details are unavailable."}</CardDescription>
+                  <CardDescription>{entry().pairedCount === 0 ? t("dongle-settings-paired_trackers-empty") : t("dongle-detail-paired_unavailable")}</CardDescription>
                 }>
                   <Each of={details.value()?.pairedTrackers ?? NO_TRACKERS} key={(row) => row.id}>
                     {(row) => (
@@ -162,7 +162,7 @@ function DongleDetails<T>(props: DongleDetailPageProps<T>) {
                   </Each>
                 </If>
               </Card>
-              <If when={telemetry.failed()}><Text class="text-destructive">Could not load receiver telemetry.</Text></If>
+              <If when={telemetry.failed()}><Text class="text-destructive">{t("dongle-detail-telemetry_error")}</Text></If>
               <Scopes
                 frame={telemetry.value()} windowSec={windowSec()} onWindowChange={windowSec.set}
                 available={props.source?.onTelemetry !== undefined && !telemetry.failed()} t={t}
@@ -203,7 +203,7 @@ function PairedTrackerRow(props: { row: PairedTracker; store: EngineStore; route
       </View>
       <If when={tracker()}>
         {(entry) => <Button
-          size="sm" label="Tracker details" accessibilityLabel={`Open ${name()}`}
+          size="sm" label={props.t("dongle-detail-tracker_details")} accessibilityLabel={`${props.t("dongle-detail-tracker_details")}: ${name()}`}
           onPress={() => props.router.navigate(trackerRoute(entry().key))}
         />}
       </If>

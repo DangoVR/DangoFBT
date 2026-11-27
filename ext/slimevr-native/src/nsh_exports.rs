@@ -15,14 +15,21 @@ use nsh_core::element::{CallCx, Callback, Instance, Stop, blocking, class, modul
 use serde::{Deserialize, Serialize, Serializer};
 use serde_json::{Map, json};
 use slimevr_domain::{
-    ActiveStatus, Bone, Command, CommandReceipt, DongleHardwareMeta, EphemeralOrigin, HardwareTrackerId,
-    ProfileEpoch, ResetKind, Revision, StayAlignedPreset, TrackerHardwareMeta, TrackerIdentity,
-    TrackerKey, TrackerStatus,
+    ActiveStatus, Bone, Command, CommandReceipt, DongleHardwareMeta, EphemeralOrigin,
+    HardwareTrackerId, Metres, ProfileEpoch, ResetKind, Revision, RoutingOutput,
+    SkeletonProportions, StayAlignedPreset, TrackerHardwareMeta, TrackerIdentity, TrackerKey,
+    TrackerStatus,
 };
 use slimevr_host::serial_console::{SerialConsoleManager, SerialConsoleSnapshot, SerialPortInfo};
+use slimevr_host::{
+    FirmwareJobSnapshot, FirmwareOtaTarget, FirmwareTargetInfo, FirmwareTargetMethod,
+    FirmwareTransferStage, LogLevel, StayAlignedRecordingPhase, VrcWarningReport, VrcWarningValue,
+};
+use slimevr_protocol::vmc::{VrmOffsets, glb_json};
+use slimevr_solver::{HeightCalibrationStatus, ResetLifecycle, StepMountingStatus};
 use slimevr_state::{
-    ChecklistStep, ConfigStore, DongleConfig, DongleSummary, PersistentSnapshot, TrackerConfig,
-    TrackerSummary, UiSettingValue,
+    ChecklistStep, ConfigStore, DongleConfig, DongleSummary, PersistentSnapshot, RoutingCell,
+    TrackerConfig, TrackerSummary, UiSettingValue,
 };
 
 use crate::engine_bridge::{EngineBridge, OverviewDelta, OverviewRate, SubscriptionToken};
@@ -799,6 +806,196 @@ fn include_active(profiles: &mut Vec<String>, active: &str) {
     }
 }
 
+const EYE_HEIGHT_RATIO: f64 = 0.936;
+
+fn routing_cell_str(cell: RoutingCell) -> &'static str {
+    match cell {
+        RoutingCell::Unsupported => "unsupported",
+        RoutingCell::Off => "off",
+        RoutingCell::On => "on",
+        RoutingCell::Required => "required",
+    }
+}
+
+fn parse_routing_output(value: &str) -> Result<RoutingOutput, String> {
+    match value {
+        "driver" => Ok(RoutingOutput::Driver),
+        "vrchat" => Ok(RoutingOutput::VrChat),
+        "vmc" => Ok(RoutingOutput::Vmc),
+        _ => Err(format!("unknown routing output: {value}")),
+    }
+}
+
+fn parse_stay_aligned_preset(value: &str) -> Result<StayAlignedPreset, String> {
+    match value {
+        "Standing" => Ok(StayAlignedPreset::Standing),
+        "SittingChair" => Ok(StayAlignedPreset::SittingChair),
+        "FlatGround" => Ok(StayAlignedPreset::FlatGround),
+        "Kneeling" => Ok(StayAlignedPreset::Kneeling),
+        _ => Err(format!("unknown Stay Aligned preset: {value}")),
+    }
+}
+
+fn stay_aligned_preset_wire(pose: StayAlignedPreset) -> &'static str {
+    match pose {
+        StayAlignedPreset::Standing => "Standing",
+        StayAlignedPreset::SittingChair => "SittingChair",
+        StayAlignedPreset::FlatGround => "FlatGround",
+        StayAlignedPreset::Kneeling => "Kneeling",
+    }
+}
+
+fn vrm_display_name(vrm_json: &str, saved_name: Option<&str>) -> String {
+    if let Some(name) = saved_name.map(str::trim).filter(|s| !s.is_empty()) {
+        return name.to_owned();
+    }
+    if let Ok(parsed) = serde_json::from_str::<JsonValue>(vrm_json) {
+        if let Some(title) = parsed
+            .pointer("/extensions/VRM/meta/title")
+            .and_then(JsonValue::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            return title.to_owned();
+        }
+        if let Some(name) = parsed
+            .pointer("/extensions/VRMC_vrm/meta/name")
+            .and_then(JsonValue::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            return name.to_owned();
+        }
+    }
+    "VRM Avatar".to_owned()
+}
+
+fn vrc_warning_value_json(value: VrcWarningValue) -> JsonValue {
+    match value {
+        VrcWarningValue::Bool(b) => JsonValue::Bool(b),
+        VrcWarningValue::HeightMetres(h) => json!(h),
+        VrcWarningValue::TrackerModel(m) => JsonValue::String(m.as_str().to_owned()),
+        VrcWarningValue::AvatarMeasurementType(a) => JsonValue::String(a.as_str().to_owned()),
+        VrcWarningValue::Unknown => JsonValue::Null,
+    }
+}
+
+fn vrc_warning_json(report: &VrcWarningReport) -> JsonValue {
+    wire_object([
+        ("id", report.id.into()),
+        ("kind", report.kind.as_str().into()),
+        ("current", vrc_warning_value_json(report.current)),
+        ("recommended", vrc_warning_value_json(report.recommended)),
+        ("valid", report.valid.into()),
+        ("muted", report.muted.into()),
+    ])
+}
+
+fn firmware_target_json(target: FirmwareTargetInfo) -> JsonValue {
+    let mut map = Map::new();
+    map.insert("id".into(), target.id.as_ref().into());
+    map.insert("label".into(), target.label.as_ref().into());
+    map.insert("boardId".into(), target.board_id.as_deref().into());
+    map.insert("currentVersion".into(), target.current_version.as_deref().into());
+    match target.method {
+        FirmwareTargetMethod::Ota { host, port } => {
+            map.insert("method".into(), "ota".into());
+            map.insert("host".into(), host.as_ref().into());
+            map.insert("port".into(), port.into());
+        }
+        FirmwareTargetMethod::Serial { port } => {
+            map.insert("method".into(), "serial".into());
+            map.insert("port".into(), port.as_ref().into());
+        }
+    }
+    JsonValue::Object(map)
+}
+
+fn firmware_job_json(job: FirmwareJobSnapshot) -> JsonValue {
+    let mut map = Map::new();
+    map.insert("id".into(), job.id.as_ref().into());
+    map.insert("target".into(), firmware_target_json(job.target));
+    map.insert("version".into(), job.version.as_ref().into());
+    match job.stage {
+        FirmwareTransferStage::Queued => {
+            map.insert("stage".into(), "queued".into());
+        }
+        FirmwareTransferStage::Connecting => {
+            map.insert("stage".into(), "connecting".into());
+        }
+        FirmwareTransferStage::Uploading { percent } => {
+            map.insert("stage".into(), "uploading".into());
+            map.insert("percent".into(), percent.into());
+        }
+        FirmwareTransferStage::Verifying => {
+            map.insert("stage".into(), "verifying".into());
+        }
+        FirmwareTransferStage::Complete => {
+            map.insert("stage".into(), "complete".into());
+        }
+        FirmwareTransferStage::Failed { error, percent } => {
+            map.insert("stage".into(), "failed".into());
+            map.insert("error".into(), error.as_ref().into());
+            if let Some(pct) = percent {
+                map.insert("percent".into(), pct.into());
+            }
+        }
+    }
+    JsonValue::Object(map)
+}
+
+fn proportion_entries(p: &SkeletonProportions) -> [(&'static str, f32, f32, f32); 16] {
+    [
+        ("NECK", p.neck, 0.0, 2.5),
+        ("UPPER_CHEST", p.upper_chest, 0.0, 2.5),
+        ("LOWER_CHEST", p.lower_chest, 0.0, 2.5),
+        ("UPPER_WAIST", p.upper_waist, 0.0, 2.5),
+        ("LOWER_WAIST", p.lower_waist, 0.0, 2.5),
+        ("HIP", p.hip, 0.0, 2.5),
+        ("HIPS_WIDTH", p.hips_width, 0.0, 2.5),
+        ("UPPER_LEG", p.upper_leg, 0.0, 2.5),
+        ("LOWER_LEG", p.lower_leg, 0.0, 2.5),
+        ("FOOT_LENGTH", p.foot_length, 0.0, 2.5),
+        ("FOOT_SHIFT", p.foot_shift, -0.5, 0.5),
+        ("SHOULDERS_DISTANCE", p.shoulders_distance, 0.0, 2.5),
+        ("SHOULDERS_WIDTH", p.shoulders_width, 0.0, 2.5),
+        ("UPPER_ARM", p.upper_arm, 0.0, 2.5),
+        ("LOWER_ARM", p.lower_arm, 0.0, 2.5),
+        ("HAND", p.hand, 0.0, 2.5),
+    ]
+}
+
+fn height_status_str(status: HeightCalibrationStatus) -> &'static str {
+    match status {
+        HeightCalibrationStatus::None => "None",
+        HeightCalibrationStatus::RecordingFloor => "RecordingFloor",
+        HeightCalibrationStatus::WaitingForControllerPitch => "WaitingForControllerPitch",
+        HeightCalibrationStatus::WaitingForRise => "WaitingForRise",
+        HeightCalibrationStatus::WaitingForForwardLook => "WaitingForForwardLook",
+        HeightCalibrationStatus::RecordingHeight => "RecordingHeight",
+        HeightCalibrationStatus::Done => "Done",
+        HeightCalibrationStatus::ErrorTooSmall => "ErrorTooSmall",
+        HeightCalibrationStatus::ErrorTooHigh => "ErrorTooHigh",
+        HeightCalibrationStatus::ErrorTimeout => "ErrorTimeout",
+    }
+}
+
+fn step_mounting_status_str(lifecycle: ResetLifecycle, status: StepMountingStatus) -> &'static str {
+    if lifecycle == ResetLifecycle::Canceled && status == StepMountingStatus::None {
+        return "Canceled";
+    }
+    match status {
+        StepMountingStatus::None => "None",
+        StepMountingStatus::WaitingForMovement => "WaitingForMovement",
+        StepMountingStatus::Recording => "Recording",
+        StepMountingStatus::Processing => "Processing",
+        StepMountingStatus::Done => "Done",
+        StepMountingStatus::ErrorNoData => "ErrorNoData",
+        StepMountingStatus::ErrorThresholdExceeded => "ErrorThresholdExceeded",
+        StepMountingStatus::ErrorTimeout => "ErrorTimeout",
+    }
+}
+
 // SolarXR schema/datatypes/hardware_info.fbs. Code zero is UNKNOWN in all three enums.
 const BOARDS: &[&str] = &[
     "SLIMEVR_LEGACY", "SLIMEVR_DEV", "NODEMCU", "CUSTOM", "WROOM32", "WEMOSD1MINI",
@@ -902,8 +1099,10 @@ impl SlimeEngineSession {
         cx: CallCx<'_>,
     ) -> Stop {
         if !self.is_attached() {
-            let mut baseline = OverviewDelta::default();
-            baseline.initial = true;
+            let baseline = OverviewDelta {
+                initial: true,
+                ..Default::default()
+            };
             listener.post(overview_json(&baseline));
             return Stop::default();
         }
@@ -1031,7 +1230,7 @@ impl SlimeEngineSession {
         Ok(self.get_preferences())
     }
 
-    /// Returns active engine settings, available profiles and persistent checklist mutes.
+    /// Returns active engine settings, profiles, keybinds, routing matrix, VMC avatar, and checklist mutes.
     pub fn get_engine_settings(&self) -> JsonValue {
         let mut settings = self.config.list_settings_profiles();
         let mut user = self.config.list_user_profiles();
@@ -1039,7 +1238,8 @@ impl SlimeEngineSession {
             Ok(snapshot) => snapshot,
             Err(error) => return json!({
                 "values": {}, "profiles": { "settings": settings, "user": user },
-                "mutedChecklist": [], "error": error,
+                "mutedChecklist": [], "shortcuts": [], "routing": null,
+                "driverBindings": "unavailable", "vmcAvatar": null, "error": error,
             }),
         };
         include_active(&mut settings, &snapshot.global().selected_settings_profile);
@@ -1057,11 +1257,593 @@ impl SlimeEngineSession {
         let muted = CHECKLIST_NAMES.iter().enumerate()
             .filter_map(|(index, name)| profile.checklist_step_muted(name).then_some(index + 1))
             .collect::<Vec<_>>();
+        let shortcuts: Vec<JsonValue> = profile.keybinds().into_iter().map(|kb| {
+            let keys: Vec<String> = kb.binding
+                .split('+')
+                .map(|part| part.trim().to_ascii_uppercase())
+                .filter(|part| !part.is_empty())
+                .collect();
+            let delay_ms = (kb.delay_secs.max(0.0) * 1000.0).round() as u32;
+            wire_object([
+                ("id", kb.id.into()),
+                ("keys", keys.into()),
+                ("delayMs", delay_ms.into()),
+            ])
+        }).collect();
+        let (tracked_bones, driver_connected) = self
+            .overview
+            .borrow()
+            .bridge
+            .engine()
+            .map(|engine| {
+                let cal = engine.calibration_status();
+                (cal.tracked_physical_bones, cal.driver_connected)
+            })
+            .unwrap_or((0, false));
+        let osc = snapshot.osc_bridges();
+        let vrc_active = osc[0].is_some();
+        let vmc_active = osc[1].is_some();
+        let matrix = profile.routing_matrix(
+            tracked_bones,
+            driver_connected && profile.driver_enabled(),
+            vrc_active,
+            vmc_active,
+        );
+        let mut routing = Map::with_capacity(Bone::ALL.len());
+        for bone in Bone::ALL {
+            let cells = matrix[bone.index()];
+            let bone_key = serde_json::to_value(WireBone(bone))
+                .ok()
+                .and_then(|v| v.as_str().map(str::to_owned))
+                .unwrap_or_else(|| format!("{bone:?}"));
+            routing.insert(
+                bone_key,
+                wire_object([
+                    ("driver", routing_cell_str(cells[0]).into()),
+                    ("vrchat", routing_cell_str(cells[1]).into()),
+                    ("vmc", routing_cell_str(cells[2]).into()),
+                ]),
+            );
+        }
+        let driver_bindings = if !self.is_attached() {
+            "unavailable"
+        } else if !profile.driver_enabled() {
+            "disabled"
+        } else if driver_connected {
+            "connected"
+        } else {
+            "waiting"
+        };
+        let active_settings = snapshot.global().selected_settings_profile.as_str();
+        let saved_vmc_name = self
+            .preferences
+            .get("vmcAvatarNames")
+            .and_then(JsonValue::as_object)
+            .and_then(|map| map.get(active_settings))
+            .and_then(JsonValue::as_str);
+        let vmc_avatar = profile
+            .vmc_vrm_json()
+            .map(|raw| vrm_display_name(raw, saved_vmc_name));
         wire_object([
             ("values", JsonValue::Object(values)),
             ("profiles", wire_object([("settings", settings.into()), ("user", user.into())])),
             ("mutedChecklist", muted.into()),
+            ("shortcuts", JsonValue::Array(shortcuts)),
+            ("routing", JsonValue::Object(routing)),
+            ("driverBindings", driver_bindings.into()),
+            ("vmcAvatar", vmc_avatar.into()),
         ])
+    }
+
+    /// Updates a persisted global keybind chord and trigger delay.
+    pub fn set_keybind(&mut self, id: String, keys: Vec<String>, delay_ms: u32) -> Result<JsonValue, String> {
+        let binding = keys
+            .into_iter()
+            .map(|token| token.trim().to_ascii_uppercase())
+            .filter(|token| !token.is_empty())
+            .collect::<Vec<_>>()
+            .join("+");
+        self.run_command(Command::SetKeybind {
+            id: id.into_boxed_str(),
+            binding: binding.into_boxed_str(),
+            delay_secs: delay_ms as f32 / 1000.0,
+        })?;
+        Ok(self.get_engine_settings())
+    }
+
+    /// Updates manual bone routing for one output at the caller's captured profile epoch.
+    pub fn set_bone_routing(
+        &mut self,
+        bones: Vec<String>,
+        output: String,
+        enabled: bool,
+        epoch: u64,
+    ) -> Result<JsonValue, String> {
+        let output = parse_routing_output(&output)?;
+        let mut parsed = Vec::with_capacity(bones.len());
+        for bone in bones {
+            let wire: WireBone = serde_json::from_value(JsonValue::String(bone.clone()))
+                .map_err(|_| format!("unknown bone: {bone}"))?;
+            parsed.push(wire.0);
+        }
+        self.run_command(Command::SetBoneRouting {
+            bones: parsed.into_boxed_slice(),
+            output,
+            enabled,
+            epoch: ProfileEpoch(epoch),
+        })?;
+        Ok(self.get_engine_settings())
+    }
+
+    /// Validates a `.vrm`/`.glb` (or JSON) avatar file and stores its glTF JSON in the active settings profile.
+    pub fn set_vmc_avatar_glb(
+        &mut self,
+        name: String,
+        bytes: Vec<u8>,
+        epoch: u64,
+    ) -> Result<JsonValue, String> {
+        if bytes.is_empty() {
+            return Err("selected VRM/GLB file is empty".into());
+        }
+        let json_str = if bytes.starts_with(b"glTF") {
+            glb_json(&bytes).map_err(|err| err.to_string())?
+        } else {
+            std::str::from_utf8(&bytes).map_err(|_| "avatar file must be a valid .vrm/.glb binary or glTF JSON".to_owned())?
+        };
+        VrmOffsets::from_json(json_str).map_err(|err| format!("invalid VRM humanoid data: {err}"))?;
+        self.run_command(Command::SetVmcVrmJson {
+            vrm_json: Some(json_str.into()),
+            epoch: ProfileEpoch(epoch),
+        })?;
+        let display = name.trim();
+        if !display.is_empty()
+            && let Ok(snapshot) = self.config_snapshot()
+        {
+            let profile_name = snapshot.global().selected_settings_profile.clone();
+            let mut names = self
+                .preferences
+                .get("vmcAvatarNames")
+                .and_then(JsonValue::as_object)
+                .cloned()
+                .unwrap_or_default();
+            names.insert(profile_name, JsonValue::String(display.to_owned()));
+            let _ = self.set_preference("vmcAvatarNames".into(), JsonValue::Object(names));
+        }
+        Ok(self.get_engine_settings())
+    }
+
+    /// Clears the active settings profile's VMC avatar geometry.
+    pub fn clear_vmc_avatar(&mut self, epoch: u64) -> Result<JsonValue, String> {
+        self.run_command(Command::SetVmcVrmJson {
+            vrm_json: None,
+            epoch: ProfileEpoch(epoch),
+        })?;
+        if let Ok(snapshot) = self.config_snapshot() {
+            let profile_name = snapshot.global().selected_settings_profile.as_str();
+            if let Some(mut names) = self
+                .preferences
+                .get("vmcAvatarNames")
+                .and_then(JsonValue::as_object)
+                .cloned()
+                && names.remove(profile_name).is_some()
+            {
+                let _ = self.set_preference("vmcAvatarNames".into(), JsonValue::Object(names));
+            }
+        }
+        Ok(self.get_engine_settings())
+    }
+
+    /// Evaluates VRChat IK configuration warnings on supported desktop platforms, or returns null.
+    pub fn get_vrc_warnings(&self) -> JsonValue {
+        let overview = self.overview.borrow();
+        let Some(engine) = overview.bridge.engine() else {
+            return JsonValue::Null;
+        };
+        match engine.vrc_warnings() {
+            Some(reports) => JsonValue::Array(reports.iter().map(vrc_warning_json).collect()),
+            None => JsonValue::Null,
+        }
+    }
+
+    /// Mutes or unmutes a VRChat configuration warning and returns the updated report.
+    pub fn set_vrc_warning_muted(&mut self, id: String, muted: bool) -> Result<JsonValue, String> {
+        self.run_command(Command::SetVrcWarningMuted {
+            id: id.into_boxed_str(),
+            muted,
+        })?;
+        Ok(self.get_vrc_warnings())
+    }
+
+    /// Returns the bounded in-memory server log history.
+    pub fn get_logs(&self) -> JsonValue {
+        let overview = self.overview.borrow();
+        let Some(engine) = overview.bridge.engine() else {
+            return JsonValue::Array(Vec::new());
+        };
+        JsonValue::Array(
+            engine
+                .logs()
+                .into_iter()
+                .map(|entry| {
+                    wire_object([
+                        ("id", entry.id.to_string().into()),
+                        ("timestamp", entry.timestamp.as_ref().into()),
+                        ("source", entry.source.as_ref().into()),
+                        ("level", entry.level.as_str().into()),
+                        ("message", entry.message.as_ref().into()),
+                    ])
+                })
+                .collect(),
+        )
+    }
+
+    /// Exports retained server logs meeting `min_level` into `<config_dir>/logs/` and returns the file path.
+    pub fn export_logs(&self, min_level: Option<String>) -> Result<String, String> {
+        let overview = self.overview.borrow();
+        let engine = overview.bridge.engine().ok_or("engine not attached")?;
+        let parsed = match min_level.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            Some(level) => Some(LogLevel::parse(level).ok_or_else(|| format!("unknown log level: {level}"))?),
+            None => None,
+        };
+        let path = engine.export_logs(parsed).map_err(|err| err.to_string())?;
+        Ok(path.display().to_string())
+    }
+
+    /// Returns Stay Aligned enabled state, recorded poses, and active recording status.
+    pub fn get_stay_aligned_state(&self) -> JsonValue {
+        let Ok(snapshot) = self.config_snapshot() else {
+            return JsonValue::Null;
+        };
+        let enabled = snapshot.settings().stay_aligned_enabled();
+        let user_poses = &snapshot.user().stay_aligned_poses;
+        let mut poses = Map::new();
+        for preset in [
+            StayAlignedPreset::Standing,
+            StayAlignedPreset::SittingChair,
+            StayAlignedPreset::FlatGround,
+        ] {
+            let saved = user_poses.get(preset.config_key());
+            let entry = match saved {
+                Some(cfg) if cfg.recorded => json!({
+                    "source": "recorded",
+                    "enabled": cfg.enabled,
+                    "angles": {
+                        "upperLeg": cfg.upper_leg_angle_in_deg,
+                        "lowerLeg": cfg.lower_leg_angle_in_deg,
+                        "foot": cfg.foot_angle_in_deg,
+                    }
+                }),
+                Some(cfg) => json!({
+                    "source": "unrecorded",
+                    "enabled": cfg.enabled,
+                }),
+                None => json!({
+                    "source": "unrecorded",
+                    "enabled": false,
+                }),
+            };
+            poses.insert(stay_aligned_preset_wire(preset).to_owned(), entry);
+        }
+        let recording = self
+            .overview
+            .borrow()
+            .bridge
+            .engine()
+            .and_then(|engine| engine.calibration_status().stay_aligned_recording)
+            .map(|rec| {
+                let (phase, message) = match rec.phase {
+                    StayAlignedRecordingPhase::Running => ("running", None),
+                    StayAlignedRecordingPhase::Completed => ("completed", None),
+                    StayAlignedRecordingPhase::Cancelled => ("cancelled", None),
+                    StayAlignedRecordingPhase::Failed(msg) => ("failed", msg),
+                };
+                let mut obj = Map::new();
+                obj.insert("id".into(), rec.id.into());
+                obj.insert("pose".into(), stay_aligned_preset_wire(rec.pose).into());
+                obj.insert("phase".into(), phase.into());
+                if let Some(msg) = message {
+                    obj.insert("message".into(), msg.into());
+                }
+                JsonValue::Object(obj)
+            });
+        wire_object([
+            ("enabled", enabled.into()),
+            ("poses", JsonValue::Object(poses)),
+            ("recording", recording.into()),
+        ])
+    }
+
+    /// Toggles Stay Aligned globally and returns the updated Stay Aligned state.
+    pub fn set_stay_aligned_enabled(&mut self, enabled: bool) -> Result<JsonValue, String> {
+        self.run_command(Command::SetEngineSetting {
+            key: "stayAlignedEnabled".into(),
+            json: enabled.to_string().into_boxed_str(),
+        })?;
+        Ok(self.get_stay_aligned_state())
+    }
+
+    /// Toggles a recorded Stay Aligned pose and returns the updated Stay Aligned state.
+    pub fn set_stay_aligned_pose_enabled(&mut self, pose: String, enabled: bool) -> Result<JsonValue, String> {
+        self.run_command(Command::SetStayAlignedPoseEnabled {
+            pose: parse_stay_aligned_preset(&pose)?,
+            enabled,
+        })?;
+        Ok(self.get_stay_aligned_state())
+    }
+
+    /// Clears a recorded Stay Aligned pose and returns the updated Stay Aligned state.
+    pub fn reset_stay_aligned_pose(&mut self, pose: String) -> Result<JsonValue, String> {
+        self.run_command(Command::ResetStayAlignedPose {
+            pose: parse_stay_aligned_preset(&pose)?,
+        })?;
+        Ok(self.get_stay_aligned_state())
+    }
+
+    /// Cancels an active Stay Aligned pose recording.
+    pub fn cancel_stay_aligned_pose_recording(&mut self) -> Result<JsonValue, String> {
+        self.run_command(Command::CancelStayAlignedPoseRecording)?;
+        Ok(self.get_stay_aligned_state())
+    }
+
+    /// Returns user eye/standing height, bone proportion measurements, and calibration job status.
+    pub fn get_user_proportions(&self) -> JsonValue {
+        let Ok(snapshot) = self.config_snapshot() else {
+            return JsonValue::Null;
+        };
+        let user = snapshot.user();
+        let eye_height = f64::from(user.user_height);
+        let standing_height = eye_height / EYE_HEIGHT_RATIO;
+        let resolved = user.skeleton_proportions();
+        let defaults = SkeletonProportions::for_eye_height(Metres(user.user_height));
+        let custom_proportions = proportion_entries(&resolved)
+            .iter()
+            .zip(proportion_entries(&defaults).iter())
+            .any(|((_, actual, _, _), (_, expected, _, _))| (actual - expected).abs() > 1e-4);
+        let measurements: Vec<JsonValue> = proportion_entries(&resolved)
+            .into_iter()
+            .map(|(bone, metres, min, max)| {
+                wire_object([
+                    ("bone", bone.into()),
+                    ("metres", json!(metres)),
+                    ("minMetres", json!(min)),
+                    ("maxMetres", json!(max)),
+                ])
+            })
+            .collect();
+        let cal = self
+            .overview
+            .borrow()
+            .bridge
+            .engine()
+            .map(|engine| engine.calibration_status());
+        let height_cal = cal.as_ref().map(|c| {
+            wire_object([
+                ("status", height_status_str(c.height_status).into()),
+                ("eyeHeightMetres", c.height_result_metres.map(|v| json!(v)).into()),
+            ])
+        });
+        let step_mounting = cal.as_ref().map(|c| {
+            wire_object([(
+                "status",
+                step_mounting_status_str(c.step_mounting_lifecycle, c.step_mounting_status).into(),
+            )])
+        });
+        wire_object([
+            ("eyeHeightMetres", json!(eye_height)),
+            ("standingHeightMetres", json!(standing_height)),
+            ("customProportions", custom_proportions.into()),
+            ("measurements", JsonValue::Array(measurements)),
+            ("heightCalibration", height_cal.into()),
+            ("stepMounting", step_mounting.into()),
+            ("mountingAvailable", cal.is_some_and(|c| c.mounting_available).into()),
+        ])
+    }
+
+    /// Applies standing height in metres (scaled by 0.936 eye-height ratio) to the active user profile.
+    pub fn set_user_height(&mut self, standing_height_metres: f64, epoch: u64) -> Result<JsonValue, String> {
+        if !standing_height_metres.is_finite() || standing_height_metres <= 0.0 {
+            return Err("invalid standing height".into());
+        }
+        let eye_height_metres = (standing_height_metres * EYE_HEIGHT_RATIO) as f32;
+        self.run_command(Command::SetUserEyeHeight {
+            eye_height_metres,
+            epoch: ProfileEpoch(epoch),
+        })?;
+        Ok(self.get_user_proportions())
+    }
+
+    /// Applies one or more proportion edits (or resets defaults) atomically at the active profile epoch.
+    pub fn set_bone_proportions(
+        &mut self,
+        updates: JsonValue,
+        reset_to_defaults: bool,
+        epoch: u64,
+    ) -> Result<JsonValue, String> {
+        let mut parsed = Vec::new();
+        if let JsonValue::Object(map) = updates {
+            for (bone, val) in map {
+                let metres = val
+                    .as_f64()
+                    .ok_or_else(|| format!("invalid measurement for {bone}"))? as f32;
+                parsed.push((bone.into_boxed_str(), metres));
+            }
+        }
+        self.run_command(Command::SetBoneProportions {
+            updates: parsed.into_boxed_slice(),
+            reset_to_defaults,
+            epoch: ProfileEpoch(epoch),
+        })?;
+        Ok(self.get_user_proportions())
+    }
+
+    /// Cancels an active VR height calibration session.
+    pub fn cancel_height_calibration(&mut self) -> Result<JsonValue, String> {
+        self.run_command(Command::CancelHeightCalibration)?;
+        Ok(self.get_user_proportions())
+    }
+
+    /// Cancels an active Step Mounting calibration session.
+    pub fn cancel_step_mounting(&mut self) -> Result<JsonValue, String> {
+        self.run_command(Command::CancelStepMounting)?;
+        Ok(self.get_user_proportions())
+    }
+
+    /// Saves exported body proportions JSON into `<config_dir>/body-proportions.json`.
+    pub fn export_proportions(&self, json_body: String) -> Result<String, String> {
+        let dir = self.config.directory();
+        fs::create_dir_all(dir)
+            .map_err(|error| format!("could not create {}: {error}", dir.display()))?;
+        let path = dir.join("body-proportions.json");
+        fs::write(&path, json_body.as_bytes())
+            .map_err(|error| format!("could not write {}: {error}", path.display()))?;
+        if let Some(engine) = self.overview.borrow().bridge.engine() {
+            engine.push_log(
+                LogLevel::Info,
+                "proportions",
+                format!("Exported body proportions to {}", path.display()),
+            );
+        }
+        Ok(path.display().to_string())
+    }
+
+    /// Returns discovered unapproved Wi-Fi trackers waiting for an explicit decision.
+    pub fn get_pending_wifi_devices(&self) -> JsonValue {
+        let overview = self.overview.borrow();
+        let Some(engine) = overview.bridge.engine() else {
+            return JsonValue::Array(Vec::new());
+        };
+        JsonValue::Array(
+            engine
+                .pending_wifi_devices()
+                .into_iter()
+                .map(|device| {
+                    wire_object([
+                        ("id", device.id.as_ref().into()),
+                        ("name", device.id.as_ref().into()),
+                        ("address", device.remote.ip().to_string().into()),
+                    ])
+                })
+                .collect(),
+        )
+    }
+
+    /// Accepts (`"accept"`) or dismisses (`"ignore"`) a pending Wi-Fi tracker.
+    pub fn decide_wifi_device(&mut self, id: String, decision: String) -> Result<JsonValue, String> {
+        match decision.as_str() {
+            "accept" => {
+                self.run_command(Command::AllowWifiDevice {
+                    mac_or_host: id.into_boxed_str(),
+                })?;
+            }
+            "ignore" => {
+                if let Some(engine) = self.overview.borrow().bridge.engine() {
+                    engine.dismiss_wifi_device(&id);
+                }
+            }
+            _ => return Err(format!("unknown Wi-Fi decision: {decision}")),
+        }
+        Ok(self.get_pending_wifi_devices())
+    }
+
+    /// Discovers OTA-eligible Wi-Fi trackers and USB ESP serial targets.
+    pub fn firmware_targets(&self) -> JsonValue {
+        let overview = self.overview.borrow();
+        let Some(engine) = overview.bridge.engine() else {
+            return JsonValue::Array(Vec::new());
+        };
+        JsonValue::Array(
+            engine
+                .firmware_targets()
+                .into_iter()
+                .map(firmware_target_json)
+                .collect(),
+        )
+    }
+
+    /// Returns all active, completed, and failed firmware OTA jobs.
+    pub fn firmware_jobs(&self) -> JsonValue {
+        let overview = self.overview.borrow();
+        let Some(engine) = overview.bridge.engine() else {
+            return JsonValue::Array(Vec::new());
+        };
+        JsonValue::Array(
+            engine
+                .firmware()
+                .jobs()
+                .into_iter()
+                .map(firmware_job_json)
+                .collect(),
+        )
+    }
+
+    /// Stages a local `.bin` firmware image in memory for ESP OTA uploads.
+    pub fn firmware_stage_local_image(
+        &self,
+        name: String,
+        bytes: Vec<u8>,
+    ) -> Result<JsonValue, String> {
+        let overview = self.overview.borrow();
+        let engine = overview.bridge.engine().ok_or("engine not attached")?;
+        let staged = engine.firmware().stage_local_image(name, bytes)?;
+        Ok(wire_object([
+            ("artifactId", staged.artifact_id.as_ref().into()),
+            ("label", staged.label.as_ref().into()),
+        ]))
+    }
+
+    /// Enqueues ArduinoOTA uploads for one or more targets using a staged artifact ID.
+    pub fn firmware_enqueue_ota(
+        &self,
+        targets: JsonValue,
+        artifact_id: String,
+        version: String,
+    ) -> Result<JsonValue, String> {
+        let overview = self.overview.borrow();
+        let engine = overview.bridge.engine().ok_or("engine not attached")?;
+        let items = targets
+            .as_array()
+            .ok_or("targets must be an array")?;
+        let mut parsed = Vec::with_capacity(items.len());
+        for item in items {
+            let id = item
+                .get("id")
+                .and_then(JsonValue::as_str)
+                .ok_or("missing target id")?;
+            let label = item
+                .get("label")
+                .and_then(JsonValue::as_str)
+                .unwrap_or(id);
+            let host = item
+                .get("host")
+                .and_then(JsonValue::as_str)
+                .ok_or("missing target host")?;
+            let port = item
+                .get("port")
+                .and_then(JsonValue::as_u64)
+                .and_then(|p| u16::try_from(p).ok())
+                .unwrap_or(slimevr_host::esp_ota::OTA_PORT);
+            let board_id = item
+                .get("boardId")
+                .and_then(JsonValue::as_str)
+                .map(Box::from);
+            parsed.push(FirmwareOtaTarget {
+                id: id.into(),
+                label: label.into(),
+                host: host.into(),
+                port,
+                board_id,
+            });
+        }
+        let jobs = engine.enqueue_firmware_ota(parsed, &artifact_id, version)?;
+        Ok(JsonValue::Array(jobs.into_iter().map(firmware_job_json).collect()))
+    }
+
+    /// Retries a failed OTA upload job.
+    pub fn firmware_retry(&self, job_id: String) -> Result<JsonValue, String> {
+        let overview = self.overview.borrow();
+        let engine = overview.bridge.engine().ok_or("engine not attached")?;
+        let jobs = engine.retry_firmware_job(&job_id)?;
+        Ok(JsonValue::Array(jobs.into_iter().map(firmware_job_json).collect()))
     }
 
     /// Applies a setting to the active engine profile and schedules its persistence.
@@ -1240,6 +2022,12 @@ impl SlimeEngineSession {
     #[getter]
     pub fn is_attached(&self) -> bool {
         self.startup_error.is_none()
+    }
+}
+
+impl Default for SlimeEngineSession {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
@@ -1656,6 +2444,89 @@ mod tests {
         assert!(restored.allow_wifi_discovery(None, 5).is_err());
         assert_eq!(restored.get_engine_settings()["mutedChecklist"], json!([15]));
         assert_eq!(restored.get_engine_settings()["values"]["smoothingStrength"], json!(0.75));
+    }
+
+    #[test]
+    fn wave8_exports_round_trip_routing_keybinds_vrm_proportions_logs_and_ota() {
+        use slimevr_host::{HostOptions, RunningServer};
+        let directory = TestConfigDir::new();
+        let server = RunningServer::start(HostOptions {
+            config_dir: directory.0.clone(),
+            udp_tracker_port: 0,
+            solarxr_ws_port: None,
+            enable_desktop_ipc: false,
+            enable_hid: false,
+            auto_allow_unknown_udp: false,
+            enable_oscquery: false,
+        })
+        .unwrap();
+        let mut session = SlimeEngineSession::with_bridge(
+            EngineBridge::new(server.handle()),
+            None,
+            ConfigStore::new(&directory.0),
+        );
+
+        let initial = session.get_engine_settings();
+        assert!(initial["shortcuts"].is_array());
+        assert!(initial["routing"]["Hip"]["vmc"] == "required");
+        assert_eq!(initial["vmcAvatar"], JsonValue::Null);
+
+        // Keybind update
+        let updated = session
+            .set_keybind("YAW_RESET".into(), vec!["CTRL".into(), "SHIFT".into(), "Y".into()], 250)
+            .unwrap();
+        let yaw = updated["shortcuts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|kb| kb["id"] == "YAW_RESET")
+            .unwrap();
+        assert_eq!(yaw["keys"], json!(["CTRL", "SHIFT", "Y"]));
+        assert_eq!(yaw["delayMs"], json!(250));
+
+        // Manual routing update
+        session.set_engine_setting("automaticRouting".into(), json!(false)).unwrap();
+        let routed = session
+            .set_bone_routing(vec!["Hip".into()], "vrchat".into(), true, 0)
+            .unwrap();
+        assert_eq!(routed["routing"]["Hip"]["vrchat"], json!("on"));
+
+        // VMC VRM JSON validation & clear
+        let vrm = br#"{"nodes":[{"translation":[0,0.9,0]}],"extensions":{"VRM":{"meta":{"title":"TestAvatar"},"humanoid":{"humanBones":[{"bone":"hips","node":0}]}}}}"#;
+        let with_vrm = session
+            .set_vmc_avatar_glb("test.vrm".into(), vrm.to_vec(), 0)
+            .unwrap();
+        assert_eq!(with_vrm["vmcAvatar"], json!("test.vrm"));
+        let cleared = session.clear_vmc_avatar(0).unwrap();
+        assert_eq!(cleared["vmcAvatar"], JsonValue::Null);
+
+        // User height & bone proportions
+        let props = session.set_user_height(1.80, 0).unwrap();
+        assert!((props["standingHeightMetres"].as_f64().unwrap() - 1.80).abs() < 1e-3);
+        let edited = session
+            .set_bone_proportions(json!({ "NECK": 0.12 }), false, 0)
+            .unwrap();
+        assert_eq!(edited["customProportions"], json!(true));
+        let export_path = session.export_proportions(r#"{"version":1}"#.into()).unwrap();
+        assert!(std::path::Path::new(&export_path).is_file());
+
+        // Stay Aligned toggle
+        let sa = session.set_stay_aligned_enabled(true).unwrap();
+        assert_eq!(sa["enabled"], json!(true));
+
+        // Server logs & export
+        let logs = session.get_logs();
+        assert!(!logs.as_array().unwrap().is_empty());
+        let log_file = session.export_logs(Some("info".into())).unwrap();
+        assert!(std::path::Path::new(&log_file).is_file());
+
+        // Firmware local image staging
+        let staged = session
+            .firmware_stage_local_image("tracker.bin".into(), vec![0xE9, 1, 2, 3])
+            .unwrap();
+        assert_eq!(staged["label"], json!("tracker.bin"));
+
+        server.shutdown().unwrap();
     }
 
     #[test]

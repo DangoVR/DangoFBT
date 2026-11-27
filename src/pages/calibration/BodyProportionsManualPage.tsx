@@ -44,7 +44,7 @@ const groups = [
   { id: "legs", label: "skeleton_bone-leg_group", bones: ["UPPER_LEG", "LOWER_LEG"] },
   { id: "arms", label: "skeleton_bone-arm_group", bones: ["UPPER_ARM", "LOWER_ARM"] },
 ] as const satisfies readonly { id: ProportionGroup; label: string; bones: readonly ProportionBone[] }[];
-const modes = [{ value: "grouped", label: "Grouped / ratios" }, { value: "precise", label: "Precise lengths" }] as const;
+const modes = [{ value: "grouped", label: "calibration-proportions-grouped" }, { value: "precise", label: "calibration-proportions-precise" }] as const;
 const roundTenth = (value: number) => Math.round(value * 10) / 10;
 
 interface MeasurementFieldProps {
@@ -57,6 +57,7 @@ interface MeasurementFieldProps {
   step: number;
   epoch: ProfileEpoch | null;
   disabled: boolean;
+  applyLabel: string;
   onSave: (value: number) => Promise<boolean>;
 }
 
@@ -99,8 +100,8 @@ function MeasurementField(props: MeasurementFieldProps) {
       />
       <Button
         variant="ghost"
-        label="Apply"
-        accessibilityLabel={`Apply ${props.label}`}
+        label={props.applyLabel}
+        accessibilityLabel={`${props.applyLabel} ${props.label}`}
         disabled={props.disabled || !active() || !valid()}
         onPress={() => { void save(); }}
       />
@@ -127,6 +128,7 @@ function LengthField(props: EditorProps & { measurement: ProportionMeasurement; 
       max={props.measurement.maxMetres * 100}
       disabled={props.disabled}
       epoch={props.epoch}
+      applyLabel={props.t("calibration-proportions-apply")}
       onSave={(cm) => props.onSave({ kind: "length", bone: props.measurement.bone, metres: cm / 100 })}
     />
   );
@@ -154,10 +156,11 @@ function GroupFields(props: EditorProps & { group: typeof groups[number]; byBone
           max={measurements().reduce((sum, row) => sum + row.maxMetres, 0) * 100}
           disabled={props.disabled}
           epoch={props.epoch}
+          applyLabel={props.t("calibration-proportions-apply")}
           onSave={(cm) => props.onSave({ kind: "groupLength", group: props.group.id, metres: cm / 100 })}
         />
-        <Collapsible open={open()} label={`Adjust ratios: ${props.t(props.group.label)}`} onOpenChange={(event) => open.set(event.open)}>
-          <Text class="text-sm text-muted-foreground">Changing a ratio redistributes the other lengths in this group without changing its total length.</Text>
+        <Collapsible open={open()} label={props.t("calibration-proportions-adjust_ratios", { group: props.t(props.group.label) })} onOpenChange={(event) => open.set(event.open)}>
+          <Text class="text-sm text-muted-foreground">{props.t("calibration-proportions-ratios_desc")}</Text>
           <Each of={measurements()} key={(row) => row.bone}>
             {(row) => (
               <MeasurementField
@@ -170,6 +173,7 @@ function GroupFields(props: EditorProps & { group: typeof groups[number]; byBone
                 max={100}
                 disabled={props.disabled}
                 epoch={props.epoch}
+                applyLabel={props.t("calibration-proportions-apply")}
                 onSave={(percent) => props.onSave({ kind: "groupRatio", group: props.group.id, bone: row().bone, ratio: percent / 100 })}
               />
             )}
@@ -184,7 +188,8 @@ function GroupFields(props: EditorProps & { group: typeof groups[number]; byBone
 export function BodyProportionsManualPage(props: BodyProportionsManualPageProps) {
   const mode = signal<(typeof modes)[number]["value"]>("grouped");
   const action = createCalibrationAction();
-  const t = (key: string) => props.store.t(key);
+  const t: Translate = (key, args) => props.store.t(key, args);
+  const modeOptions = computed(() => modes.map((entry) => ({ value: entry.value, label: t(entry.label) })));
   const epoch = () => props.store.profileEpoch();
   const byBone = computed(() => new Map((props.proportions ?? []).map((row) => [row.bone, row] as const)));
   const editingDisabled = () => !props.onChangeProportions || action.busy();
@@ -197,7 +202,7 @@ export function BodyProportionsManualPage(props: BodyProportionsManualPageProps)
     const apply = props.onChangeProportions;
     if (!apply) return false;
     const currentEpoch = epoch();
-    return action.run(() => apply({ update, epoch: currentEpoch }), "Couldn't save this measurement.");
+    return action.run(() => apply({ update, epoch: currentEpoch }), t("calibration-proportions-save_error"));
   }
 
   async function resetDefaults() {
@@ -206,15 +211,15 @@ export function BodyProportionsManualPage(props: BodyProportionsManualPageProps)
     const currentEpoch = epoch();
     await action.run(async () => {
       const result = await AlertDialog.show({
-        title: "Reset body proportions?",
-        description: "Your custom bone lengths will be replaced by the defaults for your configured height.",
+        title: t("calibration-proportions-reset_title"),
+        description: t("calibration-proportions-reset_desc"),
         actions: [
           { id: "cancel", label: t("step_mounting-cancel"), role: "cancel" },
-          { id: "reset", label: "Reset proportions", role: "destructive" },
+          { id: "reset", label: t("reset-reset_all_warning-reset"), role: "destructive" },
         ],
       });
       if (result.action === "reset") await reset({ epoch: currentEpoch });
-    }, "Couldn't reset body proportions.");
+    }, t("calibration-proportions-reset_error"));
   }
 
   function transfer(direction: "import" | "export") {
@@ -222,27 +227,27 @@ export function BodyProportionsManualPage(props: BodyProportionsManualPageProps)
     if (!save) return;
     const currentEpoch = epoch();
     void action.run(() => save({ suggestedName: "body-proportions.json", mimeType: "application/json", epoch: currentEpoch }),
-      direction === "import" ? "Couldn't import body-proportions.json." : "Couldn't export body-proportions.json.");
+      t(direction === "import" ? "calibration-proportions-import_error" : "calibration-proportions-export_error"));
   }
 
   return (
     <CalibrationLayout title={t("onboarding-user_height-manual-proportions")}>
       <Card>
         <View class="flex-row flex-wrap gap-2">
-          <Button label="Reset to defaults…" icon="reset" disabled={!props.onResetDefaults || action.busy()} onPress={() => { void resetDefaults(); }} />
-          <Button label="Import JSON…" disabled={!props.onImport || action.busy()} onPress={() => transfer("import")} />
-          <Button label="Export JSON…" icon="download" disabled={!props.onExport || action.busy()} onPress={() => transfer("export")} />
+          <Button label={t("calibration-proportions-reset_button")} icon="reset" disabled={!props.onResetDefaults || action.busy()} onPress={() => { void resetDefaults(); }} />
+          <Button label={t("calibration-proportions-import")} disabled={!props.onImport || action.busy()} onPress={() => transfer("import")} />
+          <Button label={t("calibration-proportions-export")} icon="download" disabled={!props.onExport || action.busy()} onPress={() => transfer("export")} />
         </View>
         <CalibrationError message={action.error()} />
         <If when={(props.proportions?.length ?? 0) > 0} else={
-          <Text class="text-muted-foreground">No body measurements have been reported for the active profile.</Text>
+          <Text class="text-muted-foreground">{t("calibration-proportions-empty")}</Text>
         }>
-          <Tabs options={modes} value={mode()} onChange={(event) => mode.set(event.value)} />
-          <Text class="text-muted-foreground">{mode() === "grouped"
-            ? "Adjust the overall length of a group or how its individual parts are divided."
-            : "Enter individual measurements in centimetres."}</Text>
+          <Tabs options={modeOptions()} value={mode()} onChange={(event) => mode.set(event.value)} />
+          <Text class="text-muted-foreground">{t(mode() === "grouped"
+            ? "calibration-proportions-grouped_hint"
+            : "calibration-proportions-precise_hint")}</Text>
           <If when={!props.onChangeProportions}>
-            <Text class="text-sm text-muted-foreground">Measurement editing is unavailable in this session.</Text>
+            <Text class="text-sm text-muted-foreground">{t("calibration-proportions-editing_unavailable")}</Text>
           </If>
           <If when={mode() === "grouped"}>
             <Each of={groups} key={(group) => group.id}>
@@ -259,7 +264,7 @@ export function BodyProportionsManualPage(props: BodyProportionsManualPageProps)
         <Button variant="ghost" icon="arrow-left" label={t("onboarding-manual_proportions-back-scaled")} onPress={() => goBack(props, "/onboarding/body-proportions/scaled")} />
         <Button label="AutoBone" onPress={() => props.router.navigate("/onboarding/body-proportions/auto")} />
         <If when={props.onNext}>
-          <Button variant="primary" label="Continue" onPress={() => goNext(props, "/onboarding/quiz/usage")} />
+          <Button variant="primary" label={t("onboarding-continue")} onPress={() => goNext(props, "/onboarding/quiz/usage")} />
         </If>
       </View>
     </CalibrationLayout>

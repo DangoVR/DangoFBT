@@ -72,7 +72,7 @@ export function AutoMountingPage(props: AutoMountingPageProps) {
           arms: armInstruction[props.armsPose ?? "Back"],
           feet: props.mountingFeet ? "tiptoe" : "flat",
         })}</Text>
-        <Text class="text-muted-foreground">Start the countdown and hold the pose until it ends.</Text>
+        <Text class="text-muted-foreground">{t("calibration-mounting-auto_hint")}</Text>
         <If when={clock()}>
           {(active) => (
             <Progress value={100 * (1 - active().remaining / active().duration)} accessibilityLabel="Mounting countdown">

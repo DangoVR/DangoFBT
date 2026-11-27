@@ -38,7 +38,7 @@ function PosePresetCard(props: {
         <View class="min-w-0 flex-1 gap-2">
           <View class="flex-row flex-wrap items-center gap-2">
             <CardTitle>{label()}</CardTitle>
-            <Badge label={props.state === undefined ? "Unavailable" : props.store.t(badge().key)} status={props.state === undefined ? "info" : badge().status} />
+            <Badge label={props.state === undefined ? props.store.t("settings-stay_aligned-unavailable") : props.store.t(badge().key)} status={props.state === undefined ? "info" : badge().status} />
           </View>
           <RichLocalizedText spans={props.store.tRich(`${preset().key}-description`)} class="text-sm text-muted-foreground" />
         </View>
@@ -55,8 +55,8 @@ function PosePresetCard(props: {
         />
         <Switch
           size="sm"
-          label="Use pose"
-          accessibilityLabel={`Use pose: ${label()}`}
+          label={props.store.t("settings-stay_aligned-use_pose")}
+          accessibilityLabel={`${props.store.t("settings-stay_aligned-use_pose")}: ${label()}`}
           checked={props.state?.enabled ?? false}
           disabled={!props.editing || props.saving || props.recording || !props.state || props.state.source === "unrecorded"}
           onChange={(event) => props.onUpdate({ kind: "poseEnabled", pose: props.pose, enabled: event.checked })}
@@ -66,8 +66,8 @@ function PosePresetCard(props: {
             size="sm"
             variant="ghost"
             icon="reset"
-            label="Reset pose"
-            accessibilityLabel={`Reset pose: ${label()}`}
+            label={props.store.t("settings-stay_aligned-reset_pose")}
+            accessibilityLabel={`${props.store.t("settings-stay_aligned-reset_pose")}: ${label()}`}
             disabled={props.saving || props.recording}
             onPress={() => props.onUpdate({ kind: "resetPose", pose: props.pose })}
           />
@@ -138,7 +138,7 @@ function DiagnosticsPanel(props: { store: EngineStore; state: StayAlignedUiState
         <CardTitle>{props.store.t("settings-stay_aligned-debug-label")}</CardTitle>
         <CardDescription>{props.store.t("settings-stay_aligned-debug-description")}</CardDescription>
       </CardHeader>
-      <If when={largest()} else={<Text class="text-sm text-muted-foreground">No tracker corrections reported.</Text>}>
+      <If when={largest()} else={<Text class="text-sm text-muted-foreground">{props.store.t("settings-stay_aligned-debug-no_corrections")}</Text>}>
         {(row) => (
           <View class="flex-row flex-wrap items-baseline gap-2">
             <Text class="text-sm text-muted-foreground">{props.store.t("settings-stay_aligned-status-largest_correction")}</Text>
@@ -157,7 +157,11 @@ function DiagnosticsPanel(props: { store: EngineStore; state: StayAlignedUiState
           onPress={copy}
         />
         <If when={feedback()}>
-          {(value) => <Text class="text-sm text-muted-foreground">{value() === "written" ? "Copied" : value() === "requested" ? "Copy requested" : "Couldn’t copy. Select the report to copy it manually."}</Text>}
+          {(value) => <Text class="text-sm text-muted-foreground">{props.store.t(
+            value() === "written" ? "settings-stay_aligned-debug-copied"
+              : value() === "requested" ? "settings-stay_aligned-debug-copy_requested"
+                : "settings-stay_aligned-debug-copy_failed",
+          )}</Text>}
         </If>
       </View>
       <Collapsible
@@ -166,7 +170,7 @@ function DiagnosticsPanel(props: { store: EngineStore; state: StayAlignedUiState
           if (event.open) details.set(formatReport());
           detailsOpen.set(event.open);
         }}
-        label="Diagnostic report"
+        label={props.store.t("settings-stay_aligned-debug-report")}
       >
         <Text class="select-text font-mono text-sm text-card-foreground">{details()}</Text>
       </Collapsible>
@@ -192,7 +196,7 @@ export function StayAlignedPage(props: StayAlignedPageProps) {
     try {
       await apply(change);
     } catch (cause) {
-      error.set(cause instanceof Error ? cause.message : "Couldn’t save Stay Aligned settings.");
+      error.set(cause instanceof Error ? cause.message : props.store.t("settings-stay_aligned-save_error"));
     } finally {
       saving.set(false);
     }
@@ -216,7 +220,7 @@ export function StayAlignedPage(props: StayAlignedPageProps) {
             />
             <CardDescription>{props.store.t("settings-stay_aligned-enabled-label-description")}</CardDescription>
             <If when={state() === null}>
-              <CardDescription>{props.stayAlignedState ? "Loading Stay Aligned settings…" : "Stay Aligned settings are unavailable."}</CardDescription>
+              <CardDescription>{props.store.t(props.stayAlignedState ? "settings-stay_aligned-loading" : "settings-stay_aligned-settings_unavailable")}</CardDescription>
             </If>
             <If when={error()}>{(message) => <Text class="text-sm text-destructive">{message()}</Text>}</If>
           </Card>
@@ -225,7 +229,7 @@ export function StayAlignedPage(props: StayAlignedPageProps) {
               <Text role="header" class="text-lg font-semibold text-foreground">{props.store.t("settings-stay_aligned-poses_group")}</Text>
               <Switch
                 testID="stay-aligned-hide-poses"
-                label="Hide resting-pose options"
+                label={props.store.t("settings-stay_aligned-hide_poses")}
                 checked={posesHidden()}
                 onChange={(event) => {
                   if (!reduceMotion()) LayoutAnimation.configureNext(LayoutAnimation.create(120, "easeOut", "opacity"));

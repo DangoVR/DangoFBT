@@ -10,7 +10,7 @@ export function ChecklistSidebarWidget(props: ChecklistProps) {
   const collapseLabel = () => props.store.t(collapsed() ? "tracking_checklist-expand" : "tracking_checklist-collapse");
   const summary = computed(() => {
     const current = report();
-    if (current.checking) return "Checking tracking setup…";
+    if (current.checking) return props.store.t("tracking_checklist-checking");
     if (props.store.locale() === "en") {
       if (current.required) return "Setup not complete";
       if (current.remaining === 0) return "Ready to track";

@@ -38,10 +38,10 @@ function vectorSeries(data: VectorTelemetry | undefined, unit: string, label = "
   }));
 }
 
-function radioSeries(data: RadioTelemetry | null): ChartSeries[] {
+function radioSeries(data: RadioTelemetry | null, lossLabel: string): ChartSeries[] {
   const series: ChartSeries[] = [];
   if (data?.rssiDbm) series.push({ id: "rssi", label: "RSSI", unit: "dBm", color: "assign-left", decimals: 0, samples: data.rssiDbm });
-  if (data?.lossPct) series.push({ id: "loss", label: "Loss", unit: "%", color: "warning", scale: "right", dash: DASHES[1], samples: data.lossPct });
+  if (data?.lossPct) series.push({ id: "loss", label: lossLabel, unit: "%", color: "warning", scale: "right", dash: DASHES[1], samples: data.lossPct });
   return series;
 }
 
@@ -54,42 +54,42 @@ export function TrackerDiagnosticScopes(props: ScopeProps<TrackerTelemetry>) {
     const gyro = vectorSeries(props.frame?.gyroscopeDegPerSec, "°/s", "Gyro ");
     return [...gyro, ...vectorSeries(props.frame?.magnetometerMicrotesla, "µT", "Mag ", 2, gyro.length > 0)];
   });
-  const radio = computed(() => radioSeries(props.frame));
-  const emptyLabel = () => !props.available ? "Live telemetry is unavailable"
-    : props.frame === null ? "Waiting for tracker telemetry" : undefined;
+  const radio = computed(() => radioSeries(props.frame, props.t("charts-series_loss")));
+  const emptyLabel = () => !props.available ? props.t("charts-telemetry_unavailable")
+    : props.frame === null ? props.t("charts-telemetry_waiting") : undefined;
 
   return (
     <View class="min-w-0 gap-3">
       <View class="flex-row flex-wrap items-center justify-between gap-2">
         <CardTitle>{props.t("tracker-settings-imu_graphs-title")}</CardTitle>
         <If when={props.available}>
-          <ChartWindowPicker windowSec={props.windowSec} onChange={props.onWindowChange} />
+          <ChartWindowPicker windowSec={props.windowSec} onChange={props.onWindowChange} t={props.t} />
         </If>
       </View>
       <View class="grid grid-cols-1 gap-3 lg:grid-cols-2">
         <TimeSeriesChart
-          title={`${props.t("tracker-settings-imu_graphs-rotation")} (Euler)`}
+          title={props.t("charts-rotation_euler", { label: props.t("tracker-settings-imu_graphs-rotation") })}
           series={rotation()} bounds={ROTATION_BOUNDS}
           endMs={props.frame?.endMs ?? null} windowSec={props.windowSec}
-          cursor={cursor()} onCursorChange={cursor.set} emptyLabel={emptyLabel()}
+          cursor={cursor()} onCursorChange={cursor.set} emptyLabel={emptyLabel()} t={props.t}
         />
         <TimeSeriesChart
           title={props.t("tracker-settings-imu_graphs-linear_accel")}
           series={accel()}
           endMs={props.frame?.endMs ?? null} windowSec={props.windowSec}
-          cursor={cursor()} onCursorChange={cursor.set} emptyLabel={emptyLabel()}
+          cursor={cursor()} onCursorChange={cursor.set} emptyLabel={emptyLabel()} t={props.t}
         />
         <TimeSeriesChart
-          title="Gyroscope / magnetometer"
+          title={props.t("charts-gyro_mag")}
           series={imu()}
           endMs={props.frame?.endMs ?? null} windowSec={props.windowSec}
-          cursor={cursor()} onCursorChange={cursor.set} emptyLabel={emptyLabel()}
+          cursor={cursor()} onCursorChange={cursor.set} emptyLabel={emptyLabel()} t={props.t}
         />
         <TimeSeriesChart
-          title="Radio RSSI / loss"
+          title={props.t("charts-radio_rssi_loss")}
           series={radio()} bounds={RSSI_BOUNDS} rightBounds={LOSS_BOUNDS}
           endMs={props.frame?.endMs ?? null} windowSec={props.windowSec}
-          cursor={cursor()} onCursorChange={cursor.set} emptyLabel={emptyLabel()}
+          cursor={cursor()} onCursorChange={cursor.set} emptyLabel={emptyLabel()} t={props.t}
         />
       </View>
     </View>
@@ -99,28 +99,28 @@ export function TrackerDiagnosticScopes(props: ScopeProps<TrackerTelemetry>) {
 /** Receiver-wide radio plots and per-link gap events on one time window. */
 export function DongleDiagnosticScopes(props: ScopeProps<DongleTelemetry>) {
   const cursor = signal<number | null>(null);
-  const radio = computed(() => radioSeries(props.frame));
-  const emptyLabel = () => !props.available ? "Receiver telemetry is unavailable"
-    : props.frame === null ? "Waiting for receiver telemetry" : undefined;
+  const radio = computed(() => radioSeries(props.frame, props.t("charts-series_loss")));
+  const emptyLabel = () => !props.available ? props.t("charts-receiver_unavailable")
+    : props.frame === null ? props.t("charts-receiver_waiting") : undefined;
   return (
     <View class="min-w-0 gap-3">
       <View class="flex-row flex-wrap items-center justify-between gap-2">
         <CardTitle>{props.t("dongle-settings-telemetry-title")}</CardTitle>
         <If when={props.available}>
-          <ChartWindowPicker windowSec={props.windowSec} onChange={props.onWindowChange} />
+          <ChartWindowPicker windowSec={props.windowSec} onChange={props.onWindowChange} t={props.t} />
         </If>
       </View>
       <TimeSeriesChart
-        title="Radio RSSI / loss"
+        title={props.t("charts-radio_rssi_loss")}
         series={radio()} bounds={RSSI_BOUNDS} rightBounds={LOSS_BOUNDS}
         endMs={props.frame?.endMs ?? null} windowSec={props.windowSec}
-        cursor={cursor()} onCursorChange={cursor.set} emptyLabel={emptyLabel()}
+        cursor={cursor()} onCursorChange={cursor.set} emptyLabel={emptyLabel()} t={props.t}
       />
       <GapEventsChart
         title={props.t("dongle-settings-telemetry-chart_gaps")}
         lanes={props.frame?.gapLanes ?? NO_LANES}
         endMs={props.frame?.endMs ?? null} windowSec={props.windowSec}
-        cursor={cursor()} onCursorChange={cursor.set} emptyLabel={emptyLabel()}
+        cursor={cursor()} onCursorChange={cursor.set} emptyLabel={emptyLabel()} t={props.t}
       />
     </View>
   );

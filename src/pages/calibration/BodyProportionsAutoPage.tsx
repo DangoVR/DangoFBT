@@ -7,11 +7,11 @@ export function BodyProportionsAutoPage(props: CalibrationPageProps) {
   return (
     <CalibrationLayout title={props.store.t("onboarding-automatic_proportions-title")}>
       <Card>
-        <Badge class="self-start" label="Unavailable" status="info" />
-        <Text class="text-foreground">The Phase 1 server-rewrite compatibility layer can report AutoBone availability, but it does not run AutoBone. Pose recording and full multi-epoch optimization are planned for Phase 2.</Text>
-        <Text class="text-muted-foreground">Scale the skeleton using your height, or adjust individual measurements manually.</Text>
+        <Badge class="self-start" label={props.store.t("settings-stay_aligned-unavailable")} status="info" />
+        <Text class="text-foreground">{props.store.t("calibration-autobone-unavailable_desc")}</Text>
+        <Text class="text-muted-foreground">{props.store.t("calibration-autobone-alternative")}</Text>
         <View class="flex-row flex-wrap gap-2">
-          <Button variant="primary" label="Scaled proportions" onPress={() => props.router.navigate("/onboarding/body-proportions/scaled")} />
+          <Button variant="primary" label={props.store.t("calibration-autobone-scaled")} onPress={() => props.router.navigate("/onboarding/body-proportions/scaled")} />
           <Button label={props.store.t("onboarding-user_height-manual-proportions")} onPress={() => props.router.navigate("/onboarding/body-proportions/manual")} />
         </View>
       </Card>

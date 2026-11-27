@@ -4,6 +4,7 @@ import controllerPose from "../../../assets/images/user-height/controller-ok.web
 import risePose from "../../../assets/images/user-height/stand-still.webp";
 import forwardPose from "../../../assets/images/user-height/look-forward-ok.webp";
 import { AlertDialog, Button, Card, NumberInput, Progress, Tabs } from "../../ui";
+import type { ProfileEpoch } from "../../store";
 import { CalibrationError, CalibrationLayout, createCalibrationAction, goBack, goNext, type CalibrationPageProps } from "./CalibrationLayout";
 
 export interface HeightCalibrationState {
@@ -20,14 +21,14 @@ export interface BodyProportionsScaledPageProps extends CalibrationPageProps {
   customProportions?: boolean;
   skeletonSlot?: JSX.Element;
   /** Apply standing height and rescale the current user's proportions. */
-  onApplyHeight?: (event: { heightMetres: number }) => void | Promise<void>;
+  onApplyHeight?: (event: { heightMetres: number; epoch?: ProfileEpoch | null }) => void | Promise<void>;
   onCancelHeightCalibration?: () => void | Promise<void>;
 }
 
 type Unit = "metric" | "imperial";
 type HeightDraft = ({ unit: "metric"; cm: number | null } | { unit: "imperial"; feet: number | null; inches: number | null })
   & { exactMetres?: number };
-const units = [{ value: "metric", label: "Metric (cm)" }, { value: "imperial", label: "Imperial (ft, in)" }] as const;
+const units = [{ value: "metric", label: "calibration-unit-metric" }, { value: "imperial", label: "calibration-unit-imperial" }] as const;
 const metrePerInch = 0.0254;
 const eyeHeightRatio = 0.936;
 const minHeight = 0.97;
@@ -121,11 +122,11 @@ export function BodyProportionsScaledPage(props: BodyProportionsScaledPageProps)
   async function confirmScaling() {
     if (!props.customProportions) return true;
     const result = await AlertDialog.show({
-      title: "Replace custom body proportions?",
-      description: "Scaling by height replaces your custom bone lengths with height-based proportions.",
+      title: t("calibration-height-replace_title"),
+      description: t("calibration-height-replace_desc"),
       actions: [
         { id: "cancel", label: t("step_mounting-cancel"), role: "cancel" },
-        { id: "scale", label: "Replace proportions", role: "destructive" },
+        { id: "scale", label: t("calibration-height-replace_confirm"), role: "destructive" },
       ],
     });
     return result.action === "scale";
@@ -134,13 +135,14 @@ export function BodyProportionsScaledPage(props: BodyProportionsScaledPageProps)
   async function applyHeight() {
     const height = metres();
     const apply = props.onApplyHeight;
+    const epoch = props.store.profileEpoch();
     if (!validHeight() || height === null || !apply || phase()) return;
     let applied = false;
     const active = await action.run(async () => {
       if (!await confirmScaling()) return;
-      await apply({ heightMetres: height });
+      await apply({ heightMetres: height, epoch });
       applied = true;
-    }, "Couldn't apply your height.");
+    }, t("calibration-height-apply_error"));
     if (active && applied) {
       draft.set(null);
       requested.set(false);
@@ -157,15 +159,17 @@ export function BodyProportionsScaledPage(props: BodyProportionsScaledPageProps)
         requested.set(true);
         draft.set(null);
       });
-    }, "Couldn't start height calibration.");
+    }, t("calibration-height-start_error"));
   }
+
+  const unitOptions = computed(() => units.map((entry) => ({ value: entry.value, label: t(entry.label) })));
 
   return (
     <CalibrationLayout title={t("onboarding-user_height-title")}>
       <Card>
-        <Text role="header" class="font-semibold text-card-foreground">Measure in VR</Text>
+        <Text role="header" class="font-semibold text-card-foreground">{t("calibration-height-measure_vr")}</Text>
         <Text class="text-muted-foreground">{t("onboarding-user_height-need_head_tracker")}</Text>
-        <Text class="text-foreground">Point one controller down and touch the floor with its tip. Then stand upright, look straight ahead and hold still.</Text>
+        <Text class="text-foreground">{t("calibration-height-measure_instructions")}</Text>
         <If when={phase()}>
           {(active) => (
             <View class="gap-3">
@@ -173,19 +177,19 @@ export function BodyProportionsScaledPage(props: BodyProportionsScaledPageProps)
               <Text class="font-medium text-foreground" accessibilityLiveRegion="polite">{t(`onboarding-user_height-calibration-${active().copy}`)}</Text>
               <Image src={active().image} class="h-32 w-full object-contain" accessible={false} />
               <If when={props.onCancelHeightCalibration}>
-                {(cancel) => <Button class="self-start" label={t("step_mounting-cancel")} busy={action.busy()} onPress={() => { void action.run(cancel(), "Couldn't cancel height calibration."); }} />}
+                {(cancel) => <Button class="self-start" label={t("step_mounting-cancel")} busy={action.busy()} onPress={() => { void action.run(cancel(), t("calibration-height-cancel_error")); }} />}
               </If>
             </View>
           )}
         </If>
         <If when={status() === "Done"}>
-          <Text accessibilityLiveRegion="polite" class="text-success">Height measured and applied.</Text>
+          <Text accessibilityLiveRegion="polite" class="text-success">{t("calibration-height-measured")}</Text>
         </If>
         <If when={status() in errors}>
           <Text accessibilityLiveRegion="polite" class="text-destructive">{t(`onboarding-user_height-calibration-${errors[status() as keyof typeof errors]}`)}</Text>
         </If>
         <If when={requested() && status() === "None"}>
-          <Text accessibilityLiveRegion="polite" class="text-muted-foreground">Height calibration was requested. No live progress has been reported.</Text>
+          <Text accessibilityLiveRegion="polite" class="text-muted-foreground">{t("calibration-height-no_progress")}</Text>
         </If>
         <If when={!phase()}>
           <Button
@@ -201,19 +205,19 @@ export function BodyProportionsScaledPage(props: BodyProportionsScaledPageProps)
         </If>
       </Card>
       <Card>
-        <Text role="header" class="font-semibold text-card-foreground">Enter height manually</Text>
-        <Tabs options={units} value={unit()} onChange={(event) => selectUnit(event.value)} />
+        <Text role="header" class="font-semibold text-card-foreground">{t("calibration-height-manual")}</Text>
+        <Tabs options={unitOptions()} value={unit()} onChange={(event) => selectUnit(event.value)} />
         <If when={metric()} else={
           <If when={imperial()}>
             {(imperial) => (
               <View class="flex-row flex-wrap gap-3">
                 <View class="min-w-28 flex-1 gap-1">
-                  <Text class="text-foreground">Feet</Text>
-                  <NumberInput value={imperial().feet} min={0} max={8} step={1} accessibilityLabel="Height in feet" disabled={action.busy() || !!phase()} onChange={(event) => setFeet(event.value)} />
+                  <Text class="text-foreground">{t("calibration-height-feet")}</Text>
+                  <NumberInput value={imperial().feet} min={0} max={8} step={1} accessibilityLabel={t("calibration-height-feet")} disabled={action.busy() || !!phase()} onChange={(event) => setFeet(event.value)} />
                 </View>
                 <View class="min-w-28 flex-1 gap-1">
-                  <Text class="text-foreground">Inches</Text>
-                  <NumberInput value={imperial().inches} min={0} max={11.9} step={0.1} accessibilityLabel="Additional inches" disabled={action.busy() || !!phase()} onChange={(event) => setInches(event.value)} />
+                  <Text class="text-foreground">{t("calibration-height-inches")}</Text>
+                  <NumberInput value={imperial().inches} min={0} max={11.9} step={0.1} accessibilityLabel={t("calibration-height-inches")} disabled={action.busy() || !!phase()} onChange={(event) => setInches(event.value)} />
                 </View>
               </View>
             )}
@@ -221,8 +225,8 @@ export function BodyProportionsScaledPage(props: BodyProportionsScaledPageProps)
         }>
           {(metric) => (
             <View class="gap-1">
-              <Text class="text-foreground">Centimetres</Text>
-              <NumberInput value={metric().cm} min={97} max={256} step={0.1} accessibilityLabel="Height in centimetres" disabled={action.busy() || !!phase()} onChange={(event) => draft.set({ unit: "metric", cm: event.value })} />
+              <Text class="text-foreground">{t("calibration-height-cm")}</Text>
+              <NumberInput value={metric().cm} min={97} max={256} step={0.1} accessibilityLabel={t("calibration-height-cm")} disabled={action.busy() || !!phase()} onChange={(event) => draft.set({ unit: "metric", cm: event.value })} />
             </View>
           )}
         </If>
@@ -230,26 +234,26 @@ export function BodyProportionsScaledPage(props: BodyProportionsScaledPageProps)
           <Text class="text-sm text-destructive">{t("onboarding-user_height-error_bounds")}</Text>
         </If>
         <If when={!props.onApplyHeight}>
-          <Text class="text-sm text-muted-foreground">Applying an entered height is unavailable in this session.</Text>
+          <Text class="text-sm text-muted-foreground">{t("calibration-height-unavailable")}</Text>
         </If>
         <View class="flex-row flex-wrap gap-2">
           <Button
             testID="apply-scaled-height"
-            label={props.alonePage ? "Apply height" : t("onboarding-user_height-next_step")}
+            label={props.alonePage ? t("calibration-height-apply") : t("onboarding-user_height-next_step")}
             variant={draft() ? "primary" : "secondary"}
             disabled={!props.onApplyHeight || !draft() || !validHeight() || !!phase()}
             busy={action.busy()}
             onPress={() => { void applyHeight(); }}
           />
           <If when={status() === "Done" && !draft()}>
-            <Button label={props.alonePage ? t("onboarding-automatic_mounting-return-home") : "Continue"} onPress={() => goNext(props, "/onboarding/quiz/usage")} />
+            <Button label={props.alonePage ? t("onboarding-automatic_mounting-return-home") : t("onboarding-continue")} onPress={() => goNext(props, "/onboarding/quiz/usage")} />
           </If>
         </View>
       </Card>
       <CalibrationError message={action.error()} />
       <If when={props.skeletonSlot}>
         <Card>
-          <Text role="header" class="font-semibold text-card-foreground">Skeleton preview</Text>
+          <Text role="header" class="font-semibold text-card-foreground">{t("sidebar-skeleton")}</Text>
           <View class="min-h-52">{props.skeletonSlot}</View>
         </Card>
       </If>

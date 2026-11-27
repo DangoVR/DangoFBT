@@ -22,7 +22,7 @@ export function MountingChoosePage(props: MountingChoosePageProps) {
   const selection = createCalibrationAction();
 
   async function choose(method: typeof methods[number]) {
-    if (props.onSelectMethod && !await selection.run(() => props.onSelectMethod?.(method.id), "Couldn't select the mounting method.")) return;
+    if (props.onSelectMethod && !await selection.run(() => props.onSelectMethod?.(method.id), t("calibration-mounting-select_error"))) return;
     props.router.navigate(method.route);
   }
 

@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
 use std::fs;
 use std::io;
-use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs};
 use std::num::{NonZeroU64, NonZeroUsize};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -17,11 +17,12 @@ use slimevr_domain::{
     TransportOrigin,
 };
 use slimevr_engine::{
-    Admission, AdmissionRing, AsyncOutcome, BridgeTopologyLog, EngineEffect, EngineSink,
-    OverviewCadence, OverviewCoalescer, OverviewDelta, PosePool, PoseReader, SealedAdvance,
-    TopologyCursor, TopologyRead, TrackingCore, WorldInput,
+    Admission, AdmissionRing, AsyncOutcome, BridgeTopologyLog, CalibrationStatusSnapshot,
+    EngineEffect, EngineSink, OverviewCadence, OverviewCoalescer, OverviewDelta, PosePool,
+    PoseReader, SealedAdvance, TopologyCursor, TopologyRead, TrackingCore, WorldInput,
 };
 use slimevr_protocol::osc::vrchat;
+use slimevr_protocol::vmc::VrmOffsets;
 use slimevr_protocol::{DEFAULT_SOLARXR_WS_PORT, DEFAULT_UDP_TRACKER_PORT};
 use slimevr_solver::SkeletonSolver;
 use slimevr_state::{
@@ -29,6 +30,11 @@ use slimevr_state::{
     PersistentSnapshot, SettingsProfile, UserProfile,
 };
 
+use crate::firmware_manager::{
+    FirmwareJobSnapshot, FirmwareManager, FirmwareOtaTarget, FirmwareTargetInfo,
+};
+use crate::server_logs::{LogEntry, LogLevel, ServerLogBuffer};
+use crate::vrc_warnings::{VrcWarningReport, evaluate_vrc_warnings, read_system_vrc_config};
 use crate::{bridges, oscquery_http, solarxr_ws, udp_server};
 
 const ADMISSION_CAPACITY: usize = 1024;
@@ -45,6 +51,14 @@ pub(super) type HostResult<T> = Result<T, Box<dyn std::error::Error + Send + Syn
 type Reply = Result<CommandReceipt, CommandError>;
 type Worker = JoinHandle<HostResult<()>>;
 
+/// An unapproved Wi-Fi tracker awaiting an explicit user decision.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingWifiDevice {
+    pub id: Box<str>,
+    pub mac: Option<[u8; 6]>,
+    pub remote: SocketAddr,
+}
+
 /// Read-only snapshots and command submission, with no hardware injection capability.
 #[derive(Debug, Clone)]
 pub struct EngineHandle {
@@ -53,13 +67,17 @@ pub struct EngineHandle {
 
 #[derive(Debug)]
 struct EngineShared {
+    config_dir: PathBuf,
     control: Arc<Control>,
+    logs: Arc<ServerLogBuffer>,
     pose: PoseReader,
     overview: Mutex<(Revision, Arc<OverviewSnapshot>)>,
+    calibration_status: Mutex<CalibrationStatusSnapshot>,
     topology: Mutex<BridgeTopologyLog>,
     tickets: Mutex<BTreeMap<NonZeroU64, Sender<Reply>>>,
     telemetry: Mutex<BTreeMap<TelemetryTopic, TelemetryRing>>,
     oscquery_addr: Mutex<Option<SocketAddr>>,
+    firmware: FirmwareManager,
 }
 
 #[derive(Debug)]
@@ -67,8 +85,11 @@ pub(super) struct Control {
     epoch: Instant,
     stopping: AtomicBool,
     next_session: AtomicU64,
+    logs: Arc<ServerLogBuffer>,
     admission: Mutex<AdmissionState>,
     wifi_access: Mutex<WifiAccess>,
+    udp_peers: Mutex<BTreeMap<Box<str>, IpAddr>>,
+    pending_wifi: Mutex<BTreeMap<Box<str>, PendingWifiDevice>>,
     ready: Condvar,
     capacity: Condvar,
 }
@@ -137,11 +158,56 @@ impl Control {
         self.stopping.load(Ordering::Relaxed)
     }
 
+    pub(super) fn logs(&self) -> &Arc<ServerLogBuffer> {
+        &self.logs
+    }
+
     pub(super) fn wifi_device_allowed(&self, id: &str) -> bool {
         self.wifi_access
             .lock()
             .expect("Wi-Fi access lock poisoned")
             .allows(id, Instant::now())
+    }
+
+    pub(super) fn record_udp_peer(&self, id: &str, ip: IpAddr) {
+        self.udp_peers
+            .lock()
+            .expect("UDP peer map poisoned")
+            .insert(id.into(), ip);
+    }
+
+    pub(super) fn remove_udp_peer(&self, id: &str) {
+        self.udp_peers
+            .lock()
+            .expect("UDP peer map poisoned")
+            .retain(|key, _| !key.eq_ignore_ascii_case(id));
+    }
+
+    pub(super) fn record_pending_wifi(&self, id: &str, mac: Option<[u8; 6]>, remote: SocketAddr) {
+        let mut pending = self.pending_wifi.lock().expect("pending Wi-Fi lock poisoned");
+        let is_new = !pending.keys().any(|key| key.eq_ignore_ascii_case(id));
+        pending.insert(
+            id.into(),
+            PendingWifiDevice {
+                id: id.into(),
+                mac,
+                remote,
+            },
+        );
+        drop(pending);
+        if is_new {
+            self.logs.info(
+                "udp",
+                format!("Discovered unapproved Wi-Fi tracker {id} from {remote}"),
+            );
+        }
+    }
+
+    pub(super) fn clear_pending_wifi(&self, id: &str) {
+        self.pending_wifi
+            .lock()
+            .expect("pending Wi-Fi lock poisoned")
+            .retain(|key, _| !key.eq_ignore_ascii_case(id));
     }
 
     fn stop(&self) {
@@ -275,7 +341,146 @@ impl EngineHandle {
             return Err(CommandError::ShuttingDown);
         }
         access.grant(mac_or_any, duration);
+        drop(access);
+        if let Some(id) = mac_or_any {
+            control.clear_pending_wifi(id);
+        }
         Ok(())
+    }
+
+    /// Returns the latest calibration jobs and tracked physical bone mask.
+    #[must_use]
+    pub fn calibration_status(&self) -> CalibrationStatusSnapshot {
+        self.inner
+            .calibration_status
+            .lock()
+            .expect("calibration status lock poisoned")
+            .clone()
+    }
+
+    /// Returns retained server log entries in chronological order.
+    #[must_use]
+    pub fn logs(&self) -> Vec<LogEntry> {
+        self.inner.logs.snapshot()
+    }
+
+    /// Records a structured log entry in the shared server buffer.
+    pub fn push_log(
+        &self,
+        level: LogLevel,
+        source: impl Into<Box<str>>,
+        message: impl Into<Box<str>>,
+    ) {
+        self.inner.logs.push(level, source, message);
+    }
+
+    /// Exports retained server logs meeting `min_level` into `<config_dir>/logs/`.
+    pub fn export_logs(&self, min_level: Option<LogLevel>) -> io::Result<PathBuf> {
+        let path = self
+            .inner
+            .logs
+            .export_to_dir(&self.inner.config_dir, min_level)?;
+        self.inner
+            .logs
+            .info("logs", format!("Exported logs to {}", path.display()));
+        Ok(path)
+    }
+
+    /// Evaluates VRChat IK settings against the active profile and tracked bones.
+    /// Returns `None` when VRChat is not installed or unsupported on this platform.
+    #[must_use]
+    pub fn vrc_warnings(&self) -> Option<Vec<VrcWarningReport>> {
+        let values = read_system_vrc_config()?;
+        let snapshot = self.persistent_snapshot();
+        let overview = self.overview_snapshot();
+        // Include all assigned trackers (SteamVR/VRChat/VMC controllers + physical trackers)
+        // to match upstream `vrchat/module.kt`.
+        let assigned_bones_mask = overview
+            .trackers
+            .iter()
+            .filter(|row| row.status.is_present())
+            .filter_map(|row| row.assigned_bone)
+            .fold(0u64, |mask, bone| mask | (1u64 << bone.index()));
+        let muted = snapshot.settings().muted_vrc_warnings();
+        Some(evaluate_vrc_warnings(
+            &values,
+            snapshot.user().user_height,
+            assigned_bones_mask,
+            &muted,
+        ))
+    }
+
+    /// Returns the most recently observed IP address for each connected UDP tracker device.
+    #[must_use]
+    pub fn udp_peer_addrs(&self) -> BTreeMap<Box<str>, IpAddr> {
+        self.inner
+            .control
+            .udp_peers
+            .lock()
+            .expect("UDP peer map poisoned")
+            .clone()
+    }
+
+    /// Returns unapproved Wi-Fi tracker devices awaiting a user decision.
+    #[must_use]
+    pub fn pending_wifi_devices(&self) -> Vec<PendingWifiDevice> {
+        let now = Instant::now();
+        let access = self
+            .inner
+            .control
+            .wifi_access
+            .lock()
+            .expect("Wi-Fi access lock poisoned");
+        let mut pending = self
+            .inner
+            .control
+            .pending_wifi
+            .lock()
+            .expect("pending Wi-Fi lock poisoned");
+        pending.retain(|id, _| !access.allows(id, now));
+        pending.values().cloned().collect()
+    }
+
+    /// Dismisses a pending unapproved Wi-Fi tracker without approving it.
+    pub fn dismiss_wifi_device(&self, id: &str) {
+        self.inner.control.clear_pending_wifi(id);
+    }
+
+    /// Returns the shared firmware staging and OTA upload manager.
+    #[must_use]
+    pub fn firmware(&self) -> &FirmwareManager {
+        &self.inner.firmware
+    }
+
+    /// Discovers OTA-eligible UDP trackers and ESP serial ports.
+    #[must_use]
+    pub fn firmware_targets(&self) -> Vec<FirmwareTargetInfo> {
+        let overview = self.overview_snapshot();
+        let peers = self.udp_peer_addrs();
+        self.inner.firmware.discover_targets(&overview, &peers)
+    }
+
+    /// Queues ArduinoOTA uploads for one or more targets using a staged artifact.
+    pub fn enqueue_firmware_ota(
+        &self,
+        targets: Vec<FirmwareOtaTarget>,
+        artifact_id: &str,
+        version: String,
+    ) -> Result<Vec<FirmwareJobSnapshot>, String> {
+        self.inner
+            .firmware
+            .enqueue_ota(targets, artifact_id, version, &self.inner.logs)
+    }
+
+    /// Retries a failed OTA upload job.
+    pub fn retry_firmware_job(&self, job_id: &str) -> Result<Vec<FirmwareJobSnapshot>, String> {
+        self.inner.firmware.retry(job_id, &self.inner.logs)
+    }
+
+    /// Returns the active configuration directory.
+    #[must_use]
+    pub fn config_dir(&self) -> &Path {
+        &self.inner.config_dir
     }
 
     /// Starts a subscriber-relative stream with the next poll delivering a full baseline.
@@ -595,6 +800,21 @@ impl RunningServer {
             .transpose()?;
 
         let overview = core.project_overview();
+        let calibration_status = core.calibration_status();
+        let logs = Arc::new(ServerLogBuffer::default());
+        logs.info(
+            "runtime",
+            format!(
+                "SlimeVR server starting (UDP {udp_addr}, config {})",
+                options.config_dir.display()
+            ),
+        );
+        if let Some(ws_addr) = solarxr_ws_addr {
+            logs.info("solarxr-ws", format!("Listening on {ws_addr}"));
+        }
+        if let Some(ipc) = &ipc {
+            logs.info("desktop-ipc", format!("Listening on {}", ipc.path().display()));
+        }
         let pose = PosePool::new(PoseFrame {
             sequence: 0,
             profile_epoch: overview.profile_epoch,
@@ -607,6 +827,7 @@ impl RunningServer {
             epoch: Instant::now(),
             stopping: AtomicBool::new(false),
             next_session: AtomicU64::new(1),
+            logs: Arc::clone(&logs),
             admission: Mutex::new(AdmissionState {
                 ring: AdmissionRing::new(ADMISSION_CAPACITY, CONTROL_RESERVE),
                 last_stamp: MonoTime::ZERO,
@@ -621,14 +842,19 @@ impl RunningServer {
                 until: BTreeMap::new(),
                 any_until: None,
             }),
+            udp_peers: Mutex::new(BTreeMap::new()),
+            pending_wifi: Mutex::new(BTreeMap::new()),
             ready: Condvar::new(),
             capacity: Condvar::new(),
         });
         let handle = EngineHandle {
             inner: Arc::new(EngineShared {
+                config_dir: options.config_dir.clone(),
                 control: Arc::clone(&control),
+                logs: Arc::clone(&logs),
                 pose: pose.reader(),
                 overview: Mutex::new((core.overview_revision(), Arc::new(overview))),
+                calibration_status: Mutex::new(calibration_status),
                 topology: Mutex::new(BridgeTopologyLog::new(
                     TOPOLOGY_CAPACITY,
                     core.topology_log().latest().clone(),
@@ -636,6 +862,7 @@ impl RunningServer {
                 telemetry: Mutex::new(BTreeMap::new()),
                 tickets: Mutex::new(BTreeMap::new()),
                 oscquery_addr: Mutex::new(None),
+                firmware: FirmwareManager::default(),
             }),
         };
         let enable_hid = cfg!(feature = "hid") && options.enable_hid;
@@ -779,7 +1006,14 @@ impl RunningServer {
         input: SocketAddr,
         output: SocketAddr,
     ) -> HostResult<SocketAddr> {
-        let bridge = bridges::PoseBridge::bind(protocol, input, output)?;
+        let vrm = match protocol {
+            OscBridgeMode::Vmc { .. } => parse_vrm_offsets(
+                self.handle.persistent_snapshot().settings().vmc_vrm_json(),
+                &self.handle.inner.logs,
+            ),
+            OscBridgeMode::VrChat { .. } => None,
+        };
+        let bridge = bridges::PoseBridge::bind(protocol, input, output, vrm)?;
         let local_addr = bridge.local_addr()?;
         let handle = self.handle();
         let ingress = self.mint_ingress(bridges::pose_origin(protocol));
@@ -811,6 +1045,7 @@ impl RunningServer {
         if self.workers.is_empty() {
             return Ok(());
         }
+        self.handle.inner.firmware.mark_stopping();
         self.handle.inner.control.stop();
         let mut result = Ok(());
         for worker in self.workers.drain(..) {
@@ -862,8 +1097,29 @@ fn desired_bridges(
     desired
 }
 
+fn parse_vrm_offsets(raw: Option<&str>, logs: &ServerLogBuffer) -> Option<Arc<VrmOffsets>> {
+    let json = raw?.trim();
+    if json.is_empty() {
+        return None;
+    }
+    match VrmOffsets::from_json(json) {
+        Ok(offsets) => Some(Arc::new(offsets)),
+        Err(error) => {
+            logs.warn("vmc", format!("Failed to parse configured VRM avatar JSON: {error}"));
+            None
+        }
+    }
+}
+
 impl BridgeSupervisor {
     fn apply(&mut self, snapshot: PersistentSnapshot) {
+        let previous_vrm = self
+            .previous
+            .as_ref()
+            .and_then(|s| s.settings().vmc_vrm_json());
+        let next_vrm = snapshot.settings().vmc_vrm_json();
+        let vrm_changed = previous_vrm != next_vrm;
+
         let previous = self
             .previous
             .as_ref()
@@ -871,7 +1127,8 @@ impl BridgeSupervisor {
         let next = desired_bridges(&snapshot, self.force_oscquery);
         // Release both old listeners first: a profile switch can swap their ports.
         for index in 0..2 {
-            if next[index] != previous[index] {
+            let changed = next[index] != previous[index] || (index == 1 && vrm_changed);
+            if changed {
                 self.active[index] = None;
                 if index == 0 {
                     *self
@@ -884,14 +1141,27 @@ impl BridgeSupervisor {
             }
         }
         for (index, settings) in next.into_iter().enumerate() {
-            if settings != previous[index]
-                && let Some(settings) = settings
-            {
-                match BridgeWorkers::start(&self.engine, settings) {
-                    Ok(workers) => self.active[index] = Some(workers),
-                    Err(error) => eprintln!(
-                        "{} unavailable ({settings:?}): {error}",
-                        bridges::pose_thread_name(settings.mode)
+            let changed = settings != previous[index] || (index == 1 && vrm_changed);
+            if changed && let Some(settings) = settings {
+                let vrm = (index == 1)
+                    .then(|| parse_vrm_offsets(next_vrm, &self.engine.inner.logs))
+                    .flatten();
+                match BridgeWorkers::start(&self.engine, settings, vrm) {
+                    Ok(workers) => {
+                        self.engine.inner.logs.info(
+                            bridges::pose_thread_name(settings.mode),
+                            format!(
+                                "Started bridge ({}:{} in:{:?})",
+                                settings.address,
+                                settings.port_out.unwrap_or_default(),
+                                settings.port_in
+                            ),
+                        );
+                        self.active[index] = Some(workers);
+                    }
+                    Err(error) => self.engine.inner.logs.warn(
+                        bridges::pose_thread_name(settings.mode),
+                        format!("Bridge unavailable ({settings:?}): {error}"),
                     ),
                 }
             }
@@ -908,7 +1178,11 @@ struct BridgeWorkers {
 }
 
 impl BridgeWorkers {
-    fn start(engine: &EngineHandle, settings: OscBridgeSettings<'_>) -> io::Result<Self> {
+    fn start(
+        engine: &EngineHandle,
+        settings: OscBridgeSettings<'_>,
+        vrm: Option<Arc<VrmOffsets>>,
+    ) -> io::Result<Self> {
         let mode = settings.mode;
         let (Some(port_in), Some(port_out)) = (settings.port_in, settings.port_out) else {
             return Err(io::Error::new(
@@ -931,7 +1205,7 @@ impl BridgeWorkers {
         } else {
             (Ipv6Addr::UNSPECIFIED, port_in).into()
         };
-        let bridge = bridges::PoseBridge::bind(mode, input, output)?;
+        let bridge = bridges::PoseBridge::bind(mode, input, output, vrm)?;
         let http = matches!(mode, OscBridgeMode::VrChat { oscquery: true })
             .then(|| oscquery_http::OscQuery::bind(port_in))
             .transpose()?;
@@ -941,14 +1215,17 @@ impl BridgeWorkers {
             inner: Arc::clone(&engine.inner),
             origin: bridges::pose_origin(mode),
         };
-        group.pose = Some(group.spawn(bridges::pose_thread_name(mode), move |stop| {
+        let logs = Arc::clone(&engine.inner.logs);
+        group.pose = Some(group.spawn(bridges::pose_thread_name(mode), logs, move |stop| {
             bridge.run(&handle, ingress, &handle.inner.control, stop)
         })?);
         if let Some(http) = http {
             let address = http.local_addr()?;
             let control = Arc::clone(&engine.inner.control);
-            group.query =
-                Some(group.spawn("slimevr-oscquery", move |stop| http.run(&control, stop))?);
+            let logs = Arc::clone(&engine.inner.logs);
+            group.query = Some(group.spawn("slimevr-oscquery", logs, move |stop| {
+                http.run(&control, stop)
+            })?);
             *engine
                 .inner
                 .oscquery_addr
@@ -961,12 +1238,13 @@ impl BridgeWorkers {
     fn spawn(
         &self,
         name: &'static str,
+        logs: Arc<ServerLogBuffer>,
         work: impl FnOnce(&AtomicBool) -> io::Result<()> + Send + 'static,
     ) -> io::Result<JoinHandle<()>> {
         let stop = Arc::clone(&self.stop);
         thread::Builder::new().name(name.into()).spawn(move || {
             if let Err(error) = work(&stop) {
-                eprintln!("{name}: {error}");
+                logs.warn(name, format!("Bridge worker stopped: {error}"));
             }
         })
     }
@@ -1050,12 +1328,22 @@ impl EngineSink for SolverSink {
                 }
             }
             EngineEffect::ScheduleSave { snapshot, .. } => {
-                self.inner
-                    .control
-                    .wifi_access
-                    .lock()
-                    .expect("Wi-Fi access lock poisoned")
-                    .persisted = snapshot.clone();
+                {
+                    let mut access = self
+                        .inner
+                        .control
+                        .wifi_access
+                        .lock()
+                        .expect("Wi-Fi access lock poisoned");
+                    access.persisted = snapshot.clone();
+                    let now = Instant::now();
+                    self.inner
+                        .control
+                        .pending_wifi
+                        .lock()
+                        .expect("pending Wi-Fi lock poisoned")
+                        .retain(|id, _| !access.allows(id, now));
+                }
                 let _ = self.bridge_changed.try_send(());
                 if let Some(saves) = &self.saves {
                     let _ = saves.send(SaveJob::Snapshot(snapshot));
@@ -1157,6 +1445,16 @@ fn run_solver(mut core: TrackingCore, mut sink: SolverSink) -> HostResult<()> {
             },
             &mut sink,
         );
+        let calibration = core.calibration_status();
+        {
+            let mut slot = inner
+                .calibration_status
+                .lock()
+                .expect("calibration status lock poisoned");
+            if *slot != calibration {
+                *slot = calibration;
+            }
+        }
         wake_at = core.next_deadline();
         let revision = core.overview_revision();
         if revision != overview_revision {
@@ -1222,6 +1520,9 @@ fn run_saver(store: ConfigStore, jobs: Receiver<SaveJob>, control: Arc<Control>)
                 let result = store.save(&snapshot);
                 let ok = result.is_ok();
                 if let Err(failure) = result {
+                    control
+                        .logs()
+                        .error("config", format!("Failed to save configuration: {failure}"));
                     error.get_or_insert(failure);
                 }
                 AsyncOutcome::ConfigSaved {

@@ -68,7 +68,7 @@ function AssignmentRow(props: AssignmentRowProps) {
 }
 
 /** Selects trackers by stable registry key and delegates replacement to the engine's single assignment command. */
-export function BodyAssignmentPage(props: { store: EngineStore; router: AppRouter; onConnect?: () => void }) {
+export function BodyAssignmentPage(props: { store: EngineStore; router: AppRouter; onConnect?: () => void; onAssigned?: () => void }) {
   const t: Translate = (key, args) => props.store.t(key, args);
   const wide = () => props.router.breakpoints().dragDropAssignment;
   const selection = signal<Selection | null>(null);
@@ -140,7 +140,7 @@ export function BodyAssignmentPage(props: { store: EngineStore; router: AppRoute
     try {
       await dispatch();
     } catch (failure) {
-      if (mounted) error.set(failure instanceof Error ? failure.message : "Could not update tracker assignments.");
+      if (mounted) error.set(failure instanceof Error ? failure.message : t("onboarding-assign_trackers-update_error"));
     } finally {
       if (mounted) busy.set(false);
     }
@@ -148,7 +148,7 @@ export function BodyAssignmentPage(props: { store: EngineStore; router: AppRoute
 
   const assign = async (key: TrackerKeyId, bone: Bone | null, epoch: ProfileEpoch) => {
     const tracker = props.store.tracker(key);
-    if (!tracker || epoch !== props.store.profileEpoch()) throw new Error("The tracker or active profile changed. Select the tracker again.");
+    if (!tracker || epoch !== props.store.profileEpoch()) throw new Error(t("onboarding-assign_trackers-stale"));
     if ((tracker.assignedBone ?? null) === bone) {
       clear();
       return;
@@ -169,22 +169,23 @@ export function BodyAssignmentPage(props: { store: EngineStore; router: AppRoute
     const previous = bone ? sections().occupants.get(bone) : undefined;
     if (previous && trackerKeyId(previous.key) !== key) {
       const replace = await AlertDialog.show({
-        title: `Replace the tracker assigned to ${boneLabel(t, bone)}?`,
-        description: `${trackerName(previous, t)} will be unassigned.`,
+        title: t("onboarding-assign_trackers-replace_title", { part: boneLabel(t, bone) }),
+        description: t("onboarding-assign_trackers-replace_desc", { tracker: trackerName(previous, t) }),
         actions: [
           { id: "cancel", label: t("onboarding-assign_trackers-tap_modal-cancel"), role: "cancel" },
-          { id: "replace", label: "Replace tracker", role: "destructive" },
+          { id: "replace", label: t("onboarding-assign_trackers-replace_confirm"), role: "destructive" },
         ],
         closeOnEscape: true,
       });
       if (!mounted || replace.action !== "replace") return;
       const latest = bone ? sections().occupants.get(bone) : undefined;
       if (latest && trackerKeyId(latest.key) !== trackerKeyId(previous.key) && trackerKeyId(latest.key) !== key) {
-        throw new Error("The assigned tracker changed. Select the body part again.");
+        throw new Error(t("onboarding-assign_trackers-changed"));
       }
     }
     if (!mounted) return;
     await props.store.assignTracker(tracker.key, bone, epoch);
+    if (bone !== null) props.onAssigned?.();
     if (mounted) clear();
   };
 
@@ -243,7 +244,7 @@ export function BodyAssignmentPage(props: { store: EngineStore; router: AppRoute
     void run(async () => {
       const answer = await AlertDialog.show({
         title: t("onboarding-assign_trackers-reset_assignments"),
-        description: "All assigned trackers will become unassigned.",
+        description: t("onboarding-assign_trackers-reset_desc"),
         actions: [
           { id: "cancel", label: t("onboarding-assign_trackers-tap_modal-cancel"), role: "cancel" },
           { id: "reset", label: t("onboarding-assign_trackers-reset_assignments"), role: "destructive" },

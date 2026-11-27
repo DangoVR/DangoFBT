@@ -42,7 +42,7 @@ function StepMountingProgress(props: { state: StepMountingState; t: Translate })
   function message() {
     const status = props.state.status;
     if (status === "None") return null;
-    if (status === "Canceled") return "Step mounting canceled.";
+    if (status === "Canceled") return props.t("calibration-mounting-step_canceled");
     return props.t(statusText[status]);
   }
 
@@ -85,9 +85,9 @@ export function StepMountingPage(props: StepMountingPageProps) {
         />
         <If when={status() !== undefined && status() !== "None" ? props.stepMounting : null} else={
           <View class="gap-2">
-            <Text class="text-foreground">Stand still and face forward before starting. Take one step straight ahead, stop, and hold still while your tracker orientations are calculated.</Text>
+            <Text class="text-foreground">{t("calibration-mounting-step_hint")}</Text>
             <If when={requested()}>
-              <Text accessibilityLiveRegion="polite" class="text-muted-foreground">Step mounting was requested. No live progress has been reported.</Text>
+              <Text accessibilityLiveRegion="polite" class="text-muted-foreground">{t("calibration-mounting-step_no_progress")}</Text>
             </If>
           </View>
         }>
@@ -99,7 +99,7 @@ export function StepMountingPage(props: StepMountingPageProps) {
             <Button
               testID="start-step-mounting"
               variant={status() === "Done" ? "secondary" : "primary"}
-              label={status() === "Done" || status()?.startsWith("Error") ? t("step_mounting-retry") : "Start step mounting"}
+              label={status() === "Done" || status()?.startsWith("Error") ? t("step_mounting-retry") : t("calibration-mounting-step_start")}
               busy={action.busy()}
               disabled={mountingBlocker(props.mountingAvailability) !== null}
               onPress={() => { void start(); }}

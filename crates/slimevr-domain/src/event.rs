@@ -75,6 +75,26 @@ pub enum TransportOrigin {
     Vmc,
 }
 
+pub const ROUTE_DRIVER: u8 = 1 << 0;
+pub const ROUTE_VRCHAT: u8 = 1 << 1;
+pub const ROUTE_VMC: u8 = 1 << 2;
+
+/// Output selected by a bit in a bone's routing mask.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[repr(u8)]
+pub enum RoutingOutput {
+    Driver = ROUTE_DRIVER,
+    VrChat = ROUTE_VRCHAT,
+    Vmc = ROUTE_VMC,
+}
+
+impl RoutingOutput {
+    #[must_use]
+    pub const fn bit(self) -> u8 {
+        self as u8
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TrackerHardwareMeta {
     pub imu_type: u16,
@@ -175,6 +195,20 @@ pub enum StayAlignedPreset {
     Standing,
     SittingChair,
     FlatGround,
+    Kneeling,
+}
+
+impl StayAlignedPreset {
+    /// Profile key used for this Stay Aligned pose.
+    #[must_use]
+    pub const fn config_key(self) -> &'static str {
+        match self {
+            Self::Standing => "STANDING",
+            Self::SittingChair => "SITTING",
+            Self::FlatGround => "FLAT",
+            Self::Kneeling => "KNEELING",
+        }
+    }
 }
 
 /// AutoBone commands matching current `server-rewrite` protocol reservation.
@@ -226,6 +260,34 @@ pub enum Command {
         key: Box<str>,
         json: Box<str>,
     },
+    SetBoneRouting {
+        bones: Box<[Bone]>,
+        output: RoutingOutput,
+        enabled: bool,
+        epoch: ProfileEpoch,
+    },
+    SetKeybind {
+        id: Box<str>,
+        binding: Box<str>,
+        delay_secs: f32,
+    },
+    SetVmcVrmJson {
+        vrm_json: Option<Box<str>>,
+        epoch: ProfileEpoch,
+    },
+    SetVrcWarningMuted {
+        id: Box<str>,
+        muted: bool,
+    },
+    SetUserEyeHeight {
+        eye_height_metres: f32,
+        epoch: ProfileEpoch,
+    },
+    SetBoneProportions {
+        updates: Box<[(Box<str>, f32)]>,
+        reset_to_defaults: bool,
+        epoch: ProfileEpoch,
+    },
     SetChecklistMuted {
         step: Box<str>,
         muted: bool,
@@ -239,6 +301,7 @@ pub enum Command {
         name: Box<str>,
     },
     Reset(ResetKind),
+    CancelStepMounting,
     SetPauseTracking(bool),
     SwitchSettingsProfile(Box<str>),
     SwitchUserProfile(Box<str>),
@@ -247,6 +310,14 @@ pub enum Command {
     StayAlignedRecordPose {
         pose: StayAlignedPreset,
     },
+    SetStayAlignedPoseEnabled {
+        pose: StayAlignedPreset,
+        enabled: bool,
+    },
+    ResetStayAlignedPose {
+        pose: StayAlignedPreset,
+    },
+    CancelStayAlignedPoseRecording,
     StartBvhRecording {
         path: PathBuf,
     },
@@ -287,6 +358,32 @@ impl std::error::Error for CommandError {}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stay_aligned_presets_use_profile_keys() {
+        use StayAlignedPreset::*;
+
+        assert_eq!(
+            [Standing, SittingChair, FlatGround, Kneeling].map(StayAlignedPreset::config_key),
+            ["STANDING", "SITTING", "FLAT", "KNEELING"]
+        );
+    }
+
+    #[test]
+    fn routing_outputs_select_independent_mask_bits() {
+        let outputs = [
+            RoutingOutput::Driver,
+            RoutingOutput::VrChat,
+            RoutingOutput::Vmc,
+        ];
+        assert_eq!(outputs.map(RoutingOutput::bit), [1, 2, 4]);
+
+        let mask = (ROUTE_DRIVER | ROUTE_VRCHAT | ROUTE_VMC) & !RoutingOutput::VrChat.bit();
+        assert_eq!(
+            outputs.map(|output| mask & output.bit() != 0),
+            [true, false, true]
+        );
+    }
 
     #[test]
     fn status_predicates_match_server_rewrite() {

@@ -1,7 +1,37 @@
-import { computed, signal } from "nsh";
-import type { ChecklistStepId, EngineStore, ProfileEpoch } from "../../store";
+import { cleanup, computed, effect, Picker, signal } from "nsh";
+import type { Bone, ChecklistStepId, EngineStore, ProfileEpoch, Translate } from "../../store";
 import { SLIMEVR_FONTS, type SlimeFontId } from "../../themes/fonts";
-import type { ProfileKind, SerialCommand, SerialState, SettingValues, SettingsBackend } from "./settingsBackend";
+import {
+  LOG_LEVELS,
+  type LogEntry,
+  type LogLevel,
+  type ProfileKind,
+  type RoutingMatrix,
+  type RoutingOutput,
+  type SerialCommand,
+  type SerialState,
+  type SettingValues,
+  type SettingsBackend,
+  type Shortcut,
+  type VrcWarning,
+} from "./settingsBackend";
+
+export interface RawShortcut {
+  readonly id: string;
+  readonly label?: string;
+  readonly keys: readonly string[];
+  readonly delayMs: number;
+}
+
+export interface RawVrcWarning {
+  readonly id: string;
+  readonly label?: string;
+  readonly kind?: "bool" | "heightMetres" | "trackerModel" | "avatarMeasurementType";
+  readonly current: boolean | number | string | null;
+  readonly recommended: boolean | number | string;
+  readonly valid: boolean;
+  readonly muted: boolean;
+}
 
 export interface NativeSettingsAdapter {
   store: EngineStore;
@@ -19,6 +49,21 @@ export interface NativeSettingsAdapter {
   serialStop(): void;
   openConfigDirectory(): void | Promise<void>;
   readRawConfig(): string | Promise<string>;
+  setKeybind?(id: string, keys: readonly string[], delayMs: number): unknown;
+  onShortcutRecordingChange?(recording: boolean): void;
+  setBoneRouting?(bones: readonly Bone[], output: RoutingOutput, enabled: boolean, epoch: number): unknown;
+  setVmcAvatarGlb?(name: string, bytes: Uint8Array, epoch: number): unknown;
+  clearVmcAvatar?(epoch: number): unknown;
+  pickVmcAvatarFile?(extensions: readonly [".vrm", ".glb"]): Promise<{ name: string; bytes: Uint8Array } | null>;
+  getVrcWarnings?(): unknown;
+  setVrcWarningMuted?(id: string, muted: boolean): unknown;
+  getLogs?(): unknown;
+  exportLogs?(minimumLevel: LogLevel | null): void | Promise<void>;
+  logsActive?: () => boolean;
+  warningsActive?: () => boolean;
+  routingOrDriverActive?: () => boolean;
+  syncStartOnBoot?(enabled: boolean): Promise<void>;
+  readStartOnBoot?(): Promise<boolean | null>;
 }
 
 const defaults = {
@@ -42,7 +87,28 @@ interface EngineSettingsSnapshot {
   values: Readonly<Partial<SettingValues>>;
   profiles: Readonly<Record<ProfileKind, readonly string[]>>;
   mutedChecklist: readonly ChecklistStepId[];
+  shortcuts?: readonly RawShortcut[];
+  routing?: RoutingMatrix | null;
+  driverBindings?: "connected" | "waiting" | "disabled" | "unavailable";
+  vmcAvatar?: string | null;
 }
+
+const SHORTCUT_LABEL_KEYS: Readonly<Record<string, string>> = {
+  FULL_RESET: "settings-keybinds_full-reset",
+  YAW_RESET: "settings-keybinds_yaw-reset",
+  MOUNTING_RESET: "settings-keybinds_mounting-reset",
+  FEET_MOUNTING_RESET: "settings-keybinds_feet-mounting-reset",
+  PAUSE_TRACKING: "settings-keybinds_pause-tracking",
+};
+
+const VRC_WARNING_LABEL_KEYS: Readonly<Record<string, string>> = {
+  legacyModeOk: "vrc_config-legacy_mode",
+  shoulderTrackingOk: "vrc_config-disable_shoulder_tracking",
+  userHeightOk: "vrc_config-user_height",
+  calibrationVisualsOk: "vrc_config-calibration_visuals",
+  trackerModelOk: "vrc_config-tracker_model",
+  avatarMeasurementTypeOk: "vrc_config-avatar_measurement_type",
+};
 
 function readPreferences(json: unknown): UiPreferences {
   const stored = json !== null && typeof json === "object" ? json as Record<string, unknown> : {};
@@ -64,10 +130,95 @@ function readPreferences(json: unknown): UiPreferences {
   return merged;
 }
 
+function formatVrcValue(t: Translate, kind: RawVrcWarning["kind"], value: boolean | number | string | null): string {
+  if (value === null) return "—";
+  switch (kind) {
+    case "bool":
+      return t(value === true ? "vrc_config-on" : "vrc_config-off");
+    case "heightMetres":
+      return typeof value === "number" && Number.isFinite(value) ? `${(value * 100).toFixed(1)} cm` : String(value);
+    case "trackerModel":
+      return t(`vrc_config-tracker_model-${String(value).toUpperCase()}`);
+    case "avatarMeasurementType":
+      return t(`vrc_config-avatar_measurement_type-${String(value).toUpperCase()}`);
+    default:
+      return String(value);
+  }
+}
+
+function parseVrcWarnings(raw: unknown, t: Translate): readonly VrcWarning[] | null {
+  if (raw === null || raw === undefined) return null;
+  if (!Array.isArray(raw)) return null;
+  const out: VrcWarning[] = [];
+  for (const entry of raw) {
+    if (!entry || typeof entry !== "object") continue;
+    const item = entry as RawVrcWarning;
+    if (typeof item.id !== "string") continue;
+    const labelKey = VRC_WARNING_LABEL_KEYS[item.id];
+    const label = labelKey ? t(labelKey) : (item.label ?? item.id);
+    out.push({
+      id: item.id,
+      label,
+      current: item.kind ? formatVrcValue(t, item.kind, item.current) : String(item.current ?? "—"),
+      recommended: item.kind ? formatVrcValue(t, item.kind, item.recommended) : String(item.recommended),
+      valid: item.valid === true,
+      muted: item.muted === true,
+    });
+  }
+  return out;
+}
+
+function parseLogs(raw: unknown): readonly LogEntry[] {
+  if (!Array.isArray(raw)) return [];
+  const entries: LogEntry[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const obj = item as Record<string, unknown>;
+    const level = typeof obj.level === "string" && LOG_LEVELS.includes(obj.level as LogLevel)
+      ? obj.level as LogLevel
+      : "info";
+    if (typeof obj.id !== "string" || typeof obj.message !== "string") continue;
+    entries.push({
+      id: obj.id,
+      timestamp: typeof obj.timestamp === "string" ? obj.timestamp : "",
+      source: typeof obj.source === "string" ? obj.source : "slimevr",
+      level,
+      message: obj.message,
+    });
+  }
+  return entries;
+}
+
+async function defaultPickVmcFile(
+  extensions: readonly [".vrm", ".glb"],
+): Promise<{ name: string; bytes: Uint8Array } | null> {
+  const picked = await Picker.pickFiles({
+    filters: [{ name: "VRM / GLB Avatar", extensions: [...extensions] }],
+    multiple: false,
+  });
+  const first = picked[0];
+  if (!first || first.status !== "read" || !first.file) return null;
+  const bytes = new Uint8Array(await first.file.arrayBuffer());
+  return { name: first.name || first.file.name || "avatar.vrm", bytes };
+}
+
 /** Settings, profile lists and console output are snapshots of the native session. */
 export function createNativeSettingsBackend(adapter: NativeSettingsAdapter): SettingsBackend {
   const preferences = signal(readPreferences(adapter.getPreferences()));
   const updated = signal<{ epoch: ProfileEpoch | null; snapshot: EngineSettingsSnapshot } | null>(null);
+  const rawLogs = signal<readonly LogEntry[]>(adapter.getLogs ? parseLogs(adapter.getLogs()) : []);
+  const rawWarnings = signal<unknown>(adapter.getVrcWarnings ? adapter.getVrcWarnings() : undefined);
+  let pendingVmcFile: { name: string; bytes: Uint8Array } | null = null;
+  let startOnBootModified = false;
+  let disposed = false;
+
+  if (adapter.readStartOnBoot) {
+    void adapter.readStartOnBoot().then((osEnabled) => {
+      if (disposed || startOnBootModified || osEnabled === null) return;
+      preferences.update((prev) => (prev.startOnBoot === osEnabled ? prev : { ...prev, startOnBoot: osEnabled }));
+    }).catch(() => {});
+  }
+
   // Switching either profile increments the epoch. Never use a write receipt from the old one.
   const engine = computed(() => {
     const epoch = adapter.store.profileEpoch();
@@ -76,6 +227,10 @@ export function createNativeSettingsBackend(adapter: NativeSettingsAdapter): Set
   });
   const applySnapshot = (result: unknown, epoch: ProfileEpoch | null) => {
     updated.set({ epoch, snapshot: result as EngineSettingsSnapshot });
+  };
+  const refreshEngine = () => {
+    if (disposed) return;
+    applySnapshot(adapter.getEngineSettings(), adapter.store.profileEpoch());
   };
   let serialListener: ((state: SerialState) => void) | null = null;
   const values = computed(() => ({
@@ -86,12 +241,112 @@ export function createNativeSettingsBackend(adapter: NativeSettingsAdapter): Set
     fastMode: adapter.store.fastMode(),
   }));
 
+  const shortcuts = computed<readonly Shortcut[]>(() => {
+    // Re-evaluate labels when locale changes.
+    adapter.store.locale();
+    const list = engine().shortcuts ?? [];
+    return list.map((item) => {
+      const labelKey = SHORTCUT_LABEL_KEYS[item.id];
+      return {
+        id: item.id,
+        label: labelKey ? adapter.store.t(labelKey) : (item.label ?? item.id),
+        keys: item.keys,
+        delayMs: item.delayMs,
+      };
+    });
+  });
+
+  const vrcWarnings = computed<readonly VrcWarning[] | null>(() => {
+    // Re-evaluate warnings when locale or profile epoch changes.
+    adapter.store.locale();
+    adapter.store.profileEpoch();
+    return parseVrcWarnings(rawWarnings(), adapter.store.t);
+  });
+
+  if (adapter.getLogs && adapter.logsActive) {
+    let timer: ReturnType<typeof setInterval> | null = null;
+    const stop = () => {
+      if (timer !== null) {
+        clearInterval(timer);
+        timer = null;
+      }
+    };
+    effect(() => {
+      const active = !disposed && adapter.logsActive!();
+      stop();
+      if (!active) return;
+      rawLogs.set(parseLogs(adapter.getLogs!()));
+      timer = setInterval(() => {
+        if (!disposed) rawLogs.set(parseLogs(adapter.getLogs!()));
+      }, 500);
+    });
+    cleanup(() => {
+      disposed = true;
+      stop();
+    });
+  }
+
+  if (adapter.getVrcWarnings && adapter.warningsActive) {
+    let timer: ReturnType<typeof setInterval> | null = null;
+    const stop = () => {
+      if (timer !== null) {
+        clearInterval(timer);
+        timer = null;
+      }
+    };
+    effect(() => {
+      // Refresh on profile switch or while VRC warnings page is mounted.
+      adapter.store.profileEpoch();
+      const active = !disposed && adapter.warningsActive!();
+      stop();
+      rawWarnings.set(adapter.getVrcWarnings!());
+      if (!active) return;
+      timer = setInterval(() => {
+        if (!disposed) rawWarnings.set(adapter.getVrcWarnings!());
+      }, 2000);
+    });
+    cleanup(() => {
+      disposed = true;
+      stop();
+    });
+  }
+
+  if (adapter.routingOrDriverActive) {
+    let timer: ReturnType<typeof setInterval> | null = null;
+    const stop = () => {
+      if (timer !== null) {
+        clearInterval(timer);
+        timer = null;
+      }
+    };
+    effect(() => {
+      const active = !disposed && adapter.routingOrDriverActive!();
+      stop();
+      if (!active) return;
+      // Refresh automatic routing and driver binding status on roster/revision changes and periodically.
+      adapter.store.acceptedRevision();
+      adapter.store.trackerKeys();
+      refreshEngine();
+      timer = setInterval(refreshEngine, 1000);
+    });
+    cleanup(() => {
+      disposed = true;
+      stop();
+    });
+  }
+
   return {
     values,
     profiles: () => engine().profiles,
     mutedChecklist: () => engine().mutedChecklist,
     async set(key, value, epoch) {
       if (Object.hasOwn(defaults, key) || key === "themeId" || key === "locale" || key === "fastMode") {
+        if (key === "startOnBoot") {
+          startOnBootModified = true;
+          if (adapter.syncStartOnBoot) {
+            await adapter.syncStartOnBoot(Boolean(value));
+          }
+        }
         preferences.set(readPreferences(adapter.setPreference(key, value)));
         return;
       }
@@ -111,6 +366,53 @@ export function createNativeSettingsBackend(adapter: NativeSettingsAdapter): Set
       const epoch = adapter.store.profileEpoch();
       applySnapshot(await adapter.setChecklistMuted(step, muted), epoch);
     },
+    shortcuts: adapter.setKeybind ? shortcuts : undefined,
+    setShortcut: adapter.setKeybind && (async (shortcut) => {
+      const epoch = adapter.store.profileEpoch();
+      applySnapshot(await adapter.setKeybind!(shortcut.id, shortcut.keys, shortcut.delayMs), epoch);
+    }),
+    setShortcutRecording: adapter.onShortcutRecordingChange,
+    routing: () => engine().routing ?? null,
+    setRouting: adapter.setBoneRouting && (async (bones, output, enabled, epoch) => {
+      if (epoch === null || epoch !== adapter.store.profileEpoch()) {
+        throw new Error("The active profile changed.");
+      }
+      applySnapshot(await adapter.setBoneRouting!(bones, output, enabled, epoch), epoch);
+    }),
+    driverBindings: () => engine().driverBindings ?? "unavailable",
+    vmcAvatar: () => engine().vmcAvatar ?? null,
+    pickVmcAvatar: adapter.setVmcAvatarGlb && (async (extensions) => {
+      const picked = await (adapter.pickVmcAvatarFile ?? defaultPickVmcFile)(extensions);
+      if (!picked) {
+        pendingVmcFile = null;
+        return null;
+      }
+      pendingVmcFile = picked;
+      return picked.name;
+    }),
+    setVmcAvatar: (adapter.setVmcAvatarGlb || adapter.clearVmcAvatar) && (async (path, epoch) => {
+      if (epoch === null || epoch !== adapter.store.profileEpoch()) {
+        throw new Error("The active profile changed.");
+      }
+      if (path === null) {
+        pendingVmcFile = null;
+        if (!adapter.clearVmcAvatar) throw new Error("Clearing VMC avatar is unavailable.");
+        applySnapshot(await adapter.clearVmcAvatar(epoch), epoch);
+        return;
+      }
+      const picked = pendingVmcFile;
+      pendingVmcFile = null;
+      if (!picked || picked.name !== path || !adapter.setVmcAvatarGlb) {
+        throw new Error("No VRM/GLB file selected.");
+      }
+      applySnapshot(await adapter.setVmcAvatarGlb(picked.name, picked.bytes, epoch), epoch);
+    }),
+    vrcWarnings: adapter.getVrcWarnings ? vrcWarnings : undefined,
+    setVrcWarningMuted: adapter.setVrcWarningMuted && (async (id, muted) => {
+      const next = await adapter.setVrcWarningMuted!(id, muted);
+      if (next !== undefined) rawWarnings.set(next);
+      else if (adapter.getVrcWarnings) rawWarnings.set(adapter.getVrcWarnings());
+    }),
     observeSerial(listener, baud) {
       if (serialListener) throw new Error("The serial console is already open.");
       const initial = adapter.serialStart(null, baud) as SerialState;
@@ -133,6 +435,11 @@ export function createNativeSettingsBackend(adapter: NativeSettingsAdapter): Set
     },
     sendSerialWifi: adapter.serialSetWifi && (async (port, ssid, password) => {
       await adapter.serialSetWifi!(port, ssid, password);
+    }),
+    logs: adapter.getLogs ? () => rawLogs() : undefined,
+    exportLogs: adapter.exportLogs && (async (minimumLevel) => {
+      await adapter.exportLogs!(minimumLevel);
+      if (!disposed && adapter.getLogs) rawLogs.set(parseLogs(adapter.getLogs()));
     }),
     async openConfigDirectory() {
       await adapter.openConfigDirectory();

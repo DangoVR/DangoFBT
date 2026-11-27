@@ -2,7 +2,7 @@ use std::num::NonZeroU64;
 
 use slimevr_domain::{
     AutoBoneCommand, Bone, Command, CommandError, CommandReceipt, HardwareTrackerId, MonoTime,
-    ResetKind, Revision, TrackerIdentity, TrackerKey,
+    ProfileEpoch, ResetKind, Revision, TrackerIdentity, TrackerKey,
 };
 use slimevr_solver::{
     ArmsMountingPose, HeightCalibrationStatus, ResetAvailability, ResetLifecycle, ResetOptions,
@@ -22,6 +22,16 @@ enum Change {
     Transient,
     Persistent,
     AwaitingProfileIo,
+}
+
+impl Change {
+    fn persistent(changed: bool) -> Self {
+        if changed {
+            Self::Persistent
+        } else {
+            Self::None
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -94,9 +104,7 @@ impl World {
                 epoch,
                 bone,
             } => {
-                if *epoch != self.epoch {
-                    return Err(CommandError::StaleEpoch);
-                }
+                self.check_epoch(*epoch)?;
                 self.assign(*tracker, *bone, solver)
             }
             Command::ManualMounting { tracker, mounting } => {
@@ -107,9 +115,7 @@ impl World {
                 epoch,
                 mounting,
             } => {
-                if *epoch != self.epoch {
-                    return Err(CommandError::StaleEpoch);
-                }
+                self.check_epoch(*epoch)?;
                 self.mount_manually(*tracker, *mounting, solver)
             }
             Command::ForgetDevice { hardware_id } => self.forget_device(hardware_id, solver),
@@ -185,9 +191,47 @@ impl World {
                 })? {
                     return Ok(Change::None);
                 }
+                self.topology_dirty |= key.as_ref() == "automaticRouting"
+                    || key.starts_with("driver")
+                    || key.starts_with("vrc")
+                    || key.starts_with("vmc");
                 self.apply_settings(at, solver);
                 Ok(Change::Persistent)
             }
+            Command::SetBoneRouting {
+                bones,
+                output,
+                enabled,
+                epoch,
+            } => {
+                self.check_epoch(*epoch)?;
+                let changed = self.settings.set_manual_routing(bones, *output, *enabled);
+                self.topology_dirty |= changed;
+                Ok(Change::persistent(changed))
+            }
+            Command::SetKeybind {
+                id,
+                binding,
+                delay_secs,
+            } => {
+                let changed = self
+                    .settings
+                    .set_keybind(id, binding, *delay_secs)
+                    .map_err(|_| CommandError::Precondition("unknown keybind or invalid delay"))?;
+                Ok(Change::persistent(changed))
+            }
+            Command::SetVmcVrmJson { vrm_json, epoch } => {
+                self.check_epoch(*epoch)?;
+                if self.settings.vmc_vrm_json() == vrm_json.as_deref() {
+                    return Ok(Change::None);
+                }
+                self.settings
+                    .set_vmc_vrm_json(vrm_json.as_deref().map(str::to_owned));
+                Ok(Change::Persistent)
+            }
+            Command::SetVrcWarningMuted { id, muted } => Ok(Change::persistent(
+                self.settings.set_vrc_warning_muted(id, *muted),
+            )),
             Command::SetChecklistMuted { step, muted } => {
                 let known = ChecklistStep::ALL
                     .into_iter()
@@ -250,6 +294,7 @@ impl World {
                 let old =
                     std::mem::replace(&mut self.global.selected_settings_profile, id.to_string());
                 self.epoch.0 += 1;
+                self.topology_dirty = true;
                 self.apply_settings(at, solver);
                 self.settings_profiles.insert(old, current);
                 Ok(Change::Persistent)
@@ -275,6 +320,74 @@ impl World {
                 solver.set_proportions(self.user.skeleton_proportions());
                 solver.reset_filters();
                 Ok(Change::Persistent)
+            }
+            Command::SetUserEyeHeight {
+                eye_height_metres,
+                epoch,
+            } => {
+                self.check_epoch(*epoch)?;
+                let before_height = self.user.user_height;
+                let before_proportions = self.user.proportions.clone();
+                self.user
+                    .set_user_height(*eye_height_metres)
+                    .map_err(|_| CommandError::Precondition("invalid eye height"))?;
+                let changed = before_height != self.user.user_height
+                    || before_proportions != self.user.proportions;
+                if changed {
+                    solver.set_proportions(self.user.skeleton_proportions());
+                }
+                Ok(Change::persistent(changed))
+            }
+            Command::SetBoneProportions {
+                updates,
+                reset_to_defaults,
+                epoch,
+            } => {
+                self.check_epoch(*epoch)?;
+                let changed = self
+                    .user
+                    .set_proportions_iter(
+                        updates.iter().map(|(key, value)| (key.as_ref(), *value)),
+                        *reset_to_defaults,
+                    )
+                    .map_err(|_| {
+                        CommandError::Precondition("unknown proportion or invalid length")
+                    })?;
+                if changed {
+                    solver.set_proportions(self.user.skeleton_proportions());
+                }
+                Ok(Change::persistent(changed))
+            }
+            Command::SetStayAlignedPoseEnabled { pose, enabled } => {
+                let changed = self
+                    .user
+                    .set_stay_aligned_pose_enabled(pose.config_key(), *enabled)
+                    .map_err(|_| {
+                        CommandError::Precondition("record this relaxed pose before enabling it")
+                    })?;
+                if changed {
+                    self.relaxed = relaxed_pose::configured(&self.user);
+                }
+                Ok(Change::persistent(changed))
+            }
+            Command::ResetStayAlignedPose { pose } => {
+                let changed = self.user.reset_stay_aligned_pose(pose.config_key());
+                if changed {
+                    self.relaxed = relaxed_pose::configured(&self.user);
+                }
+                Ok(Change::persistent(changed))
+            }
+            Command::CancelStayAlignedPoseRecording => Ok(if self.cancel_recording(sink) {
+                Change::Transient
+            } else {
+                Change::None
+            }),
+            Command::CancelStepMounting => {
+                if self.resets.lifecycle() != ResetLifecycle::Running {
+                    return Ok(Change::None);
+                }
+                self.resets.cancel();
+                Ok(Change::Transient)
             }
             Command::StartHeightCalibration => {
                 if self.height_in_progress {
@@ -363,6 +476,14 @@ impl World {
         if stay_aligned != self.stay_aligned_enabled {
             self.stay_aligned_enabled = stay_aligned;
             self.refresh_stay_aligned(solver);
+        }
+    }
+
+    fn check_epoch(&self, epoch: ProfileEpoch) -> Result<(), CommandError> {
+        if epoch == self.epoch {
+            Ok(())
+        } else {
+            Err(CommandError::StaleEpoch)
         }
     }
 

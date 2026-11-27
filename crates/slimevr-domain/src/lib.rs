@@ -14,8 +14,8 @@ pub use bone::{BONE_COUNT, Bone, BoneRegion, BoneSide, BoneState, SkeletonPropor
 pub use clock::{CaptureTime, JobId, MonoTime, PoseTime, ProfileEpoch, Revision, Stamp};
 pub use event::{
     ActiveStatus, AutoBoneCommand, Command, CommandError, CommandReceipt, DongleHardwareMeta,
-    IngressEvent, PoseFrame, RawSample, ResetKind, StayAlignedPreset, TrackerHardwareMeta,
-    TrackerStatus, TransportOrigin,
+    IngressEvent, PoseFrame, ROUTE_DRIVER, ROUTE_VMC, ROUTE_VRCHAT, RawSample, ResetKind,
+    RoutingOutput, StayAlignedPreset, TrackerHardwareMeta, TrackerStatus, TransportOrigin,
 };
 pub use identity::{
     ChannelIndex, DongleId, EphemeralOrigin, HardwareTrackerId, LiveChannel,

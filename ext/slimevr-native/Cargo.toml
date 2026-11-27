@@ -14,6 +14,8 @@ license = "MIT OR Apache-2.0"
 
 [dependencies]
 slimevr-domain = { path = "../../crates/slimevr-domain" }
+slimevr-protocol = { path = "../../crates/slimevr-protocol" }
+slimevr-solver = { path = "../../crates/slimevr-solver" }
 slimevr-state = { path = "../../crates/slimevr-state" }
 slimevr-host = { path = "../../crates/slimevr-host", features = ["hid", "serial"] }
 slimevr-viewport = { path = "../../crates/slimevr-viewport", features = ["gpu"] }

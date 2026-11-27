@@ -4,11 +4,11 @@ import { Badge, Button, Card, RichLocalizedText, type Status } from "../../ui";
 import { checklistLinks, setSessionMute, type ChecklistProps, type ChecklistStepDefinition, type ChecklistStepView, type ChecklistStatus } from "./checklist";
 
 const statusLabels = {
-  checking: ["Checking", "info"],
-  clear: ["No action needed", "ok"],
-  required: ["Required", "error"],
-  blocked: ["Blocked by an earlier step", "info"],
-  warning: ["Recommended", "warning"],
+  checking: ["tracking_checklist-status-checking", "info"],
+  clear: ["tracking_checklist-status-clear", "ok"],
+  required: ["tracking_checklist-status-required", "error"],
+  blocked: ["tracking_checklist-status-blocked", "info"],
+  warning: ["tracking_checklist-status-warning", "warning"],
 } as const satisfies Record<ChecklistStatus, readonly [string, Status]>;
 
 /** Executes the same recommendation from a full checklist row and the sidebar. */
@@ -31,9 +31,9 @@ export function ChecklistFixButton(props: {
     busy.set(true);
     try {
       if (action.kind === "reset") await props.store.requestReset(action.reset);
-      else if (!(await openUrl(action.url)).opened) error.set("Couldn’t open network settings.");
+      else if (!(await openUrl(action.url)).opened) error.set(props.store.t("tracking_checklist-error-open_network"));
     } catch (cause) {
-      error.set(cause instanceof Error ? cause.message : "Couldn’t run this action.");
+      error.set(cause instanceof Error ? cause.message : props.store.t("tracking_checklist-error-run_action"));
     } finally {
       busy.set(false);
     }
@@ -82,7 +82,7 @@ export function ChecklistStepCard(props: ChecklistStepCardProps) {
       await update(step.id, muted);
       if (muted && wasSessionMuted) setSessionMute(store, step, false);
     } catch (cause) {
-      error.set(cause instanceof Error ? cause.message : "Couldn’t save this checklist mute.");
+      error.set(cause instanceof Error ? cause.message : props.store.t("tracking_checklist-error-save_mute"));
     } finally {
       saving.set(false);
     }
@@ -93,8 +93,8 @@ export function ChecklistStepCard(props: ChecklistStepCardProps) {
       <View class="flex-row flex-wrap items-center justify-between gap-2">
         <RichLocalizedText class="font-semibold" spans={props.store.tRich(props.row.step.title)} />
         <Badge
-          label={props.row.mute === "session" ? "Muted for this session"
-            : props.row.mute === "persistent" ? "Muted permanently" : statusLabels[props.row.status][0]}
+          label={props.store.t(props.row.mute === "session" ? "tracking_checklist-muted_session"
+            : props.row.mute === "persistent" ? "tracking_checklist-muted_permanent" : statusLabels[props.row.status][0])}
           status={props.row.mute ? "occluded" : statusLabels[props.row.status][1]}
         />
       </View>
@@ -118,8 +118,8 @@ export function ChecklistStepCard(props: ChecklistStepCardProps) {
               testID={`checklist-session-mute-${props.row.step.id}`}
               size="sm"
               variant="ghost"
-              label={props.row.mute === "session" ? props.store.t("vrc_config-unmute-btn") : "Mute for this session"}
-              accessibilityLabel={props.row.mute === "session" ? `Unmute ${title()}` : `Mute ${title()} for this session`}
+              label={props.store.t(props.row.mute === "session" ? "vrc_config-unmute-btn" : "tracking_checklist-mute_session")}
+              accessibilityLabel={`${props.store.t(props.row.mute === "session" ? "vrc_config-unmute-btn" : "tracking_checklist-mute_session")}: ${title()}`}
               disabled={saving()}
               onPress={() => changeSessionMute(props.row.mute !== "session")}
             />
@@ -129,8 +129,8 @@ export function ChecklistStepCard(props: ChecklistStepCardProps) {
               testID={`checklist-persistent-mute-${props.row.step.id}`}
               size="sm"
               variant="ghost"
-              label={props.row.mute === "persistent" ? props.store.t("vrc_config-unmute-btn") : "Mute permanently"}
-              accessibilityLabel={props.row.mute === "persistent" ? `Unmute ${title()}` : `Mute ${title()} permanently`}
+              label={props.store.t(props.row.mute === "persistent" ? "vrc_config-unmute-btn" : "tracking_checklist-mute_permanent")}
+              accessibilityLabel={`${props.store.t(props.row.mute === "persistent" ? "vrc_config-unmute-btn" : "tracking_checklist-mute_permanent")}: ${title()}`}
               busy={saving()}
               onPress={() => changePersistentMute(props.row.mute !== "persistent")}
             />

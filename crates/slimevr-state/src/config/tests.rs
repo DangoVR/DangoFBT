@@ -103,6 +103,169 @@ fn desktop_settings_round_trip_preserves_unedited_fields() {
 }
 
 #[test]
+fn keybind_edits_validate_before_updating_the_selected_object() {
+    let mut settings = SettingsProfile::from_json(
+        r#"{"keybinds":[{"id":"YAW_RESET","binding":"CTRL+Y","extra":123},{"id":"FULL_RESET","binding":"F","delay":1.25}]}"#,
+    )
+    .unwrap();
+    let original = settings.to_json();
+    let binds = settings.keybinds();
+    assert_eq!(binds[0].delay_secs, 0.0);
+    assert_eq!(binds[1].delay_secs, 1.25);
+    assert!(!settings.set_keybind("YAW_RESET", "CTRL+Y", 0.0).unwrap());
+    assert!(settings.set_keybind("ABSENT", "X", 1.0).is_err());
+    for delay in [-0.1, 60.01, f32::NAN, f32::INFINITY] {
+        assert!(settings.set_keybind("YAW_RESET", "X", delay).is_err());
+    }
+    assert_eq!(settings.to_json(), original);
+    assert!(settings.set_keybind("YAW_RESET", "", 60.0).unwrap());
+    assert!(!settings.set_keybind("YAW_RESET", "", 60.0).unwrap());
+    let loaded = SettingsProfile::from_json(&settings.to_json()).unwrap();
+    assert_eq!(
+        loaded.keybinds(),
+        [
+            KeybindConfig {
+                id: "YAW_RESET".into(),
+                binding: String::new(),
+                delay_secs: 60.0,
+            },
+            binds[1].clone(),
+        ]
+    );
+    let row = loaded.fields["keybinds"].as_array().unwrap()[0]
+        .as_object()
+        .unwrap();
+    assert_eq!(row["extra"].as_i32(), Some(123));
+    assert_eq!(row["delay"].as_f32(), Some(60.0));
+}
+
+#[test]
+fn vrm_text_and_muted_warnings_preserve_upstream_settings_format() {
+    let mut settings = SettingsProfile::from_json(
+        r#"{"mutedVRCWarnings":["old","old","future"],"mutedChecklistSteps":["old"]}"#,
+    )
+    .unwrap();
+    let avatar = r#"{"name":"avatar \"雪\""}"#;
+    assert_eq!(settings.vmc_vrm_json(), None);
+    assert!(!settings.set_vmc_vrm_json(None));
+    assert!(settings.set_vmc_vrm_json(Some(avatar.into())));
+    assert!(!settings.set_vmc_vrm_json(Some(avatar.into())));
+    assert!(settings.vrc_warning_muted("old"));
+    assert!(!settings.set_vrc_warning_muted("old", true));
+    assert!(settings.set_vrc_warning_muted("old", false));
+    assert!(!settings.set_vrc_warning_muted("old", false));
+    assert!(settings.set_vrc_warning_muted("new", true));
+    let mut loaded = SettingsProfile::from_json(&settings.to_json()).unwrap();
+    assert_eq!(loaded.vmc_vrm_json(), Some(avatar));
+    assert_eq!(loaded.muted_vrc_warnings(), ["future", "new"]);
+    assert!(loaded.checklist_step_muted("old"));
+    assert!(loaded.set_vmc_vrm_json(None));
+    assert_eq!(loaded.field("vmcConfig", "vrmJson"), &Value::Null);
+}
+
+#[test]
+fn proportion_batches_are_atomic_and_reset_at_the_profiles_eye_height() {
+    let mut user =
+        UserProfile::from_json(r#"{"userHeight":1.94,"proportions":{"NECK":0.4,"future":0.82}}"#)
+            .unwrap();
+    let original = user.clone();
+    for bad in [
+        ("future", 0.5),
+        ("FOOT_SHIFT", -0.51),
+        ("FOOT_SHIFT", 0.51),
+        ("HAND", -0.01),
+        ("HIP", 2.51),
+        ("NECK", f32::NAN),
+        ("UPPER_ARM", f32::INFINITY),
+    ] {
+        assert!(user.set_proportions(&[("NECK", 0.3), bad], true).is_err());
+        assert_eq!(user, original);
+    }
+    let edits = [("HAND", 0.0), ("HIP", 2.5), ("FOOT_SHIFT", -0.5)];
+    assert!(user.set_proportions(&edits, false).unwrap());
+    assert!(!user.set_proportions(&edits, false).unwrap());
+    assert!(
+        !user
+            .set_proportions(&[("HIP", 1.0), ("HIP", 2.5)], false)
+            .unwrap()
+    );
+    assert_eq!(user.proportions["future"], 0.82);
+    assert_eq!(user.skeleton_proportions().foot_shift, -0.5);
+    assert_eq!(
+        UserProfile::from_json(&user.to_json().unwrap()).unwrap(),
+        user
+    );
+    let defaults = proportions_at(1.94);
+    assert!(user.set_proportions(&[("FOOT_SHIFT", 0.5)], true).unwrap());
+    assert_eq!(user.proportions["NECK"], defaults["NECK"]);
+    assert_eq!(user.proportions["FOOT_SHIFT"], 0.5);
+    assert!(!user.proportions.contains_key("future"));
+    assert!(user.set_proportions(&[], true).unwrap());
+    assert_eq!(user.proportions, defaults);
+    assert!(!user.set_proportions(&[], true).unwrap());
+}
+
+#[test]
+fn pose_edits_store_only_changes_and_reset_to_implicit_defaults() {
+    let mut user = UserProfile::default();
+    for pose in ["STANDING", "SITTING", "FLAT"] {
+        assert!(user.set_stay_aligned_pose_enabled(pose, true).is_err());
+        assert!(!user.set_stay_aligned_pose_enabled(pose, false).unwrap());
+    }
+    assert!(
+        user.set_stay_aligned_pose_enabled("UNKNOWN", false)
+            .is_err()
+    );
+    assert!(!user.reset_stay_aligned_pose("UNKNOWN"));
+    assert!(
+        !user
+            .set_stay_aligned_pose_enabled("KNEELING", true)
+            .unwrap()
+    );
+    assert!(user.stay_aligned_poses.is_empty());
+    assert!(
+        user.set_stay_aligned_pose_enabled("KNEELING", false)
+            .unwrap()
+    );
+    assert!(
+        !user
+            .set_stay_aligned_pose_enabled("KNEELING", false)
+            .unwrap()
+    );
+    let recorded = StayAlignedPoseConfig {
+        recorded: true,
+        upper_leg_angle_in_deg: 21.5,
+        lower_leg_angle_in_deg: -4.5,
+        foot_angle_in_deg: 7.0,
+        ..Default::default()
+    };
+    user.stay_aligned_poses.insert("FLAT".into(), recorded);
+    assert!(user.set_stay_aligned_pose_enabled("FLAT", true).unwrap());
+    let mut loaded = UserProfile::from_json(&user.to_json().unwrap()).unwrap();
+    assert_eq!(
+        loaded.stay_aligned_poses["KNEELING"],
+        StayAlignedPoseConfig::default()
+    );
+    assert_eq!(
+        loaded.stay_aligned_poses["FLAT"],
+        StayAlignedPoseConfig {
+            enabled: true,
+            ..recorded
+        }
+    );
+    assert!(loaded.reset_stay_aligned_pose("FLAT"));
+    assert!(loaded.set_stay_aligned_pose_enabled("FLAT", true).is_err());
+    assert!(loaded.reset_stay_aligned_pose("KNEELING"));
+    assert!(!loaded.reset_stay_aligned_pose("KNEELING"));
+    assert!(
+        !loaded
+            .set_stay_aligned_pose_enabled("KNEELING", true)
+            .unwrap()
+    );
+    assert!(loaded.stay_aligned_poses.is_empty());
+}
+
+#[test]
 fn profile_catalogue_is_sorted_and_protects_active_documents() {
     let dir = TestDir::new();
     let store = dir.store();

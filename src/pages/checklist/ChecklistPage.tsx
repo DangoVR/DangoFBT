@@ -24,13 +24,13 @@ export function ChecklistPage(props: ChecklistProps) {
           <Text role="header" class="flex-1 text-xl font-semibold text-foreground">{props.store.t("tracking_checklist")}</Text>
         </View>
         <Text class="text-sm text-muted-foreground">
-          {report().checking ? "Checking tracking setup…" : report().required
+          {report().checking ? props.store.t("tracking_checklist-checking") : report().required
             ? props.store.t("tracking_checklist-status-incomplete") : report().remaining > 0
               ? props.store.t("tracking_checklist-status-partial", { count: report().remaining })
               : props.store.t("tracking_checklist-status-complete")}
         </Text>
         <If when={!props.persistentMutedSteps || !props.onSetPersistentMute}>
-          <Text class="text-sm text-muted-foreground">Permanent mutes are unavailable. Session mutes last until the session ends.</Text>
+          <Text class="text-sm text-muted-foreground">{props.store.t("tracking_checklist-permanent_unavailable")}</Text>
         </If>
         <View class="gap-2">
           <Each of={report().active} key={(row) => row.step.id}>
@@ -43,8 +43,8 @@ export function ChecklistPage(props: ChecklistProps) {
             />}
           </Each>
         </View>
-        <Collapsible open={mutedOpen()} onOpenChange={(event) => mutedOpen.set(event.open)} label={`Muted steps (${report().muted.length})`}>
-          <If when={report().muted.length > 0} else={<Text class="text-sm text-muted-foreground">No muted steps.</Text>}>
+        <Collapsible open={mutedOpen()} onOpenChange={(event) => mutedOpen.set(event.open)} label={props.store.t("tracking_checklist-muted_steps", { count: report().muted.length })}>
+          <If when={report().muted.length > 0} else={<Text class="text-sm text-muted-foreground">{props.store.t("tracking_checklist-muted_empty")}</Text>}>
             <Each of={report().muted} key={(row) => row.step.id}>
               {(row) => <ChecklistStepCard
                 row={row()}

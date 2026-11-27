@@ -294,7 +294,7 @@ function ShortcutRecorder(props: Required<SettingsFormProps> & { shortcut: Short
           onPress={() => batch(() => { keys.set([]); keyError.set(null); })} />
       </View>
       <SettingsField label={props.store.t("settings-keybinds-delay_ms")}>
-        <NumberInput accessibilityLabel="Shortcut delay (milliseconds)" value={delay()} min={0} max={60_000} step={100}
+        <NumberInput accessibilityLabel={props.store.t("settings-keybinds-delay_ms")} value={delay()} min={0} max={60_000} step={100}
           disabled={action.pending()} onChange={({ value }) => delay.set(value)} />
       </SettingsField>
       <SettingsError message={keyError() ?? action.error()} />

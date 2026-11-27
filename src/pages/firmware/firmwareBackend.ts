@@ -39,6 +39,9 @@ export interface FirmwareUpdateBackend {
   jobs: () => readonly FirmwareUpdateJob[];
   enqueue: (candidates: readonly FirmwareUpdateCandidate[]) => Promise<void>;
   retry: (jobId: string) => Promise<void>;
+  /** Optional local `.bin` image picker for offline ESP OTA uploads. */
+  selectedLocalImage?: () => string | null;
+  pickLocalImage?: () => Promise<void>;
 }
 
 export interface FirmwareChoice { id: string; label: string }

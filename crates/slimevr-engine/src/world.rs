@@ -271,6 +271,7 @@ pub(crate) struct World {
     topology: BridgeTopologyLog,
     topology_dirty: bool,
     active_inputs: u64,
+    tracked_physical_bones: u64,
     orientations: [Option<Orientation>; BONE_COUNT],
     neighbor_scratch: [YawNeighbor; BONE_COUNT],
     paused: bool,
@@ -291,6 +292,16 @@ pub(crate) struct World {
 impl World {
     pub(crate) fn new(snapshot: &PersistentSnapshot) -> Self {
         let revision = snapshot.revision();
+        let settings = snapshot.settings();
+        let initial_topology = BridgeTopology {
+            active_routes: settings.effective_routes(
+                0,
+                false,
+                settings.vrchat_osc_enabled(),
+                settings.vmc_enabled(),
+            ),
+            ..empty_topology()
+        };
         Self {
             trackers: TrackerRegistry::default(),
             dongles: DongleRegistry::default(),
@@ -310,9 +321,10 @@ impl World {
             settings_profiles: BTreeMap::new(),
             user_profiles: BTreeMap::new(),
             profile_edits: BTreeMap::new(),
-            topology: BridgeTopologyLog::new(TOPOLOGY_CAPACITY, empty_topology()),
+            topology: BridgeTopologyLog::new(TOPOLOGY_CAPACITY, initial_topology),
             topology_dirty: false,
             active_inputs: 0,
+            tracked_physical_bones: 0,
             orientations: [None; BONE_COUNT],
             neighbor_scratch: [YawNeighbor {
                 bone: Bone::Head,
@@ -388,6 +400,7 @@ impl World {
                         dongle: None,
                         channels: BTreeMap::new(),
                     });
+                    self.topology_dirty |= is_output_transport(*origin);
                     self.changed();
                 }
             }
@@ -564,6 +577,7 @@ impl World {
         let Some(state) = self.sessions.remove(&session) else {
             return;
         };
+        self.topology_dirty |= is_output_transport(state.origin);
         for key in state.channels.into_values() {
             self.detach(key, false, solver);
         }
@@ -849,6 +863,11 @@ impl World {
             self.inputs.get(&key)
         });
         let bit = 1 << bone.index();
+        if input.is_some_and(|input| !is_output_transport(input.origin)) {
+            self.tracked_physical_bones |= bit;
+        } else {
+            self.tracked_physical_bones &= !bit;
+        }
         if input.is_some_and(|input| input.raw.is_some() || input.position.is_some()) {
             self.active_inputs |= bit;
         } else {
@@ -1040,25 +1059,62 @@ impl World {
         }
     }
 
+    fn connected(&self, origin: TransportOrigin) -> bool {
+        self.sessions
+            .values()
+            .any(|session| session.origin == origin)
+    }
+
+    pub(crate) fn calibration_status(&self) -> crate::CalibrationStatusSnapshot {
+        crate::CalibrationStatusSnapshot {
+            mounting_available: self.mounting_available,
+            height_status: self.height.status(),
+            height_result_metres: self.height.result().map(|height| height.0),
+            step_mounting_lifecycle: self.resets.lifecycle(),
+            step_mounting_status: self.resets.step_mounting.status(),
+            driver_connected: self.connected(TransportOrigin::Driver),
+            tracked_physical_bones: self.tracked_physical_bones,
+            stay_aligned_recording: self
+                .relaxed_recording
+                .as_ref()
+                .map(relaxed_pose::Recording::snapshot),
+        }
+    }
+
     pub(crate) fn flush_topology(&mut self, sink: &mut impl EngineSink) {
         if !std::mem::take(&mut self.topology_dirty) {
             return;
         }
-        let mut routes = [0; BONE_COUNT];
-        let driver_trackers = self
-            .trackers
-            .iter()
-            .map(|row| {
-                if let Some(bone) = row.assigned_bone.filter(|_| row.status.active().is_some()) {
-                    routes[bone.index()] = 1;
-                }
-                (row.key, row.assigned_bone, row.status)
+        let driver_active =
+            self.settings.driver_enabled() && self.connected(TransportOrigin::Driver);
+        // The host can also explicitly start OSC bridges independently of the profile.
+        let mut routes = self.settings.effective_routes(
+            self.tracked_physical_bones,
+            driver_active,
+            self.settings.vrchat_osc_enabled() || self.connected(TransportOrigin::VrChatOsc),
+            self.settings.vmc_enabled() || self.connected(TransportOrigin::Vmc),
+        );
+        if driver_active
+            && let Some(key) = self.trackers.assigned_to(Bone::Head)
+            && self.inputs.get(&key).is_some_and(|input| {
+                input.origin == TransportOrigin::Driver && input.status().active().is_some()
             })
-            .collect();
+        {
+            routes[Bone::Head.index()] |= slimevr_domain::ROUTE_DRIVER;
+        }
+        let latest = self.topology.latest();
+        let rows = || {
+            self.trackers
+                .iter()
+                .map(|r| (r.key, r.assigned_bone, r.status))
+        };
+        if latest.active_routes == routes && rows().eq(latest.driver_trackers.iter().copied()) {
+            return;
+        }
         let topology = BridgeTopology {
-            topology_revision: Revision(self.topology.latest().topology_revision.0 + 1),
+            topology_revision: Revision(latest.topology_revision.0 + 1),
             active_routes: routes,
-            driver_trackers,
+            driver_trackers: rows().collect(),
         };
         self.topology.publish(topology.clone());
         sink.on_effect(EngineEffect::TopologyChanged(topology));
@@ -1066,10 +1122,7 @@ impl World {
 
     pub(crate) fn project_overview(&self) -> OverviewSnapshot {
         let context = ChecklistContext {
-            steamvr_driver_connected: self
-                .sessions
-                .values()
-                .any(|session| session.origin == TransportOrigin::Driver),
+            steamvr_driver_connected: self.connected(TransportOrigin::Driver),
             can_do_mounting_reset: self.mounting_available,
             ..ChecklistContext::default()
         };
@@ -1116,6 +1169,13 @@ impl World {
             );
         }
     }
+}
+
+fn is_output_transport(origin: TransportOrigin) -> bool {
+    matches!(
+        origin,
+        TransportOrigin::Driver | TransportOrigin::VrChatOsc | TransportOrigin::Vmc
+    )
 }
 
 fn configured_udp_disconnect(settings: &SettingsProfile) -> Duration {

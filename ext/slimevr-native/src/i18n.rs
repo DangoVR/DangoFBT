@@ -577,6 +577,14 @@ mod tests {
         );
         assert_eq!(
             i18n.format("zh-Hans", "tracking_checklist-collapse", &[]),
+            "收起检查清单"
+        );
+        let partial = FluentI18n::new([
+            FluentCatalog::parse("en", "only-en = Collapse checklist\n"),
+            FluentCatalog::parse("zh-Hans", "other = 其他\n"),
+        ]);
+        assert_eq!(
+            partial.format("zh-Hans", "only-en", &[]),
             "Collapse checklist"
         );
         assert_eq!(

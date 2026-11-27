@@ -9,6 +9,7 @@ mod codec;
 mod config;
 mod legacy;
 mod registry;
+mod routing;
 
 pub use checklist::{
     ChecklistContext, ChecklistReport, ChecklistStatus, ChecklistStep, ChecklistVisibility,
@@ -16,12 +17,16 @@ pub use checklist::{
 };
 pub use config::{
     ConfigError, ConfigStore, DevicesConfig, DongleConfig, ErrorReportingConfig, GlobalConfig,
-    MountingMethod, OscBridgeMode, OscBridgeSettings, SettingsProfile, StayAlignedPoseConfig,
-    TrackerConfig, UiSettingValue, UserProfile,
+    KeybindConfig, MountingMethod, OscBridgeMode, OscBridgeSettings, SettingsProfile,
+    StayAlignedPoseConfig, TrackerConfig, UiSettingValue, UserProfile,
 };
 pub use registry::{
     CalibrationState, DongleKey, DongleRegistry, OverviewBuilder, TrackerFacts, TrackerRegistry,
     TrackerTelemetryMut, UnknownTracker,
+};
+pub use routing::{
+    DRIVER_SUPPORTED_BONES, OVERRIDABLE_BONES, RoutingCell, VMC_SUPPORTED_BONES,
+    VRC_OSC_SUPPORTED_BONES, required_bones,
 };
 
 use std::sync::Arc;
@@ -159,6 +164,8 @@ pub struct OverviewSnapshot {
 #[derive(Debug, Clone)]
 pub struct BridgeTopology {
     pub topology_revision: Revision,
+    /// Per-bone `slimevr_domain::RoutingOutput` bits. The driver bit on Head also
+    /// identifies the driver's active head reference; Head is not a virtual driver tracker.
     pub active_routes: [u8; BONE_COUNT],
     pub driver_trackers: Box<[(TrackerKey, Option<Bone>, TrackerStatus)]>,
 }

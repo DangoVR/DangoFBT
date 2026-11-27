@@ -1,4 +1,5 @@
 import { Canvas, computed, signal, Text, token, View } from "nsh";
+import type { Translate } from "../../store";
 import type { GapEvent, GapLane } from "../../store/telemetry";
 import { Card, CardTitle } from "../../ui";
 import type { ChartWindow } from "./TimeSeriesChart";
@@ -13,6 +14,7 @@ export interface GapEventsChartProps {
   cursor?: number | null;
   onCursorChange?: (fraction: number | null) => void;
   emptyLabel?: string;
+  t?: Translate;
 }
 
 const LANE_HEIGHT = 28;
@@ -85,9 +87,9 @@ export function GapEventsChart(props: GapEventsChartProps) {
 
   return (
     <Card class="min-w-0 gap-2">
-      <CardTitle>{props.title ?? "Packet gaps and drops"}</CardTitle>
+      <CardTitle>{props.title ?? (props.t ? props.t("charts-packet_gaps") : "Packet gaps and drops")}</CardTitle>
       <If when={lanes().length > 0 && props.endMs !== null} else={
-        <Text class="text-muted-foreground">{props.emptyLabel ?? "No receiver history"}</Text>
+        <Text class="text-muted-foreground">{props.emptyLabel ?? (props.t ? props.t("charts-no_receiver_history") : "No receiver history")}</Text>
       }>
         <View class="flex-row gap-2">
           <View class="w-24">
@@ -163,18 +165,22 @@ export function GapEventsChart(props: GapEventsChartProps) {
             <View class="flex-row justify-between">
               <Text class="text-sm tabular-nums text-muted-foreground">−{props.windowSec} s</Text>
               <Text class="text-sm tabular-nums text-muted-foreground">−{props.windowSec / 2} s</Text>
-              <Text class="text-sm text-muted-foreground">Now</Text>
+              <Text class="text-sm text-muted-foreground">{props.t ? props.t("charts-now") : "Now"}</Text>
             </View>
           </View>
         </View>
-        <If when={eventCount() > 0} else={<Text class="text-muted-foreground">No observed gaps in this window</Text>}>
+        <If when={eventCount() > 0} else={<Text class="text-muted-foreground">{props.t ? props.t("charts-no_gaps") : "No observed gaps in this window"}</Text>}>
           <Text class="text-sm tabular-nums text-muted-foreground">
-            {eventCount()} {eventCount() === 1 ? "gap" : "gaps"} in this window · Short bars: delayed · Tall bars: dropped
+            {props.t
+              ? props.t("charts-gaps_summary", { count: eventCount() })
+              : `${eventCount()} ${eventCount() === 1 ? "gap" : "gaps"} in this window · Short bars: delayed · Tall bars: dropped`}
           </Text>
           <Each of={selected()} key={(row) => row.id}>
             {(row) => (
               <Text class="text-sm tabular-nums text-card-foreground">
-                {row().label}: {row().event.durationMs.toFixed(0)} ms · {row().event.packetsLost > 0 ? `${row().event.packetsLost} dropped` : "no confirmed packet loss"}
+                {row().label}: {row().event.durationMs.toFixed(0)} ms · {row().event.packetsLost > 0
+                  ? (props.t ? props.t("charts-packets_dropped", { count: row().event.packetsLost }) : `${row().event.packetsLost} dropped`)
+                  : (props.t ? props.t("charts-no_confirmed_loss") : "no confirmed packet loss")}
               </Text>
             )}
           </Each>

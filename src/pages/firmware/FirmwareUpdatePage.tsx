@@ -1,14 +1,31 @@
 import { computed, Scroll, signal, Text, View } from "nsh";
+import type { Translate } from "../../store";
 import { Button, Card, CardDescription, CardTitle, Checkbox } from "../../ui";
 import { FirmwareProgress, firmwareTransportLabel } from "./FirmwareProgress";
 import { firmwareTargetKey, type FirmwareTarget, type FirmwareUpdateBackend } from "./firmwareBackend";
 
 export interface FirmwareUpdatePageProps {
   backend?: FirmwareUpdateBackend;
+  t?: Translate;
 }
+
+const fallback = {
+  "firmware-update-title": "Firmware update",
+  "firmware-update-description": "Update compatible trackers over Wi-Fi or USB. Keep them powered and connected until the update finishes.",
+  "firmware-update-unavailable": "Firmware updates are unavailable on this host.",
+  "firmware-update-available": "Available updates",
+  "firmware-update-checking": "Checking connected trackers for compatible releases…",
+  "firmware-update-none": "No compatible updates are available for connected trackers.",
+  "firmware-update-local_file": "Choose local firmware (.bin)…",
+  "firmware-update-unknown_version": "Unknown version",
+  "firmware-update-queue_selected": "Queue selected updates",
+  "firmware-update-queue_title": "Update queue",
+  "firmware-update-retry": "Retry",
+} as const;
 
 /** Shows native release discovery and the shared OTA / serial update queue. */
 export function FirmwareUpdatePage(props: FirmwareUpdatePageProps) {
+  const text = (key: keyof typeof fallback) => props.t ? props.t(key) : fallback[key];
   const selected = signal<ReadonlyMap<string, FirmwareTarget["method"]>>(new Map());
   const pending = signal(false);
   const error = signal<string | null>(null);
@@ -49,22 +66,31 @@ export function FirmwareUpdatePage(props: FirmwareUpdatePageProps) {
   return (
     <Scroll testID="firmware-update-page" class="min-h-0 flex-1" contentClass="gap-4 p-4">
       <View class="gap-2">
-        <Text role="header" class="text-xl font-semibold text-foreground">Firmware update</Text>
-        <Text class="text-sm text-muted-foreground">Update compatible trackers over Wi-Fi or USB. Keep them powered and connected until the update finishes.</Text>
+        <Text role="header" class="text-xl font-semibold text-foreground">{text("firmware-update-title")}</Text>
+        <Text class="text-sm text-muted-foreground">{text("firmware-update-description")}</Text>
       </View>
-      <If when={props.backend} else={<Text class="text-sm text-muted-foreground">Firmware updates are unavailable on this host.</Text>}>
+      <If when={props.backend} else={<Text class="text-sm text-muted-foreground">{text("firmware-update-unavailable")}</Text>}>
         <Card class="gap-3">
-          <CardTitle>Available updates</CardTitle>
+          <CardTitle>{text("firmware-update-available")}</CardTitle>
+          <If when={props.backend?.pickLocalImage}>
+            <View class="flex-row flex-wrap items-center gap-2">
+              <Button variant="secondary" size="sm" label={text("firmware-update-local_file")} disabled={pending()}
+                onPress={() => { const pick = props.backend?.pickLocalImage; if (pick) void submit(pick); }} />
+              <If when={props.backend?.selectedLocalImage?.()}>
+                {(name) => <Text class="text-sm text-muted-foreground">{props.t ? props.t("firmware-update-local_selected", { name: name() }) : `Selected image: ${name()}`}</Text>}
+              </If>
+            </View>
+          </If>
           <If when={candidates() === null}>
-            <CardDescription>Checking connected trackers for compatible releases…</CardDescription>
+            <CardDescription>{text("firmware-update-checking")}</CardDescription>
           </If>
           <If when={candidates()?.length === 0}>
-            <CardDescription>No compatible updates are available for connected trackers.</CardDescription>
+            <CardDescription>{text("firmware-update-none")}</CardDescription>
           </If>
           <Each of={candidates() ?? []} key={firmwareTargetKey}>
             {(target) => (
               <View class="gap-1 border-t border-border pt-2">
-                <Checkbox label={target().label} accessibilityLabel={`${target().label}, ${firmwareTransportLabel(target())}`}
+                <Checkbox label={target().label} accessibilityLabel={`${target().label}, ${firmwareTransportLabel(target(), props.t)}`}
                   checked={selected().get(target().id) === target().method}
                   disabled={pending() || blocked().has(target().id)} onChange={({ checked }) => {
                     const current = target();
@@ -75,24 +101,28 @@ export function FirmwareUpdatePage(props: FirmwareUpdatePageProps) {
                       return after;
                     });
                   }} />
-                <Text class="text-sm text-muted-foreground">{firmwareTransportLabel(target())}</Text>
-                <Text class="text-sm text-muted-foreground">{target().currentVersion ?? "Unknown version"} to {target().availableVersion}</Text>
+                <Text class="text-sm text-muted-foreground">{firmwareTransportLabel(target(), props.t)}</Text>
+                <Text class="text-sm text-muted-foreground">
+                  {props.t
+                    ? props.t("firmware-update-version_change", { current: target().currentVersion ?? text("firmware-update-unknown_version"), available: target().availableVersion })
+                    : `${target().currentVersion ?? "Unknown version"} to ${target().availableVersion}`}
+                </Text>
               </View>
             )}
           </Each>
-          <Button class="self-start" label="Queue selected updates" onPress={enqueue} disabled={ready().length === 0} busy={pending()} />
+          <Button class="self-start" label={text("firmware-update-queue_selected")} onPress={enqueue} disabled={ready().length === 0} busy={pending()} />
         </Card>
         <If when={jobs().length > 0}>
           <View class="gap-3">
-            <Text role="header" class="text-lg font-semibold text-foreground">Update queue</Text>
+            <Text role="header" class="text-lg font-semibold text-foreground">{text("firmware-update-queue_title")}</Text>
             <Each of={jobs()} key={(job) => job.id}>
               {(job) => (
                 <Card class="gap-3">
                   <CardTitle>{job().target.label}</CardTitle>
-                  <CardDescription>{firmwareTransportLabel(job().target)} · Firmware {job().version}</CardDescription>
-                  <FirmwareProgress targetLabel={job().target.label} progress={job().progress} />
+                  <CardDescription>{firmwareTransportLabel(job().target, props.t)} · {job().version}</CardDescription>
+                  <FirmwareProgress targetLabel={job().target.label} progress={job().progress} t={props.t} />
                   <If when={job().progress.stage === "failed"}>
-                    <Button class="self-start" variant="secondary" label="Retry" accessibilityLabel={`Retry update for ${job().target.label}`}
+                    <Button class="self-start" variant="secondary" label={text("firmware-update-retry")} accessibilityLabel={`${text("firmware-update-retry")}: ${job().target.label}`}
                       disabled={pending() || jobs().some((other) => other.target.id === job().target.id && other.progress.stage !== "failed" && other.progress.stage !== "complete")}
                       onPress={() => {
                         const backend = props.backend;
