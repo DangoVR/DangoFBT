@@ -1,14 +1,27 @@
 //! NSH `#[module]` and `#[class]` exports bridging `ext/slimevr-native` into TSX (`slimevr-native`).
 
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::num::NonZeroU64;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::{Arc, LazyLock, Mutex};
+use std::time::{Duration, Instant};
 
 use nsh_core::JsonValue;
-use nsh_core::element::{Callback, Stop, class, module};
-use serde::Serialize;
+use nsh_core::element::{CallCx, Callback, Instance, Stop, blocking, class, module, timer};
+use serde::{Deserialize, Serialize, Serializer};
+use serde_json::json;
+use slimevr_domain::{
+    ActiveStatus, Bone, Command, CommandReceipt, EphemeralOrigin, HardwareTrackerId, ProfileEpoch,
+    ResetKind, Revision, StayAlignedPreset, TrackerIdentity, TrackerKey, TrackerStatus,
+};
+use slimevr_state::{DongleSummary, TrackerSummary};
 
+use crate::engine_bridge::{EngineBridge, OverviewDelta, OverviewRate, SubscriptionToken};
 use crate::i18n::{FluentI18n, FluentValue, UiLocaleSpan, available_locales};
-use crate::viewport_presenter::{ViewportPreferences, ViewportPresenter};
+use crate::runtime_singleton::shared_engine_handle;
+use crate::viewport_presenter::ViewportPresenter;
 
 static I18N_DIR: LazyLock<PathBuf> =
     LazyLock::new(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/i18n"));
@@ -115,40 +128,836 @@ impl NativeI18n {
     }
 }
 
+// Wire types mirror src/store/types.ts, not the persistence or SolarXR encodings.
+#[derive(Serialize, Deserialize)]
+#[serde(remote = "Bone")]
+enum BoneDef {
+    Head,
+    Neck,
+    UpperChest,
+    LowerChest,
+    UpperWaist,
+    LowerWaist,
+    Hip,
+    LeftUpperLeg,
+    LeftLowerLeg,
+    LeftFoot,
+    RightUpperLeg,
+    RightLowerLeg,
+    RightFoot,
+    LeftShoulder,
+    LeftUpperArm,
+    LeftLowerArm,
+    LeftHand,
+    RightShoulder,
+    RightUpperArm,
+    RightLowerArm,
+    RightHand,
+    LeftThumbMetacarpal,
+    LeftThumbProximal,
+    LeftThumbDistal,
+    LeftIndexProximal,
+    LeftIndexIntermediate,
+    LeftIndexDistal,
+    LeftMiddleProximal,
+    LeftMiddleIntermediate,
+    LeftMiddleDistal,
+    LeftRingProximal,
+    LeftRingIntermediate,
+    LeftRingDistal,
+    LeftLittleProximal,
+    LeftLittleIntermediate,
+    LeftLittleDistal,
+    RightThumbMetacarpal,
+    RightThumbProximal,
+    RightThumbDistal,
+    RightIndexProximal,
+    RightIndexIntermediate,
+    RightIndexDistal,
+    RightMiddleProximal,
+    RightMiddleIntermediate,
+    RightMiddleDistal,
+    RightRingProximal,
+    RightRingIntermediate,
+    RightRingDistal,
+    RightLittleProximal,
+    RightLittleIntermediate,
+    RightLittleDistal,
+    LeftBigToe,
+    LeftIndexToe,
+    LeftMiddleToe,
+    LeftRingToe,
+    LeftLittleToe,
+    RightBigToe,
+    RightIndexToe,
+    RightMiddleToe,
+    RightRingToe,
+    RightLittleToe,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(transparent)]
+struct WireBone(#[serde(with = "BoneDef")] Bone);
+
+#[derive(Serialize, Deserialize)]
+#[serde(remote = "TrackerKey")]
+struct TrackerKeyDef {
+    slot: u32,
+    generation: NonZeroU64,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(transparent)]
+struct WireTrackerKey(#[serde(with = "TrackerKeyDef")] TrackerKey);
+
+#[derive(Deserialize)]
+#[serde(tag = "kind")]
+enum WireReset {
+    Full,
+    Yaw,
+    MountingPose { parts: Option<Vec<WireBone>> },
+    MountingStep,
+    ClearMounting,
+}
+
+impl From<WireReset> for ResetKind {
+    fn from(reset: WireReset) -> Self {
+        match reset {
+            WireReset::Full => Self::Full,
+            WireReset::Yaw => Self::Yaw,
+            WireReset::MountingPose { parts } => Self::MountingPose {
+                parts: parts.map(|parts| parts.into_iter().map(|part| part.0).collect()),
+            },
+            WireReset::MountingStep => Self::MountingStep,
+            WireReset::ClearMounting => Self::ClearMounting,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(remote = "StayAlignedPreset")]
+enum StayAlignedPresetDef {
+    Standing,
+    SittingChair,
+    FlatGround,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind")]
+enum WireCommand {
+    Reset {
+        reset: WireReset,
+    },
+    AssignTracker {
+        tracker: WireTrackerKey,
+        epoch: u64,
+        #[serde(deserialize_with = "Deserialize::deserialize")]
+        bone: Option<WireBone>,
+    },
+    SetPauseTracking {
+        paused: bool,
+    },
+    SwitchSettingsProfile {
+        profile: Box<str>,
+    },
+    SwitchUserProfile {
+        profile: Box<str>,
+    },
+    StartBvhRecording {
+        path: PathBuf,
+    },
+    StopBvhRecording,
+    StartHeightCalibration,
+    StayAlignedRecordPose {
+        #[serde(with = "StayAlignedPresetDef")]
+        pose: StayAlignedPreset,
+    },
+}
+
+fn parse_command(value: JsonValue) -> Result<Command, String> {
+    let command: WireCommand =
+        serde_json::from_value(value).map_err(|error| format!("invalid engine command: {error}"))?;
+    Ok(match command {
+        WireCommand::Reset { reset } => Command::Reset(reset.into()),
+        WireCommand::AssignTracker { tracker, epoch, bone } => Command::AssignTracker {
+            tracker: tracker.0,
+            epoch: ProfileEpoch(epoch),
+            bone: bone.map(|bone| bone.0),
+        },
+        WireCommand::SetPauseTracking { paused } => Command::SetPauseTracking(paused),
+        WireCommand::SwitchSettingsProfile { profile } => Command::SwitchSettingsProfile(profile),
+        WireCommand::SwitchUserProfile { profile } => Command::SwitchUserProfile(profile),
+        WireCommand::StartBvhRecording { path } => Command::StartBvhRecording { path },
+        WireCommand::StopBvhRecording => Command::StopBvhRecording,
+        WireCommand::StartHeightCalibration => Command::StartHeightCalibration,
+        WireCommand::StayAlignedRecordPose { pose } => Command::StayAlignedRecordPose { pose },
+    })
+}
+
+fn receipt_json(receipt: CommandReceipt) -> JsonValue {
+    match receipt {
+        CommandReceipt::Applied { accepted_rev } => {
+            json!({ "kind": "Applied", "acceptedRev": accepted_rev.0 })
+        }
+        CommandReceipt::Unchanged { current_rev } => {
+            json!({ "kind": "Unchanged", "currentRev": current_rev.0 })
+        }
+        CommandReceipt::JobStarted { job, accepted_rev } => {
+            json!({ "kind": "JobStarted", "job": job.0.get(), "acceptedRev": accepted_rev.0 })
+        }
+    }
+}
+
+#[derive(Serialize)]
+#[serde(tag = "kind", rename_all_fields = "camelCase")]
+enum WireHardwareId<'a> {
+    Udp { device_mac_or_host: &'a str, sensor_index: u8 },
+    HidRadio { wireless_addr: &'a [u8; 6] },
+    HidRadioV3 { hardware_id: &'a [u8; 8] },
+    Driver { hardware_id: &'a str },
+}
+
+impl<'a> From<&'a HardwareTrackerId> for WireHardwareId<'a> {
+    fn from(id: &'a HardwareTrackerId) -> Self {
+        match id {
+            HardwareTrackerId::Udp { device_mac_or_host, sensor_index } => {
+                Self::Udp { device_mac_or_host, sensor_index: *sensor_index }
+            }
+            HardwareTrackerId::HidRadio { wireless_addr } => Self::HidRadio { wireless_addr },
+            HardwareTrackerId::HidRadioV3 { hardware_id } => Self::HidRadioV3 { hardware_id },
+            HardwareTrackerId::Driver { hardware_id } => Self::Driver { hardware_id },
+        }
+    }
+}
+
+#[derive(Serialize)]
+#[serde(tag = "kind", rename_all_fields = "camelCase")]
+enum WireIdentity<'a> {
+    Persistent { hardware_id: WireHardwareId<'a> },
+    Ephemeral { origin: &'static str, name: &'a str },
+}
+
+impl<'a> From<&'a TrackerIdentity> for WireIdentity<'a> {
+    fn from(identity: &'a TrackerIdentity) -> Self {
+        match identity {
+            TrackerIdentity::Persistent(id) => Self::Persistent { hardware_id: id.into() },
+            TrackerIdentity::Ephemeral { origin, name } => Self::Ephemeral {
+                origin: match origin {
+                    EphemeralOrigin::VrChatOsc => "VrChatOsc",
+                    EphemeralOrigin::Vmc => "Vmc",
+                    EphemeralOrigin::SessionOnlyHardware => "SessionOnlyHardware",
+                },
+                name,
+            },
+        }
+    }
+}
+
+#[derive(Serialize)]
+#[serde(tag = "kind")]
+enum WireStatus {
+    Active { status: &'static str },
+    Occluded,
+    Disconnected,
+    Busy,
+    Error,
+}
+
+impl From<TrackerStatus> for WireStatus {
+    fn from(status: TrackerStatus) -> Self {
+        match status {
+            TrackerStatus::Active(status) => Self::Active {
+                status: match status {
+                    ActiveStatus::Ok => "Ok",
+                    ActiveStatus::Sleeping => "Sleeping",
+                    ActiveStatus::TimedOut => "TimedOut",
+                },
+            },
+            TrackerStatus::Occluded => Self::Occluded,
+            TrackerStatus::Disconnected => Self::Disconnected,
+            TrackerStatus::Busy => Self::Busy,
+            TrackerStatus::Error => Self::Error,
+        }
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct WireTrackerSummary<'a> {
+    key: WireTrackerKey,
+    row_revision: u64,
+    identity: WireIdentity<'a>,
+    assigned_bone: Option<WireBone>,
+    status: WireStatus,
+    tps: u16,
+    battery_pct: Option<f32>,
+    battery_volts: Option<f32>,
+    temp_c: Option<f32>,
+    rssi_dbm: Option<i8>,
+    ping_ms: Option<u16>,
+    stay_aligned_yaw_deg: Option<f32>,
+}
+
+impl<'a> From<&'a TrackerSummary> for WireTrackerSummary<'a> {
+    fn from(row: &'a TrackerSummary) -> Self {
+        Self {
+            key: WireTrackerKey(row.key),
+            row_revision: row.row_revision.0,
+            identity: (&row.identity).into(),
+            assigned_bone: row.assigned_bone.map(WireBone),
+            status: row.status.into(),
+            tps: row.tps,
+            battery_pct: row.battery_pct,
+            battery_volts: row.battery_volts,
+            temp_c: row.temp_c,
+            rssi_dbm: row.rssi_dbm,
+            ping_ms: row.ping_ms,
+            stay_aligned_yaw_deg: row.stay_aligned_yaw_deg,
+        }
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct WireDongleSummary<'a> {
+    id: &'a str,
+    connected: bool,
+    paired_count: u16,
+}
+
+struct WireDongles<'a>(&'a [DongleSummary]);
+
+impl Serialize for WireDongles<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_seq(self.0.iter().map(|dongle| WireDongleSummary {
+            id: &dongle.id.0,
+            connected: dongle.connected,
+            paired_count: dongle.paired_count,
+        }))
+    }
+}
+
+fn serialize_tracker_rows<S: Serializer>(
+    rows: &[&TrackerSummary],
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    serializer.collect_seq(rows.iter().copied().map(WireTrackerSummary::from))
+}
+
+fn serialize_tracker_keys<S: Serializer>(
+    keys: &[TrackerKey],
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    serializer.collect_seq(keys.iter().copied().map(WireTrackerKey))
+}
+
+#[derive(Serialize)]
+struct WireRevisions {
+    accepted: u64,
+    applied: u64,
+    durable: u64,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct WireOverview<'delta, 'snapshot> {
+    initial: bool,
+    revisions: Option<WireRevisions>,
+    profile_epoch: Option<u64>,
+    active_settings_profile: Option<&'snapshot str>,
+    active_user_profile: Option<&'snapshot str>,
+    #[serde(serialize_with = "serialize_tracker_rows")]
+    updated_trackers: &'delta [&'snapshot TrackerSummary],
+    #[serde(serialize_with = "serialize_tracker_keys")]
+    removed_trackers: &'delta [TrackerKey],
+    dongles: Option<WireDongles<'snapshot>>,
+    checklist_bits: Option<u32>,
+}
+
+fn overview_json(delta: &OverviewDelta<'_>) -> JsonValue {
+    serde_json::to_value(WireOverview {
+        initial: delta.initial,
+        revisions: delta.revisions.map(|revs| WireRevisions {
+            accepted: revs.accepted.0,
+            applied: revs.applied.0,
+            durable: revs.durable.0,
+        }),
+        profile_epoch: delta.profile_epoch.map(|epoch| epoch.0),
+        active_settings_profile: delta.active_settings_profile,
+        active_user_profile: delta.active_user_profile,
+        updated_trackers: &delta.updated_trackers,
+        removed_trackers: &delta.removed_trackers,
+        dongles: delta.dongles.map(WireDongles),
+        checklist_bits: delta.checklist_bits,
+    })
+    .expect("the overview wire format contains only JSON values")
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct UiState {
+    tracking_paused: bool,
+    bvh_recording: bool,
+    theme_id: String,
+    locale: String,
+    fast_mode: bool,
+}
+
+impl Default for UiState {
+    fn default() -> Self {
+        Self {
+            tracking_paused: false,
+            bvh_recording: false,
+            theme_id: "slime".into(),
+            locale: "en".into(),
+            fast_mode: false,
+        }
+    }
+}
+
+impl UiState {
+    fn json(&self) -> JsonValue {
+        serde_json::to_value(self).expect("the UI wire format contains only JSON values")
+    }
+}
+
+// NSH callbacks are !Send. The bridge's listener writes snapshots to this outbox;
+// the NSH timer task drains it and posts callbacks on the engine thread.
+struct OverviewListeners {
+    bridge: EngineBridge,
+    listeners: BTreeMap<u64, (Callback<JsonValue>, SubscriptionToken)>,
+    outbox: Arc<Mutex<Vec<(u64, JsonValue)>>>,
+}
+
+impl OverviewListeners {
+    fn new(bridge: EngineBridge) -> Self {
+        Self {
+            bridge,
+            listeners: BTreeMap::new(),
+            outbox: Arc::default(),
+        }
+    }
+
+    fn subscribe(&mut self, id: u64, listener: Callback<JsonValue>) {
+        let outbox = Arc::clone(&self.outbox);
+        let token = self.bridge.subscribe(move |delta| {
+            outbox.lock().expect("overview outbox poisoned").push((id, overview_json(delta)));
+        });
+        self.listeners.insert(id, (listener, token));
+        self.poll(true);
+    }
+
+    fn poll(&mut self, immediate: bool) {
+        let now = Instant::now();
+        let delivered = if immediate { self.bridge.poll_now(now) } else { self.bridge.poll(now) };
+        if delivered == 0 {
+            return;
+        }
+        for (id, delta) in self.outbox.lock().expect("overview outbox poisoned").drain(..) {
+            if let Some((listener, _)) = self.listeners.get(&id) {
+                listener.post(delta);
+            }
+        }
+    }
+
+    fn interval(&self) -> Duration {
+        match self.bridge.rate() {
+            OverviewRate::Normal => OverviewRate::Normal.interval(),
+            OverviewRate::Fast => Duration::from_millis(16),
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum UiCommand {
+    TrackingPaused(bool),
+    BvhRecording(bool),
+}
+
+impl UiCommand {
+    fn from_command(command: &Command) -> Option<Self> {
+        match command {
+            Command::SetPauseTracking(paused) => Some(Self::TrackingPaused(*paused)),
+            Command::StartBvhRecording { .. } => Some(Self::BvhRecording(true)),
+            Command::StopBvhRecording => Some(Self::BvhRecording(false)),
+            _ => None,
+        }
+    }
+}
+
 /// Native session handle bridging TSX to the in-process `slimevr-host` runtime.
 #[class]
 pub struct SlimeEngineSession {
-    active_listeners: Arc<Mutex<Vec<Callback<JsonValue>>>>,
+    startup_error: Option<String>,
+    overview: Rc<RefCell<OverviewListeners>>,
+    ui: UiState,
+    ui_listeners: Rc<RefCell<BTreeMap<u64, Callback<JsonValue>>>>,
+    next_listener: u64,
+    pause_revision: Option<Revision>,
+    bvh_revision: Option<Revision>,
     presenter: ViewportPresenter,
 }
 
 #[class]
 impl SlimeEngineSession {
-    /// Creates a new engine session bridge handle.
+    /// Starts the shared server if needed and attaches this session to it.
     pub fn new() -> Self {
+        let (bridge, startup_error) = match shared_engine_handle() {
+            Ok(engine) => (EngineBridge::new(engine), None),
+            Err(error) => (EngineBridge::detached(), Some(error)),
+        };
         Self {
-            active_listeners: Arc::new(Mutex::new(Vec::new())),
-            presenter: ViewportPresenter::new(ViewportPreferences::default()),
+            startup_error,
+            overview: Rc::new(RefCell::new(OverviewListeners::new(bridge))),
+            ui: UiState::default(),
+            ui_listeners: Rc::default(),
+            next_listener: 0,
+            pause_revision: None,
+            bvh_revision: None,
+            presenter: ViewportPresenter::default(),
         }
     }
 
-    /// Subscribes to low-rate overview delta JSON payloads; returns a `Stop` handle.
-    pub fn on_overview(&mut self, #[args(delta)] listener: Callback<JsonValue>) -> Stop {
-        let list = Arc::clone(&self.active_listeners);
-        {
-            let mut guard = list.lock().unwrap_or_else(|e| e.into_inner());
-            guard.push(listener);
+    /// Posts a full baseline followed by low-rate tracker and engine changes.
+    pub fn on_overview(
+        &mut self,
+        #[args(delta)] listener: Callback<JsonValue>,
+        cx: CallCx<'_>,
+    ) -> Stop {
+        if !self.is_attached() {
+            let mut baseline = OverviewDelta::default();
+            baseline.initial = true;
+            listener.post(overview_json(&baseline));
+            return Stop::default();
         }
+
+        let id = self.listener_id();
+        self.overview.borrow_mut().subscribe(id, listener);
+        let overview = Rc::downgrade(&self.overview);
+        let task_overview = overview.clone();
+        cx.start(async move {
+            loop {
+                let interval = {
+                    let Some(overview) = task_overview.upgrade() else {
+                        break;
+                    };
+                    let mut overview = overview.borrow_mut();
+                    if !overview.listeners.contains_key(&id) {
+                        break;
+                    }
+                    overview.poll(false);
+                    overview.interval()
+                };
+                timer(interval).await;
+            }
+        });
         Stop::new(move || {
-            if let Ok(mut guard) = list.lock() {
-                guard.pop();
+            if let Some(overview) = overview.upgrade() {
+                overview.borrow_mut().listeners.remove(&id);
             }
         })
     }
 
-    /// Returns the active viewport presenter generation counter.
+    /// Posts the current UI state and subsequent replacements until stopped.
+    pub fn on_ui_state(&mut self, #[args(state)] listener: Callback<JsonValue>) -> Stop {
+        let id = self.listener_id();
+        listener.post(self.ui.json());
+        self.ui_listeners.borrow_mut().insert(id, listener);
+        let listeners = Rc::downgrade(&self.ui_listeners);
+        Stop::new(move || {
+            if let Some(listeners) = listeners.upgrade() {
+                listeners.borrow_mut().remove(&id);
+            }
+        })
+    }
+
+    /// Submits an engine command and resolves with its application receipt.
+    ///
+    /// # Errors
+    /// Rejects when the command is invalid, the engine is detached, or the host rejects it.
+    pub async fn dispatch_command(
+        this: Instance<Self>,
+        command: JsonValue,
+    ) -> Result<JsonValue, String> {
+        let command = parse_command(command)?;
+        let ui_command = UiCommand::from_command(&command);
+        let ticket = this.with(|session| {
+            if let Some(error) = &session.startup_error {
+                return Err(error.clone());
+            }
+            session.overview.borrow().bridge.dispatch_command(command).map_err(|error| error.to_string())
+        })?;
+        let receipt = blocking(move || ticket.wait_blocking())
+            .await
+            .map_err(|error| error.to_string())?
+            .map_err(|error| error.to_string())?;
+        if !this.is_disposed() {
+            this.with_mut(|session| {
+                if let (Some(update), CommandReceipt::Applied { accepted_rev }) = (ui_command, receipt) {
+                    session.apply_ui_command(update, accepted_rev);
+                }
+                session.overview.borrow_mut().poll(true);
+            });
+        }
+        Ok(receipt_json(receipt))
+    }
+
+    /// Enables or disables the faster overview polling cadence.
+    pub fn set_fast_mode(&mut self, enabled: bool) {
+        if self.ui.fast_mode != enabled {
+            self.ui.fast_mode = enabled;
+            self.overview.borrow_mut().bridge.set_rate(if enabled {
+                OverviewRate::Fast
+            } else {
+                OverviewRate::Normal
+            });
+            self.post_ui_state();
+        }
+    }
+
+    /// Selects the theme reported to the UI.
+    pub fn set_theme_id(&mut self, theme_id: String) {
+        if self.ui.theme_id != theme_id {
+            self.ui.theme_id = theme_id;
+            self.post_ui_state();
+        }
+    }
+
+    /// Selects the locale reported to the UI.
+    pub fn set_locale(&mut self, locale: String) {
+        if self.ui.locale != locale {
+            self.ui.locale = locale;
+            self.post_ui_state();
+        }
+    }
+
+    /// Whether the viewport presenter owns an active surface.
     #[getter]
     pub fn has_viewport_surface(&self) -> bool {
         self.presenter.is_attached()
+    }
+
+    /// Whether startup succeeded and this session can submit commands.
+    #[getter]
+    pub fn is_attached(&self) -> bool {
+        self.startup_error.is_none()
+    }
+}
+
+impl SlimeEngineSession {
+    fn listener_id(&mut self) -> u64 {
+        let id = self.next_listener;
+        self.next_listener += 1;
+        id
+    }
+
+    fn post_ui_state(&self) {
+        let listeners = self.ui_listeners.borrow();
+        let mut listeners = listeners.values();
+        if let Some(last) = listeners.next_back() {
+            let state = self.ui.json();
+            for listener in listeners {
+                listener.post(state.clone());
+            }
+            last.post(state);
+        }
+    }
+
+    fn apply_ui_command(&mut self, update: UiCommand, revision: Revision) {
+        let (value, current, last_revision) = match update {
+            UiCommand::TrackingPaused(paused) => (paused, &mut self.ui.tracking_paused, &mut self.pause_revision),
+            UiCommand::BvhRecording(recording) => (recording, &mut self.ui.bvh_recording, &mut self.bvh_revision),
+        };
+        // Blocking ticket waits may complete on the UI thread in a different order.
+        if last_revision.is_none_or(|last| revision > last) {
+            *last_revision = Some(revision);
+            if *current != value {
+                *current = value;
+                self.post_ui_state();
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine_bridge::OverviewRevisions;
+    use slimevr_domain::{DongleId, JobId};
+
+    #[test]
+    fn overview_json_round_trip() {
+        let row = TrackerSummary {
+            key: TrackerKey { slot: 3, generation: NonZeroU64::MIN },
+            row_revision: Revision(6),
+            identity: TrackerIdentity::Persistent(HardwareTrackerId::HidRadioV3 {
+                hardware_id: [0, 1, 2, 3, 4, 5, 6, 255],
+            }),
+            assigned_bone: Some(Bone::LeftUpperLeg),
+            status: TrackerStatus::Active(ActiveStatus::TimedOut),
+            tps: 61,
+            battery_pct: Some(74.5),
+            battery_volts: Some(3.75),
+            temp_c: None,
+            rssi_dbm: Some(-44),
+            ping_ms: Some(8),
+            stay_aligned_yaw_deg: Some(6.25),
+        };
+        let dongles = [DongleSummary { id: DongleId("rx-1".into()), connected: true, paired_count: 4 }];
+        let delta = OverviewDelta {
+            initial: false,
+            revisions: Some(OverviewRevisions { accepted: Revision(6), applied: Revision(5), durable: Revision(4) }),
+            profile_epoch: Some(ProfileEpoch(2)),
+            active_settings_profile: Some("tracking"),
+            active_user_profile: Some("sam"),
+            updated_trackers: vec![&row],
+            removed_trackers: vec![TrackerKey { slot: 8, generation: NonZeroU64::new(2).unwrap() }],
+            dongles: Some(&dongles),
+            checklist_bits: Some(32),
+        };
+        let json = overview_json(&delta);
+        let round_trip: JsonValue = serde_json::from_str(&json.to_string()).unwrap();
+        assert_eq!(round_trip, json!({
+            "initial": false,
+            "revisions": { "accepted": 6, "applied": 5, "durable": 4 },
+            "profileEpoch": 2,
+            "activeSettingsProfile": "tracking",
+            "activeUserProfile": "sam",
+            "updatedTrackers": [{
+                "key": { "slot": 3, "generation": 1 },
+                "rowRevision": 6,
+                "identity": { "kind": "Persistent", "hardwareId": {
+                    "kind": "HidRadioV3", "hardwareId": [0, 1, 2, 3, 4, 5, 6, 255],
+                } },
+                "assignedBone": "LeftUpperLeg",
+                "status": { "kind": "Active", "status": "TimedOut" },
+                "tps": 61, "batteryPct": 74.5, "batteryVolts": 3.75, "tempC": null,
+                "rssiDbm": -44, "pingMs": 8, "stayAlignedYawDeg": 6.25,
+            }],
+            "removedTrackers": [{ "slot": 8, "generation": 2 }],
+            "dongles": [{ "id": "rx-1", "connected": true, "pairedCount": 4 }],
+            "checklistBits": 32,
+        }));
+    }
+
+    #[test]
+    fn tracker_identity_json_round_trip() {
+        for (id, expected) in [
+            (
+                HardwareTrackerId::Udp { device_mac_or_host: "room.local".into(), sensor_index: 9 },
+                json!({ "kind": "Udp", "deviceMacOrHost": "room.local", "sensorIndex": 9 }),
+            ),
+            (
+                HardwareTrackerId::HidRadio { wireless_addr: [1, 2, 3, 4, 5, 6] },
+                json!({ "kind": "HidRadio", "wirelessAddr": [1, 2, 3, 4, 5, 6] }),
+            ),
+            (
+                HardwareTrackerId::HidRadioV3 { hardware_id: [1, 2, 3, 4, 5, 6, 7, 8] },
+                json!({ "kind": "HidRadioV3", "hardwareId": [1, 2, 3, 4, 5, 6, 7, 8] }),
+            ),
+            (
+                HardwareTrackerId::Driver { hardware_id: "driver/name".into() },
+                json!({ "kind": "Driver", "hardwareId": "driver/name" }),
+            ),
+        ] {
+            let identity = TrackerIdentity::Persistent(id);
+            let encoded = serde_json::to_string(&WireIdentity::from(&identity)).unwrap();
+            assert_eq!(
+                serde_json::from_str::<JsonValue>(&encoded).unwrap(),
+                json!({ "kind": "Persistent", "hardwareId": expected }),
+            );
+        }
+        for (origin, expected) in [
+            (EphemeralOrigin::VrChatOsc, "VrChatOsc"),
+            (EphemeralOrigin::Vmc, "Vmc"),
+            (EphemeralOrigin::SessionOnlyHardware, "SessionOnlyHardware"),
+        ] {
+            let identity = TrackerIdentity::Ephemeral { origin, name: "head".into() };
+            let encoded = serde_json::to_string(&WireIdentity::from(&identity)).unwrap();
+            assert_eq!(
+                serde_json::from_str::<JsonValue>(&encoded).unwrap(),
+                json!({ "kind": "Ephemeral", "origin": expected, "name": "head" }),
+            );
+        }
+    }
+
+    #[test]
+    fn parses_all_engine_commands() {
+        let parse = |command| parse_command(command).unwrap();
+        for (wire, expected) in [
+            (json!({ "kind": "Full" }), ResetKind::Full),
+            (json!({ "kind": "Yaw" }), ResetKind::Yaw),
+            (json!({ "kind": "MountingStep" }), ResetKind::MountingStep),
+            (json!({ "kind": "ClearMounting" }), ResetKind::ClearMounting),
+            (json!({ "kind": "MountingPose" }), ResetKind::MountingPose { parts: None }),
+            (json!({ "kind": "MountingPose", "parts": null }), ResetKind::MountingPose { parts: None }),
+            (
+                json!({ "kind": "MountingPose", "parts": ["LeftFoot", "RightThumbDistal"] }),
+                ResetKind::MountingPose { parts: Some(Box::new([Bone::LeftFoot, Bone::RightThumbDistal])) },
+            ),
+        ] {
+            assert!(matches!(parse(json!({ "kind": "Reset", "reset": wire })), Command::Reset(reset) if reset == expected));
+        }
+        for (wire, expected) in [(json!("LeftHand"), Some(Bone::LeftHand)), (JsonValue::Null, None)] {
+            let assign = parse(json!({
+                "kind": "AssignTracker", "tracker": { "slot": 3, "generation": 8 }, "epoch": 10, "bone": wire,
+            }));
+            assert!(matches!(assign, Command::AssignTracker { tracker, epoch: ProfileEpoch(10), bone }
+                if tracker.slot == 3 && tracker.generation.get() == 8 && bone == expected));
+        }
+        assert!(matches!(parse(json!({ "kind": "SetPauseTracking", "paused": true })), Command::SetPauseTracking(true)));
+        assert!(matches!(parse(json!({ "kind": "SwitchSettingsProfile", "profile": "tracking" })), Command::SwitchSettingsProfile(profile) if &*profile == "tracking"));
+        assert!(matches!(parse(json!({ "kind": "SwitchUserProfile", "profile": "sam" })), Command::SwitchUserProfile(profile) if &*profile == "sam"));
+        assert!(matches!(parse(json!({ "kind": "StartBvhRecording", "path": "capture.bvh" })), Command::StartBvhRecording { path } if path == std::path::Path::new("capture.bvh")));
+        assert!(matches!(parse(json!({ "kind": "StopBvhRecording" })), Command::StopBvhRecording));
+        assert!(matches!(parse(json!({ "kind": "StartHeightCalibration" })), Command::StartHeightCalibration));
+        for (wire, expected) in [
+            ("Standing", StayAlignedPreset::Standing),
+            ("SittingChair", StayAlignedPreset::SittingChair),
+            ("FlatGround", StayAlignedPreset::FlatGround),
+        ] {
+            assert!(matches!(parse(json!({ "kind": "StayAlignedRecordPose", "pose": wire })), Command::StayAlignedRecordPose { pose } if pose == expected));
+        }
+    }
+
+    #[test]
+    fn serializes_tracker_statuses_and_initial_ui_state() {
+        for (status, expected) in [
+            (TrackerStatus::Active(ActiveStatus::Ok), json!({ "kind": "Active", "status": "Ok" })),
+            (TrackerStatus::Active(ActiveStatus::Sleeping), json!({ "kind": "Active", "status": "Sleeping" })),
+            (TrackerStatus::Active(ActiveStatus::TimedOut), json!({ "kind": "Active", "status": "TimedOut" })),
+            (TrackerStatus::Occluded, json!({ "kind": "Occluded" })),
+            (TrackerStatus::Disconnected, json!({ "kind": "Disconnected" })),
+            (TrackerStatus::Busy, json!({ "kind": "Busy" })),
+            (TrackerStatus::Error, json!({ "kind": "Error" })),
+        ] {
+            assert_eq!(serde_json::to_value(WireStatus::from(status)).unwrap(), expected);
+        }
+        assert_eq!(UiState::default().json(), json!({
+            "trackingPaused": false,
+            "bvhRecording": false,
+            "themeId": "slime",
+            "locale": "en",
+            "fastMode": false,
+        }));
+    }
+
+    #[test]
+    fn serializes_all_command_receipts() {
+        assert_eq!(
+            receipt_json(CommandReceipt::Applied { accepted_rev: Revision(8) }),
+            json!({ "kind": "Applied", "acceptedRev": 8 }),
+        );
+        assert_eq!(
+            receipt_json(CommandReceipt::Unchanged { current_rev: Revision(9) }),
+            json!({ "kind": "Unchanged", "currentRev": 9 }),
+        );
+        assert_eq!(
+            receipt_json(CommandReceipt::JobStarted {
+                job: JobId(NonZeroU64::new(3).unwrap()),
+                accepted_rev: Revision(10),
+            }),
+            json!({ "kind": "JobStarted", "job": 3, "acceptedRev": 10 }),
+        );
     }
 }

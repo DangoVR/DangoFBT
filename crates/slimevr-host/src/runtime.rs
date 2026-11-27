@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
 use std::fs;
 use std::io;
-use std::net::SocketAddr;
+use std::net::{Ipv4Addr, SocketAddr};
 use std::num::{NonZeroU64, NonZeroUsize};
 #[cfg(unix)]
 use std::path::Path;
@@ -23,13 +23,14 @@ use slimevr_engine::{
     OverviewCadence, OverviewCoalescer, OverviewDelta, PosePool, PoseReader, SealedAdvance,
     TopologyCursor, TopologyRead, TrackingCore, WorldInput,
 };
+use slimevr_protocol::osc::vrchat;
 use slimevr_protocol::{DEFAULT_SOLARXR_WS_PORT, DEFAULT_UDP_TRACKER_PORT};
 use slimevr_solver::SkeletonSolver;
 use slimevr_state::{
     BridgeTopology, ConfigStore, OverviewSnapshot, PersistentSnapshot, SettingsProfile, UserProfile,
 };
 
-use crate::{bridges, udp_server};
+use crate::{bridges, oscquery_http, solarxr_ws, udp_server};
 
 const ADMISSION_CAPACITY: usize = 1024;
 const CONTROL_RESERVE: usize = 64;
@@ -37,6 +38,9 @@ const TOPOLOGY_CAPACITY: NonZeroUsize = NonZeroUsize::new(128).unwrap();
 const TELEMETRY_CAPACITY: usize = 256;
 const SAVE_DEBOUNCE: Duration = Duration::from_millis(500);
 const MAX_SAVE_DELAY: Duration = Duration::from_secs(2);
+
+/// Upper bound on a temporary Wi-Fi device pairing window.
+pub const WIFI_DISCOVERY_WINDOW: Duration = Duration::from_secs(5);
 
 pub(super) type HostResult<T> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 type Reply = Result<CommandReceipt, CommandError>;
@@ -64,8 +68,47 @@ pub(super) struct Control {
     stopping: AtomicBool,
     next_session: AtomicU64,
     admission: Mutex<AdmissionState>,
+    wifi_access: Mutex<WifiAccess>,
     ready: Condvar,
     capacity: Condvar,
+}
+
+#[derive(Debug)]
+struct WifiAccess {
+    auto_allow_unknown: bool,
+    persisted: PersistentSnapshot,
+    until: BTreeMap<String, Instant>,
+    any_until: Option<Instant>,
+}
+
+impl WifiAccess {
+    fn allows(&self, id: &str, now: Instant) -> bool {
+        let devices = self.persisted.devices();
+        self.auto_allow_unknown
+            || self.any_until.is_some_and(|until| now < until)
+            || self.until.get(id).is_some_and(|until| now < *until)
+            || devices.allowed_udp_devices.contains(id)
+            || devices
+                .allowed_udp_devices
+                .iter()
+                .any(|device| device.eq_ignore_ascii_case(id))
+            || devices.trackers.keys().any(|key| {
+                key.strip_prefix("udp:")
+                    .and_then(|key| key.rsplit_once(':'))
+                    .is_some_and(|(device, _)| device.eq_ignore_ascii_case(id))
+            })
+    }
+
+    fn grant(&mut self, id: Option<&str>, duration: Duration) {
+        let now = Instant::now();
+        let until = now + duration.min(WIFI_DISCOVERY_WINDOW);
+        self.until.retain(|_, deadline| now < *deadline);
+        if let Some(id) = id {
+            self.until.insert(id.to_ascii_uppercase(), until);
+        } else {
+            self.any_until = Some(until);
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -92,6 +135,13 @@ impl Control {
 
     pub(super) fn is_stopping(&self) -> bool {
         self.stopping.load(Ordering::Relaxed)
+    }
+
+    pub(super) fn wifi_device_allowed(&self, id: &str) -> bool {
+        self.wifi_access
+            .lock()
+            .expect("Wi-Fi access lock poisoned")
+            .allows(id, Instant::now())
     }
 
     fn stop(&self) {
@@ -184,6 +234,30 @@ impl EngineHandle {
     /// Queues a command without waiting for application or disk persistence.
     pub fn submit(&self, command: Command) -> Result<CommandTicket, CommandError> {
         self.submit_command(command)
+    }
+
+    /// Opens a temporary pairing window for one MAC or legacy host, or any device with `None`.
+    ///
+    /// The window is capped at [`WIFI_DISCOVERY_WINDOW`]. This does not change the
+    /// durable allowlist; use [`Command::AllowWifiDevice`] for a persistent approval.
+    ///
+    /// # Errors
+    /// Returns [`CommandError::ShuttingDown`] if the server has stopped accepting work.
+    pub fn allow_wifi_device(
+        &self,
+        mac_or_any: Option<&str>,
+        duration: Duration,
+    ) -> Result<(), CommandError> {
+        let control = &self.inner.control;
+        let mut access = control
+            .wifi_access
+            .lock()
+            .expect("Wi-Fi access lock poisoned");
+        if control.is_stopping() {
+            return Err(CommandError::ShuttingDown);
+        }
+        access.grant(mac_or_any, duration);
+        Ok(())
     }
 
     /// Starts a subscriber-relative stream with the next poll delivering a full baseline.
@@ -300,6 +374,8 @@ pub enum TelemetryTopic {
     DongleRadio(DongleId),
     ServerLogs,
     SerialConsole(Box<str>),
+    /// Unapproved handshakes from devices seeking a Wi-Fi connection.
+    WifiDiscovery,
 }
 
 /// One display-oriented measurement or console line.
@@ -318,6 +394,12 @@ pub enum TelemetrySample {
     Line {
         t_ms: f64,
         text: Box<str>,
+    },
+    /// A tracker handshake rejected because no Wi-Fi pairing window was open for it.
+    WifiDeviceDiscovered {
+        t_ms: f64,
+        mac: Option<[u8; 6]>,
+        remote: SocketAddr,
     },
 }
 
@@ -413,13 +495,17 @@ impl IngressPort {
     }
 }
 
-/// Startup configuration. UDP port zero requests an OS-assigned port.
+/// Startup configuration. Listener port zero requests an OS-assigned port.
 #[derive(Debug, Clone)]
 pub struct HostOptions {
     pub config_dir: PathBuf,
     pub udp_tracker_port: u16,
     pub solarxr_ws_port: Option<u16>,
     pub enable_desktop_ipc: bool,
+    /// Admit unknown Wi-Fi trackers without opening a pairing window.
+    pub auto_allow_unknown_udp: bool,
+    /// Advertise the default VRChat OSC input using OSCQuery HTTP and mDNS.
+    pub enable_oscquery: bool,
 }
 
 impl HostOptions {
@@ -431,6 +517,8 @@ impl HostOptions {
             udp_tracker_port: DEFAULT_UDP_TRACKER_PORT,
             solarxr_ws_port: Some(DEFAULT_SOLARXR_WS_PORT),
             enable_desktop_ipc: true,
+            auto_allow_unknown_udp: true,
+            enable_oscquery: false,
         }
     }
 }
@@ -440,6 +528,8 @@ impl HostOptions {
 pub struct RunningServer {
     handle: EngineHandle,
     udp_addr: SocketAddr,
+    solarxr_ws_addr: Option<SocketAddr>,
+    oscquery_addr: Option<SocketAddr>,
     #[cfg(unix)]
     ipc_path: Option<PathBuf>,
     workers: Vec<Worker>,
@@ -471,6 +561,26 @@ impl RunningServer {
 
         let udp = udp_server::bind(options.udp_tracker_port)?;
         let udp_addr = udp.local_addr()?;
+        let solarxr_ws = options.solarxr_ws_port.map(bridges::bind_tcp).transpose()?;
+        let solarxr_ws_addr = solarxr_ws.as_ref().map(|ws| ws.local_addr()).transpose()?;
+        let vrchat = options
+            .enable_oscquery
+            .then(|| {
+                bridges::PoseBridge::bind(
+                    bridges::PoseProtocol::VrChat,
+                    (Ipv4Addr::UNSPECIFIED, vrchat::DEFAULT_INPUT_PORT).into(),
+                    (Ipv4Addr::LOCALHOST, vrchat::DEFAULT_OUTPUT_PORT).into(),
+                )
+            })
+            .transpose()?;
+        let oscquery = vrchat
+            .as_ref()
+            .map(|bridge| oscquery_http::OscQuery::bind(bridge.local_addr()?.port()))
+            .transpose()?;
+        let oscquery_addr = oscquery
+            .as_ref()
+            .map(|http| http.local_addr())
+            .transpose()?;
         #[cfg(unix)]
         let ipc = options
             .enable_desktop_ipc
@@ -498,6 +608,12 @@ impl RunningServer {
                 solver_running: true,
                 saver_running: true,
             }),
+            wifi_access: Mutex::new(WifiAccess {
+                auto_allow_unknown: options.auto_allow_unknown_udp,
+                persisted: snapshot,
+                until: BTreeMap::new(),
+                any_until: None,
+            }),
             ready: Condvar::new(),
             capacity: Condvar::new(),
         });
@@ -517,9 +633,11 @@ impl RunningServer {
         let mut server = Self {
             handle,
             udp_addr,
+            solarxr_ws_addr,
+            oscquery_addr,
             #[cfg(unix)]
             ipc_path: ipc.as_ref().map(|ipc| ipc.path().to_owned()),
-            workers: Vec::with_capacity(5),
+            workers: Vec::with_capacity(8),
         };
         let (saves, jobs) = mpsc::channel();
         let (bvh, recorder) = bridges::recording_queue();
@@ -536,13 +654,28 @@ impl RunningServer {
         server.spawn("slimevr-bvh", move || recorder.run().map_err(Into::into))?;
         server.spawn("slimevr-solver", move || run_solver(core, solver))?;
         let udp_ingress = server.mint_ingress(TransportOrigin::Udp);
+        let udp_control = Arc::clone(&control);
         server.spawn("slimevr-udp", move || {
-            udp_server::run(udp, udp_ingress, &control).map_err(Into::into)
+            udp_server::run(udp, udp_ingress, &udp_control).map_err(Into::into)
         })?;
         #[cfg(unix)]
         if let Some(ipc) = ipc {
             let control = Arc::clone(&server.handle.inner.control);
             server.spawn("slimevr-ipc", move || ipc.run(&control).map_err(Into::into))?;
+        }
+        if let Some(ws) = solarxr_ws {
+            let control = Arc::clone(&control);
+            server.spawn("slimevr-solarxr-ws", move || {
+                solarxr_ws::run(ws, &control).map_err(Into::into)
+            })?;
+        }
+        if let Some(bridge) = vrchat {
+            server.spawn_pose_bridge(bridges::PoseProtocol::VrChat, bridge)?;
+        }
+        if let Some(http) = oscquery {
+            server.spawn("slimevr-oscquery", move || {
+                http.run(&control).map_err(Into::into)
+            })?;
         }
         Ok(server)
     }
@@ -566,6 +699,18 @@ impl RunningServer {
     #[must_use]
     pub const fn udp_local_addr(&self) -> SocketAddr {
         self.udp_addr
+    }
+
+    /// Returns the SolarXR WebSocket listener address when enabled.
+    #[must_use]
+    pub const fn solarxr_ws_addr(&self) -> Option<SocketAddr> {
+        self.solarxr_ws_addr
+    }
+
+    /// Returns the OSCQuery HTTP listener address when enabled.
+    #[must_use]
+    pub const fn oscquery_addr(&self) -> Option<SocketAddr> {
+        self.oscquery_addr
     }
 
     /// The bound `SlimeVRRpc` path, when desktop IPC is enabled.
@@ -597,13 +742,21 @@ impl RunningServer {
     ) -> HostResult<SocketAddr> {
         let bridge = bridges::PoseBridge::bind(protocol, input, output)?;
         let local_addr = bridge.local_addr()?;
+        self.spawn_pose_bridge(protocol, bridge)?;
+        Ok(local_addr)
+    }
+
+    fn spawn_pose_bridge(
+        &mut self,
+        protocol: bridges::PoseProtocol,
+        bridge: bridges::PoseBridge,
+    ) -> io::Result<()> {
         let handle = self.handle();
         let ingress = self.mint_ingress(protocol.origin());
         let control = Arc::clone(&self.handle.inner.control);
         self.spawn(protocol.thread_name(), move || {
             bridge.run(handle, ingress, &control).map_err(Into::into)
-        })?;
-        Ok(local_addr)
+        })
     }
 
     /// Stops admission, completes accepted commands, and joins all workers after flushing output.
@@ -705,6 +858,12 @@ impl EngineSink for SolverSink {
                 }
             }
             EngineEffect::ScheduleSave { snapshot, .. } => {
+                self.inner
+                    .control
+                    .wifi_access
+                    .lock()
+                    .expect("Wi-Fi access lock poisoned")
+                    .persisted = snapshot.clone();
                 if let Some(saves) = &self.saves {
                     let _ = saves.send(snapshot);
                 }

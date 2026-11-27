@@ -1,9 +1,11 @@
 use std::collections::{HashMap, VecDeque};
 use std::fs::File;
-use std::io::{self, BufWriter, Write};
-use std::net::{SocketAddr, UdpSocket};
+use std::io::{self, BufRead, BufReader, BufWriter, Read, Write};
+use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream, UdpSocket};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
+use std::thread;
 use std::time::{Duration, Instant};
 
 use slimevr_domain::{
@@ -26,6 +28,148 @@ pub(super) use desktop_ipc::DesktopIpc;
 const BRIDGE_INTERVAL: Duration = Duration::from_millis(16);
 const SOURCE_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_RECORDING_FRAMES: usize = 256;
+pub(super) const MAX_HTTP_REQUEST: usize = 8192;
+const REQUEST_DEADLINE: Duration = Duration::from_secs(2);
+const TCP_POLL: Duration = Duration::from_millis(4);
+const TCP_IO_TIMEOUT: Duration = Duration::from_millis(20);
+
+pub(super) fn bind_tcp(port: u16) -> io::Result<TcpListener> {
+    let listener = TcpListener::bind((Ipv4Addr::UNSPECIFIED, port))?;
+    listener.set_nonblocking(true)?;
+    Ok(listener)
+}
+
+pub(super) fn serve_tcp(
+    listener: TcpListener,
+    control: &Control,
+    mut poll: impl FnMut(),
+    serve: impl Fn(HttpConnection<'_>) + Sync,
+) -> io::Result<()> {
+    let stopping = AtomicBool::new(false);
+    thread::scope(|scope| {
+        let serve = &serve;
+        let stopping = &stopping;
+        let result = loop {
+            if control.is_stopping() {
+                break Ok(());
+            }
+            poll();
+            match listener.accept() {
+                Ok((stream, _)) => {
+                    if stream
+                        .set_nonblocking(false)
+                        .and_then(|()| stream.set_read_timeout(Some(TCP_IO_TIMEOUT)))
+                        .and_then(|()| stream.set_write_timeout(Some(TCP_IO_TIMEOUT)))
+                        .and_then(|()| stream.set_nodelay(true))
+                        .is_err()
+                    {
+                        continue;
+                    }
+                    if let Err(error) = thread::Builder::new().spawn_scoped(scope, move || {
+                        serve(HttpConnection {
+                            stream: BufReader::new(stream),
+                            control,
+                            stopping,
+                        });
+                    }) {
+                        break Err(error);
+                    }
+                }
+                Err(error) if transient(&error) => thread::sleep(TCP_POLL),
+                Err(error) => break Err(error),
+            }
+        };
+        stopping.store(true, Ordering::Relaxed);
+        result
+    })
+}
+
+pub(super) struct HttpConnection<'a> {
+    stream: BufReader<TcpStream>,
+    control: &'a Control,
+    stopping: &'a AtomicBool,
+}
+
+impl HttpConnection<'_> {
+    fn check_stopping(&self) -> io::Result<()> {
+        if self.control.is_stopping() || self.stopping.load(Ordering::Relaxed) {
+            return Err(io::Error::new(
+                io::ErrorKind::ConnectionAborted,
+                "server stopping",
+            ));
+        }
+        Ok(())
+    }
+
+    pub(super) fn local_addr(&self) -> io::Result<SocketAddr> {
+        self.stream.get_ref().local_addr()
+    }
+
+    pub(super) fn read_request<'a>(
+        &mut self,
+        request: &'a mut [u8; MAX_HTTP_REQUEST],
+    ) -> io::Result<&'a str> {
+        let deadline = Instant::now() + REQUEST_DEADLINE;
+        let mut filled = 0;
+        loop {
+            self.check_stopping()?;
+            if Instant::now() >= deadline {
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "HTTP request timed out",
+                ));
+            }
+            let data = match self.stream.fill_buf() {
+                Ok([]) => return Err(io::ErrorKind::UnexpectedEof.into()),
+                Ok(data) => data,
+                Err(error) if transient(&error) => continue,
+                Err(error) => return Err(error),
+            };
+            let len = data.len().min(request.len() - filled);
+            for (i, &byte) in data[..len].iter().enumerate() {
+                request[filled] = byte;
+                filled += 1;
+                if byte == b'\n' && request[..filled].ends_with(b"\r\n\r\n") {
+                    self.stream.consume(i + 1);
+                    return str::from_utf8(&request[..filled]).map_err(io::Error::other);
+                }
+            }
+            self.stream.consume(len);
+            if filled == request.len() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "HTTP header too large",
+                ));
+            }
+        }
+    }
+
+    pub(super) fn read_exact(&mut self, mut bytes: &mut [u8]) -> io::Result<()> {
+        while !bytes.is_empty() {
+            self.check_stopping()?;
+            match self.stream.read(bytes) {
+                Ok(0) => return Err(io::ErrorKind::UnexpectedEof.into()),
+                Ok(len) => bytes = &mut bytes[len..],
+                Err(error) if transient(&error) => {}
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn write_all(&mut self, mut bytes: &[u8]) -> io::Result<()> {
+        while !bytes.is_empty() {
+            self.check_stopping()?;
+            match self.stream.get_mut().write(bytes) {
+                Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
+                Ok(len) => bytes = &bytes[len..],
+                Err(error) if transient(&error) => {}
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(())
+    }
+}
 
 #[derive(Debug, Clone, Copy)]
 pub(super) enum PoseProtocol {

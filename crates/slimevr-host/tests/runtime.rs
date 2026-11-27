@@ -1,5 +1,6 @@
 use std::fs;
-use std::net::{Ipv4Addr, UdpSocket};
+use std::io::{self, BufRead, BufReader, Read, Write};
+use std::net::{Ipv4Addr, SocketAddr, TcpStream, UdpSocket};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
@@ -7,14 +8,18 @@ use std::time::{Duration, Instant};
 
 use slimevr_domain::{
     Bone, ChannelIndex, Command, CommandError, CommandReceipt, HardwareTrackerId, IngressEvent,
-    LiveChannel, Point, PoseTime, RawRotation, RawSample, ResetKind, TrackerHardwareMeta,
+    LiveChannel, Point, PoseTime, RawRotation, RawSample, ResetKind, Revision, TrackerHardwareMeta,
     TrackerIdentity, TransportOrigin, Vector,
 };
-use slimevr_host::{HostOptions, IngressError, OverviewCadence, RunningServer, TopologyUpdate};
-use slimevr_protocol::osc::{self, OscArg, OscMessage, OscPacket};
+use slimevr_host::{
+    HostOptions, IngressError, OverviewCadence, RunningServer, TelemetrySample, TelemetryTopic,
+    TopologyUpdate, WIFI_DISCOVERY_WINDOW,
+};
+use slimevr_protocol::ipc::DESKTOP_IPC_MAX_FRAME_BYTES;
+use slimevr_protocol::osc::{self, OscArg, OscMessage, OscPacket, oscquery, vrchat};
 use slimevr_protocol::udp::{self, Packet};
 use slimevr_protocol::vmc::{UnityBone, VmcFrame, VmcMessage, VmcTransform};
-use slimevr_state::ConfigStore;
+use slimevr_state::{ConfigStore, DevicesConfig, PersistentSnapshot};
 
 const TIMEOUT: Duration = Duration::from_millis(750);
 static NEXT_DIR: AtomicU64 = AtomicU64::new(0);
@@ -45,6 +50,8 @@ impl TempDir {
             udp_tracker_port: 0,
             solarxr_ws_port: None,
             enable_desktop_ipc: false,
+            auto_allow_unknown_udp: true,
+            enable_oscquery: false,
         }
     }
 }
@@ -265,6 +272,125 @@ fn registers_wifi_tracker_and_replies_on_the_bound_udp_port() {
     UdpSocket::bind((Ipv4Addr::UNSPECIFIED, port)).expect("UDP listener released its port");
 }
 
+#[test]
+fn strict_wifi_pairing_discovery_uses_temporary_windows_and_known_devices() {
+    let dir = TempDir::new();
+    let mut devices = DevicesConfig::default();
+    devices.allow_udp_device("01:23:45:67:89:AB");
+    devices.set_assignment(&"udp:01:23:45:67:89:ac:1".parse().unwrap(), Some(Bone::Hip));
+    ConfigStore::new(dir.path())
+        .save(&PersistentSnapshot::from_profiles(
+            Revision(0),
+            Default::default(),
+            Default::default(),
+            Default::default(),
+            devices,
+        ))
+        .unwrap();
+    let server = RunningServer::start(HostOptions {
+        auto_allow_unknown_udp: false,
+        ..dir.options()
+    })
+    .unwrap();
+    let engine = server.handle();
+    let connect = || {
+        let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        socket
+            .connect((Ipv4Addr::LOCALHOST, server.udp_local_addr().port()))
+            .unwrap();
+        socket.set_read_timeout(Some(TIMEOUT)).unwrap();
+        socket
+    };
+    let send = |socket: &UdpSocket, last: u8| {
+        let mut payload = [0; 35];
+        payload[27] = 8; // Older Wi-Fi protocol registers sensor zero in the handshake.
+        payload[29..].copy_from_slice(&[0x01, 0x23, 0x45, 0x67, 0x89, last]);
+        let mut packet = Vec::new();
+        udp::encode_frame(3, 0, &payload, &mut packet);
+        socket.send(&packet).unwrap();
+    };
+    let accept = |socket: &UdpSocket, last| {
+        send(socket, last);
+        let mut response = [0; 64];
+        let len = socket.recv(&mut response).unwrap();
+        assert_eq!(&response[..len], b"\x03Hey OVR =D 5");
+    };
+    let mut cursor = 0;
+    let mut check_denied = |socket: &UdpSocket, last| {
+        send(socket, last);
+        let remote = socket.local_addr().unwrap();
+        let mut samples = Vec::new();
+        eventually("Wi-Fi discovery event", || {
+            engine.read_telemetry_ring(&TelemetryTopic::WifiDiscovery, &mut cursor, &mut samples);
+            samples
+                .iter()
+                .any(|sample| {
+                    matches!(
+                        sample,
+                        TelemetrySample::WifiDeviceDiscovered { mac: Some(mac), remote: source, .. }
+                        if *mac == [0x01, 0x23, 0x45, 0x67, 0x89, last] && *source == remote
+                    )
+                })
+                .then_some(())
+        });
+        socket.set_nonblocking(true).unwrap();
+        assert_eq!(
+            socket.recv(&mut [0; 64]).unwrap_err().kind(),
+            io::ErrorKind::WouldBlock,
+        );
+        socket.set_nonblocking(false).unwrap();
+        let id = format!("01:23:45:67:89:{last:02X}");
+        assert!(!engine.latest_overview().trackers.iter().any(|row| {
+            matches!(&row.identity, TrackerIdentity::Persistent(HardwareTrackerId::Udp {
+                device_mac_or_host, ..
+            }) if device_mac_or_host.as_ref() == id)
+        }));
+    };
+
+    accept(&connect(), 0xab);
+    accept(&connect(), 0xac);
+    let specific = connect();
+    let wildcard = connect();
+    check_denied(&specific, 0xad);
+    engine
+        .allow_wifi_device(Some("01:23:45:67:89:ad"), WIFI_DISCOVERY_WINDOW)
+        .unwrap();
+    accept(&specific, 0xad);
+    check_denied(&wildcard, 0xae);
+    engine
+        .allow_wifi_device(None, WIFI_DISCOVERY_WINDOW)
+        .unwrap();
+    accept(&wildcard, 0xae);
+    eventually("paired Wi-Fi sensor in overview", || {
+        engine
+            .latest_overview()
+            .trackers
+            .iter()
+            .any(|row| {
+                matches!(&row.identity, TrackerIdentity::Persistent(HardwareTrackerId::Udp {
+                device_mac_or_host, sensor_index: 0
+            }) if device_mac_or_host.as_ref() == "01:23:45:67:89:AE")
+            })
+            .then_some(())
+    });
+    engine
+        .allow_wifi_device(Some("01:23:45:67:89:AF"), Duration::MAX)
+        .unwrap();
+    thread::sleep(WIFI_DISCOVERY_WINDOW);
+    let expired = connect();
+    check_denied(&expired, 0xaf);
+    accept(&specific, 0xad); // Established devices still re-handshake after the window.
+    engine
+        .submit(Command::AllowWifiDevice {
+            mac_or_host: "01:23:45:67:89:AF".into(),
+        })
+        .unwrap()
+        .wait_blocking()
+        .unwrap();
+    accept(&expired, 0xaf);
+    server.shutdown().unwrap();
+}
+
 #[cfg(unix)]
 #[test]
 fn unix_ipc_echoes_valid_frames_and_closes_oversized_streams() {
@@ -379,5 +505,195 @@ fn vrchat_and_vmc_ingress_produce_udp_pose_output() {
         frame.decode(&response[..count]).unwrap();
         assert!(Instant::now() < deadline, "VMC did not publish routed hips");
     }
+    server.shutdown().unwrap();
+}
+
+fn connect_tcp(addr: SocketAddr) -> TcpStream {
+    let stream = TcpStream::connect((Ipv4Addr::LOCALHOST, addr.port())).unwrap();
+    stream.set_read_timeout(Some(TIMEOUT)).unwrap();
+    stream.set_write_timeout(Some(TIMEOUT)).unwrap();
+    stream
+}
+
+#[test]
+fn solarxr_websocket_upgrades_echoes_pongs_and_limits_binary_frames() {
+    const UPGRADE: &[u8] = b"GET / HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\n\
+        Connection: keep-alive, Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\
+        Sec-WebSocket-Version: 13\r\n\r\n";
+    const BUNDLE: &[u8] = &[8, 0, 0, 0, 4, 0, 4, 0, 4, 0, 0, 0];
+    const MASK: [u8; 4] = [0x37, 0xfa, 0x21, 0x3d];
+
+    fn append_masked(out: &mut Vec<u8>, opcode: u8, payload: &[u8]) {
+        let len = payload.len();
+        out.push(opcode);
+        match len {
+            0..=125 => out.push(0x80 | len as u8),
+            126..=65_535 => {
+                out.push(0xfe);
+                out.extend_from_slice(&(len as u16).to_be_bytes());
+            }
+            _ => {
+                out.push(0xff);
+                out.extend_from_slice(&(len as u64).to_be_bytes());
+            }
+        }
+        out.extend_from_slice(&MASK);
+        out.extend(
+            payload
+                .iter()
+                .enumerate()
+                .map(|(i, byte)| byte ^ MASK[i % 4]),
+        );
+    }
+
+    fn read_upgrade(stream: TcpStream) -> BufReader<TcpStream> {
+        let mut stream = BufReader::new(stream);
+        let mut response = String::new();
+        loop {
+            let start = response.len();
+            assert_ne!(stream.read_line(&mut response).unwrap(), 0);
+            if &response[start..] == "\r\n" {
+                break;
+            }
+        }
+        assert!(response.starts_with("HTTP/1.1 101 Switching Protocols\r\n"));
+        assert!(response.contains("Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n"));
+        stream
+    }
+
+    fn frame(stream: &mut BufReader<TcpStream>, opcode: u8, expected: &[u8]) {
+        let mut header = [0; 2];
+        stream.read_exact(&mut header).unwrap();
+        assert_eq!(header[0], 0x80 | opcode);
+        let len = match header[1] {
+            len @ 0..=125 => u64::from(len),
+            126 => {
+                let mut len = [0; 2];
+                stream.read_exact(&mut len).unwrap();
+                u64::from(u16::from_be_bytes(len))
+            }
+            127 => {
+                let mut len = [0; 8];
+                stream.read_exact(&mut len).unwrap();
+                u64::from_be_bytes(len)
+            }
+            other => panic!("invalid unmasked WebSocket length indicator: {other}"),
+        };
+        assert_eq!(len, expected.len() as u64);
+        let mut data = vec![0; expected.len()];
+        stream.read_exact(&mut data).unwrap();
+        assert_eq!(data, expected);
+    }
+
+    let dir = TempDir::new();
+    let server = RunningServer::start(HostOptions {
+        solarxr_ws_port: Some(0),
+        ..dir.options()
+    })
+    .unwrap();
+    let addr = server.solarxr_ws_addr().unwrap();
+    assert_ne!(addr.port(), 0);
+    let mut stream = connect_tcp(addr);
+    let mut request = UPGRADE.to_vec();
+    append_masked(&mut request, 0x82, BUNDLE);
+    stream.write_all(&request).unwrap();
+    let mut stream = read_upgrade(stream);
+    frame(&mut stream, 0x2, BUNDLE);
+
+    request.clear();
+    append_masked(&mut request, 0x02, &BUNDLE[..6]);
+    append_masked(&mut request, 0x89, b"ping");
+    append_masked(&mut request, 0x80, &BUNDLE[6..]);
+    stream.get_mut().write_all(&request).unwrap();
+    frame(&mut stream, 0xa, b"ping");
+    frame(&mut stream, 0x2, BUNDLE);
+    for len in [126, DESKTOP_IPC_MAX_FRAME_BYTES] {
+        let payload = vec![0x5a; len];
+        request.clear();
+        append_masked(&mut request, 0x82, &payload);
+        stream.get_mut().write_all(&request).unwrap();
+        frame(&mut stream, 0x2, &payload);
+    }
+
+    let mut oversized = connect_tcp(addr);
+    oversized.write_all(UPGRADE).unwrap();
+    let mut oversized = read_upgrade(oversized);
+    oversized.get_mut().write_all(&[0x82, 0xff]).unwrap();
+    oversized
+        .get_mut()
+        .write_all(&(DESKTOP_IPC_MAX_FRAME_BYTES as u64 + 1).to_be_bytes())
+        .unwrap();
+    frame(&mut oversized, 0x8, &1009_u16.to_be_bytes());
+
+    let mut close = connect_tcp(addr);
+    close.write_all(UPGRADE).unwrap();
+    let mut close = read_upgrade(close);
+    request.clear();
+    append_masked(&mut request, 0x88, &1000_u16.to_be_bytes());
+    close.get_mut().write_all(&request).unwrap();
+    frame(&mut close, 0x8, &1000_u16.to_be_bytes());
+    assert_eq!(close.read(&mut [0]).unwrap(), 0);
+
+    server.shutdown().unwrap();
+    assert_eq!(
+        stream.read(&mut [0]).unwrap(),
+        0,
+        "shutdown left a WebSocket open"
+    );
+}
+
+#[test]
+fn oscquery_serves_protocol_host_info_and_node_tree() {
+    let dir = TempDir::new();
+    let server = RunningServer::start(HostOptions {
+        enable_oscquery: true,
+        ..dir.options()
+    })
+    .unwrap();
+    let address = server.oscquery_addr().unwrap();
+    assert_ne!(address.port(), 0);
+    let get = |path| {
+        let mut stream = connect_tcp(address);
+        write!(stream, "GET {path} HTTP/1.1\r\nHost: localhost\r\n\r\n").unwrap();
+        let mut response = String::new();
+        stream.read_to_string(&mut response).unwrap();
+        let (header, body) = response.split_once("\r\n\r\n").unwrap();
+        assert!(header.starts_with("HTTP/1.1 200 OK\r\n"));
+        assert!(header.contains("\r\nContent-Type: application/json\r\n"));
+        assert!(header.contains(&format!("\r\nContent-Length: {}\r\n", body.len())));
+        body.to_owned()
+    };
+    assert_eq!(
+        get(oscquery::HOST_INFO_PATH),
+        oscquery::HostInfo::new("SlimeVR", "127.0.0.1", vrchat::DEFAULT_INPUT_PORT).to_json(),
+    );
+    let tree = get("/");
+    assert!(tree.starts_with(r#"{"FULL_PATH":"/","ACCESS":0,"CONTENTS":{"#));
+    assert!(
+        tree.contains(r#""FULL_PATH":"/tracking/vrsystem/head/pose","ACCESS":2,"TYPE":"ffffff""#)
+    );
+
+    let osc_client = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let mut packet = Vec::new();
+    osc::encode(
+        &OscPacket::Message(OscMessage {
+            address: vrchat::HEAD_POSITION_PATH.into(),
+            args: [0.2, 1.6, 0.1].map(OscArg::Float).into(),
+        }),
+        &mut packet,
+    )
+    .unwrap();
+    osc_client
+        .send_to(&packet, (Ipv4Addr::LOCALHOST, vrchat::DEFAULT_INPUT_PORT))
+        .unwrap();
+    let engine = server.handle();
+    eventually("pose on advertised VRChat input", || {
+        engine
+            .latest_overview()
+            .trackers
+            .iter()
+            .any(|row| row.assigned_bone == Some(Bone::Head))
+            .then_some(())
+    });
     server.shutdown().unwrap();
 }

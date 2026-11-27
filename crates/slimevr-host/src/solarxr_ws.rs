@@ -1,0 +1,316 @@
+use std::io;
+use std::net::TcpListener;
+
+use slimevr_protocol::ipc::DESKTOP_IPC_MAX_FRAME_BYTES;
+
+use crate::bridges::{HttpConnection, MAX_HTTP_REQUEST, serve_tcp};
+use crate::runtime::Control;
+
+const MAX_PAYLOAD: usize = DESKTOP_IPC_MAX_FRAME_BYTES;
+const CONTINUATION: u8 = 0x0;
+const BINARY: u8 = 0x2;
+const CLOSE: u8 = 0x8;
+const PING: u8 = 0x9;
+const PONG: u8 = 0xa;
+const PROTOCOL_ERROR: u16 = 1002;
+const UNSUPPORTED_DATA: u16 = 1003;
+const INVALID_PAYLOAD: u16 = 1007;
+const TOO_LARGE: u16 = 1009;
+const BASE64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+pub(super) fn run(listener: TcpListener, control: &Control) -> io::Result<()> {
+    serve_tcp(
+        listener,
+        control,
+        || {},
+        |mut connection| {
+            let _ = serve(&mut connection);
+        },
+    )
+}
+
+fn serve(connection: &mut HttpConnection<'_>) -> io::Result<()> {
+    let mut request = [0; MAX_HTTP_REQUEST];
+    let request = connection.read_request(&mut request)?;
+    let Some(key) = upgrade_key(request) else {
+        return connection.write_all(
+            b"HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n",
+        );
+    };
+    let accept = websocket_accept(key);
+    let accept = str::from_utf8(&accept).expect("base64 digest is ASCII");
+    let response = format!(
+        "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n\r\n"
+    );
+    connection.write_all(response.as_bytes())?;
+    match exchange(connection) {
+        Ok(()) => Ok(()),
+        Err(FrameError::Io(error)) => Err(error),
+        Err(FrameError::Close(status)) => write_frame(connection, CLOSE, &status.to_be_bytes()),
+    }
+}
+
+fn upgrade_key(request: &str) -> Option<&[u8; 24]> {
+    let mut lines = request.split("\r\n");
+    let mut start = lines.next()?.split_ascii_whitespace();
+    let (Some("GET"), Some(target), Some("HTTP/1.1"), None) =
+        (start.next(), start.next(), start.next(), start.next())
+    else {
+        return None;
+    };
+    if !target.starts_with('/') {
+        return None;
+    }
+    let mut upgrade = false;
+    let mut connection = false;
+    let mut version = false;
+    let mut host = false;
+    let mut key = None;
+    for line in lines.take_while(|line| !line.is_empty()) {
+        let (name, value) = line.split_once(':')?;
+        let value = value.trim();
+        if name.eq_ignore_ascii_case("upgrade") {
+            upgrade |= header_has_token(value, "websocket");
+        } else if name.eq_ignore_ascii_case("connection") {
+            connection |= header_has_token(value, "upgrade");
+        } else if name.eq_ignore_ascii_case("sec-websocket-version") {
+            version = value == "13";
+        } else if name.eq_ignore_ascii_case("sec-websocket-key") {
+            if key.is_some() {
+                return None;
+            }
+            let candidate: &[u8; 24] = value.as_bytes().try_into().ok()?;
+            if !candidate.ends_with(b"==")
+                || !candidate[..21].iter().all(|byte| BASE64.contains(byte))
+                || !matches!(candidate[21], b'A' | b'Q' | b'g' | b'w')
+            {
+                return None;
+            }
+            key = Some(candidate);
+        } else if name.eq_ignore_ascii_case("host") {
+            host = !value.is_empty();
+        }
+    }
+    if upgrade && connection && version && host {
+        key
+    } else {
+        None
+    }
+}
+
+fn header_has_token(value: &str, token: &str) -> bool {
+    value
+        .split(',')
+        .any(|value| value.trim().eq_ignore_ascii_case(token))
+}
+
+fn websocket_accept(key: &[u8; 24]) -> [u8; 28] {
+    // The 24-byte encoded nonce and 36-byte RFC 6455 GUID always occupy two SHA-1 blocks.
+    let mut input = [0; 128];
+    input[..24].copy_from_slice(key);
+    input[24..60].copy_from_slice(b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11");
+    input[60] = 0x80;
+    input[120..].copy_from_slice(&(60_u64 * 8).to_be_bytes());
+    let mut hash = [
+        0x6745_2301_u32,
+        0xefcd_ab89,
+        0x98ba_dcfe,
+        0x1032_5476,
+        0xc3d2_e1f0,
+    ];
+    for block in input.as_chunks::<64>().0 {
+        let mut words = [0_u32; 80];
+        for (word, bytes) in words.iter_mut().zip(block.as_chunks::<4>().0) {
+            *word = u32::from_be_bytes(*bytes);
+        }
+        for i in 16..80 {
+            words[i] = (words[i - 3] ^ words[i - 8] ^ words[i - 14] ^ words[i - 16]).rotate_left(1);
+        }
+        let [mut a, mut b, mut c, mut d, mut e] = hash;
+        for (i, word) in words.into_iter().enumerate() {
+            let (f, k) = match i {
+                0..=19 => ((b & c) | (!b & d), 0x5a82_7999),
+                20..=39 => (b ^ c ^ d, 0x6ed9_eba1),
+                40..=59 => ((b & c) | (b & d) | (c & d), 0x8f1b_bcdc),
+                _ => (b ^ c ^ d, 0xca62_c1d6),
+            };
+            let next = a
+                .rotate_left(5)
+                .wrapping_add(f)
+                .wrapping_add(e)
+                .wrapping_add(k)
+                .wrapping_add(word);
+            [a, b, c, d, e] = [next, a, b.rotate_left(30), c, d];
+        }
+        for (state, next) in hash.iter_mut().zip([a, b, c, d, e]) {
+            *state = state.wrapping_add(next);
+        }
+    }
+    let mut output = [b'='; 28];
+    let mut digest = [0; 20];
+    for (bytes, word) in digest.as_chunks_mut::<4>().0.iter_mut().zip(hash) {
+        *bytes = word.to_be_bytes();
+    }
+    for (dst, src) in output.as_chunks_mut::<4>().0.iter_mut().zip(digest.chunks(3)) {
+        let a = src[0];
+        let b = src[1];
+        dst[0] = BASE64[usize::from(a >> 2)];
+        dst[1] = BASE64[usize::from(((a & 0b11) << 4) | (b >> 4))];
+        let c = src.get(2).copied().unwrap_or(0);
+        dst[2] = BASE64[usize::from(((b & 0b1111) << 2) | (c >> 6))];
+        if src.len() == 3 {
+            dst[3] = BASE64[usize::from(c & 0b11_1111)];
+        }
+    }
+    output
+}
+
+struct Header {
+    fin: bool,
+    opcode: u8,
+    len: usize,
+}
+
+enum FrameError {
+    Io(io::Error),
+    Close(u16),
+}
+
+impl From<io::Error> for FrameError {
+    fn from(error: io::Error) -> Self {
+        Self::Io(error)
+    }
+}
+
+fn read_header(connection: &mut HttpConnection<'_>) -> Result<Header, FrameError> {
+    let mut base = [0; 2];
+    connection.read_exact(&mut base)?;
+    let [flags, size] = base;
+    let opcode = flags & 0xf;
+    let fin = flags & 0x80 != 0;
+    let indicator = size & 0x7f;
+    if flags & 0x70 != 0 || size & 0x80 == 0 || (opcode >= CLOSE && (!fin || indicator > 125)) {
+        return Err(FrameError::Close(PROTOCOL_ERROR));
+    }
+    let len = match indicator {
+        126 => {
+            let mut extended = [0; 2];
+            connection.read_exact(&mut extended)?;
+            let len = u16::from_be_bytes(extended);
+            if len < 126 {
+                return Err(FrameError::Close(PROTOCOL_ERROR));
+            }
+            u64::from(len)
+        }
+        127 => {
+            let mut extended = [0; 8];
+            connection.read_exact(&mut extended)?;
+            let len = u64::from_be_bytes(extended);
+            if len <= u64::from(u16::MAX) || len >> 63 != 0 {
+                return Err(FrameError::Close(PROTOCOL_ERROR));
+            }
+            len
+        }
+        len => u64::from(len),
+    };
+    if len > MAX_PAYLOAD as u64 {
+        return Err(FrameError::Close(TOO_LARGE));
+    }
+    Ok(Header {
+        fin,
+        opcode,
+        len: len as usize,
+    })
+}
+
+fn exchange(connection: &mut HttpConnection<'_>) -> Result<(), FrameError> {
+    let mut binary = Vec::new();
+    let mut filled = 0;
+    let mut control = [0; 125];
+    let mut fragmented = false;
+    loop {
+        let Header { fin, opcode, len } = read_header(connection)?;
+        match opcode {
+            BINARY if !fragmented => {}
+            CONTINUATION if fragmented => {}
+            0x1 if !fragmented => return Err(FrameError::Close(UNSUPPORTED_DATA)),
+            CLOSE | PING | PONG => {
+                let payload = &mut control[..len];
+                read_payload(connection, payload)?;
+                match opcode {
+                    CLOSE => {
+                        validate_close(payload)?;
+                        write_frame(connection, CLOSE, payload)?;
+                        return Ok(());
+                    }
+                    PING => write_frame(connection, PONG, payload)?,
+                    _ => {}
+                }
+                continue;
+            }
+            _ => return Err(FrameError::Close(PROTOCOL_ERROR)),
+        }
+        let end = filled + len;
+        if end > MAX_PAYLOAD {
+            return Err(FrameError::Close(TOO_LARGE));
+        }
+        if binary.len() < end {
+            binary.resize(end, 0);
+        }
+        read_payload(connection, &mut binary[filled..end])?;
+        fragmented = !fin;
+        if fin {
+            // SolarXR MessageBundle bytes are unframed here, unlike the desktop IPC stream.
+            write_frame(connection, BINARY, &binary[..end])?;
+            filled = 0;
+        } else {
+            filled = end;
+        }
+    }
+}
+
+fn read_payload(connection: &mut HttpConnection<'_>, bytes: &mut [u8]) -> io::Result<()> {
+    let mut mask = [0; 4];
+    connection.read_exact(&mut mask)?;
+    connection.read_exact(bytes)?;
+    for (i, byte) in bytes.iter_mut().enumerate() {
+        *byte ^= mask[i % 4];
+    }
+    Ok(())
+}
+
+fn validate_close(payload: &[u8]) -> Result<(), FrameError> {
+    match payload {
+        [] => Ok(()),
+        [a, b, reason @ ..] => {
+            let status = u16::from_be_bytes([*a, *b]);
+            if !matches!(status, 1000..=1003 | 1007..=1014 | 3000..=4999) {
+                return Err(FrameError::Close(PROTOCOL_ERROR));
+            }
+            str::from_utf8(reason)
+                .map(|_| ())
+                .map_err(|_| FrameError::Close(INVALID_PAYLOAD))
+        }
+        _ => Err(FrameError::Close(PROTOCOL_ERROR)),
+    }
+}
+
+fn write_frame(connection: &mut HttpConnection<'_>, opcode: u8, payload: &[u8]) -> io::Result<()> {
+    let mut header = [0; 10];
+    header[0] = 0x80 | opcode;
+    let len = payload.len();
+    let header_len = if len <= 125 {
+        header[1] = len as u8;
+        2
+    } else if let Ok(len) = u16::try_from(len) {
+        header[1] = 126;
+        header[2..4].copy_from_slice(&len.to_be_bytes());
+        4
+    } else {
+        header[1] = 127;
+        header[2..].copy_from_slice(&(len as u64).to_be_bytes());
+        10
+    };
+    connection.write_all(&header[..header_len])?;
+    connection.write_all(payload)
+}

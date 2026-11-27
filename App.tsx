@@ -1,9 +1,10 @@
 import { cleanup, computed, mount, nativeComponent, signal, Text, View } from "nsh";
 import { Window } from "nsh/desktop";
-import { NativeI18n } from "slimevr-native";
+import { NativeI18n, SlimeEngineSession } from "slimevr-native";
 import {
   createEngineStore,
   createRouter,
+  type CommandReceipt,
   type EngineStore,
   type OverviewDelta,
   type RouteId,
@@ -53,37 +54,22 @@ export const Viewport3D = nativeComponent<
   events: ["availability"],
 });
 
-/** Offline bridge used when `slimevr-native` is not yet attached (e.g. headless UI preview). */
-function createFallbackBridge(): SlimeNativeBridge {
-  const initialOverview: OverviewDelta = {
-    initial: true,
-    revisions: { accepted: 0, applied: 0, durable: 0 },
-    profileEpoch: 0,
-    activeSettingsProfile: "default",
-    activeUserProfile: "default",
-    updatedTrackers: [],
-    removedTrackers: [],
-    dongles: [],
-    checklistBits: 0,
-  };
-  const initialUi: UiState = {
-    trackingPaused: false,
-    bvhRecording: false,
-    themeId: "slime",
-    locale: "en",
-    fastMode: false,
-  };
-  return {
+/** Live in-process bridge backed by the Rust `SlimeEngineSession` (`slimevr-host` runtime). */
+function createNativeBridge(): { bridge: SlimeNativeBridge; dispose: () => void } {
+  const session = new SlimeEngineSession();
+  const bridge: SlimeNativeBridge = {
     onOverview(listener) {
-      listener(initialOverview);
-      return () => {};
+      return session.onOverview((delta) => {
+        listener(delta as OverviewDelta);
+      });
     },
     onUiState(listener) {
-      listener(initialUi);
-      return () => {};
+      return session.onUiState((state) => {
+        listener(state as UiState);
+      });
     },
-    dispatchCommand() {
-      return Promise.reject(new Error("Native SlimeVR engine is not attached in this session."));
+    dispatchCommand(command) {
+      return session.dispatchCommand(command) as Promise<CommandReceipt>;
     },
     format(locale, key, args) {
       return NativeI18n.format(locale, key, args ?? null);
@@ -92,6 +78,19 @@ function createFallbackBridge(): SlimeNativeBridge {
       const spans = NativeI18n.formatRich(locale, key, args ?? null);
       return Array.isArray(spans) ? (spans as readonly UiLocaleSpan[]) : [{ kind: "Text", text: key }];
     },
+    setFastMode(enabled) {
+      session.setFastMode(enabled);
+    },
+    setThemeId(themeId) {
+      session.setThemeId(themeId);
+    },
+    setLocale(locale) {
+      session.setLocale(locale);
+    },
+  };
+  return {
+    bridge,
+    dispose: () => session.dispose(),
   };
 }
 
@@ -116,12 +115,16 @@ export interface AppProps {
 }
 
 export function App(props: AppProps) {
-  const store: EngineStore = createEngineStore(props.bridge ?? createFallbackBridge());
+  const nativeHandle = props.bridge ? null : createNativeBridge();
+  const store: EngineStore = createEngineStore(props.bridge ?? nativeHandle!.bridge);
   const router = createRouter(props.initialRoute ?? "/", props.initialWidth);
   const manualMountingTracker = signal<TrackerKey | undefined>(undefined);
 
   applySlimeTheme(store.themeId());
-  cleanup(() => store.dispose());
+  cleanup(() => {
+    store.dispose();
+    nativeHandle?.dispose();
+  });
   const currentRoute = () => router.route();
   const isOnboarding = computed(() => currentRoute().startsWith("/onboarding"));
   const isSettings = computed(() => currentRoute().startsWith("/settings"));
@@ -129,7 +132,7 @@ export function App(props: AppProps) {
   const dongleTarget = computed(() => parseDongleRoute(currentRoute()));
 
   const renderSkeleton = (preset: "sidebar" | "vr-mode" | "manual" | "scaled" | "default") => (
-    <Viewport3D scene="skeleton" styleMode="mesh" cameraPreset={preset} />
+    <Viewport3D class="min-h-0 flex-1 w-full" scene="skeleton" styleMode="mesh" cameraPreset={preset} />
   );
 
   const renderOnboardingHandoff = (handoff: OnboardingHandoff) => {
@@ -210,7 +213,7 @@ export function App(props: AppProps) {
           router={router}
           charts={TrackerDiagnosticScopes}
           imuViewportSlot={
-            <Viewport3D scene="imu" trackerKey={`${tracker.slot}:${tracker.generation}`} />
+            <Viewport3D class="min-h-0 flex-1 w-full" scene="imu" trackerKey={`${tracker.slot}:${tracker.generation}`} />
           }
           onManualMounting={(key) => {
             manualMountingTracker.set(key);

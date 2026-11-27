@@ -1,0 +1,831 @@
+//! GTK presentation of the native skeleton and IMU software previews.
+
+#![cfg(target_os = "linux")]
+
+use std::cell::{Cell, RefCell};
+use std::rc::{Rc, Weak};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use nsh_platform_linux::{ComponentContext, Components, NativeComponent, gtk4 as gtk};
+use serde_json::{Value, json};
+use slimevr_domain::{BONE_COUNT, Bone, BoneRegion, BoneState, Point, Rotation, SensorSpace, SkeletonProportions, TrackerKey, Vector, WorldSpace};
+use slimevr_host::{EngineHandle, TelemetrySample, TelemetryTopic};
+use slimevr_viewport::camera::OrbitCamera;
+use slimevr_viewport::frame::{RgbaFrame, ViewportTargetSpec, render_skeleton_preview_rgba_into};
+use slimevr_viewport::imu_scene::{ImuTelemetryView, build_imu_grid_into, build_imu_lines_into, imu_view_projection_matrix};
+use slimevr_viewport::skeleton_scene::{LineSegmentVertex, RigidPartInstance, build_skeleton_instances_into};
+use slimevr_viewport::{CameraPreset, ImuModelKind, SkeletonStyle, StagedSkeletonPose};
+
+use gtk::glib::{self, ControlFlow, Propagation};
+use gtk::prelude::{AccessibleExtManual, BoxExt, Cast, EventControllerExt, GestureDragExt, GestureSingleExt, ObjectExt, WidgetExt};
+
+use crate::runtime_singleton::try_shared_engine_handle;
+use crate::viewport_presenter::{Generation, ViewportPresenter};
+
+const FRAME_INTERVAL: Duration = Duration::from_millis(25);
+const MIN_PREVIEW: f32 = 64.0;
+const MAX_PREVIEW: f32 = 640.0;
+const WHEEL_STEP: f32 = 100.0;
+const KEY_STEP: f32 = 12.0;
+const IMU_HOME_DISTANCE: f32 = 7.0;
+const STANDING_HEIGHT: f32 = SkeletonProportions::DEFAULT_HEIGHT.0 / 0.936;
+
+type Matrix = [[f32; 4]; 4];
+type BufferPool = Arc<Mutex<[Option<Vec<u8>>; 3]>>;
+
+/// Registers the native GTK software viewport for NSH surfaces.
+pub fn register(components: &Components) {
+    components.register(crate::VIEWPORT_COMPONENT, Rc::new(|cx| Box::new(SlimeViewportComponent::new(cx))));
+}
+
+struct SlimeViewportComponent {
+    root: gtk::ScrolledWindow,
+    state: Rc<RefCell<ViewportState>>,
+}
+
+impl SlimeViewportComponent {
+    fn new(cx: ComponentContext) -> Self {
+        // NSH sends wheels to a native scroller before its own enclosing Scroll.
+        // The viewport owns zoom, so this wrapper never actually scrolls.
+        let root = gtk::ScrolledWindow::new();
+        root.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Never);
+        root.set_kinetic_scrolling(false);
+        root.set_hexpand(true);
+        root.set_vexpand(true);
+        let viewport = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        viewport.set_hexpand(true);
+        viewport.set_vexpand(true);
+        viewport.set_focusable(true);
+        viewport.update_property(&[
+            gtk::accessible::Property::Label("3D tracking preview"),
+            gtk::accessible::Property::Description(
+                "Arrow keys orbit, Shift and arrows pan, plus and minus zoom, Home resets the camera.",
+            ),
+        ]);
+        let picture = gtk::Picture::new();
+        picture.set_hexpand(true);
+        picture.set_vexpand(true);
+        picture.set_can_shrink(true);
+        picture.set_content_fit(gtk::ContentFit::Contain);
+        picture.set_alternative_text(Some("3D tracking preview"));
+        viewport.append(&picture);
+        root.set_child(Some(&viewport));
+        cx.set_size(240.0, 224.0);
+
+        let state = Rc::new(RefCell::new(ViewportState::new()));
+        let weak_state = Rc::downgrade(&state);
+        install_input(&viewport, &weak_state);
+        {
+            let weak_state = weak_state.clone();
+            let picture = picture.downgrade();
+            root.connect_map(move |_| {
+                let Some(state) = weak_state.upgrade() else { return };
+                let picture = picture.clone();
+                let weak_state = weak_state.clone();
+                let cx = cx.clone();
+                state.borrow_mut().timer = Some(glib::timeout_add_local(FRAME_INTERVAL, move || {
+                    let (Some(state), Some(picture)) = (weak_state.upgrade(), picture.upgrade()) else {
+                        return ControlFlow::Break;
+                    };
+                    let Some(target) = preview_target(picture.width(), picture.height()) else {
+                        return ControlFlow::Continue;
+                    };
+                    let texture = state.borrow_mut().tick(target, Instant::now());
+                    if let Some(texture) = texture {
+                        picture.set_paintable(Some(&texture));
+                        if !std::mem::replace(&mut state.borrow_mut().advertised, true) {
+                            cx.emit("availability", json!({ "backend": "projected-fallback" }));
+                        }
+                    }
+                    ControlFlow::Continue
+                }));
+            });
+        }
+        root.connect_unmap(move |_| {
+            if let Some(state) = weak_state.upgrade() {
+                state.borrow_mut().unmap();
+            }
+        });
+        Self { root, state }
+    }
+}
+
+impl NativeComponent for SlimeViewportComponent {
+    fn widget(&self) -> gtk::Widget {
+        self.root.clone().upcast()
+    }
+
+    fn set_prop(&mut self, name: &str, value: Option<&Value>) {
+        let text = value.and_then(Value::as_str);
+        let mut state = self.state.borrow_mut();
+        let mut preferences = state.presenter.preferences();
+        match name {
+            "scene" => {
+                let scene = if text == Some("imu") { Scene::Imu } else { Scene::Skeleton };
+                if state.scene != scene {
+                    state.scene = scene;
+                    state.reset_camera();
+                }
+            }
+            "preset" | "cameraPreset" => state.set_preset(parse_preset(text).unwrap_or(CameraPreset::DesktopSidebar)),
+            "style" | "skeletonStyle" | "styleMode" => {
+                preferences.skeleton_style = match text {
+                    Some("LineSegments" | "lines") => SkeletonStyle::LineSegments,
+                    _ => SkeletonStyle::RigidMesh,
+                };
+                if preferences != state.presenter.preferences() {
+                    state.presenter.set_preferences(preferences);
+                    state.dirty = true;
+                }
+            }
+            "imuModel" => {
+                preferences.imu_model = match text {
+                    Some("Extension") => ImuModelKind::Extension,
+                    Some("Butterfly") => ImuModelKind::Butterfly,
+                    _ => ImuModelKind::OfficialTracker,
+                };
+                if preferences != state.presenter.preferences() {
+                    state.presenter.set_preferences(preferences);
+                    state.dirty = true;
+                }
+            }
+            "paused" => state.paused = value.and_then(Value::as_bool).unwrap_or(false),
+            "trackerKey" => {
+                let tracker = text.and_then(parse_tracker_key);
+                if tracker != state.tracker {
+                    state.tracker = tracker;
+                    state.imu_cursor = 0;
+                    state.imu_sample = None;
+                    state.dirty = true;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn command(&mut self, name: &str, args: &Value) {
+        let mut state = self.state.borrow_mut();
+        match name {
+            "resetCamera" => state.reset_camera(),
+            "setPreset" => {
+                let text = args.as_str().or_else(|| args.get("preset").and_then(Value::as_str));
+                if let Some(preset) = parse_preset(text) {
+                    state.set_preset(preset);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+impl Drop for SlimeViewportComponent {
+    fn drop(&mut self) {
+        self.state.borrow_mut().unmap();
+    }
+}
+
+fn parse_preset(value: Option<&str>) -> Option<CameraPreset> {
+    Some(match value? {
+        "DesktopSidebar" | "sidebar" => CameraPreset::DesktopSidebar,
+        "NarrowVrMode" | "vr-mode" => CameraPreset::NarrowVrMode,
+        "ManualProportions" | "manual" => CameraPreset::ManualProportions,
+        "ScaledProportions" | "scaled" => CameraPreset::ScaledProportions,
+        "CompletionDefault" | "default" => CameraPreset::CompletionDefault,
+        _ => return None,
+    })
+}
+
+fn parse_tracker_key(value: &str) -> Option<TrackerKey> {
+    let (slot, generation) = value.split_once(':')?;
+    Some(TrackerKey { slot: slot.parse().ok()?, generation: generation.parse().ok()? })
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Scene {
+    Skeleton,
+    Imu,
+}
+
+struct ViewportState {
+    presenter: ViewportPresenter,
+    generation: Option<Generation>,
+    camera: OrbitCamera,
+    rest: StagedSkeletonPose,
+    scene: Scene,
+    paused: bool,
+    dirty: bool,
+    advertised: bool,
+    timer: Option<glib::SourceId>,
+    last_tick: Option<Instant>,
+    tracker: Option<TrackerKey>,
+    imu_cursor: u64,
+    imu_batch: Vec<TelemetrySample>,
+    imu_sample: Option<([f32; 4], [f32; 3])>,
+    buffers: BufferPool,
+    frame: RgbaFrame,
+    scratch: FrameScratch,
+}
+
+impl ViewportState {
+    fn new() -> Self {
+        let presenter = ViewportPresenter::default();
+        Self {
+            camera: OrbitCamera::new(presenter.preferences().camera_preset, STANDING_HEIGHT),
+            presenter,
+            generation: None,
+            rest: t_pose(),
+            scene: Scene::Skeleton,
+            paused: false,
+            dirty: true,
+            advertised: false,
+            timer: None,
+            last_tick: None,
+            tracker: None,
+            imu_cursor: 0,
+            imu_batch: Vec::new(),
+            imu_sample: None,
+            buffers: Arc::new(Mutex::new(std::array::from_fn(|_| Some(Vec::new())))),
+            frame: RgbaFrame::default(),
+            scratch: FrameScratch::new(),
+        }
+    }
+
+    fn set_preset(&mut self, preset: CameraPreset) {
+        let mut preferences = self.presenter.preferences();
+        if preferences.camera_preset != preset {
+            preferences.camera_preset = preset;
+            self.presenter.set_preferences(preferences);
+            if self.scene == Scene::Skeleton {
+                self.reset_camera();
+            }
+        }
+    }
+
+    fn reset_camera(&mut self) {
+        match self.scene {
+            Scene::Skeleton => {
+                self.camera.reset_to_preset(self.presenter.preferences().camera_preset, STANDING_HEIGHT);
+                if let Some(pose) = self.generation.and_then(|id| self.presenter.staged_pose(id)) {
+                    self.camera.follow_pose(pose, FRAME_INTERVAL);
+                }
+            }
+            Scene::Imu => self.camera = imu_camera(),
+        }
+        self.dirty = true;
+    }
+
+    fn unmap(&mut self) {
+        if let Some(timer) = self.timer.take() {
+            timer.remove();
+        }
+        if let Some(id) = self.generation.take() {
+            self.presenter.detach_surface(id);
+        }
+        self.last_tick = None;
+    }
+
+    fn tick(&mut self, target: ViewportTargetSpec, now: Instant) -> Option<gtk::gdk::MemoryTexture> {
+        let id = match self.generation {
+            Some(id) if self.presenter.target(id) == Some(&target) => id,
+            Some(id) => {
+                self.dirty = true;
+                self.presenter.resize_surface(id, target)?
+            }
+            None => {
+                self.dirty = true;
+                self.presenter.attach_surface(target)
+            }
+        };
+        self.generation = Some(id);
+        let elapsed = self.last_tick.replace(now).map_or(FRAME_INTERVAL, |last| now - last);
+        if !self.paused {
+            if let Some(engine) = try_shared_engine_handle() {
+                self.dirty |= match self.scene {
+                    Scene::Skeleton => self.presenter.refresh_from_engine(id, now, &engine),
+                    Scene::Imu => self.refresh_imu(&engine),
+                };
+            }
+            if self.scene == Scene::Skeleton && let Some(pose) = self.presenter.staged_pose(id) {
+                let before = self.camera.clone();
+                self.camera.follow_pose(pose, elapsed);
+                self.dirty |= self.camera != before;
+            }
+        }
+        if !self.dirty {
+            return None;
+        }
+
+        // GTK may retain older textures in the render pipeline. Never overwrite
+        // their pixels or allocate a fourth in-flight frame when it falls behind.
+        self.frame.pixels = self.buffers.lock().expect("viewport pixel pool poisoned")
+            .iter_mut().find_map(Option::take)?;
+        let preferences = self.presenter.preferences();
+        match self.scene {
+            Scene::Skeleton => {
+                let pose = self.presenter.staged_pose(id).unwrap_or(&self.rest);
+                match preferences.skeleton_style {
+                    SkeletonStyle::LineSegments => render_skeleton_preview_rgba_into(pose, &self.camera, target, &mut self.frame),
+                    SkeletonStyle::RigidMesh => self.scratch.skeleton(pose, &self.camera, target, &mut self.frame),
+                }
+            }
+            Scene::Imu => {
+                let (rotation_xyzw, accel_mps2) = self.imu_sample.unwrap_or(([0.0, 0.0, 0.0, 1.0], [0.0; 3]));
+                self.scratch.imu(&ImuTelemetryView {
+                    rotation_xyzw,
+                    accel_mps2,
+                    mag_ut: [0.0; 3],
+                    model_kind: preferences.imu_model,
+                    show_accel: self.imu_sample.is_some(),
+                    show_mag: false,
+                }, &self.camera, target, &mut self.frame);
+            }
+        }
+        let pixels = PooledPixels { bytes: std::mem::take(&mut self.frame.pixels), pool: self.buffers.clone() };
+        if self.frame.width == 0 || self.frame.height == 0 {
+            return None;
+        }
+        self.dirty = false;
+        let bytes = glib::Bytes::from_owned(pixels);
+        Some(gtk::gdk::MemoryTexture::new(self.frame.width as i32, self.frame.height as i32,
+            gtk::gdk::MemoryFormat::R8g8b8a8, &bytes, self.frame.width as usize * 4))
+    }
+
+    fn refresh_imu(&mut self, engine: &EngineHandle) -> bool {
+        let Some(key) = self.tracker else { return false };
+        self.imu_batch.clear();
+        engine.read_telemetry_ring(&TelemetryTopic::TrackerImu(key), &mut self.imu_cursor, &mut self.imu_batch);
+        let Some(TelemetrySample::Imu { accel, euler_deg, .. }) = self.imu_batch.last() else { return false };
+        let [x, y, z] = euler_deg.map(f32::to_radians);
+        let rotation = Rotation::<SensorSpace, WorldSpace>::from_euler_yxz(x, y, z);
+        let next = Some((rotation.xyzw(), *accel));
+        let changed = self.imu_sample != next;
+        self.imu_sample = next;
+        changed
+    }
+}
+
+struct PooledPixels {
+    bytes: Vec<u8>,
+    pool: BufferPool,
+}
+
+impl AsRef<[u8]> for PooledPixels {
+    fn as_ref(&self) -> &[u8] { &self.bytes }
+}
+
+impl Drop for PooledPixels {
+    fn drop(&mut self) {
+        let mut slots = self.pool.lock().expect("viewport pixel pool poisoned");
+        if let Some(slot) = slots.iter_mut().find(|slot| slot.is_none()) {
+            *slot = Some(std::mem::take(&mut self.bytes));
+        }
+    }
+}
+
+fn preview_target(width: i32, height: i32) -> Option<ViewportTargetSpec> {
+    if width <= 0 || height <= 0 {
+        return None;
+    }
+    let (width, height) = (width as f32, height as f32);
+    let scale = (MIN_PREVIEW / width.min(height)).max(1.0).min(MAX_PREVIEW / width.max(height));
+    Some(ViewportTargetSpec {
+        width: (width * scale).round().max(1.0) as u32,
+        height: (height * scale).round().max(1.0) as u32,
+        scale_factor: scale,
+    })
+}
+
+fn install_input(root: &gtk::Box, weak_state: &Weak<RefCell<ViewportState>>) {
+    for button in [gtk::gdk::BUTTON_PRIMARY, gtk::gdk::BUTTON_MIDDLE, gtk::gdk::BUTTON_SECONDARY] {
+        let drag = gtk::GestureDrag::new();
+        drag.set_button(button);
+        let previous = Rc::new(Cell::new([0.0; 2]));
+        {
+            let previous = previous.clone();
+            drag.connect_drag_begin(move |gesture, _, _| {
+                previous.set([0.0; 2]);
+                if let Some(widget) = gesture.widget() {
+                    widget.grab_focus();
+                }
+            });
+        }
+        let weak_state = weak_state.clone();
+        drag.connect_drag_update(move |gesture, x, y| {
+            let [px, py] = previous.replace([x, y]);
+            if let (Some(state), Some(widget)) = (weak_state.upgrade(), gesture.widget()) {
+                let mut state = state.borrow_mut();
+                let (dx, dy, height) = ((x - px) as f32, (y - py) as f32, widget.height() as f32);
+                if button == gtk::gdk::BUTTON_PRIMARY {
+                    state.camera.on_orbit(dx, dy, height);
+                } else {
+                    state.camera.on_pan(dx, dy, height);
+                }
+                state.dirty = true;
+            }
+        });
+        root.add_controller(drag);
+    }
+    let scroll = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::VERTICAL);
+    {
+        let weak_state = weak_state.clone();
+        scroll.connect_scroll(move |controller, _, dy| {
+            let Some(state) = weak_state.upgrade() else { return Propagation::Proceed };
+            if dy == 0.0 { return Propagation::Proceed; }
+            let step = if controller.unit() == gtk::gdk::ScrollUnit::Wheel { WHEEL_STEP } else { 1.0 };
+            let mut state = state.borrow_mut();
+            state.camera.on_zoom(dy as f32 * step);
+            state.dirty = true;
+            Propagation::Stop
+        });
+    }
+    root.add_controller(scroll);
+
+    let keys = gtk::EventControllerKey::new();
+    let weak_state = weak_state.clone();
+    keys.connect_key_pressed(move |controller, key, _, modifiers| {
+        use gtk::gdk::{Key, ModifierType};
+        let (Some(state), Some(widget)) = (weak_state.upgrade(), controller.widget()) else {
+            return Propagation::Proceed;
+        };
+        if modifiers.intersects(ModifierType::CONTROL_MASK | ModifierType::ALT_MASK | ModifierType::SUPER_MASK) {
+            return Propagation::Proceed;
+        }
+        let mut state = state.borrow_mut();
+        let delta = match key {
+            Key::Left => [-KEY_STEP, 0.0],
+            Key::Right => [KEY_STEP, 0.0],
+            Key::Up => [0.0, -KEY_STEP],
+            Key::Down => [0.0, KEY_STEP],
+            Key::plus | Key::equal | Key::KP_Add => {
+                state.camera.on_zoom(-WHEEL_STEP);
+                state.dirty = true;
+                return Propagation::Stop;
+            }
+            Key::minus | Key::KP_Subtract => {
+                state.camera.on_zoom(WHEEL_STEP);
+                state.dirty = true;
+                return Propagation::Stop;
+            }
+            Key::Home => {
+                state.reset_camera();
+                return Propagation::Stop;
+            }
+            _ => return Propagation::Proceed,
+        };
+        if modifiers.contains(ModifierType::SHIFT_MASK) {
+            state.camera.on_pan(delta[0], delta[1], widget.height() as f32);
+        } else {
+            state.camera.on_orbit(delta[0], delta[1], widget.height() as f32);
+        }
+        state.dirty = true;
+        Propagation::Stop
+    });
+    root.add_controller(keys);
+}
+
+fn t_pose() -> StagedSkeletonPose {
+    let proportions = SkeletonProportions::DEFAULT;
+    let mut bones = [BoneState::DEFAULT; BONE_COUNT];
+    let left = Rotation::<WorldSpace, WorldSpace>::from_axis_angle(Vector::new(0.0, 0.0, 1.0), -std::f32::consts::FRAC_PI_2);
+    let right = left.inverse();
+    let arm_turn = |bone: Bone| match bone.region() {
+        BoneRegion::LeftArm | BoneRegion::LeftHand if bone != Bone::LeftShoulder => left,
+        BoneRegion::RightArm | BoneRegion::RightHand if bone != Bone::RightShoulder => right,
+        _ => Rotation::IDENTITY,
+    };
+    for bone in Bone::ALL {
+        let head = bone.parent().map_or(Point::new(0.0, proportions.eye_height().0, 0.0), |parent| {
+            bones[parent.index()].tail + arm_turn(parent).rotate_vector(proportions.head_offset(bone).into_space())
+        });
+        let direction = arm_turn(bone).rotate_vector(proportions.tail_offset(bone).into_space());
+        let orientation = Rotation::from_two_vectors(Vector::new(0.0, -1.0, 0.0), direction);
+        bones[bone.index()] = BoneState::new(head, head + direction, orientation);
+    }
+    StagedSkeletonPose { sequence: 0, bones }
+}
+
+fn imu_camera() -> OrbitCamera {
+    // Give the IMU scene its usual eye at [0, 0, 7], then use the same controls as the skeleton.
+    let mut camera = OrbitCamera::new(CameraPreset::CompletionDefault, 2.0);
+    let [x, y, z] = camera.position();
+    let [_, target_y, _] = camera.target();
+    let distance = x.hypot(z).hypot(y - target_y);
+    camera.on_orbit(x.atan2(z) / std::f32::consts::TAU, -(y - target_y).atan2(x.hypot(z)) / std::f32::consts::TAU, 1.0);
+    let metres_per_pixel = 2.0 * distance * (slimevr_viewport::camera::FOV_Y_DEGREES.to_radians() / 2.0).tan();
+    camera.on_pan(0.0, -target_y / metres_per_pixel, 1.0);
+    camera.on_pinch(distance / IMU_HOME_DISTANCE);
+    camera
+}
+
+struct FrameScratch {
+    depth: Vec<f32>,
+    parts: Vec<RigidPartInstance>,
+    imu_lines: Vec<LineSegmentVertex>,
+    imu_grid: Vec<LineSegmentVertex>,
+}
+
+impl FrameScratch {
+    fn new() -> Self {
+        Self { depth: Vec::new(), parts: Vec::with_capacity(BONE_COUNT), imu_lines: Vec::with_capacity(42), imu_grid: Vec::new() }
+    }
+
+    fn skeleton(&mut self, pose: &StagedSkeletonPose, camera: &OrbitCamera, target: ViewportTargetSpec, frame: &mut RgbaFrame) {
+        let projection = camera.view_projection_matrix(target.width as f32 / target.height as f32);
+        build_skeleton_instances_into(pose, 0.0, &mut self.parts);
+        let mut raster = Raster::clear(target, frame, &mut self.depth);
+        for part in &self.parts {
+            let [low, high] = part_bounds(part.bone).map(|corner| corner.map(|mm| f32::from(mm) * 0.001));
+            let [x, _, z] = low;
+            let [u, _, v] = high;
+            let contour = bevel(x, u, z, v);
+            let model_to_clip = compose(&projection, &part.model_matrix);
+            let [r, g, b, _] = part.base_rgba;
+            let color = [r, g, b].map(|value| srgb(value).round() as u8);
+            raster.prism(&model_to_clip, &contour, [low[1], high[1]], color);
+        }
+    }
+
+    fn imu(&mut self, telemetry: &ImuTelemetryView, camera: &OrbitCamera, target: ViewportTargetSpec, frame: &mut RgbaFrame) {
+        let aspect = target.width as f32 / target.height as f32;
+        let mut lens = camera.projection_matrix(aspect);
+        let fixed = imu_view_projection_matrix(aspect);
+        lens[0][0] = fixed[0][0];
+        lens[1][1] = fixed[1][1];
+        let projection = compose(&lens, &camera.view_matrix());
+        if self.imu_grid.is_empty() {
+            build_imu_grid_into(&mut self.imu_grid);
+        }
+        build_imu_lines_into(telemetry, &mut self.imu_lines);
+        let mut raster = Raster::clear(target, frame, &mut self.depth);
+        raster.lines(&projection, &self.imu_grid);
+        let model_to_clip = compose(&projection, &telemetry.model_instance().model_matrix);
+        let (contour, thickness, color) = imu_case(telemetry.model_kind);
+        raster.prism(&model_to_clip, &contour, thickness, color);
+        raster.lines(&projection, &self.imu_lines);
+    }
+}
+
+// Asset-local bounds in millimetres. The projected preview uses bevelled silhouettes
+// in the same rigid transforms as the painted body model.
+fn part_bounds(bone: Bone) -> [[i16; 3]; 2] {
+    use Bone::*;
+    match bone {
+        Head => [[-80, -96, -135], [80, 139, 92]],
+        Neck => [[-42, -98, -50], [42, 55, 47]],
+        UpperChest => [[-163, -157, -150], [163, 70, 122]],
+        LowerChest => [[-157, -147, -158], [157, 54, 98]],
+        UpperWaist => [[-134, -103, -149], [134, 92, 79]],
+        LowerWaist => [[-120, -104, -124], [120, 136, 74]],
+        Hip => [[-183, -40, -152], [183, 157, 105]],
+        LeftShoulder | RightShoulder => [[-90, -178, -97], [33, -64, 66]],
+        LeftUpperArm | RightUpperArm => [[-60, -256, -53], [61, 52, 53]],
+        LeftLowerArm | RightLowerArm => [[-44, -256, -55], [37, 15, 50]],
+        LeftHand | RightHand => [[-24, -71, -40], [29, 22, 40]],
+        LeftUpperLeg | RightUpperLeg => [[-95, -413, -115], [95, 77, 108]],
+        LeftLowerLeg | RightLowerLeg => [[-70, -404, -68], [71, 52, 73]],
+        LeftFoot | RightFoot => [[-53, -145, -19], [50, 46, 100]],
+        LeftBigToe | RightBigToe => [[-13, -39, -22], [12, 11, 9]],
+        LeftIndexToe | RightIndexToe => [[-11, -27, -20], [11, 15, 9]],
+        LeftMiddleToe | RightMiddleToe => [[-11, -24, -16], [10, 11, 10]],
+        LeftRingToe | RightRingToe => [[-10, -21, -11], [10, 8, 9]],
+        LeftLittleToe | RightLittleToe => [[-9, -13, -11], [9, 8, 8]],
+        LeftThumbMetacarpal | RightThumbMetacarpal => [[-14, -29, -15], [16, 22, 16]],
+        LeftThumbProximal | RightThumbProximal => [[-10, -16, -11], [11, 6, 10]],
+        LeftThumbDistal | RightThumbDistal => [[-9, -18, -10], [10, 13, 10]],
+        LeftIndexProximal | RightIndexProximal | LeftRingProximal | RightRingProximal => [[-9, -32, -9], [10, 5, 9]],
+        LeftMiddleProximal | RightMiddleProximal => [[-9, -36, -10], [10, 8, 8]],
+        LeftLittleProximal | RightLittleProximal => [[-9, -27, -9], [10, 4, 9]],
+        LeftMiddleIntermediate | RightMiddleIntermediate => [[-9, -21, -9], [9, 5, 9]],
+        LeftLittleIntermediate | RightLittleIntermediate => [[-9, -15, -9], [9, 6, 9]],
+        _ => [[-9, -18, -9], [9, 6, 9]],
+    }
+}
+
+fn imu_case(kind: ImuModelKind) -> ([[f32; 2]; 8], [f32; 2], [u8; 3]) {
+    match kind {
+        ImuModelKind::OfficialTracker => (bevel(-0.37, 0.37, -0.26, 0.23), [-0.11, 0.13], [154, 32, 255]),
+        ImuModelKind::Extension => (bevel(-0.16, 0.16, -0.18, 0.18), [-0.045, 0.043], [154, 32, 255]),
+        ImuModelKind::Butterfly => (bevel(-0.086, 0.344, -0.137, 0.137), [-0.022, 0.022], [217, 1, 231]),
+    }
+}
+
+fn bevel(x0: f32, x1: f32, z0: f32, z1: f32) -> [[f32; 2]; 8] {
+    let b = (x1 - x0).min(z1 - z0) * 0.24;
+    [[x0 + b, z0], [x1 - b, z0], [x1, z0 + b], [x1, z1 - b],
+        [x1 - b, z1], [x0 + b, z1], [x0, z1 - b], [x0, z0 + b]]
+}
+
+struct Raster<'a> {
+    pixels: &'a mut [[u8; 4]],
+    depth: &'a mut [f32],
+    width: usize,
+    height: usize,
+}
+
+impl<'a> Raster<'a> {
+    fn clear(target: ViewportTargetSpec, frame: &'a mut RgbaFrame, depth: &'a mut Vec<f32>) -> Self {
+        frame.width = target.width;
+        frame.height = target.height;
+        let (width, height) = (target.width as usize, target.height as usize);
+        let count = width * height;
+        frame.pixels.resize(count * 4, 0);
+        frame.pixels.fill(0);
+        depth.resize(count, f32::INFINITY);
+        depth.fill(f32::INFINITY);
+        Self { pixels: frame.pixels.as_chunks_mut().0, depth, width, height }
+    }
+
+    fn prism(&mut self, model_to_clip: &Matrix, contour: &[[f32; 2]; 8], [bottom, top]: [f32; 2], color: [u8; 3]) {
+        let [lower, upper] = [bottom, top].map(|y| contour.map(|[x, z]| transform(model_to_clip, [x, y, z, 1.0])));
+        let underside = shade(color, 0.82);
+        for i in 1..7 {
+            self.triangle([lower[0], lower[i], lower[i + 1]], underside);
+            self.triangle([upper[0], upper[i], upper[i + 1]], color);
+        }
+        const SIDE_SHADE: [f32; 8] = [0.93, 0.82, 0.73, 0.68, 0.71, 0.76, 0.82, 0.97];
+        for (i, light) in SIDE_SHADE.into_iter().enumerate() {
+            let j = (i + 1) % 8;
+            let shaded = shade(color, light);
+            self.triangle([lower[i], upper[j], lower[j]], shaded);
+            self.triangle([lower[i], upper[i], upper[j]], shaded);
+        }
+    }
+
+    fn triangle(&mut self, vertices: [[f32; 4]; 3], color: [u8; 3]) {
+        // Clip only against the near plane here. Bounding boxes and the depth
+        // test handle the four viewport sides and the far plane.
+        let mut clipped = [[0.0; 4]; 4];
+        let mut count = 0;
+        for (a, b) in vertices.into_iter().zip(vertices.into_iter().cycle().skip(1)) {
+            if a[2] >= 0.0 {
+                clipped[count] = a;
+                count += 1;
+            }
+            if (a[2] >= 0.0) != (b[2] >= 0.0) {
+                clipped[count] = mix(a, b, a[2] / (a[2] - b[2]));
+                count += 1;
+            }
+        }
+        if count >= 3 {
+            let [a, b, c, d] = clipped;
+            let [a, b, c] = [a, b, c].map(|p| self.project(p));
+            self.fill_triangle([a, b, c], color);
+            if count == 4 {
+                self.fill_triangle([a, c, self.project(d)], color);
+            }
+        }
+    }
+
+    fn project(&self, [x, y, z, w]: [f32; 4]) -> [f32; 3] {
+        let inv = w.recip();
+        [(1.0 + x * inv) * self.width as f32 * 0.5,
+            (1.0 - y * inv) * self.height as f32 * 0.5, z * inv]
+    }
+
+    fn fill_triangle(&mut self, [a, b, c]: [[f32; 3]; 3], [r, g, b_color]: [u8; 3]) {
+        let area = edge(a, b, c[0], c[1]);
+        if !area.is_finite() || area.abs() < 0.25 { return; }
+        let left = a[0].min(b[0]).min(c[0]).floor().max(0.0) as usize;
+        let right = (a[0].max(b[0]).max(c[0]).ceil() as usize).min(self.width);
+        let top = a[1].min(b[1]).min(c[1]).floor().max(0.0) as usize;
+        let bottom = (a[1].max(b[1]).max(c[1]).ceil() as usize).min(self.height);
+        let inv_area = area.recip();
+        let dw = [(b[1] - c[1]) * inv_area, (c[1] - a[1]) * inv_area, (a[1] - b[1]) * inv_area];
+        let x = left as f32 + 0.5;
+        for y in top..bottom {
+            let py = y as f32 + 0.5;
+            let [mut u, mut v, mut w] = [edge(b, c, x, py), edge(c, a, x, py), edge(a, b, x, py)].map(|e| e * inv_area);
+            for px in left..right {
+                if u >= 0.0 && v >= 0.0 && w >= 0.0 {
+                    let z = u * a[2] + v * b[2] + w * c[2];
+                    let index = y * self.width + px;
+                    if z <= 1.0 && z < self.depth[index] {
+                        self.depth[index] = z;
+                        self.pixels[index] = [r, g, b_color, 255];
+                    }
+                }
+                u += dw[0];
+                v += dw[1];
+                w += dw[2];
+            }
+        }
+    }
+
+    fn lines(&mut self, matrix: &Matrix, lines: &[LineSegmentVertex]) {
+        for [start, end] in lines.as_chunks::<2>().0 {
+            let [a, b] = [start, end].map(|vertex| {
+                let [x, y, z] = vertex.position;
+                transform(matrix, [x, y, z, 1.0])
+            });
+            let Some([lo, hi]) = visible_segment(a, b) else { continue };
+            let [start_px, end_px] = [lo, hi].map(|t| self.project(mix(a, b, t)));
+            let [dx, dy, dz] = std::array::from_fn(|i| end_px[i] - start_px[i]);
+            let steps = dx.abs().max(dy.abs()).ceil().max(1.0) as usize;
+            let dt = 1.0 / steps as f32;
+            let convert = |[r, g, b, a]: [f32; 4]| [srgb(r), srgb(g), srgb(b), a * 255.0];
+            let [first, last] = [lo, hi].map(|t| convert(mix(start.color, end.color, t)));
+            for step in 0..=steps {
+                let t = step as f32 * dt;
+                let x = (start_px[0] + t * dx) as usize;
+                let y = (start_px[1] + t * dy) as usize;
+                if x < self.width && y < self.height {
+                    let z = start_px[2] + t * dz;
+                    let index = y * self.width + x;
+                    if z <= self.depth[index] {
+                        self.pixels[index] = mix(first, last, t).map(|channel| channel.round() as u8);
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn visible_segment(a: [f32; 4], b: [f32; 4]) -> Option<[f32; 2]> {
+    let planes = |[x, y, z, w]: [f32; 4]| [w + x, w - x, w + y, w - y, z, w - z];
+    let (mut lo, mut hi) = (0.0_f32, 1.0_f32);
+    for (a, b) in planes(a).into_iter().zip(planes(b)) {
+        if a < 0.0 && b < 0.0 { return None; }
+        if a < 0.0 { lo = lo.max(a / (a - b)); }
+        if b < 0.0 { hi = hi.min(a / (a - b)); }
+    }
+    (lo <= hi).then_some([lo, hi])
+}
+
+fn edge(a: [f32; 3], b: [f32; 3], x: f32, y: f32) -> f32 {
+    (b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0])
+}
+
+fn transform(matrix: &Matrix, [x, y, z, w]: [f32; 4]) -> [f32; 4] {
+    std::array::from_fn(|i| matrix[0][i] * x + matrix[1][i] * y + matrix[2][i] * z + matrix[3][i] * w)
+}
+
+fn compose(a: &Matrix, b: &Matrix) -> Matrix {
+    b.map(|column| transform(a, column))
+}
+
+fn mix(a: [f32; 4], b: [f32; 4], t: f32) -> [f32; 4] {
+    std::array::from_fn(|i| a[i] + (b[i] - a[i]) * t)
+}
+
+fn srgb(linear: f32) -> f32 {
+    let srgb = if linear <= 0.003_130_8 { 12.92 * linear } else { 1.055 * linear.powf(1.0 / 2.4) - 0.055 };
+    srgb * 255.0
+}
+
+fn shade(color: [u8; 3], light: f32) -> [u8; 3] {
+    color.map(|value| (f32::from(value) * light).round() as u8)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn preview_resolution_preserves_aspect_within_the_budget() {
+        assert!(preview_target(0, 500).is_none());
+        let wide = preview_target(1280, 720).unwrap();
+        assert_eq!((wide.width, wide.height, wide.scale_factor), (640, 360, 0.5));
+        let small = preview_target(24, 32).unwrap();
+        assert_eq!((small.width, small.height), (64, 85));
+        assert_eq!(preview_target(1, 1600).unwrap().height, 640);
+    }
+
+    #[test]
+    fn t_pose_has_both_arms_extended_and_feet_on_the_floor() {
+        let pose = t_pose();
+        let left = pose.bones[Bone::LeftHand.index()];
+        let right = pose.bones[Bone::RightHand.index()];
+        assert!(left.tail.0[0] < -0.75 && right.tail.0[0] > 0.75);
+        assert!((left.tail.0[1] - right.tail.0[1]).abs() < 1e-5);
+        assert!(pose.bones[Bone::LeftFoot.index()].head.0[1].abs() < 1e-5);
+    }
+
+    #[test]
+    fn draws_distinct_skeleton_styles_and_imu_cases() {
+        let target = preview_target(192, 192).unwrap();
+        let mut frame = RgbaFrame::default();
+        let mut scratch = FrameScratch::new();
+        let camera = OrbitCamera::default();
+        let pose = t_pose();
+        render_skeleton_preview_rgba_into(&pose, &camera, target, &mut frame);
+        let lines = frame.pixels.clone();
+        scratch.skeleton(&pose, &camera, target, &mut frame);
+        assert_ne!(frame.pixels, lines);
+        assert!(frame.pixels.as_chunks::<4>().0.iter().any(|p| p[3] == 255));
+
+        let camera = imu_camera();
+        let mut telemetry = ImuTelemetryView { rotation_xyzw: [0.0, 0.0, 0.0, 1.0], accel_mps2: [0.0; 3],
+            mag_ut: [0.0; 3], model_kind: ImuModelKind::OfficialTracker, show_accel: false, show_mag: false };
+        scratch.imu(&telemetry, &camera, target, &mut frame);
+        let official = frame.pixels.clone();
+        telemetry.model_kind = ImuModelKind::Extension;
+        scratch.imu(&telemetry, &camera, target, &mut frame);
+        assert_ne!(frame.pixels, official);
+        let extension = frame.pixels.clone();
+        telemetry.model_kind = ImuModelKind::Butterfly;
+        scratch.imu(&telemetry, &camera, target, &mut frame);
+        assert_ne!(frame.pixels, extension);
+        assert_ne!(frame.pixels, official);
+    }
+}

@@ -5,7 +5,10 @@
 
 pub mod engine_bridge;
 pub mod i18n;
+#[cfg(target_os = "linux")]
+pub mod linux_viewport;
 pub mod nsh_exports;
+pub mod runtime_singleton;
 pub mod viewport_presenter;
 
 /// Native Shell import specifier for the engine and localization modules.
@@ -19,4 +22,11 @@ fn native(registry: &mut nsh_core::element::Registry) {
     registry
         .module::<nsh_exports::NativeI18n>()
         .class::<nsh_exports::SlimeEngineSession>();
+}
+
+/// Registers the Linux GTK4 `"slimevr.viewport3d"` native component.
+#[cfg(target_os = "linux")]
+#[nsh_core::element::native_components(linux)]
+fn linux_components(components: &nsh_platform_linux::Components) {
+    linux_viewport::register(components);
 }

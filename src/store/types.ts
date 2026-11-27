@@ -156,6 +156,10 @@ export interface SlimeNativeBridge {
   format(locale: string, key: string, args?: FluentArgs): string;
   /** Format a message without flattening its emphasis or named link spans. */
   formatRich(locale: string, key: string, args?: FluentArgs): readonly UiLocaleSpan[];
+  /** Optional native session UI preference mutators. */
+  setFastMode?(enabled: boolean): void;
+  setThemeId?(themeId: ThemeId): void;
+  setLocale?(locale: string): void;
 }
 
 export const SETTINGS_SECTIONS = [

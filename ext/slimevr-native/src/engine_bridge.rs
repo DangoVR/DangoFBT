@@ -245,6 +245,12 @@ impl EngineBridge {
         Self::with_source(Source::Offline(Some(snapshot)))
     }
 
+    /// Creates a detached session with no running host and no offline snapshot.
+    #[must_use]
+    pub fn detached() -> Self {
+        Self::with_source(Source::Offline(None))
+    }
+
     fn with_source(source: Source) -> Self {
         Self {
             source,
@@ -302,6 +308,12 @@ impl EngineBridge {
             id,
             subscribers: Arc::downgrade(&self.subscribers),
         }
+    }
+
+    /// Forces an immediate poll regardless of the normal cadence interval.
+    pub fn poll_now(&mut self, now: Instant) -> usize {
+        self.last_polled = None;
+        self.poll(now)
     }
 
     /// Samples the latest snapshot if due and returns the number of callbacks delivered.

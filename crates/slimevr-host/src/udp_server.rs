@@ -25,6 +25,7 @@ pub(super) fn run(socket: UdpSocket, ingress: IngressPort, control: &Control) ->
     let mut server = TrackerListener {
         socket,
         ingress,
+        control,
         peers: HashMap::new(),
         response: Vec::with_capacity(16),
     };
@@ -57,14 +58,15 @@ pub(super) fn transient(error: &io::Error) -> bool {
     )
 }
 
-struct TrackerListener {
+struct TrackerListener<'a> {
     socket: UdpSocket,
     ingress: IngressPort,
+    control: &'a Control,
     peers: HashMap<SocketAddr, Peer>,
     response: Vec<u8>,
 }
 
-impl TrackerListener {
+impl TrackerListener<'_> {
     fn receive(
         &mut self,
         from: SocketAddr,
@@ -74,8 +76,7 @@ impl TrackerListener {
     ) -> Result<(), IngressError> {
         self.response.clear();
         if let Packet::Handshake(handshake) = packet {
-            self.handshake(from, handshake)?;
-            udp::encode(ServerPacket::Handshake, &mut self.response);
+            self.handshake(from, at, handshake)?;
         } else if let Some(peer) = self.peers.get_mut(&from) {
             if seq != 0 && seq <= peer.last_sequence {
                 return Ok(());
@@ -98,6 +99,7 @@ impl TrackerListener {
     fn handshake(
         &mut self,
         from: SocketAddr,
+        at: CaptureTime,
         handshake: Handshake<'_>,
     ) -> Result<(), IngressError> {
         let id = if let Some([a, b, c, d, e, f]) = handshake.mac.filter(|mac| *mac != [0; 6]) {
@@ -105,21 +107,39 @@ impl TrackerListener {
         } else {
             from.ip().to_string()
         };
-        if let Some((&old, _)) = self
+        let same_device = self
             .peers
-            .iter()
-            .find(|(addr, peer)| **addr != from && peer.id.as_ref() == id)
-            && let Some(peer) = self.peers.remove(&old)
-        {
-            self.ingress.push_lifecycle(IngressEvent::SessionClosed {
-                session: peer.session,
-            })?;
-        }
+            .get(&from)
+            .filter(|peer| peer.id.as_ref() == id)
+            .map(|_| from)
+            .or_else(|| {
+                self.peers
+                    .iter()
+                    .find_map(|(&addr, peer)| (peer.id.as_ref() == id).then_some(addr))
+            });
         if self
             .peers
             .get(&from)
             .is_some_and(|peer| peer.id.as_ref() != id)
             && let Some(peer) = self.peers.remove(&from)
+        {
+            self.ingress.push_lifecycle(IngressEvent::SessionClosed {
+                session: peer.session,
+            })?;
+        }
+        if same_device.is_none() && !self.control.wifi_device_allowed(&id) {
+            self.ingress.publish_telemetry(
+                TelemetryTopic::WifiDiscovery,
+                TelemetrySample::WifiDeviceDiscovered {
+                    t_ms: at.0.as_duration().as_secs_f64() * 1000.0,
+                    mac: handshake.mac,
+                    remote: from,
+                },
+            );
+            return Ok(());
+        }
+        if let Some(old) = same_device.filter(|&addr| addr != from)
+            && let Some(peer) = self.peers.remove(&old)
         {
             self.ingress.push_lifecycle(IngressEvent::SessionClosed {
                 session: peer.session,
@@ -151,6 +171,7 @@ impl TrackerListener {
         if peer.protocol_version < 9 {
             peer.register(0, None, &self.ingress)?;
         }
+        udp::encode(ServerPacket::Handshake, &mut self.response);
         Ok(())
     }
 }
