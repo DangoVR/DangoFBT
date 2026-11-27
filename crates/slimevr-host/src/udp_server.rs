@@ -21,7 +21,12 @@ pub(super) fn bind(port: u16) -> io::Result<UdpSocket> {
     Ok(socket)
 }
 
-pub(super) fn run(socket: UdpSocket, ingress: IngressPort, control: &Control) -> io::Result<()> {
+pub(super) fn run(
+    socket: UdpSocket,
+    ingress: IngressPort,
+    control: &Control,
+    forgotten: std::sync::mpsc::Receiver<Box<str>>,
+) -> io::Result<()> {
     let mut server = TrackerListener {
         socket,
         ingress,
@@ -31,7 +36,13 @@ pub(super) fn run(socket: UdpSocket, ingress: IngressPort, control: &Control) ->
     };
     let mut buffer = vec![0; UDP_BUFFER_LEN];
     while !control.is_stopping() {
-        match server.socket.recv_from(&mut buffer) {
+        let incoming = server.socket.recv_from(&mut buffer);
+        for id in forgotten.try_iter() {
+            if server.forget(&id).is_err() {
+                return Ok(());
+            }
+        }
+        match incoming {
             Ok((len, from)) => {
                 let captured_at = server.ingress.now();
                 let Ok(frame) = udp::decode(&buffer[..len]) else {
@@ -67,6 +78,25 @@ struct TrackerListener<'a> {
 }
 
 impl TrackerListener<'_> {
+    fn forget(&mut self, id: &str) -> Result<(), IngressError> {
+        let addr = self
+            .peers
+            .iter()
+            .find_map(|(addr, peer)| peer.id.eq_ignore_ascii_case(id).then_some(*addr));
+        if let Some(peer) = addr.and_then(|addr| self.peers.remove(&addr)) {
+            // Registration for another sensor can already be in flight when the world forgets it.
+            for &sensor in peer.sensors.keys() {
+                self.ingress.push_lifecycle(IngressEvent::TrackerUnpaired {
+                    channel: peer.channel(sensor),
+                })?;
+            }
+            self.ingress.push_lifecycle(IngressEvent::SessionClosed {
+                session: peer.session,
+            })?;
+        }
+        Ok(())
+    }
+
     fn receive(
         &mut self,
         from: SocketAddr,

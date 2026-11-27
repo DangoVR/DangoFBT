@@ -16,7 +16,8 @@ pub use checklist::{
 };
 pub use config::{
     ConfigError, ConfigStore, DevicesConfig, DongleConfig, ErrorReportingConfig, GlobalConfig,
-    MountingMethod, SettingsProfile, StayAlignedPoseConfig, TrackerConfig, UserProfile,
+    MountingMethod, SettingsProfile, StayAlignedPoseConfig, TrackerConfig, UiSettingValue,
+    UserProfile,
 };
 pub use registry::{
     CalibrationState, DongleKey, DongleRegistry, OverviewBuilder, TrackerFacts, TrackerRegistry,

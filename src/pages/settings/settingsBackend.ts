@@ -16,6 +16,7 @@ export interface SettingValues {
   imputeSpineFromUpperToLower: number;
   spineCurvature: number;
   interpolateUpperLegsTwistWithLowerLegs: number;
+  stayAlignedEnabled: boolean;
   magnetometer: boolean;
   driftCompensation: boolean;
   calibrationMode: "automatic" | "manual";
@@ -25,7 +26,7 @@ export interface SettingValues {
   yawResetDelaySeconds: number;
   mountingResetDelaySeconds: number;
   yawResetSmoothSeconds: number;
-  mountingMethod: "pose" | "step";
+  mountingMethod: "unknown" | "manual" | "pose" | "step";
   armsMountingResetMode: "back" | "forward" | "side";
   resetMountingFeet: boolean;
   resetHmdAttitude: boolean;
@@ -140,6 +141,7 @@ export interface SettingsBackend {
   observeSerial?: (listener: (state: SerialState) => void, baud: 115200) => () => void;
   selectSerialPort?: (port: string | null) => Promise<void>;
   sendSerialCommand?: (port: string, command: SerialCommand) => Promise<void>;
+  sendSerialWifi?: (port: string, ssid: string, password: string) => Promise<void>;
   logs?: () => readonly LogEntry[];
   exportLogs?: (minimumLevel: LogLevel | null) => Promise<void>;
   openConfigDirectory?: () => Promise<void>;

@@ -1,5 +1,5 @@
-/** A pre-decimated, time-ordered sample. Null marks an interruption in a trace. */
-export type ChartSample = readonly [timeMs: number, value: number | null];
+import type { ChartSample } from "../../store/telemetry";
+export type { ChartSample } from "../../store/telemetry";
 
 function lowerBound(samples: readonly ChartSample[], timeMs: number, inclusive = false): number {
   let first = 0;

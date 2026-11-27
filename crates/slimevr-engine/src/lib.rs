@@ -52,6 +52,10 @@ pub enum AsyncOutcome {
         durable_revision: Revision,
         ok: bool,
     },
+    ProfileEdited {
+        ticket_id: NonZeroU64,
+        ok: bool,
+    },
     AutoBoneFinished {
         job: JobId,
         epoch: ProfileEpoch,
@@ -97,6 +101,16 @@ pub enum EngineEffect {
     ScheduleSave {
         revision: Revision,
         snapshot: PersistentSnapshot,
+    },
+    /// A catalog change is a write barrier for all previously queued snapshots.
+    EditProfile {
+        ticket_id: NonZeroU64,
+        user: bool,
+        create: bool,
+        name: std::sync::Arc<str>,
+    },
+    WifiDeviceForgotten {
+        mac_or_host: Box<str>,
     },
     TopologyChanged(BridgeTopology),
     /// Contiguous range of unsolved grid slots, retained in capture journals.

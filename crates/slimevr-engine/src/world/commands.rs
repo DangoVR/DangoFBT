@@ -5,9 +5,13 @@ use slimevr_domain::{
     MonoTime, ResetKind, Revision, SkeletonProportions, TrackerIdentity, TrackerKey,
 };
 use slimevr_solver::{
-    HeightCalibrationStatus, ResetAvailability, ResetLifecycle, ResetTracker, SkeletonSolver,
+    ArmsMountingPose, HeightCalibrationStatus, ResetAvailability, ResetLifecycle, ResetOptions,
+    ResetTracker, SkeletonOptions, SkeletonSolver,
 };
-use slimevr_state::{MountingMethod, PersistentSnapshot, SettingsProfile, UserProfile};
+use slimevr_state::{
+    ChecklistStep, MountingMethod, PersistentSnapshot, SettingsProfile, TrackingChecklist,
+    UserProfile,
+};
 
 use super::{Mounting, TrackerMotion, World, configured_udp_disconnect, relaxed_pose};
 use crate::{AsyncOutcome, AutoBoneAvailability, EngineEffect, EngineSink};
@@ -17,6 +21,16 @@ enum Change {
     None,
     Transient,
     Persistent,
+    AwaitingProfileIo,
+}
+
+#[derive(Debug)]
+pub(super) struct PendingProfileEdit {
+    name: std::sync::Arc<str>,
+    user: bool,
+    create: bool,
+    revision: Revision,
+    preceding_save: Revision,
 }
 
 impl World {
@@ -41,6 +55,9 @@ impl World {
         sink: &mut impl EngineSink,
     ) {
         let change = self.execute_command(at, ticket_id, command, solver, sink);
+        if change == Ok(Change::AwaitingProfileIo) {
+            return;
+        }
         let result = change.map(|change| {
             if change == Change::None {
                 return CommandReceipt::Unchanged {
@@ -50,6 +67,11 @@ impl World {
             self.accepted_revision = self.changed();
             if change == Change::Persistent {
                 self.schedule_save(self.accepted_revision, sink);
+            }
+            if let Command::ForgetWifiDevice { mac_or_host } = command {
+                sink.on_effect(EngineEffect::WifiDeviceForgotten {
+                    mac_or_host: mac_or_host.clone(),
+                });
             }
             CommandReceipt::Applied {
                 accepted_rev: self.accepted_revision,
@@ -80,6 +102,16 @@ impl World {
             Command::ManualMounting { tracker, mounting } => {
                 self.mount_manually(*tracker, *mounting, solver)
             }
+            Command::ManualMountingAtEpoch {
+                tracker,
+                epoch,
+                mounting,
+            } => {
+                if *epoch != self.epoch {
+                    return Err(CommandError::StaleEpoch);
+                }
+                self.mount_manually(*tracker, *mounting, solver)
+            }
             Command::ForgetDevice { hardware_id } => self.forget_device(hardware_id, solver),
             Command::AllowWifiDevice { mac_or_host } => {
                 Ok(if self.devices.allow_udp_device(mac_or_host) {
@@ -87,6 +119,84 @@ impl World {
                 } else {
                     Change::None
                 })
+            }
+            Command::ForgetWifiDevice { mac_or_host } => {
+                self.forget_wifi_device(mac_or_host, solver)
+            }
+            Command::RenameDongle { id, name } => {
+                let current = self.devices.dongles.get(id.as_ref());
+                if current.is_none() && !self.dongles.iter().any(|row| row.id.0 == *id) {
+                    return Err(CommandError::NotFound);
+                }
+                if current.and_then(|config| config.custom_name.as_deref()) == name.as_deref() {
+                    return Ok(Change::None);
+                }
+                self.devices
+                    .dongles
+                    .entry(id.to_string())
+                    .or_default()
+                    .custom_name = name.as_deref().map(str::to_owned);
+                Ok(Change::Persistent)
+            }
+            Command::SetTrackerMagnetometer { id, enabled } => {
+                if let Some(config) = self.devices.trackers.get_mut(id.as_ref()) {
+                    if config.mag_enabled == Some(*enabled) {
+                        return Ok(Change::None);
+                    }
+                    config.mag_enabled = Some(*enabled);
+                } else {
+                    let hardware_id = id.parse().map_err(|_| CommandError::NotFound)?;
+                    if self.trackers.by_hardware_id(&hardware_id).is_none() {
+                        return Err(CommandError::NotFound);
+                    }
+                    self.devices
+                        .trackers
+                        .entry(hardware_id.to_string())
+                        .or_default()
+                        .mag_enabled = Some(*enabled);
+                }
+                Ok(Change::Persistent)
+            }
+            Command::SetEngineSetting { key, json } => {
+                if !self.settings.set_ui_value_json(key, json).map_err(|_| {
+                    CommandError::Precondition("unknown setting or invalid setting value")
+                })? {
+                    return Ok(Change::None);
+                }
+                self.apply_settings(at, solver);
+                Ok(Change::Persistent)
+            }
+            Command::SetChecklistMuted { step, muted } => {
+                let known = ChecklistStep::ALL
+                    .into_iter()
+                    .find(|s| s.name() == step.as_ref());
+                // These SolarXR checks are evaluated by platform integrations, not by the solver.
+                if known.is_none()
+                    && !matches!(
+                        step.as_ref(),
+                        "STEAMVR_DISCONNECTED" | "STANDABLE_INSTALLED" | "FIRMWARE_UPDATE"
+                    )
+                {
+                    return Err(CommandError::NotFound);
+                }
+                if self.settings.checklist_step_muted(step) == *muted {
+                    return Ok(Change::None);
+                }
+                if !muted {
+                    self.settings.unmute_checklist_step(step);
+                } else if let Some(known) = known {
+                    TrackingChecklist::mute_persistently(&mut self.settings, known);
+                    if !self.settings.checklist_step_muted(step) {
+                        return Err(CommandError::Precondition("checklist step cannot be muted"));
+                    }
+                } else {
+                    self.settings.mute_checklist_step(step);
+                }
+                Ok(Change::Persistent)
+            }
+            Command::CreateProfile { user, name } | Command::DeleteProfile { user, name } => {
+                let create = matches!(command, Command::CreateProfile { .. });
+                self.edit_profile(ticket_id, *user, name, create, sink)
             }
             Command::Reset(kind) => self.reset(at, kind, solver),
             Command::SetPauseTracking(paused) => {
@@ -109,6 +219,7 @@ impl World {
                 if self.global.selected_settings_profile == id.as_ref() {
                     return Ok(Change::None);
                 }
+                self.ensure_profile_idle(false, id)?;
                 let next = self
                     .settings_profiles
                     .remove(id.as_ref())
@@ -117,14 +228,7 @@ impl World {
                 let old =
                     std::mem::replace(&mut self.global.selected_settings_profile, id.to_string());
                 self.epoch.0 += 1;
-                self.udp_disconnect_after = configured_udp_disconnect(&self.settings);
-                self.expire(at, solver);
-                self.resets.options.mounting_feet = self.settings.reset_mounting_feet();
-                let was_enabled = self.stay_aligned_enabled;
-                self.stay_aligned_enabled = self.settings.stay_aligned_enabled();
-                if was_enabled != self.stay_aligned_enabled {
-                    self.refresh_stay_aligned(solver);
-                }
+                self.apply_settings(at, solver);
                 self.settings_profiles.insert(old, current);
                 Ok(Change::Persistent)
             }
@@ -132,6 +236,7 @@ impl World {
                 if self.global.selected_user_profile == id.as_ref() {
                     return Ok(Change::None);
                 }
+                self.ensure_profile_idle(true, id)?;
                 let next = self
                     .user_profiles
                     .remove(id.as_ref())
@@ -199,6 +304,139 @@ impl World {
             }
             Command::AutoBone(AutoBoneCommand::Cancel) => Ok(Change::None),
         }
+    }
+
+    pub(crate) fn apply_settings(&mut self, at: MonoTime, solver: &mut SkeletonSolver) {
+        let settings = &self.settings;
+        solver.options = SkeletonOptions {
+            floor_clip: settings.skeleton_toggle("floorClip"),
+            skating_correction: settings.skeleton_toggle("skatingCorrection"),
+            toe_snap: settings.skeleton_toggle("toeSnap"),
+            foot_plant: settings.skeleton_toggle("footPlant"),
+            mocap_mode: settings.skeleton_toggle("mocapMode"),
+            use_tracker_positions: settings.skeleton_toggle("useTrackerPositions"),
+            enforce_constraints: settings.skeleton_toggle("enforceConstraints"),
+            smoothing_strength: settings.skeleton_ratio("smoothingStrength"),
+            prediction_strength: settings.skeleton_ratio("predictionStrength"),
+            spine_curvature: settings.skeleton_ratio("spineCurvature"),
+            spine_upper_to_lower: settings.skeleton_ratio("imputeSpineFromUpperToLower"),
+            upper_legs_twist: settings.skeleton_ratio("interpolateUpperLegsTwistWithLowerLegs"),
+            skating_strength: settings.skeleton_ratio("skatingCorrectionStrength"),
+        };
+        self.resets.options = ResetOptions {
+            mounting_feet: settings.reset_mounting_feet(),
+            reset_hmd_attitude: settings.reset_hmd_attitude(),
+            arms_pose: match settings.arms_mounting_reset_mode() {
+                "SIDE" => ArmsMountingPose::Side,
+                "FORWARD" => ArmsMountingPose::Forward,
+                _ => ArmsMountingPose::Back,
+            },
+        };
+        let stay_aligned = settings.stay_aligned_enabled();
+        let disconnect_after = configured_udp_disconnect(settings);
+        if disconnect_after != self.udp_disconnect_after {
+            self.udp_disconnect_after = disconnect_after;
+            self.expire(at, solver);
+        }
+        if stay_aligned != self.stay_aligned_enabled {
+            self.stay_aligned_enabled = stay_aligned;
+            self.refresh_stay_aligned(solver);
+        }
+    }
+
+    fn ensure_profile_idle(&self, user: bool, name: &str) -> Result<(), CommandError> {
+        if self
+            .profile_edits
+            .values()
+            .any(|edit| edit.user == user && edit.name.as_ref() == name)
+        {
+            return Err(CommandError::Busy);
+        }
+        Ok(())
+    }
+
+    fn edit_profile(
+        &mut self,
+        ticket_id: NonZeroU64,
+        user: bool,
+        name: &str,
+        create: bool,
+        sink: &mut impl EngineSink,
+    ) -> Result<Change, CommandError> {
+        let (active, exists) = if user {
+            (
+                &self.global.selected_user_profile,
+                self.user_profiles.contains_key(name),
+            )
+        } else {
+            (
+                &self.global.selected_settings_profile,
+                self.settings_profiles.contains_key(name),
+            )
+        };
+        if name == active {
+            return Err(CommandError::Precondition("profile is active"));
+        }
+        self.ensure_profile_idle(user, name)?;
+        if create && exists {
+            return Err(CommandError::Precondition("profile already exists"));
+        }
+        if !create && !exists {
+            return Err(CommandError::NotFound);
+        }
+        let name = std::sync::Arc::<str>::from(name);
+        let edit = PendingProfileEdit {
+            name: name.clone(),
+            user,
+            create,
+            revision: self.changed(),
+            preceding_save: self.save_revision,
+        };
+        self.profile_edits.insert(ticket_id, edit);
+        sink.on_effect(EngineEffect::EditProfile {
+            ticket_id,
+            user,
+            create,
+            name,
+        });
+        Ok(Change::AwaitingProfileIo)
+    }
+
+    fn profile_edited(&mut self, ticket_id: NonZeroU64, ok: bool, sink: &mut impl EngineSink) {
+        let Some(edit) = self.profile_edits.remove(&ticket_id) else {
+            return;
+        };
+        let result = if ok {
+            match (edit.user, edit.create) {
+                (true, true) => {
+                    self.user_profiles
+                        .insert(edit.name.to_string(), UserProfile::default());
+                }
+                (false, true) => {
+                    self.settings_profiles
+                        .insert(edit.name.to_string(), SettingsProfile::default());
+                }
+                (true, false) => {
+                    self.user_profiles.remove(edit.name.as_ref());
+                }
+                (false, false) => {
+                    self.settings_profiles.remove(edit.name.as_ref());
+                }
+            }
+            self.accepted_revision = self.accepted_revision.max(edit.revision);
+            if self.durable_revision >= edit.preceding_save {
+                self.durable_revision = self.durable_revision.max(edit.revision);
+            }
+            self.changed();
+            Ok(CommandReceipt::Applied {
+                accepted_rev: edit.revision,
+            })
+        } else {
+            Err(CommandError::Precondition(
+                "profile could not be created or deleted on disk",
+            ))
+        };
+        sink.on_effect(EngineEffect::CommandReply { ticket_id, result });
     }
 
     fn assign(
@@ -292,6 +530,46 @@ impl World {
             }
         } else if !durable {
             return Err(CommandError::NotFound);
+        }
+        Ok(if durable {
+            Change::Persistent
+        } else {
+            Change::Transient
+        })
+    }
+
+    fn forget_wifi_device(
+        &mut self,
+        device: &str,
+        solver: &mut SkeletonSolver,
+    ) -> Result<Change, CommandError> {
+        let before = self.devices.trackers.len();
+        self.devices.trackers.retain(|id, _| {
+            !id.strip_prefix("udp:")
+                .and_then(|rest| rest.rsplit_once(':'))
+                .is_some_and(|(host, _)| host.eq_ignore_ascii_case(device))
+        });
+        let mut durable = self.devices.trackers.len() != before;
+        let allowed = self.devices.allowed_udp_devices.len();
+        self.devices
+            .allowed_udp_devices
+            .retain(|id| !id.eq_ignore_ascii_case(device));
+        durable |= self.devices.allowed_udp_devices.len() != allowed;
+        let keys: Vec<_> = self
+            .trackers
+            .iter()
+            .filter_map(|row| {
+                matches!(&row.identity, TrackerIdentity::Persistent(HardwareTrackerId::Udp {
+                device_mac_or_host, ..
+            }) if device_mac_or_host.eq_ignore_ascii_case(device))
+                .then_some(row.key)
+            })
+            .collect();
+        if keys.is_empty() && !durable {
+            return Err(CommandError::NotFound);
+        }
+        for key in keys {
+            self.detach(key, true, solver);
         }
         Ok(if durable {
             Change::Persistent
@@ -515,6 +793,9 @@ impl World {
 
     pub(super) fn async_completed(&mut self, outcome: &AsyncOutcome, sink: &mut impl EngineSink) {
         match outcome {
+            AsyncOutcome::ProfileEdited { ticket_id, ok } => {
+                self.profile_edited(*ticket_id, *ok, sink)
+            }
             AsyncOutcome::ConfigSaved {
                 durable_revision,
                 ok,
@@ -576,4 +857,61 @@ pub(crate) fn profile_proportions(profile: &UserProfile) -> SkeletonProportions 
         }
     }
     proportions
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use slimevr_domain::{BONE_COUNT, BoneState};
+
+    #[test]
+    fn active_settings_drive_solver_and_resets_across_edits_and_switches() {
+        let mut world = World::new(&PersistentSnapshot::new(Revision(0)));
+        let mut solver = SkeletonSolver::new([BoneState::DEFAULT; BONE_COUNT]);
+        let mut out = crate::tests::Collect::default();
+        let mut alternate = SettingsProfile::default();
+        alternate
+            .set_ui_value_json("armsMountingResetMode", "\"forward\"")
+            .unwrap();
+        alternate
+            .set_ui_value_json("resetHmdAttitude", "true")
+            .unwrap();
+        alternate.set_ui_value_json("floorClip", "false").unwrap();
+        alternate
+            .set_ui_value_json("smoothingStrength", "0.87")
+            .unwrap();
+        world.register_settings_profile("alternate".to_owned(), alternate);
+        let ticket = NonZeroU64::MIN;
+        world.command(
+            MonoTime::ZERO,
+            ticket,
+            &Command::SwitchSettingsProfile("alternate".into()),
+            &mut solver,
+            &mut out,
+        );
+        assert_eq!(world.resets.options.arms_pose, ArmsMountingPose::Forward);
+        assert!(world.resets.options.reset_hmd_attitude);
+        assert!(!solver.options.floor_clip);
+        assert_eq!(solver.options.smoothing_strength, 0.87);
+        world.command(
+            MonoTime::ZERO,
+            ticket,
+            &Command::SetEngineSetting {
+                key: "floorClip".into(),
+                json: "true".into(),
+            },
+            &mut solver,
+            &mut out,
+        );
+        assert!(solver.options.floor_clip);
+        world.command(
+            MonoTime::ZERO,
+            ticket,
+            &Command::SwitchSettingsProfile("default".into()),
+            &mut solver,
+            &mut out,
+        );
+        assert_eq!(solver.options, SkeletonOptions::default());
+        assert_eq!(world.resets.options, ResetOptions::default());
+    }
 }

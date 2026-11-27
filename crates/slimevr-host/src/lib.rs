@@ -9,11 +9,15 @@ pub mod hid_hardware;
 pub mod hid_receiver;
 mod oscquery_http;
 mod runtime;
+#[cfg(feature = "serial")]
+pub mod serial_console;
 mod solarxr_rpc;
 mod solarxr_ws;
 mod udp_server;
 #[cfg(windows)]
 mod windows_ipc;
+#[cfg(all(windows, feature = "serial"))]
+mod windows_serial;
 
 pub use bridges::desktop_ipc_socket_path;
 pub use runtime::{

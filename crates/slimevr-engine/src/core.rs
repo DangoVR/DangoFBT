@@ -35,7 +35,9 @@ impl TrackingCore {
     #[must_use]
     pub fn with_snapshot(mut solver: SkeletonSolver, snapshot: &PersistentSnapshot) -> Self {
         solver.set_proportions(crate::world::profile_proportions(snapshot.user()));
-        Self::with_world(solver, World::new(snapshot))
+        let mut world = World::new(snapshot);
+        world.apply_settings(MonoTime::ZERO, &mut solver);
+        Self::with_world(solver, world)
     }
 
     fn with_world(solver: SkeletonSolver, world: World) -> Self {
@@ -220,4 +222,39 @@ fn duration_from_nanos(nanos: u128) -> Duration {
         (nanos / NANOS_PER_SECOND) as u64,
         (nanos % NANOS_PER_SECOND) as u32,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use slimevr_domain::{BONE_COUNT, BoneState};
+
+    #[test]
+    fn startup_uses_the_selected_profiles_solver_options() {
+        let settings = SettingsProfile::from_json(
+            r#"{
+            "skeletonConfig": {
+                "toggles": {"floorClip":false,"mocapMode":true,"useTrackerPositions":false},
+                "ratios": {"predictionStrength":0.9,"interpolateUpperLegsTwistWithLowerLegs":0.2}
+            }
+        }"#,
+        )
+        .unwrap();
+        let snapshot = PersistentSnapshot::from_profiles(
+            Revision(0),
+            Default::default(),
+            settings,
+            UserProfile::default(),
+            Default::default(),
+        );
+        let core = TrackingCore::with_snapshot(
+            SkeletonSolver::new([BoneState::DEFAULT; BONE_COUNT]),
+            &snapshot,
+        );
+        assert!(!core.solver.options.floor_clip);
+        assert!(core.solver.options.mocap_mode);
+        assert!(!core.solver.options.use_tracker_positions);
+        assert_eq!(core.solver.options.prediction_strength, 0.9);
+        assert_eq!(core.solver.options.upper_legs_twist, 0.2);
+    }
 }

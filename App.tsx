@@ -29,7 +29,7 @@ import {
   MountingChoosePage,
   StepMountingPage,
 } from "./src/pages/calibration";
-import { DongleDetailPage, TrackerDetailPage } from "./src/pages/tracker";
+import { createLiveDongleDetailSource, createLiveTrackerDetailSource, DongleDetailPage, TrackerDetailPage } from "./src/pages/tracker";
 import { DongleDiagnosticScopes, TrackerDiagnosticScopes } from "./src/pages/charts";
 import { createNativeSettingsBackend, SettingsRouter } from "./src/pages/settings";
 import { FirmwareToolPage, FirmwareUpdatePage } from "./src/pages/firmware";
@@ -130,10 +130,33 @@ export function App(props: AppProps) {
         store,
         getPreferences: () => nativeHandle.session.getPreferences(),
         setPreference: (key, value) => nativeHandle.session.setPreference(key, value),
+        getEngineSettings: () => nativeHandle.session.getEngineSettings(),
+        setEngineSetting: (key, value) => nativeHandle.session.setEngineSetting(key, value),
+        createProfile: (kind, name) => nativeHandle.session.createProfile(kind, name),
+        deleteProfile: (kind, name) => nativeHandle.session.deleteProfile(kind, name),
+        setChecklistMuted: (step, muted) => nativeHandle.session.setChecklistMuted(step, muted),
+        serialStart: (selection, baud) => nativeHandle.session.serialStart(selection, baud),
+        serialPoll: () => nativeHandle.session.serialPoll(),
+        serialSendCommand: (port, command) => nativeHandle.session.serialSendCommand(port, command),
+        serialSetWifi: (port, ssid, password) => nativeHandle.session.serialSetWifi(port, ssid, password),
+        serialStop: () => nativeHandle.session.serialStop(),
         openConfigDirectory: () => nativeHandle.session.openConfigDirectory(),
         readRawConfig: () => nativeHandle.session.readRawConfig(),
       })
     : undefined;
+  const detailAdapter = nativeHandle
+    ? {
+        store,
+        getDeviceMetadata: () => nativeHandle.session.getDeviceMetadata(),
+        renameDongle: (dongleId: string, name: string | null) => nativeHandle.session.renameDongle(dongleId, name),
+        setTrackerMagnetometer: (persistentId: string, enabled: boolean) =>
+          nativeHandle.session.setTrackerMagnetometer(persistentId, enabled),
+        magnetometerAllowed: () => settings?.values?.()?.magnetometer === true,
+        forgetWifiDevice: (macOrHost: string) => nativeHandle.session.forgetWifiDevice(macOrHost),
+      }
+    : undefined;
+  const trackerDetailSource = detailAdapter ? createLiveTrackerDetailSource(detailAdapter) : undefined;
+  const dongleDetailSource = detailAdapter ? createLiveDongleDetailSource(detailAdapter) : undefined;
   const router = createRouter(props.initialRoute ?? "/", props.initialWidth);
   const manualMountingTracker = signal<TrackerKey | undefined>(undefined);
 
@@ -236,6 +259,7 @@ export function App(props: AppProps) {
           trackerKey={tracker}
           store={store}
           router={router}
+          source={trackerDetailSource}
           charts={TrackerDiagnosticScopes}
           imuViewportSlot={
             <Viewport3D class="min-h-0 flex-1 w-full" scene="imu" trackerKey={`${tracker.slot}:${tracker.generation}`} />
@@ -254,6 +278,7 @@ export function App(props: AppProps) {
           id={dongleId}
           store={store}
           router={router}
+          source={dongleDetailSource}
           charts={DongleDiagnosticScopes}
         />
       );

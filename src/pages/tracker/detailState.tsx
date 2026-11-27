@@ -1,7 +1,7 @@
 import { cleanup, effect, signal, Text, type JSX } from "nsh";
 import type { Bone, Stop, TrackerSummary, Translate } from "../../store";
 
-/** Receives compact Rust-prepared plot slices only while the owning page is mounted. */
+/** Time span of the live diagnostic history retained while the page is mounted. */
 export type DetailWindow = 10 | 30 | 60;
 
 export interface DiagnosticSlotProps<T> {

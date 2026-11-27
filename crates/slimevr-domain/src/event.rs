@@ -182,11 +182,43 @@ pub enum Command {
         tracker: TrackerKey,
         mounting: Rotation<SensorSpace, BoneSpace>,
     },
+    ManualMountingAtEpoch {
+        tracker: TrackerKey,
+        epoch: ProfileEpoch,
+        mounting: Rotation<SensorSpace, BoneSpace>,
+    },
     ForgetDevice {
         hardware_id: HardwareTrackerId,
     },
     AllowWifiDevice {
         mac_or_host: Box<str>,
+    },
+    ForgetWifiDevice {
+        mac_or_host: Box<str>,
+    },
+    RenameDongle {
+        id: Box<str>,
+        name: Option<Box<str>>,
+    },
+    SetTrackerMagnetometer {
+        id: Box<str>,
+        enabled: bool,
+    },
+    SetEngineSetting {
+        key: Box<str>,
+        json: Box<str>,
+    },
+    SetChecklistMuted {
+        step: Box<str>,
+        muted: bool,
+    },
+    CreateProfile {
+        user: bool,
+        name: Box<str>,
+    },
+    DeleteProfile {
+        user: bool,
+        name: Box<str>,
     },
     Reset(ResetKind),
     SetPauseTracking(bool),

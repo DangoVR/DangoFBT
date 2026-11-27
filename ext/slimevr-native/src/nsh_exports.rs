@@ -18,7 +18,10 @@ use slimevr_domain::{
     ActiveStatus, Bone, Command, CommandReceipt, EphemeralOrigin, HardwareTrackerId, ProfileEpoch,
     ResetKind, Revision, StayAlignedPreset, TrackerIdentity, TrackerKey, TrackerStatus,
 };
-use slimevr_state::{ConfigStore, DongleSummary, TrackerSummary};
+use slimevr_host::serial_console::{SerialConsoleManager, SerialConsoleSnapshot, SerialPortInfo};
+use slimevr_state::{
+    ChecklistStep, ConfigStore, DongleSummary, PersistentSnapshot, TrackerSummary, UiSettingValue,
+};
 
 use crate::engine_bridge::{EngineBridge, OverviewDelta, OverviewRate, SubscriptionToken};
 use crate::i18n::{FluentI18n, FluentValue, UiLocaleSpan, available_locales};
@@ -257,6 +260,12 @@ enum WireCommand {
         #[serde(deserialize_with = "Deserialize::deserialize")]
         bone: Option<WireBone>,
     },
+    SetManualMounting {
+        tracker: WireTrackerKey,
+        epoch: u64,
+        #[serde(rename = "rotationXyzw")]
+        rotation_xyzw: [f32; 4],
+    },
     SetPauseTracking {
         paused: bool,
     },
@@ -287,6 +296,14 @@ fn parse_command(value: JsonValue) -> Result<Command, String> {
             epoch: ProfileEpoch(epoch),
             bone: bone.map(|bone| bone.0),
         },
+        WireCommand::SetManualMounting { tracker, epoch, rotation_xyzw } => {
+            Command::ManualMountingAtEpoch {
+                tracker: tracker.0,
+                epoch: ProfileEpoch(epoch),
+                mounting: slimevr_domain::Rotation::try_from_xyzw(rotation_xyzw)
+                    .map_err(|err| err.to_string())?,
+            }
+        }
         WireCommand::SetPauseTracking { paused } => Command::SetPauseTracking(paused),
         WireCommand::SwitchSettingsProfile { profile } => Command::SwitchSettingsProfile(profile),
         WireCommand::SwitchUserProfile { profile } => Command::SwitchUserProfile(profile),
@@ -723,6 +740,63 @@ impl UiCommand {
     }
 }
 
+// SolarXR discriminants are not ChecklistStep::bit() positions; three additional
+// steps belong to platform integrations rather than the tracking core.
+const CHECKLIST_NAMES: [&str; 15] = [
+    ChecklistStep::TrackersRestCalibration.name(),
+    ChecklistStep::FullReset.name(),
+    ChecklistStep::VrChatSettings.name(),
+    "STEAMVR_DISCONNECTED",
+    ChecklistStep::UnassignedHmd.name(),
+    ChecklistStep::TrackerError.name(),
+    ChecklistStep::NetworkProfilePublic.name(),
+    ChecklistStep::MountingCalibration.name(),
+    ChecklistStep::FeetMountingCalibration.name(),
+    ChecklistStep::StayAlignedConfigured.name(),
+    ChecklistStep::SteamVrHandsEnabled.name(),
+    "STANDABLE_INSTALLED",
+    ChecklistStep::VrChatOscTrackingDisabled.name(),
+    ChecklistStep::MountingMethod.name(),
+    "FIRMWARE_UPDATE",
+];
+
+fn wire_object<const N: usize>(fields: [(&str, JsonValue); N]) -> JsonValue {
+    JsonValue::Object(fields.into_iter().map(|(key, value)| (key.to_owned(), value)).collect())
+}
+
+fn port_json(port: SerialPortInfo) -> JsonValue {
+    wire_object([
+        ("id", port.id.into()),
+        ("label", port.label.into()),
+        ("commands", port.commands.into()),
+    ])
+}
+
+fn serial_json(snapshot: SerialConsoleSnapshot) -> JsonValue {
+    wire_object([
+        ("ports", JsonValue::Array(snapshot.ports.into_iter().map(port_json).collect())),
+        ("selection", snapshot.selection.into()),
+        ("openedPort", snapshot.opened_port.map(port_json).into()),
+        ("lines", JsonValue::Array(snapshot.lines.into_iter().map(|(id, text)| {
+            wire_object([("id", id.to_string().into()), ("text", text.into())])
+        }).collect())),
+    ])
+}
+
+fn profile_is_user(kind: &str) -> Result<bool, String> {
+    match kind {
+        "user" => Ok(true),
+        "settings" => Ok(false),
+        _ => Err(format!("unknown profile kind: {kind}")),
+    }
+}
+
+fn include_active(profiles: &mut Vec<String>, active: &str) {
+    if let Err(index) = profiles.binary_search_by(|id| id.as_str().cmp(active)) {
+        profiles.insert(index, active.to_owned());
+    }
+}
+
 /// Native session handle bridging TSX to the in-process `slimevr-host` runtime.
 #[class]
 pub struct SlimeEngineSession {
@@ -730,6 +804,7 @@ pub struct SlimeEngineSession {
     overview: Rc<RefCell<OverviewListeners>>,
     ui: UiState,
     config: ConfigStore,
+    serial: SerialConsoleManager,
     preferences: Map<String, JsonValue>,
     ui_listeners: Rc<RefCell<BTreeMap<u64, Callback<JsonValue>>>>,
     next_listener: u64,
@@ -885,6 +960,137 @@ impl SlimeEngineSession {
         Ok(self.get_preferences())
     }
 
+    /// Returns active engine settings, available profiles and persistent checklist mutes.
+    pub fn get_engine_settings(&self) -> JsonValue {
+        let mut settings = self.config.list_settings_profiles();
+        let mut user = self.config.list_user_profiles();
+        let snapshot = match self.config_snapshot() {
+            Ok(snapshot) => snapshot,
+            Err(error) => return json!({
+                "values": {}, "profiles": { "settings": settings, "user": user },
+                "mutedChecklist": [], "error": error,
+            }),
+        };
+        include_active(&mut settings, &snapshot.global().selected_settings_profile);
+        include_active(&mut user, &snapshot.global().selected_user_profile);
+        let profile = snapshot.settings();
+        let values = profile.ui_values().map(|(key, value)| {
+            let json = match value {
+                UiSettingValue::Bool(b) => JsonValue::Bool(b),
+                UiSettingValue::Integer(n) => n.into(),
+                UiSettingValue::Decimal(n) => n.into(),
+                UiSettingValue::Text(s) => s.into(),
+            };
+            (key.to_owned(), json)
+        }).collect::<Map<_, _>>();
+        let muted = CHECKLIST_NAMES.iter().enumerate()
+            .filter_map(|(index, name)| profile.checklist_step_muted(name).then_some(index + 1))
+            .collect::<Vec<_>>();
+        wire_object([
+            ("values", JsonValue::Object(values)),
+            ("profiles", wire_object([("settings", settings.into()), ("user", user.into())])),
+            ("mutedChecklist", muted.into()),
+        ])
+    }
+
+    /// Applies a setting to the active engine profile and schedules its persistence.
+    pub fn set_engine_setting(&mut self, key: String, value: JsonValue) -> Result<JsonValue, String> {
+        self.run_command(Command::SetEngineSetting {
+            key: key.into_boxed_str(),
+            json: value.to_string().into_boxed_str(),
+        })?;
+        Ok(self.get_engine_settings())
+    }
+
+    /// Adds a default settings or user profile without activating it.
+    pub fn create_profile(&mut self, kind: String, name: String) -> Result<JsonValue, String> {
+        self.run_command(Command::CreateProfile { user: profile_is_user(&kind)?, name: name.into_boxed_str() })?;
+        Ok(self.get_engine_settings())
+    }
+
+    /// Removes an inactive profile and its backup.
+    pub fn delete_profile(&mut self, kind: String, name: String) -> Result<JsonValue, String> {
+        self.run_command(Command::DeleteProfile { user: profile_is_user(&kind)?, name: name.into_boxed_str() })?;
+        Ok(self.get_engine_settings())
+    }
+
+    /// Changes the selected settings profile's persistent mute for a SolarXR checklist step.
+    pub fn set_checklist_muted(&mut self, step: u32, muted: bool) -> Result<JsonValue, String> {
+        let name = step.checked_sub(1).and_then(|i| CHECKLIST_NAMES.get(i as usize))
+            .ok_or_else(|| format!("unknown checklist step: {step}"))?;
+        self.run_command(Command::SetChecklistMuted { step: (*name).into(), muted })?;
+        Ok(self.get_engine_settings())
+    }
+
+    /// Opens a serial console. Null selects the first recognized USB device.
+    pub fn serial_start(&mut self, selection: Option<String>, baud: u32) -> Result<JsonValue, String> {
+        self.serial.start(selection.as_deref(), baud).map(serial_json)
+    }
+
+    /// Returns current port availability and the active console's bounded line history.
+    pub fn serial_poll(&mut self) -> JsonValue {
+        serial_json(self.serial.poll())
+    }
+
+    /// Sends a supported console command to the named open port.
+    pub fn serial_send_command(&mut self, port: String, command: String) -> Result<(), String> {
+        self.serial.send_command(&port, &command)
+    }
+
+    /// Provisions Wi-Fi credentials on the selected ESP bridge.
+    pub fn serial_set_wifi(&mut self, port: String, ssid: String, password: String) -> Result<(), String> {
+        self.serial.set_wifi(&port, &ssid, &password)
+    }
+
+    /// Closes the serial port and stops its reader.
+    pub fn serial_stop(&mut self) {
+        self.serial.stop();
+    }
+
+    /// Sets the durable receiver label. Null or an empty name restores its hardware name.
+    pub fn rename_dongle(&mut self, dongle_id: String, name: Option<String>) -> Result<(), String> {
+        if dongle_id.trim().is_empty() {
+            return Err("missing dongle id".into());
+        }
+        let name = name.as_deref().map(str::trim).filter(|name| !name.is_empty()).map(Box::from);
+        self.run_command(Command::RenameDongle { id: dongle_id.into_boxed_str(), name })
+    }
+
+    /// Returns saved per-device labels and per-tracker magnetometer overrides.
+    pub fn get_device_metadata(&self) -> JsonValue {
+        let snapshot = match self.config_snapshot() {
+            Ok(snapshot) => snapshot,
+            Err(error) => return json!({ "dongles": {}, "trackers": {}, "error": error }),
+        };
+        let devices = snapshot.devices();
+        let dongles: Map<_, _> = devices.dongles.iter().map(|(id, d)| {
+            (id.clone(), json!({ "customName": d.custom_name }))
+        }).collect();
+        let trackers: Map<_, _> = devices.trackers.iter().map(|(id, t)| {
+            (id.clone(), json!({
+                "customName": t.custom_name, "allowMag": t.mag_enabled,
+                "mountingOrientation": t.mounting_orientation,
+            }))
+        }).collect();
+        wire_object([("dongles", JsonValue::Object(dongles)), ("trackers", JsonValue::Object(trackers))])
+    }
+
+    /// Sets a persistent tracker-specific magnetometer preference.
+    pub fn set_tracker_magnetometer(&mut self, persistent_id: String, enabled: bool) -> Result<(), String> {
+        if persistent_id.trim().is_empty() {
+            return Err("missing tracker id".into());
+        }
+        self.run_command(Command::SetTrackerMagnetometer { id: persistent_id.into_boxed_str(), enabled })
+    }
+
+    /// Forgets a Wi-Fi tracker device, including all of its sensors and saved approval.
+    pub fn forget_wifi_device(&mut self, mac_or_host: String) -> Result<(), String> {
+        if mac_or_host.trim().is_empty() {
+            return Err("missing Wi-Fi device id".into());
+        }
+        self.run_command(Command::ForgetWifiDevice { mac_or_host: mac_or_host.into_boxed_str() })
+    }
+
     /// Opens the configuration directory in the system file manager.
     ///
     /// # Errors
@@ -949,6 +1155,7 @@ impl SlimeEngineSession {
             overview: Rc::new(RefCell::new(OverviewListeners::new(bridge))),
             ui,
             config,
+            serial: SerialConsoleManager::default(),
             preferences,
             ui_listeners: Rc::default(),
             next_listener: 0,
@@ -956,6 +1163,19 @@ impl SlimeEngineSession {
             bvh_revision: None,
             presenter: ViewportPresenter::default(),
         }
+    }
+
+    fn config_snapshot(&self) -> Result<PersistentSnapshot, String> {
+        if let Some(engine) = self.overview.borrow().bridge.engine() {
+            Ok(engine.persistent_snapshot())
+        } else {
+            self.config.load().map_err(|err| err.to_string())
+        }
+    }
+
+    fn run_command(&self, command: Command) -> Result<(), String> {
+        let ticket = self.overview.borrow().bridge.dispatch_command(command).map_err(|err| err.to_string())?;
+        ticket.wait_blocking().map(|_| ()).map_err(|err| err.to_string())
     }
 
     fn apply_preferences(&mut self) {
@@ -1142,6 +1362,12 @@ mod tests {
             assert!(matches!(assign, Command::AssignTracker { tracker, epoch: ProfileEpoch(10), bone }
                 if tracker.slot == 3 && tracker.generation.get() == 8 && bone == expected));
         }
+        let mounting = parse(json!({
+            "kind":"SetManualMounting", "tracker":{"slot":4,"generation":2},
+            "epoch":9, "rotationXyzw":[0.0,1.0,0.0,0.0],
+        }));
+        assert!(matches!(mounting, Command::ManualMountingAtEpoch { tracker, epoch: ProfileEpoch(9), mounting }
+            if tracker.slot == 4 && tracker.generation.get() == 2 && mounting.xyzw() == [0.0, 1.0, 0.0, 0.0]));
         assert!(matches!(parse(json!({ "kind": "SetPauseTracking", "paused": true })), Command::SetPauseTracking(true)));
         assert!(matches!(parse(json!({ "kind": "SwitchSettingsProfile", "profile": "tracking" })), Command::SwitchSettingsProfile(profile) if &*profile == "tracking"));
         assert!(matches!(parse(json!({ "kind": "SwitchUserProfile", "profile": "sam" })), Command::SwitchUserProfile(profile) if &*profile == "sam"));
@@ -1208,6 +1434,73 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn active_engine_settings_profiles_and_devices_round_trip() {
+        use slimevr_host::{HostOptions, RunningServer};
+        let directory = TestConfigDir::new();
+        let server = RunningServer::start(HostOptions {
+            config_dir: directory.0.clone(), udp_tracker_port: 0, solarxr_ws_port: None,
+            enable_desktop_ipc: false, enable_hid: false, auto_allow_unknown_udp: false,
+            enable_oscquery: false,
+        }).unwrap();
+        let ingress = server.mint_ingress(slimevr_domain::TransportOrigin::HidV3);
+        let session_id = ingress.open_session().unwrap();
+        ingress.push_lifecycle(slimevr_domain::IngressEvent::DongleAttached {
+            session: session_id,
+            dongle: slimevr_domain::DongleId("rx1".into()),
+            firmware: "1.0.0".into(),
+        }).unwrap();
+        ingress.push_lifecycle(slimevr_domain::IngressEvent::TrackerRegistered {
+            channel: slimevr_domain::LiveChannel {
+                session: session_id,
+                channel: slimevr_domain::ChannelIndex(0),
+            },
+            identity: slimevr_domain::TrackerIdentity::Persistent(
+                slimevr_domain::HardwareTrackerId::HidRadioV3 {
+                    hardware_id: [0, 1, 2, 3, 4, 5, 6, 7],
+                },
+            ),
+            meta: slimevr_domain::TrackerHardwareMeta {
+                imu_type: 1,
+                board_type: 1,
+                mcu_type: 1,
+                firmware: "1.0.0".into(),
+                intended_role: None,
+                reliable_reference: false,
+                has_mag: true,
+            },
+        }).unwrap();
+        let mut session = SlimeEngineSession::with_bridge(
+            EngineBridge::new(server.handle()), None, ConfigStore::new(&directory.0),
+        );
+        assert_eq!(session.get_engine_settings()["profiles"], json!({ "user":["default"], "settings":["default"] }));
+        let update = session.set_engine_setting("smoothingStrength".into(), json!(0.75)).unwrap();
+        assert_eq!(update["values"]["smoothingStrength"], json!(0.75));
+        assert!(session.set_engine_setting("floorClip".into(), json!("yes")).is_err());
+        for kind in ["settings", "user"] {
+            let created = session.create_profile(kind.into(), "studio".into()).unwrap();
+            assert_eq!(created["profiles"][kind], json!(["default", "studio"]));
+            assert!(session.create_profile(kind.into(), "studio".into()).is_err());
+            assert!(session.delete_profile(kind.into(), "default".into()).is_err());
+            let deleted = session.delete_profile(kind.into(), "studio".into()).unwrap();
+            assert_eq!(deleted["profiles"][kind], json!(["default"]));
+        }
+        assert_eq!(session.set_checklist_muted(7, true).unwrap()["mutedChecklist"], json!([7]));
+        assert_eq!(session.set_checklist_muted(7, false).unwrap()["mutedChecklist"], json!([]));
+        session.set_checklist_muted(15, true).unwrap();
+        assert!(session.set_checklist_muted(0, true).is_err());
+        session.rename_dongle("rx1".into(), Some("Desk".into())).unwrap();
+        session.set_tracker_magnetometer("hid:0001020304050607".into(), false).unwrap();
+        let metadata = session.get_device_metadata();
+        assert_eq!(metadata["dongles"]["rx1"]["customName"], "Desk");
+        assert_eq!(metadata["trackers"]["hid:0001020304050607"]["allowMag"], false);
+        server.shutdown().unwrap();
+        let restored = directory.session();
+        assert_eq!(restored.get_device_metadata(), metadata);
+        assert_eq!(restored.get_engine_settings()["mutedChecklist"], json!([15]));
+        assert_eq!(restored.get_engine_settings()["values"]["smoothingStrength"], json!(0.75));
     }
 
     #[test]

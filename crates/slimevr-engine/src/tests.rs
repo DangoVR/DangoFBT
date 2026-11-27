@@ -16,7 +16,7 @@ use crate::{
 };
 
 #[derive(Default)]
-struct Collect {
+pub(crate) struct Collect {
     poses: Vec<PoseFrame>,
     bvh: Vec<u64>,
     effects: Vec<EngineEffect>,
@@ -579,6 +579,66 @@ fn sample_updates_axis_telemetry_rate_and_stay_aligned_lock() {
 }
 
 #[test]
+fn device_preferences_apply_to_live_hardware_without_an_existing_config() {
+    let mut core = engine();
+    let mut out = Collect::default();
+    let mut ring = AdmissionRing::new(16, 4);
+    let channel = channel(1, 0);
+    let id = HardwareTrackerId::HidRadio {
+        wireless_addr: [1; 6],
+    };
+    let dongle = DongleId("serial-1".into());
+    admit(&mut ring, 0, open(channel, TransportOrigin::HidLegacy));
+    admit(
+        &mut ring,
+        0,
+        WorldInput::Ingress(IngressEvent::DongleAttached {
+            session: channel.session,
+            dongle: dongle.clone(),
+            firmware: "".into(),
+        }),
+    );
+    admit(&mut ring, 0, registered(channel, id.clone(), None));
+    let rename = Command::RenameDongle {
+        id: dongle.0.clone(),
+        name: Some("waist".into()),
+    };
+    let mag = Command::SetTrackerMagnetometer {
+        id: id.to_string().into(),
+        enabled: false,
+    };
+    for (i, cmd) in [rename.clone(), mag.clone(), rename, mag]
+        .into_iter()
+        .enumerate()
+    {
+        admit(&mut ring, 0, command(i as u64 + 1, cmd));
+    }
+    core.advance(ring.seal(ms(0)), &mut out);
+    let saves: Vec<_> = out
+        .effects
+        .iter()
+        .filter_map(|effect| match effect {
+            EngineEffect::ScheduleSave { snapshot, .. } => Some(snapshot),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(saves.len(), 2);
+    assert_eq!(
+        saves[1]
+            .devices()
+            .dongle(&dongle)
+            .unwrap()
+            .custom_name
+            .as_deref(),
+        Some("waist")
+    );
+    assert_eq!(
+        saves[1].devices().tracker(&id).unwrap().mag_enabled,
+        Some(false)
+    );
+}
+
+#[test]
 fn assignment_and_mounting_persist_without_accepting_stale_profile_epoch() {
     let mut core = engine();
     let mut out = Collect::default();
@@ -621,6 +681,18 @@ fn assignment_and_mounting_persist_without_accepting_stale_profile_epoch() {
             },
         ),
     );
+    admit(
+        &mut ring,
+        1,
+        command(
+            4,
+            Command::ManualMountingAtEpoch {
+                tracker,
+                epoch: ProfileEpoch(1),
+                mounting: Rotation::IDENTITY,
+            },
+        ),
+    );
     core.advance(ring.seal(ms(1)), &mut out);
     assert_eq!(
         core.project_overview().trackers[0].assigned_bone,
@@ -641,6 +713,10 @@ fn assignment_and_mounting_persist_without_accepting_stale_profile_epoch() {
     assert!(out.effects.iter().any(|effect| matches!(
         effect,
         EngineEffect::CommandReply { ticket_id, result: Err(CommandError::StaleEpoch) } if ticket_id.get() == 3
+    )));
+    assert!(out.effects.iter().any(|effect| matches!(
+        effect,
+        EngineEffect::CommandReply { ticket_id, result: Err(CommandError::StaleEpoch) } if ticket_id.get() == 4
     )));
 }
 

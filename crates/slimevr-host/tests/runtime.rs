@@ -224,6 +224,109 @@ fn applies_tracking_commands_publishes_pose_and_flushes_on_shutdown() {
 }
 
 #[test]
+fn edits_settings_and_profiles_without_racing_the_debounced_save() {
+    let dir = TempDir::new();
+    let server = RunningServer::start(dir.options()).unwrap();
+    let engine = server.handle();
+    let submit = |cmd| engine.submit(cmd).unwrap().wait_blocking();
+    let store = ConfigStore::new(dir.path());
+    let setting = |json: &str| Command::SetEngineSetting {
+        key: "smoothingStrength".into(),
+        json: json.into(),
+    };
+    let create = |user, name: &str| Command::CreateProfile {
+        user,
+        name: name.into(),
+    };
+    let delete = |user, name: &str| Command::DeleteProfile {
+        user,
+        name: name.into(),
+    };
+    let mute = |step: &str, muted| Command::SetChecklistMuted {
+        step: step.into(),
+        muted,
+    };
+
+    assert!(matches!(
+        submit(setting("0.7")),
+        Ok(CommandReceipt::Applied { .. })
+    ));
+    assert!(matches!(
+        submit(setting("0.7")),
+        Ok(CommandReceipt::Unchanged { .. })
+    ));
+    assert!(submit(setting("false")).is_err());
+    assert!(submit(mute("FULL_RESET", true)).is_err());
+    assert!(submit(mute("UNASSIGNED_HMD", true)).is_ok());
+    assert!(
+        engine
+            .persistent_snapshot()
+            .settings()
+            .checklist_step_muted("UNASSIGNED_HMD")
+    );
+    assert!(submit(mute("UNASSIGNED_HMD", false)).is_ok());
+    assert!(
+        !engine
+            .persistent_snapshot()
+            .settings()
+            .checklist_step_muted("UNASSIGNED_HMD")
+    );
+    assert!(submit(create(false, "../invalid")).is_err());
+    assert!(submit(create(false, "alternate")).is_ok());
+    assert!(
+        store
+            .list_settings_profiles()
+            .iter()
+            .any(|name| name == "alternate")
+    );
+    assert!(submit(create(false, "alternate")).is_err());
+    assert!(submit(Command::SwitchSettingsProfile("alternate".into())).is_ok());
+    assert_eq!(
+        engine
+            .persistent_snapshot()
+            .settings()
+            .skeleton_ratio("smoothingStrength"),
+        0.15
+    );
+    assert!(submit(delete(false, "alternate")).is_err());
+    assert!(submit(setting("0.42")).is_ok());
+    assert!(submit(Command::SwitchSettingsProfile("default".into())).is_ok());
+    assert_eq!(
+        engine
+            .persistent_snapshot()
+            .settings()
+            .skeleton_ratio("smoothingStrength"),
+        0.7
+    );
+    assert!(submit(delete(false, "alternate")).is_ok());
+    assert!(
+        !store
+            .list_settings_profiles()
+            .iter()
+            .any(|name| name == "alternate")
+    );
+    assert!(submit(Command::SwitchSettingsProfile("alternate".into())).is_err());
+    assert!(submit(create(false, "alternate")).is_ok());
+    assert!(submit(Command::SwitchSettingsProfile("alternate".into())).is_ok());
+    assert_eq!(
+        engine
+            .persistent_snapshot()
+            .settings()
+            .skeleton_ratio("smoothingStrength"),
+        0.15
+    );
+    assert!(submit(create(true, "alternate")).is_ok());
+    assert!(submit(Command::SwitchUserProfile("alternate".into())).is_ok());
+    assert!(submit(Command::SwitchUserProfile("default".into())).is_ok());
+    assert!(submit(delete(true, "alternate")).is_ok());
+    server.shutdown().unwrap();
+    let saved = store.load().unwrap();
+    assert_eq!(saved.global().selected_settings_profile, "alternate");
+    assert_eq!(saved.global().selected_user_profile, "default");
+    assert!(!dir.path().join("user/alternate.json").exists());
+}
+
+#[test]
 fn registers_wifi_tracker_and_replies_on_the_bound_udp_port() {
     let dir = TempDir::new();
     let server = RunningServer::start(dir.options()).unwrap();
@@ -280,6 +383,10 @@ fn strict_wifi_pairing_discovery_uses_temporary_windows_and_known_devices() {
     let mut devices = DevicesConfig::default();
     devices.allow_udp_device("01:23:45:67:89:AB");
     devices.set_assignment(&"udp:01:23:45:67:89:ac:1".parse().unwrap(), Some(Bone::Hip));
+    devices.set_assignment(
+        &"udp:01:23:45:67:89:ab:17".parse().unwrap(),
+        Some(Bone::LeftFoot),
+    );
     ConfigStore::new(dir.path())
         .save(&PersistentSnapshot::from_profiles(
             Revision(0),
@@ -351,6 +458,42 @@ fn strict_wifi_pairing_discovery_uses_temporary_windows_and_known_devices() {
 
     accept(&connect(), 0xab);
     accept(&connect(), 0xac);
+    engine
+        .submit(Command::ForgetWifiDevice {
+            mac_or_host: "01:23:45:67:89:ab".into(),
+        })
+        .unwrap()
+        .wait_blocking()
+        .unwrap();
+    let saved = engine.persistent_snapshot();
+    assert!(
+        !saved
+            .devices()
+            .allowed_udp_devices
+            .contains("01:23:45:67:89:AB")
+    );
+    assert!(
+        !saved
+            .devices()
+            .trackers
+            .contains_key("udp:01:23:45:67:89:ab:17")
+    );
+    assert!(
+        saved
+            .devices()
+            .trackers
+            .contains_key("udp:01:23:45:67:89:ac:1")
+    );
+    eventually("forgotten live Wi-Fi row", || {
+        (!engine.latest_overview().trackers.iter().any(|row| {
+            matches!(&row.identity,
+                TrackerIdentity::Persistent(HardwareTrackerId::Udp { device_mac_or_host, .. })
+                    if device_mac_or_host.eq_ignore_ascii_case("01:23:45:67:89:AB")
+            )
+        }))
+        .then_some(())
+    });
+    check_denied(&connect(), 0xab);
     let specific = connect();
     let wildcard = connect();
     check_denied(&specific, 0xad);

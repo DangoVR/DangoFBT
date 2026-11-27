@@ -239,6 +239,15 @@ impl EngineBridge {
         Self::with_source(Source::Live(engine))
     }
 
+    /// Returns the attached host, if this is a live session.
+    #[must_use]
+    pub fn engine(&self) -> Option<&EngineHandle> {
+        match &self.source {
+            Source::Live(engine) => Some(engine),
+            Source::Offline(_) => None,
+        }
+    }
+
     /// Creates a read-only session driven by supplied snapshots, with no running host.
     #[must_use]
     pub fn offline(snapshot: OverviewSnapshot) -> Self {

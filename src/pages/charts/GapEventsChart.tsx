@@ -1,20 +1,9 @@
 import { Canvas, computed, signal, Text, token, View } from "nsh";
+import type { GapEvent, GapLane } from "../../store/telemetry";
 import { Card, CardTitle } from "../../ui";
 import type { ChartWindow } from "./TimeSeriesChart";
 
-export interface GapEvent {
-  /** End of the gap on the receiver's monotonic clock. */
-  readonly endMs: number;
-  readonly durationMs: number;
-  /** Zero means delayed updates, without a confirmed dropped packet. */
-  readonly packetsLost: number;
-}
-
-export interface GapLane {
-  readonly id: string;
-  readonly label: string;
-  readonly events: readonly GapEvent[];
-}
+export type { GapEvent, GapLane } from "../../store/telemetry";
 
 export interface GapEventsChartProps {
   title?: string;
@@ -178,14 +167,14 @@ export function GapEventsChart(props: GapEventsChartProps) {
             </View>
           </View>
         </View>
-        <If when={eventCount() > 0} else={<Text class="text-muted-foreground">No packet gaps in this window</Text>}>
+        <If when={eventCount() > 0} else={<Text class="text-muted-foreground">No observed gaps in this window</Text>}>
           <Text class="text-sm tabular-nums text-muted-foreground">
             {eventCount()} {eventCount() === 1 ? "gap" : "gaps"} in this window · Short bars: delayed · Tall bars: dropped
           </Text>
           <Each of={selected()} key={(row) => row.id}>
             {(row) => (
               <Text class="text-sm tabular-nums text-card-foreground">
-                {row().label}: {row().event.durationMs.toFixed(0)} ms · {row().event.packetsLost} dropped
+                {row().label}: {row().event.durationMs.toFixed(0)} ms · {row().event.packetsLost > 0 ? `${row().event.packetsLost} dropped` : "no confirmed packet loss"}
               </Text>
             )}
           </Each>

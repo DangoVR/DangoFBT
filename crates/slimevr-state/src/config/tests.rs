@@ -42,6 +42,99 @@ impl Drop for TestDir {
 }
 
 #[test]
+fn desktop_settings_round_trip_preserves_unedited_fields() {
+    let mut profile = SettingsProfile::from_json(r#"{"extra":{"keep":1}}"#).unwrap();
+    fn ui_fields(profile: &SettingsProfile) -> Object {
+        profile
+            .ui_values()
+            .map(|(key, value)| {
+                let value = match value {
+                    UiSettingValue::Bool(b) => Value::Bool(b),
+                    UiSettingValue::Decimal(n) => Value::Number(n.to_string()),
+                    UiSettingValue::Integer(n) => n.into(),
+                    UiSettingValue::Text(s) => s.into(),
+                };
+                (key.to_owned(), value)
+            })
+            .collect()
+    }
+    let baseline = ui_fields(&profile);
+    assert_eq!(baseline.len(), UI_FIELDS.len());
+    assert_eq!(baseline["vrcOscQuery"].as_bool(), Some(true));
+    for &(key, _, rule) in UI_FIELDS {
+        let mut value = match rule {
+            UiField::Flag | UiField::InvertedFlag => Value::Bool(!baseline[key].as_bool().unwrap()),
+            UiField::Decimal(..) => codec::parse_json("0.42").unwrap(),
+            UiField::Integer(_, max) => max.into(),
+            UiField::Address => "example.org".into(),
+            UiField::Choice(names) => (*names.last().unwrap()).into(),
+        };
+        if key == "mountingMethod" {
+            value = "step".into();
+        }
+        let json = codec::encode_json(&value);
+        assert!(profile.set_ui_value_json(key, &json).unwrap(), "{key}");
+        assert!(!profile.set_ui_value_json(key, &json).unwrap(), "{key}");
+        let loaded = SettingsProfile::from_json(&profile.to_json()).unwrap();
+        assert_eq!(ui_fields(&loaded)[key], value, "{key}");
+    }
+    assert_eq!(profile.mounting_method(), MountingMethod::Step);
+    assert!(profile.set_ui_value_json("vrcPortIn", "9000.0").unwrap());
+    assert_eq!(profile.field("vrcOscConfig", "portIn").as_i32(), Some(9000));
+    assert!(
+        profile
+            .field("vrcOscConfig", "useManualNetwork")
+            .as_bool()
+            .unwrap()
+    );
+    assert_eq!(profile.field("extra", "keep").as_i32(), Some(1));
+    let previous = profile.to_json();
+    for (key, bad) in [
+        ("vmcPortIn", "65536"),
+        ("floorClip", "42"),
+        ("smoothingStrength", "-1"),
+        ("mountingMethod", r#""back""#),
+        ("tapTrackerThreshold", "1.5"),
+        ("extra", "null"),
+    ] {
+        assert!(profile.set_ui_value_json(key, bad).is_err());
+    }
+    assert_eq!(profile.to_json(), previous);
+}
+
+#[test]
+fn profile_catalogue_is_sorted_and_protects_active_documents() {
+    let dir = TestDir::new();
+    let store = dir.store();
+    assert_eq!(store.list_settings_profiles(), ["default"]);
+    assert_eq!(store.list_user_profiles(), ["default"]);
+    let mut current = store.load().unwrap();
+    store.create_settings_profile("later").unwrap();
+    store.create_settings_profile("alpha").unwrap();
+    store.create_user_profile("alpha").unwrap();
+    assert_eq!(
+        store.list_settings_profiles(),
+        ["alpha", "default", "later"]
+    );
+    assert_eq!(store.list_user_profiles(), ["alpha", "default"]);
+    assert!(store.create_settings_profile("alpha").is_err());
+    assert!(store.create_user_profile("../bad").is_err());
+    assert!(store.delete_settings_profile("default").is_err());
+    store.switch_user_profile(&mut current, "alpha").unwrap();
+    assert!(store.delete_user_profile("alpha").is_err());
+    let mut changed = SettingsProfile::default();
+    changed.set_stay_aligned_enabled(true);
+    store.save_settings_profile("alpha", &changed).unwrap();
+    assert!(dir.join("settings/alpha.json.bak").exists());
+    store.delete_settings_profile("alpha").unwrap();
+    store.delete_user_profile("default").unwrap();
+    assert!(!dir.join("settings/alpha.json.bak").exists());
+    assert_eq!(store.list_settings_profiles(), ["default", "later"]);
+    assert_eq!(store.list_user_profiles(), ["alpha"]);
+    assert!(store.delete_settings_profile("missing").is_err());
+}
+
+#[test]
 fn all_four_versioned_documents_round_trip() {
     let dir = TestDir::new();
     let store = dir.store();

@@ -268,6 +268,7 @@ pub(crate) struct World {
     devices: DevicesConfig,
     settings_profiles: BTreeMap<String, SettingsProfile>,
     user_profiles: BTreeMap<String, UserProfile>,
+    profile_edits: BTreeMap<std::num::NonZeroU64, commands::PendingProfileEdit>,
     topology: BridgeTopologyLog,
     topology_dirty: bool,
     active_inputs: u64,
@@ -291,8 +292,6 @@ pub(crate) struct World {
 impl World {
     pub(crate) fn new(snapshot: &PersistentSnapshot) -> Self {
         let revision = snapshot.revision();
-        let mut resets = ResetsManager::default();
-        resets.options.mounting_feet = snapshot.settings().reset_mounting_feet();
         Self {
             trackers: TrackerRegistry::default(),
             dongles: DongleRegistry::default(),
@@ -311,6 +310,7 @@ impl World {
             devices: snapshot.devices().clone(),
             settings_profiles: BTreeMap::new(),
             user_profiles: BTreeMap::new(),
+            profile_edits: BTreeMap::new(),
             topology: BridgeTopologyLog::new(TOPOLOGY_CAPACITY, empty_topology()),
             topology_dirty: false,
             active_inputs: 0,
@@ -324,7 +324,7 @@ impl World {
             bvh_active: false,
             next_watchdog: None,
             checklist: TrackingChecklist::default(),
-            resets,
+            resets: ResetsManager::default(),
             last_full_reset: None,
             mounting_available: false,
             reset_scratch: Vec::new(),

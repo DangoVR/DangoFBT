@@ -15,6 +15,7 @@ path = "src/bin/slimevr-server.rs"
 [features]
 default = []
 hid = ["dep:hidapi"]
+serial = ["dep:serialport"]
 
 [dependencies]
 slimevr-domain.workspace = true
@@ -23,3 +24,4 @@ slimevr-engine.workspace = true
 slimevr-protocol.workspace = true
 slimevr-solver.workspace = true
 hidapi = { version = "2.6", optional = true, default-features = false, features = ["linux-static-hidraw"] }
+serialport = { version = "4", optional = true, default-features = false }

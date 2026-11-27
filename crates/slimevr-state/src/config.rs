@@ -286,6 +286,157 @@ static DEFAULT_SETTINGS: LazyLock<Object> = LazyLock::new(|| {
     parse_object(SETTINGS_DEFAULTS).expect("the built-in settings schema is JSON")
 });
 
+/// A scalar in the flat desktop settings projection. Text borrows from the
+/// profile or from the schema's wire names.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum UiSettingValue<'a> {
+    Bool(bool),
+    Integer(i32),
+    Decimal(f64),
+    Text(&'a str),
+}
+
+// The UI uses flat keys; paths refer to validated fields in the upstream settings document.
+#[derive(Clone, Copy)]
+enum UiField {
+    Flag,
+    InvertedFlag,
+    Decimal(f64, f64),
+    Integer(i32, i32),
+    Address,
+    Choice(&'static [&'static str]),
+}
+
+const UI_FIELDS: &[(&str, &str, UiField)] = {
+    use UiField::*;
+    &[
+        (
+            "smoothingStrength",
+            "skeletonConfig.ratios.smoothingStrength",
+            Decimal(0.0, 1.0),
+        ),
+        (
+            "predictionStrength",
+            "skeletonConfig.ratios.predictionStrength",
+            Decimal(0.0, 1.0),
+        ),
+        (
+            "skatingCorrection",
+            "skeletonConfig.toggles.skatingCorrection",
+            Flag,
+        ),
+        (
+            "skatingCorrectionStrength",
+            "skeletonConfig.ratios.skatingCorrectionStrength",
+            Decimal(0.05, 1.0),
+        ),
+        ("floorClip", "skeletonConfig.toggles.floorClip", Flag),
+        ("footPlant", "skeletonConfig.toggles.footPlant", Flag),
+        ("toeSnap", "skeletonConfig.toggles.toeSnap", Flag),
+        (
+            "useTrackerPositions",
+            "skeletonConfig.toggles.useTrackerPositions",
+            Flag,
+        ),
+        ("mocapMode", "skeletonConfig.toggles.mocapMode", Flag),
+        (
+            "enforceConstraints",
+            "skeletonConfig.toggles.enforceConstraints",
+            Flag,
+        ),
+        (
+            "imputeSpineFromUpperToLower",
+            "skeletonConfig.ratios.imputeSpineFromUpperToLower",
+            Decimal(0.0, 1.0),
+        ),
+        (
+            "spineCurvature",
+            "skeletonConfig.ratios.spineCurvature",
+            Decimal(0.0, 1.0),
+        ),
+        (
+            "interpolateUpperLegsTwistWithLowerLegs",
+            "skeletonConfig.ratios.interpolateUpperLegsTwistWithLowerLegs",
+            Decimal(0.0, 1.0),
+        ),
+        ("magnetometer", "trackersConfig.globalMagEnabled", Flag),
+        (
+            "disconnectDelaySeconds",
+            "trackersConfig.timeoutDelay",
+            Decimal(0.0, 3600.0),
+        ),
+        ("trackersOverUsb", "hidConfig.trackersOverHid", Flag),
+        (
+            "fullResetDelaySeconds",
+            "trackerActionConfig.fullResetAction.delay",
+            Decimal(0.0, 60.0),
+        ),
+        (
+            "yawResetDelaySeconds",
+            "trackerActionConfig.yawResetAction.delay",
+            Decimal(0.0, 60.0),
+        ),
+        (
+            "mountingResetDelaySeconds",
+            "trackerActionConfig.mountingResetAction.delay",
+            Decimal(0.0, 60.0),
+        ),
+        (
+            "yawResetSmoothSeconds",
+            "resetsConfig.yawResetSmoothTime",
+            Decimal(0.0, 1.0),
+        ),
+        (
+            "mountingMethod",
+            "resetsConfig.mountingMethod",
+            Choice(&["pose", "step", "manual", "unknown"]),
+        ),
+        (
+            "armsMountingResetMode",
+            "resetsConfig.armsMountingResetMode",
+            Choice(&["back", "forward", "side"]),
+        ),
+        ("resetMountingFeet", "resetsConfig.resetMountingFeet", Flag),
+        ("resetHmdAttitude", "resetsConfig.resetHmdAttitude", Flag),
+        ("saveMountingReset", "resetsConfig.saveMountingReset", Flag),
+        (
+            "tapYawReset",
+            "trackerActionConfig.yawResetAction.enabled",
+            Flag,
+        ),
+        (
+            "tapFullReset",
+            "trackerActionConfig.fullResetAction.enabled",
+            Flag,
+        ),
+        (
+            "tapMountingReset",
+            "trackerActionConfig.mountingResetAction.enabled",
+            Flag,
+        ),
+        (
+            "tapTrackerThreshold",
+            "trackerActionConfig.tapsTrackersOverThreshold",
+            Integer(1, 20),
+        ),
+        ("automaticRouting", "boneRoutingConfig.automatic", Flag),
+        ("driverEnabled", "driverConfig.enabled", Flag),
+        ("driverSendVelocity", "driverConfig.sendVelocity", Flag),
+        ("vrcEnabled", "vrcOscConfig.enabled", Flag),
+        ("vrcOscQuery", "vrcOscConfig.useManualNetwork", InvertedFlag),
+        ("vrcHost", "vrcOscConfig.address", Address),
+        ("vrcPortIn", "vrcOscConfig.portIn", Integer(1, 65535)),
+        ("vrcPortOut", "vrcOscConfig.portOut", Integer(1, 65535)),
+        ("vmcEnabled", "vmcConfig.enabled", Flag),
+        ("vmcHost", "vmcConfig.address", Address),
+        ("vmcPortIn", "vmcConfig.portIn", Integer(1, 65535)),
+        ("vmcPortOut", "vmcConfig.portOut", Integer(1, 65535)),
+        ("vmcAnchorHip", "vmcConfig.anchorAtHips", Flag),
+        ("vmcMirrorTracking", "vmcConfig.mirrorTracking", Flag),
+        ("stayAlignedEnabled", "stayAlignedConfig.enabled", Flag),
+    ]
+};
+
 /// Settings profile data (`settings/<name>.json`). Accessors expose only runtime settings.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SettingsProfile {
@@ -397,6 +548,148 @@ impl SettingsProfile {
             .expect("validated UDP timeout")
     }
 
+    /// Iterates the UI fields of this profile without serializing the settings document.
+    pub fn ui_values(&self) -> impl Iterator<Item = (&'static str, UiSettingValue<'_>)> {
+        UI_FIELDS.iter().map(|&(key, path, rule)| {
+            let mut parts = path.split('.');
+            let mut value = &self.fields[parts.next().expect("settings path")];
+            for part in parts {
+                value = &value.as_object().expect("settings section")[part];
+            }
+            let wire = match (rule, value) {
+                (UiField::InvertedFlag, Value::Bool(b)) => UiSettingValue::Bool(!b),
+                (UiField::Flag, Value::Bool(b)) => UiSettingValue::Bool(*b),
+                (UiField::Integer(..), Value::Number(n)) => {
+                    UiSettingValue::Integer(n.parse().expect("validated integer"))
+                }
+                (UiField::Decimal(..), Value::Number(n)) => {
+                    UiSettingValue::Decimal(n.parse().expect("validated decimal"))
+                }
+                (UiField::Address, Value::String(address)) => UiSettingValue::Text(address),
+                (UiField::Choice(names), Value::String(stored)) => UiSettingValue::Text(
+                    names
+                        .iter()
+                        .copied()
+                        .find(|name| name.eq_ignore_ascii_case(stored))
+                        .unwrap_or(stored),
+                ),
+                _ => unreachable!("settings schema and UI field types agree"),
+            };
+            (key, wire)
+        })
+    }
+
+    fn decimal(value: &Value) -> Option<f64> {
+        match value {
+            Value::Number(n) => n.parse().ok(),
+            _ => None,
+        }
+    }
+
+    /// Applies one flat UI setting, preserving unrelated and unknown profile fields.
+    /// Returns whether the stored value changed.
+    pub fn set_ui_value_json(&mut self, key: &str, json: &str) -> Result<bool, ConfigError> {
+        let &(_, path, rule) = UI_FIELDS
+            .iter()
+            .find(|(name, _, _)| *name == key)
+            .ok_or_else(|| ConfigError::schema("unknown engine setting"))?;
+        let mut value = codec::parse_json(json)?;
+        let valid = match rule {
+            UiField::Flag => value.as_bool().is_some(),
+            UiField::InvertedFlag => {
+                value = Value::Bool(
+                    !value
+                        .as_bool()
+                        .ok_or_else(|| ConfigError::schema("expected boolean"))?,
+                );
+                true
+            }
+            UiField::Decimal(min, max) => {
+                Self::decimal(&value).is_some_and(|n| (min..=max).contains(&n))
+            }
+            UiField::Integer(min, max) => {
+                // JS has one numeric type; 9000.0 and 9000 select the same port.
+                let n = Self::decimal(&value)
+                    .filter(|n| n.fract() == 0.0 && (f64::from(min)..=f64::from(max)).contains(n))
+                    .ok_or_else(|| ConfigError::schema("expected integer in setting range"))?;
+                value = (n as i32).into();
+                true
+            }
+            UiField::Address => value
+                .as_str()
+                .is_some_and(|host| !host.is_empty() && !host.chars().any(char::is_whitespace)),
+            UiField::Choice(names) => {
+                let name = value
+                    .as_str()
+                    .filter(|name| names.contains(name))
+                    .ok_or_else(|| ConfigError::schema("unknown setting choice"))?;
+                value = Value::String(name.to_ascii_uppercase());
+                true
+            }
+        };
+        if !valid {
+            return Err(ConfigError::schema("invalid setting type or value"));
+        }
+        let mut parts = path.split('.');
+        let mut slot = self
+            .fields
+            .get_mut(parts.next().expect("settings path"))
+            .expect("settings section");
+        for part in parts {
+            slot = slot
+                .as_object_mut()
+                .and_then(|o| o.get_mut(part))
+                .expect("validated settings field");
+        }
+        let changed = if matches!(rule, UiField::Decimal(..)) {
+            Self::decimal(slot) != Self::decimal(&value)
+        } else {
+            *slot != value
+        };
+        if changed {
+            *slot = value;
+        }
+        Ok(changed)
+    }
+
+    /// Reads a built-in skeleton toggle. `key` must name a toggle in the profile schema.
+    pub fn skeleton_toggle(&self, key: &str) -> bool {
+        self.field("skeletonConfig", "toggles")
+            .as_object()
+            .expect("validated toggles")[key]
+            .as_bool()
+            .expect("validated toggle")
+    }
+
+    /// Reads a built-in skeleton ratio. `key` must name a ratio in the profile schema.
+    pub fn skeleton_ratio(&self, key: &str) -> f32 {
+        self.field("skeletonConfig", "ratios")
+            .as_object()
+            .expect("validated ratios")[key]
+            .as_f32()
+            .expect("validated ratio")
+    }
+
+    pub fn reset_hmd_attitude(&self) -> bool {
+        self.flag("resetsConfig", "resetHmdAttitude")
+    }
+
+    pub fn arms_mounting_reset_mode(&self) -> &str {
+        self.field("resetsConfig", "armsMountingResetMode")
+            .as_str()
+            .expect("validated arm pose")
+    }
+
+    /// Persistent names, including any written by a newer server.
+    pub fn muted_checklist_steps(&self) -> Vec<String> {
+        self.fields["mutedChecklistSteps"]
+            .as_array()
+            .expect("validated mute set")
+            .iter()
+            .map(|value| value.as_str().expect("validated step name").to_owned())
+            .collect()
+    }
+
     pub fn checklist_step_muted(&self, step: &str) -> bool {
         self.fields["mutedChecklistSteps"]
             .as_array()
@@ -405,13 +698,13 @@ impl SettingsProfile {
             .any(|item| item.as_str() == Some(step))
     }
 
-    pub(crate) fn mute_checklist_step(&mut self, step: &str) {
+    pub fn mute_checklist_step(&mut self, step: &str) {
         if !self.checklist_step_muted(step) {
             self.muted_steps_mut().push(step.into());
         }
     }
 
-    pub(crate) fn unmute_checklist_step(&mut self, step: &str) {
+    pub fn unmute_checklist_step(&mut self, step: &str) {
         self.muted_steps_mut()
             .retain(|item| item.as_str() != Some(step));
     }
@@ -1296,6 +1589,95 @@ impl ConfigStore {
         self.ensure_directories()?;
         let json = user.to_json().map_err(|error| error.at(&path))?;
         save_document(&path, &json, UserProfile::from_json)
+    }
+
+    pub fn list_settings_profiles(&self) -> Vec<String> {
+        self.list_profiles("settings")
+    }
+
+    pub fn list_user_profiles(&self) -> Vec<String> {
+        self.list_profiles("user")
+    }
+
+    fn list_profiles(&self, kind: &str) -> Vec<String> {
+        let mut names = Vec::new();
+        if let Ok(entries) = fs::read_dir(self.root.join(kind)) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.extension().is_some_and(|ext| ext == "json")
+                    && entry.file_type().is_ok_and(|ty| ty.is_file())
+                    && let Some(name) = path
+                        .file_stem()
+                        .and_then(|s| s.to_str())
+                        .filter(|s| safe_profile_name(s))
+                {
+                    names.push(name.to_owned());
+                }
+            }
+        }
+        if names.is_empty() {
+            names.push(DEFAULT_PROFILE.to_owned());
+        } else {
+            names.sort_unstable();
+        }
+        names
+    }
+
+    pub fn create_settings_profile(&self, name: &str) -> Result<(), ConfigError> {
+        self.ensure_new_profile("settings", name)?;
+        self.save_settings_profile(name, &SettingsProfile::default())
+    }
+
+    pub fn create_user_profile(&self, name: &str) -> Result<(), ConfigError> {
+        self.ensure_new_profile("user", name)?;
+        self.save_user_profile(name, &UserProfile::default())
+    }
+
+    fn ensure_new_profile(&self, kind: &str, name: &str) -> Result<(), ConfigError> {
+        let path = self.profile_path(kind, name)?;
+        for candidate in [&path, &backup_path(&path)] {
+            if candidate
+                .try_exists()
+                .map_err(|err| ConfigError::io(candidate, err))?
+            {
+                return Err(ConfigError::schema("profile already exists").at(&path));
+            }
+        }
+        Ok(())
+    }
+
+    pub fn delete_settings_profile(&self, name: &str) -> Result<(), ConfigError> {
+        self.delete_profile("settings", name)
+    }
+
+    pub fn delete_user_profile(&self, name: &str) -> Result<(), ConfigError> {
+        self.delete_profile("user", name)
+    }
+
+    fn delete_profile(&self, kind: &str, name: &str) -> Result<(), ConfigError> {
+        let path = self.profile_path(kind, name)?;
+        let global = read_with_backup(&self.root.join(GLOBAL_FILE), GlobalConfig::from_json)?
+            .unwrap_or_default();
+        let active = if kind == "settings" {
+            global.selected_settings_profile
+        } else {
+            global.selected_user_profile
+        };
+        if name == active || (cfg!(windows) && name.eq_ignore_ascii_case(&active)) {
+            return Err(ConfigError::schema("cannot delete the active profile").at(&path));
+        }
+        let mut removed = false;
+        for candidate in [&backup_path(&path), &path] {
+            match fs::remove_file(candidate) {
+                Ok(()) => removed = true,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => (),
+                Err(error) => return Err(ConfigError::io(candidate, error)),
+            }
+        }
+        if !removed {
+            return Err(missing_profile(&path));
+        }
+        sync_directory(path.parent().expect("profile directory"))
     }
 
     /// Flushes the old settings profile and commits the new selector only after the target is loaded.

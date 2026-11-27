@@ -1,35 +1,11 @@
 import { computed, signal, View } from "nsh";
 import type { Translate } from "../../store";
+import type { DongleTelemetry, GapLane, RadioTelemetry, TrackerTelemetry, VectorTelemetry } from "../../store/telemetry";
 import { CardTitle } from "../../ui";
-import { GapEventsChart, type GapLane } from "./GapEventsChart";
-import type { ChartSample } from "./samples";
+import { GapEventsChart } from "./GapEventsChart";
 import { ChartWindowPicker, TimeSeriesChart, type ChartSeries, type ChartWindow } from "./TimeSeriesChart";
 
-/** Rust publishes bounded, pre-decimated plot slices, sorted by monotonic timestamp. */
-export interface VectorTelemetry {
-  readonly x: readonly ChartSample[];
-  readonly y: readonly ChartSample[];
-  readonly z: readonly ChartSample[];
-}
-
-export interface RadioTelemetry {
-  readonly rssiDbm?: readonly ChartSample[];
-  /** Values are percentages (0–100), not ratios. */
-  readonly lossPct?: readonly ChartSample[];
-}
-
-export interface TrackerTelemetry extends RadioTelemetry {
-  readonly endMs: number;
-  readonly rotationDeg?: VectorTelemetry;
-  readonly accelerationMps2?: VectorTelemetry;
-  readonly gyroscopeDegPerSec?: VectorTelemetry;
-  readonly magnetometerMicrotesla?: VectorTelemetry;
-}
-
-export interface DongleTelemetry extends RadioTelemetry {
-  readonly endMs: number;
-  readonly gapLanes: readonly GapLane[];
-}
+export type { DongleTelemetry, RadioTelemetry, TrackerTelemetry, VectorTelemetry } from "../../store/telemetry";
 
 interface ScopeProps<T> {
   frame: T | null;

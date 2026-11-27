@@ -198,6 +198,18 @@ impl EngineHandle {
         (*snapshot).clone()
     }
 
+    /// Returns the latest applied configuration, without waiting for the debounced disk write.
+    #[must_use]
+    pub fn persistent_snapshot(&self) -> PersistentSnapshot {
+        self.inner
+            .control
+            .wifi_access
+            .lock()
+            .expect("Wi-Fi access lock poisoned")
+            .persisted
+            .clone()
+    }
+
     fn overview(&self) -> (Revision, Arc<OverviewSnapshot>) {
         let overview = self.inner.overview.lock().expect("overview lock poisoned");
         (overview.0, Arc::clone(&overview.1))
@@ -646,11 +658,13 @@ impl RunningServer {
             workers: Vec::with_capacity(8 + usize::from(enable_hid)),
         };
         let (saves, jobs) = mpsc::channel();
+        let (forget_wifi, forgotten_devices) = mpsc::channel();
         let (bvh, recorder) = bridges::recording_queue();
         let solver = SolverSink {
             inner: Arc::clone(&server.handle.inner),
             pose,
             saves: Some(saves),
+            forget_wifi,
             bvh,
         };
         let save_control = Arc::clone(&control);
@@ -662,7 +676,7 @@ impl RunningServer {
         let udp_ingress = server.mint_ingress(TransportOrigin::Udp);
         let udp_control = Arc::clone(&control);
         server.spawn("slimevr-udp", move || {
-            udp_server::run(udp, udp_ingress, &udp_control).map_err(Into::into)
+            udp_server::run(udp, udp_ingress, &udp_control, forgotten_devices).map_err(Into::into)
         })?;
         if let Some(ipc) = ipc {
             let control = Arc::clone(&server.handle.inner.control);
@@ -845,10 +859,21 @@ fn load_profiles<T, E>(
     Ok(())
 }
 
+enum SaveJob {
+    Snapshot(PersistentSnapshot),
+    EditProfile {
+        ticket_id: NonZeroU64,
+        user: bool,
+        create: bool,
+        name: Arc<str>,
+    },
+}
+
 struct SolverSink {
     inner: Arc<EngineShared>,
     pose: PosePool,
-    saves: Option<Sender<PersistentSnapshot>>,
+    saves: Option<Sender<SaveJob>>,
+    forget_wifi: Sender<Box<str>>,
     bvh: bridges::RecordingSink,
 }
 
@@ -882,8 +907,41 @@ impl EngineSink for SolverSink {
                     .expect("Wi-Fi access lock poisoned")
                     .persisted = snapshot.clone();
                 if let Some(saves) = &self.saves {
-                    let _ = saves.send(snapshot);
+                    let _ = saves.send(SaveJob::Snapshot(snapshot));
                 }
+            }
+            EngineEffect::EditProfile {
+                ticket_id,
+                user,
+                create,
+                name,
+            } => {
+                let job = SaveJob::EditProfile {
+                    ticket_id,
+                    user,
+                    create,
+                    name,
+                };
+                if !self
+                    .saves
+                    .as_ref()
+                    .is_some_and(|saves| saves.send(job).is_ok())
+                {
+                    self.on_effect(EngineEffect::CommandReply {
+                        ticket_id,
+                        result: Err(CommandError::ShuttingDown),
+                    });
+                }
+            }
+            EngineEffect::WifiDeviceForgotten { mac_or_host } => {
+                self.inner
+                    .control
+                    .wifi_access
+                    .lock()
+                    .expect("Wi-Fi access lock poisoned")
+                    .until
+                    .retain(|id, _| !id.eq_ignore_ascii_case(&mac_or_host));
+                let _ = self.forget_wifi.send(mac_or_host);
             }
             EngineEffect::TopologyChanged(topology) => self
                 .inner
@@ -981,40 +1039,64 @@ impl Drop for SaverExit {
     }
 }
 
-fn run_saver(
-    store: ConfigStore,
-    jobs: Receiver<PersistentSnapshot>,
-    control: Arc<Control>,
-) -> HostResult<()> {
+fn run_saver(store: ConfigStore, jobs: Receiver<SaveJob>, control: Arc<Control>) -> HostResult<()> {
     let _exit = SaverExit(Arc::clone(&control));
     let mut error = None;
     let mut carried = None;
-    while let Some(mut snapshot) = carried.take().or_else(|| jobs.recv().ok()) {
-        let cap = Instant::now() + MAX_SAVE_DELAY;
-        let mut due = Instant::now() + SAVE_DEBOUNCE;
-        while let Ok(next) = jobs.recv_timeout(due.saturating_duration_since(Instant::now())) {
-            if snapshot.global().selected_settings_profile
-                != next.global().selected_settings_profile
-                || snapshot.global().selected_user_profile != next.global().selected_user_profile
-                || Instant::now() >= cap
-            {
-                carried = Some(next);
-                break;
+    while let Some(job) = carried.take().or_else(|| jobs.recv().ok()) {
+        let outcome = match job {
+            SaveJob::Snapshot(mut snapshot) => {
+                let cap = Instant::now() + MAX_SAVE_DELAY;
+                let mut due = Instant::now() + SAVE_DEBOUNCE;
+                while let Ok(next) =
+                    jobs.recv_timeout(due.saturating_duration_since(Instant::now()))
+                {
+                    match next {
+                        SaveJob::Snapshot(newer)
+                            if newer.global().selected_settings_profile
+                                == snapshot.global().selected_settings_profile
+                                && newer.global().selected_user_profile
+                                    == snapshot.global().selected_user_profile
+                                && Instant::now() < cap =>
+                        {
+                            snapshot = newer;
+                            due = (Instant::now() + SAVE_DEBOUNCE).min(cap);
+                        }
+                        barrier => {
+                            carried = Some(barrier);
+                            break;
+                        }
+                    }
+                }
+                let result = store.save(&snapshot);
+                let ok = result.is_ok();
+                if let Err(failure) = result {
+                    error.get_or_insert(failure);
+                }
+                AsyncOutcome::ConfigSaved {
+                    durable_revision: snapshot.revision(),
+                    ok,
+                }
             }
-            snapshot = next;
-            due = (Instant::now() + SAVE_DEBOUNCE).min(cap);
-        }
-        let result = store.save(&snapshot);
-        let _ = control.admit(
-            WorldInput::AsyncCompleted(AsyncOutcome::ConfigSaved {
-                durable_revision: snapshot.revision(),
-                ok: result.is_ok(),
-            }),
-            true,
-        );
-        if let Err(failure) = result {
-            error.get_or_insert(failure);
-        }
+            SaveJob::EditProfile {
+                ticket_id,
+                user,
+                create,
+                name,
+            } => {
+                let result = match (user, create) {
+                    (true, true) => store.create_user_profile(&name),
+                    (false, true) => store.create_settings_profile(&name),
+                    (true, false) => store.delete_user_profile(&name),
+                    (false, false) => store.delete_settings_profile(&name),
+                };
+                AsyncOutcome::ProfileEdited {
+                    ticket_id,
+                    ok: result.is_ok(),
+                }
+            }
+        };
+        let _ = control.admit(WorldInput::AsyncCompleted(outcome), true);
     }
     error.map_or(Ok(()), |error| Err(error.into()))
 }
