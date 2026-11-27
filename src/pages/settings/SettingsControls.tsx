@@ -128,7 +128,7 @@ export function SettingSelect<K extends SettingKey<string>>(props: {
 }) {
   return (
     <SettingsField label={props.label}>
-      <Select class="w-48" accessibilityLabel={props.label} value={props.form.value(props.name) ?? null} items={props.items}
+      <Select class="w-48" accessibilityLabel={props.label} value={props.form.value(props.name) ?? null} items={[...props.items]}
         placeholder="Unavailable" disabled={props.disabled || props.form.disabled(props.name)}
         onChange={({ value }) => {
           const selected = props.items.find((item) => item.value === value);

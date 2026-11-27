@@ -207,7 +207,7 @@ export function BodyProportionsManualPage(props: BodyProportionsManualPageProps)
     await action.run(async () => {
       const result = await AlertDialog.show({
         title: "Reset body proportions?",
-        message: "Your custom bone lengths will be replaced by the defaults for your configured height.",
+        description: "Your custom bone lengths will be replaced by the defaults for your configured height.",
         actions: [
           { id: "cancel", label: t("step_mounting-cancel"), role: "cancel" },
           { id: "reset", label: "Reset proportions", role: "destructive" },

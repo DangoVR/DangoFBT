@@ -80,7 +80,7 @@ export function FirmwareUpdatePage(props: FirmwareUpdatePageProps) {
               </View>
             )}
           </Each>
-          <Button class="self-start" label="Queue selected updates" onPress={enqueue} disabled={ready().length === 0} loading={pending()} />
+          <Button class="self-start" label="Queue selected updates" onPress={enqueue} disabled={ready().length === 0} busy={pending()} />
         </Card>
         <If when={jobs().length > 0}>
           <View class="gap-3">

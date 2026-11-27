@@ -19,6 +19,9 @@ function trackerName(tracker: TrackerSummary, t: EngineStore["t"]): string {
     case "HidRadio": return t("onboarding-connect_tracker-tracker_mac_name", {
       suffix: identity.hardwareId.wirelessAddr.slice(-3).map((byte) => byte.toString(16).padStart(2, "0")).join(":"),
     });
+    case "HidRadioV3": return t("onboarding-connect_tracker-tracker_mac_name", {
+      suffix: identity.hardwareId.hardwareId.slice(-3).map((byte) => byte.toString(16).padStart(2, "0")).join(":"),
+    });
   }
 }
 
@@ -36,28 +39,31 @@ interface AssignmentRowProps {
 function AssignmentRow(props: AssignmentRowProps) {
   const x = createAnimatedValue(0);
   return (
-    <Button
-      onPress={props.onSelect}
+    <View
       pan={props.drag && !props.disabled ? { x } : undefined}
       onPanStart={props.drag && !props.disabled ? props.onDragStart : undefined}
       onPanEnd={props.drag ? (event) => {
         x.set(0);
         props.onDragEnd(event.cancelled ? null : { x: event.origin.x + event.translation.x, y: event.origin.y + event.translation.y });
       } : undefined}
-      icon="tracker"
-      size="lg"
-      class="justify-start"
-      variant={props.selected ? "primary" : "secondary"}
-      disabled={props.disabled}
-      accessibilityLabel={trackerName(props.tracker, props.t)}
-      selected={props.selected}
     >
-      <View class="flex-1 min-w-0 gap-1">
-        <Text class="font-semibold">{trackerName(props.tracker, props.t)}</Text>
-        <Text>{boneLabel(props.t, props.tracker.assignedBone)}</Text>
-        <TrackerStatusBadge tracker={props.tracker} t={props.t} showTelemetry={false} />
-      </View>
-    </Button>
+      <Button
+        onPress={props.onSelect}
+        icon="tracker"
+        size="lg"
+        class="justify-start"
+        variant={props.selected ? "primary" : "secondary"}
+        disabled={props.disabled}
+        accessibilityLabel={trackerName(props.tracker, props.t)}
+        selected={props.selected}
+      >
+        <View class="flex-1 min-w-0 gap-1">
+          <Text class="font-semibold">{trackerName(props.tracker, props.t)}</Text>
+          <Text>{boneLabel(props.t, props.tracker.assignedBone)}</Text>
+          <TrackerStatusBadge tracker={props.tracker} t={props.t} showTelemetry={false} />
+        </View>
+      </Button>
+    </View>
   );
 }
 
@@ -224,7 +230,7 @@ export function BodyAssignmentPage(props: { store: EngineStore; router: AppRoute
     void run(async () => {
       const contains = (rect: Awaited<ReturnType<ViewRef["measure"]>>) => rect &&
         point.x >= rect.pagePosition.x && point.y >= rect.pagePosition.y &&
-        point.x < rect.pagePosition.x + rect.bounds.width && point.y < rect.pagePosition.y + rect.bounds.height;
+        point.x < rect.pagePosition.x + rect.bounds.size.width && point.y < rect.pagePosition.y + rect.bounds.size.height;
       if (!figureViewport || !contains(await figureViewport.measure()) || !mounted) return;
       const measured = await Promise.all([...dropTargets].map(async ([ref, bone]) => ({ ref, bone, rect: await ref.measure() })));
       const part = measured.find((target) => dropTargets.has(target.ref) && contains(target.rect));
@@ -388,7 +394,7 @@ export function BodyAssignmentPage(props: { store: EngineStore; router: AppRoute
           </Sheet>
         </If>
       </View>
-      <If when={wide() && dragName() && dragPoint()}>
+      <If when={wide() && dragName() ? dragPoint() : null}>
         {(point) => (
           <View class="absolute z-50 max-w-xs pointer-events-none" accessible={false} style={{ left: point().x + 12, top: point().y + 12 }}>
             <Badge label={dragName() ?? ""} />

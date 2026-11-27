@@ -32,8 +32,8 @@ export type Bone = "Head" | "Neck" | "UpperChest" | "LowerChest" | "UpperWaist" 
 export type HardwareTrackerId =
   | { readonly kind: "Udp"; readonly deviceMacOrHost: string; readonly sensorIndex: number }
   | { readonly kind: "HidRadio"; readonly wirelessAddr: readonly [number, number, number, number, number, number] }
+  | { readonly kind: "HidRadioV3"; readonly hardwareId: readonly [number, number, number, number, number, number, number, number] }
   | { readonly kind: "Driver"; readonly hardwareId: string };
-
 export type TrackerIdentity =
   | { readonly kind: "Persistent"; readonly hardwareId: HardwareTrackerId }
   | { readonly kind: "Ephemeral"; readonly origin: "VrChatOsc" | "Vmc" | "SessionOnlyHardware"; readonly name: string };

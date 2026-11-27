@@ -75,7 +75,7 @@ function ProfilePicker(props: SettingsFormProps & { kind: ProfileKind }) {
         <SettingsError message={action.error()} />
         <View class="flex-row flex-wrap justify-end gap-2">
           <Button variant="ghost" label="Cancel" onPress={() => createOpen.set(false)} disabled={action.pending()} />
-          <Button label="Create" onPress={create} disabled={!draft().trim() || duplicate()} loading={action.pending()} />
+          <Button label="Create" onPress={create} disabled={!draft().trim() || duplicate()} busy={action.pending()} />
         </View>
       </Dialog>
     </SettingsGroup>
@@ -242,8 +242,8 @@ function ShortcutRecorder(props: { shortcut: Shortcut; settings: NonNullable<Set
           }
           const modifiers = event.modifiers;
           batch(() => {
-            keys.set([...(modifiers.ctrl ? ["CTRL"] : []), ...(modifiers.alt ? ["ALT"] : []),
-              ...(modifiers.shift ? ["SHIFT"] : []), ...(modifiers.cmd ? ["SUPER"] : []), main]);
+            keys.set([...(modifiers.control ? ["CTRL"] : []), ...(modifiers.alt ? ["ALT"] : []),
+              ...(modifiers.shift ? ["SHIFT"] : []), ...(modifiers.platform ? ["SUPER"] : []), main]);
             armed.set(false);
             keyError.set(null);
           });
@@ -267,7 +267,7 @@ function ShortcutRecorder(props: { shortcut: Shortcut; settings: NonNullable<Set
       <SettingsError message={keyError() ?? action.error()} />
       <View class="flex-row flex-wrap justify-end gap-2">
         <Button variant="ghost" label="Cancel" disabled={action.pending()} onPress={() => props.onClose()} />
-        <Button label="Save shortcut" disabled={delay() === null} loading={action.pending()} onPress={save} />
+        <Button label="Save shortcut" disabled={delay() === null} busy={action.pending()} onPress={save} />
       </View>
     </Dialog>
   );

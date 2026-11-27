@@ -1,5 +1,6 @@
-import { computed, mount, nativeComponent, onCleanup, signal, Text, View } from "nsh";
+import { cleanup, computed, mount, nativeComponent, signal, Text, View } from "nsh";
 import { Window } from "nsh/desktop";
+import { NativeI18n } from "slimevr-native";
 import {
   createEngineStore,
   createRouter,
@@ -8,6 +9,7 @@ import {
   type RouteId,
   type SlimeNativeBridge,
   type TrackerKey,
+  type UiLocaleSpan,
   type UiState,
 } from "./src/store";
 import { MainLayout } from "./src/pages/shell";
@@ -31,8 +33,7 @@ import { DongleDiagnosticScopes, TrackerDiagnosticScopes } from "./src/pages/cha
 import { SettingsRouter } from "./src/pages/settings";
 import { FirmwareToolPage, FirmwareUpdatePage } from "./src/pages/firmware";
 import { applySlimeTheme } from "./src/themes/presets";
-import { registerAccessibilityFonts } from "./src/themes/fonts";
-
+import "./src/themes/fonts";
 /**
  * Native 3D viewport backed directly in Rust (`ext/slimevr-native` + `crates/slimevr-viewport`).
  * High-rate 61-bone poses flow directly from `slimevr-host` to `wgpu` in Rust without crossing JS.
@@ -84,11 +85,12 @@ function createFallbackBridge(): SlimeNativeBridge {
     dispatchCommand() {
       return Promise.reject(new Error("Native SlimeVR engine is not attached in this session."));
     },
-    format(_locale, key) {
-      return key;
+    format(locale, key, args) {
+      return NativeI18n.format(locale, key, args ?? null);
     },
-    formatRich(_locale, key) {
-      return [{ kind: "Text", text: key }];
+    formatRich(locale, key, args) {
+      const spans = NativeI18n.formatRich(locale, key, args ?? null);
+      return Array.isArray(spans) ? (spans as readonly UiLocaleSpan[]) : [{ kind: "Text", text: key }];
     },
   };
 }
@@ -114,14 +116,12 @@ export interface AppProps {
 }
 
 export function App(props: AppProps) {
-  registerAccessibilityFonts();
   const store: EngineStore = createEngineStore(props.bridge ?? createFallbackBridge());
   const router = createRouter(props.initialRoute ?? "/", props.initialWidth);
   const manualMountingTracker = signal<TrackerKey | undefined>(undefined);
 
   applySlimeTheme(store.themeId());
-  onCleanup(() => store.dispose());
-
+  cleanup(() => store.dispose());
   const currentRoute = () => router.route();
   const isOnboarding = computed(() => currentRoute().startsWith("/onboarding"));
   const isSettings = computed(() => currentRoute().startsWith("/settings"));
@@ -137,7 +137,7 @@ export function App(props: AppProps) {
       case "/onboarding/trackers-assign":
         return <BodyAssignmentPage store={store} router={router} />;
       case "/onboarding/firmware-tool":
-        return <FirmwareToolPage store={store} router={router} />;
+        return <FirmwareToolPage />;
       case "/onboarding/mounting/auto":
         return <AutoMountingPage store={store} router={router} onBack={handoff.back} onNext={handoff.next} />;
       case "/onboarding/mounting/step":
@@ -197,7 +197,7 @@ export function App(props: AppProps) {
           store={store}
           router={router}
           stayAlignedSlot={() => <StayAlignedPage store={store} />}
-          firmwareToolSlot={() => <FirmwareToolPage store={store} router={router} />}
+          firmwareToolSlot={() => <FirmwareToolPage />}
         />
       );
     }
@@ -238,7 +238,7 @@ export function App(props: AppProps) {
       case "/checklist":
         return <ChecklistPage store={store} router={router} />;
       case "/firmware-update":
-        return <FirmwareUpdatePage store={store} router={router} />;
+        return <FirmwareUpdatePage />;
       default:
         return (
           <View class="flex-1 items-center justify-center p-6">

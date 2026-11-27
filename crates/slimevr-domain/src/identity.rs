@@ -17,6 +17,10 @@ pub enum HardwareTrackerId {
         /// Six address bytes in display order (most significant first).
         wireless_addr: [u8; 6],
     },
+    HidRadioV3 {
+        /// Eight-byte HID v3 persistent hardware ID (`hid:<16 uppercase hex digits>`).
+        hardware_id: [u8; 8],
+    },
     Driver {
         hardware_id: Box<str>,
     },
@@ -34,6 +38,13 @@ impl fmt::Display for HardwareTrackerId {
                 // `hid/packets-legacy.kt` uses `%012X` for its decoded 48-bit address.
                 let [a, b, c, d, e, f] = *wireless_addr;
                 write!(formatter, "hid:{a:02X}{b:02X}{c:02X}{d:02X}{e:02X}{f:02X}")
+            }
+            Self::HidRadioV3 { hardware_id } => {
+                let [a, b, c, d, e, f, g, h] = *hardware_id;
+                write!(
+                    formatter,
+                    "hid:{a:02X}{b:02X}{c:02X}{d:02X}{e:02X}{f:02X}{g:02X}{h:02X}"
+                )
             }
             Self::Driver { hardware_id } => write!(formatter, "driver:{hardware_id}"),
         }
@@ -90,10 +101,15 @@ impl FromStr for HardwareTrackerId {
                     sensor_index,
                 })
             }
-            "hid" => Ok(Self::HidRadio {
-                wireless_addr: parse_hex_address(data.as_bytes())
-                    .ok_or(Error::InvalidHidAddress)?,
-            }),
+            "hid" => {
+                if let Some(wireless_addr) = parse_hex_address(data.as_bytes()) {
+                    Ok(Self::HidRadio { wireless_addr })
+                } else if let Some(hardware_id) = parse_hex_address_8(data.as_bytes()) {
+                    Ok(Self::HidRadioV3 { hardware_id })
+                } else {
+                    Err(Error::InvalidHidAddress)
+                }
+            }
             "driver" => {
                 if data.is_empty() || data.trim() != data || data.chars().any(char::is_control) {
                     return Err(Error::InvalidDriverId);
@@ -154,6 +170,23 @@ fn parse_hex_address(bytes: &[u8]) -> Option<[u8; 6]> {
     Some(result)
 }
 
+fn parse_hex_address_8(bytes: &[u8]) -> Option<[u8; 8]> {
+    let stride = match bytes.len() {
+        16 => 2,
+        23 => 3,
+        _ => return None,
+    };
+    let mut result = [0; 8];
+    for (i, pair) in bytes.chunks(stride).enumerate() {
+        if pair.len() == 3 && pair[2] != b':' {
+            return None;
+        }
+        let high = hex_nibble(pair[0])?;
+        let low = hex_nibble(pair[1])?;
+        result[i] = high << 4 | low;
+    }
+    Some(result)
+}
 fn hex_nibble(byte: u8) -> Option<u8> {
     match byte {
         b'0'..=b'9' => Some(byte - b'0'),
@@ -248,6 +281,17 @@ mod tests {
             assert_eq!(id.to_string(), "hid:00A102C304E5");
             assert_eq!(id.to_string().parse(), Ok(id));
         }
+        for text in ["hid:00:00:a1:b2:c3:d4:e5:f6", "hid:0000a1b2c3d4e5f6"] {
+            let id: HardwareTrackerId = text.parse().unwrap();
+            assert_eq!(
+                id,
+                HardwareTrackerId::HidRadioV3 {
+                    hardware_id: [0x00, 0x00, 0xa1, 0xb2, 0xc3, 0xd4, 0xe5, 0xf6],
+                }
+            );
+            assert_eq!(id.to_string(), "hid:0000A1B2C3D4E5F6");
+            assert_eq!(id.to_string().parse(), Ok(id));
+        }
         assert_eq!(
             "udp:localhost:0007"
                 .parse::<HardwareTrackerId>()
@@ -281,7 +325,6 @@ mod tests {
             "hid:01-23-45-67-89-ab",
             "hid:0123456789gX",
             "hid:0123456789é",
-            "hid:0000A1B2C3D4E5F6",
             "driver:",
             "driver: x",
             "driver:x\n",

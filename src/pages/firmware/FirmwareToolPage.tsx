@@ -184,7 +184,7 @@ export function FirmwareToolPage(props: FirmwareToolPageProps) {
             <If when={catalog()?.status === "loading"}><CardDescription>Loading firmware sources…</CardDescription></If>
             <If when={catalogError()}>
               <Text class="text-sm text-destructive">{catalogError()}</Text>
-              <Button variant="secondary" class="self-start" label="Reload firmware sources" loading={busy()} onPress={refreshCatalog} />
+              <Button variant="secondary" class="self-start" label="Reload firmware sources" busy={busy()} onPress={refreshCatalog} />
             </If>
             <If when={catalog()?.status === "ready"}>
               <If when={sources().length === 0}><CardDescription>No firmware sources are available.</CardDescription></If>

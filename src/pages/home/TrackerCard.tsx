@@ -24,6 +24,7 @@ export function trackerName(tracker: TrackerSummary, details?: TrackerDetails) {
   switch (identity.hardwareId.kind) {
     case "Udp": return `${identity.hardwareId.deviceMacOrHost} · ${identity.hardwareId.sensorIndex}`;
     case "HidRadio": return identity.hardwareId.wirelessAddr.map((octet) => octet.toString(16).padStart(2, "0")).join(":").toUpperCase();
+    case "HidRadioV3": return identity.hardwareId.hardwareId.map((octet) => octet.toString(16).padStart(2, "0")).join(":").toUpperCase();
     case "Driver": return identity.hardwareId.hardwareId;
   }
 }

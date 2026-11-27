@@ -80,7 +80,8 @@ export function hardwareIdentifier(tracker: TrackerSummary): string | null {
   const id = tracker.identity.hardwareId;
   if (id.kind === "Udp") return id.deviceMacOrHost;
   if (id.kind === "Driver") return id.hardwareId;
-  return id.wirelessAddr.map((part) => part.toString(16).padStart(2, "0")).join(":").toUpperCase();
+  const bytes = id.kind === "HidRadio" ? id.wirelessAddr : id.hardwareId;
+  return bytes.map((part) => part.toString(16).padStart(2, "0")).join(":").toUpperCase();
 }
 
 export function boneLabel(t: Translate, bone: Bone | null | undefined): string {

@@ -106,7 +106,7 @@ export function LogsSettings(props: SettingsFormProps) {
       <View class="flex-row flex-wrap items-center gap-2">
         <Select class="w-40" items={levels} value={minimum() ?? "all"} accessibilityLabel="Minimum log level"
           onChange={({ value }) => minimum.set(LOG_LEVELS.find((level) => level === value) ?? null)} />
-        <Button variant="secondary" label="Export ZIP…" disabled={!props.settings?.exportLogs} loading={action.pending()}
+        <Button variant="secondary" label="Export ZIP…" disabled={!props.settings?.exportLogs} busy={action.pending()}
           onPress={() => {
             const command = props.settings?.exportLogs;
             const level = minimum();

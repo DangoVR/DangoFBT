@@ -5,9 +5,9 @@ use std::num::NonZeroU16;
 use std::time::Duration;
 
 use slimevr_domain::{
-    Bone, CaptureTime, ChannelIndex, DongleId, EphemeralOrigin, HardwareTrackerId, IngressEvent,
-    LiveChannel, MonoTime, PoseTime, RawRotation, RawSample, SessionId, TrackerHardwareMeta,
-    TrackerIdentity, TransportOrigin, Vector,
+    Bone, CaptureTime, ChannelIndex, DongleId, HardwareTrackerId, IngressEvent, LiveChannel,
+    MonoTime, PoseTime, RawRotation, RawSample, SessionId, TrackerHardwareMeta, TrackerIdentity,
+    TransportOrigin, Vector,
 };
 
 use crate::{DecodeError, tracker_axes};
@@ -535,10 +535,9 @@ impl HardwareId {
             Self::Legacy(wireless_addr) => {
                 TrackerIdentity::Persistent(HardwareTrackerId::HidRadio { wireless_addr })
             }
-            Self::V3(hardware_id) => TrackerIdentity::Ephemeral {
-                origin: EphemeralOrigin::SessionOnlyHardware,
-                name: format!("hid:{hardware_id:016X}").into_boxed_str(),
-            },
+            Self::V3(hardware_id) => TrackerIdentity::Persistent(HardwareTrackerId::HidRadioV3 {
+                hardware_id: hardware_id.to_be_bytes(),
+            }),
         }
     }
 }

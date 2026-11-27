@@ -173,8 +173,7 @@ export function QuickSearchDialog(props: QuickSearchDialogProps) {
           {(result) => (
             <Button
               variant={currentResult()?.route === result().route ? "secondary" : "ghost"}
-              accessibilityLabel={result().title}
-              accessibilityDescription={result().description}
+              accessibilityLabel={`${result().title}: ${result().description}`}
               class="justify-start"
               onPress={() => navigate(result().route)}
             >

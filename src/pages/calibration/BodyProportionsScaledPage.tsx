@@ -122,7 +122,7 @@ export function BodyProportionsScaledPage(props: BodyProportionsScaledPageProps)
     if (!props.customProportions) return true;
     const result = await AlertDialog.show({
       title: "Replace custom body proportions?",
-      message: "Scaling by height replaces your custom bone lengths with height-based proportions.",
+      description: "Scaling by height replaces your custom bone lengths with height-based proportions.",
       actions: [
         { id: "cancel", label: t("step_mounting-cancel"), role: "cancel" },
         { id: "scale", label: "Replace proportions", role: "destructive" },

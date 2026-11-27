@@ -233,6 +233,7 @@ export function ManualMountingPage(props: ManualMountingPageProps) {
     const name = identity.kind === "Ephemeral" ? identity.name
       : device?.kind === "Udp" ? `${device.deviceMacOrHost} · ${device.sensorIndex}`
       : device?.kind === "HidRadio" ? device.wirelessAddr.map((octet) => octet.toString(16).padStart(2, "0")).join(":").toUpperCase()
+      : device?.kind === "HidRadioV3" ? device.hardwareId.map((octet) => octet.toString(16).padStart(2, "0")).join(":").toUpperCase()
       : device?.hardwareId;
     return `${t(`body_part-${part}`)} · ${name ?? `Tracker ${tracker?.key.slot}`}`;
   }

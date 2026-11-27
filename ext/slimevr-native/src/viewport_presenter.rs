@@ -63,6 +63,11 @@ impl ViewportPresenter {
         self.preferences = preferences;
     }
 
+    /// Returns whether a native surface is currently attached.
+    #[must_use]
+    pub const fn is_attached(&self) -> bool {
+        self.target.is_some()
+    }
     /// Attaches a new surface, even if its dimensions match the previous surface.
     pub fn attach_surface(&mut self, target: ViewportTargetSpec) -> Generation {
         self.target = Some(target);

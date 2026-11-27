@@ -42,7 +42,8 @@ function transportOf(tracker: TrackerSummary): Transport {
     }
   }
   switch (id.hardwareId.kind) {
-    case "HidRadio": return "hid";
+    case "HidRadio":
+    case "HidRadioV3": return "hid";
     case "Udp": return "wifi";
     case "Driver": return "driver";
   }

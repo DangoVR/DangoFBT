@@ -124,6 +124,9 @@ impl TrackerFacts {
             TrackerIdentity::Persistent(HardwareTrackerId::HidRadio { .. }) => {
                 TransportOrigin::HidLegacy
             }
+            TrackerIdentity::Persistent(HardwareTrackerId::HidRadioV3 { .. }) => {
+                TransportOrigin::HidV3
+            }
             TrackerIdentity::Persistent(HardwareTrackerId::Driver { .. }) => {
                 TransportOrigin::Driver
             }
