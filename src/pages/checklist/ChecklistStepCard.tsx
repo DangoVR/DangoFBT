@@ -1,0 +1,143 @@
+import { LayoutAnimation, openUrl, reduceMotion, signal, Text, View } from "nsh";
+import type { AppRouter, EngineStore } from "../../store";
+import { Badge, Button, Card, RichLocalizedText, type Status } from "../../ui";
+import { checklistLinks, setSessionMute, type ChecklistProps, type ChecklistStepDefinition, type ChecklistStepView, type ChecklistStatus } from "./checklist";
+
+const statusLabels = {
+  checking: ["Checking", "info"],
+  clear: ["No action needed", "ok"],
+  required: ["Required", "error"],
+  blocked: ["Blocked by an earlier step", "info"],
+  warning: ["Recommended", "warning"],
+} as const satisfies Record<ChecklistStatus, readonly [string, Status]>;
+
+/** Executes the same recommendation from a full checklist row and the sidebar. */
+export function ChecklistFixButton(props: {
+  store: EngineStore;
+  router: AppRouter;
+  step: ChecklistStepDefinition;
+  primary?: boolean;
+}) {
+  const busy = signal(false);
+  const error = signal<string | null>(null);
+  async function fix() {
+    if (busy()) return;
+    const action = props.step.fix;
+    error.set(null);
+    if (action.kind === "route") {
+      props.router.navigate(action.route);
+      return;
+    }
+    busy.set(true);
+    try {
+      if (action.kind === "reset") await props.store.requestReset(action.reset);
+      else if (!(await openUrl(action.url)).opened) error.set("Couldn’t open network settings.");
+    } catch (cause) {
+      error.set(cause instanceof Error ? cause.message : "Couldn’t run this action.");
+    } finally {
+      busy.set(false);
+    }
+  }
+
+  return (
+    <View class="gap-1 self-start">
+      <Button
+        testID={`checklist-fix-${props.step.id}`}
+        class="self-start"
+        size="sm"
+        variant={props.primary ? "primary" : "secondary"}
+        label={props.store.t(props.step.fix.label)}
+        icon={props.step.fix.kind === "reset" ? "reset" : props.step.fix.kind === "system" ? "external-link" : "arrow-right"}
+        busy={busy()}
+        onPress={fix}
+      />
+      <If when={error()}>{(message) => <Text class="text-sm text-destructive">{message()}</Text>}</If>
+    </View>
+  );
+}
+
+export type ChecklistStepCardProps = ChecklistProps & { row: ChecklistStepView };
+
+/** An ordered checklist row with progress, a remedy, and per-step mute controls. */
+export function ChecklistStepCard(props: ChecklistStepCardProps) {
+  const saving = signal(false);
+  const error = signal<string | null>(null);
+  const title = () => props.store.t(props.row.step.title);
+  const actionable = () => props.row.mute === null && (props.row.status === "required" || props.row.status === "warning");
+
+  function changeSessionMute(muted: boolean) {
+    if (!reduceMotion()) LayoutAnimation.configureNext(LayoutAnimation.create(120, "easeOut", "opacity"));
+    setSessionMute(props.store, props.row.step, muted);
+  }
+
+  async function changePersistentMute(muted: boolean) {
+    const update = props.onSetPersistentMute;
+    if (!update || saving()) return;
+    const step = props.row.step;
+    const store = props.store;
+    const wasSessionMuted = props.row.mute === "session";
+    error.set(null);
+    saving.set(true);
+    try {
+      await update(step.id, muted);
+      if (muted && wasSessionMuted) setSessionMute(store, step, false);
+    } catch (cause) {
+      error.set(cause instanceof Error ? cause.message : "Couldn’t save this checklist mute.");
+    } finally {
+      saving.set(false);
+    }
+  }
+
+  return (
+    <Card testID={`checklist-step-${props.row.step.id}`} class="gap-2">
+      <View class="flex-row flex-wrap items-center justify-between gap-2">
+        <RichLocalizedText class="font-semibold" spans={props.store.tRich(props.row.step.title)} />
+        <Badge
+          label={props.row.mute === "session" ? "Muted for this session"
+            : props.row.mute === "persistent" ? "Muted permanently" : statusLabels[props.row.status][0]}
+          status={props.row.mute ? "occluded" : statusLabels[props.row.status][1]}
+        />
+      </View>
+      <RichLocalizedText
+        class="text-sm text-muted-foreground"
+        spans={props.store.tRich(props.row.step.description)}
+        externalLinks={checklistLinks}
+      />
+      <If when={actionable()}>
+        <Each of={props.row.step.instructions ?? []}>
+          {(key) => <RichLocalizedText class="text-sm text-muted-foreground" spans={props.store.tRich(key())} />}
+        </Each>
+      </If>
+      <If when={actionable() || props.row.step.ignorable}>
+        <View class="flex-row flex-wrap items-start gap-2">
+          <If when={actionable()}>
+            <ChecklistFixButton store={props.store} router={props.router} step={props.row.step} primary={props.row.status === "required"} />
+          </If>
+          <If when={props.row.step.ignorable && props.row.mute !== "persistent"}>
+            <Button
+              testID={`checklist-session-mute-${props.row.step.id}`}
+              size="sm"
+              variant="ghost"
+              label={props.row.mute === "session" ? props.store.t("vrc_config-unmute-btn") : "Mute for this session"}
+              accessibilityLabel={props.row.mute === "session" ? `Unmute ${title()}` : `Mute ${title()} for this session`}
+              disabled={saving()}
+              onPress={() => changeSessionMute(props.row.mute !== "session")}
+            />
+          </If>
+          <If when={props.row.step.ignorable && props.persistentMutedSteps !== undefined && props.onSetPersistentMute !== undefined}>
+            <Button
+              testID={`checklist-persistent-mute-${props.row.step.id}`}
+              size="sm"
+              variant="ghost"
+              label={props.row.mute === "persistent" ? props.store.t("vrc_config-unmute-btn") : "Mute permanently"}
+              accessibilityLabel={props.row.mute === "persistent" ? `Unmute ${title()}` : `Mute ${title()} permanently`}
+              busy={saving()}
+              onPress={() => changePersistentMute(props.row.mute !== "persistent")}
+            />
+          </If>
+        </View>
+      </If>
+      <If when={error()}>{(message) => <Text class="text-sm text-destructive">{message()}</Text>}</If>
+    </Card>
+  );
+}

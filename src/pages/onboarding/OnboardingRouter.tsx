@@ -1,0 +1,498 @@
+import { computed, createMotion, Image, LayoutAnimation, platform, reduceMotion, Scroll, signal, Text, View, type JSX } from "nsh";
+import logo from "../../../assets/logo.svg";
+import slimeGirl from "../../../assets/images/slime-girl.webp";
+import slimes from "../../../assets/images/slimes.webp";
+import regularTracker from "../../../assets/images/trackers/v1_2_slime.webp";
+import butterflyTracker from "../../../assets/images/trackers/butterfly_slime.webp";
+import foreheadTracker from "../../../assets/images/quiz/quiz_mocap-pos_forehead.webp";
+import faceTracker from "../../../assets/images/quiz/quiz_mocap-pos_face.webp";
+import type { AppRouter, EngineStore, OnboardingRoute, Translate } from "../../store";
+import { AlertDialog, Button, Card, CardDescription, CardHeader, CardTitle, Icon, RadioGroup, type IconName } from "../../ui";
+import { OnboardingStepper } from "./OnboardingStepper";
+import { WifiProvisioningStep, type WifiProvisioner } from "./WifiProvisioningStep";
+
+type SlimeSet = "slime-v1" | "butterfly" | "wifi-slime" | "dongle-slime";
+type Usage = "vr-gaming" | "mocap";
+type Runtime = "steamvr" | "standalone";
+type HeadTracker = "none" | "forehead" | "face";
+type Playspace = "sitting" | "standing";
+
+export type OnboardingOutcome = { readonly kind: "skipped" } | {
+  readonly kind: "completed";
+  readonly slimeSet?: SlimeSet;
+  readonly usage?: Usage;
+  readonly runtime?: Runtime;
+  readonly headTracker?: HeadTracker;
+  readonly playspace?: Playspace;
+};
+
+export type OnboardingHandoffRoute = "/onboarding/trackers-assign" | "/onboarding/firmware-tool"
+  | "/onboarding/mounting/auto" | "/onboarding/mounting/step" | "/onboarding/mounting/manual"
+  | "/onboarding/body-proportions/auto" | "/onboarding/body-proportions/manual" | "/onboarding/body-proportions/scaled";
+
+export interface OnboardingHandoff {
+  readonly route: OnboardingHandoffRoute;
+  readonly alonePage: boolean;
+  /** Continue once the delegated page's operation is complete. */
+  readonly next: () => void;
+  readonly back: () => void;
+}
+
+export interface OnboardingRouterProps {
+  store: EngineStore;
+  router: AppRouter;
+  alonePage?: boolean;
+  provisionWifi?: WifiProvisioner;
+  renderHandoff: (handoff: OnboardingHandoff) => JSX.Element;
+  renderVrmUpload?: () => JSX.Element;
+  onComplete: (outcome: OnboardingOutcome) => void | Promise<void>;
+}
+
+const setup = {
+  "/onboarding/home": [10, "onboarding-home"],
+  "/onboarding/quiz/slime-set": [20, "onboarding-quiz-slimeset-title"],
+  "/onboarding/add-trackers": [30, "onboarding-assign_trackers-no_trackers-connect"],
+  "/onboarding/connect-trackers": [40, "onboarding-connect_tracker-title"],
+  "/onboarding/dongle": [50, "onboarding-wifi_creds-dongle-title"],
+  "/onboarding/firmware-tool": [40, "settings-sidebar-firmware-tool"],
+  "/onboarding/trackers-assign": [50, "onboarding-assign_trackers-title"],
+  "/onboarding/mounting/choose": [55, "onboarding-choose_mounting"],
+  "/onboarding/mounting/auto": [60, "onboarding-automatic_mounting-title"],
+  "/onboarding/mounting/step": [60, "onboarding-step_mounting-title"],
+  "/onboarding/mounting/manual": [60, "onboarding-manual_mounting"],
+  "/onboarding/body-proportions/scaled": [70, "onboarding-user_height-title"],
+  "/onboarding/body-proportions/manual": [70, "onboarding-user_height-manual-proportions"],
+  "/onboarding/body-proportions/auto": [70, "onboarding-automatic_proportions-title"],
+  "/onboarding/quiz/usage": [80, "onboarding-quiz-usage-title"],
+  "/onboarding/quiz/runtime": [90, "onboarding-quiz-runtime-title"],
+  "/onboarding/quiz/mocap-pos": [90, "onboarding-quiz-mocap_preferences-title"],
+  "/onboarding/done": [100, "onboarding-automatic_mounting-return-home"],
+} as const satisfies Record<OnboardingRoute, readonly [number, string]>;
+
+const defaultBack: Record<Exclude<OnboardingRoute, "/onboarding/home">, OnboardingRoute> = {
+  "/onboarding/quiz/slime-set": "/onboarding/home",
+  "/onboarding/add-trackers": "/onboarding/quiz/slime-set",
+  "/onboarding/connect-trackers": "/onboarding/quiz/slime-set",
+  "/onboarding/dongle": "/onboarding/quiz/slime-set",
+  "/onboarding/firmware-tool": "/onboarding/add-trackers",
+  "/onboarding/trackers-assign": "/onboarding/connect-trackers",
+  "/onboarding/mounting/choose": "/onboarding/trackers-assign",
+  "/onboarding/mounting/auto": "/onboarding/mounting/choose",
+  "/onboarding/mounting/step": "/onboarding/mounting/choose",
+  "/onboarding/mounting/manual": "/onboarding/mounting/choose",
+  "/onboarding/body-proportions/scaled": "/onboarding/mounting/choose",
+  "/onboarding/body-proportions/manual": "/onboarding/body-proportions/scaled",
+  "/onboarding/body-proportions/auto": "/onboarding/body-proportions/manual",
+  "/onboarding/quiz/usage": "/onboarding/body-proportions/scaled",
+  "/onboarding/quiz/runtime": "/onboarding/quiz/usage",
+  "/onboarding/quiz/mocap-pos": "/onboarding/quiz/usage",
+  "/onboarding/done": "/onboarding/quiz/usage",
+};
+
+const setOptions = [
+  { value: "slime-v1", label: "regular", image: regularTracker, icon: "tracker" },
+  { value: "butterfly", label: "butterfly", image: butterflyTracker, icon: "tracker" },
+  { value: "wifi-slime", label: "wifi", image: null, icon: "wifi" },
+  { value: "dongle-slime", label: "dongle", image: null, icon: "radio" },
+] as const satisfies readonly { value: SlimeSet; label: string; image: typeof regularTracker | null; icon: IconName }[];
+
+const mountingOptions = [
+  { key: "step", route: "/onboarding/mounting/step", icon: "activity" },
+  { key: "pose", route: "/onboarding/mounting/auto", icon: "reset" },
+  { key: "manual", route: "/onboarding/mounting/manual", icon: "sliders" },
+] as const satisfies readonly { key: string; route: OnboardingRoute; icon: IconName }[];
+
+function WizardContent(props: { children?: JSX.Element; centered?: boolean }) {
+  return (
+    <Scroll class="flex-1 min-h-0">
+      <View class={`w-full max-w-3xl self-center gap-5 p-4 ${props.centered ? "items-center" : ""}`}>{props.children}</View>
+    </Scroll>
+  );
+}
+
+const WIZARD_TRANSITION_MS = 220;
+
+function StepEntrance(props: { children?: JSX.Element; enabled: boolean }) {
+  const reduced = reduceMotion();
+  const entrance = createMotion(props.enabled ? {
+    enter: reduced ? "fadeIn" : "fadeInRight",
+    duration: reduced ? 100 : WIZARD_TRANSITION_MS,
+    easing: "easeOut",
+    ignoreReduceMotion: reduced,
+  } : undefined);
+  return <View class="flex-1 min-h-0" style={entrance.style}>{props.children}</View>;
+}
+
+/** Dispatches the router's current onboarding route and owns the transient questionnaire answers. */
+export function OnboardingRouter(props: OnboardingRouterProps) {
+  const t: Translate = (key, args) => props.store.t(key, args);
+  const slimeSet = signal<SlimeSet>();
+  const usage = signal<Usage>();
+  const runtime = signal<Runtime>();
+  const hasHeadTracker = signal(true);
+  const headPlacement = signal<Exclude<HeadTracker, "none">>();
+  const playspace = signal<Playspace>();
+  const busy = signal(false);
+  const failure = signal<string | null>(null);
+  const route = computed((): OnboardingRoute | null => {
+    const current = props.router.route();
+    if (current === "/onboarding") return "/onboarding/home";
+    return Object.prototype.hasOwnProperty.call(setup, current) ? current as OnboardingRoute : null;
+  });
+  const mocapReady = () => !!playspace() && (!hasHeadTracker() || !!headPlacement());
+  const animateProgress = () => {
+    if (!props.alonePage && !reduceMotion()) {
+      LayoutAnimation.configureNext({ duration: WIZARD_TRANSITION_MS, update: { type: "easeOut" } });
+    }
+  };
+  const navigate = (next: OnboardingRoute | "/") => {
+    failure.set(null);
+    if (next !== "/") animateProgress();
+    props.router.navigate(next);
+  };
+  const back = () => {
+    const current = route();
+    failure.set(null);
+    if (props.router.canGoBack()) {
+      animateProgress();
+      if (props.router.goBack()) return;
+    }
+    if (props.alonePage && current === "/onboarding/connect-trackers") navigate("/onboarding/add-trackers");
+    else if (props.alonePage || !current || current === "/onboarding/home") navigate("/");
+    else navigate(defaultBack[current]);
+  };
+  const start = () => {
+    slimeSet.set(undefined);
+    usage.set(undefined);
+    runtime.set(undefined);
+    hasHeadTracker.set(true);
+    headPlacement.set(undefined);
+    playspace.set(undefined);
+    navigate("/onboarding/quiz/slime-set");
+  };
+  const complete = async (outcome: OnboardingOutcome) => {
+    const current = route();
+    try {
+      await props.onComplete(outcome);
+      if (route() === current) props.router.navigate("/", { replace: true });
+    } catch {
+      failure.set("Could not save setup. Try again.");
+    }
+  };
+  const finish = async () => {
+    if (busy()) return;
+    busy.set(true);
+    failure.set(null);
+    try {
+      const selectedUsage = usage();
+      await complete({ kind: "completed", slimeSet: slimeSet(), usage: selectedUsage,
+        runtime: selectedUsage === "vr-gaming" ? runtime() : undefined,
+        playspace: selectedUsage === "mocap" ? playspace() : undefined,
+        headTracker: selectedUsage === "mocap" ? (hasHeadTracker() ? headPlacement() : "none") : undefined,
+      });
+    } finally {
+      busy.set(false);
+    }
+  };
+  const skip = async () => {
+    if (busy()) return;
+    busy.set(true);
+    failure.set(null);
+    try {
+      const choice = await AlertDialog.show({
+        title: t("onboarding-skip"),
+        description: props.store.tRich("onboarding-setup_warning").map((span) => "text" in span ? span.text : span.label).join(""),
+        actions: [
+          { id: "cancel", label: t("onboarding-setup_warning-cancel"), role: "cancel" },
+          { id: "skip", label: t("onboarding-setup_warning-skip"), role: "destructive" },
+        ],
+        closeOnEscape: true,
+      });
+      if (choice.action === "skip") await complete({ kind: "skipped" });
+    } catch {
+      failure.set("Could not open the setup confirmation.");
+    } finally {
+      busy.set(false);
+    }
+  };
+  const moreSets = async () => {
+    if (busy()) return;
+    if (props.alonePage) { navigate("/"); return; }
+    busy.set(true);
+    try {
+      const choice = await AlertDialog.show({
+        title: t("onboarding-quiz-more_sets_modal-title"),
+        description: t("onboarding-quiz-more_sets_modal-desc"),
+        actions: [
+          { id: "more", label: t("onboarding-quiz-more_sets_modal-cancel"), role: "cancel" },
+          { id: "continue", label: t("onboarding-quiz-more_sets_modal-confirm") },
+        ],
+        closeOnEscape: true,
+      });
+      if (choice.action === "continue") navigate("/onboarding/trackers-assign");
+      if (choice.action === "more") navigate("/onboarding/quiz/slime-set");
+    } catch {
+      failure.set("Could not open the tracker setup confirmation.");
+    } finally {
+      busy.set(false);
+    }
+  };
+
+  const connectedAssignments = computed(() => {
+    let count = 0;
+    for (const key of props.store.trackerKeys()) {
+      const tracker = props.store.tracker(key);
+      if (!tracker || tracker.status.kind === "Disconnected") continue;
+      if (tracker.assignedBone) return true;
+      count++;
+    }
+    return count === 0;
+  });
+
+  const handoff = (current: OnboardingHandoffRoute, next: OnboardingRoute) => props.renderHandoff({
+    route: current, alonePage: !!props.alonePage, next: () => navigate(props.alonePage ? "/" : next), back,
+  });
+
+  const renderStep = (current: OnboardingRoute): JSX.Element => {
+    switch (current) {
+      case "/onboarding/home":
+        return (
+          <WizardContent centered>
+            <Image src={logo} class="size-24 object-contain" accessible={false} />
+            <Text role="header" class="text-2xl font-semibold text-foreground">{t("onboarding-home")}</Text>
+            <Button variant="primary" icon="arrow-right" label={t("onboarding-home-start")} onPress={start} />
+            <View class="w-full flex-row justify-center gap-4">
+              <Image src={slimeGirl} class="h-48 flex-1 object-contain" accessible={false} />
+              <Image src={slimes} class="h-48 flex-1 object-contain" accessible={false} />
+            </View>
+          </WizardContent>
+        );
+      case "/onboarding/quiz/slime-set":
+        return (
+          <WizardContent>
+            <Text role="header" class="text-xl font-semibold text-foreground">{t("onboarding-quiz-slimeset-title")}</Text>
+            <Text class="text-muted-foreground">{t("onboarding-quiz-slimeset-description")}</Text>
+            <Each of={[
+              { label: "official-sets", options: setOptions.slice(0, 2) },
+              { label: "thirdparty-sets", options: setOptions.slice(2) },
+            ]} key={(group) => group.label}>
+              {(group) => (
+                <View class="gap-2">
+                  <Text role="header" class="font-semibold text-foreground">{t(`onboarding-quiz-slimeset-${group().label}`)}</Text>
+                  <View class="flex-row gap-3">
+                    <Each of={group().options} key={(option) => option.value}>
+                      {(option) => (
+                        <Button
+                          class="min-w-0 flex-1 flex-col"
+                          size="lg"
+                          variant={slimeSet() === option().value ? "primary" : "secondary"}
+                          accessibilityLabel={t(`onboarding-quiz-slimeset-answer-${option().label}`)}
+                          selected={slimeSet() === option().value}
+                          onPress={() => {
+                            const value = option().value;
+                            slimeSet.set(value);
+                            navigate(value === "butterfly" || value === "dongle-slime" ? "/onboarding/dongle" : "/onboarding/connect-trackers");
+                          }}
+                        >
+                          <If when={option().image} else={<Icon name={option().icon} size={36} />}>
+                            {(src) => <Image src={src()} class="h-20 w-full object-contain" accessible={false} />}
+                          </If>
+                          <Text>{t(`onboarding-quiz-slimeset-answer-${option().label}`)}</Text>
+                        </Button>
+                      )}
+                    </Each>
+                  </View>
+                </View>
+              )}
+            </Each>
+          </WizardContent>
+        );
+      case "/onboarding/add-trackers":
+      case "/onboarding/dongle":
+        return (
+          <WizardContent>
+            <View class={current === "/onboarding/add-trackers" && props.router.breakpoints().settingsTwoColumn ? "flex-row gap-4" : "gap-4"}>
+              <If when={current === "/onboarding/add-trackers"}>
+                <Card class="flex-1">
+                  <Icon name="wifi" size={28} tone="primary" />
+                  <CardHeader>
+                    <CardTitle>{t("onboarding-wifi_creds-v2")}</CardTitle>
+                    <CardDescription>{t("onboarding-wifi_creds-description-v2")}</CardDescription>
+                  </CardHeader>
+                  <Button label={t("onboarding-wifi_creds-continue")} variant="primary" class="self-start" onPress={() => navigate("/onboarding/connect-trackers")} />
+                </Card>
+              </If>
+              <Card class="flex-1">
+                <Icon name="radio" size={28} tone="primary" />
+                <CardHeader>
+                  <CardTitle>{t("onboarding-wifi_creds-dongle-title")}</CardTitle>
+                  <CardDescription>{t("onboarding-wifi_creds-dongle-description")}</CardDescription>
+                </CardHeader>
+                <If when={current === "/onboarding/add-trackers"}>
+                  <Button label={t("onboarding-wifi_creds-dongle-continue")} variant="primary" class="self-start" onPress={() => navigate("/onboarding/dongle")} />
+                </If>
+              </Card>
+            </View>
+          </WizardContent>
+        );
+      case "/onboarding/connect-trackers":
+        return <WifiProvisioningStep store={props.store} router={props.router} provisionWifi={props.provisionWifi} />;
+      case "/onboarding/mounting/choose":
+        return (
+          <WizardContent>
+            <Text role="header" class="text-xl font-semibold text-foreground">{t("onboarding-choose_mounting")}</Text>
+            <Text class="text-muted-foreground">{t("onboarding-choose_mounting-description")}</Text>
+            <View class={props.router.breakpoints().settingsTwoColumn ? "flex-row gap-4" : "gap-4"}>
+              <Each of={mountingOptions} key={(option) => option.key}>
+                {(option) => (
+                  <Card class="flex-1 min-w-0">
+                    <Icon name={option().icon} size={28} tone="primary" />
+                    <CardHeader>
+                      <CardTitle>{t(`mounting_method-${option().key}`)}</CardTitle>
+                      <CardDescription>{t(`mounting_method-${option().key}-description`)}</CardDescription>
+                    </CardHeader>
+                    <Button label={t("mounting_method-select")} variant={option().key === "step" ? "primary" : "secondary"} class="self-start" onPress={() => navigate(option().route)} />
+                  </Card>
+                )}
+              </Each>
+            </View>
+          </WizardContent>
+        );
+      case "/onboarding/quiz/usage":
+        return (
+          <WizardContent>
+            <Text role="header" class="text-xl font-semibold text-foreground">{t("onboarding-quiz-usage-title")}</Text>
+            <Text class="text-muted-foreground">{t("onboarding-quiz-usage-description")}</Text>
+            <View class="flex-row flex-wrap gap-3">
+              <Button label={t("onboarding-quiz-usage-answer-VRC")} icon="tracker" size="lg" variant={usage() === "vr-gaming" ? "primary" : "secondary"} onPress={() => {
+                usage.set("vr-gaming");
+                navigate(platform.os === "android" ? "/onboarding/done" : "/onboarding/quiz/runtime");
+              }} />
+              <Button label={t("onboarding-quiz-usage-answer-mocap_vtubing")} icon="activity" size="lg" variant={usage() === "mocap" ? "primary" : "secondary"} onPress={() => {
+                usage.set("mocap");
+                navigate("/onboarding/quiz/mocap-pos");
+              }} />
+            </View>
+          </WizardContent>
+        );
+      case "/onboarding/quiz/runtime":
+        return (
+          <WizardContent>
+            <Text role="header" class="text-xl font-semibold text-foreground">{t("onboarding-quiz-runtime-title")}</Text>
+            <View class="flex-row flex-wrap gap-3">
+              <Each of={(["steamvr", "standalone"] as const)}>
+                {(choice) => (
+                  <Button label={t(`onboarding-quiz-runtime-answer-${choice()}`)} variant={runtime() === choice() ? "primary" : "secondary"} size="lg" onPress={() => {
+                    runtime.set(choice());
+                    navigate("/onboarding/done");
+                  }} />
+                )}
+              </Each>
+            </View>
+          </WizardContent>
+        );
+      case "/onboarding/quiz/mocap-pos":
+        return (
+          <WizardContent>
+            <Text role="header" class="text-xl font-semibold text-foreground">{t("onboarding-quiz-mocap_preferences-title")}</Text>
+            <Text class="text-muted-foreground">{t("onboarding-quiz-mocap_preferences-desc")}</Text>
+            <Text role="header" class="font-semibold text-foreground">{t("onboarding-quiz-mocap_preferences-head_tracker-title")}</Text>
+            <RadioGroup
+              value={hasHeadTracker() ? "yes" : "no"}
+              options={[
+                { value: "yes", label: t("onboarding-quiz-mocap_preferences-head_tracker-yes") },
+                { value: "no", label: t("onboarding-quiz-mocap_preferences-head_tracker-no") },
+              ]}
+              onChange={(event) => hasHeadTracker.set(event.value === "yes")}
+            />
+            <If when={props.renderVrmUpload}>
+              <Text role="header" class="font-semibold text-foreground">{t("onboarding-quiz-mocap_preferences-vrm_model-title")}</Text>
+              <Text class="text-muted-foreground">{t("onboarding-quiz-mocap_preferences-vrm_model-desc")}</Text>
+              {props.renderVrmUpload?.()}
+            </If>
+            <Text role="header" class="font-semibold text-foreground">{t("onboarding-quiz-mocap_preferences-playspace-title")}</Text>
+            <Text class="text-muted-foreground">{t("onboarding-quiz-mocap_preferences-playspace-desc")}</Text>
+            <RadioGroup
+              value={playspace() ?? null}
+              options={[
+                { value: "sitting", label: t("onboarding-quiz-mocap_preferences-playspace-sitting") },
+                { value: "standing", label: t("onboarding-quiz-mocap_preferences-playspace-standing") },
+              ]}
+              onChange={(event) => playspace.set(event.value === "standing" ? "standing" : "sitting")}
+            />
+            <If when={hasHeadTracker()}>
+              <Text role="header" class="font-semibold text-foreground">{t("onboarding-quiz-mocap_preferences-head_tracker_location-title")}</Text>
+              <View class="flex-row gap-3">
+                <Each of={[
+                  { value: "forehead", image: foreheadTracker }, { value: "face", image: faceTracker },
+                ] as const} key={(choice) => choice.value}>
+                  {(choice) => (
+                    <Button variant={headPlacement() === choice().value ? "primary" : "secondary"}
+                      class="flex-1 min-w-0 flex-col" size="lg"
+                      accessibilityLabel={t(`onboarding-quiz-mocap_preferences-head_tracker_location-${choice().value}`)}
+                      selected={headPlacement() === choice().value}
+                      onPress={() => headPlacement.set(choice().value)}>
+                      <Image src={choice().image} class="w-full h-28 object-contain" accessible={false} />
+                      <Text>{t(`onboarding-quiz-mocap_preferences-head_tracker_location-${choice().value}`)}</Text>
+                    </Button>
+                  )}
+                </Each>
+              </View>
+            </If>
+          </WizardContent>
+        );
+      case "/onboarding/done":
+        return (
+          <WizardContent centered>
+            <Icon name="check" size={44} tone="success" />
+            <Text role="header" class="text-xl font-semibold text-foreground">{t("onboarding-automatic_mounting-return-home")}</Text>
+          </WizardContent>
+        );
+      case "/onboarding/trackers-assign": return handoff(current, "/onboarding/mounting/choose");
+      case "/onboarding/mounting/auto":
+      case "/onboarding/mounting/step":
+      case "/onboarding/mounting/manual": return handoff(current, "/onboarding/body-proportions/scaled");
+      case "/onboarding/body-proportions/auto":
+      case "/onboarding/body-proportions/manual":
+      case "/onboarding/body-proportions/scaled": return handoff(current, "/onboarding/quiz/usage");
+      case "/onboarding/firmware-tool": return handoff(current, "/onboarding/add-trackers");
+    }
+  };
+
+  const next = (current: OnboardingRoute) => {
+    switch (current) {
+      case "/onboarding/dongle":
+      case "/onboarding/connect-trackers": return moreSets;
+      case "/onboarding/quiz/mocap-pos": return () => { if (mocapReady()) navigate("/onboarding/done"); };
+      case "/onboarding/trackers-assign": return props.alonePage ? () => navigate("/") : () => navigate("/onboarding/mounting/choose");
+      case "/onboarding/done": return props.alonePage ? () => navigate("/") : finish;
+      default: return undefined;
+    }
+  };
+
+  return (
+    <If when={route()}>
+      {(current) => (
+        <OnboardingStepper
+          t={t}
+          progress={setup[current()][0]}
+          title={t(setup[current()][1])}
+          alonePage={props.alonePage}
+          back={current() !== "/onboarding/home" || props.alonePage ? back : undefined}
+          next={next(current())}
+          nextLabel={current() === "/onboarding/connect-trackers" ? t("onboarding-connect_tracker-next")
+            : current() === "/onboarding/done" || (props.alonePage && current() === "/onboarding/trackers-assign") ? t("onboarding-automatic_mounting-return-home") : undefined}
+          nextDisabled={(current() === "/onboarding/quiz/mocap-pos" && !mocapReady())
+            || (current() === "/onboarding/trackers-assign" && !props.alonePage && !connectedAssignments())}
+          skip={skip}
+          busy={busy()}
+        >
+          <If when={failure()}>{(error) => <Text accessibilityLiveRegion="assertive" class="px-4 py-2 text-destructive">{error()}</Text>}</If>
+          <Each of={[current()]}>
+            {(step) => <StepEntrance enabled={!props.alonePage}>{renderStep(step())}</StepEntrance>}
+          </Each>
+        </OnboardingStepper>
+      )}
+    </If>
+  );
+}

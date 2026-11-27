@@ -1,0 +1,663 @@
+use std::collections::BTreeMap;
+use std::fmt;
+use std::num::NonZeroU64;
+
+use slimevr_domain::{
+    BONE_COUNT, Bone, DongleId, EphemeralOrigin, HardwareTrackerId, ProfileEpoch, Revision,
+    TrackerIdentity, TrackerKey, TrackerStatus, TransportOrigin,
+};
+
+use crate::{DongleSummary, MountingMethod, OverviewSnapshot, TrackerSummary};
+
+#[derive(Debug)]
+enum Entry<T> {
+    Occupied(T),
+    Vacant(Option<u32>),
+}
+
+#[derive(Debug)]
+struct Slot<T> {
+    generation: NonZeroU64,
+    entry: Entry<T>,
+}
+
+#[derive(Debug)]
+struct Arena<T> {
+    slots: Vec<Slot<T>>,
+    free: Option<u32>,
+}
+
+impl<T> Default for Arena<T> {
+    fn default() -> Self {
+        Self {
+            slots: Vec::new(),
+            free: None,
+        }
+    }
+}
+
+impl<T> Arena<T> {
+    fn insert(&mut self, make: impl FnOnce(TrackerKey) -> T) -> TrackerKey {
+        if let Some(index) = self.free {
+            let slot = &mut self.slots[index as usize];
+            let Entry::Vacant(next) = slot.entry else {
+                unreachable!("arena free list points to occupied slot {index}");
+            };
+            self.free = next;
+            let key = TrackerKey {
+                slot: index,
+                generation: slot.generation,
+            };
+            slot.entry = Entry::Occupied(make(key));
+            return key;
+        }
+        let key = TrackerKey {
+            slot: u32::try_from(self.slots.len()).expect("registry exhausted its slot index space"),
+            generation: NonZeroU64::MIN,
+        };
+        self.slots.push(Slot {
+            generation: key.generation,
+            entry: Entry::Occupied(make(key)),
+        });
+        key
+    }
+
+    fn get(&self, key: TrackerKey) -> Option<&T> {
+        let slot = self.slots.get(key.slot as usize)?;
+        match &slot.entry {
+            Entry::Occupied(value) if slot.generation == key.generation => Some(value),
+            _ => None,
+        }
+    }
+
+    fn get_mut(&mut self, key: TrackerKey) -> Option<&mut T> {
+        let slot = self.slots.get_mut(key.slot as usize)?;
+        match &mut slot.entry {
+            Entry::Occupied(value) if slot.generation == key.generation => Some(value),
+            _ => None,
+        }
+    }
+
+    fn remove(&mut self, key: TrackerKey) -> Option<T> {
+        let slot = self.slots.get_mut(key.slot as usize)?;
+        if slot.generation != key.generation || !matches!(slot.entry, Entry::Occupied(_)) {
+            return None;
+        }
+        let mut next = None;
+        // Retire a slot rather than let an ancient handle alias after generation wrap.
+        if let Some(generation) = slot.generation.checked_add(1) {
+            slot.generation = generation;
+            next = self.free.replace(key.slot);
+        }
+        match std::mem::replace(&mut slot.entry, Entry::Vacant(next)) {
+            Entry::Occupied(value) => Some(value),
+            Entry::Vacant(_) => unreachable!("slot {} was occupied", key.slot),
+        }
+    }
+
+    fn iter(&self) -> impl Iterator<Item = &T> {
+        self.slots.iter().filter_map(|slot| match &slot.entry {
+            Entry::Occupied(value) => Some(value),
+            Entry::Vacant(_) => None,
+        })
+    }
+}
+
+/// Slowly-changing tracker properties used by the checklist.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TrackerFacts {
+    pub origin: TransportOrigin,
+    pub intended_bone: Option<Bone>,
+    pub imu_type: Option<u16>,
+    pub has_position: bool,
+    pub completed_rest_calibration: Option<bool>,
+}
+
+impl TrackerFacts {
+    fn for_identity(identity: &TrackerIdentity) -> Self {
+        let origin = match identity {
+            TrackerIdentity::Persistent(HardwareTrackerId::Udp { .. })
+            | TrackerIdentity::Ephemeral {
+                origin: EphemeralOrigin::SessionOnlyHardware,
+                ..
+            } => TransportOrigin::Udp,
+            TrackerIdentity::Persistent(HardwareTrackerId::HidRadio { .. }) => {
+                TransportOrigin::HidLegacy
+            }
+            TrackerIdentity::Persistent(HardwareTrackerId::Driver { .. }) => {
+                TransportOrigin::Driver
+            }
+            TrackerIdentity::Ephemeral {
+                origin: EphemeralOrigin::VrChatOsc,
+                ..
+            } => TransportOrigin::VrChatOsc,
+            TrackerIdentity::Ephemeral {
+                origin: EphemeralOrigin::Vmc,
+                ..
+            } => TransportOrigin::Vmc,
+        };
+        Self {
+            origin,
+            intended_bone: None,
+            imu_type: None,
+            has_position: false,
+            completed_rest_calibration: None,
+        }
+    }
+}
+
+/// Reset requirements are session state, not device preferences.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CalibrationState {
+    pub needs_full_reset: bool,
+    pub needs_mounting_reset: bool,
+    pub last_mounting_method: MountingMethod,
+}
+
+impl Default for CalibrationState {
+    fn default() -> Self {
+        Self {
+            needs_full_reset: false,
+            needs_mounting_reset: false,
+            last_mounting_method: MountingMethod::Manual,
+        }
+    }
+}
+
+#[derive(Debug)]
+struct TrackerEntry {
+    summary: TrackerSummary,
+    facts: TrackerFacts,
+    calibration: CalibrationState,
+}
+
+impl TrackerEntry {
+    fn mark_in_use(&mut self, moved: bool) {
+        self.calibration.needs_full_reset = true;
+        self.calibration.needs_mounting_reset |=
+            moved || self.calibration.last_mounting_method == MountingMethod::Manual;
+    }
+}
+
+/// Borrow only telemetry; role, identity and status updates must pass through the registry.
+#[derive(Debug)]
+pub struct TrackerTelemetryMut<'a> {
+    pub row_revision: &'a mut Revision,
+    pub tps: &'a mut u16,
+    pub battery_pct: &'a mut Option<f32>,
+    pub battery_volts: &'a mut Option<f32>,
+    pub temp_c: &'a mut Option<f32>,
+    pub rssi_dbm: &'a mut Option<i8>,
+    pub ping_ms: &'a mut Option<u16>,
+    pub stay_aligned_yaw_deg: &'a mut Option<f32>,
+}
+
+/// The runtime key no longer identifies a registered tracker.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UnknownTracker(pub TrackerKey);
+
+impl fmt::Display for UnknownTracker {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "unknown tracker {}:{}", self.0.slot, self.0.generation)
+    }
+}
+
+impl std::error::Error for UnknownTracker {}
+
+/// One live row per persistent identity, with generations guarding reused slots.
+#[derive(Debug)]
+pub struct TrackerRegistry {
+    arena: Arena<TrackerEntry>,
+    hardware: BTreeMap<HardwareTrackerId, TrackerKey>,
+    assignments: [Option<TrackerKey>; BONE_COUNT],
+}
+
+impl Default for TrackerRegistry {
+    fn default() -> Self {
+        Self {
+            arena: Arena::default(),
+            hardware: BTreeMap::new(),
+            assignments: [None; BONE_COUNT],
+        }
+    }
+}
+
+impl TrackerRegistry {
+    /// Reuses the live key for a known hardware identity; ephemeral rows are distinct.
+    pub fn register(&mut self, identity: TrackerIdentity, revision: Revision) -> TrackerKey {
+        if let TrackerIdentity::Persistent(id) = &identity
+            && let Some(key) = self.by_hardware_id(id)
+        {
+            return key;
+        }
+        let durable = match &identity {
+            TrackerIdentity::Persistent(id) => Some(id.clone()),
+            TrackerIdentity::Ephemeral { .. } => None,
+        };
+        let facts = TrackerFacts::for_identity(&identity);
+        let key = self.arena.insert(|key| TrackerEntry {
+            summary: TrackerSummary {
+                key,
+                row_revision: revision,
+                identity,
+                assigned_bone: None,
+                status: TrackerStatus::Disconnected,
+                tps: 0,
+                battery_pct: None,
+                battery_volts: None,
+                temp_c: None,
+                rssi_dbm: None,
+                ping_ms: None,
+                stay_aligned_yaw_deg: None,
+            },
+            facts,
+            calibration: CalibrationState::default(),
+        });
+        if let Some(id) = durable {
+            self.hardware.insert(id, key);
+        }
+        key
+    }
+
+    pub fn by_hardware_id(&self, id: &HardwareTrackerId) -> Option<TrackerKey> {
+        self.hardware.get(id).copied()
+    }
+
+    pub fn assigned_to(&self, bone: Bone) -> Option<TrackerKey> {
+        self.assignments[bone.index()]
+    }
+
+    pub fn get(&self, key: TrackerKey) -> Option<&TrackerSummary> {
+        self.arena.get(key).map(|entry| &entry.summary)
+    }
+
+    /// Yields tracker summaries in deterministic slot order.
+    pub fn iter(&self) -> impl Iterator<Item = &TrackerSummary> {
+        self.arena.iter().map(|entry| &entry.summary)
+    }
+
+    pub fn facts(&self, key: TrackerKey) -> Option<TrackerFacts> {
+        self.arena.get(key).map(|entry| entry.facts)
+    }
+
+    pub fn set_facts(
+        &mut self,
+        key: TrackerKey,
+        facts: TrackerFacts,
+    ) -> Result<(), UnknownTracker> {
+        self.arena.get_mut(key).ok_or(UnknownTracker(key))?.facts = facts;
+        Ok(())
+    }
+
+    pub fn calibration(&self, key: TrackerKey) -> Option<CalibrationState> {
+        self.arena.get(key).map(|entry| entry.calibration)
+    }
+
+    pub fn telemetry_mut(&mut self, key: TrackerKey) -> Option<TrackerTelemetryMut<'_>> {
+        let tracker = &mut self.arena.get_mut(key)?.summary;
+        Some(TrackerTelemetryMut {
+            row_revision: &mut tracker.row_revision,
+            tps: &mut tracker.tps,
+            battery_pct: &mut tracker.battery_pct,
+            battery_volts: &mut tracker.battery_volts,
+            temp_c: &mut tracker.temp_c,
+            rssi_dbm: &mut tracker.rssi_dbm,
+            ping_ms: &mut tracker.ping_ms,
+            stay_aligned_yaw_deg: &mut tracker.stay_aligned_yaw_deg,
+        })
+    }
+
+    /// Assigns a role and returns the displaced tracker so its durable role can also be cleared.
+    pub fn assign(
+        &mut self,
+        key: TrackerKey,
+        bone: Option<Bone>,
+        revision: Revision,
+    ) -> Result<Option<TrackerKey>, UnknownTracker> {
+        let previous = self.get(key).ok_or(UnknownTracker(key))?.assigned_bone;
+        if previous == bone {
+            return Ok(None);
+        }
+        if let Some(old) = previous {
+            self.assignments[old.index()] = None;
+        }
+        let displaced = bone.and_then(|new| self.assignments[new.index()].replace(key));
+        if let Some(old) = displaced {
+            let old = self
+                .arena
+                .get_mut(old)
+                .expect("assignment index contains a live key");
+            old.summary.assigned_bone = None;
+            old.summary.row_revision = revision;
+        }
+        let entry = self
+            .arena
+            .get_mut(key)
+            .expect("the assigned tracker remains registered");
+        entry.summary.assigned_bone = bone;
+        entry.summary.row_revision = revision;
+        if bone.is_some() {
+            if entry.summary.status.is_present() {
+                entry.mark_in_use(true);
+            } else {
+                entry.calibration.needs_mounting_reset = true;
+            }
+        }
+        Ok(displaced)
+    }
+
+    /// Restores saved placement on admission if no already-registered tracker owns the bone.
+    pub fn restore_placement(
+        &mut self,
+        key: TrackerKey,
+        bone: Bone,
+        method: MountingMethod,
+        revision: Revision,
+    ) -> Result<bool, UnknownTracker> {
+        let entry = self.arena.get_mut(key).ok_or(UnknownTracker(key))?;
+        if entry.summary.assigned_bone.is_some() || self.assignments[bone.index()].is_some() {
+            return Ok(false);
+        }
+        self.assignments[bone.index()] = Some(key);
+        entry.summary.assigned_bone = Some(bone);
+        entry.summary.row_revision = revision;
+        entry.calibration.last_mounting_method = method;
+        if entry.summary.status.is_present() {
+            entry.mark_in_use(false);
+        }
+        Ok(true)
+    }
+
+    /// Reconnects require a new full reset but retain the mounting of an unchanged role.
+    pub fn set_status(
+        &mut self,
+        key: TrackerKey,
+        status: TrackerStatus,
+        revision: Revision,
+    ) -> Result<(), UnknownTracker> {
+        let entry = self.arena.get_mut(key).ok_or(UnknownTracker(key))?;
+        if entry.summary.status != status {
+            if status.is_present()
+                && !entry.summary.status.is_present()
+                && entry.summary.assigned_bone.is_some()
+            {
+                entry.mark_in_use(false);
+            }
+            entry.summary.status = status;
+            entry.summary.row_revision = revision;
+        }
+        Ok(())
+    }
+
+    pub fn complete_full_reset(&mut self, key: TrackerKey) -> Result<(), UnknownTracker> {
+        self.arena
+            .get_mut(key)
+            .ok_or(UnknownTracker(key))?
+            .calibration
+            .needs_full_reset = false;
+        Ok(())
+    }
+
+    pub fn complete_mounting_reset(
+        &mut self,
+        key: TrackerKey,
+        method: MountingMethod,
+    ) -> Result<(), UnknownTracker> {
+        let calibration = &mut self
+            .arena
+            .get_mut(key)
+            .ok_or(UnknownTracker(key))?
+            .calibration;
+        calibration.last_mounting_method = method;
+        calibration.needs_mounting_reset = false;
+        Ok(())
+    }
+
+    pub fn clear_mounting_reset(&mut self, key: TrackerKey) -> Result<(), UnknownTracker> {
+        let calibration = &mut self
+            .arena
+            .get_mut(key)
+            .ok_or(UnknownTracker(key))?
+            .calibration;
+        calibration.last_mounting_method = MountingMethod::Manual;
+        calibration.needs_mounting_reset = true;
+        Ok(())
+    }
+
+    /// Invalidates the runtime handle and frees the hardware and role lookups.
+    pub fn remove(&mut self, key: TrackerKey) -> Option<TrackerSummary> {
+        let entry = self.arena.remove(key)?;
+        if let TrackerIdentity::Persistent(id) = &entry.summary.identity {
+            self.hardware.remove(id);
+        }
+        if let Some(bone) = entry.summary.assigned_bone {
+            self.assignments[bone.index()] = None;
+        }
+        Some(entry.summary)
+    }
+
+    pub(crate) fn checklist_rows(
+        &self,
+    ) -> impl Iterator<Item = (&TrackerSummary, TrackerFacts, CalibrationState)> {
+        self.arena
+            .iter()
+            .map(|entry| (&entry.summary, entry.facts, entry.calibration))
+    }
+}
+
+/// A generational handle to a receiver row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct DongleKey(TrackerKey);
+
+/// Receiver rows keyed by durable ID and by a generation-checked runtime key.
+#[derive(Debug, Default)]
+pub struct DongleRegistry {
+    arena: Arena<DongleSummary>,
+    ids: BTreeMap<DongleId, DongleKey>,
+}
+
+impl DongleRegistry {
+    pub fn upsert(&mut self, summary: DongleSummary) -> DongleKey {
+        if let Some(key) = self.by_id(&summary.id) {
+            *self
+                .arena
+                .get_mut(key.0)
+                .expect("dongle index contains a live key") = summary;
+            return key;
+        }
+        let id = summary.id.clone();
+        let key = DongleKey(self.arena.insert(|_| summary));
+        self.ids.insert(id, key);
+        key
+    }
+
+    pub fn by_id(&self, id: &DongleId) -> Option<DongleKey> {
+        self.ids.get(id).copied()
+    }
+
+    pub fn get(&self, key: DongleKey) -> Option<&DongleSummary> {
+        self.arena.get(key.0)
+    }
+
+    pub fn update(
+        &mut self,
+        id: &DongleId,
+        connected: bool,
+        paired_count: u16,
+    ) -> Option<DongleKey> {
+        let key = self.by_id(id)?;
+        let summary = self.arena.get_mut(key.0)?;
+        summary.connected = connected;
+        summary.paired_count = paired_count;
+        Some(key)
+    }
+
+    pub fn remove(&mut self, key: DongleKey) -> Option<DongleSummary> {
+        let summary = self.arena.remove(key.0)?;
+        self.ids.remove(&summary.id);
+        Some(summary)
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = &DongleSummary> {
+        self.arena.iter()
+    }
+}
+
+/// Metadata attached when the live registries are projected for the UI.
+#[derive(Debug, Clone, Copy)]
+pub struct OverviewBuilder<'a> {
+    pub accepted_revision: Revision,
+    pub applied_revision: Revision,
+    pub durable_revision: Revision,
+    pub profile_epoch: ProfileEpoch,
+    pub selected_settings_profile: &'a str,
+    pub selected_user_profile: &'a str,
+    pub checklist_bits: u32,
+}
+
+impl OverviewBuilder<'_> {
+    pub fn build(self, trackers: &TrackerRegistry, dongles: &DongleRegistry) -> OverviewSnapshot {
+        OverviewSnapshot {
+            accepted_revision: self.accepted_revision,
+            applied_revision: self.applied_revision,
+            durable_revision: self.durable_revision,
+            profile_epoch: self.profile_epoch,
+            active_settings_profile: self.selected_settings_profile.into(),
+            active_user_profile: self.selected_user_profile.into(),
+            trackers: trackers.iter().cloned().collect(),
+            dongles: dongles.iter().cloned().collect(),
+            checklist_bits: self.checklist_bits,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use slimevr_domain::ActiveStatus;
+
+    #[test]
+    fn role_conflict_and_slot_reuse() {
+        let mut trackers = TrackerRegistry::default();
+        let id: HardwareTrackerId = "udp:AA:BB:CC:DD:EE:01:0".parse().unwrap();
+        let first = trackers.register(TrackerIdentity::Persistent(id.clone()), Revision(1));
+        assert_eq!(
+            trackers.register(TrackerIdentity::Persistent(id.clone()), Revision(2)),
+            first
+        );
+        let second = trackers.register(
+            TrackerIdentity::Persistent("hid:ABCD12345678".parse().unwrap()),
+            Revision(2),
+        );
+        let role = Some(Bone::LeftFoot);
+        assert_eq!(trackers.assign(first, role, Revision(3)), Ok(None));
+        assert_eq!(trackers.assign(second, role, Revision(4)), Ok(Some(first)));
+        assert_eq!(trackers.get(first).unwrap().assigned_bone, None);
+        assert_eq!(trackers.get(first).unwrap().row_revision, Revision(4));
+        assert_eq!(trackers.assigned_to(Bone::LeftFoot), Some(second));
+        trackers.remove(first).unwrap();
+        assert_eq!(trackers.by_hardware_id(&id), None);
+        let rebound = trackers.register(TrackerIdentity::Persistent(id.clone()), Revision(5));
+        assert_eq!(first.slot, rebound.slot);
+        assert_ne!(first.generation, rebound.generation);
+        assert_eq!(trackers.by_hardware_id(&id), Some(rebound));
+        assert!(trackers.get(first).is_none());
+        assert_eq!(
+            trackers.assign(first, role, Revision(6)),
+            Err(UnknownTracker(first))
+        );
+        assert_eq!(trackers.assigned_to(Bone::LeftFoot), Some(second));
+        trackers.remove(second).unwrap();
+        assert_eq!(trackers.assigned_to(Bone::LeftFoot), None);
+    }
+
+    #[test]
+    fn reconnect_keeps_mounting_but_role_change_does_not() {
+        let mut trackers = TrackerRegistry::default();
+        let key = trackers.register(
+            TrackerIdentity::Persistent("hid:ABCD12345678".parse().unwrap()),
+            Revision(1),
+        );
+        assert!(
+            trackers
+                .restore_placement(key, Bone::LeftFoot, MountingMethod::Pose, Revision(1))
+                .unwrap()
+        );
+        let ok = TrackerStatus::Active(ActiveStatus::Ok);
+        trackers.set_status(key, ok, Revision(2)).unwrap();
+        let state = trackers.calibration(key).unwrap();
+        assert!(state.needs_full_reset);
+        assert!(!state.needs_mounting_reset);
+        trackers.complete_full_reset(key).unwrap();
+        trackers
+            .set_status(
+                key,
+                TrackerStatus::Active(ActiveStatus::Sleeping),
+                Revision(3),
+            )
+            .unwrap();
+        assert!(!trackers.calibration(key).unwrap().needs_full_reset);
+        trackers
+            .set_status(key, TrackerStatus::Disconnected, Revision(4))
+            .unwrap();
+        trackers.set_status(key, ok, Revision(5)).unwrap();
+        assert_eq!(trackers.calibration(key), Some(state));
+        trackers
+            .assign(key, Some(Bone::RightFoot), Revision(6))
+            .unwrap();
+        assert!(trackers.calibration(key).unwrap().needs_mounting_reset);
+    }
+
+    #[test]
+    fn dongle_reuse_invalidates_old_key() {
+        let mut dongles = DongleRegistry::default();
+        let id = DongleId("receiver".into());
+        let first = dongles.upsert(DongleSummary {
+            id: id.clone(),
+            connected: true,
+            paired_count: 1,
+        });
+        assert_eq!(dongles.update(&id, false, 1), Some(first));
+        assert!(!dongles.get(first).unwrap().connected);
+        dongles.remove(first).unwrap();
+        let replacement = dongles.upsert(DongleSummary {
+            id: id.clone(),
+            connected: true,
+            paired_count: 2,
+        });
+        assert_ne!(first, replacement);
+        assert_eq!(dongles.by_id(&id), Some(replacement));
+        assert!(dongles.get(first).is_none());
+    }
+
+    #[test]
+    fn overview_projects_live_rows_and_revisions() {
+        let mut trackers = TrackerRegistry::default();
+        let mut dongles = DongleRegistry::default();
+        let tracker = trackers.register(
+            TrackerIdentity::Persistent("hid:ABCDEF123456".parse().unwrap()),
+            Revision(2),
+        );
+        let id = DongleId("receiver".into());
+        dongles.upsert(DongleSummary {
+            id: id.clone(),
+            connected: true,
+            paired_count: 1,
+        });
+        let snapshot = OverviewBuilder {
+            accepted_revision: Revision(4),
+            applied_revision: Revision(3),
+            durable_revision: Revision(2),
+            profile_epoch: ProfileEpoch(1),
+            selected_settings_profile: "Studio",
+            selected_user_profile: "default",
+            checklist_bits: 4,
+        }
+        .build(&trackers, &dongles);
+        assert_eq!(snapshot.trackers[0].key, tracker);
+        assert_eq!(snapshot.dongles[0].id, id);
+        assert_eq!(snapshot.accepted_revision, Revision(4));
+        assert_eq!(snapshot.active_settings_profile.as_ref(), "Studio");
+        assert_eq!(snapshot.checklist_bits, 4);
+    }
+}

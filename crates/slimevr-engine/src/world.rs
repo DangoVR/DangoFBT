@@ -1,0 +1,1007 @@
+//! Deterministic session state and its projections onto solver inputs and subscribers.
+
+mod commands;
+mod relaxed_pose;
+
+pub(crate) use commands::profile_proportions;
+
+use std::collections::{BTreeMap, btree_map::Entry};
+use std::num::NonZeroUsize;
+use std::time::Duration;
+
+use slimevr_domain::{
+    ActiveStatus, BONE_COUNT, Bone, BoneSpace, CaptureTime, ChannelIndex, DongleId, IngressEvent,
+    LiveChannel, MonoTime, Point, PoseTime, ProfileEpoch, RawRotation, RawSample, Revision,
+    Rotation, SensorSpace, SessionId, TrackerHardwareMeta, TrackerIdentity, TrackerKey,
+    TrackerStatus, TransportOrigin, Vector, WorldSpace,
+};
+use slimevr_solver::{
+    HeightCalibration, HeightObservation, RelaxedPoses, ResetTracker, ResetsManager,
+    SkeletonSolver, StayAlignedTrackerState, TrackerCalibration, YawMotion, YawNeighbor,
+    YawObservation,
+};
+use slimevr_state::{
+    BridgeTopology, ChecklistContext, DevicesConfig, DongleRegistry, DongleSummary, GlobalConfig,
+    OverviewBuilder, OverviewSnapshot, PersistentSnapshot, SettingsProfile, TrackerFacts,
+    TrackerRegistry, TrackingChecklist, UserProfile,
+};
+
+use crate::topology::empty_topology;
+use crate::{BridgeTopologyLog, EngineEffect, EngineSink, StampedWorldInput, WorldInput};
+
+const TOPOLOGY_CAPACITY: NonZeroUsize = NonZeroUsize::new(128).expect("positive topology capacity");
+const UDP_TIMEOUT: Duration = Duration::from_secs(5);
+const HID_TIMEOUT: Duration = Duration::from_secs(2);
+const WOM_WINDOW: Duration = Duration::from_secs(3);
+const OK: TrackerStatus = TrackerStatus::Active(ActiveStatus::Ok);
+
+type Orientation = Rotation<BoneSpace, WorldSpace>;
+type Mounting = Rotation<SensorSpace, BoneSpace>;
+
+#[derive(Debug)]
+struct Session {
+    origin: TransportOrigin,
+    dongle: Option<DongleId>,
+    channels: BTreeMap<ChannelIndex, TrackerKey>,
+}
+
+#[derive(Debug)]
+struct TrackerInput {
+    channel: LiveChannel,
+    origin: TransportOrigin,
+    last_seen: MonoTime,
+    wom_deadline: Option<MonoTime>,
+    occluded: bool,
+    transport_status: TrackerStatus,
+    raw: Option<(PoseTime, RawRotation)>,
+    position: Option<(PoseTime, Point<WorldSpace>)>,
+    calibrated: Option<Orientation>,
+    calibration: TrackerCalibration,
+    manual_mounting: Mounting,
+    yaw: StayAlignedTrackerState,
+    motion: TrackerMotion,
+    yaw_rate: f32,
+    tps: PacketRate,
+}
+
+impl TrackerInput {
+    fn new(
+        channel: LiveChannel,
+        origin: TransportOrigin,
+        at: MonoTime,
+        meta: &TrackerHardwareMeta,
+        mounting: Mounting,
+    ) -> Self {
+        Self {
+            channel,
+            origin,
+            last_seen: at,
+            wom_deadline: None,
+            occluded: false,
+            transport_status: OK,
+            raw: None,
+            position: None,
+            calibrated: None,
+            calibration: TrackerCalibration {
+                heading_alignment: mounting.into_space(),
+                reliable_reference: meta.reliable_reference,
+                ..TrackerCalibration::default()
+            },
+            manual_mounting: mounting,
+            yaw: StayAlignedTrackerState::default(),
+            motion: TrackerMotion::default(),
+            yaw_rate: if meta.has_mag || meta.reliable_reference {
+                0.0
+            } else {
+                yaw_rate(meta.imu_type)
+            },
+            tps: PacketRate {
+                since: at,
+                count: 0,
+            },
+        }
+    }
+
+    fn status(&self) -> TrackerStatus {
+        if self.occluded && self.transport_status.is_present() {
+            TrackerStatus::Occluded
+        } else {
+            self.transport_status
+        }
+    }
+
+    fn watchdog_at(&self, udp_disconnect: Duration) -> Option<MonoTime> {
+        let delay = match (self.origin, self.transport_status) {
+            (TransportOrigin::Udp, OK) => UDP_TIMEOUT,
+            (TransportOrigin::Udp, TrackerStatus::Active(ActiveStatus::TimedOut)) => udp_disconnect,
+            (TransportOrigin::HidLegacy | TransportOrigin::HidV3, OK) => HID_TIMEOUT,
+            _ => return None,
+        };
+        Some(MonoTime::from_elapsed(self.last_seen.as_duration() + delay))
+    }
+
+    fn watch_status(&self) -> TrackerStatus {
+        if self.origin == TransportOrigin::Udp && self.transport_status != OK {
+            return TrackerStatus::Disconnected;
+        }
+        if self.origin != TransportOrigin::Udp
+            && self.wom_deadline.is_some_and(|deadline| {
+                self.last_seen.as_duration() >= deadline.as_duration().saturating_sub(WOM_WINDOW)
+            })
+        {
+            return TrackerStatus::Active(ActiveStatus::Sleeping);
+        }
+        TrackerStatus::Active(ActiveStatus::TimedOut)
+    }
+
+    fn yaw_correction(&self, enabled: bool) -> f32 {
+        if enabled && self.yaw_rate != 0.0 {
+            self.yaw.accumulated_yaw_rad()
+        } else {
+            0.0
+        }
+    }
+
+    fn recalibrate(&mut self, stay_aligned: bool) {
+        self.calibrated = self.raw.map(|(_, raw)| {
+            self.calibration
+                .calibrated(raw, self.yaw_correction(stay_aligned))
+        });
+    }
+
+    fn world_acceleration(
+        &self,
+        acceleration: Vector<SensorSpace>,
+        stay_aligned: bool,
+    ) -> Vector<WorldSpace> {
+        if !matches!(
+            self.origin,
+            TransportOrigin::Udp | TransportOrigin::HidLegacy | TransportOrigin::HidV3
+        ) {
+            return acceleration.into_space();
+        }
+        let raw: Rotation<SensorSpace, WorldSpace> = self
+            .raw
+            .map_or(Rotation::IDENTITY, |(_, raw)| raw.attitude().into_space());
+        let yaw = self.yaw_correction(stay_aligned);
+        let corrected = if yaw == 0.0 {
+            raw
+        } else {
+            Rotation::from_euler_yxz(0.0, yaw, 0.0) * raw
+        };
+        let calibration = self.calibration;
+        (calibration.heading_alignment.inverse() * calibration.heading_correction * corrected)
+            .rotate_vector(acceleration)
+    }
+}
+
+#[derive(Debug, Default)]
+struct TrackerMotion {
+    anchor: Option<(CaptureTime, RawRotation)>,
+    move_started: Option<CaptureTime>,
+    motion: YawMotion,
+}
+
+impl TrackerMotion {
+    fn observe(&mut self, at: CaptureTime, raw: RawRotation, calibrated: Orientation) {
+        let Some((since, anchor)) = self.anchor else {
+            self.anchor = Some((at, raw));
+            return;
+        };
+        let moving = anchor.attitude().angle_between(raw.attitude()) > 2_f32.to_radians();
+        if moving {
+            self.anchor = Some((at, raw));
+            match self.motion {
+                YawMotion::Resting(_) => {
+                    self.move_started = Some(at);
+                    self.motion = YawMotion::StartedRotating;
+                }
+                YawMotion::StartedRotating
+                    if self.move_started.is_some_and(|start| {
+                        at.0.checked_since(start.0) > Some(Duration::from_secs(3))
+                    }) =>
+                {
+                    self.motion = YawMotion::Rotating;
+                }
+                _ => {}
+            }
+        } else if !matches!(self.motion, YawMotion::Resting(_))
+            && at.0.checked_since(since.0) > Some(Duration::from_secs(1))
+        {
+            self.anchor = Some((at, raw));
+            self.motion = YawMotion::Resting(calibrated);
+        }
+    }
+}
+
+#[derive(Debug)]
+struct PacketRate {
+    since: MonoTime,
+    count: u32,
+}
+
+impl PacketRate {
+    fn sample(&mut self, at: MonoTime) -> Option<u16> {
+        self.count += 1;
+        let dt = at.checked_since(self.since)?;
+        if dt < Duration::from_secs(1) {
+            return None;
+        }
+        let rate = (self.count as f64 / dt.as_secs_f64()).round() as u16;
+        self.since = at;
+        self.count = 0;
+        Some(rate)
+    }
+}
+
+// SolarXR ImuType codes. Unknown IMUs use the upstream default of 0.20°/s.
+fn yaw_rate(imu: u16) -> f32 {
+    let degrees: f32 = match imu {
+        1 | 18 => 0.0,
+        3 | 4 | 7 | 13 | 15..=17 | 19 => 0.15,
+        2 | 5 | 6 | 8 | 9 | 12 => 0.40,
+        _ => 0.20,
+    };
+    degrees.to_radians()
+}
+
+#[derive(Debug)]
+pub(crate) struct World {
+    trackers: TrackerRegistry,
+    dongles: DongleRegistry,
+    sessions: BTreeMap<SessionId, Session>,
+    inputs: BTreeMap<TrackerKey, TrackerInput>,
+    overview_revision: Revision,
+    accepted_revision: Revision,
+    durable_revision: Revision,
+    save_revision: Revision,
+    epoch: ProfileEpoch,
+    global: GlobalConfig,
+    settings: SettingsProfile,
+    stay_aligned_enabled: bool,
+    udp_disconnect_after: Duration,
+    user: UserProfile,
+    devices: DevicesConfig,
+    settings_profiles: BTreeMap<String, SettingsProfile>,
+    user_profiles: BTreeMap<String, UserProfile>,
+    topology: BridgeTopologyLog,
+    topology_dirty: bool,
+    active_inputs: u64,
+    orientations: [Option<Orientation>; BONE_COUNT],
+    neighbor_scratch: [YawNeighbor; BONE_COUNT],
+    paused: bool,
+    bvh_active: bool,
+    next_watchdog: Option<MonoTime>,
+    checklist: TrackingChecklist,
+    resets: ResetsManager,
+    last_full_reset: Option<MonoTime>,
+    mounting_available: bool,
+    reset_scratch: Vec<ResetTracker>,
+    reset_keys: Vec<TrackerKey>,
+    height: HeightCalibration,
+    height_in_progress: bool,
+    relaxed: RelaxedPoses,
+    relaxed_recording: Option<relaxed_pose::Recording>,
+}
+
+impl World {
+    pub(crate) fn new(snapshot: &PersistentSnapshot) -> Self {
+        let revision = snapshot.revision();
+        let mut resets = ResetsManager::default();
+        resets.options.mounting_feet = snapshot.settings().reset_mounting_feet();
+        Self {
+            trackers: TrackerRegistry::default(),
+            dongles: DongleRegistry::default(),
+            sessions: BTreeMap::new(),
+            inputs: BTreeMap::new(),
+            overview_revision: revision,
+            accepted_revision: revision,
+            durable_revision: revision,
+            save_revision: revision,
+            epoch: ProfileEpoch(0),
+            global: snapshot.global().clone(),
+            settings: snapshot.settings().clone(),
+            stay_aligned_enabled: snapshot.settings().stay_aligned_enabled(),
+            udp_disconnect_after: configured_udp_disconnect(snapshot.settings()),
+            user: snapshot.user().clone(),
+            devices: snapshot.devices().clone(),
+            settings_profiles: BTreeMap::new(),
+            user_profiles: BTreeMap::new(),
+            topology: BridgeTopologyLog::new(TOPOLOGY_CAPACITY, empty_topology()),
+            topology_dirty: false,
+            active_inputs: 0,
+            orientations: [None; BONE_COUNT],
+            neighbor_scratch: [YawNeighbor {
+                bone: Bone::Head,
+                status: ActiveStatus::Ok,
+                calibrated_world: Rotation::IDENTITY,
+            }; BONE_COUNT],
+            paused: false,
+            bvh_active: false,
+            next_watchdog: None,
+            checklist: TrackingChecklist::default(),
+            resets,
+            last_full_reset: None,
+            mounting_available: false,
+            reset_scratch: Vec::new(),
+            reset_keys: Vec::new(),
+            height: HeightCalibration::default(),
+            height_in_progress: false,
+            relaxed: relaxed_pose::configured(snapshot.user()),
+            relaxed_recording: None,
+        }
+    }
+
+    pub(crate) const fn bvh_active(&self) -> bool {
+        self.bvh_active
+    }
+    pub(crate) const fn has_active_inputs(&self) -> bool {
+        self.active_inputs != 0
+    }
+    pub(crate) const fn next_watchdog(&self) -> Option<MonoTime> {
+        self.next_watchdog
+    }
+    pub(crate) const fn overview_revision(&self) -> Revision {
+        self.overview_revision
+    }
+    pub(crate) const fn profile_epoch(&self) -> ProfileEpoch {
+        self.epoch
+    }
+    pub(crate) const fn topology(&self) -> &BridgeTopologyLog {
+        &self.topology
+    }
+
+    pub(crate) fn apply(
+        &mut self,
+        event: &StampedWorldInput,
+        solver: &mut SkeletonSolver,
+        sink: &mut impl EngineSink,
+    ) {
+        let at = event.stamp.at;
+        match &event.input {
+            WorldInput::Ingress(ingress) => self.ingress(at, ingress, solver),
+            WorldInput::Command { ticket_id, command } => {
+                self.command(at, *ticket_id, command, solver, sink)
+            }
+            WorldInput::AsyncCompleted(outcome) => self.async_completed(outcome, sink),
+        }
+    }
+
+    fn changed(&mut self) -> Revision {
+        self.overview_revision.0 += 1;
+        self.overview_revision
+    }
+
+    fn ingress(&mut self, at: MonoTime, event: &IngressEvent, solver: &mut SkeletonSolver) {
+        match event {
+            IngressEvent::SessionOpened { session, origin } => {
+                if let Entry::Vacant(entry) = self.sessions.entry(*session) {
+                    entry.insert(Session {
+                        origin: *origin,
+                        dongle: None,
+                        channels: BTreeMap::new(),
+                    });
+                    self.changed();
+                }
+            }
+            IngressEvent::SessionClosed { session } => self.close(*session, solver),
+            IngressEvent::DongleAttached {
+                session, dongle, ..
+            } => {
+                if let Some(state) = self.sessions.get_mut(session) {
+                    let old = state.dongle.replace(dongle.clone());
+                    if let Some(old) = old.filter(|old| old != dongle) {
+                        self.update_dongle(&old);
+                    }
+                    self.update_dongle(dongle);
+                }
+            }
+            IngressEvent::TrackerRegistered {
+                channel,
+                identity,
+                meta,
+            } => self.register(at, *channel, identity, meta, solver),
+            IngressEvent::TrackerUnpaired { channel } => {
+                if let Some(key) = self.channel_key(*channel) {
+                    self.detach(key, true, solver);
+                    self.update_session_dongle(channel.session);
+                }
+            }
+            IngressEvent::Sample { channel, sample } => {
+                if let Some(key) = self.channel_key(*channel) {
+                    self.sample(key, sample, solver);
+                }
+            }
+            IngressEvent::WakeOnMotion {
+                channel,
+                captured_at,
+                deadline,
+            } => {
+                if let Some(key) = self.channel_key(*channel) {
+                    self.inputs
+                        .get_mut(&key)
+                        .expect("bound WOM tracker")
+                        .wom_deadline = *deadline;
+                    self.touch(key, *captured_at);
+                    self.sync_status(key, solver);
+                }
+            }
+            IngressEvent::OcclusionChanged { channel, occluded } => {
+                if let Some(key) = self.channel_key(*channel) {
+                    self.inputs
+                        .get_mut(&key)
+                        .expect("bound occlusion tracker")
+                        .occluded = *occluded;
+                    self.sync_status(key, solver);
+                }
+            }
+            IngressEvent::Telemetry {
+                channel,
+                captured_at,
+                battery_pct,
+                volts,
+                temp_c,
+                rssi_dbm,
+            } => {
+                if let Some(key) = self.channel_key(*channel) {
+                    self.touch(key, *captured_at);
+                    self.sync_status(key, solver);
+                    let row = self
+                        .trackers
+                        .get(key)
+                        .expect("registered telemetry tracker");
+                    if [row.battery_pct, row.battery_volts, row.temp_c].map(|v| v.map(f32::to_bits))
+                        != [*battery_pct, *volts, *temp_c].map(|v| v.map(f32::to_bits))
+                        || row.rssi_dbm != *rssi_dbm
+                    {
+                        let revision = self.changed();
+                        let row = self
+                            .trackers
+                            .telemetry_mut(key)
+                            .expect("registered telemetry tracker");
+                        *row.row_revision = revision;
+                        *row.battery_pct = *battery_pct;
+                        *row.battery_volts = *volts;
+                        *row.temp_c = *temp_c;
+                        *row.rssi_dbm = *rssi_dbm;
+                    }
+                }
+            }
+            IngressEvent::ButtonAction {
+                channel,
+                captured_at,
+                ..
+            } => {
+                if let Some(key) = self.channel_key(*channel) {
+                    self.touch(key, *captured_at);
+                    self.sync_status(key, solver);
+                }
+            }
+            IngressEvent::ContinuityGap { session, .. } => {
+                if let Some(state) = self.sessions.get(session) {
+                    for key in state.channels.values() {
+                        let tracker = self
+                            .inputs
+                            .get_mut(key)
+                            .expect("registered session channel");
+                        tracker.yaw.on_continuity_gap();
+                        tracker.motion = TrackerMotion::default();
+                    }
+                }
+            }
+        }
+    }
+
+    fn channel_key(&self, channel: LiveChannel) -> Option<TrackerKey> {
+        self.sessions
+            .get(&channel.session)?
+            .channels
+            .get(&channel.channel)
+            .copied()
+    }
+
+    fn close(&mut self, session: SessionId, solver: &mut SkeletonSolver) {
+        let Some(state) = self.sessions.remove(&session) else {
+            return;
+        };
+        for key in state.channels.into_values() {
+            self.detach(key, false, solver);
+        }
+        if let Some(dongle) = state.dongle {
+            self.update_dongle(&dongle);
+        }
+        self.changed();
+    }
+
+    fn detach(&mut self, key: TrackerKey, remove: bool, solver: &mut SkeletonSolver) {
+        if let Some(input) = self.inputs.remove(&key)
+            && let Some(session) = self.sessions.get_mut(&input.channel.session)
+        {
+            session.channels.remove(&input.channel.channel);
+        }
+        let Some(row) = self.trackers.get(key) else {
+            return;
+        };
+        let bone = row.assigned_bone;
+        let remove = remove || matches!(row.identity, TrackerIdentity::Ephemeral { .. });
+        let revision = self.changed();
+        if remove {
+            self.trackers.remove(key);
+        } else {
+            self.trackers
+                .set_status(key, TrackerStatus::Disconnected, revision)
+                .expect("registered closing tracker");
+            let row = self
+                .trackers
+                .telemetry_mut(key)
+                .expect("registered closing tracker");
+            *row.tps = 0;
+            *row.stay_aligned_yaw_deg = None;
+        }
+        self.topology_dirty = true;
+        self.sync_bone(bone, solver);
+    }
+
+    fn register(
+        &mut self,
+        at: MonoTime,
+        channel: LiveChannel,
+        identity: &TrackerIdentity,
+        meta: &TrackerHardwareMeta,
+        solver: &mut SkeletonSolver,
+    ) {
+        let Some(origin) = self
+            .sessions
+            .get(&channel.session)
+            .map(|state| state.origin)
+        else {
+            return;
+        };
+        if let Some(old_key) = self.channel_key(channel) {
+            if self
+                .trackers
+                .get(old_key)
+                .is_some_and(|row| &row.identity == identity)
+            {
+                return;
+            }
+            self.detach(old_key, false, solver);
+        }
+        let config = match identity {
+            TrackerIdentity::Persistent(id) => self.devices.tracker(id),
+            TrackerIdentity::Ephemeral { .. } => None,
+        };
+        let mounting = config
+            .and_then(|config| Mounting::try_from_xyzw(config.mounting_orientation).ok())
+            .unwrap_or(Mounting::IDENTITY);
+        let saved_alignment = config
+            .and_then(|config| config.mounting_reset_orientation)
+            .filter(|_| self.settings.save_mounting_reset())
+            .and_then(|xyzw| Rotation::try_from_xyzw(xyzw).ok());
+        let bone = config.and_then(|config| config.body_part).or(match origin {
+            TransportOrigin::Driver | TransportOrigin::VrChatOsc | TransportOrigin::Vmc => {
+                meta.intended_role
+            }
+            _ => None,
+        });
+        let method = if saved_alignment.is_some() {
+            slimevr_state::MountingMethod::Pose
+        } else {
+            slimevr_state::MountingMethod::Manual
+        };
+        let revision = self.changed();
+        let key = self.trackers.register(identity.clone(), revision);
+        if let Some(previous) = self.inputs.get(&key).map(|input| input.channel) {
+            self.detach(key, false, solver);
+            self.update_session_dongle(previous.session);
+        }
+        self.trackers
+            .set_facts(
+                key,
+                TrackerFacts {
+                    origin,
+                    intended_bone: meta.intended_role,
+                    imu_type: (!meta.reliable_reference).then_some(meta.imu_type),
+                    has_position: false,
+                    completed_rest_calibration: None,
+                },
+            )
+            .expect("newly registered tracker");
+        if let Some(bone) = bone {
+            self.trackers
+                .restore_placement(key, bone, method, revision)
+                .expect("registered tracker placement");
+        }
+        let mut tracker = TrackerInput::new(channel, origin, at, meta, mounting);
+        if let Some(alignment) = saved_alignment {
+            tracker.calibration.heading_alignment = alignment;
+        }
+        let deadline = tracker.watchdog_at(self.udp_disconnect_after);
+        self.note_watchdog(deadline);
+        self.inputs.insert(key, tracker);
+        self.sessions
+            .get_mut(&channel.session)
+            .expect("session was open")
+            .channels
+            .insert(channel.channel, key);
+        self.sync_status(key, solver);
+        self.topology_dirty = true;
+        self.update_session_dongle(channel.session);
+    }
+
+    fn update_session_dongle(&mut self, session: SessionId) {
+        if let Some(id) = self
+            .sessions
+            .get(&session)
+            .and_then(|session| session.dongle.clone())
+        {
+            self.update_dongle(&id);
+        }
+    }
+
+    fn update_dongle(&mut self, id: &DongleId) {
+        let mut active = self
+            .sessions
+            .values()
+            .filter(|session| session.dongle.as_ref() == Some(id))
+            .peekable();
+        let connected = active.peek().is_some();
+        let count = active.map(|session| session.channels.len()).sum::<usize>();
+        let paired_count = if connected {
+            u16::try_from(count).unwrap_or(u16::MAX)
+        } else {
+            self.dongles
+                .by_id(id)
+                .and_then(|key| self.dongles.get(key))
+                .map_or(0, |row| row.paired_count)
+        };
+        let current = self.dongles.by_id(id).and_then(|key| self.dongles.get(key));
+        if current.is_some_and(|row| row.connected == connected && row.paired_count == paired_count)
+        {
+            return;
+        }
+        if connected || current.is_some() {
+            self.dongles.upsert(DongleSummary {
+                id: id.clone(),
+                connected,
+                paired_count,
+            });
+            self.changed();
+        }
+    }
+
+    fn touch(&mut self, key: TrackerKey, at: CaptureTime) {
+        let input = self.inputs.get_mut(&key).expect("known channel");
+        if at.0 < input.last_seen && input.transport_status != OK {
+            return;
+        }
+        input.last_seen = input.last_seen.max(at.0);
+        input.transport_status = OK;
+        let deadline = input.watchdog_at(self.udp_disconnect_after);
+        self.note_watchdog(deadline);
+    }
+
+    fn note_watchdog(&mut self, deadline: Option<MonoTime>) {
+        if let Some(deadline) = deadline {
+            self.next_watchdog = Some(
+                self.next_watchdog
+                    .map_or(deadline, |next| next.min(deadline)),
+            );
+        }
+    }
+
+    pub(crate) fn expire(&mut self, at: MonoTime, solver: &mut SkeletonSolver) {
+        let udp_disconnect = self.udp_disconnect_after;
+        self.next_watchdog = None;
+        // Each expired row is synchronized before deciding the next deadline.
+        // A single sensor can pass multiple watchdog boundaries during a host stall.
+        let mut after = None;
+        loop {
+            use std::ops::Bound::{Excluded, Unbounded};
+            let start = after.map_or(Unbounded, Excluded);
+            let Some((&key, input)) = self.inputs.range_mut((start, Unbounded)).next() else {
+                break;
+            };
+            after = Some(key);
+            let mut expired = false;
+            while input
+                .watchdog_at(udp_disconnect)
+                .is_some_and(|deadline| deadline <= at)
+            {
+                input.transport_status = input.watch_status();
+                expired = true;
+            }
+            if expired {
+                let revision = self.changed();
+                let telemetry = self
+                    .trackers
+                    .telemetry_mut(key)
+                    .expect("watchdog tracker exists");
+                *telemetry.row_revision = revision;
+                *telemetry.tps = 0;
+                self.sync_status(key, solver);
+            }
+            let deadline = self.inputs[&key].watchdog_at(udp_disconnect);
+            self.note_watchdog(deadline);
+        }
+    }
+
+    fn sync_status(&mut self, key: TrackerKey, solver: &mut SkeletonSolver) {
+        let status = self.inputs[&key].status();
+        let row = self
+            .trackers
+            .get(key)
+            .expect("all active inputs have a tracker row");
+        if row.status == status {
+            return;
+        }
+        let active_changed = row.status.active().is_some() != status.active().is_some();
+        let bone = row.assigned_bone;
+        let revision = self.changed();
+        self.trackers
+            .set_status(key, status, revision)
+            .expect("all active inputs have a tracker row");
+        self.topology_dirty = true;
+        if active_changed {
+            self.sync_bone(bone, solver);
+        }
+    }
+
+    fn accepts_bone(&self, bone: Bone) -> bool {
+        !self.paused || matches!(bone, Bone::Head | Bone::Neck)
+    }
+
+    fn sync_bone(&mut self, bone: Option<Bone>, solver: &mut SkeletonSolver) {
+        let Some(bone) = bone else {
+            return;
+        };
+        let input = self.trackers.assigned_to(bone).and_then(|key| {
+            let row = self.trackers.get(key)?;
+            row.status.active()?;
+            self.inputs.get(&key)
+        });
+        let bit = 1 << bone.index();
+        if input.is_some_and(|input| input.raw.is_some() || input.position.is_some()) {
+            self.active_inputs |= bit;
+        } else {
+            self.active_inputs &= !bit;
+        }
+        self.orientations[bone.index()] = input.and_then(|input| input.calibrated);
+        if self.accepts_bone(bone) {
+            solver.clear_input(bone);
+            if let Some(input) = input {
+                if let (Some((at, _)), Some(rotation)) = (input.raw, input.calibrated) {
+                    solver.set_rotation(bone, at, rotation);
+                }
+                if let Some((at, position)) = input.position {
+                    solver.set_position_at(bone, at, position);
+                }
+            }
+        }
+    }
+
+    fn sample(&mut self, key: TrackerKey, sample: &RawSample, solver: &mut SkeletonSolver) {
+        let row = self.trackers.get(key).expect("registered sample tracker");
+        let bone = row.assigned_bone;
+        let old_status = row.status;
+        let was_active = old_status.active().is_some();
+        let accepts_bone = bone.is_some_and(|bone| self.accepts_bone(bone));
+        let waking =
+            self.inputs[&key].transport_status == TrackerStatus::Active(ActiveStatus::Sleeping);
+        self.touch(key, sample.captured_at);
+        let tracker = self
+            .inputs
+            .get_mut(&key)
+            .expect("registered sample tracker");
+        if waking
+            || tracker
+                .wom_deadline
+                .is_some_and(|deadline| sample.captured_at.0 > deadline)
+        {
+            tracker.wom_deadline = None;
+        }
+        if let Some(position) = sample.position {
+            tracker.position = Some((sample.pose_time, position));
+        }
+        let mut yaw = None;
+        if let Some(raw) = sample.rotation {
+            let prior = tracker.yaw.accumulated_yaw_rad();
+            let calibration = tracker.calibration;
+            let rate = if self.stay_aligned_enabled {
+                tracker.yaw_rate
+            } else {
+                0.0
+            };
+            let unadjusted = calibration.calibrated(raw, if rate == 0.0 { 0.0 } else { prior });
+            if tracker
+                .raw
+                .is_none_or(|(_, previous)| raw.is_distinct_from(previous))
+            {
+                tracker.motion.observe(sample.captured_at, raw, unadjusted);
+            }
+            let observation = YawObservation {
+                bone,
+                motion: tracker.motion.motion,
+                calibration: tracker.calibration,
+                poses: self.relaxed,
+            };
+            // Only the sampled, moving branch gathers calibrated tracker observations.
+            let neighbors = &mut self.neighbor_scratch;
+            let orientations = &self.orientations;
+            let keys = &self.trackers;
+            let current =
+                tracker
+                    .yaw
+                    .on_observation(sample.captured_at, raw, rate, observation, || {
+                        let mut len = 0;
+                        for row in keys.iter() {
+                            let (Some(other_bone), Some(status)) =
+                                (row.assigned_bone, row.status.active())
+                            else {
+                                continue;
+                            };
+                            let calibrated = if row.key == key {
+                                Some(unadjusted)
+                            } else {
+                                orientations[other_bone.index()]
+                            };
+                            if let Some(calibrated_world) = calibrated {
+                                neighbors[len] = YawNeighbor {
+                                    bone: other_bone,
+                                    status,
+                                    calibrated_world,
+                                };
+                                len += 1;
+                            }
+                        }
+                        &neighbors[..len]
+                    });
+            tracker.raw = Some((sample.pose_time, raw));
+            tracker.calibrated = Some(if current == prior || rate == 0.0 {
+                unadjusted
+            } else {
+                calibration.calibrated(raw, current)
+            });
+            yaw = (current != prior).then_some(current.to_degrees());
+        }
+        let tps = tracker.tps.sample(sample.captured_at.0);
+        let status = tracker.status();
+        let calibrated = tracker.calibrated;
+        let bone = bone.filter(|_| status.active().is_some());
+        let acceleration = bone
+            .and(sample.accel_mps2)
+            .map(|value| tracker.world_acceleration(value, self.stay_aligned_enabled));
+        if status != old_status {
+            self.sync_status(key, solver);
+        }
+        if let Some(bone) = bone {
+            self.orientations[bone.index()] = calibrated;
+            if sample.rotation.is_some() || sample.position.is_some() {
+                self.active_inputs |= 1 << bone.index();
+            }
+            if was_active && accepts_bone {
+                if let Some(rotation) = calibrated.filter(|_| sample.rotation.is_some()) {
+                    solver.set_rotation(bone, sample.pose_time, rotation);
+                }
+                if let Some(position) = sample.position {
+                    solver.set_position_at(bone, sample.pose_time, position);
+                }
+            }
+            if accepts_bone && let Some(acceleration) = acceleration {
+                solver.set_acceleration(bone, acceleration);
+            }
+            self.observe_calibration(bone, sample, calibrated, acceleration);
+        }
+        if sample.position.is_some() {
+            let mut facts = self
+                .trackers
+                .facts(key)
+                .expect("registered positional tracker");
+            if !facts.has_position {
+                facts.has_position = true;
+                self.trackers
+                    .set_facts(key, facts)
+                    .expect("registered positional tracker");
+                self.changed();
+            }
+        }
+        let row = self.trackers.get(key).expect("registered sample tracker");
+        if tps.is_some_and(|rate| rate != row.tps) || yaw.is_some() {
+            let revision = self.changed();
+            let row = self
+                .trackers
+                .telemetry_mut(key)
+                .expect("registered sample tracker");
+            *row.row_revision = revision;
+            if let Some(rate) = tps {
+                *row.tps = rate;
+            }
+            if yaw.is_some() {
+                *row.stay_aligned_yaw_deg = yaw;
+            }
+        }
+    }
+
+    pub(crate) fn flush_topology(&mut self, sink: &mut impl EngineSink) {
+        if !std::mem::take(&mut self.topology_dirty) {
+            return;
+        }
+        let mut routes = [0; BONE_COUNT];
+        let driver_trackers = self
+            .trackers
+            .iter()
+            .map(|row| {
+                if let Some(bone) = row.assigned_bone.filter(|_| row.status.active().is_some()) {
+                    routes[bone.index()] = 1;
+                }
+                (row.key, row.assigned_bone, row.status)
+            })
+            .collect();
+        let topology = BridgeTopology {
+            topology_revision: Revision(self.topology.latest().topology_revision.0 + 1),
+            active_routes: routes,
+            driver_trackers,
+        };
+        self.topology.publish(topology.clone());
+        sink.on_effect(EngineEffect::TopologyChanged(topology));
+    }
+
+    pub(crate) fn project_overview(&self) -> OverviewSnapshot {
+        let context = ChecklistContext {
+            steamvr_driver_connected: self
+                .sessions
+                .values()
+                .any(|session| session.origin == TransportOrigin::Driver),
+            can_do_mounting_reset: self.mounting_available,
+            ..ChecklistContext::default()
+        };
+        let checklist_bits = self
+            .checklist
+            .evaluate(&self.trackers, &self.settings, context)
+            .pending_bits();
+        OverviewBuilder {
+            accepted_revision: self.accepted_revision,
+            applied_revision: self.accepted_revision,
+            durable_revision: self.durable_revision,
+            profile_epoch: self.epoch,
+            selected_settings_profile: &self.global.selected_settings_profile,
+            selected_user_profile: &self.global.selected_user_profile,
+            checklist_bits,
+        }
+        .build(&self.trackers, &self.dongles)
+    }
+
+    fn observe_calibration(
+        &mut self,
+        bone: Bone,
+        sample: &RawSample,
+        rotation: Option<Orientation>,
+        acceleration: Option<Vector<WorldSpace>>,
+    ) {
+        if let (Some(position), Some(rotation)) = (sample.position, rotation) {
+            let observation = HeightObservation { position, rotation };
+            if bone == Bone::Head {
+                self.height.observe_head(sample.captured_at.0, observation);
+                self.resets.step_mounting.observe_head(position);
+            } else if matches!(bone, Bone::LeftHand | Bone::RightHand) {
+                self.height
+                    .observe_controller(sample.captured_at.0, observation);
+            }
+        }
+        if let Some(acceleration) = acceleration {
+            self.resets.step_mounting.observe_acceleration(
+                bone,
+                slimevr_solver::AccelerationSample {
+                    at: sample.captured_at.0,
+                    acceleration,
+                },
+            );
+        }
+    }
+}
+
+fn configured_udp_disconnect(settings: &SettingsProfile) -> Duration {
+    Duration::try_from_secs_f32(settings.udp_timeout_delay())
+        .unwrap_or(Duration::from_secs(15))
+        .max(UDP_TIMEOUT)
+}

@@ -1,0 +1,592 @@
+//! Canonical anatomical topology and rest geometry.
+
+use crate::{BoneSpace, Metres, ParentSpace, Point, Rotation, Vector, WorldSpace};
+
+/// Number of canonical anatomical bones in the SlimeVR head-rooted rig.
+pub const BONE_COUNT: usize = 61;
+
+/// Anatomical side, independent of the viewer or camera orientation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum BoneSide {
+    Center,
+    Left,
+    Right,
+}
+
+/// Non-overlapping anatomical groups. Hands include fingers; toes are separate from feet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum BoneRegion {
+    Head,
+    Torso,
+    LeftLeg,
+    RightLeg,
+    LeftArm,
+    RightArm,
+    LeftHand,
+    RightHand,
+    Feet,
+    Toes,
+}
+
+macro_rules! define_topology {
+    ($($bone:ident => ($parent:expr, $wire:literal, $side:ident, $region:ident, $mirror:expr)),+ $(,)?) => {
+        /// Canonical 61-bone topological enum (parents always precede children).
+        /// SolarXR `BodyPart::NONE` (`0`) does not exist in [`Bone`]; use `Option<Bone>`.
+        #[repr(u8)]
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+        pub enum Bone {
+            $($bone),+
+        }
+
+        impl Bone {
+            /// All 61 bones in strict parent-before-child topological order.
+            pub const ALL: [Self; BONE_COUNT] = [$(Self::$bone),+];
+
+            /// Zero-based index into `[T; BONE_COUNT]`.
+            #[inline]
+            #[must_use]
+            pub const fn index(self) -> usize {
+                self as usize
+            }
+
+            /// Direct anatomical parent (`None` only for [`Bone::Head`]).
+            #[inline]
+            #[must_use]
+            pub const fn parent(self) -> Option<Self> {
+                const PARENTS: [Option<Bone>; BONE_COUNT] = [$($parent),+];
+                PARENTS[self.index()]
+            }
+
+            /// Opposite-side counterpart. Midline bones have no counterpart.
+            pub const fn mirror(self) -> Option<Self> {
+                const MIRRORS: [Option<Bone>; BONE_COUNT] = [$($mirror),+];
+                MIRRORS[self.index()]
+            }
+
+            pub const fn side(self) -> BoneSide {
+                const SIDES: [BoneSide; BONE_COUNT] = [$(BoneSide::$side),+];
+                SIDES[self.index()]
+            }
+
+            pub const fn region(self) -> BoneRegion {
+                const REGIONS: [BoneRegion; BONE_COUNT] = [$(BoneRegion::$region),+];
+                REGIONS[self.index()]
+            }
+
+            /// Wire `BodyPart` discriminant, not the topological index.
+            pub const fn solarxr_body_part_id(self) -> u8 {
+                const IDS: [u8; BONE_COUNT] = [$($wire),+];
+                IDS[self.index()]
+            }
+
+            /// Decodes a SolarXR `BodyPart`. `NONE` and unrecognized IDs yield `None`.
+            pub const fn from_solarxr_body_part_id(id: u8) -> Option<Self> {
+                match id {
+                    $($wire => Some(Self::$bone),)+
+                    _ => None,
+                }
+            }
+        }
+    };
+}
+
+use Bone::*;
+
+// Parents: skeleton/bodypart-structure.kt BODY_PART_HIERARCHY_MAP.
+// Wire IDs: solarxr-protocol/schema/datatypes/datatypes.fbs BodyPart.
+define_topology! {
+    Head => (None, 1, Center, Head, None),
+    Neck => (Some(Head), 2, Center, Head, None),
+    UpperChest => (Some(Neck), 3, Center, Torso, None),
+    LowerChest => (Some(UpperChest), 4, Center, Torso, None),
+    UpperWaist => (Some(LowerChest), 5, Center, Torso, None),
+    LowerWaist => (Some(UpperWaist), 6, Center, Torso, None),
+    Hip => (Some(LowerWaist), 7, Center, Torso, None),
+    LeftUpperLeg => (Some(Hip), 8, Left, LeftLeg, Some(RightUpperLeg)),
+    LeftLowerLeg => (Some(LeftUpperLeg), 10, Left, LeftLeg, Some(RightLowerLeg)),
+    LeftFoot => (Some(LeftLowerLeg), 12, Left, Feet, Some(RightFoot)),
+    RightUpperLeg => (Some(Hip), 9, Right, RightLeg, Some(LeftUpperLeg)),
+    RightLowerLeg => (Some(RightUpperLeg), 11, Right, RightLeg, Some(LeftLowerLeg)),
+    RightFoot => (Some(RightLowerLeg), 13, Right, Feet, Some(LeftFoot)),
+    LeftShoulder => (Some(Neck), 20, Left, LeftArm, Some(RightShoulder)),
+    LeftUpperArm => (Some(LeftShoulder), 14, Left, LeftArm, Some(RightUpperArm)),
+    LeftLowerArm => (Some(LeftUpperArm), 16, Left, LeftArm, Some(RightLowerArm)),
+    LeftHand => (Some(LeftLowerArm), 18, Left, LeftHand, Some(RightHand)),
+    RightShoulder => (Some(Neck), 21, Right, RightArm, Some(LeftShoulder)),
+    RightUpperArm => (Some(RightShoulder), 15, Right, RightArm, Some(LeftUpperArm)),
+    RightLowerArm => (Some(RightUpperArm), 17, Right, RightArm, Some(LeftLowerArm)),
+    RightHand => (Some(RightLowerArm), 19, Right, RightHand, Some(LeftHand)),
+    LeftThumbMetacarpal => (Some(LeftHand), 22, Left, LeftHand, Some(RightThumbMetacarpal)),
+    LeftThumbProximal => (Some(LeftThumbMetacarpal), 23, Left, LeftHand, Some(RightThumbProximal)),
+    LeftThumbDistal => (Some(LeftThumbProximal), 24, Left, LeftHand, Some(RightThumbDistal)),
+    LeftIndexProximal => (Some(LeftHand), 25, Left, LeftHand, Some(RightIndexProximal)),
+    LeftIndexIntermediate => (Some(LeftIndexProximal), 26, Left, LeftHand, Some(RightIndexIntermediate)),
+    LeftIndexDistal => (Some(LeftIndexIntermediate), 27, Left, LeftHand, Some(RightIndexDistal)),
+    LeftMiddleProximal => (Some(LeftHand), 28, Left, LeftHand, Some(RightMiddleProximal)),
+    LeftMiddleIntermediate => (Some(LeftMiddleProximal), 29, Left, LeftHand, Some(RightMiddleIntermediate)),
+    LeftMiddleDistal => (Some(LeftMiddleIntermediate), 30, Left, LeftHand, Some(RightMiddleDistal)),
+    LeftRingProximal => (Some(LeftHand), 31, Left, LeftHand, Some(RightRingProximal)),
+    LeftRingIntermediate => (Some(LeftRingProximal), 32, Left, LeftHand, Some(RightRingIntermediate)),
+    LeftRingDistal => (Some(LeftRingIntermediate), 33, Left, LeftHand, Some(RightRingDistal)),
+    LeftLittleProximal => (Some(LeftHand), 34, Left, LeftHand, Some(RightLittleProximal)),
+    LeftLittleIntermediate => (Some(LeftLittleProximal), 35, Left, LeftHand, Some(RightLittleIntermediate)),
+    LeftLittleDistal => (Some(LeftLittleIntermediate), 36, Left, LeftHand, Some(RightLittleDistal)),
+    RightThumbMetacarpal => (Some(RightHand), 37, Right, RightHand, Some(LeftThumbMetacarpal)),
+    RightThumbProximal => (Some(RightThumbMetacarpal), 38, Right, RightHand, Some(LeftThumbProximal)),
+    RightThumbDistal => (Some(RightThumbProximal), 39, Right, RightHand, Some(LeftThumbDistal)),
+    RightIndexProximal => (Some(RightHand), 40, Right, RightHand, Some(LeftIndexProximal)),
+    RightIndexIntermediate => (Some(RightIndexProximal), 41, Right, RightHand, Some(LeftIndexIntermediate)),
+    RightIndexDistal => (Some(RightIndexIntermediate), 42, Right, RightHand, Some(LeftIndexDistal)),
+    RightMiddleProximal => (Some(RightHand), 43, Right, RightHand, Some(LeftMiddleProximal)),
+    RightMiddleIntermediate => (Some(RightMiddleProximal), 44, Right, RightHand, Some(LeftMiddleIntermediate)),
+    RightMiddleDistal => (Some(RightMiddleIntermediate), 45, Right, RightHand, Some(LeftMiddleDistal)),
+    RightRingProximal => (Some(RightHand), 46, Right, RightHand, Some(LeftRingProximal)),
+    RightRingIntermediate => (Some(RightRingProximal), 47, Right, RightHand, Some(LeftRingIntermediate)),
+    RightRingDistal => (Some(RightRingIntermediate), 48, Right, RightHand, Some(LeftRingDistal)),
+    RightLittleProximal => (Some(RightHand), 49, Right, RightHand, Some(LeftLittleProximal)),
+    RightLittleIntermediate => (Some(RightLittleProximal), 50, Right, RightHand, Some(LeftLittleIntermediate)),
+    RightLittleDistal => (Some(RightLittleIntermediate), 51, Right, RightHand, Some(LeftLittleDistal)),
+    LeftBigToe => (Some(LeftFoot), 52, Left, Toes, Some(RightBigToe)),
+    LeftIndexToe => (Some(LeftFoot), 53, Left, Toes, Some(RightIndexToe)),
+    LeftMiddleToe => (Some(LeftFoot), 54, Left, Toes, Some(RightMiddleToe)),
+    LeftRingToe => (Some(LeftFoot), 55, Left, Toes, Some(RightRingToe)),
+    LeftLittleToe => (Some(LeftFoot), 56, Left, Toes, Some(RightLittleToe)),
+    RightBigToe => (Some(RightFoot), 57, Right, Toes, Some(LeftBigToe)),
+    RightIndexToe => (Some(RightFoot), 58, Right, Toes, Some(LeftIndexToe)),
+    RightMiddleToe => (Some(RightFoot), 59, Right, Toes, Some(LeftMiddleToe)),
+    RightRingToe => (Some(RightFoot), 60, Right, Toes, Some(LeftRingToe)),
+    RightLittleToe => (Some(RightFoot), 61, Right, Toes, Some(LeftLittleToe)),
+}
+
+impl Bone {
+    /// Direct anatomical children, in topological order.
+    pub fn children(self) -> &'static [Self] {
+        const TABLE: ([Bone; BONE_COUNT - 1], [usize; BONE_COUNT + 1]) = {
+            let mut children = [Head; BONE_COUNT - 1];
+            let mut starts = [0; BONE_COUNT + 1];
+            let mut next = 0;
+            let mut parent = 0;
+            while parent < BONE_COUNT {
+                starts[parent] = next;
+                let mut child = parent + 1;
+                while child < BONE_COUNT {
+                    let bone = Bone::ALL[child];
+                    if let Some(p) = bone.parent()
+                        && p.index() == parent
+                    {
+                        children[next] = bone;
+                        next += 1;
+                    }
+                    child += 1;
+                }
+                parent += 1;
+            }
+            starts[BONE_COUNT] = next;
+            (children, starts)
+        };
+        let i = self.index();
+        &TABLE.0[TABLE.1[i]..TABLE.1[i + 1]]
+    }
+
+    /// Default resolved head-to-tail distance divided by default standing eye height.
+    /// Includes the shoulder diagonal and the lower leg's signed foot shift.
+    pub fn default_length_ratio(self) -> f32 {
+        SkeletonProportions::DEFAULT.bone_length(self).0 / SkeletonProportions::DEFAULT_HEIGHT.0
+    }
+}
+
+/// SolarXR `SkeletonBone` measurements in metres. Unlike [`Bone`], measurements
+/// can control both sides at once, or specify widths rather than tail lengths.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SkeletonProportions {
+    pub neck: f32,
+    pub upper_chest: f32,
+    pub lower_chest: f32,
+    pub upper_waist: f32,
+    pub lower_waist: f32,
+    pub hip: f32,
+    pub hips_width: f32,
+    pub upper_leg: f32,
+    pub lower_leg: f32,
+    pub foot_length: f32,
+    pub foot_shift: f32,
+    pub shoulders_distance: f32,
+    pub shoulders_width: f32,
+    pub upper_arm: f32,
+    pub lower_arm: f32,
+    pub hand: f32,
+}
+
+impl SkeletonProportions {
+    /// `BONE_SPECS.default` and `DEFAULT_PROPORTIONS` from `skeleton/proportions.kt`.
+    pub const DEFAULT: Self = Self {
+        neck: 0.1,
+        upper_chest: 0.168,
+        lower_chest: 0.168,
+        upper_waist: 0.105,
+        lower_waist: 0.105,
+        hip: 0.05,
+        hips_width: 0.23,
+        upper_leg: 0.4,
+        lower_leg: 0.5,
+        foot_length: 0.115,
+        foot_shift: -0.02,
+        shoulders_distance: 0.05,
+        shoulders_width: 0.35,
+        upper_arm: 0.29,
+        lower_arm: 0.27,
+        hand: 0.073,
+    };
+
+    /// `DEFAULT_HEIGHT` in `skeleton/proportions.kt`: neck through hip plus one leg's vertical lengths.
+    pub const DEFAULT_HEIGHT: Metres = Self::DEFAULT.eye_height();
+
+    /// Standing eye height; measures vertical components, not lengths of diagonals.
+    pub const fn eye_height(self) -> Metres {
+        // Match HeightContributingBones.sumOf { it.toDouble() }.toFloat().
+        Metres(
+            (self.neck as f64
+                + self.upper_chest as f64
+                + self.lower_chest as f64
+                + self.upper_waist as f64
+                + self.lower_waist as f64
+                + self.hip as f64
+                + self.upper_leg as f64
+                + self.lower_leg as f64) as f32,
+        )
+    }
+
+    /// Default measurements for a standing eye height, using the survey curves and
+    /// trunk/leg renormalization from `skeleton/proportions.kt` (`computeDefaultProportionsByBone`).
+    pub fn for_eye_height(height: Metres) -> Self {
+        // vrchat/module.kt EYE_HEIGHT_TO_HEIGHT_RATIO.
+        const EYE_HEIGHT_TO_HEIGHT_RATIO: f32 = 0.936;
+        let stature = height.0 / EYE_HEIGHT_TO_HEIGHT_RATIO;
+        let d = Self::DEFAULT;
+        let reference = Self::DEFAULT_HEIGHT.0;
+        let scale = |metres| metres / reference;
+        let mut weights = Self {
+            neck: scale(d.neck),
+            upper_chest: scale(d.upper_chest),
+            lower_chest: scale(d.lower_chest),
+            upper_waist: scale(d.upper_waist),
+            lower_waist: scale(d.lower_waist),
+            hip: scale(d.hip),
+            hips_width: scale(d.hips_width),
+            upper_leg: scale(d.upper_leg) * interpolate(UPPER_LEG_LENGTH_BY_STATURE, stature),
+            lower_leg: scale(d.lower_leg) * interpolate(LOWER_LEG_LENGTH_BY_STATURE, stature),
+            foot_length: scale(d.foot_length) * interpolate(FOOT_LENGTH_BY_STATURE, stature),
+            foot_shift: scale(d.foot_shift),
+            shoulders_distance: scale(d.shoulders_distance),
+            shoulders_width: scale(d.shoulders_width)
+                * interpolate(SHOULDERS_WIDTH_BY_STATURE, stature),
+            upper_arm: scale(d.upper_arm) * interpolate(UPPER_ARM_LENGTH_BY_STATURE, stature),
+            lower_arm: scale(d.lower_arm) * interpolate(LOWER_ARM_LENGTH_BY_STATURE, stature),
+            hand: scale(d.hand) * interpolate(HAND_LENGTH_BY_STATURE, stature),
+        };
+        let height_weight = weights.eye_height().0;
+        for weight in [
+            &mut weights.neck,
+            &mut weights.upper_chest,
+            &mut weights.lower_chest,
+            &mut weights.upper_waist,
+            &mut weights.lower_waist,
+            &mut weights.hip,
+            &mut weights.upper_leg,
+            &mut weights.lower_leg,
+        ] {
+            *weight = height.0 * (*weight / height_weight);
+        }
+        for weight in [
+            &mut weights.hips_width,
+            &mut weights.foot_length,
+            &mut weights.foot_shift,
+            &mut weights.shoulders_distance,
+            &mut weights.shoulders_width,
+            &mut weights.upper_arm,
+            &mut weights.lower_arm,
+            &mut weights.hand,
+        ] {
+            *weight *= height.0;
+        }
+        weights
+    }
+
+    /// Head-to-tail vector in the bone's rest frame (`skeleton/proportions.kt` `toBoneOffsets`).
+    pub fn tail_offset(self, bone: Bone) -> Vector<BoneSpace> {
+        let dir = match bone {
+            Head => return Vector::ZERO,
+            Neck => self.neck,
+            UpperChest => self.upper_chest,
+            LowerChest => self.lower_chest,
+            UpperWaist => self.upper_waist,
+            LowerWaist => self.lower_waist,
+            Hip => self.hip,
+            LeftUpperLeg | RightUpperLeg => self.upper_leg,
+            LeftLowerLeg | RightLowerLeg => {
+                return Vector::new(0.0, -self.lower_leg, -self.foot_shift);
+            }
+            LeftFoot | RightFoot => return Vector::new(0.0, 0.0, -self.foot_length),
+            LeftShoulder | RightShoulder => {
+                return Vector::new(
+                    sideways(bone, -0.5 * self.shoulders_width),
+                    -self.shoulders_distance,
+                    0.0,
+                );
+            }
+            LeftUpperArm | RightUpperArm => self.upper_arm,
+            LeftLowerArm | RightLowerArm => self.lower_arm,
+            LeftHand | RightHand => self.hand,
+            _ => {
+                let Some((finger, segment)) = finger_segment(bone) else {
+                    let toe = toe_index(bone);
+                    return Vector::new(0.0, 0.0, -self.foot_length * TOE_LENGTH_FRACTIONS[toe]);
+                };
+                let length = self.hand * finger.length_fraction * PHALANX_RATIOS[segment];
+                let [x, y, z] = finger.direction.0;
+                return Vector::new(sideways(bone, x) * length, y * length, z * length);
+            }
+        };
+        Vector::new(0.0, -dir, 0.0)
+    }
+
+    /// Offset from the parent tail to this bone's head, in the parent's rest frame.
+    pub fn head_offset(self, bone: Bone) -> Vector<ParentSpace> {
+        // BONE_VALUE_TO_HEAD_OFFSETS, getFingerHeadOffsets, and getToeHeadOffsets.
+        match bone {
+            LeftUpperLeg | RightUpperLeg => {
+                Vector::new(sideways(bone, -0.5 * self.hips_width), 0.0, 0.0)
+            }
+            _ if bone.region() == BoneRegion::Toes => {
+                let x = sideways(bone, TOE_HEAD_OFFSETS_X[toe_index(bone)] * self.foot_length);
+                Vector::new(x, 0.0, 0.0)
+            }
+            _ => match finger_segment(bone) {
+                Some((finger, 0)) => {
+                    let [x, y, z] = finger.knuckle;
+                    Vector::new(sideways(bone, x) * self.hand, y * self.hand, z * self.hand)
+                }
+                _ => Vector::ZERO,
+            },
+        }
+    }
+
+    /// Resolved head-to-tail length. Head offsets are not part of bone length.
+    pub fn bone_length(self, bone: Bone) -> Metres {
+        Metres(self.tail_offset(bone).length())
+    }
+}
+
+impl Default for SkeletonProportions {
+    fn default() -> Self {
+        Self::DEFAULT
+    }
+}
+
+fn sideways(bone: Bone, left_x: f32) -> f32 {
+    if bone.side() == BoneSide::Right {
+        -left_x
+    } else {
+        left_x
+    }
+}
+
+// Finger and toe constants from `skeleton/proportions.kt` FINGERS, PHALANX_RATIOS,
+// and TOES. Thumb direction is unit(0.05, -1.0, -0.7), as in getFingerOffsets.
+const PHALANX_RATIOS: [f32; 3] = [0.5, 0.283, 0.217];
+const TOE_LENGTH_FRACTIONS: [f32; 5] = [0.27, 0.24, 0.23, 0.21, 0.18];
+const TOE_HEAD_OFFSETS_X: [f32; 5] = [0.23, 0.106, -0.01, -0.122, -0.23];
+
+struct Finger {
+    length_fraction: f32,
+    knuckle: [f32; 3],
+    direction: Vector<BoneSpace>,
+}
+
+static FINGERS: [Finger; 5] = [
+    Finger {
+        length_fraction: 0.72,
+        knuckle: [0.16, 0.6, -0.4],
+        direction: Vector::new(0.040_927_276, -0.818_545_46, -0.572_981_83),
+    },
+    Finger {
+        length_fraction: 0.805,
+        knuckle: [0.03, 0.05, -0.34],
+        direction: Vector::new(0.0, -1.0, 0.0),
+    },
+    Finger {
+        length_fraction: 0.92,
+        knuckle: [0.04, 0.0, -0.11],
+        direction: Vector::new(0.0, -1.0, 0.0),
+    },
+    Finger {
+        length_fraction: 0.805,
+        knuckle: [0.03, 0.03, 0.11],
+        direction: Vector::new(0.0, -1.0, 0.0),
+    },
+    Finger {
+        length_fraction: 0.67,
+        knuckle: [0.0, 0.1, 0.31],
+        direction: Vector::new(0.0, -1.0, 0.0),
+    },
+];
+
+fn finger_segment(bone: Bone) -> Option<(&'static Finger, usize)> {
+    let index = bone.index();
+    let within_hand = match index {
+        i if (LeftThumbMetacarpal.index()..=LeftLittleDistal.index()).contains(&i) => {
+            i - LeftThumbMetacarpal.index()
+        }
+        i if (RightThumbMetacarpal.index()..=RightLittleDistal.index()).contains(&i) => {
+            i - RightThumbMetacarpal.index()
+        }
+        _ => return None,
+    };
+    Some((&FINGERS[within_hand / 3], within_hand % 3))
+}
+
+fn toe_index(bone: Bone) -> usize {
+    (bone.index() - LeftBigToe.index()) % TOE_LENGTH_FRACTIONS.len()
+}
+
+// `skeleton/proportions.kt` survey curves, keyed by stature, not by eye height.
+const UPPER_LEG_LENGTH_BY_STATURE: &[(f32, f32)] = &[
+    (0.9, 0.864),
+    (1.0, 0.889),
+    (1.1, 0.927),
+    (1.2, 0.964),
+    (1.3, 0.980),
+    (1.4, 0.990),
+    (1.5, 0.990),
+    (1.6, 1.000),
+];
+const LOWER_LEG_LENGTH_BY_STATURE: &[(f32, f32)] = &[
+    (0.9, 0.872),
+    (1.0, 0.893),
+    (1.1, 0.922),
+    (1.2, 0.953),
+    (1.3, 0.983),
+    (1.4, 1.000),
+];
+const UPPER_ARM_LENGTH_BY_STATURE: &[(f32, f32)] = &[
+    (0.8, 0.917),
+    (0.9, 0.929),
+    (1.0, 0.933),
+    (1.1, 0.938),
+    (1.2, 0.947),
+    (1.3, 0.960),
+    (1.4, 0.979),
+    (1.5, 1.000),
+];
+const LOWER_ARM_LENGTH_BY_STATURE: &[(f32, f32)] = &[
+    (0.9, 0.950),
+    (1.0, 0.961),
+    (1.1, 0.971),
+    (1.2, 0.970),
+    (1.3, 0.975),
+    (1.4, 0.982),
+    (1.5, 0.986),
+    (1.6, 1.000),
+];
+const HAND_LENGTH_BY_STATURE: &[(f32, f32)] = &[
+    (0.8, 1.045),
+    (0.9, 1.046),
+    (1.0, 1.041),
+    (1.1, 1.031),
+    (1.2, 1.019),
+    (1.3, 1.011),
+    (1.4, 1.012),
+    (1.5, 1.010),
+    (1.6, 1.000),
+];
+const FOOT_LENGTH_BY_STATURE: &[(f32, f32)] = &[
+    (0.8, 1.039),
+    (0.9, 1.049),
+    (1.0, 1.048),
+    (1.1, 1.041),
+    (1.2, 1.039),
+    (1.3, 1.040),
+    (1.4, 1.039),
+    (1.5, 1.026),
+    (1.6, 1.000),
+];
+const SHOULDERS_WIDTH_BY_STATURE: &[(f32, f32)] = &[
+    (0.9, 1.053),
+    (1.0, 1.043),
+    (1.1, 1.031),
+    (1.2, 1.019),
+    (1.3, 1.000),
+];
+
+fn interpolate(curve: &[(f32, f32)], stature: f32) -> f32 {
+    let upper = curve.partition_point(|&(height, _)| height <= stature);
+    if upper == 0 {
+        curve[0].1
+    } else if upper == curve.len() {
+        curve[upper - 1].1
+    } else {
+        let (x0, y0) = curve[upper - 1];
+        let (x1, y1) = curve[upper];
+        y0 + (y1 - y0) * (stature - x0) / (x1 - x0)
+    }
+}
+
+/// State of a solved bone. Output-only orientation corrections do not alter geometry.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BoneState {
+    pub head: Point<WorldSpace>,
+    pub tail: Point<WorldSpace>,
+    pub length: Metres,
+    /// Pre-twist geometric bone orientation solved by FK / constrained CCD IK.
+    pub geometric_orientation: Rotation<BoneSpace, WorldSpace>,
+    /// Output orientation after `UpperLegsTwist` post-processor (endpoints unchanged).
+    pub output_orientation: Rotation<BoneSpace, WorldSpace>,
+    pub linear_velocity: Vector<WorldSpace>,
+    pub angular_velocity: Vector<WorldSpace>,
+}
+
+impl BoneState {
+    /// Empty bone at the origin with identity rotations and zero velocity.
+    pub const DEFAULT: Self = Self {
+        head: Point::ORIGIN,
+        tail: Point::ORIGIN,
+        length: Metres(0.0),
+        geometric_orientation: Rotation::IDENTITY,
+        output_orientation: Rotation::IDENTITY,
+        linear_velocity: Vector::ZERO,
+        angular_velocity: Vector::ZERO,
+    };
+
+    /// Creates a stationary bone from its solved geometry and its initial output orientation.
+    pub fn new(
+        head: Point<WorldSpace>,
+        tail: Point<WorldSpace>,
+        orientation: Rotation<BoneSpace, WorldSpace>,
+    ) -> Self {
+        Self {
+            head,
+            tail,
+            length: Metres(head.distance(tail)),
+            geometric_orientation: orientation,
+            output_orientation: orientation,
+            ..Self::DEFAULT
+        }
+    }
+
+    /// Changes the emitted orientation without moving endpoints or changing the solved rotation.
+    pub const fn with_output_orientation(
+        self,
+        output_orientation: Rotation<BoneSpace, WorldSpace>,
+    ) -> Self {
+        Self {
+            output_orientation,
+            ..self
+        }
+    }
+}
+
+impl Default for BoneState {
+    fn default() -> Self {
+        Self::DEFAULT
+    }
+}

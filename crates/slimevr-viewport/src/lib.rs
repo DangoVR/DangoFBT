@@ -1,19 +1,31 @@
-//! Lightweight `wgpu` + `gltf` 3D renderer for SlimeVR's two 3D surfaces:
-//! 1. Skeleton preview (`body.glb` rigid sub-meshes or 4px bone lines + radial grid + follow camera)
-//! 2. Tracker IMU preview (`tracker.gltf` / `extension.gltf` / `butterfly_slime.gltf` + axes + accel/mag arrows)
+//! SlimeVR skeleton and IMU scene geometry, camera controls, and a headless RGBA renderer.
 //!
-//! Zero NSH or QuickJS dependency inside this crate; testable headless to RGBA in `cargo test`.
+//! The scene and shader inputs are independent of NSH and the GPU backend. All matrices
+//! store columns in order (`matrix[column][row]`), as WGSL does.
 
 #![forbid(unsafe_code)]
 
+pub mod camera;
+pub mod frame;
+pub mod imu_scene;
+pub mod shaders;
+pub mod skeleton_scene;
+
+mod math;
+
+#[cfg(test)]
+mod test_pose;
+
 use slimevr_domain::{BONE_COUNT, BoneState, PoseFrame};
 
+/// Selects the skeleton's painted rigid parts or its colored bone segments.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SkeletonStyle {
     RigidMesh,
     LineSegments,
 }
 
+/// SlimeVR model assets offered by the tracker preview.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ImuModelKind {
     OfficialTracker,
@@ -21,6 +33,7 @@ pub enum ImuModelKind {
     Butterfly,
 }
 
+/// The page-specific framing of the skeleton preview.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CameraPreset {
     DesktopSidebar,

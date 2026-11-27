@@ -4,18 +4,98 @@
 
 #![forbid(unsafe_code)]
 
+mod checklist;
+mod codec;
+mod config;
+mod legacy;
+mod registry;
+
+pub use checklist::{
+    ChecklistContext, ChecklistReport, ChecklistStatus, ChecklistStep, ChecklistVisibility,
+    TrackingChecklist,
+};
+pub use config::{
+    ConfigError, ConfigStore, DevicesConfig, DongleConfig, ErrorReportingConfig, GlobalConfig,
+    MountingMethod, SettingsProfile, StayAlignedPoseConfig, TrackerConfig, UserProfile,
+};
+pub use registry::{
+    CalibrationState, DongleKey, DongleRegistry, OverviewBuilder, TrackerFacts, TrackerRegistry,
+    TrackerTelemetryMut, UnknownTracker,
+};
+
+use std::sync::Arc;
+
 use slimevr_domain::{
     BONE_COUNT, Bone, DongleId, ProfileEpoch, Revision, TrackerIdentity, TrackerKey, TrackerStatus,
 };
 
 /// Opaque persistence bundle owned exclusively by `slimevr-state` so on-disk document
 /// splitting and selector-last commit ordering never leak into `slimevr-engine`.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct PersistentSnapshot {
     revision: Revision,
+    profiles: Arc<PersistentProfiles>,
+}
+
+#[derive(Debug, Clone)]
+struct PersistentProfiles {
+    global: GlobalConfig,
+    settings: SettingsProfile,
+    user: UserProfile,
+    devices: DevicesConfig,
 }
 
 impl PersistentSnapshot {
+    /// Creates a persistence bundle with the default profiles.
+    pub fn new(revision: Revision) -> Self {
+        Self::from_profiles(
+            revision,
+            GlobalConfig::default(),
+            SettingsProfile::default(),
+            UserProfile::default(),
+            DevicesConfig::default(),
+        )
+    }
+
+    /// Captures all state needed to save the current revision.
+    pub fn from_profiles(
+        revision: Revision,
+        global: GlobalConfig,
+        settings: SettingsProfile,
+        user: UserProfile,
+        devices: DevicesConfig,
+    ) -> Self {
+        Self {
+            revision,
+            profiles: Arc::new(PersistentProfiles {
+                global,
+                settings,
+                user,
+                devices,
+            }),
+        }
+    }
+
+    pub fn global(&self) -> &GlobalConfig {
+        &self.profiles.global
+    }
+
+    pub fn settings(&self) -> &SettingsProfile {
+        &self.profiles.settings
+    }
+
+    pub fn user(&self) -> &UserProfile {
+        &self.profiles.user
+    }
+
+    pub fn devices(&self) -> &DevicesConfig {
+        &self.profiles.devices
+    }
+
+    fn profiles_mut(&mut self) -> &mut PersistentProfiles {
+        Arc::make_mut(&mut self.profiles)
+    }
+
     #[inline]
     #[must_use]
     pub const fn revision(&self) -> Revision {

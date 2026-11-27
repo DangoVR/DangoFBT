@@ -1,0 +1,74 @@
+import { split, Text } from "nsh";
+import { Button as BaseButton, type ButtonProps as BaseButtonProps } from "nsh/base";
+import { Icon, type IconName, type IconTone } from "./Icon";
+import { controlMotion, controlSize, focusRing, iconSize, pressScale, squareControlSize, type ControlSize } from "./styles";
+
+export type ButtonVariant = "primary" | "secondary" | "ghost" | "destructive";
+
+const variants = {
+  primary: { class: "bg-primary text-primary-foreground hover:opacity-90 active:opacity-80", tone: "primary-foreground" },
+  secondary: { class: "bg-secondary text-secondary-foreground hover:bg-accent hover:text-accent-foreground active:opacity-75", tone: "secondary-foreground" },
+  ghost: { class: "text-foreground hover:bg-accent hover:text-accent-foreground active:opacity-75", tone: "foreground" },
+  destructive: { class: "bg-destructive/20 text-foreground hover:bg-destructive/30 active:bg-destructive/40", tone: "foreground" },
+} satisfies Record<ButtonVariant, { class: string; tone: IconTone }>;
+
+const buttonBase = `flex-row items-center justify-center gap-2 rounded-(--radius) font-medium ${focusRing} ${controlMotion} ${pressScale} disabled:opacity-50 aria-busy:opacity-75`;
+
+export type ButtonProps = BaseButtonProps & {
+  variant?: ButtonVariant;
+  size?: ControlSize;
+  label?: string;
+  icon?: IconName;
+};
+
+/** A labelled action, optionally with a leading icon or composed content. */
+export function Button(props: ButtonProps) {
+  const [own, rest] = split(props, ["variant", "size", "class", "label", "icon", "children", "disabled", "busy", "accessibilityLabel"]);
+  return (
+    <BaseButton
+      {...rest}
+      busy={own.busy}
+      disabled={own.disabled || own.busy}
+      accessibilityLabel={own.accessibilityLabel ?? own.label}
+      class={`${buttonBase} ${controlSize[own.size ?? "md"]} ${variants[own.variant ?? "secondary"].class} ${own.class ?? ""}`}
+    >
+      <If when={own.busy || own.icon}>
+        <Icon
+          name={own.busy ? "loader" : own.icon!}
+          size={iconSize[own.size ?? "md"]}
+          tone={variants[own.variant ?? "secondary"].tone}
+          class={own.busy ? "motion-safe:animate-spin" : undefined}
+        />
+      </If>
+      <If when={own.label !== undefined}>
+        <Text>{own.label}</Text>
+      </If>
+      {own.children}
+    </BaseButton>
+  );
+}
+
+export type IconButtonProps = Omit<ButtonProps, "children" | "label" | "icon" | "accessibilityLabel"> & {
+  icon: IconName;
+  accessibilityLabel: string;
+};
+
+/** A square action with a required accessible name. */
+export function IconButton(props: IconButtonProps) {
+  const [own, rest] = split(props, ["variant", "size", "class", "icon", "disabled", "busy"]);
+  return (
+    <BaseButton
+      {...rest}
+      busy={own.busy}
+      disabled={own.disabled || own.busy}
+      class={`${buttonBase} ${squareControlSize[own.size ?? "md"]} ${variants[own.variant ?? "ghost"].class} ${own.class ?? ""}`}
+    >
+      <Icon
+        name={own.busy ? "loader" : own.icon}
+        size={iconSize[own.size ?? "md"]}
+        tone={variants[own.variant ?? "ghost"].tone}
+        class={own.busy ? "motion-safe:animate-spin" : undefined}
+      />
+    </BaseButton>
+  );
+}

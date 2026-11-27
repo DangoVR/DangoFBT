@@ -1,0 +1,624 @@
+use std::time::Duration;
+
+use slimevr_domain::{
+    ActiveStatus, Angle, Bone, BoneSpace, CaptureTime, RawRotation, Rotation, WorldSpace,
+};
+
+use crate::TrackerCalibration;
+
+type Orientation = Rotation<BoneSpace, WorldSpace>;
+
+/// An active tracker available to the moving branch of Stay Aligned.
+#[derive(Debug, Clone, Copy)]
+pub struct YawNeighbor {
+    pub bone: Bone,
+    pub status: ActiveStatus,
+    pub calibrated_world: Orientation,
+}
+
+/// Motion classification from the tracker, including its captured resting reference.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub enum YawMotion {
+    Resting(Orientation),
+    StartedRotating,
+    #[default]
+    Rotating,
+}
+
+/// Mirrored outward yaw offsets for the legs in a calibrated relaxed pose.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct RelaxedPose {
+    pub upper_leg: Angle,
+    pub lower_leg: Angle,
+    pub foot: Angle,
+}
+
+/// `None` disables correction while moving in the corresponding pose.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RelaxedPoses {
+    pub standing: Option<RelaxedPose>,
+    pub sitting: Option<RelaxedPose>,
+    pub flat: Option<RelaxedPose>,
+    pub kneeling: Option<RelaxedPose>,
+}
+
+impl Default for RelaxedPoses {
+    fn default() -> Self {
+        Self {
+            standing: None,
+            sitting: None,
+            flat: None,
+            kneeling: Some(RelaxedPose::default()),
+        }
+    }
+}
+
+/// Context used to score each yaw candidate against a calibrated tracker observation.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct YawObservation {
+    pub bone: Option<Bone>,
+    pub motion: YawMotion,
+    pub calibration: TrackerCalibration,
+    pub poses: RelaxedPoses,
+}
+
+/// Per-tracker Stay Aligned yaw correction, sampled on the capture clock.
+#[derive(Debug, Default)]
+pub struct StayAlignedTrackerState {
+    last_distinct_raw: Option<(CaptureTime, RawRotation)>,
+    last_sampled_at: Option<CaptureTime>,
+    sample_next: bool,
+    accumulated_yaw_rad: f32,
+}
+
+impl StayAlignedTrackerState {
+    /// Rebase after this much silence between distinct raw observations.
+    pub const SILENCE_REBASE_GAP: Duration = Duration::from_secs(2);
+
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Updates an unbound, already aligned rotation using the supplied body yaw observations.
+    /// Use [`Self::on_observation`] when the tracker's mounting, motion or role is known.
+    pub fn on_raw_rotation<'a>(
+        &mut self,
+        captured_at: CaptureTime,
+        raw: RawRotation,
+        rate_rad_per_s: f32,
+        neighbors: impl FnOnce() -> &'a [YawNeighbor],
+    ) -> f32 {
+        let Some(elapsed) = self.advance(captured_at, raw) else {
+            return self.accumulated_yaw_rad;
+        };
+        let budget = rate_rad_per_s * elapsed.as_secs_f32();
+        if budget == 0.0 {
+            return self.accumulated_yaw_rad;
+        }
+        let mut center = CircularMean::default();
+        for neighbor in neighbors() {
+            let weight = center_weight(neighbor.bone);
+            if weight > 0.0 && has_yaw(neighbor.calibrated_world) {
+                center.add(tracker_yaw(neighbor.calibrated_world), weight);
+            }
+        }
+        if let Some(yaw) = center.angle() {
+            let attitude = raw.attitude().into_space();
+            self.choose(budget, |candidate| {
+                2.0 * residual(yaw - tracker_yaw(yaw_rotation(candidate) * attitude))
+            });
+        }
+        self.accumulated_yaw_rad
+    }
+
+    /// Advances on every distinct raw value, then scores zero and both signed steps
+    /// on their own fully calibrated rotations. Snapshots are only read while rotating.
+    pub fn on_observation<'a>(
+        &mut self,
+        captured_at: CaptureTime,
+        raw: RawRotation,
+        rate_rad_per_s: f32,
+        observation: YawObservation,
+        neighbors: impl FnOnce() -> &'a [YawNeighbor],
+    ) -> f32 {
+        if let Some(elapsed) = self.advance(captured_at, raw) {
+            let budget = rate_rad_per_s * elapsed.as_secs_f32();
+            if budget != 0.0 {
+                self.correct(raw, budget, observation, neighbors);
+            }
+        }
+        self.accumulated_yaw_rad
+    }
+
+    fn advance(&mut self, at: CaptureTime, raw: RawRotation) -> Option<Duration> {
+        let gap = if let Some((previous_at, previous_raw)) = self.last_distinct_raw {
+            if !raw.is_distinct_from(previous_raw) {
+                return None;
+            }
+            at.0.checked_since(previous_at.0)
+        } else {
+            self.last_distinct_raw = Some((at, raw));
+            self.last_sampled_at = Some(at);
+            return None;
+        };
+        self.last_distinct_raw = Some((at, raw));
+        if gap.is_none_or(|gap| gap >= Self::SILENCE_REBASE_GAP) {
+            self.last_sampled_at = Some(at);
+            self.sample_next = true;
+            return None;
+        }
+        let sample = self.sample_next;
+        self.sample_next = !sample;
+        if !sample {
+            return None;
+        }
+        let previous = self.last_sampled_at.replace(at)?;
+        at.0.checked_since(previous.0).filter(|dt| !dt.is_zero())
+    }
+
+    fn correct<'a>(
+        &mut self,
+        raw: RawRotation,
+        budget: f32,
+        observation: YawObservation,
+        neighbors: impl FnOnce() -> &'a [YawNeighbor],
+    ) {
+        let calibrated = |yaw| observation.calibration.calibrated(raw, yaw);
+        match observation.motion {
+            YawMotion::Resting(locked) => {
+                let matrix = locked.to_mat3();
+                let [x, y, z] = matrix[1].map(f32::abs);
+                let axis = if x <= y && x <= z {
+                    0
+                } else if y <= z {
+                    1
+                } else {
+                    2
+                };
+                let target = planar_angle(matrix, axis);
+                self.choose(budget, |yaw| {
+                    10.0 * residual(target - planar_angle(calibrated(yaw).to_mat3(), axis))
+                });
+            }
+            YawMotion::StartedRotating => {}
+            YawMotion::Rotating => {
+                let Some(bone) = observation.bone else { return };
+                let Some(cost) = MovingCost::new(bone, observation.poses, neighbors()) else {
+                    return;
+                };
+                self.choose(budget, |yaw| cost.evaluate(tracker_yaw(calibrated(yaw))));
+            }
+        }
+    }
+
+    fn choose(&mut self, budget: f32, cost: impl Fn(f32) -> f32) {
+        let current = self.accumulated_yaw_rad;
+        let positive = Angle::from_radians(current + budget).radians();
+        let negative = Angle::from_radians(current - budget).radians();
+        let (base, pos, neg) = (cost(current), cost(positive), cost(negative));
+        if pos < base && pos < neg {
+            self.accumulated_yaw_rad = positive;
+        } else if neg < base {
+            self.accumulated_yaw_rad = negative;
+        }
+    }
+
+    /// Drops timing and parity history without discarding the correction already applied.
+    pub fn on_continuity_gap(&mut self) {
+        self.last_distinct_raw = None;
+        self.last_sampled_at = None;
+        self.sample_next = true;
+    }
+
+    /// Clears the accumulated correction when the underlying calibration changes.
+    pub fn reset_calibration(&mut self) {
+        *self = Self::default();
+    }
+
+    #[inline]
+    #[must_use]
+    pub const fn accumulated_yaw_rad(&self) -> f32 {
+        self.accumulated_yaw_rad
+    }
+}
+
+fn yaw_rotation(rad: f32) -> Rotation<WorldSpace, WorldSpace> {
+    Rotation::from_euler_yxz(0.0, rad, 0.0)
+}
+
+fn tracker_yaw(rotation: Orientation) -> Angle {
+    let [_, y, _, w] = rotation.euler_heading().xyzw();
+    Angle::from_radians(2.0 * y.atan2(w))
+}
+
+fn residual(angle: Angle) -> f32 {
+    angle.radians().abs()
+}
+
+// Upstream checks angle(+X, world +Y) > 30 degrees (not the unsigned angle to the axis).
+fn has_yaw(rotation: Orientation) -> bool {
+    rotation.to_mat3()[1][0] < 0.866_025_4
+}
+
+fn planar_angle(matrix: [[f32; 3]; 3], axis: usize) -> Angle {
+    Angle::from_radians(matrix[2][axis].atan2(matrix[0][axis]))
+}
+
+#[derive(Default)]
+struct CircularMean {
+    sin: f32,
+    cos: f32,
+    weight: f32,
+}
+
+impl CircularMean {
+    fn add(&mut self, angle: Angle, weight: f32) {
+        let (sin, cos) = angle.radians().sin_cos();
+        self.sin += sin * weight;
+        self.cos += cos * weight;
+        self.weight += weight;
+    }
+
+    fn angle(&self) -> Option<Angle> {
+        (self.weight > 0.0).then(|| Angle::from_radians(self.sin.atan2(self.cos)))
+    }
+}
+
+const UPPER: [Bone; 6] = [
+    Bone::Neck,
+    Bone::UpperChest,
+    Bone::LowerChest,
+    Bone::UpperWaist,
+    Bone::LowerWaist,
+    Bone::Hip,
+];
+const LEGS: [Bone; 4] = [
+    Bone::LeftUpperLeg,
+    Bone::RightUpperLeg,
+    Bone::LeftLowerLeg,
+    Bone::RightLowerLeg,
+];
+
+fn center_weight(bone: Bone) -> f32 {
+    match bone {
+        Bone::Head => 0.5,
+        Bone::LeftUpperLeg | Bone::RightUpperLeg => 0.4,
+        Bone::LeftLowerLeg | Bone::RightLowerLeg => 0.3,
+        _ if UPPER.contains(&bone) => 1.0,
+        _ => 0.0,
+    }
+}
+
+fn pose_offset(bone: Bone, pose: RelaxedPose) -> Angle {
+    match bone {
+        Bone::LeftUpperLeg => pose.upper_leg,
+        Bone::RightUpperLeg => -pose.upper_leg,
+        Bone::LeftLowerLeg => pose.lower_leg,
+        Bone::RightLowerLeg => -pose.lower_leg,
+        Bone::LeftFoot => pose.foot,
+        Bone::RightFoot => -pose.foot,
+        _ => Angle::ZERO,
+    }
+}
+
+struct MovingCost {
+    center: Angle,
+    neighbors: [Option<Angle>; 3],
+}
+
+impl MovingCost {
+    fn new(bone: Bone, poses: RelaxedPoses, observations: &[YawNeighbor]) -> Option<Self> {
+        use Bone::*;
+        if !UPPER.contains(&bone)
+            && !LEGS.contains(&bone)
+            && !matches!(bone, Head | LeftFoot | RightFoot)
+        {
+            return None;
+        }
+        let first = |bone| {
+            observations
+                .iter()
+                .find(|it| it.bone == bone)
+                .map(|it| it.calibrated_world)
+        };
+        let mut average = CircularMean::default();
+        if let Some(head) = first(Head).filter(|q| has_yaw(*q)) {
+            average.add(tracker_yaw(head), center_weight(Head));
+        }
+        let mut upper = [None; UPPER.len()];
+        let mut first_upper_pose = None;
+        let mut all_upper_up = true;
+        let mut all_upper_front = true;
+        let mut all_upper_up_or_front = true;
+        for (i, part) in UPPER.into_iter().enumerate() {
+            for observation in observations.iter().filter(|it| it.bone == part) {
+                let q = observation.calibrated_world;
+                if !has_yaw(q) {
+                    return None;
+                }
+                let direction = Facing::of(q);
+                first_upper_pose.get_or_insert(direction);
+                all_upper_up &= direction == Facing::Up;
+                all_upper_front &= direction == Facing::FrontUp;
+                all_upper_up_or_front &= matches!(direction, Facing::Up | Facing::FrontUp);
+                let yaw = tracker_yaw(q);
+                upper[i].get_or_insert(yaw);
+                average.add(yaw, center_weight(part));
+            }
+        }
+        let first_upper_pose = first_upper_pose?;
+        let mut leg_yaw = [Angle::ZERO; 4];
+        let mut facing = [Facing::Side; 4];
+        for (i, part) in LEGS.into_iter().enumerate() {
+            let q = first(part).filter(|q| has_yaw(*q))?;
+            leg_yaw[i] = tracker_yaw(q);
+            facing[i] = Facing::of(q);
+            average.add(leg_yaw[i], center_weight(part));
+        }
+        let [a, b, c, d] = facing;
+        let tops_up = a == Facing::Up && b == Facing::Up;
+        let knees_up = c == Facing::Up && d == Facing::Up;
+        let upright = first_upper_pose == Facing::Up && all_upper_up_or_front;
+        let flat_thigh = |dir| matches!(dir, Facing::FrontUp | Facing::Down);
+        let flat_shin = |dir| matches!(dir, Facing::FrontUp | Facing::Up);
+        let pose = if all_upper_up && tops_up && knees_up {
+            poses.standing
+        } else if upright && a == Facing::FrontUp && b == Facing::FrontUp && knees_up {
+            poses.sitting
+        } else if (upright || all_upper_front)
+            && flat_thigh(a)
+            && flat_thigh(b)
+            && flat_shin(c)
+            && flat_shin(d)
+        {
+            poses.flat
+        } else if flat_shin(a) && flat_shin(b) && c == Facing::FrontDown && d == Facing::FrontDown {
+            poses.kneeling
+        } else {
+            None
+        }?;
+
+        let own_offset = pose_offset(bone, pose);
+        let center = average.angle()? + own_offset;
+        let first_upper = || upper.iter().copied().flatten().next();
+        let last_upper = || upper.iter().rev().copied().flatten().next();
+        let leg = |part: Bone, i| Some(leg_yaw[i] - pose_offset(part, pose) + own_offset);
+        let foot =
+            |part| first(part).map(|q| tracker_yaw(q) - pose_offset(part, pose) + own_offset);
+        let neighbors = match bone {
+            Head => [first_upper(), None, None],
+            LeftUpperLeg => [
+                last_upper().map(|yaw| yaw + pose.upper_leg),
+                leg(LeftLowerLeg, 2),
+                None,
+            ],
+            RightUpperLeg => [
+                last_upper().map(|yaw| yaw + pose.upper_leg),
+                leg(RightLowerLeg, 3),
+                None,
+            ],
+            LeftLowerLeg => [leg(LeftUpperLeg, 0), foot(LeftFoot), None],
+            RightLowerLeg => [leg(RightUpperLeg, 1), foot(RightFoot), None],
+            LeftFoot => [leg(LeftLowerLeg, 2), None, None],
+            RightFoot => [leg(RightLowerLeg, 3), None, None],
+            _ => {
+                let index = UPPER.iter().position(|&part| part == bone)?;
+                let above = upper[..index].iter().rev().copied().flatten().next();
+                let below = upper[index + 1..].iter().copied().flatten().next();
+                if below.is_some() {
+                    [above, below, None]
+                } else {
+                    [above, leg(LeftUpperLeg, 0), leg(RightUpperLeg, 1)]
+                }
+            }
+        };
+        Some(Self { center, neighbors })
+    }
+
+    fn evaluate(&self, yaw: Angle) -> f32 {
+        let neighbor = self
+            .neighbors
+            .iter()
+            .flatten()
+            .fold(Angle::ZERO, |sum, &target| sum + (target - yaw));
+        2.0 * residual(self.center - yaw) + residual(neighbor)
+    }
+}
+
+#[derive(PartialEq, Eq, Clone, Copy)]
+enum Facing {
+    Up,
+    Down,
+    FrontUp,
+    FrontDown,
+    Side,
+}
+
+impl Facing {
+    fn of(rotation: Orientation) -> Self {
+        let [x, y, z] = rotation.to_mat3()[1];
+        if x.abs() >= y.abs().max(z.abs()) {
+            Self::Side
+        } else if y.abs() >= z.abs() {
+            if y >= 0.0 { Self::Up } else { Self::Down }
+        } else if z >= 0.0 {
+            Self::FrontDown
+        } else {
+            Self::FrontUp
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use slimevr_domain::MonoTime;
+
+    use super::*;
+
+    fn at(ms: u64) -> CaptureTime {
+        CaptureTime(MonoTime::from_elapsed(Duration::from_millis(ms)))
+    }
+
+    fn raw(rad: f32) -> RawRotation {
+        RawRotation::from_wire_xyzw(yaw_rotation(rad).xyzw())
+    }
+
+    fn ms(ms: u64) -> Option<Duration> {
+        Some(Duration::from_millis(ms))
+    }
+
+    #[test]
+    fn sparse_live_poses_retain_elapsed_correction_time() {
+        let mut state = StayAlignedTrackerState::new();
+        for (time, expected) in [
+            (0, None),
+            (1000, None),
+            (2100, ms(2100)),
+            (3000, None),
+            (4000, ms(1900)),
+        ] {
+            assert_eq!(
+                state.advance(at(time), raw(time as f32 / 100_000.0)),
+                expected
+            );
+        }
+    }
+
+    #[test]
+    fn long_raw_pose_gaps_rebase_both_sampling_parities() {
+        for before in [49, 62] {
+            let mut state = StayAlignedTrackerState::new();
+            assert_eq!(state.advance(at(0), raw(0.0)), None);
+            assert_eq!(state.advance(at(17), raw(0.1)), None);
+            assert_eq!(state.advance(at(49), raw(0.2)), ms(49));
+            if before == 62 {
+                assert_eq!(state.advance(at(62), raw(0.3)), None);
+            }
+            assert_eq!(state.advance(at(before + 2000), raw(0.4)), None);
+            assert_eq!(state.advance(at(before + 2031), raw(0.5)), ms(31));
+        }
+    }
+
+    #[test]
+    fn duplicates_do_not_hide_silence_and_wire_twins_are_distinct() {
+        let mut s = StayAlignedTrackerState::new();
+        let q = raw(0.1);
+        s.advance(at(0), q);
+        assert_eq!(s.advance(at(1900), q), None);
+        let twin = RawRotation::from_wire_xyzw(q.attitude().xyzw().map(|v| -v));
+        assert_eq!(s.advance(at(2000), twin), None);
+        assert_eq!(s.advance(at(2004), q), ms(4));
+    }
+
+    fn resting() -> YawObservation {
+        YawObservation {
+            bone: Some(Bone::Hip),
+            motion: YawMotion::Resting(yaw_rotation(0.5_f32.to_radians()).into_space()),
+            ..YawObservation::default()
+        }
+    }
+
+    #[test]
+    fn locked_tracker_uses_candidate_rotation() {
+        let mut state = StayAlignedTrackerState::new();
+        state.correct(raw(0.0), 0.002, resting(), || {
+            panic!("rest does not read neighbors")
+        });
+        assert_eq!(state.accumulated_yaw_rad(), 0.002);
+    }
+
+    #[test]
+    fn locked_tracker_does_not_move_at_55_degree_budget() {
+        let mut state = StayAlignedTrackerState::new();
+        state.correct(
+            raw(0.5_f32.to_radians()),
+            55.0_f32.to_radians(),
+            resting(),
+            || panic!("rest does not read neighbors"),
+        );
+        assert_eq!(state.accumulated_yaw_rad(), 0.0);
+    }
+
+    #[test]
+    fn mounting_changes_which_resting_candidate_wins() {
+        let mut state = StayAlignedTrackerState::new();
+        let observation = YawObservation {
+            motion: YawMotion::Resting(yaw_rotation(0.3).into_space()),
+            calibration: TrackerCalibration {
+                heading_correction: yaw_rotation(0.5),
+                ..TrackerCalibration::default()
+            },
+            ..YawObservation::default()
+        };
+        state.correct(raw(-0.1), 0.05, observation, || {
+            panic!("rest does not read neighbors")
+        });
+        assert_eq!(state.accumulated_yaw_rad(), -0.05);
+    }
+
+    #[test]
+    fn zero_budget_does_not_move() {
+        let mut state = StayAlignedTrackerState::new();
+        state.correct(raw(0.0), 0.0, resting(), || {
+            panic!("rest does not read neighbors")
+        });
+        assert_eq!(state.accumulated_yaw_rad(), 0.0);
+    }
+
+    #[test]
+    fn primarily_resting_tracker_does_not_move() {
+        let mut state = StayAlignedTrackerState::new();
+        let observation = YawObservation {
+            motion: YawMotion::StartedRotating,
+            ..resting()
+        };
+        state.correct(raw(0.0), 0.002, observation, || {
+            panic!("transition does not read neighbors")
+        });
+        assert_eq!(state.accumulated_yaw_rad(), 0.0);
+    }
+
+    #[test]
+    fn moving_tracker_uses_center_and_neighbors() {
+        let mut state = StayAlignedTrackerState::new();
+        let observation = YawObservation {
+            motion: YawMotion::Rotating,
+            poses: RelaxedPoses {
+                standing: Some(RelaxedPose::default()),
+                ..RelaxedPoses::default()
+            },
+            ..resting()
+        };
+        let neighbors = [Bone::Hip, LEGS[0], LEGS[1], LEGS[2], LEGS[3]].map(|bone| YawNeighbor {
+            bone,
+            status: ActiveStatus::Ok,
+            calibrated_world: yaw_rotation(if bone == Bone::Hip {
+                0.0
+            } else {
+                5.0_f32.to_radians()
+            })
+            .into_space(),
+        });
+        state.correct(raw(0.0), 0.002, observation, || &neighbors);
+        assert_eq!(state.accumulated_yaw_rad(), 0.002);
+    }
+
+    #[test]
+    fn resuming_preserves_yaw_until_calibration_resets() {
+        let mut state = StayAlignedTrackerState::new();
+        let apply = |s: &mut StayAlignedTrackerState, time, yaw| {
+            s.on_observation(at(time), raw(yaw), 0.2, resting(), || &[])
+        };
+        assert_eq!(apply(&mut state, 0, 0.0), 0.0);
+        assert_eq!(apply(&mut state, 5, 0.001), 0.0);
+        let corrected = apply(&mut state, 10, 0.002);
+        assert!(corrected > 0.0);
+        assert_eq!(apply(&mut state, 2010, 0.003), corrected);
+        state.on_continuity_gap();
+        assert_eq!(apply(&mut state, 2020, 0.006), corrected);
+        assert_eq!(state.advance(at(2051), raw(0.007)), ms(31));
+        state.reset_calibration();
+        assert_eq!(state.accumulated_yaw_rad(), 0.0);
+    }
+}

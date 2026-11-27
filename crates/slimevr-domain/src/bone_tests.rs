@@ -1,0 +1,167 @@
+use super::*;
+
+fn near(actual: f32, expected: f32) {
+    assert!((actual - expected).abs() < 1e-6, "{actual} != {expected}");
+}
+
+#[test]
+fn topology_is_strictly_topological_and_has_consistent_children() {
+    assert_eq!(Bone::ALL.len(), 61);
+    assert_eq!(Bone::Head.parent(), None);
+    let mut edges = 0;
+    for (idx, bone) in Bone::ALL.into_iter().enumerate() {
+        assert_eq!(bone.index(), idx);
+        if let Some(parent) = bone.parent() {
+            assert!(parent.index() < idx, "{parent:?} must precede {bone:?}");
+            assert!(parent.children().contains(&bone));
+        } else {
+            assert_eq!(bone, Bone::Head);
+        }
+        for child in bone.children() {
+            assert_eq!(child.parent(), Some(bone));
+            edges += 1;
+        }
+    }
+    assert_eq!(edges, 60);
+    assert_eq!(
+        Bone::Neck.children(),
+        [Bone::UpperChest, Bone::LeftShoulder, Bone::RightShoulder]
+    );
+    assert_eq!(Bone::LeftHand.children().len(), 5);
+    assert_eq!(Bone::RightFoot.children().len(), 5);
+}
+
+#[test]
+fn every_bilateral_bone_has_a_symmetric_mirror_and_parent() {
+    let mut region_counts = [0; 10];
+    for bone in Bone::ALL {
+        region_counts[bone.region() as usize] += 1;
+        match (bone.side(), bone.mirror()) {
+            (BoneSide::Center, None) => assert!(matches!(
+                bone.region(),
+                BoneRegion::Head | BoneRegion::Torso
+            )),
+            (side, Some(other)) => {
+                assert_ne!(bone, other);
+                assert_eq!(other.mirror(), Some(bone));
+                let opposite = match side {
+                    BoneSide::Left => BoneSide::Right,
+                    BoneSide::Right => BoneSide::Left,
+                    BoneSide::Center => panic!("midline bone {bone:?} has a mirror"),
+                };
+                assert_eq!(other.side(), opposite);
+                let mirrored_parent = bone
+                    .parent()
+                    .map(|parent| parent.mirror().unwrap_or(parent));
+                assert_eq!(other.parent(), mirrored_parent);
+            }
+            _ => panic!("missing mirror for {bone:?}"),
+        }
+    }
+    assert_eq!(region_counts, [2, 5, 2, 2, 3, 3, 16, 16, 2, 10]);
+}
+
+#[test]
+fn solarxr_body_part_ids_follow_the_protocol_not_the_topological_order() {
+    let nontrivial_ids = [
+        1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 9, 11, 13, 20, 14, 16, 18, 21, 15, 17, 19,
+    ];
+    for (index, bone) in Bone::ALL.into_iter().enumerate() {
+        let expected = nontrivial_ids
+            .get(index)
+            .copied()
+            .unwrap_or(index as u8 + 1);
+        assert_eq!(bone.solarxr_body_part_id(), expected, "{bone:?}");
+        assert_eq!(Bone::from_solarxr_body_part_id(expected), Some(bone));
+    }
+    assert_eq!(Bone::from_solarxr_body_part_id(0), None);
+    for id in 62..=u8::MAX {
+        assert_eq!(Bone::from_solarxr_body_part_id(id), None);
+    }
+}
+
+#[test]
+fn default_ratios_and_rest_geometry_match_anthropometry() {
+    use Bone::*;
+
+    let p = SkeletonProportions::default();
+    near(p.eye_height().0, 1.596);
+    assert_eq!(p.bone_length(Head), Metres(0.0));
+    assert_eq!(p.tail_offset(LeftLowerLeg).0, [0.0, -0.5, 0.02]);
+    assert_eq!(p.head_offset(RightUpperLeg).0, [0.115, 0.0, 0.0]);
+    near(p.bone_length(LeftShoulder).0, 0.175_f32.hypot(0.05));
+    near(p.bone_length(LeftThumbMetacarpal).0, 0.073 * 0.72 * 0.5);
+    let expected = Vector::<BoneSpace>::new(0.05, -1.0, -0.7)
+        .normalize_or_zero()
+        .scale(0.073 * 0.72 * 0.5);
+    near(p.tail_offset(LeftThumbMetacarpal).distance(expected), 0.0);
+    near(
+        p.bone_length(RightMiddleIntermediate).0,
+        0.073 * 0.92 * 0.283,
+    );
+    near(p.bone_length(LeftLittleDistal).0, 0.073 * 0.67 * 0.217);
+    near(p.bone_length(LeftBigToe).0, 0.115 * 0.27);
+    near(p.bone_length(RightLittleToe).0, 0.115 * 0.18);
+    near(p.head_offset(LeftBigToe).0[0], 0.23 * 0.115);
+    assert_eq!(p.head_offset(LeftIndexIntermediate), Vector::ZERO);
+    for bone in Bone::ALL {
+        let ratio = bone.default_length_ratio();
+        assert!(ratio.is_finite() && ratio >= 0.0, "{bone:?}: {ratio}");
+        near(ratio * p.eye_height().0, p.bone_length(bone).0);
+        if let Some(other) = bone.mirror() {
+            assert_eq!(ratio, other.default_length_ratio());
+            let [x, y, z] = p.tail_offset(bone).0;
+            assert_eq!(p.tail_offset(other).0, [-x, y, z]);
+            let [x, y, z] = p.head_offset(bone).0;
+            assert_eq!(p.head_offset(other).0, [-x, y, z]);
+        }
+    }
+}
+
+#[test]
+fn scaled_proportions_keep_eye_height_and_apply_survey_curves() {
+    // Port of skeleton/ProportionsTest.kt's eye-height and child/adult cases.
+    for height in [0.9, 1.0, 1.2, 1.5, 1.8, 2.2] {
+        near(
+            SkeletonProportions::for_eye_height(Metres(height))
+                .eye_height()
+                .0,
+            height,
+        );
+    }
+    let adult = SkeletonProportions::for_eye_height(Metres(1.58));
+    let child = SkeletonProportions::for_eye_height(Metres(0.94));
+    let scale = 0.94 / 1.58;
+    assert!(child.upper_leg < adult.upper_leg * scale);
+    assert!(child.upper_chest > adult.upper_chest * scale);
+    assert!(child.upper_arm < adult.upper_arm * scale);
+    assert!(child.lower_arm < adult.lower_arm * scale);
+    assert!(child.shoulders_width > adult.shoulders_width * scale);
+    assert!(child.hand > adult.hand * scale);
+    assert!(child.foot_length > adult.foot_length * scale);
+    let a = SkeletonProportions::for_eye_height(Metres(1.5));
+    let b = SkeletonProportions::for_eye_height(Metres(1.8));
+    for bone in Bone::ALL {
+        near(a.bone_length(bone).0 / 1.5, b.bone_length(bone).0 / 1.8);
+    }
+}
+
+#[test]
+fn bone_state_output_orientation_does_not_move_endpoints() {
+    assert_eq!(BoneState::default(), BoneState::DEFAULT);
+    assert_eq!(BoneState::DEFAULT.head, Point::ORIGIN);
+    assert_eq!(BoneState::DEFAULT.geometric_orientation, Rotation::IDENTITY);
+    assert_eq!(BoneState::DEFAULT.linear_velocity, Vector::ZERO);
+    let state = BoneState::new(
+        Point::ORIGIN,
+        Point::new(0.0, -0.4, 0.0),
+        Rotation::IDENTITY,
+    );
+    let orientation = Rotation::from_axis_angle(Vector::Y, 0.5);
+    let changed = state.with_output_orientation(orientation);
+    assert_eq!(changed.output_orientation, orientation);
+    assert_eq!(changed.geometric_orientation, state.geometric_orientation);
+    assert_eq!(changed.head, state.head);
+    assert_eq!(changed.tail, state.tail);
+    assert_eq!(changed.length, Metres(0.4));
+}

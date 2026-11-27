@@ -1,0 +1,182 @@
+import { batch, computed, signal, untracked, type Signal } from "nsh";
+import {
+  trackerKeyId,
+  type Bone, type CommandReceipt, type DongleSummary, type FluentArgs, type OverviewDelta,
+  type OverviewRevisions, type ProfileEpoch, type ResetKind, type Revision, type SlimeNativeBridge,
+  type StayAlignedPreset, type Stop, type TrackerKey, type TrackerKeyId, type TrackerSummary,
+  type Translate, type UiLocaleSpan, type UiState,
+} from "./types";
+
+const EMPTY_DONGLES: readonly DongleSummary[] = [];
+type TrackerCell = Signal<TrackerSummary>;
+
+export interface EngineStore {
+  applyDelta: (delta: OverviewDelta) => void;
+  tracker: (key: TrackerKey | TrackerKeyId) => TrackerSummary | undefined;
+  trackerKeys: () => readonly TrackerKeyId[];
+  trackersByKey: () => ReadonlyMap<TrackerKeyId, TrackerSummary>;
+  dongles: () => readonly DongleSummary[];
+  activeSettingsProfile: () => string | null;
+  activeUserProfile: () => string | null;
+  profileEpoch: () => ProfileEpoch | null;
+  checklistBits: () => number;
+  acceptedRevision: () => Revision | null;
+  appliedRevision: () => Revision | null;
+  durableRevision: () => Revision | null;
+  revisions: () => OverviewRevisions | null;
+  trackingPaused: () => boolean;
+  bvhRecording: () => boolean;
+  themeId: () => UiState["themeId"];
+  locale: () => string;
+  fastMode: () => boolean;
+  t: Translate;
+  tRich: (key: string, args?: FluentArgs) => readonly UiLocaleSpan[];
+  requestReset: (reset: ResetKind) => Promise<CommandReceipt>;
+  /** For a retained assignment draft, pass the epoch captured when the draft was opened. */
+  assignTracker: (tracker: TrackerKey, bone: Bone | null, epoch?: ProfileEpoch | null) => Promise<CommandReceipt>;
+  setPauseTracking: (paused: boolean) => Promise<CommandReceipt>;
+  switchSettingsProfile: (profile: string) => Promise<CommandReceipt>;
+  switchUserProfile: (profile: string) => Promise<CommandReceipt>;
+  /** When starting, use the file path chosen by the caller. Stopping needs no path. */
+  toggleBvhRecording: (path?: string) => Promise<CommandReceipt>;
+  startHeightCalibration: () => Promise<CommandReceipt>;
+  recordStayAlignedPose: (pose: StayAlignedPreset) => Promise<CommandReceipt>;
+  dispose: () => void;
+}
+
+/** Mirrors native events without optimistically mutating Rust-owned session state. */
+export function createEngineStore(bridge: SlimeNativeBridge): EngineStore {
+  const trackerIndex = signal<ReadonlyMap<TrackerKeyId, TrackerCell>>(new Map());
+  const trackerKeys = computed<readonly TrackerKeyId[]>(() => [...trackerIndex().keys()]);
+  const trackersByKey = computed<ReadonlyMap<TrackerKeyId, TrackerSummary>>(() => {
+    const rows = new Map<TrackerKeyId, TrackerSummary>();
+    for (const [key, row] of trackerIndex()) rows.set(key, row());
+    return rows;
+  });
+  // Keyed rows can follow their own signal; a telemetry update need not invalidate siblings.
+  const tracker = (key: TrackerKey | TrackerKeyId) =>
+    trackerIndex().get(typeof key === "string" ? key : trackerKeyId(key))?.();
+
+  const dongles = signal<readonly DongleSummary[]>(EMPTY_DONGLES);
+  const activeSettingsProfile = signal<string | null>(null);
+  const activeUserProfile = signal<string | null>(null);
+  const profileEpoch = signal<ProfileEpoch | null>(null);
+  const checklistBits = signal(0);
+  const acceptedRevision = signal<Revision | null>(null);
+  const appliedRevision = signal<Revision | null>(null);
+  const durableRevision = signal<Revision | null>(null);
+  const revisions = computed<OverviewRevisions | null>(() => {
+    const accepted = acceptedRevision();
+    const applied = appliedRevision();
+    const durable = durableRevision();
+    return accepted === null || applied === null || durable === null ? null : { accepted, applied, durable };
+  });
+
+  const trackingPaused = signal(false);
+  const bvhRecording = signal(false);
+  const themeId = signal<UiState["themeId"]>("slime");
+  const locale = signal("en");
+  const fastMode = signal(false);
+  let disposed = false;
+
+  function applyDelta(delta: OverviewDelta) {
+    if (disposed) return;
+    untracked(() => batch(() => {
+      if (delta.initial) {
+        const next = new Map<TrackerKeyId, TrackerCell>();
+        for (const row of delta.updatedTrackers) next.set(trackerKeyId(row.key), signal(row));
+        trackerIndex.set(next);
+      } else if (delta.updatedTrackers.length || delta.removedTrackers.length) {
+        const current = trackerIndex();
+        let next: Map<TrackerKeyId, TrackerCell> | undefined;
+        for (const removed of delta.removedTrackers) {
+          const key = trackerKeyId(removed);
+          if ((next ?? current).has(key)) (next ??= new Map(current)).delete(key);
+        }
+        for (const row of delta.updatedTrackers) {
+          const key = trackerKeyId(row.key);
+          const cell = (next ?? current).get(key);
+          if (cell === undefined) (next ??= new Map(current)).set(key, signal(row));
+          else if (cell().rowRevision !== row.rowRevision) cell.set(row);
+        }
+        if (next !== undefined) trackerIndex.set(next);
+      }
+
+      if (delta.initial || delta.dongles != null) dongles.set(delta.dongles ?? EMPTY_DONGLES);
+      if (delta.initial || delta.activeSettingsProfile != null) activeSettingsProfile.set(delta.activeSettingsProfile ?? null);
+      if (delta.initial || delta.activeUserProfile != null) activeUserProfile.set(delta.activeUserProfile ?? null);
+      if (delta.initial || delta.profileEpoch != null) profileEpoch.set(delta.profileEpoch ?? null);
+      if (delta.initial || delta.checklistBits != null) checklistBits.set(delta.checklistBits ?? 0);
+      if (delta.initial || delta.revisions != null) {
+        acceptedRevision.set(delta.revisions?.accepted ?? null);
+        appliedRevision.set(delta.revisions?.applied ?? null);
+        durableRevision.set(delta.revisions?.durable ?? null);
+      }
+    }));
+  }
+
+  function applyUiState(state: UiState) {
+    if (disposed) return;
+    batch(() => {
+      trackingPaused.set(state.trackingPaused);
+      bvhRecording.set(state.bvhRecording);
+      themeId.set(state.themeId);
+      locale.set(state.locale);
+      fastMode.set(state.fastMode);
+    });
+  }
+
+  const stopOverview = bridge.onOverview(applyDelta);
+  let stopUiState: Stop;
+  try {
+    stopUiState = bridge.onUiState(applyUiState);
+  } catch (error) {
+    stopOverview();
+    throw error;
+  }
+
+  return {
+    applyDelta,
+    tracker,
+    trackerKeys,
+    trackersByKey,
+    dongles: () => dongles(),
+    activeSettingsProfile: () => activeSettingsProfile(),
+    activeUserProfile: () => activeUserProfile(),
+    profileEpoch: () => profileEpoch(),
+    checklistBits: () => checklistBits(),
+    acceptedRevision: () => acceptedRevision(),
+    appliedRevision: () => appliedRevision(),
+    durableRevision: () => durableRevision(),
+    revisions,
+    trackingPaused: () => trackingPaused(),
+    bvhRecording: () => bvhRecording(),
+    themeId: () => themeId(),
+    locale: () => locale(),
+    fastMode: () => fastMode(),
+    t: (key: string, args?: FluentArgs) => bridge.format(locale(), key, args),
+    tRich: (key: string, args?: FluentArgs) => bridge.formatRich(locale(), key, args),
+    requestReset: (reset: ResetKind) => bridge.dispatchCommand({ kind: "Reset", reset }),
+    async assignTracker(tracker: TrackerKey, bone: Bone | null, epoch = profileEpoch()) {
+      if (epoch === null) throw new Error("The active profile has not loaded.");
+      return bridge.dispatchCommand({ kind: "AssignTracker", tracker, epoch, bone });
+    },
+    setPauseTracking: (paused: boolean) => bridge.dispatchCommand({ kind: "SetPauseTracking", paused }),
+    switchSettingsProfile: (profile: string) => bridge.dispatchCommand({ kind: "SwitchSettingsProfile", profile }),
+    switchUserProfile: (profile: string) => bridge.dispatchCommand({ kind: "SwitchUserProfile", profile }),
+    async toggleBvhRecording(path?: string) {
+      if (bvhRecording()) return bridge.dispatchCommand({ kind: "StopBvhRecording" });
+      if (!path) throw new Error("A file path is required to start BVH recording.");
+      return bridge.dispatchCommand({ kind: "StartBvhRecording", path });
+    },
+    startHeightCalibration: () => bridge.dispatchCommand({ kind: "StartHeightCalibration" }),
+    recordStayAlignedPose: (pose: StayAlignedPreset) => bridge.dispatchCommand({ kind: "StayAlignedRecordPose", pose }),
+
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      stopOverview();
+      stopUiState();
+    },
+  };
+}

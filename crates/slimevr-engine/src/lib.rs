@@ -2,20 +2,40 @@
 
 #![forbid(unsafe_code)]
 
+mod admission;
+mod coalescer;
+mod core;
+mod pose_pool;
+mod replay;
+mod topology;
+mod world;
+
+#[cfg(test)]
+mod tests;
+
+pub use admission::{Admission, AdmissionFull, AdmissionRing};
+pub use coalescer::{OverviewCadence, OverviewCoalescer, OverviewDelta, OverviewHeader};
+pub use core::TrackingCore;
+pub use pose_pool::{PosePin, PosePool, PoseReader};
+pub use replay::{ReplayBatch, ReplayJournal, ReplayRunner};
+pub use slimevr_solver::AutoBoneAvailability;
+pub use topology::{BridgeTopologyLog, TopologyCursor, TopologyRead};
+
 use std::num::NonZeroU64;
+use std::path::PathBuf;
 use std::time::Duration;
 
 use slimevr_domain::{
     Bone, Command, CommandError, CommandReceipt, IngressEvent, JobId, MonoTime, PoseFrame,
-    ProfileEpoch, Revision, Stamp,
+    ProfileEpoch, Revision, Stamp, StayAlignedPreset,
 };
-use slimevr_solver::SkeletonSolver;
-use slimevr_state::{BridgeTopology, OverviewSnapshot, PersistentSnapshot};
+use slimevr_state::{BridgeTopology, PersistentSnapshot};
 
 pub const ACTIVE_TICK: Duration = Duration::from_millis(2); // 500 Hz
 pub const IDLE_TICK: Duration = Duration::from_millis(100); // 10 Hz
 
-#[derive(Debug)]
+/// Inputs admitted to the engine's single ordered world timeline.
+#[derive(Debug, Clone)]
 pub enum WorldInput {
     Ingress(IngressEvent),
     Command {
@@ -25,7 +45,8 @@ pub enum WorldInput {
     AsyncCompleted(AsyncOutcome),
 }
 
-#[derive(Debug)]
+/// Completions from work performed off the tracking thread.
+#[derive(Debug, Clone)]
 pub enum AsyncOutcome {
     ConfigSaved {
         durable_revision: Revision,
@@ -50,13 +71,17 @@ pub enum JobProgress {
     Cancelled,
 }
 
-#[derive(Debug)]
+/// World input with its admission time and globally ordered sequence.
+#[derive(Debug, Clone)]
 pub struct StampedWorldInput {
     pub stamp: Stamp,
     pub input: WorldInput,
 }
 
 /// Sealed monotonic batch from live runtime admission or offline capture replay.
+///
+/// The horizon is inclusive, monotonic, and final: events must be ordered by
+/// `(at, seq)` and a later batch cannot add events at an already sealed time.
 #[derive(Debug)]
 pub struct SealedAdvance<'a> {
     pub horizon: MonoTime,
@@ -74,44 +99,39 @@ pub enum EngineEffect {
         snapshot: PersistentSnapshot,
     },
     TopologyChanged(BridgeTopology),
+    /// Contiguous range of unsolved grid slots, retained in capture journals.
+    PoseSlotsSkipped {
+        first: MonoTime,
+        interval: Duration,
+        count: u128,
+    },
+    /// The sink records every solved pose after this effect until recording stops.
+    BvhRecordingStarted {
+        path: PathBuf,
+    },
+    BvhRecordingStopped,
+    AutoBoneAvailability {
+        ticket_id: NonZeroU64,
+        availability: AutoBoneAvailability,
+    },
+    DeviceJobUpdated {
+        job: JobId,
+        status: JobProgress,
+    },
+    RelaxedPoseRecording {
+        pose: StayAlignedPreset,
+        status: JobProgress,
+    },
 }
 
+/// Ordered, synchronous output of the sans-I/O engine. The host owns all I/O.
 pub trait EngineSink {
+    /// Publishes a latest-value pose independently of any ordered recorder.
     fn on_pose_solved(&mut self, frame: &PoseFrame);
+
+    /// Receives every solved frame, in order, between BVH start and stop effects.
+    fn on_bvh_frame(&mut self, _frame: &PoseFrame) {}
+
+    /// Receives side effects in the same order as causal inputs and pose slots.
     fn on_effect(&mut self, effect: EngineEffect);
-}
-
-/// Pure deterministic tracking core (`#![forbid(unsafe_code)]`, zero async/threads/sockets).
-#[derive(Debug)]
-pub struct TrackingCore {
-    solver: SkeletonSolver,
-    next_tick: MonoTime,
-    last_horizon: MonoTime,
-}
-
-impl TrackingCore {
-    #[must_use]
-    pub fn new(solver: SkeletonSolver) -> Self {
-        Self {
-            solver,
-            next_tick: MonoTime::ZERO,
-            last_horizon: MonoTime::ZERO,
-        }
-    }
-
-    pub fn advance(&mut self, _batch: SealedAdvance<'_>, _sink: &mut impl EngineSink) {
-        let _ = (&mut self.solver, self.last_horizon);
-        todo!("not implemented: Wave 1 S1 causal event & 500 Hz deadline loop")
-    }
-
-    #[inline]
-    #[must_use]
-    pub const fn next_deadline(&self) -> MonoTime {
-        self.next_tick
-    }
-
-    #[must_use]
-    pub fn project_overview(&self) -> OverviewSnapshot {
-        todo!("not implemented: Wave 1 S1/S3 overview projection")
-    }
 }

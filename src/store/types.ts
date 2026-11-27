@@ -1,0 +1,179 @@
+import type { SlimeThemeId } from "../themes/presets";
+import type { UiLocaleSpan } from "../ui/RichLocalizedText";
+
+export type { UiLocaleSpan };
+export type ThemeId = SlimeThemeId;
+export type Revision = number;
+export type ProfileEpoch = number;
+export type OverviewRate = "normal" | "fast";
+
+/** An ephemeral registry slot, including its generation so a reused slot is a different tracker. */
+export interface TrackerKey {
+  readonly slot: number;
+  readonly generation: number;
+}
+
+export type TrackerKeyId = `${number}:${number}`;
+
+/** Stable key for a tracker lookup or retained row, not a persistent hardware ID. */
+export function trackerKeyId(key: TrackerKey): TrackerKeyId {
+  return `${key.slot}:${key.generation}`;
+}
+
+type Side = "Left" | "Right";
+type Finger = "Index" | "Middle" | "Ring" | "Little";
+
+export type Bone = "Head" | "Neck" | "UpperChest" | "LowerChest" | "UpperWaist" | "LowerWaist" | "Hip"
+  | `${Side}${"UpperLeg" | "LowerLeg" | "Foot" | "Shoulder" | "UpperArm" | "LowerArm" | "Hand"}`
+  | `${Side}Thumb${"Metacarpal" | "Proximal" | "Distal"}`
+  | `${Side}${Finger}${"Proximal" | "Intermediate" | "Distal"}`
+  | `${Side}${"Big" | Finger}Toe`;
+
+export type HardwareTrackerId =
+  | { readonly kind: "Udp"; readonly deviceMacOrHost: string; readonly sensorIndex: number }
+  | { readonly kind: "HidRadio"; readonly wirelessAddr: readonly [number, number, number, number, number, number] }
+  | { readonly kind: "Driver"; readonly hardwareId: string };
+
+export type TrackerIdentity =
+  | { readonly kind: "Persistent"; readonly hardwareId: HardwareTrackerId }
+  | { readonly kind: "Ephemeral"; readonly origin: "VrChatOsc" | "Vmc" | "SessionOnlyHardware"; readonly name: string };
+
+export type ActiveTrackerStatus = "Ok" | "Sleeping" | "TimedOut";
+export type TrackerStatus =
+  | { readonly kind: "Active"; readonly status: ActiveTrackerStatus }
+  | { readonly kind: "Occluded" | "Disconnected" | "Busy" | "Error" };
+
+export interface TrackerSummary {
+  readonly key: TrackerKey;
+  readonly rowRevision: Revision;
+  readonly identity: TrackerIdentity;
+  readonly assignedBone?: Bone | null;
+  readonly status: TrackerStatus;
+  readonly tps: number;
+  readonly batteryPct?: number | null;
+  readonly batteryVolts?: number | null;
+  readonly tempC?: number | null;
+  readonly rssiDbm?: number | null;
+  readonly pingMs?: number | null;
+  readonly stayAlignedYawDeg?: number | null;
+}
+
+export interface DongleSummary {
+  readonly id: string;
+  readonly connected: boolean;
+  readonly pairedCount: number;
+}
+
+export interface OverviewRevisions {
+  readonly accepted: Revision;
+  readonly applied: Revision;
+  readonly durable: Revision;
+}
+
+/** A subscriber-relative engine update. On an initial update, replace the previous mirror. */
+export interface OverviewDelta {
+  readonly initial: boolean;
+  readonly revisions?: OverviewRevisions | null;
+  readonly profileEpoch?: ProfileEpoch | null;
+  readonly activeSettingsProfile?: string | null;
+  readonly activeUserProfile?: string | null;
+  readonly updatedTrackers: readonly TrackerSummary[];
+  readonly removedTrackers: readonly TrackerKey[];
+  readonly dongles?: readonly DongleSummary[] | null;
+  readonly checklistBits?: number | null;
+}
+
+/** Session and presentation state delivered separately from engine overview deltas. */
+export interface UiState {
+  readonly trackingPaused: boolean;
+  readonly bvhRecording: boolean;
+  readonly themeId: ThemeId;
+  readonly locale: string;
+  readonly fastMode: boolean;
+}
+
+/** Step IDs are the upstream checklist protocol discriminants. */
+export const CHECKLIST_STEPS = {
+  UNKNOWN: 0,
+  TRACKERS_REST_CALIBRATION: 1,
+  FULL_RESET: 2,
+  VRCHAT_SETTINGS: 3,
+  STEAMVR_DISCONNECTED: 4,
+  UNASSIGNED_HMD: 5,
+  TRACKER_ERROR: 6,
+  NETWORK_PROFILE_PUBLIC: 7,
+  MOUNTING_CALIBRATION: 8,
+  FEET_MOUNTING_CALIBRATION: 9,
+  STAY_ALIGNED_CONFIGURED: 10,
+  STEAMVR_HANDS_ENABLED: 11,
+  STANDABLE_INSTALLED: 12,
+  VRCHAT_OSC_TRACKING_DISABLED: 13,
+  MOUNTING_METHOD: 14,
+  FIRMWARE_UPDATE: 15,
+} as const;
+
+type ChecklistSteps = typeof CHECKLIST_STEPS;
+export type ChecklistStepId = ChecklistSteps[keyof ChecklistSteps];
+
+export type ResetKind =
+  | { readonly kind: "Full" }
+  | { readonly kind: "Yaw" }
+  | { readonly kind: "MountingPose"; readonly parts?: readonly Bone[] | null }
+  | { readonly kind: "MountingStep" }
+  | { readonly kind: "ClearMounting" };
+
+export type StayAlignedPreset = "Standing" | "SittingChair" | "FlatGround";
+
+export type EngineCommand =
+  | { readonly kind: "Reset"; readonly reset: ResetKind }
+  | { readonly kind: "AssignTracker"; readonly tracker: TrackerKey; readonly epoch: ProfileEpoch; readonly bone: Bone | null }
+  | { readonly kind: "SetPauseTracking"; readonly paused: boolean }
+  | { readonly kind: "SwitchSettingsProfile"; readonly profile: string }
+  | { readonly kind: "SwitchUserProfile"; readonly profile: string }
+  | { readonly kind: "StartBvhRecording"; readonly path: string }
+  | { readonly kind: "StopBvhRecording" }
+  | { readonly kind: "StartHeightCalibration" }
+  | { readonly kind: "StayAlignedRecordPose"; readonly pose: StayAlignedPreset };
+
+export type CommandReceipt =
+  | { readonly kind: "Applied"; readonly acceptedRev: Revision }
+  | { readonly kind: "Unchanged"; readonly currentRev: Revision }
+  | { readonly kind: "JobStarted"; readonly job: number; readonly acceptedRev: Revision };
+
+export type Stop = () => void;
+export type FluentArgs = Readonly<Record<string, string | number>>;
+export type Translate = (key: string, args?: FluentArgs) => string;
+
+/** One native session, or a headless test implementation of that same boundary. */
+export interface SlimeNativeBridge {
+  /** First delivery is a full overview; subsequent ones are relative to this subscriber. */
+  onOverview(listener: (delta: OverviewDelta) => void): Stop;
+  /** Deliver the current session state first, then each replacement as it changes. */
+  onUiState(listener: (state: UiState) => void): Stop;
+  /** Resolve with the engine receipt, or reject on admission or application failure. */
+  dispatchCommand(command: EngineCommand): Promise<CommandReceipt>;
+  /** Format a Fluent message or attribute; Rust owns catalog lookup and fallback. */
+  format(locale: string, key: string, args?: FluentArgs): string;
+  /** Format a message without flattening its emphasis or named link spans. */
+  formatRich(locale: string, key: string, args?: FluentArgs): readonly UiLocaleSpan[];
+}
+
+export const SETTINGS_SECTIONS = [
+  "tracking", "trackers", "resets", "stay-aligned", "profiles", "appearance", "behavior", "home",
+  "checklist", "keybinds", "routing", "driver", "osc/vrchat", "osc/vmc", "serial", "logs", "firmware-tool",
+  "vrc-warnings", "advanced",
+] as const;
+export type SettingsRoute = `/settings/${typeof SETTINGS_SECTIONS[number]}`;
+
+export const ONBOARDING_STEPS = [
+  "home", "quiz/slime-set", "quiz/usage", "quiz/runtime", "quiz/mocap-pos", "dongle", "firmware-tool",
+  "add-trackers", "connect-trackers", "trackers-assign", "mounting/choose", "mounting/auto", "mounting/step",
+  "mounting/manual", "body-proportions/auto", "body-proportions/manual", "body-proportions/scaled", "done",
+] as const;
+export type OnboardingRoute = `/onboarding/${typeof ONBOARDING_STEPS[number]}`;
+
+export type TrackerRoute = `/tracker/${number}/${number | "null"}`;
+export type DongleRoute = `/dongle/${string}`;
+export type RouteId = "/" | "/vr-mode" | "/checklist" | "/firmware-update" | "/connecting"
+  | "/error-reporting-consent" | "/settings" | "/onboarding"
+  | TrackerRoute | DongleRoute | SettingsRoute | OnboardingRoute;

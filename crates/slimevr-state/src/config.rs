@@ -1,0 +1,1412 @@
+use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsString;
+use std::fmt;
+use std::fs::{self, OpenOptions};
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use slimevr_domain::{
+    Bone, BoneSpace, DongleId, HardwareTrackerId, Metres, Revision, Rotation, SensorSpace,
+    SkeletonProportions,
+};
+
+use crate::PersistentSnapshot;
+use crate::codec::{self, Object, ParseError, Value};
+
+const GLOBAL_FILE: &str = "global.json";
+const DEVICES_FILE: &str = "devices.json";
+const LEGACY_FILE: &str = "vrconfig.yml";
+const DEFAULT_PROFILE: &str = "default";
+const DEFAULT_USER_HEIGHT: f32 = 1.6;
+pub(crate) const MIN_USER_HEIGHT: f32 = 0.9;
+
+/// A path-qualified failure to read or commit a configuration document.
+#[derive(Debug)]
+pub struct ConfigError {
+    path: Option<PathBuf>,
+    cause: ConfigFailure,
+}
+
+#[derive(Debug)]
+enum ConfigFailure {
+    Io(io::Error),
+    Syntax(ParseError),
+    Schema(&'static str),
+}
+
+impl ConfigError {
+    fn schema(message: &'static str) -> Self {
+        Self {
+            path: None,
+            cause: ConfigFailure::Schema(message),
+        }
+    }
+
+    fn at(mut self, path: &Path) -> Self {
+        self.path = Some(path.to_owned());
+        self
+    }
+
+    fn io(path: &Path, source: io::Error) -> Self {
+        Self {
+            path: Some(path.to_owned()),
+            cause: ConfigFailure::Io(source),
+        }
+    }
+
+    fn invalid_utf8(&self) -> bool {
+        matches!(&self.cause, ConfigFailure::Io(error) if error.kind() == io::ErrorKind::InvalidData)
+    }
+}
+
+impl From<ParseError> for ConfigError {
+    fn from(error: ParseError) -> Self {
+        Self {
+            path: None,
+            cause: ConfigFailure::Syntax(error),
+        }
+    }
+}
+
+impl fmt::Display for ConfigError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if let Some(path) = &self.path {
+            write!(f, "{}: ", path.display())?;
+        }
+        match &self.cause {
+            ConfigFailure::Io(error) => error.fmt(f),
+            ConfigFailure::Syntax(error) => error.fmt(f),
+            ConfigFailure::Schema(message) => f.write_str(message),
+        }
+    }
+}
+
+impl std::error::Error for ConfigError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match &self.cause {
+            ConfigFailure::Io(error) => Some(error),
+            ConfigFailure::Syntax(error) => Some(error),
+            ConfigFailure::Schema(_) => None,
+        }
+    }
+}
+
+/// Reporting preferences shared by all settings and user profiles.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ErrorReportingConfig {
+    pub consent: String,
+    pub consent_version: i32,
+    pub user_id: String,
+}
+
+impl Default for ErrorReportingConfig {
+    fn default() -> Self {
+        // An ID is only needed when the host implements error reporting.
+        Self {
+            consent: "UNDECIDED".to_owned(),
+            consent_version: 2,
+            user_id: String::new(),
+        }
+    }
+}
+
+/// `global.json`: the two active profile selectors and installation preferences.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GlobalConfig {
+    version: i32,
+    pub selected_settings_profile: String,
+    pub selected_user_profile: String,
+    pub error_reporting: ErrorReportingConfig,
+}
+
+impl Default for GlobalConfig {
+    fn default() -> Self {
+        Self {
+            version: Self::VERSION,
+            selected_settings_profile: DEFAULT_PROFILE.to_owned(),
+            selected_user_profile: DEFAULT_PROFILE.to_owned(),
+            error_reporting: ErrorReportingConfig::default(),
+        }
+    }
+}
+
+impl GlobalConfig {
+    pub const VERSION: i32 = 1;
+
+    pub fn version(&self) -> i32 {
+        self.version
+    }
+
+    pub fn from_json(raw: &str) -> Result<Self, ConfigError> {
+        let mut fields = parse_object(raw)?;
+        let version = read_version(&mut fields, Self::VERSION)?;
+        let mut config = Self {
+            version,
+            ..Self::default()
+        };
+        read_string(
+            &mut fields,
+            "selectedSettingsProfile",
+            &mut config.selected_settings_profile,
+        )?;
+        read_string(
+            &mut fields,
+            "selectedUserProfile",
+            &mut config.selected_user_profile,
+        )?;
+        if !safe_profile_name(&config.selected_settings_profile) {
+            config.selected_settings_profile = DEFAULT_PROFILE.to_owned();
+        }
+        if !safe_profile_name(&config.selected_user_profile) {
+            config.selected_user_profile = DEFAULT_PROFILE.to_owned();
+        }
+        let mut reporting = take_object(&mut fields, "errorReporting")?;
+        read_string(
+            &mut reporting,
+            "consent",
+            &mut config.error_reporting.consent,
+        )?;
+        if !matches!(
+            config.error_reporting.consent.as_str(),
+            "UNDECIDED" | "ALLOWED" | "DENIED"
+        ) {
+            return Err(ConfigError::schema("invalid error reporting consent"));
+        }
+        read_string(
+            &mut reporting,
+            "userId",
+            &mut config.error_reporting.user_id,
+        )?;
+        if let Some(value) = reporting.remove("consentVersion") {
+            config.error_reporting.consent_version = value
+                .as_i32()
+                .ok_or_else(|| ConfigError::schema("invalid consentVersion"))?;
+        }
+        Ok(config)
+    }
+
+    pub fn to_json(&self) -> String {
+        let mut reporting = object([
+            ("consent", self.error_reporting.consent.as_str().into()),
+            (
+                "consentVersion",
+                self.error_reporting.consent_version.into(),
+            ),
+        ]);
+        // The upstream server generates its own installation ID when this field is missing.
+        if !self.error_reporting.user_id.is_empty() {
+            reporting.insert(
+                "userId".to_owned(),
+                self.error_reporting.user_id.as_str().into(),
+            );
+        }
+        encode_object(object([
+            ("version", self.version.into()),
+            (
+                "selectedSettingsProfile",
+                self.selected_settings_profile.as_str().into(),
+            ),
+            (
+                "selectedUserProfile",
+                self.selected_user_profile.as_str().into(),
+            ),
+            ("errorReporting", Value::Object(reporting)),
+        ]))
+    }
+}
+
+/// A profile's chosen mounting method, also used to track the last reset on a tracker.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum MountingMethod {
+    #[default]
+    Unknown,
+    Pose,
+    Step,
+    Manual,
+}
+
+impl MountingMethod {
+    fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "UNKNOWN" => Some(Self::Unknown),
+            "POSE" => Some(Self::Pose),
+            "STEP" => Some(Self::Step),
+            "MANUAL" => Some(Self::Manual),
+            _ => None,
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Unknown => "UNKNOWN",
+            Self::Pose => "POSE",
+            Self::Step => "STEP",
+            Self::Manual => "MANUAL",
+        }
+    }
+}
+
+// Keep the on-disk settings fields together. The private tree retains fields that do not
+// yet need runtime access as well as new fields written by newer servers.
+const SETTINGS_DEFAULTS: &str = r#"{
+    "version": 2,
+    "mutedVRCWarnings": [],
+    "mutedChecklistSteps": [],
+    "trackersConfig": {"trackerPort":6969,"globalMagEnabled":false,"timeoutDelay":15.0},
+    "hidConfig": {"trackersOverHid":false},
+    "boneRoutingConfig": {"automatic":true,"manualRoutes":null},
+    "driverConfig": {"enabled":true,"sendVelocity":false},
+    "trackerActionConfig": {
+        "yawResetAction":{"enabled":true,"delay":0.2,"bodyPart":"UPPER_CHEST","method":"BOTH","taps":2},
+        "fullResetAction":{"enabled":true,"delay":1.4,"bodyPart":"LEFT_UPPER_LEG","method":"BOTH","taps":3},
+        "mountingResetAction":{"enabled":true,"delay":1.0,"bodyPart":"RIGHT_UPPER_LEG","method":"BOTH","taps":3},
+        "tapsTrackersOverThreshold":1
+    },
+    "resetsConfig": {"resetMountingFeet":false,"armsMountingResetMode":"BACK","yawResetSmoothTime":0.0,"saveMountingReset":false,"resetHmdAttitude":false,"mountingMethod":"UNKNOWN"},
+    "keybinds": [
+        {"id":"FULL_RESET","binding":"CTRL+ALT+SHIFT+Y","delay":0.0},
+        {"id":"YAW_RESET","binding":"CTRL+ALT+SHIFT+U","delay":0.0},
+        {"id":"MOUNTING_RESET","binding":"CTRL+ALT+SHIFT+I","delay":0.0},
+        {"id":"FEET_MOUNTING_RESET","binding":"CTRL+ALT+SHIFT+P","delay":0.0},
+        {"id":"PAUSE_TRACKING","binding":"CTRL+ALT+SHIFT+O","delay":0.0}
+    ],
+    "skeletonConfig": {
+        "toggles":{"floorClip":true,"skatingCorrection":true,"toeSnap":true,"footPlant":true,"mocapMode":false,"useTrackerPositions":true,"enforceConstraints":true},
+        "ratios":{"smoothingStrength":0.15,"predictionStrength":0.30,"spineCurvature":0.75,"imputeSpineFromUpperToLower":0.5,"interpolateUpperLegsTwistWithLowerLegs":0.85,"skatingCorrectionStrength":0.5}
+    },
+    "vrcOscConfig": {"enabled":false,"useManualNetwork":false,"portIn":9001,"portOut":9000,"address":"127.0.0.1"},
+    "vmcConfig": {"enabled":false,"portIn":39540,"portOut":39539,"address":"127.0.0.1","mirrorTracking":false,"anchorAtHips":true,"vrmJson":null},
+    "stayAlignedConfig": {"enabled":false}
+}"#;
+
+static DEFAULT_SETTINGS: LazyLock<Object> = LazyLock::new(|| {
+    parse_object(SETTINGS_DEFAULTS).expect("the built-in settings schema is JSON")
+});
+
+/// Settings profile data (`settings/<name>.json`). Accessors expose only runtime settings.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SettingsProfile {
+    fields: Object,
+}
+
+impl Default for SettingsProfile {
+    fn default() -> Self {
+        Self {
+            fields: DEFAULT_SETTINGS.clone(),
+        }
+    }
+}
+
+impl SettingsProfile {
+    pub const VERSION: i32 = 2;
+
+    pub fn version(&self) -> i32 {
+        self.fields["version"]
+            .as_i32()
+            .expect("settings version is an integer")
+    }
+
+    pub fn from_json(raw: &str) -> Result<Self, ConfigError> {
+        let mut fields = parse_object(raw)?;
+        let version = read_version(&mut fields, Self::VERSION)?;
+        fields.insert("version".to_owned(), version.into());
+        merge_defaults(&mut fields, &DEFAULT_SETTINGS)?;
+        let settings = Self { fields };
+        if settings
+            .field("resetsConfig", "mountingMethod")
+            .as_str()
+            .and_then(MountingMethod::from_name)
+            .is_none()
+        {
+            return Err(ConfigError::schema("invalid mountingMethod"));
+        }
+        for key in ["mutedChecklistSteps", "mutedVRCWarnings"] {
+            string_array(&settings.fields[key])?;
+        }
+        let vrc_model = settings.field("vmcConfig", "vrmJson");
+        if !matches!(vrc_model, Value::Null | Value::String(_)) {
+            return Err(ConfigError::schema("invalid vrmJson"));
+        }
+        if let Value::Object(routes) = settings.field("boneRoutingConfig", "manualRoutes") {
+            for route in routes.values() {
+                string_array(route)?;
+            }
+        } else if settings.field("boneRoutingConfig", "manualRoutes") != &Value::Null {
+            return Err(ConfigError::schema("invalid manualRoutes"));
+        }
+        for keybind in settings.fields["keybinds"]
+            .as_array()
+            .expect("validated array shape")
+        {
+            let keybind = keybind
+                .as_object()
+                .ok_or_else(|| ConfigError::schema("invalid keybind"))?;
+            if keybind.get("id").and_then(Value::as_str).is_none()
+                || keybind.get("binding").and_then(Value::as_str).is_none()
+                || keybind
+                    .get("delay")
+                    .is_some_and(|delay| delay.as_f32().is_none())
+            {
+                return Err(ConfigError::schema("invalid keybind"));
+            }
+        }
+        Ok(settings)
+    }
+
+    pub fn to_json(&self) -> String {
+        codec::encode_object(&self.fields)
+    }
+
+    pub fn mounting_method(&self) -> MountingMethod {
+        self.field("resetsConfig", "mountingMethod")
+            .as_str()
+            .and_then(MountingMethod::from_name)
+            .expect("mounting method is validated")
+    }
+
+    pub fn set_mounting_method(&mut self, method: MountingMethod) {
+        self.set_field("resetsConfig", "mountingMethod", method.name().into());
+    }
+    pub fn reset_mounting_feet(&self) -> bool {
+        self.flag("resetsConfig", "resetMountingFeet")
+    }
+    pub fn set_reset_mounting_feet(&mut self, enabled: bool) {
+        self.set_field("resetsConfig", "resetMountingFeet", enabled.into());
+    }
+    pub fn save_mounting_reset(&self) -> bool {
+        self.flag("resetsConfig", "saveMountingReset")
+    }
+    pub fn stay_aligned_enabled(&self) -> bool {
+        self.flag("stayAlignedConfig", "enabled")
+    }
+    pub fn set_stay_aligned_enabled(&mut self, enabled: bool) {
+        self.set_field("stayAlignedConfig", "enabled", enabled.into());
+    }
+    pub fn vrchat_osc_enabled(&self) -> bool {
+        self.flag("vrcOscConfig", "enabled")
+    }
+    pub fn set_vrchat_osc_enabled(&mut self, enabled: bool) {
+        self.set_field("vrcOscConfig", "enabled", enabled.into());
+    }
+    pub fn udp_timeout_delay(&self) -> f32 {
+        self.field("trackersConfig", "timeoutDelay")
+            .as_f32()
+            .expect("validated UDP timeout")
+    }
+
+    pub fn checklist_step_muted(&self, step: &str) -> bool {
+        self.fields["mutedChecklistSteps"]
+            .as_array()
+            .expect("validated mute set")
+            .iter()
+            .any(|item| item.as_str() == Some(step))
+    }
+
+    pub(crate) fn mute_checklist_step(&mut self, step: &str) {
+        if !self.checklist_step_muted(step) {
+            self.muted_steps_mut().push(step.into());
+        }
+    }
+
+    pub(crate) fn unmute_checklist_step(&mut self, step: &str) {
+        self.muted_steps_mut()
+            .retain(|item| item.as_str() != Some(step));
+    }
+
+    fn muted_steps_mut(&mut self) -> &mut Vec<Value> {
+        match self.fields.get_mut("mutedChecklistSteps") {
+            Some(Value::Array(steps)) => steps,
+            _ => unreachable!("validated mute set is always an array"),
+        }
+    }
+
+    fn flag(&self, section: &str, key: &str) -> bool {
+        self.field(section, key)
+            .as_bool()
+            .expect("validated settings flag")
+    }
+
+    pub(crate) fn field(&self, section: &str, key: &str) -> &Value {
+        &self.fields[section]
+            .as_object()
+            .expect("validated settings section")[key]
+    }
+
+    pub(crate) fn set_field(&mut self, section: &str, key: &str, value: Value) {
+        self.fields
+            .get_mut(section)
+            .and_then(Value::as_object_mut)
+            .expect("built-in settings section")
+            .insert(key.to_owned(), value);
+    }
+
+    pub(crate) fn fields_mut(&mut self) -> &mut Object {
+        &mut self.fields
+    }
+}
+
+fn merge_defaults(fields: &mut Object, defaults: &Object) -> Result<(), ConfigError> {
+    for (key, default) in defaults {
+        match fields.get_mut(key) {
+            None => {
+                fields.insert(key.clone(), default.clone());
+            }
+            Some(value) => match (value, default) {
+                (Value::Object(value), Value::Object(default)) => merge_defaults(value, default)?,
+                (Value::Null, Value::String(_)) if key == "bodyPart" => (),
+                (_, Value::Null)
+                | (Value::Bool(_), Value::Bool(_))
+                | (Value::String(_), Value::String(_))
+                | (Value::Array(_), Value::Array(_)) => (),
+                (value @ Value::Number(_), Value::Number(format))
+                    if if format.contains('.') {
+                        value.as_f32().is_some()
+                    } else {
+                        value.as_i32().is_some()
+                    } => {}
+                _ => {
+                    return Err(ConfigError::schema(
+                        "settings field has an invalid type or value",
+                    ));
+                }
+            },
+        }
+    }
+    Ok(())
+}
+
+/// A recorded Stay Aligned pose in a user profile.
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+pub struct StayAlignedPoseConfig {
+    pub recorded: bool,
+    pub enabled: bool,
+    pub upper_leg_angle_in_deg: f32,
+    pub lower_leg_angle_in_deg: f32,
+    pub foot_angle_in_deg: f32,
+}
+
+/// Height, measurements, and relaxed poses (`user/<name>.json`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct UserProfile {
+    version: i32,
+    pub user_height: f32,
+    pub proportions: BTreeMap<String, f32>,
+    pub stay_aligned_poses: BTreeMap<String, StayAlignedPoseConfig>,
+}
+
+impl Default for UserProfile {
+    fn default() -> Self {
+        Self {
+            version: Self::VERSION,
+            user_height: DEFAULT_USER_HEIGHT,
+            proportions: proportions_at(DEFAULT_USER_HEIGHT),
+            stay_aligned_poses: BTreeMap::new(),
+        }
+    }
+}
+
+impl UserProfile {
+    pub const VERSION: i32 = 1;
+
+    pub fn version(&self) -> i32 {
+        self.version
+    }
+
+    /// Rescales the default measurements for the new eye height.
+    pub fn set_user_height(&mut self, height: f32) -> Result<(), ConfigError> {
+        if !height.is_finite() || height < MIN_USER_HEIGHT {
+            return Err(ConfigError::schema("invalid eye height"));
+        }
+        self.user_height = height;
+        self.proportions.extend(proportions_at(height));
+        Ok(())
+    }
+
+    pub fn from_json(raw: &str) -> Result<Self, ConfigError> {
+        let mut fields = parse_object(raw)?;
+        let version = read_version(&mut fields, Self::VERSION)?;
+        let user_height = get_float(&fields, "userHeight", DEFAULT_USER_HEIGHT)?;
+        let mut proportions = proportions_at(user_height);
+        for (key, value) in take_object(&mut fields, "proportions")? {
+            proportions.insert(
+                key,
+                value
+                    .as_f32()
+                    .ok_or_else(|| ConfigError::schema("invalid bone proportion"))?,
+            );
+        }
+        let mut stay_aligned_poses = BTreeMap::new();
+        for (name, value) in take_object(&mut fields, "stayAlignedPoses")? {
+            let fields = value
+                .as_object()
+                .ok_or_else(|| ConfigError::schema("invalid relaxed pose"))?;
+            stay_aligned_poses.insert(
+                name,
+                StayAlignedPoseConfig {
+                    recorded: get_bool(fields, "recorded", false)?,
+                    enabled: get_bool(fields, "enabled", false)?,
+                    upper_leg_angle_in_deg: get_float(fields, "upperLegAngleInDeg", 0.0)?,
+                    lower_leg_angle_in_deg: get_float(fields, "lowerLegAngleInDeg", 0.0)?,
+                    foot_angle_in_deg: get_float(fields, "footAngleInDeg", 0.0)?,
+                },
+            );
+        }
+        Ok(Self {
+            version,
+            user_height,
+            proportions,
+            stay_aligned_poses,
+        })
+    }
+
+    pub fn to_json(&self) -> Result<String, ConfigError> {
+        let proportions = self
+            .proportions
+            .iter()
+            .map(|(name, &value)| Ok((name.clone(), float(value)?)))
+            .collect::<Result<Object, ConfigError>>()?;
+        let poses = self
+            .stay_aligned_poses
+            .iter()
+            .map(|(name, pose)| {
+                Ok((
+                    name.clone(),
+                    Value::Object(object([
+                        ("recorded", pose.recorded.into()),
+                        ("enabled", pose.enabled.into()),
+                        ("upperLegAngleInDeg", float(pose.upper_leg_angle_in_deg)?),
+                        ("lowerLegAngleInDeg", float(pose.lower_leg_angle_in_deg)?),
+                        ("footAngleInDeg", float(pose.foot_angle_in_deg)?),
+                    ])),
+                ))
+            })
+            .collect::<Result<Object, ConfigError>>()?;
+        Ok(encode_object(object([
+            ("version", self.version.into()),
+            ("userHeight", float(self.user_height)?),
+            ("proportions", Value::Object(proportions)),
+            ("stayAlignedPoses", Value::Object(poses)),
+        ])))
+    }
+}
+
+fn proportions_at(height: f32) -> BTreeMap<String, f32> {
+    let p = SkeletonProportions::for_eye_height(Metres(height));
+    [
+        ("NECK", p.neck),
+        ("UPPER_CHEST", p.upper_chest),
+        ("LOWER_CHEST", p.lower_chest),
+        ("UPPER_WAIST", p.upper_waist),
+        ("LOWER_WAIST", p.lower_waist),
+        ("HIP", p.hip),
+        ("HIPS_WIDTH", p.hips_width),
+        ("UPPER_LEG", p.upper_leg),
+        ("LOWER_LEG", p.lower_leg),
+        ("FOOT_LENGTH", p.foot_length),
+        ("FOOT_SHIFT", p.foot_shift),
+        ("SHOULDERS_DISTANCE", p.shoulders_distance),
+        ("SHOULDERS_WIDTH", p.shoulders_width),
+        ("UPPER_ARM", p.upper_arm),
+        ("LOWER_ARM", p.lower_arm),
+        ("HAND", p.hand),
+    ]
+    .into_iter()
+    .map(|(key, value)| (key.to_owned(), value))
+    .collect()
+}
+
+/// Per-tracker preferences shared between profiles. Quaternions are stored in XYZW order.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TrackerConfig {
+    pub body_part: Option<Bone>,
+    pub custom_name: Option<String>,
+    pub mounting_orientation: [f32; 4],
+    pub mounting_reset_orientation: Option<[f32; 4]>,
+    pub mag_enabled: Option<bool>,
+    pub bone_offsets: BTreeMap<Bone, [f32; 3]>,
+}
+
+impl Default for TrackerConfig {
+    fn default() -> Self {
+        Self {
+            body_part: None,
+            custom_name: None,
+            mounting_orientation: [0.0, 0.0, 0.0, 1.0],
+            mounting_reset_orientation: None,
+            mag_enabled: None,
+            bone_offsets: BTreeMap::new(),
+        }
+    }
+}
+
+/// Durable preferences for one receiver.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct DongleConfig {
+    pub custom_name: Option<String>,
+}
+
+/// `devices.json`: the UDP allowlist and hardware preferences shared by all profiles.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DevicesConfig {
+    version: i32,
+    pub allowed_udp_devices: BTreeSet<String>,
+    // Strings preserve valid upstream IDs not represented by the live hardware enum.
+    pub trackers: BTreeMap<String, TrackerConfig>,
+    pub dongles: BTreeMap<String, DongleConfig>,
+}
+
+impl Default for DevicesConfig {
+    fn default() -> Self {
+        Self {
+            version: Self::VERSION,
+            allowed_udp_devices: BTreeSet::new(),
+            trackers: BTreeMap::new(),
+            dongles: BTreeMap::new(),
+        }
+    }
+}
+
+impl DevicesConfig {
+    pub const VERSION: i32 = 2;
+
+    pub fn version(&self) -> i32 {
+        self.version
+    }
+
+    pub fn tracker(&self, id: &HardwareTrackerId) -> Option<&TrackerConfig> {
+        self.trackers.get(&id.to_string())
+    }
+
+    pub fn dongle(&self, id: &DongleId) -> Option<&DongleConfig> {
+        self.dongles.get(id.0.as_ref())
+    }
+
+    pub fn set_assignment(&mut self, id: &HardwareTrackerId, bone: Option<Bone>) {
+        let tracker = self.trackers.entry(id.to_string()).or_default();
+        if tracker.body_part != bone {
+            tracker.body_part = bone;
+            tracker.mounting_reset_orientation = None;
+        }
+    }
+
+    pub fn set_mounting(
+        &mut self,
+        id: &HardwareTrackerId,
+        mounting: Rotation<SensorSpace, BoneSpace>,
+    ) {
+        let tracker = self.trackers.entry(id.to_string()).or_default();
+        tracker.mounting_orientation = mounting.xyzw();
+        tracker.mounting_reset_orientation = None;
+    }
+
+    pub fn allow_udp_device(&mut self, mac_or_host: &str) -> bool {
+        self.allowed_udp_devices
+            .insert(mac_or_host.to_ascii_uppercase())
+    }
+
+    pub fn forget_tracker(&mut self, id: &HardwareTrackerId) -> bool {
+        self.trackers.remove(&id.to_string()).is_some()
+    }
+
+    pub fn from_json(raw: &str) -> Result<Self, ConfigError> {
+        let mut fields = parse_object(raw)?;
+        let input_version = fields
+            .get("version")
+            .map(|v| {
+                v.as_i32()
+                    .ok_or_else(|| ConfigError::schema("invalid version"))
+            })
+            .transpose()?
+            .unwrap_or(0);
+        let version = read_version(&mut fields, Self::VERSION)?;
+        let mut config = Self {
+            version,
+            ..Self::default()
+        };
+        if let Some(value) = fields.remove("allowedUdpDevices") {
+            config.allowed_udp_devices.extend(
+                string_array(&value)?
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_owned),
+            );
+        }
+        for (name, value) in take_object(&mut fields, "trackers")? {
+            let fields = value
+                .as_object()
+                .ok_or_else(|| ConfigError::schema("invalid tracker config"))?;
+            let name = if input_version < Self::VERSION {
+                prefix_device_v1(name)
+            } else {
+                name
+            };
+            let body_part = get_opt(fields, "bodyPart", Value::as_str)?.and_then(parse_bone);
+            let mounting_orientation = fields
+                .get("mountingOrientation")
+                .map(|value| coordinates(value, ["x", "y", "z", "w"]))
+                .transpose()?
+                .unwrap_or([0.0, 0.0, 0.0, 1.0]);
+            let mounting_reset_orientation = match fields.get("mountingResetOrientation") {
+                None | Some(Value::Null) => None,
+                Some(value) => Some(coordinates(value, ["x", "y", "z", "w"])?),
+            };
+            let mut bone_offsets = BTreeMap::new();
+            if let Some(value) = fields.get("boneOffsets") {
+                let fields = value
+                    .as_object()
+                    .ok_or_else(|| ConfigError::schema("invalid boneOffsets"))?;
+                for (bone, value) in fields {
+                    if let Some(bone) = parse_bone(bone) {
+                        bone_offsets.insert(bone, coordinates(value, ["x", "y", "z"])?);
+                    }
+                }
+            }
+            config.trackers.insert(
+                name,
+                TrackerConfig {
+                    body_part,
+                    mounting_orientation,
+                    mounting_reset_orientation,
+                    bone_offsets,
+                    custom_name: get_opt(fields, "customName", Value::as_str)?.map(str::to_owned),
+                    mag_enabled: get_opt(fields, "magEnabled", Value::as_bool)?,
+                },
+            );
+        }
+        for (name, value) in take_object(&mut fields, "dongles")? {
+            let fields = value
+                .as_object()
+                .ok_or_else(|| ConfigError::schema("invalid dongle config"))?;
+            let custom_name = get_opt(fields, "customName", Value::as_str)?.map(str::to_owned);
+            config.dongles.insert(name, DongleConfig { custom_name });
+        }
+        Ok(config)
+    }
+
+    pub fn to_json(&self) -> Result<String, ConfigError> {
+        let trackers = self
+            .trackers
+            .iter()
+            .map(|(name, tracker)| {
+                let bone_offsets = tracker
+                    .bone_offsets
+                    .iter()
+                    .map(|(&bone, offset)| {
+                        Ok((
+                            bone_name(bone).to_owned(),
+                            vector(["x", "y", "z"], *offset)?,
+                        ))
+                    })
+                    .collect::<Result<Object, ConfigError>>()?;
+                let mounting_reset = tracker
+                    .mounting_reset_orientation
+                    .map(|values| vector(["x", "y", "z", "w"], values))
+                    .transpose()?
+                    .unwrap_or(Value::Null);
+                Ok((
+                    name.clone(),
+                    Value::Object(object([
+                        (
+                            "bodyPart",
+                            tracker
+                                .body_part
+                                .map_or(Value::Null, |bone| bone_name(bone).into()),
+                        ),
+                        (
+                            "customName",
+                            optional_string(tracker.custom_name.as_deref()),
+                        ),
+                        (
+                            "mountingOrientation",
+                            vector(["x", "y", "z", "w"], tracker.mounting_orientation)?,
+                        ),
+                        ("mountingResetOrientation", mounting_reset),
+                        (
+                            "magEnabled",
+                            tracker.mag_enabled.map_or(Value::Null, Value::from),
+                        ),
+                        ("boneOffsets", Value::Object(bone_offsets)),
+                    ])),
+                ))
+            })
+            .collect::<Result<Object, ConfigError>>()?;
+        let dongles = self
+            .dongles
+            .iter()
+            .map(|(name, config)| {
+                (
+                    name.clone(),
+                    Value::Object(object([(
+                        "customName",
+                        optional_string(config.custom_name.as_deref()),
+                    )])),
+                )
+            })
+            .collect();
+        Ok(encode_object(object([
+            ("version", self.version.into()),
+            (
+                "allowedUdpDevices",
+                Value::Array(
+                    self.allowed_udp_devices
+                        .iter()
+                        .map(|value| value.as_str().into())
+                        .collect(),
+                ),
+            ),
+            ("trackers", Value::Object(trackers)),
+            ("dongles", Value::Object(dongles)),
+        ])))
+    }
+}
+
+fn prefix_device_v1(id: String) -> String {
+    if ["vmc:", "vrcosc:", "udp:", "hid:", "driver:"]
+        .into_iter()
+        .any(|prefix| id.starts_with(prefix))
+    {
+        return id;
+    }
+    if let Some((host, sensor)) = id.rsplit_once(':')
+        && (is_mac(host) || is_ipv4_shape(host))
+        && (1..=9).contains(&sensor.len())
+        && sensor.bytes().all(|value| value.is_ascii_digit())
+    {
+        let sensor = sensor.trim_start_matches('0');
+        return format!(
+            "udp:{host}:{}",
+            if sensor.is_empty() { "0" } else { sensor }
+        );
+    }
+    if matches!(id.len(), 12 | 16) && is_upper_hex(&id) {
+        return format!("hid:{id}");
+    }
+    format!("driver:{id}")
+}
+
+fn is_upper_hex(value: &str) -> bool {
+    value
+        .bytes()
+        .all(|byte| byte.is_ascii_digit() || matches!(byte, b'A'..=b'F'))
+}
+
+fn is_mac(value: &str) -> bool {
+    value.len() == 17
+        && value
+            .split(':')
+            .all(|part| part.len() == 2 && is_upper_hex(part))
+}
+
+fn is_ipv4_shape(value: &str) -> bool {
+    let mut parts = value.split('.');
+    (0..4).all(|_| {
+        parts.next().is_some_and(|part| {
+            (1..=3).contains(&part.len()) && part.bytes().all(|byte| byte.is_ascii_digit())
+        })
+    }) && parts.next().is_none()
+}
+
+// SolarXR BodyPart wire IDs, not the solver's topological index.
+const BODY_PART_NAMES: [&str; 62] = [
+    "NONE",
+    "HEAD",
+    "NECK",
+    "UPPER_CHEST",
+    "LOWER_CHEST",
+    "UPPER_WAIST",
+    "LOWER_WAIST",
+    "HIP",
+    "LEFT_UPPER_LEG",
+    "RIGHT_UPPER_LEG",
+    "LEFT_LOWER_LEG",
+    "RIGHT_LOWER_LEG",
+    "LEFT_FOOT",
+    "RIGHT_FOOT",
+    "LEFT_UPPER_ARM",
+    "RIGHT_UPPER_ARM",
+    "LEFT_LOWER_ARM",
+    "RIGHT_LOWER_ARM",
+    "LEFT_HAND",
+    "RIGHT_HAND",
+    "LEFT_SHOULDER",
+    "RIGHT_SHOULDER",
+    "LEFT_THUMB_METACARPAL",
+    "LEFT_THUMB_PROXIMAL",
+    "LEFT_THUMB_DISTAL",
+    "LEFT_INDEX_PROXIMAL",
+    "LEFT_INDEX_INTERMEDIATE",
+    "LEFT_INDEX_DISTAL",
+    "LEFT_MIDDLE_PROXIMAL",
+    "LEFT_MIDDLE_INTERMEDIATE",
+    "LEFT_MIDDLE_DISTAL",
+    "LEFT_RING_PROXIMAL",
+    "LEFT_RING_INTERMEDIATE",
+    "LEFT_RING_DISTAL",
+    "LEFT_LITTLE_PROXIMAL",
+    "LEFT_LITTLE_INTERMEDIATE",
+    "LEFT_LITTLE_DISTAL",
+    "RIGHT_THUMB_METACARPAL",
+    "RIGHT_THUMB_PROXIMAL",
+    "RIGHT_THUMB_DISTAL",
+    "RIGHT_INDEX_PROXIMAL",
+    "RIGHT_INDEX_INTERMEDIATE",
+    "RIGHT_INDEX_DISTAL",
+    "RIGHT_MIDDLE_PROXIMAL",
+    "RIGHT_MIDDLE_INTERMEDIATE",
+    "RIGHT_MIDDLE_DISTAL",
+    "RIGHT_RING_PROXIMAL",
+    "RIGHT_RING_INTERMEDIATE",
+    "RIGHT_RING_DISTAL",
+    "RIGHT_LITTLE_PROXIMAL",
+    "RIGHT_LITTLE_INTERMEDIATE",
+    "RIGHT_LITTLE_DISTAL",
+    "LEFT_BIG_TOE",
+    "LEFT_INDEX_TOE",
+    "LEFT_MIDDLE_TOE",
+    "LEFT_RING_TOE",
+    "LEFT_LITTLE_TOE",
+    "RIGHT_BIG_TOE",
+    "RIGHT_INDEX_TOE",
+    "RIGHT_MIDDLE_TOE",
+    "RIGHT_RING_TOE",
+    "RIGHT_LITTLE_TOE",
+];
+
+pub(crate) fn bone_name(bone: Bone) -> &'static str {
+    BODY_PART_NAMES[usize::from(bone.solarxr_body_part_id())]
+}
+
+pub(crate) fn parse_bone(name: &str) -> Option<Bone> {
+    let index = BODY_PART_NAMES.iter().position(|&value| value == name)?;
+    Bone::from_solarxr_body_part_id(u8::try_from(index).ok()?)
+}
+
+fn parse_object(raw: &str) -> Result<Object, ConfigError> {
+    match codec::parse_json(raw)? {
+        Value::Object(fields) => Ok(fields),
+        _ => Err(ConfigError::schema("expected a JSON object")),
+    }
+}
+
+fn encode_object(fields: Object) -> String {
+    codec::encode_object(&fields)
+}
+
+fn object<const N: usize>(fields: [(&str, Value); N]) -> Object {
+    fields
+        .into_iter()
+        .map(|(name, value)| (name.to_owned(), value))
+        .collect()
+}
+
+fn take_object(fields: &mut Object, key: &'static str) -> Result<Object, ConfigError> {
+    match fields.remove(key) {
+        None => Ok(Object::new()),
+        Some(Value::Object(fields)) => Ok(fields),
+        _ => Err(ConfigError::schema(key)),
+    }
+}
+
+fn read_version(fields: &mut Object, current: i32) -> Result<i32, ConfigError> {
+    match fields.remove("version") {
+        None => Ok(current),
+        Some(value) => value
+            .as_i32()
+            .filter(|&version| version >= 0)
+            .map(|version| version.max(current))
+            .ok_or_else(|| ConfigError::schema("invalid version")),
+    }
+}
+
+fn read_string(
+    fields: &mut Object,
+    key: &'static str,
+    target: &mut String,
+) -> Result<(), ConfigError> {
+    match fields.remove(key) {
+        None => Ok(()),
+        Some(Value::String(value)) => {
+            *target = value;
+            Ok(())
+        }
+        _ => Err(ConfigError::schema(key)),
+    }
+}
+
+fn string_array(value: &Value) -> Result<&[Value], ConfigError> {
+    let array = value
+        .as_array()
+        .ok_or_else(|| ConfigError::schema("expected a string array"))?;
+    if array.iter().any(|item| item.as_str().is_none()) {
+        return Err(ConfigError::schema("expected a string array item"));
+    }
+    Ok(array)
+}
+
+fn get_float(fields: &Object, key: &'static str, default: f32) -> Result<f32, ConfigError> {
+    fields.get(key).map_or(Ok(default), |value| {
+        value.as_f32().ok_or_else(|| ConfigError::schema(key))
+    })
+}
+
+fn get_bool(fields: &Object, key: &'static str, default: bool) -> Result<bool, ConfigError> {
+    fields.get(key).map_or(Ok(default), |value| {
+        value.as_bool().ok_or_else(|| ConfigError::schema(key))
+    })
+}
+
+fn get_opt<'a, T>(
+    fields: &'a Object,
+    key: &'static str,
+    from_value: impl FnOnce(&'a Value) -> Option<T>,
+) -> Result<Option<T>, ConfigError> {
+    match fields.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(value) => from_value(value)
+            .map(Some)
+            .ok_or_else(|| ConfigError::schema(key)),
+    }
+}
+
+fn optional_string(value: Option<&str>) -> Value {
+    value.map_or(Value::Null, Value::from)
+}
+
+pub(crate) fn float(value: f32) -> Result<Value, ConfigError> {
+    if !value.is_finite() {
+        return Err(ConfigError::schema("non-finite number"));
+    }
+    Ok(Value::Number(value.to_string()))
+}
+
+fn coordinates<const N: usize>(
+    value: &Value,
+    axes: [&'static str; N],
+) -> Result<[f32; N], ConfigError> {
+    let fields = value
+        .as_object()
+        .ok_or_else(|| ConfigError::schema("expected a coordinate object"))?;
+    let mut result = [0.0; N];
+    for (index, axis) in axes.into_iter().enumerate() {
+        result[index] = fields
+            .get(axis)
+            .and_then(Value::as_f32)
+            .ok_or_else(|| ConfigError::schema("invalid coordinate"))?;
+    }
+    Ok(result)
+}
+
+fn vector<const N: usize>(axes: [&str; N], values: [f32; N]) -> Result<Value, ConfigError> {
+    axes.into_iter()
+        .zip(values)
+        .map(|(axis, value)| Ok((axis.to_owned(), float(value)?)))
+        .collect::<Result<Object, ConfigError>>()
+        .map(Value::Object)
+}
+
+fn safe_profile_name(name: &str) -> bool {
+    !name.is_empty() && name != "." && name != ".." && !name.contains(['/', '\\', '\0', ':'])
+}
+
+/// Single-writer store for the SlimeVR config directory. Callers schedule debounce and flushes.
+#[derive(Debug)]
+pub struct ConfigStore {
+    root: PathBuf,
+}
+
+impl ConfigStore {
+    pub fn new(root: impl Into<PathBuf>) -> Self {
+        let root = root.into();
+        Self {
+            root: if root.as_os_str().is_empty() {
+                PathBuf::from(".")
+            } else {
+                root
+            },
+        }
+    }
+
+    /// Loads the active profiles. With no JSON selector, imports legacy YAML once.
+    /// Existing split-profile documents and backups take precedence over legacy data.
+    pub fn load(&self) -> Result<PersistentSnapshot, ConfigError> {
+        self.ensure_directories()?;
+        let global_path = self.root.join(GLOBAL_FILE);
+        let stored_global = read_with_backup(&global_path, GlobalConfig::from_json)?;
+        let new_global = stored_global.is_none();
+        let global = stored_global.unwrap_or_default();
+        let settings_path = self.profile_path("settings", &global.selected_settings_profile)?;
+        let user_path = self.profile_path("user", &global.selected_user_profile)?;
+        let devices_path = self.root.join(DEVICES_FILE);
+        let mut settings = read_with_backup(&settings_path, SettingsProfile::from_json)?;
+        let mut user = read_with_backup(&user_path, UserProfile::from_json)?;
+        let mut devices = read_with_backup(&devices_path, DevicesConfig::from_json)?;
+        let new_settings = settings.is_none();
+        let new_user = user.is_none();
+        let new_devices = devices.is_none();
+        // Backups repaired by read_with_backup count as an existing selector.
+        if new_global && (new_settings || new_user || new_devices) {
+            let legacy_path = self.root.join(LEGACY_FILE);
+            if let Some(raw) = read_optional(&legacy_path)?
+                && let Some(imported) =
+                    crate::legacy::migrate(&raw).map_err(|error| error.at(&legacy_path))?
+            {
+                if settings.is_none() {
+                    settings = Some(imported.settings);
+                }
+                if user.is_none() {
+                    user = Some(imported.user);
+                }
+                if devices.is_none() {
+                    devices = Some(imported.devices);
+                }
+            }
+        }
+        let settings = settings.unwrap_or_default();
+        let user = user.unwrap_or_default();
+        let devices = devices.unwrap_or_default();
+        if new_settings {
+            atomic_replace(&settings_path, settings.to_json().as_bytes())?;
+        }
+        if new_user {
+            atomic_replace(&user_path, user.to_json()?.as_bytes())?;
+        }
+        if new_devices {
+            atomic_replace(&devices_path, devices.to_json()?.as_bytes())?;
+        }
+        if new_global {
+            atomic_replace(&global_path, global.to_json().as_bytes())?;
+        }
+        Ok(PersistentSnapshot::from_profiles(
+            Revision(0),
+            global,
+            settings,
+            user,
+            devices,
+        ))
+    }
+
+    /// Saves all active documents, writing the global profile selectors last.
+    pub fn save(&self, snapshot: &PersistentSnapshot) -> Result<(), ConfigError> {
+        self.ensure_directories()?;
+        let global = snapshot.global();
+        let settings_path = self.profile_path("settings", &global.selected_settings_profile)?;
+        let user_path = self.profile_path("user", &global.selected_user_profile)?;
+        let devices_path = self.root.join(DEVICES_FILE);
+        let user = snapshot
+            .user()
+            .to_json()
+            .map_err(|error| error.at(&user_path))?;
+        let devices = snapshot
+            .devices()
+            .to_json()
+            .map_err(|error| error.at(&devices_path))?;
+        save_document(
+            &settings_path,
+            &snapshot.settings().to_json(),
+            SettingsProfile::from_json,
+        )?;
+        save_document(&user_path, &user, UserProfile::from_json)?;
+        save_document(&devices_path, &devices, DevicesConfig::from_json)?;
+        self.save_selector(global)
+    }
+
+    /// Saves an inactive or active settings profile without changing the selector.
+    pub fn save_settings_profile(
+        &self,
+        name: &str,
+        settings: &SettingsProfile,
+    ) -> Result<(), ConfigError> {
+        let path = self.profile_path("settings", name)?;
+        self.ensure_directories()?;
+        save_document(&path, &settings.to_json(), SettingsProfile::from_json)
+    }
+
+    /// Saves an inactive or active user profile without changing the selector.
+    pub fn save_user_profile(&self, name: &str, user: &UserProfile) -> Result<(), ConfigError> {
+        let path = self.profile_path("user", name)?;
+        self.ensure_directories()?;
+        let json = user.to_json().map_err(|error| error.at(&path))?;
+        save_document(&path, &json, UserProfile::from_json)
+    }
+
+    /// Flushes the old settings profile and commits the new selector only after the target is loaded.
+    pub fn switch_settings_profile(
+        &self,
+        current: &mut PersistentSnapshot,
+        name: &str,
+    ) -> Result<(), ConfigError> {
+        if name == current.global().selected_settings_profile {
+            return Ok(());
+        }
+        let target = self.profile_path("settings", name)?;
+        self.save_settings_profile(
+            &current.global().selected_settings_profile,
+            current.settings(),
+        )?;
+        let profile = read_with_backup(&target, SettingsProfile::from_json)?
+            .ok_or_else(|| missing_profile(&target))?;
+        let mut global = current.global().clone();
+        global.selected_settings_profile = name.to_owned();
+        self.save_selector(&global)?;
+        let profiles = current.profiles_mut();
+        profiles.settings = profile;
+        profiles.global = global;
+        Ok(())
+    }
+
+    /// Flushes the old user profile and commits the new selector only after the target is loaded.
+    pub fn switch_user_profile(
+        &self,
+        current: &mut PersistentSnapshot,
+        name: &str,
+    ) -> Result<(), ConfigError> {
+        if name == current.global().selected_user_profile {
+            return Ok(());
+        }
+        let target = self.profile_path("user", name)?;
+        self.save_user_profile(&current.global().selected_user_profile, current.user())?;
+        let profile = read_with_backup(&target, UserProfile::from_json)?
+            .ok_or_else(|| missing_profile(&target))?;
+        let mut global = current.global().clone();
+        global.selected_user_profile = name.to_owned();
+        self.save_selector(&global)?;
+        let profiles = current.profiles_mut();
+        profiles.user = profile;
+        profiles.global = global;
+        Ok(())
+    }
+
+    fn save_selector(&self, global: &GlobalConfig) -> Result<(), ConfigError> {
+        save_document(
+            &self.root.join(GLOBAL_FILE),
+            &global.to_json(),
+            GlobalConfig::from_json,
+        )
+    }
+
+    fn profile_path(&self, directory: &str, name: &str) -> Result<PathBuf, ConfigError> {
+        if !safe_profile_name(name) {
+            return Err(ConfigError::schema("invalid profile name"));
+        }
+        Ok(self.root.join(directory).join(format!("{name}.json")))
+    }
+
+    fn ensure_directories(&self) -> Result<(), ConfigError> {
+        fs::create_dir_all(&self.root).map_err(|error| ConfigError::io(&self.root, error))?;
+        let mut changed = false;
+        for dir in ["settings", "user"] {
+            let path = self.root.join(dir);
+            match fs::create_dir(&path) {
+                Ok(()) => changed = true,
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists && path.is_dir() => (),
+                Err(error) => return Err(ConfigError::io(&path, error)),
+            }
+        }
+        if changed {
+            sync_directory(&self.root)?;
+        }
+        Ok(())
+    }
+}
+
+fn missing_profile(path: &Path) -> ConfigError {
+    ConfigError::io(
+        path,
+        io::Error::new(io::ErrorKind::NotFound, "profile does not exist"),
+    )
+}
+
+fn backup_path(path: &Path) -> PathBuf {
+    let mut file = OsString::from(path.as_os_str());
+    file.push(".bak");
+    file.into()
+}
+
+fn read_optional(path: &Path) -> Result<Option<String>, ConfigError> {
+    match fs::read_to_string(path) {
+        Ok(contents) => Ok(Some(contents)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(ConfigError::io(path, error)),
+    }
+}
+
+fn read_with_backup<T>(
+    path: &Path,
+    parse: fn(&str) -> Result<T, ConfigError>,
+) -> Result<Option<T>, ConfigError> {
+    let failure = match read_optional(path) {
+        Ok(Some(raw)) => match parse(&raw) {
+            Ok(value) => return Ok(Some(value)),
+            Err(error) => Some(error.at(path)),
+        },
+        Ok(None) => None,
+        Err(error) if error.invalid_utf8() => Some(error),
+        Err(error) => return Err(error),
+    };
+    let backup = backup_path(path);
+    if let Some(raw) = read_optional(&backup)? {
+        let value = parse(&raw).map_err(|error| error.at(&backup))?;
+        atomic_replace(path, raw.as_bytes())?;
+        return Ok(Some(value));
+    }
+    failure.map_or(Ok(None), Err)
+}
+
+fn save_document<T>(
+    path: &Path,
+    contents: &str,
+    parse: fn(&str) -> Result<T, ConfigError>,
+) -> Result<(), ConfigError> {
+    match read_optional(path) {
+        Ok(Some(previous)) => {
+            if previous == contents {
+                return Ok(());
+            }
+            if parse(&previous).is_ok() {
+                atomic_replace(&backup_path(path), previous.as_bytes())?;
+            }
+        }
+        Ok(None) => (),
+        Err(error) if error.invalid_utf8() => (),
+        Err(error) => return Err(error),
+    }
+    atomic_replace(path, contents.as_bytes())
+}
+
+fn atomic_replace(path: &Path, bytes: &[u8]) -> Result<(), ConfigError> {
+    static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
+    let (temp, mut file) = loop {
+        let mut name = path.as_os_str().to_owned();
+        let serial = NEXT_TEMP.fetch_add(1, Ordering::Relaxed);
+        name.push(format!(".tmp-{}-{serial}", std::process::id()));
+        let temp = PathBuf::from(name);
+        match OpenOptions::new().write(true).create_new(true).open(&temp) {
+            Ok(file) => break (temp, file),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(ConfigError::io(&temp, error)),
+        }
+    };
+    let written = file.write_all(bytes).and_then(|()| file.sync_all());
+    drop(file);
+    if let Err(error) = written.and_then(|()| fs::rename(&temp, path)) {
+        let _ = fs::remove_file(&temp);
+        return Err(ConfigError::io(path, error));
+    }
+    sync_directory(path.parent().expect("configuration paths have a parent"))
+}
+
+fn sync_directory(path: &Path) -> Result<(), ConfigError> {
+    // Directory fsync makes the rename durable on Unix. Windows has no equivalent std handle.
+    #[cfg(unix)]
+    fs::File::open(path)
+        .and_then(|directory| directory.sync_all())
+        .map_err(|error| ConfigError::io(path, error))?;
+    #[cfg(not(unix))]
+    let _ = path;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests;

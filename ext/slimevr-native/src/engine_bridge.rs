@@ -1,0 +1,566 @@
+//! Rate-limited overview callbacks and typed commands for the Native Shell session.
+
+use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, Weak};
+use std::time::{Duration, Instant};
+
+use slimevr_domain::{Bone, Command, CommandError, ProfileEpoch, ResetKind, Revision, TrackerKey};
+use slimevr_host::{CommandTicket, EngineHandle};
+use slimevr_state::{DongleSummary, OverviewSnapshot, TrackerSummary};
+
+/// Maximum delivery rate of the overview stream, independent of the pose and rendering rates.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum OverviewRate {
+    /// At most 10 Hz for ordinary use.
+    #[default]
+    Normal,
+    /// At most 90 Hz for debug fast mode.
+    Fast,
+}
+
+impl OverviewRate {
+    /// Minimum spacing between polls that read the engine.
+    #[must_use]
+    pub const fn interval(self) -> Duration {
+        match self {
+            Self::Normal => Duration::from_millis(100),
+            Self::Fast => Duration::from_nanos(1_000_000_000_u64.div_ceil(90)),
+        }
+    }
+}
+
+/// Accepted, applied and durable revisions of the current engine state, respectively.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OverviewRevisions {
+    pub accepted: Revision,
+    pub applied: Revision,
+    pub durable: Revision,
+}
+
+impl From<&OverviewSnapshot> for OverviewRevisions {
+    fn from(snapshot: &OverviewSnapshot) -> Self {
+        Self {
+            accepted: snapshot.accepted_revision,
+            applied: snapshot.applied_revision,
+            durable: snapshot.durable_revision,
+        }
+    }
+}
+
+/// A full initial view or subsequent changes; contains no poses or raw IMU samples.
+#[derive(Debug, Default)]
+#[non_exhaustive]
+pub struct OverviewDelta<'snapshot> {
+    /// The receiver should replace its mirror, even if the lists below are empty.
+    pub initial: bool,
+    pub revisions: Option<OverviewRevisions>,
+    pub profile_epoch: Option<ProfileEpoch>,
+    pub active_settings_profile: Option<&'snapshot str>,
+    pub active_user_profile: Option<&'snapshot str>,
+    pub updated_trackers: Vec<&'snapshot TrackerSummary>,
+    pub removed_trackers: Vec<TrackerKey>,
+    /// The whole dongle list when its membership or status changes.
+    pub dongles: Option<&'snapshot [DongleSummary]>,
+    pub checklist_bits: Option<u32>,
+}
+
+impl<'snapshot> OverviewDelta<'snapshot> {
+    fn between(snapshot: &'snapshot OverviewSnapshot, previous: Option<&OverviewSnapshot>) -> Self {
+        let revisions = OverviewRevisions::from(snapshot);
+        let Some(previous) = previous else {
+            return Self {
+                initial: true,
+                revisions: Some(revisions),
+                profile_epoch: Some(snapshot.profile_epoch),
+                active_settings_profile: Some(&snapshot.active_settings_profile),
+                active_user_profile: Some(&snapshot.active_user_profile),
+                updated_trackers: snapshot.trackers.iter().collect(),
+                removed_trackers: Vec::new(),
+                dongles: Some(&snapshot.dongles),
+                checklist_bits: Some(snapshot.checklist_bits),
+            };
+        };
+
+        let (updated_trackers, removed_trackers) = tracker_changes(snapshot, previous);
+        Self {
+            initial: false,
+            revisions: (revisions != OverviewRevisions::from(previous)).then_some(revisions),
+            profile_epoch: (snapshot.profile_epoch != previous.profile_epoch)
+                .then_some(snapshot.profile_epoch),
+            active_settings_profile: (snapshot.active_settings_profile
+                != previous.active_settings_profile)
+                .then_some(&snapshot.active_settings_profile),
+            active_user_profile: (snapshot.active_user_profile != previous.active_user_profile)
+                .then_some(&snapshot.active_user_profile),
+            updated_trackers,
+            removed_trackers,
+            dongles: (!same_dongles(&snapshot.dongles, &previous.dongles))
+                .then_some(&snapshot.dongles),
+            checklist_bits: (snapshot.checklist_bits != previous.checklist_bits)
+                .then_some(snapshot.checklist_bits),
+        }
+    }
+
+    /// Whether this incremental update has no changes to deliver.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        !self.initial
+            && self.revisions.is_none()
+            && self.profile_epoch.is_none()
+            && self.active_settings_profile.is_none()
+            && self.active_user_profile.is_none()
+            && self.updated_trackers.is_empty()
+            && self.removed_trackers.is_empty()
+            && self.dongles.is_none()
+            && self.checklist_bits.is_none()
+    }
+}
+
+fn tracker_changes<'snapshot>(
+    snapshot: &'snapshot OverviewSnapshot,
+    previous: &OverviewSnapshot,
+) -> (Vec<&'snapshot TrackerSummary>, Vec<TrackerKey>) {
+    let current = &snapshot.trackers;
+    let old = &previous.trackers;
+    if current.len() == old.len() && current.iter().zip(old.iter()).all(|(a, b)| a.key == b.key) {
+        let updated = current
+            .iter()
+            .zip(old.iter())
+            .filter(|(a, b)| a.row_revision != b.row_revision)
+            .map(|(row, _)| row)
+            .collect();
+        return (updated, Vec::new());
+    }
+
+    let updated = current
+        .iter()
+        .filter(|row| {
+            old.iter()
+                .find(|old_row| old_row.key == row.key)
+                .is_none_or(|old_row| old_row.row_revision != row.row_revision)
+        })
+        .collect();
+    let removed = old
+        .iter()
+        .filter(|row| !current.iter().any(|current_row| current_row.key == row.key))
+        .map(|row| row.key)
+        .collect();
+    (updated, removed)
+}
+
+fn same_dongles(a: &[DongleSummary], b: &[DongleSummary]) -> bool {
+    a.len() == b.len()
+        && a.iter().zip(b).all(|(a, b)| {
+            a.id == b.id && a.connected == b.connected && a.paired_count == b.paired_count
+        })
+}
+
+type OverviewCallback = dyn Fn(&OverviewDelta<'_>) + Send + Sync;
+
+struct Listener {
+    callback: Box<OverviewCallback>,
+    stopped: AtomicBool,
+}
+
+struct Subscriber {
+    listener: Arc<Listener>,
+    needs_initial: bool,
+}
+
+#[derive(Default)]
+struct Subscribers {
+    next_id: u64,
+    entries: BTreeMap<u64, Subscriber>,
+}
+
+/// Stops a subscription when called explicitly or when its owning scope is dropped.
+#[derive(Debug)]
+#[must_use = "dropping the token stops this overview subscription"]
+pub struct SubscriptionToken {
+    id: u64,
+    subscribers: Weak<Mutex<Subscribers>>,
+}
+
+impl SubscriptionToken {
+    /// Disconnects the callback. A delivery already in flight may finish.
+    pub fn stop(&self) {
+        let Some(subscribers) = self.subscribers.upgrade() else {
+            return;
+        };
+        // Drop the callback outside the lock: its captures may own other subscriptions.
+        let subscriber = subscribers
+            .lock()
+            .expect("overview subscription registry poisoned")
+            .entries
+            .remove(&self.id);
+        if let Some(subscriber) = subscriber {
+            subscriber.listener.stopped.store(true, Ordering::Release);
+        }
+    }
+}
+
+impl Drop for SubscriptionToken {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+#[derive(Debug)]
+enum Source {
+    Live(EngineHandle),
+    Offline(Option<OverviewSnapshot>),
+}
+
+/// Reads the host on the UI scheduler and forwards only subscriber-relative overview updates.
+pub struct EngineBridge {
+    source: Source,
+    subscribers: Arc<Mutex<Subscribers>>,
+    rate: OverviewRate,
+    last_polled: Option<Instant>,
+    previous: Option<OverviewSnapshot>,
+    pending: Vec<(Arc<Listener>, bool)>,
+}
+
+impl std::fmt::Debug for EngineBridge {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("EngineBridge")
+            .field("source", &self.source)
+            .field("rate", &self.rate)
+            .finish_non_exhaustive()
+    }
+}
+
+impl EngineBridge {
+    /// Attaches the bridge to a running host without creating another server.
+    #[must_use]
+    pub fn new(engine: EngineHandle) -> Self {
+        Self::with_source(Source::Live(engine))
+    }
+
+    /// Creates a read-only session driven by supplied snapshots, with no running host.
+    #[must_use]
+    pub fn offline(snapshot: OverviewSnapshot) -> Self {
+        Self::with_source(Source::Offline(Some(snapshot)))
+    }
+
+    fn with_source(source: Source) -> Self {
+        Self {
+            source,
+            subscribers: Arc::default(),
+            rate: OverviewRate::default(),
+            last_polled: None,
+            previous: None,
+            pending: Vec::new(),
+        }
+    }
+
+    /// Supplies the next offline snapshot, returning false if the bridge uses a live host.
+    pub fn update_offline_overview(&mut self, snapshot: OverviewSnapshot) -> bool {
+        if let Source::Offline(current) = &mut self.source {
+            *current = Some(snapshot);
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Sets the delivery cadence without resetting a subscriber's mirror.
+    pub fn set_rate(&mut self, rate: OverviewRate) {
+        self.rate = rate;
+    }
+
+    /// Returns the configured delivery rate.
+    #[must_use]
+    pub const fn rate(&self) -> OverviewRate {
+        self.rate
+    }
+
+    /// Registers an overview callback; the first eligible poll sends a full view.
+    pub fn subscribe(
+        &self,
+        callback: impl Fn(&OverviewDelta<'_>) + Send + Sync + 'static,
+    ) -> SubscriptionToken {
+        let mut subscribers = self
+            .subscribers
+            .lock()
+            .expect("overview subscription registry poisoned");
+        let id = subscribers.next_id;
+        subscribers.next_id += 1;
+        subscribers.entries.insert(
+            id,
+            Subscriber {
+                listener: Arc::new(Listener {
+                    callback: Box::new(callback),
+                    stopped: AtomicBool::new(false),
+                }),
+                needs_initial: true,
+            },
+        );
+        SubscriptionToken {
+            id,
+            subscribers: Arc::downgrade(&self.subscribers),
+        }
+    }
+
+    /// Samples the latest snapshot if due and returns the number of callbacks delivered.
+    ///
+    /// Invoke on the UI scheduler with a monotonic clock. The bridge does not spawn threads.
+    pub fn poll(&mut self, now: Instant) -> usize {
+        if self
+            .last_polled
+            .is_some_and(|last| now.saturating_duration_since(last) < self.rate.interval())
+            || self
+                .subscribers
+                .lock()
+                .expect("overview subscription registry poisoned")
+                .entries
+                .is_empty()
+        {
+            return 0;
+        }
+        self.last_polled = Some(now);
+        let next = match &mut self.source {
+            Source::Live(engine) => Some(engine.latest_overview()),
+            Source::Offline(snapshot) => snapshot.take(),
+        };
+        let (snapshot, delta) = if let Some(snapshot) = next.as_ref() {
+            (
+                snapshot,
+                OverviewDelta::between(snapshot, self.previous.as_ref()),
+            )
+        } else if let Some(snapshot) = self.previous.as_ref() {
+            (snapshot, OverviewDelta::default())
+        } else {
+            return 0;
+        };
+        let changed = !delta.is_empty();
+        let mut need_full = false;
+        for subscriber in self
+            .subscribers
+            .lock()
+            .expect("overview subscription registry poisoned")
+            .entries
+            .values_mut()
+        {
+            let initial = std::mem::take(&mut subscriber.needs_initial);
+            need_full |= initial;
+            if initial || changed {
+                self.pending
+                    .push((Arc::clone(&subscriber.listener), initial));
+            }
+        }
+        let full = (need_full && !delta.initial).then(|| OverviewDelta::between(snapshot, None));
+        let mut delivered = 0;
+        for (listener, initial) in self.pending.drain(..) {
+            if !listener.stopped.load(Ordering::Acquire) {
+                (listener.callback)(if initial {
+                    full.as_ref().unwrap_or(&delta)
+                } else {
+                    &delta
+                });
+                delivered += 1;
+            }
+        }
+        if next.is_some() {
+            self.previous = next;
+        }
+        delivered
+    }
+
+    /// Submits a domain command without waiting for completion on the UI thread.
+    ///
+    /// # Errors
+    /// Returns the host's admission failure, or a precondition error while offline.
+    pub fn dispatch_command(&self, command: Command) -> Result<CommandTicket, CommandError> {
+        match &self.source {
+            Source::Live(engine) => engine.submit(command),
+            Source::Offline(_) => Err(CommandError::Precondition("no engine attached")),
+        }
+    }
+
+    /// Requests the selected calibration reset.
+    ///
+    /// # Errors
+    /// Returns the same admission errors as [`Self::dispatch_command`].
+    pub fn reset(&self, kind: ResetKind) -> Result<CommandTicket, CommandError> {
+        self.dispatch_command(Command::Reset(kind))
+    }
+
+    /// Pauses tracking until resumed.
+    ///
+    /// # Errors
+    /// Returns the same admission errors as [`Self::dispatch_command`].
+    pub fn pause_tracking(&self) -> Result<CommandTicket, CommandError> {
+        self.dispatch_command(Command::SetPauseTracking(true))
+    }
+
+    /// Resumes tracking after a pause.
+    ///
+    /// # Errors
+    /// Returns the same admission errors as [`Self::dispatch_command`].
+    pub fn resume_tracking(&self) -> Result<CommandTicket, CommandError> {
+        self.dispatch_command(Command::SetPauseTracking(false))
+    }
+
+    /// Assigns or clears a tracker's role for the UI's current profile epoch.
+    ///
+    /// # Errors
+    /// Returns the same admission errors as [`Self::dispatch_command`].
+    pub fn assign_tracker(
+        &self,
+        tracker: TrackerKey,
+        epoch: ProfileEpoch,
+        bone: Option<Bone>,
+    ) -> Result<CommandTicket, CommandError> {
+        self.dispatch_command(Command::AssignTracker {
+            tracker,
+            epoch,
+            bone,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::num::NonZeroU64;
+    use std::sync::atomic::AtomicUsize;
+
+    use slimevr_domain::{HardwareTrackerId, TrackerIdentity, TrackerStatus};
+
+    use super::*;
+
+    fn snapshot(checklist_bits: u32) -> OverviewSnapshot {
+        OverviewSnapshot {
+            accepted_revision: Revision(1),
+            applied_revision: Revision(1),
+            durable_revision: Revision(1),
+            profile_epoch: ProfileEpoch(1),
+            active_settings_profile: "default".into(),
+            active_user_profile: "default".into(),
+            trackers: Box::default(),
+            dongles: Box::default(),
+            checklist_bits,
+        }
+    }
+
+    fn tracker(slot: u32, revision: u64) -> TrackerSummary {
+        TrackerSummary {
+            key: TrackerKey {
+                slot,
+                generation: NonZeroU64::MIN,
+            },
+            row_revision: Revision(revision),
+            identity: TrackerIdentity::Persistent(HardwareTrackerId::Udp {
+                device_mac_or_host: "tracker".into(),
+                sensor_index: slot.try_into().unwrap(),
+            }),
+            assigned_bone: None,
+            status: TrackerStatus::Busy,
+            tps: 0,
+            battery_pct: None,
+            battery_volts: None,
+            temp_c: None,
+            rssi_dbm: None,
+            ping_ms: None,
+            stay_aligned_yaw_deg: None,
+        }
+    }
+
+    #[test]
+    fn tracker_deltas_follow_key_and_revision_not_list_position() {
+        let mut before = snapshot(0);
+        before.trackers = Box::new([tracker(0, 1), tracker(1, 1), tracker(2, 1)]);
+        let mut after = snapshot(0);
+        after.trackers = Box::new([tracker(2, 1), tracker(0, 2), tracker(3, 1)]);
+
+        let delta = OverviewDelta::between(&after, Some(&before));
+        let updated: Vec<_> = delta
+            .updated_trackers
+            .iter()
+            .map(|row| row.key.slot)
+            .collect();
+        assert_eq!(updated, [0, 3]);
+        assert_eq!(delta.removed_trackers, [before.trackers[1].key]);
+    }
+
+    #[test]
+    fn subscribers_receive_their_own_initial_view_and_stop_idempotently() {
+        let mut bridge = EngineBridge::offline(snapshot(1));
+        let first = Arc::new(Mutex::new(Vec::new()));
+        let capture = Arc::clone(&first);
+        let token = bridge.subscribe(move |delta| {
+            capture
+                .lock()
+                .unwrap()
+                .push((delta.initial, delta.checklist_bits));
+        });
+        let start = Instant::now();
+        assert_eq!(bridge.poll(start), 1);
+
+        let late = Arc::new(Mutex::new(Vec::new()));
+        let capture = Arc::clone(&late);
+        let late_token = bridge.subscribe(move |delta| {
+            capture
+                .lock()
+                .unwrap()
+                .push((delta.initial, delta.checklist_bits));
+        });
+        assert!(bridge.update_offline_overview(snapshot(2)));
+        assert_eq!(bridge.poll(start + Duration::from_millis(99)), 0);
+        assert_eq!(bridge.poll(start + Duration::from_millis(100)), 2);
+        assert_eq!(*first.lock().unwrap(), [(true, Some(1)), (false, Some(2))]);
+        assert_eq!(*late.lock().unwrap(), [(true, Some(2))]);
+
+        token.stop();
+        token.stop();
+        assert_eq!(Arc::strong_count(&first), 1);
+        assert_eq!(bridge.poll(start + Duration::from_millis(200)), 0);
+        drop(late_token);
+        assert_eq!(Arc::strong_count(&late), 1);
+        assert!(bridge.update_offline_overview(snapshot(3)));
+        assert_eq!(bridge.poll(start + Duration::from_millis(300)), 0);
+    }
+
+    #[test]
+    fn a_callback_can_stop_another_callback_before_it_runs() {
+        let mut bridge = EngineBridge::offline(snapshot(1));
+        let later = Arc::new(Mutex::new(None));
+        let capture = Arc::clone(&later);
+        let _first = bridge.subscribe(move |_| drop(capture.lock().unwrap().take()));
+        *later.lock().unwrap() = Some(bridge.subscribe(|_| panic!("stopped callback ran")));
+        assert_eq!(bridge.poll(Instant::now()), 1);
+        assert!(later.lock().unwrap().is_none());
+    }
+
+    #[test]
+    fn fast_mode_changes_cadence_without_rehydrating() {
+        let mut bridge = EngineBridge::offline(snapshot(1));
+        let initial_deliveries = Arc::new(AtomicUsize::new(0));
+        let capture = Arc::clone(&initial_deliveries);
+        let _token = bridge.subscribe(move |delta| {
+            if delta.initial {
+                capture.fetch_add(1, Ordering::Relaxed);
+            }
+        });
+        let start = Instant::now();
+        assert_eq!(bridge.poll(start), 1);
+        assert!(bridge.update_offline_overview(snapshot(2)));
+        let next = start + OverviewRate::Fast.interval();
+        assert_eq!(bridge.poll(next), 0);
+        bridge.set_rate(OverviewRate::Fast);
+        assert_eq!(bridge.poll(next - Duration::from_nanos(1)), 0);
+        assert_eq!(bridge.poll(next), 1);
+        assert_eq!(initial_deliveries.load(Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn offline_commands_do_not_report_fake_success() {
+        let bridge = EngineBridge::offline(snapshot(0));
+        assert!(matches!(
+            bridge.reset(ResetKind::Yaw),
+            Err(CommandError::Precondition("no engine attached"))
+        ));
+    }
+}

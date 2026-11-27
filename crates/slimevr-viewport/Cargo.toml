@@ -1,6 +1,6 @@
 [package]
 name = "slimevr-viewport"
-description = "Lightweight wgpu 3D skeleton & IMU model scene encoder with camera controls and offscreen/surface targets."
+description = "SlimeVR skeleton and IMU scene geometry, camera controls, shaders, and software preview."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

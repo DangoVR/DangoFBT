@@ -1,0 +1,1020 @@
+//! SlimeNRF report negotiation, legacy and v3 packet codecs, and ingress projection.
+
+use std::borrow::Cow;
+use std::num::NonZeroU16;
+use std::time::Duration;
+
+use slimevr_domain::{
+    Bone, CaptureTime, ChannelIndex, DongleId, EphemeralOrigin, HardwareTrackerId, IngressEvent,
+    LiveChannel, MonoTime, PoseTime, RawRotation, RawSample, SessionId, TrackerHardwareMeta,
+    TrackerIdentity, TransportOrigin, Vector,
+};
+
+use crate::{DecodeError, tracker_axes};
+
+pub const HID_REPORT_SIZE: usize = 64;
+pub const SLIME_HID_SERVER_HELLO: [u8; 5] = [0, 204, 3, 1, 0];
+const LEGACY_PACKET_SIZE: usize = 16;
+const ALL_TRACKERS: u8 = 255;
+
+/// Negotiation is decided by byte 1 of the first nonempty report.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HidProtocolVersion {
+    DetectingFirstReport,
+    LegacyV2,
+    V3,
+}
+
+/// Server-to-dongle HID commands, padded to a full report.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Command {
+    ServerHello,
+    SendTrackersList,
+    ClearPairing { tracker: Option<u8> },
+}
+
+impl Command {
+    #[must_use]
+    pub fn encode(self) -> [u8; HID_REPORT_SIZE] {
+        let mut bytes = [0; HID_REPORT_SIZE];
+        match self {
+            Self::ServerHello => bytes[..5].copy_from_slice(&SLIME_HID_SERVER_HELLO),
+            Self::SendTrackersList => bytes[1] = 207,
+            Self::ClearPairing { tracker } => {
+                bytes[1] = 206;
+                bytes[2] = tracker.unwrap_or(ALL_TRACKERS);
+            }
+        }
+        bytes
+    }
+}
+
+/// Raw dongle information subtypes of v3 packet 205.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DongleInfo<'a> {
+    Basic {
+        hardware_id: u64,
+        hardware_type: u8,
+        hardware_revision: u8,
+    },
+    Model(Cow<'a, str>),
+    Manufacturer(Cow<'a, str>),
+    FirmwareVersion(Cow<'a, str>),
+    FirmwareDate {
+        unix_seconds: i64,
+    },
+    CustomHardwareType(Cow<'a, str>),
+}
+
+/// Shared device metadata. Firmware date uses the wire representation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct TrackerInfo {
+    pub board_type: u8,
+    pub mcu_type: u8,
+    pub firmware_version: [u8; 3],
+    pub firmware_date_packed: u16,
+}
+
+impl TrackerInfo {
+    /// Expands the packed firmware date into year, month and day.
+    #[must_use]
+    pub const fn firmware_date(self) -> (u16, u8, u8) {
+        let raw = self.firmware_date_packed;
+        (2020 + (raw >> 9), ((raw >> 5) & 15) as u8, (raw & 31) as u8)
+    }
+}
+
+/// Motion after the protocol's IMU-to-tracking quaternion basis conversion.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Motion {
+    pub sensor: Option<u8>,
+    pub rotation_xyzw: Option<[f32; 4]>,
+    pub acceleration: Option<[f32; 3]>,
+    pub magnetometer: Option<[f32; 3]>,
+}
+
+/// Battery, temperature, and link readings carried alongside tracker data.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Telemetry {
+    /// Fraction in `0..=1` for calibrated batteries.
+    pub battery_level: Option<f32>,
+    pub volts: Option<f32>,
+    pub sensor_temp_c: Option<f32>,
+    pub rssi_dbm: Option<i16>,
+}
+
+/// Metadata forwarded by v3 sensor info, or embedded in legacy device info.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct SensorInfo {
+    pub imu_type: u8,
+    pub mag_status: u8,
+    pub state: u8,
+    pub default_body_position: u8,
+}
+
+/// A legacy bitfield update and big-endian WOM timeout, optionally accompanied by motion.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LegacyAction {
+    pub buttons: u8,
+    pub timeout_ms: u16,
+}
+
+/// A tracker-naming packet body. Raw data not represented by the engine remains available here.
+#[derive(Debug, Clone, PartialEq)]
+pub enum TrackerData<'a> {
+    LegacyRegister {
+        address: [u8; 6],
+    },
+    LegacyInfo {
+        tracker: TrackerInfo,
+        sensor: SensorInfo,
+        telemetry: Telemetry,
+    },
+    LegacyStatus {
+        status: u8,
+        rssi_dbm: i16,
+        received: u8,
+        lost: u8,
+    },
+    LegacyRuntime {
+        runtime: u64,
+    },
+    LegacyMotion {
+        motion: Motion,
+        telemetry: Option<Telemetry>,
+        action: Option<LegacyAction>,
+    },
+    LegacyAction {
+        action: LegacyAction,
+        rssi_dbm: i16,
+    },
+    Motion(Motion),
+    Rssi(i16),
+    DeviceInfo {
+        hardware_id: u64,
+        protocol: u8,
+        board_revision: u8,
+        device_type: u8,
+        tracker: TrackerInfo,
+    },
+    CustomBoardId(Cow<'a, str>),
+    SensorInfo {
+        sensor: u8,
+        info: SensorInfo,
+    },
+    DeviceState {
+        telemetry: Telemetry,
+        device_temp_c: Option<f32>,
+        state: u8,
+        runtime_seconds: Option<u32>,
+    },
+    Timeout {
+        reason: u8,
+        seconds: Option<u32>,
+    },
+    Button {
+        id: u8,
+        state: u8,
+    },
+    TrackerList {
+        hardware_id: u64,
+        sensor_count: u8,
+        state: u8,
+    },
+}
+
+/// Decoded packet in report order. A sequence of zero is not counted for loss.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Packet<'a> {
+    Tracker {
+        slot: u8,
+        sequence: u8,
+        data: TrackerData<'a>,
+    },
+    Dongle {
+        sequence: u8,
+        info: DongleInfo<'a>,
+    },
+}
+
+fn read_i16(bytes: &[u8]) -> i16 {
+    i16::from_le_bytes([bytes[0], bytes[1]])
+}
+
+fn read_u32(bytes: &[u8]) -> u32 {
+    u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]])
+}
+
+fn read_u64(bytes: &[u8]) -> u64 {
+    u64::from_le_bytes(std::array::from_fn(|index| bytes[index]))
+}
+
+fn fixed_vector(bytes: &[u8], scale: f32) -> [f32; 3] {
+    std::array::from_fn(|index| f32::from(read_i16(&bytes[index * 2..])) * scale)
+}
+
+fn q15_rotation(bytes: &[u8]) -> [f32; 4] {
+    tracker_axes(std::array::from_fn(|index| {
+        f32::from(read_i16(&bytes[index * 2..])) / 32768.0
+    }))
+}
+
+/// Decodes a legacy little-endian 10/11/11 exponential-map word in tracking axes.
+#[must_use]
+pub fn exp_map_rotation(word: u32) -> [f32; 4] {
+    let x = (word & 1023) as f32 / 512.0 - 1.0;
+    let y = ((word >> 10) & 2047) as f32 / 1024.0 - 1.0;
+    let z = (word >> 21) as f32 / 1024.0 - 1.0;
+    let length_sq = x * x + y * y + z * z;
+    let inv_length = (length_sq + 1e-6).sqrt().recip();
+    let angle = std::f32::consts::FRAC_PI_2 * length_sq * inv_length;
+    let (s, c) = angle.sin_cos();
+    let k = s * inv_length;
+    tracker_axes([k * x, k * y, k * z, c])
+}
+
+fn voltage(raw: u8) -> f32 {
+    (f32::from(raw) + 245.0) / 100.0
+}
+
+fn legacy_telemetry(raw: &[u8]) -> Telemetry {
+    Telemetry {
+        battery_level: (raw[2] != 128).then(|| f32::from(raw[2] & 127) / 100.0),
+        volts: Some(voltage(raw[3])),
+        sensor_temp_c: (raw[4] != 0).then(|| (f32::from(raw[4]) - 128.0) * 0.5 + 25.0),
+        rssi_dbm: Some(-i16::from(raw[15])),
+    }
+}
+
+fn legacy_data(raw: &[u8]) -> Option<TrackerData<'_>> {
+    let rssi_dbm = -i16::from(raw[15]);
+    let action = || LegacyAction {
+        buttons: raw[2],
+        timeout_ms: u16::from_be_bytes([raw[3], raw[4]]),
+    };
+    let raw_type = raw[0];
+    Some(match raw_type {
+        0 => TrackerData::LegacyInfo {
+            tracker: TrackerInfo {
+                board_type: raw[5],
+                mcu_type: raw[6],
+                firmware_version: [raw[12], raw[13], raw[14]],
+                firmware_date_packed: u16::from_le_bytes([raw[10], raw[11]]),
+            },
+            sensor: SensorInfo {
+                imu_type: raw[8],
+                mag_status: raw[9],
+                ..SensorInfo::default()
+            },
+            telemetry: legacy_telemetry(raw),
+        },
+        1 | 2 | 4 | 7 => {
+            let exp_map = matches!(raw_type, 2 | 7);
+            let rotation = if exp_map {
+                exp_map_rotation(read_u32(&raw[5..]))
+            } else {
+                q15_rotation(&raw[2..])
+            };
+            let mut motion = Motion {
+                rotation_xyzw: Some(rotation),
+                ..Motion::default()
+            };
+            if raw_type == 4 {
+                motion.magnetometer = Some(fixed_vector(&raw[10..], 1000.0 / 1024.0));
+            } else {
+                motion.acceleration = Some(fixed_vector(
+                    &raw[if exp_map { 9 } else { 10 }..],
+                    1.0 / 128.0,
+                ));
+            }
+            TrackerData::LegacyMotion {
+                motion,
+                telemetry: match raw_type {
+                    2 => Some(legacy_telemetry(raw)),
+                    7 => Some(Telemetry {
+                        rssi_dbm: Some(rssi_dbm),
+                        ..Telemetry::default()
+                    }),
+                    _ => None,
+                },
+                action: (raw_type == 7).then(action),
+            }
+        }
+        3 => TrackerData::LegacyStatus {
+            status: raw[2],
+            rssi_dbm,
+            received: raw[4],
+            lost: raw[5],
+        },
+        5 => TrackerData::LegacyRuntime {
+            runtime: read_u64(&raw[2..]),
+        },
+        6 => TrackerData::LegacyAction {
+            action: action(),
+            rssi_dbm,
+        },
+        255 => TrackerData::LegacyRegister {
+            address: std::array::from_fn(|index| raw[7 - index]),
+        },
+        _ => return None,
+    })
+}
+
+fn dongle_info(raw: &[u8]) -> Option<DongleInfo<'_>> {
+    let bytes = &raw[4..];
+    let text = || String::from_utf8_lossy(bytes);
+    Some(match raw[2] {
+        1 if bytes.len() >= 12 => DongleInfo::Basic {
+            hardware_id: read_u64(bytes),
+            hardware_type: bytes[10],
+            hardware_revision: bytes[11],
+        },
+        2 => DongleInfo::Model(text()),
+        3 => DongleInfo::Manufacturer(text()),
+        4 => DongleInfo::FirmwareVersion(text()),
+        5 if bytes.len() >= 8 => DongleInfo::FirmwareDate {
+            unix_seconds: read_u64(bytes) as i64,
+        },
+        6 => DongleInfo::CustomHardwareType(text()),
+        _ => return None,
+    })
+}
+
+fn v3_packet_len(bytes: &[u8]) -> Option<usize> {
+    Some(match *bytes.get(1)? {
+        8 => 4,
+        9 => 11,
+        10 | 11 | 17 => 9,
+        12 | 18 => 12,
+        13 | 14 => 10,
+        15 => 21,
+        16 => 16,
+        19 => 8,
+        20 | 204 => 5,
+        21 | 208 | 209 => 13,
+        205 => 4 + usize::from(*bytes.get(3)?),
+        206 => 3,
+        207 => 2,
+        _ => return None,
+    })
+}
+
+fn v3_tracker_data(raw: &[u8]) -> Option<TrackerData<'_>> {
+    let id = raw[1];
+    let time = |offset| match read_u32(&raw[offset..]) {
+        u32::MAX => None,
+        value => Some(value),
+    };
+    let temp = |offset: usize| (raw[offset] != 0).then(|| f32::from(raw[offset] as i8));
+    Some(match id {
+        8 => TrackerData::Rssi(-i16::from(raw[3])),
+        9..=14 => {
+            let sensor = (id >= 12).then(|| raw[3]);
+            let bytes = &raw[if sensor.is_some() { 4 } else { 3 }..];
+            let mut motion = Motion {
+                sensor,
+                ..Motion::default()
+            };
+            match id {
+                9 | 12 => motion.rotation_xyzw = Some(q15_rotation(bytes)),
+                10 | 13 => motion.acceleration = Some(fixed_vector(bytes, 1.0 / 128.0)),
+                _ => motion.magnetometer = Some(fixed_vector(bytes, 1000.0 / 1024.0)),
+            }
+            TrackerData::Motion(motion)
+        }
+        15 => TrackerData::DeviceInfo {
+            hardware_id: read_u64(&raw[3..]),
+            protocol: raw[11],
+            board_revision: raw[14],
+            device_type: raw[15],
+            tracker: TrackerInfo {
+                board_type: raw[12],
+                mcu_type: raw[13],
+                firmware_version: [raw[18], raw[19], raw[20]],
+                firmware_date_packed: u16::from_le_bytes([raw[16], raw[17]]),
+            },
+        },
+        16 => {
+            let bytes = &raw[3..];
+            let len = bytes.iter().position(|&x| x == 0).unwrap_or(bytes.len());
+            let bytes = &bytes[..len];
+            TrackerData::CustomBoardId(if bytes.is_ascii() {
+                String::from_utf8_lossy(bytes)
+            } else {
+                Cow::Owned(
+                    bytes
+                        .iter()
+                        .map(|&b| {
+                            if b.is_ascii() {
+                                char::from(b)
+                            } else {
+                                '\u{fffd}'
+                            }
+                        })
+                        .collect(),
+                )
+            })
+        }
+        17 => TrackerData::SensorInfo {
+            sensor: raw[3],
+            info: SensorInfo {
+                imu_type: raw[4],
+                mag_status: raw[5],
+                state: raw[6],
+                default_body_position: raw[7],
+            },
+        },
+        18 => TrackerData::DeviceState {
+            telemetry: Telemetry {
+                battery_level: (raw[3] <= 100).then(|| f32::from(raw[3]) / 100.0),
+                volts: Some(voltage(raw[4])),
+                sensor_temp_c: temp(6),
+                rssi_dbm: None,
+            },
+            device_temp_c: temp(5),
+            state: raw[7],
+            runtime_seconds: time(8),
+        },
+        19 => TrackerData::Timeout {
+            reason: raw[3],
+            seconds: time(4),
+        },
+        20 => TrackerData::Button {
+            id: raw[3],
+            state: raw[4],
+        },
+        208 => TrackerData::TrackerList {
+            hardware_id: read_u64(&raw[3..]),
+            sensor_count: raw[11],
+            state: raw[12],
+        },
+        _ => return None,
+    })
+}
+
+/// Allocation-free walker over the supported packet types of one report.
+#[derive(Debug, Clone)]
+pub struct ReportPackets<'a> {
+    version: HidProtocolVersion,
+    bytes: &'a [u8],
+}
+
+impl<'a> ReportPackets<'a> {
+    /// Uses a negotiated version or detects it from the report's first packet.
+    pub fn new(version: HidProtocolVersion, bytes: &'a [u8]) -> Result<Self, DecodeError> {
+        let version = match version {
+            HidProtocolVersion::DetectingFirstReport if bytes.get(1) == Some(&205) => {
+                HidProtocolVersion::V3
+            }
+            HidProtocolVersion::DetectingFirstReport => HidProtocolVersion::LegacyV2,
+            known => known,
+        };
+        if bytes.len() > HID_REPORT_SIZE
+            || (version == HidProtocolVersion::LegacyV2
+                && !bytes.len().is_multiple_of(LEGACY_PACKET_SIZE))
+        {
+            return Err(DecodeError("invalid HID report length"));
+        }
+        Ok(Self { version, bytes })
+    }
+}
+
+impl<'a> Iterator for ReportPackets<'a> {
+    type Item = Packet<'a>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        while !self.bytes.is_empty() {
+            if self.version == HidProtocolVersion::LegacyV2 {
+                let (raw, rest) = self.bytes.split_at(LEGACY_PACKET_SIZE);
+                self.bytes = rest;
+                if let Some(data) = legacy_data(raw) {
+                    return Some(Packet::Tracker {
+                        slot: raw[1],
+                        sequence: 0,
+                        data,
+                    });
+                }
+            } else {
+                let Some((raw, rest)) =
+                    v3_packet_len(self.bytes).and_then(|len| self.bytes.split_at_checked(len))
+                else {
+                    // Reserved IDs and an incomplete suffix end a v3 bundle.
+                    self.bytes = &[];
+                    return None;
+                };
+                self.bytes = rest;
+                if raw[1] == 205 {
+                    if let Some(info) = dongle_info(raw) {
+                        return Some(Packet::Dongle {
+                            sequence: raw[0],
+                            info,
+                        });
+                    }
+                } else if let Some(data) = v3_tracker_data(raw) {
+                    return Some(Packet::Tracker {
+                        slot: raw[2],
+                        sequence: raw[0],
+                        data,
+                    });
+                }
+            }
+        }
+        None
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum HardwareId {
+    Legacy([u8; 6]),
+    V3(u64),
+}
+
+impl HardwareId {
+    fn into_tracker_identity(self) -> TrackerIdentity {
+        match self {
+            Self::Legacy(wireless_addr) => {
+                TrackerIdentity::Persistent(HardwareTrackerId::HidRadio { wireless_addr })
+            }
+            Self::V3(hardware_id) => TrackerIdentity::Ephemeral {
+                origin: EphemeralOrigin::SessionOnlyHardware,
+                name: format!("hid:{hardware_id:016X}").into_boxed_str(),
+            },
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+struct TrackerSlot {
+    hardware_id: Option<HardwareId>,
+    info: Option<TrackerInfo>,
+    sensor: SensorInfo,
+    last_sequence: u8,
+    buttons: u8,
+}
+
+impl TrackerSlot {
+    fn loss(&mut self, sequence: u8) -> Option<NonZeroU16> {
+        if sequence == 0 || sequence == self.last_sequence {
+            return None;
+        }
+        let prev = std::mem::replace(&mut self.last_sequence, sequence);
+        if prev == 0 {
+            return None;
+        }
+        NonZeroU16::new(u16::from(sequence.wrapping_sub(prev).wrapping_sub(1)))
+    }
+
+    fn attach(&mut self, hardware_id: HardwareId) -> bool {
+        if self.hardware_id == Some(hardware_id) {
+            return false;
+        }
+        // Replacement at an occupied slot must not inherit the previous tracker state.
+        if self.hardware_id.is_some() {
+            *self = Self::default();
+        }
+        self.hardware_id = Some(hardware_id);
+        true
+    }
+
+    fn registration(&self, channel: LiveChannel) -> Option<IngressEvent> {
+        let identity = self.hardware_id?.into_tracker_identity();
+        let tracker = self.info.unwrap_or_default();
+        let [major, minor, patch] = tracker.firmware_version;
+        Some(IngressEvent::TrackerRegistered {
+            channel,
+            identity,
+            meta: TrackerHardwareMeta {
+                imu_type: u16::from(self.sensor.imu_type),
+                board_type: u16::from(tracker.board_type),
+                mcu_type: u16::from(tracker.mcu_type),
+                firmware: self.info.map_or_else(
+                    || "".into(),
+                    |_| format!("{major}.{minor}.{patch}").into_boxed_str(),
+                ),
+                intended_role: Bone::from_solarxr_body_part_id(self.sensor.default_body_position),
+                reliable_reference: false,
+                has_mag: matches!(self.sensor.mag_status, 1 | 2),
+            },
+        })
+    }
+}
+
+/// Stateful per-receiver SlimeNRF decoder. Create a fresh value for every connection.
+#[derive(Debug)]
+pub struct SlimeHidDecoder {
+    session: SessionId,
+    version: HidProtocolVersion,
+    slots: [TrackerSlot; 256],
+    dongle_id: Option<u64>,
+    firmware: Option<Box<str>>,
+}
+
+impl SlimeHidDecoder {
+    #[must_use]
+    pub const fn new(session: SessionId) -> Self {
+        const SLOT: TrackerSlot = TrackerSlot {
+            hardware_id: None,
+            info: None,
+            sensor: SensorInfo {
+                imu_type: 0,
+                mag_status: 0,
+                state: 0,
+                default_body_position: 0,
+            },
+            last_sequence: 0,
+            buttons: 0,
+        };
+        Self {
+            session,
+            version: HidProtocolVersion::DetectingFirstReport,
+            slots: [SLOT; 256],
+            dongle_id: None,
+            firmware: None,
+        }
+    }
+
+    #[must_use]
+    pub const fn session(&self) -> SessionId {
+        self.session
+    }
+
+    #[must_use]
+    pub const fn version(&self) -> HidProtocolVersion {
+        self.version
+    }
+
+    /// Emits the session opening, metadata, and samples without a report-sized allocation.
+    pub fn decode_report(
+        &mut self,
+        report: &[u8; HID_REPORT_SIZE],
+        captured_at: CaptureTime,
+        emit: impl FnMut(IngressEvent),
+    ) -> Result<(), DecodeError> {
+        self.decode_report_bytes(report, captured_at, emit)
+    }
+
+    /// Decodes only the bytes actually read by the host, including shorter v3 bundles.
+    pub fn decode_report_bytes(
+        &mut self,
+        report: &[u8],
+        captured_at: CaptureTime,
+        mut emit: impl FnMut(IngressEvent),
+    ) -> Result<(), DecodeError> {
+        if report.is_empty() {
+            return Ok(());
+        }
+        let packets = ReportPackets::new(self.version, report)?;
+        if self.version == HidProtocolVersion::DetectingFirstReport {
+            self.version = packets.version;
+            let origin = if self.version == HidProtocolVersion::V3 {
+                TransportOrigin::HidV3
+            } else {
+                TransportOrigin::HidLegacy
+            };
+            emit(IngressEvent::SessionOpened {
+                session: self.session,
+                origin,
+            });
+        }
+        for packet in packets {
+            match packet {
+                Packet::Tracker {
+                    slot,
+                    sequence,
+                    data,
+                } => self.tracker_packet(slot, sequence, data, captured_at, &mut emit),
+                Packet::Dongle { info, .. } => self.dongle_packet(info, &mut emit),
+            }
+        }
+        Ok(())
+    }
+
+    fn dongle_packet(&mut self, info: DongleInfo<'_>, emit: &mut impl FnMut(IngressEvent)) {
+        match info {
+            DongleInfo::Basic { hardware_id, .. } if self.dongle_id != Some(hardware_id) => {
+                self.dongle_id = Some(hardware_id)
+            }
+            DongleInfo::FirmwareVersion(version)
+                if Some(version.as_ref()) != self.firmware.as_deref() =>
+            {
+                self.firmware = Some(version.into_owned().into_boxed_str());
+            }
+            _ => return,
+        }
+        if let Some(hardware_id) = self.dongle_id {
+            emit(IngressEvent::DongleAttached {
+                session: self.session,
+                dongle: DongleId(format!("{hardware_id:016X}").into_boxed_str()),
+                firmware: self.firmware.as_deref().unwrap_or_default().into(),
+            });
+        }
+    }
+
+    fn tracker_packet(
+        &mut self,
+        id: u8,
+        sequence: u8,
+        data: TrackerData<'_>,
+        captured_at: CaptureTime,
+        emit: &mut impl FnMut(IngressEvent),
+    ) {
+        let channel = LiveChannel {
+            session: self.session,
+            channel: ChannelIndex(u16::from(id)),
+        };
+        if let TrackerData::TrackerList { hardware_id, .. } = data
+            && id == ALL_TRACKERS
+        {
+            if let Some(index) = self
+                .slots
+                .iter()
+                .position(|slot| slot.hardware_id == Some(HardwareId::V3(hardware_id)))
+            {
+                self.slots[index] = TrackerSlot::default();
+                emit(IngressEvent::TrackerUnpaired {
+                    channel: LiveChannel {
+                        channel: ChannelIndex(index as u16),
+                        ..channel
+                    },
+                });
+            }
+            return;
+        }
+        let slot = &mut self.slots[usize::from(id)];
+        let v3_identity_changed = match &data {
+            TrackerData::DeviceInfo { hardware_id, .. } => {
+                slot.attach(HardwareId::V3(*hardware_id))
+            }
+            _ => false,
+        };
+        if !matches!(data, TrackerData::TrackerList { .. })
+            && let Some(dropped_packets) = slot.loss(sequence)
+        {
+            emit(IngressEvent::ContinuityGap {
+                session: self.session,
+                dropped_packets,
+            });
+        }
+        let mut registration_changed = false;
+        match data {
+            TrackerData::LegacyRegister { address } => {
+                registration_changed =
+                    slot.attach(HardwareId::Legacy(address)) && slot.info.is_some();
+            }
+            TrackerData::LegacyInfo {
+                tracker,
+                sensor,
+                telemetry,
+            } => {
+                registration_changed = slot.info != Some(tracker) || slot.sensor != sensor;
+                slot.info = Some(tracker);
+                slot.sensor = sensor;
+                if registration_changed && let Some(event) = slot.registration(channel) {
+                    emit(event);
+                }
+                emit(telemetry_event(channel, captured_at, telemetry));
+                return;
+            }
+            TrackerData::LegacyStatus { rssi_dbm, .. } | TrackerData::Rssi(rssi_dbm) => {
+                emit(telemetry_event(
+                    channel,
+                    captured_at,
+                    Telemetry {
+                        rssi_dbm: Some(rssi_dbm),
+                        ..Telemetry::default()
+                    },
+                ));
+            }
+            TrackerData::LegacyMotion {
+                motion,
+                telemetry,
+                action,
+            } => {
+                emit(sample_event(channel, captured_at, motion));
+                if let Some(telemetry) = telemetry {
+                    emit(telemetry_event(channel, captured_at, telemetry));
+                }
+                if let Some(action) = action {
+                    legacy_action(slot, action, channel, captured_at, emit);
+                }
+            }
+            TrackerData::LegacyAction { action, rssi_dbm } => {
+                emit(telemetry_event(
+                    channel,
+                    captured_at,
+                    Telemetry {
+                        rssi_dbm: Some(rssi_dbm),
+                        ..Telemetry::default()
+                    },
+                ));
+                legacy_action(slot, action, channel, captured_at, emit);
+            }
+            TrackerData::Motion(motion) if motion.sensor.is_none() => {
+                emit(sample_event(channel, captured_at, motion))
+            }
+            TrackerData::DeviceInfo { tracker, .. } => {
+                registration_changed = v3_identity_changed || slot.info != Some(tracker);
+                slot.info = Some(tracker);
+            }
+            TrackerData::TrackerList { hardware_id, .. } => {
+                registration_changed = slot.attach(HardwareId::V3(hardware_id))
+            }
+            TrackerData::SensorInfo { sensor: 0, info } => {
+                registration_changed = slot.sensor != info;
+                slot.sensor = info;
+            }
+            TrackerData::DeviceState { telemetry, .. } => {
+                emit(telemetry_event(channel, captured_at, telemetry))
+            }
+            TrackerData::Timeout { seconds, .. } => emit(sleep_event(
+                channel,
+                captured_at,
+                seconds.map(|value| Duration::from_secs(u64::from(value))),
+            )),
+            TrackerData::Button { id, .. } => emit(IngressEvent::ButtonAction {
+                channel,
+                captured_at,
+                button_id: id,
+            }),
+            TrackerData::LegacyRuntime { .. }
+            | TrackerData::Motion(_)
+            | TrackerData::CustomBoardId(_)
+            | TrackerData::SensorInfo { .. } => (),
+        }
+        if registration_changed && let Some(event) = slot.registration(channel) {
+            emit(event);
+        }
+    }
+}
+
+fn vector([x, y, z]: [f32; 3]) -> Vector<slimevr_domain::SensorSpace> {
+    Vector::new(x, y, z)
+}
+
+fn sample_event(channel: LiveChannel, captured_at: CaptureTime, motion: Motion) -> IngressEvent {
+    IngressEvent::Sample {
+        channel,
+        sample: RawSample {
+            captured_at,
+            pose_time: PoseTime(captured_at.0),
+            rotation: motion.rotation_xyzw.map(RawRotation::from_wire_xyzw),
+            position: None,
+            accel_mps2: motion.acceleration.map(vector),
+            mag_ut: motion.magnetometer.map(vector),
+        },
+    }
+}
+
+fn telemetry_event(
+    channel: LiveChannel,
+    captured_at: CaptureTime,
+    data: Telemetry,
+) -> IngressEvent {
+    IngressEvent::Telemetry {
+        channel,
+        captured_at,
+        battery_pct: data.battery_level,
+        volts: data.volts,
+        temp_c: data.sensor_temp_c,
+        rssi_dbm: data.rssi_dbm.and_then(|rssi| i8::try_from(rssi).ok()),
+    }
+}
+
+fn sleep_event(
+    channel: LiveChannel,
+    captured_at: CaptureTime,
+    delay: Option<Duration>,
+) -> IngressEvent {
+    IngressEvent::WakeOnMotion {
+        channel,
+        captured_at,
+        deadline: delay
+            .and_then(|delay| captured_at.0.as_duration().checked_add(delay))
+            .map(MonoTime::from_elapsed),
+    }
+}
+
+fn legacy_action(
+    slot: &mut TrackerSlot,
+    action: LegacyAction,
+    channel: LiveChannel,
+    captured_at: CaptureTime,
+    emit: &mut impl FnMut(IngressEvent),
+) {
+    let pressed = action.buttons & !std::mem::replace(&mut slot.buttons, action.buttons) & 0b11;
+    if pressed != 0 {
+        emit(IngressEvent::ButtonAction {
+            channel,
+            captured_at,
+            button_id: pressed.trailing_zeros() as u8,
+        });
+    }
+    match action.timeout_ms {
+        0 => (),
+        u16::MAX => emit(sleep_event(channel, captured_at, None)),
+        ms => emit(sleep_event(
+            channel,
+            captured_at,
+            Some(Duration::from_millis(u64::from(ms))),
+        )),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::num::NonZeroU64;
+
+    fn decoder() -> SlimeHidDecoder {
+        SlimeHidDecoder::new(SessionId(NonZeroU64::MIN))
+    }
+
+    #[test]
+    fn legacy_report_decodes_10_11_11_exp_map_and_big_endian_wom() {
+        // Exponential map before the -90° X basis offset: x=.5, y=-.25, z=.75.
+        let event_bytes = b"\x07\x04\x01\x01\x23\0\x03\x0c\xe0\x80\0\x80\xff\x40\0\x32";
+        let mut report = [254; HID_REPORT_SIZE];
+        report[..16].copy_from_slice(event_bytes);
+        let at = CaptureTime(MonoTime::from_elapsed(Duration::from_secs(10)));
+        let mut events = Vec::new();
+        let mut codec = decoder();
+        codec
+            .decode_report(&report, at, |event| events.push(event))
+            .unwrap();
+        assert_eq!(codec.version(), HidProtocolVersion::LegacyV2);
+        let IngressEvent::Sample { channel, sample } = &events[1] else {
+            panic!("not motion")
+        };
+        assert_eq!(channel.channel, ChannelIndex(4));
+        assert_eq!(sample.captured_at, at);
+        assert_eq!(sample.accel_mps2.unwrap().0, [1.0, -1.0, 0.5]);
+        let q = sample.rotation.unwrap().attitude().xyzw();
+        let expected = [0.304_406_6, 0.376_020_82, 0.752_041_64, 0.447_635_05];
+        for (actual, expected) in q.into_iter().zip(expected) {
+            assert!((actual - expected).abs() < 2e-5, "{q:?}");
+        }
+        assert!(
+            matches!(events.last(), Some(IngressEvent::WakeOnMotion { deadline: Some(deadline), .. }) if deadline.as_duration() == Duration::from_millis(10_291))
+        );
+    }
+
+    #[test]
+    fn v3_mixed_packets_count_lost_sequences_per_tracker() {
+        let mut codec = decoder();
+        let mut events = Vec::new();
+        // Dongle model, RSSI for 3/4, wrap, duplicate, ignored zero, a real gap, terminator.
+        let raw = b"\0\xcd\x02\x05Relay\xfe\x08\x03\x28\x1e\x08\x04\x20\xff\x08\x03\x20\x01\x08\x03\x20\x01\x08\x03\x20\0\x08\x03\x20\x05\x08\x03\x1e\0\0";
+        codec
+            .decode_report_bytes(raw, CaptureTime(MonoTime::ZERO), |event| events.push(event))
+            .unwrap();
+        assert_eq!(codec.version(), HidProtocolVersion::V3);
+        let gaps: Vec<_> = events
+            .iter()
+            .filter_map(|event| match event {
+                IngressEvent::ContinuityGap {
+                    dropped_packets, ..
+                } => Some(dropped_packets.get()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(gaps, [1, 3]);
+        assert!(matches!(
+            events.last(),
+            Some(IngressEvent::Telemetry {
+                rssi_dbm: Some(-30),
+                ..
+            })
+        ));
+        assert_eq!(&Command::ServerHello.encode()[..6], b"\0\xcc\x03\x01\0\0");
+    }
+
+    #[test]
+    fn v3_trackers_keep_full_hardware_id_and_stop_on_incomplete_suffix() {
+        let raw = b"\0\xcd\x01\x0c\x01\x02\x03\x04\x05\x06\x07\x08\x99\x99\x04\x05\x09\xd0\x03\x09\x08\x07\x06\x05\x04\x03\x02\x01\x02\x40\x0f\0";
+        let packets: Vec<_> = ReportPackets::new(HidProtocolVersion::V3, raw)
+            .unwrap()
+            .collect();
+        assert_eq!(
+            packets,
+            [
+                Packet::Dongle {
+                    sequence: 0,
+                    info: DongleInfo::Basic {
+                        hardware_id: 0x0807_0605_0403_0201,
+                        hardware_type: 4,
+                        hardware_revision: 5
+                    }
+                },
+                Packet::Tracker {
+                    slot: 3,
+                    sequence: 9,
+                    data: TrackerData::TrackerList {
+                        hardware_id: 0x0203_0405_0607_0809,
+                        sensor_count: 1,
+                        state: 2
+                    }
+                },
+            ]
+        );
+    }
+}

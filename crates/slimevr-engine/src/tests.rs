@@ -1,0 +1,473 @@
+use std::num::NonZeroU64;
+use std::time::Duration;
+
+use slimevr_domain::{
+    ActiveStatus, AutoBoneCommand, BONE_COUNT, Bone, BoneState, CaptureTime, ChannelIndex, Command,
+    CommandError, CommandReceipt, HardwareTrackerId, IngressEvent, LiveChannel, MonoTime,
+    PoseFrame, PoseTime, ProfileEpoch, RawRotation, RawSample, ResetKind, Rotation, SessionId,
+    TrackerHardwareMeta, TrackerIdentity, TrackerStatus, TransportOrigin, WorldSpace,
+};
+use slimevr_solver::SkeletonSolver;
+
+use crate::{
+    ACTIVE_TICK, Admission, AdmissionRing, AutoBoneAvailability, EngineEffect, EngineSink,
+    IDLE_TICK, ReplayJournal, ReplayRunner, TopologyRead, TrackingCore, WorldInput,
+};
+
+#[derive(Default)]
+struct Collect {
+    poses: Vec<PoseFrame>,
+    bvh: Vec<u64>,
+    effects: Vec<EngineEffect>,
+}
+
+impl EngineSink for Collect {
+    fn on_pose_solved(&mut self, frame: &PoseFrame) {
+        self.poses.push(*frame);
+    }
+    fn on_bvh_frame(&mut self, frame: &PoseFrame) {
+        self.bvh.push(frame.sequence);
+    }
+    fn on_effect(&mut self, effect: EngineEffect) {
+        self.effects.push(effect);
+    }
+}
+
+fn ms(ms: u64) -> MonoTime {
+    MonoTime::from_elapsed(Duration::from_millis(ms))
+}
+
+fn channel(session: u64, channel: u16) -> LiveChannel {
+    LiveChannel {
+        session: SessionId(NonZeroU64::new(session).unwrap()),
+        channel: ChannelIndex(channel),
+    }
+}
+
+fn engine() -> TrackingCore {
+    let mut solver = SkeletonSolver::new([BoneState::DEFAULT; BONE_COUNT]);
+    solver.options.smoothing_strength = 0.0;
+    solver.options.prediction_strength = 0.0;
+    TrackingCore::new(solver)
+}
+
+fn admit(ring: &mut AdmissionRing, at: u64, input: WorldInput) {
+    assert!(matches!(
+        ring.admit(ms(at), input).unwrap(),
+        Admission::Accepted(_)
+    ));
+}
+
+fn registered(channel: LiveChannel, id: HardwareTrackerId, bone: Option<Bone>) -> WorldInput {
+    WorldInput::Ingress(IngressEvent::TrackerRegistered {
+        channel,
+        identity: TrackerIdentity::Persistent(id),
+        meta: TrackerHardwareMeta {
+            imu_type: 3,
+            board_type: 0,
+            mcu_type: 0,
+            firmware: "test".into(),
+            intended_role: bone,
+            reliable_reference: false,
+            has_mag: false,
+        },
+    })
+}
+
+fn open(channel: LiveChannel, origin: TransportOrigin) -> WorldInput {
+    WorldInput::Ingress(IngressEvent::SessionOpened {
+        session: channel.session,
+        origin,
+    })
+}
+
+fn close(channel: LiveChannel) -> WorldInput {
+    WorldInput::Ingress(IngressEvent::SessionClosed {
+        session: channel.session,
+    })
+}
+
+fn sample(channel: LiveChannel, at: u64, yaw: f32) -> WorldInput {
+    let rotation = Rotation::<WorldSpace, WorldSpace>::from_euler_yxz(0.0, yaw, 0.0);
+    WorldInput::Ingress(IngressEvent::Sample {
+        channel,
+        sample: RawSample {
+            captured_at: CaptureTime(ms(at)),
+            pose_time: PoseTime(ms(at)),
+            rotation: Some(RawRotation::from_wire_xyzw(rotation.xyzw())),
+            position: None,
+            accel_mps2: None,
+            mag_ut: None,
+        },
+    })
+}
+
+fn command(ticket: u64, command: Command) -> WorldInput {
+    WorldInput::Command {
+        ticket_id: NonZeroU64::new(ticket).unwrap(),
+        command,
+    }
+}
+
+fn start_driver(ring: &mut AdmissionRing, at: u64, channel: LiveChannel) {
+    admit(ring, at, open(channel, TransportOrigin::Driver));
+    admit(
+        ring,
+        at,
+        registered(
+            channel,
+            HardwareTrackerId::Driver {
+                hardware_id: "T".into(),
+            },
+            Some(Bone::UpperChest),
+        ),
+    );
+}
+
+#[test]
+fn reliable_admission_preserves_pending_commands_at_capacity() {
+    let mut ring = AdmissionRing::new(3, 1);
+    let channel = channel(1, 0);
+    admit(&mut ring, 0, sample(channel, 0, 0.1));
+    admit(&mut ring, 0, sample(channel, 0, 0.2));
+    assert_eq!(
+        ring.admit(ms(0), sample(channel, 0, 0.3)).unwrap(),
+        Admission::SampleDropped
+    );
+    admit(&mut ring, 0, open(channel, TransportOrigin::Driver));
+    let command = ring
+        .admit(ms(0), command(1, Command::Reset(ResetKind::Full)))
+        .unwrap_err()
+        .into_input();
+    let first = ring.seal(ms(0));
+    assert_eq!(first.events.len(), 3);
+    assert!(
+        first
+            .events
+            .windows(2)
+            .all(|pair| pair[0].stamp < pair[1].stamp)
+    );
+    let last = first.events[2].stamp;
+    let Admission::Accepted(retried) = ring.admit(ms(0), command).unwrap() else {
+        panic!("reliable command must not drop");
+    };
+    assert!(retried.at > last.at);
+    assert!(retried.seq > last.seq);
+    assert!(ring.seal(ms(0)).events.is_empty());
+    assert_eq!(ring.seal(ms(1)).events[0].stamp, retried);
+}
+
+#[test]
+fn same_time_reset_and_sample_apply_in_global_sequence_order() {
+    fn solve(reset_first: bool) -> PoseFrame {
+        let channel = channel(1, 0);
+        let mut ring = AdmissionRing::new(16, 4);
+        let mut core = engine();
+        let mut out = Collect::default();
+        start_driver(&mut ring, 0, channel);
+        admit(&mut ring, 0, sample(channel, 0, 0.0));
+        core.advance(ring.seal(ms(0)), &mut out);
+        assert_eq!(core.next_deadline().as_duration(), ACTIVE_TICK);
+        let reset = command(1, Command::Reset(ResetKind::Full));
+        let sample = sample(channel, 2, 0.8);
+        let [first, second] = if reset_first {
+            [reset, sample]
+        } else {
+            [sample, reset]
+        };
+        admit(&mut ring, 2, first);
+        admit(&mut ring, 2, second);
+        core.advance(ring.seal(ms(2)), &mut out);
+        assert!(out.effects.iter().any(|effect| matches!(
+            effect,
+            EngineEffect::CommandReply {
+                result: Ok(CommandReceipt::Applied { .. }),
+                ..
+            }
+        )));
+        assert_eq!(out.poses.len(), 2);
+        out.poses[1]
+    }
+
+    let reset_first = solve(true);
+    let sample_first = solve(false);
+    assert_frame_bits(&reset_first, &solve(true));
+    assert_frame_bits(&sample_first, &solve(false));
+    let bone = Bone::UpperChest.index();
+    assert!(
+        reset_first.bones[bone]
+            .geometric_orientation
+            .angle_between(sample_first.bones[bone].geometric_orientation)
+            > 0.1
+    );
+}
+
+#[test]
+fn replay_matches_live_frames_skips_and_ordered_bvh_tap() {
+    let mut core = engine();
+    let mut live = Collect::default();
+    let mut journal = ReplayJournal::default();
+    let mut ring = AdmissionRing::new(16, 4);
+    let channel = channel(1, 0);
+    let mut advance = |horizon, ring: &mut AdmissionRing| {
+        let sealed = ring.seal(horizon);
+        journal.record(&sealed);
+        core.advance(sealed, &mut live);
+    };
+    start_driver(&mut ring, 0, channel);
+    admit(&mut ring, 0, sample(channel, 0, 0.3));
+    advance(ms(0), &mut ring);
+    admit(
+        &mut ring,
+        2,
+        command(
+            1,
+            Command::StartBvhRecording {
+                path: "capture.bvh".into(),
+            },
+        ),
+    );
+    admit(&mut ring, 2, sample(channel, 1, 0.5));
+    advance(ms(2), &mut ring);
+    // Slots 4 and 6 are late, slot 8 is still within the 500 µs wake-up tolerance.
+    admit(&mut ring, 7, sample(channel, 6, 0.8));
+    advance(
+        MonoTime::from_elapsed(Duration::from_micros(8300)),
+        &mut ring,
+    );
+    admit(&mut ring, 10, command(2, Command::StopBvhRecording));
+    advance(ms(10), &mut ring);
+    admit(&mut ring, 12, close(channel));
+    advance(ms(12), &mut ring);
+    advance(ms(100), &mut ring);
+    assert_eq!(core.next_deadline().as_duration(), 2 * IDLE_TICK);
+
+    let mut offline = Collect::default();
+    let mut runner = ReplayRunner::new(engine());
+    runner.run(&journal, &mut offline);
+    assert_eq!(runner.now(), ms(100));
+    assert_eq!(
+        live.poses
+            .iter()
+            .map(|frame| frame.solved_at.0)
+            .collect::<Vec<_>>(),
+        [ms(0), ms(2), ms(8), ms(10), ms(100)]
+    );
+    assert_eq!(live.poses.len(), offline.poses.len());
+    for (live, offline) in live.poses.iter().zip(&offline.poses) {
+        assert_frame_bits(live, offline);
+    }
+    assert_eq!(live.bvh, [2, 3]);
+    assert_eq!(live.bvh, offline.bvh);
+
+    let total_skipped = |output: &Collect| {
+        output
+            .effects
+            .iter()
+            .filter_map(|effect| match effect {
+                EngineEffect::PoseSlotsSkipped { count, .. } => Some(count),
+                _ => None,
+            })
+            .sum::<u128>()
+    };
+    assert_eq!(total_skipped(&live), 2);
+    assert_eq!(total_skipped(&live), total_skipped(&offline));
+}
+
+#[test]
+fn quick_session_reconnect_produces_two_topology_transitions() {
+    let mut core = engine();
+    let mut out = Collect::default();
+    let mut ring = AdmissionRing::new(16, 4);
+    let old = channel(1, 0);
+    let new = channel(2, 0);
+    start_driver(&mut ring, 0, old);
+    admit(&mut ring, 0, sample(old, 0, 0.0));
+    core.advance(ring.seal(ms(0)), &mut out);
+    let (topology, mut cursor) = core.topology_log().subscribe();
+    let key = topology.driver_trackers[0].0;
+    admit(&mut ring, 2, close(old));
+    start_driver(&mut ring, 2, new);
+    admit(&mut ring, 2, sample(old, 2, 1.2)); // old session is no longer authorized
+    admit(&mut ring, 2, sample(new, 2, 0.0));
+    core.advance(ring.seal(ms(2)), &mut out);
+    let log = core.topology_log();
+    for status in [
+        TrackerStatus::Disconnected,
+        TrackerStatus::Active(ActiveStatus::Ok),
+    ] {
+        let Some(TopologyRead::Transition(next)) = log.read(&mut cursor) else {
+            panic!("missing transition to {status:?}");
+        };
+        assert_eq!(
+            next.driver_trackers[0],
+            (key, Some(Bone::UpperChest), status)
+        );
+    }
+    assert!(log.read(&mut cursor).is_none());
+}
+
+#[test]
+fn hid_watchdog_distinguishes_wom_sleep_from_timeout_and_resumes_on_capture() {
+    let mut core = engine();
+    let mut out = Collect::default();
+    let mut ring = AdmissionRing::new(16, 4);
+    let sleeping = channel(1, 0);
+    let timed_out = channel(1, 1);
+    admit(&mut ring, 0, open(sleeping, TransportOrigin::HidV3));
+    for (channel, tail, deadline) in [(sleeping, 1, 2500), (timed_out, 2, 10_000)] {
+        admit(
+            &mut ring,
+            0,
+            registered(
+                channel,
+                HardwareTrackerId::HidRadio {
+                    wireless_addr: [0, 0, 0, 0, 0, tail],
+                },
+                None,
+            ),
+        );
+        admit(
+            &mut ring,
+            0,
+            WorldInput::Ingress(IngressEvent::WakeOnMotion {
+                channel,
+                captured_at: CaptureTime(ms(0)),
+                deadline: Some(ms(deadline)),
+            }),
+        );
+    }
+    core.advance(ring.seal(ms(0)), &mut out);
+    core.advance(ring.seal(ms(2000)), &mut out);
+    let overview = core.project_overview();
+    assert_eq!(
+        overview.trackers[0].status,
+        TrackerStatus::Active(ActiveStatus::Sleeping)
+    );
+    assert_eq!(
+        overview.trackers[1].status,
+        TrackerStatus::Active(ActiveStatus::TimedOut)
+    );
+    admit(&mut ring, 2001, sample(sleeping, 2001, 0.0));
+    admit(
+        &mut ring,
+        2001,
+        command(3, Command::AutoBone(AutoBoneCommand::QueryAvailability)),
+    );
+    core.advance(ring.seal(ms(2001)), &mut out);
+    assert_eq!(
+        core.project_overview().trackers[0].status,
+        TrackerStatus::Active(ActiveStatus::Ok)
+    );
+    assert!(out.effects.iter().any(|effect| matches!(
+        effect,
+        EngineEffect::AutoBoneAvailability {
+            availability: AutoBoneAvailability::Unavailable,
+            ..
+        }
+    )));
+}
+
+#[test]
+fn assignment_and_mounting_persist_without_accepting_stale_profile_epoch() {
+    let mut core = engine();
+    let mut out = Collect::default();
+    let mut ring = AdmissionRing::new(16, 4);
+    let channel = channel(1, 0);
+    let id = HardwareTrackerId::HidRadio {
+        wireless_addr: [1, 2, 3, 4, 5, 6],
+    };
+    admit(&mut ring, 0, open(channel, TransportOrigin::HidV3));
+    admit(&mut ring, 0, registered(channel, id.clone(), None));
+    core.advance(ring.seal(ms(0)), &mut out);
+    let tracker = core.project_overview().trackers[0].key;
+    admit(
+        &mut ring,
+        1,
+        command(
+            1,
+            Command::AssignTracker {
+                tracker,
+                epoch: ProfileEpoch(0),
+                bone: Some(Bone::Hip),
+            },
+        ),
+    );
+    let mounting = Rotation::from_euler_yxz(0.0, 0.8, 0.0);
+    admit(
+        &mut ring,
+        1,
+        command(2, Command::ManualMounting { tracker, mounting }),
+    );
+    admit(
+        &mut ring,
+        1,
+        command(
+            3,
+            Command::AssignTracker {
+                tracker,
+                epoch: ProfileEpoch(1),
+                bone: None,
+            },
+        ),
+    );
+    core.advance(ring.seal(ms(1)), &mut out);
+    assert_eq!(
+        core.project_overview().trackers[0].assigned_bone,
+        Some(Bone::Hip)
+    );
+    let latest_save = out
+        .effects
+        .iter()
+        .rev()
+        .find_map(|effect| match effect {
+            EngineEffect::ScheduleSave { snapshot, .. } => Some(snapshot),
+            _ => None,
+        })
+        .unwrap();
+    let saved = latest_save.devices().tracker(&id).unwrap();
+    assert_eq!(saved.body_part, Some(Bone::Hip));
+    assert_eq!(saved.mounting_orientation, mounting.xyzw());
+    assert!(out.effects.iter().any(|effect| matches!(
+        effect,
+        EngineEffect::CommandReply { ticket_id, result: Err(CommandError::StaleEpoch) } if ticket_id.get() == 3
+    )));
+}
+
+fn assert_frame_bits(left: &PoseFrame, right: &PoseFrame) {
+    assert_eq!(left.sequence, right.sequence);
+    assert_eq!(left.solved_at, right.solved_at);
+    assert_eq!(left.profile_epoch, right.profile_epoch);
+    assert_eq!(left.topology_revision, right.topology_revision);
+    assert_eq!(
+        left.head_position.map(|p| p.0.map(f32::to_bits)),
+        right.head_position.map(|p| p.0.map(f32::to_bits))
+    );
+    for (left, right) in left.bones.iter().zip(right.bones.iter()) {
+        assert_eq!(
+            left.head.0.map(f32::to_bits),
+            right.head.0.map(f32::to_bits)
+        );
+        assert_eq!(
+            left.tail.0.map(f32::to_bits),
+            right.tail.0.map(f32::to_bits)
+        );
+        assert_eq!(left.length.0.to_bits(), right.length.0.to_bits());
+        assert_eq!(
+            left.geometric_orientation.xyzw().map(f32::to_bits),
+            right.geometric_orientation.xyzw().map(f32::to_bits)
+        );
+        assert_eq!(
+            left.output_orientation.xyzw().map(f32::to_bits),
+            right.output_orientation.xyzw().map(f32::to_bits)
+        );
+        assert_eq!(
+            left.linear_velocity.0.map(f32::to_bits),
+            right.linear_velocity.0.map(f32::to_bits)
+        );
+        assert_eq!(
+            left.angular_velocity.0.map(f32::to_bits),
+            right.angular_velocity.0.map(f32::to_bits)
+        );
+    }
+}

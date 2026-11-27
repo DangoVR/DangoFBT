@@ -1,0 +1,514 @@
+//! Painted rigid mesh placement and colored bone segments for all 61 anatomical bones.
+
+use slimevr_domain::{BONE_COUNT, Bone};
+
+use crate::StagedSkeletonPose;
+use crate::camera::{REFERENCE_HEIGHT_M, stature_from_bones};
+use crate::math::{self, Vec3};
+
+/// Path relative to the application asset root.
+pub const BODY_MODEL_PATH: &str = "models/skeleton/body.glb";
+
+/// Diameter of the bone segments in logical pixels.
+pub const SKELETON_LINE_WIDTH: f32 = 4.0;
+
+/// Placement of one painted mesh. The model transform consumes node-local vertices,
+/// with the glTF node's authored translation, rotation and scale removed.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RigidPartInstance {
+    pub bone: Bone,
+    pub mesh_node_name: &'static str,
+    pub model_matrix: [[f32; 4]; 4],
+    /// Linear RGBA modulation of the glTF base-color texture.
+    pub base_rgba: [f32; 4],
+    /// Linear RGB modulation of that same texture, with intensity in the fourth component.
+    pub emissive_rgba: [f32; 4],
+    /// Negative determinant; reverse front-face winding when culling this instance.
+    pub mirrored: bool,
+}
+
+impl RigidPartInstance {
+    /// Inverse-transpose of the model's linear transform for the rigid mesh shader.
+    #[must_use]
+    pub fn normal_matrix(&self) -> [[f32; 3]; 3] {
+        let [x, y, z, _] = self.model_matrix.map(|[x, y, z, _]| [x, y, z]);
+        let c0 = math::cross(y, z);
+        let inv_det = math::dot(x, c0).recip();
+        [c0, math::cross(z, x), math::cross(x, y)].map(|col| math::scale(col, inv_det))
+    }
+}
+
+/// A world-space line endpoint and its linear RGBA color.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LineSegmentVertex {
+    pub position: [f32; 3],
+    pub color: [f32; 4],
+}
+
+/// Allocates one rigid instance for each bone in topological order.
+#[must_use]
+pub fn build_skeleton_instances(
+    pose: &StagedSkeletonPose,
+    user_height_m: f32,
+) -> Vec<RigidPartInstance> {
+    let mut output = Vec::with_capacity(BONE_COUNT);
+    build_skeleton_instances_into(pose, user_height_m, &mut output);
+    output
+}
+
+/// Replaces the instance list without allocating if its capacity is at least 61.
+/// Nonpositive or nonfinite stature uses the length of the standing bone chain.
+pub fn build_skeleton_instances_into(
+    pose: &StagedSkeletonPose,
+    user_height_m: f32,
+    output: &mut Vec<RigidPartInstance>,
+) {
+    output.clear();
+    output.reserve(BONE_COUNT);
+    let proportions = Proportions::new(pose, user_height_m);
+    for (bone, state) in Bone::ALL.into_iter().zip(&pose.bones) {
+        let profile = profile(bone);
+        let mirrored = is_right_side(bone);
+        let bone_length = state.length.0.max(1e-4);
+        let (size, offset) = profile.fit(bone_length, &proportions, mirrored);
+        let orientation = math::rotation_columns(state.output_orientation.xyzw());
+        let translation = math::add(state.head.0, math::transform_direction(orientation, offset));
+        let mut basis: [Vec3; 3] =
+            std::array::from_fn(|axis| math::scale(orientation[axis], size[axis]));
+        if let Some(tilt) = profile.tilt {
+            basis = tilt.map(|column| math::transform_direction(basis, column));
+        }
+        output.push(RigidPartInstance {
+            bone,
+            mesh_node_name: profile.name,
+            model_matrix: math::affine(basis, translation),
+            base_rgba: [0.89, 0.89, 0.94, 1.0],
+            emissive_rgba: [1.0, 1.0, 1.0, 0.2],
+            mirrored,
+        });
+    }
+}
+
+/// Allocates a line list as consecutive head/tail pairs in topological order.
+#[must_use]
+pub fn build_skeleton_lines(pose: &StagedSkeletonPose) -> Vec<LineSegmentVertex> {
+    let mut output = Vec::with_capacity(2 * BONE_COUNT);
+    build_skeleton_lines_into(pose, &mut output);
+    output
+}
+
+/// Replaces a line list without allocating if its capacity is at least 122 vertices.
+pub fn build_skeleton_lines_into(pose: &StagedSkeletonPose, output: &mut Vec<LineSegmentVertex>) {
+    output.clear();
+    output.reserve(2 * BONE_COUNT);
+    for (points, color) in skeleton_segments(pose) {
+        output.extend(points.map(|position| LineSegmentVertex {
+            position,
+            color: color.linear,
+        }));
+    }
+}
+
+pub(crate) fn skeleton_segments(
+    pose: &StagedSkeletonPose,
+) -> impl Iterator<Item = ([Vec3; 2], LineColor)> + '_ {
+    Bone::ALL
+        .into_iter()
+        .zip(&pose.bones)
+        .map(|(bone, state)| ([state.head.0, state.tail.0], bone_color(bone)))
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct LineColor {
+    pub(crate) srgb: [u8; 3],
+    linear: [f32; 4],
+}
+
+const fn color(srgb: [u8; 3], [r, g, b]: [f32; 3]) -> LineColor {
+    LineColor {
+        srgb,
+        linear: [r, g, b, 1.0],
+    }
+}
+
+fn bone_color(bone: Bone) -> LineColor {
+    use Bone::*;
+    // CSS colors as sRGB for the software framebuffer and linear RGB for the GPU.
+    match bone {
+        Head | LeftFoot | RightFoot => color([255, 215, 0], [1.0, 0.679_542_5, 0.0]),
+        Neck => color([192; 3], [0.527_115_1; 3]),
+        UpperChest | LeftUpperLeg | RightUpperLeg => color([127, 255, 0], [0.212_230_76, 1.0, 0.0]),
+        LowerChest => color([128, 0, 128], [0.215_860_5, 0.0, 0.215_860_5]),
+        LowerWaist | LeftLowerArm | RightLowerArm => color([255, 0, 0], [1.0, 0.0, 0.0]),
+        Hip => color([255, 165, 0], [1.0, 0.376_262_13, 0.0]),
+        LeftLowerLeg | RightLowerLeg => color([0, 128, 128], [0.0, 0.215_860_5, 0.215_860_5]),
+        UpperWaist | LeftUpperArm | RightUpperArm => {
+            color([205, 92, 92], [0.610_495_57, 0.107_023_105, 0.107_023_105])
+        }
+        LeftHand | RightHand => color([255, 0, 255], [1.0, 0.0, 1.0]),
+        LeftShoulder | RightShoulder => color([0, 255, 255], [0.0, 1.0, 1.0]),
+        _ => color([255, 192, 203], [1.0, 0.527_115_1, 0.597_201_76]),
+    }
+}
+
+fn is_right_side(bone: Bone) -> bool {
+    use Bone::*;
+    (RightUpperLeg..=RightFoot).contains(&bone)
+        || (RightShoulder..=RightHand).contains(&bone)
+        || (RightThumbMetacarpal..=RightLittleDistal).contains(&bone)
+        || (RightBigToe..=RightLittleToe).contains(&bone)
+}
+
+struct Proportions {
+    stature: f32,
+    shoulders: f32,
+    hips: f32,
+    hand: f32,
+}
+
+impl Proportions {
+    fn new(pose: &StagedSkeletonPose, height: f32) -> Self {
+        let len = |bone: Bone| pose.bones[bone.index()].length.0;
+        let height = positive_or(height, || stature_from_bones(pose));
+        let stature = positive_or(height / REFERENCE_HEIGHT_M, || 1.0);
+        let hip_spacing = math::length(math::sub(
+            pose.bones[Bone::LeftUpperLeg.index()].head.0,
+            pose.bones[Bone::RightUpperLeg.index()].head.0,
+        ));
+        Self {
+            stature,
+            shoulders: positive_or(
+                (len(Bone::LeftShoulder) + len(Bone::RightShoulder)) / 0.338,
+                || stature,
+            ),
+            hips: positive_or(hip_spacing / 0.23, || stature),
+            hand: positive_or(len(Bone::LeftHand) / 0.08, || stature),
+        }
+    }
+}
+
+fn positive_or(value: f32, fallback: impl FnOnce() -> f32) -> f32 {
+    if value.is_finite() && value > 0.0 {
+        value
+    } else {
+        fallback()
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Girth {
+    Stature,
+    Shoulders,
+    Hips,
+    Hand,
+    Neck,
+}
+
+enum Placement {
+    Span {
+        girth: Girth,
+        ratios: Vec3,
+        offset: Vec3,
+    },
+    Head,
+    Foot,
+    Finger,
+}
+
+struct Profile {
+    name: &'static str,
+    extent: f32,
+    placement: Placement,
+    tilt: Option<[Vec3; 3]>,
+}
+
+impl Profile {
+    fn span(name: &'static str, extent: f32, girth: Girth, ratios: Vec3, offset: Vec3) -> Self {
+        Self {
+            name,
+            extent,
+            placement: Placement::Span {
+                girth,
+                ratios,
+                offset,
+            },
+            tilt: None,
+        }
+    }
+
+    fn finger(name: &'static str, extent: f32) -> Self {
+        Self {
+            name,
+            extent,
+            placement: Placement::Finger,
+            tilt: Some(BEND_FINGER),
+        }
+    }
+
+    fn toe(name: &'static str, extent: f32, depth: f32) -> Self {
+        // +Y is back toward the ankle, so the painted cap stays tucked into the foot.
+        Self::span(
+            name,
+            extent,
+            Girth::Stature,
+            [1.0, 1.5, depth],
+            [0.0, 0.5, -0.02],
+        )
+    }
+
+    fn tilted(mut self, tilt: [Vec3; 3]) -> Self {
+        self.tilt = Some(tilt);
+        self
+    }
+
+    fn fit(&self, length: f32, p: &Proportions, mirrored: bool) -> (Vec3, Vec3) {
+        let side = if mirrored { -1.0 } else { 1.0 };
+        let (mut size, offset) = match self.placement {
+            Placement::Span {
+                girth,
+                ratios: [width, span, depth],
+                offset: [x, y, z],
+            } => {
+                let girth = match girth {
+                    Girth::Stature => p.stature,
+                    Girth::Shoulders => p.shoulders,
+                    Girth::Hips => p.hips,
+                    Girth::Hand => p.hand,
+                    Girth::Neck => p.stature.powf(0.6),
+                };
+                (
+                    [width * girth, span * length / self.extent, depth * girth],
+                    [side * x * length, y * length, z * length],
+                )
+            }
+            Placement::Head => {
+                // A zero-length head still has a skull; only its girth follows stature.
+                let size = p.stature.sqrt().sqrt();
+                ([size, 1.04 * size, size], [0.0, 0.03 * size, 0.0])
+            }
+            Placement::Foot => {
+                let foot = length / 0.13;
+                (
+                    [0.91 * foot, 1.12 * foot, 1.1 * p.stature],
+                    [0.0, -0.1 * length, -0.1 * p.stature],
+                )
+            }
+            Placement::Finger => (
+                [p.hand, length / self.extent, p.hand],
+                [-0.003 * p.stature * side, -0.008 * p.stature * side, 0.0],
+            ),
+        };
+        size[0] *= side;
+        (size, offset)
+    }
+}
+
+const fn around_x(sin: f32, cos: f32) -> [Vec3; 3] {
+    [[1.0, 0.0, 0.0], [0.0, cos, sin], [0.0, -sin, cos]]
+}
+
+const TILT_SHOULDER: [Vec3; 3] = around_x(-0.275_637_36, 0.961_261_7); // -16°
+const TILT_FOOT: [Vec3; 3] = around_x(-0.669_130_6, 0.743_144_8); // -42°
+const TILT_HAND: [Vec3; 3] = [
+    // Three Euler XYZ (5°, 180°, -5°)
+    [-0.996_194_7, -0.086_824_09, -0.007_596_123_5],
+    [-0.087_155_74, 0.992_403_86, 0.086_824_09],
+    [0.0, 0.087_155_74, -0.996_194_7],
+];
+const BEND_FINGER: [Vec3; 3] = [[0.0, 0.0, -1.0], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0]];
+
+fn profile(bone: Bone) -> Profile {
+    use Bone::*;
+    use Girth::{Hand, Hips, Shoulders, Stature};
+
+    // Extents are abs(min.y) of each node's local POSITION accessor in body.glb.
+    // The tilt maps asset axes to bone axes before the latter are scaled.
+    let span =
+        |name, extent, girth, ratios, y| Profile::span(name, extent, girth, ratios, [0.0, y, 0.0]);
+    match bone {
+        Head => Profile {
+            name: "head",
+            extent: 0.095_952_75,
+            placement: Placement::Head,
+            tilt: None,
+        },
+        Neck => span("neck", 0.098_428_01, Girth::Neck, [1.0; 3], -0.1),
+        UpperChest => span(
+            "upper_chest",
+            0.157_484_89,
+            Shoulders,
+            [0.95, 1.0, 0.95],
+            -0.25,
+        ),
+        LowerChest => span(
+            "lower_chest",
+            0.146_686_67,
+            Shoulders,
+            [0.95, 1.0, 0.95],
+            -0.07,
+        ),
+        UpperWaist => span("upper_waist", 0.102_982_52, Hips, [1.0, 1.05, 1.0], 0.02),
+        LowerWaist => span("lower_waist", 0.103_702_13, Hips, [1.0; 3], -0.48),
+        Hip => span("hip", 0.040_340_602, Hips, [0.98, 0.95, 1.0], -2.6),
+        LeftUpperLeg | RightUpperLeg => span("upper_leg", 0.413_397_55, Hips, [1.0; 3], -0.1),
+        LeftLowerLeg | RightLowerLeg => {
+            span("lower_leg", 0.404_465_44, Hips, [1.0, 0.78, 1.0], -0.08)
+        }
+        LeftFoot | RightFoot => Profile {
+            name: "foot",
+            extent: 0.145_185_34,
+            placement: Placement::Foot,
+            tilt: Some(TILT_FOOT),
+        },
+        LeftShoulder | RightShoulder => Profile::span(
+            "shoulder",
+            0.177_508_06,
+            Stature,
+            [1.0; 3],
+            [0.05, -0.33, 0.0],
+        )
+        .tilted(TILT_SHOULDER),
+        LeftUpperArm | RightUpperArm => span(
+            "upper_arm",
+            0.255_912_9,
+            Shoulders,
+            [0.87, 1.0, 0.87],
+            -0.07,
+        ),
+        LeftLowerArm | RightLowerArm => span(
+            "lower_arm",
+            0.255_912_87,
+            Shoulders,
+            [0.89, 1.0, 0.89],
+            -0.03,
+        ),
+        LeftHand | RightHand => span("hand", 0.071_467_75, Hand, [1.0; 3], -0.1).tilted(TILT_HAND),
+        LeftThumbMetacarpal | RightThumbMetacarpal => {
+            Profile::finger("thumb_metacarpal", 0.029_053_558)
+        }
+        LeftThumbProximal | RightThumbProximal => Profile::finger("thumb_proximal", 0.016_202_24),
+        LeftThumbDistal | RightThumbDistal => Profile::finger("thumb_distal", 0.018_041_603),
+        LeftIndexProximal | RightIndexProximal => Profile::finger("index_proximal", 0.031_693_764),
+        LeftIndexIntermediate | RightIndexIntermediate => {
+            Profile::finger("index_intermediate", 0.017_938_737)
+        }
+        LeftIndexDistal | RightIndexDistal => Profile::finger("index_distal", 0.018_019_33),
+        LeftMiddleProximal | RightMiddleProximal => {
+            Profile::finger("middle_proximal", 0.036_221_57)
+        }
+        LeftMiddleIntermediate | RightMiddleIntermediate => {
+            Profile::finger("middle_intermediate", 0.020_501_379)
+        }
+        LeftMiddleDistal | RightMiddleDistal => Profile::finger("middle_distal", 0.018_019_33),
+        LeftRingProximal | RightRingProximal => Profile::finger("ring_proximal", 0.031_693_883),
+        LeftRingIntermediate | RightRingIntermediate => {
+            Profile::finger("ring_intermediate", 0.017_938_737)
+        }
+        LeftRingDistal | RightRingDistal => Profile::finger("ring_distal", 0.018_019_33),
+        LeftLittleProximal | RightLittleProximal => {
+            Profile::finger("little_proximal", 0.027_166_136)
+        }
+        LeftLittleIntermediate | RightLittleIntermediate => {
+            Profile::finger("little_intermediate", 0.015_376_035)
+        }
+        LeftLittleDistal | RightLittleDistal => Profile::finger("little_distal", 0.018_019_33),
+        LeftBigToe | RightBigToe => Profile::toe("big_toe", 0.038_978_882, 1.1),
+        LeftIndexToe | RightIndexToe => Profile::toe("index_toe", 0.026_887_044, 1.0),
+        LeftMiddleToe | RightMiddleToe => Profile::toe("middle_toe", 0.024_393_998, 1.0),
+        LeftRingToe | RightRingToe => Profile::toe("ring_toe", 0.021_137, 1.0),
+        LeftLittleToe | RightLittleToe => Profile::toe("little_toe", 0.013_035_346, 1.0),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::math::{assert_near, mul_vec4};
+    use crate::test_pose::t_pose;
+
+    #[test]
+    fn t_pose_meshes_are_finite_with_correct_winding() {
+        let pose = t_pose();
+        let instances = build_skeleton_instances(&pose, REFERENCE_HEIGHT_M);
+        assert_eq!(instances.len(), BONE_COUNT);
+        assert_eq!(instances.iter().filter(|part| part.mirrored).count(), 27);
+        for (part, bone) in instances.iter().zip(Bone::ALL) {
+            assert_eq!(part.bone, bone);
+            assert!(part.model_matrix.iter().flatten().all(|n| n.is_finite()));
+            let [x, y, z, _] = part.model_matrix.map(|[x, y, z, _]| [x, y, z]);
+            let det = math::dot(x, math::cross(y, z));
+            assert!(det.abs() > 1e-4, "degenerate transform for {bone:?}");
+            assert_eq!(det < 0.0, part.mirrored, "incorrect winding for {bone:?}");
+            let [nx, ny, nz] = part.normal_matrix();
+            assert_near(math::dot(nx, x), 1.0);
+            assert_near(math::dot(nx, z), 0.0);
+            assert_near(math::dot(ny, y), 1.0);
+            assert_near(math::dot(nz, z), 1.0);
+        }
+        let (left, right) = (
+            &instances[Bone::LeftFoot.index()],
+            &instances[Bone::RightFoot.index()],
+        );
+        assert_eq!(left.mesh_node_name, "foot");
+        assert_eq!(left.mesh_node_name, right.mesh_node_name);
+    }
+
+    #[test]
+    fn zero_length_head_scales_by_stature_and_toes_tuck_into_foot() {
+        let pose = t_pose();
+        let meshes = build_skeleton_instances(&pose, REFERENCE_HEIGHT_M * 2.0);
+        let head = &meshes[Bone::Head.index()];
+        let size = 2.0_f32.powf(0.25);
+        assert_eq!(pose.bones[Bone::Head.index()].length.0, 0.0);
+        assert_near(head.model_matrix[0][0], size);
+        assert_near(head.model_matrix[1][1], 1.04 * size);
+        assert_near(
+            head.model_matrix[3][1],
+            pose.bones[Bone::Head.index()].head.0[1] + 0.03 * size,
+        );
+        for toe in [Bone::LeftBigToe, Bone::RightBigToe] {
+            let state = &pose.bones[toe.index()];
+            let mesh = &meshes[toe.index()];
+            let tip = mul_vec4(&mesh.model_matrix, [0.0, -0.038_978_882, 0.0, 1.0]);
+            let sole_offset = math::transform_direction(
+                math::rotation_columns(state.output_orientation.xyzw()),
+                [0.0, 0.0, -0.02 * state.length.0],
+            );
+            for (computed, expected) in tip.into_iter().zip(math::add(state.tail.0, sole_offset)) {
+                assert_near(computed, expected);
+            }
+        }
+    }
+
+    #[test]
+    fn mesh_and_line_builders_keep_caller_allocations() {
+        let mut pose = t_pose();
+        let mut meshes = Vec::with_capacity(BONE_COUNT);
+        let mut lines = Vec::with_capacity(2 * BONE_COUNT);
+        let (mesh_ptr, line_ptr) = (meshes.as_ptr(), lines.as_ptr());
+        for _ in 0..3 {
+            pose.bones[Bone::Head.index()].head.0[0] += 1.0;
+            build_skeleton_instances_into(&pose, REFERENCE_HEIGHT_M, &mut meshes);
+            build_skeleton_lines_into(&pose, &mut lines);
+            assert_eq!(meshes.as_ptr(), mesh_ptr);
+            assert_eq!(lines.as_ptr(), line_ptr);
+            assert_eq!(lines[0].position, pose.bones[Bone::Head.index()].head.0);
+            assert_eq!(meshes[0].model_matrix[3][0], lines[0].position[0]);
+        }
+        assert_eq!(lines.len(), 2 * BONE_COUNT);
+        let lines = build_skeleton_lines(&pose);
+        for ([start, end], state) in lines.as_chunks::<2>().0.iter().zip(&pose.bones) {
+            assert_eq!(start.position, state.head.0);
+            assert_eq!(end.position, state.tail.0);
+            assert_eq!(start.color, end.color);
+        }
+        assert_eq!(
+            lines[2 * Bone::LeftShoulder.index()].color,
+            [0.0, 1.0, 1.0, 1.0]
+        );
+        assert_eq!(
+            lines[2 * Bone::RightBigToe.index()].color,
+            [1.0, 0.527_115_1, 0.597_201_76, 1.0]
+        );
+    }
+}

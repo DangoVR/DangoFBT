@@ -1,6 +1,6 @@
 [package]
 name = "slimevr-protocol"
-description = "Sans-I/O wire codecs for UDP trackers (6969), SlimeNRF HID (legacy v2 & v3), SolarXR FlatBuffers, VRChat OSC/OSCQuery, VMC/VRM, and BVH."
+description = "Sans-I/O wire codecs for tracker UDP and HID, desktop IPC framing, OSC/OSCQuery/mDNS, VMC/VRM, and BVH."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

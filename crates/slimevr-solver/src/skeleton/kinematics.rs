@@ -1,0 +1,587 @@
+use slimevr_domain::{
+    Angle, BONE_COUNT, Bone, BoneRegion, BoneSide, BoneSpace, BoneState, Metres, Rotation,
+    SkeletonProportions, Vector, WorldSpace,
+};
+
+use super::input::InputSample;
+use super::{
+    Displacement, LocalRotation, Orientation, Position, Targets, scale_rotation, twist_about,
+};
+
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Geometry {
+    pub(super) head: Vector<BoneSpace>,
+    pub(super) tail: Vector<BoneSpace>,
+    pub(super) length: Metres,
+    pub(super) orientation_offset: LocalRotation,
+    preferred: Option<LocalRotation>,
+}
+
+impl Geometry {
+    pub(super) fn new(proportions: SkeletonProportions, bone: Bone) -> Self {
+        let tail = proportions.tail_offset(bone);
+        Self {
+            head: proportions.head_offset(bone).into_space(),
+            tail,
+            length: Metres(tail.length()),
+            orientation_offset: LocalRotation::from_two_vectors(Vector::Y.scale(-1.0), tail),
+            preferred: preferred_rotation(bone),
+        }
+    }
+}
+
+pub(super) fn build_all(
+    bones: &mut [BoneState; BONE_COUNT],
+    geometry: &[Geometry; BONE_COUNT],
+    inputs: &[InputSample; BONE_COUNT],
+    root: Position,
+) {
+    for bone in Bone::ALL {
+        build_bone(bones, geometry, inputs, root, bone);
+    }
+}
+
+pub(super) fn build_subtree(
+    bones: &mut [BoneState; BONE_COUNT],
+    geometry: &[Geometry; BONE_COUNT],
+    inputs: &[InputSample; BONE_COUNT],
+    root: Position,
+    bone: Bone,
+) {
+    build_bone(bones, geometry, inputs, root, bone);
+    for &child in bone.children() {
+        build_subtree(bones, geometry, inputs, root, child);
+    }
+}
+
+fn build_bone(
+    bones: &mut [BoneState; BONE_COUNT],
+    geometry: &[Geometry; BONE_COUNT],
+    inputs: &[InputSample; BONE_COUNT],
+    root: Position,
+    bone: Bone,
+) {
+    let index = bone.index();
+    let offsets = &geometry[index];
+    let rotation = inputs[index].rotation;
+    let head = bone.parent().map_or(root, |parent| {
+        let parent = parent.index();
+        let tail = bones[parent].tail;
+        if offsets.head == Vector::ZERO {
+            tail
+        } else {
+            tail + inputs[parent].rotation.rotate_vector(offsets.head)
+        }
+    });
+    let tail = if offsets.tail == Vector::ZERO {
+        head
+    } else {
+        head + rotation.rotate_vector(offsets.tail)
+    };
+    let orientation = rotation * offsets.orientation_offset;
+    let state = &mut bones[index];
+    state.head = head;
+    state.tail = tail;
+    state.length = offsets.length;
+    state.geometric_orientation = orientation;
+    state.output_orientation = orientation;
+}
+
+pub(super) fn positional_targets(inputs: &[InputSample; BONE_COUNT], enabled: bool) -> Targets {
+    use Bone::*;
+    let mut targets = [None; BONE_COUNT];
+    if !enabled {
+        return targets;
+    }
+    for (source, target, unavailable) in [
+        (
+            LeftHand,
+            LeftLowerArm,
+            &[LeftShoulder, LeftUpperArm, LeftLowerArm][..],
+        ),
+        (
+            RightHand,
+            RightLowerArm,
+            &[RightShoulder, RightUpperArm, RightLowerArm][..],
+        ),
+        (LeftUpperLeg, LeftUpperLeg, &[][..]),
+        (RightUpperLeg, RightUpperLeg, &[][..]),
+        (LeftLowerLeg, LeftLowerLeg, &[LeftUpperLeg][..]),
+        (RightLowerLeg, RightLowerLeg, &[RightUpperLeg][..]),
+        (LeftFoot, LeftLowerLeg, &[LeftLowerLeg, LeftUpperLeg][..]),
+        (
+            RightFoot,
+            RightLowerLeg,
+            &[RightLowerLeg, RightUpperLeg][..],
+        ),
+    ] {
+        if let Some(position) = inputs[source.index()].position
+            && unavailable
+                .iter()
+                .all(|bone| !inputs[bone.index()].rotation_active)
+        {
+            targets[target.index()] = Some(position);
+        }
+    }
+    targets
+}
+
+const TARGET_CHAINS: &[(Bone, &[Bone])] = {
+    use Bone::*;
+    &[
+        (LeftUpperLeg, &[LeftUpperLeg]),
+        (LeftLowerLeg, &[LeftUpperLeg, LeftLowerLeg]),
+        (RightUpperLeg, &[RightUpperLeg]),
+        (RightLowerLeg, &[RightUpperLeg, RightLowerLeg]),
+        (LeftLowerArm, &[LeftUpperArm, LeftLowerArm]),
+        (RightLowerArm, &[RightUpperArm, RightLowerArm]),
+    ]
+};
+
+pub(super) fn solve_targets(
+    bones: &mut [BoneState; BONE_COUNT],
+    geometry: &[Geometry; BONE_COUNT],
+    inputs: &mut [InputSample; BONE_COUNT],
+    targets: &Targets,
+    root: Position,
+    constrained: bool,
+) {
+    // Compact active goals so the inner CCD loop touches only branches we need to solve.
+    let mut goals = [None; TARGET_CHAINS.len()];
+    let mut count = 0;
+    for &(end, chain) in TARGET_CHAINS {
+        if let Some(target) = targets[end.index()] {
+            goals[count] = Some((end, chain, target));
+            count += 1;
+        }
+    }
+    let mut ccd = Ccd {
+        bones,
+        geometry,
+        inputs,
+        root,
+        constrained,
+    };
+    ccd.solve(goals[..count].iter().flatten().copied(), 0.002);
+}
+
+struct Ccd<'a> {
+    bones: &'a mut [BoneState; BONE_COUNT],
+    geometry: &'a [Geometry; BONE_COUNT],
+    inputs: &'a mut [InputSample; BONE_COUNT],
+    root: Position,
+    constrained: bool,
+}
+
+impl Ccd<'_> {
+    fn solve<'a>(
+        &mut self,
+        goals: impl Iterator<Item = (Bone, &'a [Bone], Position)> + Clone,
+        threshold: f32,
+    ) {
+        let mut goals = goals.peekable();
+        if goals.peek().is_none() {
+            return;
+        }
+        for (end, chain, target) in goals.clone() {
+            let distance = self.bones[end.index()].tail.distance(target);
+            let length = chain
+                .iter()
+                .map(|bone| self.geometry[bone.index()].length.0)
+                .sum::<f32>();
+            if distance == 0.0 || length == 0.0 {
+                continue;
+            }
+            let bias = (62.0 + (distance / length).min(1.0) * 3782.0).log(62.0) - 1.0;
+            for &bone in chain {
+                if let Some(preferred) = self.geometry[bone.index()].preferred {
+                    let proposed =
+                        self.inputs[bone.index()].rotation * scale_rotation(preferred, bias);
+                    self.inputs[bone.index()].rotation = self.constrained_rotation(bone, proposed);
+                }
+            }
+            build_subtree(self.bones, self.geometry, self.inputs, self.root, chain[0]);
+        }
+        for iteration in 0..100 {
+            let mut finished = true;
+            for (end, chain, target) in goals.clone() {
+                if (self.bones[end.index()].tail - target).length_sq() <= threshold * threshold {
+                    continue;
+                }
+                finished = false;
+                let index = chain.len() - 1 - iteration % chain.len();
+                self.adjust(end, &chain[index..], target);
+            }
+            if finished {
+                break;
+            }
+        }
+    }
+
+    fn constrained_rotation(&self, bone: Bone, proposed: Orientation) -> Orientation {
+        if !self.constrained {
+            return proposed;
+        }
+        let parent = bone
+            .parent()
+            .map_or(Orientation::IDENTITY, |p| self.inputs[p.index()].rotation);
+        constrain(bone, parent, proposed)
+    }
+
+    fn adjust(&mut self, end: Bone, chain: &[Bone], target: Position) {
+        let bone = chain[0];
+        let joint = self.bones[bone.index()].head;
+        let working = self.bones[end.index()].tail - joint;
+        let goal = target - joint;
+        if working.length_sq().min(goal.length_sq()) <= f32::EPSILON {
+            return;
+        }
+        let old = self.inputs[bone.index()].rotation;
+        let mut offset = Rotation::<WorldSpace, WorldSpace>::from_two_vectors(working, goal);
+        if offset.xyzw()[3] == 0.0 {
+            let half_turn = LocalRotation::from_axis_angle(Vector::X, std::f32::consts::PI);
+            offset = old * half_turn * old.inverse();
+        }
+        if self.constrained
+            && let Some(cone) = offset_cone(bone)
+        {
+            let local = old.inverse() * offset * old;
+            let twist = twist_about(local, Vector::X);
+            offset = old * limit_angle(local * twist.inverse(), cone) * twist * old.inverse();
+        }
+        let adjusted = self.constrained_rotation(bone, offset * old);
+        let offset = adjusted * old.inverse();
+        rotate_chain(self.inputs, chain, offset);
+        build_subtree(self.bones, self.geometry, self.inputs, self.root, bone);
+    }
+}
+
+fn rotate_chain(
+    inputs: &mut [InputSample; BONE_COUNT],
+    chain: &[Bone],
+    offset: Rotation<WorldSpace, WorldSpace>,
+) {
+    for &bone in chain {
+        let rotation = &mut inputs[bone.index()].rotation;
+        *rotation = offset * *rotation;
+    }
+}
+
+fn preferred_rotation(bone: Bone) -> Option<LocalRotation> {
+    use Bone::*;
+    let rad = f32::to_radians;
+    let side = if bone.side() == BoneSide::Left {
+        1.0
+    } else {
+        -1.0
+    };
+    let axis = match bone {
+        LeftUpperArm | RightUpperArm => {
+            Vector::new(rad(-45.0), side * rad(90.0), side * rad(-100.0))
+        }
+        LeftLowerArm | RightLowerArm => Vector::Y.scale(side * rad(70.0)),
+        LeftUpperLeg | RightUpperLeg => Vector::X.scale(rad(35.0)),
+        LeftLowerLeg | RightLowerLeg => Vector::X.scale(rad(-20.0)),
+        _ => return None,
+    };
+    Some(LocalRotation::from_axis_angle(axis, axis.length()))
+}
+
+fn offset_cone(bone: Bone) -> Option<f32> {
+    use Bone::*;
+    match bone {
+        LeftLowerLeg | RightLowerLeg => Some(0.2_f32.to_radians()),
+        LeftUpperLeg | RightUpperLeg | LeftUpperArm | RightUpperArm | LeftLowerArm
+        | RightLowerArm => Some(5.0_f32.to_radians()),
+        _ => None,
+    }
+}
+fn limit_angle(rotation: LocalRotation, max: f32) -> LocalRotation {
+    if max >= std::f32::consts::PI {
+        return rotation;
+    }
+    let [x, y, z, w] = rotation.xyzw();
+    let v = Vector::<BoneSpace>::new(x, y, z);
+    let magnitude = (max.clamp(0.0, std::f32::consts::PI) * 0.5).sin();
+    if v.length_sq() <= magnitude * magnitude {
+        rotation
+    } else {
+        let [x, y, z] = v.normalize_or_zero().scale(magnitude).0;
+        let w_mag = (1.0 - magnitude * magnitude).max(0.0).sqrt();
+        LocalRotation::try_from_xyzw([x, y, z, w_mag.copysign(w)])
+            .unwrap_or(LocalRotation::IDENTITY)
+    }
+}
+
+fn hinge(
+    local: LocalRotation,
+    axis: Vector<BoneSpace>,
+    min: f32,
+    max: f32,
+    deviation: f32,
+) -> LocalRotation {
+    let twist = twist_about(local, axis);
+    let swing = local * twist.inverse();
+    let [x, y, z, w] = twist.xyzw();
+    let angle = Angle::from_radians(2.0 * Vector::new(x, y, z).dot(axis).atan2(w));
+    let min = Angle::from_degrees(min);
+    let max = Angle::from_degrees(max);
+    let twist = if (min.radians()..=max.radians()).contains(&angle.radians()) {
+        twist
+    } else {
+        let limit = if angle.signed_radians_to(min).abs() < angle.signed_radians_to(max).abs() {
+            min
+        } else {
+            max
+        };
+        LocalRotation::from_axis_angle(axis, limit.radians())
+    };
+    limit_angle(swing, deviation) * twist
+}
+
+fn swing_twist(local: LocalRotation, max_twist: f32, max_swing: f32) -> LocalRotation {
+    let (swing, twist) = local.swing_twist_y();
+    limit_angle(swing, max_swing.to_radians()) * limit_angle(twist, max_twist.to_radians())
+}
+
+fn constrain(bone: Bone, parent: Orientation, child: Orientation) -> Orientation {
+    use Bone::*;
+    let local = parent.inverse() * child;
+    let rad = f32::to_radians;
+    let side = if bone.side() == BoneSide::Left {
+        1.0
+    } else {
+        -1.0
+    };
+    let result = match bone {
+        LeftShoulder | RightShoulder => swing_twist(local, 105.0, 70.0),
+        LeftUpperArm | RightUpperArm => hinge(
+            local,
+            Vector::Y.scale(side),
+            -40.0,
+            125.0,
+            std::f32::consts::PI,
+        ),
+        LeftLowerArm | RightLowerArm => {
+            hinge(local, Vector::Z.scale(-side), -160.0, 0.0, rad(55.0))
+        }
+        LeftHand | RightHand => swing_twist(local, 70.0, 95.0),
+        UpperChest => swing_twist(local, 95.0, 105.0),
+        LowerChest => swing_twist(local, 30.0, 40.0),
+        UpperWaist => swing_twist(local, 35.0, 60.0),
+        LowerWaist => swing_twist(local, 35.0, 55.0),
+        Hip => swing_twist(local, 50.0, 80.0),
+        LeftUpperLeg | RightUpperLeg => hinge(local, Vector::X, -50.0, 165.0, rad(90.0)),
+        LeftLowerLeg | RightLowerLeg => hinge(local, Vector::X, -165.0, 6.0, rad(65.0)),
+        LeftFoot | RightFoot => hinge(local, Vector::X, -45.0, 20.0, rad(55.0)),
+        LeftThumbMetacarpal | RightThumbMetacarpal => {
+            hinge(local, Vector::X.scale(-1.0), -80.0, 100.0, rad(55.0))
+        }
+        LeftThumbProximal | LeftThumbDistal | RightThumbProximal | RightThumbDistal => {
+            hinge(local, Vector::X.scale(-1.0), -5.0, 100.0, rad(3.0))
+        }
+        _ if bone.region() == BoneRegion::Toes => {
+            hinge(local, Vector::X.scale(-1.0), -70.0, 90.0, rad(30.0))
+        }
+        _ if matches!(bone.region(), BoneRegion::LeftHand | BoneRegion::RightHand) => {
+            if matches!(bone.parent(), Some(LeftHand | RightHand)) {
+                hinge(local, Vector::Z.scale(side), -65.0, 110.0, rad(30.0))
+            } else {
+                hinge(local, Vector::Z.scale(side), -5.0, 110.0, 3.0)
+            }
+        }
+        _ => return child,
+    };
+    parent * result
+}
+
+pub(super) fn constrain_observations(inputs: &mut [InputSample; BONE_COUNT]) {
+    for bone in Bone::ALL {
+        let index = bone.index();
+        if inputs[index].rotation_active
+            && let Some(parent) = bone.parent()
+        {
+            inputs[index].rotation = constrain(
+                bone,
+                inputs[parent.index()].rotation,
+                inputs[index].rotation,
+            );
+        }
+    }
+}
+
+pub(super) fn upper_legs_twist(
+    bones: &mut [BoneState; BONE_COUNT],
+    inputs: &[InputSample; BONE_COUNT],
+    geometry: &[Geometry; BONE_COUNT],
+    ratio: f32,
+) {
+    if ratio == 0.0 {
+        return;
+    }
+    for [thigh, shin, _] in super::LEGS {
+        let upper = thigh.index();
+        let from = inputs[upper].rotation;
+        let to = inputs[shin.index()].rotation;
+        let local_heading = (from.inverse() * to).euler_heading();
+        bones[upper].output_orientation =
+            from * scale_rotation(local_heading, ratio) * geometry[upper].orientation_offset;
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct VelocitySample {
+    position: Position,
+    orientation: Orientation,
+    linear: Displacement,
+    angular: Displacement,
+}
+
+#[derive(Debug)]
+pub(super) struct VelocityHistory([Option<VelocitySample>; BONE_COUNT]);
+
+impl Default for VelocityHistory {
+    fn default() -> Self {
+        Self([None; BONE_COUNT])
+    }
+}
+
+impl VelocityHistory {
+    pub(super) fn update(&mut self, bones: &mut [BoneState; BONE_COUNT], dt: f32) {
+        let scale = if dt > 0.0 { dt.recip() } else { 0.0 };
+        let smoothing = (dt / 0.020).min(1.0);
+        for (previous, bone) in self.0.iter_mut().zip(bones) {
+            let mut current = VelocitySample {
+                position: bone.tail,
+                orientation: bone.output_orientation,
+                linear: Vector::ZERO,
+                angular: Vector::ZERO,
+            };
+            if let Some(previous) = *previous {
+                let linear = (current.position - previous.position).scale(scale);
+                let delta = current.orientation * previous.orientation.inverse();
+                let [x, y, z, w] = delta.xyzw();
+                let axis = Vector::<WorldSpace>::new(x, y, z);
+                let len = axis.length();
+                let angular = if len <= f32::EPSILON {
+                    axis.scale(2.0 * w.signum() * scale)
+                } else {
+                    axis.scale(2.0 * len.atan2(w.abs()) * w.signum() * scale / len)
+                };
+                current.linear = previous.linear.lerp(linear, smoothing);
+                current.angular = previous.angular.lerp(angular, smoothing);
+            }
+            bone.linear_velocity = current.linear;
+            bone.angular_velocity = current.angular;
+            *previous = Some(current);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn solve_fixture(
+        chain: &[Bone],
+        target: Position,
+        constrained: bool,
+    ) -> ([BoneState; BONE_COUNT], [InputSample; BONE_COUNT]) {
+        let mut bones = [BoneState::DEFAULT; BONE_COUNT];
+        let mut inputs = [InputSample::default(); BONE_COUNT];
+        let mut geometry = Bone::ALL.map(|b| Geometry::new(SkeletonProportions::DEFAULT, b));
+        for &part in chain {
+            geometry[part.index()].tail = Vector::Y.scale(-1.0);
+            geometry[part.index()].length = Metres(1.0);
+            geometry[part.index()].head = Vector::ZERO;
+        }
+        build_subtree(&mut bones, &geometry, &inputs, Position::ORIGIN, Bone::Head);
+        let end = *chain.last().expect("a non-empty chain");
+        let root = bones[chain[0].index()].head;
+        Ccd {
+            bones: &mut bones,
+            geometry: &geometry,
+            inputs: &mut inputs,
+            root: Position::ORIGIN,
+            constrained,
+        }
+        .solve(
+            std::iter::once((end, chain, root + (target - Position::ORIGIN))),
+            0.01,
+        );
+        assert!(
+            bones[end.index()]
+                .tail
+                .distance(root + (target - Position::ORIGIN))
+                <= 0.01,
+            "{chain:?}: {target:?}, tail {:?}",
+            bones[end.index()].tail
+        );
+        (bones, inputs)
+    }
+
+    #[test]
+    fn ccd_solves_the_upstream_spine_chain_fixture() {
+        use Bone::*;
+        solve_fixture(
+            &[Neck, UpperChest, LowerChest, UpperWaist, LowerWaist, Hip],
+            Position::new(3.0, 0.0, 0.0),
+            true,
+        );
+    }
+
+    #[test]
+    fn ccd_bends_arms_and_legs_to_reachable_targets() {
+        use Bone::*;
+        solve_fixture(
+            &[LeftUpperLeg, LeftLowerLeg],
+            Position::new(0.0, -1.5, 0.0),
+            true,
+        );
+        solve_fixture(
+            &[RightUpperLeg, RightLowerLeg],
+            Position::new(0.0, -1.5, 0.0),
+            true,
+        );
+        solve_fixture(
+            &[LeftUpperArm, LeftLowerArm],
+            Position::new(0.0, -1.5, 0.0),
+            true,
+        );
+        solve_fixture(
+            &[RightUpperArm, RightLowerArm],
+            Position::new(0.0, -1.5, 0.0),
+            true,
+        );
+    }
+
+    #[test]
+    fn rotate_chain_preserves_relative_rotations() {
+        use Bone::*;
+        let chain = [Neck, UpperChest, LowerChest, UpperWaist, LowerWaist, Hip];
+        let mut inputs = [InputSample::default(); BONE_COUNT];
+        for (i, part) in chain.into_iter().enumerate() {
+            inputs[part.index()].rotation = Orientation::from_euler_yxz(i as f32 * 0.3, 0.4, -0.2);
+        }
+        let previous = inputs;
+        rotate_chain(
+            &mut inputs,
+            &chain,
+            Rotation::from_euler_yxz(0.0, std::f32::consts::FRAC_PI_4, 0.0),
+        );
+        for pair in chain.windows(2) {
+            let p = pair[0].index();
+            let c = pair[1].index();
+            let original = previous[p].rotation.inverse() * previous[c].rotation;
+            let rotated = inputs[p].rotation.inverse() * inputs[c].rotation;
+            assert!(rotated.angle_between(original) < 1e-6, "{pair:?}");
+        }
+    }
+
+    #[test]
+    fn constraints_limit_knee_hyperextension() {
+        let proposed = Orientation::from_axis_angle(Vector::X, 40.0_f32.to_radians());
+        let limited = constrain(Bone::LeftLowerLeg, Orientation::IDENTITY, proposed);
+        assert!((limited.angle_between(Orientation::IDENTITY).to_degrees() - 6.0).abs() < 1e-4);
+    }
+}

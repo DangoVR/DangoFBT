@@ -1,0 +1,217 @@
+//! Causal advance loop shared by the live runtime and virtual-clock replay.
+
+use std::time::Duration;
+
+use slimevr_domain::{Bone, MonoTime, PoseFrame, PoseTime, Revision, Stamp};
+use slimevr_solver::SkeletonSolver;
+use slimevr_state::{OverviewSnapshot, PersistentSnapshot, SettingsProfile, UserProfile};
+
+use crate::world::World;
+use crate::{ACTIVE_TICK, BridgeTopologyLog, EngineEffect, EngineSink, IDLE_TICK, SealedAdvance};
+
+const MAX_TICK_LATENESS: Duration = Duration::from_micros(500);
+
+/// Single owner of tracking state, admission time, and the absolute solver grid.
+#[derive(Debug)]
+pub struct TrackingCore {
+    solver: SkeletonSolver,
+    world: World,
+    next_tick: MonoTime,
+    last_tick: Option<MonoTime>,
+    last_horizon: Option<MonoTime>,
+    last_stamp: Option<Stamp>,
+    interval: Duration,
+    sequence: u64,
+}
+
+impl TrackingCore {
+    /// Starts at virtual time zero with the default settings and no sessions.
+    #[must_use]
+    pub fn new(solver: SkeletonSolver) -> Self {
+        Self::with_world(solver, World::new(&PersistentSnapshot::new(Revision(0))))
+    }
+
+    /// Starts a world using the profiles and durable revision loaded by the host.
+    #[must_use]
+    pub fn with_snapshot(mut solver: SkeletonSolver, snapshot: &PersistentSnapshot) -> Self {
+        solver.set_proportions(crate::world::profile_proportions(snapshot.user()));
+        Self::with_world(solver, World::new(snapshot))
+    }
+
+    fn with_world(solver: SkeletonSolver, world: World) -> Self {
+        Self {
+            solver,
+            world,
+            next_tick: MonoTime::ZERO,
+            last_tick: None,
+            last_horizon: None,
+            last_stamp: None,
+            interval: IDLE_TICK,
+            sequence: 0,
+        }
+    }
+
+    /// Installs a persisted alternate settings profile for subsequent profile switches.
+    pub fn register_settings_profile(&mut self, id: String, profile: SettingsProfile) {
+        self.world.register_settings_profile(id, profile);
+    }
+
+    /// Installs a persisted alternate user profile for subsequent profile switches.
+    pub fn register_user_profile(&mut self, id: String, profile: UserProfile) {
+        self.world.register_user_profile(id, profile);
+    }
+
+    /// Advances one sealed observation of live time. Inputs at a grid slot are applied before
+    /// the pose; inputs equally timed are applied in order of their global admission sequence.
+    /// Missed slots are reported, not run in a catch-up burst.
+    ///
+    /// # Panics
+    /// Panics if a batch violates the [`SealedAdvance`] ordering or horizon contract.
+    pub fn advance(&mut self, batch: SealedAdvance<'_>, sink: &mut impl EngineSink) {
+        let horizon = batch.horizon;
+        let previous = self.last_horizon.replace(horizon);
+        assert!(
+            previous.is_none_or(|last| horizon >= last),
+            "tracking horizon moved backward to {horizon:?}"
+        );
+        let mut events = batch.events.iter().peekable();
+        let on_time_since = horizon.as_duration().saturating_sub(MAX_TICK_LATENESS);
+        loop {
+            let input_at = events.peek().map(|event| event.stamp.at);
+            assert!(
+                input_at.is_none_or(|at| at <= horizon && previous.is_none_or(|last| at > last)),
+                "input at {input_at:?} is outside the sealed horizon {previous:?}..={horizon:?}"
+            );
+            let watchdog_at = self.world.next_watchdog().filter(|&at| at <= horizon);
+            let at = match (input_at, watchdog_at) {
+                (None, None) => break,
+                (Some(at), None) | (None, Some(at)) => at,
+                (Some(input), Some(watchdog)) => input.min(watchdog),
+            };
+            if let Some(before) = at.as_duration().checked_sub(Duration::from_nanos(1)) {
+                self.run_slots(before, on_time_since, sink);
+            }
+            while let Some(event) = events.next_if(|event| event.stamp.at == at) {
+                assert!(
+                    self.last_stamp
+                        .is_none_or(|last| event.stamp > last && event.stamp.seq > last.seq),
+                    "non-monotonic input stamp {:?} after {:?}",
+                    event.stamp,
+                    self.last_stamp
+                );
+                self.last_stamp = Some(event.stamp);
+                self.world.apply(event, &mut self.solver, sink);
+                self.world.flush_topology(sink);
+            }
+            if self
+                .world
+                .next_watchdog()
+                .is_some_and(|watchdog| watchdog <= at)
+            {
+                self.world.expire(at, &mut self.solver);
+                self.world.flush_topology(sink);
+            }
+            self.update_interval(at);
+        }
+        self.run_slots(horizon.as_duration(), on_time_since, sink);
+        if self.last_tick != Some(horizon) {
+            self.world.advance_jobs(horizon, &mut self.solver, sink);
+        }
+    }
+
+    fn update_interval(&mut self, at: MonoTime) {
+        let interval = if self.world.has_active_inputs() {
+            ACTIVE_TICK
+        } else {
+            IDLE_TICK
+        };
+        if self.interval != interval {
+            let earliest = self.last_tick.map_or(at.as_duration(), |last| {
+                at.as_duration().max(last.as_duration() + ACTIVE_TICK)
+            });
+            self.next_tick = MonoTime::from_elapsed(duration_from_nanos(
+                earliest.as_nanos().div_ceil(interval.as_nanos()) * interval.as_nanos(),
+            ));
+            self.interval = interval;
+        }
+    }
+
+    fn run_slots(&mut self, until: Duration, on_time_since: Duration, sink: &mut impl EngineSink) {
+        let next = self.next_tick.as_duration();
+        if next > until {
+            return;
+        }
+        if next < on_time_since {
+            let end = on_time_since.min(until + Duration::from_nanos(1));
+            let count = (end - next).as_nanos().div_ceil(self.interval.as_nanos());
+            sink.on_effect(EngineEffect::PoseSlotsSkipped {
+                first: self.next_tick,
+                interval: self.interval,
+                count,
+            });
+            self.next_tick = MonoTime::from_elapsed(
+                next + duration_from_nanos(count * self.interval.as_nanos()),
+            );
+        }
+        if self.next_tick.as_duration() > until {
+            return;
+        }
+        let at = self.next_tick;
+        self.world.advance_jobs(at, &mut self.solver, sink);
+        self.next_tick = MonoTime::from_elapsed(at.as_duration() + self.interval);
+        let dt = self
+            .last_tick
+            .replace(at)
+            .and_then(|last| at.checked_since(last))
+            .unwrap_or(self.interval);
+        self.sequence += 1;
+        let bones = self.solver.step(PoseTime(at), dt);
+        let frame = PoseFrame {
+            sequence: self.sequence,
+            profile_epoch: self.world.profile_epoch(),
+            topology_revision: self.world.topology().latest().topology_revision,
+            solved_at: PoseTime(at),
+            bones: *bones,
+            head_position: Some(bones[Bone::Head.index()].head),
+        };
+        sink.on_pose_solved(&frame);
+        if self.world.bvh_active() {
+            sink.on_bvh_frame(&frame);
+        }
+    }
+
+    /// Next scheduled solve or liveness transition, whichever comes first.
+    #[must_use]
+    pub const fn next_deadline(&self) -> MonoTime {
+        match self.world.next_watchdog() {
+            Some(at) if at.as_duration().as_nanos() < self.next_tick.as_duration().as_nanos() => at,
+            _ => self.next_tick,
+        }
+    }
+
+    /// Watermark for [`crate::OverviewCoalescer::poll`].
+    #[must_use]
+    pub const fn overview_revision(&self) -> Revision {
+        self.world.overview_revision()
+    }
+
+    /// Projects a low-rate UI snapshot; no bone data crosses this boundary.
+    #[must_use]
+    pub fn project_overview(&self) -> OverviewSnapshot {
+        self.world.project_overview()
+    }
+
+    /// Ordered external topology. Pose readers should read transitions before applying a pose.
+    #[must_use]
+    pub const fn topology_log(&self) -> &BridgeTopologyLog {
+        self.world.topology()
+    }
+}
+
+fn duration_from_nanos(nanos: u128) -> Duration {
+    const NANOS_PER_SECOND: u128 = 1_000_000_000;
+    Duration::new(
+        (nanos / NANOS_PER_SECOND) as u64,
+        (nanos % NANOS_PER_SECOND) as u32,
+    )
+}

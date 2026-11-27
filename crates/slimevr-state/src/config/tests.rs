@@ -1,0 +1,500 @@
+use super::*;
+use crate::{ChecklistStep, TrackingChecklist};
+
+struct TestDir(PathBuf);
+
+impl TestDir {
+    fn new() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        loop {
+            let id = NEXT.fetch_add(1, Ordering::Relaxed);
+            let path =
+                std::env::temp_dir().join(format!("slimevr-state-{}-{id}", std::process::id()));
+            match fs::create_dir(&path) {
+                Ok(()) => return Self(path),
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => (),
+                Err(error) => panic!("cannot create test directory {}: {error}", path.display()),
+            }
+        }
+    }
+
+    fn join(&self, path: &str) -> PathBuf {
+        self.0.join(path)
+    }
+
+    fn write(&self, path: &str, body: impl AsRef<[u8]>) {
+        fs::write(self.join(path), body).unwrap();
+    }
+
+    fn read(&self, path: &str) -> String {
+        fs::read_to_string(self.join(path)).unwrap()
+    }
+
+    fn store(&self) -> ConfigStore {
+        ConfigStore::new(&self.0)
+    }
+}
+
+impl Drop for TestDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn all_four_versioned_documents_round_trip() {
+    let dir = TestDir::new();
+    let store = dir.store();
+    let mut global = GlobalConfig::from_json(r#"{"selectedSettingsProfile":"Rig 2","selectedUserProfile":"Tall","version":1,"errorReporting":{"userId":"id-123","consent":"DENIED"}}"#).unwrap();
+    global.error_reporting.consent_version = 1;
+    let mut settings = SettingsProfile::from_json(
+        r#"{
+        "version":2,"skeletonConfig":{"ratios":{"spineCurvature":0.6}},
+        "resetsConfig":{"mountingMethod":"STEP"},"vrcOscConfig":{"portOut":9003},
+        "boneRoutingConfig":{"automatic":false,"manualRoutes":{"LEFT_HAND":["DRIVER"]}},
+        "keybinds":[{"id":"YAW_RESET","binding":"CTRL+Y"}],
+        "serverFutureSetting":{"foo":[null,"雪"]}
+    }"#,
+    )
+    .unwrap();
+    TrackingChecklist::mute_persistently(&mut settings, ChecklistStep::StayAlignedConfigured);
+    let user = UserProfile::from_json(
+        r#"{
+        "version":1,"userHeight":1.93,"proportions":{"HIP":0.1},
+        "stayAlignedPoses":{"FLAT":{"enabled":true,"recorded":true,"footAngleInDeg":-7.5}}
+    }"#,
+    )
+    .unwrap();
+    assert_eq!(user.proportions["HIP"], 0.1);
+    assert_eq!(user.proportions["NECK"], proportions_at(1.93)["NECK"]);
+    let devices = DevicesConfig::from_json(r#"{
+        "version":2,"allowedUdpDevices":["AA:BB:CC:DD:EE:01"],
+        "trackers":{"hid:01AA10BB02CC":{"bodyPart":"LEFT_INDEX_INTERMEDIATE","customName":"finger \"left\" 雪",
+            "mountingOrientation":{"w":0.7,"x":0.7,"y":0,"z":0},
+            "mountingResetOrientation":{"w":1,"x":0,"y":0,"z":0},
+            "magEnabled":false,"boneOffsets":{"LEFT_INDEX_INTERMEDIATE":{"x":0.1,"y":-0.2,"z":0}}}},
+        "dongles":{"serial-123":{"customName":"Main receiver"}}
+    }"#).unwrap();
+    let snapshot = PersistentSnapshot::from_profiles(
+        Revision(8),
+        global.clone(),
+        settings.clone(),
+        user.clone(),
+        devices.clone(),
+    );
+    store.save(&snapshot).unwrap();
+    let loaded = store.load().unwrap();
+    assert_eq!(loaded.global(), &global);
+    assert_eq!(loaded.settings(), &settings);
+    assert_eq!(loaded.user(), &user);
+    assert_eq!(loaded.devices(), &devices);
+    assert_eq!(
+        [
+            loaded.global().version(),
+            loaded.settings().version(),
+            loaded.user().version(),
+            loaded.devices().version()
+        ],
+        [1, 2, 1, 2]
+    );
+    assert!(loaded.settings().to_json().contains("serverFutureSetting"));
+    for file in [
+        "global.json",
+        "settings/Rig 2.json",
+        "user/Tall.json",
+        "devices.json",
+    ] {
+        assert!(codec::parse_json(&dir.read(file)).is_ok(), "{file}");
+        assert!(
+            !dir.join(&format!("{file}.bak")).exists(),
+            "unchanged document {file} was rewritten"
+        );
+    }
+}
+
+#[test]
+fn v1_device_keys_are_preserved_under_their_transport_prefixes() {
+    let config = DevicesConfig::from_json(
+        r#"{
+        "version":1, "trackers": {
+            "AA:BB:CC:DD:EE:01:0": {"bodyPart":"HIP"}, "192.168.1.20:1": {"bodyPart":"LEFT_FOOT"},
+            "A1B2C3D4E5F6": {}, "0000A1B2C3D4E5F6": {}, "LHR-1A2B3C4D": {},
+            "vmc:tracker:abc": {}, "vrcosc:vrsystem:head": {}
+        }
+    }"#,
+    )
+    .unwrap();
+    assert_eq!(config.version(), 2);
+    assert_eq!(
+        config
+            .trackers
+            .keys()
+            .map(String::as_str)
+            .collect::<Vec<_>>(),
+        [
+            "driver:LHR-1A2B3C4D",
+            "hid:0000A1B2C3D4E5F6",
+            "hid:A1B2C3D4E5F6",
+            "udp:192.168.1.20:1",
+            "udp:AA:BB:CC:DD:EE:01:0",
+            "vmc:tracker:abc",
+            "vrcosc:vrsystem:head",
+        ]
+    );
+    assert_eq!(
+        config.trackers["udp:AA:BB:CC:DD:EE:01:0"].body_part,
+        Some(Bone::Hip)
+    );
+    assert_eq!(
+        DevicesConfig::from_json(&config.to_json().unwrap()).unwrap(),
+        config
+    );
+}
+
+#[test]
+fn backups_recover_corrupt_json_wrong_schema_and_missing_documents() {
+    let dir = TestDir::new();
+    let store = dir.store();
+    let original = store.load().unwrap();
+    let mut updated = original.clone();
+    let profiles = updated.profiles_mut();
+    profiles.global.error_reporting.consent = "DENIED".into();
+    profiles.settings.set_mounting_method(MountingMethod::Pose);
+    profiles.user.set_user_height(1.8).unwrap();
+    profiles.devices.allow_udp_device("aa:bb:cc:dd:ee:01");
+    store.save(&updated).unwrap();
+    let documents = [
+        "global.json",
+        "settings/default.json",
+        "user/default.json",
+        "devices.json",
+    ];
+    dir.write(documents[0], b"{ truncated");
+    dir.write(
+        documents[1],
+        br#"{"resetsConfig":{"mountingMethod":false}}"#,
+    );
+    fs::remove_file(dir.join(documents[2])).unwrap();
+    dir.write(documents[3], [0xff, 0xfe]);
+    let recovered = store.load().unwrap();
+    assert_eq!(recovered.global(), original.global());
+    assert_eq!(recovered.settings(), original.settings());
+    assert_eq!(recovered.user(), original.user());
+    assert_eq!(recovered.devices(), original.devices());
+    for document in documents {
+        assert_eq!(dir.read(document), dir.read(&format!("{document}.bak")));
+    }
+    dir.write("global.json", "{");
+    dir.write("global.json.bak", "[1, 2");
+    assert!(store.load().is_err());
+    assert_eq!(dir.read("global.json"), "{");
+    assert_eq!(dir.read("global.json.bak"), "[1, 2");
+}
+
+#[test]
+fn a_failed_selector_commit_flushes_old_settings_but_does_not_activate_target() {
+    let dir = TestDir::new();
+    let store = dir.store();
+    let mut current = store.load().unwrap();
+    current
+        .profiles_mut()
+        .settings
+        .set_mounting_method(MountingMethod::Manual);
+    let mut target = SettingsProfile::default();
+    target.set_mounting_method(MountingMethod::Step);
+    store.save_settings_profile("Alternate", &target).unwrap();
+    fs::create_dir(dir.join("global.json.bak")).unwrap();
+    assert!(
+        store
+            .switch_settings_profile(&mut current, "Alternate")
+            .is_err()
+    );
+    assert_eq!(current.global().selected_settings_profile, "default");
+    assert_eq!(current.settings().mounting_method(), MountingMethod::Manual);
+    let on_disk = store.load().unwrap();
+    assert_eq!(on_disk.global().selected_settings_profile, "default");
+    assert_eq!(on_disk.settings().mounting_method(), MountingMethod::Manual);
+    for entry in fs::read_dir(&dir.0).unwrap() {
+        assert!(
+            !entry
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .contains(".tmp-")
+        );
+    }
+    fs::remove_dir(dir.join("global.json.bak")).unwrap();
+    store
+        .switch_settings_profile(&mut current, "Alternate")
+        .unwrap();
+    assert_eq!(current.settings(), &target);
+    let loaded = store.load().unwrap();
+    assert_eq!(loaded.global().selected_settings_profile, "Alternate");
+    assert_eq!(loaded.settings(), &target);
+    assert!(
+        store
+            .switch_settings_profile(&mut current, "Missing")
+            .is_err()
+    );
+    assert_eq!(
+        store.load().unwrap().global().selected_settings_profile,
+        "Alternate"
+    );
+}
+
+#[test]
+fn user_and_settings_selectors_switch_independently() {
+    let dir = TestDir::new();
+    let store = dir.store();
+    let mut current = store.load().unwrap();
+    current.profiles_mut().user.set_user_height(1.7).unwrap();
+    let mut target = UserProfile::default();
+    target.set_user_height(1.85).unwrap();
+    store.save_user_profile("Tall", &target).unwrap();
+    store.switch_user_profile(&mut current, "Tall").unwrap();
+    assert_eq!(current.user(), &target);
+    let loaded = store.load().unwrap();
+    assert_eq!(loaded.global().selected_settings_profile, "default");
+    assert_eq!(loaded.global().selected_user_profile, "Tall");
+    assert_eq!(loaded.user(), &target);
+    store.switch_user_profile(&mut current, "default").unwrap();
+    assert_eq!(current.user().user_height, 1.7);
+    assert!(store.save_user_profile("../outside", &target).is_err());
+}
+
+#[cfg(unix)]
+#[test]
+fn atomic_replace_preserves_open_reader_and_previous_contents() {
+    use std::io::Read;
+
+    let dir = TestDir::new();
+    let store = dir.store();
+    let mut current = store.load().unwrap();
+    let prior_text = dir.read("settings/default.json");
+    let mut reader = fs::File::open(dir.join("settings/default.json")).unwrap();
+    current
+        .profiles_mut()
+        .settings
+        .set_mounting_method(MountingMethod::Pose);
+    store.save(&current).unwrap();
+    let mut seen_by_reader = String::new();
+    reader.read_to_string(&mut seen_by_reader).unwrap();
+    assert_eq!(seen_by_reader, prior_text);
+    assert_eq!(dir.read("settings/default.json.bak"), prior_text);
+    let main = dir.read("settings/default.json");
+    assert_ne!(main, prior_text);
+    assert_eq!(
+        &SettingsProfile::from_json(&main).unwrap(),
+        current.settings()
+    );
+    let names: BTreeSet<_> = fs::read_dir(dir.join("settings"))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    assert_eq!(
+        names,
+        BTreeSet::from([
+            OsString::from("default.json"),
+            OsString::from("default.json.bak")
+        ])
+    );
+}
+
+const LEGACY_CONFIG: &str = r#"---
+server:
+  trackerPort: 9999
+  useMagnetometerOnAllTrackers: true
+hidConfig:
+  trackersOverHID: true
+skeleton:
+  hmdHeight: 1.72
+  floorHeight: 0.02
+  offsets:
+    chestLength: 0.45
+  toggles:
+    floorClip: false
+    selfLocalization: true
+    enforceConstraints: false
+  values:
+    kneeTrackerAnkleAveraging: 0.6
+resetsConfig:
+  mode: TPOSE_DOWN
+  yawResetSmoothTime: 0.5
+  resetMountingFeet: true
+  saveMountingReset: true
+  resetHmdPitch: true
+  lastMountingMethod: AUTOMATIC
+tapDetection:
+  yawResetEnabled: false
+  yawResetDelay: 0.4
+  yawResetTracker: CHEST
+  yawResetTaps: 4
+  mountingResetTracker: WAIST
+  fullResetTracker: LEFT_UPPER_LEG
+  numberTrackersOverThreshold: 2
+vmc:
+  enabled: true
+  portIn: 39541
+  portOut: 39538
+  address: "192.168.1.20"
+  anchorHip: false
+  mirrorTracking: true
+  vrmJson: '{"nodes":[],"extensions":{"VRMC_vrm":{"specVersion":"1"},"other":{}},"materials":[1]}'
+vrcOSC:
+  enabled: true
+stayAlignedConfig:
+  enabled: true
+  standingRelaxedPose:
+    enabled: true
+    upperLegAngleInDeg: 4.5
+    lowerLegAngleInDeg: -2.0
+    footAngleInDeg: 10.0
+  sittingRelaxedPose:
+    enabled: false
+trackers:
+  udp://AA:BB:CC:DD:EE:01/0:
+    customName: 'Chest #1'
+    designation: body:chest
+    mountingOrientation:
+      x: 0.0
+      "y": 1.0
+      z: -0.0
+      w: -4.371139E-8
+    mountingResetOrientation: {x: 0.0, y: 0.3, z: 0.0, w: 0.95}
+  udp://AA:BB:CC:DD:EE:01/1:
+    designation: body:waist
+  '123456ABCDEF/0':
+    designation: body:left_foot
+  HMD:
+    designation: body:head
+knownDevices:
+- "AA:BB:CC:DD:EE:01"
+- 'aa:bb:cc:dd:ee:02'
+modelVersion: "14"
+"#;
+
+#[test]
+fn legacy_v14_imports_rewrite_fields_once_and_does_not_change_yaml() {
+    let dir = TestDir::new();
+    dir.write(LEGACY_FILE, LEGACY_CONFIG);
+    let store = dir.store();
+    let imported = store.load().unwrap();
+    let settings = imported.settings();
+    assert!(settings.stay_aligned_enabled());
+    assert!(settings.reset_mounting_feet());
+    assert!(settings.save_mounting_reset());
+    assert!(!settings.vrchat_osc_enabled());
+    assert_eq!(settings.mounting_method(), MountingMethod::Unknown);
+    assert_eq!(
+        settings
+            .field("resetsConfig", "armsMountingResetMode")
+            .as_str(),
+        Some("SIDE")
+    );
+    assert_eq!(
+        settings.field("resetsConfig", "resetHmdAttitude").as_bool(),
+        Some(true)
+    );
+    assert_eq!(
+        settings.field("trackersConfig", "trackerPort").as_i32(),
+        Some(6969)
+    );
+    assert_eq!(
+        settings
+            .field("trackersConfig", "globalMagEnabled")
+            .as_bool(),
+        Some(true)
+    );
+    assert_eq!(
+        settings.field("hidConfig", "trackersOverHid").as_bool(),
+        Some(true)
+    );
+    assert_eq!(
+        settings
+            .field("skeletonConfig", "toggles")
+            .as_object()
+            .unwrap()["mocapMode"],
+        Value::Bool(true)
+    );
+    assert_eq!(
+        settings
+            .field("skeletonConfig", "ratios")
+            .as_object()
+            .unwrap()["interpolateUpperLegsTwistWithLowerLegs"]
+            .as_f32(),
+        Some(0.6)
+    );
+    assert_eq!(
+        settings
+            .field("trackerActionConfig", "yawResetAction")
+            .as_object()
+            .unwrap()["bodyPart"]
+            .as_str(),
+        Some("UPPER_CHEST")
+    );
+    assert_eq!(
+        settings
+            .field("trackerActionConfig", "mountingResetAction")
+            .as_object()
+            .unwrap()["bodyPart"]
+            .as_str(),
+        Some("LOWER_WAIST")
+    );
+    assert_eq!(
+        settings.field("vmcConfig", "vrmJson").as_str(),
+        Some(r#"{"extensions":{"VRMC_vrm":{"specVersion":"1"}},"nodes":[]}"#)
+    );
+    let user = imported.user();
+    let devices = imported.devices();
+    assert!((user.user_height - 1.70).abs() < 1e-6);
+    assert_eq!(user.proportions, proportions_at(user.user_height));
+    assert_eq!(user.stay_aligned_poses.len(), 1);
+    assert_eq!(
+        user.stay_aligned_poses["STANDING"].lower_leg_angle_in_deg,
+        -2.0
+    );
+    assert_eq!(devices.trackers.len(), 3);
+    let chest = &devices.trackers["udp:AA:BB:CC:DD:EE:01:0"];
+    assert_eq!(chest.body_part, Some(Bone::UpperChest));
+    assert_eq!(chest.custom_name.as_deref(), Some("Chest #1"));
+    assert_eq!(chest.mounting_orientation, [0.0, 1.0, -0.0, -4.371_139e-8]);
+    assert_eq!(chest.mounting_reset_orientation, None);
+    assert_eq!(
+        devices.trackers["udp:AA:BB:CC:DD:EE:01:1"].body_part,
+        Some(Bone::LowerWaist)
+    );
+    assert_eq!(
+        devices.trackers["hid:123456ABCDEF"].body_part,
+        Some(Bone::LeftFoot)
+    );
+    assert!(devices.allowed_udp_devices.contains("AA:BB:CC:DD:EE:02"));
+    assert_eq!(dir.read(LEGACY_FILE), LEGACY_CONFIG);
+    dir.write(
+        LEGACY_FILE,
+        "modelVersion: 16\nstayAlignedConfig:\n  enabled: false\n",
+    );
+    let second = store.load().unwrap();
+    assert_eq!(second.settings(), settings);
+    assert_eq!(second.user(), imported.user());
+    assert_eq!(second.devices(), imported.devices());
+}
+
+#[test]
+fn old_yaml_is_ignored_and_existing_split_files_take_precedence() {
+    let dir = TestDir::new();
+    dir.write(LEGACY_FILE, LEGACY_CONFIG.replace("\"14\"", "13"));
+    let first = dir.store().load().unwrap();
+    assert_eq!(first.settings(), &SettingsProfile::default());
+    assert_eq!(first.devices(), &DevicesConfig::default());
+
+    let partial = TestDir::new();
+    let store = partial.store();
+    let mut existing = SettingsProfile::default();
+    existing.set_mounting_method(MountingMethod::Step);
+    store.save_settings_profile("default", &existing).unwrap();
+    partial.write(LEGACY_FILE, LEGACY_CONFIG.replace("\"14\"", "15"));
+    let imported = store.load().unwrap();
+    assert_eq!(imported.settings(), &existing);
+    assert_eq!(imported.devices().trackers.len(), 3);
+    assert!(partial.join(GLOBAL_FILE).exists());
+}
