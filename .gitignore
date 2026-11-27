@@ -1,0 +1,5 @@
+.nsh/
+target/
+node_modules/
+*.bak
+.DS_Store

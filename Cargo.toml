@@ -1,0 +1,38 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/slimevr-domain",
+    "crates/slimevr-solver",
+    "crates/slimevr-state",
+    "crates/slimevr-engine",
+    "crates/slimevr-protocol",
+    "crates/slimevr-host",
+    "crates/slimevr-viewport",
+]
+# `ext/slimevr-native` is built by `nsh` against NSH's exact runtime crate graph
+# (and imports the workspace crates above via path dependencies). Keeping it in
+# `exclude` lets `cargo check --workspace` and `cargo test --workspace` run
+# immediately on any Rust toolchain before/independent of `nsh` host compilation.
+exclude = ["ext/slimevr-native"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+unreachable_pub = "warn"
+missing_debug_implementations = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+allow_attributes_without_reason = "warn"
+undocumented_unsafe_blocks = "warn"
+
+[workspace.dependencies]
+slimevr-domain = { path = "crates/slimevr-domain" }
+slimevr-solver = { path = "crates/slimevr-solver" }
+slimevr-state = { path = "crates/slimevr-state" }
+slimevr-engine = { path = "crates/slimevr-engine" }
+slimevr-protocol = { path = "crates/slimevr-protocol" }

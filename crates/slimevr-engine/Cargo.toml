@@ -1,0 +1,14 @@
+[package]
+name = "slimevr-engine"
+description = "Deterministic sans-I/O TrackingCore state machine and capture/replay journal."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+slimevr-domain.workspace = true
+slimevr-solver.workspace = true
+slimevr-state.workspace = true

@@ -1,0 +1,32 @@
+# Standalone NSH native extension (`nshm`) crate linked by `nsh check`, `nsh build`,
+# `nsh test`, `nsh run`, and `nsh package` via `nsh.json` -> `dependencies.slimevr-native`.
+#
+# Run `nsh check` after installing the pinned `nsh` CLI so `nsh-core`
+# and `nsh-base` versions match the installed CLI (`0.7.2` / `main` pin).
+[package]
+name = "slimevr-native"
+description = "In-process Native Shell (nshm) bridge exporting SlimeVR Rust engine, Fluent i18n, and native 3D viewport to TSX."
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+
+[workspace]
+
+[dependencies]
+slimevr-domain = { path = "../../crates/slimevr-domain" }
+slimevr-state = { path = "../../crates/slimevr-state" }
+slimevr-host = { path = "../../crates/slimevr-host" }
+slimevr-viewport = { path = "../../crates/slimevr-viewport" }
+# Uncomment/sync exact version once `nsh --version` is installed:
+# nsh-core = "0.7.2"
+# nsh-base = "0.7.2"
+# serde_json = "1"
+#
+# [target.'cfg(target_os = "windows")'.dependencies]
+# nsh-platform-windows = { version = "0.7.2", default-features = false }
+# [target.'cfg(target_os = "linux")'.dependencies]
+# nsh-platform-linux = { version = "0.7.2", default-features = false }
+# [target.'cfg(target_os = "macos")'.dependencies]
+# nsh-platform-macos = { version = "0.7.2", default-features = false }
+# [target.'cfg(target_os = "android")'.dependencies]
+# nsh-platform-android = { version = "0.7.2", default-features = false }

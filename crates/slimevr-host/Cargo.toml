@@ -1,0 +1,19 @@
+[package]
+name = "slimevr-host"
+description = "In-process runtime host: 500 Hz solver thread, lock-free pose pool, hardware I/O, external SolarXR/OSC/VMC bridges, and headless CLI."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "slimevr-server"
+path = "src/bin/slimevr-server.rs"
+
+[dependencies]
+slimevr-domain.workspace = true
+slimevr-state.workspace = true
+slimevr-engine.workspace = true
+slimevr-protocol.workspace = true
