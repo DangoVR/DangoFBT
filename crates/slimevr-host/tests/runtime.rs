@@ -17,6 +17,7 @@ use slimevr_host::{
 };
 use slimevr_protocol::ipc::DESKTOP_IPC_MAX_FRAME_BYTES;
 use slimevr_protocol::osc::{self, OscArg, OscMessage, OscPacket, oscquery, vrchat};
+use slimevr_protocol::solarxr::{self, ResetStatus, ResetType, Response, RpcResponse, WireVersion};
 use slimevr_protocol::udp::{self, Packet};
 use slimevr_protocol::vmc::{UnityBone, VmcFrame, VmcMessage, VmcTransform};
 use slimevr_state::{ConfigStore, DevicesConfig, PersistentSnapshot};
@@ -391,13 +392,164 @@ fn strict_wifi_pairing_discovery_uses_temporary_windows_and_known_devices() {
     server.shutdown().unwrap();
 }
 
+// Generated with Google's FlatBufferBuilder using the 77cabf5 and 00c38a6 layouts.
+const HEARTBEAT_REWRITE: &str = "0c0000000800080000000400080000000400000001000000100000000c001000040000000b000c000c0000001100000000000001080000000400040004000000";
+#[cfg(unix)]
+const HEARTBEAT_LEGACY: &str = "0c00000008000800000004000800000004000000010000001000000000000a00100004000b000c000a0000001100000000000001080000000400040004000000";
+const RESET_REWRITE: &str = "0c0000000800080000000400080000000400000001000000100000000c001200040000000b000c000c0000002a000000000000030c00000000000600080007000600000000000001";
+const RESET_LEGACY: &str = "0c00000008000800000004000800000004000000010000001000000000000a00120004000b000c000a0000002a000000000000030c00000000000600080007000600000000000001";
+const POLL_FEED: &str = "0c00000000000600080004000600000004000000010000000c00000008000c00070008000800000000000001080000000400040004000000";
+
+fn wire_fixture(hex: &str) -> Vec<u8> {
+    hex.as_bytes()
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|pair| u8::from_str_radix(str::from_utf8(pair).unwrap(), 16).unwrap())
+        .collect()
+}
+
+fn seed_solarxr_tracker(server: &RunningServer) {
+    let engine = server.handle();
+    let ingress = server.mint_ingress(TransportOrigin::Driver);
+    let channel = LiveChannel {
+        session: ingress.open_session().unwrap(),
+        channel: ChannelIndex(0),
+    };
+    ingress
+        .push_lifecycle(IngressEvent::TrackerRegistered {
+            channel,
+            identity: TrackerIdentity::Persistent(HardwareTrackerId::Driver {
+                hardware_id: "solarxr-head".into(),
+            }),
+            meta: TrackerHardwareMeta {
+                imu_type: 0,
+                board_type: 0,
+                mcu_type: 0,
+                firmware: "test".into(),
+                intended_role: None,
+                reliable_reference: true,
+                has_mag: false,
+            },
+        })
+        .unwrap();
+    let at = ingress.now();
+    ingress
+        .try_push_sample(
+            channel,
+            RawSample {
+                captured_at: at,
+                pose_time: PoseTime(at.0),
+                rotation: Some(RawRotation::from_wire_xyzw([0.0, 0.0, 0.0, 1.0])),
+                position: Some(Point::new(0.35, 1.55, -0.2)),
+                accel_mps2: None,
+                mag_ut: None,
+            },
+        )
+        .unwrap();
+    let tracker = eventually("SolarXR tracker registration", || {
+        engine.latest_overview().trackers.first().map(|row| row.key)
+    });
+    engine
+        .submit_command(Command::AssignTracker {
+            tracker,
+            epoch: engine.latest_overview().profile_epoch,
+            bone: Some(Bone::Head),
+        })
+        .unwrap()
+        .wait_blocking()
+        .unwrap();
+    eventually("assigned tracker pose", || {
+        engine.with_latest_pose(|pose| pose?.head_position)
+    });
+}
+
+fn assert_heartbeat(payload: &[u8], version: WireVersion) {
+    assert_eq!(
+        solarxr::decode_responses(payload, version).unwrap().rpc,
+        [RpcResponse {
+            reply_to: Some(17),
+            message: Response::Heartbeat
+        }]
+    );
+}
+
+fn assert_reset_and_feed(
+    server: &RunningServer,
+    version: WireVersion,
+    mut exchange: impl FnMut(&[u8]) -> Vec<u8>,
+) {
+    let engine = server.handle();
+    let before = engine.latest_overview().applied_revision;
+    let request = match version {
+        WireVersion::Rewrite => RESET_REWRITE,
+        WireVersion::Legacy => RESET_LEGACY,
+    };
+    let response = exchange(&wire_fixture(request));
+    assert_eq!(
+        solarxr::decode_responses(&response, version).unwrap().rpc,
+        [RpcResponse {
+            reply_to: Some(42),
+            message: Response::Reset {
+                kind: ResetType::Full,
+                status: ResetStatus::Finished,
+                body_parts: &[],
+            },
+        }]
+    );
+    eventually("reset reaching the tracking engine", || {
+        (engine.latest_overview().applied_revision > before).then_some(())
+    });
+
+    let response = exchange(&wire_fixture(POLL_FEED));
+    let bundle = solarxr::decode_responses(&response, version).unwrap();
+    let [feed] = bundle.feeds.as_slice() else {
+        panic!("poll should produce one feed: {bundle:?}");
+    };
+    assert_eq!(feed.index, 0);
+    let [tracker] = feed.trackers.as_slice() else {
+        panic!(
+            "feed should contain the ingress tracker: {:?}",
+            feed.trackers
+        );
+    };
+    assert_eq!(tracker.name, "driver:solarxr-head");
+    assert_eq!(tracker.status, 2);
+    assert_eq!(tracker.assigned_bone, Some(Bone::Head));
+    let head = feed
+        .bones
+        .iter()
+        .find(|bone| bone.bone == Bone::Head)
+        .unwrap();
+    assert_eq!(head.head, tracker.position);
+    assert_eq!(head.rotation, tracker.adjusted_rotation);
+    let position = head.head.unwrap();
+    assert!(position[1] > 1.0, "head should track the positional input");
+    assert!(
+        head.rotation
+            .unwrap()
+            .iter()
+            .any(|component| *component != 0.0)
+    );
+    assert_eq!(head.tail.is_some(), version == WireVersion::Rewrite);
+}
+
 #[cfg(unix)]
 #[test]
-fn unix_ipc_echoes_valid_frames_and_closes_oversized_streams() {
-    use std::io::{Read, Write};
+fn unix_ipc_dispatches_solarxr_and_closes_oversized_streams() {
     use std::os::unix::net::UnixStream;
 
     use slimevr_protocol::ipc;
+
+    fn read_bundle(client: &mut UnixStream) -> Vec<u8> {
+        let mut len = [0; 4];
+        client.read_exact(&mut len).unwrap();
+        let len = u32::from_le_bytes(len) as usize;
+        assert!((4..=DESKTOP_IPC_MAX_FRAME_BYTES).contains(&len));
+        let mut payload = vec![0; len - 4];
+        client.read_exact(&mut payload).unwrap();
+        payload
+    }
 
     let dir = TempDir::new();
     let server = RunningServer::start(HostOptions {
@@ -405,7 +557,9 @@ fn unix_ipc_echoes_valid_frames_and_closes_oversized_streams() {
         ..dir.options()
     })
     .unwrap();
+    seed_solarxr_tracker(&server);
     let path = server.ipc_path().unwrap().to_owned();
+    assert_eq!(path, slimevr_host::desktop_ipc_socket_path(dir.path()));
     let connect = || {
         let client = UnixStream::connect(&path).unwrap();
         client.set_read_timeout(Some(TIMEOUT)).unwrap();
@@ -421,11 +575,17 @@ fn unix_ipc_echoes_valid_frames_and_closes_oversized_streams() {
         &mut frames,
     )
     .unwrap();
+    ipc::encode(&wire_fixture(HEARTBEAT_LEGACY), &mut frames).unwrap();
     client.write_all(&frames[..2]).unwrap();
     client.write_all(&frames[2..]).unwrap();
-    let mut echo = vec![0; frames.len()];
-    client.read_exact(&mut echo).unwrap();
-    assert_eq!(frames, echo);
+    assert_heartbeat(&read_bundle(&mut client), WireVersion::Legacy);
+    assert_reset_and_feed(&server, WireVersion::Legacy, |request| {
+        client
+            .write_all(&ipc::frame_prefix(request.len()).unwrap())
+            .unwrap();
+        client.write_all(request).unwrap();
+        read_bundle(&mut client)
+    });
 
     let mut bad = connect();
     bad.write_all(&(ipc::DESKTOP_IPC_MAX_FRAME_BYTES as u32 + 1).to_le_bytes())
@@ -516,11 +676,10 @@ fn connect_tcp(addr: SocketAddr) -> TcpStream {
 }
 
 #[test]
-fn solarxr_websocket_upgrades_echoes_pongs_and_limits_binary_frames() {
+fn solarxr_websocket_dispatches_binary_bundles_pongs_and_enforces_limits() {
     const UPGRADE: &[u8] = b"GET / HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\n\
         Connection: keep-alive, Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\
         Sec-WebSocket-Version: 13\r\n\r\n";
-    const BUNDLE: &[u8] = &[8, 0, 0, 0, 4, 0, 4, 0, 4, 0, 0, 0];
     const MASK: [u8; 4] = [0x37, 0xfa, 0x21, 0x3d];
 
     fn append_masked(out: &mut Vec<u8>, opcode: u8, payload: &[u8]) {
@@ -561,7 +720,7 @@ fn solarxr_websocket_upgrades_echoes_pongs_and_limits_binary_frames() {
         stream
     }
 
-    fn frame(stream: &mut BufReader<TcpStream>, opcode: u8, expected: &[u8]) {
+    fn read_frame(stream: &mut BufReader<TcpStream>, opcode: u8) -> Vec<u8> {
         let mut header = [0; 2];
         stream.read_exact(&mut header).unwrap();
         assert_eq!(header[0], 0x80 | opcode);
@@ -579,10 +738,10 @@ fn solarxr_websocket_upgrades_echoes_pongs_and_limits_binary_frames() {
             }
             other => panic!("invalid unmasked WebSocket length indicator: {other}"),
         };
-        assert_eq!(len, expected.len() as u64);
-        let mut data = vec![0; expected.len()];
+        assert!(len <= DESKTOP_IPC_MAX_FRAME_BYTES as u64);
+        let mut data = vec![0; len as usize];
         stream.read_exact(&mut data).unwrap();
-        assert_eq!(data, expected);
+        data
     }
 
     let dir = TempDir::new();
@@ -591,28 +750,37 @@ fn solarxr_websocket_upgrades_echoes_pongs_and_limits_binary_frames() {
         ..dir.options()
     })
     .unwrap();
+    seed_solarxr_tracker(&server);
     let addr = server.solarxr_ws_addr().unwrap();
     assert_ne!(addr.port(), 0);
     let mut stream = connect_tcp(addr);
+    let heartbeat = wire_fixture(HEARTBEAT_REWRITE);
     let mut request = UPGRADE.to_vec();
-    append_masked(&mut request, 0x82, BUNDLE);
+    append_masked(&mut request, 0x82, &heartbeat);
     stream.write_all(&request).unwrap();
     let mut stream = read_upgrade(stream);
-    frame(&mut stream, 0x2, BUNDLE);
+    assert_heartbeat(&read_frame(&mut stream, 0x2), WireVersion::Rewrite);
 
     request.clear();
-    append_masked(&mut request, 0x02, &BUNDLE[..6]);
+    append_masked(&mut request, 0x02, &heartbeat[..6]);
     append_masked(&mut request, 0x89, b"ping");
-    append_masked(&mut request, 0x80, &BUNDLE[6..]);
+    append_masked(&mut request, 0x80, &heartbeat[6..]);
     stream.get_mut().write_all(&request).unwrap();
-    frame(&mut stream, 0xa, b"ping");
-    frame(&mut stream, 0x2, BUNDLE);
+    assert_eq!(read_frame(&mut stream, 0xa), b"ping");
+    assert_heartbeat(&read_frame(&mut stream, 0x2), WireVersion::Rewrite);
+    assert_reset_and_feed(&server, WireVersion::Rewrite, |payload| {
+        request.clear();
+        append_masked(&mut request, 0x82, payload);
+        stream.get_mut().write_all(&request).unwrap();
+        read_frame(&mut stream, 0x2)
+    });
     for len in [126, DESKTOP_IPC_MAX_FRAME_BYTES] {
         let payload = vec![0x5a; len];
         request.clear();
         append_masked(&mut request, 0x82, &payload);
+        append_masked(&mut request, 0x89, b"still open");
         stream.get_mut().write_all(&request).unwrap();
-        frame(&mut stream, 0x2, &payload);
+        assert_eq!(read_frame(&mut stream, 0xa), b"still open");
     }
 
     let mut oversized = connect_tcp(addr);
@@ -623,7 +791,7 @@ fn solarxr_websocket_upgrades_echoes_pongs_and_limits_binary_frames() {
         .get_mut()
         .write_all(&(DESKTOP_IPC_MAX_FRAME_BYTES as u64 + 1).to_be_bytes())
         .unwrap();
-    frame(&mut oversized, 0x8, &1009_u16.to_be_bytes());
+    assert_eq!(read_frame(&mut oversized, 0x8), 1009_u16.to_be_bytes());
 
     let mut close = connect_tcp(addr);
     close.write_all(UPGRADE).unwrap();
@@ -631,7 +799,7 @@ fn solarxr_websocket_upgrades_echoes_pongs_and_limits_binary_frames() {
     request.clear();
     append_masked(&mut request, 0x88, &1000_u16.to_be_bytes());
     close.get_mut().write_all(&request).unwrap();
-    frame(&mut close, 0x8, &1000_u16.to_be_bytes());
+    assert_eq!(read_frame(&mut close, 0x8), 1000_u16.to_be_bytes());
     assert_eq!(close.read(&mut [0]).unwrap(), 0);
 
     server.shutdown().unwrap();

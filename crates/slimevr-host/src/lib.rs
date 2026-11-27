@@ -3,10 +3,14 @@
 #![forbid(unsafe_code)]
 
 mod bridges;
+pub mod esp_ota;
+pub mod hid_receiver;
 mod oscquery_http;
 mod runtime;
+mod solarxr_rpc;
 mod solarxr_ws;
 mod udp_server;
+pub use bridges::desktop_ipc_socket_path;
 
 pub use runtime::{
     CommandTicket, EngineHandle, HostOptions, IngressError, IngressPort, OverviewSubscription,

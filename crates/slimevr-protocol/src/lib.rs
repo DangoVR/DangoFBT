@@ -7,6 +7,8 @@ pub mod bvh;
 pub mod hid;
 pub mod ipc;
 pub mod osc;
+pub mod serial_ota;
+pub mod solarxr;
 pub mod udp;
 pub mod vmc;
 

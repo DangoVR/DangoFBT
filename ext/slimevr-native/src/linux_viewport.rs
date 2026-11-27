@@ -11,8 +11,10 @@ use nsh_platform_linux::{ComponentContext, Components, NativeComponent, gtk4 as 
 use serde_json::{Value, json};
 use slimevr_domain::{BONE_COUNT, Bone, BoneRegion, BoneState, Point, Rotation, SensorSpace, SkeletonProportions, TrackerKey, Vector, WorldSpace};
 use slimevr_host::{EngineHandle, TelemetrySample, TelemetryTopic};
+use slimevr_viewport::assets::ViewportAssets;
 use slimevr_viewport::camera::OrbitCamera;
 use slimevr_viewport::frame::{RgbaFrame, ViewportTargetSpec, render_skeleton_preview_rgba_into};
+use slimevr_viewport::gpu_renderer::GpuViewportRenderer;
 use slimevr_viewport::imu_scene::{ImuTelemetryView, build_imu_grid_into, build_imu_lines_into, imu_view_projection_matrix};
 use slimevr_viewport::skeleton_scene::{LineSegmentVertex, RigidPartInstance, build_skeleton_instances_into};
 use slimevr_viewport::{CameraPreset, ImuModelKind, SkeletonStyle, StagedSkeletonPose};
@@ -91,11 +93,15 @@ impl SlimeViewportComponent {
                     let Some(target) = preview_target(picture.width(), picture.height()) else {
                         return ControlFlow::Continue;
                     };
-                    let texture = state.borrow_mut().tick(target, Instant::now());
+                    let (texture, backend) = {
+                        let mut st = state.borrow_mut();
+                        let tex = st.tick(target, Instant::now());
+                        (tex, st.backend_name())
+                    };
                     if let Some(texture) = texture {
                         picture.set_paintable(Some(&texture));
                         if !std::mem::replace(&mut state.borrow_mut().advertised, true) {
-                            cx.emit("availability", json!({ "backend": "projected-fallback" }));
+                            cx.emit("availability", json!({ "backend": backend }));
                         }
                     }
                     ControlFlow::Continue
@@ -225,6 +231,7 @@ struct ViewportState {
     buffers: BufferPool,
     frame: RgbaFrame,
     scratch: FrameScratch,
+    gpu: Option<GpuViewportRenderer>,
 }
 
 impl ViewportState {
@@ -248,7 +255,14 @@ impl ViewportState {
             buffers: Arc::new(Mutex::new(std::array::from_fn(|_| Some(Vec::new())))),
             frame: RgbaFrame::default(),
             scratch: FrameScratch::new(),
+            gpu: ViewportAssets::load_bundled()
+                .and_then(|assets| GpuViewportRenderer::new_headless(&assets))
+                .ok(),
         }
+    }
+
+    fn backend_name(&self) -> &'static str {
+        if self.gpu.is_some() { "gpu" } else { "projected-fallback" }
     }
 
     fn set_preset(&mut self, preset: CameraPreset) {
@@ -324,21 +338,41 @@ impl ViewportState {
         match self.scene {
             Scene::Skeleton => {
                 let pose = self.presenter.staged_pose(id).unwrap_or(&self.rest);
-                match preferences.skeleton_style {
-                    SkeletonStyle::LineSegments => render_skeleton_preview_rgba_into(pose, &self.camera, target, &mut self.frame),
-                    SkeletonStyle::RigidMesh => self.scratch.skeleton(pose, &self.camera, target, &mut self.frame),
+                let gpu_ok = self.gpu.as_mut().is_some_and(|gpu| {
+                    gpu.render_skeleton_rgba_into(
+                        pose,
+                        STANDING_HEIGHT,
+                        preferences.skeleton_style,
+                        &self.camera,
+                        target,
+                        &mut self.frame,
+                    )
+                    .is_ok()
+                });
+                if !gpu_ok {
+                    match preferences.skeleton_style {
+                        SkeletonStyle::LineSegments => render_skeleton_preview_rgba_into(pose, &self.camera, target, &mut self.frame),
+                        SkeletonStyle::RigidMesh => self.scratch.skeleton(pose, &self.camera, target, &mut self.frame),
+                    }
                 }
             }
             Scene::Imu => {
                 let (rotation_xyzw, accel_mps2) = self.imu_sample.unwrap_or(([0.0, 0.0, 0.0, 1.0], [0.0; 3]));
-                self.scratch.imu(&ImuTelemetryView {
+                let telemetry = ImuTelemetryView {
                     rotation_xyzw,
                     accel_mps2,
                     mag_ut: [0.0; 3],
                     model_kind: preferences.imu_model,
                     show_accel: self.imu_sample.is_some(),
                     show_mag: false,
-                }, &self.camera, target, &mut self.frame);
+                };
+                let gpu_ok = self.gpu.as_mut().is_some_and(|gpu| {
+                    gpu.render_imu_rgba_into(&telemetry, preferences.imu_model, &self.camera, target, &mut self.frame)
+                        .is_ok()
+                });
+                if !gpu_ok {
+                    self.scratch.imu(&telemetry, &self.camera, target, &mut self.frame);
+                }
             }
         }
         let pixels = PooledPixels { bytes: std::mem::take(&mut self.frame.pixels), pool: self.buffers.clone() };

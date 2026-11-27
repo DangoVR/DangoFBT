@@ -5,8 +5,12 @@
 
 #![forbid(unsafe_code)]
 
+#[cfg(feature = "gpu")]
+pub mod assets;
 pub mod camera;
 pub mod frame;
+#[cfg(feature = "gpu")]
+pub mod gpu_renderer;
 pub mod imu_scene;
 pub mod shaders;
 pub mod skeleton_scene;

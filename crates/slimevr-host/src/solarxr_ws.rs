@@ -3,8 +3,10 @@ use std::net::TcpListener;
 
 use slimevr_protocol::ipc::DESKTOP_IPC_MAX_FRAME_BYTES;
 
+use crate::EngineHandle;
 use crate::bridges::{HttpConnection, MAX_HTTP_REQUEST, serve_tcp};
 use crate::runtime::Control;
+use crate::solarxr_rpc::Session;
 
 const MAX_PAYLOAD: usize = DESKTOP_IPC_MAX_FRAME_BYTES;
 const CONTINUATION: u8 = 0x0;
@@ -18,18 +20,22 @@ const INVALID_PAYLOAD: u16 = 1007;
 const TOO_LARGE: u16 = 1009;
 const BASE64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
-pub(super) fn run(listener: TcpListener, control: &Control) -> io::Result<()> {
+pub(super) fn run(
+    listener: TcpListener,
+    control: &Control,
+    engine: &EngineHandle,
+) -> io::Result<()> {
     serve_tcp(
         listener,
         control,
         || {},
         |mut connection| {
-            let _ = serve(&mut connection);
+            let _ = serve(&mut connection, engine);
         },
     )
 }
 
-fn serve(connection: &mut HttpConnection<'_>) -> io::Result<()> {
+fn serve(connection: &mut HttpConnection<'_>, engine: &EngineHandle) -> io::Result<()> {
     let mut request = [0; MAX_HTTP_REQUEST];
     let request = connection.read_request(&mut request)?;
     let Some(key) = upgrade_key(request) else {
@@ -43,7 +49,7 @@ fn serve(connection: &mut HttpConnection<'_>) -> io::Result<()> {
         "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n\r\n"
     );
     connection.write_all(response.as_bytes())?;
-    match exchange(connection) {
+    match exchange(connection, engine) {
         Ok(()) => Ok(()),
         Err(FrameError::Io(error)) => Err(error),
         Err(FrameError::Close(status)) => write_frame(connection, CLOSE, &status.to_be_bytes()),
@@ -151,7 +157,12 @@ fn websocket_accept(key: &[u8; 24]) -> [u8; 28] {
     for (bytes, word) in digest.as_chunks_mut::<4>().0.iter_mut().zip(hash) {
         *bytes = word.to_be_bytes();
     }
-    for (dst, src) in output.as_chunks_mut::<4>().0.iter_mut().zip(digest.chunks(3)) {
+    for (dst, src) in output
+        .as_chunks_mut::<4>()
+        .0
+        .iter_mut()
+        .zip(digest.chunks(3))
+    {
         let a = src[0];
         let b = src[1];
         dst[0] = BASE64[usize::from(a >> 2)];
@@ -223,7 +234,8 @@ fn read_header(connection: &mut HttpConnection<'_>) -> Result<Header, FrameError
     })
 }
 
-fn exchange(connection: &mut HttpConnection<'_>) -> Result<(), FrameError> {
+fn exchange(connection: &mut HttpConnection<'_>, engine: &EngineHandle) -> Result<(), FrameError> {
+    let mut session = Session::default();
     let mut binary = Vec::new();
     let mut filled = 0;
     let mut control = [0; 125];
@@ -260,8 +272,13 @@ fn exchange(connection: &mut HttpConnection<'_>) -> Result<(), FrameError> {
         read_payload(connection, &mut binary[filled..end])?;
         fragmented = !fin;
         if fin {
-            // SolarXR MessageBundle bytes are unframed here, unlike the desktop IPC stream.
-            write_frame(connection, BINARY, &binary[..end])?;
+            let response = session.handle_bundle(&binary[..end], engine);
+            if response.len() > MAX_PAYLOAD {
+                return Err(FrameError::Close(TOO_LARGE));
+            }
+            if !response.is_empty() {
+                write_frame(connection, BINARY, &response)?;
+            }
             filled = 0;
         } else {
             filled = end;

@@ -661,12 +661,16 @@ impl RunningServer {
         #[cfg(unix)]
         if let Some(ipc) = ipc {
             let control = Arc::clone(&server.handle.inner.control);
-            server.spawn("slimevr-ipc", move || ipc.run(&control).map_err(Into::into))?;
+            let engine = server.handle();
+            server.spawn("slimevr-ipc", move || {
+                ipc.run(&control, &engine).map_err(Into::into)
+            })?;
         }
         if let Some(ws) = solarxr_ws {
             let control = Arc::clone(&control);
+            let engine = server.handle();
             server.spawn("slimevr-solarxr-ws", move || {
-                solarxr_ws::run(ws, &control).map_err(Into::into)
+                solarxr_ws::run(ws, &control, &engine).map_err(Into::into)
             })?;
         }
         if let Some(bridge) = vrchat {

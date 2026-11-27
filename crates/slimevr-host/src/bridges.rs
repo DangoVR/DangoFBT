@@ -836,6 +836,21 @@ impl RecordingFile {
     }
 }
 
+/// Resolves the socket path used by SolarXR desktop clients.
+pub fn desktop_ipc_socket_path(config_dir: &std::path::Path) -> std::path::PathBuf {
+    #[cfg(windows)]
+    let _ = config_dir;
+    #[cfg(windows)]
+    let directory = std::env::var_os("TEMP")
+        .filter(|dir| !dir.is_empty())
+        .map_or_else(std::env::temp_dir, std::path::PathBuf::from);
+    #[cfg(not(windows))]
+    let directory = std::env::var_os("XDG_RUNTIME_DIR")
+        .filter(|dir| !dir.is_empty())
+        .map_or_else(|| config_dir.to_owned(), std::path::PathBuf::from);
+    directory.join(slimevr_protocol::DESKTOP_IPC_SOCKET_NAME)
+}
+
 #[cfg(unix)]
 mod desktop_ipc {
     use std::fs;
@@ -846,9 +861,12 @@ mod desktop_ipc {
     use std::thread;
     use std::time::Duration;
 
-    use slimevr_protocol::ipc::{self, DESKTOP_IPC_SOCKET_NAME, FrameDecoder};
+    use slimevr_protocol::ipc::{self, FrameDecoder};
 
+    use super::desktop_ipc_socket_path;
+    use crate::EngineHandle;
     use crate::runtime::Control;
+    use crate::solarxr_rpc::Session;
     use crate::udp_server::transient;
 
     struct SocketPath(PathBuf);
@@ -866,7 +884,7 @@ mod desktop_ipc {
 
     impl DesktopIpc {
         pub(crate) fn bind(directory: &Path) -> io::Result<Self> {
-            let path = directory.join(DESKTOP_IPC_SOCKET_NAME);
+            let path = desktop_ipc_socket_path(directory);
             let listener = match UnixListener::bind(&path) {
                 Ok(listener) => listener,
                 Err(error)
@@ -891,7 +909,7 @@ mod desktop_ipc {
             &self.path.0
         }
 
-        pub(crate) fn run(&self, control: &Control) -> io::Result<()> {
+        pub(crate) fn run(&self, control: &Control, engine: &EngineHandle) -> io::Result<()> {
             let mut clients = Vec::new();
             let mut scratch = [0; 8192];
             while !control.is_stopping() {
@@ -901,6 +919,7 @@ mod desktop_ipc {
                         clients.push(Client {
                             stream,
                             decoder: FrameDecoder::new(),
+                            session: Session::default(),
                             output: Vec::new(),
                             written: 0,
                         });
@@ -908,7 +927,7 @@ mod desktop_ipc {
                     Err(error) if transient(&error) => {}
                     Err(error) => return Err(error),
                 }
-                clients.retain_mut(|client| client.exchange(&mut scratch));
+                clients.retain_mut(|client| client.exchange(&mut scratch, engine));
                 thread::sleep(Duration::from_millis(4));
             }
             Ok(())
@@ -918,25 +937,32 @@ mod desktop_ipc {
     struct Client {
         stream: UnixStream,
         decoder: FrameDecoder,
+        session: Session,
         output: Vec<u8>,
         written: usize,
     }
 
     impl Client {
-        fn exchange(&mut self, scratch: &mut [u8]) -> bool {
+        fn exchange(&mut self, scratch: &mut [u8], engine: &EngineHandle) -> bool {
             if self.written == self.output.len() {
                 self.output.clear();
                 self.written = 0;
                 match self.stream.read(scratch) {
                     Ok(0) => return false,
                     Ok(count) => {
+                        let mut output_error = false;
                         if self
                             .decoder
                             .push(&scratch[..count], |payload| {
-                                ipc::encode(payload, &mut self.output)
-                                    .expect("framer emitted a valid-length payload");
+                                let response = self.session.handle_bundle(payload, engine);
+                                if !response.is_empty()
+                                    && ipc::encode(&response, &mut self.output).is_err()
+                                {
+                                    output_error = true;
+                                }
                             })
                             .is_err()
+                            || output_error
                         {
                             return false;
                         }
