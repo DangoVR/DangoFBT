@@ -177,7 +177,10 @@ impl World {
                     return Err(CommandError::Precondition("BVH recording path is empty"));
                 }
                 self.bvh_active = true;
-                sink.on_effect(EngineEffect::BvhRecordingStarted { path: path.clone() });
+                sink.on_effect(EngineEffect::BvhRecordingStarted {
+                    path: path.clone(),
+                    proportions: profile_proportions(&self.user),
+                });
                 Ok(Change::Transient)
             }
             Command::StopBvhRecording => {

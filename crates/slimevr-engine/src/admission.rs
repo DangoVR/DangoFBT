@@ -110,24 +110,34 @@ impl AdmissionRing {
         Ok(Admission::Accepted(stamp))
     }
 
-    /// Seals all admitted inputs up through the inclusive horizon, in `(at, seq)` order.
+    /// Drains all admitted inputs up through the inclusive horizon into `out` in `(at, seq)` order.
     ///
     /// # Panics
     /// Panics if the horizon moves backward.
-    pub fn seal(&mut self, horizon: MonoTime) -> SealedAdvance<'_> {
+    pub fn seal_into(&mut self, horizon: MonoTime, out: &mut Vec<StampedWorldInput>) {
         assert!(
             self.horizon.is_none_or(|previous| horizon >= previous),
             "admission horizon moved backward to {horizon:?}"
         );
         self.horizon = Some(horizon);
-        self.sealed.clear();
+        out.clear();
         while self
             .queued
             .front()
             .is_some_and(|event| event.stamp.at <= horizon)
         {
-            self.sealed.extend(self.queued.pop_front());
+            out.extend(self.queued.pop_front());
         }
+    }
+
+    /// Seals all admitted inputs up through the inclusive horizon, in `(at, seq)` order.
+    ///
+    /// # Panics
+    /// Panics if the horizon moves backward.
+    pub fn seal(&mut self, horizon: MonoTime) -> SealedAdvance<'_> {
+        let mut sealed = std::mem::take(&mut self.sealed);
+        self.seal_into(horizon, &mut sealed);
+        self.sealed = sealed;
         SealedAdvance {
             horizon,
             events: &self.sealed,

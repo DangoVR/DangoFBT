@@ -1,5 +1,37 @@
-import { mount, nativeComponent, signal, Text, View } from "nsh";
+import { computed, mount, nativeComponent, onCleanup, signal, Text, View } from "nsh";
 import { Window } from "nsh/desktop";
+import {
+  createEngineStore,
+  createRouter,
+  type EngineStore,
+  type OverviewDelta,
+  type RouteId,
+  type SlimeNativeBridge,
+  type TrackerKey,
+  type UiState,
+} from "./src/store";
+import { MainLayout } from "./src/pages/shell";
+import { HomePage } from "./src/pages/home";
+import { VrModePage } from "./src/pages/vr-mode";
+import { ChecklistPage, ChecklistSidebarWidget } from "./src/pages/checklist";
+import { StayAlignedPage } from "./src/pages/stay-aligned";
+import { OnboardingRouter, type OnboardingHandoff } from "./src/pages/onboarding";
+import { BodyAssignmentPage } from "./src/pages/assignment";
+import {
+  AutoMountingPage,
+  BodyProportionsAutoPage,
+  BodyProportionsManualPage,
+  BodyProportionsScaledPage,
+  ManualMountingPage,
+  MountingChoosePage,
+  StepMountingPage,
+} from "./src/pages/calibration";
+import { DongleDetailPage, TrackerDetailPage } from "./src/pages/tracker";
+import { DongleDiagnosticScopes, TrackerDiagnosticScopes } from "./src/pages/charts";
+import { SettingsRouter } from "./src/pages/settings";
+import { FirmwareToolPage, FirmwareUpdatePage } from "./src/pages/firmware";
+import { applySlimeTheme } from "./src/themes/presets";
+import { registerAccessibilityFonts } from "./src/themes/fonts";
 
 /**
  * Native 3D viewport backed directly in Rust (`ext/slimevr-native` + `crates/slimevr-viewport`).
@@ -20,13 +52,211 @@ export const Viewport3D = nativeComponent<
   events: ["availability"],
 });
 
-export function App() {
-  const activeRoute = signal<"home" | "checklist" | "settings" | "onboarding">("home");
+/** Offline bridge used when `slimevr-native` is not yet attached (e.g. headless UI preview). */
+function createFallbackBridge(): SlimeNativeBridge {
+  const initialOverview: OverviewDelta = {
+    initial: true,
+    revisions: { accepted: 0, applied: 0, durable: 0 },
+    profileEpoch: 0,
+    activeSettingsProfile: "default",
+    activeUserProfile: "default",
+    updatedTrackers: [],
+    removedTrackers: [],
+    dongles: [],
+    checklistBits: 0,
+  };
+  const initialUi: UiState = {
+    trackingPaused: false,
+    bvhRecording: false,
+    themeId: "slime",
+    locale: "en",
+    fastMode: false,
+  };
+  return {
+    onOverview(listener) {
+      listener(initialOverview);
+      return () => {};
+    },
+    onUiState(listener) {
+      listener(initialUi);
+      return () => {};
+    },
+    dispatchCommand() {
+      return Promise.reject(new Error("Native SlimeVR engine is not attached in this session."));
+    },
+    format(_locale, key) {
+      return key;
+    },
+    formatRich(_locale, key) {
+      return [{ kind: "Text", text: key }];
+    },
+  };
+}
+
+function parseTrackerRoute(route: RouteId): TrackerKey | null {
+  const match = /^\/tracker\/(-?\d+)\/(-?\d+|null)$/.exec(route);
+  if (!match || match[2] === "null") return null;
+  const slot = Number(match[1]);
+  const generation = Number(match[2]);
+  if (!Number.isFinite(slot) || !Number.isFinite(generation)) return null;
+  return { slot, generation };
+}
+
+function parseDongleRoute(route: RouteId): string | null {
+  const match = /^\/dongle\/([^/?#]+)$/.exec(route);
+  return match ? decodeURIComponent(match[1]) : null;
+}
+
+export interface AppProps {
+  bridge?: SlimeNativeBridge;
+  initialRoute?: RouteId;
+  initialWidth?: number;
+}
+
+export function App(props: AppProps) {
+  registerAccessibilityFonts();
+  const store: EngineStore = createEngineStore(props.bridge ?? createFallbackBridge());
+  const router = createRouter(props.initialRoute ?? "/", props.initialWidth);
+  const manualMountingTracker = signal<TrackerKey | undefined>(undefined);
+
+  applySlimeTheme(store.themeId());
+  onCleanup(() => store.dispose());
+
+  const currentRoute = () => router.route();
+  const isOnboarding = computed(() => currentRoute().startsWith("/onboarding"));
+  const isSettings = computed(() => currentRoute().startsWith("/settings"));
+  const trackerTarget = computed(() => parseTrackerRoute(currentRoute()));
+  const dongleTarget = computed(() => parseDongleRoute(currentRoute()));
+
+  const renderSkeleton = (preset: "sidebar" | "vr-mode" | "manual" | "scaled" | "default") => (
+    <Viewport3D scene="skeleton" styleMode="mesh" cameraPreset={preset} />
+  );
+
+  const renderOnboardingHandoff = (handoff: OnboardingHandoff) => {
+    switch (handoff.route) {
+      case "/onboarding/trackers-assign":
+        return <BodyAssignmentPage store={store} router={router} />;
+      case "/onboarding/firmware-tool":
+        return <FirmwareToolPage store={store} router={router} />;
+      case "/onboarding/mounting/auto":
+        return <AutoMountingPage store={store} router={router} onBack={handoff.back} onNext={handoff.next} />;
+      case "/onboarding/mounting/step":
+        return <StepMountingPage store={store} router={router} onBack={handoff.back} onNext={handoff.next} />;
+      case "/onboarding/mounting/manual":
+        return (
+          <ManualMountingPage
+            store={store}
+            router={router}
+            initialTracker={manualMountingTracker()}
+            onBack={handoff.back}
+            onNext={handoff.next}
+          />
+        );
+      case "/onboarding/body-proportions/auto":
+        return <BodyProportionsAutoPage store={store} router={router} onBack={handoff.back} onNext={handoff.next} />;
+      case "/onboarding/body-proportions/manual":
+        return <BodyProportionsManualPage store={store} router={router} onBack={handoff.back} onNext={handoff.next} />;
+      case "/onboarding/body-proportions/scaled":
+        return (
+          <BodyProportionsScaledPage
+            store={store}
+            router={router}
+            skeletonSlot={renderSkeleton("scaled")}
+            onBack={handoff.back}
+            onNext={handoff.next}
+          />
+        );
+    }
+  };
+
+  const renderActiveRoute = () => {
+    const route = currentRoute();
+    if (isOnboarding()) {
+      if (route === "/onboarding/mounting/choose") {
+        return (
+          <MountingChoosePage
+            store={store}
+            router={router}
+            onBack={() => router.goBack()}
+            onNext={() => router.navigate("/onboarding/body-proportions/scaled")}
+          />
+        );
+      }
+      return (
+        <OnboardingRouter
+          store={store}
+          router={router}
+          renderHandoff={renderOnboardingHandoff}
+          onComplete={() => router.navigate("/", { replace: true })}
+        />
+      );
+    }
+    if (isSettings()) {
+      return (
+        <SettingsRouter
+          store={store}
+          router={router}
+          stayAlignedSlot={() => <StayAlignedPage store={store} />}
+          firmwareToolSlot={() => <FirmwareToolPage store={store} router={router} />}
+        />
+      );
+    }
+    const tracker = trackerTarget();
+    if (tracker) {
+      return (
+        <TrackerDetailPage
+          trackerKey={tracker}
+          store={store}
+          router={router}
+          charts={TrackerDiagnosticScopes}
+          imuViewportSlot={
+            <Viewport3D scene="imu" trackerKey={`${tracker.slot}:${tracker.generation}`} />
+          }
+          onManualMounting={(key) => {
+            manualMountingTracker.set(key);
+            router.navigate("/onboarding/mounting/manual");
+          }}
+        />
+      );
+    }
+    const dongleId = dongleTarget();
+    if (dongleId) {
+      return (
+        <DongleDetailPage
+          id={dongleId}
+          store={store}
+          router={router}
+          charts={DongleDiagnosticScopes}
+        />
+      );
+    }
+    switch (route) {
+      case "/":
+        return <HomePage store={store} router={router} />;
+      case "/vr-mode":
+        return <VrModePage store={store} router={router} skeletonSlot={renderSkeleton("vr-mode")} />;
+      case "/checklist":
+        return <ChecklistPage store={store} router={router} />;
+      case "/firmware-update":
+        return <FirmwareUpdatePage store={store} router={router} />;
+      default:
+        return (
+          <View class="flex-1 items-center justify-center p-6">
+            <Text class="text-muted-foreground">{route}</Text>
+          </View>
+        );
+    }
+  };
 
   return (
-    <View class="flex-1 bg-background">
-      <Text class="p-4 text-foreground">SlimeVR Rust + NSH Shell ({activeRoute()})</Text>
-    </View>
+    <MainLayout
+      store={store}
+      router={router}
+      skeletonSlot={renderSkeleton("sidebar")}
+      checklistSlot={<ChecklistSidebarWidget store={store} router={router} />}
+    >
+      {renderActiveRoute()}
+    </MainLayout>
   );
 }
 

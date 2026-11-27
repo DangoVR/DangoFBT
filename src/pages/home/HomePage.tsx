@@ -22,6 +22,8 @@ export interface WifiDeviceDecision {
 export interface HomePageProps {
   store: EngineStore;
   router: AppRouter;
+  /** Default card/table layout from Settings (`settings.values?.()?.homeLayout`). */
+  defaultLayout?: Layout;
   /** Reactive inventory of Wi-Fi devices waiting for an explicit decision. */
   pendingWifiDevices?: readonly PendingWifiDevice[];
   onWifiDeviceDecision?: (event: WifiDeviceDecision) => Promise<unknown> | void;
@@ -144,7 +146,7 @@ function DongleHeader(props: Pick<HomePageProps, "store" | "router"> & { dongle:
 const noTrackers: readonly TrackerKeyId[] = [];
 
 export function HomePage(props: HomePageProps) {
-  const layout = signal<Layout>("cards");
+  const layout = signal<Layout>(props.defaultLayout ?? "cards");
   const collapsed = signal<Partial<Record<Transport, boolean>>>({});
   const layoutOptions = computed(() => [
     { value: "cards", label: props.store.t("settings-home-list-layout-grid") },

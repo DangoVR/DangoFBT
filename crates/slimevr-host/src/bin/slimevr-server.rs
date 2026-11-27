@@ -1,15 +1,112 @@
-//! Standalone headless SlimeVR daemon & capture replay CLI (`slimevr-server`).
-//! Compiles with zero NSH, QuickJS, or GPU/windowing dependencies.
+//! Standalone headless SlimeVR server.
 
+use std::io;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread;
+use std::time::Duration;
 
 use slimevr_host::{HostOptions, RunningServer};
 
+static STOP: AtomicBool = AtomicBool::new(false);
+
 fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    let config_dir = std::env::args_os()
-        .nth(1)
-        .map_or_else(|| PathBuf::from("./config"), PathBuf::from);
-    let server = RunningServer::start(HostOptions::desktop_default(config_dir))?;
-    let _handle = server.handle();
+    let Some(options) = options()? else {
+        return Ok(());
+    };
+    register_shutdown_handler()?;
+    let server = RunningServer::start(options)?;
+    while !STOP.load(Ordering::Relaxed) {
+        thread::sleep(Duration::from_millis(20));
+    }
     server.shutdown()
+}
+
+fn options() -> io::Result<Option<HostOptions>> {
+    let mut options = HostOptions::desktop_default(PathBuf::from("config"));
+    let mut args = std::env::args_os().skip(1);
+    while let Some(arg) = args.next() {
+        match arg.to_str() {
+            Some("--config-dir") => {
+                options.config_dir = args
+                    .next()
+                    .map(PathBuf::from)
+                    .ok_or_else(|| invalid_arg("--config-dir requires a path"))?;
+            }
+            Some("--udp-port") => {
+                options.udp_tracker_port = args
+                    .next()
+                    .and_then(|port| port.to_str()?.parse().ok())
+                    .ok_or_else(|| invalid_arg("--udp-port requires a port between 0 and 65535"))?;
+            }
+            Some("--no-ipc") => options.enable_desktop_ipc = false,
+            Some("--help" | "-h") => {
+                println!("Usage: slimevr-server [--config-dir PATH] [--udp-port PORT] [--no-ipc]");
+                return Ok(None);
+            }
+            _ => {
+                return Err(invalid_arg(format!(
+                    "unknown option: {}",
+                    arg.to_string_lossy()
+                )));
+            }
+        }
+    }
+    Ok(Some(options))
+}
+
+fn invalid_arg(message: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidInput, message)
+}
+
+#[cfg(unix)]
+fn register_shutdown_handler() -> io::Result<()> {
+    use std::ffi::{c_int, c_void};
+
+    unsafe extern "C" {
+        fn signal(number: c_int, handler: extern "C" fn(c_int)) -> *mut c_void;
+    }
+    extern "C" fn request_shutdown(_: c_int) {
+        STOP.store(true, Ordering::Relaxed);
+    }
+    const SIGINT: c_int = 2;
+    const SIGTERM: c_int = 15;
+    for number in [SIGINT, SIGTERM] {
+        // SAFETY: The callback has the signal-handler ABI, is valid for the whole process,
+        // and performs only a lock-free AtomicBool store. SIG_ERR is never dereferenced.
+        if unsafe { signal(number, request_shutdown) }.addr() == usize::MAX {
+            return Err(io::Error::last_os_error());
+        }
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn register_shutdown_handler() -> io::Result<()> {
+    #[link(name = "Kernel32")]
+    unsafe extern "system" {
+        fn SetConsoleCtrlHandler(handler: extern "system" fn(u32) -> i32, add: i32) -> i32;
+    }
+    extern "system" fn request_shutdown(event: u32) -> i32 {
+        if event <= 1 {
+            STOP.store(true, Ordering::Relaxed);
+            1
+        } else {
+            0
+        }
+    }
+    // SAFETY: The callback matches PHANDLER_ROUTINE, lives for the whole process,
+    // and accesses only the static atomic shutdown flag.
+    if unsafe { SetConsoleCtrlHandler(request_shutdown, 1) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+#[cfg(not(any(unix, windows)))]
+fn register_shutdown_handler() -> io::Result<()> {
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "headless shutdown signals are unavailable",
+    ))
 }

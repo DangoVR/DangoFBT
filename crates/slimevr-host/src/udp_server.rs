@@ -1,0 +1,365 @@
+use std::collections::HashMap;
+use std::io;
+use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
+use std::time::Duration;
+
+use slimevr_domain::{
+    CaptureTime, ChannelIndex, HardwareTrackerId, IngressEvent, LiveChannel, Point, PoseTime,
+    RawSample, SessionId, TrackerHardwareMeta, TrackerIdentity, Vector,
+};
+use slimevr_protocol::udp::{self, Handshake, Packet, SensorStatus, ServerPacket};
+
+use crate::runtime::Control;
+use crate::{IngressError, IngressPort, TelemetrySample, TelemetryTopic};
+
+const IO_TIMEOUT: Duration = Duration::from_millis(20);
+const UDP_BUFFER_LEN: usize = 65_536;
+
+pub(super) fn bind(port: u16) -> io::Result<UdpSocket> {
+    let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, port))?;
+    socket.set_read_timeout(Some(IO_TIMEOUT))?;
+    Ok(socket)
+}
+
+pub(super) fn run(socket: UdpSocket, ingress: IngressPort, control: &Control) -> io::Result<()> {
+    let mut server = TrackerListener {
+        socket,
+        ingress,
+        peers: HashMap::new(),
+        response: Vec::with_capacity(16),
+    };
+    let mut buffer = vec![0; UDP_BUFFER_LEN];
+    while !control.is_stopping() {
+        match server.socket.recv_from(&mut buffer) {
+            Ok((len, from)) => {
+                let captured_at = server.ingress.now();
+                let Ok(frame) = udp::decode(&buffer[..len]) else {
+                    continue;
+                };
+                if server
+                    .receive(from, captured_at, frame.packet_number, frame.packet)
+                    .is_err()
+                {
+                    break;
+                }
+            }
+            Err(error) if transient(&error) => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn transient(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut | io::ErrorKind::Interrupted
+    )
+}
+
+struct TrackerListener {
+    socket: UdpSocket,
+    ingress: IngressPort,
+    peers: HashMap<SocketAddr, Peer>,
+    response: Vec<u8>,
+}
+
+impl TrackerListener {
+    fn receive(
+        &mut self,
+        from: SocketAddr,
+        at: CaptureTime,
+        seq: u64,
+        packet: Packet<'_>,
+    ) -> Result<(), IngressError> {
+        self.response.clear();
+        if let Packet::Handshake(handshake) = packet {
+            self.handshake(from, handshake)?;
+            udp::encode(ServerPacket::Handshake, &mut self.response);
+        } else if let Some(peer) = self.peers.get_mut(&from) {
+            if seq != 0 && seq <= peer.last_sequence {
+                return Ok(());
+            }
+            if seq != 0 {
+                peer.last_sequence = seq;
+            }
+            peer.receive(at, packet, &self.ingress, &mut self.response)?;
+        } else if matches!(packet, Packet::Heartbeat) {
+            udp::encode(ServerPacket::Heartbeat, &mut self.response);
+        } else if let Packet::PingPong(id) = packet {
+            udp::encode(ServerPacket::PingPong(id), &mut self.response);
+        }
+        if !self.response.is_empty() {
+            let _ = self.socket.send_to(&self.response, from);
+        }
+        Ok(())
+    }
+
+    fn handshake(
+        &mut self,
+        from: SocketAddr,
+        handshake: Handshake<'_>,
+    ) -> Result<(), IngressError> {
+        let id = if let Some([a, b, c, d, e, f]) = handshake.mac.filter(|mac| *mac != [0; 6]) {
+            format!("{a:02X}:{b:02X}:{c:02X}:{d:02X}:{e:02X}:{f:02X}")
+        } else {
+            from.ip().to_string()
+        };
+        if let Some((&old, _)) = self
+            .peers
+            .iter()
+            .find(|(addr, peer)| **addr != from && peer.id.as_ref() == id)
+            && let Some(peer) = self.peers.remove(&old)
+        {
+            self.ingress.push_lifecycle(IngressEvent::SessionClosed {
+                session: peer.session,
+            })?;
+        }
+        if self
+            .peers
+            .get(&from)
+            .is_some_and(|peer| peer.id.as_ref() != id)
+            && let Some(peer) = self.peers.remove(&from)
+        {
+            self.ingress.push_lifecycle(IngressEvent::SessionClosed {
+                session: peer.session,
+            })?;
+        }
+        let peer = match self.peers.entry(from) {
+            std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
+            std::collections::hash_map::Entry::Vacant(entry) => entry.insert(Peer {
+                session: self.ingress.open_session()?,
+                id: id.into_boxed_str(),
+                firmware: "".into(),
+                protocol_version: 0,
+                imu_type: 0,
+                board_type: 0,
+                mcu_type: 0,
+                last_sequence: 0,
+                sensors: HashMap::new(),
+            }),
+        };
+        peer.protocol_version = handshake.protocol_version;
+        peer.imu_type = handshake
+            .imu_type
+            .and_then(|imu| u16::try_from(imu).ok())
+            .unwrap_or(0);
+        peer.board_type = handshake.board_type.unwrap_or(0);
+        peer.mcu_type = handshake.mcu_type.unwrap_or(0);
+        peer.firmware = handshake.firmware.unwrap_or("").into();
+        peer.last_sequence = 0;
+        if peer.protocol_version < 9 {
+            peer.register(0, None, &self.ingress)?;
+        }
+        Ok(())
+    }
+}
+
+#[derive(Default)]
+struct SensorTelemetry {
+    battery_pct: Option<f32>,
+    volts: Option<f32>,
+    temp_c: Option<f32>,
+    rssi_dbm: Option<i8>,
+}
+
+struct Peer {
+    session: SessionId,
+    id: Box<str>,
+    firmware: Box<str>,
+    protocol_version: u32,
+    imu_type: u16,
+    board_type: u16,
+    mcu_type: u16,
+    last_sequence: u64,
+    sensors: HashMap<u8, SensorTelemetry>,
+}
+
+impl Peer {
+    fn channel(&self, sensor: u8) -> LiveChannel {
+        LiveChannel {
+            session: self.session,
+            channel: ChannelIndex(u16::from(sensor)),
+        }
+    }
+
+    fn register(
+        &mut self,
+        sensor: u8,
+        imu_type: Option<u8>,
+        ingress: &IngressPort,
+    ) -> Result<(), IngressError> {
+        let channel = self.channel(sensor);
+        if let std::collections::hash_map::Entry::Vacant(entry) = self.sensors.entry(sensor) {
+            ingress.push_lifecycle(IngressEvent::TrackerRegistered {
+                channel,
+                identity: TrackerIdentity::Persistent(HardwareTrackerId::Udp {
+                    device_mac_or_host: self.id.clone(),
+                    sensor_index: sensor,
+                }),
+                meta: TrackerHardwareMeta {
+                    imu_type: imu_type.map_or(self.imu_type, u16::from),
+                    board_type: self.board_type,
+                    mcu_type: self.mcu_type,
+                    firmware: self.firmware.clone(),
+                    intended_role: None,
+                    reliable_reference: false,
+                    has_mag: false,
+                },
+            })?;
+            entry.insert(SensorTelemetry::default());
+        }
+        Ok(())
+    }
+
+    fn receive(
+        &mut self,
+        at: CaptureTime,
+        packet: Packet<'_>,
+        ingress: &IngressPort,
+        response: &mut Vec<u8>,
+    ) -> Result<(), IngressError> {
+        match packet {
+            Packet::Heartbeat => {
+                for (&sensor, data) in &self.sensors {
+                    data.publish(self.session, sensor, at, ingress)?;
+                }
+                udp::encode(ServerPacket::Heartbeat, response);
+            }
+            Packet::PingPong(id) => udp::encode(ServerPacket::PingPong(id), response),
+            Packet::FeatureFlags(_) => udp::encode(ServerPacket::FeatureFlags, response),
+            Packet::SensorInfo(info) => {
+                if info.status == SensorStatus::Ok {
+                    self.register(info.sensor, info.imu_type, ingress)?;
+                } else if self.sensors.remove(&info.sensor).is_some() {
+                    ingress.push_lifecycle(IngressEvent::TrackerUnpaired {
+                        channel: self.channel(info.sensor),
+                    })?;
+                }
+                udp::encode(
+                    ServerPacket::SensorInfoAck {
+                        sensor: info.sensor,
+                        status: info.status,
+                    },
+                    response,
+                );
+            }
+            Packet::Motion(motion) if motion.data_type != Some(2) => {
+                self.register(motion.sensor, None, ingress)?;
+                self.sample(
+                    ingress,
+                    motion.sensor,
+                    RawSample {
+                        captured_at: at,
+                        pose_time: PoseTime(at.0),
+                        rotation: motion.tracking_rotation(),
+                        position: None,
+                        accel_mps2: motion
+                            .corrected_acceleration(self.protocol_version)
+                            .map(|[x, y, z]| Vector::new(x, y, z)),
+                        mag_ut: None,
+                    },
+                )?;
+            }
+            Packet::Position {
+                sensor,
+                position: [x, y, z],
+            } => {
+                self.register(sensor, None, ingress)?;
+                self.sample(
+                    ingress,
+                    sensor,
+                    RawSample {
+                        captured_at: at,
+                        pose_time: PoseTime(at.0),
+                        rotation: None,
+                        position: Some(Point::new(x, y, z)),
+                        accel_mps2: None,
+                        mag_ut: None,
+                    },
+                )?;
+            }
+            Packet::Battery { volts, level } => {
+                for (&sensor, data) in &mut self.sensors {
+                    data.battery_pct = Some(level * 100.0);
+                    data.volts = volts;
+                    data.publish(self.session, sensor, at, ingress)?;
+                }
+            }
+            Packet::SignalStrength { sensor, dbm } => {
+                if let Some(data) = self.sensors.get_mut(&sensor) {
+                    data.rssi_dbm = Some(dbm);
+                    data.publish(self.session, sensor, at, ingress)?;
+                }
+            }
+            Packet::Temperature { sensor, celsius } => {
+                if let Some(data) = self.sensors.get_mut(&sensor) {
+                    data.temp_c = Some(celsius);
+                    data.publish(self.session, sensor, at, ingress)?;
+                }
+            }
+            Packet::Tap { sensor, tap } => ingress.push_lifecycle(IngressEvent::ButtonAction {
+                channel: self.channel(sensor),
+                captured_at: at,
+                button_id: tap,
+            })?,
+            Packet::UserAction(button_id) => {
+                ingress.push_lifecycle(IngressEvent::ButtonAction {
+                    channel: self.channel(0),
+                    captured_at: at,
+                    button_id,
+                })?
+            }
+            Packet::Serial(text) => ingress.publish_telemetry(
+                TelemetryTopic::SerialConsole(self.id.clone()),
+                TelemetrySample::Line {
+                    t_ms: at.0.as_duration().as_secs_f64() * 1000.0,
+                    text: text.into(),
+                },
+            ),
+            Packet::Bundle(bundle) => {
+                for packet in bundle.into_iter().map_while(Result::ok) {
+                    if !matches!(packet, Packet::Bundle(_)) {
+                        self.receive(at, packet, ingress, response)?;
+                    }
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    fn sample(
+        &self,
+        ingress: &IngressPort,
+        sensor: u8,
+        sample: RawSample,
+    ) -> Result<(), IngressError> {
+        match ingress.try_push_sample(self.channel(sensor), sample) {
+            Err(IngressError::QueueFull) => Ok(()),
+            result => result,
+        }
+    }
+}
+
+impl SensorTelemetry {
+    fn publish(
+        &self,
+        session: SessionId,
+        sensor: u8,
+        captured_at: CaptureTime,
+        ingress: &IngressPort,
+    ) -> Result<(), IngressError> {
+        ingress.push_lifecycle(IngressEvent::Telemetry {
+            channel: LiveChannel {
+                session,
+                channel: ChannelIndex(u16::from(sensor)),
+            },
+            captured_at,
+            battery_pct: self.battery_pct,
+            volts: self.volts,
+            temp_c: self.temp_c,
+            rssi_dbm: self.rssi_dbm,
+        })
+    }
+}

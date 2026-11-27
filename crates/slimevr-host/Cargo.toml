@@ -1,6 +1,6 @@
 [package]
 name = "slimevr-host"
-description = "In-process runtime host: 500 Hz solver thread, lock-free pose pool, hardware I/O, external SolarXR/OSC/VMC bridges, and headless CLI."
+description = "In-process SlimeVR tracking runtime, transport bridges, and headless CLI."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -17,3 +17,4 @@ slimevr-domain.workspace = true
 slimevr-state.workspace = true
 slimevr-engine.workspace = true
 slimevr-protocol.workspace = true
+slimevr-solver.workspace = true

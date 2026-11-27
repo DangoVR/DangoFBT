@@ -1,0 +1,75 @@
+import { Scroll, Text, type JSX } from "nsh";
+import { SETTINGS_SECTIONS, type AppRouter, type EngineStore, type SettingsRoute } from "../../store";
+import { AppearanceSettings, BehaviorSettings, ChecklistSettings, HomeSettings, KeybindSettings, ProfilesSettings } from "./AppAndProfilesSettings";
+import { AdvancedSettings, LogsSettings, SerialSettings } from "./DiagnosticsSettings";
+import { DriverSettings, RoutingSettings, VmcSettings, VrchatOscSettings, VrcWarningsSettings } from "./IntegrationsSettings";
+import { SettingsLayout } from "./SettingsLayout";
+import { ResetsSettings, TrackersSettings, TrackingSettings } from "./TrackingAndResetsSettings";
+import type { SettingsBackend } from "./settingsBackend";
+
+export interface SettingsRouterProps {
+  router: AppRouter;
+  store: EngineStore;
+  settings?: SettingsBackend;
+  stayAlignedSlot?: () => JSX.Element;
+  firmwareToolSlot?: () => JSX.Element;
+}
+
+type Section = (typeof SETTINGS_SECTIONS)[number];
+const routes = new Map<string, Section>(SETTINGS_SECTIONS.map((section) => [`/settings/${section}`, section]));
+
+function page(section: Section, props: SettingsRouterProps) {
+  switch (section) {
+    case "tracking": return <TrackingSettings store={props.store} settings={props.settings} />;
+    case "trackers": return <TrackersSettings store={props.store} settings={props.settings} />;
+    case "resets": return <ResetsSettings store={props.store} settings={props.settings} />;
+    case "profiles": return <ProfilesSettings store={props.store} settings={props.settings} />;
+    case "appearance": return <AppearanceSettings store={props.store} settings={props.settings} />;
+    case "behavior": return <BehaviorSettings store={props.store} settings={props.settings} />;
+    case "home": return <HomeSettings store={props.store} settings={props.settings} />;
+    case "checklist": return <ChecklistSettings store={props.store} settings={props.settings} />;
+    case "keybinds": return <KeybindSettings store={props.store} settings={props.settings} />;
+    case "routing": return <RoutingSettings store={props.store} settings={props.settings} />;
+    case "driver": return <DriverSettings store={props.store} settings={props.settings} router={props.router} />;
+    case "osc/vrchat": return <VrchatOscSettings store={props.store} settings={props.settings} router={props.router} />;
+    case "osc/vmc": return <VmcSettings store={props.store} settings={props.settings} router={props.router} />;
+    case "vrc-warnings": return <VrcWarningsSettings store={props.store} settings={props.settings} />;
+    case "advanced": return <AdvancedSettings store={props.store} settings={props.settings} />;
+    case "serial": return <SerialSettings store={props.store} settings={props.settings} />;
+    case "logs": return <LogsSettings store={props.store} settings={props.settings} />;
+    case "stay-aligned": return props.stayAlignedSlot?.() ?? <Text class="text-muted-foreground">Stay Aligned is unavailable on this host.</Text>;
+    case "firmware-tool": return props.firmwareToolSlot?.() ?? <Text class="text-muted-foreground">The firmware tool is unavailable on this host.</Text>;
+  }
+}
+
+function SettingsContent(props: SettingsRouterProps & { section: Section }) {
+  const ownsScroll = () => props.section === "serial" || props.section === "logs" || props.section === "stay-aligned" || props.section === "firmware-tool";
+  return (
+    <If when={ownsScroll()} else={(
+      <Scroll class="min-h-0 flex-1" contentClass="gap-3 pb-3">
+        <If when={!props.settings}>
+          <Text class="text-sm text-muted-foreground">Some settings are unavailable because this host did not provide a settings service.</Text>
+        </If>
+        {page(props.section, props)}
+      </Scroll>
+    )}>
+      {page(props.section, props)}
+    </If>
+  );
+}
+
+/** Dispatches each settings route without importing a sibling page. */
+export function SettingsRouter(props: SettingsRouterProps) {
+  const section = () => routes.get(props.router.route()) ?? "tracking";
+  const route = (): SettingsRoute => `/settings/${section()}`;
+  return (
+    <SettingsLayout router={props.router} route={route()} t={props.store.t}>
+      <Each of={[section()]}>
+        {(selected) => (
+          <SettingsContent store={props.store} router={props.router} settings={props.settings}
+            stayAlignedSlot={props.stayAlignedSlot} firmwareToolSlot={props.firmwareToolSlot} section={selected()} />
+        )}
+      </Each>
+    </SettingsLayout>
+  );
+}

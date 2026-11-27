@@ -1,0 +1,97 @@
+import { cleanup, effect, signal, Text, type JSX } from "nsh";
+import type { Bone, Stop, TrackerSummary, Translate } from "../../store";
+
+/** Receives compact Rust-prepared plot slices only while the owning page is mounted. */
+export type DetailWindow = 10 | 30 | 60;
+
+export interface DiagnosticSlotProps<T> {
+  frame: T | null;
+  windowSec: DetailWindow;
+  onWindowChange: (seconds: DetailWindow) => void;
+  available: boolean;
+  t: Translate;
+}
+
+/** The app supplies this renderer from its diagnostics module. */
+export type DiagnosticSlot<T> = (props: DiagnosticSlotProps<T>) => JSX.Element;
+
+export function observeDetail<T>(attach: (publish: (value: T) => void) => Stop | undefined) {
+  const value = signal<T | null>(null);
+  const failed = signal(false);
+  effect(() => {
+    value.set(null);
+    failed.set(false);
+    let active = true;
+    let stop: Stop | undefined;
+    cleanup(() => {
+      active = false;
+      stop?.();
+    });
+    try {
+      stop = attach((next) => { if (active) value.set(next); });
+    } catch {
+      failed.set(true);
+    }
+  });
+  return { value, failed };
+}
+
+export function detailAction() {
+  const busy = signal(false);
+  const error = signal<string | null>(null);
+  let mounted = true;
+  cleanup(() => { mounted = false; });
+  const run = async (message: string, perform: (isMounted: () => boolean) => Promise<void>) => {
+    if (busy()) return;
+    error.set(null);
+    busy.set(true);
+    try {
+      await perform(() => mounted);
+    } catch {
+      if (mounted) error.set(message);
+    } finally {
+      if (mounted) busy.set(false);
+    }
+  };
+  return { busy, error, run };
+}
+
+export function DetailMetric(props: { label: string; value?: number | string | null }) {
+  return (
+    <>
+      <Text class="text-sm text-muted-foreground">{props.label}</Text>
+      <Text class="text-right text-sm tabular-nums text-card-foreground">{props.value ?? "—"}</Text>
+    </>
+  );
+}
+
+export function measurement(value: number | null | undefined, unit: string, decimals = 0): string | null {
+  if (value == null || !Number.isFinite(value)) return null;
+  return `${value.toFixed(decimals)}${unit}`;
+}
+
+export function percentage(ratio: number | null | undefined, decimals = 0): string | null {
+  return measurement(ratio == null ? null : ratio * 100, "%", decimals);
+}
+
+/** The ID is transport-specific; a Wi-Fi host identifier is not necessarily a MAC address. */
+export function hardwareIdentifier(tracker: TrackerSummary): string | null {
+  if (tracker.identity.kind !== "Persistent") return null;
+  const id = tracker.identity.hardwareId;
+  if (id.kind === "Udp") return id.deviceMacOrHost;
+  if (id.kind === "Driver") return id.hardwareId;
+  return id.wirelessAddr.map((part) => part.toString(16).padStart(2, "0")).join(":").toUpperCase();
+}
+
+export function boneLabel(t: Translate, bone: Bone | null | undefined): string {
+  return t(bone ? `body_part-${bone.replace(/[a-z][A-Z]/g, (pair) => `${pair[0]}_${pair[1]}`).toUpperCase()}` : "body_part-NONE");
+}
+
+/** User-facing fallback when a native detail name is not present in the overview. */
+export function trackerDisplayName(tracker: TrackerSummary, t: Translate): string {
+  if (tracker.identity.kind === "Ephemeral") return tracker.identity.name;
+  if (tracker.assignedBone) return boneLabel(t, tracker.assignedBone);
+  const id = hardwareIdentifier(tracker)!;
+  return tracker.identity.hardwareId.kind === "Udp" ? `Wi-Fi · ${id}` : id;
+}
+

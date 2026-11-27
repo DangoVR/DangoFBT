@@ -1,0 +1,360 @@
+import { computed, Scroll, signal, Text, View, type JSX } from "nsh";
+import { TrackerStatusBadge } from "../../components";
+import { trackerKeyId, type AppRouter, type Bone, type EngineStore, type ProfileEpoch, type Stop, type TrackerKey, type Translate } from "../../store";
+import { AlertDialog, Button, Card, CardDescription, CardTitle, NumberInput, Select, Switch } from "../../ui";
+import { boneLabel, detailAction, DetailMetric, hardwareIdentifier, measurement, observeDetail, percentage, trackerDisplayName, type DetailWindow, type DiagnosticSlot, type DiagnosticSlotProps } from "./detailState";
+
+export interface TrackerOffset {
+  readonly x: number;
+  readonly y: number;
+  readonly z: number;
+}
+
+export interface TrackerDetailSnapshot {
+  readonly displayName?: string;
+  readonly customName?: string | null;
+  readonly manufacturer?: string;
+  readonly board?: string;
+  readonly imu?: string;
+  readonly firmwareVersion?: string;
+  readonly firmwareDate?: string;
+  readonly address?: string;
+  readonly protocolVersion?: number;
+  readonly packetsLost?: number;
+  readonly packetsReceived?: number;
+  /** Packet loss ratio (0–1). */
+  readonly packetLoss?: number;
+  readonly manualMountingAvailable?: boolean;
+  readonly magnetometer?: { readonly enabled: boolean; readonly allowedGlobally: boolean };
+  /** Only positional trackers report a bone offset. Values are in meters. */
+  readonly offset?: TrackerOffset;
+}
+
+/** Native tracker capabilities that are not part of the overview stream. */
+export interface TrackerDetailSource<T> {
+  onDetails?: (key: TrackerKey, publish: (snapshot: TrackerDetailSnapshot) => void) => Stop;
+  onTelemetry?: (key: TrackerKey, windowSec: DetailWindow, publish: (frame: T) => void) => Stop;
+  setMagnetometer?: (key: TrackerKey, enabled: boolean) => Promise<void>;
+  setOffset?: (key: TrackerKey, epoch: ProfileEpoch, bone: Bone, offset: TrackerOffset) => Promise<void>;
+  /** Removes the Wi-Fi device and its saved settings, not just the displayed sensor. */
+  forgetWifiDevice?: (deviceMacOrHost: string) => Promise<void>;
+}
+
+export interface TrackerDetailPageProps<T> {
+  trackerKey: TrackerKey;
+  store: EngineStore;
+  router: AppRouter;
+  source?: TrackerDetailSource<T>;
+  charts: DiagnosticSlot<T>;
+  imuViewportSlot?: JSX.Element;
+  onManualMounting?: (key: TrackerKey) => void;
+}
+
+const SIDES = ["Left", "Right"] as const;
+const FINGERS = ["Index", "Middle", "Ring", "Little"] as const;
+const BONES: readonly Bone[] = [
+  "Head", "Neck", "UpperChest", "LowerChest", "UpperWaist", "LowerWaist", "Hip",
+  ...SIDES.flatMap((side) => [
+    `${side}Shoulder`, `${side}UpperArm`, `${side}LowerArm`, `${side}Hand`,
+    `${side}UpperLeg`, `${side}LowerLeg`, `${side}Foot`,
+    `${side}ThumbMetacarpal`, `${side}ThumbProximal`, `${side}ThumbDistal`,
+    ...FINGERS.flatMap((finger) => [
+      `${side}${finger}Proximal`, `${side}${finger}Intermediate`, `${side}${finger}Distal`,
+    ] as const),
+    ...(["Big", ...FINGERS] as const).map((toe) => `${side}${toe}Toe` as const),
+  ] as const),
+];
+const OFFSET_AXES = ["x", "y", "z"] as const;
+type OffsetAxis = typeof OFFSET_AXES[number];
+type OffsetDraft = {
+  epoch: ProfileEpoch;
+  bone: Bone;
+  values: Record<OffsetAxis, number | null>;
+};
+
+/** The route is keyed by slot and generation; reusing a slot resets all detail state. */
+export function TrackerDetailPage<T>(props: TrackerDetailPageProps<T>) {
+  return (
+    <Each of={[trackerKeyId(props.trackerKey)]}>
+      {() => (
+        <TrackerDetails
+          trackerKey={props.trackerKey} store={props.store} router={props.router}
+          source={props.source} charts={props.charts} imuViewportSlot={props.imuViewportSlot}
+          onManualMounting={props.onManualMounting}
+        />
+      )}
+    </Each>
+  );
+}
+
+function TrackerDetails<T>(props: TrackerDetailPageProps<T>) {
+  const tracker = computed(() => props.store.tracker(props.trackerKey));
+  const present = computed(() => tracker() !== undefined);
+  const details = observeDetail((publish: (snapshot: TrackerDetailSnapshot) => void) => {
+    if (present()) return props.source?.onDetails?.(props.trackerKey, publish);
+  });
+  const windowSec = signal<DetailWindow>(30);
+  const telemetry = observeDetail((publish: (frame: T) => void) => {
+    if (present()) return props.source?.onTelemetry?.(props.trackerKey, windowSec(), publish);
+  });
+  const draft = signal<OffsetDraft | null>(null);
+  const action = detailAction();
+  const t: Translate = (key, args) => props.store.t(key, args);
+  const wifiId = computed(() => {
+    const identity = tracker()?.identity;
+    return identity?.kind === "Persistent" && identity.hardwareId.kind === "Udp" ? identity.hardwareId.deviceMacOrHost : null;
+  });
+  const mountable = computed(() => {
+    const explicit = details.value()?.manualMountingAvailable;
+    const identity = tracker()?.identity;
+    if (explicit !== undefined) return explicit;
+    return identity?.kind === "Persistent" && identity.hardwareId.kind !== "Driver";
+  });
+  const items = computed(() => [
+    { value: "unassigned", title: boneLabel(t, null) },
+    ...BONES.map((bone) => ({ value: bone, title: boneLabel(t, bone) })),
+  ]);
+  const savedOffset = () => details.value()?.offset;
+  const offsetValues = computed(() => {
+    const actual = savedOffset();
+    const pending = draft();
+    return pending && pending.epoch === props.store.profileEpoch() && pending.bone === tracker()?.assignedBone
+      ? pending.values : actual;
+  });
+  const offsetToSave = computed<TrackerOffset | null>(() => {
+    const actual = savedOffset();
+    const values = offsetValues();
+    if (!actual || !values || !props.source?.setOffset || !tracker()?.assignedBone || props.store.profileEpoch() === null) return null;
+    if (values.x === null || values.y === null || values.z === null || !OFFSET_AXES.every((axis) => Number.isFinite(values[axis]))) return null;
+    return OFFSET_AXES.every((axis) => values[axis] === actual[axis]) ? null : { x: values.x, y: values.y, z: values.z };
+  });
+  const offsetDisabled = () => !props.source?.setOffset || !tracker()?.assignedBone || props.store.profileEpoch() === null || action.busy();
+  const back = () => props.router.navigate("/");
+  let neckAcknowledged = false;
+
+  const assign = (value: string | null) => {
+    const key = props.trackerKey;
+    const epoch = props.store.profileEpoch();
+    const bone = value === "unassigned" ? null : BONES.find((valid) => valid === value);
+    if (epoch === null || bone === undefined || bone === (tracker()?.assignedBone ?? null)) return;
+    void action.run("Could not change the tracker assignment.", async (isMounted) => {
+      if (bone === "Neck" && !neckAcknowledged) {
+        const prompt = await AlertDialog.show({
+          title: boneLabel(t, "Neck"),
+          description: props.store.tRich("tracker_selection_menu-neck_warning").map((span) => "text" in span ? span.text : span.label).join(""),
+          actions: [
+            { id: "cancel", label: t("tracker_selection_menu-neck_warning-cancel"), role: "cancel" },
+            { id: "accept", label: t("tracker_selection_menu-neck_warning-done") },
+          ],
+          closeOnEscape: true,
+        });
+        if (prompt.action !== "accept" || !isMounted()) return;
+        neckAcknowledged = true;
+      }
+      if (bone) {
+        const keyId = trackerKeyId(key);
+        let other;
+        for (const entry of props.store.trackersByKey().values()) {
+          if (entry.assignedBone === bone && trackerKeyId(entry.key) !== keyId) {
+            other = entry;
+            break;
+          }
+        }
+        if (other) {
+          const prompt = await AlertDialog.show({
+            title: `Replace the tracker assigned to ${boneLabel(t, bone)}?`,
+            description: `${trackerDisplayName(other, t)} will be unassigned.`,
+            actions: [
+              { id: "cancel", label: t("tracker-settings-forget-modal-cancel"), role: "cancel" },
+              { id: "replace", label: "Replace tracker", role: "destructive" },
+            ],
+            closeOnEscape: true,
+          });
+          if (prompt.action !== "replace" || !isMounted()) return;
+          for (const entry of props.store.trackersByKey().values()) {
+            if (entry.assignedBone !== bone) continue;
+            const occupant = trackerKeyId(entry.key);
+            if (occupant !== trackerKeyId(other.key) && occupant !== keyId) throw new Error("Assignment changed");
+          }
+        }
+      }
+      if (isMounted() && present()) await props.store.assignTracker(key, bone, epoch);
+    });
+  };
+  const setMagnetometer = (enabled: boolean) => {
+    const source = props.source;
+    const change = source?.setMagnetometer;
+    if (!change || !details.value()?.magnetometer?.allowedGlobally) return;
+    void action.run("Could not change magnetometer use.", () => change.call(source, props.trackerKey, enabled));
+  };
+  const editOffset = (axis: OffsetAxis, value: number | null) => {
+    const values = offsetValues();
+    const bone = tracker()?.assignedBone;
+    const epoch = props.store.profileEpoch();
+    if (!values || !bone || epoch === null) return;
+    draft.set({ epoch, bone, values: { ...values, [axis]: value } });
+  };
+  const saveOffset = () => {
+    const source = props.source;
+    const setOffset = source?.setOffset;
+    const bone = tracker()?.assignedBone;
+    const epoch = props.store.profileEpoch();
+    const offset = offsetToSave();
+    if (!setOffset || !bone || epoch === null || !offset) return;
+    void action.run("Could not save the bone offset.", async (isMounted) => {
+      await setOffset.call(source, props.trackerKey, epoch, bone, offset);
+      if (isMounted()) draft.set(null);
+    });
+  };
+  const forget = () => {
+    const source = props.source;
+    const device = wifiId();
+    const forgetDevice = source?.forgetWifiDevice;
+    if (!forgetDevice || device === null) return;
+    void action.run("Could not forget the Wi-Fi tracker.", async (isMounted) => {
+      const answer = await AlertDialog.show({
+        title: t("tracker-settings-forget-modal-title"),
+        description: t("tracker-settings-forget-description"),
+        actions: [
+          { id: "cancel", label: t("tracker-settings-forget-modal-cancel"), role: "cancel" },
+          { id: "forget", label: t("tracker-settings-forget-modal-confirm"), role: "destructive" },
+        ],
+        closeOnEscape: true,
+      });
+      if (!isMounted() || answer.action !== "forget" || props.source !== source || wifiId() !== device) return;
+      await forgetDevice.call(source, device);
+      if (isMounted()) back();
+    });
+  };
+  const Scopes = (scopeProps: DiagnosticSlotProps<T>) => props.charts(scopeProps);
+
+  return (
+    <Scroll class="min-h-0 flex-1" testID="tracker-detail">
+      <View class="gap-4 p-4">
+        <Button class="self-start" variant="ghost" label={t("tracker-settings-back")} onPress={back} />
+        <If when={tracker()} else={<Text class="text-muted-foreground">Tracker is no longer available</Text>}>
+          {(entry) => (
+            <>
+              <View class="flex-row flex-wrap items-center justify-between gap-2">
+                <Text role="header" class="text-xl font-semibold text-foreground">
+                  {details.value()?.customName || details.value()?.displayName || trackerDisplayName(entry(), t)}
+                </Text>
+                <TrackerStatusBadge tracker={entry()} t={t} showTelemetry={false} />
+              </View>
+              <View class="grid grid-cols-1 items-start gap-4 lg:grid-cols-2">
+                <Card>
+                  <CardTitle>{t("tracker-settings-title")}</CardTitle>
+                  <View class="gap-2">
+                    <Text class="font-medium text-card-foreground">{t("tracker-settings-assignment_section")}</Text>
+                    <Select
+                      items={items()} value={entry().assignedBone ?? "unassigned"} searchable
+                      accessibilityLabel={t("tracker-settings-assignment_section")}
+                      disabled={action.busy() || props.store.profileEpoch() === null}
+                      onChange={(event) => assign(event.value)}
+                    />
+                  </View>
+                  <If when={mountable()}>
+                    <Button
+                      class="self-start" label={t("tracker-settings-mounting_section-edit")}
+                      disabled={action.busy() || !entry().assignedBone}
+                      onPress={() => {
+                        if (props.onManualMounting) props.onManualMounting(props.trackerKey);
+                        else props.router.navigate("/onboarding/mounting/manual");
+                      }}
+                    />
+                  </If>
+                  <If when={details.value()?.magnetometer}>
+                    {(mag) => (
+                      <View class="gap-1">
+                        <Switch
+                          label={t("tracker-settings-use_mag-label")}
+                          checked={mag().enabled}
+                          disabled={!mag().allowedGlobally || !props.source?.setMagnetometer || action.busy()}
+                          onChange={(event) => setMagnetometer(event.checked)}
+                        />
+                        <If when={!mag().allowedGlobally}>
+                          <CardDescription>Enable magnetometer use in Tracker settings first.</CardDescription>
+                        </If>
+                      </View>
+                    )}
+                  </If>
+                  <If when={savedOffset()}>
+                    <View class="gap-2">
+                      <Text class="font-medium text-card-foreground">{t("tracker-settings-bone_offset_section")}</Text>
+                      <CardDescription>{t("tracker-settings-bone_offset_section-description")}</CardDescription>
+                      <View class="flex-row flex-wrap gap-2">
+                        <Each of={OFFSET_AXES}>
+                          {(axis) => (
+                            <View class="min-w-36 flex-1 gap-1 pointer-coarse:min-w-44">
+                              <Text class="text-sm text-muted-foreground">{axis().toUpperCase()}</Text>
+                              <NumberInput
+                                accessibilityLabel={`Bone offset ${axis().toUpperCase()} in meters`}
+                                value={offsetValues()?.[axis()] ?? null}
+                                step={0.001} disabled={offsetDisabled()}
+                                onChange={(event) => editOffset(axis(), event.value)}
+                                onSubmit={saveOffset}
+                              />
+                            </View>
+                          )}
+                        </Each>
+                      </View>
+                      <Button class="self-start" label="Save offset" disabled={!offsetToSave() || action.busy()} onPress={saveOffset} />
+                    </View>
+                  </If>
+                  <If when={wifiId() !== null}>
+                    <View class="gap-2">
+                      <Button
+                        class="self-start" variant="destructive" label={`${t("tracker-settings-forget-label")}…`}
+                        disabled={!props.source?.forgetWifiDevice || action.busy()} onPress={forget}
+                      />
+                      <If when={!props.source?.forgetWifiDevice}>
+                        <CardDescription>Forgetting Wi-Fi devices is unavailable.</CardDescription>
+                      </If>
+                    </View>
+                  </If>
+                  <If when={!props.source?.onDetails}>
+                    <CardDescription>Additional tracker controls are unavailable.</CardDescription>
+                  </If>
+                  <If when={action.error()}>
+                    {(message) => <Text class="text-destructive">{message()}</Text>}
+                  </If>
+                </Card>
+                <View class="min-w-0 gap-4">
+                  <Card>
+                    <CardTitle>Hardware and radio</CardTitle>
+                    <View class="grid grid-cols-2 gap-x-3 gap-y-2">
+                      <DetailMetric label={t("tracker-table-column-battery")} value={percentage(entry().batteryPct)} />
+                      <DetailMetric label="Battery voltage" value={measurement(entry().batteryVolts, " V", 2)} />
+                      <DetailMetric label={t("tracker-table-column-temperature")} value={measurement(entry().tempC, " °C", 1)} />
+                      <DetailMetric label="RSSI" value={measurement(entry().rssiDbm, " dBm")} />
+                      <DetailMetric label={t("tracker-table-column-tps")} value={entry().tps} />
+                      <DetailMetric label={t("tracker-table-column-ping")} value={measurement(entry().pingMs, " ms")} />
+                      <DetailMetric label={t("tracker-infos-hardware_identifier")} value={hardwareIdentifier(entry())} />
+                      <DetailMetric label={t("tracker-infos-manufacturer")} value={details.value()?.manufacturer} />
+                      <DetailMetric label={t("tracker-infos-board_type")} value={details.value()?.board} />
+                      <DetailMetric label={t("tracker-infos-imu")} value={details.value()?.imu} />
+                      <DetailMetric label={t("tracker-infos-url")} value={details.value()?.address} />
+                      <DetailMetric label={t("tracker-settings-update-title")} value={details.value()?.firmwareVersion} />
+                      <DetailMetric label={t("tracker-settings-build-date")} value={details.value()?.firmwareDate} />
+                      <DetailMetric label={t("tracker-infos-network_version")} value={details.value()?.protocolVersion} />
+                      <DetailMetric label={t("tracker-infos-packet_loss")} value={percentage(details.value()?.packetLoss, 1)} />
+                      <DetailMetric label={t("tracker-infos-packets_lost")} value={details.value()?.packetsLost} />
+                      <DetailMetric label={t("tracker-infos-packets_received")} value={details.value()?.packetsReceived} />
+                    </View>
+                    <If when={details.failed()}><CardDescription>Could not load tracker information.</CardDescription></If>
+                  </Card>
+                  {props.imuViewportSlot}
+                </View>
+              </View>
+              <If when={telemetry.failed()}><Text class="text-destructive">Could not load tracker telemetry.</Text></If>
+              <Scopes
+                frame={telemetry.value()} windowSec={windowSec()} onWindowChange={windowSec.set}
+                available={props.source?.onTelemetry !== undefined && !telemetry.failed()} t={t}
+              />
+            </>
+          )}
+        </If>
+      </View>
+    </Scroll>
+  );
+}

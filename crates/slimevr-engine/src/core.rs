@@ -206,6 +206,12 @@ impl TrackingCore {
     pub const fn topology_log(&self) -> &BridgeTopologyLog {
         self.world.topology()
     }
+
+    /// Active skeleton proportions derived from the current user profile.
+    #[must_use]
+    pub fn skeleton_proportions(&self) -> slimevr_domain::SkeletonProportions {
+        self.world.skeleton_proportions()
+    }
 }
 
 fn duration_from_nanos(nanos: u128) -> Duration {

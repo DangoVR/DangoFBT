@@ -1,0 +1,25 @@
+import { expect, test } from "nsh/test";
+import { minMaxBuckets, sampleAt, type ChartSample } from "./samples";
+
+test("min-max buckets preserve peaks in time order and both visible endpoints", () => {
+  const samples: readonly ChartSample[] = [
+    [-1, 90], [0, 5], [1, 10], [2, -8], [3, 4], [5, 6], [6, -3], [7, 12], [8, 2], [10, 7], [11, -50],
+  ];
+  expect(minMaxBuckets(samples, 0, 10, 2)).toEqual([[0, 5], [1, 10], [2, -8], [6, -3], [7, 12], [10, 7]]);
+});
+
+test("packet or sample interruptions remain breaks inside a single bucket", () => {
+  const samples: readonly ChartSample[] = [
+    [0, 2], [1, 3], [2, null], [3, null], [6, 2], [7, 3], [9, 4],
+  ];
+  expect(minMaxBuckets(samples, 0, 10, 1)).toEqual([[0, 2], [1, 3], [2, null], [6, 2], [9, 4]]);
+  expect(sampleAt(samples, 0, 10, 1.5)).toBe(3);
+  expect(sampleAt(samples, 0, 10, 4)).toBe(null);
+  expect(sampleAt(samples, 0, 10, 6)).toBe(2);
+});
+
+test("latest readout is bounded by the visible live edge", () => {
+  const samples: readonly ChartSample[] = [[1, 8], [4.5, 0], [4.75, null], [5, 9]];
+  expect(sampleAt(samples, 3, 4.75, null)).toBe(0);
+  expect(sampleAt(samples, 4.6, 4.9, null)).toBe(null);
+});

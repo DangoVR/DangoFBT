@@ -1,0 +1,816 @@
+use std::collections::{HashMap, VecDeque};
+use std::fs::File;
+use std::io::{self, BufWriter, Write};
+use std::net::{SocketAddr, UdpSocket};
+use std::path::PathBuf;
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, Instant};
+
+use slimevr_domain::{
+    BONE_COUNT, Bone, BoneRegion, CaptureTime, ChannelIndex, EphemeralOrigin, IngressEvent,
+    LiveChannel, Point, PoseFrame, PoseTime, RawRotation, RawSample, Rotation, SessionId,
+    SkeletonProportions, TrackerHardwareMeta, TrackerIdentity, TransportOrigin, Vector, WorldSpace,
+};
+use slimevr_protocol::bvh::BvhWriter;
+use slimevr_protocol::osc::{self, OscArg, OscBundle, OscMessage, OscPacket, vrchat};
+use slimevr_protocol::vmc::{UnityBone, VmcDeviceKind, VmcFrame, VmcMessage, VmcTransform};
+use slimevr_state::BridgeTopology;
+
+use crate::runtime::Control;
+use crate::udp_server::transient;
+use crate::{EngineHandle, IngressError, IngressPort, TopologyUpdate};
+
+#[cfg(unix)]
+pub(super) use desktop_ipc::DesktopIpc;
+
+const BRIDGE_INTERVAL: Duration = Duration::from_millis(16);
+const SOURCE_TIMEOUT: Duration = Duration::from_secs(5);
+const MAX_RECORDING_FRAMES: usize = 256;
+
+#[derive(Debug, Clone, Copy)]
+pub(super) enum PoseProtocol {
+    VrChat,
+    Vmc,
+}
+
+impl PoseProtocol {
+    pub(super) const fn origin(self) -> TransportOrigin {
+        match self {
+            Self::VrChat => TransportOrigin::VrChatOsc,
+            Self::Vmc => TransportOrigin::Vmc,
+        }
+    }
+
+    pub(super) const fn thread_name(self) -> &'static str {
+        match self {
+            Self::VrChat => "slimevr-vrchat-osc",
+            Self::Vmc => "slimevr-vmc",
+        }
+    }
+
+    const fn identity(self) -> EphemeralOrigin {
+        match self {
+            Self::VrChat => EphemeralOrigin::VrChatOsc,
+            Self::Vmc => EphemeralOrigin::Vmc,
+        }
+    }
+}
+
+pub(super) struct PoseBridge {
+    protocol: PoseProtocol,
+    socket: UdpSocket,
+    output: SocketAddr,
+}
+
+impl PoseBridge {
+    pub(super) fn bind(
+        protocol: PoseProtocol,
+        input: SocketAddr,
+        output: SocketAddr,
+    ) -> io::Result<Self> {
+        let socket = UdpSocket::bind(input)?;
+        socket.set_read_timeout(Some(BRIDGE_INTERVAL))?;
+        Ok(Self {
+            protocol,
+            socket,
+            output,
+        })
+    }
+
+    pub(super) fn local_addr(&self) -> io::Result<SocketAddr> {
+        self.socket.local_addr()
+    }
+
+    pub(super) fn run(
+        self,
+        engine: EngineHandle,
+        ingress: IngressPort,
+        control: &Control,
+    ) -> io::Result<()> {
+        let (mut topology, mut updates) = engine.subscribe_topology();
+        let mut last_sequence = 0;
+        let mut next_send = Instant::now();
+        let mut peers = HashMap::new();
+        let mut rx = vec![0; 65_536];
+        let mut tx = Vec::with_capacity(8192);
+        while !control.is_stopping() {
+            match self.socket.recv_from(&mut rx) {
+                Ok((len, address)) => {
+                    let at = ingress.now();
+                    if let Ok(packet) = osc::decode(&rx[..len]) {
+                        let peer = peers
+                            .entry(address)
+                            .or_insert_with(|| PosePeer::new(self.protocol, at));
+                        if peer.ingest(at, &packet, &ingress).is_err() {
+                            break;
+                        }
+                    }
+                }
+                Err(error) if transient(&error) => {}
+                Err(error) => return Err(error),
+            }
+            if Instant::now() < next_send {
+                continue;
+            }
+            next_send = Instant::now() + BRIDGE_INTERVAL;
+            let now = ingress.now();
+            peers.retain(|_, peer| {
+                if now
+                    .0
+                    .checked_since(peer.last_seen.0)
+                    .is_some_and(|age| age >= SOURCE_TIMEOUT)
+                {
+                    if let Some(session) = peer.session {
+                        let _ = ingress.push_lifecycle(IngressEvent::SessionClosed { session });
+                    }
+                    false
+                } else {
+                    true
+                }
+            });
+            while let Some(update) = updates.poll() {
+                topology = match update {
+                    TopologyUpdate::Transition(next)
+                    | TopologyUpdate::LagResyncRequired { latest: next, .. } => next,
+                };
+            }
+            // Stage quickly, then encode and send with no pin held by the adapter.
+            let Some(frame) = engine.with_latest_pose(|frame| {
+                frame
+                    .filter(|frame| {
+                        frame.sequence != last_sequence
+                            && frame.topology_revision == topology.topology_revision
+                    })
+                    .copied()
+            }) else {
+                continue;
+            };
+            last_sequence = frame.sequence;
+            tx.clear();
+            self.encode(&frame, &topology, &mut tx)
+                .map_err(io::Error::other)?;
+            if !tx.is_empty()
+                && let Err(error) = self.socket.send_to(&tx, self.output)
+                && !(transient(&error) || error.kind() == io::ErrorKind::ConnectionRefused)
+            {
+                return Err(error);
+            }
+        }
+        Ok(())
+    }
+
+    fn encode(
+        &self,
+        frame: &PoseFrame,
+        topology: &BridgeTopology,
+        out: &mut Vec<u8>,
+    ) -> Result<(), slimevr_protocol::DecodeError> {
+        match self.protocol {
+            PoseProtocol::VrChat => {
+                if let Some(bundle) = vrchat::tracking_bundle(
+                    |bone| {
+                        let available = match bone.region() {
+                            BoneRegion::Toes => topology.active_routes[bone.index()] != 0,
+                            _ => true,
+                        };
+                        available.then_some(&frame.bones[bone.index()])
+                    },
+                    |bone| topology.active_routes[bone.index()] != 0,
+                ) {
+                    osc::encode(&OscPacket::Bundle(bundle), out)?;
+                }
+                Ok(())
+            }
+            PoseProtocol::Vmc => encode_vmc(frame, topology, out),
+        }
+    }
+}
+
+fn encode_vmc(
+    frame: &PoseFrame,
+    topology: &BridgeTopology,
+    out: &mut Vec<u8>,
+) -> Result<(), slimevr_protocol::DecodeError> {
+    let mut contents = Vec::with_capacity(UnityBone::ALL.len() + 3);
+    for (address, value) in [
+        (
+            "/VMC/Ext/T",
+            OscArg::Float(frame.solved_at.0.as_duration().as_secs_f32()),
+        ),
+        ("/VMC/Ext/OK", OscArg::Int(1)),
+    ] {
+        contents.push(OscPacket::Message(OscMessage {
+            address: address.into(),
+            args: vec![value],
+        }));
+    }
+    contents.push(OscPacket::Message(
+        VmcMessage::Root {
+            name: "root",
+            transform: VmcTransform::IDENTITY,
+        }
+        .to_osc(),
+    ));
+    for &bone in UnityBone::ALL {
+        if !bone
+            .body_parts()
+            .iter()
+            .any(|bone| topology.active_routes[bone.index()] != 0)
+        {
+            continue;
+        }
+        let mut transform = vmc_world(frame, bone);
+        if let Some(parent) = bone.parent() {
+            let parent = vmc_world(frame, parent);
+            let inverse = parent.rotation.inverse();
+            transform.position = inverse.rotate_vector(transform.position - parent.position);
+            transform.rotation = inverse * transform.rotation;
+        }
+        contents.push(OscPacket::Message(
+            VmcMessage::Bone { bone, transform }.to_osc(),
+        ));
+    }
+    osc::encode(
+        &OscPacket::Bundle(OscBundle {
+            timetag: 1,
+            contents,
+        }),
+        out,
+    )
+}
+
+fn vmc_world(frame: &PoseFrame, bone: UnityBone) -> VmcTransform {
+    let mut position = Vector::ZERO;
+    let mut rotation = Rotation::IDENTITY;
+    for (index, &part) in bone.body_parts().iter().enumerate() {
+        let state = &frame.bones[part.index()];
+        let weight = 1.0 / (index + 1) as f32;
+        position = position + ((state.head - Point::ORIGIN) - position).scale(weight);
+        rotation = rotation.slerp(state.output_orientation.into_space(), weight);
+    }
+    let adjust = match (bone.body_parts()[0], bone.body_parts()[0].region()) {
+        (Bone::LeftShoulder | Bone::RightShoulder, _) => 0.0,
+        (_, BoneRegion::LeftArm | BoneRegion::LeftHand) => std::f32::consts::FRAC_PI_2,
+        (_, BoneRegion::RightArm | BoneRegion::RightHand) => -std::f32::consts::FRAC_PI_2,
+        _ => 0.0,
+    };
+    if adjust != 0.0 {
+        rotation = rotation * Rotation::from_axis_angle(Vector::Z, adjust);
+    }
+    VmcTransform { position, rotation }
+}
+
+struct PosePeer {
+    protocol: PoseProtocol,
+    last_seen: CaptureTime,
+    session: Option<SessionId>,
+    bone_channels: [Option<LiveChannel>; BONE_COUNT],
+    names: HashMap<Box<str>, LiveChannel>,
+    vmc: Option<VmcFrame>,
+}
+
+impl PosePeer {
+    fn new(protocol: PoseProtocol, at: CaptureTime) -> Self {
+        Self {
+            protocol,
+            last_seen: at,
+            session: None,
+            bone_channels: [None; BONE_COUNT],
+            names: HashMap::new(),
+            vmc: matches!(protocol, PoseProtocol::Vmc).then(VmcFrame::new),
+        }
+    }
+
+    fn ingest(
+        &mut self,
+        at: CaptureTime,
+        packet: &OscPacket,
+        ingress: &IngressPort,
+    ) -> Result<(), IngressError> {
+        match self.protocol {
+            PoseProtocol::VrChat => walk_messages(packet, &mut |message| {
+                if let Some((name, bone, position, rotation)) = vrchat_pose(message) {
+                    self.sample(ingress, at, name, Some(bone), position, rotation)?;
+                }
+                Ok(())
+            }),
+            PoseProtocol::Vmc => {
+                let Some(mut frame) = self.vmc.take() else {
+                    return Ok(());
+                };
+                // Only accepted transforms keep this sender's session alive.
+                let mut touched = false;
+                walk_messages(packet, &mut |message| {
+                    if let Some(message) = VmcMessage::from_osc(message) {
+                        frame.update(message);
+                        touched = true;
+                    }
+                    Ok(())
+                })?;
+                if touched {
+                    for (bone, transform) in frame.world_bones(1.0) {
+                        for &part in bone.body_parts() {
+                            let channel = self.bone_channel(ingress, part)?;
+                            let [x, y, z] = transform.position.0;
+                            self.push_pose(
+                                ingress,
+                                at,
+                                channel,
+                                Point::new(x, y, z),
+                                Some(transform.rotation),
+                            )?;
+                        }
+                    }
+                    for (name, device) in frame.trackers() {
+                        let role = (device.kind == VmcDeviceKind::Hmd).then_some(Bone::Head);
+                        self.vmc_sample(ingress, at, name, role, device.transform)?;
+                    }
+                }
+                self.vmc = Some(frame);
+                Ok(())
+            }
+        }
+    }
+
+    fn bone_channel(
+        &mut self,
+        ingress: &IngressPort,
+        bone: Bone,
+    ) -> Result<LiveChannel, IngressError> {
+        if let Some(channel) = self.bone_channels[bone.index()] {
+            return Ok(channel);
+        }
+        let channel = self.register_channel(
+            ingress,
+            bone.index() as u16,
+            format!("{bone:?}").into(),
+            Some(bone),
+        )?;
+        self.bone_channels[bone.index()] = Some(channel);
+        Ok(channel)
+    }
+
+    fn vmc_sample(
+        &mut self,
+        ingress: &IngressPort,
+        at: CaptureTime,
+        name: &str,
+        role: Option<Bone>,
+        transform: VmcTransform,
+    ) -> Result<(), IngressError> {
+        let [x, y, z] = transform.position.0;
+        self.sample(
+            ingress,
+            at,
+            name,
+            role,
+            Point::new(x, y, z),
+            Some(transform.rotation),
+        )
+    }
+
+    fn sample(
+        &mut self,
+        ingress: &IngressPort,
+        at: CaptureTime,
+        name: &str,
+        role: Option<Bone>,
+        position: Point<WorldSpace>,
+        rotation: Option<Rotation<WorldSpace, WorldSpace>>,
+    ) -> Result<(), IngressError> {
+        let channel = if let Some(&channel) = self.names.get(name) {
+            channel
+        } else {
+            let Ok(index) = u16::try_from(BONE_COUNT + self.names.len()) else {
+                return Ok(());
+            };
+            let channel = self.register_channel(ingress, index, name.into(), role)?;
+            self.names.insert(name.into(), channel);
+            channel
+        };
+        self.push_pose(ingress, at, channel, position, rotation)
+    }
+
+    fn register_channel(
+        &mut self,
+        ingress: &IngressPort,
+        index: u16,
+        name: Box<str>,
+        role: Option<Bone>,
+    ) -> Result<LiveChannel, IngressError> {
+        let session = if let Some(session) = self.session {
+            session
+        } else {
+            let session = ingress.open_session()?;
+            self.session = Some(session);
+            session
+        };
+        let channel = LiveChannel {
+            session,
+            channel: ChannelIndex(index),
+        };
+        ingress.push_lifecycle(IngressEvent::TrackerRegistered {
+            channel,
+            identity: TrackerIdentity::Ephemeral {
+                origin: self.protocol.identity(),
+                name,
+            },
+            meta: TrackerHardwareMeta {
+                imu_type: 0,
+                board_type: 0,
+                mcu_type: 0,
+                firmware: "".into(),
+                intended_role: role,
+                reliable_reference: true,
+                has_mag: false,
+            },
+        })?;
+        Ok(channel)
+    }
+
+    fn push_pose(
+        &mut self,
+        ingress: &IngressPort,
+        at: CaptureTime,
+        channel: LiveChannel,
+        position: Point<WorldSpace>,
+        rotation: Option<Rotation<WorldSpace, WorldSpace>>,
+    ) -> Result<(), IngressError> {
+        self.last_seen = at;
+        match ingress.try_push_sample(
+            channel,
+            RawSample {
+                captured_at: at,
+                pose_time: PoseTime(at.0),
+                rotation: rotation.map(|value| RawRotation::from_wire_xyzw(value.xyzw())),
+                position: Some(position),
+                accel_mps2: None,
+                mag_ut: None,
+            },
+        ) {
+            Err(IngressError::QueueFull) => Ok(()),
+            result => result,
+        }
+    }
+}
+
+fn walk_messages(
+    packet: &OscPacket,
+    visit: &mut impl FnMut(&OscMessage) -> Result<(), IngressError>,
+) -> Result<(), IngressError> {
+    match packet {
+        OscPacket::Message(message) => visit(message),
+        OscPacket::Bundle(bundle) => {
+            for packet in &bundle.contents {
+                walk_messages(packet, visit)?;
+            }
+            Ok(())
+        }
+    }
+}
+
+type VrChatPose = (
+    &'static str,
+    Bone,
+    Point<WorldSpace>,
+    Option<Rotation<WorldSpace, WorldSpace>>,
+);
+
+fn vrchat_pose(message: &OscMessage) -> Option<VrChatPose> {
+    let (name, bone) = match message.address.as_str() {
+        "/tracking/vrsystem/head/pose" | vrchat::HEAD_POSITION_PATH => ("VRChat head", Bone::Head),
+        "/tracking/vrsystem/leftwrist/pose" => ("VRChat left wrist", Bone::LeftHand),
+        "/tracking/vrsystem/rightwrist/pose" => ("VRChat right wrist", Bone::RightHand),
+        _ => return None,
+    };
+    let [x, y, z, ..] = message.args.as_slice() else {
+        return None;
+    };
+    let position = Point::new(osc_number(x)?, osc_number(y)?, -osc_number(z)?);
+    if message.address == vrchat::HEAD_POSITION_PATH {
+        return Some((name, bone, position, None));
+    }
+    let [_, _, _, x, y, z, ..] = message.args.as_slice() else {
+        return None;
+    };
+    let rotation: Rotation<slimevr_domain::UnitySpace, slimevr_domain::UnitySpace> =
+        Rotation::from_euler_yxz(
+            osc_number(x)?.to_radians(),
+            osc_number(y)?.to_radians(),
+            osc_number(z)?.to_radians(),
+        );
+    let [x, y, z, w] = rotation.xyzw();
+    let mut rotation = Rotation::try_from_xyzw([-x, -y, z, w]).ok()?;
+    if matches!(bone, Bone::LeftHand | Bone::RightHand) {
+        let sign = if bone == Bone::LeftHand { -1.0 } else { 1.0 };
+        let axis = Vector::new(45.0, 45.0 * sign, 67.5 * sign);
+        rotation = rotation * Rotation::from_axis_angle(axis, axis.length().to_radians());
+    }
+    Some((name, bone, position, Some(rotation)))
+}
+
+fn osc_number(arg: &OscArg) -> Option<f32> {
+    let number = match *arg {
+        OscArg::Float(value) => value,
+        OscArg::Double(value) => value as f32,
+        OscArg::Int(value) => value as f32,
+        OscArg::Long(value) => value as f32,
+        _ => return None,
+    };
+    number.is_finite().then_some(number)
+}
+
+pub(super) struct RecordingSink {
+    queue: Arc<RecordingQueue>,
+    active: bool,
+}
+
+pub(super) struct RecordingWorker(Arc<RecordingQueue>);
+
+struct RecordingQueue {
+    pending: Mutex<RecordingPending>,
+    ready: Condvar,
+}
+
+struct RecordingPending {
+    frames: VecDeque<PoseFrame>,
+    controls: VecDeque<(u64, RecordingControl)>,
+    written_to_queue: u64,
+    closed: bool,
+}
+
+enum RecordingControl {
+    Start(PathBuf, SkeletonProportions),
+    Stop,
+    Overflow,
+}
+
+pub(super) fn recording_queue() -> (RecordingSink, RecordingWorker) {
+    let queue = Arc::new(RecordingQueue {
+        pending: Mutex::new(RecordingPending {
+            frames: VecDeque::with_capacity(MAX_RECORDING_FRAMES),
+            controls: VecDeque::new(),
+            written_to_queue: 0,
+            closed: false,
+        }),
+        ready: Condvar::new(),
+    });
+    (
+        RecordingSink {
+            queue: Arc::clone(&queue),
+            active: false,
+        },
+        RecordingWorker(queue),
+    )
+}
+
+impl RecordingSink {
+    pub(super) fn start(&mut self, path: PathBuf, proportions: SkeletonProportions) {
+        self.control(RecordingControl::Start(path, proportions));
+        self.active = true;
+    }
+
+    pub(super) fn stop(&mut self) {
+        self.control(RecordingControl::Stop);
+        self.active = false;
+    }
+
+    fn control(&self, control: RecordingControl) {
+        let mut pending = self.queue.pending.lock().expect("recording lock poisoned");
+        pending.enqueue_control(control);
+        self.queue.ready.notify_one();
+    }
+
+    pub(super) fn frame(&mut self, frame: &PoseFrame) {
+        if !self.active {
+            return;
+        }
+        let mut pending = self.queue.pending.lock().expect("recording lock poisoned");
+        if pending.frames.len() == MAX_RECORDING_FRAMES {
+            // Keep the recording's valid prefix rather than silently skipping frames.
+            pending.enqueue_control(RecordingControl::Overflow);
+            self.active = false;
+        } else {
+            pending.frames.push_back(*frame);
+            pending.written_to_queue += 1;
+        }
+        self.queue.ready.notify_one();
+    }
+}
+
+impl Drop for RecordingSink {
+    fn drop(&mut self) {
+        let mut pending = self.queue.pending.lock().expect("recording lock poisoned");
+        pending.closed = true;
+        self.queue.ready.notify_one();
+    }
+}
+
+impl RecordingPending {
+    fn enqueue_control(&mut self, control: RecordingControl) {
+        self.controls.push_back((self.written_to_queue, control));
+    }
+}
+
+impl RecordingWorker {
+    pub(super) fn run(&self) -> io::Result<()> {
+        let mut reader = RecordingFile::default();
+        let mut frames_read = 0;
+        loop {
+            let mut pending = self.0.pending.lock().expect("recording lock poisoned");
+            while pending.frames.is_empty() && pending.controls.is_empty() && !pending.closed {
+                pending = self.0.ready.wait(pending).expect("recording lock poisoned");
+            }
+            if pending
+                .controls
+                .front()
+                .is_some_and(|(after, _)| *after == frames_read)
+            {
+                let (_, control) = pending
+                    .controls
+                    .pop_front()
+                    .expect("control at the current frame boundary");
+                drop(pending);
+                reader.apply(control);
+            } else if let Some(frame) = pending.frames.pop_front() {
+                frames_read += 1;
+                drop(pending);
+                reader.frame(&frame);
+            } else {
+                break;
+            }
+        }
+        reader.finish();
+        reader.error.map_or(Ok(()), Err)
+    }
+}
+
+#[derive(Default)]
+struct RecordingFile {
+    writer: Option<BvhWriter<BufWriter<File>>>,
+    error: Option<io::Error>,
+}
+
+impl RecordingFile {
+    fn apply(&mut self, control: RecordingControl) {
+        self.finish();
+        match control {
+            RecordingControl::Start(path, proportions) => {
+                match File::create(path)
+                    .and_then(|file| BvhWriter::new(BufWriter::new(file), &proportions))
+                {
+                    Ok(writer) => self.writer = Some(writer),
+                    Err(error) => {
+                        self.error.get_or_insert(error);
+                    }
+                }
+            }
+            RecordingControl::Overflow => {
+                self.error.get_or_insert_with(|| {
+                    io::Error::other("BVH writer could not keep up with the solver")
+                });
+            }
+            RecordingControl::Stop => {}
+        }
+    }
+
+    fn frame(&mut self, frame: &PoseFrame) {
+        if let Some(writer) = &mut self.writer
+            && let Err(error) = writer.write_frame(frame)
+        {
+            self.error.get_or_insert(error);
+            self.finish();
+        }
+    }
+
+    fn finish(&mut self) {
+        if let Some(writer) = self.writer.take()
+            && let Err(error) = writer.finish().and_then(|mut output| output.flush())
+        {
+            self.error.get_or_insert(error);
+        }
+    }
+}
+
+#[cfg(unix)]
+mod desktop_ipc {
+    use std::fs;
+    use std::io::{self, Read, Write};
+    use std::os::unix::fs::FileTypeExt;
+    use std::os::unix::net::{UnixListener, UnixStream};
+    use std::path::{Path, PathBuf};
+    use std::thread;
+    use std::time::Duration;
+
+    use slimevr_protocol::ipc::{self, DESKTOP_IPC_SOCKET_NAME, FrameDecoder};
+
+    use crate::runtime::Control;
+    use crate::udp_server::transient;
+
+    struct SocketPath(PathBuf);
+
+    impl Drop for SocketPath {
+        fn drop(&mut self) {
+            let _ = fs::remove_file(&self.0);
+        }
+    }
+
+    pub(crate) struct DesktopIpc {
+        listener: UnixListener,
+        path: SocketPath,
+    }
+
+    impl DesktopIpc {
+        pub(crate) fn bind(directory: &Path) -> io::Result<Self> {
+            let path = directory.join(DESKTOP_IPC_SOCKET_NAME);
+            let listener = match UnixListener::bind(&path) {
+                Ok(listener) => listener,
+                Err(error)
+                    if error.kind() == io::ErrorKind::AddrInUse
+                        && fs::symlink_metadata(&path)
+                            .is_ok_and(|meta| meta.file_type().is_socket())
+                        && UnixStream::connect(&path).is_err_and(|error| {
+                            error.kind() == io::ErrorKind::ConnectionRefused
+                        }) =>
+                {
+                    fs::remove_file(&path)?;
+                    UnixListener::bind(&path)?
+                }
+                Err(error) => return Err(error),
+            };
+            let path = SocketPath(path);
+            listener.set_nonblocking(true)?;
+            Ok(Self { listener, path })
+        }
+
+        pub(crate) fn path(&self) -> &Path {
+            &self.path.0
+        }
+
+        pub(crate) fn run(&self, control: &Control) -> io::Result<()> {
+            let mut clients = Vec::new();
+            let mut scratch = [0; 8192];
+            while !control.is_stopping() {
+                match self.listener.accept() {
+                    Ok((stream, _)) => {
+                        stream.set_nonblocking(true)?;
+                        clients.push(Client {
+                            stream,
+                            decoder: FrameDecoder::new(),
+                            output: Vec::new(),
+                            written: 0,
+                        });
+                    }
+                    Err(error) if transient(&error) => {}
+                    Err(error) => return Err(error),
+                }
+                clients.retain_mut(|client| client.exchange(&mut scratch));
+                thread::sleep(Duration::from_millis(4));
+            }
+            Ok(())
+        }
+    }
+
+    struct Client {
+        stream: UnixStream,
+        decoder: FrameDecoder,
+        output: Vec<u8>,
+        written: usize,
+    }
+
+    impl Client {
+        fn exchange(&mut self, scratch: &mut [u8]) -> bool {
+            if self.written == self.output.len() {
+                self.output.clear();
+                self.written = 0;
+                match self.stream.read(scratch) {
+                    Ok(0) => return false,
+                    Ok(count) => {
+                        if self
+                            .decoder
+                            .push(&scratch[..count], |payload| {
+                                ipc::encode(payload, &mut self.output)
+                                    .expect("framer emitted a valid-length payload");
+                            })
+                            .is_err()
+                        {
+                            return false;
+                        }
+                    }
+                    Err(error) => return transient(&error),
+                }
+            }
+            if self.written == self.output.len() {
+                return true;
+            }
+            match self.stream.write(&self.output[self.written..]) {
+                Ok(0) => false,
+                Ok(count) => {
+                    self.written += count;
+                    true
+                }
+                Err(error) => transient(&error),
+            }
+        }
+    }
+}

@@ -108,6 +108,7 @@ pub enum EngineEffect {
     /// The sink records every solved pose after this effect until recording stops.
     BvhRecordingStarted {
         path: PathBuf,
+        proportions: slimevr_domain::SkeletonProportions,
     },
     BvhRecordingStopped,
     AutoBoneAvailability {

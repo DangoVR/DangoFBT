@@ -1,0 +1,146 @@
+import type { Bone, ChecklistStepId, ProfileEpoch } from "../../store";
+import type { SlimeFontId } from "../../themes/fonts";
+import type { SlimeThemeId } from "../../themes/presets";
+
+export interface SettingValues {
+  smoothingStrength: number;
+  predictionStrength: number;
+  skatingCorrection: boolean;
+  skatingCorrectionStrength: number;
+  floorClip: boolean;
+  footPlant: boolean;
+  toeSnap: boolean;
+  useTrackerPositions: boolean;
+  mocapMode: boolean;
+  enforceConstraints: boolean;
+  imputeSpineFromUpperToLower: number;
+  spineCurvature: number;
+  interpolateUpperLegsTwistWithLowerLegs: number;
+  magnetometer: boolean;
+  driftCompensation: boolean;
+  calibrationMode: "automatic" | "manual";
+  disconnectDelaySeconds: number;
+  trackersOverUsb: boolean;
+  fullResetDelaySeconds: number;
+  yawResetDelaySeconds: number;
+  mountingResetDelaySeconds: number;
+  yawResetSmoothSeconds: number;
+  mountingMethod: "pose" | "step";
+  armsMountingResetMode: "back" | "forward" | "side";
+  resetMountingFeet: boolean;
+  resetHmdAttitude: boolean;
+  saveMountingReset: boolean;
+  tapYawReset: boolean;
+  tapFullReset: boolean;
+  tapMountingReset: boolean;
+  tapTrackerThreshold: number;
+  themeId: SlimeThemeId;
+  font: SlimeFontId;
+  uiScalePercent: number;
+  minimizeToTray: boolean;
+  startOnBoot: boolean;
+  fastMode: boolean;
+  resetSounds: boolean;
+  resetVolumePercent: number;
+  connectedTrackersWarning: boolean;
+  discordPresence: boolean;
+  homeLayout: "cards" | "table";
+  skeletonMesh: boolean;
+  trackerDisplay: "assigned" | "all";
+  automaticRouting: boolean;
+  driverEnabled: boolean;
+  driverSendVelocity: boolean;
+  vrcEnabled: boolean;
+  vrcOscQuery: boolean;
+  vrcHost: string;
+  vrcPortIn: number;
+  vrcPortOut: number;
+  vrcSendToes: boolean;
+  vrcSendHead: boolean;
+  vmcEnabled: boolean;
+  vmcHost: string;
+  vmcPortIn: number;
+  vmcPortOut: number;
+  vmcAnchorHip: boolean;
+  vmcMirrorTracking: boolean;
+  developerMode: boolean;
+}
+
+export type SettingKey<T> = { [K in keyof SettingValues]: SettingValues[K] extends T ? K : never }[keyof SettingValues];
+export type ProfileKind = "settings" | "user";
+export type RoutingOutput = "driver" | "vrchat" | "vmc";
+export type RoutingCell = "unsupported" | "off" | "on" | "required";
+export type RoutingMatrix = Readonly<Partial<Record<Bone, Readonly<Partial<Record<RoutingOutput, RoutingCell>>>>>>;
+
+export interface VrcWarning {
+  id: string;
+  label: string;
+  current: string;
+  recommended: string;
+  valid: boolean;
+  muted: boolean;
+}
+
+export type SerialCommand = "reboot" | "factory-reset" | "calibrate" | "6-side" | "pair" | "exit" | "dfu" | "get-info" | "wifi-scan";
+export interface SerialPort {
+  id: string;
+  label: string;
+  commands: readonly SerialCommand[];
+}
+export interface SerialLine { id: string; text: string }
+export interface SerialState {
+  ports: readonly SerialPort[];
+  /** Selection is null for Auto; openedPort identifies the actual device. */
+  selection: string | null;
+  openedPort: SerialPort | null;
+  lines: readonly SerialLine[];
+}
+
+export const LOG_LEVELS = ["trace", "debug", "info", "warn", "error"] as const;
+export type LogLevel = (typeof LOG_LEVELS)[number];
+export interface LogEntry {
+  id: string;
+  timestamp: string;
+  source: string;
+  level: LogLevel;
+  message: string;
+}
+
+export interface Shortcut {
+  id: string;
+  label: string;
+  keys: readonly string[];
+  delayMs: number;
+}
+
+/** All accessors read reactive mirrors. Commands resolve only when the owner accepts them. */
+export interface SettingsBackend {
+  /** Omit a setting that the current host or platform cannot read or change. */
+  values?: () => Readonly<Partial<SettingValues>> | null;
+  set?: <K extends keyof SettingValues>(key: K, value: SettingValues[K], epoch: ProfileEpoch | null) => Promise<void>;
+  profiles?: () => Readonly<Record<ProfileKind, readonly string[]>>;
+  createProfile?: (kind: ProfileKind, name: string) => Promise<void>;
+  deleteProfile?: (kind: ProfileKind, name: string) => Promise<void>;
+  mutedChecklist?: () => readonly ChecklistStepId[];
+  setChecklistMuted?: (step: ChecklistStepId, muted: boolean) => Promise<void>;
+  shortcuts?: () => readonly Shortcut[];
+  setShortcut?: (shortcut: Shortcut) => Promise<void>;
+  /** Suspends the host's global bindings while true. */
+  setShortcutRecording?: (recording: boolean) => void;
+  routing?: () => RoutingMatrix | null;
+  setRouting?: (bones: readonly Bone[], output: RoutingOutput, enabled: boolean, epoch: ProfileEpoch | null) => Promise<void>;
+  driverBindings?: () => "connected" | "waiting" | "disabled" | "unavailable";
+  vmcAvatar?: () => string | null;
+  pickVmcAvatar?: (extensions: readonly [".vrm", ".glb"]) => Promise<string | null>;
+  setVmcAvatar?: (path: string | null, epoch: ProfileEpoch | null) => Promise<void>;
+  vrcWarnings?: () => readonly VrcWarning[] | null;
+  setVrcWarningMuted?: (id: string, muted: boolean) => Promise<void>;
+  /** Opens a 115200 baud session; stopping observation closes it. */
+  observeSerial?: (listener: (state: SerialState) => void, baud: 115200) => () => void;
+  selectSerialPort?: (port: string | null) => Promise<void>;
+  sendSerialCommand?: (port: string, command: SerialCommand) => Promise<void>;
+  logs?: () => readonly LogEntry[];
+  exportLogs?: (minimumLevel: LogLevel | null) => Promise<void>;
+  openConfigDirectory?: () => Promise<void>;
+  readRawConfig?: () => Promise<string>;
+}

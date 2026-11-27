@@ -1,0 +1,844 @@
+use std::collections::{BTreeMap, VecDeque};
+use std::fmt;
+use std::fs;
+use std::io;
+use std::net::SocketAddr;
+use std::num::{NonZeroU64, NonZeroUsize};
+#[cfg(unix)]
+use std::path::Path;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Condvar, Mutex};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
+
+use slimevr_domain::{
+    BONE_COUNT, BoneState, CaptureTime, Command, CommandError, CommandReceipt, DongleId,
+    IngressEvent, LiveChannel, MonoTime, PoseFrame, PoseTime, Revision, SessionId, TrackerKey,
+    TransportOrigin,
+};
+use slimevr_engine::{
+    Admission, AdmissionRing, AsyncOutcome, BridgeTopologyLog, EngineEffect, EngineSink,
+    OverviewCadence, OverviewCoalescer, OverviewDelta, PosePool, PoseReader, SealedAdvance,
+    TopologyCursor, TopologyRead, TrackingCore, WorldInput,
+};
+use slimevr_protocol::{DEFAULT_SOLARXR_WS_PORT, DEFAULT_UDP_TRACKER_PORT};
+use slimevr_solver::SkeletonSolver;
+use slimevr_state::{
+    BridgeTopology, ConfigStore, OverviewSnapshot, PersistentSnapshot, SettingsProfile, UserProfile,
+};
+
+use crate::{bridges, udp_server};
+
+const ADMISSION_CAPACITY: usize = 1024;
+const CONTROL_RESERVE: usize = 64;
+const TOPOLOGY_CAPACITY: NonZeroUsize = NonZeroUsize::new(128).unwrap();
+const TELEMETRY_CAPACITY: usize = 256;
+const SAVE_DEBOUNCE: Duration = Duration::from_millis(500);
+const MAX_SAVE_DELAY: Duration = Duration::from_secs(2);
+
+pub(super) type HostResult<T> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
+type Reply = Result<CommandReceipt, CommandError>;
+type Worker = JoinHandle<HostResult<()>>;
+
+/// Read-only snapshots and command submission, with no hardware injection capability.
+#[derive(Debug, Clone)]
+pub struct EngineHandle {
+    inner: Arc<EngineShared>,
+}
+
+#[derive(Debug)]
+struct EngineShared {
+    control: Arc<Control>,
+    pose: PoseReader,
+    overview: Mutex<(Revision, Arc<OverviewSnapshot>)>,
+    topology: Mutex<BridgeTopologyLog>,
+    tickets: Mutex<BTreeMap<NonZeroU64, Sender<Reply>>>,
+    telemetry: Mutex<BTreeMap<TelemetryTopic, TelemetryRing>>,
+}
+
+#[derive(Debug)]
+pub(super) struct Control {
+    epoch: Instant,
+    stopping: AtomicBool,
+    next_session: AtomicU64,
+    admission: Mutex<AdmissionState>,
+    ready: Condvar,
+    capacity: Condvar,
+}
+
+#[derive(Debug)]
+struct AdmissionState {
+    ring: AdmissionRing,
+    last_stamp: MonoTime,
+    next_ticket: NonZeroU64,
+    pending: bool,
+    solver_running: bool,
+    saver_running: bool,
+}
+
+impl AdmissionState {
+    fn accepted(&mut self, at: MonoTime) {
+        self.last_stamp = at;
+        self.pending = true;
+    }
+}
+
+impl Control {
+    fn now(&self) -> MonoTime {
+        MonoTime::from_elapsed(self.epoch.elapsed())
+    }
+
+    pub(super) fn is_stopping(&self) -> bool {
+        self.stopping.load(Ordering::Relaxed)
+    }
+
+    fn stop(&self) {
+        let _state = self.admission.lock().expect("admission lock poisoned");
+        self.stopping.store(true, Ordering::Relaxed);
+        self.ready.notify_one();
+        self.capacity.notify_all();
+    }
+
+    fn admit(&self, mut input: WorldInput, completing_save: bool) -> Result<(), IngressError> {
+        let mut state = self.admission.lock().expect("admission lock poisoned");
+        loop {
+            if !state.solver_running || (!completing_save && self.is_stopping()) {
+                return Err(IngressError::Closed);
+            }
+            match state.ring.admit(self.now(), input) {
+                Ok(Admission::Accepted(stamp)) => {
+                    state.accepted(stamp.at);
+                    self.ready.notify_one();
+                    return Ok(());
+                }
+                Ok(Admission::SampleDropped) => return Err(IngressError::QueueFull),
+                Err(full) => {
+                    input = full.into_input();
+                    state = self.capacity.wait(state).expect("admission lock poisoned");
+                }
+            }
+        }
+    }
+}
+
+/// The result of one accepted command submission.
+#[derive(Debug)]
+pub struct CommandTicket {
+    reply: Receiver<Reply>,
+}
+
+impl CommandTicket {
+    /// Waits until the solver applies or rejects the command.
+    pub fn wait_blocking(self) -> Reply {
+        self.reply.recv().unwrap_or(Err(CommandError::ShuttingDown))
+    }
+}
+
+impl EngineHandle {
+    /// Borrows the latest solved pose without blocking the solver. Stage needed data promptly.
+    pub fn with_latest_pose<R>(&self, f: impl FnOnce(Option<&PoseFrame>) -> R) -> R {
+        let pose = self.inner.pose.pin_latest();
+        f(pose.as_deref().filter(|frame| frame.sequence != 0))
+    }
+
+    /// Returns the most recently published overview snapshot.
+    #[must_use]
+    pub fn latest_overview(&self) -> OverviewSnapshot {
+        let snapshot = self.overview().1;
+        (*snapshot).clone()
+    }
+
+    fn overview(&self) -> (Revision, Arc<OverviewSnapshot>) {
+        let overview = self.inner.overview.lock().expect("overview lock poisoned");
+        (overview.0, Arc::clone(&overview.1))
+    }
+
+    /// Queues a command without waiting for application or disk persistence.
+    pub fn submit_command(&self, command: Command) -> Result<CommandTicket, CommandError> {
+        let control = &self.inner.control;
+        let mut state = control.admission.lock().expect("admission lock poisoned");
+        if !state.solver_running || control.is_stopping() {
+            return Err(CommandError::ShuttingDown);
+        }
+        let ticket_id = state.next_ticket;
+        let input = WorldInput::Command { ticket_id, command };
+        let Ok(Admission::Accepted(stamp)) = state.ring.admit(control.now(), input) else {
+            return Err(CommandError::Busy);
+        };
+        let (sender, reply) = mpsc::channel();
+        self.inner
+            .tickets
+            .lock()
+            .expect("ticket lock poisoned")
+            .insert(ticket_id, sender);
+        state.next_ticket = ticket_id
+            .checked_add(1)
+            .expect("command ticket IDs exhausted");
+        state.accepted(stamp.at);
+        control.ready.notify_one();
+        Ok(CommandTicket { reply })
+    }
+
+    /// Queues a command without waiting for application or disk persistence.
+    pub fn submit(&self, command: Command) -> Result<CommandTicket, CommandError> {
+        self.submit_command(command)
+    }
+
+    /// Starts a subscriber-relative stream with the next poll delivering a full baseline.
+    #[must_use]
+    pub fn subscribe_overview(&self, cadence: OverviewCadence) -> OverviewSubscription {
+        OverviewSubscription {
+            engine: self.clone(),
+            coalescer: OverviewCoalescer::new(cadence),
+        }
+    }
+
+    /// Takes an atomic baseline and starts reading topology transitions strictly after it.
+    #[must_use]
+    pub fn subscribe_topology(&self) -> (BridgeTopology, TopologySubscription) {
+        let topology = self.inner.topology.lock().expect("topology lock poisoned");
+        let (initial, cursor) = topology.subscribe();
+        (
+            initial.clone(),
+            TopologySubscription {
+                engine: self.clone(),
+                cursor,
+            },
+        )
+    }
+
+    /// Appends retained samples, advances the cursor, and returns the number overwritten.
+    pub fn read_telemetry_ring(
+        &self,
+        topic: &TelemetryTopic,
+        cursor: &mut u64,
+        out: &mut Vec<TelemetrySample>,
+    ) -> u32 {
+        let rings = self
+            .inner
+            .telemetry
+            .lock()
+            .expect("telemetry lock poisoned");
+        let Some(ring) = rings.get(topic) else {
+            return 0;
+        };
+        let oldest = ring.next - ring.samples.len() as u64;
+        let skipped = oldest.saturating_sub(*cursor);
+        if *cursor < ring.next {
+            let start = cursor.saturating_sub(oldest) as usize;
+            out.extend(ring.samples.range(start..).cloned());
+            *cursor = ring.next;
+        }
+        u32::try_from(skipped).unwrap_or(u32::MAX)
+    }
+}
+
+/// An independently paced overview reader. Dropping it ends the subscription.
+#[derive(Debug)]
+pub struct OverviewSubscription {
+    engine: EngineHandle,
+    coalescer: OverviewCoalescer,
+}
+
+impl OverviewSubscription {
+    /// Reads changes since the last delivery, if any are due now.
+    pub fn poll(&mut self) -> Option<OverviewDelta> {
+        let (revision, snapshot) = self.engine.overview();
+        self.coalescer
+            .poll(self.engine.inner.control.now(), revision, || {
+                (*snapshot).clone()
+            })
+    }
+
+    /// Changes the delivery cadence without resetting the subscriber baseline.
+    pub fn set_cadence(&mut self, cadence: OverviewCadence) {
+        self.coalescer.set_cadence(cadence);
+    }
+}
+
+/// Owned event from the ordered topology log.
+#[derive(Debug)]
+pub enum TopologyUpdate {
+    Transition(BridgeTopology),
+    LagResyncRequired { missed: u64, latest: BridgeTopology },
+}
+
+/// Ordered topology changes since the associated subscription baseline.
+#[derive(Debug)]
+pub struct TopologySubscription {
+    engine: EngineHandle,
+    cursor: TopologyCursor,
+}
+
+impl TopologySubscription {
+    /// Consumes one transition, or returns a replacement baseline if history was overwritten.
+    pub fn poll(&mut self) -> Option<TopologyUpdate> {
+        let topology = self
+            .engine
+            .inner
+            .topology
+            .lock()
+            .expect("topology lock poisoned");
+        match topology.read(&mut self.cursor)? {
+            TopologyRead::Transition(next) => Some(TopologyUpdate::Transition(next.clone())),
+            TopologyRead::LagResyncRequired { missed, latest } => {
+                Some(TopologyUpdate::LagResyncRequired {
+                    missed,
+                    latest: latest.clone(),
+                })
+            }
+        }
+    }
+}
+
+/// Identifies one bounded telemetry stream.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub enum TelemetryTopic {
+    TrackerImu(TrackerKey),
+    DongleRadio(DongleId),
+    ServerLogs,
+    SerialConsole(Box<str>),
+}
+
+/// One display-oriented measurement or console line.
+#[derive(Debug, Clone)]
+pub enum TelemetrySample {
+    Imu {
+        t_ms: f64,
+        accel: [f32; 3],
+        euler_deg: [f32; 3],
+    },
+    Radio {
+        t_ms: f64,
+        rssi_dbm: i16,
+        loss_pct: f32,
+    },
+    Line {
+        t_ms: f64,
+        text: Box<str>,
+    },
+}
+
+#[derive(Debug)]
+struct TelemetryRing {
+    samples: VecDeque<TelemetrySample>,
+    next: u64,
+}
+
+/// Failure to enqueue a hardware input.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IngressError {
+    QueueFull,
+    Closed,
+}
+
+impl fmt::Display for IngressError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::QueueFull => f.write_str("sample ingress lane is full"),
+            Self::Closed => f.write_str("engine ingress closed"),
+        }
+    }
+}
+
+impl std::error::Error for IngressError {}
+
+/// Hardware and pose-bridge input capability for one transport origin.
+#[derive(Debug, Clone)]
+pub struct IngressPort {
+    inner: Arc<EngineShared>,
+    origin: TransportOrigin,
+}
+
+impl IngressPort {
+    /// Captures monotonic arrival time relative to the server epoch.
+    #[must_use]
+    pub fn now(&self) -> CaptureTime {
+        CaptureTime(self.inner.control.now())
+    }
+
+    /// Opens a session with a runtime-unique ID and this port's transport origin.
+    pub fn open_session(&self) -> Result<SessionId, IngressError> {
+        let id = self
+            .inner
+            .control
+            .next_session
+            .fetch_add(1, Ordering::Relaxed);
+        let session = SessionId(NonZeroU64::new(id).expect("transport session IDs exhausted"));
+        self.push_lifecycle(IngressEvent::SessionOpened {
+            session,
+            origin: self.origin,
+        })?;
+        Ok(session)
+    }
+
+    /// Queues a sample without waiting for space in the bounded sample lane.
+    pub fn try_push_sample(
+        &self,
+        channel: LiveChannel,
+        sample: slimevr_domain::RawSample,
+    ) -> Result<(), IngressError> {
+        self.inner.control.admit(
+            WorldInput::Ingress(IngressEvent::Sample { channel, sample }),
+            false,
+        )
+    }
+
+    /// Queues a reliable event, applying backpressure rather than losing it when full.
+    pub fn push_lifecycle(&self, mut event: IngressEvent) -> Result<(), IngressError> {
+        if let IngressEvent::SessionOpened { origin, .. } = &mut event {
+            *origin = self.origin;
+        }
+        self.inner.control.admit(WorldInput::Ingress(event), false)
+    }
+
+    /// Adds one measurement to the bounded, read-side telemetry history.
+    pub fn publish_telemetry(&self, topic: TelemetryTopic, sample: TelemetrySample) {
+        let mut rings = self
+            .inner
+            .telemetry
+            .lock()
+            .expect("telemetry lock poisoned");
+        let ring = rings.entry(topic).or_insert_with(|| TelemetryRing {
+            samples: VecDeque::with_capacity(TELEMETRY_CAPACITY),
+            next: 0,
+        });
+        if ring.samples.len() == TELEMETRY_CAPACITY {
+            ring.samples.pop_front();
+        }
+        ring.samples.push_back(sample);
+        ring.next += 1;
+    }
+}
+
+/// Startup configuration. UDP port zero requests an OS-assigned port.
+#[derive(Debug, Clone)]
+pub struct HostOptions {
+    pub config_dir: PathBuf,
+    pub udp_tracker_port: u16,
+    pub solarxr_ws_port: Option<u16>,
+    pub enable_desktop_ipc: bool,
+}
+
+impl HostOptions {
+    /// Returns the conventional desktop ports and enables desktop IPC.
+    #[must_use]
+    pub fn desktop_default(config_dir: PathBuf) -> Self {
+        Self {
+            config_dir,
+            udp_tracker_port: DEFAULT_UDP_TRACKER_PORT,
+            solarxr_ws_port: Some(DEFAULT_SOLARXR_WS_PORT),
+            enable_desktop_ipc: true,
+        }
+    }
+}
+
+/// Owns all live server workers and drains them on shutdown.
+#[derive(Debug)]
+pub struct RunningServer {
+    handle: EngineHandle,
+    udp_addr: SocketAddr,
+    #[cfg(unix)]
+    ipc_path: Option<PathBuf>,
+    workers: Vec<Worker>,
+}
+
+impl RunningServer {
+    /// Loads configuration, binds enabled transports, and starts tracking.
+    pub fn start(options: HostOptions) -> HostResult<Self> {
+        let store = ConfigStore::new(&options.config_dir);
+        let snapshot = store.load()?;
+        let bones = [BoneState::DEFAULT; BONE_COUNT];
+        let mut core = TrackingCore::with_snapshot(SkeletonSolver::new(bones), &snapshot);
+        load_profiles(
+            &options.config_dir,
+            "settings",
+            SettingsProfile::from_json,
+            |id, profile| {
+                core.register_settings_profile(id, profile);
+            },
+        )?;
+        load_profiles(
+            &options.config_dir,
+            "user",
+            UserProfile::from_json,
+            |id, profile| {
+                core.register_user_profile(id, profile);
+            },
+        )?;
+
+        let udp = udp_server::bind(options.udp_tracker_port)?;
+        let udp_addr = udp.local_addr()?;
+        #[cfg(unix)]
+        let ipc = options
+            .enable_desktop_ipc
+            .then(|| bridges::DesktopIpc::bind(&options.config_dir))
+            .transpose()?;
+
+        let overview = core.project_overview();
+        let pose = PosePool::new(PoseFrame {
+            sequence: 0,
+            profile_epoch: overview.profile_epoch,
+            topology_revision: core.topology_log().latest().topology_revision,
+            solved_at: PoseTime(MonoTime::ZERO),
+            bones,
+            head_position: None,
+        });
+        let control = Arc::new(Control {
+            epoch: Instant::now(),
+            stopping: AtomicBool::new(false),
+            next_session: AtomicU64::new(1),
+            admission: Mutex::new(AdmissionState {
+                ring: AdmissionRing::new(ADMISSION_CAPACITY, CONTROL_RESERVE),
+                last_stamp: MonoTime::ZERO,
+                next_ticket: NonZeroU64::MIN,
+                pending: false,
+                solver_running: true,
+                saver_running: true,
+            }),
+            ready: Condvar::new(),
+            capacity: Condvar::new(),
+        });
+        let handle = EngineHandle {
+            inner: Arc::new(EngineShared {
+                control: Arc::clone(&control),
+                pose: pose.reader(),
+                overview: Mutex::new((core.overview_revision(), Arc::new(overview))),
+                topology: Mutex::new(BridgeTopologyLog::new(
+                    TOPOLOGY_CAPACITY,
+                    core.topology_log().latest().clone(),
+                )),
+                telemetry: Mutex::new(BTreeMap::new()),
+                tickets: Mutex::new(BTreeMap::new()),
+            }),
+        };
+        let mut server = Self {
+            handle,
+            udp_addr,
+            #[cfg(unix)]
+            ipc_path: ipc.as_ref().map(|ipc| ipc.path().to_owned()),
+            workers: Vec::with_capacity(5),
+        };
+        let (saves, jobs) = mpsc::channel();
+        let (bvh, recorder) = bridges::recording_queue();
+        let solver = SolverSink {
+            inner: Arc::clone(&server.handle.inner),
+            pose,
+            saves: Some(saves),
+            bvh,
+        };
+        let save_control = Arc::clone(&control);
+        server.spawn("slimevr-config", move || {
+            run_saver(store, jobs, save_control)
+        })?;
+        server.spawn("slimevr-bvh", move || recorder.run().map_err(Into::into))?;
+        server.spawn("slimevr-solver", move || run_solver(core, solver))?;
+        let udp_ingress = server.mint_ingress(TransportOrigin::Udp);
+        server.spawn("slimevr-udp", move || {
+            udp_server::run(udp, udp_ingress, &control).map_err(Into::into)
+        })?;
+        #[cfg(unix)]
+        if let Some(ipc) = ipc {
+            let control = Arc::clone(&server.handle.inner.control);
+            server.spawn("slimevr-ipc", move || ipc.run(&control).map_err(Into::into))?;
+        }
+        Ok(server)
+    }
+
+    /// A read and command handle that may outlive the running server.
+    #[must_use]
+    pub fn handle(&self) -> EngineHandle {
+        self.handle.clone()
+    }
+
+    /// Grants a driver or bidirectional bridge permission to submit samples and lifecycle events.
+    #[must_use]
+    pub fn mint_ingress(&self, origin: TransportOrigin) -> IngressPort {
+        IngressPort {
+            inner: Arc::clone(&self.handle.inner),
+            origin,
+        }
+    }
+
+    /// Returns the listener address, including the selected port when configured with zero.
+    #[must_use]
+    pub const fn udp_local_addr(&self) -> SocketAddr {
+        self.udp_addr
+    }
+
+    /// The bound `SlimeVRRpc` path, when desktop IPC is enabled.
+    #[cfg(unix)]
+    #[must_use]
+    pub fn ipc_path(&self) -> Option<&Path> {
+        self.ipc_path.as_deref()
+    }
+
+    /// Adds a VRChat input listener and pose sender. Returns the bound input address.
+    pub fn start_vrchat_osc(
+        &mut self,
+        input: SocketAddr,
+        output: SocketAddr,
+    ) -> HostResult<SocketAddr> {
+        self.start_pose_bridge(bridges::PoseProtocol::VrChat, input, output)
+    }
+
+    /// Adds a VMC input listener and pose sender. Returns the bound input address.
+    pub fn start_vmc(&mut self, input: SocketAddr, output: SocketAddr) -> HostResult<SocketAddr> {
+        self.start_pose_bridge(bridges::PoseProtocol::Vmc, input, output)
+    }
+
+    fn start_pose_bridge(
+        &mut self,
+        protocol: bridges::PoseProtocol,
+        input: SocketAddr,
+        output: SocketAddr,
+    ) -> HostResult<SocketAddr> {
+        let bridge = bridges::PoseBridge::bind(protocol, input, output)?;
+        let local_addr = bridge.local_addr()?;
+        let handle = self.handle();
+        let ingress = self.mint_ingress(protocol.origin());
+        let control = Arc::clone(&self.handle.inner.control);
+        self.spawn(protocol.thread_name(), move || {
+            bridge.run(handle, ingress, &control).map_err(Into::into)
+        })?;
+        Ok(local_addr)
+    }
+
+    /// Stops admission, completes accepted commands, and joins all workers after flushing output.
+    pub fn shutdown(mut self) -> HostResult<()> {
+        self.stop()
+    }
+
+    fn spawn(
+        &mut self,
+        name: &str,
+        work: impl FnOnce() -> HostResult<()> + Send + 'static,
+    ) -> io::Result<()> {
+        self.workers
+            .push(thread::Builder::new().name(name.into()).spawn(work)?);
+        Ok(())
+    }
+
+    fn stop(&mut self) -> HostResult<()> {
+        if self.workers.is_empty() {
+            return Ok(());
+        }
+        self.handle.inner.control.stop();
+        let mut result = Ok(());
+        for worker in self.workers.drain(..) {
+            let name = worker
+                .thread()
+                .name()
+                .unwrap_or("slimevr worker")
+                .to_owned();
+            let status = worker
+                .join()
+                .unwrap_or_else(|_| Err(io::Error::other(format!("{name} panicked")).into()));
+            if result.is_ok() {
+                result = status;
+            }
+        }
+        result
+    }
+}
+
+impl Drop for RunningServer {
+    fn drop(&mut self) {
+        let _ = self.stop();
+    }
+}
+
+fn load_profiles<T, E>(
+    root: &std::path::Path,
+    directory: &str,
+    parse: impl Fn(&str) -> Result<T, E>,
+    mut register: impl FnMut(String, T),
+) -> io::Result<()> {
+    for entry in fs::read_dir(root.join(directory))? {
+        let path = entry?.path();
+        if path
+            .extension()
+            .is_some_and(|extension| extension == "json")
+            && let Some(name) = path.file_stem().and_then(|stem| stem.to_str())
+            && !name.is_empty()
+            && name != "."
+            && name != ".."
+            && !name.contains(['/', '\\', '\0', ':'])
+            && let Ok(raw) = fs::read_to_string(&path)
+            && let Ok(profile) = parse(&raw)
+        {
+            register(name.to_owned(), profile);
+        }
+    }
+    Ok(())
+}
+
+struct SolverSink {
+    inner: Arc<EngineShared>,
+    pose: PosePool,
+    saves: Option<Sender<PersistentSnapshot>>,
+    bvh: bridges::RecordingSink,
+}
+
+impl EngineSink for SolverSink {
+    fn on_pose_solved(&mut self, frame: &PoseFrame) {
+        self.pose.publish(frame);
+    }
+
+    fn on_bvh_frame(&mut self, frame: &PoseFrame) {
+        self.bvh.frame(frame);
+    }
+
+    fn on_effect(&mut self, effect: EngineEffect) {
+        match effect {
+            EngineEffect::CommandReply { ticket_id, result } => {
+                if let Some(sender) = self
+                    .inner
+                    .tickets
+                    .lock()
+                    .expect("ticket lock poisoned")
+                    .remove(&ticket_id)
+                {
+                    let _ = sender.send(result);
+                }
+            }
+            EngineEffect::ScheduleSave { snapshot, .. } => {
+                if let Some(saves) = &self.saves {
+                    let _ = saves.send(snapshot);
+                }
+            }
+            EngineEffect::TopologyChanged(topology) => self
+                .inner
+                .topology
+                .lock()
+                .expect("topology lock poisoned")
+                .publish(topology),
+            EngineEffect::BvhRecordingStarted { path, proportions } => {
+                self.bvh.start(path, proportions)
+            }
+            EngineEffect::BvhRecordingStopped => self.bvh.stop(),
+            _ => {}
+        }
+    }
+}
+
+struct SolverExit(Arc<EngineShared>);
+
+impl Drop for SolverExit {
+    fn drop(&mut self) {
+        let control = &self.0.control;
+        let mut state = control.admission.lock().expect("admission lock poisoned");
+        state.solver_running = false;
+        self.0.tickets.lock().expect("ticket lock poisoned").clear();
+        control.capacity.notify_all();
+    }
+}
+
+fn run_solver(mut core: TrackingCore, mut sink: SolverSink) -> HostResult<()> {
+    let _exit = SolverExit(Arc::clone(&sink.inner));
+    let inner = Arc::clone(&sink.inner);
+    let control = &inner.control;
+    let mut events = Vec::with_capacity(ADMISSION_CAPACITY);
+    let mut wake_at = MonoTime::ZERO;
+    let mut overview_due = MonoTime::ZERO;
+    let mut overview_revision = core.overview_revision();
+    loop {
+        let (horizon, stopping, saver_running) = {
+            let mut state = control.admission.lock().expect("admission lock poisoned");
+            while !state.pending
+                && (!control.is_stopping() || (sink.saves.is_none() && state.saver_running))
+                && let Some(delay) = wake_at
+                    .checked_since(control.now())
+                    .filter(|delay| !delay.is_zero())
+            {
+                (state, _) = control
+                    .ready
+                    .wait_timeout(state, delay)
+                    .expect("admission lock poisoned");
+            }
+            let horizon = control.now().max(state.last_stamp);
+            state.ring.seal_into(horizon, &mut events);
+            if std::mem::take(&mut state.pending) {
+                control.capacity.notify_all();
+            }
+            (horizon, control.is_stopping(), state.saver_running)
+        };
+        core.advance(
+            SealedAdvance {
+                horizon,
+                events: &events,
+            },
+            &mut sink,
+        );
+        wake_at = core.next_deadline();
+        let revision = core.overview_revision();
+        if revision != overview_revision {
+            if horizon >= overview_due || stopping {
+                let snapshot = Arc::new(core.project_overview());
+                *inner.overview.lock().expect("overview lock poisoned") = (revision, snapshot);
+                overview_revision = revision;
+                overview_due = MonoTime::from_elapsed(
+                    horizon.as_duration() + OverviewCadence::Fast.interval(),
+                );
+            } else {
+                wake_at = wake_at.min(overview_due);
+            }
+        }
+        if stopping {
+            drop(sink.saves.take());
+            if !saver_running {
+                return Ok(());
+            }
+        }
+    }
+}
+
+struct SaverExit(Arc<Control>);
+
+impl Drop for SaverExit {
+    fn drop(&mut self) {
+        let mut state = self.0.admission.lock().expect("admission lock poisoned");
+        state.saver_running = false;
+        self.0.ready.notify_one();
+    }
+}
+
+fn run_saver(
+    store: ConfigStore,
+    jobs: Receiver<PersistentSnapshot>,
+    control: Arc<Control>,
+) -> HostResult<()> {
+    let _exit = SaverExit(Arc::clone(&control));
+    let mut error = None;
+    let mut carried = None;
+    while let Some(mut snapshot) = carried.take().or_else(|| jobs.recv().ok()) {
+        let cap = Instant::now() + MAX_SAVE_DELAY;
+        let mut due = Instant::now() + SAVE_DEBOUNCE;
+        while let Ok(next) = jobs.recv_timeout(due.saturating_duration_since(Instant::now())) {
+            if snapshot.global().selected_settings_profile
+                != next.global().selected_settings_profile
+                || snapshot.global().selected_user_profile != next.global().selected_user_profile
+                || Instant::now() >= cap
+            {
+                carried = Some(next);
+                break;
+            }
+            snapshot = next;
+            due = (Instant::now() + SAVE_DEBOUNCE).min(cap);
+        }
+        let result = store.save(&snapshot);
+        let _ = control.admit(
+            WorldInput::AsyncCompleted(AsyncOutcome::ConfigSaved {
+                durable_revision: snapshot.revision(),
+                ok: result.is_ok(),
+            }),
+            true,
+        );
+        if let Err(failure) = result {
+            error.get_or_insert(failure);
+        }
+    }
+    error.map_or(Ok(()), |error| Err(error.into()))
+}

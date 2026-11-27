@@ -351,6 +351,10 @@ impl World {
         &self.topology
     }
 
+    pub(crate) fn skeleton_proportions(&self) -> slimevr_domain::SkeletonProportions {
+        profile_proportions(&self.user)
+    }
+
     pub(crate) fn apply(
         &mut self,
         event: &StampedWorldInput,
