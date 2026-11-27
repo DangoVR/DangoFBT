@@ -19,7 +19,8 @@ interface SettingsForm extends SettingsAction {
   value: <K extends keyof SettingValues>(key: K) => SettingValues[K] | undefined;
   editable: <K extends keyof SettingValues>(key: K) => boolean;
   disabled: <K extends keyof SettingValues>(key: K) => boolean;
-  set: <K extends keyof SettingValues>(key: K, value: SettingValues[K]) => void;
+  unavailableLabel: () => string;
+  set: <K extends keyof SettingValues>(key: K, value: SettingValues[K], apply?: () => void) => void;
 }
 
 export function createAction(): SettingsAction {
@@ -47,13 +48,18 @@ export function createSettingsForm(props: SettingsFormProps): SettingsForm {
   const value = <K extends keyof SettingValues>(key: K) => props.settings?.values?.()?.[key];
   const editable = <K extends keyof SettingValues>(key: K) => !!props.settings?.set && value(key) !== undefined;
   const disabled = <K extends keyof SettingValues>(key: K) => !editable(key) || action.pending();
-  const set = <K extends keyof SettingValues>(key: K, next: SettingValues[K]) => {
-    const backend = props.settings;
-    if (!backend?.set || disabled(key) || value(key) === next) return;
+  const set = <K extends keyof SettingValues>(key: K, next: SettingValues[K], apply?: () => void) => {
+    if (action.pending()) return;
+    const save = props.settings?.set;
+    const current = value(key);
+    if (!apply && (!save || current === undefined || current === next)) return;
     const epoch = props.store.profileEpoch();
-    void action.run(() => backend.set!(key, next, epoch));
+    void action.run(async () => {
+      if (save && current !== undefined && current !== next) await save(key, next, epoch);
+      apply?.();
+    });
   };
-  return { ...action, value, editable, disabled, set };
+  return { ...action, value, editable, disabled, set, unavailableLabel: () => props.store.t("settings-driver-status-badge-unavailable") };
 }
 
 export function SettingsGroup(props: { title: string; description?: string; children?: JSX.Element }) {
@@ -129,7 +135,7 @@ export function SettingSelect<K extends SettingKey<string>>(props: {
   return (
     <SettingsField label={props.label}>
       <Select class="w-48" accessibilityLabel={props.label} value={props.form.value(props.name) ?? null} items={[...props.items]}
-        placeholder="Unavailable" disabled={props.disabled || props.form.disabled(props.name)}
+        placeholder={props.form.unavailableLabel()} disabled={props.disabled || props.form.disabled(props.name)}
         onChange={({ value }) => {
           const selected = props.items.find((item) => item.value === value);
           if (selected) props.form.set(props.name, selected.value);

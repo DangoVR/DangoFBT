@@ -232,6 +232,7 @@ mod tests {
                 origin: EphemeralOrigin::Vmc,
                 name: "T".into(),
             },
+            dongle_id: None,
             assigned_bone: None,
             status: TrackerStatus::Active(ActiveStatus::Ok),
             tps: 0,
@@ -240,7 +241,11 @@ mod tests {
             temp_c: None,
             rssi_dbm: None,
             ping_ms: None,
+            rotation_deg: None,
+            accel_mps2: None,
+            packet_loss_pct: None,
             stay_aligned_yaw_deg: None,
+            stay_aligned_locked: false,
         }]);
         state.dongles = Box::new([DongleSummary {
             id: id.clone(),

@@ -35,6 +35,7 @@ export interface SettingValues {
   tapMountingReset: boolean;
   tapTrackerThreshold: number;
   themeId: SlimeThemeId;
+  locale: string;
   font: SlimeFontId;
   uiScalePercent: number;
   minimizeToTray: boolean;

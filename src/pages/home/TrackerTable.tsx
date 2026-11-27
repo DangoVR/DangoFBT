@@ -1,8 +1,8 @@
 import { cleanup, computed, LayoutAnimation, reduceMotion, Scroll, signal, Text, View, type JSX } from "nsh";
 import { dongleRoute, trackerRoute, type AppRouter, type EngineStore, type TrackerKeyId } from "../../store";
-import { Button, Dialog, Icon, IconButton, Tooltip, type IconName } from "../../ui";
-import { TimeSeriesChart, type ChartSeries } from "../charts/TimeSeriesChart";
-import { TrackerCard, TrackerIdentityCell, trackerBatteryPercent, trackerName, type TrackerCardProps, type TrackerDetailsLookup } from "./TrackerCard";
+import { Button, Dialog, Icon, IconButton, Tooltip, type IconName, type IconTone } from "../../ui";
+import { TimeSeriesChart, type ChartSeries } from "../charts";
+import { formatPacketLoss, formatTrackerVector, TrackerCard, TrackerIdentityCell, trackerBatteryPercent, trackerName, type TrackerCardProps, type TrackerDetailsLookup } from "./TrackerCard";
 
 export type TrackerLayout = "cards" | "table";
 
@@ -26,7 +26,7 @@ export interface TrackerTableProps {
 const columns = {
   name: { label: "tracker-table-column-name", lane: "min-w-36 flex-1" },
   battery: { label: "tracker-table-column-battery", lane: "w-24 shrink-0" },
-  signal: { label: "tracker-table-column-ping", lane: "w-28 shrink-0" },
+  signal: { label: "tracker-table-column-signal", lane: "w-28 shrink-0" },
   tps: { label: "tracker-table-column-tps", lane: "w-12 shrink-0" },
   rotation: { label: "tracker-table-column-rotation", lane: "w-36 shrink-0" },
   temperature: { label: "tracker-table-column-temperature", lane: "w-16 shrink-0" },
@@ -39,14 +39,10 @@ const groupInset = "ml-3.5 border-l pl-2";
 const groupInsetWidth = 23; // 14pt margin + 1pt guide + 8pt padding.
 const missing = "—";
 
-function formatVector(vector: readonly [number, number, number] | undefined) {
-  return vector?.map((value) => value.toFixed(2)).join(" / ") ?? missing;
-}
-
-function LinkMetric(props: { lane: string; icon: IconName; primary?: string | null; secondary?: string | null }) {
+function LinkMetric(props: { lane: string; icon: IconName; tone?: IconTone; accessibleIconLabel?: string; primary?: string | null; secondary?: string | null }) {
   return (
     <View class={`${props.lane} flex-row items-center gap-1.5`}>
-      <Icon name={props.icon} size={14} tone="muted-foreground" />
+      <Icon name={props.icon} size={14} tone={props.tone ?? "muted-foreground"} accessibilityLabel={props.accessibleIconLabel} />
       <View class="min-w-0">
         <Text class="text-xs tabular-nums text-foreground">{props.primary ?? props.secondary ?? missing}</Text>
         <If when={props.primary != null && props.secondary != null}>
@@ -59,10 +55,7 @@ function LinkMetric(props: { lane: string; icon: IconName; primary?: string | nu
 
 function TrackerTableRow(props: TrackerCardProps) {
   const details = computed(() => props.trackerDetails?.(props.trackerKey));
-  const packetLoss = computed(() => {
-    const loss = details()?.packetLoss;
-    return loss == null ? null : `${(loss * 100).toFixed(1)}%`;
-  });
+  const packetLoss = computed(() => formatPacketLoss(props.store.tracker(props.trackerKey)?.packetLossPct ?? details()?.packetLoss));
   return (
     <If when={props.store.tracker(props.trackerKey)}>
       {(row) => (
@@ -88,11 +81,13 @@ function TrackerTableRow(props: TrackerCardProps) {
             ].filter(Boolean).join(" · ") || null}
           />
           <Text class={`${columns.tps.lane} text-xs tabular-nums`}>{row().tps}</Text>
-          <Text class={`${columns.rotation.lane} text-xs tabular-nums`}>{formatVector(details()?.rotationDeg)}</Text>
+          <Text class={`${columns.rotation.lane} text-xs tabular-nums`}>{formatTrackerVector(row().rotationDeg ?? details()?.rotationDeg, 1) ?? missing}</Text>
           <Text class={`${columns.temperature.lane} text-xs tabular-nums`}>{row().tempC?.toFixed(1) ?? missing}</Text>
-          <Text class={`${columns.acceleration.lane} text-xs tabular-nums`}>{formatVector(details()?.accelerationMps2)}</Text>
+          <Text class={`${columns.acceleration.lane} text-xs tabular-nums`}>{formatTrackerVector(row().accelMps2 ?? details()?.accelerationMps2, 2) ?? missing}</Text>
           <LinkMetric
             lane={columns.stayAligned.lane} icon="lock"
+            tone={row().stayAlignedLocked ? "success" : "muted-foreground"}
+            accessibleIconLabel={row().stayAlignedLocked ? props.store.t("tracker-stay_aligned-locked") : undefined}
             primary={row().stayAlignedYawDeg == null ? null : `${row().stayAlignedYawDeg?.toFixed(1)}°`}
           />
         </Button>
@@ -110,14 +105,18 @@ type GroupProps = Pick<TrackerTableProps, "store" | "router" | "trackerDetails">
 };
 
 const plotColors = ["assign-left", "success", "destructive", "warning"] as const;
+type RadioSeries = Omit<ChartSeries, "label"> & { trackerName: string; labelKey: string };
 
 function GroupRadioChart(props: Pick<GroupProps, "store" | "group" | "trackerDetails">) {
-  const history = signal<{ endMs: number; series: ChartSeries[] }>({ endMs: 0, series: [] });
+  const history = signal<{ endMs: number; series: RadioSeries[] }>({ endMs: 0, series: [] });
+  const localized = computed(() => history().series.map(({ trackerName, labelKey, ...series }) => ({
+    ...series, label: props.store.t(labelKey, { tracker: trackerName }),
+  })));
 
   function sample() {
     const endMs = performance.now();
     const previous = new Map(history().series.map((series) => [series.id, series.samples]));
-    const series: ChartSeries[] = [];
+    const series: RadioSeries[] = [];
     props.group.trackerKeys.forEach((key, index) => {
       const tracker = props.store.tracker(key);
       if (!tracker) return;
@@ -130,12 +129,12 @@ function GroupRadioChart(props: Pick<GroupProps, "store" | "group" | "trackerDet
       const rssi = active ? tracker.rssiDbm : null;
       if (rssi != null || previous.has(rssiId)) {
         const samples = [...(previous.get(rssiId) ?? []).slice(-60), [endMs, rssi ?? null] as const];
-        series.push({ id: rssiId, label: `${name} RSSI`, color, unit: "dBm", samples, decimals: 0 });
+        series.push({ id: rssiId, trackerName: name, labelKey: "tracker-connection-rssi_series", color, unit: "dBm", samples, decimals: 0 });
       }
-      const loss = active ? details?.packetLoss : null;
+      const loss = active ? tracker.packetLossPct ?? details?.packetLoss : null;
       if (loss != null || previous.has(lossId)) {
         const samples = [...(previous.get(lossId) ?? []).slice(-60), [endMs, loss == null ? null : loss * 100] as const];
-        series.push({ id: lossId, label: `${name} ${props.store.t("tracker-infos-packet_loss")}`, color, unit: "%",
+        series.push({ id: lossId, trackerName: name, labelKey: "tracker-connection-loss_series", color, unit: "%",
           samples, decimals: 1, scale: "right", dash: [6, 3] });
       }
     });
@@ -149,9 +148,9 @@ function GroupRadioChart(props: Pick<GroupProps, "store" | "group" | "trackerDet
   return (
     <TimeSeriesChart
       title={props.store.t("tracker-connection-metrics")}
-      endMs={history().endMs} series={history().series}
+      endMs={history().endMs} series={localized()}
       bounds={[-120, 0]} rightBounds={[0, 100]}
-      emptyLabel="No recent radio telemetry"
+      emptyLabel={props.store.t("tracker-connection-metrics_empty")}
     />
   );
 }
@@ -290,14 +289,7 @@ export function TrackerTable(props: TrackerTableProps) {
         <View class="min-w-[960px] flex-1 gap-2">
           <View class={`${groupInset} border-transparent flex-row items-center py-1 ${tableInset}`}>
             <Each of={tableColumns} key={(column) => column.label}>
-              {(column) => {
-                const label = computed(() => {
-                  const name = props.store.t(column().label);
-                  if (column().label !== columns.signal.label) return name;
-                  return `${name} / ${name === "Ping" ? "Signal" : "RSSI"}`;
-                });
-                return <Text class={`${column().lane} text-xs font-medium text-muted-foreground`}>{label()}</Text>;
-              }}
+              {(column) => <Text class={`${column().lane} text-xs font-medium text-muted-foreground`}>{props.store.t(column().label)}</Text>}
             </Each>
           </View>
           <Groups />

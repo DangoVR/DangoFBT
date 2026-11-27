@@ -96,7 +96,7 @@ function ProfileQuickSwitch(props: ProfileProps) {
   const open = signal(false);
   let choices: ViewRef | undefined;
   const title = () => props.store.t("titlebar-profiles");
-  const active = computed(() => `${props.store.activeSettingsProfile() ?? "default"} | ${props.store.activeUserProfile() ?? "default"}`);
+  const active = computed(() => [props.store.activeSettingsProfile(), props.store.activeUserProfile()].filter(Boolean).join(" | ") || title());
   const close = () => open.set(false);
 
   return (
@@ -177,7 +177,7 @@ export function TopBar(props: TopBarProps) {
               onPress={() => surface.minimize()}
             />
             <IconButton
-              size="sm" icon="maximize" accessibilityLabel={maximized() ? "Restore window" : props.store.t("titlebar-maximize")}
+              size="sm" icon="maximize" accessibilityLabel={props.store.t(maximized() ? "titlebar-restore" : "titlebar-maximize")}
               onPress={() => surface.setMode(maximized() ? "normal" : "maximized")}
             />
             <IconButton

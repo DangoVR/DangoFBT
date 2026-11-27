@@ -1,13 +1,15 @@
 import { batch, computed, signal, untracked, type Signal } from "nsh";
+import { SLIMEVR_THEMES } from "../themes/presets";
 import {
   trackerKeyId,
   type Bone, type CommandReceipt, type DongleSummary, type FluentArgs, type OverviewDelta,
   type OverviewRevisions, type ProfileEpoch, type ResetKind, type Revision, type SlimeNativeBridge,
   type StayAlignedPreset, type Stop, type TrackerKey, type TrackerKeyId, type TrackerSummary,
-  type Translate, type UiLocaleSpan, type UiState,
+  type ThemeId, type Translate, type UiLocaleSpan, type UiState,
 } from "./types";
 
 const EMPTY_DONGLES: readonly DongleSummary[] = [];
+const FALLBACK_LOCALES: readonly string[] = ["en", "zh-Hans"];
 type TrackerCell = Signal<TrackerSummary>;
 
 export interface EngineStore {
@@ -29,6 +31,10 @@ export interface EngineStore {
   themeId: () => UiState["themeId"];
   locale: () => string;
   fastMode: () => boolean;
+  availableLocales: () => readonly string[];
+  setThemeId: (themeId: ThemeId) => void;
+  setLocale: (locale: string) => void;
+  setFastMode: (enabled: boolean) => void;
   t: Translate;
   tRich: (key: string, args?: FluentArgs) => readonly UiLocaleSpan[];
   requestReset: (reset: ResetKind) => Promise<CommandReceipt>;
@@ -120,7 +126,7 @@ export function createEngineStore(bridge: SlimeNativeBridge): EngineStore {
     batch(() => {
       trackingPaused.set(state.trackingPaused);
       bvhRecording.set(state.bvhRecording);
-      themeId.set(state.themeId);
+      themeId.set(Object.hasOwn(SLIMEVR_THEMES, state.themeId) ? state.themeId : "slime");
       locale.set(state.locale);
       fastMode.set(state.fastMode);
     });
@@ -154,6 +160,10 @@ export function createEngineStore(bridge: SlimeNativeBridge): EngineStore {
     themeId: () => themeId(),
     locale: () => locale(),
     fastMode: () => fastMode(),
+    availableLocales: () => bridge.availableLocales?.() ?? FALLBACK_LOCALES,
+    setThemeId: (next) => bridge.setThemeId?.(next),
+    setLocale: (next) => bridge.setLocale?.(next),
+    setFastMode: (enabled) => bridge.setFastMode?.(enabled),
     t: (key: string, args?: FluentArgs) => bridge.format(locale(), key, args),
     tRich: (key: string, args?: FluentArgs) => bridge.formatRich(locale(), key, args),
     requestReset: (reset: ResetKind) => bridge.dispatchCommand({ kind: "Reset", reset }),

@@ -1,4 +1,4 @@
-import { computed, LayoutAnimation, reduceMotion, Scroll, signal, Text, untracked, View } from "nsh";
+import { computed, LayoutAnimation, reduceMotion, Scroll, signal, Text, View } from "nsh";
 import type { AppRouter, EngineStore, TrackerKeyId, TrackerSummary } from "../../store";
 import { Button, Card, CardTitle, Icon, IconButton, Tooltip, type IconName } from "../../ui";
 import type { TrackerDetailsLookup } from "./TrackerCard";
@@ -7,7 +7,7 @@ import { TrackerTable, type TrackerGroup, type TrackerLayout } from "./TrackerTa
 const transports = ["hid", "wifi", "driver", "vrc", "vmc"] as const;
 type Transport = typeof transports[number];
 const transportInfo = {
-  hid: { label: "HID Trackers", icon: "usb" },
+  hid: { label: "home-connection_group-hid", icon: "usb" },
   wifi: { label: "home-connection_group-wifi", icon: "wifi" },
   driver: { label: "home-connection_group-driver", icon: "tracker" },
   vrc: { label: "home-connection_group-vrc", icon: "activity" },
@@ -30,6 +30,8 @@ export interface HomePageProps {
   router: AppRouter;
   /** Default card/table layout from Settings (`settings.values?.()?.homeLayout`). */
   defaultLayout?: TrackerLayout;
+  /** Whether to include trackers that have not been assigned to a bone. */
+  trackerDisplay?: "assigned" | "all";
   /** Reactive inventory of Wi-Fi devices waiting for an explicit decision. */
   pendingWifiDevices?: readonly PendingWifiDevice[];
   onWifiDeviceDecision?: (event: WifiDeviceDecision) => Promise<unknown> | void;
@@ -111,12 +113,7 @@ type HomeReset = typeof resetActions[number]["kind"] | "MountingPose";
 function ResetStrip(props: Pick<HomePageProps, "store" | "router">) {
   const pending = signal<HomeReset | null>(null);
   const error = signal<string | null>(null);
-  const drift = computed(() => {
-    const label = props.store.t("home-drift_reset");
-    if (label !== "home-drift_reset") return label;
-    const upstream = props.store.t("toolbar-drift_reset");
-    return upstream === "toolbar-drift_reset" ? "Drift Reset" : upstream;
-  });
+  const drift = () => props.store.t("toolbar-drift_reset");
 
   async function reset(kind: HomeReset) {
     if (pending() !== null) return;
@@ -180,37 +177,60 @@ function ResetStrip(props: Pick<HomePageProps, "store" | "router">) {
 }
 
 export function HomePage(props: HomePageProps) {
-  const layout = signal<TrackerLayout>(props.defaultLayout ?? "table");
+  const layoutOverride = signal<TrackerLayout | null>(null);
+  const layout = () => layoutOverride() ?? props.defaultLayout ?? "table";
   const nextLayoutLabel = () => props.store.t(layout() === "table" ? "settings-home-list-layout-grid" : "settings-home-list-layout-table");
+  const assignedOnly = () => props.trackerDisplay === "assigned";
+  const placements = computed<readonly { key: TrackerKeyId; dongleId?: string; transport: Transport }[]>((previous) => {
+    const filter = assignedOnly();
+    let next: NonNullable<typeof previous>[number][] | undefined;
+    let index = 0;
+    for (const key of props.store.trackerKeys()) {
+      const tracker = props.store.tracker(key);
+      if (!tracker || (filter && tracker.assignedBone == null)) continue;
+      const dongleId = tracker.dongleId ?? props.trackerDetails?.(key)?.dongleId;
+      const old = previous?.[index];
+      if (old?.key === key && old.dongleId === dongleId) {
+        next?.push(old);
+      } else {
+        next ??= previous?.slice(0, index) ?? [];
+        next.push({ key, dongleId, transport: transportOf(tracker) });
+      }
+      index++;
+    }
+    // A new sample should update its row without rebuilding the group list.
+    return next ?? (previous?.length === index ? previous : previous?.slice(0, index) ?? []);
+  });
   const groups = computed(() => {
     const dongles = new Map<string, TrackerGroup & { trackerKeys: TrackerKeyId[] }>();
     for (const dongle of props.store.dongles()) {
-      dongles.set(dongle.id, { id: `dongle:${dongle.id}`, dongleId: dongle.id, label: `Dongle #${dongle.id}`,
+      dongles.set(dongle.id, { id: `dongle:${dongle.id}`, dongleId: dongle.id,
+        label: props.store.t("home-connection_group-dongle", { id: dongle.id }),
         icon: "usb", connected: dongle.connected, trackerKeys: [] });
     }
     const byTransport: Record<Transport, TrackerKeyId[]> = { hid: [], wifi: [], driver: [], vrc: [], vmc: [] };
-    for (const key of props.store.trackerKeys()) {
-      // Transport identity is fixed for this registry generation; telemetry doesn't change it.
-      const tracker = untracked(() => props.store.tracker(key));
-      if (!tracker) continue;
-      const dongleId = props.trackerDetails?.(key)?.dongleId;
+    for (const { key, dongleId, transport } of placements()) {
       if (dongleId !== undefined) {
         let group = dongles.get(dongleId);
         if (!group) {
-          group = { id: `dongle:${dongleId}`, dongleId, label: `Dongle #${dongleId}`, icon: "usb", trackerKeys: [] };
+          group = { id: `dongle:${dongleId}`, dongleId,
+            label: props.store.t("home-connection_group-dongle", { id: dongleId }), icon: "usb", trackerKeys: [] };
           dongles.set(dongleId, group);
         }
         group.trackerKeys.push(key);
       } else {
-        byTransport[transportOf(tracker)].push(key);
+        byTransport[transport].push(key);
       }
     }
-    const result: TrackerGroup[] = [...dongles.values()];
+    const result: TrackerGroup[] = [];
+    for (const group of dongles.values()) {
+      if (!assignedOnly() || group.trackerKeys.length > 0) result.push(group);
+    }
     for (const transport of transports) {
       const trackerKeys = byTransport[transport];
       if (trackerKeys.length === 0) continue;
       const info = transportInfo[transport];
-      result.push({ id: transport, label: transport === "hid" ? info.label : props.store.t(info.label), icon: info.icon, trackerKeys });
+      result.push({ id: transport, label: props.store.t(info.label), icon: info.icon, trackerKeys });
     }
     return result;
   });
@@ -219,6 +239,7 @@ export function HomePage(props: HomePageProps) {
     for (const key of props.store.trackerKeys()) if (props.store.tracker(key)?.assignedBone != null) total++;
     return total;
   });
+  const filteredEmpty = () => assignedOnly() && props.store.trackerKeys().length > 0;
 
   return (
     <View testID="home-page" class="min-h-0 flex-1">
@@ -233,7 +254,7 @@ export function HomePage(props: HomePageProps) {
             accessibilityLabel={nextLayoutLabel()} tooltip={<Tooltip label={nextLayoutLabel()} />}
             onPress={() => {
               if (!reduceMotion()) LayoutAnimation.configureNext(LayoutAnimation.create(120, "easeOut", "opacity"));
-              layout.update((current) => current === "table" ? "cards" : "table");
+              layoutOverride.set(layout() === "table" ? "cards" : "table");
             }}
           />
         </View>
@@ -256,12 +277,16 @@ export function HomePage(props: HomePageProps) {
         <If when={groups().length === 0 && !props.pendingWifiDevices?.length}>
           <View class="items-center gap-3 px-4 py-8">
             <Icon name="tracker" size={48} tone="muted-foreground" />
-            <Text role="header" class="text-lg font-semibold text-foreground">{props.store.t("home-no_trackers-title")}</Text>
-            <Text class="text-center text-muted-foreground">{props.store.t("home-no_trackers-description")}</Text>
+            <Text role="header" class="text-lg font-semibold text-foreground">
+              {props.store.t(filteredEmpty() ? "home-no_assigned_trackers-title" : "home-no_trackers-title")}
+            </Text>
+            <Text class="text-center text-muted-foreground">
+              {props.store.t(filteredEmpty() ? "home-no_assigned_trackers-description" : "home-no_trackers-description")}
+            </Text>
             <Button
-              variant="primary" role="link" icon="wifi"
-              label={props.store.t("home-no_trackers-connect")}
-              onPress={() => props.router.navigate("/onboarding/add-trackers")}
+              variant="primary" role="link" icon={filteredEmpty() ? "tracker" : "wifi"}
+              label={props.store.t(filteredEmpty() ? "navbar-trackers_assign" : "home-no_trackers-connect")}
+              onPress={() => props.router.navigate(filteredEmpty() ? "/onboarding/trackers-assign" : "/onboarding/add-trackers")}
             />
           </View>
         </If>

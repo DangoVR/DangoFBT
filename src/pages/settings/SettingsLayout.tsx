@@ -24,7 +24,7 @@ export function SettingsLayout(props: SettingsLayoutProps) {
     <View testID="settings-layout" class={wide() ? "min-h-0 flex-1 flex-row" : "min-h-0 flex-1"}>
       <If when={wide()} else={(
         <View class="shrink-0 border-b border-border p-3">
-          <Select accessibilityLabel="Settings section" items={destinations()} value={props.route}
+          <Select accessibilityLabel={props.t("settings-section-select")} items={destinations()} value={props.route}
             onChange={({ value }) => {
               const next = destinations().find((entry) => entry.value === value);
               if (next) navigate(next.value);
@@ -32,7 +32,7 @@ export function SettingsLayout(props: SettingsLayoutProps) {
         </View>
       )}>
         <Scroll class="w-48 shrink-0 border-r border-border" contentClass="p-2">
-          <Tabs class="w-full" accessibilityLabel="Settings sections" orientation="vertical" size="sm"
+          <Tabs class="w-full" accessibilityLabel={props.t("settings-section-select")} orientation="vertical" size="sm"
             options={tabs()} value={props.route} onChange={({ value }) => navigate(value)} />
         </Scroll>
       </If>

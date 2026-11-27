@@ -1,4 +1,4 @@
-import { cleanup, computed, mount, nativeComponent, signal, Text, View } from "nsh";
+import { cleanup, computed, effect, mount, nativeComponent, signal, Text, View } from "nsh";
 import { Window } from "nsh/desktop";
 import { NativeI18n, SlimeEngineSession } from "slimevr-native";
 import {
@@ -31,7 +31,7 @@ import {
 } from "./src/pages/calibration";
 import { DongleDetailPage, TrackerDetailPage } from "./src/pages/tracker";
 import { DongleDiagnosticScopes, TrackerDiagnosticScopes } from "./src/pages/charts";
-import { SettingsRouter } from "./src/pages/settings";
+import { createNativeSettingsBackend, SettingsRouter } from "./src/pages/settings";
 import { FirmwareToolPage, FirmwareUpdatePage } from "./src/pages/firmware";
 import { applySlimeTheme } from "./src/themes/presets";
 import "./src/themes/fonts";
@@ -55,7 +55,11 @@ export const Viewport3D = nativeComponent<
 });
 
 /** Live in-process bridge backed by the Rust `SlimeEngineSession` (`slimevr-host` runtime). */
-function createNativeBridge(): { bridge: SlimeNativeBridge; dispose: () => void } {
+function createNativeBridge(): {
+  bridge: SlimeNativeBridge;
+  session: SlimeEngineSession;
+  dispose: () => void;
+} {
   const session = new SlimeEngineSession();
   const bridge: SlimeNativeBridge = {
     onOverview(listener) {
@@ -78,6 +82,9 @@ function createNativeBridge(): { bridge: SlimeNativeBridge; dispose: () => void 
       const spans = NativeI18n.formatRich(locale, key, args ?? null);
       return Array.isArray(spans) ? (spans as readonly UiLocaleSpan[]) : [{ kind: "Text", text: key }];
     },
+    availableLocales() {
+      return NativeI18n.locales();
+    },
     setFastMode(enabled) {
       session.setFastMode(enabled);
     },
@@ -90,6 +97,7 @@ function createNativeBridge(): { bridge: SlimeNativeBridge; dispose: () => void 
   };
   return {
     bridge,
+    session,
     dispose: () => session.dispose(),
   };
 }
@@ -117,10 +125,21 @@ export interface AppProps {
 export function App(props: AppProps) {
   const nativeHandle = props.bridge ? null : createNativeBridge();
   const store: EngineStore = createEngineStore(props.bridge ?? nativeHandle!.bridge);
+  const settings = nativeHandle
+    ? createNativeSettingsBackend({
+        store,
+        getPreferences: () => nativeHandle.session.getPreferences(),
+        setPreference: (key, value) => nativeHandle.session.setPreference(key, value),
+        openConfigDirectory: () => nativeHandle.session.openConfigDirectory(),
+        readRawConfig: () => nativeHandle.session.readRawConfig(),
+      })
+    : undefined;
   const router = createRouter(props.initialRoute ?? "/", props.initialWidth);
   const manualMountingTracker = signal<TrackerKey | undefined>(undefined);
 
-  applySlimeTheme(store.themeId());
+  effect(() => {
+    applySlimeTheme(store.themeId(), { font: settings?.values?.()?.font });
+  });
   cleanup(() => {
     store.dispose();
     nativeHandle?.dispose();
@@ -132,7 +151,12 @@ export function App(props: AppProps) {
   const dongleTarget = computed(() => parseDongleRoute(currentRoute()));
 
   const renderSkeleton = (preset: "sidebar" | "vr-mode" | "manual" | "scaled" | "default") => (
-    <Viewport3D class="min-h-0 flex-1 w-full" scene="skeleton" styleMode="mesh" cameraPreset={preset} />
+    <Viewport3D
+      class="min-h-0 flex-1 w-full"
+      scene="skeleton"
+      styleMode={settings?.values?.()?.skeletonMesh === false ? "lines" : "mesh"}
+      cameraPreset={preset}
+    />
   );
 
   const renderOnboardingHandoff = (handoff: OnboardingHandoff) => {
@@ -199,6 +223,7 @@ export function App(props: AppProps) {
         <SettingsRouter
           store={store}
           router={router}
+          settings={settings}
           stayAlignedSlot={() => <StayAlignedPage store={store} />}
           firmwareToolSlot={() => <FirmwareToolPage />}
         />
@@ -235,7 +260,14 @@ export function App(props: AppProps) {
     }
     switch (route) {
       case "/":
-        return <HomePage store={store} router={router} />;
+        return (
+          <HomePage
+            store={store}
+            router={router}
+            defaultLayout={settings?.values?.()?.homeLayout}
+            trackerDisplay={settings?.values?.()?.trackerDisplay}
+          />
+        );
       case "/vr-mode":
         return <VrModePage store={store} router={router} skeletonSlot={renderSkeleton("vr-mode")} />;
       case "/checklist":

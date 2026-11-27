@@ -186,13 +186,18 @@ impl TrackerEntry {
 #[derive(Debug)]
 pub struct TrackerTelemetryMut<'a> {
     pub row_revision: &'a mut Revision,
+    pub dongle_id: &'a mut Option<DongleId>,
     pub tps: &'a mut u16,
     pub battery_pct: &'a mut Option<f32>,
     pub battery_volts: &'a mut Option<f32>,
     pub temp_c: &'a mut Option<f32>,
     pub rssi_dbm: &'a mut Option<i8>,
     pub ping_ms: &'a mut Option<u16>,
+    pub rotation_deg: &'a mut Option<[f32; 3]>,
+    pub accel_mps2: &'a mut Option<[f32; 3]>,
+    pub packet_loss_pct: &'a mut Option<f32>,
     pub stay_aligned_yaw_deg: &'a mut Option<f32>,
+    pub stay_aligned_locked: &'a mut bool,
 }
 
 /// The runtime key no longer identifies a registered tracker.
@@ -243,6 +248,7 @@ impl TrackerRegistry {
                 key,
                 row_revision: revision,
                 identity,
+                dongle_id: None,
                 assigned_bone: None,
                 status: TrackerStatus::Disconnected,
                 tps: 0,
@@ -251,7 +257,11 @@ impl TrackerRegistry {
                 temp_c: None,
                 rssi_dbm: None,
                 ping_ms: None,
+                rotation_deg: None,
+                accel_mps2: None,
+                packet_loss_pct: None,
                 stay_aligned_yaw_deg: None,
+                stay_aligned_locked: false,
             },
             facts,
             calibration: CalibrationState::default(),
@@ -300,13 +310,18 @@ impl TrackerRegistry {
         let tracker = &mut self.arena.get_mut(key)?.summary;
         Some(TrackerTelemetryMut {
             row_revision: &mut tracker.row_revision,
+            dongle_id: &mut tracker.dongle_id,
             tps: &mut tracker.tps,
             battery_pct: &mut tracker.battery_pct,
             battery_volts: &mut tracker.battery_volts,
             temp_c: &mut tracker.temp_c,
             rssi_dbm: &mut tracker.rssi_dbm,
             ping_ms: &mut tracker.ping_ms,
+            rotation_deg: &mut tracker.rotation_deg,
+            accel_mps2: &mut tracker.accel_mps2,
+            packet_loss_pct: &mut tracker.packet_loss_pct,
             stay_aligned_yaw_deg: &mut tracker.stay_aligned_yaw_deg,
+            stay_aligned_locked: &mut tracker.stay_aligned_locked,
         })
     }
 

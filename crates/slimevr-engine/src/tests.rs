@@ -3,11 +3,12 @@ use std::time::Duration;
 
 use slimevr_domain::{
     ActiveStatus, AutoBoneCommand, BONE_COUNT, Bone, BoneState, CaptureTime, ChannelIndex, Command,
-    CommandError, CommandReceipt, HardwareTrackerId, IngressEvent, LiveChannel, MonoTime,
+    CommandError, CommandReceipt, DongleId, HardwareTrackerId, IngressEvent, LiveChannel, MonoTime,
     PoseFrame, PoseTime, ProfileEpoch, RawRotation, RawSample, ResetKind, Rotation, SessionId,
-    TrackerHardwareMeta, TrackerIdentity, TrackerStatus, TransportOrigin, WorldSpace,
+    TrackerHardwareMeta, TrackerIdentity, TrackerStatus, TransportOrigin, Vector, WorldSpace,
 };
 use slimevr_solver::SkeletonSolver;
+use slimevr_state::SettingsProfile;
 
 use crate::{
     ACTIVE_TICK, Admission, AdmissionRing, AutoBoneAvailability, EngineEffect, EngineSink,
@@ -366,6 +367,215 @@ fn hid_watchdog_distinguishes_wom_sleep_from_timeout_and_resumes_on_capture() {
             ..
         }
     )));
+}
+
+#[test]
+fn rssi_only_telemetry_preserves_battery_and_temperature() {
+    let mut core = engine();
+    let mut out = Collect::default();
+    let mut ring = AdmissionRing::new(16, 4);
+    let tracker = channel(1, 0);
+    admit(&mut ring, 0, open(tracker, TransportOrigin::HidLegacy));
+    admit(
+        &mut ring,
+        0,
+        registered(
+            tracker,
+            HardwareTrackerId::HidRadio {
+                wireless_addr: [1; 6],
+            },
+            None,
+        ),
+    );
+    admit(
+        &mut ring,
+        0,
+        WorldInput::Ingress(IngressEvent::Telemetry {
+            channel: tracker,
+            captured_at: CaptureTime(ms(0)),
+            battery_pct: Some(0.8),
+            volts: Some(3.75),
+            temp_c: Some(31.5),
+            rssi_dbm: Some(-30),
+        }),
+    );
+    core.advance(ring.seal(ms(0)), &mut out);
+    let initial_revision = core.project_overview().trackers[0].row_revision;
+
+    for at in [1, 2] {
+        admit(
+            &mut ring,
+            at,
+            WorldInput::Ingress(IngressEvent::Telemetry {
+                channel: tracker,
+                captured_at: CaptureTime(ms(at)),
+                battery_pct: None,
+                volts: None,
+                temp_c: None,
+                rssi_dbm: Some(-20),
+            }),
+        );
+        core.advance(ring.seal(ms(at)), &mut out);
+        let overview = core.project_overview();
+        let row = &overview.trackers[0];
+        assert_eq!(row.battery_pct, Some(0.8));
+        assert_eq!(row.battery_volts, Some(3.75));
+        assert_eq!(row.temp_c, Some(31.5));
+        assert_eq!(row.rssi_dbm, Some(-20));
+        assert_eq!(row.row_revision.0, initial_revision.0 + 1);
+    }
+}
+
+#[test]
+fn dongle_attachment_and_packet_loss_are_projected_per_tracker() {
+    let mut core = engine();
+    let mut out = Collect::default();
+    let mut ring = AdmissionRing::new(16, 4);
+    let first = channel(1, 0);
+    let second = channel(1, 1);
+    let attach = |id: &str| {
+        WorldInput::Ingress(IngressEvent::DongleAttached {
+            session: first.session,
+            dongle: DongleId(id.into()),
+            firmware: "".into(),
+        })
+    };
+    let register = |channel, tail| {
+        registered(
+            channel,
+            HardwareTrackerId::HidRadio {
+                wireless_addr: [tail; 6],
+            },
+            None,
+        )
+    };
+    admit(&mut ring, 0, open(first, TransportOrigin::HidLegacy));
+    admit(&mut ring, 0, register(first, 1));
+    core.advance(ring.seal(ms(0)), &mut out);
+    let before = core.project_overview();
+    assert_eq!(before.trackers[0].dongle_id, None);
+
+    admit(&mut ring, 1, attach("receiver-1"));
+    admit(&mut ring, 1, register(second, 2));
+    admit(
+        &mut ring,
+        1,
+        WorldInput::Ingress(IngressEvent::PacketLoss {
+            channel: second,
+            captured_at: CaptureTime(ms(1)),
+            received: 7,
+            lost: 1,
+        }),
+    );
+    core.advance(ring.seal(ms(1)), &mut out);
+    let after = core.project_overview();
+    let receiver = DongleId("receiver-1".into());
+    assert_eq!(after.trackers[0].dongle_id.as_ref(), Some(&receiver));
+    assert_eq!(after.trackers[1].dongle_id.as_ref(), Some(&receiver));
+    assert!(after.trackers[0].row_revision > before.trackers[0].row_revision);
+    assert_eq!(after.trackers[0].packet_loss_pct, None);
+    assert_eq!(after.trackers[1].packet_loss_pct, Some(0.125));
+
+    admit(&mut ring, 2, attach("receiver-2"));
+    admit(&mut ring, 2, close(first));
+    core.advance(ring.seal(ms(2)), &mut out);
+    for row in core.project_overview().trackers.iter() {
+        assert_eq!(
+            row.dongle_id.as_ref().map(|id| id.0.as_ref()),
+            Some("receiver-2")
+        );
+        assert_eq!(row.status, TrackerStatus::Disconnected);
+        assert_eq!(row.packet_loss_pct, None);
+    }
+}
+
+#[test]
+fn sample_updates_axis_telemetry_rate_and_stay_aligned_lock() {
+    let mut core = engine();
+    let mut out = Collect::default();
+    let mut ring = AdmissionRing::new(16, 4);
+    let tracker = channel(1, 0);
+    let mut settings = SettingsProfile::default();
+    settings.set_stay_aligned_enabled(true);
+    core.register_settings_profile("locked".into(), settings);
+    admit(
+        &mut ring,
+        0,
+        command(1, Command::SwitchSettingsProfile("locked".into())),
+    );
+    admit(&mut ring, 0, open(tracker, TransportOrigin::HidV3));
+    admit(
+        &mut ring,
+        0,
+        registered(
+            tracker,
+            HardwareTrackerId::HidRadioV3 {
+                hardware_id: [1; 8],
+            },
+            None,
+        ),
+    );
+    admit(&mut ring, 0, sample(tracker, 0, 0.0));
+    core.advance(ring.seal(ms(0)), &mut out);
+    let initial = core.project_overview();
+    assert_eq!(initial.trackers[0].rotation_deg, Some([0.0; 3]));
+    assert!(!initial.trackers[0].stay_aligned_locked);
+
+    let pose = |at, rotation, acceleration| {
+        WorldInput::Ingress(IngressEvent::Sample {
+            channel: tracker,
+            sample: RawSample {
+                captured_at: CaptureTime(ms(at)),
+                pose_time: PoseTime(ms(at)),
+                rotation,
+                position: None,
+                accel_mps2: acceleration,
+                mag_ut: None,
+            },
+        })
+    };
+    let rotation = |pitch: f32, yaw: f32, roll: f32| {
+        let orientation = Rotation::<WorldSpace, WorldSpace>::from_euler_yxz(
+            pitch.to_radians(),
+            yaw.to_radians(),
+            roll.to_radians(),
+        );
+        RawRotation::from_wire_xyzw(orientation.xyzw())
+    };
+    admit(
+        &mut ring,
+        1001,
+        pose(1001, Some(rotation(0.5, -0.25, 1.0)), Some(Vector::X)),
+    );
+    core.advance(ring.seal(ms(1001)), &mut out);
+    let resting = core.project_overview();
+    let row = &resting.trackers[0];
+    assert!(row.row_revision > initial.trackers[0].row_revision);
+    assert_eq!(row.rotation_deg, Some([0.5, -0.25, 1.0]));
+    assert_eq!(row.accel_mps2, Some([1.0, 0.0, 0.0]));
+    assert!(row.stay_aligned_locked);
+    assert_eq!(row.tps, 2);
+
+    admit(&mut ring, 1002, pose(1002, None, Some(Vector::Y)));
+    core.advance(ring.seal(ms(1002)), &mut out);
+    let updated = core.project_overview();
+    assert!(updated.trackers[0].row_revision > row.row_revision);
+    assert_eq!(updated.trackers[0].rotation_deg, row.rotation_deg);
+    assert_eq!(updated.trackers[0].accel_mps2, Some([0.0, 1.0, 0.0]));
+
+    admit(
+        &mut ring,
+        1003,
+        pose(1003, Some(rotation(10.0, -20.0, 30.0)), None),
+    );
+    core.advance(ring.seal(ms(1003)), &mut out);
+    let moving = core.project_overview();
+    assert_eq!(moving.trackers[0].rotation_deg, Some([10.0, -20.0, 30.0]));
+    assert_eq!(
+        moving.trackers[0].accel_mps2,
+        updated.trackers[0].accel_mps2
+    );
+    assert!(!moving.trackers[0].stay_aligned_locked);
 }
 
 #[test]

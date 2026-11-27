@@ -37,8 +37,8 @@ function page(section: Section, props: SettingsRouterProps) {
     case "advanced": return <AdvancedSettings store={props.store} settings={props.settings} />;
     case "serial": return <SerialSettings store={props.store} settings={props.settings} />;
     case "logs": return <LogsSettings store={props.store} settings={props.settings} />;
-    case "stay-aligned": return props.stayAlignedSlot?.() ?? <Text class="text-muted-foreground">Stay Aligned is unavailable on this host.</Text>;
-    case "firmware-tool": return props.firmwareToolSlot?.() ?? <Text class="text-muted-foreground">The firmware tool is unavailable on this host.</Text>;
+    case "stay-aligned": return props.stayAlignedSlot?.() ?? <Text class="text-muted-foreground">{props.store.t("settings-host-feature_unavailable", { feature: props.store.t("settings-sidebar-stay_aligned") })}</Text>;
+    case "firmware-tool": return props.firmwareToolSlot?.() ?? <Text class="text-muted-foreground">{props.store.t("settings-host-feature_unavailable", { feature: props.store.t("settings-sidebar-firmware-tool") })}</Text>;
   }
 }
 
@@ -48,7 +48,7 @@ function SettingsContent(props: SettingsRouterProps & { section: Section }) {
     <If when={ownsScroll()} else={(
       <Scroll class="min-h-0 flex-1" contentClass="gap-3 pb-3">
         <If when={!props.settings}>
-          <Text class="text-sm text-muted-foreground">Some settings are unavailable because this host did not provide a settings service.</Text>
+          <Text class="text-sm text-muted-foreground">{props.store.t("settings-host-service_unavailable")}</Text>
         </If>
         {page(props.section, props)}
       </Scroll>

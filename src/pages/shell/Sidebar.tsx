@@ -1,5 +1,5 @@
 import { computed, LayoutAnimation, reduceMotion, signal, Text, View, type JSX } from "nsh";
-import { ChecklistSidebarWidget } from "../checklist/ChecklistSidebarWidget";
+import { ChecklistSidebarWidget } from "../checklist";
 import type { AppRouter, EngineStore } from "../../store";
 import { Button, Dialog, Input, Tabs } from "../../ui";
 
@@ -33,7 +33,7 @@ export function Sidebar(props: SidebarProps) {
   const bvhPath = signal("");
   const panelOptions = computed(() => [
     { value: "checklist", label: props.store.t("tracking_checklist") },
-    { value: "skeleton", label: "3D Skeleton" },
+    { value: "skeleton", label: props.store.t("sidebar-skeleton") },
   ] as const);
   const height = computed(() => {
     const meters = props.userHeightMeters;
@@ -101,7 +101,7 @@ export function Sidebar(props: SidebarProps) {
             <Text class="tabular-nums">{height()}</Text>
           </Button>
           <View class="min-h-0 flex-1">
-            {renderSlot(props.skeletonSlot) ?? <Text class="text-muted-foreground">Skeleton preview unavailable</Text>}
+            {renderSlot(props.skeletonSlot) ?? <Text class="text-muted-foreground">{props.store.t("sidebar-skeleton-unavailable")}</Text>}
           </View>
           <View class="shrink-0 flex-row flex-wrap gap-2 border-t border-border pt-2">
             <Button
@@ -136,8 +136,8 @@ export function Sidebar(props: SidebarProps) {
       <Dialog open={pathDialog()} onOpenChange={({ open }) => pathDialog.set(open)} accessibilityLabel={props.store.t("bvh-save_title")}>
         <Text role="header" class="font-semibold">{props.store.t("bvh-save_title")}</Text>
         <Input
-          accessibilityLabel="BVH file path"
-          placeholder="BVH file path"
+          accessibilityLabel={props.store.t("bvh-save_path")}
+          placeholder={props.store.t("bvh-save_path")}
           value={bvhPath()}
           autoCapitalize="none"
           autoCorrect={false}

@@ -468,6 +468,7 @@ mod tests {
                 device_mac_or_host: "tracker".into(),
                 sensor_index: slot.try_into().unwrap(),
             }),
+            dongle_id: None,
             assigned_bone: None,
             status: TrackerStatus::Busy,
             tps: 0,
@@ -476,7 +477,11 @@ mod tests {
             temp_c: None,
             rssi_dbm: None,
             ping_ms: None,
+            rotation_deg: None,
+            accel_mps2: None,
+            packet_loss_pct: None,
             stay_aligned_yaw_deg: None,
+            stay_aligned_locked: false,
         }
     }
 

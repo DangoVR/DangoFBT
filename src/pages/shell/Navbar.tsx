@@ -6,14 +6,14 @@ interface Destination {
   route: RouteId;
   label: string;
   icon: IconName;
-  shortLabel?: string;
+  shortLabelKey?: string;
   match?: string;
 }
 
 const home: Destination = { route: "/", label: "navbar-home", icon: "home" };
-const checklist: Destination = { route: "/checklist", label: "tracking_checklist", shortLabel: "Checklist", icon: "checklist" };
+const checklist: Destination = { route: "/checklist", label: "tracking_checklist", shortLabelKey: "navbar-checklist", icon: "checklist" };
 const settings: Destination = { route: "/settings", label: "navbar-settings", icon: "settings", match: "/settings/" };
-const vrMode: Destination = { route: "/vr-mode", label: "VR Mode", icon: "activity" };
+const vrMode: Destination = { route: "/vr-mode", label: "navbar-vr_mode", icon: "activity" };
 const setup: readonly Destination[] = [
   { route: "/onboarding/trackers-assign", label: "navbar-trackers_assign", icon: "tracker" },
   { route: "/onboarding/mounting/choose", label: "navbar-mounting", icon: "reset", match: "/onboarding/mounting/" },
@@ -56,7 +56,6 @@ function RailLink(props: Pick<NavbarProps, "router" | "t"> & { destination: Dest
 export function Navbar(props: NavbarProps) {
   const more = signal(false);
   const route = () => props.router.route();
-  const label = (item: Destination) => item === vrMode ? item.label : props.t(item.label);
   const setupActive = computed(() => setup.some((item) => isActive(route(), item)));
 
   return (
@@ -80,26 +79,26 @@ export function Navbar(props: NavbarProps) {
               role="link"
               variant={isActive(route(), item()) ? "secondary" : "ghost"}
               selected={isActive(route(), item())}
-              accessibilityLabel={label(item())}
+              accessibilityLabel={props.t(item().label)}
               class="min-h-12 min-w-12 flex-1 flex-col gap-1 px-1"
               size="sm"
               onPress={() => props.router.navigate(item().route)}
             >
               <Icon name={item().icon} />
-              <Text class="max-w-full truncate text-center text-xs">{item().shortLabel ?? label(item())}</Text>
+              <Text class="max-w-full truncate text-center text-xs">{props.t(item().shortLabelKey ?? item().label)}</Text>
             </Button>
           )}
         </Each>
         <Button
           variant={setupActive() ? "secondary" : "ghost"}
           selected={setupActive() || more()}
-          accessibilityLabel="More navigation options"
+          accessibilityLabel={props.t("navbar-more")}
           class="min-h-12 min-w-12 flex-1 flex-col gap-1 px-1"
           size="sm"
           onPress={() => more.set(true)}
         >
           <Icon name="more" />
-          <Text class="text-xs">More</Text>
+          <Text class="text-xs">{props.t("navbar-more")}</Text>
         </Button>
       </View>
       <Sheet open={more()} onOpenChange={({ open }) => more.set(open)} accessibilityLabel={props.t("navbar-onboarding")} closeOnSwipe>
@@ -112,7 +111,7 @@ export function Navbar(props: NavbarProps) {
               selected={isActive(route(), item())}
               variant={isActive(route(), item()) ? "secondary" : "ghost"}
               class="min-h-12 justify-start"
-              label={label(item())}
+              label={props.t(item().label)}
               icon={item().icon}
               onPress={() => {
                 more.set(false);

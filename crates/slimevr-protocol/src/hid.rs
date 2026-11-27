@@ -16,6 +16,7 @@ pub const HID_REPORT_SIZE: usize = 64;
 pub const SLIME_HID_SERVER_HELLO: [u8; 5] = [0, 204, 3, 1, 0];
 const LEGACY_PACKET_SIZE: usize = 16;
 const ALL_TRACKERS: u8 = 255;
+const PACKET_LOSS_WINDOW: Duration = Duration::from_secs(1);
 
 /// Negotiation is decided by byte 1 of the first nonempty report.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -543,24 +544,62 @@ impl HardwareId {
 }
 
 #[derive(Debug, Clone, Copy, Default)]
+struct PacketLossWindow {
+    started_at: Option<CaptureTime>,
+    received: u32,
+    lost: u32,
+}
+
+impl PacketLossWindow {
+    const EMPTY: Self = Self {
+        started_at: None,
+        received: 0,
+        lost: 0,
+    };
+
+    fn observe(
+        &mut self,
+        channel: LiveChannel,
+        captured_at: CaptureTime,
+        lost: u8,
+    ) -> Option<IngressEvent> {
+        self.received += 1;
+        self.lost += u32::from(lost);
+        let started_at = *self.started_at.get_or_insert(captured_at);
+        if captured_at.0.checked_since(started_at.0)? < PACKET_LOSS_WINDOW {
+            return None;
+        }
+        self.started_at = Some(captured_at);
+        Some(IngressEvent::PacketLoss {
+            channel,
+            captured_at,
+            received: std::mem::take(&mut self.received),
+            lost: std::mem::take(&mut self.lost),
+        })
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default)]
 struct TrackerSlot {
     hardware_id: Option<HardwareId>,
     info: Option<TrackerInfo>,
     sensor: SensorInfo,
     last_sequence: u8,
+    loss_window: PacketLossWindow,
     buttons: u8,
 }
 
 impl TrackerSlot {
-    fn loss(&mut self, sequence: u8) -> Option<NonZeroU16> {
+    fn sequence_loss(&mut self, sequence: u8) -> Option<u8> {
         if sequence == 0 || sequence == self.last_sequence {
             return None;
         }
-        let prev = std::mem::replace(&mut self.last_sequence, sequence);
-        if prev == 0 {
-            return None;
-        }
-        NonZeroU16::new(u16::from(sequence.wrapping_sub(prev).wrapping_sub(1)))
+        let previous = std::mem::replace(&mut self.last_sequence, sequence);
+        Some(if previous == 0 {
+            0
+        } else {
+            sequence.wrapping_sub(previous).wrapping_sub(1)
+        })
     }
 
     fn attach(&mut self, hardware_id: HardwareId) -> bool {
@@ -621,6 +660,7 @@ impl SlimeHidDecoder {
                 default_body_position: 0,
             },
             last_sequence: 0,
+            loss_window: PacketLossWindow::EMPTY,
             buttons: 0,
         };
         Self {
@@ -747,12 +787,17 @@ impl SlimeHidDecoder {
             _ => false,
         };
         if !matches!(data, TrackerData::TrackerList { .. })
-            && let Some(dropped_packets) = slot.loss(sequence)
+            && let Some(lost) = slot.sequence_loss(sequence)
         {
-            emit(IngressEvent::ContinuityGap {
-                session: self.session,
-                dropped_packets,
-            });
+            if let Some(dropped_packets) = NonZeroU16::new(u16::from(lost)) {
+                emit(IngressEvent::ContinuityGap {
+                    session: self.session,
+                    dropped_packets,
+                });
+            }
+            if let Some(event) = slot.loss_window.observe(channel, captured_at, lost) {
+                emit(event);
+            }
         }
         let mut registration_changed = false;
         match data {
@@ -774,7 +819,28 @@ impl SlimeHidDecoder {
                 emit(telemetry_event(channel, captured_at, telemetry));
                 return;
             }
-            TrackerData::LegacyStatus { rssi_dbm, .. } | TrackerData::Rssi(rssi_dbm) => {
+            TrackerData::LegacyStatus {
+                rssi_dbm,
+                received,
+                lost,
+                ..
+            } => {
+                emit(telemetry_event(
+                    channel,
+                    captured_at,
+                    Telemetry {
+                        rssi_dbm: Some(rssi_dbm),
+                        ..Telemetry::default()
+                    },
+                ));
+                emit(IngressEvent::PacketLoss {
+                    channel,
+                    captured_at,
+                    received: u32::from(received),
+                    lost: u32::from(lost),
+                });
+            }
+            TrackerData::Rssi(rssi_dbm) => {
                 emit(telemetry_event(
                     channel,
                     captured_at,
@@ -958,6 +1024,45 @@ mod tests {
     }
 
     #[test]
+    fn legacy_status_reports_loss_for_only_its_tracker() {
+        let mut codec = decoder();
+        let mut status = [0; LEGACY_PACKET_SIZE];
+        status[0] = 3;
+        status[1] = 4;
+        status[4] = 180;
+        status[5] = 20;
+        status[15] = 44;
+        let captured_at = CaptureTime(MonoTime::ZERO);
+        let mut events = Vec::new();
+        codec
+            .decode_report_bytes(&status, captured_at, |event| events.push(event))
+            .unwrap();
+
+        assert!(matches!(
+            &events[..],
+            [
+                IngressEvent::SessionOpened { .. },
+                IngressEvent::Telemetry {
+                    battery_pct: None,
+                    volts: None,
+                    temp_c: None,
+                    rssi_dbm: Some(-44),
+                    ..
+                },
+                IngressEvent::PacketLoss {
+                    channel: LiveChannel {
+                        channel: ChannelIndex(4),
+                        ..
+                    },
+                    received: 180,
+                    lost: 20,
+                    ..
+                },
+            ]
+        ));
+    }
+
+    #[test]
     fn v3_mixed_packets_count_lost_sequences_per_tracker() {
         let mut codec = decoder();
         let mut events = Vec::new();
@@ -984,6 +1089,29 @@ mod tests {
                 ..
             })
         ));
+        events.clear();
+        let at = |second| CaptureTime(MonoTime::from_elapsed(Duration::from_secs(second)));
+        codec
+            .decode_report_bytes(b"\x06\x08\x03\x20\x1f\x08\x04\x20", at(1), |event| {
+                events.push(event)
+            })
+            .unwrap();
+        codec
+            .decode_report_bytes(b"\x07\x08\x03\x20", at(2), |event| events.push(event))
+            .unwrap();
+        let loss: Vec<_> = events
+            .iter()
+            .filter_map(|event| match event {
+                IngressEvent::PacketLoss {
+                    channel,
+                    received,
+                    lost,
+                    ..
+                } => Some((channel.channel.0, *received, *lost)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(loss, [(3, 5, 4), (4, 2, 0), (3, 1, 0)]);
         assert_eq!(&Command::ServerHello.encode()[..6], b"\0\xcc\x03\x01\0\0");
     }
 

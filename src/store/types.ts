@@ -56,6 +56,12 @@ export interface TrackerSummary {
   readonly rssiDbm?: number | null;
   readonly pingMs?: number | null;
   readonly stayAlignedYawDeg?: number | null;
+  readonly dongleId?: string | null;
+  readonly rotationDeg?: readonly [number, number, number] | null;
+  readonly accelMps2?: readonly [number, number, number] | null;
+  /** Fraction of packets lost, between zero and one. */
+  readonly packetLossPct?: number | null;
+  readonly stayAlignedLocked?: boolean;
 }
 
 export interface DongleSummary {
@@ -160,6 +166,7 @@ export interface SlimeNativeBridge {
   setFastMode?(enabled: boolean): void;
   setThemeId?(themeId: ThemeId): void;
   setLocale?(locale: string): void;
+  availableLocales?(): readonly string[];
 }
 
 export const SETTINGS_SECTIONS = [

@@ -2,8 +2,10 @@
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::fs;
 use std::num::NonZeroU64;
 use std::path::PathBuf;
+use std::process::Command as ProcessCommand;
 use std::rc::Rc;
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
@@ -11,20 +13,21 @@ use std::time::{Duration, Instant};
 use nsh_core::JsonValue;
 use nsh_core::element::{CallCx, Callback, Instance, Stop, blocking, class, module, timer};
 use serde::{Deserialize, Serialize, Serializer};
-use serde_json::json;
+use serde_json::{Map, json};
 use slimevr_domain::{
     ActiveStatus, Bone, Command, CommandReceipt, EphemeralOrigin, HardwareTrackerId, ProfileEpoch,
     ResetKind, Revision, StayAlignedPreset, TrackerIdentity, TrackerKey, TrackerStatus,
 };
-use slimevr_state::{DongleSummary, TrackerSummary};
+use slimevr_state::{ConfigStore, DongleSummary, TrackerSummary};
 
 use crate::engine_bridge::{EngineBridge, OverviewDelta, OverviewRate, SubscriptionToken};
 use crate::i18n::{FluentI18n, FluentValue, UiLocaleSpan, available_locales};
-use crate::runtime_singleton::shared_engine_handle;
+use crate::runtime_singleton::{config_dir, shared_engine_handle};
 use crate::viewport_presenter::ViewportPresenter;
 
 static I18N_DIR: LazyLock<PathBuf> =
     LazyLock::new(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/i18n"));
+static LOCALES: LazyLock<Vec<String>> = LazyLock::new(|| available_locales(&I18N_DIR));
 
 static I18N: LazyLock<FluentI18n> =
     LazyLock::new(|| FluentI18n::load(&I18N_DIR).unwrap_or_default());
@@ -94,7 +97,7 @@ pub struct NativeI18n;
 impl NativeI18n {
     /// Lists all discovered locale codes in `assets/i18n/`.
     pub fn locales() -> Vec<String> {
-        available_locales(&I18N_DIR)
+        LOCALES.clone()
     }
 
     /// Formats a Fluent message or `.attribute` with locale fallback.
@@ -387,6 +390,7 @@ struct WireTrackerSummary<'a> {
     key: WireTrackerKey,
     row_revision: u64,
     identity: WireIdentity<'a>,
+    dongle_id: Option<&'a str>,
     assigned_bone: Option<WireBone>,
     status: WireStatus,
     tps: u16,
@@ -395,7 +399,11 @@ struct WireTrackerSummary<'a> {
     temp_c: Option<f32>,
     rssi_dbm: Option<i8>,
     ping_ms: Option<u16>,
+    rotation_deg: Option<[f32; 3]>,
+    accel_mps2: Option<[f32; 3]>,
+    packet_loss_pct: Option<f32>,
     stay_aligned_yaw_deg: Option<f32>,
+    stay_aligned_locked: bool,
 }
 
 impl<'a> From<&'a TrackerSummary> for WireTrackerSummary<'a> {
@@ -404,6 +412,7 @@ impl<'a> From<&'a TrackerSummary> for WireTrackerSummary<'a> {
             key: WireTrackerKey(row.key),
             row_revision: row.row_revision.0,
             identity: (&row.identity).into(),
+            dongle_id: row.dongle_id.as_ref().map(|id| id.0.as_ref()),
             assigned_bone: row.assigned_bone.map(WireBone),
             status: row.status.into(),
             tps: row.tps,
@@ -412,7 +421,11 @@ impl<'a> From<&'a TrackerSummary> for WireTrackerSummary<'a> {
             temp_c: row.temp_c,
             rssi_dbm: row.rssi_dbm,
             ping_ms: row.ping_ms,
+            rotation_deg: row.rotation_deg,
+            accel_mps2: row.accel_mps2,
+            packet_loss_pct: row.packet_loss_pct,
             stay_aligned_yaw_deg: row.stay_aligned_yaw_deg,
+            stay_aligned_locked: row.stay_aligned_locked,
         }
     }
 }
@@ -558,8 +571,6 @@ fn windows_locale() -> Option<String> {
 }
 
 fn default_locale() -> String {
-    static LOCALES: LazyLock<Vec<String>> = LazyLock::new(|| available_locales(&I18N_DIR));
-
     let read_env = |name| std::env::var(name).ok().filter(|value| !value.trim().is_empty());
     let requested = read_env("SLIMEVR_LOCALE").or_else(|| {
         #[cfg(windows)]
@@ -578,6 +589,44 @@ fn default_locale() -> String {
         .unwrap_or_else(|| "en".into())
 }
 
+fn normalized_preference(key: &str, value: JsonValue) -> JsonValue {
+    match key {
+        "themeId" if !value.as_str().is_some_and(|theme| !theme.trim().is_empty()) => json!("slime"),
+        "locale" => {
+            let requested = value.as_str();
+            match requested.and_then(|locale| supported_locale(locale, &LOCALES)) {
+                Some(locale) if Some(locale) == requested => value,
+                Some(locale) => JsonValue::String(locale.to_owned()),
+                None => JsonValue::String(default_locale()),
+            }
+        }
+        "fastMode" if !value.is_boolean() => JsonValue::Bool(false),
+        _ => value,
+    }
+}
+
+fn load_preferences(config: &ConfigStore) -> Map<String, JsonValue> {
+    let mut preferences: Map<_, _> = config
+        .load_ui_preferences()
+        .ok()
+        .flatten()
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or_default();
+    for key in ["themeId", "locale", "fastMode"] {
+        let value = preferences.remove(key).unwrap_or_default();
+        preferences.insert(key.to_owned(), normalized_preference(key, value));
+    }
+    preferences
+}
+
+fn overview_rate(fast_mode: bool) -> OverviewRate {
+    if fast_mode {
+        OverviewRate::Fast
+    } else {
+        OverviewRate::Normal
+    }
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct UiState {
@@ -588,19 +637,23 @@ struct UiState {
     fast_mode: bool,
 }
 
-impl Default for UiState {
-    fn default() -> Self {
+impl UiState {
+    fn from_preferences(preferences: &Map<String, JsonValue>) -> Self {
         Self {
             tracking_paused: false,
             bvh_recording: false,
-            theme_id: "slime".into(),
-            locale: default_locale(),
-            fast_mode: false,
+            theme_id: preferences["themeId"]
+                .as_str()
+                .expect("normalized theme")
+                .to_owned(),
+            locale: preferences["locale"]
+                .as_str()
+                .expect("normalized locale")
+                .to_owned(),
+            fast_mode: preferences["fastMode"].as_bool().expect("normalized fast mode"),
         }
     }
-}
 
-impl UiState {
     fn json(&self) -> JsonValue {
         serde_json::to_value(self).expect("the UI wire format contains only JSON values")
     }
@@ -676,6 +729,8 @@ pub struct SlimeEngineSession {
     startup_error: Option<String>,
     overview: Rc<RefCell<OverviewListeners>>,
     ui: UiState,
+    config: ConfigStore,
+    preferences: Map<String, JsonValue>,
     ui_listeners: Rc<RefCell<BTreeMap<u64, Callback<JsonValue>>>>,
     next_listener: u64,
     pause_revision: Option<Revision>,
@@ -691,16 +746,7 @@ impl SlimeEngineSession {
             Ok(engine) => (EngineBridge::new(engine), None),
             Err(error) => (EngineBridge::detached(), Some(error)),
         };
-        Self {
-            startup_error,
-            overview: Rc::new(RefCell::new(OverviewListeners::new(bridge))),
-            ui: UiState::default(),
-            ui_listeners: Rc::default(),
-            next_listener: 0,
-            pause_revision: None,
-            bvh_revision: None,
-            presenter: ViewportPresenter::default(),
-        }
+        Self::with_bridge(bridge, startup_error, ConfigStore::new(config_dir()))
     }
 
     /// Posts a full baseline followed by low-rate tracker and engine changes.
@@ -791,11 +837,7 @@ impl SlimeEngineSession {
     pub fn set_fast_mode(&mut self, enabled: bool) {
         if self.ui.fast_mode != enabled {
             self.ui.fast_mode = enabled;
-            self.overview.borrow_mut().bridge.set_rate(if enabled {
-                OverviewRate::Fast
-            } else {
-                OverviewRate::Normal
-            });
+            self.overview.borrow_mut().bridge.set_rate(overview_rate(enabled));
             self.post_ui_state();
         }
     }
@@ -816,6 +858,70 @@ impl SlimeEngineSession {
         }
     }
 
+    /// Returns the saved UI preferences, with defaults for appearance and update rate.
+    pub fn get_preferences(&self) -> JsonValue {
+        JsonValue::Object(self.preferences.clone())
+    }
+
+    /// Saves a UI preference and returns the updated preferences.
+    ///
+    /// # Errors
+    /// Throws if the preferences cannot be written to the configuration directory.
+    pub fn set_preference(&mut self, key: String, value: JsonValue) -> Result<JsonValue, String> {
+        let value = normalized_preference(&key, value);
+        let previous = self.preferences.insert(key.clone(), value);
+        let json = serde_json::to_vec_pretty(&self.preferences)
+            .expect("UI preferences contain only JSON values");
+        if let Err(error) = self.config.save_ui_preferences(&json) {
+            if let Some(previous) = previous {
+                self.preferences.insert(key, previous);
+            } else {
+                self.preferences.remove(&key);
+            }
+            return Err(error.to_string());
+        }
+        self.apply_preferences();
+        self.post_ui_state();
+        Ok(self.get_preferences())
+    }
+
+    /// Opens the configuration directory in the system file manager.
+    ///
+    /// # Errors
+    /// Throws if the directory cannot be created or the file manager cannot be launched.
+    pub fn open_config_directory(&self) -> Result<(), String> {
+        let launcher = if cfg!(target_os = "windows") {
+            "explorer.exe"
+        } else if cfg!(target_os = "macos") {
+            "open"
+        } else if cfg!(target_os = "linux") {
+            "xdg-open"
+        } else {
+            return Err("opening the configuration directory is not supported on this platform".into());
+        };
+        let directory = self.config.directory();
+        fs::create_dir_all(directory)
+            .map_err(|error| format!("could not create {}: {error}", directory.display()))?;
+        let directory = std::path::absolute(directory)
+            .map_err(|error| format!("could not resolve {}: {error}", directory.display()))?;
+        let mut child = ProcessCommand::new(launcher)
+            .arg(directory)
+            .spawn()
+            .map_err(|error| format!("could not launch {launcher}: {error}"))?;
+        std::thread::spawn(move || {
+            let _ = child.wait();
+        });
+        Ok(())
+    }
+
+    /// Reads the global, active profile, device, and UI configuration as text.
+    ///
+    /// # Errors
+    /// Throws if a saved configuration document cannot be read.
+    pub fn read_raw_config(&self) -> Result<String, String> {
+        self.config.raw_config().map_err(|error| error.to_string())
+    }
+
     /// Whether the viewport presenter owns an active surface.
     #[getter]
     pub fn has_viewport_surface(&self) -> bool {
@@ -830,6 +936,44 @@ impl SlimeEngineSession {
 }
 
 impl SlimeEngineSession {
+    fn with_bridge(
+        mut bridge: EngineBridge,
+        startup_error: Option<String>,
+        config: ConfigStore,
+    ) -> Self {
+        let preferences = load_preferences(&config);
+        let ui = UiState::from_preferences(&preferences);
+        bridge.set_rate(overview_rate(ui.fast_mode));
+        Self {
+            startup_error,
+            overview: Rc::new(RefCell::new(OverviewListeners::new(bridge))),
+            ui,
+            config,
+            preferences,
+            ui_listeners: Rc::default(),
+            next_listener: 0,
+            pause_revision: None,
+            bvh_revision: None,
+            presenter: ViewportPresenter::default(),
+        }
+    }
+
+    fn apply_preferences(&mut self) {
+        let theme = self.preferences["themeId"].as_str().expect("normalized theme");
+        if self.ui.theme_id != theme {
+            self.ui.theme_id = theme.to_owned();
+        }
+        let locale = self.preferences["locale"].as_str().expect("normalized locale");
+        if self.ui.locale != locale {
+            self.ui.locale = locale.to_owned();
+        }
+        let fast_mode = self.preferences["fastMode"].as_bool().expect("normalized fast mode");
+        if self.ui.fast_mode != fast_mode {
+            self.ui.fast_mode = fast_mode;
+            self.overview.borrow_mut().bridge.set_rate(overview_rate(fast_mode));
+        }
+    }
+
     fn listener_id(&mut self) -> u64 {
         let id = self.next_listener;
         self.next_listener += 1;
@@ -878,6 +1022,7 @@ mod tests {
             identity: TrackerIdentity::Persistent(HardwareTrackerId::HidRadioV3 {
                 hardware_id: [0, 1, 2, 3, 4, 5, 6, 255],
             }),
+            dongle_id: Some(DongleId("rx-1".into())),
             assigned_bone: Some(Bone::LeftUpperLeg),
             status: TrackerStatus::Active(ActiveStatus::TimedOut),
             tps: 61,
@@ -886,7 +1031,11 @@ mod tests {
             temp_c: None,
             rssi_dbm: Some(-44),
             ping_ms: Some(8),
+            rotation_deg: Some([1.0, -2.5, 3.25]),
+            accel_mps2: Some([0.25, 1.0, -4.0]),
+            packet_loss_pct: Some(0.125),
             stay_aligned_yaw_deg: Some(6.25),
+            stay_aligned_locked: true,
         };
         let dongles = [DongleSummary { id: DongleId("rx-1".into()), connected: true, paired_count: 4 }];
         let delta = OverviewDelta {
@@ -914,10 +1063,13 @@ mod tests {
                 "identity": { "kind": "Persistent", "hardwareId": {
                     "kind": "HidRadioV3", "hardwareId": [0, 1, 2, 3, 4, 5, 6, 255],
                 } },
+                "dongleId": "rx-1",
                 "assignedBone": "LeftUpperLeg",
                 "status": { "kind": "Active", "status": "TimedOut" },
                 "tps": 61, "batteryPct": 74.5, "batteryVolts": 3.75, "tempC": null,
                 "rssiDbm": -44, "pingMs": 8, "stayAlignedYawDeg": 6.25,
+                "rotationDeg": [1.0, -2.5, 3.25], "accelMps2": [0.25, 1.0, -4.0],
+                "packetLossPct": 0.125, "stayAlignedLocked": true,
             }],
             "removedTrackers": [{ "slot": 8, "generation": 2 }],
             "dongles": [{ "id": "rx-1", "connected": true, "pairedCount": 4 }],
@@ -1018,7 +1170,9 @@ mod tests {
         ] {
             assert_eq!(serde_json::to_value(WireStatus::from(status)).unwrap(), expected);
         }
-        let state = UiState::default();
+        let state = UiState::from_preferences(&load_preferences(&ConfigStore::new(
+            TestConfigDir::new().0.as_path(),
+        )));
         assert!(available_locales(&I18N_DIR).contains(&state.locale));
         assert_eq!(state.json(), json!({
             "trackingPaused": false,
@@ -1027,6 +1181,102 @@ mod tests {
             "locale": state.locale,
             "fastMode": false,
         }));
+    }
+
+    struct TestConfigDir(PathBuf);
+
+    impl TestConfigDir {
+        fn new() -> Self {
+            use std::sync::atomic::{AtomicU64, Ordering};
+            static NEXT: AtomicU64 = AtomicU64::new(0);
+            let unique = NEXT.fetch_add(1, Ordering::Relaxed);
+            let path = std::env::temp_dir().join(format!("slimevr-native-{}-{unique}", std::process::id()));
+            fs::create_dir(&path).unwrap();
+            Self(path)
+        }
+
+        fn session(&self) -> SlimeEngineSession {
+            SlimeEngineSession::with_bridge(
+                EngineBridge::detached(),
+                Some("no host".into()),
+                ConfigStore::new(self.0.as_path()),
+            )
+        }
+    }
+
+    impl Drop for TestConfigDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn preferences_round_trip_and_restore_ui_and_rate() {
+        let directory = TestConfigDir::new();
+        let mut session = directory.session();
+        session.config.load().unwrap();
+        assert!(session.config.load_ui_preferences().unwrap().is_none());
+        session.set_theme_id("fox".into());
+        session.set_preference("themeId".into(), json!("fox")).unwrap();
+        session.set_locale("zh-Hans".into());
+        session.set_preference("locale".into(), json!("zh_CN.UTF-8")).unwrap();
+        session.set_fast_mode(true);
+        session.set_preference("fastMode".into(), json!(true)).unwrap();
+        for (key, value) in [
+            ("font", json!("system")),
+            ("uiScalePercent", json!(115)),
+        ] {
+            session.set_preference(key.to_owned(), value).unwrap();
+        }
+        let expected = json!({
+            "themeId": "fox", "locale": "zh-Hans", "fastMode": true,
+            "font": "system", "uiScalePercent": 115,
+        });
+        assert_eq!(session.get_preferences(), expected);
+        let saved: JsonValue = serde_json::from_str(&fs::read_to_string(
+            directory.0.join("ui_preferences.json"),
+        ).unwrap()).unwrap();
+        assert_eq!(saved, expected);
+
+        let restored = directory.session();
+        assert_eq!(restored.get_preferences(), expected);
+        assert_eq!(restored.ui.locale, "zh-Hans");
+        assert_eq!(restored.ui.theme_id, "fox");
+        assert!(restored.ui.fast_mode);
+        assert_eq!(restored.overview.borrow().bridge.rate(), OverviewRate::Fast);
+        let raw = restored.read_raw_config().unwrap();
+        for file in [
+            PathBuf::from("global.json"),
+            PathBuf::from("settings").join("default.json"),
+            PathBuf::from("user").join("default.json"),
+            PathBuf::from("devices.json"),
+            PathBuf::from("ui_preferences.json"),
+        ] {
+            assert!(raw.contains(&format!("[{}]", file.display())));
+        }
+        assert!(raw.contains("\"uiScalePercent\": 115"));
+    }
+
+    #[test]
+    fn preferences_normalize_invalid_values_and_leave_ui_unchanged_on_write_failure() {
+        let directory = TestConfigDir::new();
+        fs::write(
+            directory.0.join("ui_preferences.json"),
+            r#"{"themeId":null,"locale":"unknown","fastMode":1,"homeLayout":"table"}"#,
+        )
+        .unwrap();
+        let mut session = directory.session();
+        let previous = session.get_preferences();
+        assert_eq!(previous, json!({
+            "themeId": "slime", "locale": default_locale(), "fastMode": false,
+            "homeLayout": "table",
+        }));
+
+        session.config = ConfigStore::new(directory.0.join("ui_preferences.json"));
+        assert!(session.set_preference("fastMode".into(), json!(true)).is_err());
+        assert_eq!(session.get_preferences(), previous);
+        assert!(!session.ui.fast_mode);
+        assert_eq!(session.overview.borrow().bridge.rate(), OverviewRate::Normal);
     }
 
     #[test]

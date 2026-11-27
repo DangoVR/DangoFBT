@@ -108,6 +108,8 @@ pub struct TrackerSummary {
     pub key: TrackerKey,
     pub row_revision: Revision,
     pub identity: TrackerIdentity,
+    /// Receiver currently serving this tracker, or its last receiver when disconnected.
+    pub dongle_id: Option<DongleId>,
     pub assigned_bone: Option<Bone>,
     pub status: TrackerStatus,
     pub tps: u16,
@@ -116,7 +118,15 @@ pub struct TrackerSummary {
     pub temp_c: Option<f32>,
     pub rssi_dbm: Option<i8>,
     pub ping_ms: Option<u16>,
+    /// Intrinsic YXZ Euler angles in degrees, ordered as pitch (X), yaw (Y), roll (Z).
+    pub rotation_deg: Option<[f32; 3]>,
+    /// Latest linear acceleration in sensor coordinates, in m/s².
+    pub accel_mps2: Option<[f32; 3]>,
+    /// Lost fraction of packets in the latest transport measurement (`0.0..=1.0`).
+    pub packet_loss_pct: Option<f32>,
     pub stay_aligned_yaw_deg: Option<f32>,
+    /// Whether Stay Aligned is enabled and this tracker is in its resting state.
+    pub stay_aligned_locked: bool,
 }
 
 #[derive(Debug, Clone)]

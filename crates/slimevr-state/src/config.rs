@@ -17,6 +17,7 @@ use crate::codec::{self, Object, ParseError, Value};
 
 const GLOBAL_FILE: &str = "global.json";
 const DEVICES_FILE: &str = "devices.json";
+const UI_PREFERENCES_FILE: &str = "ui_preferences.json";
 const LEGACY_FILE: &str = "vrconfig.yml";
 const DEFAULT_PROFILE: &str = "default";
 const DEFAULT_USER_HEIGHT: f32 = 1.6;
@@ -1126,6 +1127,72 @@ impl ConfigStore {
                 root
             },
         }
+    }
+
+    /// Returns the configuration directory used for profiles and UI preferences.
+    pub fn directory(&self) -> &Path {
+        &self.root
+    }
+
+    /// Reads the UI-owned preferences document, if one has been saved.
+    ///
+    /// # Errors
+    /// Returns an error if the preferences file exists but cannot be read.
+    pub fn load_ui_preferences(&self) -> Result<Option<String>, ConfigError> {
+        read_optional(&self.root.join(UI_PREFERENCES_FILE))
+    }
+
+    /// Atomically replaces the opaque UI preferences document.
+    ///
+    /// # Errors
+    /// Returns an error if the directory cannot be created or the file cannot be saved.
+    pub fn save_ui_preferences(&self, json: &[u8]) -> Result<(), ConfigError> {
+        fs::create_dir_all(&self.root).map_err(|error| ConfigError::io(&self.root, error))?;
+        atomic_replace(&self.root.join(UI_PREFERENCES_FILE), json)
+    }
+
+    /// Reads the global, active profile, device, and UI documents without changing them.
+    ///
+    /// # Errors
+    /// Returns an error if a document exists but cannot be read.
+    pub fn raw_config(&self) -> Result<String, ConfigError> {
+        use std::fmt::Write as _;
+
+        let global_path = self.root.join(GLOBAL_FILE);
+        let global = read_optional(&global_path)?;
+        let mut output = String::new();
+        let mut append = |path: &Path, contents: Option<&str>| {
+            let name = path
+                .strip_prefix(&self.root)
+                .expect("config file is inside its directory");
+            writeln!(
+                output,
+                "[{}]\n{}\n",
+                name.display(),
+                contents.unwrap_or("(not found)").trim_end()
+            )
+            .expect("writing to a String cannot fail");
+        };
+        append(&global_path, global.as_deref());
+        if let Some(global) = global
+            .as_deref()
+            .and_then(|raw| GlobalConfig::from_json(raw).ok())
+        {
+            for (kind, profile) in [
+                ("settings", &global.selected_settings_profile),
+                ("user", &global.selected_user_profile),
+            ] {
+                let path = self.profile_path(kind, profile)?;
+                append(&path, read_optional(&path)?.as_deref());
+            }
+        }
+        let devices_path = self.root.join(DEVICES_FILE);
+        append(&devices_path, read_optional(&devices_path)?.as_deref());
+        append(
+            &self.root.join(UI_PREFERENCES_FILE),
+            self.load_ui_preferences()?.as_deref(),
+        );
+        Ok(output)
     }
 
     /// Loads the active profiles. With no JSON selector, imports legacy YAML once.

@@ -417,10 +417,9 @@ impl World {
                 }
             }
             if clear_yaw
-                && self
-                    .trackers
-                    .get(key)
-                    .is_some_and(|row| row.stay_aligned_yaw_deg.is_some())
+                && self.trackers.get(key).is_some_and(|row| {
+                    row.stay_aligned_yaw_deg.is_some() || row.stay_aligned_locked
+                })
             {
                 let revision = self.changed();
                 let row = self
@@ -429,6 +428,7 @@ impl World {
                     .expect("reset target remained registered");
                 *row.row_revision = revision;
                 *row.stay_aligned_yaw_deg = None;
+                *row.stay_aligned_locked = false;
             }
             self.sync_bone(reset.bone, solver);
         }
@@ -477,9 +477,20 @@ impl World {
     }
 
     fn refresh_stay_aligned(&mut self, solver: &mut SkeletonSolver) {
-        for input in self.inputs.values_mut() {
+        let revision = Revision(self.overview_revision.0 + 1);
+        for (&key, input) in &mut self.inputs {
             input.yaw.on_continuity_gap();
             input.recalibrate(self.stay_aligned_enabled);
+            let locked = input.stay_aligned_locked(self.stay_aligned_enabled);
+            let row = self
+                .trackers
+                .telemetry_mut(key)
+                .expect("registered Stay Aligned tracker");
+            if *row.stay_aligned_locked != locked {
+                *row.stay_aligned_locked = locked;
+                *row.row_revision = revision;
+                self.overview_revision = revision;
+            }
         }
         for bone in Bone::ALL {
             if self.trackers.assigned_to(bone).is_some() {

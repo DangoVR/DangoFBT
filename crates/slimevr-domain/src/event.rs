@@ -129,6 +129,13 @@ pub enum IngressEvent {
         temp_c: Option<f32>,
         rssi_dbm: Option<i8>,
     },
+    /// Counts from the latest packet-loss measurement for this tracker's link.
+    PacketLoss {
+        channel: LiveChannel,
+        captured_at: CaptureTime,
+        received: u32,
+        lost: u32,
+    },
     ButtonAction {
         channel: LiveChannel,
         captured_at: CaptureTime,

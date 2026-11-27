@@ -60,7 +60,7 @@ fn start() -> Result<RunningServer, String> {
     result.map_err(|error| format!("could not start the SlimeVR server: {error}"))
 }
 
-fn config_dir() -> PathBuf {
+pub(crate) fn config_dir() -> PathBuf {
     if let Some(dir) = env::var_os("SLIMEVR_CONFIG_DIR") {
         return PathBuf::from(dir);
     }

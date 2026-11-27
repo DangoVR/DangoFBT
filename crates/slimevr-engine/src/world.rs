@@ -142,6 +142,10 @@ impl TrackerInput {
         }
     }
 
+    fn stay_aligned_locked(&self, enabled: bool) -> bool {
+        enabled && self.yaw_rate != 0.0 && matches!(self.motion.motion, YawMotion::Resting(_))
+    }
+
     fn recalibrate(&mut self, stay_aligned: bool) {
         self.calibrated = self.raw.map(|(_, raw)| {
             self.calibration
@@ -392,9 +396,20 @@ impl World {
             IngressEvent::DongleAttached {
                 session, dongle, ..
             } => {
-                if let Some(state) = self.sessions.get_mut(session) {
+                if let Some(state) = self.sessions.get_mut(session)
+                    && state.dongle.as_ref() != Some(dongle)
+                {
                     let old = state.dongle.replace(dongle.clone());
-                    if let Some(old) = old.filter(|old| old != dongle) {
+                    self.overview_revision.0 += 1;
+                    for &key in state.channels.values() {
+                        let row = self
+                            .trackers
+                            .telemetry_mut(key)
+                            .expect("registered dongle tracker");
+                        *row.dongle_id = Some(dongle.clone());
+                        *row.row_revision = self.overview_revision;
+                    }
+                    if let Some(old) = old {
                         self.update_dongle(&old);
                     }
                     self.update_dongle(dongle);
@@ -454,9 +469,14 @@ impl World {
                         .trackers
                         .get(key)
                         .expect("registered telemetry tracker");
+                    let next_battery_pct = battery_pct.or(row.battery_pct);
+                    let next_battery_volts = volts.or(row.battery_volts);
+                    let next_temp_c = temp_c.or(row.temp_c);
+                    let next_rssi_dbm = rssi_dbm.or(row.rssi_dbm);
                     if [row.battery_pct, row.battery_volts, row.temp_c].map(|v| v.map(f32::to_bits))
-                        != [*battery_pct, *volts, *temp_c].map(|v| v.map(f32::to_bits))
-                        || row.rssi_dbm != *rssi_dbm
+                        != [next_battery_pct, next_battery_volts, next_temp_c]
+                            .map(|v| v.map(f32::to_bits))
+                        || row.rssi_dbm != next_rssi_dbm
                     {
                         let revision = self.changed();
                         let row = self
@@ -464,10 +484,34 @@ impl World {
                             .telemetry_mut(key)
                             .expect("registered telemetry tracker");
                         *row.row_revision = revision;
-                        *row.battery_pct = *battery_pct;
-                        *row.battery_volts = *volts;
-                        *row.temp_c = *temp_c;
-                        *row.rssi_dbm = *rssi_dbm;
+                        *row.battery_pct = next_battery_pct;
+                        *row.battery_volts = next_battery_volts;
+                        *row.temp_c = next_temp_c;
+                        *row.rssi_dbm = next_rssi_dbm;
+                    }
+                }
+            }
+            IngressEvent::PacketLoss {
+                channel,
+                received,
+                lost,
+                ..
+            } => {
+                if let Some(key) = self.channel_key(*channel) {
+                    let total = f64::from(*received) + f64::from(*lost);
+                    let fraction = (total != 0.0).then(|| (f64::from(*lost) / total) as f32);
+                    let row = self
+                        .trackers
+                        .get(key)
+                        .expect("registered packet-loss tracker");
+                    if row.packet_loss_pct != fraction {
+                        let revision = self.changed();
+                        let row = self
+                            .trackers
+                            .telemetry_mut(key)
+                            .expect("registered packet-loss tracker");
+                        *row.packet_loss_pct = fraction;
+                        *row.row_revision = revision;
                     }
                 }
             }
@@ -483,6 +527,7 @@ impl World {
             }
             IngressEvent::ContinuityGap { session, .. } => {
                 if let Some(state) = self.sessions.get(session) {
+                    let revision = Revision(self.overview_revision.0 + 1);
                     for key in state.channels.values() {
                         let tracker = self
                             .inputs
@@ -490,6 +535,15 @@ impl World {
                             .expect("registered session channel");
                         tracker.yaw.on_continuity_gap();
                         tracker.motion = TrackerMotion::default();
+                        let row = self
+                            .trackers
+                            .telemetry_mut(*key)
+                            .expect("registered session channel");
+                        if *row.stay_aligned_locked {
+                            *row.stay_aligned_locked = false;
+                            *row.row_revision = revision;
+                            self.overview_revision = revision;
+                        }
                     }
                 }
             }
@@ -540,7 +594,9 @@ impl World {
                 .telemetry_mut(key)
                 .expect("registered closing tracker");
             *row.tps = 0;
+            *row.packet_loss_pct = None;
             *row.stay_aligned_yaw_deg = None;
+            *row.stay_aligned_locked = false;
         }
         self.topology_dirty = true;
         self.sync_bone(bone, solver);
@@ -623,11 +679,16 @@ impl World {
         let deadline = tracker.watchdog_at(self.udp_disconnect_after);
         self.note_watchdog(deadline);
         self.inputs.insert(key, tracker);
-        self.sessions
+        let session = self
+            .sessions
             .get_mut(&channel.session)
-            .expect("session was open")
-            .channels
-            .insert(channel.channel, key);
+            .expect("session was open");
+        session.channels.insert(channel.channel, key);
+        let row = self
+            .trackers
+            .telemetry_mut(key)
+            .expect("registered tracker");
+        row.dongle_id.clone_from(&session.dongle);
         self.sync_status(key, solver);
         self.topology_dirty = true;
         self.update_session_dongle(channel.session);
@@ -723,6 +784,7 @@ impl World {
                     .expect("watchdog tracker exists");
                 *telemetry.row_revision = revision;
                 *telemetry.tps = 0;
+                *telemetry.stay_aligned_locked = false;
                 self.sync_status(key, solver);
             }
             let deadline = self.inputs[&key].watchdog_at(udp_disconnect);
@@ -871,6 +933,26 @@ impl World {
         let tps = tracker.tps.sample(sample.captured_at.0);
         let status = tracker.status();
         let calibrated = tracker.calibrated;
+        let rotation_deg = sample.rotation.and_then(|raw| {
+            let raw_orientation = raw.attitude().into_space();
+            let orientation = if bone.is_some() {
+                calibrated.unwrap_or(raw_orientation)
+            } else {
+                raw_orientation
+            };
+            let degrees = orientation
+                .to_euler_yxz()
+                .map(|angle| (angle.to_degrees() * 100.0).round() / 100.0);
+            degrees
+                .iter()
+                .all(|angle| angle.is_finite())
+                .then_some(degrees)
+        });
+        let accel_mps2 = sample
+            .accel_mps2
+            .map(|vector| vector.0)
+            .filter(|axes| axes.iter().all(|axis| axis.is_finite()));
+        let stay_aligned_locked = tracker.stay_aligned_locked(self.stay_aligned_enabled);
         let bone = bone.filter(|_| status.active().is_some());
         let acceleration = bone
             .and(sample.accel_mps2)
@@ -910,13 +992,23 @@ impl World {
             }
         }
         let row = self.trackers.get(key).expect("registered sample tracker");
-        if tps.is_some_and(|rate| rate != row.tps) || yaw.is_some() {
+        let rotation_deg = rotation_deg.or(row.rotation_deg);
+        let accel_mps2 = accel_mps2.or(row.accel_mps2);
+        if tps.is_some_and(|rate| rate != row.tps)
+            || yaw.is_some()
+            || rotation_deg != row.rotation_deg
+            || accel_mps2 != row.accel_mps2
+            || stay_aligned_locked != row.stay_aligned_locked
+        {
             let revision = self.changed();
             let row = self
                 .trackers
                 .telemetry_mut(key)
                 .expect("registered sample tracker");
             *row.row_revision = revision;
+            *row.rotation_deg = rotation_deg;
+            *row.accel_mps2 = accel_mps2;
+            *row.stay_aligned_locked = stay_aligned_locked;
             if let Some(rate) = tps {
                 *row.tps = rate;
             }
