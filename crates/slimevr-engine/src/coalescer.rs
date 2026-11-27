@@ -66,7 +66,7 @@ pub struct OverviewCoalescer {
     last_revision: Option<Revision>,
     header: Option<OverviewHeader>,
     trackers: BTreeMap<TrackerKey, (Revision, Revision)>,
-    dongles: BTreeMap<DongleId, ((bool, u16), Revision)>,
+    dongles: BTreeMap<DongleId, (DongleSummary, Revision)>,
     checklist_bits: Option<u32>,
 }
 
@@ -141,15 +141,14 @@ impl OverviewCoalescer {
         });
 
         for row in snapshot.dongles {
-            let value = (row.connected, row.paired_count);
             if let Some((previous, seen)) = self.dongles.get_mut(&row.id) {
                 *seen = revision;
-                if *previous == value {
+                if *previous == row {
                     continue;
                 }
-                *previous = value;
+                previous.clone_from(&row);
             } else {
-                self.dongles.insert(row.id.clone(), (value, revision));
+                self.dongles.insert(row.id.clone(), (row.clone(), revision));
             }
             delta.dongles_upserted.push(row);
         }
@@ -233,6 +232,7 @@ mod tests {
                 name: "T".into(),
             },
             dongle_id: None,
+            hardware: None,
             assigned_bone: None,
             status: TrackerStatus::Active(ActiveStatus::Ok),
             tps: 0,
@@ -249,6 +249,7 @@ mod tests {
         }]);
         state.dongles = Box::new([DongleSummary {
             id: id.clone(),
+            hardware: Default::default(),
             connected: true,
             paired_count: 0,
         }]);

@@ -296,6 +296,74 @@ pub enum UiSettingValue<'a> {
     Text(&'a str),
 }
 
+/// Data-plane options for a VRChat or VMC pose bridge.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum OscBridgeMode {
+    VrChat {
+        oscquery: bool,
+    },
+    Vmc {
+        mirror_tracking: bool,
+        fixed_hip_height: Option<f32>,
+    },
+}
+
+/// The active bridge configuration, borrowed directly from a settings snapshot.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct OscBridgeSettings<'a> {
+    pub mode: OscBridgeMode,
+    pub address: &'a str,
+    pub port_in: Option<u16>,
+    pub port_out: Option<u16>,
+}
+
+impl PersistentSnapshot {
+    /// Desired VRChat and VMC bridges; disabled outputs own no network resources.
+    pub fn osc_bridges(&self) -> [Option<OscBridgeSettings<'_>>; 2] {
+        let settings = self.settings();
+        let network = |section, mode| {
+            let port = |key| {
+                settings
+                    .field(section, key)
+                    .as_i32()
+                    .and_then(|n| u16::try_from(n).ok())
+                    .filter(|&n| n != 0)
+            };
+            OscBridgeSettings {
+                mode,
+                address: settings
+                    .field(section, "address")
+                    .as_str()
+                    .expect("validated OSC address"),
+                port_in: port("portIn"),
+                port_out: port("portOut"),
+            }
+        };
+        [
+            settings.vrchat_osc_enabled().then(|| {
+                network(
+                    "vrcOscConfig",
+                    OscBridgeMode::VrChat {
+                        oscquery: !settings.flag("vrcOscConfig", "useManualNetwork"),
+                    },
+                )
+            }),
+            settings.flag("vmcConfig", "enabled").then(|| {
+                network(
+                    "vmcConfig",
+                    OscBridgeMode::Vmc {
+                        mirror_tracking: settings.flag("vmcConfig", "mirrorTracking"),
+                        fixed_hip_height: settings.flag("vmcConfig", "anchorAtHips").then(|| {
+                            let p = self.user().skeleton_proportions();
+                            p.hip + p.upper_leg + p.lower_leg
+                        }),
+                    },
+                )
+            }),
+        ]
+    }
+}
+
 // The UI uses flat keys; paths refer to validated fields in the upstream settings document.
 #[derive(Clone, Copy)]
 enum UiField {
@@ -542,6 +610,7 @@ impl SettingsProfile {
     pub fn set_vrchat_osc_enabled(&mut self, enabled: bool) {
         self.set_field("vrcOscConfig", "enabled", enabled.into());
     }
+
     pub fn udp_timeout_delay(&self) -> f32 {
         self.field("trackersConfig", "timeoutDelay")
             .as_f32()
@@ -806,6 +875,34 @@ impl UserProfile {
 
     pub fn version(&self) -> i32 {
         self.version
+    }
+
+    /// Resolves height-scaled skeleton geometry with all configured measurement overrides.
+    pub fn skeleton_proportions(&self) -> SkeletonProportions {
+        let mut proportions = SkeletonProportions::for_eye_height(Metres(self.user_height));
+        for (name, value) in [
+            ("NECK", &mut proportions.neck),
+            ("UPPER_CHEST", &mut proportions.upper_chest),
+            ("LOWER_CHEST", &mut proportions.lower_chest),
+            ("UPPER_WAIST", &mut proportions.upper_waist),
+            ("LOWER_WAIST", &mut proportions.lower_waist),
+            ("HIP", &mut proportions.hip),
+            ("HIPS_WIDTH", &mut proportions.hips_width),
+            ("UPPER_LEG", &mut proportions.upper_leg),
+            ("LOWER_LEG", &mut proportions.lower_leg),
+            ("FOOT_LENGTH", &mut proportions.foot_length),
+            ("FOOT_SHIFT", &mut proportions.foot_shift),
+            ("SHOULDERS_DISTANCE", &mut proportions.shoulders_distance),
+            ("SHOULDERS_WIDTH", &mut proportions.shoulders_width),
+            ("UPPER_ARM", &mut proportions.upper_arm),
+            ("LOWER_ARM", &mut proportions.lower_arm),
+            ("HAND", &mut proportions.hand),
+        ] {
+            if let Some(&configured) = self.proportions.get(name) {
+                *value = configured;
+            }
+        }
+        proportions
     }
 
     /// Rescales the default measurements for the new eye height.

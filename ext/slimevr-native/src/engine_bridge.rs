@@ -96,8 +96,7 @@ impl<'snapshot> OverviewDelta<'snapshot> {
                 .then_some(&snapshot.active_user_profile),
             updated_trackers,
             removed_trackers,
-            dongles: (!same_dongles(&snapshot.dongles, &previous.dongles))
-                .then_some(&snapshot.dongles),
+            dongles: (snapshot.dongles != previous.dongles).then_some(&snapshot.dongles),
             checklist_bits: (snapshot.checklist_bits != previous.checklist_bits)
                 .then_some(snapshot.checklist_bits),
         }
@@ -150,12 +149,6 @@ fn tracker_changes<'snapshot>(
     (updated, removed)
 }
 
-fn same_dongles(a: &[DongleSummary], b: &[DongleSummary]) -> bool {
-    a.len() == b.len()
-        && a.iter().zip(b).all(|(a, b)| {
-            a.id == b.id && a.connected == b.connected && a.paired_count == b.paired_count
-        })
-}
 
 type OverviewCallback = dyn Fn(&OverviewDelta<'_>) + Send + Sync;
 
@@ -478,6 +471,7 @@ mod tests {
                 sensor_index: slot.try_into().unwrap(),
             }),
             dongle_id: None,
+            hardware: None,
             assigned_bone: None,
             status: TrackerStatus::Busy,
             tps: 0,

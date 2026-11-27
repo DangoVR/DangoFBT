@@ -189,14 +189,30 @@ impl TrackerListener<'_> {
                 sensors: HashMap::new(),
             }),
         };
-        peer.protocol_version = handshake.protocol_version;
-        peer.imu_type = handshake
+        let imu_type = handshake
             .imu_type
             .and_then(|imu| u16::try_from(imu).ok())
             .unwrap_or(0);
-        peer.board_type = handshake.board_type.unwrap_or(0);
-        peer.mcu_type = handshake.mcu_type.unwrap_or(0);
-        peer.firmware = handshake.firmware.unwrap_or("").into();
+        let board_type = handshake.board_type.unwrap_or(0);
+        let mcu_type = handshake.mcu_type.unwrap_or(0);
+        let firmware = handshake.firmware.unwrap_or("");
+        let changed = peer.protocol_version != handshake.protocol_version
+            || peer.imu_type != imu_type
+            || peer.board_type != board_type
+            || peer.mcu_type != mcu_type
+            || &*peer.firmware != firmware;
+        peer.protocol_version = handshake.protocol_version;
+        peer.imu_type = imu_type;
+        peer.board_type = board_type;
+        peer.mcu_type = mcu_type;
+        if &*peer.firmware != firmware {
+            peer.firmware = firmware.into();
+        }
+        if changed {
+            for (&sensor, data) in &peer.sensors {
+                peer.report_sensor(sensor, data.imu_type, &self.ingress)?;
+            }
+        }
         peer.last_sequence = 0;
         if peer.protocol_version < 9 {
             peer.register(0, None, &self.ingress)?;
@@ -208,6 +224,7 @@ impl TrackerListener<'_> {
 
 #[derive(Default)]
 struct SensorTelemetry {
+    imu_type: Option<u8>,
     battery_pct: Option<f32>,
     volts: Option<f32>,
     temp_c: Option<f32>,
@@ -240,27 +257,45 @@ impl Peer {
         imu_type: Option<u8>,
         ingress: &IngressPort,
     ) -> Result<(), IngressError> {
-        let channel = self.channel(sensor);
-        if let std::collections::hash_map::Entry::Vacant(entry) = self.sensors.entry(sensor) {
-            ingress.push_lifecycle(IngressEvent::TrackerRegistered {
-                channel,
-                identity: TrackerIdentity::Persistent(HardwareTrackerId::Udp {
-                    device_mac_or_host: self.id.clone(),
-                    sensor_index: sensor,
-                }),
-                meta: TrackerHardwareMeta {
-                    imu_type: imu_type.map_or(self.imu_type, u16::from),
-                    board_type: self.board_type,
-                    mcu_type: self.mcu_type,
-                    firmware: self.firmware.clone(),
-                    intended_role: None,
-                    reliable_reference: false,
-                    has_mag: false,
-                },
-            })?;
-            entry.insert(SensorTelemetry::default());
+        use std::collections::hash_map::Entry;
+        match self.sensors.entry(sensor) {
+            Entry::Occupied(mut row) => {
+                if imu_type.is_none() || row.get().imu_type == imu_type {
+                    return Ok(());
+                }
+                row.get_mut().imu_type = imu_type;
+            }
+            Entry::Vacant(row) => {
+                row.insert(SensorTelemetry {
+                    imu_type,
+                    ..SensorTelemetry::default()
+                });
+            }
         }
-        Ok(())
+        self.report_sensor(sensor, imu_type, ingress)
+    }
+
+    fn report_sensor(
+        &self,
+        sensor: u8,
+        imu_type: Option<u8>,
+        ingress: &IngressPort,
+    ) -> Result<(), IngressError> {
+        ingress.push_lifecycle(IngressEvent::TrackerRegistered {
+            channel: self.channel(sensor),
+            identity: TrackerIdentity::Persistent(HardwareTrackerId::Udp {
+                device_mac_or_host: self.id.clone(),
+                sensor_index: sensor,
+            }),
+            meta: TrackerHardwareMeta {
+                imu_type: imu_type.map_or(self.imu_type, u16::from),
+                board_type: self.board_type,
+                mcu_type: self.mcu_type,
+                firmware: self.firmware.clone(),
+                protocol_version: (self.protocol_version != 0).then_some(self.protocol_version),
+                ..TrackerHardwareMeta::default()
+            },
+        })
     }
 
     fn receive(

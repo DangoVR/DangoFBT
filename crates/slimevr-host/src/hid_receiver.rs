@@ -4,7 +4,7 @@ use std::fmt;
 use std::io;
 use std::time::Duration;
 
-use slimevr_domain::{DongleId, IngressEvent, TransportOrigin};
+use slimevr_domain::{DongleHardwareMeta, DongleId, IngressEvent, TransportOrigin};
 use slimevr_protocol::hid::{
     Command, HID_REPORT_SIZE, HidProtocolVersion, ReportPackets, SlimeHidDecoder,
 };
@@ -39,6 +39,27 @@ pub trait HidDeviceTransport {
 
     /// Returns the USB serial number, when available.
     fn serial_number(&self) -> Option<&str>;
+
+    /// USB descriptors used when a receiver does not report its own model or vendor.
+    fn product_string(&self) -> Option<&str> {
+        None
+    }
+    fn manufacturer_string(&self) -> Option<&str> {
+        None
+    }
+}
+
+fn with_usb_descriptors(
+    device: &impl HidDeviceTransport,
+    mut meta: DongleHardwareMeta,
+) -> DongleHardwareMeta {
+    if meta.model.as_deref().is_none_or(str::is_empty) {
+        meta.model = device.product_string().map(Box::from);
+    }
+    if meta.manufacturer.as_deref().is_none_or(str::is_empty) {
+        meta.manufacturer = device.manufacturer_string().map(Box::from);
+    }
+    meta
 }
 
 /// Normal reason for ending a single receiver connection.
@@ -196,7 +217,13 @@ impl HidReceiverLoop {
                     ingress.push_lifecycle(IngressEvent::DongleAttached {
                         session: id,
                         dongle: DongleId(serial.into()),
-                        firmware: "".into(),
+                        meta: with_usb_descriptors(
+                            device,
+                            DongleHardwareMeta {
+                                protocol_version: Some(2),
+                                ..Default::default()
+                            },
+                        ),
                     })?;
                 }
             }
@@ -215,6 +242,15 @@ impl HidReceiverLoop {
                                 other => other,
                             }
                         }
+                        IngressEvent::DongleAttached {
+                            session,
+                            dongle,
+                            meta,
+                        } => ingress.push_lifecycle(IngressEvent::DongleAttached {
+                            session,
+                            dongle,
+                            meta: with_usb_descriptors(device, meta),
+                        }),
                         other => ingress.push_lifecycle(other),
                     };
                 }
@@ -273,6 +309,13 @@ mod tests {
 
         fn serial_number(&self) -> Option<&str> {
             Some("test-receiver")
+        }
+
+        fn product_string(&self) -> Option<&str> {
+            Some("USB Receiver")
+        }
+        fn manufacturer_string(&self) -> Option<&str> {
+            Some("USB Vendor")
         }
     }
 
@@ -345,22 +388,29 @@ mod tests {
             0, 205, 1, 12, 1, 2, 3, 4, 5, 6, 7, 8, 0, 0, 4, 5, // dongle info
             9, 208, 3, 9, 8, 7, 6, 5, 4, 3, 2, 1, 2, // tracker registration
             10, 9, 3, 0, 0, 0, 0, 0, 0, 255, 127, // tracker rotation
+            0, 205, 2, 5, b'R', b'e', b'l', b'a', b'y', // dongle model update
             11, 8, 3, 36, // RSSI
         ];
-        for (report, expected_writes) in [(&legacy[..], 1), (&v3[..], 2)] {
+        let details = [
+            12, 15, 3, 9, 8, 7, 6, 5, 4, 3, 2, 3, 24, 9, 0, 0, 0x7b, 0x0d, 1, 3, 4, 13, 17, 3, 0,
+            16, 0, 0, 0, 0,
+        ];
+        let legacy_reports = [&legacy[..]];
+        let v3_reports = [&v3[..], &details[..]];
+        for (reports, expected_writes) in [(&legacy_reports[..], 1), (&v3_reports[..], 2)] {
+            let next = std::cell::Cell::new(0);
             let mut writes = Vec::new();
             let device = MockDevice {
                 writes: &mut writes,
                 read: |buf: &mut [u8; HID_REPORT_SIZE]| {
+                    let report = reports[next.get()];
+                    next.set(next.get() + 1);
                     buf[..report.len()].copy_from_slice(report);
                     Ok(report.len())
                 },
             };
-            let mut did_read = false;
             assert_eq!(
-                runtime
-                    .run(device, || std::mem::replace(&mut did_read, true))
-                    .unwrap(),
+                runtime.run(device, || next.get() == reports.len()).unwrap(),
                 HidReceiverExit::Stopped
             );
             assert_eq!(writes.len(), expected_writes);
@@ -395,6 +445,30 @@ mod tests {
                         && tracker.status == TrackerStatus::Disconnected
                 })
             }) {
+                let legacy = overview
+                    .dongles
+                    .iter()
+                    .find(|row| &*row.id.0 == "test-receiver")
+                    .unwrap();
+                assert_eq!(legacy.hardware.model.as_deref(), Some("USB Receiver"));
+                assert_eq!(legacy.hardware.manufacturer.as_deref(), Some("USB Vendor"));
+                let v3 = overview
+                    .dongles
+                    .iter()
+                    .find(|row| &*row.id.0 == "0807060504030201")
+                    .unwrap();
+                assert_eq!(v3.hardware.model.as_deref(), Some("Relay"));
+                assert_eq!(v3.hardware.manufacturer.as_deref(), Some("USB Vendor"));
+                let tracker = overview
+                    .trackers
+                    .iter()
+                    .find(|row| row.dongle_id.as_ref() == Some(&v3.id))
+                    .unwrap();
+                let meta = tracker.hardware.as_ref().unwrap();
+                assert_eq!((meta.board_type, meta.mcu_type, meta.imu_type), (24, 9, 16));
+                assert_eq!(&*meta.firmware, "1.3.4");
+                assert_eq!(meta.firmware_date.as_deref(), Some("2026-11-27"));
+                assert_eq!(meta.protocol_version, Some(3));
                 break;
             }
             assert!(

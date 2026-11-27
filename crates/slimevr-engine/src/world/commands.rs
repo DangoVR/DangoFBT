@@ -1,8 +1,8 @@
 use std::num::NonZeroU64;
 
 use slimevr_domain::{
-    AutoBoneCommand, Bone, Command, CommandError, CommandReceipt, HardwareTrackerId, Metres,
-    MonoTime, ResetKind, Revision, SkeletonProportions, TrackerIdentity, TrackerKey,
+    AutoBoneCommand, Bone, Command, CommandError, CommandReceipt, HardwareTrackerId, MonoTime,
+    ResetKind, Revision, TrackerIdentity, TrackerKey,
 };
 use slimevr_solver::{
     ArmsMountingPose, HeightCalibrationStatus, ResetAvailability, ResetLifecycle, ResetOptions,
@@ -138,6 +138,28 @@ impl World {
                     .custom_name = name.as_deref().map(str::to_owned);
                 Ok(Change::Persistent)
             }
+            Command::RenameTracker { id, name } => {
+                let config = if let Some(config) = self.devices.trackers.get_mut(id.as_ref()) {
+                    config
+                } else {
+                    let hardware_id = id.parse().map_err(|_| CommandError::NotFound)?;
+                    if self.trackers.by_hardware_id(&hardware_id).is_none() {
+                        return Err(CommandError::NotFound);
+                    }
+                    if name.is_none() {
+                        return Ok(Change::None);
+                    }
+                    self.devices
+                        .trackers
+                        .entry(hardware_id.to_string())
+                        .or_default()
+                };
+                if config.custom_name.as_deref() == name.as_deref() {
+                    return Ok(Change::None);
+                }
+                config.custom_name = name.as_deref().map(str::to_owned);
+                Ok(Change::Persistent)
+            }
             Command::SetTrackerMagnetometer { id, enabled } => {
                 if let Some(config) = self.devices.trackers.get_mut(id.as_ref()) {
                     if config.mag_enabled == Some(*enabled) {
@@ -250,7 +272,7 @@ impl World {
                 self.height_in_progress = false;
                 self.cancel_recording(sink);
                 self.relaxed = relaxed_pose::configured(&self.user);
-                solver.set_proportions(profile_proportions(&self.user));
+                solver.set_proportions(self.user.skeleton_proportions());
                 solver.reset_filters();
                 Ok(Change::Persistent)
             }
@@ -284,7 +306,7 @@ impl World {
                 self.bvh_active = true;
                 sink.on_effect(EngineEffect::BvhRecordingStarted {
                     path: path.clone(),
-                    proportions: profile_proportions(&self.user),
+                    proportions: self.user.skeleton_proportions(),
                 });
                 Ok(Change::Transient)
             }
@@ -735,7 +757,7 @@ impl World {
                 if let Some(height) = self.height.result()
                     && self.user.set_user_height(height.0).is_ok()
                 {
-                    solver.set_proportions(profile_proportions(&self.user));
+                    solver.set_proportions(self.user.skeleton_proportions());
                     save = true;
                 }
             }
@@ -830,33 +852,6 @@ fn height_running(status: HeightCalibrationStatus) -> bool {
             | WaitingForForwardLook
             | RecordingHeight
     )
-}
-
-pub(crate) fn profile_proportions(profile: &UserProfile) -> SkeletonProportions {
-    let mut proportions = SkeletonProportions::for_eye_height(Metres(profile.user_height));
-    for (name, value) in [
-        ("NECK", &mut proportions.neck),
-        ("UPPER_CHEST", &mut proportions.upper_chest),
-        ("LOWER_CHEST", &mut proportions.lower_chest),
-        ("UPPER_WAIST", &mut proportions.upper_waist),
-        ("LOWER_WAIST", &mut proportions.lower_waist),
-        ("HIP", &mut proportions.hip),
-        ("HIPS_WIDTH", &mut proportions.hips_width),
-        ("UPPER_LEG", &mut proportions.upper_leg),
-        ("LOWER_LEG", &mut proportions.lower_leg),
-        ("FOOT_LENGTH", &mut proportions.foot_length),
-        ("FOOT_SHIFT", &mut proportions.foot_shift),
-        ("SHOULDERS_DISTANCE", &mut proportions.shoulders_distance),
-        ("SHOULDERS_WIDTH", &mut proportions.shoulders_width),
-        ("UPPER_ARM", &mut proportions.upper_arm),
-        ("LOWER_ARM", &mut proportions.lower_arm),
-        ("HAND", &mut proportions.hand),
-    ] {
-        if let Some(&configured) = profile.proportions.get(name) {
-            *value = configured;
-        }
-    }
-    proportions
 }
 
 #[cfg(test)]

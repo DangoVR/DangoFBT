@@ -1,10 +1,11 @@
 use std::collections::BTreeMap;
 use std::fmt;
 use std::num::NonZeroU64;
+use std::sync::Arc;
 
 use slimevr_domain::{
     BONE_COUNT, Bone, DongleId, EphemeralOrigin, HardwareTrackerId, ProfileEpoch, Revision,
-    TrackerIdentity, TrackerKey, TrackerStatus, TransportOrigin,
+    TrackerHardwareMeta, TrackerIdentity, TrackerKey, TrackerStatus, TransportOrigin,
 };
 
 use crate::{DongleSummary, MountingMethod, OverviewSnapshot, TrackerSummary};
@@ -248,6 +249,7 @@ impl TrackerRegistry {
                 key,
                 row_revision: revision,
                 identity,
+                hardware: None,
                 dongle_id: None,
                 assigned_bone: None,
                 status: TrackerStatus::Disconnected,
@@ -287,6 +289,19 @@ impl TrackerRegistry {
     /// Yields tracker summaries in deterministic slot order.
     pub fn iter(&self) -> impl Iterator<Item = &TrackerSummary> {
         self.arena.iter().map(|entry| &entry.summary)
+    }
+
+    /// Replaces a registration report without resetting the live tracker.
+    pub fn set_hardware(
+        &mut self,
+        key: TrackerKey,
+        meta: &TrackerHardwareMeta,
+        revision: Revision,
+    ) -> Result<(), UnknownTracker> {
+        let row = &mut self.arena.get_mut(key).ok_or(UnknownTracker(key))?.summary;
+        row.hardware = Some(Arc::new(meta.clone()));
+        row.row_revision = revision;
+        Ok(())
     }
 
     pub fn facts(&self, key: TrackerKey) -> Option<TrackerFacts> {
@@ -632,6 +647,7 @@ mod tests {
         let id = DongleId("receiver".into());
         let first = dongles.upsert(DongleSummary {
             id: id.clone(),
+            hardware: Arc::default(),
             connected: true,
             paired_count: 1,
         });
@@ -640,6 +656,7 @@ mod tests {
         dongles.remove(first).unwrap();
         let replacement = dongles.upsert(DongleSummary {
             id: id.clone(),
+            hardware: Arc::default(),
             connected: true,
             paired_count: 2,
         });
@@ -659,6 +676,7 @@ mod tests {
         let id = DongleId("receiver".into());
         dongles.upsert(DongleSummary {
             id: id.clone(),
+            hardware: Arc::default(),
             connected: true,
             paired_count: 1,
         });

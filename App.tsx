@@ -18,13 +18,14 @@ import { HomePage } from "./src/pages/home";
 import { VrModePage } from "./src/pages/vr-mode";
 import { ChecklistPage, ChecklistSidebarWidget } from "./src/pages/checklist";
 import { StayAlignedPage } from "./src/pages/stay-aligned";
-import { OnboardingRouter, type OnboardingHandoff } from "./src/pages/onboarding";
+import { createLiveWifiProvisioner, OnboardingRouter, type OnboardingHandoff } from "./src/pages/onboarding";
 import { BodyAssignmentPage } from "./src/pages/assignment";
 import {
   AutoMountingPage,
   BodyProportionsAutoPage,
   BodyProportionsManualPage,
   BodyProportionsScaledPage,
+  createLiveMountingAdapter,
   ManualMountingPage,
   MountingChoosePage,
   StepMountingPage,
@@ -149,6 +150,8 @@ export function App(props: AppProps) {
         store,
         getDeviceMetadata: () => nativeHandle.session.getDeviceMetadata(),
         renameDongle: (dongleId: string, name: string | null) => nativeHandle.session.renameDongle(dongleId, name),
+        renameTracker: (persistentId: string, name: string | null) =>
+          nativeHandle.session.renameTracker(persistentId, name),
         setTrackerMagnetometer: (persistentId: string, enabled: boolean) =>
           nativeHandle.session.setTrackerMagnetometer(persistentId, enabled),
         magnetometerAllowed: () => settings?.values?.()?.magnetometer === true,
@@ -157,6 +160,24 @@ export function App(props: AppProps) {
     : undefined;
   const trackerDetailSource = detailAdapter ? createLiveTrackerDetailSource(detailAdapter) : undefined;
   const dongleDetailSource = detailAdapter ? createLiveDongleDetailSource(detailAdapter) : undefined;
+  const mountingAdapter = nativeHandle
+    ? createLiveMountingAdapter({
+        store,
+        getDeviceMetadata: () => nativeHandle.session.getDeviceMetadata(),
+        dispatchCommand: (command) => nativeHandle.session.dispatchCommand(command),
+      })
+    : undefined;
+  const provisionWifi = nativeHandle
+    ? createLiveWifiProvisioner({
+        store,
+        serialPoll: () => nativeHandle.session.serialPoll(),
+        serialStart: (port, baud) => nativeHandle.session.serialStart(port, baud),
+        serialSetWifi: (port, ssid, password) => nativeHandle.session.serialSetWifi(port, ssid, password),
+        serialStop: () => nativeHandle.session.serialStop(),
+        allowWifiDiscovery: (macOrAny, durationSecs) =>
+          nativeHandle.session.allowWifiDiscovery(macOrAny, durationSecs),
+      })
+    : undefined;
   const router = createRouter(props.initialRoute ?? "/", props.initialWidth);
   const manualMountingTracker = signal<TrackerKey | undefined>(undefined);
 
@@ -198,6 +219,8 @@ export function App(props: AppProps) {
             store={store}
             router={router}
             initialTracker={manualMountingTracker()}
+            mountingYawDeg={mountingAdapter?.mountingYawDeg}
+            onSetMountingYaw={mountingAdapter?.onSetMountingYaw}
             onBack={handoff.back}
             onNext={handoff.next}
           />
@@ -236,6 +259,7 @@ export function App(props: AppProps) {
         <OnboardingRouter
           store={store}
           router={router}
+          provisionWifi={provisionWifi}
           renderHandoff={renderOnboardingHandoff}
           onComplete={() => router.navigate("/", { replace: true })}
         />

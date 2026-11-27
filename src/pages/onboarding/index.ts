@@ -3,3 +3,4 @@ export type { OnboardingHandoff, OnboardingHandoffRoute, OnboardingOutcome, Onbo
 export { OnboardingStepper } from "./OnboardingStepper";
 export { WifiProvisioningStep } from "./WifiProvisioningStep";
 export type { WifiCredentials, WifiProvisioner, WifiProvisioningError, WifiProvisioningPhase } from "./WifiProvisioningStep";
+export { createLiveWifiProvisioner } from "./liveWifiProvisioner";

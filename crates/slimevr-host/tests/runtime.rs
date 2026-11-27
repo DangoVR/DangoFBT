@@ -111,6 +111,7 @@ fn applies_tracking_commands_publishes_pose_and_flushes_on_shutdown() {
                 intended_role: None,
                 reliable_reference: true,
                 has_mag: false,
+                ..TrackerHardwareMeta::default()
             },
         })
         .unwrap();
@@ -336,8 +337,11 @@ fn registers_wifi_tracker_and_replies_on_the_bound_udp_port() {
     socket.connect((Ipv4Addr::LOCALHOST, port)).unwrap();
     socket.set_read_timeout(Some(TIMEOUT)).unwrap();
     let mut payload = vec![0; 28];
+    payload[3] = 3; // NODEMCU
+    payload[7] = 8; // board-level IMU fallback
+    payload[11] = 1;
     payload[27] = 24;
-    payload.push(0); // empty firmware name
+    payload.extend_from_slice(b"\x04test");
     payload.extend_from_slice(&[1, 2, 3, 4, 5, 6]);
     let mut packet = Vec::new();
     udp::encode_frame(3, 0, &payload, &mut packet);
@@ -367,10 +371,18 @@ fn registers_wifi_tracker_and_replies_on_the_bound_udp_port() {
         Packet::PingPong(1234)
     );
 
+    // Sensor-specific IMU info can arrive after the first motion packet opened this channel.
+    packet.clear();
+    udp::encode_frame(15, 4, &[0, 1, 11], &mut packet);
+    socket.send(&packet).unwrap();
     let engine = server.handle();
     eventually("UDP sensor in overview", || {
         engine.latest_overview().trackers.iter().any(|row| {
             matches!(&row.identity, TrackerIdentity::Persistent(HardwareTrackerId::Udp { device_mac_or_host, sensor_index: 0 }) if device_mac_or_host.as_ref() == "01:02:03:04:05:06")
+                && row.hardware.as_ref().is_some_and(|meta| {
+                    (meta.board_type, meta.mcu_type, meta.imu_type) == (3, 1, 11)
+                        && meta.protocol_version == Some(24) && &*meta.firmware == "test"
+                })
         }).then_some(())
     });
     server.shutdown().unwrap();
@@ -574,6 +586,7 @@ fn seed_solarxr_tracker(server: &RunningServer) {
                 intended_role: None,
                 reliable_reference: true,
                 has_mag: false,
+                ..TrackerHardwareMeta::default()
             },
         })
         .unwrap();
@@ -1048,4 +1061,81 @@ fn oscquery_serves_protocol_host_info_and_node_tree() {
             .then_some(())
     });
     server.shutdown().unwrap();
+}
+
+#[test]
+fn settings_rebind_vrchat_and_stop_its_advertisement_and_input_sessions() {
+    let dir = TempDir::new();
+    let server = RunningServer::start(dir.options()).unwrap();
+    let engine = server.handle();
+    let set = |key: &str, value: String| {
+        engine
+            .submit(Command::SetEngineSetting {
+                key: key.into(),
+                json: value.into(),
+            })
+            .unwrap()
+            .wait_blocking()
+            .unwrap();
+    };
+    let socket = || UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let busy = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).unwrap();
+    let output = socket();
+    let input = socket().local_addr().unwrap();
+    set("vrcPortIn", input.port().to_string());
+    set(
+        "vrcPortOut",
+        output.local_addr().unwrap().port().to_string(),
+    );
+    set("vrcEnabled", "true".into());
+    let http = eventually("dynamic OSCQuery", || server.oscquery_addr());
+    let mut packet = Vec::new();
+    osc::encode(
+        &OscPacket::Message(OscMessage {
+            address: vrchat::HEAD_POSITION_PATH.into(),
+            args: [0.2, 1.6, 0.1].map(OscArg::Float).into(),
+        }),
+        &mut packet,
+    )
+    .unwrap();
+    let track_head = || {
+        eventually("VRChat input session", || {
+            output.send_to(&packet, input).unwrap();
+            engine
+                .overview_snapshot()
+                .trackers
+                .iter()
+                .any(|row| row.assigned_bone == Some(Bone::Head))
+                .then_some(())
+        })
+    };
+    track_head();
+
+    // Binding the new port fails. Only the old bridge and its peers go away.
+    set("vrcPortIn", busy.local_addr().unwrap().port().to_string());
+    eventually("failed replacement released HTTP and trackers", || {
+        (server.oscquery_addr().is_none() && engine.overview_snapshot().trackers.is_empty())
+            .then_some(())
+    });
+    assert!(TcpStream::connect((Ipv4Addr::LOCALHOST, http.port())).is_err());
+    drop(UdpSocket::bind(input).unwrap());
+
+    set("vrcPortIn", input.port().to_string());
+    eventually("reconfigured advertisement", || server.oscquery_addr());
+    set("vrcOscQuery", "false".into());
+    eventually("manual network disables OSCQuery", || {
+        server.oscquery_addr().is_none().then_some(())
+    });
+    track_head();
+    set("vrcEnabled", "false".into());
+    eventually("disabled bridge releases input", || {
+        UdpSocket::bind(input).ok()
+    });
+    eventually("disabled bridge closes sessions", || {
+        engine.overview_snapshot().trackers.is_empty().then_some(())
+    });
+    set("vrcEnabled", "true".into());
+    track_head();
+    server.shutdown().unwrap();
+    UdpSocket::bind(input).expect("shutdown releases dynamic listener");
 }

@@ -1,5 +1,6 @@
 use std::io;
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, TcpListener, UdpSocket};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use slimevr_protocol::osc::{mdns, oscquery};
 
@@ -49,7 +50,7 @@ impl OscQuery {
         self.listener.local_addr()
     }
 
-    pub(super) fn run(self, control: &Control) -> io::Result<()> {
+    pub(super) fn run(self, control: &Control, stop: &AtomicBool) -> io::Result<()> {
         let Self {
             listener,
             osc_port,
@@ -66,6 +67,7 @@ impl OscQuery {
                 if let Some(mdns) = &mdns {
                     mdns.poll(&mut packet);
                 }
+                !stop.load(Ordering::Relaxed)
             },
             |mut connection| {
                 let _ = serve(&mut connection, osc_port);

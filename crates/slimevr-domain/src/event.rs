@@ -75,15 +75,29 @@ pub enum TransportOrigin {
     Vmc,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TrackerHardwareMeta {
     pub imu_type: u16,
     pub board_type: u16,
+    pub custom_board: Option<Box<str>>,
     pub mcu_type: u16,
     pub firmware: Box<str>,
+    pub firmware_date: Option<Box<str>>,
+    pub protocol_version: Option<u32>,
     pub intended_role: Option<Bone>,
     pub reliable_reference: bool,
     pub has_mag: bool,
+}
+
+/// Receiver information carried by HID identity reports.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DongleHardwareMeta {
+    pub firmware: Box<str>,
+    /// Negotiated HID report format (2 for legacy, 3 for v3).
+    pub protocol_version: Option<u32>,
+    pub firmware_date_unix: Option<i64>,
+    pub model: Option<Box<str>>,
+    pub manufacturer: Option<Box<str>>,
 }
 
 #[derive(Debug, Clone)]
@@ -98,7 +112,7 @@ pub enum IngressEvent {
     DongleAttached {
         session: SessionId,
         dongle: DongleId,
-        firmware: Box<str>,
+        meta: DongleHardwareMeta,
     },
     TrackerRegistered {
         channel: LiveChannel,
@@ -197,6 +211,10 @@ pub enum Command {
         mac_or_host: Box<str>,
     },
     RenameDongle {
+        id: Box<str>,
+        name: Option<Box<str>>,
+    },
+    RenameTracker {
         id: Box<str>,
         name: Option<Box<str>>,
     },

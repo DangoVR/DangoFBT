@@ -238,8 +238,7 @@ fn read_lines(mut port: impl Read, stop: &AtomicBool, lines: &Mutex<LineRing>) -
                     io::ErrorKind::TimedOut
                         | io::ErrorKind::Interrupted
                         | io::ErrorKind::WouldBlock
-                ) =>
-            {}
+                ) => {}
             Err(e) => break Err(e),
         }
     };

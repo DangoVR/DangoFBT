@@ -6,6 +6,7 @@ export { StepMountingPage, StepMountingProgressModal } from "./StepMountingPage"
 export type { StepMountingPageProps, StepMountingProgressModalProps, StepMountingState } from "./StepMountingPage";
 export { ManualMountingPage } from "./ManualMountingPage";
 export type { ManualMountingPageProps, ManualMountingUpdate, MountingGamepadAction, MountingGamepadInput } from "./ManualMountingPage";
+export { createLiveMountingAdapter } from "./liveMounting";
 export { BodyProportionsScaledPage } from "./BodyProportionsScaledPage";
 export type { BodyProportionsScaledPageProps, HeightCalibrationState } from "./BodyProportionsScaledPage";
 export { BodyProportionsManualPage } from "./BodyProportionsManualPage";

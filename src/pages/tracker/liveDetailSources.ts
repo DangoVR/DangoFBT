@@ -1,5 +1,5 @@
 import { untracked } from "nsh";
-import { trackerKeyId, type EngineStore, type Stop, type TrackerKey, type TrackerSummary } from "../../store";
+import { persistentTrackerId, trackerKeyId, type DeviceMetadata, type EngineStore, type Stop, type TrackerKey, type TrackerSummary } from "../../store";
 import type { ChartSample, DongleTelemetry, GapEvent, GapLane, TrackerTelemetry } from "../../store/telemetry";
 import type { DongleDetailSnapshot, DongleDetailSource } from "./DongleDetailPage";
 import type { TrackerDetailSnapshot, TrackerDetailSource } from "./TrackerDetailPage";
@@ -10,28 +10,10 @@ export interface LiveDetailAdapter {
   store: EngineStore;
   getDeviceMetadata(): unknown;
   renameDongle(dongleId: string, name: string | null): void | Promise<void>;
+  renameTracker?(persistentId: string, name: string | null): void | Promise<void>;
   setTrackerMagnetometer(persistentId: string, enabled: boolean): void | Promise<void>;
   magnetometerAllowed?(): boolean;
   forgetWifiDevice?(macOrHost: string): void | Promise<void>;
-}
-
-interface DeviceMetadata {
-  trackers: Readonly<Record<string, { customName?: string | null; allowMag?: boolean | null }>>;
-  dongles: Readonly<Record<string, { customName?: string | null }>>;
-}
-
-function persistentId(row: TrackerSummary): string | undefined {
-  if (row.identity.kind !== "Persistent") return undefined;
-  const id = row.identity.hardwareId;
-  switch (id.kind) {
-    case "Udp": return `udp:${id.deviceMacOrHost}:${id.sensorIndex}`;
-    case "Driver": return `driver:${id.hardwareId}`;
-    case "HidRadio":
-    case "HidRadioV3": {
-      const bytes = id.kind === "HidRadio" ? id.wirelessAddr : id.hardwareId;
-      return `hid:${bytes.map((byte) => byte.toString(16).padStart(2, "0")).join("").toUpperCase()}`;
-    }
-  }
 }
 
 const SAMPLE_MS = 250;
@@ -49,12 +31,10 @@ function detailFeed<K, S>(adapter: LiveDetailAdapter, snapshot: (key: K, metadat
   const readMetadata = () => adapter.getDeviceMetadata() as DeviceMetadata;
   return {
     onDetails(key: K, publish: (value: S) => void): Stop {
-      let metadata = readMetadata();
-      const update = () => publish(snapshot(key, metadata));
-      const replace = (next: DeviceMetadata) => { metadata = next; update(); };
-      const stop = poll(update, 1000);
-      subscribers.add(replace);
-      return () => { stop(); subscribers.delete(replace); };
+      const update = (metadata: DeviceMetadata) => publish(snapshot(key, metadata));
+      const stop = poll(() => update(readMetadata()), 1000);
+      subscribers.add(update);
+      return () => { stop(); subscribers.delete(update); };
     },
     refresh() {
       if (!subscribers.size) return;
@@ -96,12 +76,20 @@ export function createLiveTrackerDetailSource(adapter: LiveDetailAdapter): Track
   const feed = detailFeed<TrackerKey, TrackerDetailSnapshot>(adapter, (key, metadata) => {
     const row = adapter.store.tracker(key);
     if (!row) return {};
-    const id = persistentId(row);
+    const id = persistentTrackerId(row);
     const saved = id === undefined ? undefined : metadata.trackers[id];
     const allowedGlobally = adapter.magnetometerAllowed?.() ?? false;
     return {
       displayName: trackerDisplayName(row, adapter.store.t),
       customName: saved?.customName,
+      board: saved?.board?.trim() || undefined,
+      imu: saved?.imu?.trim() || undefined,
+      mcu: saved?.mcu?.trim() || undefined,
+      manufacturer: saved?.manufacturer?.trim() || undefined,
+      model: saved?.model?.trim() || undefined,
+      firmwareVersion: saved?.firmwareVersion?.trim() || undefined,
+      firmwareDate: saved?.firmwareDate?.trim() || undefined,
+      protocolVersion: saved?.protocolVersion ?? undefined,
       address: hardwareIdentifier(row) ?? undefined,
       packetLoss: row.packetLossPct ?? undefined,
       manualMountingAvailable: row.identity.kind === "Persistent" && row.identity.hardwareId.kind !== "Driver",
@@ -124,9 +112,16 @@ export function createLiveTrackerDetailSource(adapter: LiveDetailAdapter): Track
         });
       }, SAMPLE_MS);
     },
+    rename: adapter.renameTracker && (async (key, name) => {
+      const row = adapter.store.tracker(key);
+      const id = row && persistentTrackerId(row);
+      if (id === undefined) throw new Error("The tracker has no persistent hardware ID.");
+      await adapter.renameTracker!(id, name);
+      feed.refresh();
+    }),
     async setMagnetometer(key, enabled) {
       const row = adapter.store.tracker(key);
-      const id = row && persistentId(row);
+      const id = row && persistentTrackerId(row);
       if (id === undefined) throw new Error("The tracker has no persistent hardware ID.");
       await adapter.setTrackerMagnetometer(id, enabled);
       feed.refresh();
@@ -192,12 +187,19 @@ function outageLanes(spanMs: number) {
 export function createLiveDongleDetailSource(adapter: LiveDetailAdapter): DongleDetailSource<DongleTelemetry> {
   const feed = detailFeed<string, DongleDetailSnapshot>(adapter, (id, metadata) => {
     const { rows, rssiDbm, packetLoss } = receiverLinks(adapter.store, id);
+    const device = metadata.dongles[id];
     return {
       displayName: id,
-      customName: metadata.dongles[id]?.customName,
+      customName: device?.customName,
+      board: device?.board?.trim() || undefined,
+      manufacturer: device?.manufacturer?.trim() || undefined,
+      model: device?.model?.trim() || undefined,
+      firmwareVersion: device?.firmwareVersion?.trim() || undefined,
+      firmwareDate: device?.firmwareDate?.trim() || undefined,
+      hardwareRevision: device?.hardwareRevision?.trim() || undefined,
       rssiDbm, packetLoss,
       pairedTrackers: rows.map((row) => {
-        const persistent = persistentId(row);
+        const persistent = persistentTrackerId(row);
         return {
           id: persistent ?? trackerKeyId(row.key), key: row.key,
           name: (persistent && metadata.trackers[persistent]?.customName) || trackerDisplayName(row, adapter.store.t),

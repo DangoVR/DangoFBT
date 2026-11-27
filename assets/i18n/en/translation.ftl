@@ -367,6 +367,7 @@ tracker-settings-name_section = Tracker name
 tracker-settings-name_section-description = Give it a cute nickname :3
 tracker-settings-name_section-placeholder = NightyBeast's left leg
 tracker-settings-name_section-label = Tracker name
+tracker-settings-name_section-save_error = Could not save the tracker name.
 tracker-settings-forget = Forget tracker
 tracker-settings-forget-description = Disconnects the tracker and removes it from SlimeVR, along with its saved settings (body part, mounting, name). If it's still on, it shows up under new trackers on the home page so you can add it back.
 tracker-settings-forget-label = Forget tracker

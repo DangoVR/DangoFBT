@@ -71,6 +71,7 @@ fn registered(channel: LiveChannel, id: HardwareTrackerId, bone: Option<Bone>) -
             intended_role: bone,
             reliable_reference: false,
             has_mag: false,
+            ..TrackerHardwareMeta::default()
         },
     })
 }
@@ -437,7 +438,7 @@ fn dongle_attachment_and_packet_loss_are_projected_per_tracker() {
         WorldInput::Ingress(IngressEvent::DongleAttached {
             session: first.session,
             dongle: DongleId(id.into()),
-            firmware: "".into(),
+            meta: Default::default(),
         })
     };
     let register = |channel, tail| {
@@ -595,7 +596,7 @@ fn device_preferences_apply_to_live_hardware_without_an_existing_config() {
         WorldInput::Ingress(IngressEvent::DongleAttached {
             session: channel.session,
             dongle: dongle.clone(),
-            firmware: "".into(),
+            meta: Default::default(),
         }),
     );
     admit(&mut ring, 0, registered(channel, id.clone(), None));

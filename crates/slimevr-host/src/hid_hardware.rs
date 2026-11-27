@@ -73,6 +73,8 @@ fn receiver_devices(api: &HidApi) -> impl Iterator<Item = &DeviceInfo> {
 struct HidApiTransport {
     device: HidDevice,
     serial: Option<String>,
+    product: Option<Box<str>>,
+    manufacturer: Option<Box<str>>,
     input: [u8; HIDAPI_REPORT_SIZE],
 }
 
@@ -105,6 +107,14 @@ impl HidDeviceTransport for HidApiTransport {
 
     fn serial_number(&self) -> Option<&str> {
         self.serial.as_deref()
+    }
+
+    fn product_string(&self) -> Option<&str> {
+        self.product.as_deref()
+    }
+
+    fn manufacturer_string(&self) -> Option<&str> {
+        self.manufacturer.as_deref()
     }
 }
 
@@ -192,6 +202,8 @@ fn spawn_receiver(
     let transport = HidApiTransport {
         device,
         serial: serial.map(str::to_owned),
+        product: info.product_string().map(Box::from),
+        manufacturer: info.manufacturer_string().map(Box::from),
         input: [0; HIDAPI_REPORT_SIZE],
     };
     let receiver = HidReceiverLoop::from_ingress(ingress.clone());

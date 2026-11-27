@@ -16,7 +16,7 @@ use slimevr_domain::{
 use slimevr_protocol::bvh::BvhWriter;
 use slimevr_protocol::osc::{self, OscArg, OscBundle, OscMessage, OscPacket, vrchat};
 use slimevr_protocol::vmc::{UnityBone, VmcDeviceKind, VmcFrame, VmcMessage, VmcTransform};
-use slimevr_state::BridgeTopology;
+use slimevr_state::{BridgeTopology, OscBridgeMode};
 
 use crate::runtime::Control;
 use crate::udp_server::transient;
@@ -45,7 +45,7 @@ pub(super) fn bind_tcp(port: u16) -> io::Result<TcpListener> {
 pub(super) fn serve_tcp(
     listener: TcpListener,
     control: &Control,
-    mut poll: impl FnMut(),
+    mut poll: impl FnMut() -> bool,
     serve: impl Fn(HttpConnection<'_>) + Sync,
 ) -> io::Result<()> {
     let stopping = AtomicBool::new(false);
@@ -53,10 +53,9 @@ pub(super) fn serve_tcp(
         let serve = &serve;
         let stopping = &stopping;
         let result = loop {
-            if control.is_stopping() {
+            if control.is_stopping() || !poll() {
                 break Ok(());
             }
-            poll();
             match listener.accept() {
                 Ok((stream, _)) => {
                     if stream
@@ -174,44 +173,29 @@ impl HttpConnection<'_> {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
-pub(super) enum PoseProtocol {
-    VrChat,
-    Vmc,
+pub(super) fn pose_origin(mode: OscBridgeMode) -> TransportOrigin {
+    match mode {
+        OscBridgeMode::VrChat { .. } => TransportOrigin::VrChatOsc,
+        OscBridgeMode::Vmc { .. } => TransportOrigin::Vmc,
+    }
 }
 
-impl PoseProtocol {
-    pub(super) const fn origin(self) -> TransportOrigin {
-        match self {
-            Self::VrChat => TransportOrigin::VrChatOsc,
-            Self::Vmc => TransportOrigin::Vmc,
-        }
-    }
-
-    pub(super) const fn thread_name(self) -> &'static str {
-        match self {
-            Self::VrChat => "slimevr-vrchat-osc",
-            Self::Vmc => "slimevr-vmc",
-        }
-    }
-
-    const fn identity(self) -> EphemeralOrigin {
-        match self {
-            Self::VrChat => EphemeralOrigin::VrChatOsc,
-            Self::Vmc => EphemeralOrigin::Vmc,
-        }
+pub(super) fn pose_thread_name(mode: OscBridgeMode) -> &'static str {
+    match mode {
+        OscBridgeMode::VrChat { .. } => "slimevr-vrchat-osc",
+        OscBridgeMode::Vmc { .. } => "slimevr-vmc",
     }
 }
 
 pub(super) struct PoseBridge {
-    protocol: PoseProtocol,
+    protocol: OscBridgeMode,
     socket: UdpSocket,
     output: SocketAddr,
 }
 
 impl PoseBridge {
     pub(super) fn bind(
-        protocol: PoseProtocol,
+        protocol: OscBridgeMode,
         input: SocketAddr,
         output: SocketAddr,
     ) -> io::Result<Self> {
@@ -230,9 +214,10 @@ impl PoseBridge {
 
     pub(super) fn run(
         self,
-        engine: EngineHandle,
+        engine: &EngineHandle,
         ingress: IngressPort,
         control: &Control,
+        stop: &AtomicBool,
     ) -> io::Result<()> {
         let (mut topology, mut updates) = engine.subscribe_topology();
         let mut last_sequence = 0;
@@ -240,7 +225,10 @@ impl PoseBridge {
         let mut peers = HashMap::new();
         let mut rx = vec![0; 65_536];
         let mut tx = Vec::with_capacity(8192);
-        while !control.is_stopping() {
+        let result = loop {
+            if control.is_stopping() || stop.load(Ordering::Relaxed) {
+                break Ok(());
+            }
             match self.socket.recv_from(&mut rx) {
                 Ok((len, address)) => {
                     let at = ingress.now();
@@ -249,13 +237,13 @@ impl PoseBridge {
                             .entry(address)
                             .or_insert_with(|| PosePeer::new(self.protocol, at));
                         if peer.ingest(at, &packet, &ingress).is_err() {
-                            break;
+                            break Ok(());
                         }
                     }
                 }
                 Err(error)
                     if transient(&error) || error.kind() == io::ErrorKind::ConnectionReset => {}
-                Err(error) => return Err(error),
+                Err(error) => break Err(error),
             }
             if Instant::now() < next_send {
                 continue;
@@ -295,16 +283,20 @@ impl PoseBridge {
             };
             last_sequence = frame.sequence;
             tx.clear();
-            self.encode(&frame, &topology, &mut tx)
-                .map_err(io::Error::other)?;
+            if let Err(error) = self.encode(&frame, &topology, &mut tx) {
+                break Err(io::Error::other(error));
+            }
             if !tx.is_empty()
                 && let Err(error) = self.socket.send_to(&tx, self.output)
                 && !(transient(&error) || error.kind() == io::ErrorKind::ConnectionRefused)
             {
-                return Err(error);
+                break Err(error);
             }
+        };
+        for session in peers.values().filter_map(|peer| peer.session) {
+            let _ = ingress.push_lifecycle(IngressEvent::SessionClosed { session });
         }
-        Ok(())
+        result
     }
 
     fn encode(
@@ -314,7 +306,7 @@ impl PoseBridge {
         out: &mut Vec<u8>,
     ) -> Result<(), slimevr_protocol::DecodeError> {
         match self.protocol {
-            PoseProtocol::VrChat => {
+            OscBridgeMode::VrChat { .. } => {
                 if let Some(bundle) = vrchat::tracking_bundle(
                     |bone| {
                         let available = match bone.region() {
@@ -329,7 +321,10 @@ impl PoseBridge {
                 }
                 Ok(())
             }
-            PoseProtocol::Vmc => encode_vmc(frame, topology, out),
+            OscBridgeMode::Vmc {
+                mirror_tracking,
+                fixed_hip_height,
+            } => encode_vmc(frame, topology, mirror_tracking, fixed_hip_height, out),
         }
     }
 }
@@ -337,6 +332,8 @@ impl PoseBridge {
 fn encode_vmc(
     frame: &PoseFrame,
     topology: &BridgeTopology,
+    mirror: bool,
+    fixed_hip_height: Option<f32>,
     out: &mut Vec<u8>,
 ) -> Result<(), slimevr_protocol::DecodeError> {
     let mut contents = Vec::with_capacity(UnityBone::ALL.len() + 3);
@@ -367,12 +364,14 @@ fn encode_vmc(
         {
             continue;
         }
-        let mut transform = vmc_world(frame, bone);
+        let mut transform = vmc_world(frame, bone, mirror);
         if let Some(parent) = bone.parent() {
-            let parent = vmc_world(frame, parent);
+            let parent = vmc_world(frame, parent, mirror);
             let inverse = parent.rotation.inverse();
             transform.position = inverse.rotate_vector(transform.position - parent.position);
             transform.rotation = inverse * transform.rotation;
+        } else if let Some(height) = fixed_hip_height {
+            transform.position = Vector::new(0.0, height, 0.0);
         }
         contents.push(OscPacket::Message(
             VmcMessage::Bone { bone, transform }.to_osc(),
@@ -387,14 +386,25 @@ fn encode_vmc(
     )
 }
 
-fn vmc_world(frame: &PoseFrame, bone: UnityBone) -> VmcTransform {
+fn vmc_world(frame: &PoseFrame, bone: UnityBone, mirror: bool) -> VmcTransform {
     let mut position = Vector::ZERO;
     let mut rotation = Rotation::IDENTITY;
     for (index, &part) in bone.body_parts().iter().enumerate() {
+        let part = if mirror {
+            part.mirror().unwrap_or(part)
+        } else {
+            part
+        };
         let state = &frame.bones[part.index()];
         let weight = 1.0 / (index + 1) as f32;
         position = position + ((state.head - Point::ORIGIN) - position).scale(weight);
         rotation = rotation.slerp(state.output_orientation.into_space(), weight);
+    }
+    if mirror {
+        position.0[0] = -position.0[0];
+        let [x, y, z, w] = rotation.xyzw();
+        rotation =
+            Rotation::try_from_xyzw([x, -y, -z, w]).expect("reflection preserves a unit rotation");
     }
     let adjust = match (bone.body_parts()[0], bone.body_parts()[0].region()) {
         (Bone::LeftShoulder | Bone::RightShoulder, _) => 0.0,
@@ -409,7 +419,7 @@ fn vmc_world(frame: &PoseFrame, bone: UnityBone) -> VmcTransform {
 }
 
 struct PosePeer {
-    protocol: PoseProtocol,
+    protocol: OscBridgeMode,
     last_seen: CaptureTime,
     session: Option<SessionId>,
     bone_channels: [Option<LiveChannel>; BONE_COUNT],
@@ -418,14 +428,14 @@ struct PosePeer {
 }
 
 impl PosePeer {
-    fn new(protocol: PoseProtocol, at: CaptureTime) -> Self {
+    fn new(protocol: OscBridgeMode, at: CaptureTime) -> Self {
         Self {
             protocol,
             last_seen: at,
             session: None,
             bone_channels: [None; BONE_COUNT],
             names: HashMap::new(),
-            vmc: matches!(protocol, PoseProtocol::Vmc).then(VmcFrame::new),
+            vmc: matches!(protocol, OscBridgeMode::Vmc { .. }).then(VmcFrame::new),
         }
     }
 
@@ -436,13 +446,13 @@ impl PosePeer {
         ingress: &IngressPort,
     ) -> Result<(), IngressError> {
         match self.protocol {
-            PoseProtocol::VrChat => walk_messages(packet, &mut |message| {
+            OscBridgeMode::VrChat { .. } => walk_messages(packet, &mut |message| {
                 if let Some((name, bone, position, rotation)) = vrchat_pose(message) {
                     self.sample(ingress, at, name, Some(bone), position, rotation)?;
                 }
                 Ok(())
             }),
-            PoseProtocol::Vmc => {
+            OscBridgeMode::Vmc { .. } => {
                 let Some(mut frame) = self.vmc.take() else {
                     return Ok(());
                 };
@@ -560,17 +570,16 @@ impl PosePeer {
         ingress.push_lifecycle(IngressEvent::TrackerRegistered {
             channel,
             identity: TrackerIdentity::Ephemeral {
-                origin: self.protocol.identity(),
+                origin: match self.protocol {
+                    OscBridgeMode::VrChat { .. } => EphemeralOrigin::VrChatOsc,
+                    OscBridgeMode::Vmc { .. } => EphemeralOrigin::Vmc,
+                },
                 name,
             },
             meta: TrackerHardwareMeta {
-                imu_type: 0,
-                board_type: 0,
-                mcu_type: 0,
-                firmware: "".into(),
                 intended_role: role,
                 reliable_reference: true,
-                has_mag: false,
+                ..TrackerHardwareMeta::default()
             },
         })?;
         Ok(channel)
@@ -992,6 +1001,49 @@ mod desktop_ipc {
                 stream.set_nonblocking(true)?;
                 Ok(stream)
             })
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use slimevr_domain::{BoneState, MonoTime, ProfileEpoch, Revision};
+
+    #[test]
+    fn vmc_mirrors_the_opposite_limb_and_anchors_only_the_root_translation() {
+        let mut frame = PoseFrame {
+            sequence: 1,
+            profile_epoch: ProfileEpoch(0),
+            topology_revision: Revision(1),
+            solved_at: PoseTime(MonoTime::ZERO),
+            bones: [BoneState::DEFAULT; BONE_COUNT],
+            head_position: None,
+        };
+        frame.bones[Bone::Hip.index()].head = Point::new(1.0, 2.0, 3.0);
+        frame.bones[Bone::LeftUpperLeg.index()].head = Point::new(2.0, 2.0, 3.0);
+        frame.bones[Bone::RightUpperLeg.index()].head = Point::new(5.0, 4.0, 3.0);
+        let mut topology = BridgeTopology {
+            topology_revision: Revision(1),
+            active_routes: [0; BONE_COUNT],
+            driver_trackers: Box::new([]),
+        };
+        topology.active_routes[Bone::Hip.index()] = 1;
+        topology.active_routes[Bone::LeftUpperLeg.index()] = 1;
+        for (mirror, anchor, hip, left) in [
+            (false, None, [1.0, 2.0, 3.0], [1.0, 0.0, 0.0]),
+            (true, None, [-1.0, 2.0, 3.0], [-4.0, 2.0, 0.0]),
+            (true, Some(0.91), [0.0, 0.91, 0.0], [-4.0, 2.0, 0.0]),
+        ] {
+            let mut bytes = Vec::new();
+            encode_vmc(&frame, &topology, mirror, anchor, &mut bytes).unwrap();
+            let mut decoded = VmcFrame::new();
+            decoded.decode(&bytes).unwrap();
+            assert_eq!(decoded.bone(UnityBone::Hips).unwrap().position.0, hip);
+            assert_eq!(
+                decoded.bone(UnityBone::LeftUpperLeg).unwrap().position.0,
+                left
+            );
         }
     }
 }

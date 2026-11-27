@@ -2,11 +2,11 @@ use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
 use std::fs;
 use std::io;
-use std::net::{Ipv4Addr, SocketAddr};
+use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs};
 use std::num::{NonZeroU64, NonZeroUsize};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -25,7 +25,8 @@ use slimevr_protocol::osc::vrchat;
 use slimevr_protocol::{DEFAULT_SOLARXR_WS_PORT, DEFAULT_UDP_TRACKER_PORT};
 use slimevr_solver::SkeletonSolver;
 use slimevr_state::{
-    BridgeTopology, ConfigStore, OverviewSnapshot, PersistentSnapshot, SettingsProfile, UserProfile,
+    BridgeTopology, ConfigStore, OscBridgeMode, OscBridgeSettings, OverviewSnapshot,
+    PersistentSnapshot, SettingsProfile, UserProfile,
 };
 
 use crate::{bridges, oscquery_http, solarxr_ws, udp_server};
@@ -58,6 +59,7 @@ struct EngineShared {
     topology: Mutex<BridgeTopologyLog>,
     tickets: Mutex<BTreeMap<NonZeroU64, Sender<Reply>>>,
     telemetry: Mutex<BTreeMap<TelemetryTopic, TelemetryRing>>,
+    oscquery_addr: Mutex<Option<SocketAddr>>,
 }
 
 #[derive(Debug)]
@@ -196,6 +198,12 @@ impl EngineHandle {
     pub fn latest_overview(&self) -> OverviewSnapshot {
         let snapshot = self.overview().1;
         (*snapshot).clone()
+    }
+
+    /// Shares immutable tracker and receiver rows, including their latest hardware reports.
+    #[must_use]
+    pub fn overview_snapshot(&self) -> Arc<OverviewSnapshot> {
+        self.overview().1
     }
 
     /// Returns the latest applied configuration, without waiting for the debounced disk write.
@@ -549,7 +557,6 @@ pub struct RunningServer {
     handle: EngineHandle,
     udp_addr: SocketAddr,
     solarxr_ws_addr: Option<SocketAddr>,
-    oscquery_addr: Option<SocketAddr>,
     ipc_path: Option<PathBuf>,
     workers: Vec<Worker>,
 }
@@ -582,24 +589,6 @@ impl RunningServer {
         let udp_addr = udp.local_addr()?;
         let solarxr_ws = options.solarxr_ws_port.map(bridges::bind_tcp).transpose()?;
         let solarxr_ws_addr = solarxr_ws.as_ref().map(|ws| ws.local_addr()).transpose()?;
-        let vrchat = options
-            .enable_oscquery
-            .then(|| {
-                bridges::PoseBridge::bind(
-                    bridges::PoseProtocol::VrChat,
-                    (Ipv4Addr::UNSPECIFIED, vrchat::DEFAULT_INPUT_PORT).into(),
-                    (Ipv4Addr::LOCALHOST, vrchat::DEFAULT_OUTPUT_PORT).into(),
-                )
-            })
-            .transpose()?;
-        let oscquery = vrchat
-            .as_ref()
-            .map(|bridge| oscquery_http::OscQuery::bind(bridge.local_addr()?.port()))
-            .transpose()?;
-        let oscquery_addr = oscquery
-            .as_ref()
-            .map(|http| http.local_addr())
-            .transpose()?;
         let ipc = options
             .enable_desktop_ipc
             .then(|| bridges::DesktopIpc::bind(&options.config_dir))
@@ -628,7 +617,7 @@ impl RunningServer {
             }),
             wifi_access: Mutex::new(WifiAccess {
                 auto_allow_unknown: options.auto_allow_unknown_udp,
-                persisted: snapshot,
+                persisted: snapshot.clone(),
                 until: BTreeMap::new(),
                 any_until: None,
             }),
@@ -646,6 +635,7 @@ impl RunningServer {
                 )),
                 telemetry: Mutex::new(BTreeMap::new()),
                 tickets: Mutex::new(BTreeMap::new()),
+                oscquery_addr: Mutex::new(None),
             }),
         };
         let enable_hid = cfg!(feature = "hid") && options.enable_hid;
@@ -653,18 +643,19 @@ impl RunningServer {
             handle,
             udp_addr,
             solarxr_ws_addr,
-            oscquery_addr,
             ipc_path: ipc.as_ref().map(|ipc| ipc.path().to_owned()),
             workers: Vec::with_capacity(8 + usize::from(enable_hid)),
         };
         let (saves, jobs) = mpsc::channel();
         let (forget_wifi, forgotten_devices) = mpsc::channel();
+        let (bridge_changed, bridge_changes) = mpsc::sync_channel(1);
         let (bvh, recorder) = bridges::recording_queue();
         let solver = SolverSink {
             inner: Arc::clone(&server.handle.inner),
             pose,
             saves: Some(saves),
             forget_wifi,
+            bridge_changed,
             bvh,
         };
         let save_control = Arc::clone(&control);
@@ -692,9 +683,19 @@ impl RunningServer {
                 solarxr_ws::run(ws, &control, &engine).map_err(Into::into)
             })?;
         }
-        if let Some(bridge) = vrchat {
-            server.spawn_pose_bridge(bridges::PoseProtocol::VrChat, bridge)?;
-        }
+        let mut supervisor = BridgeSupervisor {
+            engine: server.handle(),
+            force_oscquery: options.enable_oscquery,
+            previous: None,
+            active: [None, None],
+        };
+        supervisor.apply(snapshot);
+        server.spawn("slimevr-osc-supervisor", move || {
+            while bridge_changes.recv().is_ok() && !supervisor.engine.inner.control.is_stopping() {
+                supervisor.apply(supervisor.engine.persistent_snapshot());
+            }
+            Ok(())
+        })?;
         #[cfg(feature = "hid")]
         if enable_hid {
             let ingress = server.mint_ingress(TransportOrigin::HidLegacy);
@@ -702,11 +703,6 @@ impl RunningServer {
             server.spawn("slimevr-hid-watcher", move || {
                 crate::hid_hardware::run_hid_watcher(ingress, control);
                 Ok(())
-            })?;
-        }
-        if let Some(http) = oscquery {
-            server.spawn("slimevr-oscquery", move || {
-                http.run(&control).map_err(Into::into)
             })?;
         }
         Ok(server)
@@ -741,8 +737,13 @@ impl RunningServer {
 
     /// Returns the OSCQuery HTTP listener address when enabled.
     #[must_use]
-    pub const fn oscquery_addr(&self) -> Option<SocketAddr> {
-        self.oscquery_addr
+    pub fn oscquery_addr(&self) -> Option<SocketAddr> {
+        *self
+            .handle
+            .inner
+            .oscquery_addr
+            .lock()
+            .expect("OSCQuery address lock poisoned")
     }
 
     /// The bound `SlimeVRRpc` path, when desktop IPC is enabled.
@@ -757,37 +758,38 @@ impl RunningServer {
         input: SocketAddr,
         output: SocketAddr,
     ) -> HostResult<SocketAddr> {
-        self.start_pose_bridge(bridges::PoseProtocol::VrChat, input, output)
+        self.start_pose_bridge(OscBridgeMode::VrChat { oscquery: false }, input, output)
     }
 
     /// Adds a VMC input listener and pose sender. Returns the bound input address.
     pub fn start_vmc(&mut self, input: SocketAddr, output: SocketAddr) -> HostResult<SocketAddr> {
-        self.start_pose_bridge(bridges::PoseProtocol::Vmc, input, output)
+        self.start_pose_bridge(
+            OscBridgeMode::Vmc {
+                mirror_tracking: false,
+                fixed_hip_height: None,
+            },
+            input,
+            output,
+        )
     }
 
     fn start_pose_bridge(
         &mut self,
-        protocol: bridges::PoseProtocol,
+        protocol: OscBridgeMode,
         input: SocketAddr,
         output: SocketAddr,
     ) -> HostResult<SocketAddr> {
         let bridge = bridges::PoseBridge::bind(protocol, input, output)?;
         let local_addr = bridge.local_addr()?;
-        self.spawn_pose_bridge(protocol, bridge)?;
-        Ok(local_addr)
-    }
-
-    fn spawn_pose_bridge(
-        &mut self,
-        protocol: bridges::PoseProtocol,
-        bridge: bridges::PoseBridge,
-    ) -> io::Result<()> {
         let handle = self.handle();
-        let ingress = self.mint_ingress(protocol.origin());
-        let control = Arc::clone(&self.handle.inner.control);
-        self.spawn(protocol.thread_name(), move || {
-            bridge.run(handle, ingress, &control).map_err(Into::into)
-        })
+        let ingress = self.mint_ingress(bridges::pose_origin(protocol));
+        self.spawn(bridges::pose_thread_name(protocol), move || {
+            let control = &handle.inner.control;
+            bridge
+                .run(&handle, ingress, control, &control.stopping)
+                .map_err(Into::into)
+        })?;
+        Ok(local_addr)
     }
 
     /// Stops admission, completes accepted commands, and joins all workers after flushing output.
@@ -834,6 +836,153 @@ impl Drop for RunningServer {
     }
 }
 
+struct BridgeSupervisor {
+    engine: EngineHandle,
+    force_oscquery: bool,
+    previous: Option<PersistentSnapshot>,
+    active: [Option<BridgeWorkers>; 2],
+}
+
+fn desired_bridges(
+    snapshot: &PersistentSnapshot,
+    force_oscquery: bool,
+) -> [Option<OscBridgeSettings<'_>>; 2] {
+    let mut desired = snapshot.osc_bridges();
+    if force_oscquery {
+        let mode = OscBridgeMode::VrChat { oscquery: true };
+        desired[0]
+            .get_or_insert(OscBridgeSettings {
+                mode,
+                address: "127.0.0.1",
+                port_in: Some(vrchat::DEFAULT_INPUT_PORT),
+                port_out: Some(vrchat::DEFAULT_OUTPUT_PORT),
+            })
+            .mode = mode;
+    }
+    desired
+}
+
+impl BridgeSupervisor {
+    fn apply(&mut self, snapshot: PersistentSnapshot) {
+        let previous = self
+            .previous
+            .as_ref()
+            .map_or([None; 2], |s| desired_bridges(s, self.force_oscquery));
+        let next = desired_bridges(&snapshot, self.force_oscquery);
+        // Release both old listeners first: a profile switch can swap their ports.
+        for index in 0..2 {
+            if next[index] != previous[index] {
+                self.active[index] = None;
+                if index == 0 {
+                    *self
+                        .engine
+                        .inner
+                        .oscquery_addr
+                        .lock()
+                        .expect("OSCQuery address lock poisoned") = None;
+                }
+            }
+        }
+        for (index, settings) in next.into_iter().enumerate() {
+            if settings != previous[index]
+                && let Some(settings) = settings
+            {
+                match BridgeWorkers::start(&self.engine, settings) {
+                    Ok(workers) => self.active[index] = Some(workers),
+                    Err(error) => eprintln!(
+                        "{} unavailable ({settings:?}): {error}",
+                        bridges::pose_thread_name(settings.mode)
+                    ),
+                }
+            }
+        }
+        self.previous = Some(snapshot);
+    }
+}
+
+#[derive(Default)]
+struct BridgeWorkers {
+    stop: Arc<AtomicBool>,
+    pose: Option<JoinHandle<()>>,
+    query: Option<JoinHandle<()>>,
+}
+
+impl BridgeWorkers {
+    fn start(engine: &EngineHandle, settings: OscBridgeSettings<'_>) -> io::Result<Self> {
+        let mode = settings.mode;
+        let (Some(port_in), Some(port_out)) = (settings.port_in, settings.port_out) else {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "invalid OSC port",
+            ));
+        };
+        let mut addresses = (settings.address, port_out).to_socket_addrs()?;
+        let first = addresses
+            .next()
+            .ok_or_else(|| io::Error::other("OSC destination did not resolve"))?;
+        // Prefer IPv4 for dual-stack hostnames, as the conventional OSC listeners use IPv4.
+        let output = if first.is_ipv6() {
+            addresses.find(SocketAddr::is_ipv4).unwrap_or(first)
+        } else {
+            first
+        };
+        let input = if output.is_ipv4() {
+            (Ipv4Addr::UNSPECIFIED, port_in).into()
+        } else {
+            (Ipv6Addr::UNSPECIFIED, port_in).into()
+        };
+        let bridge = bridges::PoseBridge::bind(mode, input, output)?;
+        let http = matches!(mode, OscBridgeMode::VrChat { oscquery: true })
+            .then(|| oscquery_http::OscQuery::bind(port_in))
+            .transpose()?;
+        let mut group = Self::default();
+        let handle = engine.clone();
+        let ingress = IngressPort {
+            inner: Arc::clone(&engine.inner),
+            origin: bridges::pose_origin(mode),
+        };
+        group.pose = Some(group.spawn(bridges::pose_thread_name(mode), move |stop| {
+            bridge.run(&handle, ingress, &handle.inner.control, stop)
+        })?);
+        if let Some(http) = http {
+            let address = http.local_addr()?;
+            let control = Arc::clone(&engine.inner.control);
+            group.query =
+                Some(group.spawn("slimevr-oscquery", move |stop| http.run(&control, stop))?);
+            *engine
+                .inner
+                .oscquery_addr
+                .lock()
+                .expect("OSCQuery address lock poisoned") = Some(address);
+        }
+        Ok(group)
+    }
+
+    fn spawn(
+        &self,
+        name: &'static str,
+        work: impl FnOnce(&AtomicBool) -> io::Result<()> + Send + 'static,
+    ) -> io::Result<JoinHandle<()>> {
+        let stop = Arc::clone(&self.stop);
+        thread::Builder::new().name(name.into()).spawn(move || {
+            if let Err(error) = work(&stop) {
+                eprintln!("{name}: {error}");
+            }
+        })
+    }
+}
+
+impl Drop for BridgeWorkers {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        for worker in [self.pose.take(), self.query.take()].into_iter().flatten() {
+            if worker.join().is_err() {
+                eprintln!("OSC bridge worker panicked");
+            }
+        }
+    }
+}
+
 fn load_profiles<T, E>(
     root: &std::path::Path,
     directory: &str,
@@ -874,6 +1023,7 @@ struct SolverSink {
     pose: PosePool,
     saves: Option<Sender<SaveJob>>,
     forget_wifi: Sender<Box<str>>,
+    bridge_changed: SyncSender<()>,
     bvh: bridges::RecordingSink,
 }
 
@@ -906,6 +1056,7 @@ impl EngineSink for SolverSink {
                     .lock()
                     .expect("Wi-Fi access lock poisoned")
                     .persisted = snapshot.clone();
+                let _ = self.bridge_changed.try_send(());
                 if let Some(saves) = &self.saves {
                     let _ = saves.send(SaveJob::Snapshot(snapshot));
                 }

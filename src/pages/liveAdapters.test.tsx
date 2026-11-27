@@ -1,0 +1,113 @@
+import { expect, test } from "nsh/test";
+import { trackerKeyId, type EngineCommand, type TrackerKeyId, type TrackerSummary } from "../store/types";
+import { createLiveMountingAdapter } from "./calibration/liveMounting";
+import { createLiveWifiProvisioner } from "./onboarding/liveWifiProvisioner";
+
+function udpRow(slot: number, address: string, status: TrackerSummary["status"]): TrackerSummary {
+  return {
+    key: { slot, generation: 1 }, rowRevision: 1, tps: 0, status,
+    identity: { kind: "Persistent", hardwareId: { kind: "Udp", deviceMacOrHost: address, sensorIndex: 0 } },
+  };
+}
+
+test("mounting uses the selected persistent ID, captured epoch and signed Y-axis quaternion", async () => {
+  const row = udpRow(6, "sensor", { kind: "Active", status: "Ok" });
+  const commands: Extract<EngineCommand, { kind: "SetManualMounting" }>[] = [];
+  let saved: number[] | null = null;
+  const mounting = createLiveMountingAdapter({
+    store: { tracker: () => row },
+    getDeviceMetadata: () => ({ trackers: { "udp:sensor:0": { mountingOrientation: saved } } }),
+    dispatchCommand: async (command) => { commands.push(command); },
+  });
+  expect(mounting.mountingYawDeg(row.key)).toBeNull();
+  for (const yaw of [0, 90, -90, 135, -37.25]) {
+    await mounting.onSetMountingYaw({ tracker: row.key, epoch: 7, yawDeg: yaw });
+    const command = commands[commands.length - 1]!;
+    const halfYaw = yaw * Math.PI / 360;
+    expect(command).toEqual({
+      kind: "SetManualMounting", tracker: row.key, epoch: 7,
+      rotationXyzw: [0, Math.sin(halfYaw), 0, Math.cos(halfYaw)],
+    });
+    // q and -q describe the same orientation, including after native f32 storage.
+    saved = command.rotationXyzw.map((n) => Math.fround(-n));
+    const actual = mounting.mountingYawDeg(row.key);
+    expect(actual).not.toBeNull();
+    expect(Math.abs(actual! - yaw)).toBeLessThan(0.00001);
+  }
+  await expect(mounting.onSetMountingYaw({ tracker: row.key, epoch: null, yawDeg: 0 })).rejects.toThrow();
+  expect(commands).toHaveLength(5);
+});
+
+const nrf = { id: "nrf", commands: ["get-info", "reboot"] };
+const esp = { id: "esp", commands: ["get-info", "wifi-scan"] };
+const credentials = { ssid: "tracker-test", password: "" };
+
+function serialFixture(ports: readonly typeof esp[]) {
+  const calls: string[] = [];
+  const rows = new Map<TrackerKeyId, TrackerSummary>();
+  const adapter = {
+    store: { trackersByKey: () => rows },
+    serialPoll: () => { calls.push("poll"); return { ports, lines: [] as { text: string }[] }; },
+    serialStart: (port: string, baud: number) => { calls.push(`open ${port} ${baud}`); },
+    serialSetWifi: (port: string, ssid: string, password: string) => {
+      expect([ssid, password]).toEqual([credentials.ssid, credentials.password]);
+      calls.push(`wifi ${port}`);
+    },
+    allowWifiDiscovery: (mac: string | null, seconds: number) => { calls.push(`allow ${mac} ${seconds}`); },
+    serialStop: () => { calls.push("stop"); },
+  };
+  return { calls, rows, adapter };
+}
+
+test("an nRF-only scan never opens a console or sends credentials", async () => {
+  const { calls, adapter } = serialFixture([nrf]);
+  const phases: string[] = [];
+  await expect(createLiveWifiProvisioner(adapter)(credentials, {
+    signal: new AbortController().signal, report: (phase) => phases.push(phase),
+  })).rejects.toMatchObject({ code: "no_serial_device_found" });
+  expect(calls).toEqual(["poll", "stop"]);
+  expect(phases).toEqual(["serial_init"]);
+});
+
+test("ESP serial progress and already-online UDP devices alone cannot complete provisioning", async () => {
+  const { adapter, rows, calls } = serialFixture([nrf, esp]);
+  const old = udpRow(0, "already-on-wifi", { kind: "Active", status: "Ok" });
+  const reconnecting = udpRow(1, "new-device", { kind: "Active", status: "TimedOut" });
+  rows.set(trackerKeyId(old.key), old);
+  rows.set(trackerKeyId(reconnecting.key), reconnecting);
+  let reads = 0;
+  adapter.store.trackersByKey = () => {
+    if (++reads === 3) rows.set(trackerKeyId(reconnecting.key), { ...reconnecting, status: { kind: "Active", status: "Ok" } });
+    return rows;
+  };
+  adapter.serialPoll = () => {
+    calls.push("poll");
+    return { ports: [nrf, esp], lines: [{ text: "[WiFiHandler] Connected successfully to SSID" }] };
+  };
+  const phases: string[] = [];
+  await createLiveWifiProvisioner(adapter)(credentials, {
+    signal: new AbortController().signal, report: (phase) => phases.push(phase),
+  });
+  expect(calls).toEqual(["poll", "open esp 115200", "allow null 5", "wifi esp", "poll", "stop"]);
+  expect(phases).toEqual(["serial_init", "obtaining_mac_address", "provisioning", "connecting", "looking_for_server"]);
+  expect(reads).toBe(3);
+}, 2000);
+
+test("cancelling before credentials or during server discovery releases the ESP session", async () => {
+  for (const phaseToAbort of ["provisioning", "looking_for_server"]) {
+    const { adapter, calls } = serialFixture([esp]);
+    const controller = new AbortController();
+    adapter.serialPoll = () => ({ ports: [esp], lines: [{ text: "Looking for server" }] });
+    const request = createLiveWifiProvisioner(adapter)(credentials, {
+      signal: controller.signal,
+      report(phase) {
+        if (phase !== phaseToAbort) return;
+        if (phase === "provisioning") controller.abort(new Error("left page"));
+        else setTimeout(() => controller.abort(new Error("left page")), 0);
+      },
+    });
+    await expect(request).rejects.toThrow("left page");
+    const write = phaseToAbort === "provisioning" ? [] : ["wifi esp"];
+    expect(calls).toEqual(["open esp 115200", "allow null 5", ...write, "stop"]);
+  }
+}, 2000);

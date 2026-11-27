@@ -3,10 +3,9 @@
 mod commands;
 mod relaxed_pose;
 
-pub(crate) use commands::profile_proportions;
-
 use std::collections::{BTreeMap, btree_map::Entry};
 use std::num::NonZeroUsize;
+use std::sync::Arc;
 use std::time::Duration;
 
 use slimevr_domain::{
@@ -356,7 +355,7 @@ impl World {
     }
 
     pub(crate) fn skeleton_proportions(&self) -> slimevr_domain::SkeletonProportions {
-        profile_proportions(&self.user)
+        self.user.skeleton_proportions()
     }
 
     pub(crate) fn apply(
@@ -394,11 +393,14 @@ impl World {
             }
             IngressEvent::SessionClosed { session } => self.close(*session, solver),
             IngressEvent::DongleAttached {
-                session, dongle, ..
+                session,
+                dongle,
+                meta,
             } => {
-                if let Some(state) = self.sessions.get_mut(session)
-                    && state.dongle.as_ref() != Some(dongle)
-                {
+                let Some(state) = self.sessions.get_mut(session) else {
+                    return;
+                };
+                if state.dongle.as_ref() != Some(dongle) {
                     let old = state.dongle.replace(dongle.clone());
                     self.overview_revision.0 += 1;
                     for &key in state.channels.values() {
@@ -410,10 +412,10 @@ impl World {
                         *row.row_revision = self.overview_revision;
                     }
                     if let Some(old) = old {
-                        self.update_dongle(&old);
+                        self.update_dongle(&old, None);
                     }
-                    self.update_dongle(dongle);
                 }
+                self.update_dongle(dongle, Some(meta));
             }
             IngressEvent::TrackerRegistered {
                 channel,
@@ -566,7 +568,7 @@ impl World {
             self.detach(key, false, solver);
         }
         if let Some(dongle) = state.dongle {
-            self.update_dongle(&dongle);
+            self.update_dongle(&dongle, None);
         }
         self.changed();
     }
@@ -618,11 +620,17 @@ impl World {
             return;
         };
         if let Some(old_key) = self.channel_key(channel) {
-            if self
-                .trackers
-                .get(old_key)
-                .is_some_and(|row| &row.identity == identity)
+            if let Some(row) = self.trackers.get(old_key)
+                && &row.identity == identity
             {
+                if row.hardware.as_deref() != Some(meta)
+                    && matches!(identity, TrackerIdentity::Persistent(_))
+                {
+                    let revision = self.changed();
+                    self.trackers
+                        .set_hardware(old_key, meta, revision)
+                        .expect("registered tracker");
+                }
                 return;
             }
             self.detach(old_key, false, solver);
@@ -654,6 +662,11 @@ impl World {
         if let Some(previous) = self.inputs.get(&key).map(|input| input.channel) {
             self.detach(key, false, solver);
             self.update_session_dongle(previous.session);
+        }
+        if matches!(identity, TrackerIdentity::Persistent(_)) {
+            self.trackers
+                .set_hardware(key, meta, revision)
+                .expect("registered tracker");
         }
         self.trackers
             .set_facts(
@@ -700,11 +713,11 @@ impl World {
             .get(&session)
             .and_then(|session| session.dongle.clone())
         {
-            self.update_dongle(&id);
+            self.update_dongle(&id, None);
         }
     }
 
-    fn update_dongle(&mut self, id: &DongleId) {
+    fn update_dongle(&mut self, id: &DongleId, meta: Option<&slimevr_domain::DongleHardwareMeta>) {
         let mut active = self
             .sessions
             .values()
@@ -721,13 +734,22 @@ impl World {
                 .map_or(0, |row| row.paired_count)
         };
         let current = self.dongles.by_id(id).and_then(|key| self.dongles.get(key));
-        if current.is_some_and(|row| row.connected == connected && row.paired_count == paired_count)
-        {
+        if current.is_some_and(|row| {
+            row.connected == connected
+                && row.paired_count == paired_count
+                && meta.is_none_or(|meta| meta == row.hardware.as_ref())
+        }) {
             return;
         }
         if connected || current.is_some() {
+            let hardware = match (current, meta) {
+                (Some(row), None) => Arc::clone(&row.hardware),
+                (_, Some(meta)) => Arc::new(meta.clone()),
+                (None, None) => Arc::default(),
+            };
             self.dongles.upsert(DongleSummary {
                 id: id.clone(),
+                hardware,
                 connected,
                 paired_count,
             });

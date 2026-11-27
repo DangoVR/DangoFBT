@@ -38,6 +38,44 @@ export type TrackerIdentity =
   | { readonly kind: "Persistent"; readonly hardwareId: HardwareTrackerId }
   | { readonly kind: "Ephemeral"; readonly origin: "VrChatOsc" | "Vmc" | "SessionOnlyHardware"; readonly name: string };
 
+/** Canonical devices.json key, shared by tracker settings and mounting calibration. */
+export function persistentTrackerId(row: TrackerSummary): string | undefined {
+  if (row.identity.kind !== "Persistent") return undefined;
+  const id = row.identity.hardwareId;
+  switch (id.kind) {
+    case "Udp": return `udp:${id.deviceMacOrHost}:${id.sensorIndex}`;
+    case "Driver": return `driver:${id.hardwareId}`;
+    case "HidRadio":
+    case "HidRadioV3": {
+      const bytes = id.kind === "HidRadio" ? id.wirelessAddr : id.hardwareId;
+      return `hid:${bytes.map((byte) => byte.toString(16).padStart(2, "0")).join("").toUpperCase()}`;
+    }
+  }
+}
+
+type QuaternionXyzw = readonly [number, number, number, number];
+
+interface DeviceInfo {
+  readonly customName?: string | null;
+  readonly board?: string | null;
+  readonly manufacturer?: string | null;
+  readonly model?: string | null;
+  readonly firmwareVersion?: string | null;
+  readonly firmwareDate?: string | null;
+}
+
+/** The native session's live device descriptions and persisted overrides, keyed by hardware ID. */
+export interface DeviceMetadata {
+  readonly trackers: Readonly<Record<string, DeviceInfo & {
+    readonly allowMag?: boolean | null;
+    readonly mountingOrientation?: QuaternionXyzw | null;
+    readonly imu?: string | null;
+    readonly mcu?: string | null;
+    readonly protocolVersion?: number | null;
+  }>>;
+  readonly dongles: Readonly<Record<string, DeviceInfo & { readonly hardwareRevision?: string | null }>>;
+}
+
 export type ActiveTrackerStatus = "Ok" | "Sleeping" | "TimedOut";
 export type TrackerStatus =
   | { readonly kind: "Active"; readonly status: ActiveTrackerStatus }
@@ -133,6 +171,7 @@ export type StayAlignedPreset = "Standing" | "SittingChair" | "FlatGround";
 export type EngineCommand =
   | { readonly kind: "Reset"; readonly reset: ResetKind }
   | { readonly kind: "AssignTracker"; readonly tracker: TrackerKey; readonly epoch: ProfileEpoch; readonly bone: Bone | null }
+  | { readonly kind: "SetManualMounting"; readonly tracker: TrackerKey; readonly epoch: ProfileEpoch; readonly rotationXyzw: QuaternionXyzw }
   | { readonly kind: "SetPauseTracking"; readonly paused: boolean }
   | { readonly kind: "SwitchSettingsProfile"; readonly profile: string }
   | { readonly kind: "SwitchUserProfile"; readonly profile: string }

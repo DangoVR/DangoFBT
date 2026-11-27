@@ -257,6 +257,7 @@ tracker-settings-name_section = 追踪器名称
 tracker-settings-name_section-description = 给它起一个可爱的名字吧=w=~
 tracker-settings-name_section-placeholder = CC 封印着漆黑之力的漆黑左臂
 tracker-settings-name_section-label = 追踪器名称
+tracker-settings-name_section-save_error = 无法保存追踪器名称。
 tracker-settings-forget = 忘记追踪器
 tracker-settings-forget-label = 忘记追踪器
 tracker-settings-update-unavailable-v2 = 未找到可用版本

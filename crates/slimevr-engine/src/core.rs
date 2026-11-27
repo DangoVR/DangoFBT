@@ -34,7 +34,7 @@ impl TrackingCore {
     /// Starts a world using the profiles and durable revision loaded by the host.
     #[must_use]
     pub fn with_snapshot(mut solver: SkeletonSolver, snapshot: &PersistentSnapshot) -> Self {
-        solver.set_proportions(crate::world::profile_proportions(snapshot.user()));
+        solver.set_proportions(snapshot.user().skeleton_proportions());
         let mut world = World::new(snapshot);
         world.apply_settings(MonoTime::ZERO, &mut solver);
         Self::with_world(solver, world)

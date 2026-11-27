@@ -1,7 +1,7 @@
 import { computed, Scroll, signal, Text, View, type JSX } from "nsh";
 import { TrackerStatusBadge } from "../../components";
 import { trackerKeyId, type AppRouter, type Bone, type EngineStore, type ProfileEpoch, type Stop, type TrackerKey, type Translate } from "../../store";
-import { AlertDialog, Button, Card, CardDescription, CardTitle, NumberInput, Select, Switch } from "../../ui";
+import { AlertDialog, Button, Card, CardDescription, CardTitle, Input, NumberInput, Select, Switch } from "../../ui";
 import { boneLabel, detailAction, DetailMetric, hardwareIdentifier, measurement, observeDetail, percentage, trackerDisplayName, type DetailWindow, type DiagnosticSlot, type DiagnosticSlotProps } from "./detailState";
 
 export interface TrackerOffset {
@@ -14,8 +14,10 @@ export interface TrackerDetailSnapshot {
   readonly displayName?: string;
   readonly customName?: string | null;
   readonly manufacturer?: string;
+  readonly model?: string;
   readonly board?: string;
   readonly imu?: string;
+  readonly mcu?: string;
   readonly firmwareVersion?: string;
   readonly firmwareDate?: string;
   readonly address?: string;
@@ -34,6 +36,8 @@ export interface TrackerDetailSnapshot {
 export interface TrackerDetailSource<T> {
   onDetails?: (key: TrackerKey, publish: (snapshot: TrackerDetailSnapshot) => void) => Stop;
   onTelemetry?: (key: TrackerKey, windowSec: DetailWindow, publish: (frame: T) => void) => Stop;
+  /** Null restores the default tracker name. */
+  rename?: (key: TrackerKey, name: string | null) => Promise<void>;
   setMagnetometer?: (key: TrackerKey, enabled: boolean) => Promise<void>;
   setOffset?: (key: TrackerKey, epoch: ProfileEpoch, bone: Bone, offset: TrackerOffset) => Promise<void>;
   /** Removes the Wi-Fi device and its saved settings, not just the displayed sensor. */
@@ -100,6 +104,19 @@ function TrackerDetails<T>(props: TrackerDetailPageProps<T>) {
   const draft = signal<OffsetDraft | null>(null);
   const action = detailAction();
   const t: Translate = (key, args) => props.store.t(key, args);
+  const nameDraft = signal<string | null>(null);
+  const currentName = () => details.value()?.customName ?? "";
+  const renameReady = () => tracker()?.identity.kind === "Persistent" && details.value() !== null && !!props.source?.rename;
+  const rename = (submitted?: string) => {
+    const source = props.source;
+    const commitName = source?.rename;
+    const name = (submitted ?? nameDraft() ?? currentName()).trim();
+    if (!commitName || !renameReady() || name === currentName()) return;
+    void action.run(t("tracker-settings-name_section-save_error"), async (isMounted) => {
+      await commitName.call(source, props.trackerKey, name || null);
+      if (isMounted()) nameDraft.set(null);
+    });
+  };
   const wifiId = computed(() => {
     const identity = tracker()?.identity;
     return identity?.kind === "Persistent" && identity.hardwareId.kind === "Udp" ? identity.hardwareId.deviceMacOrHost : null;
@@ -244,6 +261,24 @@ function TrackerDetails<T>(props: TrackerDetailPageProps<T>) {
               <View class="grid grid-cols-1 items-start gap-4 lg:grid-cols-2">
                 <Card>
                   <CardTitle>{t("tracker-settings-title")}</CardTitle>
+                  <If when={entry().identity.kind === "Persistent" && !!props.source?.rename}>
+                    <View class="gap-2">
+                      <Text class="font-medium text-card-foreground">{t("tracker-settings-name_section")}</Text>
+                      <View class="flex-row flex-wrap items-end gap-2">
+                        <Input
+                          class="min-w-40 flex-1" value={nameDraft() ?? currentName()}
+                          accessibilityLabel={t("tracker-settings-name_section-label")} placeholder={t("tracker-settings-name_section-placeholder")}
+                          disabled={!renameReady() || action.busy()} autoCorrect={false} autoComplete="off"
+                          onChange={(event) => nameDraft.set(event.value)} onSubmit={(event) => rename(event.text)}
+                        />
+                        <Button
+                          label={t("settings-profiles-save")}
+                          disabled={!renameReady() || action.busy() || (nameDraft() ?? currentName()).trim() === currentName()}
+                          onPress={() => rename()}
+                        />
+                      </View>
+                    </View>
+                  </If>
                   <View class="gap-2">
                     <Text class="font-medium text-card-foreground">{t("tracker-settings-assignment_section")}</Text>
                     <Select
@@ -331,8 +366,10 @@ function TrackerDetails<T>(props: TrackerDetailPageProps<T>) {
                       <DetailMetric label={t("tracker-table-column-ping")} value={measurement(entry().pingMs, " ms")} />
                       <DetailMetric label={t("tracker-infos-hardware_identifier")} value={hardwareIdentifier(entry())} />
                       <DetailMetric label={t("tracker-infos-manufacturer")} value={details.value()?.manufacturer} />
+                      <DetailMetric label={t("dongle-infos-model")} value={details.value()?.model} />
                       <DetailMetric label={t("tracker-infos-board_type")} value={details.value()?.board} />
                       <DetailMetric label={t("tracker-infos-imu")} value={details.value()?.imu} />
+                      <DetailMetric label="MCU" value={details.value()?.mcu} />
                       <DetailMetric label={t("tracker-infos-url")} value={details.value()?.address} />
                       <DetailMetric label={t("tracker-settings-update-title")} value={details.value()?.firmwareVersion} />
                       <DetailMetric label={t("tracker-settings-build-date")} value={details.value()?.firmwareDate} />

@@ -16,8 +16,8 @@ pub use checklist::{
 };
 pub use config::{
     ConfigError, ConfigStore, DevicesConfig, DongleConfig, ErrorReportingConfig, GlobalConfig,
-    MountingMethod, SettingsProfile, StayAlignedPoseConfig, TrackerConfig, UiSettingValue,
-    UserProfile,
+    MountingMethod, OscBridgeMode, OscBridgeSettings, SettingsProfile, StayAlignedPoseConfig,
+    TrackerConfig, UiSettingValue, UserProfile,
 };
 pub use registry::{
     CalibrationState, DongleKey, DongleRegistry, OverviewBuilder, TrackerFacts, TrackerRegistry,
@@ -27,7 +27,8 @@ pub use registry::{
 use std::sync::Arc;
 
 use slimevr_domain::{
-    BONE_COUNT, Bone, DongleId, ProfileEpoch, Revision, TrackerIdentity, TrackerKey, TrackerStatus,
+    BONE_COUNT, Bone, DongleHardwareMeta, DongleId, ProfileEpoch, Revision, TrackerHardwareMeta,
+    TrackerIdentity, TrackerKey, TrackerStatus,
 };
 
 /// Opaque persistence bundle owned exclusively by `slimevr-state` so on-disk document
@@ -109,6 +110,7 @@ pub struct TrackerSummary {
     pub key: TrackerKey,
     pub row_revision: Revision,
     pub identity: TrackerIdentity,
+    pub hardware: Option<Arc<TrackerHardwareMeta>>,
     /// Receiver currently serving this tracker, or its last receiver when disconnected.
     pub dongle_id: Option<DongleId>,
     pub assigned_bone: Option<Bone>,
@@ -130,9 +132,10 @@ pub struct TrackerSummary {
     pub stay_aligned_locked: bool,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DongleSummary {
     pub id: DongleId,
+    pub hardware: Arc<DongleHardwareMeta>,
     pub connected: bool,
     pub paired_count: u16,
 }

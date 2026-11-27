@@ -5,9 +5,9 @@ use std::num::NonZeroU16;
 use std::time::Duration;
 
 use slimevr_domain::{
-    Bone, CaptureTime, ChannelIndex, DongleId, HardwareTrackerId, IngressEvent, LiveChannel,
-    MonoTime, PoseTime, RawRotation, RawSample, SessionId, TrackerHardwareMeta, TrackerIdentity,
-    TransportOrigin, Vector,
+    Bone, CaptureTime, ChannelIndex, DongleHardwareMeta, DongleId, HardwareTrackerId, IngressEvent,
+    LiveChannel, MonoTime, PoseTime, RawRotation, RawSample, SessionId, TrackerHardwareMeta,
+    TrackerIdentity, TransportOrigin, Vector,
 };
 
 use crate::{DecodeError, tracker_axes};
@@ -579,10 +579,12 @@ impl PacketLossWindow {
     }
 }
 
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Default)]
 struct TrackerSlot {
     hardware_id: Option<HardwareId>,
     info: Option<TrackerInfo>,
+    protocol: Option<u8>,
+    custom_board: Option<Box<str>>,
     sensor: SensorInfo,
     last_sequence: u8,
     loss_window: PacketLossWindow,
@@ -624,11 +626,18 @@ impl TrackerSlot {
             meta: TrackerHardwareMeta {
                 imu_type: u16::from(self.sensor.imu_type),
                 board_type: u16::from(tracker.board_type),
+                custom_board: self.custom_board.clone(),
                 mcu_type: u16::from(tracker.mcu_type),
                 firmware: self.info.map_or_else(
                     || "".into(),
                     |_| format!("{major}.{minor}.{patch}").into_boxed_str(),
                 ),
+                firmware_date: self.info.and_then(|info| {
+                    let (year, month, day) = info.firmware_date();
+                    ((1..=12).contains(&month) && (1..=31).contains(&day))
+                        .then(|| format!("{year:04}-{month:02}-{day:02}").into_boxed_str())
+                }),
+                protocol_version: self.protocol.map(u32::from),
                 intended_role: Bone::from_solarxr_body_part_id(self.sensor.default_body_position),
                 reliable_reference: false,
                 has_mag: matches!(self.sensor.mag_status, 1 | 2),
@@ -645,6 +654,9 @@ pub struct SlimeHidDecoder {
     slots: [TrackerSlot; 256],
     dongle_id: Option<u64>,
     firmware: Option<Box<str>>,
+    model: Option<Box<str>>,
+    manufacturer: Option<Box<str>>,
+    firmware_date_unix: Option<i64>,
 }
 
 impl SlimeHidDecoder {
@@ -653,6 +665,8 @@ impl SlimeHidDecoder {
         const SLOT: TrackerSlot = TrackerSlot {
             hardware_id: None,
             info: None,
+            protocol: None,
+            custom_board: None,
             sensor: SensorInfo {
                 imu_type: 0,
                 mag_status: 0,
@@ -669,6 +683,9 @@ impl SlimeHidDecoder {
             slots: [SLOT; 256],
             dongle_id: None,
             firmware: None,
+            model: None,
+            manufacturer: None,
+            firmware_date_unix: None,
         }
     }
 
@@ -738,13 +755,32 @@ impl SlimeHidDecoder {
             {
                 self.firmware = Some(version.into_owned().into_boxed_str());
             }
+            DongleInfo::Model(model) if Some(model.as_ref()) != self.model.as_deref() => {
+                self.model = Some(model.into_owned().into_boxed_str());
+            }
+            DongleInfo::Manufacturer(name)
+                if Some(name.as_ref()) != self.manufacturer.as_deref() =>
+            {
+                self.manufacturer = Some(name.into_owned().into_boxed_str());
+            }
+            DongleInfo::FirmwareDate { unix_seconds }
+                if Some(unix_seconds) != self.firmware_date_unix =>
+            {
+                self.firmware_date_unix = Some(unix_seconds);
+            }
             _ => return,
         }
         if let Some(hardware_id) = self.dongle_id {
             emit(IngressEvent::DongleAttached {
                 session: self.session,
                 dongle: DongleId(format!("{hardware_id:016X}").into_boxed_str()),
-                firmware: self.firmware.as_deref().unwrap_or_default().into(),
+                meta: DongleHardwareMeta {
+                    firmware: self.firmware.as_deref().unwrap_or_default().into(),
+                    protocol_version: Some(3),
+                    firmware_date_unix: self.firmware_date_unix,
+                    model: self.model.clone(),
+                    manufacturer: self.manufacturer.clone(),
+                },
             });
         }
     }
@@ -877,9 +913,20 @@ impl SlimeHidDecoder {
             TrackerData::Motion(motion) if motion.sensor.is_none() => {
                 emit(sample_event(channel, captured_at, motion))
             }
-            TrackerData::DeviceInfo { tracker, .. } => {
-                registration_changed = v3_identity_changed || slot.info != Some(tracker);
+            TrackerData::DeviceInfo {
+                tracker, protocol, ..
+            } => {
+                registration_changed = v3_identity_changed
+                    || slot.info != Some(tracker)
+                    || slot.protocol != Some(protocol);
+                slot.protocol = Some(protocol);
                 slot.info = Some(tracker);
+            }
+            TrackerData::CustomBoardId(name) => {
+                registration_changed = slot.custom_board.as_deref() != Some(name.as_ref());
+                if registration_changed {
+                    slot.custom_board = Some(name.into_owned().into_boxed_str());
+                }
             }
             TrackerData::TrackerList { hardware_id, .. } => {
                 registration_changed = slot.attach(HardwareId::V3(hardware_id))
@@ -903,7 +950,6 @@ impl SlimeHidDecoder {
             }),
             TrackerData::LegacyRuntime { .. }
             | TrackerData::Motion(_)
-            | TrackerData::CustomBoardId(_)
             | TrackerData::SensorInfo { .. } => (),
         }
         if registration_changed && let Some(event) = slot.registration(channel) {

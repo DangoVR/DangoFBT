@@ -28,7 +28,7 @@ pub(super) fn run(
     serve_tcp(
         listener,
         control,
-        || {},
+        || true,
         |mut connection| {
             let _ = serve(&mut connection, engine);
         },

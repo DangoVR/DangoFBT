@@ -15,12 +15,14 @@ use nsh_core::element::{CallCx, Callback, Instance, Stop, blocking, class, modul
 use serde::{Deserialize, Serialize, Serializer};
 use serde_json::{Map, json};
 use slimevr_domain::{
-    ActiveStatus, Bone, Command, CommandReceipt, EphemeralOrigin, HardwareTrackerId, ProfileEpoch,
-    ResetKind, Revision, StayAlignedPreset, TrackerIdentity, TrackerKey, TrackerStatus,
+    ActiveStatus, Bone, Command, CommandReceipt, DongleHardwareMeta, EphemeralOrigin, HardwareTrackerId,
+    ProfileEpoch, ResetKind, Revision, StayAlignedPreset, TrackerHardwareMeta, TrackerIdentity,
+    TrackerKey, TrackerStatus,
 };
 use slimevr_host::serial_console::{SerialConsoleManager, SerialConsoleSnapshot, SerialPortInfo};
 use slimevr_state::{
-    ChecklistStep, ConfigStore, DongleSummary, PersistentSnapshot, TrackerSummary, UiSettingValue,
+    ChecklistStep, ConfigStore, DongleConfig, DongleSummary, PersistentSnapshot, TrackerConfig,
+    TrackerSummary, UiSettingValue,
 };
 
 use crate::engine_bridge::{EngineBridge, OverviewDelta, OverviewRate, SubscriptionToken};
@@ -797,6 +799,75 @@ fn include_active(profiles: &mut Vec<String>, active: &str) {
     }
 }
 
+// SolarXR schema/datatypes/hardware_info.fbs. Code zero is UNKNOWN in all three enums.
+const BOARDS: &[&str] = &[
+    "SLIMEVR_LEGACY", "SLIMEVR_DEV", "NODEMCU", "CUSTOM", "WROOM32", "WEMOSD1MINI",
+    "TTGO_TBASE", "ESP01", "SLIMEVR", "LOLIN_C3_MINI", "BEETLE32C3", "ESP32C3DEVKITM1",
+    "OWOTRACK", "WRANGLER", "MOCOPI", "WEMOSWROOM02", "XIAO_ESP32C3", "HARITORA",
+    "ESP32C6DEVKITC1", "GLOVE_IMU_SLIMEVR_DEV", "GESTURES", "SLIMEVR_V1_2",
+    "ESP32S3_SUPERMINI", "GENERIC_NRF", "SLIMEVR_BUTTERFLY_DEV", "SLIMEVR_BUTTERFLY",
+];
+const IMUS: &[&str] = &[
+    "MPU9250", "MPU6500", "BNO080", "BNO085", "BNO055", "MPU6050", "BNO086", "BMI160",
+    "ICM20948", "ICM42688", "BMI270", "LSM6DS3TRC", "LSM6DSV", "LSM6DSO", "LSM6DSR",
+    "ICM45686", "ICM45605", "ADC_RESISTANCE", "ICM55686",
+];
+const MCUS: &[&str] = &[
+    "ESP8266", "ESP32", "OWOTRACK_ANDROID", "WRANGLER", "OWOTRACK_IOS", "ESP32_C3",
+    "MOCOPI", "HARITORA", "NRF52", "NRF54L",
+];
+
+fn hardware_label(code: u16, names: &[&str], prefix: &str, fallback: &str) -> Option<String> {
+    let index = usize::from(code.checked_sub(1)?);
+    Some(if code == 250 {
+        format!("{prefix}_DEV_RESERVED")
+    } else if let Some(name) = names.get(index) {
+        format!("{prefix}_{name}")
+    } else {
+        format!("{fallback} #{code}")
+    })
+}
+
+// Gregorian civil date from days since 1970-01-01 (Howard Hinnant's civil_from_days).
+fn utc_date(seconds: i64) -> Option<String> {
+    let days = seconds.div_euclid(86_400) + 719_468;
+    let era = days.div_euclid(146_097);
+    let day_of_era = days.rem_euclid(146_097);
+    let year_of_era = (day_of_era - day_of_era / 1_460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let month = (5 * day_of_year + 2) / 153;
+    let day = day_of_year - (153 * month + 2) / 5 + 1;
+    let year = era * 400 + year_of_era + i64::from(month >= 10);
+    let month = month + if month < 10 { 3 } else { -9 };
+    (1..=9999).contains(&year).then(|| format!("{year:04}-{month:02}-{day:02}"))
+}
+
+fn tracker_metadata(config: Option<&TrackerConfig>, hw: Option<&TrackerHardwareMeta>) -> JsonValue {
+    json!({
+        "customName": config.and_then(|c| c.custom_name.as_deref()),
+        "allowMag": config.and_then(|c| c.mag_enabled),
+        "mountingOrientation": config.map(|c| c.mounting_orientation),
+        "board": hw.and_then(|h| hardware_label(h.board_type, BOARDS, "BOARD", "Board")),
+        "customBoard": hw.and_then(|h| h.custom_board.as_deref()),
+        "imu": hw.and_then(|h| hardware_label(h.imu_type, IMUS, "IMU", "IMU")),
+        "mcu": hw.and_then(|h| hardware_label(h.mcu_type, MCUS, "MCU", "MCU")),
+        "firmwareVersion": hw.map(|h| h.firmware.as_ref()).filter(|s| !s.is_empty()),
+        "firmwareDate": hw.and_then(|h| h.firmware_date.as_deref()),
+        "protocolVersion": hw.and_then(|h| h.protocol_version),
+    })
+}
+
+fn dongle_metadata(config: Option<&DongleConfig>, hw: Option<&DongleHardwareMeta>) -> JsonValue {
+    json!({
+        "customName": config.and_then(|c| c.custom_name.as_deref()),
+        "firmwareVersion": hw.map(|h| h.firmware.as_ref()).filter(|s| !s.is_empty()),
+        "firmwareDate": hw.and_then(|h| h.firmware_date_unix).and_then(utc_date),
+        "protocolVersion": hw.and_then(|h| h.protocol_version),
+        "model": hw.and_then(|h| h.model.as_deref()).filter(|s| !s.is_empty()),
+        "manufacturer": hw.and_then(|h| h.manufacturer.as_deref()).filter(|s| !s.is_empty()),
+    })
+}
+
 /// Native session handle bridging TSX to the in-process `slimevr-host` runtime.
 #[class]
 pub struct SlimeEngineSession {
@@ -1047,6 +1118,14 @@ impl SlimeEngineSession {
         self.serial.stop();
     }
 
+    /// Temporarily admits a Wi-Fi tracker, or any new tracker when no MAC is given.
+    pub fn allow_wifi_discovery(&self, mac_or_any: Option<String>, duration_secs: u32) -> Result<(), String> {
+        let overview = self.overview.borrow();
+        let engine = overview.bridge.engine().ok_or("engine not attached")?;
+        engine.allow_wifi_device(mac_or_any.as_deref(), Duration::from_secs(u64::from(duration_secs)))
+            .map_err(|err| err.to_string())
+    }
+
     /// Sets the durable receiver label. Null or an empty name restores its hardware name.
     pub fn rename_dongle(&mut self, dongle_id: String, name: Option<String>) -> Result<(), String> {
         if dongle_id.trim().is_empty() {
@@ -1056,22 +1135,45 @@ impl SlimeEngineSession {
         self.run_command(Command::RenameDongle { id: dongle_id.into_boxed_str(), name })
     }
 
-    /// Returns saved per-device labels and per-tracker magnetometer overrides.
+    /// Sets the durable tracker label. Null or a blank name restores its hardware name.
+    pub fn rename_tracker(&mut self, persistent_id: String, name: Option<String>) -> Result<(), String> {
+        let name = name.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(Box::from);
+        self.run_command(Command::RenameTracker { id: persistent_id.into_boxed_str(), name })
+    }
+
+    /// Returns persistent preferences and the latest hardware reports, including unsaved devices.
     pub fn get_device_metadata(&self) -> JsonValue {
         let snapshot = match self.config_snapshot() {
             Ok(snapshot) => snapshot,
             Err(error) => return json!({ "dongles": {}, "trackers": {}, "error": error }),
         };
         let devices = snapshot.devices();
-        let dongles: Map<_, _> = devices.dongles.iter().map(|(id, d)| {
-            (id.clone(), json!({ "customName": d.custom_name }))
-        }).collect();
-        let trackers: Map<_, _> = devices.trackers.iter().map(|(id, t)| {
-            (id.clone(), json!({
-                "customName": t.custom_name, "allowMag": t.mag_enabled,
-                "mountingOrientation": t.mounting_orientation,
-            }))
-        }).collect();
+        let mut dongles = Map::new();
+        let mut trackers = Map::new();
+        if let Some(engine) = self.overview.borrow().bridge.engine() {
+            let overview = engine.overview_snapshot();
+            for row in &overview.dongles {
+                let id = row.id.0.as_ref();
+                dongles.insert(id.to_owned(), dongle_metadata(devices.dongles.get(id), Some(&row.hardware)));
+            }
+            for row in &overview.trackers {
+                if let TrackerIdentity::Persistent(hardware_id) = &row.identity {
+                    let id = hardware_id.to_string();
+                    let metadata = tracker_metadata(devices.trackers.get(&id), row.hardware.as_deref());
+                    trackers.insert(id, metadata);
+                }
+            }
+        }
+        for (id, config) in &devices.dongles {
+            if !dongles.contains_key(id) {
+                dongles.insert(id.clone(), dongle_metadata(Some(config), None));
+            }
+        }
+        for (id, config) in &devices.trackers {
+            if !trackers.contains_key(id) {
+                trackers.insert(id.clone(), tracker_metadata(Some(config), None));
+            }
+        }
         wire_object([("dongles", JsonValue::Object(dongles)), ("trackers", JsonValue::Object(trackers))])
     }
 
@@ -1235,6 +1337,18 @@ mod tests {
     use slimevr_domain::{DongleId, JobId};
 
     #[test]
+    fn device_metadata_distinguishes_unknown_codes_from_unreported_fields() {
+        let hardware = TrackerHardwareMeta { board_type: 80, imu_type: 81, ..Default::default() };
+        let metadata = tracker_metadata(None, Some(&hardware));
+        assert_eq!(metadata["board"], "Board #80");
+        assert_eq!(metadata["imu"], "IMU #81");
+        for missing in ["mcu", "firmwareVersion", "protocolVersion", "customName", "allowMag"] {
+            assert!(metadata[missing].is_null());
+        }
+        assert!(tracker_metadata(None, Some(&TrackerHardwareMeta::default()))["board"].is_null());
+    }
+
+    #[test]
     fn overview_json_round_trip() {
         let row = TrackerSummary {
             key: TrackerKey { slot: 3, generation: NonZeroU64::MIN },
@@ -1243,6 +1357,7 @@ mod tests {
                 hardware_id: [0, 1, 2, 3, 4, 5, 6, 255],
             }),
             dongle_id: Some(DongleId("rx-1".into())),
+            hardware: None,
             assigned_bone: Some(Bone::LeftUpperLeg),
             status: TrackerStatus::Active(ActiveStatus::TimedOut),
             tps: 61,
@@ -1257,7 +1372,7 @@ mod tests {
             stay_aligned_yaw_deg: Some(6.25),
             stay_aligned_locked: true,
         };
-        let dongles = [DongleSummary { id: DongleId("rx-1".into()), connected: true, paired_count: 4 }];
+        let dongles = [DongleSummary { id: DongleId("rx-1".into()), hardware: Default::default(), connected: true, paired_count: 4 }];
         let delta = OverviewDelta {
             initial: false,
             revisions: Some(OverviewRevisions { accepted: Revision(6), applied: Revision(5), durable: Revision(4) }),
@@ -1450,7 +1565,11 @@ mod tests {
         ingress.push_lifecycle(slimevr_domain::IngressEvent::DongleAttached {
             session: session_id,
             dongle: slimevr_domain::DongleId("rx1".into()),
-            firmware: "1.0.0".into(),
+            meta: DongleHardwareMeta {
+                firmware: "1.0.0".into(), firmware_date_unix: Some(951_782_400),
+                protocol_version: Some(3),
+                model: Some("Fox".into()), manufacturer: Some("SlimeVR".into()),
+            },
         }).unwrap();
         ingress.push_lifecycle(slimevr_domain::IngressEvent::TrackerRegistered {
             channel: slimevr_domain::LiveChannel {
@@ -1463,10 +1582,13 @@ mod tests {
                 },
             ),
             meta: slimevr_domain::TrackerHardwareMeta {
-                imu_type: 1,
-                board_type: 1,
-                mcu_type: 1,
+                imu_type: 16,
+                board_type: 24,
+                mcu_type: 9,
                 firmware: "1.0.0".into(),
+                firmware_date: Some("2026-11-27".into()),
+                protocol_version: Some(3),
+                custom_board: None,
                 intended_role: None,
                 reliable_reference: false,
                 has_mag: true,
@@ -1475,6 +1597,16 @@ mod tests {
         let mut session = SlimeEngineSession::with_bridge(
             EngineBridge::new(server.handle()), None, ConfigStore::new(&directory.0),
         );
+        let deadline = Instant::now() + Duration::from_secs(1);
+        loop {
+            let metadata = session.get_device_metadata();
+            if metadata["trackers"]["hid:0001020304050607"]["imu"] == "IMU_ICM45686" {
+                assert_eq!(metadata["dongles"]["rx1"]["firmwareVersion"], "1.0.0");
+                break;
+            }
+            assert!(Instant::now() < deadline, "unsaved hardware not published: {metadata}");
+            std::thread::sleep(Duration::from_millis(2));
+        }
         assert_eq!(session.get_engine_settings()["profiles"], json!({ "user":["default"], "settings":["default"] }));
         let update = session.set_engine_setting("smoothingStrength".into(), json!(0.75)).unwrap();
         assert_eq!(update["values"]["smoothingStrength"], json!(0.75));
@@ -1491,14 +1623,37 @@ mod tests {
         assert_eq!(session.set_checklist_muted(7, false).unwrap()["mutedChecklist"], json!([]));
         session.set_checklist_muted(15, true).unwrap();
         assert!(session.set_checklist_muted(0, true).is_err());
+        session.allow_wifi_discovery(None, 5).unwrap();
+        assert!(session.rename_tracker("missing".into(), Some("Bad".into())).is_err());
+        session.rename_tracker("hid:0001020304050607".into(), Some("Foot".into())).unwrap();
+        session.rename_tracker("hid:0001020304050607".into(), None).unwrap();
+        assert_eq!(session.get_device_metadata()["trackers"]["hid:0001020304050607"]["customName"], JsonValue::Null);
+        session.rename_tracker("hid:0001020304050607".into(), Some(" Foot ".into())).unwrap();
         session.rename_dongle("rx1".into(), Some("Desk".into())).unwrap();
         session.set_tracker_magnetometer("hid:0001020304050607".into(), false).unwrap();
         let metadata = session.get_device_metadata();
         assert_eq!(metadata["dongles"]["rx1"]["customName"], "Desk");
+        assert_eq!(metadata["dongles"]["rx1"]["firmwareVersion"], "1.0.0");
+        assert_eq!(metadata["dongles"]["rx1"]["firmwareDate"], "2000-02-29");
+        assert_eq!(metadata["dongles"]["rx1"]["model"], "Fox");
+        assert_eq!(metadata["dongles"]["rx1"]["manufacturer"], "SlimeVR");
+        let tracker = &metadata["trackers"]["hid:0001020304050607"];
+        assert_eq!(tracker["customName"], "Foot");
+        assert_eq!(tracker["board"], "BOARD_GENERIC_NRF");
+        assert_eq!(tracker["imu"], "IMU_ICM45686");
+        assert_eq!(tracker["mcu"], "MCU_NRF52");
+        assert_eq!(tracker["firmwareVersion"], "1.0.0");
+        assert_eq!(tracker["firmwareDate"], "2026-11-27");
+        assert_eq!(tracker["protocolVersion"], 3);
         assert_eq!(metadata["trackers"]["hid:0001020304050607"]["allowMag"], false);
         server.shutdown().unwrap();
         let restored = directory.session();
-        assert_eq!(restored.get_device_metadata(), metadata);
+        let saved = restored.get_device_metadata();
+        assert_eq!(saved["dongles"]["rx1"]["customName"], "Desk");
+        assert_eq!(saved["trackers"]["hid:0001020304050607"]["customName"], "Foot");
+        assert_eq!(saved["trackers"]["hid:0001020304050607"]["allowMag"], false);
+        assert!(saved["trackers"]["hid:0001020304050607"]["board"].is_null());
+        assert!(restored.allow_wifi_discovery(None, 5).is_err());
         assert_eq!(restored.get_engine_settings()["mutedChecklist"], json!([15]));
         assert_eq!(restored.get_engine_settings()["values"]["smoothingStrength"], json!(0.75));
     }
