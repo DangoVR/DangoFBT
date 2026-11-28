@@ -35,18 +35,18 @@ export interface NavbarProps {
   compact?: boolean;
 }
 
-function RailLink(props: Pick<NavbarProps, "router" | "t"> & { destination: Destination }) {
+function RailLink(props: Pick<NavbarProps, "router" | "t"> & { destination: Destination; alonePage?: boolean }) {
   const active = () => isActive(props.router.route(), props.destination);
   return (
     <Button
       testID={`nav-${props.destination.route}`}
       role="link" variant="ghost" selected={active()} size="sm"
       accessibilityLabel={props.t(props.destination.label)}
-      class={`min-h-16 flex-col gap-1 px-1 py-2 ${active() ? "bg-primary/20" : ""}`}
-      onPress={() => props.router.navigate(props.destination.route)}
+      class={`h-auto min-h-16 w-full flex-col gap-1.5 px-1.5 py-2.5 ${active() ? "bg-primary/20" : ""}`}
+      onPress={() => props.router.navigate(props.destination.route, props.alonePage ? { alonePage: true } : undefined)}
     >
       <Icon name={props.destination.icon} size={22} tone={active() ? "primary" : "muted-foreground"} />
-      <Text class={`max-w-full text-center text-xs ${active() ? "font-semibold text-foreground" : "text-muted-foreground"}`}>
+      <Text class={`w-full text-center text-xs leading-tight ${active() ? "font-semibold text-foreground" : "text-muted-foreground"}`}>
         {props.t(props.destination.label)}
       </Text>
     </Button>
@@ -61,10 +61,10 @@ export function Navbar(props: NavbarProps) {
 
   return (
     <If when={props.compact} else={(
-      <View testID="desktop-navbar" class="w-20 shrink-0 gap-2 px-1 py-1">
-        <Scroll class="min-h-0 flex-1" contentClass="gap-2">
+      <View testID="desktop-navbar" class="w-24 shrink-0 gap-2 px-1.5 py-1.5">
+        <Scroll class="min-h-0 flex-1" contentClass="gap-1.5">
           <Each of={desktopLinks} key={(item) => item.route}>
-            {(item) => <RailLink destination={item()} router={props.router} t={props.t} />}
+            {(item) => <RailLink destination={item()} alonePage={item().route.startsWith("/onboarding/")} router={props.router} t={props.t} />}
           </Each>
         </Scroll>
         <View class="mt-auto shrink-0">
@@ -116,7 +116,7 @@ export function Navbar(props: NavbarProps) {
               icon={item().icon}
               onPress={() => {
                 more.set(false);
-                props.router.navigate(item().route);
+                props.router.navigate(item().route, { alonePage: true });
               }}
             />
           )}

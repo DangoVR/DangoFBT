@@ -121,7 +121,7 @@ export function QuickSearchDialog(props: QuickSearchDialogProps) {
     }));
   });
 
-  const shortcutLabel = platform.desktop ? keymap.label(shortcut) : "";
+  const shortcutLabel = platform.desktop ? (platform.os === "macos" ? "⌘ K" : "Ctrl K") : "";
 
   return (
     <>

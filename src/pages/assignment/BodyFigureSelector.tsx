@@ -1,11 +1,18 @@
-import { Canvas, cleanup, computed, Image, signal, Text, token, View, type ViewRef } from "nsh";
-import type { Bone, Translate } from "../../store";
-import { Button, Icon, Tabs } from "../../ui";
+import { Canvas, cleanup, computed, createAnimatedValue, Image, signal, Text, token, View, type ViewRef } from "nsh";
+import type { Bone, TrackerKeyId, Translate } from "../../store";
+import { Button, Icon, Tabs, Tooltip } from "../../ui";
+import { trackerGlowStyle } from "../home/trackerVelocity";
 import { boneLabel, boneSide, figures, type FigureTab, type Side } from "./bodyFigures";
 
 export interface BodyFigureSelectorProps {
   t: Translate;
   tName?: (bone: Bone) => string | undefined;
+  slotTrackerKey?: (bone: Bone) => TrackerKeyId | undefined;
+  velocityFor?: (key: TrackerKeyId) => number;
+  offeredParts?: ReadonlySet<Bone>;
+  partWarnings?: Readonly<Partial<Record<Bone, string>>>;
+  requiredRoles?: ReadonlySet<Bone>;
+  isTargeting?: boolean;
   selected?: Bone | null;
   disabled?: boolean;
   wide?: boolean;
@@ -15,6 +22,8 @@ export interface BodyFigureSelectorProps {
   onResetAssignments?: () => void;
   onMirrorChange: (event: { mirror: boolean }) => void;
   onSelect: (event: { bone: Bone }) => void;
+  onDragAssignedStart?: (key: TrackerKeyId) => void;
+  onDragAssignedEnd?: (key: TrackerKeyId, point: { x: number; y: number } | null) => void;
   registerDropTarget?: (bone: Bone, target: ViewRef) => () => void;
 }
 
@@ -36,12 +45,17 @@ interface BodySlotLayout {
   readonly dotY: number;
 }
 
-const BODY_W = 228;
-const BODY_H = 548;
+const BODY_W = 216;
+const BODY_H = 520;
 const SCALE_X = BODY_W / 163;
 const SCALE_Y = BODY_H / 392;
 
-function bodySlots(mirror: boolean, showAll: boolean, isAssigned: (bone: Bone) => boolean): readonly BodySlotLayout[] {
+function bodySlots(
+  mirror: boolean,
+  showAll: boolean,
+  offeredParts: ReadonlySet<Bone> | undefined,
+  isAssigned: (bone: Bone) => boolean,
+): readonly BodySlotLayout[] {
   const leftSide: Side = mirror ? "Left" : "Right";
   const rightSide: Side = mirror ? "Right" : "Left";
   const sideDotX = (side: Side, near: number) => {
@@ -75,11 +89,18 @@ function bodySlots(mirror: boolean, showAll: boolean, isAssigned: (bone: Bone) =
     { bone: `${rightSide}Foot`, col: "right", y: 538, dotX: sideDotX(rightSide, 62), dotY: 372 * SCALE_Y },
   ];
   if (showAll) return all;
-  return all.filter((slot) => CORE_BODY_PARTS.has(slot.bone) || isAssigned(slot.bone));
+  const visible = offeredParts ?? CORE_BODY_PARTS;
+  return all.filter((slot) => visible.has(slot.bone) || isAssigned(slot.bone));
 }
 
-function slotColorToken(bone: Bone, assigned: boolean, selected: boolean): "ring" | "assign-left" | "assign-right" | "success" | "border" {
+function slotColorToken(
+  bone: Bone,
+  assigned: boolean,
+  selected: boolean,
+  required: boolean,
+): "ring" | "warning" | "assign-left" | "assign-right" | "success" | "border" {
   if (selected) return "ring";
+  if (required) return "warning";
   const side = boneSide(bone);
   if (side === "Left") return "assign-left";
   if (side === "Right") return "assign-right";
@@ -90,40 +111,90 @@ function SlotCard(props: {
   bone: Bone;
   t: Translate;
   trackerName?: string;
+  trackerKey?: TrackerKeyId;
+  velocityFor?: (key: TrackerKeyId) => number;
+  warning?: string;
+  required?: boolean;
+  isTargeting?: boolean;
   selected: boolean;
   disabled?: boolean;
+  wide?: boolean;
   align?: "left" | "right";
   onSelect: () => void;
+  onDragAssignedStart?: (key: TrackerKeyId) => void;
+  onDragAssignedEnd?: (key: TrackerKeyId, point: { x: number; y: number } | null) => void;
   registerDropTarget?: (bone: Bone, target: ViewRef) => () => void;
 }) {
   let unregister: (() => void) | undefined;
   cleanup(() => unregister?.());
+  const x = createAnimatedValue(0);
+  const canDrag = () => Boolean(
+    props.wide && !props.disabled && props.trackerKey && props.onDragAssignedStart && props.onDragAssignedEnd,
+  );
+  const glow = computed(() => {
+    const key = props.trackerKey;
+    if (!key || !props.velocityFor) return undefined;
+    return trackerGlowStyle(props.velocityFor(key));
+  });
+
+  const borderClass = () => {
+    if (props.selected) return "border-ring bg-primary/20";
+    if (props.required) return "border-warning bg-warning/10";
+    if (props.isTargeting && !props.trackerName) return "border-primary/50 bg-secondary/70";
+    return "border-border bg-card/90";
+  };
+
   return (
-    <View ref={(ref) => {
-      unregister?.();
-      unregister = ref ? props.registerDropTarget?.(props.bone, ref) : undefined;
-    }}>
+    <View
+      ref={(ref) => {
+        unregister?.();
+        unregister = ref ? props.registerDropTarget?.(props.bone, ref) : undefined;
+      }}
+      pan={canDrag() ? { x } : undefined}
+      onPanStart={canDrag() ? () => {
+        const key = props.trackerKey;
+        if (key) props.onDragAssignedStart?.(key);
+      } : undefined}
+      onPanEnd={canDrag() ? (event) => {
+        x.set(0);
+        const key = props.trackerKey;
+        if (key) {
+          props.onDragAssignedEnd?.(
+            key,
+            event.cancelled ? null : { x: event.origin.x + event.translation.x, y: event.origin.y + event.translation.y },
+          );
+        }
+      } : undefined}
+    >
       <Button
         onPress={props.onSelect}
         selected={props.selected}
         disabled={props.disabled}
         variant="secondary"
         size="sm"
+        tooltip={props.warning ? <Tooltip label={props.warning} /> : undefined}
         accessibilityLabel={props.trackerName ? `${boneLabel(props.t, props.bone)}: ${props.trackerName}` : boneLabel(props.t, props.bone)}
-        class={`h-auto min-h-11 w-full flex-col items-stretch gap-1 rounded-lg border px-2.5 py-1.5 ${
-          props.selected ? "border-ring bg-primary/20" : "border-border bg-card/90"
-        }`}
+        class={`h-auto min-h-12 w-full flex-col items-stretch gap-1 rounded-lg border px-2.5 py-1.5 ${borderClass()}`}
+        style={glow()}
       >
-        <Text class={`truncate text-xs font-semibold text-foreground ${props.align === "right" ? "text-right" : "text-left"}`}>
-          {boneLabel(props.t, props.bone)}
-        </Text>
+        <View class={`flex-row items-center gap-1 ${props.align === "right" ? "justify-end" : "justify-start"}`}>
+          <If when={props.warning}>
+            <Icon name="alert-triangle" size={13} tone="warning" />
+          </If>
+          <Text class={`truncate text-xs font-semibold text-foreground ${props.align === "right" ? "text-right" : "text-left"}`}>
+            {boneLabel(props.t, props.bone)}
+          </Text>
+        </View>
         <If when={props.trackerName} else={(
           <Text class={`text-xs text-muted-foreground ${props.align === "right" ? "text-right" : "text-left"}`}>
             {props.t("body_part-NONE")}
           </Text>
         )}>
           {(name) => (
-            <View class={`flex-row items-center gap-1.5 rounded bg-primary/25 px-1.5 py-0.5 ${props.align === "right" ? "self-end" : "self-start"}`}>
+            <View
+              class={`flex-row items-center gap-1.5 rounded bg-background/80 px-1.5 py-0.5 ${props.align === "right" ? "self-end" : "self-start"}`}
+              style={glow()}
+            >
               <Icon name="tracker" size={12} tone="primary" />
               <Text class="truncate text-xs font-medium text-foreground">{name()}</Text>
             </View>
@@ -136,14 +207,14 @@ function SlotCard(props: {
 
 function BodyDiagram(props: BodyFigureSelectorProps) {
   const slots = computed(() =>
-    bodySlots(props.mirror, props.showAll === true, (bone) => props.tName?.(bone) !== undefined),
+    bodySlots(props.mirror, props.showAll === true, props.offeredParts, (bone) => props.tName?.(bone) !== undefined),
   );
   const leftSlots = computed(() => slots().filter((s) => s.col === "left"));
   const rightSlots = computed(() => slots().filter((s) => s.col === "right"));
 
-  const stageW = 680;
+  const stageW = 620;
   const stageH = BODY_H + 46;
-  const colW = 168;
+  const colW = 156;
   const imgX = (stageW - BODY_W) / 2;
   const imgY = 18;
 
@@ -168,7 +239,12 @@ function BodyDiagram(props: BodyFigureSelectorProps) {
                 onPress={() => props.onSelect({ bone: slot().bone })}
               >
                 <View class="size-3 rounded-full border-2 border-foreground" style={{
-                  backgroundColor: token(slotColorToken(slot().bone, !!props.tName?.(slot().bone), props.selected === slot().bone)),
+                  backgroundColor: token(slotColorToken(
+                    slot().bone,
+                    !!props.tName?.(slot().bone),
+                    props.selected === slot().bone,
+                    props.requiredRoles?.has(slot().bone) === true,
+                  )),
                 }} />
               </Button>
             )}
@@ -181,8 +257,14 @@ function BodyDiagram(props: BodyFigureSelectorProps) {
                 bone={slot().bone}
                 t={props.t}
                 trackerName={props.tName?.(slot().bone)}
+                trackerKey={props.slotTrackerKey?.(slot().bone)}
+                velocityFor={props.velocityFor}
+                warning={props.partWarnings?.[slot().bone]}
+                required={props.requiredRoles?.has(slot().bone)}
+                isTargeting={props.isTargeting}
                 selected={props.selected === slot().bone}
                 disabled={props.disabled}
+                wide={false}
                 onSelect={() => props.onSelect({ bone: slot().bone })}
                 registerDropTarget={props.registerDropTarget}
               />
@@ -196,22 +278,23 @@ function BodyDiagram(props: BodyFigureSelectorProps) {
           class="pointer-events-none absolute inset-0 h-full w-full"
           draw={(cx) => {
             const list = slots();
-            const cardCenterOffset = 22;
+            const cardCenterOffset = 24;
             const leftList = list.filter((s) => s.col === "left");
             const rightList = list.filter((s) => s.col === "right");
             const drawColumnLines = (items: readonly BodySlotLayout[], side: "left" | "right") => {
-              const step = items.length > 1 ? (stageH - 64) / (items.length - 1) : 0;
+              const step = items.length > 1 ? (stageH - 68) / (items.length - 1) : 0;
               items.forEach((slot, idx) => {
                 const cardY = (items.length === 1 ? stageH / 2 : 12 + idx * step) + cardCenterOffset;
                 const cardX = side === "left" ? colW : stageW - colW;
-                const kneeX = side === "left" ? cardX + 26 : cardX - 26;
+                const kneeX = side === "left" ? cardX + 24 : cardX - 24;
                 const dotX = imgX + slot.dotX;
                 const dotY = imgY + slot.dotY;
                 const active = props.selected === slot.bone;
                 const assigned = !!props.tName?.(slot.bone);
-                cx.strokeStyle = token(slotColorToken(slot.bone, assigned, active));
-                cx.lineWidth = active ? 2.5 : 1.5;
-                cx.globalAlpha = active ? 1 : assigned ? 0.85 : 0.45;
+                const required = props.requiredRoles?.has(slot.bone) === true;
+                cx.strokeStyle = token(slotColorToken(slot.bone, assigned, active, required));
+                cx.lineWidth = active || required ? 2.5 : 1.5;
+                cx.globalAlpha = active || required ? 1 : assigned ? 0.85 : 0.45;
                 cx.beginPath();
                 cx.moveTo(cardX, cardY);
                 cx.lineTo(kneeX, cardY);
@@ -244,7 +327,12 @@ function BodyDiagram(props: BodyFigureSelectorProps) {
                 <View
                   class="size-3 rounded-full border-2 border-foreground"
                   style={{
-                    backgroundColor: token(slotColorToken(slot().bone, !!props.tName?.(slot().bone), props.selected === slot().bone)),
+                    backgroundColor: token(slotColorToken(
+                      slot().bone,
+                      !!props.tName?.(slot().bone),
+                      props.selected === slot().bone,
+                      props.requiredRoles?.has(slot().bone) === true,
+                    )),
                   }}
                 />
               </Button>
@@ -258,10 +346,18 @@ function BodyDiagram(props: BodyFigureSelectorProps) {
                 bone={slot().bone}
                 t={props.t}
                 trackerName={props.tName?.(slot().bone)}
+                trackerKey={props.slotTrackerKey?.(slot().bone)}
+                velocityFor={props.velocityFor}
+                warning={props.partWarnings?.[slot().bone]}
+                required={props.requiredRoles?.has(slot().bone)}
+                isTargeting={props.isTargeting}
                 selected={props.selected === slot().bone}
                 disabled={props.disabled}
+                wide
                 align="right"
                 onSelect={() => props.onSelect({ bone: slot().bone })}
+                onDragAssignedStart={props.onDragAssignedStart}
+                onDragAssignedEnd={props.onDragAssignedEnd}
                 registerDropTarget={props.registerDropTarget}
               />
             )}
@@ -274,10 +370,18 @@ function BodyDiagram(props: BodyFigureSelectorProps) {
                 bone={slot().bone}
                 t={props.t}
                 trackerName={props.tName?.(slot().bone)}
+                trackerKey={props.slotTrackerKey?.(slot().bone)}
+                velocityFor={props.velocityFor}
+                warning={props.partWarnings?.[slot().bone]}
+                required={props.requiredRoles?.has(slot().bone)}
+                isTargeting={props.isTargeting}
                 selected={props.selected === slot().bone}
                 disabled={props.disabled}
+                wide
                 align="left"
                 onSelect={() => props.onSelect({ bone: slot().bone })}
+                onDragAssignedStart={props.onDragAssignedStart}
+                onDragAssignedEnd={props.onDragAssignedEnd}
                 registerDropTarget={props.registerDropTarget}
               />
             )}
@@ -293,6 +397,10 @@ function DigitGroupCard(props: {
   bones: readonly { bone: Bone; num: number; label: string }[];
   t: Translate;
   tName?: (bone: Bone) => string | undefined;
+  slotTrackerKey?: (bone: Bone) => TrackerKeyId | undefined;
+  velocityFor?: (key: TrackerKeyId) => number;
+  partWarnings?: Readonly<Partial<Record<Bone, string>>>;
+  requiredRoles?: ReadonlySet<Bone>;
   selected?: Bone | null;
   disabled?: boolean;
   align?: "left" | "right";
@@ -308,6 +416,11 @@ function DigitGroupCard(props: {
         {(item) => {
           const assigned = () => props.tName?.(item().bone);
           const isSelected = () => props.selected === item().bone;
+          const warning = () => props.partWarnings?.[item().bone];
+          const glow = computed(() => {
+            const key = props.slotTrackerKey?.(item().bone);
+            return key && props.velocityFor ? trackerGlowStyle(props.velocityFor(key)) : undefined;
+          });
           let unregister: (() => void) | undefined;
           cleanup(() => unregister?.());
           return (
@@ -319,10 +432,15 @@ function DigitGroupCard(props: {
                 size="sm"
                 variant={isSelected() ? "primary" : "ghost"}
                 disabled={props.disabled}
+                tooltip={warning() ? <Tooltip label={warning()!} /> : undefined}
                 class={`h-auto w-full flex-col items-stretch gap-0.5 rounded-md px-2 py-1 ${isSelected() ? "" : "hover:bg-secondary/60"}`}
+                style={glow()}
                 onPress={() => props.onSelect(item().bone)}
               >
                 <View class={`flex-row items-center gap-1.5 ${props.align === "right" ? "justify-end" : "justify-start"}`}>
+                  <If when={warning()}>
+                    <Icon name="alert-triangle" size={12} tone="warning" />
+                  </If>
                   <View class="size-4 items-center justify-center rounded-full bg-foreground">
                     <Text class="text-xs font-bold text-background">{item().num}</Text>
                   </View>
@@ -363,9 +481,9 @@ function FingersDiagram(props: BodyFigureSelectorProps & { side: Side }) {
   return (
     <View class={props.wide ? "flex-row items-center justify-center gap-6" : "gap-4"}>
       <View class="w-48 gap-3">
-        <DigitGroupCard title={props.t("onboarding-assign_trackers-finger-middle")} bones={joints("Middle")} align="right" t={props.t} tName={props.tName} selected={props.selected} disabled={props.disabled} onSelect={(bone) => props.onSelect({ bone })} registerDropTarget={props.registerDropTarget} />
-        <DigitGroupCard title={props.t("onboarding-assign_trackers-finger-index")} bones={joints("Index")} align="right" t={props.t} tName={props.tName} selected={props.selected} disabled={props.disabled} onSelect={(bone) => props.onSelect({ bone })} registerDropTarget={props.registerDropTarget} />
-        <DigitGroupCard title={props.t("onboarding-assign_trackers-finger-thumb")} bones={thumbJoints()} align="right" t={props.t} tName={props.tName} selected={props.selected} disabled={props.disabled} onSelect={(bone) => props.onSelect({ bone })} registerDropTarget={props.registerDropTarget} />
+        <DigitGroupCard title={props.t("onboarding-assign_trackers-finger-middle")} bones={joints("Middle")} align="right" t={props.t} tName={props.tName} slotTrackerKey={props.slotTrackerKey} velocityFor={props.velocityFor} partWarnings={props.partWarnings} requiredRoles={props.requiredRoles} selected={props.selected} disabled={props.disabled} onSelect={(bone) => props.onSelect({ bone })} registerDropTarget={props.registerDropTarget} />
+        <DigitGroupCard title={props.t("onboarding-assign_trackers-finger-index")} bones={joints("Index")} align="right" t={props.t} tName={props.tName} slotTrackerKey={props.slotTrackerKey} velocityFor={props.velocityFor} partWarnings={props.partWarnings} requiredRoles={props.requiredRoles} selected={props.selected} disabled={props.disabled} onSelect={(bone) => props.onSelect({ bone })} registerDropTarget={props.registerDropTarget} />
+        <DigitGroupCard title={props.t("onboarding-assign_trackers-finger-thumb")} bones={thumbJoints()} align="right" t={props.t} tName={props.tName} slotTrackerKey={props.slotTrackerKey} velocityFor={props.velocityFor} partWarnings={props.partWarnings} requiredRoles={props.requiredRoles} selected={props.selected} disabled={props.disabled} onSelect={(bone) => props.onSelect({ bone })} registerDropTarget={props.registerDropTarget} />
       </View>
       <View class="shrink-0 self-center" style={{ width: figures.fingers.width, height: figures.fingers.height }}>
         <Image
@@ -400,9 +518,25 @@ function FingersDiagram(props: BodyFigureSelectorProps & { side: Side }) {
         </Each>
       </View>
       <View class="w-48 gap-3">
-        <DigitGroupCard title={props.t("onboarding-assign_trackers-finger-ring")} bones={joints("Ring")} align="left" t={props.t} tName={props.tName} selected={props.selected} disabled={props.disabled} onSelect={(bone) => props.onSelect({ bone })} registerDropTarget={props.registerDropTarget} />
-        <DigitGroupCard title={props.t("onboarding-assign_trackers-finger-little")} bones={joints("Little")} align="left" t={props.t} tName={props.tName} selected={props.selected} disabled={props.disabled} onSelect={(bone) => props.onSelect({ bone })} registerDropTarget={props.registerDropTarget} />
-        <SlotCard bone={`${props.side}Hand` as Bone} t={props.t} trackerName={props.tName?.(`${props.side}Hand` as Bone)} selected={props.selected === `${props.side}Hand`} disabled={props.disabled} onSelect={() => props.onSelect({ bone: `${props.side}Hand` as Bone })} registerDropTarget={props.registerDropTarget} />
+        <DigitGroupCard title={props.t("onboarding-assign_trackers-finger-ring")} bones={joints("Ring")} align="left" t={props.t} tName={props.tName} slotTrackerKey={props.slotTrackerKey} velocityFor={props.velocityFor} partWarnings={props.partWarnings} requiredRoles={props.requiredRoles} selected={props.selected} disabled={props.disabled} onSelect={(bone) => props.onSelect({ bone })} registerDropTarget={props.registerDropTarget} />
+        <DigitGroupCard title={props.t("onboarding-assign_trackers-finger-little")} bones={joints("Little")} align="left" t={props.t} tName={props.tName} slotTrackerKey={props.slotTrackerKey} velocityFor={props.velocityFor} partWarnings={props.partWarnings} requiredRoles={props.requiredRoles} selected={props.selected} disabled={props.disabled} onSelect={(bone) => props.onSelect({ bone })} registerDropTarget={props.registerDropTarget} />
+        <SlotCard
+          bone={`${props.side}Hand` as Bone}
+          t={props.t}
+          trackerName={props.tName?.(`${props.side}Hand` as Bone)}
+          trackerKey={props.slotTrackerKey?.(`${props.side}Hand` as Bone)}
+          velocityFor={props.velocityFor}
+          warning={props.partWarnings?.[`${props.side}Hand` as Bone]}
+          required={props.requiredRoles?.has(`${props.side}Hand` as Bone)}
+          isTargeting={props.isTargeting}
+          selected={props.selected === `${props.side}Hand`}
+          disabled={props.disabled}
+          wide={props.wide}
+          onSelect={() => props.onSelect({ bone: `${props.side}Hand` as Bone })}
+          onDragAssignedStart={props.onDragAssignedStart}
+          onDragAssignedEnd={props.onDragAssignedEnd}
+          registerDropTarget={props.registerDropTarget}
+        />
       </View>
     </View>
   );
@@ -425,7 +559,7 @@ function ToesDiagram(props: BodyFigureSelectorProps & { side: Side }) {
     <View class="items-center gap-4">
       <View class="flex-row flex-wrap items-center justify-center gap-6">
         <View class="w-40 self-end">
-          <SlotCard bone={`${props.side}BigToe` as Bone} t={props.t} trackerName={props.tName?.(`${props.side}BigToe` as Bone)} selected={props.selected === `${props.side}BigToe`} disabled={props.disabled} align="right" onSelect={() => props.onSelect({ bone: `${props.side}BigToe` as Bone })} registerDropTarget={props.registerDropTarget} />
+          <SlotCard bone={`${props.side}BigToe` as Bone} t={props.t} trackerName={props.tName?.(`${props.side}BigToe` as Bone)} trackerKey={props.slotTrackerKey?.(`${props.side}BigToe` as Bone)} velocityFor={props.velocityFor} warning={props.partWarnings?.[`${props.side}BigToe` as Bone]} required={props.requiredRoles?.has(`${props.side}BigToe` as Bone)} isTargeting={props.isTargeting} selected={props.selected === `${props.side}BigToe`} disabled={props.disabled} wide={props.wide} align="right" onSelect={() => props.onSelect({ bone: `${props.side}BigToe` as Bone })} onDragAssignedStart={props.onDragAssignedStart} onDragAssignedEnd={props.onDragAssignedEnd} registerDropTarget={props.registerDropTarget} />
         </View>
         <View class="shrink-0" style={{ width: footW, height: footH }}>
           <Image
@@ -461,8 +595,8 @@ function ToesDiagram(props: BodyFigureSelectorProps & { side: Side }) {
           </Each>
         </View>
         <View class="w-40 justify-between gap-24 self-stretch py-6">
-          <SlotCard bone={`${props.side}Foot` as Bone} t={props.t} trackerName={props.tName?.(`${props.side}Foot` as Bone)} selected={props.selected === `${props.side}Foot`} disabled={props.disabled} onSelect={() => props.onSelect({ bone: `${props.side}Foot` as Bone })} registerDropTarget={props.registerDropTarget} />
-          <SlotCard bone={`${props.side}LittleToe` as Bone} t={props.t} trackerName={props.tName?.(`${props.side}LittleToe` as Bone)} selected={props.selected === `${props.side}LittleToe`} disabled={props.disabled} onSelect={() => props.onSelect({ bone: `${props.side}LittleToe` as Bone })} registerDropTarget={props.registerDropTarget} />
+          <SlotCard bone={`${props.side}Foot` as Bone} t={props.t} trackerName={props.tName?.(`${props.side}Foot` as Bone)} trackerKey={props.slotTrackerKey?.(`${props.side}Foot` as Bone)} velocityFor={props.velocityFor} warning={props.partWarnings?.[`${props.side}Foot` as Bone]} required={props.requiredRoles?.has(`${props.side}Foot` as Bone)} isTargeting={props.isTargeting} selected={props.selected === `${props.side}Foot`} disabled={props.disabled} wide={props.wide} onSelect={() => props.onSelect({ bone: `${props.side}Foot` as Bone })} onDragAssignedStart={props.onDragAssignedStart} onDragAssignedEnd={props.onDragAssignedEnd} registerDropTarget={props.registerDropTarget} />
+          <SlotCard bone={`${props.side}LittleToe` as Bone} t={props.t} trackerName={props.tName?.(`${props.side}LittleToe` as Bone)} trackerKey={props.slotTrackerKey?.(`${props.side}LittleToe` as Bone)} velocityFor={props.velocityFor} warning={props.partWarnings?.[`${props.side}LittleToe` as Bone]} required={props.requiredRoles?.has(`${props.side}LittleToe` as Bone)} isTargeting={props.isTargeting} selected={props.selected === `${props.side}LittleToe`} disabled={props.disabled} wide={props.wide} onSelect={() => props.onSelect({ bone: `${props.side}LittleToe` as Bone })} onDragAssignedStart={props.onDragAssignedStart} onDragAssignedEnd={props.onDragAssignedEnd} registerDropTarget={props.registerDropTarget} />
         </View>
       </View>
       <View class="w-full max-w-lg rounded-xl border border-border bg-card/85 p-3">
@@ -476,22 +610,34 @@ function ToesDiagram(props: BodyFigureSelectorProps & { side: Side }) {
             {(item) => {
               const isSelected = () => props.selected === item().bone;
               const assigned = () => props.tName?.(item().bone);
+              const glow = computed(() => {
+                const key = props.slotTrackerKey?.(item().bone);
+                return key && props.velocityFor ? trackerGlowStyle(props.velocityFor(key)) : undefined;
+              });
+              let unregister: (() => void) | undefined;
+              cleanup(() => unregister?.());
               return (
-                <Button
-                  size="sm"
-                  variant={isSelected() ? "primary" : "ghost"}
-                  disabled={props.disabled}
-                  class="h-auto flex-col items-start gap-0.5 rounded-md px-2 py-1.5"
-                  onPress={() => props.onSelect({ bone: item().bone })}
-                >
-                  <View class="flex-row items-center gap-1.5">
-                    <View class="size-4 items-center justify-center rounded-full bg-foreground">
-                      <Text class="text-xs font-bold text-background">{item().num}</Text>
+                <View ref={(ref) => {
+                  unregister?.();
+                  unregister = ref ? props.registerDropTarget?.(item().bone, ref) : undefined;
+                }}>
+                  <Button
+                    size="sm"
+                    variant={isSelected() ? "primary" : "ghost"}
+                    disabled={props.disabled}
+                    class="h-auto w-full flex-col items-start gap-0.5 rounded-md px-2 py-1.5"
+                    style={glow()}
+                    onPress={() => props.onSelect({ bone: item().bone })}
+                  >
+                    <View class="flex-row items-center gap-1.5">
+                      <View class="size-4 items-center justify-center rounded-full bg-foreground">
+                        <Text class="text-xs font-bold text-background">{item().num}</Text>
+                      </View>
+                      <Text class="text-xs font-medium text-foreground">{item().label}</Text>
                     </View>
-                    <Text class="text-xs font-medium text-foreground">{item().label}</Text>
-                  </View>
-                  <Text class="text-xs text-muted-foreground">{assigned() ?? props.t("body_part-NONE")}</Text>
-                </Button>
+                    <Text class="text-xs text-muted-foreground">{assigned() ?? props.t("body_part-NONE")}</Text>
+                  </Button>
+                </View>
               );
             }}
           </Each>
@@ -501,22 +647,24 @@ function ToesDiagram(props: BodyFigureSelectorProps & { side: Side }) {
   );
 }
 
-/** Interactive upstream-style character, hand, and foot assignment diagram with callout lines. */
+/** Interactive upstream-style character, hand, and foot assignment diagram with callout lines and live velocity glow. */
 export function BodyFigureSelector(props: BodyFigureSelectorProps) {
   const tab = signal<FigureTab>("body");
   const side = signal<Side>("Right");
 
   return (
     <View class="gap-4">
-      <View class="flex-row flex-wrap items-center justify-between gap-2">
-        <Tabs
-          size="sm"
-          options={partTabs.map((value) => ({ value, label: props.t(`onboarding-assign_trackers-tab-${value}`) }))}
-          value={tab()}
-          onChange={(event) => tab.set(event.value)}
-        />
+      <View class="shrink-0 flex-row flex-wrap items-center justify-between gap-2">
+        <View class="shrink-0">
+          <Tabs
+            size="sm"
+            options={partTabs.map((value) => ({ value, label: props.t(`onboarding-assign_trackers-tab-${value}`) }))}
+            value={tab()}
+            onChange={(event) => tab.set(event.value)}
+          />
+        </View>
         <If when={tab() === "body"} else={(
-          <View class="flex-row items-center gap-1 rounded-full border border-border bg-card p-1">
+          <View class="shrink-0 flex-row items-center gap-1 rounded-full border border-border bg-card p-1">
             <Button
               size="sm"
               variant={side() === "Left" ? "secondary" : "ghost"}
@@ -544,7 +692,7 @@ export function BodyFigureSelector(props: BodyFigureSelectorProps) {
           <Button
             size="sm"
             variant="secondary"
-            class="h-8 gap-2 rounded-full border border-border px-3"
+            class="h-8 shrink-0 gap-2 rounded-full border border-border px-3"
             accessibilityLabel={props.t("onboarding-assign_trackers-mirror")}
             onPress={() => props.onMirrorChange({ mirror: !props.mirror })}
           >
@@ -567,6 +715,7 @@ export function BodyFigureSelector(props: BodyFigureSelectorProps) {
           <Button
             size="sm"
             variant="secondary"
+            class="shrink-0"
             label={props.t("onboarding-assign_trackers-reset_assignments")}
             disabled={props.disabled || !props.canResetAssignments}
             onPress={props.onResetAssignments}

@@ -97,16 +97,16 @@ export function SettingsLayout(props: SettingsLayoutProps) {
                 <Button
                   testID="settings-sidebar-search"
                   variant="secondary" size="sm"
-                  class="w-full justify-between rounded-lg bg-secondary/70 px-2.5"
+                  class="w-full min-w-0 justify-between gap-2 overflow-hidden rounded-lg bg-secondary/70 px-2.5"
                   accessibilityLabel={props.t("settings-sidebar-search")}
                   onPress={openSearch}
                 >
-                  <View class="flex-row items-center gap-2">
+                  <View class="min-w-0 flex-1 flex-row items-center gap-2">
                     <Icon name="search" size={14} tone="muted-foreground" />
-                    <Text class="truncate text-xs text-muted-foreground">{props.t("settings-sidebar-search")}</Text>
+                    <Text class="min-w-0 flex-1 truncate text-xs text-muted-foreground">{props.t("titlebar-search")}</Text>
                   </View>
                   <If when={shortcutLabel}>
-                    <View class="rounded bg-background/70 px-1.5 py-0.5">
+                    <View class="shrink-0 rounded bg-background/70 px-1.5 py-0.5">
                       <Text class="font-mono text-xs text-muted-foreground">{shortcutLabel}</Text>
                     </View>
                   </If>
@@ -149,7 +149,7 @@ export function SettingsLayout(props: SettingsLayoutProps) {
                 role="link" variant="ghost" size="sm" icon="external-link"
                 class="w-full justify-start rounded-lg px-2.5"
                 label={props.t("navbar-onboarding")}
-                onPress={() => props.router.navigate("/onboarding/home")}
+                onPress={() => props.router.navigate("/onboarding/home", { alonePage: false })}
               />
             </View>
           </Scroll>

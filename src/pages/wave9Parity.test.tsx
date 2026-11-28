@@ -1,5 +1,6 @@
 import { expect, test } from "nsh/test";
-import { createEngineStore, type OverviewDelta, type SlimeNativeBridge, type TrackerSummary } from "../store";
+import { createEngineStore, createRouter, type Bone, type OverviewDelta, type SlimeNativeBridge, type TrackerSummary } from "../store";
+import { computeAssignmentWarnings, getOfferedBodyParts } from "./assignment/bodyPartPrerequisites";
 import { formatBatteryRuntime, formatPacketLossSummary, isTrackerCharging, trackerBatteryPercent, trackerName } from "./home/TrackerCard";
 import { computeMotionDelta, createTrackerVelocityTracker, quatFromEulerDeg, trackerGlowStyle } from "./home/trackerVelocity";
 import { createNativeSettingsBackend } from "./settings/liveSettingsBackend";
@@ -278,4 +279,55 @@ test("Wave 10 HID naming, address omission, battery runtime, and gap severity co
   expect(gapDurationColor(50)).not.toBe(gapDurationColor(300));
   expect(gapDurationColor(300)).not.toBe(gapDurationColor(800));
   store.dispose();
+});
+
+test("router alonePage distinguishes standalone sidebar routes from onboarding wizard", () => {
+  const router = createRouter("/");
+  expect(router.alonePage()).toBe(true);
+
+  // Direct navigation from sidebar enters standalone mode (no wizard chrome / double title).
+  router.navigate("/onboarding/trackers-assign", { alonePage: true });
+  expect(router.route()).toBe("/onboarding/trackers-assign");
+  expect(router.alonePage()).toBe(true);
+
+  // Entering /onboarding/home switches into wizard mode and stays false across wizard steps.
+  router.navigate("/onboarding/home");
+  expect(router.alonePage()).toBe(false);
+  router.navigate("/onboarding/trackers-assign");
+  expect(router.alonePage()).toBe(false);
+
+  // Returning to Home resets standalone state for future direct opens.
+  router.navigate("/");
+  expect(router.alonePage()).toBe(true);
+  router.navigate("/onboarding/trackers-assign");
+  expect(router.alonePage()).toBe(true);
+});
+
+test("assign trackers progressive offered parts and prerequisite warnings match upstream", () => {
+  const empty = new Set<Bone>();
+  const initialOffered = getOfferedBodyParts(empty);
+  expect(initialOffered.has("Head")).toBe(true);
+  expect(initialOffered.has("UpperChest")).toBe(true);
+  expect(initialOffered.has("LeftUpperLeg")).toBe(true);
+  expect(initialOffered.has("LeftLowerLeg")).toBe(true);
+  // Hip unlocks only after UpperChest is assigned.
+  expect(initialOffered.has("Hip")).toBe(false);
+
+  const withChest = new Set<Bone>(["UpperChest"]);
+  expect(getOfferedBodyParts(withChest).has("Hip")).toBe(true);
+
+  // Assigning LeftFoot without leg/spine reports missing LowerLeg, UpperLeg, and UpperChest.
+  const footOnly = new Set<Bone>(["LeftFoot"]);
+  const warnings = computeAssignmentWarnings(footOnly, (key) => key);
+  expect(warnings.warningsByPart.LeftFoot).toBe("onboarding-assign_trackers-warning");
+  expect(warnings.requiredRoles.has("LeftLowerLeg")).toBe(true);
+  expect(warnings.requiredRoles.has("LeftUpperLeg")).toBe(true);
+  expect(warnings.requiredRoles.has("UpperChest")).toBe(true);
+  expect(warnings.summary).toBe("onboarding-assign_trackers-warning-required");
+
+  // Once prerequisites are satisfied, warnings clear.
+  const satisfied = new Set<Bone>(["UpperChest", "LeftUpperLeg", "LeftLowerLeg", "LeftFoot"]);
+  const clean = computeAssignmentWarnings(satisfied, (key) => key);
+  expect(clean.summary).toBeNull();
+  expect(clean.requiredRoles.size).toBe(0);
 });

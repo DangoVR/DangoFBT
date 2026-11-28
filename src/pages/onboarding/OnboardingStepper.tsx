@@ -21,19 +21,18 @@ export function OnboardingStepper(props: OnboardingStepperProps) {
   return (
     <View class="flex-1 min-h-0 bg-background">
       <If when={!props.alonePage}>
-        <View class="shrink-0 gap-2 border-b border-border px-4 py-3">
-          <Text role="header" class="font-semibold text-foreground">{props.title}</Text>
+        <View class="shrink-0 gap-1.5 border-b border-border px-4 py-2.5">
           <Progress value={props.progress} accessibilityLabel={props.title} />
         </View>
       </If>
       <View class="flex-1 min-h-0">{props.children}</View>
-      <If when={props.back !== undefined || props.next !== undefined || (!props.alonePage && props.skip !== undefined)}>
+      <If when={!props.alonePage && (props.back !== undefined || props.next !== undefined || props.skip !== undefined)}>
         <View class="shrink-0 flex-row flex-wrap items-center gap-2 border-t border-border px-4 py-3">
           <If when={props.back !== undefined}>
             <Button variant="secondary" icon="arrow-left" label={props.t("onboarding-quiz_back")} onPress={props.back} disabled={props.busy} />
           </If>
           <View class="flex-1" />
-          <If when={!props.alonePage && props.skip !== undefined}>
+          <If when={props.skip !== undefined}>
             <Button variant="ghost" label={props.t("onboarding-skip")} onPress={props.skip} disabled={props.busy} />
           </If>
           <If when={props.next !== undefined}>

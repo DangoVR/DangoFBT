@@ -500,7 +500,16 @@ export function App(props: AppProps) {
   const renderOnboardingHandoff = (handoff: OnboardingHandoff) => {
     switch (handoff.route) {
       case "/onboarding/trackers-assign":
-        return <BodyAssignmentPage store={store} router={router} onAssigned={() => audio.playTapSetupCue()} />;
+        return (
+          <BodyAssignmentPage
+            store={store}
+            router={router}
+            alonePage={handoff.alonePage}
+            trackerDetails={homeTrackerDetails}
+            dongleNames={dongleNames()}
+            onAssigned={() => audio.playTapSetupCue()}
+          />
+        );
       case "/onboarding/firmware-tool":
         return <FirmwareToolPage backend={firmware?.toolBackend} t={store.t} />;
       case "/onboarding/mounting/auto":
@@ -600,6 +609,7 @@ export function App(props: AppProps) {
         <OnboardingRouter
           store={store}
           router={router}
+          alonePage={router.alonePage()}
           provisionWifi={provisionWifi}
           renderHandoff={renderOnboardingHandoff}
           onComplete={() => router.navigate("/", { replace: true })}

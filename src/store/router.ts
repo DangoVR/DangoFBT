@@ -65,9 +65,10 @@ function replaceRoute(history: readonly RouteId[], next: RouteId): readonly Rout
 
 export interface AppRouter {
   route: () => RouteId;
+  alonePage: () => boolean;
   canGoBack: () => boolean;
   breakpoints: () => ResponsiveBreakpoints;
-  navigate: (route: RouteId, options?: { replace?: boolean }) => void;
+  navigate: (route: RouteId, options?: { replace?: boolean; alonePage?: boolean }) => void;
   goBack: () => boolean;
   setWidth: (width: number) => void;
 }
@@ -75,17 +76,35 @@ export interface AppRouter {
 /** One navigation history per NSH surface. Pass its measured width from onLayout. */
 export function createRouter(initialRoute: RouteId = "/", initialWidth?: number): AppRouter {
   const layout = signal(initialWidth === undefined ? undefined : getBreakpoints(initialWidth));
-  const stack = signal<readonly RouteId[]>([resolveRoute(initialRoute, layout())]);
+  const resolvedInitial = resolveRoute(initialRoute, layout());
+  const stack = signal<readonly RouteId[]>([resolvedInitial]);
+  const alone = signal(resolvedInitial !== "/onboarding/home");
   const route = computed(() => stack().at(-1)!);
 
   return {
     route,
+    alonePage: alone,
     canGoBack: computed(() => stack().length > 1),
     breakpoints: () => layout() ?? DESKTOP,
     navigate(to, options) {
+      const prev = route();
       const next = resolveRoute(to, layout());
-      if (next === route()) return;
-      stack.update((history) => options?.replace ? replaceRoute(history, next) : [...history, next]);
+      const nextIsOnboarding = next.startsWith("/onboarding/");
+      const prevIsOnboarding = prev.startsWith("/onboarding/");
+      const nextAlone = options?.alonePage !== undefined
+        ? options.alonePage
+        : next === "/onboarding/home"
+          ? false
+          : nextIsOnboarding && prevIsOnboarding
+            ? alone()
+            : true;
+      if (next === prev && nextAlone === alone()) return;
+      batch(() => {
+        alone.set(nextAlone);
+        if (next !== prev) {
+          stack.update((history) => options?.replace ? replaceRoute(history, next) : [...history, next]);
+        }
+      });
     },
     goBack() {
       const history = stack();
