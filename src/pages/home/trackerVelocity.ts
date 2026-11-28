@@ -66,21 +66,38 @@ export function computeMotionDelta(previous: MotionSample, current: MotionSample
   return Number.isFinite(delta) ? Math.min(1, Math.max(0, delta)) : 0;
 }
 
-/** Maps a `[0, 1]` movement velocity to a smooth purple outer halo style. */
+const GLOW_BUCKETS = 8;
+let cachedGlowThemeKey = "";
+let cachedGlowBuckets: (ViewStyle | undefined)[] = [];
+
+/**
+ * Maps a `[0, 1]` movement velocity to a quantized purple outer halo style.
+ * Quantizing into 8 cached buckets without CSS box-shadow transitions avoids
+ * triggering 60 fps full-window Direct2D Gaussian shadow blur animations.
+ */
 export function trackerGlowStyle(velocity: number): ViewStyle | undefined {
   if (!Number.isFinite(velocity) || velocity <= 0.01 || reduceMotion()) {
     return undefined;
   }
+  const primary = token("primary");
+  const ring = token("ring");
+  const themeKey = `${String(primary)}|${String(ring)}`;
+  if (themeKey !== cachedGlowThemeKey) {
+    cachedGlowThemeKey = themeKey;
+    cachedGlowBuckets = Array.from({ length: GLOW_BUCKETS + 1 }, (_, idx) => {
+      if (idx === 0) return undefined;
+      const v = idx / GLOW_BUCKETS;
+      const spread = Math.floor(v * 7);
+      const blur = Math.round(v * 12);
+      return {
+        boxShadow: [{ x: 0, y: 0, blur, spread, color: primary }],
+        borderColor: idx >= 2 ? ring : undefined,
+      };
+    });
+  }
   const v = Math.min(1, Math.max(0, velocity));
-  const spread = Math.floor(v * 8);
-  const blur = Math.round(v * 14);
-  return {
-    boxShadow: [{ x: 0, y: 0, blur, spread, color: token("primary") }],
-    borderColor: v > 0.08 ? token("ring") : undefined,
-    transitionProperty: "box-shadow, border-color",
-    transitionDuration: 200,
-    transitionTimingFunction: "linear",
-  };
+  const bucket = Math.min(GLOW_BUCKETS, Math.max(1, Math.ceil(v * GLOW_BUCKETS)));
+  return cachedGlowBuckets[bucket];
 }
 
 interface VelocityTrack {
@@ -101,10 +118,14 @@ export interface TrackerVelocityTracker {
  * Tracks per-tracker rotational and linear acceleration velocity over a ~0.5 s
  * sliding window, decaying smoothly back to zero when a tracker comes to rest.
  */
-export function createTrackerVelocityTracker(store: EngineStore): TrackerVelocityTracker {
+export function createTrackerVelocityTracker(
+  store: EngineStore,
+  active?: () => boolean,
+): TrackerVelocityTracker {
   const entries = new Map<TrackerKeyId, VelocityTrack>();
   let decayTimer: ReturnType<typeof setInterval> | null = null;
   let disposed = false;
+  let wasActive = true;
 
   const stopDecay = () => {
     if (decayTimer !== null) {
@@ -119,7 +140,9 @@ export function createTrackerVelocityTracker(store: EngineStore): TrackerVelocit
     }
     let sum = 0;
     for (const item of track.window) sum += item;
-    const clamped = sum <= 0.005 ? 0 : Math.min(1, sum);
+    // Quantize to 20 discrete steps so stationary float jitter never dirties reactive signals.
+    const raw = sum <= 0.02 ? 0 : Math.min(1, sum);
+    const clamped = raw === 0 ? 0 : Math.round(raw * 20) / 20;
     if (track.lastValue !== clamped) {
       track.lastValue = clamped;
       track.value.set(clamped);
@@ -130,7 +153,7 @@ export function createTrackerVelocityTracker(store: EngineStore): TrackerVelocit
   const ensureDecay = () => {
     if (disposed || decayTimer !== null) return;
     decayTimer = setInterval(() => {
-      if (disposed) {
+      if (disposed || (active && !active())) {
         stopDecay();
         return;
       }
@@ -154,6 +177,21 @@ export function createTrackerVelocityTracker(store: EngineStore): TrackerVelocit
   };
 
   effect(() => {
+    const isActive = active ? active() : true;
+    if (!isActive) {
+      wasActive = false;
+      stopDecay();
+      for (const track of entries.values()) {
+        if (track.lastValue !== 0) {
+          track.window.length = 0;
+          track.lastValue = 0;
+          track.value.set(0);
+        }
+      }
+      return;
+    }
+    const rebaseline = !wasActive;
+    wasActive = true;
     const keys = store.trackerKeys();
     const maxLen = store.fastMode() ? 45 : 5;
     const activeSet = new Set(keys);
@@ -179,6 +217,13 @@ export function createTrackerVelocityTracker(store: EngineStore): TrackerVelocit
           lastUpdatedAt: now,
           window: [],
         });
+        continue;
+      }
+      if (rebaseline) {
+        existing.lastRevision = row.rowRevision;
+        existing.lastSample = sample;
+        existing.lastUpdatedAt = now;
+        existing.window.length = 0;
         continue;
       }
       if (existing.lastRevision === row.rowRevision) continue;

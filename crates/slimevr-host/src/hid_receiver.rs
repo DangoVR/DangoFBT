@@ -423,7 +423,7 @@ mod tests {
         let engine = server.handle();
         let deadline = Instant::now() + Duration::from_secs(2);
         loop {
-            let overview = engine.latest_overview();
+            let overview = engine.overview_snapshot();
             let expected = [
                 (
                     TrackerIdentity::Persistent(HardwareTrackerId::HidRadio {

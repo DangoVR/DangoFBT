@@ -65,7 +65,10 @@ export interface TrackerTableProps {
   columns?: Partial<HomeTableColumns>;
   showBatteryVoltage?: boolean;
   showNumericSignal?: boolean;
+  preciseRotation?: boolean;
   velocityFor?: (key: TrackerKeyId) => number;
+  warningFor?: (key: TrackerKeyId) => import("../../store").TrackerChecklistWarning | undefined;
+  active?: () => boolean;
 }
 
 type SortKey = "name" | "type" | "battery" | "ping" | "tps" | "temperature";
@@ -187,11 +190,13 @@ function LinkMetric(props: { lane: string; icon: IconName; tone?: IconTone; acce
 
 type TableRowProps = TrackerCardProps & {
   visibleColumns: HomeTableColumns;
+  preciseRotation?: boolean;
 };
 
 function TrackerTableRow(props: TableRowProps) {
   const details = computed(() => props.trackerDetails?.(props.trackerKey));
   const rowSignal = () => props.store.tracker(props.trackerKey);
+  const warning = () => props.warning?.();
   const packetLoss = computed(() => {
     const row = rowSignal();
     return formatPacketLossSummary(row?.packetLossPct ?? details()?.packetLoss, row?.packetsLost, row?.packetsReceived);
@@ -204,12 +209,15 @@ function TrackerTableRow(props: TableRowProps) {
         <Button
           testID={`tracker-row-${props.trackerKey}`}
           role="link" variant="secondary" size="sm"
-          class={`min-h-12 justify-start self-stretch rounded-lg border border-transparent ${tableInset}`}
+          class={`min-h-12 justify-start self-stretch rounded-lg border ${
+            warning() ? "border-warning/80" : "border-transparent"
+          } ${tableInset}`}
           style={glow()}
+          tooltip={warning() ? <Tooltip label={props.store.t(warning()!.labelKey)} /> : undefined}
           onPress={() => props.router.navigate(trackerRoute(row().key))}
         >
           <View class={COL_BY_ID.name.lane}>
-            <TrackerIdentityCell tracker={row()} details={details()} t={props.store.t} />
+            <TrackerIdentityCell tracker={row()} details={details()} warning={warning()} t={props.store.t} />
           </View>
           <If when={props.visibleColumns.type}>
             <Text class={`${COL_BY_ID.type.lane} truncate text-xs text-muted-foreground`}>
@@ -253,10 +261,12 @@ function TrackerTableRow(props: TableRowProps) {
             <Text class={`${COL_BY_ID.tps.lane} text-xs tabular-nums`}>{row().tps}</Text>
           </If>
           <If when={props.visibleColumns.rotation}>
-            <Text class={`${COL_BY_ID.rotation.lane} text-xs tabular-nums`}>{formatTrackerVector(row().rotationDeg ?? details()?.rotationDeg, 2) ?? missing}</Text>
+            <Text class={`${COL_BY_ID.rotation.lane} text-xs tabular-nums`}>
+              {formatTrackerVector(row().rotationDeg ?? details()?.rotationDeg, props.preciseRotation ? 2 : 0) ?? missing}
+            </Text>
           </If>
           <If when={props.visibleColumns.temperature}>
-            <Text class={`${COL_BY_ID.temperature.lane} text-xs tabular-nums`}>{row().tempC?.toFixed(2) ?? missing}</Text>
+            <Text class={`${COL_BY_ID.temperature.lane} text-xs tabular-nums`}>{row().tempC?.toFixed(1) ?? missing}</Text>
           </If>
           <If when={props.visibleColumns.linearAcceleration}>
             <Text class={`${COL_BY_ID.linearAcceleration.lane} text-xs tabular-nums`}>{formatTrackerVector(row().accelMps2 ?? details()?.accelerationMps2, 1) ?? missing}</Text>
@@ -283,7 +293,10 @@ function TrackerTableRow(props: TableRowProps) {
   );
 }
 
-type GroupProps = Pick<TrackerTableProps, "store" | "router" | "trackerDetails" | "showBatteryVoltage" | "showNumericSignal" | "velocityFor"> & {
+type GroupProps = Pick<
+  TrackerTableProps,
+  "store" | "router" | "trackerDetails" | "showBatteryVoltage" | "showNumericSignal" | "preciseRotation" | "velocityFor" | "warningFor" | "active"
+> & {
   group: TrackerGroup;
   table: boolean;
   visibleColumns: HomeTableColumns;
@@ -314,7 +327,7 @@ function appendTrimmed(arr: ChartSample[], sample: ChartSample, cutoffMs: number
   if (drop > 0) arr.splice(0, drop);
 }
 
-function GroupRadioChart(props: Pick<GroupProps, "store" | "group" | "trackerDetails">) {
+function GroupRadioChart(props: Pick<GroupProps, "store" | "group" | "trackerDetails" | "active">) {
   const windowSec = signal<ChartWindow>(10);
   const frame = signal<DongleTelemetry | null>(null);
   const links = new Map<string, GroupLinkState>();
@@ -322,6 +335,7 @@ function GroupRadioChart(props: Pick<GroupProps, "store" | "group" | "trackerDet
   const maxSpanMs = 300_000;
 
   function sample() {
+    if (props.active && !props.active()) return;
     const endMs = performance.now();
     const cutoff = endMs - maxSpanMs;
     const trackers: DongleTrackerSeries[] = [];
@@ -419,7 +433,10 @@ function GroupRadioChart(props: Pick<GroupProps, "store" | "group" | "trackerDet
 }
 
 function TrackerRows(
-  props: Pick<GroupProps, "store" | "router" | "trackerDetails" | "table" | "visibleColumns" | "showBatteryVoltage" | "showNumericSignal" | "velocityFor"> & {
+  props: Pick<
+    GroupProps,
+    "store" | "router" | "trackerDetails" | "table" | "visibleColumns" | "showBatteryVoltage" | "showNumericSignal" | "preciseRotation" | "velocityFor" | "warningFor"
+  > & {
     keys: readonly TrackerKeyId[];
   },
 ) {
@@ -428,18 +445,21 @@ function TrackerRows(
       <Each of={props.keys}>
         {(key) => {
           const velocity = props.velocityFor ? () => props.velocityFor!(key()) : undefined;
+          const warning = props.warningFor ? () => props.warningFor!(key()) : undefined;
           return (
             <If when={props.table} else={(
               <View class="min-w-0 flex-1 basis-56">
                 <TrackerCard
                   store={props.store} router={props.router} trackerKey={key()} trackerDetails={props.trackerDetails}
-                  velocity={velocity} showBatteryVoltage={props.showBatteryVoltage} showNumericSignal={props.showNumericSignal}
+                  velocity={velocity} warning={warning}
+                  showBatteryVoltage={props.showBatteryVoltage} showNumericSignal={props.showNumericSignal}
                 />
               </View>
             )}>
               <TrackerTableRow
                 store={props.store} router={props.router} trackerKey={key()} trackerDetails={props.trackerDetails}
-                visibleColumns={props.visibleColumns} velocity={velocity}
+                visibleColumns={props.visibleColumns} velocity={velocity} warning={warning}
+                preciseRotation={props.preciseRotation}
                 showBatteryVoltage={props.showBatteryVoltage} showNumericSignal={props.showNumericSignal}
               />
             </If>
@@ -520,7 +540,8 @@ function TrackerGroupSection(props: GroupProps) {
               store={props.store} router={props.router} trackerDetails={props.trackerDetails}
               table={props.table} visibleColumns={props.visibleColumns}
               showBatteryVoltage={props.showBatteryVoltage} showNumericSignal={props.showNumericSignal}
-              velocityFor={props.velocityFor} keys={sections().assigned}
+              preciseRotation={props.preciseRotation} velocityFor={props.velocityFor} warningFor={props.warningFor}
+              keys={sections().assigned}
             />
           </If>
           <If when={sections().unassigned.length > 0}>
@@ -538,7 +559,8 @@ function TrackerGroupSection(props: GroupProps) {
               store={props.store} router={props.router} trackerDetails={props.trackerDetails}
               table={props.table} visibleColumns={props.visibleColumns}
               showBatteryVoltage={props.showBatteryVoltage} showNumericSignal={props.showNumericSignal}
-              velocityFor={props.velocityFor} keys={sections().unassigned}
+              preciseRotation={props.preciseRotation} velocityFor={props.velocityFor} warningFor={props.warningFor}
+              keys={sections().unassigned}
             />
           </If>
         </View>
@@ -557,7 +579,7 @@ function TrackerGroupSection(props: GroupProps) {
         </View>
         <If when={chartOpen()}>
           <Scroll class="max-h-96 min-h-0 flex-1">
-            <GroupRadioChart store={props.store} group={props.group} trackerDetails={props.trackerDetails} />
+            <GroupRadioChart store={props.store} group={props.group} trackerDetails={props.trackerDetails} active={props.active} />
           </Scroll>
         </If>
       </Dialog>
@@ -604,7 +626,9 @@ export function TrackerTable(props: TrackerTableProps) {
             group={group()} store={props.store} router={props.router} trackerDetails={props.trackerDetails}
             table={props.layout === "table"} visibleColumns={visibleColumns()} sort={sort()}
             showBatteryVoltage={props.showBatteryVoltage} showNumericSignal={props.showNumericSignal}
-            velocityFor={props.velocityFor} viewportWidth={width()}
+            preciseRotation={props.preciseRotation} velocityFor={props.velocityFor} warningFor={props.warningFor}
+            active={props.active}
+            viewportWidth={width()}
             collapsed={collapsed().has(group().id)} onToggle={() => toggle(group().id)}
           />
         )}

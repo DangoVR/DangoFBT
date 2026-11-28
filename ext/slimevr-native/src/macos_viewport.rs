@@ -23,7 +23,7 @@ use slimevr_domain::{
 use slimevr_host::{EngineHandle, TelemetrySample, TelemetryTopic};
 use slimevr_viewport::camera::{FOV_Y_DEGREES, OrbitCamera};
 use slimevr_viewport::frame::{RgbaFrame, ViewportTargetSpec, render_skeleton_preview_rgba_into};
-use slimevr_viewport::gpu_renderer::{GpuViewportRenderer, prewarm_gpu_background};
+use slimevr_viewport::gpu_renderer::GpuViewportRenderer;
 use slimevr_viewport::imu_scene::{
     ImuTelemetryView, build_imu_grid_into, build_imu_lines_into, imu_view_projection_matrix,
 };
@@ -33,7 +33,7 @@ use slimevr_viewport::{CameraPreset, ImuModelKind, SkeletonStyle, StagedSkeleton
 use crate::runtime_singleton::try_shared_engine_handle;
 use crate::viewport_presenter::{Generation, ViewportPresenter};
 
-const FRAME_INTERVAL: Duration = Duration::from_millis(16);
+const FRAME_INTERVAL: Duration = Duration::from_millis(33);
 const HEIGHT_REFRESH_INTERVAL: Duration = Duration::from_millis(250);
 const MIN_PREVIEW: f32 = 64.0;
 const MAX_PREVIEW: f32 = 2048.0;
@@ -42,7 +42,6 @@ const STANDING_HEIGHT: f32 = SkeletonProportions::DEFAULT_HEIGHT.0 / 0.936;
 
 /// Registers the native 3D viewport with NSH's macOS backend.
 pub fn register(components: &Components) {
-    prewarm_gpu_background();
     components.register(crate::VIEWPORT_COMPONENT, Rc::new(|cx| Box::new(MacViewportComponent::new(cx))));
 }
 
@@ -117,9 +116,9 @@ define_class!(
     impl ViewportView {
         #[unsafe(method(slimevrViewportTick:))]
         fn tick(&self, _timer: &NSTimer) {
-            if !self.ivars().state.borrow().paused
-                && !self.isHiddenOrHasHiddenAncestor()
+            if !self.isHiddenOrHasHiddenAncestor()
                 && self.window().is_some_and(|window| window.isVisible())
+                && self.ivars().state.borrow_mut().poll_needs_display()
             {
                 self.setNeedsDisplay(true);
             }
@@ -211,6 +210,34 @@ struct ImuSample {
     mag_ut: Option<[f32; 3]>,
 }
 
+impl ImuSample {
+    fn visually_matches(self, other: Self) -> bool {
+        let qdot = self.rotation_xyzw[0] * other.rotation_xyzw[0]
+            + self.rotation_xyzw[1] * other.rotation_xyzw[1]
+            + self.rotation_xyzw[2] * other.rotation_xyzw[2]
+            + self.rotation_xyzw[3] * other.rotation_xyzw[3];
+        if qdot.abs() < 0.999_999_5 {
+            return false;
+        }
+        let da0 = self.accel_mps2[0] - other.accel_mps2[0];
+        let da1 = self.accel_mps2[1] - other.accel_mps2[1];
+        let da2 = self.accel_mps2[2] - other.accel_mps2[2];
+        if da0 * da0 + da1 * da1 + da2 * da2 > 4e-4 {
+            return false;
+        }
+        match (self.mag_ut, other.mag_ut) {
+            (None, None) => true,
+            (Some(a), Some(b)) => {
+                let dm0 = a[0] - b[0];
+                let dm1 = a[1] - b[1];
+                let dm2 = a[2] - b[2];
+                dm0 * dm0 + dm1 * dm1 + dm2 * dm2 <= 0.04
+            }
+            _ => false,
+        }
+    }
+}
+
 struct MacViewportState {
     presenter: ViewportPresenter,
     generation: Option<Generation>,
@@ -221,6 +248,7 @@ struct MacViewportState {
     scene: Scene,
     paused: bool,
     dirty: bool,
+    camera_settling: bool,
     advertised: bool,
     last_tick: Option<Instant>,
     tracker: Option<TrackerKey>,
@@ -233,6 +261,8 @@ struct MacViewportState {
     imu_lines: Vec<LineSegmentVertex>,
     frame: RgbaFrame,
     gpu: Option<GpuViewportRenderer>,
+    gpu_failed: bool,
+    gpu_ready: std::sync::Arc<std::sync::atomic::AtomicBool>,
     bitmap: Option<Retained<NSBitmapImageRep>>,
 }
 
@@ -249,6 +279,7 @@ impl MacViewportState {
             scene: Scene::Skeleton,
             paused: false,
             dirty: true,
+            camera_settling: false,
             advertised: false,
             last_tick: None,
             tracker: None,
@@ -260,8 +291,62 @@ impl MacViewportState {
             imu_grid: Vec::new(),
             imu_lines: Vec::new(),
             frame: RgbaFrame::default(),
-            gpu: GpuViewportRenderer::new_shared().ok(),
+            gpu: None,
+            gpu_failed: false,
+            gpu_ready: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true)),
             bitmap: None,
+        }
+    }
+
+    fn ensure_gpu(&mut self) {
+        if self.gpu.is_some() || self.gpu_failed {
+            return;
+        }
+        if !self.gpu_ready.swap(false, std::sync::atomic::Ordering::Acquire) {
+            return;
+        }
+        let flag = std::sync::Arc::clone(&self.gpu_ready);
+        if let Some(result) = GpuViewportRenderer::try_new_shared_nonblocking(move || {
+            flag.store(true, std::sync::atomic::Ordering::Release);
+        }) {
+            self.gpu_ready.store(true, std::sync::atomic::Ordering::Release);
+            match result {
+                Ok(gpu) => {
+                    self.gpu = Some(gpu);
+                    self.dirty = true;
+                }
+                Err(_) => {
+                    self.gpu_failed = true;
+                }
+            }
+        }
+    }
+
+    fn poll_needs_display(&mut self) -> bool {
+        self.ensure_gpu();
+        if self.paused {
+            return self.dirty;
+        }
+        if self.dirty || self.camera_settling {
+            return true;
+        }
+        let Some(engine) = try_shared_engine_handle() else {
+            return false;
+        };
+        match self.scene {
+            Scene::Skeleton => {
+                let height = (engine.user_eye_height() / 0.936).clamp(0.5, 2.5);
+                if (height - self.standing_height).abs() > 1e-3 {
+                    return true;
+                }
+                let prev = self.generation.and_then(|id| self.presenter.staged_pose(id));
+                engine.with_latest_pose(|frame| match (prev, frame) {
+                    (None, None) => false,
+                    (Some(p), Some(n)) => !p.visually_matches_bones(&n.bones),
+                    _ => true,
+                })
+            }
+            Scene::Imu => self.refresh_imu(&engine),
         }
     }
 
@@ -305,7 +390,16 @@ impl MacViewportState {
             }
             "paused" => {
                 let paused = value.and_then(Value::as_bool).unwrap_or(false);
-                return std::mem::replace(&mut self.paused, paused) != paused;
+                let changed = std::mem::replace(&mut self.paused, paused) != paused;
+                if paused {
+                    self.camera_settling = false;
+                    if let Some(gpu) = &mut self.gpu {
+                        gpu.release_targets();
+                    }
+                } else if changed {
+                    self.dirty = true;
+                }
+                return changed && !paused;
             }
             "trackerKey" => {
                 let tracker = text.and_then(parse_tracker_key);
@@ -371,6 +465,7 @@ impl MacViewportState {
     }
 
     fn update_frame(&mut self, target: ViewportTargetSpec) -> bool {
+        self.ensure_gpu();
         let id = match self.generation {
             Some(id) if self.presenter.target(id) == Some(&target) => id,
             _ => {
@@ -390,7 +485,7 @@ impl MacViewportState {
                         .is_none_or(|last| now.duration_since(last) >= HEIGHT_REFRESH_INTERVAL)
                 {
                     self.last_height_refresh = Some(now);
-                    let height = (engine.persistent_snapshot().user().user_height / 0.936).clamp(0.5, 2.5);
+                    let height = (engine.user_eye_height() / 0.936).clamp(0.5, 2.5);
                     if (height - self.standing_height).abs() > 1e-3 {
                         self.standing_height = height;
                         self.dirty = true;
@@ -404,8 +499,14 @@ impl MacViewportState {
             if self.scene == Scene::Skeleton && let Some(pose) = self.presenter.staged_pose(id) {
                 let before = self.camera.clone();
                 self.camera.follow_pose(pose, elapsed);
-                self.dirty |= before != self.camera;
+                let moved = before != self.camera;
+                self.camera_settling = moved;
+                self.dirty |= moved;
+            } else {
+                self.camera_settling = false;
             }
+        } else {
+            self.camera_settling = false;
         }
         if !self.dirty {
             return false;
@@ -415,12 +516,16 @@ impl MacViewportState {
         match self.scene {
             Scene::Skeleton => {
                 let pose = self.presenter.staged_pose(id).unwrap_or(&self.rest);
-                if !self.gpu.as_mut().is_some_and(|gpu| {
+                let used_gpu = self.gpu.as_mut().is_some_and(|gpu| {
                     gpu.render_skeleton_rgba_into(
                         pose, self.standing_height, preferences.skeleton_style, &self.camera, target, &mut self.frame,
                     ).is_ok()
-                }) {
-                    self.gpu = None;
+                });
+                if !used_gpu {
+                    if self.gpu.is_some() {
+                        self.gpu = None;
+                        self.gpu_failed = true;
+                    }
                     render_skeleton_preview_rgba_into(pose, &self.camera, target, &mut self.frame);
                 }
             }
@@ -435,13 +540,22 @@ impl MacViewportState {
                     show_accel: sample.is_some(),
                     show_mag: sample.and_then(|s| s.mag_ut).is_some(),
                 };
-                if !self.gpu.as_mut().is_some_and(|gpu| {
+                let used_gpu = self.gpu.as_mut().is_some_and(|gpu| {
                     gpu.render_imu_rgba_into(&telemetry, model_kind, &self.camera, target, &mut self.frame).is_ok()
-                }) {
-                    self.gpu = None;
+                });
+                if !used_gpu {
+                    if self.gpu.is_some() {
+                        self.gpu = None;
+                        self.gpu_failed = true;
+                    }
                     render_imu_preview(&telemetry, &self.camera, target, &mut self.frame, &mut self.imu_grid, &mut self.imu_lines);
                 }
             }
+        }
+        if self.paused
+            && let Some(gpu) = &mut self.gpu
+        {
+            gpu.release_targets();
         }
         self.dirty = self.frame.width == 0 || self.frame.height == 0;
         !self.dirty
@@ -463,15 +577,22 @@ impl MacViewportState {
                 })
             });
             if let Some(rot) = rotation {
-                let sample = Some(ImuSample {
+                let next = ImuSample {
                     rotation_xyzw: rot,
                     accel_mps2: row.accel_mps2.unwrap_or([0.0; 3]),
                     mag_ut: row.mag_ut,
-                });
-                let sample_changed = std::mem::replace(&mut self.imu_sample, sample) != sample;
+                };
+                let sample_changed = !self.imu_sample.is_some_and(|prev| prev.visually_matches(next));
+                if sample_changed {
+                    self.imu_sample = Some(next);
+                }
+                if sample_changed || model_changed {
+                    self.dirty = true;
+                }
                 return sample_changed || model_changed;
             }
             if model_changed {
+                self.dirty = true;
                 return true;
             }
         }
@@ -480,11 +601,19 @@ impl MacViewportState {
         let Some(TelemetrySample::Imu { accel, euler_deg, .. }) = self.imu_batch.last() else { return false };
         let [x, y, z] = euler_deg.map(f32::to_radians);
         let rotation = Rotation::<SensorSpace, WorldSpace>::from_euler_yxz(x, y, z);
-        let sample = Some(ImuSample { rotation_xyzw: rotation.xyzw(), accel_mps2: *accel, mag_ut: None });
-        std::mem::replace(&mut self.imu_sample, sample) != sample
+        let next = ImuSample { rotation_xyzw: rotation.xyzw(), accel_mps2: *accel, mag_ut: None };
+        let changed = !self.imu_sample.is_some_and(|prev| prev.visually_matches(next));
+        if changed {
+            self.imu_sample = Some(next);
+            self.dirty = true;
+        }
+        changed
     }
 
     fn advertise(&mut self) -> Option<&'static str> {
+        if self.gpu.is_none() && !self.gpu_failed {
+            return None;
+        }
         if std::mem::replace(&mut self.advertised, true) {
             None
         } else if self.gpu.is_some() {

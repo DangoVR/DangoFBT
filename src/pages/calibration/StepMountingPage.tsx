@@ -15,7 +15,7 @@ export interface StepMountingPageProps extends CalibrationPageProps {
   /** Latest native status, including runs initiated outside this page. */
   stepMounting?: StepMountingState | null;
   onCancelStepMounting?: () => void | Promise<void>;
-  skeletonSlot?: JSX.Element;
+  skeletonSlot?: JSX.Element | (() => JSX.Element);
 }
 
 const statusText = {
@@ -114,7 +114,7 @@ export function StepMountingPage(props: StepMountingPageProps) {
           </If>
         </View>
       </Card>
-      {props.skeletonSlot}
+      {typeof props.skeletonSlot === "function" ? props.skeletonSlot() : props.skeletonSlot}
       <Button class="self-start" icon="arrow-left" label={t("onboarding-previous_step")} onPress={() => goBack(props, "/onboarding/mounting/choose")} />
     </CalibrationLayout>
   );

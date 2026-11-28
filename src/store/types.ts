@@ -173,6 +173,28 @@ export const CHECKLIST_STEPS = {
 type ChecklistSteps = typeof CHECKLIST_STEPS;
 export type ChecklistStepId = ChecklistSteps[keyof ChecklistSteps];
 
+export interface SteamVrChecklistInfo {
+  readonly driverConnected: boolean;
+  readonly driverInstalled: boolean;
+  readonly driverBlockedBySafeMode: boolean;
+  readonly driverEnabled: boolean;
+}
+
+/** Rich host and world evaluation details backing the Tracking Checklist and Home tracker warnings. */
+export interface ChecklistDetails {
+  readonly enabledBits: number;
+  readonly pendingBits: number;
+  readonly publicAdapters: readonly string[];
+  readonly affectedTrackers: Readonly<Record<string, readonly TrackerKey[]>>;
+  readonly steamVr: SteamVrChecklistInfo;
+  readonly standableInstalled: boolean;
+}
+
+export interface TrackerChecklistWarning {
+  readonly stepId: ChecklistStepId;
+  readonly labelKey: string;
+}
+
 export type ResetKind =
   | { readonly kind: "Full" }
   | { readonly kind: "Yaw" }
@@ -219,6 +241,7 @@ export interface SlimeNativeBridge {
   formatRich(locale: string, key: string, args?: FluentArgs): readonly UiLocaleSpan[];
   /** Optional native session UI preference mutators. */
   setFastMode?(enabled: boolean): void;
+  setWindowVisible?(visible: boolean): void;
   setThemeId?(themeId: ThemeId): void;
   setLocale?(locale: string): void;
   availableLocales?(): readonly string[];

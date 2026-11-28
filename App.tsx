@@ -1,10 +1,11 @@
-import { cleanup, computed, effect, mount, nativeComponent, signal, Text, View, type NativeComponentRef } from "nsh";
+import { cleanup, computed, effect, lifecycle, mount, nativeComponent, openUrl, signal, Text, View, type NativeComponentRef } from "nsh";
 import { currentWindow, isAvailable as isDesktopAvailable, Window, type WindowRef } from "nsh/desktop";
 import { NativeI18n, SlimeEngineSession } from "slimevr-native";
 import {
   createEngineStore,
   createRouter,
   persistentTrackerId,
+  type ChecklistDetails,
   type CommandReceipt,
   type DeviceMetadata,
   type EngineCommand,
@@ -17,11 +18,11 @@ import {
   type UiLocaleSpan,
   type UiState,
 } from "./src/store";
-import { createAudioController, readStartOnBoot, resetSoundTypeOf, setupDesktopIntegrations, syncStartOnBoot } from "./src/desktop";
+import { createAudioController, isWindowSurfaceVisible, readStartOnBoot, resetSoundTypeOf, setupDesktopIntegrations, syncStartOnBoot } from "./src/desktop";
 import { MainLayout } from "./src/pages/shell";
 import { HomePage, type PendingWifiDevice, type TrackerDetailsLookup, type WifiDeviceDecision } from "./src/pages/home";
 import { VrModePage } from "./src/pages/vr-mode";
-import { ChecklistPage, ChecklistSidebarWidget } from "./src/pages/checklist";
+import { ChecklistPage, ChecklistSidebarWidget, readChecklist } from "./src/pages/checklist";
 import { createLiveStayAlignedAdapter, StayAlignedPage } from "./src/pages/stay-aligned";
 import { createLiveWifiProvisioner, OnboardingRouter, type OnboardingHandoff } from "./src/pages/onboarding";
 import { BodyAssignmentPage } from "./src/pages/assignment";
@@ -102,6 +103,9 @@ function createNativeBridge(onCommandCompleted?: (command: EngineCommand) => voi
     setFastMode(enabled) {
       session.setFastMode(enabled);
     },
+    setWindowVisible(visible) {
+      session.setWindowVisible(visible);
+    },
     setThemeId(themeId) {
       session.setThemeId(themeId);
     },
@@ -146,6 +150,16 @@ function parsePendingWifi(raw: unknown): readonly PendingWifiDevice[] {
   return list;
 }
 
+function samePendingWifi(a: readonly PendingWifiDevice[], b: readonly PendingWifiDevice[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i].id !== b[i].id || a[i].name !== b[i].name || a[i].address !== b[i].address) {
+      return false;
+    }
+  }
+  return true;
+}
+
 function mapArmsPose(mode: "back" | "forward" | "side" | undefined): "Back" | "Forward" | "Side" {
   if (mode === "forward") return "Forward";
   if (mode === "side") return "Side";
@@ -156,6 +170,7 @@ export interface AppProps {
   bridge?: SlimeNativeBridge;
   initialRoute?: RouteId;
   initialWidth?: number;
+  windowVisible?: () => boolean;
 }
 
 export function App(props: AppProps) {
@@ -183,10 +198,33 @@ export function App(props: AppProps) {
         }
       });
 
-  const store: EngineStore = createEngineStore(props.bridge ?? nativeHandle!.bridge);
+  const activeBridge = props.bridge ?? nativeHandle!.bridge;
+  const store: EngineStore = createEngineStore(activeBridge);
   const router = createRouter(props.initialRoute ?? "/", props.initialWidth);
   const currentRoute = () => router.route();
   const shortcutRecording = signal(false);
+
+  let mainWindow: WindowRef | null = null;
+  if (isDesktopAvailable && !props.bridge) {
+    try {
+      mainWindow = currentWindow();
+    } catch {
+      mainWindow = null;
+    }
+  }
+
+  let sawForegroundLifecycle = false;
+  const windowVisible = computed(() => {
+    if (props.windowVisible) return props.windowVisible();
+    const lc = lifecycle();
+    if (lc !== "background") sawForegroundLifecycle = true;
+    return isWindowSurfaceVisible(mainWindow?.state(), lc, sawForegroundLifecycle);
+  });
+  if (activeBridge.setWindowVisible) {
+    effect(() => {
+      activeBridge.setWindowVisible!(windowVisible());
+    });
+  }
 
   const settings = nativeHandle
     ? createNativeSettingsBackend({
@@ -207,11 +245,18 @@ export function App(props: AppProps) {
         getVrcWarnings: () => nativeHandle.session.getVrcWarnings(),
         setVrcWarningMuted: (id, muted) => nativeHandle.session.setVrcWarningMuted(id, muted),
         getLogs: () => nativeHandle.session.getLogs(),
+        clearLogs: () => nativeHandle.session.clearLogs(),
+        listLogFiles: () => nativeHandle.session.listLogFiles(),
+        readLogFile: (fileId) => nativeHandle.session.readLogFile(fileId),
+        openLogsDirectory: () => nativeHandle.session.openLogsDirectory(),
         exportLogs: async (minimumLevel) => { nativeHandle.session.exportLogs(minimumLevel); },
-        logsActive: () => currentRoute() === "/settings/logs",
-        warningsActive: () => currentRoute() === "/settings/vrc-warnings",
+        logsActive: () => windowVisible() && currentRoute() === "/settings/logs",
+        warningsActive: () => windowVisible() && currentRoute() === "/settings/vrc-warnings",
         routingOrDriverActive: () =>
-          currentRoute() === "/settings/driver" || currentRoute() === "/settings/routing",
+          windowVisible()
+          && (currentRoute() === "/settings/driver"
+            || currentRoute() === "/settings/routing"
+            || currentRoute() === "/settings/osc/vrchat"),
         syncStartOnBoot,
         readStartOnBoot,
         serialStart: (selection, baud) => nativeHandle.session.serialStart(selection, baud),
@@ -229,15 +274,6 @@ export function App(props: AppProps) {
     volumePercent: () => settings?.values?.()?.resetVolumePercent ?? 100,
   });
   audioRef = audio;
-
-  let mainWindow: WindowRef | null = null;
-  if (isDesktopAvailable && !props.bridge) {
-    try {
-      mainWindow = currentWindow();
-    } catch {
-      mainWindow = null;
-    }
-  }
 
   const desktopStore: EngineStore = {
     ...store,
@@ -286,7 +322,7 @@ export function App(props: AppProps) {
   const stayAligned = nativeHandle
     ? createLiveStayAlignedAdapter({
         store,
-        active: () => currentRoute() === "/settings/stay-aligned",
+        active: () => windowVisible() && currentRoute() === "/settings/stay-aligned",
         getStayAlignedState: () => nativeHandle.session.getStayAlignedState(),
         setStayAlignedEnabled: (enabled) => nativeHandle.session.setStayAlignedEnabled(enabled),
         setStayAlignedPoseEnabled: (pose, enabled) => nativeHandle.session.setStayAlignedPoseEnabled(pose, enabled),
@@ -300,8 +336,9 @@ export function App(props: AppProps) {
     ? createLiveProportionsAdapter({
         store,
         active: () =>
-          currentRoute().startsWith("/onboarding/body-proportions")
-          || currentRoute() === "/onboarding/mounting/step",
+          windowVisible()
+          && (currentRoute().startsWith("/onboarding/body-proportions")
+            || currentRoute() === "/onboarding/mounting/step"),
         getUserProportions: () => nativeHandle.session.getUserProportions(),
         setUserHeight: (standingHeightMetres, epoch) =>
           nativeHandle.session.setUserHeight(standingHeightMetres, epoch),
@@ -317,9 +354,10 @@ export function App(props: AppProps) {
   const firmware = nativeHandle
     ? createLiveFirmwareBackend({
         active: () =>
-          currentRoute() === "/firmware-update"
-          || currentRoute() === "/settings/firmware-tool"
-          || currentRoute() === "/onboarding/firmware-tool",
+          windowVisible()
+          && (currentRoute() === "/firmware-update"
+            || currentRoute() === "/settings/firmware-tool"
+            || currentRoute() === "/onboarding/firmware-tool"),
         firmwareTargets: () => nativeHandle.session.firmwareTargets(),
         firmwareJobs: () => nativeHandle.session.firmwareJobs(),
         firmwareStageLocalImage: (name, bytes) => nativeHandle.session.firmwareStageLocalImage(name, bytes),
@@ -332,6 +370,7 @@ export function App(props: AppProps) {
   const detailAdapter = nativeHandle
     ? {
         store,
+        active: () => windowVisible(),
         getDeviceMetadata: () => nativeHandle.session.getDeviceMetadata(),
         renameDongle: (dongleId: string, name: string | null) => nativeHandle.session.renameDongle(dongleId, name),
         renameTracker: (persistentId: string, name: string | null) =>
@@ -373,13 +412,17 @@ export function App(props: AppProps) {
       }
     };
     effect(() => {
-      const onHome = currentRoute() === "/";
+      const onHome = windowVisible() && currentRoute() === "/";
       stopWifiPoll();
       if (!onHome) return;
-      pendingWifi.set(parsePendingWifi(nativeHandle.session.getPendingWifiDevices()));
-      wifiTimer = setInterval(() => {
-        pendingWifi.set(parsePendingWifi(nativeHandle.session.getPendingWifiDevices()));
-      }, 1000);
+      const updatePendingWifi = () => {
+        const parsed = parsePendingWifi(nativeHandle.session.getPendingWifiDevices());
+        if (!samePendingWifi(pendingWifi(), parsed)) {
+          pendingWifi.set(parsed);
+        }
+      };
+      updatePendingWifi();
+      wifiTimer = setInterval(updatePendingWifi, 1000);
     });
     cleanup(stopWifiPoll);
   }
@@ -444,6 +487,58 @@ export function App(props: AppProps) {
   });
 
   const persistentMutedChecklist = computed(() => new Set(settings?.mutedChecklist?.() ?? []));
+  const checklistDetails = computed<ChecklistDetails | null>(() => {
+    if (!nativeHandle) return null;
+    store.checklistBits();
+    store.acceptedRevision();
+    store.trackerKeys();
+    const raw = nativeHandle.session.getChecklistDetails();
+    return raw && typeof raw === "object" ? (raw as ChecklistDetails) : null;
+  });
+  const enableSteamVrDriver = nativeHandle
+    ? async () => {
+        await nativeHandle.session.enableSteamvrDriver();
+        await openUrl("vrmonitor://restartsystem");
+      }
+    : undefined;
+  const disableSteamVrHands = settings?.setRouting
+    ? async () => {
+        const epoch = store.profileEpoch();
+        if (epoch !== null) {
+          await settings.setRouting!(["LeftHand", "RightHand"], "driver", false, epoch);
+        }
+      }
+    : undefined;
+  const liveChecklistReport = computed(() => readChecklist({
+    store,
+    router,
+    persistentMutedSteps: persistentMutedChecklist,
+    details: checklistDetails,
+  }));
+  const homeTrackerWarningFor = (key: TrackerKeyId) => liveChecklistReport().highlightedTrackers.get(key);
+
+  const connectedImuCount = computed(() => {
+    let count = 0;
+    for (const key of store.trackerKeys()) {
+      const row = store.tracker(key);
+      if (!row || row.status.kind !== "Active") continue;
+      if (row.identity.kind === "Persistent" && row.identity.hardwareId.kind !== "Driver") {
+        count += 1;
+      }
+    }
+    return count;
+  });
+  if (nativeHandle) {
+    effect(() => {
+      const enabled = settings?.values?.()?.discordPresence === true;
+      const amount = connectedImuCount();
+      const message = enabled
+        ? store.t("settings-general-interface-discord_presence-message", { amount })
+        : null;
+      nativeHandle.session.syncDiscordPresence(enabled, message);
+    });
+  }
+
   const manualMountingTracker = signal<TrackerKey | undefined>(undefined);
   let sidebarViewportRef: NativeComponentRef | undefined;
   let scaledViewportRef: NativeComponentRef | undefined;
@@ -465,15 +560,23 @@ export function App(props: AppProps) {
 
   const renderSkeleton = (
     preset: "sidebar" | "vr-mode" | "manual" | "scaled" | "default",
-    onRef?: (ref: NativeComponentRef) => void,
+    onRef?: (ref: NativeComponentRef | undefined) => void,
   ) => (
-    <Viewport3D
-      ref={onRef}
-      class="min-h-0 flex-1 w-full"
-      scene="skeleton"
-      styleMode={settings?.values?.()?.skeletonMesh === false ? "lines" : "mesh"}
-      cameraPreset={preset}
-    />
+    <If when={windowVisible()}>
+      {() => {
+        cleanup(() => onRef?.(undefined));
+        return (
+          <Viewport3D
+            testID={`viewport-skeleton-${preset}`}
+            ref={onRef ? (ref) => onRef(ref) : undefined}
+            class="min-h-0 flex-1 w-full"
+            scene="skeleton"
+            styleMode={settings?.values?.()?.skeletonMesh === false ? "lines" : "mesh"}
+            cameraPreset={preset}
+          />
+        );
+      }}
+    </If>
   );
 
   const toggleSkeletonMesh = settings?.set
@@ -528,7 +631,7 @@ export function App(props: AppProps) {
             armsPose={mapArmsPose(settings?.values?.()?.armsMountingResetMode)}
             mountingFeet={settings?.values?.()?.resetMountingFeet === true}
             countdownMs={(settings?.values?.()?.mountingResetDelaySeconds ?? 3) * 1000}
-            skeletonSlot={renderSkeleton("default")}
+            skeletonSlot={() => renderSkeleton("default")}
             onBack={handoff.back}
             onNext={handoff.next}
           />
@@ -540,7 +643,7 @@ export function App(props: AppProps) {
             router={router}
             stepMounting={proportions?.stepMounting() ?? null}
             onCancelStepMounting={proportions?.onCancelStepMounting}
-            skeletonSlot={renderSkeleton("default")}
+            skeletonSlot={() => renderSkeleton("default")}
             onBack={handoff.back}
             onNext={handoff.next}
           />
@@ -566,7 +669,7 @@ export function App(props: AppProps) {
             router={router}
             proportions={proportions?.measurements() ?? null}
             heightMetres={proportions?.standingHeightMetres() ?? null}
-            skeletonSlot={renderSkeleton("manual", (ref) => { manualViewportRef = ref; })}
+            skeletonSlot={() => renderSkeleton("manual", (ref) => { manualViewportRef = ref; })}
             skeletonMesh={settings?.values?.()?.skeletonMesh !== false}
             onResetCamera={() => manualViewportRef?.command("resetCamera")}
             onToggleSkeletonMesh={toggleSkeletonMesh}
@@ -588,7 +691,7 @@ export function App(props: AppProps) {
             customProportions={proportions?.customProportions() ?? false}
             onApplyHeight={proportions?.onApplyHeight}
             onCancelHeightCalibration={proportions?.onCancelHeightCalibration}
-            skeletonSlot={renderSkeleton("scaled", (ref) => { scaledViewportRef = ref; })}
+            skeletonSlot={() => renderSkeleton("scaled", (ref) => { scaledViewportRef = ref; })}
             skeletonMesh={settings?.values?.()?.skeletonMesh !== false}
             onResetCamera={() => scaledViewportRef?.command("resetCamera")}
             onToggleSkeletonMesh={toggleSkeletonMesh}
@@ -651,9 +754,16 @@ export function App(props: AppProps) {
           router={router}
           source={trackerDetailSource}
           charts={TrackerDiagnosticScopes}
-          imuViewportSlot={
-            <Viewport3D class="h-52 w-full" scene="imu" trackerKey={`${tracker.slot}:${tracker.generation}`} />
-          }
+          imuViewportSlot={() => (
+            <If when={windowVisible()}>
+              <Viewport3D
+                testID="viewport-imu"
+                class="h-52 w-full"
+                scene="imu"
+                trackerKey={`${tracker.slot}:${tracker.generation}`}
+              />
+            </If>
+          )}
           onManualMounting={(key) => {
             manualMountingTracker.set(key);
             router.navigate("/onboarding/mounting/manual");
@@ -679,6 +789,7 @@ export function App(props: AppProps) {
           <HomePage
             store={store}
             router={router}
+            motionActive={() => windowVisible()}
             defaultLayout={settings?.values?.()?.homeLayout}
             onLayoutChange={settings?.set
               ? (layout) => { void settings.set!("homeLayout", layout, store.profileEpoch()); }
@@ -687,6 +798,8 @@ export function App(props: AppProps) {
             columns={homeColumns()}
             showBatteryVoltage={settings?.values?.()?.showBatteryVoltage !== false}
             showNumericSignal={settings?.values?.()?.showNumericSignal !== false}
+            preciseRotation={settings?.values?.()?.developerMode === true}
+            trackerWarningFor={homeTrackerWarningFor}
             resetMountingFeet={settings?.values?.()?.resetMountingFeet === true}
             mountingMethod={settings?.values?.()?.mountingMethod ?? "unknown"}
             onSelectMountingMethod={settings?.set
@@ -702,7 +815,7 @@ export function App(props: AppProps) {
           />
         );
       case "/vr-mode":
-        return <VrModePage store={store} router={router} skeletonSlot={renderSkeleton("vr-mode")} />;
+        return <VrModePage store={store} router={router} skeletonSlot={() => renderSkeleton("vr-mode")} />;
       case "/checklist":
         return (
           <ChecklistPage
@@ -710,6 +823,9 @@ export function App(props: AppProps) {
             router={router}
             persistentMutedSteps={persistentMutedChecklist}
             onSetPersistentMute={settings?.setChecklistMuted}
+            details={checklistDetails}
+            onEnableSteamVrDriver={enableSteamVrDriver}
+            onDisableSteamVrHands={disableSteamVrHands}
           />
         );
       case "/firmware-update":
@@ -746,6 +862,9 @@ export function App(props: AppProps) {
             onCollapsedChange={onCollapsedChange}
             persistentMutedSteps={persistentMutedChecklist}
             onSetPersistentMute={settings?.setChecklistMuted}
+            details={checklistDetails}
+            onEnableSteamVrDriver={enableSteamVrDriver}
+            onDisableSteamVrHands={disableSteamVrHands}
           />
         )}
       >

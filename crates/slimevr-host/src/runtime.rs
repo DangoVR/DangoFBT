@@ -5,7 +5,7 @@ use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs};
 use std::num::{NonZeroU64, NonZeroUsize};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
@@ -18,8 +18,9 @@ use slimevr_domain::{
 };
 use slimevr_engine::{
     Admission, AdmissionRing, AsyncOutcome, BridgeTopologyLog, CalibrationStatusSnapshot,
-    EngineEffect, EngineSink, OverviewCadence, OverviewCoalescer, OverviewDelta, PosePool,
-    PoseReader, SealedAdvance, TopologyCursor, TopologyRead, TrackingCore, WorldInput,
+    ChecklistSnapshot, EngineEffect, EngineSink, HostChecklistFacts, OverviewCadence,
+    OverviewCoalescer, OverviewDelta, PosePool, PoseReader, SealedAdvance, TopologyCursor,
+    TopologyRead, TrackingCore, WorldInput,
 };
 use slimevr_protocol::osc::vrchat;
 use slimevr_protocol::vmc::VrmOffsets;
@@ -59,6 +60,44 @@ pub struct PendingWifiDevice {
     pub remote: SocketAddr,
 }
 
+/// VRChat head/wrist OSC tracking reception state (matches upstream `VRCOSCTrackingDataState`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VrchatOscTrackingDataState {
+    Unknown,
+    DisabledInVrchat,
+    Received,
+}
+
+impl VrchatOscTrackingDataState {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Unknown => "unknown",
+            Self::DisabledInVrchat => "not-sent",
+            Self::Received => "received",
+        }
+    }
+}
+
+/// Live VRChat OSC bridge status snapshot for the VRChat OSC settings page and checklist.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VrchatOscStatusSnapshot {
+    pub enabled: bool,
+    pub input_state: &'static str,
+    pub input_port: Option<u16>,
+    pub input_error: Option<String>,
+    pub last_input_elapsed_ms: Option<u64>,
+    pub tracking_data_state: VrchatOscTrackingDataState,
+    pub last_tracking_elapsed_ms: Option<u64>,
+    pub output_state: &'static str,
+    pub output_address: Option<String>,
+    pub output_port: Option<u16>,
+    pub target_source: &'static str,
+    pub last_frame_sent_elapsed_ms: Option<u64>,
+    pub oscquery_state: &'static str,
+    pub oscquery_port: Option<u16>,
+}
+
 /// Read-only snapshots and command submission, with no hardware injection capability.
 #[derive(Debug, Clone)]
 pub struct EngineHandle {
@@ -72,11 +111,13 @@ struct EngineShared {
     logs: Arc<ServerLogBuffer>,
     pose: PoseReader,
     overview: Mutex<(Revision, Arc<OverviewSnapshot>)>,
+    checklist: Mutex<ChecklistSnapshot>,
     calibration_status: Mutex<CalibrationStatusSnapshot>,
     topology: Mutex<BridgeTopologyLog>,
     tickets: Mutex<BTreeMap<NonZeroU64, Sender<Reply>>>,
     telemetry: Mutex<BTreeMap<TelemetryTopic, TelemetryRing>>,
     oscquery_addr: Mutex<Option<SocketAddr>>,
+    vrc_osc: bridges::VrchatOscSharedState,
     firmware: FirmwareManager,
 }
 
@@ -84,6 +125,8 @@ struct EngineShared {
 pub(super) struct Control {
     epoch: Instant,
     stopping: AtomicBool,
+    ui_fast_overview: AtomicBool,
+    fast_subscribers: AtomicUsize,
     next_session: AtomicU64,
     logs: Arc<ServerLogBuffer>,
     admission: Mutex<AdmissionState>,
@@ -92,6 +135,8 @@ pub(super) struct Control {
     pending_wifi: Mutex<BTreeMap<Box<str>, PendingWifiDevice>>,
     ready: Condvar,
     capacity: Condvar,
+    stop_mutex: Mutex<()>,
+    stop_cvar: Condvar,
 }
 
 #[derive(Debug)]
@@ -137,6 +182,7 @@ struct AdmissionState {
     ring: AdmissionRing,
     last_stamp: MonoTime,
     next_ticket: NonZeroU64,
+    waiting_capacity: usize,
     pending: bool,
     solver_running: bool,
     saver_running: bool,
@@ -156,6 +202,11 @@ impl Control {
 
     pub(super) fn is_stopping(&self) -> bool {
         self.stopping.load(Ordering::Relaxed)
+    }
+
+    pub(super) fn is_fast_overview(&self) -> bool {
+        self.ui_fast_overview.load(Ordering::Relaxed)
+            || self.fast_subscribers.load(Ordering::Relaxed) > 0
     }
 
     pub(super) fn logs(&self) -> &Arc<ServerLogBuffer> {
@@ -212,9 +263,29 @@ impl Control {
 
     fn stop(&self) {
         let _state = self.admission.lock().expect("admission lock poisoned");
-        self.stopping.store(true, Ordering::Relaxed);
+        let _stop_guard = self.stop_mutex.lock().expect("stop lock poisoned");
+        self.stopping.store(true, Ordering::Release);
         self.ready.notify_one();
         self.capacity.notify_all();
+        self.stop_cvar.notify_all();
+    }
+
+    pub(super) fn wait_stopping(&self, timeout: Duration) -> bool {
+        let deadline = Instant::now() + timeout;
+        let mut guard = self.stop_mutex.lock().expect("stop lock poisoned");
+        while !self.is_stopping() {
+            let Some(remaining) = deadline
+                .checked_duration_since(Instant::now())
+                .filter(|d| !d.is_zero())
+            else {
+                return false;
+            };
+            (guard, _) = self
+                .stop_cvar
+                .wait_timeout(guard, remaining)
+                .expect("stop lock poisoned");
+        }
+        true
     }
 
     fn admit(&self, mut input: WorldInput, completing_save: bool) -> Result<(), IngressError> {
@@ -232,7 +303,9 @@ impl Control {
                 Ok(Admission::SampleDropped) => return Err(IngressError::QueueFull),
                 Err(full) => {
                     input = full.into_input();
+                    state.waiting_capacity += 1;
                     state = self.capacity.wait(state).expect("admission lock poisoned");
+                    state.waiting_capacity = state.waiting_capacity.saturating_sub(1);
                 }
             }
         }
@@ -272,6 +345,178 @@ impl EngineHandle {
         self.overview().1
     }
 
+    /// Returns both the overview revision watermark and shared snapshot without cloning rows.
+    #[must_use]
+    pub fn overview_with_revision(&self) -> (Revision, Arc<OverviewSnapshot>) {
+        self.overview()
+    }
+
+    /// Enables or disables 90 Hz UI fast-overview projection on the solver thread.
+    pub fn set_ui_fast_overview(&self, enabled: bool) {
+        let prev = self
+            .inner
+            .control
+            .ui_fast_overview
+            .swap(enabled, Ordering::Relaxed);
+        if enabled && !prev {
+            let _guard = self
+                .inner
+                .control
+                .admission
+                .lock()
+                .expect("admission lock poisoned");
+            self.inner.control.ready.notify_one();
+        }
+    }
+
+    /// Returns the latest rich checklist evaluation details.
+    #[must_use]
+    pub fn checklist_snapshot(&self) -> ChecklistSnapshot {
+        self.inner
+            .checklist
+            .lock()
+            .expect("checklist lock poisoned")
+            .clone()
+    }
+
+    /// Returns live VRChat OSC input, tracking-data, output, and OSCQuery status.
+    #[must_use]
+    pub fn vrchat_osc_status(&self) -> VrchatOscStatusSnapshot {
+        const TRACKING_TIMEOUT_MS: u64 = 3_000;
+        const PRESENCE_TIMEOUT_MS: u64 = 5_000;
+        const OSCQUERY_FOUND_MS: u64 = 15_000;
+
+        let persisted = self.persistent_snapshot();
+        let settings = persisted.settings();
+        let enabled = settings.vrchat_osc_enabled();
+        let use_oscquery = matches!(
+            persisted.osc_bridges()[0],
+            Some(OscBridgeSettings {
+                mode: OscBridgeMode::VrChat { oscquery: true },
+                ..
+            })
+        );
+        let now_ms = (self.inner.control.now().as_duration().as_millis() as u64).max(1);
+        let elapsed_since = |stamp: u64| -> Option<u64> {
+            (stamp != 0).then(|| now_ms.saturating_sub(stamp))
+        };
+
+        let port = self.inner.vrc_osc.listening_port.load(Ordering::Relaxed);
+        let input_error = self
+            .inner
+            .vrc_osc
+            .input_error
+            .lock()
+            .expect("vrc osc error lock poisoned")
+            .as_deref()
+            .map(str::to_owned);
+        let target = *self
+            .inner
+            .vrc_osc
+            .output_target
+            .lock()
+            .expect("vrc osc target lock poisoned");
+        let oscquery_addr = *self
+            .inner
+            .oscquery_addr
+            .lock()
+            .expect("OSCQuery address lock poisoned");
+
+        let last_input_elapsed_ms =
+            elapsed_since(self.inner.vrc_osc.last_input_ms.load(Ordering::Relaxed));
+        let last_tracking_elapsed_ms =
+            elapsed_since(self.inner.vrc_osc.last_tracking_ms.load(Ordering::Relaxed));
+        let last_frame_sent_elapsed_ms = elapsed_since(
+            self.inner
+                .vrc_osc
+                .last_frame_sent_ms
+                .load(Ordering::Relaxed),
+        );
+
+        let input_state = if !enabled {
+            "idle"
+        } else if input_error.is_some() {
+            "error"
+        } else if port != 0 {
+            if last_input_elapsed_ms.is_some() {
+                "listening"
+            } else {
+                "ready"
+            }
+        } else {
+            "idle"
+        };
+
+        let tracking_data_state = if !enabled {
+            VrchatOscTrackingDataState::Unknown
+        } else if last_tracking_elapsed_ms.is_some_and(|ms| ms <= TRACKING_TIMEOUT_MS) {
+            VrchatOscTrackingDataState::Received
+        } else if last_input_elapsed_ms.is_some_and(|ms| ms <= PRESENCE_TIMEOUT_MS) {
+            VrchatOscTrackingDataState::DisabledInVrchat
+        } else {
+            VrchatOscTrackingDataState::Unknown
+        };
+
+        let (output_state, output_address, output_port, target_source) = match (enabled, target) {
+            (true, Some((addr, auto_src))) => (
+                "ready",
+                Some(addr.ip().to_string()),
+                Some(addr.port()),
+                if auto_src { "auto" } else { "manual" },
+            ),
+            _ => ("idle", None, None, "none"),
+        };
+
+        let oscquery_state = if !enabled || !use_oscquery {
+            "disabled"
+        } else if oscquery_addr.is_some() {
+            if last_input_elapsed_ms.is_some_and(|ms| ms <= OSCQUERY_FOUND_MS) {
+                "found"
+            } else {
+                "searching"
+            }
+        } else {
+            "error"
+        };
+
+        VrchatOscStatusSnapshot {
+            enabled,
+            input_state,
+            input_port: (port != 0).then_some(port),
+            input_error,
+            last_input_elapsed_ms,
+            tracking_data_state,
+            last_tracking_elapsed_ms,
+            output_state,
+            output_address,
+            output_port,
+            target_source,
+            last_frame_sent_elapsed_ms,
+            oscquery_state,
+            oscquery_port: oscquery_addr.map(|a| a.port()),
+        }
+    }
+
+    #[inline]
+    pub(super) fn record_vrc_osc_input(&self, at: CaptureTime) {
+        self.inner.vrc_osc.record_input(at);
+    }
+
+    #[inline]
+    pub(super) fn record_vrc_osc_tracking(&self, at: CaptureTime) {
+        self.inner.vrc_osc.record_tracking(at);
+    }
+
+    #[inline]
+    pub(super) fn record_vrc_osc_frame_sent(&self, at: CaptureTime) {
+        self.inner.vrc_osc.record_frame_sent(at);
+    }
+
+    /// Clears retained in-memory server log entries.
+    pub fn clear_logs(&self) {
+        self.inner.logs.clear();
+    }
+
     /// Returns the latest applied configuration, without waiting for the debounced disk write.
     #[must_use]
     pub fn persistent_snapshot(&self) -> PersistentSnapshot {
@@ -282,6 +527,33 @@ impl EngineHandle {
             .expect("Wi-Fi access lock poisoned")
             .persisted
             .clone()
+    }
+
+    /// Returns the active user profile's eye height in metres without cloning [`PersistentSnapshot`].
+    #[must_use]
+    pub fn user_eye_height(&self) -> f32 {
+        self.inner
+            .control
+            .wifi_access
+            .lock()
+            .expect("Wi-Fi access lock poisoned")
+            .persisted
+            .user()
+            .user_height
+    }
+
+    /// Returns whether the SteamVR driver output is enabled in the active settings profile
+    /// without cloning [`PersistentSnapshot`].
+    #[must_use]
+    pub fn driver_enabled(&self) -> bool {
+        self.inner
+            .control
+            .wifi_access
+            .lock()
+            .expect("Wi-Fi access lock poisoned")
+            .persisted
+            .settings()
+            .driver_enabled()
     }
 
     fn overview(&self) -> (Revision, Arc<OverviewSnapshot>) {
@@ -498,9 +770,17 @@ impl EngineHandle {
     /// Starts a subscriber-relative stream with the next poll delivering a full baseline.
     #[must_use]
     pub fn subscribe_overview(&self, cadence: OverviewCadence) -> OverviewSubscription {
+        let fast_registered = cadence == OverviewCadence::Fast;
+        if fast_registered {
+            self.inner
+                .control
+                .fast_subscribers
+                .fetch_add(1, Ordering::Relaxed);
+        }
         OverviewSubscription {
             engine: self.clone(),
             coalescer: OverviewCoalescer::new(cadence),
+            fast_registered,
         }
     }
 
@@ -549,6 +829,7 @@ impl EngineHandle {
 pub struct OverviewSubscription {
     engine: EngineHandle,
     coalescer: OverviewCoalescer,
+    fast_registered: bool,
 }
 
 impl OverviewSubscription {
@@ -563,7 +844,35 @@ impl OverviewSubscription {
 
     /// Changes the delivery cadence without resetting the subscriber baseline.
     pub fn set_cadence(&mut self, cadence: OverviewCadence) {
+        let want_fast = cadence == OverviewCadence::Fast;
+        if want_fast && !self.fast_registered {
+            self.engine
+                .inner
+                .control
+                .fast_subscribers
+                .fetch_add(1, Ordering::Relaxed);
+            self.fast_registered = true;
+        } else if !want_fast && self.fast_registered {
+            self.engine
+                .inner
+                .control
+                .fast_subscribers
+                .fetch_sub(1, Ordering::Relaxed);
+            self.fast_registered = false;
+        }
         self.coalescer.set_cadence(cadence);
+    }
+}
+
+impl Drop for OverviewSubscription {
+    fn drop(&mut self) {
+        if self.fast_registered {
+            self.engine
+                .inner
+                .control
+                .fast_subscribers
+                .fetch_sub(1, Ordering::Relaxed);
+        }
     }
 }
 
@@ -811,7 +1120,7 @@ impl RunningServer {
             .then(|| bridges::DesktopIpc::bind(&options.config_dir))
             .transpose()?;
 
-        let overview = core.project_overview();
+        let (overview, initial_checklist) = core.project_overview_and_checklist();
         let calibration_status = core.calibration_status();
         let logs = Arc::new(ServerLogBuffer::default());
         logs.info(
@@ -838,12 +1147,15 @@ impl RunningServer {
         let control = Arc::new(Control {
             epoch: Instant::now(),
             stopping: AtomicBool::new(false),
+            ui_fast_overview: AtomicBool::new(false),
+            fast_subscribers: AtomicUsize::new(0),
             next_session: AtomicU64::new(1),
             logs: Arc::clone(&logs),
             admission: Mutex::new(AdmissionState {
                 ring: AdmissionRing::new(ADMISSION_CAPACITY, CONTROL_RESERVE),
                 last_stamp: MonoTime::ZERO,
-                next_ticket: NonZeroU64::MIN,
+            next_ticket: NonZeroU64::MIN,
+                waiting_capacity: 0,
                 pending: false,
                 solver_running: true,
                 saver_running: true,
@@ -858,6 +1170,8 @@ impl RunningServer {
             pending_wifi: Mutex::new(BTreeMap::new()),
             ready: Condvar::new(),
             capacity: Condvar::new(),
+            stop_mutex: Mutex::new(()),
+            stop_cvar: Condvar::new(),
         });
         let handle = EngineHandle {
             inner: Arc::new(EngineShared {
@@ -866,6 +1180,7 @@ impl RunningServer {
                 logs: Arc::clone(&logs),
                 pose: pose.reader(),
                 overview: Mutex::new((core.overview_revision(), Arc::new(overview))),
+                checklist: Mutex::new(initial_checklist),
                 calibration_status: Mutex::new(calibration_status),
                 topology: Mutex::new(BridgeTopologyLog::new(
                     TOPOLOGY_CAPACITY,
@@ -874,6 +1189,7 @@ impl RunningServer {
                 telemetry: Mutex::new(BTreeMap::new()),
                 tickets: Mutex::new(BTreeMap::new()),
                 oscquery_addr: Mutex::new(None),
+                vrc_osc: bridges::VrchatOscSharedState::default(),
                 firmware: FirmwareManager::default(),
             }),
         };
@@ -942,6 +1258,15 @@ impl RunningServer {
             let control = Arc::clone(&control);
             server.spawn("slimevr-hid-watcher", move || {
                 crate::hid_hardware::run_hid_watcher(ingress, control);
+                Ok(())
+            })?;
+        }
+        if options.enable_desktop_ipc && std::env::var_os("SLIMEVR_DISABLE_HOST_CHECKLIST").is_none()
+        {
+            let engine = server.handle();
+            let control = Arc::clone(&control);
+            server.spawn("slimevr-env", move || {
+                run_host_checklist_observer(&engine, &control);
                 Ok(())
             })?;
         }
@@ -1150,6 +1475,7 @@ impl BridgeSupervisor {
                         .oscquery_addr
                         .lock()
                         .expect("OSCQuery address lock poisoned") = None;
+                    self.engine.inner.vrc_osc.reset();
                 }
             }
         }
@@ -1172,10 +1498,18 @@ impl BridgeSupervisor {
                         );
                         self.active[index] = Some(workers);
                     }
-                    Err(error) => self.engine.inner.logs.warn(
-                        bridges::pose_thread_name(settings.mode),
-                        format!("Bridge unavailable ({settings:?}): {error}"),
-                    ),
+                    Err(error) => {
+                        if index == 0 {
+                            self.engine
+                                .inner
+                                .vrc_osc
+                                .set_bind_error(error.to_string());
+                        }
+                        self.engine.inner.logs.warn(
+                            bridges::pose_thread_name(settings.mode),
+                            format!("Bridge unavailable ({settings:?}): {error}"),
+                        );
+                    }
                 }
             }
         }
@@ -1219,9 +1553,17 @@ impl BridgeWorkers {
             (Ipv6Addr::UNSPECIFIED, port_in).into()
         };
         let bridge = bridges::PoseBridge::bind(mode, input, output, vrm)?;
-        let http = matches!(mode, OscBridgeMode::VrChat { oscquery: true })
-            .then(|| oscquery_http::OscQuery::bind(port_in))
+        let bound_in = bridge.local_addr()?.port();
+        let is_auto_oscquery = matches!(mode, OscBridgeMode::VrChat { oscquery: true });
+        let http = is_auto_oscquery
+            .then(|| oscquery_http::OscQuery::bind(bound_in))
             .transpose()?;
+        if matches!(mode, OscBridgeMode::VrChat { .. }) {
+            engine
+                .inner
+                .vrc_osc
+                .set_started(bound_in, output, is_auto_oscquery);
+        }
         let mut group = Self::default();
         let handle = engine.clone();
         let ingress = IngressPort {
@@ -1430,6 +1772,7 @@ fn run_solver(mut core: TrackingCore, mut sink: SolverSink) -> HostResult<()> {
     let mut wake_at = MonoTime::ZERO;
     let mut overview_due = MonoTime::ZERO;
     let mut overview_revision = core.overview_revision();
+    let mut last_urgent_revision = core.urgent_overview_revision();
     loop {
         let (horizon, stopping, saver_running) = {
             let mut state = control.admission.lock().expect("admission lock poisoned");
@@ -1444,9 +1787,14 @@ fn run_solver(mut core: TrackingCore, mut sink: SolverSink) -> HostResult<()> {
                     .wait_timeout(state, delay)
                     .expect("admission lock poisoned");
             }
-            let horizon = control.now().max(state.last_stamp);
+            let raw_horizon = control.now().max(state.last_stamp);
+            let horizon = if state.pending {
+                raw_horizon
+            } else {
+                core.snap_timer_horizon(raw_horizon).max(state.last_stamp)
+            };
             state.ring.seal_into(horizon, &mut events);
-            if std::mem::take(&mut state.pending) {
+            if std::mem::take(&mut state.pending) && state.waiting_capacity > 0 {
                 control.capacity.notify_all();
             }
             (horizon, control.is_stopping(), state.saver_running)
@@ -1471,13 +1819,22 @@ fn run_solver(mut core: TrackingCore, mut sink: SolverSink) -> HostResult<()> {
         wake_at = core.next_deadline();
         let revision = core.overview_revision();
         if revision != overview_revision {
-            if horizon >= overview_due || stopping {
-                let snapshot = Arc::new(core.project_overview());
-                *inner.overview.lock().expect("overview lock poisoned") = (revision, snapshot);
+            let interval = if control.is_fast_overview() {
+                OverviewCadence::Fast.interval()
+            } else {
+                OverviewCadence::Normal.interval()
+            };
+            let urgent = core.urgent_overview_revision();
+            // Project immediately on commands, saves, checklist updates, and roster/status
+            // transitions, while coalescing high-rate sensor telemetry to the active cadence.
+            if horizon >= overview_due || stopping || urgent != last_urgent_revision {
+                let (snapshot, checklist) = core.project_overview_and_checklist();
+                *inner.overview.lock().expect("overview lock poisoned") =
+                    (revision, Arc::new(snapshot));
+                *inner.checklist.lock().expect("checklist lock poisoned") = checklist;
                 overview_revision = revision;
-                overview_due = MonoTime::from_elapsed(
-                    horizon.as_duration() + OverviewCadence::Fast.interval(),
-                );
+                last_urgent_revision = urgent;
+                overview_due = MonoTime::from_elapsed(horizon.as_duration() + interval);
             } else {
                 wake_at = wake_at.min(overview_due);
             }
@@ -1564,4 +1921,275 @@ fn run_saver(store: ConfigStore, jobs: Receiver<SaveJob>, control: Arc<Control>)
         let _ = control.admit(WorldInput::AsyncCompleted(outcome), true);
     }
     error.map_or(Ok(()), |error| Err(error.into()))
+}
+
+fn run_host_checklist_observer(engine: &EngineHandle, control: &Control) {
+    const POLL_INTERVAL: Duration = Duration::from_secs(3);
+
+    let desktop_steamvr_supported = cfg!(any(target_os = "linux", windows));
+    let mut last_facts: Option<HostChecklistFacts> = None;
+    let mut cached_steamvr = crate::steamvr_status::SteamVrDriversReport::default();
+    let mut steamvr_queried_this_session = false;
+
+    loop {
+        if control.is_stopping() {
+            break;
+        }
+        let driver_enabled = engine.driver_enabled();
+        let driver_connected = engine.calibration_status().driver_connected;
+
+        if desktop_steamvr_supported && driver_enabled {
+            let running = crate::steamvr_status::is_steamvr_process_running();
+            if !running {
+                cached_steamvr = crate::steamvr_status::SteamVrDriversReport::default();
+                steamvr_queried_this_session = false;
+            } else if (!driver_connected || !steamvr_queried_this_session)
+                && let Ok(report) = crate::steamvr_status::fetch_steamvr_drivers()
+            {
+                cached_steamvr = report;
+                steamvr_queried_this_session = true;
+            }
+        } else {
+            cached_steamvr = crate::steamvr_status::SteamVrDriversReport::default();
+            steamvr_queried_this_session = false;
+        }
+
+        let public_networks = crate::network_profile::query_public_networks();
+        let vrchat_settings_valid = engine
+            .vrc_warnings()
+            .map(|warnings| warnings.iter().all(|w| w.valid || w.muted));
+        let vrc_osc = engine.vrchat_osc_status();
+        let osc_tracking_disabled_in_vrchat =
+            vrc_osc.tracking_data_state == VrchatOscTrackingDataState::DisabledInVrchat;
+
+        let facts = HostChecklistFacts {
+            public_networks,
+            vrchat_settings_valid,
+            osc_tracking_disabled_in_vrchat,
+            desktop_steamvr_supported,
+            steamvr_driver_installed: cached_steamvr.slimevr_installed,
+            steamvr_driver_blocked: cached_steamvr.slimevr_blocked_by_safe_mode,
+            steamvr_driver_enabled_in_steamvr: cached_steamvr.slimevr_enabled,
+            standable_installed: cached_steamvr.standable_installed,
+        };
+        if last_facts.as_ref() != Some(&facts) {
+            last_facts = Some(facts.clone());
+            if control
+                .admit(
+                    WorldInput::AsyncCompleted(AsyncOutcome::HostChecklistUpdated(facts)),
+                    false,
+                )
+                .is_err()
+            {
+                break;
+            }
+        }
+
+        if control.wait_stopping(POLL_INTERVAL) {
+            break;
+        }
+    }
+}
+
+#[cfg(test)]
+mod checklist_observer_tests {
+    use super::*;
+    use slimevr_domain::{
+        ChannelIndex, HardwareTrackerId, IngressEvent, LiveChannel, PoseTime, RawRotation,
+        RawSample, TrackerHardwareMeta, TrackerIdentity,
+    };
+
+    #[test]
+    fn checklist_observer_wait_ignores_high_rate_solver_batches_and_wakes_on_stop() {
+        let dir = std::env::temp_dir().join(format!(
+            "slimevr-env-wait-{}-{}",
+            std::process::id(),
+            Instant::now().elapsed().as_nanos()
+        ));
+        let _ = std::fs::create_dir_all(&dir);
+        let server = RunningServer::start(HostOptions {
+            config_dir: dir.clone(),
+            udp_tracker_port: 0,
+            solarxr_ws_port: None,
+            enable_desktop_ipc: false,
+            enable_hid: false,
+            auto_allow_unknown_udp: false,
+            enable_oscquery: false,
+        })
+        .expect("start server");
+
+        let control = Arc::clone(&server.handle().inner.control);
+        let polls = Arc::new(AtomicUsize::new(0));
+        let polls_worker = Arc::clone(&polls);
+        let observer = thread::spawn(move || {
+            loop {
+                if control.is_stopping() {
+                    break;
+                }
+                polls_worker.fetch_add(1, Ordering::Relaxed);
+                if control.wait_stopping(Duration::from_millis(800)) {
+                    break;
+                }
+            }
+        });
+
+        let ingress = server.mint_ingress(TransportOrigin::Driver);
+        let channel = LiveChannel {
+            session: ingress.open_session().expect("open session"),
+            channel: ChannelIndex(0),
+        };
+        ingress
+            .push_lifecycle(IngressEvent::TrackerRegistered {
+                channel,
+                identity: TrackerIdentity::Persistent(HardwareTrackerId::Driver {
+                    hardware_id: "env-wait-tracker".into(),
+                }),
+                meta: TrackerHardwareMeta::default(),
+            })
+            .expect("register tracker");
+        for step in 0..400_u32 {
+            let half = (step as f32) * 0.005;
+            let at = ingress.now();
+            let _ = ingress.try_push_sample(
+                channel,
+                RawSample {
+                    captured_at: at,
+                    pose_time: PoseTime(at.0),
+                    rotation: Some(RawRotation::from_wire_xyzw([0.0, half.sin(), 0.0, half.cos()])),
+                    position: None,
+                    accel_mps2: None,
+                    mag_ut: None,
+                },
+            );
+            if step % 20 == 0 {
+                thread::sleep(Duration::from_millis(5));
+            }
+        }
+        assert_eq!(
+            polls.load(Ordering::Relaxed),
+            1,
+            "high-rate tracker batches must not wake checklist observer before interval expires"
+        );
+
+        let shutdown_started = Instant::now();
+        server.shutdown().expect("shutdown server");
+        observer.join().expect("join observer");
+        assert!(
+            shutdown_started.elapsed() < Duration::from_millis(500),
+            "checklist observer should wake immediately on shutdown"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn solver_coalesces_high_rate_sample_projections_and_publishes_urgent_changes_immediately() {
+        let dir = std::env::temp_dir().join(format!(
+            "slimevr-overview-coalesce-{}-{}",
+            std::process::id(),
+            Instant::now().elapsed().as_nanos()
+        ));
+        let _ = std::fs::create_dir_all(&dir);
+        let server = RunningServer::start(HostOptions {
+            config_dir: dir.clone(),
+            udp_tracker_port: 0,
+            solarxr_ws_port: None,
+            enable_desktop_ipc: false,
+            enable_hid: false,
+            auto_allow_unknown_udp: false,
+            enable_oscquery: false,
+        })
+        .expect("start server");
+
+        let engine = server.handle();
+        let ingress = server.mint_ingress(TransportOrigin::Driver);
+        let session = ingress.open_session().expect("open session");
+        let channel = LiveChannel {
+            session,
+            channel: ChannelIndex(0),
+        };
+        ingress
+            .push_lifecycle(IngressEvent::TrackerRegistered {
+                channel,
+                identity: TrackerIdentity::Persistent(HardwareTrackerId::Driver {
+                    hardware_id: "coalesce-tracker-0".into(),
+                }),
+                meta: TrackerHardwareMeta::default(),
+            })
+            .expect("register tracker 0");
+
+        // Wait briefly for the urgent registration snapshot to publish and start a 100 ms window.
+        let mut baseline_rev = engine.overview_with_revision().0;
+        let deadline = Instant::now() + Duration::from_millis(200);
+        while Instant::now() < deadline {
+            let (rev, snap) = engine.overview_with_revision();
+            if snap.trackers.len() == 1 {
+                baseline_rev = rev;
+                break;
+            }
+            thread::sleep(Duration::from_millis(2));
+        }
+
+        // Push 120 distinct rotation samples within ~35 ms (< 100 ms Normal cadence).
+        // Published overview revisions must stay coalesced (<= 2 projections across boundary)
+        // rather than re-projecting on every sample batch.
+        let mut distinct_published = std::collections::BTreeSet::new();
+        for step in 1..=120_u32 {
+            let half = (step as f32) * 0.01;
+            let at = ingress.now();
+            let _ = ingress.try_push_sample(
+                channel,
+                RawSample {
+                    captured_at: at,
+                    pose_time: PoseTime(at.0),
+                    rotation: Some(RawRotation::from_wire_xyzw([
+                        0.0,
+                        half.sin(),
+                        0.0,
+                        half.cos(),
+                    ])),
+                    position: None,
+                    accel_mps2: None,
+                    mag_ut: None,
+                },
+            );
+            distinct_published.insert(engine.overview_with_revision().0);
+            if step % 30 == 0 {
+                thread::sleep(Duration::from_millis(5));
+            }
+        }
+        assert!(
+            distinct_published.len() <= 2,
+            "expected high-rate samples to coalesce within 100 ms window, saw {} distinct snapshots (from {baseline_rev:?})",
+            distinct_published.len()
+        );
+
+        // Registering a second tracker mid-window is an urgent roster change and must publish immediately.
+        let channel_two = LiveChannel {
+            session,
+            channel: ChannelIndex(1),
+        };
+        let urgent_start = Instant::now();
+        ingress
+            .push_lifecycle(IngressEvent::TrackerRegistered {
+                channel: channel_two,
+                identity: TrackerIdentity::Persistent(HardwareTrackerId::Driver {
+                    hardware_id: "coalesce-tracker-1".into(),
+                }),
+                meta: TrackerHardwareMeta::default(),
+            })
+            .expect("register tracker 1");
+        while engine.overview_snapshot().trackers.len() < 2
+            && urgent_start.elapsed() < Duration::from_millis(80)
+        {
+            thread::sleep(Duration::from_millis(2));
+        }
+        assert_eq!(engine.overview_snapshot().trackers.len(), 2);
+        assert!(
+            urgent_start.elapsed() < Duration::from_millis(50),
+            "urgent roster change should bypass 100 ms telemetry coalescing"
+        );
+
+        server.shutdown().expect("shutdown server");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

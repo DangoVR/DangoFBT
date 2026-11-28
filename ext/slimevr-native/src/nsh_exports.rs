@@ -22,8 +22,10 @@ use slimevr_domain::{
 };
 use slimevr_host::serial_console::{SerialConsoleManager, SerialConsoleSnapshot, SerialPortInfo};
 use slimevr_host::{
-    FirmwareJobSnapshot, FirmwareOtaTarget, FirmwareTargetInfo, FirmwareTargetMethod,
-    FirmwareTransferStage, LogLevel, StayAlignedRecordingPhase, VrcWarningReport, VrcWarningValue,
+    DiscordActivity, DiscordPresenceClient, FirmwareJobSnapshot, FirmwareOtaTarget,
+    FirmwareTargetInfo, FirmwareTargetMethod, FirmwareTransferStage, LogLevel,
+    StayAlignedRecordingPhase, VrcWarningReport, VrcWarningValue, list_log_files,
+    read_log_file_tail, read_log_file_tail_since,
 };
 use slimevr_protocol::vmc::{VrmOffsets, glb_json};
 use slimevr_solver::{HeightCalibrationStatus, ResetLifecycle, StepMountingStatus};
@@ -663,8 +665,10 @@ fn load_preferences(config: &ConfigStore) -> Map<String, JsonValue> {
     preferences
 }
 
-fn overview_rate(fast_mode: bool) -> OverviewRate {
-    if fast_mode {
+fn overview_rate(fast_mode: bool, window_visible: bool) -> OverviewRate {
+    if !window_visible {
+        OverviewRate::Background
+    } else if fast_mode {
         OverviewRate::Fast
     } else {
         OverviewRate::Normal
@@ -744,6 +748,7 @@ impl OverviewListeners {
 
     fn interval(&self) -> Duration {
         match self.bridge.rate() {
+            OverviewRate::Background => Duration::from_millis(250),
             OverviewRate::Normal => OverviewRate::Normal.interval(),
             OverviewRate::Fast => Duration::from_millis(16),
         }
@@ -808,6 +813,30 @@ fn serial_json(snapshot: SerialConsoleSnapshot) -> JsonValue {
             wire_object([("id", id.to_string().into()), ("text", text.into())])
         }).collect())),
     ])
+}
+
+fn open_directory_in_os(directory: &std::path::Path) -> Result<(), String> {
+    let launcher = if cfg!(target_os = "windows") {
+        "explorer.exe"
+    } else if cfg!(target_os = "macos") {
+        "open"
+    } else if cfg!(target_os = "linux") {
+        "xdg-open"
+    } else {
+        return Err("opening folders is not supported on this platform".into());
+    };
+    fs::create_dir_all(directory)
+        .map_err(|error| format!("could not create {}: {error}", directory.display()))?;
+    let resolved = std::path::absolute(directory)
+        .map_err(|error| format!("could not resolve {}: {error}", directory.display()))?;
+    let mut child = ProcessCommand::new(launcher)
+        .arg(resolved)
+        .spawn()
+        .map_err(|error| format!("could not launch {launcher}: {error}"))?;
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(())
 }
 
 fn profile_is_user(kind: &str) -> Result<bool, String> {
@@ -1139,11 +1168,14 @@ pub struct SlimeEngineSession {
     ui: UiState,
     config: ConfigStore,
     serial: SerialConsoleManager,
+    discord: DiscordPresenceClient,
+    cleared_external_logs: RefCell<BTreeMap<PathBuf, u64>>,
     preferences: Map<String, JsonValue>,
     ui_listeners: Rc<RefCell<BTreeMap<u64, Callback<JsonValue>>>>,
     next_listener: u64,
     pause_revision: Option<Revision>,
     bvh_revision: Option<Revision>,
+    window_visible: bool,
     presenter: ViewportPresenter,
 }
 
@@ -1248,8 +1280,25 @@ impl SlimeEngineSession {
     pub fn set_fast_mode(&mut self, enabled: bool) {
         if self.ui.fast_mode != enabled {
             self.ui.fast_mode = enabled;
-            self.overview.borrow_mut().bridge.set_rate(overview_rate(enabled));
+            self.overview
+                .borrow_mut()
+                .bridge
+                .set_rate(overview_rate(enabled, self.window_visible));
             self.post_ui_state();
+        }
+    }
+
+    /// Updates whether the host window is visible on screen so minimized or tray-hidden
+    /// sessions throttle overview delivery and resume immediately on restore.
+    pub fn set_window_visible(&mut self, visible: bool) {
+        if self.window_visible != visible {
+            self.window_visible = visible;
+            let rate = overview_rate(self.ui.fast_mode, visible);
+            let mut overview = self.overview.borrow_mut();
+            overview.bridge.set_rate(rate);
+            if visible {
+                overview.poll(true);
+            }
         }
     }
 
@@ -1390,6 +1439,31 @@ impl SlimeEngineSession {
         let vmc_avatar = profile
             .vmc_vrm_json()
             .map(|raw| vrm_display_name(raw, saved_vmc_name));
+        let vrc_osc_status = self
+            .overview
+            .borrow()
+            .bridge
+            .engine()
+            .map(|engine| {
+                let s = engine.vrchat_osc_status();
+                json!({
+                    "enabled": s.enabled,
+                    "inputState": s.input_state,
+                    "inputPort": s.input_port,
+                    "inputError": s.input_error,
+                    "lastInputElapsedMs": s.last_input_elapsed_ms,
+                    "trackingDataState": s.tracking_data_state.as_str(),
+                    "lastTrackingElapsedMs": s.last_tracking_elapsed_ms,
+                    "outputState": s.output_state,
+                    "outputAddress": s.output_address,
+                    "outputPort": s.output_port,
+                    "targetSource": s.target_source,
+                    "lastFrameSentElapsedMs": s.last_frame_sent_elapsed_ms,
+                    "oscqueryState": s.oscquery_state,
+                    "oscqueryPort": s.oscquery_port,
+                })
+            })
+            .unwrap_or(JsonValue::Null);
         wire_object([
             ("values", JsonValue::Object(values)),
             ("profiles", wire_object([("settings", settings.into()), ("user", user.into())])),
@@ -1398,6 +1472,7 @@ impl SlimeEngineSession {
             ("routing", JsonValue::Object(routing)),
             ("driverBindings", driver_bindings.into()),
             ("vmcAvatar", vmc_avatar.into()),
+            ("vrcOscStatus", vrc_osc_status),
         ])
     }
 
@@ -1520,27 +1595,174 @@ impl SlimeEngineSession {
         Ok(self.get_vrc_warnings())
     }
 
-    /// Returns the bounded in-memory server log history.
+    /// Returns the bounded in-memory server log history merged with recent external driver logs.
     pub fn get_logs(&self) -> JsonValue {
         let overview = self.overview.borrow();
         let Some(engine) = overview.bridge.engine() else {
             return JsonValue::Array(Vec::new());
         };
+        let mut entries: Vec<JsonValue> = engine
+            .logs()
+            .into_iter()
+            .map(|entry| {
+                wire_object([
+                    ("id", entry.id.to_string().into()),
+                    ("timestamp", entry.timestamp.as_ref().into()),
+                    ("source", entry.source.as_ref().into()),
+                    ("origin", "slimevr_server".into()),
+                    ("level", entry.level.as_str().into()),
+                    ("message", entry.message.as_ref().into()),
+                ])
+            })
+            .collect();
+
+        let cleared_offsets = self.cleared_external_logs.borrow();
+        for file in list_log_files(self.config.directory()) {
+            if file.source.as_ref() == "slimevr_server" {
+                continue;
+            }
+            let min_offset = cleared_offsets.get(&file.path).copied().unwrap_or(0);
+            if let Ok(lines) = read_log_file_tail_since(&file.path, &file.source, min_offset, 120) {
+                for line in lines {
+                    entries.push(wire_object([
+                        ("id", format!("ext:{}:{}", file.source, line.id).into()),
+                        ("timestamp", line.timestamp.as_ref().into()),
+                        ("source", line.source.as_ref().into()),
+                        ("origin", file.source.as_ref().into()),
+                        ("level", line.level.as_str().into()),
+                        ("message", line.message.as_ref().into()),
+                    ]));
+                }
+            }
+        }
+        JsonValue::Array(entries)
+    }
+
+    /// Clears the in-memory server log ring buffer and hides pre-existing external driver log lines.
+    pub fn clear_logs(&self) {
+        if let Some(engine) = self.overview.borrow().bridge.engine() {
+            engine.clear_logs();
+        }
+        let mut cleared = self.cleared_external_logs.borrow_mut();
+        for file in list_log_files(self.config.directory()) {
+            if file.source.as_ref() != "slimevr_server" {
+                cleared.insert(file.path, file.size_bytes);
+            }
+        }
+    }
+
+    /// Lists exported server log files and external OpenVR driver / bindings-provider log files.
+    pub fn list_log_files(&self) -> JsonValue {
         JsonValue::Array(
-            engine
-                .logs()
+            list_log_files(self.config.directory())
+                .into_iter()
+                .map(|file| {
+                    wire_object([
+                        ("id", file.id.as_ref().into()),
+                        ("name", file.name.as_ref().into()),
+                        ("source", file.source.as_ref().into()),
+                        ("sizeBytes", file.size_bytes.into()),
+                    ])
+                })
+                .collect(),
+        )
+    }
+
+    /// Reads structured tail entries from a listed log file.
+    pub fn read_log_file(&self, file_id: String) -> Result<JsonValue, String> {
+        let files = list_log_files(self.config.directory());
+        let target = files
+            .into_iter()
+            .find(|f| f.id.as_ref() == file_id)
+            .ok_or_else(|| format!("log file not found: {file_id}"))?;
+        let lines = read_log_file_tail(&target.path, &target.source, 500)
+            .map_err(|err| err.to_string())?;
+        Ok(JsonValue::Array(
+            lines
                 .into_iter()
                 .map(|entry| {
                     wire_object([
-                        ("id", entry.id.to_string().into()),
+                        ("id", format!("{file_id}:{}", entry.id).into()),
                         ("timestamp", entry.timestamp.as_ref().into()),
                         ("source", entry.source.as_ref().into()),
+                        ("origin", target.source.as_ref().into()),
                         ("level", entry.level.as_str().into()),
                         ("message", entry.message.as_ref().into()),
                     ])
                 })
                 .collect(),
-        )
+        ))
+    }
+
+    /// Opens `<config_dir>/logs` in the system file manager.
+    pub fn open_logs_directory(&self) -> Result<(), String> {
+        let logs_dir = self.config.directory().join("logs");
+        open_directory_in_os(&logs_dir)
+    }
+
+    /// Returns rich tracking checklist evaluation details (enabled bits, public networks, SteamVR/Standable, affected trackers).
+    pub fn get_checklist_details(&self) -> JsonValue {
+        let overview = self.overview.borrow();
+        let Some(engine) = overview.bridge.engine() else {
+            return JsonValue::Null;
+        };
+        let snap = engine.checklist_snapshot();
+        let mut affected = Map::new();
+        for (step, keys) in snap.affected_trackers.iter() {
+            if let Some(id) = CHECKLIST_NAMES
+                .iter()
+                .position(|&name| name == step.name())
+                .map(|idx| idx + 1)
+            {
+                let serialized: Vec<JsonValue> = keys
+                    .iter()
+                    .map(|k| {
+                        serde_json::to_value(WireTrackerKey(*k))
+                            .expect("tracker key serializes to JSON")
+                    })
+                    .collect();
+                affected.insert(id.to_string(), JsonValue::Array(serialized));
+            }
+        }
+        let adapters: Vec<JsonValue> = snap
+            .public_adapters
+            .iter()
+            .map(|name| JsonValue::String(name.to_string()))
+            .collect();
+        json!({
+            "enabledBits": snap.enabled_bits,
+            "pendingBits": snap.pending_bits,
+            "publicAdapters": adapters,
+            "affectedTrackers": affected,
+            "steamVr": {
+                "driverConnected": snap.steamvr_driver_connected,
+                "driverInstalled": snap.steamvr_driver_installed,
+                "driverBlockedBySafeMode": snap.steamvr_driver_blocked,
+                "driverEnabled": snap.steamvr_driver_enabled_in_steamvr,
+            },
+            "standableInstalled": snap.standable_installed,
+        })
+    }
+
+    /// Unblocks and enables the SlimeVR OpenVR driver via SteamVR's local web helper.
+    pub async fn enable_steamvr_driver(this: Instance<Self>) -> Result<(), String> {
+        let _ = &this;
+        blocking(slimevr_host::steamvr_status::enable_steamvr_driver)
+            .await
+            .map_err(|err| err.to_string())?
+    }
+
+    /// Updates or disconnects the local Discord Rich Presence IPC activity.
+    pub fn sync_discord_presence(&self, enabled: bool, activity: Option<String>) {
+        if !enabled || !self.is_attached() {
+            self.discord.set_activity(None);
+            return;
+        }
+        let text = activity.unwrap_or_default();
+        self.discord.set_activity(Some(DiscordActivity {
+            state_text: text,
+            large_image_text: format!("SlimeVR {}", env!("CARGO_PKG_VERSION")),
+        }));
     }
 
     /// Exports retained server logs meeting `min_level` into `<config_dir>/logs/` and returns the file path.
@@ -2107,28 +2329,7 @@ impl SlimeEngineSession {
     /// # Errors
     /// Throws if the directory cannot be created or the file manager cannot be launched.
     pub fn open_config_directory(&self) -> Result<(), String> {
-        let launcher = if cfg!(target_os = "windows") {
-            "explorer.exe"
-        } else if cfg!(target_os = "macos") {
-            "open"
-        } else if cfg!(target_os = "linux") {
-            "xdg-open"
-        } else {
-            return Err("opening the configuration directory is not supported on this platform".into());
-        };
-        let directory = self.config.directory();
-        fs::create_dir_all(directory)
-            .map_err(|error| format!("could not create {}: {error}", directory.display()))?;
-        let directory = std::path::absolute(directory)
-            .map_err(|error| format!("could not resolve {}: {error}", directory.display()))?;
-        let mut child = ProcessCommand::new(launcher)
-            .arg(directory)
-            .spawn()
-            .map_err(|error| format!("could not launch {launcher}: {error}"))?;
-        std::thread::spawn(move || {
-            let _ = child.wait();
-        });
-        Ok(())
+        open_directory_in_os(self.config.directory())
     }
 
     /// Reads the global, active profile, device, and UI configuration as text.
@@ -2166,18 +2367,21 @@ impl SlimeEngineSession {
     ) -> Self {
         let preferences = load_preferences(&config);
         let ui = UiState::from_preferences(&preferences);
-        bridge.set_rate(overview_rate(ui.fast_mode));
+        bridge.set_rate(overview_rate(ui.fast_mode, true));
         Self {
             startup_error,
             overview: Rc::new(RefCell::new(OverviewListeners::new(bridge))),
             ui,
             config,
             serial: SerialConsoleManager::default(),
+            discord: DiscordPresenceClient::default(),
+            cleared_external_logs: RefCell::default(),
             preferences,
             ui_listeners: Rc::default(),
             next_listener: 0,
             pause_revision: None,
             bvh_revision: None,
+            window_visible: true,
             presenter: ViewportPresenter::default(),
         }
     }
@@ -2207,7 +2411,10 @@ impl SlimeEngineSession {
         let fast_mode = self.preferences["fastMode"].as_bool().expect("normalized fast mode");
         if self.ui.fast_mode != fast_mode {
             self.ui.fast_mode = fast_mode;
-            self.overview.borrow_mut().bridge.set_rate(overview_rate(fast_mode));
+            self.overview
+                .borrow_mut()
+                .bridge
+                .set_rate(overview_rate(fast_mode, self.window_visible));
         }
     }
 
@@ -2668,9 +2875,40 @@ mod tests {
         let sa = session.set_stay_aligned_enabled(true).unwrap();
         assert_eq!(sa["enabled"], json!(true));
 
-        // Server logs & export
+        // Server + external OpenVR driver logs & clear_logs() watermark
+        let ext_logs_dir = directory.0.join("logs");
+        fs::create_dir_all(&ext_logs_dir).unwrap();
+        let ext_driver = ext_logs_dir.join("slimevr-openvr-driver.log");
+        fs::write(
+            &ext_driver,
+            b"[2026-11-28 12:00:00.123456+0000] [WARN] driver initial line\n",
+        )
+        .unwrap();
         let logs = session.get_logs();
-        assert!(!logs.as_array().unwrap().is_empty());
+        let arr = logs.as_array().unwrap();
+        let ext_entry = arr
+            .iter()
+            .find(|e| e["origin"] == "openvr_driver")
+            .expect("external OpenVR driver log line included");
+        assert_eq!(ext_entry["timestamp"], "2026-11-28 12:00:00.123456+0000");
+        assert_eq!(ext_entry["level"], "warn");
+        assert_eq!(ext_entry["message"], "driver initial line");
+
+        session.clear_logs();
+        assert!(session.get_logs().as_array().unwrap().is_empty());
+
+        // Appending a new line after clear_logs() surfaces only the newly appended line.
+        {
+            use std::io::Write;
+            let mut f = fs::OpenOptions::new().append(true).open(&ext_driver).unwrap();
+            f.write_all(b"[2026-11-28 12:00:05] [INFO] driver post-clear line\n")
+                .unwrap();
+        }
+        let after_append = session.get_logs();
+        let after_arr = after_append.as_array().unwrap();
+        assert_eq!(after_arr.len(), 1);
+        assert_eq!(after_arr[0]["message"], "driver post-clear line");
+
         let log_file = session.export_logs(Some("info".into())).unwrap();
         assert!(std::path::Path::new(&log_file).is_file());
 
@@ -2789,6 +3027,32 @@ mod tests {
                 accepted_rev: Revision(10),
             }),
             json!({ "kind": "JobStarted", "job": 3, "acceptedRev": 10 }),
+        );
+    }
+
+    #[test]
+    fn window_visibility_throttles_overview_and_restores_configured_rate() {
+        let directory = TestConfigDir::new();
+        let mut session = directory.session();
+        session.set_fast_mode(true);
+        assert_eq!(session.overview.borrow().bridge.rate(), OverviewRate::Fast);
+
+        session.set_window_visible(false);
+        assert_eq!(
+            session.overview.borrow().bridge.rate(),
+            OverviewRate::Background
+        );
+
+        session.set_fast_mode(false);
+        assert_eq!(
+            session.overview.borrow().bridge.rate(),
+            OverviewRate::Background
+        );
+
+        session.set_window_visible(true);
+        assert_eq!(
+            session.overview.borrow().bridge.rate(),
+            OverviewRate::Normal
         );
     }
 }

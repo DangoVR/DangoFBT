@@ -40,6 +40,9 @@ export function ChecklistPage(props: ChecklistProps) {
               router={props.router}
               persistentMutedSteps={props.persistentMutedSteps}
               onSetPersistentMute={props.onSetPersistentMute}
+              details={props.details}
+              onEnableSteamVrDriver={props.onEnableSteamVrDriver}
+              onDisableSteamVrHands={props.onDisableSteamVrHands}
             />}
           </Each>
         </View>
@@ -52,6 +55,9 @@ export function ChecklistPage(props: ChecklistProps) {
                 router={props.router}
                 persistentMutedSteps={props.persistentMutedSteps}
                 onSetPersistentMute={props.onSetPersistentMute}
+                details={props.details}
+                onEnableSteamVrDriver={props.onEnableSteamVrDriver}
+                onDisableSteamVrHands={props.onDisableSteamVrHands}
               />}
             </Each>
           </If>

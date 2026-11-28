@@ -3,7 +3,7 @@ use std::fs::File;
 use std::io::{self, BufRead, BufReader, BufWriter, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream, UdpSocket};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -190,6 +190,71 @@ pub(super) fn pose_thread_name(mode: OscBridgeMode) -> &'static str {
     }
 }
 
+#[derive(Debug, Default)]
+pub(super) struct VrchatOscSharedState {
+    pub(super) listening_port: AtomicU16,
+    pub(super) input_error: Mutex<Option<Box<str>>>,
+    pub(super) output_target: Mutex<Option<(SocketAddr, bool)>>,
+    pub(super) last_input_ms: AtomicU64,
+    pub(super) last_tracking_ms: AtomicU64,
+    pub(super) last_frame_sent_ms: AtomicU64,
+}
+
+impl VrchatOscSharedState {
+    pub(super) fn reset(&self) {
+        self.listening_port.store(0, Ordering::Relaxed);
+        *self.input_error.lock().expect("vrc osc error lock poisoned") = None;
+        *self
+            .output_target
+            .lock()
+            .expect("vrc osc target lock poisoned") = None;
+        self.last_input_ms.store(0, Ordering::Relaxed);
+        self.last_tracking_ms.store(0, Ordering::Relaxed);
+        self.last_frame_sent_ms.store(0, Ordering::Relaxed);
+    }
+
+    pub(super) fn set_started(&self, port_in: u16, output: SocketAddr, auto_source: bool) {
+        self.listening_port.store(port_in, Ordering::Relaxed);
+        *self.input_error.lock().expect("vrc osc error lock poisoned") = None;
+        *self
+            .output_target
+            .lock()
+            .expect("vrc osc target lock poisoned") = Some((output, auto_source));
+    }
+
+    pub(super) fn set_bind_error(&self, err: String) {
+        self.listening_port.store(0, Ordering::Relaxed);
+        *self
+            .output_target
+            .lock()
+            .expect("vrc osc target lock poisoned") = None;
+        *self.input_error.lock().expect("vrc osc error lock poisoned") = Some(err.into_boxed_str());
+    }
+
+    #[inline]
+    fn stamp_ms(at: CaptureTime) -> u64 {
+        (at.0.as_duration().as_millis() as u64).max(1)
+    }
+
+    #[inline]
+    pub(super) fn record_input(&self, at: CaptureTime) {
+        self.last_input_ms
+            .store(Self::stamp_ms(at), Ordering::Relaxed);
+    }
+
+    #[inline]
+    pub(super) fn record_tracking(&self, at: CaptureTime) {
+        self.last_tracking_ms
+            .store(Self::stamp_ms(at), Ordering::Relaxed);
+    }
+
+    #[inline]
+    pub(super) fn record_frame_sent(&self, at: CaptureTime) {
+        self.last_frame_sent_ms
+            .store(Self::stamp_ms(at), Ordering::Relaxed);
+    }
+}
+
 pub(super) struct PoseBridge {
     protocol: OscBridgeMode,
     socket: UdpSocket,
@@ -239,11 +304,21 @@ impl PoseBridge {
                 Ok((len, address)) => {
                     let at = ingress.now();
                     if let Ok(packet) = osc::decode(&rx[..len]) {
+                        if matches!(self.protocol, OscBridgeMode::VrChat { .. }) {
+                            engine.record_vrc_osc_input(at);
+                        }
                         let peer = peers
                             .entry(address)
                             .or_insert_with(|| PosePeer::new(self.protocol, at));
-                        if peer.ingest(at, &packet, &ingress).is_err() {
-                            break Ok(());
+                        match peer.ingest(at, &packet, &ingress) {
+                            Ok(saw_tracking) => {
+                                if saw_tracking
+                                    && matches!(self.protocol, OscBridgeMode::VrChat { .. })
+                                {
+                                    engine.record_vrc_osc_tracking(at);
+                                }
+                            }
+                            Err(_) => break Ok(()),
                         }
                     }
                 }
@@ -292,11 +367,17 @@ impl PoseBridge {
             if let Err(error) = self.encode(&frame, &topology, &mut tx) {
                 break Err(io::Error::other(error));
             }
-            if !tx.is_empty()
-                && let Err(error) = self.socket.send_to(&tx, self.output)
-                && !(transient(&error) || error.kind() == io::ErrorKind::ConnectionRefused)
-            {
-                break Err(error);
+            if !tx.is_empty() {
+                match self.socket.send_to(&tx, self.output) {
+                    Ok(_) => {
+                        if matches!(self.protocol, OscBridgeMode::VrChat { .. }) {
+                            engine.record_vrc_osc_frame_sent(now);
+                        }
+                    }
+                    Err(error)
+                        if transient(&error) || error.kind() == io::ErrorKind::ConnectionRefused => {}
+                    Err(error) => break Err(error),
+                }
             }
         };
         for session in peers.values().filter_map(|peer| peer.session) {
@@ -531,17 +612,22 @@ impl PosePeer {
         at: CaptureTime,
         packet: &OscPacket,
         ingress: &IngressPort,
-    ) -> Result<(), IngressError> {
+    ) -> Result<bool, IngressError> {
         match self.protocol {
-            OscBridgeMode::VrChat { .. } => walk_messages(packet, &mut |message| {
-                if let Some((name, bone, position, rotation)) = vrchat_pose(message) {
-                    self.sample(ingress, at, name, Some(bone), position, rotation)?;
-                }
-                Ok(())
-            }),
+            OscBridgeMode::VrChat { .. } => {
+                let mut saw_pose = false;
+                walk_messages(packet, &mut |message| {
+                    if let Some((name, bone, position, rotation)) = vrchat_pose(message) {
+                        saw_pose = true;
+                        self.sample(ingress, at, name, Some(bone), position, rotation)?;
+                    }
+                    Ok(())
+                })?;
+                Ok(saw_pose)
+            }
             OscBridgeMode::Vmc { .. } => {
                 let Some(mut frame) = self.vmc.take() else {
-                    return Ok(());
+                    return Ok(false);
                 };
                 // Only accepted transforms keep this sender's session alive.
                 let mut touched = false;
@@ -572,7 +658,7 @@ impl PosePeer {
                     }
                 }
                 self.vmc = Some(frame);
-                Ok(())
+                Ok(touched)
             }
         }
     }

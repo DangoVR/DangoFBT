@@ -256,6 +256,7 @@ pub(crate) struct World {
     sessions: BTreeMap<SessionId, Session>,
     inputs: BTreeMap<TrackerKey, TrackerInput>,
     overview_revision: Revision,
+    urgent_overview_revision: Revision,
     accepted_revision: Revision,
     durable_revision: Revision,
     save_revision: Revision,
@@ -279,6 +280,7 @@ pub(crate) struct World {
     bvh_active: bool,
     next_watchdog: Option<MonoTime>,
     checklist: TrackingChecklist,
+    host_checklist: crate::HostChecklistFacts,
     resets: ResetsManager,
     last_full_reset: Option<MonoTime>,
     mounting_available: bool,
@@ -310,6 +312,7 @@ impl World {
             sessions: BTreeMap::new(),
             inputs: BTreeMap::new(),
             overview_revision: revision,
+            urgent_overview_revision: revision,
             accepted_revision: revision,
             durable_revision: revision,
             save_revision: revision,
@@ -337,6 +340,7 @@ impl World {
             bvh_active: false,
             next_watchdog: None,
             checklist: TrackingChecklist::default(),
+            host_checklist: crate::HostChecklistFacts::default(),
             resets: ResetsManager::default(),
             last_full_reset: None,
             mounting_available: false,
@@ -361,6 +365,9 @@ impl World {
     }
     pub(crate) const fn overview_revision(&self) -> Revision {
         self.overview_revision
+    }
+    pub(crate) const fn urgent_overview_revision(&self) -> Revision {
+        self.urgent_overview_revision
     }
     pub(crate) const fn profile_epoch(&self) -> ProfileEpoch {
         self.epoch
@@ -391,6 +398,12 @@ impl World {
 
     fn changed(&mut self) -> Revision {
         self.overview_revision.0 += 1;
+        self.urgent_overview_revision = self.overview_revision;
+        self.overview_revision
+    }
+
+    fn telemetry_changed(&mut self) -> Revision {
+        self.overview_revision.0 += 1;
         self.overview_revision
     }
 
@@ -419,6 +432,7 @@ impl World {
                 if state.dongle.as_ref() != Some(dongle) {
                     let old = state.dongle.replace(dongle.clone());
                     self.overview_revision.0 += 1;
+                    self.urgent_overview_revision = self.overview_revision;
                     for &key in state.channels.values() {
                         let row = self
                             .trackers
@@ -491,12 +505,12 @@ impl World {
                     let next_battery_volts = volts.or(row.battery_volts);
                     let next_temp_c = temp_c.or(row.temp_c);
                     let next_rssi_dbm = rssi_dbm.or(row.rssi_dbm);
-                    if [row.battery_pct, row.battery_volts, row.temp_c].map(|v| v.map(f32::to_bits))
-                        != [next_battery_pct, next_battery_volts, next_temp_c]
-                            .map(|v| v.map(f32::to_bits))
-                        || row.rssi_dbm != next_rssi_dbm
+                    if opt_f32_changed(row.battery_pct, next_battery_pct, 0.005)
+                        || opt_f32_changed(row.battery_volts, next_battery_volts, 0.005)
+                        || opt_f32_changed(row.temp_c, next_temp_c, 0.05)
+                        || opt_i8_changed(row.rssi_dbm, next_rssi_dbm, 2)
                     {
-                        let revision = self.changed();
+                        let revision = self.telemetry_changed();
                         let row = self
                             .trackers
                             .telemetry_mut(key)
@@ -526,7 +540,7 @@ impl World {
                         || row.packets_received != Some(*received)
                         || row.packets_lost != Some(*lost)
                     {
-                        let revision = self.changed();
+                        let revision = self.telemetry_changed();
                         let row = self
                             .trackers
                             .telemetry_mut(key)
@@ -548,7 +562,7 @@ impl World {
                     self.sync_status(key, solver);
                     let row = self.trackers.get(key).expect("registered ping tracker");
                     if row.ping_ms != Some(*rtt_ms) {
-                        let revision = self.changed();
+                        let revision = self.telemetry_changed();
                         let row = self
                             .trackers
                             .telemetry_mut(key)
@@ -568,7 +582,7 @@ impl World {
                     self.sync_status(key, solver);
                     let row = self.trackers.get(key).expect("registered runtime tracker");
                     if row.battery_runtime_us != *runtime_us {
-                        let revision = self.changed();
+                        let revision = self.telemetry_changed();
                         let row = self
                             .trackers
                             .telemetry_mut(key)
@@ -615,6 +629,7 @@ impl World {
                             *row.stay_aligned_locked = false;
                             *row.row_revision = revision;
                             self.overview_revision = revision;
+                            self.urgent_overview_revision = revision;
                         }
                     }
                 }
@@ -1136,16 +1151,18 @@ impl World {
         let accel_mps2 = accel_mps2.or(row.accel_mps2);
         let position_m = position_m.or(row.position_m);
         let mag_ut = mag_ut.or(row.mag_ut);
+        // Apply sub-visual display deadbands before advancing overview/row revisions so
+        // stationary IMU noise does not churn UI snapshots hundreds of times per second.
         if tps.is_some_and(|rate| rate != row.tps)
-            || stay_aligned_yaw_deg != row.stay_aligned_yaw_deg
-            || rotation_deg != row.rotation_deg
-            || rotation_xyzw != row.rotation_xyzw
-            || accel_mps2 != row.accel_mps2
-            || position_m != row.position_m
-            || mag_ut != row.mag_ut
+            || opt_f32_changed(row.stay_aligned_yaw_deg, stay_aligned_yaw_deg, 0.05)
+            || opt_array_changed(row.rotation_deg, rotation_deg, 0.05)
+            || opt_quat_changed(row.rotation_xyzw, rotation_xyzw, 5e-4)
+            || opt_array_changed(row.accel_mps2, accel_mps2, 0.05)
+            || opt_array_changed(row.position_m, position_m, 5e-4)
+            || opt_array_changed(row.mag_ut, mag_ut, 0.15)
             || stay_aligned_locked != row.stay_aligned_locked
         {
-            let revision = self.changed();
+            let revision = self.telemetry_changed();
             let row = self
                 .trackers
                 .telemetry_mut(key)
@@ -1219,35 +1236,102 @@ impl World {
         if latest.active_routes == routes && rows().eq(latest.driver_trackers.iter().copied()) {
             return;
         }
+        let hand_route_mask = slimevr_domain::ROUTE_DRIVER;
+        let prev_hands_routed = (latest.active_routes[Bone::LeftHand.index()]
+            | latest.active_routes[Bone::RightHand.index()])
+            & hand_route_mask
+            != 0;
+        let next_hands_routed = (routes[Bone::LeftHand.index()] | routes[Bone::RightHand.index()])
+            & hand_route_mask
+            != 0;
         let topology = BridgeTopology {
             topology_revision: Revision(latest.topology_revision.0 + 1),
             active_routes: routes,
             driver_trackers: rows().collect(),
         };
         self.topology.publish(topology.clone());
+        if prev_hands_routed != next_hands_routed {
+            self.changed();
+        }
         sink.on_effect(EngineEffect::TopologyChanged(topology));
     }
 
-    pub(crate) fn project_overview(&self) -> OverviewSnapshot {
+    pub(crate) fn evaluate_checklist(&self) -> crate::ChecklistSnapshot {
+        let driver_connected = self.connected(TransportOrigin::Driver);
+        let routes = &self.topology.latest().active_routes;
+        let public_refs: Option<Vec<Option<&str>>> = self
+            .host_checklist
+            .public_networks
+            .as_ref()
+            .map(|list| list.iter().map(|entry| entry.as_deref()).collect());
         let context = ChecklistContext {
-            steamvr_driver_connected: self.connected(TransportOrigin::Driver),
+            steamvr_driver_connected: driver_connected,
             can_do_mounting_reset: self.mounting_available,
-            ..ChecklistContext::default()
+            left_hand_routed_to_driver: routes[Bone::LeftHand.index()]
+                & slimevr_domain::ROUTE_DRIVER
+                != 0,
+            right_hand_routed_to_driver: routes[Bone::RightHand.index()]
+                & slimevr_domain::ROUTE_DRIVER
+                != 0,
+            osc_tracking_disabled_in_vrchat: self.host_checklist.osc_tracking_disabled_in_vrchat,
+            vrchat_settings_valid: self.host_checklist.vrchat_settings_valid,
+            public_networks: public_refs.as_deref(),
         };
-        let checklist_bits = self
+        let report = self
             .checklist
-            .evaluate(&self.trackers, &self.settings, context)
-            .pending_bits();
-        OverviewBuilder {
+            .evaluate(&self.trackers, &self.settings, context);
+        let mut enabled_bits = report
+            .steps
+            .iter()
+            .filter(|step| step.enabled)
+            .fold(0u32, |bits, step| bits | step.step.bit());
+        let mut pending_bits = report.pending_bits();
+        if self.host_checklist.desktop_steamvr_supported && self.settings.driver_enabled() {
+            enabled_bits |=
+                crate::CHECKLIST_STEAMVR_DISCONNECTED_BIT | crate::CHECKLIST_STANDABLE_INSTALLED_BIT;
+            if !driver_connected && !self.settings.checklist_step_muted("STEAMVR_DISCONNECTED") {
+                pending_bits |= crate::CHECKLIST_STEAMVR_DISCONNECTED_BIT;
+            }
+            if self.host_checklist.standable_installed
+                && !self.settings.checklist_step_muted("STANDABLE_INSTALLED")
+            {
+                pending_bits |= crate::CHECKLIST_STANDABLE_INSTALLED_BIT;
+            }
+        }
+        let affected_trackers = report
+            .steps
+            .into_iter()
+            .filter(|step| !step.affected_trackers.is_empty())
+            .map(|step| (step.step, step.affected_trackers.into_boxed_slice()))
+            .collect();
+        crate::ChecklistSnapshot {
+            enabled_bits,
+            pending_bits,
+            public_adapters: report.public_adapters,
+            affected_trackers,
+            steamvr_driver_connected: driver_connected,
+            steamvr_driver_installed: self.host_checklist.steamvr_driver_installed,
+            steamvr_driver_blocked: self.host_checklist.steamvr_driver_blocked,
+            steamvr_driver_enabled_in_steamvr: self
+                .host_checklist
+                .steamvr_driver_enabled_in_steamvr,
+            standable_installed: self.host_checklist.standable_installed,
+        }
+    }
+
+    pub(crate) fn project_overview(&self) -> (OverviewSnapshot, crate::ChecklistSnapshot) {
+        let checklist = self.evaluate_checklist();
+        let overview = OverviewBuilder {
             accepted_revision: self.accepted_revision,
             applied_revision: self.accepted_revision,
             durable_revision: self.durable_revision,
             profile_epoch: self.epoch,
             selected_settings_profile: &self.global.selected_settings_profile,
             selected_user_profile: &self.global.selected_user_profile,
-            checklist_bits,
+            checklist_bits: checklist.pending_bits,
         }
-        .build(&self.trackers, &self.dongles)
+        .build(&self.trackers, &self.dongles);
+        (overview, checklist)
     }
 
     fn observe_calibration(
@@ -1290,4 +1374,49 @@ fn configured_udp_disconnect(settings: &SettingsProfile) -> Duration {
     Duration::try_from_secs_f32(settings.udp_timeout_delay())
         .unwrap_or(Duration::from_secs(15))
         .max(UDP_TIMEOUT)
+}
+
+#[inline]
+fn opt_f32_changed(old: Option<f32>, new: Option<f32>, eps: f32) -> bool {
+    match (old, new) {
+        (None, None) => false,
+        (Some(a), Some(b)) => !b.is_finite() || (a - b).abs() >= eps,
+        _ => true,
+    }
+}
+
+#[inline]
+fn opt_i8_changed(old: Option<i8>, new: Option<i8>, eps: i8) -> bool {
+    match (old, new) {
+        (None, None) => false,
+        (Some(a), Some(b)) => (i16::from(a) - i16::from(b)).abs() >= i16::from(eps),
+        _ => true,
+    }
+}
+
+#[inline]
+fn opt_array_changed<const N: usize>(old: Option<[f32; N]>, new: Option<[f32; N]>, eps: f32) -> bool {
+    match (old, new) {
+        (None, None) => false,
+        (Some(a), Some(b)) => a
+            .iter()
+            .zip(b.iter())
+            .any(|(&x, &y)| !y.is_finite() || (x - y).abs() >= eps),
+        _ => true,
+    }
+}
+
+#[inline]
+fn opt_quat_changed(old: Option<[f32; 4]>, new: Option<[f32; 4]>, eps: f32) -> bool {
+    match (old, new) {
+        (None, None) => false,
+        (Some(a), Some(b)) => {
+            if b.iter().any(|v| !v.is_finite()) {
+                return true;
+            }
+            let dot = (a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3]).abs();
+            (1.0 - dot) >= eps
+        }
+        _ => true,
+    }
 }

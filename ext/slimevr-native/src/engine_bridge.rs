@@ -12,6 +12,8 @@ use slimevr_state::{DongleSummary, OverviewSnapshot, TrackerSummary};
 /// Maximum delivery rate of the overview stream, independent of the pose and rendering rates.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum OverviewRate {
+    /// At most 1 Hz roster/lifecycle checks when the window is minimized or hidden to tray.
+    Background,
     /// At most 10 Hz for ordinary use.
     #[default]
     Normal,
@@ -24,6 +26,7 @@ impl OverviewRate {
     #[must_use]
     pub const fn interval(self) -> Duration {
         match self {
+            Self::Background => Duration::from_secs(1),
             Self::Normal => Duration::from_millis(100),
             Self::Fast => Duration::from_nanos(1_000_000_000_u64.div_ceil(90)),
         }
@@ -149,6 +152,26 @@ fn tracker_changes<'snapshot>(
     (updated, removed)
 }
 
+fn has_background_change(snapshot: &OverviewSnapshot, previous: &OverviewSnapshot) -> bool {
+    OverviewRevisions::from(snapshot) != OverviewRevisions::from(previous)
+        || snapshot.profile_epoch != previous.profile_epoch
+        || snapshot.active_settings_profile != previous.active_settings_profile
+        || snapshot.active_user_profile != previous.active_user_profile
+        || snapshot.checklist_bits != previous.checklist_bits
+        || snapshot.dongles != previous.dongles
+        || snapshot.trackers.len() != previous.trackers.len()
+        || snapshot
+            .trackers
+            .iter()
+            .zip(&previous.trackers)
+            .any(|(a, b)| {
+                a.key != b.key
+                    || a.status != b.status
+                    || a.identity != b.identity
+                    || a.assigned_bone != b.assigned_bone
+            })
+}
+
 
 type OverviewCallback = dyn Fn(&OverviewDelta<'_>) + Send + Sync;
 
@@ -212,7 +235,7 @@ pub struct EngineBridge {
     subscribers: Arc<Mutex<Subscribers>>,
     rate: OverviewRate,
     last_polled: Option<Instant>,
-    previous: Option<OverviewSnapshot>,
+    previous: Option<(Option<Revision>, Arc<OverviewSnapshot>)>,
     pending: Vec<(Arc<Listener>, bool)>,
 }
 
@@ -277,6 +300,9 @@ impl EngineBridge {
     /// Sets the delivery cadence without resetting a subscriber's mirror.
     pub fn set_rate(&mut self, rate: OverviewRate) {
         self.rate = rate;
+        if let Source::Live(engine) = &self.source {
+            engine.set_ui_fast_overview(rate == OverviewRate::Fast);
+        }
     }
 
     /// Returns the configured delivery rate.
@@ -315,16 +341,21 @@ impl EngineBridge {
     /// Forces an immediate poll regardless of the normal cadence interval.
     pub fn poll_now(&mut self, now: Instant) -> usize {
         self.last_polled = None;
-        self.poll(now)
+        self.poll_internal(now, true)
     }
 
     /// Samples the latest snapshot if due and returns the number of callbacks delivered.
     ///
     /// Invoke on the UI scheduler with a monotonic clock. The bridge does not spawn threads.
     pub fn poll(&mut self, now: Instant) -> usize {
-        if self
-            .last_polled
-            .is_some_and(|last| now.saturating_duration_since(last) < self.rate.interval())
+        self.poll_internal(now, false)
+    }
+
+    fn poll_internal(&mut self, now: Instant, force: bool) -> usize {
+        if !force
+            && self
+                .last_polled
+                .is_some_and(|last| now.saturating_duration_since(last) < self.rate.interval())
             || self
                 .subscribers
                 .lock()
@@ -335,17 +366,50 @@ impl EngineBridge {
             return 0;
         }
         self.last_polled = Some(now);
-        let next = match &mut self.source {
-            Source::Live(engine) => Some(engine.latest_overview()),
-            Source::Offline(snapshot) => snapshot.take(),
+        let any_needs_initial = self
+            .subscribers
+            .lock()
+            .expect("overview subscription registry poisoned")
+            .entries
+            .values()
+            .any(|sub| sub.needs_initial);
+        let next: Option<(Option<Revision>, Arc<OverviewSnapshot>)> = match &mut self.source {
+            Source::Live(engine) => {
+                let (rev, snap) = engine.overview_with_revision();
+                if !any_needs_initial
+                    && let Some((prev_rev, prev_snap)) = self.previous.as_ref()
+                    && (*prev_rev == Some(rev)
+                        || (!force
+                            && self.rate == OverviewRate::Background
+                            && !has_background_change(&snap, prev_snap)))
+                {
+                    return 0;
+                }
+                Some((Some(rev), snap))
+            }
+            Source::Offline(snapshot) => {
+                if !any_needs_initial
+                    && !force
+                    && self.rate == OverviewRate::Background
+                    && let (Some(snap), Some((_, prev_snap))) =
+                        (snapshot.as_ref(), self.previous.as_ref())
+                    && !has_background_change(snap, prev_snap)
+                {
+                    return 0;
+                }
+                snapshot.take().map(|snap| (None, Arc::new(snap)))
+            }
         };
-        let (snapshot, delta) = if let Some(snapshot) = next.as_ref() {
+        let (snapshot, delta) = if let Some((_, snapshot)) = next.as_ref() {
             (
-                snapshot,
-                OverviewDelta::between(snapshot, self.previous.as_ref()),
+                snapshot.as_ref(),
+                OverviewDelta::between(
+                    snapshot.as_ref(),
+                    self.previous.as_ref().map(|(_, prev)| prev.as_ref()),
+                ),
             )
-        } else if let Some(snapshot) = self.previous.as_ref() {
-            (snapshot, OverviewDelta::default())
+        } else if let Some((_, snapshot)) = self.previous.as_ref() {
+            (snapshot.as_ref(), OverviewDelta::default())
         } else {
             return 0;
         };
@@ -588,5 +652,58 @@ mod tests {
             bridge.reset(ResetKind::Yaw),
             Err(CommandError::Precondition("no engine attached"))
         ));
+    }
+
+    #[test]
+    fn background_rate_suppresses_telemetry_churn_and_flushes_on_restore() {
+        let mut initial = snapshot(0);
+        initial.trackers = Box::new([tracker(0, 1)]);
+        let mut bridge = EngineBridge::offline(initial);
+        let delivered_revs = Arc::new(Mutex::new(Vec::new()));
+        let capture = Arc::clone(&delivered_revs);
+        let _token = bridge.subscribe(move |delta| {
+            capture.lock().unwrap().push((
+                delta.initial,
+                delta
+                    .updated_trackers
+                    .iter()
+                    .map(|t| (t.key.slot, t.row_revision.0, t.rotation_deg))
+                    .collect::<Vec<_>>(),
+            ));
+        });
+
+        let start = Instant::now();
+        assert_eq!(bridge.poll(start), 1);
+
+        // Minimize / hide window: switch to Background rate.
+        bridge.set_rate(OverviewRate::Background);
+
+        // Pure IMU telemetry churn (rotation/accel/tps bumping row_revision) is suppressed.
+        let mut moved = snapshot(0);
+        let mut moved_row = tracker(0, 2);
+        moved_row.rotation_deg = Some([12.0, 45.0, -8.0]);
+        moved_row.tps = 200;
+        moved.trackers = Box::new([moved_row]);
+        assert!(bridge.update_offline_overview(moved));
+        assert_eq!(bridge.poll(start + Duration::from_millis(200)), 0);
+        assert_eq!(bridge.poll(start + Duration::from_secs(2)), 0);
+        assert_eq!(delivered_revs.lock().unwrap().len(), 1);
+
+        // Restoring window switches back to Normal and flushes accumulated telemetry immediately.
+        bridge.set_rate(OverviewRate::Normal);
+        assert_eq!(bridge.poll_now(start + Duration::from_millis(2_100)), 1);
+        assert_eq!(
+            delivered_revs.lock().unwrap()[1],
+            (false, vec![(0, 2, Some([12.0, 45.0, -8.0]))])
+        );
+
+        // Roster changes (e.g. second tracker connecting while minimized) still deliver in Background.
+        bridge.set_rate(OverviewRate::Background);
+        let mut roster_change = snapshot(0);
+        roster_change.trackers = Box::new([tracker(0, 2), tracker(1, 1)]);
+        assert!(bridge.update_offline_overview(roster_change));
+        assert_eq!(bridge.poll(start + Duration::from_millis(3_200)), 1);
+        assert_eq!(delivered_revs.lock().unwrap()[2].1.len(), 1);
+        assert_eq!(delivered_revs.lock().unwrap()[2].1[0].0, 1);
     }
 }

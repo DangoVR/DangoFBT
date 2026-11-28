@@ -180,8 +180,8 @@ pub(crate) fn run_hid_watcher(ingress: IngressPort, control: Arc<Control>) {
                 }
             }
         }
-        if !control.is_stopping() {
-            thread::sleep(SCAN_INTERVAL);
+        if control.wait_stopping(SCAN_INTERVAL) {
+            break;
         }
     }
 

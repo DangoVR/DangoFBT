@@ -814,6 +814,200 @@ fn relaxed_pose_recordings_keep_their_terminal_result_until_the_next_start() {
     assert!(matches!(third.phase, Failed(Some(_))));
 }
 
+#[test]
+fn sample_deadband_suppresses_stationary_noise_while_publishing_real_motion() {
+    let mut core = engine();
+    let mut out = Collect::default();
+    let mut ring = AdmissionRing::new(16, 4);
+    let tracker = channel(1, 0);
+    admit(&mut ring, 0, open(tracker, TransportOrigin::HidV3));
+    admit(
+        &mut ring,
+        0,
+        registered(
+            tracker,
+            HardwareTrackerId::HidRadioV3 {
+                hardware_id: [9; 8],
+            },
+            None,
+        ),
+    );
+    let push_sample = |ring: &mut AdmissionRing, at: u64, deg: f32, acc: f32| {
+        let rot = Rotation::<WorldSpace, WorldSpace>::from_euler_yxz(0.0, deg.to_radians(), 0.0);
+        admit(
+            ring,
+            at,
+            WorldInput::Ingress(IngressEvent::Sample {
+                channel: tracker,
+                sample: RawSample {
+                    captured_at: CaptureTime(ms(at)),
+                    pose_time: PoseTime(ms(at)),
+                    rotation: Some(RawRotation::from_wire_xyzw(rot.xyzw())),
+                    position: Some(slimevr_domain::Point::new(0.0, 1.0, 0.0)),
+                    accel_mps2: Some(Vector::new(acc, 0.0, 0.0)),
+                    mag_ut: Some(Vector::new(25.0, 0.0, 0.0)),
+                },
+            }),
+        );
+    };
+    push_sample(&mut ring, 10, 0.0, 0.0);
+    core.advance(ring.seal(ms(10)), &mut out);
+    let baseline_overview_rev = core.overview_revision();
+    let baseline_row_rev = core.project_overview().trackers[0].row_revision;
+
+    // Stationary sub-deadband noise within the same 1-second TPS window must not dirty overview.
+    push_sample(&mut ring, 20, 0.01, 0.005);
+    push_sample(&mut ring, 30, -0.02, -0.01);
+    core.advance(ring.seal(ms(30)), &mut out);
+    assert_eq!(core.overview_revision(), baseline_overview_rev);
+    assert_eq!(
+        core.project_overview().trackers[0].row_revision,
+        baseline_row_rev
+    );
+
+    // Real motion above the display deadband immediately advances both revisions.
+    push_sample(&mut ring, 40, 0.25, 0.05);
+    core.advance(ring.seal(ms(40)), &mut out);
+    assert!(core.overview_revision() > baseline_overview_rev);
+    assert!(core.project_overview().trackers[0].row_revision > baseline_row_rev);
+}
+
+#[test]
+fn host_checklist_facts_and_hand_driver_routing_drive_checklist_snapshot() {
+    use crate::{
+        AsyncOutcome, CHECKLIST_STANDABLE_INSTALLED_BIT, CHECKLIST_STEAMVR_DISCONNECTED_BIT,
+        HostChecklistFacts,
+    };
+    use slimevr_domain::RoutingOutput;
+    use slimevr_state::ChecklistStep;
+
+    let mut core = engine();
+    let mut out = Collect::default();
+    let mut ring = AdmissionRing::new(32, 8);
+
+    // Enable VRChat OSC so VRCHAT_OSC_TRACKING_DISABLED becomes eligible.
+    admit(
+        &mut ring,
+        1,
+        command(
+            1,
+            Command::SetEngineSetting {
+                key: "vrcEnabled".into(),
+                json: "true".into(),
+            },
+        ),
+    );
+    admit(
+        &mut ring,
+        2,
+        command(
+            2,
+            Command::SetEngineSetting {
+                key: "automaticRouting".into(),
+                json: "false".into(),
+            },
+        ),
+    );
+    core.advance(ring.seal(ms(2)), &mut out);
+    let epoch = core.project_overview().profile_epoch;
+
+    let facts = HostChecklistFacts {
+        public_networks: Some(Box::new([Some("Airport Wi-Fi".into()), None])),
+        vrchat_settings_valid: Some(false),
+        osc_tracking_disabled_in_vrchat: true,
+        desktop_steamvr_supported: true,
+        steamvr_driver_installed: true,
+        steamvr_driver_blocked: true,
+        steamvr_driver_enabled_in_steamvr: false,
+        standable_installed: true,
+    };
+    admit(
+        &mut ring,
+        3,
+        WorldInput::AsyncCompleted(AsyncOutcome::HostChecklistUpdated(facts.clone())),
+    );
+    core.advance(ring.seal(ms(3)), &mut out);
+
+    let (overview, checklist) = core.project_overview_and_checklist();
+    assert_eq!(overview.checklist_bits, checklist.pending_bits);
+    assert_ne!(checklist.pending_bits & ChecklistStep::NetworkProfilePublic.bit(), 0);
+    assert_ne!(checklist.pending_bits & ChecklistStep::VrChatSettings.bit(), 0);
+    assert_ne!(
+        checklist.pending_bits & ChecklistStep::VrChatOscTrackingDisabled.bit(),
+        0
+    );
+    assert_ne!(checklist.pending_bits & CHECKLIST_STEAMVR_DISCONNECTED_BIT, 0);
+    assert_ne!(checklist.pending_bits & CHECKLIST_STANDABLE_INSTALLED_BIT, 0);
+    assert!(checklist.steamvr_driver_blocked);
+    assert!(checklist.standable_installed);
+    assert_eq!(
+        checklist.public_adapters.as_ref(),
+        &[Box::<str>::from("Airport Wi-Fi"), "[no name]".into()]
+    );
+
+    // Duplicate HostChecklistUpdated must be a no-op on overview_revision.
+    let rev_before = core.overview_revision();
+    admit(
+        &mut ring,
+        4,
+        WorldInput::AsyncCompleted(AsyncOutcome::HostChecklistUpdated(facts)),
+    );
+    core.advance(ring.seal(ms(4)), &mut out);
+    assert_eq!(core.overview_revision(), rev_before);
+
+    // Connect SteamVR driver + controller on RightHand + route LeftHand to Driver -> STEAMVR_HANDS_ENABLED pending.
+    let drv = channel(2, 0);
+    admit(&mut ring, 5, open(drv, TransportOrigin::Driver));
+    admit(
+        &mut ring,
+        5,
+        registered(
+            drv,
+            HardwareTrackerId::Driver {
+                hardware_id: "controller-r".into(),
+            },
+            None,
+        ),
+    );
+    core.advance(ring.seal(ms(5)), &mut out);
+    let drv_key = core.project_overview().trackers[0].key;
+    admit(
+        &mut ring,
+        6,
+        command(
+            3,
+            Command::AssignTracker {
+                tracker: drv_key,
+                epoch,
+                bone: Some(Bone::RightHand),
+            },
+        ),
+    );
+    admit(
+        &mut ring,
+        6,
+        command(
+            4,
+            Command::SetBoneRouting {
+                bones: Box::new([Bone::LeftHand]),
+                output: RoutingOutput::Driver,
+                enabled: true,
+                epoch,
+            },
+        ),
+    );
+    core.advance(ring.seal(ms(6)), &mut out);
+    let (_, after_driver) = core.project_overview_and_checklist();
+    assert_eq!(
+        after_driver.pending_bits & CHECKLIST_STEAMVR_DISCONNECTED_BIT,
+        0
+    );
+    assert_ne!(
+        after_driver.pending_bits & ChecklistStep::SteamVrHandsEnabled.bit(),
+        0
+    );
+}
+
 fn assert_frame_bits(left: &PoseFrame, right: &PoseFrame) {
     assert_eq!(left.sequence, right.sequence);
     assert_eq!(left.solved_at, right.solved_at);

@@ -31,7 +31,7 @@ export interface ProportionsFileOptions {
 export interface BodyProportionsManualPageProps extends CalibrationPageProps {
   proportions?: readonly ProportionMeasurement[] | null;
   heightMetres?: number | null;
-  skeletonSlot?: JSX.Element;
+  skeletonSlot?: JSX.Element | (() => JSX.Element);
   skeletonMesh?: boolean;
   onResetCamera?: () => void;
   onToggleSkeletonMesh?: () => void;
@@ -368,10 +368,11 @@ export function BodyProportionsManualPage(props: BodyProportionsManualPageProps)
               <Text class="text-sm font-bold tabular-nums text-foreground">{heightReadout()}</Text>
             </View>
           </View>
-          <View class="min-h-0 flex-1">{props.skeletonSlot}</View>
+          <View class="min-h-0 flex-1">{typeof props.skeletonSlot === "function" ? props.skeletonSlot() : props.skeletonSlot}</View>
           <View class="absolute bottom-3 right-3 flex-row items-center gap-1.5">
             <If when={props.onResetCamera}>
               <IconButton
+                testID="manual-reset-camera"
                 size="sm" variant="secondary" icon="camera" class="rounded-full bg-secondary/90"
                 accessibilityLabel={t("preview-reset_camera")}
                 tooltip={<Tooltip label={t("preview-reset_camera")} />}

@@ -80,11 +80,18 @@ export function ChecklistSidebarWidget(props: ChecklistSidebarWidgetProps) {
                       <If when={next()}>
                         <RichLocalizedText
                           class="text-sm text-muted-foreground"
-                          spans={props.store.tRich(row().step.description)}
+                          spans={props.store.tRich(row().step.description, row().step.descriptionArgs)}
                           externalLinks={checklistLinks}
                         />
                         <View class="flex-row flex-wrap items-start gap-1">
-                          <ChecklistFixButton store={props.store} router={props.router} step={row().step} primary />
+                          <ChecklistFixButton
+                            store={props.store}
+                            router={props.router}
+                            step={row().step}
+                            onEnableSteamVrDriver={props.onEnableSteamVrDriver}
+                            onDisableSteamVrHands={props.onDisableSteamVrHands}
+                            primary
+                          />
                           <If when={row().step.ignorable}>
                             <Button
                               testID={`checklist-sidebar-ignore-${row().step.id}`}

@@ -41,6 +41,10 @@ export interface HomePageProps {
   showBatteryVoltage?: boolean;
   /** Whether to display numeric RSSI/ping alongside packet loss. */
   showNumericSignal?: boolean;
+  /** Whether to show fractional degrees in the rotation column (developer mode). */
+  preciseRotation?: boolean;
+  /** Checklist warning highlight lookup for individual trackers. */
+  trackerWarningFor?: (key: TrackerKeyId) => import("../../store").TrackerChecklistWarning | undefined;
   /** Whether body mounting calibration also includes feet (hides separate Feet button when true). */
   resetMountingFeet?: boolean;
   /** Currently selected mounting calibration method. */
@@ -56,6 +60,8 @@ export interface HomePageProps {
   onWifiDeviceDecision?: (event: WifiDeviceDecision) => Promise<unknown> | void;
   /** Custom names and receiver associations from the device inventory. */
   trackerDetails?: TrackerDetailsLookup;
+  /** Whether the window surface is visible so motion highlights & background samplers pause when minimized. */
+  motionActive?: () => boolean;
 }
 
 function transportOf(tracker: TrackerSummary): Transport {
@@ -342,7 +348,7 @@ function ResetStrip(props: Pick<HomePageProps, "store" | "router" | "resetMounti
 
 export function HomePage(props: HomePageProps) {
   const layoutOverride = signal<TrackerLayout | null>(null);
-  const velocityTracker = createTrackerVelocityTracker(props.store);
+  const velocityTracker = createTrackerVelocityTracker(props.store, props.motionActive);
   const layout = () => layoutOverride() ?? props.defaultLayout ?? "table";
   const nextLayoutLabel = () => props.store.t(layout() === "table" ? "settings-home-list-layout-grid" : "settings-home-list-layout-table");
   const assignedOnly = () => props.trackerDisplay === "assigned";
@@ -449,7 +455,9 @@ export function HomePage(props: HomePageProps) {
             store={props.store} router={props.router} groups={groups()} layout={layout()}
             trackerDetails={props.trackerDetails} columns={props.columns}
             showBatteryVoltage={props.showBatteryVoltage} showNumericSignal={props.showNumericSignal}
-            velocityFor={velocityTracker.velocity}
+            preciseRotation={props.preciseRotation}
+            velocityFor={velocityTracker.velocity} warningFor={props.trackerWarningFor}
+            active={props.motionActive}
           />
         </If>
         <If when={(props.pendingWifiDevices?.length ?? 0) > 0}>

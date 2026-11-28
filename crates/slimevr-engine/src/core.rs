@@ -191,16 +191,54 @@ impl TrackingCore {
         }
     }
 
+    /// Aligns an eventless timer wakeup to the latest scheduled pose slot at or before `now`
+    /// so coarse OS condition-variable timers (such as Windows's 15.625 ms tick) do not starve
+    /// the 500 µs slot lateness window when no events arrived after that slot.
+    #[must_use]
+    pub fn snap_timer_horizon(&self, now: MonoTime) -> MonoTime {
+        let next = self.next_tick.as_duration().as_nanos();
+        let cur = now.as_duration().as_nanos();
+        if cur < next {
+            return now;
+        }
+        let step = self.interval.as_nanos();
+        let latest = next + ((cur - next) / step) * step;
+        let snapped = MonoTime::from_elapsed(duration_from_nanos(latest));
+        match self.last_horizon {
+            Some(prev) if snapped < prev => now,
+            _ => snapped,
+        }
+    }
+
     /// Watermark for [`crate::OverviewCoalescer::poll`].
     #[must_use]
     pub const fn overview_revision(&self) -> Revision {
         self.world.overview_revision()
     }
 
+    /// Watermark incremented on commands, saves, checklist updates, and roster/status changes
+    /// that bypass steady-state telemetry coalescing.
+    #[must_use]
+    pub const fn urgent_overview_revision(&self) -> Revision {
+        self.world.urgent_overview_revision()
+    }
+
     /// Projects a low-rate UI snapshot; no bone data crosses this boundary.
     #[must_use]
     pub fn project_overview(&self) -> OverviewSnapshot {
+        self.world.project_overview().0
+    }
+
+    /// Projects both the low-rate UI snapshot and rich checklist evaluation details in one pass.
+    #[must_use]
+    pub fn project_overview_and_checklist(&self) -> (OverviewSnapshot, crate::ChecklistSnapshot) {
         self.world.project_overview()
+    }
+
+    /// Evaluates rich checklist details at the current world state.
+    #[must_use]
+    pub fn checklist_snapshot(&self) -> crate::ChecklistSnapshot {
+        self.world.evaluate_checklist()
     }
 
     /// Current calibration jobs and physical tracker availability, without pose data.
@@ -262,5 +300,43 @@ mod tests {
         assert!(!core.solver.options.use_tracker_positions);
         assert_eq!(core.solver.options.prediction_strength, 0.9);
         assert_eq!(core.solver.options.upper_legs_twist, 0.2);
+    }
+
+    #[test]
+    fn snap_timer_horizon_prevents_coarse_os_timer_from_starving_idle_pose_slots() {
+        #[derive(Default)]
+        struct PoseTimes(Vec<Duration>);
+        impl EngineSink for PoseTimes {
+            fn on_pose_solved(&mut self, frame: &PoseFrame) {
+                self.0.push(frame.solved_at.0.as_duration());
+            }
+            fn on_bvh_frame(&mut self, _frame: &PoseFrame) {}
+            fn on_effect(&mut self, _effect: EngineEffect) {}
+        }
+
+        let mut core = TrackingCore::new(SkeletonSolver::new([BoneState::DEFAULT; BONE_COUNT]));
+        let mut sink = PoseTimes::default();
+        // Simulate Win32 15.625 ms timer wakeups oversleeping 0, 100, 200, and 300 ms slots
+        // by 2.3..12.5 ms (> 500 µs MAX_TICK_LATENESS) when no ingress events are pending.
+        for micros in [2_300_u64, 109_375, 203_125, 312_500] {
+            let raw = MonoTime::from_elapsed(Duration::from_micros(micros));
+            let horizon = core.snap_timer_horizon(raw);
+            core.advance(
+                SealedAdvance {
+                    horizon,
+                    events: &[],
+                },
+                &mut sink,
+            );
+        }
+        assert_eq!(
+            sink.0,
+            [
+                Duration::ZERO,
+                Duration::from_millis(100),
+                Duration::from_millis(200),
+                Duration::from_millis(300),
+            ]
+        );
     }
 }

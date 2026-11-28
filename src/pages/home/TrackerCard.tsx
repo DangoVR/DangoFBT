@@ -1,6 +1,15 @@
 import { computed, Text, View } from "nsh";
-import { trackerRoute, type AppRouter, type Bone, type EngineStore, type TrackerKeyId, type TrackerSummary, type Translate } from "../../store";
-import { Button, Icon, type IconTone } from "../../ui";
+import {
+  trackerRoute,
+  type AppRouter,
+  type Bone,
+  type EngineStore,
+  type TrackerChecklistWarning,
+  type TrackerKeyId,
+  type TrackerSummary,
+  type Translate,
+} from "../../store";
+import { Button, Icon, Tooltip, type IconTone } from "../../ui";
 import { trackerGlowStyle } from "./trackerVelocity";
 
 export interface TrackerDetails {
@@ -24,6 +33,7 @@ export interface TrackerCardProps {
   trackerKey: TrackerKeyId;
   trackerDetails?: TrackerDetailsLookup;
   velocity?: () => number;
+  warning?: () => TrackerChecklistWarning | undefined;
   showBatteryVoltage?: boolean;
   showNumericSignal?: boolean;
 }
@@ -76,7 +86,10 @@ export function formatBatteryRuntime(runtimeUs: number | null | undefined): stri
 }
 
 export function formatTrackerVector(vector: readonly [number, number, number] | null | undefined, digits: number) {
-  return vector?.map((value) => value.toFixed(digits)).join(" / ");
+  const zeroCutoff = 0.5 * 10 ** -digits;
+  return vector
+    ?.map((value) => (Math.abs(value) < zeroCutoff ? 0 : value).toFixed(digits))
+    .join(" / ");
 }
 
 export function formatPacketLoss(loss: number | null | undefined) {
@@ -98,7 +111,12 @@ export function formatPacketLossSummary(
 }
 
 /** The shared name and live connection state rendered by both tracker layouts. */
-export function TrackerIdentityCell(props: { tracker: TrackerSummary; details?: TrackerDetails; t: Translate }) {
+export function TrackerIdentityCell(props: {
+  tracker: TrackerSummary;
+  details?: TrackerDetails;
+  warning?: TrackerChecklistWarning;
+  t: Translate;
+}) {
   const name = computed(() => props.details?.name || (props.tracker.assignedBone
     ? trackerBoneLabel(props.t, props.tracker.assignedBone) : trackerName(props.tracker)));
   const status = computed(() => {
@@ -117,8 +135,22 @@ export function TrackerIdentityCell(props: { tracker: TrackerSummary; details?: 
 
   return (
     <View class="min-w-0 flex-1 flex-row items-center gap-2">
-      <View class="size-9 shrink-0 items-center justify-center rounded-md bg-primary/20">
+      <View class={`relative size-9 shrink-0 items-center justify-center rounded-md bg-primary/20 ${
+        props.warning ? "border-2 border-warning" : ""
+      }`}>
         <Icon name={props.tracker.assignedBone ? "bone" : "tracker"} size={20} tone="primary" />
+        <If when={props.warning}>
+          {(warn) => (
+            <View class="absolute -right-1.5 -bottom-1 rounded-full bg-card p-0.5">
+              <Icon
+                name="alert-triangle"
+                size={12}
+                tone="warning"
+                accessibilityLabel={props.t(warn().labelKey)}
+              />
+            </View>
+          )}
+        </If>
       </View>
       <View class="min-w-0 flex-1 gap-0.5">
         <Text class="truncate text-sm font-semibold text-foreground">{name()}</Text>
@@ -131,16 +163,15 @@ export function TrackerIdentityCell(props: { tracker: TrackerSummary; details?: 
   );
 }
 
-/** The card subscribes to its generation-scoped tracker row, not the full overview. */
+/**
+ * Compact Home card matching upstream `TrackerCard` (`TrackerSmol`): displays only
+ * low-rate status/battery/signal/Stay Aligned indicators so stationary IMU float noise
+ * never triggers full-window text layout & Direct2D redraws.
+ */
 export function TrackerCard(props: TrackerCardProps) {
   const tracker = () => props.store.tracker(props.trackerKey);
   const details = computed(() => props.trackerDetails?.(props.trackerKey));
-  const rotation = () => formatTrackerVector(tracker()?.rotationDeg ?? details()?.rotationDeg, 1);
-  const acceleration = () => formatTrackerVector(tracker()?.accelMps2 ?? details()?.accelerationMps2, 2);
-  const packetLoss = () => {
-    const row = tracker();
-    return formatPacketLossSummary(row?.packetLossPct ?? details()?.packetLoss, row?.packetsLost, row?.packetsReceived);
-  };
+  const warning = () => props.warning?.();
   const glow = computed(() => trackerGlowStyle(props.velocity?.() ?? 0));
 
   return (
@@ -150,12 +181,15 @@ export function TrackerCard(props: TrackerCardProps) {
           testID={`tracker-card-${props.trackerKey}`}
           role="link"
           variant="secondary"
-          class="min-h-24 flex-1 flex-col items-stretch gap-2 rounded-lg border border-transparent"
+          class={`min-h-20 flex-1 flex-col items-stretch gap-2 rounded-lg border ${
+            warning() ? "border-warning/80" : "border-transparent"
+          }`}
           style={glow()}
+          tooltip={warning() ? <Tooltip label={props.store.t(warning()!.labelKey)} /> : undefined}
           onPress={() => props.router.navigate(trackerRoute(row().key))}
         >
           <View class="flex-row items-center gap-2">
-            <TrackerIdentityCell tracker={row()} details={details()} t={props.store.t} />
+            <TrackerIdentityCell tracker={row()} details={details()} warning={warning()} t={props.store.t} />
             <Icon name="chevron-right" tone="muted-foreground" />
           </View>
           <View class="flex-row flex-wrap items-center gap-x-3 gap-y-1">
@@ -164,32 +198,25 @@ export function TrackerCard(props: TrackerCardProps) {
                 <Icon name={isTrackerCharging(row()) ? "zap" : "battery"} tone={batteryTone(row())} />
                 <Text class="text-xs tabular-nums text-muted-foreground">
                   {[
-                    trackerBatteryPercent(row()),
+                    (!isTrackerCharging(row()) && formatBatteryRuntime(row().batteryRuntimeUs)) || trackerBatteryPercent(row()),
+                    !isTrackerCharging(row()) && formatBatteryRuntime(row().batteryRuntimeUs) ? trackerBatteryPercent(row()) : null,
                     props.showBatteryVoltage !== false && row().batteryVolts != null ? `${row().batteryVolts?.toFixed(2)}V` : null,
                   ].filter(Boolean).join(" · ") || `${row().batteryVolts?.toFixed(2)}V`}
                 </Text>
               </View>
             </If>
-            <If when={row().rssiDbm != null || row().pingMs != null || packetLoss() != null}>
+            <If when={row().rssiDbm != null || row().pingMs != null}>
               <View class="flex-row items-center gap-1">
                 <Icon name="wifi" tone="success" />
-                <View>
-                  <If when={props.showNumericSignal !== false && (row().rssiDbm != null || row().pingMs != null)}>
-                    <Text class="text-xs tabular-nums text-muted-foreground">
-                      {[
-                        row().rssiDbm == null ? null : `${row().rssiDbm} dBm`,
-                        row().pingMs == null ? null : `${row().pingMs} ms`,
-                      ].filter(Boolean).join(" · ")}
-                    </Text>
-                  </If>
-                  <If when={packetLoss()}>
-                    {(loss) => <Text class="text-xs tabular-nums text-muted-foreground">{loss()}</Text>}
-                  </If>
-                </View>
+                <If when={props.showNumericSignal !== false}>
+                  <Text class="text-xs tabular-nums text-muted-foreground">
+                    {[
+                      row().rssiDbm == null ? null : `${row().rssiDbm} dBm`,
+                      row().pingMs == null ? null : `${row().pingMs} ms`,
+                    ].filter(Boolean).join(" · ")}
+                  </Text>
+                </If>
               </View>
-            </If>
-            <If when={row().tempC != null}>
-              <Text class="text-xs tabular-nums text-muted-foreground">{row().tempC?.toFixed(1)} °C</Text>
             </If>
             <If when={row().stayAlignedYawDeg != null || row().stayAlignedLocked}>
               <View class="flex-row items-center gap-1">
@@ -197,12 +224,6 @@ export function TrackerCard(props: TrackerCardProps) {
                   accessibilityLabel={props.store.t(row().stayAlignedLocked ? "tracker-stay_aligned-locked" : "tracker-table-column-stay_aligned")} />
                 <Text class="text-xs tabular-nums text-muted-foreground">{row().stayAlignedYawDeg?.toFixed(1) ?? "—"}{row().stayAlignedYawDeg == null ? "" : "°"}</Text>
               </View>
-            </If>
-            <If when={rotation()}>
-              {(value) => <Text class="text-xs tabular-nums text-muted-foreground">{props.store.t("tracker-table-column-rotation")}: {value()}</Text>}
-            </If>
-            <If when={acceleration()}>
-              {(value) => <Text class="text-xs tabular-nums text-muted-foreground">{props.store.t("tracker-table-column-linear-acceleration")}: {value()}</Text>}
             </If>
           </View>
         </Button>

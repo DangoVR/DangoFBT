@@ -4,7 +4,9 @@ import { SLIMEVR_FONTS, type SlimeFontId } from "../../themes/fonts";
 import {
   LOG_LEVELS,
   type LogEntry,
+  type LogFileItem,
   type LogLevel,
+  type LogOrigin,
   type ProfileKind,
   type RoutingMatrix,
   type RoutingOutput,
@@ -13,6 +15,7 @@ import {
   type SettingValues,
   type SettingsBackend,
   type Shortcut,
+  type VrcOscStatus,
   type VrcWarning,
 } from "./settingsBackend";
 
@@ -58,6 +61,10 @@ export interface NativeSettingsAdapter {
   getVrcWarnings?(): unknown;
   setVrcWarningMuted?(id: string, muted: boolean): unknown;
   getLogs?(): unknown;
+  clearLogs?(): void;
+  listLogFiles?(): unknown;
+  readLogFile?(fileId: string): unknown;
+  openLogsDirectory?(): void | Promise<void>;
   exportLogs?(minimumLevel: LogLevel | null): void | Promise<void>;
   logsActive?: () => boolean;
   warningsActive?: () => boolean;
@@ -103,6 +110,7 @@ interface EngineSettingsSnapshot {
   shortcuts?: readonly RawShortcut[];
   routing?: RoutingMatrix | null;
   driverBindings?: "connected" | "waiting" | "disabled" | "unavailable";
+  vrcOscStatus?: VrcOscStatus | null;
   vmcAvatar?: string | null;
 }
 
@@ -181,6 +189,16 @@ function parseVrcWarnings(raw: unknown, t: Translate): readonly VrcWarning[] | n
   return out;
 }
 
+function parseLogOrigin(rawOrigin: unknown, source: string): LogOrigin {
+  if (rawOrigin === "openvr_driver" || rawOrigin === "bindings_provider" || rawOrigin === "slimevr_server") {
+    return rawOrigin;
+  }
+  if (source === "openvr_driver" || source === "bindings_provider") {
+    return source;
+  }
+  return "slimevr_server";
+}
+
 function parseLogs(raw: unknown): readonly LogEntry[] {
   if (!Array.isArray(raw)) return [];
   const entries: LogEntry[] = [];
@@ -191,15 +209,34 @@ function parseLogs(raw: unknown): readonly LogEntry[] {
       ? obj.level as LogLevel
       : "info";
     if (typeof obj.id !== "string" || typeof obj.message !== "string") continue;
+    const source = typeof obj.source === "string" ? obj.source : "slimevr";
     entries.push({
       id: obj.id,
       timestamp: typeof obj.timestamp === "string" ? obj.timestamp : "",
-      source: typeof obj.source === "string" ? obj.source : "slimevr",
+      source,
+      origin: parseLogOrigin(obj.origin, source),
       level,
       message: obj.message,
     });
   }
   return entries;
+}
+
+function parseLogFiles(raw: unknown): readonly LogFileItem[] {
+  if (!Array.isArray(raw)) return [];
+  const out: LogFileItem[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const obj = item as Record<string, unknown>;
+    if (typeof obj.id !== "string" || typeof obj.name !== "string") continue;
+    out.push({
+      id: obj.id,
+      name: obj.name,
+      source: parseLogOrigin(obj.source, typeof obj.source === "string" ? obj.source : ""),
+      sizeBytes: typeof obj.sizeBytes === "number" && Number.isFinite(obj.sizeBytes) ? obj.sizeBytes : 0,
+    });
+  }
+  return out;
 }
 
 async function defaultPickVmcFile(
@@ -220,6 +257,7 @@ export function createNativeSettingsBackend(adapter: NativeSettingsAdapter): Set
   const preferences = signal(readPreferences(adapter.getPreferences()));
   const updated = signal<{ epoch: ProfileEpoch | null; snapshot: EngineSettingsSnapshot } | null>(null);
   const rawLogs = signal<readonly LogEntry[]>(adapter.getLogs ? parseLogs(adapter.getLogs()) : []);
+  const rawLogFiles = signal<readonly LogFileItem[]>(adapter.listLogFiles ? parseLogFiles(adapter.listLogFiles()) : []);
   const rawWarnings = signal<unknown>(adapter.getVrcWarnings ? adapter.getVrcWarnings() : undefined);
   let pendingVmcFile: { name: string; bytes: Uint8Array } | null = null;
   let startOnBootModified = false;
@@ -289,8 +327,12 @@ export function createNativeSettingsBackend(adapter: NativeSettingsAdapter): Set
       stop();
       if (!active) return;
       rawLogs.set(parseLogs(adapter.getLogs!()));
+      if (adapter.listLogFiles) rawLogFiles.set(parseLogFiles(adapter.listLogFiles()));
       timer = setInterval(() => {
-        if (!disposed) rawLogs.set(parseLogs(adapter.getLogs!()));
+        if (!disposed) {
+          rawLogs.set(parseLogs(adapter.getLogs!()));
+          if (adapter.listLogFiles) rawLogFiles.set(parseLogFiles(adapter.listLogFiles()));
+        }
       }, 500);
     });
     cleanup(() => {
@@ -393,6 +435,7 @@ export function createNativeSettingsBackend(adapter: NativeSettingsAdapter): Set
       applySnapshot(await adapter.setBoneRouting!(bones, output, enabled, epoch), epoch);
     }),
     driverBindings: () => engine().driverBindings ?? "unavailable",
+    vrcOscStatus: () => engine().vrcOscStatus ?? null,
     vmcAvatar: () => engine().vmcAvatar ?? null,
     pickVmcAvatar: adapter.setVmcAvatarGlb && (async (extensions) => {
       const picked = await (adapter.pickVmcAvatarFile ?? defaultPickVmcFile)(extensions);
@@ -450,9 +493,21 @@ export function createNativeSettingsBackend(adapter: NativeSettingsAdapter): Set
       await adapter.serialSetWifi!(port, ssid, password);
     }),
     logs: adapter.getLogs ? () => rawLogs() : undefined,
+    clearLogs: adapter.clearLogs && (async () => {
+      adapter.clearLogs!();
+      if (!disposed && adapter.getLogs) rawLogs.set(parseLogs(adapter.getLogs()));
+    }),
+    logFiles: adapter.listLogFiles ? () => rawLogFiles() : undefined,
+    readLogFile: adapter.readLogFile && (async (fileId) => parseLogs(await adapter.readLogFile!(fileId))),
+    openLogsDirectory: adapter.openLogsDirectory && (async () => {
+      await adapter.openLogsDirectory!();
+    }),
     exportLogs: adapter.exportLogs && (async (minimumLevel) => {
       await adapter.exportLogs!(minimumLevel);
-      if (!disposed && adapter.getLogs) rawLogs.set(parseLogs(adapter.getLogs()));
+      if (!disposed) {
+        if (adapter.getLogs) rawLogs.set(parseLogs(adapter.getLogs()));
+        if (adapter.listLogFiles) rawLogFiles.set(parseLogFiles(adapter.listLogFiles()));
+      }
     }),
     async openConfigDirectory() {
       await adapter.openConfigDirectory();

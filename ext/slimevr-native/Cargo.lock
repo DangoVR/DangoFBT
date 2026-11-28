@@ -2862,6 +2862,7 @@ dependencies = [
  "slimevr-solver",
  "slimevr-state",
  "slimevr-viewport",
+ "windows",
 ]
 
 [[package]]

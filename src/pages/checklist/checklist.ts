@@ -1,5 +1,17 @@
 import { signal } from "nsh";
-import { CHECKLIST_STEPS, type AppRouter, type ChecklistStepId, type EngineStore, type ResetKind, type RouteId } from "../../store";
+import {
+  CHECKLIST_STEPS,
+  trackerKeyId,
+  type AppRouter,
+  type ChecklistDetails,
+  type ChecklistStepId,
+  type EngineStore,
+  type FluentArgs,
+  type ResetKind,
+  type RouteId,
+  type TrackerChecklistWarning,
+  type TrackerKeyId,
+} from "../../store";
 
 export interface ChecklistProps {
   store: EngineStore;
@@ -7,41 +19,75 @@ export interface ChecklistProps {
   /** Mutes from the selected settings profile, expressed as protocol step IDs. */
   persistentMutedSteps?: () => ReadonlySet<ChecklistStepId>;
   onSetPersistentMute?: (step: ChecklistStepId, muted: boolean) => Promise<void>;
+  /** Rich host evaluation details (enabled bits, public network adapters, SteamVR/Standable, affected trackers). */
+  details?: () => ChecklistDetails | null;
+  /** Unblocks & enables the SlimeVR OpenVR driver in SteamVR and requests a SteamVR restart. */
+  onEnableSteamVrDriver?: () => Promise<void>;
+  /** Disables Driver output routing on LeftHand & RightHand (matches upstream SteamVRHandsEnabled). */
+  onDisableSteamVrHands?: () => Promise<void>;
 }
 
-type Fix = { label: string } & (
+export type ChecklistFix = { label: string } & (
   | { kind: "route"; route: RouteId }
   | { kind: "reset"; reset: ResetKind }
   | { kind: "system"; url: string }
+  | { kind: "enable-steamvr-driver" }
+  | { kind: "disable-steamvr-hands" }
 );
 
+type StepVisibility = "always" | "when-invalid";
+
 interface StepSpec {
+  bit: number;
+  visibility: StepVisibility;
   description?: string;
   instructions?: readonly string[];
   optional?: true;
   required?: true;
-  fix: Fix;
+  fix?: ChecklistFix;
 }
 
-type StepName = Exclude<keyof typeof CHECKLIST_STEPS, "UNKNOWN" | "STEAMVR_DISCONNECTED" | "STANDABLE_INSTALLED" | "FIRMWARE_UPDATE">;
+type StepName = Exclude<keyof typeof CHECKLIST_STEPS, "UNKNOWN" | "FIRMWARE_UPDATE">;
 
-// Bits are positions in slimevr_state::ChecklistStep::ALL, not protocol IDs.
+// Bits 0..11 match slimevr_state::ChecklistStep::ALL; bits 12..13 match desktop SteamVR/Standable in slimevr_engine.
+const STEAMVR_DISCONNECTED_BIT = 1 << 12;
+const STANDABLE_INSTALLED_BIT = 1 << 13;
+
 const orderedSteps = [
   ["NETWORK_PROFILE_PUBLIC", {
+    bit: 1 << 0,
+    visibility: "when-invalid",
     description: "tracking_checklist-NETWORK_PROFILE_PUBLIC-settings_desc",
     fix: { kind: "system", label: "tracking_checklist-NETWORK_PROFILE_PUBLIC-open", url: "ms-settings:network" },
   }],
+  ["STEAMVR_DISCONNECTED", {
+    bit: STEAMVR_DISCONNECTED_BIT,
+    visibility: "always",
+    fix: { kind: "system", label: "tracking_checklist-STEAMVR_DISCONNECTED-open", url: "steam://run/250820" },
+  }],
+  ["STANDABLE_INSTALLED", {
+    bit: STANDABLE_INSTALLED_BIT,
+    visibility: "when-invalid",
+  }],
   ["STEAMVR_HANDS_ENABLED", {
-    fix: { kind: "route", label: "settings-sidebar-routing", route: "/settings/routing" },
+    bit: 1 << 1,
+    visibility: "when-invalid",
+    fix: { kind: "disable-steamvr-hands", label: "tracking_checklist-STEAMVR_HANDS_ENABLED-go" },
   }],
   ["TRACKER_ERROR", {
+    bit: 1 << 2,
+    visibility: "when-invalid",
     required: true,
     fix: { kind: "route", label: "settings-sidebar-trackers", route: "/settings/trackers" },
   }],
   ["TRACKERS_REST_CALIBRATION", {
+    bit: 1 << 3,
+    visibility: "always",
     fix: { kind: "route", label: "settings-sidebar-trackers", route: "/settings/trackers" },
   }],
   ["FULL_RESET", {
+    bit: 1 << 4,
+    visibility: "always",
     required: true,
     instructions: [
       "onboarding-automatic_mounting-preparation-v2-step-0",
@@ -51,29 +97,43 @@ const orderedSteps = [
     fix: { kind: "reset", label: "reset-full", reset: { kind: "Full" } },
   }],
   ["MOUNTING_METHOD", {
+    bit: 1 << 5,
+    visibility: "when-invalid",
     required: true,
     fix: { kind: "route", label: "mounting_method-select", route: "/onboarding/mounting/choose" },
   }],
   ["MOUNTING_CALIBRATION", {
+    bit: 1 << 6,
+    visibility: "always",
     description: "tracking_checklist-MOUNTING_CALIBRATION-settings_desc",
     fix: { kind: "route", label: "reset-mounting", route: "/" },
   }],
   ["FEET_MOUNTING_CALIBRATION", {
+    bit: 1 << 7,
+    visibility: "always",
     description: "onboarding-automatic_mounting-mounting_reset-feet-step-0",
     instructions: ["onboarding-automatic_mounting-mounting_reset-feet-step-1"],
     fix: { kind: "reset", label: "reset-mounting-feet", reset: { kind: "MountingPose", parts: ["LeftFoot", "RightFoot"] } },
   }],
   ["UNASSIGNED_HMD", {
+    bit: 1 << 8,
+    visibility: "when-invalid",
     fix: { kind: "route", label: "onboarding-assign_trackers-title", route: "/onboarding/trackers-assign" },
   }],
   ["STAY_ALIGNED_CONFIGURED", {
+    bit: 1 << 9,
+    visibility: "when-invalid",
     optional: true,
     fix: { kind: "route", label: "tracking_checklist-STAY_ALIGNED_CONFIGURED-open", route: "/settings/stay-aligned" },
   }],
   ["VRCHAT_OSC_TRACKING_DISABLED", {
+    bit: 1 << 10,
+    visibility: "when-invalid",
     fix: { kind: "route", label: "tracking_checklist-VRCHAT_OSC_TRACKING_DISABLED-open", route: "/settings/osc/vrchat" },
   }],
   ["VRCHAT_SETTINGS", {
+    bit: 1 << 11,
+    visibility: "always",
     fix: { kind: "route", label: "tracking_checklist-VRCHAT_SETTINGS-open", route: "/settings/vrc-warnings" },
   }],
 ] satisfies readonly [StepName, StepSpec][];
@@ -81,18 +141,21 @@ const orderedSteps = [
 export interface ChecklistStepDefinition {
   id: ChecklistStepId;
   bit: number;
+  visibility: StepVisibility;
   title: string;
   description: string;
+  descriptionArgs?: FluentArgs;
   instructions?: readonly string[];
   optional: boolean;
   ignorable: boolean;
-  fix: Fix;
+  fix?: ChecklistFix;
 }
 
 export const checklistSteps: readonly ChecklistStepDefinition[] = orderedSteps.map(
-  ([name, spec]: [StepName, StepSpec], index) => ({
+  ([name, spec]: [StepName, StepSpec]) => ({
     id: CHECKLIST_STEPS[name],
-    bit: 1 << index,
+    bit: spec.bit,
+    visibility: spec.visibility,
     title: `tracking_checklist-${name}`,
     description: spec.description ?? `tracking_checklist-${name}-desc`,
     instructions: spec.instructions,
@@ -124,7 +187,51 @@ export interface ChecklistStepView {
   mute: ChecklistMute | null;
 }
 
+function resolveStepWithDetails(
+  base: ChecklistStepDefinition,
+  pending: boolean,
+  details: ChecklistDetails | null | undefined,
+): ChecklistStepDefinition {
+  if (!details || !pending) return base;
+  if (base.id === CHECKLIST_STEPS.NETWORK_PROFILE_PUBLIC && details.publicAdapters.length > 0) {
+    return {
+      ...base,
+      description: "tracking_checklist-NETWORK_PROFILE_PUBLIC-desc",
+      descriptionArgs: {
+        count: details.publicAdapters.length,
+        adapters: details.publicAdapters.join(", "),
+      },
+    };
+  }
+  if (base.id === CHECKLIST_STEPS.STEAMVR_DISCONNECTED) {
+    const { driverInstalled, driverBlockedBySafeMode, driverEnabled } = details.steamVr;
+    if (driverBlockedBySafeMode) {
+      return {
+        ...base,
+        description: "tracking_checklist-STEAMVR_DISCONNECTED-driver_blocked-desc",
+        fix: { kind: "enable-steamvr-driver", label: "tracking_checklist-STEAMVR_DISCONNECTED-enable" },
+      };
+    }
+    if (!driverEnabled) {
+      return {
+        ...base,
+        description: "tracking_checklist-STEAMVR_DISCONNECTED-driver_disabled-desc",
+        fix: { kind: "enable-steamvr-driver", label: "tracking_checklist-STEAMVR_DISCONNECTED-enable" },
+      };
+    }
+    if (!driverInstalled) {
+      return {
+        ...base,
+        description: "tracking_checklist-STEAMVR_DISCONNECTED-driver_not_installed-desc",
+        fix: undefined,
+      };
+    }
+  }
+  return base;
+}
+
 export function readChecklist(props: ChecklistProps) {
+  const details = props.details?.() ?? null;
   const bits = props.store.checklistBits();
   const checking = bits === 0 && props.store.acceptedRevision() === null;
   const session = sessionMuteBits().get(props.store) ?? 0;
@@ -135,13 +242,23 @@ export function readChecklist(props: ChecklistProps) {
   let warning: ChecklistStepView | undefined;
   let remaining = 0;
 
-  for (const step of checklistSteps) {
-    const mute = !step.ignorable ? null : persistent?.has(step.id) ? "persistent" : session & step.bit ? "session" : null;
-    const pending = (bits & step.bit) !== 0;
+  for (const baseStep of checklistSteps) {
+    const mute = !baseStep.ignorable ? null : persistent?.has(baseStep.id) ? "persistent" : session & baseStep.bit ? "session" : null;
+    const pending = (bits & baseStep.bit) !== 0;
+    const enabled = details
+      ? (details.enabledBits & baseStep.bit) !== 0
+      : pending || (baseStep.visibility === "always" && baseStep.id !== CHECKLIST_STEPS.STEAMVR_DISCONNECTED);
+
+    if (!enabled && !mute) continue;
+
+    const step = resolveStepWithDetails(baseStep, pending, details);
     const status = checking ? "checking" : !pending ? "clear" : step.optional ? "warning" : required ? "blocked" : "required";
     const row: ChecklistStepView = { step, status, mute };
     if (mute) {
       muted.push(row);
+      continue;
+    }
+    if (!checking && !pending && step.visibility === "when-invalid") {
       continue;
     }
     active.push(row);
@@ -151,9 +268,31 @@ export function readChecklist(props: ChecklistProps) {
     else required ??= row;
   }
 
-  return { active, muted, checking, remaining, next: required ?? warning, required: required !== undefined };
+  const highlightedTrackers = new Map<TrackerKeyId, TrackerChecklistWarning>();
+  if (required && details) {
+    const keys = details.affectedTrackers[String(required.step.id)];
+    if (keys) {
+      for (const k of keys) {
+        highlightedTrackers.set(trackerKeyId(k), {
+          stepId: required.step.id,
+          labelKey: required.step.title,
+        });
+      }
+    }
+  }
+
+  return {
+    active,
+    muted,
+    checking,
+    remaining,
+    next: required ?? warning,
+    required: required !== undefined,
+    highlightedTrackers,
+  };
 }
 
 export const checklistLinks = {
   OscTrackingLink: "https://docs.slimevr.dev/server/osc-information.html",
+  PublicFixLink: "https://docs.slimevr.dev/common-issues.html#network-profile-is-currently-set-to-public",
 };

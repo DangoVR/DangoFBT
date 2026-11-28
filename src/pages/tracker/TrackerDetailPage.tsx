@@ -55,7 +55,7 @@ export interface TrackerDetailPageProps<T> {
   router: AppRouter;
   source?: TrackerDetailSource<T>;
   charts: DiagnosticSlot<T>;
-  imuViewportSlot?: JSX.Element;
+  imuViewportSlot?: JSX.Element | (() => JSX.Element);
   onManualMounting?: (key: TrackerKey) => void;
 }
 
@@ -331,7 +331,7 @@ function TrackerDetails<T>(props: TrackerDetailPageProps<T>) {
                       />
                       <If when={showModelPreview()}>
                         <View class="h-52 w-full overflow-hidden rounded-lg bg-muted/60">
-                          {props.imuViewportSlot}
+                          {typeof props.imuViewportSlot === "function" ? props.imuViewportSlot() : props.imuViewportSlot}
                         </View>
                       </If>
                     </If>

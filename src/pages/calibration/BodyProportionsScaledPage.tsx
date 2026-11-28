@@ -19,7 +19,7 @@ export interface BodyProportionsScaledPageProps extends CalibrationPageProps {
   heightCalibration?: HeightCalibrationState | null;
   heightCalibrationAvailable?: boolean;
   customProportions?: boolean;
-  skeletonSlot?: JSX.Element;
+  skeletonSlot?: JSX.Element | (() => JSX.Element);
   skeletonMesh?: boolean;
   onResetCamera?: () => void;
   onToggleSkeletonMesh?: () => void;
@@ -158,7 +158,7 @@ export function BodyProportionsScaledPage(props: BodyProportionsScaledPageProps)
   return (
     <View testID="body-proportions-scaled" class="relative min-h-0 flex-1 bg-background">
       <If when={props.skeletonSlot} else={<View class="min-h-0 flex-1" />}>
-        <View class="min-h-0 flex-1">{props.skeletonSlot}</View>
+        <View class="min-h-0 flex-1">{typeof props.skeletonSlot === "function" ? props.skeletonSlot() : props.skeletonSlot}</View>
       </If>
 
       <View class="absolute left-4 right-4 top-4 flex-row items-start justify-between gap-3">
@@ -170,6 +170,7 @@ export function BodyProportionsScaledPage(props: BodyProportionsScaledPageProps)
         <View class="flex-row items-center gap-1.5">
           <If when={props.onResetCamera}>
             <IconButton
+              testID="scaled-reset-camera"
               size="sm" variant="secondary" icon="camera" class="rounded-full bg-secondary/90"
               accessibilityLabel={t("preview-reset_camera")}
               tooltip={<Tooltip label={t("preview-reset_camera")} />}
@@ -309,7 +310,7 @@ export function BodyProportionsScaledPage(props: BodyProportionsScaledPageProps)
               <If when={props.onBack}>
                 <Button size="sm" variant="ghost" icon="arrow-left" label={t("onboarding-previous_step")} onPress={() => goBack(props, "/onboarding/mounting/choose")} />
               </If>
-              <Button size="sm" variant="secondary" label={t("onboarding-user_height-manual-proportions")} onPress={() => props.router.navigate("/onboarding/body-proportions/manual")} />
+              <Button testID="scaled-manual-proportions" size="sm" variant="secondary" label={t("onboarding-user_height-manual-proportions")} onPress={() => props.router.navigate("/onboarding/body-proportions/manual")} />
               <Button size="sm" variant="ghost" label={t("calibration-proportions-autobone")} onPress={() => props.router.navigate("/onboarding/body-proportions/auto")} />
             </View>
             <View class="flex-row items-center gap-2">

@@ -7,7 +7,7 @@ export interface AutoMountingPageProps extends CalibrationPageProps {
   armsPose?: "Back" | "Forward" | "Side";
   mountingFeet?: boolean;
   countdownMs?: number;
-  skeletonSlot?: JSX.Element;
+  skeletonSlot?: JSX.Element | (() => JSX.Element);
 }
 
 const armInstruction = { Back: "back", Forward: "forward", Side: "tpose_up" } as const;
@@ -102,7 +102,7 @@ export function AutoMountingPage(props: AutoMountingPageProps) {
           </If>
         </View>
       </Card>
-      {props.skeletonSlot}
+      {typeof props.skeletonSlot === "function" ? props.skeletonSlot() : props.skeletonSlot}
       <Button class="self-start" icon="arrow-left" label={t("onboarding-previous_step")} onPress={() => { cancelCountdown(); goBack(props, "/onboarding/mounting/choose"); }} />
     </CalibrationLayout>
   );

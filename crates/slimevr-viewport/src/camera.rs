@@ -104,10 +104,16 @@ impl OrbitCamera {
             } else {
                 1.0 - 0.8_f32.powf(elapsed.as_secs_f32() * 60.0)
             };
-            self.follow_center = math::add(
+            let next = math::add(
                 self.follow_center,
                 math::scale(math::sub(desired, self.follow_center), weight),
             );
+            let rem = math::sub(desired, next);
+            self.follow_center = if rem[0] * rem[0] + rem[2] * rem[2] <= 2.5e-7 {
+                desired
+            } else {
+                next
+            };
         }
     }
 
@@ -393,5 +399,22 @@ mod tests {
             distance / 1.9,
         );
         assert_eq!(camera.target(), focus);
+    }
+
+    #[test]
+    fn follow_hmd_snaps_within_sub_millimeter_epsilon_and_stops_mutating() {
+        let mut camera = OrbitCamera::default();
+        camera.follow_hmd([0.0, 1.6, 0.0], Duration::from_millis(33));
+        let mut ticks = 0usize;
+        while camera.follow_center() != [1.0, 0.0, -0.5] {
+            let before = camera.clone();
+            camera.follow_hmd([1.0, 1.6, -0.5], Duration::from_millis(33));
+            assert_ne!(camera, before);
+            ticks += 1;
+            assert!(ticks <= 45, "camera damping did not snap within 45 frames");
+        }
+        let settled = camera.clone();
+        camera.follow_hmd([1.0, 1.6, -0.5], Duration::from_millis(33));
+        assert_eq!(camera, settled);
     }
 }

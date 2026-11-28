@@ -122,12 +122,38 @@ export interface SerialState {
 
 export const LOG_LEVELS = ["trace", "debug", "info", "warn", "error"] as const;
 export type LogLevel = (typeof LOG_LEVELS)[number];
+export type LogOrigin = "slimevr_server" | "openvr_driver" | "bindings_provider";
 export interface LogEntry {
   id: string;
   timestamp: string;
   source: string;
+  origin?: LogOrigin;
   level: LogLevel;
   message: string;
+}
+
+export interface LogFileItem {
+  readonly id: string;
+  readonly name: string;
+  readonly source: LogOrigin;
+  readonly sizeBytes: number;
+}
+
+export interface VrcOscStatus {
+  readonly enabled: boolean;
+  readonly inputState: "idle" | "ready" | "listening" | "error";
+  readonly inputPort: number | null;
+  readonly inputError: string | null;
+  readonly lastInputElapsedMs: number | null;
+  readonly trackingDataState: "unknown" | "not-sent" | "received";
+  readonly lastTrackingElapsedMs: number | null;
+  readonly outputState: "idle" | "ready" | "error";
+  readonly outputAddress: string | null;
+  readonly outputPort: number | null;
+  readonly targetSource: "manual" | "auto" | "none";
+  readonly lastFrameSentElapsedMs: number | null;
+  readonly oscqueryState: "disabled" | "searching" | "found" | "error";
+  readonly oscqueryPort: number | null;
 }
 
 export interface Shortcut {
@@ -154,6 +180,7 @@ export interface SettingsBackend {
   routing?: () => RoutingMatrix | null;
   setRouting?: (bones: readonly Bone[], output: RoutingOutput, enabled: boolean, epoch: ProfileEpoch | null) => Promise<void>;
   driverBindings?: () => "connected" | "waiting" | "disabled" | "unavailable";
+  vrcOscStatus?: () => VrcOscStatus | null;
   vmcAvatar?: () => string | null;
   pickVmcAvatar?: (extensions: readonly [".vrm", ".glb"]) => Promise<string | null>;
   setVmcAvatar?: (path: string | null, epoch: ProfileEpoch | null) => Promise<void>;
@@ -165,6 +192,10 @@ export interface SettingsBackend {
   sendSerialCommand?: (port: string, command: SerialCommand) => Promise<void>;
   sendSerialWifi?: (port: string, ssid: string, password: string) => Promise<void>;
   logs?: () => readonly LogEntry[];
+  clearLogs?: () => Promise<void> | void;
+  logFiles?: () => readonly LogFileItem[];
+  readLogFile?: (fileId: string) => Promise<readonly LogEntry[]>;
+  openLogsDirectory?: () => Promise<void>;
   exportLogs?: (minimumLevel: LogLevel | null) => Promise<void>;
   openConfigDirectory?: () => Promise<void>;
   readRawConfig?: () => Promise<string>;

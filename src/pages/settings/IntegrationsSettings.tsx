@@ -1,8 +1,8 @@
 import { computed, signal, Text, View } from "nsh";
 import type { AppRouter, Bone, Translate } from "../../store";
-import { Accordion, AccordionItem, Badge, Button, Checkbox, Switch, type Status } from "../../ui";
+import { Accordion, AccordionItem, Badge, Button, Card, Checkbox, RichLocalizedText, Switch, type Status } from "../../ui";
 import { createAction, createSettingsForm, SettingAddress, SettingNumber, SettingSwitch, SettingsError, SettingsGroup, type SettingsFormProps } from "./SettingsControls";
-import type { RoutingCell, RoutingMatrix, RoutingOutput } from "./settingsBackend";
+import type { RoutingCell, RoutingMatrix, RoutingOutput, VrcOscStatus } from "./settingsBackend";
 
 type IntegrationProps = SettingsFormProps & { router: AppRouter };
 type BoneRow = { id: string; labelKey: string; bones: readonly Bone[] };
@@ -138,12 +138,153 @@ export function DriverSettings(props: IntegrationProps) {
   );
 }
 
+const vrcOscLinks = {
+  OscTrackingLink: "https://docs.slimevr.dev/server/osc-information.html",
+};
+
+const vrcBadgeStatus: Record<string, Status> = {
+  listening: "ok",
+  ready: "ok",
+  found: "ok",
+  received: "ok",
+  searching: "info",
+  "not-sent": "warning",
+  error: "error",
+  idle: "disconnected",
+  disabled: "disconnected",
+  unknown: "disconnected",
+};
+
+function formatElapsedMs(ms: number | null | undefined): string | null {
+  if (ms == null || !Number.isFinite(ms)) return null;
+  if (ms < 1_000) return "< 1s";
+  const secs = Math.floor(ms / 1_000);
+  if (secs < 60) return `${secs}s`;
+  const mins = Math.floor(secs / 60);
+  return `${mins}m ${secs % 60}s`;
+}
+
+function VrchatOscStatusCard(props: { status: VrcOscStatus; t: Translate; tRich: IntegrationProps["store"]["tRich"] }) {
+  const t = props.t;
+  const inputElapsed = () => formatElapsedMs(props.status.lastInputElapsedMs);
+  const trackingElapsed = () => formatElapsedMs(props.status.lastTrackingElapsedMs);
+  const frameElapsed = () => formatElapsedMs(props.status.lastFrameSentElapsedMs);
+  const sourceLabel = () => props.status.targetSource === "auto"
+    ? t("settings-osc-vrchat-status-source-auto")
+    : props.status.targetSource === "manual"
+      ? t("settings-osc-vrchat-status-source-manual")
+      : "";
+
+  return (
+    <Card testID="vrc-osc-status-card" class="gap-2.5">
+      <Text role="header" class="text-sm font-semibold text-foreground">{t("settings-osc-vrchat-status-title")}</Text>
+
+      <View class="gap-1 border-t border-border pt-2">
+        <View class="flex-row items-center justify-between gap-2">
+          <Text class="text-sm font-medium text-foreground">{t("settings-osc-vrchat-status-input")}</Text>
+          <Badge
+            label={t(`settings-osc-vrchat-status-badge-${props.status.inputState}`)}
+            status={vrcBadgeStatus[props.status.inputState]}
+          />
+        </View>
+        <If when={props.status.inputState !== "idle"} else={(
+          <Text class="text-xs text-muted-foreground">{t("settings-osc-vrchat-status-input-idle")}</Text>
+        )}>
+          <If when={props.status.inputPort !== null}>
+            <Text class="text-xs text-muted-foreground">
+              {t("settings-osc-vrchat-status-input-listening", { port: String(props.status.inputPort) })}
+            </Text>
+          </If>
+          <If when={props.status.inputState === "error" && props.status.inputError} else={(
+            <Text class="text-xs text-muted-foreground">
+              {inputElapsed()
+                ? t("settings-osc-vrchat-status-input-last-data", { elapsed: inputElapsed()! })
+                : t("settings-osc-vrchat-status-input-no-data")}
+            </Text>
+          )}>
+            <Text class="text-xs text-destructive">{props.status.inputError}</Text>
+          </If>
+        </If>
+      </View>
+
+      <View class="gap-1 border-t border-border pt-2">
+        <View class="flex-row items-center justify-between gap-2">
+          <Text class="text-sm font-medium text-foreground">{t("settings-osc-vrchat-status-tracking")}</Text>
+          <Badge
+            label={t(`settings-osc-vrchat-status-badge-${props.status.trackingDataState}`)}
+            status={vrcBadgeStatus[props.status.trackingDataState]}
+          />
+        </View>
+        <If when={props.status.trackingDataState === "not-sent"} else={(
+          <Text class="text-xs text-muted-foreground">
+            {props.status.trackingDataState === "received" && trackingElapsed()
+              ? t("settings-osc-vrchat-status-tracking-received", { elapsed: trackingElapsed()! })
+              : t("settings-osc-vrchat-status-tracking-unknown")}
+          </Text>
+        )}>
+          <RichLocalizedText
+            class="text-xs text-muted-foreground"
+            spans={props.tRich("settings-osc-vrchat-status-tracking-disabled")}
+            externalLinks={vrcOscLinks}
+          />
+        </If>
+      </View>
+
+      <View class="gap-1 border-t border-border pt-2">
+        <View class="flex-row items-center justify-between gap-2">
+          <Text class="text-sm font-medium text-foreground">{t("settings-osc-vrchat-status-output")}</Text>
+          <Badge
+            label={t(`settings-osc-vrchat-status-badge-${props.status.outputState}`)}
+            status={vrcBadgeStatus[props.status.outputState]}
+          />
+        </View>
+        <If when={props.status.outputState !== "idle" && props.status.outputAddress && props.status.outputPort !== null} else={(
+          <Text class="text-xs text-muted-foreground">{t("settings-osc-vrchat-status-output-idle")}</Text>
+        )}>
+          <Text class="text-xs text-muted-foreground">
+            {t(props.status.outputState === "ready" ? "settings-osc-vrchat-status-output-sending" : "settings-osc-vrchat-status-output-target", {
+              address: props.status.outputAddress ?? "",
+              port: String(props.status.outputPort ?? ""),
+              source: sourceLabel(),
+            })}
+          </Text>
+          <Text class="text-xs text-muted-foreground">
+            {frameElapsed()
+              ? t("settings-osc-vrchat-status-output-last-frame", { elapsed: frameElapsed()! })
+              : t("settings-osc-vrchat-status-output-no-frame")}
+          </Text>
+        </If>
+      </View>
+
+      <View class="gap-1 border-t border-border pt-2">
+        <View class="flex-row items-center justify-between gap-2">
+          <Text class="text-sm font-medium text-foreground">{t("settings-osc-vrchat-status-oscquery")}</Text>
+          <Badge
+            label={t(`settings-osc-vrchat-status-badge-${props.status.oscqueryState}`)}
+            status={vrcBadgeStatus[props.status.oscqueryState]}
+          />
+        </View>
+        <Text class="text-xs text-muted-foreground">
+          {props.status.oscqueryState === "disabled"
+            ? t(props.status.enabled ? "settings-osc-vrchat-status-oscquery-manual" : "settings-osc-vrchat-status-oscquery-disabled")
+            : props.status.oscqueryPort !== null
+              ? t("settings-osc-vrchat-status-oscquery-advertising", { port: String(props.status.oscqueryPort) })
+              : t("settings-osc-vrchat-status-oscquery-searching")}
+        </Text>
+      </View>
+    </Card>
+  );
+}
+
 export function VrchatOscSettings(props: IntegrationProps) {
   const form = createSettingsForm(props);
   const t = props.store.t;
   const manualNetwork = () => form.value("vrcOscQuery") === false;
   return (
     <View class="gap-4">
+      <If when={props.settings?.vrcOscStatus?.()}>
+        {(status) => <VrchatOscStatusCard status={status()} t={t} tRich={props.store.tRich} />}
+      </If>
       <SettingsGroup title={t("settings-osc-vrchat")}>
         <SettingSwitch form={form} name="vrcEnabled" label={t("settings-osc-vrchat-enable")} />
         <SettingSwitch form={form} name="vrcSendToes" label={t("settings-osc-vrchat-send_toes")} />

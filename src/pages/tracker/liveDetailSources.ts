@@ -8,6 +8,7 @@ import { hardwareIdentifier, trackerDisplayName } from "./detailState";
 /** The overview supplies live readings; the native session owns saved device preferences. */
 export interface LiveDetailAdapter {
   store: EngineStore;
+  active?(): boolean;
   getDeviceMetadata(): unknown;
   renameDongle(dongleId: string, name: string | null): void | Promise<void>;
   renameTracker?(persistentId: string, name: string | null): void | Promise<void>;
@@ -21,11 +22,14 @@ const DONGLE_SAMPLE_MS = 100;
 const DONGLE_HISTORY_MS = 300_000;
 const RSSI_MINMAX_WINDOW_MS = 1000;
 
-function poll(update: () => void, intervalMs: number): Stop {
+function poll(update: () => void, intervalMs: number, active?: () => boolean): Stop {
   // Don't subscribe the enclosing route effect to a row while taking the first sample:
   // a row update would recreate the interval and discard its plot history.
   untracked(update);
-  const timer = setInterval(update, intervalMs);
+  const timer = setInterval(() => {
+    if (active && !active()) return;
+    update();
+  }, intervalMs);
   return () => clearInterval(timer);
 }
 
@@ -35,7 +39,7 @@ function detailFeed<K, S>(adapter: LiveDetailAdapter, snapshot: (key: K, metadat
   return {
     onDetails(key: K, publish: (value: S) => void): Stop {
       const update = (metadata: DeviceMetadata) => publish(snapshot(key, metadata));
-      const stop = poll(() => update(readMetadata()), 1000);
+      const stop = poll(() => update(readMetadata()), 1000, adapter.active);
       subscribers.add(update);
       return () => { stop(); subscribers.delete(update); };
     },
@@ -125,7 +129,7 @@ export function createLiveTrackerDetailSource(adapter: LiveDetailAdapter): Track
           rssiDbm: rssi(endMs, sample?.rssiDbm), lossPct: loss(endMs, percent(sample?.packetLossPct)),
           rotationDeg: rotation(endMs, sample?.rotationDeg), accelerationMps2: acceleration(endMs, sample?.accelMps2),
         });
-      }, TRACKER_SAMPLE_MS);
+      }, TRACKER_SAMPLE_MS, adapter.active);
     },
     rename: adapter.renameTracker && (async (key, name) => {
       const row = adapter.store.tracker(key);
@@ -314,7 +318,7 @@ export function createLiveDongleDetailSource(adapter: LiveDetailAdapter): Dongle
           gapLanes,
           trackers,
         });
-      }, DONGLE_SAMPLE_MS);
+      }, DONGLE_SAMPLE_MS, adapter.active);
     },
     async rename(id, name) {
       await adapter.renameDongle(id, name);

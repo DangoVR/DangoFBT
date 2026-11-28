@@ -372,7 +372,7 @@ impl DriverPeer {
                 return None;
             }
             self.last_pose_seq = pose.sequence;
-            let overview = engine.latest_overview();
+            let overview = engine.overview_snapshot();
             collect_bone_batteries(&overview, &mut self.last_bone_battery, &mut battery_updates);
             let mut outgoing = Vec::with_capacity(1 + battery_updates.len());
             outgoing.push(DriverOutgoing {
@@ -611,7 +611,7 @@ fn dispatch(requests: Requests<'_>, engine: &EngineHandle, version: WireVersion)
         };
     }
 
-    let overview = engine.latest_overview();
+    let overview = engine.overview_snapshot();
     engine.with_latest_pose(|pose| {
         let trackers = overview.trackers.iter().filter_map(|tracker| {
             let id = u16::try_from(tracker.key.slot).ok()?;

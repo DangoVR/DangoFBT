@@ -1,7 +1,7 @@
 import { cleanup, computed, effect, List, signal, Text, View } from "nsh";
-import { AlertDialog, Badge, Button, Select } from "../../ui";
+import { AlertDialog, Badge, Button, Card, Input, Select, Tabs } from "../../ui";
 import { createAction, createSettingsForm, SettingSwitch, SettingsError, SettingsField, SettingsGroup, type SettingsFormProps } from "./SettingsControls";
-import { LOG_LEVELS, type LogEntry, type LogLevel, type SerialCommand, type SerialState } from "./settingsBackend";
+import { LOG_LEVELS, type LogEntry, type LogFileItem, type LogLevel, type LogOrigin, type SerialCommand, type SerialState } from "./settingsBackend";
 
 const serialLabels: Record<SerialCommand, string> = {
   reboot: "settings-serial-reboot", "factory-reset": "settings-serial-factory_reset", calibrate: "settings-serial-calibrate",
@@ -96,50 +96,250 @@ export function SerialSettings(props: SettingsFormProps) {
 }
 
 const emptyLogs: readonly LogEntry[] = [];
+const emptyLogFiles: readonly LogFileItem[] = [];
+const LOG_ORIGINS: readonly LogOrigin[] = ["slimevr_server", "openvr_driver", "bindings_provider"];
+
+function formatFileSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KiB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MiB`;
+}
 
 export function LogsSettings(props: SettingsFormProps) {
   const action = createAction();
   const t = props.store.t;
+  const activeTab = signal<"live" | "files">("live");
+  const minimum = signal<LogLevel | null>(null);
+  const sourceFilter = signal<"all" | LogOrigin>("all");
+  const searchQuery = signal("");
+  const pausedSnapshot = signal<readonly LogEntry[] | null>(null);
+  const viewingFile = signal<{ file: LogFileItem; entries: readonly LogEntry[] } | null>(null);
+
+  const files = () => props.settings?.logFiles?.() ?? emptyLogFiles;
+  const tabs = computed(() => [
+    { value: "live" as const, label: t("settings-logs-tab-live") },
+    { value: "files" as const, label: t("settings-logs-tab-files", { count: files().length }) },
+  ]);
   const levels = computed(() => [
     { value: "all", title: t("settings-logs-level-all") },
     ...LOG_LEVELS.map((value) => ({ value, title: t(`settings-logs-level-${value}`) })),
   ]);
-  const minimum = signal<LogLevel | null>(null);
-  const entries = computed(() => {
-    const logs = props.settings?.logs?.() ?? emptyLogs;
-    const level = minimum();
-    return level === null ? logs : logs.filter((entry) => LOG_LEVELS.indexOf(entry.level) >= LOG_LEVELS.indexOf(level));
+  const sources = computed(() => [
+    { value: "all", title: t("settings-logs-source-all") },
+    ...LOG_ORIGINS.map((origin) => ({ value: origin, title: t(`settings-logs-source-${origin}`) })),
+  ]);
+
+  const baseEntries = computed(() => {
+    if (activeTab() === "files") {
+      return viewingFile()?.entries ?? emptyLogs;
+    }
+    return pausedSnapshot() ?? props.settings?.logs?.() ?? emptyLogs;
   });
+
+  const entries = computed(() => {
+    const logs = baseEntries();
+    const level = minimum();
+    const src = sourceFilter();
+    const needle = searchQuery().trim().toLowerCase();
+    return logs.filter((entry) => {
+      if (level !== null && LOG_LEVELS.indexOf(entry.level) < LOG_LEVELS.indexOf(level)) return false;
+      if (src !== "all" && (entry.origin ?? "slimevr_server") !== src) return false;
+      if (needle.length > 0) {
+        const hay = `${entry.source} ${entry.message}`.toLowerCase();
+        if (!hay.includes(needle)) return false;
+      }
+      return true;
+    });
+  });
+
+  function togglePause() {
+    if (pausedSnapshot() !== null) {
+      pausedSnapshot.set(null);
+    } else {
+      pausedSnapshot.set(props.settings?.logs?.() ?? emptyLogs);
+    }
+  }
+
+  function openLogFile(file: LogFileItem) {
+    const read = props.settings?.readLogFile;
+    if (!read) return;
+    void action.run(async () => {
+      const loaded = await read(file.id);
+      viewingFile.set({ file, entries: loaded });
+    });
+  }
+
   return (
     <View class="min-h-0 flex-1 gap-3">
-      <View class="flex-row flex-wrap items-center gap-2">
-        <Select class="w-40" items={levels()} value={minimum() ?? "all"} accessibilityLabel={t("settings-logs-level")}
-          onChange={({ value }) => minimum.set(LOG_LEVELS.find((level) => level === value) ?? null)} />
-        <Button variant="secondary" label={`${t("settings-logs-export-title")}…`} disabled={!props.settings?.exportLogs} busy={action.pending()}
-          onPress={() => {
-            const command = props.settings?.exportLogs;
-            const level = minimum();
-            if (command) void action.run(() => command(level));
-          }} />
+      <View class="flex-row flex-wrap items-center justify-between gap-2">
+        <If when={props.settings?.logFiles !== undefined}>
+          <Tabs
+            size="sm"
+            options={tabs()}
+            value={activeTab()}
+            onChange={({ value }) => {
+              activeTab.set(value);
+              if (value === "live") viewingFile.set(null);
+            }}
+          />
+        </If>
+        <View class="flex-row flex-wrap items-center gap-2">
+          <If when={props.settings?.openLogsDirectory !== undefined}>
+            <Button
+              size="sm"
+              variant="secondary"
+              label={t("settings-logs-open_folder")}
+              disabled={action.pending()}
+              onPress={() => {
+                const open = props.settings?.openLogsDirectory;
+                if (open) void action.run(open);
+              }}
+            />
+          </If>
+          <Button
+            size="sm"
+            variant="secondary"
+            label={`${t("settings-logs-export-title")}…`}
+            disabled={!props.settings?.exportLogs}
+            busy={action.pending()}
+            onPress={() => {
+              const command = props.settings?.exportLogs;
+              const level = minimum();
+              if (command) void action.run(() => command(level));
+            }}
+          />
+        </View>
       </View>
-      <If when={entries().length > 0} else={(
-        <Text class="text-sm text-muted-foreground">{t(props.settings?.logs ? "settings-logs-matches_empty" : "settings-logs-unavailable")}</Text>
-      )}>
-        <List each={entries()} keyExtractor={(entry) => entry.id} estimatedItemSize={58}
-          class="min-h-0 flex-1 border border-border" contentClass="px-2"
-          maintainVisibleContentPosition={{ autoscrollToBottomThreshold: 58 }}>
-          {(entry) => (
-            <View class="gap-1 border-b border-border py-2">
-              <View class="flex-row flex-wrap items-center gap-2">
-                <Badge label={t(`settings-logs-level-${entry().level}`)} status={entry().level === "error" ? "error" : entry().level === "warn" ? "warning" : undefined} />
-                <Text class="font-mono text-sm text-muted-foreground">{entry().timestamp}</Text>
-                <Text class="text-sm text-muted-foreground">{entry().source}</Text>
+
+      <If when={activeTab() === "live" || viewingFile() !== null}>
+        <View class="flex-row flex-wrap items-center gap-2">
+          <If when={viewingFile()}>
+            {(opened) => (
+              <Button
+                size="sm"
+                variant="ghost"
+                icon="arrow-left"
+                label={t("settings-logs-back")}
+                onPress={() => viewingFile.set(null)}
+              />
+            )}
+          </If>
+          <Select
+            size="sm"
+            class="w-40"
+            items={sources()}
+            value={sourceFilter()}
+            accessibilityLabel={t("settings-logs-sources")}
+            onChange={({ value }) => {
+              sourceFilter.set((LOG_ORIGINS.find((o) => o === value) ?? "all"));
+            }}
+          />
+          <Select
+            size="sm"
+            class="w-36"
+            items={levels()}
+            value={minimum() ?? "all"}
+            accessibilityLabel={t("settings-logs-level")}
+            onChange={({ value }) => minimum.set(LOG_LEVELS.find((level) => level === value) ?? null)}
+          />
+          <Input
+            size="sm"
+            class="min-w-44 flex-1"
+            value={searchQuery()}
+            placeholder={t("settings-logs-search")}
+            accessibilityLabel={t("settings-logs-search")}
+            onChange={({ value }) => searchQuery.set(value)}
+          />
+          <If when={activeTab() === "live"}>
+            <Button
+              size="sm"
+              variant="secondary"
+              icon={pausedSnapshot() !== null ? "play" : "pause"}
+              label={t(pausedSnapshot() !== null ? "settings-logs-resume" : "settings-logs-pause")}
+              onPress={togglePause}
+            />
+            <If when={props.settings?.clearLogs !== undefined}>
+              <Button
+                size="sm"
+                variant="ghost"
+                label={t("settings-logs-clear")}
+                disabled={action.pending()}
+                onPress={() => {
+                  pausedSnapshot.set(null);
+                  const clear = props.settings?.clearLogs;
+                  if (clear) void action.run(async () => { await clear(); });
+                }}
+              />
+            </If>
+          </If>
+        </View>
+
+        <View class="flex-row items-center justify-between gap-2">
+          <Badge
+            label={viewingFile()
+              ? t("settings-logs-viewing", { name: viewingFile()!.file.name })
+              : t(pausedSnapshot() !== null ? "settings-logs-status-paused" : "settings-logs-status-live")}
+            status={pausedSnapshot() !== null ? "warning" : "ok"}
+          />
+          <Text class="text-xs tabular-nums text-muted-foreground">
+            {entries().length === baseEntries().length
+              ? t("settings-logs-lines", { total: entries().length })
+              : t("settings-logs-lines-filtered", { shown: entries().length, total: baseEntries().length })}
+          </Text>
+        </View>
+
+        <If when={entries().length > 0} else={(
+          <Text class="text-sm text-muted-foreground">{t(props.settings?.logs ? "settings-logs-matches_empty" : "settings-logs-unavailable")}</Text>
+        )}>
+          <List each={entries()} keyExtractor={(entry) => entry.id} estimatedItemSize={58}
+            class="min-h-0 flex-1 border border-border" contentClass="px-2"
+            maintainVisibleContentPosition={{ autoscrollToBottomThreshold: 58 }}>
+            {(entry) => (
+              <View class="gap-1 border-b border-border py-2">
+                <View class="flex-row flex-wrap items-center gap-2">
+                  <Badge label={t(`settings-logs-level-${entry().level}`)} status={entry().level === "error" ? "error" : entry().level === "warn" ? "warning" : undefined} />
+                  <Text class="font-mono text-xs text-muted-foreground">{entry().timestamp}</Text>
+                  <Text class="text-xs font-medium text-muted-foreground">
+                    {entry().origin && entry().origin !== "slimevr_server"
+                      ? t(`settings-logs-source-${entry().origin}`)
+                      : entry().source}
+                  </Text>
+                </View>
+                <Text style={{ userSelect: "text" }} class="font-mono text-sm text-foreground">{entry().message}</Text>
               </View>
-              <Text style={{ userSelect: "text" }} class="font-mono text-sm text-foreground">{entry().message}</Text>
-            </View>
-          )}
-        </List>
+            )}
+          </List>
+        </If>
       </If>
+
+      <If when={activeTab() === "files" && viewingFile() === null}>
+        <If when={files().length > 0} else={(
+          <Text class="text-sm text-muted-foreground">{t("settings-logs-files-empty")}</Text>
+        )}>
+          <View class="gap-2">
+            <Each of={files()} key={(file) => file.id}>
+              {(file) => (
+                <Card class="flex-row flex-wrap items-center justify-between gap-2 py-2.5">
+                  <View class="min-w-0 flex-1 gap-0.5">
+                    <Text class="truncate font-mono text-sm font-medium text-foreground">{file().name}</Text>
+                    <Text class="text-xs text-muted-foreground">
+                      {t(`settings-logs-source-${file().source}`)} · {formatFileSize(file().sizeBytes)}
+                    </Text>
+                  </View>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    label={t("settings-logs-files-view")}
+                    disabled={!props.settings?.readLogFile || action.pending()}
+                    onPress={() => openLogFile(file())}
+                  />
+                </Card>
+              )}
+            </Each>
+          </View>
+        </If>
+      </If>
+
       <SettingsError message={action.error()} />
     </View>
   );

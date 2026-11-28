@@ -13,7 +13,7 @@ use slimevr_domain::{BONE_COUNT, Bone, BoneRegion, BoneState, HardwareTrackerId,
 use slimevr_host::{EngineHandle, TelemetrySample, TelemetryTopic};
 use slimevr_viewport::camera::OrbitCamera;
 use slimevr_viewport::frame::{RgbaFrame, ViewportTargetSpec, render_skeleton_preview_rgba_into};
-use slimevr_viewport::gpu_renderer::{GpuViewportRenderer, prewarm_gpu_background};
+use slimevr_viewport::gpu_renderer::GpuViewportRenderer;
 use slimevr_viewport::imu_scene::{ImuTelemetryView, build_imu_grid_into, build_imu_lines_into, imu_view_projection_matrix};
 use slimevr_viewport::skeleton_scene::{LineSegmentVertex, RigidPartInstance, build_skeleton_instances_into};
 use slimevr_viewport::{CameraPreset, ImuModelKind, SkeletonStyle, StagedSkeletonPose};
@@ -24,7 +24,7 @@ use gtk::prelude::{AccessibleExtManual, BoxExt, Cast, EventControllerExt, Gestur
 use crate::runtime_singleton::try_shared_engine_handle;
 use crate::viewport_presenter::{Generation, ViewportPresenter};
 
-const FRAME_INTERVAL: Duration = Duration::from_millis(16);
+const FRAME_INTERVAL: Duration = Duration::from_millis(33);
 const HEIGHT_REFRESH_INTERVAL: Duration = Duration::from_millis(250);
 const MIN_PREVIEW: f32 = 64.0;
 const MAX_PREVIEW: f32 = 2048.0;
@@ -38,7 +38,6 @@ type BufferPool = Arc<Mutex<[Option<Vec<u8>>; 3]>>;
 
 /// Registers the native GTK software viewport for NSH surfaces.
 pub fn register(components: &Components) {
-    prewarm_gpu_background();
     components.register(crate::VIEWPORT_COMPONENT, Rc::new(|cx| Box::new(SlimeViewportComponent::new(cx))));
 }
 
@@ -95,14 +94,15 @@ impl SlimeViewportComponent {
                     let Some(target) = preview_target(picture.width(), picture.height(), dpi_scale) else {
                         return ControlFlow::Continue;
                     };
-                    let (texture, backend) = {
+                    let (texture, advertised_backend) = {
                         let mut st = state.borrow_mut();
                         let tex = st.tick(target, Instant::now());
-                        (tex, st.backend_name())
+                        let adv = tex.is_some().then(|| st.advertise()).flatten();
+                        (tex, adv)
                     };
                     if let Some(texture) = texture {
                         picture.set_paintable(Some(&texture));
-                        if !std::mem::replace(&mut state.borrow_mut().advertised, true) {
+                        if let Some(backend) = advertised_backend {
                             cx.emit("availability", json!({ "backend": backend }));
                         }
                     }
@@ -161,7 +161,17 @@ impl NativeComponent for SlimeViewportComponent {
                     state.dirty = true;
                 }
             }
-            "paused" => state.paused = value.and_then(Value::as_bool).unwrap_or(false),
+            "paused" => {
+                let paused = value.and_then(Value::as_bool).unwrap_or(false);
+                let changed = std::mem::replace(&mut state.paused, paused) != paused;
+                if paused {
+                    if let Some(gpu) = &mut state.gpu {
+                        gpu.release_targets();
+                    }
+                } else if changed {
+                    state.dirty = true;
+                }
+            }
             "trackerKey" => {
                 let tracker = text.and_then(parse_tracker_key);
                 if tracker != state.tracker {
@@ -226,6 +236,34 @@ struct ImuSample {
     mag_ut: Option<[f32; 3]>,
 }
 
+impl ImuSample {
+    fn visually_matches(self, other: Self) -> bool {
+        let qdot = self.rotation_xyzw[0] * other.rotation_xyzw[0]
+            + self.rotation_xyzw[1] * other.rotation_xyzw[1]
+            + self.rotation_xyzw[2] * other.rotation_xyzw[2]
+            + self.rotation_xyzw[3] * other.rotation_xyzw[3];
+        if qdot.abs() < 0.999_999_5 {
+            return false;
+        }
+        let da0 = self.accel_mps2[0] - other.accel_mps2[0];
+        let da1 = self.accel_mps2[1] - other.accel_mps2[1];
+        let da2 = self.accel_mps2[2] - other.accel_mps2[2];
+        if da0 * da0 + da1 * da1 + da2 * da2 > 4e-4 {
+            return false;
+        }
+        match (self.mag_ut, other.mag_ut) {
+            (None, None) => true,
+            (Some(a), Some(b)) => {
+                let dm0 = a[0] - b[0];
+                let dm1 = a[1] - b[1];
+                let dm2 = a[2] - b[2];
+                dm0 * dm0 + dm1 * dm1 + dm2 * dm2 <= 0.04
+            }
+            _ => false,
+        }
+    }
+}
+
 struct ViewportState {
     presenter: ViewportPresenter,
     generation: Option<Generation>,
@@ -249,6 +287,8 @@ struct ViewportState {
     frame: RgbaFrame,
     scratch: FrameScratch,
     gpu: Option<GpuViewportRenderer>,
+    gpu_failed: bool,
+    gpu_ready: Arc< std::sync::atomic::AtomicBool >,
 }
 
 impl ViewportState {
@@ -276,12 +316,47 @@ impl ViewportState {
             buffers: Arc::new(Mutex::new(std::array::from_fn(|_| Some(Vec::new())))),
             frame: RgbaFrame::default(),
             scratch: FrameScratch::new(),
-            gpu: GpuViewportRenderer::new_shared().ok(),
+            gpu: None,
+            gpu_failed: false,
+            gpu_ready: Arc::new(std::sync::atomic::AtomicBool::new(true)),
         }
     }
 
-    fn backend_name(&self) -> &'static str {
-        if self.gpu.is_some() { "gpu" } else { "projected-fallback" }
+    fn ensure_gpu(&mut self) {
+        if self.gpu.is_some() || self.gpu_failed {
+            return;
+        }
+        if !self.gpu_ready.swap(false, std::sync::atomic::Ordering::Acquire) {
+            return;
+        }
+        let flag = Arc::clone(&self.gpu_ready);
+        if let Some(result) = GpuViewportRenderer::try_new_shared_nonblocking(move || {
+            flag.store(true, std::sync::atomic::Ordering::Release);
+        }) {
+            self.gpu_ready.store(true, std::sync::atomic::Ordering::Release);
+            match result {
+                Ok(gpu) => {
+                    self.gpu = Some(gpu);
+                    self.dirty = true;
+                }
+                Err(_) => {
+                    self.gpu_failed = true;
+                }
+            }
+        }
+    }
+
+    fn advertise(&mut self) -> Option<&'static str> {
+        if self.gpu.is_none() && !self.gpu_failed {
+            return None;
+        }
+        if std::mem::replace(&mut self.advertised, true) {
+            None
+        } else if self.gpu.is_some() {
+            Some("gpu")
+        } else {
+            Some("projected-fallback")
+        }
     }
 
     fn set_preset(&mut self, preset: CameraPreset) {
@@ -315,10 +390,12 @@ impl ViewportState {
         if let Some(id) = self.generation.take() {
             self.presenter.detach_surface(id);
         }
+        self.gpu = None;
         self.last_tick = None;
     }
 
     fn tick(&mut self, target: ViewportTargetSpec, now: Instant) -> Option<gtk::gdk::MemoryTexture> {
+        self.ensure_gpu();
         let id = match self.generation {
             Some(id) if self.presenter.target(id) == Some(&target) => id,
             Some(id) => {
@@ -340,7 +417,7 @@ impl ViewportState {
                         .is_none_or(|last| now.duration_since(last) >= HEIGHT_REFRESH_INTERVAL)
                 {
                     self.last_height_refresh = Some(now);
-                    let height = (engine.persistent_snapshot().user().user_height / 0.936).clamp(0.5, 2.5);
+                    let height = (engine.user_eye_height() / 0.936).clamp(0.5, 2.5);
                     if (height - self.standing_height).abs() > 1e-3 {
                         self.standing_height = height;
                         self.dirty = true;
@@ -381,6 +458,10 @@ impl ViewportState {
                     .is_ok()
                 });
                 if !gpu_ok {
+                    if self.gpu.is_some() {
+                        self.gpu = None;
+                        self.gpu_failed = true;
+                    }
                     match preferences.skeleton_style {
                         SkeletonStyle::LineSegments => render_skeleton_preview_rgba_into(pose, &self.camera, target, &mut self.frame),
                         SkeletonStyle::RigidMesh => self.scratch.skeleton(pose, &self.camera, target, &mut self.frame),
@@ -403,9 +484,18 @@ impl ViewportState {
                         .is_ok()
                 });
                 if !gpu_ok {
+                    if self.gpu.is_some() {
+                        self.gpu = None;
+                        self.gpu_failed = true;
+                    }
                     self.scratch.imu(&telemetry, &self.camera, target, &mut self.frame);
                 }
             }
+        }
+        if self.paused
+            && let Some(gpu) = &mut self.gpu
+        {
+            gpu.release_targets();
         }
         let pixels = PooledPixels { bytes: std::mem::take(&mut self.frame.pixels), pool: self.buffers.clone() };
         if self.frame.width == 0 || self.frame.height == 0 {
@@ -433,13 +523,15 @@ impl ViewportState {
                 })
             });
             if let Some(rot) = rotation {
-                let next = Some(ImuSample {
+                let next = ImuSample {
                     rotation_xyzw: rot,
                     accel_mps2: row.accel_mps2.unwrap_or([0.0; 3]),
                     mag_ut: row.mag_ut,
-                });
-                let changed = self.imu_sample != next;
-                self.imu_sample = next;
+                };
+                let changed = !self.imu_sample.is_some_and(|prev| prev.visually_matches(next));
+                if changed {
+                    self.imu_sample = Some(next);
+                }
                 return changed || model_changed;
             }
             if model_changed {
@@ -451,9 +543,11 @@ impl ViewportState {
         let Some(TelemetrySample::Imu { accel, euler_deg, .. }) = self.imu_batch.last() else { return false };
         let [x, y, z] = euler_deg.map(f32::to_radians);
         let rotation = Rotation::<SensorSpace, WorldSpace>::from_euler_yxz(x, y, z);
-        let next = Some(ImuSample { rotation_xyzw: rotation.xyzw(), accel_mps2: *accel, mag_ut: None });
-        let changed = self.imu_sample != next;
-        self.imu_sample = next;
+        let next = ImuSample { rotation_xyzw: rotation.xyzw(), accel_mps2: *accel, mag_ut: None };
+        let changed = !self.imu_sample.is_some_and(|prev| prev.visually_matches(next));
+        if changed {
+            self.imu_sample = Some(next);
+        }
         changed
     }
 }

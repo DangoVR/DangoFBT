@@ -39,6 +39,27 @@ export function countConnectedTrackers(store: EngineStore): number {
   return connected;
 }
 
+/**
+ * Returns whether the desktop window surface is currently visible on screen
+ * (false when minimized to taskbar/Dock, hidden to tray, or moved to background
+ * after having entered foreground).
+ *
+ * Note: Under NSH 0.7.2 `<Window>` scenes on Linux GTK4, the hidden host surface
+ * never maps so `lifecycle()` stays `"background"` permanently; passing
+ * `sawForegroundLifecycle = false` until `lifecycle()` reports `"active"`/`"inactive"`
+ * relies on `WindowRef.state()` on Linux GTK4 while still honoring virtual-desktop
+ * cloaking, screen-lock, mobile backgrounding, and headless `setLifecycle` transitions.
+ */
+export function isWindowSurfaceVisible(
+  state: { readonly visible: boolean; readonly minimized: boolean } | null | undefined,
+  appLifecycle: "active" | "inactive" | "background" = "active",
+  sawForegroundLifecycle = true,
+): boolean {
+  if (state && (!state.visible || state.minimized)) return false;
+  if (appLifecycle === "background" && sawForegroundLifecycle) return false;
+  return true;
+}
+
 export interface DesktopIntegrationOptions {
   store: EngineStore;
   audio: SlimeAudioController;

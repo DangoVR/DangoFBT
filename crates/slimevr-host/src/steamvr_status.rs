@@ -1,0 +1,602 @@
+//! Desktop SteamVR process & HTTP driver-list inspection (`127.0.0.1:27062`).
+//!
+//! Matches upstream `dev.slimevr.desktop.steamvr` and `SteamVRCheckBehaviour`.
+
+use std::io::{Read, Write};
+use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, TcpStream};
+use std::time::Duration;
+
+/// Default local SteamVR web-helper address.
+pub const STEAMVR_WEB_ADDR: SocketAddr =
+    SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 27062));
+
+const CONNECT_TIMEOUT: Duration = Duration::from_millis(400);
+const IO_TIMEOUT: Duration = Duration::from_millis(600);
+const MAX_HTTP_BYTES: usize = 256 * 1024;
+
+/// Parsed SteamVR driver inspection result for SlimeVR and Standable.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SteamVrDriversReport {
+    pub slimevr_installed: bool,
+    pub slimevr_blocked_by_safe_mode: bool,
+    pub slimevr_enabled: bool,
+    pub standable_installed: bool,
+}
+
+impl Default for SteamVrDriversReport {
+    fn default() -> Self {
+        Self {
+            slimevr_installed: true,
+            slimevr_blocked_by_safe_mode: false,
+            slimevr_enabled: true,
+            standable_installed: false,
+        }
+    }
+}
+
+/// Checks whether the SteamVR server process (`vrserver` / `vrserver.exe`) is currently running.
+#[must_use]
+pub fn is_steamvr_process_running() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        linux_vrserver_running()
+    }
+    #[cfg(windows)]
+    {
+        windows_impl::vrserver_running()
+    }
+    #[cfg(not(any(target_os = "linux", windows)))]
+    {
+        false
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn linux_vrserver_running() -> bool {
+    let Ok(entries) = std::fs::read_dir("/proc") else {
+        return false;
+    };
+    let mut buf = [0u8; 32];
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name_str) = name.to_str() else {
+            continue;
+        };
+        if !name_str.bytes().all(|b| b.is_ascii_digit()) {
+            continue;
+        }
+        let comm_path = entry.path().join("comm");
+        let Ok(mut file) = std::fs::File::open(comm_path) else {
+            continue;
+        };
+        let Ok(n) = file.read(&mut buf) else {
+            continue;
+        };
+        if buf[..n].trim_ascii() == b"vrserver" {
+            return true;
+        }
+    }
+    false
+}
+
+#[cfg(windows)]
+mod windows_impl {
+    use std::ffi::c_void;
+
+    const TH32CS_SNAPPROCESS: u32 = 0x0000_0002;
+    const INVALID_HANDLE_VALUE: *mut c_void = -1isize as *mut c_void;
+    const MAX_PATH: usize = 260;
+
+    #[repr(C)]
+    struct ProcessEntry32W {
+        dw_size: u32,
+        cnt_usage: u32,
+        th32_process_id: u32,
+        th32_default_heap_id: usize,
+        th32_module_id: u32,
+        cnt_threads: u32,
+        th32_parent_process_id: u32,
+        pc_pri_class_base: i32,
+        dw_flags: u32,
+        sz_exe_file: [u16; MAX_PATH],
+    }
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn CreateToolhelp32Snapshot(flags: u32, th32_process_id: u32) -> *mut c_void;
+        fn Process32FirstW(snapshot: *mut c_void, lppe: *mut ProcessEntry32W) -> i32;
+        fn Process32NextW(snapshot: *mut c_void, lppe: *mut ProcessEntry32W) -> i32;
+        fn CloseHandle(object: *mut c_void) -> i32;
+    }
+
+    pub(super) fn vrserver_running() -> bool {
+        // SAFETY: CreateToolhelp32Snapshot with TH32CS_SNAPPROCESS takes no pointers.
+        let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
+        if snapshot.is_null() || snapshot == INVALID_HANDLE_VALUE {
+            return false;
+        }
+        let mut entry = ProcessEntry32W {
+            dw_size: std::mem::size_of::<ProcessEntry32W>() as u32,
+            cnt_usage: 0,
+            th32_process_id: 0,
+            th32_default_heap_id: 0,
+            th32_module_id: 0,
+            cnt_threads: 0,
+            th32_parent_process_id: 0,
+            pc_pri_class_base: 0,
+            dw_flags: 0,
+            sz_exe_file: [0; MAX_PATH],
+        };
+        let mut found = false;
+        // SAFETY: `snapshot` is a valid toolhelp handle and `entry.dw_size` is initialized.
+        let mut ok = unsafe { Process32FirstW(snapshot, &mut entry) };
+        while ok != 0 {
+            let nul = entry
+                .sz_exe_file
+                .iter()
+                .position(|&c| c == 0)
+                .unwrap_or(MAX_PATH);
+            if let Ok(name) = String::from_utf16(&entry.sz_exe_file[..nul])
+                && name.eq_ignore_ascii_case("vrserver.exe")
+            {
+                found = true;
+                break;
+            }
+            // SAFETY: `snapshot` and `entry` remain valid for iteration.
+            ok = unsafe { Process32NextW(snapshot, &mut entry) };
+        }
+        // SAFETY: `snapshot` is valid and closed once here.
+        unsafe {
+            CloseHandle(snapshot);
+        }
+        found
+    }
+}
+
+/// Fetches SteamVR's registered driver list from its local web helper.
+pub fn fetch_steamvr_drivers() -> Result<SteamVrDriversReport, String> {
+    fetch_steamvr_drivers_at(STEAMVR_WEB_ADDR)
+}
+
+/// Fetches SteamVR's registered driver list from `addr` (exposed for deterministic tests).
+pub fn fetch_steamvr_drivers_at(addr: SocketAddr) -> Result<SteamVrDriversReport, String> {
+    let (status, body) = http_request(addr, "GET", "/drivers/list.json", None)?;
+    if !(200..300).contains(&status) {
+        return Err(format!("SteamVR web server returned HTTP {status}"));
+    }
+    parse_driver_list_json(&body)
+}
+
+/// Unblocks and enables the `"slimevr"` driver via SteamVR's local web helper.
+pub fn enable_steamvr_driver() -> Result<(), String> {
+    enable_steamvr_driver_at(STEAMVR_WEB_ADDR, "slimevr")
+}
+
+/// Unblocks and enables `driver` against `addr` (exposed for deterministic tests).
+pub fn enable_steamvr_driver_at(addr: SocketAddr, driver: &str) -> Result<(), String> {
+    let escaped = json_escape(driver);
+    let unblock_body = format!(r#"{{"driver":"{escaped}"}}"#);
+    let (status, _) = http_request(addr, "POST", "/drivers/unblock", Some(&unblock_body))?;
+    if !(200..300).contains(&status) {
+        return Err(format!(
+            "failed to unblock SteamVR driver \"{driver}\" (HTTP {status})"
+        ));
+    }
+    let enable_body = format!(r#"{{"driver":"{escaped}","enable":true}}"#);
+    let (status, _) = http_request(addr, "POST", "/drivers/setenable", Some(&enable_body))?;
+    if !(200..300).contains(&status) {
+        return Err(format!(
+            "failed to enable SteamVR driver \"{driver}\" (HTTP {status})"
+        ));
+    }
+    Ok(())
+}
+
+fn http_request(
+    addr: SocketAddr,
+    method: &str,
+    path: &str,
+    body: Option<&str>,
+) -> Result<(u16, String), String> {
+    let mut stream = TcpStream::connect_timeout(&addr, CONNECT_TIMEOUT)
+        .map_err(|err| format!("connect {addr}: {err}"))?;
+    let _ = stream.set_read_timeout(Some(IO_TIMEOUT));
+    let _ = stream.set_write_timeout(Some(IO_TIMEOUT));
+
+    let payload = body.unwrap_or("");
+    let content_headers = if body.is_some() {
+        format!(
+            "Content-Type: application/json\r\nContent-Length: {}\r\n",
+            payload.len()
+        )
+    } else {
+        String::new()
+    };
+    let request = format!(
+        "{method} {path} HTTP/1.1\r\n\
+         Host: {addr}\r\n\
+         Referer: http://127.0.0.1:27062/dashboard/index.html\r\n\
+         {content_headers}\
+         Connection: close\r\n\r\n\
+         {payload}"
+    );
+    stream
+        .write_all(request.as_bytes())
+        .map_err(|err| format!("write {path}: {err}"))?;
+
+    let mut raw = Vec::with_capacity(2048);
+    let mut chunk = [0u8; 4096];
+    loop {
+        match stream.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(n) => {
+                if raw.len() + n > MAX_HTTP_BYTES {
+                    return Err("SteamVR HTTP response exceeded size cap".into());
+                }
+                raw.extend_from_slice(&chunk[..n]);
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(err) => return Err(format!("read {path}: {err}")),
+        }
+    }
+
+    let text = String::from_utf8_lossy(&raw);
+    let (head, rest) = text
+        .split_once("\r\n\r\n")
+        .ok_or_else(|| "malformed HTTP response from SteamVR".to_owned())?;
+    let mut lines = head.lines();
+    let status_line = lines.next().unwrap_or_default();
+    let status = status_line
+        .split_whitespace()
+        .nth(1)
+        .and_then(|code| code.parse::<u16>().ok())
+        .ok_or_else(|| format!("invalid HTTP status line: {status_line}"))?;
+    let is_chunked = lines.any(|line| {
+        line.split_once(':').is_some_and(|(k, v)| {
+            k.trim().eq_ignore_ascii_case("transfer-encoding")
+                && v.to_ascii_lowercase().contains("chunked")
+        })
+    });
+    let decoded = if is_chunked {
+        decode_chunked(rest)
+    } else {
+        rest.to_owned()
+    };
+    Ok((status, decoded))
+}
+
+fn decode_chunked(mut input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    while let Some((len_hex, after_len)) = input.split_once("\r\n") {
+        let len_str = len_hex.split(';').next().unwrap_or("").trim();
+        let Ok(len) = usize::from_str_radix(len_str, 16) else {
+            break;
+        };
+        if len == 0 || after_len.len() < len {
+            break;
+        }
+        out.push_str(&after_len[..len]);
+        input = after_len[len..].strip_prefix("\r\n").unwrap_or("");
+    }
+    out
+}
+
+pub(crate) fn json_escape(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for ch in input.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if c.is_control() => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// Minimal pure-std RFC 8259 parser for SteamVR's `/drivers/list.json` schema.
+fn parse_driver_list_json(body: &str) -> Result<SteamVrDriversReport, String> {
+    let mut p = MiniJson::new(body);
+    let root = p
+        .parse_value(0)
+        .ok_or_else(|| "invalid SteamVR driver list JSON".to_owned())?;
+    let MiniVal::Object(fields) = root else {
+        return Err("SteamVR driver list root must be a JSON object".into());
+    };
+    let jsonid = fields
+        .iter()
+        .find(|(k, _)| k == "jsonid")
+        .and_then(|(_, v)| v.as_str());
+    if jsonid != Some("vr_driver_list") {
+        return Err("unexpected SteamVR driver list jsonid".into());
+    }
+    let drivers = fields
+        .iter()
+        .find(|(k, _)| k == "drivers")
+        .and_then(|(_, v)| match v {
+            MiniVal::Array(items) => Some(items.as_slice()),
+            _ => None,
+        })
+        .ok_or_else(|| "missing drivers array in SteamVR response".to_owned())?;
+
+    let find_driver = |target: &str| {
+        drivers.iter().find_map(|drv| {
+            let MiniVal::Object(obj) = drv else {
+                return None;
+            };
+            let manifest = obj.iter().find(|(k, _)| k == "manifest").and_then(|(_, v)| {
+                if let MiniVal::Object(m) = v {
+                    Some(m)
+                } else {
+                    None
+                }
+            })?;
+            let name = manifest
+                .iter()
+                .find(|(k, _)| k == "name")
+                .and_then(|(_, v)| v.as_str())?;
+            (name == target).then_some(obj)
+        })
+    };
+
+    let slimevr = find_driver("slimevr");
+    let standable = find_driver("standable");
+    let bool_field = |obj: &[(String, MiniVal)], key: &str, default: bool| {
+        obj.iter()
+            .find(|(k, _)| k == key)
+            .and_then(|(_, v)| v.as_bool())
+            .unwrap_or(default)
+    };
+    Ok(SteamVrDriversReport {
+        slimevr_installed: slimevr.is_some(),
+        slimevr_blocked_by_safe_mode: slimevr
+            .is_some_and(|obj| bool_field(obj, "blocked_by_safe_mode", false)),
+        slimevr_enabled: slimevr.is_none_or(|obj| bool_field(obj, "enabled", true)),
+        standable_installed: standable.is_some(),
+    })
+}
+
+enum MiniVal {
+    Null,
+    Bool(bool),
+    Number,
+    Str(String),
+    Array(Vec<Self>),
+    Object(Vec<(String, Self)>),
+}
+
+impl MiniVal {
+    fn as_str(&self) -> Option<&str> {
+        match self {
+            Self::Str(s) => Some(s),
+            _ => None,
+        }
+    }
+
+    fn as_bool(&self) -> Option<bool> {
+        match self {
+            Self::Bool(b) => Some(*b),
+            _ => None,
+        }
+    }
+}
+
+struct MiniJson<'a> {
+    bytes: &'a [u8],
+    pos: usize,
+}
+
+impl<'a> MiniJson<'a> {
+    fn new(text: &'a str) -> Self {
+        Self {
+            bytes: text.as_bytes(),
+            pos: 0,
+        }
+    }
+
+    fn ws(&mut self) {
+        while self
+            .bytes
+            .get(self.pos)
+            .is_some_and(|b| matches!(b, b' ' | b'\t' | b'\r' | b'\n'))
+        {
+            self.pos += 1;
+        }
+    }
+
+    fn parse_value(&mut self, depth: usize) -> Option<MiniVal> {
+        if depth > 32 {
+            return None;
+        }
+        self.ws();
+        match *self.bytes.get(self.pos)? {
+            b'"' => self.parse_string().map(MiniVal::Str),
+            b'{' => self.parse_object(depth + 1),
+            b'[' => self.parse_array(depth + 1),
+            b't' if self.bytes.get(self.pos..self.pos + 4) == Some(b"true") => {
+                self.pos += 4;
+                Some(MiniVal::Bool(true))
+            }
+            b'f' if self.bytes.get(self.pos..self.pos + 5) == Some(b"false") => {
+                self.pos += 5;
+                Some(MiniVal::Bool(false))
+            }
+            b'n' if self.bytes.get(self.pos..self.pos + 4) == Some(b"null") => {
+                self.pos += 4;
+                Some(MiniVal::Null)
+            }
+            b'-' | b'0'..=b'9' => {
+                while self
+                    .bytes
+                    .get(self.pos)
+                    .is_some_and(|b| matches!(b, b'-' | b'+' | b'.' | b'e' | b'E' | b'0'..=b'9'))
+                {
+                    self.pos += 1;
+                }
+                Some(MiniVal::Number)
+            }
+            _ => None,
+        }
+    }
+
+    fn parse_string(&mut self) -> Option<String> {
+        if self.bytes.get(self.pos) != Some(&b'"') {
+            return None;
+        }
+        self.pos += 1;
+        let mut out = String::new();
+        while let Some(&b) = self.bytes.get(self.pos) {
+            self.pos += 1;
+            match b {
+                b'"' => return Some(out),
+                b'\\' => {
+                    let esc = *self.bytes.get(self.pos)?;
+                    self.pos += 1;
+                    match esc {
+                        b'"' => out.push('"'),
+                        b'\\' => out.push('\\'),
+                        b'/' => out.push('/'),
+                        b'b' => out.push('\u{0008}'),
+                        b'f' => out.push('\u{000c}'),
+                        b'n' => out.push('\n'),
+                        b'r' => out.push('\r'),
+                        b't' => out.push('\t'),
+                        b'u' => {
+                            let hex = std::str::from_utf8(self.bytes.get(self.pos..self.pos + 4)?)
+                                .ok()?;
+                            let code = u32::from_str_radix(hex, 16).ok()?;
+                            self.pos += 4;
+                            out.push(char::from_u32(code).unwrap_or('\u{FFFD}'));
+                        }
+                        _ => return None,
+                    }
+                }
+                _ => {
+                    self.pos -= 1;
+                    let rest = std::str::from_utf8(&self.bytes[self.pos..]).ok()?;
+                    let ch = rest.chars().next()?;
+                    self.pos += ch.len_utf8();
+                    out.push(ch);
+                }
+            }
+        }
+        None
+    }
+
+    fn parse_array(&mut self, depth: usize) -> Option<MiniVal> {
+        self.pos += 1;
+        self.ws();
+        let mut items = Vec::new();
+        if self.bytes.get(self.pos) == Some(&b']') {
+            self.pos += 1;
+            return Some(MiniVal::Array(items));
+        }
+        loop {
+            items.push(self.parse_value(depth)?);
+            self.ws();
+            match *self.bytes.get(self.pos)? {
+                b',' => self.pos += 1,
+                b']' => {
+                    self.pos += 1;
+                    return Some(MiniVal::Array(items));
+                }
+                _ => return None,
+            }
+        }
+    }
+
+    fn parse_object(&mut self, depth: usize) -> Option<MiniVal> {
+        self.pos += 1;
+        self.ws();
+        let mut fields = Vec::new();
+        if self.bytes.get(self.pos) == Some(&b'}') {
+            self.pos += 1;
+            return Some(MiniVal::Object(fields));
+        }
+        loop {
+            self.ws();
+            let key = self.parse_string()?;
+            self.ws();
+            if self.bytes.get(self.pos) != Some(&b':') {
+                return None;
+            }
+            self.pos += 1;
+            let val = self.parse_value(depth)?;
+            fields.push((key, val));
+            self.ws();
+            match *self.bytes.get(self.pos)? {
+                b',' => self.pos += 1,
+                b'}' => {
+                    self.pos += 1;
+                    return Some(MiniVal::Object(fields));
+                }
+                _ => return None,
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::TcpListener;
+    use std::thread;
+
+    #[test]
+    fn parses_driver_list_and_posts_unblock_and_enable() {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        let server = thread::spawn(move || {
+            // 1. GET /drivers/list.json
+            let (mut s1, _) = listener.accept().unwrap();
+            let mut req1 = [0u8; 1024];
+            let n1 = s1.read(&mut req1).unwrap();
+            let req1_str = String::from_utf8_lossy(&req1[..n1]);
+            assert!(req1_str.starts_with("GET /drivers/list.json HTTP/1.1"));
+            assert!(req1_str.contains("Referer: http://127.0.0.1:27062/dashboard/index.html"));
+            let body = r#"{"jsonid":"vr_driver_list","drivers":[{"blocked_by_safe_mode":true,"enabled":false,"manifest":{"name":"slimevr","directory":"C:/slimevr"}},{"blocked_by_safe_mode":false,"enabled":true,"manifest":{"name":"standable","directory":"C:/standable"}}]}"#;
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            s1.write_all(resp.as_bytes()).unwrap();
+            drop(s1);
+
+            // 2. POST /drivers/unblock
+            let (mut s2, _) = listener.accept().unwrap();
+            let mut req2 = [0u8; 1024];
+            let n2 = s2.read(&mut req2).unwrap();
+            let req2_str = String::from_utf8_lossy(&req2[..n2]);
+            assert!(req2_str.starts_with("POST /drivers/unblock HTTP/1.1"));
+            assert!(req2_str.contains(r#"{"driver":"slimevr"}"#));
+            s2.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}").unwrap();
+            drop(s2);
+
+            // 3. POST /drivers/setenable
+            let (mut s3, _) = listener.accept().unwrap();
+            let mut req3 = [0u8; 1024];
+            let n3 = s3.read(&mut req3).unwrap();
+            let req3_str = String::from_utf8_lossy(&req3[..n3]);
+            assert!(req3_str.starts_with("POST /drivers/setenable HTTP/1.1"));
+            assert!(req3_str.contains(r#"{"driver":"slimevr","enable":true}"#));
+            s3.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}").unwrap();
+        });
+
+        let report = fetch_steamvr_drivers_at(addr).unwrap();
+        assert_eq!(
+            report,
+            SteamVrDriversReport {
+                slimevr_installed: true,
+                slimevr_blocked_by_safe_mode: true,
+                slimevr_enabled: false,
+                standable_installed: true,
+            }
+        );
+        enable_steamvr_driver_at(addr, "slimevr").unwrap();
+        server.join().unwrap();
+    }
+}

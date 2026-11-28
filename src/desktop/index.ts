@@ -10,6 +10,7 @@ export {
 export {
   countConnectedTrackers,
   formatNshShortcut,
+  isWindowSurfaceVisible,
   readStartOnBoot,
   setupDesktopIntegrations,
   syncStartOnBoot,

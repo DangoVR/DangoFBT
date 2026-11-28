@@ -127,6 +127,9 @@ impl ViewportPresenter {
     }
 
     /// Stages directly from the running host, dropping the engine borrow before returning.
+    ///
+    /// Returns `false` (while updating `sequence`) if all 61 rendered bones remain visually
+    /// indistinguishable from the previously staged pose, avoiding redundant GPU passes at rest.
     pub fn refresh_from_engine(
         &mut self,
         generation: Generation,
@@ -134,7 +137,7 @@ impl ViewportPresenter {
         engine: &EngineHandle,
     ) -> bool {
         self.refresh(generation, now, |staged| {
-            engine.with_latest_pose(|frame| stage_pose(staged, frame))
+            engine.with_latest_pose(|frame| stage_pose_if_visually_changed(staged, frame))
         })
     }
 
@@ -172,6 +175,30 @@ fn stage_pose(staged: &mut Option<StagedSkeletonPose>, pose: Option<&PoseFrame>)
     }
     *staged = pose.map(StagedSkeletonPose::from_pose_frame);
     true
+}
+
+fn stage_pose_if_visually_changed(
+    staged: &mut Option<StagedSkeletonPose>,
+    pose: Option<&PoseFrame>,
+) -> bool {
+    match (staged.as_mut(), pose) {
+        (None, None) => false,
+        (Some(prev), Some(next)) => {
+            if prev.sequence == next.sequence {
+                return false;
+            }
+            if prev.visually_matches_bones(&next.bones) {
+                prev.sequence = next.sequence;
+                return false;
+            }
+            *prev = StagedSkeletonPose::from_pose_frame(next);
+            true
+        }
+        (_, next) => {
+            *staged = next.map(StagedSkeletonPose::from_pose_frame);
+            true
+        }
+    }
 }
 
 #[cfg(test)]

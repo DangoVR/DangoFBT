@@ -3,11 +3,13 @@
 #![cfg_attr(not(windows), forbid(unsafe_code))]
 
 mod bridges;
+pub mod discord_rpc;
 pub mod esp_ota;
 pub mod firmware_manager;
 #[cfg(feature = "hid")]
 pub mod hid_hardware;
 pub mod hid_receiver;
+pub mod network_profile;
 mod oscquery_http;
 mod runtime;
 #[cfg(feature = "serial")]
@@ -15,6 +17,7 @@ pub mod serial_console;
 pub mod server_logs;
 mod solarxr_rpc;
 mod solarxr_ws;
+pub mod steamvr_status;
 mod udp_server;
 pub mod vrc_warnings;
 #[cfg(windows)]
@@ -23,6 +26,7 @@ mod windows_ipc;
 mod windows_serial;
 
 pub use bridges::desktop_ipc_socket_path;
+pub use discord_rpc::{DiscordActivity, DiscordPresenceClient, SLIMEVR_DISCORD_CLIENT_ID};
 pub use firmware_manager::{
     FirmwareJobSnapshot, FirmwareManager, FirmwareOtaTarget, FirmwareTargetInfo,
     FirmwareTargetMethod, FirmwareTransferStage, StagedFirmwareImage,
@@ -30,12 +34,16 @@ pub use firmware_manager::{
 pub use runtime::{
     CommandTicket, EngineHandle, HostOptions, IngressError, IngressPort, OverviewSubscription,
     PendingWifiDevice, RunningServer, TelemetrySample, TelemetryTopic, TopologySubscription,
-    TopologyUpdate, WIFI_DISCOVERY_WINDOW,
+    TopologyUpdate, VrchatOscStatusSnapshot, VrchatOscTrackingDataState, WIFI_DISCOVERY_WINDOW,
 };
-pub use server_logs::{LogEntry, LogLevel, ServerLogBuffer};
+pub use server_logs::{
+    LogEntry, LogFileInfo, LogLevel, ServerLogBuffer, list_log_files, read_log_file_tail,
+    read_log_file_tail_since,
+};
 pub use slimevr_engine::{
-    ACTIVE_TICK, CalibrationStatusSnapshot, IDLE_TICK, OverviewCadence, StayAlignedRecordingPhase,
-    StayAlignedRecordingState,
+    ACTIVE_TICK, CHECKLIST_STANDABLE_INSTALLED_BIT, CHECKLIST_STEAMVR_DISCONNECTED_BIT,
+    CalibrationStatusSnapshot, ChecklistSnapshot, IDLE_TICK, OverviewCadence,
+    StayAlignedRecordingPhase, StayAlignedRecordingState,
 };
 pub use vrc_warnings::{
     VrcAvatarMeasurementType, VrcConfigValues, VrcTrackerModel, VrcWarningKind, VrcWarningReport,

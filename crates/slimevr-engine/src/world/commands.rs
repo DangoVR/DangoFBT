@@ -937,6 +937,7 @@ impl World {
                 *row.stay_aligned_yaw_deg = yaw_deg;
                 *row.row_revision = revision;
                 self.overview_revision = revision;
+                self.urgent_overview_revision = revision;
             }
         }
         for bone in Bone::ALL {
@@ -984,6 +985,12 @@ impl World {
                     job: *job,
                     status: status.clone(),
                 });
+            }
+            AsyncOutcome::HostChecklistUpdated(facts) => {
+                if &self.host_checklist != facts {
+                    self.host_checklist = facts.clone();
+                    self.changed();
+                }
             }
         }
     }

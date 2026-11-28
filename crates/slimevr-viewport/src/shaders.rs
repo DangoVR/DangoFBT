@@ -57,8 +57,14 @@ fn vs_main(input: VertexIn) -> VertexOut {
     return out;
 }
 
-@fragment
-fn fs_main(input: VertexOut) -> @location(0) vec4<f32> {
+fn linear_to_srgb(c: vec3<f32>) -> vec3<f32> {
+    let clamped = clamp(c, vec3<f32>(0.0), vec3<f32>(1.0));
+    let lo = clamped * 12.92;
+    let hi = 1.055 * pow(clamped, vec3<f32>(1.0 / 2.4)) - vec3<f32>(0.055);
+    return select(hi, lo, clamped <= vec3<f32>(0.0031308));
+}
+
+fn shade_rigid(input: VertexOut) -> vec4<f32> {
     let normal = normalize(input.normal);
     let sky = vec3<f32>(0.7379104, 0.7912979, 1.0);
     let ground = vec3<f32>(0.01444384, 0.01680738, 0.04231141);
@@ -70,6 +76,18 @@ fn fs_main(input: VertexOut) -> @location(0) vec4<f32> {
     let texture_color = textureSample(base_texture, base_sampler, input.uv);
     return vec4<f32>(texture_color.rgb * (lambert * input.base.rgb + input.emissive),
                      texture_color.a * input.base.a);
+}
+
+@fragment
+fn fs_main(input: VertexOut) -> @location(0) vec4<f32> {
+    return shade_rigid(input);
+}
+
+@fragment
+fn fs_main_srgb_premul(input: VertexOut) -> @location(0) vec4<f32> {
+    let linear_rgba = shade_rigid(input);
+    let a = clamp(linear_rgba.a, 0.0, 1.0);
+    return vec4<f32>(linear_to_srgb(linear_rgba.rgb) * a, a);
 }
 ";
 
@@ -149,8 +167,14 @@ fn vs_main(line: Line, @builtin(vertex_index) vertex: u32) -> VertexOut {
     return out;
 }
 
-@fragment
-fn fs_main(input: VertexOut) -> @location(0) vec4<f32> {
+fn linear_to_srgb(c: vec3<f32>) -> vec3<f32> {
+    let clamped = clamp(c, vec3<f32>(0.0), vec3<f32>(1.0));
+    let lo = clamped * 12.92;
+    let hi = 1.055 * pow(clamped, vec3<f32>(1.0 / 2.4)) - vec3<f32>(0.055);
+    return select(hi, lo, clamped <= vec3<f32>(0.0031308));
+}
+
+fn shade_line(input: VertexOut) -> vec4<f32> {
     let x = clamp(input.local_px.x, 0.0, input.length_px);
     let distance_px = length(vec2<f32>(input.local_px.x - x, input.local_px.y));
     let half_w = max(camera.line_half_width, 0.5) * camera.scale_factor;
@@ -159,6 +183,18 @@ fn fs_main(input: VertexOut) -> @location(0) vec4<f32> {
     let weight = x / max(input.length_px, 0.0001);
     let color = mix(input.start_color, input.end_color, weight);
     return vec4<f32>(color.rgb, color.a * coverage);
+}
+
+@fragment
+fn fs_main(input: VertexOut) -> @location(0) vec4<f32> {
+    return shade_line(input);
+}
+
+@fragment
+fn fs_main_srgb_premul(input: VertexOut) -> @location(0) vec4<f32> {
+    let linear_rgba = shade_line(input);
+    let a = clamp(linear_rgba.a, 0.0, 1.0);
+    return vec4<f32>(linear_to_srgb(linear_rgba.rgb) * a, a);
 }
 ";
 
@@ -204,8 +240,14 @@ fn grid(world_xz: vec2<f32>, spacing: f32, pixel_width: f32) -> f32 {
     return 1.0 - min(min(distance_px.x, distance_px.y) / pixel_width, 1.0);
 }
 
-@fragment
-fn fs_main(input: VertexOut) -> @location(0) vec4<f32> {
+fn linear_to_srgb(c: vec3<f32>) -> vec3<f32> {
+    let clamped = clamp(c, vec3<f32>(0.0), vec3<f32>(1.0));
+    let lo = clamped * 12.92;
+    let hi = 1.055 * pow(clamped, vec3<f32>(1.0 / 2.4)) - vec3<f32>(0.055);
+    return select(hi, lo, clamped <= vec3<f32>(0.0031308));
+}
+
+fn shade_grid(input: VertexOut) -> vec4<f32> {
     let minor = grid(input.world_xz, 0.5, 1.45 * camera.scale_factor) * 0.82;
     let major = grid(input.world_xz, 1.0, 2.2 * camera.scale_factor);
     let distance_m = length(input.local_xz);
@@ -220,5 +262,17 @@ fn fs_main(input: VertexOut) -> @location(0) vec4<f32> {
     let line_alpha = max(minor * 0.28, major * 0.58);
     let alpha = max(ground_glow * 0.8 + line_alpha, center_glow * 0.25) * horizon;
     return vec4<f32>(color, min(alpha, 0.98));
+}
+
+@fragment
+fn fs_main(input: VertexOut) -> @location(0) vec4<f32> {
+    return shade_grid(input);
+}
+
+@fragment
+fn fs_main_srgb_premul(input: VertexOut) -> @location(0) vec4<f32> {
+    let linear_rgba = shade_grid(input);
+    let a = clamp(linear_rgba.a, 0.0, 1.0);
+    return vec4<f32>(linear_to_srgb(linear_rgba.rgb) * a, a);
 }
 ";

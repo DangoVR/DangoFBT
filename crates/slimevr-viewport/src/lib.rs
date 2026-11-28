@@ -14,6 +14,8 @@ pub mod gpu_renderer;
 pub mod imu_scene;
 pub mod shaders;
 pub mod skeleton_scene;
+#[cfg(feature = "gpu")]
+pub use wgpu;
 
 mod math;
 
@@ -62,5 +64,41 @@ impl StagedSkeletonPose {
             sequence: frame.sequence,
             bones: frame.bones,
         }
+    }
+
+    /// Returns true when all 61 rendered bone endpoints, lengths, and orientations
+    /// match `bones` within sub-pixel thresholds (~0.15 mm / ~0.05 deg).
+    #[must_use]
+    pub fn visually_matches_bones(&self, bones: &[BoneState; BONE_COUNT]) -> bool {
+        const POS_EPS_SQ: f32 = 2.25e-8;
+        const LEN_EPS: f32 = 1e-4;
+        const QUAT_DOT_MIN: f32 = 0.999_999_8;
+
+        for (a, b) in self.bones.iter().zip(bones.iter()) {
+            if (a.length.0 - b.length.0).abs() > LEN_EPS {
+                return false;
+            }
+            let dh = math::sub(a.head.0, b.head.0);
+            if math::dot(dh, dh) > POS_EPS_SQ {
+                return false;
+            }
+            let dt = math::sub(a.tail.0, b.tail.0);
+            if math::dot(dt, dt) > POS_EPS_SQ {
+                return false;
+            }
+            let qa = a.output_orientation.xyzw();
+            let qb = b.output_orientation.xyzw();
+            let qdot = qa[0] * qb[0] + qa[1] * qb[1] + qa[2] * qb[2] + qa[3] * qb[3];
+            if qdot.abs() < QUAT_DOT_MIN {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Returns true when two staged poses produce visually indistinguishable frames.
+    #[must_use]
+    pub fn visually_matches(&self, other: &Self) -> bool {
+        self.sequence == other.sequence || self.visually_matches_bones(&other.bones)
     }
 }

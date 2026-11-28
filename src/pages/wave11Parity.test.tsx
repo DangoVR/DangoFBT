@@ -1,0 +1,339 @@
+import { expect, open, test } from "nsh/test";
+import {
+  CHECKLIST_STEPS,
+  createEngineStore,
+  createRouter,
+  type ChecklistDetails,
+  type OverviewDelta,
+  type SlimeNativeBridge,
+} from "../store";
+import { isWindowSurfaceVisible } from "../desktop";
+import { readChecklist, setSessionMute } from "./checklist/checklist";
+import { formatTrackerVector } from "./home/TrackerCard";
+import { createTrackerVelocityTracker, trackerGlowStyle } from "./home/trackerVelocity";
+import { createNativeSettingsBackend } from "./settings/liveSettingsBackend";
+
+function createTestStore() {
+  let deliverOverview: ((delta: OverviewDelta) => void) | null = null;
+  const bridge: SlimeNativeBridge = {
+    onOverview(listener) {
+      deliverOverview = listener;
+      return () => { deliverOverview = null; };
+    },
+    onUiState(listener) {
+      listener({ trackingPaused: false, bvhRecording: false, themeId: "slime", locale: "en", fastMode: false });
+      return () => {};
+    },
+    async dispatchCommand() {
+      return { kind: "Applied", acceptedRev: 1 };
+    },
+    format: (_locale, key) => key,
+    formatRich: (_locale, key) => [{ kind: "Text", text: key }],
+  };
+  const store = createEngineStore(bridge);
+  return {
+    store,
+    pushOverview: (delta: OverviewDelta) => deliverOverview?.(delta),
+  };
+}
+
+test("checklist visibility, SteamVR driver remedies, public adapters, and Home tracker warnings match upstream", () => {
+  const { store, pushOverview } = createTestStore();
+  const router = createRouter("/");
+
+  // Bit 1 = STEAMVR_HANDS_ENABLED, Bit 3 = TRACKERS_REST_CALIBRATION, Bit 4 = FULL_RESET, Bit 12 = STEAMVR_DISCONNECTED, Bit 0 = NETWORK_PROFILE_PUBLIC
+  const pendingBits = (1 << 0) | (1 << 1) | (1 << 3) | (1 << 4) | (1 << 12);
+  const enabledBits = pendingBits | (1 << 6) | (1 << 9); // + MOUNTING_CALIBRATION (valid), STAY_ALIGNED_CONFIGURED (valid)
+  pushOverview({
+    initial: true,
+    revisions: { accepted: 1, applied: 1, durable: 1 },
+    checklistBits: pendingBits,
+    updatedTrackers: [],
+    removedTrackers: [],
+  });
+
+  let details: ChecklistDetails = {
+    enabledBits,
+    pendingBits,
+    publicAdapters: ["Ethernet 2", "Cafe Wi-Fi"],
+    affectedTrackers: {
+      [String(CHECKLIST_STEPS.TRACKERS_REST_CALIBRATION)]: [{ slot: 1, generation: 1 }],
+      [String(CHECKLIST_STEPS.FULL_RESET)]: [{ slot: 2, generation: 1 }],
+    },
+    steamVr: {
+      driverConnected: false,
+      driverInstalled: true,
+      driverBlockedBySafeMode: true,
+      driverEnabled: false,
+    },
+    standableInstalled: false,
+  };
+
+  const report1 = readChecklist({ store, router, details: () => details });
+  // Disabled or clear WHEN_INVALID steps (STANDABLE_INSTALLED, TRACKER_ERROR, UNASSIGNED_HMD, STAY_ALIGNED_CONFIGURED) are hidden.
+  expect(report1.active.some((r) => r.step.id === CHECKLIST_STEPS.STANDABLE_INSTALLED)).toBe(false);
+  expect(report1.active.some((r) => r.step.id === CHECKLIST_STEPS.STAY_ALIGNED_CONFIGURED)).toBe(false);
+  // Valid ALWAYS step (MOUNTING_CALIBRATION) stays visible as clear.
+  expect(report1.active.find((r) => r.step.id === CHECKLIST_STEPS.MOUNTING_CALIBRATION)?.status).toBe("clear");
+
+  // Public network step carries adapter count & joined names.
+  const netRow = report1.active.find((r) => r.step.id === CHECKLIST_STEPS.NETWORK_PROFILE_PUBLIC);
+  expect(netRow?.step.description).toBe("tracking_checklist-NETWORK_PROFILE_PUBLIC-desc");
+  expect(netRow?.step.descriptionArgs).toEqual({ count: 2, adapters: "Ethernet 2, Cafe Wi-Fi" });
+
+  // Blocked SteamVR driver resolves to enable-steamvr-driver remedy.
+  const steamRow = report1.active.find((r) => r.step.id === CHECKLIST_STEPS.STEAMVR_DISCONNECTED);
+  expect(steamRow?.step.description).toBe("tracking_checklist-STEAMVR_DISCONNECTED-driver_blocked-desc");
+  expect(steamRow?.step.fix?.kind).toBe("enable-steamvr-driver");
+
+  // Missing SteamVR driver omits fix button.
+  details = {
+    ...details,
+    steamVr: { driverConnected: false, driverInstalled: false, driverBlockedBySafeMode: false, driverEnabled: true },
+  };
+  const missingDrv = readChecklist({ store, router, details: () => details })
+    .active.find((r) => r.step.id === CHECKLIST_STEPS.STEAMVR_DISCONNECTED);
+  expect(missingDrv?.step.description).toBe("tracking_checklist-STEAMVR_DISCONNECTED-driver_not_installed-desc");
+  expect(missingDrv?.step.fix).toBeUndefined();
+
+  // STEAMVR_HANDS_ENABLED uses upstream's one-click disable-steamvr-hands remedy & label.
+  const handsRow = report1.active.find((r) => r.step.id === CHECKLIST_STEPS.STEAMVR_HANDS_ENABLED);
+  expect(handsRow?.step.fix).toEqual({
+    kind: "disable-steamvr-hands",
+    label: "tracking_checklist-STEAMVR_HANDS_ENABLED-go",
+  });
+
+  // Mute NETWORK_PROFILE_PUBLIC, STEAMVR_DISCONNECTED, and STEAMVR_HANDS_ENABLED so TRACKERS_REST_CALIBRATION becomes first required.
+  setSessionMute(store, netRow!.step, true);
+  setSessionMute(store, steamRow!.step, true);
+  setSessionMute(store, handsRow!.step, true);
+  const report2 = readChecklist({ store, router, details: () => details });
+  expect(report2.next?.step.id).toBe(CHECKLIST_STEPS.TRACKERS_REST_CALIBRATION);
+  expect(report2.highlightedTrackers.get("1:1")?.stepId).toBe(CHECKLIST_STEPS.TRACKERS_REST_CALIBRATION);
+  expect(report2.highlightedTrackers.has("2:1")).toBe(false);
+
+  // Session-muting TRACKERS_REST_CALIBRATION advances Home tracker highlight to FULL_RESET!
+  const restRow = report2.active.find((r) => r.step.id === CHECKLIST_STEPS.TRACKERS_REST_CALIBRATION)!;
+  setSessionMute(store, restRow.step, true);
+  const report3 = readChecklist({ store, router, details: () => details });
+  expect(report3.next?.step.id).toBe(CHECKLIST_STEPS.FULL_RESET);
+  expect(report3.highlightedTrackers.get("2:1")?.stepId).toBe(CHECKLIST_STEPS.FULL_RESET);
+
+  store.dispose();
+});
+
+test("vector formatting clamps negative zero and glow styles reuse quantized cached objects", () => {
+  expect(formatTrackerVector([-0.001, 0.4, -1.6], 0)).toBe("0 / 0 / -2");
+  expect(formatTrackerVector([-0.001, 1.25, -2.5], 2)).toBe("0.00 / 1.25 / -2.50");
+
+  const glowA = trackerGlowStyle(0.15);
+  const glowB = trackerGlowStyle(0.24);
+  expect(glowA).toBeDefined();
+  // Both map to bucket 2 of 8 and reuse the exact same style object without CSS shadow transitions.
+  expect(glowA).toBe(glowB);
+  expect(glowA?.transitionDuration).toBeUndefined();
+});
+
+test("liveSettingsBackend exposes VRC OSC status, multi-source log origins, log files, and clearLogs", async () => {
+  const { store, pushOverview } = createTestStore();
+  pushOverview({ initial: true, profileEpoch: 1, updatedTrackers: [], removedTrackers: [] });
+
+  let logs = [
+    { id: "1", timestamp: "2026-11-28T00:00:00.000Z", source: "runtime", origin: "slimevr_server", level: "info", message: "boot" },
+    { id: "ext:openvr_driver:1", timestamp: "2026-11-28T00:00:01.000Z", source: "openvr_driver", origin: "openvr_driver", level: "warn", message: "pipe retry" },
+  ];
+  const backend = createNativeSettingsBackend({
+    store,
+    getPreferences: () => ({}),
+    setPreference: () => ({}),
+    getEngineSettings: () => ({
+      values: { vrcEnabled: true },
+      profiles: { settings: ["default"], user: ["default"] },
+      mutedChecklist: [],
+      vrcOscStatus: {
+        enabled: true,
+        inputState: "listening",
+        inputPort: 9001,
+        inputError: null,
+        lastInputElapsedMs: 250,
+        trackingDataState: "not-sent",
+        lastTrackingElapsedMs: null,
+        outputState: "ready",
+        outputAddress: "127.0.0.1",
+        outputPort: 9000,
+        targetSource: "auto",
+        lastFrameSentElapsedMs: 16,
+        oscqueryState: "found",
+        oscqueryPort: 9001,
+      },
+    }),
+    setEngineSetting: () => ({ values: {}, profiles: { settings: ["default"], user: ["default"] }, mutedChecklist: [] }),
+    createProfile: () => ({}),
+    deleteProfile: () => ({}),
+    setChecklistMuted: () => ({}),
+    serialStart: () => ({ ports: [], selection: null, openedPort: null, lines: [] }),
+    serialPoll: () => ({ ports: [], selection: null, openedPort: null, lines: [] }),
+    serialSendCommand: () => {},
+    serialStop: () => {},
+    openConfigDirectory: () => {},
+    readRawConfig: () => "",
+    getLogs: () => logs,
+    clearLogs: () => { logs = []; },
+    listLogFiles: () => [{ id: "openvr_driver:slimevr-openvr-driver.log", name: "slimevr-openvr-driver.log", source: "openvr_driver", sizeBytes: 4096 }],
+    readLogFile: () => [{ id: "f1", timestamp: "2026-11-28T00:00:02.000Z", source: "openvr_driver", level: "error", message: "crash" }],
+  });
+
+  expect(backend.vrcOscStatus?.()?.trackingDataState).toBe("not-sent");
+  expect(backend.vrcOscStatus?.()?.oscqueryState).toBe("found");
+  expect(backend.logs?.().length).toBe(2);
+  expect(backend.logs?.()[1].origin).toBe("openvr_driver");
+  expect(backend.logFiles?.().length).toBe(1);
+
+  const fileLines = await backend.readLogFile!("openvr_driver:slimevr-openvr-driver.log");
+  expect(fileLines[0].origin).toBe("openvr_driver");
+  expect(fileLines[0].level).toBe("error");
+
+  await backend.clearLogs!();
+  expect(backend.logs?.().length).toBe(0);
+  store.dispose();
+});
+
+test("desktop Sidebar unmounts and remounts 3D preview cleanly when eye toggle is pressed", async () => {
+  const app = await open("../../App.tsx", { width: 1280, height: 800 });
+  await app.waitFor("id:checklist-toggle");
+  expect(app.shows("id:sidebar-skeleton-panel")).toBe(false);
+
+  await app.press("id:checklist-toggle");
+  await app.waitFor("id:sidebar-skeleton-panel");
+  expect(app.shows("id:sidebar-preview-reenable")).toBe(false);
+
+  await app.press("id:sidebar-toggle-preview");
+  await app.waitFor("id:sidebar-preview-reenable");
+  expect(app.shows("id:sidebar-reset-camera")).toBe(false);
+  expect(app.shows("id:viewport-skeleton-sidebar")).toBe(false);
+
+  await app.press("id:sidebar-preview-reenable");
+  await app.waitFor("id:sidebar-reset-camera");
+  expect(app.shows("id:sidebar-preview-reenable")).toBe(false);
+  expect(app.shows("id:viewport-skeleton-sidebar")).toBe(true);
+
+  // Minimizing or hiding to tray transitions app lifecycle to background,
+  // unmounting the 3D viewport to release wgpu VRAM and remounting on restore.
+  await app.setLifecycle("background");
+  expect(app.shows("id:viewport-skeleton-sidebar")).toBe(false);
+
+  await app.setLifecycle("active");
+  await app.waitFor("id:viewport-skeleton-sidebar");
+  expect(app.shows("id:viewport-skeleton-sidebar")).toBe(true);
+  // Reset Camera ref rebinds cleanly after <If when={windowVisible()}> remount.
+  await app.press("id:sidebar-reset-camera");
+  expect(app.shows("id:viewport-skeleton-sidebar")).toBe(true);
+});
+
+test("scaled and manual body proportions viewports unmount on background and rebind Reset Camera on restore", async () => {
+  const app = await open("../../App.tsx", { width: 1280, height: 800 });
+  await app.waitFor("id:nav-/onboarding/body-proportions/scaled");
+  await app.press("id:nav-/onboarding/body-proportions/scaled");
+  await app.waitFor("id:viewport-skeleton-scaled");
+
+  await app.setLifecycle("background");
+  expect(app.shows("id:viewport-skeleton-scaled")).toBe(false);
+  await app.setLifecycle("active");
+  await app.waitFor("id:viewport-skeleton-scaled");
+  await app.press("id:scaled-reset-camera");
+  expect(app.shows("id:viewport-skeleton-scaled")).toBe(true);
+
+  await app.press("id:scaled-manual-proportions");
+  await app.waitFor("id:viewport-skeleton-manual");
+  await app.setLifecycle("background");
+  expect(app.shows("id:viewport-skeleton-manual")).toBe(false);
+  await app.setLifecycle("active");
+  await app.waitFor("id:viewport-skeleton-manual");
+  await app.press("id:manual-reset-camera");
+  expect(app.shows("id:viewport-skeleton-manual")).toBe(true);
+});
+
+test("window surface visibility and motion glow tracker suspend cleanly when minimized or hidden to tray", () => {
+  expect(isWindowSurfaceVisible(null, "active")).toBe(true);
+  expect(isWindowSurfaceVisible({ visible: true, minimized: false }, "active")).toBe(true);
+  // Unfocused window on a second monitor stays visible.
+  expect(isWindowSurfaceVisible({ visible: true, minimized: false }, "inactive")).toBe(true);
+  // Linux GTK4 <Window> v2 keeps host lifecycle at "background" while WindowRef.state() tracks real visibility.
+  expect(isWindowSurfaceVisible(null, "background", false)).toBe(true);
+  expect(isWindowSurfaceVisible({ visible: true, minimized: false }, "background", false)).toBe(true);
+  expect(isWindowSurfaceVisible({ visible: false, minimized: true }, "background", false)).toBe(false);
+  expect(isWindowSurfaceVisible({ visible: false, minimized: false }, "background", false)).toBe(false);
+  // Minimized to taskbar or hidden to tray unmounts viewport & throttles background polling.
+  expect(isWindowSurfaceVisible({ visible: false, minimized: true }, "active")).toBe(false);
+  expect(isWindowSurfaceVisible({ visible: true, minimized: true }, "active")).toBe(false);
+  expect(isWindowSurfaceVisible({ visible: false, minimized: false }, "active")).toBe(false);
+  expect(isWindowSurfaceVisible({ visible: true, minimized: false }, "background", true)).toBe(false);
+
+  const { store, pushOverview } = createTestStore();
+  let visible = true;
+  const velocity = createTrackerVelocityTracker(store, () => visible);
+  pushOverview({
+    initial: true,
+    updatedTrackers: [{
+      key: { slot: 0, generation: 1 },
+      rowRevision: 1,
+      identity: { kind: "Persistent", hardwareId: { kind: "Udp", deviceMacOrHost: "AA:BB", sensorIndex: 0 } },
+      status: { kind: "Active", status: "Ok" },
+      tps: 100,
+      rotationDeg: [0, 0, 0],
+      stayAlignedLocked: false,
+    }],
+    removedTrackers: [],
+  });
+  expect(velocity.velocity("0:1")).toBe(0);
+
+  // Motion while visible lights up the glow.
+  pushOverview({
+    initial: false,
+    updatedTrackers: [{
+      key: { slot: 0, generation: 1 },
+      rowRevision: 2,
+      identity: { kind: "Persistent", hardwareId: { kind: "Udp", deviceMacOrHost: "AA:BB", sensorIndex: 0 } },
+      status: { kind: "Active", status: "Ok" },
+      tps: 100,
+      rotationDeg: [45, 90, 0],
+      stayAlignedLocked: false,
+    }],
+    removedTrackers: [],
+  });
+  expect(velocity.velocity("0:1")).toBeGreaterThan(0);
+
+  // Minimizing clears glow and ignores background pose jumps; restoring rebaselines cleanly.
+  visible = false;
+  pushOverview({
+    initial: false,
+    updatedTrackers: [{
+      key: { slot: 0, generation: 1 },
+      rowRevision: 3,
+      identity: { kind: "Persistent", hardwareId: { kind: "Udp", deviceMacOrHost: "AA:BB", sensorIndex: 0 } },
+      status: { kind: "Active", status: "Ok" },
+      tps: 100,
+      rotationDeg: [0, 180, 0],
+      stayAlignedLocked: false,
+    }],
+    removedTrackers: [],
+  });
+  expect(velocity.velocity("0:1")).toBe(0);
+
+  visible = true;
+  pushOverview({
+    initial: false,
+    updatedTrackers: [{
+      key: { slot: 0, generation: 1 },
+      rowRevision: 4,
+      identity: { kind: "Persistent", hardwareId: { kind: "Udp", deviceMacOrHost: "AA:BB", sensorIndex: 0 } },
+      status: { kind: "Active", status: "Ok" },
+      tps: 100,
+      rotationDeg: [0, 180, 0],
+      stayAlignedLocked: false,
+    }],
+    removedTrackers: [],
+  });
+  expect(velocity.velocity("0:1")).toBe(0);
+  store.dispose();
+});

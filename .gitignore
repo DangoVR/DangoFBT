@@ -1,4 +1,5 @@
 .nsh/
+.codegraph/
 target/
 node_modules/
 *.bak

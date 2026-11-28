@@ -16,12 +16,14 @@ export function ChecklistFixButton(props: {
   store: EngineStore;
   router: AppRouter;
   step: ChecklistStepDefinition;
+  onEnableSteamVrDriver?: () => Promise<void>;
+  onDisableSteamVrHands?: () => Promise<void>;
   primary?: boolean;
 }) {
   const busy = signal(false);
   const error = signal<string | null>(null);
   async function fix() {
-    if (busy()) return;
+    if (busy() || !props.step.fix) return;
     const action = props.step.fix;
     error.set(null);
     if (action.kind === "route") {
@@ -31,7 +33,18 @@ export function ChecklistFixButton(props: {
     busy.set(true);
     try {
       if (action.kind === "reset") await props.store.requestReset(action.reset);
-      else if (!(await openUrl(action.url)).opened) error.set(props.store.t("tracking_checklist-error-open_network"));
+      else if (action.kind === "enable-steamvr-driver") {
+        if (!props.onEnableSteamVrDriver) throw new Error(props.store.t("tracking_checklist-error-run_action"));
+        await props.onEnableSteamVrDriver();
+      } else if (action.kind === "disable-steamvr-hands") {
+        if (props.onDisableSteamVrHands) {
+          await props.onDisableSteamVrHands();
+        } else {
+          props.router.navigate("/settings/routing");
+        }
+      } else if (!(await openUrl(action.url)).opened) {
+        error.set(props.store.t("tracking_checklist-error-open_network"));
+      }
     } catch (cause) {
       error.set(cause instanceof Error ? cause.message : props.store.t("tracking_checklist-error-run_action"));
     } finally {
@@ -40,19 +53,23 @@ export function ChecklistFixButton(props: {
   }
 
   return (
-    <View class="gap-1 self-start">
-      <Button
-        testID={`checklist-fix-${props.step.id}`}
-        class="self-start"
-        size="sm"
-        variant={props.primary ? "primary" : "secondary"}
-        label={props.store.t(props.step.fix.label)}
-        icon={props.step.fix.kind === "reset" ? "reset" : props.step.fix.kind === "system" ? "external-link" : "arrow-right"}
-        busy={busy()}
-        onPress={fix}
-      />
-      <If when={error()}>{(message) => <Text class="text-sm text-destructive">{message()}</Text>}</If>
-    </View>
+    <If when={props.step.fix}>
+      {(fixAction) => (
+        <View class="gap-1 self-start">
+          <Button
+            testID={`checklist-fix-${props.step.id}`}
+            class="self-start"
+            size="sm"
+            variant={props.primary ? "primary" : "secondary"}
+            label={props.store.t(fixAction().label)}
+            icon={fixAction().kind === "reset" ? "reset" : fixAction().kind === "system" ? "external-link" : (fixAction().kind === "enable-steamvr-driver" || fixAction().kind === "disable-steamvr-hands") ? "wrench" : "arrow-right"}
+            busy={busy()}
+            onPress={fix}
+          />
+          <If when={error()}>{(message) => <Text class="text-sm text-destructive">{message()}</Text>}</If>
+        </View>
+      )}
+    </If>
   );
 }
 
@@ -100,7 +117,7 @@ export function ChecklistStepCard(props: ChecklistStepCardProps) {
       </View>
       <RichLocalizedText
         class="text-sm text-muted-foreground"
-        spans={props.store.tRich(props.row.step.description)}
+        spans={props.store.tRich(props.row.step.description, props.row.step.descriptionArgs)}
         externalLinks={checklistLinks}
       />
       <If when={actionable()}>
@@ -110,8 +127,15 @@ export function ChecklistStepCard(props: ChecklistStepCardProps) {
       </If>
       <If when={actionable() || props.row.step.ignorable}>
         <View class="flex-row flex-wrap items-start gap-2">
-          <If when={actionable()}>
-            <ChecklistFixButton store={props.store} router={props.router} step={props.row.step} primary={props.row.status === "required"} />
+          <If when={actionable() && props.row.step.fix !== undefined}>
+            <ChecklistFixButton
+              store={props.store}
+              router={props.router}
+              step={props.row.step}
+              onEnableSteamVrDriver={props.onEnableSteamVrDriver}
+              onDisableSteamVrHands={props.onDisableSteamVrHands}
+              primary={props.row.status === "required"}
+            />
           </If>
           <If when={props.row.step.ignorable && props.row.mute !== "persistent"}>
             <Button

@@ -2,7 +2,7 @@
 
 use std::collections::VecDeque;
 use std::fs::{self, File};
-use std::io::{self, BufWriter, Write};
+use std::io::{self, BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -139,6 +139,15 @@ impl ServerLogBuffer {
         self.push(LogLevel::Error, source, message);
     }
 
+    /// Clears all retained in-memory log entries.
+    pub fn clear(&self) {
+        self.inner
+            .lock()
+            .expect("server log buffer poisoned")
+            .entries
+            .clear();
+    }
+
     /// Returns all currently retained log entries in chronological order.
     #[must_use]
     pub fn snapshot(&self) -> Vec<LogEntry> {
@@ -221,6 +230,267 @@ fn format_utc_filename_stamp(now: SystemTime) -> String {
     format!("{year:04}{month:02}{day:02}-{hour:02}{minute:02}{second:02}")
 }
 
+const MAX_EXTERNAL_TAIL_BYTES: u64 = 64 * 1024;
+
+/// Metadata for a saved or external log file visible in the Logs settings page.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LogFileInfo {
+    pub id: Box<str>,
+    pub name: Box<str>,
+    pub source: Box<str>,
+    pub size_bytes: u64,
+    pub path: PathBuf,
+}
+
+fn candidate_external_log_dirs(config_dir: &Path) -> Vec<PathBuf> {
+    let mut dirs = vec![config_dir.join("logs")];
+    #[cfg(windows)]
+    if let Some(app_data) = std::env::var_os("APPDATA").filter(|v| !v.is_empty()) {
+        let p = PathBuf::from(app_data).join("dev.slimevr.SlimeVR").join("logs");
+        if !dirs.contains(&p) {
+            dirs.push(p);
+        }
+    }
+    #[cfg(target_os = "macos")]
+    if let Some(home) = std::env::var_os("HOME").filter(|v| !v.is_empty()) {
+        let p = PathBuf::from(home)
+            .join("Library")
+            .join("Logs")
+            .join("dev.slimevr.SlimeVR");
+        if !dirs.contains(&p) {
+            dirs.push(p);
+        }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        for env_key in ["XDG_DATA_HOME", "XDG_STATE_HOME"] {
+            if let Some(base) = std::env::var_os(env_key).filter(|v| !v.is_empty()) {
+                let p = PathBuf::from(base).join("dev.slimevr.SlimeVR").join("logs");
+                if !dirs.contains(&p) {
+                    dirs.push(p);
+                }
+            }
+        }
+        if let Some(home) = std::env::var_os("HOME").filter(|v| !v.is_empty()) {
+            let home = PathBuf::from(home);
+            for rel in [
+                ".local/share/dev.slimevr.SlimeVR/logs",
+                ".local/state/dev.slimevr.SlimeVR/logs",
+            ] {
+                let p = home.join(rel);
+                if !dirs.contains(&p) {
+                    dirs.push(p);
+                }
+            }
+        }
+    }
+    dirs
+}
+
+/// Lists exported server log files and external driver/bindings-provider log files.
+#[must_use]
+pub fn list_log_files(config_dir: &Path) -> Vec<LogFileInfo> {
+    let mut out = Vec::new();
+    let mut seen_paths = Vec::new();
+
+    for dir in candidate_external_log_dirs(config_dir) {
+        for (filename, source) in [
+            ("slimevr-openvr-driver.log", "openvr_driver"),
+            ("slimevr-bindings-provider.log", "bindings_provider"),
+        ] {
+            let path = dir.join(filename);
+            if let Ok(meta) = fs::metadata(&path)
+                && meta.is_file()
+                && !seen_paths.contains(&path)
+            {
+                seen_paths.push(path.clone());
+                out.push(LogFileInfo {
+                    id: format!("{source}:{filename}").into_boxed_str(),
+                    name: filename.into(),
+                    source: source.into(),
+                    size_bytes: meta.len(),
+                    path,
+                });
+            }
+        }
+    }
+
+    let logs_dir = config_dir.join("logs");
+    if let Ok(entries) = fs::read_dir(&logs_dir) {
+        let mut server_files: Vec<(SystemTime, LogFileInfo)> = Vec::new();
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if seen_paths.contains(&path) {
+                continue;
+            }
+            if path.extension().and_then(|e| e.to_str()) != Some("log") {
+                continue;
+            }
+            let Ok(meta) = entry.metadata() else {
+                continue;
+            };
+            if !meta.is_file() {
+                continue;
+            }
+            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            let mtime = meta.modified().unwrap_or(UNIX_EPOCH);
+            server_files.push((
+                mtime,
+                LogFileInfo {
+                    id: format!("slimevr_server:{name}").into_boxed_str(),
+                    name: name.into(),
+                    source: "slimevr_server".into(),
+                    size_bytes: meta.len(),
+                    path,
+                },
+            ));
+        }
+        server_files.sort_by_key(|a| std::cmp::Reverse(a.0));
+        out.extend(server_files.into_iter().map(|(_, info)| info));
+    }
+
+    out
+}
+
+/// Reads recent structured log entries from an external or exported log file tail.
+pub fn read_log_file_tail(path: &Path, default_source: &str, max_lines: usize) -> io::Result<Vec<LogEntry>> {
+    read_log_file_tail_since(path, default_source, 0, max_lines)
+}
+
+/// Reads recent structured log entries starting at or after `min_offset` (resetting to `0` if the
+/// file was truncated/rotated), using each line's file byte offset as its stable `LogEntry.id`.
+pub fn read_log_file_tail_since(
+    path: &Path,
+    default_source: &str,
+    min_offset: u64,
+    max_lines: usize,
+) -> io::Result<Vec<LogEntry>> {
+    let mut file = File::open(path)?;
+    let len = file.metadata()?.len();
+    let effective_min = if min_offset <= len { min_offset } else { 0 };
+    if len <= effective_min {
+        return Ok(Vec::new());
+    }
+    let window_start = len.saturating_sub(MAX_EXTERNAL_TAIL_BYTES).max(effective_min);
+    let mut skip_first_partial = window_start > effective_min && window_start > 0;
+    if skip_first_partial {
+        let mut prev = [0u8; 1];
+        file.seek(SeekFrom::Start(window_start - 1))?;
+        if file.read(&mut prev).is_ok_and(|n| n == 1 && prev[0] == b'\n') {
+            skip_first_partial = false;
+        }
+    }
+    file.seek(SeekFrom::Start(window_start))?;
+    let mut buf = Vec::with_capacity((len - window_start) as usize);
+    file.read_to_end(&mut buf)?;
+
+    let mut collected: Vec<(u64, &str)> = Vec::new();
+    let mut cursor = 0usize;
+    let mut first = true;
+    for raw_line in buf.split(|&b| b == b'\n') {
+        let line_offset = window_start + cursor as u64;
+        cursor += raw_line.len() + 1;
+        if first {
+            first = false;
+            if skip_first_partial {
+                continue;
+            }
+        }
+        if let Ok(text) = std::str::from_utf8(raw_line) {
+            let clean = text.trim_end_matches('\r');
+            if !clean.trim().is_empty() {
+                collected.push((line_offset, clean));
+            }
+        } else {
+            // Fall back via lossy UTF-8 only on non-UTF-8 slices below if needed.
+            let owned = String::from_utf8_lossy(raw_line);
+            let trimmed = owned.trim();
+            if !trimmed.is_empty() {
+                // Rare non-UTF-8 fallback handled separately when materializing.
+                collected.push((line_offset, ""));
+            }
+        }
+    }
+    let start = collected.len().saturating_sub(max_lines);
+    Ok(collected[start..]
+        .iter()
+        .map(|&(byte_offset, slice)| {
+            let line = if slice.is_empty() {
+                let rel = (byte_offset - window_start) as usize;
+                let end = buf[rel..]
+                    .iter()
+                    .position(|&b| b == b'\n')
+                    .map_or(buf.len(), |p| rel + p);
+                let lossy = String::from_utf8_lossy(&buf[rel..end]);
+                return parse_external_log_line(byte_offset + 1, default_source, &lossy);
+            } else {
+                slice
+            };
+            parse_external_log_line(byte_offset + 1, default_source, line)
+        })
+        .collect())
+}
+
+fn parse_external_log_line(id: u64, default_source: &str, line: &str) -> LogEntry {
+    let trimmed = line.trim();
+    // Matches upstream OpenVR driver (`[2026-10-15 23:09:49.011753034+0000] [INFO] msg`),
+    // bindings-provider (`[2026-10-07 03:56:11] [INFO] msg`), and server (`2026-...Z [INFO] (src) msg`).
+    if let Some((ts, rest)) = trimmed.split_once(" [")
+        && let Some((lvl_raw, after_lvl)) = rest.split_once(']')
+    {
+        let clean_ts = ts
+            .trim()
+            .strip_prefix('[')
+            .and_then(|s| s.strip_suffix(']'))
+            .unwrap_or_else(|| ts.trim());
+        let level = LogLevel::parse(lvl_raw).unwrap_or(LogLevel::Info);
+        let after_lvl = after_lvl.trim_start();
+        if let Some(after_paren) = after_lvl.strip_prefix('(')
+            && let Some((src, msg)) = after_paren.split_once(')')
+        {
+            return LogEntry {
+                id,
+                timestamp: clean_ts.trim().into(),
+                source: if default_source == "slimevr_server" {
+                    src.trim().into()
+                } else {
+                    default_source.into()
+                },
+                level,
+                message: msg.trim().into(),
+            };
+        }
+        return LogEntry {
+            id,
+            timestamp: clean_ts.trim().into(),
+            source: default_source.into(),
+            level,
+            message: after_lvl.into(),
+        };
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    let level = if lower.contains("error") {
+        LogLevel::Error
+    } else if lower.contains("warn") {
+        LogLevel::Warn
+    } else if lower.contains("debug") {
+        LogLevel::Debug
+    } else if lower.contains("trace") {
+        LogLevel::Trace
+    } else {
+        LogLevel::Info
+    };
+    LogEntry {
+        id,
+        timestamp: Box::from(""),
+        source: default_source.into(),
+        level,
+        message: trimmed.into(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -272,5 +542,58 @@ mod tests {
         assert_eq!(format_utc_iso_ms(ts), "2023-11-14T22:13:20.123Z");
         assert_eq!(LogLevel::parse("WARN"), Some(LogLevel::Warn));
         assert_eq!(LogLevel::parse("unknown"), None);
+    }
+
+    #[test]
+    fn clear_and_external_driver_log_files_list_and_parse_tail() {
+        let dir = std::env::temp_dir().join(format!(
+            "slimevr-log-files-{}",
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        let logs_dir = dir.join("logs");
+        fs::create_dir_all(&logs_dir).unwrap();
+
+        let logs = ServerLogBuffer::with_capacity(8);
+        logs.info("runtime", "hello");
+        assert_eq!(logs.snapshot().len(), 1);
+        logs.clear();
+        assert!(logs.snapshot().is_empty());
+
+        logs.warn("udp", "exported warning");
+        let _exported = logs.export_to_dir(&dir, None).unwrap();
+
+        // Write a >64 KiB OpenVR driver log using upstream's real bracketed driver format.
+        let driver_log = logs_dir.join("slimevr-openvr-driver.log");
+        let mut big = "padding line to force >64KiB seek\n".repeat(2200);
+        big.push_str("[2026-10-15 23:09:49.011753034+0000] [WARN] retrying socket\n");
+        big.push_str("[2026-11-28 10:00:00] [ERROR] ipc pipe disconnected\n");
+        fs::write(&driver_log, big.as_bytes()).unwrap();
+
+        let listed = list_log_files(&dir);
+        assert!(listed.iter().any(|f| f.source.as_ref() == "openvr_driver"));
+        assert!(listed.iter().any(|f| f.source.as_ref() == "slimevr_server"));
+
+        let tail = read_log_file_tail(&driver_log, "openvr_driver", 50).unwrap();
+        let prev = &tail[tail.len() - 2];
+        assert_eq!(prev.timestamp.as_ref(), "2026-10-15 23:09:49.011753034+0000");
+        assert_eq!(prev.level, LogLevel::Warn);
+        assert_eq!(prev.message.as_ref(), "retrying socket");
+        let last = tail.last().expect("tail has final error line");
+        assert_eq!(last.timestamp.as_ref(), "2026-11-28 10:00:00");
+        assert_eq!(last.level, LogLevel::Error);
+        assert_eq!(last.source.as_ref(), "openvr_driver");
+        assert_eq!(last.message.as_ref(), "ipc pipe disconnected");
+
+        let cleared_offset = fs::metadata(&driver_log).unwrap().len();
+        assert!(
+            read_log_file_tail_since(&driver_log, "openvr_driver", cleared_offset, 50)
+                .unwrap()
+                .is_empty()
+        );
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

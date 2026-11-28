@@ -27,9 +27,64 @@ use std::time::Duration;
 
 use slimevr_domain::{
     Bone, Command, CommandError, CommandReceipt, IngressEvent, JobId, MonoTime, PoseFrame,
-    ProfileEpoch, Revision, Stamp, StayAlignedPreset,
+    ProfileEpoch, Revision, Stamp, StayAlignedPreset, TrackerKey,
 };
-use slimevr_state::{BridgeTopology, PersistentSnapshot};
+use slimevr_state::{BridgeTopology, ChecklistStep, PersistentSnapshot};
+
+/// Bit in `checklist_bits` / `ChecklistSnapshot` representing desktop `STEAMVR_DISCONNECTED`.
+pub const CHECKLIST_STEAMVR_DISCONNECTED_BIT: u32 = 1 << 12;
+/// Bit in `checklist_bits` / `ChecklistSnapshot` representing desktop `STANDABLE_INSTALLED`.
+pub const CHECKLIST_STANDABLE_INSTALLED_BIT: u32 = 1 << 13;
+
+/// Host-evaluated OS and external-bridge facts consumed by the tracking checklist.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HostChecklistFacts {
+    /// Connected public network adapter names (`None` when network profile inspection is unsupported).
+    pub public_networks: Option<Box<[Option<Box<str>>]>>,
+    /// Evaluated VRChat IK config validity (`None` when VRChat config is absent or unsupported).
+    pub vrchat_settings_valid: Option<bool>,
+    /// True when VRChat is connected over OSC/OSCQuery without sending head/wrist pose data.
+    pub osc_tracking_disabled_in_vrchat: bool,
+    /// True when desktop SteamVR/Standable checklist evaluation is supported on this host.
+    pub desktop_steamvr_supported: bool,
+    pub steamvr_driver_installed: bool,
+    pub steamvr_driver_blocked: bool,
+    pub steamvr_driver_enabled_in_steamvr: bool,
+    pub standable_installed: bool,
+}
+
+impl Default for HostChecklistFacts {
+    fn default() -> Self {
+        Self {
+            public_networks: None,
+            vrchat_settings_valid: None,
+            osc_tracking_disabled_in_vrchat: false,
+            desktop_steamvr_supported: false,
+            steamvr_driver_installed: true,
+            steamvr_driver_blocked: false,
+            steamvr_driver_enabled_in_steamvr: true,
+            standable_installed: false,
+        }
+    }
+}
+
+/// Rich checklist evaluation details projected alongside [`slimevr_state::OverviewSnapshot`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ChecklistSnapshot {
+    /// Bitmask of enabled steps (bits 0..12 = `ChecklistStep::ALL`, bit 12 = `STEAMVR_DISCONNECTED`, bit 13 = `STANDABLE_INSTALLED`).
+    pub enabled_bits: u32,
+    /// Bitmask of pending (`enabled && !valid && !muted`) steps across bits 0..=13.
+    pub pending_bits: u32,
+    /// Connected public network adapter names when `NetworkProfilePublic` is invalid.
+    pub public_adapters: Box<[Box<str>]>,
+    /// Per-step affected tracker keys for steps with non-empty `affected_trackers`.
+    pub affected_trackers: Box<[(ChecklistStep, Box<[TrackerKey]>)]>,
+    pub steamvr_driver_connected: bool,
+    pub steamvr_driver_installed: bool,
+    pub steamvr_driver_blocked: bool,
+    pub steamvr_driver_enabled_in_steamvr: bool,
+    pub standable_installed: bool,
+}
 
 pub const ACTIVE_TICK: Duration = Duration::from_millis(2); // 500 Hz
 pub const IDLE_TICK: Duration = Duration::from_millis(100); // 10 Hz
@@ -101,6 +156,7 @@ pub enum AsyncOutcome {
         job: JobId,
         status: JobProgress,
     },
+    HostChecklistUpdated(HostChecklistFacts),
 }
 
 #[derive(Debug, Clone)]
