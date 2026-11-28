@@ -497,6 +497,17 @@ impl SharedGpuState {
             wgpu::BufferUsages::VERTEX,
             &line_bytes,
         );
+        let bgra_pipelines = OnceLock::new();
+        if cfg!(target_os = "windows") {
+            let _ = bgra_pipelines.set(build_pipelines(
+                &device,
+                [&camera_layout, &grid_layout, &material_layout],
+                BGRA_VIEW_FORMAT,
+                "fs_main_srgb_premul",
+                wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING,
+                bgra_sample_count,
+            ));
+        }
         if let Some(error) = block_on(validation.pop()) {
             return Err(format!("initialize viewport pipelines: {error}"));
         }
@@ -508,7 +519,7 @@ impl SharedGpuState {
             sample_count,
             bgra_sample_count,
             pipelines,
-            bgra_pipelines: OnceLock::new(),
+            bgra_pipelines,
             camera_layout,
             grid_layout,
             material_layout,
@@ -2062,5 +2073,43 @@ mod tests {
             )
             .expect("resized render after release_targets");
         assert_eq!((frame.width, frame.height), (128, 96));
+    }
+
+    #[test]
+    fn warm_pool_acquires_nonblocking_on_first_frame_and_retains_grace_window() {
+        let warm = GpuViewportRenderer::new_shared().expect("initial shared gpu");
+        let warm_id = warm.shared_device_id();
+        drop(warm);
+
+        // Within the 3s grace window (e.g. Home -> Body Proportions tab switch),
+        // try_new_shared_nonblocking must succeed synchronously on Frame 1 with zero async wait.
+        let callback_fired = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let cb_flag = Arc::clone(&callback_fired);
+        let immediate = GpuViewportRenderer::try_new_shared_nonblocking(move || {
+            cb_flag.store(true, Ordering::SeqCst);
+        });
+        let mut renderer = immediate
+            .expect("warm GpuPool must return Some immediately without spawning async init")
+            .expect("warm GpuPool renderer must be Ok");
+        assert!(!callback_fired.load(Ordering::SeqCst));
+        assert_eq!(renderer.shared_device_id(), warm_id);
+
+        let pose = t_pose();
+        let mut frame = RgbaFrame::default();
+        renderer
+            .render_skeleton_rgba_into(
+                &pose,
+                1.72,
+                SkeletonStyle::RigidMesh,
+                &OrbitCamera::new(crate::CameraPreset::ScaledProportions, 1.72),
+                ViewportTargetSpec {
+                    width: 96,
+                    height: 96,
+                    scale_factor: 1.0,
+                },
+                &mut frame,
+            )
+            .expect("first frame renders shaded RigidMesh directly");
+        assert_eq!((frame.width, frame.height), (96, 96));
     }
 }

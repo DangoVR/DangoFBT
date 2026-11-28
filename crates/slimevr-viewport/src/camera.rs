@@ -10,9 +10,12 @@ use crate::{CameraPreset, StagedSkeletonPose};
 
 /// Vertical field of view before the page-specific optical zoom is applied.
 pub const FOV_Y_DEGREES: f32 = 20.0;
+/// Vertical field of view of the IMU tracker preview.
+pub const IMU_FOV_Y_DEGREES: f32 = 60.0;
 const NEAR: f32 = 0.1;
 const FAR: f32 = 1000.0;
 const HOME_EYE: Vec3 = [3.0, 2.5, -3.0];
+const IMU_HOME_EYE: Vec3 = [0.0, 0.0, 7.0];
 const MIN_DISTANCE: f32 = NEAR * 1.01;
 const MAX_DISTANCE: f32 = 20.0;
 const EYE_HEIGHT_RATIO: f32 = 0.936;
@@ -46,6 +49,23 @@ impl OrbitCamera {
             follow_center: [0.0; 3],
             latest_follow: None,
             follow_locked: true,
+        }
+    }
+
+    /// Starts at `[0, 0, 7]` facing the origin with the IMU visualizer's 60-degree vertical FOV.
+    #[must_use]
+    pub fn new_imu() -> Self {
+        let lens_zoom = (FOV_Y_DEGREES.to_radians() * 0.5).tan()
+            / (IMU_FOV_Y_DEGREES.to_radians() * 0.5).tan();
+        Self {
+            preset: CameraPreset::CompletionDefault,
+            eye: IMU_HOME_EYE,
+            target: [0.0; 3],
+            height_m: REFERENCE_HEIGHT_M,
+            lens_zoom,
+            follow_center: [0.0; 3],
+            latest_follow: None,
+            follow_locked: false,
         }
     }
 
@@ -171,17 +191,28 @@ impl OrbitCamera {
         );
     }
 
-    /// Pans in the view plane and unlocks follow once the host recognizes a pan gesture.
+    /// Pans in the view plane with 1:1 cursor tracking at the orbit target depth and unlocks HMD follow.
     pub fn on_pan(&mut self, dx: f32, dy: f32, viewport_height: f32) {
         if !valid_drag(dx, dy, viewport_height) || (dx == 0.0 && dy == 0.0) {
             return;
         }
         let back = math::sub(self.eye, self.target);
         let distance = math::length(back);
-        let right = math::unit([back[2], 0.0, -back[0]]);
+        if !distance.is_finite() || distance <= 0.0 {
+            return;
+        }
+        let horizontal = back[0].hypot(back[2]);
+        let right = if horizontal > 1e-6 {
+            [back[2] / horizontal, 0.0, -back[0] / horizontal]
+        } else {
+            [1.0, 0.0, 0.0]
+        };
         let up = math::cross(math::scale(back, distance.recip()), right);
-        let metres_per_pixel =
-            2.0 * distance * (FOV_Y_DEGREES.to_radians() / 2.0).tan() / viewport_height;
+        let focal = self.lens_zoom / (FOV_Y_DEGREES.to_radians() * 0.5).tan();
+        if !focal.is_finite() || focal <= 0.0 {
+            return;
+        }
+        let metres_per_pixel = 2.0 * distance / (focal * viewport_height);
         let shift = math::scale(
             math::add(math::scale(right, -dx), math::scale(up, dy)),
             metres_per_pixel,
@@ -416,5 +447,96 @@ mod tests {
         let settled = camera.clone();
         camera.follow_hmd([1.0, 1.6, -0.5], Duration::from_millis(33));
         assert_eq!(camera, settled);
+    }
+
+    fn project_screen(camera: &OrbitCamera, point: Vec3, width: f32, height: f32) -> [f32; 2] {
+        let clip = camera.view_projection_matrix(width / height);
+        let [x, y, _, w] = mul_vec4(&clip, [point[0], point[1], point[2], 1.0]);
+        [(1.0 + x / w) * 0.5 * width, (1.0 - y / w) * 0.5 * height]
+    }
+
+    #[test]
+    fn pan_tracks_cursor_one_to_one_across_presets_angles_and_zoom() {
+        let (width, height) = (640.0, 480.0);
+        for preset in [
+            CameraPreset::DesktopSidebar,
+            CameraPreset::NarrowVrMode,
+            CameraPreset::ManualProportions,
+            CameraPreset::ScaledProportions,
+            CameraPreset::CompletionDefault,
+        ] {
+            let mut camera = OrbitCamera::new(preset, 1.82);
+            camera.on_orbit(55.0, -32.0, height);
+            camera.on_zoom(140.0);
+            let anchor = camera.target();
+            let before = project_screen(&camera, anchor, width, height);
+            let (dx, dy) = (48.0, -36.0);
+            camera.on_pan(dx, dy, height);
+            let after = project_screen(&camera, anchor, width, height);
+            assert!(
+                (after[0] - (before[0] + dx)).abs() < 1e-3,
+                "preset {preset:?} X shift {} != {dx}",
+                after[0] - before[0]
+            );
+            assert!(
+                (after[1] - (before[1] + dy)).abs() < 1e-3,
+                "preset {preset:?} Y shift {} != {dy}",
+                after[1] - before[1]
+            );
+        }
+    }
+
+    #[test]
+    fn imu_camera_pans_one_to_one_at_sixty_degree_fov() {
+        let (width, height) = (400.0, 208.0);
+        let mut camera = OrbitCamera::new_imu();
+        assert_eq!(camera.position(), [0.0, 0.0, 7.0]);
+        assert_eq!(camera.target(), [0.0, 0.0, 0.0]);
+        assert!(!camera.follow_locked());
+        let before = project_screen(&camera, [0.0, 0.0, 0.0], width, height);
+        assert_near(before[0], width * 0.5);
+        assert_near(before[1], height * 0.5);
+
+        camera.on_orbit(-24.0, 18.0, height);
+        camera.on_zoom(-80.0);
+        let anchor = camera.target();
+        let pre_pan = project_screen(&camera, anchor, width, height);
+        let (dx, dy) = (-30.0, 22.0);
+        camera.on_pan(dx, dy, height);
+        let post_pan = project_screen(&camera, anchor, width, height);
+        assert!((post_pan[0] - (pre_pan[0] + dx)).abs() < 1e-3);
+        assert!((post_pan[1] - (pre_pan[1] + dy)).abs() < 1e-3);
+    }
+
+    #[test]
+    fn reset_to_preset_clears_pan_offset_orbit_zoom_and_relocks_hmd_follow() {
+        let mut camera = OrbitCamera::new(CameraPreset::ScaledProportions, 1.75);
+        camera.follow_hmd([0.4, 1.64, -0.3], Duration::ZERO);
+        camera.on_orbit(75.0, 25.0, 500.0);
+        camera.on_zoom(200.0);
+        camera.on_pan(60.0, -40.0, 500.0);
+        assert!(!camera.follow_locked());
+
+        // While unlocked by manual pan, HMD walk does not move camera/floor, but latest_follow tracks it.
+        camera.follow_hmd([1.2, 1.64, 0.8], Duration::from_millis(33));
+        assert_eq!(camera.follow_center(), [0.4, 0.0, -0.3]);
+
+        // Reset restores default orbit angles, home distance, zero pan offset, and snaps to latest HMD.
+        camera.reset_to_preset(CameraPreset::ScaledProportions, 1.75);
+        assert!(camera.follow_locked());
+        assert_eq!(camera.follow_center(), [1.2, 0.0, 0.8]);
+        let fresh = OrbitCamera::new(CameraPreset::ScaledProportions, 1.75);
+        for (actual, expected) in math::sub(camera.position(), camera.follow_center())
+            .into_iter()
+            .zip(fresh.position())
+        {
+            assert_near(actual, expected);
+        }
+        for (actual, expected) in math::sub(camera.target(), camera.follow_center())
+            .into_iter()
+            .zip(fresh.target())
+        {
+            assert_near(actual, expected);
+        }
     }
 }

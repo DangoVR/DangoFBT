@@ -126,6 +126,23 @@ impl ViewportPresenter {
         self.staged.as_ref()
     }
 
+    /// Returns the latest staged pose, including one seeded on mount before the first surface attach.
+    #[must_use]
+    pub const fn latest_staged_pose(&self) -> Option<&StagedSkeletonPose> {
+        self.staged.as_ref()
+    }
+
+    /// Synchronously seeds the initial pose from the running host on mount so Frame 1 renders
+    /// the live skeleton immediately without jumping from a default rest pose on Frame 2.
+    pub fn seed_from_engine(&mut self, engine: &EngineHandle) -> bool {
+        engine.with_latest_pose(|frame| self.seed_pose(frame))
+    }
+
+    /// Synchronously seeds an initial pose without arming the 40 Hz refresh throttle.
+    pub fn seed_pose(&mut self, pose: Option<&PoseFrame>) -> bool {
+        stage_pose_if_visually_changed(&mut self.staged, pose)
+    }
+
     /// Stages directly from the running host, dropping the engine borrow before returning.
     ///
     /// Returns `false` (while updating `sequence`) if all 61 rendered bones remain visually
@@ -282,5 +299,28 @@ mod tests {
         assert_eq!(presenter.staged_pose(shown).unwrap().sequence, 3);
         assert!(presenter.refresh_pose(shown, start + 4 * POSE_INTERVAL, None));
         assert!(presenter.staged_pose(shown).is_none());
+    }
+
+    #[test]
+    fn defaults_to_rigid_mesh_and_seeds_initial_pose_before_surface_attach() {
+        let mut presenter = ViewportPresenter::default();
+        assert_eq!(
+            presenter.preferences().skeleton_style,
+            SkeletonStyle::RigidMesh
+        );
+        assert!(presenter.latest_staged_pose().is_none());
+
+        let initial = pose(7);
+        assert!(presenter.seed_pose(Some(&initial)));
+        assert_eq!(presenter.latest_staged_pose().unwrap().sequence, 7);
+
+        let generation = presenter.attach_surface(target(640, 480));
+        assert_eq!(presenter.staged_pose(generation).unwrap().sequence, 7);
+
+        // Seeding does not arm the 25 ms rate-limit timer, so Frame 1 can still refresh immediately.
+        let mut updated = pose(8);
+        updated.bones[0].head.0[1] = 1.65;
+        assert!(presenter.refresh_pose(generation, Instant::now(), Some(&updated)));
+        assert_eq!(presenter.staged_pose(generation).unwrap().sequence, 8);
     }
 }

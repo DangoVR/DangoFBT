@@ -19,7 +19,7 @@ use slimevr_viewport::skeleton_scene::{LineSegmentVertex, RigidPartInstance, bui
 use slimevr_viewport::{CameraPreset, ImuModelKind, SkeletonStyle, StagedSkeletonPose};
 
 use gtk::glib::{self, ControlFlow, Propagation};
-use gtk::prelude::{AccessibleExtManual, BoxExt, Cast, EventControllerExt, GestureDragExt, GestureSingleExt, ObjectExt, WidgetExt};
+use gtk::prelude::{AccessibleExtManual, BoxExt, Cast, EventControllerExt, GestureDragExt, GestureExt, GestureSingleExt, ObjectExt, WidgetExt};
 
 use crate::runtime_singleton::try_shared_engine_handle;
 use crate::viewport_presenter::{Generation, ViewportPresenter};
@@ -30,7 +30,6 @@ const MIN_PREVIEW: f32 = 64.0;
 const MAX_PREVIEW: f32 = 2048.0;
 const WHEEL_STEP: f32 = 100.0;
 const KEY_STEP: f32 = 12.0;
-const IMU_HOME_DISTANCE: f32 = 7.0;
 const STANDING_HEIGHT: f32 = SkeletonProportions::DEFAULT_HEIGHT.0 / 0.936;
 
 type Matrix = [[f32; 4]; 4];
@@ -77,12 +76,18 @@ impl SlimeViewportComponent {
 
         let state = Rc::new(RefCell::new(ViewportState::new()));
         let weak_state = Rc::downgrade(&state);
+        let weak_picture = picture.downgrade();
+        let wake_id = register_gtk_wake(weak_state.clone(), weak_picture.clone(), cx.clone());
+        state.borrow_mut().wake_id = Some(wake_id);
         install_input(&viewport, &weak_state);
         {
             let weak_state = weak_state.clone();
-            let picture = picture.downgrade();
+            let picture = weak_picture;
             root.connect_map(move |_| {
                 let Some(state) = weak_state.upgrade() else { return };
+                if let Some(pic) = picture.upgrade() {
+                    present_gtk_frame(&state, &pic, &cx);
+                }
                 let picture = picture.clone();
                 let weak_state = weak_state.clone();
                 let cx = cx.clone();
@@ -90,22 +95,7 @@ impl SlimeViewportComponent {
                     let (Some(state), Some(picture)) = (weak_state.upgrade(), picture.upgrade()) else {
                         return ControlFlow::Break;
                     };
-                    let dpi_scale = picture.scale_factor().max(1) as f32;
-                    let Some(target) = preview_target(picture.width(), picture.height(), dpi_scale) else {
-                        return ControlFlow::Continue;
-                    };
-                    let (texture, advertised_backend) = {
-                        let mut st = state.borrow_mut();
-                        let tex = st.tick(target, Instant::now());
-                        let adv = tex.is_some().then(|| st.advertise()).flatten();
-                        (tex, adv)
-                    };
-                    if let Some(texture) = texture {
-                        picture.set_paintable(Some(&texture));
-                        if let Some(backend) = advertised_backend {
-                            cx.emit("availability", json!({ "backend": backend }));
-                        }
-                    }
+                    present_gtk_frame(&state, &picture, &cx);
                     ControlFlow::Continue
                 }));
             });
@@ -145,6 +135,19 @@ impl NativeComponent for SlimeViewportComponent {
                 if preferences != state.presenter.preferences() {
                     state.presenter.set_preferences(preferences);
                     state.dirty = true;
+                }
+            }
+            "showMesh" => {
+                if let Some(show_mesh) = value.and_then(Value::as_bool) {
+                    preferences.skeleton_style = if show_mesh {
+                        SkeletonStyle::RigidMesh
+                    } else {
+                        SkeletonStyle::LineSegments
+                    };
+                    if preferences != state.presenter.preferences() {
+                        state.presenter.set_preferences(preferences);
+                        state.dirty = true;
+                    }
                 }
             }
             "imuModel" => {
@@ -203,7 +206,11 @@ impl NativeComponent for SlimeViewportComponent {
 
 impl Drop for SlimeViewportComponent {
     fn drop(&mut self) {
-        self.state.borrow_mut().unmap();
+        let mut st = self.state.borrow_mut();
+        if let Some(id) = st.wake_id.take() {
+            unregister_gtk_wake(id);
+        }
+        st.unmap();
     }
 }
 
@@ -264,6 +271,78 @@ impl ImuSample {
     }
 }
 
+type GtkWakeEntry = (
+    u64,
+    Weak<RefCell<ViewportState>>,
+    glib::WeakRef<gtk::Picture>,
+    ComponentContext,
+);
+
+thread_local! {
+    static NEXT_GTK_WAKE_ID: Cell<u64> = const { Cell::new(1) };
+    static GTK_WAKES: RefCell<Vec<GtkWakeEntry>> = const { RefCell::new(Vec::new()) };
+}
+
+fn register_gtk_wake(
+    state: Weak<RefCell<ViewportState>>,
+    picture: glib::WeakRef<gtk::Picture>,
+    cx: ComponentContext,
+) -> u64 {
+    let id = NEXT_GTK_WAKE_ID.with(|next| {
+        let current = next.get();
+        next.set(current + 1);
+        current
+    });
+    GTK_WAKES.with(|wakes| {
+        let mut list = wakes.borrow_mut();
+        list.retain(|(_, st, _, _)| st.strong_count() > 0);
+        list.push((id, state, picture, cx));
+    });
+    id
+}
+
+fn unregister_gtk_wake(id: u64) {
+    GTK_WAKES.with(|wakes| {
+        wakes.borrow_mut().retain(|(entry_id, _, _, _)| *entry_id != id);
+    });
+}
+
+fn invoke_gtk_wake(id: u64) {
+    let target = GTK_WAKES.with(|wakes| {
+        wakes
+            .borrow()
+            .iter()
+            .find(|(entry_id, _, _, _)| *entry_id == id)
+            .and_then(|(_, st, pic, cx)| Some((st.upgrade()?, pic.upgrade()?, cx.clone())))
+    });
+    if let Some((state, picture, cx)) = target {
+        present_gtk_frame(&state, &picture, &cx);
+    }
+}
+
+fn present_gtk_frame(
+    state: &Rc<RefCell<ViewportState>>,
+    picture: &gtk::Picture,
+    cx: &ComponentContext,
+) {
+    let dpi_scale = picture.scale_factor().max(1) as f32;
+    let Some(target) = preview_target(picture.width(), picture.height(), dpi_scale) else {
+        return;
+    };
+    let (texture, advertised_backend) = {
+        let mut st = state.borrow_mut();
+        let tex = st.tick(target, Instant::now());
+        let adv = tex.is_some().then(|| st.advertise()).flatten();
+        (tex, adv)
+    };
+    if let Some(texture) = texture {
+        picture.set_paintable(Some(&texture));
+        if let Some(backend) = advertised_backend {
+            cx.emit("availability", json!({ "backend": backend }));
+        }
+    }
+}
+
 struct ViewportState {
     presenter: ViewportPresenter,
     generation: Option<Generation>,
@@ -276,6 +355,7 @@ struct ViewportState {
     dirty: bool,
     advertised: bool,
     timer: Option<glib::SourceId>,
+    wake_id: Option<u64>,
     last_tick: Option<Instant>,
     tracker: Option<TrackerKey>,
     imu_model_override: Option<ImuModelKind>,
@@ -293,19 +373,29 @@ struct ViewportState {
 
 impl ViewportState {
     fn new() -> Self {
-        let presenter = ViewportPresenter::default();
+        let mut presenter = ViewportPresenter::default();
+        let mut standing_height = STANDING_HEIGHT;
+        if let Some(engine) = try_shared_engine_handle() {
+            standing_height = (engine.user_eye_height() / 0.936).clamp(0.5, 2.5);
+            presenter.seed_from_engine(&engine);
+        }
+        let mut camera = OrbitCamera::new(presenter.preferences().camera_preset, standing_height);
+        if let Some(pose) = presenter.latest_staged_pose() {
+            camera.follow_pose(pose, Duration::ZERO);
+        }
         Self {
-            camera: OrbitCamera::new(presenter.preferences().camera_preset, STANDING_HEIGHT),
+            camera,
             presenter,
             generation: None,
             rest: t_pose(),
-            standing_height: STANDING_HEIGHT,
+            standing_height,
             last_height_refresh: None,
             scene: Scene::Skeleton,
             paused: false,
             dirty: true,
             advertised: false,
             timer: None,
+            wake_id: None,
             last_tick: None,
             tracker: None,
             imu_model_override: None,
@@ -330,8 +420,14 @@ impl ViewportState {
             return;
         }
         let flag = Arc::clone(&self.gpu_ready);
+        let wake_id = self.wake_id;
         if let Some(result) = GpuViewportRenderer::try_new_shared_nonblocking(move || {
             flag.store(true, std::sync::atomic::Ordering::Release);
+            if let Some(id) = wake_id {
+                glib::MainContext::default().invoke(move || {
+                    invoke_gtk_wake(id);
+                });
+            }
         }) {
             self.gpu_ready.store(true, std::sync::atomic::Ordering::Release);
             match result {
@@ -341,6 +437,7 @@ impl ViewportState {
                 }
                 Err(_) => {
                     self.gpu_failed = true;
+                    self.dirty = true;
                 }
             }
         }
@@ -373,9 +470,13 @@ impl ViewportState {
     fn reset_camera(&mut self) {
         match self.scene {
             Scene::Skeleton => {
-                self.camera.reset_to_preset(self.presenter.preferences().camera_preset, self.standing_height);
-                if let Some(pose) = self.generation.and_then(|id| self.presenter.staged_pose(id)) {
-                    self.camera.follow_pose(pose, FRAME_INTERVAL);
+                let preset = self.presenter.preferences().camera_preset;
+                if let Some(pose) = self.presenter.latest_staged_pose() {
+                    let mut camera = OrbitCamera::new(preset, self.standing_height);
+                    camera.follow_pose(pose, Duration::ZERO);
+                    self.camera = camera;
+                } else {
+                    self.camera.reset_to_preset(preset, self.standing_height);
                 }
             }
             Scene::Imu => self.camera = imu_camera(),
@@ -428,13 +529,17 @@ impl ViewportState {
                     Scene::Imu => self.refresh_imu(&engine),
                 };
             }
-            if self.scene == Scene::Skeleton && let Some(pose) = self.presenter.staged_pose(id) {
+            if self.scene == Scene::Skeleton {
                 let before = self.camera.clone();
-                self.camera.follow_pose(pose, elapsed);
+                if let Some(pose) = self.presenter.staged_pose(id) {
+                    self.camera.follow_pose(pose, elapsed);
+                } else {
+                    self.camera.set_framing_height(self.standing_height);
+                }
                 self.dirty |= self.camera != before;
             }
         }
-        if !self.dirty {
+        if !self.dirty || (self.gpu.is_none() && !self.gpu_failed) {
             return None;
         }
 
@@ -616,10 +721,18 @@ fn install_input(root: &gtk::Box, weak_state: &Weak<RefCell<ViewportState>>) {
         let weak_state = weak_state.clone();
         drag.connect_drag_update(move |gesture, x, y| {
             let [px, py] = previous.replace([x, y]);
+            let (dx, dy) = ((x - px) as f32, (y - py) as f32);
+            if dx == 0.0 && dy == 0.0 {
+                return;
+            }
+            gesture.set_state(gtk::EventSequenceState::Claimed);
             if let (Some(state), Some(widget)) = (weak_state.upgrade(), gesture.widget()) {
                 let mut state = state.borrow_mut();
-                let (dx, dy, height) = ((x - px) as f32, (y - py) as f32, widget.height() as f32);
-                if button == gtk::gdk::BUTTON_PRIMARY {
+                let height = widget.height() as f32;
+                let shift = gesture
+                    .current_event_state()
+                    .contains(gtk::gdk::ModifierType::SHIFT_MASK);
+                if button == gtk::gdk::BUTTON_PRIMARY && !shift {
                     state.camera.on_orbit(dx, dy, height);
                 } else {
                     state.camera.on_pan(dx, dy, height);
@@ -629,6 +742,19 @@ fn install_input(root: &gtk::Box, weak_state: &Weak<RefCell<ViewportState>>) {
         });
         root.add_controller(drag);
     }
+    let click = gtk::GestureClick::new();
+    click.set_button(gtk::gdk::BUTTON_PRIMARY);
+    {
+        let weak_state = weak_state.clone();
+        click.connect_pressed(move |_, n_press, _, _| {
+            if n_press == 2
+                && let Some(state) = weak_state.upgrade()
+            {
+                state.borrow_mut().reset_camera();
+            }
+        });
+    }
+    root.add_controller(click);
     let scroll = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::VERTICAL);
     {
         let weak_state = weak_state.clone();
@@ -709,16 +835,7 @@ fn t_pose() -> StagedSkeletonPose {
 }
 
 fn imu_camera() -> OrbitCamera {
-    // Give the IMU scene its usual eye at [0, 0, 7], then use the same controls as the skeleton.
-    let mut camera = OrbitCamera::new(CameraPreset::CompletionDefault, 2.0);
-    let [x, y, z] = camera.position();
-    let [_, target_y, _] = camera.target();
-    let distance = x.hypot(z).hypot(y - target_y);
-    camera.on_orbit(x.atan2(z) / std::f32::consts::TAU, -(y - target_y).atan2(x.hypot(z)) / std::f32::consts::TAU, 1.0);
-    let metres_per_pixel = 2.0 * distance * (slimevr_viewport::camera::FOV_Y_DEGREES.to_radians() / 2.0).tan();
-    camera.on_pan(0.0, -target_y / metres_per_pixel, 1.0);
-    camera.on_pinch(distance / IMU_HOME_DISTANCE);
-    camera
+    OrbitCamera::new_imu()
 }
 
 struct FrameScratch {
@@ -1032,5 +1149,27 @@ mod tests {
         scratch.imu(&telemetry, &camera, target, &mut frame);
         assert_ne!(frame.pixels, extension);
         assert_ne!(frame.pixels, official);
+    }
+
+    #[test]
+    fn suppresses_cpu_fallback_flash_while_gpu_init_is_pending() {
+        let target = preview_target(128, 128, 1.0).unwrap();
+        let mut state = ViewportState::new();
+        // Simulate cold background GPU init still in flight (`gpu: None`, `gpu_failed: false`, `gpu_ready: false`).
+        state.gpu_ready.store(false, std::sync::atomic::Ordering::Release);
+        assert!(
+            state.tick(target, Instant::now()).is_none(),
+            "must not emit CPU fallback texture while async GPU init is still pending"
+        );
+        assert!(state.dirty, "dirty flag must stay set until GPU arrives");
+        assert!(state.advertise().is_none());
+
+        // Only when GPU init genuinely fails may software fallback render.
+        state.gpu_failed = true;
+        assert!(
+            state.tick(target, Instant::now()).is_some(),
+            "software fallback must render once gpu_failed is true"
+        );
+        assert_eq!(state.advertise(), Some("projected-fallback"));
     }
 }

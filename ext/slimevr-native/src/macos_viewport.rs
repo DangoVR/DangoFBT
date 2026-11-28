@@ -21,7 +21,7 @@ use slimevr_domain::{
     SkeletonProportions, TrackerIdentity, TrackerKey, Vector, WorldSpace,
 };
 use slimevr_host::{EngineHandle, TelemetrySample, TelemetryTopic};
-use slimevr_viewport::camera::{FOV_Y_DEGREES, OrbitCamera};
+use slimevr_viewport::camera::OrbitCamera;
 use slimevr_viewport::frame::{RgbaFrame, ViewportTargetSpec, render_skeleton_preview_rgba_into};
 use slimevr_viewport::gpu_renderer::GpuViewportRenderer;
 use slimevr_viewport::imu_scene::{
@@ -58,6 +58,7 @@ impl MacViewportComponent {
             cx,
             state: RefCell::new(MacViewportState::new()),
             drag: Cell::new(None),
+            pan_drag: Cell::new(None),
         });
         // SAFETY: Invoke the superclass's designated initializer on the allocated NSView subclass.
         let view: Retained<ViewportView> = unsafe { msg_send![super(view), initWithFrame: NSRect::ZERO] };
@@ -104,6 +105,7 @@ struct ViewportIvars {
     cx: ComponentContext,
     state: RefCell<MacViewportState>,
     drag: Cell<Option<NSPoint>>,
+    pan_drag: Cell<Option<NSPoint>>,
 }
 
 define_class!(
@@ -133,7 +135,7 @@ define_class!(
             let Some(target) = preview_target(bounds.size.width as f32, bounds.size.height as f32, dpi_scale) else { return };
             let backend = {
                 let mut state = self.ivars().state.borrow_mut();
-                if state.update_frame(target) || state.bitmap.is_none() {
+                if state.update_frame(target) {
                     state.upload_bitmap();
                 }
                 if !state.bitmap.as_ref().is_some_and(|bitmap| bitmap.drawInRect(bounds)) {
@@ -165,6 +167,7 @@ define_class!(
                 let mut state = self.ivars().state.borrow_mut();
                 if event.modifierFlags().contains(NSEventModifierFlags::Shift) {
                     state.camera.on_pan(dx, dy, height);
+                    state.camera_settling = false;
                 } else {
                     state.camera.on_orbit(dx, dy, height);
                 }
@@ -176,6 +179,66 @@ define_class!(
         #[unsafe(method(mouseUp:))]
         fn mouse_up(&self, _event: &NSEvent) {
             self.ivars().drag.set(None);
+        }
+
+        #[unsafe(method(rightMouseDown:))]
+        fn right_mouse_down(&self, event: &NSEvent) {
+            self.ivars()
+                .pan_drag
+                .set(Some(self.convertPoint_fromView(event.locationInWindow(), None)));
+        }
+
+        #[unsafe(method(rightMouseDragged:))]
+        fn right_mouse_dragged(&self, event: &NSEvent) {
+            let point = self.convertPoint_fromView(event.locationInWindow(), None);
+            let Some(previous) = self.ivars().pan_drag.replace(Some(point)) else { return };
+            let (dx, dy) = ((point.x - previous.x) as f32, (previous.y - point.y) as f32);
+            if dx == 0.0 && dy == 0.0 {
+                return;
+            }
+            let height = self.bounds().size.height as f32;
+            {
+                let mut state = self.ivars().state.borrow_mut();
+                state.camera.on_pan(dx, dy, height);
+                state.camera_settling = false;
+                state.dirty = true;
+            }
+            self.setNeedsDisplay(true);
+        }
+
+        #[unsafe(method(rightMouseUp:))]
+        fn right_mouse_up(&self, _event: &NSEvent) {
+            self.ivars().pan_drag.set(None);
+        }
+
+        #[unsafe(method(otherMouseDown:))]
+        fn other_mouse_down(&self, event: &NSEvent) {
+            self.ivars()
+                .pan_drag
+                .set(Some(self.convertPoint_fromView(event.locationInWindow(), None)));
+        }
+
+        #[unsafe(method(otherMouseDragged:))]
+        fn other_mouse_dragged(&self, event: &NSEvent) {
+            let point = self.convertPoint_fromView(event.locationInWindow(), None);
+            let Some(previous) = self.ivars().pan_drag.replace(Some(point)) else { return };
+            let (dx, dy) = ((point.x - previous.x) as f32, (previous.y - point.y) as f32);
+            if dx == 0.0 && dy == 0.0 {
+                return;
+            }
+            let height = self.bounds().size.height as f32;
+            {
+                let mut state = self.ivars().state.borrow_mut();
+                state.camera.on_pan(dx, dy, height);
+                state.camera_settling = false;
+                state.dirty = true;
+            }
+            self.setNeedsDisplay(true);
+        }
+
+        #[unsafe(method(otherMouseUp:))]
+        fn other_mouse_up(&self, _event: &NSEvent) {
+            self.ivars().pan_drag.set(None);
         }
 
         #[unsafe(method(scrollWheel:))]
@@ -268,13 +331,22 @@ struct MacViewportState {
 
 impl MacViewportState {
     fn new() -> Self {
-        let presenter = ViewportPresenter::default();
+        let mut presenter = ViewportPresenter::default();
+        let mut standing_height = STANDING_HEIGHT;
+        if let Some(engine) = try_shared_engine_handle() {
+            standing_height = (engine.user_eye_height() / 0.936).clamp(0.5, 2.5);
+            presenter.seed_from_engine(&engine);
+        }
+        let mut camera = OrbitCamera::new(presenter.preferences().camera_preset, standing_height);
+        if let Some(pose) = presenter.latest_staged_pose() {
+            camera.follow_pose(pose, Duration::ZERO);
+        }
         Self {
-            camera: OrbitCamera::new(presenter.preferences().camera_preset, STANDING_HEIGHT),
+            camera,
             presenter,
             generation: None,
             rest: t_pose(),
-            standing_height: STANDING_HEIGHT,
+            standing_height,
             last_height_refresh: None,
             scene: Scene::Skeleton,
             paused: false,
@@ -317,6 +389,7 @@ impl MacViewportState {
                 }
                 Err(_) => {
                     self.gpu_failed = true;
+                    self.dirty = true;
                 }
             }
         }
@@ -371,6 +444,15 @@ impl MacViewportState {
                     Some("LineSegments" | "lines") => SkeletonStyle::LineSegments,
                     _ => SkeletonStyle::RigidMesh,
                 };
+            }
+            "showMesh" => {
+                if let Some(show_mesh) = value.and_then(Value::as_bool) {
+                    preferences.skeleton_style = if show_mesh {
+                        SkeletonStyle::RigidMesh
+                    } else {
+                        SkeletonStyle::LineSegments
+                    };
+                }
             }
             "imuModel" => {
                 let next_override = match text {
@@ -451,16 +533,22 @@ impl MacViewportState {
     }
 
     fn reset_camera(&mut self) {
-        self.camera = match self.scene {
+        match self.scene {
             Scene::Skeleton => {
-                let mut camera = OrbitCamera::new(self.presenter.preferences().camera_preset, self.standing_height);
-                if let Some(pose) = self.generation.and_then(|id| self.presenter.staged_pose(id)) {
-                    camera.follow_pose(pose, FRAME_INTERVAL);
+                let preset = self.presenter.preferences().camera_preset;
+                if let Some(pose) = self.presenter.latest_staged_pose() {
+                    let mut camera = OrbitCamera::new(preset, self.standing_height);
+                    camera.follow_pose(pose, Duration::ZERO);
+                    self.camera = camera;
+                } else {
+                    self.camera.reset_to_preset(preset, self.standing_height);
                 }
-                camera
             }
-            Scene::Imu => imu_camera(),
-        };
+            Scene::Imu => {
+                self.camera = imu_camera();
+            }
+        }
+        self.camera_settling = false;
         self.dirty = true;
     }
 
@@ -496,19 +584,26 @@ impl MacViewportState {
                     Scene::Imu => self.refresh_imu(&engine),
                 };
             }
-            if self.scene == Scene::Skeleton && let Some(pose) = self.presenter.staged_pose(id) {
-                let before = self.camera.clone();
-                self.camera.follow_pose(pose, elapsed);
-                let moved = before != self.camera;
-                self.camera_settling = moved;
-                self.dirty |= moved;
+            if self.scene == Scene::Skeleton {
+                if let Some(pose) = self.presenter.staged_pose(id) {
+                    let before = self.camera.clone();
+                    self.camera.follow_pose(pose, elapsed);
+                    let moved = before != self.camera;
+                    self.camera_settling = moved;
+                    self.dirty |= moved;
+                } else {
+                    let before = self.camera.clone();
+                    self.camera.set_framing_height(self.standing_height);
+                    self.camera_settling = false;
+                    self.dirty |= before != self.camera;
+                }
             } else {
                 self.camera_settling = false;
             }
         } else {
             self.camera_settling = false;
         }
-        if !self.dirty {
+        if !self.dirty || (self.gpu.is_none() && !self.gpu_failed) {
             return false;
         }
 
@@ -724,20 +819,7 @@ fn t_pose() -> StagedSkeletonPose {
 }
 
 fn imu_camera() -> OrbitCamera {
-    // Move the orbit eye to the IMU's home position [0, 0, 7], facing the origin.
-    let mut camera = OrbitCamera::new(CameraPreset::CompletionDefault, 2.0);
-    let [x, y, z] = camera.position();
-    let [_, target_y, _] = camera.target();
-    let distance = x.hypot(z).hypot(y - target_y);
-    camera.on_orbit(
-        x.atan2(z) / std::f32::consts::TAU,
-        -(y - target_y).atan2(x.hypot(z)) / std::f32::consts::TAU,
-        1.0,
-    );
-    let metres_per_pixel = 2.0 * distance * (FOV_Y_DEGREES.to_radians() / 2.0).tan();
-    camera.on_pan(0.0, -target_y / metres_per_pixel, 1.0);
-    camera.on_pinch(distance / 7.0);
-    camera
+    OrbitCamera::new_imu()
 }
 
 fn render_imu_preview(
