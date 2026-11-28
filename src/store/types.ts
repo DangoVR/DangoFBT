@@ -98,6 +98,7 @@ export interface TrackerSummary {
   /** Fraction of charge remaining, between zero and one. */
   readonly batteryPct?: number | null;
   readonly batteryVolts?: number | null;
+  readonly batteryRuntimeUs?: number | null;
   readonly tempC?: number | null;
   readonly rssiDbm?: number | null;
   readonly pingMs?: number | null;

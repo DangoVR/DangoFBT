@@ -149,6 +149,33 @@ export const THEME_SWATCH_GRADIENTS: Readonly<Record<SlimeThemeId, string>> = {
   fox: "linear-gradient(135deg, #ffffff 0% 34%, #d95a00 34% 67%, #1b1a1a 67% 100%)",
 };
 
+/** Upstream 10-color per-tracker telemetry palette (series-colors.ts). */
+export const TELEMETRY_SERIES_COLORS: readonly string[] = [
+  "#9085e9", "#c98500", "#00a3e0", "#199e70", "#3987e5",
+  "#d95926", "#d55181", "#008300", "#e66767", "#e59400",
+];
+
+/** Upstream XYZ axis colors for IMU live graphs (TrackerImuGraphs.tsx). */
+export const TELEMETRY_AXIS_COLORS = {
+  x: "#e66767",
+  y: "#199e70",
+  z: "#3987e5",
+} as const;
+
+export const TELEMETRY_GRID_STROKE = "rgba(255, 255, 255, 0.08)";
+export const TELEMETRY_CROSSHAIR_STROKE = "rgba(255, 255, 255, 0.45)";
+
+/** Upstream duration ramp for loss gap event bars (yellow -> orange -> red -> magenta). */
+export function gapDurationColor(durationMs: number): string {
+  if (durationMs <= 30) return "hsl(48, 95%, 52%)";
+  if (durationMs <= 200) {
+    const t = (durationMs - 30) / 170;
+    return `hsl(${Math.round(48 * (1 - t))}, 92%, 50%)`;
+  }
+  const t = Math.min(1, (durationMs - 200) / 800);
+  return `hsl(${Math.round(360 - 50 * t)}, 85%, 48%)`;
+}
+
 /** Applies the selected palette and font to app tokens and native chrome. */
 export function applySlimeTheme(themeId: SlimeThemeId, options?: { font?: SlimeFontId }) {
   const preset = SLIMEVR_THEMES[themeId];

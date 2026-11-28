@@ -16,7 +16,10 @@ export interface LiveDetailAdapter {
   forgetWifiDevice?(macOrHost: string): void | Promise<void>;
 }
 
-const SAMPLE_MS = 250;
+const TRACKER_SAMPLE_MS = 50;
+const DONGLE_SAMPLE_MS = 100;
+const DONGLE_HISTORY_MS = 300_000;
+const RSSI_MINMAX_WINDOW_MS = 1000;
 
 function poll(update: () => void, intervalMs: number): Stop {
   // Don't subscribe the enclosing route effect to a row while taking the first sample:
@@ -44,8 +47,8 @@ function detailFeed<K, S>(adapter: LiveDetailAdapter, snapshot: (key: K, metadat
   };
 }
 
-function trace(spanMs: number) {
-  const limit = Math.ceil(spanMs / SAMPLE_MS) + 1;
+function trace(spanMs: number, intervalMs: number) {
+  const limit = Math.ceil(spanMs / intervalMs) + 2;
   let samples: ChartSample[] = [];
   return (time: number, value: number | null | undefined): readonly ChartSample[] => {
     let first = Math.max(0, samples.length + 1 - limit);
@@ -56,8 +59,8 @@ function trace(spanMs: number) {
   };
 }
 
-function vectorTrace(spanMs: number) {
-  const x = trace(spanMs), y = trace(spanMs), z = trace(spanMs);
+function vectorTrace(spanMs: number, intervalMs: number) {
+  const x = trace(spanMs, intervalMs), y = trace(spanMs, intervalMs), z = trace(spanMs, intervalMs);
   return (time: number, data: readonly [number, number, number] | null | undefined) => ({
     x: x(time, data?.[0]), y: y(time, data?.[1]), z: z(time, data?.[2]),
   });
@@ -90,7 +93,7 @@ export function createLiveTrackerDetailSource(adapter: LiveDetailAdapter): Track
       firmwareVersion: saved?.firmwareVersion?.trim() || undefined,
       firmwareDate: saved?.firmwareDate?.trim() || undefined,
       protocolVersion: saved?.protocolVersion ?? undefined,
-      address: saved?.ipAddress?.trim() || hardwareIdentifier(row) || undefined,
+      address: saved?.ipAddress?.trim() || undefined,
       macAddress: saved?.macAddress?.trim() || undefined,
       packetLoss: row.packetLossPct ?? undefined,
       packetsLost: row.packetsLost ?? undefined,
@@ -108,8 +111,11 @@ export function createLiveTrackerDetailSource(adapter: LiveDetailAdapter): Track
   return {
     onDetails: feed.onDetails,
     onTelemetry(key, windowSec, publish) {
-      const span = windowSec * 1000;
-      const rssi = trace(span), loss = trace(span), rotation = vectorTrace(span), acceleration = vectorTrace(span);
+      const span = Math.max(windowSec, 60) * 1000;
+      const rssi = trace(span, TRACKER_SAMPLE_MS);
+      const loss = trace(span, TRACKER_SAMPLE_MS);
+      const rotation = vectorTrace(span, TRACKER_SAMPLE_MS);
+      const acceleration = vectorTrace(span, TRACKER_SAMPLE_MS);
       return poll(() => {
         const endMs = performance.now();
         const row = adapter.store.tracker(key);
@@ -119,7 +125,7 @@ export function createLiveTrackerDetailSource(adapter: LiveDetailAdapter): Track
           rssiDbm: rssi(endMs, sample?.rssiDbm), lossPct: loss(endMs, percent(sample?.packetLossPct)),
           rotationDeg: rotation(endMs, sample?.rotationDeg), accelerationMps2: acceleration(endMs, sample?.accelMps2),
         });
-      }, SAMPLE_MS);
+      }, TRACKER_SAMPLE_MS);
     },
     rename: adapter.renameTracker && (async (key, name) => {
       const row = adapter.store.tracker(key);
@@ -165,43 +171,22 @@ function receiverLinks(store: EngineStore, id: string) {
   };
 }
 
-interface LinkOutageHistory {
-  start: number | null;
-  events: GapEvent[];
-  label: string;
+interface PerTrackerRadioHistory {
+  colorIndex: number;
+  rssiWindow: { t: number; v: number }[];
+  rssiAvg: ReturnType<typeof trace>;
+  rssiMin: ReturnType<typeof trace>;
+  rssiMax: ReturnType<typeof trace>;
+  lossPct: ReturnType<typeof trace>;
+  outageStart: number | null;
+  lastPollMs: number;
+  lastLost: number;
+  lastRecv: number;
+  gapEvents: GapEvent[];
   lastSeen: number;
 }
 
-/** Observed timeout/disconnect intervals. A loss ratio cannot identify individual dropped packets. */
-function outageLanes(spanMs: number, outageLabel: () => string) {
-  const history = new Map<string, LinkOutageHistory>();
-  return (time: number, rows: readonly TrackerSummary[]): GapLane[] => {
-    const lanes: GapLane[] = [];
-    for (const row of rows) {
-      const key = trackerKeyId(row.key);
-      let link = history.get(key);
-      if (!link) {
-        link = { start: null, events: [], label: `${hardwareIdentifier(row) ?? key} · ${outageLabel()}`, lastSeen: time };
-        history.set(key, link);
-      }
-      link.lastSeen = time;
-      const down = row.status.kind === "Disconnected" || row.status.kind === "Active" && row.status.status === "TimedOut";
-      if (down) link.start ??= time;
-      else if (link.start !== null) {
-        link.events.push({ endMs: time, durationMs: time - link.start, packetsLost: 0 });
-        link.start = null;
-      }
-      while (link.events.length && link.events[0].endMs < time - spanMs) link.events.shift();
-      const events = link.events.slice();
-      if (link.start !== null) events.push({ endMs: time, durationMs: time - link.start, packetsLost: 0 });
-      lanes.push({ id: key, label: link.label, events });
-    }
-    for (const [key, link] of history) if (link.lastSeen !== time) history.delete(key);
-    return lanes;
-  };
-}
-
-/** Receiver metrics are the mean of reporting links, excluding unavailable or sleeping trackers. */
+/** Receiver metrics and per-tracker multi-series radio + gap-event telemetry. */
 export function createLiveDongleDetailSource(adapter: LiveDetailAdapter): DongleDetailSource<DongleTelemetry> {
   const feed = detailFeed<string, DongleDetailSnapshot>(adapter, (id, metadata) => {
     const { rows, rssiDbm, packetLoss, packetsLost, packetsReceived } = receiverLinks(adapter.store, id);
@@ -229,13 +214,107 @@ export function createLiveDongleDetailSource(adapter: LiveDetailAdapter): Dongle
   return {
     onDetails: feed.onDetails,
     onTelemetry(id, windowSec, publish) {
-      const span = windowSec * 1000;
-      const rssi = trace(span), loss = trace(span), gaps = outageLanes(span, () => adapter.store.t("charts-observed_outage"));
+      const span = Math.max(windowSec * 1000, DONGLE_HISTORY_MS);
+      const rssi = trace(span, DONGLE_SAMPLE_MS);
+      const loss = trace(span, DONGLE_SAMPLE_MS);
+      const perTracker = new Map<string, PerTrackerRadioHistory>();
+      let nextColor = 0;
       return poll(() => {
         const endMs = performance.now();
         const { rows, rssiDbm, packetLoss } = receiverLinks(adapter.store, id);
-        publish({ endMs, rssiDbm: rssi(endMs, rssiDbm), lossPct: loss(endMs, percent(packetLoss)), gapLanes: gaps(endMs, rows) });
-      }, SAMPLE_MS);
+        const metadata = adapter.getDeviceMetadata() as DeviceMetadata;
+        const trackers = [];
+        const gapLanes: GapLane[] = [];
+        for (const row of rows) {
+          const key = trackerKeyId(row.key);
+          let entry = perTracker.get(key);
+          if (!entry) {
+            entry = {
+              colorIndex: nextColor++,
+              rssiWindow: [],
+              rssiAvg: trace(span, DONGLE_SAMPLE_MS),
+              rssiMin: trace(span, DONGLE_SAMPLE_MS),
+              rssiMax: trace(span, DONGLE_SAMPLE_MS),
+              lossPct: trace(span, DONGLE_SAMPLE_MS),
+              outageStart: null,
+              lastPollMs: endMs,
+              lastLost: row.packetsLost ?? 0,
+              lastRecv: row.packetsReceived ?? 0,
+              gapEvents: [],
+              lastSeen: endMs,
+            };
+            perTracker.set(key, entry);
+          }
+          entry.lastSeen = endMs;
+          const persistent = persistentTrackerId(row);
+          const label = (persistent && metadata.trackers[persistent]?.customName) || trackerDisplayName(row, adapter.store.t);
+          const active = live(row);
+          const curRssi = active ? (row.rssiDbm ?? null) : null;
+          if (curRssi !== null) {
+            entry.rssiWindow.push({ t: endMs, v: curRssi });
+          }
+          while (entry.rssiWindow.length && entry.rssiWindow[0].t < endMs - RSSI_MINMAX_WINDOW_MS) {
+            entry.rssiWindow.shift();
+          }
+          let minRssi: number | null = null;
+          let maxRssi: number | null = null;
+          for (const item of entry.rssiWindow) {
+            minRssi = minRssi === null ? item.v : Math.min(minRssi, item.v);
+            maxRssi = maxRssi === null ? item.v : Math.max(maxRssi, item.v);
+          }
+          const curLoss = active ? percent(row.packetLossPct) : null;
+          // Detect TPS-relative packet loss spikes (upstream: lost >= 3 && lossRatio >= 0.25) and outages.
+          const curLost = row.packetsLost ?? entry.lastLost;
+          const curRecv = row.packetsReceived ?? entry.lastRecv;
+          const deltaLost = curLost >= entry.lastLost ? curLost - entry.lastLost : curLost;
+          const deltaRecv = curRecv >= entry.lastRecv ? curRecv - entry.lastRecv : curRecv;
+          entry.lastLost = curLost;
+          entry.lastRecv = curRecv;
+          const deltaTotal = deltaLost + deltaRecv;
+          if (deltaLost >= 3 && deltaTotal > 0 && deltaLost / deltaTotal >= 0.25) {
+            entry.gapEvents.push({
+              endMs,
+              durationMs: Math.max(DONGLE_SAMPLE_MS, endMs - entry.lastPollMs),
+              packetsLost: deltaLost,
+            });
+          }
+          entry.lastPollMs = endMs;
+          const down = row.status.kind === "Disconnected" || (row.status.kind === "Active" && row.status.status === "TimedOut");
+          if (down) entry.outageStart ??= endMs;
+          else if (entry.outageStart !== null) {
+            entry.gapEvents.push({ endMs, durationMs: endMs - entry.outageStart, packetsLost: 0 });
+            entry.outageStart = null;
+          }
+          while (entry.gapEvents.length && entry.gapEvents[0].endMs < endMs - span) {
+            entry.gapEvents.shift();
+          }
+          const events = entry.outageStart !== null
+            ? [...entry.gapEvents, { endMs, durationMs: endMs - entry.outageStart, packetsLost: 0 }]
+            : entry.gapEvents.slice();
+          trackers.push({
+            id: key,
+            label,
+            colorIndex: entry.colorIndex,
+            rssiAvg: entry.rssiAvg(endMs, curRssi),
+            rssiMin: entry.rssiMin(endMs, curRssi === null ? null : minRssi),
+            rssiMax: entry.rssiMax(endMs, curRssi === null ? null : maxRssi),
+            lossPct: entry.lossPct(endMs, curLoss),
+            latestRssi: curRssi,
+            latestLoss: curLoss,
+          });
+          gapLanes.push({ id: key, label, colorIndex: entry.colorIndex, events });
+        }
+        for (const [key, entry] of perTracker) {
+          if (entry.lastSeen !== endMs) perTracker.delete(key);
+        }
+        publish({
+          endMs,
+          rssiDbm: rssi(endMs, rssiDbm),
+          lossPct: loss(endMs, percent(packetLoss)),
+          gapLanes,
+          trackers,
+        });
+      }, DONGLE_SAMPLE_MS);
     },
     async rename(id, name) {
       await adapter.renameDongle(id, name);

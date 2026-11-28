@@ -180,6 +180,12 @@ pub enum IngressEvent {
         captured_at: CaptureTime,
         rtt_ms: u16,
     },
+    /// Firmware-reported remaining battery runtime in microseconds (`None` = N/A).
+    BatteryRuntime {
+        channel: LiveChannel,
+        captured_at: CaptureTime,
+        runtime_us: Option<i64>,
+    },
     ButtonAction {
         channel: LiveChannel,
         captured_at: CaptureTime,

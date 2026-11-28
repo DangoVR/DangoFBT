@@ -2,7 +2,7 @@ import { cleanup, effect, signal, Text, type JSX } from "nsh";
 import type { Bone, Stop, TrackerSummary, Translate } from "../../store";
 
 /** Time span of the live diagnostic history retained while the page is mounted. */
-export type DetailWindow = 10 | 30 | 60;
+export type DetailWindow = 10 | 30 | 60 | 120 | 300;
 
 export interface DiagnosticSlotProps<T> {
   frame: T | null;
@@ -74,7 +74,7 @@ export function percentage(ratio: number | null | undefined, decimals = 0): stri
   return measurement(ratio == null ? null : ratio * 100, "%", decimals);
 }
 
-/** The ID is transport-specific; a Wi-Fi host identifier is not necessarily a MAC address. */
+/** The ID is transport-specific; HID matches upstream's compact uppercase hex identifier. */
 export function hardwareIdentifier(tracker: TrackerSummary): string | null {
   if (tracker.identity.kind !== "Persistent") return null;
   const id = tracker.identity.hardwareId;
@@ -88,11 +88,11 @@ export function boneLabel(t: Translate, bone: Bone | null | undefined): string {
   return t(bone ? `body_part-${bone.replace(/[a-z][A-Z]/g, (pair) => `${pair[0]}_${pair[1]}`).toUpperCase()}` : "body_part-NONE");
 }
 
-/** User-facing fallback when a native detail name is not present in the overview. */
+/** User-facing default display name matching upstream's `Tracker #N` numbering. */
 export function trackerDisplayName(tracker: TrackerSummary, t: Translate): string {
   if (tracker.identity.kind === "Ephemeral") return tracker.identity.name;
   if (tracker.assignedBone) return boneLabel(t, tracker.assignedBone);
-  const id = hardwareIdentifier(tracker)!;
-  return tracker.identity.hardwareId.kind === "Udp" ? `Wi-Fi · ${id}` : id;
+  if (tracker.identity.hardwareId.kind === "Driver") return tracker.identity.hardwareId.hardwareId;
+  return `Tracker #${tracker.key.slot + 1}`;
 }
 

@@ -14,7 +14,7 @@ struct Camera {
     view_projection: mat4x4<f32>,
     viewport_px: vec2<f32>,
     scale_factor: f32,
-    pad: f32,
+    line_half_width: f32,
 };
 
 @group(0) @binding(0) var<uniform> camera: Camera;
@@ -82,7 +82,7 @@ struct Camera {
     view_projection: mat4x4<f32>,
     viewport_px: vec2<f32>,
     scale_factor: f32,
-    pad: f32,
+    line_half_width: f32,
 };
 
 @group(0) @binding(0) var<uniform> camera: Camera;
@@ -136,7 +136,8 @@ fn vs_main(line: Line, @builtin(vertex_index) vertex: u32) -> VertexOut {
         vec2<f32>(-1.0, 1.0), vec2<f32>(1.0, -1.0), vec2<f32>(1.0, 1.0)
     );
     let corner = corners[vertex];
-    let cap_extent = 2.0 * camera.scale_factor + 0.5;
+    let half_w = max(camera.line_half_width, 0.5) * camera.scale_factor;
+    let cap_extent = half_w + 0.5;
     let xy_offset = (corner.x * tangent + corner.y * perpendicular) * cap_extent;
     let is_end = corner.x > 0.0;
     let end_clip = select(a, b, is_end);
@@ -152,7 +153,8 @@ fn vs_main(line: Line, @builtin(vertex_index) vertex: u32) -> VertexOut {
 fn fs_main(input: VertexOut) -> @location(0) vec4<f32> {
     let x = clamp(input.local_px.x, 0.0, input.length_px);
     let distance_px = length(vec2<f32>(input.local_px.x - x, input.local_px.y));
-    let coverage = clamp(2.0 * camera.scale_factor + 0.5 - distance_px, 0.0, 1.0);
+    let half_w = max(camera.line_half_width, 0.5) * camera.scale_factor;
+    let coverage = clamp(half_w + 0.5 - distance_px, 0.0, 1.0);
     if coverage == 0.0 { discard; }
     let weight = x / max(input.length_px, 0.0001);
     let color = mix(input.start_color, input.end_color, weight);
@@ -169,7 +171,7 @@ struct Camera {
     view_projection: mat4x4<f32>,
     viewport_px: vec2<f32>,
     scale_factor: f32,
-    pad: f32,
+    line_half_width: f32,
 };
 
 const RADIUS: f32 = 3.0;

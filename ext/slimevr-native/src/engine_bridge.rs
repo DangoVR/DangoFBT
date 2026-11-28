@@ -477,6 +477,7 @@ mod tests {
             tps: 0,
             battery_pct: None,
             battery_volts: None,
+            battery_runtime_us: None,
             temp_c: None,
             rssi_dbm: None,
             ping_ms: None,

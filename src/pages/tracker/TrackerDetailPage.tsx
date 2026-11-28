@@ -102,7 +102,8 @@ function TrackerDetails<T>(props: TrackerDetailPageProps<T>) {
   const details = observeDetail((publish: (snapshot: TrackerDetailSnapshot) => void) => {
     if (present()) return props.source?.onDetails?.(props.trackerKey, publish);
   });
-  const windowSec = signal<DetailWindow>(30);
+  const windowSec = signal<DetailWindow>(10);
+  const showModelPreview = signal(true);
   const telemetry = observeDetail((publish: (frame: T) => void) => {
     if (present()) return props.source?.onTelemetry?.(props.trackerKey, windowSec(), publish);
   });
@@ -264,121 +265,18 @@ function TrackerDetails<T>(props: TrackerDetailPageProps<T>) {
                 </Text>
                 <TrackerStatusBadge tracker={entry()} t={t} showTelemetry={false} />
               </View>
-              <View class="grid grid-cols-1 items-start gap-4 lg:grid-cols-2">
-                <Card>
-                  <CardTitle>{t("tracker-settings-title")}</CardTitle>
-                  <If when={entry().identity.kind === "Persistent" && !!props.source?.rename}>
-                    <View class="gap-2">
-                      <Text class="font-medium text-card-foreground">{t("tracker-settings-name_section")}</Text>
-                      <View class="flex-row flex-wrap items-end gap-2">
-                        <Input
-                          class="min-w-40 flex-1" value={nameDraft() ?? currentName()}
-                          accessibilityLabel={t("tracker-settings-name_section-label")} placeholder={t("tracker-settings-name_section-placeholder")}
-                          disabled={!renameReady() || action.busy()} autoCorrect={false} autoComplete="off"
-                          onChange={(event) => nameDraft.set(event.value)} onSubmit={(event) => rename(event.text)}
-                        />
-                        <Button
-                          label={t("settings-profiles-save")}
-                          disabled={!renameReady() || action.busy() || (nameDraft() ?? currentName()).trim() === currentName()}
-                          onPress={() => rename()}
-                        />
-                      </View>
-                    </View>
-                  </If>
-                  <View class="gap-2">
-                    <Text class="font-medium text-card-foreground">{t("tracker-settings-assignment_section")}</Text>
-                    <Select
-                      items={items()} value={entry().assignedBone ?? "unassigned"} searchable
-                      accessibilityLabel={t("tracker-settings-assignment_section")}
-                      disabled={action.busy() || props.store.profileEpoch() === null}
-                      onChange={(event) => assign(event.value)}
-                    />
-                  </View>
-                  <If when={mountable()}>
-                    <Button
-                      class="self-start" label={t("tracker-settings-mounting_section-edit")}
-                      disabled={action.busy() || !entry().assignedBone}
-                      onPress={() => {
-                        if (props.onManualMounting) props.onManualMounting(props.trackerKey);
-                        else props.router.navigate("/onboarding/mounting/manual");
-                      }}
-                    />
-                  </If>
-                  <If when={details.value()?.magnetometer}>
-                    {(mag) => (
-                      <View class="gap-1">
-                        <Switch
-                          label={t("tracker-settings-use_mag-label")}
-                          checked={mag().supported !== false && mag().enabled}
-                          disabled={mag().supported === false || !mag().allowedGlobally || !props.source?.setMagnetometer || action.busy()}
-                          onChange={(event) => setMagnetometer(event.checked)}
-                        />
-                        <If when={mag().supported === false} else={(
-                          <If when={!mag().allowedGlobally}>
-                            <CardDescription>{t("tracker-detail-enable_mag_first")}</CardDescription>
-                          </If>
-                        )}>
-                          <CardDescription>{t("tracker-infos-magnetometer-status-v1", { status: "NOT_SUPPORTED" })}</CardDescription>
-                        </If>
-                      </View>
-                    )}
-                  </If>
-                  <If when={savedOffset()}>
-                    <View class="gap-2">
-                      <Text class="font-medium text-card-foreground">{t("tracker-settings-bone_offset_section")}</Text>
-                      <CardDescription>{t("tracker-settings-bone_offset_section-description")}</CardDescription>
-                      <View class="flex-row flex-wrap gap-2">
-                        <Each of={OFFSET_AXES}>
-                          {(axis) => (
-                            <View class="min-w-36 flex-1 gap-1 pointer-coarse:min-w-44">
-                              <Text class="text-sm text-muted-foreground">{axis().toUpperCase()}</Text>
-                              <NumberInput
-                                accessibilityLabel={`${t("tracker-settings-bone_offset_section")} ${axis().toUpperCase()}`}
-                                value={offsetValues()?.[axis()] ?? null}
-                                step={0.001} disabled={offsetDisabled()}
-                                onChange={(event) => editOffset(axis(), event.value)}
-                                onSubmit={saveOffset}
-                              />
-                            </View>
-                          )}
-                        </Each>
-                      </View>
-                      <Button class="self-start" label={t("tracker-detail-save_offset")} disabled={!offsetToSave() || action.busy()} onPress={saveOffset} />
-                    </View>
-                  </If>
-                  <If when={wifiId() !== null}>
-                    <View class="gap-2">
-                      <Button
-                        class="self-start" variant="destructive" label={`${t("tracker-settings-forget-label")}…`}
-                        disabled={!props.source?.forgetWifiDevice || action.busy()} onPress={forget}
-                      />
-                      <If when={!props.source?.forgetWifiDevice}>
-                        <CardDescription>{t("tracker-detail-forget_unavailable")}</CardDescription>
-                      </If>
-                    </View>
-                  </If>
-                  <If when={!props.source?.onDetails}>
-                    <CardDescription>{t("tracker-detail-extra_unavailable")}</CardDescription>
-                  </If>
-                  <If when={action.error()}>
-                    {(message) => <Text class="text-destructive">{message()}</Text>}
-                  </If>
-                </Card>
-                <View class="min-w-0 gap-4">
-                  <Card>
-                    <CardTitle>{t("tracker-detail-hardware_radio")}</CardTitle>
-                    <View class="grid grid-cols-2 gap-x-3 gap-y-2">
-                      <DetailMetric label={t("tracker-table-column-battery")} value={percentage(entry().batteryPct)} />
-                      <DetailMetric label={t("tracker-detail-voltage")} value={measurement(entry().batteryVolts, " V", 2)} />
-                      <DetailMetric label={t("tracker-table-column-temperature")} value={measurement(entry().tempC, " °C", 1)} />
-                      <DetailMetric label={t("tracker-detail-rssi")} value={measurement(entry().rssiDbm, " dBm")} />
-                      <DetailMetric label={t("tracker-table-column-tps")} value={entry().tps} />
-                      <DetailMetric label={t("tracker-table-column-ping")} value={measurement(entry().pingMs, " ms")} />
-                      <DetailMetric label={t("tracker-infos-hardware_identifier")} value={hardwareIdentifier(entry())} />
+              <View class="flex-col gap-4 lg:flex-row lg:items-start">
+                <View class="w-full shrink-0 gap-3 lg:w-72">
+                  <Card class="gap-2">
+                    <View class="grid grid-cols-2 gap-x-2 gap-y-1.5">
                       <DetailMetric label={t("tracker-infos-manufacturer")} value={details.value()?.manufacturer} />
-                      <DetailMetric label={t("dongle-infos-model")} value={details.value()?.model} />
-                      <DetailMetric label={t("tracker-infos-board_type")} value={details.value()?.board} />
+                      <DetailMetric label={t("tracker-infos-display_name")} value={details.value()?.displayName} />
+                      <DetailMetric label={t("tracker-infos-custom_name")} value={details.value()?.customName ?? "--"} />
+                      <DetailMetric label={t("tracker-infos-url")} value={details.value()?.address ?? "--"} />
+                      <DetailMetric label={t("tracker-infos-mac_address")} value={details.value()?.macAddress ?? "--"} />
+                      <DetailMetric label={t("tracker-infos-hardware_identifier")} value={hardwareIdentifier(entry())} />
                       <DetailMetric label={t("tracker-infos-imu")} value={details.value()?.imu} />
+                      <DetailMetric label={t("tracker-infos-board_type")} value={details.value()?.board} />
                       <DetailMetric label={t("tracker-detail-mcu")} value={details.value()?.mcu} />
                       <DetailMetric
                         label={t("tracker-infos-magnetometer")}
@@ -392,25 +290,163 @@ function TrackerDetails<T>(props: TrackerDetailPageProps<T>) {
                             })
                           : undefined}
                       />
-                      <DetailMetric label={t("tracker-infos-url")} value={details.value()?.address} />
-                      <DetailMetric label={t("tracker-infos-mac_address")} value={details.value()?.macAddress} />
                       <DetailMetric label={t("tracker-settings-update-title")} value={details.value()?.firmwareVersion} />
                       <DetailMetric label={t("tracker-settings-build-date")} value={details.value()?.firmwareDate} />
                       <DetailMetric label={t("tracker-infos-network_version")} value={details.value()?.protocolVersion} />
+                      <DetailMetric label={t("tracker-table-column-battery")} value={percentage(entry().batteryPct)} />
+                      <DetailMetric label={t("tracker-detail-voltage")} value={measurement(entry().batteryVolts, " V", 2)} />
+                      <DetailMetric label={t("tracker-table-column-temperature")} value={measurement(entry().tempC, " °C", 1)} />
+                      <DetailMetric label={t("tracker-detail-rssi")} value={measurement(entry().rssiDbm, " dBm")} />
+                      <DetailMetric label={t("tracker-table-column-tps")} value={entry().tps} />
+                      <DetailMetric label={t("tracker-table-column-ping")} value={measurement(entry().pingMs, " ms")} />
                       <DetailMetric label={t("tracker-infos-packet_loss")} value={percentage(details.value()?.packetLoss ?? entry().packetLossPct, 1)} />
                       <DetailMetric label={t("tracker-infos-packets_lost")} value={details.value()?.packetsLost ?? entry().packetsLost} />
                       <DetailMetric label={t("tracker-infos-packets_received")} value={details.value()?.packetsReceived ?? entry().packetsReceived} />
                     </View>
                     <If when={details.failed()}><CardDescription>{t("tracker-detail-info_error")}</CardDescription></If>
                   </Card>
-                  {props.imuViewportSlot}
+                  <Card class="gap-2">
+                    <CardTitle class="text-sm font-semibold">{t("tracker-table-column-rotation")}</CardTitle>
+                    <View class="grid grid-cols-2 gap-x-2 gap-y-1">
+                      <DetailMetric
+                        label={t("tracker-rotation-raw")}
+                        value={entry().rotationDeg ? entry().rotationDeg!.map((v) => v.toFixed(2)).join(" / ") : "--"}
+                      />
+                      <DetailMetric
+                        label={t("tracker-table-column-linear-acceleration")}
+                        value={entry().accelMps2 ? entry().accelMps2!.map((v) => v.toFixed(1)).join(" / ") : "--"}
+                      />
+                      <DetailMetric
+                        label={t("tracker-table-column-stay_aligned")}
+                        value={entry().stayAlignedYawDeg != null ? `${entry().stayAlignedYawDeg!.toFixed(1)}°` : "--"}
+                      />
+                    </View>
+                    <If when={props.imuViewportSlot}>
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        class="w-full"
+                        label={t(showModelPreview() ? "tracker-settings-model_preview-hide" : "tracker-settings-model_preview-show")}
+                        onPress={() => showModelPreview.set(!showModelPreview())}
+                      />
+                      <If when={showModelPreview()}>
+                        <View class="h-52 w-full overflow-hidden rounded-lg bg-muted/60">
+                          {props.imuViewportSlot}
+                        </View>
+                      </If>
+                    </If>
+                  </Card>
+                </View>
+
+                <View class="min-w-0 flex-1 gap-4">
+                  <Card class="gap-3">
+                    <View class="flex-row flex-wrap items-end gap-3">
+                      <View class="min-w-44 flex-1 gap-1.5">
+                        <Text class="text-sm font-medium text-card-foreground">{t("tracker-settings-assignment_section")}</Text>
+                        <Select
+                          items={items()} value={entry().assignedBone ?? "unassigned"} searchable
+                          accessibilityLabel={t("tracker-settings-assignment_section")}
+                          disabled={action.busy() || props.store.profileEpoch() === null}
+                          onChange={(event) => assign(event.value)}
+                        />
+                      </View>
+                      <If when={mountable()}>
+                        <Button
+                          variant="secondary"
+                          label={t("tracker-settings-mounting_section-edit")}
+                          disabled={action.busy() || !entry().assignedBone}
+                          onPress={() => {
+                            if (props.onManualMounting) props.onManualMounting(props.trackerKey);
+                            else props.router.navigate("/onboarding/mounting/manual");
+                          }}
+                        />
+                      </If>
+                    </View>
+                    <If when={entry().identity.kind === "Persistent" && !!props.source?.rename}>
+                      <View class="gap-1.5 border-t border-border pt-3">
+                        <Text class="text-sm font-medium text-card-foreground">{t("tracker-settings-name_section")}</Text>
+                        <View class="flex-row flex-wrap items-end gap-2">
+                          <Input
+                            class="min-w-40 flex-1" value={nameDraft() ?? currentName()}
+                            accessibilityLabel={t("tracker-settings-name_section-label")} placeholder={t("tracker-settings-name_section-placeholder")}
+                            disabled={!renameReady() || action.busy()} autoCorrect={false} autoComplete="off"
+                            onChange={(event) => nameDraft.set(event.value)} onSubmit={(event) => rename(event.text)}
+                          />
+                          <Button
+                            label={t("settings-profiles-save")}
+                            disabled={!renameReady() || action.busy() || (nameDraft() ?? currentName()).trim() === currentName()}
+                            onPress={() => rename()}
+                          />
+                        </View>
+                      </View>
+                    </If>
+                    <If when={details.value()?.magnetometer}>
+                      {(mag) => (
+                        <View class="gap-1 border-t border-border pt-3">
+                          <Switch
+                            label={t("tracker-settings-use_mag-label")}
+                            checked={mag().supported !== false && mag().enabled}
+                            disabled={mag().supported === false || !mag().allowedGlobally || !props.source?.setMagnetometer || action.busy()}
+                            onChange={(event) => setMagnetometer(event.checked)}
+                          />
+                          <If when={mag().supported === false} else={(
+                            <If when={!mag().allowedGlobally}>
+                              <CardDescription>{t("tracker-detail-enable_mag_first")}</CardDescription>
+                            </If>
+                          )}>
+                            <CardDescription>{t("tracker-infos-magnetometer-status-v1", { status: "NOT_SUPPORTED" })}</CardDescription>
+                          </If>
+                        </View>
+                      )}
+                    </If>
+                    <If when={savedOffset()}>
+                      <View class="gap-2 border-t border-border pt-3">
+                        <Text class="font-medium text-card-foreground">{t("tracker-settings-bone_offset_section")}</Text>
+                        <CardDescription>{t("tracker-settings-bone_offset_section-description")}</CardDescription>
+                        <View class="flex-row flex-wrap gap-2">
+                          <Each of={OFFSET_AXES}>
+                            {(axis) => (
+                              <View class="min-w-36 flex-1 gap-1 pointer-coarse:min-w-44">
+                                <Text class="text-sm text-muted-foreground">{axis().toUpperCase()}</Text>
+                                <NumberInput
+                                  accessibilityLabel={`${t("tracker-settings-bone_offset_section")} ${axis().toUpperCase()}`}
+                                  value={offsetValues()?.[axis()] ?? null}
+                                  step={0.001} disabled={offsetDisabled()}
+                                  onChange={(event) => editOffset(axis(), event.value)}
+                                  onSubmit={saveOffset}
+                                />
+                              </View>
+                            )}
+                          </Each>
+                        </View>
+                        <Button class="self-start" label={t("tracker-detail-save_offset")} disabled={!offsetToSave() || action.busy()} onPress={saveOffset} />
+                      </View>
+                    </If>
+                    <If when={wifiId() !== null}>
+                      <View class="gap-2 border-t border-border pt-3">
+                        <Button
+                          class="self-start" variant="destructive" label={`${t("tracker-settings-forget-label")}…`}
+                          disabled={!props.source?.forgetWifiDevice || action.busy()} onPress={forget}
+                        />
+                        <If when={!props.source?.forgetWifiDevice}>
+                          <CardDescription>{t("tracker-detail-forget_unavailable")}</CardDescription>
+                        </If>
+                      </View>
+                    </If>
+                    <If when={!props.source?.onDetails}>
+                      <CardDescription>{t("tracker-detail-extra_unavailable")}</CardDescription>
+                    </If>
+                    <If when={action.error()}>
+                      {(message) => <Text class="text-destructive">{message()}</Text>}
+                    </If>
+                  </Card>
+                  <If when={telemetry.failed()}><Text class="text-destructive">{t("tracker-detail-telemetry_error")}</Text></If>
+                  <Scopes
+                    frame={telemetry.value()} windowSec={windowSec()} onWindowChange={windowSec.set}
+                    available={props.source?.onTelemetry !== undefined && !telemetry.failed()} t={t}
+                  />
                 </View>
               </View>
-              <If when={telemetry.failed()}><Text class="text-destructive">{t("tracker-detail-telemetry_error")}</Text></If>
-              <Scopes
-                frame={telemetry.value()} windowSec={windowSec()} onWindowChange={windowSec.set}
-                available={props.source?.onTelemetry !== undefined && !telemetry.failed()} t={t}
-              />
             </>
           )}
         </If>

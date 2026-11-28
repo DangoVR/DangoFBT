@@ -48,6 +48,53 @@ impl ImuArrow {
         math::length(math::sub(self.tip, self.origin))
     }
 
+    /// World-space base of the solid cone arrowhead (shaft end).
+    #[must_use]
+    pub fn head_base(&self) -> Vec3 {
+        let offset = math::sub(self.tip, self.origin);
+        let length = math::length(offset);
+        if !length.is_finite() || length <= 1e-5 {
+            return self.origin;
+        }
+        let head_len = (0.24 * length).clamp(0.35, 1.35).min(length * 0.65);
+        math::sub(self.tip, math::scale(offset, head_len / length))
+    }
+
+    /// Model and normal matrices placing a unit Y-up cone (`y in [0, 1]`, `r = 1`) at the arrow tip.
+    #[must_use]
+    pub fn cone_transform(&self) -> Option<(math::Mat4, [Vec3; 3])> {
+        let offset = math::sub(self.tip, self.origin);
+        let length = math::length(offset);
+        if !length.is_finite() || length <= 1e-5 {
+            return None;
+        }
+        let head_len = (0.24 * length).clamp(0.35, 1.35).min(length * 0.65);
+        let radius = (0.28 * head_len).max(0.14);
+        let dir = math::scale(offset, length.recip());
+        let reference = if dir[1].abs() > 0.9 {
+            [1.0, 0.0, 0.0]
+        } else {
+            [0.0, 1.0, 0.0]
+        };
+        let u = math::unit(math::cross(dir, reference));
+        let v = math::cross(dir, u);
+        let base = math::sub(self.tip, math::scale(dir, head_len));
+        let model = math::affine(
+            [
+                math::scale(u, radius),
+                math::scale(dir, head_len),
+                math::scale(v, radius),
+            ],
+            base,
+        );
+        let normals = [
+            math::scale(u, radius.recip()),
+            math::scale(dir, head_len.recip()),
+            math::scale(v, radius.recip()),
+        ];
+        Some((model, normals))
+    }
+
     fn append_lines(&self, lines: &mut Vec<LineSegmentVertex>) {
         let offset = math::sub(self.tip, self.origin);
         let base = math::add(self.origin, math::scale(offset, 0.8));
@@ -168,6 +215,36 @@ pub fn build_imu_lines_into(telemetry: &ImuTelemetryView, lines: &mut Vec<LineSe
     }
     for arrow in arrows.iter().flatten() {
         arrow.append_lines(lines);
+    }
+}
+
+/// Builds the tracker-local XYZ axes and arrow shafts for the GPU renderer (which draws solid 3D cone heads).
+pub fn build_imu_shaft_lines_into(telemetry: &ImuTelemetryView, lines: &mut Vec<LineSegmentVertex>) {
+    const AXIS_COLORS: [[[f32; 4]; 2]; 3] = [
+        [[1.0, 0.0, 0.0, 1.0], [1.0, 0.6, 0.0, 1.0]],
+        [[0.0, 1.0, 0.0, 1.0], [0.6, 1.0, 0.0, 1.0]],
+        [[0.0, 0.0, 1.0, 1.0], [0.0, 0.6, 1.0, 1.0]],
+    ];
+    lines.clear();
+    let arrows = [
+        telemetry.acceleration_arrow(),
+        telemetry.magnetometer_arrow(),
+    ];
+    lines.reserve(6 + 2 * arrows.iter().flatten().count());
+    for (axis, [start_color, end_color]) in telemetry.orientation().into_iter().zip(AXIS_COLORS) {
+        lines.extend([
+            LineSegmentVertex {
+                position: [0.0; 3],
+                color: start_color,
+            },
+            LineSegmentVertex {
+                position: math::scale(axis, AXIS_LENGTH),
+                color: end_color,
+            },
+        ]);
+    }
+    for arrow in arrows.iter().flatten() {
+        append_line(lines, arrow.origin, arrow.head_base(), arrow.color);
     }
 }
 

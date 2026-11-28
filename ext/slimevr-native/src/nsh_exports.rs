@@ -424,6 +424,7 @@ struct WireTrackerSummary<'a> {
     tps: u16,
     battery_pct: Option<f32>,
     battery_volts: Option<f32>,
+    battery_runtime_us: Option<i64>,
     temp_c: Option<f32>,
     rssi_dbm: Option<i8>,
     ping_ms: Option<u16>,
@@ -451,6 +452,7 @@ impl<'a> From<&'a TrackerSummary> for WireTrackerSummary<'a> {
             tps: row.tps,
             battery_pct: row.battery_pct,
             battery_volts: row.battery_volts,
+            battery_runtime_us: row.battery_runtime_us,
             temp_c: row.temp_c,
             rssi_dbm: row.rssi_dbm,
             ping_ms: row.ping_ms,
@@ -1026,12 +1028,12 @@ const MCUS: &[&str] = &[
     "MOCOPI", "HARITORA", "NRF52", "NRF54L",
 ];
 
-fn hardware_label(code: u16, names: &[&str], prefix: &str, fallback: &str) -> Option<String> {
+fn hardware_label(code: u16, names: &[&str], _prefix: &str, fallback: &str) -> Option<String> {
     let index = usize::from(code.checked_sub(1)?);
     Some(if code == 250 {
-        format!("{prefix}_DEV_RESERVED")
+        "DEV_RESERVED".to_owned()
     } else if let Some(name) = names.get(index) {
-        format!("{prefix}_{name}")
+        (*name).to_owned()
     } else {
         format!("{fallback} #{code}")
     })
@@ -1049,14 +1051,6 @@ fn utc_date(seconds: i64) -> Option<String> {
     let year = era * 400 + year_of_era + i64::from(month >= 10);
     let month = month + if month < 10 { 3 } else { -9 };
     (1..=9999).contains(&year).then(|| format!("{year:04}-{month:02}-{day:02}"))
-}
-
-fn format_mac_bytes(bytes: &[u8]) -> String {
-    bytes
-        .iter()
-        .map(|b| format!("{b:02X}"))
-        .collect::<Vec<_>>()
-        .join(":")
 }
 
 fn looks_like_mac(value: &str) -> bool {
@@ -1090,8 +1084,7 @@ fn tracker_network_addresses(
                 .then(|| device_mac_or_host.to_ascii_uppercase());
             (ip, mac)
         }
-        HardwareTrackerId::HidRadio { wireless_addr } => (None, Some(format_mac_bytes(wireless_addr))),
-        HardwareTrackerId::HidRadioV3 { hardware_id } => (None, Some(format_mac_bytes(hardware_id))),
+        HardwareTrackerId::HidRadio { .. } | HardwareTrackerId::HidRadioV3 { .. } => (None, None),
         HardwareTrackerId::Driver { .. } => (None, None),
     }
 }
@@ -2248,6 +2241,7 @@ mod tests {
             tps: 61,
             battery_pct: Some(0.75),
             battery_volts: Some(3.75),
+            battery_runtime_us: Some(91_560_000_000),
             temp_c: None,
             rssi_dbm: Some(-44),
             ping_ms: Some(8),
@@ -2291,7 +2285,7 @@ mod tests {
                 "dongleId": "rx-1",
                 "assignedBone": "LeftUpperLeg",
                 "status": { "kind": "Active", "status": "TimedOut" },
-                "tps": 61, "batteryPct": 0.75, "batteryVolts": 3.75, "tempC": null,
+                "tps": 61, "batteryPct": 0.75, "batteryVolts": 3.75, "batteryRuntimeUs": 91_560_000_000_i64, "tempC": null,
                 "rssiDbm": -44, "pingMs": 8, "stayAlignedYawDeg": 6.25,
                 "rotationDeg": [1.0, -2.5, 3.25], "rotationXyzw": [0.0, 0.0, 0.0, 1.0],
                 "accelMps2": [0.25, 1.0, -4.0], "positionM": [0.5, 1.25, -0.75],
@@ -2498,7 +2492,7 @@ mod tests {
         let deadline = Instant::now() + Duration::from_secs(1);
         loop {
             let metadata = session.get_device_metadata();
-            if metadata["trackers"]["hid:0001020304050607"]["imu"] == "IMU_ICM45686" {
+            if metadata["trackers"]["hid:0001020304050607"]["imu"] == "ICM45686" {
                 assert_eq!(metadata["dongles"]["rx1"]["firmwareVersion"], "1.0.0");
                 break;
             }
@@ -2537,9 +2531,11 @@ mod tests {
         assert_eq!(metadata["dongles"]["rx1"]["manufacturer"], "SlimeVR");
         let tracker = &metadata["trackers"]["hid:0001020304050607"];
         assert_eq!(tracker["customName"], "Foot");
-        assert_eq!(tracker["board"], "BOARD_GENERIC_NRF");
-        assert_eq!(tracker["imu"], "IMU_ICM45686");
-        assert_eq!(tracker["mcu"], "MCU_NRF52");
+        assert_eq!(tracker["board"], "GENERIC_NRF");
+        assert_eq!(tracker["imu"], "ICM45686");
+        assert_eq!(tracker["mcu"], "NRF52");
+        assert!(tracker["ipAddress"].is_null());
+        assert!(tracker["macAddress"].is_null());
         assert_eq!(tracker["firmwareVersion"], "1.0.0");
         assert_eq!(tracker["firmwareDate"], "2026-11-27");
         assert_eq!(tracker["protocolVersion"], 3);

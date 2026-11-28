@@ -616,10 +616,15 @@ impl TrackerSlot {
         true
     }
 
-    fn registration(&self, channel: LiveChannel) -> Option<IngressEvent> {
+    fn registration(&self, channel: LiveChannel, version: HidProtocolVersion) -> Option<IngressEvent> {
         let identity = self.hardware_id?.into_tracker_identity();
         let tracker = self.info.unwrap_or_default();
         let [major, minor, patch] = tracker.firmware_version;
+        let fallback_proto = match version {
+            HidProtocolVersion::LegacyV2 => Some(2),
+            HidProtocolVersion::V3 => Some(3),
+            HidProtocolVersion::DetectingFirstReport => None,
+        };
         Some(IngressEvent::TrackerRegistered {
             channel,
             identity,
@@ -628,14 +633,7 @@ impl TrackerSlot {
                 board_type: u16::from(tracker.board_type),
                 custom_board: self.custom_board.clone(),
                 mcu_type: u16::from(tracker.mcu_type),
-                manufacturer: Some(
-                    if matches!(tracker.board_type, 1 | 2 | 9 | 22 | 25 | 26) {
-                        "SlimeVR"
-                    } else {
-                        "SlimeNRF"
-                    }
-                    .into(),
-                ),
+                manufacturer: Some("SlimeVR".into()),
                 model: None,
                 firmware: self.info.map_or_else(
                     || "".into(),
@@ -646,7 +644,7 @@ impl TrackerSlot {
                     ((1..=12).contains(&month) && (1..=31).contains(&day))
                         .then(|| format!("{year:04}-{month:02}-{day:02}").into_boxed_str())
                 }),
-                protocol_version: self.protocol.map(u32::from),
+                protocol_version: self.protocol.map(u32::from).or(fallback_proto),
                 intended_role: Bone::from_solarxr_body_part_id(self.sensor.default_body_position),
                 reliable_reference: false,
                 has_mag: matches!(self.sensor.mag_status, 1 | 2),
@@ -883,7 +881,7 @@ impl SlimeHidDecoder {
                 registration_changed = slot.info != Some(tracker) || slot.sensor != sensor;
                 slot.info = Some(tracker);
                 slot.sensor = sensor;
-                if registration_changed && let Some(event) = slot.registration(channel) {
+                if registration_changed && let Some(event) = slot.registration(channel, self.version) {
                     emit(event);
                 }
                 emit(telemetry_event(channel, captured_at, telemetry));
@@ -969,8 +967,19 @@ impl SlimeHidDecoder {
                 registration_changed = slot.sensor != info;
                 slot.sensor = info;
             }
-            TrackerData::DeviceState { telemetry, .. } => {
-                emit(telemetry_event(channel, captured_at, telemetry))
+            TrackerData::DeviceState {
+                telemetry,
+                runtime_seconds,
+                ..
+            } => {
+                emit(telemetry_event(channel, captured_at, telemetry));
+                if let Some(secs) = runtime_seconds {
+                    emit(IngressEvent::BatteryRuntime {
+                        channel,
+                        captured_at,
+                        runtime_us: (secs > 0).then(|| i64::from(secs) * 1_000_000),
+                    });
+                }
             }
             TrackerData::Timeout { seconds, .. } => emit(sleep_event(
                 channel,
@@ -982,11 +991,19 @@ impl SlimeHidDecoder {
                 captured_at,
                 button_id: id,
             }),
-            TrackerData::LegacyRuntime { .. }
-            | TrackerData::Motion(_)
-            | TrackerData::SensorInfo { .. } => (),
+            TrackerData::LegacyRuntime { runtime } => {
+                let signed = runtime as i64;
+                if signed >= 0 {
+                    emit(IngressEvent::BatteryRuntime {
+                        channel,
+                        captured_at,
+                        runtime_us: (signed > 0).then_some(signed),
+                    });
+                }
+            }
+            TrackerData::Motion(_) | TrackerData::SensorInfo { .. } => (),
         }
-        if registration_changed && let Some(event) = slot.registration(channel) {
+        if registration_changed && let Some(event) = slot.registration(channel, self.version) {
             emit(event);
         }
     }

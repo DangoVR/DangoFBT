@@ -1,15 +1,18 @@
 import { cleanup, computed, LayoutAnimation, reduceMotion, Scroll, signal, Text, View, type JSX } from "nsh";
 import { dongleRoute, trackerRoute, type AppRouter, type EngineStore, type TrackerKeyId, type TrackerSummary } from "../../store";
+import type { ChartSample, DongleTelemetry, DongleTrackerSeries, GapEvent, GapLane } from "../../store/telemetry";
 import { Button, Dialog, Icon, IconButton, Tooltip, type IconName, type IconTone } from "../../ui";
-import { TimeSeriesChart, type ChartSeries } from "../charts";
+import { DongleDiagnosticScopes, type ChartWindow } from "../charts";
 import {
   batteryTone,
+  formatBatteryRuntime,
   formatPacketLossSummary,
   formatTrackerVector,
   isTrackerCharging,
   TrackerCard,
   TrackerIdentityCell,
   trackerBatteryPercent,
+  trackerBoneLabel,
   trackerName,
   type TrackerCardProps,
   type TrackerDetailsLookup,
@@ -218,10 +221,19 @@ function TrackerTableRow(props: TableRowProps) {
               lane={COL_BY_ID.battery.lane}
               icon={isTrackerCharging(row()) ? "zap" : "battery"}
               tone={batteryTone(row())}
-              primary={trackerBatteryPercent(row()) ?? (row().batteryVolts == null ? null : `${row().batteryVolts?.toFixed(2)}V`)}
-              secondary={props.showBatteryVoltage !== false && trackerBatteryPercent(row()) != null && row().batteryVolts != null
-                ? `${row().batteryVolts?.toFixed(2)}V`
-                : null}
+              primary={(!isTrackerCharging(row()) && formatBatteryRuntime(row().batteryRuntimeUs))
+                || trackerBatteryPercent(row())
+                || (row().batteryVolts == null ? null : `${row().batteryVolts?.toFixed(2)}V`)}
+              secondary={(() => {
+                const parts: string[] = [];
+                const hasRuntime = !isTrackerCharging(row()) && formatBatteryRuntime(row().batteryRuntimeUs) !== null;
+                const pct = trackerBatteryPercent(row());
+                if (hasRuntime && pct) parts.push(pct);
+                if (props.showBatteryVoltage !== false && row().batteryVolts != null && (hasRuntime || pct != null)) {
+                  parts.push(`${row().batteryVolts?.toFixed(2)}V`);
+                }
+                return parts.length > 0 ? parts.join(" · ") : null;
+              })()}
             />
           </If>
           <If when={props.visibleColumns.ping}>
@@ -281,53 +293,127 @@ type GroupProps = Pick<TrackerTableProps, "store" | "router" | "trackerDetails" 
   onToggle: () => void;
 };
 
-const plotColors = ["assign-left", "success", "destructive", "warning"] as const;
-type RadioSeries = Omit<ChartSeries, "label"> & { trackerName: string; labelKey: string };
+interface GroupLinkState {
+  colorIndex: number;
+  rssiWindow: { t: number; v: number }[];
+  rssiAvg: ChartSample[];
+  rssiMin: ChartSample[];
+  rssiMax: ChartSample[];
+  lossPct: ChartSample[];
+  outageStart: number | null;
+  lastPollMs: number;
+  lastLost: number;
+  lastRecv: number;
+  gapEvents: GapEvent[];
+}
+
+function appendTrimmed(arr: ChartSample[], sample: ChartSample, cutoffMs: number) {
+  arr.push(sample);
+  let drop = 0;
+  while (drop < arr.length && arr[drop][0] < cutoffMs) drop++;
+  if (drop > 0) arr.splice(0, drop);
+}
 
 function GroupRadioChart(props: Pick<GroupProps, "store" | "group" | "trackerDetails">) {
-  const history = signal<{ endMs: number; series: RadioSeries[] }>({ endMs: 0, series: [] });
-  const localized = computed(() => history().series.map(({ trackerName, labelKey, ...series }) => ({
-    ...series, label: props.store.t(labelKey, { tracker: trackerName }),
-  })));
+  const windowSec = signal<ChartWindow>(10);
+  const frame = signal<DongleTelemetry | null>(null);
+  const links = new Map<string, GroupLinkState>();
+  let nextColor = 0;
+  const maxSpanMs = 300_000;
 
   function sample() {
     const endMs = performance.now();
-    const previous = new Map(history().series.map((series) => [series.id, series.samples]));
-    const series: RadioSeries[] = [];
-    props.group.trackerKeys.forEach((key, index) => {
+    const cutoff = endMs - maxSpanMs;
+    const trackers: DongleTrackerSeries[] = [];
+    const gapLanes: GapLane[] = [];
+    for (const key of props.group.trackerKeys) {
       const tracker = props.store.tracker(key);
-      if (!tracker) return;
-      const active = tracker.status.kind === "Active" && tracker.status.status === "Ok";
+      if (!tracker) continue;
+      let link = links.get(key);
+      if (!link) {
+        link = {
+          colorIndex: nextColor++,
+          rssiWindow: [],
+          rssiAvg: [],
+          rssiMin: [],
+          rssiMax: [],
+          lossPct: [],
+          outageStart: null,
+          lastPollMs: endMs,
+          lastLost: tracker.packetsLost ?? 0,
+          lastRecv: tracker.packetsReceived ?? 0,
+          gapEvents: [],
+        };
+        links.set(key, link);
+      }
       const details = props.trackerDetails?.(key);
-      const name = trackerName(tracker, details);
-      const color = plotColors[index % plotColors.length]!;
-      const rssiId = `${key}:rssi`;
-      const lossId = `${key}:loss`;
-      const rssi = active ? tracker.rssiDbm : null;
-      if (rssi != null || previous.has(rssiId)) {
-        const samples = [...(previous.get(rssiId) ?? []).slice(-60), [endMs, rssi ?? null] as const];
-        series.push({ id: rssiId, trackerName: name, labelKey: "tracker-connection-rssi_series", color, unit: "dBm", samples, decimals: 0 });
+      const label = details?.name
+        || (tracker.assignedBone ? trackerBoneLabel(props.store.t, tracker.assignedBone) : trackerName(tracker, details));
+      const active = tracker.status.kind === "Active" && tracker.status.status === "Ok";
+      const curRssi = active ? (tracker.rssiDbm ?? null) : null;
+      if (curRssi !== null) link.rssiWindow.push({ t: endMs, v: curRssi });
+      while (link.rssiWindow.length && link.rssiWindow[0].t < endMs - 1000) link.rssiWindow.shift();
+      let minRssi: number | null = null;
+      let maxRssi: number | null = null;
+      for (const pt of link.rssiWindow) {
+        minRssi = minRssi === null ? pt.v : Math.min(minRssi, pt.v);
+        maxRssi = maxRssi === null ? pt.v : Math.max(maxRssi, pt.v);
       }
-      const loss = active ? tracker.packetLossPct ?? details?.packetLoss : null;
-      if (loss != null || previous.has(lossId)) {
-        const samples = [...(previous.get(lossId) ?? []).slice(-60), [endMs, loss == null ? null : loss * 100] as const];
-        series.push({ id: lossId, trackerName: name, labelKey: "tracker-connection-loss_series", color, unit: "%",
-          samples, decimals: 1, scale: "right", dash: [6, 3] });
+      const lossRatio = active ? (tracker.packetLossPct ?? details?.packetLoss ?? null) : null;
+      const curLoss = lossRatio === null ? null : lossRatio * 100;
+      appendTrimmed(link.rssiAvg, [endMs, curRssi], cutoff);
+      appendTrimmed(link.rssiMin, [endMs, curRssi === null ? null : minRssi], cutoff);
+      appendTrimmed(link.rssiMax, [endMs, curRssi === null ? null : maxRssi], cutoff);
+      appendTrimmed(link.lossPct, [endMs, curLoss], cutoff);
+
+      const curLost = tracker.packetsLost ?? link.lastLost;
+      const curRecv = tracker.packetsReceived ?? link.lastRecv;
+      const dLost = curLost >= link.lastLost ? curLost - link.lastLost : curLost;
+      const dRecv = curRecv >= link.lastRecv ? curRecv - link.lastRecv : curRecv;
+      link.lastLost = curLost;
+      link.lastRecv = curRecv;
+      if (dLost >= 3 && dLost + dRecv > 0 && dLost / (dLost + dRecv) >= 0.25) {
+        link.gapEvents.push({ endMs, durationMs: Math.max(100, endMs - link.lastPollMs), packetsLost: dLost });
       }
-    });
-    history.set({ endMs, series });
+      link.lastPollMs = endMs;
+      const down = tracker.status.kind === "Disconnected" || (tracker.status.kind === "Active" && tracker.status.status === "TimedOut");
+      if (down) link.outageStart ??= endMs;
+      else if (link.outageStart !== null) {
+        link.gapEvents.push({ endMs, durationMs: endMs - link.outageStart, packetsLost: 0 });
+        link.outageStart = null;
+      }
+      while (link.gapEvents.length && link.gapEvents[0].endMs < cutoff) link.gapEvents.shift();
+      const events = link.outageStart !== null
+        ? [...link.gapEvents, { endMs, durationMs: endMs - link.outageStart, packetsLost: 0 }]
+        : link.gapEvents.slice();
+
+      trackers.push({
+        id: key,
+        label,
+        colorIndex: link.colorIndex,
+        rssiAvg: link.rssiAvg.slice(),
+        rssiMin: link.rssiMin.slice(),
+        rssiMax: link.rssiMax.slice(),
+        lossPct: link.lossPct.slice(),
+        latestRssi: curRssi,
+        latestLoss: curLoss,
+      });
+      gapLanes.push({ id: key, label, colorIndex: link.colorIndex, events });
+    }
+    frame.set({ endMs, gapLanes, trackers });
   }
 
   sample();
-  const interval = setInterval(sample, 1000);
+  const interval = setInterval(sample, 100);
   cleanup(() => clearInterval(interval));
 
   return (
-    <TimeSeriesChart
-      title={props.store.t("tracker-connection-metrics")}
-      endMs={history().endMs} series={localized()}
-      bounds={[-120, 0]} rightBounds={[0, 100]}
-      emptyLabel={props.store.t("tracker-connection-metrics_empty")}
+    <DongleDiagnosticScopes
+      frame={frame()}
+      windowSec={windowSec()}
+      onWindowChange={windowSec.set}
+      available
+      t={props.store.t}
     />
   );
 }
@@ -458,16 +544,21 @@ function TrackerGroupSection(props: GroupProps) {
         </View>
       </If>
       <Dialog
-        class="max-w-xl"
+        class="max-w-4xl"
         open={chartOpen()} onOpenChange={({ open }) => chartOpen.set(open)}
         accessibilityLabel={`${props.group.label}: ${props.store.t("tracker-connection-metrics")}`}
       >
         <View class="flex-row items-center gap-2">
-          <Text role="header" class="min-w-0 flex-1 font-semibold text-foreground">{props.group.label}</Text>
+          <View class="size-7 shrink-0 items-center justify-center rounded-full bg-primary/25">
+            <Icon name={props.group.icon} tone="primary" />
+          </View>
+          <Text role="header" class="min-w-0 flex-1 text-base font-semibold text-foreground">{props.group.label}</Text>
           <IconButton size="sm" icon="close" accessibilityLabel={props.store.t("home-settings-close")} onPress={() => chartOpen.set(false)} />
         </View>
         <If when={chartOpen()}>
-          <GroupRadioChart store={props.store} group={props.group} trackerDetails={props.trackerDetails} />
+          <Scroll class="max-h-96 min-h-0 flex-1">
+            <GroupRadioChart store={props.store} group={props.group} trackerDetails={props.trackerDetails} />
+          </Scroll>
         </If>
       </Dialog>
     </View>

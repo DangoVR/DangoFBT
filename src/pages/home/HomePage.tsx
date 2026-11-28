@@ -1,6 +1,6 @@
-import { computed, LayoutAnimation, reduceMotion, Scroll, signal, Text, View } from "nsh";
+import { computed, LayoutAnimation, reduceMotion, Scroll, signal, Text, View, type JSX } from "nsh";
 import type { AppRouter, Bone, EngineStore, TrackerKeyId, TrackerSummary } from "../../store";
-import { Button, Card, CardTitle, Icon, IconButton, Tooltip, type IconName } from "../../ui";
+import { Badge, Button, Card, CardTitle, Dialog, Icon, IconButton, Tooltip, type IconName } from "../../ui";
 import type { TrackerDetailsLookup } from "./TrackerCard";
 import { TrackerTable, type HomeTableColumns, type TrackerGroup, type TrackerLayout } from "./TrackerTable";
 import { createTrackerVelocityTracker } from "./trackerVelocity";
@@ -43,6 +43,12 @@ export interface HomePageProps {
   showNumericSignal?: boolean;
   /** Whether body mounting calibration also includes feet (hides separate Feet button when true). */
   resetMountingFeet?: boolean;
+  /** Currently selected mounting calibration method. */
+  mountingMethod?: "unknown" | "step" | "pose" | "manual";
+  /** Persists the user's chosen mounting method from the Home modal. */
+  onSelectMountingMethod?: (method: "step" | "pose" | "manual") => Promise<unknown> | void;
+  /** Renders the Home Settings modal body when clicking the top-right layout icon. */
+  homeSettingsSlot?: () => JSX.Element;
   /** Custom dongle names keyed by dongle ID. */
   dongleNames?: Readonly<Record<string, string | null | undefined>>;
   /** Reactive inventory of Wi-Fi devices waiting for an explicit decision. */
@@ -122,11 +128,22 @@ const resetActions = [
   { id: "yaw", kind: "Yaw", label: "reset-yaw", icon: "reset" },
 ] as const;
 const FEET_BONES: readonly Bone[] = ["LeftFoot", "RightFoot"];
-type HomeReset = typeof resetActions[number]["kind"] | "MountingPose" | "MountingFeet";
+type HomeReset = typeof resetActions[number]["kind"] | "MountingPose" | "MountingFeet" | "MountingStep";
+type MountingChoice = "step" | "pose" | "manual";
 
-function ResetStrip(props: Pick<HomePageProps, "store" | "router" | "resetMountingFeet">) {
+const MOUNTING_CARDS: readonly { id: MountingChoice; icon: IconName; recommended?: boolean }[] = [
+  { id: "step", icon: "activity", recommended: true },
+  { id: "pose", icon: "tracker" },
+  { id: "manual", icon: "sliders" },
+];
+
+function ResetStrip(props: Pick<HomePageProps, "store" | "router" | "resetMountingFeet" | "mountingMethod" | "onSelectMountingMethod">) {
   const pending = signal<HomeReset | null>(null);
   const error = signal<string | null>(null);
+  const methodModalOpen = signal(false);
+  const triggerAfterPick = signal(false);
+  const localMethod = signal<MountingChoice | null>(null);
+  const activeMethod = () => localMethod() ?? props.mountingMethod ?? "unknown";
   const drift = () => props.store.t("toolbar-drift_reset");
   const hasFeetTrackers = computed(() => {
     for (const key of props.store.trackerKeys()) {
@@ -135,7 +152,7 @@ function ResetStrip(props: Pick<HomePageProps, "store" | "router" | "resetMounti
     }
     return false;
   });
-  const showFeetButton = () => !props.resetMountingFeet && hasFeetTrackers();
+  const showFeetButton = () => activeMethod() === "pose" && !props.resetMountingFeet && hasFeetTrackers();
 
   async function reset(kind: HomeReset) {
     if (pending() !== null) return;
@@ -153,6 +170,53 @@ function ResetStrip(props: Pick<HomePageProps, "store" | "router" | "resetMounti
       pending.set(null);
     }
   }
+
+  function runMounting(method: MountingChoice) {
+    if (method === "step") {
+      void reset("MountingStep");
+    } else if (method === "pose") {
+      void reset("MountingPose");
+    } else {
+      props.router.navigate("/onboarding/mounting/manual");
+    }
+  }
+
+  function onPrimaryMountingPress() {
+    const method = activeMethod();
+    if (method === "unknown") {
+      triggerAfterPick.set(true);
+      methodModalOpen.set(true);
+      return;
+    }
+    runMounting(method);
+  }
+
+  async function chooseMethod(method: MountingChoice) {
+    const shouldTrigger = triggerAfterPick();
+    methodModalOpen.set(false);
+    triggerAfterPick.set(false);
+    localMethod.set(method);
+    try {
+      await props.onSelectMountingMethod?.(method);
+    } catch (cause) {
+      error.set(cause instanceof Error ? cause.message : String(cause));
+      return;
+    }
+    if (shouldTrigger) runMounting(method);
+  }
+
+  const primaryMountingIcon = (): IconName => {
+    switch (activeMethod()) {
+      case "step": return "activity";
+      case "pose": return "tracker";
+      case "manual": return "sliders";
+      default: return "circle-help";
+    }
+  };
+  const primaryMountingLabel = () =>
+    activeMethod() === "unknown"
+      ? props.store.t("toolbar-mounting_calibration-pick_method")
+      : props.store.t("toolbar-mounting_calibration-default");
 
   return (
     <View testID="home-reset-strip" class="gap-2">
@@ -181,9 +245,13 @@ function ResetStrip(props: Pick<HomePageProps, "store" | "router" | "resetMounti
           <View class="min-h-7 flex-row items-center gap-1">
             <Text role="header" class="min-w-0 flex-1 text-sm font-semibold text-foreground">{props.store.t("navbar-mounting")}</Text>
             <IconButton
+              testID="mounting-method-gear"
               size="sm" class="shrink-0" icon="settings" accessibilityLabel={props.store.t("toolbar-mounting_calibration-pick_method")}
               tooltip={<Tooltip label={props.store.t("toolbar-mounting_calibration-pick_method")} />}
-              onPress={() => props.router.navigate("/onboarding/mounting/choose")}
+              onPress={() => {
+                triggerAfterPick.set(false);
+                methodModalOpen.set(true);
+              }}
             />
           </View>
           <View class="flex-row gap-2">
@@ -191,10 +259,12 @@ function ResetStrip(props: Pick<HomePageProps, "store" | "router" | "resetMounti
               testID="reset-mounting"
               variant="secondary" size="sm" class="min-h-14 min-w-0 flex-1 rounded-lg"
               accessibilityLabel={props.store.t("reset-mounting")}
-              icon="tracker" busy={pending() === "MountingPose"} disabled={pending() != null}
-              onPress={() => { void reset("MountingPose"); }}
+              icon={primaryMountingIcon()}
+              busy={pending() === "MountingPose" || pending() === "MountingStep"}
+              disabled={pending() != null}
+              onPress={onPrimaryMountingPress}
             >
-              <Text class="text-center text-sm font-semibold">{props.store.t("toolbar-mounting_calibration-default")}</Text>
+              <Text class="text-center text-sm font-semibold">{primaryMountingLabel()}</Text>
             </Button>
             <If when={showFeetButton()}>
               <Button
@@ -211,6 +281,61 @@ function ResetStrip(props: Pick<HomePageProps, "store" | "router" | "resetMounti
         </View>
       </View>
       <If when={error()}>{(message) => <Text class="text-sm text-destructive">{message()}</Text>}</If>
+
+      <Dialog
+        class="max-w-4xl"
+        open={methodModalOpen()}
+        onOpenChange={({ open }) => methodModalOpen.set(open)}
+        accessibilityLabel={props.store.t("onboarding-choose_mounting")}
+      >
+        <View class="gap-4 p-2">
+          <View class="gap-1">
+            <Text role="header" class="text-xl font-bold text-foreground">
+              {props.store.t("onboarding-choose_mounting")}
+            </Text>
+            <Text class="text-sm text-muted-foreground">
+              {props.store.t("onboarding-choose_mounting-description")}
+            </Text>
+          </View>
+          <View class="grid grid-cols-1 gap-4 md:grid-cols-3">
+            <Each of={MOUNTING_CARDS} key={(card) => card.id}>
+              {(card) => {
+                const selected = () => activeMethod() === card().id || (activeMethod() === "unknown" && !!card().recommended);
+                return (
+                  <View
+                    class={`flex-1 justify-between gap-4 rounded-xl border-2 bg-card p-4 ${selected() ? "border-ring" : "border-border"}`}
+                  >
+                    <View class="gap-2.5">
+                      <If when={card().recommended}>
+                        <Badge class="self-start" status="info" label={props.store.t("mounting_method-recommended")} />
+                      </If>
+                      <Icon name={card().icon} size={28} tone="foreground" />
+                      <Text role="header" class="text-lg font-bold text-foreground">
+                        {props.store.t(`mounting_method-${card().id}`)}
+                      </Text>
+                      <Text class="text-sm text-muted-foreground">
+                        {props.store.t(`mounting_method-${card().id}-description`)}
+                      </Text>
+                      <If when={card().id === "step"}>
+                        <Text class="text-xs text-muted-foreground">
+                          {props.store.t("mounting_method-step-needs_positional_head")}
+                        </Text>
+                      </If>
+                    </View>
+                    <Button
+                      testID={`mounting-modal-select-${card().id}`}
+                      variant="secondary"
+                      class="self-start px-5"
+                      label={props.store.t("mounting_method-select")}
+                      onPress={() => { void chooseMethod(card().id); }}
+                    />
+                  </View>
+                );
+              }}
+            </Each>
+          </View>
+        </View>
+      </Dialog>
     </View>
   );
 }
@@ -285,18 +410,31 @@ export function HomePage(props: HomePageProps) {
   });
   const filteredEmpty = () => assignedOnly() && props.store.trackerKeys().length > 0;
 
+  const settingsOpen = signal(false);
+
   return (
     <View testID="home-page" class="min-h-0 flex-1">
       <View class="shrink-0 gap-2 px-3 pt-3 pb-1">
-        <ResetStrip store={props.store} router={props.router} resetMountingFeet={props.resetMountingFeet} />
+        <ResetStrip
+          store={props.store}
+          router={props.router}
+          resetMountingFeet={props.resetMountingFeet}
+          mountingMethod={props.mountingMethod}
+          onSelectMountingMethod={props.onSelectMountingMethod}
+        />
         <View class="flex-row items-center gap-2">
           <Text role="header" class="text-sm font-medium text-muted-foreground">{props.store.t("toolbar-assigned_trackers", { count: assigned() })}</Text>
           <View class="h-px flex-1 bg-border" />
           <IconButton
             testID="home-layout-toggle"
-            size="sm" icon={layout() === "table" ? "layout-grid" : "table"}
-            accessibilityLabel={nextLayoutLabel()} tooltip={<Tooltip label={nextLayoutLabel()} />}
+            size="sm" icon={props.homeSettingsSlot ? "layout-grid" : (layout() === "table" ? "layout-grid" : "table")}
+            accessibilityLabel={props.homeSettingsSlot ? props.store.t("home-settings-title") : nextLayoutLabel()}
+            tooltip={<Tooltip label={props.homeSettingsSlot ? props.store.t("home-settings-title") : nextLayoutLabel()} />}
             onPress={() => {
+              if (props.homeSettingsSlot) {
+                settingsOpen.set(true);
+                return;
+              }
               if (!reduceMotion()) LayoutAnimation.configureNext(LayoutAnimation.create(120, "easeOut", "opacity"));
               const next: TrackerLayout = layout() === "table" ? "cards" : "table";
               layoutOverride.set(next);
@@ -342,6 +480,26 @@ export function HomePage(props: HomePageProps) {
           </View>
         </If>
       </Scroll>
+      <If when={props.homeSettingsSlot}>
+        {(renderSettings) => (
+          <Dialog
+            class="max-w-2xl"
+            open={settingsOpen()}
+            onOpenChange={({ open }) => settingsOpen.set(open)}
+            accessibilityLabel={props.store.t("home-settings-title")}
+          >
+            <View class="gap-3">
+              <Text role="header" class="text-lg font-semibold text-foreground">{props.store.t("home-settings-title")}</Text>
+              <Scroll class="max-h-96 min-h-0 flex-1">
+                <View class="pr-2">{renderSettings()()}</View>
+              </Scroll>
+              <View class="flex-row justify-end">
+                <Button variant="secondary" label={props.store.t("home-settings-close")} onPress={() => settingsOpen.set(false)} />
+              </View>
+            </View>
+          </Dialog>
+        )}
+      </If>
     </View>
   );
 }

@@ -12,6 +12,7 @@ export interface GapEvent {
 export interface GapLane {
   readonly id: string;
   readonly label: string;
+  readonly colorIndex?: number;
   readonly events: readonly GapEvent[];
 }
 
@@ -27,6 +28,18 @@ export interface RadioTelemetry {
   readonly lossPct?: readonly ChartSample[];
 }
 
+export interface DongleTrackerSeries {
+  readonly id: string;
+  readonly label: string;
+  readonly colorIndex: number;
+  readonly rssiAvg: readonly ChartSample[];
+  readonly rssiMin: readonly ChartSample[];
+  readonly rssiMax: readonly ChartSample[];
+  readonly lossPct: readonly ChartSample[];
+  readonly latestRssi?: number | null;
+  readonly latestLoss?: number | null;
+}
+
 export interface TrackerTelemetry extends RadioTelemetry {
   readonly endMs: number;
   readonly rotationDeg?: VectorTelemetry;
@@ -38,4 +51,5 @@ export interface TrackerTelemetry extends RadioTelemetry {
 export interface DongleTelemetry extends RadioTelemetry {
   readonly endMs: number;
   readonly gapLanes: readonly GapLane[];
+  readonly trackers?: readonly DongleTrackerSeries[];
 }

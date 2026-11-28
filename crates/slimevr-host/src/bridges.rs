@@ -938,13 +938,42 @@ impl RecordingFile {
 
 /// Resolves the socket path used by SolarXR desktop clients.
 pub fn desktop_ipc_socket_path(config_dir: &std::path::Path) -> std::path::PathBuf {
+    if let Some(dir) = std::env::var_os("SLIMEVR_SOCKET_DIR").filter(|dir| !dir.is_empty()) {
+        return std::path::PathBuf::from(dir).join(slimevr_protocol::DESKTOP_IPC_SOCKET_NAME);
+    }
     #[cfg(windows)]
     let _ = config_dir;
     #[cfg(windows)]
     let directory = std::env::var_os("TEMP")
         .filter(|dir| !dir.is_empty())
         .map_or_else(std::env::temp_dir, std::path::PathBuf::from);
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
+    let directory = {
+        let is_pv = std::env::var_os("PRESSURE_VESSEL_RUNTIME")
+            .is_some_and(|val| !val.is_empty());
+        let pv_dir = is_pv.then(|| {
+            std::env::var_os("XDG_DATA_HOME")
+                .filter(|dir| !dir.is_empty())
+                .map(|dir| std::path::PathBuf::from(dir).join("dev.slimevr.SlimeVR"))
+                .or_else(|| {
+                    std::env::var_os("HOME")
+                        .filter(|dir| !dir.is_empty())
+                        .map(|home| {
+                            std::path::PathBuf::from(home)
+                                .join(".local/share/dev.slimevr.SlimeVR")
+                        })
+                })
+        });
+        pv_dir
+            .flatten()
+            .or_else(|| {
+                std::env::var_os("XDG_RUNTIME_DIR")
+                    .filter(|dir| !dir.is_empty())
+                    .map(std::path::PathBuf::from)
+            })
+            .unwrap_or_else(|| config_dir.to_owned())
+    };
+    #[cfg(all(not(windows), not(target_os = "linux")))]
     let directory = std::env::var_os("XDG_RUNTIME_DIR")
         .filter(|dir| !dir.is_empty())
         .map_or_else(|| config_dir.to_owned(), std::path::PathBuf::from);
@@ -954,25 +983,50 @@ pub fn desktop_ipc_socket_path(config_dir: &std::path::Path) -> std::path::PathB
 pub(super) fn run_desktop_ipc<S: Read + Write>(
     control: &Control,
     engine: &EngineHandle,
+    driver_ingress: IngressPort,
     mut accept: impl FnMut() -> io::Result<S>,
 ) -> io::Result<()> {
-    use slimevr_protocol::ipc::FrameDecoder;
+    use slimevr_protocol::ipc::{self, FrameDecoder};
 
-    let mut clients = Vec::new();
+    let mut clients: Vec<DesktopIpcClient<S>> = Vec::new();
     let mut scratch = [0; 8192];
     while !control.is_stopping() {
         match accept() {
-            Ok(stream) => clients.push(DesktopIpcClient {
-                stream,
-                decoder: FrameDecoder::new(),
-                session: crate::solarxr_rpc::Session::default(),
-                output: Vec::new(),
-                written: 0,
-            }),
+            Ok(stream) => {
+                let mut driver = crate::solarxr_rpc::DriverPeer::new(driver_ingress.clone());
+                let mut output = Vec::new();
+                let enabled = engine.persistent_snapshot().settings().driver_enabled();
+                let announce = driver.sync_enabled(enabled);
+                if !announce.is_empty() {
+                    let _ = ipc::encode(&announce, &mut output);
+                }
+                clients.push(DesktopIpcClient {
+                    stream,
+                    decoder: FrameDecoder::new(),
+                    session: crate::solarxr_rpc::Session::default(),
+                    driver,
+                    output,
+                    written: 0,
+                });
+            }
             Err(error) if transient(&error) => {}
             Err(error) => return Err(error),
         }
-        clients.retain_mut(|client| client.exchange(&mut scratch, engine));
+        let mut idx = 0;
+        while idx < clients.len() {
+            let active_names: Vec<String> = clients
+                .iter()
+                .enumerate()
+                .filter(|&(other_idx, _)| other_idx != idx)
+                .filter_map(|(_, other)| other.driver.driver_name().map(str::to_owned))
+                .collect();
+            let keep = clients[idx].exchange(&mut scratch, engine, &active_names);
+            if keep {
+                idx += 1;
+            } else {
+                clients.remove(idx);
+            }
+        }
         thread::sleep(IPC_POLL);
     }
     Ok(())
@@ -982,12 +1036,13 @@ struct DesktopIpcClient<S> {
     stream: S,
     decoder: slimevr_protocol::ipc::FrameDecoder,
     session: crate::solarxr_rpc::Session,
+    driver: crate::solarxr_rpc::DriverPeer,
     output: Vec<u8>,
     written: usize,
 }
 
 impl<S: Read + Write> DesktopIpcClient<S> {
-    fn exchange(&mut self, scratch: &mut [u8], engine: &EngineHandle) -> bool {
+    fn exchange(&mut self, scratch: &mut [u8], engine: &EngineHandle, other_drivers: &[String]) -> bool {
         use slimevr_protocol::ipc;
 
         if self.written == self.output.len() {
@@ -1006,6 +1061,14 @@ impl<S: Read + Write> DesktopIpcClient<S> {
                             {
                                 output_error = true;
                             }
+                            let driver_reply = self.driver.handle_incoming(payload, engine, |name| {
+                                other_drivers.iter().any(|other| other == name)
+                            });
+                            if !driver_reply.is_empty()
+                                && ipc::encode(&driver_reply, &mut self.output).is_err()
+                            {
+                                output_error = true;
+                            }
                         })
                         .is_err()
                         || output_error
@@ -1013,7 +1076,12 @@ impl<S: Read + Write> DesktopIpcClient<S> {
                         return false;
                     }
                 }
-                Err(error) => return transient(&error),
+                Err(error) if transient(&error) => {}
+                Err(_) => return false,
+            }
+            let outgoing = self.driver.poll_outgoing(engine);
+            if !outgoing.is_empty() && ipc::encode(&outgoing, &mut self.output).is_err() {
+                return false;
             }
         }
         if self.written == self.output.len() {
@@ -1039,8 +1107,8 @@ mod desktop_ipc {
     use std::path::{Path, PathBuf};
 
     use super::{desktop_ipc_socket_path, run_desktop_ipc};
-    use crate::EngineHandle;
     use crate::runtime::Control;
+    use crate::{EngineHandle, IngressPort};
 
     struct SocketPath(PathBuf);
 
@@ -1082,8 +1150,13 @@ mod desktop_ipc {
             &self.path.0
         }
 
-        pub(crate) fn run(&self, control: &Control, engine: &EngineHandle) -> io::Result<()> {
-            run_desktop_ipc(control, engine, || {
+        pub(crate) fn run(
+            &self,
+            control: &Control,
+            engine: &EngineHandle,
+            driver_ingress: IngressPort,
+        ) -> io::Result<()> {
+            run_desktop_ipc(control, engine, driver_ingress, || {
                 let (stream, _) = self.listener.accept()?;
                 stream.set_nonblocking(true)?;
                 Ok(stream)

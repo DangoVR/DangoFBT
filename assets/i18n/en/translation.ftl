@@ -2215,3 +2215,9 @@ calibration-proportions-autobone = AutoBone
 settings-reset_default = Reset to default
 preview-enable_render = Enable rendering
 preview-hidden_click_to_enable = Click to re-enable 3D preview
+tracker-rotation-raw = Raw rotation
+tracker-settings-model_preview-hide = Hide
+tracker-settings-model_preview-show = Show 3D preview
+widget-skeleton_visualizer-pause = Pause
+widget-skeleton_visualizer-resume = Resume
+

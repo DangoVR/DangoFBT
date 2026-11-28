@@ -911,8 +911,9 @@ impl RunningServer {
         if let Some(ipc) = ipc {
             let control = Arc::clone(&server.handle.inner.control);
             let engine = server.handle();
+            let driver_ingress = server.mint_ingress(TransportOrigin::Driver);
             server.spawn("slimevr-ipc", move || {
-                ipc.run(&control, &engine).map_err(Into::into)
+                ipc.run(&control, &engine, driver_ingress).map_err(Into::into)
             })?;
         }
         if let Some(ws) = solarxr_ws {

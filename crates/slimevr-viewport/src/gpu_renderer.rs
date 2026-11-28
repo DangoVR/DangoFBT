@@ -14,7 +14,7 @@ use crate::assets::{MeshPrimitive, TextureAsset, ViewportAssets, imu_index};
 use crate::camera::OrbitCamera;
 use crate::frame::{RgbaFrame, ViewportTargetSpec};
 use crate::imu_scene::{
-    ImuTelemetryView, build_imu_grid_into, build_imu_lines_into, imu_view_projection_matrix,
+    ImuTelemetryView, build_imu_grid_into, build_imu_shaft_lines_into, imu_view_projection_matrix,
 };
 use crate::math::{self, Mat4, Vec3};
 use crate::shaders::{LINE_SEGMENT_WGSL, RADIAL_GRID_WGSL, RIGID_MESH_WGSL};
@@ -69,6 +69,7 @@ struct Geometry {
     body: HashMap<String, Range<usize>>,
     imu: [Range<usize>; 3],
     fallback: Range<usize>,
+    arrow_cone: Range<usize>,
 }
 
 impl Geometry {
@@ -99,6 +100,7 @@ impl Geometry {
             start..primitives.len()
         };
         let fallback = append(std::slice::from_ref(&assets.fallback));
+        let arrow_cone = append(std::slice::from_ref(&assets.arrow_cone));
         let body = assets
             .body
             .iter()
@@ -122,6 +124,7 @@ impl Geometry {
             body,
             imu,
             fallback,
+            arrow_cone,
         }
     }
 }
@@ -574,7 +577,27 @@ impl GpuViewportRenderer {
                 winding: Winding::Ccw,
             },
         );
-        build_imu_lines_into(&telemetry, &mut self.lines);
+        for arrow in [telemetry.acceleration_arrow(), telemetry.magnetometer_arrow()]
+            .into_iter()
+            .flatten()
+        {
+            if let Some((cone_model, cone_normals)) = arrow.cone_transform() {
+                append_meshes(
+                    &self.shared.geometry,
+                    self.shared.geometry.arrow_cone.clone(),
+                    &mut self.draws,
+                    &mut self.mesh_bytes,
+                    MeshPlacement {
+                        model: &cone_model,
+                        normals: &cone_normals,
+                        tint: arrow.color,
+                        emissive: [arrow.color[0], arrow.color[1], arrow.color[2], 0.55],
+                        winding: Winding::Ccw,
+                    },
+                );
+            }
+        }
+        build_imu_shaft_lines_into(&telemetry, &mut self.lines);
         pack_lines(&mut self.line_bytes, &self.lines);
         let aspect = target.width as f32 / target.height as f32;
         let mut lens = camera.projection_matrix(aspect);
@@ -659,9 +682,13 @@ impl GpuViewportRenderer {
         } else {
             1.0
         };
+        let line_half_width = match floor {
+            Floor::Radial(_) => 2.0,
+            Floor::Imu => 0.75,
+        };
         append_floats(
             &mut self.uniform_bytes,
-            [spec.width as f32, spec.height as f32, scale, 0.0],
+            [spec.width as f32, spec.height as f32, scale, line_half_width],
         );
         stage(
             &mut self.uploads,

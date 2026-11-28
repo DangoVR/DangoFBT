@@ -1,9 +1,10 @@
 import { expect, test } from "nsh/test";
 import { createEngineStore, type OverviewDelta, type SlimeNativeBridge, type TrackerSummary } from "../store";
-import { formatPacketLossSummary, isTrackerCharging, trackerBatteryPercent } from "./home/TrackerCard";
+import { formatBatteryRuntime, formatPacketLossSummary, isTrackerCharging, trackerBatteryPercent, trackerName } from "./home/TrackerCard";
 import { computeMotionDelta, createTrackerVelocityTracker, quatFromEulerDeg, trackerGlowStyle } from "./home/trackerVelocity";
 import { createNativeSettingsBackend } from "./settings/liveSettingsBackend";
 import { createLiveDongleDetailSource, createLiveTrackerDetailSource } from "./tracker/liveDetailSources";
+import { gapDurationColor } from "../themes/presets";
 
 function createTestStore() {
   let deliverOverview: ((delta: OverviewDelta) => void) | null = null;
@@ -218,5 +219,63 @@ test("home table columns, display preferences, and device detail sources propaga
   expect((dongleSnap as Record<string, unknown>)?.packetsLost).toBe(3);
   expect((dongleSnap as Record<string, unknown>)?.packetsReceived).toBe(57);
 
+  store.dispose();
+});
+
+test("Wave 10 HID naming, address omission, battery runtime, and gap severity colors", () => {
+  const { store, pushOverview } = createTestStore();
+  const hidTracker: TrackerSummary = {
+    key: { slot: 20, generation: 1 },
+    rowRevision: 1,
+    identity: { kind: "Persistent", hardwareId: { kind: "HidRadioV3", hardwareId: [0x3b, 0x61, 0x60, 0x3e, 0x43, 0x67, 0, 0] } },
+    dongleId: "2EEA292D0E56F7D4",
+    status: { kind: "Active", status: "Ok" },
+    tps: 195,
+    batteryPct: 0.9,
+    batteryVolts: 4.18,
+    batteryRuntimeUs: (25 * 3600 + 26 * 60) * 1_000_000,
+    rssiDbm: -22,
+  };
+  pushOverview({ initial: true, profileEpoch: 1, updatedTrackers: [hidTracker], removedTrackers: [] });
+
+  expect(trackerName(hidTracker)).toBe("Tracker #21");
+  expect(formatBatteryRuntime(hidTracker.batteryRuntimeUs)).toBe("25h 26m");
+  expect(formatBatteryRuntime(42 * 60 * 1_000_000)).toBe("42m");
+  expect(formatBatteryRuntime(0)).toBeNull();
+  expect(formatBatteryRuntime(null)).toBeNull();
+
+  const trackerSource = createLiveTrackerDetailSource({
+    store,
+    getDeviceMetadata: () => ({
+      trackers: {
+        "hid:3B61603E43670000": {
+          board: "GENERIC_NRF",
+          imu: "ICM45686",
+          mcu: "NRF52",
+          manufacturer: "SlimeVR",
+          protocolVersion: 2,
+          hasMag: false,
+          allowMag: false,
+        },
+      },
+      dongles: {},
+    }),
+    renameDongle: () => {},
+    setTrackerMagnetometer: () => {},
+    magnetometerAllowed: () => true,
+  });
+  let snap: unknown = null;
+  const stop = trackerSource.onDetails?.({ slot: 20, generation: 1 }, (s) => { snap = s; });
+  stop?.();
+  const detail = snap as Record<string, unknown> | null;
+  expect(detail?.address).toBeUndefined();
+  expect(detail?.macAddress).toBeUndefined();
+  expect(detail?.protocolVersion).toBe(2);
+  expect(detail?.board).toBe("GENERIC_NRF");
+  expect(detail?.imu).toBe("ICM45686");
+  expect(detail?.mcu).toBe("NRF52");
+
+  expect(gapDurationColor(50)).not.toBe(gapDurationColor(300));
+  expect(gapDurationColor(300)).not.toBe(gapDurationColor(800));
   store.dispose();
 });

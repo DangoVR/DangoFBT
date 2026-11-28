@@ -76,6 +76,7 @@ pub(crate) struct TextureAsset {
 pub struct ViewportAssets {
     pub(crate) body: HashMap<String, Vec<MeshPrimitive>>,
     pub(crate) fallback: MeshPrimitive,
+    pub(crate) arrow_cone: MeshPrimitive,
     pub(crate) imu: [Vec<MeshPrimitive>; 3],
     pub(crate) textures: Vec<TextureAsset>,
 }
@@ -126,6 +127,7 @@ impl ViewportAssets {
         Ok(Self {
             body,
             fallback: unit_box(),
+            arrow_cone: unit_cone(),
             imu,
             textures,
         })
@@ -357,6 +359,64 @@ fn decode_buffer(uri: &str) -> Result<Vec<u8>, &'static str> {
         }
     }
     Ok(decoded)
+}
+
+fn unit_cone() -> MeshPrimitive {
+    const SEGMENTS: usize = 16;
+    let mut vertices = Vec::with_capacity(SEGMENTS * 3 + SEGMENTS + 1);
+    let mut indices = Vec::with_capacity(SEGMENTS * 6);
+    let slope_y = 0.5_f32;
+    let slope_r = (1.0 - slope_y * slope_y).sqrt();
+    for i in 0..SEGMENTS {
+        let a0 = std::f32::consts::TAU * (i as f32) / (SEGMENTS as f32);
+        let a1 = std::f32::consts::TAU * ((i + 1) as f32) / (SEGMENTS as f32);
+        let am = 0.5 * (a0 + a1);
+        let base = vertices.len() as u32;
+        vertices.extend([
+            Vertex {
+                position: [a0.cos(), 0.0, a0.sin()],
+                normal: [a0.cos() * slope_r, slope_y, a0.sin() * slope_r],
+                uv: [0.0, 0.0],
+            },
+            Vertex {
+                position: [0.0, 1.0, 0.0],
+                normal: [am.cos() * slope_r, slope_y, am.sin() * slope_r],
+                uv: [0.5, 1.0],
+            },
+            Vertex {
+                position: [a1.cos(), 0.0, a1.sin()],
+                normal: [a1.cos() * slope_r, slope_y, a1.sin() * slope_r],
+                uv: [1.0, 0.0],
+            },
+        ]);
+        indices.extend([base, base + 2, base + 1]);
+    }
+    let center = vertices.len() as u32;
+    vertices.push(Vertex {
+        position: [0.0, 0.0, 0.0],
+        normal: [0.0, -1.0, 0.0],
+        uv: [0.5, 0.5],
+    });
+    for i in 0..SEGMENTS {
+        let a = std::f32::consts::TAU * (i as f32) / (SEGMENTS as f32);
+        vertices.push(Vertex {
+            position: [a.cos(), 0.0, a.sin()],
+            normal: [0.0, -1.0, 0.0],
+            uv: [0.5 + 0.5 * a.cos(), 0.5 + 0.5 * a.sin()],
+        });
+    }
+    for i in 0..SEGMENTS {
+        let cur = center + 1 + i as u32;
+        let next = center + 1 + ((i + 1) % SEGMENTS) as u32;
+        indices.extend([center, cur, next]);
+    }
+    MeshPrimitive {
+        vertices,
+        indices,
+        base_rgba: [1.0; 4],
+        texture: None,
+        double_sided: false,
+    }
 }
 
 fn unit_box() -> MeshPrimitive {

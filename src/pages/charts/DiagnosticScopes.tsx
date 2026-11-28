@@ -1,9 +1,11 @@
-import { computed, signal, View } from "nsh";
+import { computed, signal, Text, View } from "nsh";
 import type { Translate } from "../../store";
 import type { DongleTelemetry, GapLane, RadioTelemetry, TrackerTelemetry, VectorTelemetry } from "../../store/telemetry";
-import { CardTitle } from "../../ui";
+import { TELEMETRY_AXIS_COLORS, TELEMETRY_SERIES_COLORS } from "../../themes/presets";
+import { Button, Card, CardTitle, Icon, IconButton, Switch } from "../../ui";
 import { GapEventsChart } from "./GapEventsChart";
-import { ChartWindowPicker, TimeSeriesChart, type ChartSeries, type ChartWindow } from "./TimeSeriesChart";
+import { sampleAt } from "./samples";
+import { ChartWindowPicker, TimeSeriesChart, type ChartBand, type ChartSeries, type ChartWindow } from "./TimeSeriesChart";
 
 export type { DongleTelemetry, RadioTelemetry, TrackerTelemetry, VectorTelemetry } from "../../store/telemetry";
 
@@ -16,111 +18,396 @@ interface ScopeProps<T> {
 }
 
 const AXES = ["x", "y", "z"] as const;
-const COLORS = ["destructive", "success", "assign-left"] as const;
-const DASHES = [[], [6, 3], [2, 3]] as const;
-const MAG_DASHES = [[8, 3, 2, 3], [5, 3, 2, 3], [2, 3, 2, 6]] as const;
-const RSSI_BOUNDS = [-120, 0] as const;
+const AXIS_TOKEN_COLORS = ["destructive", "success", "assign-left"] as const;
+const AXIS_HEX_COLORS = [TELEMETRY_AXIS_COLORS.x, TELEMETRY_AXIS_COLORS.y, TELEMETRY_AXIS_COLORS.z] as const;
+const RSSI_BOUNDS = [-80, -20] as const;
 const LOSS_BOUNDS = [0, 100] as const;
 const ROTATION_BOUNDS = [-180, 180] as const;
 const NO_LANES: readonly GapLane[] = [];
 
-function vectorSeries(data: VectorTelemetry | undefined, unit: string, label = "", decimals = 2, right = false): ChartSeries[] {
+function vectorSeries(data: VectorTelemetry | undefined, unit: string, decimals = 2): ChartSeries[] {
   if (!data) return [];
   return AXES.map((axis, i) => ({
-    id: `${label}${axis}`,
-    label: `${label}${axis.toUpperCase()}`,
+    id: axis,
+    label: axis.toUpperCase(),
     unit,
     samples: data[axis],
-    color: COLORS[i],
-    dash: (right ? MAG_DASHES : DASHES)[i],
-    scale: right ? "right" : undefined,
+    color: AXIS_TOKEN_COLORS[i],
+    strokeColor: AXIS_HEX_COLORS[i],
     decimals,
+    lineWidth: 1.5,
   }));
 }
 
 function radioSeries(data: RadioTelemetry | null, lossLabel: string): ChartSeries[] {
   const series: ChartSeries[] = [];
-  if (data?.rssiDbm) series.push({ id: "rssi", label: "RSSI", unit: "dBm", color: "assign-left", decimals: 0, samples: data.rssiDbm });
-  if (data?.lossPct) series.push({ id: "loss", label: lossLabel, unit: "%", color: "warning", scale: "right", dash: DASHES[1], samples: data.lossPct });
+  if (data?.rssiDbm) series.push({ id: "rssi", label: "RSSI", unit: "dBm", color: "assign-left", strokeColor: TELEMETRY_SERIES_COLORS[0], decimals: 0, samples: data.rssiDbm, lineWidth: 2 });
+  if (data?.lossPct) series.push({ id: "loss", label: lossLabel, unit: "%", color: "warning", strokeColor: TELEMETRY_SERIES_COLORS[1], scale: "right", dash: [5, 4], samples: data.lossPct, lineWidth: 1.5 });
   return series;
 }
 
-/** The four tracker scopes share the native live edge, window and time cursor. */
+/** Stacked real-time oscilloscope charts matching upstream TrackerImuGraphs. */
 export function TrackerDiagnosticScopes(props: ScopeProps<TrackerTelemetry>) {
   const cursor = signal<number | null>(null);
-  const rotation = computed(() => vectorSeries(props.frame?.rotationDeg, "°", "", 1));
-  const accel = computed(() => vectorSeries(props.frame?.accelerationMps2, "m/s²"));
-  const imu = computed(() => {
-    const gyro = vectorSeries(props.frame?.gyroscopeDegPerSec, "°/s", "Gyro ");
-    return [...gyro, ...vectorSeries(props.frame?.magnetometerMicrotesla, "µT", "Mag ", 2, gyro.length > 0)];
-  });
-  const radio = computed(() => radioSeries(props.frame, props.t("charts-series_loss")));
+  const paused = signal(false);
+  const frozen = signal<TrackerTelemetry | null>(null);
+  const activeFrame = () => (paused() ? frozen() : props.frame);
+
+  const togglePause = () => {
+    if (paused()) {
+      paused.set(false);
+      frozen.set(null);
+    } else {
+      frozen.set(props.frame);
+      paused.set(true);
+    }
+  };
+
+  const accel = computed(() => vectorSeries(activeFrame()?.accelerationMps2, "m/s²", 2));
+  const rotation = computed(() => vectorSeries(activeFrame()?.rotationDeg, "°", 1));
+  const radio = computed(() => radioSeries(activeFrame(), props.t("charts-series_loss")));
   const emptyLabel = () => !props.available ? props.t("charts-telemetry_unavailable")
-    : props.frame === null ? props.t("charts-telemetry_waiting") : undefined;
+    : activeFrame() === null ? props.t("charts-telemetry_waiting") : undefined;
 
   return (
     <View class="min-w-0 gap-3">
       <View class="flex-row flex-wrap items-center justify-between gap-2">
         <CardTitle>{props.t("tracker-settings-imu_graphs-title")}</CardTitle>
         <If when={props.available}>
-          <ChartWindowPicker windowSec={props.windowSec} onChange={props.onWindowChange} t={props.t} />
+          <View class="flex-row items-center gap-2">
+            <ChartWindowPicker windowSec={props.windowSec} onChange={props.onWindowChange} t={props.t} />
+            <IconButton
+              size="sm"
+              class="rounded-full"
+              icon={paused() ? "play" : "pause"}
+              accessibilityLabel={props.t(paused() ? "widget-skeleton_visualizer-resume" : "widget-skeleton_visualizer-pause")}
+              onPress={togglePause}
+            />
+          </View>
         </If>
       </View>
-      <View class="grid grid-cols-1 gap-3 lg:grid-cols-2">
+      <View class="gap-3">
         <TimeSeriesChart
-          title={props.t("charts-rotation_euler", { label: props.t("tracker-settings-imu_graphs-rotation") })}
-          series={rotation()} bounds={ROTATION_BOUNDS}
-          endMs={props.frame?.endMs ?? null} windowSec={props.windowSec}
-          cursor={cursor()} onCursorChange={cursor.set} emptyLabel={emptyLabel()} t={props.t}
+          title={props.t("tracker-settings-imu_graphs-raw_accel")}
+          series={accel()}
+          leftUnit=" m/s²"
+          headerLegend
+          heightClass="h-44"
+          endMs={activeFrame()?.endMs ?? null}
+          windowSec={props.windowSec}
+          cursor={cursor()}
+          onCursorChange={cursor.set}
+          emptyLabel={emptyLabel()}
+          t={props.t}
         />
         <TimeSeriesChart
           title={props.t("tracker-settings-imu_graphs-linear_accel")}
           series={accel()}
-          endMs={props.frame?.endMs ?? null} windowSec={props.windowSec}
-          cursor={cursor()} onCursorChange={cursor.set} emptyLabel={emptyLabel()} t={props.t}
+          leftUnit=" m/s²"
+          headerLegend
+          heightClass="h-44"
+          endMs={activeFrame()?.endMs ?? null}
+          windowSec={props.windowSec}
+          cursor={cursor()}
+          onCursorChange={cursor.set}
+          emptyLabel={emptyLabel()}
+          t={props.t}
         />
         <TimeSeriesChart
-          title={props.t("charts-gyro_mag")}
-          series={imu()}
-          endMs={props.frame?.endMs ?? null} windowSec={props.windowSec}
-          cursor={cursor()} onCursorChange={cursor.set} emptyLabel={emptyLabel()} t={props.t}
+          title={props.t("tracker-settings-imu_graphs-raw_rotation")}
+          series={rotation()}
+          bounds={ROTATION_BOUNDS}
+          leftUnit="°"
+          headerLegend
+          heightClass="h-44"
+          endMs={activeFrame()?.endMs ?? null}
+          windowSec={props.windowSec}
+          cursor={cursor()}
+          onCursorChange={cursor.set}
+          emptyLabel={emptyLabel()}
+          t={props.t}
         />
-        <TimeSeriesChart
-          title={props.t("charts-radio_rssi_loss")}
-          series={radio()} bounds={RSSI_BOUNDS} rightBounds={LOSS_BOUNDS}
-          endMs={props.frame?.endMs ?? null} windowSec={props.windowSec}
-          cursor={cursor()} onCursorChange={cursor.set} emptyLabel={emptyLabel()} t={props.t}
-        />
+        <If when={radio().length > 0}>
+          <TimeSeriesChart
+            title={props.t("charts-radio_rssi_loss")}
+            series={radio()}
+            bounds={RSSI_BOUNDS}
+            rightBounds={LOSS_BOUNDS}
+            leftUnit="dBm"
+            rightUnit="%"
+            headerLegend
+            heightClass="h-36"
+            endMs={activeFrame()?.endMs ?? null}
+            windowSec={props.windowSec}
+            cursor={cursor()}
+            onCursorChange={cursor.set}
+            emptyLabel={emptyLabel()}
+            t={props.t}
+          />
+        </If>
       </View>
     </View>
   );
 }
 
-/** Receiver-wide radio plots and per-link gap events on one time window. */
+/** Multi-tracker dongle radio plots (RSSI + Min/Max + Packet Loss) and per-link gap events. */
 export function DongleDiagnosticScopes(props: ScopeProps<DongleTelemetry>) {
   const cursor = signal<number | null>(null);
-  const radio = computed(() => radioSeries(props.frame, props.t("charts-series_loss")));
+  const paused = signal(false);
+  const frozen = signal<DongleTelemetry | null>(null);
+  const showMinMax = signal(true);
+  const pickerOpen = signal(false);
+  const hiddenIds = signal<ReadonlySet<string>>(new Set());
+
+  const activeFrame = () => (paused() ? frozen() : props.frame);
+  const togglePause = () => {
+    if (paused()) {
+      paused.set(false);
+      frozen.set(null);
+    } else {
+      frozen.set(props.frame);
+      paused.set(true);
+    }
+  };
+  const toggleTracker = (id: string) => {
+    hiddenIds.update((prev) => {
+      const next = new Set(prev);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
+  };
+
+  const allTrackers = computed(() => activeFrame()?.trackers ?? []);
+  const visibleTrackers = computed(() => allTrackers().filter((item) => !hiddenIds().has(item.id)));
+
+  const rssiBounds = computed<readonly [number, number]>(() => {
+    let minVal = -80;
+    for (const trk of visibleTrackers()) {
+      if (trk.latestRssi != null && trk.latestRssi < minVal) minVal = Math.floor(trk.latestRssi / 20) * 20;
+    }
+    return [Math.max(-120, minVal), -20];
+  });
+
+  const multiSeries = computed<ChartSeries[]>(() => {
+    const list = visibleTrackers();
+    if (list.length === 0) return radioSeries(activeFrame(), props.t("charts-series_loss"));
+    const out: ChartSeries[] = [];
+    for (const trk of list) {
+      const strokeColor = TELEMETRY_SERIES_COLORS[trk.colorIndex % TELEMETRY_SERIES_COLORS.length];
+      out.push({
+        id: `${trk.id}:rssi`,
+        label: trk.label,
+        unit: "dBm",
+        color: "assign-left",
+        strokeColor,
+        samples: trk.rssiAvg,
+        decimals: 0,
+        lineWidth: 2,
+      });
+      out.push({
+        id: `${trk.id}:loss`,
+        label: trk.label,
+        unit: "%",
+        color: "warning",
+        strokeColor,
+        scale: "right",
+        dash: [5, 4],
+        samples: trk.lossPct,
+        decimals: 1,
+        lineWidth: 1.5,
+      });
+    }
+    return out;
+  });
+
+  const multiBands = computed<ChartBand[]>(() => {
+    if (!showMinMax()) return [];
+    return visibleTrackers().map((trk) => ({
+      id: `${trk.id}:band`,
+      strokeColor: TELEMETRY_SERIES_COLORS[trk.colorIndex % TELEMETRY_SERIES_COLORS.length],
+      min: trk.rssiMin,
+      max: trk.rssiMax,
+    }));
+  });
+
+  const visibleLanes = computed(() =>
+    (activeFrame()?.gapLanes ?? NO_LANES).filter((lane) => !hiddenIds().has(lane.id)),
+  );
+
+  const cursorTime = computed(() => {
+    const end = activeFrame()?.endMs ?? null;
+    if (end === null) return null;
+    const pos = cursor();
+    return pos === null ? end : end - (1 - pos) * props.windowSec * 1000;
+  });
+
   const emptyLabel = () => !props.available ? props.t("charts-receiver_unavailable")
-    : props.frame === null ? props.t("charts-receiver_waiting") : undefined;
+    : activeFrame() === null ? props.t("charts-receiver_waiting") : undefined;
+
   return (
     <View class="min-w-0 gap-3">
       <View class="flex-row flex-wrap items-center justify-between gap-2">
         <CardTitle>{props.t("dongle-settings-telemetry-title")}</CardTitle>
         <If when={props.available}>
-          <ChartWindowPicker windowSec={props.windowSec} onChange={props.onWindowChange} t={props.t} />
+          <View class="flex-row flex-wrap items-center gap-2">
+            <If when={allTrackers().length > 0}>
+              <Button
+                size="sm"
+                variant="secondary"
+                class="gap-1.5 px-2.5"
+                onPress={() => pickerOpen.set(!pickerOpen())}
+              >
+                <View class="flex-row items-center gap-0.5">
+                  <Each of={allTrackers()} key={(item) => item.id}>
+                    {(item) => (
+                      <View
+                        class="size-2 rounded-full"
+                        style={{
+                          backgroundColor: TELEMETRY_SERIES_COLORS[item().colorIndex % TELEMETRY_SERIES_COLORS.length],
+                          opacity: hiddenIds().has(item().id) ? 0.25 : 1,
+                        }}
+                      />
+                    )}
+                  </Each>
+                </View>
+                <Text class="text-xs font-medium text-foreground">
+                  {visibleTrackers().length} / {allTrackers().length}
+                </Text>
+                <Icon name={pickerOpen() ? "chevron-up" : "chevron-down"} size={12} tone="muted-foreground" />
+              </Button>
+            </If>
+            <Switch
+              checked={showMinMax()}
+              onChange={(event) => showMinMax.set(event.checked)}
+              label="Min/Max"
+            />
+            <ChartWindowPicker windowSec={props.windowSec} onChange={props.onWindowChange} extended t={props.t} />
+            <IconButton
+              size="sm"
+              class="rounded-full"
+              icon={paused() ? "play" : "pause"}
+              accessibilityLabel={props.t(paused() ? "widget-skeleton_visualizer-resume" : "widget-skeleton_visualizer-pause")}
+              onPress={togglePause}
+            />
+          </View>
         </If>
       </View>
-      <TimeSeriesChart
-        title={props.t("charts-radio_rssi_loss")}
-        series={radio()} bounds={RSSI_BOUNDS} rightBounds={LOSS_BOUNDS}
-        endMs={props.frame?.endMs ?? null} windowSec={props.windowSec}
-        cursor={cursor()} onCursorChange={cursor.set} emptyLabel={emptyLabel()} t={props.t}
-      />
+
+      <If when={pickerOpen() && allTrackers().length > 0}>
+        <Card class="gap-1.5 p-2.5">
+          <View class="flex-row flex-wrap gap-1.5">
+            <Each of={allTrackers()} key={(item) => item.id}>
+              {(item) => {
+                const visible = () => !hiddenIds().has(item().id);
+                return (
+                  <Button
+                    size="sm"
+                    variant={visible() ? "secondary" : "ghost"}
+                    class="gap-1.5 px-2"
+                    onPress={() => toggleTracker(item().id)}
+                  >
+                    <View
+                      class="size-2.5 rounded-full"
+                      style={{
+                        backgroundColor: TELEMETRY_SERIES_COLORS[item().colorIndex % TELEMETRY_SERIES_COLORS.length],
+                        opacity: visible() ? 1 : 0.25,
+                      }}
+                    />
+                    <Text class="text-xs text-foreground">{item().label}</Text>
+                    <If when={item().latestRssi != null}>
+                      <Text class="text-xs tabular-nums text-muted-foreground">{item().latestRssi} dBm</Text>
+                    </If>
+                  </Button>
+                );
+              }}
+            </Each>
+          </View>
+        </Card>
+      </If>
+
+      <View class="gap-1">
+        <View class="flex-row items-center justify-between px-1">
+          <Text class="text-xs font-medium text-muted-foreground">— RSSI · dBm</Text>
+          <Text class="text-xs font-medium text-muted-foreground">··· {props.t("charts-series_loss")} · %</Text>
+        </View>
+        <TimeSeriesChart
+          title={props.t("charts-radio_rssi_loss")}
+          series={multiSeries()}
+          bands={multiBands()}
+          bounds={rssiBounds()}
+          rightBounds={LOSS_BOUNDS}
+          leftUnit="dBm"
+          rightUnit="%"
+          heightClass="h-60"
+          hideFooterLegend={visibleTrackers().length > 0}
+          endMs={activeFrame()?.endMs ?? null}
+          windowSec={props.windowSec}
+          cursor={cursor()}
+          onCursorChange={cursor.set}
+          emptyLabel={emptyLabel()}
+          t={props.t}
+        />
+      </View>
+
+      <If when={visibleTrackers().length > 0 && cursorTime() !== null}>
+        <Card class="gap-1.5 p-3">
+          <View class="flex-row items-center border-b border-border pb-1">
+            <Text class="min-w-0 flex-1 text-xs font-medium text-muted-foreground">{props.t("tracker-table-column-name")}</Text>
+            <Text class="w-36 text-right text-xs font-medium text-muted-foreground">RSSI</Text>
+            <Text class="w-16 text-right text-xs font-medium text-muted-foreground">{props.t("charts-series_loss")}</Text>
+            <Text class="w-16 text-right text-xs font-medium text-muted-foreground">Gap</Text>
+          </View>
+          <Each of={visibleTrackers()} key={(item) => item.id}>
+            {(item) => {
+              const readout = computed(() => {
+                const at = cursorTime();
+                const endMs = activeFrame()?.endMs ?? null;
+                if (at === null || endMs === null) return { rssi: "—", loss: "—", gap: "—" };
+                const startMs = endMs - props.windowSec * 1000;
+                const avg = sampleAt(item().rssiAvg, startMs, endMs, at);
+                const min = sampleAt(item().rssiMin, startMs, endMs, at);
+                const max = sampleAt(item().rssiMax, startMs, endMs, at);
+                const loss = sampleAt(item().lossPct, startMs, endMs, at);
+                const lane = visibleLanes().find((l) => l.id === item().id);
+                const gapEvent = lane?.events.find((e) => Math.abs(e.endMs - at) <= 300 || (at >= e.endMs - e.durationMs && at <= e.endMs));
+                const rssiText = avg === null ? "—"
+                  : (showMinMax() && min !== null && max !== null)
+                    ? `${Math.round(avg)}dBm (${Math.round(min)}/${Math.round(max)})`
+                    : `${Math.round(avg)}dBm`;
+                return {
+                  rssi: rssiText,
+                  loss: loss === null ? "—" : `${loss.toFixed(1)}%`,
+                  gap: gapEvent ? `${Math.round(gapEvent.durationMs)}ms` : "—",
+                };
+              });
+              return (
+                <View class="flex-row items-center py-0.5">
+                  <View class="min-w-0 flex-1 flex-row items-center gap-1.5">
+                    <View
+                      class="size-2 shrink-0 rounded-full"
+                      style={{ backgroundColor: TELEMETRY_SERIES_COLORS[item().colorIndex % TELEMETRY_SERIES_COLORS.length] }}
+                    />
+                    <Text class="min-w-0 flex-1 truncate text-xs text-foreground">{item().label}</Text>
+                  </View>
+                  <Text class="w-36 text-right text-xs tabular-nums text-foreground">{readout().rssi}</Text>
+                  <Text class="w-16 text-right text-xs tabular-nums text-warning">{readout().loss}</Text>
+                  <Text class="w-16 text-right text-xs tabular-nums text-muted-foreground">{readout().gap}</Text>
+                </View>
+              );
+            }}
+          </Each>
+        </Card>
+      </If>
+
       <GapEventsChart
         title={props.t("dongle-settings-telemetry-chart_gaps")}
-        lanes={props.frame?.gapLanes ?? NO_LANES}
-        endMs={props.frame?.endMs ?? null} windowSec={props.windowSec}
-        cursor={cursor()} onCursorChange={cursor.set} emptyLabel={emptyLabel()} t={props.t}
+        lanes={visibleLanes()}
+        endMs={activeFrame()?.endMs ?? null}
+        windowSec={props.windowSec}
+        cursor={cursor()}
+        onCursorChange={cursor.set}
+        emptyLabel={emptyLabel()}
+        t={props.t}
       />
     </View>
   );

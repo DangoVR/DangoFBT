@@ -33,10 +33,12 @@ export function trackerName(tracker: TrackerSummary, details?: TrackerDetails) {
   const identity = tracker.identity;
   if (identity.kind === "Ephemeral") return identity.name;
   switch (identity.hardwareId.kind) {
-    case "Udp": return `${identity.hardwareId.deviceMacOrHost} · ${identity.hardwareId.sensorIndex}`;
-    case "HidRadio": return identity.hardwareId.wirelessAddr.map((octet) => octet.toString(16).padStart(2, "0")).join(":").toUpperCase();
-    case "HidRadioV3": return identity.hardwareId.hardwareId.map((octet) => octet.toString(16).padStart(2, "0")).join(":").toUpperCase();
-    case "Driver": return identity.hardwareId.hardwareId;
+    case "Udp":
+    case "HidRadio":
+    case "HidRadioV3":
+      return `Tracker #${tracker.key.slot + 1}`;
+    case "Driver":
+      return identity.hardwareId.hardwareId;
   }
 }
 
@@ -62,6 +64,15 @@ export function trackerBatteryPercent(tracker: Pick<TrackerSummary, "batteryPct"
   if (tracker.batteryPct == null || !Number.isFinite(tracker.batteryPct)) return null;
   const clamped = Math.min(1, Math.max(0, tracker.batteryPct));
   return `${Math.round(clamped * 100)}%`;
+}
+
+export function formatBatteryRuntime(runtimeUs: number | null | undefined): string | null {
+  if (runtimeUs == null || !Number.isFinite(runtimeUs) || runtimeUs <= 0) return null;
+  const totalMin = Math.floor(runtimeUs / 60_000_000);
+  if (totalMin <= 0) return null;
+  const hours = Math.floor(totalMin / 60);
+  const mins = totalMin % 60;
+  return hours > 0 ? `${hours}h ${mins}m` : `${mins}m`;
 }
 
 export function formatTrackerVector(vector: readonly [number, number, number] | null | undefined, digits: number) {

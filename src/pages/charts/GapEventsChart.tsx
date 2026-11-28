@@ -1,6 +1,7 @@
-import { Canvas, computed, signal, Text, token, View } from "nsh";
+import { Canvas, computed, signal, Text, View } from "nsh";
 import type { Translate } from "../../store";
 import type { GapEvent, GapLane } from "../../store/telemetry";
+import { gapDurationColor, TELEMETRY_CROSSHAIR_STROKE, TELEMETRY_GRID_STROKE, TELEMETRY_SERIES_COLORS } from "../../themes/presets";
 import { Card, CardTitle } from "../../ui";
 import type { ChartWindow } from "./TimeSeriesChart";
 
@@ -37,9 +38,10 @@ export function GapEventsChart(props: GapEventsChartProps) {
   const lanes = computed(() => {
     const start = startMs();
     const end = props.endMs;
-    return props.lanes.map((lane) => ({
+    return props.lanes.map((lane, index) => ({
       id: lane.id,
       label: lane.label,
+      colorIndex: lane.colorIndex ?? index,
       events: end === null ? [] : lane.events.filter((event) =>
         event.endMs >= start && event.endMs - event.durationMs <= end),
     }));
@@ -92,11 +94,15 @@ export function GapEventsChart(props: GapEventsChartProps) {
         <Text class="text-muted-foreground">{props.emptyLabel ?? (props.t ? props.t("charts-no_receiver_history") : "No receiver history")}</Text>
       }>
         <View class="flex-row gap-2">
-          <View class="w-24">
+          <View class="w-28">
             <Each of={lanes()} key={(lane) => lane.id}>
               {(lane) => (
-                <View class="justify-center" style={{ height: LANE_HEIGHT }}>
-                  <Text class="truncate text-sm text-card-foreground" accessibilityLabel={lane().label}>
+                <View class="flex-row items-center gap-1.5" style={{ height: LANE_HEIGHT }}>
+                  <View
+                    class="size-2 shrink-0 rounded-full"
+                    style={{ backgroundColor: TELEMETRY_SERIES_COLORS[lane().colorIndex % TELEMETRY_SERIES_COLORS.length] }}
+                  />
+                  <Text class="min-w-0 flex-1 truncate text-xs text-card-foreground" accessibilityLabel={lane().label}>
                     {lane().label}
                   </Text>
                 </View>
@@ -105,8 +111,8 @@ export function GapEventsChart(props: GapEventsChartProps) {
           </View>
           <View class="min-w-0 flex-1 gap-1">
             <Canvas
-              class="bg-muted focus-visible:ring-2 focus-visible:ring-ring"
-              style={{ height: LANE_HEIGHT * lanes().length }}
+              class="rounded-md bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+              style={{ height: Math.max(LANE_HEIGHT, LANE_HEIGHT * lanes().length) }}
               accessibilityLabel={props.t ? props.t("charts-gap_timeline_label") : "Packet gap timeline. Use the arrow keys to inspect events."}
               focusable={eventCount() > 0}
               captureKeys={["left", "right", "home", "end", "escape"]}
@@ -127,34 +133,28 @@ export function GapEventsChart(props: GapEventsChartProps) {
                 const rows = lanes();
                 const start = startMs();
                 const span = duration();
-                const delayed = token("warning");
-                const dropped = token("destructive");
-                cx.strokeStyle = token("border");
+                cx.strokeStyle = TELEMETRY_GRID_STROKE;
                 cx.lineWidth = 1;
                 cx.beginPath();
                 for (let i = 0; i <= rows.length; i++) {
                   cx.moveTo(0, i * LANE_HEIGHT);
                   cx.lineTo(size.width, i * LANE_HEIGHT);
                 }
-                for (let i = 0; i <= 4; i++) {
-                  cx.moveTo(i * size.width / 4, 0);
-                  cx.lineTo(i * size.width / 4, size.height);
-                }
                 cx.stroke();
                 for (let i = 0; i < rows.length; i++) {
                   for (const event of rows[i].events) {
                     const left = Math.max(0, (event.endMs - event.durationMs - start) / span * size.width);
                     const right = Math.min(size.width, (event.endMs - start) / span * size.width);
-                    const x = Math.max(0, Math.min(size.width - 2, left));
-                    // Drops use a taller bar so the distinction is visible without color.
-                    const height = event.packetsLost > 0 ? 16 : 8;
-                    cx.fillStyle = event.packetsLost > 0 ? dropped : delayed;
-                    cx.fillRect(x, i * LANE_HEIGHT + (LANE_HEIGHT - height) / 2, Math.max(2, right - x), height);
+                    const x = Math.max(0, Math.min(size.width - 4, left));
+                    const barHeight = 14;
+                    cx.fillStyle = gapDurationColor(event.durationMs);
+                    cx.fillRect(x, i * LANE_HEIGHT + (LANE_HEIGHT - barHeight) / 2, Math.max(4, right - x), barHeight);
                   }
                 }
                 const position = cursor();
                 if (position !== null) {
-                  cx.strokeStyle = token("ring");
+                  cx.strokeStyle = TELEMETRY_CROSSHAIR_STROKE;
+                  cx.lineWidth = 1.5;
                   cx.beginPath();
                   cx.moveTo(position * size.width, 0);
                   cx.lineTo(position * size.width, size.height);

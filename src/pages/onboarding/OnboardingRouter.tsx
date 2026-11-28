@@ -310,30 +310,55 @@ export function OnboardingRouter(props: OnboardingRouterProps) {
       case "/onboarding/add-trackers":
       case "/onboarding/dongle":
         return (
-          <WizardContent>
-            <View class={current === "/onboarding/add-trackers" && props.router.breakpoints().settingsTwoColumn ? "flex-row gap-4" : "gap-4"}>
+          <View class="min-h-0 flex-1 items-center justify-center p-6">
+            <View class={`w-full max-w-4xl gap-5 ${current === "/onboarding/add-trackers" && props.router.breakpoints().settingsTwoColumn ? "flex-row items-stretch" : ""}`}>
               <If when={current === "/onboarding/add-trackers"}>
-                <Card class="flex-1">
-                  <Icon name="wifi" size={28} tone="primary" />
-                  <CardHeader>
-                    <CardTitle>{t("onboarding-wifi_creds-v2")}</CardTitle>
-                    <CardDescription>{t("onboarding-wifi_creds-description-v2")}</CardDescription>
-                  </CardHeader>
-                  <Button label={t("onboarding-wifi_creds-continue")} variant="primary" class="self-start" onPress={() => navigate("/onboarding/connect-trackers")} />
+                <Card class="flex-1 justify-between gap-5 p-6">
+                  <View class="gap-3">
+                    <View class="flex-row items-center gap-3">
+                      <View class="size-11 shrink-0 items-center justify-center rounded-full bg-primary">
+                        <Icon name="wifi" size={22} tone="primary-foreground" />
+                      </View>
+                      <CardTitle class="text-xl font-bold">{t("onboarding-wifi_creds-v2")}</CardTitle>
+                    </View>
+                    <CardDescription class="text-sm">{t("onboarding-wifi_creds-description-v2")}</CardDescription>
+                  </View>
+                  <Button
+                    label={t("onboarding-wifi_creds-continue")}
+                    variant="primary"
+                    class="self-start px-5"
+                    onPress={() => navigate("/onboarding/connect-trackers")}
+                  />
                 </Card>
               </If>
-              <Card class="flex-1">
-                <Icon name="radio" size={28} tone="primary" />
-                <CardHeader>
-                  <CardTitle>{t("onboarding-wifi_creds-dongle-title")}</CardTitle>
-                  <CardDescription>{t("onboarding-wifi_creds-dongle-description")}</CardDescription>
-                </CardHeader>
-                <If when={current === "/onboarding/add-trackers"}>
-                  <Button label={t("onboarding-wifi_creds-dongle-continue")} variant="primary" class="self-start" onPress={() => navigate("/onboarding/dongle")} />
-                </If>
+              <Card class="flex-1 justify-between gap-5 p-6">
+                <View class="gap-3">
+                  <View class="flex-row items-center gap-3">
+                    <View class="size-11 shrink-0 items-center justify-center rounded-full bg-primary">
+                      <Icon name="usb" size={22} tone="primary-foreground" />
+                    </View>
+                    <CardTitle class="text-xl font-bold">{t("onboarding-wifi_creds-dongle-title")}</CardTitle>
+                  </View>
+                  <CardDescription class="text-sm">{t("onboarding-wifi_creds-dongle-description")}</CardDescription>
+                  <View class="flex-row items-center gap-2.5 rounded-lg bg-warning px-3.5 py-2.5">
+                    <Icon name="alert-triangle" size={20} tone="primary-foreground" />
+                    <Text class="min-w-0 flex-1 text-xs font-medium text-background">
+                      {t("onboarding-wifi_creds-dongle-wip")}
+                    </Text>
+                  </View>
+                </View>
+                <Button
+                  label={t("onboarding-wifi_creds-dongle-continue")}
+                  variant="primary"
+                  class="self-start px-5"
+                  onPress={() => {
+                    if (current === "/onboarding/add-trackers") navigate(props.alonePage ? "/" : "/onboarding/dongle");
+                    else void moreSets();
+                  }}
+                />
               </Card>
             </View>
-          </WizardContent>
+          </View>
         );
       case "/onboarding/connect-trackers":
         return <WifiProvisioningStep store={props.store} router={props.router} provisionWifi={props.provisionWifi} />;

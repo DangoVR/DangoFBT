@@ -762,7 +762,6 @@ fn desktop_ipc_dispatches_solarxr_and_closes_oversized_streams() {
         ..dir.options()
     })
     .unwrap();
-    seed_solarxr_tracker(&server);
     let path = server.ipc_path().unwrap().to_owned();
     assert_eq!(path, slimevr_host::desktop_ipc_socket_path(dir.path()));
     #[cfg(unix)]
@@ -778,7 +777,18 @@ fn desktop_ipc_dispatches_solarxr_and_closes_oversized_streams() {
         client.set_timeout(TIMEOUT).unwrap();
         client
     };
+
+    // 1. Legacy SolarXR RPC + DataFeed + oversized frame protection.
+    seed_solarxr_tracker(&server);
     let mut client = connect();
+    let announce = solarxr::decode_driver_messages(&read_bundle(&mut client)).unwrap();
+    assert_eq!(
+        announce,
+        [solarxr::DecodedDriverOutgoing {
+            reply_to: None,
+            message: solarxr::DecodedDriverMessage::HandshakeAvailable,
+        }]
+    );
     let mut frames = Vec::new();
     ipc::encode(b"SlimeVR", &mut frames).unwrap();
     ipc::encode(&[], &mut frames).unwrap();
@@ -800,12 +810,153 @@ fn desktop_ipc_dispatches_solarxr_and_closes_oversized_streams() {
     });
 
     let mut bad = connect();
+    let _ = read_bundle(&mut bad);
     bad.write_all(&(ipc::DESKTOP_IPC_MAX_FRAME_BYTES as u32 + 1).to_le_bytes())
         .unwrap();
     assert_closed(&mut bad, "oversized frame must close its connection");
     server.shutdown().unwrap();
     assert!(!path.exists(), "shutdown must remove the socket path");
     assert_closed(&mut client, "shutdown must close idle clients");
+
+    // 2. Full SteamVR driver_protocol handshake -> AddTracker -> UpdatePosition -> SkeletonUpdate -> disconnect.
+    let dir2 = TempDir::new();
+    let server2 = RunningServer::start(HostOptions {
+        enable_desktop_ipc: true,
+        ..dir2.options()
+    })
+    .unwrap();
+    let path2 = server2.ipc_path().unwrap().to_owned();
+    assert!(!server2.handle().calibration_status().driver_connected);
+    #[cfg(unix)]
+    let mut driver = {
+        let client = UnixStream::connect(&path2).unwrap();
+        client.set_read_timeout(Some(TIMEOUT)).unwrap();
+        client.set_write_timeout(Some(TIMEOUT)).unwrap();
+        client
+    };
+    #[cfg(windows)]
+    let mut driver = {
+        let client = slimevr_host::connect_desktop_ipc(&path2).unwrap();
+        client.set_timeout(TIMEOUT).unwrap();
+        client
+    };
+    let driver_announce = solarxr::decode_driver_messages(&read_bundle(&mut driver)).unwrap();
+    assert_eq!(
+        driver_announce,
+        [solarxr::DecodedDriverOutgoing {
+            reply_to: None,
+            message: solarxr::DecodedDriverMessage::HandshakeAvailable,
+        }]
+    );
+    let mask = solarxr::BoneMask {
+        body_part: true,
+        bone_length: true,
+        rotation: true,
+        orientation: true,
+        head_position: true,
+        tail_position: true,
+        linear_velocity: false,
+        angular_velocity: false,
+    };
+    let handshake_req = solarxr::encode_driver_requests(&[solarxr::DriverIncoming {
+        tx_id: Some(11),
+        message: solarxr::DriverRequest::HandshakeRequest {
+            driver_name: "SteamVR",
+            bone_mask: Some(mask),
+        },
+    }]);
+    driver
+        .write_all(&ipc::frame_prefix(handshake_req.len()).unwrap())
+        .unwrap();
+    driver.write_all(&handshake_req).unwrap();
+    let handshake_resp = solarxr::decode_driver_messages(&read_bundle(&mut driver)).unwrap();
+    assert_eq!(
+        handshake_resp,
+        [solarxr::DecodedDriverOutgoing {
+            reply_to: Some(11),
+            message: solarxr::DecodedDriverMessage::HandshakeResponse(
+                solarxr::HandshakeStatus::Accepted
+            ),
+        }]
+    );
+    eventually("driver connected", || {
+        server2.handle().calibration_status().driver_connected.then_some(())
+    });
+
+    let add_hmd = solarxr::encode_driver_requests(&[solarxr::DriverIncoming {
+        tx_id: Some(12),
+        message: solarxr::DriverRequest::AddTrackerRequest {
+            hardware_identifier: "HMD-001",
+            display_name: Some("Quest 3"),
+            manufacturer: Some("Meta"),
+            body_part: 1,
+        },
+    }]);
+    driver
+        .write_all(&ipc::frame_prefix(add_hmd.len()).unwrap())
+        .unwrap();
+    driver.write_all(&add_hmd).unwrap();
+    let mut hmd_id = 0u16;
+    for _ in 0..8 {
+        let msgs = solarxr::decode_driver_messages(&read_bundle(&mut driver)).unwrap();
+        if let Some(solarxr::DecodedDriverOutgoing {
+            reply_to: Some(12),
+            message:
+                solarxr::DecodedDriverMessage::AddTrackerResponse {
+                    status: solarxr::AddTrackerStatus::Created,
+                    tracker_id,
+                },
+        }) = msgs.into_iter().next()
+        {
+            hmd_id = tracker_id;
+            break;
+        }
+    }
+    assert!(hmd_id > 0, "expected created HMD tracker_id");
+
+    let pose_update = solarxr::encode_driver_requests(&[
+        solarxr::DriverIncoming {
+            tx_id: None,
+            message: solarxr::DriverRequest::UpdateTrackerStatus {
+                tracker_id: hmd_id,
+                status: 2,
+            },
+        },
+        solarxr::DriverIncoming {
+            tx_id: None,
+            message: solarxr::DriverRequest::UpdateTrackerPosition {
+                tracker_id: hmd_id,
+                rotation: Some([0.0, 0.0, 0.0, 1.0]),
+                position: Some([0.0, 1.65, 0.0]),
+                angular_velocity: None,
+                linear_velocity: None,
+            },
+        },
+    ]);
+    driver
+        .write_all(&ipc::frame_prefix(pose_update.len()).unwrap())
+        .unwrap();
+    driver.write_all(&pose_update).unwrap();
+    let mut saw_skeleton = false;
+    for _ in 0..20 {
+        let msgs = solarxr::decode_driver_messages(&read_bundle(&mut driver)).unwrap();
+        if msgs.iter().any(|m| {
+            matches!(
+                &m.message,
+                solarxr::DecodedDriverMessage::SkeletonUpdate(bones)
+                    if bones.iter().any(|b| b.bone == Bone::Head)
+            )
+        }) {
+            saw_skeleton = true;
+            break;
+        }
+    }
+    assert!(saw_skeleton, "driver must receive SkeletonUpdate");
+    drop(driver);
+    eventually("driver disconnected", || {
+        (!server2.handle().calibration_status().driver_connected).then_some(())
+    });
+    server2.shutdown().unwrap();
 }
 
 #[test]

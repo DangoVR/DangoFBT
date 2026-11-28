@@ -123,6 +123,7 @@ pub struct TrackerSummary {
     pub tps: u16,
     pub battery_pct: Option<f32>,
     pub battery_volts: Option<f32>,
+    pub battery_runtime_us: Option<i64>,
     pub temp_c: Option<f32>,
     pub rssi_dbm: Option<i8>,
     pub ping_ms: Option<u16>,

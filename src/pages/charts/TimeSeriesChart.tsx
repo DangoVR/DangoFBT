@@ -1,27 +1,39 @@
 import { Canvas, computed, signal, Text, token, View } from "nsh";
 import type { Translate } from "../../store";
+import { TELEMETRY_CROSSHAIR_STROKE, TELEMETRY_GRID_STROKE } from "../../themes/presets";
 import { Card, CardTitle, Tabs } from "../../ui";
 import { minMaxBuckets, sampleAt, type ChartSample } from "./samples";
 
-export type ChartWindow = 10 | 30 | 60;
-type WindowValue = "10" | "30" | "60";
+export type ChartWindow = 10 | 30 | 60 | 120 | 300;
+type WindowValue = "10" | "30" | "60" | "120" | "300";
 type ChartColor = "destructive" | "success" | "assign-left" | "warning";
 export type ChartBounds = readonly [min: number, max: number];
+
+export interface ChartBand {
+  readonly id: string;
+  readonly strokeColor: string;
+  readonly min: readonly ChartSample[];
+  readonly max: readonly ChartSample[];
+}
 
 export interface ChartSeries {
   readonly id: string;
   readonly label: string;
   readonly unit: string;
   readonly color: ChartColor;
+  /** Optional explicit palette stroke color from `themes/presets.ts`. */
+  readonly strokeColor?: string;
   readonly samples: readonly ChartSample[];
   readonly decimals?: number;
   readonly scale?: "right";
   readonly dash?: readonly number[];
+  readonly lineWidth?: number;
 }
 
 export interface TimeSeriesChartProps {
   title: string;
   series: readonly ChartSeries[];
+  bands?: readonly ChartBand[];
   /** Live edge in the same monotonic milliseconds as the samples. */
   endMs: number | null;
   /** When omitted, the chart owns its 30-second window and shows a picker. */
@@ -33,6 +45,13 @@ export interface TimeSeriesChartProps {
   /** A missing bound uses a zero-centered scale fitted to the visible data. */
   bounds?: ChartBounds;
   rightBounds?: ChartBounds;
+  leftUnit?: string;
+  rightUnit?: string;
+  heightClass?: string;
+  /** Show compact dot legend in top-right header (matching upstream IMU graphs). */
+  headerLegend?: boolean;
+  /** Hide default bottom legend when parent renders a custom table tooltip. */
+  hideFooterLegend?: boolean;
   emptyLabel?: string;
   t?: Translate;
 }
@@ -49,30 +68,62 @@ function fitBounds(traces: readonly Trace[], right: boolean): ChartBounds {
     }
   }
   const step = 10 ** Math.floor(Math.log10(magnitude));
-  const limit = Math.ceil(magnitude / step) * step;
+  const limit = Math.max(2, Math.ceil(magnitude / step) * step);
   return [-limit, limit];
 }
 
-const WINDOW_OPTIONS: readonly { value: WindowValue; label: string }[] = [
-  { value: "10", label: "10 s" }, { value: "30", label: "30 s" }, { value: "60", label: "60 s" },
+const TRACKER_WINDOW_OPTIONS: readonly { value: WindowValue; label: string }[] = [
+  { value: "10", label: "10s" },
+  { value: "30", label: "30s" },
+  { value: "60", label: "1m" },
 ];
 
+const DONGLE_WINDOW_OPTIONS: readonly { value: WindowValue; label: string }[] = [
+  { value: "10", label: "10s" },
+  { value: "30", label: "30s" },
+  { value: "60", label: "1m" },
+  { value: "120", label: "2m" },
+  { value: "300", label: "5m" },
+];
+
+function parseWindowValue(value: WindowValue): ChartWindow {
+  switch (value) {
+    case "10": return 10;
+    case "30": return 30;
+    case "60": return 60;
+    case "120": return 120;
+    case "300": return 300;
+  }
+}
+
 /** One selector may control several synchronized time plots. */
-export function ChartWindowPicker(props: { windowSec: ChartWindow; onChange: (window: ChartWindow) => void; t?: Translate }) {
+export function ChartWindowPicker(props: {
+  windowSec: ChartWindow;
+  onChange: (window: ChartWindow) => void;
+  extended?: boolean;
+  t?: Translate;
+}) {
   return (
     <Tabs<WindowValue>
       class="self-start"
       size="sm"
       accessibilityLabel={props.t ? props.t("charts-history_window") : "History window"}
-      options={WINDOW_OPTIONS}
-      value={`${props.windowSec}`}
-      onChange={(event) => props.onChange(event.value === "10" ? 10 : event.value === "30" ? 30 : 60)}
+      options={props.extended ? DONGLE_WINDOW_OPTIONS : TRACKER_WINDOW_OPTIONS}
+      value={`${props.windowSec}` as WindowValue}
+      onChange={(event) => props.onChange(parseWindowValue(event.value))}
     />
   );
 }
 
-function tick(value: number): string {
-  return Math.abs(value) >= 1000 ? value.toPrecision(2) : String(Number(value.toFixed(1)));
+function tick(value: number, unit?: string): string {
+  const num = Math.abs(value) >= 1000 ? value.toPrecision(2) : String(Number(value.toFixed(1)));
+  return unit ? `${num}${unit}` : num;
+}
+
+function formatTimeTick(secondsAgo: number): string {
+  if (secondsAgo <= 0) return "Now";
+  if (secondsAgo >= 60 && secondsAgo % 60 === 0) return `-${secondsAgo / 60}m`;
+  return `-${Math.round(secondsAgo)}s`;
 }
 
 /** Native vector drawing uses logical points and is replayed at the display's resolution. */
@@ -103,31 +154,59 @@ export function TimeSeriesChart(props: TimeSeriesChartProps) {
       points: end === null ? [] : minMaxBuckets(series.samples, start, end, buckets),
     }));
   });
+  const bands = computed(() => {
+    const end = props.endMs;
+    const start = startMs();
+    const buckets = Math.max(1, Math.min(250, Math.floor(widthPt() / 2)));
+    return (props.bands ?? []).map((band) => ({
+      band,
+      minPts: end === null ? [] : minMaxBuckets(band.min, start, end, buckets),
+      maxPts: end === null ? [] : minMaxBuckets(band.max, start, end, buckets),
+    }));
+  });
   const hasSamples = computed(() => traces().some((trace) => trace.points.length > 0));
   const bounds = computed(() => props.bounds ?? fitBounds(traces(), false));
   const rightBounds = computed(() => props.rightBounds ??
     (props.series.some((series) => series.scale === "right") ? fitBounds(traces(), true) : null));
+  const plotHeight = () => props.heightClass ?? "h-40";
 
   return (
     <Card class="min-w-0 gap-2">
       <View class="flex-row flex-wrap items-center justify-between gap-2">
-        <CardTitle>{props.title}</CardTitle>
-        <If when={props.windowSec === undefined || props.onWindowChange !== undefined}>
-          <ChartWindowPicker windowSec={windowSec()} onChange={(next) => {
-            if (props.onWindowChange) props.onWindowChange(next);
-            else localWindow.set(next);
-          }} />
-        </If>
+        <CardTitle class="text-sm font-semibold">{props.title}</CardTitle>
+        <View class="flex-row items-center gap-3">
+          <If when={props.headerLegend}>
+            <View class="flex-row items-center gap-2.5">
+              <Each of={props.series} key={(series) => series.id}>
+                {(series) => (
+                  <View class="flex-row items-center gap-1">
+                    <View
+                      class="size-2 rounded-full"
+                      style={{ backgroundColor: series().strokeColor ?? token(series().color) }}
+                    />
+                    <Text class="text-xs font-medium text-muted-foreground">{series().label}</Text>
+                  </View>
+                )}
+              </Each>
+            </View>
+          </If>
+          <If when={props.windowSec === undefined || props.onWindowChange !== undefined}>
+            <ChartWindowPicker windowSec={windowSec()} onChange={(next) => {
+              if (props.onWindowChange) props.onWindowChange(next);
+              else localWindow.set(next);
+            }} t={props.t} />
+          </If>
+        </View>
       </View>
-      <View class="flex-row gap-1">
-        <View class="h-32 w-12 items-end justify-between">
-          <Text class="text-sm tabular-nums text-muted-foreground">{tick(bounds()[1])}</Text>
-          <Text class="text-sm tabular-nums text-muted-foreground">{tick((bounds()[0] + bounds()[1]) / 2)}</Text>
-          <Text class="text-sm tabular-nums text-muted-foreground">{tick(bounds()[0])}</Text>
+      <View class="flex-row gap-1.5">
+        <View class={`${plotHeight()} w-14 items-end justify-between`}>
+          <Text class="text-xs tabular-nums text-muted-foreground">{tick(bounds()[1], props.leftUnit)}</Text>
+          <Text class="text-xs tabular-nums text-muted-foreground">{tick((bounds()[0] + bounds()[1]) / 2, props.leftUnit)}</Text>
+          <Text class="text-xs tabular-nums text-muted-foreground">{tick(bounds()[0], props.leftUnit)}</Text>
         </View>
         <View class="min-w-0 flex-1 gap-1">
           <Canvas
-            class="h-32 bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+            class={`${plotHeight()} rounded-md bg-muted focus-visible:ring-2 focus-visible:ring-ring`}
             accessibilityLabel={`${props.title} history. Use the arrow keys to inspect values.`}
             focusable={hasSamples()}
             captureKeys={["left", "right", "home", "end", "escape"]}
@@ -149,14 +228,11 @@ export function TimeSeriesChart(props: TimeSeriesChartProps) {
               const end = props.endMs;
               const start = startMs();
               const pixelsPerMs = size.width / (windowSec() * 1000);
-              cx.strokeStyle = token("border");
+              cx.strokeStyle = TELEMETRY_GRID_STROKE;
               cx.lineWidth = 1;
               cx.beginPath();
-              for (let i = 0; i <= 4; i++) {
-                const col = i * size.width / 4;
+              for (let i = 1; i < 4; i++) {
                 const row = i * size.height / 4;
-                cx.moveTo(col, 0);
-                cx.lineTo(col, size.height);
                 cx.moveTo(0, row);
                 cx.lineTo(size.width, row);
               }
@@ -166,11 +242,34 @@ export function TimeSeriesChart(props: TimeSeriesChartProps) {
               cx.beginPath();
               cx.rect(0, 0, size.width, size.height);
               cx.clip();
+              const leftRange = bounds();
+              for (const entry of bands()) {
+                const count = Math.min(entry.minPts.length, entry.maxPts.length);
+                if (count < 2) continue;
+                cx.strokeStyle = entry.band.strokeColor;
+                cx.globalAlpha = 0.3;
+                cx.lineWidth = 1;
+                cx.setLineDash([]);
+                for (const pts of [entry.minPts, entry.maxPts]) {
+                  cx.beginPath();
+                  let started = false;
+                  for (const point of pts) {
+                    const value = point[1];
+                    if (value === null || !Number.isFinite(value)) { started = false; continue; }
+                    const px = (point[0] - start) * pixelsPerMs;
+                    const py = (leftRange[1] - value) / (leftRange[1] - leftRange[0]) * size.height;
+                    if (!started) { cx.moveTo(px, py); started = true; }
+                    else cx.lineTo(px, py);
+                  }
+                  cx.stroke();
+                }
+                cx.globalAlpha = 1;
+              }
               for (const trace of traces()) {
-                const range = (trace.series.scale === "right" ? rightBounds() : bounds()) ?? bounds();
-                const paint = token(trace.series.color);
+                const range = (trace.series.scale === "right" ? rightBounds() : leftRange) ?? leftRange;
+                const paint = trace.series.strokeColor ?? token(trace.series.color);
                 cx.strokeStyle = paint;
-                cx.lineWidth = 1.5;
+                cx.lineWidth = trace.series.lineWidth ?? 1.5;
                 cx.setLineDash(trace.series.dash ? [...trace.series.dash] : []);
                 cx.beginPath();
                 let runLength = 0;
@@ -200,8 +299,8 @@ export function TimeSeriesChart(props: TimeSeriesChartProps) {
               const position = cursor();
               if (position !== null && hasSamples()) {
                 cx.setLineDash([]);
-                cx.strokeStyle = token("ring");
-                cx.lineWidth = 1;
+                cx.strokeStyle = TELEMETRY_CROSSHAIR_STROKE;
+                cx.lineWidth = 1.5;
                 cx.beginPath();
                 cx.moveTo(position * size.width, 0);
                 cx.lineTo(position * size.width, size.height);
@@ -210,54 +309,50 @@ export function TimeSeriesChart(props: TimeSeriesChartProps) {
               cx.restore();
             }}
           />
-          <View class="flex-row justify-between">
-            <Text class="text-sm tabular-nums text-muted-foreground">−{windowSec()} s</Text>
-            <Text class="text-sm tabular-nums text-muted-foreground">−{windowSec() / 2} s</Text>
-            <Text class="text-sm text-muted-foreground">{props.t ? props.t("charts-now") : "Now"}</Text>
+          <View class="flex-row justify-between px-1">
+            <Text class="text-xs tabular-nums text-muted-foreground">{formatTimeTick(windowSec() * 0.7)}</Text>
+            <Text class="text-xs tabular-nums text-muted-foreground">{formatTimeTick(windowSec() * 0.2)}</Text>
           </View>
         </View>
-        <View class="h-32 w-12 justify-between">
-          <If when={rightBounds()}>
-            {(range) => <>
-              <Text class="text-sm tabular-nums text-muted-foreground">{tick(range()[1])}</Text>
-              <Text class="text-sm tabular-nums text-muted-foreground">{tick((range()[0] + range()[1]) / 2)}</Text>
-              <Text class="text-sm tabular-nums text-muted-foreground">{tick(range()[0])}</Text>
-            </>}
-          </If>
-        </View>
+        <If when={rightBounds()}>
+          {(range) => (
+            <View class={`${plotHeight()} w-12 justify-between`}>
+              <Text class="text-xs tabular-nums text-muted-foreground">{tick(range()[1], props.rightUnit)}</Text>
+              <Text class="text-xs tabular-nums text-muted-foreground">{tick((range()[0] + range()[1]) / 2, props.rightUnit)}</Text>
+              <Text class="text-xs tabular-nums text-muted-foreground">{tick(range()[0], props.rightUnit)}</Text>
+            </View>
+          )}
+        </If>
       </View>
-      <If when={hasSamples()} else={<Text class="text-muted-foreground">{props.emptyLabel ?? (props.t ? props.t("charts-no_samples") : "No samples in this window")}</Text>}>
-        <Text class="text-sm tabular-nums text-muted-foreground">
-          {cursor() === null
-            ? (props.t ? props.t("charts-latest_samples") : "Latest samples")
-            : (props.t
-              ? props.t("charts-seconds_ago", { seconds: ((1 - cursor()!) * windowSec()).toFixed(1) })
-              : `${((1 - cursor()!) * windowSec()).toFixed(1)} s ago`)}
-        </Text>
-        <View class="flex-row flex-wrap gap-x-4 gap-y-1">
-          <Each of={props.series} key={(series) => series.id}>
-            {(series) => (
-              <View class="flex-row items-center gap-1">
-                <Canvas class="h-3 w-5" draw={(cx, size) => {
-                  const entry = series();
-                  cx.strokeStyle = token(entry.color);
-                  cx.lineWidth = 2;
-                  cx.setLineDash(entry.dash ? [...entry.dash] : []);
-                  cx.beginPath();
-                  cx.moveTo(0, size.height / 2);
-                  cx.lineTo(size.width, size.height / 2);
-                  cx.stroke();
-                }} />
-                <Text class="text-sm tabular-nums text-card-foreground">
-                  {series().label}: {(() => {
-                    const value = sampleAt(series().samples, startMs(), props.endMs!, cursorTime());
-                    return value === null ? "—" : `${value.toFixed(series().decimals ?? 1)} ${series().unit}`.trimEnd();
-                  })()}
-                </Text>
-              </View>
-            )}
-          </Each>
-        </View>
+      <If when={!props.hideFooterLegend}>
+        <If when={hasSamples()} else={<Text class="text-xs text-muted-foreground">{props.emptyLabel ?? (props.t ? props.t("charts-no_samples") : "No samples in this window")}</Text>}>
+          <If when={cursor() !== null}>
+            <View class="flex-row flex-wrap items-center gap-x-4 gap-y-1 rounded-md bg-muted/60 px-2.5 py-1.5">
+              <Text class="text-xs tabular-nums text-muted-foreground">
+                {props.t
+                  ? props.t("charts-seconds_ago", { seconds: ((1 - cursor()!) * windowSec()).toFixed(1) })
+                  : `${((1 - cursor()!) * windowSec()).toFixed(1)} s ago`}
+              </Text>
+              <Each of={props.series} key={(series) => series.id}>
+                {(series) => {
+                  const value = computed(() => {
+                    const at = cursorTime();
+                    const end = props.endMs;
+                    const entry = series();
+                    const found = at === null || end === null ? null : sampleAt(entry.samples, startMs(), end, at);
+                    return found === null ? "—" : `${found.toFixed(entry.decimals ?? 2)}${entry.unit ? ` ${entry.unit}` : ""}`;
+                  });
+                  return (
+                    <View class="flex-row items-center gap-1">
+                      <View class="size-2 rounded-full" style={{ backgroundColor: series().strokeColor ?? token(series().color) }} />
+                      <Text class="text-xs tabular-nums text-card-foreground">{series().label}: {value()}</Text>
+                    </View>
+                  );
+                }}
+              </Each>
+            </View>
+          </If>
+        </If>
       </If>
     </Card>
   );

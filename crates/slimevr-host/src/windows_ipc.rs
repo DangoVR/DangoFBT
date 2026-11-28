@@ -10,9 +10,9 @@ use std::ptr;
 use std::sync::OnceLock;
 use std::time::Duration;
 
-use crate::EngineHandle;
 use crate::bridges::{desktop_ipc_socket_path, run_desktop_ipc};
 use crate::runtime::Control;
+use crate::{EngineHandle, IngressPort};
 
 const AF_UNIX: u16 = 1;
 const SOCK_STREAM: i32 = 1;
@@ -357,8 +357,13 @@ impl DesktopIpc {
         &self.path.0
     }
 
-    pub(crate) fn run(&self, control: &Control, engine: &EngineHandle) -> io::Result<()> {
-        run_desktop_ipc(control, engine, || self.listener.accept())
+    pub(crate) fn run(
+        &self,
+        control: &Control,
+        engine: &EngineHandle,
+        driver_ingress: IngressPort,
+    ) -> io::Result<()> {
+        run_desktop_ipc(control, engine, driver_ingress, || self.listener.accept())
     }
 }
 

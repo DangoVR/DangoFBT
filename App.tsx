@@ -40,7 +40,7 @@ import {
 } from "./src/pages/calibration";
 import { createLiveDongleDetailSource, createLiveTrackerDetailSource, DongleDetailPage, TrackerDetailPage } from "./src/pages/tracker";
 import { DongleDiagnosticScopes, TrackerDiagnosticScopes } from "./src/pages/charts";
-import { createNativeSettingsBackend, SettingsRouter } from "./src/pages/settings";
+import { createNativeSettingsBackend, HomeSettings, SettingsRouter } from "./src/pages/settings";
 import { createLiveFirmwareBackend, FirmwareToolPage, FirmwareUpdatePage } from "./src/pages/firmware";
 import { applySlimeTheme } from "./src/themes/presets";
 import "./src/themes/fonts";
@@ -634,7 +634,7 @@ export function App(props: AppProps) {
           source={trackerDetailSource}
           charts={TrackerDiagnosticScopes}
           imuViewportSlot={
-            <Viewport3D class="min-h-0 flex-1 w-full" scene="imu" trackerKey={`${tracker.slot}:${tracker.generation}`} />
+            <Viewport3D class="h-52 w-full" scene="imu" trackerKey={`${tracker.slot}:${tracker.generation}`} />
           }
           onManualMounting={(key) => {
             manualMountingTracker.set(key);
@@ -670,6 +670,13 @@ export function App(props: AppProps) {
             showBatteryVoltage={settings?.values?.()?.showBatteryVoltage !== false}
             showNumericSignal={settings?.values?.()?.showNumericSignal !== false}
             resetMountingFeet={settings?.values?.()?.resetMountingFeet === true}
+            mountingMethod={settings?.values?.()?.mountingMethod ?? "unknown"}
+            onSelectMountingMethod={settings?.set
+              ? (method) => settings.set!("mountingMethod", method, store.profileEpoch())
+              : undefined}
+            homeSettingsSlot={settings
+              ? () => <HomeSettings store={store} settings={settings} />
+              : undefined}
             dongleNames={dongleNames()}
             pendingWifiDevices={pendingWifi()}
             onWifiDeviceDecision={handleWifiDecision}

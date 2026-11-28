@@ -555,6 +555,26 @@ impl World {
                     }
                 }
             }
+            IngressEvent::BatteryRuntime {
+                channel,
+                captured_at,
+                runtime_us,
+            } => {
+                if let Some(key) = self.channel_key(*channel) {
+                    self.touch(key, *captured_at);
+                    self.sync_status(key, solver);
+                    let row = self.trackers.get(key).expect("registered runtime tracker");
+                    if row.battery_runtime_us != *runtime_us {
+                        let revision = self.changed();
+                        let row = self
+                            .trackers
+                            .telemetry_mut(key)
+                            .expect("registered runtime tracker");
+                        *row.battery_runtime_us = *runtime_us;
+                        *row.row_revision = revision;
+                    }
+                }
+            }
             IngressEvent::ButtonAction {
                 channel,
                 captured_at,

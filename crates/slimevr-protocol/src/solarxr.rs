@@ -288,7 +288,16 @@ impl FbBuilder {
         self.0.len()
     }
 
-    fn finish(mut self, data_feed: &[usize], rpc: &[usize]) -> Vec<u8> {
+    fn finish(self, data_feed: &[usize], rpc: &[usize]) -> Vec<u8> {
+        self.finish_bundle(data_feed, rpc, &[])
+    }
+
+    fn finish_bundle(
+        mut self,
+        data_feed: &[usize],
+        rpc: &[usize],
+        driver: &[usize],
+    ) -> Vec<u8> {
         let data_feed = if data_feed.is_empty() {
             Absent
         } else {
@@ -299,7 +308,12 @@ impl FbBuilder {
         } else {
             Ref(self.vector(rpc))
         };
-        let root = self.table([data_feed, rpc]);
+        let driver = if driver.is_empty() {
+            Absent
+        } else {
+            Ref(self.vector(driver))
+        };
+        let root = self.table([data_feed, rpc, driver]);
         self.align(4);
         self.offset(root);
         self.0.reverse();
@@ -461,12 +475,146 @@ pub enum FeedRequest {
     CloseDataFeed,
 }
 
+/// Controls which bone fields are serialized in `SkeletonUpdate` driver messages.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct BoneMask {
+    pub body_part: bool,
+    pub bone_length: bool,
+    pub rotation: bool,
+    pub orientation: bool,
+    pub head_position: bool,
+    pub tail_position: bool,
+    pub linear_velocity: bool,
+    pub angular_velocity: bool,
+}
+
+impl BoneMask {
+    /// Returns a copy with velocity outputs cleared when velocity export is disabled.
+    #[must_use]
+    pub const fn without_velocity(self) -> Self {
+        Self {
+            linear_velocity: false,
+            angular_velocity: false,
+            ..self
+        }
+    }
+}
+
+/// Handshake outcome for `solarxr_protocol.driver_protocol.HandshakeResponse`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum HandshakeStatus {
+    Accepted = 0,
+    RejectedUnnamed = 1,
+    RejectedDuplicate = 2,
+    RejectedDisabled = 3,
+}
+
+/// Registration outcome for `solarxr_protocol.driver_protocol.AddTrackerResponse`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum AddTrackerStatus {
+    Created = 0,
+    AlreadyExists = 1,
+    Error = 2,
+}
+
+/// Incoming driver-protocol messages sent by a VR runtime driver (e.g. SteamVR).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum DriverRequest<'a> {
+    HandshakeRequest {
+        driver_name: &'a str,
+        bone_mask: Option<BoneMask>,
+    },
+    AddTrackerRequest {
+        hardware_identifier: &'a str,
+        display_name: Option<&'a str>,
+        manufacturer: Option<&'a str>,
+        body_part: u8,
+    },
+    UpdateTrackerStatus {
+        tracker_id: u16,
+        status: u8,
+    },
+    UpdateTrackerBattery {
+        tracker_id: u16,
+        battery_level: u8,
+        charging: bool,
+    },
+    UpdateTrackerPosition {
+        tracker_id: u16,
+        rotation: Option<[f32; 4]>,
+        position: Option<[f32; 3]>,
+        angular_velocity: Option<[f32; 3]>,
+        linear_velocity: Option<[f32; 3]>,
+    },
+}
+
+/// A decoded driver-protocol request paired with its optional `tx_id`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DriverIncoming<'a> {
+    pub tx_id: Option<u32>,
+    pub message: DriverRequest<'a>,
+}
+
+/// Outgoing driver-protocol messages emitted by the server.
+#[derive(Debug, Clone, Copy)]
+pub enum DriverMessage<'a> {
+    HandshakeAvailable,
+    HandshakeResponse(HandshakeStatus),
+    AddTrackerResponse {
+        status: AddTrackerStatus,
+        tracker_id: u16,
+    },
+    SkeletonUpdate {
+        pose: &'a PoseFrame,
+        mask: BoneMask,
+    },
+    BoneBatteryUpdate {
+        bone: Bone,
+        battery_level: u8,
+        charging: bool,
+    },
+}
+
+/// One outgoing `DriverMessageHeader`.
+#[derive(Debug, Clone, Copy)]
+pub struct DriverOutgoing<'a> {
+    pub reply_to: Option<u32>,
+    pub message: DriverMessage<'a>,
+}
+
+/// Decoded outgoing driver-protocol messages (for clients and integration tests).
+#[derive(Debug, Clone, PartialEq)]
+pub enum DecodedDriverMessage {
+    HandshakeAvailable,
+    HandshakeResponse(HandshakeStatus),
+    AddTrackerResponse {
+        status: AddTrackerStatus,
+        tracker_id: u16,
+    },
+    SkeletonUpdate(Vec<FeedBone>),
+    BoneBatteryUpdate {
+        bone: Bone,
+        battery_level: u8,
+        charging: bool,
+    },
+}
+
+/// One decoded outgoing `DriverMessageHeader`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DecodedDriverOutgoing {
+    pub reply_to: Option<u32>,
+    pub message: DecodedDriverMessage,
+}
+
 /// The supported messages from one incoming bundle.
 #[derive(Debug, Default, PartialEq)]
 pub struct Requests<'a> {
     pub version: Option<WireVersion>,
     pub rpc: Vec<RpcRequest<'a>>,
     pub feeds: Vec<FeedRequest>,
+    pub driver: Vec<DriverIncoming<'a>>,
 }
 
 /// Reads both RPC and data-feed request vectors, ignoring unrelated union variants.
@@ -563,6 +711,67 @@ pub fn decode_requests(payload: &[u8]) -> Result<Requests<'_>, DecodeError> {
             _ => continue,
         };
         requests.feeds.push(feed);
+    }
+    for entry in root.tables(2)? {
+        let header = entry?;
+        let kind = header.u8(2)?;
+        if kind == 0 {
+            continue;
+        }
+        let Some(table) = header.table(3)? else {
+            return Err(INVALID);
+        };
+        let message = match kind {
+            2 => {
+                let driver_name = table.string(0)?.ok_or(INVALID)?;
+                let bone_mask = table
+                    .table(1)?
+                    .map(|mask| -> Result<BoneMask, DecodeError> {
+                        Ok(BoneMask {
+                            body_part: mask.u8(0)? != 0,
+                            bone_length: mask.u8(1)? != 0,
+                            rotation: mask.u8(2)? != 0,
+                            orientation: mask.u8(3)? != 0,
+                            head_position: mask.u8(4)? != 0,
+                            tail_position: mask.u8(5)? != 0,
+                            linear_velocity: mask.u8(6)? != 0,
+                            angular_velocity: mask.u8(7)? != 0,
+                        })
+                    })
+                    .transpose()?;
+                DriverRequest::HandshakeRequest {
+                    driver_name,
+                    bone_mask,
+                }
+            }
+            4 => DriverRequest::AddTrackerRequest {
+                hardware_identifier: table.string(0)?.ok_or(INVALID)?,
+                display_name: table.string(1)?,
+                manufacturer: table.string(2)?,
+                body_part: table.u8(3)?,
+            },
+            6 => DriverRequest::UpdateTrackerStatus {
+                tracker_id: table.u16(0)?.unwrap_or_default(),
+                status: table.u8(1)?,
+            },
+            7 => DriverRequest::UpdateTrackerBattery {
+                tracker_id: table.u16(0)?.unwrap_or_default(),
+                battery_level: table.u8(1)?,
+                charging: table.u8(2)? != 0,
+            },
+            8 => DriverRequest::UpdateTrackerPosition {
+                tracker_id: table.u16(0)?.unwrap_or_default(),
+                rotation: table.floats(1)?,
+                position: table.floats(2)?,
+                angular_velocity: table.floats(3)?,
+                linear_velocity: table.floats(4)?,
+            },
+            _ => continue,
+        };
+        requests.driver.push(DriverIncoming {
+            tx_id: header.u32(0)?,
+            message,
+        });
     }
     Ok(requests)
 }
@@ -752,6 +961,246 @@ fn encode_bone(b: &mut FbBuilder, version: WireVersion, part: u8, state: &BoneSt
         ]),
         WireVersion::Legacy => b.table([Byte(part), rotation, length, head]),
     }
+}
+
+fn encode_masked_bone(b: &mut FbBuilder, part: u8, state: &BoneState, mask: BoneMask) -> usize {
+    b.table([
+        Byte(if mask.body_part { part } else { 0 }),
+        Word(if mask.bone_length {
+            state.length.0.to_bits()
+        } else {
+            0
+        }),
+        if mask.rotation {
+            Quat(state.output_orientation.xyzw())
+        } else {
+            Absent
+        },
+        if mask.orientation {
+            Quat(state.geometric_orientation.xyzw())
+        } else {
+            Absent
+        },
+        if mask.head_position {
+            Vec3(state.head.0)
+        } else {
+            Absent
+        },
+        if mask.tail_position {
+            Vec3(state.tail.0)
+        } else {
+            Absent
+        },
+        if mask.linear_velocity {
+            Vec3(state.linear_velocity.0)
+        } else {
+            Absent
+        },
+        if mask.angular_velocity {
+            Vec3(state.angular_velocity.0)
+        } else {
+            Absent
+        },
+    ])
+}
+
+/// Encodes one or more server-to-driver messages inside `MessageBundle.driver_msgs`.
+#[must_use]
+pub fn encode_driver_messages(messages: &[DriverOutgoing<'_>]) -> Vec<u8> {
+    if messages.is_empty() {
+        return Vec::new();
+    }
+    let mut b = FbBuilder::new();
+    let headers: Vec<_> = messages
+        .iter()
+        .filter_map(|entry| {
+            let (kind, table) = match entry.message {
+                DriverMessage::HandshakeAvailable => (1u8, b.table([])),
+                DriverMessage::HandshakeResponse(status) => (3u8, b.table([Byte(status as u8)])),
+                DriverMessage::AddTrackerResponse { status, tracker_id } => {
+                    (5u8, b.table([Byte(status as u8), Short(tracker_id)]))
+                }
+                DriverMessage::SkeletonUpdate { pose, mask } => {
+                    let mut bones = [0usize; slimevr_domain::BONE_COUNT];
+                    let mut count = 0;
+                    for bone in Bone::ALL {
+                        if let Some(part) = WireVersion::Rewrite.body_part(bone) {
+                            bones[count] =
+                                encode_masked_bone(&mut b, part, &pose.bones[bone.index()], mask);
+                            count += 1;
+                        }
+                    }
+                    let bones = Ref(b.vector(&bones[..count]));
+                    (9u8, b.table([bones]))
+                }
+                DriverMessage::BoneBatteryUpdate {
+                    bone,
+                    battery_level,
+                    charging,
+                } => {
+                    let part = WireVersion::Rewrite.body_part(bone)?;
+                    (
+                        10u8,
+                        b.table([Byte(part), Byte(battery_level), Byte(u8::from(charging))]),
+                    )
+                }
+            };
+            let reply_to = entry.reply_to.map_or(Absent, Word);
+            Some(b.table([Absent, reply_to, Byte(kind), Ref(table)]))
+        })
+        .collect();
+    b.finish_bundle(&[], &[], &headers)
+}
+
+/// Encodes client-to-server `driver_msgs` (useful for tests and driver simulators).
+#[must_use]
+pub fn encode_driver_requests(messages: &[DriverIncoming<'_>]) -> Vec<u8> {
+    if messages.is_empty() {
+        return Vec::new();
+    }
+    let mut b = FbBuilder::new();
+    let headers: Vec<_> = messages
+        .iter()
+        .map(|entry| {
+            let (kind, table) = match entry.message {
+                DriverRequest::HandshakeRequest {
+                    driver_name,
+                    bone_mask,
+                } => {
+                    let name = Ref(b.byte_vector(driver_name.as_bytes(), true));
+                    let mask = bone_mask.map_or(Absent, |m| {
+                        Ref(b.table([
+                            Byte(u8::from(m.body_part)),
+                            Byte(u8::from(m.bone_length)),
+                            Byte(u8::from(m.rotation)),
+                            Byte(u8::from(m.orientation)),
+                            Byte(u8::from(m.head_position)),
+                            Byte(u8::from(m.tail_position)),
+                            Byte(u8::from(m.linear_velocity)),
+                            Byte(u8::from(m.angular_velocity)),
+                        ]))
+                    });
+                    (2u8, b.table([name, mask]))
+                }
+                DriverRequest::AddTrackerRequest {
+                    hardware_identifier,
+                    display_name,
+                    manufacturer,
+                    body_part,
+                } => {
+                    let hw = Ref(b.byte_vector(hardware_identifier.as_bytes(), true));
+                    let display = display_name
+                        .map_or(Absent, |s| Ref(b.byte_vector(s.as_bytes(), true)));
+                    let mfr = manufacturer
+                        .map_or(Absent, |s| Ref(b.byte_vector(s.as_bytes(), true)));
+                    (4u8, b.table([hw, display, mfr, Byte(body_part)]))
+                }
+                DriverRequest::UpdateTrackerStatus { tracker_id, status } => {
+                    (6u8, b.table([Short(tracker_id), Byte(status)]))
+                }
+                DriverRequest::UpdateTrackerBattery {
+                    tracker_id,
+                    battery_level,
+                    charging,
+                } => (
+                    7u8,
+                    b.table([Short(tracker_id), Byte(battery_level), Byte(u8::from(charging))]),
+                ),
+                DriverRequest::UpdateTrackerPosition {
+                    tracker_id,
+                    rotation,
+                    position,
+                    angular_velocity,
+                    linear_velocity,
+                } => (
+                    8u8,
+                    b.table([
+                        Short(tracker_id),
+                        rotation.map_or(Absent, Quat),
+                        position.map_or(Absent, Vec3),
+                        angular_velocity.map_or(Absent, Vec3),
+                        linear_velocity.map_or(Absent, Vec3),
+                    ]),
+                ),
+            };
+            let tx_id = entry.tx_id.map_or(Absent, Word);
+            b.table([tx_id, Absent, Byte(kind), Ref(table)])
+        })
+        .collect();
+    b.finish_bundle(&[], &[], &headers)
+}
+
+/// Decodes server-to-driver messages from `MessageBundle.driver_msgs`.
+pub fn decode_driver_messages(payload: &[u8]) -> Result<Vec<DecodedDriverOutgoing>, DecodeError> {
+    let root = Table::root(payload)?;
+    let mut out = Vec::new();
+    for entry in root.tables(2)? {
+        let header = entry?;
+        let kind = header.u8(2)?;
+        if kind == 0 {
+            continue;
+        }
+        let Some(table) = header.table(3)? else {
+            return Err(INVALID);
+        };
+        let message = match kind {
+            1 => DecodedDriverMessage::HandshakeAvailable,
+            3 => {
+                let status = match table.u8(0)? {
+                    0 => HandshakeStatus::Accepted,
+                    1 => HandshakeStatus::RejectedUnnamed,
+                    2 => HandshakeStatus::RejectedDuplicate,
+                    3 => HandshakeStatus::RejectedDisabled,
+                    _ => return Err(INVALID),
+                };
+                DecodedDriverMessage::HandshakeResponse(status)
+            }
+            5 => {
+                let status = match table.u8(0)? {
+                    0 => AddTrackerStatus::Created,
+                    1 => AddTrackerStatus::AlreadyExists,
+                    2 => AddTrackerStatus::Error,
+                    _ => return Err(INVALID),
+                };
+                DecodedDriverMessage::AddTrackerResponse {
+                    status,
+                    tracker_id: table.u16(1)?.unwrap_or_default(),
+                }
+            }
+            9 => {
+                let mut bones = Vec::new();
+                for bone_entry in table.tables(0)? {
+                    let bone = bone_entry?;
+                    if let Some(part) = WireVersion::Rewrite.bone(bone.u8(0)?) {
+                        bones.push(FeedBone {
+                            bone: part,
+                            length: bone.floats::<1>(1)?.map(|[len]| len),
+                            rotation: bone.floats(2)?,
+                            head: bone.floats(4)?,
+                            tail: bone.floats(5)?,
+                        });
+                    }
+                }
+                DecodedDriverMessage::SkeletonUpdate(bones)
+            }
+            10 => {
+                let Some(bone) = WireVersion::Rewrite.bone(table.u8(0)?) else {
+                    continue;
+                };
+                DecodedDriverMessage::BoneBatteryUpdate {
+                    bone,
+                    battery_level: table.u8(1)?,
+                    charging: table.u8(2)? != 0,
+                }
+            }
+            _ => continue,
+        };
+        out.push(DecodedDriverOutgoing {
+            reply_to: header.u32(1)?,
+            message,
+        });
+    }
+    Ok(out)
 }
 
 /// A solved bone reconstructed from a SolarXR feed.
@@ -1109,6 +1558,156 @@ mod tests {
                 FeedRequest::StartDataFeed { count: 2 },
                 FeedRequest::CloseDataFeed
             ],
+        );
+    }
+
+    #[test]
+    fn driver_protocol_requests_and_responses_round_trip() {
+        let mask = BoneMask {
+            body_part: true,
+            bone_length: true,
+            rotation: true,
+            orientation: false,
+            head_position: true,
+            tail_position: true,
+            linear_velocity: true,
+            angular_velocity: false,
+        };
+        let incoming = [
+            DriverIncoming {
+                tx_id: Some(7),
+                message: DriverRequest::HandshakeRequest {
+                    driver_name: "SteamVR",
+                    bone_mask: Some(mask),
+                },
+            },
+            DriverIncoming {
+                tx_id: Some(8),
+                message: DriverRequest::AddTrackerRequest {
+                    hardware_identifier: "LHR-1234",
+                    display_name: Some("Meta Quest 3 (Left Controller)"),
+                    manufacturer: Some("Meta"),
+                    body_part: 18,
+                },
+            },
+            DriverIncoming {
+                tx_id: None,
+                message: DriverRequest::UpdateTrackerStatus {
+                    tracker_id: 1,
+                    status: 2,
+                },
+            },
+            DriverIncoming {
+                tx_id: None,
+                message: DriverRequest::UpdateTrackerBattery {
+                    tracker_id: 1,
+                    battery_level: 85,
+                    charging: true,
+                },
+            },
+            DriverIncoming {
+                tx_id: None,
+                message: DriverRequest::UpdateTrackerPosition {
+                    tracker_id: 1,
+                    rotation: Some([0.0, 0.0, 0.0, 1.0]),
+                    position: Some([0.1, 1.6, -0.2]),
+                    angular_velocity: None,
+                    linear_velocity: Some([1.0, 2.0, 3.0]),
+                },
+            },
+        ];
+        let encoded_req = encode_driver_requests(&incoming);
+        let decoded_req = decode_requests(&encoded_req).unwrap();
+        assert_eq!(decoded_req.driver, incoming);
+
+        let mut pose = PoseFrame {
+            sequence: 3,
+            profile_epoch: ProfileEpoch::default(),
+            topology_revision: Revision::default(),
+            solved_at: PoseTime(MonoTime::ZERO),
+            bones: [BoneState::DEFAULT; slimevr_domain::BONE_COUNT],
+            head_position: None,
+        };
+        pose.bones[Bone::Hip.index()] = BoneState::new(
+            Point::new(0.0, 1.0, 0.0),
+            Point::new(0.0, 0.75, 0.0),
+            Rotation::IDENTITY,
+        );
+        let outgoing = [
+            DriverOutgoing {
+                reply_to: None,
+                message: DriverMessage::HandshakeAvailable,
+            },
+            DriverOutgoing {
+                reply_to: Some(7),
+                message: DriverMessage::HandshakeResponse(HandshakeStatus::Accepted),
+            },
+            DriverOutgoing {
+                reply_to: Some(8),
+                message: DriverMessage::AddTrackerResponse {
+                    status: AddTrackerStatus::Created,
+                    tracker_id: 1,
+                },
+            },
+            DriverOutgoing {
+                reply_to: None,
+                message: DriverMessage::SkeletonUpdate { pose: &pose, mask },
+            },
+            DriverOutgoing {
+                reply_to: None,
+                message: DriverMessage::BoneBatteryUpdate {
+                    bone: Bone::Hip,
+                    battery_level: 85,
+                    charging: true,
+                },
+            },
+        ];
+        let encoded_resp = encode_driver_messages(&outgoing);
+        let decoded_resp = decode_driver_messages(&encoded_resp).unwrap();
+        assert_eq!(decoded_resp.len(), 5);
+        assert_eq!(
+            decoded_resp[0],
+            DecodedDriverOutgoing {
+                reply_to: None,
+                message: DecodedDriverMessage::HandshakeAvailable,
+            }
+        );
+        assert_eq!(
+            decoded_resp[1],
+            DecodedDriverOutgoing {
+                reply_to: Some(7),
+                message: DecodedDriverMessage::HandshakeResponse(HandshakeStatus::Accepted),
+            }
+        );
+        assert_eq!(
+            decoded_resp[2],
+            DecodedDriverOutgoing {
+                reply_to: Some(8),
+                message: DecodedDriverMessage::AddTrackerResponse {
+                    status: AddTrackerStatus::Created,
+                    tracker_id: 1,
+                },
+            }
+        );
+        match &decoded_resp[3].message {
+            DecodedDriverMessage::SkeletonUpdate(bones) => {
+                let hip = bones.iter().find(|b| b.bone == Bone::Hip).unwrap();
+                assert_eq!(hip.head, Some([0.0, 1.0, 0.0]));
+                assert_eq!(hip.tail, Some([0.0, 0.75, 0.0]));
+                assert_eq!(hip.length, Some(0.25));
+            }
+            other => panic!("expected SkeletonUpdate, got {other:?}"),
+        }
+        assert_eq!(
+            decoded_resp[4],
+            DecodedDriverOutgoing {
+                reply_to: None,
+                message: DecodedDriverMessage::BoneBatteryUpdate {
+                    bone: Bone::Hip,
+                    battery_level: 85,
+                    charging: true,
+                },
+            }
         );
     }
 }
