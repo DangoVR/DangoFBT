@@ -845,9 +845,10 @@ impl World {
                     saved = true;
                 }
             }
+            let next_yaw_deg = input.stay_aligned_yaw_deg(stay_aligned);
             if clear_yaw
                 && self.trackers.get(key).is_some_and(|row| {
-                    row.stay_aligned_yaw_deg.is_some() || row.stay_aligned_locked
+                    row.stay_aligned_yaw_deg != next_yaw_deg || row.stay_aligned_locked
                 })
             {
                 let revision = self.changed();
@@ -856,7 +857,7 @@ impl World {
                     .telemetry_mut(key)
                     .expect("reset target remained registered");
                 *row.row_revision = revision;
-                *row.stay_aligned_yaw_deg = None;
+                *row.stay_aligned_yaw_deg = next_yaw_deg;
                 *row.stay_aligned_locked = false;
             }
             self.sync_bone(reset.bone, solver);
@@ -925,9 +926,8 @@ impl World {
         for (&key, input) in &mut self.inputs {
             input.yaw.on_continuity_gap();
             input.recalibrate(self.stay_aligned_enabled);
-            let locked = input.stay_aligned_locked(self.stay_aligned_enabled);
-            let yaw_deg = (self.stay_aligned_enabled && input.yaw_rate != 0.0)
-                .then(|| input.yaw_correction(true).to_degrees());
+            let locked = input.stay_aligned_locked();
+            let yaw_deg = input.stay_aligned_yaw_deg(self.stay_aligned_enabled);
             let row = self
                 .trackers
                 .telemetry_mut(key)

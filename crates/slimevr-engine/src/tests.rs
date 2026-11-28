@@ -1008,6 +1008,109 @@ fn host_checklist_facts_and_hand_driver_routing_drive_checklist_snapshot() {
     );
 }
 
+#[test]
+fn stay_aligned_overview_reports_zero_deg_and_rest_lock_across_driver_and_disabled_states() {
+    let mut core = engine();
+    let mut out = Collect::default();
+    let mut ring = AdmissionRing::new(16, 4);
+    let imu = channel(1, 0);
+    let hmd = channel(2, 0);
+
+    // Stay Aligned defaults to disabled; both unassigned IMU trackers and VR Driver devices
+    // must still expose `0.0°` and live resting lock state matching upstream DataFeed.
+    admit(&mut ring, 0, open(imu, TransportOrigin::HidV3));
+    admit(
+        &mut ring,
+        0,
+        registered(
+            imu,
+            HardwareTrackerId::HidRadioV3 {
+                hardware_id: [9; 8],
+            },
+            None,
+        ),
+    );
+    admit(&mut ring, 0, open(hmd, TransportOrigin::Driver));
+    admit(
+        &mut ring,
+        0,
+        WorldInput::Ingress(IngressEvent::TrackerRegistered {
+            channel: hmd,
+            identity: TrackerIdentity::Persistent(HardwareTrackerId::Driver {
+                hardware_id: "hmd-serial".into(),
+            }),
+            meta: TrackerHardwareMeta {
+                intended_role: Some(Bone::Head),
+                reliable_reference: true,
+                ..TrackerHardwareMeta::default()
+            },
+        }),
+    );
+    admit(&mut ring, 0, sample(imu, 0, 0.0));
+    admit(&mut ring, 0, sample(hmd, 0, 0.0));
+    core.advance(ring.seal(ms(0)), &mut out);
+
+    let initial = core.project_overview();
+    assert_eq!(initial.trackers.len(), 2);
+    for row in initial.trackers.iter() {
+        assert_eq!(row.stay_aligned_yaw_deg, Some(0.0));
+        assert!(!row.stay_aligned_locked);
+    }
+
+    // After >1s within 2° of anchor, both unassigned IMU and Head lock at 0.0°.
+    let tiny = RawRotation::from_wire_xyzw(
+        Rotation::<WorldSpace, WorldSpace>::from_euler_yxz(0.005, -0.004, 0.003).xyzw(),
+    );
+    for ch in [imu, hmd] {
+        admit(
+            &mut ring,
+            1_050,
+            WorldInput::Ingress(IngressEvent::Sample {
+                channel: ch,
+                sample: RawSample {
+                    captured_at: CaptureTime(ms(1_050)),
+                    pose_time: PoseTime(ms(1_050)),
+                    rotation: Some(tiny),
+                    position: (ch == hmd).then_some(slimevr_domain::Point::new(0.0, 1.65, 0.0)),
+                    accel_mps2: None,
+                    mag_ut: None,
+                },
+            }),
+        );
+    }
+    core.advance(ring.seal(ms(1_050)), &mut out);
+    let resting = core.project_overview();
+    for row in resting.trackers.iter() {
+        assert_eq!(row.stay_aligned_yaw_deg, Some(0.0));
+        assert!(row.stay_aligned_locked);
+    }
+
+    // Full reset unlocks resting state while keeping `0.0°` on connected trackers.
+    admit(&mut ring, 1_100, command(1, Command::Reset(ResetKind::Full)));
+    core.advance(ring.seal(ms(1_100)), &mut out);
+    let after_reset = core.project_overview();
+    let hmd_row = after_reset
+        .trackers
+        .iter()
+        .find(|r| r.assigned_bone == Some(Bone::Head))
+        .unwrap();
+    assert_eq!(hmd_row.stay_aligned_yaw_deg, Some(0.0));
+    assert!(!hmd_row.stay_aligned_locked);
+
+    // Closing the session clears disconnected trackers back to `None` / `false`.
+    admit(&mut ring, 1_200, close(hmd));
+    core.advance(ring.seal(ms(1_200)), &mut out);
+    let after_close = core.project_overview();
+    let hmd_closed = after_close
+        .trackers
+        .iter()
+        .find(|r| r.assigned_bone == Some(Bone::Head))
+        .unwrap();
+    assert_eq!(hmd_closed.status, TrackerStatus::Disconnected);
+    assert_eq!(hmd_closed.stay_aligned_yaw_deg, None);
+    assert!(!hmd_closed.stay_aligned_locked);
+}
+
 fn assert_frame_bits(left: &PoseFrame, right: &PoseFrame) {
     assert_eq!(left.sequence, right.sequence);
     assert_eq!(left.solved_at, right.solved_at);

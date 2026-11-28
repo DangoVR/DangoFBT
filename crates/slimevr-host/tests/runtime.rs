@@ -1297,3 +1297,251 @@ fn settings_rebind_vrchat_and_stop_its_advertisement_and_input_sessions() {
     server.shutdown().unwrap();
     UdpSocket::bind(input).expect("shutdown releases dynamic listener");
 }
+
+#[test]
+fn driver_ipc_filters_inactive_phantom_handl_suppresses_burst_accel_spikes_and_omits_fake_voltage()
+{
+    use slimevr_protocol::ipc::{self, FrameDecoder};
+
+    let dir = TempDir::new();
+    let server = RunningServer::start(HostOptions {
+        enable_desktop_ipc: true,
+        ..dir.options()
+    })
+    .unwrap();
+    let ipc_path = server.ipc_path().unwrap().to_owned();
+
+    let read_bundle = |stream: &mut dyn Read| -> Vec<u8> {
+        let mut decoder = FrameDecoder::new();
+        let mut buf = [0u8; 4096];
+        let mut out = None;
+        let deadline = Instant::now() + TIMEOUT;
+        while out.is_none() {
+            assert!(Instant::now() < deadline, "timed out reading IPC frame");
+            match stream.read(&mut buf) {
+                Ok(n) if n > 0 => {
+                    decoder
+                        .push(&buf[..n], |payload| {
+                            if out.is_none() {
+                                out = Some(payload.to_vec());
+                            }
+                        })
+                        .unwrap();
+                }
+                Ok(_) => panic!("unexpected EOF on IPC stream"),
+                Err(e)
+                    if e.kind() == io::ErrorKind::WouldBlock
+                        || e.kind() == io::ErrorKind::TimedOut => {}
+                Err(e) => panic!("IPC read error: {e}"),
+            }
+        }
+        out.unwrap()
+    };
+
+    #[cfg(unix)]
+    let mut driver = {
+        let s = std::os::unix::net::UnixStream::connect(&ipc_path).unwrap();
+        s.set_read_timeout(Some(TIMEOUT)).unwrap();
+        s.set_write_timeout(Some(TIMEOUT)).unwrap();
+        s
+    };
+    #[cfg(windows)]
+    let mut driver = {
+        let addr_text = fs::read_to_string(&ipc_path).unwrap();
+        let addr: SocketAddr = addr_text.trim().parse().unwrap();
+        let s = TcpStream::connect_timeout(&addr, TIMEOUT).unwrap();
+        s.set_read_timeout(Some(TIMEOUT)).unwrap();
+        s.set_write_timeout(Some(TIMEOUT)).unwrap();
+        s
+    };
+
+    // Wait for HandshakeAvailable and complete handshake.
+    let _ = solarxr::decode_driver_messages(&read_bundle(&mut driver)).unwrap();
+    let handshake = solarxr::encode_driver_requests(&[solarxr::DriverIncoming {
+        tx_id: Some(1),
+        message: solarxr::DriverRequest::HandshakeRequest {
+            driver_name: "SteamVR",
+            bone_mask: None,
+        },
+    }]);
+    driver
+        .write_all(&ipc::frame_prefix(handshake.len()).unwrap())
+        .unwrap();
+    driver.write_all(&handshake).unwrap();
+    let _ = solarxr::decode_driver_messages(&read_bundle(&mut driver)).unwrap();
+
+    // Register Quest 3 HMD, Left Controller, inactive Virtual Desktop `HANDL` (which never
+    // sends UpdateTrackerStatus(OK) or poses), and SlimeVR's own virtual tracker `human://LEFT_HAND`.
+    let add_batch = solarxr::encode_driver_requests(&[
+        solarxr::DriverIncoming {
+            tx_id: Some(10),
+            message: solarxr::DriverRequest::AddTrackerRequest {
+                hardware_identifier: "1PASH5D1P17365",
+                display_name: Some("Meta Quest 3"),
+                manufacturer: Some("Oculus"),
+                body_part: 1,
+            },
+        },
+        solarxr::DriverIncoming {
+            tx_id: Some(11),
+            message: solarxr::DriverRequest::AddTrackerRequest {
+                hardware_identifier: "1PASH5D1P17365_Controller_Left",
+                display_name: Some("Meta Quest 3 (Left Controller)"),
+                manufacturer: Some("Oculus"),
+                body_part: 18,
+            },
+        },
+        solarxr::DriverIncoming {
+            tx_id: Some(12),
+            message: solarxr::DriverRequest::AddTrackerRequest {
+                hardware_identifier: "HANDL",
+                display_name: Some("Hand Left"),
+                manufacturer: Some("Virtual Desktop"),
+                body_part: 18,
+            },
+        },
+        solarxr::DriverIncoming {
+            tx_id: Some(13),
+            message: solarxr::DriverRequest::AddTrackerRequest {
+                hardware_identifier: "human://LEFT_HAND",
+                display_name: Some("SlimeVR Virtual Tracker"),
+                manufacturer: Some("SlimeVR"),
+                body_part: 18,
+            },
+        },
+    ]);
+    driver
+        .write_all(&ipc::frame_prefix(add_batch.len()).unwrap())
+        .unwrap();
+    driver.write_all(&add_batch).unwrap();
+
+    let add_replies = solarxr::decode_driver_messages(&read_bundle(&mut driver)).unwrap();
+    assert_eq!(add_replies.len(), 4);
+    let solarxr::DecodedDriverMessage::AddTrackerResponse {
+        status: solarxr::AddTrackerStatus::Created,
+        tracker_id: hmd_id,
+    } = add_replies[0].message
+    else {
+        panic!("expected Created for HMD: {:?}", add_replies[0]);
+    };
+    let solarxr::DecodedDriverMessage::AddTrackerResponse {
+        status: solarxr::AddTrackerStatus::Created,
+        tracker_id: left_id,
+    } = add_replies[1].message
+    else {
+        panic!(
+            "expected Created for Left Controller: {:?}",
+            add_replies[1]
+        );
+    };
+    assert!(matches!(
+        add_replies[3].message,
+        solarxr::DecodedDriverMessage::AddTrackerResponse {
+            status: solarxr::AddTrackerStatus::Error,
+            ..
+        }
+    ));
+
+    // Send a burst of 8 queued UpdateTrackerPosition frames for HMD + status/battery in ONE socket write!
+    let mut burst = vec![
+        solarxr::DriverIncoming {
+            tx_id: None,
+            message: solarxr::DriverRequest::UpdateTrackerStatus {
+                tracker_id: hmd_id,
+                status: 2,
+            },
+        },
+        solarxr::DriverIncoming {
+            tx_id: None,
+            message: solarxr::DriverRequest::UpdateTrackerBattery {
+                tracker_id: hmd_id,
+                battery_level: 97,
+                charging: true,
+            },
+        },
+        solarxr::DriverIncoming {
+            tx_id: None,
+            message: solarxr::DriverRequest::UpdateTrackerStatus {
+                tracker_id: left_id,
+                status: 2,
+            },
+        },
+        solarxr::DriverIncoming {
+            tx_id: None,
+            message: solarxr::DriverRequest::UpdateTrackerPosition {
+                tracker_id: left_id,
+                rotation: Some([0.0, 0.0, 0.0, 1.0]),
+                position: Some([-0.25, 1.1, -0.3]),
+                angular_velocity: Some([0.0, 0.0, 0.0]),
+                linear_velocity: Some([0.0, 0.0, 0.0]),
+            },
+        },
+    ];
+    for i in 0..8u8 {
+        let jitter = f32::from(i % 2) * 0.002 - 0.001;
+        burst.push(solarxr::DriverIncoming {
+            tx_id: None,
+            message: solarxr::DriverRequest::UpdateTrackerPosition {
+                tracker_id: hmd_id,
+                rotation: Some([0.0, 0.0, 0.0, 1.0]),
+                position: Some([0.0, 1.65, 0.0]),
+                angular_velocity: Some([0.0, 0.0, 0.0]),
+                linear_velocity: Some([jitter, -jitter, jitter * 0.5]),
+            },
+        });
+    }
+    let mut wire_stream = Vec::new();
+    for msg in &burst {
+        let encoded = solarxr::encode_driver_requests(std::slice::from_ref(msg));
+        ipc::encode(&encoded, &mut wire_stream).unwrap();
+    }
+    driver.write_all(&wire_stream).unwrap();
+
+    let engine = server.handle();
+    let snap = eventually("active HMD and LeftHand overview without phantom HANDL", || {
+        let overview = engine.latest_overview();
+        let has_head = overview
+            .trackers
+            .iter()
+            .any(|t| t.assigned_bone == Some(Bone::Head) && t.accel_mps2.is_some());
+        let has_left = overview
+            .trackers
+            .iter()
+            .any(|t| t.assigned_bone == Some(Bone::LeftHand));
+        (has_head && has_left).then_some(overview)
+    });
+
+    // Exactly 2 trackers: Head + LeftHand. Inactive `HANDL` (status never left DISCONNECTED)
+    // and `human://LEFT_HAND` must NOT appear as unassigned phantom trackers!
+    assert_eq!(
+        snap.trackers.len(),
+        2,
+        "unexpected trackers in overview: {:?}",
+        snap.trackers
+    );
+    assert!(snap.trackers.iter().all(|t| t.assigned_bone.is_some()));
+
+    let head = snap
+        .trackers
+        .iter()
+        .find(|t| t.assigned_bone == Some(Bone::Head))
+        .unwrap();
+    assert_eq!(head.battery_pct, Some(0.97));
+    assert_eq!(head.battery_volts, None, "must not fabricate 4.30V on Driver HMD");
+    assert_eq!(
+        head.accel_mps2,
+        Some([0.0, 0.0, 0.0]),
+        "IPC burst jitter must not explode dv/dt acceleration"
+    );
+    assert_eq!(head.stay_aligned_yaw_deg, Some(0.0));
+
+    let left = snap
+        .trackers
+        .iter()
+        .find(|t| t.assigned_bone == Some(Bone::LeftHand))
+        .unwrap();
+    assert_eq!(left.stay_aligned_yaw_deg, Some(0.0));
+
+    drop(driver);
+    server.shutdown().unwrap();
+}
