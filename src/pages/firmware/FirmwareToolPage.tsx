@@ -239,11 +239,20 @@ export function FirmwareToolPage(props: FirmwareToolPageProps) {
               <If when={target()?.boardId === null}>
                 <Text class="text-sm text-warning-text">{tr("firmware-tool-unknown_board_hint", "The board type cannot be detected over this port. Check that the connected board matches the image.")}</Text>
               </If>
-              <Switch label={tr("firmware-tool-wifi_after_flash", "Set up Wi-Fi after flashing")} checked={wifiEnabled()} onChange={({ checked }) => {
-                batch(() => { wifiEnabled.set(checked); if (!checked) wifiPassword.set(""); });
-              }} />
+              <View class="flex-row items-center justify-between gap-3 border-t border-border/60 pt-3">
+                <View class="min-w-0 flex-1 gap-0.5">
+                  <Text class="text-sm font-semibold text-foreground">{tr("firmware-tool-wifi_after_flash", "Set up Wi-Fi after flashing")}</Text>
+                  <Text class="text-xs text-muted-foreground">{tr("firmware-tool-wifi_usb_hint", "Credentials are sent to the tracker over USB, not to the build service.")}</Text>
+                </View>
+                <Switch
+                  accessibilityLabel={tr("firmware-tool-wifi_after_flash", "Set up Wi-Fi after flashing")}
+                  checked={wifiEnabled()}
+                  onChange={({ checked }) => {
+                    batch(() => { wifiEnabled.set(checked); if (!checked) wifiPassword.set(""); });
+                  }}
+                />
+              </View>
               <If when={wifiEnabled()}>
-                <Text class="text-sm text-muted-foreground">{tr("firmware-tool-wifi_usb_hint", "Credentials are sent to the tracker over USB, not to the build service.")}</Text>
                 <Text class="text-sm text-foreground">{tr("onboarding-wifi_creds-ssid-label", "Network name (SSID)")}</Text>
                 <Input accessibilityLabel={tr("onboarding-wifi_creds-ssid-label", "Network name (SSID)")} value={wifiSsid()} autoCapitalize="none" autoCorrect={false}
                   onChange={({ value }) => wifiSsid.set(value)} />

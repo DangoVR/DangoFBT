@@ -1,8 +1,23 @@
-import { computed, signal, Text, View } from "nsh";
+import { computed, Scroll, signal, Text, View } from "nsh";
 import type { AppRouter, Bone, Translate } from "../../store";
-import { Accordion, AccordionItem, Badge, Button, Card, Checkbox, RichLocalizedText, Switch, type Status } from "../../ui";
-import { createAction, createSettingsForm, SettingAddress, SettingNumber, SettingSwitch, SettingsError, SettingsGroup, type SettingsFormProps } from "./SettingsControls";
-import type { RoutingCell, RoutingMatrix, RoutingOutput, VrcOscStatus } from "./settingsBackend";
+import { Button, Card, Checkbox, Icon, RichLocalizedText, Select, Switch, Tooltip, type IconName } from "../../ui";
+import {
+  createAction,
+  createSettingsForm,
+  SettingAddress,
+  SettingNumber,
+  SettingResetButton,
+  SettingSwitch,
+  SettingsAdvancedBox,
+  SettingsError,
+  SettingsField,
+  SettingsGroup,
+  SettingsStatusPill,
+  type SettingsForm,
+  type SettingsFormProps,
+  type StatusPillTone,
+} from "./SettingsControls";
+import type { RoutingCell, RoutingMatrix, RoutingOutput, VrcOscStatus, VrcWarning } from "./settingsBackend";
 
 type IntegrationProps = SettingsFormProps & { router: AppRouter };
 type BoneRow = { id: string; labelKey: string; bones: readonly Bone[] };
@@ -11,51 +26,173 @@ const fingerNames = ["Index", "Middle", "Ring", "Little"] as const;
 const fingerJoints = ["Proximal", "Intermediate", "Distal"] as const;
 const toeNames = ["Big", ...fingerNames] as const;
 const boneRow = (bone: Bone): BoneRow => ({ id: bone, labelKey: `body_part-${bone.replace(/([a-z])([A-Z])/g, "$1_$2").toUpperCase()}`, bones: [bone] });
-const groups: readonly { id: string; rows: readonly BoneRow[] }[] = [
-  { id: "spine", rows: (["Head", "Neck", "UpperChest", "LowerChest", "UpperWaist", "LowerWaist", "Hip"] as const).map(boneRow) },
-  { id: "legs", rows: sides.flatMap((side) => (["UpperLeg", "LowerLeg", "Foot"] as const).map((part) => boneRow(`${side}${part}`))) },
-  { id: "arms", rows: sides.flatMap((side) => (["Shoulder", "UpperArm", "LowerArm", "Hand"] as const).map((part) => boneRow(`${side}${part}`))) },
-  { id: "fingers", rows: sides.map((side) => ({
-    id: `${side}Fingers`, labelKey: `settings-routing-row-${side.toLowerCase()}_fingers`, bones: [
-      `${side}ThumbMetacarpal`, `${side}ThumbProximal`, `${side}ThumbDistal`,
-      ...fingerNames.flatMap((finger) => fingerJoints.map((joint) => `${side}${finger}${joint}` as const)),
-    ],
-  })) },
-  { id: "toes", rows: sides.map((side) => ({
-    id: `${side}Toes`, labelKey: `settings-routing-row-${side.toLowerCase()}_toes`, bones: toeNames.map((toe) => `${side}${toe}Toe` as const),
-  })) },
+
+const BONE_GROUPS: readonly { id: string; icon: IconName; rows: readonly BoneRow[] }[] = [
+  { id: "spine", icon: "bone", rows: (["Head", "Neck", "UpperChest", "LowerChest", "UpperWaist", "LowerWaist", "Hip"] as const).map(boneRow) },
+  { id: "legs", icon: "footprints", rows: sides.flatMap((side) => (["UpperLeg", "LowerLeg", "Foot"] as const).map((part) => boneRow(`${side}${part}`))) },
+  { id: "arms", icon: "hand", rows: sides.flatMap((side) => (["Shoulder", "UpperArm", "LowerArm", "Hand"] as const).map((part) => boneRow(`${side}${part}`))) },
+  {
+    id: "fingers",
+    icon: "sliders",
+    rows: sides.map((side) => ({
+      id: `${side}Fingers`,
+      labelKey: `settings-routing-row-${side.toLowerCase()}_fingers`,
+      bones: [
+        `${side}ThumbMetacarpal`, `${side}ThumbProximal`, `${side}ThumbDistal`,
+        ...fingerNames.flatMap((finger) => fingerJoints.map((joint) => `${side}${finger}${joint}` as const)),
+      ],
+    })),
+  },
+  {
+    id: "toes",
+    icon: "footprints",
+    rows: sides.map((side) => ({
+      id: `${side}Toes`,
+      labelKey: `settings-routing-row-${side.toLowerCase()}_toes`,
+      bones: toeNames.map((toe) => `${side}${toe}Toe` as const),
+    })),
+  },
 ];
-const outputs = [
-  { id: "driver", labelKey: "settings-routing-output-driver_short" },
-  { id: "vrchat", labelKey: "settings-routing-output-vrc_short" },
+
+const ALL_ROUTING_BONES: readonly Bone[] = BONE_GROUPS.flatMap((g) => g.rows.flatMap((r) => r.bones));
+
+const ROUTING_OUTPUTS = [
+  { id: "driver", labelKey: "settings-routing-output-driver" },
+  { id: "vrchat", labelKey: "settings-routing-output-vrc_osc" },
   { id: "vmc", labelKey: "settings-routing-output-vmc" },
 ] as const satisfies readonly { id: RoutingOutput; labelKey: string }[];
 
+function isDriverHandOverridable(row: BoneRow, output: RoutingOutput): boolean {
+  return output === "driver" && row.bones.every((b) => b === "LeftHand" || b === "RightHand");
+}
+
+function RoutingLegend(props: { automatic: boolean; t: Translate }) {
+  return (
+    <View class="flex-row flex-wrap items-center gap-x-5 gap-y-1.5 pt-1">
+      <If when={props.automatic}>
+        <View class="flex-row items-center gap-1.5">
+          <View class="size-5 items-center justify-center">
+            <Icon name="check" size={13} tone="ring" />
+          </View>
+          <Text class="text-xs text-muted-foreground">{props.t("settings-routing-legend-sent")}</Text>
+        </View>
+        <View class="flex-row items-center gap-1.5">
+          <View class="size-5 items-center justify-center">
+            <View class="size-1.5 rounded-full bg-muted-foreground/60" />
+          </View>
+          <Text class="text-xs text-muted-foreground">{props.t("settings-routing-legend-not_sent")}</Text>
+        </View>
+      </If>
+      <View class="flex-row items-center gap-1.5">
+        <View class="size-5 items-center justify-center">
+          <View class="h-0.5 w-2.5 rounded bg-muted-foreground/60" />
+        </View>
+        <Text class="text-xs text-muted-foreground">{props.t("settings-routing-legend-unsupported")}</Text>
+      </View>
+      <View class="flex-row items-center gap-1.5">
+        <View class="size-5 items-center justify-center">
+          <View class="size-3.5 rounded-sm border border-input bg-muted" />
+        </View>
+        <Text class="text-xs text-muted-foreground">{props.t("settings-routing-legend-editable")}</Text>
+      </View>
+    </View>
+  );
+}
+
+type OutputSummary = "sending" | "idle" | "empty" | "stopped" | "off" | "unavailable";
+const OUTPUT_TONES: Record<OutputSummary, StatusPillTone> = {
+  sending: "success",
+  idle: "special",
+  empty: "warning",
+  stopped: "neutral",
+  off: "neutral",
+  unavailable: "neutral",
+};
+
+function resolveOutputSummary(
+  output: RoutingOutput,
+  form: SettingsForm,
+  settings: SettingsFormProps["settings"],
+  routed: number,
+  accepts: number,
+): OutputSummary {
+  if (accepts === 0 && !settings?.routing?.()) return "unavailable";
+  if (output === "driver") {
+    const enabled = form.value("driverEnabled") !== false;
+    if (!enabled) return "off";
+    const binding = settings?.driverBindings?.() ?? "waiting";
+    if (binding === "unavailable") return "unavailable";
+    if (binding === "disabled") return "off";
+    if (binding === "waiting") return "stopped";
+    return routed === 0 ? "empty" : "sending";
+  }
+  if (output === "vrchat") {
+    const enabled = form.value("vrcEnabled") === true;
+    if (!enabled) return "off";
+    const status = settings?.vrcOscStatus?.();
+    if (status && status.outputState !== "ready") return "idle";
+    return routed === 0 ? "empty" : "sending";
+  }
+  const enabled = form.value("vmcEnabled") === true;
+  if (!enabled) return "off";
+  return routed === 0 ? "empty" : "sending";
+}
+
 function MatrixCell(props: {
   row: BoneRow;
-  output: (typeof outputs)[number];
+  output: (typeof ROUTING_OUTPUTS)[number];
   matrix: RoutingMatrix;
+  automatic: boolean;
   disabled: boolean;
   t: Translate;
   onChange: (bones: readonly Bone[], output: RoutingOutput, checked: boolean) => void;
 }) {
   const cells = computed(() => props.row.bones.map((bone) => ({ bone, state: props.matrix[bone]?.[props.output.id] })));
+  const accepted = computed(() => cells().filter((c) => c.state !== undefined && c.state !== "unsupported"));
   const writable = computed(() => cells().filter((cell) => cell.state === "on" || cell.state === "off").map((cell) => cell.bone));
-  const state = (cell: RoutingCell) => cells().filter((entry) => entry.state === cell).length;
-  const required = computed(() => state("required"));
-  const off = computed(() => state("off"));
-  const on = computed(() => state("on"));
+  const count = (cell: RoutingCell) => cells().filter((entry) => entry.state === cell).length;
+  const required = computed(() => count("required"));
+  const off = computed(() => count("off"));
+  const on = computed(() => count("on"));
+  const routed = () => on() + required() > 0;
+  const overridable = () => isDriverHandOverridable(props.row, props.output.id);
   const label = () => `${props.t(props.row.labelKey)}, ${props.t(props.output.labelKey)}`;
+
   return (
-    <View class="w-14 shrink-0 items-center justify-center">
-      <If when={writable().length > 0} else={(
-        <Text class="text-xs text-muted-foreground" accessibilityLabel={`${label()}: ${props.t(required() ? "settings-routing-cell-required" : "settings-routing-legend-unsupported")}`}>
-          {props.t(required() ? "settings-routing-cell-fixed" : "settings-routing-cell-na")}
-        </Text>
+    <View class="w-32 shrink-0 items-center justify-center">
+      <If when={accepted().length > 0} else={(
+        <View
+          class="h-6 items-center justify-center"
+          accessibilityLabel={`${label()}: ${props.t("settings-routing-legend-unsupported")}`}
+        >
+          <View class="h-0.5 w-2.5 rounded bg-muted-foreground/60" />
+        </View>
       )}>
-        <Checkbox size="sm" checked={off() === 0} indeterminate={off() > 0 && on() + required() > 0}
-          accessibilityLabel={label()} disabled={props.disabled}
-          onChange={({ checked }) => props.onChange(writable(), props.output.id, checked)} />
+        <If when={props.automatic && !overridable()} else={(
+          <If when={writable().length > 0} else={(
+            <Tooltip label={props.t("settings-routing-cell-required")}>
+              <Checkbox size="sm" checked indeterminate={false} accessibilityLabel={label()} disabled />
+            </Tooltip>
+          )}>
+            <Checkbox
+              size="sm"
+              checked={off() === 0 && routed()}
+              indeterminate={off() > 0 && on() + required() > 0}
+              accessibilityLabel={label()}
+              disabled={props.disabled}
+              onChange={({ checked }) => props.onChange(writable(), props.output.id, checked)}
+            />
+          </If>
+        )}>
+          <View
+            class="h-6 items-center justify-center"
+            accessibilityLabel={`${label()}: ${props.t(routed() ? "settings-routing-legend-sent" : "settings-routing-legend-not_sent")}`}
+          >
+            <If when={routed()} else={<View class="size-1.5 rounded-full bg-muted-foreground/60" />}>
+              <Icon name="check" size={14} tone="ring" />
+            </If>
+          </View>
+        </If>
       </If>
     </View>
   );
@@ -64,48 +201,168 @@ function MatrixCell(props: {
 export function RoutingSettings(props: SettingsFormProps) {
   const form = createSettingsForm(props);
   const t = props.store.t;
-  const openGroups = signal(["spine", "legs", "arms"]);
+  const openGroups = signal<ReadonlySet<string>>(new Set(["spine", "legs", "arms"]));
+  const automatic = () => form.value("automaticRouting") !== false;
+
+  function toggleGroup(id: string) {
+    openGroups.update((prev) => {
+      const next = new Set(prev);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
+  }
+
   function change(bones: readonly Bone[], output: RoutingOutput, enabled: boolean) {
     const set = props.settings?.setRouting;
-    if (!set || bones.length === 0 || form.value("automaticRouting") !== false) return;
+    if (!set || bones.length === 0) return;
+    if (automatic() && !(output === "driver" && bones.every((b) => b === "LeftHand" || b === "RightHand"))) return;
     const epoch = props.store.profileEpoch();
     void form.run(() => set(bones, output, enabled, epoch));
   }
+
+  const outputCounts = computed(() => {
+    const matrix = props.settings?.routing?.();
+    const map: Record<RoutingOutput, { routed: number; accepts: number }> = {
+      driver: { routed: 0, accepts: 0 },
+      vrchat: { routed: 0, accepts: 0 },
+      vmc: { routed: 0, accepts: 0 },
+    };
+    if (!matrix) return map;
+    for (const bone of ALL_ROUTING_BONES) {
+      const entry = matrix[bone];
+      if (!entry) continue;
+      for (const out of ROUTING_OUTPUTS) {
+        const cell = entry[out.id];
+        if (cell && cell !== "unsupported") {
+          map[out.id].accepts += 1;
+          if (cell === "on" || cell === "required") map[out.id].routed += 1;
+        }
+      }
+    }
+    return map;
+  });
+
   return (
-    <View class="gap-4">
-      <SettingsGroup title={t("settings-routing-mode")} description={t("settings-routing-automatic-description")}>
-        <SettingSwitch form={form} name="automaticRouting" label={t("settings-routing-automatic-label")} />
+    <View class="gap-5 pb-6">
+      <Text class="max-w-3xl text-sm leading-relaxed text-muted-foreground">{t("settings-routing-description")}</Text>
+
+      <SettingsGroup title={t("settings-routing-mode")}>
+        <SettingSwitch
+          form={form}
+          name="automaticRouting"
+          defaultValue={true}
+          label={t("settings-routing-automatic-label")}
+          description={t("settings-routing-automatic-description")}
+        />
       </SettingsGroup>
-      <SettingsGroup title={t("settings-routing-bones")} description={t("settings-routing-bones-description")}>
-        <If when={props.settings?.routing?.()} else={<Text class="text-sm text-muted-foreground">{t("settings-host-feature_unavailable", { feature: t("settings-routing") })}</Text>}>
+
+      <SettingsGroup title={t("settings-routing-outputs")}>
+        <Each of={ROUTING_OUTPUTS} key={(output) => output.id}>
+          {(output, idx) => {
+            const counts = () => outputCounts()[output().id];
+            const summary = () => resolveOutputSummary(output().id, form, props.settings, counts().routed, counts().accepts);
+            const showCount = () => {
+              const s = summary();
+              return (s === "sending" || s === "idle" || s === "empty") && counts().accepts > 0;
+            };
+            return (
+              <View class={`flex-row flex-wrap items-center justify-between gap-3 px-4 py-3 ${idx() > 0 ? "border-t border-border/60" : ""}`}>
+                <View class="min-w-44 flex-1 gap-0.5">
+                  <Text class="text-sm font-semibold text-foreground">{t(output().labelKey)}</Text>
+                  <Text class="text-xs text-muted-foreground">{t(`settings-routing-output-${summary()}-description`)}</Text>
+                </View>
+                <View class="shrink-0 items-end gap-1">
+                  <SettingsStatusPill
+                    label={t(`settings-routing-output-badge-${summary()}`)}
+                    tone={OUTPUT_TONES[summary()]}
+                  />
+                  <If when={showCount()}>
+                    <Text style={{ numberOfLines: 1 }} class="text-xs tabular-nums text-muted-foreground">
+                      {t("settings-routing-output-bone-count", { routed: counts().routed, accepts: counts().accepts })}
+                    </Text>
+                  </If>
+                </View>
+              </View>
+            );
+          }}
+        </Each>
+      </SettingsGroup>
+
+      <SettingsGroup
+        title={t("settings-routing-bones")}
+        description={t("settings-routing-bones-description")}
+        details={<RoutingLegend automatic={automatic()} t={t} />}
+      >
+        <If when={props.settings?.routing?.()} else={(
+          <Text class="px-4 py-3 text-sm text-muted-foreground">
+            {t("settings-host-feature_unavailable", { feature: t("settings-routing") })}
+          </Text>
+        )}>
           {(matrix) => (
-            <View>
-              <View class="flex-row items-center border-b border-border py-2">
-                <Text class="min-w-0 flex-1 font-semibold text-foreground">{t("settings-routing-bone")}</Text>
-                <Each of={outputs} key={(output) => output.id}>
-                  {(output) => <Text class="w-14 text-center text-sm text-muted-foreground">{t(output().labelKey)}</Text>}
+            <Scroll horizontal class="min-w-0" contentClass="min-w-full">
+              <View class="min-w-[560px] flex-1">
+                <View class="flex-row items-center border-b border-border px-4 py-3">
+                  <Text class="min-w-44 flex-1 text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                    {t("settings-routing-bone")}
+                  </Text>
+                  <Each of={ROUTING_OUTPUTS} key={(output) => output.id}>
+                    {(output) => (
+                      <Text style={{ numberOfLines: 1 }} class="w-32 shrink-0 text-center text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                        {t(output().labelKey)}
+                      </Text>
+                    )}
+                  </Each>
+                </View>
+
+                <Each of={BONE_GROUPS} key={(group) => group.id}>
+                  {(group, gIdx) => {
+                    const isOpen = () => openGroups().has(group().id);
+                    return (
+                      <View class={gIdx() > 0 ? "border-t border-border" : ""}>
+                        <Button
+                          testID={`routing-group-${group().id}`}
+                          variant="ghost"
+                          size="sm"
+                          accessibilityLabel={t(`settings-routing-group-${group().id}`)}
+                          class={`min-h-11 w-full justify-between rounded-none bg-secondary/45 px-4 py-2 hover:bg-secondary/75 ${isOpen() ? "border-b border-border/60" : ""}`}
+                          onPress={() => toggleGroup(group().id)}
+                        >
+                          <View class="flex-row items-center gap-3">
+                            <Icon name={group().icon} size={16} tone="foreground" />
+                            <Text class="text-sm font-semibold text-foreground">{t(`settings-routing-group-${group().id}`)}</Text>
+                          </View>
+                          <Icon name={isOpen() ? "chevron-up" : "chevron-down"} size={16} tone="muted-foreground" />
+                        </Button>
+                        <If when={isOpen()}>
+                          <Each of={group().rows} key={(row) => row.id}>
+                            {(row, rIdx) => (
+                              <View class={`flex-row items-center px-4 py-1.5 ${rIdx() > 0 ? "border-t border-border/40" : ""}`}>
+                                <Text style={{ numberOfLines: 1 }} class="min-w-44 flex-1 truncate text-sm text-foreground">
+                                  {t(row().labelKey)}
+                                </Text>
+                                <Each of={ROUTING_OUTPUTS} key={(output) => output.id}>
+                                  {(output) => (
+                                    <MatrixCell
+                                      row={row()}
+                                      output={output()}
+                                      matrix={matrix()}
+                                      automatic={automatic()}
+                                      onChange={change}
+                                      t={t}
+                                      disabled={!props.settings?.setRouting || form.pending()}
+                                    />
+                                  )}
+                                </Each>
+                              </View>
+                            )}
+                          </Each>
+                        </If>
+                      </View>
+                    );
+                  }}
                 </Each>
               </View>
-              <Accordion multiple value={openGroups()} onChange={({ value }) => openGroups.set([...value])}>
-                <Each of={groups} key={(group) => group.id}>
-                  {(group) => (
-                    <AccordionItem value={group().id} label={t(`settings-routing-group-${group().id}`)}>
-                      <Each of={group().rows} key={(row) => row.id}>
-                        {(row) => (
-                          <View class="flex-row items-center border-b border-border">
-                            <Text class="min-w-0 flex-1 text-sm text-foreground">{t(row().labelKey)}</Text>
-                            <Each of={outputs} key={(output) => output.id}>
-                              {(output) => <MatrixCell row={row()} output={output()} matrix={matrix()} onChange={change} t={t}
-                                disabled={!props.settings?.setRouting || form.value("automaticRouting") !== false || form.pending()} />}
-                            </Each>
-                          </View>
-                        )}
-                      </Each>
-                    </AccordionItem>
-                  )}
-                </Each>
-              </Accordion>
-            </View>
+            </Scroll>
           )}
         </If>
       </SettingsGroup>
@@ -114,25 +371,68 @@ export function RoutingSettings(props: SettingsFormProps) {
   );
 }
 
-const bindingLabels = {
-  connected: "ok", waiting: "info", disabled: "disconnected", unavailable: "disconnected",
-} as const satisfies Record<string, Status>;
+const DRIVER_PILL_TONES: Record<string, StatusPillTone> = {
+  connected: "success",
+  waiting: "special",
+  disabled: "neutral",
+  unavailable: "neutral",
+};
 
 export function DriverSettings(props: IntegrationProps) {
   const form = createSettingsForm(props);
   const binding = () => props.settings?.driverBindings?.() ?? "unavailable";
   const t = props.store.t;
   return (
-    <View class="gap-4">
-      <SettingsGroup title={t("settings-driver")}>
-        <SettingSwitch form={form} name="driverEnabled" label={t("settings-driver-enable")} />
-        <SettingSwitch form={form} name="driverSendVelocity" label={t("settings-driver-velocity")} disabled={!form.value("driverEnabled")} />
-        <View class="flex-row flex-wrap items-center gap-2">
-          <Text class="text-sm text-foreground">{t("settings-driver-status-connection")}</Text>
-          <Badge label={t(`settings-driver-status-badge-${binding()}`)} status={bindingLabels[binding()]} />
-        </View>
-        <Button class="self-start" variant="secondary" label={t("settings-driver-bones-link")} onPress={() => props.router.navigate("/settings/routing")} />
+    <View class="gap-5 pb-6">
+      <Text class="max-w-3xl text-sm leading-relaxed text-muted-foreground">{t("settings-driver-description")}</Text>
+
+      <SettingsGroup title={t("settings-driver-output_group")}>
+        <SettingSwitch
+          form={form}
+          name="driverEnabled"
+          defaultValue={true}
+          label={t("settings-driver-enable")}
+          description={t("settings-driver-enable-description")}
+        />
+        <SettingsField
+          label={t("settings-driver-bones")}
+          description={t("settings-driver-bones-description")}
+        >
+          <Button
+            variant="secondary"
+            size="sm"
+            label={t("settings-driver-bones-link")}
+            onPress={() => props.router.navigate("/settings/routing")}
+          />
+        </SettingsField>
       </SettingsGroup>
+
+      <SettingsGroup title={t("settings-driver-status-title")}>
+        <View class="flex-row flex-wrap items-center justify-between gap-3 px-4 py-3.5">
+          <View class="min-w-44 flex-1 gap-0.5">
+            <Text class="text-sm font-semibold text-foreground">{t("settings-driver-status-connection")}</Text>
+            <Text class="text-xs text-muted-foreground">{t(`settings-driver-status-connection-${binding()}`)}</Text>
+          </View>
+          <SettingsStatusPill
+            label={t(`settings-driver-status-badge-${binding()}`)}
+            tone={DRIVER_PILL_TONES[binding()] ?? "neutral"}
+          />
+        </View>
+      </SettingsGroup>
+
+      <SettingsAdvancedBox title={t("settings-advanced_section")}>
+        <SettingsGroup title={t("settings-driver-data_group")}>
+          <SettingSwitch
+            form={form}
+            name="driverSendVelocity"
+            defaultValue={false}
+            label={t("settings-driver-velocity")}
+            description={t("settings-driver-velocity-description")}
+            disabled={!form.value("driverEnabled")}
+          />
+        </SettingsGroup>
+      </SettingsAdvancedBox>
+
       <SettingsError message={form.error()} />
     </View>
   );
@@ -142,17 +442,17 @@ const vrcOscLinks = {
   OscTrackingLink: "https://docs.slimevr.dev/server/osc-information.html",
 };
 
-const vrcBadgeStatus: Record<string, Status> = {
-  listening: "ok",
-  ready: "ok",
-  found: "ok",
-  received: "ok",
-  searching: "info",
+const VRC_PILL_TONES: Record<string, StatusPillTone> = {
+  listening: "success",
+  ready: "success",
+  found: "success",
+  received: "success",
+  searching: "special",
   "not-sent": "warning",
-  error: "error",
-  idle: "disconnected",
-  disabled: "disconnected",
-  unknown: "disconnected",
+  error: "destructive",
+  idle: "neutral",
+  disabled: "neutral",
+  unknown: "neutral",
 };
 
 function formatElapsedMs(ms: number | null | undefined): string | null {
@@ -164,7 +464,7 @@ function formatElapsedMs(ms: number | null | undefined): string | null {
   return `${mins}m ${secs % 60}s`;
 }
 
-function VrchatOscStatusCard(props: { status: VrcOscStatus; t: Translate; tRich: IntegrationProps["store"]["tRich"] }) {
+function VrchatOscStatusSection(props: { status: VrcOscStatus; t: Translate; tRich: IntegrationProps["store"]["tRich"] }) {
   const t = props.t;
   const inputElapsed = () => formatElapsedMs(props.status.lastInputElapsedMs);
   const trackingElapsed = () => formatElapsedMs(props.status.lastTrackingElapsedMs);
@@ -176,103 +476,103 @@ function VrchatOscStatusCard(props: { status: VrcOscStatus; t: Translate; tRich:
       : "";
 
   return (
-    <Card testID="vrc-osc-status-card" class="gap-2.5">
-      <Text role="header" class="text-sm font-semibold text-foreground">{t("settings-osc-vrchat-status-title")}</Text>
-
-      <View class="gap-1 border-t border-border pt-2">
-        <View class="flex-row items-center justify-between gap-2">
-          <Text class="text-sm font-medium text-foreground">{t("settings-osc-vrchat-status-input")}</Text>
-          <Badge
-            label={t(`settings-osc-vrchat-status-badge-${props.status.inputState}`)}
-            status={vrcBadgeStatus[props.status.inputState]}
-          />
-        </View>
-        <If when={props.status.inputState !== "idle"} else={(
-          <Text class="text-xs text-muted-foreground">{t("settings-osc-vrchat-status-input-idle")}</Text>
-        )}>
-          <If when={props.status.inputPort !== null}>
-            <Text class="text-xs text-muted-foreground">
-              {t("settings-osc-vrchat-status-input-listening", { port: String(props.status.inputPort) })}
-            </Text>
+    <SettingsGroup title={t("settings-osc-vrchat-status-title")}>
+      <View testID="vrc-osc-status-card" class="gap-0">
+        <View class="gap-1 px-4 py-3">
+          <View class="flex-row items-center justify-between gap-2">
+            <Text class="text-sm font-semibold text-foreground">{t("settings-osc-vrchat-status-input")}</Text>
+            <SettingsStatusPill
+              label={t(`settings-osc-vrchat-status-badge-${props.status.inputState}`)}
+              tone={VRC_PILL_TONES[props.status.inputState] ?? "neutral"}
+            />
+          </View>
+          <If when={props.status.inputState !== "idle"} else={(
+            <Text class="text-xs text-muted-foreground">{t("settings-osc-vrchat-status-input-idle")}</Text>
+          )}>
+            <If when={props.status.inputPort !== null}>
+              <Text class="text-xs text-muted-foreground">
+                {t("settings-osc-vrchat-status-input-listening", { port: String(props.status.inputPort) })}
+              </Text>
+            </If>
+            <If when={props.status.inputState === "error" && props.status.inputError} else={(
+              <Text class="text-xs text-muted-foreground">
+                {inputElapsed()
+                  ? t("settings-osc-vrchat-status-input-last-data", { elapsed: inputElapsed()! })
+                  : t("settings-osc-vrchat-status-input-no-data")}
+              </Text>
+            )}>
+              <Text class="text-xs text-destructive">{props.status.inputError}</Text>
+            </If>
           </If>
-          <If when={props.status.inputState === "error" && props.status.inputError} else={(
+        </View>
+
+        <View class="gap-1 border-t border-border/60 px-4 py-3">
+          <View class="flex-row items-center justify-between gap-2">
+            <Text class="text-sm font-semibold text-foreground">{t("settings-osc-vrchat-status-tracking")}</Text>
+            <SettingsStatusPill
+              label={t(`settings-osc-vrchat-status-badge-${props.status.trackingDataState}`)}
+              tone={VRC_PILL_TONES[props.status.trackingDataState] ?? "neutral"}
+            />
+          </View>
+          <If when={props.status.trackingDataState === "not-sent"} else={(
             <Text class="text-xs text-muted-foreground">
-              {inputElapsed()
-                ? t("settings-osc-vrchat-status-input-last-data", { elapsed: inputElapsed()! })
-                : t("settings-osc-vrchat-status-input-no-data")}
+              {props.status.trackingDataState === "received" && trackingElapsed()
+                ? t("settings-osc-vrchat-status-tracking-received", { elapsed: trackingElapsed()! })
+                : t("settings-osc-vrchat-status-tracking-unknown")}
             </Text>
           )}>
-            <Text class="text-xs text-destructive">{props.status.inputError}</Text>
+            <RichLocalizedText
+              class="text-xs text-muted-foreground"
+              spans={props.tRich("settings-osc-vrchat-status-tracking-disabled")}
+              externalLinks={vrcOscLinks}
+            />
           </If>
-        </If>
-      </View>
-
-      <View class="gap-1 border-t border-border pt-2">
-        <View class="flex-row items-center justify-between gap-2">
-          <Text class="text-sm font-medium text-foreground">{t("settings-osc-vrchat-status-tracking")}</Text>
-          <Badge
-            label={t(`settings-osc-vrchat-status-badge-${props.status.trackingDataState}`)}
-            status={vrcBadgeStatus[props.status.trackingDataState]}
-          />
         </View>
-        <If when={props.status.trackingDataState === "not-sent"} else={(
-          <Text class="text-xs text-muted-foreground">
-            {props.status.trackingDataState === "received" && trackingElapsed()
-              ? t("settings-osc-vrchat-status-tracking-received", { elapsed: trackingElapsed()! })
-              : t("settings-osc-vrchat-status-tracking-unknown")}
-          </Text>
-        )}>
-          <RichLocalizedText
-            class="text-xs text-muted-foreground"
-            spans={props.tRich("settings-osc-vrchat-status-tracking-disabled")}
-            externalLinks={vrcOscLinks}
-          />
-        </If>
-      </View>
 
-      <View class="gap-1 border-t border-border pt-2">
-        <View class="flex-row items-center justify-between gap-2">
-          <Text class="text-sm font-medium text-foreground">{t("settings-osc-vrchat-status-output")}</Text>
-          <Badge
-            label={t(`settings-osc-vrchat-status-badge-${props.status.outputState}`)}
-            status={vrcBadgeStatus[props.status.outputState]}
-          />
+        <View class="gap-1 border-t border-border/60 px-4 py-3">
+          <View class="flex-row items-center justify-between gap-2">
+            <Text class="text-sm font-semibold text-foreground">{t("settings-osc-vrchat-status-output")}</Text>
+            <SettingsStatusPill
+              label={t(`settings-osc-vrchat-status-badge-${props.status.outputState}`)}
+              tone={VRC_PILL_TONES[props.status.outputState] ?? "neutral"}
+            />
+          </View>
+          <If when={props.status.outputState !== "idle" && props.status.outputAddress && props.status.outputPort !== null} else={(
+            <Text class="text-xs text-muted-foreground">{t("settings-osc-vrchat-status-output-idle")}</Text>
+          )}>
+            <Text class="text-xs text-muted-foreground">
+              {t(props.status.outputState === "ready" ? "settings-osc-vrchat-status-output-sending" : "settings-osc-vrchat-status-output-target", {
+                address: props.status.outputAddress ?? "",
+                port: String(props.status.outputPort ?? ""),
+                source: sourceLabel(),
+              })}
+            </Text>
+            <Text class="text-xs text-muted-foreground">
+              {frameElapsed()
+                ? t("settings-osc-vrchat-status-output-last-frame", { elapsed: frameElapsed()! })
+                : t("settings-osc-vrchat-status-output-no-frame")}
+            </Text>
+          </If>
         </View>
-        <If when={props.status.outputState !== "idle" && props.status.outputAddress && props.status.outputPort !== null} else={(
-          <Text class="text-xs text-muted-foreground">{t("settings-osc-vrchat-status-output-idle")}</Text>
-        )}>
-          <Text class="text-xs text-muted-foreground">
-            {t(props.status.outputState === "ready" ? "settings-osc-vrchat-status-output-sending" : "settings-osc-vrchat-status-output-target", {
-              address: props.status.outputAddress ?? "",
-              port: String(props.status.outputPort ?? ""),
-              source: sourceLabel(),
-            })}
-          </Text>
-          <Text class="text-xs text-muted-foreground">
-            {frameElapsed()
-              ? t("settings-osc-vrchat-status-output-last-frame", { elapsed: frameElapsed()! })
-              : t("settings-osc-vrchat-status-output-no-frame")}
-          </Text>
-        </If>
-      </View>
 
-      <View class="gap-1 border-t border-border pt-2">
-        <View class="flex-row items-center justify-between gap-2">
-          <Text class="text-sm font-medium text-foreground">{t("settings-osc-vrchat-status-oscquery")}</Text>
-          <Badge
-            label={t(`settings-osc-vrchat-status-badge-${props.status.oscqueryState}`)}
-            status={vrcBadgeStatus[props.status.oscqueryState]}
-          />
+        <View class="gap-1 border-t border-border/60 px-4 py-3">
+          <View class="flex-row items-center justify-between gap-2">
+            <Text class="text-sm font-semibold text-foreground">{t("settings-osc-vrchat-status-oscquery")}</Text>
+            <SettingsStatusPill
+              label={t(`settings-osc-vrchat-status-badge-${props.status.oscqueryState}`)}
+              tone={VRC_PILL_TONES[props.status.oscqueryState] ?? "neutral"}
+            />
+          </View>
+          <Text class="text-xs text-muted-foreground">
+            {props.status.oscqueryState === "disabled"
+              ? t(props.status.enabled ? "settings-osc-vrchat-status-oscquery-manual" : "settings-osc-vrchat-status-oscquery-disabled")
+              : props.status.oscqueryPort !== null
+                ? t("settings-osc-vrchat-status-oscquery-advertising", { port: String(props.status.oscqueryPort) })
+                : t("settings-osc-vrchat-status-oscquery-searching")}
+          </Text>
         </View>
-        <Text class="text-xs text-muted-foreground">
-          {props.status.oscqueryState === "disabled"
-            ? t(props.status.enabled ? "settings-osc-vrchat-status-oscquery-manual" : "settings-osc-vrchat-status-oscquery-disabled")
-            : props.status.oscqueryPort !== null
-              ? t("settings-osc-vrchat-status-oscquery-advertising", { port: String(props.status.oscqueryPort) })
-              : t("settings-osc-vrchat-status-oscquery-searching")}
-        </Text>
       </View>
-    </Card>
+    </SettingsGroup>
   );
 }
 
@@ -280,23 +580,104 @@ export function VrchatOscSettings(props: IntegrationProps) {
   const form = createSettingsForm(props);
   const t = props.store.t;
   const manualNetwork = () => form.value("vrcOscQuery") === false;
+  const networkModes = computed(() => [
+    { value: "auto", title: t("settings-osc-vrchat-status-network-mode-auto") },
+    { value: "manual", title: t("settings-osc-vrchat-status-network-mode-manual") },
+  ]);
+
   return (
-    <View class="gap-4">
+    <View class="gap-5 pb-6">
+      <Text class="max-w-3xl text-sm leading-relaxed text-muted-foreground">{t("settings-osc-vrchat-description-v1")}</Text>
+
+      <SettingsGroup title={t("settings-osc-vrchat-output_group")}>
+        <SettingSwitch
+          form={form}
+          name="vrcEnabled"
+          defaultValue={false}
+          label={t("settings-osc-vrchat-enable")}
+          description={t("settings-osc-vrchat-enable-description")}
+        />
+        <If when={form.editable("vrcSendToes")}>
+          <SettingSwitch form={form} name="vrcSendToes" label={t("settings-osc-vrchat-send_toes")} />
+        </If>
+        <If when={form.editable("vrcSendHead")}>
+          <SettingSwitch form={form} name="vrcSendHead" label={t("settings-osc-vrchat-send_head")} />
+        </If>
+        <SettingsField
+          label={t("settings-driver-bones")}
+          description={t("settings-driver-bones-description")}
+        >
+          <Button
+            variant="secondary"
+            size="sm"
+            label={t("settings-driver-bones-link")}
+            onPress={() => props.router.navigate("/settings/routing")}
+          />
+        </SettingsField>
+      </SettingsGroup>
+
       <If when={props.settings?.vrcOscStatus?.()}>
-        {(status) => <VrchatOscStatusCard status={status()} t={t} tRich={props.store.tRich} />}
+        {(status) => <VrchatOscStatusSection status={status()} t={t} tRich={props.store.tRich} />}
       </If>
-      <SettingsGroup title={t("settings-osc-vrchat")}>
-        <SettingSwitch form={form} name="vrcEnabled" label={t("settings-osc-vrchat-enable")} />
-        <SettingSwitch form={form} name="vrcSendToes" label={t("settings-osc-vrchat-send_toes")} />
-        <SettingSwitch form={form} name="vrcSendHead" label={t("settings-osc-vrchat-send_head")} />
-        <Button class="self-start" variant="secondary" label={t("settings-driver-bones-link")} onPress={() => props.router.navigate("/settings/routing")} />
-      </SettingsGroup>
-      <SettingsGroup title={t("settings-osc-vrchat-network_group")} description={t("settings-osc-vrchat-status-network-mode-description")}>
-        <SettingSwitch form={form} name="vrcOscQuery" label={t("settings-osc-vrchat-use_oscquery")} />
-        <SettingAddress form={form} name="vrcHost" label={t("settings-osc-vrchat-network-address")} disabled={!manualNetwork()} />
-        <SettingNumber form={form} name="vrcPortOut" label={t("settings-osc-vrchat-network-port_out.label")} min={1} max={65535} placeholder="9000" disabled={!manualNetwork()} />
-        <SettingNumber form={form} name="vrcPortIn" label={t("settings-osc-vrchat-network-port_in.label")} min={1} max={65535} placeholder="9001" disabled={!manualNetwork()} />
-      </SettingsGroup>
+
+      <SettingsAdvancedBox title={t("settings-advanced_section")}>
+        <SettingsGroup title={t("settings-osc-vrchat-network_group")}>
+          <SettingsField
+            label={t("settings-osc-vrchat-status-network-mode")}
+            description={t("settings-osc-vrchat-status-network-mode-description")}
+            resetControl={(
+              <SettingResetButton
+                modified={manualNetwork()}
+                disabled={form.disabled("vrcOscQuery")}
+                label={form.resetLabel()}
+                onReset={() => form.set("vrcOscQuery", true)}
+              />
+            )}
+          >
+            <Select
+              class="w-48"
+              accessibilityLabel={t("settings-osc-vrchat-status-network-mode")}
+              items={networkModes()}
+              value={manualNetwork() ? "manual" : "auto"}
+              disabled={form.disabled("vrcOscQuery")}
+              onChange={({ value }) => {
+                if (value === "auto" || value === "manual") form.set("vrcOscQuery", value === "auto");
+              }}
+            />
+          </SettingsField>
+          <SettingNumber
+            form={form}
+            name="vrcPortIn"
+            defaultValue={9001}
+            label={t("settings-osc-vrchat-network-port_in.label")}
+            description={t("settings-osc-vrchat-status-network-manual-description")}
+            min={1}
+            max={65535}
+            placeholder="9001"
+            disabled={!manualNetwork()}
+          />
+          <SettingNumber
+            form={form}
+            name="vrcPortOut"
+            defaultValue={9000}
+            label={t("settings-osc-vrchat-network-port_out.label")}
+            min={1}
+            max={65535}
+            placeholder="9000"
+            disabled={!manualNetwork()}
+          />
+          <SettingAddress
+            form={form}
+            name="vrcHost"
+            defaultValue="127.0.0.1"
+            label={t("settings-osc-vrchat-network-address")}
+            description={t("settings-osc-vrchat-network-address-description-v1")}
+            placeholder={t("settings-osc-vrchat-network-address-placeholder")}
+            disabled={!manualNetwork()}
+          />
+        </SettingsGroup>
+      </SettingsAdvancedBox>
+
       <SettingsError message={form.error()} />
     </View>
   );
@@ -305,6 +686,7 @@ export function VrchatOscSettings(props: IntegrationProps) {
 export function VmcSettings(props: IntegrationProps) {
   const form = createSettingsForm(props);
   const t = props.store.t;
+  const loadedAvatar = () => props.settings?.vmcAvatar?.() ?? null;
   function changeAvatar(pick: boolean) {
     const backend = props.settings;
     if (!backend?.setVmcAvatar || (pick && !backend.pickVmcAvatar)) return;
@@ -315,65 +697,259 @@ export function VmcSettings(props: IntegrationProps) {
     });
   }
   return (
-    <View class="gap-4">
-      <SettingsGroup title={t("settings-osc-vmc")}>
-        <SettingSwitch form={form} name="vmcEnabled" label={t("settings-osc-vmc-enable")} />
-        <Button class="self-start" variant="secondary" label={t("settings-driver-bones-link")} onPress={() => props.router.navigate("/settings/routing")} />
+    <View class="gap-5 pb-6">
+      <Text class="max-w-3xl text-sm leading-relaxed text-muted-foreground">{t("settings-osc-vmc-description")}</Text>
+
+      <SettingsGroup title={t("settings-osc-vmc-output_group")}>
+        <SettingSwitch
+          form={form}
+          name="vmcEnabled"
+          defaultValue={false}
+          label={t("settings-osc-vmc-enable")}
+          description={t("settings-osc-vmc-enable-description")}
+        />
+        <SettingsField
+          label={t("settings-driver-bones")}
+          description={t("settings-driver-bones-description")}
+        >
+          <Button
+            variant="secondary"
+            size="sm"
+            label={t("settings-driver-bones-link")}
+            onPress={() => props.router.navigate("/settings/routing")}
+          />
+        </SettingsField>
       </SettingsGroup>
-      <SettingsGroup title={t("settings-osc-vmc-avatar_group")} description={t("settings-osc-vmc-vrm-description")}>
-        <Text class="text-sm text-muted-foreground" style={{ userSelect: "text" }}>{props.settings?.vmcAvatar?.() ?? t("settings-osc-vmc-status-vrm-none")}</Text>
-        <View class="flex-row flex-wrap gap-2">
-          <Button variant="secondary" label={t("settings-osc-vmc-avatar-pick")} disabled={!props.settings?.pickVmcAvatar || !props.settings.setVmcAvatar || form.pending()}
-            onPress={() => changeAvatar(true)} />
-          <Button variant="ghost" label={t("settings-osc-vmc-avatar-clear")} disabled={!props.settings?.vmcAvatar?.() || !props.settings.setVmcAvatar || form.pending()}
-            onPress={() => changeAvatar(false)} />
-        </View>
-        <SettingSwitch form={form} name="vmcAnchorHip" label={t("settings-osc-vmc-anchor_hip")} />
-        <SettingSwitch form={form} name="vmcMirrorTracking" label={t("settings-osc-vmc-mirror_tracking")} />
+
+      <SettingsGroup title={t("settings-osc-vmc-avatar_group")}>
+        <SettingsField
+          label={t("settings-osc-vmc-vrm")}
+          description={t("settings-osc-vmc-vrm-description")}
+          below={(
+            <View class="flex-row flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-muted/60 px-3 py-2">
+              <View class="min-w-0 flex-1 flex-row items-center gap-2">
+                <Icon name="folder" size={15} tone={loadedAvatar() ? "success" : "muted-foreground"} />
+                <Text style={{ numberOfLines: 1, userSelect: "text" }} class="min-w-0 flex-1 truncate text-xs text-foreground">
+                  {loadedAvatar() ?? t("settings-osc-vmc-status-vrm-none")}
+                </Text>
+              </View>
+              <View class="flex-row items-center gap-1.5">
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  label={t("settings-osc-vmc-avatar-pick")}
+                  disabled={!props.settings?.pickVmcAvatar || !props.settings.setVmcAvatar || form.pending()}
+                  onPress={() => changeAvatar(true)}
+                />
+                <If when={loadedAvatar() !== null}>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    label={t("settings-osc-vmc-avatar-clear")}
+                    disabled={!props.settings?.setVmcAvatar || form.pending()}
+                    onPress={() => changeAvatar(false)}
+                  />
+                </If>
+              </View>
+            </View>
+          )}
+        />
+        <SettingSwitch
+          form={form}
+          name="vmcAnchorHip"
+          defaultValue={true}
+          label={t("settings-osc-vmc-anchor_hip")}
+          description={t("settings-osc-vmc-anchor_hip-description")}
+        />
+        <SettingSwitch
+          form={form}
+          name="vmcMirrorTracking"
+          defaultValue={false}
+          label={t("settings-osc-vmc-mirror_tracking")}
+          description={t("settings-osc-vmc-mirror_tracking-description")}
+        />
       </SettingsGroup>
-      <SettingsGroup title={t("settings-osc-vmc-network_group")}>
-        <SettingAddress form={form} name="vmcHost" label={t("settings-osc-vmc-network-address")} />
-        <SettingNumber form={form} name="vmcPortIn" label={t("settings-osc-vmc-network-port_in.label")} min={1} max={65535} placeholder="39540" />
-        <SettingNumber form={form} name="vmcPortOut" label={t("settings-osc-vmc-network-port_out.label")} min={1} max={65535} placeholder="39539" />
-      </SettingsGroup>
+
+      <SettingsAdvancedBox title={t("settings-advanced_section")}>
+        <SettingsGroup title={t("settings-osc-vmc-network_group")}>
+          <SettingNumber
+            form={form}
+            name="vmcPortIn"
+            defaultValue={39540}
+            label={t("settings-osc-vmc-network-port_in.label")}
+            description={t("settings-osc-vmc-network-description")}
+            min={1}
+            max={65535}
+            placeholder="39540"
+          />
+          <SettingNumber
+            form={form}
+            name="vmcPortOut"
+            defaultValue={39539}
+            label={t("settings-osc-vmc-network-port_out.label")}
+            min={1}
+            max={65535}
+            placeholder="39539"
+          />
+          <SettingAddress
+            form={form}
+            name="vmcHost"
+            defaultValue="127.0.0.1"
+            label={t("settings-osc-vmc-network-address")}
+            description={t("settings-osc-vmc-network-address-description")}
+            placeholder={t("settings-osc-vmc-network-address-placeholder")}
+          />
+        </SettingsGroup>
+      </SettingsAdvancedBox>
+
       <SettingsError message={form.error()} />
     </View>
+  );
+}
+
+const WRIST_MENU_IDS = new Set(["avatarMeasurementTypeOk"]);
+const vrcDocsLinks = {
+  a: "https://docs.slimevr.dev/tools/vrchat-config.html",
+};
+
+function VrcWarningsTable(props: {
+  title: string;
+  description: string;
+  rows: readonly VrcWarning[];
+  pending: boolean;
+  canMute: boolean;
+  t: Translate;
+  onMuteChange: (id: string, muted: boolean) => void;
+}) {
+  return (
+    <SettingsGroup title={props.title} description={props.description}>
+      <Scroll horizontal class="min-w-0" contentClass="min-w-full">
+        <View class="min-w-[540px] flex-1">
+          <View class="flex-row items-center gap-3 border-b border-border px-4 py-3">
+            <Text class="min-w-44 flex-1 text-xs font-bold uppercase tracking-wider text-muted-foreground">
+              {props.t("vrc_config-setting_name")}
+            </Text>
+            <Text class="w-32 shrink-0 text-right text-xs font-bold uppercase tracking-wider text-muted-foreground">
+              {props.t("vrc_config-recommended_value")}
+            </Text>
+            <Text class="w-32 shrink-0 text-right text-xs font-bold uppercase tracking-wider text-muted-foreground">
+              {props.t("vrc_config-current_value")}
+            </Text>
+            <Text class="w-28 shrink-0 text-right text-xs font-bold uppercase tracking-wider text-muted-foreground">
+              {props.t("vrc_config-mute")}
+            </Text>
+          </View>
+          <Each of={props.rows} key={(warning) => warning.id}>
+            {(warning, idx) => (
+              <View
+                testID={`vrc-warning-row-${warning().id}`}
+                class={`flex-row items-center gap-3 px-4 py-3 ${idx() > 0 ? "border-t border-border/60" : ""}`}
+              >
+                <View class="min-w-44 flex-1 flex-row items-center gap-2.5">
+                  <Icon
+                    name={warning().valid ? "check" : "alert-triangle"}
+                    size={16}
+                    tone={warning().valid ? "success" : warning().muted ? "muted-foreground" : "warning-text"}
+                  />
+                  <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 truncate text-sm font-medium text-foreground">
+                    {warning().label}
+                  </Text>
+                </View>
+                <Text style={{ numberOfLines: 1 }} class="w-32 shrink-0 truncate text-right text-sm tabular-nums text-muted-foreground">
+                  {warning().recommended}
+                </Text>
+                <Text
+                  style={{ numberOfLines: 1 }}
+                  class={`w-32 shrink-0 truncate text-right text-sm font-medium tabular-nums ${
+                    !warning().valid && !warning().muted ? "text-warning-text" : "text-foreground"
+                  }`}
+                >
+                  {warning().current}
+                </Text>
+                <View class="w-28 shrink-0 items-end justify-center">
+                  <Switch
+                    size="sm"
+                    accessibilityLabel={`${props.t("vrc_config-mute")}: ${warning().label}`}
+                    checked={warning().muted}
+                    disabled={!props.canMute || props.pending}
+                    onChange={({ checked }) => props.onMuteChange(warning().id, checked)}
+                  />
+                </View>
+              </View>
+            )}
+          </Each>
+        </View>
+      </Scroll>
+    </SettingsGroup>
   );
 }
 
 export function VrcWarningsSettings(props: SettingsFormProps) {
   const action = createAction();
   const t = props.store.t;
+  const warnings = () => props.settings?.vrcWarnings?.() ?? null;
+  const bigMenuRows = computed(() => (warnings() ?? []).filter((w) => !WRIST_MENU_IDS.has(w.id)));
+  const wristMenuRows = computed(() => (warnings() ?? []).filter((w) => WRIST_MENU_IDS.has(w.id)));
+
+  function toggleMute(id: string, muted: boolean) {
+    const command = props.settings?.setVrcWarningMuted;
+    if (command) void action.run(() => command(id, muted));
+  }
+
   return (
-    <SettingsGroup title={t("vrc_config-page-title")} description={t("vrc_config-page-desc")}>
-      <If when={props.settings?.vrcWarnings?.()} else={<Text class="text-sm text-muted-foreground">{t("settings-host-feature_unavailable", { feature: t("vrc_config-page-title") })}</Text>}>
-        {(warnings) => (
-          <View class="gap-3">
-            <If when={warnings().length === 0}><Text class="text-sm text-muted-foreground">{t("vrc_config-empty")}</Text></If>
-            <Each of={warnings()} key={(warning) => warning.id}>
-              {(warning) => (
-                <View class="gap-2 border-t border-border pt-3">
-                  <View class="flex-row flex-wrap items-center gap-2">
-                    <Text class="font-medium text-foreground">{warning().label}</Text>
-                    <Badge label={t(warning().valid ? "vrc_config-badge-matches" : warning().muted ? "vrc_config-badge-muted" : "vrc_config-badge-review")}
-                      status={warning().valid ? "ok" : warning().muted ? "info" : "warning"} />
-                  </View>
-                  <Text class="text-sm text-muted-foreground">{t("vrc_config-current_value")}: {warning().current}</Text>
-                  <Text class="text-sm text-muted-foreground">{t("vrc_config-recommended_value")}: {warning().recommended}</Text>
-                  <Switch label={t("vrc_config-mute")} accessibilityLabel={`Mute warning for ${warning().label}`} checked={warning().muted}
-                    disabled={!props.settings?.setVrcWarningMuted || action.pending()}
-                    onChange={({ checked }) => {
-                      const command = props.settings?.setVrcWarningMuted;
-                      const id = warning().id;
-                      if (command) void action.run(() => command(id, checked));
-                    }} />
-                </View>
-              )}
-            </Each>
+    <View class="gap-5 pb-6">
+      <Text class="max-w-3xl text-sm leading-relaxed text-muted-foreground">{t("vrc_config-page-desc")}</Text>
+
+      <If when={warnings()} else={(
+        <Card>
+          <Text class="text-sm text-muted-foreground">
+            {t("settings-host-feature_unavailable", { feature: t("vrc_config-page-title") })}
+          </Text>
+        </Card>
+      )}>
+        {(all) => (
+          <View class="gap-5">
+            <If when={all().length === 0}>
+              <Card>
+                <Text class="text-sm text-muted-foreground">{t("vrc_config-empty")}</Text>
+              </Card>
+            </If>
+            <If when={bigMenuRows().length > 0}>
+              <VrcWarningsTable
+                title={t("vrc_config-page-big_menu")}
+                description={t("vrc_config-page-big_menu-desc")}
+                rows={bigMenuRows()}
+                pending={action.pending()}
+                canMute={!!props.settings?.setVrcWarningMuted}
+                t={t}
+                onMuteChange={toggleMute}
+              />
+            </If>
+            <If when={wristMenuRows().length > 0}>
+              <VrcWarningsTable
+                title={t("vrc_config-page-wrist_menu")}
+                description={t("vrc_config-page-wrist_menu-desc")}
+                rows={wristMenuRows()}
+                pending={action.pending()}
+                canMute={!!props.settings?.setVrcWarningMuted}
+                t={t}
+                onMuteChange={toggleMute}
+              />
+            </If>
           </View>
         )}
       </If>
+
+      <View class="gap-1 px-1 pt-1">
+        <Text class="text-sm font-semibold text-foreground">{t("vrc_config-page-help")}</Text>
+        <RichLocalizedText
+          class="text-xs text-muted-foreground"
+          spans={props.store.tRich("vrc_config-page-help-desc")}
+          externalLinks={vrcDocsLinks}
+        />
+      </View>
+
       <SettingsError message={action.error()} />
-    </SettingsGroup>
+    </View>
   );
 }

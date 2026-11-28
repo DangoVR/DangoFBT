@@ -52,6 +52,7 @@ function palette(colors: Palette, appearance: "light" | "dark" = "dark") {
     "warning-text": colors.warningText ?? colors.warning,
     special: colors.special,
     scrim: colors.scrim,
+    lock: appearance === "light" ? defaultTheme.cssVars.light.lock : defaultTheme.cssVars.dark.lock,
     "assign-left": defaultTheme.cssVars.dark["assign-left"],
     "assign-right": defaultTheme.cssVars.dark["assign-right"],
   };

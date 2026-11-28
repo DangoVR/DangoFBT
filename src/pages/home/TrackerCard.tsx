@@ -9,7 +9,7 @@ import {
   type TrackerSummary,
   type Translate,
 } from "../../store";
-import { Button, Icon, Tooltip, type IconTone } from "../../ui";
+import { Button, Icon, Tooltip, type IconName, type IconTone } from "../../ui";
 import { trackerGlowStyle } from "./trackerVelocity";
 
 export interface TrackerDetails {
@@ -110,6 +110,27 @@ export function formatPacketLossSummary(
   return formatPacketLoss(loss);
 }
 
+/** Matches upstream `BodyPartIcon` / device role icon: HMD -> headset, VR controllers -> controller, physical trackers -> tracker. */
+export function trackerGlyphIcon(tracker: TrackerSummary): IconName {
+  if (tracker.assignedBone === "Head") return "headset";
+  if (tracker.assignedBone === "LeftHand" || tracker.assignedBone === "RightHand") return "controller";
+  if (tracker.identity.kind === "Persistent" && tracker.identity.hardwareId.kind === "Driver") {
+    const id = tracker.identity.hardwareId.hardwareId.toLowerCase();
+    if (id.includes("hmd") || id.includes("head")) return "headset";
+    if (id.includes("hand") || id.includes("controller") || id.includes("left") || id.includes("right")) {
+      return "controller";
+    }
+  }
+  return "tracker";
+}
+
+/** Formats Stay Aligned yaw correction matching upstream `Intl.NumberFormat` (`0.0 deg` in en, `0.0°` in CJK). */
+export function formatStayAlignedDegrees(yawDeg: number, locale = "en"): string {
+  const normalized = Math.abs(yawDeg) < 0.05 ? 0 : yawDeg;
+  const compactSymbol = locale.startsWith("zh") || locale === "ja" || locale === "ko";
+  return compactSymbol ? `${normalized.toFixed(1)}°` : `${normalized.toFixed(1)} deg`;
+}
+
 /** The shared name and live connection state rendered by both tracker layouts. */
 export function TrackerIdentityCell(props: {
   tracker: TrackerSummary;
@@ -138,7 +159,7 @@ export function TrackerIdentityCell(props: {
       <View class={`relative size-9 shrink-0 items-center justify-center rounded-md bg-primary/20 ${
         props.warning ? "border-2 border-warning" : ""
       }`}>
-        <Icon name={props.tracker.assignedBone ? "bone" : "tracker"} size={20} tone="primary" />
+        <Icon name={trackerGlyphIcon(props.tracker)} size={20} tone="primary" />
         <If when={props.warning}>
           {(warn) => (
             <View class="absolute -right-1.5 -bottom-1 rounded-full bg-card p-0.5">
@@ -153,10 +174,10 @@ export function TrackerIdentityCell(props: {
         </If>
       </View>
       <View class="min-w-0 flex-1 gap-0.5">
-        <Text class="truncate text-sm font-semibold text-foreground">{name()}</Text>
+        <Text style={{ numberOfLines: 1 }} class="truncate text-sm font-semibold text-foreground">{name()}</Text>
         <View class="flex-row items-center gap-1.5">
           <View class={`size-1.5 shrink-0 rounded-full ${status().dot}`} />
-          <Text class="min-w-0 truncate text-xs text-muted-foreground">{props.t(status().label)}</Text>
+          <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 truncate text-xs text-muted-foreground">{props.t(status().label)}</Text>
         </View>
       </View>
     </View>
@@ -192,40 +213,50 @@ export function TrackerCard(props: TrackerCardProps) {
             <TrackerIdentityCell tracker={row()} details={details()} warning={warning()} t={props.store.t} />
             <Icon name="chevron-right" tone="muted-foreground" />
           </View>
-          <View class="flex-row flex-wrap items-center gap-x-3 gap-y-1">
-            <If when={row().batteryPct != null || row().batteryVolts != null}>
-              <View class="flex-row items-center gap-1">
-                <Icon name={isTrackerCharging(row()) ? "zap" : "battery"} tone={batteryTone(row())} />
-                <Text class="text-xs tabular-nums text-muted-foreground">
-                  {[
-                    (!isTrackerCharging(row()) && formatBatteryRuntime(row().batteryRuntimeUs)) || trackerBatteryPercent(row()),
-                    !isTrackerCharging(row()) && formatBatteryRuntime(row().batteryRuntimeUs) ? trackerBatteryPercent(row()) : null,
-                    props.showBatteryVoltage !== false && row().batteryVolts != null ? `${row().batteryVolts?.toFixed(2)}V` : null,
-                  ].filter(Boolean).join(" · ") || `${row().batteryVolts?.toFixed(2)}V`}
-                </Text>
-              </View>
-            </If>
-            <If when={row().rssiDbm != null || row().pingMs != null}>
-              <View class="flex-row items-center gap-1">
-                <Icon name="wifi" tone="success" />
-                <If when={props.showNumericSignal !== false}>
-                  <Text class="text-xs tabular-nums text-muted-foreground">
+          <If when={row().batteryPct != null || row().batteryVolts != null || row().rssiDbm != null || row().pingMs != null || row().stayAlignedYawDeg != null || row().stayAlignedLocked}>
+            <View class="flex-row flex-wrap items-center gap-x-3 gap-y-1">
+              <If when={row().batteryPct != null || row().batteryVolts != null}>
+                <View class="flex-row items-center gap-1">
+                  <Icon name={isTrackerCharging(row()) ? "zap" : "battery"} tone={batteryTone(row())} />
+                  <Text style={{ numberOfLines: 1 }} class="text-xs tabular-nums text-muted-foreground">
                     {[
-                      row().rssiDbm == null ? null : `${row().rssiDbm} dBm`,
-                      row().pingMs == null ? null : `${row().pingMs} ms`,
-                    ].filter(Boolean).join(" · ")}
+                      (!isTrackerCharging(row()) && formatBatteryRuntime(row().batteryRuntimeUs)) || trackerBatteryPercent(row()),
+                      !isTrackerCharging(row()) && formatBatteryRuntime(row().batteryRuntimeUs) ? trackerBatteryPercent(row()) : null,
+                      props.showBatteryVoltage !== false && row().batteryVolts != null ? `${row().batteryVolts?.toFixed(2)}V` : null,
+                    ].filter(Boolean).join(" · ") || `${row().batteryVolts?.toFixed(2)}V`}
                   </Text>
-                </If>
-              </View>
-            </If>
-            <If when={row().stayAlignedYawDeg != null || row().stayAlignedLocked}>
-              <View class="flex-row items-center gap-1">
-                <Icon name="lock" tone={row().stayAlignedLocked ? "success" : "warning"}
-                  accessibilityLabel={props.store.t(row().stayAlignedLocked ? "tracker-stay_aligned-locked" : "tracker-table-column-stay_aligned")} />
-                <Text class="text-xs tabular-nums text-muted-foreground">{row().stayAlignedYawDeg?.toFixed(1) ?? "—"}{row().stayAlignedYawDeg == null ? "" : "°"}</Text>
-              </View>
-            </If>
-          </View>
+                </View>
+              </If>
+              <If when={row().rssiDbm != null || row().pingMs != null}>
+                <View class="flex-row items-center gap-1">
+                  <Icon name="wifi" tone="success" />
+                  <If when={props.showNumericSignal !== false}>
+                    <Text style={{ numberOfLines: 1 }} class="text-xs tabular-nums text-muted-foreground">
+                      {[
+                        row().rssiDbm == null ? null : `${row().rssiDbm} dBm`,
+                        row().pingMs == null ? null : `${row().pingMs} ms`,
+                      ].filter(Boolean).join(" · ")}
+                    </Text>
+                  </If>
+                </View>
+              </If>
+              <If when={row().stayAlignedYawDeg != null || row().stayAlignedLocked}>
+                <View class="flex-row items-center gap-1">
+                  <If when={row().stayAlignedLocked}>
+                    <Icon
+                      name="lock"
+                      size={13}
+                      tone="lock"
+                      accessibilityLabel={props.store.t("tracker-stay_aligned-locked")}
+                    />
+                  </If>
+                  <Text style={{ numberOfLines: 1 }} class="text-xs tabular-nums text-muted-foreground">
+                    {formatStayAlignedDegrees(row().stayAlignedYawDeg ?? 0, props.store.locale())}
+                  </Text>
+                </View>
+              </If>
+            </View>
+          </If>
         </Button>
       )}
     </If>

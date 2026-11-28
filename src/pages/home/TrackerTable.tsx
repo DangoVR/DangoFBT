@@ -7,6 +7,7 @@ import {
   batteryTone,
   formatBatteryRuntime,
   formatPacketLossSummary,
+  formatStayAlignedDegrees,
   formatTrackerVector,
   isTrackerCharging,
   TrackerCard,
@@ -88,10 +89,10 @@ const ALL_COLUMNS: readonly ColumnSpec[] = [
   { id: "battery", label: "tracker-table-column-battery", lane: "w-24 shrink-0", sortKey: "battery", widthPx: 96 },
   { id: "ping", label: "tracker-table-column-ping", lane: "w-32 shrink-0", sortKey: "ping", widthPx: 128 },
   { id: "tps", label: "tracker-table-column-tps", lane: "w-14 shrink-0", sortKey: "tps", widthPx: 56 },
-  { id: "rotation", label: "tracker-table-column-rotation", lane: "w-40 shrink-0", widthPx: 160 },
+  { id: "rotation", label: "tracker-table-column-rotation", lane: "w-44 shrink-0", widthPx: 176 },
   { id: "temperature", label: "tracker-table-column-temperature", lane: "w-20 shrink-0", sortKey: "temperature", widthPx: 80 },
-  { id: "linearAcceleration", label: "tracker-table-column-linear-acceleration", lane: "w-36 shrink-0", widthPx: 144 },
-  { id: "position", label: "tracker-table-column-position", lane: "w-36 shrink-0", widthPx: 144 },
+  { id: "linearAcceleration", label: "tracker-table-column-linear-acceleration", lane: "w-40 shrink-0", widthPx: 160 },
+  { id: "position", label: "tracker-table-column-position", lane: "w-40 shrink-0", widthPx: 160 },
   { id: "stayAligned", label: "tracker-table-column-stay_aligned", lane: "w-24 shrink-0", widthPx: 96 },
   { id: "url", label: "tracker-table-column-url", lane: "w-40 shrink-0", widthPx: 160 },
 ] as const;
@@ -178,10 +179,10 @@ function LinkMetric(props: { lane: string; icon: IconName; tone?: IconTone; acce
   return (
     <View class={`${props.lane} flex-row items-center gap-1.5`}>
       <Icon name={props.icon} size={14} tone={props.tone ?? "muted-foreground"} accessibilityLabel={props.accessibleIconLabel} />
-      <View class="min-w-0">
-        <Text class="text-xs tabular-nums text-foreground">{props.primary ?? props.secondary ?? missing}</Text>
+      <View class="min-w-0 flex-1">
+        <Text style={{ numberOfLines: 1 }} class="truncate text-xs tabular-nums text-foreground">{props.primary ?? props.secondary ?? missing}</Text>
         <If when={props.primary != null && props.secondary != null}>
-          <Text class="text-xs tabular-nums text-muted-foreground">{props.secondary}</Text>
+          <Text style={{ numberOfLines: 1 }} class="truncate text-xs tabular-nums text-muted-foreground">{props.secondary}</Text>
         </If>
       </View>
     </View>
@@ -205,90 +206,123 @@ function TrackerTableRow(props: TableRowProps) {
 
   return (
     <If when={rowSignal()}>
-      {(row) => (
-        <Button
-          testID={`tracker-row-${props.trackerKey}`}
-          role="link" variant="secondary" size="sm"
-          class={`min-h-12 justify-start self-stretch rounded-lg border ${
-            warning() ? "border-warning/80" : "border-transparent"
-          } ${tableInset}`}
-          style={glow()}
-          tooltip={warning() ? <Tooltip label={props.store.t(warning()!.labelKey)} /> : undefined}
-          onPress={() => props.router.navigate(trackerRoute(row().key))}
-        >
-          <View class={COL_BY_ID.name.lane}>
-            <TrackerIdentityCell tracker={row()} details={details()} warning={warning()} t={props.store.t} />
-          </View>
-          <If when={props.visibleColumns.type}>
-            <Text class={`${COL_BY_ID.type.lane} truncate text-xs text-muted-foreground`}>
-              {details()?.manufacturer ?? missing}
-            </Text>
-          </If>
-          <If when={props.visibleColumns.battery}>
-            <LinkMetric
-              lane={COL_BY_ID.battery.lane}
-              icon={isTrackerCharging(row()) ? "zap" : "battery"}
-              tone={batteryTone(row())}
-              primary={(!isTrackerCharging(row()) && formatBatteryRuntime(row().batteryRuntimeUs))
-                || trackerBatteryPercent(row())
-                || (row().batteryVolts == null ? null : `${row().batteryVolts?.toFixed(2)}V`)}
-              secondary={(() => {
-                const parts: string[] = [];
-                const hasRuntime = !isTrackerCharging(row()) && formatBatteryRuntime(row().batteryRuntimeUs) !== null;
-                const pct = trackerBatteryPercent(row());
-                if (hasRuntime && pct) parts.push(pct);
-                if (props.showBatteryVoltage !== false && row().batteryVolts != null && (hasRuntime || pct != null)) {
-                  parts.push(`${row().batteryVolts?.toFixed(2)}V`);
-                }
-                return parts.length > 0 ? parts.join(" · ") : null;
-              })()}
-            />
-          </If>
-          <If when={props.visibleColumns.ping}>
-            <LinkMetric
-              lane={COL_BY_ID.ping.lane} icon="wifi"
-              tone={row().rssiDbm != null || row().pingMs != null ? "success" : "muted-foreground"}
-              primary={props.showNumericSignal !== false
-                ? ([
-                    row().rssiDbm == null ? null : `${row().rssiDbm} dBm`,
-                    row().pingMs == null ? null : `${row().pingMs} ms`,
-                  ].filter(Boolean).join(" · ") || null)
-                : null}
-              secondary={packetLoss()}
-            />
-          </If>
-          <If when={props.visibleColumns.tps}>
-            <Text class={`${COL_BY_ID.tps.lane} text-xs tabular-nums`}>{row().tps}</Text>
-          </If>
-          <If when={props.visibleColumns.rotation}>
-            <Text class={`${COL_BY_ID.rotation.lane} text-xs tabular-nums`}>
-              {formatTrackerVector(row().rotationDeg ?? details()?.rotationDeg, props.preciseRotation ? 2 : 0) ?? missing}
-            </Text>
-          </If>
-          <If when={props.visibleColumns.temperature}>
-            <Text class={`${COL_BY_ID.temperature.lane} text-xs tabular-nums`}>{row().tempC?.toFixed(1) ?? missing}</Text>
-          </If>
-          <If when={props.visibleColumns.linearAcceleration}>
-            <Text class={`${COL_BY_ID.linearAcceleration.lane} text-xs tabular-nums`}>{formatTrackerVector(row().accelMps2 ?? details()?.accelerationMps2, 1) ?? missing}</Text>
-          </If>
-          <If when={props.visibleColumns.position}>
-            <Text class={`${COL_BY_ID.position.lane} text-xs tabular-nums`}>{formatTrackerVector(row().positionM, 2) ?? missing}</Text>
-          </If>
-          <If when={props.visibleColumns.stayAligned}>
-            <LinkMetric
-              lane={COL_BY_ID.stayAligned.lane} icon="lock"
-              tone={row().stayAlignedLocked ? "success" : row().stayAlignedYawDeg != null ? "warning" : "muted-foreground"}
-              accessibleIconLabel={row().stayAlignedLocked ? props.store.t("tracker-stay_aligned-locked") : undefined}
-              primary={row().stayAlignedYawDeg == null ? null : `${row().stayAlignedYawDeg?.toFixed(1)}°`}
-            />
-          </If>
-          <If when={props.visibleColumns.url}>
-            <Text class={`${COL_BY_ID.url.lane} truncate text-xs tabular-nums text-muted-foreground`}>
-              {details()?.ipAddress ?? details()?.macAddress ?? missing}
-            </Text>
-          </If>
-        </Button>
-      )}
+      {(row) => {
+        const hasBattery = () =>
+          row().batteryPct != null || row().batteryVolts != null || formatBatteryRuntime(row().batteryRuntimeUs) !== null;
+        const hasSignal = () =>
+          row().rssiDbm != null || row().pingMs != null || packetLoss() !== null;
+        const hasTemp = () => row().tempC != null && row().tempC !== 0;
+        const stayAlignedDegrees = () => {
+          if (row().stayAlignedYawDeg != null) return row().stayAlignedYawDeg!;
+          if (row().stayAlignedLocked) return 0;
+          if (row().status.kind === "Active") return 0;
+          return null;
+        };
+
+        return (
+          <Button
+            testID={`tracker-row-${props.trackerKey}`}
+            role="link" variant="secondary" size="sm"
+            class={`min-h-12 justify-start self-stretch rounded-lg border ${
+              warning() ? "border-warning/80" : "border-transparent"
+            } ${tableInset}`}
+            style={glow()}
+            tooltip={warning() ? <Tooltip label={props.store.t(warning()!.labelKey)} /> : undefined}
+            onPress={() => props.router.navigate(trackerRoute(row().key))}
+          >
+            <View class={COL_BY_ID.name.lane}>
+              <TrackerIdentityCell tracker={row()} details={details()} warning={warning()} t={props.store.t} />
+            </View>
+            <If when={props.visibleColumns.type}>
+              <Text style={{ numberOfLines: 1 }} class={`${COL_BY_ID.type.lane} truncate text-xs text-muted-foreground`}>
+                {details()?.manufacturer ?? "--"}
+              </Text>
+            </If>
+            <If when={props.visibleColumns.battery}>
+              <If when={hasBattery()} else={<View class={COL_BY_ID.battery.lane} />}>
+                <LinkMetric
+                  lane={COL_BY_ID.battery.lane}
+                  icon={isTrackerCharging(row()) ? "zap" : "battery"}
+                  tone={batteryTone(row())}
+                  primary={(!isTrackerCharging(row()) && formatBatteryRuntime(row().batteryRuntimeUs))
+                    || trackerBatteryPercent(row())
+                    || (row().batteryVolts == null ? null : `${row().batteryVolts?.toFixed(2)}V`)}
+                  secondary={(() => {
+                    const parts: string[] = [];
+                    const hasRuntime = !isTrackerCharging(row()) && formatBatteryRuntime(row().batteryRuntimeUs) !== null;
+                    const pct = trackerBatteryPercent(row());
+                    if (hasRuntime && pct) parts.push(pct);
+                    if (props.showBatteryVoltage !== false && row().batteryVolts != null && (hasRuntime || pct != null)) {
+                      parts.push(`${row().batteryVolts?.toFixed(2)}V`);
+                    }
+                    return parts.length > 0 ? parts.join(" · ") : null;
+                  })()}
+                />
+              </If>
+            </If>
+            <If when={props.visibleColumns.ping}>
+              <If when={hasSignal()} else={<View class={COL_BY_ID.ping.lane} />}>
+                <LinkMetric
+                  lane={COL_BY_ID.ping.lane} icon="wifi"
+                  tone={row().rssiDbm != null || row().pingMs != null ? "success" : "muted-foreground"}
+                  primary={props.showNumericSignal !== false
+                    ? ([
+                        row().rssiDbm == null ? null : `${row().rssiDbm} dBm`,
+                        row().pingMs == null ? null : `${row().pingMs} ms`,
+                      ].filter(Boolean).join(" · ") || null)
+                    : null}
+                  secondary={packetLoss()}
+                />
+              </If>
+            </If>
+            <If when={props.visibleColumns.tps}>
+              <Text style={{ numberOfLines: 1 }} class={`${COL_BY_ID.tps.lane} text-xs tabular-nums`}>{row().tps}</Text>
+            </If>
+            <If when={props.visibleColumns.rotation}>
+              <Text style={{ numberOfLines: 1 }} class={`${COL_BY_ID.rotation.lane} truncate text-xs tabular-nums`}>
+                {formatTrackerVector(row().rotationDeg ?? details()?.rotationDeg, props.preciseRotation ? 2 : 0) ?? ""}
+              </Text>
+            </If>
+            <If when={props.visibleColumns.temperature}>
+              <If when={hasTemp()} else={<View class={COL_BY_ID.temperature.lane} />}>
+                <Text style={{ numberOfLines: 1 }} class={`${COL_BY_ID.temperature.lane} text-xs tabular-nums`}>{row().tempC?.toFixed(1)}</Text>
+              </If>
+            </If>
+            <If when={props.visibleColumns.linearAcceleration}>
+              <Text style={{ numberOfLines: 1 }} class={`${COL_BY_ID.linearAcceleration.lane} truncate text-xs tabular-nums`}>
+                {formatTrackerVector(row().accelMps2 ?? details()?.accelerationMps2, 1) ?? ""}
+              </Text>
+            </If>
+            <If when={props.visibleColumns.position}>
+              <Text style={{ numberOfLines: 1 }} class={`${COL_BY_ID.position.lane} truncate text-xs tabular-nums`}>
+                {formatTrackerVector(row().positionM, 2) ?? ""}
+              </Text>
+            </If>
+            <If when={props.visibleColumns.stayAligned}>
+              <If when={stayAlignedDegrees() !== null} else={<View class={COL_BY_ID.stayAligned.lane} />}>
+                <View class={`${COL_BY_ID.stayAligned.lane} flex-row items-center gap-1.5`}>
+                  <If when={row().stayAlignedLocked}>
+                    <Icon
+                      name="lock"
+                      size={14}
+                      tone="lock"
+                      accessibilityLabel={props.store.t("tracker-stay_aligned-locked")}
+                    />
+                  </If>
+                  <Text style={{ numberOfLines: 1 }} class="truncate text-xs tabular-nums text-foreground">
+                    {formatStayAlignedDegrees(stayAlignedDegrees() ?? 0, props.store.locale())}
+                  </Text>
+                </View>
+              </If>
+            </If>
+            <If when={props.visibleColumns.url}>
+              <Text style={{ numberOfLines: 1 }} class={`${COL_BY_ID.url.lane} truncate text-xs tabular-nums text-muted-foreground`}>
+                {details()?.ipAddress ?? details()?.macAddress ?? ""}
+              </Text>
+            </If>
+          </Button>
+        );
+      }}
     </If>
   );
 }
@@ -512,7 +546,7 @@ function TrackerGroupSection(props: GroupProps) {
         <View class="shrink-0 flex-row items-center gap-0.5 rounded-full bg-secondary/70 px-1 py-0.5">
           <If when={props.group.icon === "usb" || props.group.icon === "wifi"}>
             <IconButton
-              size="sm" icon="activity" accessibilityLabel={props.store.t("tracker-connection-metrics")}
+              size="sm" icon="bar-chart" accessibilityLabel={props.store.t("tracker-connection-metrics")}
               tooltip={<Tooltip label={props.store.t("tracker-connection-metrics")} />}
               onPress={() => chartOpen.set(true)}
             />

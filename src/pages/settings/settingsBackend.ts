@@ -170,6 +170,8 @@ export interface SettingsBackend {
   set?: <K extends keyof SettingValues>(key: K, value: SettingValues[K], epoch: ProfileEpoch | null) => Promise<void>;
   profiles?: () => Readonly<Record<ProfileKind, readonly string[]>>;
   createProfile?: (kind: ProfileKind, name: string) => Promise<void>;
+  renameProfile?: (kind: ProfileKind, oldName: string, newName: string) => Promise<void>;
+  duplicateProfile?: (kind: ProfileKind, sourceName: string, newName: string) => Promise<void>;
   deleteProfile?: (kind: ProfileKind, name: string) => Promise<void>;
   mutedChecklist?: () => readonly ChecklistStepId[];
   setChecklistMuted?: (step: ChecklistStepId, muted: boolean) => Promise<void>;

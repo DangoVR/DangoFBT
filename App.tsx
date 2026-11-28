@@ -266,6 +266,11 @@ export function App(props: AppProps) {
         serialStop: () => nativeHandle.session.serialStop(),
         openConfigDirectory: () => nativeHandle.session.openConfigDirectory(),
         readRawConfig: () => nativeHandle.session.readRawConfig(),
+        getUserProportions: () => nativeHandle.session.getUserProportions(),
+        setUserHeight: (standingHeightMetres, epoch) =>
+          nativeHandle.session.setUserHeight(standingHeightMetres, epoch),
+        setBoneProportions: (updates, resetToDefaults, epoch) =>
+          nativeHandle.session.setBoneProportions(updates, resetToDefaults, epoch),
       })
     : undefined;
 

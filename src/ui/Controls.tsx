@@ -36,7 +36,7 @@ export function Switch(props: SwitchProps) {
       trackClass={`w-11 shrink-0 rounded-full border border-input bg-muted p-0.5 ${controlMotion} checked:border-primary checked:bg-primary active:opacity-75`}
       thumbClass={`size-5 self-start rounded-full bg-muted-foreground checked:bg-primary-foreground checked:translate-x-4.5 rtl:checked:-translate-x-4.5 ${controlMotion}`}
     >
-      <If when={own.label !== undefined}><Text>{own.label}</Text></If>
+      <If when={own.label !== undefined}><Text class="min-w-0 shrink">{own.label}</Text></If>
       {own.children}
     </BaseSwitch>
   );
@@ -59,7 +59,7 @@ export function Checkbox(props: CheckboxProps) {
         </If>
       }
     >
-      <If when={own.label !== undefined}><Text>{own.label}</Text></If>
+      <If when={own.label !== undefined}><Text class="min-w-0 shrink">{own.label}</Text></If>
       {own.children}
     </BaseCheckbox>
   );
@@ -93,7 +93,7 @@ export function RadioGroup(props: RadioGroupProps) {
                 <View class="size-2.5 rounded-full bg-ring" />
               </If>
             </View>
-            <Text>{option().label}</Text>
+            <Text class="min-w-0 shrink">{option().label}</Text>
           </BaseRadio>
         )}
       </Each>

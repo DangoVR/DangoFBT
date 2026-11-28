@@ -5,6 +5,7 @@ import {
   SettingNumber,
   SettingSelect,
   SettingSwitch,
+  SettingsAdvancedBox,
   SettingsError,
   SettingsGroup,
   SettingsSectionDivider,
@@ -16,7 +17,7 @@ export function TrackingSettings(props: SettingsFormProps) {
   const form = createSettingsForm(props);
   const t = props.store.t;
   return (
-    <View class="gap-4">
+    <View class="gap-5 pb-6">
       <SettingsGroup title={t("settings-general-tracker_mechanics-filtering")} description={t("settings-tracking-filtering-description")}>
         <SettingNumber
           form={form} name="smoothingStrength" format="percent" defaultValue={0.15}
@@ -31,7 +32,6 @@ export function TrackingSettings(props: SettingsFormProps) {
           min={0} max={1} step={0.05}
         />
       </SettingsGroup>
-      <SettingsSectionDivider title={t("settings-general-fk_settings-leg_fk")} />
       <SettingsGroup title={t("settings-general-fk_settings-leg_fk")}>
         <SettingSwitch
           form={form} name="skatingCorrection" defaultValue={true}
@@ -61,7 +61,6 @@ export function TrackingSettings(props: SettingsFormProps) {
           description={t("settings-general-fk_settings-leg_tweak-toe_snap-description")}
         />
       </SettingsGroup>
-      <SettingsSectionDivider title={t("settings-general-fk_settings-position_group")} />
       <SettingsGroup title={t("settings-general-fk_settings-position_group")}>
         <SettingSwitch
           form={form} name="useTrackerPositions" defaultValue={true}
@@ -74,8 +73,7 @@ export function TrackingSettings(props: SettingsFormProps) {
           description={t("settings-general-fk_settings-self_localization-description")}
         />
       </SettingsGroup>
-      <View class="gap-4 rounded-xl border border-border p-4">
-        <Text class="text-xs font-semibold uppercase text-muted-foreground">{t("settings-advanced_section")}</Text>
+      <SettingsAdvancedBox title={t("settings-advanced_section")}>
         <SettingsGroup title={t("settings-general-fk_settings-constraints_group")}>
           <SettingSwitch
             form={form} name="enforceConstraints" defaultValue={true}
@@ -106,7 +104,7 @@ export function TrackingSettings(props: SettingsFormProps) {
             min={0} max={1} step={0.05}
           />
         </SettingsGroup>
-      </View>
+      </SettingsAdvancedBox>
       <SettingsError message={form.error()} />
     </View>
   );
@@ -120,21 +118,46 @@ export function TrackersSettings(props: SettingsFormProps) {
     { value: "manual", title: t("settings-osc-vrchat-status-network-mode-manual") },
   ] as const);
   return (
-    <View class="gap-4">
-      <SettingsGroup title={t("settings-trackers-calibration_group")}>
-        <SettingSwitch form={form} name="magnetometer" defaultValue={false} label={t("settings-general-tracker_mechanics-use_mag_on_all_trackers")} />
-        <SettingSwitch form={form} name="driftCompensation" defaultValue={false} label={t("settings-trackers-drift_compensation")} />
-        <SettingSelect form={form} name="calibrationMode" defaultValue="automatic" label={t("settings-trackers-calibration_mode")} items={calibrationModes()} />
-      </SettingsGroup>
-      <SettingsGroup title={t("settings-general-tracker_mechanics-connection_group")}>
-        <SettingNumber
-          form={form} name="disconnectDelaySeconds" defaultValue={15}
-          label={t("settings-value-seconds", { label: t("settings-general-tracker_mechanics-timeout_delay") })}
-          description={t("settings-general-tracker_mechanics-timeout_delay-description")}
-          min={0} max={3600}
+    <View class="gap-5 pb-6">
+      <SettingsGroup title={t("settings-general-tracker_mechanics-magnetometer_group")}>
+        <SettingSwitch
+          form={form}
+          name="magnetometer"
+          defaultValue={false}
+          label={t("settings-general-tracker_mechanics-use_mag_on_all_trackers")}
+          description={t("settings-general-tracker_mechanics-use_mag_on_all_trackers-description")}
         />
-        <SettingSwitch form={form} name="trackersOverUsb" defaultValue={false} label={t("settings-general-tracker_mechanics-trackers_over_usb")} />
+        <SettingSwitch
+          form={form}
+          name="driftCompensation"
+          defaultValue={false}
+          label={t("settings-trackers-drift_compensation")}
+        />
+        <SettingSelect
+          form={form}
+          name="calibrationMode"
+          defaultValue="automatic"
+          label={t("settings-trackers-calibration_mode")}
+          items={calibrationModes()}
+        />
       </SettingsGroup>
+      <SettingsAdvancedBox title={t("settings-advanced_section")}>
+        <SettingsGroup title={t("settings-general-tracker_mechanics-connection_group")}>
+          <SettingNumber
+            form={form} name="disconnectDelaySeconds" defaultValue={15}
+            label={t("settings-value-seconds", { label: t("settings-general-tracker_mechanics-timeout_delay") })}
+            description={t("settings-general-tracker_mechanics-timeout_delay-description")}
+            min={0} max={3600}
+          />
+          <SettingSwitch
+            form={form}
+            name="trackersOverUsb"
+            defaultValue={false}
+            label={t("settings-general-tracker_mechanics-trackers_over_usb")}
+            description={t("settings-general-tracker_mechanics-trackers_over_usb-description")}
+          />
+        </SettingsGroup>
+      </SettingsAdvancedBox>
       <SettingsError message={form.error()} />
     </View>
   );
@@ -186,9 +209,9 @@ function RadioCard(props: {
             <View class="size-2 rounded-full bg-primary" />
           </If>
         </View>
-        <Text class="text-sm font-semibold leading-tight text-foreground">{props.title}</Text>
+        <Text class="min-w-0 flex-1 text-sm font-semibold leading-tight text-foreground">{props.title}</Text>
       </View>
-      <Text class="pl-6 text-xs leading-relaxed text-muted-foreground">{props.description}</Text>
+      <Text class="min-w-0 pl-6 text-xs leading-relaxed text-muted-foreground">{props.description}</Text>
     </Button>
   );
 }
@@ -400,7 +423,7 @@ export function ResetsSettings(props: SettingsFormProps) {
           <View class="flex-row items-start gap-2">
             <IconButton
               size="sm"
-              icon="reset"
+              icon="rotate-ccw"
               disabled={mountingMethod() === "unknown" || form.disabled("mountingMethod")}
               class={mountingMethod() !== "unknown" ? "opacity-90" : "opacity-25"}
               accessibilityLabel={form.resetLabel()}
@@ -442,7 +465,7 @@ export function ResetsSettings(props: SettingsFormProps) {
             <View class="flex-row items-start gap-2">
               <IconButton
                 size="sm"
-                icon="reset"
+                icon="rotate-ccw"
                 disabled={!poseMounting() || armsMode() === "back" || form.disabled("armsMountingResetMode")}
                 class={poseMounting() && armsMode() !== "back" ? "opacity-90" : "opacity-25"}
                 accessibilityLabel={form.resetLabel()}
@@ -554,7 +577,6 @@ export function ResetsSettings(props: SettingsFormProps) {
         </View>
       </Card>
 
-      <SettingsSectionDivider title={t("settings-general-fk_settings-reset_behaviour_group")} />
       <SettingsGroup title={t("settings-general-fk_settings-reset_behaviour_group")}>
         <SettingNumber
           form={form}
