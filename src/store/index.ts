@@ -1,3 +1,172 @@
+import { SlimeEngineSession } from "slimevr-native";
+import {
+  createEngineStore as createBaseEngineStore,
+  type EngineStore as BaseEngineStore,
+} from "./engineStore";
+import type { SlimeNativeBridge } from "./types";
+
 export * from "./types";
-export * from "./engineStore";
 export * from "./router";
+
+export type OfficialConfigKind = "vrconfig-yml" | "v22-dir" | "v22-file";
+
+export interface OfficialImportSummary {
+  readonly kind: OfficialConfigKind;
+  readonly modelVersion: number | null;
+  readonly userHeightM: number | null;
+  readonly customBoneCount: number;
+  readonly assignedTrackerCount: number;
+  readonly totalTrackerCount: number;
+  readonly allowedUdpCount: number;
+  readonly stayAlignedPoseCount: number;
+  readonly settingsProfileNames: readonly string[];
+  readonly userProfileNames: readonly string[];
+  readonly vrcOscEnabled: boolean;
+  readonly vmcEnabled: boolean;
+  readonly stayAlignedEnabled: boolean;
+}
+
+export interface DiscoveredOfficialConfig {
+  readonly path: string;
+  readonly label: string;
+  readonly kind: OfficialConfigKind;
+  readonly modifiedUnixSecs: number | null;
+  readonly summary: OfficialImportSummary;
+}
+
+export interface OfficialImportOptions {
+  readonly createNewProfile: boolean;
+  readonly profileName?: string | null;
+}
+
+export interface OfficialImportResult {
+  readonly activeSettingsProfile: string;
+  readonly activeUserProfile: string;
+  readonly importedSettingsProfiles: readonly string[];
+  readonly importedUserProfiles: readonly string[];
+  readonly summary: OfficialImportSummary;
+}
+
+export interface OfficialConfigImporter {
+  discoverOfficialConfigs: () => Promise<readonly DiscoveredOfficialConfig[]>;
+  importOfficialConfigPath: (path: string, options: OfficialImportOptions) => Promise<OfficialImportResult>;
+  importOfficialConfigContent: (
+    fileName: string,
+    content: string,
+    options: OfficialImportOptions,
+  ) => Promise<OfficialImportResult>;
+}
+
+export interface EngineStore extends BaseEngineStore {
+  readonly discoverOfficialConfigs?: () => Promise<readonly DiscoveredOfficialConfig[]>;
+  readonly importOfficialConfigPath?: (
+    path: string,
+    options: OfficialImportOptions,
+  ) => Promise<OfficialImportResult>;
+  readonly importOfficialConfigContent?: (
+    fileName: string,
+    content: string,
+    options: OfficialImportOptions,
+  ) => Promise<OfficialImportResult>;
+}
+
+function parseKind(value: unknown): OfficialConfigKind {
+  if (value === "v22-dir" || value === "v22-file" || value === "vrconfig-yml") return value;
+  return "vrconfig-yml";
+}
+
+function parseStringList(value: unknown): readonly string[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter((item): item is string => typeof item === "string");
+}
+
+function parseOfficialSummary(raw: unknown): OfficialImportSummary {
+  const obj = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+  return {
+    kind: parseKind(obj.kind),
+    modelVersion: typeof obj.modelVersion === "number" && Number.isFinite(obj.modelVersion) ? obj.modelVersion : null,
+    userHeightM: typeof obj.userHeightM === "number" && Number.isFinite(obj.userHeightM) ? obj.userHeightM : null,
+    customBoneCount: typeof obj.customBoneCount === "number" ? obj.customBoneCount : 0,
+    assignedTrackerCount: typeof obj.assignedTrackerCount === "number" ? obj.assignedTrackerCount : 0,
+    totalTrackerCount: typeof obj.totalTrackerCount === "number" ? obj.totalTrackerCount : 0,
+    allowedUdpCount: typeof obj.allowedUdpCount === "number" ? obj.allowedUdpCount : 0,
+    stayAlignedPoseCount: typeof obj.stayAlignedPoseCount === "number" ? obj.stayAlignedPoseCount : 0,
+    settingsProfileNames: parseStringList(obj.settingsProfileNames),
+    userProfileNames: parseStringList(obj.userProfileNames),
+    vrcOscEnabled: obj.vrcOscEnabled === true,
+    vmcEnabled: obj.vmcEnabled === true,
+    stayAlignedEnabled: obj.stayAlignedEnabled === true,
+  };
+}
+
+function parseDiscoveredConfigs(raw: unknown): readonly DiscoveredOfficialConfig[] {
+  if (!Array.isArray(raw)) return [];
+  const items: DiscoveredOfficialConfig[] = [];
+  for (const entry of raw) {
+    if (!entry || typeof entry !== "object") continue;
+    const obj = entry as Record<string, unknown>;
+    if (typeof obj.path !== "string" || typeof obj.label !== "string") continue;
+    items.push({
+      path: obj.path,
+      label: obj.label,
+      kind: parseKind(obj.kind),
+      modifiedUnixSecs:
+        typeof obj.modifiedUnixSecs === "number" && Number.isFinite(obj.modifiedUnixSecs)
+          ? obj.modifiedUnixSecs
+          : null,
+      summary: parseOfficialSummary(obj.summary),
+    });
+  }
+  return items;
+}
+
+function parseOfficialImportResult(raw: unknown): OfficialImportResult {
+  const obj = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+  return {
+    activeSettingsProfile: typeof obj.activeSettingsProfile === "string" ? obj.activeSettingsProfile : "default",
+    activeUserProfile: typeof obj.activeUserProfile === "string" ? obj.activeUserProfile : "default",
+    importedSettingsProfiles: parseStringList(obj.importedSettingsProfiles),
+    importedUserProfiles: parseStringList(obj.importedUserProfiles),
+    summary: parseOfficialSummary(obj.summary),
+  };
+}
+
+/** Native-backed SlimeVR configuration discovery and migration entrypoints. */
+export const nativeOfficialConfigImporter: OfficialConfigImporter = {
+  async discoverOfficialConfigs() {
+    const raw = await SlimeEngineSession.discoverOfficialConfigsAuto();
+    return parseDiscoveredConfigs(raw);
+  },
+  async importOfficialConfigPath(path, options) {
+    const raw = await SlimeEngineSession.importOfficialConfigFromPathAuto(
+      path,
+      options.createNewProfile,
+      options.profileName ?? null,
+    );
+    return parseOfficialImportResult(raw);
+  },
+  async importOfficialConfigContent(fileName, content, options) {
+    const raw = await SlimeEngineSession.importOfficialConfigFromContentAuto(
+      fileName,
+      content,
+      options.createNewProfile,
+      options.profileName ?? null,
+    );
+    return parseOfficialImportResult(raw);
+  },
+};
+
+export function createEngineStore(
+  bridge: SlimeNativeBridge & Partial<OfficialConfigImporter>,
+): EngineStore {
+  const base = createBaseEngineStore(bridge);
+  return {
+    ...base,
+    discoverOfficialConfigs:
+      bridge.discoverOfficialConfigs ?? nativeOfficialConfigImporter.discoverOfficialConfigs,
+    importOfficialConfigPath:
+      bridge.importOfficialConfigPath ?? nativeOfficialConfigImporter.importOfficialConfigPath,
+    importOfficialConfigContent:
+      bridge.importOfficialConfigContent ?? nativeOfficialConfigImporter.importOfficialConfigContent,
+  };
+}

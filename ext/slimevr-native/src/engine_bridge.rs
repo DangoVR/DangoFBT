@@ -6,8 +6,12 @@ use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 use slimevr_domain::{Bone, Command, CommandError, ProfileEpoch, ResetKind, Revision, TrackerKey};
-use slimevr_host::{CommandTicket, EngineHandle};
-use slimevr_state::{DongleSummary, OverviewSnapshot, TrackerSummary};
+use slimevr_host::{
+    CommandTicket, DiscoveredOfficialConfig, EngineHandle, OfficialImportMode,
+    OfficialImportResult, discover_official_configs, import_official_config_from_path,
+    import_official_config_from_str,
+};
+use slimevr_state::{ConfigStore, DongleSummary, OverviewSnapshot, TrackerSummary};
 
 /// Maximum delivery rate of the overview stream, independent of the pose and rendering rates.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -497,6 +501,33 @@ impl EngineBridge {
             epoch,
             bone,
         })
+    }
+
+    /// Discovers SlimeVR configurations on the host, excluding `store`'s own directory.
+    #[must_use]
+    pub fn discover_official_configs(&self, store: &ConfigStore) -> Vec<DiscoveredOfficialConfig> {
+        discover_official_configs(Some(store.directory()))
+    }
+
+    /// Imports a SlimeVR file or `v22` directory into `store` and this bridge's live engine.
+    pub fn import_official_config_path(
+        &self,
+        path: &std::path::Path,
+        store: &ConfigStore,
+        mode: OfficialImportMode,
+    ) -> Result<OfficialImportResult, String> {
+        import_official_config_from_path(path, store, self.engine(), mode)
+    }
+
+    /// Imports raw SlimeVR configuration text into `store` and this bridge's live engine.
+    pub fn import_official_config_str(
+        &self,
+        file_name: &str,
+        raw: &str,
+        store: &ConfigStore,
+        mode: OfficialImportMode,
+    ) -> Result<OfficialImportResult, String> {
+        import_official_config_from_str(file_name, raw, store, self.engine(), mode)
     }
 }
 

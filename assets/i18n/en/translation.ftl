@@ -2224,3 +2224,33 @@ onboarding-assign_trackers-undo = Undo
 onboarding-assign_trackers-reset_confirm_count = All { $count } assigned trackers will be unassigned. You can undo this immediately after.
 onboarding-assign_trackers-reset_undone = Previous assignments restored.
 
+
+
+# Official Config Import & Serial Console Controls
+official-import-title = Import from SlimeVR
+official-import-description = Bring over body proportions, tracker assignments, mounting orientations, Stay Aligned poses, and OSC/VMC outputs from Classic SlimeVR (vrconfig.yml) or SlimeVR v22.
+official-import-rescan = Rescan
+official-import-choose_file = Choose File…
+official-import-mode-new_profile = Import into a new profile
+official-import-mode-new_profile_desc = Create and switch to a separate imported profile instead of overwriting your active profile.
+official-import-profile_name = New profile name
+official-import-detected_heading = Detected SlimeVR Installations
+official-import-detected_scanning = Scanning standard SlimeVR configuration folders…
+official-import-detected_empty = No SlimeVR configuration folders were detected in standard locations. Choose a vrconfig.yml or v22 JSON file, or enter a folder path below.
+official-import-badge-classic = Classic vrconfig.yml (v{ $version })
+official-import-badge-v22 = SlimeVR v22
+official-import-action = Import
+official-import-path_placeholder = Path to vrconfig.yml or SlimeVR v22 config folder…
+official-import-import_path = Import Path
+official-import-summary-height = Height { $heightCm } cm ({ $bones } custom bones)
+official-import-summary-bones_only = { $bones } custom bones
+official-import-summary-trackers = { $assigned }/{ $total } trackers assigned
+official-import-result-title = Imported into settings "{ $settingsProfile }" and user "{ $userProfile }"
+official-import-serial-autoscroll = Auto-scroll
+official-import-serial-copy = Copy
+official-import-serial-copied = Copied
+official-import-serial-set_wifi = Set Wi-Fi…
+official-import-serial-wifi_title = Provision Tracker Wi-Fi
+official-import-serial-wifi_desc = Send Wi-Fi network credentials over USB serial to the connected ESP tracker.
+official-import-serial-wifi_ssid = Network SSID
+official-import-serial-wifi_password = Password

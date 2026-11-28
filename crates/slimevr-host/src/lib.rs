@@ -3,6 +3,7 @@
 #![cfg_attr(not(windows), forbid(unsafe_code))]
 
 mod bridges;
+pub mod config_import;
 pub mod discord_rpc;
 pub mod esp_ota;
 pub mod firmware_manager;
@@ -26,6 +27,11 @@ mod windows_ipc;
 mod windows_serial;
 
 pub use bridges::desktop_ipc_socket_path;
+pub use config_import::{
+    DiscoveredOfficialConfig, OfficialImportMode, OfficialImportResult,
+    apply_official_config_bundle, discover_official_configs, discover_official_configs_in_dirs,
+    import_official_config_from_path, import_official_config_from_str, load_official_config_path,
+};
 pub use discord_rpc::{DiscordActivity, DiscordPresenceClient, SLIMEVR_DISCORD_CLIENT_ID};
 pub use firmware_manager::{
     FirmwareJobSnapshot, FirmwareManager, FirmwareOtaTarget, FirmwareTargetInfo,
