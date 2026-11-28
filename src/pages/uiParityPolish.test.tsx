@@ -1,5 +1,6 @@
 import { expect, open, test } from "nsh/test";
 import { createEngineStore, type OverviewDelta, type SlimeNativeBridge, type TrackerSummary } from "../store";
+import { createLiveProportionsAdapter } from "./calibration/liveProportions";
 import { formatStayAlignedDegrees, trackerGlyphIcon } from "./home/TrackerCard";
 import { createNativeSettingsBackend } from "./settings/liveSettingsBackend";
 
@@ -185,4 +186,48 @@ test("TopBar pills, Profile switcher, Keybinds, Profiles, and Bone Routing rende
   await app.press("id:settings-nav--settings-routing");
   await app.waitFor("id:routing-group-spine");
   expect(app.shows("id:routing-group-legs")).toBe(true);
+});
+
+test("createLiveProportionsAdapter preserves identical stepMounting references across polls and opens mounting modal stably", async () => {
+  const store = createMockStore();
+  let status: "WaitingForMovement" | "Recording" | "Done" = "WaitingForMovement";
+  const proportions = createLiveProportionsAdapter({
+    store,
+    getUserProportions: () => ({
+      eyeHeightMetres: 1.56,
+      standingHeightMetres: 1.69,
+      customProportions: false,
+      measurements: [{ bone: "HIP", metres: 0.1, minMetres: 0.05, maxMetres: 0.25 }],
+      heightCalibration: null,
+      stepMounting: { status, attemptId: 1 },
+    }),
+    setUserHeight: async () => ({}),
+    cancelHeightCalibration: async () => ({}),
+    cancelStepMounting: async () => ({}),
+    setBoneProportions: async () => ({}),
+  });
+
+  proportions.refresh();
+  const first = proportions.stepMounting();
+  proportions.refresh();
+  expect(proportions.stepMounting()).toBe(first);
+
+  status = "Recording";
+  proportions.refresh();
+  expect(proportions.stepMounting()?.status).toBe("Recording");
+  expect(proportions.stepMounting()?.attemptId).toBe(1);
+
+  proportions.dispose();
+  store.dispose();
+
+  const app = await open("../../App.tsx", { width: 1280, height: 800, platform: "linux" });
+  await app.waitFor("id:home-reset-strip");
+  expect(app.shows("id:reset-full")).toBe(true);
+  expect(app.shows("id:reset-yaw")).toBe(true);
+  expect(app.shows("id:reset-mounting")).toBe(true);
+
+  await app.press("id:mounting-method-gear");
+  await app.waitFor("id:mounting-modal-select-step");
+  expect(app.shows("id:mounting-modal-select-pose")).toBe(true);
+  expect(app.shows("id:mounting-modal-select-manual")).toBe(true);
 });

@@ -3,14 +3,20 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use slimevr_domain::{
-    ActiveStatus, Bone, ChannelIndex, Command, HardwareTrackerId, IngressEvent, LiveChannel, Point,
-    PoseTime, RawRotation, RawSample, ResetKind, Rotation, SensorSpace, SessionId,
+    ActiveStatus, BONE_COUNT, Bone, ChannelIndex, Command, HardwareTrackerId, IngressEvent,
+    LiveChannel, Point, PoseTime, ROUTE_DRIVER, ROUTE_VMC, ROUTE_VRCHAT, RawRotation, RawSample,
+    ResetKind, Rotation, RoutingOutput as StateRoutingOutput, SensorSpace, SessionId,
     TrackerHardwareMeta, TrackerIdentity, TrackerStatus, Vector, WorldSpace,
 };
 use slimevr_protocol::solarxr::{
-    self, AddTrackerStatus, BoneMask, DriverIncoming, DriverMessage, DriverOutgoing, DriverRequest,
-    FeedRequest, HandshakeStatus, Request, Requests, ResetStatus, ResetType, Response, RpcResponse,
-    TrackerData, WireVersion,
+    self, AddTrackerStatus, BoneMask, BoneRouteData, BoneRoutingSettingsData, DriverIncoming,
+    DriverMessage, DriverOutgoing, DriverRequest, FeedRequest, HandshakeStatus, Request, Requests,
+    ResetStatus, ResetType, Response, RoutingOutput, RoutingOutputState, RoutingOutputStatusData,
+    RpcResponse, TrackerData, WireVersion,
+};
+use slimevr_state::{
+    DRIVER_SUPPORTED_BONES, OVERRIDABLE_BONES, VMC_SUPPORTED_BONES, VRC_OSC_SUPPORTED_BONES,
+    required_bones,
 };
 
 use crate::{EngineHandle, IngressPort};
@@ -23,30 +29,147 @@ pub(crate) struct Session {
 
 impl Session {
     pub(crate) fn handle_bundle(&mut self, payload: &[u8], engine: &EngineHandle) -> Vec<u8> {
+        let driver_connected = engine.calibration_status().driver_connected;
+        self.handle_bundle_with_driver(payload, engine, driver_connected)
+    }
+
+    pub(crate) fn handle_bundle_with_driver(
+        &mut self,
+        payload: &[u8],
+        engine: &EngineHandle,
+        driver_connected: bool,
+    ) -> Vec<u8> {
         match solarxr::wire_version(payload) {
             Ok(Some(version)) => {
                 self.version = version;
-                handle_bundle(payload, engine)
+                let Ok(requests) = solarxr::decode_requests(payload) else {
+                    return Vec::new();
+                };
+                dispatch(requests, engine, version, driver_connected)
             }
             Ok(None) if self.version == WireVersion::Legacy => {
                 let Ok(requests) = solarxr::decode_requests(payload) else {
                     return Vec::new();
                 };
-                dispatch(requests, engine, self.version)
+                dispatch(requests, engine, self.version, driver_connected)
             }
-            Ok(None) => handle_bundle(payload, engine),
+            Ok(None) => {
+                let Ok(requests) = solarxr::decode_requests(payload) else {
+                    return Vec::new();
+                };
+                let version = requests.version.unwrap_or_default();
+                dispatch(requests, engine, version, driver_connected)
+            }
             Err(_) => Vec::new(),
         }
     }
 }
 
 /// Handles a standalone bundle, using the rewrite schema if it has no RPC header.
+#[allow(dead_code, reason = "stateless helper retained for bundle unit tests")]
 pub(crate) fn handle_bundle(payload: &[u8], engine: &EngineHandle) -> Vec<u8> {
     let Ok(requests) = solarxr::decode_requests(payload) else {
         return Vec::new();
     };
     let version = requests.version.unwrap_or_default();
-    dispatch(requests, engine, version)
+    let driver_connected = engine.calibration_status().driver_connected;
+    dispatch(requests, engine, version, driver_connected)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct OwnedBoneRouting {
+    automatic: bool,
+    route_masks: [u8; BONE_COUNT],
+    driver_state: RoutingOutputState,
+    vrc_state: RoutingOutputState,
+    vmc_state: RoutingOutputState,
+}
+
+impl OwnedBoneRouting {
+    fn capture(engine: &EngineHandle, driver_connected: bool) -> Self {
+        let snapshot = engine.persistent_snapshot();
+        let settings = snapshot.settings();
+        let driver_enabled = settings.driver_enabled();
+        let vrc_enabled = settings.vrchat_osc_enabled();
+        let vmc_enabled = settings.vmc_enabled();
+        let driver_active = driver_enabled && driver_connected;
+        let tracked = engine.calibration_status().tracked_physical_bones;
+        let route_masks =
+            settings.effective_routes(tracked, driver_active, vrc_enabled, vmc_enabled);
+        Self {
+            automatic: settings.automatic_routing(),
+            route_masks,
+            driver_state: if !driver_enabled {
+                RoutingOutputState::Inactive
+            } else if driver_connected {
+                RoutingOutputState::Active
+            } else {
+                RoutingOutputState::Enabled
+            },
+            vrc_state: if vrc_enabled {
+                RoutingOutputState::Enabled
+            } else {
+                RoutingOutputState::Inactive
+            },
+            vmc_state: if vmc_enabled {
+                RoutingOutputState::Enabled
+            } else {
+                RoutingOutputState::Inactive
+            },
+        }
+    }
+
+    fn route_entries(&self) -> Vec<(Bone, Vec<RoutingOutput>)> {
+        Bone::ALL
+            .into_iter()
+            .filter_map(|bone| {
+                let mask = self.route_masks[bone.index()];
+                if mask == 0 {
+                    return None;
+                }
+                let mut outs = Vec::with_capacity(3);
+                if mask & ROUTE_DRIVER != 0 {
+                    outs.push(RoutingOutput::Driver);
+                }
+                if mask & ROUTE_VRCHAT != 0 {
+                    outs.push(RoutingOutput::VrcOsc);
+                }
+                if mask & ROUTE_VMC != 0 {
+                    outs.push(RoutingOutput::Vmc);
+                }
+                Some((bone, outs))
+            })
+            .collect()
+    }
+
+    fn outputs(&self) -> [RoutingOutputStatusData<'static>; 3] {
+        [
+            RoutingOutputStatusData {
+                output: RoutingOutput::Driver,
+                accepts_bones: DRIVER_SUPPORTED_BONES,
+                requires_bones: required_bones(StateRoutingOutput::Driver),
+                conflicting_outputs: &[RoutingOutput::VrcOsc],
+                state: self.driver_state,
+                overridable_bones: OVERRIDABLE_BONES,
+            },
+            RoutingOutputStatusData {
+                output: RoutingOutput::VrcOsc,
+                accepts_bones: VRC_OSC_SUPPORTED_BONES,
+                requires_bones: required_bones(StateRoutingOutput::VrChat),
+                conflicting_outputs: &[RoutingOutput::Driver],
+                state: self.vrc_state,
+                overridable_bones: &[],
+            },
+            RoutingOutputStatusData {
+                output: RoutingOutput::Vmc,
+                accepts_bones: VMC_SUPPORTED_BONES,
+                requires_bones: required_bones(StateRoutingOutput::Vmc),
+                conflicting_outputs: &[],
+                state: self.vmc_state,
+                overridable_bones: &[],
+            },
+        ]
+    }
 }
 
 const MIN_VELOCITY_WINDOW: Duration = Duration::from_millis(20);
@@ -143,6 +266,7 @@ pub(crate) struct DriverPeer {
     trackers: HashMap<u16, DriverTrackerState>,
     tracker_by_hw: HashMap<Box<str>, u16>,
     last_bone_battery: HashMap<Bone, (u8, bool)>,
+    last_routing: Option<OwnedBoneRouting>,
 }
 
 impl DriverPeer {
@@ -158,6 +282,7 @@ impl DriverPeer {
             trackers: HashMap::new(),
             tracker_by_hw: HashMap::new(),
             last_bone_battery: HashMap::new(),
+            last_routing: None,
         }
     }
 
@@ -178,6 +303,7 @@ impl DriverPeer {
             return Vec::new();
         }
         self.announced_available = false;
+        self.last_routing = None;
         if self.driver_name.take().is_some() {
             self.bone_mask = None;
             self.close_session();
@@ -248,6 +374,7 @@ impl DriverPeer {
                         self.bone_mask = bone_mask;
                         self.last_pose_seq = 0;
                         self.last_bone_battery.clear();
+                        self.last_routing = None;
                         HandshakeStatus::Accepted
                     };
                     replies.push(DriverOutgoing {
@@ -436,7 +563,7 @@ impl DriverPeer {
         solarxr::encode_driver_messages(&replies)
     }
 
-    /// Pushes `SkeletonUpdate` and changed `BoneBatteryUpdate` frames when a driver is active.
+    /// Pushes `BoneRoutingSettingsResponse`, `SkeletonUpdate`, and changed `BoneBatteryUpdate` frames when a driver is active.
     pub(crate) fn poll_outgoing(&mut self, engine: &EngineHandle) -> Vec<u8> {
         let settings = engine.persistent_snapshot();
         let enabled = settings.settings().driver_enabled();
@@ -448,11 +575,38 @@ impl DriverPeer {
         else {
             return Vec::new();
         };
+        let routing = OwnedBoneRouting::capture(engine, true);
+        let routing_changed = self.last_routing.as_ref() != Some(&routing);
+        if routing_changed {
+            self.last_routing = Some(routing.clone());
+        }
         let mask = if settings.settings().driver_send_velocity() {
             raw_mask
         } else {
             raw_mask.without_velocity()
         };
+        let route_entries = routing_changed.then(|| routing.route_entries());
+        let route_refs: Vec<BoneRouteData<'_>> = route_entries
+            .as_ref()
+            .map(|entries| {
+                entries
+                    .iter()
+                    .map(|(bone, outs)| BoneRouteData {
+                        bone: *bone,
+                        outputs: outs.as_slice(),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let outputs = routing.outputs();
+        let routing_rpc = routing_changed.then(|| RpcResponse {
+            reply_to: None,
+            message: Response::BoneRoutingSettings(BoneRoutingSettingsData {
+                automatic: routing.automatic,
+                routes: &route_refs,
+                outputs: &outputs,
+            }),
+        });
         let mut battery_updates = Vec::new();
         let frame = engine.with_latest_pose(|pose| {
             let pose = pose?;
@@ -477,9 +631,19 @@ impl DriverPeer {
                     },
                 });
             }
-            Some(solarxr::encode_driver_messages(&outgoing))
+            Some(if let Some(rpc_msg) = routing_rpc {
+                solarxr::encode_driver_bundle(WireVersion::Rewrite, &[rpc_msg], &outgoing)
+            } else {
+                solarxr::encode_driver_messages(&outgoing)
+            })
         });
-        frame.unwrap_or_default()
+        if let Some(bytes) = frame {
+            return bytes;
+        }
+        if let Some(rpc_msg) = routing_rpc {
+            return solarxr::encode_driver_bundle(WireVersion::Rewrite, &[rpc_msg], &[]);
+        }
+        Vec::new()
     }
 
     fn close_session(&mut self) {
@@ -653,7 +817,37 @@ fn collect_bone_batteries(
     }
 }
 
-fn dispatch(requests: Requests<'_>, engine: &EngineHandle, version: WireVersion) -> Vec<u8> {
+fn dispatch(
+    requests: Requests<'_>,
+    engine: &EngineHandle,
+    version: WireVersion,
+    driver_connected: bool,
+) -> Vec<u8> {
+    let routing_data = requests
+        .rpc
+        .iter()
+        .any(|request| matches!(request.message, Request::BoneRoutingSettings))
+        .then(|| {
+            let captured = OwnedBoneRouting::capture(engine, driver_connected);
+            let entries = captured.route_entries();
+            (captured, entries)
+        });
+    let route_refs: Vec<BoneRouteData<'_>> = routing_data
+        .as_ref()
+        .map(|(_, entries)| {
+            entries
+                .iter()
+                .map(|(bone, outs)| BoneRouteData {
+                    bone: *bone,
+                    outputs: outs.as_slice(),
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let routing_outputs = routing_data
+        .as_ref()
+        .map(|(captured, _)| captured.outputs());
+
     let mut replies = Vec::with_capacity(requests.rpc.len());
     for request in requests.rpc {
         let message = match request.message {
@@ -705,6 +899,19 @@ fn dispatch(requests: Requests<'_>, engine: &EngineHandle, version: WireVersion)
                 continue;
             }
             Request::StatusSystem => Response::StatusSystem,
+            Request::BoneRoutingSettings => {
+                let Some((captured, _)) = routing_data.as_ref() else {
+                    continue;
+                };
+                let Some(outputs) = routing_outputs.as_ref() else {
+                    continue;
+                };
+                Response::BoneRoutingSettings(BoneRoutingSettingsData {
+                    automatic: captured.automatic,
+                    routes: &route_refs,
+                    outputs,
+                })
+            }
             _ => continue,
         };
         replies.push(RpcResponse {

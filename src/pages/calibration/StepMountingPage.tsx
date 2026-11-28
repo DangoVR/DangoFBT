@@ -34,24 +34,28 @@ function isRunning(status: StepMountingState["status"] | undefined) {
   return status === "WaitingForMovement" || status === "Recording" || status === "Processing";
 }
 
-function StepMountingProgress(props: { state: StepMountingState; t: Translate }) {
-  const progress = () => props.state.status in progressByStatus
-    ? progressByStatus[props.state.status as keyof typeof progressByStatus]
-    : null;
+function StepMountingProgress(props: { state: StepMountingState | (() => StepMountingState); t: Translate }) {
+  const current = () => (typeof props.state === "function" ? props.state() : props.state);
+  const progress = () => {
+    const status = current().status;
+    return status in progressByStatus
+      ? progressByStatus[status as keyof typeof progressByStatus]
+      : null;
+  };
 
   function message() {
-    const status = props.state.status;
+    const status = current().status;
     if (status === "None") return null;
     if (status === "Canceled") return props.t("calibration-mounting-step_canceled");
     return props.t(statusText[status]);
   }
 
   return (
-    <View class="gap-2">
+    <View class="min-h-14 gap-2">
       <If when={progress() !== null}>
         <Progress value={progress() ?? 0} accessibilityLabel={props.t("step_mounting-title")} />
       </If>
-      <Text accessibilityLiveRegion="polite" class={props.state.status.startsWith("Error") ? "text-destructive" : "text-foreground"}>{message()}</Text>
+      <Text accessibilityLiveRegion="polite" class={current().status.startsWith("Error") ? "text-destructive" : "text-foreground"}>{message()}</Text>
     </View>
   );
 }
@@ -132,19 +136,26 @@ export interface StepMountingProgressModalProps {
 export function StepMountingProgressModal(props: StepMountingProgressModalProps) {
   const action = createCalibrationAction();
   const dismissed = signal<string | null>(null);
+  let lastRunKey: string | null = null;
   const running = computed(() => isRunning(props.state?.status));
   const dismissible = () => !running() || !props.onCancel;
   const outcome = () => props.state ? `${props.state.attemptId ?? ""}:${running() ? "running" : props.state.status}` : null;
   const open = () => props.state != null && props.state.status !== "None" && props.state.status !== "Canceled" && outcome() !== dismissed();
 
   effect(() => {
-    if (!running()) dismissed.set(null);
+    const state = props.state;
+    const runKey = state && isRunning(state.status) ? `${state.attemptId ?? ""}` : null;
+    if (runKey !== null && runKey !== lastRunKey) {
+      dismissed.set(null);
+    }
+    lastRunKey = runKey;
     action.error.set(null);
   });
 
   return (
     <Dialog
       open={open()}
+      animation="fade"
       closeOnEscape={dismissible() && !action.busy()}
       closeOnBackdropPress={dismissible() && !action.busy()}
       onOpenChange={(event) => { if (!event.open && dismissible() && !action.busy()) dismissed.set(outcome()); }}
@@ -153,8 +164,8 @@ export function StepMountingProgressModal(props: StepMountingProgressModalProps)
     >
       <View class="gap-4">
         <Text role="header" class="text-lg font-semibold text-foreground">{props.t("step_mounting-title")}</Text>
-        <If when={props.state}>
-          {(state) => <StepMountingProgress state={state()} t={props.t} />}
+        <If when={props.state != null}>
+          <StepMountingProgress state={() => props.state!} t={props.t} />
         </If>
         <CalibrationError message={action.error()} />
         <View class="flex-row flex-wrap justify-end gap-2">

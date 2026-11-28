@@ -795,28 +795,29 @@ export function App(props: AppProps) {
             store={store}
             router={router}
             motionActive={() => windowVisible()}
-            defaultLayout={settings?.values?.()?.homeLayout}
+            defaultLayout={() => settings?.values?.()?.homeLayout}
             onLayoutChange={settings?.set
               ? (layout) => { void settings.set!("homeLayout", layout, store.profileEpoch()); }
               : undefined}
-            trackerDisplay={settings?.values?.()?.trackerDisplay}
-            columns={homeColumns()}
-            showBatteryVoltage={settings?.values?.()?.showBatteryVoltage !== false}
-            showNumericSignal={settings?.values?.()?.showNumericSignal !== false}
-            preciseRotation={settings?.values?.()?.developerMode === true}
+            trackerDisplay={() => settings?.values?.()?.trackerDisplay}
+            columns={homeColumns}
+            showBatteryVoltage={() => settings?.values?.()?.showBatteryVoltage !== false}
+            showNumericSignal={() => settings?.values?.()?.showNumericSignal !== false}
+            preciseRotation={() => settings?.values?.()?.developerMode === true}
             trackerWarningFor={homeTrackerWarningFor}
-            resetMountingFeet={settings?.values?.()?.resetMountingFeet === true}
-            mountingMethod={settings?.values?.()?.mountingMethod ?? "unknown"}
+            resetMountingFeet={() => settings?.values?.()?.resetMountingFeet === true}
+            mountingMethod={() => settings?.values?.()?.mountingMethod ?? "unknown"}
             onSelectMountingMethod={settings?.set
               ? (method) => settings.set!("mountingMethod", method, store.profileEpoch())
               : undefined}
             homeSettingsSlot={settings
               ? () => <HomeSettings store={store} settings={settings} />
               : undefined}
-            dongleNames={dongleNames()}
-            pendingWifiDevices={pendingWifi()}
+            dongleNames={dongleNames}
+            pendingWifiDevices={pendingWifi}
             onWifiDeviceDecision={handleWifiDecision}
             trackerDetails={homeTrackerDetails}
+            audio={audio}
           />
         );
       case "/vr-mode":

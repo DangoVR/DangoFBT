@@ -24,10 +24,11 @@ export type DialogProps = Omit<BaseDialogProps, "backdropClass" | "backdropStyle
 /** A centred modal with NSH's native focus, dismissal and presentation. */
 export function Dialog(props: DialogProps) {
   const [own, rest] = split(props, ["class", "animation", "children"]);
+  const hasMaxWidth = /\bmax-w-/.test(own.class ?? "");
   return (
     <BaseDialog
       {...rest}
-      class={`m-auto w-[90%] max-w-sm gap-3 p-4 ${popupSurface} ${own.class ?? ""}`}
+      class={`m-auto w-[90%] ${hasMaxWidth ? "" : "max-w-sm "}gap-3 p-4 ${popupSurface} ${own.class ?? ""}`}
       backdropClass={backdrop}
       animation={reduceMotion() && own.animation !== "none" ? "fade" : own.animation ?? "slide"}
     >

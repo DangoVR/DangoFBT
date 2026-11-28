@@ -1,4 +1,5 @@
-import { computed, LayoutAnimation, reduceMotion, Scroll, signal, Text, View, type JSX } from "nsh";
+import { cleanup, computed, LayoutAnimation, reduceMotion, Scroll, signal, Text, View, type JSX } from "nsh";
+import type { ResetSoundType } from "../../desktop/audio";
 import type { AppRouter, Bone, EngineStore, TrackerKeyId, TrackerSummary } from "../../store";
 import { Badge, Button, Card, CardTitle, Dialog, Icon, IconButton, Tooltip, type IconName } from "../../ui";
 import type { TrackerDetailsLookup } from "./TrackerCard";
@@ -26,42 +27,58 @@ export interface WifiDeviceDecision {
   readonly decision: "accept" | "ignore";
 }
 
+export type MaybeAccessor<T> = T | (() => T);
+
+function readProp<T>(value: MaybeAccessor<T>): T {
+  return typeof value === "function" ? (value as () => T)() : value;
+}
+
+export interface HomeResetAudio {
+  playResetInit(kind: ResetSoundType): void;
+  playResetTick(kind: ResetSoundType, second: number): void;
+  playResetEnd(kind: ResetSoundType): void;
+}
+
 export interface HomePageProps {
   store: EngineStore;
   router: AppRouter;
   /** Default card/table layout from Settings (`settings.values?.()?.homeLayout`). */
-  defaultLayout?: TrackerLayout;
+  defaultLayout?: MaybeAccessor<TrackerLayout | undefined>;
   /** Persists card/table layout toggles back to UI preferences. */
   onLayoutChange?: (layout: TrackerLayout) => void;
   /** Whether to include trackers that have not been assigned to a bone. */
-  trackerDisplay?: "assigned" | "all";
+  trackerDisplay?: MaybeAccessor<"assigned" | "all" | undefined>;
   /** Visible columns in the Home trackers table. */
-  columns?: Partial<HomeTableColumns>;
+  columns?: MaybeAccessor<Partial<HomeTableColumns> | undefined>;
   /** Whether to display battery voltage alongside battery percentage. */
-  showBatteryVoltage?: boolean;
+  showBatteryVoltage?: MaybeAccessor<boolean | undefined>;
   /** Whether to display numeric RSSI/ping alongside packet loss. */
-  showNumericSignal?: boolean;
+  showNumericSignal?: MaybeAccessor<boolean | undefined>;
   /** Whether to show fractional degrees in the rotation column (developer mode). */
-  preciseRotation?: boolean;
+  preciseRotation?: MaybeAccessor<boolean | undefined>;
   /** Checklist warning highlight lookup for individual trackers. */
   trackerWarningFor?: (key: TrackerKeyId) => import("../../store").TrackerChecklistWarning | undefined;
   /** Whether body mounting calibration also includes feet (hides separate Feet button when true). */
-  resetMountingFeet?: boolean;
+  resetMountingFeet?: MaybeAccessor<boolean | undefined>;
   /** Currently selected mounting calibration method. */
-  mountingMethod?: "unknown" | "step" | "pose" | "manual";
+  mountingMethod?: MaybeAccessor<"unknown" | "step" | "pose" | "manual" | undefined>;
   /** Persists the user's chosen mounting method from the Home modal. */
   onSelectMountingMethod?: (method: "step" | "pose" | "manual") => Promise<unknown> | void;
   /** Renders the Home Settings modal body when clicking the top-right layout icon. */
   homeSettingsSlot?: () => JSX.Element;
   /** Custom dongle names keyed by dongle ID. */
-  dongleNames?: Readonly<Record<string, string | null | undefined>>;
+  dongleNames?: MaybeAccessor<Readonly<Record<string, string | null | undefined>> | undefined>;
   /** Reactive inventory of Wi-Fi devices waiting for an explicit decision. */
-  pendingWifiDevices?: readonly PendingWifiDevice[];
+  pendingWifiDevices?: MaybeAccessor<readonly PendingWifiDevice[] | undefined>;
   onWifiDeviceDecision?: (event: WifiDeviceDecision) => Promise<unknown> | void;
   /** Custom names and receiver associations from the device inventory. */
   trackerDetails?: TrackerDetailsLookup;
   /** Whether the window surface is visible so motion highlights & background samplers pause when minimized. */
   motionActive?: () => boolean;
+  /** Desktop audio cue player for reset countdowns and completions. */
+  audio?: HomeResetAudio;
+  /** Optional countdown duration overrides in milliseconds (defaults match upstream 3s Full/Mounting, 0s Yaw). */
+  resetDelaysMs?: () => Partial<Record<"full" | "yaw" | "mounting", number>>;
 }
 
 function transportOf(tracker: TrackerSummary): Transport {
@@ -143,14 +160,36 @@ const MOUNTING_CARDS: readonly { id: MountingChoice; icon: IconName; recommended
   { id: "manual", icon: "sliders" },
 ];
 
-function ResetStrip(props: Pick<HomePageProps, "store" | "router" | "resetMountingFeet" | "mountingMethod" | "onSelectMountingMethod">) {
+function resetSoundOf(kind: HomeReset): ResetSoundType | null {
+  switch (kind) {
+    case "Full": return "full";
+    case "Yaw": return "yaw";
+    case "MountingPose":
+    case "MountingFeet": return "mounting";
+    case "MountingStep": return null;
+  }
+}
+
+function ResetStrip(props: Pick<HomePageProps, "store" | "router" | "resetMountingFeet" | "mountingMethod" | "onSelectMountingMethod" | "audio" | "resetDelaysMs">) {
   const pending = signal<HomeReset | null>(null);
+  const counting = signal<{ kind: HomeReset; secondsLeft: number } | null>(null);
+  const finished = signal<HomeReset | null>(null);
   const error = signal<string | null>(null);
   const methodModalOpen = signal(false);
   const triggerAfterPick = signal(false);
   const localMethod = signal<MountingChoice | null>(null);
-  const activeMethod = () => localMethod() ?? props.mountingMethod ?? "unknown";
+  let countdownTimer: ReturnType<typeof setInterval> | null = null;
+  let finishTimer: ReturnType<typeof setTimeout> | null = null;
+  let disposed = false;
+
+  const activeMethod = () => localMethod() ?? readProp(props.mountingMethod) ?? "unknown";
   const drift = () => props.store.t("toolbar-drift_reset");
+  const hasAssignedTrackers = computed(() => {
+    for (const key of props.store.trackerKeys()) {
+      if (props.store.tracker(key)?.assignedBone != null) return true;
+    }
+    return false;
+  });
   const hasFeetTrackers = computed(() => {
     for (const key of props.store.trackerKeys()) {
       const bone = props.store.tracker(key)?.assignedBone;
@@ -158,9 +197,49 @@ function ResetStrip(props: Pick<HomePageProps, "store" | "router" | "resetMounti
     }
     return false;
   });
-  const showFeetButton = () => activeMethod() === "pose" && !props.resetMountingFeet && hasFeetTrackers();
+  const showFeetButton = () => activeMethod() === "pose" && !readProp(props.resetMountingFeet) && hasFeetTrackers();
 
-  async function reset(kind: HomeReset) {
+  function clearCountdown() {
+    if (countdownTimer !== null) {
+      clearInterval(countdownTimer);
+      countdownTimer = null;
+    }
+    counting.set(null);
+  }
+
+  function markFinished(kind: HomeReset) {
+    if (finishTimer !== null) clearTimeout(finishTimer);
+    finished.set(kind);
+    finishTimer = setTimeout(() => {
+      finishTimer = null;
+      if (!disposed) finished.set(null);
+    }, 2_000);
+  }
+
+  cleanup(() => {
+    disposed = true;
+    clearCountdown();
+    if (finishTimer !== null) {
+      clearTimeout(finishTimer);
+      finishTimer = null;
+    }
+  });
+
+  function formatResetError(kind: HomeReset, cause: unknown): string {
+    const raw = cause instanceof Error ? cause.message : String(cause);
+    if (raw.includes("full reset required")) {
+      return props.store.t(kind === "Yaw" ? "reset-error-yaw-need_full_reset" : "reset-error-mounting-need_full_reset");
+    }
+    if (raw.includes("no active trackers")) {
+      return props.store.t("reset-error-no_trackers");
+    }
+    if (raw.includes("positional head tracker required")) {
+      return props.store.t("reset-error-need_positional_head");
+    }
+    return raw;
+  }
+
+  async function executeReset(kind: HomeReset, soundType: ResetSoundType | null) {
     if (pending() !== null) return;
     pending.set(kind);
     error.set(null);
@@ -170,18 +249,70 @@ function ResetStrip(props: Pick<HomePageProps, "store" | "router" | "resetMounti
       } else {
         await props.store.requestReset({ kind });
       }
+      if (soundType) props.audio?.playResetEnd(soundType);
+      markFinished(kind);
     } catch (cause) {
-      error.set(cause instanceof Error ? cause.message : String(cause));
+      error.set(formatResetError(kind, cause));
     } finally {
       pending.set(null);
     }
   }
 
+  function delayMsFor(kind: HomeReset): number {
+    const overrides = props.resetDelaysMs?.();
+    switch (kind) {
+      case "Full": return Math.max(0, overrides?.full ?? 3_000);
+      case "Yaw": return Math.max(0, overrides?.yaw ?? 0);
+      case "MountingPose":
+      case "MountingFeet": return Math.max(0, overrides?.mounting ?? 3_000);
+      case "MountingStep": return 0;
+    }
+  }
+
+  function reset(kind: HomeReset) {
+    if (pending() !== null) return;
+    if (counting()?.kind === kind) {
+      clearCountdown();
+      return;
+    }
+    clearCountdown();
+    if (!hasAssignedTrackers()) {
+      error.set(props.store.t("reset-error-no_trackers"));
+      return;
+    }
+    const soundType = resetSoundOf(kind);
+    const delayMs = delayMsFor(kind);
+    if (delayMs > 0) {
+      const totalSeconds = Math.max(1, Math.ceil(delayMs / 1000));
+      error.set(null);
+      counting.set({ kind, secondsLeft: totalSeconds });
+      if (soundType) props.audio?.playResetInit(soundType);
+      let elapsedSec = 0;
+      countdownTimer = setInterval(() => {
+        if (disposed) {
+          clearCountdown();
+          return;
+        }
+        elapsedSec += 1;
+        const remainingSec = totalSeconds - elapsedSec;
+        if (remainingSec > 0) {
+          if (soundType) props.audio?.playResetTick(soundType, elapsedSec);
+          counting.set({ kind, secondsLeft: remainingSec });
+        } else {
+          clearCountdown();
+          void executeReset(kind, soundType);
+        }
+      }, 1000);
+      return;
+    }
+    void executeReset(kind, soundType);
+  }
+
   function runMounting(method: MountingChoice) {
     if (method === "step") {
-      void reset("MountingStep");
+      reset("MountingStep");
     } else if (method === "pose") {
-      void reset("MountingPose");
+      reset("MountingPose");
     } else {
       props.router.navigate("/onboarding/mounting/manual");
     }
@@ -211,6 +342,7 @@ function ResetStrip(props: Pick<HomePageProps, "store" | "router" | "resetMounti
     if (shouldTrigger) runMounting(method);
   }
 
+  const primaryMountingKind = (): HomeReset => activeMethod() === "step" ? "MountingStep" : "MountingPose";
   const primaryMountingIcon = (): IconName => {
     switch (activeMethod()) {
       case "step": return "activity";
@@ -224,6 +356,30 @@ function ResetStrip(props: Pick<HomePageProps, "store" | "router" | "resetMounti
       ? props.store.t("toolbar-mounting_calibration-pick_method")
       : props.store.t("toolbar-mounting_calibration-default");
 
+  const buttonClass = (kind: HomeReset) => {
+    const tone = finished() === kind
+      ? "border-2 border-success"
+      : counting()?.kind === kind
+        ? "border-2 border-ring"
+        : "border border-border/70";
+    return `min-h-14 min-w-0 flex-1 rounded-lg ${tone}`;
+  };
+
+  const buttonDisabled = (kind: HomeReset) => {
+    if (!hasAssignedTrackers()) return true;
+    if (pending() != null) return true;
+    const activeCount = counting();
+    return activeCount !== null && activeCount.kind !== kind;
+  };
+
+  const primaryMountingDisabled = () => {
+    if (activeMethod() === "unknown") return pending() != null || counting() != null;
+    if (activeMethod() === "manual") return false;
+    return buttonDisabled(primaryMountingKind());
+  };
+
+  const compactModal = () => props.router.breakpoints().compactShell;
+
   return (
     <View testID="home-reset-strip" class="gap-2">
       <View class="flex-row items-end gap-2">
@@ -236,12 +392,20 @@ function ResetStrip(props: Pick<HomePageProps, "store" | "router" | "resetMounti
               {(action) => (
                 <Button
                   testID={`reset-${action().id}`}
-                  variant="secondary" size="sm" class="min-h-14 min-w-0 flex-1 rounded-lg"
+                  variant="card" size="sm" class={buttonClass(action().kind)}
                   accessibilityLabel={props.store.t(action().label)}
-                  icon={action().icon} busy={pending() === action().kind} disabled={pending() != null}
-                  onPress={() => { void reset(action().kind); }}
+                  icon={counting()?.kind === action().kind ? undefined : action().icon}
+                  busy={pending() === action().kind}
+                  disabled={buttonDisabled(action().kind)}
+                  tooltip={!hasAssignedTrackers() ? <Tooltip label={props.store.t("reset-error-no_trackers")} /> : undefined}
+                  onPress={() => reset(action().kind)}
                 >
-                  <Text class="text-center text-sm font-semibold">{props.store.t(action().label)}</Text>
+                  <If
+                    when={counting()?.kind === action().kind}
+                    else={<Text class="text-center text-sm font-semibold">{props.store.t(action().label)}</Text>}
+                  >
+                    <Text class="text-center text-base font-bold tabular-nums text-foreground">{`${counting()?.secondsLeft ?? 0}s`}</Text>
+                  </If>
                 </Button>
               )}
             </Each>
@@ -263,24 +427,40 @@ function ResetStrip(props: Pick<HomePageProps, "store" | "router" | "resetMounti
           <View class="flex-row gap-2">
             <Button
               testID="reset-mounting"
-              variant="secondary" size="sm" class="min-h-14 min-w-0 flex-1 rounded-lg"
+              variant="card" size="sm" class={buttonClass(primaryMountingKind())}
               accessibilityLabel={props.store.t("reset-mounting")}
-              icon={primaryMountingIcon()}
+              icon={counting()?.kind === primaryMountingKind() ? undefined : primaryMountingIcon()}
               busy={pending() === "MountingPose" || pending() === "MountingStep"}
-              disabled={pending() != null}
+              disabled={primaryMountingDisabled()}
+              tooltip={activeMethod() !== "unknown" && activeMethod() !== "manual" && !hasAssignedTrackers()
+                ? <Tooltip label={props.store.t("reset-error-no_trackers")} />
+                : undefined}
               onPress={onPrimaryMountingPress}
             >
-              <Text class="text-center text-sm font-semibold">{primaryMountingLabel()}</Text>
+              <If
+                when={counting()?.kind === primaryMountingKind()}
+                else={<Text class="text-center text-sm font-semibold">{primaryMountingLabel()}</Text>}
+              >
+                <Text class="text-center text-base font-bold tabular-nums text-foreground">{`${counting()?.secondsLeft ?? 0}s`}</Text>
+              </If>
             </Button>
             <If when={showFeetButton()}>
               <Button
                 testID="reset-mounting-feet"
-                variant="secondary" size="sm" class="min-h-14 min-w-0 flex-1 rounded-lg"
+                variant="card" size="sm" class={buttonClass("MountingFeet")}
                 accessibilityLabel={props.store.t("toolbar-mounting_calibration-feet")}
-                icon="bone" busy={pending() === "MountingFeet"} disabled={pending() != null}
-                onPress={() => { void reset("MountingFeet"); }}
+                icon={counting()?.kind === "MountingFeet" ? undefined : "bone"}
+                busy={pending() === "MountingFeet"}
+                disabled={buttonDisabled("MountingFeet")}
+                tooltip={!hasAssignedTrackers() ? <Tooltip label={props.store.t("reset-error-no_trackers")} /> : undefined}
+                onPress={() => reset("MountingFeet")}
               >
-                <Text class="text-center text-sm font-semibold">{props.store.t("toolbar-mounting_calibration-feet")}</Text>
+                <If
+                  when={counting()?.kind === "MountingFeet"}
+                  else={<Text class="text-center text-sm font-semibold">{props.store.t("toolbar-mounting_calibration-feet")}</Text>}
+                >
+                  <Text class="text-center text-base font-bold tabular-nums text-foreground">{`${counting()?.secondsLeft ?? 0}s`}</Text>
+                </If>
               </Button>
             </If>
           </View>
@@ -290,6 +470,7 @@ function ResetStrip(props: Pick<HomePageProps, "store" | "router" | "resetMounti
 
       <Dialog
         class="max-w-4xl"
+        animation="fade"
         open={methodModalOpen()}
         onOpenChange={({ open }) => methodModalOpen.set(open)}
         accessibilityLabel={props.store.t("onboarding-choose_mounting")}
@@ -303,13 +484,13 @@ function ResetStrip(props: Pick<HomePageProps, "store" | "router" | "resetMounti
               {props.store.t("onboarding-choose_mounting-description")}
             </Text>
           </View>
-          <View class="grid grid-cols-1 gap-4 md:grid-cols-3">
+          <View class={compactModal() ? "flex-col gap-3" : "flex-row gap-4"}>
             <Each of={MOUNTING_CARDS} key={(card) => card.id}>
               {(card) => {
                 const selected = () => activeMethod() === card().id || (activeMethod() === "unknown" && !!card().recommended);
                 return (
                   <View
-                    class={`flex-1 justify-between gap-4 rounded-xl border-2 bg-card p-4 ${selected() ? "border-ring" : "border-border"}`}
+                    class={`min-w-0 flex-1 justify-between gap-4 rounded-xl border-2 bg-card p-4 ${selected() ? "border-ring" : "border-border"}`}
                   >
                     <View class="gap-2.5">
                       <If when={card().recommended}>
@@ -349,9 +530,9 @@ function ResetStrip(props: Pick<HomePageProps, "store" | "router" | "resetMounti
 export function HomePage(props: HomePageProps) {
   const layoutOverride = signal<TrackerLayout | null>(null);
   const velocityTracker = createTrackerVelocityTracker(props.store, props.motionActive);
-  const layout = () => layoutOverride() ?? props.defaultLayout ?? "table";
+  const layout = () => layoutOverride() ?? readProp(props.defaultLayout) ?? "table";
   const nextLayoutLabel = () => props.store.t(layout() === "table" ? "settings-home-list-layout-grid" : "settings-home-list-layout-table");
-  const assignedOnly = () => props.trackerDisplay === "assigned";
+  const assignedOnly = () => readProp(props.trackerDisplay) === "assigned";
   const placements = computed<readonly { key: TrackerKeyId; dongleId?: string; transport: Transport }[]>((previous) => {
     const filter = assignedOnly();
     let next: NonNullable<typeof previous>[number][] | undefined;
@@ -373,9 +554,10 @@ export function HomePage(props: HomePageProps) {
     return next ?? (previous?.length === index ? previous : previous?.slice(0, index) ?? []);
   });
   const groups = computed(() => {
+    const customNames = readProp(props.dongleNames);
     const dongles = new Map<string, TrackerGroup & { trackerKeys: TrackerKeyId[] }>();
     const customLabel = (id: string) => {
-      const custom = props.dongleNames?.[id]?.trim();
+      const custom = customNames?.[id]?.trim();
       return custom || props.store.t("home-connection_group-dongle", { id });
     };
     for (const dongle of props.store.dongles()) {
@@ -427,6 +609,8 @@ export function HomePage(props: HomePageProps) {
           resetMountingFeet={props.resetMountingFeet}
           mountingMethod={props.mountingMethod}
           onSelectMountingMethod={props.onSelectMountingMethod}
+          audio={props.audio}
+          resetDelaysMs={props.resetDelaysMs}
         />
         <View class="flex-row items-center gap-2">
           <Text role="header" class="text-sm font-medium text-muted-foreground">{props.store.t("toolbar-assigned_trackers", { count: assigned() })}</Text>
@@ -453,25 +637,25 @@ export function HomePage(props: HomePageProps) {
         <If when={groups().length > 0}>
           <TrackerTable
             store={props.store} router={props.router} groups={groups()} layout={layout()}
-            trackerDetails={props.trackerDetails} columns={props.columns}
-            showBatteryVoltage={props.showBatteryVoltage} showNumericSignal={props.showNumericSignal}
-            preciseRotation={props.preciseRotation}
+            trackerDetails={props.trackerDetails} columns={readProp(props.columns)}
+            showBatteryVoltage={readProp(props.showBatteryVoltage)} showNumericSignal={readProp(props.showNumericSignal)}
+            preciseRotation={readProp(props.preciseRotation)}
             velocityFor={velocityTracker.velocity} warningFor={props.trackerWarningFor}
             active={props.motionActive}
           />
         </If>
-        <If when={(props.pendingWifiDevices?.length ?? 0) > 0}>
+        <If when={(readProp(props.pendingWifiDevices)?.length ?? 0) > 0}>
           <Card testID="pending-wifi" class="gap-2">
             <View class="flex-row items-center gap-2">
               <Icon name="wifi" tone="warning-text" />
-              <CardTitle class="min-w-0 flex-1">{props.store.t("home-new_trackers-count", { count: props.pendingWifiDevices?.length ?? 0 })}</CardTitle>
+              <CardTitle class="min-w-0 flex-1">{props.store.t("home-new_trackers-count", { count: readProp(props.pendingWifiDevices)?.length ?? 0 })}</CardTitle>
             </View>
-            <Each of={props.pendingWifiDevices ?? []} key={(device) => device.id}>
+            <Each of={readProp(props.pendingWifiDevices) ?? []} key={(device) => device.id}>
               {(device) => <PendingWifiRow store={props.store} device={device()} onWifiDeviceDecision={props.onWifiDeviceDecision} />}
             </Each>
           </Card>
         </If>
-        <If when={groups().length === 0 && !props.pendingWifiDevices?.length}>
+        <If when={groups().length === 0 && !readProp(props.pendingWifiDevices)?.length}>
           <View class="items-center gap-3 px-4 py-8">
             <Icon name="tracker" size={48} tone="muted-foreground" />
             <Text role="header" class="text-lg font-semibold text-foreground">

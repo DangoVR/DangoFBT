@@ -22,7 +22,7 @@ export function MainLayout(props: MainLayoutProps) {
   return (
     <View
       testID="main-layout"
-      class="min-h-0 flex-1 bg-background text-foreground pt-[env(safe-area-inset-top)]"
+      class="min-h-0 flex-1 bg-muted text-foreground pt-[env(safe-area-inset-top)]"
       onLayout={({ bounds }) => props.router.setWidth(bounds.size.width)}
     >
       <TopBar
@@ -39,8 +39,8 @@ export function MainLayout(props: MainLayoutProps) {
           <Navbar router={props.router} t={props.store.t} />
         </If>
         <View class={compact()
-          ? "min-h-0 min-w-0 flex-1 bg-card"
-          : "min-h-0 min-w-0 flex-1 overflow-hidden rounded-(--radius) bg-card"}>
+          ? "min-h-0 min-w-0 flex-1 bg-background"
+          : "min-h-0 min-w-0 flex-1 overflow-hidden rounded-(--radius) bg-background"}>
           {props.children}
         </View>
         <If when={!compact() && props.router.route() === "/"}>

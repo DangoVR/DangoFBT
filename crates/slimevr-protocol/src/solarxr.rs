@@ -458,6 +458,7 @@ pub enum Request<'a> {
     StopWifiProvisioning,
     StatusSystem,
     TrackingChecklist,
+    BoneRoutingSettings,
 }
 
 /// A decoded request and the peer's optional transaction identifier.
@@ -676,6 +677,7 @@ pub fn decode_requests(payload: &[u8]) -> Result<Requests<'_>, DecodeError> {
             (WireVersion::Legacy, 33) | (WireVersion::Rewrite, 56) => Request::StopWifiProvisioning,
             (WireVersion::Legacy, 41) => Request::StatusSystem,
             (WireVersion::Legacy, 73) | (WireVersion::Rewrite, 90) => Request::TrackingChecklist,
+            (WireVersion::Rewrite, 111) => Request::BoneRoutingSettings,
             _ => continue,
         };
         requests.rpc.push(RpcRequest {
@@ -776,6 +778,51 @@ pub fn decode_requests(payload: &[u8]) -> Result<Requests<'_>, DecodeError> {
     Ok(requests)
 }
 
+/// Routing destination identifiers matching `solarxr_protocol.routing.RoutingOutput`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum RoutingOutput {
+    Driver = 0,
+    VrcOsc = 1,
+    Vmc = 2,
+}
+
+/// Output lifecycle state matching `solarxr_protocol.routing.RoutingOutputState`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum RoutingOutputState {
+    Unsupported = 0,
+    Inactive = 1,
+    Active = 2,
+    Enabled = 3,
+}
+
+/// Active routing outputs for one skeleton bone (`BoneRoute`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BoneRouteData<'a> {
+    pub bone: Bone,
+    pub outputs: &'a [RoutingOutput],
+}
+
+/// Output capabilities and active status (`RoutingOutputStatus`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RoutingOutputStatusData<'a> {
+    pub output: RoutingOutput,
+    pub accepts_bones: &'a [Bone],
+    pub requires_bones: &'a [Bone],
+    pub conflicting_outputs: &'a [RoutingOutput],
+    pub state: RoutingOutputState,
+    pub overridable_bones: &'a [Bone],
+}
+
+/// Payload for `RpcMessage::BoneRoutingSettingsResponse`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BoneRoutingSettingsData<'a> {
+    pub automatic: bool,
+    pub routes: &'a [BoneRouteData<'a>],
+    pub outputs: &'a [RoutingOutputStatusData<'a>],
+}
+
 /// Responses emitted by the host in the RPC section of a bundle.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Response<'a> {
@@ -786,6 +833,7 @@ pub enum Response<'a> {
         body_parts: &'a [u8],
     },
     StatusSystem,
+    BoneRoutingSettings(BoneRoutingSettingsData<'a>),
 }
 
 /// An RPC response correlated with the incoming transaction identifier.
@@ -809,17 +857,24 @@ pub struct TrackerData<'a> {
     pub adjusted_rotation: Option<[f32; 4]>,
 }
 
-/// Encodes RPC replies and zero or more indexed updates of the same live snapshot.
-pub fn encode_responses<'a>(
+fn encode_rpc_headers(
+    b: &mut FbBuilder,
     version: WireVersion,
     rpc: &[RpcResponse<'_>],
-    feed_indices: &[u8],
-    trackers: impl IntoIterator<Item = TrackerData<'a>>,
-    pose: Option<&PoseFrame>,
-) -> Vec<u8> {
-    let mut b = FbBuilder::new();
-    let rpc: Vec<_> = rpc
-        .iter()
+) -> Vec<usize> {
+    let encode_bones = |b: &mut FbBuilder, bones: &[Bone]| {
+        let bytes: Vec<u8> = bones
+            .iter()
+            .filter_map(|&bone| version.body_part(bone))
+            .collect();
+        Ref(b.byte_vector(&bytes, false))
+    };
+    let encode_outputs = |b: &mut FbBuilder, outputs: &[RoutingOutput]| {
+        let bytes: Vec<u8> = outputs.iter().map(|&out| out as u8).collect();
+        Ref(b.byte_vector(&bytes, false))
+    };
+
+    rpc.iter()
         .filter_map(|response| {
             let (kind, table) = match response.message {
                 Response::Heartbeat => (2, b.table([])),
@@ -845,10 +900,60 @@ pub fn encode_responses<'a>(
                     let statuses = b.vector(&[]);
                     (42, b.table([Ref(statuses)]))
                 }
+                Response::BoneRoutingSettings(data) => {
+                    if version != WireVersion::Rewrite {
+                        return None;
+                    }
+                    let route_tables: Vec<_> = data
+                        .routes
+                        .iter()
+                        .filter_map(|route| {
+                            let part = version.body_part(route.bone)?;
+                            let outs = encode_outputs(b, route.outputs);
+                            Some(b.table([Byte(part), outs]))
+                        })
+                        .collect();
+                    let routes_ref = Ref(b.vector(&route_tables));
+                    let output_tables: Vec<_> = data
+                        .outputs
+                        .iter()
+                        .map(|status| {
+                            let accepts = encode_bones(b, status.accepts_bones);
+                            let requires = encode_bones(b, status.requires_bones);
+                            let conflicts = encode_outputs(b, status.conflicting_outputs);
+                            let overridable = encode_bones(b, status.overridable_bones);
+                            b.table([
+                                Byte(status.output as u8),
+                                accepts,
+                                requires,
+                                conflicts,
+                                Byte(status.state as u8),
+                                overridable,
+                            ])
+                        })
+                        .collect();
+                    let outputs_ref = Ref(b.vector(&output_tables));
+                    (
+                        112,
+                        b.table([Byte(u8::from(data.automatic)), routes_ref, outputs_ref]),
+                    )
+                }
             };
-            Some(version.header(&mut b, response.reply_to, kind, table, true))
+            Some(version.header(b, response.reply_to, kind, table, true))
         })
-        .collect();
+        .collect()
+}
+
+/// Encodes RPC replies and zero or more indexed updates of the same live snapshot.
+pub fn encode_responses<'a>(
+    version: WireVersion,
+    rpc: &[RpcResponse<'_>],
+    feed_indices: &[u8],
+    trackers: impl IntoIterator<Item = TrackerData<'a>>,
+    pose: Option<&PoseFrame>,
+) -> Vec<u8> {
+    let mut b = FbBuilder::new();
+    let rpc = encode_rpc_headers(&mut b, version, rpc);
     let mut feeds = Vec::with_capacity(feed_indices.len());
     if !feed_indices.is_empty() {
         let devices: Vec<_> = trackers
@@ -1004,14 +1109,8 @@ fn encode_masked_bone(b: &mut FbBuilder, part: u8, state: &BoneState, mask: Bone
     ])
 }
 
-/// Encodes one or more server-to-driver messages inside `MessageBundle.driver_msgs`.
-#[must_use]
-pub fn encode_driver_messages(messages: &[DriverOutgoing<'_>]) -> Vec<u8> {
-    if messages.is_empty() {
-        return Vec::new();
-    }
-    let mut b = FbBuilder::new();
-    let headers: Vec<_> = messages
+fn encode_driver_headers(b: &mut FbBuilder, messages: &[DriverOutgoing<'_>]) -> Vec<usize> {
+    messages
         .iter()
         .filter_map(|entry| {
             let (kind, table) = match entry.message {
@@ -1026,7 +1125,7 @@ pub fn encode_driver_messages(messages: &[DriverOutgoing<'_>]) -> Vec<u8> {
                     for bone in Bone::ALL {
                         if let Some(part) = WireVersion::Rewrite.body_part(bone) {
                             bones[count] =
-                                encode_masked_bone(&mut b, part, &pose.bones[bone.index()], mask);
+                                encode_masked_bone(b, part, &pose.bones[bone.index()], mask);
                             count += 1;
                         }
                     }
@@ -1048,8 +1147,105 @@ pub fn encode_driver_messages(messages: &[DriverOutgoing<'_>]) -> Vec<u8> {
             let reply_to = entry.reply_to.map_or(Absent, Word);
             Some(b.table([Absent, reply_to, Byte(kind), Ref(table)]))
         })
-        .collect();
+        .collect()
+}
+
+/// Encodes one or more server-to-driver messages inside `MessageBundle.driver_msgs`.
+#[must_use]
+pub fn encode_driver_messages(messages: &[DriverOutgoing<'_>]) -> Vec<u8> {
+    if messages.is_empty() {
+        return Vec::new();
+    }
+    let mut b = FbBuilder::new();
+    let headers = encode_driver_headers(&mut b, messages);
     b.finish_bundle(&[], &[], &headers)
+}
+
+/// Encodes server RPC messages and server-to-driver messages in a single `MessageBundle`.
+#[must_use]
+pub fn encode_driver_bundle(
+    version: WireVersion,
+    rpc: &[RpcResponse<'_>],
+    driver: &[DriverOutgoing<'_>],
+) -> Vec<u8> {
+    if rpc.is_empty() && driver.is_empty() {
+        return Vec::new();
+    }
+    let mut b = FbBuilder::new();
+    let rpc_headers = encode_rpc_headers(&mut b, version, rpc);
+    let driver_headers = encode_driver_headers(&mut b, driver);
+    b.finish_bundle(&[], &rpc_headers, &driver_headers)
+}
+
+/// Decoded `RpcMessage::BoneRoutingSettingsResponse` payload for tests and inspection.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DecodedBoneRouting {
+    pub reply_to: Option<u32>,
+    pub automatic: bool,
+    pub routes: Vec<(Bone, Vec<RoutingOutput>)>,
+    pub output_states: Vec<(RoutingOutput, RoutingOutputState)>,
+}
+
+/// Encodes a client `RpcMessage::BoneRoutingSettingsRequest` bundle.
+#[must_use]
+pub fn encode_bone_routing_request(tx_id: Option<u32>) -> Vec<u8> {
+    let mut b = FbBuilder::new();
+    let table = b.table([]);
+    let hdr = WireVersion::Rewrite.header(&mut b, tx_id, 111, table, false);
+    b.finish(&[], &[hdr])
+}
+
+/// Decodes all `RpcMessage::BoneRoutingSettingsResponse` entries from a rewrite `MessageBundle`.
+pub fn decode_bone_routing_responses(payload: &[u8]) -> Result<Vec<DecodedBoneRouting>, DecodeError> {
+    let decode_output = |byte: u8| match byte {
+        0 => Ok(RoutingOutput::Driver),
+        1 => Ok(RoutingOutput::VrcOsc),
+        2 => Ok(RoutingOutput::Vmc),
+        _ => Err(INVALID),
+    };
+    let decode_state = |byte: u8| match byte {
+        0 => Ok(RoutingOutputState::Unsupported),
+        1 => Ok(RoutingOutputState::Inactive),
+        2 => Ok(RoutingOutputState::Active),
+        3 => Ok(RoutingOutputState::Enabled),
+        _ => Err(INVALID),
+    };
+
+    let root = Table::root(payload)?;
+    let mut out = Vec::new();
+    for header in root.tables(1)? {
+        let header = header?;
+        if header.u8(2)? != 112 {
+            continue;
+        }
+        let Some(body) = header.table(3)? else {
+            return Err(INVALID);
+        };
+        let mut routes = Vec::new();
+        for route in body.tables(1)? {
+            let route = route?;
+            let Some(bone) = WireVersion::Rewrite.bone(route.u8(0)?) else {
+                continue;
+            };
+            let mut outputs = Vec::new();
+            for &byte in route.bytes(1)? {
+                outputs.push(decode_output(byte)?);
+            }
+            routes.push((bone, outputs));
+        }
+        let mut output_states = Vec::new();
+        for status in body.tables(2)? {
+            let status = status?;
+            output_states.push((decode_output(status.u8(0)?)?, decode_state(status.u8(4)?)?));
+        }
+        out.push(DecodedBoneRouting {
+            reply_to: header.u32(1)?,
+            automatic: body.u8(0)? != 0,
+            routes,
+            output_states,
+        });
+    }
+    Ok(out)
 }
 
 /// Encodes client-to-server `driver_msgs` (useful for tests and driver simulators).
@@ -1898,5 +2094,78 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn encodes_bone_routing_settings_response_and_decodes_request() {
+        // Minimal MessageBundle with RpcMessageHeader(tx_id = 7, type = 111 BoneRoutingSettingsRequest).
+        let mut req_builder = FbBuilder::new();
+        let req_table = req_builder.table([]);
+        let req_hdr = WireVersion::Rewrite.header(&mut req_builder, Some(7), 111, req_table, false);
+        let req_bytes = req_builder.finish(&[], &[req_hdr]);
+        let decoded = decode_requests(&req_bytes).unwrap();
+        assert_eq!(
+            decoded.rpc,
+            [RpcRequest {
+                tx_id: Some(7),
+                message: Request::BoneRoutingSettings,
+            }]
+        );
+
+        let routes = [BoneRouteData {
+            bone: Bone::Hip,
+            outputs: &[RoutingOutput::Driver, RoutingOutput::Vmc],
+        }];
+        let outputs = [RoutingOutputStatusData {
+            output: RoutingOutput::Driver,
+            accepts_bones: &[Bone::Hip, Bone::UpperChest],
+            requires_bones: &[],
+            conflicting_outputs: &[RoutingOutput::VrcOsc],
+            state: RoutingOutputState::Active,
+            overridable_bones: &[Bone::LeftHand, Bone::RightHand],
+        }];
+        let bundle = encode_driver_bundle(
+            WireVersion::Rewrite,
+            &[RpcResponse {
+                reply_to: Some(7),
+                message: Response::BoneRoutingSettings(BoneRoutingSettingsData {
+                    automatic: true,
+                    routes: &routes,
+                    outputs: &outputs,
+                }),
+            }],
+            &[DriverOutgoing {
+                reply_to: None,
+                message: DriverMessage::HandshakeAvailable,
+            }],
+        );
+        let root = Table::root(&bundle).unwrap();
+        let rpcs: Vec<_> = root.tables(1).unwrap().collect::<Result<Vec<_>, _>>().unwrap();
+        assert_eq!(rpcs.len(), 1);
+        assert_eq!(rpcs[0].u32(1).unwrap(), Some(7)); // reply_to
+        assert_eq!(rpcs[0].u8(2).unwrap(), 112); // BoneRoutingSettingsResponse
+        let body = rpcs[0].table(3).unwrap().unwrap();
+        assert_eq!(body.u8(0).unwrap(), 1); // automatic
+        let decoded_routes: Vec<_> = body.tables(1).unwrap().collect::<Result<Vec<_>, _>>().unwrap();
+        assert_eq!(decoded_routes.len(), 1);
+        assert_eq!(decoded_routes[0].u8(0).unwrap(), Bone::Hip.solarxr_body_part_id());
+        assert_eq!(decoded_routes[0].bytes(1).unwrap(), [0, 2]);
+        let decoded_outputs: Vec<_> = body.tables(2).unwrap().collect::<Result<Vec<_>, _>>().unwrap();
+        assert_eq!(decoded_outputs.len(), 1);
+        assert_eq!(decoded_outputs[0].u8(0).unwrap(), 0); // Driver
+        assert_eq!(
+            decoded_outputs[0].bytes(1).unwrap(),
+            [Bone::Hip.solarxr_body_part_id(), Bone::UpperChest.solarxr_body_part_id()]
+        );
+        assert!(decoded_outputs[0].bytes(2).unwrap().is_empty());
+        assert_eq!(decoded_outputs[0].bytes(3).unwrap(), [1]); // VrcOsc conflict
+        assert_eq!(decoded_outputs[0].u8(4).unwrap(), 2); // Active
+        assert_eq!(
+            decoded_outputs[0].bytes(5).unwrap(),
+            [Bone::LeftHand.solarxr_body_part_id(), Bone::RightHand.solarxr_body_part_id()]
+        );
+        let driver_msgs: Vec<_> = root.tables(2).unwrap().collect::<Result<Vec<_>, _>>().unwrap();
+        assert_eq!(driver_msgs.len(), 1);
+        assert_eq!(driver_msgs[0].u8(2).unwrap(), 1); // HandshakeAvailable
     }
 }

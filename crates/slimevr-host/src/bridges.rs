@@ -1141,17 +1141,21 @@ impl<S: Read + Write> DesktopIpcClient<S> {
                     if self
                         .decoder
                         .push(&scratch[..count], |payload| {
-                            let response = self.session.handle_bundle(payload, engine);
-                            if !response.is_empty()
-                                && ipc::encode(&response, &mut self.output).is_err()
-                            {
-                                output_error = true;
-                            }
                             let driver_reply = self.driver.handle_incoming(payload, engine, |name| {
                                 other_drivers.iter().any(|other| other == name)
                             });
                             if !driver_reply.is_empty()
                                 && ipc::encode(&driver_reply, &mut self.output).is_err()
+                            {
+                                output_error = true;
+                            }
+                            let driver_connected = self.driver.driver_name().is_some()
+                                || engine.calibration_status().driver_connected;
+                            let response =
+                                self.session
+                                    .handle_bundle_with_driver(payload, engine, driver_connected);
+                            if !response.is_empty()
+                                && ipc::encode(&response, &mut self.output).is_err()
                             {
                                 output_error = true;
                             }

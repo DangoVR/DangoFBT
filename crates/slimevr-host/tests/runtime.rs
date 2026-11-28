@@ -1596,3 +1596,195 @@ fn driver_ipc_filters_inactive_phantom_handl_suppresses_burst_accel_spikes_and_o
     drop(driver);
     server.shutdown().unwrap();
 }
+
+#[cfg(unix)]
+#[test]
+fn driver_receives_bone_routing_on_handshake_tracker_assignment_and_rpc_request() {
+    use std::io::Write;
+    use std::os::unix::net::UnixStream;
+
+    use slimevr_protocol::ipc;
+
+    let dir = TempDir::new();
+    let server = RunningServer::start(HostOptions {
+        enable_desktop_ipc: true,
+        ..dir.options()
+    })
+    .unwrap();
+    let ipc_path = server.ipc_path().unwrap().to_owned();
+
+    let read_bundle = |stream: &mut dyn Read| -> Vec<u8> {
+        let mut len = [0u8; 4];
+        stream.read_exact(&mut len).unwrap();
+        let len = u32::from_le_bytes(len) as usize;
+        assert!((4..=ipc::DESKTOP_IPC_MAX_FRAME_BYTES).contains(&len));
+        let mut payload = vec![0u8; len - 4];
+        stream.read_exact(&mut payload).unwrap();
+        payload
+    };
+
+    let mut driver = {
+        let s = UnixStream::connect(&ipc_path).unwrap();
+        s.set_read_timeout(Some(TIMEOUT)).unwrap();
+        s.set_write_timeout(Some(TIMEOUT)).unwrap();
+        s
+    };
+
+    // Initial HandshakeAvailable + HandshakeRequest with bone_mask.
+    assert_eq!(
+        solarxr::decode_driver_messages(&read_bundle(&mut driver)).unwrap(),
+        [solarxr::DecodedDriverOutgoing {
+            reply_to: None,
+            message: solarxr::DecodedDriverMessage::HandshakeAvailable,
+        }]
+    );
+    let handshake = solarxr::encode_driver_requests(&[solarxr::DriverIncoming {
+        tx_id: Some(1),
+        message: solarxr::DriverRequest::HandshakeRequest {
+            driver_name: "SteamVR",
+            bone_mask: Some(solarxr::BoneMask {
+                body_part: true,
+                bone_length: true,
+                rotation: true,
+                orientation: true,
+                head_position: true,
+                tail_position: true,
+                linear_velocity: false,
+                angular_velocity: false,
+            }),
+        },
+    }]);
+    let mut handshake_frame = Vec::new();
+    ipc::encode(&handshake, &mut handshake_frame).unwrap();
+    driver.write_all(&handshake_frame).unwrap();
+
+    // Expect HandshakeResponse(Accepted) and immediate automatic BoneRoutingSettingsResponse push.
+    let mut saw_handshake = false;
+    let mut initial_routing = None;
+    let deadline = Instant::now() + TIMEOUT;
+    while (!saw_handshake || initial_routing.is_none()) && Instant::now() < deadline {
+        let bundle = read_bundle(&mut driver);
+        for msg in solarxr::decode_driver_messages(&bundle).unwrap() {
+            if matches!(
+                msg.message,
+                solarxr::DecodedDriverMessage::HandshakeResponse(solarxr::HandshakeStatus::Accepted)
+            ) {
+                saw_handshake = true;
+            }
+        }
+        if let Some(rpc) = solarxr::decode_bone_routing_responses(&bundle)
+            .unwrap()
+            .into_iter()
+            .next()
+        {
+            initial_routing = Some(rpc);
+        }
+    }
+    assert!(saw_handshake, "missing HandshakeResponse(Accepted)");
+    let initial_routing = initial_routing.expect("missing initial BoneRoutingSettingsResponse");
+    assert!(initial_routing.automatic);
+    assert!(initial_routing.routes.is_empty());
+    assert!(initial_routing.output_states.contains(&(
+        solarxr::RoutingOutput::Driver,
+        solarxr::RoutingOutputState::Active
+    )));
+
+    // Register a physical UDP tracker and assign it to Bone::Hip.
+    let engine = server.handle();
+    let udp_ingress = server.mint_ingress(TransportOrigin::Udp);
+    let hip_channel = LiveChannel {
+        session: udp_ingress.open_session().unwrap(),
+        channel: ChannelIndex(0),
+    };
+    udp_ingress
+        .push_lifecycle(IngressEvent::TrackerRegistered {
+            channel: hip_channel,
+            identity: TrackerIdentity::Persistent(HardwareTrackerId::Udp {
+                device_mac_or_host: "aa:aa:aa:aa:aa:aa".into(),
+                sensor_index: 0,
+            }),
+            meta: TrackerHardwareMeta::default(),
+        })
+        .unwrap();
+    let at = udp_ingress.now();
+    udp_ingress
+        .try_push_sample(
+            hip_channel,
+            RawSample {
+                captured_at: at,
+                pose_time: PoseTime(at.0),
+                rotation: Some(RawRotation::from_wire_xyzw([0.0, 0.0, 0.0, 1.0])),
+                position: None,
+                accel_mps2: None,
+                mag_ut: None,
+            },
+        )
+        .unwrap();
+    let hip_key = eventually("physical hip tracker discovered", || {
+        let overview = engine.latest_overview();
+        overview
+            .trackers
+            .iter()
+            .find(|t| {
+                !matches!(
+                    t.identity,
+                    TrackerIdentity::Persistent(HardwareTrackerId::Driver { .. })
+                )
+            })
+            .map(|t| t.key)
+    });
+    engine
+        .submit_command(Command::AssignTracker {
+            tracker: hip_key,
+            epoch: engine.latest_overview().profile_epoch,
+            bone: Some(Bone::Hip),
+        })
+        .unwrap()
+        .wait_blocking()
+        .unwrap();
+
+    // DriverPeer::poll_outgoing must automatically push updated BoneRoutingSettingsResponse with Hip -> Driver.
+    let mut pushed_hip = false;
+    let deadline = Instant::now() + TIMEOUT;
+    while !pushed_hip && Instant::now() < deadline {
+        let bundle = read_bundle(&mut driver);
+        for routing in solarxr::decode_bone_routing_responses(&bundle).unwrap() {
+            if routing.reply_to.is_none()
+                && routing
+                    .routes
+                    .iter()
+                    .any(|(bone, outs)| *bone == Bone::Hip && outs.contains(&solarxr::RoutingOutput::Driver))
+            {
+                pushed_hip = true;
+                break;
+            }
+        }
+    }
+    assert!(pushed_hip, "expected pushed BoneRoutingSettingsResponse with Hip -> Driver");
+
+    // Also verify explicit BoneRoutingSettingsRequest (RpcMessage = 111) with tx_id = 99.
+    let rpc_req = solarxr::encode_bone_routing_request(Some(99));
+    let mut req_frame = Vec::new();
+    ipc::encode(&rpc_req, &mut req_frame).unwrap();
+    driver.write_all(&req_frame).unwrap();
+
+    let mut rpc_reply = None;
+    let deadline = Instant::now() + TIMEOUT;
+    while rpc_reply.is_none() && Instant::now() < deadline {
+        let bundle = read_bundle(&mut driver);
+        for routing in solarxr::decode_bone_routing_responses(&bundle).unwrap() {
+            if routing.reply_to == Some(99) {
+                rpc_reply = Some(routing);
+                break;
+            }
+        }
+    }
+    let rpc_reply = rpc_reply.expect("expected BoneRoutingSettingsResponse for tx_id=99");
+    assert!(rpc_reply
+        .routes
+        .iter()
+        .any(|(bone, outs)| *bone == Bone::Hip && outs.contains(&solarxr::RoutingOutput::Driver)));
+
+    drop(driver);
+    server.shutdown().unwrap();
+}

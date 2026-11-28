@@ -233,15 +233,61 @@ async function defaultPickImportFile(): Promise<string | null> {
   return first.file.text();
 }
 
+function sameStepMounting(a: StepMountingState | null, b: StepMountingState | null): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return a.status === b.status && a.attemptId === b.attemptId;
+}
+
+function sameHeightCalibration(a: HeightCalibrationState | null, b: HeightCalibrationState | null): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return a.status === b.status && a.eyeHeightMetres === b.eyeHeightMetres;
+}
+
+function sameMeasurements(a: readonly ProportionMeasurement[], b: readonly ProportionMeasurement[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (
+      a[i].bone !== b[i].bone
+      || a[i].metres !== b[i].metres
+      || a[i].minMetres !== b[i].minMetres
+      || a[i].maxMetres !== b[i].maxMetres
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function sameSnapshot(a: UserProportionsSnapshot | null, b: UserProportionsSnapshot | null): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return a.eyeHeightMetres === b.eyeHeightMetres
+    && a.standingHeightMetres === b.standingHeightMetres
+    && a.customProportions === b.customProportions
+    && sameHeightCalibration(a.heightCalibration, b.heightCalibration)
+    && sameStepMounting(a.stepMounting, b.stepMounting)
+    && sameMeasurements(a.measurements, b.measurements);
+}
+
 /** Reactive height, body proportions, and calibration progress backed by the native session. */
 export function createLiveProportionsAdapter(adapter: NativeProportionsAdapter): LiveProportionsHandle {
   const cached = signal<{ epoch: ProfileEpoch | null; snapshot: UserProportionsSnapshot | null } | null>(null);
   let disposed = false;
 
+  const commitSnapshot = (epoch: ProfileEpoch | null, next: UserProportionsSnapshot | null) => {
+    if (disposed) return;
+    const current = cached();
+    if (current && current.epoch === epoch && sameSnapshot(current.snapshot, next)) return;
+    cached.set({ epoch, snapshot: next });
+  };
+
   const refresh = () => {
     if (disposed) return;
     const epoch = adapter.store.profileEpoch();
-    cached.set({ epoch, snapshot: parseUserProportionsSnapshot(adapter.getUserProportions()) });
+    commitSnapshot(epoch, parseUserProportionsSnapshot(adapter.getUserProportions()));
   };
 
   const snapshot = computed(() => {
@@ -296,19 +342,19 @@ export function createLiveProportionsAdapter(adapter: NativeProportionsAdapter):
     async onApplyHeight({ heightMetres, epoch }) {
       const activeEpoch = requireEpoch(epoch !== undefined ? epoch : adapter.store.profileEpoch());
       const result = await adapter.setUserHeight(heightMetres, activeEpoch);
-      if (!disposed) cached.set({ epoch: activeEpoch, snapshot: parseUserProportionsSnapshot(result) });
+      commitSnapshot(activeEpoch, parseUserProportionsSnapshot(result));
     },
 
     async onCancelHeightCalibration() {
       const epoch = adapter.store.profileEpoch();
       const result = await adapter.cancelHeightCalibration();
-      if (!disposed) cached.set({ epoch, snapshot: parseUserProportionsSnapshot(result) });
+      commitSnapshot(epoch, parseUserProportionsSnapshot(result));
     },
 
     async onCancelStepMounting() {
       const epoch = adapter.store.profileEpoch();
       const result = await adapter.cancelStepMounting();
-      if (!disposed) cached.set({ epoch, snapshot: parseUserProportionsSnapshot(result) });
+      commitSnapshot(epoch, parseUserProportionsSnapshot(result));
     },
 
     async onChangeProportions({ update, epoch }) {
@@ -318,13 +364,13 @@ export function createLiveProportionsAdapter(adapter: NativeProportionsAdapter):
       const updates = resolveProportionUpdate(current.measurements, update);
       if (Object.keys(updates).length === 0) return;
       const result = await adapter.setBoneProportions(updates, false, activeEpoch);
-      if (!disposed) cached.set({ epoch: activeEpoch, snapshot: parseUserProportionsSnapshot(result) });
+      commitSnapshot(activeEpoch, parseUserProportionsSnapshot(result));
     },
 
     async onResetDefaults({ epoch }) {
       const activeEpoch = requireEpoch(epoch);
       const result = await adapter.setBoneProportions({}, true, activeEpoch);
-      if (!disposed) cached.set({ epoch: activeEpoch, snapshot: parseUserProportionsSnapshot(result) });
+      commitSnapshot(activeEpoch, parseUserProportionsSnapshot(result));
     },
 
     async onExport({ epoch }) {
@@ -352,7 +398,7 @@ export function createLiveProportionsAdapter(adapter: NativeProportionsAdapter):
       requireEpoch(activeEpoch);
       const updates = parseImportedProportions(raw, current.measurements);
       const result = await adapter.setBoneProportions(updates, false, activeEpoch);
-      if (!disposed) cached.set({ epoch: activeEpoch, snapshot: parseUserProportionsSnapshot(result) });
+      commitSnapshot(activeEpoch, parseUserProportionsSnapshot(result));
     },
 
     refresh,

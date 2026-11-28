@@ -87,7 +87,7 @@ export function SettingsLayout(props: SettingsLayoutProps) {
             }} />
         </View>
       )}>
-        <View class="w-56 min-h-0 shrink-0 border-r border-border bg-background/40">
+        <View class="w-56 min-h-0 shrink-0 border-r border-border bg-background">
           <View class="shrink-0 p-3 pb-2">
             <QuickSearchDialog
               t={props.t}

@@ -222,7 +222,7 @@ function TrackerTableRow(props: TableRowProps) {
         return (
           <Button
             testID={`tracker-row-${props.trackerKey}`}
-            role="link" variant="secondary" size="sm"
+            role="link" variant="card" size="sm"
             class={`min-h-12 justify-start self-stretch rounded-lg border ${
               warning() ? "border-warning/80" : "border-transparent"
             } ${tableInset}`}
@@ -523,7 +523,7 @@ function TrackerGroupSection(props: GroupProps) {
   return (
     <View class="gap-1">
       <View
-        class="flex-row items-center gap-2 bg-card"
+        class="flex-row items-center gap-2 bg-background"
         style={props.table ? { position: "sticky", left: 0, width: props.viewportWidth } : undefined}
       >
         <View class="size-7 shrink-0 items-center justify-center rounded-full bg-primary/25">
@@ -581,7 +581,7 @@ function TrackerGroupSection(props: GroupProps) {
           <If when={sections().unassigned.length > 0}>
             <If when={sections().assigned.length > 0}>
               <View
-                class="flex-row items-center gap-2 bg-card py-1"
+                class="flex-row items-center gap-2 bg-background py-1"
                 style={props.table ? { position: "sticky", left: 0, width: props.viewportWidth == null ? undefined : Math.max(0, props.viewportWidth - groupInsetWidth) } : undefined}
               >
                 <View class="h-px flex-1 bg-border" />

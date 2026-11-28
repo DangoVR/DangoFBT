@@ -201,7 +201,7 @@ export function TrackerCard(props: TrackerCardProps) {
         <Button
           testID={`tracker-card-${props.trackerKey}`}
           role="link"
-          variant="secondary"
+          variant="card"
           class={`min-h-20 flex-1 flex-col items-stretch gap-2 rounded-lg border ${
             warning() ? "border-warning/80" : "border-transparent"
           }`}

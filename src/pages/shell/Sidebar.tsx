@@ -109,13 +109,13 @@ export function Sidebar(props: SidebarProps) {
   return (
     <View testID="sidebar" class="w-80 min-h-0 shrink-0 gap-2 overflow-hidden">
       <View class={checklistCollapsed()
-        ? "shrink-0 overflow-hidden rounded-(--radius) bg-card p-3"
-        : "min-h-0 flex-1 overflow-hidden rounded-(--radius) bg-card p-3"}
+        ? "shrink-0 overflow-hidden rounded-(--radius) bg-background p-3"
+        : "min-h-0 flex-1 overflow-hidden rounded-(--radius) bg-background p-3"}
       >
         {checklistNode}
       </View>
       <If when={checklistCollapsed()}>
-        <View testID="sidebar-skeleton-panel" class="relative min-h-0 flex-1 overflow-hidden rounded-(--radius) bg-card">
+        <View testID="sidebar-skeleton-panel" class="relative min-h-0 flex-1 overflow-hidden rounded-(--radius) bg-background">
           <If when={previewVisible()} else={(
             <Button
               testID="sidebar-preview-reenable"

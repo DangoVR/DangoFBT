@@ -3,11 +3,12 @@ import { Button as BaseButton, type ButtonProps as BaseButtonProps } from "nsh/b
 import { Icon, type IconName, type IconTone } from "./Icon";
 import { controlMotion, controlSize, focusRing, iconSize, pressScale, squareControlSize, type ControlSize } from "./styles";
 
-export type ButtonVariant = "primary" | "secondary" | "ghost" | "destructive";
+export type ButtonVariant = "primary" | "secondary" | "card" | "ghost" | "destructive";
 
 const variants = {
   primary: { class: "bg-primary text-primary-foreground hover:opacity-90 active:opacity-80", tone: "primary-foreground" },
   secondary: { class: "bg-secondary text-secondary-foreground hover:bg-accent hover:text-accent-foreground active:opacity-75", tone: "secondary-foreground" },
+  card: { class: "bg-card text-card-foreground hover:bg-secondary hover:text-secondary-foreground active:opacity-75", tone: "foreground" },
   ghost: { class: "text-foreground hover:bg-accent hover:text-accent-foreground active:opacity-75", tone: "foreground" },
   destructive: { class: "bg-destructive/20 text-foreground hover:bg-destructive/30 active:bg-destructive/40", tone: "foreground" },
 } satisfies Record<ButtonVariant, { class: string; tone: IconTone }>;
