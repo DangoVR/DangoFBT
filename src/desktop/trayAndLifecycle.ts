@@ -1,6 +1,6 @@
 import { cleanup, computed, effect, untracked } from "nsh";
 import { Application, GlobalShortcut, isAvailable as isDesktopAvailable, Tray, type MenuItem, type WindowRef } from "nsh/desktop";
-import logo from "../../assets/logo.svg";
+import trayIcon from "../../assets/icon.png";
 import type { EngineStore, ResetKind } from "../store";
 import type { Shortcut } from "../pages/settings";
 import { AlertDialog } from "../ui";
@@ -132,6 +132,10 @@ export function setupDesktopIntegrations(options: DesktopIntegrationOptions): De
     win.focus();
   }
 
+  function hideMainWindow() {
+    options.getWindow()?.hide();
+  }
+
   async function confirmQuit(allowMinimize: boolean, fromQuitRequest = false) {
     if (promptOpen) return;
     const connected = countConnectedTrackers(store);
@@ -160,7 +164,7 @@ export function setupDesktopIntegrations(options: DesktopIntegrationOptions): De
         approved = true;
         Application.quit();
       } else if (choice.action === "minimize") {
-        options.getWindow()?.hide();
+        hideMainWindow();
       }
     } finally {
       promptOpen = false;
@@ -173,10 +177,10 @@ export function setupDesktopIntegrations(options: DesktopIntegrationOptions): De
   function handleWindowCloseRequest() {
     if (!isDesktopAvailable) return;
     if (options.minimizeToTray()) {
-      options.getWindow()?.hide();
+      hideMainWindow();
       return;
     }
-    void confirmQuit(false);
+    void confirmQuit(true);
   }
 
   function dispatchShortcutAction(shortcut: Shortcut) {
@@ -211,19 +215,17 @@ export function setupDesktopIntegrations(options: DesktopIntegrationOptions): De
       stopQuitRequest();
     });
 
-    // Keep tray icon & quit mode synchronized with `minimizeToTray`, locale, and pause state.
+    // Always register the desktop tray icon (matching upstream Electron), while
+    // `minimizeToTray` governs whether closing the window hides to tray vs quits.
     effect(() => {
-      const trayEnabled = options.minimizeToTray();
+      const minimizeToTray = options.minimizeToTray();
       const paused = store.trackingPaused();
       // Read locale reactively so tray menu labels refresh immediately on locale switch.
       store.locale();
-      Application.setQuitMode(trayEnabled ? "explicit" : "lastWindowClosed");
-      if (!trayEnabled) {
-        Tray.set(null);
-        return;
-      }
+      Application.setQuitMode(minimizeToTray ? "explicit" : "lastWindowClosed");
       const menu: MenuItem[] = [
-        { label: store.t("tray-show"), onSelect: showMainWindow },
+        { label: store.t("tray_menu-show"), onSelect: showMainWindow },
+        { label: store.t("tray_menu-hide"), onSelect: hideMainWindow },
         { type: "separator" },
         { label: store.t("reset-full"), onSelect: () => { void triggerReset({ kind: "Full" }).catch(() => {}); } },
         { label: store.t("reset-yaw"), onSelect: () => { void triggerReset({ kind: "Yaw" }).catch(() => {}); } },
@@ -234,10 +236,10 @@ export function setupDesktopIntegrations(options: DesktopIntegrationOptions): De
           onSelect: () => { void triggerTogglePause().catch(() => {}); },
         },
         { type: "separator" },
-        { label: store.t("tray-quit"), onSelect: () => { void confirmQuit(false); } },
+        { label: store.t("tray_menu-quit"), onSelect: () => { void confirmQuit(false); } },
       ];
       Tray.set({
-        icon: logo,
+        icon: trayIcon,
         tooltip: store.t("tray-tooltip"),
         menu,
         onClick: showMainWindow,

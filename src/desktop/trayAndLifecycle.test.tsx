@@ -1,0 +1,100 @@
+import { expect, open, test } from "nsh/test";
+import type { MenuItem, TrayOptions } from "nsh/desktop";
+import { NativeI18n } from "slimevr-native";
+import manifest from "../../nsh.json";
+import appIcon from "../../assets/icon.png";
+import iconIcoUrl from "../../assets/icon.ico?url";
+import iconIcnsUrl from "../../assets/icons/icon.icns?url";
+import iconSvg from "../../assets/icons/icon.svg";
+import icon32 from "../../assets/icons/32x32.png";
+import icon128 from "../../assets/icons/128x128.png";
+
+test("nsh.json declares official 512x512 PNG app icon and bundled desktop icon assets resolve", () => {
+  expect(manifest.icon).toBe("assets/icon.png");
+  expect(appIcon.url).toMatch(/\.png$/);
+  expect(appIcon.size).toEqual({ width: 512, height: 512 });
+  expect(icon32.size).toEqual({ width: 32, height: 32 });
+  expect(icon128.size).toEqual({ width: 128, height: 128 });
+  expect(iconSvg.url).toMatch(/\.svg$/);
+  expect(iconIcoUrl).toMatch(/\.ico$/);
+  expect(iconIcnsUrl).toMatch(/\.icns$/);
+
+  // Verify upstream tray menu translation keys resolve across locales.
+  expect(NativeI18n.format("en", "tray_menu-show")).toBe("Show");
+  expect(NativeI18n.format("en", "tray_menu-hide")).toBe("Hide");
+  expect(NativeI18n.format("en", "tray_menu-quit")).toBe("Quit");
+  expect(NativeI18n.format("zh-Hans", "tray_menu-show")).toBe("显示窗口");
+  expect(NativeI18n.format("zh-Hans", "tray_menu-hide")).toBe("隐藏窗口");
+  expect(NativeI18n.format("zh-Hans", "tray_menu-quit")).toBe("退出 SlimeVR");
+});
+
+test("desktop startup always registers PNG tray icon with localized menu actions even when minimizeToTray is false", async () => {
+  const trayCalls: (TrayOptions | null)[] = [];
+  const quitModes: string[] = [];
+
+  const app = await open("../../App.tsx", {
+    platform: "windows",
+    locale: "en-US",
+    width: 1280,
+    height: 800,
+    modules: {
+      "nsh/desktop": {
+        "Tray.set": (options: TrayOptions | null) => {
+          trayCalls.push(options);
+        },
+        "Application.setQuitMode": (mode: string) => {
+          quitModes.push(mode);
+        },
+      },
+    },
+  });
+  await app.waitFor("main-layout");
+
+  expect(trayCalls.length).toBeGreaterThan(0);
+  expect(trayCalls.every((call) => call !== null)).toBe(true);
+  const latest = trayCalls[trayCalls.length - 1];
+  expect(latest).not.toBeNull();
+
+  // Verify the tray icon is the 512x512 PNG raster asset rather than an opaque SVG (which NSH tints monochrome).
+  const iconAsset = latest?.icon;
+  const iconUrl = typeof iconAsset === "string" ? iconAsset : iconAsset?.url ?? "";
+  expect(iconUrl).toMatch(/\.png$/);
+  if (typeof iconAsset === "object" && iconAsset !== null) {
+    expect(iconAsset.size).toEqual({ width: 512, height: 512 });
+  }
+
+  const matchingLocale = NativeI18n.locales().find(
+    (loc) => NativeI18n.format(loc, "tray-tooltip") === latest?.tooltip,
+  ) ?? "en";
+  expect(latest?.tooltip).toBe(NativeI18n.format(matchingLocale, "tray-tooltip"));
+
+  const labels = (latest?.menu ?? []).flatMap((item: MenuItem | null | undefined | false) =>
+    item && "label" in item && typeof item.label === "string" ? [item.label] : [],
+  );
+  expect(labels).toContain(NativeI18n.format(matchingLocale, "tray_menu-show"));
+  expect(labels).toContain(NativeI18n.format(matchingLocale, "tray_menu-hide"));
+  expect(labels).toContain(NativeI18n.format(matchingLocale, "reset-full"));
+  expect(labels).toContain(NativeI18n.format(matchingLocale, "reset-yaw"));
+  expect(labels).toContain(NativeI18n.format(matchingLocale, "reset-mounting"));
+  expect(labels).toContain(NativeI18n.format(matchingLocale, "tracking-unpaused"));
+  expect(labels).toContain(NativeI18n.format(matchingLocale, "tray_menu-quit"));
+  expect(quitModes[quitModes.length - 1]).toBe("lastWindowClosed");
+});
+
+test("desktop main window closes cleanly when minimizeToTray is false and zero trackers are connected", async () => {
+  const app = await open("../../App.tsx", {
+    platform: "windows",
+    locale: "en-US",
+    width: 1280,
+    height: 800,
+  });
+  await app.waitFor("main-layout");
+
+  const mainWin = app.window("main");
+  expect(mainWin.state()?.visible).toBe(true);
+  expect(app.quit()).toBe(false);
+
+  await mainWin.pressClose();
+  await app.waitUntil(() => app.quit());
+  expect(app.quit()).toBe(true);
+});

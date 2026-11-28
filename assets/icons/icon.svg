@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <title>DangoFBT</title>
+  <defs>
+    <clipPath id="squircle">
+      <path d="M 140,0 L 372,0 C 464,0 512,48 512,140 L 512,372 C 512,464 464,512 372,512 L 140,512 C 48,512 0,464 0,372 L 0,140 C 0,48 48,0 140,0 Z"/>
+    </clipPath>
+  </defs>
+  <g clip-path="url(#squircle)">
+    <rect x="0" y="0" width="512" height="512" fill="#4E2842"/>
+    <circle cx="154" cy="358" r="108" fill="#FFFFFF"/>
+    <circle cx="358" cy="154" r="108" fill="#FFFFFF"/>
+    <circle cx="256" cy="256" r="106" fill="#FFFFFF"/>
+    <circle cx="154" cy="358" r="84" fill="#A5CA56"/>
+    <circle cx="358" cy="154" r="84" fill="#FFA3BE"/>
+    <circle cx="256" cy="256" r="86" fill="#FFFFFF"/>
+    <path d="M 110 326 A 54 54 0 0 1 152 304" fill="none" stroke="#FFFFFF" stroke-width="18" stroke-linecap="round" opacity="0.9"/>
+    <path d="M 314 122 A 54 54 0 0 1 356 100" fill="none" stroke="#FFFFFF" stroke-width="18" stroke-linecap="round" opacity="0.9"/>
+  </g>
+</svg>

@@ -3,6 +3,7 @@
   "id": "dev.slimevr.server",
   "version": "0.1.0",
   "build": 1,
+  "icon": "assets/icon.png",
   "singleInstance": true,
   "appearance": "dark",
   "theme": "theme.json",
