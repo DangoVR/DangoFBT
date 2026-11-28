@@ -2,6 +2,7 @@ import { expect, open, test } from "nsh/test";
 import { createEngineStore, type OverviewDelta, type SlimeNativeBridge, type TrackerSummary } from "../store";
 import { createLiveProportionsAdapter } from "./calibration/liveProportions";
 import { formatStayAlignedDegrees, trackerGlyphIcon } from "./home/TrackerCard";
+import { createLiveTrackerDetailSource } from "./tracker/liveDetailSources";
 import { createNativeSettingsBackend } from "./settings/liveSettingsBackend";
 
 function createMockStore() {
@@ -230,4 +231,63 @@ test("createLiveProportionsAdapter preserves identical stepMounting references a
   await app.waitFor("id:mounting-modal-select-step");
   expect(app.shows("id:mounting-modal-select-pose")).toBe(true);
   expect(app.shows("id:mounting-modal-select-manual")).toBe(true);
+});
+
+test("createLiveTrackerDetailSource exposes HMD/positional boneOffsets and dispatches setTrackerBoneOffset", async () => {
+  const overviewRef: { current: ((delta: OverviewDelta) => void) | null } = { current: null };
+  const store = createEngineStore({
+    onOverview(listener) {
+      overviewRef.current = listener;
+      return () => { overviewRef.current = null; };
+    },
+    onUiState(listener) {
+      listener({ trackingPaused: false, bvhRecording: false, themeId: "slime", locale: "en", fastMode: false });
+      return () => {};
+    },
+    async dispatchCommand() {
+      return { kind: "Applied", acceptedRev: 1 };
+    },
+    format: (_locale, key) => key,
+    formatRich: (_locale, key) => [{ kind: "Text", text: key }],
+  });
+  const key = { slot: 0, generation: 1 };
+  overviewRef.current?.({
+    initial: true,
+    profileEpoch: 2,
+    activeSettingsProfile: "default",
+    activeUserProfile: "default",
+    updatedTrackers: [{
+      key,
+      rowRevision: 1,
+      identity: { kind: "Persistent", hardwareId: { kind: "Driver", hardwareId: "hmd-0" } },
+      assignedBone: "Head",
+      status: { kind: "Active", status: "Ok" },
+      tps: 90,
+      positionM: [0, 1.65, 0.1],
+    }],
+    removedTrackers: [],
+  });
+  let savedCall: unknown = null;
+  const source = createLiveTrackerDetailSource({
+    store,
+    getDeviceMetadata: () => ({
+      dongles: {},
+      trackers: {
+        "driver:hmd-0": { boneOffsets: { Head: { x: 0, y: 0, z: 0.1 } } },
+      },
+    }),
+    renameDongle: () => {},
+    setTrackerMagnetometer: () => {},
+    setTrackerBoneOffset: (trackerKey, epoch, bone, offset) => {
+      savedCall = { trackerKey, epoch, bone, offset };
+    },
+  });
+
+  const latestRef: { current: { offset?: { x: number; y: number; z: number } } | null } = { current: null };
+  const stop = source.onDetails!(key, (snap) => { latestRef.current = snap; });
+  expect(latestRef.current?.offset).toEqual({ x: 0, y: 0, z: 0.1 });
+  await source.setOffset!(key, 2, "Head", { x: 0.01, y: 0.02, z: 0.15 });
+  expect(savedCall).toEqual({ trackerKey: key, epoch: 2, bone: "Head", offset: { x: 0.01, y: 0.02, z: 0.15 } });
+  stop();
+  store.dispose();
 });

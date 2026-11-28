@@ -95,7 +95,7 @@ impl RoutingOutput {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct TrackerHardwareMeta {
     pub imu_type: u16,
     pub board_type: u16,
@@ -107,6 +107,7 @@ pub struct TrackerHardwareMeta {
     pub firmware_date: Option<Box<str>>,
     pub protocol_version: Option<u32>,
     pub intended_role: Option<Bone>,
+    pub intended_bone_offset: Option<[f32; 3]>,
     pub reliable_reference: bool,
     pub has_mag: bool,
 }
@@ -271,6 +272,12 @@ pub enum Command {
     SetTrackerMagnetometer {
         id: Box<str>,
         enabled: bool,
+    },
+    SetTrackerBoneOffset {
+        tracker: TrackerKey,
+        epoch: ProfileEpoch,
+        bone: Bone,
+        offset: [f32; 3],
     },
     SetEngineSetting {
         key: Box<str>,

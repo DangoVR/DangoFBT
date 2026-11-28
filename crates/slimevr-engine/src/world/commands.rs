@@ -189,6 +189,59 @@ impl World {
                 }
                 Ok(Change::Persistent)
             }
+            Command::SetTrackerBoneOffset {
+                tracker,
+                epoch,
+                bone,
+                offset,
+            } => {
+                self.check_epoch(*epoch)?;
+                if !offset.iter().all(|v| v.is_finite()) {
+                    return Err(CommandError::Precondition("invalid bone offset"));
+                }
+                let row = self.trackers.get(*tracker).ok_or(CommandError::NotFound)?;
+                let assigned_bone = row.assigned_bone;
+                let identity = row.identity.clone();
+                let mut changed = false;
+                let mut updated_pos = None;
+                if let Some(input) = self.inputs.get_mut(tracker)
+                    && input.bone_offsets.get(bone).copied() != Some(*offset)
+                {
+                    input.bone_offsets.insert(*bone, *offset);
+                    input.position = input.effective_position(assigned_bone);
+                    updated_pos = input.position.map(|(_, p)| p.0);
+                    changed = true;
+                }
+                if changed {
+                    let revision = self.changed();
+                    if let Some(telemetry) = self.trackers.telemetry_mut(*tracker) {
+                        *telemetry.position_m = updated_pos;
+                        *telemetry.row_revision = revision;
+                    }
+                    if assigned_bone == Some(*bone) {
+                        self.sync_bone(assigned_bone, solver);
+                    }
+                }
+                let durable = match identity {
+                    TrackerIdentity::Persistent(id) => {
+                        let entry = self.devices.trackers.entry(id.to_string()).or_default();
+                        if entry.bone_offsets.get(bone).copied() == Some(*offset) {
+                            false
+                        } else {
+                            entry.bone_offsets.insert(*bone, *offset);
+                            true
+                        }
+                    }
+                    TrackerIdentity::Ephemeral { .. } => false,
+                };
+                Ok(if durable {
+                    Change::Persistent
+                } else if changed {
+                    Change::Transient
+                } else {
+                    Change::None
+                })
+            }
             Command::SetEngineSetting { key, json } => {
                 if !self.settings.set_ui_value_json(key, json).map_err(|_| {
                     CommandError::Precondition("unknown setting or invalid setting value")
@@ -612,6 +665,9 @@ impl World {
         let mut durable = false;
         for (key, role) in std::iter::once((tracker, bone)).chain(displaced.map(|key| (key, None)))
         {
+            if let Some(input) = self.inputs.get_mut(&key) {
+                input.position = input.effective_position(role);
+            }
             let row = self
                 .trackers
                 .get(key)
@@ -812,6 +868,8 @@ impl World {
                 input.motion = TrackerMotion::default();
             }
             input.recalibrate(stay_aligned);
+            let assigned = self.trackers.get(key).and_then(|row| row.assigned_bone);
+            input.position = input.effective_position(assigned);
             if matches!(kind, Some(ResetKind::Full)) {
                 self.trackers
                     .complete_full_reset(key)

@@ -54,7 +54,9 @@ struct TrackerInput {
     occluded: bool,
     transport_status: TrackerStatus,
     raw: Option<(PoseTime, RawRotation)>,
+    raw_position: Option<(PoseTime, Point<WorldSpace>)>,
     position: Option<(PoseTime, Point<WorldSpace>)>,
+    bone_offsets: BTreeMap<Bone, [f32; 3]>,
     calibrated: Option<Orientation>,
     calibration: TrackerCalibration,
     manual_mounting: Mounting,
@@ -80,7 +82,9 @@ impl TrackerInput {
             occluded: false,
             transport_status: OK,
             raw: None,
+            raw_position: None,
             position: None,
+            bone_offsets: BTreeMap::new(),
             calibrated: None,
             calibration: TrackerCalibration {
                 heading_alignment: mounting.into_space(),
@@ -100,6 +104,26 @@ impl TrackerInput {
                 count: 0,
             },
         }
+    }
+
+    fn effective_position(&self, bone: Option<Bone>) -> Option<(PoseTime, Point<WorldSpace>)> {
+        let (pose_time, raw_pos) = self.raw_position?;
+        let Some(offset) = bone.and_then(|bone| self.bone_offsets.get(&bone).copied()) else {
+            return Some((pose_time, raw_pos));
+        };
+        let Some(rotation) = self.calibrated else {
+            return Some((pose_time, raw_pos));
+        };
+        let local = Vector::<BoneSpace>::new(offset[0], offset[1], offset[2]);
+        let world_offset = rotation.rotate_vector(local);
+        Some((
+            pose_time,
+            Point::new(
+                raw_pos.0[0] + world_offset.0[0],
+                raw_pos.0[1] + world_offset.0[1],
+                raw_pos.0[2] + world_offset.0[2],
+            ),
+        ))
     }
 
     fn status(&self) -> TrackerStatus {
@@ -783,6 +807,16 @@ impl World {
                 .expect("registered tracker placement");
         }
         let mut tracker = TrackerInput::new(channel, origin, at, meta, mounting);
+        if let (Some(role), Some(offset)) = (meta.intended_role, meta.intended_bone_offset) {
+            tracker.bone_offsets.insert(role, offset);
+        }
+        if let TrackerIdentity::Persistent(id) = identity
+            && let Some(config) = self.devices.tracker(id)
+        {
+            for (&bone, &offset) in &config.bone_offsets {
+                tracker.bone_offsets.insert(bone, offset);
+            }
+        }
         if let Some(alignment) = saved_alignment {
             tracker.calibration.heading_alignment = alignment;
         }
@@ -999,7 +1033,7 @@ impl World {
             tracker.wom_deadline = None;
         }
         if let Some(position) = sample.position {
-            tracker.position = Some((sample.pose_time, position));
+            tracker.raw_position = Some((sample.pose_time, position));
         }
         let mut yaw = None;
         if let Some(raw) = sample.rotation {
@@ -1062,9 +1096,15 @@ impl World {
             });
             yaw = (current != prior).then_some(current.to_degrees());
         }
+        let position_updated = sample.position.is_some()
+            || (sample.rotation.is_some() && tracker.raw_position.is_some());
+        if position_updated {
+            tracker.position = tracker.effective_position(bone);
+        }
         let tps = tracker.tps.sample(sample.captured_at.0);
         let status = tracker.status();
         let calibrated = tracker.calibrated;
+        let resolved_position = tracker.position;
         let display_orientation = sample.rotation.map(|raw| {
             let raw_orientation = raw.attitude().into_space();
             if bone.is_some() {
@@ -1089,9 +1129,9 @@ impl World {
             .accel_mps2
             .map(|vector| vector.0)
             .filter(|axes| axes.iter().all(|axis| axis.is_finite()));
-        let position_m = sample
-            .position
-            .map(|point| point.0)
+        let position_m = resolved_position
+            .filter(|_| position_updated)
+            .map(|(_, point)| point.0)
             .filter(|axes| axes.iter().all(|axis| axis.is_finite()));
         let mag_ut = sample
             .mag_ut
@@ -1102,7 +1142,7 @@ impl World {
             Some(deg) => tracker.status().is_present().then_some(if deg == 0.0 { 0.0 } else { deg }),
             None => tracker.stay_aligned_yaw_deg(self.stay_aligned_enabled),
         };
-        let has_position = tracker.position.is_some();
+        let has_position = resolved_position.is_some();
         let bone = bone.filter(|_| status.active().is_some());
         let origin = tracker.origin;
         let acceleration = bone
@@ -1134,8 +1174,9 @@ impl World {
                 if let Some(rotation) = calibrated.filter(|_| sample.rotation.is_some()) {
                     solver.set_rotation(bone, sample.pose_time, rotation);
                 }
-                if let Some(position) = sample.position {
-                    solver.set_position_at(bone, sample.pose_time, position);
+                if let Some((pose_time, position)) = resolved_position.filter(|_| position_updated)
+                {
+                    solver.set_position_at(bone, pose_time, position);
                 }
             }
             if accepts_bone && let Some(acceleration) = acceleration {

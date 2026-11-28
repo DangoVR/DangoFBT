@@ -751,6 +751,9 @@ impl PosePeer {
             },
             meta: TrackerHardwareMeta {
                 intended_role: role,
+                intended_bone_offset: (matches!(self.protocol, OscBridgeMode::VrChat { .. })
+                    && role == Some(Bone::Head))
+                .then_some([0.0, 0.0, 0.1]),
                 reliable_reference: true,
                 ..TrackerHardwareMeta::default()
             },

@@ -5,12 +5,14 @@ import {
   createEngineStore,
   createRouter,
   persistentTrackerId,
+  type Bone,
   type ChecklistDetails,
   type CommandReceipt,
   type DeviceMetadata,
   type EngineCommand,
   type EngineStore,
   type OverviewDelta,
+  type ProfileEpoch,
   type RouteId,
   type SlimeNativeBridge,
   type TrackerKey,
@@ -382,6 +384,13 @@ export function App(props: AppProps) {
           nativeHandle.session.renameTracker(persistentId, name),
         setTrackerMagnetometer: (persistentId: string, enabled: boolean) =>
           nativeHandle.session.setTrackerMagnetometer(persistentId, enabled),
+        setTrackerBoneOffset: (
+          key: TrackerKey,
+          epoch: ProfileEpoch,
+          bone: Bone,
+          offset: { x: number; y: number; z: number },
+        ) =>
+          nativeHandle.session.setTrackerBoneOffset(key.slot, key.generation, epoch, bone, offset.x, offset.y, offset.z),
         magnetometerAllowed: () => settings?.values?.()?.magnetometer === true,
         forgetWifiDevice: (macOrHost: string) => nativeHandle.session.forgetWifiDevice(macOrHost),
       }

@@ -1197,11 +1197,23 @@ fn tracker_metadata(
     ip_address: Option<&str>,
     mac_address: Option<&str>,
 ) -> JsonValue {
+    let mut bone_offsets = Map::new();
+    if let Some(hw) = hw
+        && let (Some(role), Some([x, y, z])) = (hw.intended_role, hw.intended_bone_offset)
+    {
+        bone_offsets.insert(format!("{role:?}"), json!({ "x": x, "y": y, "z": z }));
+    }
+    if let Some(config) = config {
+        for (&bone, &[x, y, z]) in &config.bone_offsets {
+            bone_offsets.insert(format!("{bone:?}"), json!({ "x": x, "y": y, "z": z }));
+        }
+    }
     json!({
         "customName": config.and_then(|c| c.custom_name.as_deref()),
         "allowMag": config.and_then(|c| c.mag_enabled),
         "hasMag": hw.map(|h| h.has_mag),
         "mountingOrientation": config.map(|c| c.mounting_orientation),
+        "boneOffsets": bone_offsets,
         "board": hw.and_then(|h| hardware_label(h.board_type, BOARDS, "BOARD", "Board")),
         "customBoard": hw.and_then(|h| h.custom_board.as_deref()).filter(|s| !s.is_empty()),
         "imu": hw.and_then(|h| hardware_label(h.imu_type, IMUS, "IMU", "IMU")),
@@ -2508,6 +2520,30 @@ impl SlimeEngineSession {
         self.run_command(Command::SetTrackerMagnetometer { id: persistent_id.into_boxed_str(), enabled })
     }
 
+    /// Sets a per-bone tracker position offset (in meters) and updates live pose solving.
+    #[allow(clippy::too_many_arguments, reason = "NSH FFI export uses flat scalar parameters")]
+    pub fn set_tracker_bone_offset(
+        &mut self,
+        slot: u32,
+        generation: u32,
+        epoch: u32,
+        bone: String,
+        x: f64,
+        y: f64,
+        z: f64,
+    ) -> Result<(), String> {
+        let generation = NonZeroU64::new(u64::from(generation)).ok_or("invalid tracker key")?;
+        let parsed_bone = serde_json::from_value::<WireBone>(JsonValue::String(bone))
+            .map_err(|err| format!("invalid bone: {err}"))?
+            .0;
+        self.run_command(Command::SetTrackerBoneOffset {
+            tracker: TrackerKey { slot, generation },
+            epoch: ProfileEpoch(u64::from(epoch)),
+            bone: parsed_bone,
+            offset: [x as f32, y as f32, z as f32],
+        })
+    }
+
     /// Forgets a Wi-Fi tracker device, including all of its sensors and saved approval.
     pub fn forget_wifi_device(&mut self, mac_or_host: String) -> Result<(), String> {
         if mac_or_host.trim().is_empty() {
@@ -2933,6 +2969,7 @@ mod tests {
                 manufacturer: Some("SlimeNRF".into()),
                 model: Some("SlimeNRF Tracker".into()),
                 intended_role: None,
+                intended_bone_offset: None,
                 reliable_reference: false,
                 has_mag: true,
             },
@@ -2974,6 +3011,34 @@ mod tests {
         session.rename_tracker("hid:0001020304050607".into(), Some(" Foot ".into())).unwrap();
         session.rename_dongle("rx1".into(), Some("Desk".into())).unwrap();
         session.set_tracker_magnetometer("hid:0001020304050607".into(), false).unwrap();
+
+        let drv_ingress = server.mint_ingress(slimevr_domain::TransportOrigin::Driver);
+        let drv_session = drv_ingress.open_session().unwrap();
+        drv_ingress.push_lifecycle(slimevr_domain::IngressEvent::TrackerRegistered {
+            channel: slimevr_domain::LiveChannel { session: drv_session, channel: slimevr_domain::ChannelIndex(0) },
+            identity: slimevr_domain::TrackerIdentity::Persistent(
+                slimevr_domain::HardwareTrackerId::Driver { hardware_id: "hmd-1".into() },
+            ),
+            meta: slimevr_domain::TrackerHardwareMeta {
+                intended_role: Some(slimevr_domain::Bone::Head),
+                intended_bone_offset: Some([0.0, 0.0, 0.1]),
+                reliable_reference: true,
+                ..Default::default()
+            },
+        }).unwrap();
+        let hmd_row = loop {
+            if let Some(row) = server.handle().overview_snapshot().trackers.iter().find(|r| r.assigned_bone == Some(slimevr_domain::Bone::Head)).cloned() {
+                break row;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        let epoch = server.handle().overview_snapshot().profile_epoch.0 as u32;
+        assert_eq!(
+            session.get_device_metadata()["trackers"]["driver:hmd-1"]["boneOffsets"]["Head"],
+            json!({ "x": 0.0_f32, "y": 0.0_f32, "z": 0.1_f32 })
+        );
+        session.set_tracker_bone_offset(hmd_row.key.slot, hmd_row.key.generation.get() as u32, epoch, "Head".into(), 0.01, -0.02, 0.12).unwrap();
+
         let metadata = session.get_device_metadata();
         assert_eq!(metadata["dongles"]["rx1"]["customName"], "Desk");
         assert_eq!(metadata["dongles"]["rx1"]["firmwareVersion"], "1.0.0");
@@ -2991,12 +3056,14 @@ mod tests {
         assert_eq!(tracker["firmwareDate"], "2026-11-27");
         assert_eq!(tracker["protocolVersion"], 3);
         assert_eq!(metadata["trackers"]["hid:0001020304050607"]["allowMag"], false);
+        assert!((metadata["trackers"]["driver:hmd-1"]["boneOffsets"]["Head"]["z"].as_f64().unwrap() - 0.12).abs() < 1e-6);
         server.shutdown().unwrap();
         let restored = directory.session();
         let saved = restored.get_device_metadata();
         assert_eq!(saved["dongles"]["rx1"]["customName"], "Desk");
         assert_eq!(saved["trackers"]["hid:0001020304050607"]["customName"], "Foot");
         assert_eq!(saved["trackers"]["hid:0001020304050607"]["allowMag"], false);
+        assert!((saved["trackers"]["driver:hmd-1"]["boneOffsets"]["Head"]["z"].as_f64().unwrap() - 0.12).abs() < 1e-6);
         assert!(saved["trackers"]["hid:0001020304050607"]["board"].is_null());
         assert!(restored.allow_wifi_discovery(None, 5).is_err());
         assert_eq!(restored.get_engine_settings()["mutedChecklist"], json!([15]));

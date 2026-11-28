@@ -646,6 +646,7 @@ impl TrackerSlot {
                 }),
                 protocol_version: self.protocol.map(u32::from).or(fallback_proto),
                 intended_role: Bone::from_solarxr_body_part_id(self.sensor.default_body_position),
+                intended_bone_offset: None,
                 reliable_reference: false,
                 has_mag: matches!(self.sensor.mag_status, 1 | 2),
             },

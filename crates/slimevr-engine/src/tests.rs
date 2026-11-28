@@ -1111,6 +1111,104 @@ fn stay_aligned_overview_reports_zero_deg_and_rest_lock_across_driver_and_disabl
     assert!(!hmd_closed.stay_aligned_locked);
 }
 
+#[test]
+fn driver_hmd_applies_rotated_intended_bone_offset_and_persists_edits() {
+    let mut ring = AdmissionRing::new(16, 4);
+    let mut core = engine();
+    let mut out = Collect::default();
+
+    let ch = channel(11, 0);
+    let hardware_id = HardwareTrackerId::Driver {
+        hardware_id: "hmd-offset-test".into(),
+    };
+    let identity = TrackerIdentity::Persistent(hardware_id.clone());
+    admit(&mut ring, 0, open(ch, TransportOrigin::Driver));
+    admit(
+        &mut ring,
+        0,
+        WorldInput::Ingress(IngressEvent::TrackerRegistered {
+            channel: ch,
+            identity: identity.clone(),
+            meta: TrackerHardwareMeta {
+                intended_role: Some(Bone::Head),
+                intended_bone_offset: Some([0.0, 0.0, 0.1]),
+                reliable_reference: true,
+                ..TrackerHardwareMeta::default()
+            },
+        }),
+    );
+    // 180 deg rotation about Y maps local +Z (0, 0, 0.1) -> world (0, 0, -0.1).
+    admit(
+        &mut ring,
+        10,
+        WorldInput::Ingress(IngressEvent::Sample {
+            channel: ch,
+            sample: RawSample {
+                captured_at: CaptureTime(ms(10)),
+                pose_time: PoseTime(ms(10)),
+                rotation: Some(RawRotation::from_wire_xyzw([0.0, 1.0, 0.0, 0.0])),
+                position: Some(slimevr_domain::Point::new(0.0, 1.65, 0.0)),
+                accel_mps2: None,
+                mag_ut: None,
+            },
+        }),
+    );
+    core.advance(ring.seal(ms(10)), &mut out);
+
+    let overview = core.project_overview();
+    let hmd_row = overview
+        .trackers
+        .iter()
+        .find(|r| r.identity == identity)
+        .expect("registered HMD");
+    let pos = hmd_row.position_m.expect("adjusted HMD position");
+    assert!((pos[0] - 0.0).abs() < 1e-4 && (pos[1] - 1.65).abs() < 1e-4 && (pos[2] + 0.1).abs() < 1e-4);
+
+    let head = out.poses.last().expect("solved frame").head_position.expect("solved head position").0;
+    assert!((head[0] - 0.0).abs() < 1e-4 && (head[1] - 1.65).abs() < 1e-4 && (head[2] + 0.1).abs() < 1e-4);
+
+    // Edit the head bone offset live and verify updated pose + durable DevicesConfig persistence.
+    admit(
+        &mut ring,
+        20,
+        command(
+            1,
+            Command::SetTrackerBoneOffset {
+                tracker: hmd_row.key,
+                epoch: overview.profile_epoch,
+                bone: Bone::Head,
+                offset: [0.0, 0.02, 0.15],
+            },
+        ),
+    );
+    core.advance(ring.seal(ms(20)), &mut out);
+    assert!(out.effects.iter().any(|e| matches!(
+        e,
+        EngineEffect::CommandReply { result: Ok(CommandReceipt::Applied { .. }), .. }
+    )));
+    let updated_head = out.poses.last().expect("updated frame").head_position.expect("updated head position").0;
+    assert!(
+        (updated_head[0] - 0.0).abs() < 1e-4
+            && (updated_head[1] - 1.67).abs() < 1e-4
+            && (updated_head[2] + 0.15).abs() < 1e-4,
+        "unexpected updated head position: {updated_head:?}"
+    );
+    let saved_snapshot = out
+        .effects
+        .iter()
+        .rev()
+        .find_map(|effect| match effect {
+            EngineEffect::ScheduleSave { snapshot, .. } => Some(snapshot),
+            _ => None,
+        })
+        .expect("scheduled save snapshot");
+    let saved = saved_snapshot
+        .devices()
+        .tracker(&hardware_id)
+        .and_then(|c| c.bone_offsets.get(&Bone::Head).copied());
+    assert_eq!(saved, Some([0.0, 0.02, 0.15]));
+}
+
 fn assert_frame_bits(left: &PoseFrame, right: &PoseFrame) {
     assert_eq!(left.sequence, right.sequence);
     assert_eq!(left.solved_at, right.solved_at);

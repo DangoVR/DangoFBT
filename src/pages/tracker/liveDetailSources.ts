@@ -1,5 +1,5 @@
 import { untracked } from "nsh";
-import { persistentTrackerId, trackerKeyId, type DeviceMetadata, type EngineStore, type Stop, type TrackerKey, type TrackerSummary } from "../../store";
+import { persistentTrackerId, trackerKeyId, type Bone, type DeviceMetadata, type EngineStore, type ProfileEpoch, type Stop, type TrackerKey, type TrackerSummary } from "../../store";
 import type { ChartSample, DongleTelemetry, GapEvent, GapLane, TrackerTelemetry } from "../../store/telemetry";
 import type { DongleDetailSnapshot, DongleDetailSource } from "./DongleDetailPage";
 import type { TrackerDetailSnapshot, TrackerDetailSource } from "./TrackerDetailPage";
@@ -13,6 +13,7 @@ export interface LiveDetailAdapter {
   renameDongle(dongleId: string, name: string | null): void | Promise<void>;
   renameTracker?(persistentId: string, name: string | null): void | Promise<void>;
   setTrackerMagnetometer(persistentId: string, enabled: boolean): void | Promise<void>;
+  setTrackerBoneOffset?(key: TrackerKey, epoch: ProfileEpoch, bone: Bone, offset: { x: number; y: number; z: number }): void | Promise<void>;
   magnetometerAllowed?(): boolean;
   forgetWifiDevice?(macOrHost: string): void | Promise<void>;
 }
@@ -86,6 +87,15 @@ export function createLiveTrackerDetailSource(adapter: LiveDetailAdapter): Track
     const id = persistentTrackerId(row);
     const saved = id === undefined ? undefined : metadata.trackers[id];
     const allowedGlobally = adapter.magnetometerAllowed?.() ?? false;
+    const isDriver = row.identity.kind === "Persistent" && row.identity.hardwareId.kind === "Driver";
+    const isVrcHead = row.identity.kind === "Ephemeral" && row.identity.origin === "VrChatOsc" && row.assignedBone === "Head";
+    const isPositional = row.positionM != null
+      || isDriver
+      || (row.identity.kind === "Ephemeral" && (row.identity.origin === "VrChatOsc" || row.identity.origin === "Vmc"));
+    const savedOffset = isPositional
+      ? ((row.assignedBone && saved?.boneOffsets?.[row.assignedBone])
+        ?? (isVrcHead ? { x: 0, y: 0, z: 0.1 } : { x: 0, y: 0, z: 0 }))
+      : undefined;
     return {
       displayName: trackerDisplayName(row, adapter.store.t),
       customName: saved?.customName,
@@ -110,6 +120,7 @@ export function createLiveTrackerDetailSource(adapter: LiveDetailAdapter): Track
             enabled: saved?.allowMag ?? allowedGlobally,
             allowedGlobally,
           },
+      offset: savedOffset,
     };
   });
   return {
@@ -145,6 +156,10 @@ export function createLiveTrackerDetailSource(adapter: LiveDetailAdapter): Track
       await adapter.setTrackerMagnetometer(id, enabled);
       feed.refresh();
     },
+    setOffset: adapter.setTrackerBoneOffset && (async (key, epoch, bone, offset) => {
+      await adapter.setTrackerBoneOffset!(key, epoch, bone, offset);
+      feed.refresh();
+    }),
     async forgetWifiDevice(macOrHost) {
       if (!adapter.forgetWifiDevice) throw new Error("Forgetting Wi-Fi devices is unavailable.");
       await adapter.forgetWifiDevice(macOrHost);

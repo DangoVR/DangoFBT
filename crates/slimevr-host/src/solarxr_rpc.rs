@@ -248,6 +248,7 @@ struct DriverTrackerState {
     display_name: Option<Box<str>>,
     manufacturer: Option<Box<str>>,
     intended_role: Option<Bone>,
+    intended_bone_offset: Option<[f32; 3]>,
     rotation_offset: Rotation<WorldSpace, WorldSpace>,
     registered: bool,
     pending_battery_level: Option<u8>,
@@ -404,13 +405,15 @@ impl DriverPeer {
                         continue;
                     };
                     let intended_role = WireVersion::Rewrite.bone(body_part);
+                    let (intended_bone_offset, rotation_offset) =
+                        driver_tracker_offsets(display_name, intended_role);
                     if let Some(&existing_id) = self.tracker_by_hw.get(hw_trimmed) {
                         if let Some(state) = self.trackers.get_mut(&existing_id) {
                             state.display_name = display_name.filter(|s| !s.is_empty()).map(Into::into);
                             state.manufacturer = manufacturer.filter(|s| !s.is_empty()).map(Into::into);
                             state.intended_role = intended_role;
-                            state.rotation_offset =
-                                controller_rotation_offset(display_name, intended_role);
+                            state.intended_bone_offset = intended_bone_offset;
+                            state.rotation_offset = rotation_offset;
                             if state.registered {
                                 let _ = register_driver_tracker(&self.ingress, state);
                             }
@@ -436,7 +439,8 @@ impl DriverPeer {
                         display_name: display_name.filter(|s| !s.is_empty()).map(Into::into),
                         manufacturer: manufacturer.filter(|s| !s.is_empty()).map(Into::into),
                         intended_role,
-                        rotation_offset: controller_rotation_offset(display_name, intended_role),
+                        intended_bone_offset,
+                        rotation_offset,
                         registered: false,
                         pending_battery_level: None,
                         velocity: DriverVelocityTracker::default(),
@@ -710,6 +714,7 @@ fn register_driver_tracker(ingress: &IngressPort, state: &DriverTrackerState) ->
                 model: state.display_name.clone(),
                 protocol_version: Some(0),
                 intended_role: state.intended_role,
+                intended_bone_offset: state.intended_bone_offset,
                 reliable_reference: true,
                 ..TrackerHardwareMeta::default()
             },
@@ -717,10 +722,10 @@ fn register_driver_tracker(ingress: &IngressPort, state: &DriverTrackerState) ->
         .is_ok()
 }
 
-fn controller_rotation_offset(
+fn driver_tracker_offsets(
     display_name: Option<&str>,
     body_part: Option<Bone>,
-) -> Rotation<WorldSpace, WorldSpace> {
+) -> (Option<[f32; 3]>, Rotation<WorldSpace, WorldSpace>) {
     let rot_xz = |x_deg: f32, z_deg: f32| {
         let rx = Rotation::<WorldSpace, WorldSpace>::from_axis_angle(
             Vector::new(1.0, 0.0, 0.0),
@@ -733,20 +738,25 @@ fn controller_rotation_offset(
         rx * rz
     };
     match display_name {
-        Some("Knuckles Left") => rot_xz(26.0, 16.0),
-        Some("Knuckles Right") => rot_xz(26.0, -16.0),
+        Some("Knuckles Left") => (Some([-0.02, 0.07, 0.13]), rot_xz(26.0, 16.0)),
+        Some("Knuckles Right") => (Some([0.02, 0.07, 0.13]), rot_xz(26.0, -16.0)),
         Some("Meta Quest 3 (Left Controller)" | "Oculus Quest3 (Left Controller)") => {
-            rot_xz(24.5, 16.0)
+            (Some([-0.02, 0.07, 0.13]), rot_xz(24.5, 16.0))
         }
         Some("Meta Quest 3 (Right Controller)" | "Oculus Quest3 (Right Controller)") => {
-            rot_xz(24.5, -16.0)
+            (Some([0.02, 0.07, 0.13]), rot_xz(24.5, -16.0))
         }
-        Some("PICO 4 (Left Controller)" | "Pico Phoenix Controller left") => rot_xz(24.5, 8.6),
-        Some("PICO 4 (Right Controller)" | "Pico Phoenix Controller right") => rot_xz(24.5, -8.6),
+        Some("PICO 4 (Left Controller)" | "Pico Phoenix Controller left") => {
+            (Some([0.01, 0.11, 0.11]), rot_xz(24.5, 8.6))
+        }
+        Some("PICO 4 (Right Controller)" | "Pico Phoenix Controller right") => {
+            (Some([-0.01, 0.11, 0.11]), rot_xz(24.5, -8.6))
+        }
         _ => match body_part {
-            Some(Bone::LeftHand) => rot_xz(24.5, 16.0),
-            Some(Bone::RightHand) => rot_xz(24.5, -16.0),
-            _ => Rotation::IDENTITY,
+            Some(Bone::Head) => (Some([0.0, 0.0, 0.1]), Rotation::IDENTITY),
+            Some(Bone::LeftHand) => (Some([-0.02, 0.07, 0.13]), rot_xz(24.5, 16.0)),
+            Some(Bone::RightHand) => (Some([0.02, 0.07, 0.13]), rot_xz(24.5, -16.0)),
+            _ => (None, Rotation::IDENTITY),
         },
     }
 }

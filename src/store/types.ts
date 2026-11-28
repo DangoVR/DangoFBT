@@ -71,6 +71,7 @@ export interface DeviceMetadata {
     readonly hasMag?: boolean | null;
     readonly customBoard?: string | null;
     readonly mountingOrientation?: QuaternionXyzw | null;
+    readonly boneOffsets?: Readonly<Record<string, { readonly x: number; readonly y: number; readonly z: number }>>;
     readonly imu?: string | null;
     readonly mcu?: string | null;
     readonly protocolVersion?: number | null;
