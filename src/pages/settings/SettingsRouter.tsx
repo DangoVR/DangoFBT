@@ -1,10 +1,11 @@
 import { Scroll, Text, type JSX } from "nsh";
 import { SETTINGS_SECTIONS, type AppRouter, type EngineStore, type SettingsRoute } from "../../store";
 import { AppearanceSettings, BehaviorSettings, ChecklistSettings, HomeSettings, KeybindSettings, ProfilesSettings } from "./AppAndProfilesSettings";
-import { AdvancedSettings, LogsSettings, SerialSettings } from "./DiagnosticsSettings";
+import { AdvancedSettings, LogsSettings } from "./DiagnosticsSettings";
 import { DriverSettings, RoutingSettings, VmcSettings, VrchatOscSettings, VrcWarningsSettings } from "./IntegrationsSettings";
 import { SettingsLayout } from "./SettingsLayout";
 import { ResetsSettings, TrackersSettings, TrackingSettings } from "./TrackingAndResetsSettings";
+import { SerialSettings } from "./UtilitiesSettings";
 import type { SettingsBackend } from "./settingsBackend";
 
 export interface SettingsRouterProps {

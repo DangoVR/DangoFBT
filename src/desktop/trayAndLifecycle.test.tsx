@@ -63,14 +63,15 @@ test("desktop startup always registers PNG tray icon with localized menu actions
     expect(iconAsset.size).toEqual({ width: 512, height: 512 });
   }
 
-  const matchingLocale = NativeI18n.locales().find(
-    (loc) => NativeI18n.format(loc, "tray-tooltip") === latest?.tooltip,
-  ) ?? "en";
-  expect(latest?.tooltip).toBe(NativeI18n.format(matchingLocale, "tray-tooltip"));
-
   const labels = (latest?.menu ?? []).flatMap((item: MenuItem | null | undefined | false) =>
     item && "label" in item && typeof item.label === "string" ? [item.label] : [],
   );
+  const matchingLocale = ["en", "zh-Hans", ...NativeI18n.locales()].find(
+    (loc) =>
+      NativeI18n.format(loc, "tray-tooltip") === latest?.tooltip
+      && labels.includes(NativeI18n.format(loc, "tray_menu-show")),
+  ) ?? "en";
+  expect(latest?.tooltip).toBe(NativeI18n.format(matchingLocale, "tray-tooltip"));
   expect(labels).toContain(NativeI18n.format(matchingLocale, "tray_menu-show"));
   expect(labels).toContain(NativeI18n.format(matchingLocale, "tray_menu-hide"));
   expect(labels).toContain(NativeI18n.format(matchingLocale, "reset-full"));

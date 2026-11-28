@@ -1,99 +1,10 @@
 import { cleanup, computed, effect, List, signal, Text, View } from "nsh";
-import { AlertDialog, Badge, Button, Card, Input, Select, Tabs } from "../../ui";
+import { Badge, Button, Card, Input, Select, Tabs } from "../../ui";
+import { OfficialConfigImportCard } from "./OfficialConfigImportCard";
 import { createAction, createSettingsForm, SettingSwitch, SettingsError, SettingsField, SettingsGroup, type SettingsFormProps } from "./SettingsControls";
-import { LOG_LEVELS, type LogEntry, type LogFileItem, type LogLevel, type LogOrigin, type SerialCommand, type SerialState } from "./settingsBackend";
+import { LOG_LEVELS, type LogEntry, type LogFileItem, type LogLevel, type LogOrigin } from "./settingsBackend";
 
-const serialLabels: Record<SerialCommand, string> = {
-  reboot: "settings-serial-reboot", "factory-reset": "settings-serial-factory_reset", calibrate: "settings-serial-calibrate",
-  "6-side": "settings-serial-six_side_calibrate", pair: "settings-serial-enter_pairing", exit: "settings-serial-exit_pairing",
-  dfu: "settings-serial-dfu", "get-info": "settings-serial-device_info", "wifi-scan": "settings-serial-get_wifi_scan",
-};
-
-export function SerialSettings(props: SettingsFormProps) {
-  const action = createAction();
-  const t = props.store.t;
-  const state = signal<SerialState | null>(null);
-  const sessionError = signal<string | null>(null);
-  const ports = computed(() => [{ value: "auto", title: t("settings-serial-auto") }, ...(state()?.ports.map((port) => ({
-    value: `port:${port.id}`, title: port.label,
-  })) ?? [])]);
-
-  effect(() => {
-    const observe = props.settings?.observeSerial;
-    state.set(null);
-    sessionError.set(null);
-    if (!observe) return;
-    let active = true;
-    try {
-      const stop = observe((next) => { if (active) state.set(next); }, 115200);
-      cleanup(() => { active = false; stop(); });
-    } catch (cause) {
-      sessionError.set(cause instanceof Error ? cause.message : String(cause));
-    }
-  });
-
-  function selectPort(value: string | null) {
-    const select = props.settings?.selectSerialPort;
-    if (!select || !value || !ports().some((option) => option.value === value)) return;
-    void action.run(() => select(value === "auto" ? null : value.slice("port:".length)));
-  }
-
-  function command(kind: SerialCommand) {
-    const port = state()?.openedPort;
-    const send = props.settings?.sendSerialCommand;
-    if (!port?.commands.includes(kind) || !send) return;
-    void action.run(async () => {
-      if (kind === "factory-reset") {
-        const choice = await AlertDialog.show({
-          title: t("settings-serial-factory_reset-confirm", { tracker: port.label }),
-          description: t("settings-serial-factory_reset-loss"),
-          actions: [
-            { id: "cancel", label: t("settings-serial-factory_reset-warning-cancel"), role: "cancel" },
-            { id: "reset", label: t("settings-serial-factory_reset"), role: "destructive" },
-          ],
-        });
-        if (choice.action !== "reset") return;
-        if (state()?.openedPort?.id !== port.id) throw new Error(t("settings-serial-device_disconnected"));
-      }
-      await send(port.id, kind);
-    });
-  }
-
-  return (
-    <View class="min-h-0 flex-1 gap-3">
-      <SettingsField label={t("settings-serial-serial_select")}>
-        <Select class="w-48" accessibilityLabel={t("settings-serial-serial_select")} items={ports()}
-          value={state()?.selection ? `port:${state()?.selection}` : "auto"}
-          disabled={!props.settings?.selectSerialPort || state() === null || action.pending()} onChange={({ value }) => selectPort(value)} />
-      </SettingsField>
-      <View class="flex-row flex-wrap items-center gap-2">
-        <Text class="text-sm text-muted-foreground">{t("settings-serial-baud", { baud: "115200" })}</Text>
-        <Badge label={state()?.openedPort?.label ?? t(sessionError() ? "settings-serial-connection_failed"
-          : !props.settings?.observeSerial ? "settings-driver-status-badge-unavailable"
-            : state() ? "tracker-status-disconnected" : "settings-serial-opening")}
-          status={sessionError() ? "error" : state()?.openedPort ? "ok" : "disconnected"} />
-      </View>
-      <If when={(state()?.lines.length ?? 0) > 0} else={(
-        <Text class="flex-1 text-sm text-muted-foreground">
-          {t(!props.settings?.observeSerial ? "settings-serial-unavailable" : state()?.openedPort
-            ? "settings-serial-waiting_output" : "settings-serial-connect_tracker")}
-        </Text>
-      )}>
-        <List each={state()?.lines ?? []} keyExtractor={(line) => line.id} estimatedItemSize={24}
-          maintainVisibleContentPosition={{ autoscrollToBottomThreshold: 24 }} class="min-h-0 flex-1 border border-border bg-muted" contentClass="p-2">
-          {(line) => <Text style={{ userSelect: "text" }} class="font-mono text-sm text-foreground">{line().text}</Text>}
-        </List>
-      </If>
-      <View class="flex-row flex-wrap items-center gap-2">
-        <Each of={state()?.openedPort?.commands ?? []}>
-          {(kind) => <Button size="sm" variant="secondary" label={`${t(serialLabels[kind()])}${kind() === "factory-reset" ? "…" : ""}`}
-            onPress={() => command(kind())} disabled={action.pending() || !props.settings?.sendSerialCommand} />}
-        </Each>
-      </View>
-      <SettingsError message={sessionError() ?? action.error()} />
-    </View>
-  );
-}
+export { SerialSettings } from "./UtilitiesSettings";
 
 const emptyLogs: readonly LogEntry[] = [];
 const emptyLogFiles: readonly LogFileItem[] = [];
@@ -422,6 +333,7 @@ export function AdvancedSettings(props: SettingsFormProps) {
           </View>
         </SettingsField>
       </SettingsGroup>
+      <OfficialConfigImportCard store={props.store} />
       <SettingsError message={files.error()} />
     </View>
   );

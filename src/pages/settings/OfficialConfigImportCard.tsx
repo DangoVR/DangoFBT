@@ -6,8 +6,8 @@ import type {
   OfficialImportResult,
   OfficialImportSummary,
 } from "../../store";
-import { Badge, Button, Card, CardDescription, CardTitle, Icon, Input, Switch } from "../../ui";
-import { createAction, SettingsError, SettingsField } from "./SettingsControls";
+import { Badge, Button, Icon, Input, Switch } from "../../ui";
+import { createAction, SettingsError, SettingsField, SettingsGroup } from "./SettingsControls";
 
 export interface OfficialConfigImportCardProps {
   store: EngineStore;
@@ -149,12 +149,14 @@ export function OfficialConfigImportCard(props: OfficialConfigImportCardProps) {
   const busy = computed(() => discovery.pending() || importerAction.pending());
 
   return (
-    <Card class="gap-3">
-      <View class="flex-row flex-wrap items-start justify-between gap-2">
-        <View class="min-w-0 flex-1 gap-1">
-          <CardTitle>{t("official-import-title")}</CardTitle>
-          <CardDescription>{t("official-import-description")}</CardDescription>
-        </View>
+    <SettingsGroup
+      title={t("official-import-title")}
+      description={t("official-import-description")}
+    >
+      <SettingsField
+        label={t("official-import-choose_file")}
+        description={t("official-import-detected_heading")}
+      >
         <View class="flex-row flex-wrap items-center gap-2">
           <Button
             size="sm"
@@ -174,7 +176,7 @@ export function OfficialConfigImportCard(props: OfficialConfigImportCardProps) {
             onPress={pickAndImportFile}
           />
         </View>
-      </View>
+      </SettingsField>
 
       <SettingsField
         label={t("official-import-mode-new_profile")}
@@ -202,7 +204,7 @@ export function OfficialConfigImportCard(props: OfficialConfigImportCardProps) {
         </SettingsField>
       </If>
 
-      <View class="gap-2 border-t border-border/50 pt-3">
+      <View class="gap-2 border-t border-border/60 px-5 py-3.5">
         <Text class="text-xs font-semibold uppercase text-muted-foreground">
           {t("official-import-detected_heading")}
         </Text>
@@ -259,7 +261,7 @@ export function OfficialConfigImportCard(props: OfficialConfigImportCardProps) {
         </If>
       </View>
 
-      <View class="flex-row flex-wrap items-center gap-2 border-t border-border/50 pt-3">
+      <View class="flex-row flex-wrap items-center gap-2 border-t border-border/60 px-5 py-3.5">
         <Input
           size="sm"
           class="min-w-48 flex-1 font-mono"
@@ -281,7 +283,7 @@ export function OfficialConfigImportCard(props: OfficialConfigImportCardProps) {
 
       <If when={lastResult()}>
         {(res) => (
-          <View class="gap-1.5 rounded-(--radius) border border-ring bg-accent/40 p-3">
+          <View class="mx-5 mb-3.5 gap-1.5 rounded-(--radius) border border-ring bg-accent/40 p-3">
             <View class="flex-row items-center justify-between gap-2">
               <View class="min-w-0 flex-1 flex-row items-center gap-2">
                 <Icon name="check" size={16} tone="success" />
@@ -306,7 +308,11 @@ export function OfficialConfigImportCard(props: OfficialConfigImportCardProps) {
         )}
       </If>
 
-      <SettingsError message={discovery.error() ?? importerAction.error()} />
-    </Card>
+      <If when={(discovery.error() ?? importerAction.error()) !== null}>
+        <View class="px-5 pb-3.5">
+          <SettingsError message={discovery.error() ?? importerAction.error()} />
+        </View>
+      </If>
+    </SettingsGroup>
   );
 }

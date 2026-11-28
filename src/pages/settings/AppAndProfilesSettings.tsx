@@ -15,6 +15,7 @@ import {
   SettingsGroup,
   type SettingsFormProps,
 } from "./SettingsControls";
+import { OfficialConfigImportCard } from "./OfficialConfigImportCard";
 import type { ProfileKind, SettingKey, Shortcut } from "./settingsBackend";
 
 function withoutFluentIsolates(text: string): string {
@@ -402,6 +403,7 @@ export function ProfilesSettings(props: SettingsFormProps) {
     <View class="gap-6 pb-6">
       <ProfileListSection store={props.store} settings={props.settings} kind="settings" />
       <ProfileListSection store={props.store} settings={props.settings} kind="user" />
+      <OfficialConfigImportCard store={props.store} />
     </View>
   );
 }

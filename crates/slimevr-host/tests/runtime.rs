@@ -1173,7 +1173,33 @@ fn oscquery_serves_protocol_host_info_and_node_tree() {
         ..dir.options()
     })
     .unwrap();
-    let address = server.oscquery_addr().unwrap();
+    let engine = server.handle();
+    let (address, osc_port) = if let Some(addr) = server.oscquery_addr() {
+        (addr, vrchat::DEFAULT_INPUT_PORT)
+    } else {
+        // Default UDP 9001 is occupied on this host (e.g. live SlimeVR/VRChat running);
+        // rebind `vrcPortIn` to an ephemeral port while keeping `enable_oscquery: true`.
+        let free_port = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        for (key, json) in [
+            ("vrcPortIn", free_port.to_string()),
+            ("vrcEnabled", "true".to_owned()),
+        ] {
+            engine
+                .submit(Command::SetEngineSetting {
+                    key: key.into(),
+                    json: json.into(),
+                })
+                .unwrap()
+                .wait_blocking()
+                .unwrap();
+        }
+        let addr = eventually("ephemeral OSCQuery listener", || server.oscquery_addr());
+        (addr, free_port)
+    };
     assert_ne!(address.port(), 0);
     let get = |path| {
         let mut stream = connect_tcp(address);
@@ -1188,7 +1214,7 @@ fn oscquery_serves_protocol_host_info_and_node_tree() {
     };
     assert_eq!(
         get(oscquery::HOST_INFO_PATH),
-        oscquery::HostInfo::new("SlimeVR", "127.0.0.1", vrchat::DEFAULT_INPUT_PORT).to_json(),
+        oscquery::HostInfo::new("SlimeVR", "127.0.0.1", osc_port).to_json(),
     );
     let tree = get("/");
     assert!(tree.starts_with(r#"{"FULL_PATH":"/","ACCESS":0,"CONTENTS":{"#));
@@ -1207,9 +1233,8 @@ fn oscquery_serves_protocol_host_info_and_node_tree() {
     )
     .unwrap();
     osc_client
-        .send_to(&packet, (Ipv4Addr::LOCALHOST, vrchat::DEFAULT_INPUT_PORT))
+        .send_to(&packet, (Ipv4Addr::LOCALHOST, osc_port))
         .unwrap();
-    let engine = server.handle();
     eventually("pose on advertised VRChat input", || {
         engine
             .latest_overview()
@@ -1303,6 +1328,35 @@ fn driver_ipc_filters_inactive_phantom_handl_suppresses_burst_accel_spikes_and_o
 {
     use slimevr_protocol::ipc::{self, FrameDecoder};
 
+    const IPC_TEST_CHILD: &str = "SLIMEVR_HOST_DRIVER_IPC_TEST_CHILD";
+    if std::env::var_os(IPC_TEST_CHILD).is_none() {
+        let dir = TempDir::new();
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "driver_ipc_filters_inactive_phantom_handl_suppresses_burst_accel_spikes_and_omits_fake_voltage",
+                "--nocapture",
+            ])
+            .env(IPC_TEST_CHILD, "1")
+            .env(
+                if cfg!(windows) {
+                    "TEMP"
+                } else {
+                    "XDG_RUNTIME_DIR"
+                },
+                dir.path(),
+            )
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "driver IPC test subprocess failed:\n{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr),
+        );
+        return;
+    }
+
     let dir = TempDir::new();
     let server = RunningServer::start(HostOptions {
         enable_desktop_ipc: true,
@@ -1347,11 +1401,8 @@ fn driver_ipc_filters_inactive_phantom_handl_suppresses_burst_accel_spikes_and_o
     };
     #[cfg(windows)]
     let mut driver = {
-        let addr_text = fs::read_to_string(&ipc_path).unwrap();
-        let addr: SocketAddr = addr_text.trim().parse().unwrap();
-        let s = TcpStream::connect_timeout(&addr, TIMEOUT).unwrap();
-        s.set_read_timeout(Some(TIMEOUT)).unwrap();
-        s.set_write_timeout(Some(TIMEOUT)).unwrap();
+        let s = slimevr_host::connect_desktop_ipc(&ipc_path).unwrap();
+        s.set_timeout(TIMEOUT).unwrap();
         s
     };
 
