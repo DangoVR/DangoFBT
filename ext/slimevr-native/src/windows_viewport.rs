@@ -6,8 +6,8 @@
 
 #![cfg(target_os = "windows")]
 
-use std::cell::RefCell;
-use std::rc::Rc;
+use std::cell::{Cell, RefCell};
+use std::rc::{Rc, Weak};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -21,7 +21,7 @@ use slimevr_domain::{
     SkeletonProportions, TrackerIdentity, TrackerKey, Vector, WorldSpace,
 };
 use slimevr_host::{EngineHandle, TelemetrySample, TelemetryTopic};
-use slimevr_viewport::camera::{FOV_Y_DEGREES, OrbitCamera};
+use slimevr_viewport::camera::OrbitCamera;
 use slimevr_viewport::frame::{RgbaFrame, ViewportTargetSpec, render_skeleton_preview_rgba_into};
 use slimevr_viewport::gpu_renderer::GpuViewportRenderer;
 use slimevr_viewport::imu_scene::{
@@ -29,7 +29,7 @@ use slimevr_viewport::imu_scene::{
 };
 use slimevr_viewport::skeleton_scene::LineSegmentVertex;
 use slimevr_viewport::{CameraPreset, ImuModelKind, SkeletonStyle, StagedSkeletonPose, wgpu};
-use windows::Win32::Foundation::{CloseHandle, GENERIC_ALL, HANDLE};
+use windows::Win32::Foundation::{CloseHandle, GENERIC_ALL, HANDLE, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Direct2D::{
     Common::{D2D_RECT_F, D2D_SIZE_U, D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_PIXEL_FORMAT},
     D2D1_BITMAP_OPTIONS_NONE, D2D1_BITMAP_PROPERTIES1, D2D1_INTERPOLATION_MODE_LINEAR,
@@ -49,7 +49,16 @@ use windows::Win32::Graphics::Dxgi::{
     Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_SAMPLE_DESC},
     IDXGIDevice, IDXGISurface,
 };
-use windows::core::Interface;
+use windows::Win32::System::Threading::GetCurrentThreadId;
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetCapture, SetCapture};
+use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
+use windows::Win32::UI::WindowsAndMessaging::{
+    EnumThreadWindows, GetClassNameW, IsWindow, WM_CAPTURECHANGED, WM_MBUTTONDBLCLK,
+    WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEMOVE, WM_NCDESTROY, WM_RBUTTONDBLCLK, WM_RBUTTONDOWN,
+    WM_RBUTTONUP,
+};
+use windows::core::{BOOL, Interface};
+use windows_numerics::Matrix3x2;
 
 use crate::runtime_singleton::try_shared_engine_handle;
 use crate::viewport_presenter::{Generation, ViewportPresenter};
@@ -162,19 +171,259 @@ fn engine_has_visual_change(engine: &EngineHandle, watch: &DrawnWatchState) -> b
     }
 }
 
+const PAN_BTN_RIGHT: u8 = 1 << 0;
+const PAN_BTN_MIDDLE: u8 = 1 << 1;
+const MK_RBUTTON_MASK: usize = 0x0002;
+const MK_MBUTTON_MASK: usize = 0x0010;
+const VIEWPORT_SUBCLASS_ID: usize = 0x534C_5652;
+
+struct WinPanTarget {
+    cx: ComponentContext,
+    state: Rc<RefCell<WinViewportState>>,
+    drawn_rect_px: Cell<Option<RECT>>,
+    dpi_scale: Cell<(f32, f32)>,
+    view_height: Cell<f32>,
+    hovered: Cell<bool>,
+    pointer_seen: Cell<bool>,
+    alive: Cell<bool>,
+}
+
+impl WinPanTarget {
+    fn hits_client_px(&self, x: i32, y: i32) -> bool {
+        if !self.alive.get() {
+            return false;
+        }
+        if self.state.try_borrow().is_ok_and(|st| st.paused) {
+            return false;
+        }
+        let Some(rect) = self.drawn_rect_px.get() else {
+            return false;
+        };
+        let inside = x >= rect.left && x < rect.right && y >= rect.top && y < rect.bottom;
+        if !inside {
+            return false;
+        }
+        // Respect floating NSH overlays (e.g. Reset Camera / height cards) when hover has run.
+        !self.pointer_seen.get() || self.hovered.get()
+    }
+
+    fn pan_by_px(&self, dx_px: i32, dy_px: i32) {
+        if dx_px == 0 && dy_px == 0 {
+            return;
+        }
+        let (sx, sy) = self.dpi_scale.get();
+        let dx = dx_px as f32 / sx.max(1.0);
+        let dy = dy_px as f32 / sy.max(1.0);
+        let height = self.view_height.get();
+        if let Ok(mut state) = self.state.try_borrow_mut() {
+            state.camera.on_pan(dx, dy, height);
+            state.camera_settling = false;
+            state.dirty = true;
+        }
+        self.cx.redraw();
+    }
+}
+
+#[derive(Default)]
+struct ThreadPanDispatcher {
+    targets: Vec<Weak<WinPanTarget>>,
+    subclassed_hwnds: Vec<isize>,
+    active: Option<(Weak<WinPanTarget>, u8, (i32, i32))>,
+}
+
+thread_local! {
+    static PAN_DISPATCHER: RefCell<ThreadPanDispatcher> = RefCell::default();
+}
+
+fn ensure_thread_windows_subclassed() {
+    const NSH_WINDOW_CLASS: [u16; 9] = [
+        b'N' as u16,
+        b's' as u16,
+        b'h' as u16,
+        b'W' as u16,
+        b'i' as u16,
+        b'n' as u16,
+        b'd' as u16,
+        b'o' as u16,
+        b'w' as u16,
+    ];
+    let mut found: Vec<HWND> = Vec::new();
+    unsafe extern "system" fn collect_nsh_windows(hwnd: HWND, lparam: LPARAM) -> BOOL {
+        let mut class_buf = [0u16; 32];
+        // SAFETY: `class_buf` is a valid stack buffer; `hwnd` comes from `EnumThreadWindows`.
+        let len = unsafe { GetClassNameW(hwnd, &mut class_buf) };
+        if len == NSH_WINDOW_CLASS.len() as i32
+            && class_buf[..NSH_WINDOW_CLASS.len()] == NSH_WINDOW_CLASS
+        {
+            // SAFETY: `lparam` points to `found` on the current stack frame.
+            unsafe { (&mut *(lparam.0 as *mut Vec<HWND>)).push(hwnd) };
+        }
+        BOOL(1)
+    }
+    // SAFETY: Enumerates top-level windows on the current UI thread synchronously.
+    let _ = unsafe {
+        EnumThreadWindows(
+            GetCurrentThreadId(),
+            Some(collect_nsh_windows),
+            LPARAM((&raw mut found) as isize),
+        )
+    };
+    PAN_DISPATCHER.with(|cell| {
+        let mut disp = cell.borrow_mut();
+        disp.subclassed_hwnds
+            .retain(|&raw| unsafe { IsWindow(Some(HWND(raw as *mut _))).as_bool() });
+        for hwnd in found {
+            let key = hwnd.0 as isize;
+            if !disp.subclassed_hwnds.contains(&key) {
+                // SAFETY: `hwnd` belongs to the current UI thread; `viewport_wnd_subclass`
+                // delegates to `DefSubclassProc` and removes itself on `WM_NCDESTROY`.
+                if unsafe {
+                    SetWindowSubclass(hwnd, Some(viewport_wnd_subclass), VIEWPORT_SUBCLASS_ID, 0)
+                }
+                .as_bool()
+                {
+                    disp.subclassed_hwnds.push(key);
+                }
+            }
+        }
+    });
+}
+
+unsafe extern "system" fn viewport_wnd_subclass(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+    _id: usize,
+    _ref_data: usize,
+) -> LRESULT {
+    if msg == WM_NCDESTROY {
+        PAN_DISPATCHER.with(|cell| {
+            let mut disp = cell.borrow_mut();
+            disp.subclassed_hwnds.retain(|&h| h != hwnd.0 as isize);
+            disp.active = None;
+        });
+        // SAFETY: Unregisters this subclass before passing `WM_NCDESTROY` down the chain.
+        unsafe {
+            let _ = RemoveWindowSubclass(hwnd, Some(viewport_wnd_subclass), VIEWPORT_SUBCLASS_ID);
+            return DefSubclassProc(hwnd, msg, wparam, lparam);
+        }
+    }
+
+    // Run NSH's own window procedure first so hover tracking and mouse capture stay in sync.
+    // SAFETY: Valid subclass chain call on the UI thread.
+    let result = unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) };
+    let px = (lparam.0 & 0xFFFF) as i16 as i32;
+    let py = ((lparam.0 >> 16) & 0xFFFF) as i16 as i32;
+
+    match msg {
+        WM_RBUTTONDOWN | WM_RBUTTONDBLCLK => handle_pan_down(hwnd, px, py, PAN_BTN_RIGHT),
+        WM_MBUTTONDOWN | WM_MBUTTONDBLCLK => handle_pan_down(hwnd, px, py, PAN_BTN_MIDDLE),
+        WM_MOUSEMOVE => handle_pan_move(wparam, px, py),
+        WM_RBUTTONUP => handle_pan_up(PAN_BTN_RIGHT),
+        WM_MBUTTONUP => handle_pan_up(PAN_BTN_MIDDLE),
+        WM_CAPTURECHANGED => {
+            PAN_DISPATCHER.with(|cell| cell.borrow_mut().active = None);
+        }
+        _ => {}
+    }
+    result
+}
+
+fn handle_pan_down(hwnd: HWND, x: i32, y: i32, btn_bit: u8) {
+    PAN_DISPATCHER.with(|cell| {
+        let mut disp = cell.borrow_mut();
+        disp.targets.retain(|w| w.strong_count() > 0);
+        if let Some((_, buttons, last_pt)) = &mut disp.active {
+            *buttons |= btn_bit;
+            *last_pt = (x, y);
+            return;
+        }
+        let hit = disp
+            .targets
+            .iter()
+            .rev()
+            .find_map(|weak| weak.upgrade().filter(|t| t.hits_client_px(x, y)));
+        if let Some(target) = hit {
+            // SAFETY: Ensures `hwnd` holds mouse capture for drags extending outside the window.
+            unsafe {
+                if GetCapture() != hwnd {
+                    let _ = SetCapture(hwnd);
+                }
+            }
+            disp.active = Some((Rc::downgrade(&target), btn_bit, (x, y)));
+        }
+    });
+}
+
+fn handle_pan_move(wparam: WPARAM, x: i32, y: i32) {
+    let step = PAN_DISPATCHER.with(|cell| {
+        let mut disp = cell.borrow_mut();
+        let (weak, mut buttons, last_pt) = disp.active.take()?;
+        if (wparam.0 & MK_RBUTTON_MASK) == 0 {
+            buttons &= !PAN_BTN_RIGHT;
+        }
+        if (wparam.0 & MK_MBUTTON_MASK) == 0 {
+            buttons &= !PAN_BTN_MIDDLE;
+        }
+        let target = weak.upgrade().filter(|t| t.alive.get())?;
+        if buttons == 0 {
+            return None;
+        }
+        let delta = (x - last_pt.0, y - last_pt.1);
+        disp.active = Some((weak, buttons, (x, y)));
+        Some((target, delta))
+    });
+    if let Some((target, (dx, dy))) = step {
+        target.pan_by_px(dx, dy);
+    }
+}
+
+fn handle_pan_up(btn_bit: u8) {
+    PAN_DISPATCHER.with(|cell| {
+        let mut disp = cell.borrow_mut();
+        if let Some((_, buttons, _)) = &mut disp.active {
+            *buttons &= !btn_bit;
+            if *buttons == 0 {
+                disp.active = None;
+            }
+        }
+    });
+}
+
 struct WinViewportComponent {
     cx: ComponentContext,
-    state: RefCell<WinViewportState>,
+    state: Rc<RefCell<WinViewportState>>,
     ticker: Arc<TickerShared>,
     drag: Option<(f32, f32)>,
-    view_height: std::cell::Cell<f32>,
+    pan_target: Rc<WinPanTarget>,
 }
 
 impl WinViewportComponent {
     fn new(cx: ComponentContext) -> Self {
         cx.set_size(240.0, 224.0);
         let ticker = Arc::new(TickerShared::default());
-        let state = RefCell::new(WinViewportState::new(cx.clone(), Arc::clone(&ticker)));
+        let state = Rc::new(RefCell::new(WinViewportState::new(
+            cx.clone(),
+            Arc::clone(&ticker),
+        )));
+        let pan_target = Rc::new(WinPanTarget {
+            cx: cx.clone(),
+            state: Rc::clone(&state),
+            drawn_rect_px: Cell::new(None),
+            dpi_scale: Cell::new((1.0, 1.0)),
+            view_height: Cell::new(224.0),
+            hovered: Cell::new(false),
+            pointer_seen: Cell::new(false),
+            alive: Cell::new(true),
+        });
+        PAN_DISPATCHER.with(|cell| {
+            let mut disp = cell.borrow_mut();
+            disp.targets.retain(|w| w.strong_count() > 0);
+            disp.targets.push(Rc::downgrade(&pan_target));
+        });
+        ensure_thread_windows_subclassed();
+
         let watch_shared = Arc::clone(&ticker);
         let ticker_cx = cx.clone();
         let _ = std::thread::Builder::new()
@@ -205,13 +454,26 @@ impl WinViewportComponent {
             state,
             ticker,
             drag: None,
-            view_height: std::cell::Cell::new(0.0),
+            pan_target,
         }
     }
 }
 
 impl Drop for WinViewportComponent {
     fn drop(&mut self) {
+        self.pan_target.alive.set(false);
+        self.pan_target.drawn_rect_px.set(None);
+        PAN_DISPATCHER.with(|cell| {
+            let mut disp = cell.borrow_mut();
+            disp.targets.retain(|w| w.upgrade().is_some_and(|t| t.alive.get()));
+            if disp
+                .active
+                .as_ref()
+                .is_some_and(|(w, _, _)| !w.upgrade().is_some_and(|t| t.alive.get()))
+            {
+                disp.active = None;
+            }
+        });
         self.ticker.stop.store(true, Ordering::Relaxed);
     }
 }
@@ -219,13 +481,28 @@ impl Drop for WinViewportComponent {
 impl NativeComponent for WinViewportComponent {
     fn draw(&self, dc: &ID2D1DeviceContext, (width, height): (f32, f32)) {
         self.ticker.redraw_in_flight.store(false, Ordering::Release);
-        self.view_height.set(height);
+        self.pan_target.view_height.set(height);
         let (mut dpi_x, mut dpi_y) = (96.0_f32, 96.0_f32);
         // SAFETY: NSH supplies the live context on its drawing thread; both out-pointers are valid.
         unsafe { dc.GetDpi(&mut dpi_x, &mut dpi_y) };
         let dpi_x = if dpi_x.is_finite() && dpi_x >= 96.0 { dpi_x } else { 96.0 };
         let dpi_y = if dpi_y.is_finite() && dpi_y >= 96.0 { dpi_y } else { 96.0 };
-        let dpi_scale = (dpi_x.max(dpi_y) / 96.0).clamp(1.0, 4.0);
+        let scale_x = (dpi_x / 96.0).clamp(1.0, 4.0);
+        let scale_y = (dpi_y / 96.0).clamp(1.0, 4.0);
+        self.pan_target.dpi_scale.set((scale_x, scale_y));
+
+        let mut transform = Matrix3x2::identity();
+        // SAFETY: Queries the current DIP-to-window transform on NSH's live Direct2D context.
+        unsafe { dc.GetTransform(&mut transform) };
+        self.pan_target.drawn_rect_px.set(Some(RECT {
+            left: (transform.M31 * scale_x).round() as i32,
+            top: (transform.M32 * scale_y).round() as i32,
+            right: ((transform.M31 + width * transform.M11) * scale_x).round() as i32,
+            bottom: ((transform.M32 + height * transform.M22) * scale_y).round() as i32,
+        }));
+        ensure_thread_windows_subclassed();
+
+        let dpi_scale = scale_x.max(scale_y);
         let Some(target) = preview_target(width, height, dpi_scale) else { return };
         // SAFETY: NSH supplies the live context on its drawing thread.
         let Ok(device) = (unsafe { dc.GetDevice() }) else { return };
@@ -239,13 +516,13 @@ impl NativeComponent for WinViewportComponent {
     }
 
     fn set_prop(&mut self, name: &str, value: Option<&Value>) {
-        if self.state.get_mut().set_prop(name, value) {
+        if self.state.borrow_mut().set_prop(name, value) {
             self.cx.redraw();
         }
     }
 
     fn command(&mut self, name: &str, args: &Value) {
-        if self.state.get_mut().command(name, args) {
+        if self.state.borrow_mut().command(name, args) {
             self.cx.redraw();
         }
     }
@@ -255,30 +532,40 @@ impl NativeComponent for WinViewportComponent {
     }
 
     fn pointer(&mut self, event: &Pointer) -> bool {
+        self.pan_target.pointer_seen.set(true);
         match event.kind {
             PointerKind::Down => {
+                self.pan_target.hovered.set(true);
                 self.drag = Some((event.x, event.y));
                 if event.clicks == 2 {
-                    self.state.get_mut().reset_camera();
+                    self.state.borrow_mut().reset_camera();
                     self.cx.redraw();
                 }
                 true
             }
             PointerKind::Move => {
+                self.pan_target.hovered.set(true);
                 let Some((x, y)) = self.drag.as_mut() else { return false };
                 let (dx, dy) = (event.x - *x, event.y - *y);
                 (*x, *y) = (event.x, event.y);
                 if dx != 0.0 || dy != 0.0 {
-                    let state = self.state.get_mut();
+                    let height = self.pan_target.view_height.get();
+                    let mut state = self.state.borrow_mut();
                     if event.shift {
-                        state.camera.on_pan(dx, dy, self.view_height.get());
+                        state.camera.on_pan(dx, dy, height);
+                        state.camera_settling = false;
                     } else {
-                        state.camera.on_orbit(dx, dy, self.view_height.get());
+                        state.camera.on_orbit(dx, dy, height);
                     }
                     state.dirty = true;
+                    drop(state);
                     self.cx.redraw();
                 }
                 true
+            }
+            PointerKind::Leave => {
+                self.pan_target.hovered.set(false);
+                false
             }
             PointerKind::Up | PointerKind::Cancel => self.drag.take().is_some(),
             _ => false,
@@ -290,9 +577,10 @@ impl NativeComponent for WinViewportComponent {
         if delta == 0.0 {
             return false;
         }
-        let state = self.state.get_mut();
+        let mut state = self.state.borrow_mut();
         state.camera.on_zoom(delta);
         state.dirty = true;
+        drop(state);
         self.cx.redraw();
         true
     }
@@ -666,15 +954,24 @@ struct WinViewportState {
 
 impl WinViewportState {
     fn new(cx: ComponentContext, ticker: Arc<TickerShared>) -> Self {
-        let presenter = ViewportPresenter::default();
+        let mut presenter = ViewportPresenter::default();
+        let mut standing_height = STANDING_HEIGHT;
+        if let Some(engine) = try_shared_engine_handle() {
+            standing_height = (engine.user_eye_height() / 0.936).clamp(0.5, 2.5);
+            presenter.seed_from_engine(&engine);
+        }
+        let mut camera = OrbitCamera::new(presenter.preferences().camera_preset, standing_height);
+        if let Some(pose) = presenter.latest_staged_pose() {
+            camera.follow_pose(pose, Duration::ZERO);
+        }
         Self {
             cx,
             ticker,
-            camera: OrbitCamera::new(presenter.preferences().camera_preset, STANDING_HEIGHT),
+            camera,
             presenter,
             generation: None,
             rest: t_pose(),
-            standing_height: STANDING_HEIGHT,
+            standing_height,
             scene: Scene::Skeleton,
             paused: false,
             dirty: true,
@@ -723,6 +1020,7 @@ impl WinViewportState {
                 }
                 Err(_) => {
                     self.gpu_failed = true;
+                    self.dirty = true;
                 }
             }
         }
@@ -750,6 +1048,15 @@ impl WinViewportState {
                     Some("LineSegments" | "lines") => SkeletonStyle::LineSegments,
                     _ => SkeletonStyle::RigidMesh,
                 };
+            }
+            "showMesh" => {
+                if let Some(show_mesh) = value.and_then(Value::as_bool) {
+                    preferences.skeleton_style = if show_mesh {
+                        SkeletonStyle::RigidMesh
+                    } else {
+                        SkeletonStyle::LineSegments
+                    };
+                }
             }
             "imuModel" => {
                 let next_override = match text {
@@ -833,17 +1140,22 @@ impl WinViewportState {
     }
 
     fn reset_camera(&mut self) {
-        self.camera = match self.scene {
+        match self.scene {
             Scene::Skeleton => {
-                let mut camera =
-                    OrbitCamera::new(self.presenter.preferences().camera_preset, self.standing_height);
-                if let Some(pose) = self.generation.and_then(|id| self.presenter.staged_pose(id)) {
-                    camera.follow_pose(pose, WATCH_INTERVAL);
+                let preset = self.presenter.preferences().camera_preset;
+                if let Some(pose) = self.presenter.latest_staged_pose() {
+                    let mut camera = OrbitCamera::new(preset, self.standing_height);
+                    camera.follow_pose(pose, Duration::ZERO);
+                    self.camera = camera;
+                } else {
+                    self.camera.reset_to_preset(preset, self.standing_height);
                 }
-                camera
             }
-            Scene::Imu => imu_camera(),
-        };
+            Scene::Imu => {
+                self.camera = imu_camera();
+            }
+        }
+        self.camera_settling = false;
         self.dirty = true;
     }
 
@@ -892,14 +1204,18 @@ impl WinViewportState {
                     Scene::Imu => self.refresh_imu(&engine),
                 };
             }
-            if self.scene == Scene::Skeleton
-                && let Some(pose) = self.presenter.staged_pose(id)
-            {
-                let before = self.camera.clone();
-                self.camera.follow_pose(pose, elapsed);
-                let moved = before != self.camera;
-                self.camera_settling = moved;
-                self.dirty |= moved;
+            if self.scene == Scene::Skeleton {
+                if let Some(pose) = self.presenter.staged_pose(id) {
+                    let before = self.camera.clone();
+                    self.camera.follow_pose(pose, elapsed);
+                    let moved = before != self.camera;
+                    self.camera_settling = moved;
+                    self.dirty |= moved;
+                } else {
+                    let before = self.camera.clone();
+                    self.camera.set_framing_height(self.standing_height);
+                    self.dirty |= before != self.camera;
+                }
             }
         }
         id
@@ -1067,7 +1383,13 @@ impl WinViewportState {
             }
         }
 
-        // Fallback path (while async GPU init completes, or on non-DX12 / WARP adapters).
+        // While cold async GPU initialization is in flight, leave the clean parent card background
+        // visible rather than flashing a 1-frame CPU wireframe skeleton before `body.glb` renders.
+        if self.gpu.is_none() && !self.gpu_failed {
+            return None;
+        }
+
+        // Fallback path (on non-DX12 / WARP wgpu readback adapters, or if GPU init genuinely failed).
         if (self.dirty || self.bitmap.is_none()) && self.render_fallback_rgba(id, target) {
             self.upload_bitmap_in_place(dc, dpi_x, dpi_y);
             self.sync_watch_state();
@@ -1347,20 +1669,7 @@ fn t_pose() -> StagedSkeletonPose {
 }
 
 fn imu_camera() -> OrbitCamera {
-    // Move the orbit eye to the IMU's home position [0, 0, 7], facing the origin.
-    let mut camera = OrbitCamera::new(CameraPreset::CompletionDefault, 2.0);
-    let [x, y, z] = camera.position();
-    let [_, target_y, _] = camera.target();
-    let distance = x.hypot(z).hypot(y - target_y);
-    camera.on_orbit(
-        x.atan2(z) / std::f32::consts::TAU,
-        -(y - target_y).atan2(x.hypot(z)) / std::f32::consts::TAU,
-        1.0,
-    );
-    let metres_per_pixel = 2.0 * distance * (FOV_Y_DEGREES.to_radians() / 2.0).tan();
-    camera.on_pan(0.0, -target_y / metres_per_pixel, 1.0);
-    camera.on_pinch(distance / 7.0);
-    camera
+    OrbitCamera::new_imu()
 }
 
 fn render_imu_preview(
