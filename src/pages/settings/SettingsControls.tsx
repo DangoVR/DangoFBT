@@ -1,6 +1,6 @@
 import { signal, Text, View, type JSX } from "nsh";
 import type { EngineStore } from "../../store";
-import { Button, Card, CardDescription, CardTitle, IconButton, Input, NumberInput, Select, Switch, Tooltip } from "../../ui";
+import { Button, Card, IconButton, Input, NumberInput, Select, Switch, Tooltip } from "../../ui";
 import type { SettingKey, SettingValues, SettingsBackend } from "./settingsBackend";
 
 export interface SettingsFormProps {
@@ -71,21 +71,84 @@ export function createSettingsForm(props: SettingsFormProps): SettingsForm {
   };
 }
 
-export function SettingsGroup(props: { title: string; description?: string; children?: JSX.Element; class?: string }) {
-  return (
-    <Card class={`gap-3 ${props.class ?? ""}`}>
-      <CardTitle>{props.title}</CardTitle>
-      <If when={props.description}><CardDescription>{props.description}</CardDescription></If>
-      {props.children}
-    </Card>
-  );
-}
-
 export function SettingsSectionDivider(props: { title: string }) {
   return (
     <View class="flex-row items-center gap-3 pt-1">
-      <Text class="text-xs font-semibold uppercase text-muted-foreground">{props.title}</Text>
+      <Text class="text-xs font-bold uppercase tracking-wider text-muted-foreground">{props.title}</Text>
       <View class="h-px flex-1 bg-border" />
+    </View>
+  );
+}
+
+/**
+ * Matches upstream `SettingsGroup` (`SettingRow.tsx`): uppercase section header + rule
+ * and optional description sit ABOVE a clean divided rounded card of rows.
+ */
+export function SettingsGroup(props: {
+  title?: string;
+  description?: string;
+  details?: JSX.Element;
+  children?: JSX.Element;
+  class?: string;
+}) {
+  return (
+    <View class={`min-w-0 gap-2.5 ${props.class ?? ""}`}>
+      <If when={props.title || props.description || props.details}>
+        <View class="min-w-0 gap-1.5 px-1">
+          <If when={props.title}>
+            {(title) => <SettingsSectionDivider title={title()} />}
+          </If>
+          <If when={props.description}>
+            {(desc) => <Text class="max-w-3xl text-xs leading-relaxed text-muted-foreground">{desc()}</Text>}
+          </If>
+          {props.details}
+        </View>
+      </If>
+      <Card class="gap-0 overflow-hidden p-0">
+        {props.children}
+      </Card>
+    </View>
+  );
+}
+
+/** Matches upstream `SettingsAdvanced` bordered section container. */
+export function SettingsAdvancedBox(props: { title: string; children?: JSX.Element }) {
+  return (
+    <View class="mt-2 min-w-0 gap-4 rounded-xl border border-border px-4 pb-4 pt-3">
+      <Text class="text-xs font-bold uppercase tracking-wider text-muted-foreground">{props.title}</Text>
+      {props.children}
+    </View>
+  );
+}
+
+export type StatusPillTone = "success" | "warning" | "special" | "destructive" | "neutral";
+
+/** Compact status pill (`[• Sending]`, `[• Nothing routed]`, `[• Off]`) matching upstream `StatusBadge`. */
+export function SettingsStatusPill(props: { label: string; tone: StatusPillTone }) {
+  const dotClass = () => {
+    switch (props.tone) {
+      case "success": return "bg-success";
+      case "warning": return "bg-warning";
+      case "special": return "bg-special";
+      case "destructive": return "bg-destructive";
+      case "neutral": return "bg-muted-foreground";
+    }
+  };
+  const bgClass = () => {
+    switch (props.tone) {
+      case "success": return "bg-success/15";
+      case "warning": return "bg-warning/15";
+      case "special": return "bg-special/20";
+      case "destructive": return "bg-destructive/20";
+      case "neutral": return "bg-secondary";
+    }
+  };
+  return (
+    <View class={`h-6 shrink-0 flex-row items-center justify-center gap-1.5 rounded-full px-2.5 py-0 ${bgClass()}`}>
+      <View class={`size-2 shrink-0 rounded-full ${dotClass()}`} />
+      <Text style={{ numberOfLines: 1, textAlignVertical: "center" }} class="truncate text-xs font-medium leading-4 text-foreground">
+        {props.label}
+      </Text>
     </View>
   );
 }
@@ -112,29 +175,44 @@ export function SettingResetButton(props: {
 export function SettingsField(props: {
   label: string;
   description?: string;
+  details?: JSX.Element;
+  below?: JSX.Element;
   resetControl?: JSX.Element;
+  disabled?: boolean;
   children?: JSX.Element;
 }) {
   return (
-    <View class="flex-row flex-wrap items-center justify-between gap-3 border-t border-border/50 pt-3 first:border-t-0 first:pt-0">
-      <View class="min-w-44 flex-1 flex-row items-start gap-2">
-        {props.resetControl}
-        <View class="min-w-0 flex-1 gap-0.5">
-          <Text class="text-sm font-medium text-foreground">{props.label}</Text>
-          <If when={props.description}>
-            {(desc) => <Text class="text-xs text-muted-foreground">{desc()}</Text>}
-          </If>
+    <View class={`min-w-0 gap-2.5 border-t border-border/60 px-4 py-3.5 first:border-t-0 ${props.disabled ? "opacity-50" : ""}`}>
+      <View class="flex-row flex-wrap items-center justify-between gap-4">
+        <View class="min-w-44 flex-1 flex-row items-start gap-2.5">
+          {props.resetControl}
+          <View class="min-w-0 flex-1 gap-0.5">
+            <Text class="text-sm font-semibold text-foreground">{props.label}</Text>
+            <If when={props.description}>
+              {(desc) => <Text class="text-xs leading-relaxed text-muted-foreground">{desc()}</Text>}
+            </If>
+            {props.details}
+          </View>
         </View>
+        <If when={props.children !== undefined}>
+          <View class="shrink-0 items-end justify-center gap-1">{props.children}</View>
+        </If>
       </View>
-      <View class="shrink-0 gap-1">{props.children}</View>
+      <If when={props.below !== undefined}>
+        <View class={props.resetControl ? "min-w-0 pl-9" : "min-w-0"}>{props.below}</View>
+      </If>
     </View>
   );
 }
 
 export function SettingsError(props: { message: string | null }) {
-  return <If when={props.message}><Text class="text-sm text-destructive" accessibilityLiveRegion="polite">{props.message}</Text></If>;
+  return <If when={props.message}><Text class="px-1 text-sm text-destructive" accessibilityLiveRegion="polite">{props.message}</Text></If>;
 }
 
+/**
+ * Upstream toggle row convention: Title + Description (+ optional reset button) on the LEFT,
+ * purple `Switch` on the RIGHT.
+ */
 export function SettingSwitch(props: {
   form: SettingsForm;
   name: SettingKey<boolean>;
@@ -148,28 +226,21 @@ export function SettingSwitch(props: {
   const modified = () => props.defaultValue !== undefined && props.form.value(props.name) !== undefined && checked() !== props.defaultValue;
 
   return (
-    <If when={props.description !== undefined || props.defaultValue !== undefined} else={(
+    <SettingsField
+      label={props.label}
+      description={props.description}
+      resetControl={props.defaultValue !== undefined ? (
+        <SettingResetButton
+          modified={modified()} disabled={isDisabled()} label={props.form.resetLabel()}
+          onReset={() => props.form.set(props.name, props.defaultValue!)}
+        />
+      ) : undefined}
+    >
       <Switch
-        label={props.label} checked={checked()} disabled={isDisabled()}
+        accessibilityLabel={props.label} checked={checked()} disabled={isDisabled()}
         onChange={({ checked: next }) => props.form.set(props.name, next)}
       />
-    )}>
-      <SettingsField
-        label={props.label}
-        description={props.description}
-        resetControl={props.defaultValue !== undefined ? (
-          <SettingResetButton
-            modified={modified()} disabled={isDisabled()} label={props.form.resetLabel()}
-            onReset={() => props.form.set(props.name, props.defaultValue!)}
-          />
-        ) : undefined}
-      >
-        <Switch
-          accessibilityLabel={props.label} checked={checked()} disabled={isDisabled()}
-          onChange={({ checked: next }) => props.form.set(props.name, next)}
-        />
-      </SettingsField>
-    </If>
+    </SettingsField>
   );
 }
 
@@ -297,18 +368,39 @@ export function SettingSelect<K extends SettingKey<string>>(props: {
   );
 }
 
-export function SettingAddress(props: { form: SettingsForm; name: "vrcHost" | "vmcHost"; label: string; description?: string; disabled?: boolean }) {
+export function SettingAddress(props: {
+  form: SettingsForm;
+  name: "vrcHost" | "vmcHost";
+  label: string;
+  description?: string;
+  defaultValue?: string;
+  placeholder?: string;
+  disabled?: boolean;
+}) {
   const draft = signal<string | null>(null);
+  const isDisabled = () => props.disabled || props.form.disabled(props.name);
+  const current = () => props.form.value(props.name);
+  const modified = () => props.defaultValue !== undefined && current() !== undefined && current() !== props.defaultValue;
   function commit() {
     const value = draft()?.trim();
     if (value) props.form.set(props.name, value);
     draft.set(null);
   }
   return (
-    <SettingsField label={props.label} description={props.description}>
-      <Input class="w-48" accessibilityLabel={props.label} value={draft() ?? props.form.value(props.name) ?? ""}
+    <SettingsField
+      label={props.label}
+      description={props.description}
+      resetControl={props.defaultValue !== undefined ? (
+        <SettingResetButton
+          modified={modified()} disabled={isDisabled()} label={props.form.resetLabel()}
+          onReset={() => props.form.set(props.name, props.defaultValue!)}
+        />
+      ) : undefined}
+    >
+      <Input class="w-48" accessibilityLabel={props.label} value={draft() ?? current() ?? ""}
+        placeholder={props.placeholder}
         autoCapitalize="none" autoCorrect={false} returnKeyType="done"
-        disabled={props.disabled || props.form.disabled(props.name)} onChange={({ value }) => draft.set(value)}
+        disabled={isDisabled()} onChange={({ value }) => draft.set(value)}
         onSubmit={commit} onBlur={commit} />
     </SettingsField>
   );

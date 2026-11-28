@@ -85,10 +85,10 @@ function ProportionStepperRow(props: StepperRowProps) {
     <View testID={`proportion-${props.id}`} class="gap-2 rounded-lg border border-border/60 bg-secondary/40 px-4 py-2.5">
       <View class="flex-row flex-wrap items-center justify-between gap-2">
         <View class="min-w-36 flex-1 flex-row items-center gap-1.5">
-          <Text class="text-sm font-medium text-foreground">{props.label}</Text>
+          <Text class="min-w-0 shrink text-sm font-medium text-foreground">{props.label}</Text>
           <If when={props.description}>
             <IconButton
-              size="sm" icon="info" class="size-6 opacity-70 hover:opacity-100"
+              size="sm" icon="info" class="size-6 shrink-0 opacity-70 hover:opacity-100"
               accessibilityLabel={props.label}
               onPress={() => showInfo.update((open) => !open)}
             />
@@ -303,12 +303,12 @@ export function BodyProportionsManualPage(props: BodyProportionsManualPageProps)
               />
               <Button
                 size="sm" variant="ghost" icon="reset"
-                label={t("calibration-proportions-reset_button")}
+                label={t("reset-reset_all")}
                 disabled={!props.onResetDefaults || action.busy()}
                 onPress={() => { void resetDefaults(); }}
               />
               <Button
-                size="sm" variant="ghost" icon="activity"
+                size="sm" variant="ghost" icon="user"
                 label={t("onboarding-manual_proportions-fine_tuning_button")}
                 onPress={() => props.router.navigate("/onboarding/body-proportions/auto")}
               />
@@ -358,14 +358,14 @@ export function BodyProportionsManualPage(props: BodyProportionsManualPageProps)
           <View class="shrink-0 flex-row items-center gap-2 p-3">
             <Button
               testID="manual-full-reset"
-              variant="secondary" icon="reset" class="flex-1 rounded-lg"
+              variant="secondary" icon="reset" class="min-h-12 flex-1 rounded-lg"
               label={t("reset-full")}
               busy={fullResetPending()}
               disabled={fullResetPending()}
               onPress={() => { void runFullReset(); }}
             />
-            <View class="rounded-lg bg-secondary/80 px-3 py-2">
-              <Text class="text-sm font-bold tabular-nums text-foreground">{heightReadout()}</Text>
+            <View class="min-h-12 items-center justify-center rounded-lg bg-secondary/80 px-4 py-2">
+              <Text style={{ numberOfLines: 1 }} class="text-base font-bold tabular-nums text-foreground">{heightReadout()}</Text>
             </View>
           </View>
           <View class="min-h-0 flex-1">{typeof props.skeletonSlot === "function" ? props.skeletonSlot() : props.skeletonSlot}</View>

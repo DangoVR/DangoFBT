@@ -351,32 +351,78 @@ export function AdvancedSettings(props: SettingsFormProps) {
   const files = createAction();
   const json = signal<string | null>(null);
   return (
-    <View class="gap-4">
+    <View class="gap-5 pb-6">
       <SettingsGroup title={t("settings-utils-advanced-developer_group")}>
-        <SettingSwitch form={form} name="developerMode" label={t("settings-general-interface-dev_mode")} />
-        <SettingsError message={form.error()} />
+        <SettingSwitch
+          form={form}
+          name="developerMode"
+          defaultValue={false}
+          label={t("settings-general-interface-dev_mode")}
+          description={t("settings-general-interface-dev_mode-description")}
+        />
       </SettingsGroup>
-      <SettingsGroup title={t("settings-config-title")} description={t("settings-config-description")}>
-        <View class="flex-row flex-wrap gap-2">
-          <Button variant="secondary" label={`${t("settings-utils-advanced-open_data-label")}…`} disabled={!props.settings?.openConfigDirectory || files.pending()}
+      <SettingsError message={form.error()} />
+      <SettingsGroup title={t("settings-utils-advanced-folders_group")}>
+        <SettingsField
+          label={t("settings-utils-advanced-open_data-v1")}
+          description={t("settings-utils-advanced-open_data-description-v1")}
+        >
+          <Button
+            variant="secondary"
+            size="sm"
+            label={t("settings-utils-advanced-open_data-label")}
+            disabled={!props.settings?.openConfigDirectory || files.pending()}
             onPress={() => {
               const open = props.settings?.openConfigDirectory;
               if (open) void files.run(open);
-            }} />
-          <Button variant="secondary" label={t(json() === null ? "settings-config-inspect" : "settings-config-refresh")}
-            disabled={!props.settings?.readRawConfig || files.pending()} onPress={() => {
-              const read = props.settings?.readRawConfig;
-              if (read) void files.run(async () => json.set(await read()));
-            }} />
-          <If when={json() !== null}>
-            <Button variant="ghost" label={t("settings-config-hide")} disabled={files.pending()} onPress={() => json.set(null)} />
-          </If>
-        </View>
-        <If when={json() !== null}>
-          <Text class="font-mono text-sm text-foreground" style={{ userSelect: "text" }}>{json()}</Text>
+            }}
+          />
+        </SettingsField>
+        <If when={props.settings?.openLogsDirectory !== undefined}>
+          <SettingsField
+            label={t("settings-utils-advanced-open_logs")}
+            description={t("settings-utils-advanced-open_logs-description")}
+          >
+            <Button
+              variant="secondary"
+              size="sm"
+              label={t("settings-utils-advanced-open_logs-label")}
+              disabled={files.pending()}
+              onPress={() => {
+                const open = props.settings?.openLogsDirectory;
+                if (open) void files.run(open);
+              }}
+            />
+          </SettingsField>
         </If>
-        <SettingsError message={files.error()} />
       </SettingsGroup>
+      <SettingsGroup title={t("settings-config-title")} description={t("settings-config-description")}>
+        <SettingsField
+          label={t("settings-config-title")}
+          below={json() !== null ? (
+            <View class="rounded-lg border border-border bg-muted p-3">
+              <Text class="font-mono text-xs text-foreground" style={{ userSelect: "text" }}>{json()}</Text>
+            </View>
+          ) : undefined}
+        >
+          <View class="flex-row flex-wrap items-center gap-2">
+            <Button
+              variant="secondary"
+              size="sm"
+              label={t(json() === null ? "settings-config-inspect" : "settings-config-refresh")}
+              disabled={!props.settings?.readRawConfig || files.pending()}
+              onPress={() => {
+                const read = props.settings?.readRawConfig;
+                if (read) void files.run(async () => json.set(await read()));
+              }}
+            />
+            <If when={json() !== null}>
+              <Button variant="ghost" size="sm" label={t("settings-config-hide")} disabled={files.pending()} onPress={() => json.set(null)} />
+            </If>
+          </View>
+        </SettingsField>
+      </SettingsGroup>
+      <SettingsError message={files.error()} />
     </View>
   );
 }

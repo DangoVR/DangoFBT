@@ -41,7 +41,7 @@ export function Button(props: ButtonProps) {
         />
       </If>
       <If when={own.label !== undefined}>
-        <Text class="leading-none">{own.label}</Text>
+        <Text style={{ textAlignVertical: "center" }} class="min-w-0 shrink leading-4">{own.label}</Text>
       </If>
       {own.children}
     </BaseButton>

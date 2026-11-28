@@ -24,9 +24,9 @@ const SIDEBAR_GROUPS: readonly SettingsNavGroup[] = [
       { route: "/settings/tracking", titleKey: "settings-sidebar-tracking", icon: "activity" },
       { route: "/settings/resets", titleKey: "settings-sidebar-resets", icon: "reset" },
       { route: "/settings/stay-aligned", titleKey: "settings-sidebar-stay_aligned", icon: "lock" },
-      { route: "/settings/trackers", titleKey: "settings-sidebar-trackers", icon: "tracker" },
-      { route: "/settings/keybinds", titleKey: "settings-sidebar-keybinds", icon: "sliders" },
-      { route: "/settings/profiles", titleKey: "settings-sidebar-profiles", icon: "settings" },
+      { route: "/settings/trackers", titleKey: "settings-sidebar-trackers", icon: "wrench" },
+      { route: "/settings/keybinds", titleKey: "settings-sidebar-keybinds", icon: "keyboard" },
+      { route: "/settings/profiles", titleKey: "settings-sidebar-profiles", icon: "user" },
     ],
   },
   {
@@ -43,8 +43,8 @@ const SIDEBAR_GROUPS: readonly SettingsNavGroup[] = [
     id: "outputs",
     labelKey: "settings-sidebar-outputs",
     items: [
-      { route: "/settings/routing", titleKey: "settings-routing", icon: "bone" },
-      { route: "/settings/driver", titleKey: "settings-sidebar-driver", icon: "radio" },
+      { route: "/settings/routing", titleKey: "settings-routing", icon: "router" },
+      { route: "/settings/driver", titleKey: "settings-sidebar-driver", icon: "headset" },
       { route: "/settings/osc/vrchat", titleKey: "settings-sidebar-vrchat_osc", icon: "wifi" },
       { route: "/settings/osc/vmc", titleKey: "settings-sidebar-osc_vmc", icon: "activity" },
     ],
@@ -57,7 +57,7 @@ const SIDEBAR_GROUPS: readonly SettingsNavGroup[] = [
       { route: "/settings/logs", titleKey: "settings-logs", icon: "info" },
       { route: "/settings/firmware-tool", titleKey: "settings-sidebar-firmware-tool", icon: "wrench" },
       { route: "/settings/vrc-warnings", titleKey: "settings-sidebar-vrc_warnings", icon: "alert-triangle" },
-      { route: "/settings/advanced", titleKey: "settings-utils-advanced", icon: "settings" },
+      { route: "/settings/advanced", titleKey: "settings-utils-advanced", icon: "bug" },
     ],
   },
 ];
@@ -141,17 +141,21 @@ export function SettingsLayout(props: SettingsLayoutProps) {
                       );
                     }}
                   </Each>
+                  <If when={group().id === "utils"}>
+                    <Button
+                      testID="settings-nav--onboarding-home"
+                      role="link"
+                      variant="ghost"
+                      size="sm"
+                      class="w-full justify-start rounded-lg px-2.5 text-muted-foreground"
+                      onPress={() => props.router.navigate("/onboarding/home", { alonePage: false })}
+                    >
+                      <Text class="truncate text-sm text-muted-foreground">{props.t("navbar-onboarding")}</Text>
+                    </Button>
+                  </If>
                 </View>
               )}
             </Each>
-            <View class="border-t border-border pt-2">
-              <Button
-                role="link" variant="ghost" size="sm" icon="external-link"
-                class="w-full justify-start rounded-lg px-2.5"
-                label={props.t("navbar-onboarding")}
-                onPress={() => props.router.navigate("/onboarding/home", { alonePage: false })}
-              />
-            </View>
           </Scroll>
         </View>
       </If>

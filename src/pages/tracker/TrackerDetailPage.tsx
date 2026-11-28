@@ -1,7 +1,8 @@
 import { computed, Scroll, signal, Text, View, type JSX } from "nsh";
 import { TrackerStatusBadge } from "../../components";
 import { trackerKeyId, type AppRouter, type Bone, type EngineStore, type ProfileEpoch, type Stop, type TrackerKey, type Translate } from "../../store";
-import { AlertDialog, Button, Card, CardDescription, CardTitle, Input, NumberInput, Select, Switch } from "../../ui";
+import { AlertDialog, Button, Card, CardDescription, CardTitle, Icon, Input, NumberInput, Select, Switch } from "../../ui";
+import { formatStayAlignedDegrees, formatTrackerVector } from "../home/TrackerCard";
 import { boneLabel, detailAction, DetailMetric, hardwareIdentifier, measurement, observeDetail, percentage, trackerDisplayName, type DetailWindow, type DiagnosticSlot, type DiagnosticSlotProps } from "./detailState";
 
 export interface TrackerOffset {
@@ -266,9 +267,9 @@ function TrackerDetails<T>(props: TrackerDetailPageProps<T>) {
                 <TrackerStatusBadge tracker={entry()} t={t} showTelemetry={false} />
               </View>
               <View class="flex-col gap-4 lg:flex-row lg:items-start">
-                <View class="w-full shrink-0 gap-3 lg:w-72">
+                <View class="w-full shrink-0 gap-3 lg:w-80">
                   <Card class="gap-2">
-                    <View class="grid grid-cols-2 gap-x-2 gap-y-1.5">
+                    <View class="gap-1">
                       <DetailMetric label={t("tracker-infos-manufacturer")} value={details.value()?.manufacturer} />
                       <DetailMetric label={t("tracker-infos-display_name")} value={details.value()?.displayName} />
                       <DetailMetric label={t("tracker-infos-custom_name")} value={details.value()?.customName ?? "--"} />
@@ -307,18 +308,23 @@ function TrackerDetails<T>(props: TrackerDetailPageProps<T>) {
                   </Card>
                   <Card class="gap-2">
                     <CardTitle class="text-sm font-semibold">{t("tracker-table-column-rotation")}</CardTitle>
-                    <View class="grid grid-cols-2 gap-x-2 gap-y-1">
+                    <View class="gap-1">
                       <DetailMetric
                         label={t("tracker-rotation-raw")}
-                        value={entry().rotationDeg ? entry().rotationDeg!.map((v) => v.toFixed(2)).join(" / ") : "--"}
+                        value={formatTrackerVector(entry().rotationDeg, 2) ?? "--"}
                       />
                       <DetailMetric
                         label={t("tracker-table-column-linear-acceleration")}
-                        value={entry().accelMps2 ? entry().accelMps2!.map((v) => v.toFixed(1)).join(" / ") : "--"}
+                        value={formatTrackerVector(entry().accelMps2, 1) ?? "--"}
                       />
                       <DetailMetric
                         label={t("tracker-table-column-stay_aligned")}
-                        value={entry().stayAlignedYawDeg != null ? `${entry().stayAlignedYawDeg!.toFixed(1)}°` : "--"}
+                        icon={entry().stayAlignedLocked ? (
+                          <Icon name="lock" size={13} tone="lock" accessibilityLabel={t("tracker-stay_aligned-locked")} />
+                        ) : undefined}
+                        value={entry().stayAlignedYawDeg != null || entry().stayAlignedLocked || entry().status.kind === "Active"
+                          ? formatStayAlignedDegrees(entry().stayAlignedYawDeg ?? 0, props.store.locale())
+                          : "--"}
                       />
                     </View>
                     <If when={props.imuViewportSlot}>
@@ -382,20 +388,23 @@ function TrackerDetails<T>(props: TrackerDetailPageProps<T>) {
                     </If>
                     <If when={details.value()?.magnetometer}>
                       {(mag) => (
-                        <View class="gap-1 border-t border-border pt-3">
+                        <View class="flex-row items-center justify-between gap-3 border-t border-border pt-3">
+                          <View class="min-w-0 flex-1 gap-0.5">
+                            <Text class="text-sm font-medium text-card-foreground">{t("tracker-settings-use_mag-label")}</Text>
+                            <If when={mag().supported === false} else={(
+                              <If when={!mag().allowedGlobally}>
+                                <CardDescription class="text-xs">{t("tracker-detail-enable_mag_first")}</CardDescription>
+                              </If>
+                            )}>
+                              <CardDescription class="text-xs">{t("tracker-infos-magnetometer-status-v1", { status: "NOT_SUPPORTED" })}</CardDescription>
+                            </If>
+                          </View>
                           <Switch
-                            label={t("tracker-settings-use_mag-label")}
+                            accessibilityLabel={t("tracker-settings-use_mag-label")}
                             checked={mag().supported !== false && mag().enabled}
                             disabled={mag().supported === false || !mag().allowedGlobally || !props.source?.setMagnetometer || action.busy()}
                             onChange={(event) => setMagnetometer(event.checked)}
                           />
-                          <If when={mag().supported === false} else={(
-                            <If when={!mag().allowedGlobally}>
-                              <CardDescription>{t("tracker-detail-enable_mag_first")}</CardDescription>
-                            </If>
-                          )}>
-                            <CardDescription>{t("tracker-infos-magnetometer-status-v1", { status: "NOT_SUPPORTED" })}</CardDescription>
-                          </If>
                         </View>
                       )}
                     </If>

@@ -1,0 +1,188 @@
+import { expect, open, test } from "nsh/test";
+import { createEngineStore, type OverviewDelta, type SlimeNativeBridge, type TrackerSummary } from "../store";
+import { formatStayAlignedDegrees, trackerGlyphIcon } from "./home/TrackerCard";
+import { createNativeSettingsBackend } from "./settings/liveSettingsBackend";
+
+function createMockStore() {
+  const overviewRef: { current: ((delta: OverviewDelta) => void) | null } = { current: null };
+  let activeSettings = "default";
+  let activeUser = "default";
+  let epoch = 1;
+  const bridge: SlimeNativeBridge = {
+    onOverview(listener) {
+      overviewRef.current = listener;
+      return () => { overviewRef.current = null; };
+    },
+    onUiState(listener) {
+      listener({ trackingPaused: false, bvhRecording: false, themeId: "slime", locale: "en", fastMode: false });
+      return () => {};
+    },
+    async dispatchCommand(command) {
+      if (command.kind === "SwitchSettingsProfile") {
+        activeSettings = command.profile;
+        epoch += 1;
+        overviewRef.current?.({
+          initial: false,
+          profileEpoch: epoch,
+          activeSettingsProfile: activeSettings,
+          activeUserProfile: activeUser,
+          updatedTrackers: [],
+          removedTrackers: [],
+        });
+      } else if (command.kind === "SwitchUserProfile") {
+        activeUser = command.profile;
+        epoch += 1;
+        overviewRef.current?.({
+          initial: false,
+          profileEpoch: epoch,
+          activeSettingsProfile: activeSettings,
+          activeUserProfile: activeUser,
+          updatedTrackers: [],
+          removedTrackers: [],
+        });
+      }
+      return { kind: "Applied", acceptedRev: epoch };
+    },
+    format: (_locale, key) => key,
+    formatRich: (_locale, key) => [{ kind: "Text", text: key }],
+  };
+  const store = createEngineStore(bridge);
+  overviewRef.current?.({
+    initial: true,
+    profileEpoch: epoch,
+    activeSettingsProfile: activeSettings,
+    activeUserProfile: activeUser,
+    updatedTrackers: [],
+    removedTrackers: [],
+  });
+  return store;
+}
+
+test("trackerGlyphIcon selects headset for HMD, controller for VR hands, and tracker for physical IMUs", () => {
+  const base: TrackerSummary = {
+    key: { slot: 0, generation: 1 },
+    rowRevision: 1,
+    identity: { kind: "Persistent", hardwareId: { kind: "HidRadioV3", hardwareId: [1, 2, 3, 4, 5, 6, 7, 8] } },
+    status: { kind: "Active", status: "Ok" },
+    tps: 100,
+  };
+
+  expect(trackerGlyphIcon({ ...base, assignedBone: "Hip" })).toBe("tracker");
+  expect(trackerGlyphIcon({ ...base, assignedBone: null })).toBe("tracker");
+  expect(trackerGlyphIcon({ ...base, assignedBone: "Head" })).toBe("headset");
+  expect(trackerGlyphIcon({ ...base, assignedBone: "LeftHand" })).toBe("controller");
+  expect(trackerGlyphIcon({ ...base, assignedBone: "RightHand" })).toBe("controller");
+
+  const unassignedHmd: TrackerSummary = {
+    ...base,
+    identity: { kind: "Persistent", hardwareId: { kind: "Driver", hardwareId: "OpenVR HMD" } },
+  };
+  const unassignedCtrl: TrackerSummary = {
+    ...base,
+    identity: { kind: "Persistent", hardwareId: { kind: "Driver", hardwareId: "Left Controller" } },
+  };
+  expect(trackerGlyphIcon(unassignedHmd)).toBe("headset");
+  expect(trackerGlyphIcon(unassignedCtrl)).toBe("controller");
+});
+
+test("formatStayAlignedDegrees matches upstream locale degree units and clamps negative zero", () => {
+  expect(formatStayAlignedDegrees(0, "en")).toBe("0.0 deg");
+  expect(formatStayAlignedDegrees(-0.02, "en")).toBe("0.0 deg");
+  expect(formatStayAlignedDegrees(12.34, "en")).toBe("12.3 deg");
+  expect(formatStayAlignedDegrees(0, "zh-Hans")).toBe("0.0°");
+  expect(formatStayAlignedDegrees(-3.46, "zh-Hant")).toBe("-3.5°");
+  expect(formatStayAlignedDegrees(1.2, "ja")).toBe("1.2°");
+});
+
+test("liveSettingsBackend supports duplicating and renaming settings and user profiles", async () => {
+  const store = createMockStore();
+  const settingsProfiles = new Map<string, { smoothingStrength: number }>([
+    ["default", { smoothingStrength: 0.4 }],
+  ]);
+  const userProfiles = new Map<string, number>([
+    ["default", 1.78],
+  ]);
+
+  const snap = () => ({
+    values: { ...(settingsProfiles.get(store.activeSettingsProfile() ?? "default") ?? { smoothingStrength: 0.15 }) },
+    profiles: {
+      settings: [...settingsProfiles.keys()],
+      user: [...userProfiles.keys()],
+    },
+    mutedChecklist: [] as number[],
+  });
+
+  const backend = createNativeSettingsBackend({
+    store,
+    getPreferences: () => ({}),
+    setPreference: () => ({}),
+    getEngineSettings: () => snap(),
+    setEngineSetting: (key, val) => {
+      const cur = store.activeSettingsProfile() ?? "default";
+      if (key === "smoothingStrength" && typeof val === "number") {
+        settingsProfiles.set(cur, { smoothingStrength: val });
+      }
+      return snap();
+    },
+    createProfile: (kind, name) => {
+      if (kind === "settings") settingsProfiles.set(name, { smoothingStrength: 0.15 });
+      else userProfiles.set(name, 1.69);
+      return snap();
+    },
+    deleteProfile: (kind, name) => {
+      if (kind === "settings") settingsProfiles.delete(name);
+      else userProfiles.delete(name);
+      return snap();
+    },
+    getUserProportions: () => ({
+      standingHeightMetres: userProfiles.get(store.activeUserProfile() ?? "default") ?? 1.69,
+      customProportions: false,
+      measurements: [],
+    }),
+    setUserHeight: (h) => {
+      userProfiles.set(store.activeUserProfile() ?? "default", h);
+      return {};
+    },
+    setChecklistMuted: () => snap(),
+    serialStart: () => ({ ports: [], selection: null, openedPort: null, lines: [] }),
+    serialPoll: () => ({ ports: [], selection: null, openedPort: null, lines: [] }),
+    serialSendCommand: () => {},
+    serialStop: () => {},
+    openConfigDirectory: () => {},
+    readRawConfig: () => "{}",
+  });
+
+  await backend.duplicateProfile!("settings", "default", "seated");
+  expect(backend.profiles?.().settings).toEqual(["default", "seated"]);
+  expect(settingsProfiles.get("seated")?.smoothingStrength).toBe(0.4);
+  expect(store.activeSettingsProfile()).toBe("default");
+
+  await backend.renameProfile!("settings", "seated", "vrchat-seated");
+  expect(backend.profiles?.().settings).toEqual(["default", "vrchat-seated"]);
+  expect(settingsProfiles.get("vrchat-seated")?.smoothingStrength).toBe(0.4);
+
+  await backend.duplicateProfile!("user", "default", "guest");
+  expect(userProfiles.get("guest")).toBe(1.78);
+  store.dispose();
+});
+
+test("TopBar pills, Profile switcher, Keybinds, Profiles, and Bone Routing render cleanly in headless shell", async () => {
+  const app = await open("../../App.tsx", { width: 1280, height: 800, platform: "linux" });
+  await app.waitFor("id:topbar-version-pill");
+  expect(app.shows("id:topbar-profile-switch")).toBe(true);
+
+  await app.press("id:nav-/settings");
+  await app.waitFor("id:settings-layout");
+
+  await app.press("id:settings-nav--settings-profiles");
+  await app.waitFor("id:profile-new-settings");
+  expect(app.shows("id:profile-new-user")).toBe(true);
+
+  await app.press("id:settings-nav--settings-keybinds");
+  await app.waitFor("id:keybinds-reset-all");
+  expect(app.shows("id:keybind-row-YAW_RESET")).toBe(true);
+
+  await app.press("id:settings-nav--settings-routing");
+  await app.waitFor("id:routing-group-spine");
+  expect(app.shows("id:routing-group-legs")).toBe(true);
+});

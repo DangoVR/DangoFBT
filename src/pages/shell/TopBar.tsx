@@ -3,11 +3,16 @@ import { currentWindow, isAvailable } from "nsh/desktop";
 import logo from "../../../assets/logo.svg";
 import { QuickSearchDialog } from "../../components";
 import type { AppRouter, EngineStore } from "../../store";
-import { Badge, Button, Icon, IconButton, Popover, Sheet, Tooltip } from "../../ui";
+import { Button, Icon, IconButton, Popover, Sheet, Tooltip, type IconName } from "../../ui";
 
 const TITLEBAR_HEIGHT = 42;
+const RELEASES_URL = "https://github.com/SlimeVR/SlimeVR-Server/releases";
 const PROFILE_KINDS = ["settings", "user"] as const;
 type ProfileKind = typeof PROFILE_KINDS[number];
+const PROFILE_ICONS: Record<ProfileKind, IconName> = {
+  settings: "sliders",
+  user: "user",
+};
 
 type ProfileProps = Pick<TopBarProps, "store" | "router" | "compact" | "settingsProfiles" | "userProfiles">;
 
@@ -31,7 +36,8 @@ function ProfileChoices(props: ProfileProps & { onClose: () => void; focusRef?: 
   const names = (kind: ProfileKind) => {
     const active = activeName(kind);
     const available = (kind === "settings" ? props.settingsProfiles : props.userProfiles) ?? [];
-    return active != null && !available.includes(active) ? [active, ...available] : available;
+    const list = active != null && !available.includes(active) ? [active, ...available] : available;
+    return list.length > 0 ? list : ["default"];
   };
 
   async function select(kind: ProfileKind, name: string) {
@@ -54,42 +60,80 @@ function ProfileChoices(props: ProfileProps & { onClose: () => void; focusRef?: 
   }
 
   return (
-    <View class="gap-2" ref={(view) => props.focusRef?.(view)} focusable={props.focusRef !== undefined}>
-      <Scroll class="max-h-64" contentClass="gap-2">
+    <View class="min-w-0 gap-0" ref={(view) => props.focusRef?.(view)} focusable={props.focusRef !== undefined}>
+      <Scroll class="max-h-72" contentClass="gap-0">
         <Each of={PROFILE_KINDS}>
-          {(kind) => (
-            <View class="gap-1">
-              <Text role="header" class="px-2 font-semibold">{props.store.t(`titlebar-profiles-${kind()}`)}</Text>
-              <Each of={names(kind())}>
-                {(name) => (
-                  <Button
-                    variant={name() === activeName(kind()) ? "secondary" : "ghost"}
-                    selected={name() === activeName(kind())}
-                    icon={name() === activeName(kind()) ? "check" : undefined}
-                    disabled={pending()}
-                    class="justify-start"
-                    label={name()}
-                    onPress={() => { void select(kind(), name()); }}
-                  />
-                )}
-              </Each>
+          {(kind, index) => (
+            <View class="min-w-0">
+              <If when={index() > 0}>
+                <View class="h-px bg-border" />
+              </If>
+              <View class="py-1">
+                <View class="flex-row items-center gap-2 px-3 py-1.5">
+                  <Icon name={PROFILE_ICONS[kind()]} size={13} tone="muted-foreground" />
+                  <Text role="header" class="min-w-0 flex-1 text-xs font-semibold leading-4 text-muted-foreground">
+                    {props.store.t(`titlebar-profiles-${kind()}`)}
+                  </Text>
+                </View>
+                <View class="px-1">
+                  <Each of={names(kind())}>
+                    {(name) => {
+                      const active = () => name() === activeName(kind());
+                      return (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          selected={active()}
+                          disabled={pending()}
+                          accessibilityLabel={name()}
+                          class="min-h-0 h-8 w-full justify-start gap-2 rounded-md px-2.5 py-0 hover:bg-secondary"
+                          onPress={() => { void select(kind(), name()); }}
+                        >
+                          <View class="w-3.5 shrink-0 items-center justify-center">
+                            <If when={active()}>
+                              <Icon name="check" size={12} tone="ring" />
+                            </If>
+                          </View>
+                          <Text
+                            style={{ numberOfLines: 1, textAlignVertical: "center" }}
+                            class={`min-w-0 flex-1 truncate text-xs leading-4 ${active() ? "font-semibold text-foreground" : "text-foreground"}`}
+                          >
+                            {name()}
+                          </Text>
+                        </Button>
+                      );
+                    }}
+                  </Each>
+                </View>
+              </View>
             </View>
           )}
         </Each>
       </Scroll>
       <If when={error()}>
-        {(message) => <Text class="text-destructive">{message()}</Text>}
+        {(message) => <Text class="px-3 py-1 text-xs text-destructive">{message()}</Text>}
       </If>
-      <Button
-        role="link"
-        variant="ghost"
-        icon="settings"
-        label={props.store.t("titlebar-profiles-manage")}
-        onPress={() => {
-          props.onClose();
-          props.router.navigate("/settings/profiles");
-        }}
-      />
+      <View class="h-px bg-border" />
+      <View class="p-1">
+        <Button
+          role="link"
+          variant="ghost"
+          size="sm"
+          accessibilityLabel={props.store.t("titlebar-profiles-manage")}
+          class="min-h-0 h-8 w-full justify-start rounded-md px-3 py-0 hover:bg-secondary"
+          onPress={() => {
+            props.onClose();
+            props.router.navigate("/settings/profiles");
+          }}
+        >
+          <Text
+            style={{ numberOfLines: 1, textAlignVertical: "center" }}
+            class="min-w-0 flex-1 truncate text-xs leading-4 text-foreground"
+          >
+            {props.store.t("titlebar-profiles-manage")}
+          </Text>
+        </Button>
+      </View>
     </View>
   );
 }
@@ -98,7 +142,9 @@ function ProfileQuickSwitch(props: ProfileProps) {
   const open = signal(false);
   let choices: ViewRef | undefined;
   const title = () => props.store.t("titlebar-profiles");
-  const active = computed(() => [props.store.activeSettingsProfile(), props.store.activeUserProfile()].filter(Boolean).join(" | ") || title());
+  const settingsName = () => props.store.activeSettingsProfile() ?? "default";
+  const userName = () => props.store.activeUserProfile() ?? "default";
+  const summary = computed(() => `${settingsName()} | ${userName()}`);
   const close = () => open.set(false);
 
   return (
@@ -109,12 +155,39 @@ function ProfileQuickSwitch(props: ProfileProps) {
         open={open()}
         onOpenChange={({ open: next }) => open.set(next)}
         onOpen={() => choices?.focus()}
-        popupClass="w-64"
+        popupClass="w-56 gap-0 overflow-hidden p-0"
         trigger={(
-          <Button variant="secondary" size="sm" selected={open()} accessibilityLabel={title()} accessibilityHint={active()} class="h-7 min-w-0 items-center justify-center gap-1.5 rounded-full px-3">
-            <Icon name="sliders" size={13} tone="muted-foreground" />
-            <Text class="max-w-40 truncate text-xs leading-none">{active()}</Text>
-            <Icon name="chevron-down" size={13} tone="muted-foreground" />
+          <Button
+            testID="topbar-profile-switch"
+            variant="secondary"
+            size="sm"
+            selected={open()}
+            accessibilityLabel={title()}
+            accessibilityHint={summary()}
+            tooltip={!open() ? <Tooltip label={props.store.t("titlebar-profiles-tooltip")} /> : undefined}
+            class={`min-h-0 h-7 min-w-0 shrink items-center justify-center gap-2 rounded-lg pl-2.5 pr-2 py-0 ${open() ? "bg-secondary" : "bg-card hover:bg-secondary"}`}
+          >
+            <Icon name="sliders" size={13} tone="foreground" />
+            <Text
+              style={{ numberOfLines: 1, textAlignVertical: "center" }}
+              class="max-w-32 shrink self-stretch truncate text-xs leading-4 text-foreground"
+            >
+              {settingsName()}
+            </Text>
+            <View class="h-3.5 w-px shrink-0 bg-border" />
+            <Icon name="user" size={13} tone="foreground" />
+            <Text
+              style={{ numberOfLines: 1, textAlignVertical: "center" }}
+              class="max-w-32 shrink self-stretch truncate text-xs leading-4 text-foreground"
+            >
+              {userName()}
+            </Text>
+            <Icon
+              name="chevron-down"
+              size={12}
+              tone="muted-foreground"
+              class={open() ? "rotate-180" : undefined}
+            />
           </Button>
         )}
       >
@@ -153,20 +226,47 @@ export function TopBar(props: TopBarProps) {
           <View desktop={{ windowDrag: false }}>
             <Button
               variant="ghost" size="sm" role="link"
-              class="h-8 shrink-0 items-center gap-2 px-1.5"
+              class="min-h-0 h-8 shrink-0 items-center justify-center gap-2 px-1.5 py-0"
               accessibilityLabel={props.store.t("navbar-home")}
               onPress={() => props.router.navigate("/")}
             >
-              <Image src={logo} class="size-7 shrink-0 rounded-md object-contain" accessible={false} />
-              <Text class="truncate text-sm font-semibold leading-none">SlimeVR</Text>
+              <Image src={logo} class="size-6 shrink-0 rounded-md object-contain" accessible={false} />
+              <Text
+                style={{ numberOfLines: 1, textAlignVertical: "center" }}
+                class="self-stretch truncate text-sm font-semibold leading-5 text-foreground"
+              >
+                SlimeVR
+              </Text>
             </Button>
           </View>
           <If when={!props.compact}>
-            <Badge label="v0.1.0-rust" status="ok" class="h-6 self-center bg-success/15" />
+            <View desktop={{ windowDrag: false }}>
+              <Button
+                testID="topbar-version-pill"
+                role="link"
+                variant="ghost"
+                size="sm"
+                accessibilityLabel="v0.1.0-rust"
+                class="min-h-0 h-[22px] shrink-0 items-center justify-center rounded-md bg-success/20 px-2.5 py-0 hover:bg-success/25"
+                onPress={() => { void openUrl(RELEASES_URL); }}
+              >
+                <Text
+                  style={{ numberOfLines: 1, textAlignVertical: "center" }}
+                  class="self-stretch text-xs font-semibold leading-4 text-success"
+                >
+                  v0.1.0-rust
+                </Text>
+              </Button>
+            </View>
             <If when={props.router.route().startsWith("/settings") && props.localIp}>
               {(ip) => (
-                <View testID="topbar-local-ip" class="h-6 flex-row items-center justify-center rounded-full bg-primary px-2.5">
-                  <Text class="text-xs font-medium leading-none tabular-nums text-primary-foreground">{ip()}</Text>
+                <View testID="topbar-local-ip" class="h-[22px] shrink-0 flex-row items-center justify-center rounded-md bg-special/20 px-2.5 py-0">
+                  <Text
+                    style={{ numberOfLines: 1, textAlignVertical: "center", userSelect: "text" }}
+                    class="self-stretch text-xs font-semibold leading-4 tabular-nums text-special"
+                  >
+                    {ip()}
+                  </Text>
                 </View>
               )}
             </If>

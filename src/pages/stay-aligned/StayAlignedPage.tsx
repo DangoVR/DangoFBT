@@ -23,9 +23,11 @@ function StatusPill(props: { label: string; tone: PillTone }) {
       : props.tone === "warning" ? "bg-warning/15 text-foreground"
         : "bg-secondary text-foreground";
   return (
-    <View class={`h-6 shrink-0 flex-row items-center justify-center gap-1.5 rounded-full px-2.5 ${bgClass()}`}>
-      <View class={`size-2 rounded-full ${dotClass()}`} />
-      <Text class="text-xs font-medium leading-none text-foreground">{props.label}</Text>
+    <View class={`h-6 shrink-0 flex-row items-center justify-center gap-1.5 rounded-full px-2.5 py-0 ${bgClass()}`}>
+      <View class={`size-2 shrink-0 rounded-full ${dotClass()}`} />
+      <Text style={{ numberOfLines: 1, textAlignVertical: "center" }} class="truncate text-xs font-medium leading-4 text-foreground">
+        {props.label}
+      </Text>
     </View>
   );
 }
@@ -89,7 +91,7 @@ function PosePresetRow(props: {
         <View class="size-7 shrink-0 items-center justify-center">
           <IconButton
             size="sm"
-            icon="reset"
+            icon="rotate-ccw"
             disabled={!recorded() || !props.editing || props.saving || props.recording}
             class={recorded() ? "opacity-90" : "opacity-25"}
             accessibilityLabel={`${props.store.t("settings-stay_aligned-reset_pose")}: ${label()}`}
@@ -306,7 +308,7 @@ export function StayAlignedPage(props: StayAlignedPageProps) {
                 <View class="size-7 shrink-0 items-center justify-center">
                   <IconButton
                     size="sm"
-                    icon="reset"
+                    icon="rotate-ccw"
                     disabled={!settingsEditable() || saving() || !(state()?.enabled ?? false)}
                     class={state()?.enabled ? "opacity-90" : "opacity-25"}
                     accessibilityLabel={props.store.t("settings-reset_default")}

@@ -34,6 +34,7 @@
       "warning-text": "#8c6e00",
       "special": "#a44fed",
       "scrim": "#fefefe",
+      "lock": "#d97706",
       "assign-left": "#2b83e8",
       "assign-right": "#f956b8"
     },
@@ -61,6 +62,7 @@
       "warning-text": "#ffe135",
       "special": "#a44fed",
       "scrim": "#000509",
+      "lock": "#f59e0b",
       "assign-left": "#2b83e8",
       "assign-right": "#f956b8"
     }

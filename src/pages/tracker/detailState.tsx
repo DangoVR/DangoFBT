@@ -1,4 +1,4 @@
-import { cleanup, effect, signal, Text, type JSX } from "nsh";
+import { cleanup, effect, signal, Text, View, type JSX } from "nsh";
 import type { Bone, Stop, TrackerSummary, Translate } from "../../store";
 
 /** Time span of the live diagnostic history retained while the page is mounted. */
@@ -56,12 +56,17 @@ export function detailAction() {
   return { busy, error, run };
 }
 
-export function DetailMetric(props: { label: string; value?: number | string | null }) {
+export function DetailMetric(props: { label: string; value?: number | string | null; icon?: JSX.Element }) {
   return (
-    <>
-      <Text class="text-sm text-muted-foreground">{props.label}</Text>
-      <Text class="text-right text-sm tabular-nums text-card-foreground">{props.value ?? "—"}</Text>
-    </>
+    <View class="flex-row items-baseline justify-between gap-3 py-0.5">
+      <Text style={{ numberOfLines: 1 }} class="min-w-0 shrink truncate text-xs text-muted-foreground">{props.label}</Text>
+      <View class="shrink-0 flex-row items-center gap-1">
+        {props.icon}
+        <Text style={{ numberOfLines: 1 }} class="shrink-0 text-right text-xs font-medium tabular-nums text-card-foreground">
+          {props.value ?? "—"}
+        </Text>
+      </View>
+    </View>
   );
 }
 

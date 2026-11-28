@@ -162,12 +162,12 @@ export function BodyProportionsScaledPage(props: BodyProportionsScaledPageProps)
       </If>
 
       <View class="absolute left-4 right-4 top-4 flex-row items-start justify-between gap-3">
-        <View class="w-16 shrink-0" />
-        <View class="max-w-lg flex-row items-center gap-2 rounded-xl border border-primary/40 bg-accent/90 px-4 py-2">
-          <Icon name="info" size={16} tone="primary" />
-          <Text class="text-xs text-foreground">{t("onboarding-user_height-manual-tip")}</Text>
+        <View class="hidden w-16 shrink-0 sm:flex" />
+        <View class="min-w-0 flex-1 max-w-xl flex-row items-center gap-2.5 rounded-xl border border-primary/40 bg-accent/90 px-4 py-2.5">
+          <Icon name="info" size={16} tone="ring" />
+          <Text class="min-w-0 flex-1 text-xs leading-relaxed text-foreground">{t("onboarding-user_height-manual-tip")}</Text>
         </View>
-        <View class="flex-row items-center gap-1.5">
+        <View class="shrink-0 flex-row items-center gap-1.5">
           <If when={props.onResetCamera}>
             <IconButton
               testID="scaled-reset-camera"

@@ -10,7 +10,7 @@ type Transport = typeof transports[number];
 const transportInfo = {
   hid: { label: "home-connection_group-hid", icon: "usb" },
   wifi: { label: "home-connection_group-wifi", icon: "wifi" },
-  driver: { label: "home-connection_group-driver", icon: "tracker" },
+  driver: { label: "home-connection_group-driver", icon: "headset" },
   vrc: { label: "home-connection_group-vrc", icon: "activity" },
   vmc: { label: "home-connection_group-vmc", icon: "activity" },
 } as const satisfies Record<Transport, { label: string; icon: IconName }>;
@@ -464,7 +464,7 @@ export function HomePage(props: HomePageProps) {
           <Card testID="pending-wifi" class="gap-2">
             <View class="flex-row items-center gap-2">
               <Icon name="wifi" tone="warning-text" />
-              <CardTitle>{props.store.t("home-new_trackers-count", { count: props.pendingWifiDevices?.length ?? 0 })}</CardTitle>
+              <CardTitle class="min-w-0 flex-1">{props.store.t("home-new_trackers-count", { count: props.pendingWifiDevices?.length ?? 0 })}</CardTitle>
             </View>
             <Each of={props.pendingWifiDevices ?? []} key={(device) => device.id}>
               {(device) => <PendingWifiRow store={props.store} device={device()} onWifiDeviceDecision={props.onWifiDeviceDecision} />}
