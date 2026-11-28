@@ -2256,3 +2256,33 @@ widget-skeleton_visualizer-resume = 继续
 onboarding-assign_trackers-undo = 撤销
 onboarding-assign_trackers-reset_confirm_count = 将取消全部 { $count } 个已分配追踪器的绑定，重置后可随时点击“撤销”恢复。
 onboarding-assign_trackers-reset_undone = 已恢复上一次分配。
+
+
+# Official Config Import & Serial Console Controls
+official-import-title = 从 SlimeVR 导入配置
+official-import-description = 从经典版 SlimeVR（vrconfig.yml）或 SlimeVR v22 导入身体比例、追踪器分配、佩戴朝向、Stay Aligned 姿态以及 OSC/VMC 输出设置。
+official-import-rescan = 重新扫描
+official-import-choose_file = 选择文件…
+official-import-mode-new_profile = 导入为新配置文件
+official-import-mode-new_profile_desc = 新建并切换到独立的导入配置文件，而不覆盖当前正在使用的配置文件。
+official-import-profile_name = 新配置文件名称
+official-import-detected_heading = 检测到的 SlimeVR 配置
+official-import-detected_scanning = 正在扫描标准 SlimeVR 配置目录…
+official-import-detected_empty = 未在标准目录检测到 SlimeVR 配置。请选择 vrconfig.yml 或 v22 JSON 文件，或在下方输入配置目录路径。
+official-import-badge-classic = 经典版 vrconfig.yml (v{ $version })
+official-import-badge-v22 = SlimeVR v22
+official-import-action = 导入
+official-import-path_placeholder = 输入 vrconfig.yml 或 SlimeVR v22 配置文件夹路径…
+official-import-import_path = 导入路径
+official-import-summary-height = 身高 { $heightCm } cm（{ $bones } 项自定义骨骼）
+official-import-summary-bones_only = { $bones } 项自定义骨骼
+official-import-summary-trackers = 已分配 { $assigned }/{ $total } 个追踪器
+official-import-result-title = 已导入至设置配置「{ $settingsProfile }」与用户配置「{ $userProfile }」
+official-import-serial-autoscroll = 自动滚动
+official-import-serial-copy = 复制
+official-import-serial-copied = 已复制
+official-import-serial-set_wifi = 配置 Wi-Fi…
+official-import-serial-wifi_title = 通过串口配置 Wi-Fi
+official-import-serial-wifi_desc = 通过 USB 串口向已连接的 ESP 追踪器发送 Wi-Fi 凭据。
+official-import-serial-wifi_ssid = Wi-Fi 名称 (SSID)
+official-import-serial-wifi_password = 密码

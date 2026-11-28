@@ -179,43 +179,607 @@ struct LineRing {
 }
 
 impl LineRing {
-    fn push(&mut self, text: String) {
+    fn push(&mut self, text: String) -> u64 {
         if self.entries.len() == MAX_LINES {
             self.entries.pop_front();
         }
-        self.entries.push_back((self.next_id, text));
+        let id = self.next_id;
+        self.entries.push_back((id, text));
         self.next_id += 1;
+        id
+    }
+
+    fn update_or_push(&mut self, id: Option<u64>, text: String) -> u64 {
+        if let Some(id) = id
+            && let Some(entry) = self.entries.iter_mut().rev().find(|(eid, _)| *eid == id)
+        {
+            entry.1 = text;
+            return id;
+        }
+        self.push(text)
     }
 }
 
-#[derive(Default)]
+const MAX_CSI_BYTES: usize = 128;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum SgrColor {
+    #[default]
+    Default,
+    Indexed(u8),
+    Rgb(u8, u8, u8),
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct SgrStyle {
+    fg: SgrColor,
+    bg: SgrColor,
+    bold: bool,
+    dim: bool,
+    italic: bool,
+    underline: bool,
+    inverse: bool,
+}
+
+fn sgr_u16(value: &str) -> Option<u16> {
+    (!value.is_empty()).then(|| value.parse().ok()).flatten()
+}
+
+fn sgr_rgb(values: [Option<u16>; 3]) -> Option<SgrColor> {
+    Some(SgrColor::Rgb(
+        u8::try_from(values[0]?).ok()?,
+        u8::try_from(values[1]?).ok()?,
+        u8::try_from(values[2]?).ok()?,
+    ))
+}
+
+fn parse_colon_color(group: &str) -> Option<(u16, SgrColor)> {
+    let mut fields = group.split(':');
+    let target = sgr_u16(fields.next()?)?;
+    if target != 38 && target != 48 {
+        return None;
+    }
+    let mode = sgr_u16(fields.next()?)?;
+    let mut values = [None; 4];
+    let mut count = 0;
+    for field in fields {
+        if count == values.len() {
+            return None;
+        }
+        values[count] = if field.is_empty() {
+            Some(0)
+        } else {
+            sgr_u16(field)
+        };
+        if field.is_empty() && !(mode == 2 && count == 0) {
+            return None;
+        }
+        count += 1;
+    }
+    let color = match (mode, count) {
+        (5, 1) => SgrColor::Indexed(u8::try_from(values[0]?).ok()?),
+        (2, 3) => {
+            if group.split(':').nth(2)?.is_empty() {
+                return None;
+            }
+            sgr_rgb([values[0], values[1], values[2]])?
+        }
+        (2, 4) if values[0] == Some(0) => sgr_rgb([values[1], values[2], values[3]])?,
+        _ => return None,
+    };
+    Some((target, color))
+}
+
+impl SgrStyle {
+    fn set_color(&mut self, target: u16, color: SgrColor) {
+        if target == 38 {
+            self.fg = color;
+        } else {
+            self.bg = color;
+        }
+    }
+
+    fn apply_sgr(&mut self, parameters: &str) {
+        let mut groups = parameters.split(';');
+        while let Some(group) = groups.next() {
+            if group.contains(':') {
+                if let Some((target, color)) = parse_colon_color(group) {
+                    self.set_color(target, color);
+                }
+                continue;
+            }
+            let Some(param) = (if group.is_empty() {
+                Some(0)
+            } else {
+                sgr_u16(group)
+            }) else {
+                continue;
+            };
+            match param {
+                0 => *self = Self::default(),
+                1 => self.bold = true,
+                2 => self.dim = true,
+                3 => self.italic = true,
+                4 => self.underline = true,
+                7 => self.inverse = true,
+                22 => {
+                    self.bold = false;
+                    self.dim = false;
+                }
+                23 => self.italic = false,
+                24 => self.underline = false,
+                27 => self.inverse = false,
+                30..=37 => self.fg = SgrColor::Indexed((param - 30) as u8),
+                39 => self.fg = SgrColor::Default,
+                40..=47 => self.bg = SgrColor::Indexed((param - 40) as u8),
+                49 => self.bg = SgrColor::Default,
+                90..=97 => self.fg = SgrColor::Indexed((param - 90 + 8) as u8),
+                100..=107 => self.bg = SgrColor::Indexed((param - 100 + 8) as u8),
+                38 | 48 => {
+                    let color = match groups.next().and_then(sgr_u16) {
+                        Some(5) => groups
+                            .next()
+                            .and_then(sgr_u16)
+                            .and_then(|idx| u8::try_from(idx).ok())
+                            .map(SgrColor::Indexed),
+                        Some(2) => {
+                            let r = groups.next().and_then(sgr_u16);
+                            let g = groups.next().and_then(sgr_u16);
+                            let b = groups.next().and_then(sgr_u16);
+                            sgr_rgb([r, g, b])
+                        }
+                        _ => break,
+                    };
+                    if let Some(color) = color {
+                        self.set_color(param, color);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn write_escape(self, out: &mut String, reset_first: bool) {
+        use std::fmt::Write as _;
+        if self == Self::default() {
+            if reset_first {
+                out.push_str("\x1b[0m");
+            }
+            return;
+        }
+        out.push_str("\x1b[");
+        let mut sep = false;
+        let mut push_num = |out: &mut String, n: u16| {
+            if sep {
+                out.push(';');
+            }
+            sep = true;
+            let _ = write!(out, "{n}");
+        };
+        if reset_first {
+            push_num(out, 0);
+        }
+        if self.bold {
+            push_num(out, 1);
+        }
+        if self.dim {
+            push_num(out, 2);
+        }
+        if self.italic {
+            push_num(out, 3);
+        }
+        if self.underline {
+            push_num(out, 4);
+        }
+        if self.inverse {
+            push_num(out, 7);
+        }
+        match self.fg {
+            SgrColor::Default => {}
+            SgrColor::Indexed(i @ 0..=7) => push_num(out, 30 + u16::from(i)),
+            SgrColor::Indexed(i @ 8..=15) => push_num(out, 90 + u16::from(i - 8)),
+            SgrColor::Indexed(i) => {
+                push_num(out, 38);
+                push_num(out, 5);
+                push_num(out, u16::from(i));
+            }
+            SgrColor::Rgb(r, g, b) => {
+                push_num(out, 38);
+                push_num(out, 2);
+                push_num(out, u16::from(r));
+                push_num(out, u16::from(g));
+                push_num(out, u16::from(b));
+            }
+        }
+        match self.bg {
+            SgrColor::Default => {}
+            SgrColor::Indexed(i @ 0..=7) => push_num(out, 40 + u16::from(i)),
+            SgrColor::Indexed(i @ 8..=15) => push_num(out, 100 + u16::from(i - 8)),
+            SgrColor::Indexed(i) => {
+                push_num(out, 48);
+                push_num(out, 5);
+                push_num(out, u16::from(i));
+            }
+            SgrColor::Rgb(r, g, b) => {
+                push_num(out, 48);
+                push_num(out, 2);
+                push_num(out, u16::from(r));
+                push_num(out, u16::from(g));
+                push_num(out, u16::from(b));
+            }
+        }
+        out.push('m');
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+enum EscapeState {
+    #[default]
+    Ground,
+    Start,
+    Intermediate,
+    Csi,
+    String {
+        bell: bool,
+    },
+    StringTerminator {
+        bell: bool,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct StyledCell {
+    ch: char,
+    style: SgrStyle,
+}
+
 struct LineDecoder {
-    bytes: Vec<u8>,
+    cells: Vec<StyledCell>,
+    visible_bytes: usize,
+    cursor: usize,
     truncated: bool,
-    after_cr: bool,
+    dirty: bool,
+    active_id: Option<u64>,
+    style: SgrStyle,
+    escape: EscapeState,
+    csi: [u8; MAX_CSI_BYTES],
+    csi_len: usize,
+    csi_private: bool,
+    csi_invalid: bool,
+    utf8: [u8; 4],
+    utf8_len: usize,
+    utf8_need: usize,
+}
+
+impl Default for LineDecoder {
+    fn default() -> Self {
+        Self {
+            cells: Vec::new(),
+            visible_bytes: 0,
+            cursor: 0,
+            truncated: false,
+            dirty: false,
+            active_id: None,
+            style: SgrStyle::default(),
+            escape: EscapeState::Ground,
+            csi: [0; MAX_CSI_BYTES],
+            csi_len: 0,
+            csi_private: false,
+            csi_invalid: false,
+            utf8: [0; 4],
+            utf8_len: 0,
+            utf8_need: 0,
+        }
+    }
 }
 
 impl LineDecoder {
     fn feed(&mut self, bytes: &[u8], ring: &mut LineRing) {
         for &byte in bytes {
-            match byte {
-                b'\n' if self.after_cr => (),
-                b'\r' | b'\n' => self.emit(ring),
-                _ if self.bytes.len() < MAX_LINE_BYTES => self.bytes.push(byte),
-                _ => self.truncated = true,
-            }
-            self.after_cr = byte == b'\r';
+            self.step(byte, ring);
+        }
+        if self.dirty {
+            self.sync_active(ring);
         }
     }
 
-    fn emit(&mut self, ring: &mut LineRing) {
-        let mut text = String::from_utf8_lossy(&self.bytes).into_owned();
-        if self.truncated {
-            text.push('…');
+    fn finish(&mut self, ring: &mut LineRing) {
+        if self.utf8_len != 0 {
+            self.utf8_len = 0;
+            self.utf8_need = 0;
+            self.print_char('\u{fffd}');
         }
-        ring.push(text);
-        self.bytes.clear();
+        if self.dirty || (!self.cells.is_empty() && self.active_id.is_none()) {
+            self.sync_active(ring);
+        }
+        self.escape = EscapeState::Ground;
+        self.csi_len = 0;
+        self.csi_private = false;
+        self.csi_invalid = false;
+    }
+
+    fn sync_active(&mut self, ring: &mut LineRing) {
+        self.dirty = false;
+        let rendered = self.render_current();
+        self.active_id = Some(ring.update_or_push(self.active_id, rendered));
+    }
+
+    fn seal_line(&mut self, ring: &mut LineRing) {
+        let rendered = self.render_current();
+        ring.update_or_push(self.active_id, rendered);
+        self.cells.clear();
+        self.visible_bytes = 0;
+        self.cursor = 0;
         self.truncated = false;
+        self.dirty = false;
+        self.active_id = None;
+    }
+
+    fn render_current(&self) -> String {
+        let mut out = String::with_capacity(self.visible_bytes + 16);
+        let mut current = SgrStyle::default();
+        for cell in &self.cells {
+            if cell.style != current {
+                cell.style.write_escape(&mut out, current != SgrStyle::default());
+                current = cell.style;
+            }
+            out.push(cell.ch);
+        }
+        if current != SgrStyle::default() {
+            out.push_str("\x1b[0m");
+        }
+        if self.truncated {
+            out.push('…');
+        }
+        out
+    }
+
+    fn step(&mut self, byte: u8, ring: &mut LineRing) {
+        // Validate multi-byte UTF-8 prefixes without swallowing subsequent ASCII or ESC bytes.
+        if self.utf8_len != 0 {
+            let valid_second = self.utf8_len != 1
+                || match self.utf8[0] {
+                    0xe0 => byte >= 0xa0,
+                    0xed => byte <= 0x9f,
+                    0xf0 => byte >= 0x90,
+                    0xf4 => byte <= 0x8f,
+                    _ => true,
+                };
+            if byte & 0xc0 == 0x80 && valid_second {
+                self.utf8[self.utf8_len] = byte;
+                self.utf8_len += 1;
+                if self.utf8_len == self.utf8_need {
+                    let ch = std::str::from_utf8(&self.utf8[..self.utf8_len])
+                        .ok()
+                        .and_then(|s| s.chars().next())
+                        .unwrap_or('\u{fffd}');
+                    self.utf8_len = 0;
+                    self.print_char(ch);
+                }
+                return;
+            }
+            self.utf8_len = 0;
+            self.print_char('\u{fffd}');
+        }
+
+        match self.escape {
+            EscapeState::String { bell } => {
+                if byte == 0x1b {
+                    self.escape = EscapeState::StringTerminator { bell };
+                } else if (bell && byte == 0x07) || byte == 0x18 || byte == 0x1a {
+                    self.escape = EscapeState::Ground;
+                }
+                return;
+            }
+            EscapeState::StringTerminator { bell } => {
+                self.escape = if byte == b'\\' || (bell && byte == 0x07) {
+                    EscapeState::Ground
+                } else if byte == 0x1b {
+                    EscapeState::StringTerminator { bell }
+                } else {
+                    EscapeState::String { bell }
+                };
+                return;
+            }
+            _ => {}
+        }
+
+        if byte == 0x1b {
+            self.escape = EscapeState::Start;
+            return;
+        }
+        if byte == 0x18 || byte == 0x1a {
+            self.escape = EscapeState::Ground;
+            return;
+        }
+
+        match self.escape {
+            EscapeState::Start => {
+                self.escape = match byte {
+                    b'[' => {
+                        self.csi_len = 0;
+                        self.csi_private = false;
+                        self.csi_invalid = false;
+                        EscapeState::Csi
+                    }
+                    b']' => EscapeState::String { bell: true },
+                    b'P' | b'X' | b'^' | b'_' => EscapeState::String { bell: false },
+                    0x20..=0x2f => EscapeState::Intermediate,
+                    _ => EscapeState::Ground,
+                };
+            }
+            EscapeState::Intermediate => {
+                if !(0x20..=0x2f).contains(&byte) {
+                    self.escape = EscapeState::Ground;
+                }
+            }
+            EscapeState::Csi => {
+                if (0x40..=0x7e).contains(&byte) {
+                    if !self.csi_invalid && !self.csi_private {
+                        let csi_buf = self.csi;
+                        let csi_len = self.csi_len;
+                        let params = std::str::from_utf8(&csi_buf[..csi_len]).unwrap_or("");
+                        self.apply_csi(byte, params);
+                    }
+                    self.escape = EscapeState::Ground;
+                } else if !self.csi_invalid {
+                    if self.csi_len == 0 && (0x3c..=0x3f).contains(&byte) {
+                        self.csi_private = true;
+                    } else if (byte.is_ascii_digit() || byte == b';' || byte == b':')
+                        && self.csi_len < MAX_CSI_BYTES
+                    {
+                        self.csi[self.csi_len] = byte;
+                        self.csi_len += 1;
+                    } else {
+                        self.csi_invalid = true;
+                    }
+                }
+            }
+            EscapeState::Ground => match byte {
+                b'\n' => self.seal_line(ring),
+                b'\r' => {
+                    self.cursor = 0;
+                }
+                0x08 => {
+                    if self.cursor > 0 {
+                        self.cursor -= 1;
+                    }
+                }
+                b'\t' => {
+                    for _ in 0..4 {
+                        self.print_char(' ');
+                    }
+                }
+                0x00..=0x1f | 0x7f => {}
+                0x20..=0x7e => self.print_char(byte as char),
+                0xc2..=0xf4 => {
+                    self.utf8[0] = byte;
+                    self.utf8_len = 1;
+                    self.utf8_need = if byte <= 0xdf {
+                        2
+                    } else if byte <= 0xef {
+                        3
+                    } else {
+                        4
+                    };
+                }
+                _ => self.print_char('\u{fffd}'),
+            },
+            EscapeState::String { .. } | EscapeState::StringTerminator { .. } => unreachable!(),
+        }
+    }
+
+    fn apply_csi(&mut self, final_byte: u8, params: &str) {
+        match final_byte {
+            b'm' => self.style.apply_sgr(params),
+            b'K' => {
+                let mode = if params.is_empty() {
+                    0
+                } else {
+                    params.parse::<u16>().unwrap_or(u16::MAX)
+                };
+                match mode {
+                    0 if self.cursor < self.cells.len() => {
+                        let removed: usize = self.cells[self.cursor..]
+                            .iter()
+                            .map(|c| c.ch.len_utf8())
+                            .sum();
+                        self.cells.truncate(self.cursor);
+                        self.visible_bytes = self.visible_bytes.saturating_sub(removed);
+                        self.truncated = false;
+                        self.dirty = true;
+                    }
+                    1 => {
+                        let end = (self.cursor + 1).min(self.cells.len());
+                        for slot in &mut self.cells[..end] {
+                            self.visible_bytes = self
+                                .visible_bytes
+                                .saturating_sub(slot.ch.len_utf8())
+                                + 1;
+                            *slot = StyledCell {
+                                ch: ' ',
+                                style: SgrStyle::default(),
+                            };
+                        }
+                        if end > 0 {
+                            self.dirty = true;
+                        }
+                    }
+                    2 if !self.cells.is_empty() || self.truncated => {
+                        self.cells.clear();
+                        self.visible_bytes = 0;
+                        self.cursor = 0;
+                        self.truncated = false;
+                        self.dirty = true;
+                    }
+                    _ => {}
+                }
+            }
+            b'G' => {
+                let col = if params.is_empty() {
+                    1
+                } else {
+                    params.parse::<usize>().unwrap_or(1).max(1)
+                };
+                let target = col - 1;
+                while self.cells.len() < target && self.visible_bytes < MAX_LINE_BYTES {
+                    self.cells.push(StyledCell {
+                        ch: ' ',
+                        style: SgrStyle::default(),
+                    });
+                    self.visible_bytes += 1;
+                    self.dirty = true;
+                }
+                self.cursor = target.min(self.cells.len());
+            }
+            b'D' => {
+                let n = if params.is_empty() {
+                    1
+                } else {
+                    params.parse::<usize>().unwrap_or(1).max(1)
+                };
+                self.cursor = self.cursor.saturating_sub(n);
+            }
+            _ => {}
+        }
+    }
+
+    fn print_char(&mut self, ch: char) {
+        let ch_bytes = ch.len_utf8();
+        if self.cursor < self.cells.len() {
+            let old = self.cells[self.cursor];
+            let next_bytes = self.visible_bytes - old.ch.len_utf8() + ch_bytes;
+            if next_bytes > MAX_LINE_BYTES {
+                self.truncated = true;
+                self.dirty = true;
+                return;
+            }
+            let next = StyledCell {
+                ch,
+                style: self.style,
+            };
+            if old != next {
+                self.cells[self.cursor] = next;
+                self.visible_bytes = next_bytes;
+                self.dirty = true;
+            }
+            self.cursor += 1;
+        } else {
+            if self.truncated || self.visible_bytes + ch_bytes > MAX_LINE_BYTES {
+                if !self.truncated {
+                    self.truncated = true;
+                    self.dirty = true;
+                }
+                return;
+            }
+            self.cells.push(StyledCell {
+                ch,
+                style: self.style,
+            });
+            self.visible_bytes += ch_bytes;
+            self.cursor += 1;
+            self.dirty = true;
+        }
     }
 }
 
@@ -242,9 +806,7 @@ fn read_lines(mut port: impl Read, stop: &AtomicBool, lines: &Mutex<LineRing>) -
             Err(e) => break Err(e),
         }
     };
-    if !decoder.bytes.is_empty() {
-        decoder.emit(&mut lines.lock().expect("serial line ring poisoned"));
-    }
+    decoder.finish(&mut lines.lock().expect("serial line ring poisoned"));
     result
 }
 
@@ -493,6 +1055,15 @@ impl SerialConsoleManager {
             .map_err(|e| format!("writing to {port_id}: {e}"))
     }
 
+    /// Clears retained console lines without closing the open port.
+    pub fn clear(&self) {
+        self.lines
+            .lock()
+            .expect("serial line ring poisoned")
+            .entries
+            .clear();
+    }
+
     /// Returns to passive discovery, joins the timed reader, and releases both serial handles.
     pub fn stop(&mut self) {
         self.baud = None;
@@ -500,11 +1071,7 @@ impl SerialConsoleManager {
         self.close_port();
         self.failed.clear();
         self.scan_error = None;
-        self.lines
-            .lock()
-            .expect("serial line ring poisoned")
-            .entries
-            .clear();
+        self.clear();
     }
 }
 
@@ -589,10 +1156,47 @@ mod tests {
             ["one", "two", ""]
         );
         decoder.feed(&[b'x'; MAX_LINE_BYTES + 17], &mut ring);
-        assert_eq!(decoder.bytes.len(), MAX_LINE_BYTES);
-        decoder.feed(b"\rnext\r", &mut ring);
+        assert_eq!(decoder.visible_bytes, MAX_LINE_BYTES);
+        decoder.feed(b"\nnext\r", &mut ring);
         assert!(ring.entries[3].1.ends_with('…'));
         assert_eq!(ring.entries[4].1, "next");
+    }
+
+    #[test]
+    fn line_decoder_preserves_ansi_sgr_across_chunks_and_lines_and_strips_control_noise() {
+        let sample = b"uart:~$ \r\x1b[K\x1b[1;31m<err> imu: \xe7\x95\x8c fail\nstill red\x1b[0m\r\n\x1b]0;Zephyr\x07\x1b[2J\x1b[38;5;208mwarn\x1b[48;2;10;20;30m!\x1b[0m\r\n";
+        for chunk_size in [1, 2, 3, 5, 7, 13, sample.len()] {
+            let mut decoder = LineDecoder::default();
+            let mut ring = LineRing::default();
+            for chunk in sample.chunks(chunk_size) {
+                decoder.feed(chunk, &mut ring);
+            }
+            decoder.finish(&mut ring);
+            let lines: Vec<&str> = ring.entries.iter().map(|(_, s)| s.as_str()).collect();
+            assert_eq!(
+                lines,
+                [
+                    "\x1b[1;31m<err> imu: 界 fail\x1b[0m",
+                    "\x1b[1;31mstill red\x1b[0m",
+                    "\x1b[38;5;208mwarn\x1b[0;38;5;208;48;2;10;20;30m!\x1b[0m",
+                ],
+                "chunk_size={chunk_size}"
+            );
+        }
+    }
+
+    #[test]
+    fn line_decoder_updates_carriage_return_progress_in_place() {
+        let mut decoder = LineDecoder::default();
+        let mut ring = LineRing::default();
+        decoder.feed(b"Flashing 10%", &mut ring);
+        assert_eq!(ring.entries.len(), 1);
+        assert_eq!(ring.entries[0].1, "Flashing 10%");
+        let first_id = ring.entries[0].0;
+        decoder.feed(b"\rFlashing 100%\r\nDone\n", &mut ring);
+        assert_eq!(ring.entries.len(), 2);
+        assert_eq!(ring.entries[0], (first_id, "Flashing 100%".into()));
+        assert_eq!(ring.entries[1].1, "Done");
     }
 
     #[test]

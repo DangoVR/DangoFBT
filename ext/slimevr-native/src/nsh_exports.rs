@@ -22,22 +22,38 @@ use slimevr_domain::{
 };
 use slimevr_host::serial_console::{SerialConsoleManager, SerialConsoleSnapshot, SerialPortInfo};
 use slimevr_host::{
-    DiscordActivity, DiscordPresenceClient, FirmwareJobSnapshot, FirmwareOtaTarget,
-    FirmwareTargetInfo, FirmwareTargetMethod, FirmwareTransferStage, LogLevel,
-    StayAlignedRecordingPhase, VrcWarningReport, VrcWarningValue, list_log_files,
-    read_log_file_tail, read_log_file_tail_since,
+    DiscordActivity, DiscordPresenceClient, DiscoveredOfficialConfig, FirmwareJobSnapshot,
+    FirmwareOtaTarget, FirmwareTargetInfo, FirmwareTargetMethod, FirmwareTransferStage, LogLevel,
+    OfficialImportMode, OfficialImportResult, StayAlignedRecordingPhase, VrcWarningReport,
+    VrcWarningValue, discover_official_configs, import_official_config_from_path,
+    import_official_config_from_str, list_log_files, read_log_file_tail,
+    read_log_file_tail_since,
 };
 use slimevr_protocol::vmc::{VrmOffsets, glb_json};
 use slimevr_solver::{HeightCalibrationStatus, ResetLifecycle, StepMountingStatus};
 use slimevr_state::{
-    ChecklistStep, ConfigStore, DongleConfig, DongleSummary, PersistentSnapshot, RoutingCell,
-    TrackerConfig, TrackerSummary, UiSettingValue,
+    ChecklistStep, ConfigStore, DongleConfig, DongleSummary, OfficialConfigKind,
+    OfficialImportSummary, PersistentSnapshot, RoutingCell, TrackerConfig, TrackerSummary,
+    UiSettingValue,
 };
 
 use crate::engine_bridge::{EngineBridge, OverviewDelta, OverviewRate, SubscriptionToken};
 use crate::i18n::{FluentI18n, FluentValue, UiLocaleSpan, available_locales};
-use crate::runtime_singleton::{config_dir, shared_engine_handle};
+use crate::runtime_singleton::{config_dir, shared_engine_handle, try_shared_engine_handle};
 use crate::viewport_presenter::ViewportPresenter;
+
+thread_local! {
+    static ACTIVE_OVERVIEW: RefCell<std::rc::Weak<RefCell<OverviewListeners>>> =
+        const { RefCell::new(std::rc::Weak::new()) };
+}
+
+fn notify_active_overview() {
+    ACTIVE_OVERVIEW.with(|slot| {
+        if let Some(overview) = slot.borrow().upgrade() {
+            overview.borrow_mut().poll(true);
+        }
+    });
+}
 
 static I18N_DIR: LazyLock<PathBuf> =
     LazyLock::new(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/i18n"));
@@ -813,6 +829,59 @@ fn serial_json(snapshot: SerialConsoleSnapshot) -> JsonValue {
             wire_object([("id", id.to_string().into()), ("text", text.into())])
         }).collect())),
     ])
+}
+
+fn official_summary_json(summary: &OfficialImportSummary) -> JsonValue {
+    let model_version = match summary.kind {
+        OfficialConfigKind::ClassicVrConfigYaml { model_version } => JsonValue::from(model_version),
+        _ => JsonValue::Null,
+    };
+    wire_object([
+        ("kind", summary.kind.wire_name().into()),
+        ("modelVersion", model_version),
+        ("userHeightM", summary.user_height_m.map_or(JsonValue::Null, |h| json!(h))),
+        ("customBoneCount", summary.custom_bone_count.into()),
+        ("assignedTrackerCount", summary.assigned_tracker_count.into()),
+        ("totalTrackerCount", summary.total_tracker_count.into()),
+        ("allowedUdpCount", summary.allowed_udp_count.into()),
+        ("stayAlignedPoseCount", summary.stay_aligned_pose_count.into()),
+        ("settingsProfileNames", summary.settings_profile_names.clone().into()),
+        ("userProfileNames", summary.user_profile_names.clone().into()),
+        ("vrcOscEnabled", summary.vrc_osc_enabled.into()),
+        ("vmcEnabled", summary.vmc_enabled.into()),
+        ("stayAlignedEnabled", summary.stay_aligned_enabled.into()),
+    ])
+}
+
+fn discovered_official_json(item: DiscoveredOfficialConfig) -> JsonValue {
+    wire_object([
+        ("path", item.path.display().to_string().into()),
+        ("label", item.label.into()),
+        ("kind", item.kind.wire_name().into()),
+        (
+            "modifiedUnixSecs",
+            item.modified_unix_secs.map_or(JsonValue::Null, JsonValue::from),
+        ),
+        ("summary", official_summary_json(&item.summary)),
+    ])
+}
+
+fn official_import_result_json(res: OfficialImportResult) -> JsonValue {
+    wire_object([
+        ("activeSettingsProfile", res.active_settings_profile.into()),
+        ("activeUserProfile", res.active_user_profile.into()),
+        ("importedSettingsProfiles", res.imported_settings_profiles.into()),
+        ("importedUserProfiles", res.imported_user_profiles.into()),
+        ("summary", official_summary_json(&res.summary)),
+    ])
+}
+
+fn official_import_mode(create_new_profile: bool, profile_name: Option<String>) -> OfficialImportMode {
+    if create_new_profile {
+        OfficialImportMode::CreateImportedProfile { profile_name }
+    } else {
+        OfficialImportMode::MergeIntoActiveProfile
+    }
 }
 
 fn open_directory_in_os(directory: &std::path::Path) -> Result<(), String> {
@@ -2227,9 +2296,132 @@ impl SlimeEngineSession {
         self.serial.set_wifi(&port, &ssid, &password)
     }
 
+    /// Clears retained serial console output without closing the active USB port.
+    pub fn serial_clear(&self) {
+        self.serial.clear();
+    }
+
     /// Closes the serial port and stops its reader.
     pub fn serial_stop(&mut self) {
         self.serial.stop();
+    }
+
+    /// Scans standard OS locations for SlimeVR (`vrconfig.yml` and `v22` JSON) installations.
+    pub async fn discover_official_configs(this: Instance<Self>) -> Result<JsonValue, String> {
+        let own_dir = this.with(|session| session.config.directory().to_path_buf());
+        let found = blocking(move || discover_official_configs(Some(&own_dir)))
+            .await
+            .map_err(|err| err.to_string())?;
+        Ok(JsonValue::Array(
+            found.into_iter().map(discovered_official_json).collect(),
+        ))
+    }
+
+    /// Imports a SlimeVR file or `v22` directory into this session's store and live engine.
+    pub async fn import_official_config_path(
+        this: Instance<Self>,
+        path: String,
+        create_new_profile: bool,
+        profile_name: Option<String>,
+    ) -> Result<JsonValue, String> {
+        let (dir, engine) = this.with(|session| {
+            (
+                session.config.directory().to_path_buf(),
+                session.overview.borrow().bridge.engine().cloned(),
+            )
+        });
+        let mode = official_import_mode(create_new_profile, profile_name);
+        let result = blocking(move || {
+            let store = ConfigStore::new(dir);
+            import_official_config_from_path(std::path::Path::new(&path), &store, engine.as_ref(), mode)
+        })
+        .await
+        .map_err(|err| err.to_string())??;
+        if !this.is_disposed() {
+            this.with_mut(|session| session.overview.borrow_mut().poll(true));
+        }
+        Ok(official_import_result_json(result))
+    }
+
+    /// Imports raw SlimeVR configuration text (`vrconfig.yml` or `.json`) into this session.
+    pub async fn import_official_config_content(
+        this: Instance<Self>,
+        file_name: String,
+        raw: String,
+        create_new_profile: bool,
+        profile_name: Option<String>,
+    ) -> Result<JsonValue, String> {
+        let (dir, engine) = this.with(|session| {
+            (
+                session.config.directory().to_path_buf(),
+                session.overview.borrow().bridge.engine().cloned(),
+            )
+        });
+        let mode = official_import_mode(create_new_profile, profile_name);
+        let result = blocking(move || {
+            let store = ConfigStore::new(dir);
+            import_official_config_from_str(&file_name, &raw, &store, engine.as_ref(), mode)
+        })
+        .await
+        .map_err(|err| err.to_string())??;
+        if !this.is_disposed() {
+            this.with_mut(|session| session.overview.borrow_mut().poll(true));
+        }
+        Ok(official_import_result_json(result))
+    }
+
+    /// Static helper scanning standard OS locations for SlimeVR configurations.
+    pub async fn discover_official_configs_auto() -> Result<JsonValue, String> {
+        let own_dir = config_dir();
+        let found = blocking(move || discover_official_configs(Some(&own_dir)))
+            .await
+            .map_err(|err| err.to_string())?;
+        Ok(JsonValue::Array(
+            found.into_iter().map(discovered_official_json).collect(),
+        ))
+    }
+
+    /// Static helper importing a SlimeVR path into the shared runtime and config directory.
+    pub async fn import_official_config_from_path_auto(
+        path: String,
+        create_new_profile: bool,
+        profile_name: Option<String>,
+    ) -> Result<JsonValue, String> {
+        let engine = try_shared_engine_handle();
+        let dir = engine
+            .as_ref()
+            .map_or_else(config_dir, |handle| handle.config_dir().to_path_buf());
+        let mode = official_import_mode(create_new_profile, profile_name);
+        let result = blocking(move || {
+            let store = ConfigStore::new(dir);
+            import_official_config_from_path(std::path::Path::new(&path), &store, engine.as_ref(), mode)
+        })
+        .await
+        .map_err(|err| err.to_string())??;
+        notify_active_overview();
+        Ok(official_import_result_json(result))
+    }
+
+    /// Static helper importing raw SlimeVR config text into the shared runtime and config directory.
+    pub async fn import_official_config_from_content_auto(
+        file_name: String,
+        raw: String,
+        create_new_profile: bool,
+        profile_name: Option<String>,
+    ) -> Result<JsonValue, String> {
+        let engine = try_shared_engine_handle();
+        let dir = engine
+            .as_ref()
+            .map_or_else(config_dir, |handle| handle.config_dir().to_path_buf());
+        let mode = official_import_mode(create_new_profile, profile_name);
+        let result = blocking(move || {
+            let store = ConfigStore::new(dir);
+            import_official_config_from_str(&file_name, &raw, &store, engine.as_ref(), mode)
+        })
+        .await
+        .map_err(|err| err.to_string())??;
+        notify_active_overview();
+        Ok(official_import_result_json(result))
     }
 
     /// Temporarily admits a Wi-Fi tracker, or any new tracker when no MAC is given.
@@ -2368,9 +2560,13 @@ impl SlimeEngineSession {
         let preferences = load_preferences(&config);
         let ui = UiState::from_preferences(&preferences);
         bridge.set_rate(overview_rate(ui.fast_mode, true));
+        let overview = Rc::new(RefCell::new(OverviewListeners::new(bridge)));
+        ACTIVE_OVERVIEW.with(|slot| {
+            *slot.borrow_mut() = Rc::downgrade(&overview);
+        });
         Self {
             startup_error,
-            overview: Rc::new(RefCell::new(OverviewListeners::new(bridge))),
+            overview,
             ui,
             config,
             serial: SerialConsoleManager::default(),

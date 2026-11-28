@@ -8,6 +8,7 @@ mod checklist;
 mod codec;
 mod config;
 mod legacy;
+pub mod legacy_import;
 mod registry;
 mod routing;
 
@@ -20,6 +21,10 @@ pub use config::{
     KeybindConfig, MountingMethod, OscBridgeMode, OscBridgeSettings, SettingsProfile,
     StayAlignedPoseConfig, TrackerActionConfig, TrackerActionEntry, TrackerActionMethod,
     TrackerConfig, UiSettingValue, UserProfile,
+};
+pub use legacy_import::{
+    OfficialConfigBundle, OfficialConfigKind, OfficialImportError, OfficialImportSummary,
+    parse_classic_vrconfig_yaml, parse_official_config_file, parse_official_json_file,
 };
 pub use registry::{
     CalibrationState, DongleKey, DongleRegistry, OverviewBuilder, TrackerFacts, TrackerRegistry,
