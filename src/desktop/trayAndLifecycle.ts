@@ -116,7 +116,6 @@ export function setupDesktopIntegrations(options: DesktopIntegrationOptions): De
       if (disposed) return;
     }
     await store.requestReset(reset);
-    if (soundType) audio.playResetEnd(soundType);
   }
 
   async function triggerTogglePause(): Promise<void> {

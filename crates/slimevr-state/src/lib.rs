@@ -162,6 +162,21 @@ pub struct DongleSummary {
     pub paired_count: u16,
 }
 
+/// Authoritative reset completion class emitted to UI feedback consumers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResetFeedbackKind {
+    Full,
+    Yaw,
+    Mounting,
+}
+
+/// Monotonic reset-completion cue recorded when an engine reset succeeds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ResetFeedbackEvent {
+    pub seq: u64,
+    pub kind: ResetFeedbackKind,
+}
+
 /// Coalesced low-rate snapshot projected at 10 Hz (or 90 Hz fast-mode) for NSH TSX UI & SolarXR feeds.
 #[derive(Debug, Clone)]
 pub struct OverviewSnapshot {
@@ -174,6 +189,7 @@ pub struct OverviewSnapshot {
     pub trackers: Box<[TrackerSummary]>,
     pub dongles: Box<[DongleSummary]>,
     pub checklist_bits: u32,
+    pub last_reset: Option<ResetFeedbackEvent>,
 }
 
 /// Reliable topology snapshot consumed by external bridges (SteamVR driver, VRChat OSC, VMC)

@@ -1,5 +1,6 @@
 export {
   createAudioController,
+  createResetFeedbackObserver,
   perceptualVolume,
   resetSoundTypeOf,
   synthesizeXylophoneWav,

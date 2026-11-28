@@ -815,6 +815,14 @@ impl World {
             self.last_full_reset = Some(at);
             solver.reset_floor_level();
         }
+        match kind {
+            ResetKind::Full => self.record_reset_feedback(slimevr_state::ResetFeedbackKind::Full),
+            ResetKind::Yaw => self.record_reset_feedback(slimevr_state::ResetFeedbackKind::Yaw),
+            ResetKind::MountingPose { .. } => {
+                self.record_reset_feedback(slimevr_state::ResetFeedbackKind::Mounting);
+            }
+            ResetKind::MountingStep | ResetKind::ClearMounting => {}
+        }
         Ok(if saved {
             Change::Persistent
         } else {
@@ -950,7 +958,7 @@ impl World {
             self.resets.advance(at, &mut self.reset_scratch);
             if self.resets.lifecycle() == ResetLifecycle::Done {
                 save |= self.commit_resets(None, solver);
-                self.changed();
+                self.record_reset_feedback(slimevr_state::ResetFeedbackKind::Mounting);
             }
         }
         if self.height_in_progress {

@@ -7,6 +7,10 @@ export interface AutoMountingPageProps extends CalibrationPageProps {
   armsPose?: "Back" | "Forward" | "Side";
   mountingFeet?: boolean;
   countdownMs?: number;
+  audio?: {
+    playResetInit(kind: "mounting"): void;
+    playResetTick(kind: "mounting", second: number): void;
+  };
   skeletonSlot?: JSX.Element | (() => JSX.Element);
 }
 
@@ -43,6 +47,8 @@ export function AutoMountingPage(props: AutoMountingPageProps) {
     completed.set(false);
     const duration = Math.max(0, props.countdownMs ?? 3_000);
     const start = performance.now();
+    let lastTickSecond = 0;
+    if (duration > 0) props.audio?.playResetInit("mounting");
 
     function tick() {
       const remaining = duration - (performance.now() - start);
@@ -50,6 +56,11 @@ export function AutoMountingPage(props: AutoMountingPageProps) {
         cancelCountdown();
         void calibrate();
       } else {
+        const elapsedSec = Math.floor((duration - remaining) / 1000);
+        if (elapsedSec > lastTickSecond) {
+          lastTickSecond = elapsedSec;
+          props.audio?.playResetTick("mounting", elapsedSec);
+        }
         clock.set({ remaining, duration });
         timer = setTimeout(tick, Math.min(100, remaining));
       }

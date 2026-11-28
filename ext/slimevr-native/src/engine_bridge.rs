@@ -11,7 +11,9 @@ use slimevr_host::{
     OfficialImportResult, discover_official_configs, import_official_config_from_path,
     import_official_config_from_str,
 };
-use slimevr_state::{ConfigStore, DongleSummary, OverviewSnapshot, TrackerSummary};
+use slimevr_state::{
+    ConfigStore, DongleSummary, OverviewSnapshot, ResetFeedbackEvent, TrackerSummary,
+};
 
 /// Maximum delivery rate of the overview stream, independent of the pose and rendering rates.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -71,6 +73,7 @@ pub struct OverviewDelta<'snapshot> {
     /// The whole dongle list when its membership or status changes.
     pub dongles: Option<&'snapshot [DongleSummary]>,
     pub checklist_bits: Option<u32>,
+    pub last_reset: Option<ResetFeedbackEvent>,
 }
 
 impl<'snapshot> OverviewDelta<'snapshot> {
@@ -87,6 +90,7 @@ impl<'snapshot> OverviewDelta<'snapshot> {
                 removed_trackers: Vec::new(),
                 dongles: Some(&snapshot.dongles),
                 checklist_bits: Some(snapshot.checklist_bits),
+                last_reset: snapshot.last_reset,
             };
         };
 
@@ -106,6 +110,9 @@ impl<'snapshot> OverviewDelta<'snapshot> {
             dongles: (snapshot.dongles != previous.dongles).then_some(&snapshot.dongles),
             checklist_bits: (snapshot.checklist_bits != previous.checklist_bits)
                 .then_some(snapshot.checklist_bits),
+            last_reset: (snapshot.last_reset != previous.last_reset)
+                .then_some(snapshot.last_reset)
+                .flatten(),
         }
     }
 
@@ -121,6 +128,7 @@ impl<'snapshot> OverviewDelta<'snapshot> {
             && self.removed_trackers.is_empty()
             && self.dongles.is_none()
             && self.checklist_bits.is_none()
+            && self.last_reset.is_none()
     }
 }
 
@@ -162,6 +170,7 @@ fn has_background_change(snapshot: &OverviewSnapshot, previous: &OverviewSnapsho
         || snapshot.active_settings_profile != previous.active_settings_profile
         || snapshot.active_user_profile != previous.active_user_profile
         || snapshot.checklist_bits != previous.checklist_bits
+        || snapshot.last_reset != previous.last_reset
         || snapshot.dongles != previous.dongles
         || snapshot.trackers.len() != previous.trackers.len()
         || snapshot
@@ -551,6 +560,7 @@ mod tests {
             trackers: Box::default(),
             dongles: Box::default(),
             checklist_bits,
+            last_reset: None,
         }
     }
 

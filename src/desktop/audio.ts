@@ -10,6 +10,7 @@ import mountClick1 from "../../assets/sounds-wav/mounting-reset/mount-click-1.wa
 import mountClick2 from "../../assets/sounds-wav/mounting-reset/mount-click-2.wav";
 import mountClick3 from "../../assets/sounds-wav/mounting-reset/mount-click-3.wav";
 import mountEnd from "../../assets/sounds-wav/mounting-reset/end-mounting-reset-with-tail.wav";
+import mew from "../../assets/sounds-wav/mew.wav";
 import trackingPause from "../../assets/sounds-wav/tracking/pause.wav";
 import trackingPlay from "../../assets/sounds-wav/tracking/play.wav";
 import type { ResetKind } from "../store";
@@ -33,6 +34,7 @@ const SOUND_ASSETS = {
   mountClick2,
   mountClick3,
   mountEnd,
+  mew,
   trackingPause,
   trackingPlay,
 } as const;
@@ -192,9 +194,15 @@ export function createAudioController(settings: AudioFeedbackSettings): SlimeAud
       playAsset(ticks[index]!);
     },
     playResetEnd(kind) {
-      if (kind === "full") playAsset("fullEnd");
-      else if (kind === "yaw") playAsset("yawEnd");
-      else playAsset("mountEnd");
+      if (kind === "full") {
+        playAsset("fullEnd");
+        playAsset("mew");
+      } else if (kind === "yaw") {
+        playAsset("yawEnd");
+      } else {
+        playAsset("mountEnd");
+        playAsset("mew");
+      }
     },
     playTrackingPause(paused) {
       playAsset(paused ? "trackingPause" : "trackingPlay");
@@ -212,5 +220,28 @@ export function createAudioController(settings: AudioFeedbackSettings): SlimeAud
       loaded.clear();
       loading.clear();
     },
+  };
+}
+
+/**
+ * Emits completion sounds only for incremental authoritative engine resets,
+ * ignoring initial baseline hydration and duplicate sequence deliveries.
+ */
+export function createResetFeedbackObserver(audio: Pick<SlimeAudioController, "playResetEnd">) {
+  let lastSeq = 0;
+  return (delta: {
+    readonly initial: boolean;
+    readonly lastReset?: { readonly seq: number; readonly kind: ResetSoundType } | null;
+  }) => {
+    const event = delta.lastReset;
+    if (!event) return;
+    if (delta.initial) {
+      lastSeq = Math.max(lastSeq, event.seq);
+      return;
+    }
+    if (event.seq > lastSeq) {
+      lastSeq = event.seq;
+      audio.playResetEnd(event.kind);
+    }
   };
 }

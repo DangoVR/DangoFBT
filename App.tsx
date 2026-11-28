@@ -20,7 +20,7 @@ import {
   type UiLocaleSpan,
   type UiState,
 } from "./src/store";
-import { createAudioController, isWindowSurfaceVisible, readStartOnBoot, resetSoundTypeOf, setupDesktopIntegrations, syncStartOnBoot } from "./src/desktop";
+import { createAudioController, createResetFeedbackObserver, isWindowSurfaceVisible, readStartOnBoot, setupDesktopIntegrations, syncStartOnBoot, type SlimeAudioController } from "./src/desktop";
 import { MainLayout } from "./src/pages/shell";
 import { HomePage, type PendingWifiDevice, type TrackerDetailsLookup, type WifiDeviceDecision } from "./src/pages/home";
 import { VrModePage } from "./src/pages/vr-mode";
@@ -70,7 +70,7 @@ export const Viewport3D = nativeComponent<
 });
 
 /** Live in-process bridge backed by the Rust `SlimeEngineSession` (`slimevr-host` runtime). */
-function createNativeBridge(onCommandCompleted?: (command: EngineCommand) => void): {
+function createNativeBridge(onCommandCompleted?: (command: EngineCommand, receipt: CommandReceipt) => void): {
   bridge: SlimeNativeBridge;
   session: SlimeEngineSession;
   dispose: () => void;
@@ -89,7 +89,7 @@ function createNativeBridge(onCommandCompleted?: (command: EngineCommand) => voi
     },
     async dispatchCommand(command) {
       const receipt = (await session.dispatchCommand(command)) as CommandReceipt;
-      onCommandCompleted?.(command);
+      onCommandCompleted?.(command, receipt);
       return receipt;
     },
     format(locale, key, args) {
@@ -170,6 +170,7 @@ function mapArmsPose(mode: "back" | "forward" | "side" | undefined): "Back" | "F
 
 export interface AppProps {
   bridge?: SlimeNativeBridge;
+  audio?: SlimeAudioController;
   initialRoute?: RouteId;
   initialWidth?: number;
   windowVisible?: () => boolean;
@@ -177,13 +178,16 @@ export interface AppProps {
 
 export function App(props: AppProps) {
   let audioDispatchGuard = 0;
-  let audioRef: ReturnType<typeof createAudioController> | null = null;
+  let audioRef: SlimeAudioController | null = null;
   let stayAlignedRef: ReturnType<typeof createLiveStayAlignedAdapter> | undefined;
   let proportionsRef: ReturnType<typeof createLiveProportionsAdapter> | undefined;
+  const observeResetFeedback = createResetFeedbackObserver({
+    playResetEnd: (kind) => audioRef?.playResetEnd(kind),
+  });
 
   const nativeHandle = props.bridge
     ? null
-    : createNativeBridge((command) => {
+    : createNativeBridge((command, receipt) => {
         if (command.kind === "StartHeightCalibration") {
           proportionsRef?.refresh();
         } else if (command.kind === "Reset" && command.reset.kind === "MountingStep") {
@@ -191,16 +195,22 @@ export function App(props: AppProps) {
         } else if (command.kind === "StayAlignedRecordPose") {
           stayAlignedRef?.refresh();
         }
-        if (audioDispatchGuard > 0 || !audioRef) return;
-        if (command.kind === "Reset") {
-          const sound = resetSoundTypeOf(command.reset);
-          if (sound) audioRef.playResetEnd(sound);
-        } else if (command.kind === "SetPauseTracking") {
+        if (audioDispatchGuard > 0 || !audioRef || receipt.kind !== "Applied") return;
+        if (command.kind === "SetPauseTracking") {
           audioRef.playTrackingPause(command.paused);
         }
       });
 
-  const activeBridge = props.bridge ?? nativeHandle!.bridge;
+  const baseBridge = props.bridge ?? nativeHandle!.bridge;
+  const activeBridge: SlimeNativeBridge = {
+    ...baseBridge,
+    onOverview(listener) {
+      return baseBridge.onOverview((delta) => {
+        observeResetFeedback(delta);
+        listener(delta);
+      });
+    },
+  };
   const store: EngineStore = createEngineStore(activeBridge);
   const router = createRouter(props.initialRoute ?? "/", props.initialWidth);
   const currentRoute = () => router.route();
@@ -276,11 +286,21 @@ export function App(props: AppProps) {
       })
     : undefined;
 
-  const audio = createAudioController({
+  const ownedAudio = !props.audio;
+  const audio = props.audio ?? createAudioController({
     enabled: () => settings?.values?.()?.resetSounds === true,
     volumePercent: () => settings?.values?.()?.resetVolumePercent ?? 100,
   });
   audioRef = audio;
+
+  const resetDelaysMs = () => {
+    const vals = settings?.values?.();
+    return {
+      full: (vals?.fullResetDelaySeconds ?? 0) * 1000,
+      yaw: (vals?.yawResetDelaySeconds ?? 0) * 1000,
+      mounting: (vals?.mountingResetDelaySeconds ?? 0) * 1000,
+    };
+  };
 
   const desktopStore: EngineStore = {
     ...store,
@@ -311,14 +331,7 @@ export function App(props: AppProps) {
         connectedTrackersWarning: () => settings?.values?.()?.connectedTrackersWarning !== false,
         shortcuts: () => settings?.shortcuts?.() ?? [],
         shortcutRecording,
-        resetDelaysMs: () => {
-          const vals = settings?.values?.();
-          return {
-            full: (vals?.fullResetDelaySeconds ?? 0) * 1000,
-            yaw: (vals?.yawResetDelaySeconds ?? 0) * 1000,
-            mounting: (vals?.mountingResetDelaySeconds ?? 0) * 1000,
-          };
-        },
+        resetDelaysMs,
       })
     : null;
 
@@ -562,7 +575,7 @@ export function App(props: AppProps) {
     applySlimeTheme(store.themeId(), { font: settings?.values?.()?.font });
   });
   cleanup(() => {
-    audio.dispose();
+    if (ownedAudio) audio.dispose();
     store.dispose();
     nativeHandle?.dispose();
   });
@@ -645,6 +658,7 @@ export function App(props: AppProps) {
             armsPose={mapArmsPose(settings?.values?.()?.armsMountingResetMode)}
             mountingFeet={settings?.values?.()?.resetMountingFeet === true}
             countdownMs={(settings?.values?.()?.mountingResetDelaySeconds ?? 3) * 1000}
+            audio={audio}
             skeletonSlot={() => renderSkeleton("default")}
             onBack={handoff.back}
             onNext={handoff.next}
@@ -827,6 +841,7 @@ export function App(props: AppProps) {
             onWifiDeviceDecision={handleWifiDecision}
             trackerDetails={homeTrackerDetails}
             audio={audio}
+            resetDelaysMs={resetDelaysMs}
           />
         );
       case "/vr-mode":

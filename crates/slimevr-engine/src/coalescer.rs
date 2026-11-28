@@ -184,6 +184,7 @@ mod tests {
             trackers: Box::new([]),
             dongles: Box::new([]),
             checklist_bits: bits,
+            last_reset: None,
         }
     }
 

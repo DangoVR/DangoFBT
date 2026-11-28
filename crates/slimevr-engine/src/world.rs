@@ -22,8 +22,8 @@ use slimevr_solver::{
 };
 use slimevr_state::{
     BridgeTopology, ChecklistContext, DevicesConfig, DongleRegistry, DongleSummary, GlobalConfig,
-    OverviewBuilder, OverviewSnapshot, PersistentSnapshot, SettingsProfile, TrackerFacts,
-    TrackerRegistry, TrackingChecklist, UserProfile,
+    OverviewBuilder, OverviewSnapshot, PersistentSnapshot, ResetFeedbackEvent, ResetFeedbackKind,
+    SettingsProfile, TrackerFacts, TrackerRegistry, TrackingChecklist, UserProfile,
 };
 
 use crate::topology::empty_topology;
@@ -314,6 +314,7 @@ pub(crate) struct World {
     host_checklist: crate::HostChecklistFacts,
     resets: ResetsManager,
     last_full_reset: Option<MonoTime>,
+    last_reset: Option<ResetFeedbackEvent>,
     mounting_available: bool,
     reset_scratch: Vec<ResetTracker>,
     reset_keys: Vec<TrackerKey>,
@@ -374,6 +375,7 @@ impl World {
             host_checklist: crate::HostChecklistFacts::default(),
             resets: ResetsManager::default(),
             last_full_reset: None,
+            last_reset: None,
             mounting_available: false,
             reset_scratch: Vec::new(),
             reset_keys: Vec::new(),
@@ -431,6 +433,12 @@ impl World {
         self.overview_revision.0 += 1;
         self.urgent_overview_revision = self.overview_revision;
         self.overview_revision
+    }
+
+    pub(super) fn record_reset_feedback(&mut self, kind: ResetFeedbackKind) {
+        let seq = self.last_reset.map_or(1, |event| event.seq.saturating_add(1));
+        self.last_reset = Some(ResetFeedbackEvent { seq, kind });
+        self.changed();
     }
 
     fn telemetry_changed(&mut self) -> Revision {
@@ -1381,6 +1389,7 @@ impl World {
             selected_settings_profile: &self.global.selected_settings_profile,
             selected_user_profile: &self.global.selected_user_profile,
             checklist_bits: checklist.pending_bits,
+            last_reset: self.last_reset,
         }
         .build(&self.trackers, &self.dongles);
         (overview, checklist)

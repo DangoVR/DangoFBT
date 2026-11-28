@@ -129,6 +129,11 @@ export interface OverviewRevisions {
   readonly durable: Revision;
 }
 
+export interface ResetFeedbackEvent {
+  readonly seq: number;
+  readonly kind: "full" | "yaw" | "mounting";
+}
+
 /** A subscriber-relative engine update. On an initial update, replace the previous mirror. */
 export interface OverviewDelta {
   readonly initial: boolean;
@@ -140,6 +145,7 @@ export interface OverviewDelta {
   readonly removedTrackers: readonly TrackerKey[];
   readonly dongles?: readonly DongleSummary[] | null;
   readonly checklistBits?: number | null;
+  readonly lastReset?: ResetFeedbackEvent | null;
 }
 
 /** Session and presentation state delivered separately from engine overview deltas. */

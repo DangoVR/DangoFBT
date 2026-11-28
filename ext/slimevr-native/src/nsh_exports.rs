@@ -33,8 +33,8 @@ use slimevr_protocol::vmc::{VrmOffsets, glb_json};
 use slimevr_solver::{HeightCalibrationStatus, ResetLifecycle, StepMountingStatus};
 use slimevr_state::{
     ChecklistStep, ConfigStore, DongleConfig, DongleSummary, OfficialConfigKind,
-    OfficialImportSummary, PersistentSnapshot, RoutingCell, TrackerConfig, TrackerSummary,
-    UiSettingValue,
+    OfficialImportSummary, PersistentSnapshot, ResetFeedbackEvent, ResetFeedbackKind,
+    RoutingCell, TrackerConfig, TrackerSummary, UiSettingValue,
 };
 
 use crate::engine_bridge::{EngineBridge, OverviewDelta, OverviewRate, SubscriptionToken};
@@ -534,6 +534,25 @@ struct WireRevisions {
 }
 
 #[derive(Serialize)]
+struct WireResetFeedback {
+    seq: u64,
+    kind: &'static str,
+}
+
+impl From<ResetFeedbackEvent> for WireResetFeedback {
+    fn from(event: ResetFeedbackEvent) -> Self {
+        Self {
+            seq: event.seq,
+            kind: match event.kind {
+                ResetFeedbackKind::Full => "full",
+                ResetFeedbackKind::Yaw => "yaw",
+                ResetFeedbackKind::Mounting => "mounting",
+            },
+        }
+    }
+}
+
+#[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct WireOverview<'delta, 'snapshot> {
     initial: bool,
@@ -547,6 +566,8 @@ struct WireOverview<'delta, 'snapshot> {
     removed_trackers: &'delta [TrackerKey],
     dongles: Option<WireDongles<'snapshot>>,
     checklist_bits: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    last_reset: Option<WireResetFeedback>,
 }
 
 fn overview_json(delta: &OverviewDelta<'_>) -> JsonValue {
@@ -564,6 +585,7 @@ fn overview_json(delta: &OverviewDelta<'_>) -> JsonValue {
         removed_trackers: &delta.removed_trackers,
         dongles: delta.dongles.map(WireDongles),
         checklist_bits: delta.checklist_bits,
+        last_reset: delta.last_reset.map(WireResetFeedback::from),
     })
     .expect("the overview wire format contains only JSON values")
 }
@@ -2754,6 +2776,10 @@ mod tests {
             removed_trackers: vec![TrackerKey { slot: 8, generation: NonZeroU64::new(2).unwrap() }],
             dongles: Some(&dongles),
             checklist_bits: Some(32),
+            last_reset: Some(ResetFeedbackEvent {
+                seq: 4,
+                kind: ResetFeedbackKind::Yaw,
+            }),
         };
         let json = overview_json(&delta);
         let round_trip: JsonValue = serde_json::from_str(&json.to_string()).unwrap();
@@ -2783,6 +2809,7 @@ mod tests {
             "removedTrackers": [{ "slot": 8, "generation": 2 }],
             "dongles": [{ "id": "rx-1", "connected": true, "pairedCount": 4 }],
             "checklistBits": 32,
+            "lastReset": { "seq": 4, "kind": "yaw" },
         }));
     }
 

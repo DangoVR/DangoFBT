@@ -8,7 +8,9 @@ use slimevr_domain::{
     TrackerHardwareMeta, TrackerIdentity, TrackerKey, TrackerStatus, TransportOrigin,
 };
 
-use crate::{DongleSummary, MountingMethod, OverviewSnapshot, TrackerSummary};
+use crate::{
+    DongleSummary, MountingMethod, OverviewSnapshot, ResetFeedbackEvent, TrackerSummary,
+};
 
 #[derive(Debug)]
 enum Entry<T> {
@@ -564,6 +566,7 @@ pub struct OverviewBuilder<'a> {
     pub selected_settings_profile: &'a str,
     pub selected_user_profile: &'a str,
     pub checklist_bits: u32,
+    pub last_reset: Option<ResetFeedbackEvent>,
 }
 
 impl OverviewBuilder<'_> {
@@ -578,6 +581,7 @@ impl OverviewBuilder<'_> {
             trackers: trackers.iter().cloned().collect(),
             dongles: dongles.iter().cloned().collect(),
             checklist_bits: self.checklist_bits,
+            last_reset: self.last_reset,
         }
     }
 }
@@ -706,6 +710,7 @@ mod tests {
             selected_settings_profile: "Studio",
             selected_user_profile: "default",
             checklist_bits: 4,
+            last_reset: None,
         }
         .build(&trackers, &dongles);
         assert_eq!(snapshot.trackers[0].key, tracker);

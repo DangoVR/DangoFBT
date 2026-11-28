@@ -474,3 +474,58 @@ fn rejected_recordings_publish_a_distinct_failed_attempt() {
         previous = Some(state.id);
     }
 }
+
+#[test]
+fn reset_feedback_sequence_tracks_full_yaw_and_mounting_completions() {
+    use slimevr_state::{ResetFeedbackEvent, ResetFeedbackKind};
+
+    let mut rig = Rig::new();
+    let head = channel(1, 0);
+    rig.advance(
+        0,
+        [
+            open(head, TransportOrigin::Driver),
+            driver_tracker(head, "HMD", Bone::Head),
+            positioned(head, 0, 1.7, Rotation::IDENTITY),
+        ],
+    );
+    assert_eq!(rig.core.project_overview().last_reset, None);
+
+    // Yaw reset before a full reset is rejected and emits no completion event.
+    let rejected = rig.advance(1, [command(1, Command::Reset(ResetKind::Yaw))]);
+    assert!(matches!(reply(&rejected, 1), Err(CommandError::Precondition(_))));
+    assert_eq!(rig.core.project_overview().last_reset, None);
+
+    let full = rig.advance(2, [command(2, Command::Reset(ResetKind::Full))]);
+    assert!(matches!(reply(&full, 2), Ok(CommandReceipt::Applied { .. })));
+    assert_eq!(
+        rig.core.project_overview().last_reset,
+        Some(ResetFeedbackEvent {
+            seq: 1,
+            kind: ResetFeedbackKind::Full,
+        })
+    );
+
+    let yaw = rig.advance(3, [command(3, Command::Reset(ResetKind::Yaw))]);
+    assert!(matches!(reply(&yaw, 3), Ok(CommandReceipt::Applied { .. })));
+    assert_eq!(
+        rig.core.project_overview().last_reset,
+        Some(ResetFeedbackEvent {
+            seq: 2,
+            kind: ResetFeedbackKind::Yaw,
+        })
+    );
+
+    let mounting = rig.advance(
+        4,
+        [command(4, Command::Reset(ResetKind::MountingPose { parts: None }))],
+    );
+    assert!(matches!(reply(&mounting, 4), Ok(CommandReceipt::Applied { .. })));
+    assert_eq!(
+        rig.core.project_overview().last_reset,
+        Some(ResetFeedbackEvent {
+            seq: 3,
+            kind: ResetFeedbackKind::Mounting,
+        })
+    );
+}

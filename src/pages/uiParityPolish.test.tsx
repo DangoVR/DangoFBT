@@ -1,4 +1,5 @@
 import { expect, open, test } from "nsh/test";
+import { createResetFeedbackObserver, type ResetSoundType } from "../desktop";
 import { createEngineStore, type OverviewDelta, type SlimeNativeBridge, type TrackerSummary } from "../store";
 import { createLiveProportionsAdapter } from "./calibration/liveProportions";
 import { formatStayAlignedDegrees, trackerGlyphIcon } from "./home/TrackerCard";
@@ -290,4 +291,23 @@ test("createLiveTrackerDetailSource exposes HMD/positional boneOffsets and dispa
   expect(savedCall).toEqual({ trackerKey: key, epoch: 2, bone: "Head", offset: { x: 0.01, y: 0.02, z: 0.15 } });
   stop();
   store.dispose();
+});
+
+test("createResetFeedbackObserver plays end sounds only for new incremental resets across yaw and mounting", () => {
+  const played: ResetSoundType[] = [];
+  const observe = createResetFeedbackObserver({
+    playResetEnd(kind) {
+      played.push(kind);
+    },
+  });
+
+  observe({ initial: true, lastReset: { seq: 1, kind: "full" } });
+  observe({ initial: false, lastReset: null });
+  observe({ initial: false, lastReset: { seq: 1, kind: "full" } });
+  expect(played).toEqual([]);
+
+  observe({ initial: false, lastReset: { seq: 2, kind: "yaw" } });
+  observe({ initial: false, lastReset: { seq: 2, kind: "yaw" } });
+  observe({ initial: false, lastReset: { seq: 3, kind: "mounting" } });
+  expect(played).toEqual(["yaw", "mounting"]);
 });

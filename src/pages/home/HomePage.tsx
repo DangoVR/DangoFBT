@@ -36,7 +36,6 @@ function readProp<T>(value: MaybeAccessor<T>): T {
 export interface HomeResetAudio {
   playResetInit(kind: ResetSoundType): void;
   playResetTick(kind: ResetSoundType, second: number): void;
-  playResetEnd(kind: ResetSoundType): void;
 }
 
 export interface HomePageProps {
@@ -239,7 +238,7 @@ function ResetStrip(props: Pick<HomePageProps, "store" | "router" | "resetMounti
     return raw;
   }
 
-  async function executeReset(kind: HomeReset, soundType: ResetSoundType | null) {
+  async function executeReset(kind: HomeReset) {
     if (pending() !== null) return;
     pending.set(kind);
     error.set(null);
@@ -249,7 +248,6 @@ function ResetStrip(props: Pick<HomePageProps, "store" | "router" | "resetMounti
       } else {
         await props.store.requestReset({ kind });
       }
-      if (soundType) props.audio?.playResetEnd(soundType);
       markFinished(kind);
     } catch (cause) {
       error.set(formatResetError(kind, cause));
@@ -300,12 +298,12 @@ function ResetStrip(props: Pick<HomePageProps, "store" | "router" | "resetMounti
           counting.set({ kind, secondsLeft: remainingSec });
         } else {
           clearCountdown();
-          void executeReset(kind, soundType);
+          void executeReset(kind);
         }
       }, 1000);
       return;
     }
-    void executeReset(kind, soundType);
+    void executeReset(kind);
   }
 
   function runMounting(method: MountingChoice) {
