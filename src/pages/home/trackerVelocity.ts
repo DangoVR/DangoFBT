@@ -1,0 +1,218 @@
+import { cleanup, effect, reduceMotion, signal, token, type Signal, type ViewStyle } from "nsh";
+import type { EngineStore, TrackerKeyId } from "../../store";
+
+export type QuatXyzw = readonly [number, number, number, number];
+export type Vec3 = readonly [number, number, number];
+
+export interface MotionSample {
+  readonly rotationXyzw?: QuatXyzw | null;
+  readonly rotationDeg?: Vec3 | null;
+  readonly accelMps2?: Vec3 | null;
+}
+
+const DECAY_TICK_MS = 100;
+const DECAY_IDLE_MS = 120;
+
+/** Converts YXZ Euler angles (degrees) into a unit quaternion `[x, y, z, w]`. */
+export function quatFromEulerDeg([xDeg, yDeg, zDeg]: Vec3): QuatXyzw {
+  const rad = Math.PI / 180;
+  const hx = xDeg * rad * 0.5;
+  const hy = yDeg * rad * 0.5;
+  const hz = zDeg * rad * 0.5;
+  const sx = Math.sin(hx), cx = Math.cos(hx);
+  const sy = Math.sin(hy), cy = Math.cos(hy);
+  const sz = Math.sin(hz), cz = Math.cos(hz);
+  return [
+    cy * sx * cz + sy * cx * sz,
+    sy * cx * cz - cy * sx * sz,
+    cy * cx * sz - sy * sx * cz,
+    cy * cx * cz + sy * sx * sz,
+  ];
+}
+
+function sampleQuaternion(sample: MotionSample): QuatXyzw | null {
+  if (sample.rotationXyzw) return sample.rotationXyzw;
+  if (sample.rotationDeg) return quatFromEulerDeg(sample.rotationDeg);
+  return null;
+}
+
+/**
+ * Matches upstream `useTrackerVelocity`: computes the instantaneous rotation +
+ * linear acceleration delta in `[0, 1]`.
+ */
+export function computeMotionDelta(previous: MotionSample, current: MotionSample): number {
+  let rotSq = 0;
+  const prevQ = sampleQuaternion(previous);
+  const currQ = sampleQuaternion(current);
+  if (prevQ && currQ) {
+    // rot = currQ * inv(prevQ) where inv([x, y, z, w]) = [-x, -y, -z, w]
+    const [ax, ay, az, aw] = currQ;
+    const bx = -prevQ[0], by = -prevQ[1], bz = -prevQ[2], bw = prevQ[3];
+    const rx = aw * bx + ax * bw + ay * bz - az * by;
+    const ry = aw * by - ax * bz + ay * bw + az * bx;
+    const rz = aw * bz + ax * by - ay * bx + az * bw;
+    rotSq = rx * rx + ry * ry + rz * rz;
+  }
+
+  let accSq = 0;
+  if (previous.accelMps2 && current.accelMps2) {
+    const dx = current.accelMps2[0] - previous.accelMps2[0];
+    const dy = current.accelMps2[1] - previous.accelMps2[1];
+    const dz = current.accelMps2[2] - previous.accelMps2[2];
+    accSq = dx * dx + dy * dy + dz * dz;
+  }
+
+  const delta = rotSq * 50 + accSq / 1000;
+  return Number.isFinite(delta) ? Math.min(1, Math.max(0, delta)) : 0;
+}
+
+/** Maps a `[0, 1]` movement velocity to a smooth purple outer halo style. */
+export function trackerGlowStyle(velocity: number): ViewStyle | undefined {
+  if (!Number.isFinite(velocity) || velocity <= 0.01 || reduceMotion()) {
+    return undefined;
+  }
+  const v = Math.min(1, Math.max(0, velocity));
+  const spread = Math.floor(v * 8);
+  const blur = Math.round(v * 14);
+  return {
+    boxShadow: [{ x: 0, y: 0, blur, spread, color: token("primary") }],
+    borderColor: v > 0.08 ? token("ring") : undefined,
+    transitionProperty: "box-shadow, border-color",
+    transitionDuration: 200,
+    transitionTimingFunction: "linear",
+  };
+}
+
+interface VelocityTrack {
+  readonly value: Signal<number>;
+  lastValue: number;
+  lastRevision: number;
+  lastSample: MotionSample;
+  lastUpdatedAt: number;
+  window: number[];
+}
+
+export interface TrackerVelocityTracker {
+  /** Reactive movement velocity in `[0, 1]` for the given tracker key. */
+  velocity: (key: TrackerKeyId) => number;
+}
+
+/**
+ * Tracks per-tracker rotational and linear acceleration velocity over a ~0.5 s
+ * sliding window, decaying smoothly back to zero when a tracker comes to rest.
+ */
+export function createTrackerVelocityTracker(store: EngineStore): TrackerVelocityTracker {
+  const entries = new Map<TrackerKeyId, VelocityTrack>();
+  let decayTimer: ReturnType<typeof setInterval> | null = null;
+  let disposed = false;
+
+  const stopDecay = () => {
+    if (decayTimer !== null) {
+      clearInterval(decayTimer);
+      decayTimer = null;
+    }
+  };
+
+  const recompute = (track: VelocityTrack, maxLen: number) => {
+    if (track.window.length > maxLen) {
+      track.window = track.window.slice(track.window.length - maxLen);
+    }
+    let sum = 0;
+    for (const item of track.window) sum += item;
+    const clamped = sum <= 0.005 ? 0 : Math.min(1, sum);
+    if (track.lastValue !== clamped) {
+      track.lastValue = clamped;
+      track.value.set(clamped);
+    }
+    return clamped;
+  };
+
+  const ensureDecay = () => {
+    if (disposed || decayTimer !== null) return;
+    decayTimer = setInterval(() => {
+      if (disposed) {
+        stopDecay();
+        return;
+      }
+      const now = performance.now();
+      const maxLen = store.fastMode() ? 45 : 5;
+      let anyActive = false;
+      for (const track of entries.values()) {
+        if (track.lastValue <= 0) continue;
+        if (now - track.lastUpdatedAt >= DECAY_IDLE_MS) {
+          // Decay roughly 20% of the window per 100 ms tick so the glow fades over ~0.5 s.
+          const step = Math.max(1, Math.ceil(maxLen / 5));
+          for (let i = 0; i < step; i++) track.window.push(0);
+          const next = recompute(track, maxLen);
+          if (next > 0) anyActive = true;
+        } else {
+          anyActive = true;
+        }
+      }
+      if (!anyActive) stopDecay();
+    }, DECAY_TICK_MS);
+  };
+
+  effect(() => {
+    const keys = store.trackerKeys();
+    const maxLen = store.fastMode() ? 45 : 5;
+    const activeSet = new Set(keys);
+    for (const key of entries.keys()) {
+      if (!activeSet.has(key)) entries.delete(key);
+    }
+    const now = performance.now();
+    for (const key of keys) {
+      const row = store.tracker(key);
+      if (!row) continue;
+      const sample: MotionSample = {
+        rotationXyzw: row.rotationXyzw,
+        rotationDeg: row.rotationDeg,
+        accelMps2: row.accelMps2,
+      };
+      const existing = entries.get(key);
+      if (!existing) {
+        entries.set(key, {
+          value: signal(0),
+          lastValue: 0,
+          lastRevision: row.rowRevision,
+          lastSample: sample,
+          lastUpdatedAt: now,
+          window: [],
+        });
+        continue;
+      }
+      if (existing.lastRevision === row.rowRevision) continue;
+      const delta = computeMotionDelta(existing.lastSample, sample);
+      existing.lastRevision = row.rowRevision;
+      existing.lastSample = sample;
+      existing.lastUpdatedAt = now;
+      existing.window.push(delta);
+      const next = recompute(existing, maxLen);
+      if (next > 0) ensureDecay();
+    }
+  });
+
+  cleanup(() => {
+    disposed = true;
+    stopDecay();
+    entries.clear();
+  });
+
+  return {
+    velocity(key: TrackerKeyId) {
+      let track = entries.get(key);
+      if (!track) {
+        track = {
+          value: signal(0),
+          lastValue: 0,
+          lastRevision: -1,
+          lastSample: {},
+          lastUpdatedAt: 0,
+          window: [],
+        };
+        entries.set(key, track);
+      }
+      return track.value();
+    },
+  };
+}

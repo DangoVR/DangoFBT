@@ -101,6 +101,8 @@ pub struct TrackerHardwareMeta {
     pub board_type: u16,
     pub custom_board: Option<Box<str>>,
     pub mcu_type: u16,
+    pub manufacturer: Option<Box<str>>,
+    pub model: Option<Box<str>>,
     pub firmware: Box<str>,
     pub firmware_date: Option<Box<str>>,
     pub protocol_version: Option<u32>,
@@ -118,6 +120,8 @@ pub struct DongleHardwareMeta {
     pub firmware_date_unix: Option<i64>,
     pub model: Option<Box<str>>,
     pub manufacturer: Option<Box<str>>,
+    pub board_type: Option<u16>,
+    pub hardware_revision: Option<Box<str>>,
 }
 
 #[derive(Debug, Clone)]
@@ -169,6 +173,12 @@ pub enum IngressEvent {
         captured_at: CaptureTime,
         received: u32,
         lost: u32,
+    },
+    /// Round-trip latency in milliseconds measured on this tracker's link.
+    PingRtt {
+        channel: LiveChannel,
+        captured_at: CaptureTime,
+        rtt_ms: u16,
     },
     ButtonAction {
         channel: LiveChannel,
@@ -303,6 +313,7 @@ pub enum Command {
     Reset(ResetKind),
     CancelStepMounting,
     SetPauseTracking(bool),
+    RecenterMocap,
     SwitchSettingsProfile(Box<str>),
     SwitchUserProfile(Box<str>),
     StartHeightCalibration,

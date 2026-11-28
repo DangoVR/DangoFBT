@@ -433,8 +433,15 @@ fn strict_wifi_pairing_discovery_uses_temporary_windows_and_known_devices() {
     let accept = |socket: &UdpSocket, last| {
         send(socket, last);
         let mut response = [0; 64];
-        let len = socket.recv(&mut response).unwrap();
-        assert_eq!(&response[..len], b"\x03Hey OVR =D 5");
+        loop {
+            let len = socket.recv(&mut response).unwrap();
+            if len >= 4 && response[..4] == 10u32.to_be_bytes() {
+                // Skip periodic server PingPong probes queued on long-lived sockets.
+                continue;
+            }
+            assert_eq!(&response[..len], b"\x03Hey OVR =D 5");
+            break;
+        }
     };
     let mut cursor = 0;
     let mut check_denied = |socket: &UdpSocket, last| {

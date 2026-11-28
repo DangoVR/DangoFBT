@@ -46,6 +46,7 @@ export interface EngineStore {
   /** When starting, use the file path chosen by the caller. Stopping needs no path. */
   toggleBvhRecording: (path?: string) => Promise<CommandReceipt>;
   startHeightCalibration: () => Promise<CommandReceipt>;
+  recenterMocap: () => Promise<CommandReceipt>;
   recordStayAlignedPose: (pose: StayAlignedPreset) => Promise<CommandReceipt>;
   dispose: () => void;
 }
@@ -180,6 +181,7 @@ export function createEngineStore(bridge: SlimeNativeBridge): EngineStore {
       return bridge.dispatchCommand({ kind: "StartBvhRecording", path });
     },
     startHeightCalibration: () => bridge.dispatchCommand({ kind: "StartHeightCalibration" }),
+    recenterMocap: () => bridge.dispatchCommand({ kind: "RecenterMocap" }),
     recordStayAlignedPose: (pose: StayAlignedPreset) => bridge.dispatchCommand({ kind: "StayAlignedRecordPose", pose }),
 
     dispose() {

@@ -202,6 +202,11 @@ impl SkeletonSolver {
         }
     }
 
+    /// Recenters mocap self-localization back to the origin without clearing calibration.
+    pub fn recenter_mocap(&mut self) {
+        self.localizer = Localizer::default();
+    }
+
     /// Runs resampling, FK, floor and limb target processing, constrained CCD IK,
     /// and orientation-only upper-leg twist in that order.
     pub fn step(&mut self, at: PoseTime, dt: Duration) -> &[BoneState; BONE_COUNT] {

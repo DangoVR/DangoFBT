@@ -15,6 +15,8 @@ export interface TopBarProps {
   store: EngineStore;
   router: AppRouter;
   compact?: boolean;
+  /** Host LAN IPv4 shown on `/settings/*` pages for mobile/network reference. */
+  localIp?: string | null;
   /** Profile names in the active session, supplied by the profile catalogue owner. */
   settingsProfiles?: readonly string[];
   userProfiles?: readonly string[];
@@ -147,10 +149,26 @@ export function TopBar(props: TopBarProps) {
         }}
       >
         <View class="min-w-0 flex-1 flex-row items-center gap-2">
-          <Image src={logo} class="size-7 shrink-0 rounded-md object-contain" accessible={false} />
-          <Text class="truncate font-semibold">SlimeVR</Text>
+          <View desktop={{ windowDrag: false }}>
+            <Button
+              variant="ghost" size="sm" role="link"
+              class="h-8 shrink-0 gap-2 px-1.5"
+              accessibilityLabel={props.store.t("navbar-home")}
+              onPress={() => props.router.navigate("/")}
+            >
+              <Image src={logo} class="size-7 shrink-0 rounded-md object-contain" accessible={false} />
+              <Text class="truncate font-semibold">SlimeVR</Text>
+            </Button>
+          </View>
           <If when={!props.compact}>
             <Badge label="v0.1.0-rust" status="ok" class="self-center bg-success/15" />
+            <If when={props.router.route().startsWith("/settings") && props.localIp}>
+              {(ip) => (
+                <View testID="topbar-local-ip" class="rounded-full bg-primary px-2.5 py-0.5">
+                  <Text class="text-xs font-medium tabular-nums text-primary-foreground">{ip()}</Text>
+                </View>
+              )}
+            </If>
           </If>
         </View>
         <View desktop={{ windowDrag: false }} class="min-w-0 shrink flex-row items-center gap-1">

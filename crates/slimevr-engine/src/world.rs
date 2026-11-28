@@ -519,13 +519,38 @@ impl World {
                         .trackers
                         .get(key)
                         .expect("registered packet-loss tracker");
-                    if row.packet_loss_pct != fraction {
+                    if row.packet_loss_pct != fraction
+                        || row.packets_received != Some(*received)
+                        || row.packets_lost != Some(*lost)
+                    {
                         let revision = self.changed();
                         let row = self
                             .trackers
                             .telemetry_mut(key)
                             .expect("registered packet-loss tracker");
                         *row.packet_loss_pct = fraction;
+                        *row.packets_received = Some(*received);
+                        *row.packets_lost = Some(*lost);
+                        *row.row_revision = revision;
+                    }
+                }
+            }
+            IngressEvent::PingRtt {
+                channel,
+                captured_at,
+                rtt_ms,
+            } => {
+                if let Some(key) = self.channel_key(*channel) {
+                    self.touch(key, *captured_at);
+                    self.sync_status(key, solver);
+                    let row = self.trackers.get(key).expect("registered ping tracker");
+                    if row.ping_ms != Some(*rtt_ms) {
+                        let revision = self.changed();
+                        let row = self
+                            .trackers
+                            .telemetry_mut(key)
+                            .expect("registered ping tracker");
+                        *row.ping_ms = Some(*rtt_ms);
                         *row.row_revision = revision;
                     }
                 }
@@ -610,7 +635,10 @@ impl World {
                 .telemetry_mut(key)
                 .expect("registered closing tracker");
             *row.tps = 0;
+            *row.ping_ms = None;
             *row.packet_loss_pct = None;
+            *row.packets_received = None;
+            *row.packets_lost = None;
             *row.stay_aligned_yaw_deg = None;
             *row.stay_aligned_locked = false;
         }
@@ -813,6 +841,7 @@ impl World {
                 expired = true;
             }
             if expired {
+                let disconnected = input.transport_status == TrackerStatus::Disconnected;
                 let revision = self.changed();
                 let telemetry = self
                     .trackers
@@ -821,6 +850,9 @@ impl World {
                 *telemetry.row_revision = revision;
                 *telemetry.tps = 0;
                 *telemetry.stay_aligned_locked = false;
+                if disconnected {
+                    *telemetry.ping_ms = None;
+                }
                 self.sync_status(key, solver);
             }
             let deadline = self.inputs[&key].watchdog_at(udp_disconnect);
@@ -974,13 +1006,15 @@ impl World {
         let tps = tracker.tps.sample(sample.captured_at.0);
         let status = tracker.status();
         let calibrated = tracker.calibrated;
-        let rotation_deg = sample.rotation.and_then(|raw| {
+        let display_orientation = sample.rotation.map(|raw| {
             let raw_orientation = raw.attitude().into_space();
-            let orientation = if bone.is_some() {
+            if bone.is_some() {
                 calibrated.unwrap_or(raw_orientation)
             } else {
                 raw_orientation
-            };
+            }
+        });
+        let rotation_deg = display_orientation.and_then(|orientation| {
             let degrees = orientation
                 .to_euler_yxz()
                 .map(|angle| (angle.to_degrees() * 100.0).round() / 100.0);
@@ -989,11 +1023,27 @@ impl World {
                 .all(|angle| angle.is_finite())
                 .then_some(degrees)
         });
+        let rotation_xyzw = display_orientation
+            .map(Rotation::xyzw)
+            .filter(|q| q.iter().all(|v| v.is_finite()));
         let accel_mps2 = sample
             .accel_mps2
             .map(|vector| vector.0)
             .filter(|axes| axes.iter().all(|axis| axis.is_finite()));
+        let position_m = sample
+            .position
+            .map(|point| point.0)
+            .filter(|axes| axes.iter().all(|axis| axis.is_finite()));
+        let mag_ut = sample
+            .mag_ut
+            .map(|vector| vector.0)
+            .filter(|axes| axes.iter().all(|axis| axis.is_finite()));
         let stay_aligned_locked = tracker.stay_aligned_locked(self.stay_aligned_enabled);
+        let stay_aligned_yaw_deg = if self.stay_aligned_enabled && tracker.yaw_rate != 0.0 {
+            Some(yaw.unwrap_or_else(|| tracker.yaw.accumulated_yaw_rad().to_degrees()))
+        } else {
+            None
+        };
         let bone = bone.filter(|_| status.active().is_some());
         let acceleration = bone
             .and(sample.accel_mps2)
@@ -1034,11 +1084,17 @@ impl World {
         }
         let row = self.trackers.get(key).expect("registered sample tracker");
         let rotation_deg = rotation_deg.or(row.rotation_deg);
+        let rotation_xyzw = rotation_xyzw.or(row.rotation_xyzw);
         let accel_mps2 = accel_mps2.or(row.accel_mps2);
+        let position_m = position_m.or(row.position_m);
+        let mag_ut = mag_ut.or(row.mag_ut);
         if tps.is_some_and(|rate| rate != row.tps)
-            || yaw.is_some()
+            || stay_aligned_yaw_deg != row.stay_aligned_yaw_deg
             || rotation_deg != row.rotation_deg
+            || rotation_xyzw != row.rotation_xyzw
             || accel_mps2 != row.accel_mps2
+            || position_m != row.position_m
+            || mag_ut != row.mag_ut
             || stay_aligned_locked != row.stay_aligned_locked
         {
             let revision = self.changed();
@@ -1048,13 +1104,14 @@ impl World {
                 .expect("registered sample tracker");
             *row.row_revision = revision;
             *row.rotation_deg = rotation_deg;
+            *row.rotation_xyzw = rotation_xyzw;
             *row.accel_mps2 = accel_mps2;
+            *row.position_m = position_m;
+            *row.mag_ut = mag_ut;
             *row.stay_aligned_locked = stay_aligned_locked;
+            *row.stay_aligned_yaw_deg = stay_aligned_yaw_deg;
             if let Some(rate) = tps {
                 *row.tps = rate;
-            }
-            if yaw.is_some() {
-                *row.stay_aligned_yaw_deg = yaw;
             }
         }
     }

@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::ops::Range;
 use std::pin::pin;
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 use std::task::{Context, Poll, Wake, Waker};
 use std::thread;
 
@@ -136,6 +136,8 @@ struct Pipelines {
 #[derive(Debug)]
 struct RenderTarget {
     size: wgpu::Extent3d,
+    sample_count: u32,
+    msaa_color_view: Option<wgpu::TextureView>,
     color: wgpu::Texture,
     color_view: wgpu::TextureView,
     depth_view: wgpu::TextureView,
@@ -144,7 +146,7 @@ struct RenderTarget {
 }
 
 impl RenderTarget {
-    fn new(device: &wgpu::Device, size: wgpu::Extent3d) -> Result<Self, String> {
+    fn new(device: &wgpu::Device, size: wgpu::Extent3d, sample_count: u32) -> Result<Self, String> {
         let limits = device.limits();
         if size.width > limits.max_texture_dimension_2d
             || size.height > limits.max_texture_dimension_2d
@@ -160,14 +162,27 @@ impl RenderTarget {
             device,
             "viewport color",
             size,
+            1,
             COLOR_FORMAT,
             wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
         );
         let color_view = color.create_view(&Default::default());
+        let msaa_color_view = (sample_count > 1).then(|| {
+            texture(
+                device,
+                "viewport msaa color",
+                size,
+                sample_count,
+                COLOR_FORMAT,
+                wgpu::TextureUsages::RENDER_ATTACHMENT,
+            )
+            .create_view(&Default::default())
+        });
         let depth_view = texture(
             device,
             "viewport depth",
             size,
+            sample_count,
             DEPTH_FORMAT,
             wgpu::TextureUsages::RENDER_ATTACHMENT,
         )
@@ -180,6 +195,8 @@ impl RenderTarget {
         );
         Ok(Self {
             size,
+            sample_count,
+            msaa_color_view,
             color,
             color_view,
             depth_view,
@@ -189,47 +206,68 @@ impl RenderTarget {
     }
 }
 
-/// Draws viewport scenes on a native GPU adapter without owning a window or surface.
+/// Process-shared GPU device, pipelines, and static mesh/texture assets.
+///
+/// Initializing adapters, shader modules, and glTF uploads once eliminates UI stutter
+/// when mounting or toggling native 3D viewport instances.
 #[derive(Debug)]
-pub struct GpuViewportRenderer {
+struct SharedGpuState {
     device: wgpu::Device,
     queue: wgpu::Queue,
     adapter_info: String,
+    sample_count: u32,
     pipelines: Pipelines,
+    camera_layout: wgpu::BindGroupLayout,
+    grid_layout: wgpu::BindGroupLayout,
     geometry: Geometry,
     materials: Vec<wgpu::BindGroup>,
-    camera: wgpu::Buffer,
-    camera_group: wgpu::BindGroup,
-    grid: wgpu::Buffer,
-    grid_group: wgpu::BindGroup,
-    mesh_instances: wgpu::Buffer,
-    line_instances: wgpu::Buffer,
     imu_floor: wgpu::Buffer,
     imu_floor_segments: u32,
-    uploads: StagingBelt,
-    target: Option<RenderTarget>,
-    readback_status: Arc<Mutex<Option<Result<(), wgpu::BufferAsyncError>>>>,
-    parts: Vec<RigidPartInstance>,
-    lines: Vec<LineSegmentVertex>,
-    mesh_bytes: Vec<u8>,
-    line_bytes: Vec<u8>,
-    uniform_bytes: Vec<u8>,
-    draws: Vec<Draw>,
+    mesh_slots: usize,
 }
 
-impl GpuViewportRenderer {
-    /// Initializes the pipelines and uploads immutable meshes and textures once.
-    ///
-    /// # Errors
-    /// Returns an error if no native adapter is available or device setup fails.
-    pub fn new_headless(assets: &ViewportAssets) -> Result<Self, String> {
-        let adapter = request_adapter()?;
-        Self::from_adapter(assets, &adapter)
-    }
+static SHARED_GPU: OnceLock<Result<Arc<SharedGpuState>, String>> = OnceLock::new();
+static PREWARM_STARTED: OnceLock<()> = OnceLock::new();
 
+/// Warms the shared GPU device, pipelines, and bundled 3D meshes on a background thread.
+///
+/// Safe to call repeatedly; only the first call spawns the warmup thread.
+pub fn prewarm_gpu_background() {
+    PREWARM_STARTED.get_or_init(|| {
+        let _ = thread::Builder::new()
+            .name("slimevr-gpu-prewarm".into())
+            .spawn(|| {
+                let _ = shared_gpu_state();
+            });
+    });
+}
+
+fn shared_gpu_state() -> Result<Arc<SharedGpuState>, String> {
+    SHARED_GPU
+        .get_or_init(|| {
+            let assets = ViewportAssets::load_bundled()?;
+            let adapter = request_adapter()?;
+            SharedGpuState::from_adapter(&assets, &adapter).map(Arc::new)
+        })
+        .clone()
+}
+
+impl SharedGpuState {
     fn from_adapter(assets: &ViewportAssets, adapter: &wgpu::Adapter) -> Result<Self, String> {
         let info = adapter.get_info();
         let adapter_info = format!("{} ({:?}, {:?})", info.name, info.backend, info.device_type);
+        let color_msaa4 = adapter
+            .get_texture_format_features(COLOR_FORMAT)
+            .flags
+            .contains(
+                wgpu::TextureFormatFeatureFlags::MULTISAMPLE_X4
+                    | wgpu::TextureFormatFeatureFlags::MULTISAMPLE_RESOLVE,
+            );
+        let depth_msaa4 = adapter
+            .get_texture_format_features(DEPTH_FORMAT)
+            .flags
+            .contains(wgpu::TextureFormatFeatureFlags::MULTISAMPLE_X4);
+        let sample_count = if color_msaa4 && depth_msaa4 { 4 } else { 1 };
         let (device, queue) = block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             label: Some("SlimeVR viewport"),
             required_limits: wgpu::Limits::downlevel_defaults().using_resolution(adapter.limits()),
@@ -277,6 +315,7 @@ impl GpuViewportRenderer {
                         ..Default::default()
                     },
                     None,
+                    sample_count,
                 )
             }),
             line: pipeline(
@@ -291,6 +330,7 @@ impl GpuViewportRenderer {
                 }],
                 Default::default(),
                 Some(wgpu::BlendState::ALPHA_BLENDING),
+                sample_count,
             ),
             grid: pipeline(
                 &device,
@@ -300,6 +340,7 @@ impl GpuViewportRenderer {
                 &[],
                 Default::default(),
                 Some(wgpu::BlendState::ALPHA_BLENDING),
+                sample_count,
             ),
         };
         let geometry = Geometry::upload(&device, assets);
@@ -311,40 +352,12 @@ impl GpuViewportRenderer {
                 .iter()
                 .map(|asset| upload_material(&device, &queue, &material_layout, Some(asset))),
         );
-        let camera = buffer(
-            &device,
-            "viewport camera",
-            CAMERA_BYTES as u64,
-            wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-        );
-        let camera_group = uniform_group(&device, &camera_layout, &camera);
-        let grid = buffer(
-            &device,
-            "viewport grid center",
-            GRID_BYTES as u64,
-            wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-        );
-        let grid_group = uniform_group(&device, &grid_layout, &grid);
         let mesh_slots = BONE_COUNT * assets.body.values().map(Vec::len).max().unwrap_or(1).max(1);
         let mesh_slots = mesh_slots.max(assets.imu.iter().map(Vec::len).max().unwrap_or_default());
-        let mesh_size = MESH_INSTANCE_BYTES * mesh_slots;
-        let line_size = LINE_INSTANCE_BYTES * BONE_COUNT;
-        let mesh_instances = buffer(
-            &device,
-            "viewport mesh instances",
-            mesh_size as u64,
-            wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-        );
-        let line_instances = buffer(
-            &device,
-            "viewport line instances",
-            line_size as u64,
-            wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-        );
         let mut lines = Vec::with_capacity(2 * BONE_COUNT);
         build_imu_grid_into(&mut lines);
         let imu_floor_segments = (lines.len() / 2) as u32;
-        let mut line_bytes = Vec::with_capacity(line_size);
+        let mut line_bytes = Vec::with_capacity(LINE_INSTANCE_BYTES * lines.len() / 2);
         pack_lines(&mut line_bytes, &lines);
         let imu_floor = buffer_with_data(
             &device,
@@ -352,9 +365,6 @@ impl GpuViewportRenderer {
             wgpu::BufferUsages::VERTEX,
             &line_bytes,
         );
-        let upload_chunk =
-            mesh_size + line_size + CAMERA_BYTES + GRID_BYTES + 4 * wgpu::MAP_ALIGNMENT as usize;
-        let uploads = StagingBelt::new(device.clone(), upload_chunk as u64);
         if let Some(error) = block_on(validation.pop()) {
             return Err(format!("initialize viewport pipelines: {error}"));
         }
@@ -362,27 +372,115 @@ impl GpuViewportRenderer {
             device,
             queue,
             adapter_info,
+            sample_count,
             pipelines,
+            camera_layout,
+            grid_layout,
             geometry,
             materials,
+            imu_floor,
+            imu_floor_segments,
+            mesh_slots,
+        })
+    }
+}
+
+/// Draws viewport scenes on a native GPU adapter without owning a window or surface.
+#[derive(Debug)]
+pub struct GpuViewportRenderer {
+    shared: Arc<SharedGpuState>,
+    camera: wgpu::Buffer,
+    camera_group: wgpu::BindGroup,
+    grid: wgpu::Buffer,
+    grid_group: wgpu::BindGroup,
+    mesh_instances: wgpu::Buffer,
+    line_instances: wgpu::Buffer,
+    uploads: StagingBelt,
+    target: Option<RenderTarget>,
+    readback_status: Arc<Mutex<Option<Result<(), wgpu::BufferAsyncError>>>>,
+    parts: Vec<RigidPartInstance>,
+    lines: Vec<LineSegmentVertex>,
+    mesh_bytes: Vec<u8>,
+    line_bytes: Vec<u8>,
+    uniform_bytes: Vec<u8>,
+    draws: Vec<Draw>,
+}
+
+impl GpuViewportRenderer {
+    /// Creates a lightweight renderer backed by the process-shared GPU device and uploaded meshes.
+    ///
+    /// # Errors
+    /// Returns an error if no native adapter is available or device setup fails.
+    pub fn new_shared() -> Result<Self, String> {
+        let shared = shared_gpu_state()?;
+        Ok(Self::from_shared(shared))
+    }
+
+    /// Initializes dedicated pipelines and uploads meshes and textures from `assets`.
+    ///
+    /// # Errors
+    /// Returns an error if no native adapter is available or device setup fails.
+    pub fn new_headless(assets: &ViewportAssets) -> Result<Self, String> {
+        let adapter = request_adapter()?;
+        Self::from_adapter(assets, &adapter)
+    }
+
+    fn from_adapter(assets: &ViewportAssets, adapter: &wgpu::Adapter) -> Result<Self, String> {
+        let shared = Arc::new(SharedGpuState::from_adapter(assets, adapter)?);
+        Ok(Self::from_shared(shared))
+    }
+
+    fn from_shared(shared: Arc<SharedGpuState>) -> Self {
+        let device = &shared.device;
+        let camera = buffer(
+            device,
+            "viewport camera",
+            CAMERA_BYTES as u64,
+            wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        );
+        let camera_group = uniform_group(device, &shared.camera_layout, &camera);
+        let grid = buffer(
+            device,
+            "viewport grid center",
+            GRID_BYTES as u64,
+            wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        );
+        let grid_group = uniform_group(device, &shared.grid_layout, &grid);
+        let mesh_size = MESH_INSTANCE_BYTES * shared.mesh_slots;
+        let line_size = LINE_INSTANCE_BYTES * BONE_COUNT;
+        let mesh_instances = buffer(
+            device,
+            "viewport mesh instances",
+            mesh_size as u64,
+            wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+        );
+        let line_instances = buffer(
+            device,
+            "viewport line instances",
+            line_size as u64,
+            wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+        );
+        let upload_chunk =
+            mesh_size + line_size + CAMERA_BYTES + GRID_BYTES + 4 * wgpu::MAP_ALIGNMENT as usize;
+        let uploads = StagingBelt::new(device.clone(), upload_chunk as u64);
+        Self {
+            shared,
             camera,
             camera_group,
             grid,
             grid_group,
             mesh_instances,
             line_instances,
-            imu_floor,
-            imu_floor_segments,
             uploads,
             target: None,
             readback_status: Arc::default(),
             parts: Vec::with_capacity(BONE_COUNT),
-            lines,
+            lines: Vec::with_capacity(2 * BONE_COUNT),
             mesh_bytes: Vec::with_capacity(mesh_size),
-            line_bytes,
+            line_bytes: Vec::with_capacity(line_size),
             uniform_bytes: Vec::with_capacity(CAMERA_BYTES),
-            draws: Vec::with_capacity(mesh_slots),
-        })
+            draws: Vec::with_capacity(mesh_size / MESH_INSTANCE_BYTES),
+        }
     }
 
     /// Renders painted rigid parts or colored segments over the skeleton radial floor.
@@ -406,12 +504,13 @@ impl GpuViewportRenderer {
                 build_skeleton_instances_into(pose, user_height_m, &mut self.parts);
                 for part in &self.parts {
                     let primitives = self
+                        .shared
                         .geometry
                         .body
                         .get(part.mesh_node_name)
-                        .unwrap_or(&self.geometry.fallback);
+                        .unwrap_or(&self.shared.geometry.fallback);
                     append_meshes(
-                        &self.geometry,
+                        &self.shared.geometry,
                         primitives.clone(),
                         &mut self.draws,
                         &mut self.mesh_bytes,
@@ -463,8 +562,8 @@ impl GpuViewportRenderer {
         let inv_scale_sq = math::dot(x, x).recip();
         let normals = [x, y, z].map(|col| math::scale(col, inv_scale_sq));
         append_meshes(
-            &self.geometry,
-            self.geometry.imu[imu_index(model)].clone(),
+            &self.shared.geometry,
+            self.shared.geometry.imu[imu_index(model)].clone(),
             &mut self.draws,
             &mut self.mesh_bytes,
             MeshPlacement {
@@ -493,7 +592,13 @@ impl GpuViewportRenderer {
     /// Returns the adapter name, backend, and device type for diagnostics.
     #[must_use]
     pub fn adapter_info(&self) -> String {
-        self.adapter_info.clone()
+        self.shared.adapter_info.clone()
+    }
+
+    /// Returns the active MSAA sample count (4 when supported by the adapter, otherwise 1).
+    #[must_use]
+    pub fn sample_count(&self) -> u32 {
+        self.shared.sample_count
     }
 
     fn prepare(&mut self, spec: ViewportTargetSpec, frame: &mut RgbaFrame) -> Result<bool, String> {
@@ -507,9 +612,13 @@ impl GpuViewportRenderer {
         if self
             .target
             .as_ref()
-            .is_none_or(|target| target.size != size)
+            .is_none_or(|target| target.size != size || target.sample_count != self.shared.sample_count)
         {
-            self.target = Some(RenderTarget::new(&self.device, size)?);
+            self.target = Some(RenderTarget::new(
+                &self.shared.device,
+                size,
+                self.shared.sample_count,
+            )?);
         }
         let bytes = (u64::from(spec.width) * u64::from(spec.height) * 4) as usize;
         if bytes > frame.pixels.capacity() {
@@ -536,6 +645,7 @@ impl GpuViewportRenderer {
             .as_ref()
             .expect("nonempty viewport target was prepared");
         let mut encoder = self
+            .shared
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("SlimeVR viewport frame"),
@@ -582,15 +692,23 @@ impl GpuViewportRenderer {
             &self.line_bytes,
         );
         {
+            let (color_view, resolve_target) = match &target.msaa_color_view {
+                Some(msaa_view) => (msaa_view, Some(&target.color_view)),
+                None => (&target.color_view, None),
+            };
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("SlimeVR viewport"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &target.color_view,
+                    view: color_view,
                     depth_slice: None,
-                    resolve_target: None,
+                    resolve_target,
                     ops: wgpu::Operations {
                         load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
-                        store: wgpu::StoreOp::Store,
+                        store: if resolve_target.is_some() {
+                            wgpu::StoreOp::Discard
+                        } else {
+                            wgpu::StoreOp::Store
+                        },
                     },
                 })],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
@@ -607,18 +725,18 @@ impl GpuViewportRenderer {
             self.draw_meshes(&mut pass);
             match floor {
                 Floor::Radial(_) => {
-                    pass.set_pipeline(&self.pipelines.grid);
+                    pass.set_pipeline(&self.shared.pipelines.grid);
                     pass.set_bind_group(1, &self.grid_group, &[]);
                     pass.draw(0..6, 0..1);
                 }
                 Floor::Imu => {
-                    pass.set_pipeline(&self.pipelines.line);
-                    pass.set_vertex_buffer(0, self.imu_floor.slice(..));
-                    pass.draw(0..6, 0..self.imu_floor_segments);
+                    pass.set_pipeline(&self.shared.pipelines.line);
+                    pass.set_vertex_buffer(0, self.shared.imu_floor.slice(..));
+                    pass.draw(0..6, 0..self.shared.imu_floor_segments);
                 }
             }
             if !self.line_bytes.is_empty() {
-                pass.set_pipeline(&self.pipelines.line);
+                pass.set_pipeline(&self.shared.pipelines.line);
                 pass.set_vertex_buffer(0, self.line_instances.slice(..));
                 pass.draw(
                     0..6,
@@ -639,14 +757,14 @@ impl GpuViewportRenderer {
             target.size,
         );
         self.uploads.finish();
-        self.queue.submit([encoder.finish()]);
+        self.shared.queue.submit([encoder.finish()]);
         self.uploads.recall();
         let slice = target.readback.slice(..);
         let status = Arc::clone(&self.readback_status);
         slice.map_async(wgpu::MapMode::Read, move |result| {
             *status.lock().expect("viewport readback lock poisoned") = Some(result);
         });
-        if let Err(error) = self.device.poll(wgpu::PollType::wait_indefinitely()) {
+        if let Err(error) = self.shared.device.poll(wgpu::PollType::wait_indefinitely()) {
             target.readback.unmap();
             return Err(format!("poll viewport readback: {error}"));
         }
@@ -675,19 +793,19 @@ impl GpuViewportRenderer {
         if self.draws.is_empty() {
             return;
         }
-        pass.set_vertex_buffer(0, self.geometry.vertices.slice(..));
+        pass.set_vertex_buffer(0, self.shared.geometry.vertices.slice(..));
         pass.set_vertex_buffer(1, self.mesh_instances.slice(..));
-        pass.set_index_buffer(self.geometry.indices.slice(..), wgpu::IndexFormat::Uint32);
+        pass.set_index_buffer(self.shared.geometry.indices.slice(..), wgpu::IndexFormat::Uint32);
         let mut winding = None;
         let mut bound_material = None;
         for draw in &self.draws {
-            let primitive = &self.geometry.primitives[draw.primitive];
+            let primitive = &self.shared.geometry.primitives[draw.primitive];
             if winding != Some(draw.winding) {
-                pass.set_pipeline(&self.pipelines.mesh[draw.winding as usize]);
+                pass.set_pipeline(&self.shared.pipelines.mesh[draw.winding as usize]);
                 winding = Some(draw.winding);
             }
             if bound_material != Some(primitive.material) {
-                pass.set_bind_group(1, &self.materials[primitive.material], &[]);
+                pass.set_bind_group(1, &self.shared.materials[primitive.material], &[]);
                 bound_material = Some(primitive.material);
             }
             let instance = draw.instance;
@@ -826,6 +944,7 @@ fn pipeline(
     vertex_buffers: &[wgpu::VertexBufferLayout<'_>],
     primitive: wgpu::PrimitiveState,
     blend: Option<wgpu::BlendState>,
+    sample_count: u32,
 ) -> wgpu::RenderPipeline {
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some(label),
@@ -844,7 +963,11 @@ fn pipeline(
             stencil: Default::default(),
             bias: Default::default(),
         }),
-        multisample: Default::default(),
+        multisample: wgpu::MultisampleState {
+            count: sample_count,
+            mask: !0,
+            alpha_to_coverage_enabled: false,
+        },
         fragment: Some(wgpu::FragmentState {
             module: shader,
             entry_point: Some("fs_main"),
@@ -872,6 +995,7 @@ fn texture(
     device: &wgpu::Device,
     label: &str,
     size: wgpu::Extent3d,
+    sample_count: u32,
     format: wgpu::TextureFormat,
     usage: wgpu::TextureUsages,
 ) -> wgpu::Texture {
@@ -879,7 +1003,7 @@ fn texture(
         label: Some(label),
         size,
         mip_level_count: 1,
-        sample_count: 1,
+        sample_count,
         dimension: wgpu::TextureDimension::D2,
         format,
         usage,
@@ -933,6 +1057,7 @@ fn upload_material(
         device,
         "viewport material",
         size,
+        1,
         COLOR_FORMAT,
         wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::TEXTURE_BINDING,
     );
@@ -1228,6 +1353,49 @@ mod tests {
             assert_ne!(frame.pixels, last_model);
             last_model.clone_from(&frame.pixels);
         }
+    }
+
+    #[test]
+    fn shared_gpu_renderer_reuses_device_and_renders_with_msaa() {
+        let mut first = GpuViewportRenderer::new_shared().expect("shared gpu renderer");
+        let mut second = GpuViewportRenderer::new_shared().expect("second shared gpu renderer");
+        assert!(matches!(first.sample_count(), 1 | 4));
+        assert_eq!(first.sample_count(), second.sample_count());
+        assert_eq!(first.adapter_info(), second.adapter_info());
+        let target = ViewportTargetSpec {
+            width: 120,
+            height: 90,
+            scale_factor: 2.0,
+        };
+        let mut frame = RgbaFrame::default();
+        let telemetry = ImuTelemetryView {
+            rotation_xyzw: [0.0, 0.382_683_43, 0.0, 0.923_879_5],
+            accel_mps2: [0.2, 9.81, -0.3],
+            mag_ut: [25.0, -5.0, 18.0],
+            model_kind: ImuModelKind::Butterfly,
+            show_accel: true,
+            show_mag: true,
+        };
+        first
+            .render_imu_rgba_into(
+                &telemetry,
+                ImuModelKind::Butterfly,
+                &OrbitCamera::default(),
+                target,
+                &mut frame,
+            )
+            .expect("first shared renderer draws imu");
+        let first_pixels = frame.pixels.clone();
+        second
+            .render_imu_rgba_into(
+                &telemetry,
+                ImuModelKind::Butterfly,
+                &OrbitCamera::default(),
+                target,
+                &mut frame,
+            )
+            .expect("second shared renderer draws imu");
+        assert_eq!(frame.pixels, first_pixels);
     }
 
     #[test]

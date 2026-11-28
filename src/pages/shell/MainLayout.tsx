@@ -4,8 +4,12 @@ import { Navbar } from "./Navbar";
 import { Sidebar, type SidebarProps } from "./Sidebar";
 import { TopBar, type TopBarProps } from "./TopBar";
 
-export interface MainLayoutProps extends Pick<SidebarProps, "skeletonSlot" | "checklistSlot" | "userHeightMeters" | "chooseBvhPath">,
-  Pick<TopBarProps, "settingsProfiles" | "userProfiles" | "updateBanner"> {
+export interface MainLayoutProps extends Pick<
+    SidebarProps,
+    "skeletonSlot" | "checklistSlot" | "userHeightMeters" | "skeletonMesh" | "skeletonPreviewVisible"
+    | "onResetCamera" | "onToggleSkeletonMesh" | "onToggleSkeletonPreview" | "chooseBvhPath"
+  >,
+  Pick<TopBarProps, "localIp" | "settingsProfiles" | "userProfiles" | "updateBanner"> {
   store: EngineStore;
   router: AppRouter;
   /** The current route owns its scrolling; resizes don't remount the page. */
@@ -25,6 +29,7 @@ export function MainLayout(props: MainLayoutProps) {
         store={props.store}
         router={props.router}
         compact={compact()}
+        localIp={props.localIp}
         settingsProfiles={props.settingsProfiles}
         userProfiles={props.userProfiles}
         updateBanner={props.updateBanner}
@@ -45,6 +50,11 @@ export function MainLayout(props: MainLayoutProps) {
             skeletonSlot={props.skeletonSlot}
             checklistSlot={props.checklistSlot}
             userHeightMeters={props.userHeightMeters}
+            skeletonMesh={props.skeletonMesh}
+            skeletonPreviewVisible={props.skeletonPreviewVisible}
+            onResetCamera={props.onResetCamera}
+            onToggleSkeletonMesh={props.onToggleSkeletonMesh}
+            onToggleSkeletonPreview={props.onToggleSkeletonPreview}
             chooseBvhPath={props.chooseBvhPath}
           />
         </If>

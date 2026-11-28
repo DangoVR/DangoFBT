@@ -21,13 +21,18 @@ export interface TrackerDetailSnapshot {
   readonly firmwareVersion?: string;
   readonly firmwareDate?: string;
   readonly address?: string;
+  readonly macAddress?: string;
   readonly protocolVersion?: number;
   readonly packetsLost?: number;
   readonly packetsReceived?: number;
   /** Packet loss ratio (0–1). */
   readonly packetLoss?: number;
   readonly manualMountingAvailable?: boolean;
-  readonly magnetometer?: { readonly enabled: boolean; readonly allowedGlobally: boolean };
+  readonly magnetometer?: {
+    readonly supported?: boolean | null;
+    readonly enabled: boolean;
+    readonly allowedGlobally: boolean;
+  };
   /** Only positional trackers report a bone offset. Values are in meters. */
   readonly offset?: TrackerOffset;
 }
@@ -154,7 +159,7 @@ function TrackerDetails<T>(props: TrackerDetailPageProps<T>) {
     const epoch = props.store.profileEpoch();
     const bone = value === "unassigned" ? null : BONES.find((valid) => valid === value);
     if (epoch === null || bone === undefined || bone === (tracker()?.assignedBone ?? null)) return;
-    void action.run("Could not change the tracker assignment.", async (isMounted) => {
+    void action.run(t("tracker-detail-assign_error"), async (isMounted) => {
       if (bone === "Neck" && !neckAcknowledged) {
         const prompt = await AlertDialog.show({
           title: boneLabel(t, "Neck"),
@@ -201,8 +206,9 @@ function TrackerDetails<T>(props: TrackerDetailPageProps<T>) {
   const setMagnetometer = (enabled: boolean) => {
     const source = props.source;
     const change = source?.setMagnetometer;
-    if (!change || !details.value()?.magnetometer?.allowedGlobally) return;
-    void action.run("Could not change magnetometer use.", () => change.call(source, props.trackerKey, enabled));
+    const mag = details.value()?.magnetometer;
+    if (!change || !mag?.allowedGlobally || mag.supported === false) return;
+    void action.run(t("tracker-detail-mag_error"), () => change.call(source, props.trackerKey, enabled));
   };
   const editOffset = (axis: OffsetAxis, value: number | null) => {
     const values = offsetValues();
@@ -218,7 +224,7 @@ function TrackerDetails<T>(props: TrackerDetailPageProps<T>) {
     const epoch = props.store.profileEpoch();
     const offset = offsetToSave();
     if (!setOffset || !bone || epoch === null || !offset) return;
-    void action.run("Could not save the bone offset.", async (isMounted) => {
+    void action.run(t("tracker-detail-offset_error"), async (isMounted) => {
       await setOffset.call(source, props.trackerKey, epoch, bone, offset);
       if (isMounted()) draft.set(null);
     });
@@ -228,7 +234,7 @@ function TrackerDetails<T>(props: TrackerDetailPageProps<T>) {
     const device = wifiId();
     const forgetDevice = source?.forgetWifiDevice;
     if (!forgetDevice || device === null) return;
-    void action.run("Could not forget the Wi-Fi tracker.", async (isMounted) => {
+    void action.run(t("tracker-detail-forget_error"), async (isMounted) => {
       const answer = await AlertDialog.show({
         title: t("tracker-settings-forget-modal-title"),
         description: t("tracker-settings-forget-description"),
@@ -303,12 +309,16 @@ function TrackerDetails<T>(props: TrackerDetailPageProps<T>) {
                       <View class="gap-1">
                         <Switch
                           label={t("tracker-settings-use_mag-label")}
-                          checked={mag().enabled}
-                          disabled={!mag().allowedGlobally || !props.source?.setMagnetometer || action.busy()}
+                          checked={mag().supported !== false && mag().enabled}
+                          disabled={mag().supported === false || !mag().allowedGlobally || !props.source?.setMagnetometer || action.busy()}
                           onChange={(event) => setMagnetometer(event.checked)}
                         />
-                        <If when={!mag().allowedGlobally}>
-                          <CardDescription>{t("tracker-detail-enable_mag_first")}</CardDescription>
+                        <If when={mag().supported === false} else={(
+                          <If when={!mag().allowedGlobally}>
+                            <CardDescription>{t("tracker-detail-enable_mag_first")}</CardDescription>
+                          </If>
+                        )}>
+                          <CardDescription>{t("tracker-infos-magnetometer-status-v1", { status: "NOT_SUPPORTED" })}</CardDescription>
                         </If>
                       </View>
                     )}
@@ -370,13 +380,26 @@ function TrackerDetails<T>(props: TrackerDetailPageProps<T>) {
                       <DetailMetric label={t("tracker-infos-board_type")} value={details.value()?.board} />
                       <DetailMetric label={t("tracker-infos-imu")} value={details.value()?.imu} />
                       <DetailMetric label={t("tracker-detail-mcu")} value={details.value()?.mcu} />
+                      <DetailMetric
+                        label={t("tracker-infos-magnetometer")}
+                        value={details.value()?.magnetometer
+                          ? t("tracker-infos-magnetometer-status-v1", {
+                              status: details.value()?.magnetometer?.supported === false
+                                ? "NOT_SUPPORTED"
+                                : (details.value()?.magnetometer?.enabled && details.value()?.magnetometer?.allowedGlobally)
+                                  ? "ENABLED"
+                                  : "DISABLED",
+                            })
+                          : undefined}
+                      />
                       <DetailMetric label={t("tracker-infos-url")} value={details.value()?.address} />
+                      <DetailMetric label={t("tracker-infos-mac_address")} value={details.value()?.macAddress} />
                       <DetailMetric label={t("tracker-settings-update-title")} value={details.value()?.firmwareVersion} />
                       <DetailMetric label={t("tracker-settings-build-date")} value={details.value()?.firmwareDate} />
                       <DetailMetric label={t("tracker-infos-network_version")} value={details.value()?.protocolVersion} />
-                      <DetailMetric label={t("tracker-infos-packet_loss")} value={percentage(details.value()?.packetLoss, 1)} />
-                      <DetailMetric label={t("tracker-infos-packets_lost")} value={details.value()?.packetsLost} />
-                      <DetailMetric label={t("tracker-infos-packets_received")} value={details.value()?.packetsReceived} />
+                      <DetailMetric label={t("tracker-infos-packet_loss")} value={percentage(details.value()?.packetLoss ?? entry().packetLossPct, 1)} />
+                      <DetailMetric label={t("tracker-infos-packets_lost")} value={details.value()?.packetsLost ?? entry().packetsLost} />
+                      <DetailMetric label={t("tracker-infos-packets_received")} value={details.value()?.packetsReceived ?? entry().packetsReceived} />
                     </View>
                     <If when={details.failed()}><CardDescription>{t("tracker-detail-info_error")}</CardDescription></If>
                   </Card>

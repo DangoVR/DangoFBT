@@ -98,7 +98,7 @@ export function MountingPreparation(props: {
           label={props.store.t("reset-full")}
           icon="reset"
           disabled={props.disabled}
-          accessibilityHint="Stand upright and face forward before pressing."
+          accessibilityHint={props.store.t("calibration-mounting-stand_upright_hint")}
           onPress={props.onFullReset}
         />
       </If>

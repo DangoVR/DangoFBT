@@ -289,6 +289,7 @@ enum WireCommand {
     },
     StopBvhRecording,
     StartHeightCalibration,
+    RecenterMocap,
     StayAlignedRecordPose {
         #[serde(with = "StayAlignedPresetDef")]
         pose: StayAlignedPreset,
@@ -319,6 +320,7 @@ fn parse_command(value: JsonValue) -> Result<Command, String> {
         WireCommand::StartBvhRecording { path } => Command::StartBvhRecording { path },
         WireCommand::StopBvhRecording => Command::StopBvhRecording,
         WireCommand::StartHeightCalibration => Command::StartHeightCalibration,
+        WireCommand::RecenterMocap => Command::RecenterMocap,
         WireCommand::StayAlignedRecordPose { pose } => Command::StayAlignedRecordPose { pose },
     })
 }
@@ -426,8 +428,13 @@ struct WireTrackerSummary<'a> {
     rssi_dbm: Option<i8>,
     ping_ms: Option<u16>,
     rotation_deg: Option<[f32; 3]>,
+    rotation_xyzw: Option<[f32; 4]>,
     accel_mps2: Option<[f32; 3]>,
+    position_m: Option<[f32; 3]>,
+    mag_ut: Option<[f32; 3]>,
     packet_loss_pct: Option<f32>,
+    packets_received: Option<u32>,
+    packets_lost: Option<u32>,
     stay_aligned_yaw_deg: Option<f32>,
     stay_aligned_locked: bool,
 }
@@ -448,8 +455,13 @@ impl<'a> From<&'a TrackerSummary> for WireTrackerSummary<'a> {
             rssi_dbm: row.rssi_dbm,
             ping_ms: row.ping_ms,
             rotation_deg: row.rotation_deg,
+            rotation_xyzw: row.rotation_xyzw,
             accel_mps2: row.accel_mps2,
+            position_m: row.position_m,
+            mag_ut: row.mag_ut,
             packet_loss_pct: row.packet_loss_pct,
+            packets_received: row.packets_received,
+            packets_lost: row.packets_lost,
             stay_aligned_yaw_deg: row.stay_aligned_yaw_deg,
             stay_aligned_locked: row.stay_aligned_locked,
         }
@@ -1039,18 +1051,73 @@ fn utc_date(seconds: i64) -> Option<String> {
     (1..=9999).contains(&year).then(|| format!("{year:04}-{month:02}-{day:02}"))
 }
 
-fn tracker_metadata(config: Option<&TrackerConfig>, hw: Option<&TrackerHardwareMeta>) -> JsonValue {
+fn format_mac_bytes(bytes: &[u8]) -> String {
+    bytes
+        .iter()
+        .map(|b| format!("{b:02X}"))
+        .collect::<Vec<_>>()
+        .join(":")
+}
+
+fn looks_like_mac(value: &str) -> bool {
+    let parts: Vec<&str> = value.split(':').collect();
+    parts.len() == 6
+        && parts
+            .iter()
+            .all(|part| part.len() == 2 && part.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
+fn tracker_network_addresses(
+    hardware_id: Option<&HardwareTrackerId>,
+    udp_peers: &BTreeMap<Box<str>, std::net::IpAddr>,
+) -> (Option<String>, Option<String>) {
+    let Some(hardware_id) = hardware_id else {
+        return (None, None);
+    };
+    match hardware_id {
+        HardwareTrackerId::Udp { device_mac_or_host, .. } => {
+            let ip = udp_peers
+                .iter()
+                .find(|(key, _)| key.eq_ignore_ascii_case(device_mac_or_host))
+                .map(|(_, ip)| format!("udp://{ip}"))
+                .or_else(|| {
+                    device_mac_or_host
+                        .parse::<std::net::IpAddr>()
+                        .ok()
+                        .map(|ip| format!("udp://{ip}"))
+                });
+            let mac = looks_like_mac(device_mac_or_host)
+                .then(|| device_mac_or_host.to_ascii_uppercase());
+            (ip, mac)
+        }
+        HardwareTrackerId::HidRadio { wireless_addr } => (None, Some(format_mac_bytes(wireless_addr))),
+        HardwareTrackerId::HidRadioV3 { hardware_id } => (None, Some(format_mac_bytes(hardware_id))),
+        HardwareTrackerId::Driver { .. } => (None, None),
+    }
+}
+
+fn tracker_metadata(
+    config: Option<&TrackerConfig>,
+    hw: Option<&TrackerHardwareMeta>,
+    ip_address: Option<&str>,
+    mac_address: Option<&str>,
+) -> JsonValue {
     json!({
         "customName": config.and_then(|c| c.custom_name.as_deref()),
         "allowMag": config.and_then(|c| c.mag_enabled),
+        "hasMag": hw.map(|h| h.has_mag),
         "mountingOrientation": config.map(|c| c.mounting_orientation),
         "board": hw.and_then(|h| hardware_label(h.board_type, BOARDS, "BOARD", "Board")),
-        "customBoard": hw.and_then(|h| h.custom_board.as_deref()),
+        "customBoard": hw.and_then(|h| h.custom_board.as_deref()).filter(|s| !s.is_empty()),
         "imu": hw.and_then(|h| hardware_label(h.imu_type, IMUS, "IMU", "IMU")),
         "mcu": hw.and_then(|h| hardware_label(h.mcu_type, MCUS, "MCU", "MCU")),
+        "manufacturer": hw.and_then(|h| h.manufacturer.as_deref()).filter(|s| !s.is_empty()),
+        "model": hw.and_then(|h| h.model.as_deref()).filter(|s| !s.is_empty()),
         "firmwareVersion": hw.map(|h| h.firmware.as_ref()).filter(|s| !s.is_empty()),
         "firmwareDate": hw.and_then(|h| h.firmware_date.as_deref()),
         "protocolVersion": hw.and_then(|h| h.protocol_version),
+        "ipAddress": ip_address,
+        "macAddress": mac_address,
     })
 }
 
@@ -1060,6 +1127,8 @@ fn dongle_metadata(config: Option<&DongleConfig>, hw: Option<&DongleHardwareMeta
         "firmwareVersion": hw.map(|h| h.firmware.as_ref()).filter(|s| !s.is_empty()),
         "firmwareDate": hw.and_then(|h| h.firmware_date_unix).and_then(utc_date),
         "protocolVersion": hw.and_then(|h| h.protocol_version),
+        "board": hw.and_then(|h| h.board_type.and_then(|code| hardware_label(code, BOARDS, "BOARD", "Board"))),
+        "hardwareRevision": hw.and_then(|h| h.hardware_revision.as_deref()).filter(|s| !s.is_empty()),
         "model": hw.and_then(|h| h.model.as_deref()).filter(|s| !s.is_empty()),
         "manufacturer": hw.and_then(|h| h.manufacturer.as_deref()).filter(|s| !s.is_empty()),
     })
@@ -1923,6 +1992,16 @@ impl SlimeEngineSession {
         self.run_command(Command::RenameTracker { id: persistent_id.into_boxed_str(), name })
     }
 
+    /// Returns the host's primary non-loopback LAN IPv4 address when discoverable without sending traffic.
+    pub fn get_local_ip(&self) -> Option<String> {
+        self.overview
+            .borrow()
+            .bridge
+            .engine()
+            .and_then(|engine| engine.local_ip())
+            .map(|ip| ip.to_string())
+    }
+
     /// Returns persistent preferences and the latest hardware reports, including unsaved devices.
     pub fn get_device_metadata(&self) -> JsonValue {
         let snapshot = match self.config_snapshot() {
@@ -1934,6 +2013,7 @@ impl SlimeEngineSession {
         let mut trackers = Map::new();
         if let Some(engine) = self.overview.borrow().bridge.engine() {
             let overview = engine.overview_snapshot();
+            let udp_peers = engine.udp_peer_addrs();
             for row in &overview.dongles {
                 let id = row.id.0.as_ref();
                 dongles.insert(id.to_owned(), dongle_metadata(devices.dongles.get(id), Some(&row.hardware)));
@@ -1941,7 +2021,13 @@ impl SlimeEngineSession {
             for row in &overview.trackers {
                 if let TrackerIdentity::Persistent(hardware_id) = &row.identity {
                     let id = hardware_id.to_string();
-                    let metadata = tracker_metadata(devices.trackers.get(&id), row.hardware.as_deref());
+                    let (ip, mac) = tracker_network_addresses(Some(hardware_id), &udp_peers);
+                    let metadata = tracker_metadata(
+                        devices.trackers.get(&id),
+                        row.hardware.as_deref(),
+                        ip.as_deref(),
+                        mac.as_deref(),
+                    );
                     trackers.insert(id, metadata);
                 }
             }
@@ -1953,7 +2039,7 @@ impl SlimeEngineSession {
         }
         for (id, config) in &devices.trackers {
             if !trackers.contains_key(id) {
-                trackers.insert(id.clone(), tracker_metadata(Some(config), None));
+                trackers.insert(id.clone(), tracker_metadata(Some(config), None, None, None));
             }
         }
         wire_object([("dongles", JsonValue::Object(dongles)), ("trackers", JsonValue::Object(trackers))])
@@ -2127,13 +2213,24 @@ mod tests {
     #[test]
     fn device_metadata_distinguishes_unknown_codes_from_unreported_fields() {
         let hardware = TrackerHardwareMeta { board_type: 80, imu_type: 81, ..Default::default() };
-        let metadata = tracker_metadata(None, Some(&hardware));
+        let metadata = tracker_metadata(None, Some(&hardware), None, None);
         assert_eq!(metadata["board"], "Board #80");
         assert_eq!(metadata["imu"], "IMU #81");
-        for missing in ["mcu", "firmwareVersion", "protocolVersion", "customName", "allowMag"] {
-            assert!(metadata[missing].is_null());
+        assert_eq!(metadata["hasMag"], false);
+        for missing in [
+            "mcu",
+            "firmwareVersion",
+            "protocolVersion",
+            "customName",
+            "allowMag",
+            "manufacturer",
+            "model",
+            "ipAddress",
+            "macAddress",
+        ] {
+            assert!(metadata[missing].is_null(), "expected {missing} to be null");
         }
-        assert!(tracker_metadata(None, Some(&TrackerHardwareMeta::default()))["board"].is_null());
+        assert!(tracker_metadata(None, Some(&TrackerHardwareMeta::default()), None, None)["board"].is_null());
     }
 
     #[test]
@@ -2149,14 +2246,19 @@ mod tests {
             assigned_bone: Some(Bone::LeftUpperLeg),
             status: TrackerStatus::Active(ActiveStatus::TimedOut),
             tps: 61,
-            battery_pct: Some(74.5),
+            battery_pct: Some(0.75),
             battery_volts: Some(3.75),
             temp_c: None,
             rssi_dbm: Some(-44),
             ping_ms: Some(8),
             rotation_deg: Some([1.0, -2.5, 3.25]),
+            rotation_xyzw: Some([0.0, 0.0, 0.0, 1.0]),
             accel_mps2: Some([0.25, 1.0, -4.0]),
+            position_m: Some([0.5, 1.25, -0.75]),
+            mag_ut: Some([12.0, -4.5, 30.0]),
             packet_loss_pct: Some(0.125),
+            packets_received: Some(60),
+            packets_lost: Some(1),
             stay_aligned_yaw_deg: Some(6.25),
             stay_aligned_locked: true,
         };
@@ -2189,10 +2291,13 @@ mod tests {
                 "dongleId": "rx-1",
                 "assignedBone": "LeftUpperLeg",
                 "status": { "kind": "Active", "status": "TimedOut" },
-                "tps": 61, "batteryPct": 74.5, "batteryVolts": 3.75, "tempC": null,
+                "tps": 61, "batteryPct": 0.75, "batteryVolts": 3.75, "tempC": null,
                 "rssiDbm": -44, "pingMs": 8, "stayAlignedYawDeg": 6.25,
-                "rotationDeg": [1.0, -2.5, 3.25], "accelMps2": [0.25, 1.0, -4.0],
-                "packetLossPct": 0.125, "stayAlignedLocked": true,
+                "rotationDeg": [1.0, -2.5, 3.25], "rotationXyzw": [0.0, 0.0, 0.0, 1.0],
+                "accelMps2": [0.25, 1.0, -4.0], "positionM": [0.5, 1.25, -0.75],
+                "magUt": [12.0, -4.5, 30.0],
+                "packetLossPct": 0.125, "packetsReceived": 60, "packetsLost": 1,
+                "stayAlignedLocked": true,
             }],
             "removedTrackers": [{ "slot": 8, "generation": 2 }],
             "dongles": [{ "id": "rx-1", "connected": true, "pairedCount": 4 }],
@@ -2277,6 +2382,7 @@ mod tests {
         assert!(matches!(parse(json!({ "kind": "StartBvhRecording", "path": "capture.bvh" })), Command::StartBvhRecording { path } if path == std::path::Path::new("capture.bvh")));
         assert!(matches!(parse(json!({ "kind": "StopBvhRecording" })), Command::StopBvhRecording));
         assert!(matches!(parse(json!({ "kind": "StartHeightCalibration" })), Command::StartHeightCalibration));
+        assert!(matches!(parse(json!({ "kind": "RecenterMocap" })), Command::RecenterMocap));
         for (wire, expected) in [
             ("Standing", StayAlignedPreset::Standing),
             ("SittingChair", StayAlignedPreset::SittingChair),
@@ -2356,6 +2462,8 @@ mod tests {
             meta: DongleHardwareMeta {
                 firmware: "1.0.0".into(), firmware_date_unix: Some(951_782_400),
                 protocol_version: Some(3),
+                board_type: Some(24),
+                hardware_revision: Some("rev-b".into()),
                 model: Some("Fox".into()), manufacturer: Some("SlimeVR".into()),
             },
         }).unwrap();
@@ -2377,6 +2485,8 @@ mod tests {
                 firmware_date: Some("2026-11-27".into()),
                 protocol_version: Some(3),
                 custom_board: None,
+                manufacturer: Some("SlimeNRF".into()),
+                model: Some("SlimeNRF Tracker".into()),
                 intended_role: None,
                 reliable_reference: false,
                 has_mag: true,

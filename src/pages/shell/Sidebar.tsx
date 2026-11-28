@@ -1,22 +1,29 @@
 import { computed, LayoutAnimation, reduceMotion, signal, Text, View, type JSX } from "nsh";
 import { ChecklistSidebarWidget } from "../checklist";
 import type { AppRouter, EngineStore } from "../../store";
-import { Button, Dialog, Input, Tabs } from "../../ui";
+import { Button, Dialog, Icon, IconButton, Input, Tooltip } from "../../ui";
 
-const sidebarTransitionMs = 200;
+const sidebarTransitionMs = 160;
 
-type Panel = "checklist" | "skeleton";
-type Action = "pause" | "bvh";
+type Action = "pause" | "bvh" | "recenter";
 type Slot = JSX.Element | (() => JSX.Element);
 
 export interface SidebarProps {
   store: EngineStore;
   router: AppRouter;
-  /** The scene is built only when its tab is showing. */
+  /** Native 3D skeleton preview canvas. */
   skeletonSlot?: Slot;
-  checklistSlot?: Slot;
+  /** Optional custom checklist widget; receives reactive collapsed getter when provided as a function. */
+  checklistSlot?: JSX.Element | ((opts: { collapsed: () => boolean; onCollapsedChange: (next: boolean) => void }) => JSX.Element);
   /** Estimated user height, not skeleton height, in meters. */
   userHeightMeters?: number | null;
+  /** Whether the 3D skeleton preview renders solid meshes (true) or lines (false). */
+  skeletonMesh?: boolean;
+  /** Whether the 3D skeleton preview is enabled. */
+  skeletonPreviewVisible?: boolean;
+  onResetCamera?: () => void;
+  onToggleSkeletonMesh?: () => void;
+  onToggleSkeletonPreview?: () => void;
   /** Supply a native save picker when available; null cancels recording. */
   chooseBvhPath?: () => Promise<string | null>;
 }
@@ -26,15 +33,14 @@ function renderSlot(slot: Slot | undefined) {
 }
 
 export function Sidebar(props: SidebarProps) {
-  const panel = signal<Panel>("checklist");
+  const checklistCollapsed = signal(false);
+  const localPreviewVisible = signal<boolean | null>(null);
   const action = signal<Action | null>(null);
   const error = signal<string | null>(null);
   const pathDialog = signal(false);
   const bvhPath = signal("");
-  const panelOptions = computed(() => [
-    { value: "checklist", label: props.store.t("tracking_checklist") },
-    { value: "skeleton", label: props.store.t("sidebar-skeleton") },
-  ] as const);
+
+  const previewVisible = () => localPreviewVisible() ?? props.skeletonPreviewVisible ?? true;
   const height = computed(() => {
     const meters = props.userHeightMeters;
     return meters == null ? "—" : `${(meters * 100).toFixed(1)} cm`;
@@ -78,60 +84,148 @@ export function Sidebar(props: SidebarProps) {
     });
   }
 
-  return (
-    <View testID="sidebar" class="w-72 min-h-0 shrink-0 gap-2 overflow-hidden rounded-(--radius) bg-card p-3">
-      <Tabs<Panel>
-        size="sm"
-        value={panel()}
-        options={panelOptions()}
-        onChange={({ value }) => {
-          if (value === panel()) return;
-          if (!reduceMotion()) LayoutAnimation.configureNext(LayoutAnimation.create(sidebarTransitionMs, "easeInEaseOut", "opacity"));
-          panel.set(value);
-        }}
+  function togglePreviewVisibility() {
+    if (props.onToggleSkeletonPreview) {
+      props.onToggleSkeletonPreview();
+    } else {
+      localPreviewVisible.set(!previewVisible());
+    }
+  }
+
+  function setCollapsed(next: boolean) {
+    if (!reduceMotion()) LayoutAnimation.configureNext(LayoutAnimation.create(sidebarTransitionMs, "easeInEaseOut", "opacity"));
+    checklistCollapsed.set(next);
+  }
+
+  const checklistNode = typeof props.checklistSlot === "function"
+    ? props.checklistSlot({ collapsed: checklistCollapsed, onCollapsedChange: setCollapsed })
+    : (props.checklistSlot ?? (
+      <ChecklistSidebarWidget
+        store={props.store} router={props.router}
+        collapsed={checklistCollapsed()} onCollapsedChange={setCollapsed}
       />
-      <If when={panel() === "checklist"} else={(
-        <View class="min-h-0 flex-1 gap-2">
-          <Button
-            role="link" variant="ghost" class="self-start justify-start" size="sm"
-            accessibilityLabel={`${props.store.t("onboarding-manual_proportions-estimated_height")}: ${height()}`}
-            onPress={() => props.router.navigate("/onboarding/body-proportions/scaled")}
-          >
-            <Text class="text-muted-foreground">{props.store.t("onboarding-manual_proportions-estimated_height")}</Text>
-            <Text class="tabular-nums">{height()}</Text>
-          </Button>
-          <View class="min-h-0 flex-1">
-            {renderSlot(props.skeletonSlot) ?? <Text class="text-muted-foreground">{props.store.t("sidebar-skeleton-unavailable")}</Text>}
-          </View>
-          <View class="shrink-0 flex-row flex-wrap gap-2 border-t border-border pt-2">
+    ));
+
+  return (
+    <View testID="sidebar" class="w-80 min-h-0 shrink-0 gap-2 overflow-hidden">
+      <View class={checklistCollapsed()
+        ? "shrink-0 overflow-hidden rounded-(--radius) bg-card p-3"
+        : "min-h-0 flex-1 overflow-hidden rounded-(--radius) bg-card p-3"}
+      >
+        {checklistNode}
+      </View>
+      <If when={checklistCollapsed()}>
+        <View testID="sidebar-skeleton-panel" class="relative min-h-0 flex-1 overflow-hidden rounded-(--radius) bg-card">
+          <If when={previewVisible()} else={(
             <Button
-              testID="sidebar-bvh"
-              size="sm"
-              variant={props.store.bvhRecording() ? "destructive" : "secondary"}
-              icon="record"
-              selected={props.store.bvhRecording()}
-              label={props.store.t(props.store.bvhRecording() ? "bvh-stop_recording" : "bvh-start_recording")}
-              busy={action() === "bvh"}
-              disabled={action() != null}
-              onPress={pressRecord}
-            />
-            <Button
-              testID="sidebar-pause"
-              size="sm"
-              icon={props.store.trackingPaused() ? "play" : "pause"}
-              selected={props.store.trackingPaused()}
-              label={props.store.t(props.store.trackingPaused() ? "tracking-paused" : "tracking-unpaused")}
-              busy={action() === "pause"}
-              disabled={action() != null}
-              onPress={() => { void run("pause", () => props.store.setPauseTracking(!props.store.trackingPaused())); }}
-            />
-          </View>
-          <If when={!pathDialog() && error()}>
-            {(message) => <Text class="text-destructive">{message()}</Text>}
+              testID="sidebar-preview-reenable"
+              variant="ghost"
+              class="min-h-0 flex-1 flex-col items-center justify-center gap-2 rounded-none"
+              accessibilityLabel={props.store.t("preview-hidden_click_to_enable")}
+              onPress={togglePreviewVisibility}
+            >
+              <Icon name="eye-off" size={28} tone="muted-foreground" />
+              <Text class="text-sm font-medium text-muted-foreground">{props.store.t("preview-disabled_render")}</Text>
+              <Text class="text-xs text-muted-foreground">{props.store.t("preview-hidden_click_to_enable")}</Text>
+            </Button>
+          )}>
+            <View class="min-h-0 flex-1">
+              {renderSlot(props.skeletonSlot) ?? (
+                <View class="flex-1 items-center justify-center p-4">
+                  <Text class="text-muted-foreground">{props.store.t("sidebar-skeleton-unavailable")}</Text>
+                </View>
+              )}
+            </View>
           </If>
+          <View class="absolute left-2 top-2 right-2 flex-row items-center justify-between gap-2">
+            <Button
+              testID="sidebar-height-pill"
+              role="link" variant="secondary" size="sm"
+              class="h-8 rounded-lg bg-secondary/90 px-2.5"
+              accessibilityLabel={`${props.store.t("onboarding-manual_proportions-estimated_height")}: ${height()}`}
+              onPress={() => props.router.navigate("/onboarding/body-proportions/scaled")}
+            >
+              <Text class="text-xs font-semibold tabular-nums text-foreground">{height()}</Text>
+            </Button>
+            <View class="flex-row items-center gap-1">
+              <If when={props.onResetCamera && previewVisible()}>
+                <IconButton
+                  testID="sidebar-reset-camera"
+                  size="sm" variant="secondary" icon="camera"
+                  class="rounded-full bg-secondary/90"
+                  accessibilityLabel={props.store.t("preview-reset_camera")}
+                  tooltip={<Tooltip label={props.store.t("preview-reset_camera")} />}
+                  onPress={() => props.onResetCamera?.()}
+                />
+              </If>
+              <If when={props.onToggleSkeletonMesh && previewVisible()}>
+                <IconButton
+                  testID="sidebar-toggle-mesh"
+                  size="sm" variant="secondary" icon={props.skeletonMesh === false ? "activity" : "cube"}
+                  class="rounded-full bg-secondary/90"
+                  accessibilityLabel={props.store.t("preview-render_mode")}
+                  tooltip={<Tooltip label={props.store.t("preview-render_mode")} />}
+                  onPress={() => props.onToggleSkeletonMesh?.()}
+                />
+              </If>
+              <IconButton
+                testID="sidebar-toggle-preview"
+                size="sm" variant="secondary" icon={previewVisible() ? "eye-off" : "eye"}
+                class="rounded-full bg-secondary/90"
+                accessibilityLabel={props.store.t(previewVisible() ? "preview-disable_render" : "preview-enable_render")}
+                tooltip={<Tooltip label={props.store.t(previewVisible() ? "preview-disable_render" : "preview-enable_render")} />}
+                onPress={togglePreviewVisibility}
+              />
+            </View>
+          </View>
+          <View class="absolute bottom-3 left-0 right-0 items-center gap-1 px-2">
+            <If when={!pathDialog() && error()}>
+              {(message) => (
+                <View class="rounded-md bg-background/90 px-2 py-1">
+                  <Text class="text-xs text-destructive">{message()}</Text>
+                </View>
+              )}
+            </If>
+            <View class="flex-row items-center gap-1.5 rounded-xl bg-background/90 px-2.5 py-1.5">
+              <IconButton
+                testID="sidebar-bvh"
+                size="sm"
+                variant={props.store.bvhRecording() ? "destructive" : "ghost"}
+                icon="record"
+                selected={props.store.bvhRecording()}
+                accessibilityLabel={props.store.t(props.store.bvhRecording() ? "bvh-stop_recording" : "bvh-start_recording")}
+                tooltip={<Tooltip label={props.store.t(props.store.bvhRecording() ? "bvh-stop_recording" : "bvh-start_recording")} />}
+                busy={action() === "bvh"}
+                disabled={action() != null}
+                onPress={pressRecord}
+              />
+              <IconButton
+                testID="sidebar-pause"
+                size="md"
+                variant={props.store.trackingPaused() ? "primary" : "secondary"}
+                class="rounded-full"
+                icon={props.store.trackingPaused() ? "play" : "pause"}
+                selected={props.store.trackingPaused()}
+                accessibilityLabel={props.store.t(props.store.trackingPaused() ? "tracking-paused" : "tracking-unpaused")}
+                tooltip={<Tooltip label={props.store.t(props.store.trackingPaused() ? "tracking-paused" : "tracking-unpaused")} />}
+                busy={action() === "pause"}
+                disabled={action() != null}
+                onPress={() => { void run("pause", () => props.store.setPauseTracking(!props.store.trackingPaused())); }}
+              />
+              <IconButton
+                testID="sidebar-recenter-mocap"
+                size="sm"
+                variant="ghost"
+                icon="crosshair"
+                accessibilityLabel={props.store.t("preview-recenter_mocap")}
+                tooltip={<Tooltip label={props.store.t("preview-recenter_mocap")} />}
+                busy={action() === "recenter"}
+                disabled={action() != null}
+                onPress={() => { void run("recenter", () => props.store.recenterMocap()); }}
+              />
+            </View>
+          </View>
         </View>
-      )}>
-        {renderSlot(props.checklistSlot) ?? <ChecklistSidebarWidget store={props.store} router={props.router} />}
       </If>
       <Dialog open={pathDialog()} onOpenChange={({ open }) => pathDialog.set(open)} accessibilityLabel={props.store.t("bvh-save_title")}>
         <Text role="header" class="font-semibold">{props.store.t("bvh-save_title")}</Text>

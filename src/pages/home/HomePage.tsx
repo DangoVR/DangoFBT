@@ -1,8 +1,9 @@
 import { computed, LayoutAnimation, reduceMotion, Scroll, signal, Text, View } from "nsh";
-import type { AppRouter, EngineStore, TrackerKeyId, TrackerSummary } from "../../store";
+import type { AppRouter, Bone, EngineStore, TrackerKeyId, TrackerSummary } from "../../store";
 import { Button, Card, CardTitle, Icon, IconButton, Tooltip, type IconName } from "../../ui";
 import type { TrackerDetailsLookup } from "./TrackerCard";
-import { TrackerTable, type TrackerGroup, type TrackerLayout } from "./TrackerTable";
+import { TrackerTable, type HomeTableColumns, type TrackerGroup, type TrackerLayout } from "./TrackerTable";
+import { createTrackerVelocityTracker } from "./trackerVelocity";
 
 const transports = ["hid", "wifi", "driver", "vrc", "vmc"] as const;
 type Transport = typeof transports[number];
@@ -30,8 +31,20 @@ export interface HomePageProps {
   router: AppRouter;
   /** Default card/table layout from Settings (`settings.values?.()?.homeLayout`). */
   defaultLayout?: TrackerLayout;
+  /** Persists card/table layout toggles back to UI preferences. */
+  onLayoutChange?: (layout: TrackerLayout) => void;
   /** Whether to include trackers that have not been assigned to a bone. */
   trackerDisplay?: "assigned" | "all";
+  /** Visible columns in the Home trackers table. */
+  columns?: Partial<HomeTableColumns>;
+  /** Whether to display battery voltage alongside battery percentage. */
+  showBatteryVoltage?: boolean;
+  /** Whether to display numeric RSSI/ping alongside packet loss. */
+  showNumericSignal?: boolean;
+  /** Whether body mounting calibration also includes feet (hides separate Feet button when true). */
+  resetMountingFeet?: boolean;
+  /** Custom dongle names keyed by dongle ID. */
+  dongleNames?: Readonly<Record<string, string | null | undefined>>;
   /** Reactive inventory of Wi-Fi devices waiting for an explicit decision. */
   pendingWifiDevices?: readonly PendingWifiDevice[];
   onWifiDeviceDecision?: (event: WifiDeviceDecision) => Promise<unknown> | void;
@@ -108,19 +121,32 @@ const resetActions = [
   { id: "full", kind: "Full", label: "reset-full", icon: "reset" },
   { id: "yaw", kind: "Yaw", label: "reset-yaw", icon: "reset" },
 ] as const;
-type HomeReset = typeof resetActions[number]["kind"] | "MountingPose";
+const FEET_BONES: readonly Bone[] = ["LeftFoot", "RightFoot"];
+type HomeReset = typeof resetActions[number]["kind"] | "MountingPose" | "MountingFeet";
 
-function ResetStrip(props: Pick<HomePageProps, "store" | "router">) {
+function ResetStrip(props: Pick<HomePageProps, "store" | "router" | "resetMountingFeet">) {
   const pending = signal<HomeReset | null>(null);
   const error = signal<string | null>(null);
   const drift = () => props.store.t("toolbar-drift_reset");
+  const hasFeetTrackers = computed(() => {
+    for (const key of props.store.trackerKeys()) {
+      const bone = props.store.tracker(key)?.assignedBone;
+      if (bone === "LeftFoot" || bone === "RightFoot") return true;
+    }
+    return false;
+  });
+  const showFeetButton = () => !props.resetMountingFeet && hasFeetTrackers();
 
   async function reset(kind: HomeReset) {
     if (pending() !== null) return;
     pending.set(kind);
     error.set(null);
     try {
-      await props.store.requestReset({ kind });
+      if (kind === "MountingFeet") {
+        await props.store.requestReset({ kind: "MountingPose", parts: FEET_BONES });
+      } else {
+        await props.store.requestReset({ kind });
+      }
     } catch (cause) {
       error.set(cause instanceof Error ? cause.message : String(cause));
     } finally {
@@ -140,7 +166,7 @@ function ResetStrip(props: Pick<HomePageProps, "store" | "router">) {
               {(action) => (
                 <Button
                   testID={`reset-${action().id}`}
-                  variant="secondary" size="sm" class="min-h-14 min-w-0 flex-1 flex-col rounded-lg"
+                  variant="secondary" size="sm" class="min-h-14 min-w-0 flex-1 rounded-lg"
                   accessibilityLabel={props.store.t(action().label)}
                   icon={action().icon} busy={pending() === action().kind} disabled={pending() != null}
                   onPress={() => { void reset(action().kind); }}
@@ -151,7 +177,7 @@ function ResetStrip(props: Pick<HomePageProps, "store" | "router">) {
             </Each>
           </View>
         </View>
-        <View class="min-w-0 gap-1" style={{ flexGrow: 1, flexBasis: 0 }}>
+        <View class="min-w-0 gap-1" style={{ flexGrow: showFeetButton() ? 1.5 : 1, flexBasis: 0 }}>
           <View class="min-h-7 flex-row items-center gap-1">
             <Text role="header" class="min-w-0 flex-1 text-sm font-semibold text-foreground">{props.store.t("navbar-mounting")}</Text>
             <IconButton
@@ -160,15 +186,28 @@ function ResetStrip(props: Pick<HomePageProps, "store" | "router">) {
               onPress={() => props.router.navigate("/onboarding/mounting/choose")}
             />
           </View>
-          <Button
-            testID="reset-mounting"
-            variant="secondary" size="sm" class="min-h-14 flex-col rounded-lg"
-            accessibilityLabel={props.store.t("reset-mounting")}
-            icon="tracker" busy={pending() === "MountingPose"} disabled={pending() != null}
-            onPress={() => { void reset("MountingPose"); }}
-          >
-            <Text class="text-center text-sm font-semibold">{props.store.t("toolbar-mounting_calibration-default")}</Text>
-          </Button>
+          <View class="flex-row gap-2">
+            <Button
+              testID="reset-mounting"
+              variant="secondary" size="sm" class="min-h-14 min-w-0 flex-1 rounded-lg"
+              accessibilityLabel={props.store.t("reset-mounting")}
+              icon="tracker" busy={pending() === "MountingPose"} disabled={pending() != null}
+              onPress={() => { void reset("MountingPose"); }}
+            >
+              <Text class="text-center text-sm font-semibold">{props.store.t("toolbar-mounting_calibration-default")}</Text>
+            </Button>
+            <If when={showFeetButton()}>
+              <Button
+                testID="reset-mounting-feet"
+                variant="secondary" size="sm" class="min-h-14 min-w-0 flex-1 rounded-lg"
+                accessibilityLabel={props.store.t("toolbar-mounting_calibration-feet")}
+                icon="bone" busy={pending() === "MountingFeet"} disabled={pending() != null}
+                onPress={() => { void reset("MountingFeet"); }}
+              >
+                <Text class="text-center text-sm font-semibold">{props.store.t("toolbar-mounting_calibration-feet")}</Text>
+              </Button>
+            </If>
+          </View>
         </View>
       </View>
       <If when={error()}>{(message) => <Text class="text-sm text-destructive">{message()}</Text>}</If>
@@ -178,6 +217,7 @@ function ResetStrip(props: Pick<HomePageProps, "store" | "router">) {
 
 export function HomePage(props: HomePageProps) {
   const layoutOverride = signal<TrackerLayout | null>(null);
+  const velocityTracker = createTrackerVelocityTracker(props.store);
   const layout = () => layoutOverride() ?? props.defaultLayout ?? "table";
   const nextLayoutLabel = () => props.store.t(layout() === "table" ? "settings-home-list-layout-grid" : "settings-home-list-layout-table");
   const assignedOnly = () => props.trackerDisplay === "assigned";
@@ -203,9 +243,13 @@ export function HomePage(props: HomePageProps) {
   });
   const groups = computed(() => {
     const dongles = new Map<string, TrackerGroup & { trackerKeys: TrackerKeyId[] }>();
+    const customLabel = (id: string) => {
+      const custom = props.dongleNames?.[id]?.trim();
+      return custom || props.store.t("home-connection_group-dongle", { id });
+    };
     for (const dongle of props.store.dongles()) {
       dongles.set(dongle.id, { id: `dongle:${dongle.id}`, dongleId: dongle.id,
-        label: props.store.t("home-connection_group-dongle", { id: dongle.id }),
+        label: customLabel(dongle.id),
         icon: "usb", connected: dongle.connected, trackerKeys: [] });
     }
     const byTransport: Record<Transport, TrackerKeyId[]> = { hid: [], wifi: [], driver: [], vrc: [], vmc: [] };
@@ -214,7 +258,7 @@ export function HomePage(props: HomePageProps) {
         let group = dongles.get(dongleId);
         if (!group) {
           group = { id: `dongle:${dongleId}`, dongleId,
-            label: props.store.t("home-connection_group-dongle", { id: dongleId }), icon: "usb", trackerKeys: [] };
+            label: customLabel(dongleId), icon: "usb", trackerKeys: [] };
           dongles.set(dongleId, group);
         }
         group.trackerKeys.push(key);
@@ -244,7 +288,7 @@ export function HomePage(props: HomePageProps) {
   return (
     <View testID="home-page" class="min-h-0 flex-1">
       <View class="shrink-0 gap-2 px-3 pt-3 pb-1">
-        <ResetStrip store={props.store} router={props.router} />
+        <ResetStrip store={props.store} router={props.router} resetMountingFeet={props.resetMountingFeet} />
         <View class="flex-row items-center gap-2">
           <Text role="header" class="text-sm font-medium text-muted-foreground">{props.store.t("toolbar-assigned_trackers", { count: assigned() })}</Text>
           <View class="h-px flex-1 bg-border" />
@@ -254,14 +298,21 @@ export function HomePage(props: HomePageProps) {
             accessibilityLabel={nextLayoutLabel()} tooltip={<Tooltip label={nextLayoutLabel()} />}
             onPress={() => {
               if (!reduceMotion()) LayoutAnimation.configureNext(LayoutAnimation.create(120, "easeOut", "opacity"));
-              layoutOverride.set(layout() === "table" ? "cards" : "table");
+              const next: TrackerLayout = layout() === "table" ? "cards" : "table";
+              layoutOverride.set(next);
+              props.onLayoutChange?.(next);
             }}
           />
         </View>
       </View>
       <Scroll class="min-h-0 flex-1" contentClass="gap-3 px-3 pb-3">
         <If when={groups().length > 0}>
-          <TrackerTable store={props.store} router={props.router} groups={groups()} layout={layout()} trackerDetails={props.trackerDetails} />
+          <TrackerTable
+            store={props.store} router={props.router} groups={groups()} layout={layout()}
+            trackerDetails={props.trackerDetails} columns={props.columns}
+            showBatteryVoltage={props.showBatteryVoltage} showNumericSignal={props.showNumericSignal}
+            velocityFor={velocityTracker.velocity}
+          />
         </If>
         <If when={(props.pendingWifiDevices?.length ?? 0) > 0}>
           <Card testID="pending-wifi" class="gap-2">

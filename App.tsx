@@ -1,4 +1,4 @@
-import { cleanup, computed, effect, mount, nativeComponent, signal, Text, View } from "nsh";
+import { cleanup, computed, effect, mount, nativeComponent, signal, Text, View, type NativeComponentRef } from "nsh";
 import { currentWindow, isAvailable as isDesktopAvailable, Window, type WindowRef } from "nsh/desktop";
 import { NativeI18n, SlimeEngineSession } from "slimevr-native";
 import {
@@ -55,12 +55,14 @@ export const Viewport3D = nativeComponent<
     styleMode?: "mesh" | "lines";
     cameraPreset?: "sidebar" | "vr-mode" | "manual" | "scaled" | "default";
     trackerKey?: string;
+    imuModel?: "OfficialTracker" | "Extension" | "Butterfly" | "auto";
+    paused?: boolean;
   },
   {
     availability: { backend: "gpu" | "projected-fallback" };
   }
 >("slimevr.viewport3d", {
-  props: ["scene", "styleMode", "cameraPreset", "trackerKey"],
+  props: ["scene", "styleMode", "cameraPreset", "trackerKey", "imuModel", "paused"],
   events: ["availability"],
 });
 
@@ -389,6 +391,8 @@ export function App(props: AppProps) {
       }
     : undefined;
 
+  const localIp = signal<string | null>(nativeHandle ? (nativeHandle.session.getLocalIp() ?? null) : null);
+
   const cachedDeviceMeta = computed<DeviceMetadata | null>(() => {
     if (!nativeHandle) return null;
     // Re-read metadata when revisions or tracker roster change.
@@ -397,17 +401,53 @@ export function App(props: AppProps) {
     return nativeHandle.session.getDeviceMetadata() as DeviceMetadata;
   });
 
+  const dongleNames = computed<Readonly<Record<string, string | null | undefined>>>(() => {
+    const meta = cachedDeviceMeta();
+    if (!meta) return {};
+    const names: Record<string, string | null | undefined> = {};
+    for (const [id, info] of Object.entries(meta.dongles)) {
+      if (info.customName) names[id] = info.customName;
+    }
+    return names;
+  });
+
   const homeTrackerDetails: TrackerDetailsLookup | undefined = nativeHandle
     ? (key: TrackerKeyId) => {
         const row = store.tracker(key);
         const persistent = row && persistentTrackerId(row);
-        const customName = persistent ? cachedDeviceMeta()?.trackers[persistent]?.customName : undefined;
-        return customName ? { name: customName } : undefined;
+        const info = persistent ? cachedDeviceMeta()?.trackers[persistent] : undefined;
+        if (!info) return undefined;
+        return {
+          name: info.customName ?? undefined,
+          manufacturer: info.manufacturer ?? undefined,
+          ipAddress: info.ipAddress ?? undefined,
+          macAddress: info.macAddress ?? undefined,
+        };
       }
     : undefined;
 
+  const homeColumns = computed(() => {
+    const vals = settings?.values?.();
+    if (!vals) return undefined;
+    return {
+      type: vals.colType,
+      battery: vals.colBattery,
+      ping: vals.colPing,
+      tps: vals.colTps,
+      rotation: vals.colRotation,
+      temperature: vals.colTemperature,
+      linearAcceleration: vals.colLinearAcceleration,
+      position: vals.colPosition,
+      stayAligned: vals.colStayAligned,
+      url: vals.colUrl,
+    };
+  });
+
   const persistentMutedChecklist = computed(() => new Set(settings?.mutedChecklist?.() ?? []));
   const manualMountingTracker = signal<TrackerKey | undefined>(undefined);
+  let sidebarViewportRef: NativeComponentRef | undefined;
+  let scaledViewportRef: NativeComponentRef | undefined;
+  let manualViewportRef: NativeComponentRef | undefined;
 
   effect(() => {
     applySlimeTheme(store.themeId(), { font: settings?.values?.()?.font });
@@ -423,14 +463,32 @@ export function App(props: AppProps) {
   const trackerTarget = computed(() => parseTrackerRoute(currentRoute()));
   const dongleTarget = computed(() => parseDongleRoute(currentRoute()));
 
-  const renderSkeleton = (preset: "sidebar" | "vr-mode" | "manual" | "scaled" | "default") => (
+  const renderSkeleton = (
+    preset: "sidebar" | "vr-mode" | "manual" | "scaled" | "default",
+    onRef?: (ref: NativeComponentRef) => void,
+  ) => (
     <Viewport3D
+      ref={onRef}
       class="min-h-0 flex-1 w-full"
       scene="skeleton"
       styleMode={settings?.values?.()?.skeletonMesh === false ? "lines" : "mesh"}
       cameraPreset={preset}
     />
   );
+
+  const toggleSkeletonMesh = settings?.set
+    ? () => {
+        const next = settings.values?.()?.skeletonMesh === false;
+        void settings.set!("skeletonMesh", next, store.profileEpoch());
+      }
+    : undefined;
+
+  const toggleSkeletonPreview = settings?.set
+    ? () => {
+        const next = settings.values?.()?.skeletonPreviewVisible === false;
+        void settings.set!("skeletonPreviewVisible", next, store.profileEpoch());
+      }
+    : undefined;
 
   const selectMountingMethod = settings?.set
     ? async (method: MountingMethod) => {
@@ -490,7 +548,11 @@ export function App(props: AppProps) {
             store={store}
             router={router}
             proportions={proportions?.measurements() ?? null}
-            skeletonSlot={renderSkeleton("manual")}
+            heightMetres={proportions?.standingHeightMetres() ?? null}
+            skeletonSlot={renderSkeleton("manual", (ref) => { manualViewportRef = ref; })}
+            skeletonMesh={settings?.values?.()?.skeletonMesh !== false}
+            onResetCamera={() => manualViewportRef?.command("resetCamera")}
+            onToggleSkeletonMesh={toggleSkeletonMesh}
             onChangeProportions={proportions?.onChangeProportions}
             onResetDefaults={proportions?.onResetDefaults}
             onImport={proportions?.onImport}
@@ -509,7 +571,10 @@ export function App(props: AppProps) {
             customProportions={proportions?.customProportions() ?? false}
             onApplyHeight={proportions?.onApplyHeight}
             onCancelHeightCalibration={proportions?.onCancelHeightCalibration}
-            skeletonSlot={renderSkeleton("scaled")}
+            skeletonSlot={renderSkeleton("scaled", (ref) => { scaledViewportRef = ref; })}
+            skeletonMesh={settings?.values?.()?.skeletonMesh !== false}
+            onResetCamera={() => scaledViewportRef?.command("resetCamera")}
+            onToggleSkeletonMesh={toggleSkeletonMesh}
             onBack={handoff.back}
             onNext={handoff.next}
           />
@@ -597,7 +662,15 @@ export function App(props: AppProps) {
             store={store}
             router={router}
             defaultLayout={settings?.values?.()?.homeLayout}
+            onLayoutChange={settings?.set
+              ? (layout) => { void settings.set!("homeLayout", layout, store.profileEpoch()); }
+              : undefined}
             trackerDisplay={settings?.values?.()?.trackerDisplay}
+            columns={homeColumns()}
+            showBatteryVoltage={settings?.values?.()?.showBatteryVoltage !== false}
+            showNumericSignal={settings?.values?.()?.showNumericSignal !== false}
+            resetMountingFeet={settings?.values?.()?.resetMountingFeet === true}
+            dongleNames={dongleNames()}
             pendingWifiDevices={pendingWifi()}
             onWifiDeviceDecision={handleWifiDecision}
             trackerDetails={homeTrackerDetails}
@@ -630,14 +703,22 @@ export function App(props: AppProps) {
       <MainLayout
         store={store}
         router={router}
+        localIp={localIp()}
         settingsProfiles={settings?.profiles?.()?.settings}
         userProfiles={settings?.profiles?.()?.user}
         userHeightMeters={proportions?.standingHeightMetres() ?? null}
-        skeletonSlot={renderSkeleton("sidebar")}
-        checklistSlot={(
+        skeletonMesh={settings?.values?.()?.skeletonMesh !== false}
+        skeletonPreviewVisible={settings?.values?.()?.skeletonPreviewVisible !== false}
+        onResetCamera={() => sidebarViewportRef?.command("resetCamera")}
+        onToggleSkeletonMesh={toggleSkeletonMesh}
+        onToggleSkeletonPreview={toggleSkeletonPreview}
+        skeletonSlot={() => renderSkeleton("sidebar", (ref) => { sidebarViewportRef = ref; })}
+        checklistSlot={({ collapsed, onCollapsedChange }) => (
           <ChecklistSidebarWidget
             store={store}
             router={router}
+            collapsed={collapsed()}
+            onCollapsedChange={onCollapsedChange}
             persistentMutedSteps={persistentMutedChecklist}
             onSetPersistentMute={settings?.setChecklistMuted}
           />

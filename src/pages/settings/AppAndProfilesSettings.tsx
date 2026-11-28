@@ -1,10 +1,22 @@
 import { batch, cleanup, computed, effect, platform, signal, Text, View, type ViewRef } from "nsh";
 import { CHECKLIST_STEPS } from "../../store";
 import { SLIMEVR_FONTS, type SlimeFontId } from "../../themes/fonts";
-import { applySlimeTheme, SLIMEVR_THEMES, type SlimeThemeId } from "../../themes/presets";
-import { AlertDialog, Button, Dialog, Input, NumberInput, Select, Switch } from "../../ui";
-import { createAction, createSettingsForm, SettingNumber, SettingSelect, SettingSwitch, SettingsError, SettingsField, SettingsGroup, type SettingsFormProps } from "./SettingsControls";
-import type { ProfileKind, Shortcut } from "./settingsBackend";
+import { applySlimeTheme, SLIMEVR_THEMES, THEME_SWATCH_GRADIENTS, type SlimeThemeId } from "../../themes/presets";
+import { AlertDialog, Button, Card, Dialog, Input, NumberInput, Select, Switch, Tooltip } from "../../ui";
+import {
+  createAction,
+  createSettingsForm,
+  SettingNumber,
+  SettingResetButton,
+  SettingSelect,
+  SettingSwitch,
+  SettingsError,
+  SettingsField,
+  SettingsGroup,
+  SettingsSectionDivider,
+  type SettingsFormProps,
+} from "./SettingsControls";
+import type { ProfileKind, SettingKey, Shortcut } from "./settingsBackend";
 
 function ProfilePicker(props: SettingsFormProps & { kind: ProfileKind }) {
   const action = createAction();
@@ -58,7 +70,8 @@ function ProfilePicker(props: SettingsFormProps & { kind: ProfileKind }) {
           <View class="flex-row items-center justify-between gap-2 border-t border-border pt-2">
             <Text class="min-w-0 flex-1 text-foreground">{name()}</Text>
             <If when={name() === active()} else={(
-              <Button size="sm" variant="ghost" label={`${props.store.t("settings-profiles-delete")}…`} accessibilityLabel={`Delete profile ${name()}`}
+              <Button size="sm" variant="ghost" label={`${props.store.t("settings-profiles-delete")}…`}
+                accessibilityLabel={`${props.store.t("settings-profiles-delete")}: ${name()}`}
                 disabled={!props.settings?.deleteProfile || action.pending()} onPress={() => remove(name())} />
             )}>
               <Text class="text-sm text-muted-foreground">{props.store.t("settings-profiles-active_badge")}</Text>
@@ -97,7 +110,11 @@ const themeTitles: Record<SlimeThemeId, string> = {
   slime: "Slime", space: "Space", oled: "OLED", light: "Light", fire: "Fire", citrus: "Citrus",
   trans: "Trans", asexual: "Asexual", snep: "Snow leopard", fox: "Fox",
 };
-const themes = (Object.keys(SLIMEVR_THEMES) as SlimeThemeId[]).map((value) => ({ value, title: themeTitles[value] }));
+const themeList = (Object.keys(SLIMEVR_THEMES) as SlimeThemeId[]).map((id) => ({
+  id,
+  title: themeTitles[id],
+  gradient: THEME_SWATCH_GRADIENTS[id],
+}));
 const localeNames: Readonly<Record<string, string>> = {
   "ach-UG": "Acholi", ar: "العربية", cs: "Čeština", da: "Dansk", de: "Deutsch", el: "Ελληνικά",
   en: "English", "en-x-owo": "OwO English", "es-419": "Español (Latinoamérica)", "es-ES": "Español (España)",
@@ -109,44 +126,83 @@ const localeNames: Readonly<Record<string, string>> = {
 
 export function AppearanceSettings(props: SettingsFormProps) {
   const form = createSettingsForm(props);
+  const t = props.store.t;
   const localeOptions = computed(() => props.store.availableLocales().map((value) => ({ value, title: localeNames[value] ?? value })));
   const localFont = signal<SlimeFontId | undefined>(undefined);
   const fontOptions = computed(() => (Object.keys(SLIMEVR_FONTS) as SlimeFontId[]).map((value) => ({
     value,
-    title: value === "ui-sans-serif" ? props.store.t("settings-interface-appearance-font-os_font") : value === "poppins" ? "Poppins" : value,
+    title: value === "ui-sans-serif"
+      ? t("settings-interface-appearance-font-os_font")
+      : value === "poppins"
+        ? t("settings-interface-appearance-font-slime_font")
+        : value,
   })));
   effect(() => {
     const font = localFont();
     if (font !== undefined && !form.editable("font")) applySlimeTheme(props.store.themeId(), { font });
   });
 
+  function selectTheme(id: SlimeThemeId) {
+    form.set("themeId", id, () => props.store.setThemeId(id));
+  }
+
   return (
     <View class="gap-4">
-      <SettingsGroup title={props.store.t("settings-interface-appearance-language_group")}>
-        <SettingsField label={props.store.t("settings-general-interface-lang")}>
-          <Select class="w-48" items={localeOptions()} value={props.store.locale()}
-            accessibilityLabel={props.store.t("settings-general-interface-lang")}
-            placeholder={props.store.t("settings-general-interface-lang-placeholder")}
-            disabled={form.pending()} onChange={({ value }) => {
-              if (value === null) return;
-              form.set("locale", value, () => props.store.setLocale(value));
-            }} />
-        </SettingsField>
-      </SettingsGroup>
-      <SettingsGroup title={props.store.t("settings-interface-appearance")}>
-        <SettingsField label={props.store.t("settings-general-interface-theme")}>
-          <Select class="w-48" items={themes} value={props.store.themeId()}
-            accessibilityLabel={props.store.t("settings-general-interface-theme")} disabled={form.pending()}
-            onChange={({ value }) => {
-              const selected = themes.find((entry) => value === entry.value);
-              if (selected) form.set("themeId", selected.value, () => props.store.setThemeId(selected.value));
-            }} />
-        </SettingsField>
-      </SettingsGroup>
-      <SettingsGroup title={props.store.t("settings-interface-appearance-text_group")}>
-        <SettingsField label={props.store.t("settings-interface-appearance-font")}>
+      <Card class="gap-3">
+        <View class="flex-row items-start gap-2">
+          <SettingResetButton
+            modified={props.store.themeId() !== "slime"}
+            disabled={form.pending()}
+            label={form.resetLabel()}
+            onReset={() => selectTheme("slime")}
+          />
+          <View class="min-w-0 flex-1 gap-0.5">
+            <Text class="text-sm font-semibold text-foreground">{t("settings-general-interface-theme")}</Text>
+            <Text class="text-xs text-muted-foreground">{t("settings-general-interface-theme-description")}</Text>
+          </View>
+        </View>
+        <View testID="theme-swatches" class="flex-row flex-wrap items-center gap-3 pl-8">
+          <Each of={themeList} key={(item) => item.id}>
+            {(item) => {
+              const selected = () => props.store.themeId() === item().id;
+              return (
+                <Button
+                  testID={`theme-swatch-${item().id}`}
+                  variant="ghost"
+                  selected={selected()}
+                  disabled={form.pending()}
+                  accessibilityLabel={item().title}
+                  tooltip={<Tooltip label={item().title} />}
+                  class={selected()
+                    ? "size-14 rounded-full border-2 border-ring p-0"
+                    : "size-14 rounded-full border border-border/70 p-0 hover:opacity-90"}
+                  style={{ backgroundImage: item().gradient }}
+                  onPress={() => selectTheme(item().id)}
+                />
+              );
+            }}
+          </Each>
+        </View>
+      </Card>
+      <SettingsSectionDivider title={t("settings-interface-appearance-text_group")} />
+      <Card class="gap-3">
+        <SettingsField
+          label={t("settings-interface-appearance-font")}
+          description={t("settings-interface-appearance-font-description")}
+          resetControl={(
+            <SettingResetButton
+              modified={(localFont() ?? form.value("font") ?? "poppins") !== "poppins"}
+              disabled={form.pending()}
+              label={form.resetLabel()}
+              onReset={() => {
+                if (form.editable("font")) form.set("font", "poppins");
+                else localFont.set("poppins");
+              }}
+            />
+          )}
+        >
           <Select class="w-48" items={fontOptions()} value={localFont() ?? form.value("font") ?? "poppins"}
-            accessibilityLabel={props.store.t("settings-interface-appearance-font")} disabled={form.pending()}
+            accessibilityLabel={t("settings-interface-appearance-font")} disabled={form.pending()}
             onChange={({ value }) => {
               const selected = fontOptions().find((entry) => value === entry.value);
               if (!selected) return;
@@ -154,8 +210,25 @@ export function AppearanceSettings(props: SettingsFormProps) {
               else localFont.set(selected.value);
             }} />
         </SettingsField>
-        <SettingNumber form={form} name="uiScalePercent" label={props.store.t("settings-interface-appearance-font_size")} min={80} max={150} step={5} />
-      </SettingsGroup>
+        <SettingNumber
+          form={form} name="uiScalePercent" format="pt" defaultValue={100}
+          label={t("settings-interface-appearance-font_size")}
+          description={t("settings-interface-appearance-font_size-description")}
+          min={80} max={150} step={5}
+        />
+      </Card>
+      <SettingsSectionDivider title={t("settings-interface-appearance-language_group")} />
+      <Card class="gap-3">
+        <SettingsField label={t("settings-general-interface-lang")} description={t("settings-general-interface-lang-description")}>
+          <Select class="w-48" items={localeOptions()} value={props.store.locale()}
+            accessibilityLabel={t("settings-general-interface-lang")}
+            placeholder={t("settings-general-interface-lang-placeholder")}
+            disabled={form.pending()} onChange={({ value }) => {
+              if (value === null) return;
+              form.set("locale", value, () => props.store.setLocale(value));
+            }} />
+        </SettingsField>
+      </Card>
       <SettingsError message={form.error()} />
     </View>
   );
@@ -166,15 +239,15 @@ export function BehaviorSettings(props: SettingsFormProps) {
   return (
     <View class="gap-4">
       <SettingsGroup title={props.store.t("settings-interface-behavior-desktop_group")}>
-        <SettingSwitch form={form} name="minimizeToTray" label={props.store.t("settings-general-interface-use_tray")} />
-        <SettingSwitch form={form} name="startOnBoot" label={props.store.t("settings-interface-behavior-start_on_boot")} />
-        <SettingSwitch form={form} name="discordPresence" label={props.store.t("settings-general-interface-discord_presence")} />
+        <SettingSwitch form={form} name="minimizeToTray" defaultValue={false} label={props.store.t("settings-general-interface-use_tray")} />
+        <SettingSwitch form={form} name="startOnBoot" defaultValue={false} label={props.store.t("settings-interface-behavior-start_on_boot")} />
+        <SettingSwitch form={form} name="discordPresence" defaultValue={false} label={props.store.t("settings-general-interface-discord_presence")} />
       </SettingsGroup>
       <SettingsGroup title={props.store.t("settings-interface-notifications")}>
-        <SettingSwitch form={form} name="resetSounds" label={props.store.t("settings-general-interface-feedback_sound")} />
-        <SettingNumber form={form} name="resetVolumePercent" label={props.store.t("settings-general-interface-feedback_sound-volume")} min={0} max={100}
+        <SettingSwitch form={form} name="resetSounds" defaultValue={false} label={props.store.t("settings-general-interface-feedback_sound")} />
+        <SettingNumber form={form} name="resetVolumePercent" defaultValue={100} label={props.store.t("settings-general-interface-feedback_sound-volume")} min={0} max={100}
           disabled={!form.value("resetSounds")} />
-        <SettingSwitch form={form} name="connectedTrackersWarning" label={props.store.t("settings-general-interface-connected_trackers_warning")} />
+        <SettingSwitch form={form} name="connectedTrackersWarning" defaultValue={true} label={props.store.t("settings-general-interface-connected_trackers_warning")} />
       </SettingsGroup>
       <SettingsGroup title={props.store.t("settings-interface-behavior-performance")}
         description={props.store.t("settings-interface-behavior-fast_mode-description")}>
@@ -188,22 +261,210 @@ export function BehaviorSettings(props: SettingsFormProps) {
   );
 }
 
-const homeLayouts = [{ value: "cards", label: "settings-home-list-layout-grid" }, { value: "table", label: "settings-home-list-layout-table" }] as const;
 const trackerDisplays = [{ value: "assigned", label: "settings-home-trackers-assigned" }, { value: "all", label: "settings-home-trackers-all" }] as const;
+const TABLE_COLUMN_SETTINGS: readonly { readonly key: SettingKey<boolean>; readonly labelKey: string; readonly defaultValue: boolean }[] = [
+  { key: "colType", labelKey: "tracker-table-column-type", defaultValue: false },
+  { key: "colBattery", labelKey: "tracker-table-column-battery", defaultValue: true },
+  { key: "colPing", labelKey: "tracker-table-column-ping", defaultValue: true },
+  { key: "colTps", labelKey: "tracker-table-column-tps", defaultValue: true },
+  { key: "colRotation", labelKey: "tracker-table-column-rotation", defaultValue: true },
+  { key: "colTemperature", labelKey: "tracker-table-column-temperature", defaultValue: true },
+  { key: "colLinearAcceleration", labelKey: "tracker-table-column-linear-acceleration", defaultValue: true },
+  { key: "colPosition", labelKey: "tracker-table-column-position", defaultValue: false },
+  { key: "colStayAligned", labelKey: "tracker-table-column-stay_aligned", defaultValue: true },
+  { key: "colUrl", labelKey: "tracker-table-column-url", defaultValue: false },
+];
 
 export function HomeSettings(props: SettingsFormProps) {
   const form = createSettingsForm(props);
+  const t = props.store.t;
+  const layout = () => form.value("homeLayout") ?? "table";
+  const skeletonModeItems = computed(() => [
+    { value: "mesh", title: t("settings-interface-behavior-skeleton_mesh-mesh") },
+    { value: "lines", title: t("settings-interface-behavior-skeleton_mesh-lines") },
+  ]);
+  const columnsModified = computed(() =>
+    TABLE_COLUMN_SETTINGS.some(({ key, defaultValue }) => {
+      const val = form.value(key);
+      return val !== undefined && val !== defaultValue;
+    }),
+  );
+  const trackerInfoModified = computed(() =>
+    form.value("showBatteryVoltage") === false || form.value("showNumericSignal") === false,
+  );
+
+  function resetAllColumns() {
+    const save = props.settings?.set;
+    if (!save) return;
+    const epoch = props.store.profileEpoch();
+    void form.run(async () => {
+      for (const { key, defaultValue } of TABLE_COLUMN_SETTINGS) {
+        if (form.value(key) !== defaultValue) await save(key, defaultValue, epoch);
+      }
+    });
+  }
+
+  function resetTrackerInfo() {
+    const save = props.settings?.set;
+    if (!save) return;
+    const epoch = props.store.profileEpoch();
+    void form.run(async () => {
+      if (form.value("showBatteryVoltage") !== true) await save("showBatteryVoltage", true, epoch);
+      if (form.value("showNumericSignal") !== true) await save("showNumericSignal", true, epoch);
+    });
+  }
+
   return (
     <View class="gap-4">
-      <SettingsGroup title={props.store.t("settings-home-display_group")}>
-        <SettingSelect form={form} name="homeLayout" label={props.store.t("settings-home-list-layout")}
-          items={homeLayouts.map(({ value, label }) => ({ value, title: props.store.t(label) }))} />
-        <SettingSelect form={form} name="trackerDisplay" label={props.store.t("settings-home-trackers")}
-          items={trackerDisplays.map(({ value, label }) => ({ value, title: props.store.t(label) }))} />
-      </SettingsGroup>
-      <SettingsGroup title={props.store.t("settings-interface-behavior-skeleton_mesh")}>
-        <SettingSwitch form={form} name="skeletonMesh" label={props.store.t("settings-interface-behavior-skeleton_mesh-label")} />
-      </SettingsGroup>
+      <Card class="gap-3">
+        <View class="flex-row items-start gap-2">
+          <SettingResetButton
+            modified={layout() !== "table"} disabled={form.disabled("homeLayout")}
+            label={form.resetLabel()} onReset={() => form.set("homeLayout", "table")}
+          />
+          <View class="min-w-0 flex-1 gap-0.5">
+            <Text class="text-sm font-semibold text-foreground">{t("settings-home-list-layout")}</Text>
+            <Text class="text-xs text-muted-foreground">{t("settings-home-list-layout-desc")}</Text>
+          </View>
+        </View>
+        <View class="flex-row flex-wrap gap-3 pl-8">
+          <Button
+            testID="home-layout-cards"
+            variant="ghost"
+            selected={layout() === "cards"}
+            disabled={form.disabled("homeLayout")}
+            accessibilityLabel={t("settings-home-list-layout-grid")}
+            class={layout() === "cards"
+              ? "w-44 flex-col items-stretch gap-2 rounded-xl border-2 border-ring bg-accent/25 p-3"
+              : "w-44 flex-col items-stretch gap-2 rounded-xl border border-border bg-background/40 p-3"}
+            onPress={() => form.set("homeLayout", "cards")}
+          >
+            <Text class="text-sm font-medium text-foreground">{t("settings-home-list-layout-grid")}</Text>
+            <View class="h-px bg-border" />
+            <View class="gap-1.5 py-1">
+              <View class="flex-row gap-1.5">
+                <View class="h-3 flex-1 rounded bg-secondary" />
+                <View class="h-3 flex-1 rounded bg-secondary" />
+              </View>
+              <View class="flex-row gap-1.5">
+                <View class="h-3 flex-1 rounded bg-secondary" />
+                <View class="h-3 flex-1 rounded bg-secondary" />
+              </View>
+            </View>
+          </Button>
+          <Button
+            testID="home-layout-table"
+            variant="ghost"
+            selected={layout() === "table"}
+            disabled={form.disabled("homeLayout")}
+            accessibilityLabel={t("settings-home-list-layout-table")}
+            class={layout() === "table"
+              ? "w-44 flex-col items-stretch gap-2 rounded-xl border-2 border-ring bg-accent/25 p-3"
+              : "w-44 flex-col items-stretch gap-2 rounded-xl border border-border bg-background/40 p-3"}
+            onPress={() => form.set("homeLayout", "table")}
+          >
+            <Text class="text-sm font-medium text-foreground">{t("settings-home-list-layout-table")}</Text>
+            <View class="h-px bg-border" />
+            <View class="gap-1.5 py-1">
+              <View class="h-2.5 rounded bg-secondary" />
+              <View class="h-2.5 rounded bg-secondary" />
+              <View class="h-2.5 rounded bg-secondary" />
+              <View class="h-2.5 rounded bg-secondary" />
+            </View>
+          </Button>
+        </View>
+      </Card>
+      <Card class="gap-3">
+        <View class="flex-row items-start gap-2">
+          <SettingResetButton
+            modified={columnsModified()} disabled={form.pending()}
+            label={form.resetLabel()} onReset={resetAllColumns}
+          />
+          <View class="min-w-0 flex-1 gap-0.5">
+            <Text class="text-sm font-semibold text-foreground">{t("settings-home-table_columns")}</Text>
+            <Text class="text-xs text-muted-foreground">{t("settings-home-table_columns-desc")}</Text>
+          </View>
+        </View>
+        <View class="grid grid-cols-1 gap-2 pl-8 sm:grid-cols-2 lg:grid-cols-3">
+          <Each of={TABLE_COLUMN_SETTINGS} key={(col) => col.key}>
+            {(col) => (
+              <View class="rounded-lg bg-secondary/45 px-2.5 py-1">
+                <Switch
+                  size="sm"
+                  label={t(col().labelKey)}
+                  checked={form.value(col().key) ?? col().defaultValue}
+                  disabled={form.disabled(col().key)}
+                  onChange={({ checked }) => form.set(col().key, checked)}
+                />
+              </View>
+            )}
+          </Each>
+        </View>
+      </Card>
+      <SettingsSectionDivider title={t("settings-home-display_group")} />
+      <Card class="gap-3">
+        <SettingsField
+          label={t("settings-interface-behavior-skeleton_mesh")}
+          description={t("settings-interface-behavior-skeleton_mesh-description")}
+          resetControl={(
+            <SettingResetButton
+              modified={form.value("skeletonMesh") === false}
+              disabled={form.disabled("skeletonMesh")}
+              label={form.resetLabel()}
+              onReset={() => form.set("skeletonMesh", true)}
+            />
+          )}
+        >
+          <Select
+            class="w-48"
+            accessibilityLabel={t("settings-interface-behavior-skeleton_mesh")}
+            items={skeletonModeItems()}
+            value={form.value("skeletonMesh") === false ? "lines" : "mesh"}
+            disabled={form.disabled("skeletonMesh")}
+            onChange={({ value }) => {
+              if (value === "mesh" || value === "lines") form.set("skeletonMesh", value === "mesh");
+            }}
+          />
+        </SettingsField>
+        <SettingSelect
+          form={form} name="trackerDisplay" defaultValue="all"
+          label={t("settings-home-trackers")}
+          items={trackerDisplays.map(({ value, label }) => ({ value, title: t(label) }))}
+        />
+        <View class="gap-2 border-t border-border/50 pt-3">
+          <View class="flex-row items-start gap-2">
+            <SettingResetButton
+              modified={trackerInfoModified()} disabled={form.pending()}
+              label={form.resetLabel()}
+              onReset={resetTrackerInfo}
+            />
+            <View class="min-w-0 flex-1 gap-0.5">
+              <Text class="text-sm font-medium text-foreground">{t("settings-home-tracker_display")}</Text>
+              <Text class="text-xs text-muted-foreground">{t("settings-home-tracker_display-desc")}</Text>
+            </View>
+          </View>
+          <View class="grid grid-cols-1 gap-2 pl-8 sm:grid-cols-2">
+            <View class="rounded-lg bg-secondary/45 px-2.5 py-1">
+              <Switch
+                size="sm"
+                label={t("settings-home-tracker_display-battery_voltage")}
+                checked={form.value("showBatteryVoltage") !== false}
+                disabled={form.disabled("showBatteryVoltage")}
+                onChange={({ checked }) => form.set("showBatteryVoltage", checked)}
+              />
+            </View>
+            <View class="rounded-lg bg-secondary/45 px-2.5 py-1">
+              <Switch
+                size="sm"
+                label={t("settings-home-tracker_display-numeric_signal")}
+                checked={form.value("showNumericSignal") !== false}
+                disabled={form.disabled("showNumericSignal")}
+                onChange={({ checked }) => form.set("showNumericSignal", checked)}
+              />
+            </View>
+          </View>
+        </View>
+      </Card>
       <SettingsError message={form.error()} />
     </View>
   );
@@ -259,7 +520,7 @@ function ShortcutRecorder(props: Required<SettingsFormProps> & { shortcut: Short
   }
 
   return (
-    <Dialog accessibilityLabel={`Edit shortcut for ${props.shortcut.label}`} onOpenChange={({ open }) => { if (!open) props.onClose(); }}>
+    <Dialog accessibilityLabel={`${props.store.t("settings-keybinds-edit")}: ${props.shortcut.label}`} onOpenChange={({ open }) => { if (!open) props.onClose(); }}>
       <Text role="header" class="font-semibold text-foreground">{props.shortcut.label}</Text>
       <View ref={keyTarget} focusable captureKeys={armed() ? "all" : "none"}
         class="gap-1 border border-border p-2 focus-visible:ring-2 focus-visible:ring-ring"
@@ -322,7 +583,8 @@ export function KeybindSettings(props: SettingsFormProps) {
                 <Text class="text-foreground">{shortcut().label}</Text>
                 <Text class="font-mono text-sm text-muted-foreground">{shortcut().keys.join(" + ") || props.store.t("settings-keybinds-unbound")}</Text>
               </View>
-              <Button size="sm" variant="secondary" label={`${props.store.t("settings-keybinds-edit")}…`} accessibilityLabel={`Edit ${shortcut().label} shortcut`}
+              <Button size="sm" variant="secondary" label={`${props.store.t("settings-keybinds-edit")}…`}
+                accessibilityLabel={`${props.store.t("settings-keybinds-edit")}: ${shortcut().label}`}
                 onPress={() => editing.set(shortcut())} />
             </View>
           )}

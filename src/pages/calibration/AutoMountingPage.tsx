@@ -33,7 +33,7 @@ export function AutoMountingPage(props: AutoMountingPageProps) {
 
   async function calibrate() {
     if (disposed || mountingBlocker(props.mountingAvailability)) return;
-    const applied = await action.run(() => props.store.requestReset({ kind: "MountingPose" }), "Couldn't calibrate mounting.");
+    const applied = await action.run(() => props.store.requestReset({ kind: "MountingPose" }), props.store.t("calibration-mounting-calibrate_error"));
     if (applied && !disposed) completed.set(true);
   }
 
@@ -66,7 +66,7 @@ export function AutoMountingPage(props: AutoMountingPageProps) {
           store={props.store}
           availability={props.mountingAvailability}
           disabled={action.busy() || clock() !== null}
-          onFullReset={() => { void action.run(() => props.store.requestReset({ kind: "Full" }), "Couldn't run a full reset."); }}
+          onFullReset={() => { void action.run(() => props.store.requestReset({ kind: "Full" }), t("calibration-mounting-full_reset_error")); }}
         />
         <Text class="text-foreground">{props.store.t("onboarding-automatic_mounting-mounting_reset-step-0", {
           arms: armInstruction[props.armsPose ?? "Back"],
@@ -75,7 +75,7 @@ export function AutoMountingPage(props: AutoMountingPageProps) {
         <Text class="text-muted-foreground">{t("calibration-mounting-auto_hint")}</Text>
         <If when={clock()}>
           {(active) => (
-            <Progress value={100 * (1 - active().remaining / active().duration)} accessibilityLabel="Mounting countdown">
+            <Progress value={100 * (1 - active().remaining / active().duration)} accessibilityLabel={t("calibration-mounting-countdown")}>
               <Text class="tabular-nums text-foreground" accessibilityLiveRegion="polite">{Math.ceil(active().remaining / 1_000)} s</Text>
             </Progress>
           )}

@@ -1,10 +1,14 @@
 import { computed, Text, View } from "nsh";
 import { trackerRoute, type AppRouter, type Bone, type EngineStore, type TrackerKeyId, type TrackerSummary, type Translate } from "../../store";
-import { Button, Icon } from "../../ui";
+import { Button, Icon, type IconTone } from "../../ui";
+import { trackerGlowStyle } from "./trackerVelocity";
 
 export interface TrackerDetails {
   readonly name?: string;
   readonly dongleId?: string;
+  readonly manufacturer?: string;
+  readonly ipAddress?: string;
+  readonly macAddress?: string;
   /** Euler angles in degrees and measured acceleration in m/s², both XYZ. */
   readonly rotationDeg?: readonly [number, number, number];
   readonly accelerationMps2?: readonly [number, number, number];
@@ -19,6 +23,9 @@ export interface TrackerCardProps {
   router: AppRouter;
   trackerKey: TrackerKeyId;
   trackerDetails?: TrackerDetailsLookup;
+  velocity?: () => number;
+  showBatteryVoltage?: boolean;
+  showNumericSignal?: boolean;
 }
 
 export function trackerName(tracker: TrackerSummary, details?: TrackerDetails) {
@@ -38,11 +45,23 @@ export function trackerBoneLabel(t: Translate, bone: Bone | null | undefined) {
   return t(`body_part-${name}`);
 }
 
-export function trackerBatteryPercent(tracker: TrackerSummary) {
-  if (tracker.batteryPct == null) return null;
-  // The UDP receiver reports percent; the HID decoders report a normalized fraction.
-  const isUdp = tracker.identity.kind === "Persistent" && tracker.identity.hardwareId.kind === "Udp";
-  return `${Math.round(Math.min(100, Math.max(0, isUdp ? tracker.batteryPct : tracker.batteryPct * 100)))}%`;
+export function isTrackerCharging(tracker: Pick<TrackerSummary, "batteryVolts">): boolean {
+  return tracker.batteryVolts != null && tracker.batteryVolts > 4.3;
+}
+
+export function batteryTone(tracker: Pick<TrackerSummary, "batteryPct" | "batteryVolts">): IconTone {
+  if (isTrackerCharging(tracker)) return "success";
+  const pct = tracker.batteryPct;
+  if (pct == null) return "muted-foreground";
+  if (pct <= 0.15) return "destructive";
+  if (pct <= 0.35) return "warning";
+  return "success";
+}
+
+export function trackerBatteryPercent(tracker: Pick<TrackerSummary, "batteryPct">): string | null {
+  if (tracker.batteryPct == null || !Number.isFinite(tracker.batteryPct)) return null;
+  const clamped = Math.min(1, Math.max(0, tracker.batteryPct));
+  return `${Math.round(clamped * 100)}%`;
 }
 
 export function formatTrackerVector(vector: readonly [number, number, number] | null | undefined, digits: number) {
@@ -50,7 +69,21 @@ export function formatTrackerVector(vector: readonly [number, number, number] | 
 }
 
 export function formatPacketLoss(loss: number | null | undefined) {
-  return loss == null ? null : `${(loss * 100).toFixed(1)}%`;
+  return loss == null || !Number.isFinite(loss) ? null : `${(loss * 100).toFixed(1)}%`;
+}
+
+export function formatPacketLossSummary(
+  loss: number | null | undefined,
+  packetsLost?: number | null,
+  packetsReceived?: number | null,
+): string | null {
+  if (packetsLost != null && packetsReceived != null) {
+    const pct = loss != null && Number.isFinite(loss)
+      ? Math.round(loss * 100)
+      : (packetsLost + packetsReceived > 0 ? Math.round((packetsLost / (packetsLost + packetsReceived)) * 100) : 0);
+    return `${pct}% (${packetsLost} / ${packetsReceived})`;
+  }
+  return formatPacketLoss(loss);
 }
 
 /** The shared name and live connection state rendered by both tracker layouts. */
@@ -93,7 +126,11 @@ export function TrackerCard(props: TrackerCardProps) {
   const details = computed(() => props.trackerDetails?.(props.trackerKey));
   const rotation = () => formatTrackerVector(tracker()?.rotationDeg ?? details()?.rotationDeg, 1);
   const acceleration = () => formatTrackerVector(tracker()?.accelMps2 ?? details()?.accelerationMps2, 2);
-  const packetLoss = () => formatPacketLoss(tracker()?.packetLossPct ?? details()?.packetLoss);
+  const packetLoss = () => {
+    const row = tracker();
+    return formatPacketLossSummary(row?.packetLossPct ?? details()?.packetLoss, row?.packetsLost, row?.packetsReceived);
+  };
+  const glow = computed(() => trackerGlowStyle(props.velocity?.() ?? 0));
 
   return (
     <If when={tracker()}>
@@ -102,7 +139,8 @@ export function TrackerCard(props: TrackerCardProps) {
           testID={`tracker-card-${props.trackerKey}`}
           role="link"
           variant="secondary"
-          class="min-h-24 flex-1 flex-col items-stretch gap-2 rounded-lg"
+          class="min-h-24 flex-1 flex-col items-stretch gap-2 rounded-lg border border-transparent"
+          style={glow()}
           onPress={() => props.router.navigate(trackerRoute(row().key))}
         >
           <View class="flex-row items-center gap-2">
@@ -112,23 +150,29 @@ export function TrackerCard(props: TrackerCardProps) {
           <View class="flex-row flex-wrap items-center gap-x-3 gap-y-1">
             <If when={row().batteryPct != null || row().batteryVolts != null}>
               <View class="flex-row items-center gap-1">
-                <Icon name="battery" tone="muted-foreground" />
+                <Icon name={isTrackerCharging(row()) ? "zap" : "battery"} tone={batteryTone(row())} />
                 <Text class="text-xs tabular-nums text-muted-foreground">
-                  {[trackerBatteryPercent(row()), row().batteryVolts == null ? null : `${row().batteryVolts?.toFixed(2)}V`].filter(Boolean).join(" · ")}
+                  {[
+                    trackerBatteryPercent(row()),
+                    props.showBatteryVoltage !== false && row().batteryVolts != null ? `${row().batteryVolts?.toFixed(2)}V` : null,
+                  ].filter(Boolean).join(" · ") || `${row().batteryVolts?.toFixed(2)}V`}
                 </Text>
               </View>
             </If>
             <If when={row().rssiDbm != null || row().pingMs != null || packetLoss() != null}>
               <View class="flex-row items-center gap-1">
-                <Icon name="wifi" tone="muted-foreground" />
+                <Icon name="wifi" tone="success" />
                 <View>
-                  <If when={row().rssiDbm != null || row().pingMs != null}>
+                  <If when={props.showNumericSignal !== false && (row().rssiDbm != null || row().pingMs != null)}>
                     <Text class="text-xs tabular-nums text-muted-foreground">
-                      {row().rssiDbm != null ? `${row().rssiDbm} dBm` : `${row().pingMs} ms`}
+                      {[
+                        row().rssiDbm == null ? null : `${row().rssiDbm} dBm`,
+                        row().pingMs == null ? null : `${row().pingMs} ms`,
+                      ].filter(Boolean).join(" · ")}
                     </Text>
                   </If>
                   <If when={packetLoss()}>
-                    {(loss) => <Text class="text-xs tabular-nums text-muted-foreground">{props.store.t("tracker-infos-packet_loss")}: {loss()}</Text>}
+                    {(loss) => <Text class="text-xs tabular-nums text-muted-foreground">{loss()}</Text>}
                   </If>
                 </View>
               </View>
@@ -138,7 +182,7 @@ export function TrackerCard(props: TrackerCardProps) {
             </If>
             <If when={row().stayAlignedYawDeg != null || row().stayAlignedLocked}>
               <View class="flex-row items-center gap-1">
-                <Icon name="lock" tone={row().stayAlignedLocked ? "success" : "muted-foreground"}
+                <Icon name="lock" tone={row().stayAlignedLocked ? "success" : "warning"}
                   accessibilityLabel={props.store.t(row().stayAlignedLocked ? "tracker-stay_aligned-locked" : "tracker-table-column-stay_aligned")} />
                 <Text class="text-xs tabular-nums text-muted-foreground">{row().stayAlignedYawDeg?.toFixed(1) ?? "—"}{row().stayAlignedYawDeg == null ? "" : "°"}</Text>
               </View>

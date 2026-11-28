@@ -1,7 +1,7 @@
-import { computed, signal, Text, View, type JSX } from "nsh";
+import { computed, Scroll, signal, Text, View, type JSX } from "nsh";
 import type { ProfileEpoch, Translate } from "../../store";
-import { AlertDialog, Button, Card, Collapsible, NumberInput, Tabs } from "../../ui";
-import { CalibrationError, CalibrationLayout, createCalibrationAction, goBack, goNext, type CalibrationPageProps } from "./CalibrationLayout";
+import { AlertDialog, Button, Collapsible, IconButton, Tooltip } from "../../ui";
+import { CalibrationError, createCalibrationAction, goBack, goNext, type CalibrationPageProps } from "./CalibrationLayout";
 
 /** SolarXR proportion names, rather than the left/right bones resolved by the solver. */
 export type ProportionBone = "NECK" | "UPPER_CHEST" | "LOWER_CHEST" | "UPPER_WAIST" | "LOWER_WAIST" | "HIP"
@@ -30,7 +30,11 @@ export interface ProportionsFileOptions {
 
 export interface BodyProportionsManualPageProps extends CalibrationPageProps {
   proportions?: readonly ProportionMeasurement[] | null;
+  heightMetres?: number | null;
   skeletonSlot?: JSX.Element;
+  skeletonMesh?: boolean;
+  onResetCamera?: () => void;
+  onToggleSkeletonMesh?: () => void;
   onChangeProportions?: (event: { update: ProportionsUpdate; epoch: ProfileEpoch | null }) => void | Promise<void>;
   onResetDefaults?: (event: { epoch: ProfileEpoch | null }) => void | Promise<void>;
   /** Select, validate and apply a versioned body-proportions JSON file to the active profile. */
@@ -40,71 +44,91 @@ export interface BodyProportionsManualPageProps extends CalibrationPageProps {
 }
 
 const groups = [
-  { id: "torso", label: "skeleton_bone-torso_group", bones: ["UPPER_CHEST", "LOWER_CHEST", "UPPER_WAIST", "LOWER_WAIST", "HIP"] },
-  { id: "legs", label: "skeleton_bone-leg_group", bones: ["UPPER_LEG", "LOWER_LEG"] },
-  { id: "arms", label: "skeleton_bone-arm_group", bones: ["UPPER_ARM", "LOWER_ARM"] },
-] as const satisfies readonly { id: ProportionGroup; label: string; bones: readonly ProportionBone[] }[];
-const modes = [{ value: "grouped", label: "calibration-proportions-grouped" }, { value: "precise", label: "calibration-proportions-precise" }] as const;
+  { id: "torso", label: "skeleton_bone-torso_group", desc: "skeleton_bone-torso_group-desc", bones: ["UPPER_CHEST", "LOWER_CHEST", "UPPER_WAIST", "LOWER_WAIST", "HIP"] },
+  { id: "legs", label: "skeleton_bone-leg_group", desc: "skeleton_bone-leg_group-desc", bones: ["UPPER_LEG", "LOWER_LEG"] },
+  { id: "arms", label: "skeleton_bone-arm_group", desc: "skeleton_bone-arm_group-desc", bones: ["UPPER_ARM", "LOWER_ARM"] },
+] as const satisfies readonly { id: ProportionGroup; label: string; desc: string; bones: readonly ProportionBone[] }[];
+
 const roundTenth = (value: number) => Math.round(value * 10) / 10;
 
-interface MeasurementFieldProps {
+interface StepperRowProps {
   id: string;
   label: string;
+  description?: string;
   unit: "cm" | "%";
   value: number;
   min: number;
   max: number;
-  step: number;
-  epoch: ProfileEpoch | null;
+  precise: boolean;
   disabled: boolean;
-  applyLabel: string;
-  onSave: (value: number) => Promise<boolean>;
+  onStep: (nextValue: number) => Promise<boolean>;
 }
 
-function MeasurementField(props: MeasurementFieldProps) {
-  const draft = signal<{ epoch: ProfileEpoch | null; initial: number; value: number | null } | null>(null);
-  const active = computed(() => {
-    const pending = draft();
-    return pending && pending.epoch === props.epoch && pending.initial === props.value ? pending : null;
-  });
-  const value = () => {
-    const edit = active();
-    return edit ? edit.value : roundTenth(props.value);
-  };
-  const valid = () => {
-    const entered = value();
-    return entered !== null && Number.isFinite(entered) && entered >= props.min && entered <= props.max;
+function ProportionStepperRow(props: StepperRowProps) {
+  const showInfo = signal(false);
+  const bigStep = () => props.unit === "%" ? 5 : (props.precise ? 1 : 5);
+  const smallStep = () => props.unit === "%" ? 1 : (props.precise ? 0.5 : 1);
+  const formatted = () => {
+    const rounded = roundTenth(props.value);
+    const num = Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1);
+    return props.unit === "%" ? `${num}%` : `${num} cm`;
   };
 
-  async function save() {
-    const edit = active();
-    if (!edit || edit.value === null || props.disabled || !valid()) return;
-    if (await props.onSave(edit.value) && draft() === edit) draft.set(null);
+  function applyDelta(delta: number) {
+    if (props.disabled) return;
+    const clamped = Math.min(props.max, Math.max(props.min, roundTenth(props.value + delta)));
+    if (Math.abs(clamped - props.value) < 1e-4) return;
+    void props.onStep(clamped);
   }
 
   return (
-    <View class="flex-row flex-wrap items-center gap-2">
-      <Text class="min-w-32 flex-1 text-foreground">{props.label}</Text>
-      <NumberInput
-        testID={`proportion-${props.id}`}
-        class="w-36"
-        value={value()}
-        min={props.min}
-        max={props.max}
-        step={props.step}
-        disabled={props.disabled}
-        accessibilityLabel={`${props.label} (${props.unit === "cm" ? "centimetres" : "percent"})`}
-        suffix={<Text class="text-muted-foreground">{props.unit}</Text>}
-        onChange={(event) => draft.set({ epoch: props.epoch, initial: props.value, value: event.value })}
-        onSubmit={() => { void save(); }}
-      />
-      <Button
-        variant="ghost"
-        label={props.applyLabel}
-        accessibilityLabel={`${props.applyLabel} ${props.label}`}
-        disabled={props.disabled || !active() || !valid()}
-        onPress={() => { void save(); }}
-      />
+    <View testID={`proportion-${props.id}`} class="gap-2 rounded-lg border border-border/60 bg-secondary/40 px-4 py-2.5">
+      <View class="flex-row flex-wrap items-center justify-between gap-2">
+        <View class="min-w-36 flex-1 flex-row items-center gap-1.5">
+          <Text class="text-sm font-medium text-foreground">{props.label}</Text>
+          <If when={props.description}>
+            <IconButton
+              size="sm" icon="info" class="size-6 opacity-70 hover:opacity-100"
+              accessibilityLabel={props.label}
+              onPress={() => showInfo.update((open) => !open)}
+            />
+          </If>
+        </View>
+        <View class="flex-row items-center gap-1.5">
+          <Button
+            size="sm" variant="secondary" class="min-w-10 px-2"
+            label={`-${bigStep()}`}
+            accessibilityLabel={`${props.label} -${bigStep()} ${props.unit}`}
+            disabled={props.disabled || props.value <= props.min + 1e-4}
+            onPress={() => applyDelta(-bigStep())}
+          />
+          <Button
+            size="sm" variant="secondary" class="min-w-10 px-2"
+            label={`-${smallStep()}`}
+            accessibilityLabel={`${props.label} -${smallStep()} ${props.unit}`}
+            disabled={props.disabled || props.value <= props.min + 1e-4}
+            onPress={() => applyDelta(-smallStep())}
+          />
+          <Text class="w-20 text-center text-sm font-semibold tabular-nums text-foreground">{formatted()}</Text>
+          <Button
+            size="sm" variant="secondary" class="min-w-10 px-2"
+            label={`+${smallStep()}`}
+            accessibilityLabel={`${props.label} +${smallStep()} ${props.unit}`}
+            disabled={props.disabled || props.value >= props.max - 1e-4}
+            onPress={() => applyDelta(smallStep())}
+          />
+          <Button
+            size="sm" variant="secondary" class="min-w-10 px-2"
+            label={`+${bigStep()}`}
+            accessibilityLabel={`${props.label} +${bigStep()} ${props.unit}`}
+            disabled={props.disabled || props.value >= props.max - 1e-4}
+            onPress={() => applyDelta(bigStep())}
+          />
+        </View>
+      </View>
+      <If when={showInfo() && props.description}>
+        {(desc) => <Text class="text-xs text-muted-foreground">{desc()}</Text>}
+      </If>
     </View>
   );
 }
@@ -112,29 +136,33 @@ function MeasurementField(props: MeasurementFieldProps) {
 interface EditorProps {
   t: Translate;
   disabled: boolean;
-  epoch: ProfileEpoch | null;
+  precise: boolean;
   onSave: (update: ProportionsUpdate) => Promise<boolean>;
 }
 
-function LengthField(props: EditorProps & { measurement: ProportionMeasurement; step: number }) {
+function LengthRow(props: EditorProps & { measurement: ProportionMeasurement }) {
+  const descKey = () => `skeleton_bone-${props.measurement.bone}-desc`;
+  const descText = computed(() => {
+    const text = props.t(descKey());
+    return text && text !== descKey() ? text : undefined;
+  });
   return (
-    <MeasurementField
+    <ProportionStepperRow
       id={props.measurement.bone}
       label={props.t(`skeleton_bone-${props.measurement.bone}`)}
+      description={descText()}
       unit="cm"
-      step={props.step}
+      precise={props.precise}
       value={props.measurement.metres * 100}
       min={props.measurement.minMetres * 100}
       max={props.measurement.maxMetres * 100}
       disabled={props.disabled}
-      epoch={props.epoch}
-      applyLabel={props.t("calibration-proportions-apply")}
-      onSave={(cm) => props.onSave({ kind: "length", bone: props.measurement.bone, metres: cm / 100 })}
+      onStep={(cm) => props.onSave({ kind: "length", bone: props.measurement.bone, metres: cm / 100 })}
     />
   );
 }
 
-function GroupFields(props: EditorProps & { group: typeof groups[number]; byBone: ReadonlyMap<ProportionBone, ProportionMeasurement> }) {
+function GroupRows(props: EditorProps & { group: typeof groups[number]; byBone: ReadonlyMap<ProportionBone, ProportionMeasurement> }) {
   const open = signal(false);
   const measurements = computed(() => props.group.bones.flatMap((bone) => {
     const row = props.byBone.get(bone);
@@ -142,61 +170,69 @@ function GroupFields(props: EditorProps & { group: typeof groups[number]; byBone
   }));
   const total = computed(() => measurements().reduce((sum, row) => sum + row.metres, 0));
   const complete = () => measurements().length === props.group.bones.length && total() > 0;
+  const groupDesc = computed(() => {
+    const text = props.t(props.group.desc);
+    return text && text !== props.group.desc ? text : undefined;
+  });
 
   return (
     <If when={complete()}>
-      <View class="gap-2 border-b border-border pb-3">
-        <MeasurementField
+      <View class="gap-2">
+        <ProportionStepperRow
           id={props.group.id}
           label={props.t(props.group.label)}
+          description={groupDesc()}
           unit="cm"
-          step={1}
+          precise={props.precise}
           value={total() * 100}
           min={measurements().reduce((sum, row) => sum + row.minMetres, 0) * 100}
           max={measurements().reduce((sum, row) => sum + row.maxMetres, 0) * 100}
           disabled={props.disabled}
-          epoch={props.epoch}
-          applyLabel={props.t("calibration-proportions-apply")}
-          onSave={(cm) => props.onSave({ kind: "groupLength", group: props.group.id, metres: cm / 100 })}
+          onStep={(cm) => props.onSave({ kind: "groupLength", group: props.group.id, metres: cm / 100 })}
         />
-        <Collapsible open={open()} label={props.t("calibration-proportions-adjust_ratios", { group: props.t(props.group.label) })} onOpenChange={(event) => open.set(event.open)}>
-          <Text class="text-sm text-muted-foreground">{props.t("calibration-proportions-ratios_desc")}</Text>
-          <Each of={measurements()} key={(row) => row.bone}>
-            {(row) => (
-              <MeasurementField
-                id={`${props.group.id}-${row().bone}-ratio`}
-                label={props.t(`skeleton_bone-${row().bone}`)}
-                unit="%"
-                step={0.5}
-                value={100 * row().metres / total()}
-                min={0}
-                max={100}
-                disabled={props.disabled}
-                epoch={props.epoch}
-                applyLabel={props.t("calibration-proportions-apply")}
-                onSave={(percent) => props.onSave({ kind: "groupRatio", group: props.group.id, bone: row().bone, ratio: percent / 100 })}
-              />
-            )}
-          </Each>
-        </Collapsible>
+        <View class="pl-4">
+          <Collapsible open={open()} label={props.t("calibration-proportions-adjust_ratios", { group: props.t(props.group.label) })} onOpenChange={(event) => open.set(event.open)}>
+            <Text class="text-xs text-muted-foreground">{props.t("calibration-proportions-ratios_desc")}</Text>
+            <Each of={measurements()} key={(row) => row.bone}>
+              {(row) => (
+                <ProportionStepperRow
+                  id={`${props.group.id}-${row().bone}-ratio`}
+                  label={props.t(`skeleton_bone-${row().bone}`)}
+                  unit="%"
+                  precise={props.precise}
+                  value={100 * row().metres / total()}
+                  min={0}
+                  max={100}
+                  disabled={props.disabled}
+                  onStep={(percent) => props.onSave({ kind: "groupRatio", group: props.group.id, bone: row().bone, ratio: percent / 100 })}
+                />
+              )}
+            </Each>
+          </Collapsible>
+        </View>
       </View>
     </If>
   );
 }
 
-/** Adjust grouped ratios or individual measurements on the profile supplied by the shell. */
+/** Side-by-side manual body proportions editor with instant steppers and sticky 3D skeleton preview. */
 export function BodyProportionsManualPage(props: BodyProportionsManualPageProps) {
-  const mode = signal<(typeof modes)[number]["value"]>("grouped");
+  const grouped = signal(false);
+  const precise = signal(false);
+  const fullResetPending = signal(false);
   const action = createCalibrationAction();
   const t: Translate = (key, args) => props.store.t(key, args);
-  const modeOptions = computed(() => modes.map((entry) => ({ value: entry.value, label: t(entry.label) })));
   const epoch = () => props.store.profileEpoch();
   const byBone = computed(() => new Map((props.proportions ?? []).map((row) => [row.bone, row] as const)));
   const editingDisabled = () => !props.onChangeProportions || action.busy();
   const displayedLengths = computed(() => (props.proportions ?? []).filter((row) =>
-    mode() === "precise" || !groups.some((group) => group.bones.some((bone) => bone === row.bone)
+    !grouped() || !groups.some((group) => group.bones.some((bone) => bone === row.bone)
       && group.bones.every((bone) => byBone().has(bone))),
   ));
+  const heightReadout = computed(() => {
+    const meters = props.heightMetres;
+    return meters == null ? "—" : `${(meters * 100).toFixed(1)} cm`;
+  });
 
   async function change(update: ProportionsUpdate) {
     const apply = props.onChangeProportions;
@@ -230,43 +266,130 @@ export function BodyProportionsManualPage(props: BodyProportionsManualPageProps)
       t(direction === "import" ? "calibration-proportions-import_error" : "calibration-proportions-export_error"));
   }
 
+  async function runFullReset() {
+    if (fullResetPending()) return;
+    fullResetPending.set(true);
+    try {
+      await props.store.requestReset({ kind: "Full" });
+    } catch (cause) {
+      action.error.set(cause instanceof Error ? cause.message : t("calibration-mounting-full_reset_error"));
+    } finally {
+      fullResetPending.set(false);
+    }
+  }
+
   return (
-    <CalibrationLayout title={t("onboarding-user_height-manual-proportions")}>
-      <Card>
-        <View class="flex-row flex-wrap gap-2">
-          <Button label={t("calibration-proportions-reset_button")} icon="reset" disabled={!props.onResetDefaults || action.busy()} onPress={() => { void resetDefaults(); }} />
-          <Button label={t("calibration-proportions-import")} disabled={!props.onImport || action.busy()} onPress={() => transfer("import")} />
-          <Button label={t("calibration-proportions-export")} icon="download" disabled={!props.onExport || action.busy()} onPress={() => transfer("export")} />
-        </View>
-        <CalibrationError message={action.error()} />
-        <If when={(props.proportions?.length ?? 0) > 0} else={
-          <Text class="text-muted-foreground">{t("calibration-proportions-empty")}</Text>
-        }>
-          <Tabs options={modeOptions()} value={mode()} onChange={(event) => mode.set(event.value)} />
-          <Text class="text-muted-foreground">{t(mode() === "grouped"
-            ? "calibration-proportions-grouped_hint"
-            : "calibration-proportions-precise_hint")}</Text>
+    <View testID="body-proportions-manual" class="min-h-0 flex-1 flex-col lg:flex-row">
+      <View class="min-h-0 min-w-0 flex-1 flex-col">
+        <View class="shrink-0 gap-2 border-b border-border px-4 py-3">
+          <Button
+            size="sm" variant="ghost" icon="arrow-left" class="self-start px-1"
+            label={t("onboarding-manual_proportions-back-scaled")}
+            onPress={() => goBack(props, "/onboarding/body-proportions/scaled")}
+          />
+          <View class="flex-row flex-wrap items-center justify-between gap-2">
+            <View class="flex-row flex-wrap items-center gap-1.5">
+              <Button
+                testID="proportions-toggle-grouped"
+                size="sm" variant={grouped() ? "secondary" : "ghost"} icon="ruler"
+                label={t(grouped() ? "onboarding-manual_proportions-grouped_proportions" : "onboarding-manual_proportions-all_proportions")}
+                onPress={() => grouped.update((v) => !v)}
+              />
+              <Button
+                testID="proportions-toggle-precise"
+                size="sm" variant={precise() ? "secondary" : "ghost"} icon="sliders"
+                label={t(precise() ? "onboarding-manual_proportions-precise_increment" : "onboarding-manual_proportions-normal_increment")}
+                onPress={() => precise.update((v) => !v)}
+              />
+              <Button
+                size="sm" variant="ghost" icon="reset"
+                label={t("calibration-proportions-reset_button")}
+                disabled={!props.onResetDefaults || action.busy()}
+                onPress={() => { void resetDefaults(); }}
+              />
+              <Button
+                size="sm" variant="ghost" icon="activity"
+                label={t("onboarding-manual_proportions-fine_tuning_button")}
+                onPress={() => props.router.navigate("/onboarding/body-proportions/auto")}
+              />
+            </View>
+            <View class="flex-row items-center gap-1.5">
+              <Button
+                size="sm" variant="ghost" icon="upload"
+                label={t("onboarding-manual_proportions-import")}
+                disabled={!props.onImport || action.busy()}
+                onPress={() => transfer("import")}
+              />
+              <Button
+                size="sm" variant="ghost" icon="download"
+                label={t("onboarding-manual_proportions-export")}
+                disabled={!props.onExport || action.busy()}
+                onPress={() => transfer("export")}
+              />
+              <If when={props.onNext}>
+                <Button size="sm" variant="primary" label={t("onboarding-continue")} onPress={() => goNext(props, "/onboarding/quiz/usage")} />
+              </If>
+            </View>
+          </View>
+          <CalibrationError message={action.error()} />
           <If when={!props.onChangeProportions}>
-            <Text class="text-sm text-muted-foreground">{t("calibration-proportions-editing_unavailable")}</Text>
+            <Text class="text-xs text-muted-foreground">{t("calibration-proportions-editing_unavailable")}</Text>
           </If>
-          <If when={mode() === "grouped"}>
-            <Each of={groups} key={(group) => group.id}>
-              {(group) => <GroupFields group={group()} byBone={byBone()} t={t} epoch={epoch()} disabled={editingDisabled()} onSave={change} />}
+        </View>
+
+        <Scroll class="min-h-0 flex-1" contentClass="gap-2 p-4">
+          <If when={(props.proportions?.length ?? 0) > 0} else={
+            <Text class="text-muted-foreground">{t("calibration-proportions-empty")}</Text>
+          }>
+            <If when={grouped()}>
+              <Each of={groups} key={(group) => group.id}>
+                {(group) => <GroupRows group={group()} byBone={byBone()} t={t} precise={precise()} disabled={editingDisabled()} onSave={change} />}
+              </Each>
+            </If>
+            <Each of={displayedLengths()} key={(row) => row.bone}>
+              {(row) => <LengthRow measurement={row()} t={t} precise={precise()} disabled={editingDisabled()} onSave={change} />}
             </Each>
           </If>
-          <Each of={displayedLengths()} key={(row) => row.bone}>
-            {(row) => <LengthField measurement={row()} step={mode() === "precise" ? 0.1 : 1} t={t} epoch={epoch()} disabled={editingDisabled()} onSave={change} />}
-          </Each>
-        </If>
-      </Card>
-      {props.skeletonSlot}
-      <View class="flex-row flex-wrap gap-2">
-        <Button variant="ghost" icon="arrow-left" label={t("onboarding-manual_proportions-back-scaled")} onPress={() => goBack(props, "/onboarding/body-proportions/scaled")} />
-        <Button label="AutoBone" onPress={() => props.router.navigate("/onboarding/body-proportions/auto")} />
-        <If when={props.onNext}>
-          <Button variant="primary" label={t("onboarding-continue")} onPress={() => goNext(props, "/onboarding/quiz/usage")} />
-        </If>
+        </Scroll>
       </View>
-    </CalibrationLayout>
+
+      <If when={props.skeletonSlot}>
+        <View class="relative h-72 w-full shrink-0 flex-col border-t border-border bg-background lg:h-auto lg:w-96 lg:border-l lg:border-t-0">
+          <View class="shrink-0 flex-row items-center gap-2 p-3">
+            <Button
+              testID="manual-full-reset"
+              variant="secondary" icon="reset" class="flex-1 rounded-lg"
+              label={t("reset-full")}
+              busy={fullResetPending()}
+              disabled={fullResetPending()}
+              onPress={() => { void runFullReset(); }}
+            />
+            <View class="rounded-lg bg-secondary/80 px-3 py-2">
+              <Text class="text-sm font-bold tabular-nums text-foreground">{heightReadout()}</Text>
+            </View>
+          </View>
+          <View class="min-h-0 flex-1">{props.skeletonSlot}</View>
+          <View class="absolute bottom-3 right-3 flex-row items-center gap-1.5">
+            <If when={props.onResetCamera}>
+              <IconButton
+                size="sm" variant="secondary" icon="camera" class="rounded-full bg-secondary/90"
+                accessibilityLabel={t("preview-reset_camera")}
+                tooltip={<Tooltip label={t("preview-reset_camera")} />}
+                onPress={() => props.onResetCamera?.()}
+              />
+            </If>
+            <If when={props.onToggleSkeletonMesh}>
+              <IconButton
+                size="sm" variant="secondary" icon={props.skeletonMesh === false ? "activity" : "cube"}
+                class="rounded-full bg-secondary/90"
+                accessibilityLabel={t("preview-render_mode")}
+                tooltip={<Tooltip label={t("preview-render_mode")} />}
+                onPress={() => props.onToggleSkeletonMesh?.()}
+              />
+            </If>
+          </View>
+        </View>
+      </If>
+    </View>
   );
 }

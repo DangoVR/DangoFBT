@@ -3,10 +3,16 @@ import { Button, Icon, IconButton, Progress, RichLocalizedText, Tooltip } from "
 import { ChecklistFixButton } from "./ChecklistStepCard";
 import { checklistLinks, readChecklist, setSessionMute, type ChecklistProps } from "./checklist";
 
+export interface ChecklistSidebarWidgetProps extends ChecklistProps {
+  collapsed?: boolean;
+  onCollapsedChange?: (collapsed: boolean) => void;
+}
+
 /** Shows the setup timeline, the next available action, and overall readiness. */
-export function ChecklistSidebarWidget(props: ChecklistProps) {
+export function ChecklistSidebarWidget(props: ChecklistSidebarWidgetProps) {
   const report = computed(() => readChecklist(props));
-  const collapsed = signal(false);
+  const localCollapsed = signal(false);
+  const collapsed = () => props.collapsed ?? localCollapsed();
   const collapseLabel = () => props.store.t(collapsed() ? "tracking_checklist-expand" : "tracking_checklist-collapse");
   const summary = computed(() => {
     const current = report();
@@ -24,8 +30,15 @@ export function ChecklistSidebarWidget(props: ChecklistProps) {
     if (!reduceMotion()) LayoutAnimation.configureNext(LayoutAnimation.create(120, "easeOut", "opacity"));
   }
 
+  function toggleCollapsed() {
+    animateTimeline();
+    const next = !collapsed();
+    if (props.onCollapsedChange) props.onCollapsedChange(next);
+    else localCollapsed.set(next);
+  }
+
   return (
-    <View testID="checklist-sidebar" class="min-h-0 flex-1 gap-2">
+    <View testID="checklist-sidebar" class={collapsed() ? "shrink-0 gap-2" : "min-h-0 flex-1 gap-2"}>
       <View class="shrink-0 flex-row items-center gap-1">
         <Text role="header" class="min-w-0 flex-1 font-semibold text-foreground">{props.store.t("tracking_checklist")}</Text>
         <IconButton
@@ -34,12 +47,10 @@ export function ChecklistSidebarWidget(props: ChecklistProps) {
           onPress={() => props.router.navigate("/settings/checklist")}
         />
         <IconButton
+          testID="checklist-toggle"
           size="sm" icon={collapsed() ? "chevron-down" : "close"} accessibilityLabel={collapseLabel()}
           tooltip={<Tooltip label={collapseLabel()} />}
-          onPress={() => {
-            animateTimeline();
-            collapsed.update((value) => !value);
-          }}
+          onPress={toggleCollapsed}
         />
       </View>
       <If when={!collapsed() && !report().checking}>

@@ -628,6 +628,15 @@ impl TrackerSlot {
                 board_type: u16::from(tracker.board_type),
                 custom_board: self.custom_board.clone(),
                 mcu_type: u16::from(tracker.mcu_type),
+                manufacturer: Some(
+                    if matches!(tracker.board_type, 1 | 2 | 9 | 22 | 25 | 26) {
+                        "SlimeVR"
+                    } else {
+                        "SlimeNRF"
+                    }
+                    .into(),
+                ),
+                model: None,
                 firmware: self.info.map_or_else(
                     || "".into(),
                     |_| format!("{major}.{minor}.{patch}").into_boxed_str(),
@@ -653,6 +662,9 @@ pub struct SlimeHidDecoder {
     version: HidProtocolVersion,
     slots: [TrackerSlot; 256],
     dongle_id: Option<u64>,
+    hardware_type: Option<u8>,
+    hardware_revision: Option<u8>,
+    custom_hardware_type: Option<Box<str>>,
     firmware: Option<Box<str>>,
     model: Option<Box<str>>,
     manufacturer: Option<Box<str>>,
@@ -682,6 +694,9 @@ impl SlimeHidDecoder {
             version: HidProtocolVersion::DetectingFirstReport,
             slots: [SLOT; 256],
             dongle_id: None,
+            hardware_type: None,
+            hardware_revision: None,
+            custom_hardware_type: None,
             firmware: None,
             model: None,
             manufacturer: None,
@@ -747,8 +762,17 @@ impl SlimeHidDecoder {
 
     fn dongle_packet(&mut self, info: DongleInfo<'_>, emit: &mut impl FnMut(IngressEvent)) {
         match info {
-            DongleInfo::Basic { hardware_id, .. } if self.dongle_id != Some(hardware_id) => {
-                self.dongle_id = Some(hardware_id)
+            DongleInfo::Basic {
+                hardware_id,
+                hardware_type,
+                hardware_revision,
+            } if self.dongle_id != Some(hardware_id)
+                || self.hardware_type != Some(hardware_type)
+                || self.hardware_revision != Some(hardware_revision) =>
+            {
+                self.dongle_id = Some(hardware_id);
+                self.hardware_type = Some(hardware_type);
+                self.hardware_revision = Some(hardware_revision);
             }
             DongleInfo::FirmwareVersion(version)
                 if Some(version.as_ref()) != self.firmware.as_deref() =>
@@ -768,6 +792,11 @@ impl SlimeHidDecoder {
             {
                 self.firmware_date_unix = Some(unix_seconds);
             }
+            DongleInfo::CustomHardwareType(custom)
+                if Some(custom.as_ref()) != self.custom_hardware_type.as_deref() =>
+            {
+                self.custom_hardware_type = Some(custom.into_owned().into_boxed_str());
+            }
             _ => return,
         }
         if let Some(hardware_id) = self.dongle_id {
@@ -778,8 +807,13 @@ impl SlimeHidDecoder {
                     firmware: self.firmware.as_deref().unwrap_or_default().into(),
                     protocol_version: Some(3),
                     firmware_date_unix: self.firmware_date_unix,
-                    model: self.model.clone(),
+                    model: self.model.clone().or_else(|| self.custom_hardware_type.clone()),
                     manufacturer: self.manufacturer.clone(),
+                    board_type: self.hardware_type.filter(|&kind| kind != 0).map(u16::from),
+                    hardware_revision: self
+                        .hardware_revision
+                        .filter(|&rev| rev != 0)
+                        .map(|rev| format!("v{rev}").into_boxed_str()),
                 },
             });
         }

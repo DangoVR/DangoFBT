@@ -135,7 +135,21 @@ export const SLIMEVR_THEMES = {
 
 export type SlimeThemeId = keyof typeof SLIMEVR_THEMES;
 
-/** Applies the selected palette to app tokens and native chrome. */
+/** Split-diagonal circular swatch previews for the Appearance settings picker. */
+export const THEME_SWATCH_GRADIENTS: Readonly<Record<SlimeThemeId, string>> = {
+  slime: "linear-gradient(135deg, #a44fed 0% 50%, #112d43 50% 100%)",
+  space: "linear-gradient(135deg, #a44fed 0% 50%, #19181a 50% 100%)",
+  oled: "linear-gradient(135deg, #8c43cc 0% 50%, #000000 50% 100%)",
+  light: "linear-gradient(135deg, #b075eb 0% 50%, #efefef 50% 100%)",
+  fire: "linear-gradient(135deg, #e07431 0% 50%, #992c2c 50% 100%)",
+  citrus: "linear-gradient(135deg, #ded468 0% 50%, #47cc47 50% 100%)",
+  trans: "linear-gradient(135deg, #58c8f5 0% 34%, #f0a5b4 34% 67%, #fdf9fd 67% 100%)",
+  asexual: "linear-gradient(135deg, #1e1e1e 0% 25%, #8a8a8a 25% 50%, #ffffff 50% 75%, #961496 75% 100%)",
+  snep: "linear-gradient(135deg, #37282f 0% 34%, #78274d 34% 67%, #ffcce5 67% 100%)",
+  fox: "linear-gradient(135deg, #ffffff 0% 34%, #d95a00 34% 67%, #1b1a1a 67% 100%)",
+};
+
+/** Applies the selected palette and font to app tokens and native chrome. */
 export function applySlimeTheme(themeId: SlimeThemeId, options?: { font?: SlimeFontId }) {
   const preset = SLIMEVR_THEMES[themeId];
   const theme: Record<string, string | number> = { ...defaultTheme.cssVars.theme };

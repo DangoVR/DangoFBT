@@ -421,6 +421,18 @@ impl EngineHandle {
             .clone()
     }
 
+    /// Returns this host's primary non-loopback LAN IPv4 address when discoverable without sending traffic.
+    #[must_use]
+    pub fn local_ip(&self) -> Option<IpAddr> {
+        let probe = |dest: &str| -> Option<IpAddr> {
+            let socket = std::net::UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).ok()?;
+            socket.connect(dest).ok()?;
+            let ip = socket.local_addr().ok()?.ip();
+            (!ip.is_loopback() && !ip.is_unspecified()).then_some(ip)
+        };
+        probe("1.1.1.1:80").or_else(|| probe("10.255.255.255:1"))
+    }
+
     /// Returns unapproved Wi-Fi tracker devices awaiting a user decision.
     #[must_use]
     pub fn pending_wifi_devices(&self) -> Vec<PendingWifiDevice> {

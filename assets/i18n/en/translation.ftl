@@ -2198,3 +2198,20 @@ charts-gaps_summary =
     }
 charts-packets_dropped = { $count } dropped
 charts-no_confirmed_loss = no confirmed packet loss
+charts-gap_timeline_label = Packet gap timeline. Use the arrow keys to inspect events.
+charts-observed_outage = observed outage
+
+tracker-detail-assign_error = Could not change the tracker assignment.
+tracker-detail-mag_error = Could not change magnetometer use.
+tracker-detail-offset_error = Could not save the bone offset.
+tracker-detail-forget_error = Could not forget the Wi-Fi tracker.
+tracker-detail-mag_unsupported = This tracker does not have a magnetometer.
+dongle-detail-rename_error = Could not rename the dongle.
+calibration-mounting-calibrate_error = Couldn't calibrate mounting.
+calibration-mounting-full_reset_error = Couldn't run a full reset.
+calibration-mounting-countdown = Mounting countdown
+calibration-mounting-stand_upright_hint = Stand upright and face forward before pressing.
+calibration-proportions-autobone = AutoBone
+settings-reset_default = Reset to default
+preview-enable_render = Enable rendering
+preview-hidden_click_to_enable = Click to re-enable 3D preview

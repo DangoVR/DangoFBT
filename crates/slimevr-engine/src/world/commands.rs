@@ -118,6 +118,10 @@ impl World {
                 self.check_epoch(*epoch)?;
                 self.mount_manually(*tracker, *mounting, solver)
             }
+            Command::RecenterMocap => {
+                solver.recenter_mocap();
+                Ok(Change::Transient)
+            }
             Command::ForgetDevice { hardware_id } => self.forget_device(hardware_id, solver),
             Command::AllowWifiDevice { mac_or_host } => {
                 Ok(if self.devices.allow_udp_device(mac_or_host) {
@@ -903,12 +907,15 @@ impl World {
             input.yaw.on_continuity_gap();
             input.recalibrate(self.stay_aligned_enabled);
             let locked = input.stay_aligned_locked(self.stay_aligned_enabled);
+            let yaw_deg = (self.stay_aligned_enabled && input.yaw_rate != 0.0)
+                .then(|| input.yaw_correction(true).to_degrees());
             let row = self
                 .trackers
                 .telemetry_mut(key)
                 .expect("registered Stay Aligned tracker");
-            if *row.stay_aligned_locked != locked {
+            if *row.stay_aligned_locked != locked || *row.stay_aligned_yaw_deg != yaw_deg {
                 *row.stay_aligned_locked = locked;
+                *row.stay_aligned_yaw_deg = yaw_deg;
                 *row.row_revision = revision;
                 self.overview_revision = revision;
             }

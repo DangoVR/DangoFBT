@@ -481,8 +481,13 @@ mod tests {
             rssi_dbm: None,
             ping_ms: None,
             rotation_deg: None,
+            rotation_xyzw: None,
             accel_mps2: None,
+            position_m: None,
+            mag_ut: None,
             packet_loss_pct: None,
+            packets_received: None,
+            packets_lost: None,
             stay_aligned_yaw_deg: None,
             stay_aligned_locked: false,
         }

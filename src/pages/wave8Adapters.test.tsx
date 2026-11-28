@@ -54,6 +54,7 @@ function mockStore(overrides: Partial<EngineStore> = {}): EngineStore {
     switchUserProfile: async () => { epoch += 1; return { kind: "Applied", acceptedRev: 1 }; },
     toggleBvhRecording: async () => ({ kind: "Applied", acceptedRev: 1 }),
     startHeightCalibration: async () => ({ kind: "Applied", acceptedRev: 1 }),
+    recenterMocap: async () => ({ kind: "Applied", acceptedRev: 1 }),
     recordStayAlignedPose: async () => ({ kind: "Applied", acceptedRev: 1 }),
     dispose: () => {},
     ...overrides,

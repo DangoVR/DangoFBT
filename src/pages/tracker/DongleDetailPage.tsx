@@ -80,7 +80,7 @@ function DongleDetails<T>(props: DongleDetailPageProps<T>) {
     const commitName = source?.rename;
     const name = (submitted ?? draft() ?? currentName()).trim();
     if (!commitName || !renameReady() || name === currentName()) return;
-    void action.run("Could not rename the dongle.", async (isMounted) => {
+    void action.run(t("dongle-detail-rename_error"), async (isMounted) => {
       await commitName.call(source, props.id, name || null);
       if (isMounted()) draft.set(null);
     });
@@ -194,7 +194,7 @@ function PairedTrackerRow(props: { row: PairedTracker; store: EngineStore; route
         </If>
         <View class="flex-row flex-wrap gap-2">
           <If when={rssi() != null}>
-            <Text class="text-sm tabular-nums text-muted-foreground">RSSI {measurement(rssi(), " dBm")}</Text>
+            <Text class="text-sm tabular-nums text-muted-foreground">{props.t("tracker-detail-rssi")} {measurement(rssi(), " dBm")}</Text>
           </If>
           <If when={props.row.packetLoss != null}>
             <Text class="text-sm tabular-nums text-muted-foreground">{props.t("tracker-infos-packet_loss")} {percentage(props.row.packetLoss, 1)}</Text>
@@ -207,7 +207,7 @@ function PairedTrackerRow(props: { row: PairedTracker; store: EngineStore; route
           onPress={() => props.router.navigate(trackerRoute(entry().key))}
         />}
       </If>
-      <Button size="sm" label={props.t("dongle-settings-forget_tracker")} accessibilityLabel={`Forget ${name()}`} disabled />
+      <Button size="sm" label={props.t("dongle-settings-forget_tracker")} accessibilityLabel={props.t("dongle-settings-forget_tracker_aria", { name: name() })} disabled />
     </View>
   );
 }

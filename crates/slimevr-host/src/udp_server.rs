@@ -4,8 +4,8 @@ use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
 use std::time::Duration;
 
 use slimevr_domain::{
-    CaptureTime, ChannelIndex, HardwareTrackerId, IngressEvent, LiveChannel, Point, PoseTime,
-    RawSample, SessionId, TrackerHardwareMeta, TrackerIdentity, Vector,
+    CaptureTime, ChannelIndex, HardwareTrackerId, IngressEvent, LiveChannel, MonoTime, Point,
+    PoseTime, RawSample, SessionId, TrackerHardwareMeta, TrackerIdentity, Vector,
 };
 use slimevr_protocol::udp::{self, Handshake, Packet, SensorStatus, ServerPacket};
 
@@ -13,6 +13,7 @@ use crate::runtime::Control;
 use crate::{IngressError, IngressPort, TelemetrySample, TelemetryTopic};
 
 const IO_TIMEOUT: Duration = Duration::from_millis(20);
+const PING_INTERVAL: Duration = Duration::from_secs(1);
 const UDP_BUFFER_LEN: usize = 65_536;
 
 pub(super) fn bind(port: u16) -> io::Result<UdpSocket> {
@@ -58,6 +59,7 @@ pub(super) fn run(
             Err(error) if transient(&error) || error.kind() == io::ErrorKind::ConnectionReset => {}
             Err(error) => return Err(error),
         }
+        server.poll_pings();
     }
     Ok(())
 }
@@ -78,6 +80,26 @@ struct TrackerListener<'a> {
 }
 
 impl TrackerListener<'_> {
+    fn poll_pings(&mut self) {
+        let now = self.ingress.now().0;
+        for (&addr, peer) in &mut self.peers {
+            let due = peer
+                .last_ping_sent
+                .is_none_or(|last| now.checked_since(last).is_some_and(|dt| dt >= PING_INTERVAL));
+            if !due {
+                continue;
+            }
+            peer.ping_counter = peer.ping_counter.wrapping_add(1);
+            let [hi, lo] = peer.ping_counter.to_be_bytes();
+            let token = u32::from_be_bytes([0x53, 0x56, hi, lo]);
+            peer.last_ping_sent = Some(now);
+            peer.pending_ping = Some((token, now));
+            self.response.clear();
+            udp::encode(ServerPacket::PingPong(token), &mut self.response);
+            let _ = self.socket.send_to(&self.response, addr);
+        }
+    }
+
     fn forget(&mut self, id: &str) -> Result<(), IngressError> {
         self.control.remove_udp_peer(id);
         self.control.clear_pending_wifi(id);
@@ -200,6 +222,9 @@ impl TrackerListener<'_> {
                     board_type: 0,
                     mcu_type: 0,
                     last_sequence: 0,
+                    last_ping_sent: Some(self.ingress.now().0),
+                    pending_ping: None,
+                    ping_counter: 0,
                     sensors: HashMap::new(),
                 })
             }
@@ -255,6 +280,9 @@ struct Peer {
     board_type: u16,
     mcu_type: u16,
     last_sequence: u64,
+    last_ping_sent: Option<MonoTime>,
+    pending_ping: Option<(u32, MonoTime)>,
+    ping_counter: u16,
     sensors: HashMap<u8, SensorTelemetry>,
 }
 
@@ -306,6 +334,14 @@ impl Peer {
                 imu_type: imu_type.map_or(self.imu_type, u16::from),
                 board_type: self.board_type,
                 mcu_type: self.mcu_type,
+                manufacturer: Some(
+                    if matches!(self.board_type, 1 | 2 | 9 | 22 | 25 | 26) {
+                        "SlimeVR"
+                    } else {
+                        "SlimeVR Wi-Fi"
+                    }
+                    .into(),
+                ),
                 firmware: self.firmware.clone(),
                 protocol_version: (self.protocol_version != 0).then_some(self.protocol_version),
                 ..TrackerHardwareMeta::default()
@@ -327,7 +363,28 @@ impl Peer {
                 }
                 udp::encode(ServerPacket::Heartbeat, response);
             }
-            Packet::PingPong(id) => udp::encode(ServerPacket::PingPong(id), response),
+            Packet::PingPong(id) => {
+                if let Some((expected, sent_at)) = self.pending_ping
+                    && expected == id
+                {
+                    self.pending_ping = None;
+                    let rtt_ms = at
+                        .0
+                        .checked_since(sent_at)
+                        .unwrap_or_default()
+                        .as_millis()
+                        .min(u128::from(u16::MAX)) as u16;
+                    for &sensor in self.sensors.keys() {
+                        ingress.push_lifecycle(IngressEvent::PingRtt {
+                            channel: self.channel(sensor),
+                            captured_at: at,
+                            rtt_ms,
+                        })?;
+                    }
+                } else {
+                    udp::encode(ServerPacket::PingPong(id), response);
+                }
+            }
             Packet::FeatureFlags(_) => udp::encode(ServerPacket::FeatureFlags, response),
             Packet::SensorInfo(info) => {
                 if info.status == SensorStatus::Ok {
@@ -381,8 +438,13 @@ impl Peer {
                 )?;
             }
             Packet::Battery { volts, level } => {
+                let normalized = if level > 1.0 && level <= 100.0 {
+                    level / 100.0
+                } else {
+                    level.clamp(0.0, 1.0)
+                };
                 for (&sensor, data) in &mut self.sensors {
-                    data.battery_pct = Some(level * 100.0);
+                    data.battery_pct = Some(normalized);
                     data.volts = volts;
                     data.publish(self.session, sensor, at, ingress)?;
                 }

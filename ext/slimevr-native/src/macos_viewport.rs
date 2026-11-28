@@ -17,14 +17,13 @@ use nsh_platform_macos::objc2_foundation::{
 use nsh_platform_macos::{ComponentContext, Components, NativeComponent};
 use serde_json::{Value, json};
 use slimevr_domain::{
-    BONE_COUNT, Bone, BoneRegion, BoneState, Point, Rotation, SensorSpace,
-    SkeletonProportions, TrackerKey, Vector, WorldSpace,
+    BONE_COUNT, Bone, BoneRegion, BoneState, HardwareTrackerId, Point, Rotation, SensorSpace,
+    SkeletonProportions, TrackerIdentity, TrackerKey, Vector, WorldSpace,
 };
 use slimevr_host::{EngineHandle, TelemetrySample, TelemetryTopic};
-use slimevr_viewport::assets::ViewportAssets;
 use slimevr_viewport::camera::{FOV_Y_DEGREES, OrbitCamera};
 use slimevr_viewport::frame::{RgbaFrame, ViewportTargetSpec, render_skeleton_preview_rgba_into};
-use slimevr_viewport::gpu_renderer::GpuViewportRenderer;
+use slimevr_viewport::gpu_renderer::{GpuViewportRenderer, prewarm_gpu_background};
 use slimevr_viewport::imu_scene::{
     ImuTelemetryView, build_imu_grid_into, build_imu_lines_into, imu_view_projection_matrix,
 };
@@ -34,14 +33,16 @@ use slimevr_viewport::{CameraPreset, ImuModelKind, SkeletonStyle, StagedSkeleton
 use crate::runtime_singleton::try_shared_engine_handle;
 use crate::viewport_presenter::{Generation, ViewportPresenter};
 
-const FRAME_INTERVAL: Duration = Duration::from_millis(25);
+const FRAME_INTERVAL: Duration = Duration::from_millis(16);
+const HEIGHT_REFRESH_INTERVAL: Duration = Duration::from_millis(250);
 const MIN_PREVIEW: f32 = 64.0;
-const MAX_PREVIEW: f32 = 640.0;
+const MAX_PREVIEW: f32 = 2048.0;
 const WHEEL_STEP: f32 = 100.0;
 const STANDING_HEIGHT: f32 = SkeletonProportions::DEFAULT_HEIGHT.0 / 0.936;
 
 /// Registers the native 3D viewport with NSH's macOS backend.
 pub fn register(components: &Components) {
+    prewarm_gpu_background();
     components.register(crate::VIEWPORT_COMPONENT, Rc::new(|cx| Box::new(MacViewportComponent::new(cx))));
 }
 
@@ -127,7 +128,10 @@ define_class!(
         #[unsafe(method(drawRect:))]
         fn draw_rect(&self, _dirty_rect: NSRect) {
             let bounds = self.bounds();
-            let Some(target) = preview_target(bounds.size.width as f32, bounds.size.height as f32) else { return };
+            let dpi_scale = self
+                .window()
+                .map_or(1.0_f32, |window| window.backingScaleFactor() as f32);
+            let Some(target) = preview_target(bounds.size.width as f32, bounds.size.height as f32, dpi_scale) else { return };
             let backend = {
                 let mut state = self.ivars().state.borrow_mut();
                 if state.update_frame(target) || state.bitmap.is_none() {
@@ -200,20 +204,31 @@ enum Scene {
     Imu,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+struct ImuSample {
+    rotation_xyzw: [f32; 4],
+    accel_mps2: [f32; 3],
+    mag_ut: Option<[f32; 3]>,
+}
+
 struct MacViewportState {
     presenter: ViewportPresenter,
     generation: Option<Generation>,
     camera: OrbitCamera,
     rest: StagedSkeletonPose,
+    standing_height: f32,
+    last_height_refresh: Option<Instant>,
     scene: Scene,
     paused: bool,
     dirty: bool,
     advertised: bool,
     last_tick: Option<Instant>,
     tracker: Option<TrackerKey>,
+    imu_model_override: Option<ImuModelKind>,
+    detected_imu_model: ImuModelKind,
     imu_cursor: u64,
     imu_batch: Vec<TelemetrySample>,
-    imu_sample: Option<([f32; 4], [f32; 3])>,
+    imu_sample: Option<ImuSample>,
     imu_grid: Vec<LineSegmentVertex>,
     imu_lines: Vec<LineSegmentVertex>,
     frame: RgbaFrame,
@@ -229,21 +244,23 @@ impl MacViewportState {
             presenter,
             generation: None,
             rest: t_pose(),
+            standing_height: STANDING_HEIGHT,
+            last_height_refresh: None,
             scene: Scene::Skeleton,
             paused: false,
             dirty: true,
             advertised: false,
             last_tick: None,
             tracker: None,
+            imu_model_override: None,
+            detected_imu_model: ImuModelKind::OfficialTracker,
             imu_cursor: 0,
             imu_batch: Vec::new(),
             imu_sample: None,
             imu_grid: Vec::new(),
             imu_lines: Vec::new(),
             frame: RgbaFrame::default(),
-            gpu: ViewportAssets::load_bundled()
-                .and_then(|assets| GpuViewportRenderer::new_headless(&assets))
-                .ok(),
+            gpu: GpuViewportRenderer::new_shared().ok(),
             bitmap: None,
         }
     }
@@ -271,11 +288,20 @@ impl MacViewportState {
                 };
             }
             "imuModel" => {
-                preferences.imu_model = match text {
-                    Some("Extension") => ImuModelKind::Extension,
-                    Some("Butterfly") => ImuModelKind::Butterfly,
-                    _ => ImuModelKind::OfficialTracker,
+                let next_override = match text {
+                    Some("Extension") => Some(ImuModelKind::Extension),
+                    Some("Butterfly") => Some(ImuModelKind::Butterfly),
+                    Some("OfficialTracker") => Some(ImuModelKind::OfficialTracker),
+                    _ => None,
                 };
+                if self.imu_model_override == next_override {
+                    return false;
+                }
+                self.imu_model_override = next_override;
+                preferences.imu_model = next_override.unwrap_or(self.detected_imu_model);
+                self.presenter.set_preferences(preferences);
+                self.dirty = true;
+                return true;
             }
             "paused" => {
                 let paused = value.and_then(Value::as_bool).unwrap_or(false);
@@ -287,6 +313,7 @@ impl MacViewportState {
                     return false;
                 }
                 self.tracker = tracker;
+                self.detected_imu_model = ImuModelKind::OfficialTracker;
                 self.imu_cursor = 0;
                 self.imu_sample = None;
                 self.dirty = true;
@@ -332,7 +359,7 @@ impl MacViewportState {
     fn reset_camera(&mut self) {
         self.camera = match self.scene {
             Scene::Skeleton => {
-                let mut camera = OrbitCamera::new(self.presenter.preferences().camera_preset, STANDING_HEIGHT);
+                let mut camera = OrbitCamera::new(self.presenter.preferences().camera_preset, self.standing_height);
                 if let Some(pose) = self.generation.and_then(|id| self.presenter.staged_pose(id)) {
                     camera.follow_pose(pose, FRAME_INTERVAL);
                 }
@@ -357,6 +384,18 @@ impl MacViewportState {
         let elapsed = self.last_tick.replace(now).map_or(FRAME_INTERVAL, |last| now - last);
         if !self.paused {
             if let Some(engine) = try_shared_engine_handle() {
+                if self.scene == Scene::Skeleton
+                    && self
+                        .last_height_refresh
+                        .is_none_or(|last| now.duration_since(last) >= HEIGHT_REFRESH_INTERVAL)
+                {
+                    self.last_height_refresh = Some(now);
+                    let height = (engine.persistent_snapshot().user().user_height / 0.936).clamp(0.5, 2.5);
+                    if (height - self.standing_height).abs() > 1e-3 {
+                        self.standing_height = height;
+                        self.dirty = true;
+                    }
+                }
                 self.dirty |= match self.scene {
                     Scene::Skeleton => self.presenter.refresh_from_engine(id, now, &engine),
                     Scene::Imu => self.refresh_imu(&engine),
@@ -378,7 +417,7 @@ impl MacViewportState {
                 let pose = self.presenter.staged_pose(id).unwrap_or(&self.rest);
                 if !self.gpu.as_mut().is_some_and(|gpu| {
                     gpu.render_skeleton_rgba_into(
-                        pose, STANDING_HEIGHT, preferences.skeleton_style, &self.camera, target, &mut self.frame,
+                        pose, self.standing_height, preferences.skeleton_style, &self.camera, target, &mut self.frame,
                     ).is_ok()
                 }) {
                     self.gpu = None;
@@ -386,17 +425,18 @@ impl MacViewportState {
                 }
             }
             Scene::Imu => {
-                let (rotation_xyzw, accel_mps2) = self.imu_sample.unwrap_or(([0.0, 0.0, 0.0, 1.0], [0.0; 3]));
+                let sample = self.imu_sample;
+                let model_kind = self.imu_model_override.unwrap_or(self.detected_imu_model);
                 let telemetry = ImuTelemetryView {
-                    rotation_xyzw,
-                    accel_mps2,
-                    mag_ut: [0.0; 3],
-                    model_kind: preferences.imu_model,
-                    show_accel: self.imu_sample.is_some(),
-                    show_mag: false,
+                    rotation_xyzw: sample.map_or([0.0, 0.0, 0.0, 1.0], |s| s.rotation_xyzw),
+                    accel_mps2: sample.map_or([0.0; 3], |s| s.accel_mps2),
+                    mag_ut: sample.and_then(|s| s.mag_ut).unwrap_or([0.0; 3]),
+                    model_kind,
+                    show_accel: sample.is_some(),
+                    show_mag: sample.and_then(|s| s.mag_ut).is_some(),
                 };
                 if !self.gpu.as_mut().is_some_and(|gpu| {
-                    gpu.render_imu_rgba_into(&telemetry, preferences.imu_model, &self.camera, target, &mut self.frame).is_ok()
+                    gpu.render_imu_rgba_into(&telemetry, model_kind, &self.camera, target, &mut self.frame).is_ok()
                 }) {
                     self.gpu = None;
                     render_imu_preview(&telemetry, &self.camera, target, &mut self.frame, &mut self.imu_grid, &mut self.imu_lines);
@@ -409,12 +449,38 @@ impl MacViewportState {
 
     fn refresh_imu(&mut self, engine: &EngineHandle) -> bool {
         let Some(key) = self.tracker else { return false };
+        let overview = engine.overview_snapshot();
+        if let Some(row) = overview.trackers.iter().find(|row| row.key == key) {
+            let detected = detect_imu_model(
+                row.hardware.as_deref().map(|hw| hw.board_type),
+                &row.identity,
+            );
+            let model_changed = std::mem::replace(&mut self.detected_imu_model, detected) != detected;
+            let rotation = row.rotation_xyzw.or_else(|| {
+                row.rotation_deg.map(|euler_deg| {
+                    let [x, y, z] = euler_deg.map(f32::to_radians);
+                    Rotation::<SensorSpace, WorldSpace>::from_euler_yxz(x, y, z).xyzw()
+                })
+            });
+            if let Some(rot) = rotation {
+                let sample = Some(ImuSample {
+                    rotation_xyzw: rot,
+                    accel_mps2: row.accel_mps2.unwrap_or([0.0; 3]),
+                    mag_ut: row.mag_ut,
+                });
+                let sample_changed = std::mem::replace(&mut self.imu_sample, sample) != sample;
+                return sample_changed || model_changed;
+            }
+            if model_changed {
+                return true;
+            }
+        }
         self.imu_batch.clear();
         engine.read_telemetry_ring(&TelemetryTopic::TrackerImu(key), &mut self.imu_cursor, &mut self.imu_batch);
         let Some(TelemetrySample::Imu { accel, euler_deg, .. }) = self.imu_batch.last() else { return false };
         let [x, y, z] = euler_deg.map(f32::to_radians);
         let rotation = Rotation::<SensorSpace, WorldSpace>::from_euler_yxz(x, y, z);
-        let sample = Some((rotation.xyzw(), *accel));
+        let sample = Some(ImuSample { rotation_xyzw: rotation.xyzw(), accel_mps2: *accel, mag_ut: None });
         std::mem::replace(&mut self.imu_sample, sample) != sample
     }
 
@@ -461,6 +527,19 @@ impl MacViewportState {
     }
 }
 
+fn detect_imu_model(board_type: Option<u16>, identity: &TrackerIdentity) -> ImuModelKind {
+    if matches!(board_type, Some(25 | 26)) {
+        return ImuModelKind::Butterfly;
+    }
+    if matches!(
+        identity,
+        TrackerIdentity::Persistent(HardwareTrackerId::Udp { sensor_index, .. }) if *sensor_index > 0
+    ) {
+        return ImuModelKind::Extension;
+    }
+    ImuModelKind::OfficialTracker
+}
+
 fn parse_preset(value: Option<&str>) -> Option<CameraPreset> {
     match value? {
         "DesktopSidebar" | "sidebar" => Some(CameraPreset::DesktopSidebar),
@@ -477,11 +556,14 @@ fn parse_tracker_key(value: &str) -> Option<TrackerKey> {
     Some(TrackerKey { slot: slot.parse().ok()?, generation: generation.parse().ok()? })
 }
 
-fn preview_target(width: f32, height: f32) -> Option<ViewportTargetSpec> {
+fn preview_target(width: f32, height: f32, dpi_scale: f32) -> Option<ViewportTargetSpec> {
     if width <= 0.0 || height <= 0.0 {
         return None;
     }
-    let scale = (MIN_PREVIEW / width.min(height)).max(1.0).min(MAX_PREVIEW / width.max(height));
+    let dpi_scale = if dpi_scale.is_finite() { dpi_scale.clamp(1.0, 4.0) } else { 1.0 };
+    let scale = (MIN_PREVIEW / width.min(height))
+        .max(dpi_scale)
+        .min(MAX_PREVIEW / width.max(height));
     Some(ViewportTargetSpec {
         width: (width * scale).round().max(1.0) as u32,
         height: (height * scale).round().max(1.0) as u32,

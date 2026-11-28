@@ -28,6 +28,7 @@ export function TrackerStatusBadge(props: TrackerStatusBadgeProps) {
     const status = props.tracker.status;
     return status.kind === "Active" ? active[status.status] : inactive[status.kind];
   });
+  const charging = () => props.tracker.batteryVolts != null && props.tracker.batteryVolts > 4.3;
   const battery = computed(() => {
     const pct = props.tracker.batteryPct;
     if (pct != null) return `${Math.round(100 * Math.min(1, Math.max(0, pct)))}%`;
@@ -42,7 +43,11 @@ export function TrackerStatusBadge(props: TrackerStatusBadgeProps) {
         <If when={battery()}>
           {(value) => (
             <View class="flex-row items-center gap-1">
-              <Icon name="battery" tone="muted-foreground" />
+              <Icon
+                name={charging() ? "zap" : "battery"}
+                tone={charging() ? "success" : "muted-foreground"}
+                accessibilityLabel={charging() ? props.t("tracker-detail-charging") : undefined}
+              />
               <Text
                 class="tabular-nums text-muted-foreground"
                 accessibilityLabel={`${props.t("tracker-table-column-battery")}: ${value()}`}

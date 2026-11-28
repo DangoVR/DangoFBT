@@ -1,4 +1,4 @@
-import { batch, cleanup, computed, effect, keymap, List, platform, reduceMotion, signal, Text, View, type InputRef, type ListRef } from "nsh";
+import { batch, cleanup, computed, effect, keymap, List, platform, reduceMotion, signal, Text, View, type InputRef, type JSX, type ListRef } from "nsh";
 import { SETTINGS_SECTIONS, type SettingsRoute, type Translate } from "../store/types";
 import { Button, IconButton } from "../ui/Button";
 import { Input } from "../ui/Controls";
@@ -43,6 +43,10 @@ export interface QuickSearchDialogProps {
   navigate: (route: SettingsRoute) => void;
   /** Pass the routes available on the current platform if they differ from the default set. */
   destinations?: readonly SettingsSearchDestination[];
+  /** Custom trigger element (defaults to a compact search icon button). */
+  renderTrigger?: (openSearch: () => void, shortcutLabel: string) => JSX.Element;
+  /** Whether to register the global `mod+k` shortcut (defaults to true). */
+  bindShortcut?: boolean;
 }
 
 const shortcut = "mod+k";
@@ -107,7 +111,9 @@ export function QuickSearchDialog(props: QuickSearchDialogProps) {
     list?.scrollToIndex({ index, viewPosition: 0.5, animated: !reduceMotion() });
   }
 
-  keymap.bind(shortcut, () => open() ? closeSearch() : openSearch());
+  if (props.bindShortcut !== false) {
+    keymap.bind(shortcut, () => open() ? closeSearch() : openSearch());
+  }
   effect(() => {
     if (!open() || !inputFocused() || composing()) return;
     cleanup(keymap.bind({ up: () => moveSelection(-1), down: () => moveSelection(1) }, {
@@ -115,13 +121,17 @@ export function QuickSearchDialog(props: QuickSearchDialogProps) {
     }));
   });
 
+  const shortcutLabel = platform.desktop ? keymap.label(shortcut) : "";
+
   return (
     <>
-      <IconButton
-        size="sm" icon="search" accessibilityLabel={props.t(searchTitle)}
-        tooltip={<Tooltip label={platform.desktop ? `${props.t(searchTitle)} · ${keymap.label(shortcut)}` : props.t(searchTitle)} />}
-        onPress={openSearch}
-      />
+      {props.renderTrigger ? props.renderTrigger(openSearch, shortcutLabel) : (
+        <IconButton
+          size="sm" icon="search" accessibilityLabel={props.t(searchTitle)}
+          tooltip={<Tooltip label={shortcutLabel ? `${props.t(searchTitle)} · ${shortcutLabel}` : props.t(searchTitle)} />}
+          onPress={openSearch}
+        />
+      )}
       <Dialog
         open={open()}
         onOpen={() => {

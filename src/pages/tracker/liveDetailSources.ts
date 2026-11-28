@@ -82,7 +82,7 @@ export function createLiveTrackerDetailSource(adapter: LiveDetailAdapter): Track
     return {
       displayName: trackerDisplayName(row, adapter.store.t),
       customName: saved?.customName,
-      board: saved?.board?.trim() || undefined,
+      board: saved?.customBoard?.trim() || saved?.board?.trim() || undefined,
       imu: saved?.imu?.trim() || undefined,
       mcu: saved?.mcu?.trim() || undefined,
       manufacturer: saved?.manufacturer?.trim() || undefined,
@@ -90,10 +90,19 @@ export function createLiveTrackerDetailSource(adapter: LiveDetailAdapter): Track
       firmwareVersion: saved?.firmwareVersion?.trim() || undefined,
       firmwareDate: saved?.firmwareDate?.trim() || undefined,
       protocolVersion: saved?.protocolVersion ?? undefined,
-      address: hardwareIdentifier(row) ?? undefined,
+      address: saved?.ipAddress?.trim() || hardwareIdentifier(row) || undefined,
+      macAddress: saved?.macAddress?.trim() || undefined,
       packetLoss: row.packetLossPct ?? undefined,
+      packetsLost: row.packetsLost ?? undefined,
+      packetsReceived: row.packetsReceived ?? undefined,
       manualMountingAvailable: row.identity.kind === "Persistent" && row.identity.hardwareId.kind !== "Driver",
-      magnetometer: id === undefined ? undefined : { enabled: saved?.allowMag ?? allowedGlobally, allowedGlobally },
+      magnetometer: id === undefined
+        ? undefined
+        : {
+            supported: saved?.hasMag ?? null,
+            enabled: saved?.allowMag ?? allowedGlobally,
+            allowedGlobally,
+          },
     };
   });
   return {
@@ -137,14 +146,23 @@ export function createLiveTrackerDetailSource(adapter: LiveDetailAdapter): Track
 function receiverLinks(store: EngineStore, id: string) {
   const rows: TrackerSummary[] = [];
   let rssiSum = 0, rssiCount = 0, lossSum = 0, lossCount = 0;
+  let packetsLost = 0, packetsReceived = 0, hasCounts = false;
   for (const row of store.trackersByKey().values()) {
     if (row.dongleId !== id) continue;
     rows.push(row);
+    if (row.packetsLost != null) { packetsLost += row.packetsLost; hasCounts = true; }
+    if (row.packetsReceived != null) { packetsReceived += row.packetsReceived; hasCounts = true; }
     if (!live(row)) continue;
     if (row.rssiDbm != null) { rssiSum += row.rssiDbm; rssiCount++; }
     if (row.packetLossPct != null) { lossSum += row.packetLossPct; lossCount++; }
   }
-  return { rows, rssiDbm: rssiCount ? rssiSum / rssiCount : undefined, packetLoss: lossCount ? lossSum / lossCount : undefined };
+  return {
+    rows,
+    rssiDbm: rssiCount ? rssiSum / rssiCount : undefined,
+    packetLoss: lossCount ? lossSum / lossCount : undefined,
+    packetsLost: hasCounts ? packetsLost : undefined,
+    packetsReceived: hasCounts ? packetsReceived : undefined,
+  };
 }
 
 interface LinkOutageHistory {
@@ -155,7 +173,7 @@ interface LinkOutageHistory {
 }
 
 /** Observed timeout/disconnect intervals. A loss ratio cannot identify individual dropped packets. */
-function outageLanes(spanMs: number) {
+function outageLanes(spanMs: number, outageLabel: () => string) {
   const history = new Map<string, LinkOutageHistory>();
   return (time: number, rows: readonly TrackerSummary[]): GapLane[] => {
     const lanes: GapLane[] = [];
@@ -163,7 +181,7 @@ function outageLanes(spanMs: number) {
       const key = trackerKeyId(row.key);
       let link = history.get(key);
       if (!link) {
-        link = { start: null, events: [], label: `${hardwareIdentifier(row) ?? key} · observed outage`, lastSeen: time };
+        link = { start: null, events: [], label: `${hardwareIdentifier(row) ?? key} · ${outageLabel()}`, lastSeen: time };
         history.set(key, link);
       }
       link.lastSeen = time;
@@ -186,7 +204,7 @@ function outageLanes(spanMs: number) {
 /** Receiver metrics are the mean of reporting links, excluding unavailable or sleeping trackers. */
 export function createLiveDongleDetailSource(adapter: LiveDetailAdapter): DongleDetailSource<DongleTelemetry> {
   const feed = detailFeed<string, DongleDetailSnapshot>(adapter, (id, metadata) => {
-    const { rows, rssiDbm, packetLoss } = receiverLinks(adapter.store, id);
+    const { rows, rssiDbm, packetLoss, packetsLost, packetsReceived } = receiverLinks(adapter.store, id);
     const device = metadata.dongles[id];
     return {
       displayName: id,
@@ -197,7 +215,7 @@ export function createLiveDongleDetailSource(adapter: LiveDetailAdapter): Dongle
       firmwareVersion: device?.firmwareVersion?.trim() || undefined,
       firmwareDate: device?.firmwareDate?.trim() || undefined,
       hardwareRevision: device?.hardwareRevision?.trim() || undefined,
-      rssiDbm, packetLoss,
+      rssiDbm, packetLoss, packetsLost, packetsReceived,
       pairedTrackers: rows.map((row) => {
         const persistent = persistentTrackerId(row);
         return {
@@ -212,7 +230,7 @@ export function createLiveDongleDetailSource(adapter: LiveDetailAdapter): Dongle
     onDetails: feed.onDetails,
     onTelemetry(id, windowSec, publish) {
       const span = windowSec * 1000;
-      const rssi = trace(span), loss = trace(span), gaps = outageLanes(span);
+      const rssi = trace(span), loss = trace(span), gaps = outageLanes(span, () => adapter.store.t("charts-observed_outage"));
       return poll(() => {
         const endMs = performance.now();
         const { rows, rssiDbm, packetLoss } = receiverLinks(adapter.store, id);

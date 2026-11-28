@@ -68,12 +68,19 @@ interface DeviceInfo {
 export interface DeviceMetadata {
   readonly trackers: Readonly<Record<string, DeviceInfo & {
     readonly allowMag?: boolean | null;
+    readonly hasMag?: boolean | null;
+    readonly customBoard?: string | null;
     readonly mountingOrientation?: QuaternionXyzw | null;
     readonly imu?: string | null;
     readonly mcu?: string | null;
     readonly protocolVersion?: number | null;
+    readonly ipAddress?: string | null;
+    readonly macAddress?: string | null;
   }>>;
-  readonly dongles: Readonly<Record<string, DeviceInfo & { readonly hardwareRevision?: string | null }>>;
+  readonly dongles: Readonly<Record<string, DeviceInfo & {
+    readonly hardwareRevision?: string | null;
+    readonly protocolVersion?: number | null;
+  }>>;
 }
 
 export type ActiveTrackerStatus = "Ok" | "Sleeping" | "TimedOut";
@@ -88,6 +95,7 @@ export interface TrackerSummary {
   readonly assignedBone?: Bone | null;
   readonly status: TrackerStatus;
   readonly tps: number;
+  /** Fraction of charge remaining, between zero and one. */
   readonly batteryPct?: number | null;
   readonly batteryVolts?: number | null;
   readonly tempC?: number | null;
@@ -96,9 +104,14 @@ export interface TrackerSummary {
   readonly stayAlignedYawDeg?: number | null;
   readonly dongleId?: string | null;
   readonly rotationDeg?: readonly [number, number, number] | null;
+  readonly rotationXyzw?: QuaternionXyzw | null;
   readonly accelMps2?: readonly [number, number, number] | null;
+  readonly positionM?: readonly [number, number, number] | null;
+  readonly magUt?: readonly [number, number, number] | null;
   /** Fraction of packets lost, between zero and one. */
   readonly packetLossPct?: number | null;
+  readonly packetsReceived?: number | null;
+  readonly packetsLost?: number | null;
   readonly stayAlignedLocked?: boolean;
 }
 
@@ -178,6 +191,7 @@ export type EngineCommand =
   | { readonly kind: "StartBvhRecording"; readonly path: string }
   | { readonly kind: "StopBvhRecording" }
   | { readonly kind: "StartHeightCalibration" }
+  | { readonly kind: "RecenterMocap" }
   | { readonly kind: "StayAlignedRecordPose"; readonly pose: StayAlignedPreset };
 
 export type CommandReceipt =

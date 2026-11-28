@@ -128,10 +128,20 @@ pub struct TrackerSummary {
     pub ping_ms: Option<u16>,
     /// Intrinsic YXZ Euler angles in degrees, ordered as pitch (X), yaw (Y), roll (Z).
     pub rotation_deg: Option<[f32; 3]>,
+    /// Live quaternion `[x, y, z, w]` matching `rotation_deg` for 3D preview and motion glow.
+    pub rotation_xyzw: Option<[f32; 4]>,
     /// Latest linear acceleration in sensor coordinates, in m/s².
     pub accel_mps2: Option<[f32; 3]>,
+    /// Latest world-space tracker position in metres, when reported by a positional source.
+    pub position_m: Option<[f32; 3]>,
+    /// Latest raw magnetometer field vector in microtesla, when reported.
+    pub mag_ut: Option<[f32; 3]>,
     /// Lost fraction of packets in the latest transport measurement (`0.0..=1.0`).
     pub packet_loss_pct: Option<f32>,
+    /// Packets received in the latest packet-loss measurement window.
+    pub packets_received: Option<u32>,
+    /// Packets lost in the latest packet-loss measurement window.
+    pub packets_lost: Option<u32>,
     pub stay_aligned_yaw_deg: Option<f32>,
     /// Whether Stay Aligned is enabled and this tracker is in its resting state.
     pub stay_aligned_locked: bool,

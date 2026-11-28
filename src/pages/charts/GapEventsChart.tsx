@@ -107,7 +107,7 @@ export function GapEventsChart(props: GapEventsChartProps) {
             <Canvas
               class="bg-muted focus-visible:ring-2 focus-visible:ring-ring"
               style={{ height: LANE_HEIGHT * lanes().length }}
-              accessibilityLabel="Packet gap timeline. Use the arrow keys to inspect events."
+              accessibilityLabel={props.t ? props.t("charts-gap_timeline_label") : "Packet gap timeline. Use the arrow keys to inspect events."}
               focusable={eventCount() > 0}
               captureKeys={["left", "right", "home", "end", "escape"]}
               onLayout={(event) => width.set(event.bounds.size.width)}

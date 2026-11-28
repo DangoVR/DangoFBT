@@ -1,0 +1,222 @@
+import { expect, test } from "nsh/test";
+import { createEngineStore, type OverviewDelta, type SlimeNativeBridge, type TrackerSummary } from "../store";
+import { formatPacketLossSummary, isTrackerCharging, trackerBatteryPercent } from "./home/TrackerCard";
+import { computeMotionDelta, createTrackerVelocityTracker, quatFromEulerDeg, trackerGlowStyle } from "./home/trackerVelocity";
+import { createNativeSettingsBackend } from "./settings/liveSettingsBackend";
+import { createLiveDongleDetailSource, createLiveTrackerDetailSource } from "./tracker/liveDetailSources";
+
+function createTestStore() {
+  let deliverOverview: ((delta: OverviewDelta) => void) | null = null;
+  let deliverUi: ((state: { trackingPaused: boolean; bvhRecording: boolean; themeId: "slime"; locale: string; fastMode: boolean }) => void) | null = null;
+  const dispatched: unknown[] = [];
+  const bridge: SlimeNativeBridge = {
+    onOverview(listener) {
+      deliverOverview = listener;
+      return () => { deliverOverview = null; };
+    },
+    onUiState(listener) {
+      deliverUi = listener;
+      listener({ trackingPaused: false, bvhRecording: false, themeId: "slime", locale: "en", fastMode: false });
+      return () => { deliverUi = null; };
+    },
+    async dispatchCommand(command) {
+      dispatched.push(command);
+      return { kind: "Applied", acceptedRev: dispatched.length };
+    },
+    format: (_locale, key) => key,
+    formatRich: (_locale, key) => [{ kind: "Text", text: key }],
+  };
+  const store = createEngineStore(bridge);
+  return {
+    store,
+    dispatched,
+    pushOverview: (delta: OverviewDelta) => deliverOverview?.(delta),
+    setFastMode: (fastMode: boolean) => deliverUi?.({ trackingPaused: false, bvhRecording: false, themeId: "slime", locale: "en", fastMode }),
+  };
+}
+
+test("tracker motion delta matches upstream quaternion + acceleration formula", () => {
+  const identity = { rotationXyzw: [0, 0, 0, 1] as const, accelMps2: [0, 0, 0] as const };
+  expect(computeMotionDelta(identity, identity)).toBe(0);
+
+  // Small 10-degree yaw rotation: sin(5 deg)^2 * 50 ~= 0.38
+  const rad = (10 * Math.PI) / 180;
+  const yaw10 = { rotationXyzw: [0, Math.sin(rad / 2), 0, Math.cos(rad / 2)] as const, accelMps2: [0, 0, 0] as const };
+  const delta = computeMotionDelta(identity, yaw10);
+  expect(delta).toBeGreaterThan(0.3);
+  expect(delta).toBeLessThan(0.45);
+
+  // Linear acceleration spike only: (10 m/s^2)^2 / 1000 = 0.1
+  const accelSpike = { rotationXyzw: [0, 0, 0, 1] as const, accelMps2: [10, 0, 0] as const };
+  expect(Math.abs(computeMotionDelta(identity, accelSpike) - 0.1)).toBeLessThan(1e-6);
+
+  // Euler fallback works when quaternion is omitted.
+  const eulerDelta = computeMotionDelta(
+    { rotationDeg: [0, 0, 0] },
+    { rotationDeg: [0, 20, 0] },
+  );
+  expect(eulerDelta).toBeGreaterThan(0.5);
+  expect(eulerDelta).toBeLessThanOrEqual(1);
+  expect(Math.abs(quatFromEulerDeg([0, 0, 0])[3] - 1)).toBeLessThan(1e-5);
+
+  // Glow style returns undefined at rest and a shadow when moving.
+  expect(trackerGlowStyle(0)).toBeUndefined();
+  const activeGlow = trackerGlowStyle(0.8);
+  expect(activeGlow?.boxShadow).toBeDefined();
+});
+
+test("tracker velocity tracker accumulates movement and decays back to rest", async () => {
+  const { store, pushOverview } = createTestStore();
+  const base: TrackerSummary = {
+    key: { slot: 0, generation: 1 },
+    rowRevision: 1,
+    identity: { kind: "Persistent", hardwareId: { kind: "HidRadioV3", hardwareId: [1, 2, 3, 4, 5, 6, 7, 8] } },
+    status: { kind: "Active", status: "Ok" },
+    tps: 100,
+    rotationXyzw: [0, 0, 0, 1],
+    accelMps2: [0, 0, 0],
+  };
+  pushOverview({ initial: true, updatedTrackers: [base], removedTrackers: [] });
+
+  const tracker = createTrackerVelocityTracker(store);
+  expect(tracker.velocity("0:1")).toBe(0);
+
+  // Rotate tracker significantly.
+  pushOverview({
+    initial: false,
+    updatedTrackers: [{
+      ...base,
+      rowRevision: 2,
+      rotationXyzw: [0, Math.sin(0.35), 0, Math.cos(0.35)],
+    }],
+    removedTrackers: [],
+  });
+  expect(tracker.velocity("0:1")).toBeGreaterThan(0.5);
+
+  // Wait > 650 ms with no further updates so the decay timer fades it back to 0.
+  await new Promise((resolve) => setTimeout(resolve, 750));
+  expect(tracker.velocity("0:1")).toBe(0);
+  store.dispose();
+});
+
+test("battery normalization, charging threshold, and packet count formatting", () => {
+  expect(trackerBatteryPercent({ batteryPct: 0.85 })).toBe("85%");
+  expect(trackerBatteryPercent({ batteryPct: 0 })).toBe("0%");
+  expect(trackerBatteryPercent({ batteryPct: 1.2 })).toBe("100%");
+  expect(trackerBatteryPercent({ batteryPct: null })).toBeNull();
+
+  expect(isTrackerCharging({ batteryVolts: 4.35 })).toBe(true);
+  expect(isTrackerCharging({ batteryVolts: 4.2 })).toBe(false);
+  expect(isTrackerCharging({ batteryVolts: null })).toBe(false);
+
+  expect(formatPacketLossSummary(0, 0, 60)).toBe("0% (0 / 60)");
+  expect(formatPacketLossSummary(0.1, 6, 54)).toBe("10% (6 / 54)");
+  expect(formatPacketLossSummary(0.025, null, null)).toBe("2.5%");
+});
+
+test("home table columns, display preferences, and device detail sources propagate Wave 9 fields", async () => {
+  const { store, dispatched, pushOverview } = createTestStore();
+  await store.recenterMocap();
+  expect(dispatched).toEqual([{ kind: "RecenterMocap" }]);
+
+  const row: TrackerSummary = {
+    key: { slot: 2, generation: 1 },
+    rowRevision: 1,
+    identity: { kind: "Persistent", hardwareId: { kind: "Udp", deviceMacOrHost: "AA:BB:CC:DD:EE:FF", sensorIndex: 0 } },
+    dongleId: "rx-1",
+    status: { kind: "Active", status: "Ok" },
+    tps: 90,
+    batteryPct: 0.72,
+    batteryVolts: 4.35,
+    rssiDbm: -24,
+    pingMs: 6,
+    packetLossPct: 0.05,
+    packetsLost: 3,
+    packetsReceived: 57,
+  };
+  pushOverview({
+    initial: true,
+    profileEpoch: 1,
+    updatedTrackers: [row],
+    removedTrackers: [],
+    dongles: [{ id: "rx-1", connected: true, pairedCount: 1 }],
+  });
+
+  const savedPrefs: Record<string, unknown> = {};
+  const backend = createNativeSettingsBackend({
+    store,
+    getPreferences: () => savedPrefs,
+    setPreference: (key, value) => { savedPrefs[key] = value; return { ...savedPrefs }; },
+    getEngineSettings: () => ({ values: {}, profiles: { settings: ["default"], user: ["default"] }, mutedChecklist: [] }),
+    setEngineSetting: () => ({ values: {}, profiles: { settings: ["default"], user: ["default"] }, mutedChecklist: [] }),
+    createProfile: () => ({}),
+    deleteProfile: () => ({}),
+    setChecklistMuted: () => ({}),
+    serialStart: () => ({ ports: [], selection: null, openedPort: null, lines: [] }),
+    serialPoll: () => ({ ports: [], selection: null, openedPort: null, lines: [] }),
+    serialSendCommand: () => {},
+    serialStop: () => {},
+    openConfigDirectory: () => {},
+    readRawConfig: () => "",
+  });
+
+  expect(backend.values?.()?.colBattery).toBe(true);
+  expect(backend.values?.()?.colType).toBe(false);
+  expect(backend.values?.()?.colPosition).toBe(false);
+  expect(backend.values?.()?.showBatteryVoltage).toBe(true);
+  expect(backend.values?.()?.showNumericSignal).toBe(true);
+  expect(backend.values?.()?.skeletonPreviewVisible).toBe(true);
+  await backend.set?.("colPosition", true, 1);
+  expect(backend.values?.()?.colPosition).toBe(true);
+
+  const meta = {
+    trackers: {
+      "udp:AA:BB:CC:DD:EE:FF:0": {
+        customName: "Chest",
+        customBoard: "CustomSlimV2",
+        board: "BOARD_CUSTOM",
+        manufacturer: "SlimeVR",
+        model: "SlimeVR Tracker",
+        hasMag: false,
+        allowMag: false,
+        ipAddress: "udp://192.168.1.42",
+        macAddress: "AA:BB:CC:DD:EE:FF",
+      },
+    },
+    dongles: {
+      "rx-1": {
+        customName: "Desk RX",
+        board: "BOARD_GENERIC_NRF",
+        hardwareRevision: "rev-c",
+      },
+    },
+  };
+  const adapter = {
+    store,
+    getDeviceMetadata: () => meta,
+    renameDongle: () => {},
+    setTrackerMagnetometer: () => {},
+    magnetometerAllowed: () => true,
+  };
+  const trackerSource = createLiveTrackerDetailSource(adapter);
+  let trackerSnap: unknown = null;
+  const stopT = trackerSource.onDetails?.({ slot: 2, generation: 1 }, (snap) => { trackerSnap = snap; });
+  stopT?.();
+  expect((trackerSnap as Record<string, unknown>)?.board).toBe("CustomSlimV2");
+  expect((trackerSnap as Record<string, unknown>)?.address).toBe("udp://192.168.1.42");
+  expect((trackerSnap as Record<string, unknown>)?.macAddress).toBe("AA:BB:CC:DD:EE:FF");
+  expect((trackerSnap as Record<string, unknown>)?.packetsLost).toBe(3);
+  expect((trackerSnap as Record<string, unknown>)?.packetsReceived).toBe(57);
+  expect(((trackerSnap as Record<string, unknown>)?.magnetometer as Record<string, unknown>)?.supported).toBe(false);
+
+  const dongleSource = createLiveDongleDetailSource(adapter);
+  let dongleSnap: unknown = null;
+  const stopD = dongleSource.onDetails?.("rx-1", (snap) => { dongleSnap = snap; });
+  stopD?.();
+  expect((dongleSnap as Record<string, unknown>)?.board).toBe("BOARD_GENERIC_NRF");
+  expect((dongleSnap as Record<string, unknown>)?.hardwareRevision).toBe("rev-c");
+  expect((dongleSnap as Record<string, unknown>)?.packetsLost).toBe(3);
+  expect((dongleSnap as Record<string, unknown>)?.packetsReceived).toBe(57);
+
+  store.dispose();
+});
