@@ -1,11 +1,11 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use slimevr_domain::{
     ActiveStatus, Bone, ChannelIndex, Command, HardwareTrackerId, IngressEvent, LiveChannel, Point,
-    PoseTime, RawRotation, RawSample, ResetKind, Rotation, SessionId, TrackerHardwareMeta,
-    TrackerIdentity, TrackerStatus, Vector, WorldSpace,
+    PoseTime, RawRotation, RawSample, ResetKind, Rotation, SensorSpace, SessionId,
+    TrackerHardwareMeta, TrackerIdentity, TrackerStatus, Vector, WorldSpace,
 };
 use slimevr_protocol::solarxr::{
     self, AddTrackerStatus, BoneMask, DriverIncoming, DriverMessage, DriverOutgoing, DriverRequest,
@@ -49,6 +49,75 @@ pub(crate) fn handle_bundle(payload: &[u8], engine: &EngineHandle) -> Vec<u8> {
     dispatch(requests, engine, version)
 }
 
+const MIN_VELOCITY_WINDOW: Duration = Duration::from_millis(20);
+const MAX_VELOCITY_GAP: Duration = Duration::from_millis(500);
+const MAX_DRIVER_ACCEL_MPS2: f32 = 50.0;
+const VELOCITY_EMA_ALPHA: f32 = 0.35;
+const STATIONARY_SPEED_MPS: f32 = 0.03;
+const STATIONARY_ACCEL_MPS2: f32 = 0.12;
+
+#[derive(Debug, Clone, Default)]
+struct DriverVelocityTracker {
+    anchor: Option<(Instant, [f32; 3])>,
+    smoothed: [f32; 3],
+}
+
+impl DriverVelocityTracker {
+    fn reset(&mut self) {
+        *self = Self::default();
+    }
+
+    fn observe(&mut self, now: Instant, velocity: [f32; 3]) -> Option<Vector<SensorSpace>> {
+        if !velocity.iter().all(|axis| axis.is_finite()) {
+            return None;
+        }
+        let Some((prev_at, prev_v)) = self.anchor else {
+            self.anchor = Some((now, velocity));
+            self.smoothed = [0.0; 3];
+            return Some(Vector::ZERO);
+        };
+        let elapsed = now.saturating_duration_since(prev_at);
+        if elapsed < MIN_VELOCITY_WINDOW {
+            return Some(Vector::new(
+                self.smoothed[0],
+                self.smoothed[1],
+                self.smoothed[2],
+            ));
+        }
+        if elapsed > MAX_VELOCITY_GAP {
+            self.anchor = Some((now, velocity));
+            self.smoothed = [0.0; 3];
+            return Some(Vector::ZERO);
+        }
+        let dt = elapsed.as_secs_f32();
+        self.anchor = Some((now, velocity));
+        // Match upstream remapVelocity(z, y, x).
+        let raw = [
+            ((velocity[2] - prev_v[2]) / dt).clamp(-MAX_DRIVER_ACCEL_MPS2, MAX_DRIVER_ACCEL_MPS2),
+            ((velocity[1] - prev_v[1]) / dt).clamp(-MAX_DRIVER_ACCEL_MPS2, MAX_DRIVER_ACCEL_MPS2),
+            ((velocity[0] - prev_v[0]) / dt).clamp(-MAX_DRIVER_ACCEL_MPS2, MAX_DRIVER_ACCEL_MPS2),
+        ];
+        for (smoothed, sample) in self.smoothed.iter_mut().zip(raw) {
+            *smoothed += VELOCITY_EMA_ALPHA * (sample - *smoothed);
+        }
+        let speed_sq =
+            velocity[0] * velocity[0] + velocity[1] * velocity[1] + velocity[2] * velocity[2];
+        let accel_sq = self.smoothed[0] * self.smoothed[0]
+            + self.smoothed[1] * self.smoothed[1]
+            + self.smoothed[2] * self.smoothed[2];
+        if speed_sq < STATIONARY_SPEED_MPS * STATIONARY_SPEED_MPS
+            && accel_sq < STATIONARY_ACCEL_MPS2 * STATIONARY_ACCEL_MPS2
+        {
+            self.smoothed = [0.0; 3];
+        }
+        Some(Vector::new(
+            self.smoothed[0],
+            self.smoothed[1],
+            self.smoothed[2],
+        ))
+    }
+}
+
 #[derive(Debug, Clone)]
 struct DriverTrackerState {
     channel: LiveChannel,
@@ -58,7 +127,8 @@ struct DriverTrackerState {
     intended_role: Option<Bone>,
     rotation_offset: Rotation<WorldSpace, WorldSpace>,
     registered: bool,
-    last_velocity: Option<(Instant, [f32; 3])>,
+    pending_battery_level: Option<u8>,
+    velocity: DriverVelocityTracker,
 }
 
 /// Per-IPC-connection SolarXR `driver_protocol` state (SteamVR / Monado / OpenXR drivers).
@@ -126,6 +196,16 @@ impl DriverPeer {
         engine: &EngineHandle,
         other_driver_names: impl Fn(&str) -> bool,
     ) -> Vec<u8> {
+        self.handle_incoming_at(payload, engine, Instant::now(), other_driver_names)
+    }
+
+    pub(crate) fn handle_incoming_at(
+        &mut self,
+        payload: &[u8],
+        engine: &EngineHandle,
+        now: Instant,
+        other_driver_names: impl Fn(&str) -> bool,
+    ) -> Vec<u8> {
         let Ok(requests) = solarxr::decode_requests(payload) else {
             return Vec::new();
         };
@@ -181,7 +261,12 @@ impl DriverPeer {
                     manufacturer,
                     body_part,
                 } => {
-                    let Some(session) = self.session.filter(|_| self.driver_name.is_some()) else {
+                    let hw_trimmed = hardware_identifier.trim();
+                    let Some(session) = self.session.filter(|_| {
+                        self.driver_name.is_some()
+                            && !hw_trimmed.is_empty()
+                            && !is_own_virtual_tracker(hw_trimmed, display_name)
+                    }) else {
                         replies.push(DriverOutgoing {
                             reply_to: tx_id,
                             message: DriverMessage::AddTrackerResponse {
@@ -192,11 +277,15 @@ impl DriverPeer {
                         continue;
                     };
                     let intended_role = WireVersion::Rewrite.bone(body_part);
-                    if let Some(&existing_id) = self.tracker_by_hw.get(hardware_identifier) {
+                    if let Some(&existing_id) = self.tracker_by_hw.get(hw_trimmed) {
                         if let Some(state) = self.trackers.get_mut(&existing_id) {
+                            state.display_name = display_name.filter(|s| !s.is_empty()).map(Into::into);
+                            state.manufacturer = manufacturer.filter(|s| !s.is_empty()).map(Into::into);
                             state.intended_role = intended_role;
-                            if !state.registered {
-                                state.registered = register_driver_tracker(&self.ingress, state);
+                            state.rotation_offset =
+                                controller_rotation_offset(display_name, intended_role);
+                            if state.registered {
+                                let _ = register_driver_tracker(&self.ingress, state);
                             }
                         }
                         replies.push(DriverOutgoing {
@@ -214,17 +303,17 @@ impl DriverPeer {
                         session,
                         channel: ChannelIndex(tracker_id),
                     };
-                    let mut state = DriverTrackerState {
+                    let state = DriverTrackerState {
                         channel,
-                        hardware_id: hardware_identifier.into(),
+                        hardware_id: hw_trimmed.into(),
                         display_name: display_name.filter(|s| !s.is_empty()).map(Into::into),
                         manufacturer: manufacturer.filter(|s| !s.is_empty()).map(Into::into),
                         intended_role,
                         rotation_offset: controller_rotation_offset(display_name, intended_role),
                         registered: false,
-                        last_velocity: None,
+                        pending_battery_level: None,
+                        velocity: DriverVelocityTracker::default(),
                     };
-                    state.registered = register_driver_tracker(&self.ingress, &state);
                     self.tracker_by_hw
                         .insert(state.hardware_id.clone(), tracker_id);
                     self.trackers.insert(tracker_id, state);
@@ -244,8 +333,9 @@ impl DriverPeer {
                         continue;
                     };
                     match status {
-                        // DISCONNECTED
-                        1 => {
+                        // NONE / DISCONNECTED
+                        0 | 1 => {
+                            state.velocity.reset();
                             if state.registered {
                                 let _ = self.ingress.push_lifecycle(IngressEvent::TrackerUnpaired {
                                     channel: state.channel,
@@ -255,16 +345,26 @@ impl DriverPeer {
                         }
                         // OK
                         2 => {
-                            if !state.registered {
-                                state.registered = register_driver_tracker(&self.ingress, state);
+                            ensure_driver_tracker_registered(&self.ingress, state);
+                            if state.registered {
+                                let _ = self.ingress.push_lifecycle(IngressEvent::OcclusionChanged {
+                                    channel: state.channel,
+                                    occluded: false,
+                                });
                             }
-                            let _ = self.ingress.push_lifecycle(IngressEvent::OcclusionChanged {
-                                channel: state.channel,
-                                occluded: false,
-                            });
                         }
-                        // OCCLUDED / BUSY / ERROR / TIMED_OUT / SLEEPING
-                        3..=8 if state.registered => {
+                        // OCCLUDED
+                        5 => {
+                            ensure_driver_tracker_registered(&self.ingress, state);
+                            if state.registered {
+                                let _ = self.ingress.push_lifecycle(IngressEvent::OcclusionChanged {
+                                    channel: state.channel,
+                                    occluded: true,
+                                });
+                            }
+                        }
+                        // BUSY / ERROR / TIMED_OUT / SLEEPING / UPDATE_REQUIRED
+                        3 | 4 | 6..=8 if state.registered => {
                             let _ = self.ingress.push_lifecycle(IngressEvent::OcclusionChanged {
                                 channel: state.channel,
                                 occluded: true,
@@ -276,22 +376,20 @@ impl DriverPeer {
                 DriverRequest::UpdateTrackerBattery {
                     tracker_id,
                     battery_level,
-                    charging,
+                    charging: _,
                 } => {
                     if self.driver_name.is_none() || tracker_id == 0 {
                         continue;
                     }
-                    let Some(state) = self.trackers.get(&tracker_id).filter(|s| s.registered) else {
+                    let Some(state) = self.trackers.get_mut(&tracker_id) else {
                         continue;
                     };
-                    let _ = self.ingress.push_lifecycle(IngressEvent::Telemetry {
-                        channel: state.channel,
-                        captured_at: self.ingress.now(),
-                        battery_pct: Some(f32::from(battery_level.min(100)) / 100.0),
-                        volts: Some(if charging { 4.3 } else { 3.7 }),
-                        temp_c: None,
-                        rssi_dbm: None,
-                    });
+                    let clamped = battery_level.min(100);
+                    state.pending_battery_level = Some(clamped);
+                    if !state.registered {
+                        continue;
+                    }
+                    push_driver_battery(&self.ingress, state.channel, clamped);
                 }
                 DriverRequest::UpdateTrackerPosition {
                     tracker_id,
@@ -303,28 +401,18 @@ impl DriverPeer {
                     if self.driver_name.is_none() || tracker_id == 0 {
                         continue;
                     }
-                    let Some(state) = self.trackers.get_mut(&tracker_id).filter(|s| s.registered)
-                    else {
+                    let Some(state) = self.trackers.get_mut(&tracker_id) else {
                         continue;
                     };
+                    if !state.registered && (rotation.is_some() || position.is_some()) {
+                        ensure_driver_tracker_registered(&self.ingress, state);
+                    }
+                    if !state.registered {
+                        continue;
+                    }
                     let captured_at = self.ingress.now();
-                    let accel_mps2 = linear_velocity.and_then(|velocity| {
-                        let now = Instant::now();
-                        let previous = state.last_velocity.replace((now, velocity));
-                        previous.and_then(|(prev_at, prev_v)| {
-                            let dt = now.duration_since(prev_at).as_secs_f32();
-                            if !dt.is_finite() || dt <= 1e-6 {
-                                return None;
-                            }
-                            let dv = [
-                                (velocity[0] - prev_v[0]) / dt,
-                                (velocity[1] - prev_v[1]) / dt,
-                                (velocity[2] - prev_v[2]) / dt,
-                            ];
-                            // Match upstream remapVelocity(z, y, x).
-                            Some(Vector::new(dv[2], dv[1], dv[0]))
-                        })
-                    });
+                    let accel_mps2 =
+                        linear_velocity.and_then(|velocity| state.velocity.observe(now, velocity));
                     let rot = rotation.and_then(|q| {
                         let base = Rotation::<WorldSpace, WorldSpace>::try_from_xyzw(q).ok()?;
                         let adjusted = base * state.rotation_offset;
@@ -409,6 +497,35 @@ impl DriverPeer {
 impl Drop for DriverPeer {
     fn drop(&mut self) {
         self.close_session();
+    }
+}
+
+fn is_own_virtual_tracker(hardware_id: &str, display_name: Option<&str>) -> bool {
+    hardware_id.starts_with("human://") || display_name == Some("SlimeVR Virtual Tracker")
+}
+
+fn push_driver_battery(ingress: &IngressPort, channel: LiveChannel, battery_level: u8) {
+    let _ = ingress.push_lifecycle(IngressEvent::Telemetry {
+        channel,
+        captured_at: ingress.now(),
+        battery_pct: Some(f32::from(battery_level) / 100.0),
+        // `driver_protocol.UpdateTrackerBattery` carries only percentage + charging flag,
+        // never cell voltage; avoid fabricating LiPo voltages on VR headsets/controllers.
+        volts: None,
+        temp_c: None,
+        rssi_dbm: None,
+    });
+}
+
+fn ensure_driver_tracker_registered(ingress: &IngressPort, state: &mut DriverTrackerState) {
+    if state.registered {
+        return;
+    }
+    state.registered = register_driver_tracker(ingress, state);
+    if state.registered
+        && let Some(level) = state.pending_battery_level
+    {
+        push_driver_battery(ingress, state.channel, level);
     }
 }
 
@@ -655,4 +772,66 @@ fn dispatch(requests: Requests<'_>, engine: &EngineHandle, version: WireVersion)
         });
         solarxr::encode_responses(version, &replies, &feeds, trackers, pose)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn velocity_tracker_rejects_microsecond_ipc_bursts_and_settles_to_zero() {
+        let mut tracker = DriverVelocityTracker::default();
+        let t0 = Instant::now();
+
+        // Initial packet anchors at zero acceleration.
+        assert_eq!(
+            tracker.observe(t0, [0.001, -0.002, 0.0005]),
+            Some(Vector::ZERO)
+        );
+
+        // Queued 414 Hz poses drained from one IPC socket read (`dt = 4..28 µs`) must NOT
+        // divide float jitter by microseconds to produce ~74 m/s² spikes.
+        for step in 1..=8u64 {
+            let jitter = (step as f32) * 0.0004;
+            let accel = tracker
+                .observe(
+                    t0 + Duration::from_micros(step * 4),
+                    [0.001 + jitter, -0.002 - jitter, 0.0005 + jitter],
+                )
+                .unwrap();
+            assert_eq!(accel.0, [0.0, 0.0, 0.0]);
+        }
+
+        // Stationary 414 Hz updates over 200 ms with ±2 mm/s wireless pose jitter stay at exact 0.
+        for tick in 1..=80u64 {
+            let sign = if tick % 2 == 0 { 1.0 } else { -1.0 };
+            let accel = tracker
+                .observe(
+                    t0 + Duration::from_micros(tick * 2_400),
+                    [0.002 * sign, -0.0015 * sign, 0.002 * sign],
+                )
+                .unwrap();
+            assert_eq!(accel.0, [0.0, 0.0, 0.0]);
+        }
+
+        // Real physical acceleration along OpenVR Z (6.0 m/s² -> remapped X) builds smoothly
+        // across 25 ms windows and remains bounded.
+        let base = t0 + Duration::from_millis(250);
+        let _ = tracker.observe(base, [0.0, 0.0, 0.0]);
+        let mut latest = [0.0f32; 3];
+        for step in 1..=6u32 {
+            latest = tracker
+                .observe(
+                    base + Duration::from_millis(u64::from(step) * 25),
+                    [0.0, 0.0, 0.15 * (step as f32)],
+                )
+                .unwrap()
+                .0;
+        }
+        assert!(
+            latest[0] > 3.5 && latest[0] <= 6.0,
+            "unexpected remapped X accel: {latest:?}"
+        );
+        assert!(latest[1].abs() < 1e-5 && latest[2].abs() < 1e-5);
+    }
 }

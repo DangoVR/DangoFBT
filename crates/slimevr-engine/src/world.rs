@@ -142,8 +142,15 @@ impl TrackerInput {
         }
     }
 
-    fn stay_aligned_locked(&self, enabled: bool) -> bool {
-        enabled && self.yaw_rate != 0.0 && matches!(self.motion.motion, YawMotion::Resting(_))
+    fn stay_aligned_locked(&self) -> bool {
+        self.status().is_present() && matches!(self.motion.motion, YawMotion::Resting(_))
+    }
+
+    fn stay_aligned_yaw_deg(&self, enabled: bool) -> Option<f32> {
+        self.status().is_present().then(|| {
+            let deg = self.yaw_correction(enabled).to_degrees();
+            if deg == 0.0 { 0.0 } else { deg }
+        })
     }
 
     fn recalibrate(&mut self, stay_aligned: bool) {
@@ -792,6 +799,8 @@ impl World {
             .telemetry_mut(key)
             .expect("registered tracker");
         row.dongle_id.clone_from(&session.dongle);
+        *row.stay_aligned_yaw_deg = Some(0.0);
+        *row.stay_aligned_locked = false;
         self.sync_status(key, solver);
         self.topology_dirty = true;
         self.update_session_dongle(channel.session);
@@ -889,6 +898,7 @@ impl World {
                 expired = true;
             }
             if expired {
+                input.motion = TrackerMotion::default();
                 let disconnected = input.transport_status == TrackerStatus::Disconnected;
                 let revision = self.changed();
                 let telemetry = self
@@ -900,6 +910,7 @@ impl World {
                 *telemetry.stay_aligned_locked = false;
                 if disconnected {
                     *telemetry.ping_ms = None;
+                    *telemetry.stay_aligned_yaw_deg = None;
                 }
                 self.sync_status(key, solver);
             }
@@ -1086,12 +1097,12 @@ impl World {
             .mag_ut
             .map(|vector| vector.0)
             .filter(|axes| axes.iter().all(|axis| axis.is_finite()));
-        let stay_aligned_locked = tracker.stay_aligned_locked(self.stay_aligned_enabled);
-        let stay_aligned_yaw_deg = if self.stay_aligned_enabled && tracker.yaw_rate != 0.0 {
-            Some(yaw.unwrap_or_else(|| tracker.yaw.accumulated_yaw_rad().to_degrees()))
-        } else {
-            None
+        let stay_aligned_locked = tracker.stay_aligned_locked();
+        let stay_aligned_yaw_deg = match yaw.filter(|_| self.stay_aligned_enabled && tracker.yaw_rate != 0.0) {
+            Some(deg) => tracker.status().is_present().then_some(if deg == 0.0 { 0.0 } else { deg }),
+            None => tracker.stay_aligned_yaw_deg(self.stay_aligned_enabled),
         };
+        let has_position = tracker.position.is_some();
         let bone = bone.filter(|_| status.active().is_some());
         let origin = tracker.origin;
         let acceleration = bone
@@ -1130,7 +1141,7 @@ impl World {
             if accepts_bone && let Some(acceleration) = acceleration {
                 solver.set_acceleration(bone, acceleration);
             }
-            self.observe_calibration(bone, sample, calibrated, acceleration);
+            self.observe_calibration(bone, sample, calibrated, acceleration, has_position);
         }
         if sample.position.is_some() {
             let mut facts = self
@@ -1340,6 +1351,7 @@ impl World {
         sample: &RawSample,
         rotation: Option<Orientation>,
         acceleration: Option<Vector<WorldSpace>>,
+        has_position: bool,
     ) {
         if let (Some(position), Some(rotation)) = (sample.position, rotation) {
             let observation = HeightObservation { position, rotation };
@@ -1351,7 +1363,7 @@ impl World {
                     .observe_controller(sample.captured_at.0, observation);
             }
         }
-        if let Some(acceleration) = acceleration {
+        if !has_position && let Some(acceleration) = acceleration {
             self.resets.step_mounting.observe_acceleration(
                 bone,
                 slimevr_solver::AccelerationSample {

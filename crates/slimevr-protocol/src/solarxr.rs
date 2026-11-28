@@ -1710,4 +1710,193 @@ mod tests {
             }
         );
     }
+
+    #[test]
+    fn driver_protocol_cpp_flatbuffer_wire_layout_decodes_exact_slots() {
+        // Hand-assembled FlatBuffer matching flatc / C++ FlatBufferBuilder output from
+        // `driver_slimevr`: reversed object field packing, `tx_id = 0` present in vtable
+        // (`uint32 = null`), default-elided scalars (`charging = false` omitted from vtable),
+        // and inline `Quat` (x,y,z,w) + `Vec3f` (x,y,z) structs on `UpdateTrackerPosition`.
+        struct RawFb(Vec<u8>);
+        impl RawFb {
+            fn align(&mut self, align: usize) {
+                while !self.0.len().is_multiple_of(align) {
+                    self.0.push(0);
+                }
+            }
+            fn push_bytes(&mut self, data: &[u8]) {
+                self.0.extend_from_slice(data);
+            }
+            fn push_u16(&mut self, v: u16) {
+                self.push_bytes(&v.to_le_bytes());
+            }
+            fn push_i32(&mut self, v: i32) {
+                self.push_bytes(&v.to_le_bytes());
+            }
+            fn push_u32(&mut self, v: u32) {
+                self.push_bytes(&v.to_le_bytes());
+            }
+            fn push_f32(&mut self, v: f32) {
+                self.push_bytes(&v.to_le_bytes());
+            }
+        }
+
+        let write_str = |fb: &mut RawFb, s: &str| -> usize {
+            fb.align(4);
+            let at = fb.0.len();
+            fb.push_u32(s.len() as u32);
+            fb.push_bytes(s.as_bytes());
+            fb.0.push(0);
+            fb.align(4);
+            at
+        };
+
+        // Headers precede their union targets for forward uoffsets:
+        // UpdateTrackerPosition uses C++ reverse-packed object layout (`linear_velocity` at +8,
+        // `angular_velocity` at +20, `position` at +32, `rotation` at +44, `tracker_id` at +60).
+        let mut wire = RawFb(vec![0; 4]);
+        let vt_b = wire.0.len();
+        for v in [10u16, 8, 0, 0, 4] {
+            wire.push_u16(v);
+        }
+        wire.align(4);
+        let root_pos = wire.0.len();
+        wire.push_i32((root_pos - vt_b) as i32);
+        let vec_ref_at = wire.0.len();
+        wire.push_u32(0);
+
+        let vt1 = wire.0.len();
+        for v in [12u16, 16, 4, 0, 8, 12] {
+            wire.push_u16(v);
+        }
+        let vt2 = wire.0.len();
+        for v in [12u16, 12, 0, 0, 4, 8] {
+            wire.push_u16(v);
+        }
+        let vt3 = wire.0.len();
+        for v in [12u16, 20, 8, 12, 16, 4] {
+            wire.push_u16(v);
+        }
+        let vt4 = wire.0.len();
+        for v in [8u16, 8, 4, 6] {
+            wire.push_u16(v);
+        }
+        wire.align(4);
+
+        let vec_pos = wire.0.len();
+        wire.push_u32(3);
+        let elem0 = wire.0.len();
+        wire.push_u32(0);
+        let elem1 = wire.0.len();
+        wire.push_u32(0);
+        let elem2 = wire.0.len();
+        wire.push_u32(0);
+
+        // Header 0: tx_id = Some(0), kind = 4 (AddTrackerRequest)
+        let h0 = wire.0.len();
+        wire.push_i32((h0 - vt1) as i32);
+        wire.push_u32(0); // tx_id = 0!
+        wire.0.extend_from_slice(&[4, 0, 0, 0]);
+        let h0_msg = wire.0.len();
+        wire.push_u32(0);
+
+        // Header 1: tx_id = None, kind = 7 (UpdateTrackerBattery)
+        let h1 = wire.0.len();
+        wire.push_i32((h1 - vt2) as i32);
+        wire.0.extend_from_slice(&[7, 0, 0, 0]);
+        let h1_msg = wire.0.len();
+        wire.push_u32(0);
+
+        // Header 2: tx_id = None, kind = 8 (UpdateTrackerPosition)
+        let h2 = wire.0.len();
+        wire.push_i32((h2 - vt2) as i32);
+        wire.0.extend_from_slice(&[8, 0, 0, 0]);
+        let h2_msg = wire.0.len();
+        wire.push_u32(0);
+
+        // Payloads
+        let p0 = wire.0.len();
+        wire.push_i32((p0 - vt3) as i32);
+        wire.0.extend_from_slice(&[1, 0, 0, 0]);
+        let p0_hw = wire.0.len();
+        wire.push_u32(0);
+        let p0_name = wire.0.len();
+        wire.push_u32(0);
+        let p0_mfr = wire.0.len();
+        wire.push_u32(0);
+        let ws_hw = write_str(&mut wire, "1PASH5D1P17365");
+        let ws_name = write_str(&mut wire, "Meta Quest 3");
+        let ws_mfr = write_str(&mut wire, "Oculus");
+
+        let p1 = wire.0.len();
+        wire.push_i32((p1 - vt4) as i32);
+        wire.push_u16(3);
+        wire.0.extend_from_slice(&[97, 0]);
+
+        let p2 = wire.0.len();
+        let p2_soffset = wire.0.len();
+        wire.push_i32(0);
+        for f in [0.01f32, -0.02, 0.03, -0.5, 0.25, 1.5, 1.25, 1.62, -0.45, 0.1, -0.2, 0.3, 0.9] {
+            wire.push_f32(f);
+        }
+        wire.push_u16(3);
+        wire.push_u16(0);
+        // Place `vt5` after `p2` (`soffset < 0`) to exercise C++ FlatBufferBuilder vtable order too.
+        let vt5 = wire.0.len();
+        for v in [14u16, 60, 56, 40, 28, 16, 4] {
+            wire.push_u16(v);
+        }
+        wire.align(4);
+        wire.0[p2_soffset..p2_soffset + 4]
+            .copy_from_slice(&(-((vt5 - p2) as i32)).to_le_bytes());
+
+        let patch = |buf: &mut [u8], at: usize, to: usize| {
+            buf[at..at + 4].copy_from_slice(&((to - at) as u32).to_le_bytes());
+        };
+        patch(&mut wire.0, 0, root_pos);
+        patch(&mut wire.0, vec_ref_at, vec_pos);
+        patch(&mut wire.0, elem0, h0);
+        patch(&mut wire.0, elem1, h1);
+        patch(&mut wire.0, elem2, h2);
+        patch(&mut wire.0, h0_msg, p0);
+        patch(&mut wire.0, h1_msg, p1);
+        patch(&mut wire.0, h2_msg, p2);
+        patch(&mut wire.0, p0_hw, ws_hw);
+        patch(&mut wire.0, p0_name, ws_name);
+        patch(&mut wire.0, p0_mfr, ws_mfr);
+
+        let decoded = decode_requests(&wire.0).unwrap();
+        assert_eq!(
+            decoded.driver,
+            [
+                DriverIncoming {
+                    tx_id: Some(0),
+                    message: DriverRequest::AddTrackerRequest {
+                        hardware_identifier: "1PASH5D1P17365",
+                        display_name: Some("Meta Quest 3"),
+                        manufacturer: Some("Oculus"),
+                        body_part: 1,
+                    },
+                },
+                DriverIncoming {
+                    tx_id: None,
+                    message: DriverRequest::UpdateTrackerBattery {
+                        tracker_id: 3,
+                        battery_level: 97,
+                        charging: false,
+                    },
+                },
+                DriverIncoming {
+                    tx_id: None,
+                    message: DriverRequest::UpdateTrackerPosition {
+                        tracker_id: 3,
+                        rotation: Some([0.1, -0.2, 0.3, 0.9]),
+                        position: Some([1.25, 1.62, -0.45]),
+                        angular_velocity: Some([-0.5, 0.25, 1.5]),
+                        linear_velocity: Some([0.01, -0.02, 0.03]),
+                    },
+                },
+            ]
+        );
+    }
 }
