@@ -13,13 +13,16 @@ export interface BodyFigureSelectorProps {
   partWarnings?: Readonly<Partial<Record<Bone, string>>>;
   requiredRoles?: ReadonlySet<Bone>;
   isTargeting?: boolean;
+  draggingKey?: TrackerKeyId | null;
   selected?: Bone | null;
   disabled?: boolean;
   wide?: boolean;
   mirror: boolean;
   showAll?: boolean;
   canResetAssignments?: boolean;
+  canUndo?: boolean;
   onResetAssignments?: () => void;
+  onUndo?: () => void;
   onMirrorChange: (event: { mirror: boolean }) => void;
   onSelect: (event: { bone: Bone }) => void;
   onDragAssignedStart?: (key: TrackerKeyId) => void;
@@ -112,6 +115,7 @@ function SlotCard(props: {
   t: Translate;
   trackerName?: string;
   trackerKey?: TrackerKeyId;
+  draggingKey?: TrackerKeyId | null;
   velocityFor?: (key: TrackerKeyId) => number;
   warning?: string;
   required?: boolean;
@@ -131,21 +135,24 @@ function SlotCard(props: {
   const canDrag = () => Boolean(
     props.wide && !props.disabled && props.trackerKey && props.onDragAssignedStart && props.onDragAssignedEnd,
   );
+  const isBeingDragged = () => Boolean(props.trackerKey && props.draggingKey === props.trackerKey);
   const glow = computed(() => {
     const key = props.trackerKey;
     if (!key || !props.velocityFor) return undefined;
     return trackerGlowStyle(props.velocityFor(key));
   });
 
-  const borderClass = () => {
+  const surfaceClass = () => {
     if (props.selected) return "border-ring bg-primary/20";
-    if (props.required) return "border-warning bg-warning/10";
-    if (props.isTargeting && !props.trackerName) return "border-primary/50 bg-secondary/70";
-    return "border-border bg-card/90";
+    if (props.required) return "border-warning/80 bg-warning/10";
+    if (props.isTargeting && !props.trackerName) return "border-primary/40 bg-secondary/45";
+    if (props.trackerName) return "border-border/50 bg-card/85 hover:bg-secondary/60";
+    return "border-transparent bg-card/50 hover:bg-secondary/60";
   };
 
   return (
     <View
+      class={isBeingDragged() ? "opacity-40" : undefined}
       ref={(ref) => {
         unregister?.();
         unregister = ref ? props.registerDropTarget?.(props.bone, ref) : undefined;
@@ -170,33 +177,32 @@ function SlotCard(props: {
         onPress={props.onSelect}
         selected={props.selected}
         disabled={props.disabled}
-        variant="secondary"
+        variant="ghost"
         size="sm"
         tooltip={props.warning ? <Tooltip label={props.warning} /> : undefined}
         accessibilityLabel={props.trackerName ? `${boneLabel(props.t, props.bone)}: ${props.trackerName}` : boneLabel(props.t, props.bone)}
-        class={`h-auto min-h-12 w-full flex-col items-stretch gap-1 rounded-lg border px-2.5 py-1.5 ${borderClass()}`}
-        style={glow()}
+        class={`h-auto min-h-12 w-full flex-col items-stretch gap-1 rounded-lg border px-2.5 py-1.5 ${surfaceClass()}`}
       >
         <View class={`flex-row items-center gap-1 ${props.align === "right" ? "justify-end" : "justify-start"}`}>
           <If when={props.warning}>
             <Icon name="alert-triangle" size={13} tone="warning" />
           </If>
-          <Text class={`truncate text-xs font-semibold text-foreground ${props.align === "right" ? "text-right" : "text-left"}`}>
+          <Text class={`truncate text-xs font-semibold leading-tight text-foreground ${props.align === "right" ? "text-right" : "text-left"}`}>
             {boneLabel(props.t, props.bone)}
           </Text>
         </View>
         <If when={props.trackerName} else={(
-          <Text class={`text-xs text-muted-foreground ${props.align === "right" ? "text-right" : "text-left"}`}>
+          <Text class={`text-xs leading-tight text-muted-foreground ${props.align === "right" ? "text-right" : "text-left"}`}>
             {props.t("body_part-NONE")}
           </Text>
         )}>
           {(name) => (
             <View
-              class={`flex-row items-center gap-1.5 rounded bg-background/80 px-1.5 py-0.5 ${props.align === "right" ? "self-end" : "self-start"}`}
+              class={`flex-row items-center gap-1.5 rounded-md border border-border/50 bg-background/90 px-2 py-1 ${props.align === "right" ? "self-end" : "self-start"}`}
               style={glow()}
             >
               <Icon name="tracker" size={12} tone="primary" />
-              <Text class="truncate text-xs font-medium text-foreground">{name()}</Text>
+              <Text class="truncate text-xs font-medium leading-none text-foreground">{name()}</Text>
             </View>
           )}
         </If>
@@ -347,6 +353,7 @@ function BodyDiagram(props: BodyFigureSelectorProps) {
                 t={props.t}
                 trackerName={props.tName?.(slot().bone)}
                 trackerKey={props.slotTrackerKey?.(slot().bone)}
+                draggingKey={props.draggingKey}
                 velocityFor={props.velocityFor}
                 warning={props.partWarnings?.[slot().bone]}
                 required={props.requiredRoles?.has(slot().bone)}
@@ -371,6 +378,7 @@ function BodyDiagram(props: BodyFigureSelectorProps) {
                 t={props.t}
                 trackerName={props.tName?.(slot().bone)}
                 trackerKey={props.slotTrackerKey?.(slot().bone)}
+                draggingKey={props.draggingKey}
                 velocityFor={props.velocityFor}
                 warning={props.partWarnings?.[slot().bone]}
                 required={props.requiredRoles?.has(slot().bone)}
@@ -711,16 +719,29 @@ export function BodyFigureSelector(props: BodyFigureSelectorProps) {
             </View>
           </Button>
         </If>
-        <If when={props.onResetAssignments}>
-          <Button
-            size="sm"
-            variant="secondary"
-            class="shrink-0"
-            label={props.t("onboarding-assign_trackers-reset_assignments")}
-            disabled={props.disabled || !props.canResetAssignments}
-            onPress={props.onResetAssignments}
-          />
-        </If>
+        <View class="shrink-0 flex-row items-center gap-2">
+          <If when={props.onUndo && props.canUndo}>
+            <Button
+              size="sm"
+              variant="secondary"
+              icon="arrow-left"
+              class="shrink-0"
+              label={props.t("onboarding-assign_trackers-undo")}
+              disabled={props.disabled}
+              onPress={props.onUndo}
+            />
+          </If>
+          <If when={props.onResetAssignments}>
+            <Button
+              size="sm"
+              variant="secondary"
+              class="shrink-0"
+              label={props.t("onboarding-assign_trackers-reset_assignments")}
+              disabled={props.disabled || !props.canResetAssignments}
+              onPress={props.onResetAssignments}
+            />
+          </If>
+        </View>
       </View>
       <If when={tab() === "body"}>
         <BodyDiagram {...props} />

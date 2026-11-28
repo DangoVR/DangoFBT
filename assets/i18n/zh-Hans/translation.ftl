@@ -2253,3 +2253,6 @@ tracker-settings-model_preview-hide = 隐藏
 tracker-settings-model_preview-show = 显示 3D 预览
 widget-skeleton_visualizer-pause = 暂停
 widget-skeleton_visualizer-resume = 继续
+onboarding-assign_trackers-undo = 撤销
+onboarding-assign_trackers-reset_confirm_count = 将取消全部 { $count } 个已分配追踪器的绑定，重置后可随时点击“撤销”恢复。
+onboarding-assign_trackers-reset_undone = 已恢复上一次分配。

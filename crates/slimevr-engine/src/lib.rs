@@ -62,6 +62,12 @@ pub struct CalibrationStatusSnapshot {
     /// Active, assigned UDP/HID trackers, indexed by `Bone::index()`.
     pub tracked_physical_bones: u64,
     pub stay_aligned_recording: Option<StayAlignedRecordingState>,
+    pub stay_aligned_detected_pose: Option<StayAlignedPreset>,
+    /// Bitmask of missing Stay Aligned tracker groups:
+    /// bit 0 = UpperBody, 1 = LeftUpperLeg, 2 = RightUpperLeg, 3 = LeftLowerLeg, 4 = RightLowerLeg.
+    pub stay_aligned_missing_parts: u8,
+    /// Monotonic tap/button setup-mode event `(seq, tracker_key)`.
+    pub last_tap_setup: Option<(u64, slimevr_domain::TrackerKey)>,
 }
 
 /// Inputs admitted to the engine's single ordered world timeline.

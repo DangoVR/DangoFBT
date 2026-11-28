@@ -285,6 +285,10 @@ impl World {
                 }
                 Ok(Change::Transient)
             }
+            Command::SetTapSetupMode(enabled) => {
+                self.tap_detector.set_setup_mode(*enabled);
+                Ok(Change::Transient)
+            }
             Command::SwitchSettingsProfile(id) => {
                 if self.global.selected_settings_profile == id.as_ref() {
                     return Ok(Change::None);
@@ -867,6 +871,21 @@ impl World {
         sink: &mut impl EngineSink,
     ) {
         let mut save = self.advance_recording(at, sink);
+        if let Some(kind) = self.tap_detector.take_due_reset(at) {
+            let reset = match kind {
+                super::tap_detection::TapResetKind::Yaw => ResetKind::Yaw,
+                super::tap_detection::TapResetKind::Full => ResetKind::Full,
+                super::tap_detection::TapResetKind::Mounting => {
+                    match self.settings.mounting_method() {
+                        slimevr_state::MountingMethod::Step => ResetKind::MountingStep,
+                        _ => ResetKind::MountingPose { parts: None },
+                    }
+                }
+            };
+            if let Ok(Change::Persistent) = self.reset(at, &reset, solver) {
+                save = true;
+            }
+        }
         if self.resets.lifecycle() == ResetLifecycle::Running {
             self.prepare_resets();
             self.resets.advance(at, &mut self.reset_scratch);

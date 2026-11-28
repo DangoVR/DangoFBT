@@ -290,6 +290,9 @@ enum WireCommand {
     StopBvhRecording,
     StartHeightCalibration,
     RecenterMocap,
+    SetTapSetupMode {
+        enabled: bool,
+    },
     StayAlignedRecordPose {
         #[serde(with = "StayAlignedPresetDef")]
         pose: StayAlignedPreset,
@@ -321,6 +324,7 @@ fn parse_command(value: JsonValue) -> Result<Command, String> {
         WireCommand::StopBvhRecording => Command::StopBvhRecording,
         WireCommand::StartHeightCalibration => Command::StartHeightCalibration,
         WireCommand::RecenterMocap => Command::RecenterMocap,
+        WireCommand::SetTapSetupMode { enabled } => Command::SetTapSetupMode(enabled),
         WireCommand::StayAlignedRecordPose { pose } => Command::StayAlignedRecordPose { pose },
     })
 }
@@ -1586,18 +1590,21 @@ impl SlimeEngineSession {
             };
             poses.insert(stay_aligned_preset_wire(preset).to_owned(), entry);
         }
-        let recording = self
+        let cal = self
             .overview
             .borrow()
             .bridge
             .engine()
-            .and_then(|engine| engine.calibration_status().stay_aligned_recording)
+            .map(|engine| engine.calibration_status());
+        let recording = cal
+            .as_ref()
+            .and_then(|status| status.stay_aligned_recording.as_ref())
             .map(|rec| {
-                let (phase, message) = match rec.phase {
+                let (phase, message) = match &rec.phase {
                     StayAlignedRecordingPhase::Running => ("running", None),
                     StayAlignedRecordingPhase::Completed => ("completed", None),
                     StayAlignedRecordingPhase::Cancelled => ("cancelled", None),
-                    StayAlignedRecordingPhase::Failed(msg) => ("failed", msg),
+                    StayAlignedRecordingPhase::Failed(msg) => ("failed", msg.as_deref()),
                 };
                 let mut obj = Map::new();
                 obj.insert("id".into(), rec.id.into());
@@ -1608,11 +1615,52 @@ impl SlimeEngineSession {
                 }
                 JsonValue::Object(obj)
             });
+        let detected_pose = cal
+            .as_ref()
+            .and_then(|status| status.stay_aligned_detected_pose)
+            .map(stay_aligned_preset_wire);
+        let missing_mask = cal.as_ref().map_or(0, |status| status.stay_aligned_missing_parts);
+        let mut missing_parts = Vec::new();
+        for (bit, name) in [
+            (0_u8, "UPPER_BODY"),
+            (1, "LEFT_UPPER_LEG"),
+            (2, "RIGHT_UPPER_LEG"),
+            (3, "LEFT_LOWER_LEG"),
+            (4, "RIGHT_LOWER_LEG"),
+        ] {
+            if (missing_mask & (1 << bit)) != 0 {
+                missing_parts.push(JsonValue::String(name.to_owned()));
+            }
+        }
         wire_object([
             ("enabled", enabled.into()),
             ("poses", JsonValue::Object(poses)),
             ("recording", recording.into()),
+            ("detectedPose", detected_pose.into()),
+            ("missingParts", JsonValue::Array(missing_parts)),
         ])
+    }
+
+    /// Enables or disables tap/button setup mode for Assign Trackers.
+    pub fn set_tap_setup_mode(&mut self, enabled: bool) -> Result<(), String> {
+        self.run_command(Command::SetTapSetupMode(enabled))
+    }
+
+    /// Returns the latest tap/button setup-mode trigger `{ seq, key }` or `null`.
+    pub fn poll_tap_setup(&self) -> JsonValue {
+        let Some((seq, key)) = self
+            .overview
+            .borrow()
+            .bridge
+            .engine()
+            .and_then(|engine| engine.calibration_status().last_tap_setup)
+        else {
+            return JsonValue::Null;
+        };
+        json!({
+            "seq": seq,
+            "key": { "slot": key.slot, "generation": key.generation.get() }
+        })
     }
 
     /// Toggles Stay Aligned globally and returns the updated Stay Aligned state.

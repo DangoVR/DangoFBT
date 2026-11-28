@@ -27,10 +27,14 @@ export type StayAlignedRecording = {
   | { readonly phase: "failed"; readonly message?: string }
 );
 
+export type StayAlignedPosition = StayAlignedPreset | "Kneeling";
+
 export interface StayAlignedUiState {
   readonly enabled: boolean;
   readonly poses: Readonly<Partial<Record<StayAlignedPreset, StayAlignedPoseState>>>;
   readonly recording: StayAlignedRecording | null;
+  readonly detectedPose?: StayAlignedPosition | null;
+  readonly missingParts?: readonly string[];
 }
 
 export type StayAlignedUpdate =

@@ -507,6 +507,14 @@ export function App(props: AppProps) {
             alonePage={handoff.alonePage}
             trackerDetails={homeTrackerDetails}
             dongleNames={dongleNames()}
+            setTapSetupMode={nativeHandle ? (enabled) => { void nativeHandle.session.setTapSetupMode(enabled); } : undefined}
+            pollTapSetup={nativeHandle ? () => {
+              const raw = nativeHandle.session.pollTapSetup() as { seq?: number; key?: { slot?: number; generation?: number } } | null;
+              if (raw && typeof raw.seq === "number" && raw.key && typeof raw.key.slot === "number" && typeof raw.key.generation === "number") {
+                return { seq: raw.seq, key: { slot: raw.key.slot, generation: raw.key.generation } };
+              }
+              return null;
+            } : undefined}
             onAssigned={() => audio.playTapSetupCue()}
           />
         );

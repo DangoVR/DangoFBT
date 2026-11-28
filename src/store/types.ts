@@ -193,6 +193,7 @@ export type EngineCommand =
   | { readonly kind: "StopBvhRecording" }
   | { readonly kind: "StartHeightCalibration" }
   | { readonly kind: "RecenterMocap" }
+  | { readonly kind: "SetTapSetupMode"; readonly enabled: boolean }
   | { readonly kind: "StayAlignedRecordPose"; readonly pose: StayAlignedPreset };
 
 export type CommandReceipt =

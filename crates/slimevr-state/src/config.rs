@@ -252,6 +252,71 @@ impl MountingMethod {
     }
 }
 
+/// How a tracker-mounted action (yaw/full/mounting reset) can be triggered.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum TrackerActionMethod {
+    Tap,
+    Button,
+    #[default]
+    Both,
+}
+
+impl TrackerActionMethod {
+    fn from_name(name: &str) -> Self {
+        match name.to_ascii_uppercase().as_str() {
+            "TAP" => Self::Tap,
+            "BUTTON" => Self::Button,
+            _ => Self::Both,
+        }
+    }
+
+    pub const fn allows_tap(self) -> bool {
+        matches!(self, Self::Tap | Self::Both)
+    }
+
+    pub const fn allows_button(self) -> bool {
+        matches!(self, Self::Button | Self::Both)
+    }
+}
+
+/// One configured tap/button tracker reset action.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TrackerActionEntry {
+    pub enabled: bool,
+    pub delay_secs: f32,
+    pub body_part: Option<Bone>,
+    pub method: TrackerActionMethod,
+    pub taps: u8,
+}
+
+/// Live tracker action (tap/button reset) settings for the active profile.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TrackerActionConfig {
+    pub yaw: TrackerActionEntry,
+    pub full: TrackerActionEntry,
+    pub mounting: TrackerActionEntry,
+    pub taps_trackers_over_threshold: usize,
+}
+
+const TAP_BODY_PART_CHOICES: &[&str] = &[
+    "NONE",
+    "UPPER_CHEST",
+    "LOWER_CHEST",
+    "UPPER_WAIST",
+    "LOWER_WAIST",
+    "HIP",
+    "LEFT_UPPER_ARM",
+    "RIGHT_UPPER_ARM",
+    "LEFT_UPPER_LEG",
+    "RIGHT_UPPER_LEG",
+    "LEFT_LOWER_LEG",
+    "RIGHT_LOWER_LEG",
+    "LEFT_FOOT",
+    "RIGHT_FOOT",
+];
+
+const TAP_METHOD_CHOICES: &[&str] = &["BOTH", "TAP", "BUTTON"];
+
 // Keep the on-disk settings fields together. The private tree retains fields that do not
 // yet need runtime access as well as new fields written by newer servers.
 const SETTINGS_DEFAULTS: &str = r#"{
@@ -476,14 +541,59 @@ const UI_FIELDS: &[(&str, &str, UiField)] = {
             Flag,
         ),
         (
+            "tapYawResetBodyPart",
+            "trackerActionConfig.yawResetAction.bodyPart",
+            Choice(TAP_BODY_PART_CHOICES),
+        ),
+        (
+            "tapYawResetMethod",
+            "trackerActionConfig.yawResetAction.method",
+            Choice(TAP_METHOD_CHOICES),
+        ),
+        (
+            "tapYawResetTaps",
+            "trackerActionConfig.yawResetAction.taps",
+            Integer(2, 10),
+        ),
+        (
             "tapFullReset",
             "trackerActionConfig.fullResetAction.enabled",
             Flag,
         ),
         (
+            "tapFullResetBodyPart",
+            "trackerActionConfig.fullResetAction.bodyPart",
+            Choice(TAP_BODY_PART_CHOICES),
+        ),
+        (
+            "tapFullResetMethod",
+            "trackerActionConfig.fullResetAction.method",
+            Choice(TAP_METHOD_CHOICES),
+        ),
+        (
+            "tapFullResetTaps",
+            "trackerActionConfig.fullResetAction.taps",
+            Integer(2, 10),
+        ),
+        (
             "tapMountingReset",
             "trackerActionConfig.mountingResetAction.enabled",
             Flag,
+        ),
+        (
+            "tapMountingResetBodyPart",
+            "trackerActionConfig.mountingResetAction.bodyPart",
+            Choice(TAP_BODY_PART_CHOICES),
+        ),
+        (
+            "tapMountingResetMethod",
+            "trackerActionConfig.mountingResetAction.method",
+            Choice(TAP_METHOD_CHOICES),
+        ),
+        (
+            "tapMountingResetTaps",
+            "trackerActionConfig.mountingResetAction.taps",
+            Integer(2, 10),
         ),
         (
             "tapTrackerThreshold",
@@ -618,6 +728,55 @@ impl SettingsProfile {
         self.field("trackersConfig", "timeoutDelay")
             .as_f32()
             .expect("validated UDP timeout")
+    }
+
+    pub fn tracker_action_config(&self) -> TrackerActionConfig {
+        let entry = |section_key: &str, default_delay: f32, default_taps: u8| {
+            let section = self
+                .field("trackerActionConfig", section_key)
+                .as_object()
+                .expect("validated tracker action entry");
+            let enabled = section
+                .get("enabled")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let delay_secs = section
+                .get("delay")
+                .and_then(Value::as_f32)
+                .unwrap_or(default_delay)
+                .clamp(0.0, 60.0);
+            let body_part = section
+                .get("bodyPart")
+                .and_then(Value::as_str)
+                .and_then(parse_bone);
+            let method = section
+                .get("method")
+                .and_then(Value::as_str)
+                .map(TrackerActionMethod::from_name)
+                .unwrap_or(TrackerActionMethod::Both);
+            let taps = section
+                .get("taps")
+                .and_then(Value::as_i32)
+                .map_or(default_taps, |n| n.clamp(2, 10) as u8);
+            TrackerActionEntry {
+                enabled,
+                delay_secs,
+                body_part,
+                method,
+                taps,
+            }
+        };
+        let threshold = self
+            .field("trackerActionConfig", "tapsTrackersOverThreshold")
+            .as_i32()
+            .unwrap_or(1)
+            .clamp(1, 20) as usize;
+        TrackerActionConfig {
+            yaw: entry("yawResetAction", 0.2, 2),
+            full: entry("fullResetAction", 1.4, 3),
+            mounting: entry("mountingResetAction", 1.0, 3),
+            taps_trackers_over_threshold: threshold,
+        }
     }
 
     /// Iterates the UI fields of this profile without serializing the settings document.

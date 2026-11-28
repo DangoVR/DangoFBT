@@ -2220,4 +2220,7 @@ tracker-settings-model_preview-hide = Hide
 tracker-settings-model_preview-show = Show 3D preview
 widget-skeleton_visualizer-pause = Pause
 widget-skeleton_visualizer-resume = Resume
+onboarding-assign_trackers-undo = Undo
+onboarding-assign_trackers-reset_confirm_count = All { $count } assigned trackers will be unassigned. You can undo this immediately after.
+onboarding-assign_trackers-reset_undone = Previous assignments restored.
 

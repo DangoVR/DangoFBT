@@ -111,9 +111,10 @@ function ProfileQuickSwitch(props: ProfileProps) {
         onOpen={() => choices?.focus()}
         popupClass="w-64"
         trigger={(
-          <Button variant="secondary" size="sm" selected={open()} accessibilityLabel={title()} accessibilityHint={active()} class="min-w-0 rounded-full px-3">
-            <Text class="max-w-40 truncate">{active()}</Text>
-            <Icon name="chevron-down" />
+          <Button variant="secondary" size="sm" selected={open()} accessibilityLabel={title()} accessibilityHint={active()} class="h-7 min-w-0 items-center justify-center gap-1.5 rounded-full px-3">
+            <Icon name="sliders" size={13} tone="muted-foreground" />
+            <Text class="max-w-40 truncate text-xs leading-none">{active()}</Text>
+            <Icon name="chevron-down" size={13} tone="muted-foreground" />
           </Button>
         )}
       >
@@ -152,20 +153,20 @@ export function TopBar(props: TopBarProps) {
           <View desktop={{ windowDrag: false }}>
             <Button
               variant="ghost" size="sm" role="link"
-              class="h-8 shrink-0 gap-2 px-1.5"
+              class="h-8 shrink-0 items-center gap-2 px-1.5"
               accessibilityLabel={props.store.t("navbar-home")}
               onPress={() => props.router.navigate("/")}
             >
               <Image src={logo} class="size-7 shrink-0 rounded-md object-contain" accessible={false} />
-              <Text class="truncate font-semibold">SlimeVR</Text>
+              <Text class="truncate text-sm font-semibold leading-none">SlimeVR</Text>
             </Button>
           </View>
           <If when={!props.compact}>
-            <Badge label="v0.1.0-rust" status="ok" class="self-center bg-success/15" />
+            <Badge label="v0.1.0-rust" status="ok" class="h-6 self-center bg-success/15" />
             <If when={props.router.route().startsWith("/settings") && props.localIp}>
               {(ip) => (
-                <View testID="topbar-local-ip" class="rounded-full bg-primary px-2.5 py-0.5">
-                  <Text class="text-xs font-medium tabular-nums text-primary-foreground">{ip()}</Text>
+                <View testID="topbar-local-ip" class="h-6 flex-row items-center justify-center rounded-full bg-primary px-2.5">
+                  <Text class="text-xs font-medium leading-none tabular-nums text-primary-foreground">{ip()}</Text>
                 </View>
               )}
             </If>

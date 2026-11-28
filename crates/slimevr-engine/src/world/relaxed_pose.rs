@@ -256,6 +256,68 @@ impl World {
             foot_angle_in_deg: offset(Bone::LeftFoot, Bone::RightFoot),
         })
     }
+
+    pub(super) fn stay_aligned_missing_parts(&self) -> u8 {
+        let mut mask = 0_u8;
+        if !UPPER
+            .into_iter()
+            .any(|bone| self.orientations[bone.index()].is_some())
+        {
+            mask |= 1 << 0;
+        }
+        for (bit, bone) in LEGS.into_iter().enumerate() {
+            if self.orientations[bone.index()].is_none() {
+                mask |= 1 << (bit + 1);
+            }
+        }
+        mask
+    }
+
+    pub(super) fn detect_stay_aligned_posture(&self) -> Option<StayAlignedPreset> {
+        let leg_facing = [
+            facing(self.orientations[Bone::LeftUpperLeg.index()]?),
+            facing(self.orientations[Bone::RightUpperLeg.index()]?),
+            facing(self.orientations[Bone::LeftLowerLeg.index()]?),
+            facing(self.orientations[Bone::RightLowerLeg.index()]?),
+        ];
+        let upper = || {
+            UPPER
+                .into_iter()
+                .filter_map(|bone| self.orientations[bone.index()].map(facing))
+        };
+        let first = upper().next()?;
+        let upright = first == Facing::Up
+            && upper().all(|dir| matches!(dir, Facing::Up | Facing::FrontUp));
+        let [left_upper, right_upper, left_lower, right_lower] = leg_facing;
+        let shins_up = left_lower == Facing::Up && right_lower == Facing::Up;
+        if upper().all(|dir| dir == Facing::Up) && leg_facing == [Facing::Up; 4] {
+            Some(StayAlignedPreset::Standing)
+        } else if upright
+            && left_upper == Facing::FrontUp
+            && right_upper == Facing::FrontUp
+            && shins_up
+        {
+            Some(StayAlignedPreset::SittingChair)
+        } else if [left_upper, right_upper]
+            .into_iter()
+            .all(|dir| matches!(dir, Facing::Up | Facing::FrontUp))
+            && left_lower == Facing::FrontDown
+            && right_lower == Facing::FrontDown
+        {
+            Some(StayAlignedPreset::Kneeling)
+        } else if (upright || upper().all(|dir| dir == Facing::FrontUp))
+            && [left_upper, right_upper]
+                .into_iter()
+                .all(|dir| matches!(dir, Facing::FrontUp | Facing::Down))
+            && [left_lower, right_lower]
+                .into_iter()
+                .all(|dir| matches!(dir, Facing::FrontUp | Facing::Up))
+        {
+            Some(StayAlignedPreset::FlatGround)
+        } else {
+            None
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

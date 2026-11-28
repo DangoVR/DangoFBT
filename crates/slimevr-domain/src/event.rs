@@ -319,6 +319,7 @@ pub enum Command {
     Reset(ResetKind),
     CancelStepMounting,
     SetPauseTracking(bool),
+    SetTapSetupMode(bool),
     RecenterMocap,
     SwitchSettingsProfile(Box<str>),
     SwitchUserProfile(Box<str>),

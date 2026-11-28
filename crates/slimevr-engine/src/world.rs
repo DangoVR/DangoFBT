@@ -2,6 +2,7 @@
 
 mod commands;
 mod relaxed_pose;
+mod tap_detection;
 
 use std::collections::{BTreeMap, btree_map::Entry};
 use std::num::NonZeroUsize;
@@ -287,6 +288,7 @@ pub(crate) struct World {
     height_in_progress: bool,
     relaxed: RelaxedPoses,
     relaxed_recording: Option<relaxed_pose::Recording>,
+    tap_detector: tap_detection::TapDetector,
 }
 
 impl World {
@@ -344,6 +346,7 @@ impl World {
             height_in_progress: false,
             relaxed: relaxed_pose::configured(snapshot.user()),
             relaxed_recording: None,
+            tap_detector: tap_detection::TapDetector::default(),
         }
     }
 
@@ -583,6 +586,15 @@ impl World {
                 if let Some(key) = self.channel_key(*channel) {
                     self.touch(key, *captured_at);
                     self.sync_status(key, solver);
+                    let bone = self.trackers.get(key).and_then(|row| row.assigned_bone);
+                    let config = self.settings.tracker_action_config();
+                    self.tap_detector.on_button(
+                        key,
+                        captured_at.0,
+                        bone,
+                        config,
+                        self.tracked_physical_bones,
+                    );
                 }
             }
             IngressEvent::ContinuityGap { session, .. } => {
@@ -633,6 +645,7 @@ impl World {
     }
 
     fn detach(&mut self, key: TrackerKey, remove: bool, solver: &mut SkeletonSolver) {
+        self.tap_detector.remove_tracker(key);
         if let Some(input) = self.inputs.remove(&key)
             && let Some(session) = self.sessions.get_mut(&input.channel.session)
         {
@@ -1065,9 +1078,24 @@ impl World {
             None
         };
         let bone = bone.filter(|_| status.active().is_some());
+        let origin = tracker.origin;
         let acceleration = bone
             .and(sample.accel_mps2)
             .map(|value| tracker.world_acceleration(value, self.stay_aligned_enabled));
+        if let Some(raw_accel) = accel_mps2 {
+            let config = self.settings.tracker_action_config();
+            self.tap_detector.on_accel(
+                tap_detection::TapContext {
+                    key,
+                    origin,
+                    bone,
+                    active_bones: self.tracked_physical_bones,
+                },
+                sample.captured_at.0,
+                raw_accel,
+                config,
+            );
+        }
         if status != old_status {
             self.sync_status(key, solver);
         }
@@ -1155,6 +1183,9 @@ impl World {
                 .relaxed_recording
                 .as_ref()
                 .map(relaxed_pose::Recording::snapshot),
+            stay_aligned_detected_pose: self.detect_stay_aligned_posture(),
+            stay_aligned_missing_parts: self.stay_aligned_missing_parts(),
+            last_tap_setup: self.tap_detector.last_setup_tap(),
         }
     }
 

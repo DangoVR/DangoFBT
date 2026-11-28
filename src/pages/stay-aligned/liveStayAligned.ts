@@ -1,6 +1,6 @@
 import { cleanup, computed, effect, signal } from "nsh";
 import type { EngineStore, ProfileEpoch, StayAlignedPreset } from "../../store";
-import type { StayAlignedPoseState, StayAlignedRecording, StayAlignedUiState, StayAlignedUpdate } from "./poses";
+import type { StayAlignedPoseState, StayAlignedPosition, StayAlignedRecording, StayAlignedUiState, StayAlignedUpdate } from "./poses";
 
 export interface NativeStayAlignedAdapter {
   store: Pick<EngineStore, "profileEpoch">;
@@ -55,6 +55,8 @@ function parseRecording(raw: unknown): StayAlignedRecording | null {
   return null;
 }
 
+const ALL_POSES: readonly StayAlignedPosition[] = ["Standing", "SittingChair", "FlatGround", "Kneeling"];
+
 export function parseStayAlignedState(raw: unknown): StayAlignedUiState | null {
   if (!raw || typeof raw !== "object") return null;
   const obj = raw as Record<string, unknown>;
@@ -65,10 +67,16 @@ export function parseStayAlignedState(raw: unknown): StayAlignedUiState | null {
     const parsed = parsePose(rawPoses[pose]);
     if (parsed) poses[pose] = parsed;
   }
+  const detectedPose = ALL_POSES.find((p) => p === obj.detectedPose) ?? null;
+  const missingParts = Array.isArray(obj.missingParts)
+    ? obj.missingParts.filter((entry): entry is string => typeof entry === "string")
+    : [];
   return {
     enabled: obj.enabled,
     poses,
     recording: parseRecording(obj.recording),
+    detectedPose,
+    missingParts,
   };
 }
 

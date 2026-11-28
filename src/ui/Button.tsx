@@ -41,7 +41,7 @@ export function Button(props: ButtonProps) {
         />
       </If>
       <If when={own.label !== undefined}>
-        <Text>{own.label}</Text>
+        <Text class="leading-none">{own.label}</Text>
       </If>
       {own.children}
     </BaseButton>

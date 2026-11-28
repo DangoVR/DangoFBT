@@ -1,4 +1,5 @@
 import { computed, Text, View } from "nsh";
+import { Button, Card, Icon, IconButton, Select, Switch, Tooltip, type IconName } from "../../ui";
 import {
   createSettingsForm,
   SettingNumber,
@@ -7,6 +8,7 @@ import {
   SettingsError,
   SettingsGroup,
   SettingsSectionDivider,
+  type SettingsForm,
   type SettingsFormProps,
 } from "./SettingsControls";
 
@@ -138,42 +140,445 @@ export function TrackersSettings(props: SettingsFormProps) {
   );
 }
 
+const TAP_BODY_PARTS = [
+  "UPPER_CHEST",
+  "LOWER_CHEST",
+  "HIP",
+  "LEFT_UPPER_ARM",
+  "RIGHT_UPPER_ARM",
+  "LEFT_UPPER_LEG",
+  "RIGHT_UPPER_LEG",
+  "LEFT_LOWER_LEG",
+  "RIGHT_LOWER_LEG",
+  "LEFT_FOOT",
+  "RIGHT_FOOT",
+] as const;
+
+const TAP_METHODS = ["BOTH", "TAP", "BUTTON"] as const;
+
+function RadioCard(props: {
+  title: string;
+  description: string;
+  selected: boolean;
+  disabled?: boolean;
+  onSelect: () => void;
+}) {
+  return (
+    <Button
+      variant="ghost"
+      size="sm"
+      disabled={props.disabled}
+      selected={props.selected}
+      onPress={props.onSelect}
+      class={`h-auto flex-1 flex-col items-start justify-start gap-1.5 rounded-xl border p-3.5 text-left ${
+        props.selected
+          ? "border-primary bg-primary/15"
+          : "border-border bg-secondary/40 hover:bg-secondary/70"
+      }`}
+    >
+      <View class="flex-row items-center gap-2">
+        <View
+          class={`size-4 shrink-0 items-center justify-center rounded-full border-2 ${
+            props.selected ? "border-primary" : "border-muted-foreground"
+          }`}
+        >
+          <If when={props.selected}>
+            <View class="size-2 rounded-full bg-primary" />
+          </If>
+        </View>
+        <Text class="text-sm font-semibold leading-tight text-foreground">{props.title}</Text>
+      </View>
+      <Text class="pl-6 text-xs leading-relaxed text-muted-foreground">{props.description}</Text>
+    </Button>
+  );
+}
+
+function StepperControl(props: {
+  value: number;
+  min: number;
+  max: number;
+  step: number;
+  label: string;
+  disabled?: boolean;
+  onChange: (next: number) => void;
+}) {
+  const clamp = (v: number) => Math.min(props.max, Math.max(props.min, Number(v.toFixed(2))));
+  return (
+    <View class={`h-8 flex-row items-center justify-between rounded-lg border border-border bg-secondary/60 px-1 ${props.disabled ? "opacity-50" : ""}`}>
+      <IconButton
+        size="sm"
+        icon="minus"
+        accessibilityLabel={`Decrease ${props.label}`}
+        disabled={props.disabled || props.value <= props.min}
+        onPress={() => props.onChange(clamp(props.value - props.step))}
+      />
+      <Text class="px-1.5 text-xs font-medium leading-none tabular-nums text-foreground">{props.label}</Text>
+      <IconButton
+        size="sm"
+        icon="plus"
+        accessibilityLabel={`Increase ${props.label}`}
+        disabled={props.disabled || props.value >= props.max}
+        onPress={() => props.onChange(clamp(props.value + props.step))}
+      />
+    </View>
+  );
+}
+
+interface ActionRowSpec {
+  readonly id: "yawReset" | "fullReset" | "mountingReset";
+  readonly icon: IconName;
+  readonly enabledKey: "tapYawReset" | "tapFullReset" | "tapMountingReset";
+  readonly bodyPartKey: "tapYawResetBodyPart" | "tapFullResetBodyPart" | "tapMountingResetBodyPart";
+  readonly methodKey: "tapYawResetMethod" | "tapFullResetMethod" | "tapMountingResetMethod";
+  readonly tapsKey: "tapYawResetTaps" | "tapFullResetTaps" | "tapMountingResetTaps";
+  readonly delayKey: "yawResetDelaySeconds" | "fullResetDelaySeconds" | "mountingResetDelaySeconds";
+  readonly defaults: {
+    readonly enabled: boolean;
+    readonly bodyPart: string;
+    readonly method: "BOTH" | "TAP" | "BUTTON";
+    readonly taps: number;
+    readonly delay: number;
+  };
+}
+
+const ACTION_ROWS: readonly ActionRowSpec[] = [
+  {
+    id: "yawReset",
+    icon: "reset",
+    enabledKey: "tapYawReset",
+    bodyPartKey: "tapYawResetBodyPart",
+    methodKey: "tapYawResetMethod",
+    tapsKey: "tapYawResetTaps",
+    delayKey: "yawResetDelaySeconds",
+    defaults: { enabled: true, bodyPart: "UPPER_CHEST", method: "BOTH", taps: 2, delay: 0.2 },
+  },
+  {
+    id: "fullReset",
+    icon: "activity",
+    enabledKey: "tapFullReset",
+    bodyPartKey: "tapFullResetBodyPart",
+    methodKey: "tapFullResetMethod",
+    tapsKey: "tapFullResetTaps",
+    delayKey: "fullResetDelaySeconds",
+    defaults: { enabled: true, bodyPart: "LEFT_UPPER_LEG", method: "BOTH", taps: 3, delay: 1.4 },
+  },
+  {
+    id: "mountingReset",
+    icon: "sliders",
+    enabledKey: "tapMountingReset",
+    bodyPartKey: "tapMountingResetBodyPart",
+    methodKey: "tapMountingResetMethod",
+    tapsKey: "tapMountingResetTaps",
+    delayKey: "mountingResetDelaySeconds",
+    defaults: { enabled: true, bodyPart: "RIGHT_UPPER_LEG", method: "BOTH", taps: 3, delay: 1.0 },
+  },
+];
+
+function TrackerActionRow(props: {
+  form: SettingsForm;
+  spec: ActionRowSpec;
+  t: SettingsFormProps["store"]["t"];
+  bodyPartItems: { value: string; title: string }[];
+  methodItems: { value: string; title: string }[];
+  divider: boolean;
+}) {
+  const s = props.spec;
+  const enabled = () => props.form.value(s.enabledKey) ?? s.defaults.enabled;
+  const bodyPart = () => props.form.value(s.bodyPartKey) ?? s.defaults.bodyPart;
+  const method = () => props.form.value(s.methodKey) ?? s.defaults.method;
+  const taps = () => Math.round(props.form.value(s.tapsKey) ?? s.defaults.taps);
+  const delay = () => Number((props.form.value(s.delayKey) ?? s.defaults.delay).toFixed(2));
+  const modified = () =>
+    enabled() !== s.defaults.enabled
+    || bodyPart() !== s.defaults.bodyPart
+    || method() !== s.defaults.method
+    || taps() !== s.defaults.taps
+    || Math.abs(delay() - s.defaults.delay) > 0.01;
+
+  const resetRow = () => {
+    props.form.set(s.enabledKey, s.defaults.enabled);
+    props.form.set(s.bodyPartKey, s.defaults.bodyPart);
+    props.form.set(s.methodKey, s.defaults.method);
+    props.form.set(s.tapsKey, s.defaults.taps);
+    props.form.set(s.delayKey, s.defaults.delay);
+  };
+
+  return (
+    <View class={`flex-row flex-wrap items-center gap-2 py-3 ${props.divider ? "border-t border-border" : ""}`}>
+      <View class="w-52 shrink-0 flex-row items-center gap-2">
+        <IconButton
+          size="sm"
+          icon="reset"
+          disabled={!modified() || props.form.disabled(s.enabledKey)}
+          class={modified() ? "opacity-90" : "opacity-25"}
+          accessibilityLabel={props.form.resetLabel()}
+          tooltip={<Tooltip label={props.form.resetLabel()} />}
+          onPress={resetRow}
+        />
+        <Switch
+          size="sm"
+          accessibilityLabel={props.t(`settings-general-gesture_control-${s.id}-name`)}
+          checked={enabled()}
+          disabled={props.form.disabled(s.enabledKey)}
+          onChange={(event) => props.form.set(s.enabledKey, event.checked)}
+        />
+        <Icon name={s.icon} size={15} tone="foreground" />
+        <Text class="min-w-0 flex-1 truncate text-sm font-semibold text-foreground">
+          {props.t(`settings-general-gesture_control-${s.id}-name`)}
+        </Text>
+      </View>
+      <View class={`min-w-36 flex-1 ${!enabled() ? "opacity-50" : ""}`}>
+        <Select
+          size="sm"
+          accessibilityLabel={props.t("settings-general-gesture_control-column-tracker")}
+          items={props.bodyPartItems}
+          value={bodyPart()}
+          disabled={!enabled() || props.form.disabled(s.bodyPartKey)}
+          onChange={({ value }) => { if (value) props.form.set(s.bodyPartKey, value); }}
+        />
+      </View>
+      <View class={`w-28 shrink-0 ${!enabled() ? "opacity-50" : ""}`}>
+        <Select
+          size="sm"
+          accessibilityLabel={props.t("settings-general-gesture_control-column-method")}
+          items={props.methodItems}
+          value={method()}
+          disabled={!enabled() || props.form.disabled(s.methodKey)}
+          onChange={({ value }) => {
+            if (value === "BOTH" || value === "TAP" || value === "BUTTON") {
+              props.form.set(s.methodKey, value);
+            }
+          }}
+        />
+      </View>
+      <View class="w-32 shrink-0">
+        <StepperControl
+          value={taps()}
+          min={2}
+          max={10}
+          step={1}
+          label={props.t("settings-general-gesture_control-taps", { amount: taps() })}
+          disabled={!enabled() || method() === "BUTTON" || props.form.disabled(s.tapsKey)}
+          onChange={(next) => props.form.set(s.tapsKey, Math.round(next))}
+        />
+      </View>
+      <View class="w-28 shrink-0">
+        <StepperControl
+          value={delay()}
+          min={0}
+          max={3}
+          step={0.2}
+          label={`${delay()}s`}
+          disabled={!enabled() || props.form.disabled(s.delayKey)}
+          onChange={(next) => props.form.set(s.delayKey, next)}
+        />
+      </View>
+    </View>
+  );
+}
+
 export function ResetsSettings(props: SettingsFormProps) {
   const form = createSettingsForm(props);
-  const poseMounting = () => form.value("mountingMethod") === "pose";
   const t = props.store.t;
-  const mountingMethods = computed(() => [
-    { value: "pose", title: t("mounting_method-pose") },
-    { value: "step", title: t("mounting_method-step") },
-  ] as const);
-  const armPoses = computed(() => [
-    { value: "back", title: t("settings-general-fk_settings-arms_mounting_reset_mode-back") },
-    { value: "forward", title: t("settings-general-fk_settings-arms_mounting_reset_mode-forward") },
-    { value: "side", title: t("settings-general-fk_settings-arms_mounting_reset_mode-t_pose") },
-  ] as const);
+  const mountingMethod = () => form.value("mountingMethod") ?? "unknown";
+  const armsMode = () => form.value("armsMountingResetMode") ?? "back";
+  const poseMounting = () => mountingMethod() === "pose";
+  const threshold = () => Math.round(form.value("tapTrackerThreshold") ?? 1);
   const seconds = (labelKey: string) => t("settings-value-seconds", { label: t(labelKey) });
+
+  const bodyPartItems = computed(() =>
+    TAP_BODY_PARTS.map((code) => ({ value: code, title: t(`body_part-${code}`) })),
+  );
+  const methodItems = computed(() =>
+    TAP_METHODS.map((code) => ({ value: code, title: t(`settings-general-gesture_control-${code}`) })),
+  );
+
   return (
-    <View class="gap-4">
-      <SettingsGroup title={t("settings-resets-delays")} description={t("settings-resets-delays-description")}>
-        <SettingNumber form={form} name="fullResetDelaySeconds" defaultValue={1.4} label={seconds("reset-full")} min={0} max={60} step={0.1} />
-        <SettingNumber form={form} name="yawResetDelaySeconds" defaultValue={0.2} label={seconds("reset-yaw")} min={0} max={60} step={0.1} />
-        <SettingNumber form={form} name="mountingResetDelaySeconds" defaultValue={1.0} label={seconds("reset-mounting")} min={0} max={60} step={0.1} />
-      </SettingsGroup>
-      <SettingsGroup title={t("reset-mounting")}>
-        <SettingSelect form={form} name="mountingMethod" defaultValue="pose" label={t("settings-general-mounting_method")} description={t("settings-general-mounting_method-description")} items={mountingMethods()} />
-        <SettingSelect form={form} name="armsMountingResetMode" defaultValue="back" label={t("settings-general-fk_settings-arms_mounting_reset_mode")} items={armPoses()} disabled={!poseMounting()} />
-        <SettingSwitch form={form} name="resetMountingFeet" defaultValue={false} label={t("settings-general-fk_settings-leg_fk-reset_mounting_feet-v1")} description={t("settings-general-fk_settings-leg_fk-reset_mounting_feet-description-v1")} disabled={!poseMounting()} />
-        <SettingSwitch form={form} name="saveMountingReset" defaultValue={false} label={t("settings-general-tracker_mechanics-save_mounting_reset")} />
-      </SettingsGroup>
+    <View class="gap-5 pb-6">
+      <Card class="gap-4">
+        <View class="gap-3">
+          <View class="flex-row items-start gap-2">
+            <IconButton
+              size="sm"
+              icon="reset"
+              disabled={mountingMethod() === "unknown" || form.disabled("mountingMethod")}
+              class={mountingMethod() !== "unknown" ? "opacity-90" : "opacity-25"}
+              accessibilityLabel={form.resetLabel()}
+              tooltip={<Tooltip label={form.resetLabel()} />}
+              onPress={() => form.set("mountingMethod", "unknown")}
+            />
+            <View class="min-w-0 flex-1 gap-0.5">
+              <Text class="text-sm font-semibold text-foreground">{t("settings-general-mounting_method")}</Text>
+              <Text class="text-xs text-muted-foreground">{t("settings-general-mounting_method-description")}</Text>
+            </View>
+          </View>
+          <View class="flex-row flex-wrap gap-3 pl-9">
+            <RadioCard
+              title={t("mounting_method-step")}
+              description={t("mounting_method-step-description")}
+              selected={mountingMethod() === "step"}
+              disabled={form.disabled("mountingMethod")}
+              onSelect={() => form.set("mountingMethod", "step")}
+            />
+            <RadioCard
+              title={t("mounting_method-pose")}
+              description={t("mounting_method-pose-description")}
+              selected={mountingMethod() === "pose"}
+              disabled={form.disabled("mountingMethod")}
+              onSelect={() => form.set("mountingMethod", "pose")}
+            />
+            <RadioCard
+              title={t("mounting_method-manual")}
+              description={t("mounting_method-manual-description")}
+              selected={mountingMethod() === "manual"}
+              disabled={form.disabled("mountingMethod")}
+              onSelect={() => form.set("mountingMethod", "manual")}
+            />
+          </View>
+        </View>
+
+        <View class={`gap-4 border-t border-border pt-4 pl-4 ${!poseMounting() ? "opacity-50" : ""}`}>
+          <View class="gap-3">
+            <View class="flex-row items-start gap-2">
+              <IconButton
+                size="sm"
+                icon="reset"
+                disabled={!poseMounting() || armsMode() === "back" || form.disabled("armsMountingResetMode")}
+                class={poseMounting() && armsMode() !== "back" ? "opacity-90" : "opacity-25"}
+                accessibilityLabel={form.resetLabel()}
+                tooltip={<Tooltip label={form.resetLabel()} />}
+                onPress={() => form.set("armsMountingResetMode", "back")}
+              />
+              <View class="min-w-0 flex-1 gap-0.5">
+                <Text class="text-sm font-semibold text-foreground">{t("settings-general-fk_settings-arms_mounting_reset_mode")}</Text>
+                <Text class="text-xs text-muted-foreground">{t("settings-general-fk_settings-arms_mounting_reset_mode-description")}</Text>
+              </View>
+            </View>
+            <View class="flex-row flex-wrap gap-3 pl-9">
+              <RadioCard
+                title={t("settings-general-fk_settings-arms_mounting_reset_mode-back")}
+                description={t("settings-general-fk_settings-arms_mounting_reset_mode-back-description")}
+                selected={armsMode() === "back"}
+                disabled={!poseMounting() || form.disabled("armsMountingResetMode")}
+                onSelect={() => form.set("armsMountingResetMode", "back")}
+              />
+              <RadioCard
+                title={t("settings-general-fk_settings-arms_mounting_reset_mode-forward")}
+                description={t("settings-general-fk_settings-arms_mounting_reset_mode-forward-description")}
+                selected={armsMode() === "forward"}
+                disabled={!poseMounting() || form.disabled("armsMountingResetMode")}
+                onSelect={() => form.set("armsMountingResetMode", "forward")}
+              />
+              <RadioCard
+                title={t("settings-general-fk_settings-arms_mounting_reset_mode-t_pose")}
+                description={t("settings-general-fk_settings-arms_mounting_reset_mode-t_pose-description")}
+                selected={armsMode() === "side"}
+                disabled={!poseMounting() || form.disabled("armsMountingResetMode")}
+                onSelect={() => form.set("armsMountingResetMode", "side")}
+              />
+            </View>
+          </View>
+          <SettingSwitch
+            form={form}
+            name="resetMountingFeet"
+            defaultValue={false}
+            label={t("settings-general-fk_settings-leg_fk-reset_mounting_feet-v1")}
+            description={t("settings-general-fk_settings-leg_fk-reset_mounting_feet-description-v1")}
+            disabled={!poseMounting()}
+          />
+        </View>
+      </Card>
+
+      <SettingsSectionDivider title={t("settings-general-gesture_control-subtitle")} />
+      <Text class="text-xs text-muted-foreground">{t("settings-general-gesture_control-description")}</Text>
+      <Card class="gap-0 py-1">
+        <View class="flex-row flex-wrap items-center gap-2 border-b border-border py-2.5">
+          <Text class="w-52 shrink-0 pl-9 text-xs font-bold uppercase tracking-wider text-muted-foreground">
+            {t("settings-general-gesture_control-column-action")}
+          </Text>
+          <Text class="min-w-36 flex-1 text-xs font-bold uppercase tracking-wider text-muted-foreground">
+            {t("settings-general-gesture_control-column-tracker")}
+          </Text>
+          <Text class="w-28 shrink-0 text-xs font-bold uppercase tracking-wider text-muted-foreground">
+            {t("settings-general-gesture_control-column-method")}
+          </Text>
+          <Text class="w-32 shrink-0 text-xs font-bold uppercase tracking-wider text-muted-foreground">
+            {t("settings-general-gesture_control-column-taps")}
+          </Text>
+          <Text class="w-28 shrink-0 text-xs font-bold uppercase tracking-wider text-muted-foreground">
+            {t("settings-general-gesture_control-column-delay")}
+          </Text>
+        </View>
+        <Each of={ACTION_ROWS} key={(row) => row.id}>
+          {(row, idx) => (
+            <TrackerActionRow
+              form={form}
+              spec={row()}
+              t={t}
+              bodyPartItems={bodyPartItems()}
+              methodItems={methodItems()}
+              divider={idx() > 0}
+            />
+          )}
+        </Each>
+      </Card>
+
+      <Card class="gap-2">
+        <View class="flex-row flex-wrap items-center justify-between gap-3">
+          <View class="min-w-0 flex-1 flex-row items-start gap-2">
+            <IconButton
+              size="sm"
+              icon="reset"
+              disabled={threshold() === 1 || form.disabled("tapTrackerThreshold")}
+              class={threshold() !== 1 ? "opacity-90" : "opacity-25"}
+              accessibilityLabel={form.resetLabel()}
+              tooltip={<Tooltip label={form.resetLabel()} />}
+              onPress={() => form.set("tapTrackerThreshold", 1)}
+            />
+            <View class="min-w-0 flex-1 gap-0.5">
+              <Text class="text-sm font-semibold text-foreground">{t("settings-general-gesture_control-tapsTrackersOverThreshold")}</Text>
+              <Text class="text-xs text-muted-foreground">{t("settings-general-gesture_control-numberTrackersOverThreshold-description")}</Text>
+            </View>
+          </View>
+          <View class="w-40 shrink-0">
+            <StepperControl
+              value={threshold()}
+              min={1}
+              max={20}
+              step={1}
+              label={t("settings-general-gesture_control-trackers", { amount: threshold() })}
+              disabled={form.disabled("tapTrackerThreshold")}
+              onChange={(next) => form.set("tapTrackerThreshold", Math.round(next))}
+            />
+          </View>
+        </View>
+      </Card>
+
+      <SettingsSectionDivider title={t("settings-general-fk_settings-reset_behaviour_group")} />
       <SettingsGroup title={t("settings-general-fk_settings-reset_behaviour_group")}>
-        <SettingNumber form={form} name="yawResetSmoothSeconds" defaultValue={0} label={seconds("settings-general-tracker_mechanics-yaw-reset-smooth-time")} min={0} max={1} step={0.05} />
-        <SettingSwitch form={form} name="resetHmdAttitude" defaultValue={false} label={t("settings-general-fk_settings-reset_settings-reset_reliable_reference_attitude")} description={t("settings-general-fk_settings-reset_settings-reset_reliable_reference_attitude-description")} />
-      </SettingsGroup>
-      <SettingsGroup title={t("settings-resets-tap")} description={t("settings-resets-tap-description")}>
-        <SettingSwitch form={form} name="tapYawReset" defaultValue={true} label={t("settings-general-gesture_control-yawReset-name")} />
-        <SettingSwitch form={form} name="tapFullReset" defaultValue={true} label={t("settings-general-gesture_control-fullReset-name")} />
-        <SettingSwitch form={form} name="tapMountingReset" defaultValue={true} label={t("settings-general-gesture_control-mountingReset-name")} />
-        <SettingNumber form={form} name="tapTrackerThreshold" defaultValue={1} label={t("settings-general-gesture_control-tapsTrackersOverThreshold")} min={1} max={20} />
+        <SettingNumber
+          form={form}
+          name="yawResetSmoothSeconds"
+          defaultValue={0}
+          label={seconds("settings-general-tracker_mechanics-yaw-reset-smooth-time")}
+          description={t("settings-general-tracker_mechanics-yaw-reset-smooth-time-description")}
+          min={0}
+          max={1}
+          step={0.05}
+        />
+        <SettingSwitch
+          form={form}
+          name="resetHmdAttitude"
+          defaultValue={false}
+          label={t("settings-general-fk_settings-reset_settings-reset_reliable_reference_attitude")}
+          description={t("settings-general-fk_settings-reset_settings-reset_reliable_reference_attitude-description")}
+        />
+        <SettingSwitch
+          form={form}
+          name="saveMountingReset"
+          defaultValue={false}
+          label={t("settings-general-tracker_mechanics-save_mounting_reset")}
+        />
       </SettingsGroup>
       <SettingsError message={form.error()} />
     </View>

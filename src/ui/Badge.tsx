@@ -30,11 +30,11 @@ export function StatusDot(props: { status: Status; accessibilityLabel?: string; 
 /** A badge with a visible localized label and, optionally, a status mark. */
 export function Badge(props: { label: string; status?: Status; class?: string }) {
   return (
-    <View class={`flex-row items-center gap-1.5 self-start rounded-full bg-muted px-2 py-0.5 ${props.class ?? ""}`}>
+    <View class={`h-6 flex-row items-center justify-center gap-1.5 self-start rounded-full bg-muted px-2.5 ${props.class ?? ""}`}>
       <If when={props.status}>
         {(status) => <StatusDot status={status()} />}
       </If>
-      <Text class="text-xs font-medium text-foreground">{props.label}</Text>
+      <Text class="text-xs font-medium leading-none text-foreground">{props.label}</Text>
     </View>
   );
 }

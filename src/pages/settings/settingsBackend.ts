@@ -32,8 +32,17 @@ export interface SettingValues {
   resetHmdAttitude: boolean;
   saveMountingReset: boolean;
   tapYawReset: boolean;
+  tapYawResetBodyPart: string;
+  tapYawResetMethod: "BOTH" | "TAP" | "BUTTON";
+  tapYawResetTaps: number;
   tapFullReset: boolean;
+  tapFullResetBodyPart: string;
+  tapFullResetMethod: "BOTH" | "TAP" | "BUTTON";
+  tapFullResetTaps: number;
   tapMountingReset: boolean;
+  tapMountingResetBodyPart: string;
+  tapMountingResetMethod: "BOTH" | "TAP" | "BUTTON";
+  tapMountingResetTaps: number;
   tapTrackerThreshold: number;
   themeId: SlimeThemeId;
   locale: string;

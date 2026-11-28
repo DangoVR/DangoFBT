@@ -1,7 +1,7 @@
-import { batch, cleanup, computed, createAnimatedValue, Scroll, signal, Text, View, type ViewRef } from "nsh";
+import { batch, cleanup, computed, createAnimatedValue, effect, Scroll, signal, Text, View, type ViewRef } from "nsh";
 import { TrackerStatusBadge } from "../../components";
-import { trackerKeyId, type AppRouter, type Bone, type EngineStore, type ProfileEpoch, type TrackerKeyId, type TrackerSummary, type Translate } from "../../store";
-import { AlertDialog, Badge, Button, Dialog, Icon, Progress, Sheet, Switch } from "../../ui";
+import { trackerKeyId, type AppRouter, type Bone, type EngineStore, type ProfileEpoch, type TrackerKey, type TrackerKeyId, type TrackerSummary, type Translate } from "../../store";
+import { AlertDialog, Button, Dialog, Icon, Progress, Sheet, Switch } from "../../ui";
 import { trackerName, type TrackerDetailsLookup } from "../home/TrackerCard";
 import { createTrackerVelocityTracker, trackerGlowStyle } from "../home/trackerVelocity";
 import { BodyFigureSelector } from "./BodyFigureSelector";
@@ -12,6 +12,12 @@ let neckAcknowledged = false;
 
 type Selection = { kind: "tracker"; key: TrackerKeyId; epoch: ProfileEpoch } | { kind: "part"; bone: Bone; epoch: ProfileEpoch };
 type Point = { x: number; y: number };
+type AssignmentSnapshot = readonly { readonly key: TrackerKey; readonly bone: Bone | null }[];
+
+export interface TapSetupEvent {
+  readonly seq: number;
+  readonly key: TrackerKey;
+}
 
 export interface BodyAssignmentPageProps {
   store: EngineStore;
@@ -19,6 +25,8 @@ export interface BodyAssignmentPageProps {
   alonePage?: boolean;
   trackerDetails?: TrackerDetailsLookup;
   dongleNames?: Readonly<Record<string, string | null | undefined>>;
+  setTapSetupMode?: (enabled: boolean) => void | Promise<void>;
+  pollTapSetup?: () => TapSetupEvent | null;
   onConnect?: () => void;
   onAssigned?: () => void;
 }
@@ -51,6 +59,7 @@ interface AssignmentRowProps {
   t: EngineStore["t"];
   velocity: () => number;
   selected: boolean;
+  dragging?: boolean;
   disabled: boolean;
   drag: boolean;
   onSelect: () => void;
@@ -64,6 +73,7 @@ function AssignmentRow(props: AssignmentRowProps) {
   const glow = computed(() => trackerGlowStyle(props.velocity()));
   return (
     <View
+      class={props.dragging ? "opacity-40" : undefined}
       pan={props.drag && !props.disabled ? { x } : undefined}
       onPanStart={props.drag && !props.disabled ? props.onDragStart : undefined}
       onPanEnd={props.drag ? (event) => {
@@ -113,18 +123,33 @@ export function BodyAssignmentPage(props: BodyAssignmentPageProps) {
   const mirror = signal(true);
   const showAll = signal(false);
   const collapsedGroups = signal<Record<string, boolean>>({});
+  const undoStack = signal<readonly AssignmentSnapshot[]>([]);
+  const notice = signal<string | null>(null);
   const busy = signal(false);
   const dragging = signal<TrackerKeyId | null>(null);
   const dragPoint = signal<Point | null>(null);
-  const dragName = computed(() => {
+  const dragTracker = computed(() => {
     const key = dragging();
-    const tracker = key ? props.store.tracker(key) : undefined;
-    return tracker ? resolveTrackerLabel(tracker, props.trackerDetails).primary : undefined;
+    return key ? props.store.tracker(key) : undefined;
+  });
+  const dragLabel = computed(() => {
+    const tracker = dragTracker();
+    return tracker ? resolveTrackerLabel(tracker, props.trackerDetails) : undefined;
   });
   const error = signal<string | null>(null);
   let dragEpoch: ProfileEpoch | null = null;
   let mounted = true;
-  cleanup(() => { mounted = false; });
+  let lastTapSeq = props.pollTapSetup?.()?.seq ?? 0;
+
+  if (props.setTapSetupMode) {
+    void props.setTapSetupMode(true);
+  }
+  cleanup(() => {
+    mounted = false;
+    if (props.setTapSetupMode) {
+      void props.setTapSetupMode(false);
+    }
+  });
 
   const sections = computed(() => {
     const assigned: TrackerKeyId[] = [];
@@ -217,6 +242,19 @@ export function BodyAssignmentPage(props: BodyAssignmentPageProps) {
     }
   };
 
+  const captureSnapshot = (): AssignmentSnapshot => {
+    const entries: { key: TrackerKey; bone: Bone | null }[] = [];
+    for (const key of props.store.trackerKeys()) {
+      const tracker = props.store.tracker(key);
+      if (tracker) entries.push({ key: tracker.key, bone: tracker.assignedBone ?? null });
+    }
+    return entries;
+  };
+
+  const pushUndo = (snapshot: AssignmentSnapshot) => {
+    undoStack.update((prev) => [...prev.slice(-19), snapshot]);
+  };
+
   const assign = async (key: TrackerKeyId, bone: Bone | null, epoch: ProfileEpoch) => {
     const tracker = props.store.tracker(key);
     if (!tracker || epoch !== props.store.profileEpoch()) throw new Error(t("onboarding-assign_trackers-stale"));
@@ -257,10 +295,32 @@ export function BodyAssignmentPage(props: BodyAssignmentPageProps) {
       }
     }
     if (!mounted) return;
+    const before = captureSnapshot();
+    notice.set(null);
     await props.store.assignTracker(tracker.key, bone, epoch);
+    pushUndo(before);
     if (bone !== null) props.onAssigned?.();
     if (mounted) clear();
   };
+
+  // Poll hardware double-tap / button setup notifications while a body part is armed.
+  effect(() => {
+    const poll = props.pollTapSetup;
+    const part = pendingPart();
+    if (!poll || !part) return;
+    const timer = setInterval(() => {
+      if (!mounted || busy()) return;
+      const event = poll();
+      if (!event || event.seq <= lastTapSeq) return;
+      lastTapSeq = event.seq;
+      const current = pending();
+      if (current?.kind !== "part") return;
+      const keyId = trackerKeyId(event.key);
+      if (!props.store.tracker(keyId)) return;
+      void run(() => assign(keyId, current.bone, current.epoch));
+    }, 80);
+    cleanup(() => clearInterval(timer));
+  });
 
   const selectPart = (bone: Bone) => {
     if (busy()) return;
@@ -326,11 +386,12 @@ export function BodyAssignmentPage(props: BodyAssignmentPageProps) {
 
   const resetAssignments = () => {
     const epoch = props.store.profileEpoch();
-    if (epoch === null) return;
+    const assignedCount = sections().assigned.length;
+    if (epoch === null || assignedCount === 0) return;
     void run(async () => {
       const answer = await AlertDialog.show({
         title: t("onboarding-assign_trackers-reset_assignments"),
-        description: t("onboarding-assign_trackers-reset_desc"),
+        description: t("onboarding-assign_trackers-reset_confirm_count", { count: assignedCount }),
         actions: [
           { id: "cancel", label: t("onboarding-assign_trackers-tap_modal-cancel"), role: "cancel" },
           { id: "reset", label: t("onboarding-assign_trackers-reset_assignments"), role: "destructive" },
@@ -338,12 +399,47 @@ export function BodyAssignmentPage(props: BodyAssignmentPageProps) {
         closeOnEscape: true,
       });
       if (answer.action !== "reset") return;
+      const before = captureSnapshot();
       for (const key of sections().assigned) {
         if (!mounted) return;
         const tracker = props.store.tracker(key);
         if (tracker?.assignedBone) await props.store.assignTracker(tracker.key, null, epoch);
       }
-      if (mounted) clear();
+      if (mounted) {
+        pushUndo(before);
+        notice.set(null);
+        clear();
+      }
+    });
+  };
+
+  const undoLastEdit = () => {
+    const epoch = props.store.profileEpoch();
+    const stack = undoStack();
+    if (epoch === null || stack.length === 0) return;
+    const previous = stack[stack.length - 1]!;
+    void run(async () => {
+      for (const entry of previous) {
+        if (!mounted) return;
+        const current = props.store.tracker(trackerKeyId(entry.key));
+        if (!current) continue;
+        if ((current.assignedBone ?? null) !== entry.bone && entry.bone === null) {
+          await props.store.assignTracker(entry.key, null, epoch);
+        }
+      }
+      for (const entry of previous) {
+        if (!mounted) return;
+        const current = props.store.tracker(trackerKeyId(entry.key));
+        if (!current) continue;
+        if ((current.assignedBone ?? null) !== entry.bone && entry.bone !== null) {
+          await props.store.assignTracker(entry.key, entry.bone, epoch);
+        }
+      }
+      if (mounted) {
+        undoStack.update((items) => items.slice(0, -1));
+        notice.set(t("onboarding-assign_trackers-reset_undone"));
+        clear();
+      }
     });
   };
 
@@ -356,6 +452,7 @@ export function BodyAssignmentPage(props: BodyAssignmentPageProps) {
           t={t}
           velocity={() => velocityTracker.velocity(key)}
           selected={dragging() === key || (pending()?.kind === "tracker" && pendingTracker() === tracker())}
+          dragging={dragging() === key}
           disabled={busy() || props.store.profileEpoch() === null}
           drag={wide()}
           onSelect={() => selectTracker(key)}
@@ -476,6 +573,9 @@ export function BodyAssignmentPage(props: BodyAssignmentPageProps) {
             </View>
           )}
         </If>
+        <If when={notice()}>
+          {(message) => <Text class="text-xs text-success">{message()}</Text>}
+        </If>
         <If when={error()}>
           {(message) => <Text class="text-xs text-destructive" accessibilityLiveRegion="assertive">{message()}</Text>}
         </If>
@@ -559,12 +659,15 @@ export function BodyAssignmentPage(props: BodyAssignmentPageProps) {
               partWarnings={warnings().warningsByPart}
               requiredRoles={warnings().requiredRoles}
               isTargeting={dragging() !== null || pending()?.kind === "tracker"}
+              draggingKey={dragging()}
               selected={pendingPart() ?? pendingTracker()?.assignedBone}
               wide={wide()}
               mirror={mirror()}
               showAll={showAll()}
               canResetAssignments={sections().assigned.length > 0}
+              canUndo={undoStack().length > 0}
               onResetAssignments={resetAssignments}
+              onUndo={undoLastEdit}
               onMirrorChange={(event) => mirror.set(event.mirror)}
               disabled={busy() || props.store.profileEpoch() === null}
               onSelect={(event) => selectPart(event.bone)}
@@ -640,10 +743,24 @@ export function BodyAssignmentPage(props: BodyAssignmentPageProps) {
           )}
         </If>
       </Dialog>
-      <If when={wide() && dragName() ? dragPoint() : null}>
+      <If when={wide() && dragLabel() ? dragPoint() : null}>
         {(point) => (
-          <View class="absolute z-50 max-w-xs pointer-events-none" accessible={false} style={{ left: point().x + 12, top: point().y + 12 }}>
-            <Badge label={dragName() ?? ""} />
+          <View
+            class="pointer-events-none absolute z-50 w-56 flex-row items-center gap-2.5 rounded-xl border-2 border-ring bg-card px-3 py-2 shadow-lg"
+            accessible={false}
+            style={{ left: Math.max(8, point().x - 112), top: Math.max(8, point().y - 24) }}
+          >
+            <View class="size-8 shrink-0 items-center justify-center rounded-lg bg-primary/20">
+              <Icon name="tracker" size={16} tone="primary" />
+            </View>
+            <View class="min-w-0 flex-1">
+              <Text class="truncate text-sm font-semibold leading-tight text-foreground">
+                {dragLabel()?.primary ?? ""}
+              </Text>
+              <If when={dragLabel()?.secondary}>
+                {(sub) => <Text class="truncate text-xs leading-tight text-muted-foreground">{sub()}</Text>}
+              </If>
+            </View>
           </View>
         )}
       </If>

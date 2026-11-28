@@ -1,7 +1,7 @@
 import { batch, cleanup, computed, effect, Image, Scroll, signal, Text, View } from "nsh";
 import type { EngineStore, StayAlignedPreset } from "../../store";
 import { Button, Dialog, Progress } from "../../ui";
-import { poses, type StayAlignedRecording } from "./poses";
+import { poses, type StayAlignedPosition, type StayAlignedRecording } from "./poses";
 
 const COUNTDOWN_MS = 3_000;
 const STILLNESS_WINDOW_MS = 10_000;
@@ -11,6 +11,8 @@ export interface PoseRecorderDialogProps {
   store: EngineStore;
   pose: StayAlignedPreset;
   recording?: () => StayAlignedRecording | null;
+  detectedPose?: () => StayAlignedPosition | null;
+  missingParts?: () => readonly string[];
   onCancelPoseRecording?: (pose: StayAlignedPreset) => Promise<void>;
   onClose: () => void;
 }
@@ -153,6 +155,23 @@ export function PoseRecorderDialog(props: PoseRecorderDialogProps) {
                 </Text>
               </View>
             </Progress>
+          </If>
+          <If when={(props.missingParts?.().length ?? 0) > 0}>
+            <Text class="text-xs text-warning">{props.store.t("settings-stay_aligned-recorder-live-missing")}</Text>
+          </If>
+          <If when={running() && props.detectedPose?.()}>
+            {(detected) => (
+              <Text class="text-xs text-muted-foreground">
+                {props.store.t("settings-stay_aligned-recorder-live-detected", {
+                  position: props.store.t(
+                    detected() === "Standing" ? "settings-stay_aligned-position-standing"
+                      : detected() === "SittingChair" ? "settings-stay_aligned-position-sitting"
+                        : detected() === "FlatGround" ? "settings-stay_aligned-position-flat"
+                          : "settings-stay_aligned-position-kneeling",
+                  ),
+                })}
+              </Text>
+            )}
           </If>
           <If when={!ready()}>
             <Text class="text-sm text-muted-foreground">{props.store.t("settings-stay_aligned-recorder-unavailable")}</Text>
