@@ -1,16 +1,22 @@
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, VecDeque};
 use std::time::Duration;
 
 use slimevr_domain::{Bone, MonoTime, TrackerKey, TransportOrigin};
 use slimevr_state::{TrackerActionConfig, TrackerActionEntry, TrackerActionMethod};
 
-// Exact upstream constants from `TapDetectionBehaviour` (SlimeVR-Server-rewrite).
-const NEEDED_ACCEL_DELTA: f32 = 6.0;
+// Minimum peak-to-peak 3D linear acceleration impulse (m/s^2) counted as a tap.
+const NEEDED_ACCEL_DELTA: f32 = 4.5;
+const NEEDED_ACCEL_DELTA_SQ: f32 = NEEDED_ACCEL_DELTA * NEEDED_ACCEL_DELTA;
+// Linear acceleration threshold (m/s^2) marking a tracker as actively moving for body-motion gating.
 const ALLOWED_BODY_ACCEL: f32 = 2.5;
 const ALLOWED_BODY_ACCEL_SQ: f32 = ALLOWED_BODY_ACCEL * ALLOWED_BODY_ACCEL;
-const ACCEL_WINDOW: Duration = Duration::from_millis(60);
-const TAP_WINDOW_PER_TAP: Duration = Duration::from_millis(300);
-const HID_MULTIPLIER: f32 = 1.3;
+// Settling magnitude threshold (m/s^2) required after a tap before arming the next tap.
+const SETTLE_ACCEL: f32 = 3.0;
+const SETTLE_ACCEL_SQ: f32 = SETTLE_ACCEL * SETTLE_ACCEL;
+const ACCEL_WINDOW: Duration = Duration::from_millis(80);
+const TAP_DEBOUNCE: Duration = Duration::from_millis(60);
+const MAX_TAP_GAP: Duration = Duration::from_millis(500);
+const BODY_ACCEL_STALE: Duration = Duration::from_millis(150);
 
 const FALSE_POSITIVE_BONES: [Bone; 11] = [
     Bone::UpperChest,
@@ -41,8 +47,9 @@ struct PendingReset {
 
 #[derive(Debug, Default)]
 struct PerTrackerTap {
-    accel_window: VecDeque<(f32, MonoTime)>,
+    accel_window: VecDeque<([f32; 3], MonoTime)>,
     tap_times: VecDeque<MonoTime>,
+    last_tap_at: Option<MonoTime>,
     wait_for_low_accel: bool,
 }
 
@@ -60,7 +67,7 @@ pub(super) struct TapDetector {
     setup_seq: u64,
     last_setup_tap: Option<(u64, TrackerKey)>,
     trackers: BTreeMap<TrackerKey, PerTrackerTap>,
-    over_threshold: BTreeSet<TrackerKey>,
+    over_threshold: BTreeMap<TrackerKey, MonoTime>,
     pending_reset: Option<PendingReset>,
 }
 
@@ -106,11 +113,8 @@ impl TapDetector {
         ) {
             return;
         }
-        let multiplier = if matches!(origin, TransportOrigin::HidLegacy | TransportOrigin::HidV3) {
-            HID_MULTIPLIER
-        } else {
-            1.0
-        };
+        self.over_threshold
+            .retain(|_, ts| at.checked_since(*ts).is_none_or(|dt| dt <= BODY_ACCEL_STALE));
         let resolved = resolve_reset_bones(config, active_bones);
         let in_check_set = self.setup_mode
             || bone.is_some_and(|b| {
@@ -125,8 +129,8 @@ impl TapDetector {
         }
 
         let len_sq = accel[0] * accel[0] + accel[1] * accel[1] + accel[2] * accel[2];
-        let is_over = if len_sq > ALLOWED_BODY_ACCEL_SQ * multiplier {
-            self.over_threshold.insert(key);
+        let is_over = if len_sq > ALLOWED_BODY_ACCEL_SQ {
+            self.over_threshold.insert(key, at);
             true
         } else {
             self.over_threshold.remove(&key);
@@ -148,47 +152,66 @@ impl TapDetector {
         let body_accelerating = others_over >= config.taps_trackers_over_threshold;
         let state = self.trackers.entry(key).or_default();
 
-        while state
-            .accel_window
-            .front()
-            .is_some_and(|&(_, t)| at.checked_since(t).is_some_and(|dt| dt > ACCEL_WINDOW))
+        if state
+            .tap_times
+            .back()
+            .is_some_and(|&last| at.checked_since(last).is_some_and(|dt| dt > MAX_TAP_GAP))
         {
-            state.accel_window.pop_front();
-        }
-        state.accel_window.push_back((len_sq.sqrt(), at));
-
-        let mut max_a = 0.0_f32;
-        let mut min_a = f32::INFINITY;
-        for &(mag, _) in &state.accel_window {
-            max_a = max_a.max(mag);
-            min_a = min_a.min(mag);
-        }
-        let delta = max_a - min_a;
-
-        if !body_accelerating && delta > NEEDED_ACCEL_DELTA * multiplier && !state.wait_for_low_accel
-        {
-            state.tap_times.push_back(at);
-            state.wait_for_low_accel = true;
-        }
-        if max_a < ALLOWED_BODY_ACCEL * multiplier {
-            state.wait_for_low_accel = false;
-        }
-
-        if !state.tap_times.is_empty() {
-            let total_window = TAP_WINDOW_PER_TAP * (state.tap_times.len() as u32);
+            state.tap_times.clear();
+        } else {
+            let max_span = MAX_TAP_GAP * (taps_needed.saturating_sub(1).max(1) as u32);
             while state
                 .tap_times
                 .front()
-                .is_some_and(|&t| at.checked_since(t).is_some_and(|dt| dt > total_window))
+                .is_some_and(|&first| at.checked_since(first).is_some_and(|dt| dt > max_span))
             {
                 state.tap_times.pop_front();
             }
-            if state.tap_times.len() >= taps_needed {
-                state.accel_window.clear();
-                state.tap_times.clear();
+        }
+
+        if state.wait_for_low_accel {
+            let debounced = state
+                .last_tap_at
+                .is_none_or(|t| at.checked_since(t).is_some_and(|dt| dt >= TAP_DEBOUNCE));
+            if debounced && len_sq <= SETTLE_ACCEL_SQ {
                 state.wait_for_low_accel = false;
-                self.trigger(key, at, bone, config, active_bones, TrackerActionMethod::Tap);
+                state.accel_window.clear();
+                state.accel_window.push_back((accel, at));
             }
+        } else {
+            while state
+                .accel_window
+                .front()
+                .is_some_and(|&(_, t)| at.checked_since(t).is_some_and(|dt| dt > ACCEL_WINDOW))
+            {
+                state.accel_window.pop_front();
+            }
+            state.accel_window.push_back((accel, at));
+
+            let mut max_delta_sq = 0.0_f32;
+            for &(prev, _) in &state.accel_window {
+                let dx = accel[0] - prev[0];
+                let dy = accel[1] - prev[1];
+                let dz = accel[2] - prev[2];
+                let d_sq = dx * dx + dy * dy + dz * dz;
+                if d_sq > max_delta_sq {
+                    max_delta_sq = d_sq;
+                }
+            }
+
+            if !body_accelerating && max_delta_sq > NEEDED_ACCEL_DELTA_SQ {
+                state.tap_times.push_back(at);
+                state.last_tap_at = Some(at);
+                state.wait_for_low_accel = true;
+            }
+        }
+
+        if state.tap_times.len() >= taps_needed {
+            state.accel_window.clear();
+            state.tap_times.clear();
+            state.last_tap_at = None;
+            state.wait_for_low_accel = false;
+            self.trigger(key, at, bone, config, active_bones, TrackerActionMethod::Tap);
         }
     }
 
@@ -426,5 +449,136 @@ mod tests {
         detector.on_button(right_leg_key, ms(500), Some(Bone::RightUpperLeg), cfg, active);
         assert_eq!(detector.take_due_reset(ms(999)), None);
         assert_eq!(detector.take_due_reset(ms(1000)), Some(TapResetKind::Mounting));
+    }
+
+    #[test]
+    fn hid_double_tap_with_realistic_cadence_and_impulse_triggers() {
+        let mut detector = TapDetector::default();
+        let chest_key = TrackerKey {
+            slot: 2,
+            generation: std::num::NonZeroU64::new(1).unwrap(),
+        };
+        let active = 1 << Bone::UpperChest.index();
+        let cfg = default_config();
+        let ms = |n: u64| MonoTime::from_elapsed(Duration::from_millis(n));
+        let ctx = TapContext {
+            key: chest_key,
+            origin: TransportOrigin::HidV3,
+            bone: Some(Bone::UpperChest),
+            active_bones: active,
+        };
+
+        // Normal 400ms double-tap cadence with a 5.0 m/s^2 impulse on an HID tracker.
+        detector.on_accel(ctx, ms(0), [0.0, 0.0, 0.0], cfg);
+        detector.on_accel(ctx, ms(20), [5.0, 0.0, 0.0], cfg);
+        detector.on_accel(ctx, ms(90), [0.0, 0.0, 0.0], cfg);
+        detector.on_accel(ctx, ms(400), [0.0, 0.0, 0.0], cfg);
+        detector.on_accel(ctx, ms(420), [5.0, 0.0, 0.0], cfg);
+
+        assert_eq!(detector.take_due_reset(ms(619)), None);
+        assert_eq!(detector.take_due_reset(ms(621)), Some(TapResetKind::Yaw));
+    }
+
+    #[test]
+    fn fast_double_tap_triggers_after_brief_settle() {
+        let mut detector = TapDetector::default();
+        let chest_key = TrackerKey {
+            slot: 4,
+            generation: std::num::NonZeroU64::new(1).unwrap(),
+        };
+        let active = 1 << Bone::UpperChest.index();
+        let cfg = default_config();
+        let ms = |n: u64| MonoTime::from_elapsed(Duration::from_millis(n));
+        let ctx = TapContext {
+            key: chest_key,
+            origin: TransportOrigin::HidV3,
+            bone: Some(Bone::UpperChest),
+            active_bones: active,
+        };
+
+        detector.on_accel(ctx, ms(0), [0.0, 0.0, 0.0], cfg);
+        detector.on_accel(ctx, ms(20), [5.2, 0.0, 0.0], cfg);
+        // Settle just after 60ms debounce with light residual linear accel.
+        detector.on_accel(ctx, ms(85), [2.0, 0.0, 0.0], cfg);
+        detector.on_accel(ctx, ms(140), [-3.0, 0.0, 0.0], cfg);
+
+        assert_eq!(detector.take_due_reset(ms(341)), Some(TapResetKind::Yaw));
+    }
+
+    #[test]
+    fn vector_delta_detects_tap_opposing_residual_accel_and_ignores_ringing() {
+        let mut detector = TapDetector::default();
+        let chest_key = TrackerKey {
+            slot: 5,
+            generation: std::num::NonZeroU64::new(1).unwrap(),
+        };
+        let active = 1 << Bone::UpperChest.index();
+        let cfg = default_config();
+        let ms = |n: u64| MonoTime::from_elapsed(Duration::from_millis(n));
+        let ctx = TapContext {
+            key: chest_key,
+            origin: TransportOrigin::Udp,
+            bone: Some(Bone::UpperChest),
+            active_bones: active,
+        };
+
+        // Tap opposing a 1.5 m/s^2 baseline: magnitude change is small (1.5 -> 3.3),
+        // while 3D vector delta is 4.8 m/s^2 (> 4.5).
+        detector.on_accel(ctx, ms(0), [1.5, 0.0, 0.0], cfg);
+        detector.on_accel(ctx, ms(20), [-3.3, 0.0, 0.0], cfg);
+        // Ringing within the 60ms debounce must not count as a second tap.
+        detector.on_accel(ctx, ms(40), [0.5, 0.0, 0.0], cfg);
+        detector.on_accel(ctx, ms(55), [-3.5, 0.0, 0.0], cfg);
+        assert_eq!(detector.take_due_reset(ms(500)), None);
+
+        // Second tap after settling still completes the double tap within 500ms of first tap.
+        detector.on_accel(ctx, ms(120), [1.5, 0.0, 0.0], cfg);
+        detector.on_accel(ctx, ms(200), [1.5, 0.0, 0.0], cfg);
+        detector.on_accel(ctx, ms(220), [-3.3, 0.0, 0.0], cfg);
+        assert_eq!(detector.take_due_reset(ms(421)), Some(TapResetKind::Yaw));
+    }
+
+    #[test]
+    fn slow_sway_does_not_trigger_and_stale_other_tracker_motion_expires() {
+        let mut detector = TapDetector::default();
+        let chest_key = TrackerKey {
+            slot: 6,
+            generation: std::num::NonZeroU64::new(1).unwrap(),
+        };
+        let hip_key = TrackerKey {
+            slot: 7,
+            generation: std::num::NonZeroU64::new(1).unwrap(),
+        };
+        let active = (1 << Bone::UpperChest.index()) | (1 << Bone::Hip.index());
+        let cfg = default_config();
+        let ms = |n: u64| MonoTime::from_elapsed(Duration::from_millis(n));
+        let chest_ctx = TapContext {
+            key: chest_key,
+            origin: TransportOrigin::HidV3,
+            bone: Some(Bone::UpperChest),
+            active_bones: active,
+        };
+        let hip_ctx = TapContext {
+            key: hip_key,
+            origin: TransportOrigin::HidV3,
+            bone: Some(Bone::Hip),
+            active_bones: active,
+        };
+
+        // Slow body sway stays under delta threshold and does not trigger.
+        for step in 0..8 {
+            detector.on_accel(chest_ctx, ms(step * 25), [2.2, 0.0, 0.0], cfg);
+        }
+        assert_eq!(detector.take_due_reset(ms(400)), None);
+
+        // Another tracker goes over threshold at t=0, then stops sending updates;
+        // after >150ms its stale state no longer blocks chest taps.
+        detector.on_accel(hip_ctx, ms(0), [5.0, 0.0, 0.0], cfg);
+        detector.on_accel(chest_ctx, ms(200), [0.0, 0.0, 0.0], cfg);
+        detector.on_accel(chest_ctx, ms(220), [5.5, 0.0, 0.0], cfg);
+        detector.on_accel(chest_ctx, ms(300), [0.0, 0.0, 0.0], cfg);
+        detector.on_accel(chest_ctx, ms(360), [0.0, 0.0, 0.0], cfg);
+        detector.on_accel(chest_ctx, ms(380), [5.5, 0.0, 0.0], cfg);
+        assert_eq!(detector.take_due_reset(ms(581)), Some(TapResetKind::Yaw));
     }
 }
