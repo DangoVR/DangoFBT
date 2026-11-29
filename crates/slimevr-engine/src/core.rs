@@ -258,6 +258,14 @@ impl TrackingCore {
     pub fn skeleton_proportions(&self) -> slimevr_domain::SkeletonProportions {
         self.world.skeleton_proportions()
     }
+
+    #[cfg(test)]
+    pub(crate) fn tracker_facts(
+        &self,
+        key: slimevr_domain::TrackerKey,
+    ) -> Option<slimevr_state::TrackerFacts> {
+        self.world.tracker_facts(key)
+    }
 }
 
 fn duration_from_nanos(nanos: u128) -> Duration {

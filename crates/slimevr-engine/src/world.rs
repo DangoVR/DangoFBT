@@ -94,11 +94,7 @@ impl TrackerInput {
             manual_mounting: mounting,
             yaw: StayAlignedTrackerState::default(),
             motion: TrackerMotion::default(),
-            yaw_rate: if meta.has_mag || meta.reliable_reference {
-                0.0
-            } else {
-                yaw_rate(meta.imu_type)
-            },
+            yaw_rate: effective_yaw_rate(meta),
             tps: PacketRate {
                 since: at,
                 count: 0,
@@ -278,6 +274,14 @@ fn yaw_rate(imu: u16) -> f32 {
         _ => 0.20,
     };
     degrees.to_radians()
+}
+
+fn effective_yaw_rate(meta: &TrackerHardwareMeta) -> f32 {
+    if meta.mag_enabled || meta.reliable_reference {
+        0.0
+    } else {
+        yaw_rate(meta.imu_type)
+    }
 }
 
 #[derive(Debug)]
@@ -650,25 +654,19 @@ impl World {
                     );
                 }
             }
-            IngressEvent::ContinuityGap { session, .. } => {
-                if let Some(state) = self.sessions.get(session) {
-                    let revision = Revision(self.overview_revision.0 + 1);
-                    for key in state.channels.values() {
-                        let tracker = self
-                            .inputs
-                            .get_mut(key)
-                            .expect("registered session channel");
+            IngressEvent::ContinuityGap {
+                session, channel, ..
+            } => {
+                if let Some(channel) = channel {
+                    if let Some(key) = self.channel_key(*channel)
+                        && let Some(tracker) = self.inputs.get_mut(&key)
+                    {
                         tracker.yaw.on_continuity_gap();
-                        tracker.motion = TrackerMotion::default();
-                        let row = self
-                            .trackers
-                            .telemetry_mut(*key)
-                            .expect("registered session channel");
-                        if *row.stay_aligned_locked {
-                            *row.stay_aligned_locked = false;
-                            *row.row_revision = revision;
-                            self.overview_revision = revision;
-                            self.urgent_overview_revision = revision;
+                    }
+                } else if let Some(state) = self.sessions.get(session) {
+                    for key in state.channels.values() {
+                        if let Some(tracker) = self.inputs.get_mut(key) {
+                            tracker.yaw.on_continuity_gap();
                         }
                     }
                 }
@@ -752,13 +750,53 @@ impl World {
             if let Some(row) = self.trackers.get(old_key)
                 && &row.identity == identity
             {
-                if row.hardware.as_deref() != Some(meta)
-                    && matches!(identity, TrackerIdentity::Persistent(_))
-                {
-                    let revision = self.changed();
-                    self.trackers
-                        .set_hardware(old_key, meta, revision)
-                        .expect("registered tracker");
+                let assigned_bone = row.assigned_bone;
+                if row.hardware.as_deref() != Some(meta) {
+                    if matches!(identity, TrackerIdentity::Persistent(_)) {
+                        let revision = self.changed();
+                        self.trackers
+                            .set_hardware(old_key, meta, revision)
+                            .expect("registered tracker");
+                    }
+                    let next_imu = (!meta.reliable_reference).then_some(meta.imu_type);
+                    if let Some(mut facts) = self.trackers.facts(old_key)
+                        && facts.imu_type != next_imu
+                    {
+                        facts.imu_type = next_imu;
+                        self.trackers
+                            .set_facts(old_key, facts)
+                            .expect("registered tracker");
+                        self.changed();
+                    }
+                    let new_rate = effective_yaw_rate(meta);
+                    if let Some(input) = self.inputs.get_mut(&old_key)
+                        && input.yaw_rate != new_rate
+                    {
+                        input.yaw_rate = new_rate;
+                        if new_rate == 0.0 {
+                            input.yaw.reset_calibration();
+                        } else {
+                            input.yaw.on_continuity_gap();
+                        }
+                        input.recalibrate(self.stay_aligned_enabled);
+                        let locked = input.stay_aligned_locked();
+                        let yaw_deg = input.stay_aligned_yaw_deg(self.stay_aligned_enabled);
+                        let row = self
+                            .trackers
+                            .telemetry_mut(old_key)
+                            .expect("registered tracker");
+                        if *row.stay_aligned_locked != locked
+                            || *row.stay_aligned_yaw_deg != yaw_deg
+                        {
+                            let revision = Revision(self.overview_revision.0 + 1);
+                            *row.stay_aligned_locked = locked;
+                            *row.stay_aligned_yaw_deg = yaw_deg;
+                            *row.row_revision = revision;
+                            self.overview_revision = revision;
+                            self.urgent_overview_revision = revision;
+                        }
+                        self.sync_bone(assigned_bone, solver);
+                    }
                 }
                 return;
             }
@@ -1245,6 +1283,11 @@ impl World {
         self.sessions
             .values()
             .any(|session| session.origin == origin)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn tracker_facts(&self, key: TrackerKey) -> Option<TrackerFacts> {
+        self.trackers.facts(key)
     }
 
     pub(crate) fn calibration_status(&self) -> crate::CalibrationStatusSnapshot {

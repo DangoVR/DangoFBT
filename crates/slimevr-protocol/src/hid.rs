@@ -649,6 +649,7 @@ impl TrackerSlot {
                 intended_bone_offset: None,
                 reliable_reference: false,
                 has_mag: matches!(self.sensor.mag_status, 1 | 2),
+                mag_enabled: self.sensor.mag_status == 2,
             },
         })
     }
@@ -861,6 +862,7 @@ impl SlimeHidDecoder {
             if let Some(dropped_packets) = NonZeroU16::new(u16::from(lost)) {
                 emit(IngressEvent::ContinuityGap {
                     session: self.session,
+                    channel: Some(channel),
                     dropped_packets,
                 });
             }
@@ -1241,5 +1243,40 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn sensor_mag_status_distinguishes_supported_and_enabled() {
+        let at = CaptureTime(MonoTime::ZERO);
+        for (mag_status, expected_has_mag, expected_mag_enabled) in
+            [(0_u8, false, false), (1, true, false), (2, true, true)]
+        {
+            let mut codec = decoder();
+            let mut events = Vec::new();
+            let raw = vec![
+                // Dongle Model packet negotiates V3 (seq=0, id=205, type=2, len=1, "R")
+                0, 205, 2, 1, b'R',
+                // DeviceInfo (len=21): seq=1, id=15, slot=2, hw_id[8], proto=3, board=24, mcu=9, rev=1, dev=0, date=0, ver=1.0.0
+                1, 15, 2, 1, 2, 3, 4, 5, 6, 7, 8, 3, 24, 9, 1, 0, 0, 0, 1, 0, 0,
+                // SensorInfo (len=9): seq=2, id=17, slot=2, sensor=0, imu=16, mag_status, state=1, body_pos=0, pad=0
+                2, 17, 2, 0, 16, mag_status, 1, 0, 0,
+            ];
+            codec
+                .decode_report_bytes(&raw, at, |event| events.push(event))
+                .unwrap();
+            let reg = events
+                .iter()
+                .rev()
+                .find_map(|event| match event {
+                    IngressEvent::TrackerRegistered { meta, .. } => Some(meta),
+                    _ => None,
+                })
+                .expect("sensor registration event");
+            assert_eq!(reg.has_mag, expected_has_mag, "mag_status={mag_status}");
+            assert_eq!(
+                reg.mag_enabled, expected_mag_enabled,
+                "mag_status={mag_status}"
+            );
+        }
     }
 }

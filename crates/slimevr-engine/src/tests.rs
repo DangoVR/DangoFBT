@@ -1246,3 +1246,227 @@ fn assert_frame_bits(left: &PoseFrame, right: &PoseFrame) {
         );
     }
 }
+
+fn registered_with_mag(
+    channel: LiveChannel,
+    id: HardwareTrackerId,
+    bone: Option<Bone>,
+    imu_type: u16,
+    has_mag: bool,
+    mag_enabled: bool,
+) -> WorldInput {
+    WorldInput::Ingress(IngressEvent::TrackerRegistered {
+        channel,
+        identity: TrackerIdentity::Persistent(id),
+        meta: TrackerHardwareMeta {
+            imu_type,
+            board_type: 0,
+            mcu_type: 0,
+            firmware: "test".into(),
+            intended_role: bone,
+            reliable_reference: false,
+            has_mag,
+            mag_enabled,
+            ..TrackerHardwareMeta::default()
+        },
+    })
+}
+
+fn yaw_sample(channel: LiveChannel, at: u64, yaw_deg: f32) -> WorldInput {
+    let orientation = Rotation::<WorldSpace, WorldSpace>::from_euler_yxz(
+        0.0,
+        yaw_deg.to_radians(),
+        0.0,
+    );
+    WorldInput::Ingress(IngressEvent::Sample {
+        channel,
+        sample: RawSample {
+            captured_at: CaptureTime(ms(at)),
+            pose_time: PoseTime(ms(at)),
+            rotation: Some(RawRotation::from_wire_xyzw(orientation.xyzw())),
+            position: None,
+            accel_mps2: None,
+            mag_ut: None,
+        },
+    })
+}
+
+#[test]
+fn stay_aligned_runs_when_mag_is_supported_but_disabled_and_skips_when_enabled() {
+    let mut core = engine();
+    let mut out = Collect::default();
+    let mut ring = AdmissionRing::new(32, 4);
+    let mut settings = SettingsProfile::default();
+    settings.set_stay_aligned_enabled(true);
+    core.register_settings_profile("sa".into(), settings);
+    admit(&mut ring, 0, command(1, Command::SwitchSettingsProfile("sa".into())));
+
+    let disabled_ch = channel(1, 0);
+    let enabled_ch = channel(1, 1);
+    let disabled_id = HardwareTrackerId::HidRadioV3 { hardware_id: [2; 8] };
+    let enabled_id = HardwareTrackerId::HidRadioV3 { hardware_id: [3; 8] };
+    admit(&mut ring, 0, open(disabled_ch, TransportOrigin::HidV3));
+    admit(
+        &mut ring,
+        0,
+        registered_with_mag(disabled_ch, disabled_id.clone(), Some(Bone::Hip), 16, true, false),
+    );
+    admit(
+        &mut ring,
+        0,
+        registered_with_mag(enabled_ch, enabled_id.clone(), Some(Bone::LeftUpperLeg), 16, true, true),
+    );
+    for ch in [disabled_ch, enabled_ch] {
+        admit(&mut ring, 0, yaw_sample(ch, 0, 0.0));
+    }
+    core.advance(ring.seal(ms(0)), &mut out);
+
+    // After >1s within 2°, both trackers enter Resting at yaw 0°.
+    for ch in [disabled_ch, enabled_ch] {
+        admit(&mut ring, 1_100, yaw_sample(ch, 1_100, 0.01));
+    }
+    core.advance(ring.seal(ms(1_100)), &mut out);
+
+    // Drift 1° while still resting, across several alternating samples so Stay Aligned advances.
+    for (t, deg) in [(1_500, 1.0), (2_500, 1.01), (3_500, 1.02)] {
+        for ch in [disabled_ch, enabled_ch] {
+            admit(&mut ring, t, yaw_sample(ch, t, deg));
+        }
+    }
+    core.advance(ring.seal(ms(3_500)), &mut out);
+
+    let overview = core.project_overview();
+    let disabled_row = overview
+        .trackers
+        .iter()
+        .find(|r| r.identity == TrackerIdentity::Persistent(disabled_id.clone()))
+        .unwrap();
+    let enabled_row = overview
+        .trackers
+        .iter()
+        .find(|r| r.identity == TrackerIdentity::Persistent(enabled_id.clone()))
+        .unwrap();
+    assert!(disabled_row.stay_aligned_locked);
+    assert!(
+        disabled_row.stay_aligned_yaw_deg.is_some_and(|yaw| yaw < -0.1),
+        "expected negative yaw correction when mag_enabled=false, got {:?}",
+        disabled_row.stay_aligned_yaw_deg
+    );
+    assert!(enabled_row.stay_aligned_locked);
+    assert_eq!(enabled_row.stay_aligned_yaw_deg, Some(0.0));
+}
+
+#[test]
+fn stay_aligned_reregistering_updates_yaw_rate_and_facts_imu_type() {
+    let mut core = engine();
+    let mut out = Collect::default();
+    let mut ring = AdmissionRing::new(32, 4);
+    let mut settings = SettingsProfile::default();
+    settings.set_stay_aligned_enabled(true);
+    core.register_settings_profile("sa".into(), settings);
+    admit(&mut ring, 0, command(1, Command::SwitchSettingsProfile("sa".into())));
+
+    let ch = channel(1, 0);
+    let id = HardwareTrackerId::HidRadioV3 { hardware_id: [4; 8] };
+    admit(&mut ring, 0, open(ch, TransportOrigin::HidV3));
+    admit(
+        &mut ring,
+        0,
+        registered_with_mag(ch, id.clone(), Some(Bone::UpperChest), 18, true, true),
+    );
+    admit(&mut ring, 0, yaw_sample(ch, 0, 0.0));
+    admit(&mut ring, 1_100, yaw_sample(ch, 1_100, 0.01));
+    admit(&mut ring, 1_500, yaw_sample(ch, 1_500, 1.0));
+    admit(&mut ring, 2_500, yaw_sample(ch, 2_500, 1.01));
+    core.advance(ring.seal(ms(2_500)), &mut out);
+
+    let key = core.project_overview().trackers[0].key;
+    assert_eq!(core.tracker_facts(key).and_then(|f| f.imu_type), Some(18));
+    assert_eq!(core.project_overview().trackers[0].stay_aligned_yaw_deg, Some(0.0));
+
+    // Re-register the same channel/identity with mag disabled and IMU 16 (ICM45686).
+    admit(
+        &mut ring,
+        2_600,
+        registered_with_mag(ch, id.clone(), Some(Bone::UpperChest), 16, true, false),
+    );
+    admit(&mut ring, 3_000, yaw_sample(ch, 3_000, 1.02));
+    admit(&mut ring, 4_000, yaw_sample(ch, 4_000, 1.03));
+    admit(&mut ring, 5_000, yaw_sample(ch, 5_000, 1.04));
+    core.advance(ring.seal(ms(5_000)), &mut out);
+
+    assert_eq!(core.tracker_facts(key).and_then(|f| f.imu_type), Some(16));
+    let yaw = core.project_overview().trackers[0].stay_aligned_yaw_deg;
+    assert!(
+        yaw.is_some_and(|v| v < -0.1),
+        "expected Stay Aligned to activate after metadata update, got {yaw:?}"
+    );
+
+    // Re-register with mag enabled again: accumulation resets to 0.0° immediately.
+    admit(
+        &mut ring,
+        5_100,
+        registered_with_mag(ch, id, Some(Bone::UpperChest), 16, true, true),
+    );
+    core.advance(ring.seal(ms(5_100)), &mut out);
+    assert_eq!(core.project_overview().trackers[0].stay_aligned_yaw_deg, Some(0.0));
+}
+
+#[test]
+fn continuity_gap_does_not_unlock_resting_trackers_in_session() {
+    let mut core = engine();
+    let mut out = Collect::default();
+    let mut ring = AdmissionRing::new(16, 4);
+    let mut settings = SettingsProfile::default();
+    settings.set_stay_aligned_enabled(true);
+    core.register_settings_profile("sa".into(), settings);
+    admit(&mut ring, 0, command(1, Command::SwitchSettingsProfile("sa".into())));
+
+    let ch0 = channel(1, 0);
+    let ch1 = channel(1, 1);
+    admit(&mut ring, 0, open(ch0, TransportOrigin::HidV3));
+    admit(
+        &mut ring,
+        0,
+        registered_with_mag(
+            ch0,
+            HardwareTrackerId::HidRadioV3 { hardware_id: [5; 8] },
+            Some(Bone::UpperChest),
+            16,
+            false,
+            false,
+        ),
+    );
+    admit(
+        &mut ring,
+        0,
+        registered_with_mag(
+            ch1,
+            HardwareTrackerId::HidRadioV3 { hardware_id: [6; 8] },
+            Some(Bone::Hip),
+            16,
+            false,
+            false,
+        ),
+    );
+    admit(&mut ring, 0, yaw_sample(ch0, 0, 0.0));
+    admit(&mut ring, 0, yaw_sample(ch1, 0, 0.0));
+    admit(&mut ring, 1_100, yaw_sample(ch0, 1_100, 0.01));
+    admit(&mut ring, 1_100, yaw_sample(ch1, 1_100, 0.01));
+    core.advance(ring.seal(ms(1_100)), &mut out);
+
+    assert!(core.project_overview().trackers.iter().all(|r| r.stay_aligned_locked));
+
+    admit(
+        &mut ring,
+        1_200,
+        WorldInput::Ingress(IngressEvent::ContinuityGap {
+            session: ch0.session,
+            channel: Some(ch0),
+            dropped_packets: std::num::NonZeroU16::new(2).unwrap(),
+        }),
+    );
+    core.advance(ring.seal(ms(1_200)), &mut out);
+
+    assert!(core.project_overview().trackers.iter().all(|r| r.stay_aligned_locked));
+}

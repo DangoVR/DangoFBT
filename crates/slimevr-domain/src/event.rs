@@ -110,6 +110,7 @@ pub struct TrackerHardwareMeta {
     pub intended_bone_offset: Option<[f32; 3]>,
     pub reliable_reference: bool,
     pub has_mag: bool,
+    pub mag_enabled: bool,
 }
 
 /// Receiver information carried by HID identity reports.
@@ -194,6 +195,7 @@ pub enum IngressEvent {
     },
     ContinuityGap {
         session: SessionId,
+        channel: Option<LiveChannel>,
         dropped_packets: NonZeroU16,
     },
 }

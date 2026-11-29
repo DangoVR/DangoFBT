@@ -2999,6 +2999,7 @@ mod tests {
                 intended_bone_offset: None,
                 reliable_reference: false,
                 has_mag: true,
+                mag_enabled: false,
             },
         }).unwrap();
         let mut session = SlimeEngineSession::with_bridge(

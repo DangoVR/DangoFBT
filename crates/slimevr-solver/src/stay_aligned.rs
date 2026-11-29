@@ -66,14 +66,12 @@ pub struct YawObservation {
 #[derive(Debug, Default)]
 pub struct StayAlignedTrackerState {
     last_distinct_raw: Option<(CaptureTime, RawRotation)>,
-    last_sampled_at: Option<CaptureTime>,
-    sample_next: bool,
     accumulated_yaw_rad: f32,
 }
 
 impl StayAlignedTrackerState {
-    /// Rebase after this much silence between distinct raw observations.
-    pub const SILENCE_REBASE_GAP: Duration = Duration::from_secs(2);
+    /// Maximum elapsed interval credited per update, preventing sleep time from accumulating.
+    pub const MAX_DELTA_TIME: Duration = Duration::from_millis(500);
 
     #[must_use]
     pub fn new() -> Self {
@@ -112,8 +110,9 @@ impl StayAlignedTrackerState {
         self.accumulated_yaw_rad
     }
 
-    /// Advances on every distinct raw value, then scores zero and both signed steps
-    /// on their own fully calibrated rotations. Snapshots are only read while rotating.
+    /// Evaluates each distinct raw value against `rate_rad_per_s * min(dt, MAX_DELTA_TIME)`,
+    /// scoring zero and both signed steps on their own fully calibrated rotations.
+    /// Neighbor snapshots are only read while rotating.
     pub fn on_observation<'a>(
         &mut self,
         captured_at: CaptureTime,
@@ -132,29 +131,16 @@ impl StayAlignedTrackerState {
     }
 
     fn advance(&mut self, at: CaptureTime, raw: RawRotation) -> Option<Duration> {
-        let gap = if let Some((previous_at, previous_raw)) = self.last_distinct_raw {
-            if !raw.is_distinct_from(previous_raw) {
-                return None;
-            }
-            at.0.checked_since(previous_at.0)
-        } else {
+        let Some((previous_at, previous_raw)) = self.last_distinct_raw else {
             self.last_distinct_raw = Some((at, raw));
-            self.last_sampled_at = Some(at);
             return None;
         };
+        if !raw.is_distinct_from(previous_raw) {
+            return None;
+        }
         self.last_distinct_raw = Some((at, raw));
-        if gap.is_none_or(|gap| gap >= Self::SILENCE_REBASE_GAP) {
-            self.last_sampled_at = Some(at);
-            self.sample_next = true;
-            return None;
-        }
-        let sample = self.sample_next;
-        self.sample_next = !sample;
-        if !sample {
-            return None;
-        }
-        let previous = self.last_sampled_at.replace(at)?;
-        at.0.checked_since(previous.0).filter(|dt| !dt.is_zero())
+        let gap = at.0.checked_since(previous_at.0)?;
+        (!gap.is_zero()).then(|| gap.min(Self::MAX_DELTA_TIME))
     }
 
     fn correct<'a>(
@@ -204,11 +190,9 @@ impl StayAlignedTrackerState {
         }
     }
 
-    /// Drops timing and parity history without discarding the correction already applied.
+    /// Drops timing history without discarding the correction already applied.
     pub fn on_continuity_gap(&mut self) {
         self.last_distinct_raw = None;
-        self.last_sampled_at = None;
-        self.sample_next = true;
     }
 
     /// Clears the accumulated correction when the underlying calibration changes.
@@ -389,12 +373,12 @@ impl MovingCost {
         let neighbors = match bone {
             Head => [first_upper(), None, None],
             LeftUpperLeg => [
-                last_upper().map(|yaw| yaw + pose.upper_leg),
+                last_upper().map(|yaw| yaw + own_offset),
                 leg(LeftLowerLeg, 2),
                 None,
             ],
             RightUpperLeg => [
-                last_upper().map(|yaw| yaw + pose.upper_leg),
+                last_upper().map(|yaw| yaw + own_offset),
                 leg(RightLowerLeg, 3),
                 None,
             ],
@@ -469,46 +453,31 @@ mod tests {
     }
 
     #[test]
-    fn sparse_live_poses_retain_elapsed_correction_time() {
+    fn consecutive_changed_rotations_each_get_their_elapsed_time() {
         let mut state = StayAlignedTrackerState::new();
-        for (time, expected) in [
-            (0, None),
-            (1000, None),
-            (2100, ms(2100)),
-            (3000, None),
-            (4000, ms(1900)),
-        ] {
-            assert_eq!(
-                state.advance(at(time), raw(time as f32 / 100_000.0)),
-                expected
-            );
-        }
+        assert_eq!(state.advance(at(0), raw(0.0)), None);
+        assert_eq!(state.advance(at(17), raw(0.1)), ms(17));
+        assert_eq!(state.advance(at(49), raw(0.2)), ms(32));
     }
 
     #[test]
-    fn long_raw_pose_gaps_rebase_both_sampling_parities() {
-        for before in [49, 62] {
-            let mut state = StayAlignedTrackerState::new();
-            assert_eq!(state.advance(at(0), raw(0.0)), None);
-            assert_eq!(state.advance(at(17), raw(0.1)), None);
-            assert_eq!(state.advance(at(49), raw(0.2)), ms(49));
-            if before == 62 {
-                assert_eq!(state.advance(at(62), raw(0.3)), None);
-            }
-            assert_eq!(state.advance(at(before + 2000), raw(0.4)), None);
-            assert_eq!(state.advance(at(before + 2031), raw(0.5)), ms(31));
-        }
+    fn wake_correction_is_capped_without_carrying_sleep_time_forward() {
+        let mut state = StayAlignedTrackerState::new();
+        assert_eq!(state.advance(at(0), raw(0.0)), None);
+        assert_eq!(state.advance(at(17), raw(0.1)), ms(17));
+        assert_eq!(state.advance(at(363_000), raw(0.2)), ms(500));
+        assert_eq!(state.advance(at(363_013), raw(0.3)), ms(13));
     }
 
     #[test]
-    fn duplicates_do_not_hide_silence_and_wire_twins_are_distinct() {
+    fn duplicates_are_ignored_and_wire_twins_are_distinct() {
         let mut s = StayAlignedTrackerState::new();
         let q = raw(0.1);
-        s.advance(at(0), q);
-        assert_eq!(s.advance(at(1900), q), None);
+        assert_eq!(s.advance(at(0), q), None);
+        assert_eq!(s.advance(at(200), q), None);
         let twin = RawRotation::from_wire_xyzw(q.attitude().xyzw().map(|v| -v));
-        assert_eq!(s.advance(at(2000), twin), None);
-        assert_eq!(s.advance(at(2004), q), ms(4));
+        assert_eq!(s.advance(at(350), twin), ms(350));
+        assert_eq!(s.advance(at(354), q), ms(4));
     }
 
     fn resting() -> YawObservation {
@@ -611,14 +580,57 @@ mod tests {
             s.on_observation(at(time), raw(yaw), 0.2, resting(), || &[])
         };
         assert_eq!(apply(&mut state, 0, 0.0), 0.0);
-        assert_eq!(apply(&mut state, 5, 0.001), 0.0);
         let corrected = apply(&mut state, 10, 0.002);
         assert!(corrected > 0.0);
-        assert_eq!(apply(&mut state, 2010, 0.003), corrected);
         state.on_continuity_gap();
         assert_eq!(apply(&mut state, 2020, 0.006), corrected);
         assert_eq!(state.advance(at(2051), raw(0.007)), ms(31));
         state.reset_calibration();
         assert_eq!(state.accumulated_yaw_rad(), 0.0);
+    }
+
+    #[test]
+    fn right_upper_leg_pulls_toward_own_relaxed_offset() {
+        let standing = RelaxedPose {
+            upper_leg: Angle::from_degrees(10.0),
+            lower_leg: Angle::from_degrees(5.0),
+            foot: Angle::ZERO,
+        };
+        let poses = RelaxedPoses {
+            standing: Some(standing),
+            ..RelaxedPoses::default()
+        };
+        let neighbors = [
+            (Bone::Hip, 0.0_f32),
+            (Bone::LeftUpperLeg, 10.0),
+            (Bone::RightUpperLeg, -10.0),
+            (Bone::LeftLowerLeg, 5.0),
+            (Bone::RightLowerLeg, -5.0),
+        ]
+        .map(|(bone, deg)| YawNeighbor {
+            bone,
+            status: ActiveStatus::Ok,
+            calibrated_world: yaw_rotation(deg.to_radians()).into_space(),
+        });
+        let cost = MovingCost::new(Bone::RightUpperLeg, poses, &neighbors)
+            .expect("standing pose neighbors");
+        assert_eq!(
+            cost.neighbors,
+            [
+                Some(Angle::from_degrees(-10.0)),
+                Some(Angle::from_degrees(-10.0)),
+                None,
+            ]
+        );
+
+        let mut state = StayAlignedTrackerState::new();
+        let observation = YawObservation {
+            bone: Some(Bone::RightUpperLeg),
+            motion: YawMotion::Rotating,
+            poses,
+            ..YawObservation::default()
+        };
+        state.correct(raw(0.0), 0.01, observation, || &neighbors);
+        assert_eq!(state.accumulated_yaw_rad(), -0.01);
     }
 }

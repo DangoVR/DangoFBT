@@ -250,12 +250,18 @@ impl TrackerListener<'_> {
         }
         if changed {
             for (&sensor, data) in &peer.sensors {
-                peer.report_sensor(sensor, data.imu_type, &self.ingress)?;
+                peer.report_sensor(
+                    sensor,
+                    data.imu_type,
+                    data.has_mag,
+                    data.mag_enabled,
+                    &self.ingress,
+                )?;
             }
         }
         peer.last_sequence = 0;
         if peer.protocol_version < 9 {
-            peer.register(0, None, &self.ingress)?;
+            peer.register(0, None, None, &self.ingress)?;
         }
         udp::encode(ServerPacket::Handshake, &mut self.response);
         Ok(())
@@ -265,6 +271,8 @@ impl TrackerListener<'_> {
 #[derive(Default)]
 struct SensorTelemetry {
     imu_type: Option<u8>,
+    has_mag: bool,
+    mag_enabled: bool,
     battery_pct: Option<f32>,
     volts: Option<f32>,
     temp_c: Option<f32>,
@@ -298,30 +306,52 @@ impl Peer {
         &mut self,
         sensor: u8,
         imu_type: Option<u8>,
+        mag: Option<(bool, bool)>,
         ingress: &IngressPort,
     ) -> Result<(), IngressError> {
         use std::collections::hash_map::Entry;
-        match self.sensors.entry(sensor) {
+        let (report_imu, has_mag, mag_enabled) = match self.sensors.entry(sensor) {
             Entry::Occupied(mut row) => {
-                if imu_type.is_none() || row.get().imu_type == imu_type {
+                let entry = row.get_mut();
+                let mut changed = false;
+                if let Some(imu) = imu_type
+                    && entry.imu_type != Some(imu)
+                {
+                    entry.imu_type = Some(imu);
+                    changed = true;
+                }
+                if let Some((has_mag, mag_enabled)) = mag
+                    && (entry.has_mag != has_mag || entry.mag_enabled != mag_enabled)
+                {
+                    entry.has_mag = has_mag;
+                    entry.mag_enabled = mag_enabled;
+                    changed = true;
+                }
+                if !changed {
                     return Ok(());
                 }
-                row.get_mut().imu_type = imu_type;
+                (entry.imu_type, entry.has_mag, entry.mag_enabled)
             }
             Entry::Vacant(row) => {
-                row.insert(SensorTelemetry {
+                let (has_mag, mag_enabled) = mag.unwrap_or((false, false));
+                let entry = row.insert(SensorTelemetry {
                     imu_type,
+                    has_mag,
+                    mag_enabled,
                     ..SensorTelemetry::default()
                 });
+                (entry.imu_type, entry.has_mag, entry.mag_enabled)
             }
-        }
-        self.report_sensor(sensor, imu_type, ingress)
+        };
+        self.report_sensor(sensor, report_imu, has_mag, mag_enabled, ingress)
     }
 
     fn report_sensor(
         &self,
         sensor: u8,
         imu_type: Option<u8>,
+        has_mag: bool,
+        mag_enabled: bool,
         ingress: &IngressPort,
     ) -> Result<(), IngressError> {
         ingress.push_lifecycle(IngressEvent::TrackerRegistered {
@@ -344,6 +374,8 @@ impl Peer {
                 ),
                 firmware: self.firmware.clone(),
                 protocol_version: (self.protocol_version != 0).then_some(self.protocol_version),
+                has_mag,
+                mag_enabled,
                 ..TrackerHardwareMeta::default()
             },
         })
@@ -388,7 +420,12 @@ impl Peer {
             Packet::FeatureFlags(_) => udp::encode(ServerPacket::FeatureFlags, response),
             Packet::SensorInfo(info) => {
                 if info.status == SensorStatus::Ok {
-                    self.register(info.sensor, info.imu_type, ingress)?;
+                    let mag = info.config_flags.map(|raw| {
+                        let supported = (raw >> 1) & 1 != 0;
+                        let enabled = supported && (raw & 1) != 0;
+                        (supported, enabled)
+                    });
+                    self.register(info.sensor, info.imu_type, mag, ingress)?;
                 } else if self.sensors.remove(&info.sensor).is_some() {
                     ingress.push_lifecycle(IngressEvent::TrackerUnpaired {
                         channel: self.channel(info.sensor),
@@ -403,7 +440,7 @@ impl Peer {
                 );
             }
             Packet::Motion(motion) if motion.data_type != Some(2) => {
-                self.register(motion.sensor, None, ingress)?;
+                self.register(motion.sensor, None, None, ingress)?;
                 self.sample(
                     ingress,
                     motion.sensor,
@@ -423,7 +460,7 @@ impl Peer {
                 sensor,
                 position: [x, y, z],
             } => {
-                self.register(sensor, None, ingress)?;
+                self.register(sensor, None, None, ingress)?;
                 self.sample(
                     ingress,
                     sensor,
