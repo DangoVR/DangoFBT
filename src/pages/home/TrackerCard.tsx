@@ -14,6 +14,7 @@ import { trackerGlowStyle } from "./trackerVelocity";
 
 export interface TrackerDetails {
   readonly name?: string;
+  readonly model?: string;
   readonly dongleId?: string;
   readonly manufacturer?: string;
   readonly ipAddress?: string;
@@ -48,7 +49,7 @@ export function trackerName(tracker: TrackerSummary, details?: TrackerDetails) {
     case "HidRadioV3":
       return `Tracker #${tracker.key.slot + 1}`;
     case "Driver":
-      return identity.hardwareId.hardwareId;
+      return details?.model?.trim() || identity.hardwareId.hardwareId;
   }
 }
 
@@ -139,7 +140,7 @@ export function TrackerIdentityCell(props: {
   t: Translate;
 }) {
   const name = computed(() => props.details?.name || (props.tracker.assignedBone
-    ? trackerBoneLabel(props.t, props.tracker.assignedBone) : trackerName(props.tracker)));
+    ? trackerBoneLabel(props.t, props.tracker.assignedBone) : trackerName(props.tracker, props.details)));
   const status = computed(() => {
     const status = props.tracker.status;
     switch (status.kind) {

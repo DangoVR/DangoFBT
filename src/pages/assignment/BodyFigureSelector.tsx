@@ -152,7 +152,7 @@ function SlotCard(props: {
 
   return (
     <View
-      class={isBeingDragged() ? "opacity-40" : undefined}
+      class={`min-w-0 w-full ${isBeingDragged() ? "opacity-40" : ""}`}
       ref={(ref) => {
         unregister?.();
         unregister = ref ? props.registerDropTarget?.(props.bone, ref) : undefined;
@@ -181,28 +181,28 @@ function SlotCard(props: {
         size="sm"
         tooltip={props.warning ? <Tooltip label={props.warning} /> : undefined}
         accessibilityLabel={props.trackerName ? `${boneLabel(props.t, props.bone)}: ${props.trackerName}` : boneLabel(props.t, props.bone)}
-        class={`h-auto min-h-12 w-full flex-col items-stretch gap-1 rounded-lg border px-2.5 py-1.5 ${surfaceClass()}`}
+        class={`h-auto min-h-12 w-full flex-col items-stretch gap-1 overflow-hidden rounded-lg border px-2.5 py-1.5 ${surfaceClass()}`}
       >
-        <View class={`flex-row items-center gap-1 ${props.align === "right" ? "justify-end" : "justify-start"}`}>
+        <View class={`min-w-0 flex-row items-center gap-1 ${props.align === "right" ? "justify-end" : "justify-start"}`}>
           <If when={props.warning}>
-            <Icon name="alert-triangle" size={13} tone="warning" />
+            <Icon name="alert-triangle" size={13} tone="warning" class="shrink-0" />
           </If>
-          <Text class={`truncate text-xs font-semibold leading-tight text-foreground ${props.align === "right" ? "text-right" : "text-left"}`}>
+          <Text class={`min-w-0 shrink truncate text-xs font-semibold leading-tight text-foreground ${props.align === "right" ? "text-right" : "text-left"}`}>
             {boneLabel(props.t, props.bone)}
           </Text>
         </View>
         <If when={props.trackerName} else={(
-          <Text class={`text-xs leading-tight text-muted-foreground ${props.align === "right" ? "text-right" : "text-left"}`}>
+          <Text class={`truncate text-xs leading-tight text-muted-foreground ${props.align === "right" ? "text-right" : "text-left"}`}>
             {props.t("body_part-NONE")}
           </Text>
         )}>
           {(name) => (
             <View
-              class={`flex-row items-center gap-1.5 rounded-md border border-border/50 bg-background/90 px-2 py-1 ${props.align === "right" ? "self-end" : "self-start"}`}
+              class={`min-w-0 max-w-full flex-row items-center gap-1.5 overflow-hidden rounded-md border border-border/50 bg-background/90 px-2 py-1 ${props.align === "right" ? "self-end" : "self-start"}`}
               style={glow()}
             >
-              <Icon name="tracker" size={12} tone="primary" />
-              <Text class="truncate text-xs font-medium leading-none text-foreground">{name()}</Text>
+              <Icon name="tracker" size={12} tone="primary" class="shrink-0" />
+              <Text class="min-w-0 shrink truncate text-xs font-medium leading-none text-foreground">{name()}</Text>
             </View>
           )}
         </If>
@@ -441,20 +441,20 @@ function DigitGroupCard(props: {
                 variant={isSelected() ? "primary" : "ghost"}
                 disabled={props.disabled}
                 tooltip={warning() ? <Tooltip label={warning()!} /> : undefined}
-                class={`h-auto w-full flex-col items-stretch gap-0.5 rounded-md px-2 py-1 ${isSelected() ? "" : "hover:bg-secondary/60"}`}
+                class={`h-auto w-full flex-col items-stretch gap-0.5 overflow-hidden rounded-md px-2 py-1 ${isSelected() ? "" : "hover:bg-secondary/60"}`}
                 style={glow()}
                 onPress={() => props.onSelect(item().bone)}
               >
-                <View class={`flex-row items-center gap-1.5 ${props.align === "right" ? "justify-end" : "justify-start"}`}>
+                <View class={`min-w-0 flex-row items-center gap-1.5 ${props.align === "right" ? "justify-end" : "justify-start"}`}>
                   <If when={warning()}>
-                    <Icon name="alert-triangle" size={12} tone="warning" />
+                    <Icon name="alert-triangle" size={12} tone="warning" class="shrink-0" />
                   </If>
-                  <View class="size-4 items-center justify-center rounded-full bg-foreground">
+                  <View class="size-4 shrink-0 items-center justify-center rounded-full bg-foreground">
                     <Text class="text-xs font-bold text-background">{item().num}</Text>
                   </View>
-                  <Text class="text-xs font-medium text-foreground">{item().label}</Text>
+                  <Text class="min-w-0 shrink truncate text-xs font-medium text-foreground">{item().label}</Text>
                 </View>
-                <Text class={`text-xs text-muted-foreground ${props.align === "right" ? "text-right" : "text-left"}`}>
+                <Text class={`truncate text-xs text-muted-foreground ${props.align === "right" ? "text-right" : "text-left"}`}>
                   {assigned() ?? props.t("body_part-NONE")}
                 </Text>
               </Button>

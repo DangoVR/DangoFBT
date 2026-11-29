@@ -94,10 +94,10 @@ export function boneLabel(t: Translate, bone: Bone | null | undefined): string {
 }
 
 /** User-facing default display name matching upstream's `Tracker #N` numbering. */
-export function trackerDisplayName(tracker: TrackerSummary, t: Translate): string {
+export function trackerDisplayName(tracker: TrackerSummary, t: Translate, model?: string | null): string {
   if (tracker.identity.kind === "Ephemeral") return tracker.identity.name;
   if (tracker.assignedBone) return boneLabel(t, tracker.assignedBone);
-  if (tracker.identity.hardwareId.kind === "Driver") return tracker.identity.hardwareId.hardwareId;
+  if (tracker.identity.hardwareId.kind === "Driver") return model?.trim() || tracker.identity.hardwareId.hardwareId;
   return `Tracker #${tracker.key.slot + 1}`;
 }
 

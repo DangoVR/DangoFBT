@@ -489,6 +489,7 @@ export function App(props: AppProps) {
         if (!info) return undefined;
         return {
           name: info.customName ?? undefined,
+          model: info.model?.trim() || undefined,
           manufacturer: info.manufacturer ?? undefined,
           ipAddress: info.ipAddress ?? undefined,
           macAddress: info.macAddress ?? undefined,

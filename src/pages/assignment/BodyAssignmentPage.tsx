@@ -2,7 +2,7 @@ import { batch, cleanup, computed, createAnimatedValue, effect, Scroll, signal, 
 import { TrackerStatusBadge } from "../../components";
 import { trackerKeyId, type AppRouter, type Bone, type EngineStore, type ProfileEpoch, type TrackerKey, type TrackerKeyId, type TrackerSummary, type Translate } from "../../store";
 import { AlertDialog, Button, Dialog, Icon, Progress, Sheet, Switch } from "../../ui";
-import { trackerName, type TrackerDetailsLookup } from "../home/TrackerCard";
+import { trackerName, type TrackerDetails, type TrackerDetailsLookup } from "../home/TrackerCard";
 import { createTrackerVelocityTracker, trackerGlowStyle } from "../home/trackerVelocity";
 import { BodyFigureSelector } from "./BodyFigureSelector";
 import { boneLabel } from "./bodyFigures";
@@ -31,11 +31,11 @@ export interface BodyAssignmentPageProps {
   onAssigned?: () => void;
 }
 
-function defaultTrackerName(tracker: TrackerSummary): string {
+function defaultTrackerName(tracker: TrackerSummary, details?: TrackerDetails): string {
   const identity = tracker.identity;
   if (identity.kind === "Ephemeral") return identity.name;
   switch (identity.hardwareId.kind) {
-    case "Driver": return identity.hardwareId.hardwareId;
+    case "Driver": return details?.model?.trim() || identity.hardwareId.hardwareId;
     case "Udp":
     case "HidRadio":
     case "HidRadioV3":
@@ -43,9 +43,10 @@ function defaultTrackerName(tracker: TrackerSummary): string {
   }
 }
 
-function resolveTrackerLabel(tracker: TrackerSummary, lookup?: TrackerDetailsLookup): { primary: string; secondary?: string } {
-  const fallback = defaultTrackerName(tracker);
-  const custom = trackerName(tracker, lookup?.(trackerKeyId(tracker.key)));
+export function resolveTrackerLabel(tracker: TrackerSummary, lookup?: TrackerDetailsLookup): { primary: string; secondary?: string } {
+  const details = lookup?.(trackerKeyId(tracker.key));
+  const fallback = defaultTrackerName(tracker, details);
+  const custom = trackerName(tracker, details);
   return custom !== fallback ? { primary: custom, secondary: fallback } : { primary: fallback };
 }
 
@@ -84,7 +85,7 @@ function AssignmentRow(props: AssignmentRowProps) {
       <Button
         onPress={props.onSelect}
         size="md"
-        class={`h-auto min-h-12 w-full justify-between gap-2 rounded-lg border px-2.5 py-2 ${
+        class={`h-auto min-h-12 w-full justify-between gap-2 overflow-hidden rounded-lg border px-2.5 py-2 ${
           props.selected ? "border-ring bg-primary/20" : "border-border bg-card/90"
         }`}
         style={glow()}

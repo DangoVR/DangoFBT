@@ -1,8 +1,10 @@
 import { expect, open, test } from "nsh/test";
 import { createResetFeedbackObserver, type ResetSoundType } from "../desktop";
 import { createEngineStore, type OverviewDelta, type SlimeNativeBridge, type TrackerSummary } from "../store";
+import { resolveTrackerLabel } from "./assignment/BodyAssignmentPage";
 import { createLiveProportionsAdapter } from "./calibration/liveProportions";
-import { formatStayAlignedDegrees, trackerGlyphIcon } from "./home/TrackerCard";
+import { formatStayAlignedDegrees, trackerGlyphIcon, trackerName } from "./home/TrackerCard";
+import { trackerDisplayName } from "./tracker/detailState";
 import { createLiveTrackerDetailSource } from "./tracker/liveDetailSources";
 import { createNativeSettingsBackend } from "./settings/liveSettingsBackend";
 
@@ -310,4 +312,84 @@ test("createResetFeedbackObserver plays end sounds only for new incremental rese
   observe({ initial: false, lastReset: { seq: 2, kind: "yaw" } });
   observe({ initial: false, lastReset: { seq: 3, kind: "mounting" } });
   expect(played).toEqual(["yaw", "mounting"]);
+});
+
+test("driver HMD and controllers prefer model name over serial number while preserving custom names", () => {
+  const overviewRef: { current: ((delta: OverviewDelta) => void) | null } = { current: null };
+  const store = createEngineStore({
+    onOverview(listener) {
+      overviewRef.current = listener;
+      return () => { overviewRef.current = null; };
+    },
+    onUiState(listener) {
+      listener({ trackingPaused: false, bvhRecording: false, themeId: "slime", locale: "en", fastMode: false });
+      return () => {};
+    },
+    async dispatchCommand() {
+      return { kind: "Applied", acceptedRev: 1 };
+    },
+    format: (_locale, key) => key,
+    formatRich: (_locale, key) => [{ kind: "Text", text: key }],
+  });
+
+  const hmd: TrackerSummary = {
+    key: { slot: 0, generation: 1 },
+    rowRevision: 1,
+    identity: { kind: "Persistent", hardwareId: { kind: "Driver", hardwareId: "1PASH5D1P17365" } },
+    assignedBone: "Head",
+    status: { kind: "Active", status: "Ok" },
+    tps: 90,
+  };
+  const leftCtrl: TrackerSummary = {
+    key: { slot: 1, generation: 1 },
+    rowRevision: 1,
+    identity: { kind: "Persistent", hardwareId: { kind: "Driver", hardwareId: "1PASH5D1P17365 Controller Left" } },
+    assignedBone: "LeftHand",
+    status: { kind: "Active", status: "Ok" },
+    tps: 90,
+  };
+  const unassignedCtrl: TrackerSummary = {
+    ...leftCtrl,
+    key: { slot: 2, generation: 1 },
+    identity: { kind: "Persistent", hardwareId: { kind: "Driver", hardwareId: "1PASH5D1P17365 Controller Right" } },
+    assignedBone: null,
+  };
+  overviewRef.current?.({
+    initial: true,
+    profileEpoch: 1,
+    activeSettingsProfile: "default",
+    activeUserProfile: "default",
+    updatedTrackers: [hmd, leftCtrl, unassignedCtrl],
+    removedTrackers: [],
+  });
+
+  expect(trackerName(hmd, { model: "Meta Quest 3" })).toBe("Meta Quest 3");
+  expect(trackerName(leftCtrl, { model: "Meta Quest 3 (Left Controller)", name: "Left Touch" })).toBe("Left Touch");
+  expect(trackerName(hmd, {})).toBe("1PASH5D1P17365");
+
+  expect(resolveTrackerLabel(hmd, () => ({ model: "Meta Quest 3" }))).toEqual({ primary: "Meta Quest 3" });
+  expect(resolveTrackerLabel(leftCtrl, () => ({ model: "Meta Quest 3 (Left Controller)", name: "Left Touch" }))).toEqual({
+    primary: "Left Touch",
+    secondary: "Meta Quest 3 (Left Controller)",
+  });
+
+  expect(trackerDisplayName(unassignedCtrl, (k) => k, "Meta Quest 3 (Right Controller)")).toBe("Meta Quest 3 (Right Controller)");
+  expect(trackerDisplayName(unassignedCtrl, (k) => k, null)).toBe("1PASH5D1P17365 Controller Right");
+
+  const source = createLiveTrackerDetailSource({
+    store,
+    getDeviceMetadata: () => ({
+      dongles: {},
+      trackers: {
+        "driver:1PASH5D1P17365 Controller Right": { model: "Meta Quest 3 (Right Controller)" },
+      },
+    }),
+    renameDongle: () => {},
+    setTrackerMagnetometer: () => {},
+  });
+  let snap: unknown = null;
+  const stop = source.onDetails?.(unassignedCtrl.key, (next) => { snap = next; });
+  stop?.();
+  expect((snap as { displayName?: string } | null)?.displayName).toBe("Meta Quest 3 (Right Controller)");
+  store.dispose();
 });

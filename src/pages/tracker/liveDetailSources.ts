@@ -97,7 +97,7 @@ export function createLiveTrackerDetailSource(adapter: LiveDetailAdapter): Track
         ?? (isVrcHead ? { x: 0, y: 0, z: 0.1 } : { x: 0, y: 0, z: 0 }))
       : undefined;
     return {
-      displayName: trackerDisplayName(row, adapter.store.t),
+      displayName: trackerDisplayName(row, adapter.store.t, saved?.model),
       customName: saved?.customName,
       board: saved?.customBoard?.trim() || saved?.board?.trim() || undefined,
       imu: saved?.imu?.trim() || undefined,
@@ -224,7 +224,8 @@ export function createLiveDongleDetailSource(adapter: LiveDetailAdapter): Dongle
         const persistent = persistentTrackerId(row);
         return {
           id: persistent ?? trackerKeyId(row.key), key: row.key,
-          name: (persistent && metadata.trackers[persistent]?.customName) || trackerDisplayName(row, adapter.store.t),
+          name: (persistent && metadata.trackers[persistent]?.customName)
+            || trackerDisplayName(row, adapter.store.t, persistent ? metadata.trackers[persistent]?.model : undefined),
           rssiDbm: row.rssiDbm ?? undefined, packetLoss: row.packetLossPct ?? undefined,
         };
       }),
@@ -266,7 +267,8 @@ export function createLiveDongleDetailSource(adapter: LiveDetailAdapter): Dongle
           }
           entry.lastSeen = endMs;
           const persistent = persistentTrackerId(row);
-          const label = (persistent && metadata.trackers[persistent]?.customName) || trackerDisplayName(row, adapter.store.t);
+          const meta = persistent ? metadata.trackers[persistent] : undefined;
+          const label = meta?.customName || trackerDisplayName(row, adapter.store.t, meta?.model);
           const active = live(row);
           const curRssi = active ? (row.rssiDbm ?? null) : null;
           if (curRssi !== null) {
