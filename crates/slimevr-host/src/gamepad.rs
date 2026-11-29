@@ -222,7 +222,7 @@ fn stronger_axis(a: f32, b: f32) -> f32 {
 
 #[cfg(target_os = "windows")]
 mod platform {
-    use std::ffi::c_void;
+    use std::ffi::{CStr, c_char, c_void};
     use std::sync::OnceLock;
     use std::time::Instant;
 
@@ -261,22 +261,22 @@ mod platform {
     type XInputGetStateFn = unsafe extern "system" fn(u32, *mut XInputState) -> u32;
 
     unsafe extern "system" {
-        fn LoadLibraryA(lp_lib_file_name: *const u8) -> *mut c_void;
-        fn GetProcAddress(h_module: *mut c_void, lp_proc_name: *const u8) -> *mut c_void;
+        fn LoadLibraryA(lp_lib_file_name: *const c_char) -> *mut c_void;
+        fn GetProcAddress(h_module: *mut c_void, lp_proc_name: *const c_char) -> *mut c_void;
     }
 
     fn load_xinput() -> Option<XInputGetStateFn> {
         static FN: OnceLock<Option<XInputGetStateFn>> = OnceLock::new();
         *FN.get_or_init(|| {
-            const DLLS: [&[u8]; 3] = [b"xinput1_4.dll\0", b"xinput9_1_0.dll\0", b"xinput1_3.dll\0"];
+            const DLLS: [&CStr; 3] = [c"xinput1_4.dll", c"xinput9_1_0.dll", c"xinput1_3.dll"];
             for dll in DLLS {
-                // SAFETY: `dll` is a static NUL-terminated ASCII string; kernel32 returns null on failure.
+                // SAFETY: `dll` is a static NUL-terminated ASCII CStr; kernel32 returns null on failure.
                 let module = unsafe { LoadLibraryA(dll.as_ptr()) };
                 if module.is_null() {
                     continue;
                 }
-                // SAFETY: `module` is a valid loaded DLL handle and `b"XInputGetState\0"` is NUL-terminated.
-                let proc = unsafe { GetProcAddress(module, b"XInputGetState\0".as_ptr()) };
+                // SAFETY: `module` is a valid loaded DLL handle and `c"XInputGetState"` is NUL-terminated.
+                let proc = unsafe { GetProcAddress(module, c"XInputGetState".as_ptr()) };
                 if !proc.is_null() {
                     // SAFETY: `XInputGetState` has ABI `extern "system" fn(u32, *mut XInputState) -> u32`.
                     let func: XInputGetStateFn = unsafe { std::mem::transmute(proc) };
