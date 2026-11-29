@@ -13,8 +13,8 @@ use std::time::{Duration, Instant};
 
 use slimevr_domain::{
     BONE_COUNT, BoneState, CaptureTime, Command, CommandError, CommandReceipt, DongleId,
-    IngressEvent, LiveChannel, MonoTime, PoseFrame, PoseTime, Revision, SessionId, TrackerKey,
-    TransportOrigin,
+    HardwareTrackerId, IngressEvent, LiveChannel, MonoTime, PoseFrame, PoseTime, Revision,
+    SessionId, TrackerKey, TransportOrigin,
 };
 use slimevr_engine::{
     Admission, AdmissionRing, AsyncOutcome, BridgeTopologyLog, CalibrationStatusSnapshot,
@@ -218,6 +218,30 @@ impl Control {
             .lock()
             .expect("Wi-Fi access lock poisoned")
             .allows(id, Instant::now())
+    }
+
+    #[cfg(feature = "hid")]
+    pub(super) fn trackers_over_hid(&self) -> bool {
+        self.wifi_access
+            .lock()
+            .expect("Wi-Fi access lock poisoned")
+            .persisted
+            .settings()
+            .trackers_over_hid()
+    }
+
+    pub(super) fn desired_udp_mag_enabled(&self, device_id: &str, sensor: u8) -> bool {
+        let hw_id = HardwareTrackerId::Udp {
+            device_mac_or_host: device_id.into(),
+            sensor_index: sensor,
+        };
+        let guard = self.wifi_access.lock().expect("Wi-Fi access lock poisoned");
+        guard
+            .persisted
+            .devices()
+            .tracker(&hw_id)
+            .and_then(|tracker| tracker.mag_enabled)
+            .unwrap_or_else(|| guard.persisted.settings().global_mag_enabled())
     }
 
     pub(super) fn record_udp_peer(&self, id: &str, ip: IpAddr) {
@@ -515,6 +539,11 @@ impl EngineHandle {
     /// Clears retained in-memory server log entries.
     pub fn clear_logs(&self) {
         self.inner.logs.clear();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn control(&self) -> &Arc<Control> {
+        &self.inner.control
     }
 
     /// Returns the latest applied configuration, without waiting for the debounced disk write.

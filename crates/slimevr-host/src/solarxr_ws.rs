@@ -1,5 +1,6 @@
 use std::io;
 use std::net::TcpListener;
+use std::time::{Duration, Instant};
 
 use slimevr_protocol::ipc::DESKTOP_IPC_MAX_FRAME_BYTES;
 
@@ -241,6 +242,19 @@ fn exchange(connection: &mut HttpConnection<'_>, engine: &EngineHandle) -> Resul
     let mut control = [0; 125];
     let mut fragmented = false;
     loop {
+        if let Some(wait) = session.next_feed_wait(Instant::now()) {
+            let poll_timeout = wait.min(Duration::from_millis(20)).max(Duration::from_millis(1));
+            if !connection.has_incoming(poll_timeout)? {
+                let update = session.poll_due_feeds(engine, Instant::now());
+                if update.len() > MAX_PAYLOAD {
+                    return Err(FrameError::Close(TOO_LARGE));
+                }
+                if !update.is_empty() {
+                    write_frame(connection, BINARY, &update)?;
+                }
+                continue;
+            }
+        }
         let Header { fin, opcode, len } = read_header(connection)?;
         match opcode {
             BINARY if !fragmented => {}

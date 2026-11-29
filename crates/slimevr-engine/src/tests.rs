@@ -1470,3 +1470,104 @@ fn continuity_gap_does_not_unlock_resting_trackers_in_session() {
 
     assert!(core.project_overview().trackers.iter().all(|r| r.stay_aligned_locked));
 }
+
+#[test]
+fn assigning_tracker_sets_upstream_default_manual_mounting_orientation() {
+    use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, PI};
+
+    let mut core = engine();
+    let mut out = Collect::default();
+    let mut ring = AdmissionRing::new(32, 4);
+    let ch = channel(1, 0);
+    let id = HardwareTrackerId::HidRadioV3 {
+        hardware_id: [11; 8],
+    };
+    admit(&mut ring, 0, open(ch, TransportOrigin::HidV3));
+    admit(&mut ring, 0, registered(ch, id.clone(), None));
+    core.advance(ring.seal(ms(0)), &mut out);
+    let tracker = core.project_overview().trackers[0].key;
+
+    let cases: [(Bone, Rotation<slimevr_domain::SensorSpace, slimevr_domain::BoneSpace>); 7] = [
+        (Bone::Hip, Rotation::IDENTITY),
+        (Bone::LowerChest, Rotation::IDENTITY),
+        (Bone::LeftLowerArm, Rotation::from_axis_angle(Vector::Y, FRAC_PI_2)),
+        (Bone::RightHand, Rotation::from_axis_angle(Vector::Y, -FRAC_PI_2)),
+        (Bone::LeftUpperArm, Rotation::from_axis_angle(Vector::Y, 3.0 * FRAC_PI_4)),
+        (Bone::RightLowerLeg, Rotation::from_axis_angle(Vector::Y, -3.0 * FRAC_PI_4)),
+        (Bone::Head, Rotation::from_axis_angle(Vector::Y, PI)),
+    ];
+
+    for (idx, (bone, expected)) in cases.into_iter().enumerate() {
+        let step = (idx + 1) as u64;
+        admit(
+            &mut ring,
+            step,
+            command(
+                step,
+                Command::AssignTracker {
+                    tracker,
+                    epoch: ProfileEpoch(0),
+                    bone: Some(bone),
+                },
+            ),
+        );
+        core.advance(ring.seal(ms(step)), &mut out);
+        let latest_save = out
+            .effects
+            .iter()
+            .rev()
+            .find_map(|effect| match effect {
+                EngineEffect::ScheduleSave { snapshot, .. } => Some(snapshot),
+                _ => None,
+            })
+            .unwrap();
+        let saved = latest_save.devices().tracker(&id).unwrap();
+        let actual = saved.mounting_orientation;
+        let expected_xyzw = expected.xyzw();
+        for axis in 0..4 {
+            assert!(
+                (actual[axis] - expected_xyzw[axis]).abs() < 1e-5,
+                "bone {bone:?}: expected {expected_xyzw:?}, got {actual:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn reset_settings_restores_default_profiles_and_values() {
+    let mut core = engine();
+    let mut out = Collect::default();
+    let mut ring = AdmissionRing::new(16, 4);
+    let mut custom = SettingsProfile::default();
+    custom.set_stay_aligned_enabled(true);
+    core.register_settings_profile("custom".into(), custom);
+    admit(&mut ring, 0, command(1, Command::SwitchSettingsProfile("custom".into())));
+    admit(
+        &mut ring,
+        0,
+        command(
+            2,
+            Command::SetEngineSetting {
+                key: "magnetometer".into(),
+                json: "true".into(),
+            },
+        ),
+    );
+    admit(&mut ring, 1, command(3, Command::ResetSettings));
+    core.advance(ring.seal(ms(1)), &mut out);
+
+    let overview = core.project_overview();
+    assert_eq!(overview.active_settings_profile.as_ref(), "default");
+    assert_eq!(overview.active_user_profile.as_ref(), "default");
+    let latest_save = out
+        .effects
+        .iter()
+        .rev()
+        .find_map(|effect| match effect {
+            EngineEffect::ScheduleSave { snapshot, .. } => Some(snapshot),
+            _ => None,
+        })
+        .unwrap();
+    assert!(!latest_save.settings().global_mag_enabled());
+    assert!(!latest_save.settings().stay_aligned_enabled());
+}

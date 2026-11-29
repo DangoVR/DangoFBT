@@ -14,6 +14,7 @@ use crate::{IngressError, IngressPort, TelemetrySample, TelemetryTopic};
 
 const IO_TIMEOUT: Duration = Duration::from_millis(20);
 const PING_INTERVAL: Duration = Duration::from_secs(1);
+const SENSOR_CONFIG_MAGNETOMETER: u16 = 1;
 const UDP_BUFFER_LEN: usize = 65_536;
 
 pub(super) fn bind(port: u16) -> io::Result<UdpSocket> {
@@ -60,6 +61,7 @@ pub(super) fn run(
             Err(error) => return Err(error),
         }
         server.poll_pings();
+        server.poll_mag_config();
     }
     Ok(())
 }
@@ -97,6 +99,45 @@ impl TrackerListener<'_> {
             self.response.clear();
             udp::encode(ServerPacket::PingPong(token), &mut self.response);
             let _ = self.socket.send_to(&self.response, addr);
+        }
+    }
+
+    fn poll_mag_config(&mut self) {
+        let now = self.ingress.now().0;
+        for (&addr, peer) in &mut self.peers {
+            for (&sensor, data) in &mut peer.sensors {
+                if !data.has_mag {
+                    continue;
+                }
+                let desired = self.control.desired_udp_mag_enabled(&peer.id, sensor);
+                if data.mag_enabled == desired {
+                    data.pending_mag_config = None;
+                    data.last_mag_config_sent = None;
+                    continue;
+                }
+                let due = match data.last_mag_config_sent {
+                    None => true,
+                    Some((sent_val, sent_at)) => {
+                        sent_val != desired
+                            || now.checked_since(sent_at).is_some_and(|dt| dt >= PING_INTERVAL)
+                    }
+                };
+                if !due {
+                    continue;
+                }
+                data.pending_mag_config = Some(desired);
+                data.last_mag_config_sent = Some((desired, now));
+                self.response.clear();
+                udp::encode(
+                    ServerPacket::SetConfigFlag {
+                        sensor,
+                        config: SENSOR_CONFIG_MAGNETOMETER,
+                        enabled: desired,
+                    },
+                    &mut self.response,
+                );
+                let _ = self.socket.send_to(&self.response, addr);
+            }
         }
     }
 
@@ -273,6 +314,8 @@ struct SensorTelemetry {
     imu_type: Option<u8>,
     has_mag: bool,
     mag_enabled: bool,
+    pending_mag_config: Option<bool>,
+    last_mag_config_sent: Option<(bool, MonoTime)>,
     battery_pct: Option<f32>,
     volts: Option<f32>,
     temp_c: Option<f32>,
@@ -325,6 +368,10 @@ impl Peer {
                 {
                     entry.has_mag = has_mag;
                     entry.mag_enabled = mag_enabled;
+                    if entry.pending_mag_config == Some(mag_enabled) {
+                        entry.pending_mag_config = None;
+                        entry.last_mag_config_sent = None;
+                    }
                     changed = true;
                 }
                 if !changed {
@@ -418,6 +465,19 @@ impl Peer {
                 }
             }
             Packet::FeatureFlags(_) => udp::encode(ServerPacket::FeatureFlags, response),
+            Packet::AckConfigChange { sensor, config } => {
+                if config == SENSOR_CONFIG_MAGNETOMETER
+                    && let Some((imu_type, has_mag, mag_enabled)) =
+                        self.sensors.get_mut(&sensor).and_then(|data| {
+                            let desired = data.pending_mag_config.take()?;
+                            data.last_mag_config_sent = None;
+                            data.mag_enabled = desired;
+                            Some((data.imu_type, data.has_mag, data.mag_enabled))
+                        })
+                {
+                    self.report_sensor(sensor, imu_type, has_mag, mag_enabled, ingress)?;
+                }
+            }
             Packet::SensorInfo(info) => {
                 if info.status == SensorStatus::Ok {
                     let mag = info.config_flags.map(|raw| {
@@ -561,5 +621,133 @@ impl SensorTelemetry {
             temp_c: self.temp_c,
             rssi_dbm: self.rssi_dbm,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{HostOptions, RunningServer};
+    use slimevr_domain::Command;
+
+    #[test]
+    fn emits_udp_set_config_flag_when_desired_mag_state_differs() {
+        let dir = std::env::temp_dir().join(format!(
+            "slimevr_udp_mag_test_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let server = RunningServer::start(HostOptions {
+            config_dir: dir.clone(),
+            udp_tracker_port: 0,
+            solarxr_ws_port: None,
+            enable_desktop_ipc: false,
+            enable_hid: false,
+            auto_allow_unknown_udp: false,
+            enable_oscquery: false,
+        })
+        .unwrap();
+        let engine = server.handle();
+        let control = engine.control().clone();
+        let ingress = server.mint_ingress(slimevr_domain::TransportOrigin::Udp);
+
+        let tracker_socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        tracker_socket
+            .set_read_timeout(Some(Duration::from_millis(250)))
+            .unwrap();
+        let server_socket = bind(0).unwrap();
+        let server_addr = server_socket.local_addr().unwrap();
+        let tracker_addr = tracker_socket.local_addr().unwrap();
+
+        let mut listener = TrackerListener {
+            socket: server_socket,
+            ingress,
+            control: &control,
+            peers: HashMap::new(),
+            response: Vec::with_capacity(16),
+        };
+
+        // Allow device and register sensor 0 with has_mag=true, mag_enabled=false.
+        let mac = [0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF];
+        engine
+            .submit_command(Command::AllowWifiDevice {
+                mac_or_host: "AA:BB:CC:DD:EE:FF".into(),
+            })
+            .unwrap()
+            .wait_blocking()
+            .unwrap();
+        listener
+            .receive(
+                tracker_addr,
+                listener.ingress.now(),
+                1,
+                Packet::Handshake(Handshake {
+                    board_type: Some(1),
+                    imu_type: Some(1),
+                    mcu_type: Some(1),
+                    protocol_version: 20,
+                    firmware: Some("0.6.0"),
+                    mac: Some(mac),
+                }),
+            )
+            .unwrap();
+        listener
+            .receive(
+                tracker_addr,
+                listener.ingress.now(),
+                2,
+                Packet::SensorInfo(udp::SensorInfo {
+                    sensor: 0,
+                    status: SensorStatus::Ok,
+                    imu_type: Some(1),
+                    config_flags: Some(0b10), // has_mag=true, mag_enabled=false
+                    completed_rest_calibration: None,
+                    tracker_position: None,
+                    tracker_data_type: None,
+                }),
+            )
+            .unwrap();
+        // Drain handshake + sensor ack packets.
+        let mut buf = [0_u8; 256];
+        while tracker_socket.recv(&mut buf).is_ok() {}
+
+        // Enable global magnetometer -> poll_mag_config sends SetConfigFlag (packet 25).
+        engine
+            .submit_command(Command::SetEngineSetting {
+                key: "magnetometer".into(),
+                json: "true".into(),
+            })
+            .unwrap()
+            .wait_blocking()
+            .unwrap();
+        listener.poll_mag_config();
+
+        let len = tracker_socket
+            .recv(&mut buf)
+            .expect("expected UDP SetConfigFlag packet");
+        let _ = server_addr;
+        // Packet 25 header: [0, 0, 0, 25] + 8-byte seq + [sensor=0, cfg_hi=0, cfg_lo=1, enabled=1]
+        assert_eq!(&buf[..4], &[0, 0, 0, 25]);
+        assert_eq!(&buf[12..len], &[0, 0, 1, 1]);
+
+        // AckConfigChange confirms mag_enabled=true and stops further SetConfigFlag sends.
+        listener
+            .receive(
+                tracker_addr,
+                listener.ingress.now(),
+                3,
+                Packet::AckConfigChange {
+                    sensor: 0,
+                    config: SENSOR_CONFIG_MAGNETOMETER,
+                },
+            )
+            .unwrap();
+        listener.poll_mag_config();
+        assert!(tracker_socket.recv(&mut buf).is_err());
+
+        drop(server);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

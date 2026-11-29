@@ -21,10 +21,21 @@ use slimevr_state::{
 
 use crate::{EngineHandle, IngressPort};
 
-/// Remembers the schema for subsequent feed-only bundles, whose headers are identical.
+const MIN_FEED_INTERVAL: Duration = Duration::from_millis(16);
+const MAX_RESET_DELAY: Duration = Duration::from_secs(30);
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct ActiveFeed {
+    index: u8,
+    interval: Duration,
+    next_due: Instant,
+}
+
+/// Remembers the schema and active streaming feeds for subsequent bundles.
 #[derive(Default)]
 pub(crate) struct Session {
     version: WireVersion,
+    active_feeds: Vec<ActiveFeed>,
 }
 
 impl Session {
@@ -45,23 +56,62 @@ impl Session {
                 let Ok(requests) = solarxr::decode_requests(payload) else {
                     return Vec::new();
                 };
-                dispatch(requests, engine, version, driver_connected)
+                dispatch(
+                    requests,
+                    engine,
+                    version,
+                    driver_connected,
+                    Some(&mut self.active_feeds),
+                )
             }
             Ok(None) if self.version == WireVersion::Legacy => {
                 let Ok(requests) = solarxr::decode_requests(payload) else {
                     return Vec::new();
                 };
-                dispatch(requests, engine, self.version, driver_connected)
+                dispatch(
+                    requests,
+                    engine,
+                    self.version,
+                    driver_connected,
+                    Some(&mut self.active_feeds),
+                )
             }
             Ok(None) => {
                 let Ok(requests) = solarxr::decode_requests(payload) else {
                     return Vec::new();
                 };
                 let version = requests.version.unwrap_or_default();
-                dispatch(requests, engine, version, driver_connected)
+                dispatch(
+                    requests,
+                    engine,
+                    version,
+                    driver_connected,
+                    Some(&mut self.active_feeds),
+                )
             }
             Err(_) => Vec::new(),
         }
+    }
+
+    pub(crate) fn next_feed_wait(&self, now: Instant) -> Option<Duration> {
+        self.active_feeds
+            .iter()
+            .map(|feed| feed.next_due.saturating_duration_since(now))
+            .min()
+    }
+
+    pub(crate) fn poll_due_feeds(&mut self, engine: &EngineHandle, now: Instant) -> Vec<u8> {
+        let mut due = Vec::new();
+        for feed in &mut self.active_feeds {
+            if now >= feed.next_due {
+                due.push(feed.index);
+                feed.next_due = now + feed.interval;
+            }
+        }
+        if due.is_empty() {
+            return Vec::new();
+        }
+        encode_feed_update(self.version, &[], &due, engine)
     }
 }
 
@@ -73,7 +123,7 @@ pub(crate) fn handle_bundle(payload: &[u8], engine: &EngineHandle) -> Vec<u8> {
     };
     let version = requests.version.unwrap_or_default();
     let driver_connected = engine.calibration_status().driver_connected;
-    dispatch(requests, engine, version, driver_connected)
+    dispatch(requests, engine, version, driver_connected, None)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -832,6 +882,7 @@ fn dispatch(
     engine: &EngineHandle,
     version: WireVersion,
     driver_connected: bool,
+    mut active_feeds: Option<&mut Vec<ActiveFeed>>,
 ) -> Vec<u8> {
     let routing_data = requests
         .rpc
@@ -863,8 +914,14 @@ fn dispatch(
         let message = match request.message {
             Request::Heartbeat => Response::Heartbeat,
             Request::Reset {
-                kind, body_parts, ..
+                kind,
+                body_parts,
+                delay,
             } => {
+                if let Some(delay_secs) = delay.filter(|d| d.is_finite() && *d > 0.0) {
+                    let wait = Duration::from_secs_f32(delay_secs).min(MAX_RESET_DELAY);
+                    std::thread::sleep(wait);
+                }
                 let command = match kind {
                     ResetType::Yaw => ResetKind::Yaw,
                     ResetType::Full => ResetKind::Full,
@@ -930,11 +987,37 @@ fn dispatch(
         });
     }
     let mut feeds = Vec::new();
+    let mut start_idx = 0usize;
+    let now = Instant::now();
     for request in requests.feeds {
         match request {
             FeedRequest::PollDataFeed => feeds.push(0),
-            FeedRequest::StartDataFeed { count } => feeds.extend((0..count).map(|i| i as u8)),
-            FeedRequest::CloseDataFeed => {}
+            FeedRequest::StartDataFeed { count } => {
+                let intervals = requests
+                    .feed_intervals_ms
+                    .get(start_idx)
+                    .map(Vec::as_slice)
+                    .unwrap_or(&[]);
+                start_idx += 1;
+                feeds.extend((0..count).map(|i| i as u8));
+                if let Some(active) = active_feeds.as_deref_mut() {
+                    active.clear();
+                    for i in 0..count {
+                        let ms = intervals.get(usize::from(i)).copied().unwrap_or(0);
+                        let interval = Duration::from_millis(u64::from(ms)).max(MIN_FEED_INTERVAL);
+                        active.push(ActiveFeed {
+                            index: i as u8,
+                            interval,
+                            next_due: now + interval,
+                        });
+                    }
+                }
+            }
+            FeedRequest::CloseDataFeed => {
+                if let Some(active) = active_feeds.as_deref_mut() {
+                    active.clear();
+                }
+            }
         }
     }
     if feeds.is_empty() {
@@ -944,7 +1027,15 @@ fn dispatch(
             solarxr::encode_responses(version, &replies, &[], [], None)
         };
     }
+    encode_feed_update(version, &replies, &feeds, engine)
+}
 
+fn encode_feed_update(
+    version: WireVersion,
+    replies: &[RpcResponse<'_>],
+    feeds: &[u8],
+    engine: &EngineHandle,
+) -> Vec<u8> {
     let overview = engine.overview_snapshot();
     engine.with_latest_pose(|pose| {
         let trackers = overview.trackers.iter().filter_map(|tracker| {
@@ -987,7 +1078,7 @@ fn dispatch(
                 adjusted_rotation: bone.map(|bone| bone.output_orientation.xyzw()),
             })
         });
-        solarxr::encode_responses(version, &replies, &feeds, trackers, pose)
+        solarxr::encode_responses(version, replies, feeds, trackers, pose)
     })
 }
 
@@ -1050,5 +1141,63 @@ mod tests {
             "unexpected remapped X accel: {latest:?}"
         );
         assert!(latest[1].abs() < 1e-5 && latest[2].abs() < 1e-5);
+    }
+
+    #[test]
+    fn start_and_close_data_feed_schedule_and_clear_periodic_updates() {
+        let dir = std::env::temp_dir().join(format!(
+            "slimevr_solarxr_feed_test_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let server = crate::RunningServer::start(crate::HostOptions {
+            config_dir: dir.clone(),
+            udp_tracker_port: 0,
+            solarxr_ws_port: None,
+            enable_desktop_ipc: false,
+            enable_hid: false,
+            auto_allow_unknown_udp: false,
+            enable_oscquery: false,
+        })
+        .unwrap();
+        let engine = server.handle();
+        let mut session = Session::default();
+
+        // Real StartDataFeed bundle (interval = 20ms, 2 feeds) + CloseDataFeed bundle.
+        let mut start_only = Vec::new();
+        let hex = "04000000b6ffffff0400000002000000300000000c00000008000c0007000800080000000000000204000000deffffff040000000000000008000e000700080008000000000000020c00000000000600080004000600000004000000020000001c0000000c00000000000600060004000600000015000600080006000600000000001400";
+        for i in (0..hex.len()).step_by(2) {
+            start_only.push(u8::from_str_radix(&hex[i..i + 2], 16).unwrap());
+        }
+        // First inspect `decode_requests` on a StartDataFeed bundle without the trailing CloseDataFeed.
+        let parsed = solarxr::decode_requests(&start_only).unwrap();
+        assert_eq!(parsed.feed_intervals_ms, vec![vec![20, 21]]);
+        // Dispatching start+close clears active feeds.
+        let _ = session.handle_bundle(&start_only, &engine);
+        assert!(session.next_feed_wait(Instant::now()).is_none());
+
+        // Manually seed active feeds via dispatch on a StartDataFeed-only request to test polling.
+        let requests = solarxr::Requests {
+            version: Some(WireVersion::Rewrite),
+            rpc: Vec::new(),
+            feeds: vec![FeedRequest::StartDataFeed { count: 2 }],
+            feed_intervals_ms: vec![vec![25, 50]],
+            driver: Vec::new(),
+        };
+        let initial = dispatch(requests, &engine, WireVersion::Rewrite, false, Some(&mut session.active_feeds));
+        assert!(!initial.is_empty());
+        assert!(session.next_feed_wait(Instant::now()).is_some());
+
+        let t_future = Instant::now() + Duration::from_millis(30);
+        let due_one = session.poll_due_feeds(&engine, t_future);
+        assert!(!due_one.is_empty());
+        let t_later = Instant::now() + Duration::from_millis(60);
+        let due_two = session.poll_due_feeds(&engine, t_later);
+        assert!(!due_two.is_empty());
+
+        drop(server);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -615,6 +615,7 @@ pub struct Requests<'a> {
     pub version: Option<WireVersion>,
     pub rpc: Vec<RpcRequest<'a>>,
     pub feeds: Vec<FeedRequest>,
+    pub feed_intervals_ms: Vec<Vec<u16>>,
     pub driver: Vec<DriverIncoming<'a>>,
 }
 
@@ -699,12 +700,15 @@ pub fn decode_requests(payload: &[u8]) -> Result<Requests<'_>, DecodeError> {
                 if count > usize::from(u8::MAX) + 1 {
                     return Err(INVALID);
                 }
+                let mut intervals = Vec::with_capacity(count);
                 for config in configs {
-                    config?;
+                    let config = config?;
+                    intervals.push(config.u16(0)?.unwrap_or(0));
                 }
                 if count == 0 {
                     FeedRequest::CloseDataFeed
                 } else {
+                    requests.feed_intervals_ms.push(intervals);
                     FeedRequest::StartDataFeed {
                         count: count as u16,
                     }

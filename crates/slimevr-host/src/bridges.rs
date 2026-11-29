@@ -162,6 +162,23 @@ impl HttpConnection<'_> {
         Ok(())
     }
 
+    pub(super) fn has_incoming(&mut self, timeout: Duration) -> io::Result<bool> {
+        self.check_stopping()?;
+        if !self.stream.buffer().is_empty() {
+            return Ok(true);
+        }
+        let prev = self.stream.get_ref().read_timeout()?;
+        self.stream.get_ref().set_read_timeout(Some(timeout))?;
+        let result = match self.stream.fill_buf() {
+            Ok([]) => Err(io::ErrorKind::UnexpectedEof.into()),
+            Ok(_) => Ok(true),
+            Err(error) if transient(&error) => Ok(false),
+            Err(error) => Err(error),
+        };
+        let _ = self.stream.get_ref().set_read_timeout(prev);
+        result
+    }
+
     pub(super) fn write_all(&mut self, mut bytes: &[u8]) -> io::Result<()> {
         while !bytes.is_empty() {
             self.check_stopping()?;

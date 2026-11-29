@@ -714,6 +714,12 @@ impl SettingsProfile {
     pub fn stay_aligned_enabled(&self) -> bool {
         self.flag("stayAlignedConfig", "enabled")
     }
+    pub fn global_mag_enabled(&self) -> bool {
+        self.flag("trackersConfig", "globalMagEnabled")
+    }
+    pub fn trackers_over_hid(&self) -> bool {
+        self.flag("hidConfig", "trackersOverHid")
+    }
     pub fn set_stay_aligned_enabled(&mut self, enabled: bool) {
         self.set_field("stayAlignedConfig", "enabled", enabled.into());
     }

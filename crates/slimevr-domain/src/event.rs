@@ -332,6 +332,7 @@ pub enum Command {
     RecenterMocap,
     SwitchSettingsProfile(Box<str>),
     SwitchUserProfile(Box<str>),
+    ResetSettings,
     StartHeightCalibration,
     CancelHeightCalibration,
     StayAlignedRecordPose {

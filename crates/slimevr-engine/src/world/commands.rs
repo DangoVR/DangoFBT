@@ -1,8 +1,9 @@
+use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, PI};
 use std::num::NonZeroU64;
 
 use slimevr_domain::{
     AutoBoneCommand, Bone, Command, CommandError, CommandReceipt, HardwareTrackerId, MonoTime,
-    ProfileEpoch, ResetKind, Revision, TrackerIdentity, TrackerKey,
+    ProfileEpoch, ResetKind, Revision, Rotation, TrackerIdentity, TrackerKey, Vector,
 };
 use slimevr_solver::{
     ArmsMountingPose, HeightCalibrationStatus, ResetAvailability, ResetLifecycle, ResetOptions,
@@ -41,6 +42,49 @@ pub(super) struct PendingProfileEdit {
     create: bool,
     revision: Revision,
     preceding_save: Revision,
+}
+
+fn default_manual_mounting(bone: Bone) -> Mounting {
+    match bone {
+        Bone::LowerChest | Bone::UpperWaist | Bone::LowerWaist | Bone::Hip => Mounting::IDENTITY,
+        Bone::LeftLowerArm
+        | Bone::LeftHand
+        | Bone::LeftIndexProximal
+        | Bone::LeftIndexIntermediate
+        | Bone::LeftIndexDistal
+        | Bone::LeftMiddleProximal
+        | Bone::LeftMiddleIntermediate
+        | Bone::LeftMiddleDistal
+        | Bone::LeftRingProximal
+        | Bone::LeftRingIntermediate
+        | Bone::LeftRingDistal
+        | Bone::LeftLittleProximal
+        | Bone::LeftLittleIntermediate
+        | Bone::LeftLittleDistal
+        | Bone::LeftShoulder => Rotation::from_axis_angle(Vector::Y, FRAC_PI_2),
+        Bone::RightLowerArm
+        | Bone::RightHand
+        | Bone::RightIndexProximal
+        | Bone::RightIndexIntermediate
+        | Bone::RightIndexDistal
+        | Bone::RightMiddleProximal
+        | Bone::RightMiddleIntermediate
+        | Bone::RightMiddleDistal
+        | Bone::RightRingProximal
+        | Bone::RightRingIntermediate
+        | Bone::RightRingDistal
+        | Bone::RightLittleProximal
+        | Bone::RightLittleIntermediate
+        | Bone::RightLittleDistal
+        | Bone::RightShoulder => Rotation::from_axis_angle(Vector::Y, -FRAC_PI_2),
+        Bone::LeftUpperArm | Bone::LeftLowerLeg => {
+            Rotation::from_axis_angle(Vector::Y, 3.0 * FRAC_PI_4)
+        }
+        Bone::RightUpperArm | Bone::RightLowerLeg => {
+            Rotation::from_axis_angle(Vector::Y, -3.0 * FRAC_PI_4)
+        }
+        _ => Rotation::from_axis_angle(Vector::Y, PI),
+    }
 }
 
 impl World {
@@ -382,6 +426,42 @@ impl World {
                 solver.reset_filters();
                 Ok(Change::Persistent)
             }
+            Command::ResetSettings => {
+                let default_name = "default";
+                if self.global.selected_settings_profile != default_name {
+                    let prev_settings = std::mem::take(&mut self.settings);
+                    let old_name = std::mem::replace(
+                        &mut self.global.selected_settings_profile,
+                        default_name.to_owned(),
+                    );
+                    self.settings_profiles.insert(old_name, prev_settings);
+                    self.settings_profiles.remove(default_name);
+                } else {
+                    self.settings = SettingsProfile::default();
+                }
+                if self.global.selected_user_profile != default_name {
+                    let prev_user = std::mem::take(&mut self.user);
+                    let old_name = std::mem::replace(
+                        &mut self.global.selected_user_profile,
+                        default_name.to_owned(),
+                    );
+                    self.user_profiles.insert(old_name, prev_user);
+                    self.user_profiles.remove(default_name);
+                } else {
+                    self.user = UserProfile::default();
+                }
+                self.epoch.0 += 1;
+                self.topology_dirty = true;
+                self.resets.cancel();
+                self.height.cancel();
+                self.height_in_progress = false;
+                self.cancel_recording(sink);
+                self.relaxed = relaxed_pose::configured(&self.user);
+                self.apply_settings(at, solver);
+                solver.set_proportions(self.user.skeleton_proportions());
+                solver.reset_filters();
+                Ok(Change::Persistent)
+            }
             Command::SetUserEyeHeight {
                 eye_height_metres,
                 epoch,
@@ -665,8 +745,23 @@ impl World {
         let mut durable = false;
         for (key, role) in std::iter::once((tracker, bone)).chain(displaced.map(|key| (key, None)))
         {
+            let default_mounting = role.and_then(|bone| {
+                self.trackers
+                    .calibration(key)
+                    .filter(|cal| cal.last_mounting_method == MountingMethod::Manual)
+                    .map(|_| default_manual_mounting(bone))
+            });
             if let Some(input) = self.inputs.get_mut(&key) {
                 input.position = input.effective_position(role);
+                if let Some(mounting) = default_mounting {
+                    let alignment = mounting.into_space();
+                    input.manual_mounting = mounting;
+                    input.calibration.heading_alignment = alignment;
+                    if input.position.is_some() {
+                        input.calibration.heading_correction = alignment;
+                    }
+                    input.recalibrate(self.stay_aligned_enabled);
+                }
             }
             let row = self
                 .trackers
@@ -674,6 +769,9 @@ impl World {
                 .expect("assigned or displaced tracker remains registered");
             if let TrackerIdentity::Persistent(id) = &row.identity {
                 self.devices.set_assignment(id, role);
+                if let Some(mounting) = default_mounting {
+                    self.devices.set_mounting(id, mounting);
+                }
                 durable = true;
             }
         }
