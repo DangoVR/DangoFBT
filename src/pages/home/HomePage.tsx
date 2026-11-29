@@ -616,8 +616,8 @@ export function HomePage(props: HomePageProps) {
           <IconButton
             testID="home-layout-toggle"
             size="sm" icon={props.homeSettingsSlot ? "layout-grid" : (layout() === "table" ? "layout-grid" : "table")}
-            accessibilityLabel={props.homeSettingsSlot ? props.store.t("home-settings-title") : nextLayoutLabel()}
-            tooltip={<Tooltip label={props.homeSettingsSlot ? props.store.t("home-settings-title") : nextLayoutLabel()} />}
+            accessibilityLabel={props.homeSettingsSlot ? props.store.t("home-settings") : nextLayoutLabel()}
+            tooltip={<Tooltip label={props.homeSettingsSlot ? props.store.t("home-settings") : nextLayoutLabel()} />}
             onPress={() => {
               if (props.homeSettingsSlot) {
                 settingsOpen.set(true);
@@ -676,15 +676,15 @@ export function HomePage(props: HomePageProps) {
             class="max-w-2xl"
             open={settingsOpen()}
             onOpenChange={({ open }) => settingsOpen.set(open)}
-            accessibilityLabel={props.store.t("home-settings-title")}
+            accessibilityLabel={props.store.t("home-settings")}
           >
             <View class="gap-3">
-              <Text role="header" class="text-(length:--type-lg) font-semibold text-foreground">{props.store.t("home-settings-title")}</Text>
-              <Scroll class="max-h-96 min-h-0 flex-1">
+              <Text role="header" class="text-(length:--type-lg) font-semibold text-foreground">{props.store.t("home-settings")}</Text>
+              <Scroll class="max-h-96">
                 <View class="pr-2">{renderSettings()()}</View>
               </Scroll>
               <View class="flex-row justify-end">
-                <Button variant="secondary" label={props.store.t("home-settings-close")} onPress={() => settingsOpen.set(false)} />
+                <Button testID="home-settings-close" variant="secondary" label={props.store.t("home-settings-close")} onPress={() => settingsOpen.set(false)} />
               </View>
             </View>
           </Dialog>

@@ -911,6 +911,7 @@ function VrcWarningsTable(props: {
                 <View class="w-28 shrink-0 items-end justify-center">
                   <Switch
                     size="sm"
+                    class="self-end"
                     accessibilityLabel={`${props.t("vrc_config-mute")}: ${warning().label}`}
                     checked={warning().muted}
                     disabled={!props.canMute || props.pending}

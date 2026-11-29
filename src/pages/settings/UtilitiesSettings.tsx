@@ -121,12 +121,13 @@ export function SerialSettings(props: SettingsFormProps) {
     clearedIds.set(new Set());
     if (!observe) return;
     let active = true;
+    let prevPortId: string | null = null;
     try {
       const stop = observe((next) => {
         if (!active) return;
-        const prevPortId = state()?.openedPort?.id ?? null;
         const nextPortId = next.openedPort?.id ?? null;
         if (prevPortId !== nextPortId) {
+          prevPortId = nextPortId;
           clearedAfterNumericId.set(null);
           clearedIds.set(new Set());
           pausedSnapshot.set(null);
@@ -261,7 +262,7 @@ export function SerialSettings(props: SettingsFormProps) {
   }
 
   return (
-    <View class="min-h-0 flex-1 gap-3">
+    <View testID="serial-console-page" class="min-h-0 flex-1 gap-3">
       <Card class="gap-3 p-3">
         <View class="flex-row flex-wrap items-center justify-between gap-2">
           <View class="min-w-0 flex-row flex-wrap items-center gap-2">

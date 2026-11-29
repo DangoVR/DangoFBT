@@ -612,7 +612,7 @@ function TrackerGroupSection(props: GroupProps) {
           <IconButton size="sm" icon="close" accessibilityLabel={props.store.t("home-settings-close")} onPress={() => chartOpen.set(false)} />
         </View>
         <If when={chartOpen()}>
-          <Scroll class="max-h-96 min-h-0 flex-1">
+          <Scroll class="max-h-96">
             <GroupRadioChart store={props.store} group={props.group} trackerDetails={props.trackerDetails} active={props.active} />
           </Scroll>
         </If>

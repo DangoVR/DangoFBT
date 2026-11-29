@@ -510,3 +510,20 @@ test("settings UI renders Trackers without dead controls and opens Danger Zone c
   await app.waitFor("id:danger-reset-confirm");
   await app.press("id:danger-reset-cancel");
 });
+
+test("Home Settings modal displays title and body controls, and Serial Console mounts without hanging", async () => {
+  const app = await open("../../App.tsx", { width: 1280, height: 800, platform: "linux" });
+  await app.waitFor("id:home-layout-toggle");
+
+  await app.press("id:home-layout-toggle");
+  await app.waitFor("id:home-layout-cards");
+  expect(app.shows("home-settings-title")).toBe(false);
+  expect(app.shows("Home Page Settings") || app.shows("主界面设置")).toBe(true);
+  await app.press("id:home-settings-close");
+
+  await app.press("id:nav-/settings");
+  await app.waitFor("id:settings-nav--settings-serial");
+  await app.press("id:settings-nav--settings-serial");
+  await app.waitFor("id:serial-console-page");
+  expect(app.shows("settings-serial-baud")).toBe(false);
+});

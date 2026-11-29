@@ -558,7 +558,12 @@ export function createNativeSettingsBackend(adapter: NativeSettingsAdapter): Set
     observeSerial(listener, baud) {
       if (serialListener) throw new Error("The serial console is already open.");
       const initial = adapter.serialStart(null, baud) as SerialState;
-      listener(initial);
+      try {
+        listener(initial);
+      } catch (err) {
+        adapter.serialStop();
+        throw err;
+      }
       serialListener = listener;
       const timer = setInterval(() => listener(adapter.serialPoll() as SerialState), 250);
       return () => {
