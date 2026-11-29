@@ -414,9 +414,9 @@ impl MacViewportState {
                 }
                 let prev = self.generation.and_then(|id| self.presenter.staged_pose(id));
                 engine.with_latest_pose(|frame| match (prev, frame) {
-                    (None, None) => false,
+                    (None, None) | (Some(_), None) => false,
                     (Some(p), Some(n)) => !p.visually_matches_bones(&n.bones),
-                    _ => true,
+                    (None, Some(_)) => true,
                 })
             }
             Scene::Imu => self.refresh_imu(&engine),

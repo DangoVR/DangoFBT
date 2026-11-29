@@ -199,7 +199,7 @@ fn stage_pose_if_visually_changed(
     pose: Option<&PoseFrame>,
 ) -> bool {
     match (staged.as_mut(), pose) {
-        (None, None) => false,
+        (None, None) | (Some(_), None) => false,
         (Some(prev), Some(next)) => {
             if prev.sequence == next.sequence {
                 return false;
@@ -315,6 +315,11 @@ mod tests {
         assert_eq!(presenter.latest_staged_pose().unwrap().sequence, 7);
 
         let generation = presenter.attach_surface(target(640, 480));
+        assert_eq!(presenter.staged_pose(generation).unwrap().sequence, 7);
+
+        // A transient `None` (e.g., contended `PosePool::pin_latest`) must keep the staged pose
+        // instead of reverting a live skeleton preview back to T-pose.
+        assert!(!presenter.seed_pose(None));
         assert_eq!(presenter.staged_pose(generation).unwrap().sequence, 7);
 
         // Seeding does not arm the 25 ms rate-limit timer, so Frame 1 can still refresh immediately.

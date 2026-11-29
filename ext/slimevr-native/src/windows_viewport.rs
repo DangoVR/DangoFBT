@@ -132,9 +132,9 @@ fn engine_has_visual_change(engine: &EngineHandle, watch: &DrawnWatchState) -> b
                 return true;
             }
             engine.with_latest_pose(|frame| match (&watch.skeleton_pose, frame) {
-                (None, None) => false,
+                (None, None) | (Some(_), None) => false,
                 (Some(prev), Some(next)) => !prev.visually_matches_bones(&next.bones),
-                _ => true,
+                (None, Some(_)) => true,
             })
         }
         Scene::Imu => {

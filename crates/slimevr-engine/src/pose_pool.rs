@@ -80,26 +80,46 @@ pub struct PoseReader {
 
 impl PoseReader {
     /// Borrows the latest pose if fewer than two readers are already pinned.
-    /// Returns `None` when another reservation races this one; keep the previous staged pose.
+    /// Spins briefly across transient writer/CAS contention so high-rate pose publication
+    /// does not cause viewports to blink back to rest pose; returns `None` only when two
+    /// readers are already pinned or contention persists.
     #[must_use]
     pub fn pin_latest(&self) -> Option<PosePin<'_>> {
-        let state = self.shared.state.load(Ordering::Acquire);
-        let pins = (0..SLOTS)
-            .map(|index| slot_pins(state, index))
-            .sum::<usize>();
-        if state & WRITING != 0 || pins >= SLOTS - 1 {
+        const PIN_ATTEMPTS: usize = 64;
+        let mut index = 0;
+        let mut pinned = false;
+        for _ in 0..PIN_ATTEMPTS {
+            let state = self.shared.state.load(Ordering::Acquire);
+            let pins = (0..SLOTS)
+                .map(|idx| slot_pins(state, idx))
+                .sum::<usize>();
+            if pins >= SLOTS - 1 {
+                return None;
+            }
+            if state & WRITING != 0 {
+                std::hint::spin_loop();
+                continue;
+            }
+            index = state & INDEX_MASK;
+            if self
+                .shared
+                .state
+                .compare_exchange_weak(
+                    state,
+                    state + pin_unit(index),
+                    Ordering::AcqRel,
+                    Ordering::Acquire,
+                )
+                .is_ok()
+            {
+                pinned = true;
+                break;
+            }
+            std::hint::spin_loop();
+        }
+        if !pinned {
             return None;
         }
-        let index = state & INDEX_MASK;
-        self.shared
-            .state
-            .compare_exchange(
-                state,
-                state + pin_unit(index),
-                Ordering::AcqRel,
-                Ordering::Acquire,
-            )
-            .ok()?;
         let slot = match self.shared.frames[index].try_read() {
             Ok(slot) => slot,
             Err(TryLockError::WouldBlock) => {
