@@ -23,11 +23,11 @@ use slimevr_domain::{
 use slimevr_host::serial_console::{SerialConsoleManager, SerialConsoleSnapshot, SerialPortInfo};
 use slimevr_host::{
     DiscordActivity, DiscordPresenceClient, DiscoveredOfficialConfig, FirmwareJobSnapshot,
-    FirmwareOtaTarget, FirmwareTargetInfo, FirmwareTargetMethod, FirmwareTransferStage, LogLevel,
-    OfficialImportMode, OfficialImportResult, StayAlignedRecordingPhase, VrcWarningReport,
-    VrcWarningValue, discover_official_configs, import_official_config_from_path,
-    import_official_config_from_str, list_log_files, read_log_file_tail,
-    read_log_file_tail_since,
+    FirmwareOtaTarget, FirmwareTargetInfo, FirmwareTargetMethod, FirmwareTransferStage,
+    GamepadPoller, LogLevel, OfficialImportMode, OfficialImportResult,
+    StayAlignedRecordingPhase, VrcWarningReport, VrcWarningValue, discover_official_configs,
+    import_official_config_from_path, import_official_config_from_str, list_log_files,
+    read_log_file_tail, read_log_file_tail_since,
 };
 use slimevr_protocol::vmc::{VrmOffsets, glb_json};
 use slimevr_solver::{HeightCalibrationStatus, ResetLifecycle, StepMountingStatus};
@@ -1272,6 +1272,7 @@ pub struct SlimeEngineSession {
     config: ConfigStore,
     serial: SerialConsoleManager,
     discord: DiscordPresenceClient,
+    gamepad: Mutex<GamepadPoller>,
     cleared_external_logs: RefCell<BTreeMap<PathBuf, u64>>,
     preferences: Map<String, JsonValue>,
     ui_listeners: Rc<RefCell<BTreeMap<u64, Callback<JsonValue>>>>,
@@ -2310,6 +2311,35 @@ impl SlimeEngineSession {
         Ok(self.get_engine_settings())
     }
 
+    /// Resets GUI preferences, engine tracking settings, or both to defaults.
+    ///
+    /// # Errors
+    /// Throws if `scope` is unrecognized, saving fails, or the engine command fails.
+    pub fn reset_settings(&mut self, scope: String) -> Result<JsonValue, String> {
+        if !matches!(scope.as_str(), "gui" | "server" | "all") {
+            return Err(format!("unsupported reset scope: {scope}"));
+        }
+        if matches!(scope.as_str(), "gui" | "all") {
+            self.preferences.clear();
+            for key in ["themeId", "locale", "fastMode"] {
+                let value = normalized_preference(key, JsonValue::Null);
+                self.preferences.insert(key.to_owned(), value);
+            }
+            self.config
+                .save_ui_preferences(JsonValue::Object(self.preferences.clone()).to_string().as_bytes())
+                .map_err(|err| err.to_string())?;
+            self.apply_preferences();
+            self.post_ui_state();
+        }
+        if matches!(scope.as_str(), "server" | "all") {
+            self.run_command(Command::ResetSettings)?;
+        }
+        Ok(json!({
+            "preferences": JsonValue::Object(self.preferences.clone()),
+            "engine": self.get_engine_settings(),
+        }))
+    }
+
     /// Opens a serial console. Null selects the first recognized USB device.
     pub fn serial_start(&mut self, selection: Option<String>, baud: u32) -> Result<JsonValue, String> {
         self.serial.start(selection.as_deref(), baud).map(serial_json)
@@ -2590,6 +2620,18 @@ impl SlimeEngineSession {
         self.config.raw_config().map_err(|error| error.to_string())
     }
 
+    /// Polls connected gamepads and returns discrete UI focus navigation actions.
+    pub fn poll_gamepad_actions(&self) -> Vec<String> {
+        let Ok(mut poller) = self.gamepad.lock() else {
+            return Vec::new();
+        };
+        poller
+            .poll()
+            .into_iter()
+            .map(|action| action.as_str().to_owned())
+            .collect()
+    }
+
     /// Whether the viewport presenter owns an active surface.
     #[getter]
     pub fn has_viewport_surface(&self) -> bool {
@@ -2629,6 +2671,7 @@ impl SlimeEngineSession {
             config,
             serial: SerialConsoleManager::default(),
             discord: DiscordPresenceClient::default(),
+            gamepad: Mutex::new(GamepadPoller::new()),
             cleared_external_logs: RefCell::default(),
             preferences,
             ui_listeners: Rc::default(),

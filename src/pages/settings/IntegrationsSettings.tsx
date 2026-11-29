@@ -1,6 +1,6 @@
 import { computed, Scroll, signal, Text, View } from "nsh";
 import type { AppRouter, Bone, Translate } from "../../store";
-import { Button, Card, Checkbox, Icon, RichLocalizedText, Select, Switch, Tooltip, type IconName } from "../../ui";
+import { Button, Card, Checkbox, Dialog, Icon, RichLocalizedText, Select, Switch, Tooltip, type IconName } from "../../ui";
 import {
   createAction,
   createSettingsForm,
@@ -74,26 +74,26 @@ function RoutingLegend(props: { automatic: boolean; t: Translate }) {
           <View class="size-5 items-center justify-center">
             <Icon name="check" size={13} tone="ring" />
           </View>
-          <Text class="text-xs text-muted-foreground">{props.t("settings-routing-legend-sent")}</Text>
+          <Text class="text-(length:--type-xs) text-muted-foreground">{props.t("settings-routing-legend-sent")}</Text>
         </View>
         <View class="flex-row items-center gap-1.5">
           <View class="size-5 items-center justify-center">
             <View class="size-1.5 rounded-full bg-muted-foreground/60" />
           </View>
-          <Text class="text-xs text-muted-foreground">{props.t("settings-routing-legend-not_sent")}</Text>
+          <Text class="text-(length:--type-xs) text-muted-foreground">{props.t("settings-routing-legend-not_sent")}</Text>
         </View>
       </If>
       <View class="flex-row items-center gap-1.5">
         <View class="size-5 items-center justify-center">
           <View class="h-0.5 w-2.5 rounded bg-muted-foreground/60" />
         </View>
-        <Text class="text-xs text-muted-foreground">{props.t("settings-routing-legend-unsupported")}</Text>
+        <Text class="text-(length:--type-xs) text-muted-foreground">{props.t("settings-routing-legend-unsupported")}</Text>
       </View>
       <View class="flex-row items-center gap-1.5">
         <View class="size-5 items-center justify-center">
           <View class="size-3.5 rounded-sm border border-input bg-muted" />
         </View>
-        <Text class="text-xs text-muted-foreground">{props.t("settings-routing-legend-editable")}</Text>
+        <Text class="text-(length:--type-xs) text-muted-foreground">{props.t("settings-routing-legend-editable")}</Text>
       </View>
     </View>
   );
@@ -202,6 +202,7 @@ export function RoutingSettings(props: SettingsFormProps) {
   const form = createSettingsForm(props);
   const t = props.store.t;
   const openGroups = signal<ReadonlySet<string>>(new Set(["spine", "legs", "arms"]));
+  const pendingHands = signal<{ bones: readonly Bone[]; output: RoutingOutput } | null>(null);
   const automatic = () => form.value("automaticRouting") !== false;
 
   function toggleGroup(id: string) {
@@ -212,12 +213,22 @@ export function RoutingSettings(props: SettingsFormProps) {
     });
   }
 
-  function change(bones: readonly Bone[], output: RoutingOutput, enabled: boolean) {
+  function commitRouting(bones: readonly Bone[], output: RoutingOutput, enabled: boolean) {
     const set = props.settings?.setRouting;
     if (!set || bones.length === 0) return;
-    if (automatic() && !(output === "driver" && bones.every((b) => b === "LeftHand" || b === "RightHand"))) return;
     const epoch = props.store.profileEpoch();
     void form.run(() => set(bones, output, enabled, epoch));
+  }
+
+  function change(bones: readonly Bone[], output: RoutingOutput, enabled: boolean) {
+    if (!props.settings?.setRouting || bones.length === 0) return;
+    const isHands = output === "driver" && bones.every((b) => b === "LeftHand" || b === "RightHand");
+    if (automatic() && !isHands) return;
+    if (enabled && isHands) {
+      pendingHands.set({ bones, output });
+      return;
+    }
+    commitRouting(bones, output, enabled);
   }
 
   const outputCounts = computed(() => {
@@ -244,7 +255,7 @@ export function RoutingSettings(props: SettingsFormProps) {
 
   return (
     <View class="gap-5 pb-6">
-      <Text class="max-w-3xl text-sm leading-relaxed text-muted-foreground">{t("settings-routing-description")}</Text>
+      <Text class="max-w-3xl text-(length:--type-sm) leading-relaxed text-muted-foreground">{t("settings-routing-description")}</Text>
 
       <SettingsGroup title={t("settings-routing-mode")}>
         <SettingSwitch
@@ -268,8 +279,8 @@ export function RoutingSettings(props: SettingsFormProps) {
             return (
               <View class={`flex-row flex-wrap items-center justify-between gap-3 px-4 py-3 ${idx() > 0 ? "border-t border-border/60" : ""}`}>
                 <View class="min-w-44 flex-1 gap-0.5">
-                  <Text class="text-sm font-semibold text-foreground">{t(output().labelKey)}</Text>
-                  <Text class="text-xs text-muted-foreground">{t(`settings-routing-output-${summary()}-description`)}</Text>
+                  <Text class="text-(length:--type-sm) font-semibold text-foreground">{t(output().labelKey)}</Text>
+                  <Text class="text-(length:--type-xs) text-muted-foreground">{t(`settings-routing-output-${summary()}-description`)}</Text>
                 </View>
                 <View class="shrink-0 items-end gap-1">
                   <SettingsStatusPill
@@ -277,7 +288,7 @@ export function RoutingSettings(props: SettingsFormProps) {
                     tone={OUTPUT_TONES[summary()]}
                   />
                   <If when={showCount()}>
-                    <Text style={{ numberOfLines: 1 }} class="text-xs tabular-nums text-muted-foreground">
+                    <Text style={{ numberOfLines: 1 }} class="text-(length:--type-xs) tabular-nums text-muted-foreground">
                       {t("settings-routing-output-bone-count", { routed: counts().routed, accepts: counts().accepts })}
                     </Text>
                   </If>
@@ -294,7 +305,7 @@ export function RoutingSettings(props: SettingsFormProps) {
         details={<RoutingLegend automatic={automatic()} t={t} />}
       >
         <If when={props.settings?.routing?.()} else={(
-          <Text class="px-4 py-3 text-sm text-muted-foreground">
+          <Text class="px-4 py-3 text-(length:--type-sm) text-muted-foreground">
             {t("settings-host-feature_unavailable", { feature: t("settings-routing") })}
           </Text>
         )}>
@@ -302,12 +313,12 @@ export function RoutingSettings(props: SettingsFormProps) {
             <Scroll horizontal class="min-w-0" contentClass="min-w-full">
               <View class="min-w-[560px] flex-1">
                 <View class="flex-row items-center border-b border-border px-4 py-3">
-                  <Text class="min-w-44 flex-1 text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                  <Text class="min-w-44 flex-1 text-(length:--type-xs) font-bold uppercase tracking-wider text-muted-foreground">
                     {t("settings-routing-bone")}
                   </Text>
                   <Each of={ROUTING_OUTPUTS} key={(output) => output.id}>
                     {(output) => (
-                      <Text style={{ numberOfLines: 1 }} class="w-32 shrink-0 text-center text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                      <Text style={{ numberOfLines: 1 }} class="w-32 shrink-0 text-center text-(length:--type-xs) font-bold uppercase tracking-wider text-muted-foreground">
                         {t(output().labelKey)}
                       </Text>
                     )}
@@ -329,7 +340,7 @@ export function RoutingSettings(props: SettingsFormProps) {
                         >
                           <View class="flex-row items-center gap-3">
                             <Icon name={group().icon} size={16} tone="foreground" />
-                            <Text class="text-sm font-semibold text-foreground">{t(`settings-routing-group-${group().id}`)}</Text>
+                            <Text class="text-(length:--type-sm) font-semibold text-foreground">{t(`settings-routing-group-${group().id}`)}</Text>
                           </View>
                           <Icon name={isOpen() ? "chevron-up" : "chevron-down"} size={16} tone="muted-foreground" />
                         </Button>
@@ -337,7 +348,7 @@ export function RoutingSettings(props: SettingsFormProps) {
                           <Each of={group().rows} key={(row) => row.id}>
                             {(row, rIdx) => (
                               <View class={`flex-row items-center px-4 py-1.5 ${rIdx() > 0 ? "border-t border-border/40" : ""}`}>
-                                <Text style={{ numberOfLines: 1 }} class="min-w-44 flex-1 truncate text-sm text-foreground">
+                                <Text style={{ numberOfLines: 1 }} class="min-w-44 flex-1 truncate text-(length:--type-sm) text-foreground">
                                   {t(row().labelKey)}
                                 </Text>
                                 <Each of={ROUTING_OUTPUTS} key={(output) => output.id}>
@@ -367,6 +378,37 @@ export function RoutingSettings(props: SettingsFormProps) {
         </If>
       </SettingsGroup>
       <SettingsError message={form.error()} />
+      <Dialog
+        open={pendingHands() !== null}
+        onOpenChange={({ open }) => {
+          if (!open) pendingHands.set(null);
+        }}
+        accessibilityLabel={t("settings-routing-hands-warning-done")}
+        class="max-w-md"
+      >
+        <RichLocalizedText
+          class="text-(length:--type-sm) leading-relaxed text-foreground"
+          spans={props.store.tRich("settings-routing-hands-warning")}
+        />
+        <View class="flex-row flex-wrap justify-end gap-2 pt-2">
+          <Button
+            variant="ghost"
+            size="sm"
+            label={t("settings-routing-hands-warning-cancel")}
+            onPress={() => pendingHands.set(null)}
+          />
+          <Button
+            variant="destructive"
+            size="sm"
+            label={t("settings-routing-hands-warning-done")}
+            onPress={() => {
+              const target = pendingHands();
+              pendingHands.set(null);
+              if (target) commitRouting(target.bones, target.output, true);
+            }}
+          />
+        </View>
+      </Dialog>
     </View>
   );
 }
@@ -384,7 +426,7 @@ export function DriverSettings(props: IntegrationProps) {
   const t = props.store.t;
   return (
     <View class="gap-5 pb-6">
-      <Text class="max-w-3xl text-sm leading-relaxed text-muted-foreground">{t("settings-driver-description")}</Text>
+      <Text class="max-w-3xl text-(length:--type-sm) leading-relaxed text-muted-foreground">{t("settings-driver-description")}</Text>
 
       <SettingsGroup title={t("settings-driver-output_group")}>
         <SettingSwitch
@@ -410,8 +452,8 @@ export function DriverSettings(props: IntegrationProps) {
       <SettingsGroup title={t("settings-driver-status-title")}>
         <View class="flex-row flex-wrap items-center justify-between gap-3 px-4 py-3.5">
           <View class="min-w-44 flex-1 gap-0.5">
-            <Text class="text-sm font-semibold text-foreground">{t("settings-driver-status-connection")}</Text>
-            <Text class="text-xs text-muted-foreground">{t(`settings-driver-status-connection-${binding()}`)}</Text>
+            <Text class="text-(length:--type-sm) font-semibold text-foreground">{t("settings-driver-status-connection")}</Text>
+            <Text class="text-(length:--type-xs) text-muted-foreground">{t(`settings-driver-status-connection-${binding()}`)}</Text>
           </View>
           <SettingsStatusPill
             label={t(`settings-driver-status-badge-${binding()}`)}
@@ -480,49 +522,49 @@ function VrchatOscStatusSection(props: { status: VrcOscStatus; t: Translate; tRi
       <View testID="vrc-osc-status-card" class="gap-0">
         <View class="gap-1 px-4 py-3">
           <View class="flex-row items-center justify-between gap-2">
-            <Text class="text-sm font-semibold text-foreground">{t("settings-osc-vrchat-status-input")}</Text>
+            <Text class="text-(length:--type-sm) font-semibold text-foreground">{t("settings-osc-vrchat-status-input")}</Text>
             <SettingsStatusPill
               label={t(`settings-osc-vrchat-status-badge-${props.status.inputState}`)}
               tone={VRC_PILL_TONES[props.status.inputState] ?? "neutral"}
             />
           </View>
           <If when={props.status.inputState !== "idle"} else={(
-            <Text class="text-xs text-muted-foreground">{t("settings-osc-vrchat-status-input-idle")}</Text>
+            <Text class="text-(length:--type-xs) text-muted-foreground">{t("settings-osc-vrchat-status-input-idle")}</Text>
           )}>
             <If when={props.status.inputPort !== null}>
-              <Text class="text-xs text-muted-foreground">
+              <Text class="text-(length:--type-xs) text-muted-foreground">
                 {t("settings-osc-vrchat-status-input-listening", { port: String(props.status.inputPort) })}
               </Text>
             </If>
             <If when={props.status.inputState === "error" && props.status.inputError} else={(
-              <Text class="text-xs text-muted-foreground">
+              <Text class="text-(length:--type-xs) text-muted-foreground">
                 {inputElapsed()
                   ? t("settings-osc-vrchat-status-input-last-data", { elapsed: inputElapsed()! })
                   : t("settings-osc-vrchat-status-input-no-data")}
               </Text>
             )}>
-              <Text class="text-xs text-destructive">{props.status.inputError}</Text>
+              <Text class="text-(length:--type-xs) text-destructive">{props.status.inputError}</Text>
             </If>
           </If>
         </View>
 
         <View class="gap-1 border-t border-border/60 px-4 py-3">
           <View class="flex-row items-center justify-between gap-2">
-            <Text class="text-sm font-semibold text-foreground">{t("settings-osc-vrchat-status-tracking")}</Text>
+            <Text class="text-(length:--type-sm) font-semibold text-foreground">{t("settings-osc-vrchat-status-tracking")}</Text>
             <SettingsStatusPill
               label={t(`settings-osc-vrchat-status-badge-${props.status.trackingDataState}`)}
               tone={VRC_PILL_TONES[props.status.trackingDataState] ?? "neutral"}
             />
           </View>
           <If when={props.status.trackingDataState === "not-sent"} else={(
-            <Text class="text-xs text-muted-foreground">
+            <Text class="text-(length:--type-xs) text-muted-foreground">
               {props.status.trackingDataState === "received" && trackingElapsed()
                 ? t("settings-osc-vrchat-status-tracking-received", { elapsed: trackingElapsed()! })
                 : t("settings-osc-vrchat-status-tracking-unknown")}
             </Text>
           )}>
             <RichLocalizedText
-              class="text-xs text-muted-foreground"
+              class="text-(length:--type-xs) text-muted-foreground"
               spans={props.tRich("settings-osc-vrchat-status-tracking-disabled")}
               externalLinks={vrcOscLinks}
             />
@@ -531,23 +573,23 @@ function VrchatOscStatusSection(props: { status: VrcOscStatus; t: Translate; tRi
 
         <View class="gap-1 border-t border-border/60 px-4 py-3">
           <View class="flex-row items-center justify-between gap-2">
-            <Text class="text-sm font-semibold text-foreground">{t("settings-osc-vrchat-status-output")}</Text>
+            <Text class="text-(length:--type-sm) font-semibold text-foreground">{t("settings-osc-vrchat-status-output")}</Text>
             <SettingsStatusPill
               label={t(`settings-osc-vrchat-status-badge-${props.status.outputState}`)}
               tone={VRC_PILL_TONES[props.status.outputState] ?? "neutral"}
             />
           </View>
           <If when={props.status.outputState !== "idle" && props.status.outputAddress && props.status.outputPort !== null} else={(
-            <Text class="text-xs text-muted-foreground">{t("settings-osc-vrchat-status-output-idle")}</Text>
+            <Text class="text-(length:--type-xs) text-muted-foreground">{t("settings-osc-vrchat-status-output-idle")}</Text>
           )}>
-            <Text class="text-xs text-muted-foreground">
+            <Text class="text-(length:--type-xs) text-muted-foreground">
               {t(props.status.outputState === "ready" ? "settings-osc-vrchat-status-output-sending" : "settings-osc-vrchat-status-output-target", {
                 address: props.status.outputAddress ?? "",
                 port: String(props.status.outputPort ?? ""),
                 source: sourceLabel(),
               })}
             </Text>
-            <Text class="text-xs text-muted-foreground">
+            <Text class="text-(length:--type-xs) text-muted-foreground">
               {frameElapsed()
                 ? t("settings-osc-vrchat-status-output-last-frame", { elapsed: frameElapsed()! })
                 : t("settings-osc-vrchat-status-output-no-frame")}
@@ -557,13 +599,13 @@ function VrchatOscStatusSection(props: { status: VrcOscStatus; t: Translate; tRi
 
         <View class="gap-1 border-t border-border/60 px-4 py-3">
           <View class="flex-row items-center justify-between gap-2">
-            <Text class="text-sm font-semibold text-foreground">{t("settings-osc-vrchat-status-oscquery")}</Text>
+            <Text class="text-(length:--type-sm) font-semibold text-foreground">{t("settings-osc-vrchat-status-oscquery")}</Text>
             <SettingsStatusPill
               label={t(`settings-osc-vrchat-status-badge-${props.status.oscqueryState}`)}
               tone={VRC_PILL_TONES[props.status.oscqueryState] ?? "neutral"}
             />
           </View>
-          <Text class="text-xs text-muted-foreground">
+          <Text class="text-(length:--type-xs) text-muted-foreground">
             {props.status.oscqueryState === "disabled"
               ? t(props.status.enabled ? "settings-osc-vrchat-status-oscquery-manual" : "settings-osc-vrchat-status-oscquery-disabled")
               : props.status.oscqueryPort !== null
@@ -587,7 +629,7 @@ export function VrchatOscSettings(props: IntegrationProps) {
 
   return (
     <View class="gap-5 pb-6">
-      <Text class="max-w-3xl text-sm leading-relaxed text-muted-foreground">{t("settings-osc-vrchat-description-v1")}</Text>
+      <Text class="max-w-3xl text-(length:--type-sm) leading-relaxed text-muted-foreground">{t("settings-osc-vrchat-description-v1")}</Text>
 
       <SettingsGroup title={t("settings-osc-vrchat-output_group")}>
         <SettingSwitch
@@ -698,7 +740,7 @@ export function VmcSettings(props: IntegrationProps) {
   }
   return (
     <View class="gap-5 pb-6">
-      <Text class="max-w-3xl text-sm leading-relaxed text-muted-foreground">{t("settings-osc-vmc-description")}</Text>
+      <Text class="max-w-3xl text-(length:--type-sm) leading-relaxed text-muted-foreground">{t("settings-osc-vmc-description")}</Text>
 
       <SettingsGroup title={t("settings-osc-vmc-output_group")}>
         <SettingSwitch
@@ -729,7 +771,7 @@ export function VmcSettings(props: IntegrationProps) {
             <View class="flex-row flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-muted/60 px-3 py-2">
               <View class="min-w-0 flex-1 flex-row items-center gap-2">
                 <Icon name="folder" size={15} tone={loadedAvatar() ? "success" : "muted-foreground"} />
-                <Text style={{ numberOfLines: 1, userSelect: "text" }} class="min-w-0 flex-1 truncate text-xs text-foreground">
+                <Text style={{ numberOfLines: 1, userSelect: "text" }} class="min-w-0 flex-1 truncate text-(length:--type-xs) text-foreground">
                   {loadedAvatar() ?? t("settings-osc-vmc-status-vrm-none")}
                 </Text>
               </View>
@@ -826,16 +868,16 @@ function VrcWarningsTable(props: {
       <Scroll horizontal class="min-w-0" contentClass="min-w-full">
         <View class="min-w-[540px] flex-1">
           <View class="flex-row items-center gap-3 border-b border-border px-4 py-3">
-            <Text class="min-w-44 flex-1 text-xs font-bold uppercase tracking-wider text-muted-foreground">
+            <Text class="min-w-44 flex-1 text-(length:--type-xs) font-bold uppercase tracking-wider text-muted-foreground">
               {props.t("vrc_config-setting_name")}
             </Text>
-            <Text class="w-32 shrink-0 text-right text-xs font-bold uppercase tracking-wider text-muted-foreground">
+            <Text class="w-32 shrink-0 text-right text-(length:--type-xs) font-bold uppercase tracking-wider text-muted-foreground">
               {props.t("vrc_config-recommended_value")}
             </Text>
-            <Text class="w-32 shrink-0 text-right text-xs font-bold uppercase tracking-wider text-muted-foreground">
+            <Text class="w-32 shrink-0 text-right text-(length:--type-xs) font-bold uppercase tracking-wider text-muted-foreground">
               {props.t("vrc_config-current_value")}
             </Text>
-            <Text class="w-28 shrink-0 text-right text-xs font-bold uppercase tracking-wider text-muted-foreground">
+            <Text class="w-28 shrink-0 text-right text-(length:--type-xs) font-bold uppercase tracking-wider text-muted-foreground">
               {props.t("vrc_config-mute")}
             </Text>
           </View>
@@ -851,16 +893,16 @@ function VrcWarningsTable(props: {
                     size={16}
                     tone={warning().valid ? "success" : warning().muted ? "muted-foreground" : "warning-text"}
                   />
-                  <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 truncate text-sm font-medium text-foreground">
+                  <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 truncate text-(length:--type-sm) font-medium text-foreground">
                     {warning().label}
                   </Text>
                 </View>
-                <Text style={{ numberOfLines: 1 }} class="w-32 shrink-0 truncate text-right text-sm tabular-nums text-muted-foreground">
+                <Text style={{ numberOfLines: 1 }} class="w-32 shrink-0 truncate text-right text-(length:--type-sm) tabular-nums text-muted-foreground">
                   {warning().recommended}
                 </Text>
                 <Text
                   style={{ numberOfLines: 1 }}
-                  class={`w-32 shrink-0 truncate text-right text-sm font-medium tabular-nums ${
+                  class={`w-32 shrink-0 truncate text-right text-(length:--type-sm) font-medium tabular-nums ${
                     !warning().valid && !warning().muted ? "text-warning-text" : "text-foreground"
                   }`}
                 >
@@ -898,11 +940,11 @@ export function VrcWarningsSettings(props: SettingsFormProps) {
 
   return (
     <View class="gap-5 pb-6">
-      <Text class="max-w-3xl text-sm leading-relaxed text-muted-foreground">{t("vrc_config-page-desc")}</Text>
+      <Text class="max-w-3xl text-(length:--type-sm) leading-relaxed text-muted-foreground">{t("vrc_config-page-desc")}</Text>
 
       <If when={warnings()} else={(
         <Card>
-          <Text class="text-sm text-muted-foreground">
+          <Text class="text-(length:--type-sm) text-muted-foreground">
             {t("settings-host-feature_unavailable", { feature: t("vrc_config-page-title") })}
           </Text>
         </Card>
@@ -911,7 +953,7 @@ export function VrcWarningsSettings(props: SettingsFormProps) {
           <View class="gap-5">
             <If when={all().length === 0}>
               <Card>
-                <Text class="text-sm text-muted-foreground">{t("vrc_config-empty")}</Text>
+                <Text class="text-(length:--type-sm) text-muted-foreground">{t("vrc_config-empty")}</Text>
               </Card>
             </If>
             <If when={bigMenuRows().length > 0}>
@@ -941,9 +983,9 @@ export function VrcWarningsSettings(props: SettingsFormProps) {
       </If>
 
       <View class="gap-1 px-1 pt-1">
-        <Text class="text-sm font-semibold text-foreground">{t("vrc_config-page-help")}</Text>
+        <Text class="text-(length:--type-sm) font-semibold text-foreground">{t("vrc_config-page-help")}</Text>
         <RichLocalizedText
-          class="text-xs text-muted-foreground"
+          class="text-(length:--type-xs) text-muted-foreground"
           spans={props.store.tRich("vrc_config-page-help-desc")}
           externalLinks={vrcDocsLinks}
         />

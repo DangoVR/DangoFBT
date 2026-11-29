@@ -12,12 +12,12 @@ export function CardHeader(props: ViewProps) {
 
 export function CardTitle(props: TextProps) {
   const [own, rest] = split(props, ["class", "children"]);
-  return <Text {...rest} role="header" class={`font-semibold text-base text-card-foreground ${own.class ?? ""}`}>{own.children}</Text>;
+  return <Text {...rest} role="header" class={`font-semibold text-(length:--type-base) text-card-foreground ${own.class ?? ""}`}>{own.children}</Text>;
 }
 
 export function CardDescription(props: TextProps) {
   const [own, rest] = split(props, ["class", "children"]);
-  return <Text {...rest} class={`text-sm text-muted-foreground ${own.class ?? ""}`}>{own.children}</Text>;
+  return <Text {...rest} class={`text-(length:--type-sm) text-muted-foreground ${own.class ?? ""}`}>{own.children}</Text>;
 }
 
 export function CardContent(props: ViewProps) {

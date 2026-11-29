@@ -7,6 +7,7 @@ pub mod config_import;
 pub mod discord_rpc;
 pub mod esp_ota;
 pub mod firmware_manager;
+pub mod gamepad;
 #[cfg(feature = "hid")]
 pub mod hid_hardware;
 pub mod hid_receiver;
@@ -37,6 +38,7 @@ pub use firmware_manager::{
     FirmwareJobSnapshot, FirmwareManager, FirmwareOtaTarget, FirmwareTargetInfo,
     FirmwareTargetMethod, FirmwareTransferStage, StagedFirmwareImage,
 };
+pub use gamepad::{GamepadAction, GamepadPoller, GamepadStateMachine, RawGamepadSnapshot};
 pub use runtime::{
     CommandTicket, EngineHandle, HostOptions, IngressError, IngressPort, OverviewSubscription,
     PendingWifiDevice, RunningServer, TelemetrySample, TelemetryTopic, TopologySubscription,

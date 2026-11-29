@@ -66,10 +66,10 @@ export function FirmwareUpdatePage(props: FirmwareUpdatePageProps) {
   return (
     <Scroll testID="firmware-update-page" class="min-h-0 flex-1" contentClass="gap-4 p-4">
       <View class="gap-2">
-        <Text role="header" class="text-xl font-semibold text-foreground">{text("firmware-update-title")}</Text>
-        <Text class="text-sm text-muted-foreground">{text("firmware-update-description")}</Text>
+        <Text role="header" class="text-(length:--type-xl) font-semibold text-foreground">{text("firmware-update-title")}</Text>
+        <Text class="text-(length:--type-sm) text-muted-foreground">{text("firmware-update-description")}</Text>
       </View>
-      <If when={props.backend} else={<Text class="text-sm text-muted-foreground">{text("firmware-update-unavailable")}</Text>}>
+      <If when={props.backend} else={<Text class="text-(length:--type-sm) text-muted-foreground">{text("firmware-update-unavailable")}</Text>}>
         <Card class="gap-3">
           <CardTitle>{text("firmware-update-available")}</CardTitle>
           <If when={props.backend?.pickLocalImage}>
@@ -77,7 +77,7 @@ export function FirmwareUpdatePage(props: FirmwareUpdatePageProps) {
               <Button variant="secondary" size="sm" label={text("firmware-update-local_file")} disabled={pending()}
                 onPress={() => { const pick = props.backend?.pickLocalImage; if (pick) void submit(pick); }} />
               <If when={props.backend?.selectedLocalImage?.()}>
-                {(name) => <Text class="text-sm text-muted-foreground">{props.t ? props.t("firmware-update-local_selected", { name: name() }) : `Selected image: ${name()}`}</Text>}
+                {(name) => <Text class="text-(length:--type-sm) text-muted-foreground">{props.t ? props.t("firmware-update-local_selected", { name: name() }) : `Selected image: ${name()}`}</Text>}
               </If>
             </View>
           </If>
@@ -101,8 +101,8 @@ export function FirmwareUpdatePage(props: FirmwareUpdatePageProps) {
                       return after;
                     });
                   }} />
-                <Text class="text-sm text-muted-foreground">{firmwareTransportLabel(target(), props.t)}</Text>
-                <Text class="text-sm text-muted-foreground">
+                <Text class="text-(length:--type-sm) text-muted-foreground">{firmwareTransportLabel(target(), props.t)}</Text>
+                <Text class="text-(length:--type-sm) text-muted-foreground">
                   {props.t
                     ? props.t("firmware-update-version_change", { current: target().currentVersion ?? text("firmware-update-unknown_version"), available: target().availableVersion })
                     : `${target().currentVersion ?? "Unknown version"} to ${target().availableVersion}`}
@@ -114,7 +114,7 @@ export function FirmwareUpdatePage(props: FirmwareUpdatePageProps) {
         </Card>
         <If when={jobs().length > 0}>
           <View class="gap-3">
-            <Text role="header" class="text-lg font-semibold text-foreground">{text("firmware-update-queue_title")}</Text>
+            <Text role="header" class="text-(length:--type-lg) font-semibold text-foreground">{text("firmware-update-queue_title")}</Text>
             <Each of={jobs()} key={(job) => job.id}>
               {(job) => (
                 <Card class="gap-3">
@@ -135,7 +135,7 @@ export function FirmwareUpdatePage(props: FirmwareUpdatePageProps) {
             </Each>
           </View>
         </If>
-        <If when={error()}><Text class="text-sm text-destructive">{error()}</Text></If>
+        <If when={error()}><Text class="text-(length:--type-sm) text-destructive">{error()}</Text></If>
       </If>
     </Scroll>
   );

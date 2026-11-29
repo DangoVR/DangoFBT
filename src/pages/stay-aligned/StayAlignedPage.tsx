@@ -25,7 +25,7 @@ function StatusPill(props: { label: string; tone: PillTone }) {
   return (
     <View class={`h-6 shrink-0 flex-row items-center justify-center gap-1.5 rounded-full px-2.5 py-0 ${bgClass()}`}>
       <View class={`size-2 shrink-0 rounded-full ${dotClass()}`} />
-      <Text style={{ numberOfLines: 1, textAlignVertical: "center" }} class="truncate text-xs font-medium leading-4 text-foreground">
+      <Text style={{ numberOfLines: 1, textAlignVertical: "center" }} class="truncate text-(length:--type-xs) font-medium leading-4 text-foreground">
         {props.label}
       </Text>
     </View>
@@ -102,10 +102,10 @@ function PosePresetRow(props: {
         <Image src={preset().image} class="size-14 shrink-0 object-contain" accessible={false} />
         <View class="min-w-0 flex-1 gap-1">
           <View class="flex-row flex-wrap items-center gap-2">
-            <Text class="text-sm font-semibold text-foreground">{label()}</Text>
+            <Text class="text-(length:--type-sm) font-semibold text-foreground">{label()}</Text>
             <StatusPill label={pillLabel()} tone={pillTone()} />
           </View>
-          <RichLocalizedText spans={props.store.tRich(`${preset().key}-description`)} class="text-xs text-muted-foreground" />
+          <RichLocalizedText spans={props.store.tRich(`${preset().key}-description`)} class="text-(length:--type-xs) text-muted-foreground" />
         </View>
       </View>
       <View class="shrink-0 flex-row items-center gap-3">
@@ -300,7 +300,7 @@ export function StayAlignedPage(props: StayAlignedPageProps) {
     <View class="min-h-0 flex-1">
       <Scroll class="min-h-0 flex-1" testID="stay-aligned-page">
         <View class="gap-5 pb-6">
-          <RichLocalizedText spans={props.store.tRich("settings-stay_aligned-description")} class="max-w-3xl text-sm text-muted-foreground" />
+          <RichLocalizedText spans={props.store.tRich("settings-stay_aligned-description")} class="max-w-3xl text-(length:--type-sm) text-muted-foreground" />
 
           <Card class="gap-2">
             <View class="flex-row items-center justify-between gap-3">
@@ -317,8 +317,8 @@ export function StayAlignedPage(props: StayAlignedPageProps) {
                   />
                 </View>
                 <View class="min-w-0 flex-1 gap-0.5">
-                  <Text class="text-sm font-semibold text-foreground">{props.store.t("settings-stay_aligned-enabled-label")}</Text>
-                  <Text class="text-xs text-muted-foreground">{props.store.t("settings-stay_aligned-enabled-label-description")}</Text>
+                  <Text class="text-(length:--type-sm) font-semibold text-foreground">{props.store.t("settings-stay_aligned-enabled-label")}</Text>
+                  <Text class="text-(length:--type-xs) text-muted-foreground">{props.store.t("settings-stay_aligned-enabled-label-description")}</Text>
                 </View>
               </View>
               <Switch
@@ -330,16 +330,16 @@ export function StayAlignedPage(props: StayAlignedPageProps) {
               />
             </View>
             <If when={state() === null}>
-              <Text class="pl-9 text-xs text-muted-foreground">
+              <Text class="pl-9 text-(length:--type-xs) text-muted-foreground">
                 {props.store.t(props.stayAlignedState ? "settings-stay_aligned-loading" : "settings-stay_aligned-settings_unavailable")}
               </Text>
             </If>
-            <If when={error()}>{(message) => <Text class="pl-9 text-xs text-destructive">{message()}</Text>}</If>
+            <If when={error()}>{(message) => <Text class="pl-9 text-(length:--type-xs) text-destructive">{message()}</Text>}</If>
           </Card>
 
           <View class="gap-2">
             <View class="flex-row items-center gap-3">
-              <Text class="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+              <Text class="text-(length:--type-xs) font-bold uppercase tracking-wider text-muted-foreground">
                 {props.store.t("settings-stay_aligned-status_group")}
               </Text>
               <View class="h-px flex-1 bg-border" />
@@ -347,15 +347,15 @@ export function StayAlignedPage(props: StayAlignedPageProps) {
             <Card testID="stay-aligned-status" class="gap-0 py-1">
               <View class="flex-row items-center justify-between gap-3 py-3">
                 <View class="min-w-0 flex-1 gap-0.5">
-                  <Text class="text-sm font-semibold text-foreground">{props.store.t("settings-stay_aligned-status-correction")}</Text>
-                  <Text class="text-xs text-muted-foreground">{correctionStatus().text}</Text>
+                  <Text class="text-(length:--type-sm) font-semibold text-foreground">{props.store.t("settings-stay_aligned-status-correction")}</Text>
+                  <Text class="text-(length:--type-xs) text-muted-foreground">{correctionStatus().text}</Text>
                 </View>
                 <StatusPill label={correctionStatus().badge} tone={correctionStatus().tone} />
               </View>
               <View class="flex-row items-center justify-between gap-3 border-t border-border py-3">
                 <View class="min-w-0 flex-1 gap-0.5">
-                  <Text class="text-sm font-semibold text-foreground">{props.store.t("settings-stay_aligned-status-position")}</Text>
-                  <Text class="text-xs text-muted-foreground">
+                  <Text class="text-(length:--type-sm) font-semibold text-foreground">{props.store.t("settings-stay_aligned-status-position")}</Text>
+                  <Text class="text-(length:--type-xs) text-muted-foreground">
                     {positionStatus().poseName ? `${positionStatus().poseName} ${positionStatus().text}` : positionStatus().text}
                   </Text>
                 </View>
@@ -363,10 +363,10 @@ export function StayAlignedPage(props: StayAlignedPageProps) {
               </View>
               <View class="flex-row items-center justify-between gap-3 border-t border-border py-3">
                 <View class="min-w-0 flex-1 gap-0.5">
-                  <Text class="text-sm font-semibold text-foreground">{props.store.t("settings-stay_aligned-status-largest_correction")}</Text>
-                  <Text class="text-xs text-muted-foreground">{largestDescription()}</Text>
+                  <Text class="text-(length:--type-sm) font-semibold text-foreground">{props.store.t("settings-stay_aligned-status-largest_correction")}</Text>
+                  <Text class="text-(length:--type-xs) text-muted-foreground">{largestDescription()}</Text>
                 </View>
-                <Text class="shrink-0 px-2 text-sm font-bold tabular-nums text-foreground">
+                <Text class="shrink-0 px-2 text-(length:--type-sm) font-bold tabular-nums text-foreground">
                   {(largest()?.yaw ?? 0).toFixed(1)}°
                 </Text>
               </View>
@@ -375,12 +375,12 @@ export function StayAlignedPage(props: StayAlignedPageProps) {
 
           <View class="gap-2">
             <View class="flex-row items-center gap-3">
-              <Text class="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+              <Text class="text-(length:--type-xs) font-bold uppercase tracking-wider text-muted-foreground">
                 {props.store.t("settings-stay_aligned-poses_group")}
               </Text>
               <View class="h-px flex-1 bg-border" />
             </View>
-            <RichLocalizedText spans={props.store.tRich("settings-stay_aligned-poses_group-description")} class="max-w-3xl text-xs text-muted-foreground" />
+            <RichLocalizedText spans={props.store.tRich("settings-stay_aligned-poses_group-description")} class="max-w-3xl text-(length:--type-xs) text-muted-foreground" />
             <Card class="gap-0 py-1">
               <Each of={poseOrder}>
                 {(pose, idx) => (
@@ -402,7 +402,7 @@ export function StayAlignedPage(props: StayAlignedPageProps) {
 
           <View class="gap-2">
             <View class="flex-row items-center gap-3">
-              <Text class="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+              <Text class="text-(length:--type-xs) font-bold uppercase tracking-wider text-muted-foreground">
                 {props.store.t("settings-stay_aligned-debug-label")}
               </Text>
               <View class="h-px flex-1 bg-border" />
@@ -410,8 +410,8 @@ export function StayAlignedPage(props: StayAlignedPageProps) {
             <Card testID="stay-aligned-diagnostics" class="gap-3">
               <View class="flex-row items-center justify-between gap-3">
                 <View class="min-w-0 flex-1 gap-0.5">
-                  <Text class="text-sm font-semibold text-foreground">{props.store.t("settings-stay_aligned-debug-copy-label")}</Text>
-                  <Text class="text-xs text-muted-foreground">{props.store.t("settings-stay_aligned-debug-description")}</Text>
+                  <Text class="text-(length:--type-sm) font-semibold text-foreground">{props.store.t("settings-stay_aligned-debug-copy-label")}</Text>
+                  <Text class="text-(length:--type-xs) text-muted-foreground">{props.store.t("settings-stay_aligned-debug-description")}</Text>
                 </View>
                 <Button
                   testID="stay-aligned-copy-diagnostics"
@@ -424,7 +424,7 @@ export function StayAlignedPage(props: StayAlignedPageProps) {
                 />
               </View>
               <If when={feedback()}>
-                {(value) => <Text class="text-xs text-muted-foreground">{props.store.t(
+                {(value) => <Text class="text-(length:--type-xs) text-muted-foreground">{props.store.t(
                   value() === "written" ? "settings-stay_aligned-debug-copied"
                     : value() === "requested" ? "settings-stay_aligned-debug-copy_requested"
                       : "settings-stay_aligned-debug-copy_failed",
@@ -438,7 +438,7 @@ export function StayAlignedPage(props: StayAlignedPageProps) {
                 }}
                 label={props.store.t("settings-stay_aligned-debug-report")}
               >
-                <Text class="select-text font-mono text-xs text-card-foreground">{details()}</Text>
+                <Text class="select-text font-mono text-(length:--type-xs) text-card-foreground">{details()}</Text>
               </Collapsible>
             </Card>
           </View>

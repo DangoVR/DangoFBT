@@ -1,5 +1,5 @@
 import { cleanup, computed, effect, List, signal, Text, View } from "nsh";
-import { Badge, Button, Card, Input, Select, Tabs } from "../../ui";
+import { Badge, Button, Card, Dialog, Input, RichLocalizedText, Select, Tabs } from "../../ui";
 import { OfficialConfigImportCard } from "./OfficialConfigImportCard";
 import { createAction, createSettingsForm, SettingSwitch, SettingsError, SettingsField, SettingsGroup, type SettingsFormProps } from "./SettingsControls";
 import { LOG_LEVELS, type LogEntry, type LogFileItem, type LogLevel, type LogOrigin } from "./settingsBackend";
@@ -192,7 +192,7 @@ export function LogsSettings(props: SettingsFormProps) {
               : t(pausedSnapshot() !== null ? "settings-logs-status-paused" : "settings-logs-status-live")}
             status={pausedSnapshot() !== null ? "warning" : "ok"}
           />
-          <Text class="text-xs tabular-nums text-muted-foreground">
+          <Text class="text-(length:--type-xs) tabular-nums text-muted-foreground">
             {entries().length === baseEntries().length
               ? t("settings-logs-lines", { total: entries().length })
               : t("settings-logs-lines-filtered", { shown: entries().length, total: baseEntries().length })}
@@ -200,7 +200,7 @@ export function LogsSettings(props: SettingsFormProps) {
         </View>
 
         <If when={entries().length > 0} else={(
-          <Text class="text-sm text-muted-foreground">{t(props.settings?.logs ? "settings-logs-matches_empty" : "settings-logs-unavailable")}</Text>
+          <Text class="text-(length:--type-sm) text-muted-foreground">{t(props.settings?.logs ? "settings-logs-matches_empty" : "settings-logs-unavailable")}</Text>
         )}>
           <List each={entries()} keyExtractor={(entry) => entry.id} estimatedItemSize={58}
             class="min-h-0 flex-1 border border-border" contentClass="px-2"
@@ -209,14 +209,14 @@ export function LogsSettings(props: SettingsFormProps) {
               <View class="gap-1 border-b border-border py-2">
                 <View class="flex-row flex-wrap items-center gap-2">
                   <Badge label={t(`settings-logs-level-${entry().level}`)} status={entry().level === "error" ? "error" : entry().level === "warn" ? "warning" : undefined} />
-                  <Text class="font-mono text-xs text-muted-foreground">{entry().timestamp}</Text>
-                  <Text class="text-xs font-medium text-muted-foreground">
+                  <Text class="font-mono text-(length:--type-xs) text-muted-foreground">{entry().timestamp}</Text>
+                  <Text class="text-(length:--type-xs) font-medium text-muted-foreground">
                     {entry().origin && entry().origin !== "slimevr_server"
                       ? t(`settings-logs-source-${entry().origin}`)
                       : entry().source}
                   </Text>
                 </View>
-                <Text style={{ userSelect: "text" }} class="font-mono text-sm text-foreground">{entry().message}</Text>
+                <Text style={{ userSelect: "text" }} class="font-mono text-(length:--type-sm) text-foreground">{entry().message}</Text>
               </View>
             )}
           </List>
@@ -225,15 +225,15 @@ export function LogsSettings(props: SettingsFormProps) {
 
       <If when={activeTab() === "files" && viewingFile() === null}>
         <If when={files().length > 0} else={(
-          <Text class="text-sm text-muted-foreground">{t("settings-logs-files-empty")}</Text>
+          <Text class="text-(length:--type-sm) text-muted-foreground">{t("settings-logs-files-empty")}</Text>
         )}>
           <View class="gap-2">
             <Each of={files()} key={(file) => file.id}>
               {(file) => (
                 <Card class="flex-row flex-wrap items-center justify-between gap-2 py-2.5">
                   <View class="min-w-0 flex-1 gap-0.5">
-                    <Text class="truncate font-mono text-sm font-medium text-foreground">{file().name}</Text>
-                    <Text class="text-xs text-muted-foreground">
+                    <Text class="truncate font-mono text-(length:--type-sm) font-medium text-foreground">{file().name}</Text>
+                    <Text class="text-(length:--type-xs) text-muted-foreground">
                       {t(`settings-logs-source-${file().source}`)} · {formatFileSize(file().sizeBytes)}
                     </Text>
                   </View>
@@ -261,6 +261,7 @@ export function AdvancedSettings(props: SettingsFormProps) {
   const t = props.store.t;
   const files = createAction();
   const json = signal<string | null>(null);
+  const confirmReset = signal<"gui" | "server" | "all" | null>(null);
   return (
     <View class="gap-5 pb-6">
       <SettingsGroup title={t("settings-utils-advanced-developer_group")}>
@@ -312,7 +313,7 @@ export function AdvancedSettings(props: SettingsFormProps) {
           label={t("settings-config-title")}
           below={json() !== null ? (
             <View class="rounded-lg border border-border bg-muted p-3">
-              <Text class="font-mono text-xs text-foreground" style={{ userSelect: "text" }}>{json()}</Text>
+              <Text class="font-mono text-(length:--type-xs) text-foreground" style={{ userSelect: "text" }}>{json()}</Text>
             </View>
           ) : undefined}
         >
@@ -334,6 +335,85 @@ export function AdvancedSettings(props: SettingsFormProps) {
         </SettingsField>
       </SettingsGroup>
       <OfficialConfigImportCard store={props.store} />
+      <SettingsGroup
+        title={t("settings-utils-advanced-danger_zone")}
+        description={t("settings-utils-advanced-danger_zone-description")}
+      >
+        <SettingsField
+          label={t("settings-utils-advanced-reset-gui")}
+          description={t("settings-utils-advanced-reset-gui-description")}
+        >
+          <Button
+            testID="danger-reset-gui"
+            variant="destructive"
+            size="sm"
+            label={t("settings-utils-advanced-reset-gui-label")}
+            disabled={!props.settings?.resetSettings || files.pending()}
+            onPress={() => confirmReset.set("gui")}
+          />
+        </SettingsField>
+        <SettingsField
+          label={t("settings-utils-advanced-reset-server")}
+          description={t("settings-utils-advanced-reset-server-description")}
+        >
+          <Button
+            testID="danger-reset-server"
+            variant="destructive"
+            size="sm"
+            label={t("settings-utils-advanced-reset-server-label")}
+            disabled={!props.settings?.resetSettings || files.pending()}
+            onPress={() => confirmReset.set("server")}
+          />
+        </SettingsField>
+        <SettingsField
+          label={t("settings-utils-advanced-reset-all")}
+          description={t("settings-utils-advanced-reset-all-description")}
+        >
+          <Button
+            testID="danger-reset-all"
+            variant="destructive"
+            size="sm"
+            label={t("settings-utils-advanced-reset-all-label")}
+            disabled={!props.settings?.resetSettings || files.pending()}
+            onPress={() => confirmReset.set("all")}
+          />
+        </SettingsField>
+      </SettingsGroup>
+      <Dialog
+        open={confirmReset() !== null}
+        onOpenChange={({ open }) => {
+          if (!open) confirmReset.set(null);
+        }}
+        accessibilityLabel={t("settings-utils-advanced-reset_warning-reset")}
+        class="max-w-md"
+      >
+        <RichLocalizedText
+          class="text-(length:--type-sm) leading-relaxed text-foreground"
+          spans={props.store.tRich("settings-utils-advanced-reset_warning", { type: confirmReset() ?? "all" })}
+        />
+        <View class="flex-row flex-wrap justify-end gap-2 pt-2">
+          <Button
+            testID="danger-reset-cancel"
+            variant="ghost"
+            size="sm"
+            label={t("settings-utils-advanced-reset_warning-cancel")}
+            onPress={() => confirmReset.set(null)}
+          />
+          <Button
+            testID="danger-reset-confirm"
+            variant="destructive"
+            size="sm"
+            label={t("settings-utils-advanced-reset_warning-reset")}
+            disabled={files.pending()}
+            onPress={() => {
+              const scope = confirmReset();
+              const reset = props.settings?.resetSettings;
+              confirmReset.set(null);
+              if (scope && reset) void files.run(() => reset(scope));
+            }}
+          />
+        </View>
+      </Dialog>
       <SettingsError message={files.error()} />
     </View>
   );

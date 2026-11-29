@@ -52,12 +52,12 @@ function AnsiLogLine(props: { text: string; palette: AnsiPaletteOptions }) {
     <If
       when={!isPlain()}
       else={
-        <Text style={{ userSelect: "text" }} class="font-mono text-xs leading-5 text-foreground">
+        <Text style={{ userSelect: "text" }} class="font-mono text-(length:--type-xs) leading-5 text-foreground">
           {spans()[0]?.text ?? ""}
         </Text>
       }
     >
-      <Text style={{ userSelect: "text" }} class="font-mono text-xs leading-5 text-foreground">
+      <Text style={{ userSelect: "text" }} class="font-mono text-(length:--type-xs) leading-5 text-foreground">
         <Each of={spans()}>
           {(span) => (
             <Text style={resolveAnsiSpanStyle(span().style, props.palette)}>
@@ -289,7 +289,7 @@ export function SerialSettings(props: SettingsFormProps) {
               }
               status={sessionError() ? "error" : state()?.openedPort ? "ok" : "disconnected"}
             />
-            <Text class="font-mono text-xs tabular-nums text-muted-foreground">
+            <Text class="font-mono text-(length:--type-xs) tabular-nums text-muted-foreground">
               {t("settings-serial-baud", { baud: "115200" })}
             </Text>
           </View>
@@ -347,7 +347,7 @@ export function SerialSettings(props: SettingsFormProps) {
           when={visibleRows().length > 0}
           else={
             <View class="flex-1 items-center justify-center p-4">
-              <Text class="text-center text-sm text-muted-foreground">
+              <Text class="text-center text-(length:--type-sm) text-muted-foreground">
                 {t(
                   !props.settings?.observeSerial
                     ? "settings-serial-unavailable"
@@ -383,7 +383,7 @@ export function SerialSettings(props: SettingsFormProps) {
               label={t(pausedSnapshot() !== null ? "settings-logs-status-paused" : "settings-logs-status-live")}
               status={pausedSnapshot() !== null ? "warning" : state()?.openedPort ? "ok" : "disconnected"}
             />
-            <Text class="font-mono text-xs tabular-nums text-muted-foreground">
+            <Text class="font-mono text-(length:--type-xs) tabular-nums text-muted-foreground">
               {visibleRows().length === parsedRows().length
                 ? t("settings-logs-lines", { total: parsedRows().length })
                 : t("settings-logs-lines-filtered", {
@@ -429,10 +429,10 @@ export function SerialSettings(props: SettingsFormProps) {
         onClose={() => wifiDialogOpen.set(false)}
         accessibilityLabel={t("official-import-serial-wifi_title")}
       >
-        <Text class="text-base font-semibold text-popover-foreground">
+        <Text class="text-(length:--type-base) font-semibold text-popover-foreground">
           {t("official-import-serial-wifi_title")}
         </Text>
-        <Text class="text-xs text-muted-foreground">
+        <Text class="text-(length:--type-xs) text-muted-foreground">
           {t("official-import-serial-wifi_desc")}
         </Text>
         <View class="gap-2">

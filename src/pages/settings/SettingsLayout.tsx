@@ -103,11 +103,11 @@ export function SettingsLayout(props: SettingsLayoutProps) {
                 >
                   <View class="min-w-0 flex-1 flex-row items-center gap-2">
                     <Icon name="search" size={14} tone="muted-foreground" />
-                    <Text class="min-w-0 flex-1 truncate text-xs text-muted-foreground">{props.t("titlebar-search")}</Text>
+                    <Text class="min-w-0 flex-1 truncate text-(length:--type-xs) text-muted-foreground">{props.t("titlebar-search")}</Text>
                   </View>
                   <If when={shortcutLabel}>
                     <View class="shrink-0 rounded bg-background/70 px-1.5 py-0.5">
-                      <Text class="font-mono text-xs text-muted-foreground">{shortcutLabel}</Text>
+                      <Text class="font-mono text-(length:--type-xs) text-muted-foreground">{shortcutLabel}</Text>
                     </View>
                   </If>
                 </Button>
@@ -118,7 +118,7 @@ export function SettingsLayout(props: SettingsLayoutProps) {
             <Each of={SIDEBAR_GROUPS} key={(group) => group.id}>
               {(group) => (
                 <View class="gap-1">
-                  <Text class="px-2 pt-1 text-xs font-semibold text-foreground/85">{props.t(group().labelKey)}</Text>
+                  <Text class="px-2 pt-1 text-(length:--type-xs) font-semibold text-foreground/85">{props.t(group().labelKey)}</Text>
                   <Each of={group().items} key={(item) => item.route}>
                     {(item) => {
                       const active = () => props.route === item().route;
@@ -134,7 +134,7 @@ export function SettingsLayout(props: SettingsLayoutProps) {
                             : "w-full justify-start rounded-lg px-2.5 text-muted-foreground"}
                           onPress={() => navigate(item().route)}
                         >
-                          <Text class={active() ? "truncate text-sm font-medium text-foreground" : "truncate text-sm text-muted-foreground"}>
+                          <Text class={active() ? "truncate text-(length:--type-sm) font-medium text-foreground" : "truncate text-(length:--type-sm) text-muted-foreground"}>
                             {props.t(item().titleKey)}
                           </Text>
                         </Button>
@@ -150,7 +150,7 @@ export function SettingsLayout(props: SettingsLayoutProps) {
                       class="w-full justify-start rounded-lg px-2.5 text-muted-foreground"
                       onPress={() => props.router.navigate("/onboarding/home", { alonePage: false })}
                     >
-                      <Text class="truncate text-sm text-muted-foreground">{props.t("navbar-onboarding")}</Text>
+                      <Text class="truncate text-(length:--type-sm) text-muted-foreground">{props.t("navbar-onboarding")}</Text>
                     </Button>
                   </If>
                 </View>
@@ -168,7 +168,7 @@ export function SettingsLayout(props: SettingsLayoutProps) {
               </View>
             )}
           </If>
-          <Text class="text-xl font-semibold text-foreground" role="header">
+          <Text class="text-(length:--type-xl) font-semibold text-foreground" role="header">
             {destinations().find((entry) => entry.value === props.route)?.title}
           </Text>
         </View>

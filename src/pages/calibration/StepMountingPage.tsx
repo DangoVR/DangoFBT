@@ -163,7 +163,7 @@ export function StepMountingProgressModal(props: StepMountingProgressModalProps)
       class="max-w-md"
     >
       <View class="gap-4">
-        <Text role="header" class="text-lg font-semibold text-foreground">{props.t("step_mounting-title")}</Text>
+        <Text role="header" class="text-(length:--type-lg) font-semibold text-foreground">{props.t("step_mounting-title")}</Text>
         <If when={props.state != null}>
           <StepMountingProgress state={() => props.state!} t={props.t} />
         </If>

@@ -71,7 +71,7 @@ function ProfileChoices(props: ProfileProps & { onClose: () => void; focusRef?: 
               <View class="py-1">
                 <View class="flex-row items-center gap-2 px-3 py-1.5">
                   <Icon name={PROFILE_ICONS[kind()]} size={13} tone="muted-foreground" />
-                  <Text role="header" class="min-w-0 flex-1 text-xs font-semibold leading-4 text-muted-foreground">
+                  <Text role="header" class="min-w-0 flex-1 text-(length:--type-xs) font-semibold leading-tight text-muted-foreground">
                     {props.store.t(`titlebar-profiles-${kind()}`)}
                   </Text>
                 </View>
@@ -96,7 +96,7 @@ function ProfileChoices(props: ProfileProps & { onClose: () => void; focusRef?: 
                           </View>
                           <Text
                             style={{ numberOfLines: 1, textAlignVertical: "center" }}
-                            class={`min-w-0 flex-1 truncate text-xs leading-4 ${active() ? "font-semibold text-foreground" : "text-foreground"}`}
+                            class={`min-w-0 flex-1 truncate text-(length:--type-xs) leading-tight ${active() ? "font-semibold text-foreground" : "text-foreground"}`}
                           >
                             {name()}
                           </Text>
@@ -111,7 +111,7 @@ function ProfileChoices(props: ProfileProps & { onClose: () => void; focusRef?: 
         </Each>
       </Scroll>
       <If when={error()}>
-        {(message) => <Text class="px-3 py-1 text-xs text-destructive">{message()}</Text>}
+        {(message) => <Text class="px-3 py-1 text-(length:--type-xs) text-destructive">{message()}</Text>}
       </If>
       <View class="h-px bg-border" />
       <View class="p-1">
@@ -128,7 +128,7 @@ function ProfileChoices(props: ProfileProps & { onClose: () => void; focusRef?: 
         >
           <Text
             style={{ numberOfLines: 1, textAlignVertical: "center" }}
-            class="min-w-0 flex-1 truncate text-xs leading-4 text-foreground"
+            class="min-w-0 flex-1 truncate text-(length:--type-xs) leading-tight text-foreground"
           >
             {props.store.t("titlebar-profiles-manage")}
           </Text>
@@ -170,7 +170,7 @@ function ProfileQuickSwitch(props: ProfileProps) {
             <Icon name="sliders" size={13} tone="foreground" />
             <Text
               style={{ numberOfLines: 1, textAlignVertical: "center" }}
-              class="max-w-32 shrink self-stretch truncate text-xs leading-4 text-foreground"
+              class="max-w-32 shrink self-stretch truncate text-(length:--type-xs) leading-tight text-foreground"
             >
               {settingsName()}
             </Text>
@@ -178,7 +178,7 @@ function ProfileQuickSwitch(props: ProfileProps) {
             <Icon name="user" size={13} tone="foreground" />
             <Text
               style={{ numberOfLines: 1, textAlignVertical: "center" }}
-              class="max-w-32 shrink self-stretch truncate text-xs leading-4 text-foreground"
+              class="max-w-32 shrink self-stretch truncate text-(length:--type-xs) leading-tight text-foreground"
             >
               {userName()}
             </Text>
@@ -233,7 +233,7 @@ export function TopBar(props: TopBarProps) {
               <Image src={logo} class="size-6 shrink-0 rounded-md object-contain" accessible={false} />
               <Text
                 style={{ numberOfLines: 1, textAlignVertical: "center" }}
-                class="self-stretch truncate text-sm font-semibold leading-5 text-foreground"
+                class="self-stretch truncate text-(length:--type-sm) font-semibold leading-tight text-foreground"
               >
                 SlimeVR
               </Text>
@@ -247,12 +247,12 @@ export function TopBar(props: TopBarProps) {
                 variant="ghost"
                 size="sm"
                 accessibilityLabel="v0.1.0-rust"
-                class="min-h-0 h-[22px] shrink-0 items-center justify-center rounded-md bg-success/20 px-2.5 py-0 hover:bg-success/25"
+                class="min-h-0 min-h-[22px] shrink-0 items-center justify-center rounded-md bg-success/20 px-2.5 py-0.5 hover:bg-success/25"
                 onPress={() => { void openUrl(RELEASES_URL); }}
               >
                 <Text
                   style={{ numberOfLines: 1, textAlignVertical: "center" }}
-                  class="self-stretch text-xs font-semibold leading-4 text-success"
+                  class="self-stretch text-(length:--type-xs) font-semibold leading-tight text-success"
                 >
                   v0.1.0-rust
                 </Text>
@@ -260,10 +260,10 @@ export function TopBar(props: TopBarProps) {
             </View>
             <If when={props.router.route().startsWith("/settings") && props.localIp}>
               {(ip) => (
-                <View testID="topbar-local-ip" class="h-[22px] shrink-0 flex-row items-center justify-center rounded-md bg-special/20 px-2.5 py-0">
+                <View testID="topbar-local-ip" class="min-h-[22px] shrink-0 flex-row items-center justify-center rounded-md bg-special/20 px-2.5 py-0.5">
                   <Text
                     style={{ numberOfLines: 1, textAlignVertical: "center", userSelect: "text" }}
-                    class="self-stretch text-xs font-semibold leading-4 tabular-nums text-special"
+                    class="self-stretch text-(length:--type-xs) font-semibold leading-tight tabular-nums text-special"
                   >
                     {ip()}
                   </Text>

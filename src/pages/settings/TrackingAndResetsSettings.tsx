@@ -113,10 +113,6 @@ export function TrackingSettings(props: SettingsFormProps) {
 export function TrackersSettings(props: SettingsFormProps) {
   const form = createSettingsForm(props);
   const t = props.store.t;
-  const calibrationModes = computed(() => [
-    { value: "automatic", title: t("settings-osc-vrchat-status-network-mode-auto") },
-    { value: "manual", title: t("settings-osc-vrchat-status-network-mode-manual") },
-  ] as const);
   return (
     <View class="gap-5 pb-6">
       <SettingsGroup title={t("settings-general-tracker_mechanics-magnetometer_group")}>
@@ -126,19 +122,6 @@ export function TrackersSettings(props: SettingsFormProps) {
           defaultValue={false}
           label={t("settings-general-tracker_mechanics-use_mag_on_all_trackers")}
           description={t("settings-general-tracker_mechanics-use_mag_on_all_trackers-description")}
-        />
-        <SettingSwitch
-          form={form}
-          name="driftCompensation"
-          defaultValue={false}
-          label={t("settings-trackers-drift_compensation")}
-        />
-        <SettingSelect
-          form={form}
-          name="calibrationMode"
-          defaultValue="automatic"
-          label={t("settings-trackers-calibration_mode")}
-          items={calibrationModes()}
         />
       </SettingsGroup>
       <SettingsAdvancedBox title={t("settings-advanced_section")}>
@@ -209,9 +192,9 @@ function RadioCard(props: {
             <View class="size-2 rounded-full bg-primary" />
           </If>
         </View>
-        <Text class="min-w-0 flex-1 text-sm font-semibold leading-tight text-foreground">{props.title}</Text>
+        <Text class="min-w-0 flex-1 text-(length:--type-sm) font-semibold leading-tight text-foreground">{props.title}</Text>
       </View>
-      <Text class="min-w-0 pl-6 text-xs leading-relaxed text-muted-foreground">{props.description}</Text>
+      <Text class="min-w-0 pl-6 text-(length:--type-xs) leading-relaxed text-muted-foreground">{props.description}</Text>
     </Button>
   );
 }
@@ -235,7 +218,7 @@ function StepperControl(props: {
         disabled={props.disabled || props.value <= props.min}
         onPress={() => props.onChange(clamp(props.value - props.step))}
       />
-      <Text class="px-1.5 text-xs font-medium leading-none tabular-nums text-foreground">{props.label}</Text>
+      <Text class="px-1.5 text-(length:--type-xs) font-medium leading-none tabular-nums text-foreground">{props.label}</Text>
       <IconButton
         size="sm"
         icon="plus"
@@ -346,7 +329,7 @@ function TrackerActionRow(props: {
           onChange={(event) => props.form.set(s.enabledKey, event.checked)}
         />
         <Icon name={s.icon} size={15} tone="foreground" />
-        <Text class="min-w-0 flex-1 truncate text-sm font-semibold text-foreground">
+        <Text class="min-w-0 flex-1 truncate text-(length:--type-sm) font-semibold text-foreground">
           {props.t(`settings-general-gesture_control-${s.id}-name`)}
         </Text>
       </View>
@@ -431,8 +414,8 @@ export function ResetsSettings(props: SettingsFormProps) {
               onPress={() => form.set("mountingMethod", "unknown")}
             />
             <View class="min-w-0 flex-1 gap-0.5">
-              <Text class="text-sm font-semibold text-foreground">{t("settings-general-mounting_method")}</Text>
-              <Text class="text-xs text-muted-foreground">{t("settings-general-mounting_method-description")}</Text>
+              <Text class="text-(length:--type-sm) font-semibold text-foreground">{t("settings-general-mounting_method")}</Text>
+              <Text class="text-(length:--type-xs) text-muted-foreground">{t("settings-general-mounting_method-description")}</Text>
             </View>
           </View>
           <View class="flex-row flex-wrap gap-3 pl-9">
@@ -473,8 +456,8 @@ export function ResetsSettings(props: SettingsFormProps) {
                 onPress={() => form.set("armsMountingResetMode", "back")}
               />
               <View class="min-w-0 flex-1 gap-0.5">
-                <Text class="text-sm font-semibold text-foreground">{t("settings-general-fk_settings-arms_mounting_reset_mode")}</Text>
-                <Text class="text-xs text-muted-foreground">{t("settings-general-fk_settings-arms_mounting_reset_mode-description")}</Text>
+                <Text class="text-(length:--type-sm) font-semibold text-foreground">{t("settings-general-fk_settings-arms_mounting_reset_mode")}</Text>
+                <Text class="text-(length:--type-xs) text-muted-foreground">{t("settings-general-fk_settings-arms_mounting_reset_mode-description")}</Text>
               </View>
             </View>
             <View class="flex-row flex-wrap gap-3 pl-9">
@@ -513,22 +496,22 @@ export function ResetsSettings(props: SettingsFormProps) {
       </Card>
 
       <SettingsSectionDivider title={t("settings-general-gesture_control-subtitle")} />
-      <Text class="text-xs text-muted-foreground">{t("settings-general-gesture_control-description")}</Text>
+      <Text class="text-(length:--type-xs) text-muted-foreground">{t("settings-general-gesture_control-description")}</Text>
       <Card class="gap-0 py-1">
         <View class="flex-row flex-wrap items-center gap-2 border-b border-border py-2.5">
-          <Text class="w-52 shrink-0 pl-9 text-xs font-bold uppercase tracking-wider text-muted-foreground">
+          <Text class="w-52 shrink-0 pl-9 text-(length:--type-xs) font-bold uppercase tracking-wider text-muted-foreground">
             {t("settings-general-gesture_control-column-action")}
           </Text>
-          <Text class="min-w-36 flex-1 text-xs font-bold uppercase tracking-wider text-muted-foreground">
+          <Text class="min-w-36 flex-1 text-(length:--type-xs) font-bold uppercase tracking-wider text-muted-foreground">
             {t("settings-general-gesture_control-column-tracker")}
           </Text>
-          <Text class="w-28 shrink-0 text-xs font-bold uppercase tracking-wider text-muted-foreground">
+          <Text class="w-28 shrink-0 text-(length:--type-xs) font-bold uppercase tracking-wider text-muted-foreground">
             {t("settings-general-gesture_control-column-method")}
           </Text>
-          <Text class="w-32 shrink-0 text-xs font-bold uppercase tracking-wider text-muted-foreground">
+          <Text class="w-32 shrink-0 text-(length:--type-xs) font-bold uppercase tracking-wider text-muted-foreground">
             {t("settings-general-gesture_control-column-taps")}
           </Text>
-          <Text class="w-28 shrink-0 text-xs font-bold uppercase tracking-wider text-muted-foreground">
+          <Text class="w-28 shrink-0 text-(length:--type-xs) font-bold uppercase tracking-wider text-muted-foreground">
             {t("settings-general-gesture_control-column-delay")}
           </Text>
         </View>
@@ -559,8 +542,8 @@ export function ResetsSettings(props: SettingsFormProps) {
               onPress={() => form.set("tapTrackerThreshold", 1)}
             />
             <View class="min-w-0 flex-1 gap-0.5">
-              <Text class="text-sm font-semibold text-foreground">{t("settings-general-gesture_control-tapsTrackersOverThreshold")}</Text>
-              <Text class="text-xs text-muted-foreground">{t("settings-general-gesture_control-numberTrackersOverThreshold-description")}</Text>
+              <Text class="text-(length:--type-sm) font-semibold text-foreground">{t("settings-general-gesture_control-tapsTrackersOverThreshold")}</Text>
+              <Text class="text-(length:--type-xs) text-muted-foreground">{t("settings-general-gesture_control-numberTrackersOverThreshold-description")}</Text>
             </View>
           </View>
           <View class="w-40 shrink-0">

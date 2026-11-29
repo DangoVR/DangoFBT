@@ -59,10 +59,10 @@ export function detailAction() {
 export function DetailMetric(props: { label: string; value?: number | string | null; icon?: JSX.Element }) {
   return (
     <View class="flex-row items-baseline justify-between gap-3 py-0.5">
-      <Text style={{ numberOfLines: 1 }} class="min-w-0 shrink truncate text-xs text-muted-foreground">{props.label}</Text>
+      <Text style={{ numberOfLines: 1 }} class="min-w-0 shrink truncate text-(length:--type-xs) text-muted-foreground">{props.label}</Text>
       <View class="shrink-0 flex-row items-center gap-1">
         {props.icon}
-        <Text style={{ numberOfLines: 1 }} class="shrink-0 text-right text-xs font-medium tabular-nums text-card-foreground">
+        <Text style={{ numberOfLines: 1 }} class="shrink-0 text-right text-(length:--type-xs) font-medium tabular-nums text-card-foreground">
           {props.value ?? "—"}
         </Text>
       </View>

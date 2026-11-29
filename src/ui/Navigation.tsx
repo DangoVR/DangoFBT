@@ -1,4 +1,4 @@
-import { computed, platform, split, Text, View, type JSX } from "nsh";
+import { cleanup, computed, platform, split, Text, View, type JSX, type ViewRef } from "nsh";
 import {
   Accordion as BaseAccordion,
   AccordionHeader as BaseAccordionHeader,
@@ -16,6 +16,7 @@ import {
   type SelectProps as BaseSelectProps,
   type TabsProps as BaseTabsProps,
 } from "nsh/base";
+import { forwardRef, notifyBlurredRef, notifyFocusedRef, registerFocusable } from "../lib/gamepadNav";
 import { IconButton } from "./Button";
 import { Tooltip } from "./Overlays";
 import { Icon } from "./Icon";
@@ -51,17 +52,28 @@ function TabsOnAxis<T extends string>(props: TabsProps<T> & { orientation: "hori
       indicatorClass={`${vertical ? "inset-x-1" : "inset-y-1"} rounded-(--radius) bg-popover`}
     >
       <Each of={own.options} key={(option) => option.value}>
-        {(option) => (
-          <BaseTab
-            selected={own.value === option().value}
-            disabled={option().disabled}
-            accessibilityLabel={option().label}
-            onPress={() => own.onChange({ value: option().value })}
-            class={`group items-center justify-center rounded-(--radius) hover:bg-accent active:opacity-80 disabled:opacity-50 ${focusRing} ${controlMotion} ${controlSize[own.size ?? "md"]}`}
-          >
-            <Text class="font-medium text-muted-foreground group-selected:text-foreground">{option().label}</Text>
-          </BaseTab>
-        )}
+        {(option) => {
+          let tabRef: ViewRef | undefined;
+          cleanup(registerFocusable({
+            getRef: () => tabRef,
+            activate: () => {
+              if (!option().disabled) own.onChange({ value: option().value });
+            },
+            isDisabled: () => Boolean(option().disabled),
+          }));
+          return (
+            <BaseTab
+              ref={(node) => { tabRef = node; }}
+              selected={own.value === option().value}
+              disabled={option().disabled}
+              accessibilityLabel={option().label}
+              onPress={() => own.onChange({ value: option().value })}
+              class={`group items-center justify-center rounded-(--radius) hover:bg-accent active:opacity-80 disabled:opacity-50 ${focusRing} ${controlMotion} ${controlSize[own.size ?? "md"]}`}
+            >
+              <Text class="font-medium text-muted-foreground group-selected:text-foreground">{option().label}</Text>
+            </BaseTab>
+          );
+        }}
       </Each>
     </BaseTabs>
   );
@@ -108,6 +120,14 @@ export type CollapsibleProps = {
 
 /** A standalone disclosure with an accessible expanded state on its trigger. */
 export function Collapsible(props: CollapsibleProps) {
+  let triggerRef: ViewRef | undefined;
+  cleanup(registerFocusable({
+    getRef: () => triggerRef,
+    activate: () => {
+      if (!props.disabled) props.onOpenChange({ open: !props.open });
+    },
+    isDisabled: () => Boolean(props.disabled),
+  }));
   return (
     <BaseCollapsible
       open={props.open}
@@ -117,11 +137,14 @@ export function Collapsible(props: CollapsibleProps) {
       content={<View class="gap-2 px-3 pb-3 pt-1 text-foreground">{props.children}</View>}
     >
       <View
+        ref={(node) => { triggerRef = node; }}
         role="button"
         accessibilityLabel={props.label}
         accessibilityState={{ expanded: props.open }}
         disabled={props.disabled}
         focusable={!props.disabled}
+        onFocus={() => notifyFocusedRef(triggerRef)}
+        onBlur={() => notifyBlurredRef(triggerRef)}
         onPress={() => props.onOpenChange({ open: !props.open })}
         class={disclosureTrigger}
       >
@@ -162,8 +185,8 @@ export function Select(props: SelectProps) {
         popupEndingClass={popupExit}
         backdropClass={backdrop}
         listClass="gap-1"
-        itemClass="rounded-sm px-2 py-1.5 text-sm text-popover-foreground pointer-coarse:min-h-12 pointer-coarse:text-base focus:bg-accent focus:text-accent-foreground selected:font-semibold active:opacity-80 disabled:opacity-50"
-        groupClass="px-2 pb-1 pt-2 text-xs text-muted-foreground"
+        itemClass="rounded-sm px-2 py-1.5 text-(length:--type-sm) text-popover-foreground pointer-coarse:min-h-12 pointer-coarse:text-(length:--type-base) focus:bg-accent focus:text-accent-foreground selected:font-semibold active:opacity-80 disabled:opacity-50"
+        groupClass="px-2 pb-1 pt-2 text-(length:--type-xs) text-muted-foreground"
         searchClass={`${fieldSurface} ${focusRing} ${controlSize[own.size ?? "md"]} mb-1 placeholder:text-muted-foreground`}
       />
       <If when={own.cleanable}>
@@ -189,7 +212,7 @@ export function Progress(props: ProgressProps) {
   return (
     <BaseProgress
       {...rest}
-      class={`gap-1 text-sm text-foreground ${own.class ?? ""}`}
+      class={`gap-1 text-(length:--type-sm) text-foreground ${own.class ?? ""}`}
       trackClass="h-1.5 overflow-hidden rounded-full bg-muted"
       indeterminate={indeterminate()}
       indicatorClass={`h-full rounded-full bg-primary ${indeterminate() ? "w-1/3 motion-safe:animate-pulse" : ""}`}

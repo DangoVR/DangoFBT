@@ -18,8 +18,6 @@ export interface SettingValues {
   interpolateUpperLegsTwistWithLowerLegs: number;
   stayAlignedEnabled: boolean;
   magnetometer: boolean;
-  driftCompensation: boolean;
-  calibrationMode: "automatic" | "manual";
   disconnectDelaySeconds: number;
   trackersOverUsb: boolean;
   fullResetDelaySeconds: number;
@@ -201,4 +199,5 @@ export interface SettingsBackend {
   exportLogs?: (minimumLevel: LogLevel | null) => Promise<void>;
   openConfigDirectory?: () => Promise<void>;
   readRawConfig?: () => Promise<string>;
+  resetSettings?: (scope: "gui" | "server" | "all") => Promise<void>;
 }

@@ -125,8 +125,8 @@ export function Sidebar(props: SidebarProps) {
               onPress={togglePreviewVisibility}
             >
               <Icon name="eye-off" size={28} tone="muted-foreground" />
-              <Text class="text-sm font-medium text-muted-foreground">{props.store.t("preview-disabled_render")}</Text>
-              <Text class="text-xs text-muted-foreground">{props.store.t("preview-hidden_click_to_enable")}</Text>
+              <Text class="text-(length:--type-sm) font-medium text-muted-foreground">{props.store.t("preview-disabled_render")}</Text>
+              <Text class="text-(length:--type-xs) text-muted-foreground">{props.store.t("preview-hidden_click_to_enable")}</Text>
             </Button>
           )}>
             <View class="min-h-0 flex-1">
@@ -145,7 +145,7 @@ export function Sidebar(props: SidebarProps) {
               accessibilityLabel={`${props.store.t("onboarding-manual_proportions-estimated_height")}: ${height()}`}
               onPress={() => props.router.navigate("/onboarding/body-proportions/scaled")}
             >
-              <Text class="text-xs font-semibold tabular-nums text-foreground">{height()}</Text>
+              <Text class="text-(length:--type-xs) font-semibold tabular-nums text-foreground">{height()}</Text>
             </Button>
             <View class="flex-row items-center gap-1">
               <If when={props.onResetCamera && previewVisible()}>
@@ -182,7 +182,7 @@ export function Sidebar(props: SidebarProps) {
             <If when={!pathDialog() && error()}>
               {(message) => (
                 <View class="rounded-md bg-background/90 px-2 py-1">
-                  <Text class="text-xs text-destructive">{message()}</Text>
+                  <Text class="text-(length:--type-xs) text-destructive">{message()}</Text>
                 </View>
               )}
             </If>

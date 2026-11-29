@@ -26,7 +26,7 @@ export function CalibrationLayout(props: { title: string; description?: string; 
     <Scroll class="flex-1">
       <View class="w-full max-w-3xl self-center gap-5 p-4">
         <View class="gap-2">
-          <Text role="header" class="text-xl font-semibold text-foreground">{props.title}</Text>
+          <Text role="header" class="text-(length:--type-xl) font-semibold text-foreground">{props.title}</Text>
           <If when={props.description}>
             {(description) => <Text class="text-muted-foreground">{description()}</Text>}
           </If>
@@ -40,7 +40,7 @@ export function CalibrationLayout(props: { title: string; description?: string; 
 export function CalibrationError(props: { message: string | null }) {
   return (
     <If when={props.message}>
-      {(message) => <Text accessibilityLiveRegion="polite" class="text-sm text-destructive">{message()}</Text>}
+      {(message) => <Text accessibilityLiveRegion="polite" class="text-(length:--type-sm) text-destructive">{message()}</Text>}
     </If>
   );
 }

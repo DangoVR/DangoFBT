@@ -88,7 +88,7 @@ export function Tooltip(props: TooltipProps) {
       startingClass="opacity-0"
       endingClass="opacity-0 duration-140 ease-in motion-reduce:duration-100"
     >
-      <If when={own.label !== undefined}><Text class="text-xs text-popover-foreground">{own.label}</Text></If>
+      <If when={own.label !== undefined}><Text class="text-(length:--type-xs) text-popover-foreground">{own.label}</Text></If>
       {own.children}
     </BaseTooltip>
   );
@@ -127,8 +127,8 @@ export function Toast(props: ToastProps) {
       endingClass={popupExit}
       swipingClass="transition-none"
     >
-      <Text class="text-sm font-semibold text-popover-foreground">{own.title}</Text>
-      <If when={own.description !== undefined}><Text class="text-sm text-muted-foreground">{own.description}</Text></If>
+      <Text class="text-(length:--type-sm) font-semibold text-popover-foreground">{own.title}</Text>
+      <If when={own.description !== undefined}><Text class="text-(length:--type-sm) text-muted-foreground">{own.description}</Text></If>
       {own.children}
     </BaseToast>
   );

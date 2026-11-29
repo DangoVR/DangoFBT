@@ -1,4 +1,4 @@
-import { computed, platform, split, Text, View } from "nsh";
+import { cleanup, computed, platform, split, Text, View, type ViewRef } from "nsh";
 import {
   Checkbox as BaseCheckbox,
   Input as BaseInput,
@@ -16,6 +16,7 @@ import {
   type SwitchProps as BaseSwitchProps,
   type ToggleProps as BaseToggleProps,
 } from "nsh/base";
+import { forwardRef, registerFocusable } from "../lib/gamepadNav";
 import { Icon } from "./Icon";
 import { controlMotion, controlSize, fieldSurface, focusRing, iconSize, pressScale, type ControlSize } from "./styles";
 
@@ -27,10 +28,22 @@ export type SwitchProps = Omit<BaseSwitchProps, "trackClass" | "trackStyle" | "t
 
 /** A setting that takes effect as soon as the caller accepts its checked value. */
 export function Switch(props: SwitchProps) {
-  const [own, rest] = split(props, ["class", "label", "size", "children", "accessibilityLabel"]);
+  const [own, rest] = split(props, ["class", "label", "size", "children", "accessibilityLabel", "ref"]);
+  let viewRef: ViewRef | undefined;
+  cleanup(registerFocusable({
+    getRef: () => viewRef,
+    activate: () => {
+      if (!rest.disabled) rest.onChange?.({ checked: !rest.checked });
+    },
+    isDisabled: () => Boolean(rest.disabled),
+  }));
   return (
     <BaseSwitch
       {...rest}
+      ref={(node) => {
+        viewRef = node;
+        forwardRef(own.ref, node);
+      }}
       accessibilityLabel={own.accessibilityLabel ?? own.label}
       class={`${choiceClass} ${controlSize[own.size ?? "md"]} ${own.class ?? ""}`}
       trackClass={`w-11 shrink-0 rounded-full border border-input bg-muted p-0.5 ${controlMotion} checked:border-primary checked:bg-primary active:opacity-75`}
@@ -46,10 +59,22 @@ export type CheckboxProps = Omit<BaseCheckboxProps, "indicator" | "indicatorClas
 
 /** A three-state checkbox with a check or mixed mark. */
 export function Checkbox(props: CheckboxProps) {
-  const [own, rest] = split(props, ["class", "label", "size", "children", "accessibilityLabel"]);
+  const [own, rest] = split(props, ["class", "label", "size", "children", "accessibilityLabel", "ref"]);
+  let viewRef: ViewRef | undefined;
+  cleanup(registerFocusable({
+    getRef: () => viewRef,
+    activate: () => {
+      if (!rest.disabled) rest.onChange?.({ checked: rest.indeterminate ? true : !rest.checked });
+    },
+    isDisabled: () => Boolean(rest.disabled),
+  }));
   return (
     <BaseCheckbox
       {...rest}
+      ref={(node) => {
+        viewRef = node;
+        forwardRef(own.ref, node);
+      }}
       accessibilityLabel={own.accessibilityLabel ?? own.label}
       class={`${choiceClass} ${controlSize[own.size ?? "md"]} ${own.class ?? ""}`}
       indicatorClass={`size-5 shrink-0 items-center justify-center rounded-sm border border-input bg-muted checked:border-primary checked:bg-primary indeterminate:border-primary indeterminate:bg-primary ${rest.invalid ? "border-destructive" : ""} ${controlMotion}`}
@@ -188,10 +213,22 @@ export type ToggleProps = BaseToggleProps & ChoiceLabel;
 
 /** A persistent pressed state, separate from a button's momentary press. */
 export function Toggle(props: ToggleProps) {
-  const [own, rest] = split(props, ["class", "label", "size", "children", "accessibilityLabel"]);
+  const [own, rest] = split(props, ["class", "label", "size", "children", "accessibilityLabel", "ref"]);
+  let viewRef: ViewRef | undefined;
+  cleanup(registerFocusable({
+    getRef: () => viewRef,
+    activate: () => {
+      if (!rest.disabled) rest.onChange?.({ pressed: !rest.pressed });
+    },
+    isDisabled: () => Boolean(rest.disabled),
+  }));
   return (
     <BaseToggle
       {...rest}
+      ref={(node) => {
+        viewRef = node;
+        forwardRef(own.ref, node);
+      }}
       accessibilityLabel={own.accessibilityLabel ?? own.label}
       class={`${choiceClass} ${pressScale} ${controlSize[own.size ?? "md"]} border border-border aria-pressed:border-ring aria-pressed:bg-accent aria-pressed:text-accent-foreground ${own.class ?? ""}`}
     >

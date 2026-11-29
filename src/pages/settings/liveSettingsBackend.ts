@@ -52,6 +52,7 @@ export interface NativeSettingsAdapter {
   serialStop(): void;
   openConfigDirectory(): void | Promise<void>;
   readRawConfig(): string | Promise<string>;
+  resetSettings?(scope: "gui" | "server" | "all"): unknown;
   getUserProportions?(): unknown;
   setUserHeight?(standingHeightMetres: number, epoch: number): unknown;
   setBoneProportions?(updates: Record<string, number>, resetToDefaults: boolean, epoch: number): unknown;
@@ -600,5 +601,26 @@ export function createNativeSettingsBackend(adapter: NativeSettingsAdapter): Set
     async readRawConfig() {
       return adapter.readRawConfig();
     },
+    resetSettings: adapter.resetSettings && (async (scope) => {
+      const result = await adapter.resetSettings!(scope);
+      if (result && typeof result === "object") {
+        const res = result as { preferences?: unknown; engine?: unknown };
+        if (res.preferences !== undefined) {
+          preferences.set(readPreferences(res.preferences));
+        }
+        if (res.engine !== undefined) {
+          applySnapshot(res.engine, adapter.store.profileEpoch());
+        } else {
+          refreshEngine();
+        }
+      } else {
+        if (scope === "gui" || scope === "all") {
+          preferences.set(readPreferences(adapter.getPreferences()));
+        }
+        if (scope === "server" || scope === "all") {
+          refreshEngine();
+        }
+      }
+    }),
   };
 }

@@ -259,7 +259,7 @@ export function OnboardingRouter(props: OnboardingRouterProps) {
         return (
           <WizardContent centered>
             <Image src={logo} class="size-24 object-contain" accessible={false} />
-            <Text role="header" class="text-2xl font-semibold text-foreground">{t("onboarding-home")}</Text>
+            <Text role="header" class="text-(length:--type-2xl) font-semibold text-foreground">{t("onboarding-home")}</Text>
             <Button variant="primary" icon="arrow-right" label={t("onboarding-home-start")} onPress={start} />
             <View class="w-full flex-row justify-center gap-4">
               <Image src={slimeGirl} class="h-48 flex-1 object-contain" accessible={false} />
@@ -270,7 +270,7 @@ export function OnboardingRouter(props: OnboardingRouterProps) {
       case "/onboarding/quiz/slime-set":
         return (
           <WizardContent>
-            <Text role="header" class="text-xl font-semibold text-foreground">{t("onboarding-quiz-slimeset-title")}</Text>
+            <Text role="header" class="text-(length:--type-xl) font-semibold text-foreground">{t("onboarding-quiz-slimeset-title")}</Text>
             <Text class="text-muted-foreground">{t("onboarding-quiz-slimeset-description")}</Text>
             <Each of={[
               { label: "official-sets", options: setOptions.slice(0, 2) },
@@ -319,9 +319,9 @@ export function OnboardingRouter(props: OnboardingRouterProps) {
                       <View class="size-11 shrink-0 items-center justify-center rounded-full bg-primary">
                         <Icon name="wifi" size={22} tone="primary-foreground" />
                       </View>
-                      <CardTitle class="text-xl font-bold">{t("onboarding-wifi_creds-v2")}</CardTitle>
+                      <CardTitle class="text-(length:--type-xl) font-bold">{t("onboarding-wifi_creds-v2")}</CardTitle>
                     </View>
-                    <CardDescription class="text-sm">{t("onboarding-wifi_creds-description-v2")}</CardDescription>
+                    <CardDescription class="text-(length:--type-sm)">{t("onboarding-wifi_creds-description-v2")}</CardDescription>
                   </View>
                   <Button
                     label={t("onboarding-wifi_creds-continue")}
@@ -337,12 +337,12 @@ export function OnboardingRouter(props: OnboardingRouterProps) {
                     <View class="size-11 shrink-0 items-center justify-center rounded-full bg-primary">
                       <Icon name="usb" size={22} tone="primary-foreground" />
                     </View>
-                    <CardTitle class="text-xl font-bold">{t("onboarding-wifi_creds-dongle-title")}</CardTitle>
+                    <CardTitle class="text-(length:--type-xl) font-bold">{t("onboarding-wifi_creds-dongle-title")}</CardTitle>
                   </View>
-                  <CardDescription class="text-sm">{t("onboarding-wifi_creds-dongle-description")}</CardDescription>
+                  <CardDescription class="text-(length:--type-sm)">{t("onboarding-wifi_creds-dongle-description")}</CardDescription>
                   <View class="flex-row items-center gap-2.5 rounded-lg bg-warning px-3.5 py-2.5">
                     <Icon name="alert-triangle" size={20} tone="primary-foreground" />
-                    <Text class="min-w-0 flex-1 text-xs font-medium text-background">
+                    <Text class="min-w-0 flex-1 text-(length:--type-xs) font-medium text-background">
                       {t("onboarding-wifi_creds-dongle-wip")}
                     </Text>
                   </View>
@@ -365,7 +365,7 @@ export function OnboardingRouter(props: OnboardingRouterProps) {
       case "/onboarding/mounting/choose":
         return (
           <WizardContent>
-            <Text role="header" class="text-xl font-semibold text-foreground">{t("onboarding-choose_mounting")}</Text>
+            <Text role="header" class="text-(length:--type-xl) font-semibold text-foreground">{t("onboarding-choose_mounting")}</Text>
             <Text class="text-muted-foreground">{t("onboarding-choose_mounting-description")}</Text>
             <View class={props.router.breakpoints().settingsTwoColumn ? "flex-row gap-4" : "gap-4"}>
               <Each of={mountingOptions} key={(option) => option.key}>
@@ -386,7 +386,7 @@ export function OnboardingRouter(props: OnboardingRouterProps) {
       case "/onboarding/quiz/usage":
         return (
           <WizardContent>
-            <Text role="header" class="text-xl font-semibold text-foreground">{t("onboarding-quiz-usage-title")}</Text>
+            <Text role="header" class="text-(length:--type-xl) font-semibold text-foreground">{t("onboarding-quiz-usage-title")}</Text>
             <Text class="text-muted-foreground">{t("onboarding-quiz-usage-description")}</Text>
             <View class="flex-row flex-wrap gap-3">
               <Button label={t("onboarding-quiz-usage-answer-VRC")} icon="tracker" size="lg" variant={usage() === "vr-gaming" ? "primary" : "secondary"} onPress={() => {
@@ -403,7 +403,7 @@ export function OnboardingRouter(props: OnboardingRouterProps) {
       case "/onboarding/quiz/runtime":
         return (
           <WizardContent>
-            <Text role="header" class="text-xl font-semibold text-foreground">{t("onboarding-quiz-runtime-title")}</Text>
+            <Text role="header" class="text-(length:--type-xl) font-semibold text-foreground">{t("onboarding-quiz-runtime-title")}</Text>
             <View class="flex-row flex-wrap gap-3">
               <Each of={(["steamvr", "standalone"] as const)}>
                 {(choice) => (
@@ -419,7 +419,7 @@ export function OnboardingRouter(props: OnboardingRouterProps) {
       case "/onboarding/quiz/mocap-pos":
         return (
           <WizardContent>
-            <Text role="header" class="text-xl font-semibold text-foreground">{t("onboarding-quiz-mocap_preferences-title")}</Text>
+            <Text role="header" class="text-(length:--type-xl) font-semibold text-foreground">{t("onboarding-quiz-mocap_preferences-title")}</Text>
             <Text class="text-muted-foreground">{t("onboarding-quiz-mocap_preferences-desc")}</Text>
             <Text role="header" class="font-semibold text-foreground">{t("onboarding-quiz-mocap_preferences-head_tracker-title")}</Text>
             <RadioGroup
@@ -470,7 +470,7 @@ export function OnboardingRouter(props: OnboardingRouterProps) {
         return (
           <WizardContent centered>
             <Icon name="check" size={44} tone="success" />
-            <Text role="header" class="text-xl font-semibold text-foreground">{t("onboarding-automatic_mounting-return-home")}</Text>
+            <Text role="header" class="text-(length:--type-xl) font-semibold text-foreground">{t("onboarding-automatic_mounting-return-home")}</Text>
           </WizardContent>
         );
       case "/onboarding/trackers-assign": return handoff(current, "/onboarding/mounting/choose");

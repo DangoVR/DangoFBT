@@ -12,6 +12,7 @@ export interface SettingsRouterProps {
   router: AppRouter;
   store: EngineStore;
   settings?: SettingsBackend;
+  onPreviewResetSound?: () => void;
   stayAlignedSlot?: () => JSX.Element;
   firmwareToolSlot?: () => JSX.Element;
 }
@@ -26,7 +27,7 @@ function page(section: Section, props: SettingsRouterProps) {
     case "resets": return <ResetsSettings store={props.store} settings={props.settings} />;
     case "profiles": return <ProfilesSettings store={props.store} settings={props.settings} />;
     case "appearance": return <AppearanceSettings store={props.store} settings={props.settings} />;
-    case "behavior": return <BehaviorSettings store={props.store} settings={props.settings} />;
+    case "behavior": return <BehaviorSettings store={props.store} settings={props.settings} onPreviewResetSound={props.onPreviewResetSound} />;
     case "home": return <HomeSettings store={props.store} settings={props.settings} />;
     case "checklist": return <ChecklistSettings store={props.store} settings={props.settings} />;
     case "keybinds": return <KeybindSettings store={props.store} settings={props.settings} />;
@@ -49,7 +50,7 @@ function SettingsContent(props: SettingsRouterProps & { section: Section }) {
     <If when={ownsScroll()} else={(
       <Scroll class="min-h-0 flex-1" contentClass="gap-3 pb-3">
         <If when={!props.settings}>
-          <Text class="text-sm text-muted-foreground">{props.store.t("settings-host-service_unavailable")}</Text>
+          <Text class="text-(length:--type-sm) text-muted-foreground">{props.store.t("settings-host-service_unavailable")}</Text>
         </If>
         {page(props.section, props)}
       </Scroll>
@@ -68,6 +69,7 @@ export function SettingsRouter(props: SettingsRouterProps) {
       <Each of={[section()]}>
         {(selected) => (
           <SettingsContent store={props.store} router={props.router} settings={props.settings}
+            onPreviewResetSound={props.onPreviewResetSound}
             stayAlignedSlot={props.stayAlignedSlot} firmwareToolSlot={props.firmwareToolSlot} section={selected()} />
         )}
       </Each>

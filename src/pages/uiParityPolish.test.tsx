@@ -1,4 +1,6 @@
 import { expect, open, test } from "nsh/test";
+import { token } from "nsh";
+import { applySlimeTheme, scaledTypeTokens } from "../themes/presets";
 import { createResetFeedbackObserver, type ResetSoundType } from "../desktop";
 import { createEngineStore, type OverviewDelta, type SlimeNativeBridge, type TrackerSummary } from "../store";
 import { resolveTrackerLabel } from "./assignment/BodyAssignmentPage";
@@ -392,4 +394,119 @@ test("driver HMD and controllers prefer model name over serial number while pres
   stop?.();
   expect((snap as { displayName?: string } | null)?.displayName).toBe("Meta Quest 3 (Right Controller)");
   store.dispose();
+});
+
+test("scaledTypeTokens and applySlimeTheme scale dynamic text length tokens across 80-150%", () => {
+  expect(scaledTypeTokens(80)).toEqual({
+    "type-xs": "9.5px",
+    "type-sm": "11px",
+    "type-base": "13px",
+    "type-lg": "14.5px",
+    "type-xl": "16px",
+    "type-2xl": "19px",
+  });
+  expect(scaledTypeTokens(100)).toEqual({
+    "type-xs": "12px",
+    "type-sm": "14px",
+    "type-base": "16px",
+    "type-lg": "18px",
+    "type-xl": "20px",
+    "type-2xl": "24px",
+  });
+  expect(scaledTypeTokens(150)).toEqual({
+    "type-xs": "18px",
+    "type-sm": "21px",
+    "type-base": "24px",
+    "type-lg": "27px",
+    "type-xl": "30px",
+    "type-2xl": "36px",
+  });
+  expect(scaledTypeTokens(250)["type-base"]).toBe("24px");
+  expect(scaledTypeTokens(20)["type-base"]).toBe("13px");
+
+  applySlimeTheme("slime", { uiScalePercent: 125 });
+  expect(token("type-sm")).toBe(17.5);
+  expect(token("type-base")).toBe(20);
+  applySlimeTheme("slime", { uiScalePercent: 100 });
+  expect(token("type-sm")).toBe(14);
+});
+
+test("liveSettingsBackend resetSettings refreshes preferences and engine snapshot for gui, server, and all", async () => {
+  const store = createMockStore();
+  let prefs = { resetSounds: false, resetVolumePercent: 90, uiScalePercent: 120 };
+  let mag = true;
+  const scopes: string[] = [];
+
+  const backend = createNativeSettingsBackend({
+    store,
+    getPreferences: () => prefs,
+    setPreference: (k, v) => {
+      prefs = { ...prefs, [k]: v };
+      return prefs;
+    },
+    getEngineSettings: () => ({
+      values: { magnetometer: mag },
+      profiles: { settings: ["default"], user: ["default"] },
+      mutedChecklist: [],
+    }),
+    setEngineSetting: () => ({}),
+    createProfile: () => ({}),
+    deleteProfile: () => ({}),
+    setChecklistMuted: () => ({}),
+    serialStart: () => ({}),
+    serialPoll: () => ({}),
+    serialSendCommand: () => {},
+    serialStop: () => {},
+    openConfigDirectory: () => {},
+    readRawConfig: () => "",
+    resetSettings: (scope) => {
+      scopes.push(scope);
+      if (scope === "gui" || scope === "all") {
+        prefs = { resetSounds: true, resetVolumePercent: 50, uiScalePercent: 100 };
+      }
+      if (scope === "server" || scope === "all") {
+        mag = false;
+      }
+      return {
+        preferences: prefs,
+        engine: {
+          values: { magnetometer: mag },
+          profiles: { settings: ["default"], user: ["default"] },
+          mutedChecklist: [],
+        },
+      };
+    },
+  });
+
+  expect(backend.values?.()?.resetSounds).toBe(false);
+  expect(backend.values?.()?.resetVolumePercent).toBe(90);
+  expect(backend.values?.()?.magnetometer).toBe(true);
+
+  await backend.resetSettings?.("gui");
+  expect(backend.values?.()?.resetSounds).toBe(true);
+  expect(backend.values?.()?.resetVolumePercent).toBe(50);
+  expect(backend.values?.()?.magnetometer).toBe(true);
+
+  await backend.resetSettings?.("all");
+  expect(backend.values?.()?.magnetometer).toBe(false);
+  expect(scopes).toEqual(["gui", "all"]);
+  store.dispose();
+});
+
+test("settings UI renders Trackers without dead controls and opens Danger Zone confirmation", async () => {
+  const app = await open("../../App.tsx", { width: 1280, height: 800, platform: "linux" });
+  await app.waitFor("id:nav-/settings");
+  await app.press("id:nav-/settings");
+  await app.waitFor("id:settings-layout");
+
+  await app.press("id:settings-nav--settings-trackers");
+  await app.waitFor("id:settings-nav--settings-advanced");
+  expect(app.shows("Drift compensation")).toBe(false);
+  expect(app.shows("Calibration mode")).toBe(false);
+
+  await app.press("id:settings-nav--settings-advanced");
+  await app.waitFor("id:danger-reset-all");
+  await app.press("id:danger-reset-all");
+  await app.waitFor("id:danger-reset-confirm");
+  await app.press("id:danger-reset-cancel");
 });

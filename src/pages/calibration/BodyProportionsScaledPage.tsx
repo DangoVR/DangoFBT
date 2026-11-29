@@ -165,7 +165,7 @@ export function BodyProportionsScaledPage(props: BodyProportionsScaledPageProps)
         <View class="hidden w-16 shrink-0 sm:flex" />
         <View class="min-w-0 flex-1 max-w-xl flex-row items-center gap-2.5 rounded-xl border border-primary/40 bg-accent/90 px-4 py-2.5">
           <Icon name="info" size={16} tone="ring" />
-          <Text class="min-w-0 flex-1 text-xs leading-relaxed text-foreground">{t("onboarding-user_height-manual-tip")}</Text>
+          <Text class="min-w-0 flex-1 text-(length:--type-xs) leading-relaxed text-foreground">{t("onboarding-user_height-manual-tip")}</Text>
         </View>
         <View class="shrink-0 flex-row items-center gap-1.5">
           <If when={props.onResetCamera}>
@@ -191,13 +191,13 @@ export function BodyProportionsScaledPage(props: BodyProportionsScaledPageProps)
 
       <View class="absolute bottom-4 left-4 right-4 items-center">
         <View class="w-full max-w-xl gap-3 rounded-xl border border-border bg-card/95 p-4">
-          <Text role="header" class="text-lg font-semibold text-card-foreground">{t("onboarding-user_height-title")}</Text>
+          <Text role="header" class="text-(length:--type-lg) font-semibold text-card-foreground">{t("onboarding-user_height-title")}</Text>
 
           <If when={phase()}>
             {(active) => (
               <View class="gap-2 rounded-lg bg-background/60 p-3">
                 <Progress value={active().progress} accessibilityLabel={t("onboarding-user_height-calibration-title")} />
-                <Text class="text-sm font-medium text-foreground" accessibilityLiveRegion="polite">
+                <Text class="text-(length:--type-sm) font-medium text-foreground" accessibilityLiveRegion="polite">
                   {t(`onboarding-user_height-calibration-${active().copy}`)}
                 </Text>
                 <Image src={active().image} class="h-24 w-full object-contain" accessible={false} />
@@ -221,8 +221,8 @@ export function BodyProportionsScaledPage(props: BodyProportionsScaledPageProps)
               disabled={!props.onApplyHeight || action.busy() || !!phase() || displayedHeight() <= minHeight + 1e-4}
               onPress={() => { void stepHeight(-bigDelta()); }}
             >
-              <Text class="text-base font-bold tabular-nums text-foreground">−{bigLabel()}</Text>
-              <Text class="text-xs text-muted-foreground">{bigUnit()}</Text>
+              <Text class="text-(length:--type-base) font-bold tabular-nums text-foreground">−{bigLabel()}</Text>
+              <Text class="text-(length:--type-xs) text-muted-foreground">{bigUnit()}</Text>
             </Button>
             <Button
               testID="height-step-minus-small"
@@ -231,11 +231,11 @@ export function BodyProportionsScaledPage(props: BodyProportionsScaledPageProps)
               disabled={!props.onApplyHeight || action.busy() || !!phase() || displayedHeight() <= minHeight + 1e-4}
               onPress={() => { void stepHeight(-smallDelta()); }}
             >
-              <Text class="text-base font-bold tabular-nums text-foreground">−{smallLabel()}</Text>
-              <Text class="text-xs text-muted-foreground">{smallUnit()}</Text>
+              <Text class="text-(length:--type-base) font-bold tabular-nums text-foreground">−{smallLabel()}</Text>
+              <Text class="text-(length:--type-xs) text-muted-foreground">{smallUnit()}</Text>
             </Button>
             <View class="min-w-0 flex-1 flex-row items-center justify-between gap-2 rounded-lg bg-secondary/70 px-3 py-2">
-              <Text testID="height-readout" class="flex-1 text-center text-2xl font-bold tabular-nums text-foreground">
+              <Text testID="height-readout" class="flex-1 text-center text-(length:--type-2xl) font-bold tabular-nums text-foreground">
                 {formatStandingHeight(displayedHeight(), unit())}
               </Text>
               <View class="gap-1">
@@ -262,8 +262,8 @@ export function BodyProportionsScaledPage(props: BodyProportionsScaledPageProps)
               disabled={!props.onApplyHeight || action.busy() || !!phase() || displayedHeight() >= maxHeight - 1e-4}
               onPress={() => { void stepHeight(smallDelta()); }}
             >
-              <Text class="text-base font-bold tabular-nums text-foreground">+{smallLabel()}</Text>
-              <Text class="text-xs text-muted-foreground">{smallUnit()}</Text>
+              <Text class="text-(length:--type-base) font-bold tabular-nums text-foreground">+{smallLabel()}</Text>
+              <Text class="text-(length:--type-xs) text-muted-foreground">{smallUnit()}</Text>
             </Button>
             <Button
               testID="height-step-plus-big"
@@ -272,8 +272,8 @@ export function BodyProportionsScaledPage(props: BodyProportionsScaledPageProps)
               disabled={!props.onApplyHeight || action.busy() || !!phase() || displayedHeight() >= maxHeight - 1e-4}
               onPress={() => { void stepHeight(bigDelta()); }}
             >
-              <Text class="text-base font-bold tabular-nums text-foreground">+{bigLabel()}</Text>
-              <Text class="text-xs text-muted-foreground">{bigUnit()}</Text>
+              <Text class="text-(length:--type-base) font-bold tabular-nums text-foreground">+{bigLabel()}</Text>
+              <Text class="text-(length:--type-xs) text-muted-foreground">{bigUnit()}</Text>
             </Button>
           </View>
 
@@ -290,18 +290,18 @@ export function BodyProportionsScaledPage(props: BodyProportionsScaledPageProps)
           </If>
 
           <If when={status() === "Done"}>
-            <Text accessibilityLiveRegion="polite" class="text-xs text-success">{t("calibration-height-measured")}</Text>
+            <Text accessibilityLiveRegion="polite" class="text-(length:--type-xs) text-success">{t("calibration-height-measured")}</Text>
           </If>
           <If when={status() in errors}>
-            <Text accessibilityLiveRegion="polite" class="text-xs text-destructive">
+            <Text accessibilityLiveRegion="polite" class="text-(length:--type-xs) text-destructive">
               {t(`onboarding-user_height-calibration-${errors[status() as keyof typeof errors]}`)}
             </Text>
           </If>
           <If when={requested() && status() === "None"}>
-            <Text accessibilityLiveRegion="polite" class="text-xs text-muted-foreground">{t("calibration-height-no_progress")}</Text>
+            <Text accessibilityLiveRegion="polite" class="text-(length:--type-xs) text-muted-foreground">{t("calibration-height-no_progress")}</Text>
           </If>
           <If when={!props.onApplyHeight}>
-            <Text class="text-xs text-muted-foreground">{t("calibration-height-unavailable")}</Text>
+            <Text class="text-(length:--type-xs) text-muted-foreground">{t("calibration-height-unavailable")}</Text>
           </If>
           <CalibrationError message={action.error()} />
 

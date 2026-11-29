@@ -173,8 +173,8 @@ export function FirmwareToolPage(props: FirmwareToolPageProps) {
 
   return (
     <Scroll testID="firmware-tool-page" class="min-h-0 flex-1" contentClass="gap-4 pb-4">
-      <Text class="text-sm text-muted-foreground">{tr("firmware-tool-intro", "Build firmware for your tracker’s board and IMU, then flash it over a supported connection.")}</Text>
-      <If when={props.backend} else={<Text class="text-sm text-muted-foreground">{tr("firmware-tool-unavailable", "Firmware building and flashing are unavailable on this host.")}</Text>}>
+      <Text class="text-(length:--type-sm) text-muted-foreground">{tr("firmware-tool-intro", "Build firmware for your tracker’s board and IMU, then flash it over a supported connection.")}</Text>
+      <If when={props.backend} else={<Text class="text-(length:--type-sm) text-muted-foreground">{tr("firmware-tool-unavailable", "Firmware building and flashing are unavailable on this host.")}</Text>}>
         <View class="flex-row flex-wrap items-center gap-2">
           <Each of={steps} key={(entry) => entry.id}>
             {(entry, index) => (
@@ -188,19 +188,19 @@ export function FirmwareToolPage(props: FirmwareToolPageProps) {
             <CardTitle>{tr("firmware-tool-board_imu", "Board and IMU")}</CardTitle>
             <If when={catalog()?.status === "loading"}><CardDescription>{tr("firmware-tool-loading_sources", "Loading firmware sources…")}</CardDescription></If>
             <If when={catalogError()}>
-              <Text class="text-sm text-destructive">{catalogError()}</Text>
+              <Text class="text-(length:--type-sm) text-destructive">{catalogError()}</Text>
               <Button variant="secondary" class="self-start" label={tr("firmware-tool-reload_sources", "Reload firmware sources")} busy={busy()} onPress={refreshCatalog} />
             </If>
             <If when={catalog()?.status === "ready"}>
               <If when={sources().length === 0}><CardDescription>{tr("firmware-tool-no_sources", "No firmware sources are available.")}</CardDescription></If>
-              <Text class="text-sm text-foreground">{tr("firmware_tool-select_source-firmware", "Firmware source")}</Text>
+              <Text class="text-(length:--type-sm) text-foreground">{tr("firmware_tool-select_source-firmware", "Firmware source")}</Text>
               <Select accessibilityLabel={tr("firmware_tool-select_source-firmware", "Firmware source")} value={sourceId()} items={sourceItems()} placeholder={tr("firmware-tool-choose_source", "Choose a firmware source")}
                 disabled={sourceItems().length === 0} onChange={({ value }) => chooseSource(value)} />
-              <Text class="text-sm text-foreground">{tr("firmware_tool-select_source-board_type", "Board")}</Text>
+              <Text class="text-(length:--type-sm) text-foreground">{tr("firmware_tool-select_source-board_type", "Board")}</Text>
               <Select accessibilityLabel={tr("firmware_tool-select_source-board_type", "Board")} value={boardId()} items={boardItems()} placeholder={tr("firmware-tool-choose_board", "Choose your board")}
                 disabled={boardItems().length === 0} onChange={({ value }) => chooseBoard(value)} />
               <If when={imuItems().length > 0}>
-                <Text class="text-sm text-foreground">{tr("tracker-infos-imu", "IMU")}</Text>
+                <Text class="text-(length:--type-sm) text-foreground">{tr("tracker-infos-imu", "IMU")}</Text>
                 <Select accessibilityLabel={tr("tracker-infos-imu", "IMU")} value={imuId()} items={imuItems()} placeholder={tr("firmware-tool-choose_imu", "Choose an IMU")}
                   onChange={({ value }) => imuId.set(value)} />
               </If>
@@ -218,7 +218,7 @@ export function FirmwareToolPage(props: FirmwareToolPageProps) {
               </View>
             )}>
               <Progress value={buildProgress().percent} accessibilityLabel={buildLabels[buildProgress().stage]}>
-                <Text class="text-sm text-muted-foreground">{buildLabels[buildProgress().stage]}</Text>
+                <Text class="text-(length:--type-sm) text-muted-foreground">{buildLabels[buildProgress().stage]}</Text>
               </Progress>
             </If>
           </Card>
@@ -234,15 +234,15 @@ export function FirmwareToolPage(props: FirmwareToolPageProps) {
               disabled={targetItems().length === 0 || busy()} onChange={({ value }) => targetId.set(value)} />
             <If when={target()?.method === "serial"}>
               <If when={board()?.requiresBootButton}>
-                <Text class="text-sm text-warning-text">{tr("firmware-tool-boot_button_hint", "Put the board into bootloader mode using its boot button before flashing.")}</Text>
+                <Text class="text-(length:--type-sm) text-warning-text">{tr("firmware-tool-boot_button_hint", "Put the board into bootloader mode using its boot button before flashing.")}</Text>
               </If>
               <If when={target()?.boardId === null}>
-                <Text class="text-sm text-warning-text">{tr("firmware-tool-unknown_board_hint", "The board type cannot be detected over this port. Check that the connected board matches the image.")}</Text>
+                <Text class="text-(length:--type-sm) text-warning-text">{tr("firmware-tool-unknown_board_hint", "The board type cannot be detected over this port. Check that the connected board matches the image.")}</Text>
               </If>
               <View class="flex-row items-center justify-between gap-3 border-t border-border/60 pt-3">
                 <View class="min-w-0 flex-1 gap-0.5">
-                  <Text class="text-sm font-semibold text-foreground">{tr("firmware-tool-wifi_after_flash", "Set up Wi-Fi after flashing")}</Text>
-                  <Text class="text-xs text-muted-foreground">{tr("firmware-tool-wifi_usb_hint", "Credentials are sent to the tracker over USB, not to the build service.")}</Text>
+                  <Text class="text-(length:--type-sm) font-semibold text-foreground">{tr("firmware-tool-wifi_after_flash", "Set up Wi-Fi after flashing")}</Text>
+                  <Text class="text-(length:--type-xs) text-muted-foreground">{tr("firmware-tool-wifi_usb_hint", "Credentials are sent to the tracker over USB, not to the build service.")}</Text>
                 </View>
                 <Switch
                   accessibilityLabel={tr("firmware-tool-wifi_after_flash", "Set up Wi-Fi after flashing")}
@@ -253,15 +253,15 @@ export function FirmwareToolPage(props: FirmwareToolPageProps) {
                 />
               </View>
               <If when={wifiEnabled()}>
-                <Text class="text-sm text-foreground">{tr("onboarding-wifi_creds-ssid-label", "Network name (SSID)")}</Text>
+                <Text class="text-(length:--type-sm) text-foreground">{tr("onboarding-wifi_creds-ssid-label", "Network name (SSID)")}</Text>
                 <Input accessibilityLabel={tr("onboarding-wifi_creds-ssid-label", "Network name (SSID)")} value={wifiSsid()} autoCapitalize="none" autoCorrect={false}
                   onChange={({ value }) => wifiSsid.set(value)} />
-                <Text class="text-sm text-foreground">{tr("onboarding-wifi_creds-password.label", "Wi-Fi password")}</Text>
+                <Text class="text-(length:--type-sm) text-foreground">{tr("onboarding-wifi_creds-password.label", "Wi-Fi password")}</Text>
                 <Input accessibilityLabel={tr("onboarding-wifi_creds-password.label", "Wi-Fi password")} value={wifiPassword()} masked autoComplete="off"
                   onChange={({ value }) => wifiPassword.set(value)} />
               </If>
             </If>
-            <Text class="text-sm text-muted-foreground">{tr("firmware-tool-keep_powered", "Keep the device powered and connected during flashing.")}</Text>
+            <Text class="text-(length:--type-sm) text-muted-foreground">{tr("firmware-tool-keep_powered", "Keep the device powered and connected during flashing.")}</Text>
             <View class="flex-row flex-wrap gap-2">
               <Button variant="ghost" label={tr("firmware-tool-change_config", "Change configuration")} onPress={resetWizard} />
               <Button label={target()?.method === "ota" ? tr("firmware-tool-flash_wifi", "Flash over Wi-Fi") : tr("firmware-tool-flash_usb", "Flash over USB")} disabled={!canFlash()} onPress={flash} />
@@ -283,7 +283,7 @@ export function FirmwareToolPage(props: FirmwareToolPageProps) {
             </If>
           </Card>
         </If>
-        <If when={failure()}><Text class="text-sm text-destructive">{failure()}</Text></If>
+        <If when={failure()}><Text class="text-(length:--type-sm) text-destructive">{failure()}</Text></If>
       </If>
     </Scroll>
   );

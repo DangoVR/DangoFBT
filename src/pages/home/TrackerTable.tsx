@@ -180,9 +180,9 @@ function LinkMetric(props: { lane: string; icon: IconName; tone?: IconTone; acce
     <View class={`${props.lane} flex-row items-center gap-1.5`}>
       <Icon name={props.icon} size={14} tone={props.tone ?? "muted-foreground"} accessibilityLabel={props.accessibleIconLabel} />
       <View class="min-w-0 flex-1">
-        <Text style={{ numberOfLines: 1 }} class="truncate text-xs tabular-nums text-foreground">{props.primary ?? props.secondary ?? missing}</Text>
+        <Text style={{ numberOfLines: 1 }} class="truncate text-(length:--type-xs) tabular-nums text-foreground">{props.primary ?? props.secondary ?? missing}</Text>
         <If when={props.primary != null && props.secondary != null}>
-          <Text style={{ numberOfLines: 1 }} class="truncate text-xs tabular-nums text-muted-foreground">{props.secondary}</Text>
+          <Text style={{ numberOfLines: 1 }} class="truncate text-(length:--type-xs) tabular-nums text-muted-foreground">{props.secondary}</Text>
         </If>
       </View>
     </View>
@@ -234,7 +234,7 @@ function TrackerTableRow(props: TableRowProps) {
               <TrackerIdentityCell tracker={row()} details={details()} warning={warning()} t={props.store.t} />
             </View>
             <If when={props.visibleColumns.type}>
-              <Text style={{ numberOfLines: 1 }} class={`${COL_BY_ID.type.lane} truncate text-xs text-muted-foreground`}>
+              <Text style={{ numberOfLines: 1 }} class={`${COL_BY_ID.type.lane} truncate text-(length:--type-xs) text-muted-foreground`}>
                 {details()?.manufacturer ?? "--"}
               </Text>
             </If>
@@ -276,25 +276,25 @@ function TrackerTableRow(props: TableRowProps) {
               </If>
             </If>
             <If when={props.visibleColumns.tps}>
-              <Text style={{ numberOfLines: 1 }} class={`${COL_BY_ID.tps.lane} text-xs tabular-nums`}>{row().tps}</Text>
+              <Text style={{ numberOfLines: 1 }} class={`${COL_BY_ID.tps.lane} text-(length:--type-xs) tabular-nums`}>{row().tps}</Text>
             </If>
             <If when={props.visibleColumns.rotation}>
-              <Text style={{ numberOfLines: 1 }} class={`${COL_BY_ID.rotation.lane} truncate text-xs tabular-nums`}>
+              <Text style={{ numberOfLines: 1 }} class={`${COL_BY_ID.rotation.lane} truncate text-(length:--type-xs) tabular-nums`}>
                 {formatTrackerVector(row().rotationDeg ?? details()?.rotationDeg, props.preciseRotation ? 2 : 0) ?? ""}
               </Text>
             </If>
             <If when={props.visibleColumns.temperature}>
               <If when={hasTemp()} else={<View class={COL_BY_ID.temperature.lane} />}>
-                <Text style={{ numberOfLines: 1 }} class={`${COL_BY_ID.temperature.lane} text-xs tabular-nums`}>{row().tempC?.toFixed(1)}</Text>
+                <Text style={{ numberOfLines: 1 }} class={`${COL_BY_ID.temperature.lane} text-(length:--type-xs) tabular-nums`}>{row().tempC?.toFixed(1)}</Text>
               </If>
             </If>
             <If when={props.visibleColumns.linearAcceleration}>
-              <Text style={{ numberOfLines: 1 }} class={`${COL_BY_ID.linearAcceleration.lane} truncate text-xs tabular-nums`}>
+              <Text style={{ numberOfLines: 1 }} class={`${COL_BY_ID.linearAcceleration.lane} truncate text-(length:--type-xs) tabular-nums`}>
                 {formatTrackerVector(row().accelMps2 ?? details()?.accelerationMps2, 1) ?? ""}
               </Text>
             </If>
             <If when={props.visibleColumns.position}>
-              <Text style={{ numberOfLines: 1 }} class={`${COL_BY_ID.position.lane} truncate text-xs tabular-nums`}>
+              <Text style={{ numberOfLines: 1 }} class={`${COL_BY_ID.position.lane} truncate text-(length:--type-xs) tabular-nums`}>
                 {formatTrackerVector(row().positionM, 2) ?? ""}
               </Text>
             </If>
@@ -309,14 +309,14 @@ function TrackerTableRow(props: TableRowProps) {
                       accessibilityLabel={props.store.t("tracker-stay_aligned-locked")}
                     />
                   </If>
-                  <Text style={{ numberOfLines: 1 }} class="truncate text-xs tabular-nums text-foreground">
+                  <Text style={{ numberOfLines: 1 }} class="truncate text-(length:--type-xs) tabular-nums text-foreground">
                     {formatStayAlignedDegrees(stayAlignedDegrees() ?? 0, props.store.locale())}
                   </Text>
                 </View>
               </If>
             </If>
             <If when={props.visibleColumns.url}>
-              <Text style={{ numberOfLines: 1 }} class={`${COL_BY_ID.url.lane} truncate text-xs tabular-nums text-muted-foreground`}>
+              <Text style={{ numberOfLines: 1 }} class={`${COL_BY_ID.url.lane} truncate text-(length:--type-xs) tabular-nums text-muted-foreground`}>
                 {details()?.ipAddress ?? details()?.macAddress ?? ""}
               </Text>
             </If>
@@ -530,7 +530,7 @@ function TrackerGroupSection(props: GroupProps) {
           <Icon name={props.group.icon} tone={props.group.connected === false ? "muted-foreground" : "primary"} />
         </View>
         <If when={props.group.dongleId} else={(
-          <Text role="header" class="min-w-0 shrink truncate text-sm font-semibold text-foreground">{props.group.label}</Text>
+          <Text role="header" class="min-w-0 shrink truncate text-(length:--type-sm) font-semibold text-foreground">{props.group.label}</Text>
         )}>
           {(id) => (
             <Button
@@ -538,7 +538,7 @@ function TrackerGroupSection(props: GroupProps) {
               accessibilityLabel={props.group.label}
               onPress={() => props.router.navigate(dongleRoute(id()))}
             >
-              <Text role="header" class="truncate text-sm font-semibold text-foreground">{props.group.label}</Text>
+              <Text role="header" class="truncate text-(length:--type-sm) font-semibold text-foreground">{props.group.label}</Text>
             </Button>
           )}
         </If>
@@ -585,7 +585,7 @@ function TrackerGroupSection(props: GroupProps) {
                 style={props.table ? { position: "sticky", left: 0, width: props.viewportWidth == null ? undefined : Math.max(0, props.viewportWidth - groupInsetWidth) } : undefined}
               >
                 <View class="h-px flex-1 bg-border" />
-                <Text class="text-xs text-muted-foreground">{props.store.t("toolbar-unassigned_trackers", { count: sections().unassigned.length })}</Text>
+                <Text class="text-(length:--type-xs) text-muted-foreground">{props.store.t("toolbar-unassigned_trackers", { count: sections().unassigned.length })}</Text>
                 <View class="h-px flex-1 bg-border" />
               </View>
             </If>
@@ -608,7 +608,7 @@ function TrackerGroupSection(props: GroupProps) {
           <View class="size-7 shrink-0 items-center justify-center rounded-full bg-primary/25">
             <Icon name={props.group.icon} tone="primary" />
           </View>
-          <Text role="header" class="min-w-0 flex-1 text-base font-semibold text-foreground">{props.group.label}</Text>
+          <Text role="header" class="min-w-0 flex-1 text-(length:--type-base) font-semibold text-foreground">{props.group.label}</Text>
           <IconButton size="sm" icon="close" accessibilityLabel={props.store.t("home-settings-close")} onPress={() => chartOpen.set(false)} />
         </View>
         <If when={chartOpen()}>
@@ -678,16 +678,16 @@ export function TrackerTable(props: TrackerTableProps) {
             <Each of={activeColumns()} key={(column) => column.id}>
               {(column) => (
                 <If when={column().sortKey} else={(
-                  <Text class={`${column().lane} text-xs font-medium text-muted-foreground`}>{props.store.t(column().label)}</Text>
+                  <Text class={`${column().lane} text-(length:--type-xs) font-medium text-muted-foreground`}>{props.store.t(column().label)}</Text>
                 )}>
                   {(sortKey) => (
                     <Button
                       variant="ghost" size="sm"
-                      class={`${column().lane} h-7 justify-start px-1 text-xs font-medium text-muted-foreground`}
+                      class={`${column().lane} h-7 justify-start px-1 text-(length:--type-xs) font-medium text-muted-foreground`}
                       accessibilityLabel={props.store.t(column().label)}
                       onPress={() => cycleSort(sortKey())}
                     >
-                      <Text class="truncate text-xs font-medium text-muted-foreground">{props.store.t(column().label)}</Text>
+                      <Text class="truncate text-(length:--type-xs) font-medium text-muted-foreground">{props.store.t(column().label)}</Text>
                       <If when={sort()?.key === sortKey()}>
                         <Icon name={sort()?.dir === "asc" ? "chevron-up" : "chevron-down"} size={12} tone="primary" />
                       </If>

@@ -1,5 +1,6 @@
-import { split, Text } from "nsh";
+import { cleanup, split, Text, type ViewRef } from "nsh";
 import { Button as BaseButton, type ButtonProps as BaseButtonProps } from "nsh/base";
+import { forwardRef, registerFocusable } from "../lib/gamepadNav";
 import { Icon, type IconName, type IconTone } from "./Icon";
 import { controlMotion, controlSize, focusRing, iconSize, pressScale, squareControlSize, type ControlSize } from "./styles";
 
@@ -24,10 +25,22 @@ export type ButtonProps = BaseButtonProps & {
 
 /** A labelled action, optionally with a leading icon or composed content. */
 export function Button(props: ButtonProps) {
-  const [own, rest] = split(props, ["variant", "size", "class", "label", "icon", "children", "disabled", "busy", "accessibilityLabel"]);
+  const [own, rest] = split(props, ["variant", "size", "class", "label", "icon", "children", "disabled", "busy", "accessibilityLabel", "ref"]);
+  let viewRef: ViewRef | undefined;
+  cleanup(registerFocusable({
+    getRef: () => viewRef,
+    activate: () => {
+      if (!own.disabled && !own.busy) rest.onPress?.();
+    },
+    isDisabled: () => Boolean(own.disabled || own.busy),
+  }));
   return (
     <BaseButton
       {...rest}
+      ref={(node) => {
+        viewRef = node;
+        forwardRef(own.ref, node);
+      }}
       busy={own.busy}
       disabled={own.disabled || own.busy}
       accessibilityLabel={own.accessibilityLabel ?? own.label}
@@ -42,7 +55,7 @@ export function Button(props: ButtonProps) {
         />
       </If>
       <If when={own.label !== undefined}>
-        <Text style={{ textAlignVertical: "center" }} class="min-w-0 shrink leading-4">{own.label}</Text>
+        <Text style={{ textAlignVertical: "center" }} class="min-w-0 shrink leading-tight">{own.label}</Text>
       </If>
       {own.children}
     </BaseButton>
@@ -56,10 +69,22 @@ export type IconButtonProps = Omit<ButtonProps, "children" | "label" | "icon" | 
 
 /** A square action with a required accessible name. */
 export function IconButton(props: IconButtonProps) {
-  const [own, rest] = split(props, ["variant", "size", "class", "icon", "disabled", "busy"]);
+  const [own, rest] = split(props, ["variant", "size", "class", "icon", "disabled", "busy", "ref"]);
+  let viewRef: ViewRef | undefined;
+  cleanup(registerFocusable({
+    getRef: () => viewRef,
+    activate: () => {
+      if (!own.disabled && !own.busy) rest.onPress?.();
+    },
+    isDisabled: () => Boolean(own.disabled || own.busy),
+  }));
   return (
     <BaseButton
       {...rest}
+      ref={(node) => {
+        viewRef = node;
+        forwardRef(own.ref, node);
+      }}
       busy={own.busy}
       disabled={own.disabled || own.busy}
       class={`${buttonBase} ${squareControlSize[own.size ?? "md"]} ${variants[own.variant ?? "ghost"].class} ${own.class ?? ""}`}

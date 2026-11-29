@@ -261,7 +261,7 @@ function TrackerDetails<T>(props: TrackerDetailPageProps<T>) {
           {(entry) => (
             <>
               <View class="flex-row flex-wrap items-center justify-between gap-2">
-                <Text role="header" class="text-xl font-semibold text-foreground">
+                <Text role="header" class="text-(length:--type-xl) font-semibold text-foreground">
                   {details.value()?.customName || details.value()?.displayName || trackerDisplayName(entry(), t)}
                 </Text>
                 <TrackerStatusBadge tracker={entry()} t={t} showTelemetry={false} />
@@ -307,7 +307,7 @@ function TrackerDetails<T>(props: TrackerDetailPageProps<T>) {
                     <If when={details.failed()}><CardDescription>{t("tracker-detail-info_error")}</CardDescription></If>
                   </Card>
                   <Card class="gap-2">
-                    <CardTitle class="text-sm font-semibold">{t("tracker-table-column-rotation")}</CardTitle>
+                    <CardTitle class="text-(length:--type-sm) font-semibold">{t("tracker-table-column-rotation")}</CardTitle>
                     <View class="gap-1">
                       <DetailMetric
                         label={t("tracker-rotation-raw")}
@@ -348,7 +348,7 @@ function TrackerDetails<T>(props: TrackerDetailPageProps<T>) {
                   <Card class="gap-3">
                     <View class="flex-row flex-wrap items-end gap-3">
                       <View class="min-w-44 flex-1 gap-1.5">
-                        <Text class="text-sm font-medium text-card-foreground">{t("tracker-settings-assignment_section")}</Text>
+                        <Text class="text-(length:--type-sm) font-medium text-card-foreground">{t("tracker-settings-assignment_section")}</Text>
                         <Select
                           items={items()} value={entry().assignedBone ?? "unassigned"} searchable
                           accessibilityLabel={t("tracker-settings-assignment_section")}
@@ -370,7 +370,7 @@ function TrackerDetails<T>(props: TrackerDetailPageProps<T>) {
                     </View>
                     <If when={entry().identity.kind === "Persistent" && !!props.source?.rename}>
                       <View class="gap-1.5 border-t border-border pt-3">
-                        <Text class="text-sm font-medium text-card-foreground">{t("tracker-settings-name_section")}</Text>
+                        <Text class="text-(length:--type-sm) font-medium text-card-foreground">{t("tracker-settings-name_section")}</Text>
                         <View class="flex-row flex-wrap items-end gap-2">
                           <Input
                             class="min-w-40 flex-1" value={nameDraft() ?? currentName()}
@@ -390,13 +390,13 @@ function TrackerDetails<T>(props: TrackerDetailPageProps<T>) {
                       {(mag) => (
                         <View class="flex-row items-center justify-between gap-3 border-t border-border pt-3">
                           <View class="min-w-0 flex-1 gap-0.5">
-                            <Text class="text-sm font-medium text-card-foreground">{t("tracker-settings-use_mag-label")}</Text>
+                            <Text class="text-(length:--type-sm) font-medium text-card-foreground">{t("tracker-settings-use_mag-label")}</Text>
                             <If when={mag().supported === false} else={(
                               <If when={!mag().allowedGlobally}>
-                                <CardDescription class="text-xs">{t("tracker-detail-enable_mag_first")}</CardDescription>
+                                <CardDescription class="text-(length:--type-xs)">{t("tracker-detail-enable_mag_first")}</CardDescription>
                               </If>
                             )}>
-                              <CardDescription class="text-xs">{t("tracker-infos-magnetometer-status-v1", { status: "NOT_SUPPORTED" })}</CardDescription>
+                              <CardDescription class="text-(length:--type-xs)">{t("tracker-infos-magnetometer-status-v1", { status: "NOT_SUPPORTED" })}</CardDescription>
                             </If>
                           </View>
                           <Switch
@@ -416,7 +416,7 @@ function TrackerDetails<T>(props: TrackerDetailPageProps<T>) {
                           <Each of={OFFSET_AXES}>
                             {(axis) => (
                               <View class="min-w-36 flex-1 gap-1 pointer-coarse:min-w-44">
-                                <Text class="text-sm text-muted-foreground">{axis().toUpperCase()}</Text>
+                                <Text class="text-(length:--type-sm) text-muted-foreground">{axis().toUpperCase()}</Text>
                                 <NumberInput
                                   accessibilityLabel={`${t("tracker-settings-bone_offset_section")} ${axis().toUpperCase()}`}
                                   value={offsetValues()?.[axis()] ?? null}

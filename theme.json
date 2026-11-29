@@ -8,6 +8,12 @@
       "font-lexend": "Lexend, system-ui, sans-serif",
       "font-ubuntu": "Ubuntu, system-ui, sans-serif",
       "font-noto-sans": "Noto Sans, system-ui, sans-serif",
+      "type-xs": "12px",
+      "type-sm": "14px",
+      "type-base": "16px",
+      "type-lg": "18px",
+      "type-xl": "20px",
+      "type-2xl": "24px",
       "press-scale": 0.98
     },
     "light": {

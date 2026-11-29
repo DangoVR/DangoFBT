@@ -383,7 +383,7 @@ function ResetStrip(props: Pick<HomePageProps, "store" | "router" | "resetMounti
       <View class="flex-row items-end gap-2">
         <View class="min-w-0 gap-1" style={{ flexGrow: 2, flexBasis: 0 }}>
           <View class="min-h-7 justify-center">
-            <Text role="header" class="text-sm font-semibold text-foreground">{drift()}</Text>
+            <Text role="header" class="text-(length:--type-sm) font-semibold text-foreground">{drift()}</Text>
           </View>
           <View class="flex-row gap-2">
             <Each of={resetActions} key={(action) => action.id}>
@@ -400,9 +400,9 @@ function ResetStrip(props: Pick<HomePageProps, "store" | "router" | "resetMounti
                 >
                   <If
                     when={counting()?.kind === action().kind}
-                    else={<Text class="text-center text-sm font-semibold">{props.store.t(action().label)}</Text>}
+                    else={<Text class="text-center text-(length:--type-sm) font-semibold">{props.store.t(action().label)}</Text>}
                   >
-                    <Text class="text-center text-base font-bold tabular-nums text-foreground">{`${counting()?.secondsLeft ?? 0}s`}</Text>
+                    <Text class="text-center text-(length:--type-base) font-bold tabular-nums text-foreground">{`${counting()?.secondsLeft ?? 0}s`}</Text>
                   </If>
                 </Button>
               )}
@@ -411,7 +411,7 @@ function ResetStrip(props: Pick<HomePageProps, "store" | "router" | "resetMounti
         </View>
         <View class="min-w-0 gap-1" style={{ flexGrow: showFeetButton() ? 1.5 : 1, flexBasis: 0 }}>
           <View class="min-h-7 flex-row items-center gap-1">
-            <Text role="header" class="min-w-0 flex-1 text-sm font-semibold text-foreground">{props.store.t("navbar-mounting")}</Text>
+            <Text role="header" class="min-w-0 flex-1 text-(length:--type-sm) font-semibold text-foreground">{props.store.t("navbar-mounting")}</Text>
             <IconButton
               testID="mounting-method-gear"
               size="sm" class="shrink-0" icon="settings" accessibilityLabel={props.store.t("toolbar-mounting_calibration-pick_method")}
@@ -437,9 +437,9 @@ function ResetStrip(props: Pick<HomePageProps, "store" | "router" | "resetMounti
             >
               <If
                 when={counting()?.kind === primaryMountingKind()}
-                else={<Text class="text-center text-sm font-semibold">{primaryMountingLabel()}</Text>}
+                else={<Text class="text-center text-(length:--type-sm) font-semibold">{primaryMountingLabel()}</Text>}
               >
-                <Text class="text-center text-base font-bold tabular-nums text-foreground">{`${counting()?.secondsLeft ?? 0}s`}</Text>
+                <Text class="text-center text-(length:--type-base) font-bold tabular-nums text-foreground">{`${counting()?.secondsLeft ?? 0}s`}</Text>
               </If>
             </Button>
             <If when={showFeetButton()}>
@@ -455,16 +455,16 @@ function ResetStrip(props: Pick<HomePageProps, "store" | "router" | "resetMounti
               >
                 <If
                   when={counting()?.kind === "MountingFeet"}
-                  else={<Text class="text-center text-sm font-semibold">{props.store.t("toolbar-mounting_calibration-feet")}</Text>}
+                  else={<Text class="text-center text-(length:--type-sm) font-semibold">{props.store.t("toolbar-mounting_calibration-feet")}</Text>}
                 >
-                  <Text class="text-center text-base font-bold tabular-nums text-foreground">{`${counting()?.secondsLeft ?? 0}s`}</Text>
+                  <Text class="text-center text-(length:--type-base) font-bold tabular-nums text-foreground">{`${counting()?.secondsLeft ?? 0}s`}</Text>
                 </If>
               </Button>
             </If>
           </View>
         </View>
       </View>
-      <If when={error()}>{(message) => <Text class="text-sm text-destructive">{message()}</Text>}</If>
+      <If when={error()}>{(message) => <Text class="text-(length:--type-sm) text-destructive">{message()}</Text>}</If>
 
       <Dialog
         class="max-w-4xl"
@@ -475,10 +475,10 @@ function ResetStrip(props: Pick<HomePageProps, "store" | "router" | "resetMounti
       >
         <View class="gap-4 p-2">
           <View class="gap-1">
-            <Text role="header" class="text-xl font-bold text-foreground">
+            <Text role="header" class="text-(length:--type-xl) font-bold text-foreground">
               {props.store.t("onboarding-choose_mounting")}
             </Text>
-            <Text class="text-sm text-muted-foreground">
+            <Text class="text-(length:--type-sm) text-muted-foreground">
               {props.store.t("onboarding-choose_mounting-description")}
             </Text>
           </View>
@@ -495,14 +495,14 @@ function ResetStrip(props: Pick<HomePageProps, "store" | "router" | "resetMounti
                         <Badge class="self-start" status="info" label={props.store.t("mounting_method-recommended")} />
                       </If>
                       <Icon name={card().icon} size={28} tone="foreground" />
-                      <Text role="header" class="text-lg font-bold text-foreground">
+                      <Text role="header" class="text-(length:--type-lg) font-bold text-foreground">
                         {props.store.t(`mounting_method-${card().id}`)}
                       </Text>
-                      <Text class="text-sm text-muted-foreground">
+                      <Text class="text-(length:--type-sm) text-muted-foreground">
                         {props.store.t(`mounting_method-${card().id}-description`)}
                       </Text>
                       <If when={card().id === "step"}>
-                        <Text class="text-xs text-muted-foreground">
+                        <Text class="text-(length:--type-xs) text-muted-foreground">
                           {props.store.t("mounting_method-step-needs_positional_head")}
                         </Text>
                       </If>
@@ -611,7 +611,7 @@ export function HomePage(props: HomePageProps) {
           resetDelaysMs={props.resetDelaysMs}
         />
         <View class="flex-row items-center gap-2">
-          <Text role="header" class="text-sm font-medium text-muted-foreground">{props.store.t("toolbar-assigned_trackers", { count: assigned() })}</Text>
+          <Text role="header" class="text-(length:--type-sm) font-medium text-muted-foreground">{props.store.t("toolbar-assigned_trackers", { count: assigned() })}</Text>
           <View class="h-px flex-1 bg-border" />
           <IconButton
             testID="home-layout-toggle"
@@ -656,7 +656,7 @@ export function HomePage(props: HomePageProps) {
         <If when={groups().length === 0 && !readProp(props.pendingWifiDevices)?.length}>
           <View class="items-center gap-3 px-4 py-8">
             <Icon name="tracker" size={48} tone="muted-foreground" />
-            <Text role="header" class="text-lg font-semibold text-foreground">
+            <Text role="header" class="text-(length:--type-lg) font-semibold text-foreground">
               {props.store.t(filteredEmpty() ? "home-no_assigned_trackers-title" : "home-no_trackers-title")}
             </Text>
             <Text class="text-center text-muted-foreground">
@@ -679,7 +679,7 @@ export function HomePage(props: HomePageProps) {
             accessibilityLabel={props.store.t("home-settings-title")}
           >
             <View class="gap-3">
-              <Text role="header" class="text-lg font-semibold text-foreground">{props.store.t("home-settings-title")}</Text>
+              <Text role="header" class="text-(length:--type-lg) font-semibold text-foreground">{props.store.t("home-settings-title")}</Text>
               <Scroll class="max-h-96 min-h-0 flex-1">
                 <View class="pr-2">{renderSettings()()}</View>
               </Scroll>

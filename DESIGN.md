@@ -15,7 +15,7 @@ Upstream `gui/app/tailwind.config.ts` defines **10 user-selectable themes** (`sl
 - Map all 10 palettes to NSH `setTheme(...)` presets over semantic tokens in `theme.json`:
   - Surfaces & text: `background`, `foreground`, `card`, `card-foreground`, `popover`, `popover-foreground`, `muted`, `muted-foreground`, `border`, `input`, `ring`.
   - Brand & status: `primary`, `primary-foreground`, `secondary`, `accent`, `destructive`, `success`, `warning`, `special`, `assign-left`, `assign-right`.
-- **Typography**: `Poppins` (default UI sans), `JetBrains Mono` (`tabular-nums` for rotations, TPS, battery/voltage, ping, serial/logs), plus user-selectable accessibility fonts (`OpenDyslexic`, `Lexend`, `Ubuntu`, `Noto Sans`, system sans).
+- **Typography**: `Poppins` (default UI sans), `JetBrains Mono` (`tabular-nums` for rotations, TPS, battery/voltage, ping, serial/logs), plus user-selectable accessibility fonts (`OpenDyslexic`, `Lexend`, `Ubuntu`, `Noto Sans`, system sans). Dynamic UI text scaling (`80%`–`150%`) drives the `type-xs`, `type-sm`, `type-base`, `type-lg`, `type-xl`, and `type-2xl` length tokens via `theme.json` + `setTheme(...)` (`text-(length:--type-*)`).
 - **Zero raw hex / palette classes** in `src/ui/` or `src/pages/`: all colors come from semantic tokens (data-driven bone/chart series colors use dedicated chart/bone tokens).
 
 ## 3. Shared `src/ui/` Component Library (Built on `nsh/base`)

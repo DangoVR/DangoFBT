@@ -94,7 +94,7 @@ function DongleDetails<T>(props: DongleDetailPageProps<T>) {
           {(entry) => (
             <>
               <View class="flex-row flex-wrap items-center justify-between gap-2">
-                <Text role="header" class="text-xl font-semibold text-foreground">
+                <Text role="header" class="text-(length:--type-xl) font-semibold text-foreground">
                   {details.value()?.customName || details.value()?.displayName || t("dongle-settings-title")}
                 </Text>
                 <Badge
@@ -148,7 +148,7 @@ function DongleDetails<T>(props: DongleDetailPageProps<T>) {
                 <View class="flex-row flex-wrap items-center justify-between gap-2">
                   <View class="flex-row items-center gap-2">
                     <CardTitle>{t("dongle-settings-paired_trackers")}</CardTitle>
-                    <Text class="text-sm tabular-nums text-muted-foreground">{entry().pairedCount}</Text>
+                    <Text class="text-(length:--type-sm) tabular-nums text-muted-foreground">{entry().pairedCount}</Text>
                   </View>
                   <Button label={t("dongle-settings-pair")} disabled size="sm" />
                 </View>
@@ -194,10 +194,10 @@ function PairedTrackerRow(props: { row: PairedTracker; store: EngineStore; route
         </If>
         <View class="flex-row flex-wrap gap-2">
           <If when={rssi() != null}>
-            <Text class="text-sm tabular-nums text-muted-foreground">{props.t("tracker-detail-rssi")} {measurement(rssi(), " dBm")}</Text>
+            <Text class="text-(length:--type-sm) tabular-nums text-muted-foreground">{props.t("tracker-detail-rssi")} {measurement(rssi(), " dBm")}</Text>
           </If>
           <If when={props.row.packetLoss != null}>
-            <Text class="text-sm tabular-nums text-muted-foreground">{props.t("tracker-infos-packet_loss")} {percentage(props.row.packetLoss, 1)}</Text>
+            <Text class="text-(length:--type-sm) tabular-nums text-muted-foreground">{props.t("tracker-infos-packet_loss")} {percentage(props.row.packetLoss, 1)}</Text>
           </If>
         </View>
       </View>

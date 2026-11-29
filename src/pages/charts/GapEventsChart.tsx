@@ -102,7 +102,7 @@ export function GapEventsChart(props: GapEventsChartProps) {
                     class="size-2 shrink-0 rounded-full"
                     style={{ backgroundColor: TELEMETRY_SERIES_COLORS[lane().colorIndex % TELEMETRY_SERIES_COLORS.length] }}
                   />
-                  <Text class="min-w-0 flex-1 truncate text-xs text-card-foreground" accessibilityLabel={lane().label}>
+                  <Text class="min-w-0 flex-1 truncate text-(length:--type-xs) text-card-foreground" accessibilityLabel={lane().label}>
                     {lane().label}
                   </Text>
                 </View>
@@ -163,21 +163,21 @@ export function GapEventsChart(props: GapEventsChartProps) {
               }}
             />
             <View class="flex-row justify-between">
-              <Text class="text-sm tabular-nums text-muted-foreground">−{props.windowSec} s</Text>
-              <Text class="text-sm tabular-nums text-muted-foreground">−{props.windowSec / 2} s</Text>
-              <Text class="text-sm text-muted-foreground">{props.t ? props.t("charts-now") : "Now"}</Text>
+              <Text class="text-(length:--type-sm) tabular-nums text-muted-foreground">−{props.windowSec} s</Text>
+              <Text class="text-(length:--type-sm) tabular-nums text-muted-foreground">−{props.windowSec / 2} s</Text>
+              <Text class="text-(length:--type-sm) text-muted-foreground">{props.t ? props.t("charts-now") : "Now"}</Text>
             </View>
           </View>
         </View>
         <If when={eventCount() > 0} else={<Text class="text-muted-foreground">{props.t ? props.t("charts-no_gaps") : "No observed gaps in this window"}</Text>}>
-          <Text class="text-sm tabular-nums text-muted-foreground">
+          <Text class="text-(length:--type-sm) tabular-nums text-muted-foreground">
             {props.t
               ? props.t("charts-gaps_summary", { count: eventCount() })
               : `${eventCount()} ${eventCount() === 1 ? "gap" : "gaps"} in this window · Short bars: delayed · Tall bars: dropped`}
           </Text>
           <Each of={selected()} key={(row) => row.id}>
             {(row) => (
-              <Text class="text-sm tabular-nums text-card-foreground">
+              <Text class="text-(length:--type-sm) tabular-nums text-card-foreground">
                 {row().label}: {row().event.durationMs.toFixed(0)} ms · {row().event.packetsLost > 0
                   ? (props.t ? props.t("charts-packets_dropped", { count: row().event.packetsLost }) : `${row().event.packetsLost} dropped`)
                   : (props.t ? props.t("charts-no_confirmed_loss") : "no confirmed packet loss")}

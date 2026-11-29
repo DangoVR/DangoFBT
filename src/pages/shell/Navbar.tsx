@@ -46,7 +46,7 @@ function RailLink(props: Pick<NavbarProps, "router" | "t"> & { destination: Dest
       onPress={() => props.router.navigate(props.destination.route, props.alonePage ? { alonePage: true } : undefined)}
     >
       <Icon name={props.destination.icon} size={22} tone={active() ? "primary" : "muted-foreground"} />
-      <Text class={`w-full text-center text-xs leading-tight ${active() ? "font-semibold text-foreground" : "text-muted-foreground"}`}>
+      <Text class={`w-full text-center text-(length:--type-xs) leading-tight ${active() ? "font-semibold text-foreground" : "text-muted-foreground"}`}>
         {props.t(props.destination.label)}
       </Text>
     </Button>
@@ -86,7 +86,7 @@ export function Navbar(props: NavbarProps) {
               onPress={() => props.router.navigate(item().route)}
             >
               <Icon name={item().icon} />
-              <Text class="max-w-full truncate text-center text-xs">{props.t(item().shortLabelKey ?? item().label)}</Text>
+              <Text class="max-w-full truncate text-center text-(length:--type-xs)">{props.t(item().shortLabelKey ?? item().label)}</Text>
             </Button>
           )}
         </Each>
@@ -99,7 +99,7 @@ export function Navbar(props: NavbarProps) {
           onPress={() => more.set(true)}
         >
           <Icon name="more" />
-          <Text class="text-xs">{props.t("navbar-more")}</Text>
+          <Text class="text-(length:--type-xs)">{props.t("navbar-more")}</Text>
         </Button>
       </View>
       <Sheet open={more()} onOpenChange={({ open }) => more.set(open)} accessibilityLabel={props.t("navbar-onboarding")} closeOnSwipe>

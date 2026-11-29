@@ -270,7 +270,7 @@ export function DongleDiagnosticScopes(props: ScopeProps<DongleTelemetry>) {
                     )}
                   </Each>
                 </View>
-                <Text class="text-xs font-medium text-foreground">
+                <Text class="text-(length:--type-xs) font-medium text-foreground">
                   {visibleTrackers().length} / {allTrackers().length}
                 </Text>
                 <Icon name={pickerOpen() ? "chevron-up" : "chevron-down"} size={12} tone="muted-foreground" />
@@ -313,9 +313,9 @@ export function DongleDiagnosticScopes(props: ScopeProps<DongleTelemetry>) {
                         opacity: visible() ? 1 : 0.25,
                       }}
                     />
-                    <Text class="text-xs text-foreground">{item().label}</Text>
+                    <Text class="text-(length:--type-xs) text-foreground">{item().label}</Text>
                     <If when={item().latestRssi != null}>
-                      <Text class="text-xs tabular-nums text-muted-foreground">{item().latestRssi} dBm</Text>
+                      <Text class="text-(length:--type-xs) tabular-nums text-muted-foreground">{item().latestRssi} dBm</Text>
                     </If>
                   </Button>
                 );
@@ -327,8 +327,8 @@ export function DongleDiagnosticScopes(props: ScopeProps<DongleTelemetry>) {
 
       <View class="gap-1">
         <View class="flex-row items-center justify-between px-1">
-          <Text class="text-xs font-medium text-muted-foreground">— RSSI · dBm</Text>
-          <Text class="text-xs font-medium text-muted-foreground">··· {props.t("charts-series_loss")} · %</Text>
+          <Text class="text-(length:--type-xs) font-medium text-muted-foreground">— RSSI · dBm</Text>
+          <Text class="text-(length:--type-xs) font-medium text-muted-foreground">··· {props.t("charts-series_loss")} · %</Text>
         </View>
         <TimeSeriesChart
           title={props.t("charts-radio_rssi_loss")}
@@ -352,10 +352,10 @@ export function DongleDiagnosticScopes(props: ScopeProps<DongleTelemetry>) {
       <If when={visibleTrackers().length > 0 && cursorTime() !== null}>
         <Card class="gap-1.5 p-3">
           <View class="flex-row items-center border-b border-border pb-1">
-            <Text class="min-w-0 flex-1 text-xs font-medium text-muted-foreground">{props.t("tracker-table-column-name")}</Text>
-            <Text class="w-36 text-right text-xs font-medium text-muted-foreground">RSSI</Text>
-            <Text class="w-16 text-right text-xs font-medium text-muted-foreground">{props.t("charts-series_loss")}</Text>
-            <Text class="w-16 text-right text-xs font-medium text-muted-foreground">Gap</Text>
+            <Text class="min-w-0 flex-1 text-(length:--type-xs) font-medium text-muted-foreground">{props.t("tracker-table-column-name")}</Text>
+            <Text class="w-36 text-right text-(length:--type-xs) font-medium text-muted-foreground">RSSI</Text>
+            <Text class="w-16 text-right text-(length:--type-xs) font-medium text-muted-foreground">{props.t("charts-series_loss")}</Text>
+            <Text class="w-16 text-right text-(length:--type-xs) font-medium text-muted-foreground">Gap</Text>
           </View>
           <Each of={visibleTrackers()} key={(item) => item.id}>
             {(item) => {
@@ -387,11 +387,11 @@ export function DongleDiagnosticScopes(props: ScopeProps<DongleTelemetry>) {
                       class="size-2 shrink-0 rounded-full"
                       style={{ backgroundColor: TELEMETRY_SERIES_COLORS[item().colorIndex % TELEMETRY_SERIES_COLORS.length] }}
                     />
-                    <Text class="min-w-0 flex-1 truncate text-xs text-foreground">{item().label}</Text>
+                    <Text class="min-w-0 flex-1 truncate text-(length:--type-xs) text-foreground">{item().label}</Text>
                   </View>
-                  <Text class="w-36 text-right text-xs tabular-nums text-foreground">{readout().rssi}</Text>
-                  <Text class="w-16 text-right text-xs tabular-nums text-warning">{readout().loss}</Text>
-                  <Text class="w-16 text-right text-xs tabular-nums text-muted-foreground">{readout().gap}</Text>
+                  <Text class="w-36 text-right text-(length:--type-xs) tabular-nums text-foreground">{readout().rssi}</Text>
+                  <Text class="w-16 text-right text-(length:--type-xs) tabular-nums text-warning">{readout().loss}</Text>
+                  <Text class="w-16 text-right text-(length:--type-xs) tabular-nums text-muted-foreground">{readout().gap}</Text>
                 </View>
               );
             }}

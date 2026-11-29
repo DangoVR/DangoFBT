@@ -38,7 +38,7 @@ export function MountingChoosePage(props: MountingChoosePageProps) {
                 </If>
                 <Text class="text-muted-foreground">{t(`mounting_method-${method().label}-description`)}</Text>
                 <If when={method().id === "Step"}>
-                  <Text class="text-sm text-muted-foreground">{t("mounting_method-step-needs_positional_head")}</Text>
+                  <Text class="text-(length:--type-sm) text-muted-foreground">{t("mounting_method-step-needs_positional_head")}</Text>
                 </If>
               </CardHeader>
               <Button

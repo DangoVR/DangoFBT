@@ -187,12 +187,12 @@ function SlotCard(props: {
           <If when={props.warning}>
             <Icon name="alert-triangle" size={13} tone="warning" class="shrink-0" />
           </If>
-          <Text class={`min-w-0 shrink truncate text-xs font-semibold leading-tight text-foreground ${props.align === "right" ? "text-right" : "text-left"}`}>
+          <Text class={`min-w-0 shrink truncate text-(length:--type-xs) font-semibold leading-tight text-foreground ${props.align === "right" ? "text-right" : "text-left"}`}>
             {boneLabel(props.t, props.bone)}
           </Text>
         </View>
         <If when={props.trackerName} else={(
-          <Text class={`truncate text-xs leading-tight text-muted-foreground ${props.align === "right" ? "text-right" : "text-left"}`}>
+          <Text class={`truncate text-(length:--type-xs) leading-tight text-muted-foreground ${props.align === "right" ? "text-right" : "text-left"}`}>
             {props.t("body_part-NONE")}
           </Text>
         )}>
@@ -202,7 +202,7 @@ function SlotCard(props: {
               style={glow()}
             >
               <Icon name="tracker" size={12} tone="primary" class="shrink-0" />
-              <Text class="min-w-0 shrink truncate text-xs font-medium leading-none text-foreground">{name()}</Text>
+              <Text class="min-w-0 shrink truncate text-(length:--type-xs) font-medium leading-none text-foreground">{name()}</Text>
             </View>
           )}
         </If>
@@ -417,7 +417,7 @@ function DigitGroupCard(props: {
 }) {
   return (
     <View class="gap-1.5 rounded-xl border border-border bg-card/85 p-3">
-      <Text class={`text-xs font-semibold text-foreground ${props.align === "right" ? "text-right" : "text-left"}`}>
+      <Text class={`text-(length:--type-xs) font-semibold text-foreground ${props.align === "right" ? "text-right" : "text-left"}`}>
         {props.title}
       </Text>
       <Each of={props.bones} key={(item) => item.bone}>
@@ -450,11 +450,11 @@ function DigitGroupCard(props: {
                     <Icon name="alert-triangle" size={12} tone="warning" class="shrink-0" />
                   </If>
                   <View class="size-4 shrink-0 items-center justify-center rounded-full bg-foreground">
-                    <Text class="text-xs font-bold text-background">{item().num}</Text>
+                    <Text class="text-(length:--type-xs) font-bold text-background">{item().num}</Text>
                   </View>
-                  <Text class="min-w-0 shrink truncate text-xs font-medium text-foreground">{item().label}</Text>
+                  <Text class="min-w-0 shrink truncate text-(length:--type-xs) font-medium text-foreground">{item().label}</Text>
                 </View>
-                <Text class={`truncate text-xs text-muted-foreground ${props.align === "right" ? "text-right" : "text-left"}`}>
+                <Text class={`truncate text-(length:--type-xs) text-muted-foreground ${props.align === "right" ? "text-right" : "text-left"}`}>
                   {assigned() ?? props.t("body_part-NONE")}
                 </Text>
               </Button>
@@ -517,7 +517,7 @@ function FingersDiagram(props: BodyFigureSelectorProps & { side: Side }) {
                   style={{ borderColor: token(props.selected === pt().bone ? "ring" : sideTone()) }}
                 >
                   <If when={pt().num > 0}>
-                    <Text class="text-xs font-bold text-background">{pt().num}</Text>
+                    <Text class="text-(length:--type-xs) font-bold text-background">{pt().num}</Text>
                   </If>
                 </View>
               </Button>
@@ -594,7 +594,7 @@ function ToesDiagram(props: BodyFigureSelectorProps & { side: Side }) {
                     style={{ borderColor: token(props.selected === pt().bone ? "ring" : sideTone()) }}
                   >
                     <If when={pt().num > 0}>
-                      <Text class="text-xs font-bold text-background">{pt().num}</Text>
+                      <Text class="text-(length:--type-xs) font-bold text-background">{pt().num}</Text>
                     </If>
                   </View>
                 </Button>
@@ -608,7 +608,7 @@ function ToesDiagram(props: BodyFigureSelectorProps & { side: Side }) {
         </View>
       </View>
       <View class="w-full max-w-lg rounded-xl border border-border bg-card/85 p-3">
-        <Text class="mb-2 text-xs font-semibold text-foreground">{props.t("onboarding-assign_trackers-toes-middle")}</Text>
+        <Text class="mb-2 text-(length:--type-xs) font-semibold text-foreground">{props.t("onboarding-assign_trackers-toes-middle")}</Text>
         <View class="grid grid-cols-3 gap-2">
           <Each of={[
             { bone: `${props.side}IndexToe` as Bone, num: 1, label: props.t("onboarding-assign_trackers-toe-index") },
@@ -639,11 +639,11 @@ function ToesDiagram(props: BodyFigureSelectorProps & { side: Side }) {
                   >
                     <View class="flex-row items-center gap-1.5">
                       <View class="size-4 items-center justify-center rounded-full bg-foreground">
-                        <Text class="text-xs font-bold text-background">{item().num}</Text>
+                        <Text class="text-(length:--type-xs) font-bold text-background">{item().num}</Text>
                       </View>
-                      <Text class="text-xs font-medium text-foreground">{item().label}</Text>
+                      <Text class="text-(length:--type-xs) font-medium text-foreground">{item().label}</Text>
                     </View>
-                    <Text class="text-xs text-muted-foreground">{assigned() ?? props.t("body_part-NONE")}</Text>
+                    <Text class="text-(length:--type-xs) text-muted-foreground">{assigned() ?? props.t("body_part-NONE")}</Text>
                   </Button>
                 </View>
               );
@@ -680,7 +680,7 @@ export function BodyFigureSelector(props: BodyFigureSelectorProps) {
               onPress={() => side.set("Left")}
             >
               <View class="size-2.5 rounded-full bg-assign-left" />
-              <Text class="text-xs font-medium text-foreground">
+              <Text class="text-(length:--type-xs) font-medium text-foreground">
                 {props.t(tab() === "fingers" ? "body_part-LEFT_HAND" : "body_part-LEFT_FOOT")}
               </Text>
             </Button>
@@ -691,7 +691,7 @@ export function BodyFigureSelector(props: BodyFigureSelectorProps) {
               onPress={() => side.set("Right")}
             >
               <View class="size-2.5 rounded-full bg-assign-right" />
-              <Text class="text-xs font-medium text-foreground">
+              <Text class="text-(length:--type-xs) font-medium text-foreground">
                 {props.t(tab() === "fingers" ? "body_part-RIGHT_HAND" : "body_part-RIGHT_FOOT")}
               </Text>
             </Button>
@@ -706,14 +706,14 @@ export function BodyFigureSelector(props: BodyFigureSelectorProps) {
           >
             <View class="flex-row items-center gap-1">
               <View class={`size-2.5 rounded-full ${props.mirror ? "bg-assign-left" : "bg-assign-right"}`} />
-              <Text class="text-xs font-medium text-foreground">
+              <Text class="text-(length:--type-xs) font-medium text-foreground">
                 {props.t(props.mirror ? "onboarding-assign_trackers-side-left" : "onboarding-assign_trackers-side-right")}
               </Text>
             </View>
             <Icon name="reset" size={12} tone="muted-foreground" />
             <View class="flex-row items-center gap-1">
               <View class={`size-2.5 rounded-full ${props.mirror ? "bg-assign-right" : "bg-assign-left"}`} />
-              <Text class="text-xs font-medium text-foreground">
+              <Text class="text-(length:--type-xs) font-medium text-foreground">
                 {props.t(props.mirror ? "onboarding-assign_trackers-side-right" : "onboarding-assign_trackers-side-left")}
               </Text>
             </View>

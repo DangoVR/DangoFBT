@@ -30,12 +30,12 @@ export function FirmwareProgress(props: { targetLabel: string; progress: Transfe
       <View class="flex-row flex-wrap items-center justify-between gap-2">
         <Badge label={stageLabel()} status={props.progress.stage === "complete" ? "ok" : props.progress.stage === "failed" ? "error" : "info"} />
         <If when={percent() !== undefined}>
-          <Text class="text-sm tabular-nums text-muted-foreground">{Math.round(percent() ?? 0)}%</Text>
+          <Text class="text-(length:--type-sm) tabular-nums text-muted-foreground">{Math.round(percent() ?? 0)}%</Text>
         </If>
       </View>
       <Progress accessibilityLabel={`${props.targetLabel}: ${stageLabel()}`} value={percent() ?? 0} indeterminate={indeterminate()} />
       <If when={message()}>
-        <Text class={props.progress.stage === "failed" ? "text-sm text-destructive" : "text-sm text-muted-foreground"}>{message()}</Text>
+        <Text class={props.progress.stage === "failed" ? "text-(length:--type-sm) text-destructive" : "text-(length:--type-sm) text-muted-foreground"}>{message()}</Text>
       </If>
     </View>
   );

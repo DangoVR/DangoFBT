@@ -175,10 +175,10 @@ export function TrackerIdentityCell(props: {
         </If>
       </View>
       <View class="min-w-0 flex-1 gap-0.5">
-        <Text style={{ numberOfLines: 1 }} class="truncate text-sm font-semibold text-foreground">{name()}</Text>
+        <Text style={{ numberOfLines: 1 }} class="truncate text-(length:--type-sm) font-semibold text-foreground">{name()}</Text>
         <View class="flex-row items-center gap-1.5">
           <View class={`size-1.5 shrink-0 rounded-full ${status().dot}`} />
-          <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 truncate text-xs text-muted-foreground">{props.t(status().label)}</Text>
+          <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 truncate text-(length:--type-xs) text-muted-foreground">{props.t(status().label)}</Text>
         </View>
       </View>
     </View>
@@ -219,7 +219,7 @@ export function TrackerCard(props: TrackerCardProps) {
               <If when={row().batteryPct != null || row().batteryVolts != null}>
                 <View class="flex-row items-center gap-1">
                   <Icon name={isTrackerCharging(row()) ? "zap" : "battery"} tone={batteryTone(row())} />
-                  <Text style={{ numberOfLines: 1 }} class="text-xs tabular-nums text-muted-foreground">
+                  <Text style={{ numberOfLines: 1 }} class="text-(length:--type-xs) tabular-nums text-muted-foreground">
                     {[
                       (!isTrackerCharging(row()) && formatBatteryRuntime(row().batteryRuntimeUs)) || trackerBatteryPercent(row()),
                       !isTrackerCharging(row()) && formatBatteryRuntime(row().batteryRuntimeUs) ? trackerBatteryPercent(row()) : null,
@@ -232,7 +232,7 @@ export function TrackerCard(props: TrackerCardProps) {
                 <View class="flex-row items-center gap-1">
                   <Icon name="wifi" tone="success" />
                   <If when={props.showNumericSignal !== false}>
-                    <Text style={{ numberOfLines: 1 }} class="text-xs tabular-nums text-muted-foreground">
+                    <Text style={{ numberOfLines: 1 }} class="text-(length:--type-xs) tabular-nums text-muted-foreground">
                       {[
                         row().rssiDbm == null ? null : `${row().rssiDbm} dBm`,
                         row().pingMs == null ? null : `${row().pingMs} ms`,
@@ -251,7 +251,7 @@ export function TrackerCard(props: TrackerCardProps) {
                       accessibilityLabel={props.store.t("tracker-stay_aligned-locked")}
                     />
                   </If>
-                  <Text style={{ numberOfLines: 1 }} class="text-xs tabular-nums text-muted-foreground">
+                  <Text style={{ numberOfLines: 1 }} class="text-(length:--type-xs) tabular-nums text-muted-foreground">
                     {formatStayAlignedDegrees(row().stayAlignedYawDeg ?? 0, props.store.locale())}
                   </Text>
                 </View>

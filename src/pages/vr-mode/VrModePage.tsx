@@ -78,7 +78,7 @@ export function VrModePage(props: VrModePageProps) {
     <View testID="vr-mode-page" class="min-h-0 flex-1">
       <Scroll class="min-h-0 flex-1" contentClass="min-h-full gap-3 p-3">
         <View class="flex-row flex-wrap items-center justify-between gap-2">
-          <Text role="header" class="text-lg font-semibold text-foreground">{props.store.t("navbar-vr_mode")}</Text>
+          <Text role="header" class="text-(length:--type-lg) font-semibold text-foreground">{props.store.t("navbar-vr_mode")}</Text>
           <Button
             role="link" variant="ghost" size="lg" class="min-h-12 min-w-12" icon="checklist"
             label={props.store.t("tracking_checklist")}

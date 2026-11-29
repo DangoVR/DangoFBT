@@ -1,4 +1,4 @@
-import { batch, cleanup, computed, effect, platform, signal, Text, View, type ViewRef } from "nsh";
+import { batch, cleanup, computed, effect, platform, signal, Text, untracked, View, type ViewRef } from "nsh";
 import { CHECKLIST_STEPS } from "../../store";
 import { SLIMEVR_FONTS, type SlimeFontId } from "../../themes/fonts";
 import { applySlimeTheme, SLIMEVR_THEMES, THEME_SWATCH_GRADIENTS, type SlimeThemeId } from "../../themes/presets";
@@ -145,7 +145,7 @@ function ProfileRowItem(props: SettingsFormProps & {
             </View>
             <Text
               style={{ numberOfLines: 1 }}
-              class={`min-w-0 flex-1 truncate text-sm ${props.active ? "font-semibold text-foreground" : "text-foreground"}`}
+              class={`min-w-0 flex-1 truncate text-(length:--type-sm) ${props.active ? "font-semibold text-foreground" : "text-foreground"}`}
             >
               {props.name}
             </Text>
@@ -214,7 +214,7 @@ function ProfileRowItem(props: SettingsFormProps & {
             />
           </View>
           <If when={duplicateError()}>
-            <Text class="text-xs text-destructive">{t("settings-profiles-error-already_exists")}</Text>
+            <Text class="text-(length:--type-xs) text-destructive">{t("settings-profiles-error-already_exists")}</Text>
           </If>
           <SettingsError message={action.error()} />
         </View>
@@ -223,7 +223,7 @@ function ProfileRowItem(props: SettingsFormProps & {
       <If when={mode() === "delete"}>
         <View class="gap-2 py-1 pl-9">
           <View class="flex-row flex-wrap items-center justify-between gap-2">
-            <Text class="min-w-0 flex-1 text-sm text-foreground">{t("settings-profiles-delete_confirm", { name: props.name })}</Text>
+            <Text class="min-w-0 flex-1 text-(length:--type-sm) text-foreground">{t("settings-profiles-delete_confirm", { name: props.name })}</Text>
             <View class="flex-row items-center gap-2">
               <Button
                 variant="destructive"
@@ -349,7 +349,7 @@ function ProfileListSection(props: SettingsFormProps & { kind: ProfileKind }) {
                 </View>
                 <If when={props.settings?.duplicateProfile !== undefined && active() !== null}>
                   <View class="flex-row flex-wrap items-center gap-2">
-                    <Text class="text-xs text-muted-foreground">{t("settings-profiles-start_from")}</Text>
+                    <Text class="text-(length:--type-xs) text-muted-foreground">{t("settings-profiles-start_from")}</Text>
                     <View class="flex-row items-center gap-1 rounded-lg bg-muted p-0.5">
                       <Button
                         size="sm"
@@ -371,7 +371,7 @@ function ProfileListSection(props: SettingsFormProps & { kind: ProfileKind }) {
                   </View>
                 </If>
                 <If when={duplicate()}>
-                  <Text class="text-xs text-destructive">{t("settings-profiles-error-already_exists")}</Text>
+                  <Text class="text-(length:--type-xs) text-destructive">{t("settings-profiles-error-already_exists")}</Text>
                 </If>
                 <SettingsError message={action.error()} />
               </View>
@@ -390,7 +390,7 @@ function ProfileListSection(props: SettingsFormProps & { kind: ProfileKind }) {
             <View class="size-6 shrink-0 items-center justify-center rounded-full border-2 border-dashed border-input">
               <Icon name="plus" size={13} tone="foreground" />
             </View>
-            <Text class="text-sm font-medium text-foreground">{t(`settings-profiles-new_${props.kind}`)}</Text>
+            <Text class="text-(length:--type-sm) font-medium text-foreground">{t(`settings-profiles-new_${props.kind}`)}</Text>
           </Button>
         </If>
       </View>
@@ -441,7 +441,12 @@ export function AppearanceSettings(props: SettingsFormProps) {
   })));
   effect(() => {
     const font = localFont();
-    if (font !== undefined && !form.editable("font")) applySlimeTheme(props.store.themeId(), { font });
+    if (font !== undefined && !form.editable("font")) {
+      applySlimeTheme(props.store.themeId(), {
+        font,
+        uiScalePercent: form.value("uiScalePercent"),
+      });
+    }
   });
 
   function selectTheme(id: SlimeThemeId) {
@@ -536,23 +541,31 @@ export function AppearanceSettings(props: SettingsFormProps) {
   );
 }
 
-export function BehaviorSettings(props: SettingsFormProps) {
+export function BehaviorSettings(props: SettingsFormProps & { onPreviewResetSound?: () => void }) {
   const form = createSettingsForm(props);
   const t = props.store.t;
+  let prevVolume = untracked(() => form.value("resetVolumePercent"));
+  effect(() => {
+    const next = form.value("resetVolumePercent");
+    if (next !== undefined && prevVolume !== undefined && next !== prevVolume && form.value("resetSounds") !== false) {
+      props.onPreviewResetSound?.();
+    }
+    prevVolume = next;
+  });
   return (
     <View class="gap-5 pb-6">
       <SettingsGroup title={t("settings-interface-notifications")}>
         <SettingSwitch
           form={form}
           name="resetSounds"
-          defaultValue={false}
+          defaultValue={true}
           label={t("settings-general-interface-feedback_sound")}
           description={t("settings-general-interface-feedback_sound-description")}
         />
         <SettingNumber
           form={form}
           name="resetVolumePercent"
-          defaultValue={100}
+          defaultValue={50}
           label={t("settings-general-interface-feedback_sound-volume")}
           description={t("settings-general-interface-feedback_sound-volume-description")}
           min={0}
@@ -696,7 +709,7 @@ export function HomeSettings(props: SettingsFormProps) {
                   : "w-44 flex-col items-stretch gap-2 rounded-xl border border-border bg-background/40 p-3"}
                 onPress={() => form.set("homeLayout", "cards")}
               >
-                <Text class="text-sm font-medium text-foreground">{t("settings-home-list-layout-grid")}</Text>
+                <Text class="text-(length:--type-sm) font-medium text-foreground">{t("settings-home-list-layout-grid")}</Text>
                 <View class="h-px bg-border" />
                 <View class="gap-1.5 py-1">
                   <View class="flex-row gap-1.5">
@@ -720,7 +733,7 @@ export function HomeSettings(props: SettingsFormProps) {
                   : "w-44 flex-col items-stretch gap-2 rounded-xl border border-border bg-background/40 p-3"}
                 onPress={() => form.set("homeLayout", "table")}
               >
-                <Text class="text-sm font-medium text-foreground">{t("settings-home-list-layout-table")}</Text>
+                <Text class="text-(length:--type-sm) font-medium text-foreground">{t("settings-home-list-layout-table")}</Text>
                 <View class="h-px bg-border" />
                 <View class="gap-1.5 py-1">
                   <View class="h-2.5 rounded bg-secondary" />
@@ -746,7 +759,7 @@ export function HomeSettings(props: SettingsFormProps) {
               <Each of={TABLE_COLUMN_SETTINGS} key={(col) => col.key}>
                 {(col) => (
                   <View class="flex-row items-center justify-between gap-2 rounded-lg bg-secondary/45 px-3 py-1.5">
-                    <Text class="min-w-0 flex-1 text-xs font-medium text-foreground">{t(col().labelKey)}</Text>
+                    <Text class="min-w-0 flex-1 text-(length:--type-xs) font-medium text-foreground">{t(col().labelKey)}</Text>
                     <Switch
                       size="sm"
                       accessibilityLabel={t(col().labelKey)}
@@ -803,7 +816,7 @@ export function HomeSettings(props: SettingsFormProps) {
           below={(
             <View class="grid grid-cols-1 gap-2 pt-1 sm:grid-cols-2">
               <View class="flex-row items-center justify-between gap-2 rounded-lg bg-secondary/45 px-3 py-1.5">
-                <Text class="min-w-0 flex-1 text-xs font-medium text-foreground">{t("settings-home-tracker_display-battery_voltage")}</Text>
+                <Text class="min-w-0 flex-1 text-(length:--type-xs) font-medium text-foreground">{t("settings-home-tracker_display-battery_voltage")}</Text>
                 <Switch
                   size="sm"
                   accessibilityLabel={t("settings-home-tracker_display-battery_voltage")}
@@ -813,7 +826,7 @@ export function HomeSettings(props: SettingsFormProps) {
                 />
               </View>
               <View class="flex-row items-center justify-between gap-2 rounded-lg bg-secondary/45 px-3 py-1.5">
-                <Text class="min-w-0 flex-1 text-xs font-medium text-foreground">{t("settings-home-tracker_display-numeric_signal")}</Text>
+                <Text class="min-w-0 flex-1 text-(length:--type-xs) font-medium text-foreground">{t("settings-home-tracker_display-numeric_signal")}</Text>
                 <Switch
                   size="sm"
                   accessibilityLabel={t("settings-home-tracker_display-numeric_signal")}
@@ -913,7 +926,7 @@ function KeycapList(props: { keys: readonly string[]; unboundLabel: string }) {
     <If when={props.keys.length > 0} else={(
       <View class="flex-row items-center justify-center gap-2 rounded-xl border border-dashed border-border bg-muted/60 px-3.5 py-1.5">
         <Icon name="record" size={14} tone="muted-foreground" />
-        <Text class="text-xs font-medium text-muted-foreground">{props.unboundLabel}</Text>
+        <Text class="text-(length:--type-xs) font-medium text-muted-foreground">{props.unboundLabel}</Text>
       </View>
     )}>
       <View class="flex-row flex-wrap items-center justify-center gap-1.5">
@@ -921,10 +934,10 @@ function KeycapList(props: { keys: readonly string[]; unboundLabel: string }) {
           {(key, idx) => (
             <View class="flex-row items-center gap-1.5">
               <View class="min-w-9 items-center justify-center rounded-lg border border-border bg-muted px-2.5 py-1">
-                <Text class="font-mono text-xs font-semibold text-foreground">{key()}</Text>
+                <Text class="font-mono text-(length:--type-xs) font-semibold text-foreground">{key()}</Text>
               </View>
               <If when={idx() < props.keys.length - 1}>
-                <Text class="text-xs font-bold text-muted-foreground">+</Text>
+                <Text class="text-(length:--type-xs) font-bold text-muted-foreground">+</Text>
               </If>
             </View>
           )}
@@ -965,8 +978,8 @@ function ShortcutRecorder(props: Required<SettingsFormProps> & { shortcut: Short
       onOpenChange={({ open }) => { if (!open) props.onClose(); }}
     >
       <View class="gap-1">
-        <Text class="text-xs text-muted-foreground">{props.store.t("settings-keybinds-recorder-modal-title")}</Text>
-        <Text role="header" class="text-base font-semibold text-foreground">{props.shortcut.label}</Text>
+        <Text class="text-(length:--type-xs) text-muted-foreground">{props.store.t("settings-keybinds-recorder-modal-title")}</Text>
+        <Text role="header" class="text-(length:--type-base) font-semibold text-foreground">{props.shortcut.label}</Text>
       </View>
       <View
         ref={(view) => {
@@ -1000,7 +1013,7 @@ function ShortcutRecorder(props: Required<SettingsFormProps> & { shortcut: Short
       >
         <KeycapList keys={keys()} unboundLabel={props.store.t("settings-keybinds-unbound")} />
         <If when={armed()}>
-          <Text class="text-xs text-muted-foreground">{props.store.t("settings-keybinds-recorder-hint-recording")}</Text>
+          <Text class="text-(length:--type-xs) text-muted-foreground">{props.store.t("settings-keybinds-recorder-hint-recording")}</Text>
         </If>
       </View>
       <View class="flex-row flex-wrap items-center justify-between gap-2">
@@ -1084,28 +1097,28 @@ export function KeybindSettings(props: SettingsFormProps) {
 
   return (
     <View class="gap-4 pb-6">
-      <Text class="max-w-3xl text-sm leading-relaxed text-muted-foreground">{t("settings-keybinds-description")}</Text>
+      <Text class="max-w-3xl text-(length:--type-sm) leading-relaxed text-muted-foreground">{t("settings-keybinds-description")}</Text>
 
       <If when={available()} else={(
         <View class="flex-row items-center gap-3 rounded-xl border border-destructive/40 bg-destructive/15 px-4 py-3">
           <Icon name="alert-triangle" size={18} tone="destructive" />
-          <Text class="min-w-0 flex-1 text-sm text-foreground">{t("settings-keybinds-unsupported-description")}</Text>
+          <Text class="min-w-0 flex-1 text-(length:--type-sm) text-foreground">{t("settings-keybinds-unsupported-description")}</Text>
         </View>
       )}>
         <SettingsGroup>
           <View class="flex-row items-center gap-3 border-b border-border px-4 py-3">
-            <Text class="w-52 shrink-0 pl-9 text-xs font-bold uppercase tracking-wider text-muted-foreground">
+            <Text class="w-52 shrink-0 pl-9 text-(length:--type-xs) font-bold uppercase tracking-wider text-muted-foreground">
               {t("keybind_config-keybind_name")}
             </Text>
-            <Text class="min-w-0 flex-1 text-center text-xs font-bold uppercase tracking-wider text-muted-foreground">
+            <Text class="min-w-0 flex-1 text-center text-(length:--type-xs) font-bold uppercase tracking-wider text-muted-foreground">
               {t("keybind_config-keybind_value")}
             </Text>
-            <Text class="w-36 shrink-0 text-right text-xs font-bold uppercase tracking-wider text-muted-foreground">
+            <Text class="w-36 shrink-0 text-right text-(length:--type-xs) font-bold uppercase tracking-wider text-muted-foreground">
               {t("keybind_config-keybind_delay")}
             </Text>
           </View>
           <If when={shortcuts().length === 0}>
-            <Text class="px-4 py-3 text-sm text-muted-foreground">{t("settings-keybinds-empty")}</Text>
+            <Text class="px-4 py-3 text-(length:--type-sm) text-muted-foreground">{t("settings-keybinds-empty")}</Text>
           </If>
           <Each of={shortcuts()} key={(shortcut) => shortcut.id}>
             {(shortcut, idx) => {
@@ -1122,7 +1135,7 @@ export function KeybindSettings(props: SettingsFormProps) {
                       label={t("settings-keybinds-reset-single")}
                       onReset={() => resetSingle(shortcut())}
                     />
-                    <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 truncate text-sm font-semibold text-foreground">
+                    <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 truncate text-(length:--type-sm) font-semibold text-foreground">
                       {shortcut().label}
                     </Text>
                   </View>
@@ -1151,7 +1164,7 @@ export function KeybindSettings(props: SettingsFormProps) {
                         disabled={action.pending() || shortcut().delayMs <= 0}
                         onPress={() => stepDelay(shortcut(), -200)}
                       />
-                      <Text style={{ numberOfLines: 1 }} class="px-1.5 text-xs font-medium tabular-nums text-foreground">
+                      <Text style={{ numberOfLines: 1 }} class="px-1.5 text-(length:--type-xs) font-medium tabular-nums text-foreground">
                         {formatDelaySeconds(shortcut().delayMs)}
                       </Text>
                       <IconButton

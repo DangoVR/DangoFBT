@@ -205,14 +205,14 @@ export function OfficialConfigImportCard(props: OfficialConfigImportCardProps) {
       </If>
 
       <View class="gap-2 border-t border-border/60 px-5 py-3.5">
-        <Text class="text-xs font-semibold uppercase text-muted-foreground">
+        <Text class="text-(length:--type-xs) font-semibold uppercase text-muted-foreground">
           {t("official-import-detected_heading")}
         </Text>
 
         <If
           when={detected().length > 0}
           else={
-            <Text class="text-xs text-muted-foreground">
+            <Text class="text-(length:--type-xs) text-muted-foreground">
               {t(
                 scannedOnce()
                   ? "official-import-detected_empty"
@@ -237,11 +237,11 @@ export function OfficialConfigImportCard(props: OfficialConfigImportCardProps) {
                         }
                         status="ok"
                       />
-                      <Text class="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground">
+                      <Text class="min-w-0 flex-1 truncate font-mono text-(length:--type-xs) text-muted-foreground">
                         {item().path}
                       </Text>
                     </View>
-                    <Text class="text-xs text-foreground">
+                    <Text class="text-(length:--type-xs) text-foreground">
                       {formatSummaryLine(t, item().summary)}
                     </Text>
                   </View>
@@ -287,7 +287,7 @@ export function OfficialConfigImportCard(props: OfficialConfigImportCardProps) {
             <View class="flex-row items-center justify-between gap-2">
               <View class="min-w-0 flex-1 flex-row items-center gap-2">
                 <Icon name="check" size={16} tone="success" />
-                <Text class="min-w-0 flex-1 text-sm font-semibold text-foreground">
+                <Text class="min-w-0 flex-1 text-(length:--type-sm) font-semibold text-foreground">
                   {t("official-import-result-title", {
                     settingsProfile: res().activeSettingsProfile,
                     userProfile: res().activeUserProfile,
@@ -301,7 +301,7 @@ export function OfficialConfigImportCard(props: OfficialConfigImportCardProps) {
                 onPress={() => lastResult.set(null)}
               />
             </View>
-            <Text class="text-xs text-muted-foreground">
+            <Text class="text-(length:--type-xs) text-muted-foreground">
               {formatSummaryLine(t, res().summary)}
             </Text>
           </View>

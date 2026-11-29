@@ -196,7 +196,7 @@ function MountingEditor(props: {
           <Text class="self-center font-medium text-foreground" accessibilityLiveRegion="polite">
             {direction() ? props.t(`tracker-rotation-${direction()?.id}`) : yaw() === null ? props.t("calibration-mounting-manual-no_orientation") : props.t("tracker-rotation-custom")}
           </Text>
-          <Text class="text-sm text-muted-foreground">{props.t(props.bindGamepad ? "calibration-mounting-manual-gamepad_hint" : "calibration-mounting-manual-hint")}</Text>
+          <Text class="text-(length:--type-sm) text-muted-foreground">{props.t(props.bindGamepad ? "calibration-mounting-manual-gamepad_hint" : "calibration-mounting-manual-hint")}</Text>
           <Text class="font-medium text-foreground">{props.t("calibration-mounting-manual-custom_yaw")}</Text>
           <NumberInput value={yaw()} min={-180} max={180} step={1} disabled={!enabled()} accessibilityLabel={props.t("calibration-mounting-manual-custom_yaw")} onChange={(event) => draft.set(event.value)} />
           <CalibrationError message={action.error()} />

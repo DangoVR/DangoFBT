@@ -74,12 +74,12 @@ export function ChecklistSidebarWidget(props: ChecklistSidebarWidgetProps) {
                     </View>
                     <View class="min-w-0 flex-1 gap-2">
                       <RichLocalizedText
-                        class={next() ? "text-sm font-semibold text-foreground" : done() ? "text-sm text-foreground" : "text-sm text-muted-foreground"}
+                        class={next() ? "text-(length:--type-sm) font-semibold text-foreground" : done() ? "text-(length:--type-sm) text-foreground" : "text-(length:--type-sm) text-muted-foreground"}
                         spans={props.store.tRich(row().step.title)}
                       />
                       <If when={next()}>
                         <RichLocalizedText
-                          class="text-sm text-muted-foreground"
+                          class="text-(length:--type-sm) text-muted-foreground"
                           spans={props.store.tRich(row().step.description, row().step.descriptionArgs)}
                           externalLinks={checklistLinks}
                         />
@@ -116,7 +116,7 @@ export function ChecklistSidebarWidget(props: ChecklistSidebarWidgetProps) {
         <View class="flex-row items-center gap-2">
           <View class={`size-2 shrink-0 rounded-full ${report().checking ? "bg-muted-foreground"
             : report().required ? "bg-destructive" : report().remaining ? "bg-warning" : "bg-success"}`} />
-          <Text class="min-w-0 flex-1 text-sm font-semibold text-foreground">{summary()}</Text>
+          <Text class="min-w-0 flex-1 text-(length:--type-sm) font-semibold text-foreground">{summary()}</Text>
           <IconButton
             testID="checklist-open-page"
             size="sm" icon="arrow-right" accessibilityLabel={props.store.t("tracking_checklist")}

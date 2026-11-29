@@ -85,7 +85,7 @@ function ProportionStepperRow(props: StepperRowProps) {
     <View testID={`proportion-${props.id}`} class="gap-2 rounded-lg border border-border/60 bg-secondary/40 px-4 py-2.5">
       <View class="flex-row flex-wrap items-center justify-between gap-2">
         <View class="min-w-36 flex-1 flex-row items-center gap-1.5">
-          <Text class="min-w-0 shrink text-sm font-medium text-foreground">{props.label}</Text>
+          <Text class="min-w-0 shrink text-(length:--type-sm) font-medium text-foreground">{props.label}</Text>
           <If when={props.description}>
             <IconButton
               size="sm" icon="info" class="size-6 shrink-0 opacity-70 hover:opacity-100"
@@ -109,7 +109,7 @@ function ProportionStepperRow(props: StepperRowProps) {
             disabled={props.disabled || props.value <= props.min + 1e-4}
             onPress={() => applyDelta(-smallStep())}
           />
-          <Text class="w-20 text-center text-sm font-semibold tabular-nums text-foreground">{formatted()}</Text>
+          <Text class="w-20 text-center text-(length:--type-sm) font-semibold tabular-nums text-foreground">{formatted()}</Text>
           <Button
             size="sm" variant="secondary" class="min-w-10 px-2"
             label={`+${smallStep()}`}
@@ -127,7 +127,7 @@ function ProportionStepperRow(props: StepperRowProps) {
         </View>
       </View>
       <If when={showInfo() && props.description}>
-        {(desc) => <Text class="text-xs text-muted-foreground">{desc()}</Text>}
+        {(desc) => <Text class="text-(length:--type-xs) text-muted-foreground">{desc()}</Text>}
       </If>
     </View>
   );
@@ -192,7 +192,7 @@ function GroupRows(props: EditorProps & { group: typeof groups[number]; byBone: 
         />
         <View class="pl-4">
           <Collapsible open={open()} label={props.t("calibration-proportions-adjust_ratios", { group: props.t(props.group.label) })} onOpenChange={(event) => open.set(event.open)}>
-            <Text class="text-xs text-muted-foreground">{props.t("calibration-proportions-ratios_desc")}</Text>
+            <Text class="text-(length:--type-xs) text-muted-foreground">{props.t("calibration-proportions-ratios_desc")}</Text>
             <Each of={measurements()} key={(row) => row.bone}>
               {(row) => (
                 <ProportionStepperRow
@@ -333,7 +333,7 @@ export function BodyProportionsManualPage(props: BodyProportionsManualPageProps)
           </View>
           <CalibrationError message={action.error()} />
           <If when={!props.onChangeProportions}>
-            <Text class="text-xs text-muted-foreground">{t("calibration-proportions-editing_unavailable")}</Text>
+            <Text class="text-(length:--type-xs) text-muted-foreground">{t("calibration-proportions-editing_unavailable")}</Text>
           </If>
         </View>
 
@@ -365,7 +365,7 @@ export function BodyProportionsManualPage(props: BodyProportionsManualPageProps)
               onPress={() => { void runFullReset(); }}
             />
             <View class="min-h-12 items-center justify-center rounded-lg bg-secondary/80 px-4 py-2">
-              <Text style={{ numberOfLines: 1 }} class="text-base font-bold tabular-nums text-foreground">{heightReadout()}</Text>
+              <Text style={{ numberOfLines: 1 }} class="text-(length:--type-base) font-bold tabular-nums text-foreground">{heightReadout()}</Text>
             </View>
           </View>
           <View class="min-h-0 flex-1">{typeof props.skeletonSlot === "function" ? props.skeletonSlot() : props.skeletonSlot}</View>

@@ -99,9 +99,9 @@ function AssignmentRow(props: AssignmentRowProps) {
             <Icon name="tracker" size={16} tone="primary" />
           </View>
           <View class="min-w-0 flex-1 gap-0.5">
-            <Text class="truncate text-sm font-semibold text-foreground">{names().primary}</Text>
+            <Text class="truncate text-(length:--type-sm) font-semibold text-foreground">{names().primary}</Text>
             <If when={names().secondary}>
-              {(sub) => <Text class="truncate text-xs text-muted-foreground">{sub()}</Text>}
+              {(sub) => <Text class="truncate text-(length:--type-xs) text-muted-foreground">{sub()}</Text>}
             </If>
           </View>
         </View>
@@ -470,10 +470,10 @@ export function BodyAssignmentPage(props: BodyAssignmentPageProps) {
         <View class="size-14 items-center justify-center rounded-full bg-secondary">
           <Icon name="tracker" size={28} tone="muted-foreground" />
         </View>
-        <Text role="header" class="text-center text-base font-semibold text-foreground">
+        <Text role="header" class="text-center text-(length:--type-base) font-semibold text-foreground">
           {t("onboarding-assign_trackers-no_trackers-title")}
         </Text>
-        <Text class="text-center text-sm text-muted-foreground">
+        <Text class="text-center text-(length:--type-sm) text-muted-foreground">
           {t("onboarding-assign_trackers-no_trackers-description")}
         </Text>
         <Button
@@ -491,10 +491,10 @@ export function BodyAssignmentPage(props: BodyAssignmentPageProps) {
           <View class="size-14 items-center justify-center rounded-full bg-success/20">
             <Icon name="check" size={28} tone="success" />
           </View>
-          <Text role="header" class="text-center text-base font-semibold text-success">
+          <Text role="header" class="text-center text-(length:--type-base) font-semibold text-success">
             {t("onboarding-assign_trackers-all_assigned-title")}
           </Text>
-          <Text class="text-center text-sm text-muted-foreground">
+          <Text class="text-center text-(length:--type-sm) text-muted-foreground">
             {t("onboarding-assign_trackers-all_assigned-description")}
           </Text>
         </View>
@@ -515,7 +515,7 @@ export function BodyAssignmentPage(props: BodyAssignmentPageProps) {
                       <View class="size-6 shrink-0 items-center justify-center rounded-full bg-primary/20">
                         <Icon name="usb" size={14} tone="primary" />
                       </View>
-                      <Text class="truncate text-xs font-semibold text-foreground">
+                      <Text class="truncate text-(length:--type-xs) font-semibold text-foreground">
                         {groupTitle(group().id)}
                       </Text>
                     </View>
@@ -544,11 +544,11 @@ export function BodyAssignmentPage(props: BodyAssignmentPageProps) {
     <View class="w-72 xl:w-80 min-h-0 shrink-0 border-r border-border flex-col" ref={unassignZoneRef}>
       <View class="shrink-0 gap-2.5 p-4 pb-2">
         <View class="gap-1">
-          <Text role="header" class="text-xl font-bold text-foreground">{t("onboarding-assign_trackers-title")}</Text>
-          <Text class="text-sm text-muted-foreground">{t("onboarding-assign_trackers-description")}</Text>
+          <Text role="header" class="text-(length:--type-xl) font-bold text-foreground">{t("onboarding-assign_trackers-title")}</Text>
+          <Text class="text-(length:--type-sm) text-muted-foreground">{t("onboarding-assign_trackers-description")}</Text>
         </View>
         <View class="flex-row items-center gap-2.5">
-          <Text class="shrink-0 text-xs text-muted-foreground">
+          <Text class="shrink-0 text-(length:--type-xs) text-muted-foreground">
             {t("onboarding-assign_trackers-assigned", { assigned: sections().assigned.length, trackers: total() })}
           </Text>
           <View class="flex-1">
@@ -565,7 +565,7 @@ export function BodyAssignmentPage(props: BodyAssignmentPageProps) {
         <If when={pendingTracker()}>
           {(tracker) => (
             <View class="flex-row items-center justify-between gap-2 rounded-lg border border-ring/60 bg-primary/15 px-2.5 py-1.5">
-              <Text class="min-w-0 flex-1 text-xs text-foreground">
+              <Text class="min-w-0 flex-1 text-(length:--type-xs) text-foreground">
                 {t("onboarding-assign_trackers-mobile-choose_spot", {
                   tracker: resolveTrackerLabel(tracker(), props.trackerDetails).primary,
                 })}
@@ -575,10 +575,10 @@ export function BodyAssignmentPage(props: BodyAssignmentPageProps) {
           )}
         </If>
         <If when={notice()}>
-          {(message) => <Text class="text-xs text-success">{message()}</Text>}
+          {(message) => <Text class="text-(length:--type-xs) text-success">{message()}</Text>}
         </If>
         <If when={error()}>
-          {(message) => <Text class="text-xs text-destructive" accessibilityLiveRegion="assertive">{message()}</Text>}
+          {(message) => <Text class="text-(length:--type-xs) text-destructive" accessibilityLiveRegion="assertive">{message()}</Text>}
         </If>
       </View>
       <Scroll class="min-h-0 flex-1" contentClass="flex-1 px-4 py-2">
@@ -589,7 +589,7 @@ export function BodyAssignmentPage(props: BodyAssignmentPageProps) {
           <View class="shrink-0 p-3 pt-1">
             <View class="flex-row items-start gap-2 rounded-lg border border-warning/50 bg-warning/15 px-3 py-2">
               <Icon name="alert-triangle" size={16} tone="warning" />
-              <Text class="min-w-0 flex-1 text-xs text-foreground">{summary()}</Text>
+              <Text class="min-w-0 flex-1 text-(length:--type-xs) text-foreground">{summary()}</Text>
             </View>
           </View>
         )}
@@ -627,18 +627,18 @@ export function BodyAssignmentPage(props: BodyAssignmentPageProps) {
       <If when={!wide()}>
         <View class="shrink-0 gap-2 border-b border-border p-4">
           <View class="flex-row flex-wrap items-center justify-between gap-2">
-            <Text role="header" class="text-xl font-bold text-foreground">{t("onboarding-assign_trackers-title")}</Text>
+            <Text role="header" class="text-(length:--type-xl) font-bold text-foreground">{t("onboarding-assign_trackers-title")}</Text>
             <Switch checked={showAll()} onChange={(event) => showAll.set(event.checked)} label={t("onboarding-assign_trackers-show_all-short")} />
           </View>
-          <Text class="text-sm text-muted-foreground">{t("onboarding-assign_trackers-description")}</Text>
+          <Text class="text-(length:--type-sm) text-muted-foreground">{t("onboarding-assign_trackers-description")}</Text>
           <If when={total() > 0}>
             <Progress value={sections().assigned.length / total() * 100}>
-              <Text class="text-xs text-muted-foreground">
+              <Text class="text-(length:--type-xs) text-muted-foreground">
                 {t("onboarding-assign_trackers-assigned", { assigned: sections().assigned.length, trackers: total() })}
               </Text>
             </Progress>
           </If>
-          <If when={error()}>{(message) => <Text class="text-xs text-destructive" accessibilityLiveRegion="assertive">{message()}</Text>}</If>
+          <If when={error()}>{(message) => <Text class="text-(length:--type-xs) text-destructive" accessibilityLiveRegion="assertive">{message()}</Text>}</If>
         </View>
       </If>
       <View class={wide() ? "flex-1 min-h-0 flex-row" : "flex-1 min-h-0"}>
@@ -710,11 +710,11 @@ export function BodyAssignmentPage(props: BodyAssignmentPageProps) {
           {(bone) => (
             <View class="gap-4">
               <View class="items-center gap-1.5">
-                <Text role="header" class="text-lg font-bold text-foreground">
+                <Text role="header" class="text-(length:--type-lg) font-bold text-foreground">
                   {t("onboarding-assign_trackers-tap_modal-title")}
                 </Text>
-                <Text class="text-base font-semibold text-primary">{boneLabel(t, bone())}</Text>
-                <Text class="text-center text-xs text-muted-foreground">
+                <Text class="text-(length:--type-base) font-semibold text-primary">{boneLabel(t, bone())}</Text>
+                <Text class="text-center text-(length:--type-xs) text-muted-foreground">
                   {t("onboarding-assign_trackers-tap_modal-description")}
                 </Text>
               </View>
@@ -755,11 +755,11 @@ export function BodyAssignmentPage(props: BodyAssignmentPageProps) {
               <Icon name="tracker" size={16} tone="primary" />
             </View>
             <View class="min-w-0 flex-1">
-              <Text class="truncate text-sm font-semibold leading-tight text-foreground">
+              <Text class="truncate text-(length:--type-sm) font-semibold leading-tight text-foreground">
                 {dragLabel()?.primary ?? ""}
               </Text>
               <If when={dragLabel()?.secondary}>
-                {(sub) => <Text class="truncate text-xs leading-tight text-muted-foreground">{sub()}</Text>}
+                {(sub) => <Text class="truncate text-(length:--type-xs) leading-tight text-muted-foreground">{sub()}</Text>}
               </If>
             </View>
           </View>

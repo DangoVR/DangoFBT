@@ -66,7 +66,7 @@ export function ChecklistFixButton(props: {
             busy={busy()}
             onPress={fix}
           />
-          <If when={error()}>{(message) => <Text class="text-sm text-destructive">{message()}</Text>}</If>
+          <If when={error()}>{(message) => <Text class="text-(length:--type-sm) text-destructive">{message()}</Text>}</If>
         </View>
       )}
     </If>
@@ -116,13 +116,13 @@ export function ChecklistStepCard(props: ChecklistStepCardProps) {
         />
       </View>
       <RichLocalizedText
-        class="text-sm text-muted-foreground"
+        class="text-(length:--type-sm) text-muted-foreground"
         spans={props.store.tRich(props.row.step.description, props.row.step.descriptionArgs)}
         externalLinks={checklistLinks}
       />
       <If when={actionable()}>
         <Each of={props.row.step.instructions ?? []}>
-          {(key) => <RichLocalizedText class="text-sm text-muted-foreground" spans={props.store.tRich(key())} />}
+          {(key) => <RichLocalizedText class="text-(length:--type-sm) text-muted-foreground" spans={props.store.tRich(key())} />}
         </Each>
       </If>
       <If when={actionable() || props.row.step.ignorable}>
@@ -161,7 +161,7 @@ export function ChecklistStepCard(props: ChecklistStepCardProps) {
           </If>
         </View>
       </If>
-      <If when={error()}>{(message) => <Text class="text-sm text-destructive">{message()}</Text>}</If>
+      <If when={error()}>{(message) => <Text class="text-(length:--type-sm) text-destructive">{message()}</Text>}</If>
     </Card>
   );
 }

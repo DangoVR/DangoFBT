@@ -177,10 +177,36 @@ export function gapDurationColor(durationMs: number): string {
   return `hsl(${Math.round(360 - 50 * t)}, 85%, 48%)`;
 }
 
-/** Applies the selected palette and font to app tokens and native chrome. */
-export function applySlimeTheme(themeId: SlimeThemeId, options?: { font?: SlimeFontId }) {
+export const BASE_TYPE_SCALE = {
+  "type-xs": 12,
+  "type-sm": 14,
+  "type-base": 16,
+  "type-lg": 18,
+  "type-xl": 20,
+  "type-2xl": 24,
+} as const;
+
+export function scaledTypeTokens(uiScalePercent?: number): Record<string, string> {
+  const clamped = Number.isFinite(uiScalePercent) ? Math.min(150, Math.max(80, uiScalePercent!)) : 100;
+  const factor = clamped / 100;
+  const out: Record<string, string> = {};
+  for (const [token, basePx] of Object.entries(BASE_TYPE_SCALE)) {
+    const px = Math.round(basePx * factor * 2) / 2;
+    out[token] = `${px}px`;
+  }
+  return out;
+}
+
+/** Applies the selected palette, font, and text scale to app tokens and native chrome. */
+export function applySlimeTheme(
+  themeId: SlimeThemeId,
+  options?: { font?: SlimeFontId; uiScalePercent?: number },
+) {
   const preset = SLIMEVR_THEMES[themeId];
-  const theme: Record<string, string | number> = { ...defaultTheme.cssVars.theme };
+  const theme: Record<string, string | number> = {
+    ...defaultTheme.cssVars.theme,
+    ...scaledTypeTokens(options?.uiScalePercent),
+  };
   const family = SLIMEVR_FONTS[options?.font ?? "poppins"];
   if (family === undefined) delete theme["font-sans"];
   else theme["font-sans"] = family;

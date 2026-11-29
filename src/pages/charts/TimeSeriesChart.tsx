@@ -173,7 +173,7 @@ export function TimeSeriesChart(props: TimeSeriesChartProps) {
   return (
     <Card class="min-w-0 gap-2">
       <View class="flex-row flex-wrap items-center justify-between gap-2">
-        <CardTitle class="text-sm font-semibold">{props.title}</CardTitle>
+        <CardTitle class="text-(length:--type-sm) font-semibold">{props.title}</CardTitle>
         <View class="flex-row items-center gap-3">
           <If when={props.headerLegend}>
             <View class="flex-row items-center gap-2.5">
@@ -184,7 +184,7 @@ export function TimeSeriesChart(props: TimeSeriesChartProps) {
                       class="size-2 rounded-full"
                       style={{ backgroundColor: series().strokeColor ?? token(series().color) }}
                     />
-                    <Text class="text-xs font-medium text-muted-foreground">{series().label}</Text>
+                    <Text class="text-(length:--type-xs) font-medium text-muted-foreground">{series().label}</Text>
                   </View>
                 )}
               </Each>
@@ -200,9 +200,9 @@ export function TimeSeriesChart(props: TimeSeriesChartProps) {
       </View>
       <View class="flex-row gap-1.5">
         <View class={`${plotHeight()} w-14 items-end justify-between`}>
-          <Text class="text-xs tabular-nums text-muted-foreground">{tick(bounds()[1], props.leftUnit)}</Text>
-          <Text class="text-xs tabular-nums text-muted-foreground">{tick((bounds()[0] + bounds()[1]) / 2, props.leftUnit)}</Text>
-          <Text class="text-xs tabular-nums text-muted-foreground">{tick(bounds()[0], props.leftUnit)}</Text>
+          <Text class="text-(length:--type-xs) tabular-nums text-muted-foreground">{tick(bounds()[1], props.leftUnit)}</Text>
+          <Text class="text-(length:--type-xs) tabular-nums text-muted-foreground">{tick((bounds()[0] + bounds()[1]) / 2, props.leftUnit)}</Text>
+          <Text class="text-(length:--type-xs) tabular-nums text-muted-foreground">{tick(bounds()[0], props.leftUnit)}</Text>
         </View>
         <View class="min-w-0 flex-1 gap-1">
           <Canvas
@@ -310,25 +310,25 @@ export function TimeSeriesChart(props: TimeSeriesChartProps) {
             }}
           />
           <View class="flex-row justify-between px-1">
-            <Text class="text-xs tabular-nums text-muted-foreground">{formatTimeTick(windowSec() * 0.7)}</Text>
-            <Text class="text-xs tabular-nums text-muted-foreground">{formatTimeTick(windowSec() * 0.2)}</Text>
+            <Text class="text-(length:--type-xs) tabular-nums text-muted-foreground">{formatTimeTick(windowSec() * 0.7)}</Text>
+            <Text class="text-(length:--type-xs) tabular-nums text-muted-foreground">{formatTimeTick(windowSec() * 0.2)}</Text>
           </View>
         </View>
         <If when={rightBounds()}>
           {(range) => (
             <View class={`${plotHeight()} w-12 justify-between`}>
-              <Text class="text-xs tabular-nums text-muted-foreground">{tick(range()[1], props.rightUnit)}</Text>
-              <Text class="text-xs tabular-nums text-muted-foreground">{tick((range()[0] + range()[1]) / 2, props.rightUnit)}</Text>
-              <Text class="text-xs tabular-nums text-muted-foreground">{tick(range()[0], props.rightUnit)}</Text>
+              <Text class="text-(length:--type-xs) tabular-nums text-muted-foreground">{tick(range()[1], props.rightUnit)}</Text>
+              <Text class="text-(length:--type-xs) tabular-nums text-muted-foreground">{tick((range()[0] + range()[1]) / 2, props.rightUnit)}</Text>
+              <Text class="text-(length:--type-xs) tabular-nums text-muted-foreground">{tick(range()[0], props.rightUnit)}</Text>
             </View>
           )}
         </If>
       </View>
       <If when={!props.hideFooterLegend}>
-        <If when={hasSamples()} else={<Text class="text-xs text-muted-foreground">{props.emptyLabel ?? (props.t ? props.t("charts-no_samples") : "No samples in this window")}</Text>}>
+        <If when={hasSamples()} else={<Text class="text-(length:--type-xs) text-muted-foreground">{props.emptyLabel ?? (props.t ? props.t("charts-no_samples") : "No samples in this window")}</Text>}>
           <If when={cursor() !== null}>
             <View class="flex-row flex-wrap items-center gap-x-4 gap-y-1 rounded-md bg-muted/60 px-2.5 py-1.5">
-              <Text class="text-xs tabular-nums text-muted-foreground">
+              <Text class="text-(length:--type-xs) tabular-nums text-muted-foreground">
                 {props.t
                   ? props.t("charts-seconds_ago", { seconds: ((1 - cursor()!) * windowSec()).toFixed(1) })
                   : `${((1 - cursor()!) * windowSec()).toFixed(1)} s ago`}
@@ -345,7 +345,7 @@ export function TimeSeriesChart(props: TimeSeriesChartProps) {
                   return (
                     <View class="flex-row items-center gap-1">
                       <View class="size-2 rounded-full" style={{ backgroundColor: series().strokeColor ?? token(series().color) }} />
-                      <Text class="text-xs tabular-nums text-card-foreground">{series().label}: {value()}</Text>
+                      <Text class="text-(length:--type-xs) tabular-nums text-card-foreground">{series().label}: {value()}</Text>
                     </View>
                   );
                 }}

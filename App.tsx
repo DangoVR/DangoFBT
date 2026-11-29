@@ -46,6 +46,7 @@ import { DongleDiagnosticScopes, TrackerDiagnosticScopes } from "./src/pages/cha
 import { createNativeSettingsBackend, HomeSettings, SettingsRouter } from "./src/pages/settings";
 import { createLiveFirmwareBackend, FirmwareToolPage, FirmwareUpdatePage } from "./src/pages/firmware";
 import { applySlimeTheme } from "./src/themes/presets";
+import { dispatchGamepadAction, isGamepadAction } from "./src/lib/gamepadNav";
 import "./src/themes/fonts";
 
 /**
@@ -278,6 +279,7 @@ export function App(props: AppProps) {
         serialStop: () => nativeHandle.session.serialStop(),
         openConfigDirectory: () => nativeHandle.session.openConfigDirectory(),
         readRawConfig: () => nativeHandle.session.readRawConfig(),
+        resetSettings: (scope) => nativeHandle.session.resetSettings(scope),
         getUserProportions: () => nativeHandle.session.getUserProportions(),
         setUserHeight: (standingHeightMetres, epoch) =>
           nativeHandle.session.setUserHeight(standingHeightMetres, epoch),
@@ -573,8 +575,58 @@ export function App(props: AppProps) {
   let manualViewportRef: NativeComponentRef | undefined;
 
   effect(() => {
-    applySlimeTheme(store.themeId(), { font: settings?.values?.()?.font });
+    applySlimeTheme(store.themeId(), {
+      font: settings?.values?.()?.font,
+      uiScalePercent: settings?.values?.()?.uiScalePercent,
+    });
   });
+
+  if (nativeHandle) {
+    const primaryRoutes: readonly RouteId[] = [
+      "/",
+      "/onboarding/trackers-assign",
+      "/onboarding/mounting/choose",
+      "/onboarding/body-proportions/scaled",
+      "/onboarding/add-trackers",
+      "/settings",
+    ];
+    let gamepadBusy = false;
+    effect(() => {
+      const focused = mainWindow?.state()?.focused !== false;
+      if (!windowVisible() || !focused || shortcutRecording()) return;
+      const timer = setInterval(() => {
+        if (gamepadBusy) return;
+        const actions = nativeHandle.session.pollGamepadActions();
+        if (actions.length === 0) return;
+        gamepadBusy = true;
+        void (async () => {
+          try {
+            for (const raw of actions) {
+              if (!isGamepadAction(raw)) continue;
+              await dispatchGamepadAction(raw, {
+                onBack: () => {
+                  if (!router.goBack() && router.route() !== "/") router.navigate("/");
+                },
+                onCycleSection: (delta) => {
+                  const cur = router.route();
+                  const curIdx = primaryRoutes.findIndex((route) =>
+                    route === "/" ? cur === "/" : cur.startsWith(route.replace(/\/choose$|\/scaled$/, "/")),
+                  );
+                  const base = curIdx >= 0 ? curIdx : 0;
+                  const next = (base + delta + primaryRoutes.length) % primaryRoutes.length;
+                  const target = primaryRoutes[next];
+                  router.navigate(target, target.startsWith("/onboarding/") ? { alonePage: true } : undefined);
+                },
+              });
+            }
+          } finally {
+            gamepadBusy = false;
+          }
+        })();
+      }, 50);
+      return () => clearInterval(timer);
+    });
+  }
   cleanup(() => {
     if (ownedAudio) audio.dispose();
     store.dispose();
@@ -762,6 +814,7 @@ export function App(props: AppProps) {
           store={store}
           router={router}
           settings={settings}
+          onPreviewResetSound={() => audio.playResetEnd("full")}
           stayAlignedSlot={() => (
             <StayAlignedPage
               store={store}
@@ -871,7 +924,7 @@ export function App(props: AppProps) {
   };
 
   return (
-    <View class="min-h-0 flex-1">
+    <View class="min-h-0 flex-1 text-(length:--type-sm)">
       <MainLayout
         store={store}
         router={router}

@@ -74,7 +74,7 @@ export function createSettingsForm(props: SettingsFormProps): SettingsForm {
 export function SettingsSectionDivider(props: { title: string }) {
   return (
     <View class="flex-row items-center gap-3 pt-1">
-      <Text class="text-xs font-bold uppercase tracking-wider text-muted-foreground">{props.title}</Text>
+      <Text class="text-(length:--type-xs) font-bold uppercase tracking-wider text-muted-foreground">{props.title}</Text>
       <View class="h-px flex-1 bg-border" />
     </View>
   );
@@ -99,7 +99,7 @@ export function SettingsGroup(props: {
             {(title) => <SettingsSectionDivider title={title()} />}
           </If>
           <If when={props.description}>
-            {(desc) => <Text class="max-w-3xl text-xs leading-relaxed text-muted-foreground">{desc()}</Text>}
+            {(desc) => <Text class="max-w-3xl text-(length:--type-xs) leading-relaxed text-muted-foreground">{desc()}</Text>}
           </If>
           {props.details}
         </View>
@@ -115,7 +115,7 @@ export function SettingsGroup(props: {
 export function SettingsAdvancedBox(props: { title: string; children?: JSX.Element }) {
   return (
     <View class="mt-2 min-w-0 gap-4 rounded-xl border border-border px-4 pb-4 pt-3">
-      <Text class="text-xs font-bold uppercase tracking-wider text-muted-foreground">{props.title}</Text>
+      <Text class="text-(length:--type-xs) font-bold uppercase tracking-wider text-muted-foreground">{props.title}</Text>
       {props.children}
     </View>
   );
@@ -144,9 +144,9 @@ export function SettingsStatusPill(props: { label: string; tone: StatusPillTone 
     }
   };
   return (
-    <View class={`h-6 shrink-0 flex-row items-center justify-center gap-1.5 rounded-full px-2.5 py-0 ${bgClass()}`}>
+    <View class={`min-h-6 shrink-0 flex-row items-center justify-center gap-1.5 rounded-full px-2.5 py-0.5 ${bgClass()}`}>
       <View class={`size-2 shrink-0 rounded-full ${dotClass()}`} />
-      <Text style={{ numberOfLines: 1, textAlignVertical: "center" }} class="truncate text-xs font-medium leading-4 text-foreground">
+      <Text style={{ numberOfLines: 1, textAlignVertical: "center" }} class="truncate text-(length:--type-xs) font-medium leading-tight text-foreground">
         {props.label}
       </Text>
     </View>
@@ -187,9 +187,9 @@ export function SettingsField(props: {
         <View class="min-w-44 flex-1 flex-row items-start gap-2.5">
           {props.resetControl}
           <View class="min-w-0 flex-1 gap-0.5">
-            <Text class="text-sm font-semibold text-foreground">{props.label}</Text>
+            <Text class="text-(length:--type-sm) font-semibold text-foreground">{props.label}</Text>
             <If when={props.description}>
-              {(desc) => <Text class="text-xs leading-relaxed text-muted-foreground">{desc()}</Text>}
+              {(desc) => <Text class="text-(length:--type-xs) leading-relaxed text-muted-foreground">{desc()}</Text>}
             </If>
             {props.details}
           </View>
@@ -206,7 +206,7 @@ export function SettingsField(props: {
 }
 
 export function SettingsError(props: { message: string | null }) {
-  return <If when={props.message}><Text class="px-1 text-sm text-destructive" accessibilityLiveRegion="polite">{props.message}</Text></If>;
+  return <If when={props.message}><Text class="px-1 text-(length:--type-sm) text-destructive" accessibilityLiveRegion="polite">{props.message}</Text></If>;
 }
 
 /**
@@ -321,7 +321,7 @@ export function SettingNumber(props: {
             disabled={isDisabled() || (current() ?? props.min) <= props.min + 1e-6}
             onPress={() => nudge(-step())}
           />
-          <Text class="flex-1 text-center text-sm font-medium tabular-nums text-foreground">{formattedDisplay()}</Text>
+          <Text class="flex-1 text-center text-(length:--type-sm) font-medium tabular-nums text-foreground">{formattedDisplay()}</Text>
           <Button
             size="sm" variant="ghost" icon="plus" class="w-9"
             accessibilityLabel={`${props.label} +`}

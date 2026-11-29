@@ -128,7 +128,7 @@ export function PoseRecorderDialog(props: PoseRecorderDialogProps) {
       closeOnBackdropPress={false}
       onCancel={dismiss}
     >
-      <Text role="header" class="text-xl font-semibold text-popover-foreground">
+      <Text role="header" class="text-(length:--type-xl) font-semibold text-popover-foreground">
         {props.store.t("settings-stay_aligned-recorder-step-record")}
       </Text>
       <Scroll class="min-h-0">
@@ -136,11 +136,11 @@ export function PoseRecorderDialog(props: PoseRecorderDialogProps) {
           <Image src={poses[props.pose].image} class="h-40 w-full object-contain" accessible={false} />
           <Text role="header" class="font-semibold text-popover-foreground">{props.store.t(poses[props.pose].key)}</Text>
           <Text class="text-popover-foreground">{props.store.t(`${poses[props.pose].key}-description`)}</Text>
-          <Text class="text-sm text-muted-foreground">{props.store.t("settings-stay_aligned-recorder-arms")}</Text>
+          <Text class="text-(length:--type-sm) text-muted-foreground">{props.store.t("settings-stay_aligned-recorder-arms")}</Text>
           <If when={running()} else={
             <View class="gap-1">
-              <Text class="text-sm text-muted-foreground">{props.store.t("settings-stay_aligned-recorder-record-step-0")}</Text>
-              <Text class="text-sm text-muted-foreground">{props.store.t("settings-stay_aligned-recorder-record-step-1")}</Text>
+              <Text class="text-(length:--type-sm) text-muted-foreground">{props.store.t("settings-stay_aligned-recorder-record-step-0")}</Text>
+              <Text class="text-(length:--type-sm) text-muted-foreground">{props.store.t("settings-stay_aligned-recorder-record-step-1")}</Text>
             </View>
           }>
             <Progress
@@ -157,11 +157,11 @@ export function PoseRecorderDialog(props: PoseRecorderDialogProps) {
             </Progress>
           </If>
           <If when={(props.missingParts?.().length ?? 0) > 0}>
-            <Text class="text-xs text-warning">{props.store.t("settings-stay_aligned-recorder-live-missing")}</Text>
+            <Text class="text-(length:--type-xs) text-warning">{props.store.t("settings-stay_aligned-recorder-live-missing")}</Text>
           </If>
           <If when={running() && props.detectedPose?.()}>
             {(detected) => (
-              <Text class="text-xs text-muted-foreground">
+              <Text class="text-(length:--type-xs) text-muted-foreground">
                 {props.store.t("settings-stay_aligned-recorder-live-detected", {
                   position: props.store.t(
                     detected() === "Standing" ? "settings-stay_aligned-position-standing"
@@ -174,13 +174,13 @@ export function PoseRecorderDialog(props: PoseRecorderDialogProps) {
             )}
           </If>
           <If when={!ready()}>
-            <Text class="text-sm text-muted-foreground">{props.store.t("settings-stay_aligned-recorder-unavailable")}</Text>
+            <Text class="text-(length:--type-sm) text-muted-foreground">{props.store.t("settings-stay_aligned-recorder-unavailable")}</Text>
           </If>
           <If when={props.recording?.()?.phase === "running" && !running() && !busy()}>
-            <Text class="text-sm text-muted-foreground">{props.store.t("settings-stay_aligned-recorder-already_running")}</Text>
+            <Text class="text-(length:--type-sm) text-muted-foreground">{props.store.t("settings-stay_aligned-recorder-already_running")}</Text>
           </If>
           <If when={commandError() ?? failure()}>
-            {(error) => <Text class="text-sm text-destructive">{error()}</Text>}
+            {(error) => <Text class="text-(length:--type-sm) text-destructive">{error()}</Text>}
           </If>
         </View>
       </Scroll>
