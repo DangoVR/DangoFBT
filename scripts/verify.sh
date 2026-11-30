@@ -1,0 +1,84 @@
+#!/usr/bin/env bash
+# Runs the verification suite on macOS or Linux.
+#
+#   scripts/verify.sh              core Rust: check, clippy, tests (workspace, host hid+serial, native)
+#   scripts/verify.sh --nsh        + nsh check and headless nsh test (isolated config dir)
+#   scripts/verify.sh --package    + nsh package for the host platform (macOS .app / Linux)
+#   scripts/verify.sh --fmt        + cargo fmt --check (the tree is not yet fmt-clean)
+#
+# Flags combine. Uses rust-toolchain.toml via rustup; put ~/.cargo/bin ahead of
+# any Homebrew/distro rustc on PATH.
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+
+run_nsh=0 run_package=0 run_fmt=0
+for arg in "$@"; do
+  case "$arg" in
+    --nsh) run_nsh=1 ;;
+    --package) run_nsh=1 run_package=1 ;;
+    --fmt) run_fmt=1 ;;
+    -h | --help) sed -n '2,10p' "$0"; exit 0 ;;
+    *) echo "unknown flag: $arg" >&2; exit 2 ;;
+  esac
+done
+
+step() { printf '\n\033[1m== %s\033[0m\n' "$*"; }
+
+rustc_path="$(command -v rustc || true)"
+case "$rustc_path" in
+  "$HOME/.cargo/bin/rustc") ;;
+  *) echo "warning: rustc resolves to '${rustc_path:-nothing}', not rustup's ~/.cargo/bin/rustc;" \
+       "rust-toolchain.toml will be ignored" >&2 ;;
+esac
+step "toolchain: $(rustc --version)"
+
+step "cargo check --workspace --all-targets"
+cargo check --workspace --all-targets
+
+step "cargo clippy --workspace --all-targets -D warnings"
+cargo clippy --workspace --all-targets -- -D warnings
+
+step "cargo clippy ext/slimevr-native -D warnings"
+cargo clippy --manifest-path ext/slimevr-native/Cargo.toml --all-targets -- -D warnings
+
+step "cargo test --workspace"
+cargo test --workspace
+
+step "cargo test -p slimevr-host --features hid,serial"
+cargo test -p slimevr-host --features hid,serial
+
+step "cargo test ext/slimevr-native"
+cargo test --manifest-path ext/slimevr-native/Cargo.toml
+
+if [ "$run_fmt" = 1 ]; then
+  step "cargo fmt --check"
+  cargo fmt --all --check
+  cargo fmt --manifest-path ext/slimevr-native/Cargo.toml --check
+fi
+
+if [ "$run_nsh" = 1 ]; then
+  command -v nsh > /dev/null || { echo "nsh not on PATH" >&2; exit 1; }
+  step "nsh check . ($(nsh --version))"
+  nsh check .
+
+  # SLIMEVR_CONFIG_DIR keeps the live ~/.config/slimevr-rust ui_preferences.json
+  # out of the headless run.
+  config_dir="$(mktemp -d "${TMPDIR:-/tmp}/slimevr-verify.XXXXXX")"
+  trap 'rm -rf "$config_dir"' EXIT
+  step "nsh test . (config: $config_dir)"
+  SLIMEVR_CONFIG_DIR="$config_dir" SLIMEVR_DISABLE_IPC=1 SLIMEVR_DISABLE_HID=1 \
+    SLIMEVR_UDP_PORT=0 SLIMEVR_BIND_LOOPBACK=1 nsh test .
+fi
+
+if [ "$run_package" = 1 ]; then
+  case "$(uname -s)" in
+    Darwin) target=macos ;;
+    Linux) target=linux ;;
+    *) echo "no nsh package target for $(uname -s); use the Windows mirror flow" >&2; exit 1 ;;
+  esac
+  step "nsh package . --target $target"
+  nsh package . --target "$target"
+fi
+
+step "all requested checks passed"

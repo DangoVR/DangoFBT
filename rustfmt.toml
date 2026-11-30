@@ -1,0 +1,4 @@
+# Pin the edition so standalone `rustfmt` (pre-commit hook, editors) formats
+# identically to `cargo fmt`, which reads it from `Cargo.toml`.
+edition = "2024"
+style_edition = "2024"
