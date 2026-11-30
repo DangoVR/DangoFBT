@@ -5,7 +5,7 @@ use slimevr_domain::{Bone, MonoTime, TrackerKey, TransportOrigin};
 use slimevr_state::{TrackerActionConfig, TrackerActionEntry, TrackerActionMethod};
 
 // Minimum peak-to-peak 3D linear acceleration impulse (m/s^2) counted as a tap.
-const NEEDED_ACCEL_DELTA: f32 = 4.5;
+const NEEDED_ACCEL_DELTA: f32 = 6.0;
 const NEEDED_ACCEL_DELTA_SQ: f32 = NEEDED_ACCEL_DELTA * NEEDED_ACCEL_DELTA;
 // Linear acceleration threshold (m/s^2) marking a tracker as actively moving for body-motion gating.
 const ALLOWED_BODY_ACCEL: f32 = 2.5;
@@ -468,15 +468,23 @@ mod tests {
             active_bones: active,
         };
 
-        // Normal 400ms double-tap cadence with a 5.0 m/s^2 impulse on an HID tracker.
+        // Normal 400ms double-tap cadence with a 6.5 m/s^2 impulse triggers on HID,
+        // while weaker 5.0 m/s^2 impulses remain below the 6.0 m/s^2 threshold.
         detector.on_accel(ctx, ms(0), [0.0, 0.0, 0.0], cfg);
         detector.on_accel(ctx, ms(20), [5.0, 0.0, 0.0], cfg);
         detector.on_accel(ctx, ms(90), [0.0, 0.0, 0.0], cfg);
         detector.on_accel(ctx, ms(400), [0.0, 0.0, 0.0], cfg);
         detector.on_accel(ctx, ms(420), [5.0, 0.0, 0.0], cfg);
+        assert_eq!(detector.take_due_reset(ms(700)), None);
 
-        assert_eq!(detector.take_due_reset(ms(619)), None);
-        assert_eq!(detector.take_due_reset(ms(621)), Some(TapResetKind::Yaw));
+        detector.on_accel(ctx, ms(1000), [0.0, 0.0, 0.0], cfg);
+        detector.on_accel(ctx, ms(1020), [6.5, 0.0, 0.0], cfg);
+        detector.on_accel(ctx, ms(1090), [0.0, 0.0, 0.0], cfg);
+        detector.on_accel(ctx, ms(1400), [0.0, 0.0, 0.0], cfg);
+        detector.on_accel(ctx, ms(1420), [6.5, 0.0, 0.0], cfg);
+
+        assert_eq!(detector.take_due_reset(ms(1619)), None);
+        assert_eq!(detector.take_due_reset(ms(1621)), Some(TapResetKind::Yaw));
     }
 
     #[test]
@@ -497,10 +505,10 @@ mod tests {
         };
 
         detector.on_accel(ctx, ms(0), [0.0, 0.0, 0.0], cfg);
-        detector.on_accel(ctx, ms(20), [5.2, 0.0, 0.0], cfg);
+        detector.on_accel(ctx, ms(20), [6.5, 0.0, 0.0], cfg);
         // Settle just after 60ms debounce with light residual linear accel.
         detector.on_accel(ctx, ms(85), [2.0, 0.0, 0.0], cfg);
-        detector.on_accel(ctx, ms(140), [-3.0, 0.0, 0.0], cfg);
+        detector.on_accel(ctx, ms(140), [-4.5, 0.0, 0.0], cfg);
 
         assert_eq!(detector.take_due_reset(ms(341)), Some(TapResetKind::Yaw));
     }
@@ -522,19 +530,19 @@ mod tests {
             active_bones: active,
         };
 
-        // Tap opposing a 1.5 m/s^2 baseline: magnitude change is small (1.5 -> 3.3),
-        // while 3D vector delta is 4.8 m/s^2 (> 4.5).
+        // Tap opposing a 1.5 m/s^2 baseline: magnitude change is small (1.5 -> 4.8, delta 3.3),
+        // while 3D vector delta is 6.3 m/s^2 (> 6.0).
         detector.on_accel(ctx, ms(0), [1.5, 0.0, 0.0], cfg);
-        detector.on_accel(ctx, ms(20), [-3.3, 0.0, 0.0], cfg);
+        detector.on_accel(ctx, ms(20), [-4.8, 0.0, 0.0], cfg);
         // Ringing within the 60ms debounce must not count as a second tap.
         detector.on_accel(ctx, ms(40), [0.5, 0.0, 0.0], cfg);
-        detector.on_accel(ctx, ms(55), [-3.5, 0.0, 0.0], cfg);
+        detector.on_accel(ctx, ms(55), [-4.8, 0.0, 0.0], cfg);
         assert_eq!(detector.take_due_reset(ms(500)), None);
 
         // Second tap after settling still completes the double tap within 500ms of first tap.
         detector.on_accel(ctx, ms(120), [1.5, 0.0, 0.0], cfg);
         detector.on_accel(ctx, ms(200), [1.5, 0.0, 0.0], cfg);
-        detector.on_accel(ctx, ms(220), [-3.3, 0.0, 0.0], cfg);
+        detector.on_accel(ctx, ms(220), [-4.8, 0.0, 0.0], cfg);
         assert_eq!(detector.take_due_reset(ms(421)), Some(TapResetKind::Yaw));
     }
 
@@ -575,10 +583,10 @@ mod tests {
         // after >150ms its stale state no longer blocks chest taps.
         detector.on_accel(hip_ctx, ms(0), [5.0, 0.0, 0.0], cfg);
         detector.on_accel(chest_ctx, ms(200), [0.0, 0.0, 0.0], cfg);
-        detector.on_accel(chest_ctx, ms(220), [5.5, 0.0, 0.0], cfg);
+        detector.on_accel(chest_ctx, ms(220), [6.5, 0.0, 0.0], cfg);
         detector.on_accel(chest_ctx, ms(300), [0.0, 0.0, 0.0], cfg);
         detector.on_accel(chest_ctx, ms(360), [0.0, 0.0, 0.0], cfg);
-        detector.on_accel(chest_ctx, ms(380), [5.5, 0.0, 0.0], cfg);
+        detector.on_accel(chest_ctx, ms(380), [6.5, 0.0, 0.0], cfg);
         assert_eq!(detector.take_due_reset(ms(581)), Some(TapResetKind::Yaw));
     }
 }
