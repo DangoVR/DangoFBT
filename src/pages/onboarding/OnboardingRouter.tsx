@@ -1,4 +1,4 @@
-import { computed, createMotion, Image, LayoutAnimation, platform, reduceMotion, Scroll, signal, Text, View, type JSX } from "nsh";
+import { cleanup, computed, createMotion, effect, Image, keymap, LayoutAnimation, platform, reduceMotion, Scroll, signal, Text, View, type JSX } from "nsh";
 import logo from "../../../assets/logo.svg";
 import slimeGirl from "../../../assets/images/slime-girl.webp";
 import slimes from "../../../assets/images/slimes.webp";
@@ -6,6 +6,8 @@ import regularTracker from "../../../assets/images/trackers/v1_2_slime.webp";
 import butterflyTracker from "../../../assets/images/trackers/butterfly_slime.webp";
 import foreheadTracker from "../../../assets/images/quiz/quiz_mocap-pos_forehead.webp";
 import faceTracker from "../../../assets/images/quiz/quiz_mocap-pos_face.webp";
+import { LocaleSelect } from "../../components/LocaleSelect";
+import { confirmWizardSkip } from "../../lib/confirmWizardSkip";
 import type { AppRouter, EngineStore, OnboardingRoute, Translate } from "../../store";
 import { AlertDialog, Button, Card, CardDescription, CardHeader, CardTitle, Icon, RadioGroup, type IconName } from "../../ui";
 import { OnboardingStepper } from "./OnboardingStepper";
@@ -45,6 +47,7 @@ export interface OnboardingRouterProps {
   provisionWifi?: WifiProvisioner;
   renderHandoff: (handoff: OnboardingHandoff) => JSX.Element;
   renderVrmUpload?: () => JSX.Element;
+  onLocaleChange: (locale: string) => void | Promise<void>;
   onComplete: (outcome: OnboardingOutcome) => void | Promise<void>;
 }
 
@@ -133,6 +136,7 @@ export function OnboardingRouter(props: OnboardingRouterProps) {
   const headPlacement = signal<Exclude<HeadTracker, "none">>();
   const playspace = signal<Playspace>();
   const busy = signal(false);
+  const localeMenuOpen = signal(false);
   const failure = signal<string | null>(null);
   const route = computed((): OnboardingRoute | null => {
     const current = props.router.route();
@@ -170,6 +174,15 @@ export function OnboardingRouter(props: OnboardingRouterProps) {
     playspace.set(undefined);
     navigate("/onboarding/quiz/slime-set");
   };
+  const changeLocale = async (locale: string) => {
+    if (locale === props.store.locale()) return;
+    failure.set(null);
+    try {
+      await props.onLocaleChange(locale);
+    } catch (cause) {
+      failure.set(cause instanceof Error ? cause.message : t("onboarding-save_error"));
+    }
+  };
   const complete = async (outcome: OnboardingOutcome) => {
     const current = route();
     try {
@@ -199,22 +212,17 @@ export function OnboardingRouter(props: OnboardingRouterProps) {
     busy.set(true);
     failure.set(null);
     try {
-      const choice = await AlertDialog.show({
-        title: t("onboarding-skip"),
-        description: props.store.tRich("onboarding-setup_warning").map((span) => "text" in span ? span.text : span.label).join(""),
-        actions: [
-          { id: "cancel", label: t("onboarding-setup_warning-cancel"), role: "cancel" },
-          { id: "skip", label: t("onboarding-setup_warning-skip"), role: "destructive" },
-        ],
-        closeOnEscape: true,
-      });
-      if (choice.action === "skip") await complete({ kind: "skipped" });
+      if (await confirmWizardSkip(props.store)) await complete({ kind: "skipped" });
     } catch {
       failure.set(t("onboarding-confirm_error"));
     } finally {
       busy.set(false);
     }
   };
+  effect(() => {
+    if (props.alonePage || busy() || (route() === "/onboarding/home" && localeMenuOpen())) return;
+    cleanup(keymap.bind("escape", () => { void skip(); }, { overFocused: true }));
+  });
   const moreSets = async () => {
     if (busy()) return;
     if (props.alonePage) { navigate("/"); return; }
@@ -260,7 +268,17 @@ export function OnboardingRouter(props: OnboardingRouterProps) {
           <WizardContent centered>
             <Image src={logo} class="size-24 object-contain" accessible={false} />
             <Text role="header" class="text-(length:--type-2xl) font-semibold text-foreground">{t("onboarding-home")}</Text>
-            <Button variant="primary" icon="arrow-right" label={t("onboarding-home-start")} onPress={start} />
+            <View class="max-w-full items-center gap-1">
+              <Text class="text-(length:--type-sm) text-muted-foreground">{t("settings-general-interface-lang")}</Text>
+              <LocaleSelect
+                testID="onboarding-language"
+                store={props.store}
+                disabled={busy()}
+                onOpenChange={({ open }) => localeMenuOpen.set(open)}
+                onSelect={changeLocale}
+              />
+            </View>
+            <Button testID="onboarding-start" variant="primary" icon="arrow-right" label={t("onboarding-home-start")} onPress={start} />
             <View class="w-full flex-row justify-center gap-4">
               <Image src={slimeGirl} class="h-48 flex-1 object-contain" accessible={false} />
               <Image src={slimes} class="h-48 flex-1 object-contain" accessible={false} />
@@ -407,9 +425,10 @@ export function OnboardingRouter(props: OnboardingRouterProps) {
             <View class="flex-row flex-wrap gap-3">
               <Each of={(["steamvr", "standalone"] as const)}>
                 {(choice) => (
-                  <Button label={t(`onboarding-quiz-runtime-answer-${choice()}`)} variant={runtime() === choice() ? "primary" : "secondary"} size="lg" onPress={() => {
+                  <Button label={t(`onboarding-quiz-runtime-answer-${choice()}`)} variant={runtime() === choice() ? "primary" : "secondary"} size="lg" disabled={busy()} onPress={() => {
+                    usage.set("vr-gaming");
                     runtime.set(choice());
-                    navigate("/onboarding/done");
+                    void finish();
                   }} />
                 )}
               </Each>
@@ -488,7 +507,11 @@ export function OnboardingRouter(props: OnboardingRouterProps) {
     switch (current) {
       case "/onboarding/dongle":
       case "/onboarding/connect-trackers": return moreSets;
-      case "/onboarding/quiz/mocap-pos": return () => { if (mocapReady()) navigate("/onboarding/done"); };
+      case "/onboarding/quiz/mocap-pos": return () => {
+        if (!mocapReady()) return;
+        usage.set("mocap");
+        void finish();
+      };
       case "/onboarding/trackers-assign": return props.alonePage ? () => navigate("/") : () => navigate("/onboarding/mounting/choose");
       case "/onboarding/done": return props.alonePage ? () => navigate("/") : finish;
       default: return undefined;

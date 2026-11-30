@@ -10,7 +10,7 @@ export interface MainLayoutProps extends Pick<
     | "onResetCamera" | "onToggleSkeletonMesh" | "onToggleSkeletonPreview" | "chooseBvhPath"
     | "defaultBvhDirectory"
   >,
-  Pick<TopBarProps, "localIp" | "settingsProfiles" | "userProfiles" | "updateBanner"> {
+  Pick<TopBarProps, "onWizardHome" | "localIp" | "settingsProfiles" | "userProfiles" | "updateBanner"> {
   store: EngineStore;
   router: AppRouter;
   /** The current route owns its scrolling; resizes don't remount the page. */
@@ -32,6 +32,7 @@ export function MainLayout(props: MainLayoutProps) {
         router={props.router}
         compact={compact()}
         wizardMode={wizard()}
+        onWizardHome={props.onWizardHome}
         localIp={props.localIp}
         settingsProfiles={props.settingsProfiles}
         userProfiles={props.userProfiles}

@@ -199,7 +199,7 @@ test("liveSettingsBackend exposes VRC OSC status, multi-source log origins, log 
 });
 
 test("desktop Sidebar unmounts and remounts 3D preview cleanly when eye toggle is pressed", async () => {
-  const app = await open("../../App.tsx", { width: 1280, height: 800 });
+  const app = await open("../test/fixtures/configuredApp.tsx", { width: 1280, height: 800 });
   await app.waitFor("id:checklist-toggle");
   expect(app.shows("id:sidebar-skeleton-panel")).toBe(false);
 
@@ -231,7 +231,7 @@ test("desktop Sidebar unmounts and remounts 3D preview cleanly when eye toggle i
 });
 
 test("scaled and manual body proportions viewports unmount on background and rebind Reset Camera on restore", async () => {
-  const app = await open("../../App.tsx", { width: 1280, height: 800 });
+  const app = await open("../test/fixtures/configuredApp.tsx", { width: 1280, height: 800 });
   await app.waitFor("id:nav-/onboarding/body-proportions/scaled");
   await app.press("id:nav-/onboarding/body-proportions/scaled");
   await app.waitFor("id:viewport-skeleton-scaled");

@@ -1,4 +1,5 @@
 import { batch, cleanup, computed, effect, platform, signal, Text, untracked, View, type ViewRef } from "nsh";
+import { LocaleSelect } from "../../components/LocaleSelect";
 import { CHECKLIST_STEPS } from "../../store";
 import { SLIMEVR_FONTS, type SlimeFontId } from "../../themes/fonts";
 import { applySlimeTheme, SLIMEVR_THEMES, THEME_SWATCH_GRADIENTS, type SlimeThemeId } from "../../themes/presets";
@@ -422,19 +423,10 @@ const themeList = (Object.keys(SLIMEVR_THEMES) as SlimeThemeId[]).map((id) => ({
   title: themeTitles[id],
   gradient: THEME_SWATCH_GRADIENTS[id],
 }));
-const localeNames: Readonly<Record<string, string>> = {
-  "ach-UG": "Acholi", ar: "العربية", cs: "Čeština", da: "Dansk", de: "Deutsch", el: "Ελληνικά",
-  en: "English", "en-x-owo": "OwO English", "es-419": "Español (Latinoamérica)", "es-ES": "Español (España)",
-  et: "Eesti", fi: "Suomi", fr: "Français", he: "עברית", "hr-HR": "Hrvatski", it: "Italiano",
-  ja: "日本語", ko: "한국어", lt: "Lietuvių", "nb-NO": "Norsk bokmål", nl: "Nederlands", pl: "Polski",
-  "pt-BR": "Português (Brasil)", ru: "Русский", "sv-SE": "Svenska", th: "ไทย", tr: "Türkçe",
-  uk: "Українська", vi: "Tiếng Việt", "zh-Hans": "简体中文", "zh-Hant": "繁體中文",
-};
 
 export function AppearanceSettings(props: SettingsFormProps) {
   const form = createSettingsForm(props);
   const t = props.store.t;
-  const localeOptions = computed(() => props.store.availableLocales().map((value) => ({ value, title: localeNames[value] ?? value })));
   const localFont = signal<SlimeFontId | undefined>(undefined);
   const fontOptions = computed(() => (Object.keys(SLIMEVR_FONTS) as SlimeFontId[]).map((value) => ({
     value,
@@ -533,13 +525,8 @@ export function AppearanceSettings(props: SettingsFormProps) {
       </SettingsGroup>
       <SettingsGroup title={t("settings-interface-appearance-language_group")}>
         <SettingsField label={t("settings-general-interface-lang")} description={t("settings-general-interface-lang-description")}>
-          <Select class="w-48" items={localeOptions()} value={props.store.locale()}
-            accessibilityLabel={t("settings-general-interface-lang")}
-            placeholder={t("settings-general-interface-lang-placeholder")}
-            disabled={form.pending()} onChange={({ value }) => {
-              if (value === null) return;
-              form.set("locale", value, () => props.store.setLocale(value));
-            }} />
+          <LocaleSelect store={props.store} disabled={form.pending()}
+            onSelect={(locale) => form.set("locale", locale, () => props.store.setLocale(locale))} />
         </SettingsField>
       </SettingsGroup>
       <SettingsError message={form.error()} />

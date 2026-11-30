@@ -1,5 +1,5 @@
 import { computed, Scroll, Text, View, type JSX } from "nsh";
-import { QuickSearchDialog, SETTINGS_SEARCH_DESTINATIONS } from "../../components/QuickSearchDialog";
+import { QuickSearchDialog, SETTINGS_SEARCH_DESTINATIONS, type SettingsDestinationRoute } from "../../components/QuickSearchDialog";
 import type { AppRouter, SettingsRoute, Translate } from "../../store";
 import { Button, Icon, Select, type IconName } from "../../ui";
 
@@ -74,13 +74,13 @@ export function SettingsLayout(props: SettingsLayoutProps) {
     title: props.t(entry.titleKey),
   })));
   const currentMeta = computed(() => ROUTE_META.get(props.route));
-  const navigate = (route: SettingsRoute) => props.router.navigate(route);
+  const navigate = (route: SettingsDestinationRoute) => props.router.navigate(route);
 
   return (
     <View testID="settings-layout" class={wide() ? "min-h-0 flex-1 flex-row" : "min-h-0 flex-1"}>
       <If when={wide()} else={(
         <View class="shrink-0 border-b border-border p-3">
-          <Select accessibilityLabel={props.t("settings-section-select")} items={destinations()} value={props.route}
+          <Select testID="settings-section-select" accessibilityLabel={props.t("settings-section-select")} items={destinations()} value={props.route}
             onChange={({ value }) => {
               const next = destinations().find((entry) => entry.value === value);
               if (next) navigate(next.value);

@@ -3,7 +3,7 @@ import { currentWindow, isAvailable } from "nsh/desktop";
 import logo from "../../../assets/logo.svg";
 import { QuickSearchDialog } from "../../components";
 import type { AppRouter, EngineStore } from "../../store";
-import { Button, Icon, IconButton, Popover, Sheet, Tooltip, type IconName } from "../../ui";
+import { AlertDialog, Button, Icon, IconButton, Popover, Sheet, Tooltip, type IconName } from "../../ui";
 
 const TITLEBAR_HEIGHT = 42;
 const RELEASES_URL = "https://github.com/SlimeVR/SlimeVR-Server/releases";
@@ -21,6 +21,8 @@ export interface TopBarProps {
   router: AppRouter;
   compact?: boolean;
   wizardMode?: boolean;
+  /** Records bypassing the full wizard via the desktop logo. */
+  onWizardHome?: () => void;
   /** Host LAN IPv4 shown on `/settings/*` pages for mobile/network reference. */
   localIp?: string | null;
   /** Profile names in the active session, supplied by the profile catalogue owner. */
@@ -210,6 +212,23 @@ export function TopBar(props: TopBarProps) {
   if (isAvailable) surface.set({ titleBar: { style: "hidden", height: TITLEBAR_HEIGHT } });
   const needsCaptionButtons = () => isAvailable && surface.titleBar().left === 0 && surface.titleBar().right === 0;
   const maximized = () => surface.state()?.mode === "maximized";
+  const goHome = async () => {
+    if (!props.wizardMode) {
+      props.router.navigate("/");
+      return;
+    }
+    try {
+      props.onWizardHome?.();
+    } catch {
+      await AlertDialog.show({
+        title: props.store.t("onboarding-save_error"),
+        actions: [{ id: "continue", label: props.store.t("onboarding-setup_warning-cancel"), role: "cancel" }],
+        closeOnEscape: true,
+      });
+      return;
+    }
+    props.router.navigate("/", { replace: true });
+  };
 
   return (
     <View>
@@ -224,22 +243,25 @@ export function TopBar(props: TopBarProps) {
         }}
       >
         <View class="min-w-0 flex-1 flex-row items-center gap-2">
-          <View desktop={{ windowDrag: false }}>
-            <Button
-              variant="ghost" size="sm" role="link"
-              class="min-h-0 h-8 shrink-0 items-center justify-center gap-2 px-1.5 py-0"
-              accessibilityLabel={props.store.t("navbar-home")}
-              onPress={() => props.router.navigate("/")}
-            >
-              <Image src={logo} class="size-6 shrink-0 rounded-md object-contain" accessible={false} />
-              <Text
-                style={{ numberOfLines: 1, textAlignVertical: "center" }}
-                class="self-stretch truncate text-(length:--type-sm) font-semibold leading-tight text-foreground"
+          <If when={!props.wizardMode || !props.compact}>
+            <View desktop={{ windowDrag: false }}>
+              <Button
+                testID="topbar-home"
+                variant="ghost" size="sm" role="link"
+                class="min-h-0 h-8 shrink-0 items-center justify-center gap-2 px-1.5 py-0"
+                accessibilityLabel={props.store.t("navbar-home")}
+                onPress={goHome}
               >
-                SlimeVR
-              </Text>
-            </Button>
-          </View>
+                <Image src={logo} class="size-6 shrink-0 rounded-md object-contain" accessible={false} />
+                <Text
+                  style={{ numberOfLines: 1, textAlignVertical: "center" }}
+                  class="self-stretch truncate text-(length:--type-sm) font-semibold leading-tight text-foreground"
+                >
+                  SlimeVR
+                </Text>
+              </Button>
+            </View>
+          </If>
           <If when={!props.compact && !props.wizardMode}>
             <View desktop={{ windowDrag: false }}>
               <Button

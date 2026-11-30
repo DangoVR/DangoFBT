@@ -33,7 +33,7 @@ export function OnboardingStepper(props: OnboardingStepperProps) {
           </If>
           <View class="flex-1" />
           <If when={props.skip !== undefined}>
-            <Button variant="ghost" label={props.t("onboarding-skip")} onPress={props.skip} disabled={props.busy} />
+            <Button testID="onboarding-skip" variant="ghost" label={props.t("onboarding-skip")} onPress={props.skip} disabled={props.busy} />
           </If>
           <If when={props.next !== undefined}>
             <Button

@@ -1,4 +1,4 @@
-import { open, test } from "nsh/test";
+import { expect, open, test } from "nsh/test";
 import { NativeI18n, SlimeEngineSession } from "slimevr-native";
 
 test("mounts SlimeVR shell with live in-process Rust engine and Fluent i18n", async () => {
@@ -24,4 +24,120 @@ test("mounts SlimeVR shell with live in-process Rust engine and Fluent i18n", as
 
   const app = await open("./App.tsx");
   await app.waitFor("main-layout");
+});
+
+test("first launch opens Setup Wizard until a skip is confirmed, then reopens Home", async () => {
+  const initialPreferences = new SlimeEngineSession();
+  const { locale } = initialPreferences.getPreferences() as { locale: string };
+  initialPreferences.dispose();
+  const nextLocale = locale === "de" ? "en" : "de";
+  const languageOption = nextLocale === "de" ? "text:Deutsch" : "text:English";
+  const translatedWelcome = `text:${NativeI18n.format(nextLocale, "onboarding-home")}`;
+  const launch = () => open("./App.tsx", { width: 1280, height: 800, platform: "linux" });
+  const first = await launch();
+  await first.waitFor("id:onboarding-start");
+  await first.press("id:onboarding-language");
+  await first.waitFor(languageOption);
+  await first.keyboard.press("escape");
+  await first.waitUntil(() => !first.shows(languageOption));
+  expect(first.dialogs()).toHaveLength(0);
+  await first.press("id:onboarding-language");
+  await first.press(languageOption);
+  await first.waitFor(translatedWelcome);
+  await first.press("id:onboarding-start");
+  expect(first.shows("id:onboarding-start")).toBe(false);
+  first.onDialog((dialog) => dialog.buttons[0] ?? null); // Continue setup
+  await first.keyboard.press("escape");
+  expect(first.dialogs()).toHaveLength(1);
+  expect(first.shows("id:onboarding-stepper")).toBe(true);
+  await first.quitRequest();
+
+  const wizard = await launch();
+  await wizard.waitFor("id:onboarding-start");
+  await wizard.waitFor(translatedWelcome);
+  wizard.onDialog((dialog) => dialog.buttons[1] ?? null); // Confirm skip
+  await wizard.press("id:onboarding-skip");
+  await wizard.waitFor("id:home-page");
+  await wizard.quitRequest();
+
+  const preferences = new SlimeEngineSession();
+  preferences.setPreference("locale", locale); // Leave the isolated profile's other UI tests in their original language.
+  preferences.dispose();
+  const message = (key: string) => `text:${NativeI18n.format(locale, key)}`;
+
+  const configured = await launch();
+  await configured.waitFor("id:home-page");
+  expect(configured.shows("id:onboarding-stepper")).toBe(false);
+  await configured.press("id:nav-/settings");
+  await configured.press("id:settings-nav--onboarding-home");
+  await configured.waitFor("id:onboarding-start");
+  await configured.press("id:topbar-home");
+  await configured.waitFor("id:home-page");
+  expect(configured.dialogs()).toHaveLength(0);
+
+  await configured.press("id:nav-/settings");
+  await configured.press("id:settings-sidebar-search");
+  await configured.type(message("settings-sidebar-search-hint"), NativeI18n.format(locale, "navbar-onboarding"));
+  await configured.keyboard.press("enter");
+  await configured.waitFor("id:onboarding-start");
+  await configured.press("id:topbar-home");
+
+  await configured.setViewport(850, 800);
+  await configured.press("id:nav-/settings");
+  await configured.press("id:settings-section-select");
+  await configured.press(message("navbar-onboarding"));
+  await configured.waitFor("id:onboarding-start");
+  await configured.quitRequest();
+});
+
+test("the wide title-bar logo bypasses setup without confirmation and the next launch opens Home", async () => {
+  const preferences = new SlimeEngineSession();
+  preferences.setPreference("setupWizardHandled", false);
+  preferences.dispose();
+
+  const launch = () => open("./App.tsx", { width: 1280, height: 800, platform: "linux" });
+  const app = await launch();
+  await app.waitFor("id:onboarding-start");
+  await app.press("id:topbar-home");
+  await app.waitFor("id:home-page");
+  expect(app.dialogs()).toHaveLength(0);
+  await app.quitRequest();
+
+  const relaunched = await launch();
+  await relaunched.waitFor("id:home-page");
+});
+
+test("the final VR runtime choice completes setup and the next launch opens Home", async () => {
+  const preferences = new SlimeEngineSession();
+  const { locale } = preferences.getPreferences() as { locale: string };
+  preferences.setPreference("setupWizardHandled", false);
+  preferences.dispose();
+
+  const launch = () => open("./App.tsx", { width: 1280, height: 800, platform: "linux" });
+  const app = await launch();
+  const text = (key: string) => `text:${NativeI18n.format(locale, key)}`;
+  const next = () => app.press(`id:onboarding-stepper >> ${text("onboarding-continue")}`);
+
+  await app.waitFor("id:onboarding-start");
+  await app.press("id:onboarding-start");
+  await app.press(text("onboarding-quiz-slimeset-answer-dongle"));
+  app.onDialog((dialog) => dialog.buttons[1] ?? null); // All trackers are connected
+  await next();
+  await app.waitFor("id:body-figure-stage");
+  await next();
+  await app.waitFor("id:mounting-choose-manual");
+  expect(app.shows("id:onboarding-skip")).toBe(true);
+  app.onDialog((dialog) => dialog.buttons[0] ?? null); // Continue setup
+  await app.keyboard.press("escape");
+  expect(app.dialogs()).toHaveLength(2);
+  await app.press("id:mounting-choose-manual");
+  await app.press(text("onboarding-manual_mounting-next"));
+  await app.press(`id:body-proportions-scaled >> ${text("onboarding-continue")}`);
+  await app.press(text("onboarding-quiz-usage-answer-VRC"));
+  await app.press(text("onboarding-quiz-runtime-answer-standalone"));
+  await app.waitFor("id:home-page");
+  await app.quitRequest();
+
+  const relaunched = await launch();
+  await relaunched.waitFor("id:home-page");
 });

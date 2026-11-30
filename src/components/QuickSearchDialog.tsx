@@ -4,15 +4,17 @@ import { Button, IconButton } from "../ui/Button";
 import { Input } from "../ui/Controls";
 import { Dialog, Tooltip } from "../ui/Overlays";
 
+export type SettingsDestinationRoute = SettingsRoute | "/onboarding/home";
+
 export interface SettingsSearchDestination {
-  readonly route: SettingsRoute;
+  readonly route: SettingsDestinationRoute;
   readonly titleKey: string;
   readonly descriptionKey: string;
   readonly keywordKeys?: readonly string[];
 }
 
 interface IndexedDestination {
-  readonly route: SettingsRoute;
+  readonly route: SettingsDestinationRoute;
   readonly title: string;
   readonly description: string;
   readonly searchText: string;
@@ -228,11 +230,14 @@ const messages = {
   ],
 } as const satisfies Record<SettingsRoute, readonly [string, string, readonly string[]]>;
 
-export const SETTINGS_SEARCH_DESTINATIONS: readonly SettingsSearchDestination[] = SETTINGS_SECTIONS.map((section) => {
-  const route: SettingsRoute = `/settings/${section}`;
-  const [titleKey, descriptionKey, keywordKeys] = messages[route];
-  return { route, titleKey, descriptionKey, keywordKeys };
-});
+export const SETTINGS_SEARCH_DESTINATIONS: readonly SettingsSearchDestination[] = [
+  ...SETTINGS_SECTIONS.map((section) => {
+    const route: SettingsRoute = `/settings/${section}`;
+    const [titleKey, descriptionKey, keywordKeys] = messages[route];
+    return { route, titleKey, descriptionKey, keywordKeys };
+  }),
+  { route: "/onboarding/home", titleKey: "navbar-onboarding", descriptionKey: "settings-sidebar-utils" },
+];
 
 export function buildSearchDestinationsIndex(
   destinations: readonly SettingsSearchDestination[],
@@ -263,7 +268,7 @@ export function filterIndexedDestinations(
 
 export interface QuickSearchDialogProps {
   t: Translate;
-  navigate: (route: SettingsRoute) => void;
+  navigate: (route: SettingsDestinationRoute) => void;
   /** Pass the routes available on the current platform if they differ from the default set. */
   destinations?: readonly SettingsSearchDestination[];
   /** Custom trigger element (defaults to a compact search icon button). */
@@ -279,7 +284,7 @@ const searchTitle = "settings-sidebar-search";
 export function QuickSearchDialog(props: QuickSearchDialogProps) {
   const open = signal(false);
   const query = signal("");
-  const selected = signal<SettingsRoute | null>(null);
+  const selected = signal<SettingsDestinationRoute | null>(null);
   const inputFocused = signal(false);
   const composing = signal(false);
   let input: InputRef | undefined;
@@ -308,7 +313,7 @@ export function QuickSearchDialog(props: QuickSearchDialogProps) {
     });
   }
 
-  function navigate(route: SettingsRoute) {
+  function navigate(route: SettingsDestinationRoute) {
     closeSearch();
     props.navigate(route);
   }

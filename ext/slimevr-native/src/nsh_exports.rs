@@ -680,6 +680,10 @@ fn default_locale() -> String {
         .unwrap_or_else(|| "en".into())
 }
 
+// Completing or bypassing setup changes where the GUI opens, not tracking configuration.
+const SETUP_WIZARD_HANDLED: &str = "setupWizardHandled";
+const DEFAULT_PREFERENCE_KEYS: [&str; 4] = ["themeId", "locale", "fastMode", SETUP_WIZARD_HANDLED];
+
 fn normalized_preference(key: &str, value: JsonValue) -> JsonValue {
     match key {
         "themeId" if !value.as_str().is_some_and(|theme| !theme.trim().is_empty()) => json!("slime"),
@@ -691,7 +695,7 @@ fn normalized_preference(key: &str, value: JsonValue) -> JsonValue {
                 None => JsonValue::String(default_locale()),
             }
         }
-        "fastMode" if !value.is_boolean() => JsonValue::Bool(false),
+        "fastMode" | SETUP_WIZARD_HANDLED => JsonValue::Bool(value.as_bool().unwrap_or(false)),
         _ => value,
     }
 }
@@ -703,7 +707,7 @@ fn load_preferences(config: &ConfigStore) -> Map<String, JsonValue> {
         .flatten()
         .and_then(|raw| serde_json::from_str(&raw).ok())
         .unwrap_or_default();
-    for key in ["themeId", "locale", "fastMode"] {
+    for key in DEFAULT_PREFERENCE_KEYS {
         let value = preferences.remove(key).unwrap_or_default();
         preferences.insert(key.to_owned(), normalized_preference(key, value));
     }
@@ -1705,7 +1709,7 @@ impl SlimeEngineSession {
         }
     }
 
-    /// Returns the saved UI preferences, with defaults for appearance and update rate.
+    /// Returns the saved UI preferences with launch and display defaults applied.
     pub fn get_preferences(&self) -> JsonValue {
         JsonValue::Object(self.preferences.clone())
     }
@@ -2710,7 +2714,7 @@ impl SlimeEngineSession {
         }
         if matches!(scope.as_str(), "gui" | "all") {
             let mut next = Map::new();
-            for key in ["themeId", "locale", "fastMode"] {
+            for key in DEFAULT_PREFERENCE_KEYS {
                 let value = normalized_preference(key, JsonValue::Null);
                 next.insert(key.to_owned(), value);
             }
@@ -3684,6 +3688,10 @@ mod tests {
         let mut session = directory.session();
         session.config.load().unwrap();
         assert!(session.config.load_ui_preferences().unwrap().is_none());
+        assert_eq!(
+            session.get_preferences()["setupWizardHandled"],
+            json!(false)
+        );
         session.set_theme_id("fox".into());
         session.set_preference("themeId".into(), json!("fox")).unwrap();
         session.set_locale("zh-Hans".into());
@@ -3693,12 +3701,13 @@ mod tests {
         for (key, value) in [
             ("font", json!("system")),
             ("uiScalePercent", json!(115)),
+            ("setupWizardHandled", json!(true)),
         ] {
             session.set_preference(key.to_owned(), value).unwrap();
         }
         let expected = json!({
             "themeId": "fox", "locale": "zh-Hans", "fastMode": true,
-            "font": "system", "uiScalePercent": 115,
+            "font": "system", "uiScalePercent": 115, "setupWizardHandled": true,
         });
         assert_eq!(session.get_preferences(), expected);
         let saved: JsonValue = serde_json::from_str(&fs::read_to_string(
@@ -3730,15 +3739,18 @@ mod tests {
         let directory = TestConfigDir::new();
         fs::write(
             directory.0.join("ui_preferences.json"),
-            r#"{"themeId":null,"locale":"unknown","fastMode":1,"homeLayout":"table"}"#,
+            r#"{"themeId":null,"locale":"unknown","fastMode":1,"setupWizardHandled":"true","homeLayout":"table"}"#,
         )
         .unwrap();
         let mut session = directory.session();
         let previous = session.get_preferences();
-        assert_eq!(previous, json!({
-            "themeId": "slime", "locale": default_locale(), "fastMode": false,
-            "homeLayout": "table",
-        }));
+        assert_eq!(
+            previous,
+            json!({
+                "themeId": "slime", "locale": default_locale(), "fastMode": false,
+                "homeLayout": "table", "setupWizardHandled": false,
+            })
+        );
 
         session.config = ConfigStore::new(directory.0.join("ui_preferences.json"));
         assert!(session.set_preference("fastMode".into(), json!(true)).is_err());

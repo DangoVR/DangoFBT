@@ -1,4 +1,5 @@
-import { Text, View } from "nsh";
+import { cleanup, effect, keymap, Text, View } from "nsh";
+import { confirmWizardSkip } from "../../lib/confirmWizardSkip";
 import type { OnboardingRoute } from "../../store";
 import { Badge, Button, Card, CardHeader, type IconName } from "../../ui";
 import { CalibrationError, CalibrationLayout, createCalibrationAction, goBack, type CalibrationPageProps } from "./CalibrationLayout";
@@ -8,6 +9,8 @@ export type MountingMethod = "Step" | "Pose" | "Manual";
 export interface MountingChoosePageProps extends CalibrationPageProps {
   /** Persist the chosen mounting method before opening its instructions. */
   onSelectMethod?: (method: MountingMethod) => void | Promise<void>;
+  /** Records a confirmed skip when this page is part of the full wizard. */
+  onWizardSkip?: () => void;
 }
 
 const methods = [
@@ -20,6 +23,20 @@ const methods = [
 export function MountingChoosePage(props: MountingChoosePageProps) {
   const t = (key: string) => props.store.t(key);
   const selection = createCalibrationAction();
+  const canSkip = () => !props.alonePage && props.onWizardSkip !== undefined;
+
+  async function skip() {
+    await selection.run(async () => {
+      if (!await confirmWizardSkip(props.store) || props.router.route() !== "/onboarding/mounting/choose") return;
+      props.onWizardSkip?.();
+      props.router.navigate("/", { replace: true });
+    }, t("onboarding-save_error"));
+  }
+
+  effect(() => {
+    if (!canSkip() || selection.busy()) return;
+    cleanup(keymap.bind("escape", () => { void skip(); }, { overFocused: true }));
+  });
 
   async function choose(method: typeof methods[number]) {
     if (props.onSelectMethod && !await selection.run(() => props.onSelectMethod?.(method.id), t("calibration-mounting-select_error"))) return;
@@ -55,7 +72,12 @@ export function MountingChoosePage(props: MountingChoosePageProps) {
         </Each>
       </View>
       <CalibrationError message={selection.error()} />
-      <Button class="self-start" icon="arrow-left" label={t("onboarding-previous_step")} onPress={() => goBack(props, props.alonePage ? "/" : "/onboarding/trackers-assign")} />
+      <View class="flex-row flex-wrap justify-between gap-2">
+        <Button icon="arrow-left" label={t("onboarding-previous_step")} onPress={() => goBack(props, props.alonePage ? "/" : "/onboarding/trackers-assign")} />
+        <If when={canSkip()}>
+          <Button testID="onboarding-skip" variant="ghost" label={t("onboarding-skip")} disabled={selection.busy()} onPress={skip} />
+        </If>
+      </View>
     </CalibrationLayout>
   );
 }

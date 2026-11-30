@@ -213,7 +213,15 @@ export function App(props: AppProps) {
     },
   };
   const store: EngineStore = createEngineStore(activeBridge);
-  const router = createRouter(props.initialRoute ?? "/", props.initialWidth);
+  const setupWizardHandled = () =>
+    (nativeHandle?.session.getPreferences() as { setupWizardHandled?: boolean } | undefined)?.setupWizardHandled === true;
+  const router = createRouter(
+    props.initialRoute ?? (nativeHandle && !setupWizardHandled() ? "/onboarding/home" : "/"),
+    props.initialWidth,
+  );
+  const markOnboardingHandled = () => {
+    if (nativeHandle && !setupWizardHandled()) nativeHandle.session.setPreference("setupWizardHandled", true);
+  };
   const currentRoute = () => router.route();
   const shortcutRecording = signal(false);
 
@@ -806,6 +814,7 @@ export function App(props: AppProps) {
             router={router}
             alonePage={router.alonePage()}
             onSelectMethod={selectMountingMethod}
+            onWizardSkip={markOnboardingHandled}
             onBack={() => router.goBack()}
             onNext={() => router.navigate("/onboarding/body-proportions/scaled")}
           />
@@ -818,7 +827,8 @@ export function App(props: AppProps) {
           alonePage={router.alonePage()}
           provisionWifi={provisionWifi}
           renderHandoff={renderOnboardingHandoff}
-          onComplete={() => router.navigate("/", { replace: true })}
+          onLocaleChange={(locale) => settings?.set?.("locale", locale, null) ?? store.setLocale(locale)}
+          onComplete={markOnboardingHandled}
         />
       );
     }
@@ -971,6 +981,7 @@ export function App(props: AppProps) {
       <MainLayout
         store={store}
         router={router}
+        onWizardHome={markOnboardingHandled}
         localIp={localIp()}
         settingsProfiles={settings?.profiles?.()?.settings}
         userProfiles={settings?.profiles?.()?.user}

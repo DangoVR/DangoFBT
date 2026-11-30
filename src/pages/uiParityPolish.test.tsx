@@ -201,7 +201,7 @@ test("liveSettingsBackend supports duplicating and renaming settings and user pr
 });
 
 test("TopBar pills, Profile switcher, Keybinds, Profiles, and Bone Routing render cleanly in headless shell", async () => {
-  const app = await open("../../App.tsx", { width: 1280, height: 800, platform: "linux" });
+  const app = await open("../test/fixtures/configuredApp.tsx", { width: 1280, height: 800, platform: "linux" });
   await app.waitFor("id:topbar-version-pill");
   expect(app.shows("id:topbar-profile-switch")).toBe(true);
 
@@ -253,7 +253,7 @@ test("createLiveProportionsAdapter preserves identical stepMounting references a
   proportions.dispose();
   store.dispose();
 
-  const app = await open("../../App.tsx", { width: 1280, height: 800, platform: "linux" });
+  const app = await open("../test/fixtures/configuredApp.tsx", { width: 1280, height: 800, platform: "linux" });
   await app.waitFor("id:home-reset-strip");
   expect(app.shows("id:reset-full")).toBe(true);
   expect(app.shows("id:reset-yaw")).toBe(true);
@@ -550,7 +550,7 @@ test("liveSettingsBackend resetSettings refreshes preferences and engine snapsho
 });
 
 test("settings UI renders Trackers without dead controls and opens Danger Zone confirmation", async () => {
-  const app = await open("../../App.tsx", { width: 1280, height: 800, platform: "linux" });
+  const app = await open("../test/fixtures/configuredApp.tsx", { width: 1280, height: 800, platform: "linux" });
   await app.waitFor("id:nav-/settings");
   await app.press("id:nav-/settings");
   await app.waitFor("id:settings-layout");
@@ -568,7 +568,7 @@ test("settings UI renders Trackers without dead controls and opens Danger Zone c
 });
 
 test("Home Settings modal displays title and body controls, and Serial Console mounts without hanging", async () => {
-  const app = await open("../../App.tsx", { width: 1280, height: 800, platform: "linux" });
+  const app = await open("../test/fixtures/configuredApp.tsx", { width: 1280, height: 800, platform: "linux" });
   await app.waitFor("id:home-layout-toggle");
 
   await app.press("id:home-layout-toggle");
@@ -585,7 +585,7 @@ test("Home Settings modal displays title and body controls, and Serial Console m
 });
 
 test("MainLayout and App propagate active font-sans CJK font stack and align desktop shell margins", async () => {
-  const app = await open("../../App.tsx", { width: 1280, height: 800, platform: "linux" });
+  const app = await open("../test/fixtures/configuredApp.tsx", { width: 1280, height: 800, platform: "linux" });
   await app.waitFor("id:nav-/settings");
   const titleStyle = app.spanStyle("id:top-bar >> text:SlimeVR");
   expect(titleStyle.fontFamily).toBe("Noto Sans SC UI");
@@ -606,7 +606,7 @@ test("MainLayout and App propagate active font-sans CJK font stack and align des
 });
 
 test("BodyFigureSelector scales and centers within assignment viewport across window sizes", async () => {
-  const small = await open("../../App.tsx", { width: 1280, height: 800, platform: "linux" });
+  const small = await open("../test/fixtures/configuredApp.tsx", { width: 1280, height: 800, platform: "linux" });
   await small.waitFor("id:nav-/onboarding/trackers-assign");
   await small.press("id:nav-/onboarding/trackers-assign");
   await small.waitFor("id:body-figure-stage");
@@ -621,7 +621,7 @@ test("BodyFigureSelector scales and centers within assignment viewport across wi
   expect(Math.abs((smallStage!.x + smallStage!.width / 2) - (smallViewport!.x + smallViewport!.width / 2))).toBeLessThanOrEqual(2);
   expect(Math.abs((smallStage!.y + smallStage!.height / 2) - (smallViewport!.y + smallViewport!.height / 2))).toBeLessThanOrEqual(2);
 
-  const large = await open("../../App.tsx", { width: 1600, height: 1000, platform: "linux" });
+  const large = await open("../test/fixtures/configuredApp.tsx", { width: 1600, height: 1000, platform: "linux" });
   await large.waitFor("id:nav-/onboarding/trackers-assign");
   await large.press("id:nav-/onboarding/trackers-assign");
   await large.waitFor("id:body-figure-stage");
@@ -637,7 +637,7 @@ test("BodyFigureSelector scales and centers within assignment viewport across wi
 });
 
 test("Setup Wizard hides shell chrome and occupies the full window width", async () => {
-  const app = await open("../../App.tsx", { width: 1280, height: 800, platform: "linux" });
+  const app = await open("../test/fixtures/configuredApp.tsx", { width: 1280, height: 800, platform: "linux" });
   await app.waitFor("id:nav-/settings");
   await app.press("id:nav-/settings");
   await app.waitFor("id:settings-nav--onboarding-home");

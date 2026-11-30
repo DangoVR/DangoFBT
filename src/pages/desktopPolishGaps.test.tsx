@@ -144,7 +144,7 @@ test("liveSettingsBackend wires bvhDirectory, errorReportingConsent, vmcStatus, 
 });
 
 test("Settings UI renders Behavior BVH/privacy, VMC/VRC status cards, and gated Developer Mode sub-toggles", async () => {
-  const app = await open("../../App.tsx", { width: 1280, height: 800, platform: "linux" });
+  const app = await open("../test/fixtures/configuredApp.tsx", { width: 1280, height: 800, platform: "linux" });
   const pickLabel = (en: string, zh: string) => (app.shows(`label:${en}`) ? `label:${en}` : `label:${zh}`);
 
   await app.waitFor("id:nav-/settings");
