@@ -19,7 +19,7 @@ export const pressScale = "motion-safe:active:scale-(--press-scale)";
 export const revealSpring = { damping: 22, stiffness: 260 };
 
 export const fieldSurface = "rounded-(--radius) border border-input bg-muted text-foreground aria-invalid:border-destructive";
-export const popupSurface = "rounded-(--radius) border border-border bg-popover text-popover-foreground shadow-md";
+export const popupSurface = "rounded-(--radius) border border-border bg-popover font-sans text-popover-foreground shadow-md";
 export const backdrop = "bg-scrim/60";
 export const popupMotion = "transition duration-180 ease-out motion-reduce:duration-100";
 export const popupEnter = "opacity-0 motion-safe:scale-95";

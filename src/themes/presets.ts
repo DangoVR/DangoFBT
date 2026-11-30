@@ -191,7 +191,7 @@ export function scaledTypeTokens(uiScalePercent?: number): Record<string, string
   const factor = clamped / 100;
   const out: Record<string, string> = {};
   for (const [token, basePx] of Object.entries(BASE_TYPE_SCALE)) {
-    const px = Math.round(basePx * factor * 2) / 2;
+    const px = Math.round(basePx * factor);
     out[token] = `${px}px`;
   }
   return out;

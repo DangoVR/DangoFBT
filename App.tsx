@@ -936,7 +936,7 @@ export function App(props: AppProps) {
   };
 
   return (
-    <View class="min-h-0 flex-1 text-(length:--type-sm)">
+    <View class="min-h-0 flex-1 font-sans text-(length:--type-sm)">
       <MainLayout
         store={store}
         router={router}

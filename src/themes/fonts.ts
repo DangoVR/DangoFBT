@@ -1,19 +1,27 @@
 import lexend from "../../assets/fonts/Lexend[HEXP,wght].woff2";
-import notoSans from "../../assets/fonts/noto-sans-v42-latin-regular.woff2";
+import notoSansScUi from "../../assets/fonts/NotoSansSC-UI[wght].woff2";
 import openDyslexic from "../../assets/fonts/OpenDyslexic-Regular.woff";
 import "../../assets/fonts/OpenDyslexic-Bold.woff";
 import "../../assets/fonts/OpenDyslexic-Italic.woff";
 import "../../assets/fonts/OpenDyslexic-Bold-Italic.woff";
 import ubuntu from "../../assets/fonts/Ubuntu-R.woff2";
-import defaultTheme from "../../theme.json";
+
+function quoteFamily(name: string): string {
+  return /\s/.test(name) && !/^["'].*["']$/.test(name) ? `"${name}"` : name;
+}
+
+export const SLIMEVR_SANS_FALLBACK =
+  `${quoteFamily(notoSansScUi)}, "Noto Sans CJK SC", "Segoe UI", "Microsoft YaHei UI", "PingFang SC", system-ui, sans-serif`;
+
+const withFallback = (primary: string): string => `${quoteFamily(primary)}, ${SLIMEVR_SANS_FALLBACK}`;
 
 /** Importing this module registers the bundled faces before the first frame. */
 export const SLIMEVR_FONTS = {
-  poppins: defaultTheme.cssVars.theme["font-sans"],
-  OpenDyslexic: openDyslexic,
-  Lexend: lexend,
-  Ubuntu: ubuntu,
-  "Noto Sans": notoSans,
+  poppins: SLIMEVR_SANS_FALLBACK,
+  OpenDyslexic: withFallback(openDyslexic),
+  Lexend: withFallback(lexend),
+  Ubuntu: withFallback(ubuntu),
+  "Noto Sans": SLIMEVR_SANS_FALLBACK,
   "ui-sans-serif": undefined,
 } as const;
 

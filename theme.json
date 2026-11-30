@@ -2,12 +2,12 @@
   "cssVars": {
     "theme": {
       "radius": "0.625rem",
-      "font-sans": "Poppins, system-ui, sans-serif",
-      "font-mono": "JetBrains Mono, monospace",
-      "font-opendyslexic": "OpenDyslexic, system-ui, sans-serif",
-      "font-lexend": "Lexend, system-ui, sans-serif",
-      "font-ubuntu": "Ubuntu, system-ui, sans-serif",
-      "font-noto-sans": "Noto Sans, system-ui, sans-serif",
+      "font-sans": "\"Noto Sans SC UI\", \"Noto Sans CJK SC\", \"Segoe UI\", \"Microsoft YaHei UI\", \"PingFang SC\", system-ui, sans-serif",
+      "font-mono": "\"Cascadia Mono\", \"Consolas\", \"Noto Sans Mono CJK SC\", monospace",
+      "font-opendyslexic": "OpenDyslexic, \"Noto Sans SC UI\", \"Noto Sans CJK SC\", \"Segoe UI\", \"Microsoft YaHei UI\", \"PingFang SC\", system-ui, sans-serif",
+      "font-lexend": "Lexend, \"Noto Sans SC UI\", \"Noto Sans CJK SC\", \"Segoe UI\", \"Microsoft YaHei UI\", \"PingFang SC\", system-ui, sans-serif",
+      "font-ubuntu": "Ubuntu, \"Noto Sans SC UI\", \"Noto Sans CJK SC\", \"Segoe UI\", \"Microsoft YaHei UI\", \"PingFang SC\", system-ui, sans-serif",
+      "font-noto-sans": "\"Noto Sans SC UI\", \"Noto Sans CJK SC\", \"Segoe UI\", \"Microsoft YaHei UI\", \"PingFang SC\", system-ui, sans-serif",
       "type-xs": "12px",
       "type-sm": "14px",
       "type-base": "16px",

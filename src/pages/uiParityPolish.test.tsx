@@ -1,6 +1,8 @@
 import { expect, open, test } from "nsh/test";
 import { token } from "nsh";
 import { applySlimeTheme, scaledTypeTokens } from "../themes/presets";
+import { SLIMEVR_FONTS } from "../themes/fonts";
+import defaultTheme from "../../theme.json";
 import { createResetFeedbackObserver, type ResetSoundType } from "../desktop";
 import { createEngineStore, type OverviewDelta, type SlimeNativeBridge, type TrackerSummary } from "../store";
 import { resolveTrackerLabel } from "./assignment/BodyAssignmentPage";
@@ -396,12 +398,12 @@ test("driver HMD and controllers prefer model name over serial number while pres
   store.dispose();
 });
 
-test("scaledTypeTokens and applySlimeTheme scale dynamic text length tokens across 80-150%", () => {
+test("scaledTypeTokens and applySlimeTheme round scaled font tokens and apply CJK font stacks", () => {
   expect(scaledTypeTokens(80)).toEqual({
-    "type-xs": "9.5px",
+    "type-xs": "10px",
     "type-sm": "11px",
     "type-base": "13px",
-    "type-lg": "14.5px",
+    "type-lg": "14px",
     "type-xl": "16px",
     "type-2xl": "19px",
   });
@@ -425,8 +427,21 @@ test("scaledTypeTokens and applySlimeTheme scale dynamic text length tokens acro
   expect(scaledTypeTokens(20)["type-base"]).toBe("13px");
 
   applySlimeTheme("slime", { uiScalePercent: 125 });
-  expect(token("type-sm")).toBe(17.5);
+  expect(token("type-sm")).toBe(18);
   expect(token("type-base")).toBe(20);
+  expect(token("font-sans")).toBe("Noto Sans SC UI");
+  expect(SLIMEVR_FONTS.poppins).toContain("Noto Sans CJK SC");
+  expect(SLIMEVR_FONTS.poppins).toContain("Noto Sans SC UI");
+  expect(SLIMEVR_FONTS.poppins).toContain("Segoe UI");
+  expect(SLIMEVR_FONTS.poppins).toContain("Microsoft YaHei UI");
+  expect(defaultTheme.cssVars.theme["font-mono"]).toContain("Cascadia Mono");
+  expect(defaultTheme.cssVars.theme["font-mono"]).toContain("Consolas");
+
+  applySlimeTheme("slime", { font: "Lexend" });
+  expect(token("font-sans")).toBe("Lexend");
+  expect(SLIMEVR_FONTS.Lexend).toContain("Lexend");
+  expect(SLIMEVR_FONTS.Lexend).toContain("Noto Sans CJK SC");
+
   applySlimeTheme("slime", { uiScalePercent: 100 });
   expect(token("type-sm")).toBe(14);
 });
@@ -526,4 +541,11 @@ test("Home Settings modal displays title and body controls, and Serial Console m
   await app.press("id:settings-nav--settings-serial");
   await app.waitFor("id:serial-console-page");
   expect(app.shows("settings-serial-baud")).toBe(false);
+});
+
+test("MainLayout and App propagate active font-sans CJK font stack to rendered text", async () => {
+  const app = await open("../../App.tsx", { width: 1280, height: 800, platform: "linux" });
+  await app.waitFor("id:nav-/settings");
+  const titleStyle = app.spanStyle("id:top-bar >> text:SlimeVR");
+  expect(titleStyle.fontFamily).toBe("Noto Sans SC UI");
 });

@@ -23,7 +23,7 @@ export function MainLayout(props: MainLayoutProps) {
   return (
     <View
       testID="main-layout"
-      class="min-h-0 flex-1 bg-muted text-(length:--type-sm) text-foreground pt-[env(safe-area-inset-top)]"
+      class="min-h-0 flex-1 bg-muted font-sans text-(length:--type-sm) text-foreground pt-[env(safe-area-inset-top)]"
       onLayout={({ bounds }) => props.router.setWidth(bounds.size.width)}
     >
       <TopBar
