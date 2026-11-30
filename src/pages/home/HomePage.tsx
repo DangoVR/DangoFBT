@@ -604,7 +604,7 @@ export function HomePage(props: HomePageProps) {
 
   return (
     <View testID="home-page" class="min-h-0 flex-1">
-      <View class="shrink-0 gap-2 px-3 pt-3 pb-1">
+      <View class="shrink-0 gap-2 px-4 pt-4 pb-2">
         <ResetStrip
           store={props.store}
           router={props.router}
@@ -635,7 +635,7 @@ export function HomePage(props: HomePageProps) {
           />
         </View>
       </View>
-      <Scroll class="min-h-0 flex-1" contentClass="gap-3 px-3 pb-3">
+      <Scroll class="min-h-0 flex-1" contentClass="gap-3 px-4 pb-4">
         <If when={groups().length > 0}>
           <TrackerTable
             store={props.store} router={props.router} groups={groups()} layout={layout()}

@@ -213,7 +213,7 @@ export function Progress(props: ProgressProps) {
     <BaseProgress
       {...rest}
       class={`gap-1 text-(length:--type-sm) text-foreground ${own.class ?? ""}`}
-      trackClass="h-1.5 overflow-hidden rounded-full bg-muted"
+      trackClass="h-2 overflow-hidden rounded-full bg-muted"
       indeterminate={indeterminate()}
       indicatorClass={`h-full rounded-full bg-primary ${indeterminate() ? "w-1/3 motion-safe:animate-pulse" : ""}`}
     >

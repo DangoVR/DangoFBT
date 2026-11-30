@@ -116,8 +116,8 @@ export function Sidebar(props: SidebarProps) {
   return (
     <View testID="sidebar" class="w-80 min-h-0 shrink-0 gap-2 overflow-hidden">
       <View class={checklistCollapsed()
-        ? "shrink-0 overflow-hidden rounded-(--radius) bg-background p-3"
-        : "min-h-0 flex-1 overflow-hidden rounded-(--radius) bg-background p-3"}
+        ? "shrink-0 overflow-hidden rounded-(--radius) bg-background p-4"
+        : "min-h-0 flex-1 overflow-hidden rounded-(--radius) bg-background p-4"}
       >
         {checklistNode}
       </View>
@@ -144,7 +144,7 @@ export function Sidebar(props: SidebarProps) {
               )}
             </View>
           </If>
-          <View class="absolute left-2 top-2 right-2 flex-row items-center justify-between gap-2">
+          <View class="absolute left-3 top-3 right-3 flex-row items-center justify-between gap-2">
             <Button
               testID="sidebar-height-pill"
               role="link" variant="secondary" size="sm"

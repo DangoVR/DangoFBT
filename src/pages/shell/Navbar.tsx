@@ -61,8 +61,8 @@ export function Navbar(props: NavbarProps) {
 
   return (
     <If when={props.compact} else={(
-      <View testID="desktop-navbar" class="w-24 shrink-0 gap-2 px-1.5 py-1.5">
-        <Scroll class="min-h-0 flex-1" contentClass="gap-1.5">
+      <View testID="desktop-navbar" class="w-24 shrink-0 gap-2">
+        <Scroll class="min-h-0 flex-1" contentClass="gap-2">
           <Each of={desktopLinks} key={(item) => item.route}>
             {(item) => <RailLink destination={item()} alonePage={item().route.startsWith("/onboarding/")} router={props.router} t={props.t} />}
           </Each>

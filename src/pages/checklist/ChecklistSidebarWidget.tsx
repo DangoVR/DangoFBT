@@ -39,7 +39,7 @@ export function ChecklistSidebarWidget(props: ChecklistSidebarWidgetProps) {
 
   return (
     <View testID="checklist-sidebar" class={collapsed() ? "shrink-0 gap-2" : "min-h-0 flex-1 gap-2"}>
-      <View class="shrink-0 flex-row items-center gap-1">
+      <View class="shrink-0 flex-row items-center gap-1.5 pb-1">
         <Text role="header" class="min-w-0 flex-1 font-semibold text-foreground">{props.store.t("tracking_checklist")}</Text>
         <IconButton
           size="sm" icon="wrench" accessibilityLabel={props.store.t("tracking_checklist-settings")}
@@ -56,13 +56,13 @@ export function ChecklistSidebarWidget(props: ChecklistSidebarWidgetProps) {
       <If when={!collapsed() && !report().checking}>
         <Scroll class="min-h-0 flex-1">
           <View class="relative">
-            <View class="absolute left-2.5 top-3 bottom-3 border-l border-dashed border-border" />
+            <View class="absolute left-[9.5px] top-3 bottom-3 border-l border-dashed border-border" />
             <Each of={report().active} key={(row) => row.step.id}>
               {(row) => {
                 const done = () => row().status === "clear";
                 const next = () => row().step.id === report().next?.step.id;
                 return (
-                  <View class="flex-row items-start gap-2 py-1.5">
+                  <View class="flex-row items-start gap-2.5 py-2">
                     <View class={`size-5 shrink-0 items-center justify-center rounded-full border ${
                       done() ? "border-primary bg-primary" : next() ? "border-primary bg-card" : "border-border bg-card"
                     }`}>
@@ -112,11 +112,13 @@ export function ChecklistSidebarWidget(props: ChecklistSidebarWidgetProps) {
           </View>
         </Scroll>
       </If>
-      <View class="mt-auto shrink-0 gap-2 pt-1">
-        <View class="flex-row items-center gap-2">
-          <View class={`size-2 shrink-0 rounded-full ${report().checking ? "bg-muted-foreground"
-            : report().required ? "bg-destructive" : report().remaining ? "bg-warning" : "bg-success"}`} />
-          <Text class="min-w-0 flex-1 text-(length:--type-sm) font-semibold text-foreground">{summary()}</Text>
+      <View class="mt-auto shrink-0 gap-3 border-t border-border/60 pt-3">
+        <View class="flex-row items-center gap-2.5">
+          <View class="size-5 shrink-0 items-center justify-center rounded-full bg-secondary">
+            <View class={`size-2.5 rounded-full ${report().checking ? "bg-muted-foreground"
+              : report().required ? "bg-destructive" : report().remaining ? "bg-warning" : "bg-success"}`} />
+          </View>
+          <Text class="min-w-0 flex-1 text-(length:--type-sm) font-semibold leading-snug text-foreground">{summary()}</Text>
           <IconButton
             testID="checklist-open-page"
             size="sm" icon="arrow-right" accessibilityLabel={props.store.t("tracking_checklist")}

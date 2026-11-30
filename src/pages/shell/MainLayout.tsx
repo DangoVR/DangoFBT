@@ -35,7 +35,7 @@ export function MainLayout(props: MainLayoutProps) {
         userProfiles={props.userProfiles}
         updateBanner={props.updateBanner}
       />
-      <View class={compact() ? "min-h-0 flex-1" : "min-h-0 flex-1 flex-row gap-2 py-2 pr-2"}>
+      <View class={compact() ? "min-h-0 flex-1" : "min-h-0 flex-1 flex-row gap-2 p-2"}>
         <If when={!compact()}>
           <Navbar router={props.router} t={props.store.t} />
         </If>

@@ -559,9 +559,23 @@ test("Home Settings modal displays title and body controls, and Serial Console m
   expect(app.shows("settings-serial-baud")).toBe(false);
 });
 
-test("MainLayout and App propagate active font-sans CJK font stack to rendered text", async () => {
+test("MainLayout and App propagate active font-sans CJK font stack and align desktop shell margins", async () => {
   const app = await open("../../App.tsx", { width: 1280, height: 800, platform: "linux" });
   await app.waitFor("id:nav-/settings");
   const titleStyle = app.spanStyle("id:top-bar >> text:SlimeVR");
   expect(titleStyle.fontFamily).toBe("Noto Sans SC UI");
+
+  const navbar = app.layout("id:desktop-navbar");
+  const settingsBtn = app.layout("id:nav-/settings");
+  const home = app.layout("id:home-page");
+  const sidebar = app.layout("id:sidebar");
+  expect(navbar).not.toBeNull();
+  expect(settingsBtn).not.toBeNull();
+  expect(home).not.toBeNull();
+  expect(sidebar).not.toBeNull();
+
+  expect(navbar!.x).toBe(8);
+  expect(home!.x - (navbar!.x + navbar!.width)).toBe(8);
+  expect(sidebar!.x - (home!.x + home!.width)).toBe(8);
+  expect(Math.abs((settingsBtn!.y + settingsBtn!.height) - (home!.y + home!.height))).toBeLessThanOrEqual(1);
 });
