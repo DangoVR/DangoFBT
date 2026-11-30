@@ -1,7 +1,7 @@
 import { expect, open, test } from "nsh/test";
-import { token } from "nsh";
+import { platform, token } from "nsh";
 import { applySlimeTheme, scaledTypeTokens } from "../themes/presets";
-import { SLIMEVR_FONTS } from "../themes/fonts";
+import { SLIMEVR_FONTS, WINDOWS_MONO_STACK } from "../themes/fonts";
 import defaultTheme from "../../theme.json";
 import { createResetFeedbackObserver, type ResetSoundType } from "../desktop";
 import { createEngineStore, type OverviewDelta, type SlimeNativeBridge, type TrackerSummary } from "../store";
@@ -459,11 +459,15 @@ test("scaledTypeTokens and applySlimeTheme round scaled font tokens and apply CJ
   expect(SLIMEVR_FONTS.poppins).toContain("Noto Sans SC UI");
   expect(SLIMEVR_FONTS.poppins).toContain("Segoe UI");
   expect(SLIMEVR_FONTS.poppins).toContain("Microsoft YaHei UI");
-  expect(defaultTheme.cssVars.theme["font-mono"]).toContain("Cascadia Mono");
-  expect(defaultTheme.cssVars.theme["font-mono"]).toContain("Consolas");
+  expect(defaultTheme.cssVars.theme["font-mono"]).toBe("monospace");
+  expect(WINDOWS_MONO_STACK).toContain("Cascadia Mono");
+  expect(WINDOWS_MONO_STACK).toContain("Consolas");
+  const mono = platform.os === "windows" ? "Cascadia Mono" : "monospace";
+  expect(token("font-mono")).toBe(mono);
 
   applySlimeTheme("slime", { font: "Lexend" });
   expect(token("font-sans")).toBe("Lexend");
+  expect(token("font-mono")).toBe(mono);
   expect(SLIMEVR_FONTS.Lexend).toContain("Lexend");
   expect(SLIMEVR_FONTS.Lexend).toContain("Noto Sans CJK SC");
 
@@ -567,8 +571,8 @@ test("settings UI renders Trackers without dead controls and opens Danger Zone c
   await app.press("id:danger-reset-cancel");
 });
 
-test("Home Settings modal displays title and body controls, and Serial Console mounts without hanging", async () => {
-  const app = await open("../test/fixtures/configuredApp.tsx", { width: 1280, height: 800, platform: "linux" });
+test("Home Settings modal displays title and body controls, and Serial Console uses monospace on macOS", async () => {
+  const app = await open("../test/fixtures/configuredApp.tsx", { width: 1280, height: 800, platform: "macos" });
   await app.waitFor("id:home-layout-toggle");
 
   await app.press("id:home-layout-toggle");
@@ -581,7 +585,7 @@ test("Home Settings modal displays title and body controls, and Serial Console m
   await app.waitFor("id:settings-nav--settings-serial");
   await app.press("id:settings-nav--settings-serial");
   await app.waitFor("id:serial-console-page");
-  expect(app.shows("settings-serial-baud")).toBe(false);
+  expect(app.spanStyle("id:serial-console-page >> text:115200").fontFamily).toBe("monospace");
 });
 
 test("MainLayout and App propagate active font-sans CJK font stack and align desktop shell margins", async () => {

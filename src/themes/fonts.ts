@@ -13,6 +13,8 @@ function quoteFamily(name: string): string {
 export const SLIMEVR_SANS_FALLBACK =
   `${quoteFamily(notoSansScUi)}, "Noto Sans CJK SC", "Segoe UI", "Microsoft YaHei UI", "PingFang SC", system-ui, sans-serif`;
 
+export const WINDOWS_MONO_STACK = '"Cascadia Mono", "Consolas", "Noto Sans Mono CJK SC", monospace';
+
 const withFallback = (primary: string): string => `${quoteFamily(primary)}, ${SLIMEVR_SANS_FALLBACK}`;
 
 /** Importing this module registers the bundled faces before the first frame. */

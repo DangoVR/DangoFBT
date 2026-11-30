@@ -3,7 +3,7 @@
     "theme": {
       "radius": "0.625rem",
       "font-sans": "\"Noto Sans SC UI\", \"Noto Sans CJK SC\", \"Segoe UI\", \"Microsoft YaHei UI\", \"PingFang SC\", system-ui, sans-serif",
-      "font-mono": "\"Cascadia Mono\", \"Consolas\", \"Noto Sans Mono CJK SC\", monospace",
+      "font-mono": "monospace",
       "font-opendyslexic": "OpenDyslexic, \"Noto Sans SC UI\", \"Noto Sans CJK SC\", \"Segoe UI\", \"Microsoft YaHei UI\", \"PingFang SC\", system-ui, sans-serif",
       "font-lexend": "Lexend, \"Noto Sans SC UI\", \"Noto Sans CJK SC\", \"Segoe UI\", \"Microsoft YaHei UI\", \"PingFang SC\", system-ui, sans-serif",
       "font-ubuntu": "Ubuntu, \"Noto Sans SC UI\", \"Noto Sans CJK SC\", \"Segoe UI\", \"Microsoft YaHei UI\", \"PingFang SC\", system-ui, sans-serif",

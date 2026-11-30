@@ -1,6 +1,6 @@
-import { batch, setColorScheme, setTheme } from "nsh";
+import { batch, platform, setColorScheme, setTheme } from "nsh";
 import defaultTheme from "../../theme.json";
-import { SLIMEVR_FONTS, type SlimeFontId } from "./fonts";
+import { SLIMEVR_FONTS, WINDOWS_MONO_STACK, type SlimeFontId } from "./fonts";
 
 // index.scss owns the shipped RGB values, not the older Tailwind palette samples.
 // Use its main page (70), card/modal (60), raised button (50), and inset (80)
@@ -222,6 +222,10 @@ export function applySlimeTheme(
     ...defaultTheme.cssVars.theme,
     ...scaledTypeTokens(options?.uiScalePercent, options?.locale),
   };
+  // NSH 0.7.2 keeps only the first family in theme tokens. Use the native
+  // monospace generic outside Windows rather than falling back to system sans.
+  if (platform.os === "windows") theme["font-mono"] = WINDOWS_MONO_STACK;
+
   const family = SLIMEVR_FONTS[options?.font ?? "poppins"];
   if (family === undefined) delete theme["font-sans"];
   else theme["font-sans"] = family;
