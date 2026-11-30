@@ -22,7 +22,7 @@ import {
 } from "./src/store";
 import { createAudioController, createResetFeedbackObserver, isWindowSurfaceVisible, readStartOnBoot, setupDesktopIntegrations, syncStartOnBoot, type SlimeAudioController } from "./src/desktop";
 import { MainLayout } from "./src/pages/shell";
-import { HomePage, parseHomeTableColumnWidths, serializeHomeTableColumnWidths, type PendingWifiDevice, type TrackerDetailsLookup, type WifiDeviceDecision } from "./src/pages/home";
+import { HomePage, parseHomeTableColumnOrder, parseHomeTableColumnWidths, serializeHomeTableColumnOrder, serializeHomeTableColumnWidths, type PendingWifiDevice, type TrackerDetailsLookup, type WifiDeviceDecision } from "./src/pages/home";
 import { VrModePage } from "./src/pages/vr-mode";
 import { ChecklistPage, ChecklistSidebarWidget, readChecklist } from "./src/pages/checklist";
 import { createLiveStayAlignedAdapter, StayAlignedPage } from "./src/pages/stay-aligned";
@@ -522,6 +522,9 @@ export function App(props: AppProps) {
   const homeColumnWidths = computed(() =>
     parseHomeTableColumnWidths(settings?.values?.()?.homeTableColumnWidths),
   );
+  const homeColumnOrder = computed(() =>
+    parseHomeTableColumnOrder(settings?.values?.()?.homeTableColumnOrder),
+  );
   const persistentMutedChecklist = computed(() => new Set(settings?.mutedChecklist?.() ?? []));
   const checklistDetails = computed<ChecklistDetails | null>(() => {
     if (!nativeHandle) return null;
@@ -892,6 +895,16 @@ export function App(props: AppProps) {
                   void settings.set!(
                     "homeTableColumnWidths",
                     serializeHomeTableColumnWidths(widths),
+                    store.profileEpoch(),
+                  );
+                }
+              : undefined}
+            columnOrder={homeColumnOrder}
+            onColumnOrderChange={settings?.set
+              ? (order) => {
+                  void settings.set!(
+                    "homeTableColumnOrder",
+                    serializeHomeTableColumnOrder(order),
                     store.profileEpoch(),
                   );
                 }

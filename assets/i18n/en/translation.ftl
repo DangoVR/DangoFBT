@@ -1157,6 +1157,8 @@ settings-home-list-layout-table = Table
 
 settings-home-table_columns = Table columns
 settings-home-table_columns-desc = Choose which columns are shown in the trackers table
+settings-home-table_columns-move_up = Move { $column } left
+settings-home-table_columns-move_down = Move { $column } right
 
 settings-home-display_group = Display
 settings-home-tracker_display = Tracker info

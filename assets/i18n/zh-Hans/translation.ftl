@@ -1990,6 +1990,8 @@ settings-utils-advanced-folders_group = 文件夹
 
 settings-home-table_columns = 表格列
 settings-home-table_columns-desc = 选择追踪器表格中要显示的列
+settings-home-table_columns-move_up = 将「{ $column }」左移
+settings-home-table_columns-move_down = 将「{ $column }」右移
 settings-home-tracker_display = 追踪器信息
 settings-home-tracker_display-desc = 选择追踪器上显示的额外详情
 settings-home-tracker_display-battery_runtime_estimate = 预计剩余续航

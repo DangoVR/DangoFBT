@@ -1,6 +1,6 @@
 import { mount, signal } from "nsh";
 import { createEngineStore, createRouter, type OverviewDelta, type SlimeNativeBridge, type TrackerSummary } from "../../store";
-import { TrackerTable, type HomeTableColumnWidths } from "./TrackerTable";
+import { TrackerTable, type HomeTableColumnWidths, type HomeTableDataColumnId } from "./TrackerTable";
 
 const overviewRef: { current: ((delta: OverviewDelta) => void) | null } = { current: null };
 const bridge: SlimeNativeBridge = {
@@ -44,6 +44,7 @@ overviewRef.current?.({
 });
 
 const widths = signal<HomeTableColumnWidths>({});
+const order = signal<readonly HomeTableDataColumnId[] | undefined>(undefined);
 
 mount(() => (
   <TrackerTable
@@ -53,5 +54,7 @@ mount(() => (
     layout="table"
     columnWidths={widths()}
     onColumnWidthsChange={widths.set}
+    columnOrder={order()}
+    onColumnOrderChange={order.set}
   />
 ));

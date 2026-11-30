@@ -17,6 +17,11 @@ import {
 } from "./SettingsControls";
 import { OfficialConfigImportCard } from "./OfficialConfigImportCard";
 import type { ProfileKind, SettingKey, Shortcut } from "./settingsBackend";
+import {
+  parseHomeTableColumnOrder,
+  serializeHomeTableColumnOrder,
+  type HomeTableDataColumnId,
+} from "../home";
 
 function withoutFluentIsolates(text: string): string {
   return text.replace(/[\u2066-\u2069]/g, "");
@@ -780,18 +785,27 @@ export function BehaviorSettings(props: SettingsFormProps & { onPreviewResetSoun
 }
 
 const trackerDisplays = [{ value: "assigned", label: "settings-home-trackers-assigned" }, { value: "all", label: "settings-home-trackers-all" }] as const;
-const TABLE_COLUMN_SETTINGS: readonly { readonly key: SettingKey<boolean>; readonly labelKey: string; readonly defaultValue: boolean }[] = [
-  { key: "colType", labelKey: "tracker-table-column-type", defaultValue: false },
-  { key: "colBattery", labelKey: "tracker-table-column-battery", defaultValue: true },
-  { key: "colPing", labelKey: "tracker-table-column-ping", defaultValue: true },
-  { key: "colTps", labelKey: "tracker-table-column-tps", defaultValue: true },
-  { key: "colRotation", labelKey: "tracker-table-column-rotation", defaultValue: true },
-  { key: "colTemperature", labelKey: "tracker-table-column-temperature", defaultValue: true },
-  { key: "colLinearAcceleration", labelKey: "tracker-table-column-linear-acceleration", defaultValue: true },
-  { key: "colPosition", labelKey: "tracker-table-column-position", defaultValue: false },
-  { key: "colStayAligned", labelKey: "tracker-table-column-stay_aligned", defaultValue: true },
-  { key: "colUrl", labelKey: "tracker-table-column-url", defaultValue: false },
+const TABLE_COLUMN_SETTINGS: readonly {
+  readonly columnId: HomeTableDataColumnId;
+  readonly key: SettingKey<boolean>;
+  readonly labelKey: string;
+  readonly defaultValue: boolean;
+}[] = [
+  { columnId: "type", key: "colType", labelKey: "tracker-table-column-type", defaultValue: false },
+  { columnId: "battery", key: "colBattery", labelKey: "tracker-table-column-battery", defaultValue: true },
+  { columnId: "ping", key: "colPing", labelKey: "tracker-table-column-ping", defaultValue: true },
+  { columnId: "tps", key: "colTps", labelKey: "tracker-table-column-tps", defaultValue: true },
+  { columnId: "rotation", key: "colRotation", labelKey: "tracker-table-column-rotation", defaultValue: true },
+  { columnId: "temperature", key: "colTemperature", labelKey: "tracker-table-column-temperature", defaultValue: true },
+  { columnId: "linearAcceleration", key: "colLinearAcceleration", labelKey: "tracker-table-column-linear-acceleration", defaultValue: true },
+  { columnId: "position", key: "colPosition", labelKey: "tracker-table-column-position", defaultValue: false },
+  { columnId: "stayAligned", key: "colStayAligned", labelKey: "tracker-table-column-stay_aligned", defaultValue: true },
+  { columnId: "url", key: "colUrl", labelKey: "tracker-table-column-url", defaultValue: false },
 ];
+const TABLE_COLUMN_BY_ID = Object.fromEntries(TABLE_COLUMN_SETTINGS.map((col) => [col.columnId, col])) as Record<
+  HomeTableDataColumnId,
+  (typeof TABLE_COLUMN_SETTINGS)[number]
+>;
 
 export function HomeSettings(props: SettingsFormProps) {
   const form = createSettingsForm(props);
@@ -801,8 +815,12 @@ export function HomeSettings(props: SettingsFormProps) {
     { value: "mesh", title: t("settings-interface-behavior-skeleton_mesh-mesh") },
     { value: "lines", title: t("settings-interface-behavior-skeleton_mesh-lines") },
   ]);
+  const orderedColumnSettings = computed(() =>
+    parseHomeTableColumnOrder(form.value("homeTableColumnOrder")).map((id) => TABLE_COLUMN_BY_ID[id]),
+  );
   const columnsModified = computed(() =>
     (form.value("homeTableColumnWidths") ?? "") !== ""
+    || (form.value("homeTableColumnOrder") ?? "") !== ""
     || TABLE_COLUMN_SETTINGS.some(({ key, defaultValue }) => {
       const val = form.value(key);
       return val !== undefined && val !== defaultValue;
@@ -811,6 +829,15 @@ export function HomeSettings(props: SettingsFormProps) {
   const trackerInfoModified = computed(() =>
     form.value("showBatteryVoltage") === false || form.value("showNumericSignal") === false,
   );
+
+  function moveColumn(id: HomeTableDataColumnId, delta: -1 | 1) {
+    const order = [...parseHomeTableColumnOrder(form.value("homeTableColumnOrder"))];
+    const index = order.indexOf(id);
+    const targetIndex = index + delta;
+    if (index === -1 || targetIndex < 0 || targetIndex >= order.length) return;
+    [order[index], order[targetIndex]] = [order[targetIndex], order[index]];
+    form.set("homeTableColumnOrder", serializeHomeTableColumnOrder(order));
+  }
 
   function resetAllColumns() {
     const save = props.settings?.set;
@@ -822,6 +849,9 @@ export function HomeSettings(props: SettingsFormProps) {
       }
       if ((form.value("homeTableColumnWidths") ?? "") !== "") {
         await save("homeTableColumnWidths", "", epoch);
+      }
+      if ((form.value("homeTableColumnOrder") ?? "") !== "") {
+        await save("homeTableColumnOrder", "", epoch);
       }
     });
   }
@@ -907,10 +937,28 @@ export function HomeSettings(props: SettingsFormProps) {
             />
           )}
           below={(
-            <View class="grid grid-cols-1 gap-2 pt-1 sm:grid-cols-2 lg:grid-cols-3">
-              <Each of={TABLE_COLUMN_SETTINGS} key={(col) => col.key}>
-                {(col) => (
-                  <View class="flex-row items-center justify-between gap-2 rounded-lg bg-secondary/45 px-3 py-1.5">
+            <View class="gap-1.5 pt-1">
+              <Each of={orderedColumnSettings()} key={(col) => col.columnId}>
+                {(col, index) => (
+                  <View class="flex-row items-center gap-2 rounded-lg bg-secondary/45 px-3 py-1.5">
+                    <View class="flex-row items-center gap-0.5">
+                      <IconButton
+                        testID={`home-col-move-up-${col().columnId}`}
+                        size="sm"
+                        icon="chevron-up"
+                        accessibilityLabel={t("settings-home-table_columns-move_up", { column: t(col().labelKey) })}
+                        disabled={index() === 0 || form.disabled("homeTableColumnOrder")}
+                        onPress={() => moveColumn(col().columnId, -1)}
+                      />
+                      <IconButton
+                        testID={`home-col-move-down-${col().columnId}`}
+                        size="sm"
+                        icon="chevron-down"
+                        accessibilityLabel={t("settings-home-table_columns-move_down", { column: t(col().labelKey) })}
+                        disabled={index() === orderedColumnSettings().length - 1 || form.disabled("homeTableColumnOrder")}
+                        onPress={() => moveColumn(col().columnId, 1)}
+                      />
+                    </View>
                     <Text class="min-w-0 flex-1 text-(length:--type-xs) font-medium text-foreground">{t(col().labelKey)}</Text>
                     <Switch
                       size="sm"

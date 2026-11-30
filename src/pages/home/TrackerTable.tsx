@@ -57,8 +57,22 @@ export interface TrackerGroup {
   readonly connected?: boolean;
 }
 
-export type HomeTableColumnId = "name" | keyof HomeTableColumns;
+export type HomeTableDataColumnId = keyof HomeTableColumns;
+export type HomeTableColumnId = "name" | HomeTableDataColumnId;
 export type HomeTableColumnWidths = Partial<Record<HomeTableColumnId, number>>;
+
+export const DEFAULT_HOME_COLUMN_ORDER: readonly HomeTableDataColumnId[] = [
+  "type",
+  "battery",
+  "ping",
+  "tps",
+  "rotation",
+  "temperature",
+  "linearAcceleration",
+  "position",
+  "stayAligned",
+  "url",
+];
 
 export interface TrackerTableProps {
   store: EngineStore;
@@ -69,6 +83,8 @@ export interface TrackerTableProps {
   columns?: Partial<HomeTableColumns>;
   columnWidths?: HomeTableColumnWidths;
   onColumnWidthsChange?: (widths: HomeTableColumnWidths) => void;
+  columnOrder?: readonly HomeTableDataColumnId[];
+  onColumnOrderChange?: (order: readonly HomeTableDataColumnId[]) => void;
   showBatteryVoltage?: boolean;
   showNumericSignal?: boolean;
   highContrast?: boolean;
@@ -139,6 +155,59 @@ export function serializeHomeTableColumnWidths(widths: HomeTableColumnWidths): s
     if (clamped !== col.widthPx) clean[col.id] = clamped;
   }
   return Object.keys(clean).length === 0 ? "" : JSON.stringify(clean);
+}
+
+const DATA_COL_SET = new Set<string>(DEFAULT_HOME_COLUMN_ORDER);
+
+export function normalizeHomeTableColumnOrder(
+  order: readonly string[] | null | undefined,
+): readonly HomeTableDataColumnId[] {
+  const seen = new Set<HomeTableDataColumnId>();
+  const out: HomeTableDataColumnId[] = [];
+  if (order) {
+    for (const id of order) {
+      if (DATA_COL_SET.has(id) && !seen.has(id as HomeTableDataColumnId)) {
+        const typed = id as HomeTableDataColumnId;
+        seen.add(typed);
+        out.push(typed);
+      }
+    }
+  }
+  for (const id of DEFAULT_HOME_COLUMN_ORDER) {
+    if (!seen.has(id)) out.push(id);
+  }
+  return out;
+}
+
+export function parseHomeTableColumnOrder(raw: string | null | undefined): readonly HomeTableDataColumnId[] {
+  if (!raw) return DEFAULT_HOME_COLUMN_ORDER;
+  try {
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return DEFAULT_HOME_COLUMN_ORDER;
+    return normalizeHomeTableColumnOrder(parsed.filter((item): item is string => typeof item === "string"));
+  } catch {
+    return DEFAULT_HOME_COLUMN_ORDER;
+  }
+}
+
+export function serializeHomeTableColumnOrder(order: readonly HomeTableDataColumnId[]): string {
+  const normalized = normalizeHomeTableColumnOrder(order);
+  const isDefault = normalized.every((id, index) => id === DEFAULT_HOME_COLUMN_ORDER[index]);
+  return isDefault ? "" : JSON.stringify(normalized);
+}
+
+export function reorderHomeTableColumns(
+  order: readonly HomeTableDataColumnId[],
+  fromId: HomeTableDataColumnId,
+  toId: HomeTableDataColumnId,
+): readonly HomeTableDataColumnId[] {
+  const normalized = [...normalizeHomeTableColumnOrder(order)];
+  const fromIdx = normalized.indexOf(fromId);
+  const toIdx = normalized.indexOf(toId);
+  if (fromIdx === -1 || toIdx === -1 || fromIdx === toIdx) return normalized;
+  normalized.splice(fromIdx, 1);
+  normalized.splice(toIdx, 0, fromId);
+  return normalized;
 }
 
 function resolveColumnStyle(id: HomeTableColumnId, widths: HomeTableColumnWidths | undefined): ViewStyle {
@@ -261,7 +330,7 @@ function LinkMetric(props: {
 }
 
 type TableRowProps = TrackerCardProps & {
-  visibleColumns: HomeTableColumns;
+  orderedColumns: readonly HomeTableDataColumnId[];
   columnWidths?: HomeTableColumnWidths;
   highContrast?: boolean;
   preciseRotation?: boolean;
@@ -294,6 +363,119 @@ function TrackerTableRow(props: TableRowProps) {
           return null;
         };
 
+        function renderDataCell(id: HomeTableDataColumnId): JSX.Element {
+          switch (id) {
+            case "type":
+              return (
+                <Text
+                  style={{ ...colStyle("type"), numberOfLines: 1 }}
+                  class={`truncate text-center text-(length:--type-xs) ${props.highContrast ? "text-foreground" : "text-muted-foreground"}`}
+                >
+                  {details()?.manufacturer ?? "--"}
+                </Text>
+              );
+            case "battery":
+              return (
+                <If when={hasBattery()} else={<View style={colStyle("battery")} />}>
+                  <LinkMetric
+                    style={colStyle("battery")}
+                    icon={isTrackerCharging(row()) ? "zap" : "battery"}
+                    tone={batteryTone(row())}
+                    highContrast={props.highContrast}
+                    primary={(!isTrackerCharging(row()) && formatBatteryRuntime(row().batteryRuntimeUs))
+                      || trackerBatteryPercent(row())
+                      || (row().batteryVolts == null ? null : `${row().batteryVolts?.toFixed(2)}V`)}
+                    secondary={(() => {
+                      const parts: string[] = [];
+                      const hasRuntime = !isTrackerCharging(row()) && formatBatteryRuntime(row().batteryRuntimeUs) !== null;
+                      const pct = trackerBatteryPercent(row());
+                      if (hasRuntime && pct) parts.push(pct);
+                      if (props.showBatteryVoltage !== false && row().batteryVolts != null && (hasRuntime || pct != null)) {
+                        parts.push(`${row().batteryVolts?.toFixed(2)}V`);
+                      }
+                      return parts.length > 0 ? parts.join(" · ") : null;
+                    })()}
+                  />
+                </If>
+              );
+            case "ping":
+              return (
+                <If when={hasSignal()} else={<View style={colStyle("ping")} />}>
+                  <LinkMetric
+                    style={colStyle("ping")} icon="wifi"
+                    tone={row().rssiDbm != null || row().pingMs != null ? "success" : "muted-foreground"}
+                    highContrast={props.highContrast}
+                    primary={props.showNumericSignal !== false
+                      ? ([
+                          row().rssiDbm == null ? null : `${row().rssiDbm} dBm`,
+                          row().pingMs == null ? null : `${row().pingMs} ms`,
+                        ].filter(Boolean).join(" · ") || null)
+                      : null}
+                    secondary={packetLoss()}
+                  />
+                </If>
+              );
+            case "tps":
+              return <Text style={{ ...colStyle("tps"), numberOfLines: 1 }} class="text-center text-(length:--type-xs) tabular-nums">{row().tps}</Text>;
+            case "rotation":
+              return (
+                <Text style={{ ...colStyle("rotation"), numberOfLines: 1 }} class="truncate text-center text-(length:--type-xs) tabular-nums">
+                  {formatTrackerVector(
+                    props.rawSlimeRotation
+                      ? (row().rawRotationDeg ?? row().rotationDeg ?? details()?.rotationDeg)
+                      : (row().rotationDeg ?? details()?.rotationDeg),
+                    props.preciseRotation ? 2 : 0,
+                  ) ?? ""}
+                </Text>
+              );
+            case "temperature":
+              return (
+                <If when={hasTemp()} else={<View style={colStyle("temperature")} />}>
+                  <Text style={{ ...colStyle("temperature"), numberOfLines: 1 }} class="text-center text-(length:--type-xs) tabular-nums">{row().tempC?.toFixed(1)}</Text>
+                </If>
+              );
+            case "linearAcceleration":
+              return (
+                <Text style={{ ...colStyle("linearAcceleration"), numberOfLines: 1 }} class="truncate text-center text-(length:--type-xs) tabular-nums">
+                  {formatTrackerVector(row().accelMps2 ?? details()?.accelerationMps2, 1) ?? ""}
+                </Text>
+              );
+            case "position":
+              return (
+                <Text style={{ ...colStyle("position"), numberOfLines: 1 }} class="truncate text-center text-(length:--type-xs) tabular-nums">
+                  {formatTrackerVector(row().positionM, 2) ?? ""}
+                </Text>
+              );
+            case "stayAligned":
+              return (
+                <If when={stayAlignedDegrees() !== null} else={<View style={colStyle("stayAligned")} />}>
+                  <View style={colStyle("stayAligned")} class="flex-row items-center justify-center gap-1.5">
+                    <If when={row().stayAlignedLocked}>
+                      <Icon
+                        name="lock"
+                        size={14}
+                        tone="lock"
+                        accessibilityLabel={props.store.t("tracker-stay_aligned-locked")}
+                      />
+                    </If>
+                    <Text style={{ numberOfLines: 1 }} class="truncate text-(length:--type-xs) tabular-nums text-foreground">
+                      {formatStayAlignedDegrees(stayAlignedDegrees() ?? 0, props.store.locale())}
+                    </Text>
+                  </View>
+                </If>
+              );
+            case "url":
+              return (
+                <Text
+                  style={{ ...colStyle("url"), numberOfLines: 1 }}
+                  class={`truncate text-center text-(length:--type-xs) tabular-nums ${props.highContrast ? "text-foreground" : "text-muted-foreground"}`}
+                >
+                  {details()?.ipAddress ?? details()?.macAddress ?? ""}
+                </Text>
+              );
+          }
+        }
+
         return (
           <Button
             testID={`tracker-row-${props.trackerKey}`}
@@ -308,106 +490,9 @@ function TrackerTableRow(props: TableRowProps) {
             <View style={colStyle("name")}>
               <TrackerIdentityCell tracker={row()} details={details()} warning={warning()} t={props.store.t} />
             </View>
-            <If when={props.visibleColumns.type}>
-              <Text
-                style={{ ...colStyle("type"), numberOfLines: 1 }}
-                class={`truncate text-center text-(length:--type-xs) ${props.highContrast ? "text-foreground" : "text-muted-foreground"}`}
-              >
-                {details()?.manufacturer ?? "--"}
-              </Text>
-            </If>
-            <If when={props.visibleColumns.battery}>
-              <If when={hasBattery()} else={<View style={colStyle("battery")} />}>
-                <LinkMetric
-                  style={colStyle("battery")}
-                  icon={isTrackerCharging(row()) ? "zap" : "battery"}
-                  tone={batteryTone(row())}
-                  highContrast={props.highContrast}
-                  primary={(!isTrackerCharging(row()) && formatBatteryRuntime(row().batteryRuntimeUs))
-                    || trackerBatteryPercent(row())
-                    || (row().batteryVolts == null ? null : `${row().batteryVolts?.toFixed(2)}V`)}
-                  secondary={(() => {
-                    const parts: string[] = [];
-                    const hasRuntime = !isTrackerCharging(row()) && formatBatteryRuntime(row().batteryRuntimeUs) !== null;
-                    const pct = trackerBatteryPercent(row());
-                    if (hasRuntime && pct) parts.push(pct);
-                    if (props.showBatteryVoltage !== false && row().batteryVolts != null && (hasRuntime || pct != null)) {
-                      parts.push(`${row().batteryVolts?.toFixed(2)}V`);
-                    }
-                    return parts.length > 0 ? parts.join(" · ") : null;
-                  })()}
-                />
-              </If>
-            </If>
-            <If when={props.visibleColumns.ping}>
-              <If when={hasSignal()} else={<View style={colStyle("ping")} />}>
-                <LinkMetric
-                  style={colStyle("ping")} icon="wifi"
-                  tone={row().rssiDbm != null || row().pingMs != null ? "success" : "muted-foreground"}
-                  highContrast={props.highContrast}
-                  primary={props.showNumericSignal !== false
-                    ? ([
-                        row().rssiDbm == null ? null : `${row().rssiDbm} dBm`,
-                        row().pingMs == null ? null : `${row().pingMs} ms`,
-                      ].filter(Boolean).join(" · ") || null)
-                    : null}
-                  secondary={packetLoss()}
-                />
-              </If>
-            </If>
-            <If when={props.visibleColumns.tps}>
-              <Text style={{ ...colStyle("tps"), numberOfLines: 1 }} class="text-center text-(length:--type-xs) tabular-nums">{row().tps}</Text>
-            </If>
-            <If when={props.visibleColumns.rotation}>
-              <Text style={{ ...colStyle("rotation"), numberOfLines: 1 }} class="truncate text-center text-(length:--type-xs) tabular-nums">
-                {formatTrackerVector(
-                  props.rawSlimeRotation
-                    ? (row().rawRotationDeg ?? row().rotationDeg ?? details()?.rotationDeg)
-                    : (row().rotationDeg ?? details()?.rotationDeg),
-                  props.preciseRotation ? 2 : 0,
-                ) ?? ""}
-              </Text>
-            </If>
-            <If when={props.visibleColumns.temperature}>
-              <If when={hasTemp()} else={<View style={colStyle("temperature")} />}>
-                <Text style={{ ...colStyle("temperature"), numberOfLines: 1 }} class="text-center text-(length:--type-xs) tabular-nums">{row().tempC?.toFixed(1)}</Text>
-              </If>
-            </If>
-            <If when={props.visibleColumns.linearAcceleration}>
-              <Text style={{ ...colStyle("linearAcceleration"), numberOfLines: 1 }} class="truncate text-center text-(length:--type-xs) tabular-nums">
-                {formatTrackerVector(row().accelMps2 ?? details()?.accelerationMps2, 1) ?? ""}
-              </Text>
-            </If>
-            <If when={props.visibleColumns.position}>
-              <Text style={{ ...colStyle("position"), numberOfLines: 1 }} class="truncate text-center text-(length:--type-xs) tabular-nums">
-                {formatTrackerVector(row().positionM, 2) ?? ""}
-              </Text>
-            </If>
-            <If when={props.visibleColumns.stayAligned}>
-              <If when={stayAlignedDegrees() !== null} else={<View style={colStyle("stayAligned")} />}>
-                <View style={colStyle("stayAligned")} class="flex-row items-center justify-center gap-1.5">
-                  <If when={row().stayAlignedLocked}>
-                    <Icon
-                      name="lock"
-                      size={14}
-                      tone="lock"
-                      accessibilityLabel={props.store.t("tracker-stay_aligned-locked")}
-                    />
-                  </If>
-                  <Text style={{ numberOfLines: 1 }} class="truncate text-(length:--type-xs) tabular-nums text-foreground">
-                    {formatStayAlignedDegrees(stayAlignedDegrees() ?? 0, props.store.locale())}
-                  </Text>
-                </View>
-              </If>
-            </If>
-            <If when={props.visibleColumns.url}>
-              <Text
-                style={{ ...colStyle("url"), numberOfLines: 1 }}
-                class={`truncate text-center text-(length:--type-xs) tabular-nums ${props.highContrast ? "text-foreground" : "text-muted-foreground"}`}
-              >
-                {details()?.ipAddress ?? details()?.macAddress ?? ""}
-              </Text>
-            </If>
+            <Each of={props.orderedColumns} key={(colId) => colId}>
+              {(colId) => renderDataCell(colId())}
+            </Each>
           </Button>
         );
       }}
@@ -431,7 +516,7 @@ type GroupProps = Pick<
 > & {
   group: TrackerGroup;
   table: boolean;
-  visibleColumns: HomeTableColumns;
+  orderedColumns: readonly HomeTableDataColumnId[];
   columnWidths?: HomeTableColumnWidths;
   sort: SortState;
   viewportWidth?: number;
@@ -572,7 +657,7 @@ function TrackerRows(
     | "router"
     | "trackerDetails"
     | "table"
-    | "visibleColumns"
+    | "orderedColumns"
     | "columnWidths"
     | "showBatteryVoltage"
     | "showNumericSignal"
@@ -603,7 +688,7 @@ function TrackerRows(
             )}>
               <TrackerTableRow
                 store={props.store} router={props.router} trackerKey={key()} trackerDetails={props.trackerDetails}
-                visibleColumns={props.visibleColumns} columnWidths={props.columnWidths} velocity={velocity} warning={warning}
+                orderedColumns={props.orderedColumns} columnWidths={props.columnWidths} velocity={velocity} warning={warning}
                 highContrast={props.highContrast}
                 preciseRotation={props.preciseRotation}
                 rawSlimeRotation={props.rawSlimeRotation}
@@ -685,7 +770,7 @@ function TrackerGroupSection(props: GroupProps) {
           <If when={sections().assigned.length > 0}>
             <TrackerRows
               store={props.store} router={props.router} trackerDetails={props.trackerDetails}
-              table={props.table} visibleColumns={props.visibleColumns} columnWidths={props.columnWidths}
+              table={props.table} orderedColumns={props.orderedColumns} columnWidths={props.columnWidths}
               showBatteryVoltage={props.showBatteryVoltage} showNumericSignal={props.showNumericSignal}
               highContrast={props.highContrast} preciseRotation={props.preciseRotation} rawSlimeRotation={props.rawSlimeRotation}
               velocityFor={props.velocityFor} warningFor={props.warningFor}
@@ -705,7 +790,7 @@ function TrackerGroupSection(props: GroupProps) {
             </If>
             <TrackerRows
               store={props.store} router={props.router} trackerDetails={props.trackerDetails}
-              table={props.table} visibleColumns={props.visibleColumns} columnWidths={props.columnWidths}
+              table={props.table} orderedColumns={props.orderedColumns} columnWidths={props.columnWidths}
               showBatteryVoltage={props.showBatteryVoltage} showNumericSignal={props.showNumericSignal}
               highContrast={props.highContrast} preciseRotation={props.preciseRotation} rawSlimeRotation={props.rawSlimeRotation}
               velocityFor={props.velocityFor} warningFor={props.warningFor}
@@ -837,18 +922,109 @@ function ColumnResizeHandle(props: {
   );
 }
 
+interface ReorderDragState {
+  readonly id: HomeTableDataColumnId;
+  readonly targetId: HomeTableDataColumnId;
+  readonly edge: "left" | "right";
+}
+
+function ColumnHeaderCell(props: {
+  column: ColumnSpec;
+  label: string;
+  sortState: SortState;
+  dragState: ReorderDragState | null;
+  onSort: (key: SortKey) => void;
+  onMeasureName?: (width: number) => void;
+  onDragMove?: (id: HomeTableDataColumnId, dx: number) => void;
+  onDragEnd?: () => void;
+  onDragCancel?: () => void;
+}) {
+  const isName = () => props.column.id === "name";
+  const isDragging = () => props.dragState?.id === props.column.id;
+  const dropEdge = () => {
+    const drag = props.dragState;
+    if (!drag || drag.targetId !== props.column.id || drag.id === props.column.id) return null;
+    return drag.edge;
+  };
+
+  const panResponder = PanResponder.create({
+    onStartShouldSetPanResponder: () => false,
+    onMoveShouldSetPanResponder: (_e, g) =>
+      !isName() && Math.abs(g.dx) >= 6 && Math.abs(g.dx) > Math.abs(g.dy),
+    onMoveShouldSetPanResponderCapture: (_e, g) =>
+      !isName() && Math.abs(g.dx) >= 6 && Math.abs(g.dx) > Math.abs(g.dy),
+    onShouldBlockNativeResponder: () => true,
+    onPanResponderTerminationRequest: () => false,
+    onPanResponderGrant: () => {
+      if (!isName()) props.onDragMove?.(props.column.id as HomeTableDataColumnId, 0);
+    },
+    onPanResponderMove: (_e, g) => {
+      if (!isName()) props.onDragMove?.(props.column.id as HomeTableDataColumnId, g.dx);
+    },
+    onPanResponderRelease: () => {
+      props.onDragEnd?.();
+    },
+    onPanResponderTerminate: () => {
+      props.onDragCancel?.();
+    },
+  });
+
+  return (
+    <View
+      testID={`tracker-col-header-${props.column.id}`}
+      class={`min-w-0 flex-1 flex-row items-center rounded-sm ${
+        isDragging()
+          ? "bg-accent/40 opacity-60"
+          : dropEdge() === "left"
+            ? "border-l-2 border-primary"
+            : dropEdge() === "right"
+              ? "border-r-2 border-primary"
+              : ""
+      }`}
+      style={isDragging() ? { cursor: "grabbing" } : isName() ? undefined : { cursor: "grab" }}
+      onLayout={props.onMeasureName ? ({ bounds }) => props.onMeasureName!(bounds.size.width) : undefined}
+      {...panResponder.panHandlers}
+    >
+      <If when={props.column.sortKey} else={(
+        <Text class={`min-w-0 flex-1 truncate text-(length:--type-xs) font-medium text-muted-foreground ${isName() ? "" : "text-center"}`}>{props.label}</Text>
+      )}>
+        {(sortKey) => (
+          <Button
+            variant="ghost" size="sm"
+            class={`min-w-0 flex-1 h-7 px-1 text-(length:--type-xs) font-medium text-muted-foreground ${isName() ? "justify-start" : "justify-center"}`}
+            accessibilityLabel={props.label}
+            onPress={() => props.onSort(sortKey())}
+          >
+            <Text class="truncate text-(length:--type-xs) font-medium text-muted-foreground">{props.label}</Text>
+            <If when={props.sortState?.key === sortKey()}>
+              <Icon name={props.sortState?.dir === "asc" ? "chevron-up" : "chevron-down"} size={12} tone="primary" />
+            </If>
+          </Button>
+        )}
+      </If>
+    </View>
+  );
+}
+
 /** Tracker groups share their disclosure state across the table and card layouts. */
 export function TrackerTable(props: TrackerTableProps) {
   const collapsed = signal<ReadonlySet<string>>(new Set());
   const width = signal<number | undefined>(undefined);
   const sort = signal<SortState>(null);
   const localWidths = signal<HomeTableColumnWidths>({});
+  const localOrder = signal<readonly HomeTableDataColumnId[] | null>(null);
   const activeDrag = signal<{ readonly id: HomeTableColumnId; readonly width: number } | null>(null);
+  const reorderDrag = signal<ReorderDragState | null>(null);
   let measuredNameWidth: number | undefined;
 
   effect(() => {
     props.columnWidths;
     localWidths.set({});
+  });
+
+  effect(() => {
+    props.columnOrder;
+    localOrder.set(null);
   });
 
   const effectiveWidths = computed<HomeTableColumnWidths>(() => {
@@ -857,11 +1033,19 @@ export function TrackerTable(props: TrackerTableProps) {
     return drag ? { ...base, [drag.id]: drag.width } : base;
   });
 
+  const effectiveOrder = computed<readonly HomeTableDataColumnId[]>(() =>
+    normalizeHomeTableColumnOrder(localOrder() ?? props.columnOrder),
+  );
+
   const visibleColumns = computed(() => resolveColumns(props.columns));
-  const activeColumns = computed(() => {
+  const activeDataColumns = computed<readonly HomeTableDataColumnId[]>(() => {
     const cols = visibleColumns();
-    return ALL_COLUMNS.filter((col) => col.id === "name" || cols[col.id]);
+    return effectiveOrder().filter((id) => cols[id]);
   });
+  const activeColumns = computed(() => [
+    COL_BY_ID.name,
+    ...activeDataColumns().map((id) => COL_BY_ID[id]),
+  ]);
 
   function columnWidth(id: HomeTableColumnId): number {
     return effectiveWidths()[id] ?? COL_BY_ID[id].widthPx;
@@ -895,6 +1079,47 @@ export function TrackerTable(props: TrackerTableProps) {
     commitWidths(base);
   }
 
+  function commitOrder(next: readonly HomeTableDataColumnId[]) {
+    const normalized = normalizeHomeTableColumnOrder(next);
+    if (!reduceMotion()) LayoutAnimation.configureNext(LayoutAnimation.create(120, "easeOut", "opacity"));
+    localOrder.set(normalized);
+    props.onColumnOrderChange?.(normalized);
+  }
+
+  function updateReorderDrag(id: HomeTableDataColumnId, dx: number) {
+    const cols = activeDataColumns();
+    const fromIdx = cols.indexOf(id);
+    if (fromIdx === -1) return;
+    let cursor = 0;
+    const centers: { id: HomeTableDataColumnId; center: number }[] = [];
+    for (const colId of cols) {
+      const span = columnWidth(colId) + 8;
+      centers.push({ id: colId, center: cursor + span / 2 });
+      cursor += span;
+    }
+    const dragCenter = centers[fromIdx].center + dx;
+    let targetIdx = fromIdx;
+    let bestDist = Infinity;
+    for (let i = 0; i < centers.length; i++) {
+      const dist = Math.abs(dragCenter - centers[i].center);
+      if (dist < bestDist) {
+        bestDist = dist;
+        targetIdx = i;
+      }
+    }
+    const targetId = centers[targetIdx].id;
+    const edge: "left" | "right" = targetIdx < fromIdx ? "left" : "right";
+    reorderDrag.set({ id, targetId, edge });
+  }
+
+  function finishReorderDrag() {
+    const drag = reorderDrag();
+    reorderDrag.set(null);
+    if (drag && drag.targetId !== drag.id) {
+      commitOrder(reorderHomeTableColumns(effectiveOrder(), drag.id, drag.targetId));
+    }
+  }
+
   function toggle(id: string) {
     if (!reduceMotion()) LayoutAnimation.configureNext(LayoutAnimation.create(120, "easeOut", "opacity"));
     collapsed.update((previous) => {
@@ -918,7 +1143,7 @@ export function TrackerTable(props: TrackerTableProps) {
         {(group) => (
           <TrackerGroupSection
             group={group()} store={props.store} router={props.router} trackerDetails={props.trackerDetails}
-            table={props.layout === "table"} visibleColumns={visibleColumns()} columnWidths={effectiveWidths()} sort={sort()}
+            table={props.layout === "table"} orderedColumns={activeDataColumns()} columnWidths={effectiveWidths()} sort={sort()}
             showBatteryVoltage={props.showBatteryVoltage} showNumericSignal={props.showNumericSignal}
             highContrast={props.highContrast} preciseRotation={props.preciseRotation} rawSlimeRotation={props.rawSlimeRotation}
             velocityFor={props.velocityFor} warningFor={props.warningFor}
@@ -942,29 +1167,17 @@ export function TrackerTable(props: TrackerTableProps) {
                   style={resolveHeaderOuterStyle(column().id, effectiveWidths())}
                   class="flex-row items-center"
                 >
-                  <View
-                    testID={`tracker-col-header-${column().id}`}
-                    class="min-w-0 flex-1 flex-row items-center"
-                    onLayout={column().id === "name" ? ({ bounds }) => { measuredNameWidth = bounds.size.width; } : undefined}
-                  >
-                    <If when={column().sortKey} else={(
-                      <Text class={`min-w-0 flex-1 truncate text-(length:--type-xs) font-medium text-muted-foreground ${column().id === "name" ? "" : "text-center"}`}>{props.store.t(column().label)}</Text>
-                    )}>
-                      {(sortKey) => (
-                        <Button
-                          variant="ghost" size="sm"
-                          class={`min-w-0 flex-1 h-7 px-1 text-(length:--type-xs) font-medium text-muted-foreground ${column().id === "name" ? "justify-start" : "justify-center"}`}
-                          accessibilityLabel={props.store.t(column().label)}
-                          onPress={() => cycleSort(sortKey())}
-                        >
-                          <Text class="truncate text-(length:--type-xs) font-medium text-muted-foreground">{props.store.t(column().label)}</Text>
-                          <If when={sort()?.key === sortKey()}>
-                            <Icon name={sort()?.dir === "asc" ? "chevron-up" : "chevron-down"} size={12} tone="primary" />
-                          </If>
-                        </Button>
-                      )}
-                    </If>
-                  </View>
+                  <ColumnHeaderCell
+                    column={column()}
+                    label={props.store.t(column().label)}
+                    sortState={sort()}
+                    dragState={reorderDrag()}
+                    onSort={cycleSort}
+                    onMeasureName={column().id === "name" ? (w) => { measuredNameWidth = w; } : undefined}
+                    onDragMove={updateReorderDrag}
+                    onDragEnd={finishReorderDrag}
+                    onDragCancel={() => reorderDrag.set(null)}
+                  />
                   <ColumnResizeHandle
                     columnId={column().id}
                     accessibilityLabel={props.store.t(column().label)}

@@ -3,7 +3,7 @@ import type { ResetSoundType } from "../../desktop/audio";
 import type { AppRouter, Bone, EngineStore, TrackerKeyId, TrackerSummary } from "../../store";
 import { Badge, Button, Card, CardTitle, Dialog, Icon, IconButton, Tooltip, type IconName } from "../../ui";
 import type { TrackerDetailsLookup } from "./TrackerCard";
-import { TrackerTable, type HomeTableColumns, type HomeTableColumnWidths, type TrackerGroup, type TrackerLayout } from "./TrackerTable";
+import { TrackerTable, type HomeTableColumns, type HomeTableColumnWidths, type HomeTableDataColumnId, type TrackerGroup, type TrackerLayout } from "./TrackerTable";
 import { createTrackerVelocityTracker } from "./trackerVelocity";
 
 const transports = ["hid", "wifi", "driver", "vrc", "vmc"] as const;
@@ -53,6 +53,10 @@ export interface HomePageProps {
   columnWidths?: MaybeAccessor<HomeTableColumnWidths | undefined>;
   /** Persists user-resized column widths back to UI preferences. */
   onColumnWidthsChange?: (widths: HomeTableColumnWidths) => void;
+  /** Custom order of data columns in the Home trackers table. */
+  columnOrder?: MaybeAccessor<readonly HomeTableDataColumnId[] | undefined>;
+  /** Persists user-reordered columns back to UI preferences. */
+  onColumnOrderChange?: (order: readonly HomeTableDataColumnId[]) => void;
   /** Whether to display battery voltage alongside battery percentage. */
   showBatteryVoltage?: MaybeAccessor<boolean | undefined>;
   /** Whether to display numeric RSSI/ping alongside packet loss. */
@@ -646,6 +650,8 @@ export function HomePage(props: HomePageProps) {
             trackerDetails={props.trackerDetails} columns={readProp(props.columns)}
             columnWidths={readProp(props.columnWidths)}
             onColumnWidthsChange={props.onColumnWidthsChange}
+            columnOrder={readProp(props.columnOrder)}
+            onColumnOrderChange={props.onColumnOrderChange}
             showBatteryVoltage={readProp(props.showBatteryVoltage)} showNumericSignal={readProp(props.showNumericSignal)}
             highContrast={readProp(props.highContrast)}
             preciseRotation={readProp(props.preciseRotation)}

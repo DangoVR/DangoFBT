@@ -70,6 +70,7 @@ export interface SettingValues {
   colStayAligned: boolean;
   colUrl: boolean;
   homeTableColumnWidths: string;
+  homeTableColumnOrder: string;
   showBatteryVoltage: boolean;
   showNumericSignal: boolean;
   automaticRouting: boolean;

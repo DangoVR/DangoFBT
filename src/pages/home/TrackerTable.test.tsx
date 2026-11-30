@@ -3,7 +3,12 @@ import { createEngineStore, type OverviewDelta, type SlimeNativeBridge } from ".
 import { createNativeSettingsBackend } from "../settings/liveSettingsBackend";
 import {
   clampColumnWidth,
+  DEFAULT_HOME_COLUMN_ORDER,
+  normalizeHomeTableColumnOrder,
+  parseHomeTableColumnOrder,
   parseHomeTableColumnWidths,
+  reorderHomeTableColumns,
+  serializeHomeTableColumnOrder,
   serializeHomeTableColumnWidths,
 } from "./TrackerTable";
 
@@ -80,7 +85,35 @@ test("liveSettingsBackend persists homeTableColumnWidths preference", async () =
   expect(backend.values?.()?.homeTableColumnWidths).toBe(JSON.stringify({ battery: 160 }));
   await backend.set?.("homeTableColumnWidths", "", 1);
   expect(backend.values?.()?.homeTableColumnWidths).toBe("");
+
+  expect(backend.values?.()?.homeTableColumnOrder).toBe("");
+  await backend.set?.("homeTableColumnOrder", JSON.stringify(["ping", "battery"]), 1);
+  expect(backend.values?.()?.homeTableColumnOrder).toBe(JSON.stringify(["ping", "battery"]));
+  await backend.set?.("homeTableColumnOrder", "", 1);
+  expect(backend.values?.()?.homeTableColumnOrder).toBe("");
   store.dispose();
+});
+
+test("column order helpers normalize, parse, serialize, and reorder columns", () => {
+  expect(normalizeHomeTableColumnOrder(undefined)).toEqual(DEFAULT_HOME_COLUMN_ORDER);
+  expect(normalizeHomeTableColumnOrder(["ping", "battery", "ping", "unknown"])).toEqual([
+    "ping",
+    "battery",
+    "type",
+    "tps",
+    "rotation",
+    "temperature",
+    "linearAcceleration",
+    "position",
+    "stayAligned",
+    "url",
+  ]);
+  expect(parseHomeTableColumnOrder("not-json")).toEqual(DEFAULT_HOME_COLUMN_ORDER);
+  expect(parseHomeTableColumnOrder(JSON.stringify(["url", "tps"]))[0]).toBe("url");
+  expect(serializeHomeTableColumnOrder(DEFAULT_HOME_COLUMN_ORDER)).toBe("");
+  const swapped = reorderHomeTableColumns(DEFAULT_HOME_COLUMN_ORDER, "battery", "ping");
+  expect(swapped.slice(0, 3)).toEqual(["type", "ping", "battery"]);
+  expect(serializeHomeTableColumnOrder(swapped)).toBe(JSON.stringify(swapped));
 });
 
 test("TrackerTable widens battery column by default and supports drag, keyboard, and reset resizing", async () => {
@@ -135,4 +168,13 @@ test("TrackerTable widens battery column by default and supports drag, keyboard,
   await app.press("id:tracker-col-resize-battery");
   await app.press("id:tracker-col-resize-battery");
   expect(app.layout("id:tracker-col-resize-battery")!.x - app.layout("id:tracker-col-resize-name")!.x).toBe(initialBatterySpan);
+
+  // Clicking a sortable column header still sorts without reordering.
+  await app.press("id:tracker-col-header-battery >> text:tracker-table-column-battery");
+  expect(app.layout("id:tracker-col-header-battery")!.x).toBeLessThan(app.layout("id:tracker-col-header-ping")!.x);
+
+  // Dragging battery header rightwards past ping reorders ping before battery in both header and rows.
+  await app.drag("id:tracker-col-header-battery", { x: 160, y: 0 });
+  expect(app.layout("id:tracker-col-header-ping")!.x).toBeLessThan(app.layout("id:tracker-col-header-battery")!.x);
+  expect(app.layout("text:-38 dBm")!.x).toBeLessThan(app.layout("text:27h 23m")!.x);
 });
