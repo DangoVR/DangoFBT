@@ -1,6 +1,6 @@
 # Upstream Differences — `SlimeVR Server` vs `slimevr-rust`
 
-Compares behavior with [SlimeVR Server at `6b28bb1a`](https://github.com/SlimeVR/SlimeVR-Server/tree/6b28bb1a).
+Compares behavior with [SlimeVR Server at `476d8158`](https://github.com/SlimeVR/SlimeVR-Server/tree/476d8158).
 
 ## 1. Confirmed Upstream Bugs Fixed
 

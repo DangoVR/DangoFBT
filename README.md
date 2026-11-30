@@ -2,7 +2,7 @@
 
 > **Third-party project Notice:** This is an independent third-party Rust + NSH rewrite compatible with the SlimeVR ecosystem. It is **not** produced, endorsed, affiliated with, or supported by SlimeVR B.V. or the SlimeVR project. See the [disclaimer](#disclaimer) below.
 
-Rewrite of [`SlimeVR/SlimeVR-Server`](https://github.com/SlimeVR/SlimeVR-Server) (`server-rewrite` branch, reference commit `6b28bb1a`) built in **Rust** and **Native Shell (`longbridge/nsh`)** using the **TSX + Rust (`nshm` Mixed) single-process architecture**.
+Rewrite of [`SlimeVR/SlimeVR-Server`](https://github.com/SlimeVR/SlimeVR-Server) (`server-rewrite` branch, reference commit `476d8158`) built in **Rust** and **Native Shell (`longbridge/nsh`)** using the **TSX + Rust (`nshm` Mixed) single-process architecture**.
 
 ## Key Properties
 
