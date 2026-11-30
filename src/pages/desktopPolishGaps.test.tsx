@@ -167,8 +167,9 @@ test("Settings UI renders Behavior BVH/privacy, VMC/VRC status cards, and gated 
 
   // 3. Advanced settings: Developer mode gates sub-toggles
   await app.press("id:settings-nav--settings-advanced");
-  const devSelector = app.shows("label:Developer Mode") ? "label:Developer Mode" : "label:开发者模式";
-  await app.waitFor(devSelector);
+  // Wait for either locale's label before choosing; deciding first races the page render.
+  await app.waitUntil(() => app.shows("label:Developer mode") || app.shows("label:开发者模式"));
+  const devSelector = pickLabel("Developer mode", "开发者模式");
   const highContrastSelector = pickLabel("High contrast", "高对比度");
   const preciseRotSelector = pickLabel("Precise rotation", "显示精确旋转");
   const rawRotSelector = pickLabel("Raw rotation", "显示原始旋转");
