@@ -1,7 +1,7 @@
 import { computed, Text, View } from "nsh";
 import type { ActiveTrackerStatus, TrackerSummary, Translate } from "../store/types";
 import { Badge, type Status } from "../ui/Badge";
-import { Icon } from "../ui/Icon";
+import { batteryLevelIcon, batteryLevelTone, Icon, signalLevelIcon, signalLevelTone } from "../ui/Icon";
 
 type StatusPresentation = { label: string; status: Status };
 const active = {
@@ -44,8 +44,8 @@ export function TrackerStatusBadge(props: TrackerStatusBadgeProps) {
           {(value) => (
             <View class="flex-row items-center gap-1">
               <Icon
-                name={charging() ? "zap" : "battery"}
-                tone={charging() ? "success" : "muted-foreground"}
+                name={batteryLevelIcon(props.tracker.batteryPct, charging())}
+                tone={batteryLevelTone(props.tracker.batteryPct, charging())}
                 accessibilityLabel={charging() ? props.t("tracker-detail-charging") : undefined}
               />
               <Text
@@ -59,7 +59,7 @@ export function TrackerStatusBadge(props: TrackerStatusBadgeProps) {
         </If>
         <If when={props.tracker.rssiDbm != null}>
           <View class="flex-row items-center gap-1">
-            <Icon name="wifi" tone="muted-foreground" />
+            <Icon name={signalLevelIcon(props.tracker.rssiDbm)} tone={signalLevelTone(props.tracker.rssiDbm)} />
             <Text
               class="tabular-nums text-muted-foreground"
               accessibilityLabel={`${props.t("settings-home-tracker_display-numeric_signal")}: ${props.tracker.rssiDbm} dBm`}

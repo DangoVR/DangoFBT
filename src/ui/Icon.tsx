@@ -11,6 +11,9 @@ const paths = {
   "arrow-up": "M12 19V5m-7 7 7-7 7 7",
   "bar-chart": "M3 3v18h18M8 17v-5m5 5V9m5 8V6",
   "battery": "M5 7h13a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2Zm18 3v4M7 10v4m4-4v4m4-4v4",
+  "battery-0": "M5 7h13a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2Zm18 3v4",
+  "battery-1": "M5 7h13a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2Zm18 3v4M7 10v4",
+  "battery-2": "M5 7h13a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2Zm18 3v4M7 10v4m4-4v4",
   "bone": "M8.5 10.5 13.5 5.5a3 3 0 1 1 5-3 3 3 0 1 1 3 5l-5 5a3 3 0 1 1-5 3 3 3 0 1 1-3-5Z",
   "bug": "M8 9h8v6a4 4 0 0 1-8 0V9Zm1-3a3 3 0 0 1 6 0v3H9V6ZM4 13h4m8 0h4M5 8l3 2m11-2-3 2M5 18l3-2m11 2-3-2",
   "camera": "M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3ZM12 17a4 4 0 1 0 0-8 4 4 0 0 0 0 8Z",
@@ -68,6 +71,9 @@ const paths = {
   "usb": "M11 7a1 1 0 1 1-2 0 1 1 0 0 1 2 0ZM5 20a1 1 0 1 1-2 0 1 1 0 0 1 2 0ZM4.7 19.3 19 5m2-2-3 1 2 2 1-3ZM9.26 7.68 5 12l2 5m3-3 5 2 3.5-3.5M18 12l1-1 1 1-1 1Z",
   "user": "M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2M16 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0Z",
   "wifi": "M3.14 10.92a11.1 11.1 0 0 1 17.73 0M6.09 13.15a7.4 7.4 0 0 1 11.82 0M9.05 15.37a3.7 3.7 0 0 1 5.91 0M12 16.45a1.25 1.25 0 1 1 0 2.5 1.25 1.25 0 0 1 0-2.5Z",
+  "wifi-0": "M12 16.45a1.25 1.25 0 1 1 0 2.5 1.25 1.25 0 0 1 0-2.5Z",
+  "wifi-1": "M9.05 15.37a3.7 3.7 0 0 1 5.91 0M12 16.45a1.25 1.25 0 1 1 0 2.5 1.25 1.25 0 0 1 0-2.5Z",
+  "wifi-2": "M6.09 13.15a7.4 7.4 0 0 1 11.82 0M9.05 15.37a3.7 3.7 0 0 1 5.91 0M12 16.45a1.25 1.25 0 1 1 0 2.5 1.25 1.25 0 0 1 0-2.5Z",
   "wifi-off": "M3.14 10.92A11.1 11.1 0 0 1 5.48 8.62M10.84 6.56A11.1 11.1 0 0 1 20.86 10.92M6.09 13.15A7.4 7.4 0 0 1 10.21 10.42M15.01 10.84A7.4 7.4 0 0 1 17.91 13.15M9.05 15.37A3.7 3.7 0 0 1 13.14 14.08M3 5l18 15M12 16.45a1.25 1.25 0 1 1 0 2.5 1.25 1.25 0 0 1 0-2.5Z",
   "wrench": "M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.106-3.105c.32-.322.863-.22.983.218a6 6 0 0 1-8.259 7.057l-7.91 7.91a1 1 0 0 1-2.999-3l7.91-7.91a6 6 0 0 1 7.057-8.259c.438.12.54.662.219.984Z",
   "zap": "M13 2 3 14h9l-1 8 10-12h-9l1-8Z",
@@ -83,6 +89,47 @@ function svgSource(path: string) {
 }
 
 const sources = new Map(Object.entries(paths).map(([name, path]) => [name, svgSource(path)]));
+
+export function batteryLevelIcon(pct: number | null | undefined, charging: boolean): IconName {
+  if (charging) return "zap";
+  if (pct == null || !Number.isFinite(pct)) return "battery-0";
+  const clamped = Math.min(1, Math.max(0, pct));
+  if (clamped < 0.15) return "battery-0";
+  if (clamped < 0.45) return "battery-1";
+  if (clamped < 0.8) return "battery-2";
+  return "battery";
+}
+
+export function batteryLevelTone(pct: number | null | undefined, charging: boolean): IconTone {
+  if (charging) return "success";
+  if (pct == null || !Number.isFinite(pct)) return "muted-foreground";
+  const clamped = Math.min(1, Math.max(0, pct));
+  if (clamped > 0.4) return "success";
+  if (clamped > 0.2) return "warning";
+  return "destructive";
+}
+
+export function signalLevelPercent(rssiDbm: number | null | undefined): number | null {
+  if (rssiDbm == null || !Number.isFinite(rssiDbm)) return null;
+  return Math.min(1, Math.max(0, (rssiDbm + 95) / 55));
+}
+
+export function signalLevelIcon(rssiDbm: number | null | undefined, hasPing?: boolean): IconName {
+  const pct = signalLevelPercent(rssiDbm);
+  if (pct == null) return hasPing ? "wifi" : "wifi-0";
+  if (pct < 0.2) return "wifi-0";
+  if (pct < 0.5) return "wifi-1";
+  if (pct < 0.75) return "wifi-2";
+  return "wifi";
+}
+
+export function signalLevelTone(rssiDbm: number | null | undefined, hasPing?: boolean): IconTone {
+  const pct = signalLevelPercent(rssiDbm);
+  if (pct == null) return hasPing ? "success" : "muted-foreground";
+  if (pct > 0.4) return "success";
+  if (pct > 0.2) return "warning";
+  return "destructive";
+}
 
 /** Renders a token-tinted SVG. Omit the label for a decorative glyph. */
 export function Icon(props: { name: IconName; size?: number; tone?: IconTone; accessibilityLabel?: string; class?: string }) {

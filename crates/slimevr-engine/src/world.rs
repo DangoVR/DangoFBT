@@ -4,7 +4,7 @@ mod commands;
 mod relaxed_pose;
 mod tap_detection;
 
-use std::collections::{BTreeMap, btree_map::Entry};
+use std::collections::{BTreeMap, VecDeque, btree_map::Entry};
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::time::Duration;
@@ -33,6 +33,8 @@ const TOPOLOGY_CAPACITY: NonZeroUsize = NonZeroUsize::new(128).expect("positive 
 const UDP_TIMEOUT: Duration = Duration::from_secs(5);
 const HID_TIMEOUT: Duration = Duration::from_secs(2);
 const WOM_WINDOW: Duration = Duration::from_secs(3);
+const PACKET_LOSS_WINDOW: Duration = Duration::from_secs(5);
+const MAX_PACKET_LOSS_SAMPLES: usize = 512;
 const OK: TrackerStatus = TrackerStatus::Active(ActiveStatus::Ok);
 
 type Orientation = Rotation<BoneSpace, WorldSpace>;
@@ -64,6 +66,7 @@ struct TrackerInput {
     motion: TrackerMotion,
     yaw_rate: f32,
     tps: PacketRate,
+    packet_loss: PacketLossHistory,
 }
 
 impl TrackerInput {
@@ -99,6 +102,7 @@ impl TrackerInput {
                 since: at,
                 count: 0,
             },
+            packet_loss: PacketLossHistory::default(),
         }
     }
 
@@ -262,6 +266,45 @@ impl PacketRate {
         self.since = at;
         self.count = 0;
         Some(rate)
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+struct PacketLossSample {
+    at: MonoTime,
+    received: u32,
+    lost: u32,
+}
+
+#[derive(Debug, Default)]
+struct PacketLossHistory {
+    samples: VecDeque<PacketLossSample>,
+}
+
+impl PacketLossHistory {
+    fn record(&mut self, at: MonoTime, received: u32, lost: u32) -> (u32, u32, Option<f32>) {
+        self.samples.push_back(PacketLossSample { at, received, lost });
+        while self.samples.len() > 1 {
+            let expired = self
+                .samples
+                .front()
+                .and_then(|oldest| at.checked_since(oldest.at))
+                .is_some_and(|age| age >= PACKET_LOSS_WINDOW);
+            if expired || self.samples.len() > MAX_PACKET_LOSS_SAMPLES {
+                self.samples.pop_front();
+            } else {
+                break;
+            }
+        }
+        let mut total_received = 0u32;
+        let mut total_lost = 0u32;
+        for sample in &self.samples {
+            total_received = total_received.saturating_add(sample.received);
+            total_lost = total_lost.saturating_add(sample.lost);
+        }
+        let total = f64::from(total_received) + f64::from(total_lost);
+        let fraction = (total != 0.0).then(|| (f64::from(total_lost) / total) as f32);
+        (total_received, total_lost, fraction)
     }
 }
 
@@ -568,20 +611,22 @@ impl World {
             }
             IngressEvent::PacketLoss {
                 channel,
+                captured_at,
                 received,
                 lost,
-                ..
             } => {
-                if let Some(key) = self.channel_key(*channel) {
-                    let total = f64::from(*received) + f64::from(*lost);
-                    let fraction = (total != 0.0).then(|| (f64::from(*lost) / total) as f32);
+                if let Some(key) = self.channel_key(*channel)
+                    && let Some(tracker) = self.inputs.get_mut(&key)
+                {
+                    let (total_received, total_lost, fraction) =
+                        tracker.packet_loss.record(captured_at.0, *received, *lost);
                     let row = self
                         .trackers
                         .get(key)
                         .expect("registered packet-loss tracker");
                     if row.packet_loss_pct != fraction
-                        || row.packets_received != Some(*received)
-                        || row.packets_lost != Some(*lost)
+                        || row.packets_received != Some(total_received)
+                        || row.packets_lost != Some(total_lost)
                     {
                         let revision = self.telemetry_changed();
                         let row = self
@@ -589,8 +634,8 @@ impl World {
                             .telemetry_mut(key)
                             .expect("registered packet-loss tracker");
                         *row.packet_loss_pct = fraction;
-                        *row.packets_received = Some(*received);
-                        *row.packets_lost = Some(*lost);
+                        *row.packets_received = Some(total_received);
+                        *row.packets_lost = Some(total_lost);
                         *row.row_revision = revision;
                     }
                 }

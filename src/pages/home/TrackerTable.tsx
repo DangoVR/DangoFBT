@@ -4,12 +4,15 @@ import type { ChartSample, DongleTelemetry, DongleTrackerSeries, GapEvent, GapLa
 import { Button, Dialog, Icon, IconButton, Tooltip, type IconName, type IconTone } from "../../ui";
 import { DongleDiagnosticScopes, type ChartWindow } from "../charts";
 import {
+  batteryIcon,
   batteryTone,
   formatBatteryRuntime,
   formatPacketLossSummary,
   formatStayAlignedDegrees,
   formatTrackerVector,
   isTrackerCharging,
+  signalIcon,
+  signalTone,
   TrackerCard,
   TrackerIdentityCell,
   trackerBatteryPercent,
@@ -379,7 +382,7 @@ function TrackerTableRow(props: TableRowProps) {
                 <If when={hasBattery()} else={<View style={colStyle("battery")} />}>
                   <LinkMetric
                     style={colStyle("battery")}
-                    icon={isTrackerCharging(row()) ? "zap" : "battery"}
+                    icon={batteryIcon(row())}
                     tone={batteryTone(row())}
                     highContrast={props.highContrast}
                     primary={(!isTrackerCharging(row()) && formatBatteryRuntime(row().batteryRuntimeUs))
@@ -402,8 +405,8 @@ function TrackerTableRow(props: TableRowProps) {
               return (
                 <If when={hasSignal()} else={<View style={colStyle("ping")} />}>
                   <LinkMetric
-                    style={colStyle("ping")} icon="wifi"
-                    tone={row().rssiDbm != null || row().pingMs != null ? "success" : "muted-foreground"}
+                    style={colStyle("ping")} icon={signalIcon(row())}
+                    tone={signalTone(row())}
                     highContrast={props.highContrast}
                     primary={props.showNumericSignal !== false
                       ? ([

@@ -1,6 +1,7 @@
 import { expect, open, test } from "nsh/test";
 import { createEngineStore, type OverviewDelta, type SlimeNativeBridge } from "../../store";
 import { createNativeSettingsBackend } from "../settings/liveSettingsBackend";
+import { batteryIcon, batteryTone, signalIcon, signalTone } from "./TrackerCard";
 import {
   clampColumnWidth,
   DEFAULT_HOME_COLUMN_ORDER,
@@ -114,6 +115,34 @@ test("column order helpers normalize, parse, serialize, and reorder columns", ()
   const swapped = reorderHomeTableColumns(DEFAULT_HOME_COLUMN_ORDER, "battery", "ping");
   expect(swapped.slice(0, 3)).toEqual(["type", "ping", "battery"]);
   expect(serializeHomeTableColumnOrder(swapped)).toBe(JSON.stringify(swapped));
+});
+
+test("battery and signal icons and tones scale dynamically with level", () => {
+  expect(batteryIcon({ batteryPct: 0.9, batteryVolts: 4.35 })).toBe("zap");
+  expect(batteryTone({ batteryPct: 0.9, batteryVolts: 4.35 })).toBe("success");
+  expect(batteryIcon({ batteryPct: 1.0, batteryVolts: 4.15 })).toBe("battery");
+  expect(batteryTone({ batteryPct: 1.0, batteryVolts: 4.15 })).toBe("success");
+  expect(batteryIcon({ batteryPct: 0.6, batteryVolts: 3.85 })).toBe("battery-2");
+  expect(batteryTone({ batteryPct: 0.6, batteryVolts: 3.85 })).toBe("success");
+  expect(batteryIcon({ batteryPct: 0.3, batteryVolts: 3.7 })).toBe("battery-1");
+  expect(batteryTone({ batteryPct: 0.3, batteryVolts: 3.7 })).toBe("warning");
+  expect(batteryIcon({ batteryPct: 0.1, batteryVolts: 3.5 })).toBe("battery-0");
+  expect(batteryTone({ batteryPct: 0.1, batteryVolts: 3.5 })).toBe("destructive");
+  expect(batteryIcon({ batteryPct: null, batteryVolts: null })).toBe("battery-0");
+  expect(batteryTone({ batteryPct: null, batteryVolts: null })).toBe("muted-foreground");
+
+  expect(signalIcon({ rssiDbm: -35 })).toBe("wifi");
+  expect(signalTone({ rssiDbm: -35 })).toBe("success");
+  expect(signalIcon({ rssiDbm: -60 })).toBe("wifi-2");
+  expect(signalTone({ rssiDbm: -60 })).toBe("success");
+  expect(signalIcon({ rssiDbm: -78 })).toBe("wifi-1");
+  expect(signalTone({ rssiDbm: -78 })).toBe("warning");
+  expect(signalIcon({ rssiDbm: -90 })).toBe("wifi-0");
+  expect(signalTone({ rssiDbm: -90 })).toBe("destructive");
+  expect(signalIcon({ pingMs: 5 })).toBe("wifi");
+  expect(signalTone({ pingMs: 5 })).toBe("success");
+  expect(signalIcon({})).toBe("wifi-0");
+  expect(signalTone({})).toBe("muted-foreground");
 });
 
 test("TrackerTable widens battery column by default and supports drag, keyboard, and reset resizing", async () => {

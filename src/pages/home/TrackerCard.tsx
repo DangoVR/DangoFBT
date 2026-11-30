@@ -9,7 +9,17 @@ import {
   type TrackerSummary,
   type Translate,
 } from "../../store";
-import { Button, Icon, Tooltip, type IconName, type IconTone } from "../../ui";
+import {
+  batteryLevelIcon,
+  batteryLevelTone,
+  Button,
+  Icon,
+  signalLevelIcon,
+  signalLevelTone,
+  Tooltip,
+  type IconName,
+  type IconTone,
+} from "../../ui";
 import { trackerGlowStyle } from "./trackerVelocity";
 
 export interface TrackerDetails {
@@ -62,13 +72,20 @@ export function isTrackerCharging(tracker: Pick<TrackerSummary, "batteryVolts">)
   return tracker.batteryVolts != null && tracker.batteryVolts > 4.3;
 }
 
+export function batteryIcon(tracker: Pick<TrackerSummary, "batteryPct" | "batteryVolts">): IconName {
+  return batteryLevelIcon(tracker.batteryPct, isTrackerCharging(tracker));
+}
+
 export function batteryTone(tracker: Pick<TrackerSummary, "batteryPct" | "batteryVolts">): IconTone {
-  if (isTrackerCharging(tracker)) return "success";
-  const pct = tracker.batteryPct;
-  if (pct == null) return "muted-foreground";
-  if (pct <= 0.15) return "destructive";
-  if (pct <= 0.35) return "warning";
-  return "success";
+  return batteryLevelTone(tracker.batteryPct, isTrackerCharging(tracker));
+}
+
+export function signalIcon(tracker: Pick<TrackerSummary, "rssiDbm" | "pingMs">): IconName {
+  return signalLevelIcon(tracker.rssiDbm, tracker.pingMs != null);
+}
+
+export function signalTone(tracker: Pick<TrackerSummary, "rssiDbm" | "pingMs">): IconTone {
+  return signalLevelTone(tracker.rssiDbm, tracker.pingMs != null);
 }
 
 export function trackerBatteryPercent(tracker: Pick<TrackerSummary, "batteryPct">): string | null {
@@ -218,7 +235,7 @@ export function TrackerCard(props: TrackerCardProps) {
             <View class="flex-row flex-wrap items-center gap-x-3 gap-y-1">
               <If when={row().batteryPct != null || row().batteryVolts != null}>
                 <View class="flex-row items-center gap-1">
-                  <Icon name={isTrackerCharging(row()) ? "zap" : "battery"} tone={batteryTone(row())} />
+                  <Icon name={batteryIcon(row())} tone={batteryTone(row())} />
                   <Text style={{ numberOfLines: 1 }} class="text-(length:--type-xs) tabular-nums text-muted-foreground">
                     {[
                       (!isTrackerCharging(row()) && formatBatteryRuntime(row().batteryRuntimeUs)) || trackerBatteryPercent(row()),
@@ -230,7 +247,7 @@ export function TrackerCard(props: TrackerCardProps) {
               </If>
               <If when={row().rssiDbm != null || row().pingMs != null}>
                 <View class="flex-row items-center gap-1">
-                  <Icon name="wifi" tone="success" />
+                  <Icon name={signalIcon(row())} tone={signalTone(row())} />
                   <If when={props.showNumericSignal !== false}>
                     <Text style={{ numberOfLines: 1 }} class="text-(length:--type-xs) tabular-nums text-muted-foreground">
                       {[

@@ -1743,3 +1743,59 @@ fn set_error_reporting_consent_updates_global_snapshot_and_receipts() {
     );
     assert_eq!(save_count(&out.effects), 2);
 }
+
+#[test]
+fn packet_loss_accumulates_over_five_second_rolling_window() {
+    let mut core = engine();
+    let mut out = Collect::default();
+    let mut ring = AdmissionRing::new(16, 4);
+    let ch = channel(1, 0);
+    admit(&mut ring, 0, open(ch, TransportOrigin::HidV3));
+    admit(
+        &mut ring,
+        0,
+        registered(
+            ch,
+            HardwareTrackerId::HidRadioV3 {
+                hardware_id: [1; 8],
+            },
+            None,
+        ),
+    );
+    core.advance(ring.seal(ms(0)), &mut out);
+
+    for sec in 1..=5 {
+        admit(
+            &mut ring,
+            sec,
+            WorldInput::Ingress(IngressEvent::PacketLoss {
+                channel: ch,
+                captured_at: CaptureTime(ms(sec * 1000)),
+                received: 200,
+                lost: 1,
+            }),
+        );
+        core.advance(ring.seal(ms(sec * 1000)), &mut out);
+    }
+
+    let five_sec = core.project_overview();
+    assert_eq!(five_sec.trackers[0].packets_received, Some(1000));
+    assert_eq!(five_sec.trackers[0].packets_lost, Some(5));
+    let expected = 5.0f32 / 1005.0f32;
+    assert!((five_sec.trackers[0].packet_loss_pct.unwrap() - expected).abs() < 1e-6);
+
+    admit(
+        &mut ring,
+        6,
+        WorldInput::Ingress(IngressEvent::PacketLoss {
+            channel: ch,
+            captured_at: CaptureTime(ms(6000)),
+            received: 200,
+            lost: 0,
+        }),
+    );
+    core.advance(ring.seal(ms(6000)), &mut out);
+    let six_sec = core.project_overview();
+    assert_eq!(six_sec.trackers[0].packets_received, Some(1000));
+    assert_eq!(six_sec.trackers[0].packets_lost, Some(4));
+}
