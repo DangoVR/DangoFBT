@@ -1,4 +1,9 @@
 import { expect, open, test } from "nsh/test";
+import {
+  buildSearchDestinationsIndex,
+  filterIndexedDestinations,
+  SETTINGS_SEARCH_DESTINATIONS,
+} from "../components/QuickSearchDialog";
 import { createEngineStore, type OverviewDelta, type SlimeNativeBridge } from "../store";
 import { createNativeSettingsBackend } from "./settings/liveSettingsBackend";
 
@@ -187,4 +192,29 @@ test("Settings UI renders Behavior BVH/privacy, VMC/VRC status cards, and gated 
     await app.press(devSelector);
     await app.waitUntil(() => !app.enabled(highContrastSelector));
   }
+});
+
+test("SETTINGS_SEARCH_DESTINATIONS indexes Developer Mode sub-toggles and per-page settings", () => {
+  const mockTranslations: Readonly<Record<string, string>> = {
+    "settings-general-interface-dev_mode": "开发者模式 Developer Mode",
+    "widget-developer_mode-high_contrast": "高对比度 High contrast",
+    "widget-developer_mode-precise_rotation": "显示精确旋转 Precise rotation",
+    "widget-developer_mode-raw_slime_rotation": "显示原始旋转 Raw rotation",
+    "settings-interface-behavior-bvh_directory": "BVH 记录保存目录",
+    "settings-general-interface-discord_presence": "向Discord发送状态",
+  };
+  const indexed = buildSearchDestinationsIndex(
+    SETTINGS_SEARCH_DESTINATIONS,
+    (key) => mockTranslations[key] ?? key,
+  );
+  for (const query of ["开发者模式", "高对比度", "precise rotation", "原始旋转"]) {
+    const hits = filterIndexedDestinations(indexed, query);
+    expect(hits.some((entry) => entry.route === "/settings/advanced")).toBe(true);
+  }
+  expect(
+    filterIndexedDestinations(indexed, "bvh").some((entry) => entry.route === "/settings/behavior"),
+  ).toBe(true);
+  expect(
+    filterIndexedDestinations(indexed, "discord").some((entry) => entry.route === "/settings/behavior"),
+  ).toBe(true);
 });

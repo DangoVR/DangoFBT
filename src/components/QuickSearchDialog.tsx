@@ -8,35 +8,258 @@ export interface SettingsSearchDestination {
   readonly route: SettingsRoute;
   readonly titleKey: string;
   readonly descriptionKey: string;
+  readonly keywordKeys?: readonly string[];
+}
+
+interface IndexedDestination {
+  readonly route: SettingsRoute;
+  readonly title: string;
+  readonly description: string;
+  readonly searchText: string;
 }
 
 const messages = {
-  "/settings/tracking": ["settings-sidebar-tracking", "settings-general-tracker_mechanics-filtering-smoothing-strength-description"],
-  "/settings/trackers": ["settings-sidebar-trackers", "settings-general-tracker_mechanics-timeout_delay-description"],
-  "/settings/resets": ["settings-sidebar-resets", "settings-general-mounting_method-description"],
-  "/settings/stay-aligned": ["settings-sidebar-stay_aligned", "settings-stay_aligned-enabled-label-description"],
-  "/settings/profiles": ["settings-sidebar-profiles", "settings-profiles-settings-description"],
-  "/settings/appearance": ["settings-interface-appearance", "settings-general-interface-theme-description"],
-  "/settings/behavior": ["settings-interface-behavior", "settings-general-interface-feedback_sound-description"],
-  "/settings/home": ["settings-sidebar-home", "settings-home-list-layout-desc"],
-  "/settings/checklist": ["settings-sidebar-checklist", "settings-tracking_checklist-active_steps-desc"],
-  "/settings/keybinds": ["settings-sidebar-keybinds", "settings-keybinds-description"],
-  "/settings/routing": ["settings-routing", "settings-routing-description"],
-  "/settings/driver": ["settings-sidebar-driver", "settings-driver-enable-description"],
-  "/settings/osc/vrchat": ["settings-sidebar-vrchat_osc", "settings-osc-vrchat-status-network-mode-description"],
-  "/settings/osc/vmc": ["settings-sidebar-osc_vmc", "settings-osc-vmc-network-description"],
-  "/settings/serial": ["settings-serial", "settings-serial-description"],
-  "/settings/logs": ["settings-logs", "settings-logs-description"],
-  "/settings/firmware-tool": ["settings-sidebar-firmware-tool", "firmware_tool-description"],
-  "/settings/vrc-warnings": ["settings-sidebar-vrc_warnings", "vrc_config-page-big_menu-desc"],
-  "/settings/advanced": ["settings-utils-advanced", "settings-utils-advanced-open_data-description-v1"],
-} as const satisfies Record<SettingsRoute, readonly [string, string]>;
+  "/settings/tracking": [
+    "settings-sidebar-tracking",
+    "settings-general-tracker_mechanics-filtering-smoothing-strength-description",
+    [
+      "settings-general-tracker_mechanics-filtering",
+      "settings-general-tracker_mechanics-filtering-smoothing-strength",
+      "settings-general-tracker_mechanics-filtering-prediction-strength",
+      "settings-general-fk_settings-leg_fk",
+      "settings-general-fk_settings-leg_tweak-skating_correction",
+      "settings-general-fk_settings-leg_tweak-floor_clip",
+      "settings-general-fk_settings-leg_tweak-foot_plant",
+      "settings-general-fk_settings-leg_tweak-toe_snap",
+      "settings-general-fk_settings-ik",
+      "settings-general-fk_settings-self_localization-title",
+      "settings-general-fk_settings-enforce_joint_constraints",
+    ],
+  ],
+  "/settings/trackers": [
+    "settings-sidebar-trackers",
+    "settings-general-tracker_mechanics-timeout_delay-description",
+    [
+      "settings-general-tracker_mechanics-magnetometer_group",
+      "settings-general-tracker_mechanics-use_mag_on_all_trackers",
+      "settings-general-tracker_mechanics-connection_group",
+      "settings-general-tracker_mechanics-trackers_over_usb",
+    ],
+  ],
+  "/settings/resets": [
+    "settings-sidebar-resets",
+    "settings-general-mounting_method-description",
+    [
+      "mounting_method-step",
+      "mounting_method-pose",
+      "mounting_method-manual",
+      "settings-general-fk_settings-leg_fk-reset_mounting_feet-v1",
+      "settings-general-gesture_control-subtitle",
+      "settings-general-tracker_mechanics-save_mounting_reset",
+    ],
+  ],
+  "/settings/stay-aligned": [
+    "settings-sidebar-stay_aligned",
+    "settings-stay_aligned-enabled-label-description",
+    [
+      "settings-stay_aligned-debug-label",
+      "settings-stay_aligned-debug-copy-label",
+    ],
+  ],
+  "/settings/profiles": [
+    "settings-sidebar-profiles",
+    "settings-profiles-settings-description",
+    [
+      "settings-profiles-create",
+      "settings-profiles-rename",
+      "settings-profiles-duplicate",
+    ],
+  ],
+  "/settings/appearance": [
+    "settings-interface-appearance",
+    "settings-general-interface-theme-description",
+    [
+      "settings-general-interface-theme",
+      "settings-interface-appearance-font",
+      "settings-interface-appearance-font_size",
+      "settings-general-interface-lang",
+    ],
+  ],
+  "/settings/behavior": [
+    "settings-interface-behavior",
+    "settings-general-interface-feedback_sound-description",
+    [
+      "settings-general-interface-feedback_sound",
+      "settings-general-interface-connected_trackers_warning",
+      "settings-general-interface-use_tray",
+      "settings-interface-behavior-start_on_boot",
+      "settings-general-interface-discord_presence",
+      "settings-interface-behavior-bvh_directory",
+      "settings-interface-behavior-fast_mode",
+      "settings-interface-behavior-privacy_group",
+      "settings-interface-behavior-error_tracking-label",
+    ],
+  ],
+  "/settings/home": [
+    "settings-sidebar-home",
+    "settings-home-list-layout-desc",
+    [
+      "settings-home-list-layout",
+      "settings-home-table_columns",
+      "settings-interface-behavior-skeleton_mesh",
+      "settings-home-tracker_display",
+      "tracker-table-column-type",
+      "tracker-table-column-battery",
+      "tracker-table-column-ping",
+      "tracker-table-column-tps",
+      "tracker-table-column-rotation",
+      "tracker-table-column-temperature",
+      "tracker-table-column-linear-acceleration",
+      "tracker-table-column-position",
+      "tracker-table-column-stay_aligned",
+      "tracker-table-column-url",
+    ],
+  ],
+  "/settings/checklist": [
+    "settings-sidebar-checklist",
+    "settings-tracking_checklist-active_steps-desc",
+    ["settings-tracking_checklist-active_steps"],
+  ],
+  "/settings/keybinds": [
+    "settings-sidebar-keybinds",
+    "settings-keybinds-description",
+    [
+      "settings-keybinds_full-reset",
+      "settings-keybinds_yaw-reset",
+      "settings-keybinds_mounting-reset",
+      "settings-keybinds_feet-mounting-reset",
+      "settings-keybinds_pause-tracking",
+    ],
+  ],
+  "/settings/routing": [
+    "settings-routing",
+    "settings-routing-description",
+    [
+      "settings-routing-mode",
+      "settings-routing-automatic-label",
+      "settings-routing-outputs",
+      "settings-routing-bones",
+    ],
+  ],
+  "/settings/driver": [
+    "settings-sidebar-driver",
+    "settings-driver-enable-description",
+    [
+      "settings-driver-enable",
+      "settings-driver-status-title",
+      "settings-driver-velocity",
+    ],
+  ],
+  "/settings/osc/vrchat": [
+    "settings-sidebar-vrchat_osc",
+    "settings-osc-vrchat-status-network-mode-description",
+    [
+      "settings-osc-vrchat-enable",
+      "settings-osc-vrchat-status-title",
+      "settings-osc-vrchat-send_toes",
+      "settings-osc-vrchat-send_head",
+      "settings-osc-vrchat-status-network-mode",
+    ],
+  ],
+  "/settings/osc/vmc": [
+    "settings-sidebar-osc_vmc",
+    "settings-osc-vmc-network-description",
+    [
+      "settings-osc-vmc-enable",
+      "settings-osc-vmc-vrm",
+      "settings-osc-vmc-anchor_hip",
+      "settings-osc-vmc-mirror_tracking",
+    ],
+  ],
+  "/settings/serial": [
+    "settings-serial",
+    "settings-serial-description",
+    [
+      "settings-serial-reboot",
+      "settings-serial-factory_reset",
+    ],
+  ],
+  "/settings/logs": [
+    "settings-logs",
+    "settings-logs-description",
+    [
+      "settings-logs-export-title",
+      "settings-logs-open_folder",
+      "settings-logs-search",
+    ],
+  ],
+  "/settings/firmware-tool": [
+    "settings-sidebar-firmware-tool",
+    "firmware_tool-description",
+    [],
+  ],
+  "/settings/vrc-warnings": [
+    "settings-sidebar-vrc_warnings",
+    "vrc_config-page-big_menu-desc",
+    [
+      "vrc_config-legacy_mode",
+      "vrc_config-disable_shoulder_tracking",
+      "vrc_config-user_height",
+    ],
+  ],
+  "/settings/advanced": [
+    "settings-utils-advanced",
+    "settings-utils-advanced-open_data-description-v1",
+    [
+      "settings-utils-advanced-developer_group",
+      "settings-general-interface-dev_mode",
+      "settings-general-interface-dev_mode-description",
+      "widget-developer_mode-high_contrast",
+      "widget-developer_mode-precise_rotation",
+      "widget-developer_mode-raw_slime_rotation",
+      "settings-utils-advanced-open_data-v1",
+      "settings-utils-advanced-open_logs",
+      "settings-config-title",
+      "settings-utils-advanced-danger_zone",
+      "settings-utils-advanced-reset-gui",
+      "settings-utils-advanced-reset-server",
+      "settings-utils-advanced-reset-all",
+    ],
+  ],
+} as const satisfies Record<SettingsRoute, readonly [string, string, readonly string[]]>;
 
 export const SETTINGS_SEARCH_DESTINATIONS: readonly SettingsSearchDestination[] = SETTINGS_SECTIONS.map((section) => {
   const route: SettingsRoute = `/settings/${section}`;
-  const [titleKey, descriptionKey] = messages[route];
-  return { route, titleKey, descriptionKey };
+  const [titleKey, descriptionKey, keywordKeys] = messages[route];
+  return { route, titleKey, descriptionKey, keywordKeys };
 });
+
+export function buildSearchDestinationsIndex(
+  destinations: readonly SettingsSearchDestination[],
+  t: Translate,
+): readonly IndexedDestination[] {
+  return destinations.map((destination) => {
+    const title = t(destination.titleKey);
+    const description = t(destination.descriptionKey);
+    const extra = destination.keywordKeys?.map((key) => t(key)).join(" ") ?? "";
+    return {
+      route: destination.route,
+      title,
+      description,
+      searchText: `${title} ${description} ${extra}`.normalize("NFKC").toLowerCase(),
+    };
+  });
+}
+
+export function filterIndexedDestinations(
+  indexed: readonly IndexedDestination[],
+  query: string,
+): readonly IndexedDestination[] {
+  const normalized = query.normalize("NFKC").toLowerCase().trim();
+  if (!normalized) return indexed;
+  const terms = normalized.split(/\s+/);
+  return indexed.filter((result) => terms.every((term) => result.searchText.includes(term)));
+}
 
 export interface QuickSearchDialogProps {
   t: Translate;
@@ -62,23 +285,10 @@ export function QuickSearchDialog(props: QuickSearchDialogProps) {
   let input: InputRef | undefined;
   let list: ListRef | undefined;
 
-  const indexed = computed(() => (props.destinations ?? SETTINGS_SEARCH_DESTINATIONS).map((destination) => {
-    const title = props.t(destination.titleKey);
-    const description = props.t(destination.descriptionKey);
-    return {
-      route: destination.route,
-      title,
-      description,
-      searchText: `${title} ${description}`.normalize("NFKC").toLowerCase(),
-    };
-  }));
-  const results = computed(() => {
-    const input = query().normalize("NFKC").toLowerCase().trim();
-    const routes = indexed();
-    if (!input) return routes;
-    const terms = input.split(/\s+/);
-    return routes.filter((result) => terms.every((term) => result.searchText.includes(term)));
-  });
+  const indexed = computed(() =>
+    buildSearchDestinationsIndex(props.destinations ?? SETTINGS_SEARCH_DESTINATIONS, props.t),
+  );
+  const results = computed(() => filterIndexedDestinations(indexed(), query()));
   const selectedIndex = computed(() => Math.max(0, results().findIndex((result) => result.route === selected())));
   const currentResult = computed(() => results()[selectedIndex()]);
 
