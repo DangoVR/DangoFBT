@@ -3,7 +3,7 @@ import type { ResetSoundType } from "../../desktop/audio";
 import type { AppRouter, Bone, EngineStore, TrackerKeyId, TrackerSummary } from "../../store";
 import { Badge, Button, Card, CardTitle, Dialog, Icon, IconButton, Tooltip, type IconName } from "../../ui";
 import type { TrackerDetailsLookup } from "./TrackerCard";
-import { TrackerTable, type HomeTableColumns, type TrackerGroup, type TrackerLayout } from "./TrackerTable";
+import { TrackerTable, type HomeTableColumns, type HomeTableColumnWidths, type TrackerGroup, type TrackerLayout } from "./TrackerTable";
 import { createTrackerVelocityTracker } from "./trackerVelocity";
 
 const transports = ["hid", "wifi", "driver", "vrc", "vmc"] as const;
@@ -49,6 +49,10 @@ export interface HomePageProps {
   trackerDisplay?: MaybeAccessor<"assigned" | "all" | undefined>;
   /** Visible columns in the Home trackers table. */
   columns?: MaybeAccessor<Partial<HomeTableColumns> | undefined>;
+  /** Custom column widths in px for the Home trackers table. */
+  columnWidths?: MaybeAccessor<HomeTableColumnWidths | undefined>;
+  /** Persists user-resized column widths back to UI preferences. */
+  onColumnWidthsChange?: (widths: HomeTableColumnWidths) => void;
   /** Whether to display battery voltage alongside battery percentage. */
   showBatteryVoltage?: MaybeAccessor<boolean | undefined>;
   /** Whether to display numeric RSSI/ping alongside packet loss. */
@@ -640,6 +644,8 @@ export function HomePage(props: HomePageProps) {
           <TrackerTable
             store={props.store} router={props.router} groups={groups()} layout={layout()}
             trackerDetails={props.trackerDetails} columns={readProp(props.columns)}
+            columnWidths={readProp(props.columnWidths)}
+            onColumnWidthsChange={props.onColumnWidthsChange}
             showBatteryVoltage={readProp(props.showBatteryVoltage)} showNumericSignal={readProp(props.showNumericSignal)}
             highContrast={readProp(props.highContrast)}
             preciseRotation={readProp(props.preciseRotation)}

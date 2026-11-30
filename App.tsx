@@ -22,7 +22,7 @@ import {
 } from "./src/store";
 import { createAudioController, createResetFeedbackObserver, isWindowSurfaceVisible, readStartOnBoot, setupDesktopIntegrations, syncStartOnBoot, type SlimeAudioController } from "./src/desktop";
 import { MainLayout } from "./src/pages/shell";
-import { HomePage, type PendingWifiDevice, type TrackerDetailsLookup, type WifiDeviceDecision } from "./src/pages/home";
+import { HomePage, parseHomeTableColumnWidths, serializeHomeTableColumnWidths, type PendingWifiDevice, type TrackerDetailsLookup, type WifiDeviceDecision } from "./src/pages/home";
 import { VrModePage } from "./src/pages/vr-mode";
 import { ChecklistPage, ChecklistSidebarWidget, readChecklist } from "./src/pages/checklist";
 import { createLiveStayAlignedAdapter, StayAlignedPage } from "./src/pages/stay-aligned";
@@ -519,6 +519,9 @@ export function App(props: AppProps) {
     };
   });
 
+  const homeColumnWidths = computed(() =>
+    parseHomeTableColumnWidths(settings?.values?.()?.homeTableColumnWidths),
+  );
   const persistentMutedChecklist = computed(() => new Set(settings?.mutedChecklist?.() ?? []));
   const checklistDetails = computed<ChecklistDetails | null>(() => {
     if (!nativeHandle) return null;
@@ -883,6 +886,16 @@ export function App(props: AppProps) {
               : undefined}
             trackerDisplay={() => settings?.values?.()?.trackerDisplay}
             columns={homeColumns}
+            columnWidths={homeColumnWidths}
+            onColumnWidthsChange={settings?.set
+              ? (widths) => {
+                  void settings.set!(
+                    "homeTableColumnWidths",
+                    serializeHomeTableColumnWidths(widths),
+                    store.profileEpoch(),
+                  );
+                }
+              : undefined}
             showBatteryVoltage={() => settings?.values?.()?.showBatteryVoltage !== false}
             showNumericSignal={() => settings?.values?.()?.showNumericSignal !== false}
             highContrast={() => settings?.values?.()?.developerMode === true && settings?.values?.()?.highContrast === true}

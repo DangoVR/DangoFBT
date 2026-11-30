@@ -802,7 +802,8 @@ export function HomeSettings(props: SettingsFormProps) {
     { value: "lines", title: t("settings-interface-behavior-skeleton_mesh-lines") },
   ]);
   const columnsModified = computed(() =>
-    TABLE_COLUMN_SETTINGS.some(({ key, defaultValue }) => {
+    (form.value("homeTableColumnWidths") ?? "") !== ""
+    || TABLE_COLUMN_SETTINGS.some(({ key, defaultValue }) => {
       const val = form.value(key);
       return val !== undefined && val !== defaultValue;
     }),
@@ -818,6 +819,9 @@ export function HomeSettings(props: SettingsFormProps) {
     void form.run(async () => {
       for (const { key, defaultValue } of TABLE_COLUMN_SETTINGS) {
         if (form.value(key) !== defaultValue) await save(key, defaultValue, epoch);
+      }
+      if ((form.value("homeTableColumnWidths") ?? "") !== "") {
+        await save("homeTableColumnWidths", "", epoch);
       }
     });
   }

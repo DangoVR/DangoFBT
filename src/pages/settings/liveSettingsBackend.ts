@@ -104,6 +104,7 @@ const defaults = {
   colPosition: false,
   colStayAligned: true,
   colUrl: false,
+  homeTableColumnWidths: "",
   showBatteryVoltage: true,
   showNumericSignal: true,
   developerMode: false,
@@ -155,8 +156,8 @@ function readPreferences(json: unknown): UiPreferences {
       if (value === "cards" || value === "table") merged.homeLayout = value;
     } else if (key === "trackerDisplay") {
       if (value === "assigned" || value === "all") merged.trackerDisplay = value;
-    } else if (key === "bvhDirectory") {
-      if (typeof value === "string") merged.bvhDirectory = value;
+    } else if (key === "bvhDirectory" || key === "homeTableColumnWidths") {
+      if (typeof value === "string") merged[key] = value;
     } else if (key === "uiScalePercent" || key === "resetVolumePercent") {
       if (typeof value === "number") merged[key] = value;
     } else if (typeof value === "boolean") {

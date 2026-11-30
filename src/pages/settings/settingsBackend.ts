@@ -69,6 +69,7 @@ export interface SettingValues {
   colPosition: boolean;
   colStayAligned: boolean;
   colUrl: boolean;
+  homeTableColumnWidths: string;
   showBatteryVoltage: boolean;
   showNumericSignal: boolean;
   automaticRouting: boolean;
