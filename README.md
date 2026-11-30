@@ -1,5 +1,7 @@
 # SlimeVR-Rust (`server-rewrite` → Rust + NSH)
 
+> **Third-party project Notice:** This is an independent third-party Rust + NSH rewrite compatible with the SlimeVR ecosystem. It is **not** produced, endorsed, affiliated with, or supported by SlimeVR B.V. or the SlimeVR project. See the [disclaimer](#disclaimer) below.
+
 Rewrite of [`SlimeVR/SlimeVR-Server`](https://github.com/SlimeVR/SlimeVR-Server) (`server-rewrite` branch, reference commit `6b28bb1a`) built in **Rust** and **Native Shell (`longbridge/nsh`)** using the **TSX + Rust (`nshm` Mixed) single-process architecture**.
 
 ## Key Properties
@@ -22,3 +24,7 @@ Rewrite of [`SlimeVR/SlimeVR-Server`](https://github.com/SlimeVR/SlimeVR-Server)
 ## Licensing
 
 Dual-licensed under MIT (`LICENSE-MIT`) and Apache 2.0 (`LICENSE-APACHE`), preserving upstream SlimeVR copyright attribution requirements when redistributing.
+
+## Disclaimer
+
+This project is an independent third-party rewrite compatible with the SlimeVR ecosystem. It is **not** produced, endorsed, affiliated with, or supported by SlimeVR B.V. or the SlimeVR project. The original [SlimeVR Server](https://github.com/SlimeVR/SlimeVR-Server) is the work of [Eiren Rain](https://github.com/Eirenliel) and the [SlimeVR Contributors](https://github.com/SlimeVR/SlimeVR-Server/graphs/contributors) under the MIT and Apache 2.0 licenses kept unmodified in this directory (`LICENSE-MIT`, `LICENSE-APACHE`). "SlimeVR" is a trademark or registered trademark of SlimeVR B.V. and is referenced here solely for factual compatibility descriptions. Any issues with this build are not the responsibility of the SlimeVR project; for the official supported software, visit the [SlimeVR project](https://github.com/SlimeVR).
