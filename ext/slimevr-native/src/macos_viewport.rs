@@ -6,7 +6,10 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use nsh_platform_macos::objc2::{AnyThread, MainThreadMarker, define_class, msg_send, rc::Retained, sel};
+use nsh_platform_macos::objc2::{
+    AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send,
+    rc::Retained, sel,
+};
 use nsh_platform_macos::objc2_app_kit::{
     NSBitmapFormat, NSBitmapImageRep, NSCalibratedRGBColorSpace, NSEvent, NSEventModifierFlags,
     NSResponder, NSView, NSViewLayerContentsRedrawPolicy,
