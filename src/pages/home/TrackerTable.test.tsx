@@ -90,10 +90,22 @@ test("TrackerTable widens battery column by default and supports drag, keyboard,
   expect(app.shows("text:27h 23m")).toBe(true);
   expect(app.shows("text:58% · 3.74V")).toBe(true);
 
+  const initialNameHeader = app.layout("id:tracker-col-header-name");
+  const initialBatteryHeader = app.layout("id:tracker-col-header-battery");
+  const initialPingHeader = app.layout("id:tracker-col-header-ping");
   const initialNameHandle = app.layout("id:tracker-col-resize-name");
   const initialBatteryHandle = app.layout("id:tracker-col-resize-battery");
+  expect(initialNameHeader).not.toBeNull();
+  expect(initialBatteryHeader).not.toBeNull();
+  expect(initialPingHeader).not.toBeNull();
   expect(initialNameHandle).not.toBeNull();
   expect(initialBatteryHandle).not.toBeNull();
+  expect(initialBatteryHeader!.width).toBe(128);
+  expect(initialNameHandle!.width).toBe(8);
+  expect(initialNameHandle!.x).toBe(initialNameHeader!.x + initialNameHeader!.width);
+  expect(initialBatteryHeader!.x).toBe(initialNameHandle!.x + initialNameHandle!.width);
+  expect(initialBatteryHandle!.x).toBe(initialBatteryHeader!.x + initialBatteryHeader!.width);
+  expect(initialPingHeader!.x).toBe(initialBatteryHandle!.x + initialBatteryHandle!.width);
   const initialBatterySpan = initialBatteryHandle!.x - initialNameHandle!.x;
 
   // Drag battery resize handle right by 40px.

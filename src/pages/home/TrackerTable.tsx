@@ -149,6 +149,14 @@ function resolveColumnStyle(id: HomeTableColumnId, widths: HomeTableColumnWidths
   return { width: custom ?? COL_BY_ID[id].widthPx, flexShrink: 0 };
 }
 
+function resolveHeaderOuterStyle(id: HomeTableColumnId, widths: HomeTableColumnWidths | undefined): ViewStyle {
+  const custom = widths?.[id];
+  if (id === "name" && custom == null) {
+    return { minWidth: COL_BY_ID.name.widthPx + 8, flexGrow: 1, flexShrink: 1 };
+  }
+  return { width: (custom ?? COL_BY_ID[id].widthPx) + 8, flexShrink: 0 };
+}
+
 const tableInset = "gap-2 px-3";
 const groupInset = "ml-3.5 border-l pl-2";
 const groupInsetWidth = 23; // 14pt margin + 1pt guide + 8pt padding.
@@ -787,7 +795,8 @@ function ColumnResizeHandle(props: {
       focusable
       role="adjustable"
       accessibilityLabel={props.accessibilityLabel}
-      class="w-2.5 shrink-0 self-stretch items-center justify-center rounded-sm focus-visible:ring-2 focus-visible:ring-ring"
+      class="w-2 shrink-0 self-stretch items-center justify-center rounded-sm focus-visible:ring-2 focus-visible:ring-ring"
+      hitSlop={{ left: 3, right: 3 }}
       style={{ cursor: "col-resize" }}
       onMouseEnter={() => hovered.set(true)}
       onMouseLeave={() => hovered.set(false)}
@@ -926,31 +935,36 @@ export function TrackerTable(props: TrackerTableProps) {
     <If when={props.layout === "table"} else={<View class="gap-2"><Groups /></View>}>
       <Scroll horizontal class="min-w-0" contentClass="min-w-full" onLayout={({ bounds }) => width.set(bounds.size.width)}>
         <View class="flex-1 gap-2" style={{ minWidth: minWidth() }}>
-          <View class={`${groupInset} flex-row items-center border border-transparent py-1 ${tableInset}`}>
+          <View class={`${groupInset} flex-row items-center border border-transparent px-3 py-1`}>
             <Each of={activeColumns()} key={(column) => column.id}>
               {(column) => (
                 <View
-                  style={resolveColumnStyle(column().id, effectiveWidths())}
+                  style={resolveHeaderOuterStyle(column().id, effectiveWidths())}
                   class="flex-row items-center"
-                  onLayout={column().id === "name" ? ({ bounds }) => { measuredNameWidth = bounds.size.width; } : undefined}
                 >
-                  <If when={column().sortKey} else={(
-                    <Text class="min-w-0 flex-1 truncate text-(length:--type-xs) font-medium text-muted-foreground">{props.store.t(column().label)}</Text>
-                  )}>
-                    {(sortKey) => (
-                      <Button
-                        variant="ghost" size="sm"
-                        class="min-w-0 flex-1 h-7 justify-start px-1 text-(length:--type-xs) font-medium text-muted-foreground"
-                        accessibilityLabel={props.store.t(column().label)}
-                        onPress={() => cycleSort(sortKey())}
-                      >
-                        <Text class="truncate text-(length:--type-xs) font-medium text-muted-foreground">{props.store.t(column().label)}</Text>
-                        <If when={sort()?.key === sortKey()}>
-                          <Icon name={sort()?.dir === "asc" ? "chevron-up" : "chevron-down"} size={12} tone="primary" />
-                        </If>
-                      </Button>
-                    )}
-                  </If>
+                  <View
+                    testID={`tracker-col-header-${column().id}`}
+                    class="min-w-0 flex-1 flex-row items-center"
+                    onLayout={column().id === "name" ? ({ bounds }) => { measuredNameWidth = bounds.size.width; } : undefined}
+                  >
+                    <If when={column().sortKey} else={(
+                      <Text class="min-w-0 flex-1 truncate text-(length:--type-xs) font-medium text-muted-foreground">{props.store.t(column().label)}</Text>
+                    )}>
+                      {(sortKey) => (
+                        <Button
+                          variant="ghost" size="sm"
+                          class="min-w-0 flex-1 h-7 justify-start px-1 text-(length:--type-xs) font-medium text-muted-foreground"
+                          accessibilityLabel={props.store.t(column().label)}
+                          onPress={() => cycleSort(sortKey())}
+                        >
+                          <Text class="truncate text-(length:--type-xs) font-medium text-muted-foreground">{props.store.t(column().label)}</Text>
+                          <If when={sort()?.key === sortKey()}>
+                            <Icon name={sort()?.dir === "asc" ? "chevron-up" : "chevron-down"} size={12} tone="primary" />
+                          </If>
+                        </Button>
+                      )}
+                    </If>
+                  </View>
                   <ColumnResizeHandle
                     columnId={column().id}
                     accessibilityLabel={props.store.t(column().label)}
