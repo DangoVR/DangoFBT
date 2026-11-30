@@ -3003,7 +3003,7 @@ mod tests {
         let server = RunningServer::start(HostOptions {
             config_dir: directory.0.clone(), udp_tracker_port: 0, solarxr_ws_port: None,
             enable_desktop_ipc: false, enable_hid: false, auto_allow_unknown_udp: false,
-            enable_oscquery: false,
+            enable_oscquery: false, bind_loopback_only: true,
         }).unwrap();
         let ingress = server.mint_ingress(slimevr_domain::TransportOrigin::HidV3);
         let session_id = ingress.open_session().unwrap();
@@ -3153,6 +3153,7 @@ mod tests {
             enable_hid: false,
             auto_allow_unknown_udp: false,
             enable_oscquery: false,
+            bind_loopback_only: true,
         })
         .unwrap();
         let mut session = SlimeEngineSession::with_bridge(

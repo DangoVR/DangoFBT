@@ -29,14 +29,18 @@ pub(super) struct OscQuery {
 }
 
 impl OscQuery {
-    pub(super) fn bind(osc_port: u16) -> io::Result<Self> {
-        let listener = bind_tcp(0)?;
-        let mdns = match MdnsResponder::bind(listener.local_addr()?.port(), osc_port) {
-            Ok(responder) => Some(responder),
-            Err(error) => {
-                // std cannot share UDP 5353 with an existing system mDNS daemon.
-                eprintln!("OSCQuery mDNS unavailable: {error}");
-                None
+    pub(super) fn bind(osc_port: u16, loopback_only: bool) -> io::Result<Self> {
+        let listener = bind_tcp(0, loopback_only)?;
+        let mdns = if loopback_only {
+            None
+        } else {
+            match MdnsResponder::bind(listener.local_addr()?.port(), osc_port) {
+                Ok(responder) => Some(responder),
+                Err(error) => {
+                    // std cannot share UDP 5353 with an existing system mDNS daemon.
+                    eprintln!("OSCQuery mDNS unavailable: {error}");
+                    None
+                }
             }
         };
         Ok(Self {

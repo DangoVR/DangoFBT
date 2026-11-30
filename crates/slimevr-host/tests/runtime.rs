@@ -54,6 +54,7 @@ impl TempDir {
             enable_hid: false,
             auto_allow_unknown_udp: true,
             enable_oscquery: false,
+            bind_loopback_only: true,
         }
     }
 }
@@ -386,7 +387,7 @@ fn registers_wifi_tracker_and_replies_on_the_bound_udp_port() {
         }).then_some(())
     });
     server.shutdown().unwrap();
-    UdpSocket::bind((Ipv4Addr::UNSPECIFIED, port)).expect("UDP listener released its port");
+    UdpSocket::bind((Ipv4Addr::LOCALHOST, port)).expect("UDP listener released its port");
 }
 
 #[test]
@@ -1262,7 +1263,7 @@ fn settings_rebind_vrchat_and_stop_its_advertisement_and_input_sessions() {
             .unwrap();
     };
     let socket = || UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-    let busy = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).unwrap();
+    let busy = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
     let output = socket();
     let input = socket().local_addr().unwrap();
     set("vrcPortIn", input.port().to_string());

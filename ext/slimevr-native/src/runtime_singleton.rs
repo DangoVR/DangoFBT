@@ -39,6 +39,7 @@ fn start() -> Result<RunningServer, String> {
         enable_desktop_ipc: env::var_os("SLIMEVR_DISABLE_IPC").is_none(),
         enable_oscquery: env::var_os("SLIMEVR_ENABLE_OSCQUERY").is_some(),
         enable_hid: env::var_os("SLIMEVR_DISABLE_HID").is_none(),
+        bind_loopback_only: env::var_os("SLIMEVR_BIND_LOOPBACK").is_some(),
     };
     let result = if udp_tracker_port == DEFAULT_UDP_PORT {
         match RunningServer::start(options.clone()) {

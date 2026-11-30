@@ -39,8 +39,13 @@ const TCP_POLL: Duration = Duration::from_millis(4);
 const IPC_POLL: Duration = Duration::from_millis(4);
 const TCP_IO_TIMEOUT: Duration = Duration::from_millis(20);
 
-pub(super) fn bind_tcp(port: u16) -> io::Result<TcpListener> {
-    let listener = TcpListener::bind((Ipv4Addr::UNSPECIFIED, port))?;
+pub(super) fn bind_tcp(port: u16, loopback_only: bool) -> io::Result<TcpListener> {
+    let host = if loopback_only {
+        Ipv4Addr::LOCALHOST
+    } else {
+        Ipv4Addr::UNSPECIFIED
+    };
+    let listener = TcpListener::bind((host, port))?;
     listener.set_nonblocking(true)?;
     Ok(listener)
 }

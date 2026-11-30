@@ -1160,6 +1160,7 @@ mod tests {
             enable_hid: false,
             auto_allow_unknown_udp: false,
             enable_oscquery: false,
+            bind_loopback_only: true,
         })
         .unwrap();
         let engine = server.handle();

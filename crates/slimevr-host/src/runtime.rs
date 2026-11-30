@@ -125,6 +125,7 @@ struct EngineShared {
 pub(super) struct Control {
     epoch: Instant,
     stopping: AtomicBool,
+    bind_loopback_only: bool,
     ui_fast_overview: AtomicBool,
     fast_subscribers: AtomicUsize,
     next_session: AtomicU64,
@@ -1088,6 +1089,8 @@ pub struct HostOptions {
     pub auto_allow_unknown_udp: bool,
     /// Advertise the default VRChat OSC input using OSCQuery HTTP and mDNS.
     pub enable_oscquery: bool,
+    /// Bind runtime network listeners to loopback only (used in automated tests).
+    pub bind_loopback_only: bool,
 }
 
 impl HostOptions {
@@ -1102,6 +1105,7 @@ impl HostOptions {
             enable_hid: true,
             auto_allow_unknown_udp: true,
             enable_oscquery: false,
+            bind_loopback_only: false,
         }
     }
 }
@@ -1140,9 +1144,14 @@ impl RunningServer {
             },
         )?;
 
-        let udp = udp_server::bind(options.udp_tracker_port)?;
+        let bind_loopback_only =
+            options.bind_loopback_only || std::env::var_os("SLIMEVR_BIND_LOOPBACK").is_some();
+        let udp = udp_server::bind(options.udp_tracker_port, bind_loopback_only)?;
         let udp_addr = udp.local_addr()?;
-        let solarxr_ws = options.solarxr_ws_port.map(bridges::bind_tcp).transpose()?;
+        let solarxr_ws = options
+            .solarxr_ws_port
+            .map(|port| bridges::bind_tcp(port, bind_loopback_only))
+            .transpose()?;
         let solarxr_ws_addr = solarxr_ws.as_ref().map(|ws| ws.local_addr()).transpose()?;
         let ipc = options
             .enable_desktop_ipc
@@ -1176,6 +1185,7 @@ impl RunningServer {
         let control = Arc::new(Control {
             epoch: Instant::now(),
             stopping: AtomicBool::new(false),
+            bind_loopback_only,
             ui_fast_overview: AtomicBool::new(false),
             fast_subscribers: AtomicUsize::new(0),
             next_session: AtomicU64::new(1),
@@ -1576,16 +1586,27 @@ impl BridgeWorkers {
         } else {
             first
         };
+        let loopback = engine.inner.control.bind_loopback_only;
         let input = if output.is_ipv4() {
-            (Ipv4Addr::UNSPECIFIED, port_in).into()
+            let host = if loopback {
+                Ipv4Addr::LOCALHOST
+            } else {
+                Ipv4Addr::UNSPECIFIED
+            };
+            (host, port_in).into()
         } else {
-            (Ipv6Addr::UNSPECIFIED, port_in).into()
+            let host = if loopback {
+                Ipv6Addr::LOCALHOST
+            } else {
+                Ipv6Addr::UNSPECIFIED
+            };
+            (host, port_in).into()
         };
         let bridge = bridges::PoseBridge::bind(mode, input, output, vrm)?;
         let bound_in = bridge.local_addr()?.port();
         let is_auto_oscquery = matches!(mode, OscBridgeMode::VrChat { oscquery: true });
         let http = is_auto_oscquery
-            .then(|| oscquery_http::OscQuery::bind(bound_in))
+            .then(|| oscquery_http::OscQuery::bind(bound_in, loopback))
             .transpose()?;
         if matches!(mode, OscBridgeMode::VrChat { .. }) {
             engine
@@ -2044,6 +2065,7 @@ mod checklist_observer_tests {
             enable_hid: false,
             auto_allow_unknown_udp: false,
             enable_oscquery: false,
+            bind_loopback_only: true,
         })
         .expect("start server");
 
@@ -2126,6 +2148,7 @@ mod checklist_observer_tests {
             enable_hid: false,
             auto_allow_unknown_udp: false,
             enable_oscquery: false,
+            bind_loopback_only: true,
         })
         .expect("start server");
 

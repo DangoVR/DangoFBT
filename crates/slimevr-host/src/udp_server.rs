@@ -17,8 +17,13 @@ const PING_INTERVAL: Duration = Duration::from_secs(1);
 const SENSOR_CONFIG_MAGNETOMETER: u16 = 1;
 const UDP_BUFFER_LEN: usize = 65_536;
 
-pub(super) fn bind(port: u16) -> io::Result<UdpSocket> {
-    let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, port))?;
+pub(super) fn bind(port: u16, loopback_only: bool) -> io::Result<UdpSocket> {
+    let host = if loopback_only {
+        Ipv4Addr::LOCALHOST
+    } else {
+        Ipv4Addr::UNSPECIFIED
+    };
+    let socket = UdpSocket::bind((host, port))?;
     socket.set_read_timeout(Some(IO_TIMEOUT))?;
     Ok(socket)
 }
@@ -647,6 +652,7 @@ mod tests {
             enable_hid: false,
             auto_allow_unknown_udp: false,
             enable_oscquery: false,
+            bind_loopback_only: true,
         })
         .unwrap();
         let engine = server.handle();
@@ -657,7 +663,7 @@ mod tests {
         tracker_socket
             .set_read_timeout(Some(Duration::from_millis(250)))
             .unwrap();
-        let server_socket = bind(0).unwrap();
+        let server_socket = bind(0, true).unwrap();
         let server_addr = server_socket.local_addr().unwrap();
         let tracker_addr = tracker_socket.local_addr().unwrap();
 
