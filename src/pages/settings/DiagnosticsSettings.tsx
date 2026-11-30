@@ -272,6 +272,27 @@ export function AdvancedSettings(props: SettingsFormProps) {
           label={t("settings-general-interface-dev_mode")}
           description={t("settings-general-interface-dev_mode-description")}
         />
+        <SettingSwitch
+          form={form}
+          name="highContrast"
+          defaultValue={false}
+          label={t("widget-developer_mode-high_contrast")}
+          disabled={!form.value("developerMode")}
+        />
+        <SettingSwitch
+          form={form}
+          name="preciseRotation"
+          defaultValue={false}
+          label={t("widget-developer_mode-precise_rotation")}
+          disabled={!form.value("developerMode")}
+        />
+        <SettingSwitch
+          form={form}
+          name="rawSlimeRotation"
+          defaultValue={false}
+          label={t("widget-developer_mode-raw_slime_rotation")}
+          disabled={!form.value("developerMode")}
+        />
       </SettingsGroup>
       <SettingsError message={form.error()} />
       <SettingsGroup title={t("settings-utils-advanced-folders_group")}>

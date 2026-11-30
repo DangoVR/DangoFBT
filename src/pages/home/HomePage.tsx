@@ -53,8 +53,12 @@ export interface HomePageProps {
   showBatteryVoltage?: MaybeAccessor<boolean | undefined>;
   /** Whether to display numeric RSSI/ping alongside packet loss. */
   showNumericSignal?: MaybeAccessor<boolean | undefined>;
+  /** Whether to render secondary tracker table text in high-contrast foreground color (developer mode). */
+  highContrast?: MaybeAccessor<boolean | undefined>;
   /** Whether to show fractional degrees in the rotation column (developer mode). */
   preciseRotation?: MaybeAccessor<boolean | undefined>;
+  /** Whether to display raw unadjusted tracker rotation in the rotation column (developer mode). */
+  rawSlimeRotation?: MaybeAccessor<boolean | undefined>;
   /** Checklist warning highlight lookup for individual trackers. */
   trackerWarningFor?: (key: TrackerKeyId) => import("../../store").TrackerChecklistWarning | undefined;
   /** Whether body mounting calibration also includes feet (hides separate Feet button when true). */
@@ -637,7 +641,9 @@ export function HomePage(props: HomePageProps) {
             store={props.store} router={props.router} groups={groups()} layout={layout()}
             trackerDetails={props.trackerDetails} columns={readProp(props.columns)}
             showBatteryVoltage={readProp(props.showBatteryVoltage)} showNumericSignal={readProp(props.showNumericSignal)}
+            highContrast={readProp(props.highContrast)}
             preciseRotation={readProp(props.preciseRotation)}
+            rawSlimeRotation={readProp(props.rawSlimeRotation)}
             velocityFor={velocityTracker.velocity} warningFor={props.trackerWarningFor}
             active={props.motionActive}
           />

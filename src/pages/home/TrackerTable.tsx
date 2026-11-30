@@ -66,7 +66,9 @@ export interface TrackerTableProps {
   columns?: Partial<HomeTableColumns>;
   showBatteryVoltage?: boolean;
   showNumericSignal?: boolean;
+  highContrast?: boolean;
   preciseRotation?: boolean;
+  rawSlimeRotation?: boolean;
   velocityFor?: (key: TrackerKeyId) => number;
   warningFor?: (key: TrackerKeyId) => import("../../store").TrackerChecklistWarning | undefined;
   active?: () => boolean;
@@ -175,14 +177,27 @@ function sortKeys(
   });
 }
 
-function LinkMetric(props: { lane: string; icon: IconName; tone?: IconTone; accessibleIconLabel?: string; primary?: string | null; secondary?: string | null }) {
+function LinkMetric(props: {
+  lane: string;
+  icon: IconName;
+  tone?: IconTone;
+  accessibleIconLabel?: string;
+  primary?: string | null;
+  secondary?: string | null;
+  highContrast?: boolean;
+}) {
   return (
     <View class={`${props.lane} flex-row items-center gap-1.5`}>
       <Icon name={props.icon} size={14} tone={props.tone ?? "muted-foreground"} accessibilityLabel={props.accessibleIconLabel} />
       <View class="min-w-0 flex-1">
         <Text style={{ numberOfLines: 1 }} class="truncate text-(length:--type-xs) tabular-nums text-foreground">{props.primary ?? props.secondary ?? missing}</Text>
         <If when={props.primary != null && props.secondary != null}>
-          <Text style={{ numberOfLines: 1 }} class="truncate text-(length:--type-xs) tabular-nums text-muted-foreground">{props.secondary}</Text>
+          <Text
+            style={{ numberOfLines: 1 }}
+            class={`truncate text-(length:--type-xs) tabular-nums ${props.highContrast ? "text-foreground" : "text-muted-foreground"}`}
+          >
+            {props.secondary}
+          </Text>
         </If>
       </View>
     </View>
@@ -191,7 +206,9 @@ function LinkMetric(props: { lane: string; icon: IconName; tone?: IconTone; acce
 
 type TableRowProps = TrackerCardProps & {
   visibleColumns: HomeTableColumns;
+  highContrast?: boolean;
   preciseRotation?: boolean;
+  rawSlimeRotation?: boolean;
 };
 
 function TrackerTableRow(props: TableRowProps) {
@@ -234,7 +251,10 @@ function TrackerTableRow(props: TableRowProps) {
               <TrackerIdentityCell tracker={row()} details={details()} warning={warning()} t={props.store.t} />
             </View>
             <If when={props.visibleColumns.type}>
-              <Text style={{ numberOfLines: 1 }} class={`${COL_BY_ID.type.lane} truncate text-(length:--type-xs) text-muted-foreground`}>
+              <Text
+                style={{ numberOfLines: 1 }}
+                class={`${COL_BY_ID.type.lane} truncate text-(length:--type-xs) ${props.highContrast ? "text-foreground" : "text-muted-foreground"}`}
+              >
                 {details()?.manufacturer ?? "--"}
               </Text>
             </If>
@@ -244,6 +264,7 @@ function TrackerTableRow(props: TableRowProps) {
                   lane={COL_BY_ID.battery.lane}
                   icon={isTrackerCharging(row()) ? "zap" : "battery"}
                   tone={batteryTone(row())}
+                  highContrast={props.highContrast}
                   primary={(!isTrackerCharging(row()) && formatBatteryRuntime(row().batteryRuntimeUs))
                     || trackerBatteryPercent(row())
                     || (row().batteryVolts == null ? null : `${row().batteryVolts?.toFixed(2)}V`)}
@@ -265,6 +286,7 @@ function TrackerTableRow(props: TableRowProps) {
                 <LinkMetric
                   lane={COL_BY_ID.ping.lane} icon="wifi"
                   tone={row().rssiDbm != null || row().pingMs != null ? "success" : "muted-foreground"}
+                  highContrast={props.highContrast}
                   primary={props.showNumericSignal !== false
                     ? ([
                         row().rssiDbm == null ? null : `${row().rssiDbm} dBm`,
@@ -280,7 +302,12 @@ function TrackerTableRow(props: TableRowProps) {
             </If>
             <If when={props.visibleColumns.rotation}>
               <Text style={{ numberOfLines: 1 }} class={`${COL_BY_ID.rotation.lane} truncate text-(length:--type-xs) tabular-nums`}>
-                {formatTrackerVector(row().rotationDeg ?? details()?.rotationDeg, props.preciseRotation ? 2 : 0) ?? ""}
+                {formatTrackerVector(
+                  props.rawSlimeRotation
+                    ? (row().rawRotationDeg ?? row().rotationDeg ?? details()?.rotationDeg)
+                    : (row().rotationDeg ?? details()?.rotationDeg),
+                  props.preciseRotation ? 2 : 0,
+                ) ?? ""}
               </Text>
             </If>
             <If when={props.visibleColumns.temperature}>
@@ -316,7 +343,10 @@ function TrackerTableRow(props: TableRowProps) {
               </If>
             </If>
             <If when={props.visibleColumns.url}>
-              <Text style={{ numberOfLines: 1 }} class={`${COL_BY_ID.url.lane} truncate text-(length:--type-xs) tabular-nums text-muted-foreground`}>
+              <Text
+                style={{ numberOfLines: 1 }}
+                class={`${COL_BY_ID.url.lane} truncate text-(length:--type-xs) tabular-nums ${props.highContrast ? "text-foreground" : "text-muted-foreground"}`}
+              >
                 {details()?.ipAddress ?? details()?.macAddress ?? ""}
               </Text>
             </If>
@@ -329,7 +359,17 @@ function TrackerTableRow(props: TableRowProps) {
 
 type GroupProps = Pick<
   TrackerTableProps,
-  "store" | "router" | "trackerDetails" | "showBatteryVoltage" | "showNumericSignal" | "preciseRotation" | "velocityFor" | "warningFor" | "active"
+  | "store"
+  | "router"
+  | "trackerDetails"
+  | "showBatteryVoltage"
+  | "showNumericSignal"
+  | "highContrast"
+  | "preciseRotation"
+  | "rawSlimeRotation"
+  | "velocityFor"
+  | "warningFor"
+  | "active"
 > & {
   group: TrackerGroup;
   table: boolean;
@@ -469,7 +509,18 @@ function GroupRadioChart(props: Pick<GroupProps, "store" | "group" | "trackerDet
 function TrackerRows(
   props: Pick<
     GroupProps,
-    "store" | "router" | "trackerDetails" | "table" | "visibleColumns" | "showBatteryVoltage" | "showNumericSignal" | "preciseRotation" | "velocityFor" | "warningFor"
+    | "store"
+    | "router"
+    | "trackerDetails"
+    | "table"
+    | "visibleColumns"
+    | "showBatteryVoltage"
+    | "showNumericSignal"
+    | "highContrast"
+    | "preciseRotation"
+    | "rawSlimeRotation"
+    | "velocityFor"
+    | "warningFor"
   > & {
     keys: readonly TrackerKeyId[];
   },
@@ -493,7 +544,9 @@ function TrackerRows(
               <TrackerTableRow
                 store={props.store} router={props.router} trackerKey={key()} trackerDetails={props.trackerDetails}
                 visibleColumns={props.visibleColumns} velocity={velocity} warning={warning}
+                highContrast={props.highContrast}
                 preciseRotation={props.preciseRotation}
+                rawSlimeRotation={props.rawSlimeRotation}
                 showBatteryVoltage={props.showBatteryVoltage} showNumericSignal={props.showNumericSignal}
               />
             </If>
@@ -574,7 +627,8 @@ function TrackerGroupSection(props: GroupProps) {
               store={props.store} router={props.router} trackerDetails={props.trackerDetails}
               table={props.table} visibleColumns={props.visibleColumns}
               showBatteryVoltage={props.showBatteryVoltage} showNumericSignal={props.showNumericSignal}
-              preciseRotation={props.preciseRotation} velocityFor={props.velocityFor} warningFor={props.warningFor}
+              highContrast={props.highContrast} preciseRotation={props.preciseRotation} rawSlimeRotation={props.rawSlimeRotation}
+              velocityFor={props.velocityFor} warningFor={props.warningFor}
               keys={sections().assigned}
             />
           </If>
@@ -593,7 +647,8 @@ function TrackerGroupSection(props: GroupProps) {
               store={props.store} router={props.router} trackerDetails={props.trackerDetails}
               table={props.table} visibleColumns={props.visibleColumns}
               showBatteryVoltage={props.showBatteryVoltage} showNumericSignal={props.showNumericSignal}
-              preciseRotation={props.preciseRotation} velocityFor={props.velocityFor} warningFor={props.warningFor}
+              highContrast={props.highContrast} preciseRotation={props.preciseRotation} rawSlimeRotation={props.rawSlimeRotation}
+              velocityFor={props.velocityFor} warningFor={props.warningFor}
               keys={sections().unassigned}
             />
           </If>
@@ -660,7 +715,8 @@ export function TrackerTable(props: TrackerTableProps) {
             group={group()} store={props.store} router={props.router} trackerDetails={props.trackerDetails}
             table={props.layout === "table"} visibleColumns={visibleColumns()} sort={sort()}
             showBatteryVoltage={props.showBatteryVoltage} showNumericSignal={props.showNumericSignal}
-            preciseRotation={props.preciseRotation} velocityFor={props.velocityFor} warningFor={props.warningFor}
+            highContrast={props.highContrast} preciseRotation={props.preciseRotation} rawSlimeRotation={props.rawSlimeRotation}
+            velocityFor={props.velocityFor} warningFor={props.warningFor}
             active={props.active}
             viewportWidth={width()}
             collapsed={collapsed().has(group().id)} onToggle={() => toggle(group().id)}

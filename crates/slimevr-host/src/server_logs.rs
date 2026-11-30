@@ -225,7 +225,7 @@ fn format_utc_iso_ms(now: SystemTime) -> String {
     format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}.{millis:03}Z")
 }
 
-fn format_utc_filename_stamp(now: SystemTime) -> String {
+pub(crate) fn format_utc_filename_stamp(now: SystemTime) -> String {
     let (year, month, day, hour, minute, second, _) = utc_parts(now);
     format!("{year:04}{month:02}{day:02}-{hour:02}{minute:02}{second:02}")
 }

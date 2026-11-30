@@ -244,6 +244,7 @@ mod tests {
             rssi_dbm: None,
             ping_ms: None,
             rotation_deg: None,
+            raw_rotation_deg: None,
             rotation_xyzw: None,
             accel_mps2: None,
             position_m: None,

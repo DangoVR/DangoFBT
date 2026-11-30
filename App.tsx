@@ -255,6 +255,8 @@ export function App(props: AppProps) {
           nativeHandle.session.setBoneRouting([...bones], output, enabled, epoch),
         setVmcAvatarGlb: (name, bytes, epoch) => nativeHandle.session.setVmcAvatarGlb(name, bytes, epoch),
         clearVmcAvatar: (epoch) => nativeHandle.session.clearVmcAvatar(epoch),
+        pickDirectory: (title) => nativeHandle.session.pickDirectory(title),
+        selectVrcOscTarget: (targetId) => nativeHandle.session.selectVrcOscTarget(targetId),
         getVrcWarnings: () => nativeHandle.session.getVrcWarnings(),
         setVrcWarningMuted: (id, muted) => nativeHandle.session.setVrcWarningMuted(id, muted),
         getLogs: () => nativeHandle.session.getLogs(),
@@ -269,7 +271,8 @@ export function App(props: AppProps) {
           windowVisible()
           && (currentRoute() === "/settings/driver"
             || currentRoute() === "/settings/routing"
-            || currentRoute() === "/settings/osc/vrchat"),
+            || currentRoute() === "/settings/osc/vrchat"
+            || currentRoute() === "/settings/osc/vmc"),
         syncStartOnBoot,
         readStartOnBoot,
         serialStart: (selection, baud) => nativeHandle.session.serialStart(selection, baud),
@@ -880,7 +883,9 @@ export function App(props: AppProps) {
             columns={homeColumns}
             showBatteryVoltage={() => settings?.values?.()?.showBatteryVoltage !== false}
             showNumericSignal={() => settings?.values?.()?.showNumericSignal !== false}
-            preciseRotation={() => settings?.values?.()?.developerMode === true}
+            highContrast={() => settings?.values?.()?.developerMode === true && settings?.values?.()?.highContrast === true}
+            preciseRotation={() => settings?.values?.()?.developerMode === true && settings?.values?.()?.preciseRotation === true}
+            rawSlimeRotation={() => settings?.values?.()?.developerMode === true && settings?.values?.()?.rawSlimeRotation === true}
             trackerWarningFor={homeTrackerWarningFor}
             resetMountingFeet={() => settings?.values?.()?.resetMountingFeet === true}
             mountingMethod={() => settings?.values?.()?.mountingMethod ?? "unknown"}
@@ -899,7 +904,14 @@ export function App(props: AppProps) {
           />
         );
       case "/vr-mode":
-        return <VrModePage store={store} router={router} skeletonSlot={() => renderSkeleton("vr-mode")} />;
+        return (
+          <VrModePage
+            store={store}
+            router={router}
+            defaultBvhDirectory={() => settings?.values?.()?.bvhDirectory || undefined}
+            skeletonSlot={() => renderSkeleton("vr-mode")}
+          />
+        );
       case "/checklist":
         return (
           <ChecklistPage
@@ -937,6 +949,7 @@ export function App(props: AppProps) {
         onResetCamera={() => sidebarViewportRef?.command("resetCamera")}
         onToggleSkeletonMesh={toggleSkeletonMesh}
         onToggleSkeletonPreview={toggleSkeletonPreview}
+        defaultBvhDirectory={() => settings?.values?.()?.bvhDirectory || undefined}
         skeletonSlot={() => renderSkeleton("sidebar", (ref) => { sidebarViewportRef = ref; })}
         checklistSlot={({ collapsed, onCollapsedChange }) => (
           <ChecklistSidebarWidget

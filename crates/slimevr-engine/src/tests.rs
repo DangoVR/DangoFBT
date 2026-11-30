@@ -1571,3 +1571,175 @@ fn reset_settings_restores_default_profiles_and_values() {
     assert!(!latest_save.settings().global_mag_enabled());
     assert!(!latest_save.settings().stay_aligned_enabled());
 }
+
+#[test]
+fn raw_rotation_deg_keeps_raw_attitude_under_mounting_and_full_reset() {
+    let mut core = engine();
+    let mut out = Collect::default();
+    let mut ring = AdmissionRing::new(16, 4);
+    let ch = channel(1, 0);
+    let id = HardwareTrackerId::HidRadioV3 {
+        hardware_id: [9; 8],
+    };
+    admit(&mut ring, 0, open(ch, TransportOrigin::HidV3));
+    admit(&mut ring, 0, registered(ch, id, None));
+    let sample_yxz = |at: u64, pitch_deg: f32, yaw_deg: f32, roll_deg: f32| {
+        let orientation = Rotation::<WorldSpace, WorldSpace>::from_euler_yxz(
+            pitch_deg.to_radians(),
+            yaw_deg.to_radians(),
+            roll_deg.to_radians(),
+        );
+        WorldInput::Ingress(IngressEvent::Sample {
+            channel: ch,
+            sample: RawSample {
+                captured_at: CaptureTime(ms(at)),
+                pose_time: PoseTime(ms(at)),
+                rotation: Some(RawRotation::from_wire_xyzw(orientation.xyzw())),
+                position: None,
+                accel_mps2: None,
+                mag_ut: None,
+            },
+        })
+    };
+    admit(&mut ring, 0, sample_yxz(0, 15.0, 30.0, -10.0));
+    core.advance(ring.seal(ms(0)), &mut out);
+
+    let unassigned = &core.project_overview().trackers[0];
+    assert_eq!(unassigned.raw_rotation_deg, Some([15.0, 30.0, -10.0]));
+    assert_eq!(unassigned.rotation_deg, Some([15.0, 30.0, -10.0]));
+
+    let tracker = unassigned.key;
+    admit(
+        &mut ring,
+        10,
+        command(
+            1,
+            Command::AssignTracker {
+                tracker,
+                epoch: ProfileEpoch(0),
+                bone: Some(Bone::Hip),
+            },
+        ),
+    );
+    admit(
+        &mut ring,
+        10,
+        command(
+            2,
+            Command::ManualMounting {
+                tracker,
+                mounting: Rotation::from_euler_yxz(0.0, 45.0_f32.to_radians(), 0.0),
+            },
+        ),
+    );
+    admit(&mut ring, 20, sample_yxz(20, 0.0, 30.0, 0.0));
+    admit(&mut ring, 20, command(3, Command::Reset(ResetKind::Full)));
+    admit(&mut ring, 30, sample_yxz(30, 0.0, 30.0, 0.0));
+    core.advance(ring.seal(ms(30)), &mut out);
+
+    let reset_row = &core.project_overview().trackers[0];
+    assert_eq!(reset_row.raw_rotation_deg, Some([0.0, 30.0, 0.0]));
+    let calibrated = reset_row.rotation_deg.expect("calibrated rotation");
+    assert!(
+        calibrated.iter().all(|angle| angle.abs() < 0.05),
+        "expected calibrated orientation near zero after full reset, got {calibrated:?}"
+    );
+
+    admit(&mut ring, 40, sample_yxz(40, 10.0, 50.0, -5.0));
+    core.advance(ring.seal(ms(40)), &mut out);
+
+    let moved_row = &core.project_overview().trackers[0];
+    assert_eq!(moved_row.raw_rotation_deg, Some([10.0, 50.0, -5.0]));
+    assert_ne!(moved_row.rotation_deg, moved_row.raw_rotation_deg);
+}
+
+#[test]
+fn set_error_reporting_consent_updates_global_snapshot_and_receipts() {
+    let mut core = engine();
+    let mut out = Collect::default();
+    let mut ring = AdmissionRing::new(16, 4);
+
+    let reply_for = |effects: &[EngineEffect], ticket: u64| {
+        effects
+            .iter()
+            .rev()
+            .find_map(|effect| match effect {
+                EngineEffect::CommandReply { ticket_id, result } if ticket_id.get() == ticket => {
+                    Some(*result)
+                }
+                _ => None,
+            })
+            .expect("missing command reply")
+    };
+    let save_count = |effects: &[EngineEffect]| {
+        effects
+            .iter()
+            .filter(|effect| matches!(effect, EngineEffect::ScheduleSave { .. }))
+            .count()
+    };
+    let latest_save = |effects: &[EngineEffect]| {
+        effects
+            .iter()
+            .rev()
+            .find_map(|effect| match effect {
+                EngineEffect::ScheduleSave { snapshot, .. } => Some(snapshot.clone()),
+                _ => None,
+            })
+            .expect("missing scheduled save")
+    };
+
+    admit(
+        &mut ring,
+        0,
+        command(1, Command::SetErrorReportingConsent { allowed: true }),
+    );
+    core.advance(ring.seal(ms(0)), &mut out);
+    let rev1 = match reply_for(&out.effects, 1).unwrap() {
+        CommandReceipt::Applied { accepted_rev } => accepted_rev,
+        other => panic!("expected Applied receipt, got {other:?}"),
+    };
+    assert_eq!(save_count(&out.effects), 1);
+    let snap1 = latest_save(&out.effects);
+    assert_eq!(snap1.global().error_reporting.consent, "ALLOWED");
+    assert!(snap1.global().error_reporting.consent_version >= 1);
+
+    admit(
+        &mut ring,
+        1,
+        command(2, Command::SetErrorReportingConsent { allowed: true }),
+    );
+    core.advance(ring.seal(ms(1)), &mut out);
+    assert_eq!(
+        reply_for(&out.effects, 2).unwrap(),
+        CommandReceipt::Unchanged { current_rev: rev1 }
+    );
+    assert_eq!(save_count(&out.effects), 1);
+
+    admit(
+        &mut ring,
+        2,
+        command(3, Command::SetErrorReportingConsent { allowed: false }),
+    );
+    core.advance(ring.seal(ms(2)), &mut out);
+    let rev2 = match reply_for(&out.effects, 3).unwrap() {
+        CommandReceipt::Applied { accepted_rev } => accepted_rev,
+        other => panic!("expected Applied receipt, got {other:?}"),
+    };
+    assert!(rev2 > rev1);
+    assert_eq!(save_count(&out.effects), 2);
+    let snap2 = latest_save(&out.effects);
+    assert_eq!(snap2.global().error_reporting.consent, "DENIED");
+    assert!(snap2.global().error_reporting.consent_version >= 1);
+
+    admit(
+        &mut ring,
+        3,
+        command(4, Command::SetErrorReportingConsent { allowed: false }),
+    );
+    core.advance(ring.seal(ms(3)), &mut out);
+    assert_eq!(
+        reply_for(&out.effects, 4).unwrap(),
+        CommandReceipt::Unchanged { current_rev: rev2 }
+    );
+    assert_eq!(save_count(&out.effects), 2);
+}

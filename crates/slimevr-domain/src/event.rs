@@ -332,6 +332,9 @@ pub enum Command {
     RecenterMocap,
     SwitchSettingsProfile(Box<str>),
     SwitchUserProfile(Box<str>),
+    SetErrorReportingConsent {
+        allowed: bool,
+    },
     ResetSettings,
     StartHeightCalibration,
     CancelHeightCalibration,

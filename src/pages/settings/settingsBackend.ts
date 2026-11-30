@@ -53,6 +53,8 @@ export interface SettingValues {
   resetVolumePercent: number;
   connectedTrackersWarning: boolean;
   discordPresence: boolean;
+  bvhDirectory: string;
+  errorReportingConsent: boolean;
   homeLayout: "cards" | "table";
   skeletonMesh: boolean;
   skeletonPreviewVisible: boolean;
@@ -86,6 +88,9 @@ export interface SettingValues {
   vmcAnchorHip: boolean;
   vmcMirrorTracking: boolean;
   developerMode: boolean;
+  highContrast: boolean;
+  preciseRotation: boolean;
+  rawSlimeRotation: boolean;
 }
 
 export type SettingKey<T> = { [K in keyof SettingValues]: SettingValues[K] extends T ? K : never }[keyof SettingValues];
@@ -137,6 +142,14 @@ export interface LogFileItem {
   readonly sizeBytes: number;
 }
 
+export interface VrcOscDiscoveredTarget {
+  readonly id: string;
+  readonly name: string;
+  readonly address: string;
+  readonly port: number;
+  readonly selected: boolean;
+}
+
 export interface VrcOscStatus {
   readonly enabled: boolean;
   readonly inputState: "idle" | "ready" | "listening" | "error";
@@ -152,6 +165,22 @@ export interface VrcOscStatus {
   readonly lastFrameSentElapsedMs: number | null;
   readonly oscqueryState: "disabled" | "searching" | "found" | "error";
   readonly oscqueryPort: number | null;
+  readonly discoveredTargets?: readonly VrcOscDiscoveredTarget[];
+}
+
+export interface VmcStatus {
+  readonly enabled: boolean;
+  readonly inputState: "idle" | "ready" | "listening" | "error";
+  readonly inputPort: number | null;
+  readonly inputError: string | null;
+  readonly lastInputElapsedMs: number | null;
+  readonly outputState: "idle" | "ready" | "error";
+  readonly outputAddress: string | null;
+  readonly outputPort: number | null;
+  readonly outputError: string | null;
+  readonly lastFrameSentElapsedMs: number | null;
+  readonly vrmState: "none" | "loaded" | "error";
+  readonly vrmError: string | null;
 }
 
 export interface Shortcut {
@@ -181,9 +210,12 @@ export interface SettingsBackend {
   setRouting?: (bones: readonly Bone[], output: RoutingOutput, enabled: boolean, epoch: ProfileEpoch | null) => Promise<void>;
   driverBindings?: () => "connected" | "waiting" | "disabled" | "unavailable";
   vrcOscStatus?: () => VrcOscStatus | null;
+  selectVrcOscTarget?: (targetId: string) => Promise<void>;
+  vmcStatus?: () => VmcStatus | null;
   vmcAvatar?: () => string | null;
   pickVmcAvatar?: (extensions: readonly [".vrm", ".glb"]) => Promise<string | null>;
   setVmcAvatar?: (path: string | null, epoch: ProfileEpoch | null) => Promise<void>;
+  pickBvhDirectory?: () => Promise<string | null>;
   vrcWarnings?: () => readonly VrcWarning[] | null;
   setVrcWarningMuted?: (id: string, muted: boolean) => Promise<void>;
   /** Opens a 115200 baud session; stopping observation closes it. */

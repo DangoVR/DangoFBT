@@ -451,9 +451,13 @@ settings-general-interface-discord_presence-message =
     }
 settings-interface-behavior-error_tracking = 通过 Sentry.io 收集错误信息
 settings-interface-behavior-error_tracking-label = 向开发人员发送错误信息
+settings-interface-behavior-error_tracking-details = 收集的数据说明
 settings-interface-behavior-bvh_directory = BVH 记录保存目录
 settings-interface-behavior-bvh_directory-description = 选择保存 BVH 记录文件的目录
 settings-interface-behavior-bvh_directory-label = BVH 记录保存目录
+settings-interface-behavior-bvh_directory-browse = 选择文件夹…
+settings-interface-behavior-bvh_directory-clear = 清除
+settings-interface-behavior-bvh_directory-placeholder = 每次保存时询问位置
 
 ## Serial settings
 
@@ -1929,6 +1933,7 @@ settings-osc-vrchat-status-oscquery-searching = 尚未发现 VRChat 客户端。
 settings-osc-vrchat-status-oscquery-manual = 未搜索 VRChat 客户端，将直接发送至手动配置的地址。
 settings-osc-vrchat-status-oscquery-discovered-title = 已发现的 VRChat 客户端：
 settings-osc-vrchat-status-oscquery-switch = 切换
+settings-osc-vrchat-status-oscquery-active = 当前使用
 settings-osc-vrchat-status-network-mode = 网络模式
 settings-osc-vrchat-status-network-mode-manual_only = 仅在网络模式为手动时生效。
 settings-osc-vrchat-status-network-manual-description = 手动配置本地输入端口和 VRChat OSC 目标地址。

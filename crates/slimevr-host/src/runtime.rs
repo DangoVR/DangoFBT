@@ -79,6 +79,16 @@ impl VrchatOscTrackingDataState {
     }
 }
 
+/// An OSCQuery-discovered VRChat OSC target.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DiscoveredOscQueryTarget {
+    pub id: String,
+    pub name: String,
+    pub address: String,
+    pub port: u16,
+    pub selected: bool,
+}
+
 /// Live VRChat OSC bridge status snapshot for the VRChat OSC settings page and checklist.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VrchatOscStatusSnapshot {
@@ -96,6 +106,24 @@ pub struct VrchatOscStatusSnapshot {
     pub last_frame_sent_elapsed_ms: Option<u64>,
     pub oscquery_state: &'static str,
     pub oscquery_port: Option<u16>,
+    pub discovered_targets: Vec<DiscoveredOscQueryTarget>,
+}
+
+/// Live VMC bridge status snapshot for the VMC settings page.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VmcStatusSnapshot {
+    pub enabled: bool,
+    pub input_state: &'static str,
+    pub input_port: Option<u16>,
+    pub input_error: Option<String>,
+    pub last_input_elapsed_ms: Option<u64>,
+    pub output_state: &'static str,
+    pub output_address: Option<String>,
+    pub output_port: Option<u16>,
+    pub output_error: Option<String>,
+    pub last_frame_sent_elapsed_ms: Option<u64>,
+    pub vrm_state: &'static str,
+    pub vrm_error: Option<String>,
 }
 
 /// Read-only snapshots and command submission, with no hardware injection capability.
@@ -118,6 +146,7 @@ struct EngineShared {
     telemetry: Mutex<BTreeMap<TelemetryTopic, TelemetryRing>>,
     oscquery_addr: Mutex<Option<SocketAddr>>,
     vrc_osc: bridges::VrchatOscSharedState,
+    vmc: bridges::VmcSharedState,
     firmware: FirmwareManager,
 }
 
@@ -197,7 +226,7 @@ impl AdmissionState {
 }
 
 impl Control {
-    fn now(&self) -> MonoTime {
+    pub(super) fn now(&self) -> MonoTime {
         MonoTime::from_elapsed(self.epoch.elapsed())
     }
 
@@ -435,12 +464,8 @@ impl EngineHandle {
             .expect("vrc osc error lock poisoned")
             .as_deref()
             .map(str::to_owned);
-        let target = *self
-            .inner
-            .vrc_osc
-            .output_target
-            .lock()
-            .expect("vrc osc target lock poisoned");
+        let target = self.inner.vrc_osc.effective_output();
+        let discovered_targets = self.inner.vrc_osc.snapshot_discovered_targets();
         let oscquery_addr = *self
             .inner
             .oscquery_addr
@@ -495,7 +520,9 @@ impl EngineHandle {
         let oscquery_state = if !enabled || !use_oscquery {
             "disabled"
         } else if oscquery_addr.is_some() {
-            if last_input_elapsed_ms.is_some_and(|ms| ms <= OSCQUERY_FOUND_MS) {
+            if !discovered_targets.is_empty()
+                || last_input_elapsed_ms.is_some_and(|ms| ms <= OSCQUERY_FOUND_MS)
+            {
                 "found"
             } else {
                 "searching"
@@ -519,7 +546,116 @@ impl EngineHandle {
             last_frame_sent_elapsed_ms,
             oscquery_state,
             oscquery_port: oscquery_addr.map(|a| a.port()),
+            discovered_targets,
         }
+    }
+
+    /// Selects an active discovered VRChat OSCQuery target by instance ID.
+    pub fn select_vrchat_osc_target(&self, target_id: &str) -> Result<(), String> {
+        self.inner.vrc_osc.select_target(target_id).map(|_| ())
+    }
+
+    /// Returns live VMC input, output, and VRM avatar offset status.
+    #[must_use]
+    pub fn vmc_status(&self) -> VmcStatusSnapshot {
+        let persisted = self.persistent_snapshot();
+        let enabled = persisted.settings().vmc_enabled();
+        let now_ms = (self.inner.control.now().as_duration().as_millis() as u64).max(1);
+        let elapsed_since =
+            |stamp: u64| -> Option<u64> { (stamp != 0).then(|| now_ms.saturating_sub(stamp)) };
+
+        let port = self.inner.vmc.listening_port.load(Ordering::Relaxed);
+        let input_error = self
+            .inner
+            .vmc
+            .input_error
+            .lock()
+            .expect("vmc input error lock poisoned")
+            .as_deref()
+            .map(str::to_owned);
+        let output_target = *self
+            .inner
+            .vmc
+            .output_target
+            .lock()
+            .expect("vmc output target lock poisoned");
+        let output_error = self
+            .inner
+            .vmc
+            .output_error
+            .lock()
+            .expect("vmc output error lock poisoned")
+            .as_deref()
+            .map(str::to_owned);
+        let last_input_elapsed_ms =
+            elapsed_since(self.inner.vmc.last_input_ms.load(Ordering::Relaxed));
+        let last_frame_sent_elapsed_ms =
+            elapsed_since(self.inner.vmc.last_frame_sent_ms.load(Ordering::Relaxed));
+
+        let input_state = if !enabled {
+            "idle"
+        } else if input_error.is_some() {
+            "error"
+        } else if port != 0 {
+            if last_input_elapsed_ms.is_some() {
+                "listening"
+            } else {
+                "ready"
+            }
+        } else {
+            "idle"
+        };
+
+        let (output_state, output_address, output_port) = if !enabled {
+            ("idle", None, None)
+        } else if output_error.is_some() {
+            (
+                "error",
+                output_target.map(|addr| addr.ip().to_string()),
+                output_target.map(|addr| addr.port()),
+            )
+        } else if let Some(addr) = output_target {
+            ("ready", Some(addr.ip().to_string()), Some(addr.port()))
+        } else {
+            ("idle", None, None)
+        };
+
+        let (vrm_state, vrm_error) = match &*self
+            .inner
+            .vmc
+            .vrm_status
+            .lock()
+            .expect("vmc vrm status lock poisoned")
+        {
+            bridges::VmcVrmStatus::None => ("none", None),
+            bridges::VmcVrmStatus::Loaded => ("loaded", None),
+            bridges::VmcVrmStatus::Error(err) => ("error", Some(err.to_string())),
+        };
+
+        VmcStatusSnapshot {
+            enabled,
+            input_state,
+            input_port: (port != 0).then_some(port),
+            input_error,
+            last_input_elapsed_ms,
+            output_state,
+            output_address,
+            output_port,
+            output_error,
+            last_frame_sent_elapsed_ms,
+            vrm_state,
+            vrm_error,
+        }
+    }
+
+    #[inline]
+    pub(super) fn vrc_osc(&self) -> &bridges::VrchatOscSharedState {
+        &self.inner.vrc_osc
+    }
+
+    #[inline]
+    pub(super) fn vrchat_osc_output(&self) -> Option<SocketAddr> {
+        self.inner.vrc_osc.current_output()
     }
 
     #[inline]
@@ -535,6 +671,26 @@ impl EngineHandle {
     #[inline]
     pub(super) fn record_vrc_osc_frame_sent(&self, at: CaptureTime) {
         self.inner.vrc_osc.record_frame_sent(at);
+    }
+
+    #[inline]
+    pub(super) fn record_vmc_input(&self, at: CaptureTime) {
+        self.inner.vmc.record_input(at);
+    }
+
+    #[inline]
+    pub(super) fn record_vmc_frame_sent(&self, at: CaptureTime) {
+        self.inner.vmc.record_frame_sent(at);
+    }
+
+    #[inline]
+    pub(super) fn record_vmc_output_error(&self, err: String) {
+        self.inner.vmc.record_output_error(err);
+    }
+
+    #[inline]
+    pub(super) fn clear_vmc_output_error(&self) {
+        self.inner.vmc.clear_output_error();
     }
 
     /// Clears retained in-memory server log entries.
@@ -1229,6 +1385,7 @@ impl RunningServer {
                 tickets: Mutex::new(BTreeMap::new()),
                 oscquery_addr: Mutex::new(None),
                 vrc_osc: bridges::VrchatOscSharedState::default(),
+                vmc: bridges::VmcSharedState::default(),
                 firmware: FirmwareManager::default(),
             }),
         };
@@ -1384,10 +1541,14 @@ impl RunningServer {
         output: SocketAddr,
     ) -> HostResult<SocketAddr> {
         let vrm = match protocol {
-            OscBridgeMode::Vmc { .. } => parse_vrm_offsets(
-                self.handle.persistent_snapshot().settings().vmc_vrm_json(),
-                &self.handle.inner.logs,
-            ),
+            OscBridgeMode::Vmc { .. } => {
+                let (offsets, status) = parse_vrm_offsets(
+                    self.handle.persistent_snapshot().settings().vmc_vrm_json(),
+                    &self.handle.inner.logs,
+                );
+                self.handle.inner.vmc.set_vrm_status(status);
+                offsets
+            }
             OscBridgeMode::VrChat { .. } => None,
         };
         let bridge = bridges::PoseBridge::bind(protocol, input, output, vrm)?;
@@ -1474,16 +1635,22 @@ fn desired_bridges(
     desired
 }
 
-fn parse_vrm_offsets(raw: Option<&str>, logs: &ServerLogBuffer) -> Option<Arc<VrmOffsets>> {
-    let json = raw?.trim();
-    if json.is_empty() {
-        return None;
-    }
+fn parse_vrm_offsets(
+    raw: Option<&str>,
+    logs: &ServerLogBuffer,
+) -> (Option<Arc<VrmOffsets>>, bridges::VmcVrmStatus) {
+    let Some(json) = raw.map(str::trim).filter(|json| !json.is_empty()) else {
+        return (None, bridges::VmcVrmStatus::None);
+    };
     match VrmOffsets::from_json(json) {
-        Ok(offsets) => Some(Arc::new(offsets)),
+        Ok(offsets) => (Some(Arc::new(offsets)), bridges::VmcVrmStatus::Loaded),
         Err(error) => {
-            logs.warn("vmc", format!("Failed to parse configured VRM avatar JSON: {error}"));
-            None
+            let msg = error.to_string();
+            logs.warn(
+                "vmc",
+                format!("Failed to parse configured VRM avatar JSON: {msg}"),
+            );
+            (None, bridges::VmcVrmStatus::Error(msg.into_boxed_str()))
         }
     }
 }
@@ -1515,15 +1682,22 @@ impl BridgeSupervisor {
                         .lock()
                         .expect("OSCQuery address lock poisoned") = None;
                     self.engine.inner.vrc_osc.reset();
+                } else {
+                    self.engine.inner.vmc.reset();
                 }
             }
         }
         for (index, settings) in next.into_iter().enumerate() {
             let changed = settings != previous[index] || (index == 1 && vrm_changed);
             if changed && let Some(settings) = settings {
-                let vrm = (index == 1)
-                    .then(|| parse_vrm_offsets(next_vrm, &self.engine.inner.logs))
-                    .flatten();
+                let vrm = if index == 1 {
+                    let (offsets, status) =
+                        parse_vrm_offsets(next_vrm, &self.engine.inner.logs);
+                    self.engine.inner.vmc.set_vrm_status(status);
+                    offsets
+                } else {
+                    None
+                };
                 match BridgeWorkers::start(&self.engine, settings, vrm) {
                     Ok(workers) => {
                         self.engine.inner.logs.info(
@@ -1543,6 +1717,8 @@ impl BridgeSupervisor {
                                 .inner
                                 .vrc_osc
                                 .set_bind_error(error.to_string());
+                        } else {
+                            self.engine.inner.vmc.set_bind_error(error.to_string());
                         }
                         self.engine.inner.logs.warn(
                             bridges::pose_thread_name(settings.mode),
@@ -1613,6 +1789,8 @@ impl BridgeWorkers {
                 .inner
                 .vrc_osc
                 .set_started(bound_in, output, is_auto_oscquery);
+        } else if matches!(mode, OscBridgeMode::Vmc { .. }) {
+            engine.inner.vmc.set_started(bound_in, output);
         }
         let mut group = Self::default();
         let handle = engine.clone();
@@ -1626,10 +1804,10 @@ impl BridgeWorkers {
         })?);
         if let Some(http) = http {
             let address = http.local_addr()?;
-            let control = Arc::clone(&engine.inner.control);
+            let handle = engine.clone();
             let logs = Arc::clone(&engine.inner.logs);
             group.query = Some(group.spawn("slimevr-oscquery", logs, move |stop| {
-                http.run(&control, stop)
+                http.run(&handle, &handle.inner.control, stop)
             })?);
             *engine
                 .inner
@@ -2240,6 +2418,179 @@ mod checklist_observer_tests {
             urgent_start.elapsed() < Duration::from_millis(50),
             "urgent roster change should bypass 100 ms telemetry coalescing"
         );
+
+        server.shutdown().expect("shutdown server");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod osc_status_tests {
+    use super::*;
+
+    fn test_server() -> (PathBuf, RunningServer) {
+        let dir = std::env::temp_dir().join(format!(
+            "slimevr-osc-status-{}-{}",
+            std::process::id(),
+            Instant::now().elapsed().as_nanos()
+        ));
+        let _ = std::fs::create_dir_all(&dir);
+        let server = RunningServer::start(HostOptions {
+            config_dir: dir.clone(),
+            udp_tracker_port: 0,
+            solarxr_ws_port: None,
+            enable_desktop_ipc: false,
+            enable_hid: false,
+            auto_allow_unknown_udp: false,
+            enable_oscquery: false,
+            bind_loopback_only: true,
+        })
+        .expect("start server");
+        (dir, server)
+    }
+
+    fn unused_udp_port() -> u16 {
+        std::net::UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))
+            .expect("bind ephemeral udp port")
+            .local_addr()
+            .expect("local addr")
+            .port()
+    }
+
+    #[test]
+    fn vmc_status_tracks_enable_vrm_and_output_errors() {
+        let (dir, server) = test_server();
+        let engine = server.handle();
+
+        let idle = engine.vmc_status();
+        assert!(!idle.enabled);
+        assert_eq!(idle.input_state, "idle");
+        assert_eq!(idle.output_state, "idle");
+        assert_eq!(idle.vrm_state, "none");
+
+        let vmc_in = unused_udp_port();
+        let vmc_out = unused_udp_port();
+        engine
+            .submit(Command::SetEngineSetting {
+                key: "vmcPortIn".into(),
+                json: vmc_in.to_string().into(),
+            })
+            .unwrap()
+            .wait_blocking()
+            .unwrap();
+        engine
+            .submit(Command::SetEngineSetting {
+                key: "vmcPortOut".into(),
+                json: vmc_out.to_string().into(),
+            })
+            .unwrap()
+            .wait_blocking()
+            .unwrap();
+        engine
+            .submit(Command::SetVmcVrmJson {
+                vrm_json: Some("{invalid json".into()),
+                epoch: engine.latest_overview().profile_epoch,
+            })
+            .unwrap()
+            .wait_blocking()
+            .unwrap();
+        engine
+            .submit(Command::SetEngineSetting {
+                key: "vmcEnabled".into(),
+                json: "true".into(),
+            })
+            .unwrap()
+            .wait_blocking()
+            .unwrap();
+
+        // Wait briefly for supervisor to apply the VMC bridge.
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let mut snap = engine.vmc_status();
+        while Instant::now() < deadline && snap.input_state == "idle" {
+            thread::sleep(Duration::from_millis(10));
+            snap = engine.vmc_status();
+        }
+
+        assert!(snap.enabled);
+        assert_eq!(snap.input_state, "ready");
+        assert_eq!(snap.input_port, Some(vmc_in));
+        assert_eq!(snap.vrm_state, "error");
+        assert!(snap.vrm_error.is_some());
+        assert_eq!(snap.output_state, "ready");
+        assert_eq!(snap.output_port, Some(vmc_out));
+
+        engine.record_vmc_output_error("connection refused".into());
+        let err_snap = engine.vmc_status();
+        assert_eq!(err_snap.output_state, "error");
+        assert_eq!(
+            err_snap.output_error.as_deref(),
+            Some("connection refused")
+        );
+
+        engine.clear_vmc_output_error();
+        assert_eq!(engine.vmc_status().output_state, "ready");
+
+        server.shutdown().expect("shutdown server");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn vrchat_osc_status_reflects_discovered_targets_and_live_selection() {
+        let (dir, server) = test_server();
+        let engine = server.handle();
+
+        let vrc_in = unused_udp_port();
+        engine
+            .submit(Command::SetEngineSetting {
+                key: "vrcPortIn".into(),
+                json: vrc_in.to_string().into(),
+            })
+            .unwrap()
+            .wait_blocking()
+            .unwrap();
+        engine
+            .submit(Command::SetEngineSetting {
+                key: "vrcEnabled".into(),
+                json: "true".into(),
+            })
+            .unwrap()
+            .wait_blocking()
+            .unwrap();
+
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let mut snap = engine.vrchat_osc_status();
+        while Instant::now() < deadline && snap.oscquery_port.is_none() {
+            thread::sleep(Duration::from_millis(10));
+            snap = engine.vrchat_osc_status();
+        }
+        assert!(snap.enabled);
+        assert_eq!(snap.oscquery_state, "searching");
+        assert!(snap.discovered_targets.is_empty());
+
+        engine.vrc_osc().upsert_discovered_target(
+            "VRChat-Client-A._osc._udp.local".into(),
+            "VRChat-Client-A".into(),
+            "127.0.0.1:9011".parse().unwrap(),
+            100,
+        );
+        engine.vrc_osc().upsert_discovered_target(
+            "VRChat-Client-B._osc._udp.local".into(),
+            "VRChat-Client-B".into(),
+            "127.0.0.1:9012".parse().unwrap(),
+            100,
+        );
+
+        let found = engine.vrchat_osc_status();
+        assert_eq!(found.oscquery_state, "found");
+        assert_eq!(found.discovered_targets.len(), 2);
+        assert_eq!(found.output_port, Some(9011));
+
+        engine
+            .select_vrchat_osc_target("VRChat-Client-B._osc._udp.local")
+            .unwrap();
+        let switched = engine.vrchat_osc_status();
+        assert_eq!(switched.output_port, Some(9012));
+        assert!(switched.discovered_targets[1].selected);
 
         server.shutdown().expect("shutdown server");
         let _ = std::fs::remove_dir_all(&dir);

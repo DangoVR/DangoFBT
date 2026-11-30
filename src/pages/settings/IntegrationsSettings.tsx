@@ -17,7 +17,7 @@ import {
   type SettingsFormProps,
   type StatusPillTone,
 } from "./SettingsControls";
-import type { RoutingCell, RoutingMatrix, RoutingOutput, VrcOscStatus, VrcWarning } from "./settingsBackend";
+import type { RoutingCell, RoutingMatrix, RoutingOutput, VmcStatus, VrcOscStatus, VrcWarning } from "./settingsBackend";
 
 type IntegrationProps = SettingsFormProps & { router: AppRouter };
 type BoneRow = { id: string; labelKey: string; bones: readonly Bone[] };
@@ -135,6 +135,8 @@ function resolveOutputSummary(
   }
   const enabled = form.value("vmcEnabled") === true;
   if (!enabled) return "off";
+  const vmc = settings?.vmcStatus?.();
+  if (vmc && vmc.outputState !== "ready") return "idle";
   return routed === 0 ? "empty" : "sending";
 }
 
@@ -506,7 +508,13 @@ function formatElapsedMs(ms: number | null | undefined): string | null {
   return `${mins}m ${secs % 60}s`;
 }
 
-function VrchatOscStatusSection(props: { status: VrcOscStatus; t: Translate; tRich: IntegrationProps["store"]["tRich"] }) {
+function VrchatOscStatusSection(props: {
+  status: VrcOscStatus;
+  t: Translate;
+  tRich: IntegrationProps["store"]["tRich"];
+  selectingTarget?: boolean;
+  onSelectTarget?: (targetId: string) => void;
+}) {
   const t = props.t;
   const inputElapsed = () => formatElapsedMs(props.status.lastInputElapsedMs);
   const trackingElapsed = () => formatElapsedMs(props.status.lastTrackingElapsedMs);
@@ -612,6 +620,147 @@ function VrchatOscStatusSection(props: { status: VrcOscStatus; t: Translate; tRi
                 ? t("settings-osc-vrchat-status-oscquery-advertising", { port: String(props.status.oscqueryPort) })
                 : t("settings-osc-vrchat-status-oscquery-searching")}
           </Text>
+          <If when={(props.status.discoveredTargets?.length ?? 0) > 0}>
+            <View class="gap-1.5 pt-1">
+              <Text class="pt-1 text-(length:--type-xs) font-medium text-foreground">
+                {t("settings-osc-vrchat-status-oscquery-discovered-title")}
+              </Text>
+              <Each of={props.status.discoveredTargets ?? []} key={(target) => target.id}>
+                {(target) => (
+                  <View class="flex-row items-center justify-between gap-2">
+                    <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 truncate text-(length:--type-xs) text-muted-foreground">
+                      {`${target().name} (${target().address}:${target().port})`}
+                    </Text>
+                    <If
+                      when={target().selected}
+                      else={(
+                        <If when={(props.status.discoveredTargets?.length ?? 0) > 1}>
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            label={t("settings-osc-vrchat-status-oscquery-switch")}
+                            disabled={props.selectingTarget || !props.onSelectTarget}
+                            onPress={() => props.onSelectTarget?.(target().id)}
+                          />
+                        </If>
+                      )}
+                    >
+                      <SettingsStatusPill
+                        label={t("settings-osc-vrchat-status-oscquery-active")}
+                        tone="success"
+                      />
+                    </If>
+                  </View>
+                )}
+              </Each>
+            </View>
+          </If>
+        </View>
+      </View>
+    </SettingsGroup>
+  );
+}
+
+function VmcStatusSection(props: { status: VmcStatus; t: Translate }) {
+  const inputElapsed = () => formatElapsedMs(props.status.lastInputElapsedMs);
+  const frameElapsed = () => formatElapsedMs(props.status.lastFrameSentElapsedMs);
+  const vrmBadge = () => (
+    props.status.vrmState === "loaded"
+      ? "ready"
+      : props.status.vrmState === "error"
+        ? "error"
+        : "disabled"
+  );
+
+  return (
+    <SettingsGroup title={props.t("settings-osc-vmc-status-title")}>
+      <View testID="vmc-status-card" class="gap-0">
+        <View class="gap-1 px-4 py-3">
+          <View class="flex-row items-center justify-between gap-2">
+            <Text class="text-(length:--type-sm) font-semibold text-foreground">{props.t("settings-osc-vmc-status-input")}</Text>
+            <SettingsStatusPill
+              label={props.t(`settings-osc-vmc-status-badge-${props.status.inputState}`)}
+              tone={VRC_PILL_TONES[props.status.inputState] ?? "neutral"}
+            />
+          </View>
+          <If when={props.status.inputState !== "idle"} else={(
+            <Text class="text-(length:--type-xs) text-muted-foreground">{props.t("settings-osc-vmc-status-input-idle")}</Text>
+          )}>
+            <If when={props.status.inputPort !== null}>
+              <Text class="text-(length:--type-xs) text-muted-foreground">
+                {props.t("settings-osc-vmc-status-input-listening", { port: String(props.status.inputPort) })}
+              </Text>
+            </If>
+            <If when={props.status.inputState === "error" && props.status.inputError} else={(
+              <Text class="text-(length:--type-xs) text-muted-foreground">
+                {inputElapsed()
+                  ? props.t("settings-osc-vmc-status-input-last-data", { elapsed: inputElapsed()! })
+                  : props.t("settings-osc-vmc-status-input-no-data")}
+              </Text>
+            )}>
+              <Text class="text-(length:--type-xs) text-destructive">{props.status.inputError}</Text>
+            </If>
+          </If>
+        </View>
+
+        <View class="gap-1 border-t border-border/60 px-4 py-3">
+          <View class="flex-row items-center justify-between gap-2">
+            <Text class="text-(length:--type-sm) font-semibold text-foreground">{props.t("settings-osc-vmc-status-output")}</Text>
+            <SettingsStatusPill
+              label={props.t(`settings-osc-vmc-status-badge-${props.status.outputState}`)}
+              tone={VRC_PILL_TONES[props.status.outputState] ?? "neutral"}
+            />
+          </View>
+          <If
+            when={props.status.outputState !== "idle"}
+            else={(
+              <Text class="text-(length:--type-xs) text-muted-foreground">
+                {props.status.outputAddress && props.status.outputPort !== null
+                  ? props.t("settings-osc-vmc-status-output-waiting", {
+                      address: props.status.outputAddress,
+                      port: String(props.status.outputPort),
+                    })
+                  : props.t("settings-osc-vmc-status-output-idle")}
+              </Text>
+            )}
+          >
+            <If when={props.status.outputAddress && props.status.outputPort !== null} else={(
+              <Text class="text-(length:--type-xs) text-muted-foreground">{props.t("settings-osc-vmc-status-output-idle")}</Text>
+            )}>
+              <Text class="text-(length:--type-xs) text-muted-foreground">
+                {props.t(props.status.outputState === "ready" ? "settings-osc-vmc-status-output-sending" : "settings-osc-vmc-status-output-target", {
+                  address: props.status.outputAddress ?? "",
+                  port: String(props.status.outputPort ?? ""),
+                })}
+              </Text>
+            </If>
+            <If when={props.status.outputState === "error" && props.status.outputError} else={(
+              <Text class="text-(length:--type-xs) text-muted-foreground">
+                {frameElapsed()
+                  ? props.t("settings-osc-vmc-status-output-last-frame", { elapsed: frameElapsed()! })
+                  : props.t("settings-osc-vmc-status-output-no-frame")}
+              </Text>
+            )}>
+              <Text class="text-(length:--type-xs) text-destructive">{props.status.outputError}</Text>
+            </If>
+          </If>
+        </View>
+
+        <View class="gap-1 border-t border-border/60 px-4 py-3">
+          <View class="flex-row items-center justify-between gap-2">
+            <Text class="text-(length:--type-sm) font-semibold text-foreground">{props.t("settings-osc-vmc-status-vrm")}</Text>
+            <SettingsStatusPill
+              label={props.t(`settings-osc-vmc-status-badge-${vrmBadge()}`)}
+              tone={VRC_PILL_TONES[vrmBadge()] ?? "neutral"}
+            />
+          </View>
+          <If when={props.status.vrmState === "error" && props.status.vrmError} else={(
+            <Text class="text-(length:--type-xs) text-muted-foreground">
+              {props.t(props.status.vrmState === "loaded" ? "settings-osc-vmc-status-vrm-loaded" : "settings-osc-vmc-status-vrm-none")}
+            </Text>
+          )}>
+            <Text class="text-(length:--type-xs) text-destructive">{props.status.vrmError}</Text>
+          </If>
         </View>
       </View>
     </SettingsGroup>
@@ -659,7 +808,17 @@ export function VrchatOscSettings(props: IntegrationProps) {
       </SettingsGroup>
 
       <If when={props.settings?.vrcOscStatus?.()}>
-        {(status) => <VrchatOscStatusSection status={status()} t={t} tRich={props.store.tRich} />}
+        {(status) => (
+          <VrchatOscStatusSection
+            status={status()}
+            t={t}
+            tRich={props.store.tRich}
+            selectingTarget={form.pending()}
+            onSelectTarget={props.settings?.selectVrcOscTarget ? (id) => {
+              void form.run(() => props.settings!.selectVrcOscTarget!(id));
+            } : undefined}
+          />
+        )}
       </If>
 
       <SettingsAdvancedBox title={t("settings-advanced_section")}>
@@ -762,6 +921,10 @@ export function VmcSettings(props: IntegrationProps) {
           />
         </SettingsField>
       </SettingsGroup>
+
+      <If when={props.settings?.vmcStatus?.()}>
+        {(status) => <VmcStatusSection status={status()} t={t} />}
+      </If>
 
       <SettingsGroup title={t("settings-osc-vmc-avatar_group")}>
         <SettingsField

@@ -106,6 +106,7 @@ export interface TrackerSummary {
   readonly stayAlignedYawDeg?: number | null;
   readonly dongleId?: string | null;
   readonly rotationDeg?: readonly [number, number, number] | null;
+  readonly rawRotationDeg?: readonly [number, number, number] | null;
   readonly rotationXyzw?: QuaternionXyzw | null;
   readonly accelMps2?: readonly [number, number, number] | null;
   readonly positionM?: readonly [number, number, number] | null;

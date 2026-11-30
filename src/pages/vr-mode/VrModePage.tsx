@@ -10,6 +10,8 @@ export interface VrModePageProps {
   skeletonSlot?: JSX.Element | (() => JSX.Element);
   /** Supply a native save picker when available; null cancels recording. */
   chooseBvhPath?: () => Promise<string | null>;
+  /** Configured BVH directory (string or reactive getter); skips the save dialog when non-empty. */
+  defaultBvhDirectory?: (() => string | undefined) | string;
 }
 
 type Action = "reset" | "pause" | "bvh";
@@ -53,6 +55,11 @@ export function VrModePage(props: VrModePageProps) {
     if (activeAction() != null) return;
     if (props.store.bvhRecording()) {
       void run("bvh", () => props.store.toggleBvhRecording());
+      return;
+    }
+    const dir = (typeof props.defaultBvhDirectory === "function" ? props.defaultBvhDirectory() : props.defaultBvhDirectory)?.trim();
+    if (dir) {
+      void run("bvh", () => props.store.toggleBvhRecording(dir));
     } else if (props.chooseBvhPath) {
       const choose = props.chooseBvhPath;
       void run("bvh", async () => {

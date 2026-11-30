@@ -2,7 +2,7 @@ import { batch, cleanup, computed, effect, platform, signal, Text, untracked, Vi
 import { CHECKLIST_STEPS } from "../../store";
 import { SLIMEVR_FONTS, type SlimeFontId } from "../../themes/fonts";
 import { applySlimeTheme, SLIMEVR_THEMES, THEME_SWATCH_GRADIENTS, type SlimeThemeId } from "../../themes/presets";
-import { Button, Dialog, Icon, IconButton, Input, Select, Switch, Tooltip } from "../../ui";
+import { Button, Collapsible, Dialog, Icon, IconButton, Input, RichLocalizedText, Select, Switch, Tooltip } from "../../ui";
 import {
   createAction,
   createSettingsForm,
@@ -541,9 +541,20 @@ export function AppearanceSettings(props: SettingsFormProps) {
   );
 }
 
+const ERROR_TRACKING_ITEMS = [
+  "settings-interface-behavior-error_tracking-collects-errors",
+  "settings-interface-behavior-error_tracking-collects-system",
+  "settings-interface-behavior-error_tracking-collects-recordings",
+  "settings-interface-behavior-error_tracking-collects-usage",
+  "settings-interface-behavior-error_tracking-collects-proportions",
+] as const;
+
 export function BehaviorSettings(props: SettingsFormProps & { onPreviewResetSound?: () => void }) {
   const form = createSettingsForm(props);
   const t = props.store.t;
+  const bvhDraft = signal<string | null>(null);
+  const errorDetailsOpen = signal(false);
+  const bvhValue = () => bvhDraft() ?? form.value("bvhDirectory") ?? "";
   let prevVolume = untracked(() => form.value("resetVolumePercent"));
   effect(() => {
     const next = form.value("resetVolumePercent");
@@ -552,6 +563,39 @@ export function BehaviorSettings(props: SettingsFormProps & { onPreviewResetSoun
     }
     prevVolume = next;
   });
+
+  function commitBvhDirectory() {
+    const next = bvhDraft();
+    if (next === null) return;
+    bvhDraft.set(null);
+    const trimmed = next.trim();
+    if (trimmed !== (form.value("bvhDirectory") ?? "")) {
+      form.set("bvhDirectory", trimmed);
+    }
+  }
+
+  function clearBvhDirectory() {
+    bvhDraft.set(null);
+    if (form.value("bvhDirectory")) {
+      form.set("bvhDirectory", "");
+    }
+  }
+
+  async function browseBvhDirectory() {
+    const pick = props.settings?.pickBvhDirectory;
+    if (!pick || form.disabled("bvhDirectory")) return;
+    await form.run(async () => {
+      const picked = await pick();
+      if (picked === null) return;
+      const trimmed = picked.trim();
+      bvhDraft.set(null);
+      const save = props.settings?.set;
+      if (save && form.value("bvhDirectory") !== trimmed) {
+        await save("bvhDirectory", trimmed, props.store.profileEpoch());
+      }
+    });
+  }
+
   return (
     <View class="gap-5 pb-6">
       <SettingsGroup title={t("settings-interface-notifications")}>
@@ -602,6 +646,54 @@ export function BehaviorSettings(props: SettingsFormProps & { onPreviewResetSoun
           label={t("settings-general-interface-discord_presence")}
           description={t("settings-general-interface-discord_presence-description")}
         />
+        <SettingsField
+          label={t("settings-interface-behavior-bvh_directory")}
+          description={t("settings-interface-behavior-bvh_directory-description")}
+          resetControl={(
+            <SettingResetButton
+              modified={Boolean(form.value("bvhDirectory"))}
+              disabled={form.disabled("bvhDirectory")}
+              label={form.resetLabel()}
+              onReset={clearBvhDirectory}
+            />
+          )}
+          below={(
+            <View class="flex-row flex-wrap items-center gap-2 pt-1">
+              <Input
+                testID="behavior-bvh-directory-input"
+                class="min-w-48 flex-1"
+                value={bvhValue()}
+                placeholder={t("settings-interface-behavior-bvh_directory-placeholder")}
+                accessibilityLabel={t("settings-interface-behavior-bvh_directory-label")}
+                autoCapitalize="none"
+                autoCorrect={false}
+                returnKeyType="done"
+                disabled={form.disabled("bvhDirectory")}
+                onChange={({ value }) => bvhDraft.set(value)}
+                onSubmit={commitBvhDirectory}
+                onBlur={commitBvhDirectory}
+              />
+              <Button
+                testID="behavior-bvh-directory-browse"
+                variant="secondary"
+                size="sm"
+                label={t("settings-interface-behavior-bvh_directory-browse")}
+                disabled={!props.settings?.pickBvhDirectory || form.disabled("bvhDirectory")}
+                onPress={() => { void browseBvhDirectory(); }}
+              />
+              <If when={Boolean(bvhValue())}>
+                <Button
+                  testID="behavior-bvh-directory-clear"
+                  variant="ghost"
+                  size="sm"
+                  label={t("settings-interface-behavior-bvh_directory-clear")}
+                  disabled={form.disabled("bvhDirectory")}
+                  onPress={clearBvhDirectory}
+                />
+              </If>
+            </View>
+          )}
+        />
       </SettingsGroup>
       <SettingsGroup title={t("settings-interface-behavior-performance")}>
         <SettingsField
@@ -625,6 +717,43 @@ export function BehaviorSettings(props: SettingsFormProps & { onPreviewResetSoun
             }}
           />
         </SettingsField>
+      </SettingsGroup>
+      <SettingsGroup title={t("settings-interface-behavior-privacy_group")}>
+        <SettingSwitch
+          form={form}
+          name="errorReportingConsent"
+          defaultValue={false}
+          label={t("settings-interface-behavior-error_tracking-label")}
+          description={t("settings-interface-behavior-error_tracking-summary")}
+        />
+        <View class="border-t border-border/60 px-1 py-1.5">
+          <Collapsible
+            open={errorDetailsOpen()}
+            onOpenChange={({ open }) => errorDetailsOpen.set(open)}
+            label={t("settings-interface-behavior-error_tracking-details")}
+          >
+            <RichLocalizedText
+              class="text-(length:--type-xs) leading-relaxed text-foreground"
+              spans={props.store.tRich("settings-interface-behavior-error_tracking-no_personal_data")}
+            />
+            <Text class="text-(length:--type-xs) font-medium text-muted-foreground">
+              {t("settings-interface-behavior-error_tracking-collects")}
+            </Text>
+            <View class="gap-1.5 pl-1">
+              <Each of={ERROR_TRACKING_ITEMS} key={(key) => key}>
+                {(key) => (
+                  <View class="flex-row items-center gap-2">
+                    <View class="size-1.5 shrink-0 rounded-full bg-muted-foreground" />
+                    <Text class="min-w-0 flex-1 text-(length:--type-xs) text-muted-foreground">{t(key())}</Text>
+                  </View>
+                )}
+              </Each>
+            </View>
+            <Text class="text-(length:--type-xs) leading-relaxed text-muted-foreground">
+              {t("settings-interface-behavior-error_tracking-footer")}
+            </Text>
+          </Collapsible>
+        </View>
       </SettingsGroup>
       <SettingsError message={form.error()} />
     </View>

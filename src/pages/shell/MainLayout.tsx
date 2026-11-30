@@ -8,6 +8,7 @@ export interface MainLayoutProps extends Pick<
     SidebarProps,
     "skeletonSlot" | "checklistSlot" | "userHeightMeters" | "skeletonMesh" | "skeletonPreviewVisible"
     | "onResetCamera" | "onToggleSkeletonMesh" | "onToggleSkeletonPreview" | "chooseBvhPath"
+    | "defaultBvhDirectory"
   >,
   Pick<TopBarProps, "localIp" | "settingsProfiles" | "userProfiles" | "updateBanner"> {
   store: EngineStore;
@@ -56,6 +57,7 @@ export function MainLayout(props: MainLayoutProps) {
             onToggleSkeletonMesh={props.onToggleSkeletonMesh}
             onToggleSkeletonPreview={props.onToggleSkeletonPreview}
             chooseBvhPath={props.chooseBvhPath}
+            defaultBvhDirectory={props.defaultBvhDirectory}
           />
         </If>
       </View>

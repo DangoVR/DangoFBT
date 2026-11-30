@@ -15,6 +15,7 @@ import {
   type SettingValues,
   type SettingsBackend,
   type Shortcut,
+  type VmcStatus,
   type VrcOscStatus,
   type VrcWarning,
 } from "./settingsBackend";
@@ -62,6 +63,8 @@ export interface NativeSettingsAdapter {
   setVmcAvatarGlb?(name: string, bytes: Uint8Array, epoch: number): unknown;
   clearVmcAvatar?(epoch: number): unknown;
   pickVmcAvatarFile?(extensions: readonly [".vrm", ".glb"]): Promise<{ name: string; bytes: Uint8Array } | null>;
+  pickDirectory?(title: string): Promise<string | null>;
+  selectVrcOscTarget?(targetId: string): unknown;
   getVrcWarnings?(): unknown;
   setVrcWarningMuted?(id: string, muted: boolean): unknown;
   getLogs?(): unknown;
@@ -86,6 +89,7 @@ const defaults = {
   resetSounds: true,
   resetVolumePercent: 50,
   connectedTrackersWarning: true,
+  bvhDirectory: "",
   homeLayout: "table" as SettingValues["homeLayout"],
   skeletonMesh: true,
   skeletonPreviewVisible: true,
@@ -103,6 +107,9 @@ const defaults = {
   showBatteryVoltage: true,
   showNumericSignal: true,
   developerMode: false,
+  highContrast: false,
+  preciseRotation: false,
+  rawSlimeRotation: false,
 } satisfies Partial<SettingValues>;
 
 type UiPreferences = Pick<SettingValues, keyof typeof defaults>;
@@ -115,6 +122,7 @@ interface EngineSettingsSnapshot {
   routing?: RoutingMatrix | null;
   driverBindings?: "connected" | "waiting" | "disabled" | "unavailable";
   vrcOscStatus?: VrcOscStatus | null;
+  vmcStatus?: VmcStatus | null;
   vmcAvatar?: string | null;
 }
 
@@ -146,6 +154,8 @@ function readPreferences(json: unknown): UiPreferences {
       if (value === "cards" || value === "table") merged.homeLayout = value;
     } else if (key === "trackerDisplay") {
       if (value === "assigned" || value === "all") merged.trackerDisplay = value;
+    } else if (key === "bvhDirectory") {
+      if (typeof value === "string") merged.bvhDirectory = value;
     } else if (key === "uiScalePercent" || key === "resetVolumePercent") {
       if (typeof value === "number") merged[key] = value;
     } else if (typeof value === "boolean") {
@@ -522,7 +532,14 @@ export function createNativeSettingsBackend(adapter: NativeSettingsAdapter): Set
     }),
     driverBindings: () => engine().driverBindings ?? "unavailable",
     vrcOscStatus: () => engine().vrcOscStatus ?? null,
+    selectVrcOscTarget: adapter.selectVrcOscTarget && (async (targetId) => {
+      const epoch = adapter.store.profileEpoch();
+      applySnapshot(await adapter.selectVrcOscTarget!(targetId), epoch);
+    }),
+    vmcStatus: () => engine().vmcStatus ?? null,
     vmcAvatar: () => engine().vmcAvatar ?? null,
+    pickBvhDirectory: adapter.pickDirectory && (() =>
+      adapter.pickDirectory!(adapter.store.t("settings-interface-behavior-bvh_directory-label"))),
     pickVmcAvatar: adapter.setVmcAvatarGlb && (async (extensions) => {
       const picked = await (adapter.pickVmcAvatarFile ?? defaultPickVmcFile)(extensions);
       if (!picked) {

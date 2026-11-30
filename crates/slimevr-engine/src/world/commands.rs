@@ -426,6 +426,16 @@ impl World {
                 solver.reset_filters();
                 Ok(Change::Persistent)
             }
+            Command::SetErrorReportingConsent { allowed } => {
+                let next = if *allowed { "ALLOWED" } else { "DENIED" };
+                if self.global.error_reporting.consent == next {
+                    return Ok(Change::None);
+                }
+                self.global.error_reporting.consent = next.to_owned();
+                self.global.error_reporting.consent_version =
+                    self.global.error_reporting.consent_version.max(1);
+                Ok(Change::Persistent)
+            }
             Command::ResetSettings => {
                 let default_name = "default";
                 if self.global.selected_settings_profile != default_name {

@@ -1151,23 +1151,16 @@ impl World {
         let status = tracker.status();
         let calibrated = tracker.calibrated;
         let resolved_position = tracker.position;
-        let display_orientation = sample.rotation.map(|raw| {
-            let raw_orientation = raw.attitude().into_space();
+        let raw_orientation = sample.rotation.map(|raw| raw.attitude().into_space());
+        let display_orientation = raw_orientation.map(|raw_orientation| {
             if bone.is_some() {
                 calibrated.unwrap_or(raw_orientation)
             } else {
                 raw_orientation
             }
         });
-        let rotation_deg = display_orientation.and_then(|orientation| {
-            let degrees = orientation
-                .to_euler_yxz()
-                .map(|angle| (angle.to_degrees() * 100.0).round() / 100.0);
-            degrees
-                .iter()
-                .all(|angle| angle.is_finite())
-                .then_some(degrees)
-        });
+        let rotation_deg = display_orientation.and_then(orientation_to_deg);
+        let raw_rotation_deg = raw_orientation.and_then(orientation_to_deg);
         let rotation_xyzw = display_orientation
             .map(Rotation::xyzw)
             .filter(|q| q.iter().all(|v| v.is_finite()));
@@ -1245,6 +1238,7 @@ impl World {
         }
         let row = self.trackers.get(key).expect("registered sample tracker");
         let rotation_deg = rotation_deg.or(row.rotation_deg);
+        let raw_rotation_deg = raw_rotation_deg.or(row.raw_rotation_deg);
         let rotation_xyzw = rotation_xyzw.or(row.rotation_xyzw);
         let accel_mps2 = accel_mps2.or(row.accel_mps2);
         let position_m = position_m.or(row.position_m);
@@ -1254,6 +1248,7 @@ impl World {
         if tps.is_some_and(|rate| rate != row.tps)
             || opt_f32_changed(row.stay_aligned_yaw_deg, stay_aligned_yaw_deg, 0.05)
             || opt_array_changed(row.rotation_deg, rotation_deg, 0.05)
+            || opt_array_changed(row.raw_rotation_deg, raw_rotation_deg, 0.05)
             || opt_quat_changed(row.rotation_xyzw, rotation_xyzw, 5e-4)
             || opt_array_changed(row.accel_mps2, accel_mps2, 0.05)
             || opt_array_changed(row.position_m, position_m, 5e-4)
@@ -1267,6 +1262,7 @@ impl World {
                 .expect("registered sample tracker");
             *row.row_revision = revision;
             *row.rotation_deg = rotation_deg;
+            *row.raw_rotation_deg = raw_rotation_deg;
             *row.rotation_xyzw = rotation_xyzw;
             *row.accel_mps2 = accel_mps2;
             *row.position_m = position_m;
@@ -1479,6 +1475,17 @@ fn configured_udp_disconnect(settings: &SettingsProfile) -> Duration {
     Duration::try_from_secs_f32(settings.udp_timeout_delay())
         .unwrap_or(Duration::from_secs(15))
         .max(UDP_TIMEOUT)
+}
+
+#[inline]
+fn orientation_to_deg(orientation: Orientation) -> Option<[f32; 3]> {
+    let degrees = orientation
+        .to_euler_yxz()
+        .map(|angle| (angle.to_degrees() * 100.0).round() / 100.0);
+    degrees
+        .iter()
+        .all(|angle| angle.is_finite())
+        .then_some(degrees)
 }
 
 #[inline]

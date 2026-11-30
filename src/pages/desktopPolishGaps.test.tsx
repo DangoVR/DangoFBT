@@ -1,0 +1,189 @@
+import { expect, open, test } from "nsh/test";
+import { createEngineStore, type OverviewDelta, type SlimeNativeBridge } from "../store";
+import { createNativeSettingsBackend } from "./settings/liveSettingsBackend";
+
+function createMockStore() {
+  const overviewRef: { current: ((delta: OverviewDelta) => void) | null } = { current: null };
+  const bridge: SlimeNativeBridge = {
+    onOverview(listener) {
+      overviewRef.current = listener;
+      return () => { overviewRef.current = null; };
+    },
+    onUiState(listener) {
+      listener({ trackingPaused: false, bvhRecording: false, themeId: "slime", locale: "en", fastMode: false });
+      return () => {};
+    },
+    async dispatchCommand() {
+      return { kind: "Applied", acceptedRev: 1 };
+    },
+    format: (_locale, key) => key,
+    formatRich: (_locale, key) => [{ kind: "Text", text: key }],
+  };
+  const store = createEngineStore(bridge);
+  overviewRef.current?.({
+    initial: true,
+    profileEpoch: 1,
+    activeSettingsProfile: "default",
+    activeUserProfile: "default",
+    updatedTrackers: [],
+    removedTrackers: [],
+  });
+  return store;
+}
+
+test("liveSettingsBackend wires bvhDirectory, errorReportingConsent, vmcStatus, selectVrcOscTarget, and dev toggles", async () => {
+  const store = createMockStore();
+  let prefs: Record<string, unknown> = { bvhDirectory: "" };
+  let consent = false;
+  let selectedTarget = "vrc-1";
+
+  const engineSnap = () => ({
+    values: { errorReportingConsent: consent, vrcEnabled: true, vmcEnabled: true },
+    profiles: { settings: ["default"], user: ["default"] },
+    mutedChecklist: [] as number[],
+    vrcOscStatus: {
+      enabled: true,
+      inputState: "listening",
+      inputPort: 9001,
+      inputError: null,
+      lastInputElapsedMs: 250,
+      trackingDataState: "received",
+      lastTrackingElapsedMs: 250,
+      outputState: "ready",
+      outputAddress: "127.0.0.1",
+      outputPort: selectedTarget === "vrc-2" ? 9002 : 9000,
+      targetSource: "auto",
+      lastFrameSentElapsedMs: 16,
+      oscqueryState: "found",
+      oscqueryPort: 45123,
+      discoveredTargets: [
+        { id: "vrc-1", name: "VRChat-Client-A", address: "127.0.0.1", port: 9000, selected: selectedTarget === "vrc-1" },
+        { id: "vrc-2", name: "VRChat-Client-B", address: "127.0.0.1", port: 9002, selected: selectedTarget === "vrc-2" },
+      ],
+    },
+    vmcStatus: {
+      enabled: true,
+      inputState: "listening",
+      inputPort: 39540,
+      inputError: null,
+      lastInputElapsedMs: 120,
+      outputState: "ready",
+      outputAddress: "127.0.0.1",
+      outputPort: 39539,
+      outputError: null,
+      lastFrameSentElapsedMs: 16,
+      vrmState: "loaded",
+      vrmError: null,
+    },
+  });
+
+  const backend = createNativeSettingsBackend({
+    store,
+    getPreferences: () => prefs,
+    setPreference: (k, v) => {
+      prefs = { ...prefs, [k]: v };
+      return prefs;
+    },
+    getEngineSettings: () => engineSnap(),
+    setEngineSetting: (k, v) => {
+      if (k === "errorReportingConsent") consent = Boolean(v);
+      return engineSnap();
+    },
+    createProfile: () => engineSnap(),
+    deleteProfile: () => engineSnap(),
+    setChecklistMuted: () => engineSnap(),
+    serialStart: () => ({ ports: [], selection: null, openedPort: null, lines: [] }),
+    serialPoll: () => ({ ports: [], selection: null, openedPort: null, lines: [] }),
+    serialSendCommand: () => {},
+    serialStop: () => {},
+    openConfigDirectory: () => {},
+    readRawConfig: () => "{}",
+    pickDirectory: async () => "/tmp/bvh-captures",
+    selectVrcOscTarget: (targetId) => {
+      selectedTarget = targetId;
+      return engineSnap();
+    },
+  });
+
+  expect(backend.values?.()?.bvhDirectory).toBe("");
+  expect(backend.values?.()?.errorReportingConsent).toBe(false);
+  expect(backend.values?.()?.highContrast).toBe(false);
+  expect(backend.values?.()?.preciseRotation).toBe(false);
+  expect(backend.values?.()?.rawSlimeRotation).toBe(false);
+
+  const pickedDir = await backend.pickBvhDirectory?.();
+  expect(pickedDir).toBe("/tmp/bvh-captures");
+  await backend.set?.("bvhDirectory", pickedDir!, store.profileEpoch());
+  expect(backend.values?.()?.bvhDirectory).toBe("/tmp/bvh-captures");
+
+  await backend.set?.("errorReportingConsent", true, store.profileEpoch());
+  expect(backend.values?.()?.errorReportingConsent).toBe(true);
+
+  await backend.set?.("highContrast", true, store.profileEpoch());
+  await backend.set?.("preciseRotation", true, store.profileEpoch());
+  await backend.set?.("rawSlimeRotation", true, store.profileEpoch());
+  expect(backend.values?.()?.highContrast).toBe(true);
+  expect(backend.values?.()?.preciseRotation).toBe(true);
+  expect(backend.values?.()?.rawSlimeRotation).toBe(true);
+
+  expect(backend.vmcStatus?.()?.vrmState).toBe("loaded");
+  expect(backend.vmcStatus?.()?.outputPort).toBe(39539);
+  expect(backend.vrcOscStatus?.()?.discoveredTargets?.length).toBe(2);
+
+  await backend.selectVrcOscTarget?.("vrc-2");
+  expect(backend.vrcOscStatus?.()?.outputPort).toBe(9002);
+  expect(backend.vrcOscStatus?.()?.discoveredTargets?.find((t) => t.id === "vrc-2")?.selected).toBe(true);
+  store.dispose();
+});
+
+test("Settings UI renders Behavior BVH/privacy, VMC/VRC status cards, and gated Developer Mode sub-toggles", async () => {
+  const app = await open("../../App.tsx", { width: 1280, height: 800, platform: "linux" });
+  const pickLabel = (en: string, zh: string) => (app.shows(`label:${en}`) ? `label:${en}` : `label:${zh}`);
+
+  await app.waitFor("id:nav-/settings");
+  await app.press("id:nav-/settings");
+  await app.waitFor("id:settings-layout");
+
+  // 1. Behavior settings: BVH folder input/browse + error reporting consent toggle
+  await app.press("id:settings-nav--settings-behavior");
+  await app.waitFor("id:behavior-bvh-directory-input");
+  expect(app.shows("id:behavior-bvh-directory-browse")).toBe(true);
+  const errToggle = pickLabel("Send errors to developers", "向开发人员发送错误信息");
+  expect(app.shows(errToggle)).toBe(true);
+  await app.press(errToggle);
+  await app.press(errToggle);
+
+  // 2. VRChat OSC & VMC status cards
+  await app.press("id:settings-nav--settings-osc-vrchat");
+  await app.waitFor("id:vrc-osc-status-card");
+  await app.press("id:settings-nav--settings-osc-vmc");
+  await app.waitFor("id:vmc-status-card");
+
+  // 3. Advanced settings: Developer mode gates sub-toggles
+  await app.press("id:settings-nav--settings-advanced");
+  const devSelector = app.shows("label:Developer Mode") ? "label:Developer Mode" : "label:开发者模式";
+  await app.waitFor(devSelector);
+  const highContrastSelector = pickLabel("High contrast", "高对比度");
+  const preciseRotSelector = pickLabel("Precise rotation", "显示精确旋转");
+  const rawRotSelector = pickLabel("Raw rotation", "显示原始旋转");
+  expect(app.shows(highContrastSelector)).toBe(true);
+  expect(app.shows(preciseRotSelector)).toBe(true);
+  expect(app.shows(rawRotSelector)).toBe(true);
+
+  const wasDevEnabled = app.accessibility(devSelector)?.checked === "true";
+  if (wasDevEnabled) {
+    await app.press(devSelector);
+    await app.waitUntil(() => !app.enabled(highContrastSelector));
+  }
+  expect(app.enabled(highContrastSelector)).toBe(false);
+
+  await app.press(devSelector);
+  await app.waitUntil(() => app.enabled(highContrastSelector));
+  expect(app.enabled(preciseRotSelector)).toBe(true);
+  expect(app.enabled(rawRotSelector)).toBe(true);
+
+  if (!wasDevEnabled) {
+    await app.press(devSelector);
+    await app.waitUntil(() => !app.enabled(highContrastSelector));
+  }
+});

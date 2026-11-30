@@ -40,9 +40,10 @@ pub use firmware_manager::{
 };
 pub use gamepad::{GamepadAction, GamepadPoller, GamepadStateMachine, RawGamepadSnapshot};
 pub use runtime::{
-    CommandTicket, EngineHandle, HostOptions, IngressError, IngressPort, OverviewSubscription,
-    PendingWifiDevice, RunningServer, TelemetrySample, TelemetryTopic, TopologySubscription,
-    TopologyUpdate, VrchatOscStatusSnapshot, VrchatOscTrackingDataState, WIFI_DISCOVERY_WINDOW,
+    CommandTicket, DiscoveredOscQueryTarget, EngineHandle, HostOptions, IngressError, IngressPort,
+    OverviewSubscription, PendingWifiDevice, RunningServer, TelemetrySample, TelemetryTopic,
+    TopologySubscription, TopologyUpdate, VmcStatusSnapshot, VrchatOscStatusSnapshot,
+    VrchatOscTrackingDataState, WIFI_DISCOVERY_WINDOW,
 };
 pub use server_logs::{
     LogEntry, LogFileInfo, LogLevel, ServerLogBuffer, list_log_files, read_log_file_tail,

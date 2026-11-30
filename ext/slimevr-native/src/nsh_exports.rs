@@ -451,6 +451,7 @@ struct WireTrackerSummary<'a> {
     rssi_dbm: Option<i8>,
     ping_ms: Option<u16>,
     rotation_deg: Option<[f32; 3]>,
+    raw_rotation_deg: Option<[f32; 3]>,
     rotation_xyzw: Option<[f32; 4]>,
     accel_mps2: Option<[f32; 3]>,
     position_m: Option<[f32; 3]>,
@@ -479,6 +480,7 @@ impl<'a> From<&'a TrackerSummary> for WireTrackerSummary<'a> {
             rssi_dbm: row.rssi_dbm,
             ping_ms: row.ping_ms,
             rotation_deg: row.rotation_deg,
+            raw_rotation_deg: row.raw_rotation_deg,
             rotation_xyzw: row.rotation_xyzw,
             accel_mps2: row.accel_mps2,
             position_m: row.position_m,
@@ -928,6 +930,127 @@ fn open_directory_in_os(directory: &std::path::Path) -> Result<(), String> {
         let _ = child.wait();
     });
     Ok(())
+}
+
+#[cfg(target_os = "windows")]
+fn pick_directory_in_os(title: &str) -> Result<Option<String>, String> {
+    use windows::Win32::Foundation::{ERROR_CANCELLED, RPC_E_CHANGED_MODE, S_FALSE, S_OK};
+    use windows::Win32::System::Com::{
+        CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoCreateInstance,
+        CoInitializeEx, CoTaskMemFree, CoUninitialize,
+    };
+    use windows::Win32::UI::Shell::{
+        FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, FileOpenDialog, IFileOpenDialog, SIGDN_FILESYSPATH,
+    };
+    use windows::core::{HRESULT, HSTRING};
+
+    struct ComGuard(bool);
+    impl Drop for ComGuard {
+        fn drop(&mut self) {
+            if self.0 {
+                // SAFETY: matches the successful CoInitializeEx on this thread.
+                unsafe { CoUninitialize() };
+            }
+        }
+    }
+
+    // SAFETY: initializes COM on the current blocking worker thread before creating FileOpenDialog.
+    let hr = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) };
+    let needs_uninit = if hr == S_OK || hr == S_FALSE {
+        true
+    } else if hr == RPC_E_CHANGED_MODE {
+        false
+    } else {
+        return Err(format!("could not initialize COM for folder picker: {hr:?}"));
+    };
+    let _guard = ComGuard(needs_uninit);
+
+    // SAFETY: COM is initialized on this thread; dialog and shell item stay thread-local.
+    unsafe {
+        let dialog: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)
+            .map_err(|err| err.to_string())?;
+        let opts = dialog.GetOptions().map_err(|err| err.to_string())?;
+        dialog
+            .SetOptions(opts | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM)
+            .map_err(|err| err.to_string())?;
+        if !title.trim().is_empty() {
+            dialog
+                .SetTitle(&HSTRING::from(title))
+                .map_err(|err| err.to_string())?;
+        }
+        match dialog.Show(None) {
+            Ok(()) => {}
+            Err(err) if err.code() == HRESULT::from_win32(ERROR_CANCELLED.0) => return Ok(None),
+            Err(err) => return Err(err.to_string()),
+        }
+        let item = dialog.GetResult().map_err(|err| err.to_string())?;
+        let raw_name = item
+            .GetDisplayName(SIGDN_FILESYSPATH)
+            .map_err(|err| err.to_string())?;
+        let path = raw_name.to_string().map_err(|err| err.to_string());
+        CoTaskMemFree(Some(raw_name.0.cast()));
+        Ok(Some(path?))
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn pick_directory_in_os(title: &str) -> Result<Option<String>, String> {
+    let prompt = if title.trim().is_empty() {
+        "Select directory"
+    } else {
+        title
+    };
+    for (bin, args) in [
+        ("zenity", vec!["--file-selection", "--directory", "--title", prompt]),
+        ("kdialog", vec!["--getexistingdirectory", ".", "--title", prompt]),
+    ] {
+        match ProcessCommand::new(bin).args(&args).output() {
+            Ok(out) if out.status.success() => {
+                let picked = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+                return Ok((!picked.is_empty()).then_some(picked));
+            }
+            Ok(out) if out.status.code() == Some(1) => return Ok(None),
+            Ok(out) => {
+                let stderr = String::from_utf8_lossy(&out.stderr).trim().to_owned();
+                return Err(if stderr.is_empty() {
+                    format!("{bin} exited with status {}", out.status)
+                } else {
+                    stderr
+                });
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(err) => return Err(format!("could not launch {bin}: {err}")),
+        }
+    }
+    Err("no supported folder picker found (install zenity or kdialog)".into())
+}
+
+#[cfg(target_os = "macos")]
+fn pick_directory_in_os(title: &str) -> Result<Option<String>, String> {
+    let escaped = title.replace('\\', "\\\\").replace('"', "\\\"");
+    let script = if escaped.trim().is_empty() {
+        "POSIX path of (choose folder)".to_owned()
+    } else {
+        format!("POSIX path of (choose folder with prompt \"{escaped}\")")
+    };
+    let out = ProcessCommand::new("osascript")
+        .args(["-e", &script])
+        .output()
+        .map_err(|err| format!("could not launch osascript: {err}"))?;
+    if out.status.success() {
+        let picked = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+        return Ok((!picked.is_empty()).then_some(picked));
+    }
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    if stderr.contains("-128") {
+        return Ok(None);
+    }
+    Err(stderr.trim().to_owned())
+}
+
+#[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos")))]
+fn pick_directory_in_os(_title: &str) -> Result<Option<String>, String> {
+    Err("picking folders is not supported on this platform".into())
 }
 
 fn profile_is_user(kind: &str) -> Result<bool, String> {
@@ -1458,13 +1581,14 @@ impl SlimeEngineSession {
             Err(error) => return json!({
                 "values": {}, "profiles": { "settings": settings, "user": user },
                 "mutedChecklist": [], "shortcuts": [], "routing": null,
-                "driverBindings": "unavailable", "vmcAvatar": null, "error": error,
+                "driverBindings": "unavailable", "vmcAvatar": null,
+                "vrcOscStatus": null, "vmcStatus": null, "error": error,
             }),
         };
         include_active(&mut settings, &snapshot.global().selected_settings_profile);
         include_active(&mut user, &snapshot.global().selected_user_profile);
         let profile = snapshot.settings();
-        let values = profile.ui_values().map(|(key, value)| {
+        let mut values = profile.ui_values().map(|(key, value)| {
             let json = match value {
                 UiSettingValue::Bool(b) => JsonValue::Bool(b),
                 UiSettingValue::Integer(n) => n.into(),
@@ -1473,6 +1597,10 @@ impl SlimeEngineSession {
             };
             (key.to_owned(), json)
         }).collect::<Map<_, _>>();
+        values.insert(
+            "errorReportingConsent".to_owned(),
+            JsonValue::Bool(snapshot.global().error_reporting.consent == "ALLOWED"),
+        );
         let muted = CHECKLIST_NAMES.iter().enumerate()
             .filter_map(|(index, name)| profile.checklist_step_muted(name).then_some(index + 1))
             .collect::<Vec<_>>();
@@ -1543,14 +1671,27 @@ impl SlimeEngineSession {
         let vmc_avatar = profile
             .vmc_vrm_json()
             .map(|raw| vrm_display_name(raw, saved_vmc_name));
-        let vrc_osc_status = self
+        let (vrc_osc_status, vmc_status) = self
             .overview
             .borrow()
             .bridge
             .engine()
             .map(|engine| {
                 let s = engine.vrchat_osc_status();
-                json!({
+                let targets: Vec<JsonValue> = s
+                    .discovered_targets
+                    .iter()
+                    .map(|target| {
+                        json!({
+                            "id": target.id,
+                            "name": target.name,
+                            "address": target.address,
+                            "port": target.port,
+                            "selected": target.selected,
+                        })
+                    })
+                    .collect();
+                let vrc = json!({
                     "enabled": s.enabled,
                     "inputState": s.input_state,
                     "inputPort": s.input_port,
@@ -1565,9 +1706,26 @@ impl SlimeEngineSession {
                     "lastFrameSentElapsedMs": s.last_frame_sent_elapsed_ms,
                     "oscqueryState": s.oscquery_state,
                     "oscqueryPort": s.oscquery_port,
-                })
+                    "discoveredTargets": targets,
+                });
+                let v = engine.vmc_status();
+                let vmc = json!({
+                    "enabled": v.enabled,
+                    "inputState": v.input_state,
+                    "inputPort": v.input_port,
+                    "inputError": v.input_error,
+                    "lastInputElapsedMs": v.last_input_elapsed_ms,
+                    "outputState": v.output_state,
+                    "outputAddress": v.output_address,
+                    "outputPort": v.output_port,
+                    "outputError": v.output_error,
+                    "lastFrameSentElapsedMs": v.last_frame_sent_elapsed_ms,
+                    "vrmState": v.vrm_state,
+                    "vrmError": v.vrm_error,
+                });
+                (vrc, vmc)
             })
-            .unwrap_or(JsonValue::Null);
+            .unwrap_or((JsonValue::Null, JsonValue::Null));
         wire_object([
             ("values", JsonValue::Object(values)),
             ("profiles", wire_object([("settings", settings.into()), ("user", user.into())])),
@@ -1577,6 +1735,7 @@ impl SlimeEngineSession {
             ("driverBindings", driver_bindings.into()),
             ("vmcAvatar", vmc_avatar.into()),
             ("vrcOscStatus", vrc_osc_status),
+            ("vmcStatus", vmc_status),
         ])
     }
 
@@ -2282,8 +2441,33 @@ impl SlimeEngineSession {
         Ok(JsonValue::Array(jobs.into_iter().map(firmware_job_json).collect()))
     }
 
-    /// Applies a setting to the active engine profile and schedules its persistence.
+    /// Selects an OSCQuery-discovered VRChat OSC target and returns refreshed engine settings.
+    pub fn select_vrc_osc_target(&self, target_id: String) -> Result<JsonValue, String> {
+        {
+            let overview = self.overview.borrow();
+            let engine = overview.bridge.engine().ok_or("engine not attached")?;
+            engine.select_vrchat_osc_target(&target_id)?;
+        }
+        Ok(self.get_engine_settings())
+    }
+
+    /// Opens a native folder picker dialog and returns the selected directory path, or `null` when cancelled.
+    pub async fn pick_directory(this: Instance<Self>, title: String) -> Result<Option<String>, String> {
+        let _ = &this;
+        blocking(move || pick_directory_in_os(&title))
+            .await
+            .map_err(|err| err.to_string())?
+    }
+
+    /// Applies a setting to the active engine profile (or global consent) and schedules persistence.
     pub fn set_engine_setting(&mut self, key: String, value: JsonValue) -> Result<JsonValue, String> {
+        if key == "errorReportingConsent" {
+            let allowed = value
+                .as_bool()
+                .ok_or_else(|| "errorReportingConsent must be a boolean".to_owned())?;
+            self.run_command(Command::SetErrorReportingConsent { allowed })?;
+            return Ok(self.get_engine_settings());
+        }
         self.run_command(Command::SetEngineSetting {
             key: key.into_boxed_str(),
             json: value.to_string().into_boxed_str(),
@@ -2798,6 +2982,7 @@ mod tests {
             rssi_dbm: Some(-44),
             ping_ms: Some(8),
             rotation_deg: Some([1.0, -2.5, 3.25]),
+            raw_rotation_deg: Some([1.5, -2.0, 3.0]),
             rotation_xyzw: Some([0.0, 0.0, 0.0, 1.0]),
             accel_mps2: Some([0.25, 1.0, -4.0]),
             position_m: Some([0.5, 1.25, -0.75]),
@@ -2843,7 +3028,8 @@ mod tests {
                 "status": { "kind": "Active", "status": "TimedOut" },
                 "tps": 61, "batteryPct": 0.75, "batteryVolts": 3.75, "batteryRuntimeUs": 91_560_000_000_i64, "tempC": null,
                 "rssiDbm": -44, "pingMs": 8, "stayAlignedYawDeg": 6.25,
-                "rotationDeg": [1.0, -2.5, 3.25], "rotationXyzw": [0.0, 0.0, 0.0, 1.0],
+                "rotationDeg": [1.0, -2.5, 3.25], "rawRotationDeg": [1.5, -2.0, 3.0],
+                "rotationXyzw": [0.0, 0.0, 0.0, 1.0],
                 "accelMps2": [0.25, 1.0, -4.0], "positionM": [0.5, 1.25, -0.75],
                 "magUt": [12.0, -4.5, 30.0],
                 "packetLossPct": 0.125, "packetsReceived": 60, "packetsLost": 1,
@@ -3246,6 +3432,20 @@ mod tests {
 
         let log_file = session.export_logs(Some("info".into())).unwrap();
         assert!(std::path::Path::new(&log_file).is_file());
+
+        // Error reporting consent + VMC / OSCQuery status exposure
+        let initial_settings = session.get_engine_settings();
+        assert_eq!(initial_settings["values"]["errorReportingConsent"], json!(false));
+        assert!(initial_settings["vmcStatus"].is_object());
+        assert!(initial_settings["vrcOscStatus"]["discoveredTargets"].is_array());
+        let consented = session
+            .set_engine_setting("errorReportingConsent".into(), json!(true))
+            .unwrap();
+        assert_eq!(consented["values"]["errorReportingConsent"], json!(true));
+        let denied = session
+            .set_engine_setting("errorReportingConsent".into(), json!(false))
+            .unwrap();
+        assert_eq!(denied["values"]["errorReportingConsent"], json!(false));
 
         // Firmware local image staging
         let staged = session

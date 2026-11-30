@@ -1,12 +1,12 @@
 use std::collections::{HashMap, VecDeque};
-use std::fs::File;
+use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, BufWriter, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream, UdpSocket};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use slimevr_domain::{
     BONE_COUNT, Bone, BoneRegion, CaptureTime, ChannelIndex, EphemeralOrigin, IngressEvent,
@@ -21,7 +21,7 @@ use slimevr_protocol::vmc::{
 };
 use slimevr_state::{BridgeTopology, OscBridgeMode};
 
-use crate::runtime::Control;
+use crate::runtime::{Control, DiscoveredOscQueryTarget};
 use crate::udp_server::transient;
 use crate::{EngineHandle, IngressError, IngressPort, TopologyUpdate};
 
@@ -212,11 +212,27 @@ pub(super) fn pose_thread_name(mode: OscBridgeMode) -> &'static str {
     }
 }
 
+#[derive(Debug, Clone)]
+struct DiscoveredTarget {
+    id: String,
+    name: String,
+    addr: SocketAddr,
+    last_seen_ms: u64,
+}
+
+#[derive(Debug, Default)]
+struct DiscoveredTargetsState {
+    auto_mode: bool,
+    targets: Vec<DiscoveredTarget>,
+    selected_target_id: Option<Box<str>>,
+}
+
 #[derive(Debug, Default)]
 pub(super) struct VrchatOscSharedState {
     pub(super) listening_port: AtomicU16,
     pub(super) input_error: Mutex<Option<Box<str>>>,
     pub(super) output_target: Mutex<Option<(SocketAddr, bool)>>,
+    discovered: Mutex<DiscoveredTargetsState>,
     pub(super) last_input_ms: AtomicU64,
     pub(super) last_tracking_ms: AtomicU64,
     pub(super) last_frame_sent_ms: AtomicU64,
@@ -230,6 +246,15 @@ impl VrchatOscSharedState {
             .output_target
             .lock()
             .expect("vrc osc target lock poisoned") = None;
+        {
+            let mut discovered = self
+                .discovered
+                .lock()
+                .expect("vrc osc discovered lock poisoned");
+            discovered.auto_mode = false;
+            discovered.targets.clear();
+            discovered.selected_target_id = None;
+        }
         self.last_input_ms.store(0, Ordering::Relaxed);
         self.last_tracking_ms.store(0, Ordering::Relaxed);
         self.last_frame_sent_ms.store(0, Ordering::Relaxed);
@@ -242,6 +267,15 @@ impl VrchatOscSharedState {
             .output_target
             .lock()
             .expect("vrc osc target lock poisoned") = Some((output, auto_source));
+        let mut discovered = self
+            .discovered
+            .lock()
+            .expect("vrc osc discovered lock poisoned");
+        discovered.auto_mode = auto_source;
+        if !auto_source {
+            discovered.targets.clear();
+            discovered.selected_target_id = None;
+        }
     }
 
     pub(super) fn set_bind_error(&self, err: String) {
@@ -251,6 +285,143 @@ impl VrchatOscSharedState {
             .lock()
             .expect("vrc osc target lock poisoned") = None;
         *self.input_error.lock().expect("vrc osc error lock poisoned") = Some(err.into_boxed_str());
+    }
+
+    pub(super) fn effective_output(&self) -> Option<(SocketAddr, bool)> {
+        let configured = *self
+            .output_target
+            .lock()
+            .expect("vrc osc target lock poisoned");
+        let discovered = self
+            .discovered
+            .lock()
+            .expect("vrc osc discovered lock poisoned");
+        if discovered.auto_mode
+            && let Some(selected_id) = discovered.selected_target_id.as_deref()
+            && let Some(target) = discovered
+                .targets
+                .iter()
+                .find(|target| target.id.eq_ignore_ascii_case(selected_id))
+        {
+            return Some((target.addr, true));
+        }
+        configured
+    }
+
+    pub(super) fn current_output(&self) -> Option<SocketAddr> {
+        self.effective_output().map(|(addr, _)| addr)
+    }
+
+    pub(super) fn upsert_discovered_target(
+        &self,
+        id: String,
+        name: String,
+        addr: SocketAddr,
+        now_ms: u64,
+    ) {
+        let mut discovered = self
+            .discovered
+            .lock()
+            .expect("vrc osc discovered lock poisoned");
+        if let Some(existing) = discovered
+            .targets
+            .iter_mut()
+            .find(|target| target.id.eq_ignore_ascii_case(&id))
+        {
+            existing.name = name;
+            existing.addr = addr;
+            existing.last_seen_ms = now_ms;
+        } else {
+            discovered.targets.push(DiscoveredTarget {
+                id,
+                name,
+                addr,
+                last_seen_ms: now_ms,
+            });
+            discovered
+                .targets
+                .sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.id.cmp(&b.id)));
+        }
+        Self::ensure_valid_selection(&mut discovered);
+    }
+
+    pub(super) fn remove_discovered_target(&self, id: &str) {
+        let mut discovered = self
+            .discovered
+            .lock()
+            .expect("vrc osc discovered lock poisoned");
+        let before = discovered.targets.len();
+        discovered
+            .targets
+            .retain(|target| !target.id.eq_ignore_ascii_case(id));
+        if discovered.targets.len() != before {
+            Self::ensure_valid_selection(&mut discovered);
+        }
+    }
+
+    pub(super) fn prune_discovered_targets(&self, now_ms: u64, ttl_ms: u64) {
+        let mut discovered = self
+            .discovered
+            .lock()
+            .expect("vrc osc discovered lock poisoned");
+        let before = discovered.targets.len();
+        discovered
+            .targets
+            .retain(|target| now_ms.saturating_sub(target.last_seen_ms) <= ttl_ms);
+        if discovered.targets.len() != before {
+            Self::ensure_valid_selection(&mut discovered);
+        }
+    }
+
+    pub(super) fn select_target(&self, id: &str) -> Result<SocketAddr, String> {
+        let mut discovered = self
+            .discovered
+            .lock()
+            .expect("vrc osc discovered lock poisoned");
+        let Some(target) = discovered
+            .targets
+            .iter()
+            .find(|target| target.id.eq_ignore_ascii_case(id))
+            .cloned()
+        else {
+            return Err(format!("unknown OSCQuery target: {id}"));
+        };
+        discovered.selected_target_id = Some(target.id.into_boxed_str());
+        Ok(target.addr)
+    }
+
+    pub(super) fn snapshot_discovered_targets(&self) -> Vec<DiscoveredOscQueryTarget> {
+        let discovered = self
+            .discovered
+            .lock()
+            .expect("vrc osc discovered lock poisoned");
+        let selected_id = discovered.selected_target_id.as_deref();
+        discovered
+            .targets
+            .iter()
+            .map(|target| DiscoveredOscQueryTarget {
+                id: target.id.clone(),
+                name: target.name.clone(),
+                address: target.addr.ip().to_string(),
+                port: target.addr.port(),
+                selected: selected_id.is_some_and(|sel| target.id.eq_ignore_ascii_case(sel)),
+            })
+            .collect()
+    }
+
+    fn ensure_valid_selection(discovered: &mut DiscoveredTargetsState) {
+        let still_exists = discovered.selected_target_id.as_deref().is_some_and(|sel| {
+            discovered
+                .targets
+                .iter()
+                .any(|target| target.id.eq_ignore_ascii_case(sel))
+        });
+        if !still_exists {
+            discovered.selected_target_id = discovered
+                .targets
+                .first()
+                .map(|target| target.id.as_str().into());
+        }
     }
 
     #[inline]
@@ -274,6 +445,98 @@ impl VrchatOscSharedState {
     pub(super) fn record_frame_sent(&self, at: CaptureTime) {
         self.last_frame_sent_ms
             .store(Self::stamp_ms(at), Ordering::Relaxed);
+    }
+}
+
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub(super) enum VmcVrmStatus {
+    #[default]
+    None,
+    Loaded,
+    Error(Box<str>),
+}
+
+#[derive(Debug, Default)]
+pub(super) struct VmcSharedState {
+    pub(super) listening_port: AtomicU16,
+    pub(super) input_error: Mutex<Option<Box<str>>>,
+    pub(super) output_target: Mutex<Option<SocketAddr>>,
+    pub(super) output_error: Mutex<Option<Box<str>>>,
+    pub(super) last_input_ms: AtomicU64,
+    pub(super) last_frame_sent_ms: AtomicU64,
+    pub(super) vrm_status: Mutex<VmcVrmStatus>,
+}
+
+impl VmcSharedState {
+    pub(super) fn reset(&self) {
+        self.listening_port.store(0, Ordering::Relaxed);
+        *self.input_error.lock().expect("vmc input error lock poisoned") = None;
+        *self
+            .output_target
+            .lock()
+            .expect("vmc output target lock poisoned") = None;
+        *self
+            .output_error
+            .lock()
+            .expect("vmc output error lock poisoned") = None;
+        self.last_input_ms.store(0, Ordering::Relaxed);
+        self.last_frame_sent_ms.store(0, Ordering::Relaxed);
+        *self.vrm_status.lock().expect("vmc vrm status lock poisoned") = VmcVrmStatus::None;
+    }
+
+    pub(super) fn set_started(&self, port_in: u16, output: SocketAddr) {
+        self.listening_port.store(port_in, Ordering::Relaxed);
+        *self.input_error.lock().expect("vmc input error lock poisoned") = None;
+        *self
+            .output_target
+            .lock()
+            .expect("vmc output target lock poisoned") = Some(output);
+        *self
+            .output_error
+            .lock()
+            .expect("vmc output error lock poisoned") = None;
+    }
+
+    pub(super) fn set_bind_error(&self, err: String) {
+        self.listening_port.store(0, Ordering::Relaxed);
+        *self
+            .output_target
+            .lock()
+            .expect("vmc output target lock poisoned") = None;
+        *self.input_error.lock().expect("vmc input error lock poisoned") = Some(err.into_boxed_str());
+    }
+
+    #[inline]
+    pub(super) fn record_input(&self, at: CaptureTime) {
+        self.last_input_ms
+            .store(VrchatOscSharedState::stamp_ms(at), Ordering::Relaxed);
+    }
+
+    #[inline]
+    pub(super) fn record_frame_sent(&self, at: CaptureTime) {
+        self.last_frame_sent_ms
+            .store(VrchatOscSharedState::stamp_ms(at), Ordering::Relaxed);
+    }
+
+    pub(super) fn record_output_error(&self, err: String) {
+        *self
+            .output_error
+            .lock()
+            .expect("vmc output error lock poisoned") = Some(err.into_boxed_str());
+    }
+
+    pub(super) fn clear_output_error(&self) {
+        let mut guard = self
+            .output_error
+            .lock()
+            .expect("vmc output error lock poisoned");
+        if guard.is_some() {
+            *guard = None;
+        }
+    }
+
+    pub(super) fn set_vrm_status(&self, status: VmcVrmStatus) {
+        *self.vrm_status.lock().expect("vmc vrm status lock poisoned") = status;
     }
 }
 
@@ -326,8 +589,9 @@ impl PoseBridge {
                 Ok((len, address)) => {
                     let at = ingress.now();
                     if let Ok(packet) = osc::decode(&rx[..len]) {
-                        if matches!(self.protocol, OscBridgeMode::VrChat { .. }) {
-                            engine.record_vrc_osc_input(at);
+                        match self.protocol {
+                            OscBridgeMode::VrChat { .. } => engine.record_vrc_osc_input(at),
+                            OscBridgeMode::Vmc { .. } => engine.record_vmc_input(at),
                         }
                         let peer = peers
                             .entry(address)
@@ -390,15 +654,32 @@ impl PoseBridge {
                 break Err(io::Error::other(error));
             }
             if !tx.is_empty() {
-                match self.socket.send_to(&tx, self.output) {
-                    Ok(_) => {
-                        if matches!(self.protocol, OscBridgeMode::VrChat { .. }) {
-                            engine.record_vrc_osc_frame_sent(now);
+                let target = match self.protocol {
+                    OscBridgeMode::VrChat { oscquery: true } => {
+                        engine.vrchat_osc_output().unwrap_or(self.output)
+                    }
+                    _ => self.output,
+                };
+                match self.socket.send_to(&tx, target) {
+                    Ok(_) => match self.protocol {
+                        OscBridgeMode::VrChat { .. } => engine.record_vrc_osc_frame_sent(now),
+                        OscBridgeMode::Vmc { .. } => {
+                            engine.record_vmc_frame_sent(now);
+                            engine.clear_vmc_output_error();
+                        }
+                    },
+                    Err(error) if transient(&error) => {}
+                    Err(error) if error.kind() == io::ErrorKind::ConnectionRefused => {
+                        if matches!(self.protocol, OscBridgeMode::Vmc { .. }) {
+                            engine.record_vmc_output_error(error.to_string());
                         }
                     }
-                    Err(error)
-                        if transient(&error) || error.kind() == io::ErrorKind::ConnectionRefused => {}
-                    Err(error) => break Err(error),
+                    Err(error) => {
+                        if matches!(self.protocol, OscBridgeMode::Vmc { .. }) {
+                            engine.record_vmc_output_error(error.to_string());
+                        }
+                        break Err(error);
+                    }
                 }
             }
         };
@@ -1006,12 +1287,28 @@ struct RecordingFile {
     error: Option<io::Error>,
 }
 
+fn resolve_bvh_output_path(path: &Path) -> PathBuf {
+    let is_dir_hint = path
+        .to_str()
+        .is_some_and(|raw| raw.ends_with('/') || raw.ends_with('\\'));
+    if path.is_dir() || is_dir_hint {
+        if is_dir_hint && !path.exists() {
+            let _ = fs::create_dir_all(path);
+        }
+        let stamp = crate::server_logs::format_utc_filename_stamp(SystemTime::now());
+        path.join(format!("bvh-recording-{stamp}.bvh"))
+    } else {
+        path.to_path_buf()
+    }
+}
+
 impl RecordingFile {
     fn apply(&mut self, control: RecordingControl) {
         self.finish();
         match control {
             RecordingControl::Start(path, proportions) => {
-                match File::create(path)
+                let output_path = resolve_bvh_output_path(&path);
+                match File::create(output_path)
                     .and_then(|file| BvhWriter::new(BufWriter::new(file), &proportions))
                 {
                     Ok(writer) => self.writer = Some(writer),
@@ -1371,5 +1668,97 @@ mod tests {
             decoded.bone(UnityBone::LeftUpperLeg).unwrap().position.0,
             [-0.09, -0.05, 0.0]
         );
+    }
+
+    #[test]
+    fn bvh_recording_with_directory_path_creates_timestamped_file() {
+        let dir = std::env::temp_dir().join(format!(
+            "slimevr-bvh-dir-test-{}-{}",
+            std::process::id(),
+            Instant::now().elapsed().as_nanos()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+
+        let mut file = RecordingFile::default();
+        file.apply(RecordingControl::Start(
+            dir.clone(),
+            SkeletonProportions::default(),
+        ));
+        assert!(file.error.is_none());
+        let frame = PoseFrame {
+            sequence: 1,
+            profile_epoch: ProfileEpoch(0),
+            topology_revision: Revision(1),
+            solved_at: PoseTime(MonoTime::ZERO),
+            bones: [BoneState::DEFAULT; BONE_COUNT],
+            head_position: None,
+        };
+        file.frame(&frame);
+        file.finish();
+        assert!(file.error.is_none());
+
+        let entries: Vec<_> = fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .collect();
+        assert_eq!(entries.len(), 1);
+        let name = entries[0].file_name().unwrap().to_str().unwrap();
+        assert!(name.starts_with("bvh-recording-"));
+        assert!(name.ends_with(".bvh"));
+        let contents = fs::read_to_string(&entries[0]).unwrap();
+        assert!(contents.starts_with("HIERARCHY"));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn vrchat_osc_shared_state_manages_discovered_targets_and_selection() {
+        let state = VrchatOscSharedState::default();
+        let fallback: SocketAddr = "127.0.0.1:9000".parse().unwrap();
+        state.set_started(9001, fallback, true);
+        assert_eq!(state.current_output(), Some(fallback));
+
+        let first: SocketAddr = "127.0.0.1:9010".parse().unwrap();
+        let second: SocketAddr = "192.168.1.42:9020".parse().unwrap();
+        state.upsert_discovered_target(
+            "VRChat-Client-1._osc._udp.local".into(),
+            "VRChat-Client-1".into(),
+            first,
+            100,
+        );
+        // Auto-selects the first discovered target.
+        assert_eq!(state.current_output(), Some(first));
+
+        state.upsert_discovered_target(
+            "VRChat-Client-2._osc._udp.local".into(),
+            "VRChat-Client-2".into(),
+            second,
+            200,
+        );
+        // Keeps the current selection when a second target appears.
+        assert_eq!(state.current_output(), Some(first));
+
+        state
+            .select_target("VRChat-Client-2._osc._udp.local")
+            .unwrap();
+        assert_eq!(state.current_output(), Some(second));
+        assert!(
+            state
+                .select_target("VRChat-Client-missing._osc._udp.local")
+                .is_err()
+        );
+
+        let snap = state.snapshot_discovered_targets();
+        assert_eq!(snap.len(), 2);
+        assert!(!snap[0].selected);
+        assert!(snap[1].selected);
+
+        // Removing the selected target falls back to the remaining target, then configured fallback.
+        state.remove_discovered_target("VRChat-Client-2._osc._udp.local");
+        assert_eq!(state.current_output(), Some(first));
+        state.prune_discovered_targets(50_000, 30_000);
+        assert!(state.snapshot_discovered_targets().is_empty());
+        assert_eq!(state.current_output(), Some(fallback));
     }
 }
