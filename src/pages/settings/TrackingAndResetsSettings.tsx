@@ -26,7 +26,7 @@ export function TrackingSettings(props: SettingsFormProps) {
           min={0} max={1} step={0.05}
         />
         <SettingNumber
-          form={form} name="predictionStrength" format="percent" defaultValue={0.3}
+          form={form} name="predictionStrength" format="percent" defaultValue={0.25}
           label={t("settings-general-tracker_mechanics-filtering-prediction-strength")}
           description={t("settings-general-tracker_mechanics-filtering-prediction-strength-description")}
           min={0} max={1} step={0.05}

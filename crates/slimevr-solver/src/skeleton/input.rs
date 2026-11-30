@@ -4,6 +4,9 @@ use super::{
     Displacement, LEGS, Orientation, Position, SkeletonOptions, remap, scale_rotation, twist_about,
 };
 
+const PREDICTION_CARRYOVER_TIME_SECS: f32 = 0.025;
+const MAX_PREDICTION_CARRYOVER_RATIO: f32 = 0.5;
+
 #[derive(Debug, Clone, Copy)]
 pub(super) struct InputSample {
     pub(super) rotation: Orientation,
@@ -116,13 +119,18 @@ impl Input {
                 previous.filter(|_| prediction > 0.0 && target.rotation_active)
             {
                 let previous_delta = previous.target.rotation.inverse() * previous.predicted;
+                let carryover_ratio = if pose_dt > 0.0 {
+                    (PREDICTION_CARRYOVER_TIME_SECS / pose_dt).min(MAX_PREDICTION_CARRYOVER_RATIO)
+                } else {
+                    MAX_PREDICTION_CARRYOVER_RATIO
+                };
                 let target_delta = previous.target.rotation.inverse() * target.rotation;
                 let extrapolated = if pose_dt > 0.0 {
                     scale_rotation(target_delta, prediction / pose_dt)
                 } else {
                     super::LocalRotation::IDENTITY
                 };
-                target.rotation * scale_rotation(previous_delta, 0.2) * extrapolated
+                target.rotation * scale_rotation(previous_delta, carryover_ratio) * extrapolated
             } else {
                 target.rotation
             };
@@ -643,5 +651,58 @@ fn impute_toes(inputs: &mut [InputSample; BONE_COUNT]) {
                 inputs[toe.index()].rotation = inputs[source.index()].rotation;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use slimevr_domain::MonoTime;
+
+    use super::*;
+
+    fn pose_time(ms: u64) -> PoseTime {
+        PoseTime(MonoTime::from_elapsed(Duration::from_millis(ms)))
+    }
+
+    fn yaw(rad: f32) -> Orientation {
+        Orientation::from_axis_angle(Vector::Y, rad)
+    }
+
+    fn carryover_angle_after(second_gap_ms: u64) -> f32 {
+        let mut input = Input::default();
+        let options = SkeletonOptions {
+            smoothing_strength: 0.0,
+            prediction_strength: 1.0,
+            ..SkeletonOptions::default()
+        };
+        let motion = yaw(0.1);
+        input.set_rotation(pose_time(0), Orientation::IDENTITY);
+        input.resample(pose_time(0), 0.0, Bone::Hip, Orientation::IDENTITY, &options);
+
+        input.set_rotation(pose_time(10), motion);
+        input.resample(pose_time(10), 0.0, Bone::Hip, Orientation::IDENTITY, &options);
+
+        let third = pose_time(10 + second_gap_ms);
+        input.set_rotation(third, motion);
+        input.resample(third, 0.0, Bone::Hip, Orientation::IDENTITY, &options);
+
+        let predicted = input.filter.expect("filter initialized").predicted;
+        motion.angle_between(predicted)
+    }
+
+    #[test]
+    fn prediction_carryover_scales_with_pose_dt_and_caps_at_half() {
+        let fast = carryover_angle_after(10);
+        let boundary = carryover_angle_after(50);
+        let medium = carryover_angle_after(100);
+        let slow = carryover_angle_after(250);
+
+        assert!((fast - 0.15).abs() < 1e-4, "fast={fast}");
+        assert!((boundary - 0.15).abs() < 1e-4, "boundary={boundary}");
+        assert!((medium - 0.075).abs() < 1e-4, "medium={medium}");
+        assert!((slow - 0.03).abs() < 1e-4, "slow={slow}");
+        assert!(medium > slow);
     }
 }

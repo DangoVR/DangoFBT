@@ -248,6 +248,8 @@ struct SkateContact {
     release: Option<(MonoTime, Displacement)>,
 }
 
+const ANKLE_MULTIPLIER: f32 = 1.25;
+
 #[derive(Debug, Default)]
 pub(super) struct SkatingCorrection([SkateContact; 2]);
 
@@ -300,7 +302,12 @@ impl SkatingCorrection {
             } else {
                 1.0
             };
-            let threshold = accel_threshold * distance_multiplier * lift;
+            let ankle_multiplier = if inputs[foot_index].acceleration_active {
+                1.0
+            } else {
+                ANKLE_MULTIPLIER
+            };
+            let threshold = accel_threshold * distance_multiplier * lift * ankle_multiplier;
             let hysteresis = if contact.locked.is_some() { 1.1 } else { 1.0 };
             let should_lock = position.0[1] - floor <= 0.065 * hysteresis
                 && inputs[foot_index].acceleration.length() <= threshold * hysteresis;
@@ -433,6 +440,33 @@ mod tests {
         targets[i] = None;
         skating.apply(&mut targets, &inputs, &pose, frame(224));
         assert!(targets[i].expect("release still smoothing").0[0] > 0.0);
+    }
+
+    #[test]
+    fn skating_uses_higher_threshold_without_foot_acceleration() {
+        let mut inputs = [InputSample::default(); BONE_COUNT];
+        let mut pose = [BoneState::DEFAULT; BONE_COUNT];
+        let [thigh, shin, foot] = LEGS[0];
+        pose[thigh.index()] = BoneState::new(
+            Point::new(0.0, 1.0, 0.0),
+            Point::new(0.0, 0.4, 0.0),
+            Rotation::IDENTITY,
+        );
+        pose[shin.index()].tail = Point::new(0.0, 0.02, 0.0);
+        inputs[foot.index()].acceleration = Vector::X.scale(1.15);
+
+        let mut without_accel = SkatingCorrection::default();
+        let mut with_accel = SkatingCorrection::default();
+        let mut targets = [None; BONE_COUNT];
+        for time in [0, 116] {
+            inputs[foot.index()].acceleration_active = false;
+            without_accel.apply(&mut targets, &inputs, &pose, frame(time));
+            inputs[foot.index()].acceleration_active = true;
+            with_accel.apply(&mut targets, &inputs, &pose, frame(time));
+        }
+
+        assert!(without_accel.0[0].locked.is_some());
+        assert!(with_accel.0[0].locked.is_none());
     }
 }
 

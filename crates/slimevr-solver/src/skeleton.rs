@@ -62,7 +62,7 @@ impl Default for SkeletonOptions {
             use_tracker_positions: true,
             enforce_constraints: true,
             smoothing_strength: 0.15,
-            prediction_strength: 0.30,
+            prediction_strength: 0.25,
             spine_curvature: 0.75,
             spine_upper_to_lower: 0.5,
             upper_legs_twist: 0.85,
