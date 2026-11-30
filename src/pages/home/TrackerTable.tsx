@@ -243,9 +243,9 @@ function LinkMetric(props: {
   highContrast?: boolean;
 }) {
   return (
-    <View style={props.style} class="flex-row items-center gap-1.5">
+    <View style={props.style} class="flex-row items-center justify-center gap-1.5">
       <Icon name={props.icon} size={14} tone={props.tone ?? "muted-foreground"} accessibilityLabel={props.accessibleIconLabel} />
-      <View class="min-w-0 flex-1">
+      <View class="min-w-0 shrink">
         <Text style={{ numberOfLines: 1 }} class="truncate text-(length:--type-xs) tabular-nums text-foreground">{props.primary ?? props.secondary ?? missing}</Text>
         <If when={props.primary != null && props.secondary != null}>
           <Text
@@ -311,7 +311,7 @@ function TrackerTableRow(props: TableRowProps) {
             <If when={props.visibleColumns.type}>
               <Text
                 style={{ ...colStyle("type"), numberOfLines: 1 }}
-                class={`truncate text-(length:--type-xs) ${props.highContrast ? "text-foreground" : "text-muted-foreground"}`}
+                class={`truncate text-center text-(length:--type-xs) ${props.highContrast ? "text-foreground" : "text-muted-foreground"}`}
               >
                 {details()?.manufacturer ?? "--"}
               </Text>
@@ -356,10 +356,10 @@ function TrackerTableRow(props: TableRowProps) {
               </If>
             </If>
             <If when={props.visibleColumns.tps}>
-              <Text style={{ ...colStyle("tps"), numberOfLines: 1 }} class="text-(length:--type-xs) tabular-nums">{row().tps}</Text>
+              <Text style={{ ...colStyle("tps"), numberOfLines: 1 }} class="text-center text-(length:--type-xs) tabular-nums">{row().tps}</Text>
             </If>
             <If when={props.visibleColumns.rotation}>
-              <Text style={{ ...colStyle("rotation"), numberOfLines: 1 }} class="truncate text-(length:--type-xs) tabular-nums">
+              <Text style={{ ...colStyle("rotation"), numberOfLines: 1 }} class="truncate text-center text-(length:--type-xs) tabular-nums">
                 {formatTrackerVector(
                   props.rawSlimeRotation
                     ? (row().rawRotationDeg ?? row().rotationDeg ?? details()?.rotationDeg)
@@ -370,22 +370,22 @@ function TrackerTableRow(props: TableRowProps) {
             </If>
             <If when={props.visibleColumns.temperature}>
               <If when={hasTemp()} else={<View style={colStyle("temperature")} />}>
-                <Text style={{ ...colStyle("temperature"), numberOfLines: 1 }} class="text-(length:--type-xs) tabular-nums">{row().tempC?.toFixed(1)}</Text>
+                <Text style={{ ...colStyle("temperature"), numberOfLines: 1 }} class="text-center text-(length:--type-xs) tabular-nums">{row().tempC?.toFixed(1)}</Text>
               </If>
             </If>
             <If when={props.visibleColumns.linearAcceleration}>
-              <Text style={{ ...colStyle("linearAcceleration"), numberOfLines: 1 }} class="truncate text-(length:--type-xs) tabular-nums">
+              <Text style={{ ...colStyle("linearAcceleration"), numberOfLines: 1 }} class="truncate text-center text-(length:--type-xs) tabular-nums">
                 {formatTrackerVector(row().accelMps2 ?? details()?.accelerationMps2, 1) ?? ""}
               </Text>
             </If>
             <If when={props.visibleColumns.position}>
-              <Text style={{ ...colStyle("position"), numberOfLines: 1 }} class="truncate text-(length:--type-xs) tabular-nums">
+              <Text style={{ ...colStyle("position"), numberOfLines: 1 }} class="truncate text-center text-(length:--type-xs) tabular-nums">
                 {formatTrackerVector(row().positionM, 2) ?? ""}
               </Text>
             </If>
             <If when={props.visibleColumns.stayAligned}>
               <If when={stayAlignedDegrees() !== null} else={<View style={colStyle("stayAligned")} />}>
-                <View style={colStyle("stayAligned")} class="flex-row items-center gap-1.5">
+                <View style={colStyle("stayAligned")} class="flex-row items-center justify-center gap-1.5">
                   <If when={row().stayAlignedLocked}>
                     <Icon
                       name="lock"
@@ -403,7 +403,7 @@ function TrackerTableRow(props: TableRowProps) {
             <If when={props.visibleColumns.url}>
               <Text
                 style={{ ...colStyle("url"), numberOfLines: 1 }}
-                class={`truncate text-(length:--type-xs) tabular-nums ${props.highContrast ? "text-foreground" : "text-muted-foreground"}`}
+                class={`truncate text-center text-(length:--type-xs) tabular-nums ${props.highContrast ? "text-foreground" : "text-muted-foreground"}`}
               >
                 {details()?.ipAddress ?? details()?.macAddress ?? ""}
               </Text>
@@ -948,12 +948,12 @@ export function TrackerTable(props: TrackerTableProps) {
                     onLayout={column().id === "name" ? ({ bounds }) => { measuredNameWidth = bounds.size.width; } : undefined}
                   >
                     <If when={column().sortKey} else={(
-                      <Text class="min-w-0 flex-1 truncate text-(length:--type-xs) font-medium text-muted-foreground">{props.store.t(column().label)}</Text>
+                      <Text class={`min-w-0 flex-1 truncate text-(length:--type-xs) font-medium text-muted-foreground ${column().id === "name" ? "" : "text-center"}`}>{props.store.t(column().label)}</Text>
                     )}>
                       {(sortKey) => (
                         <Button
                           variant="ghost" size="sm"
-                          class="min-w-0 flex-1 h-7 justify-start px-1 text-(length:--type-xs) font-medium text-muted-foreground"
+                          class={`min-w-0 flex-1 h-7 px-1 text-(length:--type-xs) font-medium text-muted-foreground ${column().id === "name" ? "justify-start" : "justify-center"}`}
                           accessibilityLabel={props.store.t(column().label)}
                           onPress={() => cycleSort(sortKey())}
                         >
