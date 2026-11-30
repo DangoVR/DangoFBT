@@ -264,18 +264,21 @@ export function SerialSettings(props: SettingsFormProps) {
   return (
     <View testID="serial-console-page" class="min-h-0 flex-1 gap-3">
       <Card class="gap-3 p-3">
-        <View class="flex-row flex-wrap items-center justify-between gap-2">
-          <View class="min-w-0 flex-row flex-wrap items-center gap-2">
-            <Select
-              size="sm"
-              class="w-60"
-              accessibilityLabel={t("settings-serial-serial_select")}
-              items={ports()}
-              value={state()?.selection ? `port:${state()?.selection}` : "auto"}
-              disabled={!props.settings?.selectSerialPort || state() === null || action.pending()}
-              onChange={({ value }) => selectPort(value)}
-            />
+        <View testID="serial-console-toolbar" class="flex-row flex-wrap items-center gap-2">
+          <Select
+            size="sm"
+            class="w-60 max-w-full"
+            accessibilityLabel={t("settings-serial-serial_select")}
+            items={ports()}
+            value={state()?.selection ? `port:${state()?.selection}` : "auto"}
+            disabled={!props.settings?.selectSerialPort || state() === null || action.pending()}
+            onChange={({ value }) => selectPort(value)}
+          />
+          {/* Wrap the connection details together; only the port label can give up space. */}
+          <View class="min-w-0 max-w-full flex-row items-center gap-2">
             <Badge
+              class="min-w-0 max-w-64 shrink"
+              textClass="min-w-0 shrink"
               label={
                 state()?.openedPort?.label ??
                 t(
@@ -290,7 +293,7 @@ export function SerialSettings(props: SettingsFormProps) {
               }
               status={sessionError() ? "error" : state()?.openedPort ? "ok" : "disconnected"}
             />
-            <Text class="font-mono text-(length:--type-xs) tabular-nums text-muted-foreground">
+            <Text class="shrink-0 font-mono text-(length:--type-xs) tabular-nums text-muted-foreground">
               {t("settings-serial-baud", { baud: "115200" })}
             </Text>
           </View>
