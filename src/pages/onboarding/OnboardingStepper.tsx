@@ -19,7 +19,7 @@ interface OnboardingStepperProps {
 /** Wizard chrome. Standalone pages retain their own back/next actions without setup progress or skip. */
 export function OnboardingStepper(props: OnboardingStepperProps) {
   return (
-    <View class="flex-1 min-h-0 bg-background">
+    <View testID="onboarding-stepper" class="flex-1 min-h-0 bg-background">
       <If when={!props.alonePage}>
         <View class="shrink-0 gap-1.5 border-b border-border px-4 py-2.5">
           <Progress value={props.progress} accessibilityLabel={props.title} />

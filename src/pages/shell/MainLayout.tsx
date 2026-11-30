@@ -19,6 +19,7 @@ export interface MainLayoutProps extends Pick<
 
 export function MainLayout(props: MainLayoutProps) {
   const compact = () => props.router.breakpoints().compactShell;
+  const wizard = () => props.router.route().startsWith("/onboarding") && !props.router.alonePage();
 
   return (
     <View
@@ -30,21 +31,22 @@ export function MainLayout(props: MainLayoutProps) {
         store={props.store}
         router={props.router}
         compact={compact()}
+        wizardMode={wizard()}
         localIp={props.localIp}
         settingsProfiles={props.settingsProfiles}
         userProfiles={props.userProfiles}
         updateBanner={props.updateBanner}
       />
-      <View class={compact() ? "min-h-0 flex-1" : "min-h-0 flex-1 flex-row gap-2 p-2"}>
-        <If when={!compact()}>
+      <View class={compact() || wizard() ? "min-h-0 flex-1" : "min-h-0 flex-1 flex-row gap-2 p-2"}>
+        <If when={!compact() && !wizard()}>
           <Navbar router={props.router} t={props.store.t} />
         </If>
-        <View class={compact()
+        <View class={compact() || wizard()
           ? "min-h-0 min-w-0 flex-1 bg-background"
           : "min-h-0 min-w-0 flex-1 overflow-hidden rounded-(--radius) bg-background"}>
           {props.children}
         </View>
-        <If when={!compact() && props.router.route() === "/"}>
+        <If when={!compact() && !wizard() && props.router.route() === "/"}>
           <Sidebar
             store={props.store}
             router={props.router}
@@ -61,7 +63,7 @@ export function MainLayout(props: MainLayoutProps) {
           />
         </If>
       </View>
-      <If when={compact()}>
+      <If when={compact() && !wizard()}>
         <Navbar router={props.router} t={props.store.t} compact />
       </If>
     </View>

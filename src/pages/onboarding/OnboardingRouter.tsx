@@ -104,8 +104,8 @@ const mountingOptions = [
 
 function WizardContent(props: { children?: JSX.Element; centered?: boolean }) {
   return (
-    <Scroll class="flex-1 min-h-0">
-      <View class={`w-full max-w-3xl self-center gap-5 p-4 ${props.centered ? "items-center" : ""}`}>{props.children}</View>
+    <Scroll class="flex-1 min-h-0" contentClass={props.centered ? "min-h-full justify-center" : undefined}>
+      <View class={`w-full max-w-3xl self-center gap-5 p-6 ${props.centered ? "items-center" : ""}`}>{props.children}</View>
     </Scroll>
   );
 }

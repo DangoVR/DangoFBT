@@ -795,6 +795,7 @@ export function App(props: AppProps) {
           <MountingChoosePage
             store={store}
             router={router}
+            alonePage={router.alonePage()}
             onSelectMethod={selectMountingMethod}
             onBack={() => router.goBack()}
             onNext={() => router.navigate("/onboarding/body-proportions/scaled")}

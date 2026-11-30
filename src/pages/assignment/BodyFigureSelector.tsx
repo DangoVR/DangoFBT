@@ -1,4 +1,4 @@
-import { Canvas, cleanup, computed, createAnimatedValue, Image, signal, Text, token, View, type ViewRef } from "nsh";
+import { Canvas, cleanup, computed, createAnimatedValue, Image, Scroll, signal, Text, token, View, type ViewRef } from "nsh";
 import type { Bone, TrackerKeyId, Translate } from "../../store";
 import { Button, Icon, Tabs, Tooltip } from "../../ui";
 import { trackerGlowStyle } from "../home/trackerVelocity";
@@ -40,18 +40,20 @@ const CORE_BODY_PARTS = new Set<Bone>([
   "LeftFoot", "RightFoot",
 ]);
 
+interface ViewportSize {
+  readonly width: number;
+  readonly height: number;
+}
+
 interface BodySlotLayout {
   readonly bone: Bone;
   readonly col: "left" | "right";
-  readonly y: number;
-  readonly dotX: number;
-  readonly dotY: number;
+  readonly rawDotX: number;
+  readonly rawDotY: number;
 }
 
-const BODY_W = 216;
-const BODY_H = 520;
-const SCALE_X = BODY_W / 163;
-const SCALE_Y = BODY_H / 392;
+const COMPACT_BODY_W = 216;
+const COMPACT_BODY_H = 520;
 
 function bodySlots(
   mirror: boolean,
@@ -63,33 +65,33 @@ function bodySlots(
   const rightSide: Side = mirror ? "Right" : "Left";
   const sideDotX = (side: Side, near: number) => {
     const base = side === "Left" ? 164 - near : near;
-    return (mirror ? 163 - base : base) * SCALE_X;
+    return mirror ? 163 - base : base;
   };
-  const centerX = (mirror ? 163 - 82 : 82) * SCALE_X;
+  const centerX = mirror ? 163 - 82 : 82;
   const all: BodySlotLayout[] = [
     // Left column (top to bottom)
-    { bone: "Head", col: "left", y: 12, dotX: centerX, dotY: 35 * SCALE_Y },
-    { bone: "Neck", col: "left", y: 66, dotX: centerX, dotY: 80 * SCALE_Y },
-    { bone: `${leftSide}Shoulder`, col: "left", y: 120, dotX: sideDotX(leftSide, 44), dotY: 90 * SCALE_Y },
-    { bone: `${leftSide}UpperArm`, col: "left", y: 174, dotX: sideDotX(leftSide, 30), dotY: 140 * SCALE_Y },
-    { bone: `${leftSide}LowerArm`, col: "left", y: 228, dotX: sideDotX(leftSide, 20), dotY: 185 * SCALE_Y },
-    { bone: `${leftSide}Hand`, col: "left", y: 282, dotX: sideDotX(leftSide, 15), dotY: 207 * SCALE_Y },
-    { bone: "Hip", col: "left", y: 344, dotX: centerX, dotY: 181 * SCALE_Y },
-    { bone: `${leftSide}UpperLeg`, col: "left", y: 404, dotX: sideDotX(leftSide, 63), dotY: 267 * SCALE_Y },
-    { bone: `${leftSide}LowerLeg`, col: "left", y: 458, dotX: sideDotX(leftSide, 52), dotY: 355 * SCALE_Y },
-    { bone: `${leftSide}Foot`, col: "left", y: 512, dotX: sideDotX(leftSide, 62), dotY: 372 * SCALE_Y },
+    { bone: "Head", col: "left", rawDotX: centerX, rawDotY: 35 },
+    { bone: "Neck", col: "left", rawDotX: centerX, rawDotY: 80 },
+    { bone: `${leftSide}Shoulder`, col: "left", rawDotX: sideDotX(leftSide, 44), rawDotY: 90 },
+    { bone: `${leftSide}UpperArm`, col: "left", rawDotX: sideDotX(leftSide, 30), rawDotY: 140 },
+    { bone: `${leftSide}LowerArm`, col: "left", rawDotX: sideDotX(leftSide, 20), rawDotY: 185 },
+    { bone: `${leftSide}Hand`, col: "left", rawDotX: sideDotX(leftSide, 15), rawDotY: 207 },
+    { bone: "Hip", col: "left", rawDotX: centerX, rawDotY: 181 },
+    { bone: `${leftSide}UpperLeg`, col: "left", rawDotX: sideDotX(leftSide, 63), rawDotY: 267 },
+    { bone: `${leftSide}LowerLeg`, col: "left", rawDotX: sideDotX(leftSide, 52), rawDotY: 355 },
+    { bone: `${leftSide}Foot`, col: "left", rawDotX: sideDotX(leftSide, 62), rawDotY: 372 },
     // Right column (top to bottom)
-    { bone: "UpperChest", col: "right", y: 12, dotX: centerX, dotY: 105 * SCALE_Y },
-    { bone: "LowerChest", col: "right", y: 66, dotX: centerX, dotY: 120 * SCALE_Y },
-    { bone: `${rightSide}Shoulder`, col: "right", y: 120, dotX: sideDotX(rightSide, 44), dotY: 90 * SCALE_Y },
-    { bone: `${rightSide}UpperArm`, col: "right", y: 174, dotX: sideDotX(rightSide, 30), dotY: 140 * SCALE_Y },
-    { bone: `${rightSide}LowerArm`, col: "right", y: 228, dotX: sideDotX(rightSide, 20), dotY: 185 * SCALE_Y },
-    { bone: `${rightSide}Hand`, col: "right", y: 282, dotX: sideDotX(rightSide, 15), dotY: 207 * SCALE_Y },
-    { bone: "UpperWaist", col: "right", y: 344, dotX: centerX, dotY: 155 * SCALE_Y },
-    { bone: "LowerWaist", col: "right", y: 398, dotX: centerX, dotY: 169 * SCALE_Y },
-    { bone: `${rightSide}UpperLeg`, col: "right", y: 444, dotX: sideDotX(rightSide, 63), dotY: 267 * SCALE_Y },
-    { bone: `${rightSide}LowerLeg`, col: "right", y: 492, dotX: sideDotX(rightSide, 52), dotY: 355 * SCALE_Y },
-    { bone: `${rightSide}Foot`, col: "right", y: 538, dotX: sideDotX(rightSide, 62), dotY: 372 * SCALE_Y },
+    { bone: "UpperChest", col: "right", rawDotX: centerX, rawDotY: 105 },
+    { bone: "LowerChest", col: "right", rawDotX: centerX, rawDotY: 120 },
+    { bone: `${rightSide}Shoulder`, col: "right", rawDotX: sideDotX(rightSide, 44), rawDotY: 90 },
+    { bone: `${rightSide}UpperArm`, col: "right", rawDotX: sideDotX(rightSide, 30), rawDotY: 140 },
+    { bone: `${rightSide}LowerArm`, col: "right", rawDotX: sideDotX(rightSide, 20), rawDotY: 185 },
+    { bone: `${rightSide}Hand`, col: "right", rawDotX: sideDotX(rightSide, 15), rawDotY: 207 },
+    { bone: "UpperWaist", col: "right", rawDotX: centerX, rawDotY: 155 },
+    { bone: "LowerWaist", col: "right", rawDotX: centerX, rawDotY: 169 },
+    { bone: `${rightSide}UpperLeg`, col: "right", rawDotX: sideDotX(rightSide, 63), rawDotY: 267 },
+    { bone: `${rightSide}LowerLeg`, col: "right", rawDotX: sideDotX(rightSide, 52), rawDotY: 355 },
+    { bone: `${rightSide}Foot`, col: "right", rawDotX: sideDotX(rightSide, 62), rawDotY: 372 },
   ];
   if (showAll) return all;
   const visible = offeredParts ?? CORE_BODY_PARTS;
@@ -211,23 +213,48 @@ function SlotCard(props: {
   );
 }
 
-function BodyDiagram(props: BodyFigureSelectorProps) {
+function BodyDiagram(props: BodyFigureSelectorProps & { viewport: ViewportSize }) {
   const slots = computed(() =>
     bodySlots(props.mirror, props.showAll === true, props.offeredParts, (bone) => props.tName?.(bone) !== undefined),
   );
   const leftSlots = computed(() => slots().filter((s) => s.col === "left"));
   const rightSlots = computed(() => slots().filter((s) => s.col === "right"));
 
-  const stageW = 620;
-  const stageH = BODY_H + 46;
-  const colW = 156;
-  const imgX = (stageW - BODY_W) / 2;
-  const imgY = 18;
+  const compactScaleX = COMPACT_BODY_W / figures.body.width;
+  const compactScaleY = COMPACT_BODY_H / figures.body.height;
+
+  const metrics = computed(() => {
+    const availW = props.viewport.width > 0 ? props.viewport.width : 680;
+    const availH = props.viewport.height > 0 ? props.viewport.height : 560;
+    const stageW = Math.round(Math.max(460, Math.min(availW, 860)));
+    const colW = Math.round(Math.max(144, Math.min(200, stageW * 0.255)));
+    const maxColCount = Math.max(leftSlots().length, rightSlots().length, 1);
+    const minColH = maxColCount * 52 + 24;
+    const stageH = Math.round(Math.max(minColH, Math.min(Math.max(availH, 360), 820)));
+    const maxBodyW = Math.max(120, stageW - colW * 2 - 80);
+    const maxBodyH = Math.max(240, stageH - 32);
+    const scale = Math.min(maxBodyW / figures.body.width, maxBodyH / figures.body.height);
+    const bodyW = Math.round(figures.body.width * scale);
+    const bodyH = Math.round(figures.body.height * scale);
+    const imgX = Math.round((stageW - bodyW) / 2);
+    const imgY = Math.round((stageH - bodyH) / 2);
+    return {
+      stageW,
+      stageH,
+      colW,
+      bodyW,
+      bodyH,
+      imgX,
+      imgY,
+      scaleX: bodyW / figures.body.width,
+      scaleY: bodyH / figures.body.height,
+    };
+  });
 
   return (
     <If when={props.wide} else={(
       <View class="gap-3">
-        <View class="self-center" style={{ width: BODY_W, height: BODY_H }}>
+        <View class="self-center" style={{ width: COMPACT_BODY_W, height: COMPACT_BODY_H }}>
           <Image
             src={figures.body.src}
             accessible={false}
@@ -240,7 +267,7 @@ function BodyDiagram(props: BodyFigureSelectorProps) {
                 variant="ghost"
                 size="sm"
                 class="absolute h-5 w-5 min-h-0 min-w-0 items-center justify-center p-0"
-                style={{ left: slot().dotX - 10, top: slot().dotY - 10 }}
+                style={{ left: slot().rawDotX * compactScaleX - 10, top: slot().rawDotY * compactScaleY - 10 }}
                 accessibilityLabel={boneLabel(props.t, slot().bone)}
                 onPress={() => props.onSelect({ bone: slot().bone })}
               >
@@ -279,22 +306,25 @@ function BodyDiagram(props: BodyFigureSelectorProps) {
         </View>
       </View>
     )}>
-      <View class="self-center" style={{ width: stageW, height: stageH }}>
+      <View testID="body-figure-stage" class="self-center" style={{ width: metrics().stageW, height: metrics().stageH }}>
         <Canvas
           class="pointer-events-none absolute inset-0 h-full w-full"
           draw={(cx) => {
             const list = slots();
-            const cardCenterOffset = 24;
+            const m = metrics();
             const leftList = list.filter((s) => s.col === "left");
             const rightList = list.filter((s) => s.col === "right");
             const drawColumnLines = (items: readonly BodySlotLayout[], side: "left" | "right") => {
-              const step = items.length > 1 ? (stageH - 68) / (items.length - 1) : 0;
+              const span = Math.max(0, m.stageH - 72);
+              const step = items.length > 1 ? span / (items.length - 1) : 0;
               items.forEach((slot, idx) => {
-                const cardY = (items.length === 1 ? stageH / 2 : 12 + idx * step) + cardCenterOffset;
-                const cardX = side === "left" ? colW : stageW - colW;
-                const kneeX = side === "left" ? cardX + 24 : cardX - 24;
-                const dotX = imgX + slot.dotX;
-                const dotY = imgY + slot.dotY;
+                const cardY = items.length === 1 ? m.stageH / 2 : 36 + idx * step;
+                const cardX = side === "left" ? m.colW : m.stageW - m.colW;
+                const dotX = m.imgX + slot.rawDotX * m.scaleX;
+                const dotY = m.imgY + slot.rawDotY * m.scaleY;
+                const gap = side === "left" ? dotX - cardX : cardX - dotX;
+                const offset = Math.min(28, Math.max(14, gap * 0.35));
+                const kneeX = side === "left" ? cardX + offset : cardX - offset;
                 const active = props.selected === slot.bone;
                 const assigned = !!props.tName?.(slot.bone);
                 const required = props.requiredRoles?.has(slot.bone) === true;
@@ -313,7 +343,7 @@ function BodyDiagram(props: BodyFigureSelectorProps) {
             cx.globalAlpha = 1;
           }}
         />
-        <View class="absolute" style={{ left: imgX, top: imgY, width: BODY_W, height: BODY_H }}>
+        <View class="absolute" style={{ left: metrics().imgX, top: metrics().imgY, width: metrics().bodyW, height: metrics().bodyH }}>
           <Image
             src={figures.body.src}
             accessible={false}
@@ -326,7 +356,7 @@ function BodyDiagram(props: BodyFigureSelectorProps) {
                 variant="ghost"
                 size="sm"
                 class="absolute h-5 w-5 min-h-0 min-w-0 items-center justify-center p-0"
-                style={{ left: slot().dotX - 10, top: slot().dotY - 10 }}
+                style={{ left: slot().rawDotX * metrics().scaleX - 10, top: slot().rawDotY * metrics().scaleY - 10 }}
                 accessibilityLabel={boneLabel(props.t, slot().bone)}
                 onPress={() => props.onSelect({ bone: slot().bone })}
               >
@@ -345,7 +375,7 @@ function BodyDiagram(props: BodyFigureSelectorProps) {
             )}
           </Each>
         </View>
-        <View class="absolute top-3 bottom-3 left-0 justify-between" style={{ width: colW }}>
+        <View class="absolute top-3 bottom-3 left-0 justify-between" style={{ width: metrics().colW }}>
           <Each of={leftSlots()} key={(slot) => slot.bone}>
             {(slot) => (
               <SlotCard
@@ -370,7 +400,7 @@ function BodyDiagram(props: BodyFigureSelectorProps) {
             )}
           </Each>
         </View>
-        <View class="absolute top-3 bottom-3 right-0 justify-between" style={{ width: colW }}>
+        <View class="absolute top-3 bottom-3 right-0 justify-between" style={{ width: metrics().colW }}>
           <Each of={rightSlots()} key={(slot) => slot.bone}>
             {(slot) => (
               <SlotCard
@@ -466,9 +496,22 @@ function DigitGroupCard(props: {
   );
 }
 
-function FingersDiagram(props: BodyFigureSelectorProps & { side: Side }) {
+function FingersDiagram(props: BodyFigureSelectorProps & { side: Side; viewport: ViewportSize }) {
   const flip = () => props.side === "Left";
   const sideTone = () => (props.side === "Left" ? "assign-left" : "assign-right");
+  const handSize = computed(() => {
+    if (!props.wide || props.viewport.width <= 0 || props.viewport.height <= 0) {
+      return { width: figures.fingers.width, height: figures.fingers.height, scale: 1 };
+    }
+    const maxW = Math.max(160, Math.min(340, props.viewport.width - 432));
+    const maxH = Math.max(260, Math.min(560, props.viewport.height - 24));
+    const scale = Math.min(maxW / figures.fingers.width, maxH / figures.fingers.height);
+    return {
+      width: Math.round(figures.fingers.width * scale),
+      height: Math.round(figures.fingers.height * scale),
+      scale,
+    };
+  });
   const joints = (finger: "Index" | "Middle" | "Ring" | "Little") => [
     { bone: `${props.side}${finger}Distal` as Bone, num: 1, label: props.t("onboarding-assign_trackers-joint-distal") },
     { bone: `${props.side}${finger}Intermediate` as Bone, num: 2, label: props.t("onboarding-assign_trackers-joint-intermediate") },
@@ -493,7 +536,7 @@ function FingersDiagram(props: BodyFigureSelectorProps & { side: Side }) {
         <DigitGroupCard title={props.t("onboarding-assign_trackers-finger-index")} bones={joints("Index")} align="right" t={props.t} tName={props.tName} slotTrackerKey={props.slotTrackerKey} velocityFor={props.velocityFor} partWarnings={props.partWarnings} requiredRoles={props.requiredRoles} selected={props.selected} disabled={props.disabled} onSelect={(bone) => props.onSelect({ bone })} registerDropTarget={props.registerDropTarget} />
         <DigitGroupCard title={props.t("onboarding-assign_trackers-finger-thumb")} bones={thumbJoints()} align="right" t={props.t} tName={props.tName} slotTrackerKey={props.slotTrackerKey} velocityFor={props.velocityFor} partWarnings={props.partWarnings} requiredRoles={props.requiredRoles} selected={props.selected} disabled={props.disabled} onSelect={(bone) => props.onSelect({ bone })} registerDropTarget={props.registerDropTarget} />
       </View>
-      <View class="shrink-0 self-center" style={{ width: figures.fingers.width, height: figures.fingers.height }}>
+      <View class="shrink-0 self-center" style={{ width: handSize().width, height: handSize().height }}>
         <Image
           src={figures.fingers.src}
           accessible={false}
@@ -502,13 +545,14 @@ function FingersDiagram(props: BodyFigureSelectorProps & { side: Side }) {
         />
         <Each of={hotspots()} key={(pt) => pt.bone}>
           {(pt) => {
-            const x = () => (flip() ? figures.fingers.width - pt().x : pt().x);
+            const x = () => (flip() ? figures.fingers.width - pt().x : pt().x) * handSize().scale;
+            const y = () => pt().y * handSize().scale;
             return (
               <Button
                 variant="ghost"
                 size="sm"
                 class="absolute h-6 w-6 min-h-0 min-w-0 items-center justify-center p-0"
-                style={{ left: x() - 12, top: pt().y - 12 }}
+                style={{ left: x() - 12, top: y() - 12 }}
                 accessibilityLabel={boneLabel(props.t, pt().bone)}
                 onPress={() => props.onSelect({ bone: pt().bone })}
               >
@@ -550,12 +594,27 @@ function FingersDiagram(props: BodyFigureSelectorProps & { side: Side }) {
   );
 }
 
-function ToesDiagram(props: BodyFigureSelectorProps & { side: Side }) {
+function ToesDiagram(props: BodyFigureSelectorProps & { side: Side; viewport: ViewportSize }) {
   const flip = () => props.side === "Left";
   const sideTone = () => (props.side === "Left" ? "assign-left" : "assign-right");
-  const footScale = 1.25;
-  const footW = Math.round(figures.toes.width * footScale);
-  const footH = Math.round(figures.toes.height * footScale);
+  const footSize = computed(() => {
+    if (!props.wide || props.viewport.width <= 0 || props.viewport.height <= 0) {
+      const footScale = 1.25;
+      return {
+        width: Math.round(figures.toes.width * footScale),
+        height: Math.round(figures.toes.height * footScale),
+        scale: footScale,
+      };
+    }
+    const maxW = Math.max(100, Math.min(220, props.viewport.width - 368));
+    const maxH = Math.max(240, Math.min(500, props.viewport.height - 150));
+    const scale = Math.min(maxW / figures.toes.width, maxH / figures.toes.height);
+    return {
+      width: Math.round(figures.toes.width * scale),
+      height: Math.round(figures.toes.height * scale),
+      scale,
+    };
+  });
   const hotspots = computed(() =>
     figures.toes.regions[props.side].flatMap((region) => region.points).map((pt) => {
       const middleIdx = pt.bone.endsWith("IndexToe") ? 1 : pt.bone.endsWith("MiddleToe") ? 2 : pt.bone.endsWith("RingToe") ? 3 : 0;
@@ -569,7 +628,7 @@ function ToesDiagram(props: BodyFigureSelectorProps & { side: Side }) {
         <View class="w-40 self-end">
           <SlotCard bone={`${props.side}BigToe` as Bone} t={props.t} trackerName={props.tName?.(`${props.side}BigToe` as Bone)} trackerKey={props.slotTrackerKey?.(`${props.side}BigToe` as Bone)} velocityFor={props.velocityFor} warning={props.partWarnings?.[`${props.side}BigToe` as Bone]} required={props.requiredRoles?.has(`${props.side}BigToe` as Bone)} isTargeting={props.isTargeting} selected={props.selected === `${props.side}BigToe`} disabled={props.disabled} wide={props.wide} align="right" onSelect={() => props.onSelect({ bone: `${props.side}BigToe` as Bone })} onDragAssignedStart={props.onDragAssignedStart} onDragAssignedEnd={props.onDragAssignedEnd} registerDropTarget={props.registerDropTarget} />
         </View>
-        <View class="shrink-0" style={{ width: footW, height: footH }}>
+        <View class="shrink-0" style={{ width: footSize().width, height: footSize().height }}>
           <Image
             src={figures.toes.src}
             accessible={false}
@@ -578,8 +637,8 @@ function ToesDiagram(props: BodyFigureSelectorProps & { side: Side }) {
           />
           <Each of={hotspots()} key={(pt) => pt.bone}>
             {(pt) => {
-              const x = () => (flip() ? figures.toes.width - pt().x : pt().x) * footScale;
-              const y = () => pt().y * footScale;
+              const x = () => (flip() ? figures.toes.width - pt().x : pt().x) * footSize().scale;
+              const y = () => pt().y * footSize().scale;
               return (
                 <Button
                   variant="ghost"
@@ -659,9 +718,24 @@ function ToesDiagram(props: BodyFigureSelectorProps & { side: Side }) {
 export function BodyFigureSelector(props: BodyFigureSelectorProps) {
   const tab = signal<FigureTab>("body");
   const side = signal<Side>("Right");
+  const viewportSize = signal<ViewportSize>({ width: 0, height: 0 });
+
+  const renderDiagram = () => (
+    <>
+      <If when={tab() === "body"}>
+        <BodyDiagram {...props} viewport={viewportSize()} />
+      </If>
+      <If when={tab() === "fingers"}>
+        <FingersDiagram {...props} side={side()} viewport={viewportSize()} />
+      </If>
+      <If when={tab() === "toes"}>
+        <ToesDiagram {...props} side={side()} viewport={viewportSize()} />
+      </If>
+    </>
+  );
 
   return (
-    <View class="gap-4">
+    <View class={props.wide ? "flex-1 min-h-0 gap-3" : "gap-4"}>
       <View class="shrink-0 flex-row flex-wrap items-center justify-between gap-2">
         <View class="shrink-0">
           <Tabs
@@ -743,14 +817,23 @@ export function BodyFigureSelector(props: BodyFigureSelectorProps) {
           </If>
         </View>
       </View>
-      <If when={tab() === "body"}>
-        <BodyDiagram {...props} />
-      </If>
-      <If when={tab() === "fingers"}>
-        <FingersDiagram {...props} side={side()} />
-      </If>
-      <If when={tab() === "toes"}>
-        <ToesDiagram {...props} side={side()} />
+      <If when={props.wide} else={renderDiagram()}>
+        <View
+          testID="body-figure-stage-viewport"
+          class="flex-1 min-h-0 min-w-0"
+          onLayout={({ bounds }) => {
+            const width = Math.round(bounds.size.width);
+            const height = Math.round(bounds.size.height);
+            const prev = viewportSize();
+            if (width > 0 && height > 0 && (prev.width !== width || prev.height !== height)) {
+              viewportSize.set({ width, height });
+            }
+          }}
+        >
+          <Scroll class="flex-1 min-h-0" contentClass="min-h-full items-center justify-center">
+            {renderDiagram()}
+          </Scroll>
+        </View>
       </If>
     </View>
   );

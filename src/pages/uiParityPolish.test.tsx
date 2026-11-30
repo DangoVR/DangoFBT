@@ -579,3 +579,50 @@ test("MainLayout and App propagate active font-sans CJK font stack and align des
   expect(sidebar!.x - (home!.x + home!.width)).toBe(8);
   expect(Math.abs((settingsBtn!.y + settingsBtn!.height) - (home!.y + home!.height))).toBeLessThanOrEqual(1);
 });
+
+test("BodyFigureSelector scales and centers within assignment viewport across window sizes", async () => {
+  const small = await open("../../App.tsx", { width: 1280, height: 800, platform: "linux" });
+  await small.waitFor("id:nav-/onboarding/trackers-assign");
+  await small.press("id:nav-/onboarding/trackers-assign");
+  await small.waitFor("id:body-figure-stage");
+  expect(small.layout("id:desktop-navbar")).not.toBeNull();
+
+  const smallViewport = small.layout("id:body-figure-stage-viewport");
+  const smallStage = small.layout("id:body-figure-stage");
+  expect(smallViewport).not.toBeNull();
+  expect(smallStage).not.toBeNull();
+  expect(smallStage!.width).toBeLessThanOrEqual(smallViewport!.width + 1);
+  expect(smallStage!.height).toBeLessThanOrEqual(smallViewport!.height + 1);
+  expect(Math.abs((smallStage!.x + smallStage!.width / 2) - (smallViewport!.x + smallViewport!.width / 2))).toBeLessThanOrEqual(2);
+  expect(Math.abs((smallStage!.y + smallStage!.height / 2) - (smallViewport!.y + smallViewport!.height / 2))).toBeLessThanOrEqual(2);
+
+  const large = await open("../../App.tsx", { width: 1600, height: 1000, platform: "linux" });
+  await large.waitFor("id:nav-/onboarding/trackers-assign");
+  await large.press("id:nav-/onboarding/trackers-assign");
+  await large.waitFor("id:body-figure-stage");
+
+  const largeViewport = large.layout("id:body-figure-stage-viewport");
+  const largeStage = large.layout("id:body-figure-stage");
+  expect(largeViewport).not.toBeNull();
+  expect(largeStage).not.toBeNull();
+  expect(largeStage!.width).toBeGreaterThan(smallStage!.width);
+  expect(largeStage!.height).toBeGreaterThan(smallStage!.height);
+  expect(Math.abs((largeStage!.x + largeStage!.width / 2) - (largeViewport!.x + largeViewport!.width / 2))).toBeLessThanOrEqual(2);
+  expect(Math.abs((largeStage!.y + largeStage!.height / 2) - (largeViewport!.y + largeViewport!.height / 2))).toBeLessThanOrEqual(2);
+});
+
+test("Setup Wizard hides shell chrome and occupies the full window width", async () => {
+  const app = await open("../../App.tsx", { width: 1280, height: 800, platform: "linux" });
+  await app.waitFor("id:nav-/settings");
+  await app.press("id:nav-/settings");
+  await app.waitFor("id:settings-nav--onboarding-home");
+  await app.press("id:settings-nav--onboarding-home");
+  await app.waitFor("id:onboarding-stepper");
+
+  expect(app.layout("id:desktop-navbar")).toBeNull();
+  expect(app.layout("id:topbar-profile-switch")).toBeNull();
+  const stepper = app.layout("id:onboarding-stepper");
+  expect(stepper).not.toBeNull();
+  expect(stepper!.x).toBe(0);
+  expect(stepper!.width).toBe(1280);
+});

@@ -618,6 +618,40 @@ export function BodyAssignmentPage(props: BodyAssignmentPageProps) {
     </View>
   );
 
+  const renderFigureSelector = () => (
+    <BodyFigureSelector
+      t={t}
+      tName={(bone) => {
+        const tracker = sections().occupants.get(bone);
+        return tracker ? resolveTrackerLabel(tracker, props.trackerDetails).primary : undefined;
+      }}
+      slotTrackerKey={(bone) => {
+        const tracker = sections().occupants.get(bone);
+        return tracker ? trackerKeyId(tracker.key) : undefined;
+      }}
+      velocityFor={velocityTracker.velocity}
+      offeredParts={offeredParts()}
+      partWarnings={warnings().warningsByPart}
+      requiredRoles={warnings().requiredRoles}
+      isTargeting={dragging() !== null || pending()?.kind === "tracker"}
+      draggingKey={dragging()}
+      selected={pendingPart() ?? pendingTracker()?.assignedBone}
+      wide={wide()}
+      mirror={mirror()}
+      showAll={showAll()}
+      canResetAssignments={sections().assigned.length > 0}
+      canUndo={undoStack().length > 0}
+      onResetAssignments={resetAssignments}
+      onUndo={undoLastEdit}
+      onMirrorChange={(event) => mirror.set(event.mirror)}
+      disabled={busy() || props.store.profileEpoch() === null}
+      onSelect={(event) => selectPart(event.bone)}
+      onDragAssignedStart={startDrag}
+      onDragAssignedEnd={dropTracker}
+      registerDropTarget={registerDropTarget}
+    />
+  );
+
   return (
     <View
       class="flex-1 min-h-0"
@@ -644,39 +678,15 @@ export function BodyAssignmentPage(props: BodyAssignmentPageProps) {
       <View class={wide() ? "flex-1 min-h-0 flex-row" : "flex-1 min-h-0"}>
         <If when={wide()}>{renderLeftPanel()}</If>
         <View class="flex-1 min-h-0 min-w-0" ref={figureViewport}>
-          <Scroll class="flex-1 min-h-0" contentClass="p-4">
-            <BodyFigureSelector
-              t={t}
-              tName={(bone) => {
-                const tracker = sections().occupants.get(bone);
-                return tracker ? resolveTrackerLabel(tracker, props.trackerDetails).primary : undefined;
-              }}
-              slotTrackerKey={(bone) => {
-                const tracker = sections().occupants.get(bone);
-                return tracker ? trackerKeyId(tracker.key) : undefined;
-              }}
-              velocityFor={velocityTracker.velocity}
-              offeredParts={offeredParts()}
-              partWarnings={warnings().warningsByPart}
-              requiredRoles={warnings().requiredRoles}
-              isTargeting={dragging() !== null || pending()?.kind === "tracker"}
-              draggingKey={dragging()}
-              selected={pendingPart() ?? pendingTracker()?.assignedBone}
-              wide={wide()}
-              mirror={mirror()}
-              showAll={showAll()}
-              canResetAssignments={sections().assigned.length > 0}
-              canUndo={undoStack().length > 0}
-              onResetAssignments={resetAssignments}
-              onUndo={undoLastEdit}
-              onMirrorChange={(event) => mirror.set(event.mirror)}
-              disabled={busy() || props.store.profileEpoch() === null}
-              onSelect={(event) => selectPart(event.bone)}
-              onDragAssignedStart={startDrag}
-              onDragAssignedEnd={dropTracker}
-              registerDropTarget={registerDropTarget}
-            />
-          </Scroll>
+          <If when={wide()} else={(
+            <Scroll class="flex-1 min-h-0" contentClass="p-4">
+              {renderFigureSelector()}
+            </Scroll>
+          )}>
+            <View class="flex-1 min-h-0 p-4">
+              {renderFigureSelector()}
+            </View>
+          </If>
         </View>
         <If when={!wide()}>
           <View class="shrink-0 flex-row gap-2 border-t border-border p-3">

@@ -20,6 +20,7 @@ export interface TopBarProps {
   store: EngineStore;
   router: AppRouter;
   compact?: boolean;
+  wizardMode?: boolean;
   /** Host LAN IPv4 shown on `/settings/*` pages for mobile/network reference. */
   localIp?: string | null;
   /** Profile names in the active session, supplied by the profile catalogue owner. */
@@ -239,7 +240,7 @@ export function TopBar(props: TopBarProps) {
               </Text>
             </Button>
           </View>
-          <If when={!props.compact}>
+          <If when={!props.compact && !props.wizardMode}>
             <View desktop={{ windowDrag: false }}>
               <Button
                 testID="topbar-version-pill"
@@ -273,22 +274,24 @@ export function TopBar(props: TopBarProps) {
           </If>
         </View>
         <View desktop={{ windowDrag: false }} class="min-w-0 shrink flex-row items-center gap-1">
-          <ProfileQuickSwitch
-            store={props.store} router={props.router} compact={props.compact}
-            settingsProfiles={props.settingsProfiles} userProfiles={props.userProfiles}
-          />
-          <QuickSearchDialog t={props.store.t} navigate={(route) => props.router.navigate(route)} />
-          <If when={!props.compact}>
-            <IconButton
-              size="sm" icon="settings" accessibilityLabel={props.store.t("titlebar-settings")}
-              tooltip={<Tooltip label={props.store.t("titlebar-settings")} />}
-              onPress={() => props.router.navigate("/settings")}
+          <If when={!props.wizardMode}>
+            <ProfileQuickSwitch
+              store={props.store} router={props.router} compact={props.compact}
+              settingsProfiles={props.settingsProfiles} userProfiles={props.userProfiles}
             />
-            <IconButton
-              size="sm" icon="circle-help" accessibilityLabel={props.store.t("titlebar-docs")}
-              tooltip={<Tooltip label={props.store.t("titlebar-docs")} />}
-              onPress={() => { void openUrl("https://docs.slimevr.dev/"); }}
-            />
+            <QuickSearchDialog t={props.store.t} navigate={(route) => props.router.navigate(route)} />
+            <If when={!props.compact}>
+              <IconButton
+                size="sm" icon="settings" accessibilityLabel={props.store.t("titlebar-settings")}
+                tooltip={<Tooltip label={props.store.t("titlebar-settings")} />}
+                onPress={() => props.router.navigate("/settings")}
+              />
+              <IconButton
+                size="sm" icon="circle-help" accessibilityLabel={props.store.t("titlebar-docs")}
+                tooltip={<Tooltip label={props.store.t("titlebar-docs")} />}
+                onPress={() => { void openUrl("https://docs.slimevr.dev/"); }}
+              />
+            </If>
           </If>
           <If when={needsCaptionButtons()}>
             <IconButton
