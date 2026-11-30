@@ -445,6 +445,7 @@ export function AppearanceSettings(props: SettingsFormProps) {
       applySlimeTheme(props.store.themeId(), {
         font,
         uiScalePercent: form.value("uiScalePercent"),
+        locale: props.store.locale(),
       });
     }
   });

@@ -442,7 +442,23 @@ test("scaledTypeTokens and applySlimeTheme round scaled font tokens and apply CJ
   expect(SLIMEVR_FONTS.Lexend).toContain("Lexend");
   expect(SLIMEVR_FONTS.Lexend).toContain("Noto Sans CJK SC");
 
-  applySlimeTheme("slime", { uiScalePercent: 100 });
+  applySlimeTheme("slime", { uiScalePercent: 100, locale: "zh-Hans" });
+  expect(token("type-xs")).toBe(14);
+  expect(token("type-sm")).toBe(16);
+
+  expect(scaledTypeTokens(100, "zh-Hans")).toEqual({
+    "type-xs": "14px",
+    "type-sm": "16px",
+    "type-base": "18px",
+    "type-lg": "20px",
+    "type-xl": "22px",
+    "type-2xl": "26px",
+  });
+  expect(scaledTypeTokens(100, "ja")["type-sm"]).toBe("16px");
+  expect(scaledTypeTokens(100, "ko")["type-sm"]).toBe("16px");
+  expect(scaledTypeTokens(100, "en")["type-sm"]).toBe("14px");
+
+  applySlimeTheme("slime", { uiScalePercent: 100, locale: "en" });
   expect(token("type-sm")).toBe(14);
 });
 

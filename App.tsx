@@ -581,6 +581,7 @@ export function App(props: AppProps) {
     applySlimeTheme(store.themeId(), {
       font: settings?.values?.()?.font,
       uiScalePercent: settings?.values?.()?.uiScalePercent,
+      locale: store.locale(),
     });
   });
 
