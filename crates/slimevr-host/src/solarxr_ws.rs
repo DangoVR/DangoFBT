@@ -37,6 +37,9 @@ pub(super) fn run(
 }
 
 fn serve(connection: &mut HttpConnection<'_>, engine: &EngineHandle) -> io::Result<()> {
+    let peer = connection
+        .peer_addr()
+        .map_or_else(|_| "unknown".to_owned(), |addr| addr.to_string());
     let mut request = [0; MAX_HTTP_REQUEST];
     let request = connection.read_request(&mut request)?;
     let Some(key) = upgrade_key(request) else {
@@ -50,11 +53,27 @@ fn serve(connection: &mut HttpConnection<'_>, engine: &EngineHandle) -> io::Resu
         "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n\r\n"
     );
     connection.write_all(response.as_bytes())?;
-    match exchange(connection, engine) {
+    let logs = engine.log_buffer();
+    logs.info(
+        "solarxr-ws",
+        format!("SolarXR WebSocket client connected ({peer})"),
+    );
+    let result = match exchange(connection, engine) {
         Ok(()) => Ok(()),
         Err(FrameError::Io(error)) => Err(error),
         Err(FrameError::Close(status)) => write_frame(connection, CLOSE, &status.to_be_bytes()),
+    };
+    match &result {
+        Ok(()) => logs.info(
+            "solarxr-ws",
+            format!("SolarXR WebSocket client disconnected ({peer})"),
+        ),
+        Err(error) => logs.info(
+            "solarxr-ws",
+            format!("SolarXR WebSocket client disconnected ({peer}: {error})"),
+        ),
     }
+    result
 }
 
 fn upgrade_key(request: &str) -> Option<&[u8; 24]> {

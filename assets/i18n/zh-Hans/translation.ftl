@@ -451,6 +451,7 @@ settings-general-interface-discord_presence-message =
     }
 settings-interface-behavior-error_tracking = 通过 Sentry.io 收集错误信息
 settings-interface-behavior-error_tracking-label = 向开发人员发送错误信息
+settings-interface-behavior-error_tracking-unconfigured = 未配置错误上报地址，不会向 SlimeVR 或任何外部服务器发送错误报告。
 settings-interface-behavior-error_tracking-details = 收集的数据说明
 settings-interface-behavior-bvh_directory = BVH 记录保存目录
 settings-interface-behavior-bvh_directory-description = 选择保存 BVH 记录文件的目录

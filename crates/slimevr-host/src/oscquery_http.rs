@@ -10,6 +10,7 @@ use crate::bridges::{
     HttpConnection, MAX_HTTP_REQUEST, VrchatOscSharedState, bind_tcp, serve_tcp,
 };
 use crate::runtime::{Control, EngineHandle};
+use crate::server_logs::ServerLogBuffer;
 
 const NAME: &str = "SlimeVR";
 const MULTICAST: SocketAddrV4 = SocketAddrV4::new(mdns::MULTICAST_ADDRESS, mdns::PORT);
@@ -35,7 +36,11 @@ pub(super) struct OscQuery {
 }
 
 impl OscQuery {
-    pub(super) fn bind(osc_port: u16, loopback_only: bool) -> io::Result<Self> {
+    pub(super) fn bind(
+        osc_port: u16,
+        loopback_only: bool,
+        logs: &ServerLogBuffer,
+    ) -> io::Result<Self> {
         let listener = bind_tcp(0, loopback_only)?;
         let mdns = if loopback_only {
             None
@@ -44,7 +49,7 @@ impl OscQuery {
                 Ok(responder) => Some(responder),
                 Err(error) => {
                     // std cannot share UDP 5353 with an existing system mDNS daemon.
-                    eprintln!("OSCQuery mDNS unavailable: {error}");
+                    logs.warn("oscquery", format!("OSCQuery mDNS unavailable: {error}"));
                     None
                 }
             }
@@ -84,7 +89,7 @@ impl OscQuery {
             || {
                 if let Some(mdns) = &mut mdns {
                     let now_ms = (control.now().as_duration().as_millis() as u64).max(1);
-                    mdns.poll(&mut packet, vrc_osc, now_ms);
+                    mdns.poll(&mut packet, vrc_osc, now_ms, Some(control.logs()));
                     if Instant::now() >= next_query {
                         mdns.send_osc_query();
                         vrc_osc.prune_discovered_targets(now_ms, MDNS_TARGET_TTL_MS);
@@ -197,11 +202,22 @@ impl MdnsDiscoveryCache {
                 == self.self_instance_lower
     }
 
+    #[cfg(test)]
     pub(super) fn process_records(
         &mut self,
         records: &[mdns::Record],
         vrc_osc: &VrchatOscSharedState,
         now_ms: u64,
+    ) {
+        self.process_records_with_logs(records, vrc_osc, now_ms, None);
+    }
+
+    pub(super) fn process_records_with_logs(
+        &mut self,
+        records: &[mdns::Record],
+        vrc_osc: &VrchatOscSharedState,
+        now_ms: u64,
+        logs: Option<&ServerLogBuffer>,
     ) {
         for record in records {
             match &record.data {
@@ -221,7 +237,7 @@ impl MdnsDiscoveryCache {
                     } else {
                         self.osc_instances
                             .insert(key.clone(), instance_id.to_owned());
-                        self.try_upsert(&key, vrc_osc, now_ms);
+                        self.try_upsert(&key, vrc_osc, now_ms, logs);
                     }
                 }
                 mdns::RecordData::Srv { port, host } => {
@@ -236,7 +252,7 @@ impl MdnsDiscoveryCache {
                     } else {
                         self.srv_records
                             .insert(key.clone(), (normalize_dns_name(host), *port));
-                        self.try_upsert(&key, vrc_osc, now_ms);
+                        self.try_upsert(&key, vrc_osc, now_ms, logs);
                     }
                 }
                 mdns::RecordData::A { address } => {
@@ -269,7 +285,7 @@ impl MdnsDiscoveryCache {
                             .cloned()
                             .collect();
                         for key in matching {
-                            self.try_upsert(&key, vrc_osc, now_ms);
+                            self.try_upsert(&key, vrc_osc, now_ms, logs);
                         }
                     }
                 }
@@ -278,7 +294,13 @@ impl MdnsDiscoveryCache {
         }
     }
 
-    fn try_upsert(&self, key: &str, vrc_osc: &VrchatOscSharedState, now_ms: u64) {
+    fn try_upsert(
+        &self,
+        key: &str,
+        vrc_osc: &VrchatOscSharedState,
+        now_ms: u64,
+        logs: Option<&ServerLogBuffer>,
+    ) {
         let Some(id) = self.osc_instances.get(key) else {
             return;
         };
@@ -290,7 +312,10 @@ impl MdnsDiscoveryCache {
         };
         let addr = SocketAddr::from((ip, *port));
         let name = instance_display_name(id);
-        vrc_osc.upsert_discovered_target(id.clone(), name, addr, now_ms);
+        let is_new = vrc_osc.upsert_discovered_target(id.clone(), name.clone(), addr, now_ms);
+        if is_new && let Some(logs) = logs {
+            logs.info("oscquery", format!("Discovered VRChat OSC target '{name}' at {addr}"));
+        }
     }
 }
 
@@ -353,7 +378,13 @@ impl MdnsResponder {
         }
     }
 
-    fn poll(&mut self, packet: &mut [u8], vrc_osc: &VrchatOscSharedState, now_ms: u64) {
+    fn poll(
+        &mut self,
+        packet: &mut [u8],
+        vrc_osc: &VrchatOscSharedState,
+        now_ms: u64,
+        logs: Option<&ServerLogBuffer>,
+    ) {
         for _ in 0..32 {
             let Ok((len, _)) = self.socket.recv_from(packet) else {
                 break;
@@ -386,7 +417,8 @@ impl MdnsResponder {
             if let Ok(records) = mdns::decode_records(data)
                 && !records.is_empty()
             {
-                self.cache.process_records(&records, vrc_osc, now_ms);
+                self.cache
+                    .process_records_with_logs(&records, vrc_osc, now_ms, logs);
             }
         }
     }

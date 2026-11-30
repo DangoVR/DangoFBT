@@ -213,6 +213,7 @@ export interface SettingsBackend {
   selectVrcOscTarget?: (targetId: string) => Promise<void>;
   vmcStatus?: () => VmcStatus | null;
   vmcAvatar?: () => string | null;
+  errorReportingConfigured?: () => boolean;
   pickVmcAvatar?: (extensions: readonly [".vrm", ".glb"]) => Promise<string | null>;
   setVmcAvatar?: (path: string | null, epoch: ProfileEpoch | null) => Promise<void>;
   pickBvhDirectory?: () => Promise<string | null>;

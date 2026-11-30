@@ -860,6 +860,7 @@ settings-general-interface-discord_presence-message = { $amount ->
 settings-interface-behavior-error_tracking = Error collection via Sentry.io
 settings-interface-behavior-error_tracking-label = Send errors to developers
 settings-interface-behavior-error_tracking-summary = Share error reports and diagnostic data so bugs can be found and fixed.
+settings-interface-behavior-error_tracking-unconfigured = No error reporting endpoint is configured. Error reports are not sent to SlimeVR or any external server.
 settings-interface-behavior-error_tracking-no_personal_data = <b>We do not collect personal information</b> such as your IP address or wireless credentials. SlimeVR values your privacy!
 settings-interface-behavior-error_tracking-collects = To provide the best user experience, we collect:
 settings-interface-behavior-error_tracking-collects-errors = Error reports and performance metrics

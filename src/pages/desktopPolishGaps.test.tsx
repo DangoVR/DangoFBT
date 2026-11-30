@@ -39,6 +39,7 @@ test("liveSettingsBackend wires bvhDirectory, errorReportingConsent, vmcStatus, 
 
   const engineSnap = () => ({
     values: { errorReportingConsent: consent, vrcEnabled: true, vmcEnabled: true },
+    errorReportingConfigured: false,
     profiles: { settings: ["default"], user: ["default"] },
     mutedChecklist: [] as number[],
     vrcOscStatus: {
@@ -106,6 +107,7 @@ test("liveSettingsBackend wires bvhDirectory, errorReportingConsent, vmcStatus, 
   });
 
   expect(backend.values?.()?.bvhDirectory).toBe("");
+  expect(backend.errorReportingConfigured?.()).toBe(false);
   expect(backend.values?.()?.errorReportingConsent).toBe(false);
   expect(backend.values?.()?.highContrast).toBe(false);
   expect(backend.values?.()?.preciseRotation).toBe(false);
@@ -144,14 +146,13 @@ test("Settings UI renders Behavior BVH/privacy, VMC/VRC status cards, and gated 
   await app.press("id:nav-/settings");
   await app.waitFor("id:settings-layout");
 
-  // 1. Behavior settings: BVH folder input/browse + error reporting consent toggle
+  // 1. Behavior settings: BVH folder input/browse + unconfigured error reporting switch
   await app.press("id:settings-nav--settings-behavior");
   await app.waitFor("id:behavior-bvh-directory-input");
   expect(app.shows("id:behavior-bvh-directory-browse")).toBe(true);
   const errToggle = pickLabel("Send errors to developers", "向开发人员发送错误信息");
   expect(app.shows(errToggle)).toBe(true);
-  await app.press(errToggle);
-  await app.press(errToggle);
+  expect(app.enabled(errToggle)).toBe(false);
 
   // 2. VRChat OSC & VMC status cards
   await app.press("id:settings-nav--settings-osc-vrchat");

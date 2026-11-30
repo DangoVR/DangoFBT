@@ -124,6 +124,7 @@ interface EngineSettingsSnapshot {
   vrcOscStatus?: VrcOscStatus | null;
   vmcStatus?: VmcStatus | null;
   vmcAvatar?: string | null;
+  errorReportingConfigured?: boolean;
 }
 
 const SHORTCUT_LABEL_KEYS: Readonly<Record<string, string>> = {
@@ -538,6 +539,7 @@ export function createNativeSettingsBackend(adapter: NativeSettingsAdapter): Set
     }),
     vmcStatus: () => engine().vmcStatus ?? null,
     vmcAvatar: () => engine().vmcAvatar ?? null,
+    errorReportingConfigured: () => engine().errorReportingConfigured === true,
     pickBvhDirectory: adapter.pickDirectory && (() =>
       adapter.pickDirectory!(adapter.store.t("settings-interface-behavior-bvh_directory-label"))),
     pickVmcAvatar: adapter.setVmcAvatarGlb && (async (extensions) => {

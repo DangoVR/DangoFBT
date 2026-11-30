@@ -12,9 +12,9 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use slimevr_domain::{
-    BONE_COUNT, BoneState, CaptureTime, Command, CommandError, CommandReceipt, DongleId,
-    HardwareTrackerId, IngressEvent, LiveChannel, MonoTime, PoseFrame, PoseTime, Revision,
-    SessionId, TrackerKey, TransportOrigin,
+    ActiveStatus, BONE_COUNT, BoneState, CaptureTime, Command, CommandError, CommandReceipt,
+    DongleId, HardwareTrackerId, IngressEvent, LiveChannel, MonoTime, PoseFrame, PoseTime,
+    Revision, SessionId, TrackerIdentity, TrackerKey, TrackerStatus, TransportOrigin,
 };
 use slimevr_engine::{
     Admission, AdmissionRing, AsyncOutcome, BridgeTopologyLog, CalibrationStatusSnapshot,
@@ -28,7 +28,7 @@ use slimevr_protocol::{DEFAULT_SOLARXR_WS_PORT, DEFAULT_UDP_TRACKER_PORT};
 use slimevr_solver::SkeletonSolver;
 use slimevr_state::{
     BridgeTopology, ConfigStore, OscBridgeMode, OscBridgeSettings, OverviewSnapshot,
-    PersistentSnapshot, SettingsProfile, UserProfile,
+    PersistentSnapshot, ResetFeedbackKind, SettingsProfile, TrackerSummary, UserProfile,
 };
 
 use crate::firmware_manager::{
@@ -552,7 +552,12 @@ impl EngineHandle {
 
     /// Selects an active discovered VRChat OSCQuery target by instance ID.
     pub fn select_vrchat_osc_target(&self, target_id: &str) -> Result<(), String> {
-        self.inner.vrc_osc.select_target(target_id).map(|_| ())
+        let addr = self.inner.vrc_osc.select_target(target_id)?;
+        self.inner.logs.info(
+            "oscquery",
+            format!("Selected VRChat OSC target '{target_id}' ({addr})"),
+        );
+        Ok(())
     }
 
     /// Returns live VMC input, output, and VRM avatar offset status.
@@ -820,6 +825,12 @@ impl EngineHandle {
     #[must_use]
     pub fn logs(&self) -> Vec<LogEntry> {
         self.inner.logs.snapshot()
+    }
+
+    /// Returns the shared server log ring buffer.
+    #[must_use]
+    pub fn log_buffer(&self) -> Arc<ServerLogBuffer> {
+        Arc::clone(&self.inner.logs)
     }
 
     /// Records a structured log entry in the shared server buffer.
@@ -1316,12 +1327,20 @@ impl RunningServer {
 
         let (overview, initial_checklist) = core.project_overview_and_checklist();
         let calibration_status = core.calibration_status();
-        let logs = Arc::new(ServerLogBuffer::default());
+        let logs = Arc::new(ServerLogBuffer::with_log_dir(&options.config_dir));
         logs.info(
             "runtime",
             format!(
                 "SlimeVR server starting (UDP {udp_addr}, config {})",
                 options.config_dir.display()
+            ),
+        );
+        logs.info(
+            "config",
+            format!(
+                "Loaded profiles (settings: '{}', user: '{}')",
+                snapshot.global().selected_settings_profile,
+                snapshot.global().selected_user_profile,
             ),
         );
         if let Some(ws_addr) = solarxr_ws_addr {
@@ -1400,7 +1419,7 @@ impl RunningServer {
         let (saves, jobs) = mpsc::channel();
         let (forget_wifi, forgotten_devices) = mpsc::channel();
         let (bridge_changed, bridge_changes) = mpsc::sync_channel(1);
-        let (bvh, recorder) = bridges::recording_queue();
+        let (bvh, recorder) = bridges::recording_queue(Arc::clone(&logs));
         let solver = SolverSink {
             inner: Arc::clone(&server.handle.inner),
             pose,
@@ -1583,6 +1602,10 @@ impl RunningServer {
         if self.workers.is_empty() {
             return Ok(());
         }
+        self.handle
+            .inner
+            .logs
+            .info("runtime", "SlimeVR server stopping");
         self.handle.inner.firmware.mark_stopping();
         self.handle.inner.control.stop();
         let mut result = Ok(());
@@ -1735,6 +1758,7 @@ impl BridgeSupervisor {
 #[derive(Default)]
 struct BridgeWorkers {
     stop: Arc<AtomicBool>,
+    logs: Option<Arc<ServerLogBuffer>>,
     pose: Option<JoinHandle<()>>,
     query: Option<JoinHandle<()>>,
 }
@@ -1782,7 +1806,7 @@ impl BridgeWorkers {
         let bound_in = bridge.local_addr()?.port();
         let is_auto_oscquery = matches!(mode, OscBridgeMode::VrChat { oscquery: true });
         let http = is_auto_oscquery
-            .then(|| oscquery_http::OscQuery::bind(bound_in, loopback))
+            .then(|| oscquery_http::OscQuery::bind(bound_in, loopback, &engine.inner.logs))
             .transpose()?;
         if matches!(mode, OscBridgeMode::VrChat { .. }) {
             engine
@@ -1792,7 +1816,12 @@ impl BridgeWorkers {
         } else if matches!(mode, OscBridgeMode::Vmc { .. }) {
             engine.inner.vmc.set_started(bound_in, output);
         }
-        let mut group = Self::default();
+        let mut group = Self {
+            stop: Arc::new(AtomicBool::new(false)),
+            logs: Some(Arc::clone(&engine.inner.logs)),
+            pose: None,
+            query: None,
+        };
         let handle = engine.clone();
         let ingress = IngressPort {
             inner: Arc::clone(&engine.inner),
@@ -1838,7 +1867,11 @@ impl Drop for BridgeWorkers {
         self.stop.store(true, Ordering::Relaxed);
         for worker in [self.pose.take(), self.query.take()].into_iter().flatten() {
             if worker.join().is_err() {
-                eprintln!("OSC bridge worker panicked");
+                if let Some(logs) = &self.logs {
+                    logs.error("osc", "OSC bridge worker panicked");
+                } else {
+                    eprintln!("OSC bridge worker panicked");
+                }
             }
         }
     }
@@ -1992,6 +2025,82 @@ impl Drop for SolverExit {
     }
 }
 
+fn format_tracker_label(row: &TrackerSummary) -> String {
+    match &row.identity {
+        TrackerIdentity::Persistent(id) => id.to_string(),
+        TrackerIdentity::Ephemeral { name, .. } => name.to_string(),
+    }
+}
+
+fn log_overview_lifecycle(
+    logs: &ServerLogBuffer,
+    prev_trackers: &mut BTreeMap<TrackerKey, TrackerStatus>,
+    last_reset_seq: &mut Option<u64>,
+    last_settings_profile: &mut Box<str>,
+    last_user_profile: &mut Box<str>,
+    snapshot: &OverviewSnapshot,
+) {
+    let current_keys: Vec<TrackerKey> = snapshot.trackers.iter().map(|t| t.key).collect();
+    prev_trackers.retain(|k, _| current_keys.contains(k));
+    for row in &snapshot.trackers {
+        let old = prev_trackers.insert(row.key, row.status);
+        let label = format_tracker_label(row);
+        match (old, row.status) {
+            (
+                None
+                | Some(
+                    TrackerStatus::Disconnected
+                    | TrackerStatus::Error
+                    | TrackerStatus::Busy
+                    | TrackerStatus::Occluded,
+                ),
+                TrackerStatus::Active(ActiveStatus::Ok),
+            ) => {
+                logs.info("tracker", format!("Tracker {label} active"));
+            }
+            (Some(old_status), TrackerStatus::Active(ActiveStatus::TimedOut))
+                if old_status != TrackerStatus::Active(ActiveStatus::TimedOut) =>
+            {
+                logs.warn("tracker", format!("Tracker {label} timed out"));
+            }
+            (Some(TrackerStatus::Active(_)), TrackerStatus::Disconnected) => {
+                logs.info("tracker", format!("Tracker {label} disconnected"));
+            }
+            (Some(old_status), TrackerStatus::Error) if old_status != TrackerStatus::Error => {
+                logs.warn("tracker", format!("Tracker {label} entered error state"));
+            }
+            _ => {}
+        }
+    }
+
+    if let Some(reset) = snapshot.last_reset
+        && Some(reset.seq) != *last_reset_seq
+    {
+        *last_reset_seq = Some(reset.seq);
+        let kind_label = match reset.kind {
+            ResetFeedbackKind::Full => "full",
+            ResetFeedbackKind::Yaw => "yaw",
+            ResetFeedbackKind::Mounting => "mounting",
+        };
+        logs.info("reset", format!("Applied {kind_label} reset"));
+    }
+
+    if &snapshot.active_settings_profile != last_settings_profile {
+        *last_settings_profile = snapshot.active_settings_profile.clone();
+        logs.info(
+            "config",
+            format!("Switched settings profile to '{}'", snapshot.active_settings_profile),
+        );
+    }
+    if &snapshot.active_user_profile != last_user_profile {
+        *last_user_profile = snapshot.active_user_profile.clone();
+        logs.info(
+            "config",
+            format!("Switched user profile to '{}'", snapshot.active_user_profile),
+        );
+    }
+}
+
 fn run_solver(mut core: TrackingCore, mut sink: SolverSink) -> HostResult<()> {
     let _exit = SolverExit(Arc::clone(&sink.inner));
     let inner = Arc::clone(&sink.inner);
@@ -2001,6 +2110,21 @@ fn run_solver(mut core: TrackingCore, mut sink: SolverSink) -> HostResult<()> {
     let mut overview_due = MonoTime::ZERO;
     let mut overview_revision = core.overview_revision();
     let mut last_urgent_revision = core.urgent_overview_revision();
+    let (mut prev_trackers, mut last_reset_seq, mut last_settings_profile, mut last_user_profile) = {
+        let initial = inner.overview.lock().expect("overview lock poisoned");
+        let trackers = initial
+            .1
+            .trackers
+            .iter()
+            .map(|row| (row.key, row.status))
+            .collect::<BTreeMap<_, _>>();
+        (
+            trackers,
+            initial.1.last_reset.map(|r| r.seq),
+            initial.1.active_settings_profile.clone(),
+            initial.1.active_user_profile.clone(),
+        )
+    };
     loop {
         let (horizon, stopping, saver_running) = {
             let mut state = control.admission.lock().expect("admission lock poisoned");
@@ -2057,6 +2181,14 @@ fn run_solver(mut core: TrackingCore, mut sink: SolverSink) -> HostResult<()> {
             // transitions, while coalescing high-rate sensor telemetry to the active cadence.
             if horizon >= overview_due || stopping || urgent != last_urgent_revision {
                 let (snapshot, checklist) = core.project_overview_and_checklist();
+                log_overview_lifecycle(
+                    &inner.logs,
+                    &mut prev_trackers,
+                    &mut last_reset_seq,
+                    &mut last_settings_profile,
+                    &mut last_user_profile,
+                    &snapshot,
+                );
                 *inner.overview.lock().expect("overview lock poisoned") =
                     (revision, Arc::new(snapshot));
                 *inner.checklist.lock().expect("checklist lock poisoned") = checklist;
@@ -2134,12 +2266,28 @@ fn run_saver(store: ConfigStore, jobs: Receiver<SaveJob>, control: Arc<Control>)
                 create,
                 name,
             } => {
+                let kind = if user { "user" } else { "settings" };
                 let result = match (user, create) {
                     (true, true) => store.create_user_profile(&name),
                     (false, true) => store.create_settings_profile(&name),
                     (true, false) => store.delete_user_profile(&name),
                     (false, false) => store.delete_settings_profile(&name),
                 };
+                match &result {
+                    Ok(()) => {
+                        let action = if create { "Created" } else { "Deleted" };
+                        control
+                            .logs()
+                            .info("config", format!("{action} {kind} profile '{name}'"));
+                    }
+                    Err(err) => {
+                        let action = if create { "create" } else { "delete" };
+                        control.logs().warn(
+                            "config",
+                            format!("Failed to {action} {kind} profile '{name}': {err}"),
+                        );
+                    }
+                }
                 AsyncOutcome::ProfileEdited {
                     ticket_id,
                     ok: result.is_ok(),

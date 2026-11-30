@@ -8,6 +8,8 @@ use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const MAX_LOG_ENTRIES: usize = 2000;
+const MAX_SESSION_LOG_FILES: usize = 10;
+const SESSION_LOG_PREFIX: &str = "slimevr-session-";
 
 /// Severity level for structured host log entries.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -73,6 +75,8 @@ struct Inner {
     next_id: u64,
     capacity: usize,
     entries: VecDeque<LogEntry>,
+    session_path: Option<PathBuf>,
+    session_file: Option<BufWriter<File>>,
 }
 
 /// Thread-safe bounded ring buffer capturing server lifecycle and diagnostic logs.
@@ -97,8 +101,32 @@ impl ServerLogBuffer {
                 next_id: 1,
                 capacity,
                 entries: VecDeque::with_capacity(capacity.min(256)),
+                session_path: None,
+                session_file: None,
             }),
         }
+    }
+
+    /// Creates a log buffer that also streams entries into `<config_dir>/logs/slimevr-session-<utc>.log`.
+    #[must_use]
+    pub fn with_log_dir(config_dir: &Path) -> Self {
+        let buffer = Self::default();
+        if let Some((path, file)) = open_session_log_file(config_dir) {
+            let mut inner = buffer.inner.lock().expect("server log buffer poisoned");
+            inner.session_path = Some(path);
+            inner.session_file = Some(BufWriter::new(file));
+        }
+        buffer
+    }
+
+    /// Returns the active persistent session log file path, if enabled.
+    #[must_use]
+    pub fn session_log_path(&self) -> Option<PathBuf> {
+        self.inner
+            .lock()
+            .expect("server log buffer poisoned")
+            .session_path
+            .clone()
     }
 
     /// Appends a log entry with a monotonic ID and current UTC timestamp.
@@ -109,18 +137,31 @@ impl ServerLogBuffer {
         message: impl Into<Box<str>>,
     ) {
         let timestamp = format_utc_iso_ms(SystemTime::now()).into_boxed_str();
+        let source = source.into();
+        let message = message.into();
         let mut inner = self.inner.lock().expect("server log buffer poisoned");
         let id = inner.next_id;
         inner.next_id = inner.next_id.wrapping_add(1).max(1);
         if inner.entries.len() == inner.capacity {
             inner.entries.pop_front();
         }
+        if let Some(writer) = inner.session_file.as_mut()
+            && (writeln!(
+                writer,
+                "{timestamp} [{}] ({source}) {message}",
+                level.tag()
+            )
+            .is_err()
+                || writer.flush().is_err())
+        {
+            inner.session_file = None;
+        }
         inner.entries.push_back(LogEntry {
             id,
             timestamp,
-            source: source.into(),
+            source,
             level,
-            message: message.into(),
+            message,
         });
     }
 
@@ -228,6 +269,49 @@ fn format_utc_iso_ms(now: SystemTime) -> String {
 pub(crate) fn format_utc_filename_stamp(now: SystemTime) -> String {
     let (year, month, day, hour, minute, second, _) = utc_parts(now);
     format!("{year:04}{month:02}{day:02}-{hour:02}{minute:02}{second:02}")
+}
+
+fn open_session_log_file(config_dir: &Path) -> Option<(PathBuf, File)> {
+    let logs_dir = config_dir.join("logs");
+    fs::create_dir_all(&logs_dir).ok()?;
+    prune_old_session_logs(&logs_dir, MAX_SESSION_LOG_FILES.saturating_sub(1));
+    let stamp = format_utc_filename_stamp(SystemTime::now());
+    let mut path = logs_dir.join(format!("{SESSION_LOG_PREFIX}{stamp}.log"));
+    let mut suffix = 1u32;
+    while path.exists() {
+        path = logs_dir.join(format!("{SESSION_LOG_PREFIX}{stamp}-{suffix}.log"));
+        suffix += 1;
+    }
+    let file = File::create(&path).ok()?;
+    Some((path, file))
+}
+
+fn prune_old_session_logs(logs_dir: &Path, keep: usize) {
+    let Ok(entries) = fs::read_dir(logs_dir) else {
+        return;
+    };
+    let mut session_files: Vec<(SystemTime, String, PathBuf)> = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if !name.starts_with(SESSION_LOG_PREFIX) || !name.ends_with(".log") {
+            continue;
+        }
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        if !meta.is_file() {
+            continue;
+        }
+        let mtime = meta.modified().unwrap_or(UNIX_EPOCH);
+        session_files.push((mtime, name.to_owned(), path));
+    }
+    session_files.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1)));
+    for (_, _, old_path) in session_files.into_iter().skip(keep) {
+        let _ = fs::remove_file(old_path);
+    }
 }
 
 const MAX_EXTERNAL_TAIL_BYTES: u64 = 64 * 1024;
@@ -593,6 +677,41 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn with_log_dir_persists_entries_and_prunes_old_session_files() {
+        let dir = std::env::temp_dir().join(format!(
+            "slimevr-session-logs-{}",
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        let logs_dir = dir.join("logs");
+        fs::create_dir_all(&logs_dir).unwrap();
+        for idx in 0..12u64 {
+            let old = logs_dir.join(format!("{SESSION_LOG_PREFIX}20260101-{idx:06}.log"));
+            fs::write(old, b"old\n").unwrap();
+        }
+
+        let logs = ServerLogBuffer::with_log_dir(&dir);
+        let session_path = logs.session_log_path().expect("session log created");
+        logs.info("runtime", "session started");
+        logs.warn("hid", "sample warning");
+
+        let body = fs::read_to_string(&session_path).unwrap();
+        assert!(body.contains("[INFO] (runtime) session started"));
+        assert!(body.contains("[WARN] (hid) sample warning"));
+
+        let listed = list_log_files(&dir);
+        let session_count = listed
+            .iter()
+            .filter(|f| f.name.starts_with(SESSION_LOG_PREFIX))
+            .count();
+        assert_eq!(session_count, MAX_SESSION_LOG_FILES);
 
         let _ = fs::remove_dir_all(&dir);
     }

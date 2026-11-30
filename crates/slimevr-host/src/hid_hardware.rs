@@ -174,6 +174,8 @@ pub(crate) fn run_hid_watcher(ingress: IngressPort, control: Arc<Control>) {
 
     let mut api = None;
     let mut active: HashMap<CString, ReceiverEntry> = HashMap::new();
+    let mut known_devices: HashMap<CString, String> = HashMap::new();
+    let mut scan_error_logged = false;
 
     while !control.is_stopping() {
         let trackers_over_hid = control.trackers_over_hid();
@@ -185,7 +187,10 @@ pub(crate) fn run_hid_watcher(ingress: IngressPort, control: Arc<Control>) {
             }
         }
         for (path, entry) in active.extract_if(|_, entry| entry.worker.is_finished()) {
-            join_receiver(&path, entry.worker, &control);
+            let label = known_devices.get(&path).map(String::as_str);
+            if join_receiver(&path, label, entry.worker, &control) {
+                known_devices.remove(&path);
+            }
         }
 
         let scan = if let Some(api) = &mut api {
@@ -194,21 +199,36 @@ pub(crate) fn run_hid_watcher(ingress: IngressPort, control: Arc<Control>) {
             HidApi::new().map(|created| api = Some(created))
         };
         if let Err(error) = scan {
-            eprintln!("SlimeNRF HID scan failed: {error}");
+            if !scan_error_logged {
+                control
+                    .logs()
+                    .warn("hid", format!("SlimeNRF HID scan failed: {error}"));
+                scan_error_logged = true;
+            }
         } else if let Some(api) = &api {
+            scan_error_logged = false;
+            let mut present_paths: Vec<CString> = Vec::new();
             for info in receiver_devices(api, trackers_over_hid) {
                 if control.is_stopping() {
                     break;
                 }
                 let path = info.path();
+                present_paths.push(path.to_owned());
                 if active.contains_key(path) {
                     continue;
                 }
                 let stop = Arc::new(AtomicBool::new(false));
                 let is_direct_tracker =
                     is_direct_tracker_pid(info.vendor_id(), info.product_id());
+                let label = format_hid_label(info, is_direct_tracker);
                 match spawn_receiver(api, info, &ingress, &control, &stop) {
                     Ok(worker) => {
+                        if !known_devices.contains_key(path) {
+                            control
+                                .logs()
+                                .info("hid", format!("Connected {label}"));
+                            known_devices.insert(path.to_owned(), label);
+                        }
                         active.insert(
                             path.to_owned(),
                             ReceiverEntry {
@@ -219,10 +239,23 @@ pub(crate) fn run_hid_watcher(ingress: IngressPort, control: Arc<Control>) {
                         );
                     }
                     Err(error) => {
-                        eprintln!("Could not start SlimeNRF HID receiver at {path:?}: {error}");
+                        control.logs().warn(
+                            "hid",
+                            format!("Could not start {label} at {path:?}: {error}"),
+                        );
                     }
                 }
             }
+            known_devices.retain(|path, label| {
+                let still_present =
+                    active.contains_key(path.as_c_str()) || present_paths.contains(path);
+                if !still_present {
+                    control
+                        .logs()
+                        .info("hid", format!("Disconnected {label}"));
+                }
+                still_present
+            });
         }
         if control.wait_stopping(SCAN_INTERVAL) {
             break;
@@ -231,7 +264,8 @@ pub(crate) fn run_hid_watcher(ingress: IngressPort, control: Arc<Control>) {
 
     for (path, entry) in active {
         entry.stop.store(true, Ordering::Relaxed);
-        join_receiver(&path, entry.worker, &control);
+        let label = known_devices.get(&path).map(String::as_str);
+        join_receiver(&path, label, entry.worker, &control);
     }
 }
 
@@ -266,13 +300,45 @@ fn spawn_receiver(
     })
 }
 
-fn join_receiver(path: &CStr, worker: ReceiverWorker, control: &Control) {
+fn format_hid_label(info: &DeviceInfo, is_direct_tracker: bool) -> String {
+    let kind = if is_direct_tracker {
+        "SlimeNRF HID tracker"
+    } else {
+        "SlimeNRF HID receiver"
+    };
+    let product = info.product_string().map(str::trim).filter(|s| !s.is_empty());
+    let serial = info.serial_number().map(str::trim).filter(|s| !s.is_empty());
+    match (product, serial) {
+        (Some(p), Some(s)) => format!("{kind} ({p}, S/N {s}, {:04X}:{:04X})", info.vendor_id(), info.product_id()),
+        (Some(p), None) => format!("{kind} ({p}, {:04X}:{:04X})", info.vendor_id(), info.product_id()),
+        (None, Some(s)) => format!("{kind} (S/N {s}, {:04X}:{:04X})", info.vendor_id(), info.product_id()),
+        (None, None) => format!("{kind} ({:04X}:{:04X})", info.vendor_id(), info.product_id()),
+    }
+}
+
+fn join_receiver(
+    path: &CStr,
+    label: Option<&str>,
+    worker: ReceiverWorker,
+    control: &Control,
+) -> bool {
+    let name = label.unwrap_or("SlimeNRF HID device");
     match worker.join() {
+        Ok(Ok(HidReceiverExit::Reopen)) => false,
+        Ok(Ok(HidReceiverExit::Stopped)) => true,
         Ok(Err(error)) if !control.is_stopping() => {
-            eprintln!("SlimeNRF HID receiver at {path:?}: {error}");
+            control
+                .logs()
+                .warn("hid", format!("{name} error at {path:?}: {error}"));
+            true
         }
-        Err(_) => eprintln!("SlimeNRF HID receiver worker at {path:?} panicked"),
-        _ => {}
+        Err(_) => {
+            control
+                .logs()
+                .error("hid", format!("{name} worker panicked at {path:?}"));
+            true
+        }
+        _ => true,
     }
 }
 

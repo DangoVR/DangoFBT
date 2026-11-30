@@ -554,6 +554,7 @@ export function BehaviorSettings(props: SettingsFormProps & { onPreviewResetSoun
   const t = props.store.t;
   const bvhDraft = signal<string | null>(null);
   const errorDetailsOpen = signal(false);
+  const errorReportingConfigured = () => props.settings?.errorReportingConfigured?.() === true;
   const bvhValue = () => bvhDraft() ?? form.value("bvhDirectory") ?? "";
   let prevVolume = untracked(() => form.value("resetVolumePercent"));
   effect(() => {
@@ -719,41 +720,58 @@ export function BehaviorSettings(props: SettingsFormProps & { onPreviewResetSoun
         </SettingsField>
       </SettingsGroup>
       <SettingsGroup title={t("settings-interface-behavior-privacy_group")}>
-        <SettingSwitch
-          form={form}
-          name="errorReportingConsent"
-          defaultValue={false}
-          label={t("settings-interface-behavior-error_tracking-label")}
-          description={t("settings-interface-behavior-error_tracking-summary")}
-        />
-        <View class="border-t border-border/60 px-1 py-1.5">
-          <Collapsible
-            open={errorDetailsOpen()}
-            onOpenChange={({ open }) => errorDetailsOpen.set(open)}
-            label={t("settings-interface-behavior-error_tracking-details")}
-          >
-            <RichLocalizedText
-              class="text-(length:--type-xs) leading-relaxed text-foreground"
-              spans={props.store.tRich("settings-interface-behavior-error_tracking-no_personal_data")}
-            />
-            <Text class="text-(length:--type-xs) font-medium text-muted-foreground">
-              {t("settings-interface-behavior-error_tracking-collects")}
-            </Text>
-            <View class="gap-1.5 pl-1">
-              <Each of={ERROR_TRACKING_ITEMS} key={(key) => key}>
-                {(key) => (
-                  <View class="flex-row items-center gap-2">
-                    <View class="size-1.5 shrink-0 rounded-full bg-muted-foreground" />
-                    <Text class="min-w-0 flex-1 text-(length:--type-xs) text-muted-foreground">{t(key())}</Text>
-                  </View>
-                )}
-              </Each>
-            </View>
-            <Text class="text-(length:--type-xs) leading-relaxed text-muted-foreground">
-              {t("settings-interface-behavior-error_tracking-footer")}
-            </Text>
-          </Collapsible>
-        </View>
+        <If
+          when={errorReportingConfigured()}
+          else={(
+            <SettingsField
+              disabled={true}
+              label={t("settings-interface-behavior-error_tracking-label")}
+              description={t("settings-interface-behavior-error_tracking-unconfigured")}
+            >
+              <Switch
+                accessibilityLabel={t("settings-interface-behavior-error_tracking-label")}
+                checked={false}
+                disabled={true}
+              />
+            </SettingsField>
+          )}
+        >
+          <SettingSwitch
+            form={form}
+            name="errorReportingConsent"
+            defaultValue={false}
+            label={t("settings-interface-behavior-error_tracking-label")}
+            description={t("settings-interface-behavior-error_tracking-summary")}
+          />
+          <View class="border-t border-border/60 px-1 py-1.5">
+            <Collapsible
+              open={errorDetailsOpen()}
+              onOpenChange={({ open }) => errorDetailsOpen.set(open)}
+              label={t("settings-interface-behavior-error_tracking-details")}
+            >
+              <RichLocalizedText
+                class="text-(length:--type-xs) leading-relaxed text-foreground"
+                spans={props.store.tRich("settings-interface-behavior-error_tracking-no_personal_data")}
+              />
+              <Text class="text-(length:--type-xs) font-medium text-muted-foreground">
+                {t("settings-interface-behavior-error_tracking-collects")}
+              </Text>
+              <View class="gap-1.5 pl-1">
+                <Each of={ERROR_TRACKING_ITEMS} key={(key) => key}>
+                  {(key) => (
+                    <View class="flex-row items-center gap-2">
+                      <View class="size-1.5 shrink-0 rounded-full bg-muted-foreground" />
+                      <Text class="min-w-0 flex-1 text-(length:--type-xs) text-muted-foreground">{t(key())}</Text>
+                    </View>
+                  )}
+                </Each>
+              </View>
+              <Text class="text-(length:--type-xs) leading-relaxed text-muted-foreground">
+                {t("settings-interface-behavior-error_tracking-footer")}
+              </Text>
+            </Collapsible>
+          </View>
+        </If>
       </SettingsGroup>
       <SettingsError message={form.error()} />
     </View>

@@ -22,6 +22,7 @@ use slimevr_protocol::vmc::{
 use slimevr_state::{BridgeTopology, OscBridgeMode};
 
 use crate::runtime::{Control, DiscoveredOscQueryTarget};
+use crate::server_logs::ServerLogBuffer;
 use crate::udp_server::transient;
 use crate::{EngineHandle, IngressError, IngressPort, TopologyUpdate};
 
@@ -113,6 +114,10 @@ impl HttpConnection<'_> {
 
     pub(super) fn local_addr(&self) -> io::Result<SocketAddr> {
         self.stream.get_ref().local_addr()
+    }
+
+    pub(super) fn peer_addr(&self) -> io::Result<SocketAddr> {
+        self.stream.get_ref().peer_addr()
     }
 
     pub(super) fn read_request<'a>(
@@ -312,18 +317,19 @@ impl VrchatOscSharedState {
         self.effective_output().map(|(addr, _)| addr)
     }
 
+    /// Upserts a discovered target and returns `true` when it is newly added.
     pub(super) fn upsert_discovered_target(
         &self,
         id: String,
         name: String,
         addr: SocketAddr,
         now_ms: u64,
-    ) {
+    ) -> bool {
         let mut discovered = self
             .discovered
             .lock()
             .expect("vrc osc discovered lock poisoned");
-        if let Some(existing) = discovered
+        let is_new = if let Some(existing) = discovered
             .targets
             .iter_mut()
             .find(|target| target.id.eq_ignore_ascii_case(&id))
@@ -331,6 +337,7 @@ impl VrchatOscSharedState {
             existing.name = name;
             existing.addr = addr;
             existing.last_seen_ms = now_ms;
+            false
         } else {
             discovered.targets.push(DiscoveredTarget {
                 id,
@@ -341,8 +348,10 @@ impl VrchatOscSharedState {
             discovered
                 .targets
                 .sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.id.cmp(&b.id)));
-        }
+            true
+        };
         Self::ensure_valid_selection(&mut discovered);
+        is_new
     }
 
     pub(super) fn remove_discovered_target(&self, id: &str) {
@@ -1161,7 +1170,10 @@ pub(super) struct RecordingSink {
     active: bool,
 }
 
-pub(super) struct RecordingWorker(Arc<RecordingQueue>);
+pub(super) struct RecordingWorker {
+    queue: Arc<RecordingQueue>,
+    logs: Arc<ServerLogBuffer>,
+}
 
 struct RecordingQueue {
     pending: Mutex<RecordingPending>,
@@ -1181,7 +1193,7 @@ enum RecordingControl {
     Overflow,
 }
 
-pub(super) fn recording_queue() -> (RecordingSink, RecordingWorker) {
+pub(super) fn recording_queue(logs: Arc<ServerLogBuffer>) -> (RecordingSink, RecordingWorker) {
     let queue = Arc::new(RecordingQueue {
         pending: Mutex::new(RecordingPending {
             frames: VecDeque::with_capacity(MAX_RECORDING_FRAMES),
@@ -1196,7 +1208,7 @@ pub(super) fn recording_queue() -> (RecordingSink, RecordingWorker) {
             queue: Arc::clone(&queue),
             active: false,
         },
-        RecordingWorker(queue),
+        RecordingWorker { queue, logs },
     )
 }
 
@@ -1253,9 +1265,9 @@ impl RecordingWorker {
         let mut reader = RecordingFile::default();
         let mut frames_read = 0;
         loop {
-            let mut pending = self.0.pending.lock().expect("recording lock poisoned");
+            let mut pending = self.queue.pending.lock().expect("recording lock poisoned");
             while pending.frames.is_empty() && pending.controls.is_empty() && !pending.closed {
-                pending = self.0.ready.wait(pending).expect("recording lock poisoned");
+                pending = self.queue.ready.wait(pending).expect("recording lock poisoned");
             }
             if pending
                 .controls
@@ -1267,7 +1279,7 @@ impl RecordingWorker {
                     .pop_front()
                     .expect("control at the current frame boundary");
                 drop(pending);
-                reader.apply(control);
+                reader.apply(control, &self.logs);
             } else if let Some(frame) = pending.frames.pop_front() {
                 frames_read += 1;
                 drop(pending);
@@ -1284,6 +1296,7 @@ impl RecordingWorker {
 #[derive(Default)]
 struct RecordingFile {
     writer: Option<BvhWriter<BufWriter<File>>>,
+    active_path: Option<PathBuf>,
     error: Option<io::Error>,
 }
 
@@ -1303,26 +1316,52 @@ fn resolve_bvh_output_path(path: &Path) -> PathBuf {
 }
 
 impl RecordingFile {
-    fn apply(&mut self, control: RecordingControl) {
+    fn apply(&mut self, control: RecordingControl, logs: &ServerLogBuffer) {
         self.finish();
         match control {
             RecordingControl::Start(path, proportions) => {
                 let output_path = resolve_bvh_output_path(&path);
-                match File::create(output_path)
+                match File::create(&output_path)
                     .and_then(|file| BvhWriter::new(BufWriter::new(file), &proportions))
                 {
-                    Ok(writer) => self.writer = Some(writer),
+                    Ok(writer) => {
+                        logs.info(
+                            "bvh",
+                            format!("Started BVH recording to {}", output_path.display()),
+                        );
+                        self.active_path = Some(output_path);
+                        self.writer = Some(writer);
+                    }
                     Err(error) => {
+                        logs.error(
+                            "bvh",
+                            format!(
+                                "Failed to start BVH recording at {}: {error}",
+                                output_path.display()
+                            ),
+                        );
                         self.error.get_or_insert(error);
                     }
                 }
             }
             RecordingControl::Overflow => {
+                self.active_path = None;
+                logs.warn(
+                    "bvh",
+                    "Stopped BVH recording early: writer buffer overflowed",
+                );
                 self.error.get_or_insert_with(|| {
                     io::Error::other("BVH writer could not keep up with the solver")
                 });
             }
-            RecordingControl::Stop => {}
+            RecordingControl::Stop => {
+                if let Some(path) = self.active_path.take() {
+                    logs.info(
+                        "bvh",
+                        format!("Stopped BVH recording ({})", path.display()),
+                    );
+                }
+            }
         }
     }
 
@@ -1401,6 +1440,9 @@ pub(super) fn run_desktop_ipc<S: Read + Write>(
     while !control.is_stopping() {
         match accept() {
             Ok(stream) => {
+                control
+                    .logs()
+                    .info("desktop-ipc", "Desktop IPC client connected");
                 let mut driver = crate::solarxr_rpc::DriverPeer::new(driver_ingress.clone());
                 let mut output = Vec::new();
                 let enabled = engine.persistent_snapshot().settings().driver_enabled();
@@ -1432,7 +1474,17 @@ pub(super) fn run_desktop_ipc<S: Read + Write>(
             if keep {
                 idx += 1;
             } else {
-                clients.remove(idx);
+                let removed = clients.remove(idx);
+                if let Some(driver_name) = removed.driver.driver_name() {
+                    control.logs().info(
+                        "desktop-ipc",
+                        format!("Desktop IPC client disconnected ({driver_name})"),
+                    );
+                } else {
+                    control
+                        .logs()
+                        .info("desktop-ipc", "Desktop IPC client disconnected");
+                }
             }
         }
         thread::sleep(IPC_POLL);
@@ -1680,10 +1732,11 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
 
         let mut file = RecordingFile::default();
-        file.apply(RecordingControl::Start(
-            dir.clone(),
-            SkeletonProportions::default(),
-        ));
+        let logs = ServerLogBuffer::default();
+        file.apply(
+            RecordingControl::Start(dir.clone(), SkeletonProportions::default()),
+            &logs,
+        );
         assert!(file.error.is_none());
         let frame = PoseFrame {
             sequence: 1,

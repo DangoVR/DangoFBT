@@ -832,6 +832,13 @@ const CHECKLIST_NAMES: [&str; 15] = [
     "FIRMWARE_UPDATE",
 ];
 
+fn configured_sentry_dsn() -> Option<String> {
+    std::env::var("SLIMEVR_SENTRY_DSN")
+        .ok()
+        .map(|raw| raw.trim().to_owned())
+        .filter(|dsn| !dsn.is_empty())
+}
+
 fn wire_object<const N: usize>(fields: [(&str, JsonValue); N]) -> JsonValue {
     JsonValue::Object(fields.into_iter().map(|(key, value)| (key.to_owned(), value)).collect())
 }
@@ -1576,13 +1583,15 @@ impl SlimeEngineSession {
     pub fn get_engine_settings(&self) -> JsonValue {
         let mut settings = self.config.list_settings_profiles();
         let mut user = self.config.list_user_profiles();
+        let sentry_configured = configured_sentry_dsn().is_some();
         let snapshot = match self.config_snapshot() {
             Ok(snapshot) => snapshot,
             Err(error) => return json!({
                 "values": {}, "profiles": { "settings": settings, "user": user },
                 "mutedChecklist": [], "shortcuts": [], "routing": null,
                 "driverBindings": "unavailable", "vmcAvatar": null,
-                "vrcOscStatus": null, "vmcStatus": null, "error": error,
+                "vrcOscStatus": null, "vmcStatus": null,
+                "errorReportingConfigured": sentry_configured, "error": error,
             }),
         };
         include_active(&mut settings, &snapshot.global().selected_settings_profile);
@@ -1736,6 +1745,7 @@ impl SlimeEngineSession {
             ("vmcAvatar", vmc_avatar.into()),
             ("vrcOscStatus", vrc_osc_status),
             ("vmcStatus", vmc_status),
+            ("errorReportingConfigured", JsonValue::Bool(sentry_configured)),
         ])
     }
 
@@ -2021,6 +2031,8 @@ impl SlimeEngineSession {
             self.discord.set_activity(None);
             return;
         }
+        let logs = self.overview.borrow().bridge.engine().map(|e| e.log_buffer());
+        self.discord.set_log_buffer(logs);
         let text = activity.unwrap_or_default();
         self.discord.set_activity(Some(DiscordActivity {
             state_text: text,
@@ -2844,6 +2856,8 @@ impl SlimeEngineSession {
         let preferences = load_preferences(&config);
         let ui = UiState::from_preferences(&preferences);
         bridge.set_rate(overview_rate(ui.fast_mode, true));
+        let discord = DiscordPresenceClient::default();
+        discord.set_log_buffer(bridge.engine().map(|e| e.log_buffer()));
         let overview = Rc::new(RefCell::new(OverviewListeners::new(bridge)));
         ACTIVE_OVERVIEW.with(|slot| {
             *slot.borrow_mut() = Rc::downgrade(&overview);
@@ -2854,7 +2868,7 @@ impl SlimeEngineSession {
             ui,
             config,
             serial: SerialConsoleManager::default(),
-            discord: DiscordPresenceClient::default(),
+            discord,
             gamepad: Mutex::new(GamepadPoller::new()),
             cleared_external_logs: RefCell::default(),
             preferences,
@@ -3435,6 +3449,7 @@ mod tests {
 
         // Error reporting consent + VMC / OSCQuery status exposure
         let initial_settings = session.get_engine_settings();
+        assert_eq!(initial_settings["errorReportingConfigured"], json!(false));
         assert_eq!(initial_settings["values"]["errorReportingConsent"], json!(false));
         assert!(initial_settings["vmcStatus"].is_object());
         assert!(initial_settings["vrcOscStatus"]["discoveredTargets"].is_array());
