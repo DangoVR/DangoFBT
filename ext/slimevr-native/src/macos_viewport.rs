@@ -43,7 +43,10 @@ const STANDING_HEIGHT: f32 = SkeletonProportions::DEFAULT_HEIGHT.0 / 0.936;
 
 /// Registers the native 3D viewport with NSH's macOS backend.
 pub fn register(components: &Components) {
-    components.register(crate::VIEWPORT_COMPONENT, Rc::new(|cx| Box::new(MacViewportComponent::new(cx))));
+    components.register(
+        crate::VIEWPORT_COMPONENT,
+        Rc::new(|cx| Box::new(MacViewportComponent::new(cx))),
+    );
 }
 
 struct MacViewportComponent {
@@ -62,14 +65,19 @@ impl MacViewportComponent {
             pan_drag: Cell::new(None),
         });
         // SAFETY: Invoke the superclass's designated initializer on the allocated NSView subclass.
-        let view: Retained<ViewportView> = unsafe { msg_send![super(view), initWithFrame: NSRect::ZERO] };
+        let view: Retained<ViewportView> =
+            unsafe { msg_send![super(view), initWithFrame: NSRect::ZERO] };
         view.setWantsLayer(true);
         view.setLayerContentsRedrawPolicy(NSViewLayerContentsRedrawPolicy::DuringViewResize);
         // SAFETY: The target implements slimevrViewportTick:, taking one NSTimer argument.
         // The timer is installed only on the main run loop and invalidated there on drop.
         let timer = unsafe {
             let timer = NSTimer::timerWithTimeInterval_target_selector_userInfo_repeats(
-                FRAME_INTERVAL.as_secs_f64(), &view, sel!(slimevrViewportTick:), None, true,
+                FRAME_INTERVAL.as_secs_f64(),
+                &view,
+                sel!(slimevrViewportTick:),
+                None,
+                true,
             );
             NSRunLoop::mainRunLoop().addTimer_forMode(&timer, NSRunLoopCommonModes);
             timer
@@ -119,10 +127,13 @@ define_class!(
     impl ViewportView {
         #[unsafe(method(slimevrViewportTick:))]
         fn tick(&self, _timer: &NSTimer) {
-            if !self.isHiddenOrHasHiddenAncestor()
-                && self.window().is_some_and(|window| window.isVisible())
-                && self.ivars().state.borrow_mut().poll_needs_display()
-            {
+            let visible = !self.isHiddenOrHasHiddenAncestor()
+                && self.window().is_some_and(|window| window.isVisible());
+            if !visible {
+                self.ivars().state.borrow_mut().release_transient_targets();
+                return;
+            }
+            if self.ivars().state.borrow_mut().poll_needs_display() {
                 self.setNeedsDisplay(true);
             }
         }
@@ -380,14 +391,18 @@ impl MacViewportState {
         if self.gpu.is_some() || self.gpu_failed {
             return;
         }
-        if !self.gpu_ready.swap(false, std::sync::atomic::Ordering::Acquire) {
+        if !self
+            .gpu_ready
+            .swap(false, std::sync::atomic::Ordering::Acquire)
+        {
             return;
         }
         let flag = std::sync::Arc::clone(&self.gpu_ready);
         if let Some(result) = GpuViewportRenderer::try_new_shared_nonblocking(move || {
             flag.store(true, std::sync::atomic::Ordering::Release);
         }) {
-            self.gpu_ready.store(true, std::sync::atomic::Ordering::Release);
+            self.gpu_ready
+                .store(true, std::sync::atomic::Ordering::Release);
             match result {
                 Ok(gpu) => {
                     self.gpu = Some(gpu);
@@ -403,7 +418,11 @@ impl MacViewportState {
 
     fn poll_needs_display(&mut self) -> bool {
         self.ensure_gpu();
-        if self.gpu.as_ref().is_some_and(GpuViewportRenderer::has_pending_readback) {
+        if self
+            .gpu
+            .as_ref()
+            .is_some_and(GpuViewportRenderer::has_pending_readback)
+        {
             return true;
         }
         if self.paused {
@@ -421,7 +440,9 @@ impl MacViewportState {
                 if (height - self.standing_height).abs() > 1e-3 {
                     return true;
                 }
-                let prev = self.generation.and_then(|id| self.presenter.staged_pose(id));
+                let prev = self
+                    .generation
+                    .and_then(|id| self.presenter.staged_pose(id));
                 engine.with_latest_pose(|frame| match (prev, frame) {
                     (None, None) | (Some(_), None) => false,
                     (Some(p), Some(n)) => !p.visually_matches_bones(&n.bones),
@@ -432,12 +453,25 @@ impl MacViewportState {
         }
     }
 
+    fn release_transient_targets(&mut self) {
+        self.bitmap = None;
+        self.frame = RgbaFrame::default();
+        if let Some(gpu) = &mut self.gpu {
+            gpu.release_targets();
+        }
+        self.dirty = true;
+    }
+
     fn set_prop(&mut self, name: &str, value: Option<&Value>) -> bool {
         let text = value.and_then(Value::as_str);
         let mut preferences = self.presenter.preferences();
         match name {
             "scene" => {
-                let scene = if text == Some("imu") { Scene::Imu } else { Scene::Skeleton };
+                let scene = if text == Some("imu") {
+                    Scene::Imu
+                } else {
+                    Scene::Skeleton
+                };
                 if self.scene == scene {
                     return false;
                 }
@@ -484,9 +518,7 @@ impl MacViewportState {
                 let changed = std::mem::replace(&mut self.paused, paused) != paused;
                 if paused {
                     self.camera_settling = false;
-                    if let Some(gpu) = &mut self.gpu {
-                        gpu.release_targets();
-                    }
+                    self.release_transient_targets();
                 } else if changed {
                     self.dirty = true;
                 }
@@ -521,7 +553,9 @@ impl MacViewportState {
                 true
             }
             "setPreset" => {
-                let text = args.as_str().or_else(|| args.get("preset").and_then(Value::as_str));
+                let text = args
+                    .as_str()
+                    .or_else(|| args.get("preset").and_then(Value::as_str));
                 parse_preset(text).is_some_and(|preset| self.set_preset(preset))
             }
             _ => false,
@@ -585,7 +619,10 @@ impl MacViewportState {
             }
         };
         let now = Instant::now();
-        let elapsed = self.last_tick.replace(now).map_or(FRAME_INTERVAL, |last| now - last);
+        let elapsed = self
+            .last_tick
+            .replace(now)
+            .map_or(FRAME_INTERVAL, |last| now - last);
         if !self.paused {
             if let Some(engine) = try_shared_engine_handle() {
                 if self.scene == Scene::Skeleton
@@ -639,7 +676,9 @@ impl MacViewportState {
                         }
                         has_new_frame = self.frame.width != 0 && self.frame.height != 0;
                     }
-                    Ok(ReadbackPoll::Pending | ReadbackPoll::Idle | ReadbackPoll::DiscardedStale) => {}
+                    Ok(
+                        ReadbackPoll::Pending | ReadbackPoll::Idle | ReadbackPoll::DiscardedStale,
+                    ) => {}
                     Err(_) => {
                         self.gpu = None;
                         self.gpu_failed = true;
@@ -649,7 +688,10 @@ impl MacViewportState {
             }
             let imu_telemetry = if self.dirty
                 && self.scene == Scene::Imu
-                && self.gpu.as_ref().is_some_and(|gpu| !gpu.has_pending_readback())
+                && self
+                    .gpu
+                    .as_ref()
+                    .is_some_and(|gpu| !gpu.has_pending_readback())
             {
                 Some(self.imu_telemetry())
             } else {
@@ -670,7 +712,8 @@ impl MacViewportState {
                             )
                         }
                         Scene::Imu => {
-                            let telemetry = imu_telemetry.as_ref().expect("precomputed IMU telemetry");
+                            let telemetry =
+                                imu_telemetry.as_ref().expect("precomputed IMU telemetry");
                             gpu.submit_imu_rgba(
                                 telemetry,
                                 telemetry.model_kind,
@@ -709,7 +752,14 @@ impl MacViewportState {
             }
             Scene::Imu => {
                 let telemetry = self.imu_telemetry();
-                render_imu_preview(&telemetry, &self.camera, target, &mut self.frame, &mut self.imu_grid, &mut self.imu_lines);
+                render_imu_preview(
+                    &telemetry,
+                    &self.camera,
+                    target,
+                    &mut self.frame,
+                    &mut self.imu_grid,
+                    &mut self.imu_lines,
+                );
             }
         }
         self.dirty = self.frame.width == 0 || self.frame.height == 0;
@@ -717,14 +767,17 @@ impl MacViewportState {
     }
 
     fn refresh_imu(&mut self, engine: &EngineHandle) -> bool {
-        let Some(key) = self.tracker else { return false };
+        let Some(key) = self.tracker else {
+            return false;
+        };
         let overview = engine.overview_snapshot();
         if let Some(row) = overview.trackers.iter().find(|row| row.key == key) {
             let detected = detect_imu_model(
                 row.hardware.as_deref().map(|hw| hw.board_type),
                 &row.identity,
             );
-            let model_changed = std::mem::replace(&mut self.detected_imu_model, detected) != detected;
+            let model_changed =
+                std::mem::replace(&mut self.detected_imu_model, detected) != detected;
             let rotation = row.rotation_xyzw.or_else(|| {
                 row.rotation_deg.map(|euler_deg| {
                     let [x, y, z] = euler_deg.map(f32::to_radians);
@@ -737,7 +790,9 @@ impl MacViewportState {
                     accel_mps2: row.accel_mps2.unwrap_or([0.0; 3]),
                     mag_ut: row.mag_ut,
                 };
-                let sample_changed = !self.imu_sample.is_some_and(|prev| prev.visually_matches(next));
+                let sample_changed = !self
+                    .imu_sample
+                    .is_some_and(|prev| prev.visually_matches(next));
                 if sample_changed {
                     self.imu_sample = Some(next);
                 }
@@ -752,12 +807,27 @@ impl MacViewportState {
             }
         }
         self.imu_batch.clear();
-        engine.read_telemetry_ring(&TelemetryTopic::TrackerImu(key), &mut self.imu_cursor, &mut self.imu_batch);
-        let Some(TelemetrySample::Imu { accel, euler_deg, .. }) = self.imu_batch.last() else { return false };
+        engine.read_telemetry_ring(
+            &TelemetryTopic::TrackerImu(key),
+            &mut self.imu_cursor,
+            &mut self.imu_batch,
+        );
+        let Some(TelemetrySample::Imu {
+            accel, euler_deg, ..
+        }) = self.imu_batch.last()
+        else {
+            return false;
+        };
         let [x, y, z] = euler_deg.map(f32::to_radians);
         let rotation = Rotation::<SensorSpace, WorldSpace>::from_euler_yxz(x, y, z);
-        let next = ImuSample { rotation_xyzw: rotation.xyzw(), accel_mps2: *accel, mag_ut: None };
-        let changed = !self.imu_sample.is_some_and(|prev| prev.visually_matches(next));
+        let next = ImuSample {
+            rotation_xyzw: rotation.xyzw(),
+            accel_mps2: *accel,
+            mag_ut: None,
+        };
+        let changed = !self
+            .imu_sample
+            .is_some_and(|prev| prev.visually_matches(next));
         if changed {
             self.imu_sample = Some(next);
             self.dirty = true;
@@ -781,13 +851,21 @@ impl MacViewportState {
 
 impl MacViewportState {
     fn upload_bitmap(&mut self) {
-        let RgbaFrame { width, height, pixels } = &self.frame;
+        let RgbaFrame {
+            width,
+            height,
+            pixels,
+        } = &self.frame;
         let (width, height) = (*width as isize, *height as isize);
         if width == 0 || height == 0 {
             self.bitmap = None;
             return;
         }
-        if !self.bitmap.as_ref().is_some_and(|bitmap| (bitmap.pixelsWide(), bitmap.pixelsHigh()) == (width, height)) {
+        if !self
+            .bitmap
+            .as_ref()
+            .is_some_and(|bitmap| (bitmap.pixelsWide(), bitmap.pixelsHigh()) == (width, height))
+        {
             // SAFETY: Null planes ask AppKit to own the storage. The dimensions and strides
             // describe a tightly packed straight RGBA8 bitmap.
             self.bitmap = unsafe {
@@ -837,14 +915,18 @@ fn parse_preset(value: Option<&str>) -> Option<CameraPreset> {
 
 fn parse_tracker_key(value: &str) -> Option<TrackerKey> {
     let (slot, generation) = value.split_once(':')?;
-    Some(TrackerKey { slot: slot.parse().ok()?, generation: generation.parse().ok()? })
+    Some(TrackerKey {
+        slot: slot.parse().ok()?,
+        generation: generation.parse().ok()?,
+    })
 }
 
 fn t_pose() -> StagedSkeletonPose {
     let proportions = SkeletonProportions::DEFAULT;
     let mut bones = [BoneState::DEFAULT; BONE_COUNT];
     let left = Rotation::<WorldSpace, WorldSpace>::from_axis_angle(
-        Vector::new(0.0, 0.0, 1.0), -std::f32::consts::FRAC_PI_2,
+        Vector::new(0.0, 0.0, 1.0),
+        -std::f32::consts::FRAC_PI_2,
     );
     let right = left.inverse();
     let arm_turn = |bone: Bone| match bone.region() {
@@ -853,9 +935,12 @@ fn t_pose() -> StagedSkeletonPose {
         _ => Rotation::IDENTITY,
     };
     for bone in Bone::ALL {
-        let head = bone.parent().map_or(Point::new(0.0, proportions.eye_height().0, 0.0), |parent| {
-            bones[parent.index()].tail + arm_turn(parent).rotate_vector(proportions.head_offset(bone).into_space())
-        });
+        let head =
+            bone.parent()
+                .map_or(Point::new(0.0, proportions.eye_height().0, 0.0), |parent| {
+                    bones[parent.index()].tail
+                        + arm_turn(parent).rotate_vector(proportions.head_offset(bone).into_space())
+                });
         let direction = arm_turn(bone).rotate_vector(proportions.tail_offset(bone).into_space());
         let orientation = Rotation::from_two_vectors(Vector::new(0.0, -1.0, 0.0), direction);
         bones[bone.index()] = BoneState::new(head, head + direction, orientation);
@@ -890,11 +975,15 @@ fn render_imu_preview(
     let projection = view.map(|column| transform(&lens, column));
     let mut stroke = |matrix: &_, start: [f32; 3], end: [f32; 3], color: [u8; 4]| {
         let [a, b] = [start, end].map(|[x, y, z]| transform(matrix, [x, y, z, 1.0]));
-        let Some([lo, hi]) = clip_line(a, b) else { return };
+        let Some([lo, hi]) = clip_line(a, b) else {
+            return;
+        };
         let [start, end] = [lo, hi].map(|t| {
             let [x, y, _, w] = std::array::from_fn(|i| a[i] + t * (b[i] - a[i]));
-            [(1.0 + x / w) * (width - 1) as f32 * 0.5,
-             (1.0 - y / w) * (height - 1) as f32 * 0.5]
+            [
+                (1.0 + x / w) * (width - 1) as f32 * 0.5,
+                (1.0 - y / w) * (height - 1) as f32 * 0.5,
+            ]
         });
         let [dx, dy] = [end[0] - start[0], end[1] - start[1]];
         let steps = dx.abs().max(dy.abs()).ceil().max(1.0) as usize;
@@ -910,18 +999,44 @@ fn render_imu_preview(
         build_imu_grid_into(grid);
     }
     for [start, end] in grid.as_chunks::<2>().0 {
-        stroke(&projection, start.position, end.position, line_color(start.color));
+        stroke(
+            &projection,
+            start.position,
+            end.position,
+            line_color(start.color),
+        );
     }
 
     // Retain the selected case's proportions and orientation in the wireframe fallback.
     let (low, high, color) = match telemetry.model_kind {
-        ImuModelKind::OfficialTracker => ([-0.37, -0.11, -0.26], [0.37, 0.13, 0.23], [154, 32, 255, 255]),
-        ImuModelKind::Extension => ([-0.16, -0.045, -0.18], [0.16, 0.043, 0.18], [154, 32, 255, 255]),
-        ImuModelKind::Butterfly => ([-0.086, -0.022, -0.137], [0.344, 0.022, 0.137], [217, 1, 231, 255]),
+        ImuModelKind::OfficialTracker => (
+            [-0.37, -0.11, -0.26],
+            [0.37, 0.13, 0.23],
+            [154, 32, 255, 255],
+        ),
+        ImuModelKind::Extension => (
+            [-0.16, -0.045, -0.18],
+            [0.16, 0.043, 0.18],
+            [154, 32, 255, 255],
+        ),
+        ImuModelKind::Butterfly => (
+            [-0.086, -0.022, -0.137],
+            [0.344, 0.022, 0.137],
+            [217, 1, 231, 255],
+        ),
     };
-    let model = telemetry.model_instance().model_matrix.map(|column| transform(&projection, column));
+    let model = telemetry
+        .model_instance()
+        .model_matrix
+        .map(|column| transform(&projection, column));
     let corners: [[f32; 3]; 8] = std::array::from_fn(|i| {
-        std::array::from_fn(|axis| if i & (1 << axis) == 0 { low[axis] } else { high[axis] })
+        std::array::from_fn(|axis| {
+            if i & (1 << axis) == 0 {
+                low[axis]
+            } else {
+                high[axis]
+            }
+        })
     });
     for (i, &start) in corners.iter().enumerate() {
         for bit in [1, 2, 4] {
@@ -932,28 +1047,45 @@ fn render_imu_preview(
     }
     build_imu_lines_into(telemetry, lines);
     for [start, end] in lines.as_chunks::<2>().0 {
-        stroke(&projection, start.position, end.position, line_color(start.color));
+        stroke(
+            &projection,
+            start.position,
+            end.position,
+            line_color(start.color),
+        );
     }
 }
 
 fn transform(matrix: &[[f32; 4]; 4], [x, y, z, w]: [f32; 4]) -> [f32; 4] {
-    std::array::from_fn(|i| matrix[0][i] * x + matrix[1][i] * y + matrix[2][i] * z + matrix[3][i] * w)
+    std::array::from_fn(|i| {
+        matrix[0][i] * x + matrix[1][i] * y + matrix[2][i] * z + matrix[3][i] * w
+    })
 }
 
 fn clip_line(a: [f32; 4], b: [f32; 4]) -> Option<[f32; 2]> {
     let planes = |[x, y, z, w]: [f32; 4]| [w + x, w - x, w + y, w - y, z, w - z];
     let (mut lo, mut hi) = (0.0_f32, 1.0_f32);
     for (a, b) in planes(a).into_iter().zip(planes(b)) {
-        if a < 0.0 && b < 0.0 { return None; }
-        if a < 0.0 { lo = lo.max(a / (a - b)); }
-        if b < 0.0 { hi = hi.min(a / (a - b)); }
+        if a < 0.0 && b < 0.0 {
+            return None;
+        }
+        if a < 0.0 {
+            lo = lo.max(a / (a - b));
+        }
+        if b < 0.0 {
+            hi = hi.min(a / (a - b));
+        }
     }
     (lo <= hi).then_some([lo, hi])
 }
 
 fn line_color([r, g, b, a]: [f32; 4]) -> [u8; 4] {
     let [r, g, b] = [r, g, b].map(|linear| {
-        let srgb = if linear <= 0.003_130_8 { 12.92 * linear } else { 1.055 * linear.powf(1.0 / 2.4) - 0.055 };
+        let srgb = if linear <= 0.003_130_8 {
+            12.92 * linear
+        } else {
+            1.055 * linear.powf(1.0 / 2.4) - 0.055
+        };
         (255.0 * srgb).round() as u8
     });
     [r, g, b, (255.0 * a).round() as u8]

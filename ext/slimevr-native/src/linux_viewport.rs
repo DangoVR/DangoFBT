@@ -9,17 +9,27 @@ use std::time::{Duration, Instant};
 
 use nsh_platform_linux::{ComponentContext, Components, NativeComponent, gtk4 as gtk};
 use serde_json::{Value, json};
-use slimevr_domain::{BONE_COUNT, Bone, BoneRegion, BoneState, HardwareTrackerId, Point, Rotation, SensorSpace, SkeletonProportions, TrackerIdentity, TrackerKey, Vector, WorldSpace};
+use slimevr_domain::{
+    BONE_COUNT, Bone, BoneRegion, BoneState, HardwareTrackerId, Point, Rotation, SensorSpace,
+    SkeletonProportions, TrackerIdentity, TrackerKey, Vector, WorldSpace,
+};
 use slimevr_host::{EngineHandle, TelemetrySample, TelemetryTopic};
 use slimevr_viewport::camera::OrbitCamera;
 use slimevr_viewport::frame::{RgbaFrame, ViewportTargetSpec, render_skeleton_preview_rgba_into};
 use slimevr_viewport::gpu_renderer::{GpuViewportRenderer, ReadbackPoll};
-use slimevr_viewport::imu_scene::{ImuTelemetryView, build_imu_grid_into, build_imu_lines_into, imu_view_projection_matrix};
-use slimevr_viewport::skeleton_scene::{LineSegmentVertex, RigidPartInstance, build_skeleton_instances_into};
+use slimevr_viewport::imu_scene::{
+    ImuTelemetryView, build_imu_grid_into, build_imu_lines_into, imu_view_projection_matrix,
+};
+use slimevr_viewport::skeleton_scene::{
+    LineSegmentVertex, RigidPartInstance, build_skeleton_instances_into,
+};
 use slimevr_viewport::{CameraPreset, ImuModelKind, SkeletonStyle, StagedSkeletonPose};
 
 use gtk::glib::{self, ControlFlow, Propagation};
-use gtk::prelude::{AccessibleExtManual, BoxExt, Cast, EventControllerExt, GestureDragExt, GestureExt, GestureSingleExt, ObjectExt, WidgetExt};
+use gtk::prelude::{
+    AccessibleExtManual, BoxExt, Cast, EventControllerExt, GestureDragExt, GestureExt,
+    GestureSingleExt, ObjectExt, WidgetExt,
+};
 
 use crate::runtime_singleton::try_shared_engine_handle;
 use crate::viewport_presenter::{Generation, ViewportPresenter, preview_target_spec};
@@ -81,7 +91,10 @@ impl PixelPool {
 
 /// Registers the native GTK software viewport for NSH surfaces.
 pub fn register(components: &Components) {
-    components.register(crate::VIEWPORT_COMPONENT, Rc::new(|cx| Box::new(SlimeViewportComponent::new(cx))));
+    components.register(
+        crate::VIEWPORT_COMPONENT,
+        Rc::new(|cx| Box::new(SlimeViewportComponent::new(cx))),
+    );
 }
 
 struct SlimeViewportComponent {
@@ -129,7 +142,9 @@ impl SlimeViewportComponent {
             let weak_state = weak_state.clone();
             let picture = weak_picture;
             root.connect_map(move |_| {
-                let Some(state) = weak_state.upgrade() else { return };
+                let Some(state) = weak_state.upgrade() else {
+                    return;
+                };
                 state.borrow_mut().map();
                 if let Some(pic) = picture.upgrade() {
                     present_gtk_frame(&state, &pic, &cx);
@@ -140,7 +155,9 @@ impl SlimeViewportComponent {
                 let mut st = state.borrow_mut();
                 if st.timer.is_none() {
                     st.timer = Some(glib::timeout_add_local(FRAME_INTERVAL, move || {
-                        let (Some(state), Some(picture)) = (weak_state.upgrade(), picture.upgrade()) else {
+                        let (Some(state), Some(picture)) =
+                            (weak_state.upgrade(), picture.upgrade())
+                        else {
                             return ControlFlow::Break;
                         };
                         present_gtk_frame(&state, &picture, &cx);
@@ -172,13 +189,19 @@ impl NativeComponent for SlimeViewportComponent {
         let mut preferences = state.presenter.preferences();
         match name {
             "scene" => {
-                let scene = if text == Some("imu") { Scene::Imu } else { Scene::Skeleton };
+                let scene = if text == Some("imu") {
+                    Scene::Imu
+                } else {
+                    Scene::Skeleton
+                };
                 if state.scene != scene {
                     state.scene = scene;
                     state.reset_camera();
                 }
             }
-            "preset" | "cameraPreset" => state.set_preset(parse_preset(text).unwrap_or(CameraPreset::DesktopSidebar)),
+            "preset" | "cameraPreset" => {
+                state.set_preset(parse_preset(text).unwrap_or(CameraPreset::DesktopSidebar))
+            }
             "style" | "skeletonStyle" | "styleMode" => {
                 preferences.skeleton_style = match text {
                     Some("LineSegments" | "lines") => SkeletonStyle::LineSegments,
@@ -220,9 +243,11 @@ impl NativeComponent for SlimeViewportComponent {
                 let paused = value.and_then(Value::as_bool).unwrap_or(false);
                 let changed = std::mem::replace(&mut state.paused, paused) != paused;
                 if paused {
+                    state.frame = RgbaFrame::default();
                     if let Some(gpu) = &mut state.gpu {
                         gpu.release_targets();
                     }
+                    state.dirty = true;
                 } else if changed {
                     state.dirty = true;
                 }
@@ -246,7 +271,9 @@ impl NativeComponent for SlimeViewportComponent {
         match name {
             "resetCamera" => state.reset_camera(),
             "setPreset" => {
-                let text = args.as_str().or_else(|| args.get("preset").and_then(Value::as_str));
+                let text = args
+                    .as_str()
+                    .or_else(|| args.get("preset").and_then(Value::as_str));
                 if let Some(preset) = parse_preset(text) {
                     state.set_preset(preset);
                 }
@@ -279,7 +306,10 @@ fn parse_preset(value: Option<&str>) -> Option<CameraPreset> {
 
 fn parse_tracker_key(value: &str) -> Option<TrackerKey> {
     let (slot, generation) = value.split_once(':')?;
-    Some(TrackerKey { slot: slot.parse().ok()?, generation: generation.parse().ok()? })
+    Some(TrackerKey {
+        slot: slot.parse().ok()?,
+        generation: generation.parse().ok()?,
+    })
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -355,7 +385,9 @@ fn register_gtk_wake(
 
 fn unregister_gtk_wake(id: u64) {
     GTK_WAKES.with(|wakes| {
-        wakes.borrow_mut().retain(|(entry_id, _, _, _)| *entry_id != id);
+        wakes
+            .borrow_mut()
+            .retain(|(entry_id, _, _, _)| *entry_id != id);
     });
 }
 
@@ -381,7 +413,9 @@ fn present_gtk_frame(
         return;
     }
     let dpi_scale = picture.scale_factor().max(1) as f32;
-    let Some(target) = preview_target_spec(picture.width() as f32, picture.height() as f32, dpi_scale) else {
+    let Some(target) =
+        preview_target_spec(picture.width() as f32, picture.height() as f32, dpi_scale)
+    else {
         return;
     };
     let (texture, advertised_backend) = {
@@ -424,7 +458,7 @@ struct ViewportState {
     scratch: FrameScratch,
     gpu: Option<GpuViewportRenderer>,
     gpu_failed: bool,
-    gpu_ready: Arc< std::sync::atomic::AtomicBool >,
+    gpu_ready: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl ViewportState {
@@ -482,7 +516,10 @@ impl ViewportState {
         if !self.mapped || self.gpu.is_some() || self.gpu_failed {
             return;
         }
-        if !self.gpu_ready.swap(false, std::sync::atomic::Ordering::Acquire) {
+        if !self
+            .gpu_ready
+            .swap(false, std::sync::atomic::Ordering::Acquire)
+        {
             return;
         }
         let flag = Arc::clone(&self.gpu_ready);
@@ -495,7 +532,8 @@ impl ViewportState {
                 });
             }
         }) {
-            self.gpu_ready.store(true, std::sync::atomic::Ordering::Release);
+            self.gpu_ready
+                .store(true, std::sync::atomic::Ordering::Release);
             match result {
                 Ok(gpu) => {
                     self.gpu = Some(gpu);
@@ -602,7 +640,11 @@ impl ViewportState {
         ))
     }
 
-    fn tick(&mut self, target: ViewportTargetSpec, now: Instant) -> Option<gtk::gdk::MemoryTexture> {
+    fn tick(
+        &mut self,
+        target: ViewportTargetSpec,
+        now: Instant,
+    ) -> Option<gtk::gdk::MemoryTexture> {
         self.ensure_gpu();
         let id = match self.generation {
             Some(id) if self.presenter.target(id) == Some(&target) => id,
@@ -616,7 +658,10 @@ impl ViewportState {
             }
         };
         self.generation = Some(id);
-        let elapsed = self.last_tick.replace(now).map_or(FRAME_INTERVAL, |last| now - last);
+        let elapsed = self
+            .last_tick
+            .replace(now)
+            .map_or(FRAME_INTERVAL, |last| now - last);
         if !self.paused {
             if let Some(engine) = try_shared_engine_handle() {
                 if self.scene == Scene::Skeleton
@@ -653,7 +698,11 @@ impl ViewportState {
         let preferences = self.presenter.preferences();
         if self.gpu.is_some() {
             let mut ready_texture = None;
-            if self.gpu.as_ref().is_some_and(GpuViewportRenderer::has_pending_readback) {
+            if self
+                .gpu
+                .as_ref()
+                .is_some_and(GpuViewportRenderer::has_pending_readback)
+            {
                 // GTK may retain older textures in the render pipeline. Never overwrite
                 // their pixels or allocate a fourth in-flight frame when it falls behind.
                 let slot_bytes = self
@@ -676,7 +725,9 @@ impl ViewportState {
                         }
                         ready_texture = self.take_texture_from_frame();
                     }
-                    Ok(ReadbackPoll::Pending | ReadbackPoll::Idle | ReadbackPoll::DiscardedStale) => {
+                    Ok(
+                        ReadbackPoll::Pending | ReadbackPoll::Idle | ReadbackPoll::DiscardedStale,
+                    ) => {
                         let bytes = std::mem::take(&mut self.frame.pixels);
                         self.buffers
                             .lock()
@@ -697,7 +748,10 @@ impl ViewportState {
             }
             let imu_telemetry = if self.dirty
                 && self.scene == Scene::Imu
-                && self.gpu.as_ref().is_some_and(|gpu| !gpu.has_pending_readback())
+                && self
+                    .gpu
+                    .as_ref()
+                    .is_some_and(|gpu| !gpu.has_pending_readback())
             {
                 Some(self.imu_telemetry())
             } else {
@@ -718,7 +772,8 @@ impl ViewportState {
                             )
                         }
                         Scene::Imu => {
-                            let telemetry = imu_telemetry.as_ref().expect("precomputed IMU telemetry");
+                            let telemetry =
+                                imu_telemetry.as_ref().expect("precomputed IMU telemetry");
                             gpu.submit_imu_rgba(
                                 telemetry,
                                 telemetry.model_kind,
@@ -759,13 +814,22 @@ impl ViewportState {
             Scene::Skeleton => {
                 let pose = self.presenter.staged_pose(id).unwrap_or(&self.rest);
                 match preferences.skeleton_style {
-                    SkeletonStyle::LineSegments => render_skeleton_preview_rgba_into(pose, &self.camera, target, &mut self.frame),
-                    SkeletonStyle::RigidMesh => self.scratch.skeleton(pose, &self.camera, target, &mut self.frame),
+                    SkeletonStyle::LineSegments => render_skeleton_preview_rgba_into(
+                        pose,
+                        &self.camera,
+                        target,
+                        &mut self.frame,
+                    ),
+                    SkeletonStyle::RigidMesh => {
+                        self.scratch
+                            .skeleton(pose, &self.camera, target, &mut self.frame)
+                    }
                 }
             }
             Scene::Imu => {
                 let telemetry = self.imu_telemetry();
-                self.scratch.imu(&telemetry, &self.camera, target, &mut self.frame);
+                self.scratch
+                    .imu(&telemetry, &self.camera, target, &mut self.frame);
             }
         }
         let texture = self.take_texture_from_frame()?;
@@ -774,14 +838,17 @@ impl ViewportState {
     }
 
     fn refresh_imu(&mut self, engine: &EngineHandle) -> bool {
-        let Some(key) = self.tracker else { return false };
+        let Some(key) = self.tracker else {
+            return false;
+        };
         let overview = engine.overview_snapshot();
         if let Some(row) = overview.trackers.iter().find(|row| row.key == key) {
             let detected = detect_imu_model(
                 row.hardware.as_deref().map(|hw| hw.board_type),
                 &row.identity,
             );
-            let model_changed = std::mem::replace(&mut self.detected_imu_model, detected) != detected;
+            let model_changed =
+                std::mem::replace(&mut self.detected_imu_model, detected) != detected;
             let rotation = row.rotation_xyzw.or_else(|| {
                 row.rotation_deg.map(|euler_deg| {
                     let [x, y, z] = euler_deg.map(f32::to_radians);
@@ -794,7 +861,9 @@ impl ViewportState {
                     accel_mps2: row.accel_mps2.unwrap_or([0.0; 3]),
                     mag_ut: row.mag_ut,
                 };
-                let changed = !self.imu_sample.is_some_and(|prev| prev.visually_matches(next));
+                let changed = !self
+                    .imu_sample
+                    .is_some_and(|prev| prev.visually_matches(next));
                 if changed {
                     self.imu_sample = Some(next);
                 }
@@ -805,12 +874,27 @@ impl ViewportState {
             }
         }
         self.imu_batch.clear();
-        engine.read_telemetry_ring(&TelemetryTopic::TrackerImu(key), &mut self.imu_cursor, &mut self.imu_batch);
-        let Some(TelemetrySample::Imu { accel, euler_deg, .. }) = self.imu_batch.last() else { return false };
+        engine.read_telemetry_ring(
+            &TelemetryTopic::TrackerImu(key),
+            &mut self.imu_cursor,
+            &mut self.imu_batch,
+        );
+        let Some(TelemetrySample::Imu {
+            accel, euler_deg, ..
+        }) = self.imu_batch.last()
+        else {
+            return false;
+        };
         let [x, y, z] = euler_deg.map(f32::to_radians);
         let rotation = Rotation::<SensorSpace, WorldSpace>::from_euler_yxz(x, y, z);
-        let next = ImuSample { rotation_xyzw: rotation.xyzw(), accel_mps2: *accel, mag_ut: None };
-        let changed = !self.imu_sample.is_some_and(|prev| prev.visually_matches(next));
+        let next = ImuSample {
+            rotation_xyzw: rotation.xyzw(),
+            accel_mps2: *accel,
+            mag_ut: None,
+        };
+        let changed = !self
+            .imu_sample
+            .is_some_and(|prev| prev.visually_matches(next));
         if changed {
             self.imu_sample = Some(next);
         }
@@ -837,7 +921,9 @@ struct PooledPixels {
 }
 
 impl AsRef<[u8]> for PooledPixels {
-    fn as_ref(&self) -> &[u8] { &self.bytes }
+    fn as_ref(&self) -> &[u8] {
+        &self.bytes
+    }
 }
 
 impl Drop for PooledPixels {
@@ -851,7 +937,11 @@ impl Drop for PooledPixels {
 }
 
 fn install_input(root: &gtk::Box, weak_state: &Weak<RefCell<ViewportState>>) {
-    for button in [gtk::gdk::BUTTON_PRIMARY, gtk::gdk::BUTTON_MIDDLE, gtk::gdk::BUTTON_SECONDARY] {
+    for button in [
+        gtk::gdk::BUTTON_PRIMARY,
+        gtk::gdk::BUTTON_MIDDLE,
+        gtk::gdk::BUTTON_SECONDARY,
+    ] {
         let drag = gtk::GestureDrag::new();
         drag.set_button(button);
         let previous = Rc::new(Cell::new([0.0; 2]));
@@ -905,9 +995,17 @@ fn install_input(root: &gtk::Box, weak_state: &Weak<RefCell<ViewportState>>) {
     {
         let weak_state = weak_state.clone();
         scroll.connect_scroll(move |controller, _, dy| {
-            let Some(state) = weak_state.upgrade() else { return Propagation::Proceed };
-            if dy == 0.0 { return Propagation::Proceed; }
-            let step = if controller.unit() == gtk::gdk::ScrollUnit::Wheel { WHEEL_STEP } else { 1.0 };
+            let Some(state) = weak_state.upgrade() else {
+                return Propagation::Proceed;
+            };
+            if dy == 0.0 {
+                return Propagation::Proceed;
+            }
+            let step = if controller.unit() == gtk::gdk::ScrollUnit::Wheel {
+                WHEEL_STEP
+            } else {
+                1.0
+            };
             let mut state = state.borrow_mut();
             state.camera.on_zoom(dy as f32 * step);
             state.dirty = true;
@@ -923,7 +1021,9 @@ fn install_input(root: &gtk::Box, weak_state: &Weak<RefCell<ViewportState>>) {
         let (Some(state), Some(widget)) = (weak_state.upgrade(), controller.widget()) else {
             return Propagation::Proceed;
         };
-        if modifiers.intersects(ModifierType::CONTROL_MASK | ModifierType::ALT_MASK | ModifierType::SUPER_MASK) {
+        if modifiers.intersects(
+            ModifierType::CONTROL_MASK | ModifierType::ALT_MASK | ModifierType::SUPER_MASK,
+        ) {
             return Propagation::Proceed;
         }
         let mut state = state.borrow_mut();
@@ -949,9 +1049,13 @@ fn install_input(root: &gtk::Box, weak_state: &Weak<RefCell<ViewportState>>) {
             _ => return Propagation::Proceed,
         };
         if modifiers.contains(ModifierType::SHIFT_MASK) {
-            state.camera.on_pan(delta[0], delta[1], widget.height() as f32);
+            state
+                .camera
+                .on_pan(delta[0], delta[1], widget.height() as f32);
         } else {
-            state.camera.on_orbit(delta[0], delta[1], widget.height() as f32);
+            state
+                .camera
+                .on_orbit(delta[0], delta[1], widget.height() as f32);
         }
         state.dirty = true;
         Propagation::Stop
@@ -962,7 +1066,10 @@ fn install_input(root: &gtk::Box, weak_state: &Weak<RefCell<ViewportState>>) {
 fn t_pose() -> StagedSkeletonPose {
     let proportions = SkeletonProportions::DEFAULT;
     let mut bones = [BoneState::DEFAULT; BONE_COUNT];
-    let left = Rotation::<WorldSpace, WorldSpace>::from_axis_angle(Vector::new(0.0, 0.0, 1.0), -std::f32::consts::FRAC_PI_2);
+    let left = Rotation::<WorldSpace, WorldSpace>::from_axis_angle(
+        Vector::new(0.0, 0.0, 1.0),
+        -std::f32::consts::FRAC_PI_2,
+    );
     let right = left.inverse();
     let arm_turn = |bone: Bone| match bone.region() {
         BoneRegion::LeftArm | BoneRegion::LeftHand if bone != Bone::LeftShoulder => left,
@@ -970,9 +1077,12 @@ fn t_pose() -> StagedSkeletonPose {
         _ => Rotation::IDENTITY,
     };
     for bone in Bone::ALL {
-        let head = bone.parent().map_or(Point::new(0.0, proportions.eye_height().0, 0.0), |parent| {
-            bones[parent.index()].tail + arm_turn(parent).rotate_vector(proportions.head_offset(bone).into_space())
-        });
+        let head =
+            bone.parent()
+                .map_or(Point::new(0.0, proportions.eye_height().0, 0.0), |parent| {
+                    bones[parent.index()].tail
+                        + arm_turn(parent).rotate_vector(proportions.head_offset(bone).into_space())
+                });
         let direction = arm_turn(bone).rotate_vector(proportions.tail_offset(bone).into_space());
         let orientation = Rotation::from_two_vectors(Vector::new(0.0, -1.0, 0.0), direction);
         bones[bone.index()] = BoneState::new(head, head + direction, orientation);
@@ -993,15 +1103,27 @@ struct FrameScratch {
 
 impl FrameScratch {
     fn new() -> Self {
-        Self { depth: Vec::new(), parts: Vec::with_capacity(BONE_COUNT), imu_lines: Vec::with_capacity(42), imu_grid: Vec::new() }
+        Self {
+            depth: Vec::new(),
+            parts: Vec::with_capacity(BONE_COUNT),
+            imu_lines: Vec::with_capacity(42),
+            imu_grid: Vec::new(),
+        }
     }
 
-    fn skeleton(&mut self, pose: &StagedSkeletonPose, camera: &OrbitCamera, target: ViewportTargetSpec, frame: &mut RgbaFrame) {
+    fn skeleton(
+        &mut self,
+        pose: &StagedSkeletonPose,
+        camera: &OrbitCamera,
+        target: ViewportTargetSpec,
+        frame: &mut RgbaFrame,
+    ) {
         let projection = camera.view_projection_matrix(target.width as f32 / target.height as f32);
         build_skeleton_instances_into(pose, 0.0, &mut self.parts);
         let mut raster = Raster::clear(target, frame, &mut self.depth);
         for part in &self.parts {
-            let [low, high] = part_bounds(part.bone).map(|corner| corner.map(|mm| f32::from(mm) * 0.001));
+            let [low, high] =
+                part_bounds(part.bone).map(|corner| corner.map(|mm| f32::from(mm) * 0.001));
             let [x, _, z] = low;
             let [u, _, v] = high;
             let contour = bevel(x, u, z, v);
@@ -1012,7 +1134,13 @@ impl FrameScratch {
         }
     }
 
-    fn imu(&mut self, telemetry: &ImuTelemetryView, camera: &OrbitCamera, target: ViewportTargetSpec, frame: &mut RgbaFrame) {
+    fn imu(
+        &mut self,
+        telemetry: &ImuTelemetryView,
+        camera: &OrbitCamera,
+        target: ViewportTargetSpec,
+        frame: &mut RgbaFrame,
+    ) {
         let aspect = target.width as f32 / target.height as f32;
         let mut lens = camera.projection_matrix(aspect);
         let fixed = imu_view_projection_matrix(aspect);
@@ -1059,7 +1187,9 @@ fn part_bounds(bone: Bone) -> [[i16; 3]; 2] {
         LeftThumbMetacarpal | RightThumbMetacarpal => [[-14, -29, -15], [16, 22, 16]],
         LeftThumbProximal | RightThumbProximal => [[-10, -16, -11], [11, 6, 10]],
         LeftThumbDistal | RightThumbDistal => [[-9, -18, -10], [10, 13, 10]],
-        LeftIndexProximal | RightIndexProximal | LeftRingProximal | RightRingProximal => [[-9, -32, -9], [10, 5, 9]],
+        LeftIndexProximal | RightIndexProximal | LeftRingProximal | RightRingProximal => {
+            [[-9, -32, -9], [10, 5, 9]]
+        }
         LeftMiddleProximal | RightMiddleProximal => [[-9, -36, -10], [10, 8, 8]],
         LeftLittleProximal | RightLittleProximal => [[-9, -27, -9], [10, 4, 9]],
         LeftMiddleIntermediate | RightMiddleIntermediate => [[-9, -21, -9], [9, 5, 9]],
@@ -1070,16 +1200,36 @@ fn part_bounds(bone: Bone) -> [[i16; 3]; 2] {
 
 fn imu_case(kind: ImuModelKind) -> ([[f32; 2]; 8], [f32; 2], [u8; 3]) {
     match kind {
-        ImuModelKind::OfficialTracker => (bevel(-0.37, 0.37, -0.26, 0.23), [-0.11, 0.13], [154, 32, 255]),
-        ImuModelKind::Extension => (bevel(-0.16, 0.16, -0.18, 0.18), [-0.045, 0.043], [154, 32, 255]),
-        ImuModelKind::Butterfly => (bevel(-0.086, 0.344, -0.137, 0.137), [-0.022, 0.022], [217, 1, 231]),
+        ImuModelKind::OfficialTracker => (
+            bevel(-0.37, 0.37, -0.26, 0.23),
+            [-0.11, 0.13],
+            [154, 32, 255],
+        ),
+        ImuModelKind::Extension => (
+            bevel(-0.16, 0.16, -0.18, 0.18),
+            [-0.045, 0.043],
+            [154, 32, 255],
+        ),
+        ImuModelKind::Butterfly => (
+            bevel(-0.086, 0.344, -0.137, 0.137),
+            [-0.022, 0.022],
+            [217, 1, 231],
+        ),
     }
 }
 
 fn bevel(x0: f32, x1: f32, z0: f32, z1: f32) -> [[f32; 2]; 8] {
     let b = (x1 - x0).min(z1 - z0) * 0.24;
-    [[x0 + b, z0], [x1 - b, z0], [x1, z0 + b], [x1, z1 - b],
-        [x1 - b, z1], [x0 + b, z1], [x0, z1 - b], [x0, z0 + b]]
+    [
+        [x0 + b, z0],
+        [x1 - b, z0],
+        [x1, z0 + b],
+        [x1, z1 - b],
+        [x1 - b, z1],
+        [x0 + b, z1],
+        [x0, z1 - b],
+        [x0, z0 + b],
+    ]
 }
 
 struct Raster<'a> {
@@ -1090,7 +1240,11 @@ struct Raster<'a> {
 }
 
 impl<'a> Raster<'a> {
-    fn clear(target: ViewportTargetSpec, frame: &'a mut RgbaFrame, depth: &'a mut Vec<f32>) -> Self {
+    fn clear(
+        target: ViewportTargetSpec,
+        frame: &'a mut RgbaFrame,
+        depth: &'a mut Vec<f32>,
+    ) -> Self {
         frame.width = target.width;
         frame.height = target.height;
         let (width, height) = (target.width as usize, target.height as usize);
@@ -1099,11 +1253,23 @@ impl<'a> Raster<'a> {
         frame.pixels.fill(0);
         depth.resize(count, f32::INFINITY);
         depth.fill(f32::INFINITY);
-        Self { pixels: frame.pixels.as_chunks_mut().0, depth, width, height }
+        Self {
+            pixels: frame.pixels.as_chunks_mut().0,
+            depth,
+            width,
+            height,
+        }
     }
 
-    fn prism(&mut self, model_to_clip: &Matrix, contour: &[[f32; 2]; 8], [bottom, top]: [f32; 2], color: [u8; 3]) {
-        let [lower, upper] = [bottom, top].map(|y| contour.map(|[x, z]| transform(model_to_clip, [x, y, z, 1.0])));
+    fn prism(
+        &mut self,
+        model_to_clip: &Matrix,
+        contour: &[[f32; 2]; 8],
+        [bottom, top]: [f32; 2],
+        color: [u8; 3],
+    ) {
+        let [lower, upper] =
+            [bottom, top].map(|y| contour.map(|[x, z]| transform(model_to_clip, [x, y, z, 1.0])));
         let underside = shade(color, 0.82);
         for i in 1..7 {
             self.triangle([lower[0], lower[i], lower[i + 1]], underside);
@@ -1123,7 +1289,10 @@ impl<'a> Raster<'a> {
         // test handle the four viewport sides and the far plane.
         let mut clipped = [[0.0; 4]; 4];
         let mut count = 0;
-        for (a, b) in vertices.into_iter().zip(vertices.into_iter().cycle().skip(1)) {
+        for (a, b) in vertices
+            .into_iter()
+            .zip(vertices.into_iter().cycle().skip(1))
+        {
             if a[2] >= 0.0 {
                 clipped[count] = a;
                 count += 1;
@@ -1145,23 +1314,33 @@ impl<'a> Raster<'a> {
 
     fn project(&self, [x, y, z, w]: [f32; 4]) -> [f32; 3] {
         let inv = w.recip();
-        [(1.0 + x * inv) * self.width as f32 * 0.5,
-            (1.0 - y * inv) * self.height as f32 * 0.5, z * inv]
+        [
+            (1.0 + x * inv) * self.width as f32 * 0.5,
+            (1.0 - y * inv) * self.height as f32 * 0.5,
+            z * inv,
+        ]
     }
 
     fn fill_triangle(&mut self, [a, b, c]: [[f32; 3]; 3], [r, g, b_color]: [u8; 3]) {
         let area = edge(a, b, c[0], c[1]);
-        if !area.is_finite() || area.abs() < 0.25 { return; }
+        if !area.is_finite() || area.abs() < 0.25 {
+            return;
+        }
         let left = a[0].min(b[0]).min(c[0]).floor().max(0.0) as usize;
         let right = (a[0].max(b[0]).max(c[0]).ceil() as usize).min(self.width);
         let top = a[1].min(b[1]).min(c[1]).floor().max(0.0) as usize;
         let bottom = (a[1].max(b[1]).max(c[1]).ceil() as usize).min(self.height);
         let inv_area = area.recip();
-        let dw = [(b[1] - c[1]) * inv_area, (c[1] - a[1]) * inv_area, (a[1] - b[1]) * inv_area];
+        let dw = [
+            (b[1] - c[1]) * inv_area,
+            (c[1] - a[1]) * inv_area,
+            (a[1] - b[1]) * inv_area,
+        ];
         let x = left as f32 + 0.5;
         for y in top..bottom {
             let py = y as f32 + 0.5;
-            let [mut u, mut v, mut w] = [edge(b, c, x, py), edge(c, a, x, py), edge(a, b, x, py)].map(|e| e * inv_area);
+            let [mut u, mut v, mut w] =
+                [edge(b, c, x, py), edge(c, a, x, py), edge(a, b, x, py)].map(|e| e * inv_area);
             for px in left..right {
                 if u >= 0.0 && v >= 0.0 && w >= 0.0 {
                     let z = u * a[2] + v * b[2] + w * c[2];
@@ -1184,7 +1363,9 @@ impl<'a> Raster<'a> {
                 let [x, y, z] = vertex.position;
                 transform(matrix, [x, y, z, 1.0])
             });
-            let Some([lo, hi]) = visible_segment(a, b) else { continue };
+            let Some([lo, hi]) = visible_segment(a, b) else {
+                continue;
+            };
             let [start_px, end_px] = [lo, hi].map(|t| self.project(mix(a, b, t)));
             let [dx, dy, dz] = std::array::from_fn(|i| end_px[i] - start_px[i]);
             let steps = dx.abs().max(dy.abs()).ceil().max(1.0) as usize;
@@ -1199,7 +1380,8 @@ impl<'a> Raster<'a> {
                     let z = start_px[2] + t * dz;
                     let index = y * self.width + x;
                     if z <= self.depth[index] {
-                        self.pixels[index] = mix(first, last, t).map(|channel| channel.round() as u8);
+                        self.pixels[index] =
+                            mix(first, last, t).map(|channel| channel.round() as u8);
                     }
                 }
             }
@@ -1211,9 +1393,15 @@ fn visible_segment(a: [f32; 4], b: [f32; 4]) -> Option<[f32; 2]> {
     let planes = |[x, y, z, w]: [f32; 4]| [w + x, w - x, w + y, w - y, z, w - z];
     let (mut lo, mut hi) = (0.0_f32, 1.0_f32);
     for (a, b) in planes(a).into_iter().zip(planes(b)) {
-        if a < 0.0 && b < 0.0 { return None; }
-        if a < 0.0 { lo = lo.max(a / (a - b)); }
-        if b < 0.0 { hi = hi.min(a / (a - b)); }
+        if a < 0.0 && b < 0.0 {
+            return None;
+        }
+        if a < 0.0 {
+            lo = lo.max(a / (a - b));
+        }
+        if b < 0.0 {
+            hi = hi.min(a / (a - b));
+        }
     }
     (lo <= hi).then_some([lo, hi])
 }
@@ -1223,7 +1411,9 @@ fn edge(a: [f32; 3], b: [f32; 3], x: f32, y: f32) -> f32 {
 }
 
 fn transform(matrix: &Matrix, [x, y, z, w]: [f32; 4]) -> [f32; 4] {
-    std::array::from_fn(|i| matrix[0][i] * x + matrix[1][i] * y + matrix[2][i] * z + matrix[3][i] * w)
+    std::array::from_fn(|i| {
+        matrix[0][i] * x + matrix[1][i] * y + matrix[2][i] * z + matrix[3][i] * w
+    })
 }
 
 fn compose(a: &Matrix, b: &Matrix) -> Matrix {
@@ -1235,7 +1425,11 @@ fn mix(a: [f32; 4], b: [f32; 4], t: f32) -> [f32; 4] {
 }
 
 fn srgb(linear: f32) -> f32 {
-    let srgb = if linear <= 0.003_130_8 { 12.92 * linear } else { 1.055 * linear.powf(1.0 / 2.4) - 0.055 };
+    let srgb = if linear <= 0.003_130_8 {
+        12.92 * linear
+    } else {
+        1.055 * linear.powf(1.0 / 2.4) - 0.055
+    };
     srgb * 255.0
 }
 
@@ -1253,7 +1447,10 @@ mod tests {
         let wide = preview_target_spec(1280.0, 720.0, 2.0).unwrap();
         assert_eq!((wide.width, wide.height), (1672, 941));
         let hidpi = preview_target_spec(400.0, 300.0, 2.0).unwrap();
-        assert_eq!((hidpi.width, hidpi.height, hidpi.scale_factor), (800, 600, 2.0));
+        assert_eq!(
+            (hidpi.width, hidpi.height, hidpi.scale_factor),
+            (800, 600, 2.0)
+        );
         let small = preview_target_spec(24.0, 32.0, 1.0).unwrap();
         assert_eq!((small.width, small.height), (64, 85));
         assert_eq!(preview_target_spec(1.0, 3200.0, 1.0).unwrap().height, 2048);
@@ -1283,8 +1480,14 @@ mod tests {
         assert!(frame.pixels.as_chunks::<4>().0.iter().any(|p| p[3] == 255));
 
         let camera = imu_camera();
-        let mut telemetry = ImuTelemetryView { rotation_xyzw: [0.0, 0.0, 0.0, 1.0], accel_mps2: [0.0; 3],
-            mag_ut: [0.0; 3], model_kind: ImuModelKind::OfficialTracker, show_accel: false, show_mag: false };
+        let mut telemetry = ImuTelemetryView {
+            rotation_xyzw: [0.0, 0.0, 0.0, 1.0],
+            accel_mps2: [0.0; 3],
+            mag_ut: [0.0; 3],
+            model_kind: ImuModelKind::OfficialTracker,
+            show_accel: false,
+            show_mag: false,
+        };
         scratch.imu(&telemetry, &camera, target, &mut frame);
         let official = frame.pixels.clone();
         telemetry.model_kind = ImuModelKind::Extension;
@@ -1303,7 +1506,9 @@ mod tests {
         let mut state = ViewportState::new();
         state.map();
         // Simulate cold background GPU init still in flight (`gpu: None`, `gpu_failed: false`, `gpu_ready: false`).
-        state.gpu_ready.store(false, std::sync::atomic::Ordering::Release);
+        state
+            .gpu_ready
+            .store(false, std::sync::atomic::Ordering::Release);
         assert!(
             state.tick(target, Instant::now()).is_none(),
             "must not emit CPU fallback texture while async GPU init is still pending"
@@ -1326,7 +1531,9 @@ mod tests {
         let mut state = ViewportState::new();
         state.map();
         state.gpu_failed = true;
-        let retained_texture = state.tick(target, Instant::now()).expect("fallback texture");
+        let retained_texture = state
+            .tick(target, Instant::now())
+            .expect("fallback texture");
         assert!(state.mapped);
 
         // Put a non-empty idle buffer into the pool and simulate unmap while GTK holds a texture.

@@ -14,7 +14,7 @@ use wgpu::util::{DeviceExt, StagingBelt};
 
 use crate::assets::{MeshPrimitive, TextureAsset, ViewportAssets, imu_index};
 use crate::camera::OrbitCamera;
-use crate::frame::{RgbaFrame, ViewportTargetSpec};
+use crate::frame::{RgbaFrame, ViewportMemoryBudget, ViewportRenderPath, ViewportTargetSpec};
 use crate::imu_scene::{
     ImuTelemetryView, build_imu_grid_into, build_imu_shaft_lines_into, imu_view_projection_matrix,
 };
@@ -307,7 +307,9 @@ struct SharedGpuState {
     sample_count: u32,
     bgra_sample_count: u32,
     pipelines: Pipelines,
+    pipelines_1x: OnceLock<Pipelines>,
     bgra_pipelines: OnceLock<Pipelines>,
+    bgra_pipelines_1x: OnceLock<Pipelines>,
     camera_layout: wgpu::BindGroupLayout,
     grid_layout: wgpu::BindGroupLayout,
     material_layout: wgpu::BindGroupLayout,
@@ -553,7 +555,9 @@ impl SharedGpuState {
             sample_count,
             bgra_sample_count,
             pipelines,
+            pipelines_1x: OnceLock::new(),
             bgra_pipelines,
+            bgra_pipelines_1x: OnceLock::new(),
             camera_layout,
             grid_layout,
             material_layout,
@@ -565,15 +569,55 @@ impl SharedGpuState {
         })
     }
 
-    fn bgra_pipelines(&self) -> &Pipelines {
-        self.bgra_pipelines.get_or_init(|| {
+    fn pipelines_for(&self, sample_count: u32) -> &Pipelines {
+        if sample_count == self.sample_count {
+            return &self.pipelines;
+        }
+        self.pipelines_1x.get_or_init(|| {
             build_pipelines(
                 &self.device,
-                [&self.camera_layout, &self.grid_layout, &self.material_layout],
+                [
+                    &self.camera_layout,
+                    &self.grid_layout,
+                    &self.material_layout,
+                ],
+                COLOR_FORMAT,
+                "fs_main",
+                wgpu::BlendState::ALPHA_BLENDING,
+                1,
+            )
+        })
+    }
+
+    fn bgra_pipelines_for(&self, sample_count: u32) -> &Pipelines {
+        if sample_count == self.bgra_sample_count {
+            return self.bgra_pipelines.get_or_init(|| {
+                build_pipelines(
+                    &self.device,
+                    [
+                        &self.camera_layout,
+                        &self.grid_layout,
+                        &self.material_layout,
+                    ],
+                    BGRA_VIEW_FORMAT,
+                    "fs_main_srgb_premul",
+                    wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING,
+                    self.bgra_sample_count,
+                )
+            });
+        }
+        self.bgra_pipelines_1x.get_or_init(|| {
+            build_pipelines(
+                &self.device,
+                [
+                    &self.camera_layout,
+                    &self.grid_layout,
+                    &self.material_layout,
+                ],
                 BGRA_VIEW_FORMAT,
                 "fs_main_srgb_premul",
                 wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING,
-                self.bgra_sample_count,
+                1,
             )
         })
     }
@@ -1088,9 +1132,12 @@ impl GpuViewportRenderer {
                 winding: Winding::Ccw,
             },
         );
-        for arrow in [telemetry.acceleration_arrow(), telemetry.magnetometer_arrow()]
-            .into_iter()
-            .flatten()
+        for arrow in [
+            telemetry.acceleration_arrow(),
+            telemetry.magnetometer_arrow(),
+        ]
+        .into_iter()
+        .flatten()
         {
             if let Some((cone_model, cone_normals)) = arrow.cone_transform() {
                 append_meshes(
@@ -1128,6 +1175,25 @@ impl GpuViewportRenderer {
     #[must_use]
     pub fn sample_count(&self) -> u32 {
         self.shared.sample_count
+    }
+
+    /// Returns the MSAA sample count currently allocated for the active offscreen or shared target.
+    #[must_use]
+    pub fn active_sample_count(&self) -> Option<u32> {
+        self.target
+            .as_ref()
+            .map(|target| target.sample_count)
+            .or_else(|| self.view_target.as_ref().map(|target| target.sample_count))
+    }
+
+    /// Returns whether a GPU-to-CPU readback staging buffer is currently allocated or in flight.
+    #[must_use]
+    pub fn has_readback_buffer(&self) -> bool {
+        self.pending_readback.is_some()
+            || self
+                .target
+                .as_ref()
+                .is_some_and(|target| target.readback.is_some())
     }
 
     fn clear_pending_readback(&mut self) -> bool {
@@ -1191,17 +1257,19 @@ impl GpuViewportRenderer {
         }
         self.view_target = None;
         let size = extent(spec.width, spec.height);
+        let sample_count = ViewportMemoryBudget::default().sample_count_for(
+            spec.width,
+            spec.height,
+            self.shared.sample_count,
+            ViewportRenderPath::OffscreenReadback,
+        );
         if self
             .target
             .as_ref()
-            .is_none_or(|target| target.size != size || target.sample_count != self.shared.sample_count)
+            .is_none_or(|target| target.size != size || target.sample_count != sample_count)
         {
             self.clear_pending_readback();
-            self.target = Some(RenderTarget::new(
-                &self.shared.device,
-                size,
-                self.shared.sample_count,
-            )?);
+            self.target = Some(RenderTarget::new(&self.shared.device, size, sample_count)?);
         }
         self.mesh_bytes.clear();
         self.line_bytes.clear();
@@ -1233,7 +1301,12 @@ impl GpuViewportRenderer {
         self.clear_pending_readback();
         self.target = None;
         let size = extent(spec.width, spec.height);
-        let sample_count = self.shared.bgra_sample_count;
+        let sample_count = ViewportMemoryBudget::default().sample_count_for(
+            spec.width,
+            spec.height,
+            self.shared.bgra_sample_count,
+            ViewportRenderPath::SharedOutput { slots: 3 },
+        );
         if self
             .view_target
             .as_ref()
@@ -1269,7 +1342,12 @@ impl GpuViewportRenderer {
         };
         append_floats(
             &mut self.uniform_bytes,
-            [spec.width as f32, spec.height as f32, scale, line_half_width],
+            [
+                spec.width as f32,
+                spec.height as f32,
+                scale,
+                line_half_width,
+            ],
         );
         stage(
             &mut self.uploads,
@@ -1361,12 +1439,12 @@ impl GpuViewportRenderer {
         floor: Floor,
         generation: u64,
     ) -> Result<(), String> {
-        let mut encoder = self
-            .shared
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("SlimeVR viewport frame"),
-            });
+        let mut encoder =
+            self.shared
+                .device
+                .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                    label: Some("SlimeVR viewport frame"),
+                });
         self.upload_scene_buffers(&mut encoder, projection, spec, floor);
         let (readback, size, padded_row) = {
             let target = self
@@ -1389,7 +1467,7 @@ impl GpuViewportRenderer {
         };
         self.record_pass(
             &mut encoder,
-            &self.shared.pipelines,
+            self.shared.pipelines_for(target.sample_count),
             color_view,
             resolve_target,
             &target.depth_view,
@@ -1412,9 +1490,11 @@ impl GpuViewportRenderer {
         self.uploads.recall();
         let status: Arc<Mutex<Option<Result<(), wgpu::BufferAsyncError>>>> = Arc::default();
         let status_cb = Arc::clone(&status);
-        readback.slice(..).map_async(wgpu::MapMode::Read, move |result| {
-            *status_cb.lock().expect("viewport readback lock poisoned") = Some(result);
-        });
+        readback
+            .slice(..)
+            .map_async(wgpu::MapMode::Read, move |result| {
+                *status_cb.lock().expect("viewport readback lock poisoned") = Some(result);
+            });
         let _ = self.shared.device.poll(wgpu::PollType::Poll);
         self.pending_readback = Some(PendingReadback {
             generation,
@@ -1460,18 +1540,18 @@ impl GpuViewportRenderer {
         floor: Floor,
         color_output: &wgpu::TextureView,
     ) -> Result<(), String> {
-        let mut encoder = self
-            .shared
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("SlimeVR viewport shared frame"),
-            });
+        let mut encoder =
+            self.shared
+                .device
+                .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                    label: Some("SlimeVR viewport shared frame"),
+                });
         self.upload_scene_buffers(&mut encoder, projection, spec, floor);
-        let pipelines = self.shared.bgra_pipelines();
         let target = self
             .view_target
             .as_ref()
             .expect("nonempty shared viewport target was prepared");
+        let pipelines = self.shared.bgra_pipelines_for(target.sample_count);
         let (color_view, resolve_target) = match &target.msaa_color_view {
             Some(msaa_view) => (msaa_view, Some(color_output)),
             None => (color_output, None),
@@ -1497,7 +1577,10 @@ impl GpuViewportRenderer {
         }
         pass.set_vertex_buffer(0, self.shared.geometry.vertices.slice(..));
         pass.set_vertex_buffer(1, self.mesh_instances.slice(..));
-        pass.set_index_buffer(self.shared.geometry.indices.slice(..), wgpu::IndexFormat::Uint32);
+        pass.set_index_buffer(
+            self.shared.geometry.indices.slice(..),
+            wgpu::IndexFormat::Uint32,
+        );
         let mut winding = None;
         let mut bound_material = None;
         for draw in &self.draws {
@@ -2187,7 +2270,10 @@ mod tests {
                 &out_view,
             )
             .expect("render skeleton to bgra view");
-        assert!(renderer.target.is_none(), "readback target must not be allocated");
+        assert!(
+            renderer.target.is_none(),
+            "readback target must not be allocated"
+        );
 
         let padded_row = (target.width * 4).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
         let readback = buffer(
@@ -2222,7 +2308,12 @@ mod tests {
             .device()
             .poll(wgpu::PollType::wait_indefinitely())
             .expect("poll test readback");
-        status.lock().unwrap().take().unwrap().expect("map test readback");
+        status
+            .lock()
+            .unwrap()
+            .take()
+            .unwrap()
+            .expect("map test readback");
         let mapped = slice.get_mapped_range();
         let mut opaque_count = 0;
         let mut premul_valid = true;
@@ -2239,8 +2330,14 @@ mod tests {
         }
         drop(mapped);
         readback.unmap();
-        assert!(opaque_count > 20, "expected opaque painted mesh pixels in bgra view");
-        assert!(premul_valid, "expected premultiplied BGRA channels <= alpha");
+        assert!(
+            opaque_count > 20,
+            "expected opaque painted mesh pixels in bgra view"
+        );
+        assert!(
+            premul_valid,
+            "expected premultiplied BGRA channels <= alpha"
+        );
 
         // Verify pose visual diff suppresses sub-pixel noise and detects real bone motion.
         let mut noisy = pose;
@@ -2361,27 +2458,13 @@ mod tests {
         );
         assert!(
             renderer
-                .submit_skeleton_rgba(
-                    &pose,
-                    1.7,
-                    SkeletonStyle::RigidMesh,
-                    &camera,
-                    target,
-                    1,
-                )
+                .submit_skeleton_rgba(&pose, 1.7, SkeletonStyle::RigidMesh, &camera, target, 1,)
                 .expect("submit gen 1")
         );
         assert!(renderer.has_pending_readback());
         assert!(
             !renderer
-                .submit_skeleton_rgba(
-                    &pose,
-                    1.7,
-                    SkeletonStyle::RigidMesh,
-                    &camera,
-                    target,
-                    1,
-                )
+                .submit_skeleton_rgba(&pose, 1.7, SkeletonStyle::RigidMesh, &camera, target, 1,)
                 .expect("reject duplicate in-flight submit"),
             "second submit must return Ok(false) while readback is in flight"
         );
@@ -2416,7 +2499,13 @@ mod tests {
         };
         assert!(
             renderer
-                .submit_imu_rgba(&telemetry, ImuModelKind::OfficialTracker, &camera, target, 2)
+                .submit_imu_rgba(
+                    &telemetry,
+                    ImuModelKind::OfficialTracker,
+                    &camera,
+                    target,
+                    2
+                )
                 .expect("submit gen 2")
         );
         assert_eq!(
@@ -2461,5 +2550,105 @@ mod tests {
                 .expect("idle after release_targets"),
             ReadbackPoll::Idle
         );
+    }
+
+    #[test]
+    fn memory_budget_adapts_msaa_skips_readback_on_shared_view_and_resumes_cleanly() {
+        let mut renderer = GpuViewportRenderer::new_shared().expect("shared GPU renderer");
+        let pose = t_pose();
+        let camera = OrbitCamera::new(crate::CameraPreset::DesktopSidebar, 1.7);
+
+        // Small offscreen target uses adapter MSAA (4x when supported) and allocates readback.
+        let small = ViewportTargetSpec {
+            width: 128,
+            height: 128,
+            scale_factor: 1.0,
+        };
+        let mut frame = RgbaFrame::default();
+        renderer
+            .render_skeleton_rgba_into(
+                &pose,
+                1.7,
+                SkeletonStyle::RigidMesh,
+                &camera,
+                small,
+                &mut frame,
+            )
+            .expect("render small offscreen");
+        assert_eq!(
+            renderer.active_sample_count(),
+            Some(renderer.sample_count())
+        );
+        assert!(renderer.has_readback_buffer());
+        let baseline_pixels = frame.pixels.clone();
+
+        // Large offscreen target (>48 MiB at 4x) adapts down to 1x MSAA to stay within budget.
+        let large = ViewportTargetSpec {
+            width: 1536,
+            height: 1024,
+            scale_factor: 2.0,
+        };
+        renderer
+            .render_skeleton_rgba_into(
+                &pose,
+                1.7,
+                SkeletonStyle::RigidMesh,
+                &camera,
+                large,
+                &mut frame,
+            )
+            .expect("render large offscreen at 1x");
+        assert_eq!(renderer.active_sample_count(), Some(1));
+        assert!(renderer.has_readback_buffer());
+
+        // Shared BGRA view path must not allocate any readback staging buffer, and also adapts MSAA.
+        let shared_tex = renderer.device().create_texture(&wgpu::TextureDescriptor {
+            label: Some("test shared bgra"),
+            size: wgpu::Extent3d {
+                width: large.width,
+                height: large.height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: BGRA_VIEW_FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        });
+        let shared_view = shared_tex.create_view(&Default::default());
+        renderer
+            .render_skeleton_to_bgra_view(
+                &pose,
+                1.7,
+                SkeletonStyle::RigidMesh,
+                &camera,
+                large,
+                &shared_view,
+            )
+            .expect("render large shared bgra view at 1x");
+        assert_eq!(renderer.active_sample_count(), Some(1));
+        assert!(!renderer.has_readback_buffer());
+
+        // Suspend (`release_targets`) drops all targets and readback buffers; resume recreates cleanly.
+        renderer.release_targets();
+        assert_eq!(renderer.active_sample_count(), None);
+        assert!(!renderer.has_readback_buffer());
+
+        renderer
+            .render_skeleton_rgba_into(
+                &pose,
+                1.7,
+                SkeletonStyle::RigidMesh,
+                &camera,
+                small,
+                &mut frame,
+            )
+            .expect("resume render after release_targets");
+        assert_eq!(
+            renderer.active_sample_count(),
+            Some(renderer.sample_count())
+        );
+        assert_eq!(frame.pixels, baseline_pixels);
     }
 }

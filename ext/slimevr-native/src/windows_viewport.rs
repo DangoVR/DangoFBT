@@ -29,11 +29,13 @@ use slimevr_viewport::imu_scene::{
 };
 use slimevr_viewport::skeleton_scene::LineSegmentVertex;
 use slimevr_viewport::{CameraPreset, ImuModelKind, SkeletonStyle, StagedSkeletonPose, wgpu};
-use windows::Win32::Foundation::{CloseHandle, GENERIC_ALL, HANDLE, HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Foundation::{
+    CloseHandle, GENERIC_ALL, HANDLE, HWND, LPARAM, LRESULT, RECT, WPARAM,
+};
 use windows::Win32::Graphics::Direct2D::{
     Common::{D2D_RECT_F, D2D_SIZE_U, D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_PIXEL_FORMAT},
-    D2D1_BITMAP_OPTIONS_NONE, D2D1_BITMAP_PROPERTIES1, D2D1_INTERPOLATION_MODE_LINEAR,
-    ID2D1Bitmap, ID2D1Bitmap1, ID2D1Device, ID2D1DeviceContext,
+    D2D1_BITMAP_OPTIONS_NONE, D2D1_BITMAP_PROPERTIES1, D2D1_INTERPOLATION_MODE_LINEAR, ID2D1Bitmap,
+    ID2D1Bitmap1, ID2D1Device, ID2D1DeviceContext,
 };
 use windows::Win32::Graphics::Direct3D11::{
     ID3D11Device, ID3D11Device1, ID3D11Device5, ID3D11DeviceContext4, ID3D11Fence, ID3D11Texture2D,
@@ -147,8 +149,10 @@ fn engine_has_visual_change(engine: &EngineHandle, watch: &DrawnWatchState) -> b
             let Some(row) = overview.trackers.iter().find(|row| row.key == key) else {
                 return false;
             };
-            let detected =
-                detect_imu_model(row.hardware.as_deref().map(|hw| hw.board_type), &row.identity);
+            let detected = detect_imu_model(
+                row.hardware.as_deref().map(|hw| hw.board_type),
+                &row.identity,
+            );
             if detected != watch.detected_imu_model {
                 return true;
             }
@@ -430,26 +434,28 @@ impl WinViewportComponent {
         let ticker_cx = cx.clone();
         let _ = std::thread::Builder::new()
             .name("slimevr-viewport-watch".into())
-            .spawn(move || loop {
-                std::thread::sleep(WATCH_INTERVAL);
-                if watch_shared.stop.load(Ordering::Relaxed) {
-                    break;
-                }
-                if watch_shared.redraw_in_flight.load(Ordering::Acquire) {
-                    continue;
-                }
-                let changed = if watch_shared.pending_readback.load(Ordering::Acquire) {
-                    true
-                } else if watch_shared.paused.load(Ordering::Relaxed) {
-                    false
-                } else if let Some(engine) = try_shared_engine_handle() {
-                    let guard = watch_shared.drawn.lock().expect("viewport watch poisoned");
-                    engine_has_visual_change(&engine, &guard)
-                } else {
-                    false
-                };
-                if changed && !watch_shared.redraw_in_flight.swap(true, Ordering::AcqRel) {
-                    ticker_cx.redraw();
+            .spawn(move || {
+                loop {
+                    std::thread::sleep(WATCH_INTERVAL);
+                    if watch_shared.stop.load(Ordering::Relaxed) {
+                        break;
+                    }
+                    if watch_shared.redraw_in_flight.load(Ordering::Acquire) {
+                        continue;
+                    }
+                    let changed = if watch_shared.pending_readback.load(Ordering::Acquire) {
+                        true
+                    } else if watch_shared.paused.load(Ordering::Relaxed) {
+                        false
+                    } else if let Some(engine) = try_shared_engine_handle() {
+                        let guard = watch_shared.drawn.lock().expect("viewport watch poisoned");
+                        engine_has_visual_change(&engine, &guard)
+                    } else {
+                        false
+                    };
+                    if changed && !watch_shared.redraw_in_flight.swap(true, Ordering::AcqRel) {
+                        ticker_cx.redraw();
+                    }
                 }
             });
         Self {
@@ -468,7 +474,8 @@ impl Drop for WinViewportComponent {
         self.pan_target.drawn_rect_px.set(None);
         PAN_DISPATCHER.with(|cell| {
             let mut disp = cell.borrow_mut();
-            disp.targets.retain(|w| w.upgrade().is_some_and(|t| t.alive.get()));
+            disp.targets
+                .retain(|w| w.upgrade().is_some_and(|t| t.alive.get()));
             if disp
                 .active
                 .as_ref()
@@ -488,8 +495,16 @@ impl NativeComponent for WinViewportComponent {
         let (mut dpi_x, mut dpi_y) = (96.0_f32, 96.0_f32);
         // SAFETY: NSH supplies the live context on its drawing thread; both out-pointers are valid.
         unsafe { dc.GetDpi(&mut dpi_x, &mut dpi_y) };
-        let dpi_x = if dpi_x.is_finite() && dpi_x >= 96.0 { dpi_x } else { 96.0 };
-        let dpi_y = if dpi_y.is_finite() && dpi_y >= 96.0 { dpi_y } else { 96.0 };
+        let dpi_x = if dpi_x.is_finite() && dpi_x >= 96.0 {
+            dpi_x
+        } else {
+            96.0
+        };
+        let dpi_y = if dpi_y.is_finite() && dpi_y >= 96.0 {
+            dpi_y
+        } else {
+            96.0
+        };
         let scale_x = (dpi_x / 96.0).clamp(1.0, 4.0);
         let scale_y = (dpi_y / 96.0).clamp(1.0, 4.0);
         self.pan_target.dpi_scale.set((scale_x, scale_y));
@@ -506,9 +521,14 @@ impl NativeComponent for WinViewportComponent {
         ensure_thread_windows_subclassed();
 
         let dpi_scale = scale_x.max(scale_y);
-        let Some(target) = preview_target_spec(width, height, dpi_scale) else { return };
+        let Some(target) = preview_target_spec(width, height, dpi_scale) else {
+            self.state.borrow_mut().release_transient_targets();
+            return;
+        };
         // SAFETY: NSH supplies the live context on its drawing thread.
-        let Ok(device) = (unsafe { dc.GetDevice() }) else { return };
+        let Ok(device) = (unsafe { dc.GetDevice() }) else {
+            return;
+        };
         let backend = {
             let mut state = self.state.borrow_mut();
             state.draw_into_d2d(dc, &device, (dpi_x, dpi_y), (width, height), target)
@@ -548,7 +568,9 @@ impl NativeComponent for WinViewportComponent {
             }
             PointerKind::Move => {
                 self.pan_target.hovered.set(true);
-                let Some((x, y)) = self.drag.as_mut() else { return false };
+                let Some((x, y)) = self.drag.as_mut() else {
+                    return false;
+                };
                 let (dx, dy) = (event.x - *x, event.y - *y);
                 (*x, *y) = (event.x, event.y);
                 if dx != 0.0 || dy != 0.0 {
@@ -576,7 +598,11 @@ impl NativeComponent for WinViewportComponent {
     }
 
     fn wheel(&mut self, event: &Wheel) -> bool {
-        let delta = if event.precise { event.dy } else { event.notches_y * WHEEL_STEP };
+        let delta = if event.precise {
+            event.dy
+        } else {
+            event.notches_y * WHEEL_STEP
+        };
         if delta == 0.0 {
             return false;
         }
@@ -760,13 +786,7 @@ impl SharedDxgiTarget {
         })
     }
 
-    fn matches(
-        &self,
-        shared_device_id: u64,
-        width: u32,
-        height: u32,
-        dpi: (f32, f32),
-    ) -> bool {
+    fn matches(&self, shared_device_id: u64, width: u32, height: u32, dpi: (f32, f32)) -> bool {
         self.shared_device_id == shared_device_id
             && self.width == width
             && self.height == height
@@ -904,14 +924,20 @@ impl SharedDxgiTarget {
         if render_fn(&self.slots[slot_idx].wgpu_view).is_err() {
             return false;
         }
-        let [DxgiFenceOp::SignalRenderReady(ready_val), DxgiFenceOp::WaitRenderReady(wait_ready_val)] =
-            self.sync.finish_render(slot_idx)
+        let [
+            DxgiFenceOp::SignalRenderReady(ready_val),
+            DxgiFenceOp::WaitRenderReady(wait_ready_val),
+        ] = self.sync.finish_render(slot_idx)
         else {
             unreachable!();
         };
         // SAFETY: Signals D3D12 completion on `render_ready` and queues a GPU-side wait on D3D11 before D2D EndDraw.
         unsafe { self.d3d12_queue.Signal(&self.d3d12_render_ready, ready_val) }.is_ok()
-            && unsafe { self.d3d11_ctx4.Wait(&self.d3d11_render_ready, wait_ready_val) }.is_ok()
+            && unsafe {
+                self.d3d11_ctx4
+                    .Wait(&self.d3d11_render_ready, wait_ready_val)
+            }
+            .is_ok()
     }
 
     fn current_bitmap(&mut self) -> Option<&ID2D1Bitmap1> {
@@ -1034,12 +1060,27 @@ impl WinViewportState {
         }
     }
 
+    fn release_transient_targets(&mut self) {
+        self.shared_dxgi = None;
+        self.bitmap = None;
+        self.frame = RgbaFrame::default();
+        self.ticker.pending_readback.store(false, Ordering::Release);
+        if let Some(gpu) = &mut self.gpu {
+            gpu.release_targets();
+        }
+        self.dirty = true;
+    }
+
     fn set_prop(&mut self, name: &str, value: Option<&Value>) -> bool {
         let text = value.and_then(Value::as_str);
         let mut preferences = self.presenter.preferences();
         match name {
             "scene" => {
-                let scene = if text == Some("imu") { Scene::Imu } else { Scene::Skeleton };
+                let scene = if text == Some("imu") {
+                    Scene::Imu
+                } else {
+                    Scene::Skeleton
+                };
                 if self.scene == scene {
                     return false;
                 }
@@ -1088,9 +1129,7 @@ impl WinViewportState {
                 self.ticker.paused.store(paused, Ordering::Relaxed);
                 if paused {
                     self.camera_settling = false;
-                    if let Some(gpu) = &mut self.gpu {
-                        gpu.release_targets();
-                    }
+                    self.release_transient_targets();
                     self.sync_watch_state();
                 } else if changed {
                     self.dirty = true;
@@ -1127,7 +1166,9 @@ impl WinViewportState {
                 true
             }
             "setPreset" => {
-                let text = args.as_str().or_else(|| args.get("preset").and_then(Value::as_str));
+                let text = args
+                    .as_str()
+                    .or_else(|| args.get("preset").and_then(Value::as_str));
                 parse_preset(text).is_some_and(|preset| self.set_preset(preset))
             }
             _ => false,
@@ -1169,7 +1210,9 @@ impl WinViewportState {
 
     fn sync_watch_state(&self) {
         self.ticker.pending_readback.store(
-            self.gpu.as_ref().is_some_and(GpuViewportRenderer::has_pending_readback),
+            self.gpu
+                .as_ref()
+                .is_some_and(GpuViewportRenderer::has_pending_readback),
             Ordering::Release,
         );
         let mut guard = self.ticker.drawn.lock().expect("viewport watch poisoned");
@@ -1294,7 +1337,10 @@ impl WinViewportState {
         };
 
         // Fast zero-copy path: D3D12 wgpu renders directly into a shared DXGI surface drawn by D2D.
-        if !self.shared_dxgi_unavailable && let Some(gpu_device_id) = self.gpu.as_ref().map(GpuViewportRenderer::shared_device_id) {
+        if !self.shared_dxgi_unavailable
+            && let Some(gpu_device_id) =
+                self.gpu.as_ref().map(GpuViewportRenderer::shared_device_id)
+        {
             let needs_recreate = !self.shared_dxgi.as_ref().is_some_and(|s| {
                 s.matches(gpu_device_id, target.width, target.height, (dpi_x, dpi_y))
             });
@@ -1320,16 +1366,17 @@ impl WinViewportState {
 
             if self.shared_dxgi.is_some() {
                 let mut shared_ok = true;
-                if self.dirty || self.shared_dxgi.as_ref().is_some_and(|s| s.sync.shown_slot().is_none()) {
+                if self.dirty
+                    || self
+                        .shared_dxgi
+                        .as_ref()
+                        .is_some_and(|s| s.sync.shown_slot().is_none())
+                {
                     let preferences = self.presenter.preferences();
                     let scene = self.scene;
                     let standing_height = self.standing_height;
                     let camera = self.camera.clone();
-                    let pose = self
-                        .presenter
-                        .staged_pose(id)
-                        .copied()
-                        .unwrap_or(self.rest);
+                    let pose = self.presenter.staged_pose(id).copied().unwrap_or(self.rest);
                     let sample = self.imu_sample;
                     let model_kind = self.imu_model_override.unwrap_or(self.detected_imu_model);
                     let (Some(shared), Some(gpu)) = (&mut self.shared_dxgi, &mut self.gpu) else {
@@ -1346,7 +1393,8 @@ impl WinViewportState {
                         ),
                         Scene::Imu => {
                             let telemetry = ImuTelemetryView {
-                                rotation_xyzw: sample.map_or([0.0, 0.0, 0.0, 1.0], |s| s.rotation_xyzw),
+                                rotation_xyzw: sample
+                                    .map_or([0.0, 0.0, 0.0, 1.0], |s| s.rotation_xyzw),
                                 accel_mps2: sample.map_or([0.0; 3], |s| s.accel_mps2),
                                 mag_ut: sample.and_then(|s| s.mag_ut).unwrap_or([0.0; 3]),
                                 model_kind,
@@ -1354,11 +1402,7 @@ impl WinViewportState {
                                 show_mag: sample.and_then(|s| s.mag_ut).is_some(),
                             };
                             gpu.render_imu_to_bgra_view(
-                                &telemetry,
-                                model_kind,
-                                &camera,
-                                target,
-                                out_view,
+                                &telemetry, model_kind, &camera, target, out_view,
                             )
                         }
                     });
@@ -1411,7 +1455,9 @@ impl WinViewportState {
             self.sync_watch_state();
         } else {
             self.ticker.pending_readback.store(
-                self.gpu.as_ref().is_some_and(GpuViewportRenderer::has_pending_readback),
+                self.gpu
+                    .as_ref()
+                    .is_some_and(GpuViewportRenderer::has_pending_readback),
                 Ordering::Release,
             );
         }
@@ -1454,7 +1500,9 @@ impl WinViewportState {
                         }
                         has_new_frame = self.frame.width != 0 && self.frame.height != 0;
                     }
-                    Ok(ReadbackPoll::Pending | ReadbackPoll::Idle | ReadbackPoll::DiscardedStale) => {}
+                    Ok(
+                        ReadbackPoll::Pending | ReadbackPoll::Idle | ReadbackPoll::DiscardedStale,
+                    ) => {}
                     Err(_) => {
                         self.shared_dxgi = None;
                         self.gpu = None;
@@ -1465,7 +1513,10 @@ impl WinViewportState {
             }
             let imu_telemetry = if self.scene == Scene::Imu
                 && (self.dirty || (self.bitmap.is_none() && !has_new_frame))
-                && self.gpu.as_ref().is_some_and(|gpu| !gpu.has_pending_readback())
+                && self
+                    .gpu
+                    .as_ref()
+                    .is_some_and(|gpu| !gpu.has_pending_readback())
             {
                 Some(self.imu_telemetry())
             } else {
@@ -1487,7 +1538,8 @@ impl WinViewportState {
                             )
                         }
                         Scene::Imu => {
-                            let telemetry = imu_telemetry.as_ref().expect("precomputed IMU telemetry");
+                            let telemetry =
+                                imu_telemetry.as_ref().expect("precomputed IMU telemetry");
                             gpu.submit_imu_rgba(
                                 telemetry,
                                 telemetry.model_kind,
@@ -1542,14 +1594,17 @@ impl WinViewportState {
     }
 
     fn refresh_imu(&mut self, engine: &EngineHandle) -> bool {
-        let Some(key) = self.tracker else { return false };
+        let Some(key) = self.tracker else {
+            return false;
+        };
         let overview = engine.overview_snapshot();
         if let Some(row) = overview.trackers.iter().find(|row| row.key == key) {
             let detected = detect_imu_model(
                 row.hardware.as_deref().map(|hw| hw.board_type),
                 &row.identity,
             );
-            let model_changed = std::mem::replace(&mut self.detected_imu_model, detected) != detected;
+            let model_changed =
+                std::mem::replace(&mut self.detected_imu_model, detected) != detected;
             let rotation = row.rotation_xyzw.or_else(|| {
                 row.rotation_deg.map(|euler_deg| {
                     let [x, y, z] = euler_deg.map(f32::to_radians);
@@ -1562,7 +1617,9 @@ impl WinViewportState {
                     accel_mps2: row.accel_mps2.unwrap_or([0.0; 3]),
                     mag_ut: row.mag_ut,
                 };
-                let sample_changed = !self.imu_sample.is_some_and(|prev| prev.visually_matches(next));
+                let sample_changed = !self
+                    .imu_sample
+                    .is_some_and(|prev| prev.visually_matches(next));
                 if sample_changed {
                     self.imu_sample = Some(next);
                 }
@@ -1578,7 +1635,10 @@ impl WinViewportState {
             &mut self.imu_cursor,
             &mut self.imu_batch,
         );
-        let Some(TelemetrySample::Imu { accel, euler_deg, .. }) = self.imu_batch.last() else {
+        let Some(TelemetrySample::Imu {
+            accel, euler_deg, ..
+        }) = self.imu_batch.last()
+        else {
             return false;
         };
         let [x, y, z] = euler_deg.map(f32::to_radians);
@@ -1588,7 +1648,9 @@ impl WinViewportState {
             accel_mps2: *accel,
             mag_ut: None,
         };
-        let changed = !self.imu_sample.is_some_and(|prev| prev.visually_matches(next));
+        let changed = !self
+            .imu_sample
+            .is_some_and(|prev| prev.visually_matches(next));
         if changed {
             self.imu_sample = Some(next);
         }
@@ -1610,7 +1672,11 @@ impl WinViewportState {
     }
 
     fn upload_bitmap_in_place(&mut self, dc: &ID2D1DeviceContext, dpi_x: f32, dpi_y: f32) {
-        let RgbaFrame { width, height, pixels } = &mut self.frame;
+        let RgbaFrame {
+            width,
+            height,
+            pixels,
+        } = &mut self.frame;
         let (width, height) = (*width, *height);
         if width == 0 || height == 0 {
             self.bitmap = None;
@@ -1682,14 +1748,18 @@ fn parse_preset(value: Option<&str>) -> Option<CameraPreset> {
 
 fn parse_tracker_key(value: &str) -> Option<TrackerKey> {
     let (slot, generation) = value.split_once(':')?;
-    Some(TrackerKey { slot: slot.parse().ok()?, generation: generation.parse().ok()? })
+    Some(TrackerKey {
+        slot: slot.parse().ok()?,
+        generation: generation.parse().ok()?,
+    })
 }
 
 fn t_pose() -> StagedSkeletonPose {
     let proportions = SkeletonProportions::DEFAULT;
     let mut bones = [BoneState::DEFAULT; BONE_COUNT];
     let left = Rotation::<WorldSpace, WorldSpace>::from_axis_angle(
-        Vector::new(0.0, 0.0, 1.0), -std::f32::consts::FRAC_PI_2,
+        Vector::new(0.0, 0.0, 1.0),
+        -std::f32::consts::FRAC_PI_2,
     );
     let right = left.inverse();
     let arm_turn = |bone: Bone| match bone.region() {
@@ -1698,9 +1768,12 @@ fn t_pose() -> StagedSkeletonPose {
         _ => Rotation::IDENTITY,
     };
     for bone in Bone::ALL {
-        let head = bone.parent().map_or(Point::new(0.0, proportions.eye_height().0, 0.0), |parent| {
-            bones[parent.index()].tail + arm_turn(parent).rotate_vector(proportions.head_offset(bone).into_space())
-        });
+        let head =
+            bone.parent()
+                .map_or(Point::new(0.0, proportions.eye_height().0, 0.0), |parent| {
+                    bones[parent.index()].tail
+                        + arm_turn(parent).rotate_vector(proportions.head_offset(bone).into_space())
+                });
         let direction = arm_turn(bone).rotate_vector(proportions.tail_offset(bone).into_space());
         let orientation = Rotation::from_two_vectors(Vector::new(0.0, -1.0, 0.0), direction);
         bones[bone.index()] = BoneState::new(head, head + direction, orientation);
@@ -1735,11 +1808,15 @@ fn render_imu_preview(
     let projection = view.map(|column| transform(&lens, column));
     let mut stroke = |matrix: &_, start: [f32; 3], end: [f32; 3], color: [u8; 4]| {
         let [a, b] = [start, end].map(|[x, y, z]| transform(matrix, [x, y, z, 1.0]));
-        let Some([lo, hi]) = clip_line(a, b) else { return };
+        let Some([lo, hi]) = clip_line(a, b) else {
+            return;
+        };
         let [start, end] = [lo, hi].map(|t| {
             let [x, y, _, w] = std::array::from_fn(|i| a[i] + t * (b[i] - a[i]));
-            [(1.0 + x / w) * (width - 1) as f32 * 0.5,
-             (1.0 - y / w) * (height - 1) as f32 * 0.5]
+            [
+                (1.0 + x / w) * (width - 1) as f32 * 0.5,
+                (1.0 - y / w) * (height - 1) as f32 * 0.5,
+            ]
         });
         let [dx, dy] = [end[0] - start[0], end[1] - start[1]];
         let steps = dx.abs().max(dy.abs()).ceil().max(1.0) as usize;
@@ -1755,18 +1832,44 @@ fn render_imu_preview(
         build_imu_grid_into(grid);
     }
     for [start, end] in grid.as_chunks::<2>().0 {
-        stroke(&projection, start.position, end.position, line_color(start.color));
+        stroke(
+            &projection,
+            start.position,
+            end.position,
+            line_color(start.color),
+        );
     }
 
     // Retain the selected case's proportions and orientation in the wireframe fallback.
     let (low, high, color) = match telemetry.model_kind {
-        ImuModelKind::OfficialTracker => ([-0.37, -0.11, -0.26], [0.37, 0.13, 0.23], [154, 32, 255, 255]),
-        ImuModelKind::Extension => ([-0.16, -0.045, -0.18], [0.16, 0.043, 0.18], [154, 32, 255, 255]),
-        ImuModelKind::Butterfly => ([-0.086, -0.022, -0.137], [0.344, 0.022, 0.137], [217, 1, 231, 255]),
+        ImuModelKind::OfficialTracker => (
+            [-0.37, -0.11, -0.26],
+            [0.37, 0.13, 0.23],
+            [154, 32, 255, 255],
+        ),
+        ImuModelKind::Extension => (
+            [-0.16, -0.045, -0.18],
+            [0.16, 0.043, 0.18],
+            [154, 32, 255, 255],
+        ),
+        ImuModelKind::Butterfly => (
+            [-0.086, -0.022, -0.137],
+            [0.344, 0.022, 0.137],
+            [217, 1, 231, 255],
+        ),
     };
-    let model = telemetry.model_instance().model_matrix.map(|column| transform(&projection, column));
+    let model = telemetry
+        .model_instance()
+        .model_matrix
+        .map(|column| transform(&projection, column));
     let corners: [[f32; 3]; 8] = std::array::from_fn(|i| {
-        std::array::from_fn(|axis| if i & (1 << axis) == 0 { low[axis] } else { high[axis] })
+        std::array::from_fn(|axis| {
+            if i & (1 << axis) == 0 {
+                low[axis]
+            } else {
+                high[axis]
+            }
+        })
     });
     for (i, &start) in corners.iter().enumerate() {
         for bit in [1, 2, 4] {
@@ -1777,28 +1880,45 @@ fn render_imu_preview(
     }
     build_imu_lines_into(telemetry, lines);
     for [start, end] in lines.as_chunks::<2>().0 {
-        stroke(&projection, start.position, end.position, line_color(start.color));
+        stroke(
+            &projection,
+            start.position,
+            end.position,
+            line_color(start.color),
+        );
     }
 }
 
 fn transform(matrix: &[[f32; 4]; 4], [x, y, z, w]: [f32; 4]) -> [f32; 4] {
-    std::array::from_fn(|i| matrix[0][i] * x + matrix[1][i] * y + matrix[2][i] * z + matrix[3][i] * w)
+    std::array::from_fn(|i| {
+        matrix[0][i] * x + matrix[1][i] * y + matrix[2][i] * z + matrix[3][i] * w
+    })
 }
 
 fn clip_line(a: [f32; 4], b: [f32; 4]) -> Option<[f32; 2]> {
     let planes = |[x, y, z, w]: [f32; 4]| [w + x, w - x, w + y, w - y, z, w - z];
     let (mut lo, mut hi) = (0.0_f32, 1.0_f32);
     for (a, b) in planes(a).into_iter().zip(planes(b)) {
-        if a < 0.0 && b < 0.0 { return None; }
-        if a < 0.0 { lo = lo.max(a / (a - b)); }
-        if b < 0.0 { hi = hi.min(a / (a - b)); }
+        if a < 0.0 && b < 0.0 {
+            return None;
+        }
+        if a < 0.0 {
+            lo = lo.max(a / (a - b));
+        }
+        if b < 0.0 {
+            hi = hi.min(a / (a - b));
+        }
     }
     (lo <= hi).then_some([lo, hi])
 }
 
 fn line_color([r, g, b, a]: [f32; 4]) -> [u8; 4] {
     let [r, g, b] = [r, g, b].map(|linear| {
-        let srgb = if linear <= 0.003_130_8 { 12.92 * linear } else { 1.055 * linear.powf(1.0 / 2.4) - 0.055 };
+        let srgb = if linear <= 0.003_130_8 {
+            12.92 * linear
+        } else {
+            1.055 * linear.powf(1.0 / 2.4) - 0.055
+        };
         (255.0 * srgb).round() as u8
     });
     [r, g, b, (255.0 * a).round() as u8]
@@ -1848,12 +1968,17 @@ mod tests {
             debugLevel: D2D1_DEBUG_LEVEL_NONE,
         };
         // SAFETY: Valid single-threaded D2D1 factory creation.
-        let factory: ID2D1Factory1 =
-            unsafe { D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, Some(&options)).unwrap() };
+        let factory: ID2D1Factory1 = unsafe {
+            D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, Some(&options)).unwrap()
+        };
         let dxgi_dev: IDXGIDevice = d3d11.cast().unwrap();
         // SAFETY: Creating D2D1 device & context over the live DXGI device.
         let d2d_dev = unsafe { factory.CreateDevice(&dxgi_dev).unwrap() };
-        let dc = unsafe { d2d_dev.CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE).unwrap() };
+        let dc = unsafe {
+            d2d_dev
+                .CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE)
+                .unwrap()
+        };
 
         // Create a 256x256 D3D11 render target for Direct2D plus a CPU staging texture to verify pixels.
         let rt_desc = D3D11_TEXTURE2D_DESC {
@@ -1862,7 +1987,10 @@ mod tests {
             MipLevels: 1,
             ArraySize: 1,
             Format: DXGI_FORMAT_B8G8R8A8_UNORM,
-            SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+            SampleDesc: DXGI_SAMPLE_DESC {
+                Count: 1,
+                Quality: 0,
+            },
             Usage: D3D11_USAGE_DEFAULT,
             BindFlags: (D3D11_BIND_RENDER_TARGET.0 | D3D11_BIND_SHADER_RESOURCE.0) as u32,
             CPUAccessFlags: 0,
@@ -1870,7 +1998,11 @@ mod tests {
         };
         let mut rt_tex_opt: Option<ID3D11Texture2D> = None;
         // SAFETY: Valid texture descriptor on live D3D11 device.
-        unsafe { d3d11.CreateTexture2D(&rt_desc, None, Some(&mut rt_tex_opt)).unwrap() };
+        unsafe {
+            d3d11
+                .CreateTexture2D(&rt_desc, None, Some(&mut rt_tex_opt))
+                .unwrap()
+        };
         let rt_tex = rt_tex_opt.unwrap();
         let rt_surface: IDXGISurface = rt_tex.cast().unwrap();
         let rt_props = D2D1_BITMAP_PROPERTIES1 {
@@ -1884,7 +2016,10 @@ mod tests {
             colorContext: std::mem::ManuallyDrop::new(None),
         };
         // SAFETY: Valid target surface on matching DXGI device.
-        let rt_bitmap = unsafe { dc.CreateBitmapFromDxgiSurface(&rt_surface, Some(&rt_props)).unwrap() };
+        let rt_bitmap = unsafe {
+            dc.CreateBitmapFromDxgiSurface(&rt_surface, Some(&rt_props))
+                .unwrap()
+        };
         // SAFETY: Sets `rt_bitmap` as active D2D1 render target.
         unsafe { dc.SetTarget(&rt_bitmap) };
 
@@ -1948,7 +2083,14 @@ mod tests {
             unsafe {
                 dc.BeginDraw();
                 dc.Clear(None);
-                dc.DrawBitmap(&bitmap, Some(&rect), 1.0, D2D1_INTERPOLATION_MODE_LINEAR, None, None);
+                dc.DrawBitmap(
+                    &bitmap,
+                    Some(&rect),
+                    1.0,
+                    D2D1_INTERPOLATION_MODE_LINEAR,
+                    None,
+                    None,
+                );
                 dc.EndDraw(None, None).unwrap();
             }
         }

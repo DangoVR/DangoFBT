@@ -13,6 +13,131 @@ pub struct ViewportTargetSpec {
     pub scale_factor: f32,
 }
 
+/// Rendering output path used to estimate per-viewport GPU attachment memory.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ViewportRenderPath {
+    /// Offscreen resolved color + depth + optional MSAA color + row-aligned readback buffer.
+    OffscreenReadback,
+    /// External/shared swapchain textures (`slots` single-sample color targets) + depth + optional
+    /// MSAA color, with no readback staging buffer.
+    SharedOutput { slots: u32 },
+}
+
+/// Shared memory-budget policy for 3D viewport targets across native presenters and GPU renderers.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ViewportMemoryBudget {
+    /// Minimum physical pixel extent for either dimension of a preview target.
+    pub min_edge_px: f32,
+    /// Maximum physical pixel extent for either dimension of a preview target.
+    pub max_edge_px: f32,
+    /// Maximum physical pixel area for a preview target (~1536 x 1024 by default).
+    pub max_area_px: f32,
+    /// Nominal GPU attachment + readback byte ceiling per viewport for selecting MSAA sample count.
+    pub max_gpu_bytes: u64,
+}
+
+impl Default for ViewportMemoryBudget {
+    fn default() -> Self {
+        Self {
+            min_edge_px: 64.0,
+            max_edge_px: 2048.0,
+            max_area_px: 1_572_864.0,
+            max_gpu_bytes: 48 * 1024 * 1024,
+        }
+    }
+}
+
+impl ViewportMemoryBudget {
+    const READBACK_ROW_ALIGNMENT: u64 = 256;
+
+    /// Computes physical framebuffer dimensions within edge and pixel-area budgets.
+    #[must_use]
+    pub fn target_spec(
+        &self,
+        width: f32,
+        height: f32,
+        dpi_scale: f32,
+    ) -> Option<ViewportTargetSpec> {
+        if !width.is_finite()
+            || !height.is_finite()
+            || !dpi_scale.is_finite()
+            || width <= 0.0
+            || height <= 0.0
+            || dpi_scale <= 0.0
+        {
+            return None;
+        }
+        let area_scale = (self.max_area_px / (width * height)).sqrt();
+        let max_scale = (self.max_edge_px / width.max(height)).min(area_scale);
+        let scale = (self.min_edge_px / width.min(height))
+            .max(dpi_scale)
+            .min(max_scale);
+        if !scale.is_finite() || scale <= 0.0 {
+            return None;
+        }
+        Some(ViewportTargetSpec {
+            width: (width * scale).round().max(1.0) as u32,
+            height: (height * scale).round().max(1.0) as u32,
+            scale_factor: scale,
+        })
+    }
+
+    /// Estimates nominal GPU attachment and staging bytes for one viewport target.
+    #[must_use]
+    pub fn nominal_gpu_bytes(
+        width: u32,
+        height: u32,
+        sample_count: u32,
+        path: ViewportRenderPath,
+    ) -> u64 {
+        let pixels = u64::from(width).saturating_mul(u64::from(height));
+        let samples = u64::from(sample_count.max(1));
+        let depth_bytes = pixels.saturating_mul(4).saturating_mul(samples);
+        let msaa_color_bytes = if samples > 1 {
+            pixels.saturating_mul(4).saturating_mul(samples)
+        } else {
+            0
+        };
+        match path {
+            ViewportRenderPath::OffscreenReadback => {
+                let resolved_color = pixels.saturating_mul(4);
+                let padded_row = u64::from(width)
+                    .saturating_mul(4)
+                    .next_multiple_of(Self::READBACK_ROW_ALIGNMENT);
+                let readback_bytes = padded_row.saturating_mul(u64::from(height));
+                msaa_color_bytes
+                    .saturating_add(depth_bytes)
+                    .saturating_add(resolved_color)
+                    .saturating_add(readback_bytes)
+            }
+            ViewportRenderPath::SharedOutput { slots } => {
+                let shared_slots = pixels.saturating_mul(4).saturating_mul(u64::from(slots));
+                msaa_color_bytes
+                    .saturating_add(depth_bytes)
+                    .saturating_add(shared_slots)
+            }
+        }
+    }
+
+    /// Selects the highest supported MSAA sample count that stays within `max_gpu_bytes`.
+    #[must_use]
+    pub fn sample_count_for(
+        &self,
+        width: u32,
+        height: u32,
+        max_supported: u32,
+        path: ViewportRenderPath,
+    ) -> u32 {
+        if max_supported > 1
+            && Self::nominal_gpu_bytes(width, height, max_supported, path) <= self.max_gpu_bytes
+        {
+            max_supported
+        } else {
+            1
+        }
+    }
+}
+
 /// Row-major, tightly packed sRGB RGBA8 with straight alpha, top row first.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct RgbaFrame {

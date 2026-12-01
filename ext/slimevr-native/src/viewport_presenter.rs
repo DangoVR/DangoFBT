@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use slimevr_domain::PoseFrame;
 use slimevr_host::EngineHandle;
-pub use slimevr_viewport::frame::ViewportTargetSpec;
+pub use slimevr_viewport::frame::{ViewportMemoryBudget, ViewportRenderPath, ViewportTargetSpec};
 use slimevr_viewport::{CameraPreset, ImuModelKind, SkeletonStyle, StagedSkeletonPose};
 
 const POSE_INTERVAL: Duration = Duration::from_millis(25);
@@ -19,28 +19,7 @@ pub const MAX_PREVIEW_AREA_PX: f32 = 1_572_864.0;
 /// Computes physical framebuffer dimensions within edge and pixel-area budgets.
 #[must_use]
 pub fn preview_target_spec(width: f32, height: f32, dpi_scale: f32) -> Option<ViewportTargetSpec> {
-    if !width.is_finite()
-        || !height.is_finite()
-        || !dpi_scale.is_finite()
-        || width <= 0.0
-        || height <= 0.0
-        || dpi_scale <= 0.0
-    {
-        return None;
-    }
-    let area_scale = (MAX_PREVIEW_AREA_PX / (width * height)).sqrt();
-    let max_scale = (MAX_PREVIEW_EDGE_PX / width.max(height)).min(area_scale);
-    let scale = (MIN_PREVIEW_PX / width.min(height))
-        .max(dpi_scale)
-        .min(max_scale);
-    if !scale.is_finite() || scale <= 0.0 {
-        return None;
-    }
-    Some(ViewportTargetSpec {
-        width: (width * scale).round().max(1.0) as u32,
-        height: (height * scale).round().max(1.0) as u32,
-        scale_factor: scale,
-    })
+    ViewportMemoryBudget::default().target_spec(width, height, dpi_scale)
 }
 
 /// Identifies the surface epoch within one presenter; async work carries this value.
@@ -497,7 +476,10 @@ mod tests {
         assert!((wide.width as f32 * wide.height as f32) <= MAX_PREVIEW_AREA_PX + 2048.0);
 
         let hidpi = preview_target_spec(400.0, 300.0, 2.0).unwrap();
-        assert_eq!((hidpi.width, hidpi.height, hidpi.scale_factor), (800, 600, 2.0));
+        assert_eq!(
+            (hidpi.width, hidpi.height, hidpi.scale_factor),
+            (800, 600, 2.0)
+        );
 
         let small = preview_target_spec(24.0, 32.0, 1.0).unwrap();
         assert_eq!((small.width, small.height), (64, 85));
@@ -557,7 +539,10 @@ mod tests {
         assert_eq!(signal_ready_4, DxgiFenceOp::SignalRenderReady(4));
         assert_eq!(wait_ready_4, DxgiFenceOp::WaitRenderReady(4));
         assert_eq!(sync.mark_presented(), Some(0));
-        assert_eq!(sync.peek_release(), Some(DxgiFenceOp::SignalPresentRelease(4)));
+        assert_eq!(
+            sync.peek_release(),
+            Some(DxgiFenceOp::SignalPresentRelease(4))
+        );
         assert_eq!(sync.commit_release(), Some(4));
 
         // Frame 4 wraps to slot 1 and must wait on `present_release` = 2.
@@ -570,11 +555,97 @@ mod tests {
         let (slot, _) = sync.begin_render();
         let _ = sync.finish_render(slot);
         assert_eq!(sync.mark_presented(), Some(0));
-        assert_eq!(sync.peek_release(), Some(DxgiFenceOp::SignalPresentRelease(1)));
+        assert_eq!(
+            sync.peek_release(),
+            Some(DxgiFenceOp::SignalPresentRelease(1))
+        );
         // Without `commit_release()`, the release stays pending and counters do not advance.
-        assert_eq!(sync.peek_release(), Some(DxgiFenceOp::SignalPresentRelease(1)));
+        assert_eq!(
+            sync.peek_release(),
+            Some(DxgiFenceOp::SignalPresentRelease(1))
+        );
         assert_eq!(sync.begin_render(), (1, None));
         assert_eq!(sync.commit_release(), Some(1));
         assert_eq!(sync.peek_release(), None);
+    }
+
+    #[test]
+    fn memory_budget_caps_dimensions_and_adapts_msaa_for_both_paths() {
+        let budget = ViewportMemoryBudget::default();
+        const MIB: u64 = 1024 * 1024;
+
+        // 1024x1024 fits within 48 MiB at 4x MSAA on both paths (40 MiB offscreen, 44 MiB shared).
+        assert_eq!(
+            ViewportMemoryBudget::nominal_gpu_bytes(
+                1024,
+                1024,
+                4,
+                ViewportRenderPath::OffscreenReadback
+            ),
+            40 * MIB
+        );
+        assert_eq!(
+            ViewportMemoryBudget::nominal_gpu_bytes(
+                1024,
+                1024,
+                4,
+                ViewportRenderPath::SharedOutput { slots: 3 }
+            ),
+            44 * MIB
+        );
+        assert_eq!(
+            budget.sample_count_for(1024, 1024, 4, ViewportRenderPath::OffscreenReadback),
+            4
+        );
+        assert_eq!(
+            budget.sample_count_for(1024, 1024, 4, ViewportRenderPath::SharedOutput { slots: 3 }),
+            4
+        );
+
+        // 2048x2048 at 4x would be 160 MiB (offscreen) / 176 MiB (shared); budget adapts down to 1x.
+        assert_eq!(
+            ViewportMemoryBudget::nominal_gpu_bytes(
+                2048,
+                2048,
+                4,
+                ViewportRenderPath::OffscreenReadback
+            ),
+            160 * MIB
+        );
+        assert_eq!(
+            ViewportMemoryBudget::nominal_gpu_bytes(
+                2048,
+                2048,
+                4,
+                ViewportRenderPath::SharedOutput { slots: 3 }
+            ),
+            176 * MIB
+        );
+        assert_eq!(
+            budget.sample_count_for(2048, 2048, 4, ViewportRenderPath::OffscreenReadback),
+            1
+        );
+        assert_eq!(
+            budget.sample_count_for(2048, 2048, 4, ViewportRenderPath::SharedOutput { slots: 3 }),
+            1
+        );
+
+        // 1536x1024 (~1.57M px area cap) adapts to 1x MSAA, keeping nominal bytes <= 24 MiB.
+        assert_eq!(
+            budget.sample_count_for(1536, 1024, 4, ViewportRenderPath::OffscreenReadback),
+            1
+        );
+        assert_eq!(
+            budget.sample_count_for(1536, 1024, 4, ViewportRenderPath::SharedOutput { slots: 3 }),
+            1
+        );
+        assert!(
+            ViewportMemoryBudget::nominal_gpu_bytes(
+                1536,
+                1024,
+                1,
+                ViewportRenderPath::SharedOutput { slots: 3 }
+            ) <= 24 * MIB
+        );
     }
 }
