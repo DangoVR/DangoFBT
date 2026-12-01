@@ -10,8 +10,8 @@ SlimeVR (`server-rewrite`) has two halves with radically different workloads:
 We adopt **NSH Mixed Mode (`App.tsx` + `ext/slimevr-native` linking the pure-Rust workspace)** with a **Rust-Heavy Core / Thin TSX View** split:
 1. **Single-Process Direct Engine**: NSH desktop widgets and QuickJS share a process with the Rust engine; the app has no internal WebSocket or FlatBuffers hop. Android is a planned target.
 2. **Zero High-Frequency JS Crossing**:
-   - **3D Skeleton & IMU Viewports (`slimevr.viewport3d`)** are registered in Rust for Windows, Linux and macOS. They read the 3-slot `ArcSwap<PoseFrame>` directly in Rust. Bone transforms do not enter QuickJS.
-   - **Overview & Settings State** crosses to TSX only as coalesced **10 Hz** (or 90 Hz developer fast-mode) **subscriber-relative delta batches** (`upserts` + `removed` keyed by stable tracker ID). Idle screens cause **0 JS calls/sec**.
+   - **3D Skeleton & IMU Viewports (`slimevr.viewport3d`)** run in Rust on Windows, Linux and macOS. Skeleton views read the latest solved pose through `PosePool`; IMU views read native tracker data. Bone transforms do not enter QuickJS.
+   - **Overview & Settings State** crosses to TSX as subscriber-relative deltas, with upserts and removals keyed by tracker or dongle ID. Unchanged snapshots emit no delta; subscribers still check for changes.
    - **2D Diagnostics** currently sample the low-rate TSX overview when the Tracker/Dongle detail pages are active. This stream is not raw IMU capture; distinct raw sources remain open.
 3. **Native TSX Presentation**: NSH signals and retained views preserve the separation between screen composition and Rust domain state. Shared components use the semantic tokens in `theme.json`.
 4. **Headless Host**: The `slimevr-server` binary in `slimevr-host` runs without NSH, QuickJS or `wgpu`. It accepts `--config-dir`, `--udp-port` and `--no-ipc`; enable Cargo features `hid,serial` for USB HID and serial. `ReplayJournal` and `ReplayRunner` are engine library APIs, not CLI commands.
@@ -36,9 +36,9 @@ slimevr-rust/
     ├── slimevr-domain/            # Leaf: 61-bone topology, typed spaces, IDs, clocks, commands (`#![forbid(unsafe_code)]`)
     ├── slimevr-solver/            # Stay Aligned, Filtering, 61-bone FK/CCD-IK, StepMounting, HeightCal (`#![forbid(unsafe_code)]`)
     ├── slimevr-state/             # Registries, WOM/timeout watchdogs, Checklist, JSON/YAML migrations (`#![forbid(unsafe_code)]`)
-    ├── slimevr-engine/            # Deterministic Sans-I/O `TrackingCore` + replay journal (`#![forbid(unsafe_code)]`)
+    ├── slimevr-engine/            # Deterministic Sans-I/O `TrackingCore`, replay journal and 3-slot `PosePool` (`#![forbid(unsafe_code)]`)
     ├── slimevr-protocol/          # Sans-I/O codecs: UDP 6969, HID v2/v3, SolarXR FlatBuffers, OSC/OSCQuery, VMC/VRM, BVH
-    ├── slimevr-host/              # Runtime threads, 3-slot ArcSwap pool, HID/serial and network I/O, CLI
+    ├── slimevr-host/              # Runtime threads, pose publication, HID/serial and network I/O, CLI
     └── slimevr-viewport/          # Custom `wgpu = "29"` + `gltf` rigid-mesh/line renderer & camera (`#![forbid(unsafe_code)]`)
 ```
 
@@ -66,10 +66,11 @@ slimevr-rust/
      4. *Target passes*: `PositionalTracker` → `SkatingCorrection` → `FloorClip`.
      5. *IK*: Constrained CCD IK (`2 mm` stop or `100` iterations).
      6. *Post-IK*: `UpperLegsTwist` (**updates `output_orientation` only; `head`/`tail` endpoints stay untouched!**) → `PostIkVelocity`.
-3. **3D Viewport Clock (40 Hz Pose Staging / 30 or 60 fps Display)**:
-   - Active viewport copies `[BoneState; 61]` into its own `StagedSkeletonPose` inside `EngineHandle::with_latest_pose` at 40 Hz and immediately drops the borrow so a backgrounded/stalled window can NEVER pin all 3 `ArcSwap` solver slots. Draws at 30 fps idle, 60 fps hovered/interacting, or display rate in fast mode; 0 fps when hidden/minimized.
+3. **3D Viewport Clock (Demand Rendering / Up to 40 Hz Pose Staging)**:
+   - A skeleton presenter briefly borrows the latest pose through `EngineHandle::with_latest_pose` and copies the bones into `StagedSkeletonPose` only if they changed visually. A 25 ms minimum interval limits staging; it does not guarantee a frame rate. [`PosePool`](../crates/slimevr-engine/src/pose_pool.rs#L22) uses three `RwLock<PoseFrame>` slots with atomic reservations and permits at most two reader pins.
+   - Mounted previews check for visual changes about every 33 ms, with direct redraw requests for interactions. The desktop unmounts previews when the window is hidden or minimized. Debug fast mode changes overview cadence, not viewport cadence.
 4. **UI & External Bridge Clocks**:
-   - TSX overview delta stream: **10 Hz** normal (`90 Hz` debug fast mode).
+   - TSX overview deltas use a 10 Hz normal cadence, plus immediate polls for selected transitions such as command refresh. Fast mode requests 90 Hz host projection, with periodic NSH polling on a 16 ms timer per listener. Background mode gates bridge checks to 1 Hz, though the NSH timer wakes every 250 ms.
    - OSC/VMC use a topology subscription with lag resync and read the latest solved pose. `SlimeVRRpc` uses Unix/Winsock `AF_UNIX` and a little-endian `u32` total length up to 256 KiB. The WebSocket on `:21110` sends periodic data feeds; `SlimeVRRpc` handles driver sessions.
    - The seekable BVH recorder queues solved frames in order rather than polling the latest pose. It patches the frame count and mean interval on close.
 
@@ -79,10 +80,11 @@ slimevr-rust/
   - `threers` `v0.1.2` requires `rust-version = "1.99"`, `wgpu 30` with vendored patches, and owns its own `CommandEncoder` submission, conflicting with NSH's `wgpu = "29"` (`rust-version = "1.97"`).
   - Furthermore, on NSH `v0.7.2` `nsh-gpu` does not exist, and on NSH `main` (`1fd5b20`) `MountItem::GpuView` is **unimplemented on Windows and Android**.
 - **Unified Native Component (`"slimevr.viewport3d"`)**:
-  - **Windows (Tier 1)**: Offscreen `wgpu` renders into shared DXGI textures on the DX12 path, with readback available when sharing is unavailable. Direct2D presents into the retained native component without a child `HWND`, so popovers and dialogs can overlay the viewport.
-  - **Linux (Tier-1)**: GTK4 `NativeComponent` presenting double-buffered `GdkMemoryTexture` from async offscreen `wgpu` (works identically on Wayland & X11; optional `gpu_view()` fast-path when running on NSH `main`).
-  - **macOS (compile-verified)**: `NSView` + `CAMetalLayer` with a direct `wgpu::Surface`. Native runtime and packaging remain unverified.
+  - **Windows (Tier 1)**: Offscreen `wgpu` renders into shared DXGI textures on the DX12 path, with readback when sharing is unavailable. Direct2D presents without a child `HWND`, so popovers and dialogs can overlay the viewport.
+  - **Linux (Tier 1)**: GTK4 `NativeComponent` presents `GdkMemoryTexture` from offscreen `wgpu`. Device initialization is asynchronous; each rendered frame is read back synchronously and moved into a GTK texture using a bounded three-buffer CPU pool.
+  - **macOS (compile-verified)**: An AppKit `NSView` draws from an `NSBitmapImageRep` after offscreen `wgpu` readback. Native runtime and packaging remain unverified.
   - **Android (planned)**: A same-process `ForegroundService` will own `RunningServer`, USB permissions and Wi-Fi/CPU wake locks. The planned viewport mounts a `TextureView`, with a `Bitmap` fallback.
+- GPU initialization starts on the first preview request, which can occur during desktop startup. After the last renderer drops, the pool holds the shared device, pipelines and assets for a three-second reuse window. Driver memory reclamation has no fixed deadline. Resource budget and open work
 
 ### 3.3 Localization & Persistence Compatibility
 - **Fluent `.ftl` in Rust**: `ext/slimevr-native` embeds `fluent-bundle` + `unic-langid` over upstream `gui/app/public/i18n/*/translation.ftl` (25+ locales + optional `override.ftl`), returning structured `UiLocaleSpan[]` so plural rules, selectors, `.label`/`.placeholder` attributes, and `<docs>`/`<discord>` rich links work identically without duplicating FTL parsers in QuickJS.

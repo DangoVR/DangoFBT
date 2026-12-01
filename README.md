@@ -8,7 +8,7 @@ Rewrite of [`SlimeVR/SlimeVR-Server`](https://github.com/SlimeVR/SlimeVR-Server)
 
 - **Single-process desktop app**: NSH views talk in-process to `slimevr-host` through `ext/slimevr-native`. Windows and Linux are the primary targets; macOS is compile-verified and Android is planned.
 - **Rust tracking and device I/O**: Wi-Fi UDP (`6969`), SlimeNRF USB HID (v2/v3), serial console, local `.bin` ESP OTA, a 500 Hz 61-bone FK/CCD-IK solver, Stay Aligned, VRChat OSC and VMC. External interfaces include `SlimeVRRpc` (AF_UNIX) for a compatible SteamVR driver and a subset of SolarXR over WebSocket (`:21110`).
-- **Zero pose-rate JS crossing**: 40/60 Hz 61-bone poses flow directly from `slimevr-host`'s 3-slot `ArcSwap<PoseFrame>` pool into `slimevr-viewport` (`wgpu`) inside Rust without touching QuickJS.
+- **Native pose delivery**: The skeleton viewport reads the latest solved 61-bone pose from a preallocated three-slot Rust `PosePool`. Pose frames do not cross QuickJS.
 - **Native TSX UI**: Upstream React/Tailwind components (onboarding, settings, home cards/table, checklists, 10 palettes) map onto NSH TSX + Tailwind tokens (`src/ui/`, `src/pages/`).
 - **Headless CLI**: `cargo run -p slimevr-host --bin slimevr-server` starts the standalone server without NSH, QuickJS or GPU dependencies. Add `--features hid,serial` before `--bin` for USB HID and serial. The engine has a replay API; the binary has no replay command.
 
