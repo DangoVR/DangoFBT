@@ -231,6 +231,8 @@ struct EngineShared {
     vmc: bridges::VmcSharedState,
     firmware: FirmwareManager,
     bvh_status: Arc<Mutex<BvhRecordingStatus>>,
+    bindings_provider_health:
+        Arc<std::sync::RwLock<crate::bindings_provider::BindingsProviderHealth>>,
 }
 
 #[derive(Debug, Clone)]
@@ -937,6 +939,17 @@ impl EngineHandle {
             .persisted
             .settings()
             .driver_enabled()
+    }
+
+    /// Returns the current health of the standalone bindings provider companion process,
+    /// kept separate from the tracker-driver `driverBindings` handshake state.
+    #[must_use]
+    pub fn bindings_provider_health(&self) -> crate::bindings_provider::BindingsProviderHealth {
+        self.inner
+            .bindings_provider_health
+            .read()
+            .map(|guard| guard.clone())
+            .unwrap_or_default()
     }
 
     fn overview(&self) -> (Revision, Arc<OverviewSnapshot>) {
@@ -1737,6 +1750,9 @@ impl RunningServer {
                 vmc: bridges::VmcSharedState::default(),
                 firmware: FirmwareManager::default(),
                 bvh_status: Arc::new(Mutex::new(BvhRecordingStatus::default())),
+                bindings_provider_health: Arc::new(std::sync::RwLock::new(
+                    crate::bindings_provider::BindingsProviderHealth::default(),
+                )),
             }),
         };
         let enable_hid = cfg!(feature = "hid") && options.enable_hid;
@@ -1833,8 +1849,10 @@ impl RunningServer {
         {
             let engine = server.handle();
             let control = Arc::clone(&control);
+            let ipc_path = server.ipc_path().map(Path::to_path_buf);
+            let resources_dir = options.config_dir.join("bindings-provider");
             server.spawn("slimevr-env", move || {
-                run_host_checklist_observer(&engine, &control);
+                run_host_checklist_observer(&engine, &control, ipc_path, resources_dir);
                 Ok(())
             })?;
         }
@@ -2870,13 +2888,24 @@ fn run_saver(store: ConfigStore, jobs: Receiver<SaveJob>, control: Arc<Control>)
     error.map_or(Ok(()), |error| Err(error.into()))
 }
 
-fn run_host_checklist_observer(engine: &EngineHandle, control: &Control) {
+fn run_host_checklist_observer(
+    engine: &EngineHandle,
+    control: &Control,
+    ipc_path: Option<PathBuf>,
+    resources_dir: PathBuf,
+) {
     const POLL_INTERVAL: Duration = Duration::from_secs(3);
 
     let desktop_steamvr_supported = cfg!(any(target_os = "linux", windows));
     let mut last_facts: Option<HostChecklistFacts> = None;
     let mut cached_steamvr = crate::steamvr_status::SteamVrDriversReport::default();
     let mut steamvr_queried_this_session = false;
+    let mut bindings_supervisor = crate::bindings_provider::BindingsProviderSupervisor::new(
+        crate::bindings_provider::discover_bindings_provider_binary(),
+        ipc_path,
+        resources_dir,
+        Arc::clone(&engine.inner.bindings_provider_health),
+    );
 
     loop {
         if control.is_stopping() {
@@ -2884,8 +2913,7 @@ fn run_host_checklist_observer(engine: &EngineHandle, control: &Control) {
         }
         let driver_enabled = engine.driver_enabled();
         let driver_connected = engine.calibration_status().driver_connected;
-
-        if desktop_steamvr_supported && driver_enabled {
+        let steamvr_running = if desktop_steamvr_supported && driver_enabled {
             let running = crate::steamvr_status::is_steamvr_process_running();
             if !running {
                 cached_steamvr = crate::steamvr_status::SteamVrDriversReport::default();
@@ -2896,10 +2924,14 @@ fn run_host_checklist_observer(engine: &EngineHandle, control: &Control) {
                 cached_steamvr = report;
                 steamvr_queried_this_session = true;
             }
+            running
         } else {
             cached_steamvr = crate::steamvr_status::SteamVrDriversReport::default();
             steamvr_queried_this_session = false;
-        }
+            false
+        };
+
+        bindings_supervisor.reconcile(desktop_steamvr_supported && driver_enabled, steamvr_running);
 
         let public_networks = crate::network_profile::query_public_networks();
         let vrchat_settings_valid = engine
@@ -2936,6 +2968,7 @@ fn run_host_checklist_observer(engine: &EngineHandle, control: &Control) {
             break;
         }
     }
+    bindings_supervisor.stop();
 }
 
 #[cfg(test)]

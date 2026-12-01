@@ -1644,14 +1644,13 @@ mod tests {
         let mut session = Session::default();
 
         // TrackingPauseStateRequest returns a non-empty TrackingPauseStateResponse.
-        let pause_req = solarxr::encode_tracking_pause_state_request(WireVersion::Rewrite, Some(7));
+        let pause_req = solarxr::encode_tracking_pause_state_request(Some(7));
         let pause_resp = session.handle_bundle(&pause_req, &engine);
         assert!(!pause_resp.is_empty());
 
         // Delayed reset must return immediately (nonblocking) and schedule a pending reset.
         let t0 = Instant::now();
         let reset_req = solarxr::encode_reset_request(
-            WireVersion::Rewrite,
             Some(9),
             ResetType::Yaw,
             &[],
