@@ -16,13 +16,55 @@ const CONNECT_TIMEOUT: Duration = Duration::from_millis(400);
 const IO_TIMEOUT: Duration = Duration::from_millis(600);
 const MAX_HTTP_BYTES: usize = 256 * 1024;
 
-/// Parsed SteamVR driver inspection result for SlimeVR and Standable.
+/// Distinct SteamVR driver ID shipped by SlimeVR-Rust.
+pub const BUNDLED_DRIVER_ID: &str = "slimevr_rust";
+
+/// Upstream SlimeVR OpenVR driver ID.
+pub const UPSTREAM_DRIVER_ID: &str = "slimevr";
+
+/// Identifies which SteamVR tracker driver provider is active or targeted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SteamVrDriverProvider {
+    Bundled,
+    Upstream,
+}
+
+impl SteamVrDriverProvider {
+    /// Returns the SteamVR manifest driver ID.
+    #[must_use]
+    pub const fn driver_id(self) -> &'static str {
+        match self {
+            Self::Bundled => BUNDLED_DRIVER_ID,
+            Self::Upstream => UPSTREAM_DRIVER_ID,
+        }
+    }
+
+    /// Returns the opposite provider.
+    #[must_use]
+    pub const fn other(self) -> Self {
+        match self {
+            Self::Bundled => Self::Upstream,
+            Self::Upstream => Self::Bundled,
+        }
+    }
+}
+
+/// Parsed SteamVR driver inspection result for bundled (`slimevr_rust`), upstream (`slimevr`),
+/// and Standable drivers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SteamVrDriversReport {
     pub slimevr_installed: bool,
     pub slimevr_blocked_by_safe_mode: bool,
     pub slimevr_enabled: bool,
     pub standable_installed: bool,
+    pub bundled_installed: bool,
+    pub bundled_blocked_by_safe_mode: bool,
+    pub bundled_enabled: bool,
+    pub upstream_installed: bool,
+    pub upstream_blocked_by_safe_mode: bool,
+    pub upstream_enabled: bool,
+    pub active_provider: Option<SteamVrDriverProvider>,
+    pub conflict_both_enabled: bool,
 }
 
 impl Default for SteamVrDriversReport {
@@ -32,6 +74,14 @@ impl Default for SteamVrDriversReport {
             slimevr_blocked_by_safe_mode: false,
             slimevr_enabled: true,
             standable_installed: false,
+            bundled_installed: false,
+            bundled_blocked_by_safe_mode: false,
+            bundled_enabled: false,
+            upstream_installed: false,
+            upstream_blocked_by_safe_mode: false,
+            upstream_enabled: false,
+            active_provider: None,
+            conflict_both_enabled: false,
         }
     }
 }
@@ -169,9 +219,57 @@ pub fn fetch_steamvr_drivers_at(addr: SocketAddr) -> Result<SteamVrDriversReport
     parse_driver_list_json(&body)
 }
 
-/// Unblocks and enables the `"slimevr"` driver via SteamVR's local web helper.
+/// Unblocks and enables the preferred installed SteamVR driver (`slimevr_rust` when
+/// installed, otherwise `slimevr`), disabling the other provider if both are enabled so
+/// SteamVR does not emit duplicate virtual trackers.
 pub fn enable_steamvr_driver() -> Result<(), String> {
-    enable_steamvr_driver_at(STEAMVR_WEB_ADDR, "slimevr")
+    enable_steamvr_driver_auto_at(STEAMVR_WEB_ADDR)
+}
+
+/// Auto-selects and enables the preferred installed SteamVR driver against `addr`.
+pub fn enable_steamvr_driver_auto_at(addr: SocketAddr) -> Result<(), String> {
+    if let Ok(report) = fetch_steamvr_drivers_at(addr) {
+        if report.bundled_installed {
+            return select_steamvr_driver_at(addr, SteamVrDriverProvider::Bundled);
+        }
+        if report.upstream_installed {
+            return select_steamvr_driver_at(addr, SteamVrDriverProvider::Upstream);
+        }
+    }
+    enable_steamvr_driver_at(addr, BUNDLED_DRIVER_ID)
+        .or_else(|_| enable_steamvr_driver_at(addr, UPSTREAM_DRIVER_ID))
+}
+
+/// Enables `target` and disables the opposite provider if both are installed and enabled,
+/// without uninstalling or modifying the other driver's installation.
+pub fn select_steamvr_driver_at(
+    addr: SocketAddr,
+    target: SteamVrDriverProvider,
+) -> Result<(), String> {
+    enable_steamvr_driver_at(addr, target.driver_id())?;
+    if let Ok(report) = fetch_steamvr_drivers_at(addr) {
+        let other_active = match target.other() {
+            SteamVrDriverProvider::Bundled => report.bundled_installed && report.bundled_enabled,
+            SteamVrDriverProvider::Upstream => report.upstream_installed && report.upstream_enabled,
+        };
+        if other_active {
+            disable_steamvr_driver_at(addr, target.other().driver_id())?;
+        }
+    }
+    Ok(())
+}
+
+/// Disables `driver` via SteamVR's local web helper without uninstalling it.
+pub fn disable_steamvr_driver_at(addr: SocketAddr, driver: &str) -> Result<(), String> {
+    let escaped = json_escape(driver);
+    let body = format!(r#"{{"driver":"{escaped}","enable":false}}"#);
+    let (status, _) = http_request(addr, "POST", "/drivers/setenable", Some(&body))?;
+    if !(200..300).contains(&status) {
+        return Err(format!(
+            "failed to disable SteamVR driver \"{driver}\" (HTTP {status})"
+        ));
+    }
+    Ok(())
 }
 
 /// Unblocks and enables `driver` against `addr` (exposed for deterministic tests).
@@ -347,7 +445,8 @@ fn parse_driver_list_json(body: &str) -> Result<SteamVrDriversReport, String> {
         })
     };
 
-    let slimevr = find_driver("slimevr");
+    let bundled = find_driver(BUNDLED_DRIVER_ID);
+    let upstream = find_driver(UPSTREAM_DRIVER_ID);
     let standable = find_driver("standable");
     let bool_field = |obj: &[(String, MiniVal)], key: &str, default: bool| {
         obj.iter()
@@ -355,12 +454,43 @@ fn parse_driver_list_json(body: &str) -> Result<SteamVrDriversReport, String> {
             .and_then(|(_, v)| v.as_bool())
             .unwrap_or(default)
     };
+    let bundled_installed = bundled.is_some();
+    let bundled_blocked = bundled.is_some_and(|obj| bool_field(obj, "blocked_by_safe_mode", false));
+    let bundled_enabled = bundled.is_some_and(|obj| bool_field(obj, "enabled", true));
+
+    let upstream_installed = upstream.is_some();
+    let upstream_blocked =
+        upstream.is_some_and(|obj| bool_field(obj, "blocked_by_safe_mode", false));
+    let upstream_enabled = upstream.is_some_and(|obj| bool_field(obj, "enabled", true));
+
+    let bundled_ready = bundled_installed && bundled_enabled && !bundled_blocked;
+    let upstream_ready = upstream_installed && upstream_enabled && !upstream_blocked;
+    let active_provider = if bundled_ready {
+        Some(SteamVrDriverProvider::Bundled)
+    } else if upstream_ready {
+        Some(SteamVrDriverProvider::Upstream)
+    } else {
+        None
+    };
+    let conflict_both_enabled = bundled_ready && upstream_ready;
+
+    let any_installed = bundled_installed || upstream_installed;
+    let any_enabled = !any_installed || bundled_enabled || upstream_enabled;
+    let any_blocked = !bundled_ready && !upstream_ready && (bundled_blocked || upstream_blocked);
+
     Ok(SteamVrDriversReport {
-        slimevr_installed: slimevr.is_some(),
-        slimevr_blocked_by_safe_mode: slimevr
-            .is_some_and(|obj| bool_field(obj, "blocked_by_safe_mode", false)),
-        slimevr_enabled: slimevr.is_none_or(|obj| bool_field(obj, "enabled", true)),
+        slimevr_installed: any_installed,
+        slimevr_blocked_by_safe_mode: any_blocked,
+        slimevr_enabled: any_enabled,
         standable_installed: standable.is_some(),
+        bundled_installed,
+        bundled_blocked_by_safe_mode: bundled_blocked,
+        bundled_enabled,
+        upstream_installed,
+        upstream_blocked_by_safe_mode: upstream_blocked,
+        upstream_enabled,
+        active_provider,
+        conflict_both_enabled,
     })
 }
 
@@ -601,9 +731,40 @@ mod tests {
                 slimevr_blocked_by_safe_mode: true,
                 slimevr_enabled: false,
                 standable_installed: true,
+                bundled_installed: false,
+                bundled_blocked_by_safe_mode: false,
+                bundled_enabled: false,
+                upstream_installed: true,
+                upstream_blocked_by_safe_mode: true,
+                upstream_enabled: false,
+                active_provider: None,
+                conflict_both_enabled: false,
             }
         );
         enable_steamvr_driver_at(addr, "slimevr").unwrap();
         server.join().unwrap();
+    }
+
+    #[test]
+    fn recognizes_bundled_driver_and_disables_conflicting_upstream_on_select() {
+        let body = r#"{"jsonid":"vr_driver_list","drivers":[{"blocked_by_safe_mode":false,"enabled":true,"manifest":{"name":"slimevr_rust","directory":"C:/app/drivers/slimevr_rust"}},{"blocked_by_safe_mode":false,"enabled":true,"manifest":{"name":"slimevr","directory":"C:/slimevr"}}]}"#;
+        let report = parse_driver_list_json(body).unwrap();
+        assert!(report.slimevr_installed);
+        assert!(report.slimevr_enabled);
+        assert!(!report.slimevr_blocked_by_safe_mode);
+        assert!(report.bundled_installed && report.bundled_enabled);
+        assert!(report.upstream_installed && report.upstream_enabled);
+        assert_eq!(report.active_provider, Some(SteamVrDriverProvider::Bundled));
+        assert!(report.conflict_both_enabled);
+
+        let only_bundled = r#"{"jsonid":"vr_driver_list","drivers":[{"blocked_by_safe_mode":false,"enabled":true,"manifest":{"name":"slimevr_rust","directory":"/opt/slimevr_rust"}}]}"#;
+        let bundled_report = parse_driver_list_json(only_bundled).unwrap();
+        assert!(bundled_report.slimevr_installed);
+        assert!(bundled_report.slimevr_enabled);
+        assert!(!bundled_report.conflict_both_enabled);
+        assert_eq!(
+            bundled_report.active_provider,
+            Some(SteamVrDriverProvider::Bundled)
+        );
     }
 }

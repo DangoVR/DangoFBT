@@ -237,12 +237,7 @@ impl ServerLogBuffer {
     }
 
     /// Appends a log entry with a monotonic ID and current UTC timestamp.
-    pub fn push(
-        &self,
-        level: LogLevel,
-        source: impl Into<Box<str>>,
-        message: impl Into<Box<str>>,
-    ) {
+    pub fn push(&self, level: LogLevel, source: impl Into<Box<str>>, message: impl Into<Box<str>>) {
         let timestamp = format_utc_iso_ms(SystemTime::now()).into_boxed_str();
         let source = source.into();
         let message = message.into();
@@ -438,7 +433,9 @@ fn candidate_external_log_dirs(config_dir: &Path) -> Vec<PathBuf> {
     let mut dirs = vec![config_dir.join("logs")];
     #[cfg(windows)]
     if let Some(app_data) = std::env::var_os("APPDATA").filter(|v| !v.is_empty()) {
-        let p = PathBuf::from(app_data).join("dev.slimevr.SlimeVR").join("logs");
+        let p = PathBuf::from(app_data)
+            .join("dev.slimevr.SlimeVR")
+            .join("logs");
         if !dirs.contains(&p) {
             dirs.push(p);
         }
@@ -487,6 +484,7 @@ pub fn list_log_files(config_dir: &Path) -> Vec<LogFileInfo> {
 
     for dir in candidate_external_log_dirs(config_dir) {
         for (filename, source) in [
+            ("slimevr-rust-openvr-driver.log", "openvr_driver"),
             ("slimevr-openvr-driver.log", "openvr_driver"),
             ("slimevr-bindings-provider.log", "bindings_provider"),
         ] {
@@ -547,7 +545,11 @@ pub fn list_log_files(config_dir: &Path) -> Vec<LogFileInfo> {
 }
 
 /// Reads recent structured log entries from an external or exported log file tail.
-pub fn read_log_file_tail(path: &Path, default_source: &str, max_lines: usize) -> io::Result<Vec<LogEntry>> {
+pub fn read_log_file_tail(
+    path: &Path,
+    default_source: &str,
+    max_lines: usize,
+) -> io::Result<Vec<LogEntry>> {
     read_log_file_tail_since(path, default_source, 0, max_lines)
 }
 
@@ -565,12 +567,17 @@ pub fn read_log_file_tail_since(
     if len <= effective_min {
         return Ok(Vec::new());
     }
-    let window_start = len.saturating_sub(MAX_EXTERNAL_TAIL_BYTES).max(effective_min);
+    let window_start = len
+        .saturating_sub(MAX_EXTERNAL_TAIL_BYTES)
+        .max(effective_min);
     let mut skip_first_partial = window_start > effective_min && window_start > 0;
     if skip_first_partial {
         let mut prev = [0u8; 1];
         file.seek(SeekFrom::Start(window_start - 1))?;
-        if file.read(&mut prev).is_ok_and(|n| n == 1 && prev[0] == b'\n') {
+        if file
+            .read(&mut prev)
+            .is_ok_and(|n| n == 1 && prev[0] == b'\n')
+        {
             skip_first_partial = false;
         }
     }
@@ -698,7 +705,10 @@ mod tests {
         let entries = logs.snapshot();
         assert_eq!(entries.len(), 3);
         assert_eq!(
-            entries.iter().map(|e| (e.id, e.message.as_ref())).collect::<Vec<_>>(),
+            entries
+                .iter()
+                .map(|e| (e.id, e.message.as_ref()))
+                .collect::<Vec<_>>(),
             vec![(2, "two"), (3, "three"), (4, "four")]
         );
         assert!(entries[0].timestamp.ends_with('Z'));
@@ -770,7 +780,10 @@ mod tests {
 
         let tail = read_log_file_tail(&driver_log, "openvr_driver", 50).unwrap();
         let prev = &tail[tail.len() - 2];
-        assert_eq!(prev.timestamp.as_ref(), "2026-10-15 23:09:49.011753034+0000");
+        assert_eq!(
+            prev.timestamp.as_ref(),
+            "2026-10-15 23:09:49.011753034+0000"
+        );
         assert_eq!(prev.level, LogLevel::Warn);
         assert_eq!(prev.message.as_ref(), "retrying socket");
         let last = tail.last().expect("tail has final error line");

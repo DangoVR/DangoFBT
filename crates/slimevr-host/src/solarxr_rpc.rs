@@ -887,7 +887,11 @@ impl Drop for DriverPeer {
 }
 
 fn is_own_virtual_tracker(hardware_id: &str, display_name: Option<&str>) -> bool {
-    hardware_id.starts_with("human://") || display_name == Some("SlimeVR Virtual Tracker")
+    hardware_id.starts_with("human://")
+        || matches!(
+            display_name,
+            Some("SlimeVR Virtual Tracker" | "SlimeVR-Rust Virtual Tracker")
+        )
 }
 
 fn push_driver_battery(ingress: &IngressPort, channel: LiveChannel, battery_level: u8) {

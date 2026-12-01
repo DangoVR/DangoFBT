@@ -20,6 +20,7 @@ pub mod serial_console;
 pub mod server_logs;
 mod solarxr_rpc;
 mod solarxr_ws;
+pub mod steamvr_driver;
 pub mod steamvr_status;
 mod udp_server;
 pub mod vrc_warnings;

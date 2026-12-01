@@ -2900,6 +2900,7 @@ fn run_host_checklist_observer(
     let mut last_facts: Option<HostChecklistFacts> = None;
     let mut cached_steamvr = crate::steamvr_status::SteamVrDriversReport::default();
     let mut steamvr_queried_this_session = false;
+    let mut conflict_warned = false;
     let mut bindings_supervisor = crate::bindings_provider::BindingsProviderSupervisor::new(
         crate::bindings_provider::discover_bindings_provider_binary(),
         ipc_path,
@@ -2921,6 +2922,15 @@ fn run_host_checklist_observer(
             } else if (!driver_connected || !steamvr_queried_this_session)
                 && let Ok(report) = crate::steamvr_status::fetch_steamvr_drivers()
             {
+                if report.conflict_both_enabled && !conflict_warned {
+                    conflict_warned = true;
+                    engine.log_buffer().warn(
+                        "steamvr",
+                        "Both bundled (slimevr_rust) and upstream (slimevr) SteamVR drivers are enabled; disable one to avoid duplicate virtual trackers",
+                    );
+                } else if !report.conflict_both_enabled {
+                    conflict_warned = false;
+                }
                 cached_steamvr = report;
                 steamvr_queried_this_session = true;
             }
