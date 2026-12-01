@@ -51,7 +51,7 @@ export function minMaxBuckets(
       }
       continue;
     }
-    const bin = Math.min(buckets - 1, Math.floor((sample[0] - startMs) / step));
+    const bin = Math.floor(sample[0] / step);
     if (bin !== bucket) {
       flush();
       bucket = bin;

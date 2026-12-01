@@ -54,3 +54,16 @@ test("cloneTrackerTelemetry decouples paused snapshot from live in-place arrays"
   x.push([116, 9.0]);
   expect(frozen.rawAccelerationMps2?.x).toEqual([[100, 1.0]]);
 });
+
+test("minMaxBuckets keeps interior extrema phase-locked as the window scrolls", () => {
+  const samples: ChartSample[] = [];
+  for (let t = 0; t <= 1200; t += 16) {
+    samples.push([t, Math.sin(t * 0.05) * 2 + Math.cos(t * 0.13)]);
+  }
+  const inner = (pts: readonly ChartSample[]) => pts.filter(([t]) => t >= 200 && t <= 900);
+  const frame0 = inner(minMaxBuckets(samples, 0, 1000, 20));
+  const frame1 = inner(minMaxBuckets(samples, 16, 1016, 20));
+  const frame2 = inner(minMaxBuckets(samples, 32, 1032, 20));
+  expect(frame1).toEqual(frame0);
+  expect(frame2).toEqual(frame0);
+});
