@@ -1,4 +1,4 @@
-import { Clipboard, cleanup, computed, effect, List, signal, Text, token, View } from "nsh";
+import { Clipboard, cleanup, computed, effect, Scroll, signal, Text, token, View, type ScrollRef } from "nsh";
 import { AlertDialog, Badge, Button, Card, Dialog, Input, Popover, Select, Switch } from "../../ui";
 import {
   isDefaultAnsiStyle,
@@ -61,65 +61,55 @@ export function formatSerialPlainText(
   return out.join("\n");
 }
 
-function AnsiLogLine(props: { text: string; palette: AnsiPaletteOptions }) {
-  const spans = computed(() => parseAnsiSpans(props.text));
-  const isPlain = computed(() => spans().length === 1 && isDefaultAnsiStyle(spans()[0]!.style));
-
-  return (
-    <If
-      when={!isPlain()}
-      else={
-        <Text style={{ userSelect: "text" }} class="font-mono text-(length:--type-xs) leading-5 text-foreground">
-          {spans()[0]?.text ?? ""}
-        </Text>
-      }
-    >
-      <Text style={{ userSelect: "text" }} class="font-mono text-(length:--type-xs) leading-5 text-foreground">
-        <Each of={spans()}>
-          {(span) => (
-            <Text style={resolveAnsiSpanStyle(span().style, props.palette)}>
-              {span().text}
-            </Text>
-          )}
-        </Each>
-      </Text>
-    </If>
-  );
-}
-
-function rowLevelClass(level: SerialLogLevel | null): string {
+function levelMessageColor(level: SerialLogLevel | null): string | undefined {
   switch (level) {
     case "warn":
-      return "border-l-2 border-warning bg-warning/5";
+      return token("warning");
     case "error":
     case "fatal":
-      return "border-l-2 border-destructive bg-destructive/10";
-    case "info":
-      return "border-l-2 border-border/60";
+      return token("destructive");
     default:
-      return "border-l-2 border-transparent";
+      return undefined;
   }
 }
 
-function SerialLogRow(props: { row: ParsedSerialRow; palette: AnsiPaletteOptions }) {
+function InlineSerialLogRow(props: {
+  row: ParsedSerialRow;
+  moduleWidth: number;
+  palette: AnsiPaletteOptions;
+  isLast: boolean;
+}) {
+  const spans = computed(() => parseAnsiSpans(props.row.message));
+  const mutedFg = () => token("muted-foreground");
+  const fallbackColor = () => levelMessageColor(props.row.level);
+  const paddedModule = () => {
+    const raw = props.row.module ?? "-";
+    return raw.length > props.moduleWidth
+      ? `${raw.slice(0, props.moduleWidth - 1)}…`
+      : raw.padEnd(props.moduleWidth, " ");
+  };
+
   return (
-    <View class={`flex-row items-start gap-2 px-2 py-0.5 ${rowLevelClass(props.row.level)}`}>
-      <Text class="w-20 shrink-0 font-mono text-(length:--type-xs) leading-5 tabular-nums text-muted-foreground">
-        {props.row.timeText}
+    <Text>
+      <Text style={{ color: mutedFg() }}>{`${props.row.timeText}  `}</Text>
+      <Text style={{ color: props.row.moduleColor ?? mutedFg() }}>
+        {props.row.moduleColor ? "● " : "○ "}
       </Text>
-      <View class="w-24 shrink-0 flex-row items-center gap-1.5 pt-1">
-        <View
-          class={props.row.moduleColor ? "size-1.5 shrink-0 rounded-full" : "size-1.5 shrink-0 rounded-full border border-muted-foreground/50"}
-          style={props.row.moduleColor ? { backgroundColor: props.row.moduleColor } : undefined}
-        />
-        <Text class="min-w-0 flex-1 truncate font-mono text-(length:--type-xs) leading-4 text-muted-foreground">
-          {props.row.module ?? "-"}
-        </Text>
-      </View>
-      <View class="min-w-0 flex-1">
-        <AnsiLogLine text={props.row.message} palette={props.palette} />
-      </View>
-    </View>
+      <Text style={{ color: mutedFg() }}>{`${paddedModule()}  `}</Text>
+      <Each of={spans()}>
+        {(span) => {
+          const style = () => {
+            const resolved = resolveAnsiSpanStyle(span().style, props.palette);
+            if (!resolved.color && fallbackColor()) {
+              return { ...resolved, color: fallbackColor() };
+            }
+            return resolved;
+          };
+          return <Text style={style()}>{span().text}</Text>;
+        }}
+      </Each>
+      {props.isLast ? "" : "\n"}
+    </Text>
   );
 }
 
@@ -148,6 +138,7 @@ export function SerialSettings(props: SettingsFormProps) {
   const wifiDialogOpen = signal(false);
   const wifiSsid = signal("");
   const wifiPassword = signal("");
+  let scrollRef: ScrollRef | undefined;
   let copyFeedbackTimer: ReturnType<typeof setTimeout> | null = null;
   let saveFeedbackTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -249,6 +240,14 @@ export function SerialSettings(props: SettingsFormProps) {
     return [...names].sort((a, b) => a.localeCompare(b));
   });
 
+  const moduleColWidth = computed(() => {
+    let maxLen = 10;
+    for (const name of availableModules()) {
+      if (name.length > maxLen) maxLen = name.length;
+    }
+    return Math.min(18, maxLen);
+  });
+
   const levelItems = computed(() => [
     { value: "all", title: t("settings-logs-level-all") },
     { value: "debug", title: t("settings-logs-level-debug") },
@@ -271,6 +270,13 @@ export function SerialSettings(props: SettingsFormProps) {
       && (mod === ALL_MODULES || row.module === mod)
       && (needle.length === 0 || row.plain.toLowerCase().includes(needle)),
     );
+  });
+
+  effect(() => {
+    const count = visibleRows().length;
+    if (autoScroll() && pausedSnapshot() === null && count > 0) {
+      scrollRef?.scrollToEnd({ animated: false });
+    }
   });
 
   const supportsWifiProvisioning = computed(() => {
@@ -544,20 +550,24 @@ export function SerialSettings(props: SettingsFormProps) {
             </View>
           }
         >
-          <List
-            each={visibleRows()}
-            keyExtractor={(line) => line.id}
-            estimatedItemSize={22}
-            maintainVisibleContentPosition={
-              autoScroll() && pausedSnapshot() === null
-                ? { autoscrollToBottomThreshold: 32 }
-                : undefined
-            }
+          <Scroll
+            ref={(el) => { scrollRef = el; }}
             class="min-h-0 flex-1"
-            contentClass="gap-0.5 py-2"
+            contentClass="px-2.5 py-2"
           >
-            {(line) => <SerialLogRow row={line()} palette={palette()} />}
-          </List>
+            <Text style={{ userSelect: "text" }} class="font-mono text-(length:--type-xs) leading-4 text-foreground">
+              <Each of={visibleRows()} key={(line) => line.id}>
+                {(line, index) => (
+                  <InlineSerialLogRow
+                    row={line()}
+                    moduleWidth={moduleColWidth()}
+                    palette={palette()}
+                    isLast={index() === visibleRows().length - 1}
+                  />
+                )}
+              </Each>
+            </Text>
+          </Scroll>
         </If>
 
         <If when={props.settings?.sendSerialRawCommand || (state()?.openedPort?.commands.length ?? 0) > 0 || supportsWifiProvisioning()}>
