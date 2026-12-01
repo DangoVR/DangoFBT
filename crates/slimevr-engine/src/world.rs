@@ -59,6 +59,8 @@ struct TrackerInput {
     raw_position: Option<(PoseTime, Point<WorldSpace>)>,
     position: Option<(PoseTime, Point<WorldSpace>)>,
     bone_offsets: BTreeMap<Bone, [f32; 3]>,
+    is_reliable_reference: bool,
+    intended_role: Option<Bone>,
     calibrated: Option<Orientation>,
     calibration: TrackerCalibration,
     pub(super) yaw_smoothing: Option<slimevr_solver::YawResetSmoothing>,
@@ -69,6 +71,9 @@ struct TrackerInput {
     tps: PacketRate,
     packet_loss: PacketLossHistory,
     last_raw_rotation_xyzw: Option<[f32; 4]>,
+    last_sent_rotation: Option<Orientation>,
+    last_sent_position: Option<Point<WorldSpace>>,
+    last_sent_acceleration: Option<Vector<WorldSpace>>,
 }
 
 impl TrackerInput {
@@ -90,10 +95,12 @@ impl TrackerInput {
             raw_position: None,
             position: None,
             bone_offsets: BTreeMap::new(),
+            is_reliable_reference: meta.reliable_reference,
+            intended_role: meta.intended_role,
             calibrated: None,
             calibration: TrackerCalibration {
                 heading_alignment: mounting.into_space(),
-                reliable_reference: meta.reliable_reference,
+                reliable_reference: false,
                 ..TrackerCalibration::default()
             },
             yaw_smoothing: None,
@@ -107,7 +114,22 @@ impl TrackerInput {
             },
             packet_loss: PacketLossHistory::default(),
             last_raw_rotation_xyzw: None,
+            last_sent_rotation: None,
+            last_sent_position: None,
+            last_sent_acceleration: None,
         }
+    }
+
+    fn sync_reliable_reference(&mut self, assigned_bone: Option<Bone>) {
+        self.calibration.reliable_reference = self.is_reliable_reference
+            && assigned_bone.is_some()
+            && assigned_bone == self.intended_role;
+    }
+
+    fn clear_last_sent(&mut self) {
+        self.last_sent_rotation = None;
+        self.last_sent_position = None;
+        self.last_sent_acceleration = None;
     }
 
     fn effective_position(&self, bone: Option<Bone>) -> Option<(PoseTime, Point<WorldSpace>)> {
@@ -1011,6 +1033,7 @@ impl World {
                 .expect("registered tracker placement");
         }
         let mut tracker = TrackerInput::new(channel, origin, at, meta, mounting);
+        tracker.sync_reliable_reference(bone);
         if let (Some(role), Some(offset)) = (meta.intended_role, meta.intended_bone_offset) {
             tracker.bone_offsets.insert(role, offset);
         }
@@ -1166,31 +1189,34 @@ impl World {
         if row.status == status {
             return;
         }
-        let active_changed = row.status.active().is_some() != status.active().is_some();
+        let present_changed = row.status.is_present() != status.is_present();
+        let became_active = row.status.active().is_none() && status.active().is_some();
         let bone = row.assigned_bone;
         let revision = self.changed();
         self.trackers
             .set_status(key, status, revision)
             .expect("all active inputs have a tracker row");
         self.topology_dirty = true;
-        if active_changed {
+        if !status.is_present()
+            && let Some(input) = self.inputs.get_mut(&key)
+        {
+            input.clear_last_sent();
+        }
+        if present_changed || became_active {
             self.sync_bone(bone, solver);
         }
-    }
-
-    fn accepts_bone(&self, bone: Bone) -> bool {
-        !self.paused || matches!(bone, Bone::Head | Bone::Neck)
     }
 
     fn sync_bone(&mut self, bone: Option<Bone>, solver: &mut SkeletonSolver) {
         let Some(bone) = bone else {
             return;
         };
-        let input = self.trackers.assigned_to(bone).and_then(|key| {
-            let row = self.trackers.get(key)?;
-            row.status.active()?;
-            self.inputs.get(&key)
+        let assigned_key = self.trackers.assigned_to(bone).filter(|&key| {
+            self.trackers
+                .get(key)
+                .is_some_and(|row| row.status.is_present())
         });
+        let input = assigned_key.and_then(|key| self.inputs.get(&key));
         let bit = 1 << bone.index();
         let prev_physical = self.tracked_physical_bones;
         if input.is_some_and(|input| !is_output_transport(input.origin)) {
@@ -1215,16 +1241,23 @@ impl World {
                 }
             }
         }
-        if self.accepts_bone(bone) {
-            solver.clear_input(bone);
-            if let Some(input) = input {
-                if let (Some((at, _)), Some(rotation)) = (input.raw, input.calibrated) {
-                    solver.set_rotation(bone, at, rotation);
-                }
-                if let Some((at, position)) = input.position {
-                    solver.set_position_at(bone, at, position);
-                }
+        if let Some(key) = assigned_key
+            && let Some(input) = self.inputs.get_mut(&key)
+        {
+            if let (Some((at, _)), Some(rotation)) = (input.raw, input.calibrated)
+                && input.last_sent_rotation != Some(rotation)
+            {
+                solver.set_rotation(bone, at, rotation);
+                input.last_sent_rotation = Some(rotation);
             }
+            if let Some((at, position)) = input.position
+                && input.last_sent_position != Some(position)
+            {
+                solver.set_position_at(bone, at, position);
+                input.last_sent_position = Some(position);
+            }
+        } else {
+            solver.clear_input(bone);
         }
         if cal_changed {
             self.bump_calibration_status();
@@ -1236,7 +1269,6 @@ impl World {
         let bone = row.assigned_bone;
         let old_status = row.status;
         let was_active = old_status.active().is_some();
-        let accepts_bone = bone.is_some_and(|bone| self.accepts_bone(bone));
         let waking =
             self.inputs[&key].transport_status == TrackerStatus::Active(ActiveStatus::Sleeping);
         self.touch(key, sample.captured_at);
@@ -1436,19 +1468,56 @@ impl World {
             if sample.rotation.is_some() || sample.position.is_some() {
                 self.active_inputs |= 1 << bone.index();
             }
-            if was_active && accepts_bone {
-                if let Some(rotation) = calibrated.filter(|_| sample.rotation.is_some()) {
+            if was_active {
+                let input = self
+                    .inputs
+                    .get_mut(&key)
+                    .expect("registered sample tracker");
+                if let Some(rotation) = calibrated.filter(|_| sample.rotation.is_some())
+                    && input.last_sent_rotation != Some(rotation)
+                {
                     solver.set_rotation(bone, sample.pose_time, rotation);
+                    input.last_sent_rotation = Some(rotation);
                 }
                 if let Some((pose_time, position)) = resolved_position.filter(|_| position_updated)
+                    && input.last_sent_position != Some(position)
                 {
                     solver.set_position_at(bone, pose_time, position);
+                    input.last_sent_position = Some(position);
                 }
             }
-            if accepts_bone && let Some(acceleration) = acceleration {
-                solver.set_acceleration(bone, acceleration);
+            if let Some(acceleration) = acceleration {
+                let input = self
+                    .inputs
+                    .get_mut(&key)
+                    .expect("registered sample tracker");
+                if input.last_sent_acceleration != Some(acceleration) {
+                    solver.set_acceleration(bone, acceleration);
+                    input.last_sent_acceleration = Some(acceleration);
+                }
             }
-            self.observe_calibration(bone, sample, calibrated, acceleration, has_position);
+            self.observe_calibration(
+                key,
+                bone,
+                sample,
+                resolved_position.map(|(_, position)| position),
+                calibrated,
+                acceleration,
+                has_position,
+            );
+        } else if !has_position
+            && status.active().is_some()
+            && self.resets.step_mounting.has_selected_trackers()
+            && let Some(raw_accel) = sample.accel_mps2
+        {
+            let accel = self.inputs[&key].world_acceleration(raw_accel, self.stay_aligned_enabled);
+            self.resets.step_mounting.observe_tracker_acceleration(
+                tracker_key_id(key),
+                slimevr_solver::AccelerationSample {
+                    at: sample.captured_at.0,
+                    acceleration: accel,
+                },
+            );
         }
         if sample.position.is_some() {
             let mut facts = self
@@ -1672,36 +1741,69 @@ impl World {
         (overview, checklist)
     }
 
+    fn lowest_hand_observation(&self) -> Option<HeightObservation> {
+        [Bone::LeftHand, Bone::RightHand]
+            .into_iter()
+            .filter_map(|hand| {
+                let key = self.trackers.assigned_to(hand)?;
+                let row = self.trackers.get(key)?;
+                row.status.active()?;
+                let input = self.inputs.get(&key)?;
+                let (_, position) = input.position?;
+                let rotation = input.calibrated?;
+                Some(HeightObservation { position, rotation })
+            })
+            .min_by(|a, b| a.position.0[1].total_cmp(&b.position.0[1]))
+    }
+
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "forwards precomputed sample calibration inputs"
+    )]
     fn observe_calibration(
         &mut self,
+        key: TrackerKey,
         bone: Bone,
         sample: &RawSample,
+        adjusted_position: Option<Point<WorldSpace>>,
         rotation: Option<Orientation>,
         acceleration: Option<Vector<WorldSpace>>,
         has_position: bool,
     ) {
-        if let (Some(position), Some(rotation)) = (sample.position, rotation) {
-            let observation = HeightObservation { position, rotation };
-            if bone == Bone::Head {
+        if bone == Bone::Head {
+            if let (Some(position), Some(rotation)) = (adjusted_position, rotation) {
+                let observation = HeightObservation { position, rotation };
                 self.height.observe_head(sample.captured_at.0, observation);
                 self.resets
                     .step_mounting
                     .observe_head(sample.captured_at.0, position);
-            } else if matches!(bone, Bone::LeftHand | Bone::RightHand) {
-                self.height
-                    .observe_controller(sample.captured_at.0, observation);
             }
+        } else if matches!(bone, Bone::LeftHand | Bone::RightHand)
+            && let Some(observation) = self.lowest_hand_observation()
+        {
+            self.height
+                .observe_controller(sample.captured_at.0, observation);
         }
         if !has_position && let Some(acceleration) = acceleration {
-            self.resets.step_mounting.observe_acceleration(
-                bone,
-                slimevr_solver::AccelerationSample {
-                    at: sample.captured_at.0,
-                    acceleration,
-                },
-            );
+            let accel_sample = slimevr_solver::AccelerationSample {
+                at: sample.captured_at.0,
+                acceleration,
+            };
+            if self.resets.step_mounting.has_selected_trackers() {
+                self.resets
+                    .step_mounting
+                    .observe_tracker_acceleration(tracker_key_id(key), accel_sample);
+            } else {
+                self.resets
+                    .step_mounting
+                    .observe_acceleration(bone, accel_sample);
+            }
         }
     }
+}
+
+fn tracker_key_id(key: TrackerKey) -> u64 {
+    (u64::from(key.generation) << 32) | u64::from(key.slot)
 }
 
 fn is_output_transport(origin: TransportOrigin) -> bool {

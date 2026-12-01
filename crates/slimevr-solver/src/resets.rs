@@ -68,6 +68,7 @@ pub struct YawResetSmoothing {
 /// Tracker inputs and mutable calibration for one reset operation.
 #[derive(Debug, Clone, Copy)]
 pub struct ResetTracker {
+    pub tracker_id: Option<u64>,
     pub bone: Option<Bone>,
     pub raw: RawRotation,
     pub position: Option<Point<WorldSpace>>,
@@ -227,11 +228,18 @@ impl ResetsManager {
         self.step_mounting.advance(at);
         match self.step_mounting.status() {
             StepMountingStatus::Done => {
+                let by_tracker = self.step_mounting.has_selected_trackers();
                 for tracker in trackers.iter_mut().filter(|t| t.position.is_none()) {
-                    if let Some(result) = tracker
-                        .bone
-                        .and_then(|bone| self.step_mounting.result(bone))
-                    {
+                    let result = if by_tracker {
+                        tracker
+                            .tracker_id
+                            .and_then(|id| self.step_mounting.result_for_tracker(id))
+                    } else {
+                        tracker
+                            .bone
+                            .and_then(|bone| self.step_mounting.result(bone))
+                    };
+                    if let Some(result) = result {
                         tracker.calibration.heading_alignment =
                             tracker.calibration.heading_alignment * result.heading_alignment;
                         tracker.mounting_applied = true;
@@ -258,8 +266,21 @@ impl ResetsManager {
                 }
             }
             ResetKind::MountingStep => {
-                self.step_mounting
-                    .start_with_algorithm(at, self.options.step_mounting_algorithm);
+                let selected: Vec<(Bone, u64)> = trackers
+                    .iter()
+                    .filter(|t| t.position.is_none() && t.status.active().is_some())
+                    .filter_map(|t| Some((t.bone?, t.tracker_id?)))
+                    .collect();
+                if selected.is_empty() {
+                    self.step_mounting
+                        .start_with_algorithm(at, self.options.step_mounting_algorithm);
+                } else {
+                    self.step_mounting.start_with_trackers(
+                        at,
+                        self.options.step_mounting_algorithm,
+                        selected,
+                    );
+                }
                 self.step_pending = true;
                 self.lifecycle = ResetLifecycle::Running;
                 return;
@@ -476,6 +497,7 @@ mod tests {
 
     fn tracker(bone: Bone, raw: Basis) -> ResetTracker {
         ResetTracker {
+            tracker_id: None,
             bone: Some(bone),
             raw: RawRotation::from_wire_xyzw(raw.xyzw()),
             position: None,
