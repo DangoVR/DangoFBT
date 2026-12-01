@@ -19,9 +19,10 @@ impl SerialDeviceKind {
     #[must_use]
     pub const fn from_usb_ids(vid: u16, pid: u16) -> Self {
         match (vid, pid) {
-            (0x1a86, 0x7523 | 0x55d3) | (0x10c4, 0xea60) | (0x0403, 0x6001) | (0x303a, _) => {
-                Self::EspBridge
-            }
+            (0x1a86, 0x7522 | 0x7523 | 0x5523 | 0x55d3 | 0x55d4)
+            | (0x10c4, 0xea60)
+            | (0x0403, 0x6001)
+            | (0x303a, _) => Self::EspBridge,
             (0x1209, 0x7690 | 0x7692) | (0x1915 | 0x239a, _) => Self::NativeUsbNrf,
             _ => Self::Other,
         }
@@ -218,8 +219,11 @@ mod tests {
             (
                 SerialDeviceKind::EspBridge,
                 &[
+                    (0x1a86, 0x7522),
                     (0x1a86, 0x7523),
+                    (0x1a86, 0x5523),
                     (0x1a86, 0x55d3),
+                    (0x1a86, 0x55d4),
                     (0x10c4, 0xea60),
                     (0x0403, 0x6001),
                     (0x303a, 0x1001),

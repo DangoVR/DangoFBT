@@ -8,11 +8,56 @@ export interface WifiCredentials {
   readonly password: string;
 }
 
+export interface WifiScanNetwork {
+  readonly ssid: string;
+  readonly rssi: number;
+  readonly authMode: string;
+}
+
+export type WifiScanStatus =
+  | "idle"
+  | "scanning"
+  | "results"
+  | "failed"
+  | "unsupported"
+  | "no_serial_device_found"
+  | "no_serial_log";
+
+export interface WifiScanResult {
+  readonly status: WifiScanStatus;
+  readonly networks: readonly WifiScanNetwork[];
+  readonly port?: string;
+}
+
+export interface WifiPortInfo {
+  readonly id: string;
+  readonly label: string;
+}
+
+export interface WifiPortProgress {
+  readonly port: string;
+  readonly label?: string;
+  readonly mac?: string;
+  readonly phase?: WifiProvisioningPhase;
+  readonly status: "pending" | "done" | "error";
+  readonly error?: WifiProvisioningError | null;
+}
+
 /** Owns the USB session. Resolve after the tracker reaches the server, or reject with a provisioning error code. */
-export type WifiProvisioner = (credentials: WifiCredentials, session: {
-  readonly signal: AbortSignal;
-  readonly report: (phase: WifiProvisioningPhase) => void;
-}) => Promise<void>;
+export interface WifiProvisioner {
+  (credentials: WifiCredentials, session: {
+    readonly signal: AbortSignal;
+    readonly report: (phase: WifiProvisioningPhase) => void;
+    readonly portId?: string;
+    readonly reportPort?: (progress: WifiPortProgress) => void;
+  }): Promise<void>;
+  listEspPorts?: () => readonly WifiPortInfo[];
+  scanNetworks?: (session: {
+    readonly signal: AbortSignal;
+    readonly portId?: string;
+    readonly onStatus?: (status: WifiScanStatus) => void;
+  }) => Promise<WifiScanResult>;
+}
 
 export type WifiProvisioningPhase = "serial_init" | "obtaining_mac_address" | "provisioning" | "connecting" | "looking_for_server";
 export type WifiProvisioningError = "connection_error" | "could_not_find_server" | "no_serial_log" | "no_serial_device_found";
@@ -33,11 +78,18 @@ function udpAddress(tracker: TrackerSummary): string | undefined {
   if (identity.kind === "Persistent" && identity.hardwareId.kind === "Udp") return identity.hardwareId.deviceMacOrHost;
 }
 
-/** Accepts a manual 2.4 GHz SSID and optional WPA2 password, and shows native USB progress. */
+/** Accepts a scanned or manual 2.4 GHz SSID and optional WPA2 password, and shows per-port USB progress. */
 export function WifiProvisioningStep(props: { store: EngineStore; router: AppRouter; provisionWifi?: WifiProvisioner }) {
   const ssid = signal("");
   const password = signal("");
   const state = signal<ProvisioningState>({ kind: "idle" });
+  const manualEntry = signal(false);
+  const scanStatus = signal<WifiScanStatus>("idle");
+  const scannedNetworks = signal<readonly WifiScanNetwork[]>([]);
+  const espPorts = signal<readonly WifiPortInfo[]>(props.provisionWifi?.listEspPorts?.() ?? []);
+  const selectedPort = signal<string | undefined>(espPorts()[0]?.id);
+  const portProgress = signal<readonly WifiPortProgress[]>([]);
+
   const t = (key: string) => props.store.t(key);
   const trackerKeys = computed(() => props.store.trackerKeys().filter((key) => {
     const row = props.store.tracker(key);
@@ -45,9 +97,26 @@ export function WifiProvisioningStep(props: { store: EngineStore; router: AppRou
   }));
   const passwordValid = computed(() => !password() || new TextEncoder().encode(password()).length >= 8);
   const pending = () => state().kind === "pending";
+  const scanning = () => scanStatus() === "scanning";
+  const busy = () => pending() || scanning();
+  const canScan = () => Boolean(props.provisionWifi?.scanNetworks);
+
   let passwordField!: InputRef;
   let controller: AbortController | undefined;
-  cleanup(() => controller?.abort());
+  let scanController: AbortController | undefined;
+  cleanup(() => {
+    controller?.abort();
+    scanController?.abort();
+  });
+
+  const refreshPorts = () => {
+    const ports = props.provisionWifi?.listEspPorts?.() ?? [];
+    espPorts.set(ports);
+    const current = selectedPort();
+    if (!current || !ports.some((p) => p.id === current)) {
+      selectedPort.set(ports[0]?.id);
+    }
+  };
 
   const editCredentials = (field: "ssid" | "password", value: string) => {
     if (pending()) return;
@@ -55,16 +124,51 @@ export function WifiProvisioningStep(props: { store: EngineStore; router: AppRou
     if (state().kind !== "idle") state.set({ kind: "idle" });
   };
 
+  const upsertPortProgress = (entry: WifiPortProgress) => {
+    const prev = portProgress();
+    const idx = prev.findIndex((item) => item.port === entry.port);
+    if (idx === -1) portProgress.set([...prev, entry]);
+    else portProgress.set([...prev.slice(0, idx), entry, ...prev.slice(idx + 1)]);
+  };
+
+  const runScan = async () => {
+    const scanner = props.provisionWifi?.scanNetworks;
+    if (!scanner || busy()) return;
+    refreshPorts();
+    const request = new AbortController();
+    scanController = request;
+    scanStatus.set("scanning");
+    try {
+      const result = await scanner({
+        signal: request.signal,
+        portId: selectedPort(),
+        onStatus: (status) => { if (!request.signal.aborted && scanController === request) scanStatus.set(status); },
+      });
+      if (!request.signal.aborted && scanController === request) {
+        scanStatus.set(result.status);
+        scannedNetworks.set(result.networks);
+        if (result.networks.length > 0) manualEntry.set(false);
+      }
+    } catch {
+      if (!request.signal.aborted && scanController === request) scanStatus.set("failed");
+    } finally {
+      if (scanController === request) scanController = undefined;
+    }
+  };
+
   const submit = async () => {
     const provision = props.provisionWifi;
-    if (!provision || !ssid() || !passwordValid() || pending()) return;
+    if (!provision || !ssid() || !passwordValid() || busy()) return;
+    refreshPorts();
     const request = new AbortController();
     controller = request;
     state.set({ kind: "pending", phase: "serial_init" });
     try {
       await provision({ ssid: ssid(), password: password() }, {
         signal: request.signal,
+        portId: selectedPort(),
         report: (phase) => { if (!request.signal.aborted && controller === request) state.set({ kind: "pending", phase }); },
+        reportPort: (progress) => { if (!request.signal.aborted && controller === request) upsertPortProgress(progress); },
       });
       if (!request.signal.aborted) state.set({ kind: "done" });
     } catch (error) {
@@ -85,6 +189,27 @@ export function WifiProvisioningStep(props: { store: EngineStore; router: AppRou
         : t("onboarding-wifi-generic_error");
     }
   };
+
+  const scanStatusLabel = () => {
+    switch (scanStatus()) {
+      case "idle": return t("onboarding-wifi_creds-scan_idle");
+      case "scanning": return t("onboarding-wifi_creds-scanning");
+      case "results": return t("onboarding-connect_tracker-scan_results_title");
+      case "unsupported": return t("onboarding-wifi_creds-scan_unsupported");
+      case "no_serial_device_found": return t("onboarding-wifi_creds-scan_error_no_device");
+      case "no_serial_log": return t("onboarding-wifi_creds-scan_error_no_logs");
+      case "failed": return t("onboarding-wifi_creds-scan_failed");
+    }
+  };
+
+  const portStatusLabel = (entry: WifiPortProgress) => {
+    if (entry.status === "done") return t("onboarding-connect_tracker-connection_status-done");
+    if (entry.status === "error") {
+      return entry.error ? t(`onboarding-connect_tracker-connection_status-${entry.error}`) : t("onboarding-wifi-generic_error");
+    }
+    return entry.phase ? t(`onboarding-connect_tracker-connection_status-${entry.phase}`) : t("onboarding-connect_tracker-connection_status-serial_init");
+  };
+
   const errorHelp = () => {
     const current = state();
     if (current.kind !== "error") return null;
@@ -103,17 +228,86 @@ export function WifiProvisioningStep(props: { store: EngineStore; router: AppRou
             <CardDescription>{t("onboarding-wifi_creds-description-v2")}</CardDescription>
           </CardHeader>
           <CardContent>
-            <Text class="text-foreground font-medium">{t("onboarding-wifi_creds-ssid-label")}</Text>
-            <Input
-              accessibilityLabel={t("onboarding-wifi_creds-ssid-label")}
-              placeholder={t("onboarding-wifi_creds-ssid.placeholder")}
-              value={ssid()}
-              onChange={(event) => editCredentials("ssid", event.value)}
-              autoCapitalize="none"
-              returnKeyType="next"
-              onSubmit={() => passwordField?.focus()}
-              disabled={pending() || !props.provisionWifi}
-            />
+            <If when={espPorts().length > 1}>
+              <View class="gap-2">
+                <Text class="text-foreground font-medium">{t("onboarding-connect_tracker-usb")}</Text>
+                <View class="flex-row flex-wrap gap-2">
+                  <Each of={espPorts()}>
+                    {(port) => (
+                      <Button
+                        variant={selectedPort() === port().id ? "primary" : "secondary"}
+                        label={port().id}
+                        disabled={busy()}
+                        onPress={() => selectedPort.set(port().id)}
+                      />
+                    )}
+                  </Each>
+                </View>
+              </View>
+            </If>
+            <If when={canScan()}>
+              <View class="gap-2">
+                <View class="flex-row flex-wrap items-center justify-between gap-2">
+                  <Text class="text-muted-foreground">{scanStatusLabel()}</Text>
+                  <Button
+                    variant="secondary"
+                    icon="wifi"
+                    label={t("onboarding-wifi_creds-rescan")}
+                    busy={scanning()}
+                    disabled={busy()}
+                    onPress={runScan}
+                  />
+                </View>
+                <If when={scanning()}><Progress indeterminate accessibilityLabel={t("onboarding-wifi_creds-scanning")} /></If>
+                <If when={!manualEntry() && scannedNetworks().length > 0}>
+                  <View class="gap-1">
+                    <Each of={scannedNetworks()}>
+                      {(network) => (
+                        <Button
+                          variant={ssid() === network().ssid ? "primary" : "secondary"}
+                          label={`${network().ssid} (${network().rssi} dBm · ${network().authMode})`}
+                          disabled={busy()}
+                          onPress={() => {
+                            editCredentials("ssid", network().ssid);
+                            if (network().authMode === "OPEN") editCredentials("password", "");
+                            else passwordField?.focus();
+                          }}
+                        />
+                      )}
+                    </Each>
+                    <Button
+                      variant="ghost"
+                      label={t("onboarding-wifi_creds-enter_manually")}
+                      class="self-start"
+                      disabled={busy()}
+                      onPress={() => manualEntry.set(true)}
+                    />
+                  </View>
+                </If>
+                <If when={manualEntry() && scannedNetworks().length > 0}>
+                  <Button
+                    variant="ghost"
+                    label={t("onboarding-wifi_creds-use_scanned")}
+                    class="self-start"
+                    disabled={busy()}
+                    onPress={() => manualEntry.set(false)}
+                  />
+                </If>
+              </View>
+            </If>
+            <If when={manualEntry() || scannedNetworks().length === 0}>
+              <Text class="text-foreground font-medium">{t("onboarding-wifi_creds-ssid-label")}</Text>
+              <Input
+                accessibilityLabel={t("onboarding-wifi_creds-ssid-label")}
+                placeholder={t("onboarding-wifi_creds-ssid.placeholder")}
+                value={ssid()}
+                onChange={(event) => editCredentials("ssid", event.value)}
+                autoCapitalize="none"
+                returnKeyType="next"
+                onSubmit={() => passwordField?.focus()}
+                disabled={busy() || !props.provisionWifi}
+              />
+            </If>
             <Text class="text-muted-foreground">{t("onboarding-wifi_creds-network_band_tip")}</Text>
             <Text class="text-foreground font-medium">{t("onboarding-wifi_creds-password.label")}</Text>
             <Input
@@ -126,7 +320,7 @@ export function WifiProvisioningStep(props: { store: EngineStore; router: AppRou
               autoCapitalize="none"
               returnKeyType="done"
               onSubmit={submit}
-              disabled={pending() || !props.provisionWifi}
+              disabled={busy() || !props.provisionWifi}
             />
             <If when={!passwordValid()}>
               <Text class="text-destructive">{t("onboarding-wifi-password_min")}</Text>
@@ -137,7 +331,7 @@ export function WifiProvisioningStep(props: { store: EngineStore; router: AppRou
               label={t(state().kind === "error" ? "onboarding-wifi_creds-retry" : "onboarding-wifi_creds-submit")}
               class="self-start"
               busy={pending()}
-              disabled={!props.provisionWifi || !ssid() || !passwordValid()}
+              disabled={!props.provisionWifi || !ssid() || !passwordValid() || scanning()}
               onPress={submit}
             />
           </CardContent>
@@ -150,6 +344,26 @@ export function WifiProvisioningStep(props: { store: EngineStore; router: AppRou
           <If when={pending()}><Progress indeterminate accessibilityLabel={statusLabel()} /></If>
           <If when={state().kind === "done"}><Badge status="ok" label={statusLabel()} /></If>
           <If when={errorHelp()}>{(help) => <Text class="text-destructive">{help()}</Text>}</If>
+          <If when={portProgress().length > 0}>
+            <View class="gap-2">
+              <Text class="text-foreground font-medium">{props.store.t("onboarding-connect_tracker-setting_up", { amount: portProgress().length })}</Text>
+              <Each of={portProgress()}>
+                {(entry) => (
+                  <View class="flex-row flex-wrap items-center justify-between gap-2">
+                    <Text class="text-foreground">
+                      {entry().mac
+                        ? props.store.t("onboarding-connect_tracker-tracker_mac_name", { suffix: entry().mac!.slice(-5) })
+                        : props.store.t("onboarding-connect_tracker-tracker_port_name", { port: entry().port })}
+                    </Text>
+                    <Badge
+                      status={entry().status === "done" ? "ok" : entry().status === "error" ? "error" : "info"}
+                      label={portStatusLabel(entry())}
+                    />
+                  </View>
+                )}
+              </Each>
+            </View>
+          </If>
           <Each of={trackerKeys()}>
             {(key) => (
               <If when={props.store.tracker(key())}>

@@ -439,6 +439,8 @@ export function App(props: AppProps) {
         serialPoll: () => nativeHandle.session.serialPoll(),
         serialStart: (port, baud) => nativeHandle.session.serialStart(port, baud),
         serialSetWifi: (port, ssid, password) => nativeHandle.session.serialSetWifi(port, ssid, password),
+        serialSendCommand: (port, command) => nativeHandle.session.serialSendCommand(port, command),
+        serialClear: () => nativeHandle.session.serialClear(),
         serialStop: () => nativeHandle.session.serialStop(),
         allowWifiDiscovery: (macOrAny, durationSecs) =>
           nativeHandle.session.allowWifiDiscovery(macOrAny, durationSecs),

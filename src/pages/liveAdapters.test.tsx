@@ -111,3 +111,71 @@ test("cancelling before credentials or during server discovery releases the ESP 
     expect(calls).toEqual(["open esp 115200", "allow null 5", ...write, "stop"]);
   }
 }, 2000);
+
+test("reprovisioning an already-online tracker waits for credential ack and fresh MAC-matched reconnect", async () => {
+  const { adapter, rows, calls } = serialFixture([esp]);
+  const targetMac = "AA:BB:CC:DD:EE:FF";
+  const target = udpRow(0, targetMac, { kind: "Active", status: "Ok" });
+  const bystander = udpRow(1, "11:22:33:44:55:66", { kind: "Active", status: "TimedOut" });
+  rows.set(trackerKeyId(target.key), target);
+  rows.set(trackerKeyId(bystander.key), bystander);
+
+  const lines: { text: string }[] = [];
+  let pollCount = 0;
+  const fullAdapter = {
+    ...adapter,
+    serialClear: () => { lines.length = 0; calls.push("clear"); },
+    serialSendCommand: (port: string, command: string) => {
+      calls.push(`cmd ${port} ${command}`);
+      if (command === "get-info") lines.push({ text: `[INFO] MAC: ${targetMac}` });
+    },
+    serialSetWifi: (port: string, ssid: string, password: string) => {
+      adapter.serialSetWifi(port, ssid, password);
+      lines.push({ text: "New WiFi credentials set" });
+      lines.push({ text: "Looking for the server" });
+    },
+    serialPoll: () => {
+      pollCount++;
+      // Bystander comes online first, which must NOT satisfy targetMac's provisioning.
+      if (pollCount === 4) {
+        rows.set(trackerKeyId(bystander.key), { ...bystander, status: { kind: "Active", status: "Ok" } });
+      }
+      // Target tracker then reconnects with a fresh rowRevision.
+      if (pollCount === 5) {
+        rows.set(trackerKeyId(target.key), { ...target, rowRevision: 2, status: { kind: "Active", status: "Ok" } });
+      }
+      return { ports: [esp], lines: [...lines] };
+    },
+  };
+
+  const portUpdates: string[] = [];
+  const provisioner = createLiveWifiProvisioner(fullAdapter);
+  await provisioner(credentials, {
+    signal: new AbortController().signal,
+    portId: esp.id,
+    report: () => {},
+    reportPort: (p) => portUpdates.push(`${p.port}:${p.mac ?? ""}:${p.status}:${p.phase ?? ""}`),
+  });
+  expect(calls).toContain(`cmd ${esp.id} get-info`);
+  expect(calls).toContain(`allow ${targetMac} 5`);
+  expect(portUpdates.some((u) => u.includes(`${esp.id}:${targetMac}:done:looking_for_server`))).toBe(true);
+}, 2000);
+
+test("scanNetworks streams structured [WSCAN] results from serialPoll", async () => {
+  const { adapter, calls } = serialFixture([esp]);
+  const networks = [{ ssid: "SlimeNet-2.4G", rssi: -48, authMode: "WPA2_PSK" }];
+  const fullAdapter = {
+    ...adapter,
+    serialClear: () => { calls.push("clear"); },
+    serialSendCommand: (port: string, command: string) => { calls.push(`cmd ${port} ${command}`); },
+    serialPoll: () => ({
+      ports: [esp],
+      lines: [{ text: "[WSCAN] Found 1 networks:" }],
+      wifiScan: { status: "results" as const, networks },
+    }),
+  };
+  const provisioner = createLiveWifiProvisioner(fullAdapter);
+  const result = await provisioner.scanNetworks!({ signal: new AbortController().signal });
+  expect(result).toEqual({ status: "results", networks, port: esp.id });
+  expect(calls).toEqual(["open esp 115200", "clear", "cmd esp wifi-scan", "stop"]);
+}, 2000);

@@ -2,12 +2,12 @@
 
 #![forbid(unsafe_code)]
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::io::{self, Read, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serialport::{SerialPort, SerialPortType};
 use slimevr_protocol::serial_ota::{SerialCommand, SerialDeviceKind};
@@ -16,6 +16,8 @@ const IO_TIMEOUT: Duration = Duration::from_millis(100);
 const MAX_LINES: usize = 500;
 // A device that emits binary data or never terminates a line must not grow the reader buffer.
 const MAX_LINE_BYTES: usize = 4096;
+/// Upstream keepalive grace period before an unrenewed remote serial lease is reclaimed.
+pub const REMOTE_LEASE_DURATION: Duration = Duration::from_secs(15);
 
 /// A system port and the console actions supported by its USB identity.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -34,6 +36,98 @@ impl SerialPortInfo {
     }
 }
 
+/// Wi-Fi authentication mode reported in a tracker `[WSCAN]` result.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WifiAuthMode {
+    Open,
+    Wep,
+    WpaPsk,
+    Wpa2Psk,
+    WpaWpa2Psk,
+    Wpa2Enterprise,
+    Wpa3Psk,
+    Wpa2Wpa3Psk,
+    WapiPsk,
+    Wpa3Ent192,
+    Unknown,
+}
+
+impl WifiAuthMode {
+    /// Parses the upstream firmware auth-mode token.
+    #[must_use]
+    pub fn parse(raw: &str) -> Self {
+        match raw {
+            "OPEN" => Self::Open,
+            "WEP" => Self::Wep,
+            "WPA_PSK" => Self::WpaPsk,
+            "WPA2_PSK" => Self::Wpa2Psk,
+            "WPA_WPA2_PSK" => Self::WpaWpa2Psk,
+            "WPA2_ENTERPRISE" => Self::Wpa2Enterprise,
+            "WPA3_PSK" => Self::Wpa3Psk,
+            "WPA2_WPA3_PSK" => Self::Wpa2Wpa3Psk,
+            "WAPI_PSK" => Self::WapiPsk,
+            "WPA3_ENT_192" => Self::Wpa3Ent192,
+            _ => Self::Unknown,
+        }
+    }
+
+    /// Returns the wire-format auth-mode name.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Open => "OPEN",
+            Self::Wep => "WEP",
+            Self::WpaPsk => "WPA_PSK",
+            Self::Wpa2Psk => "WPA2_PSK",
+            Self::WpaWpa2Psk => "WPA_WPA2_PSK",
+            Self::Wpa2Enterprise => "WPA2_ENTERPRISE",
+            Self::Wpa3Psk => "WPA3_PSK",
+            Self::Wpa2Wpa3Psk => "WPA2_WPA3_PSK",
+            Self::WapiPsk => "WAPI_PSK",
+            Self::Wpa3Ent192 => "WPA3_ENT_192",
+            Self::Unknown => "UNKNOWN",
+        }
+    }
+}
+
+/// One deduplicated 2.4 GHz network discovered by a tracker's `GET WIFISCAN`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WifiScanNetwork {
+    pub ssid: String,
+    pub rssi: i8,
+    pub auth_mode: WifiAuthMode,
+}
+
+/// Structured state of the current or most recent `[WSCAN]` stream on the active console.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum WifiScanStatus {
+    #[default]
+    Idle,
+    Scanning,
+    Results,
+    Failed,
+}
+
+impl WifiScanStatus {
+    /// Returns the wire-format status name.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Idle => "idle",
+            Self::Scanning => "scanning",
+            Self::Results => "results",
+            Self::Failed => "failed",
+        }
+    }
+}
+
+/// Snapshot of structured `[WSCAN]` results for the active serial console.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WifiScanSnapshot {
+    pub status: WifiScanStatus,
+    pub networks: Vec<WifiScanNetwork>,
+}
+
 /// Current device list, requested and actual port, and the entire retained console tail.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SerialConsoleSnapshot {
@@ -42,6 +136,7 @@ pub struct SerialConsoleSnapshot {
     pub selection: Option<String>,
     pub opened_port: Option<SerialPortInfo>,
     pub lines: Vec<(u64, String)>,
+    pub wifi_scan: WifiScanSnapshot,
 }
 
 fn commands(kind: SerialDeviceKind) -> &'static [(&'static str, &'static str)] {
@@ -172,14 +267,208 @@ fn open_port(info: &SerialPortInfo, baud: u32) -> serialport::Result<Box<dyn Ser
     Ok(port)
 }
 
+const WSCAN_MARKER: &str = "[WSCAN]";
+const WSCAN_ACK_MARKER: &str = "[WSCAN] Scanning for WiFi networks...";
+const WSCAN_FAILED_MARKER: &str = "[WSCAN] Scan failed!";
+
+fn strip_ansi_csi(line: &str) -> std::borrow::Cow<'_, str> {
+    if !line.contains('\x1b') {
+        return std::borrow::Cow::Borrowed(line);
+    }
+    let mut out = String::with_capacity(line.len());
+    let mut bytes = line.bytes().peekable();
+    while let Some(b) = bytes.next() {
+        if b == 0x1b && bytes.peek() == Some(&b'[') {
+            bytes.next();
+            for c in bytes.by_ref() {
+                if (0x40..=0x7e).contains(&c) {
+                    break;
+                }
+            }
+        } else if b.is_ascii() {
+            out.push(b as char);
+        } else {
+            // Preserve UTF-8 cleanly by falling back to char iteration only when needed.
+            out.clear();
+            let mut chars = line.chars().peekable();
+            while let Some(ch) = chars.next() {
+                if ch == '\x1b' && chars.peek() == Some(&'[') {
+                    chars.next();
+                    for c in chars.by_ref() {
+                        if ('@'..='~').contains(&c) {
+                            break;
+                        }
+                    }
+                } else {
+                    out.push(ch);
+                }
+            }
+            return std::borrow::Cow::Owned(out);
+        }
+    }
+    std::borrow::Cow::Owned(out)
+}
+
+fn parse_wscan_header(line: &str) -> Option<usize> {
+    let idx = line.find(WSCAN_MARKER)?;
+    let rest = line[idx + WSCAN_MARKER.len()..].trim_start();
+    let rest = rest.strip_prefix("Found ")?;
+    let count_str = rest.strip_suffix(" networks:")?;
+    count_str.trim().parse().ok()
+}
+
+/// Parses one `[WSCAN]` network line in either legacy unquoted or newer quoted firmware format.
+pub fn parse_wifi_scan_entry(line: &str) -> Option<(usize, WifiScanNetwork)> {
+    let clean = strip_ansi_csi(line);
+    let marker_idx = clean.find(WSCAN_MARKER)?;
+    let after_marker = clean[marker_idx + WSCAN_MARKER.len()..].trim_start();
+    let (index_str, after_colon) = after_marker.split_once(':')?;
+    let index = index_str.trim().parse::<usize>().ok()?;
+    let after_colon = after_colon.trim_start();
+    let len_end = after_colon
+        .find(|ch: char| !ch.is_ascii_digit())
+        .filter(|&n| n > 0)?;
+    let ssid_len = after_colon[..len_end].parse::<usize>().ok()?;
+    let rest = after_colon[len_end..].trim_start_matches([' ', '\t']);
+
+    let quoted = rest.starts_with('\'');
+    let ssid_start = usize::from(quoted);
+    let ssid_end = ssid_start.checked_add(ssid_len)?;
+    let tail_start = if quoted {
+        ssid_end.checked_add(1)?
+    } else {
+        ssid_end
+    };
+    if rest.len() < tail_start
+        || !rest.is_char_boundary(ssid_start)
+        || !rest.is_char_boundary(ssid_end)
+        || !rest.is_char_boundary(tail_start)
+    {
+        return None;
+    }
+    if quoted && rest.as_bytes()[ssid_end] != b'\'' {
+        return None;
+    }
+
+    let ssid = rest[ssid_start..ssid_end].to_owned();
+    let tail = rest[tail_start..].trim();
+    let tail = tail.strip_prefix('(')?;
+    let (rssi_part, auth_part) = tail.split_once(')')?;
+    let rssi_trimmed = rssi_part.trim();
+    let rssi_num = rssi_trimmed
+        .strip_suffix("dBm")
+        .or_else(|| rssi_trimmed.strip_suffix("dbm"))
+        .or_else(|| rssi_trimmed.strip_suffix("DBM"))
+        .unwrap_or(rssi_trimmed)
+        .trim();
+    let rssi = rssi_num.parse::<i8>().ok()?;
+    let auth_raw = auth_part.split_whitespace().next()?;
+    if auth_raw.is_empty() {
+        return None;
+    }
+    Some((
+        index,
+        WifiScanNetwork {
+            ssid,
+            rssi,
+            auth_mode: WifiAuthMode::parse(auth_raw),
+        },
+    ))
+}
+
+#[derive(Debug, Default)]
+struct WifiScanTracker {
+    status: WifiScanStatus,
+    expected_count: Option<usize>,
+    entries: BTreeMap<usize, WifiScanNetwork>,
+    networks: Vec<WifiScanNetwork>,
+}
+
+impl WifiScanTracker {
+    fn reset(&mut self) {
+        self.status = WifiScanStatus::Idle;
+        self.expected_count = None;
+        self.entries.clear();
+        self.networks.clear();
+    }
+
+    fn begin_scan(&mut self) {
+        self.status = WifiScanStatus::Scanning;
+        self.expected_count = None;
+        self.entries.clear();
+    }
+
+    fn observe_line(&mut self, raw_line: &str) {
+        if !raw_line.contains(WSCAN_MARKER) {
+            return;
+        }
+        let clean = strip_ansi_csi(raw_line);
+        let line = clean.trim();
+        if line.contains(WSCAN_FAILED_MARKER) {
+            self.status = WifiScanStatus::Failed;
+            self.expected_count = None;
+            self.entries.clear();
+            return;
+        }
+        if line.contains(WSCAN_ACK_MARKER) {
+            self.begin_scan();
+            return;
+        }
+        if let Some(count) = parse_wscan_header(line) {
+            self.expected_count = Some(count);
+            self.entries.clear();
+            if count == 0 {
+                self.networks.clear();
+                self.status = WifiScanStatus::Results;
+            } else {
+                self.status = WifiScanStatus::Scanning;
+            }
+            return;
+        }
+        if let Some((idx, network)) = parse_wifi_scan_entry(line) {
+            self.entries.insert(idx, network);
+            if let Some(expected) = self.expected_count
+                && self.entries.len() >= expected
+            {
+                let mut by_ssid: HashMap<String, WifiScanNetwork> = HashMap::new();
+                for i in 0..expected {
+                    if let Some(entry) = self.entries.get(&i) {
+                        by_ssid
+                            .entry(entry.ssid.clone())
+                            .and_modify(|existing| {
+                                if entry.rssi > existing.rssi {
+                                    *existing = entry.clone();
+                                }
+                            })
+                            .or_insert_with(|| entry.clone());
+                    }
+                }
+                let mut networks: Vec<WifiScanNetwork> = by_ssid.into_values().collect();
+                networks.sort_by(|a, b| b.rssi.cmp(&a.rssi).then_with(|| a.ssid.cmp(&b.ssid)));
+                self.networks = networks;
+                self.status = WifiScanStatus::Results;
+            }
+        }
+    }
+
+    fn snapshot(&self) -> WifiScanSnapshot {
+        WifiScanSnapshot {
+            status: self.status,
+            networks: self.networks.clone(),
+        }
+    }
+}
+
 #[derive(Debug, Default)]
 struct LineRing {
     next_id: u64,
     entries: VecDeque<(u64, String)>,
+    wifi_scan: WifiScanTracker,
 }
 
 impl LineRing {
     fn push(&mut self, text: String) -> u64 {
+        self.wifi_scan.observe_line(&text);
         if self.entries.len() == MAX_LINES {
             self.entries.pop_front();
         }
@@ -190,6 +479,7 @@ impl LineRing {
     }
 
     fn update_or_push(&mut self, id: Option<u64>, text: String) -> u64 {
+        self.wifi_scan.observe_line(&text);
         if let Some(id) = id
             && let Some(entry) = self.entries.iter_mut().rev().find(|(eid, _)| *eid == id)
         {
@@ -197,6 +487,11 @@ impl LineRing {
             return id;
         }
         self.push(text)
+    }
+
+    fn clear_all(&mut self) {
+        self.entries.clear();
+        self.wifi_scan.reset();
     }
 }
 
@@ -520,7 +815,8 @@ impl LineDecoder {
         let mut current = SgrStyle::default();
         for cell in &self.cells {
             if cell.style != current {
-                cell.style.write_escape(&mut out, current != SgrStyle::default());
+                cell.style
+                    .write_escape(&mut out, current != SgrStyle::default());
                 current = cell.style;
             }
             out.push(cell.ch);
@@ -692,10 +988,8 @@ impl LineDecoder {
                     1 => {
                         let end = (self.cursor + 1).min(self.cells.len());
                         for slot in &mut self.cells[..end] {
-                            self.visible_bytes = self
-                                .visible_bytes
-                                .saturating_sub(slot.ch.len_utf8())
-                                + 1;
+                            self.visible_bytes =
+                                self.visible_bytes.saturating_sub(slot.ch.len_utf8()) + 1;
                             *slot = StyledCell {
                                 ch: ' ',
                                 style: SgrStyle::default(),
@@ -817,11 +1111,7 @@ fn spawn_reader(
 ) -> io::Result<JoinHandle<io::Result<()>>> {
     // A handshake belongs to one device. Retire its predecessor's tail before the
     // new reader or the first snapshot can see it; next_id spans sessions.
-    lines
-        .lock()
-        .expect("serial line ring poisoned")
-        .entries
-        .clear();
+    lines.lock().expect("serial line ring poisoned").clear_all();
     thread::Builder::new()
         .name("serial-console".into())
         .spawn(move || read_lines(input, &stop, &lines))
@@ -871,6 +1161,7 @@ pub struct SerialConsoleManager {
     // A manual start or disappearance from enumeration makes a failed port eligible again.
     failed: Vec<SerialPortInfo>,
     scan_error: Option<String>,
+    lease_deadline: Option<Instant>,
     lines: Arc<Mutex<LineRing>>,
 }
 
@@ -920,8 +1211,44 @@ impl SerialConsoleManager {
         }
     }
 
+    /// Starts a console session governed by the upstream 15-second remote keepalive lease.
+    pub fn start_remote_lease(
+        &mut self,
+        selection: Option<&str>,
+        baud: u32,
+    ) -> Result<SerialConsoleSnapshot, String> {
+        let snapshot = self.start(selection, baud)?;
+        self.lease_deadline = Some(Instant::now() + REMOTE_LEASE_DURATION);
+        Ok(snapshot)
+    }
+
+    /// Renews the active remote console lease for another 15 seconds.
+    /// Returns `false` if no console session is currently active.
+    pub fn renew_remote_lease(&mut self) -> bool {
+        self.renew_remote_lease_at(Instant::now())
+    }
+
+    fn renew_remote_lease_at(&mut self, now: Instant) -> bool {
+        if self.baud.is_none() {
+            return false;
+        }
+        self.lease_deadline = Some(now + REMOTE_LEASE_DURATION);
+        true
+    }
+
+    fn expire_lease_if_needed(&mut self, now: Instant) -> bool {
+        if let Some(deadline) = self.lease_deadline
+            && now >= deadline
+        {
+            self.stop();
+            return true;
+        }
+        false
+    }
+
     /// Lists ports without opening any until started, then also reconciles hotplug and reader exit.
     pub fn poll(&mut self) -> SerialConsoleSnapshot {
+        self.expire_lease_if_needed(Instant::now());
         self.reap();
         match self.discover() {
             Ok(ports) => self.poll_ports(ports),
@@ -1009,18 +1336,13 @@ impl SerialConsoleManager {
     }
 
     fn snapshot(&self, ports: Vec<SerialPortInfo>) -> SerialConsoleSnapshot {
+        let ring = self.lines.lock().expect("serial line ring poisoned");
         SerialConsoleSnapshot {
             ports,
             selection: self.selection.clone(),
             opened_port: self.opened.as_ref().map(|open| open.info.clone()),
-            lines: self
-                .lines
-                .lock()
-                .expect("serial line ring poisoned")
-                .entries
-                .iter()
-                .cloned()
-                .collect(),
+            lines: ring.entries.iter().cloned().collect(),
+            wifi_scan: ring.wifi_scan.snapshot(),
         }
     }
 
@@ -1038,7 +1360,15 @@ impl SerialConsoleManager {
         let wire = encode_command(open.info.kind, command)?;
         open.writer
             .write_all(wire.as_bytes())
-            .map_err(|e| format!("writing to {port_id}: {e}"))
+            .map_err(|e| format!("writing to {port_id}: {e}"))?;
+        if command == "wifi-scan" {
+            self.lines
+                .lock()
+                .expect("serial line ring poisoned")
+                .wifi_scan
+                .begin_scan();
+        }
+        Ok(())
     }
 
     /// Sends escaped credentials to an ESP provisioning console without echoing the command.
@@ -1060,14 +1390,14 @@ impl SerialConsoleManager {
         self.lines
             .lock()
             .expect("serial line ring poisoned")
-            .entries
-            .clear();
+            .clear_all();
     }
 
     /// Returns to passive discovery, joins the timed reader, and releases both serial handles.
     pub fn stop(&mut self) {
         self.baud = None;
         self.selection = None;
+        self.lease_deadline = None;
         self.close_port();
         self.failed.clear();
         self.scan_error = None;
@@ -1267,5 +1597,87 @@ mod tests {
         assert!(manager.reconcile(&ports, 1200).is_err());
         assert!(manager.send_command("B", "dfu").is_err());
         assert!(manager.set_wifi("A", "network", "password").is_err());
+    }
+
+    #[test]
+    fn wscan_parses_legacy_and_quoted_formats_dedups_and_handles_failure() {
+        let mut ring = LineRing::default();
+        assert_eq!(ring.wifi_scan.snapshot().status, WifiScanStatus::Idle);
+
+        // Legacy unquoted format with duplicate SSIDs
+        ring.push("[WSCAN] Scanning for WiFi networks...".into());
+        assert_eq!(ring.wifi_scan.snapshot().status, WifiScanStatus::Scanning);
+        ring.push("[WSCAN] Found 3 networks:".into());
+        ring.push("[WSCAN] 0:    09    MyNetwork    (-70)    PASS".into());
+        ring.push("[WSCAN] 1:    04    Open    (-60)    OPEN".into());
+        assert_eq!(ring.wifi_scan.snapshot().status, WifiScanStatus::Scanning);
+        ring.push("[WSCAN] 2:    09    MyNetwork    (-45)    WPA2_PSK".into());
+        let snap = ring.wifi_scan.snapshot();
+        assert_eq!(snap.status, WifiScanStatus::Results);
+        assert_eq!(
+            snap.networks,
+            vec![
+                WifiScanNetwork {
+                    ssid: "MyNetwork".into(),
+                    rssi: -45,
+                    auth_mode: WifiAuthMode::Wpa2Psk,
+                },
+                WifiScanNetwork {
+                    ssid: "Open".into(),
+                    rssi: -60,
+                    auth_mode: WifiAuthMode::Open,
+                },
+            ]
+        );
+
+        // Newer quoted format with apostrophes and dBm suffix
+        ring.push("[WSCAN] Scanning for WiFi networks...".into());
+        ring.push("[WSCAN] Found 2 networks:".into());
+        ring.push("[WSCAN] 0:\t09\t'MyNetwork'\t(-45 dBm)\tWPA2_PSK".into());
+        ring.push("[WSCAN] 1:\t15\t'Futura's Slimes'\t(-85 dBm)\tOPEN".into());
+        let snap = ring.wifi_scan.snapshot();
+        assert_eq!(snap.status, WifiScanStatus::Results);
+        assert_eq!(snap.networks.len(), 2);
+        assert_eq!(snap.networks[0].ssid, "MyNetwork");
+        assert_eq!(snap.networks[1].ssid, "Futura's Slimes");
+        assert_eq!(snap.networks[1].rssi, -85);
+        assert_eq!(snap.networks[1].auth_mode, WifiAuthMode::Open);
+
+        // Zero networks
+        ring.push("[WSCAN] Scanning for WiFi networks...".into());
+        ring.push("[WSCAN] Found 0 networks:".into());
+        let snap = ring.wifi_scan.snapshot();
+        assert_eq!(snap.status, WifiScanStatus::Results);
+        assert!(snap.networks.is_empty());
+
+        // Scan failure
+        ring.push("[WSCAN] Scanning for WiFi networks...".into());
+        ring.push("[WSCAN] Scan failed!".into());
+        assert_eq!(ring.wifi_scan.snapshot().status, WifiScanStatus::Failed);
+    }
+
+    #[test]
+    fn remote_lease_renews_and_expires_after_fifteen_seconds() {
+        let mut manager = SerialConsoleManager::default();
+        let t0 = Instant::now();
+        assert!(!manager.renew_remote_lease_at(t0));
+
+        manager.baud = Some(115200);
+        manager.selection = Some("COM9".into());
+        assert!(manager.renew_remote_lease_at(t0));
+        assert!(!manager.expire_lease_if_needed(t0 + Duration::from_secs(14)));
+        assert_eq!(manager.baud, Some(115200));
+
+        // Renewing extends the deadline by another 15s
+        let t1 = t0 + Duration::from_secs(10);
+        assert!(manager.renew_remote_lease_at(t1));
+        assert!(!manager.expire_lease_if_needed(t0 + Duration::from_secs(20)));
+        assert_eq!(manager.baud, Some(115200));
+
+        // Past the renewed 15s deadline, the session is stopped and cleared
+        assert!(manager.expire_lease_if_needed(t1 + REMOTE_LEASE_DURATION));
+        assert!(manager.baud.is_none());
+        assert!(manager.selection.is_none());
+        assert!(manager.lease_deadline.is_none());
     }
 }
