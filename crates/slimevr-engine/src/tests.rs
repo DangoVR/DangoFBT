@@ -820,6 +820,83 @@ fn relaxed_pose_recordings_keep_their_terminal_result_until_the_next_start() {
 }
 
 #[test]
+fn relaxed_pose_recording_ignores_positional_hmd_and_controllers() {
+    use crate::StayAlignedRecordingPhase::Running;
+    use slimevr_domain::StayAlignedPreset::Standing;
+
+    let mut core = engine();
+    let mut out = Collect::default();
+    let mut ring = AdmissionRing::new(32, 4);
+    let imu_bones = [
+        Bone::Hip,
+        Bone::LeftUpperLeg,
+        Bone::RightUpperLeg,
+        Bone::LeftLowerLeg,
+        Bone::RightLowerLeg,
+    ];
+    admit(&mut ring, 0, open(channel(1, 0), TransportOrigin::Driver));
+    // Register positional HMD and controller (they keep needs_mounting_reset = true).
+    for (idx, bone) in [(0_u16, Bone::Head), (1_u16, Bone::LeftHand)] {
+        let ch = channel(1, idx);
+        let id = HardwareTrackerId::Driver {
+            hardware_id: format!("pos-{bone:?}").into(),
+        };
+        admit(&mut ring, 0, registered(ch, id, Some(bone)));
+        admit(
+            &mut ring,
+            0,
+            WorldInput::Ingress(IngressEvent::Sample {
+                channel: ch,
+                sample: RawSample {
+                    captured_at: CaptureTime(ms(0)),
+                    pose_time: PoseTime(ms(0)),
+                    rotation: Some(RawRotation::from_wire_xyzw([0.0, 0.0, 0.0, 1.0])),
+                    position: Some(slimevr_domain::Point::new(0.0, 1.6, 0.0)),
+                    accel_mps2: None,
+                    mag_ut: None,
+                },
+            }),
+        );
+    }
+    // Register and calibrate the 5 IMU torso/leg trackers.
+    for (offset, bone) in imu_bones.into_iter().enumerate() {
+        let ch = channel(1, (offset + 2) as u16);
+        let id = HardwareTrackerId::Driver {
+            hardware_id: format!("imu-{bone:?}").into(),
+        };
+        admit(&mut ring, 0, registered(ch, id, Some(bone)));
+        admit(&mut ring, 0, sample(ch, 0, 0.0));
+    }
+    admit(&mut ring, 0, command(1, Command::Reset(ResetKind::Full)));
+    core.advance(ring.seal(ms(0)), &mut out);
+    for row in &core.project_overview().trackers {
+        if matches!(row.assigned_bone, Some(Bone::Head | Bone::LeftHand)) {
+            continue;
+        }
+        admit(
+            &mut ring,
+            1,
+            command(
+                2,
+                Command::ManualMounting {
+                    tracker: row.key,
+                    mounting: Rotation::from_euler_yxz(0.0, 0.1, 0.0),
+                },
+            ),
+        );
+    }
+    admit(
+        &mut ring,
+        2,
+        command(3, Command::StayAlignedRecordPose { pose: Standing }),
+    );
+    core.advance(ring.seal(ms(2)), &mut out);
+    let state = core.calibration_status().stay_aligned_recording.unwrap();
+    assert_eq!(state.pose, Standing);
+    assert_eq!(state.phase, Running);
+}
+
+#[test]
 fn sample_deadband_suppresses_stationary_noise_while_publishing_real_motion() {
     let mut core = engine();
     let mut out = Collect::default();

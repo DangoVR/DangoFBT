@@ -125,14 +125,41 @@ impl World {
         {
             return Err("upper body and all four leg trackers are required");
         }
+        let pose_without_feet = self.settings.mounting_method()
+            == slimevr_state::MountingMethod::Pose
+            && !self.settings.reset_mounting_feet();
         if self
             .trackers
             .iter()
-            .filter(|row| row.assigned_bone.is_some() && row.status.active().is_some())
+            .filter(|row| {
+                let Some(bone) = row.assigned_bone else {
+                    return false;
+                };
+                if !UPPER.contains(&bone)
+                    && !LEGS.contains(&bone)
+                    && !matches!(bone, Bone::LeftFoot | Bone::RightFoot)
+                {
+                    return false;
+                }
+                if row.status.active().is_none() {
+                    return false;
+                }
+                let is_positional = self
+                    .trackers
+                    .facts(row.key)
+                    .is_some_and(|facts| facts.has_position)
+                    || self
+                        .inputs
+                        .get(&row.key)
+                        .is_some_and(|input| input.position.is_some());
+                !is_positional
+            })
             .any(|row| {
-                self.trackers
-                    .calibration(row.key)
-                    .is_some_and(|status| status.needs_full_reset || status.needs_mounting_reset)
+                let is_foot = matches!(row.assigned_bone, Some(Bone::LeftFoot | Bone::RightFoot));
+                self.trackers.calibration(row.key).is_some_and(|status| {
+                    status.needs_full_reset
+                        || (status.needs_mounting_reset && !(pose_without_feet && is_foot))
+                })
             })
         {
             return Err("trackers must be calibrated before recording a relaxed pose");
