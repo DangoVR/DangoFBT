@@ -5,11 +5,27 @@ import type { DongleDetailSnapshot, DongleDetailSource } from "./DongleDetailPag
 import type { TrackerDetailSnapshot, TrackerDetailSource } from "./TrackerDetailPage";
 import { hardwareIdentifier, trackerDisplayName } from "./detailState";
 
+export interface TrackerImuSample {
+  readonly tMs: number;
+  readonly rawAccelMps2?: readonly [number, number, number] | null;
+  readonly linearAccelMps2?: readonly [number, number, number] | null;
+  readonly rawRotationDeg?: readonly [number, number, number] | null;
+  readonly adjustedRotationDeg?: readonly [number, number, number] | null;
+}
+
+export interface TrackerImuBatch {
+  readonly cursor: number;
+  readonly nowMs: number;
+  readonly dropped: number;
+  readonly samples: readonly TrackerImuSample[];
+}
+
 /** The overview supplies live readings; the native session owns saved device preferences. */
 export interface LiveDetailAdapter {
   store: EngineStore;
   active?(): boolean;
   getDeviceMetadata(): unknown;
+  readTrackerImu?(key: TrackerKey, cursor: number, minIntervalMs: number): TrackerImuBatch;
   renameDongle(dongleId: string, name: string | null): void | Promise<void>;
   renameTracker?(persistentId: string, name: string | null): void | Promise<void>;
   setTrackerMagnetometer(persistentId: string, enabled: boolean): void | Promise<void>;
@@ -18,7 +34,8 @@ export interface LiveDetailAdapter {
   forgetWifiDevice?(macOrHost: string): void | Promise<void>;
 }
 
-const TRACKER_SAMPLE_MS = 50;
+const TRACKER_DISPLAY_MS = 50;
+const TRACKER_IMU_DECIMATE_MS = 33;
 const DONGLE_SAMPLE_MS = 100;
 const DONGLE_HISTORY_MS = 300_000;
 const RSSI_MINMAX_WINDOW_MS = 1000;
@@ -127,20 +144,48 @@ export function createLiveTrackerDetailSource(adapter: LiveDetailAdapter): Track
     onDetails: feed.onDetails,
     onTelemetry(key, windowSec, publish) {
       const span = Math.max(windowSec, 60) * 1000;
-      const rssi = trace(span, TRACKER_SAMPLE_MS);
-      const loss = trace(span, TRACKER_SAMPLE_MS);
-      const rotation = vectorTrace(span, TRACKER_SAMPLE_MS);
-      const acceleration = vectorTrace(span, TRACKER_SAMPLE_MS);
+      const rssi = trace(span, TRACKER_DISPLAY_MS);
+      const loss = trace(span, TRACKER_DISPLAY_MS);
+      const rawRotation = vectorTrace(span, TRACKER_IMU_DECIMATE_MS);
+      const adjustedRotation = vectorTrace(span, TRACKER_IMU_DECIMATE_MS);
+      const rawAcceleration = vectorTrace(span, TRACKER_IMU_DECIMATE_MS);
+      const linearAcceleration = vectorTrace(span, TRACKER_IMU_DECIMATE_MS);
+      let imuCursor = 0;
+      let lastRawRot: ReturnType<typeof rawRotation> | undefined;
+      let lastAdjRot: ReturnType<typeof adjustedRotation> | undefined;
+      let lastRawAcc: ReturnType<typeof rawAcceleration> | undefined;
+      let lastLinAcc: ReturnType<typeof linearAcceleration> | undefined;
       return poll(() => {
-        const endMs = performance.now();
         const row = adapter.store.tracker(key);
         const sample = row && live(row) ? row : undefined;
+        let endMs = performance.now();
+        if (adapter.readTrackerImu) {
+          const batch = adapter.readTrackerImu(key, imuCursor, TRACKER_IMU_DECIMATE_MS);
+          imuCursor = batch.cursor;
+          if (batch.nowMs > 0) endMs = batch.nowMs;
+          for (const item of batch.samples) {
+            if (item.rawRotationDeg != null) lastRawRot = rawRotation(item.tMs, item.rawRotationDeg);
+            if (item.adjustedRotationDeg != null) lastAdjRot = adjustedRotation(item.tMs, item.adjustedRotationDeg);
+            if (item.rawAccelMps2 != null) lastRawAcc = rawAcceleration(item.tMs, item.rawAccelMps2);
+            if (item.linearAccelMps2 != null) lastLinAcc = linearAcceleration(item.tMs, item.linearAccelMps2);
+          }
+          if (!sample) {
+            lastRawRot = rawRotation(endMs, null);
+            lastAdjRot = adjustedRotation(endMs, null);
+            lastRawAcc = rawAcceleration(endMs, null);
+            lastLinAcc = linearAcceleration(endMs, null);
+          }
+        }
         publish({
           endMs,
-          rssiDbm: rssi(endMs, sample?.rssiDbm), lossPct: loss(endMs, percent(sample?.packetLossPct)),
-          rotationDeg: rotation(endMs, sample?.rotationDeg), accelerationMps2: acceleration(endMs, sample?.accelMps2),
+          rssiDbm: rssi(endMs, sample?.rssiDbm),
+          lossPct: loss(endMs, percent(sample?.packetLossPct)),
+          rawRotationDeg: lastRawRot,
+          adjustedRotationDeg: lastAdjRot,
+          rawAccelerationMps2: lastRawAcc,
+          linearAccelerationMps2: lastLinAcc,
         });
-      }, TRACKER_SAMPLE_MS, adapter.active);
+      }, TRACKER_DISPLAY_MS, adapter.active);
     },
     rename: adapter.renameTracker && (async (key, name) => {
       const row = adapter.store.tracker(key);

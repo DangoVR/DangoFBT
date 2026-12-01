@@ -25,8 +25,9 @@ use slimevr_host::{
     DiscordActivity, DiscordPresenceClient, DiscoveredOfficialConfig, FirmwareJobSnapshot,
     FirmwareOtaTarget, FirmwareTargetInfo, FirmwareTargetMethod, FirmwareTransferStage,
     GamepadPoller, LogLevel, OfficialImportMode, OfficialImportResult, StayAlignedRecordingPhase,
-    VrcWarningReport, VrcWarningValue, discover_official_configs, import_official_config_from_path,
-    import_official_config_from_str, list_log_files, read_log_file_tail, read_log_file_tail_since,
+    TelemetrySample, TelemetryTopic, VrcWarningReport, VrcWarningValue, discover_official_configs,
+    import_official_config_from_path, import_official_config_from_str, list_log_files,
+    read_log_file_tail, read_log_file_tail_since,
 };
 use slimevr_protocol::vmc::{VrmOffsets, glb_json};
 use slimevr_solver::{HeightCalibrationStatus, ResetLifecycle, StepMountingStatus};
@@ -118,6 +119,82 @@ enum JsLocaleSpan<'a> {
         label: &'a str,
         tag: &'a str,
     },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct JsImuSample {
+    t_ms: f64,
+    raw_accel_mps2: Option<[f32; 3]>,
+    linear_accel_mps2: Option<[f32; 3]>,
+    raw_rotation_deg: Option<[f32; 3]>,
+    adjusted_rotation_deg: Option<[f32; 3]>,
+}
+
+fn decimate_imu_samples(raw: &[TelemetrySample], min_interval_ms: f64) -> Vec<JsImuSample> {
+    let interval = if min_interval_ms.is_finite() {
+        min_interval_ms.clamp(16.0, 1000.0)
+    } else {
+        33.0
+    };
+    let mut out = Vec::new();
+    let mut bucket: Option<(f64, JsImuSample)> = None;
+    for sample in raw {
+        let TelemetrySample::Imu {
+            t_ms,
+            raw_accel,
+            linear_accel,
+            raw_rotation_deg,
+            adjusted_rotation_deg,
+            ..
+        } = *sample
+        else {
+            continue;
+        };
+        if let Some((start_ms, current)) = &mut bucket {
+            if t_ms - *start_ms >= interval {
+                let flushed = current.clone();
+                out.push(flushed);
+                *start_ms = t_ms;
+                *current = JsImuSample {
+                    t_ms,
+                    raw_accel_mps2: raw_accel,
+                    linear_accel_mps2: linear_accel,
+                    raw_rotation_deg,
+                    adjusted_rotation_deg,
+                };
+            } else {
+                current.t_ms = t_ms;
+                if raw_accel.is_some() {
+                    current.raw_accel_mps2 = raw_accel;
+                }
+                if linear_accel.is_some() {
+                    current.linear_accel_mps2 = linear_accel;
+                }
+                if raw_rotation_deg.is_some() {
+                    current.raw_rotation_deg = raw_rotation_deg;
+                }
+                if adjusted_rotation_deg.is_some() {
+                    current.adjusted_rotation_deg = adjusted_rotation_deg;
+                }
+            }
+        } else {
+            bucket = Some((
+                t_ms,
+                JsImuSample {
+                    t_ms,
+                    raw_accel_mps2: raw_accel,
+                    linear_accel_mps2: linear_accel,
+                    raw_rotation_deg,
+                    adjusted_rotation_deg,
+                },
+            ));
+        }
+    }
+    if let Some((_, last)) = bucket {
+        out.push(last);
+    }
+    out
 }
 
 /// Fluent `.ftl` localization catalog evaluated in Rust over `assets/i18n/`.
@@ -3190,6 +3267,52 @@ impl SlimeEngineSession {
             .map(|ip| ip.to_string())
     }
 
+    /// Reads decimated, source-timestamped IMU diagnostic samples for one tracker since `cursor`.
+    pub fn read_tracker_imu(
+        &self,
+        slot: u32,
+        generation: u64,
+        cursor: f64,
+        min_interval_ms: f64,
+    ) -> JsonValue {
+        let Some(generation) = NonZeroU64::new(generation) else {
+            return json!({
+                "cursor": cursor.max(0.0),
+                "nowMs": 0.0,
+                "dropped": 0,
+                "samples": [],
+            });
+        };
+        let overview = self.overview.borrow();
+        let Some(engine) = overview.bridge.engine() else {
+            return json!({
+                "cursor": cursor.max(0.0),
+                "nowMs": 0.0,
+                "dropped": 0,
+                "samples": [],
+            });
+        };
+        let key = TrackerKey { slot, generation };
+        let mut next_cursor = if cursor.is_finite() && cursor >= 0.0 {
+            cursor as u64
+        } else {
+            0
+        };
+        let mut raw_batch = Vec::new();
+        let dropped = engine.read_telemetry_ring(
+            &TelemetryTopic::TrackerImu(key),
+            &mut next_cursor,
+            &mut raw_batch,
+        );
+        let samples = decimate_imu_samples(&raw_batch, min_interval_ms);
+        json!({
+            "cursor": next_cursor,
+            "nowMs": engine.now_ms(),
+            "dropped": dropped,
+            "samples": samples,
+        })
+    }
+
     /// Returns persistent preferences and the latest hardware reports, including unsaved devices.
     pub fn get_device_metadata(&self) -> JsonValue {
         let snapshot = match self.config_snapshot() {
@@ -4468,5 +4591,34 @@ mod tests {
         drop(events);
 
         server.shutdown().unwrap();
+    }
+
+    #[test]
+    fn decimate_imu_samples_caps_rate_and_preserves_distinct_fields_and_timestamps() {
+        let mut raw = Vec::new();
+        for i in 0..25 {
+            let t_ms = 1000.0 + (i as f64) * 4.0;
+            raw.push(TelemetrySample::Imu {
+                t_ms,
+                accel: [1.0, 0.0, 0.0],
+                euler_deg: [0.0, 15.0, 0.0],
+                raw_accel: Some([1.0, 0.0, 0.0]),
+                linear_accel: Some([0.0, 1.0, 0.0]),
+                raw_rotation_deg: Some([10.0, 45.0, -5.0]),
+                adjusted_rotation_deg: Some([10.0, 15.0, -5.0]),
+            });
+        }
+        let decimated = decimate_imu_samples(&raw, 33.0);
+        assert!(
+            decimated.len() <= 4,
+            "expected <= 4 decimated samples, got {}",
+            decimated.len()
+        );
+        assert!(decimated.len() >= 2);
+        assert_eq!(decimated.last().unwrap().t_ms, 1096.0);
+        for sample in &decimated {
+            assert_ne!(sample.raw_rotation_deg, sample.adjusted_rotation_deg);
+            assert_ne!(sample.raw_accel_mps2, sample.linear_accel_mps2);
+        }
     }
 }

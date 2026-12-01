@@ -2055,6 +2055,7 @@ mod tests {
                 origin: TransportOrigin::HidLegacy,
             },
             &mut solver,
+            &mut out,
         );
         world.ingress(
             MonoTime::ZERO,
@@ -2067,6 +2068,7 @@ mod tests {
                 meta: TrackerHardwareMeta::default(),
             },
             &mut solver,
+            &mut out,
         );
         let tracker_key = world.trackers.by_hardware_id(&hw_id).unwrap();
 
@@ -2468,6 +2470,7 @@ mod tests {
                 origin: TransportOrigin::HidV3,
             },
             &mut solver,
+            &mut out,
         );
 
         let ch_assigned = LiveChannel {
@@ -2493,6 +2496,7 @@ mod tests {
                 origin: TransportOrigin::HidV3,
             },
             &mut solver,
+            &mut out,
         );
         let ch_offline = LiveChannel {
             session: session_offline,
@@ -2515,6 +2519,7 @@ mod tests {
                     meta: TrackerHardwareMeta::default(),
                 },
                 &mut solver,
+                &mut out,
             );
             world.ingress(
                 MonoTime::ZERO,
@@ -2530,6 +2535,7 @@ mod tests {
                     },
                 },
                 &mut solver,
+                &mut out,
             );
         }
 
@@ -2684,6 +2690,7 @@ mod tests {
                 session: session_offline,
             },
             &mut solver,
+            &mut out,
         );
 
         let t_clear = NonZeroU64::new(8).unwrap();

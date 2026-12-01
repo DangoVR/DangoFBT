@@ -43,6 +43,7 @@ const ADMISSION_CAPACITY: usize = 1024;
 const CONTROL_RESERVE: usize = 64;
 const TOPOLOGY_CAPACITY: NonZeroUsize = NonZeroUsize::new(128).unwrap();
 const TELEMETRY_CAPACITY: usize = 256;
+const IMU_TELEMETRY_CAPACITY: usize = 2048;
 const SAVE_DEBOUNCE: Duration = Duration::from_millis(500);
 const MAX_SAVE_DELAY: Duration = Duration::from_secs(2);
 
@@ -281,8 +282,8 @@ impl Control {
             .persisted
             .settings()
             .udp_timeout_delay();
-        let delay = Duration::try_from_secs_f32(delay_secs.max(0.0))
-            .unwrap_or(Duration::from_secs(15));
+        let delay =
+            Duration::try_from_secs_f32(delay_secs.max(0.0)).unwrap_or(Duration::from_secs(15));
         Duration::from_secs(5).saturating_add(delay)
     }
 
@@ -365,7 +366,10 @@ impl Control {
             return;
         }
         let now = Instant::now();
-        let mut pending = self.pending_wifi.lock().expect("pending Wi-Fi lock poisoned");
+        let mut pending = self
+            .pending_wifi
+            .lock()
+            .expect("pending Wi-Fi lock poisoned");
         pending.retain(|_, (_, seen_at)| {
             now.saturating_duration_since(*seen_at) < WIFI_DISCOVERY_WINDOW
         });
@@ -562,9 +566,8 @@ impl EngineHandle {
             })
         );
         let now_ms = (self.inner.control.now().as_duration().as_millis() as u64).max(1);
-        let elapsed_since = |stamp: u64| -> Option<u64> {
-            (stamp != 0).then(|| now_ms.saturating_sub(stamp))
-        };
+        let elapsed_since =
+            |stamp: u64| -> Option<u64> { (stamp != 0).then(|| now_ms.saturating_sub(stamp)) };
 
         let port = self.inner.vrc_osc.listening_port.load(Ordering::Relaxed);
         let input_error = self
@@ -1180,6 +1183,12 @@ impl EngineHandle {
         )
     }
 
+    /// Returns the host's current monotonic clock in milliseconds, matching `TelemetrySample::Imu::t_ms`.
+    #[must_use]
+    pub fn now_ms(&self) -> f64 {
+        self.inner.control.now().as_duration().as_secs_f64() * 1_000.0
+    }
+
     /// Appends retained samples, advances the cursor, and returns the number overwritten.
     pub fn read_telemetry_ring(
         &self,
@@ -1311,6 +1320,10 @@ pub enum TelemetrySample {
         t_ms: f64,
         accel: [f32; 3],
         euler_deg: [f32; 3],
+        raw_accel: Option<[f32; 3]>,
+        linear_accel: Option<[f32; 3]>,
+        raw_rotation_deg: Option<[f32; 3]>,
+        adjusted_rotation_deg: Option<[f32; 3]>,
     },
     Radio {
         t_ms: f64,
@@ -1358,6 +1371,25 @@ impl std::error::Error for IngressError {}
 pub struct IngressPort {
     inner: Arc<EngineShared>,
     origin: TransportOrigin,
+}
+
+impl EngineShared {
+    fn push_telemetry(&self, topic: TelemetryTopic, sample: TelemetrySample) {
+        let capacity = match topic {
+            TelemetryTopic::TrackerImu(_) => IMU_TELEMETRY_CAPACITY,
+            _ => TELEMETRY_CAPACITY,
+        };
+        let mut rings = self.telemetry.lock().expect("telemetry lock poisoned");
+        let ring = rings.entry(topic).or_insert_with(|| TelemetryRing {
+            samples: VecDeque::with_capacity(capacity),
+            next: 0,
+        });
+        if ring.samples.len() == capacity {
+            ring.samples.pop_front();
+        }
+        ring.samples.push_back(sample);
+        ring.next += 1;
+    }
 }
 
 impl IngressPort {
@@ -1411,20 +1443,7 @@ impl IngressPort {
 
     /// Adds one measurement to the bounded, read-side telemetry history.
     pub fn publish_telemetry(&self, topic: TelemetryTopic, sample: TelemetrySample) {
-        let mut rings = self
-            .inner
-            .telemetry
-            .lock()
-            .expect("telemetry lock poisoned");
-        let ring = rings.entry(topic).or_insert_with(|| TelemetryRing {
-            samples: VecDeque::with_capacity(TELEMETRY_CAPACITY),
-            next: 0,
-        });
-        if ring.samples.len() == TELEMETRY_CAPACITY {
-            ring.samples.pop_front();
-        }
-        ring.samples.push_back(sample);
-        ring.next += 1;
+        self.inner.push_telemetry(topic, sample);
     }
 }
 
@@ -1531,7 +1550,10 @@ impl RunningServer {
             logs.info("solarxr-ws", format!("Listening on {ws_addr}"));
         }
         if let Some(ipc) = &ipc {
-            logs.info("desktop-ipc", format!("Listening on {}", ipc.path().display()));
+            logs.info(
+                "desktop-ipc",
+                format!("Listening on {}", ipc.path().display()),
+            );
         }
         let pose = PosePool::new(PoseFrame {
             sequence: 0,
@@ -1554,7 +1576,7 @@ impl RunningServer {
             admission: Mutex::new(AdmissionState {
                 ring: AdmissionRing::new(ADMISSION_CAPACITY, CONTROL_RESERVE),
                 last_stamp: MonoTime::ZERO,
-            next_ticket: NonZeroU64::MIN,
+                next_ticket: NonZeroU64::MIN,
                 waiting_capacity: 0,
                 pending: false,
                 solver_running: true,
@@ -1648,7 +1670,8 @@ impl RunningServer {
             let engine = server.handle();
             let driver_ingress = server.mint_ingress(TransportOrigin::Driver);
             server.spawn("slimevr-ipc", move || {
-                ipc.run(&control, &engine, driver_ingress).map_err(Into::into)
+                ipc.run(&control, &engine, driver_ingress)
+                    .map_err(Into::into)
             })?;
         }
         if let Some(ws) = solarxr_ws {
@@ -1680,7 +1703,8 @@ impl RunningServer {
                 Ok(())
             })?;
         }
-        if options.enable_desktop_ipc && std::env::var_os("SLIMEVR_DISABLE_HOST_CHECKLIST").is_none()
+        if options.enable_desktop_ipc
+            && std::env::var_os("SLIMEVR_DISABLE_HOST_CHECKLIST").is_none()
         {
             let engine = server.handle();
             let control = Arc::clone(&control);
@@ -1918,8 +1942,7 @@ impl BridgeSupervisor {
             let changed = settings != previous[index] || (index == 1 && vrm_changed);
             if changed && let Some(settings) = settings {
                 let vrm = if index == 1 {
-                    let (offsets, status) =
-                        parse_vrm_offsets(next_vrm, &self.engine.inner.logs);
+                    let (offsets, status) = parse_vrm_offsets(next_vrm, &self.engine.inner.logs);
                     self.engine.inner.vmc.set_vrm_status(status);
                     offsets
                 } else {
@@ -1940,10 +1963,7 @@ impl BridgeSupervisor {
                     }
                     Err(error) => {
                         if index == 0 {
-                            self.engine
-                                .inner
-                                .vrc_osc
-                                .set_bind_error(error.to_string());
+                            self.engine.inner.vrc_osc.set_bind_error(error.to_string());
                         } else {
                             self.engine.inner.vmc.set_bind_error(error.to_string());
                         }
@@ -2032,9 +2052,11 @@ impl BridgeWorkers {
             origin: bridges::pose_origin(mode),
         };
         let logs = Arc::clone(&engine.inner.logs);
-        group.pose = Some(group.spawn(bridges::pose_thread_name(mode), logs, move |stop| {
-            bridge.run(&handle, ingress, &handle.inner.control, stop)
-        })?);
+        group.pose = Some(
+            group.spawn(bridges::pose_thread_name(mode), logs, move |stop| {
+                bridge.run(&handle, ingress, &handle.inner.control, stop)
+            })?,
+        );
         if let Some(http) = http {
             let address = http.local_addr()?;
             let handle = engine.clone();
@@ -2211,6 +2233,25 @@ impl EngineSink for SolverSink {
         self.bvh.frame(frame);
     }
 
+    fn on_tracker_imu(&mut self, sample: slimevr_engine::TrackerImuSample) {
+        let t_ms = sample.captured_at.0.as_duration().as_secs_f64() * 1_000.0;
+        self.inner.push_telemetry(
+            TelemetryTopic::TrackerImu(sample.key),
+            TelemetrySample::Imu {
+                t_ms,
+                accel: sample.raw_accel_mps2.unwrap_or([0.0; 3]),
+                euler_deg: sample
+                    .adjusted_rotation_deg
+                    .or(sample.raw_rotation_deg)
+                    .unwrap_or([0.0; 3]),
+                raw_accel: sample.raw_accel_mps2,
+                linear_accel: sample.linear_accel_mps2,
+                raw_rotation_deg: sample.raw_rotation_deg,
+                adjusted_rotation_deg: sample.adjusted_rotation_deg,
+            },
+        );
+    }
+
     fn on_effect(&mut self, effect: EngineEffect) {
         match effect {
             EngineEffect::CommandReply { ticket_id, result } => {
@@ -2362,14 +2403,20 @@ fn log_overview_lifecycle(
         *last_settings_profile = snapshot.active_settings_profile.clone();
         logs.info(
             "config",
-            format!("Switched settings profile to '{}'", snapshot.active_settings_profile),
+            format!(
+                "Switched settings profile to '{}'",
+                snapshot.active_settings_profile
+            ),
         );
     }
     if &snapshot.active_user_profile != last_user_profile {
         *last_user_profile = snapshot.active_user_profile.clone();
         logs.info(
             "config",
-            format!("Switched user profile to '{}'", snapshot.active_user_profile),
+            format!(
+                "Switched user profile to '{}'",
+                snapshot.active_user_profile
+            ),
         );
     }
 }
@@ -2671,9 +2718,10 @@ fn run_saver(store: ConfigStore, jobs: Receiver<SaveJob>, control: Arc<Control>)
                 }
                 let ok = import_result.is_ok();
                 if let Err(failure) = import_result {
-                    control
-                        .logs()
-                        .error("config", format!("Failed to persist imported configuration: {failure}"));
+                    control.logs().error(
+                        "config",
+                        format!("Failed to persist imported configuration: {failure}"),
+                    );
                     error.get_or_insert(failure);
                 }
                 let _ = control.admit(WorldInput::ConfigImported { ticket_id, ok }, true);
@@ -2824,7 +2872,12 @@ mod checklist_observer_tests {
                 RawSample {
                     captured_at: at,
                     pose_time: PoseTime(at.0),
-                    rotation: Some(RawRotation::from_wire_xyzw([0.0, half.sin(), 0.0, half.cos()])),
+                    rotation: Some(RawRotation::from_wire_xyzw([
+                        0.0,
+                        half.sin(),
+                        0.0,
+                        half.cos(),
+                    ])),
                     position: None,
                     accel_mps2: None,
                     mag_ut: None,
@@ -3058,10 +3111,7 @@ mod osc_status_tests {
         engine.record_vmc_output_error("connection refused".into());
         let err_snap = engine.vmc_status();
         assert_eq!(err_snap.output_state, "error");
-        assert_eq!(
-            err_snap.output_error.as_deref(),
-            Some("connection refused")
-        );
+        assert_eq!(err_snap.output_error.as_deref(), Some("connection refused"));
 
         engine.clear_vmc_output_error();
         assert_eq!(engine.vmc_status().output_state, "ready");
@@ -3201,7 +3251,10 @@ mod osc_status_tests {
             .unwrap();
 
         assert_eq!(
-            engine.persistent_snapshot().global().selected_settings_profile,
+            engine
+                .persistent_snapshot()
+                .global()
+                .selected_settings_profile,
             "renamed"
         );
         let catalog = engine.profile_catalog();

@@ -42,6 +42,10 @@ export interface DongleTrackerSeries {
 
 export interface TrackerTelemetry extends RadioTelemetry {
   readonly endMs: number;
+  readonly rawRotationDeg?: VectorTelemetry;
+  readonly adjustedRotationDeg?: VectorTelemetry;
+  readonly rawAccelerationMps2?: VectorTelemetry;
+  readonly linearAccelerationMps2?: VectorTelemetry;
   readonly rotationDeg?: VectorTelemetry;
   readonly accelerationMps2?: VectorTelemetry;
   readonly gyroscopeDegPerSec?: VectorTelemetry;

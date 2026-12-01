@@ -14,7 +14,8 @@ use slimevr_state::SettingsProfile;
 
 use crate::{
     ACTIVE_TICK, Admission, AdmissionRing, AutoBoneAvailability, EngineEffect, EngineSink,
-    IDLE_TICK, ReplayJournal, ReplayRunner, SealedAdvance, TopologyRead, TrackingCore, WorldInput,
+    IDLE_TICK, ReplayJournal, ReplayRunner, SealedAdvance, TopologyRead, TrackerImuSample,
+    TrackingCore, WorldInput,
 };
 
 #[derive(Default)]
@@ -22,6 +23,7 @@ pub(crate) struct Collect {
     poses: Vec<PoseFrame>,
     bvh: Vec<u64>,
     effects: Vec<EngineEffect>,
+    imu_samples: Vec<TrackerImuSample>,
 }
 
 impl EngineSink for Collect {
@@ -30,6 +32,9 @@ impl EngineSink for Collect {
     }
     fn on_bvh_frame(&mut self, frame: &PoseFrame) {
         self.bvh.push(frame.sequence);
+    }
+    fn on_tracker_imu(&mut self, sample: TrackerImuSample) {
+        self.imu_samples.push(sample);
     }
     fn on_effect(&mut self, effect: EngineEffect) {
         self.effects.push(effect);
@@ -930,14 +935,26 @@ fn host_checklist_facts_and_hand_driver_routing_drive_checklist_snapshot() {
 
     let (overview, checklist) = core.project_overview_and_checklist();
     assert_eq!(overview.checklist_bits, checklist.pending_bits);
-    assert_ne!(checklist.pending_bits & ChecklistStep::NetworkProfilePublic.bit(), 0);
-    assert_ne!(checklist.pending_bits & ChecklistStep::VrChatSettings.bit(), 0);
+    assert_ne!(
+        checklist.pending_bits & ChecklistStep::NetworkProfilePublic.bit(),
+        0
+    );
+    assert_ne!(
+        checklist.pending_bits & ChecklistStep::VrChatSettings.bit(),
+        0
+    );
     assert_ne!(
         checklist.pending_bits & ChecklistStep::VrChatOscTrackingDisabled.bit(),
         0
     );
-    assert_ne!(checklist.pending_bits & CHECKLIST_STEAMVR_DISCONNECTED_BIT, 0);
-    assert_ne!(checklist.pending_bits & CHECKLIST_STANDABLE_INSTALLED_BIT, 0);
+    assert_ne!(
+        checklist.pending_bits & CHECKLIST_STEAMVR_DISCONNECTED_BIT,
+        0
+    );
+    assert_ne!(
+        checklist.pending_bits & CHECKLIST_STANDABLE_INSTALLED_BIT,
+        0
+    );
     assert!(checklist.steamvr_driver_blocked);
     assert!(checklist.standable_installed);
     assert_eq!(
@@ -1086,7 +1103,11 @@ fn stay_aligned_overview_reports_zero_deg_and_rest_lock_across_driver_and_disabl
     }
 
     // Full reset unlocks resting state while keeping `0.0°` on connected trackers.
-    admit(&mut ring, 1_100, command(1, Command::Reset(ResetKind::Full)));
+    admit(
+        &mut ring,
+        1_100,
+        command(1, Command::Reset(ResetKind::Full)),
+    );
     core.advance(ring.seal(ms(1_100)), &mut out);
     let after_reset = core.project_overview();
     let hmd_row = after_reset
@@ -1162,10 +1183,22 @@ fn driver_hmd_applies_rotated_intended_bone_offset_and_persists_edits() {
         .find(|r| r.identity == identity)
         .expect("registered HMD");
     let pos = hmd_row.position_m.expect("adjusted HMD position");
-    assert!((pos[0] - 0.0).abs() < 1e-4 && (pos[1] - 1.65).abs() < 1e-4 && (pos[2] + 0.1).abs() < 1e-4);
+    assert!(
+        (pos[0] - 0.0).abs() < 1e-4 && (pos[1] - 1.65).abs() < 1e-4 && (pos[2] + 0.1).abs() < 1e-4
+    );
 
-    let head = out.poses.last().expect("solved frame").head_position.expect("solved head position").0;
-    assert!((head[0] - 0.0).abs() < 1e-4 && (head[1] - 1.65).abs() < 1e-4 && (head[2] + 0.1).abs() < 1e-4);
+    let head = out
+        .poses
+        .last()
+        .expect("solved frame")
+        .head_position
+        .expect("solved head position")
+        .0;
+    assert!(
+        (head[0] - 0.0).abs() < 1e-4
+            && (head[1] - 1.65).abs() < 1e-4
+            && (head[2] + 0.1).abs() < 1e-4
+    );
 
     // Edit the head bone offset live and verify updated pose + durable DevicesConfig persistence.
     admit(
@@ -1184,9 +1217,18 @@ fn driver_hmd_applies_rotated_intended_bone_offset_and_persists_edits() {
     core.advance(ring.seal(ms(20)), &mut out);
     assert!(out.effects.iter().any(|e| matches!(
         e,
-        EngineEffect::CommandReply { result: Ok(CommandReceipt::Applied { .. }), .. }
+        EngineEffect::CommandReply {
+            result: Ok(CommandReceipt::Applied { .. }),
+            ..
+        }
     )));
-    let updated_head = out.poses.last().expect("updated frame").head_position.expect("updated head position").0;
+    let updated_head = out
+        .poses
+        .last()
+        .expect("updated frame")
+        .head_position
+        .expect("updated head position")
+        .0;
     assert!(
         (updated_head[0] - 0.0).abs() < 1e-4
             && (updated_head[1] - 1.67).abs() < 1e-4
@@ -1273,11 +1315,8 @@ fn registered_with_mag(
 }
 
 fn yaw_sample(channel: LiveChannel, at: u64, yaw_deg: f32) -> WorldInput {
-    let orientation = Rotation::<WorldSpace, WorldSpace>::from_euler_yxz(
-        0.0,
-        yaw_deg.to_radians(),
-        0.0,
-    );
+    let orientation =
+        Rotation::<WorldSpace, WorldSpace>::from_euler_yxz(0.0, yaw_deg.to_radians(), 0.0);
     WorldInput::Ingress(IngressEvent::Sample {
         channel,
         sample: RawSample {
@@ -1299,22 +1338,44 @@ fn stay_aligned_runs_when_mag_is_supported_but_disabled_and_skips_when_enabled()
     let mut settings = SettingsProfile::default();
     settings.set_stay_aligned_enabled(true);
     core.register_settings_profile("sa".into(), settings);
-    admit(&mut ring, 0, command(1, Command::SwitchSettingsProfile("sa".into())));
+    admit(
+        &mut ring,
+        0,
+        command(1, Command::SwitchSettingsProfile("sa".into())),
+    );
 
     let disabled_ch = channel(1, 0);
     let enabled_ch = channel(1, 1);
-    let disabled_id = HardwareTrackerId::HidRadioV3 { hardware_id: [2; 8] };
-    let enabled_id = HardwareTrackerId::HidRadioV3 { hardware_id: [3; 8] };
+    let disabled_id = HardwareTrackerId::HidRadioV3 {
+        hardware_id: [2; 8],
+    };
+    let enabled_id = HardwareTrackerId::HidRadioV3 {
+        hardware_id: [3; 8],
+    };
     admit(&mut ring, 0, open(disabled_ch, TransportOrigin::HidV3));
     admit(
         &mut ring,
         0,
-        registered_with_mag(disabled_ch, disabled_id.clone(), Some(Bone::Hip), 16, true, false),
+        registered_with_mag(
+            disabled_ch,
+            disabled_id.clone(),
+            Some(Bone::Hip),
+            16,
+            true,
+            false,
+        ),
     );
     admit(
         &mut ring,
         0,
-        registered_with_mag(enabled_ch, enabled_id.clone(), Some(Bone::LeftUpperLeg), 16, true, true),
+        registered_with_mag(
+            enabled_ch,
+            enabled_id.clone(),
+            Some(Bone::LeftUpperLeg),
+            16,
+            true,
+            true,
+        ),
     );
     for ch in [disabled_ch, enabled_ch] {
         admit(&mut ring, 0, yaw_sample(ch, 0, 0.0));
@@ -1348,7 +1409,9 @@ fn stay_aligned_runs_when_mag_is_supported_but_disabled_and_skips_when_enabled()
         .unwrap();
     assert!(disabled_row.stay_aligned_locked);
     assert!(
-        disabled_row.stay_aligned_yaw_deg.is_some_and(|yaw| yaw < -0.1),
+        disabled_row
+            .stay_aligned_yaw_deg
+            .is_some_and(|yaw| yaw < -0.1),
         "expected negative yaw correction when mag_enabled=false, got {:?}",
         disabled_row.stay_aligned_yaw_deg
     );
@@ -1364,10 +1427,16 @@ fn stay_aligned_reregistering_updates_yaw_rate_and_facts_imu_type() {
     let mut settings = SettingsProfile::default();
     settings.set_stay_aligned_enabled(true);
     core.register_settings_profile("sa".into(), settings);
-    admit(&mut ring, 0, command(1, Command::SwitchSettingsProfile("sa".into())));
+    admit(
+        &mut ring,
+        0,
+        command(1, Command::SwitchSettingsProfile("sa".into())),
+    );
 
     let ch = channel(1, 0);
-    let id = HardwareTrackerId::HidRadioV3 { hardware_id: [4; 8] };
+    let id = HardwareTrackerId::HidRadioV3 {
+        hardware_id: [4; 8],
+    };
     admit(&mut ring, 0, open(ch, TransportOrigin::HidV3));
     admit(
         &mut ring,
@@ -1382,7 +1451,10 @@ fn stay_aligned_reregistering_updates_yaw_rate_and_facts_imu_type() {
 
     let key = core.project_overview().trackers[0].key;
     assert_eq!(core.tracker_facts(key).and_then(|f| f.imu_type), Some(18));
-    assert_eq!(core.project_overview().trackers[0].stay_aligned_yaw_deg, Some(0.0));
+    assert_eq!(
+        core.project_overview().trackers[0].stay_aligned_yaw_deg,
+        Some(0.0)
+    );
 
     // Re-register the same channel/identity with mag disabled and IMU 16 (ICM45686).
     admit(
@@ -1409,7 +1481,10 @@ fn stay_aligned_reregistering_updates_yaw_rate_and_facts_imu_type() {
         registered_with_mag(ch, id, Some(Bone::UpperChest), 16, true, true),
     );
     core.advance(ring.seal(ms(5_100)), &mut out);
-    assert_eq!(core.project_overview().trackers[0].stay_aligned_yaw_deg, Some(0.0));
+    assert_eq!(
+        core.project_overview().trackers[0].stay_aligned_yaw_deg,
+        Some(0.0)
+    );
 }
 
 #[test]
@@ -1420,7 +1495,11 @@ fn continuity_gap_does_not_unlock_resting_trackers_in_session() {
     let mut settings = SettingsProfile::default();
     settings.set_stay_aligned_enabled(true);
     core.register_settings_profile("sa".into(), settings);
-    admit(&mut ring, 0, command(1, Command::SwitchSettingsProfile("sa".into())));
+    admit(
+        &mut ring,
+        0,
+        command(1, Command::SwitchSettingsProfile("sa".into())),
+    );
 
     let ch0 = channel(1, 0);
     let ch1 = channel(1, 1);
@@ -1430,7 +1509,9 @@ fn continuity_gap_does_not_unlock_resting_trackers_in_session() {
         0,
         registered_with_mag(
             ch0,
-            HardwareTrackerId::HidRadioV3 { hardware_id: [5; 8] },
+            HardwareTrackerId::HidRadioV3 {
+                hardware_id: [5; 8],
+            },
             Some(Bone::UpperChest),
             16,
             false,
@@ -1442,7 +1523,9 @@ fn continuity_gap_does_not_unlock_resting_trackers_in_session() {
         0,
         registered_with_mag(
             ch1,
-            HardwareTrackerId::HidRadioV3 { hardware_id: [6; 8] },
+            HardwareTrackerId::HidRadioV3 {
+                hardware_id: [6; 8],
+            },
             Some(Bone::Hip),
             16,
             false,
@@ -1455,7 +1538,12 @@ fn continuity_gap_does_not_unlock_resting_trackers_in_session() {
     admit(&mut ring, 1_100, yaw_sample(ch1, 1_100, 0.01));
     core.advance(ring.seal(ms(1_100)), &mut out);
 
-    assert!(core.project_overview().trackers.iter().all(|r| r.stay_aligned_locked));
+    assert!(
+        core.project_overview()
+            .trackers
+            .iter()
+            .all(|r| r.stay_aligned_locked)
+    );
 
     admit(
         &mut ring,
@@ -1468,7 +1556,12 @@ fn continuity_gap_does_not_unlock_resting_trackers_in_session() {
     );
     core.advance(ring.seal(ms(1_200)), &mut out);
 
-    assert!(core.project_overview().trackers.iter().all(|r| r.stay_aligned_locked));
+    assert!(
+        core.project_overview()
+            .trackers
+            .iter()
+            .all(|r| r.stay_aligned_locked)
+    );
 }
 
 #[test]
@@ -1487,13 +1580,28 @@ fn assigning_tracker_sets_upstream_default_manual_mounting_orientation() {
     core.advance(ring.seal(ms(0)), &mut out);
     let tracker = core.project_overview().trackers[0].key;
 
-    let cases: [(Bone, Rotation<slimevr_domain::SensorSpace, slimevr_domain::BoneSpace>); 7] = [
+    let cases: [(
+        Bone,
+        Rotation<slimevr_domain::SensorSpace, slimevr_domain::BoneSpace>,
+    ); 7] = [
         (Bone::Hip, Rotation::IDENTITY),
         (Bone::LowerChest, Rotation::IDENTITY),
-        (Bone::LeftLowerArm, Rotation::from_axis_angle(Vector::Y, FRAC_PI_2)),
-        (Bone::RightHand, Rotation::from_axis_angle(Vector::Y, -FRAC_PI_2)),
-        (Bone::LeftUpperArm, Rotation::from_axis_angle(Vector::Y, 3.0 * FRAC_PI_4)),
-        (Bone::RightLowerLeg, Rotation::from_axis_angle(Vector::Y, -3.0 * FRAC_PI_4)),
+        (
+            Bone::LeftLowerArm,
+            Rotation::from_axis_angle(Vector::Y, FRAC_PI_2),
+        ),
+        (
+            Bone::RightHand,
+            Rotation::from_axis_angle(Vector::Y, -FRAC_PI_2),
+        ),
+        (
+            Bone::LeftUpperArm,
+            Rotation::from_axis_angle(Vector::Y, 3.0 * FRAC_PI_4),
+        ),
+        (
+            Bone::RightLowerLeg,
+            Rotation::from_axis_angle(Vector::Y, -3.0 * FRAC_PI_4),
+        ),
         (Bone::Head, Rotation::from_axis_angle(Vector::Y, PI)),
     ];
 
@@ -1541,7 +1649,11 @@ fn reset_settings_restores_default_profiles_and_values() {
     let mut custom = SettingsProfile::default();
     custom.set_stay_aligned_enabled(true);
     core.register_settings_profile("custom".into(), custom);
-    admit(&mut ring, 0, command(1, Command::SwitchSettingsProfile("custom".into())));
+    admit(
+        &mut ring,
+        0,
+        command(1, Command::SwitchSettingsProfile("custom".into())),
+    );
     admit(
         &mut ring,
         0,
@@ -1829,10 +1941,8 @@ fn yaw_reset_smooth_time_steps_quadratic_ease_and_completes() {
     let mut out = Collect::default();
     let mut ring = AdmissionRing::new(32, 4);
 
-    let smooth = SettingsProfile::from_json(
-        r#"{"resetsConfig": {"yawResetSmoothTime": 0.4}}"#,
-    )
-    .unwrap();
+    let smooth =
+        SettingsProfile::from_json(r#"{"resetsConfig": {"yawResetSmoothTime": 0.4}}"#).unwrap();
     core.register_settings_profile("smooth".into(), smooth);
     admit(
         &mut ring,
@@ -2097,7 +2207,9 @@ fn tracking_paused_propagates_to_overview_and_coalescer() {
     core.advance(ring.seal(ms(100)), &mut out);
     assert!(core.project_overview().tracking_paused);
     let delta = ui
-        .poll(ms(100), core.overview_revision(), || core.project_overview())
+        .poll(ms(100), core.overview_revision(), || {
+            core.project_overview()
+        })
         .unwrap();
     assert!(delta.header.unwrap().tracking_paused);
 
@@ -2105,7 +2217,9 @@ fn tracking_paused_propagates_to_overview_and_coalescer() {
     core.advance(ring.seal(ms(200)), &mut out);
     assert!(!core.project_overview().tracking_paused);
     let resumed = ui
-        .poll(ms(200), core.overview_revision(), || core.project_overview())
+        .poll(ms(200), core.overview_revision(), || {
+            core.project_overview()
+        })
         .unwrap();
     assert!(!resumed.header.unwrap().tracking_paused);
 }
@@ -2201,10 +2315,8 @@ fn udp_timeout_delay_adds_to_udp_timeout() {
     let mut out = Collect::default();
     let mut ring = AdmissionRing::new(16, 4);
 
-    let settings = SettingsProfile::from_json(
-        r#"{"trackersConfig": {"timeoutDelay": 10.0}}"#,
-    )
-    .unwrap();
+    let settings =
+        SettingsProfile::from_json(r#"{"trackersConfig": {"timeoutDelay": 10.0}}"#).unwrap();
     core.register_settings_profile("udp".into(), settings);
     admit(
         &mut ring,
@@ -2309,4 +2421,98 @@ fn profile_catalog_returns_sorted_deduplicated_active_and_inactive_profiles() {
         core.profile_catalog().settings,
         vec!["alpha".to_owned(), "default".to_owned(), "zebra".to_owned()]
     );
+}
+
+#[test]
+fn tracker_imu_diagnostics_emit_distinct_raw_and_adjusted_streams_at_source_timestamps() {
+    let mut core = engine();
+    let mut ring = AdmissionRing::new(32, 8);
+    let mut out = Collect::default();
+    let ch = channel(1, 0);
+
+    let id = HardwareTrackerId::HidRadioV3 {
+        hardware_id: [19; 8],
+    };
+    admit(&mut ring, 0, open(ch, TransportOrigin::HidV3));
+    admit(&mut ring, 0, registered(ch, id, None));
+    core.advance(ring.seal(ms(0)), &mut out);
+
+    let overview = core.project_overview();
+    let key = overview.trackers[0].key;
+    let epoch = overview.profile_epoch;
+    admit(
+        &mut ring,
+        10,
+        command(
+            1,
+            Command::AssignTracker {
+                tracker: key,
+                epoch,
+                bone: Some(Bone::Hip),
+            },
+        ),
+    );
+    let base_rot =
+        Rotation::<slimevr_domain::SensorSpace, slimevr_domain::WorldSpace>::from_euler_yxz(
+            0.0,
+            30.0_f32.to_radians(),
+            0.0,
+        );
+    admit(
+        &mut ring,
+        20,
+        WorldInput::Ingress(IngressEvent::Sample {
+            channel: ch,
+            sample: RawSample {
+                captured_at: CaptureTime(ms(18)),
+                pose_time: PoseTime(ms(18)),
+                rotation: Some(RawRotation::from_wire_xyzw(base_rot.xyzw())),
+                position: None,
+                accel_mps2: Some(Vector::new(1.0, 0.0, 0.0)),
+                mag_ut: None,
+            },
+        }),
+    );
+    admit(&mut ring, 30, command(2, Command::Reset(ResetKind::Full)));
+    core.advance(ring.seal(ms(30)), &mut out);
+
+    let moved_rot =
+        Rotation::<slimevr_domain::SensorSpace, slimevr_domain::WorldSpace>::from_euler_yxz(
+            10.0_f32.to_radians(),
+            75.0_f32.to_radians(),
+            -5.0_f32.to_radians(),
+        );
+    let source_capture = CaptureTime(ms(42));
+    admit(
+        &mut ring,
+        50,
+        WorldInput::Ingress(IngressEvent::Sample {
+            channel: ch,
+            sample: RawSample {
+                captured_at: source_capture,
+                pose_time: PoseTime(ms(42)),
+                rotation: Some(RawRotation::from_wire_xyzw(moved_rot.xyzw())),
+                position: None,
+                accel_mps2: Some(Vector::new(2.0, 0.0, 0.0)),
+                mag_ut: None,
+            },
+        }),
+    );
+    core.advance(ring.seal(ms(50)), &mut out);
+
+    let diag = out
+        .imu_samples
+        .iter()
+        .rev()
+        .find(|sample| sample.captured_at == source_capture)
+        .expect("diagnostic IMU sample at source CaptureTime");
+    assert_eq!(diag.key, key);
+    assert_eq!(diag.captured_at, source_capture);
+    let raw_rot = diag.raw_rotation_deg.expect("raw rotation");
+    let adj_rot = diag.adjusted_rotation_deg.expect("adjusted rotation");
+    assert_ne!(raw_rot, adj_rot);
+    let raw_acc = diag.raw_accel_mps2.expect("raw acceleration");
+    let lin_acc = diag.linear_accel_mps2.expect("linear acceleration");
+    assert_eq!(raw_acc, [2.0, 0.0, 0.0]);
+    assert_ne!(raw_acc, lin_acc);
 }

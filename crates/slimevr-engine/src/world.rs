@@ -511,7 +511,7 @@ impl World {
     ) {
         let at = event.stamp.at;
         match &event.input {
-            WorldInput::Ingress(ingress) => self.ingress(at, ingress, solver),
+            WorldInput::Ingress(ingress) => self.ingress(at, ingress, solver, sink),
             WorldInput::Command { ticket_id, command } => {
                 self.command(at, *ticket_id, command, solver, sink)
             }
@@ -561,7 +561,13 @@ impl World {
         self.overview_revision
     }
 
-    fn ingress(&mut self, at: MonoTime, event: &IngressEvent, solver: &mut SkeletonSolver) {
+    fn ingress(
+        &mut self,
+        at: MonoTime,
+        event: &IngressEvent,
+        solver: &mut SkeletonSolver,
+        sink: &mut impl EngineSink,
+    ) {
         match event {
             IngressEvent::SessionOpened { session, origin } => {
                 if let Entry::Vacant(entry) = self.sessions.entry(*session) {
@@ -652,7 +658,7 @@ impl World {
             }
             IngressEvent::Sample { channel, sample } => {
                 if let Some(key) = self.channel_key(*channel) {
-                    self.sample(key, sample, solver);
+                    self.sample(key, sample, solver, sink);
                 }
             }
             IngressEvent::WakeOnMotion {
@@ -1231,7 +1237,13 @@ impl World {
         }
     }
 
-    fn sample(&mut self, key: TrackerKey, sample: &RawSample, solver: &mut SkeletonSolver) {
+    fn sample(
+        &mut self,
+        key: TrackerKey,
+        sample: &RawSample,
+        solver: &mut SkeletonSolver,
+        sink: &mut impl EngineSink,
+    ) {
         let row = self.trackers.get(key).expect("registered sample tracker");
         let bone = row.assigned_bone;
         let old_status = row.status;
@@ -1365,9 +1377,38 @@ impl World {
         let has_position = resolved_position.is_some();
         let bone = bone.filter(|_| status.active().is_some());
         let origin = tracker.origin;
-        let acceleration = bone
-            .and(sample.accel_mps2)
+        let linear_accel = sample
+            .accel_mps2
             .map(|value| tracker.world_acceleration(value, self.stay_aligned_enabled));
+        let linear_accel_mps2 = linear_accel
+            .map(|vector| vector.0)
+            .filter(|axes| axes.iter().all(|axis| axis.is_finite()));
+        let acceleration = bone.and(linear_accel);
+        let (diag_adjusted_rotation_deg, diag_raw_rotation_deg) =
+            match (display_orientation, raw_orientation) {
+                (Some(disp), Some(_)) if rotation_xyzw == raw_rotation_xyzw => {
+                    let deg = orientation_to_deg(disp);
+                    (deg, deg)
+                }
+                _ => (
+                    display_orientation.and_then(orientation_to_deg),
+                    raw_orientation.and_then(orientation_to_deg),
+                ),
+            };
+        if diag_raw_rotation_deg.is_some()
+            || diag_adjusted_rotation_deg.is_some()
+            || accel_mps2.is_some()
+            || linear_accel_mps2.is_some()
+        {
+            sink.on_tracker_imu(crate::TrackerImuSample {
+                key,
+                captured_at: sample.captured_at,
+                raw_rotation_deg: diag_raw_rotation_deg,
+                adjusted_rotation_deg: diag_adjusted_rotation_deg,
+                raw_accel_mps2: accel_mps2,
+                linear_accel_mps2,
+            });
+        }
         let (prev_rotation_xyzw, prev_rotation_deg, prev_raw_rotation_deg) = {
             let row = self.trackers.get(key).expect("registered sample tracker");
             (row.rotation_xyzw, row.rotation_deg, row.raw_rotation_deg)
@@ -1376,30 +1417,15 @@ impl World {
             || quat_moved_past_euler_deadband(prev_rotation_xyzw, rotation_xyzw);
         let raw_moved = prev_raw_rotation_deg.is_none()
             || quat_moved_past_euler_deadband(prev_raw_xyzw, raw_rotation_xyzw);
-        let (rotation_deg, raw_rotation_deg) = match (display_orientation, raw_orientation) {
-            (Some(disp), Some(_)) if rotation_xyzw == raw_rotation_xyzw => {
-                if display_moved || raw_moved {
-                    let deg = orientation_to_deg(disp);
-                    (
-                        display_moved.then_some(deg).flatten(),
-                        raw_moved.then_some(deg).flatten(),
-                    )
-                } else {
-                    (None, None)
-                }
-            }
-            _ => (
-                if display_moved {
-                    display_orientation.and_then(orientation_to_deg)
-                } else {
-                    None
-                },
-                if raw_moved {
-                    raw_orientation.and_then(orientation_to_deg)
-                } else {
-                    None
-                },
-            ),
+        let rotation_deg = if display_moved {
+            diag_adjusted_rotation_deg
+        } else {
+            None
+        };
+        let raw_rotation_deg = if raw_moved {
+            diag_raw_rotation_deg
+        } else {
+            None
         };
         if let Some(raw_accel) = accel_mps2 {
             let config = self.settings.tracker_action_config();
