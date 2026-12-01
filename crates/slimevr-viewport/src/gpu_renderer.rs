@@ -149,7 +149,29 @@ struct RenderTarget {
     color_view: wgpu::TextureView,
     depth_view: wgpu::TextureView,
     padded_row: u32,
-    readback: wgpu::Buffer,
+    readback: Option<wgpu::Buffer>,
+}
+
+#[derive(Debug)]
+struct PendingReadback {
+    generation: u64,
+    size: wgpu::Extent3d,
+    padded_row: u32,
+    buffer: wgpu::Buffer,
+    status: Arc<Mutex<Option<Result<(), wgpu::BufferAsyncError>>>>,
+}
+
+/// Outcome of polling an in-flight asynchronous GPU readback.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReadbackPoll {
+    /// No asynchronous readback is currently in flight.
+    Idle,
+    /// The GPU render or readback map has not completed yet.
+    Pending,
+    /// Completed pixels were unpacked into the caller's `RgbaFrame`.
+    Ready,
+    /// The readback belonged to an obsolete surface generation and was discarded.
+    DiscardedStale,
 }
 
 impl RenderTarget {
@@ -208,7 +230,19 @@ impl RenderTarget {
             color_view,
             depth_view,
             padded_row,
-            readback,
+            readback: Some(readback),
+        })
+    }
+
+    fn take_or_alloc_readback(&mut self, device: &wgpu::Device) -> wgpu::Buffer {
+        self.readback.take().unwrap_or_else(|| {
+            let buffer_bytes = u64::from(self.padded_row) * u64::from(self.size.height);
+            buffer(
+                device,
+                "viewport readback",
+                buffer_bytes,
+                wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            )
         })
     }
 }
@@ -640,7 +674,7 @@ pub struct GpuViewportRenderer {
     uploads: StagingBelt,
     target: Option<RenderTarget>,
     view_target: Option<ViewTarget>,
-    readback_status: Arc<Mutex<Option<Result<(), wgpu::BufferAsyncError>>>>,
+    pending_readback: Option<PendingReadback>,
     parts: Vec<RigidPartInstance>,
     lines: Vec<LineSegmentVertex>,
     mesh_bytes: Vec<u8>,
@@ -764,7 +798,7 @@ impl GpuViewportRenderer {
             uploads,
             target: None,
             view_target: None,
-            readback_status: Arc::default(),
+            pending_readback: None,
             parts: Vec::with_capacity(BONE_COUNT),
             lines: Vec::with_capacity(2 * BONE_COUNT),
             mesh_bytes: Vec::with_capacity(mesh_size),
@@ -797,10 +831,83 @@ impl GpuViewportRenderer {
     /// Drops transient per-viewport MSAA, depth, resolve, and readback GPU allocations and polls
     /// `wgpu` non-blockingly to reclaim completed blocks while keeping pipelines live.
     pub fn release_targets(&mut self) {
-        let had_targets = self.target.take().is_some() | self.view_target.take().is_some();
+        let had_pending = self.clear_pending_readback();
+        let had_targets =
+            self.target.take().is_some() | self.view_target.take().is_some() | had_pending;
         if had_targets {
             let _ = self.shared.device.poll(wgpu::PollType::Poll);
         }
+    }
+
+    /// Returns whether an asynchronous GPU readback is currently in flight.
+    #[must_use]
+    pub fn has_pending_readback(&self) -> bool {
+        self.pending_readback.is_some()
+    }
+
+    /// Non-blockingly polls any in-flight GPU readback and unpacks its RGBA pixels into `frame`
+    /// when complete. Readbacks whose generation no longer matches `expected_generation` are
+    /// discarded without touching `frame`.
+    ///
+    /// # Errors
+    /// Returns an error if polling the device, mapping the readback buffer, or growing `frame`
+    /// fails.
+    pub fn poll_readback_into(
+        &mut self,
+        expected_generation: u64,
+        frame: &mut RgbaFrame,
+    ) -> Result<ReadbackPoll, String> {
+        let Some(pending) = self.pending_readback.as_ref() else {
+            return Ok(ReadbackPoll::Idle);
+        };
+        if let Err(error) = self.shared.device.poll(wgpu::PollType::Poll) {
+            if let Some(pending) = self.pending_readback.take() {
+                self.recycle_readback_buffer(pending, false);
+            }
+            return Err(format!("poll viewport readback: {error}"));
+        }
+        if pending.generation != expected_generation {
+            let pending = self.pending_readback.take().expect("checked pending");
+            let mapped = pending_is_mapped(&pending);
+            self.recycle_readback_buffer(pending, mapped);
+            return Ok(ReadbackPoll::DiscardedStale);
+        }
+        let status = pending
+            .status
+            .lock()
+            .expect("viewport readback lock poisoned")
+            .take();
+        let Some(result) = status else {
+            return Ok(ReadbackPoll::Pending);
+        };
+        let pending = self.pending_readback.take().expect("checked pending");
+        self.unpack_completed_readback(pending, result, frame)?;
+        Ok(ReadbackPoll::Ready)
+    }
+
+    /// Submits a skeleton render and asynchronous readback without blocking on GPU completion.
+    ///
+    /// Returns `Ok(false)` if a readback is already in flight or if `target` has zero area.
+    ///
+    /// # Errors
+    /// Returns an error if target resources cannot be allocated.
+    pub fn submit_skeleton_rgba(
+        &mut self,
+        pose: &StagedSkeletonPose,
+        user_height_m: f32,
+        style: SkeletonStyle,
+        camera: &OrbitCamera,
+        target: ViewportTargetSpec,
+        generation: u64,
+    ) -> Result<bool, String> {
+        if self.pending_readback.is_some() || !self.prepare_offscreen(target)? {
+            return Ok(false);
+        }
+        self.encode_skeleton_scene(pose, user_height_m, style);
+        let projection = camera.view_projection_matrix(target.width as f32 / target.height as f32);
+        let [x, _, z] = camera.follow_center();
+        self.submit_readback(projection, target, Floor::Radial([x, z]), generation)?;
+        Ok(true)
     }
 
     /// Renders painted rigid parts or colored segments over the skeleton radial floor.
@@ -816,6 +923,7 @@ impl GpuViewportRenderer {
         target: ViewportTargetSpec,
         frame: &mut RgbaFrame,
     ) -> Result<(), String> {
+        self.clear_pending_readback();
         if !self.prepare(target, frame)? {
             return Ok(());
         }
@@ -890,6 +998,28 @@ impl GpuViewportRenderer {
         }
     }
 
+    /// Submits an IMU render and asynchronous readback without blocking on GPU completion.
+    ///
+    /// Returns `Ok(false)` if a readback is already in flight or if `target` has zero area.
+    ///
+    /// # Errors
+    /// Returns an error if target resources cannot be allocated.
+    pub fn submit_imu_rgba(
+        &mut self,
+        telemetry: &ImuTelemetryView,
+        model: ImuModelKind,
+        camera: &OrbitCamera,
+        target: ViewportTargetSpec,
+        generation: u64,
+    ) -> Result<bool, String> {
+        if self.pending_readback.is_some() || !self.prepare_offscreen(target)? {
+            return Ok(false);
+        }
+        let projection = self.encode_imu_scene(telemetry, model, camera, target);
+        self.submit_readback(projection, target, Floor::Imu, generation)?;
+        Ok(true)
+    }
+
     /// Renders the selected tracker model, its local axes, and the enabled telemetry arrows.
     ///
     /// # Errors
@@ -902,6 +1032,7 @@ impl GpuViewportRenderer {
         target: ViewportTargetSpec,
         frame: &mut RgbaFrame,
     ) -> Result<(), String> {
+        self.clear_pending_readback();
         if !self.prepare(target, frame)? {
             return Ok(());
         }
@@ -999,11 +1130,63 @@ impl GpuViewportRenderer {
         self.shared.sample_count
     }
 
-    fn prepare(&mut self, spec: ViewportTargetSpec, frame: &mut RgbaFrame) -> Result<bool, String> {
+    fn clear_pending_readback(&mut self) -> bool {
+        let Some(pending) = self.pending_readback.take() else {
+            return false;
+        };
+        if pending_is_mapped(&pending) {
+            pending.buffer.unmap();
+        }
+        drop(pending);
+        true
+    }
+
+    fn recycle_readback_buffer(&mut self, pending: PendingReadback, mapped: bool) {
+        if mapped {
+            pending.buffer.unmap();
+            if let Some(target) = self.target.as_mut()
+                && target.size == pending.size
+                && target.readback.is_none()
+            {
+                target.readback = Some(pending.buffer);
+            }
+        }
+    }
+
+    fn unpack_completed_readback(
+        &mut self,
+        pending: PendingReadback,
+        result: Result<(), wgpu::BufferAsyncError>,
+        frame: &mut RgbaFrame,
+    ) -> Result<(), String> {
+        if let Err(error) = result {
+            self.recycle_readback_buffer(pending, false);
+            return Err(format!("map viewport readback: {error}"));
+        }
+        let bytes = (u64::from(pending.size.width) * u64::from(pending.size.height) * 4) as usize;
+        if bytes > frame.pixels.capacity()
+            && let Err(error) = frame.pixels.try_reserve_exact(bytes - frame.pixels.len())
+        {
+            self.recycle_readback_buffer(pending, true);
+            return Err(error.to_string());
+        }
+        {
+            let rgba = pending.buffer.slice(..).get_mapped_range();
+            unpack_rows(
+                &rgba,
+                (pending.size.width * 4) as usize,
+                pending.padded_row as usize,
+                &mut frame.pixels,
+            );
+        }
+        frame.width = pending.size.width;
+        frame.height = pending.size.height;
+        self.recycle_readback_buffer(pending, true);
+        Ok(())
+    }
+
+    fn prepare_offscreen(&mut self, spec: ViewportTargetSpec) -> Result<bool, String> {
         if spec.width == 0 || spec.height == 0 {
-            frame.width = spec.width;
-            frame.height = spec.height;
-            frame.pixels.clear();
             return Ok(false);
         }
         self.view_target = None;
@@ -1013,11 +1196,25 @@ impl GpuViewportRenderer {
             .as_ref()
             .is_none_or(|target| target.size != size || target.sample_count != self.shared.sample_count)
         {
+            self.clear_pending_readback();
             self.target = Some(RenderTarget::new(
                 &self.shared.device,
                 size,
                 self.shared.sample_count,
             )?);
+        }
+        self.mesh_bytes.clear();
+        self.line_bytes.clear();
+        self.draws.clear();
+        Ok(true)
+    }
+
+    fn prepare(&mut self, spec: ViewportTargetSpec, frame: &mut RgbaFrame) -> Result<bool, String> {
+        if !self.prepare_offscreen(spec)? {
+            frame.width = spec.width;
+            frame.height = spec.height;
+            frame.pixels.clear();
+            return Ok(false);
         }
         let bytes = (u64::from(spec.width) * u64::from(spec.height) * 4) as usize;
         if bytes > frame.pixels.capacity() {
@@ -1026,9 +1223,6 @@ impl GpuViewportRenderer {
                 .try_reserve_exact(bytes - frame.pixels.len())
                 .map_err(|error| error.to_string())?;
         }
-        self.mesh_bytes.clear();
-        self.line_bytes.clear();
-        self.draws.clear();
         Ok(true)
     }
 
@@ -1036,6 +1230,7 @@ impl GpuViewportRenderer {
         if spec.width == 0 || spec.height == 0 {
             return Ok(false);
         }
+        self.clear_pending_readback();
         self.target = None;
         let size = extent(spec.width, spec.height);
         let sample_count = self.shared.bgra_sample_count;
@@ -1159,12 +1354,12 @@ impl GpuViewportRenderer {
         }
     }
 
-    fn render(
+    fn submit_readback(
         &mut self,
         projection: Mat4,
         spec: ViewportTargetSpec,
         floor: Floor,
-        frame: &mut RgbaFrame,
+        generation: u64,
     ) -> Result<(), String> {
         let mut encoder = self
             .shared
@@ -1173,6 +1368,17 @@ impl GpuViewportRenderer {
                 label: Some("SlimeVR viewport frame"),
             });
         self.upload_scene_buffers(&mut encoder, projection, spec, floor);
+        let (readback, size, padded_row) = {
+            let target = self
+                .target
+                .as_mut()
+                .expect("nonempty viewport target was prepared");
+            (
+                target.take_or_alloc_readback(&self.shared.device),
+                target.size,
+                target.padded_row,
+            )
+        };
         let target = self
             .target
             .as_ref()
@@ -1192,46 +1398,59 @@ impl GpuViewportRenderer {
         encoder.copy_texture_to_buffer(
             target.color.as_image_copy(),
             wgpu::TexelCopyBufferInfo {
-                buffer: &target.readback,
+                buffer: &readback,
                 layout: wgpu::TexelCopyBufferLayout {
                     offset: 0,
-                    bytes_per_row: Some(target.padded_row),
+                    bytes_per_row: Some(padded_row),
                     rows_per_image: None,
                 },
             },
-            target.size,
+            size,
         );
         self.uploads.finish();
         self.shared.queue.submit([encoder.finish()]);
         self.uploads.recall();
-        let slice = target.readback.slice(..);
-        let status = Arc::clone(&self.readback_status);
-        slice.map_async(wgpu::MapMode::Read, move |result| {
-            *status.lock().expect("viewport readback lock poisoned") = Some(result);
+        let status: Arc<Mutex<Option<Result<(), wgpu::BufferAsyncError>>>> = Arc::default();
+        let status_cb = Arc::clone(&status);
+        readback.slice(..).map_async(wgpu::MapMode::Read, move |result| {
+            *status_cb.lock().expect("viewport readback lock poisoned") = Some(result);
         });
+        let _ = self.shared.device.poll(wgpu::PollType::Poll);
+        self.pending_readback = Some(PendingReadback {
+            generation,
+            size,
+            padded_row,
+            buffer: readback,
+            status,
+        });
+        Ok(())
+    }
+
+    fn render(
+        &mut self,
+        projection: Mat4,
+        spec: ViewportTargetSpec,
+        floor: Floor,
+        frame: &mut RgbaFrame,
+    ) -> Result<(), String> {
+        self.submit_readback(projection, spec, floor, 0)?;
         if let Err(error) = self.shared.device.poll(wgpu::PollType::wait_indefinitely()) {
-            target.readback.unmap();
+            if let Some(pending) = self.pending_readback.take() {
+                self.recycle_readback_buffer(pending, false);
+            }
             return Err(format!("poll viewport readback: {error}"));
         }
-        self.readback_status
+        let pending = self
+            .pending_readback
+            .take()
+            .expect("pending readback was just submitted");
+        let result = pending
+            .status
             .lock()
             .expect("viewport readback lock poisoned")
             .take()
-            .ok_or("viewport readback callback was not delivered")?
-            .map_err(|error| format!("map viewport readback: {error}"))?;
-        {
-            let rgba = slice.get_mapped_range();
-            unpack_rows(
-                &rgba,
-                (target.size.width * 4) as usize,
-                target.padded_row as usize,
-                &mut frame.pixels,
-            );
-        }
-        target.readback.unmap();
-        frame.width = target.size.width;
-        frame.height = target.size.height;
-        Ok(())
+            .ok_or("viewport readback callback was not delivered")?;
+        self.unpack_completed_readback(pending, result, frame)
     }
 
     fn render_to_bgra_view(
@@ -1301,6 +1520,15 @@ impl GpuViewportRenderer {
 enum Floor {
     Radial([f32; 2]),
     Imu,
+}
+
+fn pending_is_mapped(pending: &PendingReadback) -> bool {
+    pending
+        .status
+        .lock()
+        .expect("viewport readback lock poisoned")
+        .as_ref()
+        .is_some_and(Result::is_ok)
 }
 
 fn request_adapter() -> Result<wgpu::Adapter, String> {
@@ -2111,5 +2339,127 @@ mod tests {
             )
             .expect("first frame renders shaded RigidMesh directly");
         assert_eq!((frame.width, frame.height), (96, 96));
+    }
+
+    #[test]
+    fn nonblocking_readback_enforces_single_in_flight_and_discards_stale_generation() {
+        let mut renderer = GpuViewportRenderer::new_shared().expect("shared gpu renderer");
+        let target = ViewportTargetSpec {
+            width: 84,
+            height: 72,
+            scale_factor: 1.0,
+        };
+        let pose = t_pose();
+        let camera = OrbitCamera::default();
+        let mut frame = RgbaFrame::default();
+
+        assert_eq!(
+            renderer
+                .poll_readback_into(1, &mut frame)
+                .expect("idle poll"),
+            ReadbackPoll::Idle
+        );
+        assert!(
+            renderer
+                .submit_skeleton_rgba(
+                    &pose,
+                    1.7,
+                    SkeletonStyle::RigidMesh,
+                    &camera,
+                    target,
+                    1,
+                )
+                .expect("submit gen 1")
+        );
+        assert!(renderer.has_pending_readback());
+        assert!(
+            !renderer
+                .submit_skeleton_rgba(
+                    &pose,
+                    1.7,
+                    SkeletonStyle::RigidMesh,
+                    &camera,
+                    target,
+                    1,
+                )
+                .expect("reject duplicate in-flight submit"),
+            "second submit must return Ok(false) while readback is in flight"
+        );
+
+        let mut poll = ReadbackPoll::Pending;
+        for _ in 0..200 {
+            poll = renderer
+                .poll_readback_into(1, &mut frame)
+                .expect("poll gen 1");
+            if poll != ReadbackPoll::Pending {
+                break;
+            }
+            thread::sleep(Duration::from_millis(2));
+        }
+        assert_eq!(poll, ReadbackPoll::Ready);
+        assert!(!renderer.has_pending_readback());
+        assert_eq!(
+            (frame.width, frame.height, frame.pixels.len()),
+            (84, 72, 84 * 72 * 4)
+        );
+        let skeleton_pixels = frame.pixels.clone();
+
+        // Submit generation 2, then poll as generation 3 so stale result is discarded without
+        // mutating `frame`, and generation 3 can immediately submit.
+        let telemetry = ImuTelemetryView {
+            rotation_xyzw: [0.0, 0.0, 0.0, 1.0],
+            accel_mps2: [0.0, 9.81, 0.0],
+            mag_ut: [25.0, 0.0, 15.0],
+            model_kind: ImuModelKind::OfficialTracker,
+            show_accel: true,
+            show_mag: true,
+        };
+        assert!(
+            renderer
+                .submit_imu_rgba(&telemetry, ImuModelKind::OfficialTracker, &camera, target, 2)
+                .expect("submit gen 2")
+        );
+        assert_eq!(
+            renderer
+                .poll_readback_into(3, &mut frame)
+                .expect("discard stale gen 2"),
+            ReadbackPoll::DiscardedStale
+        );
+        assert!(!renderer.has_pending_readback());
+        assert_eq!(frame.pixels, skeleton_pixels);
+
+        assert!(
+            renderer
+                .submit_imu_rgba(&telemetry, ImuModelKind::Butterfly, &camera, target, 3)
+                .expect("submit gen 3 after stale discard")
+        );
+        let mut poll = ReadbackPoll::Pending;
+        for _ in 0..200 {
+            poll = renderer
+                .poll_readback_into(3, &mut frame)
+                .expect("poll gen 3");
+            if poll != ReadbackPoll::Pending {
+                break;
+            }
+            thread::sleep(Duration::from_millis(2));
+        }
+        assert_eq!(poll, ReadbackPoll::Ready);
+        assert_ne!(frame.pixels, skeleton_pixels);
+
+        // `release_targets()` must cancel any pending readback cleanly.
+        assert!(
+            renderer
+                .submit_skeleton_rgba(&pose, 1.7, SkeletonStyle::LineSegments, &camera, target, 4)
+                .expect("submit gen 4")
+        );
+        assert!(renderer.has_pending_readback());
+        renderer.release_targets();
+        assert!(!renderer.has_pending_readback());
+        assert_eq!(
+            renderer
+                .poll_readback_into(4, &mut frame)
+                .expect("idle after release_targets"),
+            ReadbackPoll::Idle
+        );
     }
 }

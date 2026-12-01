@@ -23,7 +23,7 @@ use slimevr_domain::{
 use slimevr_host::{EngineHandle, TelemetrySample, TelemetryTopic};
 use slimevr_viewport::camera::OrbitCamera;
 use slimevr_viewport::frame::{RgbaFrame, ViewportTargetSpec, render_skeleton_preview_rgba_into};
-use slimevr_viewport::gpu_renderer::GpuViewportRenderer;
+use slimevr_viewport::gpu_renderer::{GpuViewportRenderer, ReadbackPoll};
 use slimevr_viewport::imu_scene::{
     ImuTelemetryView, build_imu_grid_into, build_imu_lines_into, imu_view_projection_matrix,
 };
@@ -31,12 +31,10 @@ use slimevr_viewport::skeleton_scene::LineSegmentVertex;
 use slimevr_viewport::{CameraPreset, ImuModelKind, SkeletonStyle, StagedSkeletonPose};
 
 use crate::runtime_singleton::try_shared_engine_handle;
-use crate::viewport_presenter::{Generation, ViewportPresenter};
+use crate::viewport_presenter::{Generation, ViewportPresenter, preview_target_spec};
 
 const FRAME_INTERVAL: Duration = Duration::from_millis(33);
 const HEIGHT_REFRESH_INTERVAL: Duration = Duration::from_millis(250);
-const MIN_PREVIEW: f32 = 64.0;
-const MAX_PREVIEW: f32 = 2048.0;
 const WHEEL_STEP: f32 = 100.0;
 const STANDING_HEIGHT: f32 = SkeletonProportions::DEFAULT_HEIGHT.0 / 0.936;
 
@@ -132,7 +130,12 @@ define_class!(
             let dpi_scale = self
                 .window()
                 .map_or(1.0_f32, |window| window.backingScaleFactor() as f32);
-            let Some(target) = preview_target(bounds.size.width as f32, bounds.size.height as f32, dpi_scale) else { return };
+            let dpi_scale = if dpi_scale.is_finite() && dpi_scale > 0.0 {
+                dpi_scale.clamp(1.0, 4.0)
+            } else {
+                1.0
+            };
+            let Some(target) = preview_target_spec(bounds.size.width as f32, bounds.size.height as f32, dpi_scale) else { return };
             let backend = {
                 let mut state = self.ivars().state.borrow_mut();
                 if state.update_frame(target) {
@@ -397,6 +400,9 @@ impl MacViewportState {
 
     fn poll_needs_display(&mut self) -> bool {
         self.ensure_gpu();
+        if self.gpu.as_ref().is_some_and(GpuViewportRenderer::has_pending_readback) {
+            return true;
+        }
         if self.paused {
             return self.dirty;
         }
@@ -552,6 +558,18 @@ impl MacViewportState {
         self.dirty = true;
     }
 
+    fn imu_telemetry(&self) -> ImuTelemetryView {
+        let sample = self.imu_sample;
+        ImuTelemetryView {
+            rotation_xyzw: sample.map_or([0.0, 0.0, 0.0, 1.0], |s| s.rotation_xyzw),
+            accel_mps2: sample.map_or([0.0; 3], |s| s.accel_mps2),
+            mag_ut: sample.and_then(|s| s.mag_ut).unwrap_or([0.0; 3]),
+            model_kind: self.imu_model_override.unwrap_or(self.detected_imu_model),
+            show_accel: sample.is_some(),
+            show_mag: sample.and_then(|s| s.mag_ut).is_some(),
+        }
+    }
+
     fn update_frame(&mut self, target: ViewportTargetSpec) -> bool {
         self.ensure_gpu();
         let id = match self.generation {
@@ -603,54 +621,93 @@ impl MacViewportState {
         } else {
             self.camera_settling = false;
         }
-        if !self.dirty || (self.gpu.is_none() && !self.gpu_failed) {
+        if self.gpu.is_none() && !self.gpu_failed {
             return false;
         }
 
         let preferences = self.presenter.preferences();
-        match self.scene {
-            Scene::Skeleton => {
-                let pose = self.presenter.staged_pose(id).unwrap_or(&self.rest);
-                let used_gpu = self.gpu.as_mut().is_some_and(|gpu| {
-                    gpu.render_skeleton_rgba_into(
-                        pose, self.standing_height, preferences.skeleton_style, &self.camera, target, &mut self.frame,
-                    ).is_ok()
-                });
-                if !used_gpu {
-                    if self.gpu.is_some() {
+        if self.gpu.is_some() {
+            let mut has_new_frame = false;
+            if let Some(gpu) = self.gpu.as_mut() {
+                match gpu.poll_readback_into(id.raw(), &mut self.frame) {
+                    Ok(ReadbackPoll::Ready) => {
+                        if self.paused {
+                            gpu.release_targets();
+                        }
+                        has_new_frame = self.frame.width != 0 && self.frame.height != 0;
+                    }
+                    Ok(ReadbackPoll::Pending | ReadbackPoll::Idle | ReadbackPoll::DiscardedStale) => {}
+                    Err(_) => {
                         self.gpu = None;
                         self.gpu_failed = true;
+                        self.dirty = true;
                     }
-                    render_skeleton_preview_rgba_into(pose, &self.camera, target, &mut self.frame);
                 }
             }
-            Scene::Imu => {
-                let sample = self.imu_sample;
-                let model_kind = self.imu_model_override.unwrap_or(self.detected_imu_model);
-                let telemetry = ImuTelemetryView {
-                    rotation_xyzw: sample.map_or([0.0, 0.0, 0.0, 1.0], |s| s.rotation_xyzw),
-                    accel_mps2: sample.map_or([0.0; 3], |s| s.accel_mps2),
-                    mag_ut: sample.and_then(|s| s.mag_ut).unwrap_or([0.0; 3]),
-                    model_kind,
-                    show_accel: sample.is_some(),
-                    show_mag: sample.and_then(|s| s.mag_ut).is_some(),
-                };
-                let used_gpu = self.gpu.as_mut().is_some_and(|gpu| {
-                    gpu.render_imu_rgba_into(&telemetry, model_kind, &self.camera, target, &mut self.frame).is_ok()
-                });
-                if !used_gpu {
-                    if self.gpu.is_some() {
-                        self.gpu = None;
-                        self.gpu_failed = true;
+            let imu_telemetry = if self.dirty
+                && self.scene == Scene::Imu
+                && self.gpu.as_ref().is_some_and(|gpu| !gpu.has_pending_readback())
+            {
+                Some(self.imu_telemetry())
+            } else {
+                None
+            };
+            if let Some(gpu) = self.gpu.as_mut() {
+                if self.dirty && !gpu.has_pending_readback() {
+                    let submit = match self.scene {
+                        Scene::Skeleton => {
+                            let pose = self.presenter.staged_pose(id).unwrap_or(&self.rest);
+                            gpu.submit_skeleton_rgba(
+                                pose,
+                                self.standing_height,
+                                preferences.skeleton_style,
+                                &self.camera,
+                                target,
+                                id.raw(),
+                            )
+                        }
+                        Scene::Imu => {
+                            let telemetry = imu_telemetry.as_ref().expect("precomputed IMU telemetry");
+                            gpu.submit_imu_rgba(
+                                telemetry,
+                                telemetry.model_kind,
+                                &self.camera,
+                                target,
+                                id.raw(),
+                            )
+                        }
+                    };
+                    match submit {
+                        Ok(_) => {
+                            self.dirty = false;
+                            if self.paused && !gpu.has_pending_readback() {
+                                gpu.release_targets();
+                            }
+                        }
+                        Err(_) => {
+                            self.gpu = None;
+                            self.gpu_failed = true;
+                        }
                     }
-                    render_imu_preview(&telemetry, &self.camera, target, &mut self.frame, &mut self.imu_grid, &mut self.imu_lines);
+                }
+                if self.gpu.is_some() {
+                    return has_new_frame;
                 }
             }
         }
-        if self.paused
-            && let Some(gpu) = &mut self.gpu
-        {
-            gpu.release_targets();
+
+        if !self.dirty {
+            return false;
+        }
+        match self.scene {
+            Scene::Skeleton => {
+                let pose = self.presenter.staged_pose(id).unwrap_or(&self.rest);
+                render_skeleton_preview_rgba_into(pose, &self.camera, target, &mut self.frame);
+            }
+            Scene::Imu => {
+                let telemetry = self.imu_telemetry();
+                render_imu_preview(&telemetry, &self.camera, target, &mut self.frame, &mut self.imu_grid, &mut self.imu_lines);
+            }
         }
         self.dirty = self.frame.width == 0 || self.frame.height == 0;
         !self.dirty
@@ -778,21 +835,6 @@ fn parse_preset(value: Option<&str>) -> Option<CameraPreset> {
 fn parse_tracker_key(value: &str) -> Option<TrackerKey> {
     let (slot, generation) = value.split_once(':')?;
     Some(TrackerKey { slot: slot.parse().ok()?, generation: generation.parse().ok()? })
-}
-
-fn preview_target(width: f32, height: f32, dpi_scale: f32) -> Option<ViewportTargetSpec> {
-    if width <= 0.0 || height <= 0.0 {
-        return None;
-    }
-    let dpi_scale = if dpi_scale.is_finite() { dpi_scale.clamp(1.0, 4.0) } else { 1.0 };
-    let scale = (MIN_PREVIEW / width.min(height))
-        .max(dpi_scale)
-        .min(MAX_PREVIEW / width.max(height));
-    Some(ViewportTargetSpec {
-        width: (width * scale).round().max(1.0) as u32,
-        height: (height * scale).round().max(1.0) as u32,
-        scale_factor: scale,
-    })
 }
 
 fn t_pose() -> StagedSkeletonPose {

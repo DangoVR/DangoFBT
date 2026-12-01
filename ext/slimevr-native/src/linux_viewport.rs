@@ -13,7 +13,7 @@ use slimevr_domain::{BONE_COUNT, Bone, BoneRegion, BoneState, HardwareTrackerId,
 use slimevr_host::{EngineHandle, TelemetrySample, TelemetryTopic};
 use slimevr_viewport::camera::OrbitCamera;
 use slimevr_viewport::frame::{RgbaFrame, ViewportTargetSpec, render_skeleton_preview_rgba_into};
-use slimevr_viewport::gpu_renderer::GpuViewportRenderer;
+use slimevr_viewport::gpu_renderer::{GpuViewportRenderer, ReadbackPoll};
 use slimevr_viewport::imu_scene::{ImuTelemetryView, build_imu_grid_into, build_imu_lines_into, imu_view_projection_matrix};
 use slimevr_viewport::skeleton_scene::{LineSegmentVertex, RigidPartInstance, build_skeleton_instances_into};
 use slimevr_viewport::{CameraPreset, ImuModelKind, SkeletonStyle, StagedSkeletonPose};
@@ -22,18 +22,62 @@ use gtk::glib::{self, ControlFlow, Propagation};
 use gtk::prelude::{AccessibleExtManual, BoxExt, Cast, EventControllerExt, GestureDragExt, GestureExt, GestureSingleExt, ObjectExt, WidgetExt};
 
 use crate::runtime_singleton::try_shared_engine_handle;
-use crate::viewport_presenter::{Generation, ViewportPresenter};
+use crate::viewport_presenter::{Generation, ViewportPresenter, preview_target_spec};
 
 const FRAME_INTERVAL: Duration = Duration::from_millis(33);
 const HEIGHT_REFRESH_INTERVAL: Duration = Duration::from_millis(250);
-const MIN_PREVIEW: f32 = 64.0;
-const MAX_PREVIEW: f32 = 2048.0;
 const WHEEL_STEP: f32 = 100.0;
 const KEY_STEP: f32 = 12.0;
 const STANDING_HEIGHT: f32 = SkeletonProportions::DEFAULT_HEIGHT.0 / 0.936;
 
 type Matrix = [[f32; 4]; 4];
-type BufferPool = Arc<Mutex<[Option<Vec<u8>>; 3]>>;
+type BufferPool = Arc<Mutex<PixelPool>>;
+
+struct PixelPool {
+    active: bool,
+    slots: [Option<Vec<u8>>; 3],
+}
+
+impl PixelPool {
+    fn new() -> Self {
+        Self {
+            active: true,
+            slots: std::array::from_fn(|_| Some(Vec::new())),
+        }
+    }
+
+    fn take_slot(&mut self) -> Option<Vec<u8>> {
+        if !self.active {
+            return None;
+        }
+        self.slots.iter_mut().find_map(Option::take)
+    }
+
+    fn return_slot(&mut self, bytes: Vec<u8>) {
+        if !self.active {
+            return;
+        }
+        if let Some(slot) = self.slots.iter_mut().find(|slot| slot.is_none()) {
+            *slot = Some(bytes);
+        }
+    }
+
+    fn deactivate(&mut self) {
+        self.active = false;
+        for slot in self.slots.iter_mut().flatten() {
+            *slot = Vec::new();
+        }
+    }
+
+    fn reactivate(&mut self) {
+        self.active = true;
+        for slot in &mut self.slots {
+            if slot.is_none() {
+                *slot = Some(Vec::new());
+            }
+        }
+    }
+}
 
 /// Registers the native GTK software viewport for NSH surfaces.
 pub fn register(components: &Components) {
@@ -77,6 +121,7 @@ impl SlimeViewportComponent {
         let state = Rc::new(RefCell::new(ViewportState::new()));
         let weak_state = Rc::downgrade(&state);
         let weak_picture = picture.downgrade();
+        let unmap_picture = weak_picture.clone();
         let wake_id = register_gtk_wake(weak_state.clone(), weak_picture.clone(), cx.clone());
         state.borrow_mut().wake_id = Some(wake_id);
         install_input(&viewport, &weak_state);
@@ -85,22 +130,29 @@ impl SlimeViewportComponent {
             let picture = weak_picture;
             root.connect_map(move |_| {
                 let Some(state) = weak_state.upgrade() else { return };
+                state.borrow_mut().map();
                 if let Some(pic) = picture.upgrade() {
                     present_gtk_frame(&state, &pic, &cx);
                 }
                 let picture = picture.clone();
                 let weak_state = weak_state.clone();
                 let cx = cx.clone();
-                state.borrow_mut().timer = Some(glib::timeout_add_local(FRAME_INTERVAL, move || {
-                    let (Some(state), Some(picture)) = (weak_state.upgrade(), picture.upgrade()) else {
-                        return ControlFlow::Break;
-                    };
-                    present_gtk_frame(&state, &picture, &cx);
-                    ControlFlow::Continue
-                }));
+                let mut st = state.borrow_mut();
+                if st.timer.is_none() {
+                    st.timer = Some(glib::timeout_add_local(FRAME_INTERVAL, move || {
+                        let (Some(state), Some(picture)) = (weak_state.upgrade(), picture.upgrade()) else {
+                            return ControlFlow::Break;
+                        };
+                        present_gtk_frame(&state, &picture, &cx);
+                        ControlFlow::Continue
+                    }));
+                }
             });
         }
         root.connect_unmap(move |_| {
+            if let Some(pic) = unmap_picture.upgrade() {
+                pic.set_paintable(None::<&gtk::gdk::Paintable>);
+            }
             if let Some(state) = weak_state.upgrade() {
                 state.borrow_mut().unmap();
             }
@@ -325,8 +377,11 @@ fn present_gtk_frame(
     picture: &gtk::Picture,
     cx: &ComponentContext,
 ) {
+    if !state.borrow().mapped {
+        return;
+    }
     let dpi_scale = picture.scale_factor().max(1) as f32;
-    let Some(target) = preview_target(picture.width(), picture.height(), dpi_scale) else {
+    let Some(target) = preview_target_spec(picture.width() as f32, picture.height() as f32, dpi_scale) else {
         return;
     };
     let (texture, advertised_backend) = {
@@ -351,6 +406,7 @@ struct ViewportState {
     standing_height: f32,
     last_height_refresh: Option<Instant>,
     scene: Scene,
+    mapped: bool,
     paused: bool,
     dirty: bool,
     advertised: bool,
@@ -391,6 +447,7 @@ impl ViewportState {
             standing_height,
             last_height_refresh: None,
             scene: Scene::Skeleton,
+            mapped: false,
             paused: false,
             dirty: true,
             advertised: false,
@@ -403,7 +460,7 @@ impl ViewportState {
             imu_cursor: 0,
             imu_batch: Vec::new(),
             imu_sample: None,
-            buffers: Arc::new(Mutex::new(std::array::from_fn(|_| Some(Vec::new())))),
+            buffers: Arc::new(Mutex::new(PixelPool::new())),
             frame: RgbaFrame::default(),
             scratch: FrameScratch::new(),
             gpu: None,
@@ -412,8 +469,17 @@ impl ViewportState {
         }
     }
 
+    fn map(&mut self) {
+        self.mapped = true;
+        self.dirty = true;
+        self.buffers
+            .lock()
+            .expect("viewport pixel pool poisoned")
+            .reactivate();
+    }
+
     fn ensure_gpu(&mut self) {
-        if self.gpu.is_some() || self.gpu_failed {
+        if !self.mapped || self.gpu.is_some() || self.gpu_failed {
             return;
         }
         if !self.gpu_ready.swap(false, std::sync::atomic::Ordering::Acquire) {
@@ -485,6 +551,7 @@ impl ViewportState {
     }
 
     fn unmap(&mut self) {
+        self.mapped = false;
         if let Some(timer) = self.timer.take() {
             timer.remove();
         }
@@ -493,6 +560,46 @@ impl ViewportState {
         }
         self.gpu = None;
         self.last_tick = None;
+        self.frame = RgbaFrame::default();
+        self.buffers
+            .lock()
+            .expect("viewport pixel pool poisoned")
+            .deactivate();
+    }
+
+    fn imu_telemetry(&self) -> ImuTelemetryView {
+        let sample = self.imu_sample;
+        ImuTelemetryView {
+            rotation_xyzw: sample.map_or([0.0, 0.0, 0.0, 1.0], |s| s.rotation_xyzw),
+            accel_mps2: sample.map_or([0.0; 3], |s| s.accel_mps2),
+            mag_ut: sample.and_then(|s| s.mag_ut).unwrap_or([0.0; 3]),
+            model_kind: self.imu_model_override.unwrap_or(self.detected_imu_model),
+            show_accel: sample.is_some(),
+            show_mag: sample.and_then(|s| s.mag_ut).is_some(),
+        }
+    }
+
+    fn take_texture_from_frame(&mut self) -> Option<gtk::gdk::MemoryTexture> {
+        let bytes = std::mem::take(&mut self.frame.pixels);
+        if self.frame.width == 0 || self.frame.height == 0 {
+            self.buffers
+                .lock()
+                .expect("viewport pixel pool poisoned")
+                .return_slot(bytes);
+            return None;
+        }
+        let pixels = PooledPixels {
+            bytes,
+            pool: self.buffers.clone(),
+        };
+        let glib_bytes = glib::Bytes::from_owned(pixels);
+        Some(gtk::gdk::MemoryTexture::new(
+            self.frame.width as i32,
+            self.frame.height as i32,
+            gtk::gdk::MemoryFormat::R8g8b8a8,
+            &glib_bytes,
+            self.frame.width as usize * 4,
+        ))
     }
 
     fn tick(&mut self, target: ViewportTargetSpec, now: Instant) -> Option<gtk::gdk::MemoryTexture> {
@@ -539,77 +646,131 @@ impl ViewportState {
                 self.dirty |= self.camera != before;
             }
         }
-        if !self.dirty || (self.gpu.is_none() && !self.gpu_failed) {
+        if self.gpu.is_none() && !self.gpu_failed {
             return None;
         }
 
-        // GTK may retain older textures in the render pipeline. Never overwrite
-        // their pixels or allocate a fourth in-flight frame when it falls behind.
-        self.frame.pixels = self.buffers.lock().expect("viewport pixel pool poisoned")
-            .iter_mut().find_map(Option::take)?;
         let preferences = self.presenter.preferences();
+        if self.gpu.is_some() {
+            let mut ready_texture = None;
+            if self.gpu.as_ref().is_some_and(GpuViewportRenderer::has_pending_readback) {
+                // GTK may retain older textures in the render pipeline. Never overwrite
+                // their pixels or allocate a fourth in-flight frame when it falls behind.
+                let slot_bytes = self
+                    .buffers
+                    .lock()
+                    .expect("viewport pixel pool poisoned")
+                    .take_slot()?;
+                self.frame.pixels = slot_bytes;
+                let poll = self
+                    .gpu
+                    .as_mut()
+                    .expect("checked gpu")
+                    .poll_readback_into(id.raw(), &mut self.frame);
+                match poll {
+                    Ok(ReadbackPoll::Ready) => {
+                        if self.paused
+                            && let Some(gpu) = &mut self.gpu
+                        {
+                            gpu.release_targets();
+                        }
+                        ready_texture = self.take_texture_from_frame();
+                    }
+                    Ok(ReadbackPoll::Pending | ReadbackPoll::Idle | ReadbackPoll::DiscardedStale) => {
+                        let bytes = std::mem::take(&mut self.frame.pixels);
+                        self.buffers
+                            .lock()
+                            .expect("viewport pixel pool poisoned")
+                            .return_slot(bytes);
+                    }
+                    Err(_) => {
+                        let bytes = std::mem::take(&mut self.frame.pixels);
+                        self.buffers
+                            .lock()
+                            .expect("viewport pixel pool poisoned")
+                            .return_slot(bytes);
+                        self.gpu = None;
+                        self.gpu_failed = true;
+                        self.dirty = true;
+                    }
+                }
+            }
+            let imu_telemetry = if self.dirty
+                && self.scene == Scene::Imu
+                && self.gpu.as_ref().is_some_and(|gpu| !gpu.has_pending_readback())
+            {
+                Some(self.imu_telemetry())
+            } else {
+                None
+            };
+            if let Some(gpu) = self.gpu.as_mut() {
+                if self.dirty && !gpu.has_pending_readback() {
+                    let submit = match self.scene {
+                        Scene::Skeleton => {
+                            let pose = self.presenter.staged_pose(id).unwrap_or(&self.rest);
+                            gpu.submit_skeleton_rgba(
+                                pose,
+                                self.standing_height,
+                                preferences.skeleton_style,
+                                &self.camera,
+                                target,
+                                id.raw(),
+                            )
+                        }
+                        Scene::Imu => {
+                            let telemetry = imu_telemetry.as_ref().expect("precomputed IMU telemetry");
+                            gpu.submit_imu_rgba(
+                                telemetry,
+                                telemetry.model_kind,
+                                &self.camera,
+                                target,
+                                id.raw(),
+                            )
+                        }
+                    };
+                    match submit {
+                        Ok(_) => {
+                            self.dirty = false;
+                            if self.paused && !gpu.has_pending_readback() {
+                                gpu.release_targets();
+                            }
+                        }
+                        Err(_) => {
+                            self.gpu = None;
+                            self.gpu_failed = true;
+                        }
+                    }
+                }
+                if self.gpu.is_some() {
+                    return ready_texture;
+                }
+            }
+        }
+
+        if !self.dirty {
+            return None;
+        }
+        self.frame.pixels = self
+            .buffers
+            .lock()
+            .expect("viewport pixel pool poisoned")
+            .take_slot()?;
         match self.scene {
             Scene::Skeleton => {
                 let pose = self.presenter.staged_pose(id).unwrap_or(&self.rest);
-                let gpu_ok = self.gpu.as_mut().is_some_and(|gpu| {
-                    gpu.render_skeleton_rgba_into(
-                        pose,
-                        self.standing_height,
-                        preferences.skeleton_style,
-                        &self.camera,
-                        target,
-                        &mut self.frame,
-                    )
-                    .is_ok()
-                });
-                if !gpu_ok {
-                    if self.gpu.is_some() {
-                        self.gpu = None;
-                        self.gpu_failed = true;
-                    }
-                    match preferences.skeleton_style {
-                        SkeletonStyle::LineSegments => render_skeleton_preview_rgba_into(pose, &self.camera, target, &mut self.frame),
-                        SkeletonStyle::RigidMesh => self.scratch.skeleton(pose, &self.camera, target, &mut self.frame),
-                    }
+                match preferences.skeleton_style {
+                    SkeletonStyle::LineSegments => render_skeleton_preview_rgba_into(pose, &self.camera, target, &mut self.frame),
+                    SkeletonStyle::RigidMesh => self.scratch.skeleton(pose, &self.camera, target, &mut self.frame),
                 }
             }
             Scene::Imu => {
-                let sample = self.imu_sample;
-                let model_kind = self.imu_model_override.unwrap_or(self.detected_imu_model);
-                let telemetry = ImuTelemetryView {
-                    rotation_xyzw: sample.map_or([0.0, 0.0, 0.0, 1.0], |s| s.rotation_xyzw),
-                    accel_mps2: sample.map_or([0.0; 3], |s| s.accel_mps2),
-                    mag_ut: sample.and_then(|s| s.mag_ut).unwrap_or([0.0; 3]),
-                    model_kind,
-                    show_accel: sample.is_some(),
-                    show_mag: sample.and_then(|s| s.mag_ut).is_some(),
-                };
-                let gpu_ok = self.gpu.as_mut().is_some_and(|gpu| {
-                    gpu.render_imu_rgba_into(&telemetry, model_kind, &self.camera, target, &mut self.frame)
-                        .is_ok()
-                });
-                if !gpu_ok {
-                    if self.gpu.is_some() {
-                        self.gpu = None;
-                        self.gpu_failed = true;
-                    }
-                    self.scratch.imu(&telemetry, &self.camera, target, &mut self.frame);
-                }
+                let telemetry = self.imu_telemetry();
+                self.scratch.imu(&telemetry, &self.camera, target, &mut self.frame);
             }
         }
-        if self.paused
-            && let Some(gpu) = &mut self.gpu
-        {
-            gpu.release_targets();
-        }
-        let pixels = PooledPixels { bytes: std::mem::take(&mut self.frame.pixels), pool: self.buffers.clone() };
-        if self.frame.width == 0 || self.frame.height == 0 {
-            return None;
-        }
+        let texture = self.take_texture_from_frame()?;
         self.dirty = false;
-        let bytes = glib::Bytes::from_owned(pixels);
-        Some(gtk::gdk::MemoryTexture::new(self.frame.width as i32, self.frame.height as i32,
-            gtk::gdk::MemoryFormat::R8g8b8a8, &bytes, self.frame.width as usize * 4))
+        Some(texture)
     }
 
     fn refresh_imu(&mut self, engine: &EngineHandle) -> bool {
@@ -681,27 +842,12 @@ impl AsRef<[u8]> for PooledPixels {
 
 impl Drop for PooledPixels {
     fn drop(&mut self) {
-        let mut slots = self.pool.lock().expect("viewport pixel pool poisoned");
-        if let Some(slot) = slots.iter_mut().find(|slot| slot.is_none()) {
-            *slot = Some(std::mem::take(&mut self.bytes));
+        let mut pool = self.pool.lock().expect("viewport pixel pool poisoned");
+        if pool.active {
+            let bytes = std::mem::take(&mut self.bytes);
+            pool.return_slot(bytes);
         }
     }
-}
-
-fn preview_target(width: i32, height: i32, dpi_scale: f32) -> Option<ViewportTargetSpec> {
-    if width <= 0 || height <= 0 {
-        return None;
-    }
-    let (width, height) = (width as f32, height as f32);
-    let dpi_scale = if dpi_scale.is_finite() { dpi_scale.clamp(1.0, 4.0) } else { 1.0 };
-    let scale = (MIN_PREVIEW / width.min(height))
-        .max(dpi_scale)
-        .min(MAX_PREVIEW / width.max(height));
-    Some(ViewportTargetSpec {
-        width: (width * scale).round().max(1.0) as u32,
-        height: (height * scale).round().max(1.0) as u32,
-        scale_factor: scale,
-    })
 }
 
 fn install_input(root: &gtk::Box, weak_state: &Weak<RefCell<ViewportState>>) {
@@ -1103,14 +1249,14 @@ mod tests {
 
     #[test]
     fn preview_resolution_preserves_aspect_within_the_budget() {
-        assert!(preview_target(0, 500, 1.0).is_none());
-        let wide = preview_target(1280, 720, 2.0).unwrap();
-        assert_eq!((wide.width, wide.height), (2048, 1152));
-        let hidpi = preview_target(400, 300, 2.0).unwrap();
+        assert!(preview_target_spec(0.0, 500.0, 1.0).is_none());
+        let wide = preview_target_spec(1280.0, 720.0, 2.0).unwrap();
+        assert_eq!((wide.width, wide.height), (1672, 941));
+        let hidpi = preview_target_spec(400.0, 300.0, 2.0).unwrap();
         assert_eq!((hidpi.width, hidpi.height, hidpi.scale_factor), (800, 600, 2.0));
-        let small = preview_target(24, 32, 1.0).unwrap();
+        let small = preview_target_spec(24.0, 32.0, 1.0).unwrap();
         assert_eq!((small.width, small.height), (64, 85));
-        assert_eq!(preview_target(1, 3200, 1.0).unwrap().height, 2048);
+        assert_eq!(preview_target_spec(1.0, 3200.0, 1.0).unwrap().height, 2048);
     }
 
     #[test]
@@ -1125,7 +1271,7 @@ mod tests {
 
     #[test]
     fn draws_distinct_skeleton_styles_and_imu_cases() {
-        let target = preview_target(192, 192, 1.0).unwrap();
+        let target = preview_target_spec(192.0, 192.0, 1.0).unwrap();
         let mut frame = RgbaFrame::default();
         let mut scratch = FrameScratch::new();
         let camera = OrbitCamera::default();
@@ -1153,8 +1299,9 @@ mod tests {
 
     #[test]
     fn suppresses_cpu_fallback_flash_while_gpu_init_is_pending() {
-        let target = preview_target(128, 128, 1.0).unwrap();
+        let target = preview_target_spec(128.0, 128.0, 1.0).unwrap();
         let mut state = ViewportState::new();
+        state.map();
         // Simulate cold background GPU init still in flight (`gpu: None`, `gpu_failed: false`, `gpu_ready: false`).
         state.gpu_ready.store(false, std::sync::atomic::Ordering::Release);
         assert!(
@@ -1171,5 +1318,42 @@ mod tests {
             "software fallback must render once gpu_failed is true"
         );
         assert_eq!(state.advertise(), Some("projected-fallback"));
+    }
+
+    #[test]
+    fn unmap_deactivates_pixel_pool_and_blocks_late_gpu_recreation() {
+        let target = preview_target_spec(128.0, 128.0, 1.0).unwrap();
+        let mut state = ViewportState::new();
+        state.map();
+        state.gpu_failed = true;
+        let retained_texture = state.tick(target, Instant::now()).expect("fallback texture");
+        assert!(state.mapped);
+
+        // Put a non-empty idle buffer into the pool and simulate unmap while GTK holds a texture.
+        state.buffers.lock().unwrap().return_slot(vec![1u8; 4096]);
+        state.unmap();
+        assert!(!state.mapped);
+        assert_eq!(state.frame.pixels.capacity(), 0);
+        {
+            let pool = state.buffers.lock().unwrap();
+            assert!(!pool.active);
+            for slot in pool.slots.iter().flatten() {
+                assert_eq!(slot.capacity(), 0);
+            }
+        }
+
+        // Dropping the retained texture after unmap must not restore capacity to the pool.
+        drop(retained_texture);
+        {
+            let pool = state.buffers.lock().unwrap();
+            for slot in pool.slots.iter().flatten() {
+                assert_eq!(slot.capacity(), 0);
+            }
+        }
+
+        // Late async GPU wake after unmap must not recreate a renderer.
+        state.gpu_failed = false;
+        state.ensure_gpu();
+        assert!(state.gpu.is_none());
     }
 }

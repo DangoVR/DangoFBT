@@ -9,9 +9,159 @@ use slimevr_viewport::{CameraPreset, ImuModelKind, SkeletonStyle, StagedSkeleton
 
 const POSE_INTERVAL: Duration = Duration::from_millis(25);
 
+/// Minimum physical pixel extent for either dimension of a native preview target.
+pub const MIN_PREVIEW_PX: f32 = 64.0;
+/// Maximum physical pixel extent for either dimension of a native preview target.
+pub const MAX_PREVIEW_EDGE_PX: f32 = 2048.0;
+/// Maximum physical pixel area for a native preview target (~1536 × 1024).
+pub const MAX_PREVIEW_AREA_PX: f32 = 1_572_864.0;
+
+/// Computes physical framebuffer dimensions within edge and pixel-area budgets.
+#[must_use]
+pub fn preview_target_spec(width: f32, height: f32, dpi_scale: f32) -> Option<ViewportTargetSpec> {
+    if !width.is_finite()
+        || !height.is_finite()
+        || !dpi_scale.is_finite()
+        || width <= 0.0
+        || height <= 0.0
+        || dpi_scale <= 0.0
+    {
+        return None;
+    }
+    let area_scale = (MAX_PREVIEW_AREA_PX / (width * height)).sqrt();
+    let max_scale = (MAX_PREVIEW_EDGE_PX / width.max(height)).min(area_scale);
+    let scale = (MIN_PREVIEW_PX / width.min(height))
+        .max(dpi_scale)
+        .min(max_scale);
+    if !scale.is_finite() || scale <= 0.0 {
+        return None;
+    }
+    Some(ViewportTargetSpec {
+        width: (width * scale).round().max(1.0) as u32,
+        height: (height * scale).round().max(1.0) as u32,
+        scale_factor: scale,
+    })
+}
+
 /// Identifies the surface epoch within one presenter; async work carries this value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Generation(u64);
+
+impl Generation {
+    /// Returns the raw monotonic surface generation counter.
+    #[must_use]
+    pub const fn raw(self) -> u64 {
+        self.0
+    }
+}
+
+/// Explicit cross-API fence operations emitted by [`DxgiRingSync`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DxgiFenceOp {
+    /// D3D12 waits on `present_release` before writing a reused slot.
+    WaitRelease(u64),
+    /// D3D12 signals `render_ready` after rendering into a slot.
+    SignalRenderReady(u64),
+    /// D3D11 waits on `render_ready` before reading a rendered slot.
+    WaitRenderReady(u64),
+    /// D3D11 signals `present_release` after finishing a read of the previous slot.
+    SignalPresentRelease(u64),
+}
+
+/// Pure-Rust dual-fence synchronization state for an `N`-slot DXGI interop ring.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DxgiRingSync<const N: usize> {
+    shown_slot: Option<usize>,
+    pending_release: Option<usize>,
+    next_render_ready: u64,
+    next_present_release: u64,
+    slot_release_values: [u64; N],
+}
+
+impl<const N: usize> Default for DxgiRingSync<N> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<const N: usize> DxgiRingSync<N> {
+    /// Creates an empty ring synchronizer with all fence counters at zero.
+    #[must_use]
+    pub const fn new() -> Self {
+        const {
+            assert!(N > 0, "DXGI ring must have at least one slot");
+        }
+        Self {
+            shown_slot: None,
+            pending_release: None,
+            next_render_ready: 0,
+            next_present_release: 0,
+            slot_release_values: [0; N],
+        }
+    }
+
+    /// Returns the currently displayed slot index, if any frame has been rendered.
+    #[must_use]
+    pub const fn shown_slot(&self) -> Option<usize> {
+        self.shown_slot
+    }
+
+    /// Returns the next slot to render and an optional `WaitRelease` op if that slot was
+    /// previously consumed by D3D11.
+    #[must_use]
+    pub const fn begin_render(&self) -> (usize, Option<DxgiFenceOp>) {
+        let slot = match self.shown_slot {
+            Some(idx) => (idx + 1) % N,
+            None => 0,
+        };
+        let wait = self.slot_release_values[slot];
+        let op = if wait > 0 {
+            Some(DxgiFenceOp::WaitRelease(wait))
+        } else {
+            None
+        };
+        (slot, op)
+    }
+
+    /// Records a completed D3D12 render into `slot` and emits the `render_ready` signal/wait pair.
+    pub fn finish_render(&mut self, slot: usize) -> [DxgiFenceOp; 2] {
+        self.next_render_ready += 1;
+        let val = self.next_render_ready;
+        self.shown_slot = Some(slot);
+        [
+            DxgiFenceOp::SignalRenderReady(val),
+            DxgiFenceOp::WaitRenderReady(val),
+        ]
+    }
+
+    /// Marks the currently shown slot as read by D3D11 and awaiting release signaling.
+    pub fn mark_presented(&mut self) -> Option<usize> {
+        let idx = self.shown_slot?;
+        self.pending_release = Some(idx);
+        Some(idx)
+    }
+
+    /// Returns the `SignalPresentRelease` op for the pending D3D11 read without committing it,
+    /// so a failed `Signal` call does not advance release tracking.
+    #[must_use]
+    pub const fn peek_release(&self) -> Option<DxgiFenceOp> {
+        if self.pending_release.is_some() {
+            Some(DxgiFenceOp::SignalPresentRelease(
+                self.next_present_release + 1,
+            ))
+        } else {
+            None
+        }
+    }
+
+    /// Commits a successful `SignalPresentRelease` for the pending slot.
+    pub fn commit_release(&mut self) -> Option<u64> {
+        let slot = self.pending_release.take()?;
+        self.next_present_release += 1;
+        self.slot_release_values[slot] = self.next_present_release;
+        Some(self.next_present_release)
+    }
+}
 
 /// Renderer choices that do not change the lifetime of the native surface.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -327,5 +477,104 @@ mod tests {
         updated.bones[0].head.0[1] = 1.65;
         assert!(presenter.refresh_pose(generation, Instant::now(), Some(&updated)));
         assert_eq!(presenter.staged_pose(generation).unwrap().sequence, 8);
+        assert!(generation.raw() > 0);
+    }
+
+    #[test]
+    fn preview_target_spec_enforces_edge_area_and_validation_budgets() {
+        assert!(preview_target_spec(0.0, 500.0, 1.0).is_none());
+        assert!(preview_target_spec(500.0, -1.0, 1.0).is_none());
+        assert!(preview_target_spec(f32::NAN, 500.0, 1.0).is_none());
+        assert!(preview_target_spec(500.0, f32::INFINITY, 1.0).is_none());
+        assert!(preview_target_spec(500.0, 500.0, 0.0).is_none());
+        assert!(preview_target_spec(500.0, 500.0, -2.0).is_none());
+        assert!(preview_target_spec(500.0, 500.0, f32::NAN).is_none());
+
+        // 1280x720@2x would be 2560x1440 (3.68M px) uncapped and 2048x1152 (2.36M px) under edge
+        // cap alone; the 1.57M px area budget scales it down proportionally.
+        let wide = preview_target_spec(1280.0, 720.0, 2.0).unwrap();
+        assert_eq!((wide.width, wide.height), (1672, 941));
+        assert!((wide.width as f32 * wide.height as f32) <= MAX_PREVIEW_AREA_PX + 2048.0);
+
+        let hidpi = preview_target_spec(400.0, 300.0, 2.0).unwrap();
+        assert_eq!((hidpi.width, hidpi.height, hidpi.scale_factor), (800, 600, 2.0));
+
+        let small = preview_target_spec(24.0, 32.0, 1.0).unwrap();
+        assert_eq!((small.width, small.height), (64, 85));
+
+        let tall = preview_target_spec(1.0, 3200.0, 1.0).unwrap();
+        assert_eq!((tall.width, tall.height), (1, 2048));
+    }
+
+    #[test]
+    fn dxgi_ring_sync_keeps_slot_zero_blocked_across_wraparound_until_present_release() {
+        let mut sync = DxgiRingSync::<3>::new();
+        let mut d3d12_render_ready_gpu = 0u64;
+        let mut d3d11_present_release_gpu = 0u64;
+        let mut d3d11_queued_releases = Vec::new();
+
+        // Render and present slots 0, 1, 2; D3D12 finishes all 3 renders (`render_ready` = 3),
+        // while D3D11 consumption lags behind (`present_release` remains at 0).
+        for expected_slot in 0..3 {
+            let (slot, wait_release) = sync.begin_render();
+            assert_eq!(slot, expected_slot);
+            assert_eq!(wait_release, None);
+
+            let [signal_ready, wait_ready] = sync.finish_render(slot);
+            let ready_val = expected_slot as u64 + 1;
+            assert_eq!(signal_ready, DxgiFenceOp::SignalRenderReady(ready_val));
+            assert_eq!(wait_ready, DxgiFenceOp::WaitRenderReady(ready_val));
+            d3d12_render_ready_gpu = ready_val;
+
+            assert_eq!(sync.mark_presented(), Some(slot));
+            let release_op = sync.peek_release().unwrap();
+            assert_eq!(release_op, DxgiFenceOp::SignalPresentRelease(ready_val));
+            assert_eq!(sync.commit_release(), Some(ready_val));
+            d3d11_queued_releases.push(ready_val);
+        }
+        assert_eq!(d3d12_render_ready_gpu, 3);
+        assert_eq!(d3d11_present_release_gpu, 0);
+
+        // Frame 3 wraps back to slot 0. Even though `d3d12_render_ready_gpu` already reached 3,
+        // slot 0's `WaitRelease(1)` tests `d3d11_present_release_gpu` (0 < 1) and stays blocked.
+        let (wrap_slot, wait_release) = sync.begin_render();
+        assert_eq!(wrap_slot, 0);
+        assert_eq!(wait_release, Some(DxgiFenceOp::WaitRelease(1)));
+        let required_release = match wait_release {
+            Some(DxgiFenceOp::WaitRelease(val)) => val,
+            _ => unreachable!(),
+        };
+        assert!(d3d12_render_ready_gpu >= required_release);
+        assert!(
+            d3d11_present_release_gpu < required_release,
+            "slot 0 must stay blocked while D3D11 present_release has not reached 1"
+        );
+
+        // Only when D3D11 advances `present_release` to 1 does slot 0 unblock for frame 3.
+        d3d11_present_release_gpu = d3d11_queued_releases[0];
+        assert!(d3d11_present_release_gpu >= required_release);
+        let [signal_ready_4, wait_ready_4] = sync.finish_render(wrap_slot);
+        assert_eq!(signal_ready_4, DxgiFenceOp::SignalRenderReady(4));
+        assert_eq!(wait_ready_4, DxgiFenceOp::WaitRenderReady(4));
+        assert_eq!(sync.mark_presented(), Some(0));
+        assert_eq!(sync.peek_release(), Some(DxgiFenceOp::SignalPresentRelease(4)));
+        assert_eq!(sync.commit_release(), Some(4));
+
+        // Frame 4 wraps to slot 1 and must wait on `present_release` = 2.
+        assert_eq!(sync.begin_render(), (1, Some(DxgiFenceOp::WaitRelease(2))));
+    }
+
+    #[test]
+    fn dxgi_ring_sync_uncommitted_release_preserves_pending_slot_and_counters() {
+        let mut sync = DxgiRingSync::<3>::new();
+        let (slot, _) = sync.begin_render();
+        let _ = sync.finish_render(slot);
+        assert_eq!(sync.mark_presented(), Some(0));
+        assert_eq!(sync.peek_release(), Some(DxgiFenceOp::SignalPresentRelease(1)));
+        // Without `commit_release()`, the release stays pending and counters do not advance.
+        assert_eq!(sync.peek_release(), Some(DxgiFenceOp::SignalPresentRelease(1)));
+        assert_eq!(sync.begin_render(), (1, None));
+        assert_eq!(sync.commit_release(), Some(1));
+        assert_eq!(sync.peek_release(), None);
     }
 }
