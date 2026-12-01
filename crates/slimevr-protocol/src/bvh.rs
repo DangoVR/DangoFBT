@@ -2,7 +2,9 @@
 
 use std::io::{self, Seek, SeekFrom, Write};
 
-use slimevr_domain::{BONE_COUNT, Bone, PoseFrame, PoseTime, SkeletonProportions};
+use slimevr_domain::{
+    BONE_COUNT, Bone, BoneSpace, PoseFrame, PoseTime, Rotation, SkeletonProportions, Vector,
+};
 
 const COUNT_WIDTH: usize = 19;
 const TIME_WIDTH: usize = 9;
@@ -15,6 +17,7 @@ const DEFAULT_INTERVAL: f64 = 0.01;
 pub struct BvhWriter<W> {
     output: W,
     order: [Bone; BONE_COUNT],
+    inv_orientation_offsets: [Rotation<BoneSpace, BoneSpace>; BONE_COUNT],
     count_offset: u64,
     time_offset: u64,
     count: i64,
@@ -28,6 +31,10 @@ impl<W: Write + Seek> BvhWriter<W> {
     /// Propagates errors from the sink.
     pub fn new(mut output: W, proportions: &SkeletonProportions) -> io::Result<Self> {
         let mut order = [Bone::Head; BONE_COUNT];
+        let inv_orientation_offsets = Bone::ALL.map(|bone| {
+            Rotation::from_two_vectors(Vector::Y.scale(-1.0), proportions.tail_offset(bone))
+                .inverse()
+        });
         output.write_all(b"HIERARCHY\n")?;
         write_joint(&mut output, proportions, Bone::Head, 0, &mut order)?;
         output.write_all(b"MOTION\nFrames: ")?;
@@ -40,6 +47,7 @@ impl<W: Write + Seek> BvhWriter<W> {
         Ok(Self {
             output,
             order,
+            inv_orientation_offsets,
             count_offset,
             time_offset,
             count: 0,
@@ -62,10 +70,15 @@ impl<W: Write + Seek> BvhWriter<W> {
         let [x, y, z] = frame.bones[Bone::Head.index()].head.0;
         write!(self.output, "{x:?} {y:?} {z:?}")?;
         for &bone in &self.order {
-            let world = frame.bones[bone.index()].output_orientation;
+            let bone_rot = frame.bones[bone.index()].output_orientation
+                * self.inv_orientation_offsets[bone.index()];
             let local = match bone.parent() {
-                Some(parent) => frame.bones[parent.index()].output_orientation.inverse() * world,
-                None => world.into_space(),
+                Some(parent) => {
+                    let parent_rot = frame.bones[parent.index()].output_orientation
+                        * self.inv_orientation_offsets[parent.index()];
+                    parent_rot.inverse() * bone_rot
+                }
+                None => bone_rot.into_space(),
             };
             let [x, y, z] = local.to_euler_zxy().map(f32::to_degrees);
             write!(self.output, " {z:?} {x:?} {y:?}")?;
@@ -135,8 +148,8 @@ fn write_joint<'a>(
     output.write_all(b"{\n")?;
     indent(output, depth + 1)?;
     if let Some(parent) = bone.parent() {
-        // The upstream BVH rig connects joints at the parent's rest tail.
-        let [x, y, z] = proportions.tail_offset(parent).0;
+        let offset = proportions.tail_offset(parent) + proportions.head_offset(bone).into_space();
+        let [x, y, z] = offset.0;
         writeln!(output, "OFFSET {x:?} {y:?} {z:?}")?;
         indent(output, depth + 1)?;
         output.write_all(b"CHANNELS 3 Zrotation Xrotation Yrotation\n")?;
@@ -243,14 +256,28 @@ mod tests {
     use std::io::Cursor;
     use std::time::Duration;
 
-    use slimevr_domain::{BoneState, MonoTime, Point, ProfileEpoch, Revision, Rotation};
+    use slimevr_domain::{BoneState, Metres, MonoTime, Point, ProfileEpoch, Revision, Rotation};
 
     use super::*;
 
-    fn frame(millis: u64, xyz: [f32; 3]) -> PoseFrame {
+    fn orientation_offset(
+        proportions: &SkeletonProportions,
+        bone: Bone,
+    ) -> Rotation<BoneSpace, slimevr_domain::WorldSpace> {
+        Rotation::<BoneSpace, BoneSpace>::from_two_vectors(
+            Vector::Y.scale(-1.0),
+            proportions.tail_offset(bone),
+        )
+        .into_space()
+    }
+
+    fn rest_frame(millis: u64, xyz: [f32; 3], proportions: &SkeletonProportions) -> PoseFrame {
         let [x, y, z] = xyz;
         let mut bones = [BoneState::DEFAULT; BONE_COUNT];
         bones[Bone::Head.index()].head = Point::new(x, y, z);
+        for bone in Bone::ALL {
+            bones[bone.index()].output_orientation = orientation_offset(proportions, bone);
+        }
         PoseFrame {
             sequence: 0,
             profile_epoch: ProfileEpoch(0),
@@ -261,14 +288,63 @@ mod tests {
         }
     }
 
+    fn write_single_frame(proportions: &SkeletonProportions, pose: &PoseFrame) -> String {
+        let mut writer = BvhWriter::new(Cursor::new(Vec::new()), proportions).unwrap();
+        writer.write_frame(pose).unwrap();
+        String::from_utf8(writer.finish().unwrap().into_inner()).unwrap()
+    }
+
+    fn parse_motion_channels(bvh: &str) -> Vec<f32> {
+        let mut motion = bvh.split_once("MOTION\n").unwrap().1.lines();
+        assert_eq!(motion.next(), Some("Frames: 1                  "));
+        assert_eq!(motion.next(), Some("Frame Time: 0.0100   "));
+        motion
+            .next()
+            .unwrap()
+            .split_whitespace()
+            .map(|number| number.parse().unwrap())
+            .collect()
+    }
+
+    fn hierarchy_joint_offsets(hierarchy: &str) -> Vec<(String, [f32; 3])> {
+        let mut offsets = Vec::new();
+        let mut current_joint: Option<String> = None;
+        for line in hierarchy.lines().map(str::trim) {
+            if let Some(name) = line
+                .strip_prefix("ROOT ")
+                .or_else(|| line.strip_prefix("JOINT "))
+            {
+                current_joint = Some(name.to_owned());
+            } else if line == "End Site" {
+                current_joint = None;
+            } else if let Some(coords) = line.strip_prefix("OFFSET ")
+                && let Some(joint) = current_joint.take()
+            {
+                let parsed: Vec<f32> = coords
+                    .split_whitespace()
+                    .map(|value| value.parse().unwrap())
+                    .collect();
+                offsets.push((joint, [parsed[0], parsed[1], parsed[2]]));
+            }
+        }
+        offsets
+    }
+
     #[test]
     fn patches_motion_at_the_original_offset_without_touching_rows() {
         let mut sink = Cursor::new(b"prefix\n".to_vec());
         sink.set_position(7);
-        let mut writer = BvhWriter::new(sink, &SkeletonProportions::DEFAULT).unwrap();
-        writer.write_frame(&frame(10, [1.0, 2.0, 3.0])).unwrap();
-        writer.write_frame(&frame(20, [4.0, 5.0, 6.0])).unwrap();
-        writer.write_frame(&frame(50, [7.0, 8.0, 9.0])).unwrap();
+        let proportions = SkeletonProportions::DEFAULT;
+        let mut writer = BvhWriter::new(sink, &proportions).unwrap();
+        writer
+            .write_frame(&rest_frame(10, [1.0, 2.0, 3.0], &proportions))
+            .unwrap();
+        writer
+            .write_frame(&rest_frame(20, [4.0, 5.0, 6.0], &proportions))
+            .unwrap();
+        writer
+            .write_frame(&rest_frame(50, [7.0, 8.0, 9.0], &proportions))
+            .unwrap();
         let sink = writer.finish().unwrap();
         assert_eq!(sink.position(), sink.get_ref().len() as u64);
         let text = str::from_utf8(sink.get_ref()).unwrap();
@@ -296,25 +372,14 @@ mod tests {
 
     #[test]
     fn emits_parent_local_output_rotations_in_zxy_channel_order() {
-        let mut writer =
-            BvhWriter::new(Cursor::new(Vec::new()), &SkeletonProportions::DEFAULT).unwrap();
-        let mut pose = frame(1, [0.0; 3]);
+        let proportions = SkeletonProportions::DEFAULT;
+        let mut pose = rest_frame(1, [0.0; 3], &proportions);
         let root = Rotation::from_euler_zxy(0.2, -0.3, 0.4);
         pose.bones[Bone::Head.index()].output_orientation = root;
         pose.bones[Bone::Neck.index()].output_orientation =
             root * Rotation::from_euler_zxy(-0.5, 0.6, 0.7);
-        writer.write_frame(&pose).unwrap();
-        let bytes = writer.finish().unwrap().into_inner();
-        let text = str::from_utf8(&bytes).unwrap();
-        let mut motion = text.split_once("MOTION\n").unwrap().1.lines();
-        assert_eq!(motion.next(), Some("Frames: 1                  "));
-        assert_eq!(motion.next(), Some("Frame Time: 0.0100   "));
-        let channels: Vec<f32> = motion
-            .next()
-            .unwrap()
-            .split_whitespace()
-            .map(|number| number.parse().unwrap())
-            .collect();
+        let text = write_single_frame(&proportions, &pose);
+        let channels = parse_motion_channels(&text);
         assert_eq!(channels.len(), 186);
         for (actual, expected) in channels[3..9]
             .iter()
@@ -322,5 +387,89 @@ mod tests {
         {
             assert!((actual - expected.to_degrees()).abs() < 1e-4);
         }
+    }
+
+    #[test]
+    fn writes_parent_tail_plus_child_head_offsets_for_hips_fingers_and_toes() {
+        let proportions = SkeletonProportions::DEFAULT;
+        let pose = rest_frame(1, [0.0; 3], &proportions);
+        let text = write_single_frame(&proportions, &pose);
+        let hierarchy = text.split_once("MOTION\n").unwrap().0;
+        let offsets = hierarchy_joint_offsets(hierarchy);
+        assert_eq!(offsets.len(), BONE_COUNT);
+
+        let find_offset = |name: &str| {
+            offsets
+                .iter()
+                .find_map(|(joint, offset)| (joint == name).then_some(*offset))
+                .unwrap()
+        };
+
+        for bone in Bone::ALL {
+            let expected = match bone.parent() {
+                Some(parent) => {
+                    (proportions.tail_offset(parent) + proportions.head_offset(bone).into_space()).0
+                }
+                None => [0.0, 0.0, 0.0],
+            };
+            let actual = find_offset(joint_name(bone));
+            for (a, e) in actual.iter().zip(expected) {
+                assert!((a - e).abs() < 1e-6, "{bone:?}: {actual:?} vs {expected:?}");
+            }
+        }
+
+        // Spot-check hip-to-thigh, hand-to-finger, and foot-to-toe attachment points.
+        let left_hip = find_offset("LEFT_UPPER_LEG");
+        assert!((left_hip[0] - (-0.5 * proportions.hips_width)).abs() < 1e-6);
+        assert!((left_hip[1] - (-proportions.hip)).abs() < 1e-6);
+        assert_ne!(find_offset("LEFT_THUMB_METACARPAL"), [0.0, -proportions.hand, 0.0]);
+        assert_ne!(find_offset("LEFT_BIG_TOE"), [0.0, 0.0, -proportions.foot_length]);
+    }
+
+    #[test]
+    fn emits_zero_neutral_angles_for_all_joints_at_rest_pose() {
+        let proportions = SkeletonProportions::for_eye_height(Metres(1.75));
+        let pose = rest_frame(1, [0.0; 3], &proportions);
+        let text = write_single_frame(&proportions, &pose);
+        let channels = parse_motion_channels(&text);
+        assert_eq!(channels.len(), 3 + BONE_COUNT * 3);
+
+        for (i, angle) in channels[3..].iter().enumerate() {
+            assert!(angle.abs() < 1e-4, "channel {i} non-zero at rest: {angle}");
+        }
+    }
+
+    #[test]
+    fn preserves_upper_legs_twist_in_output_angles() {
+        let proportions = SkeletonProportions::DEFAULT;
+        let writer_probe = BvhWriter::new(Cursor::new(Vec::new()), &proportions).unwrap();
+        let order = writer_probe.order;
+
+        let mut pose = rest_frame(1, [0.0; 3], &proportions);
+        let twist_rad = 0.35_f32;
+        let twist = Rotation::from_axis_angle(Vector::Y, twist_rad);
+        pose.bones[Bone::LeftUpperLeg.index()].output_orientation =
+            twist * orientation_offset(&proportions, Bone::LeftUpperLeg);
+
+        let text = write_single_frame(&proportions, &pose);
+        let channels = parse_motion_channels(&text);
+        let leg_pos = order
+            .iter()
+            .position(|&bone| bone == Bone::LeftUpperLeg)
+            .unwrap();
+        let shin_pos = order
+            .iter()
+            .position(|&bone| bone == Bone::LeftLowerLeg)
+            .unwrap();
+
+        let leg_zxy = &channels[3 + leg_pos * 3..6 + leg_pos * 3];
+        assert!(leg_zxy[0].abs() < 1e-4);
+        assert!(leg_zxy[1].abs() < 1e-4);
+        assert!((leg_zxy[2] - twist_rad.to_degrees()).abs() < 1e-4);
+
+        let shin_zxy = &channels[3 + shin_pos * 3..6 + shin_pos * 3];
+        assert!(shin_zxy[0].abs() < 1e-4);
+        assert!(shin_zxy[1].abs() < 1e-4);
+        assert!((shin_zxy[2] + twist_rad.to_degrees()).abs() < 1e-4);
     }
 }
