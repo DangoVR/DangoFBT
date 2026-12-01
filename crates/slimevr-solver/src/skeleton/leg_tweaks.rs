@@ -298,7 +298,7 @@ impl SkatingCorrection {
                 0.0,
             );
             let distance_multiplier = if distances[side] > 0.0 {
-                (1.0 + average) * (average / distances[side])
+                ((1.0 + average) * (average / distances[side])).min(3.0)
             } else {
                 1.0
             };
@@ -338,6 +338,9 @@ impl SkatingCorrection {
                         contact.unlocking_since = None;
                     }
                 }
+            } else {
+                contact.locking_since = None;
+                contact.unlocking_since = None;
             }
 
             if let Some((start, offset)) = &mut contact.release {
@@ -467,6 +470,72 @@ mod tests {
 
         assert!(without_accel.0[0].locked.is_some());
         assert!(with_accel.0[0].locked.is_none());
+    }
+
+    #[test]
+    fn skating_resets_debounce_timers_after_transient_glitches() {
+        let mut skating = SkatingCorrection::default();
+        let mut inputs = [InputSample::default(); BONE_COUNT];
+        let mut pose = [BoneState::DEFAULT; BONE_COUNT];
+        let [thigh, shin, foot] = LEGS[0];
+        pose[thigh.index()] = BoneState::new(
+            Point::new(0.0, 1.0, 0.0),
+            Point::new(0.0, 0.4, 0.0),
+            Rotation::IDENTITY,
+        );
+        let mut targets = [None; BONE_COUNT];
+
+        // Single near-floor frame at t=0 followed by airborne frames must clear locking_since.
+        pose[shin.index()].tail = Point::new(0.0, 0.02, 0.0);
+        skating.apply(&mut targets, &inputs, &pose, frame(0));
+        pose[shin.index()].tail = Point::new(0.0, 0.20, 0.0);
+        skating.apply(&mut targets, &inputs, &pose, frame(10));
+        // Touching down at t=500ms for one frame must NOT bypass lock_warmup (115ms).
+        pose[shin.index()].tail = Point::new(0.0, 0.02, 0.0);
+        skating.apply(&mut targets, &inputs, &pose, frame(500));
+        assert!(skating.0[0].locked.is_none());
+
+        // Stay grounded past lock_warmup to lock.
+        skating.apply(&mut targets, &inputs, &pose, frame(620));
+        assert!(skating.0[0].locked.is_some());
+
+        // Single accel spike at t=700ms followed by rest must clear unlocking_since.
+        inputs[foot.index()].acceleration = Vector::X.scale(10.0);
+        skating.apply(&mut targets, &inputs, &pose, frame(700));
+        inputs[foot.index()].acceleration = Vector::ZERO;
+        skating.apply(&mut targets, &inputs, &pose, frame(710));
+        // Another single-frame spike at t=1000ms must NOT instantly unlock.
+        inputs[foot.index()].acceleration = Vector::X.scale(10.0);
+        skating.apply(&mut targets, &inputs, &pose, frame(1000));
+        assert!(skating.0[0].locked.is_some());
+    }
+
+    #[test]
+    fn skating_clamps_com_distance_multiplier_when_support_foot_is_under_com() {
+        let mut skating = SkatingCorrection::default();
+        let mut inputs = [InputSample::default(); BONE_COUNT];
+        let mut pose = [BoneState::DEFAULT; BONE_COUNT];
+        for [thigh, _, foot] in LEGS {
+            pose[thigh.index()] = BoneState::new(
+                Point::new(0.0, 1.0, 0.0),
+                Point::new(0.0, 0.4, 0.0),
+                Rotation::IDENTITY,
+            );
+            inputs[foot.index()].acceleration_active = true;
+        }
+        // Left foot directly under COM (x=0.005m), right foot extended far (x=0.50m).
+        pose[LEGS[0][1].index()].tail = Point::new(0.005, 0.02, 0.0);
+        pose[LEGS[1][1].index()].tail = Point::new(0.50, 0.02, 0.0);
+        let mut targets = [None; BONE_COUNT];
+        skating.apply(&mut targets, &inputs, &pose, frame(0));
+        skating.apply(&mut targets, &inputs, &pose, frame(120));
+        assert!(skating.0[0].locked.is_some());
+
+        // A 5.0 m/s^2 lift must unlock the support foot instead of being pinned by an unbounded multiplier.
+        inputs[LEGS[0][2].index()].acceleration = Vector::X.scale(5.0);
+        skating.apply(&mut targets, &inputs, &pose, frame(130));
+        skating.apply(&mut targets, &inputs, &pose, frame(180));
+        assert!(skating.0[0].locked.is_none());
     }
 }
 
