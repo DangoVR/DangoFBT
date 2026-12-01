@@ -80,7 +80,7 @@ export function TrackingSettings(props: SettingsFormProps) {
             label={t("settings-general-fk_settings-enforce_joint_constraints")}
             description={t("settings-general-fk_settings-enforce_joint_constraints-enforce_constraints-description")}
           />
-          <View class={`gap-3 border-t border-border pt-3 pl-4 ${!(form.value("enforceConstraints") ?? true) ? "opacity-50" : ""}`}>
+          <View class={`gap-3 border-t border-border px-4 py-3.5 ${!(form.value("enforceConstraints") ?? true) ? "opacity-50" : ""}`}>
             <View class="flex-row items-start gap-2">
               <IconButton
                 size="sm"
