@@ -37,6 +37,7 @@ use crate::runtime_singleton::try_shared_engine_handle;
 use crate::viewport_presenter::{Generation, ViewportPresenter, preview_target_spec};
 
 const FRAME_INTERVAL: Duration = Duration::from_millis(33);
+const THROTTLED_FRAME_INTERVAL: Duration = Duration::from_millis(250);
 const HEIGHT_REFRESH_INTERVAL: Duration = Duration::from_millis(250);
 const WHEEL_STEP: f32 = 100.0;
 const STANDING_HEIGHT: f32 = SkeletonProportions::DEFAULT_HEIGHT.0 / 0.936;
@@ -327,6 +328,7 @@ struct MacViewportState {
     last_height_refresh: Option<Instant>,
     scene: Scene,
     paused: bool,
+    throttled: bool,
     dirty: bool,
     camera_settling: bool,
     advertised: bool,
@@ -367,6 +369,7 @@ impl MacViewportState {
             last_height_refresh: None,
             scene: Scene::Skeleton,
             paused: false,
+            throttled: false,
             dirty: true,
             camera_settling: false,
             advertised: false,
@@ -524,6 +527,15 @@ impl MacViewportState {
                 }
                 return changed && !paused;
             }
+            "throttled" => {
+                let throttled = value.and_then(Value::as_bool).unwrap_or(false);
+                let changed = std::mem::replace(&mut self.throttled, throttled) != throttled;
+                if changed && !throttled {
+                    self.dirty = true;
+                    return true;
+                }
+                return false;
+            }
             "trackerKey" => {
                 let tracker = text.and_then(parse_tracker_key);
                 if tracker == self.tracker {
@@ -608,6 +620,15 @@ impl MacViewportState {
     }
 
     fn update_frame(&mut self, target: ViewportTargetSpec) -> bool {
+        let now = Instant::now();
+        if self.throttled
+            && !self.dirty
+            && self
+                .last_tick
+                .is_some_and(|last| now.duration_since(last) < THROTTLED_FRAME_INTERVAL)
+        {
+            return false;
+        }
         self.ensure_gpu();
         let id = match self.generation {
             Some(id) if self.presenter.target(id) == Some(&target) => id,
@@ -618,7 +639,6 @@ impl MacViewportState {
                 id
             }
         };
-        let now = Instant::now();
         let elapsed = self
             .last_tick
             .replace(now)

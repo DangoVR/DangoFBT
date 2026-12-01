@@ -40,23 +40,34 @@ export function countConnectedTrackers(store: EngineStore): number {
 }
 
 /**
- * Returns whether the desktop window is currently in the foreground and active
- * (false when unfocused/inactive, minimized to taskbar/Dock, hidden to tray, or
- * moved to background after having entered foreground).
- *
- * Note: Under NSH 0.7.2 `<Window>` scenes on Linux GTK4, the hidden host surface
- * never maps so `lifecycle()` stays `"background"` permanently; passing
- * `sawForegroundLifecycle = false` until `lifecycle()` reports `"active"`/`"inactive"`
- * relies on `WindowRef.state()` on Linux GTK4 while still honoring focus loss,
- * virtual-desktop cloaking, screen-lock, mobile backgrounding, and headless
- * `setLifecycle` transitions.
+ * Returns whether the desktop window surface is currently visible on screen
+ * (false when minimized to taskbar/Dock, hidden to tray, or moved to background
+ * after having entered foreground). Unfocused windows stay mounted so side-monitor
+ * previews remain visible, and throttle their redraw rate via `isWindowForeground`.
  */
 export function isWindowSurfaceVisible(
   state: { readonly visible: boolean; readonly minimized: boolean; readonly focused?: boolean } | null | undefined,
   appLifecycle: "active" | "inactive" | "background" = "active",
   sawForegroundLifecycle = true,
 ): boolean {
-  if (state && (!state.visible || state.minimized || state.focused === false)) return false;
+  if (state && (!state.visible || state.minimized)) return false;
+  if (appLifecycle === "background" && sawForegroundLifecycle) return false;
+  return true;
+}
+
+/**
+ * Returns whether the desktop window is actively in the foreground (visible,
+ * not minimized, focused, and active). When false while `isWindowSurfaceVisible`
+ * is still true, viewports stay mounted at a reduced refresh rate and overview
+ * polling drops to background cadence.
+ */
+export function isWindowForeground(
+  state: { readonly visible: boolean; readonly minimized: boolean; readonly focused?: boolean } | null | undefined,
+  appLifecycle: "active" | "inactive" | "background" = "active",
+  sawForegroundLifecycle = true,
+): boolean {
+  if (!isWindowSurfaceVisible(state, appLifecycle, sawForegroundLifecycle)) return false;
+  if (state?.focused === false) return false;
   if (appLifecycle !== "active" && sawForegroundLifecycle) return false;
   return true;
 }

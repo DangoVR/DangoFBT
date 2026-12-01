@@ -20,7 +20,7 @@ import {
   type UiLocaleSpan,
   type UiState,
 } from "./src/store";
-import { createAudioController, createResetFeedbackObserver, isWindowSurfaceVisible, readStartOnBoot, setupDesktopIntegrations, syncStartOnBoot, type SlimeAudioController } from "./src/desktop";
+import { createAudioController, createResetFeedbackObserver, isWindowForeground, isWindowSurfaceVisible, readStartOnBoot, setupDesktopIntegrations, syncStartOnBoot, type SlimeAudioController } from "./src/desktop";
 import { MainLayout } from "./src/pages/shell";
 import { HomePage, parseHomeTableColumnOrder, parseHomeTableColumnWidths, serializeHomeTableColumnOrder, serializeHomeTableColumnWidths, type PendingWifiDevice, type TrackerDetailsLookup, type WifiDeviceDecision } from "./src/pages/home";
 import { VrModePage } from "./src/pages/vr-mode";
@@ -62,6 +62,7 @@ export const Viewport3D = nativeComponent<
     trackerKey?: string;
     imuModel?: "OfficialTracker" | "Extension" | "Butterfly" | "auto";
     paused?: boolean;
+  throttled?: boolean;
   },
   {
     availability: { backend: "gpu" | "projected-fallback" };
@@ -285,9 +286,15 @@ export function App(props: AppProps) {
     if (lc !== "background") sawForegroundLifecycle = true;
     return isWindowSurfaceVisible(mainWindow?.state(), lc, sawForegroundLifecycle);
   });
+  const windowForeground = computed(() => {
+    if (props.windowVisible) return props.windowVisible();
+    const lc = lifecycle();
+    if (lc !== "background") sawForegroundLifecycle = true;
+    return isWindowForeground(mainWindow?.state(), lc, sawForegroundLifecycle);
+  });
   if (activeBridge.setWindowVisible) {
     effect(() => {
-      activeBridge.setWindowVisible!(windowVisible());
+      activeBridge.setWindowVisible!(windowForeground());
     });
   }
 
@@ -727,6 +734,7 @@ export function App(props: AppProps) {
             scene="skeleton"
             styleMode={settings?.values?.()?.skeletonMesh === false ? "lines" : "mesh"}
             cameraPreset={preset}
+            throttled={!windowForeground()}
           />
         );
       }}
@@ -1109,6 +1117,7 @@ export function App(props: AppProps) {
                 class="h-52 w-full"
                 scene="imu"
                 trackerKey={`${tracker.slot}:${tracker.generation}`}
+                throttled={!windowForeground()}
               />
             </If>
           )}
@@ -1143,7 +1152,7 @@ export function App(props: AppProps) {
           <HomePage
             store={store}
             router={router}
-            motionActive={() => windowVisible()}
+            motionActive={() => windowForeground()}
             defaultLayout={() => settings?.values?.()?.homeLayout}
             onLayoutChange={settings?.set
               ? (layout) => { void settings.set!("homeLayout", layout, store.profileEpoch()); }

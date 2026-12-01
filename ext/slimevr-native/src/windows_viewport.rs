@@ -68,6 +68,7 @@ use crate::viewport_presenter::{
 };
 
 const WATCH_INTERVAL: Duration = Duration::from_millis(33);
+const THROTTLED_WATCH_INTERVAL: Duration = Duration::from_millis(250);
 const WHEEL_STEP: f32 = 100.0;
 const STANDING_HEIGHT: f32 = SkeletonProportions::DEFAULT_HEIGHT.0 / 0.936;
 const SHARED_SLOTS: usize = 3;
@@ -108,6 +109,7 @@ impl Default for DrawnWatchState {
 struct TickerShared {
     stop: AtomicBool,
     paused: AtomicBool,
+    throttled: AtomicBool,
     pending_readback: AtomicBool,
     redraw_in_flight: AtomicBool,
     drawn: Mutex<DrawnWatchState>,
@@ -118,6 +120,7 @@ impl Default for TickerShared {
         Self {
             stop: AtomicBool::new(false),
             paused: AtomicBool::new(false),
+            throttled: AtomicBool::new(false),
             pending_readback: AtomicBool::new(false),
             redraw_in_flight: AtomicBool::new(false),
             drawn: Mutex::new(DrawnWatchState::default()),
@@ -436,7 +439,12 @@ impl WinViewportComponent {
             .name("slimevr-viewport-watch".into())
             .spawn(move || {
                 loop {
-                    std::thread::sleep(WATCH_INTERVAL);
+                    let interval = if watch_shared.throttled.load(Ordering::Relaxed) {
+                        THROTTLED_WATCH_INTERVAL
+                    } else {
+                        WATCH_INTERVAL
+                    };
+                    std::thread::sleep(interval);
                     if watch_shared.stop.load(Ordering::Relaxed) {
                         break;
                     }
@@ -962,6 +970,7 @@ struct WinViewportState {
     standing_height: f32,
     scene: Scene,
     paused: bool,
+    throttled: bool,
     dirty: bool,
     camera_settling: bool,
     advertised: bool,
@@ -1008,6 +1017,7 @@ impl WinViewportState {
             standing_height,
             scene: Scene::Skeleton,
             paused: false,
+            throttled: false,
             dirty: true,
             camera_settling: false,
             advertised: false,
@@ -1135,6 +1145,16 @@ impl WinViewportState {
                     self.dirty = true;
                 }
                 return changed && !paused;
+            }
+            "throttled" => {
+                let throttled = value.and_then(Value::as_bool).unwrap_or(false);
+                let changed = std::mem::replace(&mut self.throttled, throttled) != throttled;
+                self.ticker.throttled.store(throttled, Ordering::Relaxed);
+                if changed && !throttled {
+                    self.dirty = true;
+                    return true;
+                }
+                return false;
             }
             "trackerKey" => {
                 let tracker = text.and_then(parse_tracker_key);

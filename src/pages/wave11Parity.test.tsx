@@ -7,7 +7,7 @@ import {
   type OverviewDelta,
   type SlimeNativeBridge,
 } from "../store";
-import { isWindowSurfaceVisible } from "../desktop";
+import { isWindowForeground, isWindowSurfaceVisible } from "../desktop";
 import { roundBoneOffset } from "./tracker/TrackerDetailPage";
 import { readChecklist, setSessionMute } from "./checklist/checklist";
 import { formatTrackerVector } from "./home/TrackerCard";
@@ -258,14 +258,18 @@ test("window surface visibility and motion glow tracker suspend cleanly when unf
   expect(isWindowSurfaceVisible(null, "active")).toBe(true);
   expect(isWindowSurfaceVisible({ visible: true, minimized: false }, "active")).toBe(true);
   expect(isWindowSurfaceVisible({ visible: true, minimized: false, focused: true }, "active")).toBe(true);
-  // Unfocused / inactive window suspends rendering and throttles polling.
-  expect(isWindowSurfaceVisible({ visible: true, minimized: false, focused: false }, "active")).toBe(false);
-  expect(isWindowSurfaceVisible({ visible: true, minimized: false }, "inactive", true)).toBe(false);
+  // Unfocused / inactive window stays mounted (visible) while foreground throttling engages.
+  expect(isWindowSurfaceVisible({ visible: true, minimized: false, focused: false }, "active")).toBe(true);
+  expect(isWindowSurfaceVisible({ visible: true, minimized: false }, "inactive", true)).toBe(true);
+  expect(isWindowForeground({ visible: true, minimized: false, focused: true }, "active")).toBe(true);
+  expect(isWindowForeground({ visible: true, minimized: false, focused: false }, "active")).toBe(false);
+  expect(isWindowForeground({ visible: true, minimized: false }, "inactive", true)).toBe(false);
   // Linux GTK4 <Window> v2 keeps host lifecycle at "background" while WindowRef.state() tracks real visibility/focus.
   expect(isWindowSurfaceVisible(null, "background", false)).toBe(true);
   expect(isWindowSurfaceVisible({ visible: true, minimized: false }, "background", false)).toBe(true);
   expect(isWindowSurfaceVisible({ visible: true, minimized: false, focused: true }, "background", false)).toBe(true);
-  expect(isWindowSurfaceVisible({ visible: true, minimized: false, focused: false }, "background", false)).toBe(false);
+  expect(isWindowSurfaceVisible({ visible: true, minimized: false, focused: false }, "background", false)).toBe(true);
+  expect(isWindowForeground({ visible: true, minimized: false, focused: false }, "background", false)).toBe(false);
   expect(isWindowSurfaceVisible({ visible: false, minimized: true }, "background", false)).toBe(false);
   expect(isWindowSurfaceVisible({ visible: false, minimized: false }, "background", false)).toBe(false);
   // Minimized to taskbar or hidden to tray unmounts viewport & throttles background polling.

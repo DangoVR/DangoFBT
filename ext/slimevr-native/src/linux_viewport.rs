@@ -35,6 +35,7 @@ use crate::runtime_singleton::try_shared_engine_handle;
 use crate::viewport_presenter::{Generation, ViewportPresenter, preview_target_spec};
 
 const FRAME_INTERVAL: Duration = Duration::from_millis(33);
+const THROTTLED_FRAME_INTERVAL: Duration = Duration::from_millis(250);
 const HEIGHT_REFRESH_INTERVAL: Duration = Duration::from_millis(250);
 const WHEEL_STEP: f32 = 100.0;
 const KEY_STEP: f32 = 12.0;
@@ -252,6 +253,13 @@ impl NativeComponent for SlimeViewportComponent {
                     state.dirty = true;
                 }
             }
+            "throttled" => {
+                let throttled = value.and_then(Value::as_bool).unwrap_or(false);
+                let changed = std::mem::replace(&mut state.throttled, throttled) != throttled;
+                if changed && !throttled {
+                    state.dirty = true;
+                }
+            }
             "trackerKey" => {
                 let tracker = text.and_then(parse_tracker_key);
                 if tracker != state.tracker {
@@ -442,6 +450,7 @@ struct ViewportState {
     scene: Scene,
     mapped: bool,
     paused: bool,
+    throttled: bool,
     dirty: bool,
     advertised: bool,
     timer: Option<glib::SourceId>,
@@ -483,6 +492,7 @@ impl ViewportState {
             scene: Scene::Skeleton,
             mapped: false,
             paused: false,
+            throttled: false,
             dirty: true,
             advertised: false,
             timer: None,
@@ -645,6 +655,14 @@ impl ViewportState {
         target: ViewportTargetSpec,
         now: Instant,
     ) -> Option<gtk::gdk::MemoryTexture> {
+        if self.throttled
+            && !self.dirty
+            && self
+                .last_tick
+                .is_some_and(|last| now.duration_since(last) < THROTTLED_FRAME_INTERVAL)
+        {
+            return None;
+        }
         self.ensure_gpu();
         let id = match self.generation {
             Some(id) if self.presenter.target(id) == Some(&target) => id,

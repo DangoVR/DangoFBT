@@ -289,14 +289,18 @@ impl SkatingCorrection {
             let contact = &mut self.0[side];
             let position = positions[side];
             let thigh = &bones[thigh.index()];
+            let shin_bone = &bones[shin.index()];
+            let thigh_y = (thigh.tail - thigh.head).normalize_or_zero().0[1];
+            let shin_y = (shin_bone.tail - shin_bone.head).normalize_or_zero().0[1];
+            if thigh_y > -0.4 && shin_y > -0.4 {
+                contact.locked = None;
+                contact.locking_since = None;
+                contact.unlocking_since = None;
+                contact.release = None;
+                continue;
+            }
             let foot_index = foot.index();
-            let lift = remap(
-                (thigh.tail - thigh.head).normalize_or_zero().0[1],
-                -0.85,
-                0.4,
-                1.0,
-                0.0,
-            );
+            let lift = remap(thigh_y, -0.85, 0.4, 1.0, 0.0);
             let distance_multiplier = if distances[side] > 0.0 {
                 ((1.0 + average) * (average / distances[side])).min(3.0)
             } else {
@@ -443,6 +447,30 @@ mod tests {
         targets[i] = None;
         skating.apply(&mut targets, &inputs, &pose, frame(224));
         assert!(targets[i].expect("release still smoothing").0[0] > 0.0);
+    }
+
+    #[test]
+    fn skating_does_not_lock_when_lying_flat() {
+        let mut skating = SkatingCorrection::default();
+        let inputs = [InputSample::default(); BONE_COUNT];
+        let mut pose = [BoneState::DEFAULT; BONE_COUNT];
+        let [thigh, shin, _] = LEGS[0];
+        // Lying flat: both thigh and shin lie horizontally along -Z near floor.
+        pose[thigh.index()] = BoneState::new(
+            Point::new(0.0, 0.05, 0.0),
+            Point::new(0.0, 0.04, -0.42),
+            Rotation::IDENTITY,
+        );
+        pose[shin.index()] = BoneState::new(
+            Point::new(0.0, 0.04, -0.42),
+            Point::new(0.0, 0.02, -0.82),
+            Rotation::IDENTITY,
+        );
+        let mut targets = [None; BONE_COUNT];
+        for time in [0, 100, 250] {
+            skating.apply(&mut targets, &inputs, &pose, frame(time));
+            assert_eq!(targets[shin.index()], None);
+        }
     }
 
     #[test]
