@@ -33,6 +33,16 @@ const SPINE: [Bone; 7] = [
     Bone::Hip,
 ];
 
+/// Joint range-of-motion constraint profile used when `enforce_constraints` is enabled.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum JointConstraintMode {
+    /// Decoupled anatomical limits (AAOS / Norkin & White ROM + VR margins) and post-IK ankle re-constraint.
+    #[default]
+    Anatomical,
+    /// Upstream `SlimeVR-Server-rewrite` constraint cones (with the finger radian typo fixed).
+    Classic,
+}
+
 /// Tuning for input resampling and optional pose processors, with server defaults.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SkeletonOptions {
@@ -43,6 +53,7 @@ pub struct SkeletonOptions {
     pub mocap_mode: bool,
     pub use_tracker_positions: bool,
     pub enforce_constraints: bool,
+    pub constraint_mode: JointConstraintMode,
     pub smoothing_strength: f32,
     pub prediction_strength: f32,
     pub spine_curvature: f32,
@@ -61,6 +72,7 @@ impl Default for SkeletonOptions {
             mocap_mode: false,
             use_tracker_positions: true,
             enforce_constraints: true,
+            constraint_mode: JointConstraintMode::Anatomical,
             smoothing_strength: 0.15,
             prediction_strength: 0.25,
             spine_curvature: 0.75,
@@ -289,7 +301,19 @@ impl SkeletonSolver {
                 &targets,
                 root,
                 self.options.enforce_constraints,
+                self.options.constraint_mode,
             );
+            if self.options.enforce_constraints
+                && self.options.constraint_mode == JointConstraintMode::Anatomical
+            {
+                kinematics::constrain_feet(
+                    &mut self.published,
+                    &self.geometry,
+                    &mut samples,
+                    root,
+                    self.options.constraint_mode,
+                );
+            }
             if self.paused {
                 self.frozen_body = Some(std::array::from_fn(|i| {
                     samples[PAUSED_BODY_START + i].rotation

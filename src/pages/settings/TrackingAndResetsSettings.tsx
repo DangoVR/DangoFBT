@@ -80,6 +80,39 @@ export function TrackingSettings(props: SettingsFormProps) {
             label={t("settings-general-fk_settings-enforce_joint_constraints")}
             description={t("settings-general-fk_settings-enforce_joint_constraints-enforce_constraints-description")}
           />
+          <View class={`gap-3 border-t border-border pt-3 pl-4 ${!(form.value("enforceConstraints") ?? true) ? "opacity-50" : ""}`}>
+            <View class="flex-row items-start gap-2">
+              <IconButton
+                size="sm"
+                icon="rotate-ccw"
+                disabled={!(form.value("enforceConstraints") ?? true) || (form.value("constraintMode") ?? "anatomical") === "anatomical" || form.disabled("constraintMode")}
+                class={(form.value("enforceConstraints") ?? true) && (form.value("constraintMode") ?? "anatomical") !== "anatomical" ? "opacity-90" : "opacity-25"}
+                accessibilityLabel={form.resetLabel()}
+                tooltip={<Tooltip label={form.resetLabel()} />}
+                onPress={() => form.set("constraintMode", "anatomical")}
+              />
+              <View class="min-w-0 flex-1 gap-0.5">
+                <Text class="text-(length:--type-sm) font-semibold text-foreground">{t("settings-general-fk_settings-constraint_mode")}</Text>
+                <Text class="text-(length:--type-xs) text-muted-foreground">{t("settings-general-fk_settings-constraint_mode-description")}</Text>
+              </View>
+            </View>
+            <View class="flex-row flex-wrap gap-3 pl-9">
+              <RadioCard
+                title={t("settings-general-fk_settings-constraint_mode-anatomical")}
+                description={t("settings-general-fk_settings-constraint_mode-anatomical-description")}
+                selected={(form.value("constraintMode") ?? "anatomical") === "anatomical"}
+                disabled={!(form.value("enforceConstraints") ?? true) || form.disabled("constraintMode")}
+                onSelect={() => form.set("constraintMode", "anatomical")}
+              />
+              <RadioCard
+                title={t("settings-general-fk_settings-constraint_mode-classic")}
+                description={t("settings-general-fk_settings-constraint_mode-classic-description")}
+                selected={(form.value("constraintMode") ?? "anatomical") === "classic"}
+                disabled={!(form.value("enforceConstraints") ?? true) || form.disabled("constraintMode")}
+                onSelect={() => form.set("constraintMode", "classic")}
+              />
+            </View>
+          </View>
         </SettingsGroup>
         <SettingsGroup
           title={t("settings-general-fk_settings-skeleton_settings-ratios")}

@@ -1434,6 +1434,12 @@ settings-general-step_mounting_algorithm-enhanced = Improved (Velocity + Adaptiv
 settings-general-step_mounting_algorithm-enhanced-description = Uses a 600 ms pre-roll buffer and velocity-domain alignment, and prompts for another step or step-back if confidence is low.
 settings-general-step_mounting_algorithm-classic = Classic
 settings-general-step_mounting_algorithm-classic-description = Matches upstream SlimeVR: double-integrates acceleration over a 3 s minimum window and compares endpoint displacement.
+settings-general-fk_settings-constraint_mode = Joint constraint profile
+settings-general-fk_settings-constraint_mode-description = Choose between decoupled anatomical limits and upstream SlimeVR constraint cones for A/B comparison.
+settings-general-fk_settings-constraint_mode-anatomical = Improved (Anatomical)
+settings-general-fk_settings-constraint_mode-anatomical-description = Decouples ankle yaw (±18°) from inversion/eversion, couples knee twist to flexion, separates elbow sideways bend from forearm rotation, and re-constrains feet after IK.
+settings-general-fk_settings-constraint_mode-classic = Classic
+settings-general-fk_settings-constraint_mode-classic-description = Matches upstream SlimeVR constraint cones (55° ankle cone, 65° knee cone, no post-IK ankle re-constraint).
 
 ## Tracker manual mounting setup
 onboarding-manual_mounting = Manual Mounting

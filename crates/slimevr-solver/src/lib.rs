@@ -18,7 +18,7 @@ pub use resets::{
     ArmsMountingPose, ResetAvailability, ResetLifecycle, ResetOptions, ResetTracker, ResetsManager,
     TrackerCalibration, YawResetSmoothing,
 };
-pub use skeleton::{SkeletonOptions, SkeletonSolver};
+pub use skeleton::{JointConstraintMode, SkeletonOptions, SkeletonSolver};
 pub use stay_aligned::{
     RelaxedPose, RelaxedPoses, StayAlignedTrackerState, YawMotion, YawNeighbor, YawObservation,
 };

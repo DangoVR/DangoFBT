@@ -7,8 +7,9 @@ use slimevr_domain::{
     Vector,
 };
 use slimevr_solver::{
-    ArmsMountingPose, HeightCalibrationStatus, ResetAvailability, ResetLifecycle, ResetOptions,
-    ResetTracker, SkeletonOptions, SkeletonSolver, StepMountingAlgorithm,
+    ArmsMountingPose, HeightCalibrationStatus, JointConstraintMode, ResetAvailability,
+    ResetLifecycle, ResetOptions, ResetTracker, SkeletonOptions, SkeletonSolver,
+    StepMountingAlgorithm,
 };
 use slimevr_state::{
     ChecklistStep, MountingMethod, PersistentSnapshot, SettingsProfile, TrackingChecklist,
@@ -668,6 +669,11 @@ impl World {
             mocap_mode: settings.skeleton_toggle("mocapMode"),
             use_tracker_positions: settings.skeleton_toggle("useTrackerPositions"),
             enforce_constraints: settings.skeleton_toggle("enforceConstraints"),
+            constraint_mode: if settings.constraint_mode().eq_ignore_ascii_case("classic") {
+                JointConstraintMode::Classic
+            } else {
+                JointConstraintMode::Anatomical
+            },
             smoothing_strength: settings.skeleton_ratio("smoothingStrength"),
             prediction_strength: settings.skeleton_ratio("predictionStrength"),
             spine_curvature: settings.skeleton_ratio("spineCurvature"),

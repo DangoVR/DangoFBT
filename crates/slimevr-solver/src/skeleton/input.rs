@@ -211,7 +211,7 @@ pub(super) fn impute(inputs: &mut [InputSample; BONE_COUNT], options: &SkeletonO
     impute_fingers(inputs);
     impute_toes(inputs);
     if options.enforce_constraints {
-        super::kinematics::constrain_observations(inputs);
+        super::kinematics::constrain_observations(inputs, options.constraint_mode);
     }
 }
 
@@ -679,10 +679,22 @@ mod tests {
         };
         let motion = yaw(0.1);
         input.set_rotation(pose_time(0), Orientation::IDENTITY);
-        input.resample(pose_time(0), 0.0, Bone::Hip, Orientation::IDENTITY, &options);
+        input.resample(
+            pose_time(0),
+            0.0,
+            Bone::Hip,
+            Orientation::IDENTITY,
+            &options,
+        );
 
         input.set_rotation(pose_time(10), motion);
-        input.resample(pose_time(10), 0.0, Bone::Hip, Orientation::IDENTITY, &options);
+        input.resample(
+            pose_time(10),
+            0.0,
+            Bone::Hip,
+            Orientation::IDENTITY,
+            &options,
+        );
 
         let third = pose_time(10 + second_gap_ms);
         input.set_rotation(third, motion);

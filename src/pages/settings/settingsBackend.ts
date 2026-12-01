@@ -13,6 +13,7 @@ export interface SettingValues {
   useTrackerPositions: boolean;
   mocapMode: boolean;
   enforceConstraints: boolean;
+  constraintMode: "anatomical" | "classic";
   imputeSpineFromUpperToLower: number;
   spineCurvature: number;
   interpolateUpperLegsTwistWithLowerLegs: number;

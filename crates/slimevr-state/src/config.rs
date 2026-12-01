@@ -343,7 +343,8 @@ const SETTINGS_DEFAULTS: &str = r#"{
     ],
     "skeletonConfig": {
         "toggles":{"floorClip":true,"skatingCorrection":true,"toeSnap":true,"footPlant":true,"mocapMode":false,"useTrackerPositions":true,"enforceConstraints":true},
-        "ratios":{"smoothingStrength":0.15,"predictionStrength":0.25,"spineCurvature":0.75,"imputeSpineFromUpperToLower":0.5,"interpolateUpperLegsTwistWithLowerLegs":0.85,"skatingCorrectionStrength":0.5}
+        "ratios":{"smoothingStrength":0.15,"predictionStrength":0.25,"spineCurvature":0.75,"imputeSpineFromUpperToLower":0.5,"interpolateUpperLegsTwistWithLowerLegs":0.85,"skatingCorrectionStrength":0.5},
+        "constraintMode":"ANATOMICAL"
     },
     "vrcOscConfig": {"enabled":false,"useManualNetwork":false,"portIn":9001,"portOut":9000,"address":"127.0.0.1"},
     "vmcConfig": {"enabled":false,"portIn":39540,"portOut":39539,"address":"127.0.0.1","mirrorTracking":false,"anchorAtHips":true,"vrmJson":null},
@@ -479,6 +480,11 @@ const UI_FIELDS: &[(&str, &str, UiField)] = {
             "enforceConstraints",
             "skeletonConfig.toggles.enforceConstraints",
             Flag,
+        ),
+        (
+            "constraintMode",
+            "skeletonConfig.constraintMode",
+            Choice(&["anatomical", "classic"]),
         ),
         (
             "imputeSpineFromUpperToLower",
@@ -941,6 +947,12 @@ impl SettingsProfile {
         self.field("resetsConfig", "stepMountingAlgorithm")
             .as_str()
             .unwrap_or("ENHANCED")
+    }
+
+    pub fn constraint_mode(&self) -> &str {
+        self.field("skeletonConfig", "constraintMode")
+            .as_str()
+            .unwrap_or("ANATOMICAL")
     }
 
     /// Persistent names, including any written by a newer server.
