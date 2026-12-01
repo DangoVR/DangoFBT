@@ -655,3 +655,47 @@ test("Setup Wizard hides shell chrome and occupies the full window width", async
   expect(stepper!.x).toBe(0);
   expect(stepper!.width).toBe(1280);
 });
+
+test("StepMountingProgressModal auto-closes on Done and suppresses stale errors from the step page", async () => {
+  const app = await open("../test/fixtures/stepMountingModal.tsx", { width: 960, height: 640, platform: "linux" });
+  await app.waitFor("id:set-waiting");
+  expect(app.shows("step_mounting-title")).toBe(false);
+
+  // Running phases open the modal and show progress instructions.
+  await app.press("id:set-waiting");
+  await app.waitFor("step_mounting-instructions-WAITING_FOR_MOVEMENT");
+  await app.press("id:set-recording");
+  await app.waitFor("step_mounting-instructions-RECORDING");
+  await app.press("id:set-processing");
+  await app.waitFor("step_mounting-instructions-PROCESSING");
+
+  // Completing step mounting automatically closes the modal without manual dismissal.
+  await app.press("id:set-done");
+  expect(app.shows("step_mounting-title")).toBe(false);
+
+  // Errors keep the modal open with Close and Retry; closing dismisses until a new run starts.
+  await app.press("id:set-waiting");
+  await app.waitFor("step_mounting-instructions-WAITING_FOR_MOVEMENT");
+  await app.press("id:set-error");
+  await app.waitFor("step_mounting-status-ERROR_TIMEOUT");
+  expect(app.shows("step_mounting-retry")).toBe(true);
+  await app.press("step_mounting-close");
+  expect(app.shows("step_mounting-title")).toBe(false);
+
+  // Starting a fresh run after dismissal opens the modal again; Cancel closes it.
+  await app.press("id:set-waiting");
+  await app.waitFor("step_mounting-instructions-WAITING_FOR_MOVEMENT");
+  await app.press("step_mounting-cancel");
+  expect(app.shows("step_mounting-title")).toBe(false);
+
+  // Errors encountered while suppressed (on /onboarding/mounting/step) do not pop up on leave.
+  await app.press("id:suppress-on");
+  await app.press("id:set-error");
+  expect(app.shows("step_mounting-title")).toBe(false);
+  await app.press("id:suppress-off");
+  expect(app.shows("step_mounting-title")).toBe(false);
+
+  // A subsequent run after unsuppressing still opens normally.
+  await app.press("id:set-waiting");
+  await app.waitFor("step_mounting-instructions-WAITING_FOR_MOVEMENT");
+});

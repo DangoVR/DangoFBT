@@ -1013,7 +1013,8 @@ export function App(props: AppProps) {
       </MainLayout>
       <StepMountingProgressModal
         t={store.t}
-        state={currentRoute() === "/onboarding/mounting/step" ? null : (proportions?.stepMounting() ?? null)}
+        state={proportions?.stepMounting() ?? null}
+        suppressed={currentRoute() === "/onboarding/mounting/step"}
         onCancel={proportions?.onCancelStepMounting}
         onRetry={async () => {
           await store.requestReset({ kind: "MountingStep" });

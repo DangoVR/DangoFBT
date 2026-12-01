@@ -260,7 +260,7 @@ function ResetStrip(props: Pick<HomePageProps, "store" | "router" | "resetMounti
       } else {
         await props.store.requestReset({ kind });
       }
-      markFinished(kind);
+      if (kind !== "MountingStep") markFinished(kind);
     } catch (cause) {
       error.set(formatResetError(kind, cause));
     } finally {

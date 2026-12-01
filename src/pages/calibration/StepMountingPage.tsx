@@ -126,8 +126,9 @@ export function StepMountingPage(props: StepMountingPageProps) {
 
 export interface StepMountingProgressModalProps {
   t: Translate;
-  /** Mount at the app shell; set this to null when the route already shows this run inline. */
+  /** Mount at the app shell; set `suppressed` while the active route already shows this run inline. */
   state?: StepMountingState | null;
+  suppressed?: boolean;
   onCancel?: () => void | Promise<void>;
   onRetry?: () => void | Promise<void>;
 }
@@ -140,12 +141,21 @@ export function StepMountingProgressModal(props: StepMountingProgressModalProps)
   const running = computed(() => isRunning(props.state?.status));
   const dismissible = () => !running() || !props.onCancel;
   const outcome = () => props.state ? `${props.state.attemptId ?? ""}:${running() ? "running" : props.state.status}` : null;
-  const open = () => props.state != null && props.state.status !== "None" && props.state.status !== "Canceled" && outcome() !== dismissed();
+  const open = () =>
+    !props.suppressed
+    && props.state != null
+    && props.state.status !== "None"
+    && props.state.status !== "Canceled"
+    && props.state.status !== "Done"
+    && outcome() !== dismissed();
 
   effect(() => {
     const state = props.state;
+    const currentOutcome = outcome();
     const runKey = state && isRunning(state.status) ? `${state.attemptId ?? ""}` : null;
-    if (runKey !== null && runKey !== lastRunKey) {
+    if (props.suppressed) {
+      if (currentOutcome !== null) dismissed.set(currentOutcome);
+    } else if (runKey !== null && runKey !== lastRunKey) {
       dismissed.set(null);
     }
     lastRunKey = runKey;
