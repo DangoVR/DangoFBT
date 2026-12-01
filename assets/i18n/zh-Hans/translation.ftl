@@ -2124,6 +2124,12 @@ step_mounting-cancel = 取消
 step_mounting-close = 关闭
 step_mounting-next = 下一步
 step_mounting-retry = 重试
+settings-general-step_mounting_algorithm = 跨步校准算法
+settings-general-step_mounting_algorithm-description = 选择跨步佩戴校准根据跨步动作估计追踪器朝向的算法，便于对比测试。
+settings-general-step_mounting_algorithm-enhanced = 改进版（速度域 + 自适应）
+settings-general-step_mounting_algorithm-enhanced-description = 使用 600 ms 前置缓冲与速度域轨迹对齐，置信度不足时自动提示再走一步或退回原位。
+settings-general-step_mounting_algorithm-classic = 经典
+settings-general-step_mounting_algorithm-classic-description = 与上游 SlimeVR 一致：在至少 3 秒窗口内二次积分加速度并比对起止位移向量。
 
 onboarding-manual_mounting-automatic-title = 自动校准方向
 onboarding-manual_mounting-automatic-description = 这些追踪器已通过佩戴校准设定方向。选择其中一项即可手动调整其朝向。

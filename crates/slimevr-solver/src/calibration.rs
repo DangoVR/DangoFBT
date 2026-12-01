@@ -163,6 +163,16 @@ impl HeightCalibration {
     }
 }
 
+/// Algorithm used by Step Mounting calibration.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum StepMountingAlgorithm {
+    /// Pre-roll + velocity-domain 2D Procrustes alignment with adaptive second-step prompting.
+    #[default]
+    Enhanced,
+    /// Upstream endpoint double-integrated displacement over a fixed >= 3 s recording window.
+    Classic,
+}
+
 /// Step Mounting state as shown to the user.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum StepMountingStatus {
@@ -337,6 +347,8 @@ impl Movement {
 const PRE_ROLL: Duration = Duration::from_millis(600);
 const WAIT_TIMEOUT: Duration = Duration::from_secs(10);
 const RECORD_TIMEOUT: Duration = Duration::from_secs(12);
+const CLASSIC_RECORD_TIMEOUT: Duration = Duration::from_secs(8);
+const CLASSIC_MIN_DURATION: Duration = Duration::from_secs(3);
 const MIN_SEGMENT_DURATION: Duration = Duration::from_secs(1);
 const REST_SETTLE_DURATION: Duration = Duration::from_millis(400);
 const HEAD_VEL_HALF_WINDOW: Duration = Duration::from_millis(60);
@@ -493,6 +505,7 @@ fn segment_head_path_xz(samples: &[HeadSample]) -> f32 {
 /// Sans-I/O Step Mounting session with fixed per-bone storage.
 #[derive(Debug)]
 pub struct StepMounting {
+    algorithm: StepMountingAlgorithm,
     status: StepMountingStatus,
     phase_started: MonoTime,
     recording_started: Option<MonoTime>,
@@ -511,6 +524,7 @@ pub struct StepMounting {
 impl Default for StepMounting {
     fn default() -> Self {
         Self {
+            algorithm: StepMountingAlgorithm::Enhanced,
             status: StepMountingStatus::None,
             phase_started: MonoTime::ZERO,
             recording_started: None,
@@ -529,9 +543,15 @@ impl Default for StepMounting {
 }
 
 impl StepMounting {
-    /// Starts a new session and waits for movement of an IMU-only tracker.
+    /// Starts a new session with the default enhanced algorithm.
     pub fn start(&mut self, at: MonoTime) {
+        self.start_with_algorithm(at, StepMountingAlgorithm::Enhanced);
+    }
+
+    /// Starts a new session with the requested algorithm and waits for movement.
+    pub fn start_with_algorithm(&mut self, at: MonoTime, algorithm: StepMountingAlgorithm) {
         *self = Self {
+            algorithm,
             status: StepMountingStatus::WaitingForMovement,
             phase_started: at,
             ..Self::default()
@@ -581,6 +601,12 @@ impl StepMounting {
                 _ => {}
             }
             self.advance(sample.at);
+            if self.algorithm == StepMountingAlgorithm::Classic
+                && self.status == StepMountingStatus::Recording
+                && self.tracker_samples[index].is_empty()
+            {
+                self.tracker_samples[index].push(sample);
+            }
         }
     }
 
@@ -592,14 +618,22 @@ impl StepMounting {
         self.rest_since = None;
 
         self.head_samples.clear();
-        self.head_samples.extend(self.head_preroll.drain(..));
+        if self.algorithm == StepMountingAlgorithm::Enhanced {
+            self.head_samples.extend(self.head_preroll.drain(..));
+        } else {
+            self.head_preroll.clear();
+        }
         for (dst, src) in self
             .tracker_samples
             .iter_mut()
             .zip(self.accel_preroll.iter_mut())
         {
             dst.clear();
-            dst.extend(src.drain(..));
+            if self.algorithm == StepMountingAlgorithm::Enhanced {
+                dst.extend(src.drain(..));
+            } else {
+                src.clear();
+            }
         }
     }
 
@@ -627,6 +661,18 @@ impl StepMounting {
                 }
             }
             Recording => {
+                if self.algorithm == StepMountingAlgorithm::Classic {
+                    let elapsed = at.checked_since(self.phase_started).unwrap_or_default();
+                    if elapsed >= CLASSIC_RECORD_TIMEOUT {
+                        self.status = ErrorTimeout;
+                    } else if elapsed >= CLASSIC_MIN_DURATION
+                        && self.motion() < END_MOTION_THRESHOLD
+                    {
+                        self.status = Processing;
+                        self.finish_classic();
+                    }
+                    return;
+                }
                 let total_elapsed = self
                     .recording_started
                     .and_then(|start| at.checked_since(start))
@@ -655,7 +701,13 @@ impl StepMounting {
                     self.finalize_on_timeout();
                 }
             }
-            Processing => self.evaluate_segment(false),
+            Processing => {
+                if self.algorithm == StepMountingAlgorithm::Classic {
+                    self.finish_classic();
+                } else {
+                    self.evaluate_segment(false);
+                }
+            }
             _ => {}
         }
     }
@@ -851,6 +903,31 @@ impl StepMounting {
         } else {
             self.status = NeedMoreMovement;
         }
+    }
+
+    fn finish_classic(&mut self) {
+        use StepMountingStatus::*;
+        let (Some(first), Some(last)) = (self.head_samples.first(), self.head_samples.last())
+        else {
+            self.status = ErrorNoData;
+            return;
+        };
+        let head_offset = last.position - first.position;
+        for (output, samples) in self.results.iter_mut().zip(&self.tracker_samples) {
+            *output = estimate_step_mounting(samples, head_offset);
+        }
+        self.status = if self
+            .results
+            .iter()
+            .flatten()
+            .any(|it| it.error_metres >= MAX_SEGMENT_ERROR_METRES)
+        {
+            ErrorThresholdExceeded
+        } else if self.results.iter().all(Option::is_none) {
+            ErrorNoData
+        } else {
+            Done
+        };
     }
 
     fn finalize_on_timeout(&mut self) {
@@ -1264,5 +1341,54 @@ mod tests {
                 "{bone:?}: expected < 3 deg error, got {err_deg:.2} deg"
             );
         }
+    }
+
+    #[test]
+    fn step_mounting_classic_mode_matches_upstream_endpoint_behavior() {
+        let bone = Bone::Hip;
+        let mut step = StepMounting::default();
+        step.start_with_algorithm(at(0), StepMountingAlgorithm::Classic);
+        feed_warmup(&mut step, &[bone], Point::ORIGIN);
+
+        step.observe_acceleration(
+            bone,
+            AccelerationSample {
+                at: at(1400),
+                acceleration: Vector::X.scale(2.0),
+            },
+        );
+        assert_eq!(step.status(), StepMountingStatus::Recording);
+        step.observe_head(at(1400), Point::ORIGIN);
+
+        for ms in (1420..=4500).step_by(20) {
+            let accel = if ms < 1900 {
+                2.0
+            } else if ms < 2400 {
+                -2.0
+            } else {
+                0.0
+            };
+            step.observe_acceleration(
+                bone,
+                AccelerationSample {
+                    at: at(ms),
+                    acceleration: Vector::X.scale(accel),
+                },
+            );
+            if ms == 2400 {
+                step.observe_head(at(ms), Point::new(0.0, 0.0, 0.5));
+            }
+            step.advance(at(ms));
+            // Classic mode must not finish before 3 s and must never enter NeedMoreMovement.
+            assert_ne!(step.status(), StepMountingStatus::NeedMoreMovement);
+            if ms < 4400 {
+                assert_eq!(step.status(), StepMountingStatus::Recording);
+            }
+            if step.status() == StepMountingStatus::Done {
+                break;
+            }
+        }
+        assert_eq!(step.status(), StepMountingStatus::Done);
+        assert!(step.result(bone).is_some());
     }
 }

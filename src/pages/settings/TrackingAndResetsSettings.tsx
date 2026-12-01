@@ -387,6 +387,8 @@ export function ResetsSettings(props: SettingsFormProps) {
   const form = createSettingsForm(props);
   const t = props.store.t;
   const mountingMethod = () => form.value("mountingMethod") ?? "unknown";
+  const stepAlgorithm = () => form.value("stepMountingAlgorithm") ?? "enhanced";
+  const stepMounting = () => mountingMethod() === "step";
   const armsMode = () => form.value("armsMountingResetMode") ?? "back";
   const poseMounting = () => mountingMethod() === "pose";
   const threshold = () => Math.round(form.value("tapTrackerThreshold") ?? 1);
@@ -439,6 +441,40 @@ export function ResetsSettings(props: SettingsFormProps) {
               selected={mountingMethod() === "manual"}
               disabled={form.disabled("mountingMethod")}
               onSelect={() => form.set("mountingMethod", "manual")}
+            />
+          </View>
+        </View>
+
+        <View class={`gap-3 border-t border-border pt-4 pl-4 ${!stepMounting() ? "opacity-50" : ""}`}>
+          <View class="flex-row items-start gap-2">
+            <IconButton
+              size="sm"
+              icon="rotate-ccw"
+              disabled={!stepMounting() || stepAlgorithm() === "enhanced" || form.disabled("stepMountingAlgorithm")}
+              class={stepMounting() && stepAlgorithm() !== "enhanced" ? "opacity-90" : "opacity-25"}
+              accessibilityLabel={form.resetLabel()}
+              tooltip={<Tooltip label={form.resetLabel()} />}
+              onPress={() => form.set("stepMountingAlgorithm", "enhanced")}
+            />
+            <View class="min-w-0 flex-1 gap-0.5">
+              <Text class="text-(length:--type-sm) font-semibold text-foreground">{t("settings-general-step_mounting_algorithm")}</Text>
+              <Text class="text-(length:--type-xs) text-muted-foreground">{t("settings-general-step_mounting_algorithm-description")}</Text>
+            </View>
+          </View>
+          <View class="flex-row flex-wrap gap-3 pl-9">
+            <RadioCard
+              title={t("settings-general-step_mounting_algorithm-enhanced")}
+              description={t("settings-general-step_mounting_algorithm-enhanced-description")}
+              selected={stepAlgorithm() === "enhanced"}
+              disabled={!stepMounting() || form.disabled("stepMountingAlgorithm")}
+              onSelect={() => form.set("stepMountingAlgorithm", "enhanced")}
+            />
+            <RadioCard
+              title={t("settings-general-step_mounting_algorithm-classic")}
+              description={t("settings-general-step_mounting_algorithm-classic-description")}
+              selected={stepAlgorithm() === "classic"}
+              disabled={!stepMounting() || form.disabled("stepMountingAlgorithm")}
+              onSelect={() => form.set("stepMountingAlgorithm", "classic")}
             />
           </View>
         </View>

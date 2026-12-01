@@ -6,7 +6,7 @@ use slimevr_domain::{
     TrackerStatus, Vector, WorldSpace,
 };
 
-use crate::{StepMounting, StepMountingStatus};
+use crate::{StepMounting, StepMountingAlgorithm, StepMountingStatus};
 
 type Basis = Rotation<WorldSpace, WorldSpace>;
 type Orientation = Rotation<BoneSpace, WorldSpace>;
@@ -104,6 +104,7 @@ pub struct ResetOptions {
     pub mounting_feet: bool,
     pub arms_pose: ArmsMountingPose,
     pub yaw_reset_smooth_time: Duration,
+    pub step_mounting_algorithm: StepMountingAlgorithm,
 }
 
 /// Lifecycle of the latest accepted reset request.
@@ -257,7 +258,8 @@ impl ResetsManager {
                 }
             }
             ResetKind::MountingStep => {
-                self.step_mounting.start(at);
+                self.step_mounting
+                    .start_with_algorithm(at, self.options.step_mounting_algorithm);
                 self.step_pending = true;
                 self.lifecycle = ResetLifecycle::Running;
                 return;
@@ -386,9 +388,7 @@ fn reset_tracker(
                 let new = (reference.project_yaw().inverse() * aligned)
                     .euler_heading()
                     .inverse();
-                if !options.yaw_reset_smooth_time.is_zero()
-                    && old != Basis::IDENTITY
-                    && old != new
+                if !options.yaw_reset_smooth_time.is_zero() && old != Basis::IDENTITY && old != new
                 {
                     tracker.yaw_smoothing = Some(YawResetSmoothing {
                         from: old,

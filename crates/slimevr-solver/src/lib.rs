@@ -11,7 +11,8 @@ mod stay_aligned;
 pub use autobone::AutoBoneAvailability;
 pub use calibration::{
     AccelerationSample, HeightCalibration, HeightCalibrationStatus, HeightObservation,
-    StepMounting, StepMountingResult, StepMountingStatus, estimate_step_mounting,
+    StepMounting, StepMountingAlgorithm, StepMountingResult, StepMountingStatus,
+    estimate_step_mounting,
 };
 pub use resets::{
     ArmsMountingPose, ResetAvailability, ResetLifecycle, ResetOptions, ResetTracker, ResetsManager,

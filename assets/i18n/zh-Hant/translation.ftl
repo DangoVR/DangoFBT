@@ -1119,6 +1119,12 @@ step_mounting-cancel = 取消
 step_mounting-close = 關閉
 step_mounting-next = 下一步
 step_mounting-retry = 再試一次
+settings-general-step_mounting_algorithm = 踏步校正演算法
+settings-general-step_mounting_algorithm-description = 選擇踏步配戴校正根據跨步動作估計追蹤器朝向的演算法，方便對比測試。
+settings-general-step_mounting_algorithm-enhanced = 改進版（速度域 + 自適應）
+settings-general-step_mounting_algorithm-enhanced-description = 使用 600 ms 前置緩衝與速度域軌跡對齊，信心度不足時自動提示再踏一步或退回原位。
+settings-general-step_mounting_algorithm-classic = 經典
+settings-general-step_mounting_algorithm-classic-description = 與上游 SlimeVR 一致：在至少 3 秒視窗內二次積分加速度並比對起止位移向量。
 
 ## Tracker manual mounting setup
 

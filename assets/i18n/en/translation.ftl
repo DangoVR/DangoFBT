@@ -1428,6 +1428,12 @@ step_mounting-cancel = Cancel
 step_mounting-close = Close
 step_mounting-next = Next step
 step_mounting-retry = Try again
+settings-general-step_mounting_algorithm = Step mounting algorithm
+settings-general-step_mounting_algorithm-description = Choose how step mounting estimates tracker heading from your step.
+settings-general-step_mounting_algorithm-enhanced = Improved (Velocity + Adaptive)
+settings-general-step_mounting_algorithm-enhanced-description = Uses a 600 ms pre-roll buffer and velocity-domain alignment, and prompts for another step or step-back if confidence is low.
+settings-general-step_mounting_algorithm-classic = Classic
+settings-general-step_mounting_algorithm-classic-description = Matches upstream SlimeVR: double-integrates acceleration over a 3 s minimum window and compares endpoint displacement.
 
 ## Tracker manual mounting setup
 onboarding-manual_mounting = Manual Mounting

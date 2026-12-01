@@ -25,6 +25,7 @@ export interface SettingValues {
   mountingResetDelaySeconds: number;
   yawResetSmoothSeconds: number;
   mountingMethod: "unknown" | "manual" | "pose" | "step";
+  stepMountingAlgorithm: "enhanced" | "classic";
   armsMountingResetMode: "back" | "forward" | "side";
   resetMountingFeet: boolean;
   resetHmdAttitude: boolean;

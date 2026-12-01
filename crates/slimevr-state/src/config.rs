@@ -333,7 +333,7 @@ const SETTINGS_DEFAULTS: &str = r#"{
         "mountingResetAction":{"enabled":true,"delay":1.0,"bodyPart":"RIGHT_UPPER_LEG","method":"BOTH","taps":3},
         "tapsTrackersOverThreshold":1
     },
-    "resetsConfig": {"resetMountingFeet":false,"armsMountingResetMode":"BACK","yawResetSmoothTime":0.0,"saveMountingReset":false,"resetHmdAttitude":false,"mountingMethod":"UNKNOWN"},
+    "resetsConfig": {"resetMountingFeet":false,"armsMountingResetMode":"BACK","yawResetSmoothTime":0.0,"saveMountingReset":false,"resetHmdAttitude":false,"mountingMethod":"UNKNOWN","stepMountingAlgorithm":"ENHANCED"},
     "keybinds": [
         {"id":"FULL_RESET","binding":"CTRL+ALT+SHIFT+Y","delay":0.0},
         {"id":"YAW_RESET","binding":"CTRL+ALT+SHIFT+U","delay":0.0},
@@ -526,6 +526,11 @@ const UI_FIELDS: &[(&str, &str, UiField)] = {
             "mountingMethod",
             "resetsConfig.mountingMethod",
             Choice(&["pose", "step", "manual", "unknown"]),
+        ),
+        (
+            "stepMountingAlgorithm",
+            "resetsConfig.stepMountingAlgorithm",
+            Choice(&["enhanced", "classic"]),
         ),
         (
             "armsMountingResetMode",
@@ -932,6 +937,12 @@ impl SettingsProfile {
             .expect("validated arm pose")
     }
 
+    pub fn step_mounting_algorithm(&self) -> &str {
+        self.field("resetsConfig", "stepMountingAlgorithm")
+            .as_str()
+            .unwrap_or("ENHANCED")
+    }
+
     /// Persistent names, including any written by a newer server.
     pub fn muted_checklist_steps(&self) -> Vec<String> {
         self.muted_ids("mutedChecklistSteps")
@@ -1116,7 +1127,9 @@ fn merge_manual_routes(dst_routing: &mut Object, imported_routes: &Value) {
             Some(Value::Array(dst_arr)) => {
                 for output in src_arr {
                     if let Some(name) = output.as_str()
-                        && !dst_arr.iter().any(|existing| existing.as_str() == Some(name))
+                        && !dst_arr
+                            .iter()
+                            .any(|existing| existing.as_str() == Some(name))
                     {
                         dst_arr.push(Value::String(name.to_owned()));
                     }
@@ -2569,7 +2582,11 @@ mod profile_ops_tests {
         store
             .duplicate_settings_profile("dup-settings", &custom_settings)
             .unwrap();
-        assert!(store.duplicate_settings_profile("dup-settings", &custom_settings).is_err());
+        assert!(
+            store
+                .duplicate_settings_profile("dup-settings", &custom_settings)
+                .is_err()
+        );
 
         // Save twice to generate a .bak file, then rename inactive profile.
         let mut updated_dup = custom_settings.clone();
@@ -2746,10 +2763,9 @@ mod profile_ops_tests {
                 bone_offsets: BTreeMap::new(),
             },
         );
-        imp_devices.dongles.insert(
-            "dongle-1".to_owned(),
-            DongleConfig { custom_name: None },
-        );
+        imp_devices
+            .dongles
+            .insert("dongle-1".to_owned(), DongleConfig { custom_name: None });
         base_devices.merge_from(&imp_devices);
         assert_eq!(base_devices.allowed_udp_devices.len(), 2);
         let merged_t = base_devices.tracker_by_key("hid:112233445566").unwrap();
@@ -2759,7 +2775,10 @@ mod profile_ops_tests {
             merged_t.mounting_reset_orientation,
             Some([0.0, 0.0, 0.0, 1.0])
         );
-        assert_eq!(merged_t.bone_offsets.get(&Bone::Hip), Some(&[0.01, 0.02, 0.03]));
+        assert_eq!(
+            merged_t.bone_offsets.get(&Bone::Hip),
+            Some(&[0.01, 0.02, 0.03])
+        );
         assert_eq!(
             base_devices.dongles["dongle-1"].custom_name.as_deref(),
             Some("Existing Dongle")
@@ -2776,7 +2795,12 @@ mod profile_ops_tests {
         fs::create_dir(dir.0.join("global.json.bak")).unwrap();
         assert!(
             store
-                .rename_settings_profile("default", "rolled-back", Some(initial.global()), Some(initial.settings()))
+                .rename_settings_profile(
+                    "default",
+                    "rolled-back",
+                    Some(initial.global()),
+                    Some(initial.settings())
+                )
                 .is_err()
         );
         assert!(!dir.0.join("settings/rolled-back.json").exists());
@@ -2807,7 +2831,9 @@ mod profile_ops_tests {
         let store = ConfigStore::new(&dir.0);
         let mut settings_a = SettingsProfile::default();
         settings_a.set_stay_aligned_enabled(true);
-        store.save_settings_profile("damaged-primary", &settings_a).unwrap();
+        store
+            .save_settings_profile("damaged-primary", &settings_a)
+            .unwrap();
         let valid_json = fs::read_to_string(dir.0.join("settings/damaged-primary.json")).unwrap();
         fs::write(dir.0.join("settings/damaged-primary.json"), "{broken").unwrap();
         fs::write(dir.0.join("settings/damaged-primary.json.bak"), &valid_json).unwrap();
@@ -2823,7 +2849,10 @@ mod profile_ops_tests {
         fs::write(dir.0.join("user/corrupt.json"), "{nope").unwrap();
 
         let loaded_settings = store.load_settings_profiles().unwrap();
-        assert_eq!(loaded_settings.keys().collect::<Vec<_>>(), ["damaged-primary"]);
+        assert_eq!(
+            loaded_settings.keys().collect::<Vec<_>>(),
+            ["damaged-primary"]
+        );
         assert!(loaded_settings["damaged-primary"].stay_aligned_enabled());
         assert!(dir.0.join("settings/damaged-primary.json").exists());
 

@@ -8,7 +8,7 @@ use slimevr_domain::{
 };
 use slimevr_solver::{
     ArmsMountingPose, HeightCalibrationStatus, ResetAvailability, ResetLifecycle, ResetOptions,
-    ResetTracker, SkeletonOptions, SkeletonSolver,
+    ResetTracker, SkeletonOptions, SkeletonSolver, StepMountingAlgorithm,
 };
 use slimevr_state::{
     ChecklistStep, MountingMethod, PersistentSnapshot, SettingsProfile, TrackingChecklist,
@@ -687,6 +687,14 @@ impl World {
                 settings.yaw_reset_smooth_time(),
             )
             .unwrap_or(std::time::Duration::ZERO),
+            step_mounting_algorithm: if settings
+                .step_mounting_algorithm()
+                .eq_ignore_ascii_case("classic")
+            {
+                StepMountingAlgorithm::Classic
+            } else {
+                StepMountingAlgorithm::Enhanced
+            },
         };
         let stay_aligned = settings.stay_aligned_enabled();
         let disconnect_after = configured_udp_disconnect(settings);
