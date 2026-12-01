@@ -1,0 +1,61 @@
+# Joint Constraints Audit & Biomechanical Design
+
+This document records the biomechanical audit of SlimeVR's joint constraint parameters (`SlimeVR Server/server/core/src/main/java/dev/slimevr/skeleton/bodypart-constraints.kt` vs clinical range-of-motion literature) and the design of `slimevr-rust`'s selectable `JointConstraintMode` (`Anatomical` default vs `Classic` upstream).
+
+## 1. Clinical Literature References
+
+Normal adult active Range of Motion (ROM) benchmarks used in this audit come from:
+
+1. **AAOS** — American Academy of Orthopaedic Surgeons, *Joint Motion: Method of Measuring and Recording* (standard clinical goniometry reference).
+2. **Norkin & White** — C. C. Norkin & D. J. White, *Measurement of Joint Motion: A Guide to Goniometry* (5th ed., F. A. Davis).
+3. **Soucie et al. (2011)** — J. M. Soucie et al., *Range of motion measurements: reference values and a database for comparison studies*, Haemophilia 17(3):500–507 (CDC normal joint ROM study).
+
+VR full-body tracking adds `+5°` to `+15°` of practical margin above clinical active ROM to accommodate tracker strap shift, soft-tissue deformation, and extreme poses (cross-legged sitting, deep squats, lying down) without locking natural motion.
+
+## 2. Coordinate Convention
+
+In `slimevr-domain`, bone-local frames are right-handed (`+X` right, `+Y` up, `-Z` forward):
+
+- **Ankle (`LowerLeg → Foot`)**:
+  - `+X`: dorsiflexion (toes up); `-X`: plantarflexion (toes down)
+  - `±Y`: horizontal yaw (toe-in / toe-out)
+  - `Z`: inversion/eversion — for `LeftFoot`, `-Z` is inversion (sole tilts inward, needed when sitting cross-legged) and `+Z` is eversion; for `RightFoot`, `+Z` is inversion and `-Z` is eversion.
+- **Knee (`UpperLeg → LowerLeg`)**:
+  - `-X`: knee flexion; `+X`: hyperextension
+  - `±Y`: tibial axial rotation (around the shin's own long axis)
+  - `±Z`: varus/valgus sideways bending
+- **Elbow / Forearm (`UpperArm → LowerArm`)**:
+  - `∓Z` (`-side * Z`): elbow flexion/extension
+  - `±Y`: forearm pronation/supination (around the forearm's own long axis)
+  - `±X`: elbow varus/valgus sideways bending
+
+## 3. Joint-by-Joint Audit Table
+
+| Joint (Parent → Child) | Upstream (`Classic`) | Clinical Normal ROM (AAOS / Norkin & White) | Audit Findings | `slimevr-rust` `Anatomical` Limit |
+|---|---|---|---|---|
+| **Ankle** (`LowerLeg → Foot`) | `hinge(X, -45°..+20°, dev=55°)` | Plantarflexion `50°`, Dorsiflexion `20°`, Inversion `35°`, Eversion `15°`, **Horizontal Yaw `±10°–15°`** | Isotropic `55°` cone bundles Y-yaw with Z-roll, allowing `55°` horizontal foot twisting; plantarflexion `-45°` slightly tight. | Decoupled `to_euler_yxz`: `X ∈ [-50°, +25°]`, `Y ∈ [-18°, +18°]`, asymmetric `Z` (`35°` inversion / `20°` eversion). |
+| **Knee** (`UpperLeg → LowerLeg`) | `hinge(X, -165°..+6°, dev=65°)` | Flexion `135°` (deep squat `150°–160°`), Hyperext `0°–5°`, **Varus/Valgus `~0°–5°`**, **Tibial Yaw**: `~0°` straight → `30°–45°` at `90°` flexion | `65°` cone allows extreme sideways knee bending and straight-leg twisting; compounds with ankle drift when sitting cross-legged. | `swing_twist_y` + hinge: `X ∈ [-165°, +6°]`, sideways `Z ≤ ±12°`, tibial `Y` ramps smoothly from `±12°` (straight) to `±35°` (`≥ 90°` flexion). |
+| **Hip** (`Hip → UpperLeg`) | `hinge(X, -50°..+165°, dev=90°)` | Flexion `120°–135°`, Extension `30°`, Abduction `45°` (splits `70°–85°`), Adduction `20°–30°`, Int/Ext Rot `±45°` | Loose but necessary for cross-legged sitting / splits in VR. | Retained (`hinge(X, -50°..+165°, dev=90°)`). |
+| **Neck** (`Neck → UpperChest`) | `swing_twist(twist=95°, swing=105°)` | Cervical Rot `60°–80°`, Flex/Ext/Lat `45°` | `105°` swing far exceeds cervical ROM (`45°–60°`). | `swing_twist(twist=85°, swing=70°)`. |
+| **Mid-Spine** (`LowerChest`, `UpperWaist`, `LowerWaist`) | `30/40`, `35/60`, `35/55` | Thoracolumbar total: Rot `30°–45°`, Flex `60°`, Ext `25°`, Lat `25°` | Imputed segments are not constrained unless physical trackers are assigned; kept with margin for multi-tracker spine setups. | Retained. |
+| **Hip Root** (`LowerWaist → Hip`) | `swing_twist(twist=50°, swing=80°)` | Part of thoracolumbar total (`30°–45°` rot, `60°` flex) | Single-segment `50°` twist / `80°` swing is overly permissive even for 2-tracker chest+hip setups. | `swing_twist(twist=35°, swing=55°)`. |
+| **Shoulder** (`Neck → Shoulder`) | `swing_twist(twist=105°, swing=70°)` | Scapular elevation/protraction `~20°–30°` | `105°` twist allows clavicle inversion when shoulder trackers are worn. | `swing_twist(twist=45°, swing=45°)`. |
+| **Upper Arm** (`Shoulder → UpperArm`) | `hinge(±Y, -40°..+125°, dev=180°)` | Flexion/Abduction `180°`, Int Rot `70°`, Ext Rot `90°` | Ball-and-socket 3D swing is physiologically `~180°`. | Retained. |
+| **Elbow / Forearm** (`UpperArm → LowerArm`) | `hinge(∓Z, -160°..0°, dev=55°)` | Flexion `150°`, Extension `0°`, **Sideways `~0°–5°`**, **Pronation/Supination `±80°`** | `55°` cone conflates forearm rotation (clamping natural `±80°` pronation/supination) with elbow sideways bending (failing to block `55°` sideways break). | `swing_twist_y` + hinge: flexion `∈ [-160°, 0°]`, elbow sideways `≤ ±12°`, forearm `Y` twist `≤ ±80°`. |
+| **Wrist** (`LowerArm → Hand`) | `swing_twist(twist=70°, swing=95°)` | Flexion `80°`, Extension `70°`, Radial/Ulnar `20°–30°` | Reasonable engineering compromise for wrist trackers. | Retained. |
+| **Fingers (Intermediate / Distal)** | `hinge(±Z, -5°..+110°, 3.0)` **(Bug: 3.0 rad = 171.9°)** | PIP/DIP Flexion `90°–110°`, Extension `0°–5°`, Sideways `~0°–3°` | **Confirmed upstream bug** (`bodypart-constraints.kt:30` omitted `* FastMath.DEG_TO_RAD`). | Fixed to `3.0°` (`rad(3.0)`) in **both** `Anatomical` and `Classic` modes. |
+| **Toes** (`Foot → Toes`) | `hinge(-X, -70°..+90°, dev=30°)` | Extension `70°–90°`, Flexion `30°–45°` | Slightly loose, minimal practical impact. | Retained. |
+
+## 4. Pipeline Order Fix (Post-IK / Post-Foot-Attitude Ankle Re-Constraint)
+
+In `SkeletonSolver::solve`, `constrain_observations` runs during input imputation, *before*:
+
+1. `leg_tweaks::foot_attitude` (`foot_plant` / `toe_snap`), which overwrites `Foot` orientation when near the floor; and
+2. `kinematics::solve_targets` (CCD-IK for `skating_correction` and `floor_clip`), whose leg chains (`[UpperLeg, LowerLeg]`) rotate `LowerLeg` without rotating or re-constraining `Foot`.
+
+When sitting cross-legged, feet are close to the floor and frequently trigger these adjustments, twisting the ankle past its limit even when `enforce_constraints` is enabled. In `Anatomical` mode, `SkeletonSolver::solve` now re-applies `constrain_feet` after `foot_attitude` and `solve_targets` so post-processing can never violate ankle limits.
+
+## 5. Gimbal-Lock-Free Decompositions
+
+- **Ankle**: uses intrinsic `YXZ` Euler decomposition (`to_euler_yxz`), whose singularity is at `x = ±90°`. Because ankle plantarflexion/dorsiflexion is bounded to `[-50°, +25°]`, it stays far from gimbal lock.
+- **Knee & Elbow**: flexion passes directly through `±90°`, so Euler decomposition would hit gimbal lock while sitting. Both use `swing_twist_y()` first to isolate axial rotation around the child bone's long axis (`Y`), then apply a hinge constraint to the remaining `swing_xz` component — completely free of gimbal lock across the full `0°..165°` flexion range.
