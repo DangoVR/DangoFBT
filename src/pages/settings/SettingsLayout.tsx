@@ -1,7 +1,7 @@
 import { computed, Scroll, Text, View, type JSX } from "nsh";
 import { QuickSearchDialog, SETTINGS_SEARCH_DESTINATIONS, type SettingsDestinationRoute } from "../../components/QuickSearchDialog";
 import type { AppRouter, SettingsRoute, Translate } from "../../store";
-import { Button, Icon, Select, type IconName } from "../../ui";
+import { Button, Icon, Select, SidebarLink, type IconName } from "../../ui";
 
 export interface SettingsLayoutProps {
   router: AppRouter;
@@ -120,38 +120,21 @@ export function SettingsLayout(props: SettingsLayoutProps) {
                 <View class="gap-1">
                   <Text class="px-2 pt-1 text-(length:--type-xs) font-semibold text-foreground/85">{props.t(group().labelKey)}</Text>
                   <Each of={group().items} key={(item) => item.route}>
-                    {(item) => {
-                      const active = () => props.route === item().route;
-                      return (
-                        <Button
-                          testID={`settings-nav-${item().route.replace(/\//g, "-")}`}
-                          role="link"
-                          variant={active() ? "secondary" : "ghost"}
-                          size="sm"
-                          selected={active()}
-                          class={active()
-                            ? "w-full justify-start rounded-lg bg-secondary px-2.5"
-                            : "w-full justify-start rounded-lg px-2.5 text-muted-foreground"}
-                          onPress={() => navigate(item().route)}
-                        >
-                          <Text class={active() ? "truncate text-(length:--type-sm) font-medium text-foreground" : "truncate text-(length:--type-sm) text-muted-foreground"}>
-                            {props.t(item().titleKey)}
-                          </Text>
-                        </Button>
-                      );
-                    }}
+                    {(item) => (
+                      <SidebarLink
+                        testID={`settings-nav-${item().route.replace(/\//g, "-")}`}
+                        label={props.t(item().titleKey)}
+                        selected={props.route === item().route}
+                        onPress={() => navigate(item().route)}
+                      />
+                    )}
                   </Each>
                   <If when={group().id === "utils"}>
-                    <Button
+                    <SidebarLink
                       testID="settings-nav--onboarding-home"
-                      role="link"
-                      variant="ghost"
-                      size="sm"
-                      class="w-full justify-start rounded-lg px-2.5 text-muted-foreground"
+                      label={props.t("navbar-onboarding")}
                       onPress={() => props.router.navigate("/onboarding/home", { alonePage: false })}
-                    >
-                      <Text class="truncate text-(length:--type-sm) text-muted-foreground">{props.t("navbar-onboarding")}</Text>
-                    </Button>
+                    />
                   </If>
                 </View>
               )}

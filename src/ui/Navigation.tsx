@@ -5,6 +5,7 @@ import {
   AccordionItem as BaseAccordionItem,
   AccordionPanel as BaseAccordionPanel,
   AccordionTrigger as BaseAccordionTrigger,
+  Button as BaseButton,
   Collapsible as BaseCollapsible,
   Progress as BaseProgress,
   Select as BaseSelect,
@@ -21,6 +22,31 @@ import { IconButton } from "./Button";
 import { Tooltip } from "./Overlays";
 import { Icon } from "./Icon";
 import { backdrop, controlMotion, controlSize, fieldSurface, focusRing, popupEnter, popupExit, popupMotion, popupSurface, revealSpring, type ControlSize } from "./styles";
+
+export interface SidebarLinkProps {
+  testID?: string;
+  label: string;
+  selected?: boolean;
+  onPress: () => void;
+}
+
+/** A desktop navigation row: selection and hover share an immediate fill. */
+export function SidebarLink(props: SidebarLinkProps) {
+  let linkRef: ViewRef | undefined;
+  cleanup(registerFocusable({ getRef: () => linkRef, activate: () => props.onPress() }));
+  return (
+    <BaseButton
+      testID={props.testID}
+      ref={(node) => { linkRef = node; }}
+      role="link"
+      selected={props.selected}
+      onPress={props.onPress}
+      class={`group w-full flex-row items-center justify-start rounded-lg font-medium ${controlSize.sm} px-2.5 hover:bg-accent selected:bg-accent focus-visible:outline-1 focus-visible:outline-offset-1 focus-visible:outline-ring`}
+    >
+      <Text class="truncate text-(length:--type-sm) text-muted-foreground group-selected:font-medium group-selected:text-foreground">{props.label}</Text>
+    </BaseButton>
+  );
+}
 
 export type TabOption<T extends string = string> = { value: T; label: string; disabled?: boolean };
 export type TabsProps<T extends string = string> = Omit<BaseTabsProps, "children" | "indicatorClass" | "indicatorStyle"> & {

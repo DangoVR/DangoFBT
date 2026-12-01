@@ -24,6 +24,7 @@ Every feature page composes ONLY these app-owned controls (never unstyled `nsh/b
 - `Button`, `IconButton`, `Toggle`, `ResetActionBar` (variants: `primary`, `secondary`, `ghost`, `destructive`; sizes: `sm`, `md`, `lg`; visible `active:` press feedback + `focus-visible:` ring)
 - `Switch`, `Checkbox`, `RadioGroup`, `Slider`, `NumberInput`, `Input`, `KeybindRecorder`
 - `Select`, `Combobox`, `Command` (used for localized Settings Quick Search `Mod+K`)
+- `SidebarLink` (desktop Settings navigation; selected and hovered rows use `bg-accent`, keyboard focus adds a 1px `ring`-colored outline just outside the row)
 - `Tabs`, `Accordion`, `Collapsible`, `Card`, `Badge`, `Progress`, `StatusDot`
 - `Dialog`, `AlertDialog`, `Sheet`, `Popover`, `Tooltip`, `ToastStack`
 - `Icon` (unified SVG icon set + body-part SVG diagrams; never Unicode characters or emoji as UI icons)
@@ -36,6 +37,7 @@ Every state transition uses native NSH transitions/springs and honors system `re
 | Surface / Trigger | Native NSH Motion Tool | Duration / Curve | Reduced Motion Fallback |
 |---|---|---|---|
 | Button / Tracker Card press & hover | Style transition (`opacity`, background wash, `0.98` scale) | `120ms` ease-out | Opacity/wash only, zero scale |
+| Settings sidebar link hover / selection | Background fill only; no press scale or opacity change | Instant | Unchanged |
 | Sidebar `Checklist` ↔ `Skeleton 3D` swap | `ShaderTransition` / cross-fade + `LayoutAnimation` | `200ms` ease-in-out | Instant swap |
 | Tracker Group / Collapsible expand-collapse | `Collapsible` spring height + chevron rotation | Spring (`damping: 22, stiffness: 260`) | Instant height toggle |
 | Dialog / Sheet / Popover open & dismiss | `Dialog` / `Sheet` detent spring + backdrop fade | `180ms` enter / `140ms` exit | `100ms` opacity fade |
