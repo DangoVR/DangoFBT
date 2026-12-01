@@ -625,7 +625,13 @@ fn seed_solarxr_tracker(server: &RunningServer) {
         .wait_blocking()
         .unwrap();
     eventually("assigned tracker pose", || {
-        engine.with_latest_pose(|pose| pose?.head_position)
+        engine.with_latest_pose(|pose| {
+            let pos = pose?.head_position?;
+            ((pos.0[0] - 0.35).abs() < 1e-3
+                && (pos.0[1] - 1.55).abs() < 1e-3
+                && (pos.0[2] + 0.2).abs() < 1e-3)
+                .then_some(pos)
+        })
     });
 }
 
