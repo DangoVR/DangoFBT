@@ -375,9 +375,7 @@ const MAX_SEGMENT_ERROR_METRES: f32 = 0.40;
 const TORSO_MIN_CORRELATION: f32 = 0.72;
 const TORSO_MIN_SCALE: f32 = 0.45;
 const TORSO_MAX_SCALE: f32 = 1.85;
-const LIMB_VELOCITY_PREFER_CORRELATION: f32 = 0.55;
-const LIMB_MIN_CORRELATION: f32 = 0.45;
-const LIMB_FALLBACK_ERROR_METRES: f32 = 0.35;
+const LIMB_MAX_ERROR_METRES: f32 = 0.35;
 const ENERGY_EPS: f32 = 1e-5;
 
 #[derive(Debug, Clone, Copy)]
@@ -880,11 +878,7 @@ impl StepMounting {
             };
 
             let torso = is_torso_bone(bone);
-            let use_velocity = if torso {
-                has_dense_vel
-            } else {
-                has_dense_vel && rho >= LIMB_VELOCITY_PREFER_CORRELATION
-            };
+            let use_velocity = torso && has_dense_vel;
 
             let (c, s) = if use_velocity {
                 (acc.vel_cos, acc.vel_sin)
@@ -898,16 +892,21 @@ impl StepMounting {
                 Rotation::from_euler_yxz(0.0, s.atan2(c), 0.0)
             };
 
-            let path_ok = self.total_head_path_metres >= MIN_HEAD_PATH_METRES
-                || acc.disp_head_len_sum >= MIN_HEAD_PATH_METRES;
-            let error_ok = acc.max_segment_error_metres < MAX_SEGMENT_ERROR_METRES;
-            let vel_ok = if !has_dense_vel {
-                true
-            } else if torso {
+            let path_ok = if torso {
+                self.total_head_path_metres >= MIN_HEAD_PATH_METRES
+                    || acc.disp_head_len_sum >= MIN_HEAD_PATH_METRES
+            } else {
+                acc.disp_head_len_sum >= MIN_HEAD_PATH_METRES && c.hypot(s) > ENERGY_EPS
+            };
+            let error_ok = if torso {
+                acc.max_segment_error_metres < MAX_SEGMENT_ERROR_METRES
+            } else {
+                acc.max_segment_error_metres < LIMB_MAX_ERROR_METRES
+            };
+            let vel_ok = if torso && has_dense_vel {
                 rho >= TORSO_MIN_CORRELATION && (TORSO_MIN_SCALE..=TORSO_MAX_SCALE).contains(&scale)
             } else {
-                rho >= LIMB_MIN_CORRELATION
-                    || acc.max_segment_error_metres < LIMB_FALLBACK_ERROR_METRES
+                true
             };
 
             if !(path_ok && error_ok && vel_ok) {
@@ -1540,5 +1539,71 @@ mod tests {
         assert_eq!(step.status(), StepMountingStatus::Done);
         assert!(step.result_for_tracker(42).is_some());
         assert!(step.result_for_tracker(99).is_none());
+    }
+
+    #[test]
+    fn step_mounting_bipedal_weight_shift_does_not_cross_legs() {
+        let bones_and_yaws = [
+            (Bone::UpperChest, 15.0_f32.to_radians()),
+            (Bone::LeftUpperLeg, 30.0_f32.to_radians()),
+            (Bone::RightUpperLeg, -40.0_f32.to_radians()),
+            (Bone::LeftLowerLeg, -20.0_f32.to_radians()),
+            (Bone::RightLowerLeg, 55.0_f32.to_radians()),
+        ];
+        let bones: Vec<Bone> = bones_and_yaws.iter().map(|&(b, _)| b).collect();
+        let mut step = StepMounting::default();
+        step.start(at(0));
+        feed_warmup(&mut step, &bones, Point::ORIGIN);
+
+        // Simulate a 0.65 m forward (-Z) bipedal step over 1.2 s with +/-0.12 m lateral weight shift:
+        // Phase 1 (0.0..0.6 s): right leg swings -0.65 m while head/chest shift -0.12 m left and -0.325 m forward.
+        // Phase 2 (0.6..1.2 s): left leg swings -0.65 m while head/chest shift +0.12 m right (back to x=0) and -0.325 m forward.
+        for ms in (1400..=5000).step_by(20) {
+            let t = (ms - 1400) as f32 / 1000.0;
+            let (hx1, ax1) = smooth_step_kinematics(t, 0.6, -0.12);
+            let (hx2, ax2) = smooth_step_kinematics(t - 0.6, 0.6, 0.12);
+            let (hz1, az1) = smooth_step_kinematics(t, 0.6, -0.325);
+            let (hz2, az2) = smooth_step_kinematics(t - 0.6, 0.6, -0.325);
+            let (_rz, arz) = smooth_step_kinematics(t, 0.6, -0.65);
+            let (_lz, alz) = smooth_step_kinematics(t - 0.6, 0.6, -0.65);
+
+            step.observe_head(at(ms), Point::new(hx1 + hx2, 0.0, hz1 + hz2));
+            for &(bone, yaw_rad) in &bones_and_yaws {
+                let mount_rot: Rotation<WorldSpace, WorldSpace> =
+                    Rotation::from_euler_yxz(0.0, yaw_rad, 0.0);
+                let world_acc = match bone {
+                    Bone::UpperChest => Vector::new(ax1 + ax2, 0.0, az1 + az2),
+                    Bone::RightUpperLeg | Bone::RightLowerLeg => Vector::new(0.0, 0.0, arz),
+                    Bone::LeftUpperLeg | Bone::LeftLowerLeg => Vector::new(0.0, 0.0, alz),
+                    _ => Vector::ZERO,
+                };
+                step.observe_acceleration(
+                    bone,
+                    AccelerationSample {
+                        at: at(ms),
+                        acceleration: mount_rot.rotate_vector(world_acc),
+                    },
+                );
+            }
+            step.advance(at(ms));
+            if step.status() == StepMountingStatus::Done {
+                break;
+            }
+        }
+        assert_eq!(step.status(), StepMountingStatus::Done);
+        for &(bone, yaw_rad) in &bones_and_yaws {
+            let mount_rot: Rotation<WorldSpace, WorldSpace> =
+                Rotation::from_euler_yxz(0.0, yaw_rad, 0.0);
+            let result = step.result(bone).expect("bone result");
+            let rotated = result.heading_alignment.rotate_vector(Vector::Z);
+            let expected = mount_rot.rotate_vector(Vector::Z);
+            let err_deg = (rotated.0[0].atan2(rotated.0[2]) - expected.0[0].atan2(expected.0[2]))
+                .abs()
+                .to_degrees();
+            assert!(
+                err_deg < 3.0,
+                "{bone:?}: expected < 3 deg error, got {err_deg:.2} deg"
+            );
+        }
     }
 }
