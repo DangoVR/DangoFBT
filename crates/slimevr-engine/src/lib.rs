@@ -129,6 +129,13 @@ pub struct CalibrationStatusSnapshot {
     pub last_tap_setup: Option<(u64, slimevr_domain::TrackerKey)>,
 }
 
+/// Sorted, deduplicated settings and user profile names known to the engine.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ProfileCatalog {
+    pub settings: Vec<String>,
+    pub user: Vec<String>,
+}
+
 /// Full imported configuration bundle applied atomically to the live engine world.
 #[derive(Debug, Clone)]
 pub struct ImportedConfigPayload {
@@ -246,6 +253,10 @@ pub enum EngineEffect {
         revision: Revision,
         snapshot: PersistentSnapshot,
     },
+    /// Synchronizes the host's in-memory snapshot without scheduling a redundant disk save.
+    PersistentSynced {
+        snapshot: Box<PersistentSnapshot>,
+    },
     /// A catalog change is a write barrier for all previously queued snapshots.
     EditProfile {
         ticket_id: NonZeroU64,
@@ -292,6 +303,15 @@ pub enum EngineEffect {
 pub trait EngineSink {
     /// Publishes a latest-value pose independently of any ordered recorder.
     fn on_pose_solved(&mut self, frame: &PoseFrame);
+
+    /// Validates and opens a BVH recording target before the engine marks BVH active.
+    fn on_bvh_start(
+        &mut self,
+        _path: &std::path::Path,
+        _proportions: slimevr_domain::SkeletonProportions,
+    ) -> Result<(), &'static str> {
+        Ok(())
+    }
 
     /// Receives every solved frame, in order, between BVH start and stop effects.
     fn on_bvh_frame(&mut self, _frame: &PoseFrame) {}

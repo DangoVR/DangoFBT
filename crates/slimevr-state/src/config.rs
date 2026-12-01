@@ -736,6 +736,21 @@ impl SettingsProfile {
             .expect("validated UDP timeout")
     }
 
+    pub fn yaw_reset_smooth_time(&self) -> f32 {
+        self.field("resetsConfig", "yawResetSmoothTime")
+            .as_f32()
+            .unwrap_or(0.0)
+            .clamp(0.0, 1.0)
+    }
+
+    pub fn tracker_port(&self) -> u16 {
+        self.field("trackersConfig", "trackerPort")
+            .as_i32()
+            .and_then(|port| u16::try_from(port).ok())
+            .filter(|&port| port != 0)
+            .unwrap_or(6969)
+    }
+
     pub fn tracker_action_config(&self) -> TrackerActionConfig {
         let entry = |section_key: &str, default_delay: f32, default_taps: u8| {
             let section = self
@@ -1481,6 +1496,7 @@ impl DevicesConfig {
                     .map(str::to_owned),
             );
         }
+        let mut explicit_canonical = BTreeSet::new();
         for (name, value) in take_object(&mut fields, "trackers")? {
             let fields = value
                 .as_object()
@@ -1511,17 +1527,26 @@ impl DevicesConfig {
                     }
                 }
             }
-            config.trackers.insert(
-                name,
-                TrackerConfig {
-                    body_part,
-                    mounting_orientation,
-                    mounting_reset_orientation,
-                    bone_offsets,
-                    custom_name: get_opt(fields, "customName", Value::as_str)?.map(str::to_owned),
-                    mag_enabled: get_opt(fields, "magEnabled", Value::as_bool)?,
-                },
-            );
+            let tracker = TrackerConfig {
+                body_part,
+                mounting_orientation,
+                mounting_reset_orientation,
+                bone_offsets,
+                custom_name: get_opt(fields, "customName", Value::as_str)?.map(str::to_owned),
+                mag_enabled: get_opt(fields, "magEnabled", Value::as_bool)?,
+            };
+            if let Ok(parsed) = name.parse::<HardwareTrackerId>() {
+                let canonical = parsed.to_string();
+                let is_explicit = canonical == name;
+                if is_explicit {
+                    explicit_canonical.insert(canonical.clone());
+                    config.trackers.insert(canonical, tracker);
+                } else if !explicit_canonical.contains(&canonical) {
+                    config.trackers.entry(canonical).or_insert(tracker);
+                }
+            } else {
+                config.trackers.insert(name, tracker);
+            }
         }
         for (name, value) in take_object(&mut fields, "dongles")? {
             let fields = value
@@ -2053,6 +2078,51 @@ impl ConfigStore {
         self.list_profiles("user")
     }
 
+    pub fn load_settings_profiles(&self) -> Result<BTreeMap<String, SettingsProfile>, ConfigError> {
+        self.load_profiles("settings", SettingsProfile::from_json)
+    }
+
+    pub fn load_user_profiles(&self) -> Result<BTreeMap<String, UserProfile>, ConfigError> {
+        self.load_profiles("user", UserProfile::from_json)
+    }
+
+    fn load_profiles<T>(
+        &self,
+        kind: &str,
+        parse: fn(&str) -> Result<T, ConfigError>,
+    ) -> Result<BTreeMap<String, T>, ConfigError> {
+        let dir = self.root.join(kind);
+        let entries = match fs::read_dir(&dir) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(BTreeMap::new()),
+            Err(error) => return Err(ConfigError::io(&dir, error)),
+        };
+        let mut stems = BTreeSet::new();
+        for entry in entries.flatten() {
+            if !entry.file_type().is_ok_and(|ty| ty.is_file()) {
+                continue;
+            }
+            let file_name = entry.file_name();
+            let Some(file_name) = file_name.to_str() else {
+                continue;
+            };
+            let stem = file_name
+                .strip_suffix(".json.bak")
+                .or_else(|| file_name.strip_suffix(".json"));
+            if let Some(stem) = stem.filter(|name| safe_profile_name(name)) {
+                stems.insert(stem.to_owned());
+            }
+        }
+        let mut profiles = BTreeMap::new();
+        for stem in stems {
+            let path = dir.join(format!("{stem}.json"));
+            if let Ok(Some(profile)) = read_with_backup(&path, parse) {
+                profiles.insert(stem, profile);
+            }
+        }
+        Ok(profiles)
+    }
+
     fn list_profiles(&self, kind: &str) -> Vec<String> {
         let mut names = Vec::new();
         if let Ok(entries) = fs::read_dir(self.root.join(kind)) {
@@ -2200,17 +2270,31 @@ impl ConfigStore {
             } else {
                 updated.selected_settings_profile = new_name.to_owned();
             }
-            self.save_selector(&updated)?;
+            if let Err(error) = self.save_selector(&updated) {
+                let _ = fs::remove_file(&new_path);
+                let _ = sync_directory(new_path.parent().expect("profile directory"));
+                return Err(error);
+            }
         }
 
         for candidate in [&backup_path(&old_path), &old_path] {
             match fs::remove_file(candidate) {
                 Ok(()) => (),
                 Err(error) if error.kind() == io::ErrorKind::NotFound => (),
-                Err(error) => return Err(ConfigError::io(candidate, error)),
+                Err(error) => {
+                    if active_global.is_none() {
+                        return Err(ConfigError::io(candidate, error));
+                    }
+                }
             }
         }
-        sync_directory(old_path.parent().expect("profile directory"))
+        let dir = old_path.parent().expect("profile directory");
+        if active_global.is_some() {
+            let _ = sync_directory(dir);
+            Ok(())
+        } else {
+            sync_directory(dir)
+        }
     }
 
     fn ensure_new_profile(&self, kind: &str, name: &str) -> Result<(), ConfigError> {
@@ -2680,5 +2764,166 @@ mod profile_ops_tests {
             base_devices.dongles["dongle-1"].custom_name.as_deref(),
             Some("Existing Dongle")
         );
+    }
+
+    #[test]
+    fn active_rename_rolls_back_new_profile_on_selector_failure_and_commits_past_cleanup_error() {
+        let dir = TempDir::new("rename-commit");
+        let store = ConfigStore::new(&dir.0);
+        let initial = store.load().unwrap();
+
+        // Fail save_selector by blocking global.json.bak with a directory.
+        fs::create_dir(dir.0.join("global.json.bak")).unwrap();
+        assert!(
+            store
+                .rename_settings_profile("default", "rolled-back", Some(initial.global()), Some(initial.settings()))
+                .is_err()
+        );
+        assert!(!dir.0.join("settings/rolled-back.json").exists());
+        assert!(dir.0.join("settings/default.json").exists());
+        fs::remove_dir(dir.0.join("global.json.bak")).unwrap();
+
+        // Block old backup removal with a directory; once save_selector succeeds, rename commits.
+        fs::create_dir(dir.0.join("settings/default.json.bak")).unwrap();
+        store
+            .rename_settings_profile(
+                "default",
+                "committed",
+                Some(initial.global()),
+                Some(initial.settings()),
+            )
+            .unwrap();
+        assert!(dir.0.join("settings/committed.json").exists());
+        assert_eq!(
+            store.load().unwrap().global().selected_settings_profile,
+            "committed"
+        );
+        fs::remove_dir(dir.0.join("settings/default.json.bak")).unwrap();
+    }
+
+    #[test]
+    fn load_profiles_recovers_inactive_backups_orphaned_backups_and_skips_corrupt() {
+        let dir = TempDir::new("load-profiles");
+        let store = ConfigStore::new(&dir.0);
+        let mut settings_a = SettingsProfile::default();
+        settings_a.set_stay_aligned_enabled(true);
+        store.save_settings_profile("damaged-primary", &settings_a).unwrap();
+        let valid_json = fs::read_to_string(dir.0.join("settings/damaged-primary.json")).unwrap();
+        fs::write(dir.0.join("settings/damaged-primary.json"), "{broken").unwrap();
+        fs::write(dir.0.join("settings/damaged-primary.json.bak"), &valid_json).unwrap();
+
+        let mut user_orphan = UserProfile::default();
+        user_orphan.set_user_height(1.82).unwrap();
+        store.save_user_profile("orphan", &user_orphan).unwrap();
+        let orphan_json = fs::read_to_string(dir.0.join("user/orphan.json")).unwrap();
+        fs::remove_file(dir.0.join("user/orphan.json")).unwrap();
+        fs::write(dir.0.join("user/orphan.json.bak"), &orphan_json).unwrap();
+
+        fs::write(dir.0.join("settings/corrupt.json"), "{nope").unwrap();
+        fs::write(dir.0.join("user/corrupt.json"), "{nope").unwrap();
+
+        let loaded_settings = store.load_settings_profiles().unwrap();
+        assert_eq!(loaded_settings.keys().collect::<Vec<_>>(), ["damaged-primary"]);
+        assert!(loaded_settings["damaged-primary"].stay_aligned_enabled());
+        assert!(dir.0.join("settings/damaged-primary.json").exists());
+
+        let loaded_users = store.load_user_profiles().unwrap();
+        assert_eq!(loaded_users.keys().collect::<Vec<_>>(), ["orphan"]);
+        assert!((loaded_users["orphan"].user_height - 1.82).abs() < 1e-6);
+        assert!(dir.0.join("user/orphan.json").exists());
+    }
+
+    #[test]
+    fn devices_config_canonicalizes_and_prefers_explicit_canonical_in_both_orders() {
+        // Case 1: non-canonical ("hid:AA:BB:CC:DD:EE:01") sorts before canonical ("hid:AABBCCDDEE01")
+        // because ':' (0x3A) < 'B' (0x42).
+        let a_first = DevicesConfig::from_json(
+            r#"{
+                "version": 2,
+                "trackers": {
+                    "hid:AA:BB:CC:DD:EE:01": {"customName": "alias"},
+                    "hid:AABBCCDDEE01": {"customName": "explicit"}
+                }
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(a_first.trackers.len(), 1);
+        assert_eq!(
+            a_first.trackers["hid:AABBCCDDEE01"].custom_name.as_deref(),
+            Some("explicit")
+        );
+
+        // Case 2: canonical ("hid:AABBCCDDEE01") sorts before non-canonical ("hid:aa:bb:cc:dd:ee:01")
+        // because 'A' (0x41) < 'a' (0x61).
+        let canonical_first = DevicesConfig::from_json(
+            r#"{
+                "version": 2,
+                "trackers": {
+                    "hid:AABBCCDDEE01": {"customName": "explicit"},
+                    "hid:aa:bb:cc:dd:ee:01": {"customName": "alias"}
+                }
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(canonical_first.trackers.len(), 1);
+        assert_eq!(
+            canonical_first.trackers["hid:AABBCCDDEE01"]
+                .custom_name
+                .as_deref(),
+            Some("explicit")
+        );
+
+        // Case 3: non-canonical only is canonicalized; unparseable keys stay verbatim.
+        let non_canonical_only = DevicesConfig::from_json(
+            r#"{
+                "version": 2,
+                "trackers": {
+                    "hid:aa:bb:cc:dd:ee:02": {"customName": "colon-lower"},
+                    "vmc:tracker:abc": {"customName": "ephemeral-like"}
+                }
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(
+            non_canonical_only.trackers["hid:AABBCCDDEE02"]
+                .custom_name
+                .as_deref(),
+            Some("colon-lower")
+        );
+        assert_eq!(
+            non_canonical_only.trackers["vmc:tracker:abc"]
+                .custom_name
+                .as_deref(),
+            Some("ephemeral-like")
+        );
+    }
+
+    #[test]
+    fn settings_profile_exposes_yaw_smooth_time_and_tracker_port() {
+        let defaults = SettingsProfile::default();
+        assert_eq!(defaults.yaw_reset_smooth_time(), 0.0);
+        assert_eq!(defaults.tracker_port(), 6969);
+
+        let clamped = SettingsProfile::from_json(
+            r#"{
+                "version": 2,
+                "resetsConfig": {"yawResetSmoothTime": 2.5},
+                "trackersConfig": {"trackerPort": 0}
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(clamped.yaw_reset_smooth_time(), 1.0);
+        assert_eq!(clamped.tracker_port(), 6969);
+
+        let valid = SettingsProfile::from_json(
+            r#"{
+                "version": 2,
+                "resetsConfig": {"yawResetSmoothTime": 0.35},
+                "trackersConfig": {"trackerPort": 7777}
+            }"#,
+        )
+        .unwrap();
+        assert!((valid.yaw_reset_smooth_time() - 0.35).abs() < 1e-6);
+        assert_eq!(valid.tracker_port(), 7777);
     }
 }

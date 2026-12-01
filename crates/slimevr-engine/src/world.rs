@@ -61,6 +61,7 @@ struct TrackerInput {
     bone_offsets: BTreeMap<Bone, [f32; 3]>,
     calibrated: Option<Orientation>,
     calibration: TrackerCalibration,
+    pub(super) yaw_smoothing: Option<slimevr_solver::YawResetSmoothing>,
     manual_mounting: Mounting,
     yaw: StayAlignedTrackerState,
     motion: TrackerMotion,
@@ -95,6 +96,7 @@ impl TrackerInput {
                 reliable_reference: meta.reliable_reference,
                 ..TrackerCalibration::default()
             },
+            yaw_smoothing: None,
             manual_mounting: mounting,
             yaw: StayAlignedTrackerState::default(),
             motion: TrackerMotion::default(),
@@ -281,10 +283,14 @@ struct PacketLossSample {
 #[derive(Debug, Default)]
 struct PacketLossHistory {
     samples: VecDeque<PacketLossSample>,
+    cumulative_received: u32,
+    cumulative_lost: u32,
 }
 
 impl PacketLossHistory {
     fn record(&mut self, at: MonoTime, received: u32, lost: u32) -> (u32, u32, Option<f32>) {
+        self.cumulative_received = self.cumulative_received.saturating_add(received);
+        self.cumulative_lost = self.cumulative_lost.saturating_add(lost);
         self.samples.push_back(PacketLossSample { at, received, lost });
         while self.samples.len() > 1 {
             let expired = self
@@ -306,7 +312,7 @@ impl PacketLossHistory {
         }
         let total = f64::from(total_received) + f64::from(total_lost);
         let fraction = (total != 0.0).then(|| (f64::from(total_lost) / total) as f32);
-        (total_received, total_lost, fraction)
+        (self.cumulative_received, self.cumulative_lost, fraction)
     }
 }
 
@@ -471,6 +477,19 @@ impl World {
         self.user.skeleton_proportions()
     }
 
+    pub(crate) fn profile_catalog(&self) -> crate::ProfileCatalog {
+        crate::ProfileCatalog {
+            settings: sorted_profile_names(
+                &self.global.selected_settings_profile,
+                &self.settings_profiles,
+            ),
+            user: sorted_profile_names(
+                &self.global.selected_user_profile,
+                &self.user_profiles,
+            ),
+        }
+    }
+
     pub(crate) fn apply(
         &mut self,
         event: &StampedWorldInput,
@@ -485,10 +504,10 @@ impl World {
             }
             WorldInput::AsyncCompleted(outcome) => self.async_completed(outcome, sink),
             WorldInput::ImportConfig { ticket_id, payload } => {
-                self.handle_import_config(at, *ticket_id, payload, solver, sink);
+                self.handle_import_config(*ticket_id, payload, sink);
             }
             WorldInput::ConfigImported { ticket_id, ok } => {
-                self.handle_config_imported(*ticket_id, *ok, sink);
+                self.handle_config_imported(at, *ticket_id, *ok, solver, sink);
             }
         }
     }
@@ -576,6 +595,44 @@ impl World {
                 if let Some(key) = self.channel_key(*channel) {
                     self.detach(key, true, solver);
                     self.update_session_dongle(channel.session);
+                }
+            }
+            IngressEvent::TrackerStatusUpdated {
+                channel,
+                status,
+                completed_rest_calibration,
+            } => {
+                if let Some(key) = self.channel_key(*channel)
+                    && let Some(input) = self.inputs.get_mut(&key)
+                {
+                    input.transport_status = *status;
+                    input.last_seen = at;
+                    let resolved = input.status();
+                    let deadline = input.watchdog_at(self.udp_disconnect_after);
+                    self.note_watchdog(deadline);
+                    let row = self
+                        .trackers
+                        .get(key)
+                        .expect("registered status-updated tracker");
+                    let prev_status = row.status;
+                    let bone = row.assigned_bone;
+                    let active_changed =
+                        prev_status.active().is_some() != resolved.active().is_some();
+                    let revision = self.changed();
+                    self.trackers
+                        .set_status_and_rest_calibration(
+                            key,
+                            resolved,
+                            *completed_rest_calibration,
+                            revision,
+                        )
+                        .expect("registered status-updated tracker");
+                    if prev_status != resolved {
+                        self.topology_dirty = true;
+                    }
+                    if active_changed {
+                        self.sync_bone(bone, solver);
+                    }
                 }
             }
             IngressEvent::Sample { channel, sample } => {
@@ -1583,6 +1640,7 @@ impl World {
             profile_epoch: self.epoch,
             selected_settings_profile: &self.global.selected_settings_profile,
             selected_user_profile: &self.global.selected_user_profile,
+            tracking_paused: self.paused,
             checklist_bits: checklist.pending_bits,
             last_reset: self.last_reset,
         }
@@ -1627,10 +1685,19 @@ fn is_output_transport(origin: TransportOrigin) -> bool {
     )
 }
 
+fn sorted_profile_names<T>(active: &str, inactive: &BTreeMap<String, T>) -> Vec<String> {
+    let mut names = Vec::with_capacity(inactive.len() + 1);
+    names.push(active.to_owned());
+    names.extend(inactive.keys().cloned());
+    names.sort();
+    names.dedup();
+    names
+}
+
 fn configured_udp_disconnect(settings: &SettingsProfile) -> Duration {
-    Duration::try_from_secs_f32(settings.udp_timeout_delay())
-        .unwrap_or(Duration::from_secs(15))
-        .max(UDP_TIMEOUT)
+    let delay = Duration::try_from_secs_f32(settings.udp_timeout_delay().max(0.0))
+        .unwrap_or(Duration::from_secs(15));
+    UDP_TIMEOUT.saturating_add(delay)
 }
 
 #[inline]

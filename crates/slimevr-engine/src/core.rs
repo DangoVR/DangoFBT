@@ -265,6 +265,12 @@ impl TrackingCore {
         self.world.skeleton_proportions()
     }
 
+    /// Sorted, deduplicated settings and user profile names known to the engine.
+    #[must_use]
+    pub fn profile_catalog(&self) -> crate::ProfileCatalog {
+        self.world.profile_catalog()
+    }
+
     #[cfg(test)]
     pub(crate) fn tracker_facts(
         &self,

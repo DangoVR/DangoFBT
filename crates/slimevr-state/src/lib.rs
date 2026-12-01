@@ -188,6 +188,7 @@ pub struct OverviewSnapshot {
     pub profile_epoch: ProfileEpoch,
     pub active_settings_profile: Box<str>,
     pub active_user_profile: Box<str>,
+    pub tracking_paused: bool,
     pub trackers: Box<[TrackerSummary]>,
     pub dongles: Box<[DongleSummary]>,
     pub checklist_bits: u32,

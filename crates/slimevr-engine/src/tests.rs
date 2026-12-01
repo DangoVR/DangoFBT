@@ -14,7 +14,7 @@ use slimevr_state::SettingsProfile;
 
 use crate::{
     ACTIVE_TICK, Admission, AdmissionRing, AutoBoneAvailability, EngineEffect, EngineSink,
-    IDLE_TICK, ReplayJournal, ReplayRunner, TopologyRead, TrackingCore, WorldInput,
+    IDLE_TICK, ReplayJournal, ReplayRunner, SealedAdvance, TopologyRead, TrackingCore, WorldInput,
 };
 
 #[derive(Default)]
@@ -1796,6 +1796,511 @@ fn packet_loss_accumulates_over_five_second_rolling_window() {
     );
     core.advance(ring.seal(ms(6000)), &mut out);
     let six_sec = core.project_overview();
-    assert_eq!(six_sec.trackers[0].packets_received, Some(1000));
-    assert_eq!(six_sec.trackers[0].packets_lost, Some(4));
+    assert_eq!(six_sec.trackers[0].packets_received, Some(1200));
+    assert_eq!(six_sec.trackers[0].packets_lost, Some(5));
+    let expected_six = 4.0f32 / 1004.0f32;
+    assert!((six_sec.trackers[0].packet_loss_pct.unwrap() - expected_six).abs() < 1e-6);
+
+    admit(
+        &mut ring,
+        7,
+        WorldInput::Ingress(IngressEvent::PacketLoss {
+            channel: ch,
+            captured_at: CaptureTime(ms(7000)),
+            received: 0,
+            lost: 0,
+        }),
+    );
+    core.advance(ring.seal(ms(7000)), &mut out);
+    let seven_sec = core.project_overview();
+    assert_eq!(seven_sec.trackers[0].packets_received, Some(1200));
+    assert_eq!(seven_sec.trackers[0].packets_lost, Some(5));
+}
+
+#[test]
+fn yaw_reset_smooth_time_steps_quadratic_ease_and_completes() {
+    let mut core = engine();
+    let mut out = Collect::default();
+    let mut ring = AdmissionRing::new(32, 4);
+
+    let smooth = SettingsProfile::from_json(
+        r#"{"resetsConfig": {"yawResetSmoothTime": 0.4}}"#,
+    )
+    .unwrap();
+    core.register_settings_profile("smooth".into(), smooth);
+    admit(
+        &mut ring,
+        0,
+        command(1, Command::SwitchSettingsProfile("smooth".into())),
+    );
+
+    let ref_ch = channel(1, 0);
+    let hip_ch = channel(2, 0);
+    admit(&mut ring, 0, open(ref_ch, TransportOrigin::Driver));
+    admit(
+        &mut ring,
+        0,
+        WorldInput::Ingress(IngressEvent::TrackerRegistered {
+            channel: ref_ch,
+            identity: TrackerIdentity::Persistent(HardwareTrackerId::Driver {
+                hardware_id: "hmd".into(),
+            }),
+            meta: TrackerHardwareMeta {
+                intended_role: Some(Bone::Head),
+                reliable_reference: true,
+                ..TrackerHardwareMeta::default()
+            },
+        }),
+    );
+    admit(&mut ring, 0, open(hip_ch, TransportOrigin::HidV3));
+    let hip_id = HardwareTrackerId::HidRadioV3 {
+        hardware_id: [7; 8],
+    };
+    admit(&mut ring, 0, registered(hip_ch, hip_id.clone(), None));
+    core.advance(ring.seal(ms(0)), &mut out);
+    let hip_key = core
+        .project_overview()
+        .trackers
+        .iter()
+        .find(|r| r.identity == TrackerIdentity::Persistent(hip_id.clone()))
+        .unwrap()
+        .key;
+    admit(
+        &mut ring,
+        2,
+        command(
+            2,
+            Command::AssignTracker {
+                tracker: hip_key,
+                epoch: core.project_overview().profile_epoch,
+                bone: Some(Bone::Hip),
+            },
+        ),
+    );
+    let hip_sample = |at: u64, yaw_deg: f32| yaw_sample(hip_ch, at, yaw_deg);
+    let hmd_sample = |at: u64| {
+        WorldInput::Ingress(IngressEvent::Sample {
+            channel: ref_ch,
+            sample: RawSample {
+                captured_at: CaptureTime(ms(at)),
+                pose_time: PoseTime(ms(at)),
+                rotation: Some(RawRotation::from_wire_xyzw([0.0, 0.0, 0.0, 1.0])),
+                position: Some(slimevr_domain::Point::new(0.0, 1.65, 0.0)),
+                accel_mps2: None,
+                mag_ut: None,
+            },
+        })
+    };
+
+    admit(&mut ring, 4, hmd_sample(4));
+    admit(&mut ring, 4, hip_sample(4, 0.0));
+    core.advance(ring.seal(ms(4)), &mut out);
+
+    // Full reset, then first Yaw reset (heading_correction transitions from IDENTITY -> non-identity).
+    admit(&mut ring, 10, command(3, Command::Reset(ResetKind::Full)));
+    admit(&mut ring, 20, hip_sample(20, 40.0));
+    admit(&mut ring, 20, command(4, Command::Reset(ResetKind::Yaw)));
+    core.advance(ring.seal(ms(20)), &mut out);
+
+    // Second Yaw reset from non-identity (40 deg rotated -> 90 deg rotated) starts smoothing at t=100ms.
+    admit(&mut ring, 100, hip_sample(100, 130.0));
+    admit(&mut ring, 100, command(5, Command::Reset(ResetKind::Yaw)));
+    core.advance(ring.seal(ms(100)), &mut out);
+
+    let at_start = core
+        .project_overview()
+        .trackers
+        .iter()
+        .find(|r| r.key == hip_key)
+        .unwrap()
+        .clone();
+    // At t = 0, calibrated yaw is still ~90° (40° offset from 130°).
+    let start_yaw = at_start.rotation_deg.unwrap()[1];
+    assert!(
+        (start_yaw - 90.0).abs() < 0.5,
+        "expected yaw near 90 deg at smoothing start, got {start_yaw}"
+    );
+
+    // At t = 0.5 (300ms = 100ms + 200ms), t^2 = 0.25 -> 25% of the way from 90° to 0° (~67.5°).
+    core.advance(
+        SealedAdvance {
+            horizon: ms(300),
+            events: &[],
+        },
+        &mut out,
+    );
+    let at_mid = core
+        .project_overview()
+        .trackers
+        .iter()
+        .find(|r| r.key == hip_key)
+        .unwrap()
+        .clone();
+    assert!(at_mid.row_revision > at_start.row_revision);
+    let mid_yaw = at_mid.rotation_deg.unwrap()[1];
+    assert!(
+        (mid_yaw - 67.5).abs() < 1.0,
+        "expected quadratic ease midpoint near 67.5 deg (t^2 = 0.25), got {mid_yaw}"
+    );
+
+    // At t >= 1.0 (500ms = 100ms + 400ms), smoothing completes to 0°.
+    core.advance(
+        SealedAdvance {
+            horizon: ms(500),
+            events: &[],
+        },
+        &mut out,
+    );
+    let at_end = core
+        .project_overview()
+        .trackers
+        .iter()
+        .find(|r| r.key == hip_key)
+        .unwrap()
+        .clone();
+    assert!(at_end.row_revision > at_mid.row_revision);
+    let end_yaw = at_end.rotation_deg.unwrap()[1];
+    assert!(
+        end_yaw.abs() < 0.5,
+        "expected yaw near 0 deg at smoothing completion, got {end_yaw}"
+    );
+}
+
+#[test]
+fn stay_aligned_invalidated_on_manual_and_assignment_mounting() {
+    let mut core = engine();
+    let mut out = Collect::default();
+    let mut ring = AdmissionRing::new(32, 4);
+    let mut settings = SettingsProfile::default();
+    settings.set_stay_aligned_enabled(true);
+    core.register_settings_profile("sa".into(), settings);
+    admit(
+        &mut ring,
+        0,
+        command(1, Command::SwitchSettingsProfile("sa".into())),
+    );
+
+    let ch0 = channel(1, 0);
+    let ch1 = channel(1, 1);
+    admit(&mut ring, 0, open(ch0, TransportOrigin::HidV3));
+    admit(
+        &mut ring,
+        0,
+        registered_with_mag(
+            ch0,
+            HardwareTrackerId::HidRadioV3 {
+                hardware_id: [10; 8],
+            },
+            Some(Bone::Hip),
+            16,
+            false,
+            false,
+        ),
+    );
+    admit(
+        &mut ring,
+        0,
+        registered_with_mag(
+            ch1,
+            HardwareTrackerId::HidRadioV3 {
+                hardware_id: [11; 8],
+            },
+            Some(Bone::UpperChest),
+            16,
+            false,
+            false,
+        ),
+    );
+    for ch in [ch0, ch1] {
+        admit(&mut ring, 0, yaw_sample(ch, 0, 0.0));
+    }
+    core.advance(ring.seal(ms(0)), &mut out);
+
+    // Lock both trackers at rest and drift slightly so Stay Aligned accumulates yaw.
+    for ch in [ch0, ch1] {
+        admit(&mut ring, 1_100, yaw_sample(ch, 1_100, 0.01));
+    }
+    for (t, deg) in [(1_500, 1.0), (2_500, 1.01), (3_500, 1.02)] {
+        for ch in [ch0, ch1] {
+            admit(&mut ring, t, yaw_sample(ch, t, deg));
+        }
+    }
+    core.advance(ring.seal(ms(3_500)), &mut out);
+
+    let before = core.project_overview();
+    let k0 = before.trackers[0].key;
+    let k1 = before.trackers[1].key;
+    assert!(before.trackers[0].stay_aligned_locked);
+    assert!(before.trackers[0].stay_aligned_yaw_deg.unwrap().abs() > 0.05);
+    assert!(before.trackers[1].stay_aligned_locked);
+
+    // Manual mounting invalidates Stay Aligned on k0.
+    admit(
+        &mut ring,
+        3_600,
+        command(
+            2,
+            Command::ManualMounting {
+                tracker: k0,
+                mounting: Rotation::from_axis_angle(Vector::Y, std::f32::consts::FRAC_PI_2),
+            },
+        ),
+    );
+    core.advance(ring.seal(ms(3_600)), &mut out);
+    let after_manual = core.project_overview();
+    let row0 = after_manual.trackers.iter().find(|r| r.key == k0).unwrap();
+    assert!(!row0.stay_aligned_locked);
+    assert_eq!(row0.stay_aligned_yaw_deg, Some(0.0));
+
+    // Assigning k1 to another bone (applying default_manual_mounting) invalidates Stay Aligned on k1.
+    admit(
+        &mut ring,
+        3_700,
+        command(
+            3,
+            Command::AssignTracker {
+                tracker: k1,
+                epoch: after_manual.profile_epoch,
+                bone: Some(Bone::LeftLowerLeg),
+            },
+        ),
+    );
+    core.advance(ring.seal(ms(3_700)), &mut out);
+    let after_assign = core.project_overview();
+    let row1 = after_assign.trackers.iter().find(|r| r.key == k1).unwrap();
+    assert!(!row1.stay_aligned_locked);
+    assert_eq!(row1.stay_aligned_yaw_deg, Some(0.0));
+}
+
+#[test]
+fn tracking_paused_propagates_to_overview_and_coalescer() {
+    use crate::{OverviewCadence, OverviewCoalescer};
+
+    let mut core = engine();
+    let mut out = Collect::default();
+    let mut ring = AdmissionRing::new(16, 4);
+    let mut ui = OverviewCoalescer::new(OverviewCadence::Normal);
+
+    assert!(!core.project_overview().tracking_paused);
+    let baseline = ui
+        .poll(ms(0), core.overview_revision(), || core.project_overview())
+        .unwrap();
+    assert!(!baseline.header.unwrap().tracking_paused);
+
+    admit(&mut ring, 100, command(1, Command::SetPauseTracking(true)));
+    core.advance(ring.seal(ms(100)), &mut out);
+    assert!(core.project_overview().tracking_paused);
+    let delta = ui
+        .poll(ms(100), core.overview_revision(), || core.project_overview())
+        .unwrap();
+    assert!(delta.header.unwrap().tracking_paused);
+
+    admit(&mut ring, 200, command(2, Command::SetPauseTracking(false)));
+    core.advance(ring.seal(ms(200)), &mut out);
+    assert!(!core.project_overview().tracking_paused);
+    let resumed = ui
+        .poll(ms(200), core.overview_revision(), || core.project_overview())
+        .unwrap();
+    assert!(!resumed.header.unwrap().tracking_paused);
+}
+
+#[test]
+fn tracker_status_updated_sets_error_without_unpairing_and_updates_rest_calibration() {
+    let mut core = engine();
+    let mut out = Collect::default();
+    let mut ring = AdmissionRing::new(16, 4);
+    let ch = channel(1, 0);
+    let id = HardwareTrackerId::Udp {
+        device_mac_or_host: "AA:BB:CC:DD:EE:01".into(),
+        sensor_index: 0,
+    };
+    admit(&mut ring, 0, open(ch, TransportOrigin::Udp));
+    admit(&mut ring, 0, registered(ch, id, None));
+    core.advance(ring.seal(ms(0)), &mut out);
+
+    let key = core.project_overview().trackers[0].key;
+    admit(
+        &mut ring,
+        2,
+        command(
+            1,
+            Command::AssignTracker {
+                tracker: key,
+                epoch: core.project_overview().profile_epoch,
+                bone: Some(Bone::Hip),
+            },
+        ),
+    );
+    admit(&mut ring, 2, sample(ch, 2, 0.2));
+    core.advance(ring.seal(ms(2)), &mut out);
+    assert_eq!(
+        core.calibration_status().tracked_physical_bones,
+        1 << Bone::Hip.index()
+    );
+    assert_eq!(
+        core.tracker_facts(key).unwrap().completed_rest_calibration,
+        None
+    );
+
+    admit(
+        &mut ring,
+        100,
+        WorldInput::Ingress(IngressEvent::TrackerStatusUpdated {
+            channel: ch,
+            status: TrackerStatus::Error,
+            completed_rest_calibration: Some(false),
+        }),
+    );
+    core.advance(ring.seal(ms(100)), &mut out);
+
+    let error_overview = core.project_overview();
+    assert_eq!(error_overview.trackers.len(), 1);
+    assert_eq!(error_overview.trackers[0].key, key);
+    assert_eq!(error_overview.trackers[0].status, TrackerStatus::Error);
+    assert_eq!(
+        core.tracker_facts(key).unwrap().completed_rest_calibration,
+        Some(false)
+    );
+    assert_eq!(core.calibration_status().tracked_physical_bones, 0);
+
+    admit(
+        &mut ring,
+        200,
+        WorldInput::Ingress(IngressEvent::TrackerStatusUpdated {
+            channel: ch,
+            status: TrackerStatus::Active(ActiveStatus::Ok),
+            completed_rest_calibration: Some(true),
+        }),
+    );
+    core.advance(ring.seal(ms(200)), &mut out);
+
+    let ok_overview = core.project_overview();
+    assert_eq!(
+        ok_overview.trackers[0].status,
+        TrackerStatus::Active(ActiveStatus::Ok)
+    );
+    assert_eq!(
+        core.tracker_facts(key).unwrap().completed_rest_calibration,
+        Some(true)
+    );
+    assert_eq!(
+        core.calibration_status().tracked_physical_bones,
+        1 << Bone::Hip.index()
+    );
+}
+
+#[test]
+fn udp_timeout_delay_adds_to_udp_timeout() {
+    let mut core = engine();
+    let mut out = Collect::default();
+    let mut ring = AdmissionRing::new(16, 4);
+
+    let settings = SettingsProfile::from_json(
+        r#"{"trackersConfig": {"timeoutDelay": 10.0}}"#,
+    )
+    .unwrap();
+    core.register_settings_profile("udp".into(), settings);
+    admit(
+        &mut ring,
+        0,
+        command(1, Command::SwitchSettingsProfile("udp".into())),
+    );
+
+    let ch = channel(1, 0);
+    admit(&mut ring, 0, open(ch, TransportOrigin::Udp));
+    admit(
+        &mut ring,
+        0,
+        registered(
+            ch,
+            HardwareTrackerId::Udp {
+                device_mac_or_host: "11:22:33:44:55:66".into(),
+                sensor_index: 0,
+            },
+            Some(Bone::Hip),
+        ),
+    );
+    admit(&mut ring, 0, sample(ch, 0, 0.0));
+    core.advance(ring.seal(ms(0)), &mut out);
+
+    // At 5_000 ms (UDP_TIMEOUT), tracker transitions to TimedOut.
+    core.advance(
+        SealedAdvance {
+            horizon: ms(5_000),
+            events: &[],
+        },
+        &mut out,
+    );
+    assert_eq!(
+        core.project_overview().trackers[0].status,
+        TrackerStatus::Active(ActiveStatus::TimedOut)
+    );
+
+    // At 14_999 ms (< UDP_TIMEOUT + 10s), tracker is still TimedOut (not Disconnected).
+    core.advance(
+        SealedAdvance {
+            horizon: ms(14_999),
+            events: &[],
+        },
+        &mut out,
+    );
+    assert_eq!(
+        core.project_overview().trackers[0].status,
+        TrackerStatus::Active(ActiveStatus::TimedOut)
+    );
+
+    // At 15_000 ms (UDP_TIMEOUT + 10s), tracker disconnects.
+    core.advance(
+        SealedAdvance {
+            horizon: ms(15_000),
+            events: &[],
+        },
+        &mut out,
+    );
+    assert_eq!(
+        core.project_overview().trackers[0].status,
+        TrackerStatus::Disconnected
+    );
+}
+
+#[test]
+fn profile_catalog_returns_sorted_deduplicated_active_and_inactive_profiles() {
+    use crate::ProfileCatalog;
+    use slimevr_state::UserProfile;
+
+    let mut core = engine();
+    assert_eq!(
+        core.profile_catalog(),
+        ProfileCatalog {
+            settings: vec!["default".to_owned()],
+            user: vec!["default".to_owned()],
+        }
+    );
+
+    core.register_settings_profile("zebra".to_owned(), SettingsProfile::default());
+    core.register_settings_profile("alpha".to_owned(), SettingsProfile::default());
+    core.register_settings_profile("default".to_owned(), SettingsProfile::default());
+    core.register_user_profile("tall".to_owned(), UserProfile::default());
+    core.register_user_profile("short".to_owned(), UserProfile::default());
+
+    assert_eq!(
+        core.profile_catalog(),
+        ProfileCatalog {
+            settings: vec!["alpha".to_owned(), "default".to_owned(), "zebra".to_owned()],
+            user: vec!["default".to_owned(), "short".to_owned(), "tall".to_owned()],
+        }
+    );
+
+    let mut out = Collect::default();
+    let mut ring = AdmissionRing::new(16, 4);
+    admit(
+        &mut ring,
+        0,
+        command(1, Command::SwitchSettingsProfile("zebra".into())),
+    );
+    core.advance(ring.seal(ms(0)), &mut out);
+    assert_eq!(
+        core.profile_catalog().settings,
+        vec!["alpha".to_owned(), "default".to_owned(), "zebra".to_owned()]
+    );
 }

@@ -67,7 +67,7 @@ enum PendingProfileAction {
         new_name: Box<str>,
         is_active: bool,
     },
-    ImportConfig,
+    ImportConfig(Box<ImportedConfigPayload>),
 }
 
 #[derive(Debug)]
@@ -92,7 +92,7 @@ impl PendingProfileEdit {
             PendingProfileAction::RenameUser {
                 old_name, new_name, ..
             } => user && (old_name.as_ref() == name || new_name.as_ref() == name),
-            PendingProfileAction::ImportConfig => true,
+            PendingProfileAction::ImportConfig(_) => true,
         }
     }
 }
@@ -632,10 +632,13 @@ impl World {
                 if path.as_os_str().is_empty() {
                     return Err(CommandError::Precondition("BVH recording path is empty"));
                 }
+                let proportions = self.user.skeleton_proportions();
+                sink.on_bvh_start(path, proportions)
+                    .map_err(CommandError::Precondition)?;
                 self.bvh_active = true;
                 sink.on_effect(EngineEffect::BvhRecordingStarted {
                     path: path.clone(),
-                    proportions: self.user.skeleton_proportions(),
+                    proportions,
                 });
                 Ok(Change::Transient)
             }
@@ -682,6 +685,10 @@ impl World {
                 "FORWARD" => ArmsMountingPose::Forward,
                 _ => ArmsMountingPose::Back,
             },
+            yaw_reset_smooth_time: std::time::Duration::try_from_secs_f32(
+                settings.yaw_reset_smooth_time(),
+            )
+            .unwrap_or(std::time::Duration::ZERO),
         };
         let stay_aligned = settings.stay_aligned_enabled();
         let disconnect_after = configured_udp_disconnect(settings);
@@ -926,6 +933,7 @@ impl World {
             return;
         };
         let result = if ok {
+            let mut sync_persistent = false;
             match edit.action {
                 PendingProfileAction::Create { user: true, name } => {
                     self.user_profiles
@@ -954,6 +962,7 @@ impl World {
                 } => {
                     if is_active {
                         self.global.selected_settings_profile = new_name.into_string();
+                        sync_persistent = true;
                     } else if let Some(profile) = self.settings_profiles.remove(old_name.as_ref()) {
                         self.settings_profiles
                             .insert(new_name.into_string(), profile);
@@ -966,17 +975,29 @@ impl World {
                 } => {
                     if is_active {
                         self.global.selected_user_profile = new_name.into_string();
+                        sync_persistent = true;
                     } else if let Some(profile) = self.user_profiles.remove(old_name.as_ref()) {
                         self.user_profiles.insert(new_name.into_string(), profile);
                     }
                 }
-                PendingProfileAction::ImportConfig => {}
+                PendingProfileAction::ImportConfig(_) => {}
             }
             self.accepted_revision = self.accepted_revision.max(edit.revision);
             if self.durable_revision >= edit.preceding_save {
                 self.durable_revision = self.durable_revision.max(edit.revision);
             }
             self.changed();
+            if sync_persistent {
+                sink.on_effect(EngineEffect::PersistentSynced {
+                    snapshot: Box::new(PersistentSnapshot::from_profiles(
+                        self.accepted_revision,
+                        self.global.clone(),
+                        self.settings.clone(),
+                        self.user.clone(),
+                        self.devices.clone(),
+                    )),
+                });
+            }
             Ok(CommandReceipt::Applied {
                 accepted_rev: edit.revision,
             })
@@ -988,158 +1009,29 @@ impl World {
         sink.on_effect(EngineEffect::CommandReply { ticket_id, result });
     }
 
-    /// Applies an imported configuration bundle atomically to the live world, re-syncs all
-    /// online trackers and solver state, and emits [`EngineEffect::ImportConfig`] for disk persistence.
+    /// Stages an imported configuration bundle for atomic disk persistence before mutating `World`.
     pub(crate) fn handle_import_config(
         &mut self,
-        at: MonoTime,
         ticket_id: NonZeroU64,
         payload: &ImportedConfigPayload,
-        solver: &mut SkeletonSolver,
         sink: &mut impl EngineSink,
     ) {
-        let prev_global = std::mem::replace(&mut self.global, payload.global.clone());
-        let prev_settings = std::mem::replace(&mut self.settings, payload.active_settings.clone());
-        let prev_user = std::mem::replace(&mut self.user, payload.active_user.clone());
-        self.devices = payload.devices.clone();
-
-        if prev_global.selected_settings_profile != self.global.selected_settings_profile {
-            self.settings_profiles
-                .insert(prev_global.selected_settings_profile, prev_settings);
-        }
-        if prev_global.selected_user_profile != self.global.selected_user_profile {
-            self.user_profiles
-                .insert(prev_global.selected_user_profile, prev_user);
-        }
-
-        for (name, profile) in &payload.extra_settings_profiles {
-            if name != &self.global.selected_settings_profile {
-                self.settings_profiles.insert(name.clone(), profile.clone());
-            }
-        }
-        self.settings_profiles
-            .remove(&self.global.selected_settings_profile);
-
-        for (name, profile) in &payload.extra_user_profiles {
-            if name != &self.global.selected_user_profile {
-                self.user_profiles.insert(name.clone(), profile.clone());
-            }
-        }
-        self.user_profiles
-            .remove(&self.global.selected_user_profile);
-
-        self.epoch.0 += 1;
-        self.topology_dirty = true;
-        self.resets.cancel();
-        self.height.cancel();
-        self.height_in_progress = false;
-        self.cancel_recording(sink);
-        self.relaxed = relaxed_pose::configured(&self.user);
-        self.apply_settings(at, solver);
-        solver.set_proportions(self.user.skeleton_proportions());
-        solver.reset_filters();
-
-        let preceding_save = self.save_revision;
-        let revision = self.changed();
-        self.accepted_revision = revision;
-        self.save_revision = revision;
-
-        let tracker_rows: Vec<_> = self
-            .trackers
-            .iter()
-            .map(|row| {
-                let origin = self.trackers.facts(row.key).map(|facts| facts.origin);
-                (
-                    row.key,
-                    row.identity.clone(),
-                    row.hardware.clone(),
-                    origin,
-                    row.assigned_bone,
-                )
-            })
-            .collect();
-        let save_mounting = self.settings.save_mounting_reset();
-        for (key, identity, hardware, origin, prev_bone) in tracker_rows {
-            let config = match &identity {
-                TrackerIdentity::Persistent(id) => self.devices.tracker(id),
-                TrackerIdentity::Ephemeral { .. } => None,
-            };
-            if let Some(config) = config {
-                let intended = hardware.as_deref().and_then(|meta| meta.intended_role);
-                let target_bone = config.body_part.or(match origin {
-                    Some(
-                        TransportOrigin::Driver
-                        | TransportOrigin::VrChatOsc
-                        | TransportOrigin::Vmc,
-                    ) => intended,
-                    _ => None,
-                });
-                if prev_bone != target_bone {
-                    let _ = self.trackers.assign(key, target_bone, revision);
-                }
-                let mounting = Mounting::try_from_xyzw(config.mounting_orientation)
-                    .unwrap_or(Mounting::IDENTITY);
-                let saved_alignment = config
-                    .mounting_reset_orientation
-                    .filter(|_| save_mounting)
-                    .and_then(|xyzw| Rotation::try_from_xyzw(xyzw).ok());
-                let assigned = self.trackers.get(key).and_then(|row| row.assigned_bone);
-                let mut updated_pos = None;
-                let mut has_raw_pos = false;
-                if let Some(input) = self.inputs.get_mut(&key) {
-                    input.manual_mounting = mounting;
-                    let alignment = saved_alignment.unwrap_or_else(|| mounting.into_space());
-                    input.calibration.heading_alignment = alignment;
-                    if input.position.is_some() {
-                        input.calibration.heading_correction = alignment;
-                    }
-                    input.bone_offsets.clear();
-                    if let Some(meta) = hardware.as_deref()
-                        && let (Some(role), Some(offset)) =
-                            (meta.intended_role, meta.intended_bone_offset)
-                    {
-                        input.bone_offsets.insert(role, offset);
-                    }
-                    for (&bone, &offset) in &config.bone_offsets {
-                        input.bone_offsets.insert(bone, offset);
-                    }
-                    input.recalibrate(self.stay_aligned_enabled);
-                    has_raw_pos = input.raw_position.is_some();
-                    input.position = input.effective_position(assigned);
-                    updated_pos = input.position.map(|(_, p)| p.0);
-                }
-                if let Some(telemetry) = self.trackers.telemetry_mut(key) {
-                    if has_raw_pos {
-                        *telemetry.position_m = updated_pos;
-                    }
-                    *telemetry.row_revision = revision;
-                }
-                if saved_alignment.is_some() {
-                    let _ = self
-                        .trackers
-                        .complete_mounting_reset(key, MountingMethod::Pose);
-                }
-            }
-        }
-        for bone in Bone::ALL {
-            self.sync_bone(Some(bone), solver);
-        }
-
+        let revision = Revision(self.overview_revision.0.max(self.accepted_revision.0) + 1);
+        let snapshot = Box::new(PersistentSnapshot::from_profiles(
+            revision,
+            payload.global.clone(),
+            payload.active_settings.clone(),
+            payload.active_user.clone(),
+            payload.devices.clone(),
+        ));
         self.profile_edits.insert(
             ticket_id,
             PendingProfileEdit {
-                action: PendingProfileAction::ImportConfig,
+                action: PendingProfileAction::ImportConfig(Box::new(payload.clone())),
                 revision,
-                preceding_save,
+                preceding_save: self.save_revision,
             },
         );
-        let snapshot = Box::new(PersistentSnapshot::from_profiles(
-            revision,
-            self.global.clone(),
-            self.settings.clone(),
-            self.user.clone(),
-            self.devices.clone(),
-        ));
         sink.on_effect(EngineEffect::ImportConfig {
             ticket_id,
             snapshot,
@@ -1151,21 +1043,161 @@ impl World {
     /// Finalizes a pending [`WorldInput::ImportConfig`] operation after disk persistence finishes.
     pub(crate) fn handle_config_imported(
         &mut self,
+        at: MonoTime,
         ticket_id: NonZeroU64,
         ok: bool,
+        solver: &mut SkeletonSolver,
         sink: &mut impl EngineSink,
     ) {
         let Some(edit) = self.profile_edits.remove(&ticket_id) else {
             return;
         };
         let result = if ok {
-            self.accepted_revision = self.accepted_revision.max(edit.revision);
-            if self.durable_revision >= edit.preceding_save {
-                self.durable_revision = self.durable_revision.max(edit.revision);
+            let PendingProfileAction::ImportConfig(payload) = edit.action else {
+                return;
+            };
+            let prev_global = std::mem::replace(&mut self.global, payload.global);
+            let prev_settings = std::mem::replace(&mut self.settings, payload.active_settings);
+            let prev_user = std::mem::replace(&mut self.user, payload.active_user);
+            self.devices = payload.devices;
+
+            if prev_global.selected_settings_profile != self.global.selected_settings_profile {
+                self.settings_profiles
+                    .insert(prev_global.selected_settings_profile, prev_settings);
             }
-            self.changed();
+            if prev_global.selected_user_profile != self.global.selected_user_profile {
+                self.user_profiles
+                    .insert(prev_global.selected_user_profile, prev_user);
+            }
+
+            for (name, profile) in payload.extra_settings_profiles {
+                if name != self.global.selected_settings_profile {
+                    self.settings_profiles.insert(name, profile);
+                }
+            }
+            self.settings_profiles
+                .remove(&self.global.selected_settings_profile);
+
+            for (name, profile) in payload.extra_user_profiles {
+                if name != self.global.selected_user_profile {
+                    self.user_profiles.insert(name, profile);
+                }
+            }
+            self.user_profiles
+                .remove(&self.global.selected_user_profile);
+
+            self.epoch.0 += 1;
+            self.topology_dirty = true;
+            self.resets.cancel();
+            self.height.cancel();
+            self.height_in_progress = false;
+            self.cancel_recording(sink);
+            self.relaxed = relaxed_pose::configured(&self.user);
+            self.apply_settings(at, solver);
+            solver.set_proportions(self.user.skeleton_proportions());
+            solver.reset_filters();
+
+            let revision = self.changed();
+            self.accepted_revision = self.accepted_revision.max(revision).max(edit.revision);
+            self.save_revision = self.save_revision.max(self.accepted_revision);
+            if self.durable_revision >= edit.preceding_save {
+                self.durable_revision = self.durable_revision.max(self.accepted_revision);
+            }
+
+            let tracker_rows: Vec<_> = self
+                .trackers
+                .iter()
+                .map(|row| {
+                    let origin = self.trackers.facts(row.key).map(|facts| facts.origin);
+                    (
+                        row.key,
+                        row.identity.clone(),
+                        row.hardware.clone(),
+                        origin,
+                        row.assigned_bone,
+                    )
+                })
+                .collect();
+            let save_mounting = self.settings.save_mounting_reset();
+            for (key, identity, hardware, origin, prev_bone) in tracker_rows {
+                let config = match &identity {
+                    TrackerIdentity::Persistent(id) => self.devices.tracker(id),
+                    TrackerIdentity::Ephemeral { .. } => None,
+                };
+                if let Some(config) = config {
+                    let intended = hardware.as_deref().and_then(|meta| meta.intended_role);
+                    let target_bone = config.body_part.or(match origin {
+                        Some(
+                            TransportOrigin::Driver
+                            | TransportOrigin::VrChatOsc
+                            | TransportOrigin::Vmc,
+                        ) => intended,
+                        _ => None,
+                    });
+                    if prev_bone != target_bone {
+                        let _ = self.trackers.assign(key, target_bone, self.accepted_revision);
+                    }
+                    let mounting = Mounting::try_from_xyzw(config.mounting_orientation)
+                        .unwrap_or(Mounting::IDENTITY);
+                    let saved_alignment = config
+                        .mounting_reset_orientation
+                        .filter(|_| save_mounting)
+                        .and_then(|xyzw| Rotation::try_from_xyzw(xyzw).ok());
+                    let assigned = self.trackers.get(key).and_then(|row| row.assigned_bone);
+                    if let Some(input) = self.inputs.get_mut(&key) {
+                        input.manual_mounting = mounting;
+                        let alignment = saved_alignment.unwrap_or_else(|| mounting.into_space());
+                        input.calibration.heading_alignment = alignment;
+                        if input.position.is_some() {
+                            input.calibration.heading_correction = alignment;
+                        }
+                        input.yaw_smoothing = None;
+                        input.bone_offsets.clear();
+                        if let Some(meta) = hardware.as_deref()
+                            && let (Some(role), Some(offset)) =
+                                (meta.intended_role, meta.intended_bone_offset)
+                        {
+                            input.bone_offsets.insert(role, offset);
+                        }
+                        for (&bone, &offset) in &config.bone_offsets {
+                            input.bone_offsets.insert(bone, offset);
+                        }
+                    }
+                    self.invalidate_stay_aligned(key);
+                    let mut updated_pos = None;
+                    let mut has_raw_pos = false;
+                    if let Some(input) = self.inputs.get_mut(&key) {
+                        has_raw_pos = input.raw_position.is_some();
+                        input.position = input.effective_position(assigned);
+                        updated_pos = input.position.map(|(_, p)| p.0);
+                    }
+                    if let Some(telemetry) = self.trackers.telemetry_mut(key) {
+                        if has_raw_pos {
+                            *telemetry.position_m = updated_pos;
+                        }
+                        *telemetry.row_revision = self.accepted_revision;
+                    }
+                    if saved_alignment.is_some() {
+                        let _ = self
+                            .trackers
+                            .complete_mounting_reset(key, MountingMethod::Pose);
+                    }
+                }
+            }
+            for bone in Bone::ALL {
+                self.sync_bone(Some(bone), solver);
+            }
+
+            let snapshot = Box::new(PersistentSnapshot::from_profiles(
+                self.accepted_revision,
+                self.global.clone(),
+                self.settings.clone(),
+                self.user.clone(),
+                self.devices.clone(),
+            ));
+            sink.on_effect(EngineEffect::PersistentSynced { snapshot });
             Ok(CommandReceipt::Applied {
-                accepted_rev: edit.revision,
+                accepted_rev: self.accepted_revision,
             })
         } else {
             Err(CommandError::Precondition(
@@ -1203,17 +1235,20 @@ impl World {
                     .filter(|cal| cal.last_mounting_method == MountingMethod::Manual)
                     .map(|_| default_manual_mounting(bone))
             });
-            if let Some(input) = self.inputs.get_mut(&key) {
-                input.position = input.effective_position(role);
-                if let Some(mounting) = default_mounting {
+            if let Some(mounting) = default_mounting {
+                if let Some(input) = self.inputs.get_mut(&key) {
                     let alignment = mounting.into_space();
                     input.manual_mounting = mounting;
                     input.calibration.heading_alignment = alignment;
                     if input.position.is_some() {
                         input.calibration.heading_correction = alignment;
                     }
-                    input.recalibrate(self.stay_aligned_enabled);
+                    input.yaw_smoothing = None;
                 }
+                self.invalidate_stay_aligned(key);
+            }
+            if let Some(input) = self.inputs.get_mut(&key) {
+                input.position = input.effective_position(role);
             }
             let row = self
                 .trackers
@@ -1245,9 +1280,17 @@ impl World {
     ) -> Result<Change, CommandError> {
         let row = self.trackers.get(tracker).ok_or(CommandError::NotFound)?;
         let bone = row.assigned_bone;
+        let identity = row.identity.clone();
+        let cal = self
+            .trackers
+            .calibration(tracker)
+            .ok_or(CommandError::NotFound)?;
+        let alignment = mounting.into_space();
         if let Some(input) = self.inputs.get_mut(&tracker) {
-            let alignment = mounting.into_space();
-            if input.manual_mounting == mounting && input.calibration.heading_alignment == alignment
+            if input.manual_mounting == mounting
+                && input.calibration.heading_alignment == alignment
+                && !cal.needs_mounting_reset
+                && cal.last_mounting_method == MountingMethod::Manual
             {
                 return Ok(Change::None);
             }
@@ -1256,15 +1299,19 @@ impl World {
             if input.position.is_some() {
                 input.calibration.heading_correction = alignment;
             }
-            input.recalibrate(self.stay_aligned_enabled);
+            input.yaw_smoothing = None;
+            self.invalidate_stay_aligned(tracker);
+            if let Some(input) = self.inputs.get_mut(&tracker) {
+                input.position = input.effective_position(bone);
+            }
+        } else if !matches!(identity, TrackerIdentity::Persistent(_)) {
+            return Err(CommandError::NotFound);
         }
-        let change = if let TrackerIdentity::Persistent(id) = &row.identity {
+        let change = if let TrackerIdentity::Persistent(id) = &identity {
             self.devices.set_mounting(id, mounting);
             Change::Persistent
-        } else if self.inputs.contains_key(&tracker) {
-            Change::Transient
         } else {
-            return Err(CommandError::NotFound);
+            Change::Transient
         };
         self.trackers
             .complete_mounting_reset(tracker, MountingMethod::Manual)
@@ -1341,6 +1388,10 @@ impl World {
         kind: &ResetKind,
         solver: &mut SkeletonSolver,
     ) -> Result<Change, CommandError> {
+        if matches!(kind, ResetKind::ClearMounting) {
+            self.resets.apply(at, kind, &mut []);
+            return Ok(self.clear_mounting(solver));
+        }
         self.prepare_resets();
         match self.resets.apply(at, kind, &mut self.reset_scratch) {
             ResetAvailability::Available => {}
@@ -1380,6 +1431,67 @@ impl World {
         })
     }
 
+    fn clear_mounting(&mut self, solver: &mut SkeletonSolver) -> Change {
+        self.reset_keys.clear();
+        self.reset_keys
+            .extend(self.trackers.iter().map(|row| row.key));
+        let mut saved = false;
+        for index in 0..self.reset_keys.len() {
+            let key = self.reset_keys[index];
+            let Some(row) = self.trackers.get(key) else {
+                continue;
+            };
+            let bone = row.assigned_bone;
+            let identity = row.identity.clone();
+            if let Some(input) = self.inputs.get_mut(&key) {
+                input.calibration.heading_alignment = input.manual_mounting.into_space();
+                input.yaw_smoothing = None;
+            }
+            self.invalidate_stay_aligned(key);
+            if let Some(input) = self.inputs.get_mut(&key) {
+                input.position = input.effective_position(bone);
+            }
+            self.trackers
+                .clear_mounting_reset(key)
+                .expect("clear mounting target remained registered");
+            if let TrackerIdentity::Persistent(id) = &identity
+                && let Some(config) = self.devices.trackers.get_mut(&id.to_string())
+                && config.mounting_reset_orientation.is_some()
+            {
+                config.mounting_reset_orientation = None;
+                saved = true;
+            }
+            self.sync_bone(bone, solver);
+        }
+        solver.reset_filters();
+        if saved {
+            Change::Persistent
+        } else {
+            Change::Transient
+        }
+    }
+
+    fn invalidate_stay_aligned(&mut self, key: TrackerKey) {
+        let stay_aligned = self.stay_aligned_enabled;
+        let Some(input) = self.inputs.get_mut(&key) else {
+            return;
+        };
+        input.yaw.reset_calibration();
+        input.motion = TrackerMotion::default();
+        input.recalibrate(stay_aligned);
+        let next_yaw_deg = input.stay_aligned_yaw_deg(stay_aligned);
+        if self.trackers.get(key).is_some_and(|row| {
+            row.stay_aligned_yaw_deg != next_yaw_deg || row.stay_aligned_locked
+        }) {
+            let revision = self.changed();
+            if let Some(row) = self.trackers.telemetry_mut(key) {
+                *row.row_revision = revision;
+                *row.stay_aligned_yaw_deg = next_yaw_deg;
+                *row.stay_aligned_locked = false;
+            }
+        }
+    }
+
     fn prepare_resets(&mut self) {
         self.reset_keys.clear();
         self.reset_scratch.clear();
@@ -1402,6 +1514,8 @@ impl World {
                 calibration: input.calibration,
                 manual_mounting: input.manual_mounting.into_space(),
                 is_hmd: row.assigned_bone == Some(Bone::Head) && input.position.is_some(),
+                yaw_smoothing: input.yaw_smoothing,
+                mounting_applied: false,
             });
         }
     }
@@ -1412,22 +1526,29 @@ impl World {
         for index in 0..self.reset_keys.len() {
             let key = self.reset_keys[index];
             let reset = self.reset_scratch[index];
-            let input = self
-                .inputs
-                .get_mut(&key)
-                .expect("reset target remained registered");
-            let mounting_changed =
-                input.calibration.heading_alignment != reset.calibration.heading_alignment;
-            let clear_yaw =
-                matches!(kind, Some(ResetKind::Full | ResetKind::Yaw)) || mounting_changed;
-            input.calibration = reset.calibration;
+            let clear_yaw = {
+                let input = self
+                    .inputs
+                    .get_mut(&key)
+                    .expect("reset target remained registered");
+                let mounting_changed =
+                    input.calibration.heading_alignment != reset.calibration.heading_alignment;
+                let clear_yaw = matches!(kind, Some(ResetKind::Full | ResetKind::Yaw))
+                    || reset.mounting_applied
+                    || mounting_changed;
+                input.calibration = reset.calibration;
+                input.yaw_smoothing = reset.yaw_smoothing;
+                clear_yaw
+            };
             if clear_yaw {
-                input.yaw.reset_calibration();
-                input.motion = TrackerMotion::default();
+                self.invalidate_stay_aligned(key);
+            } else if let Some(input) = self.inputs.get_mut(&key) {
+                input.recalibrate(stay_aligned);
             }
-            input.recalibrate(stay_aligned);
             let assigned = self.trackers.get(key).and_then(|row| row.assigned_bone);
-            input.position = input.effective_position(assigned);
+            if let Some(input) = self.inputs.get_mut(&key) {
+                input.position = input.effective_position(assigned);
+            }
             if matches!(kind, Some(ResetKind::Full)) {
                 self.trackers
                     .complete_full_reset(key)
@@ -1436,7 +1557,7 @@ impl World {
                 self.trackers
                     .clear_mounting_reset(key)
                     .expect("reset target remained registered");
-            } else if mounting_changed {
+            } else if reset.mounting_applied {
                 let method = if kind.is_none() {
                     MountingMethod::Step
                 } else {
@@ -1448,7 +1569,7 @@ impl World {
             }
             let clear_mounting = matches!(kind, Some(ResetKind::ClearMounting));
             let save_mounting = self.settings.save_mounting_reset()
-                && mounting_changed
+                && reset.mounting_applied
                 && matches!(kind, None | Some(ResetKind::MountingPose { .. }));
             if (clear_mounting || save_mounting)
                 && let Some(row) = self.trackers.get(key)
@@ -1460,21 +1581,6 @@ impl World {
                     config.mounting_reset_orientation = orientation;
                     saved = true;
                 }
-            }
-            let next_yaw_deg = input.stay_aligned_yaw_deg(stay_aligned);
-            if clear_yaw
-                && self.trackers.get(key).is_some_and(|row| {
-                    row.stay_aligned_yaw_deg != next_yaw_deg || row.stay_aligned_locked
-                })
-            {
-                let revision = self.changed();
-                let row = self
-                    .trackers
-                    .telemetry_mut(key)
-                    .expect("reset target remained registered");
-                *row.row_revision = revision;
-                *row.stay_aligned_yaw_deg = next_yaw_deg;
-                *row.stay_aligned_locked = false;
             }
             self.sync_bone(reset.bone, solver);
         }
@@ -1511,6 +1617,7 @@ impl World {
                 self.record_reset_feedback(slimevr_state::ResetFeedbackKind::Mounting);
             }
         }
+        self.step_yaw_smoothing(at, solver);
         if self.height_in_progress {
             self.height.advance(at);
             if !height_running(self.height.status()) {
@@ -1533,6 +1640,88 @@ impl World {
         });
         if self.mounting_available != mounting_available {
             self.mounting_available = mounting_available;
+            self.changed();
+        }
+    }
+
+    fn step_yaw_smoothing(&mut self, at: MonoTime, solver: &mut SkeletonSolver) {
+        if !self.inputs.values().any(|input| input.yaw_smoothing.is_some()) {
+            return;
+        }
+        self.reset_keys.clear();
+        self.reset_keys.extend(
+            self.inputs
+                .iter()
+                .filter_map(|(&key, input)| input.yaw_smoothing.is_some().then_some(key)),
+        );
+        let stay_aligned = self.stay_aligned_enabled;
+        let mut completed_any = false;
+        for index in 0..self.reset_keys.len() {
+            let key = self.reset_keys[index];
+            let assigned = self.trackers.get(key).and_then(|row| row.assigned_bone);
+            let Some(input) = self.inputs.get_mut(&key) else {
+                continue;
+            };
+            let Some(smoothing) = input.yaw_smoothing else {
+                continue;
+            };
+            let t = if smoothing.duration.is_zero() {
+                1.0
+            } else {
+                (at.checked_since(smoothing.started_at)
+                    .unwrap_or_default()
+                    .as_secs_f32()
+                    / smoothing.duration.as_secs_f32())
+                .clamp(0.0, 1.0)
+            };
+            input.calibration.heading_correction = if t >= 1.0 {
+                smoothing.to
+            } else {
+                smoothing.from.slerp(smoothing.to, t * t)
+            };
+            if t >= 1.0 {
+                input.yaw_smoothing = None;
+                completed_any = true;
+            }
+            input.recalibrate(stay_aligned);
+            input.position = input.effective_position(assigned);
+            let display_orientation = if assigned.is_some() {
+                input.calibrated
+            } else {
+                input.raw.map(|(_, raw)| raw.attitude().into_space())
+            };
+            let rotation_xyzw = display_orientation
+                .map(Rotation::xyzw)
+                .filter(|q| q.iter().all(|v| v.is_finite()));
+            let rotation_deg = display_orientation.and_then(super::orientation_to_deg);
+            let position_m = input
+                .position
+                .map(|(_, point)| point.0)
+                .filter(|axes| axes.iter().all(|axis| axis.is_finite()));
+            let changed = self.trackers.get(key).is_some_and(|row| {
+                (rotation_deg.is_some() && row.rotation_deg != rotation_deg)
+                    || (rotation_xyzw.is_some() && row.rotation_xyzw != rotation_xyzw)
+                    || (position_m.is_some() && row.position_m != position_m)
+            });
+            if changed {
+                let revision = self.telemetry_changed();
+                if let Some(telemetry) = self.trackers.telemetry_mut(key) {
+                    if rotation_deg.is_some() {
+                        *telemetry.rotation_deg = rotation_deg;
+                    }
+                    if rotation_xyzw.is_some() {
+                        *telemetry.rotation_xyzw = rotation_xyzw;
+                    }
+                    if position_m.is_some() {
+                        *telemetry.position_m = position_m;
+                    }
+                    *telemetry.row_revision = revision;
+                }
+            }
+            self.sync_bone(assigned, solver);
+        }
+        if completed_any {
+            solver.reset_filters();
             self.changed();
         }
     }
@@ -1899,7 +2088,6 @@ mod tests {
 
         let ticket = NonZeroU64::new(42).unwrap();
         world.handle_import_config(
-            MonoTime::ZERO,
             ticket,
             &ImportedConfigPayload {
                 global,
@@ -1909,10 +2097,20 @@ mod tests {
                 extra_settings_profiles: BTreeMap::from([("extra-s".to_owned(), extra_s)]),
                 extra_user_profiles: BTreeMap::from([("extra-u".to_owned(), extra_u)]),
             },
-            &mut solver,
             &mut out,
         );
-        world.handle_config_imported(ticket, true, &mut out);
+        // Before disk persistence finishes, World must remain completely unchanged.
+        assert_eq!(world.global.selected_settings_profile, "default");
+        assert_eq!(world.global.selected_user_profile, "default");
+        assert_eq!(world.trackers.get(tracker_key).unwrap().assigned_bone, None);
+
+        world.handle_config_imported(MonoTime::ZERO, ticket, true, &mut solver, &mut out);
+        assert!(out.effects.iter().any(|effect| matches!(
+            effect,
+            EngineEffect::PersistentSynced { snapshot }
+                if snapshot.global().selected_settings_profile == "imported-s"
+                    && snapshot.global().selected_user_profile == "imported-u"
+        )));
 
         assert_eq!(world.global.selected_settings_profile, "imported-s");
         assert_eq!(world.global.selected_user_profile, "imported-u");
@@ -1970,5 +2168,484 @@ mod tests {
         );
         assert!((world.user.user_height - 1.81).abs() < 1e-5);
         assert!(world.user.stay_aligned_poses["STANDING"].recorded);
+    }
+
+    #[test]
+    fn active_rename_emits_persistent_synced_without_schedule_save() {
+        let mut world = World::new(&PersistentSnapshot::new(Revision(0)));
+        let mut solver = SkeletonSolver::new([BoneState::DEFAULT; BONE_COUNT]);
+        let mut out = TestSink::default();
+
+        world.register_settings_profile("inactive-s".to_owned(), SettingsProfile::default());
+
+        let t1 = NonZeroU64::new(1).unwrap();
+        world.command(
+            MonoTime::ZERO,
+            t1,
+            &Command::RenameProfile {
+                user: false,
+                old_name: "default".into(),
+                new_name: "active-s".into(),
+            },
+            &mut solver,
+            &mut out,
+        );
+        world.async_completed(
+            &AsyncOutcome::ProfileEdited {
+                ticket_id: t1,
+                ok: true,
+            },
+            &mut out,
+        );
+        assert!(out.effects.iter().any(|effect| matches!(
+            effect,
+            EngineEffect::PersistentSynced { snapshot }
+                if snapshot.global().selected_settings_profile == "active-s"
+        )));
+        assert!(
+            !out.effects
+                .iter()
+                .any(|effect| matches!(effect, EngineEffect::ScheduleSave { .. }))
+        );
+
+        out.effects.clear();
+        let t2 = NonZeroU64::new(2).unwrap();
+        world.command(
+            MonoTime::ZERO,
+            t2,
+            &Command::RenameProfile {
+                user: true,
+                old_name: "default".into(),
+                new_name: "active-u".into(),
+            },
+            &mut solver,
+            &mut out,
+        );
+        world.async_completed(
+            &AsyncOutcome::ProfileEdited {
+                ticket_id: t2,
+                ok: true,
+            },
+            &mut out,
+        );
+        assert!(out.effects.iter().any(|effect| matches!(
+            effect,
+            EngineEffect::PersistentSynced { snapshot }
+                if snapshot.global().selected_user_profile == "active-u"
+                    && snapshot.global().selected_settings_profile == "active-s"
+        )));
+        assert!(
+            !out.effects
+                .iter()
+                .any(|effect| matches!(effect, EngineEffect::ScheduleSave { .. }))
+        );
+
+        out.effects.clear();
+        let t3 = NonZeroU64::new(3).unwrap();
+        world.command(
+            MonoTime::ZERO,
+            t3,
+            &Command::RenameProfile {
+                user: false,
+                old_name: "inactive-s".into(),
+                new_name: "inactive-s2".into(),
+            },
+            &mut solver,
+            &mut out,
+        );
+        world.async_completed(
+            &AsyncOutcome::ProfileEdited {
+                ticket_id: t3,
+                ok: true,
+            },
+            &mut out,
+        );
+        assert!(
+            !out.effects
+                .iter()
+                .any(|effect| matches!(effect, EngineEffect::PersistentSynced { .. }))
+        );
+    }
+
+    #[test]
+    fn import_config_failure_leaves_world_untouched() {
+        use std::collections::BTreeMap;
+        use slimevr_state::{DevicesConfig, GlobalConfig, TrackerConfig};
+
+        let mut world = World::new(&PersistentSnapshot::new(Revision(0)));
+        let mut solver = SkeletonSolver::new([BoneState::DEFAULT; BONE_COUNT]);
+        let mut out = TestSink::default();
+
+        world
+            .settings
+            .set_vmc_vrm_json(Some("{\"original\":true}".to_owned()));
+        world.user.set_user_height(1.72).unwrap();
+        let before_overview_rev = world.overview_revision;
+        let before_accepted_rev = world.accepted_revision;
+        let before_durable_rev = world.durable_revision;
+        let before_save_rev = world.save_revision;
+        let before_epoch = world.epoch;
+        let before_cal_rev = world.calibration_status_rev;
+
+        let mut global = GlobalConfig::default();
+        global.selected_settings_profile = "broken-s".to_owned();
+        global.selected_user_profile = "broken-u".to_owned();
+        let mut active_settings = SettingsProfile::default();
+        active_settings.set_stay_aligned_enabled(true);
+        let mut active_user = UserProfile::default();
+        active_user.set_user_height(1.90).unwrap();
+        let mut devices = DevicesConfig::default();
+        devices.trackers.insert(
+            "hid:0102030405060708".to_owned(),
+            TrackerConfig::default(),
+        );
+
+        let ticket = NonZeroU64::new(77).unwrap();
+        world.handle_import_config(
+            ticket,
+            &ImportedConfigPayload {
+                global,
+                active_settings,
+                active_user,
+                devices,
+                extra_settings_profiles: BTreeMap::from([(
+                    "extra".to_owned(),
+                    SettingsProfile::default(),
+                )]),
+                extra_user_profiles: BTreeMap::new(),
+            },
+            &mut out,
+        );
+        world.handle_config_imported(MonoTime::ZERO, ticket, false, &mut solver, &mut out);
+
+        assert!(out.effects.iter().any(|effect| matches!(
+            effect,
+            EngineEffect::CommandReply {
+                ticket_id,
+                result: Err(CommandError::Precondition("imported config could not be saved to disk")),
+            } if *ticket_id == ticket
+        )));
+        assert!(
+            !out.effects
+                .iter()
+                .any(|effect| matches!(effect, EngineEffect::PersistentSynced { .. }))
+        );
+        assert_eq!(world.global.selected_settings_profile, "default");
+        assert_eq!(world.global.selected_user_profile, "default");
+        assert_eq!(world.settings.vmc_vrm_json(), Some("{\"original\":true}"));
+        assert!(!world.settings.stay_aligned_enabled());
+        assert!((world.user.user_height - 1.72).abs() < 1e-6);
+        assert!(world.devices.trackers.is_empty());
+        assert!(world.settings_profiles.is_empty());
+        assert!(world.user_profiles.is_empty());
+        assert!(world.profile_edits.is_empty());
+        assert_eq!(world.overview_revision, before_overview_rev);
+        assert_eq!(world.accepted_revision, before_accepted_rev);
+        assert_eq!(world.durable_revision, before_durable_rev);
+        assert_eq!(world.save_revision, before_save_rev);
+        assert_eq!(world.epoch, before_epoch);
+        assert_eq!(world.calibration_status_rev, before_cal_rev);
+    }
+
+    #[test]
+    fn on_bvh_start_error_keeps_bvh_inactive() {
+        use std::path::{Path, PathBuf};
+
+        struct FailingBvhSink {
+            fail: bool,
+            effects: Vec<EngineEffect>,
+        }
+        impl EngineSink for FailingBvhSink {
+            fn on_pose_solved(&mut self, _frame: &slimevr_domain::PoseFrame) {}
+            fn on_bvh_start(
+                &mut self,
+                _path: &Path,
+                _proportions: slimevr_domain::SkeletonProportions,
+            ) -> Result<(), &'static str> {
+                if self.fail {
+                    Err("failed to open BVH output file")
+                } else {
+                    Ok(())
+                }
+            }
+            fn on_effect(&mut self, effect: EngineEffect) {
+                self.effects.push(effect);
+            }
+        }
+
+        let mut world = World::new(&PersistentSnapshot::new(Revision(0)));
+        let mut solver = SkeletonSolver::new([BoneState::DEFAULT; BONE_COUNT]);
+        let mut sink = FailingBvhSink {
+            fail: true,
+            effects: Vec::new(),
+        };
+
+        let t1 = NonZeroU64::new(1).unwrap();
+        world.command(
+            MonoTime::ZERO,
+            t1,
+            &Command::StartBvhRecording {
+                path: PathBuf::from("/nonexistent/out.bvh"),
+            },
+            &mut solver,
+            &mut sink,
+        );
+        assert!(!world.bvh_active());
+        assert!(matches!(
+            sink.effects.as_slice(),
+            [EngineEffect::CommandReply {
+                ticket_id,
+                result: Err(CommandError::Precondition("failed to open BVH output file")),
+            }] if *ticket_id == t1
+        ));
+
+        sink.fail = false;
+        sink.effects.clear();
+        let t2 = NonZeroU64::new(2).unwrap();
+        world.command(
+            MonoTime::ZERO,
+            t2,
+            &Command::StartBvhRecording {
+                path: PathBuf::from("/tmp/ok.bvh"),
+            },
+            &mut solver,
+            &mut sink,
+        );
+        assert!(world.bvh_active());
+        assert!(sink.effects.iter().any(|effect| matches!(
+            effect,
+            EngineEffect::BvhRecordingStarted { .. }
+        )));
+    }
+
+    #[test]
+    fn no_change_manual_mounting_clears_needs_mounting_reset_and_clear_mounting_visits_offline_and_unassigned() {
+        use slimevr_domain::{
+            CaptureTime, ChannelIndex, IngressEvent, LiveChannel, PoseTime, RawRotation,
+            RawSample, SessionId, TrackerHardwareMeta,
+        };
+
+        let mut world = World::new(&PersistentSnapshot::new(Revision(0)));
+        let mut solver = SkeletonSolver::new([BoneState::DEFAULT; BONE_COUNT]);
+        let mut out = TestSink::default();
+
+        let session = SessionId(NonZeroU64::new(1).unwrap());
+        world.ingress(
+            MonoTime::ZERO,
+            &IngressEvent::SessionOpened {
+                session,
+                origin: TransportOrigin::HidV3,
+            },
+            &mut solver,
+        );
+
+        let ch_assigned = LiveChannel {
+            session,
+            channel: ChannelIndex(0),
+        };
+        let id_assigned = HardwareTrackerId::HidRadioV3 {
+            hardware_id: [1; 8],
+        };
+        let ch_unassigned = LiveChannel {
+            session,
+            channel: ChannelIndex(1),
+        };
+        let id_unassigned = HardwareTrackerId::HidRadioV3 {
+            hardware_id: [2; 8],
+        };
+
+        let session_offline = SessionId(NonZeroU64::new(2).unwrap());
+        world.ingress(
+            MonoTime::ZERO,
+            &IngressEvent::SessionOpened {
+                session: session_offline,
+                origin: TransportOrigin::HidV3,
+            },
+            &mut solver,
+        );
+        let ch_offline = LiveChannel {
+            session: session_offline,
+            channel: ChannelIndex(0),
+        };
+        let id_offline = HardwareTrackerId::HidRadioV3 {
+            hardware_id: [3; 8],
+        };
+
+        for (ch, id) in [
+            (ch_assigned, &id_assigned),
+            (ch_unassigned, &id_unassigned),
+            (ch_offline, &id_offline),
+        ] {
+            world.ingress(
+                MonoTime::ZERO,
+                &IngressEvent::TrackerRegistered {
+                    channel: ch,
+                    identity: TrackerIdentity::Persistent(id.clone()),
+                    meta: TrackerHardwareMeta::default(),
+                },
+                &mut solver,
+            );
+            world.ingress(
+                MonoTime::ZERO,
+                &IngressEvent::Sample {
+                    channel: ch,
+                    sample: RawSample {
+                        captured_at: CaptureTime(MonoTime::ZERO),
+                        pose_time: PoseTime(MonoTime::ZERO),
+                        rotation: Some(RawRotation::from_wire_xyzw([0.0, 0.0, 0.0, 1.0])),
+                        position: None,
+                        accel_mps2: None,
+                        mag_ut: None,
+                    },
+                },
+                &mut solver,
+            );
+        }
+
+        let k_assigned = world.trackers.by_hardware_id(&id_assigned).unwrap();
+        let k_unassigned = world.trackers.by_hardware_id(&id_unassigned).unwrap();
+        let k_offline = world.trackers.by_hardware_id(&id_offline).unwrap();
+
+        world.command(
+            MonoTime::ZERO,
+            NonZeroU64::new(1).unwrap(),
+            &Command::AssignTracker {
+                tracker: k_assigned,
+                epoch: world.epoch,
+                bone: Some(Bone::Hip),
+            },
+            &mut solver,
+            &mut out,
+        );
+        world.command(
+            MonoTime::ZERO,
+            NonZeroU64::new(2).unwrap(),
+            &Command::SetEngineSetting {
+                key: "saveMountingReset".into(),
+                json: "true".into(),
+            },
+            &mut solver,
+            &mut out,
+        );
+        assert!(world.trackers.calibration(k_assigned).unwrap().needs_mounting_reset);
+
+        // First no-change manual mounting clears needs_mounting_reset instead of short-circuiting.
+        let t_manual = NonZeroU64::new(3).unwrap();
+        world.command(
+            MonoTime::ZERO,
+            t_manual,
+            &Command::ManualMounting {
+                tracker: k_assigned,
+                mounting: Mounting::IDENTITY,
+            },
+            &mut solver,
+            &mut out,
+        );
+        assert!(out.effects.iter().any(|effect| matches!(
+            effect,
+            EngineEffect::CommandReply {
+                ticket_id,
+                result: Ok(CommandReceipt::Applied { .. }),
+            } if *ticket_id == t_manual
+        )));
+        assert!(!world.trackers.calibration(k_assigned).unwrap().needs_mounting_reset);
+
+        // Second identical manual mounting short-circuits as Unchanged.
+        let t_manual_repeat = NonZeroU64::new(4).unwrap();
+        world.command(
+            MonoTime::ZERO,
+            t_manual_repeat,
+            &Command::ManualMounting {
+                tracker: k_assigned,
+                mounting: Mounting::IDENTITY,
+            },
+            &mut solver,
+            &mut out,
+        );
+        assert!(out.effects.iter().any(|effect| matches!(
+            effect,
+            EngineEffect::CommandReply {
+                ticket_id,
+                result: Ok(CommandReceipt::Unchanged { .. }),
+            } if *ticket_id == t_manual_repeat
+        )));
+
+        // Give offline and unassigned trackers pose-mounting state, then close offline session.
+        world.command(
+            MonoTime::ZERO,
+            NonZeroU64::new(5).unwrap(),
+            &Command::AssignTracker {
+                tracker: k_offline,
+                epoch: world.epoch,
+                bone: Some(Bone::LeftUpperLeg),
+            },
+            &mut solver,
+            &mut out,
+        );
+        world.command(
+            MonoTime::ZERO,
+            NonZeroU64::new(6).unwrap(),
+            &Command::Reset(ResetKind::Full),
+            &mut solver,
+            &mut out,
+        );
+        world.command(
+            MonoTime::ZERO,
+            NonZeroU64::new(7).unwrap(),
+            &Command::Reset(ResetKind::MountingPose { parts: None }),
+            &mut solver,
+            &mut out,
+        );
+        assert!(!world.trackers.calibration(k_assigned).unwrap().needs_mounting_reset);
+        assert!(!world.trackers.calibration(k_offline).unwrap().needs_mounting_reset);
+        assert!(
+            world
+                .devices
+                .tracker(&id_offline)
+                .unwrap()
+                .mounting_reset_orientation
+                .is_some()
+        );
+        let _ = world
+            .trackers
+            .complete_mounting_reset(k_unassigned, MountingMethod::Pose);
+        world.inputs.get_mut(&k_unassigned).unwrap().calibration.heading_alignment =
+            Rotation::from_axis_angle(Vector::Y, FRAC_PI_2);
+        world.devices.trackers.entry(id_unassigned.to_string()).or_default().mounting_reset_orientation =
+            Some([0.0, 1.0, 0.0, 0.0]);
+
+        // Disconnect the offline tracker before ClearMounting.
+        world.ingress(
+            MonoTime::ZERO,
+            &IngressEvent::SessionClosed {
+                session: session_offline,
+            },
+            &mut solver,
+        );
+
+        let t_clear = NonZeroU64::new(8).unwrap();
+        world.command(
+            MonoTime::ZERO,
+            t_clear,
+            &Command::Reset(ResetKind::ClearMounting),
+            &mut solver,
+            &mut out,
+        );
+
+        for key in [k_assigned, k_unassigned, k_offline] {
+            let cal = world.trackers.calibration(key).unwrap();
+            assert!(cal.needs_mounting_reset, "tracker {key:?} should need mounting reset");
+            assert_eq!(cal.last_mounting_method, MountingMethod::Manual);
+        }
+        assert_eq!(
+            world.inputs[&k_unassigned].calibration.heading_alignment,
+            world.inputs[&k_unassigned].manual_mounting.into_space()
+        );
+        for id in [&id_assigned, &id_unassigned, &id_offline] {
+            assert_eq!(
+                world.devices.tracker(id).unwrap().mounting_reset_orientation,
+                None
+            );
+        }
     }
 }

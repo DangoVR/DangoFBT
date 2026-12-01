@@ -34,6 +34,21 @@ pub struct OverviewHeader {
     pub profile_epoch: ProfileEpoch,
     pub active_settings_profile: Box<str>,
     pub active_user_profile: Box<str>,
+    pub tracking_paused: bool,
+}
+
+impl From<&OverviewSnapshot> for OverviewHeader {
+    fn from(snapshot: &OverviewSnapshot) -> Self {
+        Self {
+            accepted_revision: snapshot.accepted_revision,
+            applied_revision: snapshot.applied_revision,
+            durable_revision: snapshot.durable_revision,
+            profile_epoch: snapshot.profile_epoch,
+            active_settings_profile: snapshot.active_settings_profile.clone(),
+            active_user_profile: snapshot.active_user_profile.clone(),
+            tracking_paused: snapshot.tracking_paused,
+        }
+    }
 }
 
 /// Upserts and removals relative to what this subscriber has already received.
@@ -105,14 +120,7 @@ impl OverviewCoalescer {
         let snapshot = project();
         self.last_revision = Some(revision);
         let mut delta = OverviewDelta::default();
-        let header = OverviewHeader {
-            accepted_revision: snapshot.accepted_revision,
-            applied_revision: snapshot.applied_revision,
-            durable_revision: snapshot.durable_revision,
-            profile_epoch: snapshot.profile_epoch,
-            active_settings_profile: snapshot.active_settings_profile,
-            active_user_profile: snapshot.active_user_profile,
-        };
+        let header = OverviewHeader::from(&snapshot);
         if self.header.as_ref() != Some(&header) {
             self.header = Some(header.clone());
             delta.header = Some(header);
@@ -181,6 +189,7 @@ mod tests {
             profile_epoch: ProfileEpoch(0),
             active_settings_profile: "default".into(),
             active_user_profile: "default".into(),
+            tracking_paused: false,
             trackers: Box::new([]),
             dongles: Box::new([]),
             checklist_bits: bits,
@@ -277,5 +286,20 @@ mod tests {
         let delta = ui.poll(due, Revision(3), || state).unwrap();
         assert_eq!(delta.trackers_removed, [key]);
         assert_eq!(delta.dongles_removed, [id]);
+    }
+
+    #[test]
+    fn tracking_paused_change_emits_header_delta() {
+        let mut ui = OverviewCoalescer::default();
+        let mut state = snapshot(0);
+        let baseline = ui
+            .poll(MonoTime::ZERO, Revision(1), || state.clone())
+            .unwrap();
+        assert!(!baseline.header.unwrap().tracking_paused);
+
+        state.tracking_paused = true;
+        let due = MonoTime::from_elapsed(Duration::from_millis(100));
+        let delta = ui.poll(due, Revision(2), || state).unwrap();
+        assert!(delta.header.unwrap().tracking_paused);
     }
 }

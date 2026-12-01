@@ -15,7 +15,7 @@ pub use calibration::{
 };
 pub use resets::{
     ArmsMountingPose, ResetAvailability, ResetLifecycle, ResetOptions, ResetTracker, ResetsManager,
-    TrackerCalibration,
+    TrackerCalibration, YawResetSmoothing,
 };
 pub use skeleton::{SkeletonOptions, SkeletonSolver};
 pub use stay_aligned::{

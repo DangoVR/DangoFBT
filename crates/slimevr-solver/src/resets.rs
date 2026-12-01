@@ -56,6 +56,15 @@ impl TrackerCalibration {
     }
 }
 
+/// Interpolated yaw reset state when `yaw_reset_smooth_time` is non-zero.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct YawResetSmoothing {
+    pub from: Basis,
+    pub to: Basis,
+    pub started_at: MonoTime,
+    pub duration: Duration,
+}
+
 /// Tracker inputs and mutable calibration for one reset operation.
 #[derive(Debug, Clone, Copy)]
 pub struct ResetTracker {
@@ -66,6 +75,8 @@ pub struct ResetTracker {
     pub calibration: TrackerCalibration,
     pub manual_mounting: Basis,
     pub is_hmd: bool,
+    pub yaw_smoothing: Option<YawResetSmoothing>,
+    pub mounting_applied: bool,
 }
 
 /// Reason a requested reset cannot run, in the same precedence as the server.
@@ -92,6 +103,7 @@ pub struct ResetOptions {
     pub reset_hmd_attitude: bool,
     pub mounting_feet: bool,
     pub arms_pose: ArmsMountingPose,
+    pub yaw_reset_smooth_time: Duration,
 }
 
 /// Lifecycle of the latest accepted reset request.
@@ -221,6 +233,7 @@ impl ResetsManager {
                     {
                         tracker.calibration.heading_alignment =
                             tracker.calibration.heading_alignment * result.heading_alignment;
+                        tracker.mounting_applied = true;
                     }
                 }
                 self.step_pending = false;
@@ -250,7 +263,7 @@ impl ResetsManager {
                 return;
             }
             _ => {
-                self.apply_pose_reset(kind, trackers);
+                self.apply_pose_reset(at, kind, trackers);
                 if matches!(kind, ResetKind::Full) {
                     self.last_full = Some(at);
                 }
@@ -259,7 +272,7 @@ impl ResetsManager {
         self.lifecycle = ResetLifecycle::Done;
     }
 
-    fn apply_pose_reset(&self, kind: &ResetKind, trackers: &mut [ResetTracker]) {
+    fn apply_pose_reset(&self, at: MonoTime, kind: &ResetKind, trackers: &mut [ResetTracker]) {
         let reference = trackers
             .iter()
             .enumerate()
@@ -271,7 +284,7 @@ impl ResetsManager {
         let rotation = if let Some(index) = reference {
             let tracker = &mut trackers[index];
             let old = tracker.calibration.heading_correction;
-            reset_tracker(tracker, None, kind, self.options);
+            reset_tracker(tracker, None, kind, self.options, at);
             let rotation = tracker
                 .calibration
                 .calibrated(tracker.raw, 0.0)
@@ -296,7 +309,7 @@ impl ResetsManager {
         for (index, tracker) in trackers.iter_mut().enumerate() {
             if Some(index) != reference && included(tracker.bone, kind, self.options.mounting_feet)
             {
-                reset_tracker(tracker, Some(rotation), kind, self.options);
+                reset_tracker(tracker, Some(rotation), kind, self.options, at);
             }
         }
     }
@@ -338,12 +351,13 @@ fn reset_tracker(
     reference: Option<Basis>,
     kind: &ResetKind,
     options: ResetOptions,
+    at: MonoTime,
 ) {
     let positional = tracker.position.is_some();
     let raw = tracker.raw.attitude().into_space();
-    let calibration = &mut tracker.calibration;
     match kind {
         ResetKind::Full => {
+            let calibration = &mut tracker.calibration;
             let target = reference.unwrap_or(raw).project_yaw().inverse() * raw;
             let heading = target.euler_heading().inverse();
             calibration.attitude_alignment = if !calibration.reliable_reference
@@ -359,20 +373,37 @@ fn reset_tracker(
                     calibration.heading_alignment = heading;
                 }
             }
+            tracker.yaw_smoothing = None;
         }
         ResetKind::Yaw => {
             if let Some(reference) = reference.filter(|_| !positional) {
                 let aligned = TrackerCalibration {
                     heading_correction: Basis::IDENTITY,
-                    ..*calibration
+                    ..tracker.calibration
                 }
                 .align(raw);
-                calibration.heading_correction = (reference.project_yaw().inverse() * aligned)
+                let old = tracker.calibration.heading_correction;
+                let new = (reference.project_yaw().inverse() * aligned)
                     .euler_heading()
                     .inverse();
+                if !options.yaw_reset_smooth_time.is_zero()
+                    && old != Basis::IDENTITY
+                    && old != new
+                {
+                    tracker.yaw_smoothing = Some(YawResetSmoothing {
+                        from: old,
+                        to: new,
+                        started_at: at,
+                        duration: options.yaw_reset_smooth_time,
+                    });
+                } else {
+                    tracker.calibration.heading_correction = new;
+                    tracker.yaw_smoothing = None;
+                }
             }
         }
         ResetKind::MountingPose { .. } => {
+            let calibration = &mut tracker.calibration;
             if (!positional || reference.is_none()) && !calibration.reliable_reference {
                 let reference_rotation = reference
                     .unwrap_or_else(|| calibration.calibrated(tracker.raw, 0.0).into_space());
@@ -386,6 +417,7 @@ fn reset_tracker(
                 if positional && reference.is_none() {
                     calibration.heading_correction = calibration.heading_alignment;
                 }
+                tracker.mounting_applied = true;
             }
         }
         ResetKind::ClearMounting | ResetKind::MountingStep => {}
@@ -451,6 +483,8 @@ mod tests {
             calibration: TrackerCalibration::default(),
             manual_mounting: Basis::IDENTITY,
             is_hmd: false,
+            yaw_smoothing: None,
+            mounting_applied: false,
         }
     }
 
@@ -576,5 +610,89 @@ mod tests {
         manager.apply(at(3), &ResetKind::ClearMounting, &mut trackers);
         assert_eq!(trackers[0].calibration.heading_alignment, Basis::IDENTITY);
         assert_eq!(trackers[1].calibration.heading_alignment, yaw(0.8));
+    }
+
+    #[test]
+    fn yaw_smoothing_created_only_for_nonzero_change_and_cleared_on_full_reset() {
+        let smooth_duration = Duration::from_millis(500);
+        let mut manager = ResetsManager {
+            options: ResetOptions {
+                yaw_reset_smooth_time: smooth_duration,
+                ..ResetOptions::default()
+            },
+            ..ResetsManager::default()
+        };
+        let mut trackers = [tracker(Bone::Hip, Basis::IDENTITY)];
+        // Full reset with no reference leaves heading_correction == Basis::IDENTITY.
+        manager.apply(at(0), &ResetKind::Full, &mut trackers);
+        assert_eq!(trackers[0].calibration.heading_correction, Basis::IDENTITY);
+        assert_eq!(trackers[0].yaw_smoothing, None);
+
+        // old == Basis::IDENTITY snaps instead of smoothing.
+        trackers[0].raw = RawRotation::from_wire_xyzw(yaw(0.4).xyzw());
+        manager.apply(at(1), &ResetKind::Yaw, &mut trackers);
+        let first_heading = trackers[0].calibration.heading_correction;
+        assert_ne!(first_heading, Basis::IDENTITY);
+        assert_eq!(trackers[0].yaw_smoothing, None);
+
+        // old == new (same yaw) snaps instead of smoothing.
+        trackers[0].yaw_smoothing = Some(YawResetSmoothing {
+            from: Basis::IDENTITY,
+            to: first_heading,
+            started_at: at(0),
+            duration: smooth_duration,
+        });
+        manager.apply(at(2), &ResetKind::Yaw, &mut trackers);
+        assert_eq!(trackers[0].calibration.heading_correction, first_heading);
+        assert_eq!(trackers[0].yaw_smoothing, None);
+
+        // old != IDENTITY and old != new creates yaw_smoothing and keeps old heading_correction.
+        trackers[0].raw = RawRotation::from_wire_xyzw(yaw(0.9).xyzw());
+        manager.apply(at(3), &ResetKind::Yaw, &mut trackers);
+        assert_eq!(trackers[0].calibration.heading_correction, first_heading);
+        let smoothing = trackers[0]
+            .yaw_smoothing
+            .expect("yaw smoothing should be created");
+        assert_eq!(smoothing.from, first_heading);
+        assert_ne!(smoothing.to, first_heading);
+        assert_eq!(smoothing.started_at, at(3));
+        assert_eq!(smoothing.duration, smooth_duration);
+
+        // Full reset clears pending yaw_smoothing.
+        manager.apply(at(4), &ResetKind::Full, &mut trackers);
+        assert_eq!(trackers[0].yaw_smoothing, None);
+
+        // Zero smooth time snaps even when old != IDENTITY and old != new.
+        manager.options.yaw_reset_smooth_time = Duration::ZERO;
+        trackers[0].calibration.heading_correction = first_heading;
+        manager.apply(at(5), &ResetKind::Yaw, &mut trackers);
+        assert_eq!(trackers[0].yaw_smoothing, None);
+        assert_ne!(trackers[0].calibration.heading_correction, first_heading);
+    }
+
+    #[test]
+    fn mounting_applied_is_set_even_when_mounting_makes_no_change() {
+        let mut manager = ResetsManager::default();
+        let mut trackers = [tracker(Bone::Hip, Basis::IDENTITY)];
+        manager.apply(at(0), &ResetKind::Full, &mut trackers);
+        assert!(!trackers[0].mounting_applied);
+
+        manager.apply(
+            at(1),
+            &ResetKind::MountingPose { parts: None },
+            &mut trackers,
+        );
+        assert!(trackers[0].mounting_applied);
+        let computed = trackers[0].calibration.heading_alignment;
+
+        // Re-running mounting with identical alignment still marks mounting_applied = true.
+        trackers[0].mounting_applied = false;
+        manager.apply(
+            at(2),
+            &ResetKind::MountingPose { parts: None },
+            &mut trackers,
+        );
+        assert_eq!(trackers[0].calibration.heading_alignment, computed);
+        assert!(trackers[0].mounting_applied);
     }
 }

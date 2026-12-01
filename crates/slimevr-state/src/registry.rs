@@ -333,6 +333,25 @@ impl TrackerRegistry {
         Ok(())
     }
 
+    pub fn completed_rest_calibration(&self, key: TrackerKey) -> Option<bool> {
+        self.arena
+            .get(key)
+            .and_then(|entry| entry.facts.completed_rest_calibration)
+    }
+
+    pub fn set_rest_calibration(
+        &mut self,
+        key: TrackerKey,
+        completed: Option<bool>,
+    ) -> Result<(), UnknownTracker> {
+        self.arena
+            .get_mut(key)
+            .ok_or(UnknownTracker(key))?
+            .facts
+            .completed_rest_calibration = completed;
+        Ok(())
+    }
+
     pub fn calibration(&self, key: TrackerKey) -> Option<CalibrationState> {
         self.arena.get(key).map(|entry| entry.calibration)
     }
@@ -431,7 +450,21 @@ impl TrackerRegistry {
         status: TrackerStatus,
         revision: Revision,
     ) -> Result<(), UnknownTracker> {
+        self.set_status_and_rest_calibration(key, status, None, revision)
+    }
+
+    /// Updates tracker status and, when present, its reported rest-calibration completion flag.
+    pub fn set_status_and_rest_calibration(
+        &mut self,
+        key: TrackerKey,
+        status: TrackerStatus,
+        completed_rest_calibration: Option<bool>,
+        revision: Revision,
+    ) -> Result<(), UnknownTracker> {
         let entry = self.arena.get_mut(key).ok_or(UnknownTracker(key))?;
+        if let Some(completed) = completed_rest_calibration {
+            entry.facts.completed_rest_calibration = Some(completed);
+        }
         if entry.summary.status != status {
             if status.is_present()
                 && !entry.summary.status.is_present()
@@ -568,6 +601,7 @@ pub struct OverviewBuilder<'a> {
     pub profile_epoch: ProfileEpoch,
     pub selected_settings_profile: &'a str,
     pub selected_user_profile: &'a str,
+    pub tracking_paused: bool,
     pub checklist_bits: u32,
     pub last_reset: Option<ResetFeedbackEvent>,
 }
@@ -581,6 +615,7 @@ impl OverviewBuilder<'_> {
             profile_epoch: self.profile_epoch,
             active_settings_profile: self.selected_settings_profile.into(),
             active_user_profile: self.selected_user_profile.into(),
+            tracking_paused: self.tracking_paused,
             trackers: trackers.iter().cloned().collect(),
             dongles: dongles.iter().cloned().collect(),
             checklist_bits: self.checklist_bits,
@@ -712,6 +747,7 @@ mod tests {
             profile_epoch: ProfileEpoch(1),
             selected_settings_profile: "Studio",
             selected_user_profile: "default",
+            tracking_paused: true,
             checklist_bits: 4,
             last_reset: None,
         }
@@ -720,6 +756,32 @@ mod tests {
         assert_eq!(snapshot.dongles[0].id, id);
         assert_eq!(snapshot.accepted_revision, Revision(4));
         assert_eq!(snapshot.active_settings_profile.as_ref(), "Studio");
+        assert!(snapshot.tracking_paused);
         assert_eq!(snapshot.checklist_bits, 4);
+    }
+
+    #[test]
+    fn rest_calibration_updates_only_when_reported() {
+        let mut trackers = TrackerRegistry::default();
+        let key = trackers.register(
+            TrackerIdentity::Persistent("udp:AA:BB:CC:DD:EE:01:0".parse().unwrap()),
+            Revision(1),
+        );
+        assert_eq!(trackers.completed_rest_calibration(key), None);
+        let ok = TrackerStatus::Active(ActiveStatus::Ok);
+        trackers
+            .set_status_and_rest_calibration(key, ok, Some(false), Revision(2))
+            .unwrap();
+        assert_eq!(trackers.completed_rest_calibration(key), Some(false));
+        trackers
+            .set_status_and_rest_calibration(key, ok, None, Revision(3))
+            .unwrap();
+        assert_eq!(trackers.completed_rest_calibration(key), Some(false));
+        trackers
+            .set_status_and_rest_calibration(key, ok, Some(true), Revision(4))
+            .unwrap();
+        assert_eq!(trackers.completed_rest_calibration(key), Some(true));
+        trackers.set_rest_calibration(key, None).unwrap();
+        assert_eq!(trackers.completed_rest_calibration(key), None);
     }
 }

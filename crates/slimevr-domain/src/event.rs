@@ -148,6 +148,11 @@ pub enum IngressEvent {
     TrackerUnpaired {
         channel: LiveChannel,
     },
+    TrackerStatusUpdated {
+        channel: LiveChannel,
+        status: TrackerStatus,
+        completed_rest_calibration: Option<bool>,
+    },
     Sample {
         channel: LiveChannel,
         sample: RawSample,
