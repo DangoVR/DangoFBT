@@ -8,13 +8,13 @@ SlimeVR (`server-rewrite`) has two halves with radically different workloads:
 - **UI Presentation (~54.5k LoC across 304 `.tsx` files)**: 17 onboarding screens, 19 settings pages, searchable preferences, tracker cards/tables, wizards, checklists, and 10 Tailwind themes.
 
 We adopt **NSH Mixed Mode (`App.tsx` + `ext/slimevr-native` linking the pure-Rust workspace)** with a **Rust-Heavy Core / Thin TSX View** split:
-1. **Single-Process Direct Engine**: No JVM, no Electron/Chromium, no internal WebSocket, no internal FlatBuffers serialization. The packaged binary runs native OS widgets (`Win32/Direct2D`, `GTK4`, `AppKit`, `Android Views`) + a tiny QuickJS context (~few MiB) + our Rust engine in the **same process**.
+1. **Single-Process Direct Engine**: NSH desktop widgets and QuickJS share a process with the Rust engine; the app has no internal WebSocket or FlatBuffers hop. Android is a planned target.
 2. **Zero High-Frequency JS Crossing**:
-   - **3D Skeleton & IMU Viewports (`slimevr.viewport3d`)** are registered in Rust via `#[native_components(windows|linux|macos|android)]`. They read the 3-slot lock-free `ArcSwap<PoseFrame>` directly in Rust at 40 Hz and render with `wgpu` at 30/60 Hz. **Not a single bone quaternion ever enters QuickJS.**
+   - **3D Skeleton & IMU Viewports (`slimevr.viewport3d`)** are registered in Rust for Windows, Linux and macOS. They read the 3-slot `ArcSwap<PoseFrame>` directly in Rust. Bone transforms do not enter QuickJS.
    - **Overview & Settings State** crosses to TSX only as coalesced **10 Hz** (or 90 Hz developer fast-mode) **subscriber-relative delta batches** (`upserts` + `removed` keyed by stable tracker ID). Idle screens cause **0 JS calls/sec**.
-   - **2D Scopes & Radio Charts** buffer 250 Hz / 100 ms samples in Rust bounded rings and push pre-decimated plot slices at **20 fps** only while the Tracker/Dongle detail page is mounted (`Stop` token cancels immediately on unmount).
-3. **Massive Porting Leverage & 120 ms HMR**: Keeping the 304 UI files in TSX with Tailwind semantic tokens (`theme.json`) preserves upstream screen organization, layout classes, and form logic (adapting React hooks to NSH's run-once `signal()`/`computed()`/`<If>`/`<Each>`/`<List>`), while giving UI developers ~120 ms hot reload without recompiling Rust.
-4. **Pure-Rust Headless Escape Hatch**: `crates/slimevr-host` builds `slimevr-server` (`--headless` / `replay`) with **zero NSH, zero QuickJS, and zero `wgpu` dependencies**.
+   - **2D Diagnostics** currently sample the low-rate TSX overview when the Tracker/Dongle detail pages are active. This stream is not raw IMU capture; distinct raw sources remain open.
+3. **Native TSX Presentation**: NSH signals and retained views preserve the separation between screen composition and Rust domain state. Shared components use the semantic tokens in `theme.json`.
+4. **Headless Host**: The `slimevr-server` binary in `slimevr-host` runs without NSH, QuickJS or `wgpu`. It accepts `--config-dir`, `--udp-port` and `--no-ipc`; enable Cargo features `hid,serial` for USB HID and serial. `ReplayJournal` and `ReplayRunner` are engine library APIs, not CLI commands.
 
 ---
 
@@ -38,7 +38,7 @@ slimevr-rust/
     ├── slimevr-state/             # Registries, WOM/timeout watchdogs, Checklist, JSON/YAML migrations (`#![forbid(unsafe_code)]`)
     ├── slimevr-engine/            # Deterministic Sans-I/O `TrackingCore` + replay journal (`#![forbid(unsafe_code)]`)
     ├── slimevr-protocol/          # Sans-I/O codecs: UDP 6969, HID v2/v3, SolarXR FlatBuffers, OSC/OSCQuery, VMC/VRM, BVH
-    ├── slimevr-host/              # Runtime threads, 3-slot ArcSwap pool, hidapi/serial/Tokio sockets, Android service, CLI
+    ├── slimevr-host/              # Runtime threads, 3-slot ArcSwap pool, HID/serial and network I/O, CLI
     └── slimevr-viewport/          # Custom `wgpu = "29"` + `gltf` rigid-mesh/line renderer & camera (`#![forbid(unsafe_code)]`)
 ```
 
@@ -58,7 +58,7 @@ slimevr-rust/
      - UDP (`6969` big-endian): `5 s` silence → `TimedOut`; `15 s` configurable → `Disconnected`.
      - SlimeNRF HID (`1209:7690`, `4E76:D2xx`; `SERVER_HELLO` `00 CC 03 01 00`; byte 1 == `205` selects v3 variable bundle, else legacy 16B×4): after `2 s` packet silence, classify as `Sleeping` iff last packet arrived within `[wom_deadline - 3 s, ∞)`, else `TimedOut`.
 2. **Skeleton Solver Clock (`PoseTime`, 500 Hz Active / 10 Hz Idle)**:
-   - Dedicated thread on an absolute monotonic `2 ms` grid (`100 ms` when zero active bone inputs). Slots lagging by `> 0.5 ms` (`< 1.5 ms` spacing) are skipped without catch-up bursts and recorded in replay journals so live and offline runs match.
+   - Dedicated thread on an absolute monotonic `2 ms` grid (`100 ms` when zero active bone inputs). Slots lagging by `> 0.5 ms` are skipped without catch-up bursts. The engine replay API can reproduce recorded admission batches; the headless daemon does not write a replay journal.
    - Ordered zero-allocation passes over `[BoneState; 61]`:
      1. *Input passes*: `Filtering` (pose-time resampling, up to `50 ms` smoothing, up to `30 ms` × `1.4` arm prediction, `0.8 s` log extrapolation cap) → `HeadPositionFallback` → `Fallback` → `Spine` → `Neck` → `DirectLink` → `Arms` → `Fingers` → `Toes` → `Constraint`.
      2. *FK + Pre-IK Velocity*: `head = parent.tail + parent.rot * head_offset`, `tail = head + rot * tail_offset`.
@@ -70,21 +70,21 @@ slimevr-rust/
    - Active viewport copies `[BoneState; 61]` into its own `StagedSkeletonPose` inside `EngineHandle::with_latest_pose` at 40 Hz and immediately drops the borrow so a backgrounded/stalled window can NEVER pin all 3 `ArcSwap` solver slots. Draws at 30 fps idle, 60 fps hovered/interacting, or display rate in fast mode; 0 fps when hidden/minimized.
 4. **UI & External Bridge Clocks**:
    - TSX overview delta stream: **10 Hz** normal (`90 Hz` debug fast mode).
-   - External bridges (`SlimeVRRpc` Unix/Winsock `AF_UNIX` stream with LE `u32` total-length prefix up to 256 KiB; SolarXR WebSocket `:21110`; VRChat OSC `9000/9001` + OSCQuery HTTP + mDNS `224.0.0.251:5353`; VMC `39539/39540`): use `BridgeOutputReader` which guarantees **ordered reliable topology transitions** (`BridgeTopology` with explicit lag-resync) paired with coalesced latest poses at each client's requested interval.
-   - Seekable BVH recorder: reads from a dedicated ordered `BvhFrameTap` (never latest-value polling) and patches frame count + mean interval on close.
+   - OSC/VMC use a topology subscription with lag resync and read the latest solved pose. `SlimeVRRpc` uses Unix/Winsock `AF_UNIX` and a little-endian `u32` total length up to 256 KiB. The WebSocket on `:21110` sends periodic data feeds; `SlimeVRRpc` handles driver sessions.
+   - The seekable BVH recorder queues solved frames in order rather than polling the latest pose. It patches the frame count and mean interval on close.
 
-### 3.2 3D Rendering & 4-Platform Presentation (`slimevr-viewport` + `ext/slimevr-native`)
+### 3.2 3D Rendering and Platform Presentation
 - **Why custom `wgpu = "29"` + `gltf` instead of `threers`**:
   - SlimeVR only draws two simple rigid scenes (`body.glb` 61 unskinned rigid parts / 4px colored lines + radial fade grid; `tracker.gltf` / `extension.gltf` / `butterfly_slime.gltf` + axes + 2 arrows).
   - `threers` `v0.1.2` requires `rust-version = "1.99"`, `wgpu 30` with vendored patches, and owns its own `CommandEncoder` submission, conflicting with NSH's `wgpu = "29"` (`rust-version = "1.97"`).
   - Furthermore, on NSH `v0.7.2` `nsh-gpu` does not exist, and on NSH `main` (`1fd5b20`) `MountItem::GpuView` is **unimplemented on Windows and Android**.
 - **Unified Native Component (`"slimevr.viewport3d"`)**:
-  - **Windows (Tier-1)**: Offscreen `wgpu` MSAA render → 2-slot async mapped readback → `NativeComponent::draw` updates a retained **Direct2D bitmap**. Clips cleanly under NSH popovers/dialogs/menus (avoiding Win32 child-`HWND` airspace bugs). Note: because NSH Windows `NativeComponent::pointer` forwards left-button presses, wire camera pan to `Shift + Left-Drag` (and optional HUD pan toggle) in addition to wheel zoom and left-drag orbit, plus verify right-drag on the wrapper `<View>`.
+  - **Windows (Tier 1)**: Offscreen `wgpu` renders into shared DXGI textures on the DX12 path, with readback available when sharing is unavailable. Direct2D presents into the retained native component without a child `HWND`, so popovers and dialogs can overlay the viewport.
   - **Linux (Tier-1)**: GTK4 `NativeComponent` presenting double-buffered `GdkMemoryTexture` from async offscreen `wgpu` (works identically on Wayland & X11; optional `gpu_view()` fast-path when running on NSH `main`).
-  - **macOS**: `NSView` + `CAMetalLayer` direct `wgpu::Surface` presentation.
-  - **Android**: Same-process `ForegroundService` owns `RunningServer`, USB permissions (`UsbManager`), and Wi-Fi/CPU wake locks; UI `NshComponent` mounts a `TextureView` (`ANativeWindow` Vulkan surface, with 2-slot `Bitmap` fallback), incrementing `Generation` on Activity rotation/pause without disturbing tracking.
+  - **macOS (compile-verified)**: `NSView` + `CAMetalLayer` with a direct `wgpu::Surface`. Native runtime and packaging remain unverified.
+  - **Android (planned)**: A same-process `ForegroundService` will own `RunningServer`, USB permissions and Wi-Fi/CPU wake locks. The planned viewport mounts a `TextureView`, with a `Bitmap` fallback.
 
 ### 3.3 Localization & Persistence Compatibility
 - **Fluent `.ftl` in Rust**: `ext/slimevr-native` embeds `fluent-bundle` + `unic-langid` over upstream `gui/app/public/i18n/*/translation.ftl` (25+ locales + optional `override.ftl`), returning structured `UiLocaleSpan[]` so plural rules, selectors, `.label`/`.placeholder` attributes, and `<docs>`/`<discord>` rich links work identically without duplicating FTL parsers in QuickJS.
-- **Config Compatibility**: Exact read/write compatibility with `global.json` (v1), `settings/<profile>.json` (v2), `user/<profile>.json` (v1), `devices.json` (v2), and one-time `vrconfig.yml` (`modelVersion >= 14`) import. Temp-file + fsync + atomic rename per document, flushing old profile before switching selector, with `500 ms` debounce and `2 s` max dirty window.
-- **AutoBone**: The current screens match `server-rewrite` (`476d8158`) parity (RPC schema reservation, availability state, and UI wizard screens). Full AutoBone pose recording + epoch gradient-descent optimization is isolated behind `slimevr-solver::autobone` for later implementation.
+- **Persistence**: The app writes versioned split JSON and supports explicit import of classic `vrconfig.yml` (`modelVersion >= 14`) and v22 directories. Writes use per-document atomic replacement, with `500 ms` debounce and a `2 s` max dirty window. Imported fields can diverge between disk and the running engine; see configuration gaps.
+- **AutoBone**: Neither implementation has a working optimizer.

@@ -6,8 +6,8 @@ Normative UI specification for `slimevr-rust`. Establish `theme.json` + `src/ui/
 
 | Target Family | Platforms | Layout & Interaction Rules |
 |---|---|---|
-| **Desktop (Tier-1: Windows, Linux; Supported: macOS)** | Win32/Direct2D, GTK 4, AppKit | Custom hidden titlebar (`42px`, `windowDrag`, native window control insets, profile quick-switch), persistent left `Navbar`, right `Sidebar` (`Checklist` ↔ `3D Skeleton` toggle + reset/BVH/pause bar). Preserves upstream breakpoints: **`800px`** (desktop shell vs compact mobile shell / `/vr-mode` redirect), **`900px`** (settings two-column vs stacked), **`1100px`** (body-part drag/drop vs tap-sheet assignment). |
-| **Mobile (Supported: Android)** | Android Views (`API 26+`) | Safe-area insets (`env(safe-area-inset-*)`), `48dp` minimum touch targets, bottom tab / `NavStack` navigation, system back button (`BackHandler`), bottom `Sheet`s instead of hover popovers, skips desktop-only SteamVR runtime quiz & global OS keybinds. |
+| **Desktop (Tier 1: Windows, Linux; compile-verified: macOS)** | Win32/Direct2D, GTK 4, AppKit | Custom hidden titlebar (`42px`, `windowDrag`, native window control insets, profile quick-switch), persistent left `Navbar`, right `Sidebar` (`Checklist` ↔ `3D Skeleton` toggle + reset/BVH/pause bar). Breakpoints: **`800px`** (desktop vs compact shell), **`900px`** (settings two-column vs stacked), **`1100px`** (body-part drag/drop vs tap-sheet assignment). |
+| **Mobile (planned: Android)** | Android Views (`API 26+`) | Target design: safe-area insets, `48dp` minimum touch targets, bottom navigation, system back, sheets instead of hover popovers, and no desktop-only SteamVR runtime quiz or global keybinds. Compact desktop layout does not imply Android runtime support. |
 
 ## 2. Theme Palettes & Semantic Tokens
 
