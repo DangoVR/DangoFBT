@@ -40,7 +40,8 @@ use slimevr_state::{
 use crate::engine_bridge::{EngineBridge, OverviewDelta, OverviewRate, SubscriptionToken};
 use crate::i18n::{FluentI18n, FluentValue, UiLocaleSpan, available_locales};
 use crate::runtime_singleton::{
-    config_dir, shared_engine_handle, shutdown_runtime, try_shared_engine_handle,
+    StartupFailure, config_dir, retry_shared_engine_handle, shared_engine_handle, shutdown_runtime,
+    try_shared_engine_handle,
 };
 use crate::viewport_presenter::ViewportPresenter;
 
@@ -1747,7 +1748,7 @@ fn dongle_metadata(config: Option<&DongleConfig>, hw: Option<&DongleHardwareMeta
 /// Native session handle bridging TSX to the in-process `slimevr-host` runtime.
 #[class]
 pub struct SlimeEngineSession {
-    startup_error: Option<String>,
+    startup_error: Option<StartupFailure>,
     overview: Rc<RefCell<OverviewListeners>>,
     ui: Rc<RefCell<UiState>>,
     config: ConfigStore,
@@ -1772,6 +1773,41 @@ impl SlimeEngineSession {
             Err(error) => (EngineBridge::detached(), Some(error)),
         };
         Self::with_bridge(bridge, startup_error, ConfigStore::new(config_dir()))
+    }
+
+    /// Returns structured startup failure details if the in-process server failed to start.
+    pub fn startup_error(&self) -> Option<JsonValue> {
+        self.startup_error
+            .as_ref()
+            .and_then(|failure| serde_json::to_value(failure).ok())
+    }
+
+    /// Retries starting the in-process server after a startup failure.
+    /// Returns `null` on success, or the updated structured failure on error.
+    pub fn retry_startup(&mut self) -> Option<JsonValue> {
+        match retry_shared_engine_handle() {
+            Ok(engine) => {
+                let mut bridge = EngineBridge::new(engine);
+                bridge.set_rate(overview_rate(
+                    self.ui.borrow().fast_mode,
+                    self.window_visible,
+                ));
+                self.discord
+                    .set_log_buffer(bridge.engine().map(|e| e.log_buffer()));
+                {
+                    let mut overview = self.overview.borrow_mut();
+                    overview.bridge = bridge;
+                    overview.poll(true);
+                }
+                self.startup_error = None;
+                None
+            }
+            Err(failure) => {
+                let json = serde_json::to_value(&failure).ok();
+                self.startup_error = Some(failure);
+                json
+            }
+        }
     }
 
     /// Drains and shuts down the process-wide SlimeVR server off the UI thread.
@@ -1862,7 +1898,7 @@ impl SlimeEngineSession {
         let ui_command = UiCommand::from_command(&command);
         let ticket = this.with(|session| {
             if let Some(error) = &session.startup_error {
-                return Err(error.clone());
+                return Err(error.message.clone());
             }
             session
                 .overview
@@ -3487,7 +3523,7 @@ impl Default for SlimeEngineSession {
 impl SlimeEngineSession {
     fn with_bridge(
         mut bridge: EngineBridge,
-        startup_error: Option<String>,
+        startup_error: Option<StartupFailure>,
         config: ConfigStore,
     ) -> Self {
         let preferences = load_preferences(&config);
@@ -3945,7 +3981,12 @@ mod tests {
         fn session(&self) -> SlimeEngineSession {
             SlimeEngineSession::with_bridge(
                 EngineBridge::detached(),
-                Some("no host".into()),
+                Some(StartupFailure {
+                    stage: "test".to_owned(),
+                    endpoint: String::new(),
+                    addr_in_use: false,
+                    message: "no host".to_owned(),
+                }),
                 ConfigStore::new(self.0.as_path()),
             )
         }

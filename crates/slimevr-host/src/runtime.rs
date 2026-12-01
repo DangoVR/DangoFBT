@@ -54,6 +54,85 @@ pub(super) type HostResult<T> = Result<T, Box<dyn std::error::Error + Send + Syn
 type Reply = Result<CommandReceipt, CommandError>;
 type Worker = JoinHandle<HostResult<()>>;
 
+/// Identifies which startup operation failed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StartupStage {
+    ConfigLoad,
+    UdpTrackerBind,
+    SolarXrWsBind,
+    DesktopIpcBind,
+}
+
+impl StartupStage {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::ConfigLoad => "config-load",
+            Self::UdpTrackerBind => "udp-tracker-bind",
+            Self::SolarXrWsBind => "solarxr-ws-bind",
+            Self::DesktopIpcBind => "desktop-ipc-bind",
+        }
+    }
+
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::ConfigLoad => "load configuration",
+            Self::UdpTrackerBind => "bind UDP tracker socket",
+            Self::SolarXrWsBind => "bind SolarXR WebSocket listener",
+            Self::DesktopIpcBind => "bind desktop IPC socket",
+        }
+    }
+}
+
+/// Structured startup failure carrying the failing operation, endpoint, and underlying cause.
+#[derive(Debug)]
+pub struct StartupError {
+    pub stage: StartupStage,
+    pub endpoint: String,
+    pub source: Box<dyn std::error::Error + Send + Sync>,
+}
+
+impl StartupError {
+    fn new(
+        stage: StartupStage,
+        endpoint: impl Into<String>,
+        source: impl Into<Box<dyn std::error::Error + Send + Sync>>,
+    ) -> Self {
+        Self {
+            stage,
+            endpoint: endpoint.into(),
+            source: source.into(),
+        }
+    }
+
+    /// Returns `true` if the underlying OS error is `AddrInUse`.
+    #[must_use]
+    pub fn is_addr_in_use(&self) -> bool {
+        self.source
+            .downcast_ref::<io::Error>()
+            .is_some_and(|error| error.kind() == io::ErrorKind::AddrInUse)
+    }
+}
+
+impl fmt::Display for StartupError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "failed to {} ({}): {}",
+            self.stage.label(),
+            self.endpoint,
+            self.source
+        )
+    }
+}
+
+impl std::error::Error for StartupError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(self.source.as_ref())
+    }
+}
+
 /// An unapproved Wi-Fi tracker awaiting an explicit user decision.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PendingWifiDevice {
@@ -1494,19 +1573,33 @@ pub struct RunningServer {
 impl RunningServer {
     /// Loads configuration, binds enabled transports, and starts tracking.
     pub fn start(options: HostOptions) -> HostResult<Self> {
+        let config_endpoint = options.config_dir.display().to_string();
         let store = ConfigStore::new(&options.config_dir);
-        let snapshot = store.load()?;
+        let snapshot = store.load().map_err(|error| {
+            StartupError::new(StartupStage::ConfigLoad, &config_endpoint, error)
+        })?;
         let bones = [BoneState::DEFAULT; BONE_COUNT];
         let mut core = TrackingCore::with_snapshot(SkeletonSolver::new(bones), &snapshot);
-        for (id, profile) in store.load_settings_profiles()? {
+        for (id, profile) in store
+            .load_settings_profiles()
+            .map_err(|error| StartupError::new(StartupStage::ConfigLoad, &config_endpoint, error))?
+        {
             core.register_settings_profile(id, profile);
         }
-        for (id, profile) in store.load_user_profiles()? {
+        for (id, profile) in store
+            .load_user_profiles()
+            .map_err(|error| StartupError::new(StartupStage::ConfigLoad, &config_endpoint, error))?
+        {
             core.register_user_profile(id, profile);
         }
 
         let bind_loopback_only =
             options.bind_loopback_only || std::env::var_os("SLIMEVR_BIND_LOOPBACK").is_some();
+        let bind_host = if bind_loopback_only {
+            "127.0.0.1"
+        } else {
+            "0.0.0.0"
+        };
         let udp_port_pinned = options.udp_tracker_port == 0
             || options.udp_tracker_port != DEFAULT_UDP_TRACKER_PORT
             || std::env::var_os("SLIMEVR_UDP_PORT").is_some();
@@ -1515,16 +1608,44 @@ impl RunningServer {
         } else {
             snapshot.settings().tracker_port()
         };
-        let udp = udp_server::bind(initial_udp_port, bind_loopback_only)?;
-        let udp_addr = udp.local_addr()?;
+        let udp_endpoint = format!("{bind_host}:{initial_udp_port}");
+        let udp = udp_server::bind(initial_udp_port, bind_loopback_only).map_err(|error| {
+            StartupError::new(StartupStage::UdpTrackerBind, &udp_endpoint, error)
+        })?;
+        let udp_addr = udp.local_addr().map_err(|error| {
+            StartupError::new(StartupStage::UdpTrackerBind, &udp_endpoint, error)
+        })?;
         let solarxr_ws = options
             .solarxr_ws_port
-            .map(|port| bridges::bind_tcp(port, bind_loopback_only))
+            .map(|port| {
+                let ws_endpoint = format!("{bind_host}:{port}");
+                bridges::bind_tcp(port, bind_loopback_only).map_err(|error| {
+                    StartupError::new(StartupStage::SolarXrWsBind, ws_endpoint, error)
+                })
+            })
             .transpose()?;
-        let solarxr_ws_addr = solarxr_ws.as_ref().map(|ws| ws.local_addr()).transpose()?;
+        let solarxr_ws_addr = solarxr_ws
+            .as_ref()
+            .map(|ws| {
+                ws.local_addr().map_err(|error| {
+                    StartupError::new(
+                        StartupStage::SolarXrWsBind,
+                        format!("{bind_host}:{}", options.solarxr_ws_port.unwrap_or(0)),
+                        error,
+                    )
+                })
+            })
+            .transpose()?;
         let ipc = options
             .enable_desktop_ipc
-            .then(|| bridges::DesktopIpc::bind(&options.config_dir))
+            .then(|| {
+                let ipc_endpoint = bridges::desktop_ipc_socket_path(&options.config_dir)
+                    .display()
+                    .to_string();
+                bridges::DesktopIpc::bind(&options.config_dir).map_err(|error| {
+                    StartupError::new(StartupStage::DesktopIpcBind, ipc_endpoint, error)
+                })
+            })
             .transpose()?;
 
         let (overview, initial_checklist) = core.project_overview_and_checklist();
@@ -3292,6 +3413,35 @@ mod osc_status_tests {
         assert_eq!(before.revision(), after.revision());
 
         assert!(server.shutdown().is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn startup_error_distinguishes_udp_addr_in_use() {
+        let occupied = std::net::UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).expect("bind test udp");
+        let port = occupied.local_addr().expect("udp local addr").port();
+        let dir = std::env::temp_dir().join(format!(
+            "slimevr-host-udp-addr-in-use-{}-{}",
+            std::process::id(),
+            port
+        ));
+        let err = RunningServer::start(HostOptions {
+            config_dir: dir.clone(),
+            udp_tracker_port: port,
+            solarxr_ws_port: None,
+            enable_desktop_ipc: false,
+            enable_hid: false,
+            auto_allow_unknown_udp: true,
+            enable_oscquery: false,
+            bind_loopback_only: true,
+        })
+        .expect_err("expected UDP bind failure");
+        let startup = err
+            .downcast_ref::<StartupError>()
+            .expect("expected structured StartupError");
+        assert_eq!(startup.stage, StartupStage::UdpTrackerBind);
+        assert_eq!(startup.endpoint, format!("127.0.0.1:{port}"));
+        assert!(startup.is_addr_in_use());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

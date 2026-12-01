@@ -1,17 +1,65 @@
 //! Process-wide host shared by Native Shell sessions and the native viewport.
 
 use std::env;
-use std::io;
 use std::path::PathBuf;
 use std::sync::Mutex;
 
-use slimevr_host::{EngineHandle, HostOptions, RunningServer};
+use serde::Serialize;
+use slimevr_host::{EngineHandle, HostOptions, RunningServer, StartupError};
 
 const DEFAULT_UDP_PORT: u16 = 6969;
 
+/// Structured startup failure surfaced to the native shell UI.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StartupFailure {
+    pub stage: String,
+    pub endpoint: String,
+    pub addr_in_use: bool,
+    pub message: String,
+}
+
+impl StartupFailure {
+    fn invalid_env(message: String) -> Self {
+        Self {
+            stage: "config-load".to_owned(),
+            endpoint: "SLIMEVR_UDP_PORT".to_owned(),
+            addr_in_use: false,
+            message,
+        }
+    }
+
+    fn shutting_down() -> Self {
+        Self {
+            stage: "shutting-down".to_owned(),
+            endpoint: String::new(),
+            addr_in_use: false,
+            message: "SlimeVR server is shutting down".to_owned(),
+        }
+    }
+
+    fn from_host_error(error: Box<dyn std::error::Error + Send + Sync>) -> Self {
+        if let Some(startup) = error.downcast_ref::<StartupError>() {
+            Self {
+                stage: startup.stage.as_str().to_owned(),
+                endpoint: startup.endpoint.clone(),
+                addr_in_use: startup.is_addr_in_use(),
+                message: format!("could not start the SlimeVR server: {startup}"),
+            }
+        } else {
+            Self {
+                stage: "unknown".to_owned(),
+                endpoint: String::new(),
+                addr_in_use: false,
+                message: format!("could not start the SlimeVR server: {error}"),
+            }
+        }
+    }
+}
+
 enum ServerState {
     Running(RunningServer),
-    Failed(String),
+    Failed(StartupFailure),
     ShuttingDown,
 }
 
@@ -20,8 +68,8 @@ static SERVER: Mutex<Option<ServerState>> = Mutex::new(None);
 /// Starts the in-process server on demand and returns a handle to its engine.
 ///
 /// # Errors
-/// Returns the startup error if configuration or a transport could not be opened.
-pub fn shared_engine_handle() -> Result<EngineHandle, String> {
+/// Returns the structured startup failure if configuration or a transport could not be opened.
+pub fn shared_engine_handle() -> Result<EngineHandle, StartupFailure> {
     let mut guard = SERVER.lock().expect("runtime server lock poisoned");
     if guard.is_none() {
         *guard = Some(match start() {
@@ -32,7 +80,26 @@ pub fn shared_engine_handle() -> Result<EngineHandle, String> {
     match guard.as_ref().expect("server state initialized") {
         ServerState::Running(server) => Ok(server.handle()),
         ServerState::Failed(error) => Err(error.clone()),
-        ServerState::ShuttingDown => Err("SlimeVR server is shutting down".to_owned()),
+        ServerState::ShuttingDown => Err(StartupFailure::shutting_down()),
+    }
+}
+
+/// Retries starting the in-process server when it previously failed.
+///
+/// # Errors
+/// Returns the structured startup failure if the retry also fails.
+pub fn retry_shared_engine_handle() -> Result<EngineHandle, StartupFailure> {
+    let mut guard = SERVER.lock().expect("runtime server lock poisoned");
+    if matches!(guard.as_ref(), Some(ServerState::Failed(_)) | None) {
+        *guard = Some(match start() {
+            Ok(server) => ServerState::Running(server),
+            Err(err) => ServerState::Failed(err),
+        });
+    }
+    match guard.as_ref().expect("server state initialized") {
+        ServerState::Running(server) => Ok(server.handle()),
+        ServerState::Failed(error) => Err(error.clone()),
+        ServerState::ShuttingDown => Err(StartupFailure::shutting_down()),
     }
 }
 
@@ -75,13 +142,17 @@ pub fn shutdown_runtime() -> Result<(), String> {
     }
 }
 
-fn start() -> Result<RunningServer, String> {
+fn start() -> Result<RunningServer, StartupFailure> {
     let udp_tracker_port = match env::var("SLIMEVR_UDP_PORT") {
-        Ok(port) => port
-            .parse::<u16>()
-            .map_err(|error| format!("invalid SLIMEVR_UDP_PORT: {error}"))?,
+        Ok(port) => port.parse::<u16>().map_err(|error| {
+            StartupFailure::invalid_env(format!("invalid SLIMEVR_UDP_PORT: {error}"))
+        })?,
         Err(env::VarError::NotPresent) => DEFAULT_UDP_PORT,
-        Err(error) => return Err(format!("invalid SLIMEVR_UDP_PORT: {error}")),
+        Err(error) => {
+            return Err(StartupFailure::invalid_env(format!(
+                "invalid SLIMEVR_UDP_PORT: {error}"
+            )));
+        }
     };
     let options = HostOptions {
         config_dir: config_dir(),
@@ -93,31 +164,18 @@ fn start() -> Result<RunningServer, String> {
         enable_hid: env::var_os("SLIMEVR_DISABLE_HID").is_none(),
         bind_loopback_only: env::var_os("SLIMEVR_BIND_LOOPBACK").is_some(),
     };
-    let result = if udp_tracker_port == DEFAULT_UDP_PORT {
-        match RunningServer::start(options.clone()) {
-            Err(error)
-                if error
-                    .downcast_ref::<io::Error>()
-                    .is_some_and(|error| error.kind() == io::ErrorKind::AddrInUse) =>
-            {
-                RunningServer::start(HostOptions {
-                    udp_tracker_port: 0,
-                    ..options
-                })
-            }
-            result => result,
-        }
-    } else {
-        RunningServer::start(options)
-    };
-    result.map_err(|error| format!("could not start the SlimeVR server: {error}"))
+    RunningServer::start(options).map_err(StartupFailure::from_host_error)
 }
 
 pub(crate) fn config_dir() -> PathBuf {
     if let Some(dir) = env::var_os("SLIMEVR_CONFIG_DIR") {
         return PathBuf::from(dir);
     }
-    let nonempty_path = |name| env::var_os(name).filter(|dir| !dir.is_empty()).map(PathBuf::from);
+    let nonempty_path = |name| {
+        env::var_os(name)
+            .filter(|dir| !dir.is_empty())
+            .map(PathBuf::from)
+    };
     let base = if cfg!(windows) {
         nonempty_path("APPDATA")
     } else if cfg!(unix) {
