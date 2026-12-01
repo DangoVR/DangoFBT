@@ -357,13 +357,36 @@ pub(crate) fn config_dir() -> PathBuf {
     } else {
         None
     };
+    #[cfg(target_os = "macos")]
+    if let (Some(home), Some(xdg)) = (nonempty_path("HOME"), &base) {
+        return macos_config_dir(&home, xdg, std::path::Path::is_dir);
+    }
     base.unwrap_or_else(env::temp_dir).join("dangofbt")
+}
+
+#[cfg(any(target_os = "macos", test))]
+const MACOS_BUNDLE_ID: &str = "dev.dangovr.dangofbt";
+
+#[cfg(any(target_os = "macos", test))]
+fn macos_config_dir(
+    home: &std::path::Path,
+    xdg_base: &std::path::Path,
+    is_dir: impl Fn(&std::path::Path) -> bool,
+) -> PathBuf {
+    // Keep profiles written by DangoFBT before the Application Support switch.
+    let existing = xdg_base.join("dangofbt");
+    if is_dir(&existing) {
+        return existing;
+    }
+    home.join("Library/Application Support")
+        .join(MACOS_BUNDLE_ID)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::saved_bindings_provider_auto_start;
+    use super::{MACOS_BUNDLE_ID, macos_config_dir, saved_bindings_provider_auto_start};
     use std::fs;
+    use std::path::Path;
     use std::time::{SystemTime, UNIX_EPOCH};
 
     #[test]
@@ -389,5 +412,33 @@ mod tests {
         assert!(saved_bindings_provider_auto_start(&dir));
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn macos_config_defaults_to_application_support() {
+        let home = Path::new("/Users/example");
+        assert_eq!(
+            macos_config_dir(home, &home.join(".config"), |_| false),
+            home.join("Library/Application Support/dev.dangovr.dangofbt")
+        );
+    }
+
+    #[test]
+    fn macos_keeps_existing_dangofbt_profiles() {
+        let home = Path::new("/Users/example");
+        for base in [home.join(".config"), Path::new("/xdg").to_owned()] {
+            let existing = base.join("dangofbt");
+            assert_eq!(
+                macos_config_dir(home, &base, |dir| dir == existing),
+                existing
+            );
+        }
+    }
+
+    #[test]
+    fn macos_bundle_id_matches_nsh_manifest() {
+        let manifest: serde_json::Value =
+            serde_json::from_str(include_str!("../../../nsh.json")).unwrap();
+        assert_eq!(manifest["id"], MACOS_BUNDLE_ID);
     }
 }

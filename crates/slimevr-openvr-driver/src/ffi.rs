@@ -1,6 +1,8 @@
 //! C ABI boundary between the Rust driver core and the thin C++ `openvr_driver.h` adapter.
 
-use std::ffi::{CStr, CString, c_char, c_int, c_void};
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+use std::ffi::c_int;
+use std::ffi::{CStr, CString, c_char, c_void};
 use std::path::PathBuf;
 use std::sync::Arc;
 

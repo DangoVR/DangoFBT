@@ -868,6 +868,21 @@ mod tests {
     fn pose_wakes_coalesce_until_rearmed_and_stop_wakes_when_inactive() {
         let waker = DesktopIpcWaker::new().unwrap();
         let mut buf = [0; 1];
+        // A nonblocking loopback send can complete before the datagram arrives.
+        let expect_wake = || {
+            let deadline = Instant::now() + Duration::from_secs(1);
+            loop {
+                match waker.socket.recv(&mut [0; 1]) {
+                    Ok(1) => break,
+                    Err(e)
+                        if e.kind() == io::ErrorKind::WouldBlock && Instant::now() < deadline =>
+                    {
+                        std::thread::sleep(Duration::from_millis(1));
+                    }
+                    result => panic!("expected one wake byte, got {result:?}"),
+                }
+            }
+        };
         waker.wake_for_pose();
         assert_eq!(
             waker.socket.recv(&mut buf).unwrap_err().kind(),
@@ -877,7 +892,7 @@ mod tests {
         waker.set_active(true);
         waker.wake_for_pose();
         waker.wake_for_pose();
-        assert_eq!(waker.socket.recv(&mut buf).unwrap(), 1);
+        expect_wake();
         assert_eq!(
             waker.socket.recv(&mut buf).unwrap_err().kind(),
             io::ErrorKind::WouldBlock
@@ -890,7 +905,7 @@ mod tests {
 
         waker.drain_and_rearm();
         waker.wake_for_pose();
-        assert_eq!(waker.socket.recv(&mut buf).unwrap(), 1);
+        expect_wake();
         waker.drain_and_rearm();
         waker.set_active(false);
         waker.wake_for_pose();
@@ -899,7 +914,7 @@ mod tests {
             io::ErrorKind::WouldBlock
         );
         waker.wake_force();
-        assert_eq!(waker.socket.recv(&mut buf).unwrap(), 1);
+        expect_wake();
     }
 
     #[test]

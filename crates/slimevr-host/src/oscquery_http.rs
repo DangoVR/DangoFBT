@@ -64,7 +64,7 @@ impl OscQuery {
         let (mdns, mdns_available) = if loopback_only {
             (None, true)
         } else {
-            match MdnsResponder::bind(listener.local_addr()?.port(), osc_port) {
+            match MdnsResponder::bind(listener.local_addr()?.port(), osc_port, discover) {
                 Ok(responder) => (Some(responder), true),
                 Err(error) => {
                     logs.warn("oscquery", format!("OSCQuery mDNS unavailable: {error}"));
@@ -584,6 +584,7 @@ impl MdnsDiscoveryCache {
 
 struct MdnsResponder {
     socket: UdpSocket,
+    direct_replies: Option<UdpSocket>,
     services: [Advertisement; 2],
     host_response: Vec<u8>,
     cache: MdnsDiscoveryCache,
@@ -594,20 +595,41 @@ impl MdnsResponder {
         let socket = Socket::new(Domain::IPV4, Type::DGRAM, None)?;
         // VRChat, the system responder and other OSC apps share multicast port 5353.
         socket.set_reuse_address(true)?;
+        #[cfg(target_os = "macos")]
+        socket.set_reuse_port(true)?;
         socket.bind(&addr.into())?;
         Ok(socket.into())
     }
 
-    fn bind(http_port: u16, osc_port: u16) -> io::Result<Self> {
+    fn bind(http_port: u16, osc_port: u16, discover: bool) -> io::Result<Self> {
         let route = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))?;
+        // On macOS a VPN can own the multicast route while IPv4 link-local
+        // still routes over the LAN. UDP connect only looks up a route here.
+        #[cfg(target_os = "macos")]
+        route
+            .connect((Ipv4Addr::new(169, 254, 1, 1), mdns::PORT))
+            .or_else(|_| route.connect(MULTICAST))?;
+        #[cfg(not(target_os = "macos"))]
         route.connect(MULTICAST)?;
         let SocketAddr::V4(local) = route.local_addr()? else {
             return Err(io::Error::other("mDNS needs an IPv4 route"));
         };
         let socket = Self::bind_shared(SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, mdns::PORT))?;
+        #[cfg(target_os = "macos")]
+        socket2::SockRef::from(&socket).set_multicast_if_v4(local.ip())?;
         socket.join_multicast_v4(&mdns::MULTICAST_ADDRESS, local.ip())?;
         socket.set_multicast_ttl_v4(255)?;
         socket.set_nonblocking(true)?;
+        Self::on_interface(socket, *local.ip(), http_port, osc_port, discover)
+    }
+
+    fn on_interface(
+        socket: UdpSocket,
+        ip: Ipv4Addr,
+        http_port: u16,
+        osc_port: u16,
+        discover: bool,
+    ) -> io::Result<Self> {
         let instance = format!("{NAME}-{http_port}");
         let host = format!("{instance}.local");
         let advertise = |service_type, port| {
@@ -615,7 +637,7 @@ impl MdnsResponder {
                 service_type: String::from(service_type),
                 instance: format!("{instance}.{service_type}"),
                 host: host.clone(),
-                address: *local.ip(),
+                address: ip,
                 port,
                 txt: vec![("txtvers".into(), "1".into())],
             })
@@ -631,6 +653,12 @@ impl MdnsResponder {
         let cache = MdnsDiscoveryCache::new(&instance);
         Ok(Self {
             socket,
+            // Keep the shared responder usable if the optional query socket fails.
+            direct_replies: if cfg!(target_os = "macos") && discover {
+                Self::query_socket(ip).ok()
+            } else {
+                None
+            },
             services,
             host_response,
             cache,
@@ -643,10 +671,21 @@ impl MdnsResponder {
         }
     }
 
+    // RFC 6762 §5.1: an ephemeral source port requests a unicast reply.
+    // This also avoids competing with Bonjour for replies on shared port 5353.
+    fn query_socket(ip: Ipv4Addr) -> io::Result<UdpSocket> {
+        let socket = UdpSocket::bind((ip, 0))?;
+        socket2::SockRef::from(&socket).set_multicast_if_v4(&ip)?;
+        socket.set_multicast_ttl_v4(255)?;
+        socket.set_nonblocking(true)?;
+        Ok(socket)
+    }
+
     fn send_osc_query(&self) {
         for service in [mdns::OSC_QUERY_SERVICE, mdns::OSC_UDP_SERVICE] {
             if let Ok(query) = mdns::encode_query(service, mdns::RecordType::Ptr) {
-                let _ = self.socket.send_to(&query, MULTICAST);
+                let socket = self.direct_replies.as_ref().unwrap_or(&self.socket);
+                let _ = socket.send_to(&query, MULTICAST);
             }
         }
     }
@@ -659,41 +698,55 @@ impl MdnsResponder {
         now_ms: u64,
         logs: Option<&ServerLogBuffer>,
     ) {
-        for _ in 0..32 {
-            let Ok((len, _)) = self.socket.recv_from(packet) else {
-                break;
-            };
-            let data = &packet[..len];
-            if let Ok(questions) = mdns::decode_questions(data)
-                && !questions.is_empty()
-            {
-                let mut sent_host = false;
-                for service in &self.services {
-                    if questions.iter().any(|question| service.matches(question)) {
-                        let _ = self.socket.send_to(&service.announcement, MULTICAST);
-                        sent_host = true;
-                    }
+        for (socket, shared) in [
+            (Some(&self.socket), true),
+            (self.direct_replies.as_ref(), false),
+        ] {
+            let Some(socket) = socket else { continue };
+            for _ in 0..32 {
+                let Ok((len, source)) = socket.recv_from(packet) else {
+                    break;
+                };
+                let data = &packet[..len];
+                if shared {
+                    self.answer_questions(data);
+                } else if source.port() != mdns::PORT {
+                    continue;
                 }
-                if !sent_host
-                    && questions.iter().any(|question| {
-                        question
-                            .name
-                            .eq_ignore_ascii_case(&self.services[0].service.host)
-                            && matches!(
-                                question.record_type,
-                                Some(mdns::RecordType::A | mdns::RecordType::Any)
-                            )
-                    })
+                if discover
+                    && let Ok(records) = mdns::decode_records(data)
+                    && !records.is_empty()
                 {
-                    let _ = self.socket.send_to(&self.host_response, MULTICAST);
+                    self.cache
+                        .process_records_with_logs(&records, vrc_osc, now_ms, logs);
                 }
             }
-            if discover
-                && let Ok(records) = mdns::decode_records(data)
-                && !records.is_empty()
+        }
+    }
+
+    fn answer_questions(&self, data: &[u8]) {
+        if let Ok(questions) = mdns::decode_questions(data)
+            && !questions.is_empty()
+        {
+            let mut sent_host = false;
+            for service in &self.services {
+                if questions.iter().any(|question| service.matches(question)) {
+                    let _ = self.socket.send_to(&service.announcement, MULTICAST);
+                    sent_host = true;
+                }
+            }
+            if !sent_host
+                && questions.iter().any(|question| {
+                    question
+                        .name
+                        .eq_ignore_ascii_case(&self.services[0].service.host)
+                        && matches!(
+                            question.record_type,
+                            Some(mdns::RecordType::A | mdns::RecordType::Any)
+                        )
+                })
             {
-                self.cache
-                    .process_records_with_logs(&records, vrc_osc, now_ms, logs);
+                let _ = self.socket.send_to(&self.host_response, MULTICAST);
             }
         }
     }
@@ -712,6 +765,53 @@ mod tests {
             port,
             txt: vec![("txtvers".into(), "1".into())],
         }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn discovery_socket_requests_direct_replies_on_the_selected_interface() {
+        let socket = MdnsResponder::query_socket(Ipv4Addr::LOCALHOST).unwrap();
+        let local = socket.local_addr().unwrap();
+        assert_eq!(local.ip(), Ipv4Addr::LOCALHOST);
+        assert_ne!(local.port(), mdns::PORT);
+        assert_eq!(
+            socket2::SockRef::from(&socket).multicast_if_v4().unwrap(),
+            Ipv4Addr::LOCALHOST
+        );
+        assert_eq!(socket.multicast_ttl_v4().unwrap(), 255);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn direct_reply_reaches_discovery_cache_without_multicast_loopback() {
+        let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        socket.set_nonblocking(true).unwrap();
+        let mut responder =
+            MdnsResponder::on_interface(socket, Ipv4Addr::LOCALHOST, 8080, 9001, true).unwrap();
+        let destination = responder
+            .direct_replies
+            .as_ref()
+            .unwrap()
+            .local_addr()
+            .unwrap();
+        let peer =
+            MdnsResponder::bind_shared(SocketAddrV4::new(Ipv4Addr::LOCALHOST, mdns::PORT)).unwrap();
+        let reply = test_service("VRChat-Client-direct", Ipv4Addr::LOCALHOST, 9012)
+            .announcement()
+            .unwrap();
+        peer.send_to(&reply, destination).unwrap();
+        let state = VrchatOscSharedState::default();
+        state.set_started(9001, "127.0.0.1:9000".parse().unwrap(), true);
+        let deadline = Instant::now() + Duration::from_secs(1);
+        let mut packet = [0; 9000];
+        while Instant::now() < deadline {
+            responder.poll(&mut packet, true, &state, 100, None);
+            if state.current_output() == Some("127.0.0.1:9012".parse().unwrap()) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        panic!("direct mDNS response did not select the advertised OSC port");
     }
 
     #[test]

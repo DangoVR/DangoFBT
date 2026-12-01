@@ -34,5 +34,11 @@
   },
   "dependencies": {
     "slimevr-native": { "path": "ext/slimevr-native" }
+  },
+  "macos": {
+    "infoPlist": {
+      "NSLocalNetworkUsageDescription": "DangoFBT uses your local network to receive tracker data and to send poses to VRChat, VMC and other apps on this network.",
+      "NSBonjourServices": ["_oscjson._tcp", "_osc._udp"]
+    }
   }
 }

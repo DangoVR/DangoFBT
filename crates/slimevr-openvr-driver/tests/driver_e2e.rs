@@ -122,7 +122,13 @@ impl DriverHost for MockOpenVrHost {
 }
 
 fn temp_test_dir(label: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!(
+    // Keep both socket names below sun_path even with the long macOS TMPDIR.
+    let root = if cfg!(target_os = "macos") {
+        PathBuf::from("/tmp")
+    } else {
+        std::env::temp_dir()
+    };
+    let dir = root.join(format!(
         "slimevr-drv-e2e-{label}-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()
@@ -130,8 +136,7 @@ fn temp_test_dir(label: &str) -> PathBuf {
             .unwrap_or_default()
             .as_nanos()
     ));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::create_dir(&dir).unwrap();
     dir
 }
 

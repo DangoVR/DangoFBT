@@ -23,7 +23,7 @@ slimevr-state.workspace = true
 slimevr-engine.workspace = true
 slimevr-protocol.workspace = true
 slimevr-solver.workspace = true
-socket2 = "0.6"
+socket2 = { version = "0.6", features = ["all"] }
 hidapi = { version = "2.6", optional = true, default-features = false, features = ["linux-static-hidraw"] }
 serialport = { version = "4", optional = true, default-features = false }
 
