@@ -328,13 +328,24 @@ impl DynamicLibrary {
         #[cfg(unix)]
         {
             const RTLD_NOW: c_int = 2;
+            const DEFAULT_LIB: &str = "libopenvr_api.so";
             unsafe extern "C" {
                 fn dlopen(filename: *const c_char, flags: c_int) -> *mut c_void;
             }
-            let name = match path {
+            let adjacent = path
+                .is_none()
+                .then(|| {
+                    std::env::current_exe()
+                        .ok()
+                        .and_then(|exe| exe.parent().map(|dir| dir.join(DEFAULT_LIB)))
+                        .filter(|candidate| candidate.is_file())
+                })
+                .flatten();
+            let resolved = path.or(adjacent.as_deref());
+            let name = match resolved {
                 Some(p) => CString::new(p.to_string_lossy().as_bytes())
                     .map_err(|_| "library path contains NUL".to_string())?,
-                None => CString::new("libopenvr_api.so").expect("static string"),
+                None => CString::new(DEFAULT_LIB).expect("static string"),
             };
             // SAFETY: `name` is NUL-terminated.
             let handle = unsafe { dlopen(name.as_ptr(), RTLD_NOW) };
@@ -349,13 +360,24 @@ impl DynamicLibrary {
         #[cfg(windows)]
         {
             use std::os::windows::ffi::OsStrExt;
+            const DEFAULT_LIB: &str = "openvr_api.dll";
             #[link(name = "kernel32")]
             unsafe extern "system" {
                 fn LoadLibraryW(name: *const u16) -> *mut c_void;
             }
-            let wide: Vec<u16> = match path {
+            let adjacent = path
+                .is_none()
+                .then(|| {
+                    std::env::current_exe()
+                        .ok()
+                        .and_then(|exe| exe.parent().map(|dir| dir.join(DEFAULT_LIB)))
+                        .filter(|candidate| candidate.is_file())
+                })
+                .flatten();
+            let resolved = path.or(adjacent.as_deref());
+            let wide: Vec<u16> = match resolved {
                 Some(p) => p.as_os_str().encode_wide().chain(Some(0)).collect(),
-                None => std::ffi::OsStr::new("openvr_api.dll")
+                None => std::ffi::OsStr::new(DEFAULT_LIB)
                     .encode_wide()
                     .chain(Some(0))
                     .collect(),

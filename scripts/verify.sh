@@ -72,13 +72,8 @@ if [ "$run_nsh" = 1 ]; then
 fi
 
 if [ "$run_package" = 1 ]; then
-  case "$(uname -s)" in
-    Darwin) target=macos ;;
-    Linux) target=linux ;;
-    *) echo "no nsh package target for $(uname -s); use the Windows mirror flow" >&2; exit 1 ;;
-  esac
-  step "nsh package . --target $target"
-  nsh package . --target "$target"
+  step "scripts/package.sh"
+  bash scripts/package.sh
 fi
 
 step "all requested checks passed"
