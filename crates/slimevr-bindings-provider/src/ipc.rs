@@ -1,6 +1,7 @@
 //! Cross-platform `AF_UNIX` SolarXR `SlimeVRRpc` client transport.
 
 use std::collections::VecDeque;
+#[cfg(unix)]
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
