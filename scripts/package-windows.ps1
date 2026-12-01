@@ -94,11 +94,29 @@ if (Test-Path -LiteralPath $issPath -PathType Leaf) {
     }
     Set-Content -LiteralPath $issPath -Value $issContent -NoNewline
 }
-$iscc = Get-Command ISCC.exe -ErrorAction SilentlyContinue
-if ($iscc -and (Test-Path -LiteralPath $issPath -PathType Leaf)) {
-    Write-Host "`n== compile $issPath" -ForegroundColor Cyan
-    & $iscc.Source $issPath
+$isccExe = $null
+$isccCmd = Get-Command ISCC.exe -ErrorAction SilentlyContinue
+if ($isccCmd) {
+    $isccExe = $isccCmd.Source
+} else {
+    foreach ($candidate in @(
+        (Join-Path $env:LOCALAPPDATA "Programs\Inno Setup 6\ISCC.exe"),
+        (Join-Path ${env:ProgramFiles(x86)} "Inno Setup 6\ISCC.exe"),
+        (Join-Path $env:ProgramFiles "Inno Setup 6\ISCC.exe")
+    )) {
+        if ($candidate -and (Test-Path -LiteralPath $candidate -PathType Leaf)) {
+            $isccExe = $candidate
+            break
+        }
+    }
+}
+if ($isccExe -and (Test-Path -LiteralPath $issPath -PathType Leaf)) {
+    $resolvedOut = (Resolve-Path -LiteralPath $OutDir).Path
+    Write-Host "`n== compile $issPath -> $resolvedOut" -ForegroundColor Cyan
+    & $isccExe "/O$resolvedOut" $issPath
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+} elseif (Test-Path -LiteralPath $issPath -PathType Leaf) {
+    Write-Warning "ISCC.exe not found; $OutDir\SlimeVR-setup.exe was NOT rebuilt with staged SteamVR driver/bindings files."
 }
 
 Write-Host "`npackaged: $appDir and $zipPath" -ForegroundColor Green
