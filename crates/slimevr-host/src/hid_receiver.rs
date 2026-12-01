@@ -116,6 +116,7 @@ impl From<IngressError> for HidReceiverError {
 pub struct HidReceiverLoop {
     legacy_ingress: IngressPort,
     v3_ingress: IngressPort,
+    empty_read_limit: Option<u8>,
 }
 
 impl HidReceiverLoop {
@@ -129,7 +130,15 @@ impl HidReceiverLoop {
         Self {
             v3_ingress: legacy_ingress.with_origin(TransportOrigin::HidV3),
             legacy_ingress,
+            empty_read_limit: Some(REOPEN_EMPTY_READ_THRESHOLD),
         }
+    }
+
+    /// Overrides the consecutive-empty-read limit (`None` disables stall reopening).
+    #[must_use]
+    pub const fn with_empty_read_limit(mut self, empty_read_limit: Option<u8>) -> Self {
+        self.empty_read_limit = empty_read_limit;
+        self
     }
 
     /// Negotiates, reads until stopped or stalled, then drops the device and closes its session.
@@ -168,7 +177,7 @@ impl HidReceiverLoop {
     ) -> Result<HidReceiverExit, HidReceiverError> {
         send_command(device, Command::ServerHello)?;
         let mut buf = [0; HID_REPORT_SIZE];
-        let mut empty_reads = 0;
+        let mut empty_reads: u8 = 0;
         while !should_stop() {
             let len = match device.read_report(&mut buf, READ_TIMEOUT) {
                 Ok(len) => len,
@@ -184,8 +193,8 @@ impl HidReceiverLoop {
                 Err(error) => return Err(error.into()),
             };
             if len == 0 {
-                empty_reads += 1;
-                if empty_reads == REOPEN_EMPTY_READ_THRESHOLD {
+                empty_reads = empty_reads.saturating_add(1);
+                if self.empty_read_limit.is_some_and(|limit| empty_reads >= limit) {
                     return Ok(HidReceiverExit::Reopen);
                 }
                 continue;
@@ -375,6 +384,31 @@ mod tests {
         assert_eq!(&writes[0][..5], &SLIME_HID_SERVER_HELLO);
         assert_eq!(writes[0].len(), HID_REPORT_SIZE);
         assert!(writes[0][5..].iter().all(|&byte| byte == 0));
+    }
+
+    #[test]
+    fn direct_tracker_allows_silent_reads_without_reopening() {
+        let (_dir, server) = test_server("direct-silent");
+        let runtime = HidReceiverLoop::new(&server).with_empty_read_limit(None);
+        let mut writes = Vec::new();
+        let reads = std::cell::Cell::new(0_usize);
+        let device = MockDevice {
+            writes: &mut writes,
+            read: |_buf: &mut [u8; HID_REPORT_SIZE]| {
+                let next = reads.get() + 1;
+                reads.set(next);
+                if next.is_multiple_of(2) {
+                    Err(io::ErrorKind::TimedOut.into())
+                } else {
+                    Ok(0)
+                }
+            },
+        };
+        assert_eq!(
+            runtime.run(device, || reads.get() >= 300).unwrap(),
+            HidReceiverExit::Stopped
+        );
+        assert_eq!(reads.get(), 300);
     }
 
     #[test]

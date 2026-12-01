@@ -829,6 +829,7 @@ mod tests {
             profile_epoch: ProfileEpoch(0),
             active_settings_profile: "default".into(),
             active_user_profile: "default".into(),
+            tracking_paused: false,
             trackers: Box::new([]),
             dongles: Box::new([]),
             checklist_bits: 0,

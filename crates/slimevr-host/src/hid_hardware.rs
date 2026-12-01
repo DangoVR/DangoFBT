@@ -141,19 +141,21 @@ impl HidDeviceTransport for HidApiTransport {
 }
 
 fn copy_input_report(raw: &[u8], buf: &mut [u8; HID_REPORT_SIZE]) -> io::Result<usize> {
-    let payload = match raw {
-        [] => return Ok(0),
-        payload if payload.len() == HID_REPORT_SIZE => payload,
-        [0, payload @ ..] if raw.len() == HIDAPI_REPORT_SIZE => payload,
-        _ => {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "unexpected HID input report framing",
-            ));
+    match raw {
+        [] => Ok(0),
+        payload if payload.len() <= HID_REPORT_SIZE => {
+            buf[..payload.len()].copy_from_slice(payload);
+            Ok(payload.len())
         }
-    };
-    buf.copy_from_slice(payload);
-    Ok(HID_REPORT_SIZE)
+        [0, payload @ ..] if raw.len() == HIDAPI_REPORT_SIZE => {
+            buf.copy_from_slice(payload);
+            Ok(HID_REPORT_SIZE)
+        }
+        _ => Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "unexpected HID input report framing",
+        )),
+    }
 }
 
 fn padded_output_report(buf: &[u8]) -> io::Result<[u8; HIDAPI_REPORT_SIZE]> {
@@ -286,7 +288,10 @@ fn spawn_receiver(
         manufacturer: info.manufacturer_string().map(Box::from),
         input: [0; HIDAPI_REPORT_SIZE],
     };
-    let receiver = HidReceiverLoop::from_ingress(ingress.clone());
+    let mut receiver = HidReceiverLoop::from_ingress(ingress.clone());
+    if is_direct_tracker_pid(info.vendor_id(), info.product_id()) {
+        receiver = receiver.with_empty_read_limit(None);
+    }
     let control = Arc::clone(control);
     let stop = Arc::clone(stop);
     thread::Builder::new().name(name).spawn(move || {
@@ -369,15 +374,17 @@ mod tests {
     }
 
     #[test]
-    fn rejects_short_input_without_confusing_it_with_a_timeout() {
+    fn accepts_short_reports_and_rejects_oversized_or_bad_report_ids() {
         let mut buf = [0; HID_REPORT_SIZE];
+        assert_eq!(copy_input_report(&[], &mut buf).unwrap(), 0);
+        assert_eq!(copy_input_report(&[0, 205, 1], &mut buf).unwrap(), 3);
+        assert_eq!(&buf[..3], &[0, 205, 1]);
+
+        let oversized = [0; HIDAPI_REPORT_SIZE + 1];
         assert_eq!(
-            copy_input_report(&[0, 205, 1], &mut buf)
-                .unwrap_err()
-                .kind(),
+            copy_input_report(&oversized, &mut buf).unwrap_err().kind(),
             io::ErrorKind::InvalidData,
         );
-        assert_eq!(copy_input_report(&[], &mut buf).unwrap(), 0);
     }
 
     #[test]

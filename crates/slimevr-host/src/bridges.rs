@@ -1344,6 +1344,7 @@ impl RecordingWorker {
                 break;
             }
         }
+        reader.error = None;
         reader.finish(&self.logs);
         if reader.active_path.take().is_some() {
             let mut status = self.status.lock().expect("BVH status lock poisoned");
@@ -1463,6 +1464,9 @@ impl RecordingFile {
     }
 
     fn apply(&mut self, control: RecordingControl, logs: &ServerLogBuffer) {
+        if matches!(control, RecordingControl::Stop) {
+            self.error = None;
+        }
         self.finish(logs);
         match control {
             RecordingControl::Start {
@@ -1576,6 +1580,8 @@ impl RecordingFile {
                     self.active_path = None;
                     self.mark_stopped_with_error(msg);
                 }
+            } else if notify_on_err {
+                self.error = None;
             }
         }
     }
@@ -2210,6 +2216,47 @@ mod tests {
         assert!(!snap.active);
         assert!(snap.last_error.is_some());
         assert_eq!(stopped_calls.load(Ordering::SeqCst), 2);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn bvh_recording_overflow_sets_status_error_yet_worker_shutdown_returns_ok() {
+        let dir = std::env::temp_dir().join(format!(
+            "slimevr-bvh-overflow-shutdown-test-{}-{}",
+            std::process::id(),
+            Instant::now().elapsed().as_nanos()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+
+        let logs = Arc::new(ServerLogBuffer::default());
+        let status = Arc::new(Mutex::new(BvhRecordingStatus::default()));
+        let (mut sink, worker) =
+            recording_queue(Arc::clone(&logs), Arc::clone(&status), Arc::new(|| {}));
+        let worker_thread = thread::spawn(move || worker.run());
+
+        sink.start(dir.join("overflow.bvh"), SkeletonProportions::default())
+            .unwrap();
+        assert!(status.lock().unwrap().active);
+
+        sink.control(RecordingControl::Overflow);
+        sink.active = false;
+
+        let deadline = Instant::now() + Duration::from_secs(2);
+        loop {
+            let snap = status.lock().unwrap().clone();
+            if !snap.active && snap.last_error.is_some() {
+                break;
+            }
+            assert!(Instant::now() < deadline, "timed out waiting for overflow");
+            thread::sleep(Duration::from_millis(2));
+        }
+
+        drop(sink);
+        worker_thread.join().unwrap().unwrap();
+        let snap = status.lock().unwrap().clone();
+        assert!(!snap.active);
+        assert!(snap.last_error.is_some());
 
         let _ = fs::remove_dir_all(&dir);
     }

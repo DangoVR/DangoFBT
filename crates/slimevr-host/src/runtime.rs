@@ -1,6 +1,5 @@
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt;
-use std::fs;
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs};
 use std::num::{NonZeroU64, NonZeroUsize};
@@ -14,13 +13,14 @@ use std::time::{Duration, Instant};
 use slimevr_domain::{
     ActiveStatus, BONE_COUNT, BoneState, CaptureTime, Command, CommandError, CommandReceipt,
     DongleId, HardwareTrackerId, IngressEvent, LiveChannel, MonoTime, PoseFrame, PoseTime,
-    Revision, SessionId, TrackerIdentity, TrackerKey, TrackerStatus, TransportOrigin,
+    Revision, SessionId, SkeletonProportions, TrackerIdentity, TrackerKey, TrackerStatus,
+    TransportOrigin,
 };
 use slimevr_engine::{
     Admission, AdmissionRing, AsyncOutcome, BridgeTopologyLog, CalibrationStatusSnapshot,
     ChecklistSnapshot, EngineEffect, EngineSink, HostChecklistFacts, ImportedConfigPayload,
-    OverviewCadence, OverviewCoalescer, OverviewDelta, PosePool, PoseReader, ProfileEditOp,
-    SealedAdvance, TopologyCursor, TopologyRead, TrackingCore, WorldInput,
+    OverviewCadence, OverviewCoalescer, OverviewDelta, PosePool, PoseReader, ProfileCatalog,
+    ProfileEditOp, SealedAdvance, TopologyCursor, TopologyRead, TrackingCore, WorldInput,
 };
 use slimevr_protocol::osc::vrchat;
 use slimevr_protocol::vmc::VrmOffsets;
@@ -142,6 +142,7 @@ struct EngineShared {
     overview: Mutex<(Revision, Arc<OverviewSnapshot>)>,
     checklist: Mutex<ChecklistSnapshot>,
     calibration_status: Mutex<CalibrationStatusSnapshot>,
+    profile_catalog: Mutex<ProfileCatalog>,
     topology: Mutex<BridgeTopologyLog>,
     tickets: Mutex<BTreeMap<NonZeroU64, Sender<Reply>>>,
     telemetry: Mutex<BTreeMap<TelemetryTopic, TelemetryRing>>,
@@ -164,6 +165,7 @@ pub(super) struct Control {
     epoch: Instant,
     stopping: AtomicBool,
     bind_loopback_only: bool,
+    udp_port_pinned: bool,
     ui_fast_overview: AtomicUsize,
     fast_subscribers: AtomicUsize,
     next_session: AtomicU64,
@@ -172,7 +174,8 @@ pub(super) struct Control {
     admission: Mutex<AdmissionState>,
     wifi_access: Mutex<WifiAccess>,
     udp_peers: Mutex<BTreeMap<Box<str>, UdpPeerState>>,
-    pending_wifi: Mutex<BTreeMap<Box<str>, PendingWifiDevice>>,
+    pending_wifi: Mutex<BTreeMap<Box<str>, (PendingWifiDevice, Instant)>>,
+    ignored_wifi: Mutex<BTreeSet<String>>,
     ready: Condvar,
     capacity: Condvar,
     stop_mutex: Mutex<()>,
@@ -253,6 +256,36 @@ impl Control {
         self.persisted_gen.load(Ordering::Acquire)
     }
 
+    pub(super) fn bind_loopback_only(&self) -> bool {
+        self.bind_loopback_only
+    }
+
+    pub(super) fn udp_port_pinned(&self) -> bool {
+        self.udp_port_pinned
+    }
+
+    pub(super) fn desired_udp_port(&self) -> u16 {
+        self.wifi_access
+            .lock()
+            .expect("Wi-Fi access lock poisoned")
+            .persisted
+            .settings()
+            .tracker_port()
+    }
+
+    pub(super) fn udp_disconnect_after(&self) -> Duration {
+        let delay_secs = self
+            .wifi_access
+            .lock()
+            .expect("Wi-Fi access lock poisoned")
+            .persisted
+            .settings()
+            .udp_timeout_delay();
+        let delay = Duration::try_from_secs_f32(delay_secs.max(0.0))
+            .unwrap_or(Duration::from_secs(15));
+        Duration::from_secs(5).saturating_add(delay)
+    }
+
     pub(super) fn with_wifi_devices<R>(
         &self,
         f: impl FnOnce(&slimevr_state::DevicesConfig, bool, u64) -> R,
@@ -323,15 +356,30 @@ impl Control {
     }
 
     pub(super) fn record_pending_wifi(&self, id: &str, mac: Option<[u8; 6]>, remote: SocketAddr) {
+        if self
+            .ignored_wifi
+            .lock()
+            .expect("ignored Wi-Fi lock poisoned")
+            .contains(&id.to_ascii_uppercase())
+        {
+            return;
+        }
+        let now = Instant::now();
         let mut pending = self.pending_wifi.lock().expect("pending Wi-Fi lock poisoned");
+        pending.retain(|_, (_, seen_at)| {
+            now.saturating_duration_since(*seen_at) < WIFI_DISCOVERY_WINDOW
+        });
         let is_new = !pending.keys().any(|key| key.eq_ignore_ascii_case(id));
         pending.insert(
             id.into(),
-            PendingWifiDevice {
-                id: id.into(),
-                mac,
-                remote,
-            },
+            (
+                PendingWifiDevice {
+                    id: id.into(),
+                    mac,
+                    remote,
+                },
+                now,
+            ),
         );
         drop(pending);
         if is_new {
@@ -347,6 +395,26 @@ impl Control {
             .lock()
             .expect("pending Wi-Fi lock poisoned")
             .retain(|key, _| !key.eq_ignore_ascii_case(id));
+    }
+
+    fn ignore_wifi_device(&self, id: &str) {
+        self.clear_pending_wifi(id);
+        self.ignored_wifi
+            .lock()
+            .expect("ignored Wi-Fi lock poisoned")
+            .insert(id.to_ascii_uppercase());
+    }
+
+    fn unignore_wifi_device(&self, id: Option<&str>) {
+        let mut ignored = self
+            .ignored_wifi
+            .lock()
+            .expect("ignored Wi-Fi lock poisoned");
+        if let Some(id) = id {
+            ignored.remove(&id.to_ascii_uppercase());
+        } else {
+            ignored.clear();
+        }
     }
 
     fn stop(&self) {
@@ -374,17 +442,6 @@ impl Control {
                 .expect("stop lock poisoned");
         }
         true
-    }
-
-    fn try_admit_control(&self, input: WorldInput) {
-        let mut state = self.admission.lock().expect("admission lock poisoned");
-        if !state.solver_running || self.is_stopping() {
-            return;
-        }
-        if let Ok(Admission::Accepted(stamp)) = state.ring.admit(self.now(), input) {
-            state.accepted(stamp.at);
-            self.ready.notify_one();
-        }
     }
 
     fn admit(&self, mut input: WorldInput, completing_save: bool) -> Result<(), IngressError> {
@@ -859,6 +916,7 @@ impl EngineHandle {
         }
         access.grant(mac_or_any, duration);
         drop(access);
+        control.unignore_wifi_device(mac_or_any);
         if let Some(id) = mac_or_any {
             control.clear_pending_wifi(id);
         }
@@ -1017,13 +1075,26 @@ impl EngineHandle {
             .pending_wifi
             .lock()
             .expect("pending Wi-Fi lock poisoned");
-        pending.retain(|id, _| !access.allows(id, now));
-        pending.values().cloned().collect()
+        pending.retain(|id, (_, seen_at)| {
+            now.saturating_duration_since(*seen_at) < WIFI_DISCOVERY_WINDOW
+                && !access.allows(id, now)
+        });
+        pending.values().map(|(device, _)| device.clone()).collect()
     }
 
-    /// Dismisses a pending unapproved Wi-Fi tracker without approving it.
+    /// Dismisses a pending unapproved Wi-Fi tracker for the remainder of the session.
     pub fn dismiss_wifi_device(&self, id: &str) {
-        self.inner.control.clear_pending_wifi(id);
+        self.inner.control.ignore_wifi_device(id);
+    }
+
+    /// Returns the sorted settings and user profile catalog known to the engine.
+    #[must_use]
+    pub fn profile_catalog(&self) -> ProfileCatalog {
+        self.inner
+            .profile_catalog
+            .lock()
+            .expect("profile catalog lock poisoned")
+            .clone()
     }
 
     /// Returns the shared firmware staging and OTA upload manager.
@@ -1408,26 +1479,24 @@ impl RunningServer {
         let snapshot = store.load()?;
         let bones = [BoneState::DEFAULT; BONE_COUNT];
         let mut core = TrackingCore::with_snapshot(SkeletonSolver::new(bones), &snapshot);
-        load_profiles(
-            &options.config_dir,
-            "settings",
-            SettingsProfile::from_json,
-            |id, profile| {
-                core.register_settings_profile(id, profile);
-            },
-        )?;
-        load_profiles(
-            &options.config_dir,
-            "user",
-            UserProfile::from_json,
-            |id, profile| {
-                core.register_user_profile(id, profile);
-            },
-        )?;
+        for (id, profile) in store.load_settings_profiles()? {
+            core.register_settings_profile(id, profile);
+        }
+        for (id, profile) in store.load_user_profiles()? {
+            core.register_user_profile(id, profile);
+        }
 
         let bind_loopback_only =
             options.bind_loopback_only || std::env::var_os("SLIMEVR_BIND_LOOPBACK").is_some();
-        let udp = udp_server::bind(options.udp_tracker_port, bind_loopback_only)?;
+        let udp_port_pinned = options.udp_tracker_port == 0
+            || options.udp_tracker_port != DEFAULT_UDP_TRACKER_PORT
+            || std::env::var_os("SLIMEVR_UDP_PORT").is_some();
+        let initial_udp_port = if udp_port_pinned {
+            options.udp_tracker_port
+        } else {
+            snapshot.settings().tracker_port()
+        };
+        let udp = udp_server::bind(initial_udp_port, bind_loopback_only)?;
         let udp_addr = udp.local_addr()?;
         let solarxr_ws = options
             .solarxr_ws_port
@@ -1441,6 +1510,7 @@ impl RunningServer {
 
         let (overview, initial_checklist) = core.project_overview_and_checklist();
         let calibration_status = core.calibration_status();
+        let profile_catalog = core.profile_catalog();
         let logs = Arc::new(ServerLogBuffer::with_log_dir(&options.config_dir));
         logs.info(
             "runtime",
@@ -1475,6 +1545,7 @@ impl RunningServer {
             epoch: Instant::now(),
             stopping: AtomicBool::new(false),
             bind_loopback_only,
+            udp_port_pinned,
             ui_fast_overview: AtomicUsize::new(0),
             fast_subscribers: AtomicUsize::new(0),
             next_session: AtomicU64::new(1),
@@ -1497,6 +1568,7 @@ impl RunningServer {
             }),
             udp_peers: Mutex::new(BTreeMap::new()),
             pending_wifi: Mutex::new(BTreeMap::new()),
+            ignored_wifi: Mutex::new(BTreeSet::new()),
             ready: Condvar::new(),
             capacity: Condvar::new(),
             stop_mutex: Mutex::new(()),
@@ -1511,6 +1583,7 @@ impl RunningServer {
                 overview: Mutex::new((core.overview_revision(), Arc::new(overview))),
                 checklist: Mutex::new(initial_checklist),
                 calibration_status: Mutex::new(calibration_status),
+                profile_catalog: Mutex::new(profile_catalog),
                 topology: Mutex::new(BridgeTopologyLog::new(
                     TOPOLOGY_CAPACITY,
                     core.topology_log().latest().clone(),
@@ -1557,7 +1630,7 @@ impl RunningServer {
             forget_wifi,
             bridge_changed,
             bvh,
-            bvh_start_failed: false,
+            pending_replies: Vec::new(),
         };
         let save_control = Arc::clone(&control);
         server.spawn("slimevr-config", move || {
@@ -2008,31 +2081,6 @@ impl Drop for BridgeWorkers {
     }
 }
 
-fn load_profiles<T, E>(
-    root: &std::path::Path,
-    directory: &str,
-    parse: impl Fn(&str) -> Result<T, E>,
-    mut register: impl FnMut(String, T),
-) -> io::Result<()> {
-    for entry in fs::read_dir(root.join(directory))? {
-        let path = entry?.path();
-        if path
-            .extension()
-            .is_some_and(|extension| extension == "json")
-            && let Some(name) = path.file_stem().and_then(|stem| stem.to_str())
-            && !name.is_empty()
-            && name != "."
-            && name != ".."
-            && !name.contains(['/', '\\', '\0', ':'])
-            && let Ok(raw) = fs::read_to_string(&path)
-            && let Ok(profile) = parse(&raw)
-        {
-            register(name.to_owned(), profile);
-        }
-    }
-    Ok(())
-}
-
 struct HostOtaObserver {
     shared: Arc<EngineShared>,
 }
@@ -2092,12 +2140,71 @@ struct SolverSink {
     forget_wifi: Sender<Box<str>>,
     bridge_changed: SyncSender<()>,
     bvh: bridges::RecordingSink,
-    bvh_start_failed: bool,
+    pending_replies: Vec<(NonZeroU64, Reply)>,
+}
+
+impl SolverSink {
+    fn flush_replies(&mut self) {
+        if self.pending_replies.is_empty() {
+            return;
+        }
+        let mut tickets = self.inner.tickets.lock().expect("ticket lock poisoned");
+        for (ticket_id, result) in self.pending_replies.drain(..) {
+            if let Some(sender) = tickets.remove(&ticket_id) {
+                let _ = sender.send(result);
+            }
+        }
+    }
+
+    fn sync_persisted(&self, snapshot: PersistentSnapshot) {
+        let mut access = self
+            .inner
+            .control
+            .wifi_access
+            .lock()
+            .expect("Wi-Fi access lock poisoned");
+        access.persisted = snapshot;
+        self.inner
+            .control
+            .persisted_gen
+            .fetch_add(1, Ordering::Release);
+        let now = Instant::now();
+        self.inner
+            .control
+            .pending_wifi
+            .lock()
+            .expect("pending Wi-Fi lock poisoned")
+            .retain(|id, _| !access.allows(id, now));
+        self.inner
+            .control
+            .ignored_wifi
+            .lock()
+            .expect("ignored Wi-Fi lock poisoned")
+            .retain(|id| !access.allows(id, now));
+        drop(access);
+        let _ = self.bridge_changed.try_send(());
+    }
 }
 
 impl EngineSink for SolverSink {
     fn on_pose_solved(&mut self, frame: &PoseFrame) {
         self.pose.publish(frame);
+    }
+
+    fn on_bvh_start(
+        &mut self,
+        path: &Path,
+        proportions: SkeletonProportions,
+    ) -> Result<(), &'static str> {
+        self.bvh
+            .start(path.to_path_buf(), proportions)
+            .map(|_| ())
+            .map_err(|err| {
+                self.inner
+                    .logs
+                    .error("bvh", format!("Failed to start BVH recording: {err}"));
+                "failed to open BVH output file"
+            })
     }
 
     fn on_bvh_frame(&mut self, frame: &PoseFrame) {
@@ -2106,48 +2213,17 @@ impl EngineSink for SolverSink {
 
     fn on_effect(&mut self, effect: EngineEffect) {
         match effect {
-            EngineEffect::CommandReply {
-                ticket_id,
-                mut result,
-            } => {
-                if std::mem::take(&mut self.bvh_start_failed) {
-                    result = Err(CommandError::Precondition("failed to open BVH output file"));
-                }
-                if let Some(sender) = self
-                    .inner
-                    .tickets
-                    .lock()
-                    .expect("ticket lock poisoned")
-                    .remove(&ticket_id)
-                {
-                    let _ = sender.send(result);
-                }
+            EngineEffect::CommandReply { ticket_id, result } => {
+                self.pending_replies.push((ticket_id, result));
             }
             EngineEffect::ScheduleSave { snapshot, .. } => {
-                {
-                    let mut access = self
-                        .inner
-                        .control
-                        .wifi_access
-                        .lock()
-                        .expect("Wi-Fi access lock poisoned");
-                    access.persisted = snapshot.clone();
-                    self.inner
-                        .control
-                        .persisted_gen
-                        .fetch_add(1, Ordering::Release);
-                    let now = Instant::now();
-                    self.inner
-                        .control
-                        .pending_wifi
-                        .lock()
-                        .expect("pending Wi-Fi lock poisoned")
-                        .retain(|id, _| !access.allows(id, now));
-                }
-                let _ = self.bridge_changed.try_send(());
+                self.sync_persisted(snapshot.clone());
                 if let Some(saves) = &self.saves {
                     let _ = saves.send(SaveJob::Snapshot(snapshot));
                 }
+            }
+            EngineEffect::PersistentSynced { snapshot } => {
+                self.sync_persisted(*snapshot);
             }
             EngineEffect::EditProfile { ticket_id, op } => {
                 let job = SaveJob::EditProfile { ticket_id, op };
@@ -2168,27 +2244,6 @@ impl EngineSink for SolverSink {
                 extra_settings_profiles,
                 extra_user_profiles,
             } => {
-                {
-                    let mut access = self
-                        .inner
-                        .control
-                        .wifi_access
-                        .lock()
-                        .expect("Wi-Fi access lock poisoned");
-                    access.persisted = (*snapshot).clone();
-                    self.inner
-                        .control
-                        .persisted_gen
-                        .fetch_add(1, Ordering::Release);
-                    let now = Instant::now();
-                    self.inner
-                        .control
-                        .pending_wifi
-                        .lock()
-                        .expect("pending Wi-Fi lock poisoned")
-                        .retain(|id, _| !access.allows(id, now));
-                }
-                let _ = self.bridge_changed.try_send(());
                 let job = SaveJob::ImportConfig {
                     ticket_id,
                     snapshot,
@@ -2222,18 +2277,7 @@ impl EngineSink for SolverSink {
                 .lock()
                 .expect("topology lock poisoned")
                 .publish(topology),
-            EngineEffect::BvhRecordingStarted { path, proportions } => {
-                if let Err(err) = self.bvh.start(path, proportions) {
-                    self.inner
-                        .logs
-                        .error("bvh", format!("Failed to start BVH recording: {err}"));
-                    self.bvh_start_failed = true;
-                    self.inner.control.try_admit_control(WorldInput::Command {
-                        ticket_id: NonZeroU64::MAX,
-                        command: Command::StopBvhRecording,
-                    });
-                }
-            }
+            EngineEffect::BvhRecordingStarted { .. } => {}
             EngineEffect::BvhRecordingStopped => self.bvh.stop(),
             _ => {}
         }
@@ -2401,6 +2445,13 @@ fn run_solver(mut core: TrackingCore, mut sink: SolverSink) -> HostResult<()> {
             }
         }
         wake_at = core.next_deadline();
+        let urgent = core.urgent_overview_revision();
+        if urgent != last_urgent_revision {
+            *inner
+                .profile_catalog
+                .lock()
+                .expect("profile catalog lock poisoned") = core.profile_catalog();
+        }
         let revision = core.overview_revision();
         if revision != overview_revision {
             let interval = if control.is_fast_overview() {
@@ -2408,7 +2459,6 @@ fn run_solver(mut core: TrackingCore, mut sink: SolverSink) -> HostResult<()> {
             } else {
                 OverviewCadence::Normal.interval()
             };
-            let urgent = core.urgent_overview_revision();
             // Project immediately on commands, saves, checklist updates, and roster/status
             // transitions, while coalescing high-rate sensor telemetry to the active cadence.
             if horizon >= overview_due || stopping || urgent != last_urgent_revision {
@@ -2431,6 +2481,8 @@ fn run_solver(mut core: TrackingCore, mut sink: SolverSink) -> HostResult<()> {
                 wake_at = wake_at.min(overview_due);
             }
         }
+        // Unblock callers only after overview, checklist, calibration, and profile catalog reflect the step.
+        sink.flush_replies();
         if stopping {
             drop(sink.saves.take());
             if !saver_running {
@@ -3075,6 +3127,116 @@ mod osc_status_tests {
         assert!(switched.discovered_targets[1].selected);
 
         server.shutdown().expect("shutdown server");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn dismiss_wifi_device_ignores_for_session_and_pending_expires() {
+        let (dir, server) = test_server();
+        let engine = server.handle();
+        let control = &engine.inner.control;
+        let remote: SocketAddr = "127.0.0.1:12345".parse().unwrap();
+
+        control.record_pending_wifi("AA:BB:CC:DD:EE:01", None, remote);
+        assert_eq!(engine.pending_wifi_devices().len(), 1);
+
+        engine.dismiss_wifi_device("aa:bb:cc:dd:ee:01");
+        assert!(engine.pending_wifi_devices().is_empty());
+
+        control.record_pending_wifi("AA:BB:CC:DD:EE:01", None, remote);
+        assert!(engine.pending_wifi_devices().is_empty());
+
+        engine
+            .allow_wifi_device(Some("aa:bb:cc:dd:ee:01"), Duration::from_secs(5))
+            .unwrap();
+        assert!(
+            !control
+                .ignored_wifi
+                .lock()
+                .expect("ignored lock")
+                .contains("AA:BB:CC:DD:EE:01")
+        );
+
+        control.record_pending_wifi("AA:BB:CC:DD:EE:02", None, remote);
+        {
+            let mut pending = control.pending_wifi.lock().expect("pending lock");
+            let entry = pending.get_mut("AA:BB:CC:DD:EE:02").expect("pending entry");
+            entry.1 = Instant::now() - WIFI_DISCOVERY_WINDOW - Duration::from_millis(50);
+        }
+        assert!(engine.pending_wifi_devices().is_empty());
+
+        server.shutdown().expect("shutdown server");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn renaming_active_profile_updates_engine_persistent_snapshot_and_catalog() {
+        let (dir, server) = test_server();
+        let engine = server.handle();
+
+        engine
+            .submit(Command::DuplicateProfile {
+                user: false,
+                source: "default".into(),
+                name: "custom".into(),
+            })
+            .unwrap()
+            .wait_blocking()
+            .unwrap();
+        engine
+            .submit(Command::SwitchSettingsProfile("custom".into()))
+            .unwrap()
+            .wait_blocking()
+            .unwrap();
+        engine
+            .submit(Command::RenameProfile {
+                user: false,
+                old_name: "custom".into(),
+                new_name: "renamed".into(),
+            })
+            .unwrap()
+            .wait_blocking()
+            .unwrap();
+
+        assert_eq!(
+            engine.persistent_snapshot().global().selected_settings_profile,
+            "renamed"
+        );
+        let catalog = engine.profile_catalog();
+        assert!(catalog.settings.iter().any(|name| name == "renamed"));
+        assert!(!catalog.settings.iter().any(|name| name == "custom"));
+
+        server.shutdown().expect("shutdown server");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn failed_import_config_leaves_live_server_persistent_snapshot_unchanged() {
+        let (dir, server) = test_server();
+        let engine = server.handle();
+        let before = engine.persistent_snapshot();
+
+        let mut next_global = before.global().clone();
+        next_global.selected_settings_profile = "other".into();
+        let bad_payload = ImportedConfigPayload {
+            global: next_global,
+            active_settings: before.settings().clone(),
+            active_user: before.user().clone(),
+            devices: before.devices().clone(),
+            extra_settings_profiles: [("invalid/name".to_owned(), before.settings().clone())]
+                .into_iter()
+                .collect(),
+            extra_user_profiles: BTreeMap::new(),
+        };
+        assert!(engine.import_config(bad_payload).is_err());
+        let after = engine.persistent_snapshot();
+        assert_eq!(
+            before.global().selected_settings_profile,
+            after.global().selected_settings_profile
+        );
+        assert_eq!(before.revision(), after.revision());
+
+        assert!(server.shutdown().is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

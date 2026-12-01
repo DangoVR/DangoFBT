@@ -4,8 +4,9 @@ use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
 use std::time::Duration;
 
 use slimevr_domain::{
-    CaptureTime, ChannelIndex, HardwareTrackerId, IngressEvent, LiveChannel, MonoTime, Point,
-    PoseTime, RawSample, SessionId, TrackerHardwareMeta, TrackerIdentity, Vector,
+    ActiveStatus, CaptureTime, ChannelIndex, HardwareTrackerId, IngressEvent, LiveChannel,
+    MonoTime, Point, PoseTime, RawSample, SessionId, TrackerHardwareMeta, TrackerIdentity,
+    TrackerStatus, Vector,
 };
 use slimevr_protocol::udp::{self, Handshake, Packet, SensorStatus, ServerPacket};
 
@@ -14,6 +15,7 @@ use crate::{IngressError, IngressPort, TelemetrySample, TelemetryTopic};
 
 const IO_TIMEOUT: Duration = Duration::from_millis(20);
 const PING_INTERVAL: Duration = Duration::from_secs(1);
+const REBIND_BACKOFF: Duration = Duration::from_secs(2);
 const SENSOR_CONFIG_MAGNETOMETER: u16 = 1;
 const UDP_BUFFER_LEN: usize = 65_536;
 
@@ -34,8 +36,12 @@ pub(super) fn run(
     control: &Control,
     forgotten: std::sync::mpsc::Receiver<Box<str>>,
 ) -> io::Result<()> {
+    let bound_port = socket.local_addr()?.port();
     let mut server = TrackerListener {
-        socket,
+        socket: Some(socket),
+        bound_port: Some(bound_port),
+        rebind_retry: None,
+        last_bind_failed_port: None,
         ingress,
         control,
         peers: HashMap::new(),
@@ -48,14 +54,19 @@ pub(super) fn run(
     };
     let mut buffer = vec![0; UDP_BUFFER_LEN];
     while !control.is_stopping() {
-        let incoming = server.socket.recv_from(&mut buffer);
+        let incoming = if let Some(socket) = server.socket.as_ref() {
+            Some(socket.recv_from(&mut buffer))
+        } else {
+            control.wait_stopping(IO_TIMEOUT);
+            None
+        };
         for id in forgotten.try_iter() {
             if server.forget(&id).is_err() {
                 return Ok(());
             }
         }
         let now = match incoming {
-            Ok((len, from)) => {
+            Some(Ok((len, from))) => {
                 let captured_at = server.ingress.now();
                 if let Ok(frame) = udp::decode(&buffer[..len])
                     && server
@@ -66,11 +77,20 @@ pub(super) fn run(
                 }
                 captured_at.0
             }
-            Err(error) if transient(&error) || error.kind() == io::ErrorKind::ConnectionReset => {
+            Some(Err(error))
+                if transient(&error) || error.kind() == io::ErrorKind::ConnectionReset =>
+            {
                 server.ingress.now().0
             }
-            Err(error) => return Err(error),
+            Some(Err(error)) => return Err(error),
+            None => server.ingress.now().0,
         };
+        if server.expire_stale_peers(now).is_err() {
+            break;
+        }
+        if !control.is_stopping() && server.rebind_if_needed(now).is_err() {
+            break;
+        }
         if server.next_ping_due.is_some_and(|due| now >= due) {
             server.poll_pings(now);
         }
@@ -92,7 +112,10 @@ pub(super) fn transient(error: &io::Error) -> bool {
 }
 
 struct TrackerListener<'a> {
-    socket: UdpSocket,
+    socket: Option<UdpSocket>,
+    bound_port: Option<u16>,
+    rebind_retry: Option<(u16, MonoTime)>,
+    last_bind_failed_port: Option<u16>,
     ingress: IngressPort,
     control: &'a Control,
     peers: HashMap<SocketAddr, Peer>,
@@ -105,6 +128,103 @@ struct TrackerListener<'a> {
 }
 
 impl TrackerListener<'_> {
+    fn expire_stale_peers(&mut self, now: MonoTime) -> Result<(), IngressError> {
+        if self.peers.is_empty() {
+            return Ok(());
+        }
+        let disconnect_after = self.control.udp_disconnect_after();
+        let mut expired = Vec::new();
+        for (&addr, peer) in &self.peers {
+            if now.checked_since(peer.last_packet) >= Some(disconnect_after) {
+                expired.push(addr);
+            }
+        }
+        if expired.is_empty() {
+            return Ok(());
+        }
+        for addr in expired {
+            if let Some(peer) = self.peers.remove(&addr) {
+                self.control.remove_udp_peer(&peer.id);
+                self.control.logs().info(
+                    "udp",
+                    format!("Expired stale Wi-Fi tracker {} ({addr})", peer.id),
+                );
+                self.ingress.push_lifecycle(IngressEvent::SessionClosed {
+                    session: peer.session,
+                })?;
+            }
+        }
+        if self.peers.is_empty() {
+            self.next_ping_due = None;
+            self.next_mag_retry_due = None;
+        }
+        Ok(())
+    }
+
+    fn close_all_peers(&mut self) -> Result<(), IngressError> {
+        if self.peers.is_empty() {
+            return Ok(());
+        }
+        for (_, peer) in self.peers.drain() {
+            self.control.remove_udp_peer(&peer.id);
+            self.ingress.push_lifecycle(IngressEvent::SessionClosed {
+                session: peer.session,
+            })?;
+        }
+        self.next_ping_due = None;
+        self.next_mag_retry_due = None;
+        Ok(())
+    }
+
+    fn rebind_if_needed(&mut self, now: MonoTime) -> Result<(), IngressError> {
+        if self.control.udp_port_pinned() {
+            return Ok(());
+        }
+        let desired_port = self.control.desired_udp_port();
+        if self.bound_port == Some(desired_port) {
+            return Ok(());
+        }
+        if let Some((retry_port, retry_at)) = self.rebind_retry {
+            if retry_port == desired_port && now < retry_at {
+                return Ok(());
+            }
+            if retry_port != desired_port {
+                self.last_bind_failed_port = None;
+            }
+        }
+        self.close_all_peers()?;
+        self.socket = None;
+        self.bound_port = None;
+        match bind(desired_port, self.control.bind_loopback_only()) {
+            Ok(new_socket) => {
+                let actual_port = new_socket
+                    .local_addr()
+                    .map_or(desired_port, |addr| addr.port());
+                self.socket = Some(new_socket);
+                self.bound_port = Some(actual_port);
+                self.rebind_retry = None;
+                self.last_bind_failed_port = None;
+                self.control.logs().info(
+                    "udp",
+                    format!("Rebound Wi-Fi tracker UDP listener to port {actual_port}"),
+                );
+            }
+            Err(error) => {
+                if self.last_bind_failed_port != Some(desired_port) {
+                    self.control.logs().error(
+                        "udp",
+                        format!("Failed to bind Wi-Fi tracker UDP port {desired_port}: {error}"),
+                    );
+                    self.last_bind_failed_port = Some(desired_port);
+                }
+                self.rebind_retry = Some((
+                    desired_port,
+                    MonoTime::from_elapsed(now.as_duration() + REBIND_BACKOFF),
+                ));
+            }
+        }
+        Ok(())
+    }
     fn poll_pings(&mut self, now: MonoTime) {
         let mut earliest_next: Option<MonoTime> = None;
         for (&addr, peer) in &mut self.peers {
@@ -120,7 +240,9 @@ impl TrackerListener<'_> {
                 peer.pending_ping = Some((token, now));
                 self.response.clear();
                 udp::encode(ServerPacket::PingPong(token), &mut self.response);
-                let _ = self.socket.send_to(&self.response, addr);
+                if let Some(socket) = &self.socket {
+                    let _ = socket.send_to(&self.response, addr);
+                }
                 let next = MonoTime::from_elapsed(now.as_duration() + PING_INTERVAL);
                 earliest_next = Some(earliest_next.map_or(next, |cur| cur.min(next)));
             } else {
@@ -151,11 +273,15 @@ impl TrackerListener<'_> {
                     if !data.has_mag {
                         continue;
                     }
-                    let desired = devices
-                        .trackers
-                        .get(data.tracker_key.as_ref())
-                        .and_then(|tracker| tracker.mag_enabled)
-                        .unwrap_or(global_mag);
+                    let desired = if !global_mag {
+                        false
+                    } else {
+                        devices
+                            .trackers
+                            .get(data.tracker_key.as_ref())
+                            .and_then(|tracker| tracker.mag_enabled)
+                            .unwrap_or(true)
+                    };
                     if data.mag_enabled == desired {
                         data.pending_mag_config = None;
                         data.last_mag_config_sent = None;
@@ -184,17 +310,19 @@ impl TrackerListener<'_> {
             }
             persisted_gen
         });
-        for &(addr, sensor, desired) in &self.pending_mag_sends {
-            self.response.clear();
-            udp::encode(
-                ServerPacket::SetConfigFlag {
-                    sensor,
-                    config: SENSOR_CONFIG_MAGNETOMETER,
-                    enabled: desired,
-                },
-                &mut self.response,
-            );
-            let _ = self.socket.send_to(&self.response, addr);
+        if let Some(socket) = &self.socket {
+            for &(addr, sensor, desired) in &self.pending_mag_sends {
+                self.response.clear();
+                udp::encode(
+                    ServerPacket::SetConfigFlag {
+                        sensor,
+                        config: SENSOR_CONFIG_MAGNETOMETER,
+                        enabled: desired,
+                    },
+                    &mut self.response,
+                );
+                let _ = socket.send_to(&self.response, addr);
+            }
         }
         self.last_mag_gen = persisted_gen;
         self.mag_dirty = false;
@@ -237,6 +365,27 @@ impl TrackerListener<'_> {
         seq: u64,
         packet: Packet<'_>,
     ) -> Result<(), IngressError> {
+        if let Packet::Bundle(bundle) = packet {
+            let has_handshake = bundle
+                .into_iter()
+                .any(|member| matches!(member, Ok(Packet::Handshake(_))));
+            if !has_handshake
+                && let Some(peer) = self.peers.get_mut(&from)
+            {
+                if seq != 0 && seq <= peer.last_sequence {
+                    return Ok(());
+                }
+                if seq != 0 {
+                    peer.last_sequence = seq;
+                }
+            }
+            for member in bundle.into_iter().map_while(Result::ok) {
+                if !matches!(member, Packet::Bundle(_)) {
+                    self.receive(from, at, 0, member)?;
+                }
+            }
+            return Ok(());
+        }
         self.response.clear();
         if let Packet::Handshake(handshake) = packet {
             self.handshake(from, at, handshake)?;
@@ -247,6 +396,7 @@ impl TrackerListener<'_> {
             if seq != 0 {
                 peer.last_sequence = seq;
             }
+            peer.last_packet = at.0;
             self.control.touch_udp_peer(&peer.id, from.ip());
             if peer.receive(at, packet, &self.ingress, &mut self.response)? {
                 self.mag_dirty = true;
@@ -256,8 +406,10 @@ impl TrackerListener<'_> {
         } else if let Packet::PingPong(id) = packet {
             udp::encode(ServerPacket::PingPong(id), &mut self.response);
         }
-        if !self.response.is_empty() {
-            let _ = self.socket.send_to(&self.response, from);
+        if !self.response.is_empty()
+            && let Some(socket) = &self.socket
+        {
+            let _ = socket.send_to(&self.response, from);
         }
         Ok(())
     }
@@ -333,6 +485,7 @@ impl TrackerListener<'_> {
                     board_type: 0,
                     mcu_type: 0,
                     last_sequence: 0,
+                    last_packet: now,
                     last_ping_sent: Some(now),
                     pending_ping: None,
                     ping_counter: 0,
@@ -340,6 +493,7 @@ impl TrackerListener<'_> {
                 })
             }
         };
+        peer.last_packet = now;
         let imu_type = handshake
             .imu_type
             .and_then(|imu| u16::try_from(imu).ok())
@@ -407,6 +561,7 @@ struct Peer {
     board_type: u16,
     mcu_type: u16,
     last_sequence: u64,
+    last_packet: MonoTime,
     last_ping_sent: Option<MonoTime>,
     pending_ping: Option<(u32, MonoTime)>,
     ping_counter: u16,
@@ -509,6 +664,38 @@ impl Peer {
         })
     }
 
+    fn sensor_info(
+        &mut self,
+        info: udp::SensorInfo,
+        ingress: &IngressPort,
+        response: &mut Vec<u8>,
+    ) -> Result<bool, IngressError> {
+        let mag = info.config_flags.map(|raw| {
+            let supported = (raw >> 1) & 1 != 0;
+            let enabled = supported && (raw & 1) != 0;
+            (supported, enabled)
+        });
+        let mag_dirty = self.register(info.sensor, info.imu_type, mag, ingress)?;
+        let status = match info.status {
+            SensorStatus::Ok => TrackerStatus::Active(ActiveStatus::Ok),
+            SensorStatus::Error => TrackerStatus::Error,
+            SensorStatus::Disconnected => TrackerStatus::Disconnected,
+        };
+        ingress.push_lifecycle(IngressEvent::TrackerStatusUpdated {
+            channel: self.channel(info.sensor),
+            status,
+            completed_rest_calibration: info.completed_rest_calibration,
+        })?;
+        udp::encode(
+            ServerPacket::SensorInfoAck {
+                sensor: info.sensor,
+                status: info.status,
+            },
+            response,
+        );
+        Ok(mag_dirty)
+    }
+
     fn receive(
         &mut self,
         at: CaptureTime,
@@ -561,25 +748,7 @@ impl Peer {
                 }
             }
             Packet::SensorInfo(info) => {
-                if info.status == SensorStatus::Ok {
-                    let mag = info.config_flags.map(|raw| {
-                        let supported = (raw >> 1) & 1 != 0;
-                        let enabled = supported && (raw & 1) != 0;
-                        (supported, enabled)
-                    });
-                    mag_dirty |= self.register(info.sensor, info.imu_type, mag, ingress)?;
-                } else if self.sensors.remove(&info.sensor).is_some() {
-                    ingress.push_lifecycle(IngressEvent::TrackerUnpaired {
-                        channel: self.channel(info.sensor),
-                    })?;
-                }
-                udp::encode(
-                    ServerPacket::SensorInfoAck {
-                        sensor: info.sensor,
-                        status: info.status,
-                    },
-                    response,
-                );
+                mag_dirty |= self.sensor_info(info, ingress, response)?;
             }
             Packet::Motion(motion) if motion.data_type != Some(2) => {
                 self.register(motion.sensor, None, None, ingress)?;
@@ -659,13 +828,6 @@ impl Peer {
                     text: text.into(),
                 },
             ),
-            Packet::Bundle(bundle) => {
-                for packet in bundle.into_iter().map_while(Result::ok) {
-                    if !matches!(packet, Packet::Bundle(_)) {
-                        mag_dirty |= self.receive(at, packet, ingress, response)?;
-                    }
-                }
-            }
             _ => {}
         }
         Ok(mag_dirty)
@@ -745,7 +907,10 @@ mod tests {
         let tracker_addr = tracker_socket.local_addr().unwrap();
 
         let mut listener = TrackerListener {
-            socket: server_socket,
+            socket: Some(server_socket),
+            bound_port: Some(server_addr.port()),
+            rebind_retry: None,
+            last_bind_failed_port: None,
             ingress,
             control: &control,
             peers: HashMap::new(),
@@ -834,6 +999,112 @@ mod tests {
             .unwrap();
         listener.poll_mag_config(listener.ingress.now().0);
         assert!(tracker_socket.recv(&mut buf).is_err());
+
+        // Master-off global magnetometer overrides per-tracker mag_enabled = Some(true).
+        engine
+            .submit_command(Command::SetTrackerMagnetometer {
+                id: "udp:AA:BB:CC:DD:EE:FF:0".into(),
+                enabled: true,
+            })
+            .unwrap()
+            .wait_blocking()
+            .unwrap();
+        engine
+            .submit_command(Command::SetEngineSetting {
+                key: "magnetometer".into(),
+                json: "false".into(),
+            })
+            .unwrap()
+            .wait_blocking()
+            .unwrap();
+        listener.poll_mag_config(listener.ingress.now().0);
+        let len = tracker_socket
+            .recv(&mut buf)
+            .expect("expected SetConfigFlag disabling magnetometer when global_mag is false");
+        assert_eq!(&buf[..4], &[0, 0, 0, 25]);
+        assert_eq!(&buf[12..len], &[0, 0, 1, 0]);
+
+        drop(server);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn bundled_handshake_and_sensor_error_keep_peer_and_sensor_registered() {
+        let dir = std::env::temp_dir().join(format!(
+            "slimevr_udp_bundle_test_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let server = RunningServer::start(HostOptions {
+            config_dir: dir.clone(),
+            udp_tracker_port: 0,
+            solarxr_ws_port: None,
+            enable_desktop_ipc: false,
+            enable_hid: false,
+            auto_allow_unknown_udp: true,
+            enable_oscquery: false,
+            bind_loopback_only: true,
+        })
+        .unwrap();
+        let engine = server.handle();
+        let control = engine.control().clone();
+        let ingress = server.mint_ingress(slimevr_domain::TransportOrigin::Udp);
+
+        let tracker_socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let server_socket = bind(0, true).unwrap();
+        let server_port = server_socket.local_addr().unwrap().port();
+        let tracker_addr = tracker_socket.local_addr().unwrap();
+
+        let mut listener = TrackerListener {
+            socket: Some(server_socket),
+            bound_port: Some(server_port),
+            rebind_retry: None,
+            last_bind_failed_port: None,
+            ingress,
+            control: &control,
+            peers: HashMap::new(),
+            response: Vec::with_capacity(16),
+            next_ping_due: None,
+            last_mag_gen: 0,
+            mag_dirty: false,
+            next_mag_retry_due: None,
+            pending_mag_sends: Vec::new(),
+        };
+
+        // Bundle containing a Handshake (type 3) and SensorInfo Error (type 15).
+        let hs_payload: &[u8] = &[
+            0, 0, 0, 3, // type 3 = Handshake
+            0, 0, 0, 1, // board
+            0, 0, 0, 1, // imu
+            0, 0, 0, 1, // mcu
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, // legacy imu
+            0, 0, 0, 20, // protocol_version
+            3, b'0', b'.', b'6', // firmware
+            0x11, 0x22, 0x33, 0x44, 0x55, 0x66, // mac
+        ];
+        let si_payload: &[u8] = &[
+            0, 0, 0, 15, // type 15 = SensorInfo
+            0,  // sensor 0
+            2,  // SensorStatus::Error
+            1,  // imu_type
+            0, 0, // config_flags
+            0, // completed_rest_calibration = false
+        ];
+        let mut bundle_bytes = Vec::new();
+        for member in [hs_payload, si_payload] {
+            bundle_bytes.extend_from_slice(&(member.len() as u16).to_be_bytes());
+            bundle_bytes.extend_from_slice(member);
+        }
+        let bundled = udp::decode_payload(100, &bundle_bytes).unwrap();
+        let t0 = listener.ingress.now();
+        listener.receive(tracker_addr, t0, 1, bundled).unwrap();
+
+        let peer = listener.peers.get(&tracker_addr).unwrap();
+        assert_eq!(&*peer.id, "11:22:33:44:55:66");
+        assert!(peer.sensors.contains_key(&0));
+        assert!(peer.last_packet >= t0.0);
 
         drop(server);
         let _ = std::fs::remove_dir_all(&dir);
