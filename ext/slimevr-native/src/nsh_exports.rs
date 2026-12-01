@@ -38,7 +38,7 @@ use slimevr_state::{
 };
 
 use crate::engine_bridge::{EngineBridge, OverviewDelta, OverviewRate, SubscriptionToken};
-use crate::i18n::{FluentI18n, FluentValue, UiLocaleSpan, available_locales};
+use crate::i18n::{FluentI18n, FluentValue, UiLocaleSpan, load_with_fallback};
 use crate::runtime_singleton::{
     StartupFailure, config_dir, retry_shared_engine_handle, shared_engine_handle, shutdown_runtime,
     try_shared_engine_handle,
@@ -58,12 +58,21 @@ fn notify_active_overview() {
     });
 }
 
-static I18N_DIR: LazyLock<PathBuf> =
-    LazyLock::new(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/i18n"));
-static LOCALES: LazyLock<Vec<String>> = LazyLock::new(|| available_locales(&I18N_DIR));
+fn discover_i18n_override_dir() -> Option<PathBuf> {
+    if let Some(dir) = std::env::var_os("SLIMEVR_I18N_DIR").filter(|v| !v.is_empty()) {
+        let path = PathBuf::from(dir);
+        if path.is_dir() {
+            return Some(path);
+        }
+    }
+    let sibling = std::env::current_exe().ok()?.parent()?.join("i18n");
+    sibling.is_dir().then_some(sibling)
+}
 
-static I18N: LazyLock<FluentI18n> =
-    LazyLock::new(|| FluentI18n::load(&I18N_DIR).unwrap_or_default());
+static I18N_STORE: LazyLock<(Vec<String>, FluentI18n)> = LazyLock::new(|| {
+    let override_dir = discover_i18n_override_dir();
+    load_with_fallback(override_dir.as_deref())
+});
 
 enum OwnedArg {
     Text(String),
@@ -206,21 +215,21 @@ pub struct NativeI18n;
 impl NativeI18n {
     /// Lists all discovered locale codes in `assets/i18n/`.
     pub fn locales() -> Vec<String> {
-        LOCALES.clone()
+        I18N_STORE.0.clone()
     }
 
     /// Formats a Fluent message or `.attribute` with locale fallback.
     pub fn format(locale: String, key: String, args: Option<JsonValue>) -> String {
         let owned = parse_fluent_args(args);
         let borrowed = borrow_args(&owned);
-        I18N.format(&locale, &key, &borrowed)
+        I18N_STORE.1.format(&locale, &key, &borrowed)
     }
 
     /// Formats a Fluent message into structured rich-text spans (`Text`, `Bold`, `DocsLink`, `DiscordLink`, `ExternalLink`).
     pub fn format_rich(locale: String, key: String, args: Option<JsonValue>) -> JsonValue {
         let owned = parse_fluent_args(args);
         let borrowed = borrow_args(&owned);
-        let spans = I18N.format_rich(&locale, &key, &borrowed);
+        let spans = I18N_STORE.1.format_rich(&locale, &key, &borrowed);
         let js_spans: Vec<JsLocaleSpan<'_>> = spans
             .iter()
             .map(|span| match span {
@@ -782,7 +791,7 @@ fn default_locale() -> String {
     });
     requested
         .as_deref()
-        .and_then(|locale| supported_locale(locale, &LOCALES))
+        .and_then(|locale| supported_locale(locale, &I18N_STORE.0))
         .map(str::to_owned)
         .unwrap_or_else(|| "en".into())
 }
@@ -798,7 +807,7 @@ fn normalized_preference(key: &str, value: JsonValue) -> JsonValue {
         }
         "locale" => {
             let requested = value.as_str();
-            match requested.and_then(|locale| supported_locale(locale, &LOCALES)) {
+            match requested.and_then(|locale| supported_locale(locale, &I18N_STORE.0)) {
                 Some(locale) if Some(locale) == requested => value,
                 Some(locale) => JsonValue::String(locale.to_owned()),
                 None => JsonValue::String(default_locale()),
@@ -3982,7 +3991,7 @@ mod tests {
         let state = UiState::from_preferences(&load_preferences(&ConfigStore::new(
             TestConfigDir::new().0.as_path(),
         )));
-        assert!(available_locales(&I18N_DIR).contains(&state.locale));
+        assert!(I18N_STORE.0.contains(&state.locale));
         assert_eq!(
             state.json(),
             json!({
@@ -4548,7 +4557,7 @@ mod tests {
 
     #[test]
     fn maps_platform_locale_names_to_bundled_catalogues() {
-        let available = available_locales(&I18N_DIR);
+        let available = &I18N_STORE.0;
         for (requested, expected) in [
             ("zh-CN", Some("zh-Hans")),
             ("zh_CN.UTF-8", Some("zh-Hans")),
@@ -4564,7 +4573,7 @@ mod tests {
             ("unknown", None),
         ] {
             assert_eq!(
-                supported_locale(requested, &available),
+                supported_locale(requested, available),
                 expected,
                 "{requested}"
             );

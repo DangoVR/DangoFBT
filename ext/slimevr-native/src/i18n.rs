@@ -223,6 +223,60 @@ impl FluentI18n {
     }
 }
 
+include!(concat!(env!("OUT_DIR"), "/embedded_i18n.rs"));
+
+/// Lists all locale codes embedded into the binary at compile time.
+#[must_use]
+pub fn embedded_locales() -> Vec<String> {
+    EMBEDDED_I18N_CATALOGS
+        .iter()
+        .map(|(locale, _)| (*locale).to_owned())
+        .collect()
+}
+
+/// Parses all compile-time embedded Fluent catalogs.
+#[must_use]
+pub fn load_embedded() -> FluentI18n {
+    FluentI18n::new(
+        EMBEDDED_I18N_CATALOGS
+            .iter()
+            .map(|(locale, source)| FluentCatalog::parse(locale, source)),
+    )
+}
+
+/// Loads all compile-time embedded catalogs and optionally overlays any valid on-disk
+/// `<locale>/translation.ftl` files from `override_dir`.
+#[must_use]
+pub fn load_with_fallback(override_dir: Option<&Path>) -> (Vec<String>, FluentI18n) {
+    let mut locales = embedded_locales();
+    let mut catalogs: HashMap<String, FluentCatalog> = EMBEDDED_I18N_CATALOGS
+        .iter()
+        .map(|(locale, source)| {
+            (
+                locale.to_ascii_lowercase(),
+                FluentCatalog::parse(locale, source),
+            )
+        })
+        .collect();
+
+    if let Some(dir) = override_dir
+        && let Ok(entries) = locale_dirs(dir)
+    {
+        for locale in entries.flatten() {
+            if let Ok(catalog) = FluentCatalog::load(&locale, &dir.join(&locale).join(CATALOG_NAME))
+            {
+                if !locales.iter().any(|existing| existing == &locale) {
+                    locales.push(locale.clone());
+                }
+                catalogs.insert(locale.to_ascii_lowercase(), catalog);
+            }
+        }
+        locales.sort_unstable();
+    }
+
+    (locales, FluentI18n::new(catalogs.into_values()))
+}
+
 /// Discovers locale directories containing `translation.ftl`, sorted by their on-disk names.
 /// An unreadable root yields an empty list.
 #[must_use]
@@ -730,6 +784,31 @@ example = { $amount ->
                 ]
             ),
             ""
+        );
+    }
+
+    #[test]
+    fn embedded_catalogs_work_without_on_disk_directory() {
+        let locales = embedded_locales();
+        assert!(locales.iter().any(|l| l == "en"));
+        assert!(locales.iter().any(|l| l == "zh-Hans"));
+
+        let embedded = load_embedded();
+        for key in ["navbar-home", "toolbar-drift_reset", "reset-full"] {
+            assert_ne!(embedded.format("en", key, &[]), key);
+            assert_ne!(embedded.format("zh-Hans", key, &[]), key);
+        }
+
+        let (fallback_locales, fallback_i18n) =
+            load_with_fallback(Some(Path::new("/nonexistent-slimevr-i18n-dir")));
+        assert_eq!(fallback_locales, locales);
+        assert_ne!(
+            fallback_i18n.format("en", "navbar-home", &[]),
+            "navbar-home"
+        );
+        assert_ne!(
+            fallback_i18n.format("zh-Hans", "navbar-home", &[]),
+            "navbar-home"
         );
     }
 }
