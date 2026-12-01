@@ -1703,7 +1703,13 @@ fn driver_receives_bone_routing_on_handshake_tracker_assignment_and_rpc_request(
     assert!(saw_handshake, "missing HandshakeResponse(Accepted)");
     let initial_routing = initial_routing.expect("missing initial BoneRoutingSettingsResponse");
     assert!(initial_routing.automatic);
-    assert!(initial_routing.routes.is_empty());
+    assert!(!initial_routing.routes.is_empty());
+    assert!(
+        initial_routing
+            .routes
+            .iter()
+            .all(|(_, outs)| outs.is_empty())
+    );
     assert!(initial_routing.output_states.contains(&(
         solarxr::RoutingOutput::Driver,
         solarxr::RoutingOutputState::Active

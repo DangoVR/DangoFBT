@@ -1785,20 +1785,25 @@ impl RunningServer {
         server.spawn("slimevr-udp", move || {
             udp_server::run(udp, udp_ingress, &udp_control, forgotten_devices).map_err(Into::into)
         })?;
+        let driver_registry = Arc::new(crate::solarxr_rpc::DriverRegistry::new());
         if let Some(ipc) = ipc {
             let control = Arc::clone(&server.handle.inner.control);
             let engine = server.handle();
             let driver_ingress = server.mint_ingress(TransportOrigin::Driver);
+            let driver_registry = Arc::clone(&driver_registry);
             server.spawn("slimevr-ipc", move || {
-                ipc.run(&control, &engine, driver_ingress)
+                ipc.run(&control, &engine, driver_ingress, driver_registry)
                     .map_err(Into::into)
             })?;
         }
         if let Some(ws) = solarxr_ws {
             let control = Arc::clone(&control);
             let engine = server.handle();
+            let driver_ingress = server.mint_ingress(TransportOrigin::Driver);
+            let driver_registry = Arc::clone(&driver_registry);
             server.spawn("slimevr-solarxr-ws", move || {
-                solarxr_ws::run(ws, &control, &engine).map_err(Into::into)
+                solarxr_ws::run(ws, &control, &engine, driver_ingress, driver_registry)
+                    .map_err(Into::into)
             })?;
         }
         let mut supervisor = BridgeSupervisor {

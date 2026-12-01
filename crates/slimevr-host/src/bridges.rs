@@ -1777,7 +1777,10 @@ pub fn desktop_ipc_socket_path(config_dir: &std::path::Path) -> std::path::PathB
                     .filter(|dir| !dir.is_empty())
                     .map(std::path::PathBuf::from)
             })
-            .unwrap_or_else(|| config_dir.to_owned())
+            .unwrap_or_else(|| {
+                let _ = config_dir;
+                std::env::temp_dir()
+            })
     };
     #[cfg(all(not(windows), not(target_os = "linux")))]
     let directory = std::env::var_os("XDG_RUNTIME_DIR")
@@ -1790,6 +1793,7 @@ pub(super) fn run_desktop_ipc<S: Read + Write>(
     control: &Control,
     engine: &EngineHandle,
     driver_ingress: IngressPort,
+    driver_registry: Arc<crate::solarxr_rpc::DriverRegistry>,
     mut accept: impl FnMut() -> io::Result<S>,
     mut wait: impl FnMut(&[&S], &[bool], Option<Duration>) -> io::Result<()>,
 ) -> io::Result<()> {
@@ -1806,7 +1810,10 @@ pub(super) fn run_desktop_ipc<S: Read + Write>(
                     control
                         .logs()
                         .info("desktop-ipc", "Desktop IPC client connected");
-                    let mut driver = crate::solarxr_rpc::DriverPeer::new(driver_ingress.clone());
+                    let mut driver = crate::solarxr_rpc::DriverPeer::with_registry(
+                        driver_ingress.clone(),
+                        Arc::clone(&driver_registry),
+                    );
                     let mut output = Vec::new();
                     let enabled = engine.persistent_snapshot().settings().driver_enabled();
                     let announce = driver.sync_enabled(enabled);
@@ -1860,9 +1867,17 @@ pub(super) fn run_desktop_ipc<S: Read + Write>(
         if control.is_stopping() {
             break;
         }
+        let now = Instant::now();
         let has_driver = clients
             .iter()
             .any(|client| client.driver.driver_name().is_some());
+        let has_routing_sub = clients
+            .iter()
+            .any(|client| client.session.has_routing_subscription());
+        let next_session_wait = clients
+            .iter()
+            .filter_map(|client| client.session.next_feed_wait(now))
+            .min();
         want_write.clear();
         want_write.extend(
             clients
@@ -1870,11 +1885,16 @@ pub(super) fn run_desktop_ipc<S: Read + Write>(
                 .map(|client| client.written < client.output.len()),
         );
         let has_pending_write = want_write.iter().any(|&pending| pending);
-        let timeout = if has_driver || has_pending_write {
+        let base_timeout = if has_driver || has_pending_write {
             IPC_POLL
+        } else if has_routing_sub {
+            Duration::from_millis(25)
         } else {
             IPC_IDLE_POLL
         };
+        let timeout = next_session_wait.map_or(base_timeout, |wait| {
+            wait.min(base_timeout).max(Duration::from_millis(1))
+        });
         let streams: Vec<&S> = clients.iter().map(|client| &client.stream).collect();
         wait(&streams, &want_write, Some(timeout))?;
     }
@@ -1942,6 +1962,14 @@ impl<S: Read + Write> DesktopIpcClient<S> {
             }
             let outgoing = self.driver.poll_outgoing(engine);
             if !outgoing.is_empty() && ipc::encode(&outgoing, &mut self.output).is_err() {
+                return false;
+            }
+            let driver_connected =
+                self.driver.driver_name().is_some() || engine.calibration_status().driver_connected;
+            let due = self
+                .session
+                .poll_due_with_driver(engine, driver_connected, Instant::now());
+            if !due.is_empty() && ipc::encode(&due, &mut self.output).is_err() {
                 return false;
             }
         }
@@ -2080,11 +2108,13 @@ mod desktop_ipc {
             control: &Control,
             engine: &EngineHandle,
             driver_ingress: IngressPort,
+            driver_registry: std::sync::Arc<crate::solarxr_rpc::DriverRegistry>,
         ) -> io::Result<()> {
             run_desktop_ipc(
                 control,
                 engine,
                 driver_ingress,
+                driver_registry,
                 || {
                     let (stream, _) = self.listener.accept()?;
                     stream.set_nonblocking(true)?;

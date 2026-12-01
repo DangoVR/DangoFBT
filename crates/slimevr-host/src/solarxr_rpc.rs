@@ -1,22 +1,24 @@
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use slimevr_domain::{
-    ActiveStatus, BONE_COUNT, Bone, ChannelIndex, Command, HardwareTrackerId, IngressEvent,
-    LiveChannel, Point, PoseTime, ROUTE_DRIVER, ROUTE_VMC, ROUTE_VRCHAT, RawRotation, RawSample,
-    ResetKind, Rotation, RoutingOutput as StateRoutingOutput, SensorSpace, SessionId,
+    ActiveStatus, BONE_COUNT, Bone, BoneSpace, ChannelIndex, Command, HardwareTrackerId,
+    IngressEvent, LiveChannel, Point, PoseTime, ROUTE_DRIVER, ROUTE_VMC, ROUTE_VRCHAT, RawRotation,
+    RawSample, ResetKind, Rotation, RoutingOutput as StateRoutingOutput, SensorSpace, SessionId,
     TrackerHardwareMeta, TrackerIdentity, TrackerStatus, Vector, WorldSpace,
 };
 use slimevr_protocol::solarxr::{
-    self, AddTrackerStatus, BoneMask, BoneRouteData, BoneRoutingSettingsData, DriverIncoming,
-    DriverMessage, DriverOutgoing, DriverRequest, FeedRequest, HandshakeStatus, Request, Requests,
-    ResetStatus, ResetType, Response, RoutingOutput, RoutingOutputState, RoutingOutputStatusData,
-    RpcResponse, TrackerData, WireVersion,
+    self, AddTrackerStatus, BoneMask, BoneRouteData, BoneRoutingSettingsData, DataFeedConfig,
+    DriverIncoming, DriverMessage, DriverOutgoing, DriverRequest, FeedRequest, HandshakeStatus,
+    Request, Requests, ResetStatus, ResetType, Response, RoutingOutput, RoutingOutputState,
+    RoutingOutputStatusData, RpcResponse, TrackerData, WireVersion,
 };
 use slimevr_state::{
-    DRIVER_SUPPORTED_BONES, OVERRIDABLE_BONES, VMC_SUPPORTED_BONES, VRC_OSC_SUPPORTED_BONES,
-    required_bones,
+    DRIVER_SUPPORTED_BONES, MountingMethod, OVERRIDABLE_BONES, VMC_SUPPORTED_BONES,
+    VRC_OSC_SUPPORTED_BONES, required_bones,
 };
 
 use crate::{EngineHandle, IngressPort};
@@ -24,18 +26,99 @@ use crate::{EngineHandle, IngressPort};
 const MIN_FEED_INTERVAL: Duration = Duration::from_millis(16);
 const MAX_RESET_DELAY: Duration = Duration::from_secs(30);
 
+/// Shared registry enforcing unique driver names and hardware-ID ownership across
+/// all driver sessions (both `AF_UNIX` desktop IPC and WebSocket).
+#[derive(Debug, Default)]
+pub(crate) struct DriverRegistry {
+    next_peer_id: AtomicU64,
+    active_drivers: Mutex<HashMap<u64, String>>,
+    hw_owners: Mutex<HashMap<Box<str>, u64>>,
+}
+
+impl DriverRegistry {
+    pub(crate) fn new() -> Self {
+        Self::default()
+    }
+
+    fn alloc_peer_id(&self) -> u64 {
+        self.next_peer_id.fetch_add(1, Ordering::Relaxed) + 1
+    }
+
+    pub(crate) fn has_other_driver(&self, peer_id: u64, name: &str) -> bool {
+        self.active_drivers
+            .lock()
+            .expect("driver registry lock poisoned")
+            .iter()
+            .any(|(&id, existing)| id != peer_id && existing == name)
+    }
+
+    pub(crate) fn register_driver(&self, peer_id: u64, name: String) {
+        self.active_drivers
+            .lock()
+            .expect("driver registry lock poisoned")
+            .insert(peer_id, name);
+    }
+
+    pub(crate) fn claim_hardware_id(&self, peer_id: u64, hw_id: &str) -> bool {
+        let mut owners = self.hw_owners.lock().expect("hw owners lock poisoned");
+        match owners.get(hw_id) {
+            Some(&owner) if owner != peer_id => false,
+            Some(_) => true,
+            None => {
+                owners.insert(hw_id.into(), peer_id);
+                true
+            }
+        }
+    }
+
+    pub(crate) fn release_peer(&self, peer_id: u64) {
+        self.active_drivers
+            .lock()
+            .expect("driver registry lock poisoned")
+            .remove(&peer_id);
+        self.hw_owners
+            .lock()
+            .expect("hw owners lock poisoned")
+            .retain(|_, owner| *owner != peer_id);
+    }
+
+    #[allow(dead_code, reason = "used by driver parity tests and diagnostics")]
+    pub(crate) fn active_driver_names(&self) -> HashSet<String> {
+        self.active_drivers
+            .lock()
+            .expect("driver registry lock poisoned")
+            .values()
+            .cloned()
+            .collect()
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct ActiveFeed {
     index: u8,
     interval: Duration,
     next_due: Instant,
+    config: DataFeedConfig,
 }
 
-/// Remembers the schema and active streaming feeds for subsequent bundles.
+#[derive(Debug, Clone)]
+struct PendingReset {
+    tx_id: Option<u32>,
+    kind: ResetType,
+    body_parts: Vec<u8>,
+    due_at: Instant,
+}
+
+/// Remembers the schema, active streaming feeds, pending delayed resets,
+/// and live routing subscriptions for subsequent bundles.
 #[derive(Default)]
 pub(crate) struct Session {
     version: WireVersion,
     active_feeds: Vec<ActiveFeed>,
+    pending_reset: Option<PendingReset>,
+    subscribe_routing: bool,
+    last_routing: Option<OwnedBoneRouting>,
+    telemetry_active: bool,
 }
 
 impl Session {
@@ -50,80 +133,141 @@ impl Session {
         engine: &EngineHandle,
         driver_connected: bool,
     ) -> Vec<u8> {
-        match solarxr::wire_version(payload) {
+        self.handle_bundle_at(payload, engine, driver_connected, Instant::now())
+    }
+
+    pub(crate) fn handle_bundle_at(
+        &mut self,
+        payload: &[u8],
+        engine: &EngineHandle,
+        driver_connected: bool,
+        now: Instant,
+    ) -> Vec<u8> {
+        let version = match solarxr::wire_version(payload) {
             Ok(Some(version)) => {
                 self.version = version;
-                let Ok(requests) = solarxr::decode_requests(payload) else {
-                    return Vec::new();
-                };
-                dispatch(
-                    requests,
-                    engine,
-                    version,
-                    driver_connected,
-                    Some(&mut self.active_feeds),
-                )
+                version
             }
-            Ok(None) if self.version == WireVersion::Legacy => {
-                let Ok(requests) = solarxr::decode_requests(payload) else {
-                    return Vec::new();
-                };
-                dispatch(
-                    requests,
-                    engine,
-                    self.version,
-                    driver_connected,
-                    Some(&mut self.active_feeds),
-                )
-            }
-            Ok(None) => {
-                let Ok(requests) = solarxr::decode_requests(payload) else {
-                    return Vec::new();
-                };
-                let version = requests.version.unwrap_or_default();
-                dispatch(
-                    requests,
-                    engine,
-                    version,
-                    driver_connected,
-                    Some(&mut self.active_feeds),
-                )
-            }
-            Err(_) => Vec::new(),
-        }
+            Ok(None) if self.version == WireVersion::Legacy => self.version,
+            Ok(None) => self.version,
+            Err(_) => return Vec::new(),
+        };
+        let Ok(requests) = solarxr::decode_requests(payload) else {
+            return Vec::new();
+        };
+        let version = requests.version.unwrap_or(version);
+        self.dispatch_requests(requests, engine, version, driver_connected, now)
     }
 
     pub(crate) fn next_feed_wait(&self, now: Instant) -> Option<Duration> {
-        self.active_feeds
+        let feed_wait = self
+            .active_feeds
             .iter()
             .map(|feed| feed.next_due.saturating_duration_since(now))
-            .min()
+            .min();
+        let reset_wait = self
+            .pending_reset
+            .as_ref()
+            .map(|pending| pending.due_at.saturating_duration_since(now));
+        match (feed_wait, reset_wait) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (Some(a), None) | (None, Some(a)) => Some(a),
+            (None, None) => None,
+        }
     }
 
+    #[cfg(test)]
     pub(crate) fn poll_due_feeds(&mut self, engine: &EngineHandle, now: Instant) -> Vec<u8> {
-        let mut due = Vec::new();
+        let driver_connected = engine.calibration_status().driver_connected;
+        self.poll_due_with_driver(engine, driver_connected, now)
+    }
+
+    pub(crate) fn poll_due_with_driver(
+        &mut self,
+        engine: &EngineHandle,
+        driver_connected: bool,
+        now: Instant,
+    ) -> Vec<u8> {
+        let mut due_feeds = Vec::new();
         for feed in &mut self.active_feeds {
             if now >= feed.next_due {
-                due.push(feed.index);
+                due_feeds.push((feed.index, feed.config));
                 feed.next_due = now + feed.interval;
             }
         }
-        if due.is_empty() {
+        let completed_reset = self
+            .pending_reset
+            .as_ref()
+            .is_some_and(|pending| now >= pending.due_at)
+            .then(|| self.pending_reset.take())
+            .flatten()
+            .and_then(|pending| {
+                let status =
+                    execute_reset_command(engine, self.version, pending.kind, &pending.body_parts)?;
+                Some((pending, status))
+            });
+        let routing_update = (self.subscribe_routing && self.version == WireVersion::Rewrite)
+            .then(|| OwnedBoneRouting::capture(engine, driver_connected))
+            .filter(|captured| self.last_routing.as_ref() != Some(captured));
+        if let Some(ref captured) = routing_update {
+            self.last_routing = Some(captured.clone());
+        }
+        let routing_entries = routing_update.as_ref().map(OwnedBoneRouting::route_entries);
+        let route_refs: Vec<BoneRouteData<'_>> = routing_entries
+            .as_ref()
+            .map(|entries| {
+                entries
+                    .iter()
+                    .map(|(bone, outs)| BoneRouteData {
+                        bone: *bone,
+                        outputs: outs.as_slice(),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let routing_outputs = routing_update.as_ref().map(OwnedBoneRouting::outputs);
+
+        let mut replies = Vec::new();
+        if let Some((ref pending, status)) = completed_reset {
+            replies.push(RpcResponse {
+                reply_to: pending.tx_id,
+                message: Response::Reset {
+                    kind: pending.kind,
+                    status,
+                    body_parts: &pending.body_parts,
+                },
+            });
+        }
+        if let (Some(captured), Some(outputs)) = (routing_update.as_ref(), routing_outputs.as_ref())
+        {
+            replies.push(RpcResponse {
+                reply_to: None,
+                message: Response::BoneRoutingSettings(BoneRoutingSettingsData {
+                    automatic: captured.automatic,
+                    routes: &route_refs,
+                    outputs,
+                }),
+            });
+        }
+        if due_feeds.is_empty() && replies.is_empty() {
             return Vec::new();
         }
-        encode_feed_update(self.version, &[], &due, engine)
+        if due_feeds.is_empty() {
+            return solarxr::encode_responses(self.version, &replies, &[], [], None);
+        }
+        encode_feed_update(self.version, &replies, &due_feeds, engine)
+    }
+
+    pub(crate) fn has_routing_subscription(&self) -> bool {
+        self.subscribe_routing && self.version == WireVersion::Rewrite
     }
 }
 
 /// Handles a standalone bundle, using the rewrite schema if it has no RPC header.
 #[allow(dead_code, reason = "stateless helper retained for bundle unit tests")]
 pub(crate) fn handle_bundle(payload: &[u8], engine: &EngineHandle) -> Vec<u8> {
-    let Ok(requests) = solarxr::decode_requests(payload) else {
-        return Vec::new();
-    };
-    let version = requests.version.unwrap_or_default();
-    let driver_connected = engine.calibration_status().driver_connected;
-    dispatch(requests, engine, version, driver_connected, None)
+    let mut session = Session::default();
+    session.handle_bundle(payload, engine)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -143,9 +287,15 @@ impl OwnedBoneRouting {
         let vrc_enabled = settings.vrchat_osc_enabled();
         let vmc_enabled = settings.vmc_enabled();
         let driver_active = driver_enabled && driver_connected;
+        let vrc_status = engine.vrchat_osc_status();
+        let vrc_active = vrc_enabled
+            && (vrc_status.output_state == "active" || vrc_status.output_address.is_some());
+        let vmc_status = engine.vmc_status();
+        let vmc_active = vmc_enabled
+            && vmc_status.output_error.is_none()
+            && (vmc_status.output_state == "active" || vmc_status.output_address.is_some());
         let tracked = engine.calibration_status().tracked_physical_bones;
-        let route_masks =
-            settings.effective_routes(tracked, driver_active, vrc_enabled, vmc_enabled);
+        let route_masks = settings.effective_routes(tracked, driver_active, vrc_active, vmc_active);
         Self {
             automatic: settings.automatic_routing(),
             route_masks,
@@ -156,15 +306,19 @@ impl OwnedBoneRouting {
             } else {
                 RoutingOutputState::Enabled
             },
-            vrc_state: if vrc_enabled {
-                RoutingOutputState::Enabled
-            } else {
+            vrc_state: if !vrc_enabled {
                 RoutingOutputState::Inactive
+            } else if vrc_active {
+                RoutingOutputState::Active
+            } else {
+                RoutingOutputState::Enabled
             },
-            vmc_state: if vmc_enabled {
-                RoutingOutputState::Enabled
-            } else {
+            vmc_state: if !vmc_enabled {
                 RoutingOutputState::Inactive
+            } else if vmc_active {
+                RoutingOutputState::Active
+            } else {
+                RoutingOutputState::Enabled
             },
         }
     }
@@ -172,11 +326,8 @@ impl OwnedBoneRouting {
     fn route_entries(&self) -> Vec<(Bone, Vec<RoutingOutput>)> {
         Bone::ALL
             .into_iter()
-            .filter_map(|bone| {
+            .map(|bone| {
                 let mask = self.route_masks[bone.index()];
-                if mask == 0 {
-                    return None;
-                }
                 let mut outs = Vec::with_capacity(3);
                 if mask & ROUTE_DRIVER != 0 {
                     outs.push(RoutingOutput::Driver);
@@ -187,7 +338,7 @@ impl OwnedBoneRouting {
                 if mask & ROUTE_VMC != 0 {
                     outs.push(RoutingOutput::Vmc);
                 }
-                Some((bone, outs))
+                (bone, outs)
             })
             .collect()
     }
@@ -307,6 +458,8 @@ struct DriverTrackerState {
 
 /// Per-IPC-connection SolarXR `driver_protocol` state (SteamVR / Monado / OpenXR drivers).
 pub(crate) struct DriverPeer {
+    peer_id: u64,
+    registry: Arc<DriverRegistry>,
     ingress: IngressPort,
     driver_name: Option<String>,
     bone_mask: Option<BoneMask>,
@@ -321,8 +474,11 @@ pub(crate) struct DriverPeer {
 }
 
 impl DriverPeer {
-    pub(crate) fn new(ingress: IngressPort) -> Self {
+    pub(crate) fn with_registry(ingress: IngressPort, registry: Arc<DriverRegistry>) -> Self {
+        let peer_id = registry.alloc_peer_id();
         Self {
+            peer_id,
+            registry,
             ingress,
             driver_name: None,
             bone_mask: None,
@@ -401,7 +557,9 @@ impl DriverPeer {
                         HandshakeStatus::RejectedUnnamed
                     } else if !engine.persistent_snapshot().settings().driver_enabled() {
                         HandshakeStatus::RejectedDisabled
-                    } else if other_driver_names(name) {
+                    } else if other_driver_names(name)
+                        || self.registry.has_other_driver(self.peer_id, name)
+                    {
                         self.driver_name = None;
                         self.bone_mask = None;
                         self.close_session();
@@ -422,6 +580,7 @@ impl DriverPeer {
                             }
                         }
                         self.driver_name = Some(name.to_owned());
+                        self.registry.register_driver(self.peer_id, name.to_owned());
                         self.bone_mask = bone_mask;
                         self.last_pose_seq = 0;
                         self.last_bone_battery.clear();
@@ -444,6 +603,7 @@ impl DriverPeer {
                         self.driver_name.is_some()
                             && !hw_trimmed.is_empty()
                             && !is_own_virtual_tracker(hw_trimmed, display_name)
+                            && self.registry.claim_hardware_id(self.peer_id, hw_trimmed)
                     }) else {
                         replies.push(DriverOutgoing {
                             reply_to: tx_id,
@@ -459,8 +619,10 @@ impl DriverPeer {
                         driver_tracker_offsets(display_name, intended_role);
                     if let Some(&existing_id) = self.tracker_by_hw.get(hw_trimmed) {
                         if let Some(state) = self.trackers.get_mut(&existing_id) {
-                            state.display_name = display_name.filter(|s| !s.is_empty()).map(Into::into);
-                            state.manufacturer = manufacturer.filter(|s| !s.is_empty()).map(Into::into);
+                            state.display_name =
+                                display_name.filter(|s| !s.is_empty()).map(Into::into);
+                            state.manufacturer =
+                                manufacturer.filter(|s| !s.is_empty()).map(Into::into);
                             state.intended_role = intended_role;
                             state.intended_bone_offset = intended_bone_offset;
                             state.rotation_offset = rotation_offset;
@@ -518,9 +680,10 @@ impl DriverPeer {
                         0 | 1 => {
                             state.velocity.reset();
                             if state.registered {
-                                let _ = self.ingress.push_lifecycle(IngressEvent::TrackerUnpaired {
-                                    channel: state.channel,
-                                });
+                                let _ =
+                                    self.ingress.push_lifecycle(IngressEvent::TrackerUnpaired {
+                                        channel: state.channel,
+                                    });
                                 state.registered = false;
                             }
                         }
@@ -528,20 +691,22 @@ impl DriverPeer {
                         2 => {
                             ensure_driver_tracker_registered(&self.ingress, state);
                             if state.registered {
-                                let _ = self.ingress.push_lifecycle(IngressEvent::OcclusionChanged {
-                                    channel: state.channel,
-                                    occluded: false,
-                                });
+                                let _ =
+                                    self.ingress.push_lifecycle(IngressEvent::OcclusionChanged {
+                                        channel: state.channel,
+                                        occluded: false,
+                                    });
                             }
                         }
                         // OCCLUDED
                         5 => {
                             ensure_driver_tracker_registered(&self.ingress, state);
                             if state.registered {
-                                let _ = self.ingress.push_lifecycle(IngressEvent::OcclusionChanged {
-                                    channel: state.channel,
-                                    occluded: true,
-                                });
+                                let _ =
+                                    self.ingress.push_lifecycle(IngressEvent::OcclusionChanged {
+                                        channel: state.channel,
+                                        occluded: true,
+                                    });
                             }
                         }
                         // BUSY / ERROR / TIMED_OUT / SLEEPING / UPDATE_REQUIRED
@@ -625,7 +790,9 @@ impl DriverPeer {
         if !state_frame.is_empty() {
             return state_frame;
         }
-        let Some(raw_mask) = self.bone_mask.filter(|_| enabled && self.driver_name.is_some())
+        let Some(raw_mask) = self
+            .bone_mask
+            .filter(|_| enabled && self.driver_name.is_some())
         else {
             return Vec::new();
         };
@@ -701,6 +868,7 @@ impl DriverPeer {
     }
 
     fn close_session(&mut self) {
+        self.registry.release_peer(self.peer_id);
         if let Some(session) = self.session.take() {
             let _ = self
                 .ingress
@@ -833,7 +1001,11 @@ const DRIVER_BATTERY_CHAINS: &[(Bone, &[Bone])] = &[
     ),
     (
         Bone::RightShoulder,
-        &[Bone::RightShoulder, Bone::RightUpperArm, Bone::RightLowerArm],
+        &[
+            Bone::RightShoulder,
+            Bone::RightUpperArm,
+            Bone::RightLowerArm,
+        ],
     ),
     (
         Bone::LeftUpperArm,
@@ -841,7 +1013,11 @@ const DRIVER_BATTERY_CHAINS: &[(Bone, &[Bone])] = &[
     ),
     (
         Bone::RightUpperArm,
-        &[Bone::RightUpperArm, Bone::RightShoulder, Bone::RightLowerArm],
+        &[
+            Bone::RightUpperArm,
+            Bone::RightShoulder,
+            Bone::RightLowerArm,
+        ],
     ),
     (Bone::LeftHand, &[Bone::LeftHand, Bone::LeftLowerArm]),
     (Bone::RightHand, &[Bone::RightHand, Bone::RightLowerArm]),
@@ -877,208 +1053,442 @@ fn collect_bone_batteries(
     }
 }
 
-fn dispatch(
-    requests: Requests<'_>,
+fn execute_reset_command(
     engine: &EngineHandle,
     version: WireVersion,
-    driver_connected: bool,
-    mut active_feeds: Option<&mut Vec<ActiveFeed>>,
-) -> Vec<u8> {
-    let routing_data = requests
-        .rpc
-        .iter()
-        .any(|request| matches!(request.message, Request::BoneRoutingSettings))
-        .then(|| {
-            let captured = OwnedBoneRouting::capture(engine, driver_connected);
-            let entries = captured.route_entries();
-            (captured, entries)
-        });
-    let route_refs: Vec<BoneRouteData<'_>> = routing_data
-        .as_ref()
-        .map(|(_, entries)| {
-            entries
-                .iter()
-                .map(|(bone, outs)| BoneRouteData {
-                    bone: *bone,
-                    outputs: outs.as_slice(),
-                })
-                .collect()
-        })
-        .unwrap_or_default();
-    let routing_outputs = routing_data
-        .as_ref()
-        .map(|(captured, _)| captured.outputs());
-
-    let mut replies = Vec::with_capacity(requests.rpc.len());
-    for request in requests.rpc {
-        let message = match request.message {
-            Request::Heartbeat => Response::Heartbeat,
-            Request::Reset {
-                kind,
-                body_parts,
-                delay,
-            } => {
-                if let Some(delay_secs) = delay.filter(|d| d.is_finite() && *d > 0.0) {
-                    let wait = Duration::from_secs_f32(delay_secs).min(MAX_RESET_DELAY);
-                    std::thread::sleep(wait);
-                }
-                let command = match kind {
-                    ResetType::Yaw => ResetKind::Yaw,
-                    ResetType::Full => ResetKind::Full,
-                    ResetType::Mounting => {
-                        let parts = if body_parts.is_empty() {
-                            None
-                        } else {
-                            let Some(parts) = body_parts
-                                .iter()
-                                .map(|&body_part| version.bone(body_part))
-                                .collect()
-                            else {
-                                continue;
-                            };
-                            Some(parts)
-                        };
-                        ResetKind::MountingPose { parts }
-                    }
-                };
-                let result = engine
-                    .submit_command(Command::Reset(command))
-                    .and_then(|ticket| ticket.wait_blocking());
-                let status = if result.is_ok() {
-                    ResetStatus::Finished
-                } else if version == WireVersion::Rewrite {
-                    ResetStatus::Failed
+    kind: ResetType,
+    body_parts: &[u8],
+) -> Option<ResetStatus> {
+    let command = match kind {
+        ResetType::Yaw => ResetKind::Yaw,
+        ResetType::Full => ResetKind::Full,
+        ResetType::Mounting => {
+            if body_parts.is_empty()
+                && engine.persistent_snapshot().settings().mounting_method() == MountingMethod::Step
+            {
+                ResetKind::MountingStep
+            } else {
+                let parts = if body_parts.is_empty() {
+                    None
                 } else {
-                    continue;
+                    let parts = body_parts
+                        .iter()
+                        .map(|&body_part| version.bone(body_part))
+                        .collect::<Option<Box<[Bone]>>>()?;
+                    Some(parts)
                 };
-                Response::Reset {
-                    kind,
-                    status,
-                    body_parts,
-                }
+                ResetKind::MountingPose { parts }
             }
-            Request::SetPauseTracking(paused) => {
-                let _ = engine.submit_command(Command::SetPauseTracking(paused));
-                continue;
-            }
-            Request::ClearMountingReset => {
-                let _ = engine.submit_command(Command::Reset(ResetKind::ClearMounting));
-                continue;
-            }
-            Request::StatusSystem => Response::StatusSystem,
-            Request::BoneRoutingSettings => {
-                let Some((captured, _)) = routing_data.as_ref() else {
-                    continue;
-                };
-                let Some(outputs) = routing_outputs.as_ref() else {
-                    continue;
-                };
-                Response::BoneRoutingSettings(BoneRoutingSettingsData {
-                    automatic: captured.automatic,
-                    routes: &route_refs,
-                    outputs,
-                })
-            }
-            _ => continue,
-        };
-        replies.push(RpcResponse {
-            reply_to: request.tx_id,
-            message,
-        });
+        }
+    };
+    let result = engine
+        .submit_command(Command::Reset(command))
+        .and_then(|ticket| ticket.wait_blocking());
+    if result.is_ok() {
+        Some(ResetStatus::Finished)
+    } else if version == WireVersion::Rewrite {
+        Some(ResetStatus::Failed)
+    } else {
+        None
     }
-    let mut feeds = Vec::new();
-    let mut start_idx = 0usize;
-    let now = Instant::now();
-    for request in requests.feeds {
-        match request {
-            FeedRequest::PollDataFeed => feeds.push(0),
-            FeedRequest::StartDataFeed { count } => {
-                let intervals = requests
-                    .feed_intervals_ms
-                    .get(start_idx)
-                    .map(Vec::as_slice)
-                    .unwrap_or(&[]);
-                start_idx += 1;
-                feeds.extend((0..count).map(|i| i as u8));
-                if let Some(active) = active_feeds.as_deref_mut() {
-                    active.clear();
+}
+
+impl Session {
+    fn dispatch_requests(
+        &mut self,
+        requests: Requests<'_>,
+        engine: &EngineHandle,
+        version: WireVersion,
+        driver_connected: bool,
+        now: Instant,
+    ) -> Vec<u8> {
+        let routing_data = requests
+            .rpc
+            .iter()
+            .any(|request| matches!(request.message, Request::BoneRoutingSettings))
+            .then(|| {
+                let captured = OwnedBoneRouting::capture(engine, driver_connected);
+                let entries = captured.route_entries();
+                (captured, entries)
+            });
+        let route_refs: Vec<BoneRouteData<'_>> = routing_data
+            .as_ref()
+            .map(|(_, entries)| {
+                entries
+                    .iter()
+                    .map(|(bone, outs)| BoneRouteData {
+                        bone: *bone,
+                        outputs: outs.as_slice(),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let routing_outputs = routing_data
+            .as_ref()
+            .map(|(captured, _)| captured.outputs());
+        let local_ip_str = requests
+            .rpc
+            .iter()
+            .any(|request| matches!(request.message, Request::ServerInfos))
+            .then(|| engine.local_ip().map(|ip| ip.to_string()))
+            .flatten();
+        let checklist_data = requests
+            .rpc
+            .iter()
+            .any(|request| matches!(request.message, Request::TrackingChecklist))
+            .then(|| {
+                let snap = engine.checklist_snapshot();
+                let mut steps = Vec::new();
+                for bit in 0u8..16 {
+                    let mask = 1u32 << bit;
+                    if snap.enabled_bits & mask != 0 {
+                        let valid = snap.pending_bits & mask == 0;
+                        steps.push((bit + 1, valid));
+                    }
+                }
+                let ignored: Vec<u8> = Vec::new();
+                (steps, ignored)
+            });
+        let mut canceled_resets: Vec<(Option<u32>, ResetType, Vec<u8>)> = Vec::new();
+        let mut replies = Vec::with_capacity(requests.rpc.len());
+        for request in requests.rpc {
+            let message = match request.message {
+                Request::Heartbeat => Response::Heartbeat,
+                Request::Reset {
+                    kind,
+                    body_parts,
+                    delay,
+                } => {
+                    if let Some(delay_secs) = delay.filter(|d| d.is_finite() && *d > 0.0) {
+                        let wait = Duration::from_secs_f32(delay_secs).min(MAX_RESET_DELAY);
+                        if let Some(prev) = self.pending_reset.replace(PendingReset {
+                            tx_id: request.tx_id,
+                            kind,
+                            body_parts: body_parts.to_vec(),
+                            due_at: now + wait,
+                        }) {
+                            canceled_resets.push((prev.tx_id, prev.kind, prev.body_parts));
+                        }
+                        Response::Reset {
+                            kind,
+                            status: ResetStatus::Started,
+                            body_parts,
+                        }
+                    } else {
+                        if let Some(prev) = self.pending_reset.take() {
+                            canceled_resets.push((prev.tx_id, prev.kind, prev.body_parts));
+                        }
+                        let Some(status) = execute_reset_command(engine, version, kind, body_parts)
+                        else {
+                            continue;
+                        };
+                        Response::Reset {
+                            kind,
+                            status,
+                            body_parts,
+                        }
+                    }
+                }
+                Request::CancelReset => {
+                    if let Some(prev) = self.pending_reset.take() {
+                        canceled_resets.push((
+                            request.tx_id.or(prev.tx_id),
+                            prev.kind,
+                            prev.body_parts,
+                        ));
+                    }
+                    continue;
+                }
+                Request::AssignTracker {
+                    tracker_id,
+                    body_part,
+                    mounting,
+                    name,
+                } => {
+                    let overview = engine.overview_snapshot();
+                    if let Some(tracker) = overview
+                        .trackers
+                        .iter()
+                        .find(|t| t.key.slot == u32::from(tracker_id))
+                    {
+                        let _ = engine.submit_command(Command::AssignTracker {
+                            tracker: tracker.key,
+                            epoch: overview.profile_epoch,
+                            bone: version.bone(body_part),
+                        });
+                        if let Some(q) = mounting
+                            && let Ok(rot) = Rotation::<SensorSpace, BoneSpace>::try_from_xyzw(q)
+                        {
+                            let _ = engine.submit_command(Command::ManualMounting {
+                                tracker: tracker.key,
+                                mounting: rot,
+                            });
+                        }
+                        if let Some(custom_name) = name {
+                            let id_str = match &tracker.identity {
+                                TrackerIdentity::Persistent(id) => id.to_string(),
+                                TrackerIdentity::Ephemeral { name, .. } => name.to_string(),
+                            };
+                            let _ = engine.submit_command(Command::RenameTracker {
+                                id: id_str.into(),
+                                name: (!custom_name.is_empty()).then(|| custom_name.into()),
+                            });
+                        }
+                    }
+                    continue;
+                }
+                Request::ResetTrackerAssignments => {
+                    let overview = engine.overview_snapshot();
+                    for tracker in &overview.trackers {
+                        if tracker.assigned_bone.is_some() {
+                            let _ = engine.submit_command(Command::AssignTracker {
+                                tracker: tracker.key,
+                                epoch: overview.profile_epoch,
+                                bone: None,
+                            });
+                        }
+                    }
+                    continue;
+                }
+                Request::SetPauseTracking(paused) => {
+                    let _ = engine.submit_command(Command::SetPauseTracking(paused));
+                    Response::TrackingPauseState(paused)
+                }
+                Request::TrackingPauseState => {
+                    let paused = engine.overview_snapshot().tracking_paused;
+                    Response::TrackingPauseState(paused)
+                }
+                Request::ClearMountingReset => {
+                    let _ = engine.submit_command(Command::Reset(ResetKind::ClearMounting));
+                    continue;
+                }
+                Request::AddUnknownDevice { mac_address, add } => {
+                    if !mac_address.is_empty() {
+                        if add {
+                            let _ = engine
+                                .allow_wifi_device(Some(mac_address), Duration::from_secs(60));
+                        } else {
+                            engine.dismiss_wifi_device(mac_address);
+                        }
+                    }
+                    continue;
+                }
+                Request::ForgetDevice { mac_address } => {
+                    if !mac_address.is_empty() {
+                        let _ = engine.submit_command(Command::ForgetWifiDevice {
+                            mac_or_host: mac_address.into(),
+                        });
+                    }
+                    continue;
+                }
+                Request::ServerInfos => Response::ServerInfos {
+                    local_ip: local_ip_str.as_deref(),
+                },
+                Request::ResetsSettings => {
+                    let snap = engine.persistent_snapshot();
+                    let s = snap.settings();
+                    let arms_mode = match s.arms_mounting_reset_mode() {
+                        "FORWARD" => 1,
+                        "TPOSE_UP" | "TPOSE_DOWN" | "SIDE" => 2,
+                        _ => 0,
+                    };
+                    let mounting_method = match s.mounting_method() {
+                        MountingMethod::Unknown => 0,
+                        MountingMethod::Manual => 1,
+                        MountingMethod::Pose => 2,
+                        MountingMethod::Step => 3,
+                    };
+                    Response::ResetsSettings {
+                        reset_mounting_feet: s.reset_mounting_feet(),
+                        arms_mounting_reset_mode: arms_mode,
+                        yaw_reset_smooth_time: s.yaw_reset_smooth_time(),
+                        save_mounting_reset: s.save_mounting_reset(),
+                        reset_hmd_attitude: s.reset_hmd_attitude(),
+                        mounting_method,
+                    }
+                }
+                Request::TrackingChecklist => {
+                    let Some((steps, ignored)) = checklist_data.as_ref() else {
+                        continue;
+                    };
+                    Response::TrackingChecklist {
+                        steps: steps.as_slice(),
+                        ignored_steps: ignored.as_slice(),
+                    }
+                }
+                Request::StatusSystem => Response::StatusSystem,
+                Request::BoneRoutingSettings => {
+                    let Some((captured, _)) = routing_data.as_ref() else {
+                        continue;
+                    };
+                    let Some(outputs) = routing_outputs.as_ref() else {
+                        continue;
+                    };
+                    self.subscribe_routing = true;
+                    self.last_routing = Some(captured.clone());
+                    Response::BoneRoutingSettings(BoneRoutingSettingsData {
+                        automatic: captured.automatic,
+                        routes: &route_refs,
+                        outputs,
+                    })
+                }
+                Request::StartTelemetry => {
+                    self.telemetry_active = true;
+                    let overview = engine.overview_snapshot();
+                    let tracker_count = overview.trackers.len().min(usize::from(u16::MAX)) as u16;
+                    let active_trackers = overview
+                        .trackers
+                        .iter()
+                        .filter(|t| t.status.is_present())
+                        .count()
+                        .min(usize::from(u16::MAX))
+                        as u16;
+                    Response::TelemetryUpdate {
+                        tracker_count,
+                        active_trackers,
+                    }
+                }
+                Request::StopTelemetry => {
+                    self.telemetry_active = false;
+                    continue;
+                }
+                Request::Settings
+                | Request::ChangeSettings
+                | Request::StartWifiProvisioning { .. }
+                | Request::StopWifiProvisioning => continue,
+            };
+            replies.push(RpcResponse {
+                reply_to: request.tx_id,
+                message,
+            });
+        }
+        for &(tx_id, kind, ref parts) in &canceled_resets {
+            replies.push(RpcResponse {
+                reply_to: tx_id,
+                message: Response::Reset {
+                    kind,
+                    status: ResetStatus::Canceled,
+                    body_parts: parts.as_slice(),
+                },
+            });
+        }
+        let mut feeds: Vec<(u8, DataFeedConfig)> = Vec::new();
+        let mut start_idx = 0usize;
+        let mut poll_idx = 0usize;
+        for request in requests.feeds {
+            match request {
+                FeedRequest::PollDataFeed => {
+                    let config = requests
+                        .poll_configs
+                        .get(poll_idx)
+                        .copied()
+                        .unwrap_or_else(|| DataFeedConfig::full(0));
+                    poll_idx += 1;
+                    feeds.push((0, config));
+                }
+                FeedRequest::StartDataFeed { count } => {
+                    let intervals = requests
+                        .feed_intervals_ms
+                        .get(start_idx)
+                        .map(Vec::as_slice)
+                        .unwrap_or(&[]);
+                    let configs = requests
+                        .feed_configs
+                        .get(start_idx)
+                        .map(Vec::as_slice)
+                        .unwrap_or(&[]);
+                    start_idx += 1;
+                    self.active_feeds.clear();
                     for i in 0..count {
                         let ms = intervals.get(usize::from(i)).copied().unwrap_or(0);
+                        let config = configs
+                            .get(usize::from(i))
+                            .copied()
+                            .unwrap_or_else(|| DataFeedConfig::full(ms));
                         let interval = Duration::from_millis(u64::from(ms)).max(MIN_FEED_INTERVAL);
-                        active.push(ActiveFeed {
+                        feeds.push((i as u8, config));
+                        self.active_feeds.push(ActiveFeed {
                             index: i as u8,
                             interval,
                             next_due: now + interval,
+                            config,
                         });
                     }
                 }
-            }
-            FeedRequest::CloseDataFeed => {
-                if let Some(active) = active_feeds.as_deref_mut() {
-                    active.clear();
+                FeedRequest::CloseDataFeed => {
+                    self.active_feeds.clear();
                 }
             }
         }
+        if feeds.is_empty() {
+            return if replies.is_empty() {
+                Vec::new()
+            } else {
+                solarxr::encode_responses(version, &replies, &[], [], None)
+            };
+        }
+        encode_feed_update(version, &replies, &feeds, engine)
     }
-    if feeds.is_empty() {
-        return if replies.is_empty() {
-            Vec::new()
-        } else {
-            solarxr::encode_responses(version, &replies, &[], [], None)
-        };
-    }
-    encode_feed_update(version, &replies, &feeds, engine)
 }
 
 fn encode_feed_update(
     version: WireVersion,
     replies: &[RpcResponse<'_>],
-    feeds: &[u8],
+    feeds: &[(u8, DataFeedConfig)],
     engine: &EngineHandle,
 ) -> Vec<u8> {
     let overview = engine.overview_snapshot();
     engine.with_latest_pose(|pose| {
-        let trackers = overview.trackers.iter().filter_map(|tracker| {
-            let id = u16::try_from(tracker.key.slot).ok()?;
-            let bone = pose
-                .zip(tracker.assigned_bone)
-                .filter(|_| tracker.status.is_present())
-                .map(|(pose, bone)| &pose.bones[bone.index()]);
-            Some(TrackerData {
-                id,
-                status: match tracker.status {
-                    TrackerStatus::Active(ActiveStatus::Ok) => 2,
-                    TrackerStatus::Active(ActiveStatus::Sleeping)
-                        if version == WireVersion::Rewrite =>
-                    {
-                        7
-                    }
-                    TrackerStatus::Active(ActiveStatus::Sleeping | ActiveStatus::TimedOut) => 6,
-                    TrackerStatus::Occluded => 5,
-                    TrackerStatus::Disconnected => 1,
-                    TrackerStatus::Busy => 3,
-                    TrackerStatus::Error => 4,
-                },
-                is_imu: matches!(
-                    tracker.identity,
-                    TrackerIdentity::Persistent(
-                        HardwareTrackerId::Udp { .. }
-                            | HardwareTrackerId::HidRadio { .. }
-                            | HardwareTrackerId::HidRadioV3 { .. }
-                    )
-                ),
-                name: match &tracker.identity {
-                    TrackerIdentity::Persistent(id) => Cow::Owned(id.to_string()),
-                    TrackerIdentity::Ephemeral { name, .. } => Cow::Borrowed(name.as_ref()),
-                },
-                assigned_bone: tracker.assigned_bone,
-                tps: tracker.tps,
-                temperature: tracker.temp_c,
-                position: bone.map(|bone| bone.head.0),
-                adjusted_rotation: bone.map(|bone| bone.output_orientation.xyzw()),
+        let trackers: Vec<TrackerData<'_>> = overview
+            .trackers
+            .iter()
+            .filter_map(|tracker| {
+                let id = u16::try_from(tracker.key.slot).ok()?;
+                let bone = pose
+                    .zip(tracker.assigned_bone)
+                    .filter(|_| tracker.status.is_present())
+                    .map(|(pose, bone)| &pose.bones[bone.index()]);
+                Some(TrackerData {
+                    id,
+                    status: match tracker.status {
+                        TrackerStatus::Active(ActiveStatus::Ok) => 2,
+                        TrackerStatus::Active(ActiveStatus::Sleeping)
+                            if version == WireVersion::Rewrite =>
+                        {
+                            7
+                        }
+                        TrackerStatus::Active(ActiveStatus::Sleeping | ActiveStatus::TimedOut) => 6,
+                        TrackerStatus::Occluded => 5,
+                        TrackerStatus::Disconnected => 1,
+                        TrackerStatus::Busy => 3,
+                        TrackerStatus::Error => 4,
+                    },
+                    is_imu: matches!(
+                        tracker.identity,
+                        TrackerIdentity::Persistent(
+                            HardwareTrackerId::Udp { .. }
+                                | HardwareTrackerId::HidRadio { .. }
+                                | HardwareTrackerId::HidRadioV3 { .. }
+                        )
+                    ),
+                    name: match &tracker.identity {
+                        TrackerIdentity::Persistent(id) => Cow::Owned(id.to_string()),
+                        TrackerIdentity::Ephemeral { name, .. } => Cow::Borrowed(name.as_ref()),
+                    },
+                    custom_name: None,
+                    assigned_bone: tracker.assigned_bone,
+                    tps: tracker.tps,
+                    temperature: tracker.temp_c,
+                    battery_pct: tracker.battery_pct,
+                    battery_volts: tracker.battery_volts,
+                    raw_rotation: tracker.rotation_xyzw,
+                    linear_acceleration: tracker.accel_mps2,
+                    position: tracker.position_m.or_else(|| bone.map(|bone| bone.head.0)),
+                    adjusted_rotation: bone.map(|bone| bone.output_orientation.xyzw()),
+                })
             })
-        });
-        solarxr::encode_responses(version, replies, feeds, trackers, pose)
+            .collect();
+        solarxr::encode_responses_with_configs(version, replies, feeds, &trackers, pose)
     })
 }
 
@@ -1179,15 +1589,23 @@ mod tests {
         let _ = session.handle_bundle(&start_only, &engine);
         assert!(session.next_feed_wait(Instant::now()).is_none());
 
-        // Manually seed active feeds via dispatch on a StartDataFeed-only request to test polling.
+        // Manually seed active feeds via dispatch_requests on a StartDataFeed-only request to test polling.
         let requests = solarxr::Requests {
             version: Some(WireVersion::Rewrite),
             rpc: Vec::new(),
             feeds: vec![FeedRequest::StartDataFeed { count: 2 }],
             feed_intervals_ms: vec![vec![25, 50]],
+            feed_configs: vec![vec![DataFeedConfig::full(25), DataFeedConfig::full(50)]],
+            poll_configs: Vec::new(),
             driver: Vec::new(),
         };
-        let initial = dispatch(requests, &engine, WireVersion::Rewrite, false, Some(&mut session.active_feeds));
+        let initial = session.dispatch_requests(
+            requests,
+            &engine,
+            WireVersion::Rewrite,
+            false,
+            Instant::now(),
+        );
         assert!(!initial.is_empty());
         assert!(session.next_feed_wait(Instant::now()).is_some());
 
@@ -1200,5 +1618,194 @@ mod tests {
 
         drop(server);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn tracking_pause_state_and_nonblocking_delayed_reset_with_cancel() {
+        let dir = std::env::temp_dir().join(format!(
+            "slimevr_solarxr_rpc_pause_reset_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let server = crate::RunningServer::start(crate::HostOptions {
+            config_dir: dir.clone(),
+            udp_tracker_port: 0,
+            solarxr_ws_port: None,
+            enable_desktop_ipc: false,
+            enable_hid: false,
+            auto_allow_unknown_udp: false,
+            enable_oscquery: false,
+            bind_loopback_only: true,
+        })
+        .unwrap();
+        let engine = server.handle();
+        let mut session = Session::default();
+
+        // TrackingPauseStateRequest returns a non-empty TrackingPauseStateResponse.
+        let pause_req = solarxr::encode_tracking_pause_state_request(WireVersion::Rewrite, Some(7));
+        let pause_resp = session.handle_bundle(&pause_req, &engine);
+        assert!(!pause_resp.is_empty());
+
+        // Delayed reset must return immediately (nonblocking) and schedule a pending reset.
+        let t0 = Instant::now();
+        let reset_req = solarxr::encode_reset_request(
+            WireVersion::Rewrite,
+            Some(9),
+            ResetType::Yaw,
+            &[],
+            Some(2.0),
+        );
+        let started = session.handle_bundle_at(&reset_req, &engine, false, t0);
+        assert!(!started.is_empty());
+        assert!(session.next_feed_wait(t0).is_some());
+
+        // Canceling the pending reset emits a Canceled response and clears the timer.
+        let cancel_req = solarxr::encode_cancel_reset_request(Some(10));
+        let canceled = session.handle_bundle_at(&cancel_req, &engine, false, t0);
+        assert!(!canceled.is_empty());
+        assert!(session.next_feed_wait(t0).is_none());
+
+        // A second delayed reset finishes when polled past due_at.
+        let _ = session.handle_bundle_at(&reset_req, &engine, false, t0);
+        assert!(
+            session
+                .poll_due_with_driver(&engine, false, t0 + Duration::from_millis(500))
+                .is_empty()
+        );
+        let finished = session.poll_due_with_driver(&engine, false, t0 + Duration::from_secs(3));
+        assert!(!finished.is_empty());
+        assert!(
+            session
+                .next_feed_wait(t0 + Duration::from_secs(3))
+                .is_none()
+        );
+
+        drop(server);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn routing_query_includes_empty_rows_and_broadcasts_live_changes() {
+        let dir = std::env::temp_dir().join(format!(
+            "slimevr_solarxr_routing_bcast_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let server = crate::RunningServer::start(crate::HostOptions {
+            config_dir: dir.clone(),
+            udp_tracker_port: 0,
+            solarxr_ws_port: None,
+            enable_desktop_ipc: false,
+            enable_hid: false,
+            auto_allow_unknown_udp: false,
+            enable_oscquery: false,
+            bind_loopback_only: true,
+        })
+        .unwrap();
+        let engine = server.handle();
+        let mut session = Session::default();
+
+        let req = solarxr::encode_bone_routing_request(Some(42));
+        let resp = session.handle_bundle_with_driver(&req, &engine, false);
+        let decoded = solarxr::decode_bone_routing_responses(&resp).unwrap();
+        assert_eq!(decoded.len(), 1);
+        assert_eq!(decoded[0].routes.len(), BONE_COUNT);
+        assert!(decoded[0].routes.iter().all(|(_, outs)| outs.is_empty()));
+        assert!(session.has_routing_subscription());
+
+        // No change -> no broadcast.
+        assert!(
+            session
+                .poll_due_with_driver(&engine, false, Instant::now())
+                .is_empty()
+        );
+
+        // Driver connects -> live broadcast emitted to ordinary RPC session.
+        let bcast = session.poll_due_with_driver(&engine, true, Instant::now());
+        let decoded_bcast = solarxr::decode_bone_routing_responses(&bcast).unwrap();
+        assert_eq!(decoded_bcast.len(), 1);
+        assert!(
+            decoded_bcast[0]
+                .output_states
+                .contains(&(RoutingOutput::Driver, RoutingOutputState::Active))
+        );
+
+        drop(server);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn driver_registry_enforces_hardware_id_ownership_across_sessions() {
+        let registry = Arc::new(DriverRegistry::new());
+        let peer_a = registry.alloc_peer_id();
+        let peer_b = registry.alloc_peer_id();
+
+        assert!(registry.claim_hardware_id(peer_a, "LHR-12345"));
+        assert!(registry.claim_hardware_id(peer_a, "LHR-12345"));
+        assert!(!registry.claim_hardware_id(peer_b, "LHR-12345"));
+
+        registry.release_peer(peer_a);
+        assert!(registry.claim_hardware_id(peer_b, "LHR-12345"));
+    }
+
+    #[test]
+    fn data_feed_field_masks_omit_unrequested_sections() {
+        let tracker = TrackerData {
+            id: 1,
+            status: 2,
+            is_imu: true,
+            name: Cow::Borrowed("imu-1"),
+            custom_name: Some(Cow::Borrowed("Left Foot")),
+            assigned_bone: Some(Bone::LeftFoot),
+            tps: 100,
+            temperature: Some(29.5),
+            battery_pct: Some(0.85),
+            battery_volts: Some(4.05),
+            raw_rotation: Some([0.0, 0.0, 0.0, 1.0]),
+            linear_acceleration: Some([0.1, 0.2, 0.3]),
+            position: Some([0.0, 0.1, 0.0]),
+            adjusted_rotation: Some([0.0, 0.0, 0.0, 1.0]),
+        };
+        let empty_cfg = DataFeedConfig {
+            minimum_time_since_last: 20,
+            data_mask: None,
+            bone_mask: None,
+        };
+        let full_cfg = DataFeedConfig::full(20);
+        let empty_bytes = solarxr::encode_responses_with_configs(
+            WireVersion::Rewrite,
+            &[],
+            &[(0, empty_cfg)],
+            std::slice::from_ref(&tracker),
+            None,
+        );
+        let full_bytes = solarxr::encode_responses_with_configs(
+            WireVersion::Rewrite,
+            &[],
+            &[(0, full_cfg)],
+            &[tracker],
+            None,
+        );
+        assert!(empty_bytes.len() < full_bytes.len());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_socket_path_falls_back_to_temp_dir_when_env_unset() {
+        let config_dir = std::path::Path::new("/nonexistent/config");
+        if std::env::var_os("SLIMEVR_SOCKET_DIR").is_none()
+            && std::env::var_os("PRESSURE_VESSEL_RUNTIME").is_none()
+            && std::env::var_os("XDG_RUNTIME_DIR").is_none()
+        {
+            let resolved = crate::bridges::desktop_ipc_socket_path(config_dir);
+            assert_eq!(
+                resolved,
+                std::env::temp_dir().join(slimevr_protocol::DESKTOP_IPC_SOCKET_NAME)
+            );
+        }
     }
 }
