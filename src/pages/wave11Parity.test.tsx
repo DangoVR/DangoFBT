@@ -8,6 +8,7 @@ import {
   type SlimeNativeBridge,
 } from "../store";
 import { isWindowSurfaceVisible } from "../desktop";
+import { roundBoneOffset } from "./tracker/TrackerDetailPage";
 import { readChecklist, setSessionMute } from "./checklist/checklist";
 import { formatTrackerVector } from "./home/TrackerCard";
 import { createTrackerVelocityTracker, trackerGlowStyle } from "./home/trackerVelocity";
@@ -253,14 +254,18 @@ test("scaled and manual body proportions viewports unmount on background and reb
   expect(app.shows("id:viewport-skeleton-manual")).toBe(true);
 });
 
-test("window surface visibility and motion glow tracker suspend cleanly when minimized or hidden to tray", () => {
+test("window surface visibility and motion glow tracker suspend cleanly when unfocused, minimized, or hidden to tray", () => {
   expect(isWindowSurfaceVisible(null, "active")).toBe(true);
   expect(isWindowSurfaceVisible({ visible: true, minimized: false }, "active")).toBe(true);
-  // Unfocused window on a second monitor stays visible.
-  expect(isWindowSurfaceVisible({ visible: true, minimized: false }, "inactive")).toBe(true);
-  // Linux GTK4 <Window> v2 keeps host lifecycle at "background" while WindowRef.state() tracks real visibility.
+  expect(isWindowSurfaceVisible({ visible: true, minimized: false, focused: true }, "active")).toBe(true);
+  // Unfocused / inactive window suspends rendering and throttles polling.
+  expect(isWindowSurfaceVisible({ visible: true, minimized: false, focused: false }, "active")).toBe(false);
+  expect(isWindowSurfaceVisible({ visible: true, minimized: false }, "inactive", true)).toBe(false);
+  // Linux GTK4 <Window> v2 keeps host lifecycle at "background" while WindowRef.state() tracks real visibility/focus.
   expect(isWindowSurfaceVisible(null, "background", false)).toBe(true);
   expect(isWindowSurfaceVisible({ visible: true, minimized: false }, "background", false)).toBe(true);
+  expect(isWindowSurfaceVisible({ visible: true, minimized: false, focused: true }, "background", false)).toBe(true);
+  expect(isWindowSurfaceVisible({ visible: true, minimized: false, focused: false }, "background", false)).toBe(false);
   expect(isWindowSurfaceVisible({ visible: false, minimized: true }, "background", false)).toBe(false);
   expect(isWindowSurfaceVisible({ visible: false, minimized: false }, "background", false)).toBe(false);
   // Minimized to taskbar or hidden to tray unmounts viewport & throttles background polling.
@@ -268,6 +273,10 @@ test("window surface visibility and motion glow tracker suspend cleanly when min
   expect(isWindowSurfaceVisible({ visible: true, minimized: true }, "active")).toBe(false);
   expect(isWindowSurfaceVisible({ visible: false, minimized: false }, "active")).toBe(false);
   expect(isWindowSurfaceVisible({ visible: true, minimized: false }, "background", true)).toBe(false);
+
+  expect(roundBoneOffset(0.10000000149011612)).toBe(0.1);
+  expect(roundBoneOffset(0.1 + 0.002)).toBe(0.102);
+  expect(roundBoneOffset(-0.00001)).toBe(0);
 
   const { store, pushOverview } = createTestStore();
   let visible = true;

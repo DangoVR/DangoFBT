@@ -82,6 +82,20 @@ type OffsetDraft = {
   values: Record<OffsetAxis, number | null>;
 };
 
+export function roundBoneOffset(value: number): number {
+  const rounded = Math.round(value * 10000) / 10000;
+  return Object.is(rounded, -0) ? 0 : rounded;
+}
+
+function normalizeTrackerOffset(offset: TrackerOffset | undefined): TrackerOffset | undefined {
+  if (!offset) return undefined;
+  return {
+    x: roundBoneOffset(offset.x),
+    y: roundBoneOffset(offset.y),
+    z: roundBoneOffset(offset.z),
+  };
+}
+
 /** The route is keyed by slot and generation; reusing a slot resets all detail state. */
 export function TrackerDetailPage<T>(props: TrackerDetailPageProps<T>) {
   return (
@@ -138,7 +152,7 @@ function TrackerDetails<T>(props: TrackerDetailPageProps<T>) {
     { value: "unassigned", title: boneLabel(t, null) },
     ...BONES.map((bone) => ({ value: bone, title: boneLabel(t, bone) })),
   ]);
-  const savedOffset = () => details.value()?.offset;
+  const savedOffset = () => normalizeTrackerOffset(details.value()?.offset);
   const offsetValues = computed(() => {
     const actual = savedOffset();
     const pending = draft();
@@ -150,7 +164,12 @@ function TrackerDetails<T>(props: TrackerDetailPageProps<T>) {
     const values = offsetValues();
     if (!actual || !values || !props.source?.setOffset || !tracker()?.assignedBone || props.store.profileEpoch() === null) return null;
     if (values.x === null || values.y === null || values.z === null || !OFFSET_AXES.every((axis) => Number.isFinite(values[axis]))) return null;
-    return OFFSET_AXES.every((axis) => values[axis] === actual[axis]) ? null : { x: values.x, y: values.y, z: values.z };
+    const rounded: TrackerOffset = {
+      x: roundBoneOffset(values.x),
+      y: roundBoneOffset(values.y),
+      z: roundBoneOffset(values.z),
+    };
+    return OFFSET_AXES.every((axis) => Math.abs(rounded[axis] - actual[axis]) < 1e-6) ? null : rounded;
   });
   const offsetDisabled = () => !props.source?.setOffset || !tracker()?.assignedBone || props.store.profileEpoch() === null || action.busy();
   const back = () => props.router.navigate("/");
@@ -217,7 +236,8 @@ function TrackerDetails<T>(props: TrackerDetailPageProps<T>) {
     const bone = tracker()?.assignedBone;
     const epoch = props.store.profileEpoch();
     if (!values || !bone || epoch === null) return;
-    draft.set({ epoch, bone, values: { ...values, [axis]: value } });
+    const nextValue = value !== null && Number.isFinite(value) ? roundBoneOffset(value) : value;
+    draft.set({ epoch, bone, values: { ...values, [axis]: nextValue } });
   };
   const saveOffset = () => {
     const source = props.source;
