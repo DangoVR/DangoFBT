@@ -401,12 +401,17 @@ impl MovingCost {
     }
 
     fn evaluate(&self, yaw: Angle) -> f32 {
-        let neighbor = self
+        let neighbor_l2 = self
             .neighbors
             .iter()
             .flatten()
-            .fold(Angle::ZERO, |sum, &target| sum + (target - yaw));
-        2.0 * residual(self.center - yaw) + residual(neighbor)
+            .map(|&target| {
+                let err = (target - yaw).radians();
+                err * err
+            })
+            .sum::<f32>()
+            .sqrt();
+        2.0 * residual(self.center - yaw) + neighbor_l2
     }
 }
 
@@ -632,5 +637,27 @@ mod tests {
         };
         state.correct(raw(0.0), 0.01, observation, || &neighbors);
         assert_eq!(state.accumulated_yaw_rad(), -0.01);
+    }
+
+    #[test]
+    fn moving_cost_uses_l2_norm_for_neighbors_without_angle_wrap() {
+        let cost = MovingCost {
+            center: Angle::ZERO,
+            neighbors: [
+                Some(Angle::from_degrees(110.0)),
+                Some(Angle::from_degrees(110.0)),
+                None,
+            ],
+        };
+        // Moving slightly toward +110 deg must reduce the neighbor L2 term rather than wrapping 220 deg -> -140 deg.
+        let at_zero = cost.evaluate(Angle::ZERO);
+        let at_pos = cost.evaluate(Angle::from_degrees(1.0));
+        let expected_at_zero = (2.0_f32 * 110.0_f32.to_radians().powi(2)).sqrt();
+        assert!((at_zero - expected_at_zero).abs() < 1e-5);
+        // Center weight is 2.0 (> sqrt(2) neighbor gradient), so center still wins here,
+        // and the neighbor-only L2 term decreases as yaw moves toward +110 deg.
+        let neighbor_at_zero = at_zero;
+        let neighbor_at_pos = at_pos - 2.0 * 1.0_f32.to_radians();
+        assert!(neighbor_at_pos < neighbor_at_zero);
     }
 }

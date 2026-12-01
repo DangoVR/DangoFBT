@@ -1412,6 +1412,9 @@ impl World {
         let linear_accel = sample
             .accel_mps2
             .map(|value| tracker.world_acceleration(value, self.stay_aligned_enabled));
+        let step_accel = sample
+            .accel_mps2
+            .map(|value| tracker.world_acceleration(value, false));
         let linear_accel_mps2 = linear_accel
             .map(|vector| vector.0)
             .filter(|axes| axes.iter().all(|axis| axis.is_finite()));
@@ -1528,7 +1531,7 @@ impl World {
                 sample,
                 resolved_position.map(|(_, position)| position),
                 calibrated,
-                acceleration,
+                step_accel,
                 has_position,
             );
         } else if !has_position
@@ -1536,7 +1539,7 @@ impl World {
             && self.resets.step_mounting.has_selected_trackers()
             && let Some(raw_accel) = sample.accel_mps2
         {
-            let accel = self.inputs[&key].world_acceleration(raw_accel, self.stay_aligned_enabled);
+            let accel = self.inputs[&key].world_acceleration(raw_accel, false);
             self.resets.step_mounting.observe_tracker_acceleration(
                 tracker_key_id(key),
                 slimevr_solver::AccelerationSample {
