@@ -2,6 +2,7 @@
 
 #![cfg_attr(not(windows), deny(unsafe_code))]
 
+pub mod bindings_provider;
 mod bridges;
 pub mod config_import;
 pub mod discord_rpc;
@@ -27,6 +28,10 @@ mod windows_ipc;
 #[cfg(all(windows, feature = "serial"))]
 mod windows_serial;
 
+pub use bindings_provider::{
+    BINDINGS_PROVIDER_BIN_NAME, BindingsProviderHealth, BindingsProviderState,
+    BindingsProviderSupervisor, discover_bindings_provider_binary,
+};
 pub use bridges::{BvhRecordingStatus, desktop_ipc_socket_path};
 pub use config_import::{
     DiscoveredOfficialConfig, OfficialImportMode, OfficialImportResult,

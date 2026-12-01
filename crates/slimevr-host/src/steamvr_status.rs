@@ -6,6 +6,8 @@ use std::io::{Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, TcpStream};
 use std::time::Duration;
 
+pub use crate::bindings_provider::{BindingsProviderHealth, BindingsProviderState};
+
 /// Default local SteamVR web-helper address.
 pub const STEAMVR_WEB_ADDR: SocketAddr =
     SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 27062));
@@ -327,13 +329,16 @@ fn parse_driver_list_json(body: &str) -> Result<SteamVrDriversReport, String> {
             let MiniVal::Object(obj) = drv else {
                 return None;
             };
-            let manifest = obj.iter().find(|(k, _)| k == "manifest").and_then(|(_, v)| {
-                if let MiniVal::Object(m) = v {
-                    Some(m)
-                } else {
-                    None
-                }
-            })?;
+            let manifest = obj
+                .iter()
+                .find(|(k, _)| k == "manifest")
+                .and_then(|(_, v)| {
+                    if let MiniVal::Object(m) = v {
+                        Some(m)
+                    } else {
+                        None
+                    }
+                })?;
             let name = manifest
                 .iter()
                 .find(|(k, _)| k == "name")
@@ -573,7 +578,8 @@ mod tests {
             let req2_str = String::from_utf8_lossy(&req2[..n2]);
             assert!(req2_str.starts_with("POST /drivers/unblock HTTP/1.1"));
             assert!(req2_str.contains(r#"{"driver":"slimevr"}"#));
-            s2.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}").unwrap();
+            s2.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}")
+                .unwrap();
             drop(s2);
 
             // 3. POST /drivers/setenable
@@ -583,7 +589,8 @@ mod tests {
             let req3_str = String::from_utf8_lossy(&req3[..n3]);
             assert!(req3_str.starts_with("POST /drivers/setenable HTTP/1.1"));
             assert!(req3_str.contains(r#"{"driver":"slimevr","enable":true}"#));
-            s3.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}").unwrap();
+            s3.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}")
+                .unwrap();
         });
 
         let report = fetch_steamvr_drivers_at(addr).unwrap();

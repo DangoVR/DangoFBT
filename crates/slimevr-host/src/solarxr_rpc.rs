@@ -459,8 +459,10 @@ impl DriverPeer {
                         driver_tracker_offsets(display_name, intended_role);
                     if let Some(&existing_id) = self.tracker_by_hw.get(hw_trimmed) {
                         if let Some(state) = self.trackers.get_mut(&existing_id) {
-                            state.display_name = display_name.filter(|s| !s.is_empty()).map(Into::into);
-                            state.manufacturer = manufacturer.filter(|s| !s.is_empty()).map(Into::into);
+                            state.display_name =
+                                display_name.filter(|s| !s.is_empty()).map(Into::into);
+                            state.manufacturer =
+                                manufacturer.filter(|s| !s.is_empty()).map(Into::into);
                             state.intended_role = intended_role;
                             state.intended_bone_offset = intended_bone_offset;
                             state.rotation_offset = rotation_offset;
@@ -518,9 +520,10 @@ impl DriverPeer {
                         0 | 1 => {
                             state.velocity.reset();
                             if state.registered {
-                                let _ = self.ingress.push_lifecycle(IngressEvent::TrackerUnpaired {
-                                    channel: state.channel,
-                                });
+                                let _ =
+                                    self.ingress.push_lifecycle(IngressEvent::TrackerUnpaired {
+                                        channel: state.channel,
+                                    });
                                 state.registered = false;
                             }
                         }
@@ -528,20 +531,22 @@ impl DriverPeer {
                         2 => {
                             ensure_driver_tracker_registered(&self.ingress, state);
                             if state.registered {
-                                let _ = self.ingress.push_lifecycle(IngressEvent::OcclusionChanged {
-                                    channel: state.channel,
-                                    occluded: false,
-                                });
+                                let _ =
+                                    self.ingress.push_lifecycle(IngressEvent::OcclusionChanged {
+                                        channel: state.channel,
+                                        occluded: false,
+                                    });
                             }
                         }
                         // OCCLUDED
                         5 => {
                             ensure_driver_tracker_registered(&self.ingress, state);
                             if state.registered {
-                                let _ = self.ingress.push_lifecycle(IngressEvent::OcclusionChanged {
-                                    channel: state.channel,
-                                    occluded: true,
-                                });
+                                let _ =
+                                    self.ingress.push_lifecycle(IngressEvent::OcclusionChanged {
+                                        channel: state.channel,
+                                        occluded: true,
+                                    });
                             }
                         }
                         // BUSY / ERROR / TIMED_OUT / SLEEPING / UPDATE_REQUIRED
@@ -625,7 +630,9 @@ impl DriverPeer {
         if !state_frame.is_empty() {
             return state_frame;
         }
-        let Some(raw_mask) = self.bone_mask.filter(|_| enabled && self.driver_name.is_some())
+        let Some(raw_mask) = self
+            .bone_mask
+            .filter(|_| enabled && self.driver_name.is_some())
         else {
             return Vec::new();
         };
@@ -833,7 +840,11 @@ const DRIVER_BATTERY_CHAINS: &[(Bone, &[Bone])] = &[
     ),
     (
         Bone::RightShoulder,
-        &[Bone::RightShoulder, Bone::RightUpperArm, Bone::RightLowerArm],
+        &[
+            Bone::RightShoulder,
+            Bone::RightUpperArm,
+            Bone::RightLowerArm,
+        ],
     ),
     (
         Bone::LeftUpperArm,
@@ -841,7 +852,11 @@ const DRIVER_BATTERY_CHAINS: &[(Bone, &[Bone])] = &[
     ),
     (
         Bone::RightUpperArm,
-        &[Bone::RightUpperArm, Bone::RightShoulder, Bone::RightLowerArm],
+        &[
+            Bone::RightUpperArm,
+            Bone::RightShoulder,
+            Bone::RightLowerArm,
+        ],
     ),
     (Bone::LeftHand, &[Bone::LeftHand, Bone::LeftLowerArm]),
     (Bone::RightHand, &[Bone::RightHand, Bone::RightLowerArm]),
@@ -958,9 +973,14 @@ fn dispatch(
                 }
             }
             Request::SetPauseTracking(paused) => {
-                let _ = engine.submit_command(Command::SetPauseTracking(paused));
+                let _ = engine
+                    .submit_command(Command::SetPauseTracking(paused))
+                    .and_then(|ticket| ticket.wait_blocking());
                 continue;
             }
+            Request::TrackingPauseState => Response::TrackingPauseState {
+                paused: engine.overview_snapshot().tracking_paused,
+            },
             Request::ClearMountingReset => {
                 let _ = engine.submit_command(Command::Reset(ResetKind::ClearMounting));
                 continue;
@@ -1187,7 +1207,13 @@ mod tests {
             feed_intervals_ms: vec![vec![25, 50]],
             driver: Vec::new(),
         };
-        let initial = dispatch(requests, &engine, WireVersion::Rewrite, false, Some(&mut session.active_feeds));
+        let initial = dispatch(
+            requests,
+            &engine,
+            WireVersion::Rewrite,
+            false,
+            Some(&mut session.active_feeds),
+        );
         assert!(!initial.is_empty());
         assert!(session.next_feed_wait(Instant::now()).is_some());
 

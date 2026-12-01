@@ -1,0 +1,16 @@
+{
+    "source": "builtin",
+    "applications": [
+        {
+            "app_key": "io.slimevr-rust.bindings-provider",
+            "is_dashboard_overlay": false,
+            "action_manifest_path": "action_manifest.json",
+            "strings": {
+                "en_us": {
+                    "name": "SlimeVR-Rust Bindings Provider",
+                    "description": "SteamVR Input bindings helper for SlimeVR-Rust"
+                }
+            }
+        }
+    ]
+}

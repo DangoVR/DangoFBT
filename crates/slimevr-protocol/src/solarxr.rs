@@ -292,12 +292,7 @@ impl FbBuilder {
         self.finish_bundle(data_feed, rpc, &[])
     }
 
-    fn finish_bundle(
-        mut self,
-        data_feed: &[usize],
-        rpc: &[usize],
-        driver: &[usize],
-    ) -> Vec<u8> {
+    fn finish_bundle(mut self, data_feed: &[usize], rpc: &[usize], driver: &[usize]) -> Vec<u8> {
         let data_feed = if data_feed.is_empty() {
             Absent
         } else {
@@ -458,6 +453,7 @@ pub enum Request<'a> {
     StopWifiProvisioning,
     StatusSystem,
     TrackingChecklist,
+    TrackingPauseState,
     BoneRoutingSettings,
 }
 
@@ -585,6 +581,19 @@ pub struct DriverOutgoing<'a> {
     pub message: DriverMessage<'a>,
 }
 
+/// A solved bone decoded from a driver `SkeletonUpdate` (kind 9).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DriverBonePose {
+    pub bone: Bone,
+    pub length: Option<f32>,
+    pub rotation: Option<[f32; 4]>,
+    pub orientation: Option<[f32; 4]>,
+    pub head: Option<[f32; 3]>,
+    pub tail: Option<[f32; 3]>,
+    pub linear_velocity: Option<[f32; 3]>,
+    pub angular_velocity: Option<[f32; 3]>,
+}
+
 /// Decoded outgoing driver-protocol messages (for clients and integration tests).
 #[derive(Debug, Clone, PartialEq)]
 pub enum DecodedDriverMessage {
@@ -594,7 +603,7 @@ pub enum DecodedDriverMessage {
         status: AddTrackerStatus,
         tracker_id: u16,
     },
-    SkeletonUpdate(Vec<FeedBone>),
+    SkeletonUpdate(Vec<DriverBonePose>),
     BoneBatteryUpdate {
         bone: Bone,
         battery_level: u8,
@@ -678,6 +687,7 @@ pub fn decode_requests(payload: &[u8]) -> Result<Requests<'_>, DecodeError> {
             (WireVersion::Legacy, 33) | (WireVersion::Rewrite, 56) => Request::StopWifiProvisioning,
             (WireVersion::Legacy, 41) => Request::StatusSystem,
             (WireVersion::Legacy, 73) | (WireVersion::Rewrite, 90) => Request::TrackingChecklist,
+            (WireVersion::Rewrite, 72) => Request::TrackingPauseState,
             (WireVersion::Rewrite, 111) => Request::BoneRoutingSettings,
             _ => continue,
         };
@@ -837,6 +847,9 @@ pub enum Response<'a> {
         body_parts: &'a [u8],
     },
     StatusSystem,
+    TrackingPauseState {
+        paused: bool,
+    },
     BoneRoutingSettings(BoneRoutingSettingsData<'a>),
 }
 
@@ -903,6 +916,12 @@ fn encode_rpc_headers(
                     }
                     let statuses = b.vector(&[]);
                     (42, b.table([Ref(statuses)]))
+                }
+                Response::TrackingPauseState { paused } => {
+                    if version != WireVersion::Rewrite {
+                        return None;
+                    }
+                    (73, b.table([Byte(u8::from(paused))]))
                 }
                 Response::BoneRoutingSettings(data) => {
                     if version != WireVersion::Rewrite {
@@ -1199,8 +1218,67 @@ pub fn encode_bone_routing_request(tx_id: Option<u32>) -> Vec<u8> {
     b.finish(&[], &[hdr])
 }
 
+/// Encodes a client `RpcMessage::ResetRequest` bundle (rewrite schema).
+#[must_use]
+pub fn encode_reset_request(
+    tx_id: Option<u32>,
+    kind: ResetType,
+    body_parts: &[Bone],
+    delay: Option<f32>,
+) -> Vec<u8> {
+    let mut b = FbBuilder::new();
+    let parts = if body_parts.is_empty() {
+        Absent
+    } else {
+        let encoded: Vec<u8> = body_parts
+            .iter()
+            .filter_map(|&bone| WireVersion::Rewrite.body_part(bone))
+            .collect();
+        if encoded.is_empty() {
+            Absent
+        } else {
+            Ref(b.byte_vector(&encoded, false))
+        }
+    };
+    let delay_field = delay.map_or(Absent, |secs| Word(secs.to_bits()));
+    let table = b.table([Byte(kind as u8), parts, delay_field]);
+    let hdr = WireVersion::Rewrite.header(&mut b, tx_id, 3, table, false);
+    b.finish(&[], &[hdr])
+}
+
+/// Encodes a client `RpcMessage::ResetRequest(MOUNTING)` scoped to `[LEFT_FOOT, RIGHT_FOOT]`.
+#[must_use]
+pub fn encode_feet_mounting_reset_request(tx_id: Option<u32>) -> Vec<u8> {
+    encode_reset_request(
+        tx_id,
+        ResetType::Mounting,
+        &[Bone::LeftFoot, Bone::RightFoot],
+        None,
+    )
+}
+
+/// Encodes a client `RpcMessage::SetPauseTrackingRequest` bundle (rewrite schema).
+#[must_use]
+pub fn encode_set_pause_tracking_request(tx_id: Option<u32>, paused: bool) -> Vec<u8> {
+    let mut b = FbBuilder::new();
+    let table = b.table([Byte(u8::from(paused))]);
+    let hdr = WireVersion::Rewrite.header(&mut b, tx_id, 66, table, false);
+    b.finish(&[], &[hdr])
+}
+
+/// Encodes a client `RpcMessage::TrackingPauseStateRequest` bundle (rewrite schema).
+#[must_use]
+pub fn encode_tracking_pause_state_request(tx_id: Option<u32>) -> Vec<u8> {
+    let mut b = FbBuilder::new();
+    let table = b.table([]);
+    let hdr = WireVersion::Rewrite.header(&mut b, tx_id, 72, table, false);
+    b.finish(&[], &[hdr])
+}
+
 /// Decodes all `RpcMessage::BoneRoutingSettingsResponse` entries from a rewrite `MessageBundle`.
-pub fn decode_bone_routing_responses(payload: &[u8]) -> Result<Vec<DecodedBoneRouting>, DecodeError> {
+pub fn decode_bone_routing_responses(
+    payload: &[u8],
+) -> Result<Vec<DecodedBoneRouting>, DecodeError> {
     let decode_output = |byte: u8| match byte {
         0 => Ok(RoutingOutput::Driver),
         1 => Ok(RoutingOutput::VrcOsc),
@@ -1289,10 +1367,10 @@ pub fn encode_driver_requests(messages: &[DriverIncoming<'_>]) -> Vec<u8> {
                     body_part,
                 } => {
                     let hw = Ref(b.byte_vector(hardware_identifier.as_bytes(), true));
-                    let display = display_name
-                        .map_or(Absent, |s| Ref(b.byte_vector(s.as_bytes(), true)));
-                    let mfr = manufacturer
-                        .map_or(Absent, |s| Ref(b.byte_vector(s.as_bytes(), true)));
+                    let display =
+                        display_name.map_or(Absent, |s| Ref(b.byte_vector(s.as_bytes(), true)));
+                    let mfr =
+                        manufacturer.map_or(Absent, |s| Ref(b.byte_vector(s.as_bytes(), true)));
                     (4u8, b.table([hw, display, mfr, Byte(body_part)]))
                 }
                 DriverRequest::UpdateTrackerStatus { tracker_id, status } => {
@@ -1304,7 +1382,11 @@ pub fn encode_driver_requests(messages: &[DriverIncoming<'_>]) -> Vec<u8> {
                     charging,
                 } => (
                     7u8,
-                    b.table([Short(tracker_id), Byte(battery_level), Byte(u8::from(charging))]),
+                    b.table([
+                        Short(tracker_id),
+                        Byte(battery_level),
+                        Byte(u8::from(charging)),
+                    ]),
                 ),
                 DriverRequest::UpdateTrackerPosition {
                     tracker_id,
@@ -1372,12 +1454,15 @@ pub fn decode_driver_messages(payload: &[u8]) -> Result<Vec<DecodedDriverOutgoin
                 for bone_entry in table.tables(0)? {
                     let bone = bone_entry?;
                     if let Some(part) = WireVersion::Rewrite.bone(bone.u8(0)?) {
-                        bones.push(FeedBone {
+                        bones.push(DriverBonePose {
                             bone: part,
                             length: bone.floats::<1>(1)?.map(|[len]| len),
                             rotation: bone.floats(2)?,
+                            orientation: bone.floats(3)?,
                             head: bone.floats(4)?,
                             tail: bone.floats(5)?,
+                            linear_velocity: bone.floats(6)?,
+                            angular_velocity: bone.floats(7)?,
                         });
                     }
                 }
@@ -1468,6 +1553,12 @@ pub fn decode_responses(
             42 if version == WireVersion::Legacy => {
                 header.table(value_slot)?.ok_or(INVALID)?;
                 Response::StatusSystem
+            }
+            73 if version == WireVersion::Rewrite => {
+                let table = header.table(value_slot)?.ok_or(INVALID)?;
+                Response::TrackingPauseState {
+                    paused: table.u8(0)? != 0,
+                }
             }
             _ => continue,
         };
@@ -2036,7 +2127,9 @@ mod tests {
         let p2 = wire.0.len();
         let p2_soffset = wire.0.len();
         wire.push_i32(0);
-        for f in [0.01f32, -0.02, 0.03, -0.5, 0.25, 1.5, 1.25, 1.62, -0.45, 0.1, -0.2, 0.3, 0.9] {
+        for f in [
+            0.01f32, -0.02, 0.03, -0.5, 0.25, 1.5, 1.25, 1.62, -0.45, 0.1, -0.2, 0.3, 0.9,
+        ] {
             wire.push_f32(f);
         }
         wire.push_u16(3);
@@ -2047,8 +2140,7 @@ mod tests {
             wire.push_u16(v);
         }
         wire.align(4);
-        wire.0[p2_soffset..p2_soffset + 4]
-            .copy_from_slice(&(-((vt5 - p2) as i32)).to_le_bytes());
+        wire.0[p2_soffset..p2_soffset + 4].copy_from_slice(&(-((vt5 - p2) as i32)).to_le_bytes());
 
         let patch = |buf: &mut [u8], at: usize, to: usize| {
             buf[at..at + 4].copy_from_slice(&((to - at) as u32).to_le_bytes());
@@ -2144,32 +2236,235 @@ mod tests {
             }],
         );
         let root = Table::root(&bundle).unwrap();
-        let rpcs: Vec<_> = root.tables(1).unwrap().collect::<Result<Vec<_>, _>>().unwrap();
+        let rpcs: Vec<_> = root
+            .tables(1)
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
         assert_eq!(rpcs.len(), 1);
         assert_eq!(rpcs[0].u32(1).unwrap(), Some(7)); // reply_to
         assert_eq!(rpcs[0].u8(2).unwrap(), 112); // BoneRoutingSettingsResponse
         let body = rpcs[0].table(3).unwrap().unwrap();
         assert_eq!(body.u8(0).unwrap(), 1); // automatic
-        let decoded_routes: Vec<_> = body.tables(1).unwrap().collect::<Result<Vec<_>, _>>().unwrap();
+        let decoded_routes: Vec<_> = body
+            .tables(1)
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
         assert_eq!(decoded_routes.len(), 1);
-        assert_eq!(decoded_routes[0].u8(0).unwrap(), Bone::Hip.solarxr_body_part_id());
+        assert_eq!(
+            decoded_routes[0].u8(0).unwrap(),
+            Bone::Hip.solarxr_body_part_id()
+        );
         assert_eq!(decoded_routes[0].bytes(1).unwrap(), [0, 2]);
-        let decoded_outputs: Vec<_> = body.tables(2).unwrap().collect::<Result<Vec<_>, _>>().unwrap();
+        let decoded_outputs: Vec<_> = body
+            .tables(2)
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
         assert_eq!(decoded_outputs.len(), 1);
         assert_eq!(decoded_outputs[0].u8(0).unwrap(), 0); // Driver
         assert_eq!(
             decoded_outputs[0].bytes(1).unwrap(),
-            [Bone::Hip.solarxr_body_part_id(), Bone::UpperChest.solarxr_body_part_id()]
+            [
+                Bone::Hip.solarxr_body_part_id(),
+                Bone::UpperChest.solarxr_body_part_id()
+            ]
         );
         assert!(decoded_outputs[0].bytes(2).unwrap().is_empty());
         assert_eq!(decoded_outputs[0].bytes(3).unwrap(), [1]); // VrcOsc conflict
         assert_eq!(decoded_outputs[0].u8(4).unwrap(), 2); // Active
         assert_eq!(
             decoded_outputs[0].bytes(5).unwrap(),
-            [Bone::LeftHand.solarxr_body_part_id(), Bone::RightHand.solarxr_body_part_id()]
+            [
+                Bone::LeftHand.solarxr_body_part_id(),
+                Bone::RightHand.solarxr_body_part_id()
+            ]
         );
-        let driver_msgs: Vec<_> = root.tables(2).unwrap().collect::<Result<Vec<_>, _>>().unwrap();
+        let driver_msgs: Vec<_> = root
+            .tables(2)
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
         assert_eq!(driver_msgs.len(), 1);
         assert_eq!(driver_msgs[0].u8(2).unwrap(), 1); // HandshakeAvailable
+    }
+
+    #[test]
+    fn driver_bone_pose_preserves_distinct_orientation_and_optional_velocities() {
+        let mut pose = PoseFrame {
+            sequence: 0,
+            profile_epoch: ProfileEpoch::default(),
+            topology_revision: Revision::default(),
+            solved_at: PoseTime(MonoTime::ZERO),
+            bones: [BoneState::DEFAULT; slimevr_domain::BONE_COUNT],
+            head_position: None,
+        };
+        let hip_idx = Bone::Hip.index();
+        pose.bones[hip_idx].length = slimevr_domain::Metres(0.24);
+        pose.bones[hip_idx].output_orientation =
+            Rotation::try_from_xyzw([0.0, 0.70710677, 0.0, 0.70710677]).unwrap();
+        pose.bones[hip_idx].geometric_orientation =
+            Rotation::try_from_xyzw([0.5, 0.5, 0.5, 0.5]).unwrap();
+        pose.bones[hip_idx].head = Point::new(0.1, 0.9, -0.2);
+        pose.bones[hip_idx].tail = Point::new(0.1, 0.7, -0.2);
+        pose.bones[hip_idx].linear_velocity = slimevr_domain::Vector::new(1.2, -0.4, 0.8);
+        pose.bones[hip_idx].angular_velocity = slimevr_domain::Vector::new(-0.3, 2.5, 0.1);
+
+        let full_mask = BoneMask {
+            body_part: true,
+            bone_length: true,
+            rotation: true,
+            orientation: true,
+            head_position: true,
+            tail_position: true,
+            linear_velocity: true,
+            angular_velocity: true,
+        };
+        let encoded_full = encode_driver_messages(&[DriverOutgoing {
+            reply_to: None,
+            message: DriverMessage::SkeletonUpdate {
+                pose: &pose,
+                mask: full_mask,
+            },
+        }]);
+        let decoded_full = decode_driver_messages(&encoded_full).unwrap();
+        let DecodedDriverMessage::SkeletonUpdate(bones) = &decoded_full[0].message else {
+            panic!("expected SkeletonUpdate");
+        };
+        let hip = bones.iter().find(|b| b.bone == Bone::Hip).unwrap();
+        assert_eq!(hip.length, Some(0.24));
+        assert_eq!(
+            hip.rotation,
+            Some(pose.bones[hip_idx].output_orientation.xyzw())
+        );
+        assert_eq!(
+            hip.orientation,
+            Some(pose.bones[hip_idx].geometric_orientation.xyzw())
+        );
+        assert_ne!(hip.rotation, hip.orientation);
+        assert_eq!(hip.head, Some([0.1, 0.9, -0.2]));
+        assert_eq!(hip.tail, Some([0.1, 0.7, -0.2]));
+        assert_eq!(hip.linear_velocity, Some([1.2, -0.4, 0.8]));
+        assert_eq!(hip.angular_velocity, Some([-0.3, 2.5, 0.1]));
+
+        let no_vel_mask = BoneMask {
+            linear_velocity: false,
+            angular_velocity: false,
+            ..full_mask
+        };
+        let encoded_no_vel = encode_driver_messages(&[DriverOutgoing {
+            reply_to: None,
+            message: DriverMessage::SkeletonUpdate {
+                pose: &pose,
+                mask: no_vel_mask,
+            },
+        }]);
+        let decoded_no_vel = decode_driver_messages(&encoded_no_vel).unwrap();
+        let DecodedDriverMessage::SkeletonUpdate(bones_no_vel) = &decoded_no_vel[0].message else {
+            panic!("expected SkeletonUpdate");
+        };
+        let hip_no_vel = bones_no_vel.iter().find(|b| b.bone == Bone::Hip).unwrap();
+        assert_eq!(hip_no_vel.rotation, hip.rotation);
+        assert_eq!(hip_no_vel.orientation, hip.orientation);
+        assert_eq!(hip_no_vel.linear_velocity, None);
+        assert_eq!(hip_no_vel.angular_velocity, None);
+    }
+
+    #[test]
+    fn client_rpc_encoders_roundtrip_and_match_schema() {
+        let yaw = encode_reset_request(Some(42), ResetType::Yaw, &[], None);
+        let decoded_yaw = decode_requests(&yaw).unwrap();
+        assert_eq!(decoded_yaw.version, Some(WireVersion::Rewrite));
+        assert_eq!(
+            decoded_yaw.rpc,
+            [RpcRequest {
+                tx_id: Some(42),
+                message: Request::Reset {
+                    kind: ResetType::Yaw,
+                    body_parts: &[],
+                    delay: None,
+                },
+            }]
+        );
+        // Cross-check against upstream-generated RESET_YAW golden fixture.
+        let golden_yaw_bytes = unhex(RESET_YAW);
+        let golden_yaw = decode_requests(&golden_yaw_bytes).unwrap();
+        assert_eq!(decoded_yaw.rpc, golden_yaw.rpc);
+
+        let full = encode_reset_request(Some(42), ResetType::Full, &[], None);
+        let decoded_full = decode_requests(&full).unwrap();
+        let golden_full_bytes = unhex(RESET_FULL);
+        let golden_full = decode_requests(&golden_full_bytes).unwrap();
+        assert_eq!(decoded_full.rpc, golden_full.rpc);
+
+        let mounting = encode_reset_request(None, ResetType::Mounting, &[], Some(0.0));
+        let decoded_mounting = decode_requests(&mounting).unwrap();
+        assert_eq!(
+            decoded_mounting.rpc,
+            [RpcRequest {
+                tx_id: None,
+                message: Request::Reset {
+                    kind: ResetType::Mounting,
+                    body_parts: &[],
+                    delay: Some(0.0),
+                },
+            }]
+        );
+
+        let feet = encode_feet_mounting_reset_request(Some(9));
+        let decoded_feet = decode_requests(&feet).unwrap();
+        assert_eq!(
+            decoded_feet.rpc,
+            [RpcRequest {
+                tx_id: Some(9),
+                message: Request::Reset {
+                    kind: ResetType::Mounting,
+                    body_parts: &[
+                        Bone::LeftFoot.solarxr_body_part_id(),
+                        Bone::RightFoot.solarxr_body_part_id(),
+                    ],
+                    delay: None,
+                },
+            }]
+        );
+
+        let pause_true = encode_set_pause_tracking_request(Some(11), true);
+        assert_eq!(
+            decode_requests(&pause_true).unwrap().rpc,
+            [RpcRequest {
+                tx_id: Some(11),
+                message: Request::SetPauseTracking(true),
+            }]
+        );
+
+        let pause_query = encode_tracking_pause_state_request(Some(12));
+        assert_eq!(
+            decode_requests(&pause_query).unwrap().rpc,
+            [RpcRequest {
+                tx_id: Some(12),
+                message: Request::TrackingPauseState,
+            }]
+        );
+
+        let pause_resp = encode_responses(
+            WireVersion::Rewrite,
+            &[RpcResponse {
+                reply_to: Some(12),
+                message: Response::TrackingPauseState { paused: true },
+            }],
+            &[],
+            [],
+            None,
+        );
+        assert_eq!(
+            decode_responses(&pause_resp, WireVersion::Rewrite)
+                .unwrap()
+                .rpc,
+            [RpcResponse {
+                reply_to: Some(12),
+                message: Response::TrackingPauseState { paused: true },
+            }]
+        );
     }
 }

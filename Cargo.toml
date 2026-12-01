@@ -6,6 +6,7 @@ members = [
     "crates/slimevr-state",
     "crates/slimevr-engine",
     "crates/slimevr-protocol",
+    "crates/slimevr-bindings-provider",
     "crates/slimevr-host",
     "crates/slimevr-viewport",
 ]
