@@ -151,6 +151,10 @@ pub struct TrackerSummary {
     pub packets_received: Option<u32>,
     /// Packets lost in the latest packet-loss measurement window.
     pub packets_lost: Option<u32>,
+    /// Monotonic cumulative packets received across the tracker's session.
+    pub total_packets_received: Option<u32>,
+    /// Monotonic cumulative packets lost across the tracker's session.
+    pub total_packets_lost: Option<u32>,
     pub stay_aligned_yaw_deg: Option<f32>,
     /// Whether Stay Aligned is enabled and this tracker is in its resting state.
     pub stay_aligned_locked: bool,

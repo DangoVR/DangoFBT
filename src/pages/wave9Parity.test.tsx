@@ -347,6 +347,8 @@ test("createLiveDongleDetailSource detects loss spikes over monotonic counters a
     packetLossPct: 0,
     packetsReceived: 100,
     packetsLost: 0,
+    totalPacketsReceived: 100,
+    totalPacketsLost: 0,
   };
   pushOverview({
     initial: true,
@@ -374,7 +376,7 @@ test("createLiveDongleDetailSource detects loss spikes over monotonic counters a
   await new Promise((resolve) => setTimeout(resolve, 140));
   pushOverview({
     initial: false,
-    updatedTrackers: [{ ...base, rowRevision: 2, packetLossPct: 0.02, packetsReceived: 200, packetsLost: 2 }],
+    updatedTrackers: [{ ...base, rowRevision: 2, packetLossPct: 0.02, packetsReceived: 100, packetsLost: 2, totalPacketsReceived: 200, totalPacketsLost: 2 }],
     removedTrackers: [],
   });
   await new Promise((resolve) => setTimeout(resolve, 140));
@@ -384,7 +386,7 @@ test("createLiveDongleDetailSource detects loss spikes over monotonic counters a
   await new Promise((resolve) => setTimeout(resolve, 260));
   pushOverview({
     initial: false,
-    updatedTrackers: [{ ...base, rowRevision: 3, packetLossPct: 0.5, packetsReceived: 205, packetsLost: 7 }],
+    updatedTrackers: [{ ...base, rowRevision: 3, packetLossPct: 0.5, packetsReceived: 100, packetsLost: 7, totalPacketsReceived: 205, totalPacketsLost: 7 }],
     removedTrackers: [],
   });
   await new Promise((resolve) => setTimeout(resolve, 140));

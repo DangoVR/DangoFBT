@@ -258,8 +258,8 @@ export function createLiveDongleDetailSource(adapter: LiveDetailAdapter): Dongle
               lossPct: trace(span, DONGLE_SAMPLE_MS),
               outageStart: null,
               lastLossChangeMs: endMs,
-              lastLost: row.packetsLost ?? 0,
-              lastRecv: row.packetsReceived ?? 0,
+              lastLost: row.totalPacketsLost ?? row.packetsLost ?? 0,
+              lastRecv: row.totalPacketsReceived ?? row.packetsReceived ?? 0,
               gapEvents: [],
               lastSeen: endMs,
             };
@@ -285,8 +285,8 @@ export function createLiveDongleDetailSource(adapter: LiveDetailAdapter): Dongle
           }
           const curLoss = active ? percent(row.packetLossPct) : null;
           // Detect TPS-relative packet loss spikes (upstream: lost >= 3 && lossRatio >= 0.25) and outages.
-          const curLost = row.packetsLost ?? entry.lastLost;
-          const curRecv = row.packetsReceived ?? entry.lastRecv;
+          const curLost = row.totalPacketsLost ?? row.packetsLost ?? entry.lastLost;
+          const curRecv = row.totalPacketsReceived ?? row.packetsReceived ?? entry.lastRecv;
           const deltaLost = curLost >= entry.lastLost ? curLost - entry.lastLost : curLost;
           const deltaRecv = curRecv >= entry.lastRecv ? curRecv - entry.lastRecv : curRecv;
           entry.lastLost = curLost;

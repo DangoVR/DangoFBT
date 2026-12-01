@@ -115,6 +115,8 @@ export interface TrackerSummary {
   readonly packetLossPct?: number | null;
   readonly packetsReceived?: number | null;
   readonly packetsLost?: number | null;
+  readonly totalPacketsReceived?: number | null;
+  readonly totalPacketsLost?: number | null;
   readonly stayAlignedLocked?: boolean;
 }
 

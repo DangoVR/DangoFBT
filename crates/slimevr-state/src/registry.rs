@@ -206,6 +206,8 @@ pub struct TrackerTelemetryMut<'a> {
     pub packet_loss_pct: &'a mut Option<f32>,
     pub packets_received: &'a mut Option<u32>,
     pub packets_lost: &'a mut Option<u32>,
+    pub total_packets_received: &'a mut Option<u32>,
+    pub total_packets_lost: &'a mut Option<u32>,
     pub stay_aligned_yaw_deg: &'a mut Option<f32>,
     pub stay_aligned_locked: &'a mut bool,
 }
@@ -278,6 +280,8 @@ impl TrackerRegistry {
                 packet_loss_pct: None,
                 packets_received: None,
                 packets_lost: None,
+                total_packets_received: None,
+                total_packets_lost: None,
                 stay_aligned_yaw_deg: None,
                 stay_aligned_locked: false,
             },
@@ -377,6 +381,8 @@ impl TrackerRegistry {
             packet_loss_pct: &mut tracker.packet_loss_pct,
             packets_received: &mut tracker.packets_received,
             packets_lost: &mut tracker.packets_lost,
+            total_packets_received: &mut tracker.total_packets_received,
+            total_packets_lost: &mut tracker.total_packets_lost,
             stay_aligned_yaw_deg: &mut tracker.stay_aligned_yaw_deg,
             stay_aligned_locked: &mut tracker.stay_aligned_locked,
         })

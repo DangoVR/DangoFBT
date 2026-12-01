@@ -575,8 +575,8 @@ function GroupRadioChart(props: Pick<GroupProps, "store" | "group" | "trackerDet
           lossPct: [],
           outageStart: null,
           lastLossChangeMs: endMs,
-          lastLost: tracker.packetsLost ?? 0,
-          lastRecv: tracker.packetsReceived ?? 0,
+          lastLost: tracker.totalPacketsLost ?? tracker.packetsLost ?? 0,
+          lastRecv: tracker.totalPacketsReceived ?? tracker.packetsReceived ?? 0,
           gapEvents: [],
         };
         links.set(key, link);
@@ -601,8 +601,8 @@ function GroupRadioChart(props: Pick<GroupProps, "store" | "group" | "trackerDet
       appendTrimmed(link.rssiMax, [endMs, curRssi === null ? null : maxRssi], cutoff);
       appendTrimmed(link.lossPct, [endMs, curLoss], cutoff);
 
-      const curLost = tracker.packetsLost ?? link.lastLost;
-      const curRecv = tracker.packetsReceived ?? link.lastRecv;
+      const curLost = tracker.totalPacketsLost ?? tracker.packetsLost ?? link.lastLost;
+      const curRecv = tracker.totalPacketsReceived ?? tracker.packetsReceived ?? link.lastRecv;
       const dLost = curLost >= link.lastLost ? curLost - link.lastLost : curLost;
       const dRecv = curRecv >= link.lastRecv ? curRecv - link.lastRecv : curRecv;
       link.lastLost = curLost;

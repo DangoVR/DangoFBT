@@ -461,6 +461,8 @@ struct WireTrackerSummary<'a> {
     packet_loss_pct: Option<f32>,
     packets_received: Option<u32>,
     packets_lost: Option<u32>,
+    total_packets_received: Option<u32>,
+    total_packets_lost: Option<u32>,
     stay_aligned_yaw_deg: Option<f32>,
     stay_aligned_locked: bool,
 }
@@ -490,6 +492,8 @@ impl<'a> From<&'a TrackerSummary> for WireTrackerSummary<'a> {
             packet_loss_pct: row.packet_loss_pct,
             packets_received: row.packets_received,
             packets_lost: row.packets_lost,
+            total_packets_received: row.total_packets_received,
+            total_packets_lost: row.total_packets_lost,
             stay_aligned_yaw_deg: row.stay_aligned_yaw_deg,
             stay_aligned_locked: row.stay_aligned_locked,
         }
@@ -3214,6 +3218,8 @@ mod tests {
             packet_loss_pct: Some(0.125),
             packets_received: Some(60),
             packets_lost: Some(1),
+            total_packets_received: Some(600),
+            total_packets_lost: Some(4),
             stay_aligned_yaw_deg: Some(6.25),
             stay_aligned_locked: true,
         };
@@ -3259,6 +3265,7 @@ mod tests {
                 "accelMps2": [0.25, 1.0, -4.0], "positionM": [0.5, 1.25, -0.75],
                 "magUt": [12.0, -4.5, 30.0],
                 "packetLossPct": 0.125, "packetsReceived": 60, "packetsLost": 1,
+                "totalPacketsReceived": 600, "totalPacketsLost": 4,
                 "stayAlignedLocked": true,
             }],
             "removedTrackers": [{ "slot": 8, "generation": 2 }],

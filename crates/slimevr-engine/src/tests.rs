@@ -1781,6 +1781,8 @@ fn packet_loss_accumulates_over_five_second_rolling_window() {
     let five_sec = core.project_overview();
     assert_eq!(five_sec.trackers[0].packets_received, Some(1000));
     assert_eq!(five_sec.trackers[0].packets_lost, Some(5));
+    assert_eq!(five_sec.trackers[0].total_packets_received, Some(1000));
+    assert_eq!(five_sec.trackers[0].total_packets_lost, Some(5));
     let expected = 5.0f32 / 1005.0f32;
     assert!((five_sec.trackers[0].packet_loss_pct.unwrap() - expected).abs() < 1e-6);
 
@@ -1796,8 +1798,10 @@ fn packet_loss_accumulates_over_five_second_rolling_window() {
     );
     core.advance(ring.seal(ms(6000)), &mut out);
     let six_sec = core.project_overview();
-    assert_eq!(six_sec.trackers[0].packets_received, Some(1200));
-    assert_eq!(six_sec.trackers[0].packets_lost, Some(5));
+    assert_eq!(six_sec.trackers[0].packets_received, Some(1000));
+    assert_eq!(six_sec.trackers[0].packets_lost, Some(4));
+    assert_eq!(six_sec.trackers[0].total_packets_received, Some(1200));
+    assert_eq!(six_sec.trackers[0].total_packets_lost, Some(5));
     let expected_six = 4.0f32 / 1004.0f32;
     assert!((six_sec.trackers[0].packet_loss_pct.unwrap() - expected_six).abs() < 1e-6);
 
@@ -1813,8 +1817,10 @@ fn packet_loss_accumulates_over_five_second_rolling_window() {
     );
     core.advance(ring.seal(ms(7000)), &mut out);
     let seven_sec = core.project_overview();
-    assert_eq!(seven_sec.trackers[0].packets_received, Some(1200));
-    assert_eq!(seven_sec.trackers[0].packets_lost, Some(5));
+    assert_eq!(seven_sec.trackers[0].packets_received, Some(800));
+    assert_eq!(seven_sec.trackers[0].packets_lost, Some(3));
+    assert_eq!(seven_sec.trackers[0].total_packets_received, Some(1200));
+    assert_eq!(seven_sec.trackers[0].total_packets_lost, Some(5));
 }
 
 #[test]

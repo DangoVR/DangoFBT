@@ -280,6 +280,15 @@ struct PacketLossSample {
     lost: u32,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct PacketLossSnapshot {
+    window_received: u32,
+    window_lost: u32,
+    total_received: u32,
+    total_lost: u32,
+    fraction: Option<f32>,
+}
+
 #[derive(Debug, Default)]
 struct PacketLossHistory {
     samples: VecDeque<PacketLossSample>,
@@ -288,7 +297,7 @@ struct PacketLossHistory {
 }
 
 impl PacketLossHistory {
-    fn record(&mut self, at: MonoTime, received: u32, lost: u32) -> (u32, u32, Option<f32>) {
+    fn record(&mut self, at: MonoTime, received: u32, lost: u32) -> PacketLossSnapshot {
         self.cumulative_received = self.cumulative_received.saturating_add(received);
         self.cumulative_lost = self.cumulative_lost.saturating_add(lost);
         self.samples.push_back(PacketLossSample { at, received, lost });
@@ -304,15 +313,21 @@ impl PacketLossHistory {
                 break;
             }
         }
-        let mut total_received = 0u32;
-        let mut total_lost = 0u32;
+        let mut window_received = 0u32;
+        let mut window_lost = 0u32;
         for sample in &self.samples {
-            total_received = total_received.saturating_add(sample.received);
-            total_lost = total_lost.saturating_add(sample.lost);
+            window_received = window_received.saturating_add(sample.received);
+            window_lost = window_lost.saturating_add(sample.lost);
         }
-        let total = f64::from(total_received) + f64::from(total_lost);
-        let fraction = (total != 0.0).then(|| (f64::from(total_lost) / total) as f32);
-        (self.cumulative_received, self.cumulative_lost, fraction)
+        let total = f64::from(window_received) + f64::from(window_lost);
+        let fraction = (total != 0.0).then(|| (f64::from(window_lost) / total) as f32);
+        PacketLossSnapshot {
+            window_received,
+            window_lost,
+            total_received: self.cumulative_received,
+            total_lost: self.cumulative_lost,
+            fraction,
+        }
     }
 }
 
@@ -709,24 +724,27 @@ impl World {
                 if let Some(key) = self.channel_key(*channel)
                     && let Some(tracker) = self.inputs.get_mut(&key)
                 {
-                    let (total_received, total_lost, fraction) =
-                        tracker.packet_loss.record(captured_at.0, *received, *lost);
+                    let stats = tracker.packet_loss.record(captured_at.0, *received, *lost);
                     let row = self
                         .trackers
                         .get(key)
                         .expect("registered packet-loss tracker");
-                    if row.packet_loss_pct != fraction
-                        || row.packets_received != Some(total_received)
-                        || row.packets_lost != Some(total_lost)
+                    if row.packet_loss_pct != stats.fraction
+                        || row.packets_received != Some(stats.window_received)
+                        || row.packets_lost != Some(stats.window_lost)
+                        || row.total_packets_received != Some(stats.total_received)
+                        || row.total_packets_lost != Some(stats.total_lost)
                     {
                         let revision = self.telemetry_changed();
                         let row = self
                             .trackers
                             .telemetry_mut(key)
                             .expect("registered packet-loss tracker");
-                        *row.packet_loss_pct = fraction;
-                        *row.packets_received = Some(total_received);
-                        *row.packets_lost = Some(total_lost);
+                        *row.packet_loss_pct = stats.fraction;
+                        *row.packets_received = Some(stats.window_received);
+                        *row.packets_lost = Some(stats.window_lost);
+                        *row.total_packets_received = Some(stats.total_received);
+                        *row.total_packets_lost = Some(stats.total_lost);
                         *row.row_revision = revision;
                     }
                 }

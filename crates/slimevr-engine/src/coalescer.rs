@@ -261,6 +261,8 @@ mod tests {
             packet_loss_pct: None,
             packets_received: None,
             packets_lost: None,
+            total_packets_received: None,
+            total_packets_lost: None,
             stay_aligned_yaw_deg: None,
             stay_aligned_locked: false,
         }]);
