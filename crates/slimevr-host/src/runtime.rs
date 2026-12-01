@@ -710,18 +710,17 @@ impl EngineHandle {
             _ => ("idle", None, None, "none"),
         };
 
-        let oscquery_state = if !enabled || !use_oscquery {
+        let oscquery_state = if !enabled {
             "disabled"
-        } else if oscquery_addr.is_some() {
-            if !discovered_targets.is_empty()
-                || last_input_elapsed_ms.is_some_and(|ms| ms <= OSCQUERY_FOUND_MS)
-            {
-                "found"
-            } else {
-                "searching"
-            }
-        } else {
+        } else if oscquery_addr.is_none() || !self.inner.vrc_osc.mdns_available() {
             "error"
+        } else if use_oscquery
+            && (!discovered_targets.is_empty()
+                || last_input_elapsed_ms.is_some_and(|ms| ms <= OSCQUERY_FOUND_MS))
+        {
+            "found"
+        } else {
+            "searching"
         };
 
         VrchatOscStatusSnapshot {
@@ -2149,15 +2148,27 @@ impl BridgeWorkers {
         };
         let bridge = bridges::PoseBridge::bind(mode, input, output, vrm)?;
         let bound_in = bridge.local_addr()?.port();
+        let is_vrchat = matches!(mode, OscBridgeMode::VrChat { .. });
         let is_auto_oscquery = matches!(mode, OscBridgeMode::VrChat { oscquery: true });
-        let http = is_auto_oscquery
-            .then(|| oscquery_http::OscQuery::bind(bound_in, loopback, &engine.inner.logs))
+        let http = is_vrchat
+            .then(|| {
+                oscquery_http::OscQuery::bind(
+                    bound_in,
+                    loopback,
+                    is_auto_oscquery,
+                    &engine.inner.logs,
+                )
+            })
             .transpose()?;
-        if matches!(mode, OscBridgeMode::VrChat { .. }) {
+        if is_vrchat {
             engine
                 .inner
                 .vrc_osc
                 .set_started(bound_in, output, is_auto_oscquery);
+            engine.inner.vrc_osc.set_mdns_available(
+                http.as_ref()
+                    .is_some_and(oscquery_http::OscQuery::mdns_available),
+            );
         } else if matches!(mode, OscBridgeMode::Vmc { .. }) {
             engine.inner.vmc.set_started(bound_in, output);
         }

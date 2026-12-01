@@ -11,6 +11,8 @@ use crate::osc::{self, OscArg, OscBundle, OscMessage, OscPacket};
 
 const BONE_ADDRESS: &str = "/VMC/Ext/Bone/Pos";
 const ROOT_ADDRESS: &str = "/VMC/Ext/Root/Pos";
+/// VMC peer initialization request address sent when an output target is configured.
+pub const INIT_REQUEST_ADDRESS: &str = "/VMC/Ext/Req";
 
 macro_rules! unity_bones {
     ($($bone:ident $(< $parent:ident)? => [$($part:ident),+]),+ $(,)?) => {
@@ -595,6 +597,36 @@ impl VrmOffsets {
     #[must_use]
     pub fn offset(&self, bone: UnityBone) -> Option<Vector<GltfSpace>> {
         self.offsets[bone as usize]
+    }
+
+    /// Returns whether the VRM defines a non-zero `UpperChest` bone offset.
+    #[must_use]
+    pub fn has_upper_chest(&self) -> bool {
+        self.offset(UnityBone::UpperChest)
+            .is_some_and(|v| v.length_sq() > 0.0)
+    }
+
+    /// Floor-to-neck height along the spine chain, used to scale VMC input positions.
+    #[must_use]
+    pub fn vrm_height(&self) -> f32 {
+        const CHAIN: [UnityBone; 5] = [
+            UnityBone::Hips,
+            UnityBone::Spine,
+            UnityBone::Chest,
+            UnityBone::UpperChest,
+            UnityBone::Neck,
+        ];
+        CHAIN
+            .iter()
+            .filter_map(|&bone| self.offset(bone))
+            .map(|v| v.0[1])
+            .sum()
+    }
+
+    /// Floor-to-head height along the VMC output hierarchy, used for floor-relative hip scaling.
+    #[must_use]
+    pub fn output_rest_height(&self) -> f32 {
+        self.vrm_height() + self.offset(UnityBone::Head).map_or(0.0, |v| v.0[1])
     }
 }
 
