@@ -34,11 +34,13 @@ export interface LiveDetailAdapter {
   forgetWifiDevice?(macOrHost: string): void | Promise<void>;
 }
 
-const TRACKER_DISPLAY_MS = 50;
-const TRACKER_IMU_DECIMATE_MS = 33;
+const TRACKER_DISPLAY_MS = 16;
+const TRACKER_IMU_DECIMATE_MS = 16;
+const TRACKER_RADIO_SAMPLE_MS = 100;
 const DONGLE_SAMPLE_MS = 100;
 const DONGLE_HISTORY_MS = 300_000;
 const RSSI_MINMAX_WINDOW_MS = 1000;
+const TRACE_COMPACT_THRESHOLD = 256;
 
 function poll(update: () => void, intervalMs: number, active?: () => boolean): Stop {
   // Don't subscribe the enclosing route effect to a row while taking the first sample:
@@ -71,21 +73,29 @@ function detailFeed<K, S>(adapter: LiveDetailAdapter, snapshot: (key: K, metadat
 
 function trace(spanMs: number, intervalMs: number) {
   const limit = Math.ceil(spanMs / intervalMs) + 2;
-  let samples: ChartSample[] = [];
+  const samples: ChartSample[] = [];
   return (time: number, value: number | null | undefined): readonly ChartSample[] => {
-    let first = Math.max(0, samples.length + 1 - limit);
-    while (first < samples.length && samples[first][0] < time - spanMs) first++;
-    samples = samples.slice(first);
     samples.push([time, value ?? null]);
+    const cutoff = time - spanMs;
+    let drop = Math.max(0, samples.length - limit);
+    while (drop < samples.length && samples[drop][0] < cutoff) drop++;
+    if (drop >= TRACE_COMPACT_THRESHOLD || samples.length > limit + TRACE_COMPACT_THRESHOLD) {
+      samples.splice(0, drop);
+    }
     return samples;
   };
 }
 
 function vectorTrace(spanMs: number, intervalMs: number) {
   const x = trace(spanMs, intervalMs), y = trace(spanMs, intervalMs), z = trace(spanMs, intervalMs);
-  return (time: number, data: readonly [number, number, number] | null | undefined) => ({
-    x: x(time, data?.[0]), y: y(time, data?.[1]), z: z(time, data?.[2]),
-  });
+  let stable: { x: readonly ChartSample[]; y: readonly ChartSample[]; z: readonly ChartSample[] } | undefined;
+  return (time: number, data: readonly [number, number, number] | null | undefined) => {
+    const nx = x(time, data?.[0]);
+    const ny = y(time, data?.[1]);
+    const nz = z(time, data?.[2]);
+    if (!stable) stable = { x: nx, y: ny, z: nz };
+    return stable;
+  };
 }
 
 function live(row: TrackerSummary): boolean {
@@ -144,13 +154,18 @@ export function createLiveTrackerDetailSource(adapter: LiveDetailAdapter): Track
     onDetails: feed.onDetails,
     onTelemetry(key, windowSec, publish) {
       const span = Math.max(windowSec, 60) * 1000;
-      const rssi = trace(span, TRACKER_DISPLAY_MS);
-      const loss = trace(span, TRACKER_DISPLAY_MS);
+      const rssi = trace(span, TRACKER_RADIO_SAMPLE_MS);
+      const loss = trace(span, TRACKER_RADIO_SAMPLE_MS);
       const rawRotation = vectorTrace(span, TRACKER_IMU_DECIMATE_MS);
       const adjustedRotation = vectorTrace(span, TRACKER_IMU_DECIMATE_MS);
       const rawAcceleration = vectorTrace(span, TRACKER_IMU_DECIMATE_MS);
       const linearAcceleration = vectorTrace(span, TRACKER_IMU_DECIMATE_MS);
       let imuCursor = 0;
+      let lastRadioMs = -Infinity;
+      let lastRssiVal: number | null | undefined;
+      let lastLossVal: number | null | undefined;
+      let lastRssi: readonly ChartSample[] | undefined;
+      let lastLoss: readonly ChartSample[] | undefined;
       let lastRawRot: ReturnType<typeof rawRotation> | undefined;
       let lastAdjRot: ReturnType<typeof adjustedRotation> | undefined;
       let lastRawAcc: ReturnType<typeof rawAcceleration> | undefined;
@@ -176,10 +191,24 @@ export function createLiveTrackerDetailSource(adapter: LiveDetailAdapter): Track
             lastLinAcc = linearAcceleration(endMs, null);
           }
         }
+        const curRssi = sample?.rssiDbm;
+        const curLoss = percent(sample?.packetLossPct);
+        if (
+          lastRssi === undefined
+          || endMs - lastRadioMs >= TRACKER_RADIO_SAMPLE_MS
+          || curRssi !== lastRssiVal
+          || curLoss !== lastLossVal
+        ) {
+          lastRadioMs = endMs;
+          lastRssiVal = curRssi;
+          lastLossVal = curLoss;
+          lastRssi = rssi(endMs, curRssi);
+          lastLoss = loss(endMs, curLoss);
+        }
         publish({
           endMs,
-          rssiDbm: rssi(endMs, sample?.rssiDbm),
-          lossPct: loss(endMs, percent(sample?.packetLossPct)),
+          rssiDbm: lastRssi,
+          lossPct: lastLoss,
           rawRotationDeg: lastRawRot,
           adjustedRotationDeg: lastAdjRot,
           rawAccelerationMps2: lastRawAcc,

@@ -1,4 +1,4 @@
-import { Canvas, computed, signal, Text, token, View } from "nsh";
+import { Canvas, computed, effect, signal, Text, token, View } from "nsh";
 import type { Translate } from "../../store";
 import { TELEMETRY_CROSSHAIR_STROKE, TELEMETRY_GRID_STROKE } from "../../themes/presets";
 import { Card, CardTitle, Tabs } from "../../ui";
@@ -131,6 +131,14 @@ export function TimeSeriesChart(props: TimeSeriesChartProps) {
   const localWindow = signal<ChartWindow>(30);
   const localCursor = signal<number | null>(null);
   const widthPt = signal(0);
+  const liveReadoutEndMs = signal<number | null>(null);
+  effect(() => {
+    const end = props.endMs;
+    const prev = liveReadoutEndMs();
+    if (end === null || prev === null || end < prev || end - prev >= 100) {
+      liveReadoutEndMs.set(end);
+    }
+  });
   const windowSec = () => props.windowSec ?? localWindow();
   const cursor = () => props.cursor === undefined ? localCursor() : props.cursor;
   const startMs = () => (props.endMs ?? 0) - windowSec() * 1000;
@@ -152,7 +160,7 @@ export function TimeSeriesChart(props: TimeSeriesChartProps) {
   const traces = computed(() => {
     const end = props.endMs;
     const start = startMs();
-    const buckets = Math.max(1, Math.min(400, Math.floor(widthPt() / 2)));
+    const buckets = Math.max(1, Math.min(200, Math.floor(widthPt() / 3)));
     return props.series.map((series) => ({
       series,
       points: end === null ? [] : minMaxBuckets(series.samples, start, end, buckets),
@@ -349,9 +357,16 @@ export function TimeSeriesChart(props: TimeSeriesChartProps) {
               <Each of={props.series} key={(series) => series.id}>
                 {(series) => {
                   const value = computed(() => {
-                    const end = props.endMs;
                     const entry = series();
-                    const found = end === null ? null : sampleAt(entry.samples, startMs(), end, cursorTime());
+                    const activeCursor = cursor();
+                    if (activeCursor !== null) {
+                      const end = props.endMs;
+                      const found = end === null ? null : sampleAt(entry.samples, startMs(), end, cursorTime());
+                      return found === null ? "—" : `${found.toFixed(entry.decimals ?? 2)}${entry.unit ? ` ${entry.unit}` : ""}`;
+                    }
+                    const end = liveReadoutEndMs();
+                    const start = (end ?? 0) - windowSec() * 1000;
+                    const found = end === null ? null : sampleAt(entry.samples, start, end, null);
                     return found === null ? "—" : `${found.toFixed(entry.decimals ?? 2)}${entry.unit ? ` ${entry.unit}` : ""}`;
                   });
                   return (

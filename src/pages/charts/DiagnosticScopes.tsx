@@ -46,6 +46,72 @@ function radioSeries(data: RadioTelemetry | null, lossLabel: string): ChartSerie
   return series;
 }
 
+function cloneVector(data: VectorTelemetry | undefined): VectorTelemetry | undefined {
+  if (!data) return undefined;
+  return { x: data.x.slice(), y: data.y.slice(), z: data.z.slice() };
+}
+
+/** Captures an immutable snapshot of live telemetry arrays when pausing the scope. */
+export function cloneTrackerTelemetry(frame: TrackerTelemetry | null): TrackerTelemetry | null {
+  if (!frame) return null;
+  return {
+    ...frame,
+    rssiDbm: frame.rssiDbm?.slice(),
+    lossPct: frame.lossPct?.slice(),
+    rotationDeg: cloneVector(frame.rotationDeg),
+    rawRotationDeg: cloneVector(frame.rawRotationDeg),
+    adjustedRotationDeg: cloneVector(frame.adjustedRotationDeg),
+    accelerationMps2: cloneVector(frame.accelerationMps2),
+    rawAccelerationMps2: cloneVector(frame.rawAccelerationMps2),
+    linearAccelerationMps2: cloneVector(frame.linearAccelerationMps2),
+  };
+}
+
+function cloneDongleTelemetry(frame: DongleTelemetry | null): DongleTelemetry | null {
+  if (!frame) return null;
+  return {
+    ...frame,
+    rssiDbm: frame.rssiDbm?.slice(),
+    lossPct: frame.lossPct?.slice(),
+    gapLanes: frame.gapLanes.map((lane) => ({ ...lane, events: lane.events.slice() })),
+    trackers: frame.trackers?.map((trk) => ({
+      ...trk,
+      rssiAvg: trk.rssiAvg.slice(),
+      rssiMin: trk.rssiMin.slice(),
+      rssiMax: trk.rssiMax.slice(),
+      lossPct: trk.lossPct.slice(),
+    })),
+  };
+}
+
+function memoVectorSeries(unit: string, decimals = 2) {
+  let prev: VectorTelemetry | undefined;
+  let cached: ChartSeries[] = [];
+  return (data: VectorTelemetry | undefined): ChartSeries[] => {
+    if (data === prev) return cached;
+    prev = data;
+    cached = vectorSeries(data, unit, decimals);
+    return cached;
+  };
+}
+
+function memoRadioSeries() {
+  let prevRssi: RadioTelemetry["rssiDbm"];
+  let prevLoss: RadioTelemetry["lossPct"];
+  let prevLabel = "";
+  let cached: ChartSeries[] = [];
+  return (data: RadioTelemetry | null, lossLabel: string): ChartSeries[] => {
+    const rssi = data?.rssiDbm;
+    const loss = data?.lossPct;
+    if (rssi === prevRssi && loss === prevLoss && lossLabel === prevLabel) return cached;
+    prevRssi = rssi;
+    prevLoss = loss;
+    prevLabel = lossLabel;
+    cached = radioSeries(data, lossLabel);
+    return cached;
+  };
+}
+
 /** Coordinates a shared crosshair across stacked charts without stale leave races. */
 export function createSharedCursor() {
   const cursor = signal<number | null>(null);
@@ -76,20 +142,26 @@ export function TrackerDiagnosticScopes(props: ScopeProps<TrackerTelemetry>) {
       paused.set(false);
       frozen.set(null);
     } else {
-      frozen.set(props.frame);
+      frozen.set(cloneTrackerTelemetry(props.frame));
       paused.set(true);
     }
   };
 
+  const rawAccelCache = memoVectorSeries("m/s²", 2);
+  const linearAccelCache = memoVectorSeries("m/s²", 2);
+  const rawRotationCache = memoVectorSeries("°", 1);
+  const adjustedRotationCache = memoVectorSeries("°", 1);
+  const radioCache = memoRadioSeries();
+
   const rawAccel = computed(() =>
-    vectorSeries(activeFrame()?.rawAccelerationMps2 ?? activeFrame()?.accelerationMps2, "m/s²", 2),
+    rawAccelCache(activeFrame()?.rawAccelerationMps2 ?? activeFrame()?.accelerationMps2),
   );
-  const linearAccel = computed(() => vectorSeries(activeFrame()?.linearAccelerationMps2, "m/s²", 2));
-  const rawRotation = computed(() => vectorSeries(activeFrame()?.rawRotationDeg, "°", 1));
+  const linearAccel = computed(() => linearAccelCache(activeFrame()?.linearAccelerationMps2));
+  const rawRotation = computed(() => rawRotationCache(activeFrame()?.rawRotationDeg));
   const adjustedRotation = computed(() =>
-    vectorSeries(activeFrame()?.adjustedRotationDeg ?? activeFrame()?.rotationDeg, "°", 1),
+    adjustedRotationCache(activeFrame()?.adjustedRotationDeg ?? activeFrame()?.rotationDeg),
   );
-  const radio = computed(() => radioSeries(activeFrame(), props.t("charts-series_loss")));
+  const radio = computed(() => radioCache(activeFrame(), props.t("charts-series_loss")));
   const emptyLabel = () => !props.available ? props.t("charts-telemetry_unavailable")
     : activeFrame() === null ? props.t("charts-telemetry_waiting") : undefined;
 
@@ -203,7 +275,7 @@ export function DongleDiagnosticScopes(props: ScopeProps<DongleTelemetry>) {
       paused.set(false);
       frozen.set(null);
     } else {
-      frozen.set(props.frame);
+      frozen.set(cloneDongleTelemetry(props.frame));
       paused.set(true);
     }
   };
@@ -283,7 +355,7 @@ export function DongleDiagnosticScopes(props: ScopeProps<DongleTelemetry>) {
     : activeFrame() === null ? props.t("charts-receiver_waiting") : undefined;
 
   return (
-    <View class="min-w-0 gap-3">
+    <View class="min-w-0 gap-2.5">
       <View class="flex-row flex-wrap items-center justify-between gap-2">
         <CardTitle>{props.t("dongle-settings-telemetry-title")}</CardTitle>
         <If when={props.available}>
@@ -376,7 +448,7 @@ export function DongleDiagnosticScopes(props: ScopeProps<DongleTelemetry>) {
           rightBounds={LOSS_BOUNDS}
           leftUnit="dBm"
           rightUnit="%"
-          heightClass="h-60"
+          heightClass="h-48"
           hideFooterLegend={visibleTrackers().length > 0}
           endMs={activeFrame()?.endMs ?? null}
           windowSec={props.windowSec}

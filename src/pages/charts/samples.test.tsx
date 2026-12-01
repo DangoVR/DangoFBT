@@ -1,5 +1,5 @@
 import { expect, test } from "nsh/test";
-import { createSharedCursor } from "./DiagnosticScopes";
+import { cloneTrackerTelemetry, createSharedCursor } from "./DiagnosticScopes";
 import { minMaxBuckets, sampleAt, type ChartSample } from "./samples";
 
 test("min-max buckets preserve peaks in time order and both visible endpoints", () => {
@@ -42,4 +42,15 @@ test("shared chart cursor ignores stale leave events after another chart takes o
 
   chartB(null);
   expect(shared.value()).toBe(null);
+});
+
+test("cloneTrackerTelemetry decouples paused snapshot from live in-place arrays", () => {
+  const x: ChartSample[] = [[100, 1.0]];
+  const y: ChartSample[] = [[100, 2.0]];
+  const z: ChartSample[] = [[100, 3.0]];
+  const live = { endMs: 100, rawAccelerationMps2: { x, y, z } };
+  const frozen = cloneTrackerTelemetry(live)!;
+
+  x.push([116, 9.0]);
+  expect(frozen.rawAccelerationMps2?.x).toEqual([[100, 1.0]]);
 });
