@@ -146,12 +146,12 @@ export interface OverviewDelta {
   readonly removedTrackers: readonly TrackerKey[];
   readonly dongles?: readonly DongleSummary[] | null;
   readonly checklistBits?: number | null;
+  readonly trackingPaused?: boolean | null;
   readonly lastReset?: ResetFeedbackEvent | null;
 }
 
 /** Session and presentation state delivered separately from engine overview deltas. */
 export interface UiState {
-  readonly trackingPaused: boolean;
   readonly bvhRecording: boolean;
   readonly bvhError?: string | null;
   readonly themeId: ThemeId;

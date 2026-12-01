@@ -68,6 +68,7 @@ pub struct OverviewDelta<'snapshot> {
     pub profile_epoch: Option<ProfileEpoch>,
     pub active_settings_profile: Option<&'snapshot str>,
     pub active_user_profile: Option<&'snapshot str>,
+    pub tracking_paused: Option<bool>,
     pub updated_trackers: Vec<&'snapshot TrackerSummary>,
     pub removed_trackers: Vec<TrackerKey>,
     /// The whole dongle list when its membership or status changes.
@@ -86,6 +87,7 @@ impl<'snapshot> OverviewDelta<'snapshot> {
                 profile_epoch: Some(snapshot.profile_epoch),
                 active_settings_profile: Some(&snapshot.active_settings_profile),
                 active_user_profile: Some(&snapshot.active_user_profile),
+                tracking_paused: Some(snapshot.tracking_paused),
                 updated_trackers: snapshot.trackers.iter().collect(),
                 removed_trackers: Vec::new(),
                 dongles: Some(&snapshot.dongles),
@@ -105,6 +107,8 @@ impl<'snapshot> OverviewDelta<'snapshot> {
                 .then_some(&snapshot.active_settings_profile),
             active_user_profile: (snapshot.active_user_profile != previous.active_user_profile)
                 .then_some(&snapshot.active_user_profile),
+            tracking_paused: (snapshot.tracking_paused != previous.tracking_paused)
+                .then_some(snapshot.tracking_paused),
             updated_trackers,
             removed_trackers,
             dongles: (snapshot.dongles != previous.dongles).then_some(&snapshot.dongles),
@@ -124,6 +128,7 @@ impl<'snapshot> OverviewDelta<'snapshot> {
             && self.profile_epoch.is_none()
             && self.active_settings_profile.is_none()
             && self.active_user_profile.is_none()
+            && self.tracking_paused.is_none()
             && self.updated_trackers.is_empty()
             && self.removed_trackers.is_empty()
             && self.dongles.is_none()
@@ -169,6 +174,7 @@ fn has_background_change(snapshot: &OverviewSnapshot, previous: &OverviewSnapsho
         || snapshot.profile_epoch != previous.profile_epoch
         || snapshot.active_settings_profile != previous.active_settings_profile
         || snapshot.active_user_profile != previous.active_user_profile
+        || snapshot.tracking_paused != previous.tracking_paused
         || snapshot.checklist_bits != previous.checklist_bits
         || snapshot.last_reset != previous.last_reset
         || snapshot.dongles != previous.dongles
@@ -601,6 +607,7 @@ mod tests {
             profile_epoch: ProfileEpoch(1),
             active_settings_profile: "default".into(),
             active_user_profile: "default".into(),
+            tracking_paused: false,
             trackers: Box::default(),
             dongles: Box::default(),
             checklist_bits,
@@ -791,5 +798,31 @@ mod tests {
         assert_eq!(bridge.poll(start + Duration::from_millis(3_200)), 1);
         assert_eq!(delivered_revs.lock().unwrap()[2].1.len(), 1);
         assert_eq!(delivered_revs.lock().unwrap()[2].1[0].0, 1);
+    }
+
+    #[test]
+    fn tracking_paused_delta_emits_on_initial_and_change_even_in_background() {
+        let mut bridge = EngineBridge::offline(snapshot(0));
+        let paused_events = Arc::new(Mutex::new(Vec::new()));
+        let capture = Arc::clone(&paused_events);
+        let _token = bridge.subscribe(move |delta| {
+            capture.lock().unwrap().push((delta.initial, delta.tracking_paused));
+        });
+
+        let start = Instant::now();
+        assert_eq!(bridge.poll(start), 1);
+        bridge.set_rate(OverviewRate::Background);
+
+        let mut paused = snapshot(0);
+        paused.tracking_paused = true;
+        assert!(bridge.update_offline_overview(paused));
+        assert_eq!(bridge.poll(start + Duration::from_secs(2)), 1);
+
+        let mut unchanged = snapshot(0);
+        unchanged.tracking_paused = true;
+        assert!(bridge.update_offline_overview(unchanged));
+        assert_eq!(bridge.poll(start + Duration::from_secs(4)), 0);
+
+        assert_eq!(*paused_events.lock().unwrap(), vec![(true, Some(false)), (false, Some(true))]);
     }
 }

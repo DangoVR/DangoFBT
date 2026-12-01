@@ -116,6 +116,7 @@ export function createEngineStore(bridge: SlimeNativeBridge): EngineStore {
       if (delta.initial || delta.activeUserProfile != null) activeUserProfile.set(delta.activeUserProfile ?? null);
       if (delta.initial || delta.profileEpoch != null) profileEpoch.set(delta.profileEpoch ?? null);
       if (delta.initial || delta.checklistBits != null) checklistBits.set(delta.checklistBits ?? 0);
+      if (delta.initial || delta.trackingPaused != null) trackingPaused.set(delta.trackingPaused ?? false);
       if (delta.initial || delta.revisions != null) {
         acceptedRevision.set(delta.revisions?.accepted ?? null);
         appliedRevision.set(delta.revisions?.applied ?? null);
@@ -127,7 +128,6 @@ export function createEngineStore(bridge: SlimeNativeBridge): EngineStore {
   function applyUiState(state: UiState) {
     if (disposed) return;
     batch(() => {
-      trackingPaused.set(state.trackingPaused);
       bvhRecording.set(state.bvhRecording);
       bvhError.set(state.bvhError ?? null);
       themeId.set(Object.hasOwn(SLIMEVR_THEMES, state.themeId) ? state.themeId : "slime");

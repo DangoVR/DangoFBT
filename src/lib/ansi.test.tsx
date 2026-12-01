@@ -53,7 +53,6 @@ function createMockStore(
     },
     onUiState(listener) {
       listener({
-        trackingPaused: false,
         bvhRecording: false,
         themeId: "slime",
         locale: "en",

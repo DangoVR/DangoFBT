@@ -535,7 +535,7 @@ interface GroupLinkState {
   rssiMax: ChartSample[];
   lossPct: ChartSample[];
   outageStart: number | null;
-  lastPollMs: number;
+  lastLossChangeMs: number;
   lastLost: number;
   lastRecv: number;
   gapEvents: GapEvent[];
@@ -574,7 +574,7 @@ function GroupRadioChart(props: Pick<GroupProps, "store" | "group" | "trackerDet
           rssiMax: [],
           lossPct: [],
           outageStart: null,
-          lastPollMs: endMs,
+          lastLossChangeMs: endMs,
           lastLost: tracker.packetsLost ?? 0,
           lastRecv: tracker.packetsReceived ?? 0,
           gapEvents: [],
@@ -607,10 +607,17 @@ function GroupRadioChart(props: Pick<GroupProps, "store" | "group" | "trackerDet
       const dRecv = curRecv >= link.lastRecv ? curRecv - link.lastRecv : curRecv;
       link.lastLost = curLost;
       link.lastRecv = curRecv;
-      if (dLost >= 3 && dLost + dRecv > 0 && dLost / (dLost + dRecv) >= 0.25) {
-        link.gapEvents.push({ endMs, durationMs: Math.max(100, endMs - link.lastPollMs), packetsLost: dLost });
+      const dTotal = dLost + dRecv;
+      if (dTotal > 0 || dLost > 0) {
+        if (dLost >= 3 && dTotal > 0 && dLost / dTotal >= 0.25) {
+          link.gapEvents.push({
+            endMs,
+            durationMs: Math.max(100, Math.min(maxSpanMs, endMs - link.lastLossChangeMs)),
+            packetsLost: dLost,
+          });
+        }
+        link.lastLossChangeMs = endMs;
       }
-      link.lastPollMs = endMs;
       const down = tracker.status.kind === "Disconnected" || (tracker.status.kind === "Active" && tracker.status.status === "TimedOut");
       if (down) link.outageStart ??= endMs;
       else if (link.outageStart !== null) {

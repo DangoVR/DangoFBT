@@ -564,6 +564,8 @@ struct WireOverview<'delta, 'snapshot> {
     profile_epoch: Option<u64>,
     active_settings_profile: Option<&'snapshot str>,
     active_user_profile: Option<&'snapshot str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tracking_paused: Option<bool>,
     #[serde(serialize_with = "serialize_tracker_rows")]
     updated_trackers: &'delta [&'snapshot TrackerSummary],
     #[serde(serialize_with = "serialize_tracker_keys")]
@@ -585,6 +587,7 @@ fn overview_json(delta: &OverviewDelta<'_>) -> JsonValue {
         profile_epoch: delta.profile_epoch.map(|epoch| epoch.0),
         active_settings_profile: delta.active_settings_profile,
         active_user_profile: delta.active_user_profile,
+        tracking_paused: delta.tracking_paused,
         updated_trackers: &delta.updated_trackers,
         removed_trackers: &delta.removed_trackers,
         dongles: delta.dongles.map(WireDongles),
@@ -720,7 +723,6 @@ fn overview_rate(fast_mode: bool, window_visible: bool) -> OverviewRate {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct UiState {
-    tracking_paused: bool,
     bvh_recording: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     bvh_error: Option<String>,
@@ -732,7 +734,6 @@ struct UiState {
 impl UiState {
     fn from_preferences(preferences: &Map<String, JsonValue>) -> Self {
         Self {
-            tracking_paused: false,
             bvh_recording: false,
             bvh_error: None,
             theme_id: preferences["themeId"]
@@ -767,6 +768,31 @@ fn broadcast_ui_state(
     }
 }
 
+#[derive(Default)]
+struct PollWake {
+    seq: u64,
+    waker: Option<std::task::Waker>,
+}
+
+async fn sleep_or_wake(interval: Duration, wake: &Rc<RefCell<PollWake>>, expected_seq: u64) {
+    use std::future::Future as _;
+    let mut sleeper = std::pin::pin!(timer(interval));
+    std::future::poll_fn(|cx| {
+        if wake.borrow().seq != expected_seq {
+            return std::task::Poll::Ready(());
+        }
+        wake.borrow_mut().waker = Some(cx.waker().clone());
+        match sleeper.as_mut().poll(cx) {
+            std::task::Poll::Ready(()) => {
+                wake.borrow_mut().waker = None;
+                std::task::Poll::Ready(())
+            }
+            std::task::Poll::Pending => std::task::Poll::Pending,
+        }
+    })
+    .await;
+}
+
 // NSH callbacks are !Send. The bridge's listener writes snapshots to this outbox;
 // the NSH timer task drains it and posts callbacks on the engine thread.
 struct OverviewListeners {
@@ -774,6 +800,7 @@ struct OverviewListeners {
     listeners: BTreeMap<u64, (Callback<JsonValue>, SubscriptionToken)>,
     outbox: Arc<Mutex<Vec<(u64, JsonValue)>>>,
     poll_running: bool,
+    poll_wake: Rc<RefCell<PollWake>>,
     ui: Rc<RefCell<UiState>>,
     ui_listeners: Rc<RefCell<BTreeMap<u64, Callback<JsonValue>>>>,
     last_bvh_generation: u64,
@@ -790,9 +817,21 @@ impl OverviewListeners {
             listeners: BTreeMap::new(),
             outbox: Arc::default(),
             poll_running: false,
+            poll_wake: Rc::default(),
             ui,
             ui_listeners,
             last_bvh_generation: 0,
+        }
+    }
+
+    fn wake_poll(&self) {
+        let waker = {
+            let mut wake = self.poll_wake.borrow_mut();
+            wake.seq = wake.seq.wrapping_add(1);
+            wake.waker.take()
+        };
+        if let Some(waker) = waker {
+            waker.wake();
         }
     }
 
@@ -850,14 +889,12 @@ impl OverviewListeners {
 
 #[derive(Clone, Copy)]
 enum UiCommand {
-    TrackingPaused(bool),
     BvhRecording(bool),
 }
 
 impl UiCommand {
     fn from_command(command: &Command) -> Option<Self> {
         match command {
-            Command::SetPauseTracking(paused) => Some(Self::TrackingPaused(*paused)),
             Command::StartBvhRecording { .. } => Some(Self::BvhRecording(true)),
             Command::StopBvhRecording => Some(Self::BvhRecording(false)),
             _ => None,
@@ -1471,7 +1508,6 @@ pub struct SlimeEngineSession {
     preferences: Map<String, JsonValue>,
     ui_listeners: Rc<RefCell<BTreeMap<u64, Callback<JsonValue>>>>,
     next_listener: u64,
-    pause_revision: Option<Revision>,
     bvh_revision: Option<Revision>,
     window_visible: bool,
     presenter: ViewportPresenter,
@@ -1526,7 +1562,7 @@ impl SlimeEngineSession {
             let task_overview = overview.clone();
             cx.start(async move {
                 loop {
-                    let interval = {
+                    let (interval, wake, seq) = {
                         let Some(overview) = task_overview.upgrade() else {
                             break;
                         };
@@ -1536,9 +1572,11 @@ impl SlimeEngineSession {
                             break;
                         }
                         overview.poll(false);
-                        overview.interval()
+                        let wake = Rc::clone(&overview.poll_wake);
+                        let seq = wake.borrow().seq;
+                        (overview.interval(), wake, seq)
                     };
-                    timer(interval).await;
+                    sleep_or_wake(interval, &wake, seq).await;
                 }
             });
         }
@@ -1609,10 +1647,12 @@ impl SlimeEngineSession {
             }
         };
         if changed {
-            self.overview
-                .borrow_mut()
+            let mut overview = self.overview.borrow_mut();
+            overview
                 .bridge
                 .set_rate(overview_rate(enabled, self.window_visible));
+            overview.wake_poll();
+            drop(overview);
             self.post_ui_state();
         }
     }
@@ -1629,6 +1669,7 @@ impl SlimeEngineSession {
             if visible {
                 overview.poll(true);
             }
+            overview.wake_poll();
         }
     }
 
@@ -1693,8 +1734,15 @@ impl SlimeEngineSession {
 
     /// Returns active engine settings, profiles, keybinds, routing matrix, VMC avatar, and checklist mutes.
     pub fn get_engine_settings(&self) -> JsonValue {
-        let mut settings = self.config.list_settings_profiles();
-        let mut user = self.config.list_user_profiles();
+        let (mut settings, mut user) = if let Some(engine) = self.overview.borrow().bridge.engine() {
+            let catalog = engine.profile_catalog();
+            (catalog.settings, catalog.user)
+        } else {
+            (
+                self.config.list_settings_profiles(),
+                self.config.list_user_profiles(),
+            )
+        };
         let sentry_configured = configured_sentry_dsn().is_some();
         let snapshot = match self.config_snapshot() {
             Ok(snapshot) => snapshot,
@@ -2657,6 +2705,9 @@ impl SlimeEngineSession {
         if !matches!(scope.as_str(), "gui" | "server" | "all") {
             return Err(format!("unsupported reset scope: {scope}"));
         }
+        if matches!(scope.as_str(), "server" | "all") {
+            self.run_command(Command::ResetSettings)?;
+        }
         if matches!(scope.as_str(), "gui" | "all") {
             let mut next = Map::new();
             for key in ["themeId", "locale", "fastMode"] {
@@ -2671,9 +2722,6 @@ impl SlimeEngineSession {
             self.preferences = next;
             self.apply_preferences();
             self.post_ui_state();
-        }
-        if matches!(scope.as_str(), "server" | "all") {
-            self.run_command(Command::ResetSettings)?;
         }
         Ok(json!({
             "preferences": JsonValue::Object(self.preferences.clone()),
@@ -3024,7 +3072,6 @@ impl SlimeEngineSession {
             preferences,
             ui_listeners,
             next_listener: 0,
-            pause_revision: None,
             bvh_revision: None,
             window_visible: true,
             presenter: ViewportPresenter::default(),
@@ -3064,10 +3111,11 @@ impl SlimeEngineSession {
             }
         };
         if fast_changed {
-            self.overview
-                .borrow_mut()
+            let mut overview = self.overview.borrow_mut();
+            overview
                 .bridge
                 .set_rate(overview_rate(fast_mode, self.window_visible));
+            overview.wake_poll();
         }
     }
 
@@ -3083,22 +3131,15 @@ impl SlimeEngineSession {
     }
 
     fn apply_ui_command(&mut self, update: UiCommand, revision: Revision) {
+        let UiCommand::BvhRecording(value) = update;
         let changed = {
             let mut ui = self.ui.borrow_mut();
-            let (value, current, last_revision) = match update {
-                UiCommand::TrackingPaused(paused) => {
-                    (paused, &mut ui.tracking_paused, &mut self.pause_revision)
-                }
-                UiCommand::BvhRecording(recording) => {
-                    (recording, &mut ui.bvh_recording, &mut self.bvh_revision)
-                }
-            };
             // Blocking ticket waits may complete on the UI thread in a different order.
-            if last_revision.is_none_or(|last| revision > last) {
-                *last_revision = Some(revision);
-                let mut diff = *current != value;
-                *current = value;
-                if matches!(update, UiCommand::BvhRecording(true)) && ui.bvh_error.take().is_some() {
+            if self.bvh_revision.is_none_or(|last| revision > last) {
+                self.bvh_revision = Some(revision);
+                let mut diff = ui.bvh_recording != value;
+                ui.bvh_recording = value;
+                if value && ui.bvh_error.take().is_some() {
                     diff = true;
                 }
                 diff
@@ -3179,6 +3220,7 @@ mod tests {
             profile_epoch: Some(ProfileEpoch(2)),
             active_settings_profile: Some("tracking"),
             active_user_profile: Some("sam"),
+            tracking_paused: Some(true),
             updated_trackers: vec![&row],
             removed_trackers: vec![TrackerKey { slot: 8, generation: NonZeroU64::new(2).unwrap() }],
             dongles: Some(&dongles),
@@ -3196,6 +3238,7 @@ mod tests {
             "profileEpoch": 2,
             "activeSettingsProfile": "tracking",
             "activeUserProfile": "sam",
+            "trackingPaused": true,
             "updatedTrackers": [{
                 "key": { "slot": 3, "generation": 1 },
                 "rowRevision": 6,
@@ -3326,7 +3369,6 @@ mod tests {
         )));
         assert!(available_locales(&I18N_DIR).contains(&state.locale));
         assert_eq!(state.json(), json!({
-            "trackingPaused": false,
             "bvhRecording": false,
             "themeId": "slime",
             "locale": state.locale,
@@ -3791,5 +3833,59 @@ mod tests {
             session.overview.borrow().bridge.rate(),
             OverviewRate::Normal
         );
+    }
+
+    #[test]
+    fn reset_settings_all_does_not_clear_gui_preferences_when_server_reset_fails() {
+        let directory = TestConfigDir::new();
+        let mut session = directory.session();
+        session.set_preference("themeId".into(), json!("fox")).unwrap();
+        session.set_preference("fastMode".into(), json!(true)).unwrap();
+
+        assert!(session.reset_settings("all".into()).is_err());
+        assert_eq!(session.get_preferences()["themeId"], json!("fox"));
+        assert_eq!(session.get_preferences()["fastMode"], json!(true));
+    }
+
+    #[test]
+    fn external_pause_and_resume_commands_publish_tracking_paused_in_overview_json() {
+        use slimevr_host::{HostOptions, RunningServer};
+        let directory = TestConfigDir::new();
+        let server = RunningServer::start(HostOptions {
+            config_dir: directory.0.clone(),
+            udp_tracker_port: 0,
+            solarxr_ws_port: None,
+            enable_desktop_ipc: false,
+            enable_hid: false,
+            auto_allow_unknown_udp: false,
+            enable_oscquery: false,
+            bind_loopback_only: true,
+        })
+        .unwrap();
+        let engine = server.handle();
+        let mut bridge = EngineBridge::new(engine.clone());
+
+        let delivered = Arc::new(Mutex::new(Vec::<JsonValue>::new()));
+        let capture = Arc::clone(&delivered);
+        let _token = bridge.subscribe(move |delta| {
+            capture.lock().unwrap().push(overview_json(delta));
+        });
+
+        let start = Instant::now();
+        assert_eq!(bridge.poll_now(start), 1);
+
+        engine.submit(Command::SetPauseTracking(true)).unwrap().wait_blocking().unwrap();
+        assert_eq!(bridge.poll_now(start + Duration::from_millis(200)), 1);
+
+        engine.submit(Command::SetPauseTracking(false)).unwrap().wait_blocking().unwrap();
+        assert_eq!(bridge.poll_now(start + Duration::from_millis(400)), 1);
+
+        let events = delivered.lock().unwrap();
+        assert_eq!(events[0]["trackingPaused"], json!(false));
+        assert_eq!(events[1]["trackingPaused"], json!(true));
+        assert_eq!(events[2]["trackingPaused"], json!(false));
+        drop(events);
+
+        server.shutdown().unwrap();
     }
 }

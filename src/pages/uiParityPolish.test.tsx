@@ -23,7 +23,7 @@ function createMockStore() {
       return () => { overviewRef.current = null; };
     },
     onUiState(listener) {
-      listener({ trackingPaused: false, bvhRecording: false, themeId: "slime", locale: "en", fastMode: false });
+      listener({ bvhRecording: false, themeId: "slime", locale: "en", fastMode: false });
       return () => {};
     },
     async dispatchCommand(command) {
@@ -273,7 +273,7 @@ test("createLiveTrackerDetailSource exposes HMD/positional boneOffsets and dispa
       return () => { overviewRef.current = null; };
     },
     onUiState(listener) {
-      listener({ trackingPaused: false, bvhRecording: false, themeId: "slime", locale: "en", fastMode: false });
+      listener({ bvhRecording: false, themeId: "slime", locale: "en", fastMode: false });
       return () => {};
     },
     async dispatchCommand() {
@@ -351,7 +351,7 @@ test("driver HMD and controllers prefer model name over serial number while pres
       return () => { overviewRef.current = null; };
     },
     onUiState(listener) {
-      listener({ trackingPaused: false, bvhRecording: false, themeId: "slime", locale: "en", fastMode: false });
+      listener({ bvhRecording: false, themeId: "slime", locale: "en", fastMode: false });
       return () => {};
     },
     async dispatchCommand() {

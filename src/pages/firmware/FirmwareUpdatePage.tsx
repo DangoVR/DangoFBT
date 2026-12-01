@@ -39,12 +39,13 @@ export function FirmwareUpdatePage(props: FirmwareUpdatePageProps) {
   const manualConfirmed = signal(false);
   const pending = signal(false);
   const error = signal<string | null>(null);
-  effect(() => {
-    props.backend?.selectedLocalImage?.();
-    manualConfirmed.set(false);
-  });
   const candidates = () => props.backend?.candidates() ?? null;
   const jobs = () => props.backend?.jobs() ?? [];
+  effect(() => {
+    props.backend?.selectedLocalImage?.();
+    candidates()?.[0]?.releaseId;
+    manualConfirmed.set(false);
+  });
   const blocked = computed(() => new Set(jobs()
     .filter((job) => job.progress.stage !== "complete")
     .map((job) => job.target.id)));

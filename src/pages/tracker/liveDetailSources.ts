@@ -198,7 +198,7 @@ interface PerTrackerRadioHistory {
   rssiMax: ReturnType<typeof trace>;
   lossPct: ReturnType<typeof trace>;
   outageStart: number | null;
-  lastPollMs: number;
+  lastLossChangeMs: number;
   lastLost: number;
   lastRecv: number;
   gapEvents: GapEvent[];
@@ -257,7 +257,7 @@ export function createLiveDongleDetailSource(adapter: LiveDetailAdapter): Dongle
               rssiMax: trace(span, DONGLE_SAMPLE_MS),
               lossPct: trace(span, DONGLE_SAMPLE_MS),
               outageStart: null,
-              lastPollMs: endMs,
+              lastLossChangeMs: endMs,
               lastLost: row.packetsLost ?? 0,
               lastRecv: row.packetsReceived ?? 0,
               gapEvents: [],
@@ -292,14 +292,16 @@ export function createLiveDongleDetailSource(adapter: LiveDetailAdapter): Dongle
           entry.lastLost = curLost;
           entry.lastRecv = curRecv;
           const deltaTotal = deltaLost + deltaRecv;
-          if (deltaLost >= 3 && deltaTotal > 0 && deltaLost / deltaTotal >= 0.25) {
-            entry.gapEvents.push({
-              endMs,
-              durationMs: Math.max(DONGLE_SAMPLE_MS, endMs - entry.lastPollMs),
-              packetsLost: deltaLost,
-            });
+          if (deltaTotal > 0 || deltaLost > 0) {
+            if (deltaLost >= 3 && deltaTotal > 0 && deltaLost / deltaTotal >= 0.25) {
+              entry.gapEvents.push({
+                endMs,
+                durationMs: Math.max(DONGLE_SAMPLE_MS, Math.min(span, endMs - entry.lastLossChangeMs)),
+                packetsLost: deltaLost,
+              });
+            }
+            entry.lastLossChangeMs = endMs;
           }
-          entry.lastPollMs = endMs;
           const down = row.status.kind === "Disconnected" || (row.status.kind === "Active" && row.status.status === "TimedOut");
           if (down) entry.outageStart ??= endMs;
           else if (entry.outageStart !== null) {

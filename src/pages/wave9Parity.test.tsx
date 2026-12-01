@@ -9,7 +9,7 @@ import { gapDurationColor } from "../themes/presets";
 
 function createTestStore() {
   let deliverOverview: ((delta: OverviewDelta) => void) | null = null;
-  let deliverUi: ((state: { trackingPaused: boolean; bvhRecording: boolean; themeId: "slime"; locale: string; fastMode: boolean }) => void) | null = null;
+  let deliverUi: ((state: { bvhRecording: boolean; themeId: "slime"; locale: string; fastMode: boolean }) => void) | null = null;
   const dispatched: unknown[] = [];
   const bridge: SlimeNativeBridge = {
     onOverview(listener) {
@@ -18,7 +18,7 @@ function createTestStore() {
     },
     onUiState(listener) {
       deliverUi = listener;
-      listener({ trackingPaused: false, bvhRecording: false, themeId: "slime", locale: "en", fastMode: false });
+      listener({ bvhRecording: false, themeId: "slime", locale: "en", fastMode: false });
       return () => { deliverUi = null; };
     },
     async dispatchCommand(command) {
@@ -33,7 +33,7 @@ function createTestStore() {
     store,
     dispatched,
     pushOverview: (delta: OverviewDelta) => deliverOverview?.(delta),
-    setFastMode: (fastMode: boolean) => deliverUi?.({ trackingPaused: false, bvhRecording: false, themeId: "slime", locale: "en", fastMode }),
+    setFastMode: (fastMode: boolean) => deliverUi?.({ bvhRecording: false, themeId: "slime", locale: "en", fastMode }),
   };
 }
 
@@ -301,6 +301,104 @@ test("router alonePage distinguishes standalone sidebar routes from onboarding w
   expect(router.alonePage()).toBe(true);
   router.navigate("/onboarding/trackers-assign");
   expect(router.alonePage()).toBe(true);
+});
+
+test("OverviewDelta trackingPaused updates store.trackingPaused() without any UiState event", () => {
+  const overviewRef: { current: ((delta: OverviewDelta) => void) | null } = { current: null };
+  const store = createEngineStore({
+    onOverview(listener) {
+      overviewRef.current = listener;
+      return () => { overviewRef.current = null; };
+    },
+    onUiState() {
+      return () => {};
+    },
+    async dispatchCommand() {
+      return { kind: "Applied", acceptedRev: 1 };
+    },
+    format: (_locale, key) => key,
+    formatRich: (_locale, key) => [{ kind: "Text", text: key }],
+  });
+
+  expect(store.trackingPaused()).toBe(false);
+  overviewRef.current?.({ initial: false, updatedTrackers: [], removedTrackers: [], trackingPaused: true });
+  expect(store.trackingPaused()).toBe(true);
+  overviewRef.current?.({ initial: false, updatedTrackers: [], removedTrackers: [] });
+  expect(store.trackingPaused()).toBe(true);
+  overviewRef.current?.({ initial: false, updatedTrackers: [], removedTrackers: [], trackingPaused: false });
+  expect(store.trackingPaused()).toBe(false);
+  overviewRef.current?.({ initial: true, updatedTrackers: [], removedTrackers: [], trackingPaused: true });
+  expect(store.trackingPaused()).toBe(true);
+  overviewRef.current?.({ initial: true, updatedTrackers: [], removedTrackers: [] });
+  expect(store.trackingPaused()).toBe(false);
+  store.dispose();
+});
+
+test("createLiveDongleDetailSource detects loss spikes over monotonic counters and measures elapsed interval", async () => {
+  const { store, pushOverview } = createTestStore();
+  const base: TrackerSummary = {
+    key: { slot: 3, generation: 1 },
+    rowRevision: 1,
+    identity: { kind: "Persistent", hardwareId: { kind: "HidRadioV3", hardwareId: [9, 8, 7, 6, 5, 4, 3, 2] } },
+    dongleId: "rx-gap",
+    status: { kind: "Active", status: "Ok" },
+    tps: 100,
+    rssiDbm: -35,
+    packetLossPct: 0,
+    packetsReceived: 100,
+    packetsLost: 0,
+  };
+  pushOverview({
+    initial: true,
+    profileEpoch: 1,
+    updatedTrackers: [base],
+    removedTrackers: [],
+    dongles: [{ id: "rx-gap", connected: true, pairedCount: 1 }],
+  });
+
+  const dongleSource = createLiveDongleDetailSource({
+    store,
+    getDeviceMetadata: () => ({ trackers: {}, dongles: {} }),
+    renameDongle: () => {},
+    setTrackerMagnetometer: () => {},
+  });
+
+  const latestRef: {
+    current: { gapLanes: readonly { id: string; events: readonly { endMs: number; durationMs: number; packetsLost: number }[] }[] } | null;
+  } = { current: null };
+  const stop = dongleSource.onTelemetry!("rx-gap", 10, (frame) => {
+    latestRef.current = frame;
+  });
+
+  // Allow at least one idle poll, then push a steady non-spike update (deltaLost=2 < 3, ratio < 0.25).
+  await new Promise((resolve) => setTimeout(resolve, 140));
+  pushOverview({
+    initial: false,
+    updatedTrackers: [{ ...base, rowRevision: 2, packetLossPct: 0.02, packetsReceived: 200, packetsLost: 2 }],
+    removedTrackers: [],
+  });
+  await new Promise((resolve) => setTimeout(resolve, 140));
+  expect(latestRef.current?.gapLanes[0]?.events).toEqual([]);
+
+  // Wait > 200 ms with unchanged cumulative counters so lastLossChangeMs stays at the steady update.
+  await new Promise((resolve) => setTimeout(resolve, 260));
+  pushOverview({
+    initial: false,
+    updatedTrackers: [{ ...base, rowRevision: 3, packetLossPct: 0.5, packetsReceived: 205, packetsLost: 7 }],
+    removedTrackers: [],
+  });
+  await new Promise((resolve) => setTimeout(resolve, 140));
+
+  // Subsequent idle poll must not duplicate the spike event.
+  await new Promise((resolve) => setTimeout(resolve, 140));
+
+  const events = latestRef.current?.gapLanes[0]?.events ?? [];
+  expect(events).toHaveLength(1);
+  expect(events[0]!.packetsLost).toBe(5);
+  expect(events[0]!.durationMs).toBeGreaterThanOrEqual(200);
+
+  stop();
+  store.dispose();
 });
 
 test("assign trackers progressive offered parts and prerequisite warnings match upstream", () => {
