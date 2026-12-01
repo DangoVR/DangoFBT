@@ -1015,6 +1015,29 @@ fn serial_json(snapshot: SerialConsoleSnapshot) -> JsonValue {
                     .collect(),
             ),
         ),
+        (
+            "wifiScan",
+            wire_object([
+                ("status", snapshot.wifi_scan.status.as_str().into()),
+                (
+                    "networks",
+                    JsonValue::Array(
+                        snapshot
+                            .wifi_scan
+                            .networks
+                            .into_iter()
+                            .map(|net| {
+                                wire_object([
+                                    ("ssid", net.ssid.into()),
+                                    ("rssi", net.rssi.into()),
+                                    ("authMode", net.auth_mode.as_str().into()),
+                                ])
+                            })
+                            .collect(),
+                    ),
+                ),
+            ]),
+        ),
     ])
 }
 
