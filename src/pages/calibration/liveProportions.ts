@@ -61,7 +61,7 @@ const VALID_HEIGHT_STATUSES = new Set<HeightCalibrationState["status"]>([
 ]);
 
 const VALID_STEP_STATUSES = new Set<StepMountingState["status"]>([
-  "None", "WaitingForMovement", "Recording", "Processing", "Done", "Canceled",
+  "None", "WaitingForMovement", "Recording", "NeedMoreMovement", "Processing", "Done", "Canceled",
   "ErrorNoData", "ErrorThresholdExceeded", "ErrorTimeout",
 ]);
 
@@ -78,6 +78,7 @@ function isStepRunning(state: StepMountingState | null): boolean {
   if (!state) return false;
   return state.status === "WaitingForMovement"
     || state.status === "Recording"
+    || state.status === "NeedMoreMovement"
     || state.status === "Processing";
 }
 

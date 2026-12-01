@@ -24,17 +24,16 @@ use slimevr_host::serial_console::{SerialConsoleManager, SerialConsoleSnapshot, 
 use slimevr_host::{
     DiscordActivity, DiscordPresenceClient, DiscoveredOfficialConfig, FirmwareJobSnapshot,
     FirmwareOtaTarget, FirmwareTargetInfo, FirmwareTargetMethod, FirmwareTransferStage,
-    GamepadPoller, LogLevel, OfficialImportMode, OfficialImportResult,
-    StayAlignedRecordingPhase, VrcWarningReport, VrcWarningValue, discover_official_configs,
-    import_official_config_from_path, import_official_config_from_str, list_log_files,
-    read_log_file_tail, read_log_file_tail_since,
+    GamepadPoller, LogLevel, OfficialImportMode, OfficialImportResult, StayAlignedRecordingPhase,
+    VrcWarningReport, VrcWarningValue, discover_official_configs, import_official_config_from_path,
+    import_official_config_from_str, list_log_files, read_log_file_tail, read_log_file_tail_since,
 };
 use slimevr_protocol::vmc::{VrmOffsets, glb_json};
 use slimevr_solver::{HeightCalibrationStatus, ResetLifecycle, StepMountingStatus};
 use slimevr_state::{
     ChecklistStep, ConfigStore, DongleConfig, DongleSummary, OfficialConfigKind,
-    OfficialImportSummary, PersistentSnapshot, ResetFeedbackEvent, ResetFeedbackKind,
-    RoutingCell, TrackerConfig, TrackerSummary, UiSettingValue,
+    OfficialImportSummary, PersistentSnapshot, ResetFeedbackEvent, ResetFeedbackKind, RoutingCell,
+    TrackerConfig, TrackerSummary, UiSettingValue,
 };
 
 use crate::engine_bridge::{EngineBridge, OverviewDelta, OverviewRate, SubscriptionToken};
@@ -320,23 +319,29 @@ enum WireCommand {
 }
 
 fn parse_command(value: JsonValue) -> Result<Command, String> {
-    let command: WireCommand =
-        serde_json::from_value(value).map_err(|error| format!("invalid engine command: {error}"))?;
+    let command: WireCommand = serde_json::from_value(value)
+        .map_err(|error| format!("invalid engine command: {error}"))?;
     Ok(match command {
         WireCommand::Reset { reset } => Command::Reset(reset.into()),
-        WireCommand::AssignTracker { tracker, epoch, bone } => Command::AssignTracker {
+        WireCommand::AssignTracker {
+            tracker,
+            epoch,
+            bone,
+        } => Command::AssignTracker {
             tracker: tracker.0,
             epoch: ProfileEpoch(epoch),
             bone: bone.map(|bone| bone.0),
         },
-        WireCommand::SetManualMounting { tracker, epoch, rotation_xyzw } => {
-            Command::ManualMountingAtEpoch {
-                tracker: tracker.0,
-                epoch: ProfileEpoch(epoch),
-                mounting: slimevr_domain::Rotation::try_from_xyzw(rotation_xyzw)
-                    .map_err(|err| err.to_string())?,
-            }
-        }
+        WireCommand::SetManualMounting {
+            tracker,
+            epoch,
+            rotation_xyzw,
+        } => Command::ManualMountingAtEpoch {
+            tracker: tracker.0,
+            epoch: ProfileEpoch(epoch),
+            mounting: slimevr_domain::Rotation::try_from_xyzw(rotation_xyzw)
+                .map_err(|err| err.to_string())?,
+        },
         WireCommand::SetPauseTracking { paused } => Command::SetPauseTracking(paused),
         WireCommand::SwitchSettingsProfile { profile } => Command::SwitchSettingsProfile(profile),
         WireCommand::SwitchUserProfile { profile } => Command::SwitchUserProfile(profile),
@@ -366,18 +371,31 @@ fn receipt_json(receipt: CommandReceipt) -> JsonValue {
 #[derive(Serialize)]
 #[serde(tag = "kind", rename_all_fields = "camelCase")]
 enum WireHardwareId<'a> {
-    Udp { device_mac_or_host: &'a str, sensor_index: u8 },
-    HidRadio { wireless_addr: &'a [u8; 6] },
-    HidRadioV3 { hardware_id: &'a [u8; 8] },
-    Driver { hardware_id: &'a str },
+    Udp {
+        device_mac_or_host: &'a str,
+        sensor_index: u8,
+    },
+    HidRadio {
+        wireless_addr: &'a [u8; 6],
+    },
+    HidRadioV3 {
+        hardware_id: &'a [u8; 8],
+    },
+    Driver {
+        hardware_id: &'a str,
+    },
 }
 
 impl<'a> From<&'a HardwareTrackerId> for WireHardwareId<'a> {
     fn from(id: &'a HardwareTrackerId) -> Self {
         match id {
-            HardwareTrackerId::Udp { device_mac_or_host, sensor_index } => {
-                Self::Udp { device_mac_or_host, sensor_index: *sensor_index }
-            }
+            HardwareTrackerId::Udp {
+                device_mac_or_host,
+                sensor_index,
+            } => Self::Udp {
+                device_mac_or_host,
+                sensor_index: *sensor_index,
+            },
             HardwareTrackerId::HidRadio { wireless_addr } => Self::HidRadio { wireless_addr },
             HardwareTrackerId::HidRadioV3 { hardware_id } => Self::HidRadioV3 { hardware_id },
             HardwareTrackerId::Driver { hardware_id } => Self::Driver { hardware_id },
@@ -395,7 +413,9 @@ enum WireIdentity<'a> {
 impl<'a> From<&'a TrackerIdentity> for WireIdentity<'a> {
     fn from(identity: &'a TrackerIdentity) -> Self {
         match identity {
-            TrackerIdentity::Persistent(id) => Self::Persistent { hardware_id: id.into() },
+            TrackerIdentity::Persistent(id) => Self::Persistent {
+                hardware_id: id.into(),
+            },
             TrackerIdentity::Ephemeral { origin, name } => Self::Ephemeral {
                 origin: match origin {
                     EphemeralOrigin::VrChatOsc => "VrChatOsc",
@@ -611,10 +631,9 @@ fn supported_locale<'a>(requested: &str, available: &'a [String]) -> Option<&'a 
             .find(|locale| locale.eq_ignore_ascii_case(tag))
             .map(String::as_str)
     };
-    if let Some(locale) = std::iter::successors(Some(tag), |tag| {
-        tag.rsplit_once('-').map(|(base, _)| base)
-    })
-    .find_map(exact)
+    if let Some(locale) =
+        std::iter::successors(Some(tag), |tag| tag.rsplit_once('-').map(|(base, _)| base))
+            .find_map(exact)
     {
         return Some(locale);
     }
@@ -666,7 +685,11 @@ fn windows_locale() -> Option<String> {
 }
 
 fn default_locale() -> String {
-    let read_env = |name| std::env::var(name).ok().filter(|value| !value.trim().is_empty());
+    let read_env = |name| {
+        std::env::var(name)
+            .ok()
+            .filter(|value| !value.trim().is_empty())
+    };
     let requested = read_env("SLIMEVR_LOCALE").or_else(|| {
         #[cfg(windows)]
         {
@@ -674,7 +697,9 @@ fn default_locale() -> String {
         }
         #[cfg(not(windows))]
         {
-            ["LC_ALL", "LC_MESSAGES", "LANG"].into_iter().find_map(read_env)
+            ["LC_ALL", "LC_MESSAGES", "LANG"]
+                .into_iter()
+                .find_map(read_env)
         }
     });
     requested
@@ -690,7 +715,9 @@ const DEFAULT_PREFERENCE_KEYS: [&str; 4] = ["themeId", "locale", "fastMode", SET
 
 fn normalized_preference(key: &str, value: JsonValue) -> JsonValue {
     match key {
-        "themeId" if !value.as_str().is_some_and(|theme| !theme.trim().is_empty()) => json!("slime"),
+        "themeId" if !value.as_str().is_some_and(|theme| !theme.trim().is_empty()) => {
+            json!("slime")
+        }
         "locale" => {
             let requested = value.as_str();
             match requested.and_then(|locale| supported_locale(locale, &LOCALES)) {
@@ -752,7 +779,9 @@ impl UiState {
                 .as_str()
                 .expect("normalized locale")
                 .to_owned(),
-            fast_mode: preferences["fastMode"].as_bool().expect("normalized fast mode"),
+            fast_mode: preferences["fastMode"]
+                .as_bool()
+                .expect("normalized fast mode"),
         }
     }
 
@@ -846,7 +875,10 @@ impl OverviewListeners {
     fn subscribe(&mut self, id: u64, listener: Callback<JsonValue>) {
         let outbox = Arc::clone(&self.outbox);
         let token = self.bridge.subscribe(move |delta| {
-            outbox.lock().expect("overview outbox poisoned").push((id, overview_json(delta)));
+            outbox
+                .lock()
+                .expect("overview outbox poisoned")
+                .push((id, overview_json(delta)));
         });
         self.listeners.insert(id, (listener, token));
         self.poll(true);
@@ -879,11 +911,20 @@ impl OverviewListeners {
     fn poll(&mut self, immediate: bool) {
         self.sync_bvh_status();
         let now = Instant::now();
-        let delivered = if immediate { self.bridge.poll_now(now) } else { self.bridge.poll(now) };
+        let delivered = if immediate {
+            self.bridge.poll_now(now)
+        } else {
+            self.bridge.poll(now)
+        };
         if delivered == 0 {
             return;
         }
-        for (id, delta) in self.outbox.lock().expect("overview outbox poisoned").drain(..) {
+        for (id, delta) in self
+            .outbox
+            .lock()
+            .expect("overview outbox poisoned")
+            .drain(..)
+        {
             if let Some((listener, _)) = self.listeners.get(&id) {
                 listener.post(delta);
             }
@@ -938,7 +979,12 @@ fn configured_sentry_dsn() -> Option<String> {
 }
 
 fn wire_object<const N: usize>(fields: [(&str, JsonValue); N]) -> JsonValue {
-    JsonValue::Object(fields.into_iter().map(|(key, value)| (key.to_owned(), value)).collect())
+    JsonValue::Object(
+        fields
+            .into_iter()
+            .map(|(key, value)| (key.to_owned(), value))
+            .collect(),
+    )
 }
 
 fn port_json(port: SerialPortInfo) -> JsonValue {
@@ -951,12 +997,24 @@ fn port_json(port: SerialPortInfo) -> JsonValue {
 
 fn serial_json(snapshot: SerialConsoleSnapshot) -> JsonValue {
     wire_object([
-        ("ports", JsonValue::Array(snapshot.ports.into_iter().map(port_json).collect())),
+        (
+            "ports",
+            JsonValue::Array(snapshot.ports.into_iter().map(port_json).collect()),
+        ),
         ("selection", snapshot.selection.into()),
         ("openedPort", snapshot.opened_port.map(port_json).into()),
-        ("lines", JsonValue::Array(snapshot.lines.into_iter().map(|(id, text)| {
-            wire_object([("id", id.to_string().into()), ("text", text.into())])
-        }).collect())),
+        (
+            "lines",
+            JsonValue::Array(
+                snapshot
+                    .lines
+                    .into_iter()
+                    .map(|(id, text)| {
+                        wire_object([("id", id.to_string().into()), ("text", text.into())])
+                    })
+                    .collect(),
+            ),
+        ),
     ])
 }
 
@@ -968,14 +1026,29 @@ fn official_summary_json(summary: &OfficialImportSummary) -> JsonValue {
     wire_object([
         ("kind", summary.kind.wire_name().into()),
         ("modelVersion", model_version),
-        ("userHeightM", summary.user_height_m.map_or(JsonValue::Null, |h| json!(h))),
+        (
+            "userHeightM",
+            summary.user_height_m.map_or(JsonValue::Null, |h| json!(h)),
+        ),
         ("customBoneCount", summary.custom_bone_count.into()),
-        ("assignedTrackerCount", summary.assigned_tracker_count.into()),
+        (
+            "assignedTrackerCount",
+            summary.assigned_tracker_count.into(),
+        ),
         ("totalTrackerCount", summary.total_tracker_count.into()),
         ("allowedUdpCount", summary.allowed_udp_count.into()),
-        ("stayAlignedPoseCount", summary.stay_aligned_pose_count.into()),
-        ("settingsProfileNames", summary.settings_profile_names.clone().into()),
-        ("userProfileNames", summary.user_profile_names.clone().into()),
+        (
+            "stayAlignedPoseCount",
+            summary.stay_aligned_pose_count.into(),
+        ),
+        (
+            "settingsProfileNames",
+            summary.settings_profile_names.clone().into(),
+        ),
+        (
+            "userProfileNames",
+            summary.user_profile_names.clone().into(),
+        ),
         ("vrcOscEnabled", summary.vrc_osc_enabled.into()),
         ("vmcEnabled", summary.vmc_enabled.into()),
         ("stayAlignedEnabled", summary.stay_aligned_enabled.into()),
@@ -989,7 +1062,8 @@ fn discovered_official_json(item: DiscoveredOfficialConfig) -> JsonValue {
         ("kind", item.kind.wire_name().into()),
         (
             "modifiedUnixSecs",
-            item.modified_unix_secs.map_or(JsonValue::Null, JsonValue::from),
+            item.modified_unix_secs
+                .map_or(JsonValue::Null, JsonValue::from),
         ),
         ("summary", official_summary_json(&item.summary)),
     ])
@@ -999,13 +1073,19 @@ fn official_import_result_json(res: OfficialImportResult) -> JsonValue {
     wire_object([
         ("activeSettingsProfile", res.active_settings_profile.into()),
         ("activeUserProfile", res.active_user_profile.into()),
-        ("importedSettingsProfiles", res.imported_settings_profiles.into()),
+        (
+            "importedSettingsProfiles",
+            res.imported_settings_profiles.into(),
+        ),
         ("importedUserProfiles", res.imported_user_profiles.into()),
         ("summary", official_summary_json(&res.summary)),
     ])
 }
 
-fn official_import_mode(create_new_profile: bool, profile_name: Option<String>) -> OfficialImportMode {
+fn official_import_mode(
+    create_new_profile: bool,
+    profile_name: Option<String>,
+) -> OfficialImportMode {
     if create_new_profile {
         OfficialImportMode::CreateImportedProfile { profile_name }
     } else {
@@ -1066,7 +1146,9 @@ fn pick_directory_in_os(title: &str) -> Result<Option<String>, String> {
     } else if hr == RPC_E_CHANGED_MODE {
         false
     } else {
-        return Err(format!("could not initialize COM for folder picker: {hr:?}"));
+        return Err(format!(
+            "could not initialize COM for folder picker: {hr:?}"
+        ));
     };
     let _guard = ComGuard(needs_uninit);
 
@@ -1106,8 +1188,14 @@ fn pick_directory_in_os(title: &str) -> Result<Option<String>, String> {
         title
     };
     for (bin, args) in [
-        ("zenity", vec!["--file-selection", "--directory", "--title", prompt]),
-        ("kdialog", vec!["--getexistingdirectory", ".", "--title", prompt]),
+        (
+            "zenity",
+            vec!["--file-selection", "--directory", "--title", prompt],
+        ),
+        (
+            "kdialog",
+            vec!["--getexistingdirectory", ".", "--title", prompt],
+        ),
     ] {
         match ProcessCommand::new(bin).args(&args).output() {
             Ok(out) if out.status.success() => {
@@ -1262,7 +1350,10 @@ fn firmware_target_json(target: FirmwareTargetInfo) -> JsonValue {
     map.insert("id".into(), target.id.as_ref().into());
     map.insert("label".into(), target.label.as_ref().into());
     map.insert("boardId".into(), target.board_id.as_deref().into());
-    map.insert("currentVersion".into(), target.current_version.as_deref().into());
+    map.insert(
+        "currentVersion".into(),
+        target.current_version.as_deref().into(),
+    );
     map.insert("online".into(), target.online.into());
     map.insert("batteryPct".into(), target.battery_pct.into());
     map.insert("otaEligible".into(), target.ota_eligible.into());
@@ -1365,6 +1456,7 @@ fn step_mounting_status_str(lifecycle: ResetLifecycle, status: StepMountingStatu
         StepMountingStatus::None => "None",
         StepMountingStatus::WaitingForMovement => "WaitingForMovement",
         StepMountingStatus::Recording => "Recording",
+        StepMountingStatus::NeedMoreMovement => "NeedMoreMovement",
         StepMountingStatus::Processing => "Processing",
         StepMountingStatus::Done => "Done",
         StepMountingStatus::ErrorNoData => "ErrorNoData",
@@ -1375,20 +1467,65 @@ fn step_mounting_status_str(lifecycle: ResetLifecycle, status: StepMountingStatu
 
 // SolarXR schema/datatypes/hardware_info.fbs. Code zero is UNKNOWN in all three enums.
 const BOARDS: &[&str] = &[
-    "SLIMEVR_LEGACY", "SLIMEVR_DEV", "NODEMCU", "CUSTOM", "WROOM32", "WEMOSD1MINI",
-    "TTGO_TBASE", "ESP01", "SLIMEVR", "LOLIN_C3_MINI", "BEETLE32C3", "ESP32C3DEVKITM1",
-    "OWOTRACK", "WRANGLER", "MOCOPI", "WEMOSWROOM02", "XIAO_ESP32C3", "HARITORA",
-    "ESP32C6DEVKITC1", "GLOVE_IMU_SLIMEVR_DEV", "GESTURES", "SLIMEVR_V1_2",
-    "ESP32S3_SUPERMINI", "GENERIC_NRF", "SLIMEVR_BUTTERFLY_DEV", "SLIMEVR_BUTTERFLY",
+    "SLIMEVR_LEGACY",
+    "SLIMEVR_DEV",
+    "NODEMCU",
+    "CUSTOM",
+    "WROOM32",
+    "WEMOSD1MINI",
+    "TTGO_TBASE",
+    "ESP01",
+    "SLIMEVR",
+    "LOLIN_C3_MINI",
+    "BEETLE32C3",
+    "ESP32C3DEVKITM1",
+    "OWOTRACK",
+    "WRANGLER",
+    "MOCOPI",
+    "WEMOSWROOM02",
+    "XIAO_ESP32C3",
+    "HARITORA",
+    "ESP32C6DEVKITC1",
+    "GLOVE_IMU_SLIMEVR_DEV",
+    "GESTURES",
+    "SLIMEVR_V1_2",
+    "ESP32S3_SUPERMINI",
+    "GENERIC_NRF",
+    "SLIMEVR_BUTTERFLY_DEV",
+    "SLIMEVR_BUTTERFLY",
 ];
 const IMUS: &[&str] = &[
-    "MPU9250", "MPU6500", "BNO080", "BNO085", "BNO055", "MPU6050", "BNO086", "BMI160",
-    "ICM20948", "ICM42688", "BMI270", "LSM6DS3TRC", "LSM6DSV", "LSM6DSO", "LSM6DSR",
-    "ICM45686", "ICM45605", "ADC_RESISTANCE", "ICM55686",
+    "MPU9250",
+    "MPU6500",
+    "BNO080",
+    "BNO085",
+    "BNO055",
+    "MPU6050",
+    "BNO086",
+    "BMI160",
+    "ICM20948",
+    "ICM42688",
+    "BMI270",
+    "LSM6DS3TRC",
+    "LSM6DSV",
+    "LSM6DSO",
+    "LSM6DSR",
+    "ICM45686",
+    "ICM45605",
+    "ADC_RESISTANCE",
+    "ICM55686",
 ];
 const MCUS: &[&str] = &[
-    "ESP8266", "ESP32", "OWOTRACK_ANDROID", "WRANGLER", "OWOTRACK_IOS", "ESP32_C3",
-    "MOCOPI", "HARITORA", "NRF52", "NRF54L",
+    "ESP8266",
+    "ESP32",
+    "OWOTRACK_ANDROID",
+    "WRANGLER",
+    "OWOTRACK_IOS",
+    "ESP32_C3",
+    "MOCOPI",
+    "HARITORA",
+    "NRF52",
+    "NRF54L",
 ];
 
 fn hardware_label(code: u16, names: &[&str], _prefix: &str, fallback: &str) -> Option<String> {
@@ -1407,13 +1544,16 @@ fn utc_date(seconds: i64) -> Option<String> {
     let days = seconds.div_euclid(86_400) + 719_468;
     let era = days.div_euclid(146_097);
     let day_of_era = days.rem_euclid(146_097);
-    let year_of_era = (day_of_era - day_of_era / 1_460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let year_of_era =
+        (day_of_era - day_of_era / 1_460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
     let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
     let month = (5 * day_of_year + 2) / 153;
     let day = day_of_year - (153 * month + 2) / 5 + 1;
     let year = era * 400 + year_of_era + i64::from(month >= 10);
     let month = month + if month < 10 { 3 } else { -9 };
-    (1..=9999).contains(&year).then(|| format!("{year:04}-{month:02}-{day:02}"))
+    (1..=9999)
+        .contains(&year)
+        .then(|| format!("{year:04}-{month:02}-{day:02}"))
 }
 
 fn looks_like_mac(value: &str) -> bool {
@@ -1432,7 +1572,9 @@ fn tracker_network_addresses(
         return (None, None);
     };
     match hardware_id {
-        HardwareTrackerId::Udp { device_mac_or_host, .. } => {
+        HardwareTrackerId::Udp {
+            device_mac_or_host, ..
+        } => {
             let ip = udp_peers
                 .iter()
                 .find(|(key, _)| key.eq_ignore_ascii_case(device_mac_or_host))
@@ -1443,8 +1585,8 @@ fn tracker_network_addresses(
                         .ok()
                         .map(|ip| format!("udp://{ip}"))
                 });
-            let mac = looks_like_mac(device_mac_or_host)
-                .then(|| device_mac_or_host.to_ascii_uppercase());
+            let mac =
+                looks_like_mac(device_mac_or_host).then(|| device_mac_or_host.to_ascii_uppercase());
             (ip, mac)
         }
         HardwareTrackerId::HidRadio { .. } | HardwareTrackerId::HidRadioV3 { .. } => (None, None),
@@ -1622,7 +1764,12 @@ impl SlimeEngineSession {
             if let Some(error) = &session.startup_error {
                 return Err(error.clone());
             }
-            session.overview.borrow().bridge.dispatch_command(command).map_err(|error| error.to_string())
+            session
+                .overview
+                .borrow()
+                .bridge
+                .dispatch_command(command)
+                .map_err(|error| error.to_string())
         })?;
         let receipt = blocking(move || ticket.wait_blocking()).await;
         if !this.is_disposed() {
@@ -1635,7 +1782,9 @@ impl SlimeEngineSession {
             .map_err(|error| error.to_string())?;
         if !this.is_disposed() {
             this.with_mut(|session| {
-                if let (Some(update), CommandReceipt::Applied { accepted_rev }) = (ui_command, receipt) {
+                if let (Some(update), CommandReceipt::Applied { accepted_rev }) =
+                    (ui_command, receipt)
+                {
                     session.apply_ui_command(update, accepted_rev);
                 }
             });
@@ -1742,7 +1891,8 @@ impl SlimeEngineSession {
 
     /// Returns active engine settings, profiles, keybinds, routing matrix, VMC avatar, and checklist mutes.
     pub fn get_engine_settings(&self) -> JsonValue {
-        let (mut settings, mut user) = if let Some(engine) = self.overview.borrow().bridge.engine() {
+        let (mut settings, mut user) = if let Some(engine) = self.overview.borrow().bridge.engine()
+        {
             let catalog = engine.profile_catalog();
             (catalog.settings, catalog.user)
         } else {
@@ -1754,46 +1904,58 @@ impl SlimeEngineSession {
         let sentry_configured = configured_sentry_dsn().is_some();
         let snapshot = match self.config_snapshot() {
             Ok(snapshot) => snapshot,
-            Err(error) => return json!({
-                "values": {}, "profiles": { "settings": settings, "user": user },
-                "mutedChecklist": [], "shortcuts": [], "routing": null,
-                "driverBindings": "unavailable", "vmcAvatar": null,
-                "vrcOscStatus": null, "vmcStatus": null,
-                "errorReportingConfigured": sentry_configured, "error": error,
-            }),
+            Err(error) => {
+                return json!({
+                    "values": {}, "profiles": { "settings": settings, "user": user },
+                    "mutedChecklist": [], "shortcuts": [], "routing": null,
+                    "driverBindings": "unavailable", "vmcAvatar": null,
+                    "vrcOscStatus": null, "vmcStatus": null,
+                    "errorReportingConfigured": sentry_configured, "error": error,
+                });
+            }
         };
         include_active(&mut settings, &snapshot.global().selected_settings_profile);
         include_active(&mut user, &snapshot.global().selected_user_profile);
         let profile = snapshot.settings();
-        let mut values = profile.ui_values().map(|(key, value)| {
-            let json = match value {
-                UiSettingValue::Bool(b) => JsonValue::Bool(b),
-                UiSettingValue::Integer(n) => n.into(),
-                UiSettingValue::Decimal(n) => n.into(),
-                UiSettingValue::Text(s) => s.into(),
-            };
-            (key.to_owned(), json)
-        }).collect::<Map<_, _>>();
+        let mut values = profile
+            .ui_values()
+            .map(|(key, value)| {
+                let json = match value {
+                    UiSettingValue::Bool(b) => JsonValue::Bool(b),
+                    UiSettingValue::Integer(n) => n.into(),
+                    UiSettingValue::Decimal(n) => n.into(),
+                    UiSettingValue::Text(s) => s.into(),
+                };
+                (key.to_owned(), json)
+            })
+            .collect::<Map<_, _>>();
         values.insert(
             "errorReportingConsent".to_owned(),
             JsonValue::Bool(snapshot.global().error_reporting.consent == "ALLOWED"),
         );
-        let muted = CHECKLIST_NAMES.iter().enumerate()
+        let muted = CHECKLIST_NAMES
+            .iter()
+            .enumerate()
             .filter_map(|(index, name)| profile.checklist_step_muted(name).then_some(index + 1))
             .collect::<Vec<_>>();
-        let shortcuts: Vec<JsonValue> = profile.keybinds().into_iter().map(|kb| {
-            let keys: Vec<String> = kb.binding
-                .split('+')
-                .map(|part| part.trim().to_ascii_uppercase())
-                .filter(|part| !part.is_empty())
-                .collect();
-            let delay_ms = (kb.delay_secs.max(0.0) * 1000.0).round() as u32;
-            wire_object([
-                ("id", kb.id.into()),
-                ("keys", keys.into()),
-                ("delayMs", delay_ms.into()),
-            ])
-        }).collect();
+        let shortcuts: Vec<JsonValue> = profile
+            .keybinds()
+            .into_iter()
+            .map(|kb| {
+                let keys: Vec<String> = kb
+                    .binding
+                    .split('+')
+                    .map(|part| part.trim().to_ascii_uppercase())
+                    .filter(|part| !part.is_empty())
+                    .collect();
+                let delay_ms = (kb.delay_secs.max(0.0) * 1000.0).round() as u32;
+                wire_object([
+                    ("id", kb.id.into()),
+                    ("keys", keys.into()),
+                    ("delayMs", delay_ms.into()),
+                ])
+            })
+            .collect();
         let (tracked_bones, driver_connected) = self
             .overview
             .borrow()
@@ -1905,7 +2067,10 @@ impl SlimeEngineSession {
             .unwrap_or((JsonValue::Null, JsonValue::Null));
         wire_object([
             ("values", JsonValue::Object(values)),
-            ("profiles", wire_object([("settings", settings.into()), ("user", user.into())])),
+            (
+                "profiles",
+                wire_object([("settings", settings.into()), ("user", user.into())]),
+            ),
             ("mutedChecklist", muted.into()),
             ("shortcuts", JsonValue::Array(shortcuts)),
             ("routing", JsonValue::Object(routing)),
@@ -1913,12 +2078,20 @@ impl SlimeEngineSession {
             ("vmcAvatar", vmc_avatar.into()),
             ("vrcOscStatus", vrc_osc_status),
             ("vmcStatus", vmc_status),
-            ("errorReportingConfigured", JsonValue::Bool(sentry_configured)),
+            (
+                "errorReportingConfigured",
+                JsonValue::Bool(sentry_configured),
+            ),
         ])
     }
 
     /// Updates a persisted global keybind chord and trigger delay.
-    pub fn set_keybind(&mut self, id: String, keys: Vec<String>, delay_ms: u32) -> Result<JsonValue, String> {
+    pub fn set_keybind(
+        &mut self,
+        id: String,
+        keys: Vec<String>,
+        delay_ms: u32,
+    ) -> Result<JsonValue, String> {
         let binding = keys
             .into_iter()
             .map(|token| token.trim().to_ascii_uppercase())
@@ -1970,9 +2143,12 @@ impl SlimeEngineSession {
         let json_str = if bytes.starts_with(b"glTF") {
             glb_json(&bytes).map_err(|err| err.to_string())?
         } else {
-            std::str::from_utf8(&bytes).map_err(|_| "avatar file must be a valid .vrm/.glb binary or glTF JSON".to_owned())?
+            std::str::from_utf8(&bytes).map_err(|_| {
+                "avatar file must be a valid .vrm/.glb binary or glTF JSON".to_owned()
+            })?
         };
-        VrmOffsets::from_json(json_str).map_err(|err| format!("invalid VRM humanoid data: {err}"))?;
+        VrmOffsets::from_json(json_str)
+            .map_err(|err| format!("invalid VRM humanoid data: {err}"))?;
         self.run_command(Command::SetVmcVrmJson {
             vrm_json: Some(json_str.into()),
             epoch: ProfileEpoch(epoch),
@@ -2116,8 +2292,8 @@ impl SlimeEngineSession {
             .into_iter()
             .find(|f| f.id.as_ref() == file_id)
             .ok_or_else(|| format!("log file not found: {file_id}"))?;
-        let lines = read_log_file_tail(&target.path, &target.source, 500)
-            .map_err(|err| err.to_string())?;
+        let lines =
+            read_log_file_tail(&target.path, &target.source, 500).map_err(|err| err.to_string())?;
         Ok(JsonValue::Array(
             lines
                 .into_iter()
@@ -2199,7 +2375,12 @@ impl SlimeEngineSession {
             self.discord.set_activity(None);
             return;
         }
-        let logs = self.overview.borrow().bridge.engine().map(|e| e.log_buffer());
+        let logs = self
+            .overview
+            .borrow()
+            .bridge
+            .engine()
+            .map(|e| e.log_buffer());
         self.discord.set_log_buffer(logs);
         let text = activity.unwrap_or_default();
         self.discord.set_activity(Some(DiscordActivity {
@@ -2212,8 +2393,14 @@ impl SlimeEngineSession {
     pub fn export_logs(&self, min_level: Option<String>) -> Result<String, String> {
         let overview = self.overview.borrow();
         let engine = overview.bridge.engine().ok_or("engine not attached")?;
-        let parsed = match min_level.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-            Some(level) => Some(LogLevel::parse(level).ok_or_else(|| format!("unknown log level: {level}"))?),
+        let parsed = match min_level
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            Some(level) => {
+                Some(LogLevel::parse(level).ok_or_else(|| format!("unknown log level: {level}"))?)
+            }
             None => None,
         };
         let path = engine.export_logs(parsed).map_err(|err| err.to_string())?;
@@ -2284,7 +2471,9 @@ impl SlimeEngineSession {
             .as_ref()
             .and_then(|status| status.stay_aligned_detected_pose)
             .map(stay_aligned_preset_wire);
-        let missing_mask = cal.as_ref().map_or(0, |status| status.stay_aligned_missing_parts);
+        let missing_mask = cal
+            .as_ref()
+            .map_or(0, |status| status.stay_aligned_missing_parts);
         let mut missing_parts = Vec::new();
         for (bit, name) in [
             (0_u8, "UPPER_BODY"),
@@ -2338,7 +2527,11 @@ impl SlimeEngineSession {
     }
 
     /// Toggles a recorded Stay Aligned pose and returns the updated Stay Aligned state.
-    pub fn set_stay_aligned_pose_enabled(&mut self, pose: String, enabled: bool) -> Result<JsonValue, String> {
+    pub fn set_stay_aligned_pose_enabled(
+        &mut self,
+        pose: String,
+        enabled: bool,
+    ) -> Result<JsonValue, String> {
         self.run_command(Command::SetStayAlignedPoseEnabled {
             pose: parse_stay_aligned_preset(&pose)?,
             enabled,
@@ -2394,7 +2587,10 @@ impl SlimeEngineSession {
         let height_cal = cal.as_ref().map(|c| {
             wire_object([
                 ("status", height_status_str(c.height_status).into()),
-                ("eyeHeightMetres", c.height_result_metres.map(|v| json!(v)).into()),
+                (
+                    "eyeHeightMetres",
+                    c.height_result_metres.map(|v| json!(v)).into(),
+                ),
             ])
         });
         let step_mounting = cal.as_ref().map(|c| {
@@ -2410,12 +2606,19 @@ impl SlimeEngineSession {
             ("measurements", JsonValue::Array(measurements)),
             ("heightCalibration", height_cal.into()),
             ("stepMounting", step_mounting.into()),
-            ("mountingAvailable", cal.is_some_and(|c| c.mounting_available).into()),
+            (
+                "mountingAvailable",
+                cal.is_some_and(|c| c.mounting_available).into(),
+            ),
         ])
     }
 
     /// Applies standing height in metres (scaled by 0.936 eye-height ratio) to the active user profile.
-    pub fn set_user_height(&mut self, standing_height_metres: f64, epoch: u64) -> Result<JsonValue, String> {
+    pub fn set_user_height(
+        &mut self,
+        standing_height_metres: f64,
+        epoch: u64,
+    ) -> Result<JsonValue, String> {
         if !standing_height_metres.is_finite() || standing_height_metres <= 0.0 {
             return Err("invalid standing height".into());
         }
@@ -2439,7 +2642,8 @@ impl SlimeEngineSession {
             for (bone, val) in map {
                 let metres = val
                     .as_f64()
-                    .ok_or_else(|| format!("invalid measurement for {bone}"))? as f32;
+                    .ok_or_else(|| format!("invalid measurement for {bone}"))?
+                    as f32;
                 parsed.push((bone.into_boxed_str(), metres));
             }
         }
@@ -2503,7 +2707,11 @@ impl SlimeEngineSession {
     }
 
     /// Accepts (`"accept"`) or dismisses (`"ignore"`) a pending Wi-Fi tracker.
-    pub fn decide_wifi_device(&mut self, id: String, decision: String) -> Result<JsonValue, String> {
+    pub fn decide_wifi_device(
+        &mut self,
+        id: String,
+        decision: String,
+    ) -> Result<JsonValue, String> {
         match decision.as_str() {
             "accept" => {
                 self.run_command(Command::AllowWifiDevice {
@@ -2575,19 +2783,14 @@ impl SlimeEngineSession {
     ) -> Result<JsonValue, String> {
         let overview = self.overview.borrow();
         let engine = overview.bridge.engine().ok_or("engine not attached")?;
-        let items = targets
-            .as_array()
-            .ok_or("targets must be an array")?;
+        let items = targets.as_array().ok_or("targets must be an array")?;
         let mut parsed = Vec::with_capacity(items.len());
         for item in items {
             let id = item
                 .get("id")
                 .and_then(JsonValue::as_str)
                 .ok_or("missing target id")?;
-            let label = item
-                .get("label")
-                .and_then(JsonValue::as_str)
-                .unwrap_or(id);
+            let label = item.get("label").and_then(JsonValue::as_str).unwrap_or(id);
             let host = item
                 .get("host")
                 .and_then(JsonValue::as_str)
@@ -2610,7 +2813,9 @@ impl SlimeEngineSession {
             });
         }
         let jobs = engine.enqueue_firmware_ota(parsed, &artifact_id, version)?;
-        Ok(JsonValue::Array(jobs.into_iter().map(firmware_job_json).collect()))
+        Ok(JsonValue::Array(
+            jobs.into_iter().map(firmware_job_json).collect(),
+        ))
     }
 
     /// Retries a failed OTA upload job.
@@ -2618,7 +2823,9 @@ impl SlimeEngineSession {
         let overview = self.overview.borrow();
         let engine = overview.bridge.engine().ok_or("engine not attached")?;
         let jobs = engine.retry_firmware_job(&job_id)?;
-        Ok(JsonValue::Array(jobs.into_iter().map(firmware_job_json).collect()))
+        Ok(JsonValue::Array(
+            jobs.into_iter().map(firmware_job_json).collect(),
+        ))
     }
 
     /// Selects an OSCQuery-discovered VRChat OSC target and returns refreshed engine settings.
@@ -2632,7 +2839,10 @@ impl SlimeEngineSession {
     }
 
     /// Opens a native folder picker dialog and returns the selected directory path, or `null` when cancelled.
-    pub async fn pick_directory(this: Instance<Self>, title: String) -> Result<Option<String>, String> {
+    pub async fn pick_directory(
+        this: Instance<Self>,
+        title: String,
+    ) -> Result<Option<String>, String> {
         let _ = &this;
         blocking(move || pick_directory_in_os(&title))
             .await
@@ -2640,7 +2850,11 @@ impl SlimeEngineSession {
     }
 
     /// Applies a setting to the active engine profile (or global consent) and schedules persistence.
-    pub fn set_engine_setting(&mut self, key: String, value: JsonValue) -> Result<JsonValue, String> {
+    pub fn set_engine_setting(
+        &mut self,
+        key: String,
+        value: JsonValue,
+    ) -> Result<JsonValue, String> {
         if key == "errorReportingConsent" {
             let allowed = value
                 .as_bool()
@@ -2657,7 +2871,10 @@ impl SlimeEngineSession {
 
     /// Adds a default settings or user profile without activating it.
     pub fn create_profile(&mut self, kind: String, name: String) -> Result<JsonValue, String> {
-        self.run_command(Command::CreateProfile { user: profile_is_user(&kind)?, name: name.into_boxed_str() })?;
+        self.run_command(Command::CreateProfile {
+            user: profile_is_user(&kind)?,
+            name: name.into_boxed_str(),
+        })?;
         Ok(self.get_engine_settings())
     }
 
@@ -2693,15 +2910,23 @@ impl SlimeEngineSession {
 
     /// Removes an inactive profile and its backup.
     pub fn delete_profile(&mut self, kind: String, name: String) -> Result<JsonValue, String> {
-        self.run_command(Command::DeleteProfile { user: profile_is_user(&kind)?, name: name.into_boxed_str() })?;
+        self.run_command(Command::DeleteProfile {
+            user: profile_is_user(&kind)?,
+            name: name.into_boxed_str(),
+        })?;
         Ok(self.get_engine_settings())
     }
 
     /// Changes the selected settings profile's persistent mute for a SolarXR checklist step.
     pub fn set_checklist_muted(&mut self, step: u32, muted: bool) -> Result<JsonValue, String> {
-        let name = step.checked_sub(1).and_then(|i| CHECKLIST_NAMES.get(i as usize))
+        let name = step
+            .checked_sub(1)
+            .and_then(|i| CHECKLIST_NAMES.get(i as usize))
             .ok_or_else(|| format!("unknown checklist step: {step}"))?;
-        self.run_command(Command::SetChecklistMuted { step: (*name).into(), muted })?;
+        self.run_command(Command::SetChecklistMuted {
+            step: (*name).into(),
+            muted,
+        })?;
         Ok(self.get_engine_settings())
     }
 
@@ -2722,8 +2947,8 @@ impl SlimeEngineSession {
                 let value = normalized_preference(key, JsonValue::Null);
                 next.insert(key.to_owned(), value);
             }
-            let json = serde_json::to_vec_pretty(&next)
-                .expect("UI preferences contain only JSON values");
+            let json =
+                serde_json::to_vec_pretty(&next).expect("UI preferences contain only JSON values");
             self.config
                 .save_ui_preferences(&json)
                 .map_err(|err| err.to_string())?;
@@ -2738,8 +2963,14 @@ impl SlimeEngineSession {
     }
 
     /// Opens a serial console. Null selects the first recognized USB device.
-    pub fn serial_start(&mut self, selection: Option<String>, baud: u32) -> Result<JsonValue, String> {
-        self.serial.start(selection.as_deref(), baud).map(serial_json)
+    pub fn serial_start(
+        &mut self,
+        selection: Option<String>,
+        baud: u32,
+    ) -> Result<JsonValue, String> {
+        self.serial
+            .start(selection.as_deref(), baud)
+            .map(serial_json)
     }
 
     /// Returns current port availability and the active console's bounded line history.
@@ -2753,7 +2984,12 @@ impl SlimeEngineSession {
     }
 
     /// Provisions Wi-Fi credentials on the selected ESP bridge.
-    pub fn serial_set_wifi(&mut self, port: String, ssid: String, password: String) -> Result<(), String> {
+    pub fn serial_set_wifi(
+        &mut self,
+        port: String,
+        ssid: String,
+        password: String,
+    ) -> Result<(), String> {
         self.serial.set_wifi(&port, &ssid, &password)
     }
 
@@ -2794,7 +3030,12 @@ impl SlimeEngineSession {
         let mode = official_import_mode(create_new_profile, profile_name);
         let result = blocking(move || {
             let store = ConfigStore::new(dir);
-            import_official_config_from_path(std::path::Path::new(&path), &store, engine.as_ref(), mode)
+            import_official_config_from_path(
+                std::path::Path::new(&path),
+                &store,
+                engine.as_ref(),
+                mode,
+            )
         })
         .await
         .map_err(|err| err.to_string())??;
@@ -2855,7 +3096,12 @@ impl SlimeEngineSession {
         let mode = official_import_mode(create_new_profile, profile_name);
         let result = blocking(move || {
             let store = ConfigStore::new(dir);
-            import_official_config_from_path(std::path::Path::new(&path), &store, engine.as_ref(), mode)
+            import_official_config_from_path(
+                std::path::Path::new(&path),
+                &store,
+                engine.as_ref(),
+                mode,
+            )
         })
         .await
         .map_err(|err| err.to_string())??;
@@ -2886,10 +3132,18 @@ impl SlimeEngineSession {
     }
 
     /// Temporarily admits a Wi-Fi tracker, or any new tracker when no MAC is given.
-    pub fn allow_wifi_discovery(&self, mac_or_any: Option<String>, duration_secs: u32) -> Result<(), String> {
+    pub fn allow_wifi_discovery(
+        &self,
+        mac_or_any: Option<String>,
+        duration_secs: u32,
+    ) -> Result<(), String> {
         let overview = self.overview.borrow();
         let engine = overview.bridge.engine().ok_or("engine not attached")?;
-        engine.allow_wifi_device(mac_or_any.as_deref(), Duration::from_secs(u64::from(duration_secs)))
+        engine
+            .allow_wifi_device(
+                mac_or_any.as_deref(),
+                Duration::from_secs(u64::from(duration_secs)),
+            )
             .map_err(|err| err.to_string())
     }
 
@@ -2898,14 +3152,32 @@ impl SlimeEngineSession {
         if dongle_id.trim().is_empty() {
             return Err("missing dongle id".into());
         }
-        let name = name.as_deref().map(str::trim).filter(|name| !name.is_empty()).map(Box::from);
-        self.run_command(Command::RenameDongle { id: dongle_id.into_boxed_str(), name })
+        let name = name
+            .as_deref()
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .map(Box::from);
+        self.run_command(Command::RenameDongle {
+            id: dongle_id.into_boxed_str(),
+            name,
+        })
     }
 
     /// Sets the durable tracker label. Null or a blank name restores its hardware name.
-    pub fn rename_tracker(&mut self, persistent_id: String, name: Option<String>) -> Result<(), String> {
-        let name = name.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(Box::from);
-        self.run_command(Command::RenameTracker { id: persistent_id.into_boxed_str(), name })
+    pub fn rename_tracker(
+        &mut self,
+        persistent_id: String,
+        name: Option<String>,
+    ) -> Result<(), String> {
+        let name = name
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(Box::from);
+        self.run_command(Command::RenameTracker {
+            id: persistent_id.into_boxed_str(),
+            name,
+        })
     }
 
     /// Returns the host's primary non-loopback LAN IPv4 address when discoverable without sending traffic.
@@ -2932,7 +3204,10 @@ impl SlimeEngineSession {
             let udp_peers = engine.udp_peer_addrs();
             for row in &overview.dongles {
                 let id = row.id.0.as_ref();
-                dongles.insert(id.to_owned(), dongle_metadata(devices.dongles.get(id), Some(&row.hardware)));
+                dongles.insert(
+                    id.to_owned(),
+                    dongle_metadata(devices.dongles.get(id), Some(&row.hardware)),
+                );
             }
             for row in &overview.trackers {
                 if let TrackerIdentity::Persistent(hardware_id) = &row.identity {
@@ -2958,19 +3233,32 @@ impl SlimeEngineSession {
                 trackers.insert(id.clone(), tracker_metadata(Some(config), None, None, None));
             }
         }
-        wire_object([("dongles", JsonValue::Object(dongles)), ("trackers", JsonValue::Object(trackers))])
+        wire_object([
+            ("dongles", JsonValue::Object(dongles)),
+            ("trackers", JsonValue::Object(trackers)),
+        ])
     }
 
     /// Sets a persistent tracker-specific magnetometer preference.
-    pub fn set_tracker_magnetometer(&mut self, persistent_id: String, enabled: bool) -> Result<(), String> {
+    pub fn set_tracker_magnetometer(
+        &mut self,
+        persistent_id: String,
+        enabled: bool,
+    ) -> Result<(), String> {
         if persistent_id.trim().is_empty() {
             return Err("missing tracker id".into());
         }
-        self.run_command(Command::SetTrackerMagnetometer { id: persistent_id.into_boxed_str(), enabled })
+        self.run_command(Command::SetTrackerMagnetometer {
+            id: persistent_id.into_boxed_str(),
+            enabled,
+        })
     }
 
     /// Sets a per-bone tracker position offset (in meters) and updates live pose solving.
-    #[allow(clippy::too_many_arguments, reason = "NSH FFI export uses flat scalar parameters")]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "NSH FFI export uses flat scalar parameters"
+    )]
     pub fn set_tracker_bone_offset(
         &mut self,
         slot: u32,
@@ -2998,7 +3286,9 @@ impl SlimeEngineSession {
         if mac_or_host.trim().is_empty() {
             return Err("missing Wi-Fi device id".into());
         }
-        self.run_command(Command::ForgetWifiDevice { mac_or_host: mac_or_host.into_boxed_str() })
+        self.run_command(Command::ForgetWifiDevice {
+            mac_or_host: mac_or_host.into_boxed_str(),
+        })
     }
 
     /// Opens the configuration directory in the system file manager.
@@ -3095,14 +3385,28 @@ impl SlimeEngineSession {
     }
 
     fn run_command(&self, command: Command) -> Result<(), String> {
-        let ticket = self.overview.borrow().bridge.dispatch_command(command).map_err(|err| err.to_string())?;
-        ticket.wait_blocking().map(|_| ()).map_err(|err| err.to_string())
+        let ticket = self
+            .overview
+            .borrow()
+            .bridge
+            .dispatch_command(command)
+            .map_err(|err| err.to_string())?;
+        ticket
+            .wait_blocking()
+            .map(|_| ())
+            .map_err(|err| err.to_string())
     }
 
     fn apply_preferences(&mut self) {
-        let theme = self.preferences["themeId"].as_str().expect("normalized theme");
-        let locale = self.preferences["locale"].as_str().expect("normalized locale");
-        let fast_mode = self.preferences["fastMode"].as_bool().expect("normalized fast mode");
+        let theme = self.preferences["themeId"]
+            .as_str()
+            .expect("normalized theme");
+        let locale = self.preferences["locale"]
+            .as_str()
+            .expect("normalized locale");
+        let fast_mode = self.preferences["fastMode"]
+            .as_bool()
+            .expect("normalized fast mode");
         let fast_changed = {
             let mut ui = self.ui.borrow_mut();
             if ui.theme_id != theme {
@@ -3169,7 +3473,11 @@ mod tests {
 
     #[test]
     fn device_metadata_distinguishes_unknown_codes_from_unreported_fields() {
-        let hardware = TrackerHardwareMeta { board_type: 80, imu_type: 81, ..Default::default() };
+        let hardware = TrackerHardwareMeta {
+            board_type: 80,
+            imu_type: 81,
+            ..Default::default()
+        };
         let metadata = tracker_metadata(None, Some(&hardware), None, None);
         assert_eq!(metadata["board"], "Board #80");
         assert_eq!(metadata["imu"], "IMU #81");
@@ -3187,13 +3495,19 @@ mod tests {
         ] {
             assert!(metadata[missing].is_null(), "expected {missing} to be null");
         }
-        assert!(tracker_metadata(None, Some(&TrackerHardwareMeta::default()), None, None)["board"].is_null());
+        assert!(
+            tracker_metadata(None, Some(&TrackerHardwareMeta::default()), None, None)["board"]
+                .is_null()
+        );
     }
 
     #[test]
     fn overview_json_round_trip() {
         let row = TrackerSummary {
-            key: TrackerKey { slot: 3, generation: NonZeroU64::MIN },
+            key: TrackerKey {
+                slot: 3,
+                generation: NonZeroU64::MIN,
+            },
             row_revision: Revision(6),
             identity: TrackerIdentity::Persistent(HardwareTrackerId::HidRadioV3 {
                 hardware_id: [0, 1, 2, 3, 4, 5, 6, 255],
@@ -3223,16 +3537,28 @@ mod tests {
             stay_aligned_yaw_deg: Some(6.25),
             stay_aligned_locked: true,
         };
-        let dongles = [DongleSummary { id: DongleId("rx-1".into()), hardware: Default::default(), connected: true, paired_count: 4 }];
+        let dongles = [DongleSummary {
+            id: DongleId("rx-1".into()),
+            hardware: Default::default(),
+            connected: true,
+            paired_count: 4,
+        }];
         let delta = OverviewDelta {
             initial: false,
-            revisions: Some(OverviewRevisions { accepted: Revision(6), applied: Revision(5), durable: Revision(4) }),
+            revisions: Some(OverviewRevisions {
+                accepted: Revision(6),
+                applied: Revision(5),
+                durable: Revision(4),
+            }),
             profile_epoch: Some(ProfileEpoch(2)),
             active_settings_profile: Some("tracking"),
             active_user_profile: Some("sam"),
             tracking_paused: Some(true),
             updated_trackers: vec![&row],
-            removed_trackers: vec![TrackerKey { slot: 8, generation: NonZeroU64::new(2).unwrap() }],
+            removed_trackers: vec![TrackerKey {
+                slot: 8,
+                generation: NonZeroU64::new(2).unwrap(),
+            }],
             dongles: Some(&dongles),
             checklist_bits: Some(32),
             last_reset: Some(ResetFeedbackEvent {
@@ -3242,56 +3568,68 @@ mod tests {
         };
         let json = overview_json(&delta);
         let round_trip: JsonValue = serde_json::from_str(&json.to_string()).unwrap();
-        assert_eq!(round_trip, json!({
-            "initial": false,
-            "revisions": { "accepted": 6, "applied": 5, "durable": 4 },
-            "profileEpoch": 2,
-            "activeSettingsProfile": "tracking",
-            "activeUserProfile": "sam",
-            "trackingPaused": true,
-            "updatedTrackers": [{
-                "key": { "slot": 3, "generation": 1 },
-                "rowRevision": 6,
-                "identity": { "kind": "Persistent", "hardwareId": {
-                    "kind": "HidRadioV3", "hardwareId": [0, 1, 2, 3, 4, 5, 6, 255],
-                } },
-                "dongleId": "rx-1",
-                "assignedBone": "LeftUpperLeg",
-                "status": { "kind": "Active", "status": "TimedOut" },
-                "tps": 61, "batteryPct": 0.75, "batteryVolts": 3.75, "batteryRuntimeUs": 91_560_000_000_i64, "tempC": null,
-                "rssiDbm": -44, "pingMs": 8, "stayAlignedYawDeg": 6.25,
-                "rotationDeg": [1.0, -2.5, 3.25], "rawRotationDeg": [1.5, -2.0, 3.0],
-                "rotationXyzw": [0.0, 0.0, 0.0, 1.0],
-                "accelMps2": [0.25, 1.0, -4.0], "positionM": [0.5, 1.25, -0.75],
-                "magUt": [12.0, -4.5, 30.0],
-                "packetLossPct": 0.125, "packetsReceived": 60, "packetsLost": 1,
-                "totalPacketsReceived": 600, "totalPacketsLost": 4,
-                "stayAlignedLocked": true,
-            }],
-            "removedTrackers": [{ "slot": 8, "generation": 2 }],
-            "dongles": [{ "id": "rx-1", "connected": true, "pairedCount": 4 }],
-            "checklistBits": 32,
-            "lastReset": { "seq": 4, "kind": "yaw" },
-        }));
+        assert_eq!(
+            round_trip,
+            json!({
+                "initial": false,
+                "revisions": { "accepted": 6, "applied": 5, "durable": 4 },
+                "profileEpoch": 2,
+                "activeSettingsProfile": "tracking",
+                "activeUserProfile": "sam",
+                "trackingPaused": true,
+                "updatedTrackers": [{
+                    "key": { "slot": 3, "generation": 1 },
+                    "rowRevision": 6,
+                    "identity": { "kind": "Persistent", "hardwareId": {
+                        "kind": "HidRadioV3", "hardwareId": [0, 1, 2, 3, 4, 5, 6, 255],
+                    } },
+                    "dongleId": "rx-1",
+                    "assignedBone": "LeftUpperLeg",
+                    "status": { "kind": "Active", "status": "TimedOut" },
+                    "tps": 61, "batteryPct": 0.75, "batteryVolts": 3.75, "batteryRuntimeUs": 91_560_000_000_i64, "tempC": null,
+                    "rssiDbm": -44, "pingMs": 8, "stayAlignedYawDeg": 6.25,
+                    "rotationDeg": [1.0, -2.5, 3.25], "rawRotationDeg": [1.5, -2.0, 3.0],
+                    "rotationXyzw": [0.0, 0.0, 0.0, 1.0],
+                    "accelMps2": [0.25, 1.0, -4.0], "positionM": [0.5, 1.25, -0.75],
+                    "magUt": [12.0, -4.5, 30.0],
+                    "packetLossPct": 0.125, "packetsReceived": 60, "packetsLost": 1,
+                    "totalPacketsReceived": 600, "totalPacketsLost": 4,
+                    "stayAlignedLocked": true,
+                }],
+                "removedTrackers": [{ "slot": 8, "generation": 2 }],
+                "dongles": [{ "id": "rx-1", "connected": true, "pairedCount": 4 }],
+                "checklistBits": 32,
+                "lastReset": { "seq": 4, "kind": "yaw" },
+            })
+        );
     }
 
     #[test]
     fn tracker_identity_json_round_trip() {
         for (id, expected) in [
             (
-                HardwareTrackerId::Udp { device_mac_or_host: "room.local".into(), sensor_index: 9 },
+                HardwareTrackerId::Udp {
+                    device_mac_or_host: "room.local".into(),
+                    sensor_index: 9,
+                },
                 json!({ "kind": "Udp", "deviceMacOrHost": "room.local", "sensorIndex": 9 }),
             ),
             (
-                HardwareTrackerId::HidRadio { wireless_addr: [1, 2, 3, 4, 5, 6] },
+                HardwareTrackerId::HidRadio {
+                    wireless_addr: [1, 2, 3, 4, 5, 6],
+                },
                 json!({ "kind": "HidRadio", "wirelessAddr": [1, 2, 3, 4, 5, 6] }),
             ),
             (
-                HardwareTrackerId::HidRadioV3 { hardware_id: [1, 2, 3, 4, 5, 6, 7, 8] },
+                HardwareTrackerId::HidRadioV3 {
+                    hardware_id: [1, 2, 3, 4, 5, 6, 7, 8],
+                },
                 json!({ "kind": "HidRadioV3", "hardwareId": [1, 2, 3, 4, 5, 6, 7, 8] }),
             ),
             (
-                HardwareTrackerId::Driver { hardware_id: "driver/name".into() },
+                HardwareTrackerId::Driver {
+                    hardware_id: "driver/name".into(),
+                },
                 json!({ "kind": "Driver", "hardwareId": "driver/name" }),
             ),
         ] {
@@ -3307,7 +3645,10 @@ mod tests {
             (EphemeralOrigin::Vmc, "Vmc"),
             (EphemeralOrigin::SessionOnlyHardware, "SessionOnlyHardware"),
         ] {
-            let identity = TrackerIdentity::Ephemeral { origin, name: "head".into() };
+            let identity = TrackerIdentity::Ephemeral {
+                origin,
+                name: "head".into(),
+            };
             let encoded = serde_json::to_string(&WireIdentity::from(&identity)).unwrap();
             assert_eq!(
                 serde_json::from_str::<JsonValue>(&encoded).unwrap(),
@@ -3324,67 +3665,122 @@ mod tests {
             (json!({ "kind": "Yaw" }), ResetKind::Yaw),
             (json!({ "kind": "MountingStep" }), ResetKind::MountingStep),
             (json!({ "kind": "ClearMounting" }), ResetKind::ClearMounting),
-            (json!({ "kind": "MountingPose" }), ResetKind::MountingPose { parts: None }),
-            (json!({ "kind": "MountingPose", "parts": null }), ResetKind::MountingPose { parts: None }),
+            (
+                json!({ "kind": "MountingPose" }),
+                ResetKind::MountingPose { parts: None },
+            ),
+            (
+                json!({ "kind": "MountingPose", "parts": null }),
+                ResetKind::MountingPose { parts: None },
+            ),
             (
                 json!({ "kind": "MountingPose", "parts": ["LeftFoot", "RightThumbDistal"] }),
-                ResetKind::MountingPose { parts: Some(Box::new([Bone::LeftFoot, Bone::RightThumbDistal])) },
+                ResetKind::MountingPose {
+                    parts: Some(Box::new([Bone::LeftFoot, Bone::RightThumbDistal])),
+                },
             ),
         ] {
-            assert!(matches!(parse(json!({ "kind": "Reset", "reset": wire })), Command::Reset(reset) if reset == expected));
+            assert!(
+                matches!(parse(json!({ "kind": "Reset", "reset": wire })), Command::Reset(reset) if reset == expected)
+            );
         }
-        for (wire, expected) in [(json!("LeftHand"), Some(Bone::LeftHand)), (JsonValue::Null, None)] {
+        for (wire, expected) in [
+            (json!("LeftHand"), Some(Bone::LeftHand)),
+            (JsonValue::Null, None),
+        ] {
             let assign = parse(json!({
                 "kind": "AssignTracker", "tracker": { "slot": 3, "generation": 8 }, "epoch": 10, "bone": wire,
             }));
-            assert!(matches!(assign, Command::AssignTracker { tracker, epoch: ProfileEpoch(10), bone }
-                if tracker.slot == 3 && tracker.generation.get() == 8 && bone == expected));
+            assert!(
+                matches!(assign, Command::AssignTracker { tracker, epoch: ProfileEpoch(10), bone }
+                if tracker.slot == 3 && tracker.generation.get() == 8 && bone == expected)
+            );
         }
         let mounting = parse(json!({
             "kind":"SetManualMounting", "tracker":{"slot":4,"generation":2},
             "epoch":9, "rotationXyzw":[0.0,1.0,0.0,0.0],
         }));
-        assert!(matches!(mounting, Command::ManualMountingAtEpoch { tracker, epoch: ProfileEpoch(9), mounting }
-            if tracker.slot == 4 && tracker.generation.get() == 2 && mounting.xyzw() == [0.0, 1.0, 0.0, 0.0]));
-        assert!(matches!(parse(json!({ "kind": "SetPauseTracking", "paused": true })), Command::SetPauseTracking(true)));
-        assert!(matches!(parse(json!({ "kind": "SwitchSettingsProfile", "profile": "tracking" })), Command::SwitchSettingsProfile(profile) if &*profile == "tracking"));
-        assert!(matches!(parse(json!({ "kind": "SwitchUserProfile", "profile": "sam" })), Command::SwitchUserProfile(profile) if &*profile == "sam"));
-        assert!(matches!(parse(json!({ "kind": "StartBvhRecording", "path": "capture.bvh" })), Command::StartBvhRecording { path } if path == std::path::Path::new("capture.bvh")));
-        assert!(matches!(parse(json!({ "kind": "StopBvhRecording" })), Command::StopBvhRecording));
-        assert!(matches!(parse(json!({ "kind": "StartHeightCalibration" })), Command::StartHeightCalibration));
-        assert!(matches!(parse(json!({ "kind": "RecenterMocap" })), Command::RecenterMocap));
+        assert!(
+            matches!(mounting, Command::ManualMountingAtEpoch { tracker, epoch: ProfileEpoch(9), mounting }
+            if tracker.slot == 4 && tracker.generation.get() == 2 && mounting.xyzw() == [0.0, 1.0, 0.0, 0.0])
+        );
+        assert!(matches!(
+            parse(json!({ "kind": "SetPauseTracking", "paused": true })),
+            Command::SetPauseTracking(true)
+        ));
+        assert!(
+            matches!(parse(json!({ "kind": "SwitchSettingsProfile", "profile": "tracking" })), Command::SwitchSettingsProfile(profile) if &*profile == "tracking")
+        );
+        assert!(
+            matches!(parse(json!({ "kind": "SwitchUserProfile", "profile": "sam" })), Command::SwitchUserProfile(profile) if &*profile == "sam")
+        );
+        assert!(
+            matches!(parse(json!({ "kind": "StartBvhRecording", "path": "capture.bvh" })), Command::StartBvhRecording { path } if path == std::path::Path::new("capture.bvh"))
+        );
+        assert!(matches!(
+            parse(json!({ "kind": "StopBvhRecording" })),
+            Command::StopBvhRecording
+        ));
+        assert!(matches!(
+            parse(json!({ "kind": "StartHeightCalibration" })),
+            Command::StartHeightCalibration
+        ));
+        assert!(matches!(
+            parse(json!({ "kind": "RecenterMocap" })),
+            Command::RecenterMocap
+        ));
         for (wire, expected) in [
             ("Standing", StayAlignedPreset::Standing),
             ("SittingChair", StayAlignedPreset::SittingChair),
             ("FlatGround", StayAlignedPreset::FlatGround),
         ] {
-            assert!(matches!(parse(json!({ "kind": "StayAlignedRecordPose", "pose": wire })), Command::StayAlignedRecordPose { pose } if pose == expected));
+            assert!(
+                matches!(parse(json!({ "kind": "StayAlignedRecordPose", "pose": wire })), Command::StayAlignedRecordPose { pose } if pose == expected)
+            );
         }
     }
 
     #[test]
     fn serializes_tracker_statuses_and_initial_ui_state() {
         for (status, expected) in [
-            (TrackerStatus::Active(ActiveStatus::Ok), json!({ "kind": "Active", "status": "Ok" })),
-            (TrackerStatus::Active(ActiveStatus::Sleeping), json!({ "kind": "Active", "status": "Sleeping" })),
-            (TrackerStatus::Active(ActiveStatus::TimedOut), json!({ "kind": "Active", "status": "TimedOut" })),
+            (
+                TrackerStatus::Active(ActiveStatus::Ok),
+                json!({ "kind": "Active", "status": "Ok" }),
+            ),
+            (
+                TrackerStatus::Active(ActiveStatus::Sleeping),
+                json!({ "kind": "Active", "status": "Sleeping" }),
+            ),
+            (
+                TrackerStatus::Active(ActiveStatus::TimedOut),
+                json!({ "kind": "Active", "status": "TimedOut" }),
+            ),
             (TrackerStatus::Occluded, json!({ "kind": "Occluded" })),
-            (TrackerStatus::Disconnected, json!({ "kind": "Disconnected" })),
+            (
+                TrackerStatus::Disconnected,
+                json!({ "kind": "Disconnected" }),
+            ),
             (TrackerStatus::Busy, json!({ "kind": "Busy" })),
             (TrackerStatus::Error, json!({ "kind": "Error" })),
         ] {
-            assert_eq!(serde_json::to_value(WireStatus::from(status)).unwrap(), expected);
+            assert_eq!(
+                serde_json::to_value(WireStatus::from(status)).unwrap(),
+                expected
+            );
         }
         let state = UiState::from_preferences(&load_preferences(&ConfigStore::new(
             TestConfigDir::new().0.as_path(),
         )));
         assert!(available_locales(&I18N_DIR).contains(&state.locale));
-        assert_eq!(state.json(), json!({
-            "bvhRecording": false,
-            "themeId": "slime",
-            "locale": state.locale,
-            "fastMode": false,
-        }));
+        assert_eq!(
+            state.json(),
+            json!({
+                "bvhRecording": false,
+                "themeId": "slime",
+                "locale": state.locale,
+                "fastMode": false,
+            })
+        );
     }
 
     struct TestConfigDir(PathBuf);
@@ -3394,7 +3790,8 @@ mod tests {
             use std::sync::atomic::{AtomicU64, Ordering};
             static NEXT: AtomicU64 = AtomicU64::new(0);
             let unique = NEXT.fetch_add(1, Ordering::Relaxed);
-            let path = std::env::temp_dir().join(format!("slimevr-native-{}-{unique}", std::process::id()));
+            let path = std::env::temp_dir()
+                .join(format!("slimevr-native-{}-{unique}", std::process::id()));
             fs::create_dir(&path).unwrap();
             Self(path)
         }
@@ -3419,52 +3816,66 @@ mod tests {
         use slimevr_host::{HostOptions, RunningServer};
         let directory = TestConfigDir::new();
         let server = RunningServer::start(HostOptions {
-            config_dir: directory.0.clone(), udp_tracker_port: 0, solarxr_ws_port: None,
-            enable_desktop_ipc: false, enable_hid: false, auto_allow_unknown_udp: false,
-            enable_oscquery: false, bind_loopback_only: true,
-        }).unwrap();
+            config_dir: directory.0.clone(),
+            udp_tracker_port: 0,
+            solarxr_ws_port: None,
+            enable_desktop_ipc: false,
+            enable_hid: false,
+            auto_allow_unknown_udp: false,
+            enable_oscquery: false,
+            bind_loopback_only: true,
+        })
+        .unwrap();
         let ingress = server.mint_ingress(slimevr_domain::TransportOrigin::HidV3);
         let session_id = ingress.open_session().unwrap();
-        ingress.push_lifecycle(slimevr_domain::IngressEvent::DongleAttached {
-            session: session_id,
-            dongle: slimevr_domain::DongleId("rx1".into()),
-            meta: DongleHardwareMeta {
-                firmware: "1.0.0".into(), firmware_date_unix: Some(951_782_400),
-                protocol_version: Some(3),
-                board_type: Some(24),
-                hardware_revision: Some("rev-b".into()),
-                model: Some("Fox".into()), manufacturer: Some("SlimeVR".into()),
-            },
-        }).unwrap();
-        ingress.push_lifecycle(slimevr_domain::IngressEvent::TrackerRegistered {
-            channel: slimevr_domain::LiveChannel {
+        ingress
+            .push_lifecycle(slimevr_domain::IngressEvent::DongleAttached {
                 session: session_id,
-                channel: slimevr_domain::ChannelIndex(0),
-            },
-            identity: slimevr_domain::TrackerIdentity::Persistent(
-                slimevr_domain::HardwareTrackerId::HidRadioV3 {
-                    hardware_id: [0, 1, 2, 3, 4, 5, 6, 7],
+                dongle: slimevr_domain::DongleId("rx1".into()),
+                meta: DongleHardwareMeta {
+                    firmware: "1.0.0".into(),
+                    firmware_date_unix: Some(951_782_400),
+                    protocol_version: Some(3),
+                    board_type: Some(24),
+                    hardware_revision: Some("rev-b".into()),
+                    model: Some("Fox".into()),
+                    manufacturer: Some("SlimeVR".into()),
                 },
-            ),
-            meta: slimevr_domain::TrackerHardwareMeta {
-                imu_type: 16,
-                board_type: 24,
-                mcu_type: 9,
-                firmware: "1.0.0".into(),
-                firmware_date: Some("2026-11-27".into()),
-                protocol_version: Some(3),
-                custom_board: None,
-                manufacturer: Some("SlimeNRF".into()),
-                model: Some("SlimeNRF Tracker".into()),
-                intended_role: None,
-                intended_bone_offset: None,
-                reliable_reference: false,
-                has_mag: true,
-                mag_enabled: false,
-            },
-        }).unwrap();
+            })
+            .unwrap();
+        ingress
+            .push_lifecycle(slimevr_domain::IngressEvent::TrackerRegistered {
+                channel: slimevr_domain::LiveChannel {
+                    session: session_id,
+                    channel: slimevr_domain::ChannelIndex(0),
+                },
+                identity: slimevr_domain::TrackerIdentity::Persistent(
+                    slimevr_domain::HardwareTrackerId::HidRadioV3 {
+                        hardware_id: [0, 1, 2, 3, 4, 5, 6, 7],
+                    },
+                ),
+                meta: slimevr_domain::TrackerHardwareMeta {
+                    imu_type: 16,
+                    board_type: 24,
+                    mcu_type: 9,
+                    firmware: "1.0.0".into(),
+                    firmware_date: Some("2026-11-27".into()),
+                    protocol_version: Some(3),
+                    custom_board: None,
+                    manufacturer: Some("SlimeNRF".into()),
+                    model: Some("SlimeNRF Tracker".into()),
+                    intended_role: None,
+                    intended_bone_offset: None,
+                    reliable_reference: false,
+                    has_mag: true,
+                    mag_enabled: false,
+                },
+            })
+            .unwrap();
         let mut session = SlimeEngineSession::with_bridge(
-            EngineBridge::new(server.handle()), None, ConfigStore::new(&directory.0),
+            EngineBridge::new(server.handle()),
+            None,
+            ConfigStore::new(&directory.0),
         );
         let deadline = Instant::now() + Duration::from_secs(1);
         loop {
@@ -3473,50 +3884,111 @@ mod tests {
                 assert_eq!(metadata["dongles"]["rx1"]["firmwareVersion"], "1.0.0");
                 break;
             }
-            assert!(Instant::now() < deadline, "unsaved hardware not published: {metadata}");
+            assert!(
+                Instant::now() < deadline,
+                "unsaved hardware not published: {metadata}"
+            );
             std::thread::sleep(Duration::from_millis(2));
         }
-        assert_eq!(session.get_engine_settings()["profiles"], json!({ "user":["default"], "settings":["default"] }));
-        let update = session.set_engine_setting("smoothingStrength".into(), json!(0.75)).unwrap();
+        assert_eq!(
+            session.get_engine_settings()["profiles"],
+            json!({ "user":["default"], "settings":["default"] })
+        );
+        let update = session
+            .set_engine_setting("smoothingStrength".into(), json!(0.75))
+            .unwrap();
         assert_eq!(update["values"]["smoothingStrength"], json!(0.75));
-        assert!(session.set_engine_setting("floorClip".into(), json!("yes")).is_err());
+        assert!(
+            session
+                .set_engine_setting("floorClip".into(), json!("yes"))
+                .is_err()
+        );
         for kind in ["settings", "user"] {
-            let created = session.create_profile(kind.into(), "studio".into()).unwrap();
+            let created = session
+                .create_profile(kind.into(), "studio".into())
+                .unwrap();
             assert_eq!(created["profiles"][kind], json!(["default", "studio"]));
-            assert!(session.create_profile(kind.into(), "studio".into()).is_err());
-            assert!(session.delete_profile(kind.into(), "default".into()).is_err());
-            let deleted = session.delete_profile(kind.into(), "studio".into()).unwrap();
+            assert!(
+                session
+                    .create_profile(kind.into(), "studio".into())
+                    .is_err()
+            );
+            assert!(
+                session
+                    .delete_profile(kind.into(), "default".into())
+                    .is_err()
+            );
+            let deleted = session
+                .delete_profile(kind.into(), "studio".into())
+                .unwrap();
             assert_eq!(deleted["profiles"][kind], json!(["default"]));
         }
-        assert_eq!(session.set_checklist_muted(7, true).unwrap()["mutedChecklist"], json!([7]));
-        assert_eq!(session.set_checklist_muted(7, false).unwrap()["mutedChecklist"], json!([]));
+        assert_eq!(
+            session.set_checklist_muted(7, true).unwrap()["mutedChecklist"],
+            json!([7])
+        );
+        assert_eq!(
+            session.set_checklist_muted(7, false).unwrap()["mutedChecklist"],
+            json!([])
+        );
         session.set_checklist_muted(15, true).unwrap();
         assert!(session.set_checklist_muted(0, true).is_err());
         session.allow_wifi_discovery(None, 5).unwrap();
-        assert!(session.rename_tracker("missing".into(), Some("Bad".into())).is_err());
-        session.rename_tracker("hid:0001020304050607".into(), Some("Foot".into())).unwrap();
-        session.rename_tracker("hid:0001020304050607".into(), None).unwrap();
-        assert_eq!(session.get_device_metadata()["trackers"]["hid:0001020304050607"]["customName"], JsonValue::Null);
-        session.rename_tracker("hid:0001020304050607".into(), Some(" Foot ".into())).unwrap();
-        session.rename_dongle("rx1".into(), Some("Desk".into())).unwrap();
-        session.set_tracker_magnetometer("hid:0001020304050607".into(), false).unwrap();
+        assert!(
+            session
+                .rename_tracker("missing".into(), Some("Bad".into()))
+                .is_err()
+        );
+        session
+            .rename_tracker("hid:0001020304050607".into(), Some("Foot".into()))
+            .unwrap();
+        session
+            .rename_tracker("hid:0001020304050607".into(), None)
+            .unwrap();
+        assert_eq!(
+            session.get_device_metadata()["trackers"]["hid:0001020304050607"]["customName"],
+            JsonValue::Null
+        );
+        session
+            .rename_tracker("hid:0001020304050607".into(), Some(" Foot ".into()))
+            .unwrap();
+        session
+            .rename_dongle("rx1".into(), Some("Desk".into()))
+            .unwrap();
+        session
+            .set_tracker_magnetometer("hid:0001020304050607".into(), false)
+            .unwrap();
 
         let drv_ingress = server.mint_ingress(slimevr_domain::TransportOrigin::Driver);
         let drv_session = drv_ingress.open_session().unwrap();
-        drv_ingress.push_lifecycle(slimevr_domain::IngressEvent::TrackerRegistered {
-            channel: slimevr_domain::LiveChannel { session: drv_session, channel: slimevr_domain::ChannelIndex(0) },
-            identity: slimevr_domain::TrackerIdentity::Persistent(
-                slimevr_domain::HardwareTrackerId::Driver { hardware_id: "hmd-1".into() },
-            ),
-            meta: slimevr_domain::TrackerHardwareMeta {
-                intended_role: Some(slimevr_domain::Bone::Head),
-                intended_bone_offset: Some([0.0, 0.0, 0.1]),
-                reliable_reference: true,
-                ..Default::default()
-            },
-        }).unwrap();
+        drv_ingress
+            .push_lifecycle(slimevr_domain::IngressEvent::TrackerRegistered {
+                channel: slimevr_domain::LiveChannel {
+                    session: drv_session,
+                    channel: slimevr_domain::ChannelIndex(0),
+                },
+                identity: slimevr_domain::TrackerIdentity::Persistent(
+                    slimevr_domain::HardwareTrackerId::Driver {
+                        hardware_id: "hmd-1".into(),
+                    },
+                ),
+                meta: slimevr_domain::TrackerHardwareMeta {
+                    intended_role: Some(slimevr_domain::Bone::Head),
+                    intended_bone_offset: Some([0.0, 0.0, 0.1]),
+                    reliable_reference: true,
+                    ..Default::default()
+                },
+            })
+            .unwrap();
         let hmd_row = loop {
-            if let Some(row) = server.handle().overview_snapshot().trackers.iter().find(|r| r.assigned_bone == Some(slimevr_domain::Bone::Head)).cloned() {
+            if let Some(row) = server
+                .handle()
+                .overview_snapshot()
+                .trackers
+                .iter()
+                .find(|r| r.assigned_bone == Some(slimevr_domain::Bone::Head))
+                .cloned()
+            {
                 break row;
             }
             std::thread::sleep(Duration::from_millis(5));
@@ -3526,7 +3998,17 @@ mod tests {
             session.get_device_metadata()["trackers"]["driver:hmd-1"]["boneOffsets"]["Head"],
             json!({ "x": 0.0_f32, "y": 0.0_f32, "z": 0.1_f32 })
         );
-        session.set_tracker_bone_offset(hmd_row.key.slot, hmd_row.key.generation.get() as u32, epoch, "Head".into(), 0.01, -0.02, 0.12).unwrap();
+        session
+            .set_tracker_bone_offset(
+                hmd_row.key.slot,
+                hmd_row.key.generation.get() as u32,
+                epoch,
+                "Head".into(),
+                0.01,
+                -0.02,
+                0.12,
+            )
+            .unwrap();
 
         let metadata = session.get_device_metadata();
         assert_eq!(metadata["dongles"]["rx1"]["customName"], "Desk");
@@ -3544,19 +4026,45 @@ mod tests {
         assert_eq!(tracker["firmwareVersion"], "1.0.0");
         assert_eq!(tracker["firmwareDate"], "2026-11-27");
         assert_eq!(tracker["protocolVersion"], 3);
-        assert_eq!(metadata["trackers"]["hid:0001020304050607"]["allowMag"], false);
-        assert!((metadata["trackers"]["driver:hmd-1"]["boneOffsets"]["Head"]["z"].as_f64().unwrap() - 0.12).abs() < 1e-6);
+        assert_eq!(
+            metadata["trackers"]["hid:0001020304050607"]["allowMag"],
+            false
+        );
+        assert!(
+            (metadata["trackers"]["driver:hmd-1"]["boneOffsets"]["Head"]["z"]
+                .as_f64()
+                .unwrap()
+                - 0.12)
+                .abs()
+                < 1e-6
+        );
         server.shutdown().unwrap();
         let restored = directory.session();
         let saved = restored.get_device_metadata();
         assert_eq!(saved["dongles"]["rx1"]["customName"], "Desk");
-        assert_eq!(saved["trackers"]["hid:0001020304050607"]["customName"], "Foot");
+        assert_eq!(
+            saved["trackers"]["hid:0001020304050607"]["customName"],
+            "Foot"
+        );
         assert_eq!(saved["trackers"]["hid:0001020304050607"]["allowMag"], false);
-        assert!((saved["trackers"]["driver:hmd-1"]["boneOffsets"]["Head"]["z"].as_f64().unwrap() - 0.12).abs() < 1e-6);
+        assert!(
+            (saved["trackers"]["driver:hmd-1"]["boneOffsets"]["Head"]["z"]
+                .as_f64()
+                .unwrap()
+                - 0.12)
+                .abs()
+                < 1e-6
+        );
         assert!(saved["trackers"]["hid:0001020304050607"]["board"].is_null());
         assert!(restored.allow_wifi_discovery(None, 5).is_err());
-        assert_eq!(restored.get_engine_settings()["mutedChecklist"], json!([15]));
-        assert_eq!(restored.get_engine_settings()["values"]["smoothingStrength"], json!(0.75));
+        assert_eq!(
+            restored.get_engine_settings()["mutedChecklist"],
+            json!([15])
+        );
+        assert_eq!(
+            restored.get_engine_settings()["values"]["smoothingStrength"],
+            json!(0.75)
+        );
     }
 
     #[test]
@@ -3587,7 +4095,11 @@ mod tests {
 
         // Keybind update
         let updated = session
-            .set_keybind("YAW_RESET".into(), vec!["CTRL".into(), "SHIFT".into(), "Y".into()], 250)
+            .set_keybind(
+                "YAW_RESET".into(),
+                vec!["CTRL".into(), "SHIFT".into(), "Y".into()],
+                250,
+            )
             .unwrap();
         let yaw = updated["shortcuts"]
             .as_array()
@@ -3599,7 +4111,9 @@ mod tests {
         assert_eq!(yaw["delayMs"], json!(250));
 
         // Manual routing update
-        session.set_engine_setting("automaticRouting".into(), json!(false)).unwrap();
+        session
+            .set_engine_setting("automaticRouting".into(), json!(false))
+            .unwrap();
         let routed = session
             .set_bone_routing(vec!["Hip".into()], "vrchat".into(), true, 0)
             .unwrap();
@@ -3621,7 +4135,9 @@ mod tests {
             .set_bone_proportions(json!({ "NECK": 0.12 }), false, 0)
             .unwrap();
         assert_eq!(edited["customProportions"], json!(true));
-        let export_path = session.export_proportions(r#"{"version":1}"#.into()).unwrap();
+        let export_path = session
+            .export_proportions(r#"{"version":1}"#.into())
+            .unwrap();
         assert!(std::path::Path::new(&export_path).is_file());
 
         // Stay Aligned toggle
@@ -3653,7 +4169,10 @@ mod tests {
         // Appending a new line after clear_logs() surfaces only the newly appended line.
         {
             use std::io::Write;
-            let mut f = fs::OpenOptions::new().append(true).open(&ext_driver).unwrap();
+            let mut f = fs::OpenOptions::new()
+                .append(true)
+                .open(&ext_driver)
+                .unwrap();
             f.write_all(b"[2026-11-28 12:00:05] [INFO] driver post-clear line\n")
                 .unwrap();
         }
@@ -3668,7 +4187,10 @@ mod tests {
         // Error reporting consent + VMC / OSCQuery status exposure
         let initial_settings = session.get_engine_settings();
         assert_eq!(initial_settings["errorReportingConfigured"], json!(false));
-        assert_eq!(initial_settings["values"]["errorReportingConsent"], json!(false));
+        assert_eq!(
+            initial_settings["values"]["errorReportingConsent"],
+            json!(false)
+        );
         assert!(initial_settings["vmcStatus"].is_object());
         assert!(initial_settings["vrcOscStatus"]["discoveredTargets"].is_array());
         let consented = session
@@ -3700,11 +4222,17 @@ mod tests {
             json!(false)
         );
         session.set_theme_id("fox".into());
-        session.set_preference("themeId".into(), json!("fox")).unwrap();
+        session
+            .set_preference("themeId".into(), json!("fox"))
+            .unwrap();
         session.set_locale("zh-Hans".into());
-        session.set_preference("locale".into(), json!("zh_CN.UTF-8")).unwrap();
+        session
+            .set_preference("locale".into(), json!("zh_CN.UTF-8"))
+            .unwrap();
         session.set_fast_mode(true);
-        session.set_preference("fastMode".into(), json!(true)).unwrap();
+        session
+            .set_preference("fastMode".into(), json!(true))
+            .unwrap();
         for (key, value) in [
             ("font", json!("system")),
             ("uiScalePercent", json!(115)),
@@ -3717,9 +4245,10 @@ mod tests {
             "font": "system", "uiScalePercent": 115, "setupWizardHandled": true,
         });
         assert_eq!(session.get_preferences(), expected);
-        let saved: JsonValue = serde_json::from_str(&fs::read_to_string(
-            directory.0.join("ui_preferences.json"),
-        ).unwrap()).unwrap();
+        let saved: JsonValue = serde_json::from_str(
+            &fs::read_to_string(directory.0.join("ui_preferences.json")).unwrap(),
+        )
+        .unwrap();
         assert_eq!(saved, expected);
 
         let restored = directory.session();
@@ -3760,16 +4289,27 @@ mod tests {
         );
 
         session.config = ConfigStore::new(directory.0.join("ui_preferences.json"));
-        assert!(session.set_preference("fastMode".into(), json!(true)).is_err());
+        assert!(
+            session
+                .set_preference("fastMode".into(), json!(true))
+                .is_err()
+        );
         assert_eq!(session.get_preferences(), previous);
         assert!(!session.ui.borrow().fast_mode);
-        assert_eq!(session.overview.borrow().bridge.rate(), OverviewRate::Normal);
+        assert_eq!(
+            session.overview.borrow().bridge.rate(),
+            OverviewRate::Normal
+        );
 
         // Failed GUI reset must not clear in-memory preferences before disk write succeeds,
         // so a subsequent unrelated preference save preserves other keys.
-        session.set_preference("themeId".into(), json!("fox")).unwrap_err();
+        session
+            .set_preference("themeId".into(), json!("fox"))
+            .unwrap_err();
         session.config = ConfigStore::new(&directory.0);
-        session.set_preference("themeId".into(), json!("fox")).unwrap();
+        session
+            .set_preference("themeId".into(), json!("fox"))
+            .unwrap();
         assert!(session.get_preferences()["homeLayout"] == json!("table"));
 
         session.config = ConfigStore::new(directory.0.join("ui_preferences.json"));
@@ -3778,7 +4318,9 @@ mod tests {
         assert_eq!(session.get_preferences()["homeLayout"], json!("table"));
 
         session.config = ConfigStore::new(&directory.0);
-        session.set_preference("fastMode".into(), json!(true)).unwrap();
+        session
+            .set_preference("fastMode".into(), json!(true))
+            .unwrap();
         let persisted: JsonValue = serde_json::from_str(
             &fs::read_to_string(directory.0.join("ui_preferences.json")).unwrap(),
         )
@@ -3805,18 +4347,26 @@ mod tests {
             ("C.UTF-8", None),
             ("unknown", None),
         ] {
-            assert_eq!(supported_locale(requested, &available), expected, "{requested}");
+            assert_eq!(
+                supported_locale(requested, &available),
+                expected,
+                "{requested}"
+            );
         }
     }
 
     #[test]
     fn serializes_all_command_receipts() {
         assert_eq!(
-            receipt_json(CommandReceipt::Applied { accepted_rev: Revision(8) }),
+            receipt_json(CommandReceipt::Applied {
+                accepted_rev: Revision(8)
+            }),
             json!({ "kind": "Applied", "acceptedRev": 8 }),
         );
         assert_eq!(
-            receipt_json(CommandReceipt::Unchanged { current_rev: Revision(9) }),
+            receipt_json(CommandReceipt::Unchanged {
+                current_rev: Revision(9)
+            }),
             json!({ "kind": "Unchanged", "currentRev": 9 }),
         );
         assert_eq!(
@@ -3858,8 +4408,12 @@ mod tests {
     fn reset_settings_all_does_not_clear_gui_preferences_when_server_reset_fails() {
         let directory = TestConfigDir::new();
         let mut session = directory.session();
-        session.set_preference("themeId".into(), json!("fox")).unwrap();
-        session.set_preference("fastMode".into(), json!(true)).unwrap();
+        session
+            .set_preference("themeId".into(), json!("fox"))
+            .unwrap();
+        session
+            .set_preference("fastMode".into(), json!(true))
+            .unwrap();
 
         assert!(session.reset_settings("all".into()).is_err());
         assert_eq!(session.get_preferences()["themeId"], json!("fox"));
@@ -3893,10 +4447,18 @@ mod tests {
         let start = Instant::now();
         assert_eq!(bridge.poll_now(start), 1);
 
-        engine.submit(Command::SetPauseTracking(true)).unwrap().wait_blocking().unwrap();
+        engine
+            .submit(Command::SetPauseTracking(true))
+            .unwrap()
+            .wait_blocking()
+            .unwrap();
         assert_eq!(bridge.poll_now(start + Duration::from_millis(200)), 1);
 
-        engine.submit(Command::SetPauseTracking(false)).unwrap().wait_blocking().unwrap();
+        engine
+            .submit(Command::SetPauseTracking(false))
+            .unwrap()
+            .wait_blocking()
+            .unwrap();
         assert_eq!(bridge.poll_now(start + Duration::from_millis(400)), 1);
 
         let events = delivered.lock().unwrap();

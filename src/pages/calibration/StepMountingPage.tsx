@@ -4,7 +4,7 @@ import { Button, Card, Dialog, Progress } from "../../ui";
 import { CalibrationError, CalibrationLayout, createCalibrationAction, goBack, goNext, MountingPreparation, mountingBlocker, type CalibrationPageProps, type MountingAvailability } from "./CalibrationLayout";
 
 export interface StepMountingState {
-  readonly status: "None" | "WaitingForMovement" | "Recording" | "Processing" | "Done" | "Canceled"
+  readonly status: "None" | "WaitingForMovement" | "Recording" | "NeedMoreMovement" | "Processing" | "Done" | "Canceled"
     | "ErrorNoData" | "ErrorThresholdExceeded" | "ErrorTimeout";
   /** Stable across updates in one run and distinct for the next run. */
   readonly attemptId?: number;
@@ -21,6 +21,7 @@ export interface StepMountingPageProps extends CalibrationPageProps {
 const statusText = {
   WaitingForMovement: "step_mounting-instructions-WAITING_FOR_MOVEMENT",
   Recording: "step_mounting-instructions-RECORDING",
+  NeedMoreMovement: "step_mounting-instructions-NEED_MORE_MOVEMENT",
   Processing: "step_mounting-instructions-PROCESSING",
   Done: "onboarding-automatic_mounting-done-title",
   ErrorNoData: "step_mounting-status-ERROR_NO_DATA",
@@ -28,10 +29,10 @@ const statusText = {
   ErrorTimeout: "step_mounting-status-ERROR_TIMEOUT",
 } as const;
 
-const progressByStatus = { WaitingForMovement: 0, Recording: 100 / 3, Processing: 200 / 3, Done: 100 } as const;
+const progressByStatus = { WaitingForMovement: 0, Recording: 100 / 3, NeedMoreMovement: 50, Processing: 200 / 3, Done: 100 } as const;
 
 function isRunning(status: StepMountingState["status"] | undefined) {
-  return status === "WaitingForMovement" || status === "Recording" || status === "Processing";
+  return status === "WaitingForMovement" || status === "Recording" || status === "NeedMoreMovement" || status === "Processing";
 }
 
 function StepMountingProgress(props: { state: StepMountingState | (() => StepMountingState); t: Translate }) {

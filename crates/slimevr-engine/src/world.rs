@@ -300,7 +300,8 @@ impl PacketLossHistory {
     fn record(&mut self, at: MonoTime, received: u32, lost: u32) -> PacketLossSnapshot {
         self.cumulative_received = self.cumulative_received.saturating_add(received);
         self.cumulative_lost = self.cumulative_lost.saturating_add(lost);
-        self.samples.push_back(PacketLossSample { at, received, lost });
+        self.samples
+            .push_back(PacketLossSample { at, received, lost });
         while self.samples.len() > 1 {
             let expired = self
                 .samples
@@ -498,10 +499,7 @@ impl World {
                 &self.global.selected_settings_profile,
                 &self.settings_profiles,
             ),
-            user: sorted_profile_names(
-                &self.global.selected_user_profile,
-                &self.user_profiles,
-            ),
+            user: sorted_profile_names(&self.global.selected_user_profile, &self.user_profiles),
         }
     }
 
@@ -551,7 +549,9 @@ impl World {
     }
 
     pub(super) fn record_reset_feedback(&mut self, kind: ResetFeedbackKind) {
-        let seq = self.last_reset.map_or(1, |event| event.seq.saturating_add(1));
+        let seq = self
+            .last_reset
+            .map_or(1, |event| event.seq.saturating_add(1));
         self.last_reset = Some(ResetFeedbackEvent { seq, kind });
         self.changed();
     }
@@ -1352,10 +1352,16 @@ impl World {
             .map(|vector| vector.0)
             .filter(|axes| axes.iter().all(|axis| axis.is_finite()));
         let stay_aligned_locked = tracker.stay_aligned_locked();
-        let stay_aligned_yaw_deg = match yaw.filter(|_| self.stay_aligned_enabled && tracker.yaw_rate != 0.0) {
-            Some(deg) => tracker.status().is_present().then_some(if deg == 0.0 { 0.0 } else { deg }),
-            None => tracker.stay_aligned_yaw_deg(self.stay_aligned_enabled),
-        };
+        let stay_aligned_yaw_deg =
+            match yaw.filter(|_| self.stay_aligned_enabled && tracker.yaw_rate != 0.0) {
+                Some(deg) => {
+                    tracker
+                        .status()
+                        .is_present()
+                        .then_some(if deg == 0.0 { 0.0 } else { deg })
+                }
+                None => tracker.stay_aligned_yaw_deg(self.stay_aligned_enabled),
+            };
         let has_position = resolved_position.is_some();
         let bone = bone.filter(|_| status.active().is_some());
         let origin = tracker.origin;
@@ -1617,8 +1623,8 @@ impl World {
             .fold(0u32, |bits, step| bits | step.step.bit());
         let mut pending_bits = report.pending_bits();
         if self.host_checklist.desktop_steamvr_supported && self.settings.driver_enabled() {
-            enabled_bits |=
-                crate::CHECKLIST_STEAMVR_DISCONNECTED_BIT | crate::CHECKLIST_STANDABLE_INSTALLED_BIT;
+            enabled_bits |= crate::CHECKLIST_STEAMVR_DISCONNECTED_BIT
+                | crate::CHECKLIST_STANDABLE_INSTALLED_BIT;
             if !driver_connected && !self.settings.checklist_step_muted("STEAMVR_DISCONNECTED") {
                 pending_bits |= crate::CHECKLIST_STEAMVR_DISCONNECTED_BIT;
             }
@@ -1678,7 +1684,9 @@ impl World {
             let observation = HeightObservation { position, rotation };
             if bone == Bone::Head {
                 self.height.observe_head(sample.captured_at.0, observation);
-                self.resets.step_mounting.observe_head(position);
+                self.resets
+                    .step_mounting
+                    .observe_head(sample.captured_at.0, position);
             } else if matches!(bone, Bone::LeftHand | Bone::RightHand) {
                 self.height
                     .observe_controller(sample.captured_at.0, observation);
@@ -1748,7 +1756,11 @@ fn opt_i8_changed(old: Option<i8>, new: Option<i8>, eps: i8) -> bool {
 }
 
 #[inline]
-fn opt_array_changed<const N: usize>(old: Option<[f32; N]>, new: Option<[f32; N]>, eps: f32) -> bool {
+fn opt_array_changed<const N: usize>(
+    old: Option<[f32; N]>,
+    new: Option<[f32; N]>,
+    eps: f32,
+) -> bool {
     match (old, new) {
         (None, None) => false,
         (Some(a), Some(b)) => a

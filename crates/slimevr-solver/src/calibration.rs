@@ -1,7 +1,8 @@
+use std::collections::VecDeque;
 use std::time::Duration;
 
 use slimevr_domain::{
-    BONE_COUNT, Bone, BoneSpace, Metres, MonoTime, Point, Rotation, Vector, WorldSpace,
+    BONE_COUNT, Bone, BoneRegion, BoneSpace, Metres, MonoTime, Point, Rotation, Vector, WorldSpace,
 };
 
 /// One position/orientation pair from the headset or lowest positional controller.
@@ -169,6 +170,7 @@ pub enum StepMountingStatus {
     None,
     WaitingForMovement,
     Recording,
+    NeedMoreMovement,
     Processing,
     Done,
     ErrorNoData,
@@ -332,15 +334,177 @@ impl Movement {
     }
 }
 
+const PRE_ROLL: Duration = Duration::from_millis(600);
+const WAIT_TIMEOUT: Duration = Duration::from_secs(10);
+const RECORD_TIMEOUT: Duration = Duration::from_secs(12);
+const MIN_SEGMENT_DURATION: Duration = Duration::from_secs(1);
+const REST_SETTLE_DURATION: Duration = Duration::from_millis(400);
+const HEAD_VEL_HALF_WINDOW: Duration = Duration::from_millis(60);
+const START_MOTION_THRESHOLD: f32 = 0.4;
+const END_MOTION_THRESHOLD: f32 = 0.3;
+const MIN_HEAD_PATH_METRES: f32 = 0.40;
+const MAX_SEGMENT_ERROR_METRES: f32 = 0.40;
+const TORSO_MIN_CORRELATION: f32 = 0.72;
+const TORSO_MIN_SCALE: f32 = 0.45;
+const TORSO_MAX_SCALE: f32 = 1.85;
+const LIMB_VELOCITY_PREFER_CORRELATION: f32 = 0.55;
+const LIMB_MIN_CORRELATION: f32 = 0.45;
+const LIMB_FALLBACK_ERROR_METRES: f32 = 0.35;
+const ENERGY_EPS: f32 = 1e-5;
+
+#[derive(Debug, Clone, Copy)]
+struct HeadSample {
+    at: MonoTime,
+    position: Point<WorldSpace>,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct AccumulatedBone {
+    vel_cos: f32,
+    vel_sin: f32,
+    vel_head_energy: f32,
+    vel_tracker_energy: f32,
+    disp_cos: f32,
+    disp_sin: f32,
+    disp_head_len_sum: f32,
+    max_segment_error_metres: f32,
+    last_tracker_offset: Vector<WorldSpace>,
+    last_acceleration_bias: Vector<WorldSpace>,
+    segment_count: u32,
+}
+
+impl Default for AccumulatedBone {
+    fn default() -> Self {
+        Self {
+            vel_cos: 0.0,
+            vel_sin: 0.0,
+            vel_head_energy: 0.0,
+            vel_tracker_energy: 0.0,
+            disp_cos: 0.0,
+            disp_sin: 0.0,
+            disp_head_len_sum: 0.0,
+            max_segment_error_metres: 0.0,
+            last_tracker_offset: Vector::ZERO,
+            last_acceleration_bias: Vector::ZERO,
+            segment_count: 0,
+        }
+    }
+}
+
+fn is_torso_bone(bone: Bone) -> bool {
+    bone.region() == BoneRegion::Torso
+}
+
+fn trim_head_preroll(buf: &mut VecDeque<HeadSample>, now: MonoTime) {
+    while let Some(front) = buf.front() {
+        if now
+            .checked_since(front.at)
+            .is_some_and(|age| age > PRE_ROLL)
+        {
+            buf.pop_front();
+        } else {
+            break;
+        }
+    }
+}
+
+fn trim_accel_preroll(buf: &mut VecDeque<AccelerationSample>, now: MonoTime) {
+    while let Some(front) = buf.front() {
+        if now
+            .checked_since(front.at)
+            .is_some_and(|age| age > PRE_ROLL)
+        {
+            buf.pop_front();
+        } else {
+            break;
+        }
+    }
+}
+
+fn sample_head_at(samples: &[HeadSample], target: MonoTime) -> Option<Point<WorldSpace>> {
+    let first = samples.first()?;
+    let last = samples.last()?;
+    if target <= first.at {
+        return Some(first.position);
+    }
+    if target >= last.at {
+        return Some(last.position);
+    }
+    let idx = samples.partition_point(|s| s.at < target);
+    let hi = samples[idx];
+    if hi.at == target || idx == 0 {
+        return Some(hi.position);
+    }
+    let lo = samples[idx - 1];
+    let span = hi.at.checked_since(lo.at)?.as_secs_f32();
+    if span <= 0.0 {
+        return Some(hi.position);
+    }
+    let t = target.checked_since(lo.at)?.as_secs_f32() / span;
+    let delta = hi.position - lo.position;
+    Some(lo.position + delta.scale(t))
+}
+
+fn head_velocity_xz(samples: &[HeadSample], at: MonoTime) -> Option<(f32, f32)> {
+    let first = samples.first()?;
+    let last = samples.last()?;
+    let t0 =
+        MonoTime::from_elapsed(at.as_duration().saturating_sub(HEAD_VEL_HALF_WINDOW)).max(first.at);
+    let t1 = MonoTime::from_elapsed(at.as_duration() + HEAD_VEL_HALF_WINDOW).min(last.at);
+    let span = t1.checked_since(t0)?.as_secs_f32();
+    if span <= 1e-4 {
+        return None;
+    }
+    let p0 = sample_head_at(samples, t0)?;
+    let p1 = sample_head_at(samples, t1)?;
+    let delta = (p1 - p0).project_xz();
+    Some((delta.0[0] / span, delta.0[2] / span))
+}
+
+fn segment_head_path_xz(samples: &[HeadSample]) -> f32 {
+    let Some(first) = samples.first() else {
+        return 0.0;
+    };
+    let Some(last) = samples.last() else {
+        return 0.0;
+    };
+    if samples.len() < 6 {
+        return (last.position - first.position).project_xz().length();
+    }
+    // Sample every 120 ms to measure real horizontal travel without optical jitter inflation.
+    let step = Duration::from_millis(120);
+    let mut path = 0.0_f32;
+    let mut prev_t = first.at;
+    let mut prev_p = first.position;
+    loop {
+        let next_t = MonoTime::from_elapsed(prev_t.as_duration() + step).min(last.at);
+        if let Some(next_p) = sample_head_at(samples, next_t) {
+            path += (next_p - prev_p).project_xz().length();
+            prev_p = next_p;
+        }
+        if next_t >= last.at {
+            break;
+        }
+        prev_t = next_t;
+    }
+    path
+}
+
 /// Sans-I/O Step Mounting session with fixed per-bone storage.
 #[derive(Debug)]
 pub struct StepMounting {
     status: StepMountingStatus,
     phase_started: MonoTime,
+    recording_started: Option<MonoTime>,
+    segment_started: Option<MonoTime>,
+    rest_since: Option<MonoTime>,
     movement: [Option<Movement>; BONE_COUNT],
-    strides: [Option<Stride>; BONE_COUNT],
-    first_head: Option<Point<WorldSpace>>,
-    last_head: Option<Point<WorldSpace>>,
+    head_preroll: VecDeque<HeadSample>,
+    accel_preroll: [VecDeque<AccelerationSample>; BONE_COUNT],
+    head_samples: Vec<HeadSample>,
+    tracker_samples: [Vec<AccelerationSample>; BONE_COUNT],
+    accumulated: [AccumulatedBone; BONE_COUNT],
+    total_head_path_metres: f32,
     results: [Option<StepMountingResult>; BONE_COUNT],
 }
 
@@ -349,10 +513,16 @@ impl Default for StepMounting {
         Self {
             status: StepMountingStatus::None,
             phase_started: MonoTime::ZERO,
+            recording_started: None,
+            segment_started: None,
+            rest_since: None,
             movement: std::array::from_fn(|_| None),
-            strides: std::array::from_fn(|_| None),
-            first_head: None,
-            last_head: None,
+            head_preroll: VecDeque::new(),
+            accel_preroll: std::array::from_fn(|_| VecDeque::new()),
+            head_samples: Vec::new(),
+            tracker_samples: std::array::from_fn(|_| Vec::new()),
+            accumulated: [AccumulatedBone::default(); BONE_COUNT],
+            total_head_path_metres: 0.0,
             results: [None; BONE_COUNT],
         }
     }
@@ -373,11 +543,18 @@ impl StepMounting {
         *self = Self::default();
     }
 
-    /// Records headset displacement once movement has started.
-    pub fn observe_head(&mut self, position: Point<WorldSpace>) {
-        if self.status == StepMountingStatus::Recording {
-            self.first_head.get_or_insert(position);
-            self.last_head = Some(position);
+    /// Records timestamped headset position for pre-roll and active step segments.
+    pub fn observe_head(&mut self, at: MonoTime, position: Point<WorldSpace>) {
+        let sample = HeadSample { at, position };
+        match self.status {
+            StepMountingStatus::WaitingForMovement | StepMountingStatus::NeedMoreMovement => {
+                self.head_preroll.push_back(sample);
+                trim_head_preroll(&mut self.head_preroll, at);
+            }
+            StepMountingStatus::Recording => {
+                self.head_samples.push(sample);
+            }
+            _ => {}
         }
     }
 
@@ -386,45 +563,99 @@ impl StepMounting {
         let index = bone.index();
         if matches!(
             self.status,
-            StepMountingStatus::WaitingForMovement | StepMountingStatus::Recording
+            StepMountingStatus::WaitingForMovement
+                | StepMountingStatus::Recording
+                | StepMountingStatus::NeedMoreMovement
         ) {
             self.movement[index]
                 .get_or_insert_with(|| Movement::new(sample.at))
                 .observe(sample);
-            // Include the event bringing the recording to rest, not any event after processing.
-            if self.status == StepMountingStatus::Recording {
-                self.strides[index]
-                    .get_or_insert_with(|| Stride::new(sample.at))
-                    .record(sample);
+            match self.status {
+                StepMountingStatus::WaitingForMovement | StepMountingStatus::NeedMoreMovement => {
+                    self.accel_preroll[index].push_back(sample);
+                    trim_accel_preroll(&mut self.accel_preroll[index], sample.at);
+                }
+                StepMountingStatus::Recording => {
+                    self.tracker_samples[index].push(sample);
+                }
+                _ => {}
             }
             self.advance(sample.at);
-            if self.status == StepMountingStatus::Recording && self.strides[index].is_none() {
-                self.strides[index] = Some(Stride::new(sample.at));
-            }
         }
     }
 
-    /// Advances the current phase and evaluates the fit once recording ends.
+    fn begin_segment(&mut self, at: MonoTime) {
+        self.status = StepMountingStatus::Recording;
+        self.phase_started = at;
+        self.recording_started.get_or_insert(at);
+        self.segment_started = Some(at);
+        self.rest_since = None;
+
+        self.head_samples.clear();
+        self.head_samples.extend(self.head_preroll.drain(..));
+        for (dst, src) in self
+            .tracker_samples
+            .iter_mut()
+            .zip(self.accel_preroll.iter_mut())
+        {
+            dst.clear();
+            dst.extend(src.drain(..));
+        }
+    }
+
+    /// Advances the current phase and evaluates the fit once a step settles.
     pub fn advance(&mut self, at: MonoTime) {
         use StepMountingStatus::*;
-        let elapsed = at.checked_since(self.phase_started).unwrap_or_default();
         match self.status {
             WaitingForMovement => {
-                if elapsed >= Duration::from_secs(10) {
+                let elapsed = at.checked_since(self.phase_started).unwrap_or_default();
+                if elapsed >= WAIT_TIMEOUT {
                     self.status = ErrorTimeout;
-                } else if self.motion() >= 0.4 {
-                    self.status = Recording;
-                    self.phase_started = at;
+                } else if self.motion() >= START_MOTION_THRESHOLD {
+                    self.begin_segment(at);
+                }
+            }
+            NeedMoreMovement => {
+                let total_elapsed = self
+                    .recording_started
+                    .and_then(|start| at.checked_since(start))
+                    .unwrap_or_default();
+                if total_elapsed >= RECORD_TIMEOUT {
+                    self.finalize_on_timeout();
+                } else if self.motion() >= START_MOTION_THRESHOLD {
+                    self.begin_segment(at);
                 }
             }
             Recording => {
-                if elapsed >= Duration::from_secs(8) {
-                    self.status = ErrorTimeout;
-                } else if elapsed >= Duration::from_secs(3) && self.motion() < 0.3 {
+                let total_elapsed = self
+                    .recording_started
+                    .and_then(|start| at.checked_since(start))
+                    .unwrap_or_default();
+                let seg_elapsed = self
+                    .segment_started
+                    .and_then(|start| at.checked_since(start))
+                    .unwrap_or_default();
+
+                if self.motion() < END_MOTION_THRESHOLD {
+                    self.rest_since.get_or_insert(at);
+                } else {
+                    self.rest_since = Option::None;
+                }
+
+                let settled = seg_elapsed >= MIN_SEGMENT_DURATION
+                    && self
+                        .rest_since
+                        .and_then(|rest| at.checked_since(rest))
+                        .is_some_and(|dur| dur >= REST_SETTLE_DURATION);
+
+                if settled {
                     self.status = Processing;
+                    self.evaluate_segment(false);
+                } else if total_elapsed >= RECORD_TIMEOUT {
+                    self.finalize_on_timeout();
                 }
             }
-            Processing => self.finish(),
+            Processing => self.evaluate_segment(false),
             _ => {}
         }
     }
@@ -437,29 +668,205 @@ impl StepMounting {
             .fold(0.0, f32::max)
     }
 
-    fn finish(&mut self) {
+    fn accumulate_active_segment(&mut self) -> bool {
+        let (Some(first_head), Some(last_head)) =
+            (self.head_samples.first(), self.head_samples.last())
+        else {
+            return false;
+        };
+        let head_disp = last_head.position - first_head.position;
+        let head_disp_xz = head_disp.project_xz();
+        let head_disp_len = head_disp_xz.length();
+        let dense_head = self.head_samples.len() >= 6;
+        self.total_head_path_metres += segment_head_path_xz(&self.head_samples);
+
+        let mut any_bone = false;
+        for (index, samples) in self.tracker_samples.iter().enumerate() {
+            let (Some(first), Some(last)) = (samples.first(), samples.last()) else {
+                continue;
+            };
+            let Some(duration) = last.at.checked_since(first.at).map(|d| d.as_secs_f32()) else {
+                continue;
+            };
+            if duration <= 0.0 {
+                continue;
+            }
+
+            // Pass 1: integrate raw acceleration to estimate constant bias via zero-velocity end.
+            let mut raw_vel = Vector::ZERO;
+            let mut prev_t = first.at;
+            for sample in samples.iter().skip(1) {
+                let Some(dt) = sample.at.checked_since(prev_t).map(|d| d.as_secs_f32()) else {
+                    continue;
+                };
+                prev_t = sample.at;
+                raw_vel = raw_vel + sample.acceleration.scale(dt);
+            }
+            let bias = raw_vel.scale(duration.recip());
+
+            // Pass 2: integrate unbiased acceleration for velocity trajectory and displacement.
+            let mut vel = Vector::ZERO;
+            let mut offset = Vector::ZERO;
+            let mut prev_t = first.at;
+            let acc = &mut self.accumulated[index];
+            for sample in samples.iter().skip(1) {
+                let Some(dt) = sample.at.checked_since(prev_t).map(|d| d.as_secs_f32()) else {
+                    continue;
+                };
+                prev_t = sample.at;
+                if dt <= 0.0 {
+                    continue;
+                }
+                let a = sample.acceleration - bias;
+                let v_mid = vel + a.scale(0.5 * dt);
+                offset = offset + vel.scale(dt) + a.scale(0.5 * dt * dt);
+                vel = vel + a.scale(dt);
+
+                if dense_head
+                    && let Some((vh_x, vh_z)) = head_velocity_xz(&self.head_samples, sample.at)
+                {
+                    let vt_x = v_mid.0[0];
+                    let vt_z = v_mid.0[2];
+                    acc.vel_cos += dt * (vh_x * vt_x + vh_z * vt_z);
+                    acc.vel_sin += dt * (vh_z * vt_x - vh_x * vt_z);
+                    acc.vel_head_energy += dt * (vh_x * vh_x + vh_z * vh_z);
+                    acc.vel_tracker_energy += dt * (vt_x * vt_x + vt_z * vt_z);
+                }
+            }
+
+            let tracker_xz = offset.project_xz();
+            let seg_error = (tracker_xz.length() - head_disp_len).abs();
+            acc.disp_cos +=
+                head_disp_xz.0[0] * tracker_xz.0[0] + head_disp_xz.0[2] * tracker_xz.0[2];
+            acc.disp_sin +=
+                head_disp_xz.0[2] * tracker_xz.0[0] - head_disp_xz.0[0] * tracker_xz.0[2];
+            acc.disp_head_len_sum += head_disp_len;
+            acc.max_segment_error_metres = acc.max_segment_error_metres.max(seg_error);
+            acc.last_tracker_offset = offset;
+            acc.last_acceleration_bias = bias;
+            acc.segment_count += 1;
+            any_bone = true;
+        }
+        any_bone
+    }
+
+    fn compute_candidates(&self) -> (bool, bool, [Option<StepMountingResult>; BONE_COUNT]) {
+        let mut results = [None; BONE_COUNT];
+        let mut any_bone = false;
+        let mut all_confident = true;
+
+        for (index, acc) in self.accumulated.iter().enumerate() {
+            if acc.segment_count == 0 {
+                continue;
+            }
+            let Some(bone) = Bone::ALL.get(index).copied() else {
+                continue;
+            };
+            any_bone = true;
+
+            let has_dense_vel =
+                acc.vel_head_energy > ENERGY_EPS && acc.vel_tracker_energy > ENERGY_EPS;
+            let rho = if has_dense_vel {
+                acc.vel_cos.hypot(acc.vel_sin)
+                    / (acc.vel_head_energy * acc.vel_tracker_energy).sqrt()
+            } else {
+                0.0
+            };
+            let scale = if has_dense_vel {
+                (acc.vel_tracker_energy / acc.vel_head_energy).sqrt()
+            } else {
+                1.0
+            };
+
+            let torso = is_torso_bone(bone);
+            let use_velocity = if torso {
+                has_dense_vel
+            } else {
+                has_dense_vel && rho >= LIMB_VELOCITY_PREFER_CORRELATION
+            };
+
+            let (c, s) = if use_velocity {
+                (acc.vel_cos, acc.vel_sin)
+            } else {
+                (acc.disp_cos, acc.disp_sin)
+            };
+
+            let heading_alignment = if c.hypot(s) <= ENERGY_EPS {
+                Rotation::IDENTITY
+            } else {
+                Rotation::from_euler_yxz(0.0, s.atan2(c), 0.0)
+            };
+
+            let path_ok = self.total_head_path_metres >= MIN_HEAD_PATH_METRES
+                || acc.disp_head_len_sum >= MIN_HEAD_PATH_METRES;
+            let error_ok = acc.max_segment_error_metres < MAX_SEGMENT_ERROR_METRES;
+            let vel_ok = if !has_dense_vel {
+                true
+            } else if torso {
+                rho >= TORSO_MIN_CORRELATION && (TORSO_MIN_SCALE..=TORSO_MAX_SCALE).contains(&scale)
+            } else {
+                rho >= LIMB_MIN_CORRELATION
+                    || acc.max_segment_error_metres < LIMB_FALLBACK_ERROR_METRES
+            };
+
+            if !(path_ok && error_ok && vel_ok) {
+                all_confident = false;
+            }
+
+            results[index] = Some(StepMountingResult {
+                heading_alignment,
+                error_metres: acc.max_segment_error_metres,
+                tracker_offset: acc.last_tracker_offset,
+                acceleration_bias: acc.last_acceleration_bias,
+            });
+        }
+
+        (any_bone, all_confident, results)
+    }
+
+    fn clear_active_segment(&mut self) {
+        self.head_samples.clear();
+        for samples in &mut self.tracker_samples {
+            samples.clear();
+        }
+        self.rest_since = None;
+        self.segment_started = None;
+    }
+
+    fn evaluate_segment(&mut self, final_attempt: bool) {
         use StepMountingStatus::*;
-        let (Some(first), Some(last)) = (self.first_head, self.last_head) else {
+        self.accumulate_active_segment();
+        self.clear_active_segment();
+
+        let (any_bone, all_confident, results) = self.compute_candidates();
+        if !any_bone {
             self.status = ErrorNoData;
             return;
-        };
-        for (output, stride) in self.results.iter_mut().zip(&self.strides) {
-            *output = stride
-                .as_ref()
-                .and_then(|stride| stride.estimate(last - first));
         }
-        self.status = if self
-            .results
-            .iter()
-            .flatten()
-            .any(|it| it.error_metres >= 0.4)
-        {
-            ErrorThresholdExceeded
-        } else if self.results.iter().all(Option::is_none) {
-            ErrorNoData
+        if all_confident {
+            self.results = results;
+            self.status = Done;
+        } else if final_attempt {
+            self.status = ErrorThresholdExceeded;
         } else {
-            Done
-        };
+            self.status = NeedMoreMovement;
+        }
+    }
+
+    fn finalize_on_timeout(&mut self) {
+        if self.status == StepMountingStatus::Recording && !self.head_samples.is_empty() {
+            self.evaluate_segment(true);
+            return;
+        }
+        let (any_bone, all_confident, results) = self.compute_candidates();
+        if any_bone && all_confident {
+            self.results = results;
+            self.status = StepMountingStatus::Done;
+        } else if any_bone {
+            self.status = StepMountingStatus::ErrorThresholdExceeded;
+        } else {
+            self.status = StepMountingStatus::ErrorTimeout;
+        }
     }
 
     /// Current wizard instruction or terminal outcome.
@@ -619,8 +1026,8 @@ mod tests {
                 },
             );
             assert_eq!(step.status(), StepMountingStatus::Recording);
-            step.observe_head(Point::ORIGIN);
-            for ms in (1340..=4340).step_by(20) {
+            step.observe_head(at(1320), Point::ORIGIN);
+            for ms in (1340..=14_000).step_by(20) {
                 let accel = if ms < 1820 {
                     2.0
                 } else if ms < 2320 {
@@ -636,14 +1043,225 @@ mod tests {
                     },
                 );
                 if ms == 2320 {
-                    step.observe_head(Point::new(0.0, 0.0, head_distance));
+                    step.observe_head(at(ms), Point::new(0.0, 0.0, head_distance));
                 }
                 step.advance(at(ms));
+                if matches!(
+                    step.status(),
+                    StepMountingStatus::Done | StepMountingStatus::ErrorThresholdExceeded
+                ) {
+                    break;
+                }
             }
             assert_eq!(step.status(), expected);
             assert_eq!(
                 step.result(bone).is_some(),
                 expected == StepMountingStatus::Done
+            );
+        }
+    }
+
+    fn feed_warmup(step: &mut StepMounting, bones: &[Bone], head_pos: Point<WorldSpace>) {
+        for ms in (0..1400).step_by(20) {
+            step.observe_head(at(ms), head_pos);
+            for &bone in bones {
+                step.observe_acceleration(
+                    bone,
+                    AccelerationSample {
+                        at: at(ms),
+                        acceleration: Vector::ZERO,
+                    },
+                );
+            }
+        }
+    }
+
+    /// Smooth bell-shaped 1D displacement `0 -> dist` over `[0, duration]`.
+    fn smooth_step_kinematics(t: f32, duration: f32, dist: f32) -> (f32, f32) {
+        if t <= 0.0 {
+            return (0.0, 0.0);
+        }
+        if t >= duration {
+            return (dist, 0.0);
+        }
+        let u = t / duration;
+        let pi2 = std::f32::consts::TAU;
+        let pos = dist * (u - (pi2 * u).sin() / pi2);
+        let acc = dist * pi2 * (pi2 * u).sin() / (duration * duration);
+        (pos, acc)
+    }
+
+    #[test]
+    fn step_mounting_handles_lateral_sway_before_forward_step() {
+        let bone = Bone::UpperChest;
+        let true_yaw = 35.0_f32.to_radians();
+        let mount_rot: Rotation<WorldSpace, WorldSpace> =
+            Rotation::from_euler_yxz(0.0, true_yaw, 0.0);
+        let mut step = StepMounting::default();
+        step.start(at(0));
+        feed_warmup(&mut step, &[bone], Point::ORIGIN);
+
+        // 0.0..0.4s: lateral sway of 0.15 m in X (corded HMD tug),
+        // 0.3..1.5s: forward step of 0.75 m in Z, then rest until Done.
+        for ms in (1400..=5000).step_by(20) {
+            let t = (ms - 1400) as f32 / 1000.0;
+            let (sx, ax) = smooth_step_kinematics(t, 0.4, 0.15);
+            let (sz, az) = smooth_step_kinematics(t - 0.3, 1.2, 0.75);
+            step.observe_head(at(ms), Point::new(sx, 0.0, sz));
+            let world_acc = mount_rot.rotate_vector(Vector::new(ax, 0.0, az));
+            step.observe_acceleration(
+                bone,
+                AccelerationSample {
+                    at: at(ms),
+                    acceleration: world_acc,
+                },
+            );
+            step.advance(at(ms));
+            if step.status() == StepMountingStatus::Done {
+                break;
+            }
+        }
+        assert_eq!(step.status(), StepMountingStatus::Done);
+        let result = step.result(bone).expect("chest result");
+        let rotated = result.heading_alignment.rotate_vector(Vector::Z);
+        let expected = mount_rot.rotate_vector(Vector::Z);
+        let err_deg = (rotated.0[0].atan2(rotated.0[2]) - expected.0[0].atan2(expected.0[2]))
+            .abs()
+            .to_degrees();
+        assert!(
+            err_deg < 3.0,
+            "expected < 3 deg error, got {err_deg:.2} deg"
+        );
+    }
+
+    #[test]
+    fn step_mounting_prompts_need_more_movement_and_cancels_bias_on_step_back() {
+        let bone = Bone::UpperChest;
+        let true_yaw = -25.0_f32.to_radians();
+        let mount_rot: Rotation<WorldSpace, WorldSpace> =
+            Rotation::from_euler_yxz(0.0, true_yaw, 0.0);
+        let mut step = StepMounting::default();
+        step.start(at(0));
+        feed_warmup(&mut step, &[bone], Point::ORIGIN);
+
+        // Segment 1: short hesitant step (0.28 m < 0.40 m threshold) -> NeedMoreMovement.
+        let mut t_ms = 1400_u64;
+        while t_ms <= 5000 {
+            let t = (t_ms - 1400) as f32 / 1000.0;
+            let (sz, az) = smooth_step_kinematics(t, 0.9, 0.28);
+            step.observe_head(at(t_ms), Point::new(0.0, 0.0, sz));
+            let acc =
+                mount_rot.rotate_vector(Vector::new(0.0, 0.0, az)) + Vector::new(0.05, 0.0, 0.0);
+            step.observe_acceleration(
+                bone,
+                AccelerationSample {
+                    at: at(t_ms),
+                    acceleration: acc,
+                },
+            );
+            step.advance(at(t_ms));
+            t_ms += 20;
+            if step.status() == StepMountingStatus::NeedMoreMovement {
+                break;
+            }
+        }
+        assert_eq!(step.status(), StepMountingStatus::NeedMoreMovement);
+
+        // Pause 600 ms while reading prompt, then step back to origin (-0.28 m).
+        let pause_end = t_ms + 600;
+        while t_ms < pause_end {
+            step.observe_head(at(t_ms), Point::new(0.0, 0.0, 0.28));
+            step.observe_acceleration(
+                bone,
+                AccelerationSample {
+                    at: at(t_ms),
+                    acceleration: Vector::new(0.05, 0.0, 0.0),
+                },
+            );
+            step.advance(at(t_ms));
+            t_ms += 20;
+        }
+
+        let step2_start = t_ms;
+        while t_ms <= step2_start + 4000 {
+            let t = (t_ms - step2_start) as f32 / 1000.0;
+            let (sz, az) = smooth_step_kinematics(t, 0.9, -0.28);
+            step.observe_head(at(t_ms), Point::new(0.0, 0.0, 0.28 + sz));
+            let acc =
+                mount_rot.rotate_vector(Vector::new(0.0, 0.0, az)) + Vector::new(0.05, 0.0, 0.0);
+            step.observe_acceleration(
+                bone,
+                AccelerationSample {
+                    at: at(t_ms),
+                    acceleration: acc,
+                },
+            );
+            step.advance(at(t_ms));
+            t_ms += 20;
+            if step.status() == StepMountingStatus::Done {
+                break;
+            }
+        }
+        assert_eq!(step.status(), StepMountingStatus::Done);
+        let result = step.result(bone).expect("chest result after step-back");
+        let rotated = result.heading_alignment.rotate_vector(Vector::Z);
+        let expected = mount_rot.rotate_vector(Vector::Z);
+        let err_deg = (rotated.0[0].atan2(rotated.0[2]) - expected.0[0].atan2(expected.0[2]))
+            .abs()
+            .to_degrees();
+        assert!(
+            err_deg < 2.0,
+            "expected < 2 deg error after step-back, got {err_deg:.2} deg"
+        );
+    }
+
+    #[test]
+    fn step_mounting_accepts_trailing_foot_tracker() {
+        let chest = Bone::UpperChest;
+        let foot = Bone::LeftFoot;
+        let true_yaw = 50.0_f32.to_radians();
+        let mount_rot: Rotation<WorldSpace, WorldSpace> =
+            Rotation::from_euler_yxz(0.0, true_yaw, 0.0);
+        let mut step = StepMounting::default();
+        step.start(at(0));
+        feed_warmup(&mut step, &[chest, foot], Point::ORIGIN);
+
+        // Head & chest move 0.70 m over [0.0, 1.2s]; trailing foot moves 0.70 m over [0.6, 1.3s].
+        for ms in (1400..=5000).step_by(20) {
+            let t = (ms - 1400) as f32 / 1000.0;
+            let (sz_head, az_chest) = smooth_step_kinematics(t, 1.2, 0.70);
+            let (_sz_foot, az_foot) = smooth_step_kinematics(t - 0.6, 0.7, 0.70);
+            step.observe_head(at(ms), Point::new(0.0, 0.0, sz_head));
+            step.observe_acceleration(
+                chest,
+                AccelerationSample {
+                    at: at(ms),
+                    acceleration: mount_rot.rotate_vector(Vector::new(0.0, 0.0, az_chest)),
+                },
+            );
+            step.observe_acceleration(
+                foot,
+                AccelerationSample {
+                    at: at(ms),
+                    acceleration: mount_rot.rotate_vector(Vector::new(0.0, 0.0, az_foot)),
+                },
+            );
+            step.advance(at(ms));
+            if step.status() == StepMountingStatus::Done {
+                break;
+            }
+        }
+        assert_eq!(step.status(), StepMountingStatus::Done);
+        for bone in [chest, foot] {
+            let result = step.result(bone).expect("bone result");
+            let rotated = result.heading_alignment.rotate_vector(Vector::Z);
+            let expected = mount_rot.rotate_vector(Vector::Z);
+            let err_deg = (rotated.0[0].atan2(rotated.0[2]) - expected.0[0].atan2(expected.0[2]))
+                .abs()
+                .to_degrees();
+            assert!(
+                err_deg < 3.0,
+                "{bone:?}: expected < 3 deg error, got {err_deg:.2} deg"
             );
         }
     }

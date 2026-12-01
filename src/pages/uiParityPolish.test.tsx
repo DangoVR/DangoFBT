@@ -661,11 +661,13 @@ test("StepMountingProgressModal auto-closes on Done and suppresses stale errors 
   await app.waitFor("id:set-waiting");
   expect(app.shows("step_mounting-title")).toBe(false);
 
-  // Running phases open the modal and show progress instructions.
+  // Running phases (including NeedMoreMovement) keep the modal open and show progress instructions.
   await app.press("id:set-waiting");
   await app.waitFor("step_mounting-instructions-WAITING_FOR_MOVEMENT");
   await app.press("id:set-recording");
   await app.waitFor("step_mounting-instructions-RECORDING");
+  await app.press("id:set-need-more");
+  await app.waitFor("step_mounting-instructions-NEED_MORE_MOVEMENT");
   await app.press("id:set-processing");
   await app.waitFor("step_mounting-instructions-PROCESSING");
 
