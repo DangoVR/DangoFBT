@@ -372,11 +372,13 @@ impl DesktopIpc {
         control: &Control,
         engine: &EngineHandle,
         driver_ingress: IngressPort,
+        driver_registry: std::sync::Arc<crate::solarxr_rpc::DriverRegistry>,
     ) -> io::Result<()> {
         run_desktop_ipc(
             control,
             engine,
             driver_ingress,
+            driver_registry,
             || self.listener.accept(),
             |clients, want_write, timeout| {
                 poll_sockets(&self.listener, clients, want_write, timeout)

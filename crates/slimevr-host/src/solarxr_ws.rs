@@ -1,13 +1,14 @@
 use std::io;
 use std::net::TcpListener;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use slimevr_protocol::ipc::DESKTOP_IPC_MAX_FRAME_BYTES;
 
-use crate::EngineHandle;
 use crate::bridges::{HttpConnection, MAX_HTTP_REQUEST, serve_tcp};
 use crate::runtime::Control;
-use crate::solarxr_rpc::Session;
+use crate::solarxr_rpc::{DriverPeer, DriverRegistry, Session};
+use crate::{EngineHandle, IngressPort};
 
 const MAX_PAYLOAD: usize = DESKTOP_IPC_MAX_FRAME_BYTES;
 const CONTINUATION: u8 = 0x0;
@@ -25,18 +26,30 @@ pub(super) fn run(
     listener: TcpListener,
     control: &Control,
     engine: &EngineHandle,
+    driver_ingress: IngressPort,
+    driver_registry: Arc<DriverRegistry>,
 ) -> io::Result<()> {
     serve_tcp(
         listener,
         control,
         || true,
         |mut connection| {
-            let _ = serve(&mut connection, engine);
+            let _ = serve(
+                &mut connection,
+                engine,
+                driver_ingress.clone(),
+                Arc::clone(&driver_registry),
+            );
         },
     )
 }
 
-fn serve(connection: &mut HttpConnection<'_>, engine: &EngineHandle) -> io::Result<()> {
+fn serve(
+    connection: &mut HttpConnection<'_>,
+    engine: &EngineHandle,
+    driver_ingress: IngressPort,
+    driver_registry: Arc<DriverRegistry>,
+) -> io::Result<()> {
     let peer = connection
         .peer_addr()
         .map_or_else(|_| "unknown".to_owned(), |addr| addr.to_string());
@@ -58,7 +71,7 @@ fn serve(connection: &mut HttpConnection<'_>, engine: &EngineHandle) -> io::Resu
         "solarxr-ws",
         format!("SolarXR WebSocket client connected ({peer})"),
     );
-    let result = match exchange(connection, engine) {
+    let result = match exchange(connection, engine, driver_ingress, driver_registry) {
         Ok(()) => Ok(()),
         Err(FrameError::Io(error)) => Err(error),
         Err(FrameError::Close(status)) => write_frame(connection, CLOSE, &status.to_be_bytes()),
@@ -254,25 +267,55 @@ fn read_header(connection: &mut HttpConnection<'_>) -> Result<Header, FrameError
     })
 }
 
-fn exchange(connection: &mut HttpConnection<'_>, engine: &EngineHandle) -> Result<(), FrameError> {
+fn exchange(
+    connection: &mut HttpConnection<'_>,
+    engine: &EngineHandle,
+    driver_ingress: IngressPort,
+    driver_registry: Arc<DriverRegistry>,
+) -> Result<(), FrameError> {
     let mut session = Session::default();
+    let mut driver = DriverPeer::with_registry(driver_ingress, driver_registry);
     let mut binary = Vec::new();
     let mut filled = 0;
     let mut control = [0; 125];
     let mut fragmented = false;
     loop {
-        if let Some(wait) = session.next_feed_wait(Instant::now()) {
-            let poll_timeout = wait.min(Duration::from_millis(20)).max(Duration::from_millis(1));
-            if !connection.has_incoming(poll_timeout)? {
-                let update = session.poll_due_feeds(engine, Instant::now());
-                if update.len() > MAX_PAYLOAD {
+        let now = Instant::now();
+        let driver_active = driver.driver_name().is_some();
+        let poll_timeout = if driver_active {
+            Some(Duration::from_millis(4))
+        } else if let Some(wait) = session.next_feed_wait(now) {
+            Some(
+                wait.min(Duration::from_millis(20))
+                    .max(Duration::from_millis(1)),
+            )
+        } else if session.has_routing_subscription() {
+            Some(Duration::from_millis(25))
+        } else {
+            None
+        };
+        if let Some(poll_timeout) = poll_timeout
+            && !connection.has_incoming(poll_timeout)?
+        {
+            if driver_active {
+                let outgoing = driver.poll_outgoing(engine);
+                if outgoing.len() > MAX_PAYLOAD {
                     return Err(FrameError::Close(TOO_LARGE));
                 }
-                if !update.is_empty() {
-                    write_frame(connection, BINARY, &update)?;
+                if !outgoing.is_empty() {
+                    write_frame(connection, BINARY, &outgoing)?;
                 }
-                continue;
             }
+            let driver_connected =
+                driver.driver_name().is_some() || engine.calibration_status().driver_connected;
+            let update = session.poll_due_with_driver(engine, driver_connected, Instant::now());
+            if update.len() > MAX_PAYLOAD {
+                return Err(FrameError::Close(TOO_LARGE));
+            }
+            if !update.is_empty() {
+                write_frame(connection, BINARY, &update)?;
+            }
+            continue;
         }
         let Header { fin, opcode, len } = read_header(connection)?;
         match opcode {
@@ -305,7 +348,17 @@ fn exchange(connection: &mut HttpConnection<'_>, engine: &EngineHandle) -> Resul
         read_payload(connection, &mut binary[filled..end])?;
         fragmented = !fin;
         if fin {
-            let response = session.handle_bundle(&binary[..end], engine);
+            let driver_reply = driver.handle_incoming(&binary[..end], engine, |_| false);
+            if driver_reply.len() > MAX_PAYLOAD {
+                return Err(FrameError::Close(TOO_LARGE));
+            }
+            if !driver_reply.is_empty() {
+                write_frame(connection, BINARY, &driver_reply)?;
+            }
+            let driver_connected =
+                driver.driver_name().is_some() || engine.calibration_status().driver_connected;
+            let response =
+                session.handle_bundle_with_driver(&binary[..end], engine, driver_connected);
             if response.len() > MAX_PAYLOAD {
                 return Err(FrameError::Close(TOO_LARGE));
             }

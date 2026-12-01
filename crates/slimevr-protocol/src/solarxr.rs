@@ -292,12 +292,7 @@ impl FbBuilder {
         self.finish_bundle(data_feed, rpc, &[])
     }
 
-    fn finish_bundle(
-        mut self,
-        data_feed: &[usize],
-        rpc: &[usize],
-        driver: &[usize],
-    ) -> Vec<u8> {
+    fn finish_bundle(mut self, data_feed: &[usize], rpc: &[usize], driver: &[usize]) -> Vec<u8> {
         let data_feed = if data_feed.is_empty() {
             Absent
         } else {
@@ -422,12 +417,13 @@ impl ResetType {
     }
 }
 
-/// Reset progress; the rewrite additionally reports failed commands.
+/// Reset progress; the rewrite additionally reports canceled and failed commands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
 pub enum ResetStatus {
     Started = 0,
     Finished = 1,
+    Canceled = 2,
     Failed = 3,
 }
 
@@ -440,15 +436,18 @@ pub enum Request<'a> {
         body_parts: &'a [u8],
         delay: Option<f32>,
     },
+    CancelReset,
     AssignTracker {
         tracker_id: u16,
         body_part: u8,
         mounting: Option<[f32; 4]>,
         name: Option<&'a str>,
     },
+    ResetTrackerAssignments,
     Settings,
     ChangeSettings,
     SetPauseTracking(bool),
+    TrackingPauseState,
     ClearMountingReset,
     StartWifiProvisioning {
         ssid: Option<&'a str>,
@@ -456,9 +455,20 @@ pub enum Request<'a> {
         port: Option<&'a str>,
     },
     StopWifiProvisioning,
+    ServerInfos,
+    ResetsSettings,
+    AddUnknownDevice {
+        mac_address: &'a str,
+        add: bool,
+    },
+    ForgetDevice {
+        mac_address: &'a str,
+    },
     StatusSystem,
     TrackingChecklist,
     BoneRoutingSettings,
+    StartTelemetry,
+    StopTelemetry,
 }
 
 /// A decoded request and the peer's optional transaction identifier.
@@ -490,6 +500,21 @@ pub struct BoneMask {
 }
 
 impl BoneMask {
+    /// Mask with all bone fields enabled.
+    #[must_use]
+    pub const fn all() -> Self {
+        Self {
+            body_part: true,
+            bone_length: true,
+            rotation: true,
+            orientation: true,
+            head_position: true,
+            tail_position: true,
+            linear_velocity: true,
+            angular_velocity: true,
+        }
+    }
+
     /// Returns a copy with velocity outputs cleared when velocity export is disabled.
     #[must_use]
     pub const fn without_velocity(self) -> Self {
@@ -497,6 +522,80 @@ impl BoneMask {
             linear_velocity: false,
             angular_velocity: false,
             ..self
+        }
+    }
+}
+
+/// Controls which tracker fields are serialized in `DataFeedUpdate`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct TrackerDataMask {
+    pub info: bool,
+    pub status: bool,
+    pub rotation: bool,
+    pub position: bool,
+    pub raw_acceleration: bool,
+    pub temp: bool,
+    pub linear_acceleration: bool,
+    pub rotation_reference_adjusted: bool,
+    pub rotation_identity_adjusted: bool,
+    pub tps: bool,
+    pub raw_magnetic_vector: bool,
+}
+
+impl TrackerDataMask {
+    /// Mask with all tracker fields enabled.
+    #[must_use]
+    pub const fn all() -> Self {
+        Self {
+            info: true,
+            status: true,
+            rotation: true,
+            position: true,
+            raw_acceleration: true,
+            temp: true,
+            linear_acceleration: true,
+            rotation_reference_adjusted: true,
+            rotation_identity_adjusted: true,
+            tps: true,
+            raw_magnetic_vector: true,
+        }
+    }
+}
+
+/// Controls which device metadata and tracker measurement fields are serialized in `DataFeedUpdate`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct DeviceDataMask {
+    pub tracker_data: Option<TrackerDataMask>,
+    pub device_data: bool,
+}
+
+impl DeviceDataMask {
+    /// Mask with device metadata and all tracker fields enabled.
+    #[must_use]
+    pub const fn all() -> Self {
+        Self {
+            tracker_data: Some(TrackerDataMask::all()),
+            device_data: true,
+        }
+    }
+}
+
+/// Decoded `solarxr_protocol.data_feed.DataFeedConfig`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct DataFeedConfig {
+    pub minimum_time_since_last: u16,
+    pub data_mask: Option<DeviceDataMask>,
+    pub bone_mask: Option<BoneMask>,
+}
+
+impl DataFeedConfig {
+    /// Default full-data config used when a legacy/minimal client omits masks.
+    #[must_use]
+    pub const fn full(minimum_time_since_last: u16) -> Self {
+        Self {
+            minimum_time_since_last,
+            data_mask: Some(DeviceDataMask::all()),
+            bone_mask: Some(BoneMask::all()),
         }
     }
 }
@@ -616,7 +715,59 @@ pub struct Requests<'a> {
     pub rpc: Vec<RpcRequest<'a>>,
     pub feeds: Vec<FeedRequest>,
     pub feed_intervals_ms: Vec<Vec<u16>>,
+    pub feed_configs: Vec<Vec<DataFeedConfig>>,
+    pub poll_configs: Vec<DataFeedConfig>,
     pub driver: Vec<DriverIncoming<'a>>,
+}
+
+fn decode_bone_mask(mask: Table<'_>) -> Result<BoneMask, DecodeError> {
+    Ok(BoneMask {
+        body_part: mask.u8(0)? != 0,
+        bone_length: mask.u8(1)? != 0,
+        rotation: mask.u8(2)? != 0,
+        orientation: mask.u8(3)? != 0,
+        head_position: mask.u8(4)? != 0,
+        tail_position: mask.u8(5)? != 0,
+        linear_velocity: mask.u8(6)? != 0,
+        angular_velocity: mask.u8(7)? != 0,
+    })
+}
+
+fn decode_data_feed_config(config: Table<'_>) -> Result<DataFeedConfig, DecodeError> {
+    let minimum_time_since_last = config.u16(0)?.unwrap_or(0);
+    let data_mask = config
+        .table(1)?
+        .map(|mask| -> Result<DeviceDataMask, DecodeError> {
+            let tracker_data = mask
+                .table(0)?
+                .map(|tmask| -> Result<TrackerDataMask, DecodeError> {
+                    Ok(TrackerDataMask {
+                        info: tmask.u8(0)? != 0,
+                        status: tmask.u8(1)? != 0,
+                        rotation: tmask.u8(2)? != 0,
+                        position: tmask.u8(3)? != 0,
+                        raw_acceleration: tmask.u8(4)? != 0,
+                        temp: tmask.u8(5)? != 0,
+                        linear_acceleration: tmask.u8(6)? != 0,
+                        rotation_reference_adjusted: tmask.u8(7)? != 0,
+                        rotation_identity_adjusted: tmask.u8(8)? != 0,
+                        tps: tmask.u8(9)? != 0,
+                        raw_magnetic_vector: tmask.u8(10)? != 0,
+                    })
+                })
+                .transpose()?;
+            Ok(DeviceDataMask {
+                tracker_data,
+                device_data: mask.u8(1)? != 0,
+            })
+        })
+        .transpose()?;
+    let bone_mask = config.table(2)?.map(decode_bone_mask).transpose()?;
+    Ok(DataFeedConfig {
+        minimum_time_since_last,
+        data_mask,
+        bone_mask,
+    })
 }
 
 /// Reads both RPC and data-feed request vectors, ignoring unrelated union variants.
@@ -663,11 +814,22 @@ pub fn decode_requests(payload: &[u8]) -> Result<Requests<'_>, DecodeError> {
                 name: message.string(3)?,
             },
             (WireVersion::Legacy, 6) => Request::Settings,
+            (WireVersion::Rewrite, 6) => Request::ResetTrackerAssignments,
             (WireVersion::Legacy, 8) => Request::ChangeSettings,
+            (WireVersion::Rewrite, 23) => Request::ResetsSettings,
+            (WireVersion::Legacy, 35) | (WireVersion::Rewrite, 61) => Request::ServerInfos,
             (WireVersion::Legacy, 40) | (WireVersion::Rewrite, 66) => {
                 Request::SetPauseTracking(message.u8(0)? != 0)
             }
             (WireVersion::Legacy, 45) | (WireVersion::Rewrite, 67) => Request::ClearMountingReset,
+            (WireVersion::Legacy, 52) | (WireVersion::Rewrite, 72) => Request::TrackingPauseState,
+            (WireVersion::Rewrite, 76) => Request::AddUnknownDevice {
+                mac_address: message.string(0)?.unwrap_or_default(),
+                add: message.u8(1)? != 0,
+            },
+            (WireVersion::Rewrite, 77) => Request::ForgetDevice {
+                mac_address: message.string(0)?.unwrap_or_default(),
+            },
             (WireVersion::Legacy, 32) | (WireVersion::Rewrite, 55) => {
                 Request::StartWifiProvisioning {
                     ssid: message.string(0)?,
@@ -679,6 +841,9 @@ pub fn decode_requests(payload: &[u8]) -> Result<Requests<'_>, DecodeError> {
             (WireVersion::Legacy, 41) => Request::StatusSystem,
             (WireVersion::Legacy, 73) | (WireVersion::Rewrite, 90) => Request::TrackingChecklist,
             (WireVersion::Rewrite, 111) => Request::BoneRoutingSettings,
+            (WireVersion::Rewrite, 125) => Request::StartTelemetry,
+            (WireVersion::Rewrite, 126) => Request::StopTelemetry,
+            (WireVersion::Rewrite, 132) => Request::CancelReset,
             _ => continue,
         };
         requests.rpc.push(RpcRequest {
@@ -690,7 +855,14 @@ pub fn decode_requests(payload: &[u8]) -> Result<Requests<'_>, DecodeError> {
         let header = entry?;
         let feed = match header.u8(0)? {
             1 => {
-                header.table(1)?.ok_or(INVALID)?.table(0)?;
+                let config = header
+                    .table(1)?
+                    .ok_or(INVALID)?
+                    .table(0)?
+                    .map(decode_data_feed_config)
+                    .transpose()?
+                    .unwrap_or_else(|| DataFeedConfig::full(0));
+                requests.poll_configs.push(config);
                 FeedRequest::PollDataFeed
             }
             2 => {
@@ -701,14 +873,17 @@ pub fn decode_requests(payload: &[u8]) -> Result<Requests<'_>, DecodeError> {
                     return Err(INVALID);
                 }
                 let mut intervals = Vec::with_capacity(count);
+                let mut decoded_configs = Vec::with_capacity(count);
                 for config in configs {
-                    let config = config?;
-                    intervals.push(config.u16(0)?.unwrap_or(0));
+                    let config = decode_data_feed_config(config?)?;
+                    intervals.push(config.minimum_time_since_last);
+                    decoded_configs.push(config);
                 }
                 if count == 0 {
                     FeedRequest::CloseDataFeed
                 } else {
                     requests.feed_intervals_ms.push(intervals);
+                    requests.feed_configs.push(decoded_configs);
                     FeedRequest::StartDataFeed {
                         count: count as u16,
                     }
@@ -828,7 +1003,7 @@ pub struct BoneRoutingSettingsData<'a> {
 }
 
 /// Responses emitted by the host in the RPC section of a bundle.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Response<'a> {
     Heartbeat,
     Reset {
@@ -836,27 +1011,53 @@ pub enum Response<'a> {
         status: ResetStatus,
         body_parts: &'a [u8],
     },
+    TrackingPauseState(bool),
+    ServerInfos {
+        local_ip: Option<&'a str>,
+    },
+    ResetsSettings {
+        reset_mounting_feet: bool,
+        arms_mounting_reset_mode: u8,
+        yaw_reset_smooth_time: f32,
+        save_mounting_reset: bool,
+        reset_hmd_attitude: bool,
+        mounting_method: u8,
+    },
+    TrackingChecklist {
+        steps: &'a [(u8, bool)],
+        ignored_steps: &'a [u8],
+    },
     StatusSystem,
     BoneRoutingSettings(BoneRoutingSettingsData<'a>),
+    TelemetryUpdate {
+        tracker_count: u16,
+        active_trackers: u16,
+    },
 }
 
 /// An RPC response correlated with the incoming transaction identifier.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct RpcResponse<'a> {
     pub reply_to: Option<u32>,
     pub message: Response<'a>,
 }
 
-/// Live tracker fields used for building a SolarXR feed. Pose fields are reference-adjusted.
+/// Live tracker fields used for building a SolarXR feed.
+/// Separates device metadata, tracker measurements, and reference-adjusted skeleton output.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TrackerData<'a> {
     pub id: u16,
     pub status: u8,
     pub is_imu: bool,
     pub name: Cow<'a, str>,
+    pub custom_name: Option<Cow<'a, str>>,
     pub assigned_bone: Option<Bone>,
     pub tps: u16,
     pub temperature: Option<f32>,
+    pub battery_pct: Option<f32>,
+    pub battery_volts: Option<f32>,
+    pub raw_rotation: Option<[f32; 4]>,
+    pub linear_acceleration: Option<[f32; 3]>,
     pub position: Option<[f32; 3]>,
     pub adjusted_rotation: Option<[f32; 4]>,
 }
@@ -887,7 +1088,9 @@ fn encode_rpc_headers(
                     status,
                     body_parts,
                 } => {
-                    if version == WireVersion::Legacy && status == ResetStatus::Failed {
+                    if version == WireVersion::Legacy
+                        && matches!(status, ResetStatus::Failed | ResetStatus::Canceled)
+                    {
                         return None;
                     }
                     let parts = if body_parts.is_empty() {
@@ -896,6 +1099,62 @@ fn encode_rpc_headers(
                         Ref(b.byte_vector(body_parts, false))
                     };
                     (4, b.table([Byte(kind as u8), Byte(status as u8), parts]))
+                }
+                Response::TrackingPauseState(paused) => {
+                    let kind = match version {
+                        WireVersion::Rewrite => 73,
+                        WireVersion::Legacy => 53,
+                    };
+                    (kind, b.table([Byte(u8::from(paused))]))
+                }
+                Response::ServerInfos { local_ip } => {
+                    let kind = match version {
+                        WireVersion::Rewrite => 62,
+                        WireVersion::Legacy => 36,
+                    };
+                    let ip = local_ip
+                        .map(|ip| Ref(b.byte_vector(ip.as_bytes(), true)))
+                        .unwrap_or(Absent);
+                    (kind, b.table([ip]))
+                }
+                Response::ResetsSettings {
+                    reset_mounting_feet,
+                    arms_mounting_reset_mode,
+                    yaw_reset_smooth_time,
+                    save_mounting_reset,
+                    reset_hmd_attitude,
+                    mounting_method,
+                } => {
+                    if version != WireVersion::Rewrite {
+                        return None;
+                    }
+                    (
+                        24,
+                        b.table([
+                            Byte(u8::from(reset_mounting_feet)),
+                            Byte(arms_mounting_reset_mode),
+                            Word(yaw_reset_smooth_time.to_bits()),
+                            Byte(u8::from(save_mounting_reset)),
+                            Byte(u8::from(reset_hmd_attitude)),
+                            Byte(mounting_method),
+                        ]),
+                    )
+                }
+                Response::TrackingChecklist {
+                    steps,
+                    ignored_steps,
+                } => {
+                    let kind = match version {
+                        WireVersion::Rewrite => 91,
+                        WireVersion::Legacy => 74,
+                    };
+                    let step_tables: Vec<_> = steps
+                        .iter()
+                        .map(|&(id, valid)| b.table([Byte(id), Byte(u8::from(valid))]))
+                        .collect();
+                    let steps_ref = Ref(b.vector(&step_tables));
+                    let ignored_ref = Ref(b.byte_vector(ignored_steps, false));
+                    (kind, b.table([steps_ref, ignored_ref]))
                 }
                 Response::StatusSystem => {
                     if version != WireVersion::Legacy {
@@ -942,6 +1201,15 @@ fn encode_rpc_headers(
                         b.table([Byte(u8::from(data.automatic)), routes_ref, outputs_ref]),
                     )
                 }
+                Response::TelemetryUpdate {
+                    tracker_count,
+                    active_trackers,
+                } => {
+                    if version != WireVersion::Rewrite {
+                        return None;
+                    }
+                    (127, b.table([Short(tracker_count), Short(active_trackers)]))
+                }
             };
             Some(version.header(b, response.reply_to, kind, table, true))
         })
@@ -956,41 +1224,76 @@ pub fn encode_responses<'a>(
     trackers: impl IntoIterator<Item = TrackerData<'a>>,
     pose: Option<&PoseFrame>,
 ) -> Vec<u8> {
+    let trackers: Vec<TrackerData<'a>> = trackers.into_iter().collect();
+    let specs: Vec<(u8, DataFeedConfig)> = feed_indices
+        .iter()
+        .map(|&index| (index, DataFeedConfig::full(0)))
+        .collect();
+    encode_responses_with_configs(version, rpc, &specs, &trackers, pose)
+}
+
+/// Encodes RPC replies and zero or more masked data-feed updates.
+pub fn encode_responses_with_configs<'a>(
+    version: WireVersion,
+    rpc: &[RpcResponse<'_>],
+    feeds: &[(u8, DataFeedConfig)],
+    trackers: &[TrackerData<'a>],
+    pose: Option<&PoseFrame>,
+) -> Vec<u8> {
     let mut b = FbBuilder::new();
     let rpc = encode_rpc_headers(&mut b, version, rpc);
-    let mut feeds = Vec::with_capacity(feed_indices.len());
-    if !feed_indices.is_empty() {
-        let devices: Vec<_> = trackers
-            .into_iter()
-            .filter_map(|tracker| encode_tracker(&mut b, version, &tracker))
-            .collect();
-        let devices = Ref(b.vector(&devices));
-        let mut bones = [0; slimevr_domain::BONE_COUNT];
-        let mut count = 0;
-        if let Some(pose) = pose {
-            for bone in Bone::ALL {
-                if let Some(part) = version.body_part(bone) {
-                    bones[count] = encode_bone(&mut b, version, part, &pose.bones[bone.index()]);
-                    count += 1;
+    let mut encoded_feeds = Vec::with_capacity(feeds.len());
+    for &(index, config) in feeds {
+        let devices = if let Some(device_mask) = config.data_mask
+            && (device_mask.device_data || device_mask.tracker_data.is_some())
+        {
+            let devices: Vec<_> = trackers
+                .iter()
+                .filter_map(|tracker| encode_tracker(&mut b, version, tracker, device_mask))
+                .collect();
+            Ref(b.vector(&devices))
+        } else {
+            Absent
+        };
+        let bones = if let Some(bone_mask) = config.bone_mask {
+            let mut bones = [0; slimevr_domain::BONE_COUNT];
+            let mut count = 0;
+            if let Some(pose) = pose {
+                for bone in Bone::ALL {
+                    if let Some(part) = version.body_part(bone) {
+                        bones[count] = match version {
+                            WireVersion::Rewrite => encode_masked_bone(
+                                &mut b,
+                                part,
+                                &pose.bones[bone.index()],
+                                bone_mask,
+                            ),
+                            WireVersion::Legacy => {
+                                encode_bone(&mut b, version, part, &pose.bones[bone.index()])
+                            }
+                        };
+                        count += 1;
+                    }
                 }
             }
-        }
-        let bones = Ref(b.vector(&bones[..count]));
-        for &index in feed_indices {
-            let update = match version {
-                WireVersion::Rewrite => b.table([devices, bones, Byte(index)]),
-                WireVersion::Legacy => b.table([devices, Absent, bones, Absent, Byte(index)]),
-            };
-            feeds.push(b.table([Byte(3), Ref(update)]));
-        }
+            Ref(b.vector(&bones[..count]))
+        } else {
+            Absent
+        };
+        let update = match version {
+            WireVersion::Rewrite => b.table([devices, bones, Byte(index)]),
+            WireVersion::Legacy => b.table([devices, Absent, bones, Absent, Byte(index)]),
+        };
+        encoded_feeds.push(b.table([Byte(3), Ref(update)]));
     }
-    b.finish(&feeds, &rpc)
+    b.finish(&encoded_feeds, &rpc)
 }
 
 fn encode_tracker(
     b: &mut FbBuilder,
     version: WireVersion,
     tracker: &TrackerData<'_>,
+    device_mask: DeviceDataMask,
 ) -> Option<usize> {
     let part = Byte(
         tracker
@@ -999,58 +1302,133 @@ fn encode_tracker(
             .unwrap_or_default(),
     );
     let is_imu = Byte(u8::from(tracker.is_imu));
-    let position = tracker.position.map_or(Absent, Vec3);
-    let rotation = tracker.adjusted_rotation.map_or(Absent, Quat);
-    let temperature = tracker
-        .temperature
-        .map_or(Absent, |value| Word(value.to_bits()));
-    let status = Byte(tracker.status);
-    let tps = Short(tracker.tps);
-    let device_id;
-    let data = match version {
-        WireVersion::Rewrite => {
-            device_id = Short(tracker.id);
+    let device_id = match version {
+        WireVersion::Rewrite => Short(tracker.id),
+        WireVersion::Legacy => Byte(u8::try_from(tracker.id).ok()?),
+    };
+    let custom_name = if device_mask.device_data {
+        tracker
+            .custom_name
+            .as_deref()
+            .map(|name| Ref(b.byte_vector(name.as_bytes(), true)))
+            .unwrap_or(Absent)
+    } else {
+        Absent
+    };
+    let hardware_status = if device_mask.device_data
+        && (tracker.battery_pct.is_some() || tracker.battery_volts.is_some())
+    {
+        let battery_pct = tracker
+            .battery_pct
+            .map_or(Absent, |pct| Word((pct * 100.0).to_bits()));
+        let battery_volts = tracker
+            .battery_volts
+            .map_or(Absent, |volts| Word(volts.to_bits()));
+        Ref(b.table([Absent, Absent, Absent, battery_pct, battery_volts]))
+    } else {
+        Absent
+    };
+    let trackers_field = if let Some(tmask) = device_mask.tracker_data {
+        let info = if tmask.info {
             let name = Ref(b.byte_vector(tracker.name.as_bytes(), true));
-            let info = Ref(b.table([is_imu, Absent, part, Absent, Absent, Absent, name]));
-            b.table([
+            let custom = tracker
+                .custom_name
+                .as_deref()
+                .map(|c| Ref(b.byte_vector(c.as_bytes(), true)))
+                .unwrap_or(Absent);
+            match version {
+                WireVersion::Rewrite => {
+                    Ref(b.table([is_imu, Absent, part, Absent, Absent, Absent, name, custom]))
+                }
+                WireVersion::Legacy => {
+                    Ref(b.table([Absent, part, Absent, Absent, Byte(1), Absent, is_imu, name]))
+                }
+            }
+        } else {
+            Absent
+        };
+        let status = if tmask.status {
+            Byte(tracker.status)
+        } else {
+            Absent
+        };
+        let raw_rotation = if tmask.rotation {
+            tracker.raw_rotation.map_or(Absent, Quat)
+        } else {
+            Absent
+        };
+        let position = if tmask.position {
+            tracker.position.map_or(Absent, Vec3)
+        } else {
+            Absent
+        };
+        let temperature = if tmask.temp {
+            tracker
+                .temperature
+                .map_or(Absent, |value| Word(value.to_bits()))
+        } else {
+            Absent
+        };
+        let linear_accel = if tmask.linear_acceleration {
+            tracker.linear_acceleration.map_or(Absent, Vec3)
+        } else {
+            Absent
+        };
+        let rotation_ref_adj = if tmask.rotation_reference_adjusted {
+            tracker.adjusted_rotation.map_or(Absent, Quat)
+        } else {
+            Absent
+        };
+        let tps = if tmask.tps {
+            Short(tracker.tps)
+        } else {
+            Absent
+        };
+        let data = match version {
+            WireVersion::Rewrite => b.table([
                 device_id,
                 Short(tracker.id),
                 info,
                 status,
-                Absent,
+                raw_rotation,
                 position,
                 Absent,
                 temperature,
-                Absent,
-                rotation,
-                Absent,
-                tps,
-            ])
-        }
-        WireVersion::Legacy => {
-            let id = u8::try_from(tracker.id).ok()?;
-            device_id = Byte(id);
-            let name = Ref(b.byte_vector(tracker.name.as_bytes(), true));
-            let id = Ref(b.table([device_id, Byte(id)]));
-            let info = Ref(b.table([Absent, part, Absent, Absent, Byte(1), Absent, is_imu, name]));
-            b.table([
-                id,
-                info,
-                status,
-                Absent,
-                position,
-                Absent,
-                Absent,
-                temperature,
-                Absent,
-                rotation,
+                linear_accel,
+                rotation_ref_adj,
                 Absent,
                 tps,
-            ])
-        }
+            ]),
+            WireVersion::Legacy => {
+                let id = u8::try_from(tracker.id).ok()?;
+                let id_table = Ref(b.table([Byte(id), Byte(id)]));
+                b.table([
+                    id_table,
+                    info,
+                    status,
+                    raw_rotation,
+                    position,
+                    Absent,
+                    Absent,
+                    temperature,
+                    linear_accel,
+                    rotation_ref_adj,
+                    Absent,
+                    tps,
+                ])
+            }
+        };
+        Ref(b.vector(&[data]))
+    } else {
+        Absent
     };
-    let trackers = Ref(b.vector(&[data]));
-    Some(b.table([device_id, Absent, Absent, Absent, trackers]))
+    Some(b.table([
+        device_id,
+        custom_name,
+        Absent,
+        hardware_status,
+        trackers_field,
+    ]))
 }
 
 fn encode_bone(b: &mut FbBuilder, version: WireVersion, part: u8, state: &BoneState) -> usize {
@@ -1199,8 +1577,53 @@ pub fn encode_bone_routing_request(tx_id: Option<u32>) -> Vec<u8> {
     b.finish(&[], &[hdr])
 }
 
+/// Encodes a client `RpcMessage::TrackingPauseStateRequest` bundle.
+#[must_use]
+pub fn encode_tracking_pause_state_request(version: WireVersion, tx_id: Option<u32>) -> Vec<u8> {
+    let mut b = FbBuilder::new();
+    let table = b.table([]);
+    let kind = match version {
+        WireVersion::Rewrite => 72,
+        WireVersion::Legacy => 52,
+    };
+    let hdr = version.header(&mut b, tx_id, kind, table, false);
+    b.finish(&[], &[hdr])
+}
+
+/// Encodes a client `RpcMessage::ResetRequest` bundle.
+#[must_use]
+pub fn encode_reset_request(
+    version: WireVersion,
+    tx_id: Option<u32>,
+    kind: ResetType,
+    body_parts: &[u8],
+    delay: Option<f32>,
+) -> Vec<u8> {
+    let mut b = FbBuilder::new();
+    let parts = if body_parts.is_empty() {
+        Absent
+    } else {
+        Ref(b.byte_vector(body_parts, false))
+    };
+    let delay_field = delay.map_or(Absent, |d| Word(d.to_bits()));
+    let table = b.table([Byte(kind as u8), parts, delay_field]);
+    let hdr = version.header(&mut b, tx_id, 3, table, false);
+    b.finish(&[], &[hdr])
+}
+
+/// Encodes a client `RpcMessage::CancelResetRequest` bundle (Rewrite schema).
+#[must_use]
+pub fn encode_cancel_reset_request(tx_id: Option<u32>) -> Vec<u8> {
+    let mut b = FbBuilder::new();
+    let table = b.table([]);
+    let hdr = WireVersion::Rewrite.header(&mut b, tx_id, 132, table, false);
+    b.finish(&[], &[hdr])
+}
+
 /// Decodes all `RpcMessage::BoneRoutingSettingsResponse` entries from a rewrite `MessageBundle`.
-pub fn decode_bone_routing_responses(payload: &[u8]) -> Result<Vec<DecodedBoneRouting>, DecodeError> {
+pub fn decode_bone_routing_responses(
+    payload: &[u8],
+) -> Result<Vec<DecodedBoneRouting>, DecodeError> {
     let decode_output = |byte: u8| match byte {
         0 => Ok(RoutingOutput::Driver),
         1 => Ok(RoutingOutput::VrcOsc),
@@ -1289,10 +1712,10 @@ pub fn encode_driver_requests(messages: &[DriverIncoming<'_>]) -> Vec<u8> {
                     body_part,
                 } => {
                     let hw = Ref(b.byte_vector(hardware_identifier.as_bytes(), true));
-                    let display = display_name
-                        .map_or(Absent, |s| Ref(b.byte_vector(s.as_bytes(), true)));
-                    let mfr = manufacturer
-                        .map_or(Absent, |s| Ref(b.byte_vector(s.as_bytes(), true)));
+                    let display =
+                        display_name.map_or(Absent, |s| Ref(b.byte_vector(s.as_bytes(), true)));
+                    let mfr =
+                        manufacturer.map_or(Absent, |s| Ref(b.byte_vector(s.as_bytes(), true)));
                     (4u8, b.table([hw, display, mfr, Byte(body_part)]))
                 }
                 DriverRequest::UpdateTrackerStatus { tracker_id, status } => {
@@ -1304,7 +1727,11 @@ pub fn encode_driver_requests(messages: &[DriverIncoming<'_>]) -> Vec<u8> {
                     charging,
                 } => (
                     7u8,
-                    b.table([Short(tracker_id), Byte(battery_level), Byte(u8::from(charging))]),
+                    b.table([
+                        Short(tracker_id),
+                        Byte(battery_level),
+                        Byte(u8::from(charging)),
+                    ]),
                 ),
                 DriverRequest::UpdateTrackerPosition {
                     tracker_id,
@@ -1548,9 +1975,18 @@ fn decode_tracker(
         is_imu,
         assigned_bone,
         name: Cow::Borrowed(name),
+        custom_name: None,
         status: tracker.u8(status_slot)?,
         tps: tracker.u16(11)?.unwrap_or_default(),
         temperature: tracker.floats::<1>(7)?.map(|[temperature]| temperature),
+        battery_pct: None,
+        battery_volts: None,
+        raw_rotation: tracker.floats(if version == WireVersion::Rewrite {
+            4
+        } else {
+            3
+        })?,
+        linear_acceleration: tracker.floats(8)?,
         position: tracker.floats(position_slot)?,
         adjusted_rotation: tracker.floats(9)?,
     })
@@ -1689,9 +2125,14 @@ mod tests {
             status: 2,
             is_imu: true,
             name: "Tracker".into(),
+            custom_name: None,
             assigned_bone: Some(Bone::Head),
             tps: 120,
             temperature: Some(30.0),
+            battery_pct: None,
+            battery_volts: None,
+            raw_rotation: None,
+            linear_acceleration: None,
             position: Some([0.5, 2.0, -1.0]),
             adjusted_rotation: Some([0.0, 0.0, 0.0, 1.0]),
         };
@@ -2036,7 +2477,9 @@ mod tests {
         let p2 = wire.0.len();
         let p2_soffset = wire.0.len();
         wire.push_i32(0);
-        for f in [0.01f32, -0.02, 0.03, -0.5, 0.25, 1.5, 1.25, 1.62, -0.45, 0.1, -0.2, 0.3, 0.9] {
+        for f in [
+            0.01f32, -0.02, 0.03, -0.5, 0.25, 1.5, 1.25, 1.62, -0.45, 0.1, -0.2, 0.3, 0.9,
+        ] {
             wire.push_f32(f);
         }
         wire.push_u16(3);
@@ -2047,8 +2490,7 @@ mod tests {
             wire.push_u16(v);
         }
         wire.align(4);
-        wire.0[p2_soffset..p2_soffset + 4]
-            .copy_from_slice(&(-((vt5 - p2) as i32)).to_le_bytes());
+        wire.0[p2_soffset..p2_soffset + 4].copy_from_slice(&(-((vt5 - p2) as i32)).to_le_bytes());
 
         let patch = |buf: &mut [u8], at: usize, to: usize| {
             buf[at..at + 4].copy_from_slice(&((to - at) as u32).to_le_bytes());
@@ -2144,31 +2586,56 @@ mod tests {
             }],
         );
         let root = Table::root(&bundle).unwrap();
-        let rpcs: Vec<_> = root.tables(1).unwrap().collect::<Result<Vec<_>, _>>().unwrap();
+        let rpcs: Vec<_> = root
+            .tables(1)
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
         assert_eq!(rpcs.len(), 1);
         assert_eq!(rpcs[0].u32(1).unwrap(), Some(7)); // reply_to
         assert_eq!(rpcs[0].u8(2).unwrap(), 112); // BoneRoutingSettingsResponse
         let body = rpcs[0].table(3).unwrap().unwrap();
         assert_eq!(body.u8(0).unwrap(), 1); // automatic
-        let decoded_routes: Vec<_> = body.tables(1).unwrap().collect::<Result<Vec<_>, _>>().unwrap();
+        let decoded_routes: Vec<_> = body
+            .tables(1)
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
         assert_eq!(decoded_routes.len(), 1);
-        assert_eq!(decoded_routes[0].u8(0).unwrap(), Bone::Hip.solarxr_body_part_id());
+        assert_eq!(
+            decoded_routes[0].u8(0).unwrap(),
+            Bone::Hip.solarxr_body_part_id()
+        );
         assert_eq!(decoded_routes[0].bytes(1).unwrap(), [0, 2]);
-        let decoded_outputs: Vec<_> = body.tables(2).unwrap().collect::<Result<Vec<_>, _>>().unwrap();
+        let decoded_outputs: Vec<_> = body
+            .tables(2)
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
         assert_eq!(decoded_outputs.len(), 1);
         assert_eq!(decoded_outputs[0].u8(0).unwrap(), 0); // Driver
         assert_eq!(
             decoded_outputs[0].bytes(1).unwrap(),
-            [Bone::Hip.solarxr_body_part_id(), Bone::UpperChest.solarxr_body_part_id()]
+            [
+                Bone::Hip.solarxr_body_part_id(),
+                Bone::UpperChest.solarxr_body_part_id()
+            ]
         );
         assert!(decoded_outputs[0].bytes(2).unwrap().is_empty());
         assert_eq!(decoded_outputs[0].bytes(3).unwrap(), [1]); // VrcOsc conflict
         assert_eq!(decoded_outputs[0].u8(4).unwrap(), 2); // Active
         assert_eq!(
             decoded_outputs[0].bytes(5).unwrap(),
-            [Bone::LeftHand.solarxr_body_part_id(), Bone::RightHand.solarxr_body_part_id()]
+            [
+                Bone::LeftHand.solarxr_body_part_id(),
+                Bone::RightHand.solarxr_body_part_id()
+            ]
         );
-        let driver_msgs: Vec<_> = root.tables(2).unwrap().collect::<Result<Vec<_>, _>>().unwrap();
+        let driver_msgs: Vec<_> = root
+            .tables(2)
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
         assert_eq!(driver_msgs.len(), 1);
         assert_eq!(driver_msgs[0].u8(2).unwrap(), 1); // HandshakeAvailable
     }

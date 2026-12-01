@@ -249,7 +249,10 @@ pub(super) struct VrchatOscSharedState {
 impl VrchatOscSharedState {
     pub(super) fn reset(&self) {
         self.listening_port.store(0, Ordering::Relaxed);
-        *self.input_error.lock().expect("vrc osc error lock poisoned") = None;
+        *self
+            .input_error
+            .lock()
+            .expect("vrc osc error lock poisoned") = None;
         *self
             .output_target
             .lock()
@@ -270,7 +273,10 @@ impl VrchatOscSharedState {
 
     pub(super) fn set_started(&self, port_in: u16, output: SocketAddr, auto_source: bool) {
         self.listening_port.store(port_in, Ordering::Relaxed);
-        *self.input_error.lock().expect("vrc osc error lock poisoned") = None;
+        *self
+            .input_error
+            .lock()
+            .expect("vrc osc error lock poisoned") = None;
         *self
             .output_target
             .lock()
@@ -292,7 +298,10 @@ impl VrchatOscSharedState {
             .output_target
             .lock()
             .expect("vrc osc target lock poisoned") = None;
-        *self.input_error.lock().expect("vrc osc error lock poisoned") = Some(err.into_boxed_str());
+        *self
+            .input_error
+            .lock()
+            .expect("vrc osc error lock poisoned") = Some(err.into_boxed_str());
     }
 
     pub(super) fn effective_output(&self) -> Option<(SocketAddr, bool)> {
@@ -482,7 +491,10 @@ pub(super) struct VmcSharedState {
 impl VmcSharedState {
     pub(super) fn reset(&self) {
         self.listening_port.store(0, Ordering::Relaxed);
-        *self.input_error.lock().expect("vmc input error lock poisoned") = None;
+        *self
+            .input_error
+            .lock()
+            .expect("vmc input error lock poisoned") = None;
         *self
             .output_target
             .lock()
@@ -493,12 +505,18 @@ impl VmcSharedState {
             .expect("vmc output error lock poisoned") = None;
         self.last_input_ms.store(0, Ordering::Relaxed);
         self.last_frame_sent_ms.store(0, Ordering::Relaxed);
-        *self.vrm_status.lock().expect("vmc vrm status lock poisoned") = VmcVrmStatus::None;
+        *self
+            .vrm_status
+            .lock()
+            .expect("vmc vrm status lock poisoned") = VmcVrmStatus::None;
     }
 
     pub(super) fn set_started(&self, port_in: u16, output: SocketAddr) {
         self.listening_port.store(port_in, Ordering::Relaxed);
-        *self.input_error.lock().expect("vmc input error lock poisoned") = None;
+        *self
+            .input_error
+            .lock()
+            .expect("vmc input error lock poisoned") = None;
         *self
             .output_target
             .lock()
@@ -515,7 +533,10 @@ impl VmcSharedState {
             .output_target
             .lock()
             .expect("vmc output target lock poisoned") = None;
-        *self.input_error.lock().expect("vmc input error lock poisoned") = Some(err.into_boxed_str());
+        *self
+            .input_error
+            .lock()
+            .expect("vmc input error lock poisoned") = Some(err.into_boxed_str());
     }
 
     #[inline]
@@ -548,7 +569,10 @@ impl VmcSharedState {
     }
 
     pub(super) fn set_vrm_status(&self, status: VmcVrmStatus) {
-        *self.vrm_status.lock().expect("vmc vrm status lock poisoned") = status;
+        *self
+            .vrm_status
+            .lock()
+            .expect("vmc vrm status lock poisoned") = status;
     }
 }
 
@@ -712,7 +736,9 @@ impl PoseBridge {
                 if let Some(bundle) = vrchat::tracking_bundle(
                     |bone| {
                         let available = match bone.region() {
-                            BoneRegion::Toes => topology.active_routes[bone.index()] & ROUTE_VRCHAT != 0,
+                            BoneRegion::Toes => {
+                                topology.active_routes[bone.index()] & ROUTE_VRCHAT != 0
+                            }
                             _ => true,
                         };
                         available.then_some(&frame.bones[bone.index()])
@@ -823,11 +849,12 @@ fn vmc_world(
 ) -> VmcTransform {
     let mut position = Vector::ZERO;
     let mut rotation = Rotation::IDENTITY;
-    let merged: &[Bone] = if merge_upper_chest && matches!(bone, UnityBone::Chest | UnityBone::UpperChest) {
-        &[Bone::LowerChest, Bone::UpperChest]
-    } else {
-        bone.body_parts()
-    };
+    let merged: &[Bone] =
+        if merge_upper_chest && matches!(bone, UnityBone::Chest | UnityBone::UpperChest) {
+            &[Bone::LowerChest, Bone::UpperChest]
+        } else {
+            bone.body_parts()
+        };
     for (index, &part) in merged.iter().enumerate() {
         let part = if mirror {
             part.mirror().unwrap_or(part)
@@ -888,9 +915,7 @@ fn vrm_hip_position(
     }
     let head = vmc_world(frame, UnityBone::Head, mirror, merge_upper_chest).position;
     let skeleton_height = (frame.bones[Bone::Head.index()].head.0[1]
-        - frame.bones[Bone::LeftFoot.index()]
-            .tail
-            .0[1]
+        - frame.bones[Bone::LeftFoot.index()].tail.0[1]
             .min(frame.bones[Bone::RightFoot.index()].tail.0[1]))
     .max(0.0);
     let scale = if skeleton_height > 0.1 && output_rest_height > 0.1 {
@@ -1323,7 +1348,11 @@ impl RecordingWorker {
         loop {
             let mut pending = self.queue.pending.lock().expect("recording lock poisoned");
             while pending.frames.is_empty() && pending.controls.is_empty() && !pending.closed {
-                pending = self.queue.ready.wait(pending).expect("recording lock poisoned");
+                pending = self
+                    .queue
+                    .ready
+                    .wait(pending)
+                    .expect("recording lock poisoned");
             }
             if pending
                 .controls
@@ -1406,7 +1435,10 @@ pub(super) fn open_unique_bvh_file(path: &Path) -> io::Result<(PathBuf, File)> {
             "exhausted unique BVH filename attempts",
         ));
     }
-    if let Some(parent) = path.parent().filter(|parent| !parent.as_os_str().is_empty()) {
+    if let Some(parent) = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+    {
         fs::create_dir_all(parent)?;
     }
     if let Some(file) = open_create_new(path)? {
@@ -1600,8 +1632,7 @@ pub fn desktop_ipc_socket_path(config_dir: &std::path::Path) -> std::path::PathB
         .map_or_else(std::env::temp_dir, std::path::PathBuf::from);
     #[cfg(target_os = "linux")]
     let directory = {
-        let is_pv = std::env::var_os("PRESSURE_VESSEL_RUNTIME")
-            .is_some_and(|val| !val.is_empty());
+        let is_pv = std::env::var_os("PRESSURE_VESSEL_RUNTIME").is_some_and(|val| !val.is_empty());
         let pv_dir = is_pv.then(|| {
             std::env::var_os("XDG_DATA_HOME")
                 .filter(|dir| !dir.is_empty())
@@ -1610,8 +1641,7 @@ pub fn desktop_ipc_socket_path(config_dir: &std::path::Path) -> std::path::PathB
                     std::env::var_os("HOME")
                         .filter(|dir| !dir.is_empty())
                         .map(|home| {
-                            std::path::PathBuf::from(home)
-                                .join(".local/share/dev.slimevr.SlimeVR")
+                            std::path::PathBuf::from(home).join(".local/share/dev.slimevr.SlimeVR")
                         })
                 })
         });
@@ -1622,7 +1652,10 @@ pub fn desktop_ipc_socket_path(config_dir: &std::path::Path) -> std::path::PathB
                     .filter(|dir| !dir.is_empty())
                     .map(std::path::PathBuf::from)
             })
-            .unwrap_or_else(|| config_dir.to_owned())
+            .unwrap_or_else(|| {
+                let _ = config_dir;
+                std::env::temp_dir()
+            })
     };
     #[cfg(all(not(windows), not(target_os = "linux")))]
     let directory = std::env::var_os("XDG_RUNTIME_DIR")
@@ -1635,6 +1668,7 @@ pub(super) fn run_desktop_ipc<S: Read + Write>(
     control: &Control,
     engine: &EngineHandle,
     driver_ingress: IngressPort,
+    driver_registry: Arc<crate::solarxr_rpc::DriverRegistry>,
     mut accept: impl FnMut() -> io::Result<S>,
     mut wait: impl FnMut(&[&S], &[bool], Option<Duration>) -> io::Result<()>,
 ) -> io::Result<()> {
@@ -1651,7 +1685,10 @@ pub(super) fn run_desktop_ipc<S: Read + Write>(
                     control
                         .logs()
                         .info("desktop-ipc", "Desktop IPC client connected");
-                    let mut driver = crate::solarxr_rpc::DriverPeer::new(driver_ingress.clone());
+                    let mut driver = crate::solarxr_rpc::DriverPeer::with_registry(
+                        driver_ingress.clone(),
+                        Arc::clone(&driver_registry),
+                    );
                     let mut output = Vec::new();
                     let enabled = engine.persistent_snapshot().settings().driver_enabled();
                     let announce = driver.sync_enabled(enabled);
@@ -1705,9 +1742,17 @@ pub(super) fn run_desktop_ipc<S: Read + Write>(
         if control.is_stopping() {
             break;
         }
+        let now = Instant::now();
         let has_driver = clients
             .iter()
             .any(|client| client.driver.driver_name().is_some());
+        let has_routing_sub = clients
+            .iter()
+            .any(|client| client.session.has_routing_subscription());
+        let next_session_wait = clients
+            .iter()
+            .filter_map(|client| client.session.next_feed_wait(now))
+            .min();
         want_write.clear();
         want_write.extend(
             clients
@@ -1715,11 +1760,16 @@ pub(super) fn run_desktop_ipc<S: Read + Write>(
                 .map(|client| client.written < client.output.len()),
         );
         let has_pending_write = want_write.iter().any(|&pending| pending);
-        let timeout = if has_driver || has_pending_write {
+        let base_timeout = if has_driver || has_pending_write {
             IPC_POLL
+        } else if has_routing_sub {
+            Duration::from_millis(25)
         } else {
             IPC_IDLE_POLL
         };
+        let timeout = next_session_wait.map_or(base_timeout, |wait| {
+            wait.min(base_timeout).max(Duration::from_millis(1))
+        });
         let streams: Vec<&S> = clients.iter().map(|client| &client.stream).collect();
         wait(&streams, &want_write, Some(timeout))?;
     }
@@ -1736,7 +1786,12 @@ struct DesktopIpcClient<S> {
 }
 
 impl<S: Read + Write> DesktopIpcClient<S> {
-    fn exchange(&mut self, scratch: &mut [u8], engine: &EngineHandle, other_drivers: &[String]) -> bool {
+    fn exchange(
+        &mut self,
+        scratch: &mut [u8],
+        engine: &EngineHandle,
+        other_drivers: &[String],
+    ) -> bool {
         use slimevr_protocol::ipc;
 
         if self.written == self.output.len() {
@@ -1749,9 +1804,10 @@ impl<S: Read + Write> DesktopIpcClient<S> {
                     if self
                         .decoder
                         .push(&scratch[..count], |payload| {
-                            let driver_reply = self.driver.handle_incoming(payload, engine, |name| {
-                                other_drivers.iter().any(|other| other == name)
-                            });
+                            let driver_reply =
+                                self.driver.handle_incoming(payload, engine, |name| {
+                                    other_drivers.iter().any(|other| other == name)
+                                });
                             if !driver_reply.is_empty()
                                 && ipc::encode(&driver_reply, &mut self.output).is_err()
                             {
@@ -1759,9 +1815,11 @@ impl<S: Read + Write> DesktopIpcClient<S> {
                             }
                             let driver_connected = self.driver.driver_name().is_some()
                                 || engine.calibration_status().driver_connected;
-                            let response =
-                                self.session
-                                    .handle_bundle_with_driver(payload, engine, driver_connected);
+                            let response = self.session.handle_bundle_with_driver(
+                                payload,
+                                engine,
+                                driver_connected,
+                            );
                             if !response.is_empty()
                                 && ipc::encode(&response, &mut self.output).is_err()
                             {
@@ -1779,6 +1837,14 @@ impl<S: Read + Write> DesktopIpcClient<S> {
             }
             let outgoing = self.driver.poll_outgoing(engine);
             if !outgoing.is_empty() && ipc::encode(&outgoing, &mut self.output).is_err() {
+                return false;
+            }
+            let driver_connected =
+                self.driver.driver_name().is_some() || engine.calibration_status().driver_connected;
+            let due = self
+                .session
+                .poll_due_with_driver(engine, driver_connected, Instant::now());
+            if !due.is_empty() && ipc::encode(&due, &mut self.output).is_err() {
                 return false;
             }
         }
@@ -1821,12 +1887,18 @@ mod desktop_ipc {
         revents: c_short,
     }
 
-    #[allow(unsafe_code, reason = "Unix poll(2) FFI declaration for non-blocking desktop IPC")]
+    #[allow(
+        unsafe_code,
+        reason = "Unix poll(2) FFI declaration for non-blocking desktop IPC"
+    )]
     unsafe extern "C" {
         fn poll(fds: *mut PollFd, nfds: c_ulong, timeout: c_int) -> c_int;
     }
 
-    #[allow(unsafe_code, reason = "Unix poll(2) wait over live listener and client descriptors")]
+    #[allow(
+        unsafe_code,
+        reason = "Unix poll(2) wait over live listener and client descriptors"
+    )]
     fn wait_ready(
         listener: &UnixListener,
         clients: &[&UnixStream],
@@ -1911,11 +1983,13 @@ mod desktop_ipc {
             control: &Control,
             engine: &EngineHandle,
             driver_ingress: IngressPort,
+            driver_registry: std::sync::Arc<crate::solarxr_rpc::DriverRegistry>,
         ) -> io::Result<()> {
             run_desktop_ipc(
                 control,
                 engine,
                 driver_ingress,
+                driver_registry,
                 || {
                     let (stream, _) = self.listener.accept()?;
                     stream.set_nonblocking(true)?;
