@@ -54,6 +54,8 @@ impl Stability {
 pub struct HeightCalibration {
     status: HeightCalibrationStatus,
     started: Option<MonoTime>,
+    last_controller_sample: Option<MonoTime>,
+    last_head_sample: Option<MonoTime>,
     floor: Option<f32>,
     height: f32,
     stability: Stability,
@@ -92,6 +94,13 @@ impl HeightCalibration {
         if !matches!(self.status, RecordingFloor | WaitingForControllerPitch) {
             return;
         }
+        if self.last_controller_sample.is_some_and(|prev| {
+            at.checked_since(prev)
+                .is_none_or(|dt| dt < Self::SAMPLE_INTERVAL)
+        }) {
+            return;
+        }
+        self.last_controller_sample = Some(at);
         let y = sample.position.0[1];
         if y > 0.10 {
             self.stability = Stability::default();
@@ -120,6 +129,13 @@ impl HeightCalibration {
         ) {
             return;
         }
+        if self.last_head_sample.is_some_and(|prev| {
+            at.checked_since(prev)
+                .is_none_or(|dt| dt < Self::SAMPLE_INTERVAL)
+        }) {
+            return;
+        }
+        self.last_head_sample = Some(at);
         let Some(floor) = self.floor else { return };
         let height = sample.position.0[1] - floor;
         self.height = height;
@@ -518,6 +534,7 @@ pub struct StepMounting {
     tracker_samples: [Vec<AccelerationSample>; BONE_COUNT],
     accumulated: [AccumulatedBone; BONE_COUNT],
     total_head_path_metres: f32,
+    selected_trackers: Option<[Option<u64>; BONE_COUNT]>,
     results: [Option<StepMountingResult>; BONE_COUNT],
 }
 
@@ -537,6 +554,7 @@ impl Default for StepMounting {
             tracker_samples: std::array::from_fn(|_| Vec::new()),
             accumulated: [AccumulatedBone::default(); BONE_COUNT],
             total_head_path_metres: 0.0,
+            selected_trackers: None,
             results: [None; BONE_COUNT],
         }
     }
@@ -556,6 +574,37 @@ impl StepMounting {
             phase_started: at,
             ..Self::default()
         };
+    }
+
+    /// Starts a new session bound to the tracker identities selected at calibration start.
+    pub fn start_with_trackers(
+        &mut self,
+        at: MonoTime,
+        algorithm: StepMountingAlgorithm,
+        selected: impl IntoIterator<Item = (Bone, u64)>,
+    ) {
+        self.start_with_algorithm(at, algorithm);
+        let mut slots = [None; BONE_COUNT];
+        for (bone, tracker_id) in selected {
+            slots[bone.index()] = Some(tracker_id);
+        }
+        self.selected_trackers = Some(slots);
+    }
+
+    /// Returns whether this session is bound to tracker identities captured at start.
+    #[must_use]
+    pub const fn has_selected_trackers(&self) -> bool {
+        self.selected_trackers.is_some()
+    }
+
+    /// Accepts acceleration for a tracker selected at calibration start, even if reassigned.
+    pub fn observe_tracker_acceleration(&mut self, tracker_id: u64, sample: AccelerationSample) {
+        let Some(slots) = self.selected_trackers else {
+            return;
+        };
+        if let Some(index) = slots.iter().position(|&slot| slot == Some(tracker_id)) {
+            self.observe_acceleration(Bone::ALL[index], sample);
+        }
     }
 
     /// Discards the session and any results.
@@ -958,6 +1007,16 @@ impl StepMounting {
         } else {
             None
         }
+    }
+
+    /// Accepted calibration for a tracker identity selected at calibration start.
+    pub fn result_for_tracker(&self, tracker_id: u64) -> Option<StepMountingResult> {
+        if self.status != StepMountingStatus::Done {
+            return None;
+        }
+        let slots = self.selected_trackers?;
+        let index = slots.iter().position(|&slot| slot == Some(tracker_id))?;
+        self.results[index]
     }
 }
 
@@ -1390,5 +1449,96 @@ mod tests {
         }
         assert_eq!(step.status(), StepMountingStatus::Done);
         assert!(step.result(bone).is_some());
+    }
+
+    #[test]
+    fn height_calibration_enforces_fixed_sample_interval() {
+        let mut cal = HeightCalibration::default();
+        cal.start(at(0));
+        let floor_ctrl = HeightObservation {
+            position: Point::new(0.0, 0.02, 0.0),
+            rotation: Rotation::from_euler_yxz(-std::f32::consts::FRAC_PI_2, 0.0, 0.0),
+        };
+        cal.observe_controller(at(0), floor_ctrl);
+        // Sub-16ms sample (too high) must be ignored.
+        cal.observe_controller(
+            at(5),
+            HeightObservation {
+                position: Point::new(0.0, 0.5, 0.0),
+                rotation: floor_ctrl.rotation,
+            },
+        );
+        for ms in (16..=320).step_by(16) {
+            cal.observe_controller(at(ms), floor_ctrl);
+        }
+        assert_eq!(cal.status(), HeightCalibrationStatus::WaitingForRise);
+    }
+
+    #[test]
+    fn step_mounting_retains_tracker_identities_selected_at_start() {
+        let mut step = StepMounting::default();
+        step.start_with_trackers(
+            at(0),
+            StepMountingAlgorithm::Classic,
+            [(Bone::LeftFoot, 42)],
+        );
+        assert!(step.has_selected_trackers());
+        for i in 0..70 {
+            let t = at(i * 20);
+            step.observe_head(t, Point::ORIGIN);
+            step.observe_tracker_acceleration(
+                42,
+                AccelerationSample {
+                    at: t,
+                    acceleration: Vector::ZERO,
+                },
+            );
+        }
+        // Unselected tracker ID 99 must be ignored.
+        step.observe_tracker_acceleration(
+            99,
+            AccelerationSample {
+                at: at(1400),
+                acceleration: Vector::X.scale(5.0),
+            },
+        );
+        assert_eq!(step.status(), StepMountingStatus::WaitingForMovement);
+
+        // Selected tracker ID 42 triggers recording and completes.
+        step.observe_tracker_acceleration(
+            42,
+            AccelerationSample {
+                at: at(1400),
+                acceleration: Vector::X.scale(2.0),
+            },
+        );
+        assert_eq!(step.status(), StepMountingStatus::Recording);
+        step.observe_head(at(1400), Point::ORIGIN);
+        for ms in (1420..=4500).step_by(20) {
+            let accel = if ms < 1900 {
+                2.0
+            } else if ms < 2400 {
+                -2.0
+            } else {
+                0.0
+            };
+            step.observe_tracker_acceleration(
+                42,
+                AccelerationSample {
+                    at: at(ms),
+                    acceleration: Vector::X.scale(accel),
+                },
+            );
+            if ms == 2400 {
+                step.observe_head(at(ms), Point::new(0.0, 0.0, 0.5));
+            }
+            step.advance(at(ms));
+            if step.status() == StepMountingStatus::Done {
+                break;
+            }
+        }
+        assert_eq!(step.status(), StepMountingStatus::Done);
+        assert!(step.result_for_tracker(42).is_some());
+        assert!(step.result_for_tracker(99).is_none());
     }
 }

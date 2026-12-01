@@ -1159,6 +1159,7 @@ impl World {
                         .and_then(|xyzw| Rotation::try_from_xyzw(xyzw).ok());
                     let assigned = self.trackers.get(key).and_then(|row| row.assigned_bone);
                     if let Some(input) = self.inputs.get_mut(&key) {
+                        input.sync_reliable_reference(assigned);
                         input.manual_mounting = mounting;
                         let alignment = saved_alignment.unwrap_or_else(|| mounting.into_space());
                         input.calibration.heading_alignment = alignment;
@@ -1262,6 +1263,8 @@ impl World {
                 self.invalidate_stay_aligned(key);
             }
             if let Some(input) = self.inputs.get_mut(&key) {
+                input.sync_reliable_reference(role);
+                input.clear_last_sent();
                 input.position = input.effective_position(role);
             }
             let row = self
@@ -1523,6 +1526,7 @@ impl World {
             }
             self.reset_keys.push(row.key);
             self.reset_scratch.push(ResetTracker {
+                tracker_id: Some(super::tracker_key_id(row.key)),
                 bone: row.assigned_bone,
                 raw,
                 position: input.position.map(|(_, position)| position),

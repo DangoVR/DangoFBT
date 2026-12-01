@@ -9,7 +9,7 @@ use slimevr_domain::{
     Vector, WorldSpace,
 };
 
-use self::input::Input;
+use self::input::{Input, InputSample};
 use self::kinematics::{Geometry, VelocityHistory};
 use self::leg_tweaks::{Localizer, SkatingCorrection, SkatingFrame};
 
@@ -100,7 +100,8 @@ pub struct SkeletonSolver {
     localizer: Localizer,
     skating: SkatingCorrection,
     paused: bool,
-    frozen_body: Option<[Orientation; BONE_COUNT - PAUSED_BODY_START]>,
+    frozen_body: Option<[InputSample; BONE_COUNT - PAUSED_BODY_START]>,
+    leg_tweaks_suppressed: bool,
     published: [BoneState; BONE_COUNT],
 }
 
@@ -141,6 +142,7 @@ impl SkeletonSolver {
             skating: SkatingCorrection::default(),
             paused: false,
             frozen_body: None,
+            leg_tweaks_suppressed: false,
             published: initial_pose,
         }
     }
@@ -214,9 +216,25 @@ impl SkeletonSolver {
         }
     }
 
-    /// Recenters mocap self-localization back to the origin without clearing calibration.
+    /// Temporarily suppresses leg tweaks (e.g. during proportions calibration)
+    /// without mutating persistent `SkeletonOptions`.
+    pub fn set_leg_tweaks_suppressed(&mut self, suppressed: bool) {
+        self.leg_tweaks_suppressed = suppressed;
+    }
+
+    /// Returns whether leg tweaks are currently temporarily suppressed.
+    #[must_use]
+    pub const fn leg_tweaks_suppressed(&self) -> bool {
+        self.leg_tweaks_suppressed
+    }
+
+    /// Recenters mocap self-localization back to XZ origin while preserving current head height.
     pub fn recenter_mocap(&mut self) {
+        let current_y = self.localizer.root.map(|root| root.0[1]);
         self.localizer = Localizer::default();
+        if let Some(y) = current_y {
+            self.localizer.root = Some(Point::new(0.0, y, 0.0));
+        }
     }
 
     /// Runs resampling, FK, floor and limb target processing, constrained CCD IK,
@@ -255,33 +273,35 @@ impl SkeletonSolver {
         }
 
         if let Some(frozen) = &self.frozen_body {
-            for (input, &rotation) in samples[PAUSED_BODY_START..].iter_mut().zip(frozen) {
-                input.rotation = rotation;
+            for (input, &saved) in samples[PAUSED_BODY_START..].iter_mut().zip(frozen) {
+                *input = saved;
             }
             kinematics::build_all(&mut self.published, &self.geometry, &samples, root);
         } else {
-            for [_, shin, foot] in LEGS {
-                if let Some(rotation) = leg_tweaks::foot_attitude(
-                    &samples,
-                    &self.published,
-                    self.floor,
-                    shin,
-                    foot,
-                    &self.options,
-                ) {
-                    samples[foot.index()].rotation = rotation;
-                    kinematics::build_subtree(
-                        &mut self.published,
-                        &self.geometry,
+            if !self.leg_tweaks_suppressed {
+                for [_, shin, foot] in LEGS {
+                    if let Some(rotation) = leg_tweaks::foot_attitude(
                         &samples,
-                        root,
+                        &self.published,
+                        self.floor,
+                        shin,
                         foot,
-                    );
+                        &self.options,
+                    ) {
+                        samples[foot.index()].rotation = rotation;
+                        kinematics::build_subtree(
+                            &mut self.published,
+                            &self.geometry,
+                            &samples,
+                            root,
+                            foot,
+                        );
+                    }
                 }
             }
             let mut targets =
                 kinematics::positional_targets(&samples, self.options.use_tracker_positions);
-            if self.options.skating_correction {
+            if !self.leg_tweaks_suppressed && self.options.skating_correction {
                 let frame = SkatingFrame {
                     at,
                     dt,
@@ -291,7 +311,7 @@ impl SkeletonSolver {
                 self.skating
                     .apply(&mut targets, &samples, &self.published, frame);
             }
-            if self.options.floor_clip {
+            if !self.leg_tweaks_suppressed && self.options.floor_clip {
                 leg_tweaks::floor_clip(&mut targets, &samples, &self.published, self.floor);
             }
             kinematics::solve_targets(
@@ -300,12 +320,10 @@ impl SkeletonSolver {
                 &mut samples,
                 &targets,
                 root,
-                self.options.enforce_constraints,
+                true,
                 self.options.constraint_mode,
             );
-            if self.options.enforce_constraints
-                && self.options.constraint_mode == JointConstraintMode::Anatomical
-            {
+            if self.options.constraint_mode == JointConstraintMode::Anatomical {
                 kinematics::constrain_feet(
                     &mut self.published,
                     &self.geometry,
@@ -316,7 +334,9 @@ impl SkeletonSolver {
             }
             if self.paused {
                 self.frozen_body = Some(std::array::from_fn(|i| {
-                    samples[PAUSED_BODY_START + i].rotation
+                    let mut sample = samples[PAUSED_BODY_START + i];
+                    sample.acceleration = Vector::ZERO;
+                    sample
                 }));
             }
         }
@@ -506,5 +526,93 @@ mod tests {
         let result = solver.step(pose_time(12), dt)[0];
         assert!(result.geometric_orientation.angle_between(to) < 1e-5);
         assert_eq!(result.angular_velocity, Vector::ZERO);
+    }
+
+    #[test]
+    fn mocap_recenter_preserves_current_head_height() {
+        let mut solver = solver();
+        solver.options.mocap_mode = true;
+        let dt = Duration::from_millis(2);
+        solver.localizer.root = Some(Point::new(1.5, 1.23, -0.8));
+        solver.recenter_mocap();
+        let root = solver.localizer.root.expect("root preserved");
+        assert_eq!(root.0[0], 0.0);
+        assert!((root.0[1] - 1.23).abs() < 1e-6);
+        assert_eq!(root.0[2], 0.0);
+        let head = solver.step(pose_time(2), dt)[Bone::Head.index()].head;
+        assert!((head.0[1] - 1.23).abs() < 0.05);
+    }
+
+    #[test]
+    fn pause_freezes_full_body_input_state_and_zeros_acceleration() {
+        let mut solver = solver();
+        let dt = Duration::from_millis(2);
+        solver.set_rotation(Bone::Hip, pose_time(0), Rotation::IDENTITY);
+        solver.set_acceleration(Bone::Hip, Vector::new(1.0, 2.0, 3.0));
+        solver.set_position(Bone::LeftHand, Point::new(0.2, 1.0, -0.3));
+        solver.set_paused(true);
+        solver.step(pose_time(0), dt);
+        let frozen = solver.frozen_body.expect("body frozen on pause");
+        let hip_frozen = frozen[Bone::Hip.index() - PAUSED_BODY_START];
+        assert_eq!(hip_frozen.acceleration, Vector::ZERO);
+        assert!(hip_frozen.acceleration_active);
+        assert!(hip_frozen.rotation_active);
+        let hand_frozen = frozen[Bone::LeftHand.index() - PAUSED_BODY_START];
+        assert_eq!(hand_frozen.position, Some(Point::new(0.2, 1.0, -0.3)));
+    }
+
+    #[test]
+    fn leg_tweaks_suppression_skips_tweaks_without_mutating_options() {
+        let mut baseline = solver();
+        baseline.options.floor_clip = true;
+        baseline.options.foot_plant = true;
+        baseline.options.toe_snap = true;
+        baseline.set_floor_level(Metres(0.5));
+        baseline.set_position(Bone::Head, Point::new(0.0, 1.2, 0.0));
+        let dt = Duration::from_millis(2);
+        let clipped_foot = baseline.step(pose_time(0), dt)[Bone::LeftFoot.index()]
+            .tail
+            .0[1];
+
+        let mut suppressed = solver();
+        suppressed.options.floor_clip = true;
+        suppressed.options.foot_plant = true;
+        suppressed.options.toe_snap = true;
+        suppressed.set_floor_level(Metres(0.5));
+        suppressed.set_position(Bone::Head, Point::new(0.0, 1.2, 0.0));
+        suppressed.set_leg_tweaks_suppressed(true);
+        assert!(suppressed.leg_tweaks_suppressed());
+        assert!(suppressed.options.floor_clip);
+        let unclipped_foot = suppressed.step(pose_time(0), dt)[Bone::LeftFoot.index()]
+            .tail
+            .0[1];
+        assert!(unclipped_foot < clipped_foot - 0.05);
+
+        suppressed.set_leg_tweaks_suppressed(false);
+        let restored_foot = suppressed.step(pose_time(2), dt)[Bone::LeftFoot.index()]
+            .tail
+            .0[1];
+        assert!((restored_foot - clipped_foot).abs() < 0.05);
+    }
+
+    #[test]
+    fn disabling_enforce_constraints_keeps_ccd_ik_constrained() {
+        let mut solver = solver();
+        solver.options.enforce_constraints = false;
+        solver.options.constraint_mode = JointConstraintMode::Classic;
+        let dt = Duration::from_millis(2);
+        // Set an impossible hyperextended knee orientation on input; with enforce_constraints=false
+        // the input pass does not clamp it, while CCD IK still runs constrained when solving a target.
+        solver.set_position(Bone::Head, Point::new(0.0, 1.6, 0.0));
+        solver.set_position(Bone::LeftFoot, Point::new(0.0, 0.9, -0.5));
+        let pose = solver.step(pose_time(0), dt);
+        let upper = pose[Bone::LeftUpperLeg.index()].geometric_orientation;
+        let lower = pose[Bone::LeftLowerLeg.index()].geometric_orientation;
+        let local_knee = upper.inverse() * lower;
+        let [pitch, _, _] = local_knee.to_euler_yxz();
+        assert!(
+            pitch <= 0.15,
+            "CCD should remain constrained, got pitch={pitch}"
+        );
     }
 }
