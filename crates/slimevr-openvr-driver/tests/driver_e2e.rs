@@ -1,0 +1,448 @@
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use slimevr_domain::{
+    Bone, ChannelIndex, Command, HardwareTrackerId, IngressEvent, LiveChannel, PoseTime,
+    RawRotation, RawSample, TrackerHardwareMeta, TrackerIdentity, TransportOrigin,
+};
+use slimevr_host::{HostOptions, RunningServer};
+use slimevr_openvr_driver::core::{
+    DriverHost, DriverPose, FeederDeviceMeta, FeederPoseSample, TRACKING_RESULT_RUNNING_OK,
+};
+use slimevr_openvr_driver::roles::{
+    CONTROLLER_ROLE_LEFT_HAND, DEVICE_CLASS_CONTROLLER, DEVICE_CLASS_GENERIC_TRACKER,
+    DEVICE_CLASS_HMD,
+};
+use slimevr_openvr_driver::runtime::DriverRuntime;
+
+#[derive(Default)]
+struct MockState {
+    added: HashMap<Bone, (String, String)>,
+    poses: HashMap<Bone, DriverPose>,
+    batteries: HashMap<Bone, (f32, bool)>,
+    feeder_poses: Vec<FeederPoseSample>,
+    feeder_metas: HashMap<u32, FeederDeviceMeta>,
+    universe_id: Option<u64>,
+    chaperone_json: Option<String>,
+}
+
+// SAFETY: Test-only mock state; pointer is only used synchronously during `run_frame`.
+unsafe impl Send for MockState {}
+
+struct MockOpenVrHost {
+    state: Mutex<MockState>,
+    auto_activate: Arc<Mutex<Vec<Bone>>>,
+}
+
+impl MockOpenVrHost {
+    fn new() -> Arc<Self> {
+        Arc::new(Self {
+            state: Mutex::new(MockState::default()),
+            auto_activate: Arc::new(Mutex::new(Vec::new())),
+        })
+    }
+
+    fn drain_newly_added(&self, runtime: &DriverRuntime) {
+        let bones: Vec<Bone> = {
+            let mut q = self.auto_activate.lock().unwrap();
+            std::mem::take(&mut *q)
+        };
+        for bone in bones {
+            runtime.on_device_activated(bone);
+        }
+    }
+}
+
+impl DriverHost for MockOpenVrHost {
+    fn add_virtual_tracker(&self, bone: Bone, serial: &str, tracker_role: &str) -> bool {
+        let mut st = self.state.lock().unwrap();
+        st.added
+            .insert(bone, (serial.to_owned(), tracker_role.to_owned()));
+        drop(st);
+        self.auto_activate.lock().unwrap().push(bone);
+        true
+    }
+
+    fn update_virtual_pose(&self, bone: Bone, pose: &DriverPose) {
+        self.state.lock().unwrap().poses.insert(bone, *pose);
+    }
+
+    fn update_virtual_battery(&self, bone: Bone, battery_pct: f32, charging: bool) {
+        self.state
+            .lock()
+            .unwrap()
+            .batteries
+            .insert(bone, (battery_pct, charging));
+    }
+
+    fn get_raw_poses(&self, out: &mut Vec<FeederPoseSample>) -> Option<u64> {
+        let st = self.state.lock().unwrap();
+        out.extend_from_slice(&st.feeder_poses);
+        st.universe_id
+    }
+
+    fn get_device_meta(&self, device_index: u32) -> Option<FeederDeviceMeta> {
+        self.state
+            .lock()
+            .unwrap()
+            .feeder_metas
+            .get(&device_index)
+            .cloned()
+    }
+
+    fn get_chaperone_sources(&self) -> (Option<String>, Option<PathBuf>) {
+        let st = self.state.lock().unwrap();
+        (st.chaperone_json.clone(), None)
+    }
+
+    fn log(&self, _level: u8, _message: &str) {}
+}
+
+fn temp_test_dir(label: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!(
+        "slimevr-drv-e2e-{label}-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn start_test_server(config_dir: PathBuf) -> RunningServer {
+    let mut opts = HostOptions::desktop_default(config_dir);
+    opts.udp_tracker_port = 0;
+    opts.solarxr_ws_port = None;
+    opts.enable_hid = false;
+    opts.enable_desktop_ipc = true;
+    RunningServer::start(opts).expect("start RunningServer with desktop IPC")
+}
+
+fn wait_until(timeout: Duration, mut pred: impl FnMut() -> bool) -> bool {
+    let deadline = Instant::now() + timeout;
+    while Instant::now() < deadline {
+        if pred() {
+            return true;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    pred()
+}
+
+fn identity_matrix_at(x: f32, y: f32, z: f32) -> [f32; 12] {
+    [
+        1.0, 0.0, 0.0, x, //
+        0.0, 1.0, 0.0, y, //
+        0.0, 0.0, 1.0, z,
+    ]
+}
+
+#[test]
+fn virtual_trackers_feeder_blacklist_and_reconnect_work_end_to_end() {
+    let dir = temp_test_dir("full");
+    let server = start_test_server(dir.clone());
+    let ipc_path = server.ipc_path().expect("desktop IPC path").to_path_buf();
+
+    let host = MockOpenVrHost::new();
+    {
+        let mut st = host.state.lock().unwrap();
+        st.universe_id = Some(42);
+        st.chaperone_json = Some(
+            r#"{"universes":[{"universeID":42,"standing":{"translation":[0.2,0.0,-0.3],"yaw":0.5}}]}"#
+                .to_owned(),
+        );
+        // Physical HMD (index 0), Left controller (index 1), and blacklisted virtual tracker (index 2).
+        st.feeder_poses = vec![
+            FeederPoseSample {
+                device_index: 0,
+                device_class: DEVICE_CLASS_HMD,
+                tracking_result: TRACKING_RESULT_RUNNING_OK,
+                device_is_connected: true,
+                pose_is_valid: true,
+                has_battery: false,
+                is_charging: false,
+                battery_percentage: 0.0,
+                matrix_3x4: identity_matrix_at(0.0, 1.7, 0.0),
+                velocity: [0.0; 3],
+                angular_velocity: [0.0; 3],
+            },
+            FeederPoseSample {
+                device_index: 1,
+                device_class: DEVICE_CLASS_CONTROLLER,
+                tracking_result: TRACKING_RESULT_RUNNING_OK,
+                device_is_connected: true,
+                pose_is_valid: true,
+                has_battery: true,
+                is_charging: false,
+                battery_percentage: 0.82,
+                matrix_3x4: identity_matrix_at(-0.3, 1.1, -0.4),
+                velocity: [0.0; 3],
+                angular_velocity: [0.0; 3],
+            },
+            FeederPoseSample {
+                device_index: 2,
+                device_class: DEVICE_CLASS_GENERIC_TRACKER,
+                tracking_result: TRACKING_RESULT_RUNNING_OK,
+                device_is_connected: true,
+                pose_is_valid: true,
+                has_battery: false,
+                is_charging: false,
+                battery_percentage: 0.0,
+                matrix_3x4: identity_matrix_at(0.0, 0.9, 0.0),
+                velocity: [0.0; 3],
+                angular_velocity: [0.0; 3],
+            },
+        ];
+        st.feeder_metas.insert(
+            0,
+            FeederDeviceMeta {
+                device_index: 0,
+                device_class: DEVICE_CLASS_HMD,
+                controller_role_hint: 0,
+                tracking_system: "lighthouse".to_owned(),
+                serial: "LHR-HMD-001".to_owned(),
+                model: "Index HMD".to_owned(),
+                manufacturer: "Valve".to_owned(),
+                controller_type: String::new(),
+            },
+        );
+        st.feeder_metas.insert(
+            1,
+            FeederDeviceMeta {
+                device_index: 1,
+                device_class: DEVICE_CLASS_CONTROLLER,
+                controller_role_hint: CONTROLLER_ROLE_LEFT_HAND,
+                tracking_system: "lighthouse".to_owned(),
+                serial: "LHR-CTRL-L1".to_owned(),
+                model: "Knuckles Left".to_owned(),
+                manufacturer: "Valve".to_owned(),
+                controller_type: String::new(),
+            },
+        );
+        st.feeder_metas.insert(
+            2,
+            FeederDeviceMeta {
+                device_index: 2,
+                device_class: DEVICE_CLASS_GENERIC_TRACKER,
+                controller_role_hint: 0,
+                tracking_system: "slimevr_rust".to_owned(),
+                serial: "human://WAIST".to_owned(),
+                model: "SlimeVR-Rust Virtual Tracker".to_owned(),
+                manufacturer: "SlimeVR-Rust".to_owned(),
+                controller_type: "slimevr_rust_tracker_waist".to_owned(),
+            },
+        );
+    }
+
+    let mut runtime = DriverRuntime::start(
+        Arc::clone(&host) as Arc<dyn DriverHost>,
+        Some(ipc_path.clone()),
+    );
+
+    // Wait for handshake after signaling HMD ready.
+    let connected = wait_until(Duration::from_secs(4), || {
+        runtime.run_frame(true);
+        host.drain_newly_added(&runtime);
+        server.handle().calibration_status().driver_connected
+    });
+    assert!(connected, "driver should complete SolarXR handshake");
+
+    // Register a physical hip tracker on the server so Hip is routed to the driver.
+    let ingress = server.mint_ingress(TransportOrigin::Udp);
+    let session = ingress.open_session().unwrap();
+    let hip_chan = LiveChannel {
+        session,
+        channel: ChannelIndex(1),
+    };
+    let hip_hw = HardwareTrackerId::Udp {
+        device_mac_or_host: "11:22:33:44:55:66".into(),
+        sensor_index: 0,
+    };
+    let hip_id = TrackerIdentity::Persistent(hip_hw.clone());
+    ingress
+        .push_lifecycle(IngressEvent::TrackerRegistered {
+            channel: hip_chan,
+            identity: hip_id,
+            meta: TrackerHardwareMeta {
+                manufacturer: Some("Test".into()),
+                model: Some("TestIMU".into()),
+                intended_role: Some(Bone::Hip),
+                ..TrackerHardwareMeta::default()
+            },
+        })
+        .unwrap();
+    let mut hip_key = None;
+    let found_hip = wait_until(Duration::from_secs(2), || {
+        hip_key = server
+            .handle()
+            .overview_snapshot()
+            .trackers
+            .iter()
+            .find(|t| format!("{:?}", t.identity).contains("11:22:33:44:55:66"))
+            .map(|t| t.key);
+        hip_key.is_some()
+    });
+    assert!(found_hip, "registered TEST-IMU-HIP tracker should appear");
+    let epoch = server.handle().overview_snapshot().profile_epoch;
+    let _ = server
+        .handle()
+        .submit_command(Command::AssignTracker {
+            tracker: hip_key.unwrap(),
+            bone: Some(Bone::Hip),
+            epoch,
+        })
+        .unwrap()
+        .wait_blocking();
+    let now = ingress.now();
+    let _ = ingress.push_lifecycle(IngressEvent::Telemetry {
+        channel: hip_chan,
+        captured_at: now,
+        battery_pct: Some(0.75),
+        volts: Some(4.0),
+        temp_c: None,
+        rssi_dbm: None,
+    });
+    let _ = ingress.try_push_sample(
+        hip_chan,
+        RawSample {
+            captured_at: now,
+            pose_time: PoseTime(now.0),
+            rotation: Some(RawRotation::from_wire_xyzw([0.0, 0.0, 0.0, 1.0])),
+            position: None,
+            accel_mps2: None,
+            mag_ut: None,
+        },
+    );
+
+    // Verify virtual Hip tracker is added, receives pose + universe transform + battery,
+    // and physical HMD/controller are fed into the server while blacklisted tracker is ignored.
+    let received = wait_until(Duration::from_secs(4), || {
+        runtime.run_frame(true);
+        host.drain_newly_added(&runtime);
+        let st = host.state.lock().unwrap();
+        let has_hip = st
+            .added
+            .get(&Bone::Hip)
+            .is_some_and(|(s, r)| s == "human://WAIST" && r == "TrackerRole_Waist");
+        let has_pose = st.poses.get(&Bone::Hip).is_some_and(|p| {
+            p.device_is_connected
+                && p.pose_is_valid
+                && (p.world_from_driver_pos[0] - (-0.2)).abs() < 1e-4
+        });
+        let has_battery = st
+            .batteries
+            .get(&Bone::Hip)
+            .is_some_and(|&(pct, _)| (pct - 0.75).abs() < 0.02);
+        let overview = server.handle().overview_snapshot();
+        let has_hmd = overview
+            .trackers
+            .iter()
+            .any(|t| format!("{:?}", t.identity).contains("LHR-HMD-001"));
+        let has_ctrl = overview
+            .trackers
+            .iter()
+            .any(|t| format!("{:?}", t.identity).contains("LHR-CTRL-L1"));
+        has_hip && has_pose && has_battery && has_hmd && has_ctrl
+    });
+    assert!(
+        received,
+        "expected virtual Hip tracker pose + universe transform and fed HMD/controller"
+    );
+
+    // Ensure our own virtual tracker was never fed back into the server.
+    let overview = server.handle().overview_snapshot();
+    assert!(
+        !overview
+            .trackers
+            .iter()
+            .any(|t| format!("{:?}", t.identity).contains("human://WAIST")),
+        "blacklisted virtual tracker must never be fed back as physical input"
+    );
+
+    // Shut down server -> virtual trackers must mark DISCONNECTED.
+    server.shutdown().unwrap();
+    let marked_disconnected = wait_until(Duration::from_secs(3), || {
+        runtime.run_frame(true);
+        host.state
+            .lock()
+            .unwrap()
+            .poses
+            .get(&Bone::Hip)
+            .is_some_and(|p| !p.device_is_connected && !p.pose_is_valid)
+    });
+    assert!(
+        marked_disconnected,
+        "server shutdown must mark virtual trackers disconnected"
+    );
+
+    // Restart server on the same socket path -> driver must reconnect and re-register HMD.
+    let server2 = start_test_server(dir.clone());
+    assert_eq!(server2.ipc_path(), Some(ipc_path.as_path()));
+    let reconnected = wait_until(Duration::from_secs(4), || {
+        runtime.run_frame(true);
+        host.drain_newly_added(&runtime);
+        server2.handle().calibration_status().driver_connected
+            && server2
+                .handle()
+                .overview_snapshot()
+                .trackers
+                .iter()
+                .any(|t| format!("{:?}", t.identity).contains("LHR-HMD-001"))
+    });
+    assert!(
+        reconnected,
+        "driver must reconnect and re-register feeder devices after server restart"
+    );
+
+    // Clean driver unload completes promptly.
+    server2.shutdown().unwrap();
+    let cleanup_start = Instant::now();
+    runtime.cleanup();
+    assert!(
+        cleanup_start.elapsed() < Duration::from_secs(2),
+        "cleanup() must stop and join all workers promptly"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn cleanup_returns_promptly_when_never_connected() {
+    let host = MockOpenVrHost::new();
+    let nonexistent = std::env::temp_dir().join(format!(
+        "slimevr-drv-nonexistent-{}.sock",
+        std::process::id()
+    ));
+    let mut runtime = DriverRuntime::start(host as Arc<dyn DriverHost>, Some(nonexistent));
+    let start = Instant::now();
+    runtime.cleanup();
+    assert!(start.elapsed() < Duration::from_secs(2));
+}
+
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+#[test]
+fn hmd_driver_factory_exports_provider_and_rejects_unknown_interface() {
+    use std::ffi::CString;
+
+    let unknown = CString::new("NotARealInterface_001").unwrap();
+    let mut rc: std::ffi::c_int = 0;
+    // SAFETY: Valid NUL-terminated C string and writable return_code pointer.
+    let ptr =
+        unsafe { slimevr_openvr_driver::ffi::HmdDriverFactory(unknown.as_ptr(), &raw mut rc) };
+    assert!(ptr.is_null());
+    assert_eq!(rc, 105); // vr::VRInitError_Init_InterfaceNotFound
+
+    let valid = CString::new("IServerTrackedDeviceProvider_004").unwrap();
+    let mut rc2: std::ffi::c_int = -1;
+    // SAFETY: Valid NUL-terminated C string and writable return_code pointer.
+    let provider =
+        unsafe { slimevr_openvr_driver::ffi::HmdDriverFactory(valid.as_ptr(), &raw mut rc2) };
+    assert!(!provider.is_null());
+    assert_eq!(rc2, 0);
+}

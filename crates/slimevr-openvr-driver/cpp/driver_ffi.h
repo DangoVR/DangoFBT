@@ -1,0 +1,89 @@
+#pragma once
+
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef struct SlimeVrDriverRuntime SlimeVrDriverRuntime;
+
+typedef struct CDriverPose {
+    double pos[3];
+    double rot_wxyz[4];
+    double vel[3];
+    double ang_vel[3];
+    double world_from_driver_pos[3];
+    double world_from_driver_rot_wxyz[4];
+    double pose_time_offset;
+    int32_t tracking_result;
+    uint8_t pose_is_valid;
+    uint8_t device_is_connected;
+    uint8_t will_drift_in_yaw;
+    uint8_t should_apply_head_model;
+} CDriverPose;
+
+typedef struct CFeederPoseSample {
+    uint32_t device_index;
+    int32_t device_class;
+    int32_t tracking_result;
+    uint8_t device_is_connected;
+    uint8_t pose_is_valid;
+    uint8_t has_battery;
+    uint8_t is_charging;
+    float battery_percentage;
+    float matrix_3x4[12];
+    float velocity[3];
+    float angular_velocity[3];
+} CFeederPoseSample;
+
+typedef struct CFeederDeviceMeta {
+    uint32_t device_index;
+    int32_t device_class;
+    int32_t controller_role_hint;
+    const char* tracking_system;
+    const char* serial;
+    const char* model;
+    const char* manufacturer;
+    const char* controller_type;
+} CFeederDeviceMeta;
+
+typedef struct CHostCallbacks {
+    void* ctx;
+    void (*log_fn)(void* ctx, uint8_t level, const char* msg);
+    uint8_t (*add_virtual_tracker)(
+        void* ctx,
+        uint8_t body_part,
+        const char* serial,
+        const char* tracker_role);
+    void (*update_virtual_pose)(void* ctx, uint8_t body_part, const CDriverPose* pose);
+    void (*update_virtual_battery)(void* ctx, uint8_t body_part, float battery_pct, uint8_t charging);
+    uint32_t (*get_raw_poses)(
+        void* ctx,
+        CFeederPoseSample* out_poses,
+        uint32_t max_count,
+        uint64_t* out_universe_id,
+        uint8_t* out_has_universe);
+    uint8_t (*get_device_meta)(
+        void* ctx,
+        uint32_t device_index,
+        void (*cb)(void* user_data, const CFeederDeviceMeta* meta),
+        void* user_data);
+    void (*get_chaperone_sources)(
+        void* ctx,
+        void (*cb)(void* user_data, const char* driver_json, const char* driver_path),
+        void* user_data);
+} CHostCallbacks;
+
+SlimeVrDriverRuntime* slimevr_driver_init(const CHostCallbacks* callbacks);
+void slimevr_driver_cleanup(SlimeVrDriverRuntime* runtime);
+void slimevr_driver_run_frame(SlimeVrDriverRuntime* runtime, uint8_t hmd_ready);
+void slimevr_driver_on_device_activated(SlimeVrDriverRuntime* runtime, uint8_t body_part);
+void slimevr_driver_on_device_deactivated(SlimeVrDriverRuntime* runtime, uint8_t body_part);
+void slimevr_driver_get_pose(SlimeVrDriverRuntime* runtime, uint8_t body_part, CDriverPose* out_pose);
+
+void* adapter_hmd_driver_factory(const char* interface_name, int* return_code);
+
+#ifdef __cplusplus
+}
+#endif

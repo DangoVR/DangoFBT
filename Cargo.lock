@@ -1001,6 +1001,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "slimevr-openvr-driver"
+version = "0.1.0"
+dependencies = [
+ "cc",
+ "slimevr-domain",
+ "slimevr-host",
+ "slimevr-protocol",
+]
+
+[[package]]
 name = "slimevr-protocol"
 version = "0.1.0"
 dependencies = [

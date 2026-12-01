@@ -1,0 +1,36 @@
+{
+  "jsonid": "input_profile",
+  "controller_type": "slimevr_rust_tracker",
+  "input_bindingui_mode": "single_device",
+  "driver_name": "slimevr_rust",
+  "input_bindingui_right": {
+    "image": "{htc}/icons/vive_tracker.svg"
+  },
+  "priority": 7,
+  "tracker_types": {
+    "TrackerRole_Handed": "{slimevr_rust}/input/tracker/slimevr_rust_tracker_handed_profile.json",
+    "TrackerRole_LeftFoot": "{slimevr_rust}/input/tracker/slimevr_rust_tracker_left_foot_profile.json",
+    "TrackerRole_RightFoot": "{slimevr_rust}/input/tracker/slimevr_rust_tracker_right_foot_profile.json",
+    "TrackerRole_LeftShoulder": "{slimevr_rust}/input/tracker/slimevr_rust_tracker_left_shoulder_profile.json",
+    "TrackerRole_RightShoulder": "{slimevr_rust}/input/tracker/slimevr_rust_tracker_right_shoulder_profile.json",
+    "TrackerRole_LeftElbow": "{slimevr_rust}/input/tracker/slimevr_rust_tracker_left_elbow_profile.json",
+    "TrackerRole_RightElbow": "{slimevr_rust}/input/tracker/slimevr_rust_tracker_right_elbow_profile.json",
+    "TrackerRole_LeftKnee": "{slimevr_rust}/input/tracker/slimevr_rust_tracker_left_knee_profile.json",
+    "TrackerRole_RightKnee": "{slimevr_rust}/input/tracker/slimevr_rust_tracker_right_knee_profile.json",
+    "TrackerRole_LeftWrist": "{slimevr_rust}/input/tracker/slimevr_rust_tracker_left_wrist_profile.json",
+    "TrackerRole_RightWrist": "{slimevr_rust}/input/tracker/slimevr_rust_tracker_right_wrist_profile.json",
+    "TrackerRole_LeftAnkle": "{slimevr_rust}/input/tracker/slimevr_rust_tracker_left_ankle_profile.json",
+    "TrackerRole_RightAnkle": "{slimevr_rust}/input/tracker/slimevr_rust_tracker_right_ankle_profile.json",
+    "TrackerRole_Waist": "{slimevr_rust}/input/tracker/slimevr_rust_tracker_waist_profile.json",
+    "TrackerRole_Chest": "{slimevr_rust}/input/tracker/slimevr_rust_tracker_chest_profile.json"
+  },
+  "input_source": {
+    "/pose/raw": {
+      "type": "pose",
+      "binding_image_point": [
+        63,
+        148
+      ]
+    }
+  }
+}

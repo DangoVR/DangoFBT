@@ -1,0 +1,20 @@
+[
+  {
+    "language_tag": "en_US",
+    "slimevr_rust_tracker": "SlimeVR-Rust Tracker",
+    "slimevr_rust_tracker_left_foot": "SlimeVR-Rust Tracker on Left Foot",
+    "slimevr_rust_tracker_right_foot": "SlimeVR-Rust Tracker on Right Foot",
+    "slimevr_rust_tracker_left_shoulder": "SlimeVR-Rust Tracker on Left Shoulder",
+    "slimevr_rust_tracker_right_shoulder": "SlimeVR-Rust Tracker on Right Shoulder",
+    "slimevr_rust_tracker_left_elbow": "SlimeVR-Rust Tracker on Left Elbow",
+    "slimevr_rust_tracker_right_elbow": "SlimeVR-Rust Tracker on Right Elbow",
+    "slimevr_rust_tracker_left_knee": "SlimeVR-Rust Tracker on Left Knee",
+    "slimevr_rust_tracker_right_knee": "SlimeVR-Rust Tracker on Right Knee",
+    "slimevr_rust_tracker_left_wrist": "SlimeVR-Rust Tracker on Left Wrist",
+    "slimevr_rust_tracker_right_wrist": "SlimeVR-Rust Tracker on Right Wrist",
+    "slimevr_rust_tracker_left_ankle": "SlimeVR-Rust Tracker on Left Ankle",
+    "slimevr_rust_tracker_right_ankle": "SlimeVR-Rust Tracker on Right Ankle",
+    "slimevr_rust_tracker_waist": "SlimeVR-Rust Tracker on Waist",
+    "slimevr_rust_tracker_chest": "SlimeVR-Rust Tracker on Chest"
+  }
+]

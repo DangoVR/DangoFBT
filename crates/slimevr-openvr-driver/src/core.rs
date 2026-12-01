@@ -1,0 +1,707 @@
+//! Pure-Rust OpenVR tracker driver state machine (no blocking I/O).
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+use slimevr_domain::Bone;
+use slimevr_protocol::solarxr::{
+    self, AddTrackerStatus, BoneMask, DecodedDriverMessage, DriverIncoming, DriverRequest,
+    HandshakeStatus, RoutingOutput,
+};
+
+use crate::math::{
+    UniverseTranslation, matrix34_to_position, matrix34_to_rotation_xyzw, sanitize_f64,
+};
+use crate::roles::{
+    DEVICE_CLASS_GENERIC_TRACKER, DEVICE_CLASS_INVALID, feeder_body_part,
+    is_blacklisted_tracking_system, openvr_tracker_role, serial_for_bone,
+};
+use crate::{HANDSHAKE_DRIVER_NAME, MAX_TRACKED_DEVICES};
+
+/// OpenVR `ETrackingResult` values matching `openvr_driver.h`.
+pub const TRACKING_RESULT_UNINITIALIZED: i32 = 1;
+pub const TRACKING_RESULT_CALIBRATING_OUT_OF_RANGE: i32 = 101;
+pub const TRACKING_RESULT_RUNNING_OK: i32 = 200;
+pub const TRACKING_RESULT_RUNNING_OUT_OF_RANGE: i32 = 201;
+pub const TRACKING_RESULT_FALLBACK_ROTATION_ONLY: i32 = 300;
+
+/// SolarXR `TrackerStatus` wire values.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum TrackerStatus {
+    Disconnected = 1,
+    Ok = 2,
+    Busy = 3,
+    Error = 4,
+    Occluded = 5,
+}
+
+/// Plain driver pose matching `vr::DriverPose_t`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DriverPose {
+    pub pos: [f64; 3],
+    pub rot_wxyz: [f64; 4],
+    pub vel: [f64; 3],
+    pub ang_vel: [f64; 3],
+    pub world_from_driver_pos: [f64; 3],
+    pub world_from_driver_rot_wxyz: [f64; 4],
+    pub pose_time_offset: f64,
+    pub tracking_result: i32,
+    pub pose_is_valid: bool,
+    pub device_is_connected: bool,
+    pub will_drift_in_yaw: bool,
+    pub should_apply_head_model: bool,
+}
+
+impl Default for DriverPose {
+    fn default() -> Self {
+        Self {
+            pos: [0.0; 3],
+            rot_wxyz: [1.0, 0.0, 0.0, 0.0],
+            vel: [0.0; 3],
+            ang_vel: [0.0; 3],
+            world_from_driver_pos: [0.0; 3],
+            world_from_driver_rot_wxyz: [1.0, 0.0, 0.0, 0.0],
+            pose_time_offset: 0.0,
+            tracking_result: TRACKING_RESULT_RUNNING_OUT_OF_RANGE,
+            pose_is_valid: false,
+            device_is_connected: false,
+            will_drift_in_yaw: true,
+            should_apply_head_model: false,
+        }
+    }
+}
+
+/// Raw pose sample for one OpenVR physical device.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FeederPoseSample {
+    pub device_index: u32,
+    pub device_class: i32,
+    pub tracking_result: i32,
+    pub device_is_connected: bool,
+    pub pose_is_valid: bool,
+    pub has_battery: bool,
+    pub is_charging: bool,
+    pub battery_percentage: f32,
+    pub matrix_3x4: [f32; 12],
+    pub velocity: [f32; 3],
+    pub angular_velocity: [f32; 3],
+}
+
+/// Metadata queried once when a physical OpenVR device first appears.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FeederDeviceMeta {
+    pub device_index: u32,
+    pub device_class: i32,
+    pub controller_role_hint: i32,
+    pub tracking_system: String,
+    pub serial: String,
+    pub model: String,
+    pub manufacturer: String,
+    pub controller_type: String,
+}
+
+/// Host abstraction implemented by `FfiHost` (C++ OpenVR adapter) and test mocks.
+pub trait DriverHost: Send + Sync {
+    fn add_virtual_tracker(&self, bone: Bone, serial: &str, tracker_role: &str) -> bool;
+    fn update_virtual_pose(&self, bone: Bone, pose: &DriverPose);
+    fn update_virtual_battery(&self, bone: Bone, battery_pct: f32, charging: bool);
+    fn get_raw_poses(&self, out: &mut Vec<FeederPoseSample>) -> Option<u64>;
+    fn get_device_meta(&self, device_index: u32) -> Option<FeederDeviceMeta>;
+    fn get_chaperone_sources(&self) -> (Option<String>, Option<PathBuf>);
+    fn log(&self, level: u8, message: &str);
+}
+
+/// Side effects produced by `DriverCore` to be executed outside the `DriverCore` lock.
+#[derive(Debug, Default)]
+pub struct CoreActions {
+    pub outbound_bundles: Vec<Vec<u8>>,
+    pub pose_updates: Vec<(Bone, DriverPose)>,
+    pub battery_updates: Vec<(Bone, f32, bool)>,
+}
+
+#[derive(Debug, Clone)]
+struct VirtualTrackerState {
+    activated: bool,
+    status: TrackerStatus,
+    staged_pose: DriverPose,
+    pending_battery: Option<(f32, bool)>,
+}
+
+#[derive(Debug, Clone)]
+struct FeederDeviceSlot {
+    blacklisted: bool,
+    sent_add_message: bool,
+    tracker_id: u16,
+    status: TrackerStatus,
+    last_battery_pct: Option<f32>,
+    battery_sent_at: Option<Instant>,
+}
+
+impl Default for FeederDeviceSlot {
+    fn default() -> Self {
+        Self {
+            blacklisted: false,
+            sent_add_message: false,
+            tracker_id: 0,
+            status: TrackerStatus::Disconnected,
+            last_battery_pct: None,
+            battery_sent_at: None,
+        }
+    }
+}
+
+/// Core driver state machine owning routing, virtual tracker staging, and feeder state.
+#[derive(Debug)]
+pub struct DriverCore {
+    steamvr_ready: bool,
+    pending_handshake_available: bool,
+    handshake_accepted: bool,
+    body_part_mask: u64,
+    virtual_trackers: HashMap<Bone, VirtualTrackerState>,
+    pending_adds: Vec<(Bone, &'static str, &'static str)>,
+    queued_bone_battery: HashMap<Bone, (u8, bool)>,
+    feeder_devices: [FeederDeviceSlot; MAX_TRACKED_DEVICES],
+    current_universe: Option<(u64, UniverseTranslation)>,
+}
+
+impl Default for DriverCore {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl DriverCore {
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            steamvr_ready: false,
+            pending_handshake_available: false,
+            handshake_accepted: false,
+            body_part_mask: 0,
+            virtual_trackers: HashMap::new(),
+            pending_adds: Vec::new(),
+            queued_bone_battery: HashMap::new(),
+            feeder_devices: std::array::from_fn(|_| FeederDeviceSlot::default()),
+            current_universe: None,
+        }
+    }
+
+    #[must_use]
+    pub fn is_steamvr_ready(&self) -> bool {
+        self.steamvr_ready
+    }
+
+    #[must_use]
+    pub fn is_handshake_accepted(&self) -> bool {
+        self.handshake_accepted
+    }
+
+    #[must_use]
+    pub fn current_universe_id(&self) -> Option<u64> {
+        self.current_universe.map(|(id, _)| id)
+    }
+
+    pub fn set_current_universe(&mut self, id: u64, translation: UniverseTranslation) {
+        self.current_universe = Some((id, translation));
+    }
+
+    /// Marks SteamVR initialized; if `HandshakeAvailable` already arrived, returns a
+    /// `HandshakeRequest` bundle to send.
+    pub fn on_steamvr_ready(&mut self) -> Option<Vec<u8>> {
+        if self.steamvr_ready {
+            return None;
+        }
+        self.steamvr_ready = true;
+        if self.pending_handshake_available && !self.handshake_accepted {
+            self.pending_handshake_available = false;
+            return Some(build_handshake_request());
+        }
+        None
+    }
+
+    /// Drains virtual trackers queued for `TrackedDeviceAdded` on `RunFrame`.
+    pub fn take_pending_adds(&mut self) -> Vec<(Bone, &'static str, &'static str)> {
+        std::mem::take(&mut self.pending_adds)
+    }
+
+    /// Marks `bone` activated and returns its staged pose + any pending battery to replay.
+    pub fn on_device_activated(&mut self, bone: Bone) -> (Option<DriverPose>, Option<(f32, bool)>) {
+        let Some(entry) = self.virtual_trackers.get_mut(&bone) else {
+            return (None, None);
+        };
+        entry.activated = true;
+        let pose = Some(entry.staged_pose);
+        let battery = entry.pending_battery.take();
+        (pose, battery)
+    }
+
+    /// Marks `bone` deactivated.
+    pub fn on_device_deactivated(&mut self, bone: Bone) {
+        if let Some(entry) = self.virtual_trackers.get_mut(&bone) {
+            entry.activated = false;
+        }
+    }
+
+    /// Returns the latest staged pose for `bone` (used by `ITrackedDeviceServerDriver::GetPose`).
+    #[must_use]
+    pub fn staged_pose(&self, bone: Bone) -> DriverPose {
+        self.virtual_trackers
+            .get(&bone)
+            .map(|e| e.staged_pose)
+            .unwrap_or_default()
+    }
+
+    /// Handles a disconnect from `SlimeVRRpc`: resets handshake/routing/feeder state and
+    /// marks all virtual trackers disconnected.
+    pub fn on_disconnected(&mut self) -> CoreActions {
+        self.handshake_accepted = false;
+        self.pending_handshake_available = false;
+        self.body_part_mask = 0;
+        for slot in &mut self.feeder_devices {
+            *slot = FeederDeviceSlot::default();
+        }
+        let mut actions = CoreActions::default();
+        for (&bone, state) in &mut self.virtual_trackers {
+            if apply_tracker_status(state, TrackerStatus::Disconnected) && state.activated {
+                actions.pose_updates.push((bone, state.staged_pose));
+            }
+        }
+        actions
+    }
+
+    /// Decodes both `rpc_msgs` (`BoneRoutingSettingsResponse`) and `driver_msgs` from a
+    /// server `MessageBundle`.
+    pub fn handle_server_bundle(&mut self, payload: &[u8]) -> CoreActions {
+        let mut actions = CoreActions::default();
+
+        if let Ok(routings) = solarxr::decode_bone_routing_responses(payload) {
+            for routing in routings {
+                self.body_part_mask = 0;
+                for (bone, outputs) in routing.routes {
+                    let enabled = outputs.contains(&RoutingOutput::Driver);
+                    if enabled {
+                        let bit = u64::from(bone.solarxr_body_part_id());
+                        if bit < 64 {
+                            self.body_part_mask |= 1u64 << bit;
+                        }
+                    }
+                    if let Some(state) = self.virtual_trackers.get_mut(&bone) {
+                        let target = if enabled {
+                            TrackerStatus::Ok
+                        } else {
+                            TrackerStatus::Disconnected
+                        };
+                        if apply_tracker_status(state, target) && state.activated {
+                            actions.pose_updates.push((bone, state.staged_pose));
+                        }
+                    }
+                }
+                let mask = self.body_part_mask;
+                for (&bone, state) in &mut self.virtual_trackers {
+                    let bit = u64::from(bone.solarxr_body_part_id());
+                    let enabled = bit < 64 && (mask & (1u64 << bit)) != 0;
+                    if !enabled
+                        && apply_tracker_status(state, TrackerStatus::Disconnected)
+                        && state.activated
+                    {
+                        actions.pose_updates.push((bone, state.staged_pose));
+                    }
+                }
+            }
+        }
+
+        if let Ok(messages) = solarxr::decode_driver_messages(payload) {
+            for msg in messages {
+                match msg.message {
+                    DecodedDriverMessage::HandshakeAvailable => {
+                        if self.steamvr_ready {
+                            actions.outbound_bundles.push(build_handshake_request());
+                        } else {
+                            self.pending_handshake_available = true;
+                        }
+                    }
+                    DecodedDriverMessage::HandshakeResponse(status) => {
+                        if status == HandshakeStatus::Accepted {
+                            self.handshake_accepted = true;
+                            actions
+                                .outbound_bundles
+                                .push(solarxr::encode_bone_routing_request(None));
+                        } else {
+                            self.handshake_accepted = false;
+                            for slot in &mut self.feeder_devices {
+                                *slot = FeederDeviceSlot::default();
+                            }
+                            for (&bone, state) in &mut self.virtual_trackers {
+                                if apply_tracker_status(state, TrackerStatus::Disconnected)
+                                    && state.activated
+                                {
+                                    actions.pose_updates.push((bone, state.staged_pose));
+                                }
+                            }
+                        }
+                    }
+                    DecodedDriverMessage::AddTrackerResponse { status, tracker_id } => {
+                        if let Some(reply_to) = msg.reply_to
+                            && let Some(slot) = self.feeder_devices.get_mut(reply_to as usize)
+                            && status != AddTrackerStatus::Error
+                            && tracker_id != 0
+                        {
+                            slot.tracker_id = tracker_id;
+                        }
+                    }
+                    DecodedDriverMessage::SkeletonUpdate(bones) => {
+                        let universe = self.current_universe.map(|(_, u)| u);
+                        for bone_pose in bones {
+                            if bone_pose.bone == Bone::Head || !self.is_bone_enabled(bone_pose.bone)
+                            {
+                                continue;
+                            }
+                            let Some(serial) = serial_for_bone(bone_pose.bone) else {
+                                continue;
+                            };
+                            let Some(role) = openvr_tracker_role(bone_pose.bone) else {
+                                continue;
+                            };
+
+                            let state =
+                                self.virtual_trackers
+                                    .entry(bone_pose.bone)
+                                    .or_insert_with(|| {
+                                        self.pending_adds.push((bone_pose.bone, serial, role));
+                                        let queued = self
+                                            .queued_bone_battery
+                                            .remove(&bone_pose.bone)
+                                            .map(|(lvl, chg)| (f32::from(lvl) / 100.0, chg));
+                                        let mut initial = VirtualTrackerState {
+                                            activated: false,
+                                            status: TrackerStatus::Disconnected,
+                                            staged_pose: DriverPose::default(),
+                                            pending_battery: queued,
+                                        };
+                                        apply_tracker_status(&mut initial, TrackerStatus::Ok);
+                                        initial
+                                    });
+
+                            let pose = &mut state.staged_pose;
+                            if let Some(tail) = bone_pose.tail {
+                                pose.pos = [
+                                    sanitize_f64(f64::from(tail[0])),
+                                    sanitize_f64(f64::from(tail[1])),
+                                    sanitize_f64(f64::from(tail[2])),
+                                ];
+                            }
+                            if let Some(rot) = bone_pose.orientation.or(bone_pose.rotation) {
+                                pose.rot_wxyz = [
+                                    sanitize_f64(f64::from(rot[3])),
+                                    sanitize_f64(f64::from(rot[0])),
+                                    sanitize_f64(f64::from(rot[1])),
+                                    sanitize_f64(f64::from(rot[2])),
+                                ];
+                            }
+                            if let Some(vel) = bone_pose.linear_velocity {
+                                pose.vel = [
+                                    sanitize_f64(f64::from(vel[0])),
+                                    sanitize_f64(f64::from(vel[1])),
+                                    sanitize_f64(f64::from(vel[2])),
+                                ];
+                            } else {
+                                pose.vel = [0.0; 3];
+                            }
+                            if let Some(ang) = bone_pose.angular_velocity {
+                                pose.ang_vel = [
+                                    sanitize_f64(f64::from(ang[0])),
+                                    sanitize_f64(f64::from(ang[1])),
+                                    sanitize_f64(f64::from(ang[2])),
+                                ];
+                            } else {
+                                pose.ang_vel = [0.0; 3];
+                            }
+                            if let Some(uni) = universe {
+                                let (wfd_pos, wfd_rot) = uni.world_from_driver();
+                                pose.world_from_driver_pos = wfd_pos;
+                                pose.world_from_driver_rot_wxyz = wfd_rot;
+                            }
+
+                            if state.activated {
+                                actions
+                                    .pose_updates
+                                    .push((bone_pose.bone, state.staged_pose));
+                            }
+                        }
+                    }
+                    DecodedDriverMessage::BoneBatteryUpdate {
+                        bone,
+                        battery_level,
+                        charging,
+                    } => {
+                        let pct = f32::from(battery_level.min(100)) / 100.0;
+                        if let Some(state) = self.virtual_trackers.get_mut(&bone) {
+                            if state.activated {
+                                actions.battery_updates.push((bone, pct, charging));
+                            } else {
+                                state.pending_battery = Some((pct, charging));
+                            }
+                        } else {
+                            self.queued_bone_battery
+                                .insert(bone, (battery_level.min(100), charging));
+                        }
+                    }
+                }
+            }
+        }
+
+        actions
+    }
+
+    /// Processes one tick of physical OpenVR device poses and returns an encoded SolarXR
+    /// `driver_msgs` bundle (or empty `Vec` if nothing to send).
+    pub fn process_feeder_poses(
+        &mut self,
+        samples: &[FeederPoseSample],
+        now: Instant,
+        mut get_meta: impl FnMut(u32) -> Option<FeederDeviceMeta>,
+    ) -> Vec<u8> {
+        if !self.handshake_accepted {
+            return Vec::new();
+        }
+
+        let universe = self.current_universe.map(|(_, u)| u);
+        let mut add_metas: Vec<(u32, String, String, String, u8)> = Vec::new();
+        let mut status_updates: Vec<(u16, u8)> = Vec::new();
+        struct FeederPoseOut {
+            tracker_id: u16,
+            rotation: [f32; 4],
+            position: [f32; 3],
+            angular_velocity: [f32; 3],
+            linear_velocity: [f32; 3],
+        }
+        let mut pose_updates: Vec<FeederPoseOut> = Vec::new();
+        let mut battery_updates: Vec<(u16, u8, bool)> = Vec::new();
+
+        for sample in samples {
+            let idx = sample.device_index as usize;
+            let Some(slot) = self.feeder_devices.get_mut(idx) else {
+                continue;
+            };
+            if slot.blacklisted {
+                continue;
+            }
+
+            if !slot.sent_add_message {
+                if !sample.device_is_connected {
+                    continue;
+                }
+                let Some(meta) = get_meta(sample.device_index) else {
+                    continue;
+                };
+                let class_blacklisted = meta.device_class <= DEVICE_CLASS_INVALID
+                    || meta.device_class > DEVICE_CLASS_GENERIC_TRACKER;
+                let driver_blacklisted = is_blacklisted_tracking_system(&meta.tracking_system);
+                if class_blacklisted || driver_blacklisted {
+                    slot.blacklisted = true;
+                    continue;
+                }
+                if meta.serial.trim().is_empty() {
+                    continue;
+                }
+                let model = if meta.model.is_empty() {
+                    format!("Device {}", sample.device_index)
+                } else {
+                    meta.model
+                };
+                let manufacturer = if meta.manufacturer.is_empty() {
+                    "OpenVR".to_owned()
+                } else {
+                    meta.manufacturer
+                };
+                let body_part = feeder_body_part(
+                    meta.device_class,
+                    meta.controller_role_hint,
+                    &meta.controller_type,
+                );
+                add_metas.push((
+                    sample.device_index,
+                    meta.serial,
+                    model,
+                    manufacturer,
+                    body_part,
+                ));
+                slot.sent_add_message = true;
+                continue;
+            }
+
+            let tracker_id = slot.tracker_id;
+            if tracker_id == 0 {
+                continue;
+            }
+
+            if sample.device_is_connected
+                && (sample.pose_is_valid
+                    || sample.tracking_result == TRACKING_RESULT_FALLBACK_ROTATION_ONLY)
+            {
+                let status = if sample.tracking_result == TRACKING_RESULT_FALLBACK_ROTATION_ONLY {
+                    TrackerStatus::Occluded
+                } else {
+                    TrackerStatus::Ok
+                };
+                if slot.status != status {
+                    slot.status = status;
+                    status_updates.push((tracker_id, status as u8));
+                }
+
+                let mut pos = matrix34_to_position(&sample.matrix_3x4);
+                let mut rot = matrix34_to_rotation_xyzw(&sample.matrix_3x4);
+                if let Some(uni) = universe {
+                    uni.apply_to_feeder(&mut pos, &mut rot);
+                }
+                pose_updates.push(FeederPoseOut {
+                    tracker_id,
+                    rotation: rot,
+                    position: pos,
+                    angular_velocity: sample.angular_velocity,
+                    linear_velocity: sample.velocity,
+                });
+            } else if sample.device_is_connected {
+                let status = if sample.tracking_result == TRACKING_RESULT_CALIBRATING_OUT_OF_RANGE {
+                    TrackerStatus::Occluded
+                } else {
+                    TrackerStatus::Disconnected
+                };
+                if slot.status != status {
+                    slot.status = status;
+                    status_updates.push((tracker_id, status as u8));
+                }
+            } else if slot.status != TrackerStatus::Disconnected {
+                slot.status = TrackerStatus::Disconnected;
+                status_updates.push((tracker_id, TrackerStatus::Disconnected as u8));
+            }
+
+            let battery_due = slot
+                .battery_sent_at
+                .is_none_or(|t| now.saturating_duration_since(t) > Duration::from_millis(100));
+            if battery_due {
+                if sample.has_battery {
+                    let changed = slot
+                        .last_battery_pct
+                        .is_none_or(|prev| (prev - sample.battery_percentage).abs() > f32::EPSILON);
+                    if changed {
+                        let level = (sample.battery_percentage.clamp(0.0, 1.0) * 100.0) as u8;
+                        battery_updates.push((tracker_id, level, sample.is_charging));
+                        slot.last_battery_pct = Some(sample.battery_percentage);
+                    }
+                }
+                slot.battery_sent_at = Some(now);
+            }
+        }
+
+        if add_metas.is_empty()
+            && status_updates.is_empty()
+            && pose_updates.is_empty()
+            && battery_updates.is_empty()
+        {
+            return Vec::new();
+        }
+
+        let mut requests = Vec::with_capacity(
+            add_metas.len() + status_updates.len() + pose_updates.len() + battery_updates.len(),
+        );
+        for (device_index, serial, model, manufacturer, body_part) in &add_metas {
+            requests.push(DriverIncoming {
+                tx_id: Some(*device_index),
+                message: DriverRequest::AddTrackerRequest {
+                    hardware_identifier: serial.as_str(),
+                    display_name: Some(model.as_str()),
+                    manufacturer: Some(manufacturer.as_str()),
+                    body_part: *body_part,
+                },
+            });
+        }
+        for &(tracker_id, status) in &status_updates {
+            requests.push(DriverIncoming {
+                tx_id: None,
+                message: DriverRequest::UpdateTrackerStatus { tracker_id, status },
+            });
+        }
+        for p in &pose_updates {
+            requests.push(DriverIncoming {
+                tx_id: None,
+                message: DriverRequest::UpdateTrackerPosition {
+                    tracker_id: p.tracker_id,
+                    rotation: Some(p.rotation),
+                    position: Some(p.position),
+                    angular_velocity: Some(p.angular_velocity),
+                    linear_velocity: Some(p.linear_velocity),
+                },
+            });
+        }
+        for &(tracker_id, battery_level, charging) in &battery_updates {
+            requests.push(DriverIncoming {
+                tx_id: None,
+                message: DriverRequest::UpdateTrackerBattery {
+                    tracker_id,
+                    battery_level,
+                    charging,
+                },
+            });
+        }
+
+        solarxr::encode_driver_requests(&requests)
+    }
+
+    fn is_bone_enabled(&self, bone: Bone) -> bool {
+        let bit = u64::from(bone.solarxr_body_part_id());
+        bit < 64 && (self.body_part_mask & (1u64 << bit)) != 0
+    }
+}
+
+fn build_handshake_request() -> Vec<u8> {
+    solarxr::encode_driver_requests(&[DriverIncoming {
+        tx_id: None,
+        message: DriverRequest::HandshakeRequest {
+            driver_name: HANDSHAKE_DRIVER_NAME,
+            bone_mask: Some(BoneMask {
+                body_part: true,
+                bone_length: false,
+                rotation: false,
+                orientation: true,
+                head_position: false,
+                tail_position: true,
+                linear_velocity: true,
+                angular_velocity: true,
+            }),
+        },
+    }])
+}
+
+fn apply_tracker_status(state: &mut VirtualTrackerState, status: TrackerStatus) -> bool {
+    if state.status == status {
+        return false;
+    }
+    state.status = status;
+    let pose = &mut state.staged_pose;
+    match status {
+        TrackerStatus::Ok => {
+            pose.device_is_connected = true;
+            pose.pose_is_valid = true;
+            pose.tracking_result = TRACKING_RESULT_RUNNING_OK;
+        }
+        TrackerStatus::Disconnected => {
+            pose.device_is_connected = false;
+            pose.pose_is_valid = false;
+            pose.tracking_result = TRACKING_RESULT_UNINITIALIZED;
+        }
+        TrackerStatus::Busy | TrackerStatus::Occluded => {
+            pose.device_is_connected = true;
+            pose.pose_is_valid = true;
+            pose.tracking_result = TRACKING_RESULT_CALIBRATING_OUT_OF_RANGE;
+        }
+        TrackerStatus::Error => {
+            pose.device_is_connected = true;
+            pose.pose_is_valid = false;
+            pose.tracking_result = TRACKING_RESULT_UNINITIALIZED;
+        }
+    }
+    true
+}
