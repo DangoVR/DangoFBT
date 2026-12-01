@@ -63,8 +63,14 @@ export function TrackerDiagnosticScopes(props: ScopeProps<TrackerTelemetry>) {
     }
   };
 
-  const accel = computed(() => vectorSeries(activeFrame()?.accelerationMps2, "m/s²", 2));
-  const rotation = computed(() => vectorSeries(activeFrame()?.rotationDeg, "°", 1));
+  const rawAccel = computed(() =>
+    vectorSeries(activeFrame()?.rawAccelerationMps2 ?? activeFrame()?.accelerationMps2, "m/s²", 2),
+  );
+  const linearAccel = computed(() => vectorSeries(activeFrame()?.linearAccelerationMps2, "m/s²", 2));
+  const rawRotation = computed(() => vectorSeries(activeFrame()?.rawRotationDeg, "°", 1));
+  const adjustedRotation = computed(() =>
+    vectorSeries(activeFrame()?.adjustedRotationDeg ?? activeFrame()?.rotationDeg, "°", 1),
+  );
   const radio = computed(() => radioSeries(activeFrame(), props.t("charts-series_loss")));
   const emptyLabel = () => !props.available ? props.t("charts-telemetry_unavailable")
     : activeFrame() === null ? props.t("charts-telemetry_waiting") : undefined;
@@ -89,7 +95,7 @@ export function TrackerDiagnosticScopes(props: ScopeProps<TrackerTelemetry>) {
       <View class="gap-3">
         <TimeSeriesChart
           title={props.t("tracker-settings-imu_graphs-raw_accel")}
-          series={accel()}
+          series={rawAccel()}
           leftUnit=" m/s²"
           headerLegend
           heightClass="h-44"
@@ -102,7 +108,7 @@ export function TrackerDiagnosticScopes(props: ScopeProps<TrackerTelemetry>) {
         />
         <TimeSeriesChart
           title={props.t("tracker-settings-imu_graphs-linear_accel")}
-          series={accel()}
+          series={linearAccel()}
           leftUnit=" m/s²"
           headerLegend
           heightClass="h-44"
@@ -115,7 +121,21 @@ export function TrackerDiagnosticScopes(props: ScopeProps<TrackerTelemetry>) {
         />
         <TimeSeriesChart
           title={props.t("tracker-settings-imu_graphs-raw_rotation")}
-          series={rotation()}
+          series={rawRotation()}
+          bounds={ROTATION_BOUNDS}
+          leftUnit="°"
+          headerLegend
+          heightClass="h-44"
+          endMs={activeFrame()?.endMs ?? null}
+          windowSec={props.windowSec}
+          cursor={cursor()}
+          onCursorChange={cursor.set}
+          emptyLabel={emptyLabel()}
+          t={props.t}
+        />
+        <TimeSeriesChart
+          title={props.t("tracker-settings-imu_graphs-rotation")}
+          series={adjustedRotation()}
           bounds={ROTATION_BOUNDS}
           leftUnit="°"
           headerLegend

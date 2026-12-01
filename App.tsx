@@ -408,6 +408,10 @@ export function App(props: AppProps) {
         store,
         active: () => windowVisible(),
         getDeviceMetadata: () => nativeHandle.session.getDeviceMetadata(),
+        readTrackerImu: (key: TrackerKey, cursor: number, minIntervalMs: number) =>
+          nativeHandle.session.readTrackerImu(key.slot, key.generation, cursor, minIntervalMs) as ReturnType<
+            NonNullable<import("./src/pages/tracker").LiveDetailAdapter["readTrackerImu"]>
+          >,
         renameDongle: (dongleId: string, name: string | null) => nativeHandle.session.renameDongle(dongleId, name),
         renameTracker: (persistentId: string, name: string | null) =>
           nativeHandle.session.renameTracker(persistentId, name),

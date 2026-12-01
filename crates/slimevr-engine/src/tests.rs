@@ -14,7 +14,8 @@ use slimevr_state::SettingsProfile;
 
 use crate::{
     ACTIVE_TICK, Admission, AdmissionRing, AutoBoneAvailability, EngineEffect, EngineSink,
-    IDLE_TICK, ReplayJournal, ReplayRunner, SealedAdvance, TopologyRead, TrackingCore, WorldInput,
+    IDLE_TICK, ReplayJournal, ReplayRunner, SealedAdvance, TopologyRead, TrackerImuSample,
+    TrackingCore, WorldInput,
 };
 
 #[derive(Default)]
@@ -22,6 +23,7 @@ pub(crate) struct Collect {
     poses: Vec<PoseFrame>,
     bvh: Vec<u64>,
     effects: Vec<EngineEffect>,
+    imu_samples: Vec<TrackerImuSample>,
 }
 
 impl EngineSink for Collect {
@@ -30,6 +32,9 @@ impl EngineSink for Collect {
     }
     fn on_bvh_frame(&mut self, frame: &PoseFrame) {
         self.bvh.push(frame.sequence);
+    }
+    fn on_tracker_imu(&mut self, sample: TrackerImuSample) {
+        self.imu_samples.push(sample);
     }
     fn on_effect(&mut self, effect: EngineEffect) {
         self.effects.push(effect);
@@ -2703,4 +2708,98 @@ fn height_calibration_uses_lowest_positional_hand_across_both_controllers() {
         core.calibration_status().height_status,
         slimevr_solver::HeightCalibrationStatus::WaitingForRise
     );
+}
+
+#[test]
+fn tracker_imu_diagnostics_emit_distinct_raw_and_adjusted_streams_at_source_timestamps() {
+    let mut core = engine();
+    let mut ring = AdmissionRing::new(32, 8);
+    let mut out = Collect::default();
+    let ch = channel(1, 0);
+
+    let id = HardwareTrackerId::HidRadioV3 {
+        hardware_id: [19; 8],
+    };
+    admit(&mut ring, 0, open(ch, TransportOrigin::HidV3));
+    admit(&mut ring, 0, registered(ch, id, None));
+    core.advance(ring.seal(ms(0)), &mut out);
+
+    let overview = core.project_overview();
+    let key = overview.trackers[0].key;
+    let epoch = overview.profile_epoch;
+    admit(
+        &mut ring,
+        10,
+        command(
+            1,
+            Command::AssignTracker {
+                tracker: key,
+                epoch,
+                bone: Some(Bone::Hip),
+            },
+        ),
+    );
+    let base_rot =
+        Rotation::<slimevr_domain::SensorSpace, slimevr_domain::WorldSpace>::from_euler_yxz(
+            0.0,
+            30.0_f32.to_radians(),
+            0.0,
+        );
+    admit(
+        &mut ring,
+        20,
+        WorldInput::Ingress(IngressEvent::Sample {
+            channel: ch,
+            sample: RawSample {
+                captured_at: CaptureTime(ms(18)),
+                pose_time: PoseTime(ms(18)),
+                rotation: Some(RawRotation::from_wire_xyzw(base_rot.xyzw())),
+                position: None,
+                accel_mps2: Some(Vector::new(1.0, 0.0, 0.0)),
+                mag_ut: None,
+            },
+        }),
+    );
+    admit(&mut ring, 30, command(2, Command::Reset(ResetKind::Full)));
+    core.advance(ring.seal(ms(30)), &mut out);
+
+    let moved_rot =
+        Rotation::<slimevr_domain::SensorSpace, slimevr_domain::WorldSpace>::from_euler_yxz(
+            10.0_f32.to_radians(),
+            75.0_f32.to_radians(),
+            -5.0_f32.to_radians(),
+        );
+    let source_capture = CaptureTime(ms(42));
+    admit(
+        &mut ring,
+        50,
+        WorldInput::Ingress(IngressEvent::Sample {
+            channel: ch,
+            sample: RawSample {
+                captured_at: source_capture,
+                pose_time: PoseTime(ms(42)),
+                rotation: Some(RawRotation::from_wire_xyzw(moved_rot.xyzw())),
+                position: None,
+                accel_mps2: Some(Vector::new(2.0, 0.0, 0.0)),
+                mag_ut: None,
+            },
+        }),
+    );
+    core.advance(ring.seal(ms(50)), &mut out);
+
+    let diag = out
+        .imu_samples
+        .iter()
+        .rev()
+        .find(|sample| sample.captured_at == source_capture)
+        .expect("diagnostic IMU sample at source CaptureTime");
+    assert_eq!(diag.key, key);
+    assert_eq!(diag.captured_at, source_capture);
+    let raw_rot = diag.raw_rotation_deg.expect("raw rotation");
+    let adj_rot = diag.adjusted_rotation_deg.expect("adjusted rotation");
+    assert_ne!(raw_rot, adj_rot);
+    let raw_acc = diag.raw_accel_mps2.expect("raw acceleration");
+    let lin_acc = diag.linear_accel_mps2.expect("linear acceleration");
+    assert_eq!(raw_acc, [2.0, 0.0, 0.0]);
+    assert_ne!(raw_acc, lin_acc);
 }

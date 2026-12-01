@@ -27,8 +27,8 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use slimevr_domain::{
-    Bone, Command, CommandError, CommandReceipt, IngressEvent, JobId, MonoTime, PoseFrame,
-    ProfileEpoch, Revision, Stamp, StayAlignedPreset, TrackerKey,
+    Bone, CaptureTime, Command, CommandError, CommandReceipt, IngressEvent, JobId, MonoTime,
+    PoseFrame, ProfileEpoch, Revision, Stamp, StayAlignedPreset, TrackerKey,
 };
 use slimevr_state::{
     BridgeTopology, ChecklistStep, DevicesConfig, GlobalConfig, PersistentSnapshot,
@@ -299,10 +299,24 @@ pub enum EngineEffect {
     },
 }
 
+/// One tracker IMU diagnostic sample recorded at its source capture timestamp.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TrackerImuSample {
+    pub key: TrackerKey,
+    pub captured_at: CaptureTime,
+    pub raw_rotation_deg: Option<[f32; 3]>,
+    pub adjusted_rotation_deg: Option<[f32; 3]>,
+    pub raw_accel_mps2: Option<[f32; 3]>,
+    pub linear_accel_mps2: Option<[f32; 3]>,
+}
+
 /// Ordered, synchronous output of the sans-I/O engine. The host owns all I/O.
 pub trait EngineSink {
     /// Publishes a latest-value pose independently of any ordered recorder.
     fn on_pose_solved(&mut self, frame: &PoseFrame);
+
+    /// Receives one tracker IMU diagnostic sample at its source capture timestamp.
+    fn on_tracker_imu(&mut self, _sample: TrackerImuSample) {}
 
     /// Validates and opens a BVH recording target before the engine marks BVH active.
     fn on_bvh_start(
