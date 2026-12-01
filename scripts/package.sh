@@ -57,12 +57,14 @@ if [ "$target" != "linux" ]; then
   exit 0
 fi
 
-step "cargo build --release -p slimevr-bindings-provider"
-cargo build --release -p slimevr-bindings-provider
+step "cargo build --release -p slimevr-bindings-provider -p slimevr-openvr-driver"
+cargo build --release -p slimevr-bindings-provider -p slimevr-openvr-driver
 
 target_dir="$(cargo metadata --format-version 1 --no-deps | python3 -c 'import json, sys; print(json.load(sys.stdin)["target_directory"])')"
 helper_bin="$target_dir/release/slimevr-bindings-provider"
+driver_lib="$target_dir/release/libslimevr_openvr_driver.so"
 [ -f "$helper_bin" ] || { echo "missing built binary: $helper_bin" >&2; exit 1; }
+[ -f "$driver_lib" ] || { echo "missing built driver: $driver_lib" >&2; exit 1; }
 
 # Locate the staged app directory produced by `nsh package --target linux`.
 app_dir=""
@@ -75,8 +77,20 @@ done
 [ -n "$app_dir" ] || { echo "could not find staged Linux app directory under $out_dir" >&2; exit 1; }
 app_name="$(basename "$app_dir")"
 
-step "stage slimevr-bindings-provider into $app_dir"
+step "stage slimevr-bindings-provider and slimevr_rust OpenVR driver into $app_dir"
 install -m 755 "$helper_bin" "$app_dir/slimevr-bindings-provider"
+install -m 755 "scripts/steamvr-driver.sh" "$app_dir/steamvr-driver.sh"
+
+driver_stage="$app_dir/drivers/slimevr_rust"
+rm -rf "$driver_stage"
+mkdir -p "$driver_stage/bin/linux64"
+install -m 644 "crates/slimevr-openvr-driver/resources/driver.vrdrivermanifest" "$driver_stage/driver.vrdrivermanifest"
+cp -R "crates/slimevr-openvr-driver/resources/resources" "$driver_stage/resources"
+install -m 755 "$driver_lib" "$driver_stage/bin/linux64/driver_slimevr_rust.so"
+
+if [ -f "third_party/openvr/LICENSE" ]; then
+  install -m 644 "third_party/openvr/LICENSE" "$app_dir/LICENSE-OPENVR.txt"
+fi
 
 openvr_src="${SLIMEVR_OPENVR_LIB:-}"
 if [ -z "$openvr_src" ] && [ -f "third_party/openvr/linux64/libopenvr_api.so" ]; then
@@ -85,9 +99,6 @@ fi
 if [ -n "$openvr_src" ]; then
   [ -f "$openvr_src" ] || { echo "SLIMEVR_OPENVR_LIB not found: $openvr_src" >&2; exit 1; }
   install -m 755 "$openvr_src" "$app_dir/libopenvr_api.so"
-  if [ -f "third_party/openvr/LICENSE" ]; then
-    install -m 644 "third_party/openvr/LICENSE" "$app_dir/LICENSE-OPENVR.txt"
-  fi
   echo "staged OpenVR runtime: $app_dir/libopenvr_api.so"
 else
   echo "note: libopenvr_api.so not staged (set SLIMEVR_OPENVR_LIB to bundle it alongside slimevr-bindings-provider)"

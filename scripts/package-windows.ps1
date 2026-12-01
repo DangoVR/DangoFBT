@@ -22,15 +22,19 @@ Write-Host "`n== $NshExe package . --target windows --out $OutDir" -ForegroundCo
 & $NshExe package . --target windows --out $OutDir
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-Write-Host "`n== $CargoExe build --release -p slimevr-bindings-provider" -ForegroundColor Cyan
-& $CargoExe build --release -p slimevr-bindings-provider
+Write-Host "`n== $CargoExe build --release -p slimevr-bindings-provider -p slimevr-openvr-driver" -ForegroundColor Cyan
+& $CargoExe build --release -p slimevr-bindings-provider -p slimevr-openvr-driver
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 $metadata = (& $CargoExe metadata --format-version 1 --no-deps) | ConvertFrom-Json
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 $helperBin = Join-Path $metadata.target_directory "release\slimevr-bindings-provider.exe"
+$driverDll = Join-Path $metadata.target_directory "release\slimevr_openvr_driver.dll"
 if (-not (Test-Path -LiteralPath $helperBin -PathType Leaf)) {
     throw "Missing built binary: $helperBin"
+}
+if (-not (Test-Path -LiteralPath $driverDll -PathType Leaf)) {
+    throw "Missing built OpenVR driver: $driverDll"
 }
 
 $appDir = Join-Path $OutDir "SlimeVR"
@@ -38,8 +42,22 @@ if (-not (Test-Path -LiteralPath $appDir -PathType Container)) {
     throw "Missing staged Windows app directory: $appDir"
 }
 
-Write-Host "`n== stage slimevr-bindings-provider.exe into $appDir" -ForegroundColor Cyan
+Write-Host "`n== stage slimevr-bindings-provider.exe and slimevr_rust OpenVR driver into $appDir" -ForegroundColor Cyan
 Copy-Item -LiteralPath $helperBin -Destination (Join-Path $appDir "slimevr-bindings-provider.exe") -Force
+Copy-Item -LiteralPath "scripts\steamvr-driver.ps1" -Destination (Join-Path $appDir "steamvr-driver.ps1") -Force
+
+$driverStage = Join-Path $appDir "drivers\slimevr_rust"
+if (Test-Path -LiteralPath $driverStage) {
+    Remove-Item -LiteralPath $driverStage -Recurse -Force
+}
+New-Item -ItemType Directory -Path (Join-Path $driverStage "bin\win64") -Force | Out-Null
+Copy-Item -LiteralPath "crates\slimevr-openvr-driver\resources\driver.vrdrivermanifest" -Destination (Join-Path $driverStage "driver.vrdrivermanifest") -Force
+Copy-Item -LiteralPath "crates\slimevr-openvr-driver\resources\resources" -Destination (Join-Path $driverStage "resources") -Recurse -Force
+Copy-Item -LiteralPath $driverDll -Destination (Join-Path $driverStage "bin\win64\driver_slimevr_rust.dll") -Force
+
+if (Test-Path -LiteralPath "third_party\openvr\LICENSE" -PathType Leaf) {
+    Copy-Item -LiteralPath "third_party\openvr\LICENSE" -Destination (Join-Path $appDir "LICENSE-OPENVR.txt") -Force
+}
 
 $openvrSrc = $env:SLIMEVR_OPENVR_LIB
 if ([string]::IsNullOrWhiteSpace($openvrSrc) -and (Test-Path -LiteralPath "third_party\openvr\win64\openvr_api.dll" -PathType Leaf)) {
@@ -50,9 +68,6 @@ if (-not [string]::IsNullOrWhiteSpace($openvrSrc)) {
         throw "SLIMEVR_OPENVR_LIB not found: $openvrSrc"
     }
     Copy-Item -LiteralPath $openvrSrc -Destination (Join-Path $appDir "openvr_api.dll") -Force
-    if (Test-Path -LiteralPath "third_party\openvr\LICENSE" -PathType Leaf) {
-        Copy-Item -LiteralPath "third_party\openvr\LICENSE" -Destination (Join-Path $appDir "LICENSE-OPENVR.txt") -Force
-    }
     Write-Host "staged OpenVR runtime: $(Join-Path $appDir 'openvr_api.dll')"
 } else {
     Write-Host "note: openvr_api.dll not staged (set SLIMEVR_OPENVR_LIB to bundle it alongside slimevr-bindings-provider.exe)"
@@ -66,6 +81,19 @@ if (Test-Path -LiteralPath $zipPath) {
 Compress-Archive -Path $appDir -DestinationPath $zipPath -Force
 
 $issPath = Join-Path $OutDir "SlimeVR.iss"
+if (Test-Path -LiteralPath $issPath -PathType Leaf) {
+    $issContent = Get-Content -LiteralPath $issPath -Raw
+    if ($issContent -notmatch 'Name:\s*"steamvrdriver"') {
+        $issContent = $issContent -replace '(\[Tasks\]\r?\n)', "`$1Name: `"steamvrdriver`"; Description: `"Register SteamVR virtual tracker driver (slimevr_rust)`"; GroupDescription: `"SteamVR Integration:`"`r`n"
+    }
+    if ($issContent -notmatch 'steamvr-driver\.ps1.*-Action register') {
+        $issContent = $issContent -replace '(\[Run\]\r?\n)', "`$1Filename: `"powershell.exe`"; Parameters: `"-NoProfile -ExecutionPolicy Bypass -File `"`"`{app}\steamvr-driver.ps1`"`" -Action register -DriverDir `"`"`{app}\drivers\slimevr_rust`"`"`"; Tasks: steamvrdriver; Flags: runhidden waituntilterminated`r`n"
+    }
+    if ($issContent -notmatch '\[UninstallRun\]') {
+        $issContent = $issContent -replace '(\[Code\]\r?\n)', "[UninstallRun]`r`nFilename: `"powershell.exe`"; Parameters: `"-NoProfile -ExecutionPolicy Bypass -File `"`"`{app}\steamvr-driver.ps1`"`" -Action unregister -DriverDir `"`"`{app}\drivers\slimevr_rust`"`"`"; RunOnceId: `"UnregisterSlimeVrRustDriver`"; Flags: runhidden waituntilterminated`r`n`r`n`$1"
+    }
+    Set-Content -LiteralPath $issPath -Value $issContent -NoNewline
+}
 $iscc = Get-Command ISCC.exe -ErrorAction SilentlyContinue
 if ($iscc -and (Test-Path -LiteralPath $issPath -PathType Leaf)) {
     Write-Host "`n== compile $issPath" -ForegroundColor Cyan
