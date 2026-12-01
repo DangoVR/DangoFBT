@@ -136,6 +136,7 @@ pub struct SerialConsoleSnapshot {
     pub selection: Option<String>,
     pub opened_port: Option<SerialPortInfo>,
     pub lines: Vec<(u64, String)>,
+    pub line_timestamps_ms: Vec<u64>,
     pub wifi_scan: WifiScanSnapshot,
 }
 
@@ -155,6 +156,7 @@ fn commands(kind: SerialDeviceKind) -> &'static [(&'static str, &'static str)] {
             ("pair", "pair\n"),
             ("exit", "exit\n"),
             ("dfu", "dfu\n"),
+            ("meow", "meow\n"),
             ("factory-reset", "clear\n"),
         ],
         SerialDeviceKind::Other => &[("get-info", "info\n"), ("reboot", "reboot\n")],
@@ -459,10 +461,16 @@ impl WifiScanTracker {
     }
 }
 
+fn now_epoch_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+}
+
 #[derive(Debug, Default)]
 struct LineRing {
     next_id: u64,
-    entries: VecDeque<(u64, String)>,
+    entries: VecDeque<(u64, u64, String)>,
     wifi_scan: WifiScanTracker,
 }
 
@@ -473,7 +481,7 @@ impl LineRing {
             self.entries.pop_front();
         }
         let id = self.next_id;
-        self.entries.push_back((id, text));
+        self.entries.push_back((id, now_epoch_ms(), text));
         self.next_id += 1;
         id
     }
@@ -481,9 +489,10 @@ impl LineRing {
     fn update_or_push(&mut self, id: Option<u64>, text: String) -> u64 {
         self.wifi_scan.observe_line(&text);
         if let Some(id) = id
-            && let Some(entry) = self.entries.iter_mut().rev().find(|(eid, _)| *eid == id)
+            && let Some(entry) = self.entries.iter_mut().rev().find(|(eid, _, _)| *eid == id)
         {
-            entry.1 = text;
+            entry.1 = now_epoch_ms();
+            entry.2 = text;
             return id;
         }
         self.push(text)
@@ -1341,7 +1350,12 @@ impl SerialConsoleManager {
             ports,
             selection: self.selection.clone(),
             opened_port: self.opened.as_ref().map(|open| open.info.clone()),
-            lines: ring.entries.iter().cloned().collect(),
+            lines: ring
+                .entries
+                .iter()
+                .map(|(id, _, text)| (*id, text.clone()))
+                .collect(),
+            line_timestamps_ms: ring.entries.iter().map(|(_, ts, _)| *ts).collect(),
             wifi_scan: ring.wifi_scan.snapshot(),
         }
     }
@@ -1516,15 +1530,15 @@ mod tests {
         assert_eq!(
             ring.entries
                 .iter()
-                .map(|(_, s)| s.as_str())
+                .map(|(_, _, s)| s.as_str())
                 .collect::<Vec<_>>(),
             ["one", "two", ""]
         );
         decoder.feed(&[b'x'; MAX_LINE_BYTES + 17], &mut ring);
         assert_eq!(decoder.visible_bytes, MAX_LINE_BYTES);
         decoder.feed(b"\nnext\r", &mut ring);
-        assert!(ring.entries[3].1.ends_with('…'));
-        assert_eq!(ring.entries[4].1, "next");
+        assert!(ring.entries[3].2.ends_with('…'));
+        assert_eq!(ring.entries[4].2, "next");
     }
 
     #[test]
@@ -1537,7 +1551,7 @@ mod tests {
                 decoder.feed(chunk, &mut ring);
             }
             decoder.finish(&mut ring);
-            let lines: Vec<&str> = ring.entries.iter().map(|(_, s)| s.as_str()).collect();
+            let lines: Vec<&str> = ring.entries.iter().map(|(_, _, s)| s.as_str()).collect();
             assert_eq!(
                 lines,
                 [
@@ -1556,12 +1570,13 @@ mod tests {
         let mut ring = LineRing::default();
         decoder.feed(b"Flashing 10%", &mut ring);
         assert_eq!(ring.entries.len(), 1);
-        assert_eq!(ring.entries[0].1, "Flashing 10%");
+        assert_eq!(ring.entries[0].2, "Flashing 10%");
         let first_id = ring.entries[0].0;
         decoder.feed(b"\rFlashing 100%\r\nDone\n", &mut ring);
         assert_eq!(ring.entries.len(), 2);
-        assert_eq!(ring.entries[0], (first_id, "Flashing 100%".into()));
-        assert_eq!(ring.entries[1].1, "Done");
+        assert_eq!(ring.entries[0].0, first_id);
+        assert_eq!(ring.entries[0].2, "Flashing 100%");
+        assert_eq!(ring.entries[1].2, "Done");
     }
 
     #[test]
@@ -1610,7 +1625,8 @@ mod tests {
         );
         let ring = lines.lock().unwrap();
         assert_eq!(ring.entries.len(), 1);
-        assert_eq!(ring.entries[0], (1, "new device ready".into()));
+        assert_eq!(ring.entries[0].0, 1);
+        assert_eq!(ring.entries[0].2, "new device ready");
     }
 
     #[test]

@@ -54,6 +54,7 @@ export interface NativeSettingsAdapter {
   serialSendCommand(port: string, command: SerialCommand): void | Promise<void>;
   serialSendRawCommand?(port: string, command: string): void | Promise<void>;
   serialSetWifi?(port: string, ssid: string, password: string): void | Promise<void>;
+  serialExportLogs?(content: string): string | Promise<string>;
   serialStop(): void;
   openConfigDirectory(): void | Promise<void>;
   readRawConfig(): string | Promise<string>;
@@ -545,6 +546,9 @@ export function createNativeSettingsBackend(adapter: NativeSettingsAdapter): Set
     }),
     sendSerialWifi: adapter.serialSetWifi && (async (port, ssid, password) => {
       await adapter.serialSetWifi!(port, ssid, password);
+    }),
+    exportSerialLogs: adapter.serialExportLogs && (async (content) => {
+      return await adapter.serialExportLogs!(content);
     }),
     logs: adapter.getLogs ? () => rawLogs() : undefined,
     clearLogs: adapter.clearLogs && (async () => {

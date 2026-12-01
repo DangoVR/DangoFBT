@@ -1,5 +1,5 @@
 import { Clipboard, cleanup, computed, effect, List, signal, Text, token, View } from "nsh";
-import { AlertDialog, Badge, Button, Card, Dialog, Input, Select, Switch } from "../../ui";
+import { AlertDialog, Badge, Button, Card, Dialog, Input, Popover, Select, Switch } from "../../ui";
 import {
   isDefaultAnsiStyle,
   parseAnsiSpans,
@@ -7,6 +7,13 @@ import {
   stripAnsi,
   type AnsiPaletteOptions,
 } from "../../lib/ansi";
+import {
+  formatSerialTimestamp,
+  parseSerialLogLine,
+  passesSerialLevel,
+  serialModuleColor,
+  type SerialLogLevel,
+} from "../../lib/serialLogParser";
 import { createAction, SettingsError, type SettingsFormProps } from "./SettingsControls";
 import type { SerialCommand, SerialLine, SerialState } from "./settingsBackend";
 
@@ -20,11 +27,21 @@ const serialLabels: Record<SerialCommand, string> = {
   dfu: "settings-serial-dfu",
   "get-info": "settings-serial-device_info",
   "wifi-scan": "settings-serial-get_wifi_scan",
+  meow: "settings-serial-meow",
 };
+
+const ALL_MODULES = "*";
+const MAX_COMMAND_HISTORY = 50;
+
+type LevelFilterValue = SerialLogLevel | "all";
 
 interface ParsedSerialRow {
   readonly id: string;
-  readonly raw: string;
+  readonly timeText: string;
+  readonly level: SerialLogLevel | null;
+  readonly module: string | null;
+  readonly moduleColor: string | null;
+  readonly message: string;
   readonly plain: string;
 }
 
@@ -70,7 +87,43 @@ function AnsiLogLine(props: { text: string; palette: AnsiPaletteOptions }) {
   );
 }
 
-/** USB Serial Console settings page with full ANSI SGR rendering, plain-text copy, filter, and Wi-Fi provisioning. */
+function rowLevelClass(level: SerialLogLevel | null): string {
+  switch (level) {
+    case "warn":
+      return "border-l-2 border-warning bg-warning/5";
+    case "error":
+    case "fatal":
+      return "border-l-2 border-destructive bg-destructive/10";
+    case "info":
+      return "border-l-2 border-border/60";
+    default:
+      return "border-l-2 border-transparent";
+  }
+}
+
+function SerialLogRow(props: { row: ParsedSerialRow; palette: AnsiPaletteOptions }) {
+  return (
+    <View class={`flex-row items-start gap-2 px-2 py-0.5 ${rowLevelClass(props.row.level)}`}>
+      <Text class="w-20 shrink-0 font-mono text-(length:--type-xs) leading-5 tabular-nums text-muted-foreground">
+        {props.row.timeText}
+      </Text>
+      <View class="w-24 shrink-0 flex-row items-center gap-1.5 pt-1">
+        <View
+          class={props.row.moduleColor ? "size-1.5 shrink-0 rounded-full" : "size-1.5 shrink-0 rounded-full border border-muted-foreground/50"}
+          style={props.row.moduleColor ? { backgroundColor: props.row.moduleColor } : undefined}
+        />
+        <Text class="min-w-0 flex-1 truncate font-mono text-(length:--type-xs) leading-4 text-muted-foreground">
+          {props.row.module ?? "-"}
+        </Text>
+      </View>
+      <View class="min-w-0 flex-1">
+        <AnsiLogLine text={props.row.message} palette={props.palette} />
+      </View>
+    </View>
+  );
+}
+
+/** USB Serial Console settings page with structured log parsing, level/module filters, command menu, and Wi-Fi provisioning. */
 export function SerialSettings(props: SettingsFormProps) {
   const action = createAction();
   const wifiAction = createAction();
@@ -78,7 +131,12 @@ export function SerialSettings(props: SettingsFormProps) {
   const state = signal<SerialState | null>(null);
   const sessionError = signal<string | null>(null);
   const searchQuery = signal("");
+  const minLevel = signal<LevelFilterValue>("debug");
+  const selectedModule = signal<string>(ALL_MODULES);
   const commandDraft = signal("");
+  const commandHistory = signal<readonly string[]>([]);
+  const historyIndex = signal<number | null>(null);
+  const commandsOpen = signal(false);
   const lastSelection = signal("auto");
   const manuallyDisconnected = signal(false);
   const autoScroll = signal(true);
@@ -86,15 +144,21 @@ export function SerialSettings(props: SettingsFormProps) {
   const clearedAfterNumericId = signal<number | null>(null);
   const clearedIds = signal<ReadonlySet<string>>(new Set());
   const copiedFeedback = signal(false);
+  const savedLogPath = signal<string | null>(null);
   const wifiDialogOpen = signal(false);
   const wifiSsid = signal("");
   const wifiPassword = signal("");
   let copyFeedbackTimer: ReturnType<typeof setTimeout> | null = null;
+  let saveFeedbackTimer: ReturnType<typeof setTimeout> | null = null;
 
   cleanup(() => {
     if (copyFeedbackTimer !== null) {
       clearTimeout(copyFeedbackTimer);
       copyFeedbackTimer = null;
+    }
+    if (saveFeedbackTimer !== null) {
+      clearTimeout(saveFeedbackTimer);
+      saveFeedbackTimer = null;
     }
   });
 
@@ -134,6 +198,7 @@ export function SerialSettings(props: SettingsFormProps) {
           clearedAfterNumericId.set(null);
           clearedIds.set(new Set());
           pausedSnapshot.set(null);
+          selectedModule.set(ALL_MODULES);
         }
         state.set(next);
       }, 115200);
@@ -162,17 +227,50 @@ export function SerialSettings(props: SettingsFormProps) {
   });
 
   const parsedRows = computed<readonly ParsedSerialRow[]>(() =>
-    activeRawLines().map((line) => ({
-      id: line.id,
-      raw: line.text,
-      plain: stripAnsi(line.text),
-    })),
+    activeRawLines().map((line) => {
+      const parsed = parseSerialLogLine(line.text);
+      return {
+        id: line.id,
+        timeText: formatSerialTimestamp(line.timeMs),
+        level: parsed.level,
+        module: parsed.module,
+        moduleColor: parsed.module ? serialModuleColor(parsed.module) : null,
+        message: parsed.message,
+        plain: parsed.plain,
+      };
+    }),
   );
 
+  const availableModules = computed<readonly string[]>(() => {
+    const names = new Set<string>();
+    for (const row of parsedRows()) {
+      if (row.module) names.add(row.module);
+    }
+    return [...names].sort((a, b) => a.localeCompare(b));
+  });
+
+  const levelItems = computed(() => [
+    { value: "all", title: t("settings-logs-level-all") },
+    { value: "debug", title: t("settings-logs-level-debug") },
+    { value: "info", title: t("settings-logs-level-info") },
+    { value: "warn", title: t("settings-logs-level-warn") },
+    { value: "error", title: t("settings-logs-level-error") },
+  ]);
+
+  const moduleItems = computed(() => [
+    { value: ALL_MODULES, title: t("settings-serial-module-all") },
+    ...availableModules().map((name) => ({ value: name, title: name })),
+  ]);
+
   const visibleRows = computed<readonly ParsedSerialRow[]>(() => {
+    const level = minLevel();
+    const mod = selectedModule();
     const needle = searchQuery().trim().toLowerCase();
-    if (needle.length === 0) return parsedRows();
-    return parsedRows().filter((row) => row.plain.toLowerCase().includes(needle));
+    return parsedRows().filter((row) =>
+      passesSerialLevel(row.level, level)
+      && (mod === ALL_MODULES || row.module === mod)
+      && (needle.length === 0 || row.plain.toLowerCase().includes(needle)),
+    );
   });
 
   const supportsWifiProvisioning = computed(() => {
@@ -210,7 +308,49 @@ export function SerialSettings(props: SettingsFormProps) {
     if (!port || !sendRaw || cmd.length === 0) return;
     void action.run(async () => {
       await sendRaw(port.id, cmd);
+      commandHistory.update((prev) =>
+        [...prev.filter((entry) => entry !== cmd), cmd].slice(-MAX_COMMAND_HISTORY),
+      );
+      historyIndex.set(null);
       commandDraft.set("");
+    });
+  }
+
+  function browseCommandHistory(key: string) {
+    const history = commandHistory();
+    if (history.length === 0) return;
+    if (key === "ArrowUp") {
+      const idx = historyIndex();
+      const next = idx === null ? history.length - 1 : Math.max(0, idx - 1);
+      historyIndex.set(next);
+      commandDraft.set(history[next] ?? "");
+    } else if (key === "ArrowDown") {
+      const idx = historyIndex();
+      if (idx === null) return;
+      const next = idx + 1;
+      if (next >= history.length) {
+        historyIndex.set(null);
+        commandDraft.set("");
+      } else {
+        historyIndex.set(next);
+        commandDraft.set(history[next] ?? "");
+      }
+    }
+  }
+
+  async function saveLogsToFile() {
+    const exportLogs = props.settings?.exportSerialLogs;
+    if (!exportLogs) return;
+    const content = visibleRows().map((row) => row.plain).join("\n");
+    if (content.length === 0) return;
+    void action.run(async () => {
+      const path = await exportLogs(content);
+      savedLogPath.set(path);
+      if (saveFeedbackTimer !== null) clearTimeout(saveFeedbackTimer);
+      saveFeedbackTimer = setTimeout(() => {
+        savedLogPath.set(null);
+        saveFeedbackTimer = null;
+      }, 3000);
     });
   }
 
@@ -351,51 +491,38 @@ export function SerialSettings(props: SettingsFormProps) {
           </View>
 
           <View class="min-w-48 flex-1 flex-row flex-wrap items-center justify-end gap-2">
+            <Select
+              size="sm"
+              class="w-28"
+              accessibilityLabel={t("settings-logs-level")}
+              items={levelItems()}
+              value={minLevel()}
+              onChange={({ value }) => {
+                if (value) minLevel.set(value as LevelFilterValue);
+              }}
+            />
+            <If when={availableModules().length > 0}>
+              <Select
+                size="sm"
+                class="w-36"
+                accessibilityLabel={t("settings-serial-module")}
+                items={moduleItems()}
+                value={selectedModule()}
+                onChange={({ value }) => {
+                  if (value) selectedModule.set(value);
+                }}
+              />
+            </If>
             <Input
               size="sm"
-              class="min-w-40 max-w-64 flex-1"
+              class="min-w-36 max-w-56 flex-1"
               value={searchQuery()}
               placeholder={t("settings-serial-search")}
               accessibilityLabel={t("settings-serial-search")}
               onChange={({ value }) => searchQuery.set(value)}
             />
-            <Switch
-              size="sm"
-              label={t("official-import-serial-autoscroll")}
-              checked={autoScroll()}
-              onChange={({ checked }) => autoScroll.set(checked)}
-            />
           </View>
         </View>
-
-        <If when={(state()?.openedPort?.commands.length ?? 0) > 0 || supportsWifiProvisioning()}>
-          <View class="flex-row flex-wrap items-center gap-2 border-t border-border/50 pt-2.5">
-            <Each of={state()?.openedPort?.commands ?? []}>
-              {(kind) => (
-                <Button
-                  size="sm"
-                  variant={kind() === "factory-reset" ? "destructive" : "secondary"}
-                  label={`${t(serialLabels[kind()])}${kind() === "factory-reset" ? "…" : ""}`}
-                  onPress={() => runCommand(kind())}
-                  disabled={action.pending() || !props.settings?.sendSerialCommand}
-                />
-              )}
-            </Each>
-            <If when={supportsWifiProvisioning()}>
-              <Button
-                size="sm"
-                variant="secondary"
-                icon="wifi"
-                label={t("official-import-serial-set_wifi")}
-                disabled={action.pending()}
-                onPress={() => {
-                  wifiAction.clearError();
-                  wifiDialogOpen.set(true);
-                }}
-              />
-            </If>
-          </View>
-        </If>
       </Card>
 
       <View class="min-h-0 flex-1 rounded-(--radius) border border-border bg-muted">
@@ -427,35 +554,108 @@ export function SerialSettings(props: SettingsFormProps) {
                 : undefined
             }
             class="min-h-0 flex-1"
-            contentClass="gap-0.5 p-2.5"
+            contentClass="gap-0.5 py-2"
           >
-            {(line) => <AnsiLogLine text={line().raw} palette={palette()} />}
+            {(line) => <SerialLogRow row={line()} palette={palette()} />}
           </List>
         </If>
 
-        <If when={props.settings?.sendSerialRawCommand}>
+        <If when={props.settings?.sendSerialRawCommand || (state()?.openedPort?.commands.length ?? 0) > 0 || supportsWifiProvisioning()}>
           <View class="flex-row items-center gap-2 border-t border-border px-3 py-2">
-            <Input
-              testID="serial-console-command-input"
-              size="sm"
-              class="min-w-0 flex-1 font-mono"
-              value={commandDraft()}
-              placeholder={t("settings-serial-send_command-placeholder")}
-              accessibilityLabel={t("settings-serial-send_command-placeholder")}
-              autoCorrect={false}
-              autoComplete="off"
-              disabled={!state()?.openedPort || action.pending()}
-              onChange={({ value }) => commandDraft.set(value)}
-              onSubmit={submitCustomCommand}
-            />
-            <Button
-              testID="serial-console-command-send"
-              size="sm"
-              variant="primary"
-              label={t("settings-serial-send_command")}
-              disabled={!state()?.openedPort || commandDraft().trim().length === 0 || action.pending()}
-              onPress={submitCustomCommand}
-            />
+            <If when={props.settings?.sendSerialRawCommand}>
+              <View class="min-w-0 flex-1 flex-row items-center gap-1.5">
+                <Text class="shrink-0 font-mono text-(length:--type-xs) text-muted-foreground">{">"}</Text>
+                <Input
+                  testID="serial-console-command-input"
+                  size="sm"
+                  class="min-w-0 flex-1 font-mono"
+                  value={commandDraft()}
+                  placeholder={t("settings-serial-send_command-placeholder")}
+                  accessibilityLabel={t("settings-serial-send_command-placeholder")}
+                  autoCorrect={false}
+                  autoComplete="off"
+                  disabled={!state()?.openedPort || action.pending()}
+                  onChange={({ value }) => {
+                    commandDraft.set(value);
+                    historyIndex.set(null);
+                  }}
+                  onKeyDown={(event) => browseCommandHistory(event.key)}
+                  onSubmit={submitCustomCommand}
+                />
+                <Button
+                  testID="serial-console-command-send"
+                  size="sm"
+                  variant="secondary"
+                  label={t("settings-serial-send_command")}
+                  disabled={!state()?.openedPort || commandDraft().trim().length === 0 || action.pending()}
+                  onPress={submitCustomCommand}
+                />
+              </View>
+            </If>
+            <If when={(state()?.openedPort?.commands.length ?? 0) > 0 || supportsWifiProvisioning()}>
+              <Popover
+                open={commandsOpen()}
+                onOpenChange={({ open }) => commandsOpen.set(open)}
+                trigger={
+                  <Button
+                    testID="serial-console-commands-menu"
+                    size="sm"
+                    variant="primary"
+                    icon="chevron-down"
+                    label={t("settings-serial-commands")}
+                    disabled={!state()?.openedPort || action.pending()}
+                  />
+                }
+              >
+                <View class="min-w-44 gap-1">
+                  <Each of={(state()?.openedPort?.commands ?? []).filter((c) => c !== "factory-reset")}>
+                    {(kind) => (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        class="w-full justify-start"
+                        label={t(serialLabels[kind()])}
+                        disabled={action.pending() || !props.settings?.sendSerialCommand}
+                        onPress={() => {
+                          commandsOpen.set(false);
+                          runCommand(kind());
+                        }}
+                      />
+                    )}
+                  </Each>
+                  <If when={supportsWifiProvisioning()}>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      class="w-full justify-start"
+                      icon="wifi"
+                      label={t("official-import-serial-set_wifi")}
+                      disabled={action.pending()}
+                      onPress={() => {
+                        commandsOpen.set(false);
+                        wifiAction.clearError();
+                        wifiDialogOpen.set(true);
+                      }}
+                    />
+                  </If>
+                  <If when={state()?.openedPort?.commands.includes("factory-reset")}>
+                    <View class="border-t border-border/60 pt-1">
+                      <Button
+                        size="sm"
+                        variant="destructive"
+                        class="w-full justify-start"
+                        label={`${t("settings-serial-factory_reset")}…`}
+                        disabled={action.pending() || !props.settings?.sendSerialCommand}
+                        onPress={() => {
+                          commandsOpen.set(false);
+                          runCommand("factory-reset");
+                        }}
+                      />
+                    </View>
+                  </If>
+                </View>
+              </Popover>
+            </If>
           </View>
         </If>
 
@@ -476,6 +676,25 @@ export function SerialSettings(props: SettingsFormProps) {
           </View>
 
           <View class="flex-row flex-wrap items-center gap-2">
+            <Switch
+              size="sm"
+              label={t("official-import-serial-autoscroll")}
+              checked={autoScroll()}
+              onChange={({ checked }) => autoScroll.set(checked)}
+            />
+            <If when={props.settings?.exportSerialLogs}>
+              <Button
+                testID="serial-console-save"
+                size="sm"
+                variant="secondary"
+                icon={savedLogPath() ? "check" : "download"}
+                label={t("settings-serial-save_logs")}
+                disabled={visibleRows().length === 0 || action.pending()}
+                onPress={() => {
+                  void saveLogsToFile();
+                }}
+              />
+            </If>
             <Button
               size="sm"
               variant="secondary"

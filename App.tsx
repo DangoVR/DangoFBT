@@ -335,6 +335,7 @@ export function App(props: AppProps) {
         serialSendCommand: (port, command) => nativeHandle.session.serialSendCommand(port, command),
         serialSendRawCommand: (port, command) => nativeHandle.session.serialSendRawCommand(port, command),
         serialSetWifi: (port, ssid, password) => nativeHandle.session.serialSetWifi(port, ssid, password),
+        serialExportLogs: (content) => nativeHandle.session.serialExportLogs(content),
         serialStop: () => nativeHandle.session.serialStop(),
         openConfigDirectory: () => nativeHandle.session.openConfigDirectory(),
         readRawConfig: () => nativeHandle.session.readRawConfig(),

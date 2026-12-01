@@ -1087,8 +1087,14 @@ fn serial_json(snapshot: SerialConsoleSnapshot) -> JsonValue {
                 snapshot
                     .lines
                     .into_iter()
-                    .map(|(id, text)| {
-                        wire_object([("id", id.to_string().into()), ("text", text.into())])
+                    .enumerate()
+                    .map(|(idx, (id, text))| {
+                        let time_ms = snapshot.line_timestamps_ms.get(idx).copied().unwrap_or(0);
+                        wire_object([
+                            ("id", id.to_string().into()),
+                            ("text", text.into()),
+                            ("timeMs", (time_ms as f64).into()),
+                        ])
                     })
                     .collect(),
             ),
@@ -3127,6 +3133,19 @@ impl SlimeEngineSession {
     /// Disconnects the currently open serial port while preserving retained log lines.
     pub fn serial_disconnect(&mut self) -> JsonValue {
         serial_json(self.serial.disconnect())
+    }
+
+    /// Exports plain-text serial console output to `<config_dir>/logs/serial-logs-<secs>.txt`.
+    pub fn serial_export_logs(&self, content: String) -> Result<String, String> {
+        let dir = self.config.directory().join("logs");
+        std::fs::create_dir_all(&dir).map_err(|err| format!("create logs dir: {err}"))?;
+        let secs = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        let path = dir.join(format!("serial-logs-{secs}.txt"));
+        std::fs::write(&path, content.as_bytes())
+            .map_err(|err| format!("write {}: {err}", path.display()))?;
+        Ok(path.display().to_string())
     }
 
     /// Provisions Wi-Fi credentials on the selected ESP bridge.

@@ -112,13 +112,13 @@ export interface VrcWarning {
   muted: boolean;
 }
 
-export type SerialCommand = "reboot" | "factory-reset" | "calibrate" | "6-side" | "pair" | "exit" | "dfu" | "get-info" | "wifi-scan";
+export type SerialCommand = "reboot" | "factory-reset" | "calibrate" | "6-side" | "pair" | "exit" | "dfu" | "get-info" | "wifi-scan" | "meow";
 export interface SerialPort {
   id: string;
   label: string;
   commands: readonly SerialCommand[];
 }
-export interface SerialLine { id: string; text: string }
+export interface SerialLine { id: string; text: string; timeMs?: number }
 export interface SerialState {
   ports: readonly SerialPort[];
   /** Selection is null for Auto; openedPort identifies the actual device. */
@@ -230,6 +230,7 @@ export interface SettingsBackend {
   sendSerialCommand?: (port: string, command: SerialCommand) => Promise<void>;
   sendSerialRawCommand?: (port: string, command: string) => Promise<void>;
   sendSerialWifi?: (port: string, ssid: string, password: string) => Promise<void>;
+  exportSerialLogs?: (content: string) => Promise<string>;
   logs?: () => readonly LogEntry[];
   clearLogs?: () => Promise<void> | void;
   logFiles?: () => readonly LogFileItem[];
