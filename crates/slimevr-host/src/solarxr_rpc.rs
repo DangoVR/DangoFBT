@@ -1252,11 +1252,11 @@ impl Session {
                 }
                 Request::SetPauseTracking(paused) => {
                     let _ = engine.submit_command(Command::SetPauseTracking(paused));
-                    Response::TrackingPauseState(paused)
+                    Response::TrackingPauseState { paused }
                 }
                 Request::TrackingPauseState => {
                     let paused = engine.overview_snapshot().tracking_paused;
-                    Response::TrackingPauseState(paused)
+                    Response::TrackingPauseState { paused }
                 }
                 Request::ClearMountingReset => {
                     let _ = engine.submit_command(Command::Reset(ResetKind::ClearMounting));
@@ -1650,12 +1650,7 @@ mod tests {
 
         // Delayed reset must return immediately (nonblocking) and schedule a pending reset.
         let t0 = Instant::now();
-        let reset_req = solarxr::encode_reset_request(
-            Some(9),
-            ResetType::Yaw,
-            &[],
-            Some(2.0),
-        );
+        let reset_req = solarxr::encode_reset_request(Some(9), ResetType::Yaw, &[], Some(2.0));
         let started = session.handle_bundle_at(&reset_req, &engine, false, t0);
         assert!(!started.is_empty());
         assert!(session.next_feed_wait(t0).is_some());

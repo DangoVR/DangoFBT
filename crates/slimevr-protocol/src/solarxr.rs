@@ -466,7 +466,6 @@ pub enum Request<'a> {
     },
     StatusSystem,
     TrackingChecklist,
-    TrackingPauseState,
     BoneRoutingSettings,
     StartTelemetry,
     StopTelemetry,
@@ -854,7 +853,6 @@ pub fn decode_requests(payload: &[u8]) -> Result<Requests<'_>, DecodeError> {
             (WireVersion::Legacy, 33) | (WireVersion::Rewrite, 56) => Request::StopWifiProvisioning,
             (WireVersion::Legacy, 41) => Request::StatusSystem,
             (WireVersion::Legacy, 73) | (WireVersion::Rewrite, 90) => Request::TrackingChecklist,
-            (WireVersion::Rewrite, 72) => Request::TrackingPauseState,
             (WireVersion::Rewrite, 111) => Request::BoneRoutingSettings,
             (WireVersion::Rewrite, 125) => Request::StartTelemetry,
             (WireVersion::Rewrite, 126) => Request::StopTelemetry,
@@ -1026,7 +1024,6 @@ pub enum Response<'a> {
         status: ResetStatus,
         body_parts: &'a [u8],
     },
-    TrackingPauseState(bool),
     ServerInfos {
         local_ip: Option<&'a str>,
     },
@@ -1118,13 +1115,6 @@ fn encode_rpc_headers(
                     };
                     (4, b.table([Byte(kind as u8), Byte(status as u8), parts]))
                 }
-                Response::TrackingPauseState(paused) => {
-                    let kind = match version {
-                        WireVersion::Rewrite => 73,
-                        WireVersion::Legacy => 53,
-                    };
-                    (kind, b.table([Byte(u8::from(paused))]))
-                }
                 Response::ServerInfos { local_ip } => {
                     let kind = match version {
                         WireVersion::Rewrite => 62,
@@ -1182,10 +1172,11 @@ fn encode_rpc_headers(
                     (42, b.table([Ref(statuses)]))
                 }
                 Response::TrackingPauseState { paused } => {
-                    if version != WireVersion::Rewrite {
-                        return None;
-                    }
-                    (73, b.table([Byte(u8::from(paused))]))
+                    let kind = match version {
+                        WireVersion::Rewrite => 73,
+                        WireVersion::Legacy => 53,
+                    };
+                    (kind, b.table([Byte(u8::from(paused))]))
                 }
                 Response::BoneRoutingSettings(data) => {
                     if version != WireVersion::Rewrite {
