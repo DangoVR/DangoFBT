@@ -32,7 +32,7 @@ if [ -n "$rs_files" ]; then
   if [ -n "$unformatted" ]; then
     echo "pre-commit: rustfmt would reformat:" >&2
     for file in $unformatted; do echo "  $file" >&2; done
-    echo "  fix with: rustfmt --edition 2024$unformatted && git add$unformatted" >&2
+    echo "  fix with: for f in$unformatted; do rustfmt --config-path rustfmt.toml --emit stdout < \"\$f\" > \"\$f.tmp\" && mv \"\$f.tmp\" \"\$f\"; done && git add$unformatted" >&2
     status=1
   fi
 fi
