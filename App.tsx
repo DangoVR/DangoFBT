@@ -805,9 +805,8 @@ export function App(props: AppProps) {
   };
 
   const renderActiveRoute = () => {
-    const route = currentRoute();
     if (isOnboarding()) {
-      if (route === "/onboarding/mounting/choose") {
+      if (currentRoute() === "/onboarding/mounting/choose") {
         return (
           <MountingChoosePage
             store={store}
@@ -832,6 +831,8 @@ export function App(props: AppProps) {
         />
       );
     }
+    // SettingsRouter switches sections in place. Reading the exact route here
+    // would remount its sidebar and reset the native scroll position.
     if (isSettings()) {
       return (
         <SettingsRouter
@@ -851,6 +852,7 @@ export function App(props: AppProps) {
         />
       );
     }
+    const route = currentRoute();
     const tracker = trackerTarget();
     if (tracker) {
       return (
