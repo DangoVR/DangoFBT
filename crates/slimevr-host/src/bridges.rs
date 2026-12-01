@@ -19,9 +19,9 @@ use slimevr_domain::{
 use slimevr_protocol::bvh::BvhWriter;
 use slimevr_protocol::osc::{self, OscArg, OscBundle, OscMessage, OscPacket, vrchat};
 use slimevr_protocol::vmc::{
-    UnityBone, VmcDeviceKind, VmcFrame, VmcMessage, VmcTransform, VrmOffsets,
+    INIT_REQUEST_ADDRESS, UnityBone, VmcDeviceKind, VmcFrame, VmcMessage, VmcTransform, VrmOffsets,
 };
-use slimevr_state::{BridgeTopology, OscBridgeMode};
+use slimevr_state::{BridgeTopology, OscBridgeMode, ResetFeedbackKind};
 
 use crate::runtime::{Control, DiscoveredOscQueryTarget};
 use crate::server_logs::ServerLogBuffer;
@@ -235,21 +235,40 @@ struct DiscoveredTargetsState {
     selected_target_id: Option<Box<str>>,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(super) struct VrchatOscSharedState {
     pub(super) listening_port: AtomicU16,
     pub(super) input_error: Mutex<Option<Box<str>>>,
     pub(super) output_target: Mutex<Option<(SocketAddr, bool)>>,
     discovered: Mutex<DiscoveredTargetsState>,
+    mdns_available: AtomicBool,
     pub(super) last_input_ms: AtomicU64,
     pub(super) last_tracking_ms: AtomicU64,
     pub(super) last_frame_sent_ms: AtomicU64,
 }
 
+impl Default for VrchatOscSharedState {
+    fn default() -> Self {
+        Self {
+            listening_port: AtomicU16::new(0),
+            input_error: Mutex::new(None),
+            output_target: Mutex::new(None),
+            discovered: Mutex::new(DiscoveredTargetsState::default()),
+            mdns_available: AtomicBool::new(true),
+            last_input_ms: AtomicU64::new(0),
+            last_tracking_ms: AtomicU64::new(0),
+            last_frame_sent_ms: AtomicU64::new(0),
+        }
+    }
+}
+
 impl VrchatOscSharedState {
     pub(super) fn reset(&self) {
         self.listening_port.store(0, Ordering::Relaxed);
-        *self.input_error.lock().expect("vrc osc error lock poisoned") = None;
+        *self
+            .input_error
+            .lock()
+            .expect("vrc osc error lock poisoned") = None;
         *self
             .output_target
             .lock()
@@ -263,14 +282,26 @@ impl VrchatOscSharedState {
             discovered.targets.clear();
             discovered.selected_target_id = None;
         }
+        self.mdns_available.store(true, Ordering::Relaxed);
         self.last_input_ms.store(0, Ordering::Relaxed);
         self.last_tracking_ms.store(0, Ordering::Relaxed);
         self.last_frame_sent_ms.store(0, Ordering::Relaxed);
     }
 
+    pub(super) fn set_mdns_available(&self, available: bool) {
+        self.mdns_available.store(available, Ordering::Relaxed);
+    }
+
+    pub(super) fn mdns_available(&self) -> bool {
+        self.mdns_available.load(Ordering::Relaxed)
+    }
+
     pub(super) fn set_started(&self, port_in: u16, output: SocketAddr, auto_source: bool) {
         self.listening_port.store(port_in, Ordering::Relaxed);
-        *self.input_error.lock().expect("vrc osc error lock poisoned") = None;
+        *self
+            .input_error
+            .lock()
+            .expect("vrc osc error lock poisoned") = None;
         *self
             .output_target
             .lock()
@@ -292,7 +323,10 @@ impl VrchatOscSharedState {
             .output_target
             .lock()
             .expect("vrc osc target lock poisoned") = None;
-        *self.input_error.lock().expect("vrc osc error lock poisoned") = Some(err.into_boxed_str());
+        *self
+            .input_error
+            .lock()
+            .expect("vrc osc error lock poisoned") = Some(err.into_boxed_str());
     }
 
     pub(super) fn effective_output(&self) -> Option<(SocketAddr, bool)> {
@@ -304,14 +338,17 @@ impl VrchatOscSharedState {
             .discovered
             .lock()
             .expect("vrc osc discovered lock poisoned");
-        if discovered.auto_mode
-            && let Some(selected_id) = discovered.selected_target_id.as_deref()
-            && let Some(target) = discovered
-                .targets
-                .iter()
-                .find(|target| target.id.eq_ignore_ascii_case(selected_id))
-        {
-            return Some((target.addr, true));
+        if discovered.auto_mode {
+            return discovered
+                .selected_target_id
+                .as_deref()
+                .and_then(|selected_id| {
+                    discovered
+                        .targets
+                        .iter()
+                        .find(|target| target.id.eq_ignore_ascii_case(selected_id))
+                })
+                .map(|target| (target.addr, true));
         }
         configured
     }
@@ -482,7 +519,10 @@ pub(super) struct VmcSharedState {
 impl VmcSharedState {
     pub(super) fn reset(&self) {
         self.listening_port.store(0, Ordering::Relaxed);
-        *self.input_error.lock().expect("vmc input error lock poisoned") = None;
+        *self
+            .input_error
+            .lock()
+            .expect("vmc input error lock poisoned") = None;
         *self
             .output_target
             .lock()
@@ -493,12 +533,18 @@ impl VmcSharedState {
             .expect("vmc output error lock poisoned") = None;
         self.last_input_ms.store(0, Ordering::Relaxed);
         self.last_frame_sent_ms.store(0, Ordering::Relaxed);
-        *self.vrm_status.lock().expect("vmc vrm status lock poisoned") = VmcVrmStatus::None;
+        *self
+            .vrm_status
+            .lock()
+            .expect("vmc vrm status lock poisoned") = VmcVrmStatus::None;
     }
 
     pub(super) fn set_started(&self, port_in: u16, output: SocketAddr) {
         self.listening_port.store(port_in, Ordering::Relaxed);
-        *self.input_error.lock().expect("vmc input error lock poisoned") = None;
+        *self
+            .input_error
+            .lock()
+            .expect("vmc input error lock poisoned") = None;
         *self
             .output_target
             .lock()
@@ -515,7 +561,10 @@ impl VmcSharedState {
             .output_target
             .lock()
             .expect("vmc output target lock poisoned") = None;
-        *self.input_error.lock().expect("vmc input error lock poisoned") = Some(err.into_boxed_str());
+        *self
+            .input_error
+            .lock()
+            .expect("vmc input error lock poisoned") = Some(err.into_boxed_str());
     }
 
     #[inline]
@@ -548,7 +597,10 @@ impl VmcSharedState {
     }
 
     pub(super) fn set_vrm_status(&self, status: VmcVrmStatus) {
-        *self.vrm_status.lock().expect("vmc vrm status lock poisoned") = status;
+        *self
+            .vrm_status
+            .lock()
+            .expect("vmc vrm status lock poisoned") = status;
     }
 }
 
@@ -589,10 +641,24 @@ impl PoseBridge {
     ) -> io::Result<()> {
         let (mut topology, mut updates) = engine.subscribe_topology();
         let mut last_sequence = 0;
+        let mut last_reset_seq = engine
+            .overview_snapshot()
+            .last_reset
+            .map_or(0, |reset| reset.seq);
         let mut next_send = Instant::now();
         let mut peers = HashMap::new();
         let mut rx = vec![0; 65_536];
         let mut tx = Vec::with_capacity(8192);
+        if matches!(self.protocol, OscBridgeMode::Vmc { .. }) {
+            let mut req = Vec::with_capacity(32);
+            if encode_vmc_init_request(&mut req).is_ok() {
+                match self.socket.send_to(&req, self.output) {
+                    Ok(_) => engine.clear_vmc_output_error(),
+                    Err(error) if transient(&error) => {}
+                    Err(error) => engine.record_vmc_output_error(error.to_string()),
+                }
+            }
+        }
         let result = loop {
             if control.is_stopping() || stop.load(Ordering::Relaxed) {
                 break Ok(());
@@ -601,14 +667,21 @@ impl PoseBridge {
                 Ok((len, address)) => {
                     let at = ingress.now();
                     if let Ok(packet) = osc::decode(&rx[..len]) {
-                        match self.protocol {
-                            OscBridgeMode::VrChat { .. } => engine.record_vrc_osc_input(at),
-                            OscBridgeMode::Vmc { .. } => engine.record_vmc_input(at),
-                        }
+                        let vmc_scale = match self.protocol {
+                            OscBridgeMode::VrChat { .. } => {
+                                engine.record_vrc_osc_input(at);
+                                1.0
+                            }
+                            OscBridgeMode::Vmc { .. } => {
+                                engine.record_vmc_input(at);
+                                let user_height = engine.persistent_snapshot().user().user_height;
+                                vmc_input_scale(user_height, self.vrm.as_deref())
+                            }
+                        };
                         let peer = peers
                             .entry(address)
                             .or_insert_with(|| PosePeer::new(self.protocol, at));
-                        match peer.ingest(at, &packet, &ingress) {
+                        match peer.ingest(at, &packet, &ingress, vmc_scale) {
                             Ok(saw_tracking) => {
                                 if saw_tracking
                                     && matches!(self.protocol, OscBridgeMode::VrChat { .. })
@@ -649,6 +722,28 @@ impl PoseBridge {
                     | TopologyUpdate::LagResyncRequired { latest: next, .. } => next,
                 };
             }
+            let active_target = match self.protocol {
+                OscBridgeMode::VrChat { oscquery: true } => engine.vrchat_osc_output(),
+                _ => Some(self.output),
+            };
+            if matches!(self.protocol, OscBridgeMode::VrChat { .. })
+                && let Some(reset) = engine.overview_snapshot().last_reset
+                && reset.seq != last_reset_seq
+            {
+                last_reset_seq = reset.seq;
+                if matches!(reset.kind, ResetFeedbackKind::Full | ResetFeedbackKind::Yaw)
+                    && let Some(target) = active_target
+                    && let Some(head_rot) = engine.with_latest_pose(|frame| {
+                        frame.map(|frame| frame.bones[Bone::Head.index()].output_orientation)
+                    })
+                {
+                    tx.clear();
+                    let msg = vrchat::head_yaw_align(head_rot);
+                    if osc::encode(&OscPacket::Message(msg), &mut tx).is_ok() {
+                        let _ = self.socket.send_to(&tx, target);
+                    }
+                }
+            }
             // Stage quickly, then encode and send with no pin held by the adapter.
             let Some(frame) = engine.with_latest_pose(|frame| {
                 frame
@@ -661,17 +756,18 @@ impl PoseBridge {
                 continue;
             };
             last_sequence = frame.sequence;
+            let Some(target) = active_target else {
+                continue;
+            };
+            let user_height = match self.protocol {
+                OscBridgeMode::Vmc { .. } => engine.persistent_snapshot().user().user_height,
+                OscBridgeMode::VrChat { .. } => 0.0,
+            };
             tx.clear();
-            if let Err(error) = self.encode(&frame, &topology, &mut tx) {
+            if let Err(error) = self.encode(&frame, &topology, user_height, &mut tx) {
                 break Err(io::Error::other(error));
             }
             if !tx.is_empty() {
-                let target = match self.protocol {
-                    OscBridgeMode::VrChat { oscquery: true } => {
-                        engine.vrchat_osc_output().unwrap_or(self.output)
-                    }
-                    _ => self.output,
-                };
                 match self.socket.send_to(&tx, target) {
                     Ok(_) => match self.protocol {
                         OscBridgeMode::VrChat { .. } => engine.record_vrc_osc_frame_sent(now),
@@ -705,6 +801,7 @@ impl PoseBridge {
         &self,
         frame: &PoseFrame,
         topology: &BridgeTopology,
+        skeleton_height: f32,
         out: &mut Vec<u8>,
     ) -> Result<(), slimevr_protocol::DecodeError> {
         match self.protocol {
@@ -712,7 +809,9 @@ impl PoseBridge {
                 if let Some(bundle) = vrchat::tracking_bundle(
                     |bone| {
                         let available = match bone.region() {
-                            BoneRegion::Toes => topology.active_routes[bone.index()] & ROUTE_VRCHAT != 0,
+                            BoneRegion::Toes => {
+                                topology.active_routes[bone.index()] & ROUTE_VRCHAT != 0
+                            }
                             _ => true,
                         };
                         available.then_some(&frame.bones[bone.index()])
@@ -732,18 +831,48 @@ impl PoseBridge {
                 mirror_tracking,
                 fixed_hip_height,
                 self.vrm.as_deref(),
+                skeleton_height,
+                0.0,
                 out,
             ),
         }
     }
 }
 
+fn encode_vmc_init_request(out: &mut Vec<u8>) -> Result<(), slimevr_protocol::DecodeError> {
+    osc::encode(
+        &OscPacket::Message(OscMessage {
+            address: INIT_REQUEST_ADDRESS.into(),
+            args: Vec::new(),
+        }),
+        out,
+    )
+}
+
+fn vmc_input_scale(user_height: f32, vrm: Option<&VrmOffsets>) -> f32 {
+    let Some(vrm) = vrm else {
+        return 1.0;
+    };
+    let vrm_height = vrm.vrm_height();
+    if vrm_height > 0.0 && user_height > 0.0 {
+        user_height / vrm_height
+    } else {
+        1.0
+    }
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "VMC encoding takes frame, topology, options, VRM offsets, height, floor, and output buffer"
+)]
 fn encode_vmc(
     frame: &PoseFrame,
     topology: &BridgeTopology,
     mirror: bool,
     fixed_hip_height: Option<f32>,
     vrm: Option<&VrmOffsets>,
+    skeleton_height: f32,
+    floor_level: f32,
     out: &mut Vec<u8>,
 ) -> Result<(), slimevr_protocol::DecodeError> {
     let mut contents = Vec::with_capacity(UnityBone::ALL.len() + 3);
@@ -766,11 +895,7 @@ fn encode_vmc(
         }
         .to_osc(),
     ));
-    let merge_upper_chest = vrm.is_some_and(|offsets| {
-        offsets
-            .offset(UnityBone::UpperChest)
-            .is_none_or(|v| v.length_sq() == 0.0)
-    });
+    let merge_upper_chest = vrm.is_some_and(|offsets| !offsets.has_upper_chest());
     for &bone in UnityBone::ALL {
         if !bone
             .body_parts()
@@ -799,8 +924,15 @@ fn encode_vmc(
                     || Vector::new(0.0, height, 0.0),
                     |v| Vector::new(v.0[0], v.0[1], v.0[2]),
                 );
-        } else if let Some(offsets) = vrm {
-            transform.position = vrm_hip_position(frame, offsets, mirror, merge_upper_chest);
+        } else {
+            transform.position = vmc_hip_position(
+                frame,
+                vrm,
+                mirror,
+                merge_upper_chest,
+                skeleton_height,
+                floor_level,
+            );
         }
         contents.push(OscPacket::Message(
             VmcMessage::Bone { bone, transform }.to_osc(),
@@ -823,11 +955,12 @@ fn vmc_world(
 ) -> VmcTransform {
     let mut position = Vector::ZERO;
     let mut rotation = Rotation::IDENTITY;
-    let merged: &[Bone] = if merge_upper_chest && matches!(bone, UnityBone::Chest | UnityBone::UpperChest) {
-        &[Bone::LowerChest, Bone::UpperChest]
-    } else {
-        bone.body_parts()
-    };
+    let merged: &[Bone] =
+        if merge_upper_chest && matches!(bone, UnityBone::Chest | UnityBone::UpperChest) {
+            &[Bone::LowerChest, Bone::UpperChest]
+        } else {
+            bone.body_parts()
+        };
     for (index, &part) in merged.iter().enumerate() {
         let part = if mirror {
             part.mirror().unwrap_or(part)
@@ -857,9 +990,9 @@ fn vmc_world(
     VmcTransform { position, rotation }
 }
 
-fn vrm_hip_position(
+fn hip_to_head_offset(
     frame: &PoseFrame,
-    offsets: &VrmOffsets,
+    vrm: Option<&VrmOffsets>,
     mirror: bool,
     merge_upper_chest: bool,
 ) -> Vector<WorldSpace> {
@@ -870,35 +1003,45 @@ fn vrm_hip_position(
         UnityBone::Neck,
         UnityBone::Head,
     ];
-    let vrm_offset = |bone: UnityBone| {
-        offsets
-            .offset(bone)
-            .map_or(Vector::ZERO, |v| Vector::new(v.0[0], v.0[1], v.0[2]))
-    };
-    let rest_hip = vrm_offset(UnityBone::Hips);
-    let mut output_rest_height = rest_hip.0[1];
     let mut head_offset = Vector::ZERO;
     let mut parent = UnityBone::Hips;
     for child in HIP_TO_HEAD {
-        let local = vrm_offset(child);
-        output_rest_height += local.0[1];
-        let parent_rot = vmc_world(frame, parent, mirror, merge_upper_chest).rotation;
-        head_offset = head_offset + parent_rot.rotate_vector(local);
+        let parent_world = vmc_world(frame, parent, mirror, merge_upper_chest);
+        let local = if let Some(offsets) = vrm {
+            offsets
+                .offset(child)
+                .map_or(Vector::ZERO, |v| Vector::new(v.0[0], v.0[1], v.0[2]))
+        } else {
+            let child_world = vmc_world(frame, child, mirror, merge_upper_chest);
+            parent_world
+                .rotation
+                .inverse()
+                .rotate_vector(child_world.position - parent_world.position)
+        };
+        head_offset = head_offset + parent_world.rotation.rotate_vector(local);
         parent = child;
     }
+    head_offset
+}
+
+fn vmc_hip_position(
+    frame: &PoseFrame,
+    vrm: Option<&VrmOffsets>,
+    mirror: bool,
+    merge_upper_chest: bool,
+    skeleton_height: f32,
+    floor_level: f32,
+) -> Vector<WorldSpace> {
     let head = vmc_world(frame, UnityBone::Head, mirror, merge_upper_chest).position;
-    let skeleton_height = (frame.bones[Bone::Head.index()].head.0[1]
-        - frame.bones[Bone::LeftFoot.index()]
-            .tail
-            .0[1]
-            .min(frame.bones[Bone::RightFoot.index()].tail.0[1]))
-    .max(0.0);
-    let scale = if skeleton_height > 0.1 && output_rest_height > 0.1 {
-        output_rest_height / skeleton_height
+    let rest_height = vrm.map_or(skeleton_height, VrmOffsets::output_rest_height);
+    let scale = if skeleton_height > 0.0 && rest_height > 0.0 {
+        rest_height / skeleton_height
     } else {
         1.0
     };
-    head.scale(scale) - head_offset
+    let floor_relative_head = (head - Vector::new(0.0, floor_level, 0.0)).scale(scale);
+    let head_offset = hip_to_head_offset(frame, vrm, mirror, merge_upper_chest);
+    floor_relative_head - head_offset
 }
 
 struct PosePeer {
@@ -927,6 +1070,7 @@ impl PosePeer {
         at: CaptureTime,
         packet: &OscPacket,
         ingress: &IngressPort,
+        vmc_scale: f32,
     ) -> Result<bool, IngressError> {
         match self.protocol {
             OscBridgeMode::VrChat { .. } => {
@@ -954,7 +1098,7 @@ impl PosePeer {
                     Ok(())
                 })?;
                 if touched {
-                    for (bone, transform) in frame.world_bones(1.0) {
+                    for (bone, transform) in frame.world_bones(vmc_scale) {
                         for &part in bone.body_parts() {
                             let channel = self.bone_channel(ingress, part)?;
                             let [x, y, z] = transform.position.0;
@@ -969,7 +1113,13 @@ impl PosePeer {
                     }
                     for (name, device) in frame.trackers() {
                         let role = (device.kind == VmcDeviceKind::Hmd).then_some(Bone::Head);
-                        self.vmc_sample(ingress, at, name, role, device.transform)?;
+                        self.vmc_sample(
+                            ingress,
+                            at,
+                            name,
+                            role,
+                            device.scaled_transform(vmc_scale),
+                        )?;
                     }
                 }
                 self.vmc = Some(frame);
@@ -1323,7 +1473,11 @@ impl RecordingWorker {
         loop {
             let mut pending = self.queue.pending.lock().expect("recording lock poisoned");
             while pending.frames.is_empty() && pending.controls.is_empty() && !pending.closed {
-                pending = self.queue.ready.wait(pending).expect("recording lock poisoned");
+                pending = self
+                    .queue
+                    .ready
+                    .wait(pending)
+                    .expect("recording lock poisoned");
             }
             if pending
                 .controls
@@ -1406,7 +1560,10 @@ pub(super) fn open_unique_bvh_file(path: &Path) -> io::Result<(PathBuf, File)> {
             "exhausted unique BVH filename attempts",
         ));
     }
-    if let Some(parent) = path.parent().filter(|parent| !parent.as_os_str().is_empty()) {
+    if let Some(parent) = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+    {
         fs::create_dir_all(parent)?;
     }
     if let Some(file) = open_create_new(path)? {
@@ -1600,8 +1757,7 @@ pub fn desktop_ipc_socket_path(config_dir: &std::path::Path) -> std::path::PathB
         .map_or_else(std::env::temp_dir, std::path::PathBuf::from);
     #[cfg(target_os = "linux")]
     let directory = {
-        let is_pv = std::env::var_os("PRESSURE_VESSEL_RUNTIME")
-            .is_some_and(|val| !val.is_empty());
+        let is_pv = std::env::var_os("PRESSURE_VESSEL_RUNTIME").is_some_and(|val| !val.is_empty());
         let pv_dir = is_pv.then(|| {
             std::env::var_os("XDG_DATA_HOME")
                 .filter(|dir| !dir.is_empty())
@@ -1610,8 +1766,7 @@ pub fn desktop_ipc_socket_path(config_dir: &std::path::Path) -> std::path::PathB
                     std::env::var_os("HOME")
                         .filter(|dir| !dir.is_empty())
                         .map(|home| {
-                            std::path::PathBuf::from(home)
-                                .join(".local/share/dev.slimevr.SlimeVR")
+                            std::path::PathBuf::from(home).join(".local/share/dev.slimevr.SlimeVR")
                         })
                 })
         });
@@ -1736,7 +1891,12 @@ struct DesktopIpcClient<S> {
 }
 
 impl<S: Read + Write> DesktopIpcClient<S> {
-    fn exchange(&mut self, scratch: &mut [u8], engine: &EngineHandle, other_drivers: &[String]) -> bool {
+    fn exchange(
+        &mut self,
+        scratch: &mut [u8],
+        engine: &EngineHandle,
+        other_drivers: &[String],
+    ) -> bool {
         use slimevr_protocol::ipc;
 
         if self.written == self.output.len() {
@@ -1749,9 +1909,10 @@ impl<S: Read + Write> DesktopIpcClient<S> {
                     if self
                         .decoder
                         .push(&scratch[..count], |payload| {
-                            let driver_reply = self.driver.handle_incoming(payload, engine, |name| {
-                                other_drivers.iter().any(|other| other == name)
-                            });
+                            let driver_reply =
+                                self.driver.handle_incoming(payload, engine, |name| {
+                                    other_drivers.iter().any(|other| other == name)
+                                });
                             if !driver_reply.is_empty()
                                 && ipc::encode(&driver_reply, &mut self.output).is_err()
                             {
@@ -1759,9 +1920,11 @@ impl<S: Read + Write> DesktopIpcClient<S> {
                             }
                             let driver_connected = self.driver.driver_name().is_some()
                                 || engine.calibration_status().driver_connected;
-                            let response =
-                                self.session
-                                    .handle_bundle_with_driver(payload, engine, driver_connected);
+                            let response = self.session.handle_bundle_with_driver(
+                                payload,
+                                engine,
+                                driver_connected,
+                            );
                             if !response.is_empty()
                                 && ipc::encode(&response, &mut self.output).is_err()
                             {
@@ -1821,12 +1984,18 @@ mod desktop_ipc {
         revents: c_short,
     }
 
-    #[allow(unsafe_code, reason = "Unix poll(2) FFI declaration for non-blocking desktop IPC")]
+    #[allow(
+        unsafe_code,
+        reason = "Unix poll(2) FFI declaration for non-blocking desktop IPC"
+    )]
     unsafe extern "C" {
         fn poll(fds: *mut PollFd, nfds: c_ulong, timeout: c_int) -> c_int;
     }
 
-    #[allow(unsafe_code, reason = "Unix poll(2) wait over live listener and client descriptors")]
+    #[allow(
+        unsafe_code,
+        reason = "Unix poll(2) wait over live listener and client descriptors"
+    )]
     fn wait_ready(
         listener: &UnixListener,
         clients: &[&UnixStream],
@@ -1960,7 +2129,10 @@ mod tests {
             (true, Some(0.91), [0.0, 0.91, 0.0], [-4.0, 2.0, 0.0]),
         ] {
             let mut bytes = Vec::new();
-            encode_vmc(&frame, &topology, mirror, anchor, None, &mut bytes).unwrap();
+            encode_vmc(
+                &frame, &topology, mirror, anchor, None, 1.70, 0.0, &mut bytes,
+            )
+            .unwrap();
             let mut decoded = VmcFrame::new();
             decoded.decode(&bytes).unwrap();
             assert_eq!(decoded.bone(UnityBone::Hips).unwrap().position.0, hip);
@@ -2012,7 +2184,17 @@ mod tests {
         )
         .unwrap();
         let mut bytes = Vec::new();
-        encode_vmc(&frame, &topology, false, Some(0.95), Some(&vrm), &mut bytes).unwrap();
+        encode_vmc(
+            &frame,
+            &topology,
+            false,
+            Some(0.95),
+            Some(&vrm),
+            1.70,
+            0.0,
+            &mut bytes,
+        )
+        .unwrap();
         let mut decoded = VmcFrame::new();
         decoded.decode(&bytes).unwrap();
         assert!(decoded.bone(UnityBone::Hips).is_none());
@@ -2266,7 +2448,8 @@ mod tests {
         let state = VrchatOscSharedState::default();
         let fallback: SocketAddr = "127.0.0.1:9000".parse().unwrap();
         state.set_started(9001, fallback, true);
-        assert_eq!(state.current_output(), Some(fallback));
+        // Auto mode reports no active target until one is discovered.
+        assert_eq!(state.current_output(), None);
 
         let first: SocketAddr = "127.0.0.1:9010".parse().unwrap();
         let second: SocketAddr = "192.168.1.42:9020".parse().unwrap();
@@ -2303,11 +2486,138 @@ mod tests {
         assert!(!snap[0].selected);
         assert!(snap[1].selected);
 
-        // Removing the selected target falls back to the remaining target, then configured fallback.
+        // Removing the selected target falls back to the remaining target, then None.
         state.remove_discovered_target("VRChat-Client-2._osc._udp.local");
         assert_eq!(state.current_output(), Some(first));
         state.prune_discovered_targets(50_000, 30_000);
         assert!(state.snapshot_discovered_targets().is_empty());
+        assert_eq!(state.current_output(), None);
+
+        // Manual mode uses the configured target directly.
+        state.set_started(9001, fallback, false);
         assert_eq!(state.current_output(), Some(fallback));
+    }
+
+    #[test]
+    fn vmc_height_scaling_init_request_and_floor_relative_hip_math() {
+        let vrm_json = r#"{
+            "nodes": [
+                {"translation": [0.0, 0.8, 0.0]},
+                {"translation": [0.0, 0.1, 0.0]},
+                {"translation": [0.0, 0.15, 0.0]},
+                {"translation": [0.0, 0.15, 0.0]},
+                {"translation": [0.0, 0.1, 0.0]},
+                {"translation": [0.0, 0.1, 0.0]}
+            ],
+            "extensions": {
+                "VRM": {
+                    "humanoid": {
+                        "humanBones": [
+                            {"bone": "hips", "node": 0},
+                            {"bone": "spine", "node": 1},
+                            {"bone": "chest", "node": 2},
+                            {"bone": "upperChest", "node": 3},
+                            {"bone": "neck", "node": 4},
+                            {"bone": "head", "node": 5}
+                        ]
+                    }
+                }
+            }
+        }"#;
+        let vrm = VrmOffsets::from_json(vrm_json).unwrap();
+        assert!((vrm.vrm_height() - 1.3).abs() < 1e-5);
+        assert!((vrm.output_rest_height() - 1.4).abs() < 1e-5);
+
+        // Input scale = user_height / vrm_height.
+        let scale = vmc_input_scale(1.95, Some(&vrm));
+        assert!((scale - 1.5).abs() < 1e-5);
+
+        // Avatar-scale /Pos scales by `scale`; /Pos/Local stays in device scale.
+        let mut frame = VmcFrame::new();
+        let pos_msg = OscMessage {
+            address: "/VMC/Ext/Tra/Pos".into(),
+            args: vec![
+                OscArg::String("T1".into()),
+                OscArg::Float(1.0),
+                OscArg::Float(2.0),
+                OscArg::Float(0.0),
+                OscArg::Float(0.0),
+                OscArg::Float(0.0),
+                OscArg::Float(0.0),
+                OscArg::Float(1.0),
+            ],
+        };
+        let local_msg = OscMessage {
+            address: "/VMC/Ext/Tra/Pos/Local".into(),
+            args: vec![
+                OscArg::String("T2".into()),
+                OscArg::Float(1.0),
+                OscArg::Float(2.0),
+                OscArg::Float(0.0),
+                OscArg::Float(0.0),
+                OscArg::Float(0.0),
+                OscArg::Float(0.0),
+                OscArg::Float(1.0),
+            ],
+        };
+        frame.update(VmcMessage::from_osc(&pos_msg).unwrap());
+        frame.update(VmcMessage::from_osc(&local_msg).unwrap());
+        let trackers: HashMap<&str, _> = frame.trackers().collect();
+        assert!((trackers["T1"].scaled_transform(scale).position.0[1] - 3.0).abs() < 1e-5);
+        assert!((trackers["T2"].scaled_transform(scale).position.0[1] - 2.0).abs() < 1e-5);
+
+        // /VMC/Ext/Req encodes cleanly.
+        let mut req_bytes = Vec::new();
+        encode_vmc_init_request(&mut req_bytes).unwrap();
+        let decoded = osc::decode(&req_bytes).unwrap();
+        assert_eq!(
+            decoded,
+            OscPacket::Message(OscMessage {
+                address: INIT_REQUEST_ADDRESS.into(),
+                args: Vec::new(),
+            })
+        );
+
+        // Floor-relative hip calculation when hip anchoring is off.
+        let mut pose = PoseFrame {
+            sequence: 1,
+            profile_epoch: slimevr_domain::ProfileEpoch(1),
+            topology_revision: slimevr_domain::Revision(1),
+            solved_at: PoseTime(slimevr_domain::MonoTime::from_elapsed(Duration::ZERO)),
+            bones: std::array::from_fn(|_| slimevr_domain::BoneState::default()),
+            head_position: None,
+        };
+        pose.bones[Bone::Head.index()].head = Point::new(0.0, 1.8, 0.0);
+        pose.bones[Bone::Hip.index()].head = Point::new(0.0, 1.0, 0.0);
+        // Without VRM and with floor_level = 0.2: hip y shifts by -0.2 -> 0.8.
+        let hip_no_vrm = vmc_hip_position(&pose, None, false, false, 1.6, 0.2);
+        assert!((hip_no_vrm.0[1] - 0.8).abs() < 1e-5);
+        // With VRM (output_rest_height = 1.4, skeleton_height = 1.6, floor = 0.2):
+        // floor_relative_head.y = (1.8 - 0.2) * (1.4 / 1.6) = 1.4; head_offset.y = 0.6 -> hip.y = 0.8.
+        let hip_with_vrm = vmc_hip_position(&pose, Some(&vrm), false, false, 1.6, 0.2);
+        assert!((hip_with_vrm.0[1] - 0.8).abs() < 1e-5);
+    }
+
+    #[test]
+    fn vrchat_reset_head_yaw_align_encodes_expected_message() {
+        let head: Rotation<WorldSpace, WorldSpace> =
+            Rotation::from_axis_angle(Vector::<WorldSpace>::Y, std::f32::consts::FRAC_PI_2);
+        let msg = vrchat::head_yaw_align(head);
+        assert_eq!(msg.address, vrchat::HEAD_ROTATION_PATH);
+        assert_eq!(msg.args.len(), 3);
+        let mut bytes = Vec::new();
+        osc::encode(&OscPacket::Message(msg), &mut bytes).unwrap();
+        let OscPacket::Message(decoded) = osc::decode(&bytes).unwrap() else {
+            panic!("expected OSC message");
+        };
+        assert_eq!(decoded.address, "/tracking/trackers/head/rotation");
+        match decoded.args.as_slice() {
+            [OscArg::Float(x), OscArg::Float(y), OscArg::Float(z)] => {
+                assert!(x.abs() < 1e-3);
+                assert!((y + 90.0).abs() < 1e-2);
+                assert!(z.abs() < 1e-3);
+            }
+            other => panic!("unexpected args: {other:?}"),
+        }
     }
 }

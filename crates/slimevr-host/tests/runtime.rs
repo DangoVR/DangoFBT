@@ -881,7 +881,11 @@ fn desktop_ipc_dispatches_solarxr_and_closes_oversized_streams() {
         }]
     );
     eventually("driver connected", || {
-        server2.handle().calibration_status().driver_connected.then_some(())
+        server2
+            .handle()
+            .calibration_status()
+            .driver_connected
+            .then_some(())
     });
 
     let add_hmd = solarxr::encode_driver_requests(&[solarxr::DriverIncoming {
@@ -1307,11 +1311,21 @@ fn settings_rebind_vrchat_and_stop_its_advertisement_and_input_sessions() {
     set("vrcPortIn", input.port().to_string());
     eventually("reconfigured advertisement", || server.oscquery_addr());
     set("vrcOscQuery", "false".into());
-    eventually("manual network disables OSCQuery", || {
-        server.oscquery_addr().is_none().then_some(())
-    });
+    eventually(
+        "manual network keeps OSCQuery advertising with manual target",
+        || {
+            let status = engine.vrchat_osc_status();
+            (server.oscquery_addr().is_some()
+                && status.target_source == "manual"
+                && status.discovered_targets.is_empty())
+            .then_some(())
+        },
+    );
     track_head();
     set("vrcEnabled", "false".into());
+    eventually("disabled bridge stops OSCQuery", || {
+        server.oscquery_addr().is_none().then_some(())
+    });
     eventually("disabled bridge releases input", || {
         UdpSocket::bind(input).ok()
     });
@@ -1481,10 +1495,7 @@ fn driver_ipc_filters_inactive_phantom_handl_suppresses_burst_accel_spikes_and_o
         tracker_id: left_id,
     } = add_replies[1].message
     else {
-        panic!(
-            "expected Created for Left Controller: {:?}",
-            add_replies[1]
-        );
+        panic!("expected Created for Left Controller: {:?}", add_replies[1]);
     };
     assert!(matches!(
         add_replies[3].message,
@@ -1550,18 +1561,21 @@ fn driver_ipc_filters_inactive_phantom_handl_suppresses_burst_accel_spikes_and_o
     driver.write_all(&wire_stream).unwrap();
 
     let engine = server.handle();
-    let snap = eventually("active HMD and LeftHand overview without phantom HANDL", || {
-        let overview = engine.latest_overview();
-        let has_head = overview
-            .trackers
-            .iter()
-            .any(|t| t.assigned_bone == Some(Bone::Head) && t.accel_mps2.is_some());
-        let has_left = overview
-            .trackers
-            .iter()
-            .any(|t| t.assigned_bone == Some(Bone::LeftHand));
-        (has_head && has_left).then_some(overview)
-    });
+    let snap = eventually(
+        "active HMD and LeftHand overview without phantom HANDL",
+        || {
+            let overview = engine.latest_overview();
+            let has_head = overview
+                .trackers
+                .iter()
+                .any(|t| t.assigned_bone == Some(Bone::Head) && t.accel_mps2.is_some());
+            let has_left = overview
+                .trackers
+                .iter()
+                .any(|t| t.assigned_bone == Some(Bone::LeftHand));
+            (has_head && has_left).then_some(overview)
+        },
+    );
 
     // Exactly 2 trackers: Head + LeftHand. Inactive `HANDL` (status never left DISCONNECTED)
     // and `human://LEFT_HAND` must NOT appear as unassigned phantom trackers!
@@ -1579,7 +1593,10 @@ fn driver_ipc_filters_inactive_phantom_handl_suppresses_burst_accel_spikes_and_o
         .find(|t| t.assigned_bone == Some(Bone::Head))
         .unwrap();
     assert_eq!(head.battery_pct, Some(0.97));
-    assert_eq!(head.battery_volts, None, "must not fabricate 4.30V on Driver HMD");
+    assert_eq!(
+        head.battery_volts, None,
+        "must not fabricate 4.30V on Driver HMD"
+    );
     assert_eq!(
         head.accel_mps2,
         Some([0.0, 0.0, 0.0]),
@@ -1668,7 +1685,9 @@ fn driver_receives_bone_routing_on_handshake_tracker_assignment_and_rpc_request(
         for msg in solarxr::decode_driver_messages(&bundle).unwrap() {
             if matches!(
                 msg.message,
-                solarxr::DecodedDriverMessage::HandshakeResponse(solarxr::HandshakeStatus::Accepted)
+                solarxr::DecodedDriverMessage::HandshakeResponse(
+                    solarxr::HandshakeStatus::Accepted
+                )
             ) {
                 saw_handshake = true;
             }
@@ -1751,17 +1770,19 @@ fn driver_receives_bone_routing_on_handshake_tracker_assignment_and_rpc_request(
         let bundle = read_bundle(&mut driver);
         for routing in solarxr::decode_bone_routing_responses(&bundle).unwrap() {
             if routing.reply_to.is_none()
-                && routing
-                    .routes
-                    .iter()
-                    .any(|(bone, outs)| *bone == Bone::Hip && outs.contains(&solarxr::RoutingOutput::Driver))
+                && routing.routes.iter().any(|(bone, outs)| {
+                    *bone == Bone::Hip && outs.contains(&solarxr::RoutingOutput::Driver)
+                })
             {
                 pushed_hip = true;
                 break;
             }
         }
     }
-    assert!(pushed_hip, "expected pushed BoneRoutingSettingsResponse with Hip -> Driver");
+    assert!(
+        pushed_hip,
+        "expected pushed BoneRoutingSettingsResponse with Hip -> Driver"
+    );
 
     // Also verify explicit BoneRoutingSettingsRequest (RpcMessage = 111) with tx_id = 99.
     let rpc_req = solarxr::encode_bone_routing_request(Some(99));
@@ -1781,10 +1802,11 @@ fn driver_receives_bone_routing_on_handshake_tracker_assignment_and_rpc_request(
         }
     }
     let rpc_reply = rpc_reply.expect("expected BoneRoutingSettingsResponse for tx_id=99");
-    assert!(rpc_reply
-        .routes
-        .iter()
-        .any(|(bone, outs)| *bone == Bone::Hip && outs.contains(&solarxr::RoutingOutput::Driver)));
+    assert!(
+        rpc_reply.routes.iter().any(
+            |(bone, outs)| *bone == Bone::Hip && outs.contains(&solarxr::RoutingOutput::Driver)
+        )
+    );
 
     drop(driver);
     server.shutdown().unwrap();

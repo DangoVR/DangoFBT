@@ -281,8 +281,8 @@ impl Control {
             .persisted
             .settings()
             .udp_timeout_delay();
-        let delay = Duration::try_from_secs_f32(delay_secs.max(0.0))
-            .unwrap_or(Duration::from_secs(15));
+        let delay =
+            Duration::try_from_secs_f32(delay_secs.max(0.0)).unwrap_or(Duration::from_secs(15));
         Duration::from_secs(5).saturating_add(delay)
     }
 
@@ -365,7 +365,10 @@ impl Control {
             return;
         }
         let now = Instant::now();
-        let mut pending = self.pending_wifi.lock().expect("pending Wi-Fi lock poisoned");
+        let mut pending = self
+            .pending_wifi
+            .lock()
+            .expect("pending Wi-Fi lock poisoned");
         pending.retain(|_, (_, seen_at)| {
             now.saturating_duration_since(*seen_at) < WIFI_DISCOVERY_WINDOW
         });
@@ -562,9 +565,8 @@ impl EngineHandle {
             })
         );
         let now_ms = (self.inner.control.now().as_duration().as_millis() as u64).max(1);
-        let elapsed_since = |stamp: u64| -> Option<u64> {
-            (stamp != 0).then(|| now_ms.saturating_sub(stamp))
-        };
+        let elapsed_since =
+            |stamp: u64| -> Option<u64> { (stamp != 0).then(|| now_ms.saturating_sub(stamp)) };
 
         let port = self.inner.vrc_osc.listening_port.load(Ordering::Relaxed);
         let input_error = self
@@ -628,18 +630,17 @@ impl EngineHandle {
             _ => ("idle", None, None, "none"),
         };
 
-        let oscquery_state = if !enabled || !use_oscquery {
+        let oscquery_state = if !enabled {
             "disabled"
-        } else if oscquery_addr.is_some() {
-            if !discovered_targets.is_empty()
-                || last_input_elapsed_ms.is_some_and(|ms| ms <= OSCQUERY_FOUND_MS)
-            {
-                "found"
-            } else {
-                "searching"
-            }
-        } else {
+        } else if oscquery_addr.is_none() || !self.inner.vrc_osc.mdns_available() {
             "error"
+        } else if use_oscquery
+            && (!discovered_targets.is_empty()
+                || last_input_elapsed_ms.is_some_and(|ms| ms <= OSCQUERY_FOUND_MS))
+        {
+            "found"
+        } else {
+            "searching"
         };
 
         VrchatOscStatusSnapshot {
@@ -1531,7 +1532,10 @@ impl RunningServer {
             logs.info("solarxr-ws", format!("Listening on {ws_addr}"));
         }
         if let Some(ipc) = &ipc {
-            logs.info("desktop-ipc", format!("Listening on {}", ipc.path().display()));
+            logs.info(
+                "desktop-ipc",
+                format!("Listening on {}", ipc.path().display()),
+            );
         }
         let pose = PosePool::new(PoseFrame {
             sequence: 0,
@@ -1554,7 +1558,7 @@ impl RunningServer {
             admission: Mutex::new(AdmissionState {
                 ring: AdmissionRing::new(ADMISSION_CAPACITY, CONTROL_RESERVE),
                 last_stamp: MonoTime::ZERO,
-            next_ticket: NonZeroU64::MIN,
+                next_ticket: NonZeroU64::MIN,
                 waiting_capacity: 0,
                 pending: false,
                 solver_running: true,
@@ -1648,7 +1652,8 @@ impl RunningServer {
             let engine = server.handle();
             let driver_ingress = server.mint_ingress(TransportOrigin::Driver);
             server.spawn("slimevr-ipc", move || {
-                ipc.run(&control, &engine, driver_ingress).map_err(Into::into)
+                ipc.run(&control, &engine, driver_ingress)
+                    .map_err(Into::into)
             })?;
         }
         if let Some(ws) = solarxr_ws {
@@ -1680,7 +1685,8 @@ impl RunningServer {
                 Ok(())
             })?;
         }
-        if options.enable_desktop_ipc && std::env::var_os("SLIMEVR_DISABLE_HOST_CHECKLIST").is_none()
+        if options.enable_desktop_ipc
+            && std::env::var_os("SLIMEVR_DISABLE_HOST_CHECKLIST").is_none()
         {
             let engine = server.handle();
             let control = Arc::clone(&control);
@@ -1918,8 +1924,7 @@ impl BridgeSupervisor {
             let changed = settings != previous[index] || (index == 1 && vrm_changed);
             if changed && let Some(settings) = settings {
                 let vrm = if index == 1 {
-                    let (offsets, status) =
-                        parse_vrm_offsets(next_vrm, &self.engine.inner.logs);
+                    let (offsets, status) = parse_vrm_offsets(next_vrm, &self.engine.inner.logs);
                     self.engine.inner.vmc.set_vrm_status(status);
                     offsets
                 } else {
@@ -1940,10 +1945,7 @@ impl BridgeSupervisor {
                     }
                     Err(error) => {
                         if index == 0 {
-                            self.engine
-                                .inner
-                                .vrc_osc
-                                .set_bind_error(error.to_string());
+                            self.engine.inner.vrc_osc.set_bind_error(error.to_string());
                         } else {
                             self.engine.inner.vmc.set_bind_error(error.to_string());
                         }
@@ -2008,15 +2010,27 @@ impl BridgeWorkers {
         };
         let bridge = bridges::PoseBridge::bind(mode, input, output, vrm)?;
         let bound_in = bridge.local_addr()?.port();
+        let is_vrchat = matches!(mode, OscBridgeMode::VrChat { .. });
         let is_auto_oscquery = matches!(mode, OscBridgeMode::VrChat { oscquery: true });
-        let http = is_auto_oscquery
-            .then(|| oscquery_http::OscQuery::bind(bound_in, loopback, &engine.inner.logs))
+        let http = is_vrchat
+            .then(|| {
+                oscquery_http::OscQuery::bind(
+                    bound_in,
+                    loopback,
+                    is_auto_oscquery,
+                    &engine.inner.logs,
+                )
+            })
             .transpose()?;
-        if matches!(mode, OscBridgeMode::VrChat { .. }) {
+        if is_vrchat {
             engine
                 .inner
                 .vrc_osc
                 .set_started(bound_in, output, is_auto_oscquery);
+            engine.inner.vrc_osc.set_mdns_available(
+                http.as_ref()
+                    .is_some_and(oscquery_http::OscQuery::mdns_available),
+            );
         } else if matches!(mode, OscBridgeMode::Vmc { .. }) {
             engine.inner.vmc.set_started(bound_in, output);
         }
@@ -2032,9 +2046,11 @@ impl BridgeWorkers {
             origin: bridges::pose_origin(mode),
         };
         let logs = Arc::clone(&engine.inner.logs);
-        group.pose = Some(group.spawn(bridges::pose_thread_name(mode), logs, move |stop| {
-            bridge.run(&handle, ingress, &handle.inner.control, stop)
-        })?);
+        group.pose = Some(
+            group.spawn(bridges::pose_thread_name(mode), logs, move |stop| {
+                bridge.run(&handle, ingress, &handle.inner.control, stop)
+            })?,
+        );
         if let Some(http) = http {
             let address = http.local_addr()?;
             let handle = engine.clone();
@@ -2362,14 +2378,20 @@ fn log_overview_lifecycle(
         *last_settings_profile = snapshot.active_settings_profile.clone();
         logs.info(
             "config",
-            format!("Switched settings profile to '{}'", snapshot.active_settings_profile),
+            format!(
+                "Switched settings profile to '{}'",
+                snapshot.active_settings_profile
+            ),
         );
     }
     if &snapshot.active_user_profile != last_user_profile {
         *last_user_profile = snapshot.active_user_profile.clone();
         logs.info(
             "config",
-            format!("Switched user profile to '{}'", snapshot.active_user_profile),
+            format!(
+                "Switched user profile to '{}'",
+                snapshot.active_user_profile
+            ),
         );
     }
 }
@@ -2671,9 +2693,10 @@ fn run_saver(store: ConfigStore, jobs: Receiver<SaveJob>, control: Arc<Control>)
                 }
                 let ok = import_result.is_ok();
                 if let Err(failure) = import_result {
-                    control
-                        .logs()
-                        .error("config", format!("Failed to persist imported configuration: {failure}"));
+                    control.logs().error(
+                        "config",
+                        format!("Failed to persist imported configuration: {failure}"),
+                    );
                     error.get_or_insert(failure);
                 }
                 let _ = control.admit(WorldInput::ConfigImported { ticket_id, ok }, true);
@@ -2824,7 +2847,12 @@ mod checklist_observer_tests {
                 RawSample {
                     captured_at: at,
                     pose_time: PoseTime(at.0),
-                    rotation: Some(RawRotation::from_wire_xyzw([0.0, half.sin(), 0.0, half.cos()])),
+                    rotation: Some(RawRotation::from_wire_xyzw([
+                        0.0,
+                        half.sin(),
+                        0.0,
+                        half.cos(),
+                    ])),
                     position: None,
                     accel_mps2: None,
                     mag_ut: None,
@@ -3058,10 +3086,7 @@ mod osc_status_tests {
         engine.record_vmc_output_error("connection refused".into());
         let err_snap = engine.vmc_status();
         assert_eq!(err_snap.output_state, "error");
-        assert_eq!(
-            err_snap.output_error.as_deref(),
-            Some("connection refused")
-        );
+        assert_eq!(err_snap.output_error.as_deref(), Some("connection refused"));
 
         engine.clear_vmc_output_error();
         assert_eq!(engine.vmc_status().output_state, "ready");
@@ -3201,7 +3226,10 @@ mod osc_status_tests {
             .unwrap();
 
         assert_eq!(
-            engine.persistent_snapshot().global().selected_settings_profile,
+            engine
+                .persistent_snapshot()
+                .global()
+                .selected_settings_profile,
             "renamed"
         );
         let catalog = engine.profile_catalog();
