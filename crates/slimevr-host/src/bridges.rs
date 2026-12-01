@@ -1,9 +1,11 @@
 use std::collections::{HashMap, VecDeque};
-use std::fs::{self, File};
+use std::ffi::{OsStr, OsString};
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufRead, BufReader, BufWriter, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream, UdpSocket};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU64, Ordering};
+use std::sync::mpsc::{self, SyncSender};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
@@ -38,6 +40,7 @@ pub(super) const MAX_HTTP_REQUEST: usize = 8192;
 const REQUEST_DEADLINE: Duration = Duration::from_secs(2);
 const TCP_POLL: Duration = Duration::from_millis(4);
 const IPC_POLL: Duration = Duration::from_millis(4);
+const IPC_IDLE_POLL: Duration = Duration::from_millis(50);
 const TCP_IO_TIMEOUT: Duration = Duration::from_millis(20);
 
 pub(super) fn bind_tcp(port: u16, loopback_only: bool) -> io::Result<TcpListener> {
@@ -1165,14 +1168,25 @@ fn osc_number(arg: &OscArg) -> Option<f32> {
     number.is_finite().then_some(number)
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BvhRecordingStatus {
+    pub active: bool,
+    pub path: Option<PathBuf>,
+    pub last_error: Option<String>,
+    pub generation: u64,
+}
+
 pub(super) struct RecordingSink {
     queue: Arc<RecordingQueue>,
+    status: Arc<Mutex<BvhRecordingStatus>>,
     active: bool,
 }
 
 pub(super) struct RecordingWorker {
     queue: Arc<RecordingQueue>,
     logs: Arc<ServerLogBuffer>,
+    status: Arc<Mutex<BvhRecordingStatus>>,
+    on_stopped: Arc<dyn Fn() + Send + Sync>,
 }
 
 struct RecordingQueue {
@@ -1188,12 +1202,20 @@ struct RecordingPending {
 }
 
 enum RecordingControl {
-    Start(PathBuf, SkeletonProportions),
+    Start {
+        path: PathBuf,
+        proportions: SkeletonProportions,
+        reply: SyncSender<io::Result<PathBuf>>,
+    },
     Stop,
     Overflow,
 }
 
-pub(super) fn recording_queue(logs: Arc<ServerLogBuffer>) -> (RecordingSink, RecordingWorker) {
+pub(super) fn recording_queue(
+    logs: Arc<ServerLogBuffer>,
+    status: Arc<Mutex<BvhRecordingStatus>>,
+    on_stopped: Arc<dyn Fn() + Send + Sync>,
+) -> (RecordingSink, RecordingWorker) {
     let queue = Arc::new(RecordingQueue {
         pending: Mutex::new(RecordingPending {
             frames: VecDeque::with_capacity(MAX_RECORDING_FRAMES),
@@ -1206,16 +1228,50 @@ pub(super) fn recording_queue(logs: Arc<ServerLogBuffer>) -> (RecordingSink, Rec
     (
         RecordingSink {
             queue: Arc::clone(&queue),
+            status: Arc::clone(&status),
             active: false,
         },
-        RecordingWorker { queue, logs },
+        RecordingWorker {
+            queue,
+            logs,
+            status,
+            on_stopped,
+        },
     )
 }
 
 impl RecordingSink {
-    pub(super) fn start(&mut self, path: PathBuf, proportions: SkeletonProportions) {
-        self.control(RecordingControl::Start(path, proportions));
-        self.active = true;
+    pub(super) fn start(
+        &mut self,
+        path: PathBuf,
+        proportions: SkeletonProportions,
+    ) -> io::Result<PathBuf> {
+        let (reply, rx) = mpsc::sync_channel(1);
+        self.control(RecordingControl::Start {
+            path,
+            proportions,
+            reply,
+        });
+        match rx.recv() {
+            Ok(Ok(output_path)) => {
+                self.active = true;
+                Ok(output_path)
+            }
+            Ok(Err(error)) => {
+                self.active = false;
+                Err(error)
+            }
+            Err(_) => {
+                self.active = false;
+                let msg = "BVH recording worker is not running";
+                let mut status = self.status.lock().expect("BVH status lock poisoned");
+                status.active = false;
+                status.path = None;
+                status.last_error = Some(msg.into());
+                status.generation += 1;
+                Err(io::Error::new(io::ErrorKind::BrokenPipe, msg))
+            }
+        }
     }
 
     pub(super) fn stop(&mut self) {
@@ -1262,7 +1318,7 @@ impl RecordingPending {
 
 impl RecordingWorker {
     pub(super) fn run(&self) -> io::Result<()> {
-        let mut reader = RecordingFile::default();
+        let mut reader = RecordingFile::new(Arc::clone(&self.status), Arc::clone(&self.on_stopped));
         let mut frames_read = 0;
         loop {
             let mut pending = self.queue.pending.lock().expect("recording lock poisoned");
@@ -1283,102 +1339,244 @@ impl RecordingWorker {
             } else if let Some(frame) = pending.frames.pop_front() {
                 frames_read += 1;
                 drop(pending);
-                reader.frame(&frame);
+                reader.frame(&frame, &self.logs);
             } else {
                 break;
             }
         }
-        reader.finish();
+        reader.finish(&self.logs);
+        if reader.active_path.take().is_some() {
+            let mut status = self.status.lock().expect("BVH status lock poisoned");
+            if status.active {
+                status.active = false;
+                status.generation += 1;
+            }
+        }
         reader.error.map_or(Ok(()), Err)
     }
 }
 
-#[derive(Default)]
 struct RecordingFile {
     writer: Option<BvhWriter<BufWriter<File>>>,
     active_path: Option<PathBuf>,
     error: Option<io::Error>,
+    status: Arc<Mutex<BvhRecordingStatus>>,
+    on_stopped: Arc<dyn Fn() + Send + Sync>,
 }
 
-fn resolve_bvh_output_path(path: &Path) -> PathBuf {
+impl Default for RecordingFile {
+    fn default() -> Self {
+        Self::new(
+            Arc::new(Mutex::new(BvhRecordingStatus::default())),
+            Arc::new(|| {}),
+        )
+    }
+}
+
+fn open_create_new(path: &Path) -> io::Result<Option<File>> {
+    match OpenOptions::new().write(true).create_new(true).open(path) {
+        Ok(file) => Ok(Some(file)),
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+pub(super) fn open_unique_bvh_file(path: &Path) -> io::Result<(PathBuf, File)> {
     let is_dir_hint = path
         .to_str()
         .is_some_and(|raw| raw.ends_with('/') || raw.ends_with('\\'));
     if path.is_dir() || is_dir_hint {
-        if is_dir_hint && !path.exists() {
-            let _ = fs::create_dir_all(path);
-        }
+        fs::create_dir_all(path)?;
         let stamp = crate::server_logs::format_utc_filename_stamp(SystemTime::now());
-        path.join(format!("bvh-recording-{stamp}.bvh"))
-    } else {
-        path.to_path_buf()
+        let base = format!("bvh-recording-{stamp}");
+        for suffix in 0u64.. {
+            let file_name = if suffix == 0 {
+                format!("{base}.bvh")
+            } else {
+                format!("{base}-{suffix}.bvh")
+            };
+            let candidate = path.join(file_name);
+            if let Some(file) = open_create_new(&candidate)? {
+                return Ok((candidate, file));
+            }
+        }
+        return Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            "exhausted unique BVH filename attempts",
+        ));
     }
+    if let Some(parent) = path.parent().filter(|parent| !parent.as_os_str().is_empty()) {
+        fs::create_dir_all(parent)?;
+    }
+    if let Some(file) = open_create_new(path)? {
+        return Ok((path.to_path_buf(), file));
+    }
+    let parent = path.parent();
+    let stem = path
+        .file_stem()
+        .filter(|stem| !stem.is_empty())
+        .unwrap_or_else(|| OsStr::new("recording"));
+    let ext = path.extension();
+    for suffix in 1u64.. {
+        let mut file_name = OsString::from(stem);
+        file_name.push(format!("-{suffix}"));
+        if let Some(ext) = ext {
+            file_name.push(".");
+            file_name.push(ext);
+        }
+        let candidate = match parent {
+            Some(dir) if !dir.as_os_str().is_empty() => dir.join(file_name),
+            _ => PathBuf::from(file_name),
+        };
+        if let Some(file) = open_create_new(&candidate)? {
+            return Ok((candidate, file));
+        }
+    }
+    Err(io::Error::new(
+        io::ErrorKind::AlreadyExists,
+        "exhausted unique BVH filename attempts",
+    ))
 }
 
 impl RecordingFile {
+    fn new(
+        status: Arc<Mutex<BvhRecordingStatus>>,
+        on_stopped: Arc<dyn Fn() + Send + Sync>,
+    ) -> Self {
+        Self {
+            writer: None,
+            active_path: None,
+            error: None,
+            status,
+            on_stopped,
+        }
+    }
+
+    fn mark_stopped_with_error(&self, message: String) {
+        {
+            let mut status = self.status.lock().expect("BVH status lock poisoned");
+            status.active = false;
+            status.last_error = Some(message);
+            status.generation += 1;
+        }
+        (self.on_stopped)();
+    }
+
     fn apply(&mut self, control: RecordingControl, logs: &ServerLogBuffer) {
-        self.finish();
+        self.finish(logs);
         match control {
-            RecordingControl::Start(path, proportions) => {
-                let output_path = resolve_bvh_output_path(&path);
-                match File::create(&output_path)
-                    .and_then(|file| BvhWriter::new(BufWriter::new(file), &proportions))
-                {
-                    Ok(writer) => {
+            RecordingControl::Start {
+                path,
+                proportions,
+                reply,
+            } => {
+                self.error = None;
+                let opened = open_unique_bvh_file(&path).and_then(|(output_path, file)| {
+                    BvhWriter::new(BufWriter::new(file), &proportions)
+                        .map(|writer| (output_path, writer))
+                });
+                match opened {
+                    Ok((output_path, writer)) => {
                         logs.info(
                             "bvh",
                             format!("Started BVH recording to {}", output_path.display()),
                         );
-                        self.active_path = Some(output_path);
+                        self.active_path = Some(output_path.clone());
                         self.writer = Some(writer);
+                        {
+                            let mut status = self.status.lock().expect("BVH status lock poisoned");
+                            status.active = true;
+                            status.path = Some(output_path.clone());
+                            status.last_error = None;
+                            status.generation += 1;
+                        }
+                        let _ = reply.send(Ok(output_path));
                     }
                     Err(error) => {
-                        logs.error(
-                            "bvh",
-                            format!(
-                                "Failed to start BVH recording at {}: {error}",
-                                output_path.display()
-                            ),
+                        let msg = format!(
+                            "Failed to start BVH recording at {}: {error}",
+                            path.display()
                         );
-                        self.error.get_or_insert(error);
+                        logs.error("bvh", msg.as_str());
+                        {
+                            let mut status = self.status.lock().expect("BVH status lock poisoned");
+                            status.active = false;
+                            status.path = None;
+                            status.last_error = Some(msg);
+                            status.generation += 1;
+                        }
+                        let _ = reply.send(Err(error));
                     }
                 }
             }
             RecordingControl::Overflow => {
-                self.active_path = None;
-                logs.warn(
-                    "bvh",
-                    "Stopped BVH recording early: writer buffer overflowed",
-                );
-                self.error.get_or_insert_with(|| {
-                    io::Error::other("BVH writer could not keep up with the solver")
-                });
+                if self.active_path.take().is_some() {
+                    let msg = "BVH writer could not keep up with the solver".to_string();
+                    logs.warn(
+                        "bvh",
+                        "Stopped BVH recording early: writer buffer overflowed",
+                    );
+                    self.error
+                        .get_or_insert_with(|| io::Error::other(msg.clone()));
+                    self.mark_stopped_with_error(msg);
+                }
             }
             RecordingControl::Stop => {
                 if let Some(path) = self.active_path.take() {
-                    logs.info(
-                        "bvh",
-                        format!("Stopped BVH recording ({})", path.display()),
-                    );
+                    logs.info("bvh", format!("Stopped BVH recording ({})", path.display()));
+                    let mut status = self.status.lock().expect("BVH status lock poisoned");
+                    if status.active {
+                        status.active = false;
+                        status.generation += 1;
+                    }
                 }
             }
         }
     }
 
-    fn frame(&mut self, frame: &PoseFrame) {
+    fn frame(&mut self, frame: &PoseFrame, logs: &ServerLogBuffer) {
         if let Some(writer) = &mut self.writer
             && let Err(error) = writer.write_frame(frame)
         {
+            let msg = format!("BVH write failed: {error}");
+            logs.error("bvh", msg.as_str());
             self.error.get_or_insert(error);
-            self.finish();
+            self.active_path = None;
+            self.finish_inner(logs, false);
+            self.mark_stopped_with_error(msg);
         }
     }
 
-    fn finish(&mut self) {
-        if let Some(writer) = self.writer.take()
-            && let Err(error) = writer.finish().and_then(|mut output| output.flush())
-        {
-            self.error.get_or_insert(error);
+    fn finish(&mut self, logs: &ServerLogBuffer) {
+        self.finish_inner(logs, true);
+    }
+
+    fn finish_inner(&mut self, logs: &ServerLogBuffer, notify_on_err: bool) {
+        if let Some(writer) = self.writer.take() {
+            let result = writer.finish().and_then(|mut output| {
+                output.flush()?;
+                match output.get_ref().sync_data() {
+                    Ok(()) => Ok(()),
+                    Err(error)
+                        if matches!(
+                            error.kind(),
+                            io::ErrorKind::Unsupported | io::ErrorKind::InvalidInput
+                        ) =>
+                    {
+                        Ok(())
+                    }
+                    Err(error) => Err(error),
+                }
+            });
+            if let Err(error) = result {
+                let msg = format!("BVH finish failed: {error}");
+                logs.error("bvh", msg.as_str());
+                self.error.get_or_insert(error);
+                if notify_on_err {
+                    self.active_path = None;
+                    self.mark_stopped_with_error(msg);
+                }
+            }
         }
     }
 }
@@ -1432,45 +1630,56 @@ pub(super) fn run_desktop_ipc<S: Read + Write>(
     engine: &EngineHandle,
     driver_ingress: IngressPort,
     mut accept: impl FnMut() -> io::Result<S>,
+    mut wait: impl FnMut(&[&S], &[bool], Option<Duration>) -> io::Result<()>,
 ) -> io::Result<()> {
     use slimevr_protocol::ipc::{self, FrameDecoder};
 
     let mut clients: Vec<DesktopIpcClient<S>> = Vec::new();
+    let mut active_names: Vec<String> = Vec::new();
+    let mut want_write: Vec<bool> = Vec::new();
     let mut scratch = [0; 8192];
     while !control.is_stopping() {
-        match accept() {
-            Ok(stream) => {
-                control
-                    .logs()
-                    .info("desktop-ipc", "Desktop IPC client connected");
-                let mut driver = crate::solarxr_rpc::DriverPeer::new(driver_ingress.clone());
-                let mut output = Vec::new();
-                let enabled = engine.persistent_snapshot().settings().driver_enabled();
-                let announce = driver.sync_enabled(enabled);
-                if !announce.is_empty() {
-                    let _ = ipc::encode(&announce, &mut output);
+        loop {
+            match accept() {
+                Ok(stream) => {
+                    control
+                        .logs()
+                        .info("desktop-ipc", "Desktop IPC client connected");
+                    let mut driver = crate::solarxr_rpc::DriverPeer::new(driver_ingress.clone());
+                    let mut output = Vec::new();
+                    let enabled = engine.persistent_snapshot().settings().driver_enabled();
+                    let announce = driver.sync_enabled(enabled);
+                    if !announce.is_empty() {
+                        let _ = ipc::encode(&announce, &mut output);
+                    }
+                    clients.push(DesktopIpcClient {
+                        stream,
+                        decoder: FrameDecoder::new(),
+                        session: crate::solarxr_rpc::Session::default(),
+                        driver,
+                        output,
+                        written: 0,
+                    });
                 }
-                clients.push(DesktopIpcClient {
-                    stream,
-                    decoder: FrameDecoder::new(),
-                    session: crate::solarxr_rpc::Session::default(),
-                    driver,
-                    output,
-                    written: 0,
-                });
+                Err(error) if transient(&error) => break,
+                Err(error) => return Err(error),
             }
-            Err(error) if transient(&error) => {}
-            Err(error) => return Err(error),
         }
         let mut idx = 0;
         while idx < clients.len() {
-            let active_names: Vec<String> = clients
-                .iter()
-                .enumerate()
-                .filter(|&(other_idx, _)| other_idx != idx)
-                .filter_map(|(_, other)| other.driver.driver_name().map(str::to_owned))
-                .collect();
-            let keep = clients[idx].exchange(&mut scratch, engine, &active_names);
+            let keep = if clients.len() <= 1 {
+                clients[idx].exchange(&mut scratch, engine, &[])
+            } else {
+                active_names.clear();
+                active_names.extend(
+                    clients
+                        .iter()
+                        .enumerate()
+                        .filter(|&(other_idx, _)| other_idx != idx)
+                        .filter_map(|(_, other)| other.driver.driver_name().map(str::to_owned)),
+                );
+                clients[idx].exchange(&mut scratch, engine, &active_names)
+            };
             if keep {
                 idx += 1;
             } else {
@@ -1487,7 +1696,26 @@ pub(super) fn run_desktop_ipc<S: Read + Write>(
                 }
             }
         }
-        thread::sleep(IPC_POLL);
+        if control.is_stopping() {
+            break;
+        }
+        let has_driver = clients
+            .iter()
+            .any(|client| client.driver.driver_name().is_some());
+        want_write.clear();
+        want_write.extend(
+            clients
+                .iter()
+                .map(|client| client.written < client.output.len()),
+        );
+        let has_pending_write = want_write.iter().any(|&pending| pending);
+        let timeout = if has_driver || has_pending_write {
+            IPC_POLL
+        } else {
+            IPC_IDLE_POLL
+        };
+        let streams: Vec<&S> = clients.iter().map(|client| &client.stream).collect();
+        wait(&streams, &want_write, Some(timeout))?;
     }
     Ok(())
 }
@@ -1566,13 +1794,71 @@ impl<S: Read + Write> DesktopIpcClient<S> {
 mod desktop_ipc {
     use std::fs;
     use std::io;
+    use std::os::raw::{c_int, c_short, c_ulong};
     use std::os::unix::fs::FileTypeExt;
+    use std::os::unix::io::AsRawFd;
     use std::os::unix::net::{UnixListener, UnixStream};
     use std::path::{Path, PathBuf};
+    use std::time::Duration;
 
     use super::{desktop_ipc_socket_path, run_desktop_ipc};
     use crate::runtime::Control;
     use crate::{EngineHandle, IngressPort};
+
+    const POLLIN: c_short = 0x0001;
+    const POLLOUT: c_short = 0x0004;
+
+    #[repr(C)]
+    struct PollFd {
+        fd: c_int,
+        events: c_short,
+        revents: c_short,
+    }
+
+    #[allow(unsafe_code, reason = "Unix poll(2) FFI declaration for non-blocking desktop IPC")]
+    unsafe extern "C" {
+        fn poll(fds: *mut PollFd, nfds: c_ulong, timeout: c_int) -> c_int;
+    }
+
+    #[allow(unsafe_code, reason = "Unix poll(2) wait over live listener and client descriptors")]
+    fn wait_ready(
+        listener: &UnixListener,
+        clients: &[&UnixStream],
+        want_write: &[bool],
+        timeout: Option<Duration>,
+    ) -> io::Result<()> {
+        let mut fds = Vec::with_capacity(1 + clients.len());
+        fds.push(PollFd {
+            fd: listener.as_raw_fd(),
+            events: POLLIN,
+            revents: 0,
+        });
+        for (client, &write) in clients.iter().zip(want_write) {
+            fds.push(PollFd {
+                fd: client.as_raw_fd(),
+                events: if write { POLLIN | POLLOUT } else { POLLIN },
+                revents: 0,
+            });
+        }
+        let timeout_ms = match timeout {
+            None => -1,
+            Some(duration) if duration.is_zero() => 0,
+            Some(duration) => duration.as_millis().clamp(1, c_int::MAX as u128) as c_int,
+        };
+        let nfds = c_ulong::try_from(fds.len())
+            .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "too many IPC clients"))?;
+        // SAFETY: listener and each UnixStream in clients own live file descriptors for the
+        // duration of this call, and fds points to nfds initialized PollFd entries.
+        let rc = unsafe { poll(fds.as_mut_ptr(), nfds, timeout_ms) };
+        if rc < 0 {
+            let error = io::Error::last_os_error();
+            if error.kind() == io::ErrorKind::Interrupted {
+                return Ok(());
+            }
+            return Err(error);
+        }
+        Ok(())
+    }
 
     struct SocketPath(PathBuf);
 
@@ -1620,11 +1906,19 @@ mod desktop_ipc {
             engine: &EngineHandle,
             driver_ingress: IngressPort,
         ) -> io::Result<()> {
-            run_desktop_ipc(control, engine, driver_ingress, || {
-                let (stream, _) = self.listener.accept()?;
-                stream.set_nonblocking(true)?;
-                Ok(stream)
-            })
+            run_desktop_ipc(
+                control,
+                engine,
+                driver_ingress,
+                || {
+                    let (stream, _) = self.listener.accept()?;
+                    stream.set_nonblocking(true)?;
+                    Ok(stream)
+                },
+                |clients, want_write, timeout| {
+                    wait_ready(&self.listener, clients, want_write, timeout)
+                },
+            )
         }
     }
 }
@@ -1731,13 +2025,21 @@ mod tests {
         ));
         fs::create_dir_all(&dir).unwrap();
 
-        let mut file = RecordingFile::default();
+        let status = Arc::new(Mutex::new(BvhRecordingStatus::default()));
+        let mut file = RecordingFile::new(Arc::clone(&status), Arc::new(|| {}));
         let logs = ServerLogBuffer::default();
+        let (reply, rx) = mpsc::sync_channel(1);
         file.apply(
-            RecordingControl::Start(dir.clone(), SkeletonProportions::default()),
+            RecordingControl::Start {
+                path: dir.clone(),
+                proportions: SkeletonProportions::default(),
+                reply,
+            },
             &logs,
         );
+        let output_path = rx.recv().unwrap().unwrap();
         assert!(file.error.is_none());
+        assert!(status.lock().unwrap().active);
         let frame = PoseFrame {
             sequence: 1,
             profile_epoch: ProfileEpoch(0),
@@ -1746,8 +2048,8 @@ mod tests {
             bones: [BoneState::DEFAULT; BONE_COUNT],
             head_position: None,
         };
-        file.frame(&frame);
-        file.finish();
+        file.frame(&frame, &logs);
+        file.finish(&logs);
         assert!(file.error.is_none());
 
         let entries: Vec<_> = fs::read_dir(&dir)
@@ -1756,11 +2058,158 @@ mod tests {
             .map(|entry| entry.path())
             .collect();
         assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0], output_path);
         let name = entries[0].file_name().unwrap().to_str().unwrap();
         assert!(name.starts_with("bvh-recording-"));
         assert!(name.ends_with(".bvh"));
         let contents = fs::read_to_string(&entries[0]).unwrap();
         assert!(contents.starts_with("HIERARCHY"));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn open_unique_bvh_file_never_overwrites_existing_files_or_same_second_dir_captures() {
+        let dir = std::env::temp_dir().join(format!(
+            "slimevr-bvh-unique-test-{}-{}",
+            std::process::id(),
+            Instant::now().elapsed().as_nanos()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+
+        let explicit = dir.join("capture.bvh");
+        let (p0, mut f0) = open_unique_bvh_file(&explicit).unwrap();
+        f0.write_all(b"first").unwrap();
+        drop(f0);
+        let (p1, mut f1) = open_unique_bvh_file(&explicit).unwrap();
+        f1.write_all(b"second").unwrap();
+        drop(f1);
+        let (p2, mut f2) = open_unique_bvh_file(&explicit).unwrap();
+        f2.write_all(b"third").unwrap();
+        drop(f2);
+        assert_eq!(p0, explicit);
+        assert_eq!(p1, dir.join("capture-1.bvh"));
+        assert_eq!(p2, dir.join("capture-2.bvh"));
+        assert_eq!(fs::read(&p0).unwrap(), b"first");
+        assert_eq!(fs::read(&p1).unwrap(), b"second");
+        assert_eq!(fs::read(&p2).unwrap(), b"third");
+
+        // Same-second directory captures also allocate distinct files.
+        let (d0, _) = open_unique_bvh_file(&dir).unwrap();
+        let (d1, _) = open_unique_bvh_file(&dir).unwrap();
+        assert_ne!(d0, d1);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn bvh_recording_open_failure_rejects_start_without_marking_active() {
+        let dir = std::env::temp_dir().join(format!(
+            "slimevr-bvh-fail-test-{}-{}",
+            std::process::id(),
+            Instant::now().elapsed().as_nanos()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let blocker = dir.join("not-a-dir");
+        fs::write(&blocker, b"file").unwrap();
+
+        let logs = Arc::new(ServerLogBuffer::default());
+        let status = Arc::new(Mutex::new(BvhRecordingStatus::default()));
+        let (mut sink, worker) =
+            recording_queue(Arc::clone(&logs), Arc::clone(&status), Arc::new(|| {}));
+        let worker_thread = thread::spawn(move || worker.run());
+
+        // Creating a file beneath an existing regular file fails.
+        let err = sink
+            .start(blocker.join("bad.bvh"), SkeletonProportions::default())
+            .unwrap_err();
+        assert!(!sink.active);
+        let snap = status.lock().unwrap().clone();
+        assert!(!snap.active);
+        assert!(snap.path.is_none());
+        assert!(snap.last_error.is_some());
+        assert!(snap.generation >= 1);
+        drop(err);
+
+        drop(sink);
+        worker_thread.join().unwrap().unwrap();
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn bvh_recording_overflow_and_write_error_clear_active_and_invoke_callback() {
+        let dir = std::env::temp_dir().join(format!(
+            "slimevr-bvh-err-test-{}-{}",
+            std::process::id(),
+            Instant::now().elapsed().as_nanos()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+
+        let logs = ServerLogBuffer::default();
+        let status = Arc::new(Mutex::new(BvhRecordingStatus::default()));
+        let stopped_calls = Arc::new(AtomicU64::new(0));
+        let stopped_cb = {
+            let stopped_calls = Arc::clone(&stopped_calls);
+            Arc::new(move || {
+                stopped_calls.fetch_add(1, Ordering::SeqCst);
+            })
+        };
+        let mut file = RecordingFile::new(Arc::clone(&status), stopped_cb);
+        let (reply, rx) = mpsc::sync_channel(1);
+        file.apply(
+            RecordingControl::Start {
+                path: dir.join("overflow.bvh"),
+                proportions: SkeletonProportions::default(),
+                reply,
+            },
+            &logs,
+        );
+        assert!(rx.recv().unwrap().is_ok());
+        assert!(status.lock().unwrap().active);
+
+        // Overflow stops recording, sets last_error, and invokes on_stopped.
+        file.apply(RecordingControl::Overflow, &logs);
+        let snap = status.lock().unwrap().clone();
+        assert!(!snap.active);
+        assert!(snap.last_error.is_some());
+        assert_eq!(stopped_calls.load(Ordering::SeqCst), 1);
+        assert!(file.error.is_some());
+
+        // Starting a fresh recording clears RecordingFile::error and previous last_error.
+        let (reply, rx) = mpsc::sync_channel(1);
+        file.apply(
+            RecordingControl::Start {
+                path: dir.join("write-err.bvh"),
+                proportions: SkeletonProportions::default(),
+                reply,
+            },
+            &logs,
+        );
+        assert!(rx.recv().unwrap().is_ok());
+        assert!(file.error.is_none());
+        assert!(status.lock().unwrap().last_error.is_none());
+
+        // Non-monotonic timestamp causes write_frame to error, clearing active and invoking callback.
+        let frame2 = PoseFrame {
+            sequence: 1,
+            profile_epoch: ProfileEpoch(0),
+            topology_revision: Revision(1),
+            solved_at: PoseTime(MonoTime::from_elapsed(Duration::from_millis(20))),
+            bones: [BoneState::DEFAULT; BONE_COUNT],
+            head_position: None,
+        };
+        let frame1 = PoseFrame {
+            solved_at: PoseTime(MonoTime::from_elapsed(Duration::from_millis(10))),
+            ..frame2
+        };
+        file.frame(&frame2, &logs);
+        assert!(file.error.is_none());
+        file.frame(&frame1, &logs);
+        assert!(file.error.is_some());
+        let snap = status.lock().unwrap().clone();
+        assert!(!snap.active);
+        assert!(snap.last_error.is_some());
+        assert_eq!(stopped_calls.load(Ordering::SeqCst), 2);
 
         let _ = fs::remove_dir_all(&dir);
     }

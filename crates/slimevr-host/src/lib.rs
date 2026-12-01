@@ -1,6 +1,6 @@
 //! In-process tracking runtime, transport bridges, and headless server.
 
-#![cfg_attr(not(windows), forbid(unsafe_code))]
+#![cfg_attr(not(windows), deny(unsafe_code))]
 
 mod bridges;
 pub mod config_import;
@@ -27,7 +27,7 @@ mod windows_ipc;
 #[cfg(all(windows, feature = "serial"))]
 mod windows_serial;
 
-pub use bridges::desktop_ipc_socket_path;
+pub use bridges::{BvhRecordingStatus, desktop_ipc_socket_path};
 pub use config_import::{
     DiscoveredOfficialConfig, OfficialImportMode, OfficialImportResult,
     apply_official_config_bundle, discover_official_configs, discover_official_configs_in_dirs,

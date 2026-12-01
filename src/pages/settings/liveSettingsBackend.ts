@@ -44,6 +44,8 @@ export interface NativeSettingsAdapter {
   getEngineSettings(): unknown;
   setEngineSetting(key: string, value: string | number | boolean): unknown;
   createProfile(kind: ProfileKind, name: string): unknown;
+  duplicateProfile?(kind: ProfileKind, sourceName: string, newName: string): unknown;
+  renameProfile?(kind: ProfileKind, oldName: string, newName: string): unknown;
   deleteProfile(kind: ProfileKind, name: string): unknown;
   setChecklistMuted(step: ChecklistStepId, muted: boolean): unknown;
   serialStart(selection: string | null, baud: number): unknown;
@@ -430,88 +432,18 @@ export function createNativeSettingsBackend(adapter: NativeSettingsAdapter): Set
       const epoch = adapter.store.profileEpoch();
       applySnapshot(await adapter.createProfile(kind, name), epoch);
     },
-    async duplicateProfile(kind, sourceName, newName) {
-      const switchProfile = async (target: string) => {
-        if (kind === "settings") await adapter.store.switchSettingsProfile(target);
-        else await adapter.store.switchUserProfile(target);
-      };
-      const prevActive = kind === "settings"
-        ? adapter.store.activeSettingsProfile()
-        : adapter.store.activeUserProfile();
-      // Validate and create the target profile first before switching anything.
-      await adapter.createProfile(kind, newName);
-      try {
-        if (prevActive && prevActive !== sourceName) {
-          await switchProfile(sourceName);
+    duplicateProfile: adapter.duplicateProfile
+      ? async (kind, sourceName, newName) => {
+          const epoch = adapter.store.profileEpoch();
+          applySnapshot(await adapter.duplicateProfile!(kind, sourceName, newName), epoch);
         }
-        if (kind === "settings") {
-          const sourceSnap = adapter.getEngineSettings() as EngineSettingsSnapshot;
-          await switchProfile(newName);
-          for (const [k, v] of Object.entries(sourceSnap.values)) {
-            if (v !== undefined) await adapter.setEngineSetting(k, v);
-          }
-          for (const step of sourceSnap.mutedChecklist) {
-            await adapter.setChecklistMuted(step, true);
-          }
-          if (adapter.setKeybind && sourceSnap.shortcuts) {
-            for (const sc of sourceSnap.shortcuts) {
-              await adapter.setKeybind(sc.id, sc.keys, sc.delayMs);
-            }
-          }
-          const newEpoch = adapter.store.profileEpoch();
-          if (adapter.setBoneRouting && sourceSnap.values.automaticRouting === false && sourceSnap.routing && newEpoch !== null) {
-            for (const [bone, cells] of Object.entries(sourceSnap.routing) as [Bone, Partial<Record<RoutingOutput, string>>][]) {
-              for (const out of ["driver", "vrchat", "vmc"] as const) {
-                const cell = cells?.[out];
-                if (cell === "on" || cell === "off") {
-                  await adapter.setBoneRouting([bone], out, cell === "on", newEpoch);
-                }
-              }
-            }
-          }
-        } else if (adapter.getUserProportions && adapter.setUserHeight) {
-          const rawProps = adapter.getUserProportions() as {
-            standingHeightMetres?: number;
-            customProportions?: boolean;
-            measurements?: readonly { bone: string; metres: number }[];
-          } | null;
-          await switchProfile(newName);
-          const newEpoch = adapter.store.profileEpoch();
-          if (rawProps && newEpoch !== null) {
-            if (typeof rawProps.standingHeightMetres === "number") {
-              await adapter.setUserHeight(rawProps.standingHeightMetres, newEpoch);
-            }
-            if (rawProps.customProportions && rawProps.measurements && adapter.setBoneProportions) {
-              const updates: Record<string, number> = {};
-              for (const m of rawProps.measurements) updates[m.bone] = m.metres;
-              await adapter.setBoneProportions(updates, false, newEpoch);
-            }
-          }
+      : undefined,
+    renameProfile: adapter.renameProfile
+      ? async (kind, oldName, newName) => {
+          const epoch = adapter.store.profileEpoch();
+          applySnapshot(await adapter.renameProfile!(kind, oldName, newName), epoch);
         }
-      } finally {
-        if (prevActive) {
-          const cur = kind === "settings" ? adapter.store.activeSettingsProfile() : adapter.store.activeUserProfile();
-          if (cur !== prevActive) await switchProfile(prevActive);
-        }
-        refreshEngine();
-      }
-    },
-    async renameProfile(kind, oldName, newName) {
-      if (oldName === newName) return;
-      const switchProfile = async (target: string) => {
-        if (kind === "settings") await adapter.store.switchSettingsProfile(target);
-        else await adapter.store.switchUserProfile(target);
-      };
-      const wasActive = (kind === "settings"
-        ? adapter.store.activeSettingsProfile()
-        : adapter.store.activeUserProfile()) === oldName;
-      await this.duplicateProfile!(kind, oldName, newName);
-      if (wasActive) {
-        await switchProfile(newName);
-      }
-      const epoch = adapter.store.profileEpoch();
-      applySnapshot(await adapter.deleteProfile(kind, oldName), epoch);
-    },
+      : undefined,
     async deleteProfile(kind, name) {
       const epoch = adapter.store.profileEpoch();
       applySnapshot(await adapter.deleteProfile(kind, name), epoch);

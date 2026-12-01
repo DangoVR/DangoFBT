@@ -138,6 +138,31 @@ test("liveSettingsBackend supports duplicating and renaming settings and user pr
       else userProfiles.set(name, 1.69);
       return snap();
     },
+    duplicateProfile: (kind, source, name) => {
+      if (kind === "settings") {
+        const src = settingsProfiles.get(source);
+        settingsProfiles.set(name, src ? { ...src } : { smoothingStrength: 0.15 });
+      } else {
+        userProfiles.set(name, userProfiles.get(source) ?? 1.69);
+      }
+      return snap();
+    },
+    renameProfile: (kind, oldName, newName) => {
+      if (kind === "settings") {
+        const prev = settingsProfiles.get(oldName);
+        if (prev !== undefined) {
+          settingsProfiles.delete(oldName);
+          settingsProfiles.set(newName, prev);
+        }
+      } else {
+        const prev = userProfiles.get(oldName);
+        if (prev !== undefined) {
+          userProfiles.delete(oldName);
+          userProfiles.set(newName, prev);
+        }
+      }
+      return snap();
+    },
     deleteProfile: (kind, name) => {
       if (kind === "settings") settingsProfiles.delete(name);
       else userProfiles.delete(name);

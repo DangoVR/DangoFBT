@@ -18,6 +18,10 @@ export interface RawFirmwareTarget {
   readonly label: string;
   readonly boardId?: string | null;
   readonly currentVersion?: string | null;
+  readonly online?: boolean;
+  readonly batteryPct?: number | null;
+  readonly otaEligible?: boolean;
+  readonly ineligibleReason?: string | null;
   readonly method: "ota" | "serial";
   readonly host?: string;
   readonly port?: number | string;
@@ -76,17 +80,52 @@ const LOCAL_CATALOG: FirmwareCatalog = {
   sources: [{ id: "local-bin", label: "Local firmware image (.bin)", boards: LOCAL_BOARDS }],
 };
 
-function parseTarget(raw: unknown): (FirmwareTarget & { currentVersion: string | null }) | null {
+type ParsedFirmwareTarget = FirmwareTarget & {
+  currentVersion: string | null;
+  online: boolean;
+  batteryPct: number | null;
+  otaEligible: boolean;
+  ineligibleReason: string | null;
+};
+
+function parseTarget(raw: unknown): ParsedFirmwareTarget | null {
   if (!raw || typeof raw !== "object") return null;
   const obj = raw as Record<string, unknown>;
   if (typeof obj.id !== "string" || typeof obj.label !== "string") return null;
   const boardId = typeof obj.boardId === "string" ? obj.boardId : null;
   const currentVersion = typeof obj.currentVersion === "string" ? obj.currentVersion : null;
+  const online = typeof obj.online === "boolean" ? obj.online : true;
+  const batteryPct = typeof obj.batteryPct === "number" ? obj.batteryPct : null;
+  const otaEligible = typeof obj.otaEligible === "boolean" ? obj.otaEligible : true;
+  const ineligibleReason = typeof obj.ineligibleReason === "string" ? obj.ineligibleReason : null;
   if (obj.method === "ota" && typeof obj.host === "string") {
-    return { id: obj.id, label: obj.label, boardId, currentVersion, method: "ota", host: obj.host, port: ESP_OTA_PORT };
+    return {
+      id: obj.id,
+      label: obj.label,
+      boardId,
+      currentVersion,
+      online,
+      batteryPct,
+      otaEligible,
+      ineligibleReason,
+      method: "ota",
+      host: obj.host,
+      port: ESP_OTA_PORT,
+    };
   }
   if (obj.method === "serial" && typeof obj.port === "string") {
-    return { id: obj.id, label: obj.label, boardId, currentVersion, method: "serial", port: obj.port };
+    return {
+      id: obj.id,
+      label: obj.label,
+      boardId,
+      currentVersion,
+      online,
+      batteryPct,
+      otaEligible,
+      ineligibleReason,
+      method: "serial",
+      port: obj.port,
+    };
   }
   return null;
 }
@@ -108,7 +147,7 @@ function parseProgress(obj: Record<string, unknown>): TransferProgress {
   };
 }
 
-export function parseFirmwareTargets(raw: unknown): readonly (FirmwareTarget & { currentVersion: string | null })[] {
+export function parseFirmwareTargets(raw: unknown): readonly ParsedFirmwareTarget[] {
   if (!Array.isArray(raw)) return [];
   return raw.flatMap((entry) => {
     const parsed = parseTarget(entry);
@@ -162,7 +201,7 @@ function parseStagedImage(raw: unknown, fallbackLabel: string): StagedLocalImage
 
 /** Bridges FirmwareUpdatePage and FirmwareToolPage to native ESP OTA & serial target discovery. */
 export function createLiveFirmwareBackend(adapter: NativeFirmwareAdapter): LiveFirmwareHandle {
-  const discoveredTargets = signal<readonly (FirmwareTarget & { currentVersion: string | null })[]>(
+  const discoveredTargets = signal<readonly ParsedFirmwareTarget[]>(
     parseFirmwareTargets(adapter.firmwareTargets()),
   );
   const jobs = signal<readonly FirmwareUpdateJob[]>(parseFirmwareJobs(adapter.firmwareJobs()));
@@ -221,7 +260,7 @@ export function createLiveFirmwareBackend(adapter: NativeFirmwareAdapter): LiveF
     const staged = localImage();
     if (!staged) return [];
     return discoveredTargets()
-      .filter((target): target is Extract<FirmwareTarget, { method: "ota" }> & { currentVersion: string | null } =>
+      .filter((target): target is Extract<ParsedFirmwareTarget, { method: "ota" }> =>
         target.method === "ota")
       .map((target) => ({
         ...target,
@@ -238,6 +277,10 @@ export function createLiveFirmwareBackend(adapter: NativeFirmwareAdapter): LiveF
       await pickAndStageLocalBin();
     },
     async enqueue(selected) {
+      const ineligible = selected.find((target) => target.otaEligible === false);
+      if (ineligible) {
+        throw new Error(ineligible.ineligibleReason ?? `${ineligible.label} is not eligible for OTA.`);
+      }
       const otaTargets = selected.filter(
         (target): target is FirmwareUpdateCandidate & { method: "ota" } => target.method === "ota",
       );
@@ -264,7 +307,7 @@ export function createLiveFirmwareBackend(adapter: NativeFirmwareAdapter): LiveF
     },
     targets(boardId) {
       return discoveredTargets().filter((entry) =>
-        entry.method === "ota" && (entry.boardId === boardId || entry.boardId === null));
+        entry.method === "ota" && entry.otaEligible && (entry.boardId === boardId || entry.boardId === null));
     },
     async build(config, onProgress): Promise<FirmwareArtifact> {
       onProgress({ stage: "packaging", percent: 25 });

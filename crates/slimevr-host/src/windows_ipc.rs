@@ -21,6 +21,8 @@ const FIONBIO: i32 = 0x8004_667e_u32 as i32;
 const WSAEWOULDBLOCK: i32 = 10035;
 const WSAEADDRINUSE: i32 = 10048;
 const WSAECONNREFUSED: i32 = 10061;
+const POLLIN: i16 = 0x0300;
+const POLLOUT: i16 = 0x0010;
 const SOL_SOCKET: i32 = 0xffff;
 const SO_SNDTIMEO: i32 = 0x1005;
 const SO_RCVTIMEO: i32 = 0x1006;
@@ -58,10 +60,18 @@ struct FileAttributeTagInfo {
     reparse_tag: u32,
 }
 
+#[repr(C)]
+struct WsaPollFd {
+    fd: usize,
+    events: i16,
+    revents: i16,
+}
+
 #[link(name = "ws2_32")]
 unsafe extern "system" {
     fn WSAStartup(requested_version: u16, data: *mut WsaData) -> i32;
     fn WSAGetLastError() -> i32;
+    fn WSAPoll(fds: *mut WsaPollFd, nfds: u32, timeout: i32) -> i32;
     fn socket(family: i32, kind: i32, protocol: i32) -> usize;
     fn bind(socket: usize, address: *const SockAddrUn, len: i32) -> i32;
     fn listen(socket: usize, backlog: i32) -> i32;
@@ -363,8 +373,55 @@ impl DesktopIpc {
         engine: &EngineHandle,
         driver_ingress: IngressPort,
     ) -> io::Result<()> {
-        run_desktop_ipc(control, engine, driver_ingress, || self.listener.accept())
+        run_desktop_ipc(
+            control,
+            engine,
+            driver_ingress,
+            || self.listener.accept(),
+            |clients, want_write, timeout| {
+                poll_sockets(&self.listener, clients, want_write, timeout)
+            },
+        )
     }
+}
+
+fn poll_sockets(
+    listener: &Socket,
+    clients: &[&WinUnixStream],
+    want_write: &[bool],
+    timeout: Option<Duration>,
+) -> io::Result<()> {
+    let mut fds = Vec::with_capacity(1 + clients.len());
+    fds.push(WsaPollFd {
+        fd: listener.raw,
+        events: POLLIN,
+        revents: 0,
+    });
+    for (client, &write) in clients.iter().zip(want_write) {
+        fds.push(WsaPollFd {
+            fd: client.socket.raw,
+            events: if write { POLLIN | POLLOUT } else { POLLIN },
+            revents: 0,
+        });
+    }
+    let timeout_ms = match timeout {
+        None => -1,
+        Some(duration) if duration.is_zero() => 0,
+        Some(duration) => duration.as_millis().clamp(1, i32::MAX as u128) as i32,
+    };
+    let nfds = u32::try_from(fds.len())
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "too many IPC clients"))?;
+    // SAFETY: listener and every WinUnixStream in clients own live Winsock sockets for the
+    // duration of this call, and fds points to nfds initialized WsaPollFd entries.
+    let rc = unsafe { WSAPoll(fds.as_mut_ptr(), nfds, timeout_ms) };
+    if rc < 0 {
+        let error = socket_error();
+        if error.kind() == io::ErrorKind::Interrupted {
+            return Ok(());
+        }
+        return Err(error);
+    }
+    Ok(())
 }
 
 #[cfg(test)]

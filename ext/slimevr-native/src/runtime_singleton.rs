@@ -3,24 +3,76 @@
 use std::env;
 use std::io;
 use std::path::PathBuf;
-use std::sync::OnceLock;
+use std::sync::Mutex;
 
 use slimevr_host::{EngineHandle, HostOptions, RunningServer};
 
 const DEFAULT_UDP_PORT: u16 = 6969;
-static SERVER: OnceLock<Result<RunningServer, String>> = OnceLock::new();
+
+enum ServerState {
+    Running(RunningServer),
+    Failed(String),
+    ShuttingDown,
+}
+
+static SERVER: Mutex<Option<ServerState>> = Mutex::new(None);
 
 /// Starts the in-process server on demand and returns a handle to its engine.
 ///
 /// # Errors
 /// Returns the startup error if configuration or a transport could not be opened.
 pub fn shared_engine_handle() -> Result<EngineHandle, String> {
-    SERVER.get_or_init(start).as_ref().map(RunningServer::handle).map_err(String::clone)
+    let mut guard = SERVER.lock().expect("runtime server lock poisoned");
+    if guard.is_none() {
+        *guard = Some(match start() {
+            Ok(server) => ServerState::Running(server),
+            Err(err) => ServerState::Failed(err),
+        });
+    }
+    match guard.as_ref().expect("server state initialized") {
+        ServerState::Running(server) => Ok(server.handle()),
+        ServerState::Failed(error) => Err(error.clone()),
+        ServerState::ShuttingDown => Err("SlimeVR server is shutting down".to_owned()),
+    }
 }
 
 /// Returns the engine handle only if another caller has already started the host.
 pub fn try_shared_engine_handle() -> Option<EngineHandle> {
-    SERVER.get()?.as_ref().ok().map(RunningServer::handle)
+    let guard = SERVER.lock().ok()?;
+    match guard.as_ref()? {
+        ServerState::Running(server) => Some(server.handle()),
+        ServerState::Failed(_) | ServerState::ShuttingDown => None,
+    }
+}
+
+/// Takes the shared running server out of process state and awaits a clean shutdown.
+///
+/// # Errors
+/// Returns any worker or configuration flush error surfaced by `RunningServer::shutdown`.
+pub fn shutdown_runtime() -> Result<(), String> {
+    let server = {
+        let mut guard = SERVER.lock().expect("runtime server lock poisoned");
+        match guard.take() {
+            Some(ServerState::Running(server)) => {
+                *guard = Some(ServerState::ShuttingDown);
+                Some(server)
+            }
+            other => {
+                *guard = other;
+                None
+            }
+        }
+    };
+    if let Some(server) = server {
+        let out = server.shutdown().map_err(|error| error.to_string());
+        let mut guard = SERVER.lock().expect("runtime server lock poisoned");
+        if matches!(guard.as_ref(), Some(ServerState::ShuttingDown)) {
+            *guard = None;
+        }
+        out
+    } else {
+        Ok(())
+    }
 }
 
 fn start() -> Result<RunningServer, String> {

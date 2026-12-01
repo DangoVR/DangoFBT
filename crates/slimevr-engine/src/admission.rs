@@ -63,7 +63,7 @@ impl AdmissionRing {
         );
         Self {
             queued: VecDeque::with_capacity(capacity),
-            sealed: Vec::with_capacity(capacity),
+            sealed: Vec::new(),
             capacity,
             sample_limit: capacity - reserved,
             last_stamp: None,
@@ -136,11 +136,57 @@ impl AdmissionRing {
     /// Panics if the horizon moves backward.
     pub fn seal(&mut self, horizon: MonoTime) -> SealedAdvance<'_> {
         let mut sealed = std::mem::take(&mut self.sealed);
+        if sealed.capacity() == 0 {
+            sealed.reserve(self.capacity);
+        }
         self.seal_into(horizon, &mut sealed);
         self.sealed = sealed;
         SealedAdvance {
             horizon,
             events: &self.sealed,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::num::NonZeroU64;
+
+    use slimevr_domain::{Command, TrackerKey};
+
+    #[test]
+    fn seal_into_leaves_internal_sealed_scratch_unallocated() {
+        let mut ring = AdmissionRing::new(16, 4);
+        assert_eq!(ring.sealed.capacity(), 0);
+
+        let key = TrackerKey {
+            slot: 0,
+            generation: NonZeroU64::MIN,
+        };
+        let t0 = MonoTime::from_elapsed(Duration::from_millis(10));
+        assert!(matches!(
+            ring.admit(
+                t0,
+                WorldInput::Command {
+                    ticket_id: NonZeroU64::MIN,
+                    command: Command::AssignTracker {
+                        tracker: key,
+                        epoch: slimevr_domain::ProfileEpoch(0),
+                        bone: None,
+                    },
+                },
+            ),
+            Ok(Admission::Accepted(_))
+        ));
+
+        let mut out = Vec::new();
+        ring.seal_into(t0, &mut out);
+        assert_eq!(out.len(), 1);
+        assert_eq!(ring.sealed.capacity(), 0);
+
+        let batch = ring.seal(t0);
+        assert!(batch.events.is_empty());
+        assert!(ring.sealed.capacity() >= 16);
     }
 }

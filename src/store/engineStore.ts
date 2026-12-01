@@ -28,6 +28,7 @@ export interface EngineStore {
   revisions: () => OverviewRevisions | null;
   trackingPaused: () => boolean;
   bvhRecording: () => boolean;
+  bvhError?: () => string | null;
   themeId: () => UiState["themeId"];
   locale: () => string;
   fastMode: () => boolean;
@@ -81,6 +82,7 @@ export function createEngineStore(bridge: SlimeNativeBridge): EngineStore {
 
   const trackingPaused = signal(false);
   const bvhRecording = signal(false);
+  const bvhError = signal<string | null>(null);
   const themeId = signal<UiState["themeId"]>("slime");
   const locale = signal("en");
   const fastMode = signal(false);
@@ -127,6 +129,7 @@ export function createEngineStore(bridge: SlimeNativeBridge): EngineStore {
     batch(() => {
       trackingPaused.set(state.trackingPaused);
       bvhRecording.set(state.bvhRecording);
+      bvhError.set(state.bvhError ?? null);
       themeId.set(Object.hasOwn(SLIMEVR_THEMES, state.themeId) ? state.themeId : "slime");
       locale.set(state.locale);
       fastMode.set(state.fastMode);
@@ -158,6 +161,7 @@ export function createEngineStore(bridge: SlimeNativeBridge): EngineStore {
     revisions,
     trackingPaused: () => trackingPaused(),
     bvhRecording: () => bvhRecording(),
+    bvhError: () => bvhError(),
     themeId: () => themeId(),
     locale: () => locale(),
     fastMode: () => fastMode(),

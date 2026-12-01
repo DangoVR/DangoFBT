@@ -7,16 +7,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::thread;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 
-use slimevr_domain::{
-    Bone, BoneSpace, Command, CommandReceipt, ProfileEpoch, Revision, Rotation, SensorSpace,
-    TrackerIdentity,
-};
+use slimevr_engine::ImportedConfigPayload;
 use slimevr_state::{
     ConfigStore, DevicesConfig, GlobalConfig, OfficialConfigBundle, OfficialConfigKind,
-    OfficialImportSummary, PersistentSnapshot, SettingsProfile, UiSettingValue, UserProfile,
+    OfficialImportSummary, PersistentSnapshot, SettingsProfile, UserProfile,
     parse_classic_vrconfig_yaml, parse_official_config_file,
 };
 
@@ -487,18 +483,22 @@ pub fn apply_official_config_bundle(
     }
 
     // Plan destination profile names and profile contents.
-    let mut target_settings_profiles: Vec<(String, SettingsProfile, bool)> = Vec::new();
-    let mut target_user_profiles: Vec<(String, UserProfile, bool)> = Vec::new();
+    let mut target_settings_profiles: Vec<(String, SettingsProfile)> = Vec::new();
+    let mut target_user_profiles: Vec<(String, UserProfile)> = Vec::new();
     let mut final_settings_name = current.global().selected_settings_profile.clone();
     let mut final_user_name = current.global().selected_user_profile.clone();
 
     match &mode {
         OfficialImportMode::MergeIntoActiveProfile => {
             if let Some((_, prof)) = primary_src_settings {
-                target_settings_profiles.push((final_settings_name.clone(), prof.clone(), false));
+                let mut merged = current.settings().clone();
+                merged.merge_from(prof);
+                target_settings_profiles.push((final_settings_name.clone(), merged));
             }
             if let Some((_, prof)) = primary_src_user {
-                target_user_profiles.push((final_user_name.clone(), prof.clone(), false));
+                let mut merged = current.user().clone();
+                merged.merge_from(prof);
+                target_user_profiles.push((final_user_name.clone(), merged));
             }
             // Also bring over any additional named profiles from a v22 directory without overwriting existing ones.
             for (src_name, prof) in &bundle.settings_profiles {
@@ -507,7 +507,7 @@ pub fn apply_official_config_bundle(
                 }
                 let dest = unique_profile_name(&existing_settings, src_name);
                 existing_settings.push(dest.clone());
-                target_settings_profiles.push((dest, prof.clone(), true));
+                target_settings_profiles.push((dest, prof.clone()));
             }
             for (src_name, prof) in &bundle.user_profiles {
                 if primary_src_user.is_some_and(|(p_name, _)| p_name == src_name) {
@@ -515,7 +515,7 @@ pub fn apply_official_config_bundle(
                 }
                 let dest = unique_profile_name(&existing_users, src_name);
                 existing_users.push(dest.clone());
-                target_user_profiles.push((dest, prof.clone(), true));
+                target_user_profiles.push((dest, prof.clone()));
             }
         }
         OfficialImportMode::CreateImportedProfile { profile_name } => {
@@ -524,7 +524,7 @@ pub fn apply_official_config_bundle(
                 let dest = unique_profile_name(&existing_settings, &base);
                 existing_settings.push(dest.clone());
                 final_settings_name = dest.clone();
-                target_settings_profiles.push((dest, primary_prof.clone(), true));
+                target_settings_profiles.push((dest, primary_prof.clone()));
                 for (src_name, prof) in &bundle.settings_profiles {
                     if src_name == primary_key {
                         continue;
@@ -536,14 +536,14 @@ pub fn apply_official_config_bundle(
                     };
                     let extra_dest = unique_profile_name(&existing_settings, extra_base);
                     existing_settings.push(extra_dest.clone());
-                    target_settings_profiles.push((extra_dest, prof.clone(), true));
+                    target_settings_profiles.push((extra_dest, prof.clone()));
                 }
             }
             if let Some((primary_key, primary_prof)) = primary_src_user {
                 let dest = unique_profile_name(&existing_users, &base);
                 existing_users.push(dest.clone());
                 final_user_name = dest.clone();
-                target_user_profiles.push((dest, primary_prof.clone(), true));
+                target_user_profiles.push((dest, primary_prof.clone()));
                 for (src_name, prof) in &bundle.user_profiles {
                     if src_name == primary_key {
                         continue;
@@ -555,146 +555,67 @@ pub fn apply_official_config_bundle(
                     };
                     let extra_dest = unique_profile_name(&existing_users, extra_base);
                     existing_users.push(extra_dest.clone());
-                    target_user_profiles.push((extra_dest, prof.clone(), true));
+                    target_user_profiles.push((extra_dest, prof.clone()));
                 }
             }
         }
     }
 
-    // 1. Apply to live running engine first so in-memory solver, bridges, and active profiles update immediately.
-    if let Some(engine) = engine {
-        let mut last_rev: Option<Revision> = None;
-
-        for (name, prof, create_new) in &target_settings_profiles {
-            if *create_new {
-                record_rev(
-                    &mut last_rev,
-                    submit_sync(
-                        engine,
-                        Command::CreateProfile {
-                            user: false,
-                            name: name.as_str().into(),
-                        },
-                    )?,
-                );
-            }
-            if engine.persistent_snapshot().global().selected_settings_profile != *name {
-                record_rev(
-                    &mut last_rev,
-                    submit_sync(engine, Command::SwitchSettingsProfile(name.as_str().into()))?,
-                );
-            }
-            apply_settings_live(engine, prof, &mut last_rev)?;
-        }
-        if engine.persistent_snapshot().global().selected_settings_profile != final_settings_name {
-            record_rev(
-                &mut last_rev,
-                submit_sync(
-                    engine,
-                    Command::SwitchSettingsProfile(final_settings_name.as_str().into()),
-                )?,
-            );
-        }
-
-        for (name, prof, create_new) in &target_user_profiles {
-            if *create_new {
-                record_rev(
-                    &mut last_rev,
-                    submit_sync(
-                        engine,
-                        Command::CreateProfile {
-                            user: true,
-                            name: name.as_str().into(),
-                        },
-                    )?,
-                );
-            }
-            if engine.persistent_snapshot().global().selected_user_profile != *name {
-                record_rev(
-                    &mut last_rev,
-                    submit_sync(engine, Command::SwitchUserProfile(name.as_str().into()))?,
-                );
-            }
-            apply_user_live(engine, prof, &mut last_rev)?;
-        }
-        if engine.persistent_snapshot().global().selected_user_profile != final_user_name {
-            record_rev(
-                &mut last_rev,
-                submit_sync(
-                    engine,
-                    Command::SwitchUserProfile(final_user_name.as_str().into()),
-                )?,
-            );
-        }
-
-        if let Some(devices) = &bundle.devices {
-            apply_devices_live(engine, devices, &mut last_rev)?;
-        }
-
-        // Wait for the background debounced saver to finish flushing any queued live-engine snapshot
-        // so our authoritative disk save below (with offline devices & recorded poses) is never clobbered.
-        let pending_save_rev = engine.persistent_snapshot().revision();
-        if last_rev.is_some() && pending_save_rev.0 > 0 {
-            let deadline = Instant::now() + Duration::from_millis(1800);
-            while engine.overview_snapshot().durable_revision < pending_save_rev
-                && Instant::now() < deadline
-            {
-                thread::sleep(Duration::from_millis(15));
-            }
-        }
-    }
-
-    // 2. Persist full fidelity profiles, recorded Stay Aligned poses, and offline + online devices to disk.
-    let base_disk = store.load().unwrap_or(current);
-    let mut final_global: GlobalConfig = base_disk.global().clone();
+    let mut final_global: GlobalConfig = current.global().clone();
     final_global.selected_settings_profile = final_settings_name.clone();
     final_global.selected_user_profile = final_user_name.clone();
 
-    let mut active_settings = base_disk.settings().clone();
-    for (name, prof, _) in &target_settings_profiles {
+    let mut active_settings = current.settings().clone();
+    let mut extra_settings_profiles = BTreeMap::new();
+    for (name, prof) in &target_settings_profiles {
         if *name == final_settings_name {
             active_settings = prof.clone();
         } else {
-            store
-                .save_settings_profile(name, prof)
-                .map_err(|e| e.to_string())?;
+            extra_settings_profiles.insert(name.clone(), prof.clone());
         }
     }
+    if final_settings_name != current.global().selected_settings_profile
+        && !extra_settings_profiles.contains_key(&current.global().selected_settings_profile)
+    {
+        extra_settings_profiles.insert(
+            current.global().selected_settings_profile.clone(),
+            current.settings().clone(),
+        );
+    }
 
-    let mut active_user = base_disk.user().clone();
-    for (name, prof, _) in &target_user_profiles {
+    let mut active_user = current.user().clone();
+    let mut extra_user_profiles = BTreeMap::new();
+    for (name, prof) in &target_user_profiles {
         if *name == final_user_name {
             active_user = prof.clone();
         } else {
-            store
-                .save_user_profile(name, prof)
-                .map_err(|e| e.to_string())?;
+            extra_user_profiles.insert(name.clone(), prof.clone());
         }
     }
+    if final_user_name != current.global().selected_user_profile
+        && !extra_user_profiles.contains_key(&current.global().selected_user_profile)
+    {
+        extra_user_profiles.insert(
+            current.global().selected_user_profile.clone(),
+            current.user().clone(),
+        );
+    }
 
-    let mut merged_devices = base_disk.devices().clone();
+    let mut merged_devices = current.devices().clone();
     if let Some(imported_devices) = &bundle.devices {
-        merged_devices
-            .allowed_udp_devices
-            .extend(imported_devices.allowed_udp_devices.iter().cloned());
-        for (id, tracker) in &imported_devices.trackers {
-            merged_devices.trackers.insert(id.clone(), tracker.clone());
-        }
-        for (id, dongle) in &imported_devices.dongles {
-            merged_devices.dongles.insert(id.clone(), dongle.clone());
-        }
+        merged_devices.merge_from(imported_devices);
     }
-
-    let final_snapshot = PersistentSnapshot::from_profiles(
-        base_disk.revision(),
-        final_global,
-        active_settings,
-        active_user,
-        merged_devices,
-    );
-    store.save(&final_snapshot).map_err(|e| e.to_string())?;
 
     if let Some(engine) = engine {
+        let payload = ImportedConfigPayload {
+            global: final_global,
+            active_settings,
+            active_user,
+            devices: merged_devices,
+            extra_settings_profiles,
+            extra_user_profiles,
+        };
+        engine.import_config(payload).map_err(|e| e.to_string())?;
         engine.push_log(
             LogLevel::Info,
             "config-import",
@@ -705,6 +626,25 @@ pub fn apply_official_config_bundle(
                 bundle.summary.custom_bone_count,
             ),
         );
+    } else {
+        for (name, prof) in &extra_settings_profiles {
+            store
+                .save_settings_profile(name, prof)
+                .map_err(|e| e.to_string())?;
+        }
+        for (name, prof) in &extra_user_profiles {
+            store
+                .save_user_profile(name, prof)
+                .map_err(|e| e.to_string())?;
+        }
+        let final_snapshot = PersistentSnapshot::from_profiles(
+            current.revision(),
+            final_global,
+            active_settings,
+            active_user,
+            merged_devices,
+        );
+        store.save(&final_snapshot).map_err(|e| e.to_string())?;
     }
 
     Ok(OfficialImportResult {
@@ -712,274 +652,14 @@ pub fn apply_official_config_bundle(
         active_user_profile: final_user_name,
         imported_settings_profiles: target_settings_profiles
             .into_iter()
-            .map(|(name, _, _)| name)
+            .map(|(name, _)| name)
             .collect(),
         imported_user_profiles: target_user_profiles
             .into_iter()
-            .map(|(name, _, _)| name)
+            .map(|(name, _)| name)
             .collect(),
         summary: bundle.summary.clone(),
     })
-}
-
-fn submit_sync(engine: &EngineHandle, command: Command) -> Result<CommandReceipt, String> {
-    let receipt = engine
-        .submit_command(command)
-        .map_err(|e| e.to_string())?
-        .wait_blocking()
-        .map_err(|e| e.to_string())?;
-    if let CommandReceipt::Applied { accepted_rev }
-    | CommandReceipt::JobStarted { accepted_rev, .. } = receipt
-    {
-        let deadline = Instant::now() + Duration::from_millis(250);
-        while engine.overview_with_revision().0 < accepted_rev && Instant::now() < deadline {
-            thread::yield_now();
-        }
-    }
-    Ok(receipt)
-}
-
-fn record_rev(slot: &mut Option<Revision>, receipt: CommandReceipt) {
-    if let CommandReceipt::Applied { accepted_rev }
-    | CommandReceipt::JobStarted { accepted_rev, .. } = receipt
-    {
-        *slot = Some(slot.map_or(accepted_rev, |prev| prev.max(accepted_rev)));
-    }
-}
-
-fn apply_settings_live(
-    engine: &EngineHandle,
-    target: &SettingsProfile,
-    last_rev: &mut Option<Revision>,
-) -> Result<(), String> {
-    for (key, val) in target.ui_values() {
-        let json = match val {
-            UiSettingValue::Bool(b) => b.to_string(),
-            UiSettingValue::Integer(n) => n.to_string(),
-            UiSettingValue::Decimal(d) => d.to_string(),
-            UiSettingValue::Text(s) => format!("{s:?}"),
-        };
-        record_rev(
-            last_rev,
-            submit_sync(
-                engine,
-                Command::SetEngineSetting {
-                    key: key.into(),
-                    json: json.into_boxed_str(),
-                },
-            )?,
-        );
-    }
-
-    let epoch: ProfileEpoch = engine.overview_snapshot().profile_epoch;
-    record_rev(
-        last_rev,
-        submit_sync(
-            engine,
-            Command::SetVmcVrmJson {
-                vrm_json: target.vmc_vrm_json().map(Into::into),
-                epoch,
-            },
-        )?,
-    );
-
-    for kb in target.keybinds() {
-        record_rev(
-            last_rev,
-            submit_sync(
-                engine,
-                Command::SetKeybind {
-                    id: kb.id.into_boxed_str(),
-                    binding: kb.binding.into_boxed_str(),
-                    delay_secs: kb.delay_secs,
-                },
-            )?,
-        );
-    }
-
-    let routes = target.manual_routes();
-    for output in [
-        slimevr_domain::RoutingOutput::Driver,
-        slimevr_domain::RoutingOutput::VrChat,
-        slimevr_domain::RoutingOutput::Vmc,
-    ] {
-        let mut on_bones: Vec<Bone> = Vec::new();
-        for (&bone, &mask) in &routes {
-            if (mask & output.bit()) != 0 {
-                on_bones.push(bone);
-            }
-        }
-        if !on_bones.is_empty() {
-            let epoch = engine.overview_snapshot().profile_epoch;
-            record_rev(
-                last_rev,
-                submit_sync(
-                    engine,
-                    Command::SetBoneRouting {
-                        bones: on_bones.into_boxed_slice(),
-                        output,
-                        enabled: true,
-                        epoch,
-                    },
-                )?,
-            );
-        }
-    }
-
-    for step in target.muted_checklist_steps() {
-        if let Ok(r) = submit_sync(
-            engine,
-            Command::SetChecklistMuted {
-                step: step.into_boxed_str(),
-                muted: true,
-            },
-        ) {
-            record_rev(last_rev, r);
-        }
-    }
-    for warn_id in target.muted_vrc_warnings() {
-        record_rev(
-            last_rev,
-            submit_sync(
-                engine,
-                Command::SetVrcWarningMuted {
-                    id: warn_id.into_boxed_str(),
-                    muted: true,
-                },
-            )?,
-        );
-    }
-    Ok(())
-}
-
-fn apply_user_live(
-    engine: &EngineHandle,
-    target: &UserProfile,
-    last_rev: &mut Option<Revision>,
-) -> Result<(), String> {
-    let epoch = engine.overview_snapshot().profile_epoch;
-    record_rev(
-        last_rev,
-        submit_sync(
-            engine,
-            Command::SetUserEyeHeight {
-                eye_height_metres: target.user_height,
-                epoch,
-            },
-        )?,
-    );
-    let updates: Vec<(Box<str>, f32)> = target
-        .proportions
-        .iter()
-        .map(|(k, &v)| (k.as_str().into(), v))
-        .collect();
-    let epoch = engine.overview_snapshot().profile_epoch;
-    record_rev(
-        last_rev,
-        submit_sync(
-            engine,
-            Command::SetBoneProportions {
-                updates: updates.into_boxed_slice(),
-                reset_to_defaults: true,
-                epoch,
-            },
-        )?,
-    );
-    Ok(())
-}
-
-fn apply_devices_live(
-    engine: &EngineHandle,
-    devices: &DevicesConfig,
-    last_rev: &mut Option<Revision>,
-) -> Result<(), String> {
-    for mac in &devices.allowed_udp_devices {
-        record_rev(
-            last_rev,
-            submit_sync(
-                engine,
-                Command::AllowWifiDevice {
-                    mac_or_host: mac.as_str().into(),
-                },
-            )?,
-        );
-    }
-
-    let overview = engine.overview_snapshot();
-    for row in &overview.trackers {
-        let TrackerIdentity::Persistent(hw_id) = &row.identity else {
-            continue;
-        };
-        let id_str = hw_id.to_string();
-        let Some(cfg) = devices.trackers.get(&id_str) else {
-            continue;
-        };
-        let epoch = engine.overview_snapshot().profile_epoch;
-        if let Ok(r) = submit_sync(
-            engine,
-            Command::AssignTracker {
-                tracker: row.key,
-                epoch,
-                bone: cfg.body_part,
-            },
-        ) {
-            record_rev(last_rev, r);
-        }
-        if let Ok(mounting) =
-            Rotation::<SensorSpace, BoneSpace>::try_from_xyzw(cfg.mounting_orientation)
-        {
-            let epoch = engine.overview_snapshot().profile_epoch;
-            if let Ok(r) = submit_sync(
-                engine,
-                Command::ManualMountingAtEpoch {
-                    tracker: row.key,
-                    epoch,
-                    mounting,
-                },
-            ) {
-                record_rev(last_rev, r);
-            }
-        }
-        if cfg.custom_name.is_some()
-            && let Ok(r) = submit_sync(
-                engine,
-                Command::RenameTracker {
-                    id: id_str.as_str().into(),
-                    name: cfg.custom_name.as_deref().map(Into::into),
-                },
-            )
-        {
-            record_rev(last_rev, r);
-        }
-        if let Some(mag) = cfg.mag_enabled
-            && let Ok(r) = submit_sync(
-                engine,
-                Command::SetTrackerMagnetometer {
-                    id: id_str.into_boxed_str(),
-                    enabled: mag,
-                },
-            )
-        {
-            record_rev(last_rev, r);
-        }
-    }
-
-    for dongle in &overview.dongles {
-        if let Some(cfg) = devices.dongles.get(dongle.id.0.as_ref())
-            && cfg.custom_name.is_some()
-            && let Ok(r) = submit_sync(
-                engine,
-                Command::RenameDongle {
-                    id: dongle.id.0.clone(),
-                    name: cfg.custom_name.as_deref().map(Into::into),
-                },
-            )
-        {
-            record_rev(last_rev, r);
-        }
-    }
-
-    Ok(())
 }
 
 #[cfg(test)]
@@ -987,10 +667,12 @@ mod tests {
     use super::*;
     use crate::{HostOptions, RunningServer};
     use slimevr_domain::{
-        ChannelIndex, HardwareTrackerId, IngressEvent, LiveChannel, TrackerHardwareMeta,
-        TransportOrigin,
+        Bone, ChannelIndex, HardwareTrackerId, IngressEvent, LiveChannel, TrackerHardwareMeta,
+        TrackerIdentity, TransportOrigin,
     };
     use std::sync::atomic::{AtomicU64, Ordering};
+    use std::thread;
+    use std::time::{Duration, Instant};
 
     struct TempDir(PathBuf);
 
@@ -1249,5 +931,67 @@ knownDevices:
             loaded.devices().trackers["hid:112233445566"].body_part,
             Some(Bone::Hip)
         );
+    }
+
+    #[test]
+    fn merge_into_active_profile_preserves_vrm_mutes_poses_and_tracker_offsets() {
+        let dst_dir = TempDir::new("merge-active");
+        let dst_store = ConfigStore::new(&dst_dir.0);
+        let base = dst_store.load().unwrap();
+        let mut settings = base.settings().clone();
+        settings.set_vmc_vrm_json(Some("{\"vrm\":\"existing\"}".to_owned()));
+        settings.set_vrc_warning_muted("existingWarn", true);
+        let mut user = base.user().clone();
+        user.stay_aligned_poses.insert(
+            "SITTING".to_owned(),
+            slimevr_state::StayAlignedPoseConfig {
+                recorded: true,
+                enabled: true,
+                upper_leg_angle_in_deg: 88.0,
+                lower_leg_angle_in_deg: 0.0,
+                foot_angle_in_deg: 0.0,
+            },
+        );
+        let mut devices = base.devices().clone();
+        devices.trackers.insert(
+            "udp:AA:BB:CC:DD:EE:11:0".to_owned(),
+            slimevr_state::TrackerConfig {
+                body_part: Some(Bone::Hip),
+                custom_name: None,
+                mounting_orientation: [0.0, 0.0, 0.0, 1.0],
+                mounting_reset_orientation: Some([0.0, 1.0, 0.0, 0.0]),
+                mag_enabled: None,
+                bone_offsets: BTreeMap::from([(Bone::UpperChest, [0.05, 0.0, 0.0])]),
+            },
+        );
+        dst_store
+            .save(&PersistentSnapshot::from_profiles(
+                slimevr_domain::Revision(1),
+                base.global().clone(),
+                settings,
+                user,
+                devices,
+            ))
+            .unwrap();
+
+        import_official_config_from_str(
+            "vrconfig.yml",
+            SAMPLE_VRCONFIG,
+            &dst_store,
+            None,
+            OfficialImportMode::MergeIntoActiveProfile,
+        )
+        .unwrap();
+
+        let reloaded = dst_store.load().unwrap();
+        assert_eq!(reloaded.settings().vmc_vrm_json(), Some("{\"vrm\":\"existing\"}"));
+        assert!(reloaded.settings().vrc_warning_muted("existingWarn"));
+        assert!(reloaded.user().stay_aligned_poses["SITTING"].recorded);
+        assert!(reloaded.user().stay_aligned_poses["STANDING"].recorded);
+        let t = &reloaded.devices().trackers["udp:AA:BB:CC:DD:EE:11:0"];
+        assert_eq!(t.body_part, Some(Bone::UpperChest));
+        assert_eq!(t.custom_name.as_deref(), Some("Live Chest"));
+        assert_eq!(t.mounting_reset_orientation, Some([0.0, 1.0, 0.0, 0.0]));
+        assert_eq!(t.bone_offsets.get(&Bone::UpperChest), Some(&[0.05, 0.0, 0.0]));
     }
 }

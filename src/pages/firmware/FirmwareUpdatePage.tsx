@@ -1,4 +1,4 @@
-import { computed, Scroll, signal, Text, View } from "nsh";
+import { computed, effect, Scroll, signal, Text, View } from "nsh";
 import type { Translate } from "../../store";
 import { Button, Card, CardDescription, CardTitle, Checkbox } from "../../ui";
 import { FirmwareProgress, firmwareTransportLabel } from "./FirmwareProgress";
@@ -21,20 +21,36 @@ const fallback = {
   "firmware-update-queue_selected": "Queue selected updates",
   "firmware-update-queue_title": "Update queue",
   "firmware-update-retry": "Retry",
+  "firmware-update-manual_confirm": "Manual .bin image: I confirm this binary matches the selected tracker board(s).",
 } as const;
+
+function candidateMetaLabel(target: { boardId: string | null; online?: boolean; batteryPct?: number | null }): string {
+  const parts: string[] = [];
+  if (target.boardId) parts.push(target.boardId);
+  if (target.online === false) parts.push("Offline");
+  if (typeof target.batteryPct === "number") parts.push(`${Math.round(target.batteryPct * 100)}%`);
+  return parts.join(" · ");
+}
 
 /** Shows native release discovery and the shared OTA / serial update queue. */
 export function FirmwareUpdatePage(props: FirmwareUpdatePageProps) {
   const text = (key: keyof typeof fallback) => props.t ? props.t(key) : fallback[key];
   const selected = signal<ReadonlyMap<string, FirmwareTarget["method"]>>(new Map());
+  const manualConfirmed = signal(false);
   const pending = signal(false);
   const error = signal<string | null>(null);
+  effect(() => {
+    props.backend?.selectedLocalImage?.();
+    manualConfirmed.set(false);
+  });
   const candidates = () => props.backend?.candidates() ?? null;
   const jobs = () => props.backend?.jobs() ?? [];
   const blocked = computed(() => new Set(jobs()
     .filter((job) => job.progress.stage !== "complete")
     .map((job) => job.target.id)));
-  const ready = computed(() => (candidates() ?? []).filter((target) => !blocked().has(target.id) && selected().get(target.id) === target.method));
+  const ready = computed(() => (candidates() ?? []).filter((target) =>
+    !blocked().has(target.id) && target.otaEligible !== false && selected().get(target.id) === target.method));
+  const needsManualConfirm = () => Boolean(props.backend?.pickLocalImage && props.backend?.selectedLocalImage?.());
 
   async function submit(command: () => Promise<void>) {
     if (pending()) return;
@@ -92,7 +108,7 @@ export function FirmwareUpdatePage(props: FirmwareUpdatePageProps) {
               <View class="gap-1 border-t border-border pt-2">
                 <Checkbox label={target().label} accessibilityLabel={`${target().label}, ${firmwareTransportLabel(target(), props.t)}`}
                   checked={selected().get(target().id) === target().method}
-                  disabled={pending() || blocked().has(target().id)} onChange={({ checked }) => {
+                  disabled={pending() || blocked().has(target().id) || target().otaEligible === false} onChange={({ checked }) => {
                     const current = target();
                     selected.update((before) => {
                       const after = new Map(before);
@@ -102,15 +118,31 @@ export function FirmwareUpdatePage(props: FirmwareUpdatePageProps) {
                     });
                   }} />
                 <Text class="text-(length:--type-sm) text-muted-foreground">{firmwareTransportLabel(target(), props.t)}</Text>
+                <If when={candidateMetaLabel(target())}>
+                  {(meta) => <Text class="text-(length:--type-xs) text-muted-foreground">{meta()}</Text>}
+                </If>
                 <Text class="text-(length:--type-sm) text-muted-foreground">
                   {props.t
                     ? props.t("firmware-update-version_change", { current: target().currentVersion ?? text("firmware-update-unknown_version"), available: target().availableVersion })
                     : `${target().currentVersion ?? "Unknown version"} to ${target().availableVersion}`}
                 </Text>
+                <If when={target().otaEligible === false && target().ineligibleReason}>
+                  {(reason) => <Text class="text-(length:--type-xs) text-destructive">{reason()}</Text>}
+                </If>
               </View>
             )}
           </Each>
-          <Button class="self-start" label={text("firmware-update-queue_selected")} onPress={enqueue} disabled={ready().length === 0} busy={pending()} />
+          <If when={needsManualConfirm()}>
+            <Checkbox
+              testID="firmware-manual-confirm"
+              label={text("firmware-update-manual_confirm")}
+              checked={manualConfirmed()}
+              disabled={pending()}
+              onChange={({ checked }) => manualConfirmed.set(checked)}
+            />
+          </If>
+          <Button class="self-start" label={text("firmware-update-queue_selected")} onPress={enqueue}
+            disabled={ready().length === 0 || (needsManualConfirm() && !manualConfirmed())} busy={pending()} />
         </Card>
         <If when={jobs().length > 0}>
           <View class="gap-3">

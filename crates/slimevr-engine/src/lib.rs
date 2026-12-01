@@ -21,6 +21,7 @@ pub use replay::{ReplayBatch, ReplayJournal, ReplayRunner};
 pub use slimevr_solver::AutoBoneAvailability;
 pub use topology::{BridgeTopologyLog, TopologyCursor, TopologyRead};
 
+use std::collections::BTreeMap;
 use std::num::NonZeroU64;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -29,7 +30,10 @@ use slimevr_domain::{
     Bone, Command, CommandError, CommandReceipt, IngressEvent, JobId, MonoTime, PoseFrame,
     ProfileEpoch, Revision, Stamp, StayAlignedPreset, TrackerKey,
 };
-use slimevr_state::{BridgeTopology, ChecklistStep, PersistentSnapshot};
+use slimevr_state::{
+    BridgeTopology, ChecklistStep, DevicesConfig, GlobalConfig, PersistentSnapshot,
+    SettingsProfile, UserProfile,
+};
 
 /// Bit in `checklist_bits` / `ChecklistSnapshot` representing desktop `STEAMVR_DISCONNECTED`.
 pub const CHECKLIST_STEAMVR_DISCONNECTED_BIT: u32 = 1 << 12;
@@ -125,6 +129,46 @@ pub struct CalibrationStatusSnapshot {
     pub last_tap_setup: Option<(u64, slimevr_domain::TrackerKey)>,
 }
 
+/// Full imported configuration bundle applied atomically to the live engine world.
+#[derive(Debug, Clone)]
+pub struct ImportedConfigPayload {
+    pub global: GlobalConfig,
+    pub active_settings: SettingsProfile,
+    pub active_user: UserProfile,
+    pub devices: DevicesConfig,
+    pub extra_settings_profiles: BTreeMap<String, SettingsProfile>,
+    pub extra_user_profiles: BTreeMap<String, UserProfile>,
+}
+
+/// Typed profile catalog mutation sent from the engine to the host config store.
+#[derive(Debug, Clone)]
+pub enum ProfileEditOp {
+    CreateSettings(Box<str>),
+    CreateUser(Box<str>),
+    DeleteSettings(Box<str>),
+    DeleteUser(Box<str>),
+    DuplicateSettings {
+        name: Box<str>,
+        profile: Box<SettingsProfile>,
+    },
+    DuplicateUser {
+        name: Box<str>,
+        profile: Box<UserProfile>,
+    },
+    RenameSettings {
+        old_name: Box<str>,
+        new_name: Box<str>,
+        active_global: Option<GlobalConfig>,
+        active_profile: Option<Box<SettingsProfile>>,
+    },
+    RenameUser {
+        old_name: Box<str>,
+        new_name: Box<str>,
+        active_global: Option<GlobalConfig>,
+        active_profile: Option<Box<UserProfile>>,
+    },
+}
+
 /// Inputs admitted to the engine's single ordered world timeline.
 #[derive(Debug, Clone)]
 pub enum WorldInput {
@@ -132,6 +176,14 @@ pub enum WorldInput {
     Command {
         ticket_id: NonZeroU64,
         command: Command,
+    },
+    ImportConfig {
+        ticket_id: NonZeroU64,
+        payload: Box<ImportedConfigPayload>,
+    },
+    ConfigImported {
+        ticket_id: NonZeroU64,
+        ok: bool,
     },
     AsyncCompleted(AsyncOutcome),
 }
@@ -197,9 +249,14 @@ pub enum EngineEffect {
     /// A catalog change is a write barrier for all previously queued snapshots.
     EditProfile {
         ticket_id: NonZeroU64,
-        user: bool,
-        create: bool,
-        name: std::sync::Arc<str>,
+        op: ProfileEditOp,
+    },
+    /// Atomic persistence barrier for an imported configuration bundle.
+    ImportConfig {
+        ticket_id: NonZeroU64,
+        snapshot: Box<PersistentSnapshot>,
+        extra_settings_profiles: BTreeMap<String, SettingsProfile>,
+        extra_user_profiles: BTreeMap<String, UserProfile>,
     },
     WifiDeviceForgotten {
         mac_or_host: Box<str>,

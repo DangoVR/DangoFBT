@@ -993,6 +993,125 @@ impl SettingsProfile {
     pub(crate) fn fields_mut(&mut self) -> &mut Object {
         &mut self.fields
     }
+
+    /// Overlays imported settings onto `self`, unioning muted lists, merging `manualRoutes`
+    /// and `keybinds`, preserving `vmcConfig.vrmJson` when absent in `imported`, and keeping
+    /// unknown keys not present in `imported`.
+    pub fn merge_from(&mut self, imported: &SettingsProfile) {
+        for (key, value) in &imported.fields {
+            match key.as_str() {
+                "version" => {}
+                "mutedChecklistSteps" | "mutedVRCWarnings" => {
+                    if let Value::Array(items) = value {
+                        for item in items {
+                            if let Some(id) = item.as_str() {
+                                self.set_muted_id(key, id, true);
+                            }
+                        }
+                    }
+                }
+                "keybinds" => {
+                    if let Value::Array(imported_keybinds) = value {
+                        let dst = self.array_mut("keybinds");
+                        for item in imported_keybinds {
+                            let Some(src_obj) = item.as_object() else {
+                                continue;
+                            };
+                            let Some(id) = src_obj.get("id").and_then(Value::as_str) else {
+                                continue;
+                            };
+                            if let Some(existing) = dst.iter_mut().find_map(|entry| {
+                                let obj = entry.as_object_mut()?;
+                                (obj.get("id").and_then(Value::as_str) == Some(id)).then_some(obj)
+                            }) {
+                                overlay_object(existing, src_obj);
+                            } else {
+                                dst.push(item.clone());
+                            }
+                        }
+                    }
+                }
+                "boneRoutingConfig" => {
+                    if let Value::Object(src_obj) = value
+                        && let Some(Value::Object(dst_obj)) =
+                            self.fields.get_mut("boneRoutingConfig")
+                    {
+                        for (sub_key, sub_val) in src_obj {
+                            if sub_key == "manualRoutes" {
+                                merge_manual_routes(dst_obj, sub_val);
+                            } else {
+                                overlay_value(dst_obj, sub_key, sub_val);
+                            }
+                        }
+                    }
+                }
+                "vmcConfig" => {
+                    if let Value::Object(src_obj) = value
+                        && let Some(Value::Object(dst_obj)) = self.fields.get_mut("vmcConfig")
+                    {
+                        for (sub_key, sub_val) in src_obj {
+                            if sub_key == "vrmJson" && *sub_val == Value::Null {
+                                continue;
+                            }
+                            overlay_value(dst_obj, sub_key, sub_val);
+                        }
+                    }
+                }
+                _ => overlay_value(&mut self.fields, key, value),
+            }
+        }
+    }
+}
+
+fn overlay_value(dst: &mut Object, key: &str, value: &Value) {
+    match (dst.get_mut(key), value) {
+        (Some(Value::Object(dst_obj)), Value::Object(src_obj)) => {
+            overlay_object(dst_obj, src_obj);
+        }
+        _ => {
+            dst.insert(key.to_owned(), value.clone());
+        }
+    }
+}
+
+fn overlay_object(dst: &mut Object, src: &Object) {
+    for (key, value) in src {
+        overlay_value(dst, key, value);
+    }
+}
+
+fn merge_manual_routes(dst_routing: &mut Object, imported_routes: &Value) {
+    let Value::Object(src_routes) = imported_routes else {
+        return;
+    };
+    let slot = dst_routing
+        .entry("manualRoutes".to_owned())
+        .or_insert_with(|| Value::Object(Object::new()));
+    if *slot == Value::Null {
+        *slot = Value::Object(Object::new());
+    }
+    let Some(dst_routes) = slot.as_object_mut() else {
+        return;
+    };
+    for (bone, src_outputs) in src_routes {
+        let Some(src_arr) = src_outputs.as_array() else {
+            continue;
+        };
+        match dst_routes.get_mut(bone) {
+            Some(Value::Array(dst_arr)) => {
+                for output in src_arr {
+                    if let Some(name) = output.as_str()
+                        && !dst_arr.iter().any(|existing| existing.as_str() == Some(name))
+                    {
+                        dst_arr.push(Value::String(name.to_owned()));
+                    }
+                }
+            }
+            _ => {
+                dst_routes.insert(bone.clone(), src_outputs.clone());
+            }
+        }
+    }
 }
 
 fn merge_defaults(fields: &mut Object, defaults: &Object) -> Result<(), ConfigError> {
@@ -1149,6 +1268,22 @@ impl UserProfile {
             ("stayAlignedPoses", Value::Object(poses)),
         ])))
     }
+
+    /// Merges height, proportions, and Stay Aligned poses onto `self` without wiping existing
+    /// entries absent from `imported`.
+    pub fn merge_from(&mut self, imported: &UserProfile) {
+        if imported.user_height.is_finite() && imported.user_height >= MIN_USER_HEIGHT {
+            self.user_height = imported.user_height;
+        }
+        for (key, &value) in &imported.proportions {
+            if value.is_finite() {
+                self.proportions.insert(key.clone(), value);
+            }
+        }
+        for (pose, &config) in &imported.stay_aligned_poses {
+            self.stay_aligned_poses.insert(pose.clone(), config);
+        }
+    }
 }
 
 fn proportion_fields(p: &mut SkeletonProportions) -> [(&'static str, &mut f32); 16] {
@@ -1241,8 +1376,59 @@ impl DevicesConfig {
         self.trackers.get(&id.to_string())
     }
 
+    pub fn tracker_by_key(&self, key: &str) -> Option<&TrackerConfig> {
+        self.trackers.get(key)
+    }
+
     pub fn dongle(&self, id: &DongleId) -> Option<&DongleConfig> {
         self.dongles.get(id.0.as_ref())
+    }
+
+    /// Unions `allowed_udp_devices` and merges `trackers` and `dongles` onto `self`,
+    /// preserving existing `bone_offsets` and `mounting_reset_orientation` when absent in `imported`.
+    pub fn merge_from(&mut self, imported: &DevicesConfig) {
+        self.allowed_udp_devices
+            .extend(imported.allowed_udp_devices.iter().cloned());
+        for (id, imp_tracker) in &imported.trackers {
+            match self.trackers.get_mut(id) {
+                None => {
+                    self.trackers.insert(id.clone(), imp_tracker.clone());
+                }
+                Some(existing) => {
+                    if imp_tracker.body_part.is_some() {
+                        existing.body_part = imp_tracker.body_part;
+                    }
+                    if imp_tracker.custom_name.is_some() {
+                        existing.custom_name = imp_tracker.custom_name.clone();
+                    }
+                    if imp_tracker.mounting_orientation != [0.0, 0.0, 0.0, 1.0] {
+                        existing.mounting_orientation = imp_tracker.mounting_orientation;
+                    }
+                    if imp_tracker.mounting_reset_orientation.is_some() {
+                        existing.mounting_reset_orientation =
+                            imp_tracker.mounting_reset_orientation;
+                    }
+                    if imp_tracker.mag_enabled.is_some() {
+                        existing.mag_enabled = imp_tracker.mag_enabled;
+                    }
+                    for (&bone, &offset) in &imp_tracker.bone_offsets {
+                        existing.bone_offsets.insert(bone, offset);
+                    }
+                }
+            }
+        }
+        for (id, imp_dongle) in &imported.dongles {
+            match self.dongles.get_mut(id) {
+                None => {
+                    self.dongles.insert(id.clone(), imp_dongle.clone());
+                }
+                Some(existing) => {
+                    if imp_dongle.custom_name.is_some() {
+                        existing.custom_name = imp_dongle.custom_name.clone();
+                    }
+                }
+            }
+        }
     }
 
     pub fn set_assignment(&mut self, id: &HardwareTrackerId, bone: Option<Bone>) {
@@ -1901,6 +2087,132 @@ impl ConfigStore {
         self.save_user_profile(name, &UserProfile::default())
     }
 
+    pub fn duplicate_settings_profile(
+        &self,
+        name: &str,
+        profile: &SettingsProfile,
+    ) -> Result<(), ConfigError> {
+        self.ensure_new_profile("settings", name)?;
+        self.save_settings_profile(name, profile)
+    }
+
+    pub fn duplicate_user_profile(
+        &self,
+        name: &str,
+        profile: &UserProfile,
+    ) -> Result<(), ConfigError> {
+        self.ensure_new_profile("user", name)?;
+        self.save_user_profile(name, profile)
+    }
+
+    pub fn rename_settings_profile(
+        &self,
+        old_name: &str,
+        new_name: &str,
+        active_global: Option<&GlobalConfig>,
+        active_profile: Option<&SettingsProfile>,
+    ) -> Result<(), ConfigError> {
+        self.rename_profile(
+            "settings",
+            old_name,
+            new_name,
+            active_global,
+            active_profile.map(SettingsProfile::to_json),
+            SettingsProfile::from_json,
+            |profile| Ok(profile.to_json()),
+        )
+    }
+
+    pub fn rename_user_profile(
+        &self,
+        old_name: &str,
+        new_name: &str,
+        active_global: Option<&GlobalConfig>,
+        active_profile: Option<&UserProfile>,
+    ) -> Result<(), ConfigError> {
+        let active_json = active_profile.map(UserProfile::to_json).transpose()?;
+        self.rename_profile(
+            "user",
+            old_name,
+            new_name,
+            active_global,
+            active_json,
+            UserProfile::from_json,
+            UserProfile::to_json,
+        )
+    }
+
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "shared settings/user profile rename implementation"
+    )]
+    fn rename_profile<T>(
+        &self,
+        kind: &str,
+        old_name: &str,
+        new_name: &str,
+        active_global: Option<&GlobalConfig>,
+        active_json: Option<String>,
+        parse: fn(&str) -> Result<T, ConfigError>,
+        encode: fn(&T) -> Result<String, ConfigError>,
+    ) -> Result<(), ConfigError> {
+        self.ensure_directories()?;
+        let old_path = self.profile_path(kind, old_name)?;
+        let new_path = self.profile_path(kind, new_name)?;
+        if old_name == new_name {
+            return Err(ConfigError::schema("profile already exists").at(&new_path));
+        }
+        self.ensure_new_profile(kind, new_name)?;
+
+        let is_user = kind == "user";
+        if active_global.is_none() {
+            let disk_global =
+                read_with_backup(&self.root.join(GLOBAL_FILE), GlobalConfig::from_json)?
+                    .unwrap_or_default();
+            let active = if is_user {
+                &disk_global.selected_user_profile
+            } else {
+                &disk_global.selected_settings_profile
+            };
+            if old_name == active || (cfg!(windows) && old_name.eq_ignore_ascii_case(active)) {
+                return Err(ConfigError::schema(
+                    "cannot rename active profile without active global config",
+                )
+                .at(&old_path));
+            }
+        }
+
+        let json = match active_json {
+            Some(json) => json,
+            None => {
+                let loaded = read_with_backup(&old_path, parse)?
+                    .ok_or_else(|| missing_profile(&old_path))?;
+                encode(&loaded).map_err(|error| error.at(&new_path))?
+            }
+        };
+
+        save_document(&new_path, &json, parse)?;
+
+        if let Some(global) = active_global {
+            let mut updated = global.clone();
+            if is_user {
+                updated.selected_user_profile = new_name.to_owned();
+            } else {
+                updated.selected_settings_profile = new_name.to_owned();
+            }
+            self.save_selector(&updated)?;
+        }
+
+        for candidate in [&backup_path(&old_path), &old_path] {
+            match fs::remove_file(candidate) {
+                Ok(()) => (),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => (),
+                Err(error) => return Err(ConfigError::io(candidate, error)),
+            }
+        }
+        sync_directory(old_path.parent().expect("profile directory"))
+    }
+
     fn ensure_new_profile(&self, kind: &str, name: &str) -> Result<(), ConfigError> {
         let path = self.profile_path(kind, name)?;
         for candidate in [&path, &backup_path(&path)] {
@@ -2127,3 +2439,246 @@ fn sync_directory(path: &Path) -> Result<(), ConfigError> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod profile_ops_tests {
+    use super::*;
+    use std::env;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new(label: &str) -> Self {
+            static NEXT: AtomicU64 = AtomicU64::new(0);
+            let n = NEXT.fetch_add(1, Ordering::Relaxed);
+            let ts = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos();
+            let path = env::temp_dir().join(format!(
+                "slimevr-state-{label}-{}-{ts}-{n}",
+                std::process::id()
+            ));
+            fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn duplicate_and_rename_preserve_contents_and_clean_up_old_files() {
+        let dir = TempDir::new("dup-rename");
+        let store = ConfigStore::new(&dir.0);
+        let initial = store.load().unwrap();
+
+        let mut custom_settings = initial.settings().clone();
+        custom_settings.set_stay_aligned_enabled(true);
+        custom_settings.set_vmc_vrm_json(Some("{\"vrm\":1}".to_owned()));
+        custom_settings.set_vrc_warning_muted("shoulderTrackingOk", true);
+
+        store
+            .duplicate_settings_profile("dup-settings", &custom_settings)
+            .unwrap();
+        assert!(store.duplicate_settings_profile("dup-settings", &custom_settings).is_err());
+
+        // Save twice to generate a .bak file, then rename inactive profile.
+        let mut updated_dup = custom_settings.clone();
+        updated_dup.set_vrchat_osc_enabled(true);
+        store
+            .save_settings_profile("dup-settings", &updated_dup)
+            .unwrap();
+        assert!(dir.0.join("settings/dup-settings.json.bak").exists());
+
+        store
+            .rename_settings_profile("dup-settings", "renamed-settings", None, None)
+            .unwrap();
+        assert!(!dir.0.join("settings/dup-settings.json").exists());
+        assert!(!dir.0.join("settings/dup-settings.json.bak").exists());
+        assert!(dir.0.join("settings/renamed-settings.json").exists());
+
+        // Rename active user profile and verify global.json updates.
+        let mut active_user = initial.user().clone();
+        active_user.stay_aligned_poses.insert(
+            "STANDING".to_owned(),
+            StayAlignedPoseConfig {
+                recorded: true,
+                enabled: true,
+                upper_leg_angle_in_deg: 5.0,
+                lower_leg_angle_in_deg: -2.0,
+                foot_angle_in_deg: 10.0,
+            },
+        );
+        store
+            .rename_user_profile(
+                "default",
+                "main-user",
+                Some(initial.global()),
+                Some(&active_user),
+            )
+            .unwrap();
+        assert!(!dir.0.join("user/default.json").exists());
+        let reloaded = store.load().unwrap();
+        assert_eq!(reloaded.global().selected_user_profile, "main-user");
+        assert!(reloaded.user().stay_aligned_poses["STANDING"].recorded);
+
+        // Switching to renamed inactive settings profile loads the preserved fields.
+        let mut current = reloaded;
+        store
+            .switch_settings_profile(&mut current, "renamed-settings")
+            .unwrap();
+        assert!(current.settings().stay_aligned_enabled());
+        assert!(current.settings().vrchat_osc_enabled());
+        assert_eq!(current.settings().vmc_vrm_json(), Some("{\"vrm\":1}"));
+        assert!(current.settings().vrc_warning_muted("shoulderTrackingOk"));
+    }
+
+    #[test]
+    fn merge_from_preserves_existing_fields_across_settings_user_and_devices() {
+        let mut base_settings = SettingsProfile::from_json(
+            r#"{
+                "version": 2,
+                "mutedChecklistSteps": ["STEP_EXISTING"],
+                "mutedVRCWarnings": ["WARN_EXISTING"],
+                "boneRoutingConfig": {"automatic": false, "manualRoutes": {"LEFT_HAND": ["DRIVER"]}},
+                "keybinds": [
+                    {"id": "YAW_RESET", "binding": "CTRL+F8", "delay": 0.5, "extra": "keep"},
+                    {"id": "FULL_RESET", "binding": "CTRL+ALT+SHIFT+Y", "delay": 0.0}
+                ],
+                "vmcConfig": {"enabled": false, "vrmJson": "{\"existing\":true}"},
+                "unknownSection": {"keep": 42, "override": 1}
+            }"#,
+        )
+        .unwrap();
+
+        let imported_settings = SettingsProfile::from_json(
+            r#"{
+                "version": 2,
+                "mutedChecklistSteps": ["STEP_NEW", "STEP_EXISTING"],
+                "mutedVRCWarnings": ["WARN_NEW"],
+                "boneRoutingConfig": {"automatic": true, "manualRoutes": {"LEFT_HAND": ["VRC_OSC"], "RIGHT_HAND": ["DRIVER"]}},
+                "keybinds": [{"id": "FULL_RESET", "binding": "F9", "delay": 1.25}],
+                "vmcConfig": {"enabled": true, "vrmJson": null},
+                "unknownSection": {"override": 99}
+            }"#,
+        )
+        .unwrap();
+
+        base_settings.merge_from(&imported_settings);
+        assert!(base_settings.checklist_step_muted("STEP_EXISTING"));
+        assert!(base_settings.checklist_step_muted("STEP_NEW"));
+        assert!(base_settings.vrc_warning_muted("WARN_EXISTING"));
+        assert!(base_settings.vrc_warning_muted("WARN_NEW"));
+        assert_eq!(base_settings.vmc_vrm_json(), Some("{\"existing\":true}"));
+        assert!(base_settings.vmc_enabled());
+        let routes = base_settings.manual_routes();
+        assert_eq!(
+            routes.get(&Bone::LeftHand).copied(),
+            Some(slimevr_domain::ROUTE_DRIVER | slimevr_domain::ROUTE_VRCHAT)
+        );
+        assert_eq!(
+            routes.get(&Bone::RightHand).copied(),
+            Some(slimevr_domain::ROUTE_DRIVER)
+        );
+        let keybinds = base_settings.keybinds();
+        let yaw = keybinds.iter().find(|k| k.id == "YAW_RESET").unwrap();
+        assert_eq!(yaw.binding, "CTRL+F8");
+        let full = keybinds.iter().find(|k| k.id == "FULL_RESET").unwrap();
+        assert_eq!(full.binding, "F9");
+        assert!((full.delay_secs - 1.25).abs() < 1e-6);
+        let encoded = base_settings.to_json();
+        assert!(encoded.contains("\"keep\":42"));
+        assert!(encoded.contains("\"override\":99"));
+
+        let mut base_user = UserProfile::default();
+        base_user.proportions.insert("CUSTOM_PROP".to_owned(), 0.77);
+        base_user.stay_aligned_poses.insert(
+            "SITTING".to_owned(),
+            StayAlignedPoseConfig {
+                recorded: true,
+                enabled: true,
+                upper_leg_angle_in_deg: 90.0,
+                lower_leg_angle_in_deg: 0.0,
+                foot_angle_in_deg: 0.0,
+            },
+        );
+        let mut imp_user = UserProfile {
+            user_height: 1.85,
+            proportions: BTreeMap::from([("HIP".to_owned(), 0.14)]),
+            ..Default::default()
+        };
+        imp_user.stay_aligned_poses.insert(
+            "STANDING".to_owned(),
+            StayAlignedPoseConfig {
+                recorded: true,
+                enabled: true,
+                upper_leg_angle_in_deg: 3.0,
+                lower_leg_angle_in_deg: -1.0,
+                foot_angle_in_deg: 7.0,
+            },
+        );
+        base_user.merge_from(&imp_user);
+        assert!((base_user.user_height - 1.85).abs() < 1e-6);
+        assert_eq!(base_user.proportions.get("CUSTOM_PROP"), Some(&0.77));
+        assert_eq!(base_user.proportions.get("HIP"), Some(&0.14));
+        assert!(base_user.stay_aligned_poses["SITTING"].recorded);
+        assert!(base_user.stay_aligned_poses["STANDING"].recorded);
+
+        let mut base_devices = DevicesConfig::default();
+        base_devices.allow_udp_device("AA:BB:CC:DD:EE:01");
+        base_devices.trackers.insert(
+            "hid:112233445566".to_owned(),
+            TrackerConfig {
+                body_part: Some(Bone::Hip),
+                custom_name: Some("My Hip".to_owned()),
+                mounting_orientation: [0.0, 0.707, 0.0, 0.707],
+                mounting_reset_orientation: Some([0.0, 0.0, 0.0, 1.0]),
+                mag_enabled: Some(true),
+                bone_offsets: BTreeMap::from([(Bone::Hip, [0.01, 0.02, 0.03])]),
+            },
+        );
+        base_devices.dongles.insert(
+            "dongle-1".to_owned(),
+            DongleConfig {
+                custom_name: Some("Existing Dongle".to_owned()),
+            },
+        );
+
+        let mut imp_devices = DevicesConfig::default();
+        imp_devices.allow_udp_device("AA:BB:CC:DD:EE:02");
+        imp_devices.trackers.insert(
+            "hid:112233445566".to_owned(),
+            TrackerConfig {
+                body_part: Some(Bone::UpperChest),
+                custom_name: None,
+                mounting_orientation: [0.0, 0.0, 0.0, 1.0],
+                mounting_reset_orientation: None,
+                mag_enabled: None,
+                bone_offsets: BTreeMap::new(),
+            },
+        );
+        imp_devices.dongles.insert(
+            "dongle-1".to_owned(),
+            DongleConfig { custom_name: None },
+        );
+        base_devices.merge_from(&imp_devices);
+        assert_eq!(base_devices.allowed_udp_devices.len(), 2);
+        let merged_t = base_devices.tracker_by_key("hid:112233445566").unwrap();
+        assert_eq!(merged_t.body_part, Some(Bone::UpperChest));
+        assert_eq!(merged_t.custom_name.as_deref(), Some("My Hip"));
+        assert_eq!(
+            merged_t.mounting_reset_orientation,
+            Some([0.0, 0.0, 0.0, 1.0])
+        );
+        assert_eq!(merged_t.bone_offsets.get(&Bone::Hip), Some(&[0.01, 0.02, 0.03]));
+        assert_eq!(
+            base_devices.dongles["dongle-1"].custom_name.as_deref(),
+            Some("Existing Dongle")
+        );
+    }
+}

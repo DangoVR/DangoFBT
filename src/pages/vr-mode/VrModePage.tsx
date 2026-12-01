@@ -129,7 +129,7 @@ export function VrModePage(props: VrModePageProps) {
             onPress={pressRecord}
           />
         </View>
-        <If when={!pathDialog() && error()}>
+        <If when={!pathDialog() && (error() ?? props.store.bvhError?.() ?? null)}>
           {(message) => <Text class="text-destructive">{message()}</Text>}
         </If>
       </Scroll>

@@ -18,9 +18,9 @@ use slimevr_domain::{
 };
 use slimevr_engine::{
     Admission, AdmissionRing, AsyncOutcome, BridgeTopologyLog, CalibrationStatusSnapshot,
-    ChecklistSnapshot, EngineEffect, EngineSink, HostChecklistFacts, OverviewCadence,
-    OverviewCoalescer, OverviewDelta, PosePool, PoseReader, SealedAdvance, TopologyCursor,
-    TopologyRead, TrackingCore, WorldInput,
+    ChecklistSnapshot, EngineEffect, EngineSink, HostChecklistFacts, ImportedConfigPayload,
+    OverviewCadence, OverviewCoalescer, OverviewDelta, PosePool, PoseReader, ProfileEditOp,
+    SealedAdvance, TopologyCursor, TopologyRead, TrackingCore, WorldInput,
 };
 use slimevr_protocol::osc::vrchat;
 use slimevr_protocol::vmc::VrmOffsets;
@@ -31,8 +31,9 @@ use slimevr_state::{
     PersistentSnapshot, ResetFeedbackKind, SettingsProfile, TrackerSummary, UserProfile,
 };
 
+use crate::bridges::BvhRecordingStatus;
 use crate::firmware_manager::{
-    FirmwareJobSnapshot, FirmwareManager, FirmwareOtaTarget, FirmwareTargetInfo,
+    FirmwareJobSnapshot, FirmwareManager, FirmwareOtaTarget, FirmwareTargetInfo, OtaDeviceObserver,
 };
 use crate::server_logs::{LogEntry, LogLevel, ServerLogBuffer};
 use crate::vrc_warnings::{VrcWarningReport, evaluate_vrc_warnings, read_system_vrc_config};
@@ -148,6 +149,14 @@ struct EngineShared {
     vrc_osc: bridges::VrchatOscSharedState,
     vmc: bridges::VmcSharedState,
     firmware: FirmwareManager,
+    bvh_status: Arc<Mutex<BvhRecordingStatus>>,
+}
+
+#[derive(Debug, Clone)]
+struct UdpPeerState {
+    ip: IpAddr,
+    handshake_seq: u64,
+    last_seen: Instant,
 }
 
 #[derive(Debug)]
@@ -155,13 +164,14 @@ pub(super) struct Control {
     epoch: Instant,
     stopping: AtomicBool,
     bind_loopback_only: bool,
-    ui_fast_overview: AtomicBool,
+    ui_fast_overview: AtomicUsize,
     fast_subscribers: AtomicUsize,
     next_session: AtomicU64,
+    persisted_gen: AtomicU64,
     logs: Arc<ServerLogBuffer>,
     admission: Mutex<AdmissionState>,
     wifi_access: Mutex<WifiAccess>,
-    udp_peers: Mutex<BTreeMap<Box<str>, IpAddr>>,
+    udp_peers: Mutex<BTreeMap<Box<str>, UdpPeerState>>,
     pending_wifi: Mutex<BTreeMap<Box<str>, PendingWifiDevice>>,
     ready: Condvar,
     capacity: Condvar,
@@ -235,8 +245,25 @@ impl Control {
     }
 
     pub(super) fn is_fast_overview(&self) -> bool {
-        self.ui_fast_overview.load(Ordering::Relaxed)
+        self.ui_fast_overview.load(Ordering::Relaxed) > 0
             || self.fast_subscribers.load(Ordering::Relaxed) > 0
+    }
+
+    pub(super) fn persisted_gen(&self) -> u64 {
+        self.persisted_gen.load(Ordering::Acquire)
+    }
+
+    pub(super) fn with_wifi_devices<R>(
+        &self,
+        f: impl FnOnce(&slimevr_state::DevicesConfig, bool, u64) -> R,
+    ) -> R {
+        let guard = self.wifi_access.lock().expect("Wi-Fi access lock poisoned");
+        let persisted_gen = self.persisted_gen.load(Ordering::Acquire);
+        f(
+            guard.persisted.devices(),
+            guard.persisted.settings().global_mag_enabled(),
+            persisted_gen,
+        )
     }
 
     pub(super) fn logs(&self) -> &Arc<ServerLogBuffer> {
@@ -260,25 +287,32 @@ impl Control {
             .trackers_over_hid()
     }
 
-    pub(super) fn desired_udp_mag_enabled(&self, device_id: &str, sensor: u8) -> bool {
-        let hw_id = HardwareTrackerId::Udp {
-            device_mac_or_host: device_id.into(),
-            sensor_index: sensor,
-        };
-        let guard = self.wifi_access.lock().expect("Wi-Fi access lock poisoned");
-        guard
-            .persisted
-            .devices()
-            .tracker(&hw_id)
-            .and_then(|tracker| tracker.mag_enabled)
-            .unwrap_or_else(|| guard.persisted.settings().global_mag_enabled())
+    pub(super) fn record_udp_peer_handshake(&self, id: &str, ip: IpAddr) {
+        let now = Instant::now();
+        let mut peers = self.udp_peers.lock().expect("UDP peer map poisoned");
+        if let Some(state) = peers.get_mut(id) {
+            state.ip = ip;
+            state.handshake_seq = state.handshake_seq.saturating_add(1);
+            state.last_seen = now;
+        } else {
+            peers.insert(
+                id.into(),
+                UdpPeerState {
+                    ip,
+                    handshake_seq: 1,
+                    last_seen: now,
+                },
+            );
+        }
     }
 
-    pub(super) fn record_udp_peer(&self, id: &str, ip: IpAddr) {
-        self.udp_peers
-            .lock()
-            .expect("UDP peer map poisoned")
-            .insert(id.into(), ip);
+    pub(super) fn touch_udp_peer(&self, id: &str, ip: IpAddr) {
+        let now = Instant::now();
+        let mut peers = self.udp_peers.lock().expect("UDP peer map poisoned");
+        if let Some(state) = peers.get_mut(id) {
+            state.ip = ip;
+            state.last_seen = now;
+        }
     }
 
     pub(super) fn remove_udp_peer(&self, id: &str) {
@@ -340,6 +374,17 @@ impl Control {
                 .expect("stop lock poisoned");
         }
         true
+    }
+
+    fn try_admit_control(&self, input: WorldInput) {
+        let mut state = self.admission.lock().expect("admission lock poisoned");
+        if !state.solver_running || self.is_stopping() {
+            return;
+        }
+        if let Ok(Admission::Accepted(stamp)) = state.ring.admit(self.now(), input) {
+            state.accepted(stamp.at);
+            self.ready.notify_one();
+        }
     }
 
     fn admit(&self, mut input: WorldInput, completing_save: bool) -> Result<(), IngressError> {
@@ -405,14 +450,14 @@ impl EngineHandle {
         self.overview()
     }
 
-    /// Enables or disables 90 Hz UI fast-overview projection on the solver thread.
-    pub fn set_ui_fast_overview(&self, enabled: bool) {
+    /// Acquires one fast-overview projection lease for the UI.
+    pub fn acquire_ui_fast_overview(&self) {
         let prev = self
             .inner
             .control
             .ui_fast_overview
-            .swap(enabled, Ordering::Relaxed);
-        if enabled && !prev {
+            .fetch_add(1, Ordering::Relaxed);
+        if prev == 0 {
             let _guard = self
                 .inner
                 .control
@@ -421,6 +466,15 @@ impl EngineHandle {
                 .expect("admission lock poisoned");
             self.inner.control.ready.notify_one();
         }
+    }
+
+    /// Releases one fast-overview projection lease acquired with [`Self::acquire_ui_fast_overview`].
+    pub fn release_ui_fast_overview(&self) {
+        let _ = self.inner.control.ui_fast_overview.try_update(
+            Ordering::Relaxed,
+            Ordering::Relaxed,
+            |count| Some(count.saturating_sub(1)),
+        );
     }
 
     /// Returns the latest rich checklist evaluation details.
@@ -887,7 +941,52 @@ impl EngineHandle {
             .udp_peers
             .lock()
             .expect("UDP peer map poisoned")
+            .iter()
+            .map(|(id, state)| (id.clone(), state.ip))
+            .collect()
+    }
+
+    /// Returns the current BVH recording status and any open/write/overflow error.
+    #[must_use]
+    pub fn bvh_status(&self) -> BvhRecordingStatus {
+        self.inner
+            .bvh_status
+            .lock()
+            .expect("BVH status lock poisoned")
             .clone()
+    }
+
+    /// Atomically applies an imported configuration bundle to the running engine and disk store.
+    pub fn import_config(&self, payload: ImportedConfigPayload) -> HostResult<()> {
+        let control = &self.inner.control;
+        let mut state = control.admission.lock().expect("admission lock poisoned");
+        if !state.solver_running || control.is_stopping() {
+            return Err(CommandError::ShuttingDown.into());
+        }
+        let ticket_id = state.next_ticket;
+        let input = WorldInput::ImportConfig {
+            ticket_id,
+            payload: Box::new(payload),
+        };
+        let Ok(Admission::Accepted(stamp)) = state.ring.admit(control.now(), input) else {
+            return Err(CommandError::Busy.into());
+        };
+        let (sender, reply) = mpsc::channel();
+        self.inner
+            .tickets
+            .lock()
+            .expect("ticket lock poisoned")
+            .insert(ticket_id, sender);
+        state.next_ticket = ticket_id
+            .checked_add(1)
+            .expect("command ticket IDs exhausted");
+        state.accepted(stamp.at);
+        control.ready.notify_one();
+        drop(state);
+        CommandTicket { reply }
+            .wait_blocking()
+            .map(|_| ())
+            .map_err(Into::into)
     }
 
     /// Returns this host's primary non-loopback LAN IPv4 address when discoverable without sending traffic.
@@ -948,14 +1047,29 @@ impl EngineHandle {
         artifact_id: &str,
         version: String,
     ) -> Result<Vec<FirmwareJobSnapshot>, String> {
-        self.inner
-            .firmware
-            .enqueue_ota(targets, artifact_id, version, &self.inner.logs)
+        let overview = self.overview_snapshot();
+        let observer = Arc::new(HostOtaObserver {
+            shared: Arc::clone(&self.inner),
+        });
+        self.inner.firmware.enqueue_ota(
+            targets,
+            artifact_id,
+            version,
+            &overview,
+            &self.inner.logs,
+            observer,
+        )
     }
 
     /// Retries a failed OTA upload job.
     pub fn retry_firmware_job(&self, job_id: &str) -> Result<Vec<FirmwareJobSnapshot>, String> {
-        self.inner.firmware.retry(job_id, &self.inner.logs)
+        let overview = self.overview_snapshot();
+        let observer = Arc::new(HostOtaObserver {
+            shared: Arc::clone(&self.inner),
+        });
+        self.inner
+            .firmware
+            .retry(job_id, &overview, &self.inner.logs, observer)
     }
 
     /// Returns the active configuration directory.
@@ -1361,9 +1475,10 @@ impl RunningServer {
             epoch: Instant::now(),
             stopping: AtomicBool::new(false),
             bind_loopback_only,
-            ui_fast_overview: AtomicBool::new(false),
+            ui_fast_overview: AtomicUsize::new(0),
             fast_subscribers: AtomicUsize::new(0),
             next_session: AtomicU64::new(1),
+            persisted_gen: AtomicU64::new(1),
             logs: Arc::clone(&logs),
             admission: Mutex::new(AdmissionState {
                 ring: AdmissionRing::new(ADMISSION_CAPACITY, CONTROL_RESERVE),
@@ -1406,6 +1521,7 @@ impl RunningServer {
                 vrc_osc: bridges::VrchatOscSharedState::default(),
                 vmc: bridges::VmcSharedState::default(),
                 firmware: FirmwareManager::default(),
+                bvh_status: Arc::new(Mutex::new(BvhRecordingStatus::default())),
             }),
         };
         let enable_hid = cfg!(feature = "hid") && options.enable_hid;
@@ -1419,7 +1535,21 @@ impl RunningServer {
         let (saves, jobs) = mpsc::channel();
         let (forget_wifi, forgotten_devices) = mpsc::channel();
         let (bridge_changed, bridge_changes) = mpsc::sync_channel(1);
-        let (bvh, recorder) = bridges::recording_queue(Arc::clone(&logs));
+        let bvh_control = Arc::clone(&control);
+        let on_bvh_stopped: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
+            let _ = bvh_control.admit(
+                WorldInput::Command {
+                    ticket_id: NonZeroU64::MAX,
+                    command: Command::StopBvhRecording,
+                },
+                false,
+            );
+        });
+        let (bvh, recorder) = bridges::recording_queue(
+            Arc::clone(&logs),
+            Arc::clone(&server.handle.inner.bvh_status),
+            on_bvh_stopped,
+        );
         let solver = SolverSink {
             inner: Arc::clone(&server.handle.inner),
             pose,
@@ -1427,13 +1557,14 @@ impl RunningServer {
             forget_wifi,
             bridge_changed,
             bvh,
+            bvh_start_failed: false,
         };
         let save_control = Arc::clone(&control);
         server.spawn("slimevr-config", move || {
             run_saver(store, jobs, save_control)
         })?;
-        server.spawn("slimevr-bvh", move || recorder.run().map_err(Into::into))?;
         server.spawn("slimevr-solver", move || run_solver(core, solver))?;
+        server.spawn("slimevr-bvh", move || recorder.run().map_err(Into::into))?;
         let udp_ingress = server.mint_ingress(TransportOrigin::Udp);
         let udp_control = Arc::clone(&control);
         server.spawn("slimevr-udp", move || {
@@ -1902,13 +2033,55 @@ fn load_profiles<T, E>(
     Ok(())
 }
 
+struct HostOtaObserver {
+    shared: Arc<EngineShared>,
+}
+
+impl OtaDeviceObserver for HostOtaObserver {
+    fn peer_handshake_seq(&self, device_id: &str) -> Option<u64> {
+        let peers = self
+            .shared
+            .control
+            .udp_peers
+            .lock()
+            .expect("UDP peer map poisoned");
+        peers
+            .get(device_id)
+            .or_else(|| {
+                peers
+                    .iter()
+                    .find(|(key, _)| key.eq_ignore_ascii_case(device_id))
+                    .map(|(_, state)| state)
+            })
+            .map(|state| state.handshake_seq)
+    }
+
+    fn device_online(&self, device_id: &str) -> bool {
+        let overview = self.shared.overview.lock().expect("overview lock poisoned");
+        overview.1.trackers.iter().any(|row| {
+            row.status.is_present()
+                && matches!(
+                    &row.identity,
+                    TrackerIdentity::Persistent(HardwareTrackerId::Udp {
+                        device_mac_or_host,
+                        ..
+                    }) if device_mac_or_host.eq_ignore_ascii_case(device_id)
+                )
+        })
+    }
+}
+
 enum SaveJob {
     Snapshot(PersistentSnapshot),
     EditProfile {
         ticket_id: NonZeroU64,
-        user: bool,
-        create: bool,
-        name: Arc<str>,
+        op: ProfileEditOp,
+    },
+    ImportConfig {
+        ticket_id: NonZeroU64,
+        snapshot: Box<PersistentSnapshot>,
+        extra_settings_profiles: BTreeMap<String, SettingsProfile>,
+        extra_user_profiles: BTreeMap<String, UserProfile>,
     },
 }
 
@@ -1919,6 +2092,7 @@ struct SolverSink {
     forget_wifi: Sender<Box<str>>,
     bridge_changed: SyncSender<()>,
     bvh: bridges::RecordingSink,
+    bvh_start_failed: bool,
 }
 
 impl EngineSink for SolverSink {
@@ -1932,7 +2106,13 @@ impl EngineSink for SolverSink {
 
     fn on_effect(&mut self, effect: EngineEffect) {
         match effect {
-            EngineEffect::CommandReply { ticket_id, result } => {
+            EngineEffect::CommandReply {
+                ticket_id,
+                mut result,
+            } => {
+                if std::mem::take(&mut self.bvh_start_failed) {
+                    result = Err(CommandError::Precondition("failed to open BVH output file"));
+                }
                 if let Some(sender) = self
                     .inner
                     .tickets
@@ -1952,6 +2132,10 @@ impl EngineSink for SolverSink {
                         .lock()
                         .expect("Wi-Fi access lock poisoned");
                     access.persisted = snapshot.clone();
+                    self.inner
+                        .control
+                        .persisted_gen
+                        .fetch_add(1, Ordering::Release);
                     let now = Instant::now();
                     self.inner
                         .control
@@ -1965,17 +2149,51 @@ impl EngineSink for SolverSink {
                     let _ = saves.send(SaveJob::Snapshot(snapshot));
                 }
             }
-            EngineEffect::EditProfile {
+            EngineEffect::EditProfile { ticket_id, op } => {
+                let job = SaveJob::EditProfile { ticket_id, op };
+                if !self
+                    .saves
+                    .as_ref()
+                    .is_some_and(|saves| saves.send(job).is_ok())
+                {
+                    self.on_effect(EngineEffect::CommandReply {
+                        ticket_id,
+                        result: Err(CommandError::ShuttingDown),
+                    });
+                }
+            }
+            EngineEffect::ImportConfig {
                 ticket_id,
-                user,
-                create,
-                name,
+                snapshot,
+                extra_settings_profiles,
+                extra_user_profiles,
             } => {
-                let job = SaveJob::EditProfile {
+                {
+                    let mut access = self
+                        .inner
+                        .control
+                        .wifi_access
+                        .lock()
+                        .expect("Wi-Fi access lock poisoned");
+                    access.persisted = (*snapshot).clone();
+                    self.inner
+                        .control
+                        .persisted_gen
+                        .fetch_add(1, Ordering::Release);
+                    let now = Instant::now();
+                    self.inner
+                        .control
+                        .pending_wifi
+                        .lock()
+                        .expect("pending Wi-Fi lock poisoned")
+                        .retain(|id, _| !access.allows(id, now));
+                }
+                let _ = self.bridge_changed.try_send(());
+                let job = SaveJob::ImportConfig {
                     ticket_id,
-                    user,
-                    create,
-                    name,
+                    snapshot,
+                    extra_settings_profiles,
+                    extra_user_profiles,
                 };
                 if !self
                     .saves
@@ -2005,7 +2223,16 @@ impl EngineSink for SolverSink {
                 .expect("topology lock poisoned")
                 .publish(topology),
             EngineEffect::BvhRecordingStarted { path, proportions } => {
-                self.bvh.start(path, proportions)
+                if let Err(err) = self.bvh.start(path, proportions) {
+                    self.inner
+                        .logs
+                        .error("bvh", format!("Failed to start BVH recording: {err}"));
+                    self.bvh_start_failed = true;
+                    self.inner.control.try_admit_control(WorldInput::Command {
+                        ticket_id: NonZeroU64::MAX,
+                        command: Command::StopBvhRecording,
+                    });
+                }
             }
             EngineEffect::BvhRecordingStopped => self.bvh.stop(),
             _ => {}
@@ -2040,11 +2267,9 @@ fn log_overview_lifecycle(
     last_user_profile: &mut Box<str>,
     snapshot: &OverviewSnapshot,
 ) {
-    let current_keys: Vec<TrackerKey> = snapshot.trackers.iter().map(|t| t.key).collect();
-    prev_trackers.retain(|k, _| current_keys.contains(k));
+    prev_trackers.retain(|k, _| snapshot.trackers.iter().any(|r| r.key == *k));
     for row in &snapshot.trackers {
         let old = prev_trackers.insert(row.key, row.status);
-        let label = format_tracker_label(row);
         match (old, row.status) {
             (
                 None
@@ -2056,17 +2281,21 @@ fn log_overview_lifecycle(
                 ),
                 TrackerStatus::Active(ActiveStatus::Ok),
             ) => {
+                let label = format_tracker_label(row);
                 logs.info("tracker", format!("Tracker {label} active"));
             }
             (Some(old_status), TrackerStatus::Active(ActiveStatus::TimedOut))
                 if old_status != TrackerStatus::Active(ActiveStatus::TimedOut) =>
             {
+                let label = format_tracker_label(row);
                 logs.warn("tracker", format!("Tracker {label} timed out"));
             }
             (Some(TrackerStatus::Active(_)), TrackerStatus::Disconnected) => {
+                let label = format_tracker_label(row);
                 logs.info("tracker", format!("Tracker {label} disconnected"));
             }
             (Some(old_status), TrackerStatus::Error) if old_status != TrackerStatus::Error => {
+                let label = format_tracker_label(row);
                 logs.warn("tracker", format!("Tracker {label} entered error state"));
             }
             _ => {}
@@ -2110,6 +2339,7 @@ fn run_solver(mut core: TrackingCore, mut sink: SolverSink) -> HostResult<()> {
     let mut overview_due = MonoTime::ZERO;
     let mut overview_revision = core.overview_revision();
     let mut last_urgent_revision = core.urgent_overview_revision();
+    let mut last_cal_rev = core.calibration_status_revision();
     let (mut prev_trackers, mut last_reset_seq, mut last_settings_profile, mut last_user_profile) = {
         let initial = inner.overview.lock().expect("overview lock poisoned");
         let trackers = initial
@@ -2158,8 +2388,10 @@ fn run_solver(mut core: TrackingCore, mut sink: SolverSink) -> HostResult<()> {
             },
             &mut sink,
         );
-        let calibration = core.calibration_status();
-        {
+        let cal_rev = core.calibration_status_revision();
+        if cal_rev != last_cal_rev {
+            last_cal_rev = cal_rev;
+            let calibration = core.calibration_status();
             let mut slot = inner
                 .calibration_status
                 .lock()
@@ -2260,38 +2492,140 @@ fn run_saver(store: ConfigStore, jobs: Receiver<SaveJob>, control: Arc<Control>)
                     ok,
                 }
             }
-            SaveJob::EditProfile {
-                ticket_id,
-                user,
-                create,
-                name,
-            } => {
-                let kind = if user { "user" } else { "settings" };
-                let result = match (user, create) {
-                    (true, true) => store.create_user_profile(&name),
-                    (false, true) => store.create_settings_profile(&name),
-                    (true, false) => store.delete_user_profile(&name),
-                    (false, false) => store.delete_settings_profile(&name),
+            SaveJob::EditProfile { ticket_id, op } => {
+                let (kind, action, past_action, name, result) = match &op {
+                    ProfileEditOp::CreateSettings(name) => (
+                        "settings",
+                        "create",
+                        "Created",
+                        name.as_ref(),
+                        store.create_settings_profile(name),
+                    ),
+                    ProfileEditOp::CreateUser(name) => (
+                        "user",
+                        "create",
+                        "Created",
+                        name.as_ref(),
+                        store.create_user_profile(name),
+                    ),
+                    ProfileEditOp::DeleteSettings(name) => (
+                        "settings",
+                        "delete",
+                        "Deleted",
+                        name.as_ref(),
+                        store.delete_settings_profile(name),
+                    ),
+                    ProfileEditOp::DeleteUser(name) => (
+                        "user",
+                        "delete",
+                        "Deleted",
+                        name.as_ref(),
+                        store.delete_user_profile(name),
+                    ),
+                    ProfileEditOp::DuplicateSettings { name, profile } => (
+                        "settings",
+                        "duplicate",
+                        "Duplicated",
+                        name.as_ref(),
+                        store.duplicate_settings_profile(name, profile),
+                    ),
+                    ProfileEditOp::DuplicateUser { name, profile } => (
+                        "user",
+                        "duplicate",
+                        "Duplicated",
+                        name.as_ref(),
+                        store.duplicate_user_profile(name, profile),
+                    ),
+                    ProfileEditOp::RenameSettings {
+                        old_name,
+                        new_name,
+                        active_global,
+                        active_profile,
+                    } => (
+                        "settings",
+                        "rename",
+                        "Renamed",
+                        new_name.as_ref(),
+                        store.rename_settings_profile(
+                            old_name,
+                            new_name,
+                            active_global.as_ref(),
+                            active_profile.as_deref(),
+                        ),
+                    ),
+                    ProfileEditOp::RenameUser {
+                        old_name,
+                        new_name,
+                        active_global,
+                        active_profile,
+                    } => (
+                        "user",
+                        "rename",
+                        "Renamed",
+                        new_name.as_ref(),
+                        store.rename_user_profile(
+                            old_name,
+                            new_name,
+                            active_global.as_ref(),
+                            active_profile.as_deref(),
+                        ),
+                    ),
                 };
                 match &result {
                     Ok(()) => {
-                        let action = if create { "Created" } else { "Deleted" };
                         control
                             .logs()
-                            .info("config", format!("{action} {kind} profile '{name}'"));
+                            .info("config", format!("{past_action} {kind} profile '{name}'"));
                     }
                     Err(err) => {
-                        let action = if create { "create" } else { "delete" };
                         control.logs().warn(
                             "config",
                             format!("Failed to {action} {kind} profile '{name}': {err}"),
                         );
                     }
                 }
-                AsyncOutcome::ProfileEdited {
-                    ticket_id,
-                    ok: result.is_ok(),
+                let _ = control.admit(
+                    WorldInput::AsyncCompleted(AsyncOutcome::ProfileEdited {
+                        ticket_id,
+                        ok: result.is_ok(),
+                    }),
+                    true,
+                );
+                continue;
+            }
+            SaveJob::ImportConfig {
+                ticket_id,
+                snapshot,
+                extra_settings_profiles,
+                extra_user_profiles,
+            } => {
+                let mut import_result = Ok(());
+                for (name, profile) in extra_settings_profiles {
+                    if let Err(err) = store.save_settings_profile(&name, &profile) {
+                        import_result = Err(err);
+                        break;
+                    }
                 }
+                if import_result.is_ok() {
+                    for (name, profile) in extra_user_profiles {
+                        if let Err(err) = store.save_user_profile(&name, &profile) {
+                            import_result = Err(err);
+                            break;
+                        }
+                    }
+                }
+                if import_result.is_ok() {
+                    import_result = store.save(&snapshot);
+                }
+                let ok = import_result.is_ok();
+                if let Err(failure) = import_result {
+                    control
+                        .logs()
+                        .error("config", format!("Failed to persist imported configuration: {failure}"));
+                    error.get_or_insert(failure);
+                }
+                let _ = control.admit(WorldInput::ConfigImported { ticket_id, ok }, true);
+                continue;
             }
         };
         let _ = control.admit(WorldInput::AsyncCompleted(outcome), true);

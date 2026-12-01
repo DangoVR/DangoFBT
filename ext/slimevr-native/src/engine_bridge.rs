@@ -202,6 +202,25 @@ struct Subscriber {
 struct Subscribers {
     next_id: u64,
     entries: BTreeMap<u64, Subscriber>,
+    engine: Option<EngineHandle>,
+    desired_fast: bool,
+    fast_acquired: bool,
+}
+
+impl Subscribers {
+    fn sync_fast_overview(&mut self) {
+        let should_be_fast = self.desired_fast && !self.entries.is_empty();
+        if should_be_fast != self.fast_acquired {
+            if let Some(engine) = &self.engine {
+                if should_be_fast {
+                    engine.acquire_ui_fast_overview();
+                } else {
+                    engine.release_ui_fast_overview();
+                }
+            }
+            self.fast_acquired = should_be_fast;
+        }
+    }
 }
 
 /// Stops a subscription when called explicitly or when its owning scope is dropped.
@@ -219,11 +238,14 @@ impl SubscriptionToken {
             return;
         };
         // Drop the callback outside the lock: its captures may own other subscriptions.
-        let subscriber = subscribers
-            .lock()
-            .expect("overview subscription registry poisoned")
-            .entries
-            .remove(&self.id);
+        let subscriber = {
+            let mut guard = subscribers
+                .lock()
+                .expect("overview subscription registry poisoned");
+            let removed = guard.entries.remove(&self.id);
+            guard.sync_fast_overview();
+            removed
+        };
         if let Some(subscriber) = subscriber {
             subscriber.listener.stopped.store(true, Ordering::Release);
         }
@@ -290,9 +312,16 @@ impl EngineBridge {
     }
 
     fn with_source(source: Source) -> Self {
+        let engine = match &source {
+            Source::Live(engine) => Some(engine.clone()),
+            Source::Offline(_) => None,
+        };
         Self {
             source,
-            subscribers: Arc::default(),
+            subscribers: Arc::new(Mutex::new(Subscribers {
+                engine,
+                ..Subscribers::default()
+            })),
             rate: OverviewRate::default(),
             last_polled: None,
             previous: None,
@@ -313,9 +342,12 @@ impl EngineBridge {
     /// Sets the delivery cadence without resetting a subscriber's mirror.
     pub fn set_rate(&mut self, rate: OverviewRate) {
         self.rate = rate;
-        if let Source::Live(engine) = &self.source {
-            engine.set_ui_fast_overview(rate == OverviewRate::Fast);
-        }
+        let mut subscribers = self
+            .subscribers
+            .lock()
+            .expect("overview subscription registry poisoned");
+        subscribers.desired_fast = rate == OverviewRate::Fast;
+        subscribers.sync_fast_overview();
     }
 
     /// Returns the configured delivery rate.
@@ -345,6 +377,7 @@ impl EngineBridge {
                 needs_initial: true,
             },
         );
+        subscribers.sync_fast_overview();
         SubscriptionToken {
             id,
             subscribers: Arc::downgrade(&self.subscribers),
@@ -537,6 +570,17 @@ impl EngineBridge {
         mode: OfficialImportMode,
     ) -> Result<OfficialImportResult, String> {
         import_official_config_from_str(file_name, raw, store, self.engine(), mode)
+    }
+}
+
+impl Drop for EngineBridge {
+    fn drop(&mut self) {
+        let mut subscribers = self
+            .subscribers
+            .lock()
+            .expect("overview subscription registry poisoned");
+        subscribers.desired_fast = false;
+        subscribers.sync_fast_overview();
     }
 }
 

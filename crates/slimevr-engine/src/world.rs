@@ -12,8 +12,8 @@ use std::time::Duration;
 use slimevr_domain::{
     ActiveStatus, BONE_COUNT, Bone, BoneSpace, CaptureTime, ChannelIndex, DongleId, IngressEvent,
     LiveChannel, MonoTime, Point, PoseTime, ProfileEpoch, RawRotation, RawSample, Revision,
-    Rotation, SensorSpace, SessionId, TrackerHardwareMeta, TrackerIdentity, TrackerKey,
-    TrackerStatus, TransportOrigin, Vector, WorldSpace,
+    Rotation, SensorSpace, SessionId, StayAlignedPreset, TrackerHardwareMeta, TrackerIdentity,
+    TrackerKey, TrackerStatus, TransportOrigin, Vector, WorldSpace,
 };
 use slimevr_solver::{
     HeightCalibration, HeightObservation, RelaxedPoses, ResetTracker, ResetsManager,
@@ -67,6 +67,7 @@ struct TrackerInput {
     yaw_rate: f32,
     tps: PacketRate,
     packet_loss: PacketLossHistory,
+    last_raw_rotation_xyzw: Option<[f32; 4]>,
 }
 
 impl TrackerInput {
@@ -103,6 +104,7 @@ impl TrackerInput {
                 count: 0,
             },
             packet_loss: PacketLossHistory::default(),
+            last_raw_rotation_xyzw: None,
         }
     }
 
@@ -370,6 +372,9 @@ pub(crate) struct World {
     relaxed: RelaxedPoses,
     relaxed_recording: Option<relaxed_pose::Recording>,
     tap_detector: tap_detection::TapDetector,
+    cached_posture: Option<StayAlignedPreset>,
+    posture_dirty: bool,
+    calibration_status_rev: u64,
 }
 
 impl World {
@@ -431,6 +436,9 @@ impl World {
             relaxed: relaxed_pose::configured(snapshot.user()),
             relaxed_recording: None,
             tap_detector: tap_detection::TapDetector::default(),
+            cached_posture: None,
+            posture_dirty: false,
+            calibration_status_rev: 0,
         }
     }
 
@@ -455,6 +463,9 @@ impl World {
     pub(crate) const fn topology(&self) -> &BridgeTopologyLog {
         &self.topology
     }
+    pub(crate) const fn calibration_status_revision(&self) -> u64 {
+        self.calibration_status_rev
+    }
 
     pub(crate) fn skeleton_proportions(&self) -> slimevr_domain::SkeletonProportions {
         self.user.skeleton_proportions()
@@ -473,13 +484,36 @@ impl World {
                 self.command(at, *ticket_id, command, solver, sink)
             }
             WorldInput::AsyncCompleted(outcome) => self.async_completed(outcome, sink),
+            WorldInput::ImportConfig { ticket_id, payload } => {
+                self.handle_import_config(at, *ticket_id, payload, solver, sink);
+            }
+            WorldInput::ConfigImported { ticket_id, ok } => {
+                self.handle_config_imported(*ticket_id, *ok, sink);
+            }
         }
     }
 
     fn changed(&mut self) -> Revision {
         self.overview_revision.0 += 1;
         self.urgent_overview_revision = self.overview_revision;
+        self.bump_calibration_status();
         self.overview_revision
+    }
+
+    pub(super) fn bump_calibration_status(&mut self) {
+        self.calibration_status_rev = self.calibration_status_rev.wrapping_add(1);
+    }
+
+    pub(super) fn refresh_posture(&mut self) {
+        if !self.posture_dirty {
+            return;
+        }
+        let next = self.detect_stay_aligned_posture();
+        self.posture_dirty = false;
+        if self.cached_posture != next {
+            self.cached_posture = next;
+            self.bump_calibration_status();
+        }
     }
 
     pub(super) fn record_reset_feedback(&mut self, kind: ResetFeedbackKind) {
@@ -690,6 +724,7 @@ impl World {
                     self.sync_status(key, solver);
                     let bone = self.trackers.get(key).and_then(|row| row.assigned_bone);
                     let config = self.settings.tracker_action_config();
+                    let prev_tap = self.tap_detector.last_setup_tap();
                     self.tap_detector.on_button(
                         key,
                         captured_at.0,
@@ -697,6 +732,9 @@ impl World {
                         config,
                         self.tracked_physical_bones,
                     );
+                    if self.tap_detector.last_setup_tap() != prev_tap {
+                        self.bump_calibration_status();
+                    }
                 }
             }
             IngressEvent::ContinuityGap {
@@ -1079,17 +1117,29 @@ impl World {
             self.inputs.get(&key)
         });
         let bit = 1 << bone.index();
+        let prev_physical = self.tracked_physical_bones;
         if input.is_some_and(|input| !is_output_transport(input.origin)) {
             self.tracked_physical_bones |= bit;
         } else {
             self.tracked_physical_bones &= !bit;
         }
+        let mut cal_changed = self.tracked_physical_bones != prev_physical;
         if input.is_some_and(|input| input.raw.is_some() || input.position.is_some()) {
             self.active_inputs |= bit;
         } else {
             self.active_inputs &= !bit;
         }
-        self.orientations[bone.index()] = input.and_then(|input| input.calibrated);
+        let next_orientation = input.and_then(|input| input.calibrated);
+        let prev_orientation = self.orientations[bone.index()];
+        if prev_orientation != next_orientation {
+            self.orientations[bone.index()] = next_orientation;
+            if relaxed_pose::is_posture_bone(bone) {
+                self.posture_dirty = true;
+                if prev_orientation.is_some() != next_orientation.is_some() {
+                    cal_changed = true;
+                }
+            }
+        }
         if self.accepts_bone(bone) {
             solver.clear_input(bone);
             if let Some(input) = input {
@@ -1100,6 +1150,9 @@ impl World {
                     solver.set_position_at(bone, at, position);
                 }
             }
+        }
+        if cal_changed {
+            self.bump_calibration_status();
         }
     }
 
@@ -1196,6 +1249,7 @@ impl World {
         let status = tracker.status();
         let calibrated = tracker.calibrated;
         let resolved_position = tracker.position;
+        let prev_raw_xyzw = tracker.last_raw_rotation_xyzw;
         let raw_orientation = sample.rotation.map(|raw| raw.attitude().into_space());
         let display_orientation = raw_orientation.map(|raw_orientation| {
             if bone.is_some() {
@@ -1204,9 +1258,10 @@ impl World {
                 raw_orientation
             }
         });
-        let rotation_deg = display_orientation.and_then(orientation_to_deg);
-        let raw_rotation_deg = raw_orientation.and_then(orientation_to_deg);
         let rotation_xyzw = display_orientation
+            .map(Rotation::xyzw)
+            .filter(|q| q.iter().all(|v| v.is_finite()));
+        let raw_rotation_xyzw = raw_orientation
             .map(Rotation::xyzw)
             .filter(|q| q.iter().all(|v| v.is_finite()));
         let accel_mps2 = sample
@@ -1232,8 +1287,42 @@ impl World {
         let acceleration = bone
             .and(sample.accel_mps2)
             .map(|value| tracker.world_acceleration(value, self.stay_aligned_enabled));
+        let (prev_rotation_xyzw, prev_rotation_deg, prev_raw_rotation_deg) = {
+            let row = self.trackers.get(key).expect("registered sample tracker");
+            (row.rotation_xyzw, row.rotation_deg, row.raw_rotation_deg)
+        };
+        let display_moved = prev_rotation_deg.is_none()
+            || quat_moved_past_euler_deadband(prev_rotation_xyzw, rotation_xyzw);
+        let raw_moved = prev_raw_rotation_deg.is_none()
+            || quat_moved_past_euler_deadband(prev_raw_xyzw, raw_rotation_xyzw);
+        let (rotation_deg, raw_rotation_deg) = match (display_orientation, raw_orientation) {
+            (Some(disp), Some(_)) if rotation_xyzw == raw_rotation_xyzw => {
+                if display_moved || raw_moved {
+                    let deg = orientation_to_deg(disp);
+                    (
+                        display_moved.then_some(deg).flatten(),
+                        raw_moved.then_some(deg).flatten(),
+                    )
+                } else {
+                    (None, None)
+                }
+            }
+            _ => (
+                if display_moved {
+                    display_orientation.and_then(orientation_to_deg)
+                } else {
+                    None
+                },
+                if raw_moved {
+                    raw_orientation.and_then(orientation_to_deg)
+                } else {
+                    None
+                },
+            ),
+        };
         if let Some(raw_accel) = accel_mps2 {
             let config = self.settings.tracker_action_config();
+            let prev_tap = self.tap_detector.last_setup_tap();
             self.tap_detector.on_accel(
                 tap_detection::TapContext {
                     key,
@@ -1245,12 +1334,24 @@ impl World {
                 raw_accel,
                 config,
             );
+            if self.tap_detector.last_setup_tap() != prev_tap {
+                self.bump_calibration_status();
+            }
         }
         if status != old_status {
             self.sync_status(key, solver);
         }
         if let Some(bone) = bone {
-            self.orientations[bone.index()] = calibrated;
+            let prev_orientation = self.orientations[bone.index()];
+            if prev_orientation != calibrated {
+                self.orientations[bone.index()] = calibrated;
+                if relaxed_pose::is_posture_bone(bone) {
+                    self.posture_dirty = true;
+                    if prev_orientation.is_some() != calibrated.is_some() {
+                        self.bump_calibration_status();
+                    }
+                }
+            }
             if sample.rotation.is_some() || sample.position.is_some() {
                 self.active_inputs |= 1 << bone.index();
             }
@@ -1317,6 +1418,12 @@ impl World {
             if let Some(rate) = tps {
                 *row.tps = rate;
             }
+            if raw_moved
+                && let Some(raw_xyzw) = raw_rotation_xyzw
+                && let Some(input) = self.inputs.get_mut(&key)
+            {
+                input.last_raw_rotation_xyzw = Some(raw_xyzw);
+            }
         }
     }
 
@@ -1344,7 +1451,11 @@ impl World {
                 .relaxed_recording
                 .as_ref()
                 .map(relaxed_pose::Recording::snapshot),
-            stay_aligned_detected_pose: self.detect_stay_aligned_posture(),
+            stay_aligned_detected_pose: if self.posture_dirty {
+                self.detect_stay_aligned_posture()
+            } else {
+                self.cached_posture
+            },
             stay_aligned_missing_parts: self.stay_aligned_missing_parts(),
             last_tap_setup: self.tap_detector.last_setup_tap(),
         }
@@ -1573,6 +1684,24 @@ fn opt_quat_changed(old: Option<[f32; 4]>, new: Option<[f32; 4]>, eps: f32) -> b
             }
             let dot = (a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3]).abs();
             (1.0 - dot) >= eps
+        }
+        _ => true,
+    }
+}
+
+/// Returns `true` when the quaternion moved enough to potentially exceed the 0.05° Euler deadband.
+#[inline]
+fn quat_moved_past_euler_deadband(old: Option<[f32; 4]>, new: Option<[f32; 4]>) -> bool {
+    const COMPONENT_EPS: f32 = 1e-5;
+    match (old, new) {
+        (None, None) => false,
+        (Some(a), Some(b)) => {
+            if b.iter().any(|v| !v.is_finite()) {
+                return true;
+            }
+            let dot = a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3];
+            let sign = if dot < 0.0 { -1.0 } else { 1.0 };
+            (0..4).any(|i| (a[i] - sign * b[i]).abs() >= COMPONENT_EPS)
         }
         _ => true,
     }

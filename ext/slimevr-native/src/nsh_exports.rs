@@ -39,7 +39,9 @@ use slimevr_state::{
 
 use crate::engine_bridge::{EngineBridge, OverviewDelta, OverviewRate, SubscriptionToken};
 use crate::i18n::{FluentI18n, FluentValue, UiLocaleSpan, available_locales};
-use crate::runtime_singleton::{config_dir, shared_engine_handle, try_shared_engine_handle};
+use crate::runtime_singleton::{
+    config_dir, shared_engine_handle, shutdown_runtime, try_shared_engine_handle,
+};
 use crate::viewport_presenter::ViewportPresenter;
 
 thread_local! {
@@ -720,6 +722,8 @@ fn overview_rate(fast_mode: bool, window_visible: bool) -> OverviewRate {
 struct UiState {
     tracking_paused: bool,
     bvh_recording: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    bvh_error: Option<String>,
     theme_id: String,
     locale: String,
     fast_mode: bool,
@@ -730,6 +734,7 @@ impl UiState {
         Self {
             tracking_paused: false,
             bvh_recording: false,
+            bvh_error: None,
             theme_id: preferences["themeId"]
                 .as_str()
                 .expect("normalized theme")
@@ -747,20 +752,47 @@ impl UiState {
     }
 }
 
+fn broadcast_ui_state(
+    ui: &UiState,
+    ui_listeners: &Rc<RefCell<BTreeMap<u64, Callback<JsonValue>>>>,
+) {
+    let listeners = ui_listeners.borrow();
+    let mut listeners = listeners.values();
+    if let Some(last) = listeners.next_back() {
+        let state = ui.json();
+        for listener in listeners {
+            listener.post(state.clone());
+        }
+        last.post(state);
+    }
+}
+
 // NSH callbacks are !Send. The bridge's listener writes snapshots to this outbox;
 // the NSH timer task drains it and posts callbacks on the engine thread.
 struct OverviewListeners {
     bridge: EngineBridge,
     listeners: BTreeMap<u64, (Callback<JsonValue>, SubscriptionToken)>,
     outbox: Arc<Mutex<Vec<(u64, JsonValue)>>>,
+    poll_running: bool,
+    ui: Rc<RefCell<UiState>>,
+    ui_listeners: Rc<RefCell<BTreeMap<u64, Callback<JsonValue>>>>,
+    last_bvh_generation: u64,
 }
 
 impl OverviewListeners {
-    fn new(bridge: EngineBridge) -> Self {
+    fn new(
+        bridge: EngineBridge,
+        ui: Rc<RefCell<UiState>>,
+        ui_listeners: Rc<RefCell<BTreeMap<u64, Callback<JsonValue>>>>,
+    ) -> Self {
         Self {
             bridge,
             listeners: BTreeMap::new(),
             outbox: Arc::default(),
+            poll_running: false,
+            ui,
+            ui_listeners,
+            last_bvh_generation: 0,
         }
     }
 
@@ -773,7 +805,32 @@ impl OverviewListeners {
         self.poll(true);
     }
 
+    fn sync_bvh_status(&mut self) {
+        let Some(engine) = self.bridge.engine() else {
+            return;
+        };
+        let status = engine.bvh_status();
+        if status.generation == self.last_bvh_generation {
+            return;
+        }
+        self.last_bvh_generation = status.generation;
+        let changed = {
+            let mut ui = self.ui.borrow_mut();
+            let diff = ui.bvh_recording != status.active || ui.bvh_error != status.last_error;
+            if diff {
+                ui.bvh_recording = status.active;
+                ui.bvh_error = status.last_error;
+            }
+            diff
+        };
+        if changed {
+            let ui = self.ui.borrow();
+            broadcast_ui_state(&ui, &self.ui_listeners);
+        }
+    }
+
     fn poll(&mut self, immediate: bool) {
+        self.sync_bvh_status();
         let now = Instant::now();
         let delivered = if immediate { self.bridge.poll_now(now) } else { self.bridge.poll(now) };
         if delivered == 0 {
@@ -787,11 +844,7 @@ impl OverviewListeners {
     }
 
     fn interval(&self) -> Duration {
-        match self.bridge.rate() {
-            OverviewRate::Background => Duration::from_millis(250),
-            OverviewRate::Normal => OverviewRate::Normal.interval(),
-            OverviewRate::Fast => Duration::from_millis(16),
-        }
+        self.bridge.rate().interval()
     }
 }
 
@@ -1165,6 +1218,13 @@ fn firmware_target_json(target: FirmwareTargetInfo) -> JsonValue {
     map.insert("label".into(), target.label.as_ref().into());
     map.insert("boardId".into(), target.board_id.as_deref().into());
     map.insert("currentVersion".into(), target.current_version.as_deref().into());
+    map.insert("online".into(), target.online.into());
+    map.insert("batteryPct".into(), target.battery_pct.into());
+    map.insert("otaEligible".into(), target.ota_eligible.into());
+    map.insert(
+        "ineligibleReason".into(),
+        target.ineligible_reason.as_deref().into(),
+    );
     match target.method {
         FirmwareTargetMethod::Ota { host, port } => {
             map.insert("method".into(), "ota".into());
@@ -1197,6 +1257,10 @@ fn firmware_job_json(job: FirmwareJobSnapshot) -> JsonValue {
         }
         FirmwareTransferStage::Verifying => {
             map.insert("stage".into(), "verifying".into());
+        }
+        FirmwareTransferStage::Rebooting { detail } => {
+            map.insert("stage".into(), "rebooting".into());
+            map.insert("detail".into(), detail.as_ref().into());
         }
         FirmwareTransferStage::Complete => {
             map.insert("stage".into(), "complete".into());
@@ -1398,7 +1462,7 @@ fn dongle_metadata(config: Option<&DongleConfig>, hw: Option<&DongleHardwareMeta
 pub struct SlimeEngineSession {
     startup_error: Option<String>,
     overview: Rc<RefCell<OverviewListeners>>,
-    ui: UiState,
+    ui: Rc<RefCell<UiState>>,
     config: ConfigStore,
     serial: SerialConsoleManager,
     discord: DiscordPresenceClient,
@@ -1424,6 +1488,13 @@ impl SlimeEngineSession {
         Self::with_bridge(bridge, startup_error, ConfigStore::new(config_dir()))
     }
 
+    /// Drains and shuts down the process-wide SlimeVR server off the UI thread.
+    pub async fn shutdown_server() -> Result<(), String> {
+        blocking(shutdown_runtime)
+            .await
+            .map_err(|error| error.to_string())?
+    }
+
     /// Posts a full baseline followed by low-rate tracker and engine changes.
     pub fn on_overview(
         &mut self,
@@ -1440,25 +1511,37 @@ impl SlimeEngineSession {
         }
 
         let id = self.listener_id();
-        self.overview.borrow_mut().subscribe(id, listener);
-        let overview = Rc::downgrade(&self.overview);
-        let task_overview = overview.clone();
-        cx.start(async move {
-            loop {
-                let interval = {
-                    let Some(overview) = task_overview.upgrade() else {
-                        break;
-                    };
-                    let mut overview = overview.borrow_mut();
-                    if !overview.listeners.contains_key(&id) {
-                        break;
-                    }
-                    overview.poll(false);
-                    overview.interval()
-                };
-                timer(interval).await;
+        let should_spawn = {
+            let mut overview = self.overview.borrow_mut();
+            overview.subscribe(id, listener);
+            if overview.poll_running {
+                false
+            } else {
+                overview.poll_running = true;
+                true
             }
-        });
+        };
+        let overview = Rc::downgrade(&self.overview);
+        if should_spawn {
+            let task_overview = overview.clone();
+            cx.start(async move {
+                loop {
+                    let interval = {
+                        let Some(overview) = task_overview.upgrade() else {
+                            break;
+                        };
+                        let mut overview = overview.borrow_mut();
+                        if overview.listeners.is_empty() {
+                            overview.poll_running = false;
+                            break;
+                        }
+                        overview.poll(false);
+                        overview.interval()
+                    };
+                    timer(interval).await;
+                }
+            });
+        }
         Stop::new(move || {
             if let Some(overview) = overview.upgrade() {
                 overview.borrow_mut().listeners.remove(&id);
@@ -1469,7 +1552,7 @@ impl SlimeEngineSession {
     /// Posts the current UI state and subsequent replacements until stopped.
     pub fn on_ui_state(&mut self, #[args(state)] listener: Callback<JsonValue>) -> Stop {
         let id = self.listener_id();
-        listener.post(self.ui.json());
+        listener.post(self.ui.borrow().json());
         self.ui_listeners.borrow_mut().insert(id, listener);
         let listeners = Rc::downgrade(&self.ui_listeners);
         Stop::new(move || {
@@ -1495,8 +1578,13 @@ impl SlimeEngineSession {
             }
             session.overview.borrow().bridge.dispatch_command(command).map_err(|error| error.to_string())
         })?;
-        let receipt = blocking(move || ticket.wait_blocking())
-            .await
+        let receipt = blocking(move || ticket.wait_blocking()).await;
+        if !this.is_disposed() {
+            this.with_mut(|session| {
+                session.overview.borrow_mut().poll(true);
+            });
+        }
+        let receipt = receipt
             .map_err(|error| error.to_string())?
             .map_err(|error| error.to_string())?;
         if !this.is_disposed() {
@@ -1504,7 +1592,6 @@ impl SlimeEngineSession {
                 if let (Some(update), CommandReceipt::Applied { accepted_rev }) = (ui_command, receipt) {
                     session.apply_ui_command(update, accepted_rev);
                 }
-                session.overview.borrow_mut().poll(true);
             });
         }
         Ok(receipt_json(receipt))
@@ -1512,8 +1599,16 @@ impl SlimeEngineSession {
 
     /// Enables or disables the faster overview polling cadence.
     pub fn set_fast_mode(&mut self, enabled: bool) {
-        if self.ui.fast_mode != enabled {
-            self.ui.fast_mode = enabled;
+        let changed = {
+            let mut ui = self.ui.borrow_mut();
+            if ui.fast_mode == enabled {
+                false
+            } else {
+                ui.fast_mode = enabled;
+                true
+            }
+        };
+        if changed {
             self.overview
                 .borrow_mut()
                 .bridge
@@ -1527,7 +1622,8 @@ impl SlimeEngineSession {
     pub fn set_window_visible(&mut self, visible: bool) {
         if self.window_visible != visible {
             self.window_visible = visible;
-            let rate = overview_rate(self.ui.fast_mode, visible);
+            let fast_mode = self.ui.borrow().fast_mode;
+            let rate = overview_rate(fast_mode, visible);
             let mut overview = self.overview.borrow_mut();
             overview.bridge.set_rate(rate);
             if visible {
@@ -1538,16 +1634,32 @@ impl SlimeEngineSession {
 
     /// Selects the theme reported to the UI.
     pub fn set_theme_id(&mut self, theme_id: String) {
-        if self.ui.theme_id != theme_id {
-            self.ui.theme_id = theme_id;
+        let changed = {
+            let mut ui = self.ui.borrow_mut();
+            if ui.theme_id == theme_id {
+                false
+            } else {
+                ui.theme_id = theme_id;
+                true
+            }
+        };
+        if changed {
             self.post_ui_state();
         }
     }
 
     /// Selects the locale reported to the UI.
     pub fn set_locale(&mut self, locale: String) {
-        if self.ui.locale != locale {
-            self.ui.locale = locale;
+        let changed = {
+            let mut ui = self.ui.borrow_mut();
+            if ui.locale == locale {
+                false
+            } else {
+                ui.locale = locale;
+                true
+            }
+        };
+        if changed {
             self.post_ui_state();
         }
     }
@@ -2493,6 +2605,36 @@ impl SlimeEngineSession {
         Ok(self.get_engine_settings())
     }
 
+    /// Duplicates an existing settings or user profile without activating it.
+    pub fn duplicate_profile(
+        &mut self,
+        kind: String,
+        source: String,
+        name: String,
+    ) -> Result<JsonValue, String> {
+        self.run_command(Command::DuplicateProfile {
+            user: profile_is_user(&kind)?,
+            source: source.into_boxed_str(),
+            name: name.into_boxed_str(),
+        })?;
+        Ok(self.get_engine_settings())
+    }
+
+    /// Renames a settings or user profile in place without changing active selection.
+    pub fn rename_profile(
+        &mut self,
+        kind: String,
+        old_name: String,
+        new_name: String,
+    ) -> Result<JsonValue, String> {
+        self.run_command(Command::RenameProfile {
+            user: profile_is_user(&kind)?,
+            old_name: old_name.into_boxed_str(),
+            new_name: new_name.into_boxed_str(),
+        })?;
+        Ok(self.get_engine_settings())
+    }
+
     /// Removes an inactive profile and its backup.
     pub fn delete_profile(&mut self, kind: String, name: String) -> Result<JsonValue, String> {
         self.run_command(Command::DeleteProfile { user: profile_is_user(&kind)?, name: name.into_boxed_str() })?;
@@ -2516,14 +2658,17 @@ impl SlimeEngineSession {
             return Err(format!("unsupported reset scope: {scope}"));
         }
         if matches!(scope.as_str(), "gui" | "all") {
-            self.preferences.clear();
+            let mut next = Map::new();
             for key in ["themeId", "locale", "fastMode"] {
                 let value = normalized_preference(key, JsonValue::Null);
-                self.preferences.insert(key.to_owned(), value);
+                next.insert(key.to_owned(), value);
             }
+            let json = serde_json::to_vec_pretty(&next)
+                .expect("UI preferences contain only JSON values");
             self.config
-                .save_ui_preferences(JsonValue::Object(self.preferences.clone()).to_string().as_bytes())
+                .save_ui_preferences(&json)
                 .map_err(|err| err.to_string())?;
+            self.preferences = next;
             self.apply_preferences();
             self.post_ui_state();
         }
@@ -2854,11 +2999,16 @@ impl SlimeEngineSession {
         config: ConfigStore,
     ) -> Self {
         let preferences = load_preferences(&config);
-        let ui = UiState::from_preferences(&preferences);
-        bridge.set_rate(overview_rate(ui.fast_mode, true));
+        let ui = Rc::new(RefCell::new(UiState::from_preferences(&preferences)));
+        let ui_listeners = Rc::default();
+        bridge.set_rate(overview_rate(ui.borrow().fast_mode, true));
         let discord = DiscordPresenceClient::default();
         discord.set_log_buffer(bridge.engine().map(|e| e.log_buffer()));
-        let overview = Rc::new(RefCell::new(OverviewListeners::new(bridge)));
+        let overview = Rc::new(RefCell::new(OverviewListeners::new(
+            bridge,
+            Rc::clone(&ui),
+            Rc::clone(&ui_listeners),
+        )));
         ACTIVE_OVERVIEW.with(|slot| {
             *slot.borrow_mut() = Rc::downgrade(&overview);
         });
@@ -2872,7 +3022,7 @@ impl SlimeEngineSession {
             gamepad: Mutex::new(GamepadPoller::new()),
             cleared_external_logs: RefCell::default(),
             preferences,
-            ui_listeners: Rc::default(),
+            ui_listeners,
             next_listener: 0,
             pause_revision: None,
             bvh_revision: None,
@@ -2896,16 +3046,24 @@ impl SlimeEngineSession {
 
     fn apply_preferences(&mut self) {
         let theme = self.preferences["themeId"].as_str().expect("normalized theme");
-        if self.ui.theme_id != theme {
-            self.ui.theme_id = theme.to_owned();
-        }
         let locale = self.preferences["locale"].as_str().expect("normalized locale");
-        if self.ui.locale != locale {
-            self.ui.locale = locale.to_owned();
-        }
         let fast_mode = self.preferences["fastMode"].as_bool().expect("normalized fast mode");
-        if self.ui.fast_mode != fast_mode {
-            self.ui.fast_mode = fast_mode;
+        let fast_changed = {
+            let mut ui = self.ui.borrow_mut();
+            if ui.theme_id != theme {
+                ui.theme_id = theme.to_owned();
+            }
+            if ui.locale != locale {
+                ui.locale = locale.to_owned();
+            }
+            if ui.fast_mode != fast_mode {
+                ui.fast_mode = fast_mode;
+                true
+            } else {
+                false
+            }
+        };
+        if fast_changed {
             self.overview
                 .borrow_mut()
                 .bridge
@@ -2920,29 +3078,36 @@ impl SlimeEngineSession {
     }
 
     fn post_ui_state(&self) {
-        let listeners = self.ui_listeners.borrow();
-        let mut listeners = listeners.values();
-        if let Some(last) = listeners.next_back() {
-            let state = self.ui.json();
-            for listener in listeners {
-                listener.post(state.clone());
-            }
-            last.post(state);
-        }
+        let ui = self.ui.borrow();
+        broadcast_ui_state(&ui, &self.ui_listeners);
     }
 
     fn apply_ui_command(&mut self, update: UiCommand, revision: Revision) {
-        let (value, current, last_revision) = match update {
-            UiCommand::TrackingPaused(paused) => (paused, &mut self.ui.tracking_paused, &mut self.pause_revision),
-            UiCommand::BvhRecording(recording) => (recording, &mut self.ui.bvh_recording, &mut self.bvh_revision),
-        };
-        // Blocking ticket waits may complete on the UI thread in a different order.
-        if last_revision.is_none_or(|last| revision > last) {
-            *last_revision = Some(revision);
-            if *current != value {
+        let changed = {
+            let mut ui = self.ui.borrow_mut();
+            let (value, current, last_revision) = match update {
+                UiCommand::TrackingPaused(paused) => {
+                    (paused, &mut ui.tracking_paused, &mut self.pause_revision)
+                }
+                UiCommand::BvhRecording(recording) => {
+                    (recording, &mut ui.bvh_recording, &mut self.bvh_revision)
+                }
+            };
+            // Blocking ticket waits may complete on the UI thread in a different order.
+            if last_revision.is_none_or(|last| revision > last) {
+                *last_revision = Some(revision);
+                let mut diff = *current != value;
                 *current = value;
-                self.post_ui_state();
+                if matches!(update, UiCommand::BvhRecording(true)) && ui.bvh_error.take().is_some() {
+                    diff = true;
+                }
+                diff
+            } else {
+                false
             }
+        };
+        if changed {
+            self.post_ui_state();
         }
     }
 }
@@ -3501,9 +3666,9 @@ mod tests {
 
         let restored = directory.session();
         assert_eq!(restored.get_preferences(), expected);
-        assert_eq!(restored.ui.locale, "zh-Hans");
-        assert_eq!(restored.ui.theme_id, "fox");
-        assert!(restored.ui.fast_mode);
+        assert_eq!(restored.ui.borrow().locale, "zh-Hans");
+        assert_eq!(restored.ui.borrow().theme_id, "fox");
+        assert!(restored.ui.borrow().fast_mode);
         assert_eq!(restored.overview.borrow().bridge.rate(), OverviewRate::Fast);
         let raw = restored.read_raw_config().unwrap();
         for file in [
@@ -3536,8 +3701,30 @@ mod tests {
         session.config = ConfigStore::new(directory.0.join("ui_preferences.json"));
         assert!(session.set_preference("fastMode".into(), json!(true)).is_err());
         assert_eq!(session.get_preferences(), previous);
-        assert!(!session.ui.fast_mode);
+        assert!(!session.ui.borrow().fast_mode);
         assert_eq!(session.overview.borrow().bridge.rate(), OverviewRate::Normal);
+
+        // Failed GUI reset must not clear in-memory preferences before disk write succeeds,
+        // so a subsequent unrelated preference save preserves other keys.
+        session.set_preference("themeId".into(), json!("fox")).unwrap_err();
+        session.config = ConfigStore::new(&directory.0);
+        session.set_preference("themeId".into(), json!("fox")).unwrap();
+        assert!(session.get_preferences()["homeLayout"] == json!("table"));
+
+        session.config = ConfigStore::new(directory.0.join("ui_preferences.json"));
+        assert!(session.reset_settings("gui".into()).is_err());
+        assert_eq!(session.get_preferences()["themeId"], json!("fox"));
+        assert_eq!(session.get_preferences()["homeLayout"], json!("table"));
+
+        session.config = ConfigStore::new(&directory.0);
+        session.set_preference("fastMode".into(), json!(true)).unwrap();
+        let persisted: JsonValue = serde_json::from_str(
+            &fs::read_to_string(directory.0.join("ui_preferences.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(persisted["themeId"], json!("fox"));
+        assert_eq!(persisted["homeLayout"], json!("table"));
+        assert_eq!(persisted["fastMode"], json!(true));
     }
 
     #[test]

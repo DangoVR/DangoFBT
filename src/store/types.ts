@@ -153,6 +153,7 @@ export interface OverviewDelta {
 export interface UiState {
   readonly trackingPaused: boolean;
   readonly bvhRecording: boolean;
+  readonly bvhError?: string | null;
   readonly themeId: ThemeId;
   readonly locale: string;
   readonly fastMode: boolean;

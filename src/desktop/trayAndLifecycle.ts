@@ -69,6 +69,7 @@ export interface DesktopIntegrationOptions {
   shortcuts: () => readonly Shortcut[];
   shortcutRecording: () => boolean;
   resetDelaysMs: () => { full: number; yaw: number; mounting: number };
+  beforeQuit?: () => Promise<void>;
 }
 
 export interface DesktopIntegrationHandle {
@@ -85,6 +86,7 @@ export interface DesktopIntegrationHandle {
 export function setupDesktopIntegrations(options: DesktopIntegrationOptions): DesktopIntegrationHandle {
   const { store, audio } = options;
   let promptOpen = false;
+  let quitting = false;
   let disposed = false;
   const activeTimers = new Set<ReturnType<typeof setTimeout>>();
 
@@ -135,11 +137,34 @@ export function setupDesktopIntegrations(options: DesktopIntegrationOptions): De
     options.getWindow()?.hide();
   }
 
+  async function performQuit() {
+    if (quitting) return;
+    quitting = true;
+    try {
+      await options.beforeQuit?.();
+    } catch (cause) {
+      const detail = cause instanceof Error ? cause.message : String(cause);
+      showMainWindow();
+      try {
+        await AlertDialog.show({
+          title: store.t("exit_warning-title"),
+          description: detail,
+          actions: [{ id: "quit", label: store.t("exit_warning-confirm"), role: "destructive" }],
+          closeOnEscape: true,
+        });
+      } catch {
+        // Ignore dialog failures in headless tests without UI windows.
+      }
+    } finally {
+      Application.quit();
+    }
+  }
+
   async function confirmQuit(allowMinimize: boolean, fromQuitRequest = false) {
-    if (promptOpen) return;
+    if (promptOpen || quitting) return;
     const connected = countConnectedTrackers(store);
     if (!options.connectedTrackersWarning() || connected === 0) {
-      Application.quit();
+      await performQuit();
       return;
     }
     promptOpen = true;
@@ -161,7 +186,7 @@ export function setupDesktopIntegrations(options: DesktopIntegrationOptions): De
       });
       if (choice.action === "quit") {
         approved = true;
-        Application.quit();
+        await performQuit();
       } else if (choice.action === "minimize") {
         hideMainWindow();
       }

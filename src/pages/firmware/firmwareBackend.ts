@@ -15,6 +15,10 @@ export type FirmwareUpdateCandidate = FirmwareTarget & {
   availableVersion: string;
   /** Revalidate board, target, and release before transferring this artifact. */
   releaseId: string;
+  online?: boolean;
+  batteryPct?: number | null;
+  otaEligible?: boolean;
+  ineligibleReason?: string | null;
 };
 
 export type TransferStage =

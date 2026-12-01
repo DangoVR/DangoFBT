@@ -186,7 +186,7 @@ export function Sidebar(props: SidebarProps) {
             </View>
           </View>
           <View class="absolute bottom-3 left-0 right-0 items-center gap-1 px-2">
-            <If when={!pathDialog() && error()}>
+            <If when={!pathDialog() && (error() ?? props.store.bvhError?.() ?? null)}>
               {(message) => (
                 <View class="rounded-md bg-background/90 px-2 py-1">
                   <Text class="text-(length:--type-xs) text-destructive">{message()}</Text>

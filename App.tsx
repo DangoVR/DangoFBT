@@ -247,6 +247,8 @@ export function App(props: AppProps) {
         getEngineSettings: () => nativeHandle.session.getEngineSettings(),
         setEngineSetting: (key, value) => nativeHandle.session.setEngineSetting(key, value),
         createProfile: (kind, name) => nativeHandle.session.createProfile(kind, name),
+        duplicateProfile: (kind, source, name) => nativeHandle.session.duplicateProfile(kind, source, name),
+        renameProfile: (kind, oldName, newName) => nativeHandle.session.renameProfile(kind, oldName, newName),
         deleteProfile: (kind, name) => nativeHandle.session.deleteProfile(kind, name),
         setChecklistMuted: (step, muted) => nativeHandle.session.setChecklistMuted(step, muted),
         setKeybind: (id, keys, delayMs) => nativeHandle.session.setKeybind(id, [...keys], delayMs),
@@ -337,6 +339,7 @@ export function App(props: AppProps) {
         shortcuts: () => settings?.shortcuts?.() ?? [],
         shortcutRecording,
         resetDelaysMs,
+        beforeQuit: nativeHandle ? () => SlimeEngineSession.shutdownServer() : undefined,
       })
     : null;
 

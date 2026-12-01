@@ -247,6 +247,12 @@ impl TrackingCore {
         self.world.calibration_status()
     }
 
+    /// Monotonic revision bumped whenever calibration status inputs may have changed.
+    #[must_use]
+    pub const fn calibration_status_revision(&self) -> u64 {
+        self.world.calibration_status_revision()
+    }
+
     /// Ordered external topology. Pose readers should read transitions before applying a pose.
     #[must_use]
     pub const fn topology_log(&self) -> &BridgeTopologyLog {

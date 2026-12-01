@@ -5,10 +5,14 @@ use std::fs::{self, File};
 use std::io::{self, BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc;
+use std::thread;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const MAX_LOG_ENTRIES: usize = 2000;
 const MAX_SESSION_LOG_FILES: usize = 10;
+const LOG_WRITER_QUEUE_CAPACITY: usize = 1024;
 const SESSION_LOG_PREFIX: &str = "slimevr-session-";
 
 /// Severity level for structured host log entries.
@@ -71,18 +75,109 @@ pub struct LogEntry {
 }
 
 #[derive(Debug)]
-struct Inner {
+struct RingInner {
     next_id: u64,
     capacity: usize,
     entries: VecDeque<LogEntry>,
-    session_path: Option<PathBuf>,
-    session_file: Option<BufWriter<File>>,
+}
+
+enum LogFileCmd {
+    Write(String),
+    Flush(mpsc::SyncSender<()>),
+    Shutdown,
+}
+
+#[derive(Debug)]
+struct LogWriter {
+    path: PathBuf,
+    tx: mpsc::SyncSender<LogFileCmd>,
+    dropped: AtomicU64,
+    thread: Option<thread::JoinHandle<()>>,
+}
+
+impl LogWriter {
+    fn spawn(path: PathBuf, file: File) -> Option<Self> {
+        let (tx, rx) = mpsc::sync_channel::<LogFileCmd>(LOG_WRITER_QUEUE_CAPACITY);
+        let thread = thread::Builder::new()
+            .name("slimevr-log-writer".into())
+            .spawn(move || run_writer(file, rx))
+            .ok()?;
+        Some(Self {
+            path,
+            tx,
+            dropped: AtomicU64::new(0),
+            thread: Some(thread),
+        })
+    }
+}
+
+impl Drop for LogWriter {
+    fn drop(&mut self) {
+        let _ = self.tx.send(LogFileCmd::Shutdown);
+        if let Some(handle) = self.thread.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
+fn run_writer(file: File, rx: mpsc::Receiver<LogFileCmd>) {
+    let mut writer = BufWriter::new(file);
+    while let Ok(cmd) = rx.recv() {
+        match cmd {
+            LogFileCmd::Write(line) => {
+                if writeln!(writer, "{line}").is_err() {
+                    return;
+                }
+                loop {
+                    match rx.try_recv() {
+                        Ok(LogFileCmd::Write(next)) => {
+                            if writeln!(writer, "{next}").is_err() {
+                                return;
+                            }
+                        }
+                        Ok(LogFileCmd::Flush(ack)) => {
+                            if writer.flush().is_err() {
+                                return;
+                            }
+                            let _ = ack.send(());
+                        }
+                        Ok(LogFileCmd::Shutdown) => {
+                            let _ = writer.flush();
+                            return;
+                        }
+                        Err(mpsc::TryRecvError::Empty) => {
+                            if writer.flush().is_err() {
+                                return;
+                            }
+                            break;
+                        }
+                        Err(mpsc::TryRecvError::Disconnected) => {
+                            let _ = writer.flush();
+                            return;
+                        }
+                    }
+                }
+            }
+            LogFileCmd::Flush(ack) => {
+                if writer.flush().is_err() {
+                    return;
+                }
+                let _ = ack.send(());
+            }
+            LogFileCmd::Shutdown => {
+                let _ = writer.flush();
+                return;
+            }
+        }
+    }
+    let _ = writer.flush();
 }
 
 /// Thread-safe bounded ring buffer capturing server lifecycle and diagnostic logs.
 #[derive(Debug)]
 pub struct ServerLogBuffer {
-    inner: Mutex<Inner>,
+    inner: Mutex<RingInner>,
+    writer: Option<LogWriter>,
 }
 
 impl Default for ServerLogBuffer {
@@ -97,24 +192,21 @@ impl ServerLogBuffer {
     pub fn with_capacity(capacity: usize) -> Self {
         let capacity = capacity.max(1);
         Self {
-            inner: Mutex::new(Inner {
+            inner: Mutex::new(RingInner {
                 next_id: 1,
                 capacity,
                 entries: VecDeque::with_capacity(capacity.min(256)),
-                session_path: None,
-                session_file: None,
             }),
+            writer: None,
         }
     }
 
     /// Creates a log buffer that also streams entries into `<config_dir>/logs/slimevr-session-<utc>.log`.
     #[must_use]
     pub fn with_log_dir(config_dir: &Path) -> Self {
-        let buffer = Self::default();
+        let mut buffer = Self::default();
         if let Some((path, file)) = open_session_log_file(config_dir) {
-            let mut inner = buffer.inner.lock().expect("server log buffer poisoned");
-            inner.session_path = Some(path);
-            inner.session_file = Some(BufWriter::new(file));
+            buffer.writer = LogWriter::spawn(path, file);
         }
         buffer
     }
@@ -122,11 +214,26 @@ impl ServerLogBuffer {
     /// Returns the active persistent session log file path, if enabled.
     #[must_use]
     pub fn session_log_path(&self) -> Option<PathBuf> {
-        self.inner
-            .lock()
-            .expect("server log buffer poisoned")
-            .session_path
-            .clone()
+        self.writer.as_ref().map(|writer| writer.path.clone())
+    }
+
+    /// Returns the number of session-file lines dropped because the bounded writer queue was full.
+    #[must_use]
+    pub fn dropped_file_writes(&self) -> u64 {
+        self.writer
+            .as_ref()
+            .map_or(0, |writer| writer.dropped.load(Ordering::Relaxed))
+    }
+
+    /// Waits for all previously queued session-file log writes to flush to disk.
+    pub fn flush(&self) {
+        let Some(writer) = &self.writer else {
+            return;
+        };
+        let (ack_tx, ack_rx) = mpsc::sync_channel(1);
+        if writer.tx.send(LogFileCmd::Flush(ack_tx)).is_ok() {
+            let _ = ack_rx.recv();
+        }
     }
 
     /// Appends a log entry with a monotonic ID and current UTC timestamp.
@@ -139,30 +246,30 @@ impl ServerLogBuffer {
         let timestamp = format_utc_iso_ms(SystemTime::now()).into_boxed_str();
         let source = source.into();
         let message = message.into();
-        let mut inner = self.inner.lock().expect("server log buffer poisoned");
-        let id = inner.next_id;
-        inner.next_id = inner.next_id.wrapping_add(1).max(1);
-        if inner.entries.len() == inner.capacity {
-            inner.entries.pop_front();
-        }
-        if let Some(writer) = inner.session_file.as_mut()
-            && (writeln!(
-                writer,
-                "{timestamp} [{}] ({source}) {message}",
-                level.tag()
-            )
-            .is_err()
-                || writer.flush().is_err())
+        let line = self
+            .writer
+            .as_ref()
+            .map(|_| format!("{timestamp} [{}] ({source}) {message}", level.tag()));
         {
-            inner.session_file = None;
+            let mut inner = self.inner.lock().expect("server log buffer poisoned");
+            let id = inner.next_id;
+            inner.next_id = inner.next_id.wrapping_add(1).max(1);
+            if inner.entries.len() == inner.capacity {
+                inner.entries.pop_front();
+            }
+            inner.entries.push_back(LogEntry {
+                id,
+                timestamp,
+                source,
+                level,
+                message,
+            });
         }
-        inner.entries.push_back(LogEntry {
-            id,
-            timestamp,
-            source,
-            level,
-            message,
-        });
+        if let (Some(writer), Some(line)) = (&self.writer, line)
+            && let Err(mpsc::TrySendError::Full(_)) = writer.tx.try_send(LogFileCmd::Write(line))
+        {
+            writer.dropped.fetch_add(1, Ordering::Relaxed);
+        }
     }
 
     /// Convenience helper for `LogLevel::Info`.
@@ -207,6 +314,7 @@ impl ServerLogBuffer {
         config_dir: &Path,
         min_level: Option<LogLevel>,
     ) -> io::Result<PathBuf> {
+        self.flush();
         let logs_dir = config_dir.join("logs");
         fs::create_dir_all(&logs_dir)?;
         let stamp = format_utc_filename_stamp(SystemTime::now());
@@ -701,6 +809,7 @@ mod tests {
         let session_path = logs.session_log_path().expect("session log created");
         logs.info("runtime", "session started");
         logs.warn("hid", "sample warning");
+        logs.flush();
 
         let body = fs::read_to_string(&session_path).unwrap();
         assert!(body.contains("[INFO] (runtime) session started"));
@@ -712,6 +821,11 @@ mod tests {
             .filter(|f| f.name.starts_with(SESSION_LOG_PREFIX))
             .count();
         assert_eq!(session_count, MAX_SESSION_LOG_FILES);
+
+        logs.info("runtime", "flushed on drop");
+        drop(logs);
+        let body_after_drop = fs::read_to_string(&session_path).unwrap();
+        assert!(body_after_drop.contains("[INFO] (runtime) flushed on drop"));
 
         let _ = fs::remove_dir_all(&dir);
     }

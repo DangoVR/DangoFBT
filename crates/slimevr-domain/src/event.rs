@@ -321,6 +321,16 @@ pub enum Command {
         user: bool,
         name: Box<str>,
     },
+    DuplicateProfile {
+        user: bool,
+        source: Box<str>,
+        name: Box<str>,
+    },
+    RenameProfile {
+        user: bool,
+        old_name: Box<str>,
+        new_name: Box<str>,
+    },
     DeleteProfile {
         user: bool,
         name: Box<str>,
