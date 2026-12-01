@@ -113,8 +113,10 @@ impl TapDetector {
         ) {
             return;
         }
-        self.over_threshold
-            .retain(|_, ts| at.checked_since(*ts).is_none_or(|dt| dt <= BODY_ACCEL_STALE));
+        self.over_threshold.retain(|_, ts| {
+            at.checked_since(*ts)
+                .is_none_or(|dt| dt <= BODY_ACCEL_STALE)
+        });
         let resolved = resolve_reset_bones(config, active_bones);
         let in_check_set = self.setup_mode
             || bone.is_some_and(|b| {
@@ -148,7 +150,10 @@ impl TapDetector {
             return;
         };
 
-        let others_over = self.over_threshold.len().saturating_sub(usize::from(is_over));
+        let others_over = self
+            .over_threshold
+            .len()
+            .saturating_sub(usize::from(is_over));
         let body_accelerating = others_over >= config.taps_trackers_over_threshold;
         let state = self.trackers.entry(key).or_default();
 
@@ -211,7 +216,14 @@ impl TapDetector {
             state.tap_times.clear();
             state.last_tap_at = None;
             state.wait_for_low_accel = false;
-            self.trigger(key, at, bone, config, active_bones, TrackerActionMethod::Tap);
+            self.trigger(
+                key,
+                at,
+                bone,
+                config,
+                active_bones,
+                TrackerActionMethod::Tap,
+            );
         }
     }
 
@@ -224,7 +236,14 @@ impl TapDetector {
         config: TrackerActionConfig,
         active_bones: u64,
     ) {
-        self.trigger(key, at, bone, config, active_bones, TrackerActionMethod::Button);
+        self.trigger(
+            key,
+            at,
+            bone,
+            config,
+            active_bones,
+            TrackerActionMethod::Button,
+        );
     }
 
     fn trigger(
@@ -446,9 +465,18 @@ mod tests {
         assert_eq!(detector.take_due_reset(ms(450)), None);
 
         // Button press on RightUpperLeg schedules Mounting reset at 500ms + 500ms = 1000ms.
-        detector.on_button(right_leg_key, ms(500), Some(Bone::RightUpperLeg), cfg, active);
+        detector.on_button(
+            right_leg_key,
+            ms(500),
+            Some(Bone::RightUpperLeg),
+            cfg,
+            active,
+        );
         assert_eq!(detector.take_due_reset(ms(999)), None);
-        assert_eq!(detector.take_due_reset(ms(1000)), Some(TapResetKind::Mounting));
+        assert_eq!(
+            detector.take_due_reset(ms(1000)),
+            Some(TapResetKind::Mounting)
+        );
     }
 
     #[test]

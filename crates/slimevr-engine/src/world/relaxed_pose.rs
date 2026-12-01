@@ -337,7 +337,9 @@ struct UpperSummary {
     upright: bool,
 }
 
-fn summarize_upper(orientations: &[Option<Orientation>; slimevr_domain::BONE_COUNT]) -> Option<UpperSummary> {
+fn summarize_upper(
+    orientations: &[Option<Orientation>; slimevr_domain::BONE_COUNT],
+) -> Option<UpperSummary> {
     let mut first = None;
     let mut all_up = true;
     let mut all_front_up = true;
@@ -380,7 +382,11 @@ fn facing(rotation: Orientation) -> Facing {
     if x_dir.abs() >= y_dir.abs().max(z_dir.abs()) {
         Facing::Other
     } else if y_dir.abs() >= z_dir.abs() {
-        if y_dir >= 0.0 { Facing::Up } else { Facing::Down }
+        if y_dir >= 0.0 {
+            Facing::Up
+        } else {
+            Facing::Down
+        }
     } else if z_dir < 0.0 {
         Facing::FrontUp
     } else {

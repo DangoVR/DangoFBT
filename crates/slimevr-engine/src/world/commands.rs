@@ -82,9 +82,7 @@ impl PendingProfileEdit {
         match &self.action {
             PendingProfileAction::Create { user: u, name: n }
             | PendingProfileAction::Delete { user: u, name: n } => *u == user && n.as_ref() == name,
-            PendingProfileAction::DuplicateSettings { name: n, .. } => {
-                !user && n.as_ref() == name
-            }
+            PendingProfileAction::DuplicateSettings { name: n, .. } => !user && n.as_ref() == name,
             PendingProfileAction::DuplicateUser { name: n, .. } => user && n.as_ref() == name,
             PendingProfileAction::RenameSettings {
                 old_name, new_name, ..
@@ -1135,7 +1133,9 @@ impl World {
                         _ => None,
                     });
                     if prev_bone != target_bone {
-                        let _ = self.trackers.assign(key, target_bone, self.accepted_revision);
+                        let _ = self
+                            .trackers
+                            .assign(key, target_bone, self.accepted_revision);
                     }
                     let mounting = Mounting::try_from_xyzw(config.mounting_orientation)
                         .unwrap_or(Mounting::IDENTITY);
@@ -1480,9 +1480,11 @@ impl World {
         input.motion = TrackerMotion::default();
         input.recalibrate(stay_aligned);
         let next_yaw_deg = input.stay_aligned_yaw_deg(stay_aligned);
-        if self.trackers.get(key).is_some_and(|row| {
-            row.stay_aligned_yaw_deg != next_yaw_deg || row.stay_aligned_locked
-        }) {
+        if self
+            .trackers
+            .get(key)
+            .is_some_and(|row| row.stay_aligned_yaw_deg != next_yaw_deg || row.stay_aligned_locked)
+        {
             let revision = self.changed();
             if let Some(row) = self.trackers.telemetry_mut(key) {
                 *row.row_revision = revision;
@@ -1645,7 +1647,11 @@ impl World {
     }
 
     fn step_yaw_smoothing(&mut self, at: MonoTime, solver: &mut SkeletonSolver) {
-        if !self.inputs.values().any(|input| input.yaw_smoothing.is_some()) {
+        if !self
+            .inputs
+            .values()
+            .any(|input| input.yaw_smoothing.is_some())
+        {
             return;
         }
         self.reset_keys.clear();
@@ -1883,15 +1889,19 @@ mod tests {
 
     #[test]
     fn duplicate_and_rename_preserve_poses_vmc_vrc_mutes_and_active_selection() {
-        use std::collections::BTreeMap;
         use slimevr_state::StayAlignedPoseConfig;
+        use std::collections::BTreeMap;
 
         let mut world = World::new(&PersistentSnapshot::new(Revision(0)));
         let mut solver = SkeletonSolver::new([BoneState::DEFAULT; BONE_COUNT]);
         let mut out = TestSink::default();
 
-        world.settings.set_vmc_vrm_json(Some("{\"vrm\":\"keep\"}".to_owned()));
-        world.settings.set_vrc_warning_muted("shoulderTrackingOk", true);
+        world
+            .settings
+            .set_vmc_vrm_json(Some("{\"vrm\":\"keep\"}".to_owned()));
+        world
+            .settings
+            .set_vrc_warning_muted("shoulderTrackingOk", true);
         world.user.stay_aligned_poses.insert(
             "STANDING".to_owned(),
             StayAlignedPoseConfig {
@@ -2004,17 +2014,16 @@ mod tests {
             world.settings_profiles["settings-renamed"].vmc_vrm_json(),
             Some("{\"vrm\":\"keep\"}")
         );
-        assert_eq!(
-            BTreeMap::from([("STANDING".to_owned(), true)]).len(),
-            1
-        );
+        assert_eq!(BTreeMap::from([("STANDING".to_owned(), true)]).len(), 1);
     }
 
     #[test]
     fn import_config_applies_atomically_and_survives_save_and_profile_switch() {
-        use std::collections::BTreeMap;
-        use slimevr_domain::{ChannelIndex, IngressEvent, LiveChannel, SessionId, TrackerHardwareMeta};
+        use slimevr_domain::{
+            ChannelIndex, IngressEvent, LiveChannel, SessionId, TrackerHardwareMeta,
+        };
         use slimevr_state::{DevicesConfig, GlobalConfig, StayAlignedPoseConfig, TrackerConfig};
+        use std::collections::BTreeMap;
 
         let mut world = World::new(&PersistentSnapshot::new(Revision(0)));
         let mut solver = SkeletonSolver::new([BoneState::DEFAULT; BONE_COUNT]);
@@ -2053,7 +2062,9 @@ mod tests {
 
         let mut active_settings = SettingsProfile::default();
         active_settings.set_vmc_vrm_json(Some("{\"vrm\":true}".to_owned()));
-        active_settings.set_ui_value_json("saveMountingReset", "true").unwrap();
+        active_settings
+            .set_ui_value_json("saveMountingReset", "true")
+            .unwrap();
 
         let mut active_user = UserProfile::default();
         active_user.set_user_height(1.81).unwrap();
@@ -2146,7 +2157,12 @@ mod tests {
         assert_eq!(saved_snap.settings().vmc_vrm_json(), Some("{\"vrm\":true}"));
         assert!(saved_snap.user().stay_aligned_poses["STANDING"].recorded);
         assert_eq!(
-            saved_snap.devices().tracker(&hw_id).unwrap().custom_name.as_deref(),
+            saved_snap
+                .devices()
+                .tracker(&hw_id)
+                .unwrap()
+                .custom_name
+                .as_deref(),
             Some("Hip Puck")
         );
 
@@ -2269,8 +2285,8 @@ mod tests {
 
     #[test]
     fn import_config_failure_leaves_world_untouched() {
-        use std::collections::BTreeMap;
         use slimevr_state::{DevicesConfig, GlobalConfig, TrackerConfig};
+        use std::collections::BTreeMap;
 
         let mut world = World::new(&PersistentSnapshot::new(Revision(0)));
         let mut solver = SkeletonSolver::new([BoneState::DEFAULT; BONE_COUNT]);
@@ -2295,10 +2311,9 @@ mod tests {
         let mut active_user = UserProfile::default();
         active_user.set_user_height(1.90).unwrap();
         let mut devices = DevicesConfig::default();
-        devices.trackers.insert(
-            "hid:0102030405060708".to_owned(),
-            TrackerConfig::default(),
-        );
+        devices
+            .trackers
+            .insert("hid:0102030405060708".to_owned(), TrackerConfig::default());
 
         let ticket = NonZeroU64::new(77).unwrap();
         world.handle_import_config(
@@ -2412,17 +2427,19 @@ mod tests {
             &mut sink,
         );
         assert!(world.bvh_active());
-        assert!(sink.effects.iter().any(|effect| matches!(
-            effect,
-            EngineEffect::BvhRecordingStarted { .. }
-        )));
+        assert!(
+            sink.effects
+                .iter()
+                .any(|effect| matches!(effect, EngineEffect::BvhRecordingStarted { .. }))
+        );
     }
 
     #[test]
-    fn no_change_manual_mounting_clears_needs_mounting_reset_and_clear_mounting_visits_offline_and_unassigned() {
+    fn no_change_manual_mounting_clears_needs_mounting_reset_and_clear_mounting_visits_offline_and_unassigned()
+     {
         use slimevr_domain::{
-            CaptureTime, ChannelIndex, IngressEvent, LiveChannel, PoseTime, RawRotation,
-            RawSample, SessionId, TrackerHardwareMeta,
+            CaptureTime, ChannelIndex, IngressEvent, LiveChannel, PoseTime, RawRotation, RawSample,
+            SessionId, TrackerHardwareMeta,
         };
 
         let mut world = World::new(&PersistentSnapshot::new(Revision(0)));
@@ -2527,7 +2544,13 @@ mod tests {
             &mut solver,
             &mut out,
         );
-        assert!(world.trackers.calibration(k_assigned).unwrap().needs_mounting_reset);
+        assert!(
+            world
+                .trackers
+                .calibration(k_assigned)
+                .unwrap()
+                .needs_mounting_reset
+        );
 
         // First no-change manual mounting clears needs_mounting_reset instead of short-circuiting.
         let t_manual = NonZeroU64::new(3).unwrap();
@@ -2548,7 +2571,13 @@ mod tests {
                 result: Ok(CommandReceipt::Applied { .. }),
             } if *ticket_id == t_manual
         )));
-        assert!(!world.trackers.calibration(k_assigned).unwrap().needs_mounting_reset);
+        assert!(
+            !world
+                .trackers
+                .calibration(k_assigned)
+                .unwrap()
+                .needs_mounting_reset
+        );
 
         // Second identical manual mounting short-circuits as Unchanged.
         let t_manual_repeat = NonZeroU64::new(4).unwrap();
@@ -2596,8 +2625,20 @@ mod tests {
             &mut solver,
             &mut out,
         );
-        assert!(!world.trackers.calibration(k_assigned).unwrap().needs_mounting_reset);
-        assert!(!world.trackers.calibration(k_offline).unwrap().needs_mounting_reset);
+        assert!(
+            !world
+                .trackers
+                .calibration(k_assigned)
+                .unwrap()
+                .needs_mounting_reset
+        );
+        assert!(
+            !world
+                .trackers
+                .calibration(k_offline)
+                .unwrap()
+                .needs_mounting_reset
+        );
         assert!(
             world
                 .devices
@@ -2609,10 +2650,18 @@ mod tests {
         let _ = world
             .trackers
             .complete_mounting_reset(k_unassigned, MountingMethod::Pose);
-        world.inputs.get_mut(&k_unassigned).unwrap().calibration.heading_alignment =
-            Rotation::from_axis_angle(Vector::Y, FRAC_PI_2);
-        world.devices.trackers.entry(id_unassigned.to_string()).or_default().mounting_reset_orientation =
-            Some([0.0, 1.0, 0.0, 0.0]);
+        world
+            .inputs
+            .get_mut(&k_unassigned)
+            .unwrap()
+            .calibration
+            .heading_alignment = Rotation::from_axis_angle(Vector::Y, FRAC_PI_2);
+        world
+            .devices
+            .trackers
+            .entry(id_unassigned.to_string())
+            .or_default()
+            .mounting_reset_orientation = Some([0.0, 1.0, 0.0, 0.0]);
 
         // Disconnect the offline tracker before ClearMounting.
         world.ingress(
@@ -2634,7 +2683,10 @@ mod tests {
 
         for key in [k_assigned, k_unassigned, k_offline] {
             let cal = world.trackers.calibration(key).unwrap();
-            assert!(cal.needs_mounting_reset, "tracker {key:?} should need mounting reset");
+            assert!(
+                cal.needs_mounting_reset,
+                "tracker {key:?} should need mounting reset"
+            );
             assert_eq!(cal.last_mounting_method, MountingMethod::Manual);
         }
         assert_eq!(
@@ -2643,7 +2695,11 @@ mod tests {
         );
         for id in [&id_assigned, &id_unassigned, &id_offline] {
             assert_eq!(
-                world.devices.tracker(id).unwrap().mounting_reset_orientation,
+                world
+                    .devices
+                    .tracker(id)
+                    .unwrap()
+                    .mounting_reset_orientation,
                 None
             );
         }
