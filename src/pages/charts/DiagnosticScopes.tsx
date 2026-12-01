@@ -46,9 +46,27 @@ function radioSeries(data: RadioTelemetry | null, lossLabel: string): ChartSerie
   return series;
 }
 
+/** Coordinates a shared crosshair across stacked charts without stale leave races. */
+export function createSharedCursor() {
+  const cursor = signal<number | null>(null);
+  let owner: string | null = null;
+  return {
+    value: () => cursor(),
+    bind: (id: string) => (fraction: number | null) => {
+      if (fraction !== null) {
+        owner = id;
+        cursor.set(fraction);
+      } else if (owner === id) {
+        owner = null;
+        cursor.set(null);
+      }
+    },
+  };
+}
+
 /** Stacked real-time oscilloscope charts matching upstream TrackerImuGraphs. */
 export function TrackerDiagnosticScopes(props: ScopeProps<TrackerTelemetry>) {
-  const cursor = signal<number | null>(null);
+  const sharedCursor = createSharedCursor();
   const paused = signal(false);
   const frozen = signal<TrackerTelemetry | null>(null);
   const activeFrame = () => (paused() ? frozen() : props.frame);
@@ -101,8 +119,8 @@ export function TrackerDiagnosticScopes(props: ScopeProps<TrackerTelemetry>) {
           heightClass="h-44"
           endMs={activeFrame()?.endMs ?? null}
           windowSec={props.windowSec}
-          cursor={cursor()}
-          onCursorChange={cursor.set}
+          cursor={sharedCursor.value()}
+          onCursorChange={sharedCursor.bind("rawAccel")}
           emptyLabel={emptyLabel()}
           t={props.t}
         />
@@ -114,8 +132,8 @@ export function TrackerDiagnosticScopes(props: ScopeProps<TrackerTelemetry>) {
           heightClass="h-44"
           endMs={activeFrame()?.endMs ?? null}
           windowSec={props.windowSec}
-          cursor={cursor()}
-          onCursorChange={cursor.set}
+          cursor={sharedCursor.value()}
+          onCursorChange={sharedCursor.bind("linearAccel")}
           emptyLabel={emptyLabel()}
           t={props.t}
         />
@@ -128,8 +146,8 @@ export function TrackerDiagnosticScopes(props: ScopeProps<TrackerTelemetry>) {
           heightClass="h-44"
           endMs={activeFrame()?.endMs ?? null}
           windowSec={props.windowSec}
-          cursor={cursor()}
-          onCursorChange={cursor.set}
+          cursor={sharedCursor.value()}
+          onCursorChange={sharedCursor.bind("rawRotation")}
           emptyLabel={emptyLabel()}
           t={props.t}
         />
@@ -142,8 +160,8 @@ export function TrackerDiagnosticScopes(props: ScopeProps<TrackerTelemetry>) {
           heightClass="h-44"
           endMs={activeFrame()?.endMs ?? null}
           windowSec={props.windowSec}
-          cursor={cursor()}
-          onCursorChange={cursor.set}
+          cursor={sharedCursor.value()}
+          onCursorChange={sharedCursor.bind("adjustedRotation")}
           emptyLabel={emptyLabel()}
           t={props.t}
         />
@@ -159,8 +177,8 @@ export function TrackerDiagnosticScopes(props: ScopeProps<TrackerTelemetry>) {
             heightClass="h-36"
             endMs={activeFrame()?.endMs ?? null}
             windowSec={props.windowSec}
-            cursor={cursor()}
-            onCursorChange={cursor.set}
+            cursor={sharedCursor.value()}
+            onCursorChange={sharedCursor.bind("radio")}
             emptyLabel={emptyLabel()}
             t={props.t}
           />
@@ -172,7 +190,7 @@ export function TrackerDiagnosticScopes(props: ScopeProps<TrackerTelemetry>) {
 
 /** Multi-tracker dongle radio plots (RSSI + Min/Max + Packet Loss) and per-link gap events. */
 export function DongleDiagnosticScopes(props: ScopeProps<DongleTelemetry>) {
-  const cursor = signal<number | null>(null);
+  const sharedCursor = createSharedCursor();
   const paused = signal(false);
   const frozen = signal<DongleTelemetry | null>(null);
   const showMinMax = signal(true);
@@ -257,7 +275,7 @@ export function DongleDiagnosticScopes(props: ScopeProps<DongleTelemetry>) {
   const cursorTime = computed(() => {
     const end = activeFrame()?.endMs ?? null;
     if (end === null) return null;
-    const pos = cursor();
+    const pos = sharedCursor.value();
     return pos === null ? end : end - (1 - pos) * props.windowSec * 1000;
   });
 
@@ -362,8 +380,8 @@ export function DongleDiagnosticScopes(props: ScopeProps<DongleTelemetry>) {
           hideFooterLegend={visibleTrackers().length > 0}
           endMs={activeFrame()?.endMs ?? null}
           windowSec={props.windowSec}
-          cursor={cursor()}
-          onCursorChange={cursor.set}
+          cursor={sharedCursor.value()}
+          onCursorChange={sharedCursor.bind("radio")}
           emptyLabel={emptyLabel()}
           t={props.t}
         />
@@ -424,8 +442,8 @@ export function DongleDiagnosticScopes(props: ScopeProps<DongleTelemetry>) {
         lanes={visibleLanes()}
         endMs={activeFrame()?.endMs ?? null}
         windowSec={props.windowSec}
-        cursor={cursor()}
-        onCursorChange={cursor.set}
+        cursor={sharedCursor.value()}
+        onCursorChange={sharedCursor.bind("gaps")}
         emptyLabel={emptyLabel()}
         t={props.t}
       />

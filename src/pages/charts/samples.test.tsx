@@ -1,4 +1,5 @@
 import { expect, test } from "nsh/test";
+import { createSharedCursor } from "./DiagnosticScopes";
 import { minMaxBuckets, sampleAt, type ChartSample } from "./samples";
 
 test("min-max buckets preserve peaks in time order and both visible endpoints", () => {
@@ -22,4 +23,23 @@ test("latest readout is bounded by the visible live edge", () => {
   const samples: readonly ChartSample[] = [[1, 8], [4.5, 0], [4.75, null], [5, 9]];
   expect(sampleAt(samples, 3, 4.75, null)).toBe(0);
   expect(sampleAt(samples, 4.6, 4.9, null)).toBe(null);
+});
+
+test("shared chart cursor ignores stale leave events after another chart takes ownership", () => {
+  const shared = createSharedCursor();
+  const chartA = shared.bind("rawAccel");
+  const chartB = shared.bind("linearAccel");
+
+  chartA(0.4);
+  expect(shared.value()).toBe(0.4);
+
+  chartB(0.75);
+  expect(shared.value()).toBe(0.75);
+
+  // Late leave from chartA must not clear chartB's active crosshair.
+  chartA(null);
+  expect(shared.value()).toBe(0.75);
+
+  chartB(null);
+  expect(shared.value()).toBe(null);
 });

@@ -136,6 +136,7 @@ export function TimeSeriesChart(props: TimeSeriesChartProps) {
   const startMs = () => (props.endMs ?? 0) - windowSec() * 1000;
   const cursorTime = () => cursor() === null || props.endMs === null
     ? null : startMs() + cursor()! * windowSec() * 1000;
+  let pointerInside = false;
   const setCursor = (fraction: number | null) => {
     const next = fraction === null ? null : Math.max(0, Math.min(1, fraction));
     if (props.onCursorChange) props.onCursorChange(next);
@@ -143,7 +144,10 @@ export function TimeSeriesChart(props: TimeSeriesChartProps) {
   };
   const setFromX = (x: number) => {
     const width = widthPt();
-    if (width > 0 && hasSamples()) setCursor(x / width);
+    if (width > 0 && hasSamples()) {
+      pointerInside = true;
+      setCursor(x / width);
+    }
   };
   const traces = computed(() => {
     const end = props.endMs;
@@ -210,9 +214,16 @@ export function TimeSeriesChart(props: TimeSeriesChartProps) {
             accessibilityLabel={`${props.title} history. Use the arrow keys to inspect values.`}
             focusable={hasSamples()}
             captureKeys={["left", "right", "home", "end", "escape"]}
-            onLayout={(event) => widthPt.set(event.bounds.size.width)}
+            onLayout={(event) => {
+              const next = event.bounds.size.width;
+              if (next !== widthPt()) widthPt.set(next);
+            }}
             onMouseMove={(event) => setFromX(event.position.x)}
-            onMouseLeave={() => setCursor(null)}
+            onMouseLeave={() => {
+              if (!pointerInside) return;
+              pointerInside = false;
+              setCursor(null);
+            }}
             onTouchEnd={(event) => setFromX(event.locationX)}
             onKeyDown={(event) => {
               const step = 1 / windowSec();
@@ -325,33 +336,34 @@ export function TimeSeriesChart(props: TimeSeriesChartProps) {
         </If>
       </View>
       <If when={!props.hideFooterLegend}>
-        <If when={hasSamples()} else={<Text class="text-(length:--type-xs) text-muted-foreground">{props.emptyLabel ?? (props.t ? props.t("charts-no_samples") : "No samples in this window")}</Text>}>
-          <If when={cursor() !== null}>
-            <View class="flex-row flex-wrap items-center gap-x-4 gap-y-1 rounded-md bg-muted/60 px-2.5 py-1.5">
-              <Text class="text-(length:--type-xs) tabular-nums text-muted-foreground">
-                {props.t
-                  ? props.t("charts-seconds_ago", { seconds: ((1 - cursor()!) * windowSec()).toFixed(1) })
-                  : `${((1 - cursor()!) * windowSec()).toFixed(1)} s ago`}
-              </Text>
+        <If when={hasSamples()} else={<Text class="py-1.5 text-(length:--type-xs) text-muted-foreground">{props.emptyLabel ?? (props.t ? props.t("charts-no_samples") : "No samples in this window")}</Text>}>
+          <View class="flex-row items-center gap-3 rounded-md bg-muted/50 px-2.5 py-1.5">
+            <Text class="w-16 shrink-0 text-(length:--type-xs) tabular-nums text-muted-foreground">
+              {cursor() === null
+                ? (props.t ? props.t("charts-now") : "Now")
+                : (props.t
+                    ? props.t("charts-seconds_ago", { seconds: ((1 - cursor()!) * windowSec()).toFixed(1) })
+                    : `${((1 - cursor()!) * windowSec()).toFixed(1)} s ago`)}
+            </Text>
+            <View class="min-w-0 flex-1 flex-row items-center gap-3">
               <Each of={props.series} key={(series) => series.id}>
                 {(series) => {
                   const value = computed(() => {
-                    const at = cursorTime();
                     const end = props.endMs;
                     const entry = series();
-                    const found = at === null || end === null ? null : sampleAt(entry.samples, startMs(), end, at);
+                    const found = end === null ? null : sampleAt(entry.samples, startMs(), end, cursorTime());
                     return found === null ? "—" : `${found.toFixed(entry.decimals ?? 2)}${entry.unit ? ` ${entry.unit}` : ""}`;
                   });
                   return (
-                    <View class="flex-row items-center gap-1">
-                      <View class="size-2 rounded-full" style={{ backgroundColor: series().strokeColor ?? token(series().color) }} />
-                      <Text class="text-(length:--type-xs) tabular-nums text-card-foreground">{series().label}: {value()}</Text>
+                    <View class="min-w-0 flex-1 flex-row items-center gap-1">
+                      <View class="size-2 shrink-0 rounded-full" style={{ backgroundColor: series().strokeColor ?? token(series().color) }} />
+                      <Text class="min-w-0 truncate text-(length:--type-xs) tabular-nums text-card-foreground">{series().label}: {value()}</Text>
                     </View>
                   );
                 }}
               </Each>
             </View>
-          </If>
+          </View>
         </If>
       </If>
     </Card>
