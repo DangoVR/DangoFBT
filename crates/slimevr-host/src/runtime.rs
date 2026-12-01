@@ -2761,14 +2761,20 @@ mod checklist_observer_tests {
         RawSample, TrackerHardwareMeta, TrackerIdentity,
     };
 
-    #[test]
-    fn checklist_observer_wait_ignores_high_rate_solver_batches_and_wakes_on_stop() {
+    fn unique_dir(prefix: &str) -> PathBuf {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
         let dir = std::env::temp_dir().join(format!(
-            "slimevr-env-wait-{}-{}",
+            "{prefix}-{}-{}",
             std::process::id(),
-            Instant::now().elapsed().as_nanos()
+            NEXT.fetch_add(1, Ordering::Relaxed)
         ));
         let _ = std::fs::create_dir_all(&dir);
+        dir
+    }
+
+    #[test]
+    fn checklist_observer_wait_ignores_high_rate_solver_batches_and_wakes_on_stop() {
+        let dir = unique_dir("slimevr-env-wait");
         let server = RunningServer::start(HostOptions {
             config_dir: dir.clone(),
             udp_tracker_port: 0,
@@ -2846,12 +2852,7 @@ mod checklist_observer_tests {
 
     #[test]
     fn solver_coalesces_high_rate_sample_projections_and_publishes_urgent_changes_immediately() {
-        let dir = std::env::temp_dir().join(format!(
-            "slimevr-overview-coalesce-{}-{}",
-            std::process::id(),
-            Instant::now().elapsed().as_nanos()
-        ));
-        let _ = std::fs::create_dir_all(&dir);
+        let dir = unique_dir("slimevr-overview-coalesce");
         let server = RunningServer::start(HostOptions {
             config_dir: dir.clone(),
             udp_tracker_port: 0,
@@ -2963,10 +2964,11 @@ mod osc_status_tests {
     use super::*;
 
     fn test_server() -> (PathBuf, RunningServer) {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
         let dir = std::env::temp_dir().join(format!(
             "slimevr-osc-status-{}-{}",
             std::process::id(),
-            Instant::now().elapsed().as_nanos()
+            NEXT.fetch_add(1, Ordering::Relaxed)
         ));
         let _ = std::fs::create_dir_all(&dir);
         let server = RunningServer::start(HostOptions {
