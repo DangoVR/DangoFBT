@@ -26,7 +26,7 @@ import { HomePage, parseHomeTableColumnOrder, parseHomeTableColumnWidths, serial
 import { VrModePage } from "./src/pages/vr-mode";
 import { ChecklistPage, ChecklistSidebarWidget, readChecklist } from "./src/pages/checklist";
 import { createLiveStayAlignedAdapter, StayAlignedPage } from "./src/pages/stay-aligned";
-import { createLiveWifiProvisioner, OnboardingRouter, type OnboardingHandoff } from "./src/pages/onboarding";
+import { createLiveWifiProvisioner, OnboardingRouter, type OnboardingHandoff, type OnboardingOutcome } from "./src/pages/onboarding";
 import { BodyAssignmentPage } from "./src/pages/assignment";
 import {
   AutoMountingPage,
@@ -46,6 +46,7 @@ import { DongleDiagnosticScopes, TrackerDiagnosticScopes } from "./src/pages/cha
 import { createNativeSettingsBackend, HomeSettings, SettingsRouter } from "./src/pages/settings";
 import { createLiveFirmwareBackend, FirmwareToolPage, FirmwareUpdatePage } from "./src/pages/firmware";
 import { applySlimeTheme } from "./src/themes/presets";
+import { Badge, Button, Card, CardDescription, CardHeader, CardTitle, Icon } from "./src/ui";
 import { dispatchGamepadAction, isGamepadAction } from "./src/lib/gamepadNav";
 import "./src/themes/fonts";
 
@@ -169,6 +170,25 @@ function mapArmsPose(mode: "back" | "forward" | "side" | undefined): "Back" | "F
   return "Back";
 }
 
+interface StartupFailure {
+  readonly stage: string;
+  readonly endpoint: string;
+  readonly addrInUse: boolean;
+  readonly message: string;
+}
+
+function parseStartupFailure(raw: unknown): StartupFailure | null {
+  if (!raw || typeof raw !== "object") return null;
+  const obj = raw as Record<string, unknown>;
+  if (typeof obj.message !== "string") return null;
+  return {
+    stage: typeof obj.stage === "string" ? obj.stage : "unknown",
+    endpoint: typeof obj.endpoint === "string" ? obj.endpoint : "",
+    addrInUse: obj.addrInUse === true,
+    message: obj.message,
+  };
+}
+
 export interface AppProps {
   bridge?: SlimeNativeBridge;
   audio?: SlimeAudioController;
@@ -213,14 +233,38 @@ export function App(props: AppProps) {
     },
   };
   const store: EngineStore = createEngineStore(activeBridge);
+  const startupError = signal<StartupFailure | null>(
+    parseStartupFailure(nativeHandle?.session.startupError()),
+  );
+  const retryingStartup = signal(false);
+  const wizardVrmBusy = signal(false);
+  const consentBusy = signal(false);
   const setupWizardHandled = () =>
     (nativeHandle?.session.getPreferences() as { setupWizardHandled?: boolean } | undefined)?.setupWizardHandled === true;
   const router = createRouter(
-    props.initialRoute ?? (nativeHandle && !setupWizardHandled() ? "/onboarding/home" : "/"),
+    props.initialRoute
+      ?? (startupError()
+        ? "/connecting"
+        : nativeHandle && !setupWizardHandled()
+          ? "/onboarding/home"
+          : "/"),
     props.initialWidth,
   );
   const markOnboardingHandled = () => {
     if (nativeHandle && !setupWizardHandled()) nativeHandle.session.setPreference("setupWizardHandled", true);
+  };
+  const retryStartup = () => {
+    if (!nativeHandle || retryingStartup()) return;
+    retryingStartup.set(true);
+    try {
+      const nextError = parseStartupFailure(nativeHandle.session.retryStartup());
+      startupError.set(nextError);
+      if (!nextError) {
+        router.navigate(setupWizardHandled() ? "/" : "/onboarding/home", { replace: true });
+      }
+    } finally {
+      retryingStartup.set(false);
+    }
   };
   const currentRoute = () => router.route();
   const shortcutRecording = signal(false);
@@ -804,6 +848,192 @@ export function App(props: AppProps) {
     }
   };
 
+  const handleOnboardingComplete = async (outcome: OnboardingOutcome) => {
+    markOnboardingHandled();
+    if (outcome.kind !== "completed" || !settings?.set) return;
+    const epoch = store.profileEpoch();
+    if (outcome.usage === "mocap") {
+      await settings.set("mocapMode", true, epoch);
+      await settings.set("vmcEnabled", true, epoch);
+      await settings.set("vrcEnabled", false, epoch);
+      if (outcome.headTracker !== undefined) {
+        await settings.set("resetHmdAttitude", outcome.headTracker !== "none", epoch);
+      }
+      if (outcome.playspace !== undefined) {
+        await settings.set("armsMountingResetMode", outcome.playspace === "sitting" ? "forward" : "back", epoch);
+      }
+    } else if (outcome.usage === "vr-gaming") {
+      await settings.set("mocapMode", false, epoch);
+      await settings.set("resetHmdAttitude", true, epoch);
+      if (outcome.runtime === "standalone") {
+        await settings.set("vrcEnabled", true, epoch);
+        await settings.set("vrcOscQuery", true, epoch);
+      } else if (outcome.runtime === "steamvr") {
+        await settings.set("driverEnabled", true, epoch);
+      }
+    }
+  };
+
+  const renderWizardVrmUpload = () => {
+    if (!settings?.pickVmcAvatar || !settings.setVmcAvatar) return null;
+    const loadedAvatar = () => settings.vmcAvatar?.() ?? null;
+    const changeAvatar = async (pick: boolean) => {
+      if (wizardVrmBusy()) return;
+      wizardVrmBusy.set(true);
+      try {
+        const path = pick ? await settings.pickVmcAvatar!([".vrm", ".glb"]) : null;
+        if (!pick || path !== null) {
+          await settings.setVmcAvatar!(path, store.profileEpoch());
+        }
+      } finally {
+        wizardVrmBusy.set(false);
+      }
+    };
+    return (
+      <Card class="p-4">
+        <View class="flex-row flex-wrap items-center justify-between gap-3">
+          <Text class="min-w-0 flex-1 text-(length:--type-sm) text-foreground">
+            {loadedAvatar() ?? store.t("settings-osc-vmc-avatar-none")}
+          </Text>
+          <View class="flex-row items-center gap-2">
+            <Button
+              size="sm"
+              variant="secondary"
+              label={store.t("settings-osc-vmc-avatar-pick")}
+              disabled={wizardVrmBusy()}
+              onPress={() => { void changeAvatar(true); }}
+            />
+            <If when={loadedAvatar() !== null}>
+              <Button
+                size="sm"
+                variant="ghost"
+                label={store.t("settings-osc-vmc-avatar-clear")}
+                disabled={wizardVrmBusy()}
+                onPress={() => { void changeAvatar(false); }}
+              />
+            </If>
+          </View>
+        </View>
+      </Card>
+    );
+  };
+
+  const renderStartupFailure = (failure: StartupFailure) => (
+    <View class="flex-1 items-center justify-center p-6">
+      <Card testID="startup-failure-card" class="w-full max-w-xl gap-4 p-6">
+        <CardHeader>
+          <View class="flex-row items-center gap-3">
+            <Icon name="alert-triangle" size={24} tone="destructive" />
+            <CardTitle>{store.t("websocket-timedout")}</CardTitle>
+          </View>
+          <CardDescription>{store.t("websocket-timedout-desc")}</CardDescription>
+        </CardHeader>
+        <View class="gap-2 rounded-lg bg-muted p-3">
+          <View class="flex-row flex-wrap items-center gap-2">
+            <Badge label={failure.stage} status="error" />
+            <If when={failure.endpoint.length > 0}>
+              <Text class="font-mono text-(length:--type-xs) text-foreground">{failure.endpoint}</Text>
+            </If>
+          </View>
+          <Text class="text-(length:--type-xs) text-muted-foreground">{failure.message}</Text>
+        </View>
+        <View class="flex-row flex-wrap gap-2">
+          <Button
+            testID="startup-retry"
+            variant="primary"
+            label={store.t("crash_screen-reload")}
+            disabled={retryingStartup() || !nativeHandle}
+            onPress={retryStartup}
+          />
+          <Button
+            testID="startup-open-logs"
+            variant="secondary"
+            label={store.t("websocket-error-logs")}
+            onPress={() => {
+              if (nativeHandle) {
+                void nativeHandle.session.openLogsDirectory();
+              } else {
+                router.navigate("/settings/logs");
+              }
+            }}
+          />
+          <Button
+            testID="startup-diagnostics"
+            variant="ghost"
+            label={store.t("settings-sidebar-logs")}
+            onPress={() => router.navigate("/settings/logs")}
+          />
+        </View>
+      </Card>
+    </View>
+  );
+
+  const renderConnectingScreen = () => {
+    const failure = startupError();
+    if (failure) return renderStartupFailure(failure);
+    return (
+      <View class="flex-1 items-center justify-center p-6">
+        <Card testID="connecting-card" class="w-full max-w-md items-center gap-4 p-6">
+          <Icon name="activity" size={28} tone="primary" />
+          <CardHeader>
+            <CardTitle>{store.t("websocket-connecting")}</CardTitle>
+          </CardHeader>
+          <Button
+            variant="secondary"
+            label={store.t("onboarding-automatic_mounting-return-home")}
+            onPress={() => router.navigate("/", { replace: true })}
+          />
+        </Card>
+      </View>
+    );
+  };
+
+  const renderConsentScreen = () => {
+    const choose = async (consent: boolean) => {
+      if (consentBusy()) return;
+      consentBusy.set(true);
+      try {
+        if (settings?.set) {
+          await settings.set("errorReportingConsent", consent, store.profileEpoch());
+        }
+        if (!router.goBack()) {
+          router.navigate("/", { replace: true });
+        }
+      } finally {
+        consentBusy.set(false);
+      }
+    };
+    return (
+      <View class="flex-1 items-center justify-center p-6">
+        <Card testID="error-reporting-consent-card" class="w-full max-w-lg gap-4 p-6">
+          <CardHeader>
+            <CardTitle>{store.t("error_collection_modal-title")}</CardTitle>
+            <CardDescription>{store.t("error_collection_modal-subtitle")}</CardDescription>
+          </CardHeader>
+          <Text class="text-(length:--type-sm) text-muted-foreground">
+            {store.t("error_collection_modal-change_later")}
+          </Text>
+          <View class="flex-row flex-wrap justify-end gap-2">
+            <Button
+              testID="consent-decline"
+              variant="secondary"
+              label={store.t("error_collection_modal-cancel")}
+              disabled={consentBusy()}
+              onPress={() => { void choose(false); }}
+            />
+            <Button
+              testID="consent-confirm"
+              variant="primary"
+              label={store.t("error_collection_modal-confirm")}
+              disabled={consentBusy()}
+              onPress={() => { void choose(true); }}
+            />
+          </View>
+        </Card>
+      </View>
+    );
+  };
+
   const renderActiveRoute = () => {
     if (isOnboarding()) {
       if (currentRoute() === "/onboarding/mounting/choose") {
@@ -826,8 +1056,9 @@ export function App(props: AppProps) {
           alonePage={router.alonePage()}
           provisionWifi={provisionWifi}
           renderHandoff={renderOnboardingHandoff}
+          renderVrmUpload={settings?.pickVmcAvatar && settings.setVmcAvatar ? renderWizardVrmUpload : undefined}
           onLocaleChange={(locale) => settings?.set?.("locale", locale, null) ?? store.setLocale(locale)}
-          onComplete={markOnboardingHandled}
+          onComplete={handleOnboardingComplete}
         />
       );
     }
@@ -892,7 +1123,13 @@ export function App(props: AppProps) {
       );
     }
     switch (route) {
-      case "/":
+      case "/connecting":
+        return renderConnectingScreen();
+      case "/error-reporting-consent":
+        return renderConsentScreen();
+      case "/": {
+        const failure = startupError();
+        if (failure) return renderStartupFailure(failure);
         return (
           <HomePage
             store={store}
@@ -946,6 +1183,7 @@ export function App(props: AppProps) {
             resetDelaysMs={resetDelaysMs}
           />
         );
+      }
       case "/vr-mode":
         return (
           <VrModePage

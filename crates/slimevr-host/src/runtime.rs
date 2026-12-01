@@ -53,6 +53,85 @@ pub(super) type HostResult<T> = Result<T, Box<dyn std::error::Error + Send + Syn
 type Reply = Result<CommandReceipt, CommandError>;
 type Worker = JoinHandle<HostResult<()>>;
 
+/// Identifies which startup operation failed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StartupStage {
+    ConfigLoad,
+    UdpTrackerBind,
+    SolarXrWsBind,
+    DesktopIpcBind,
+}
+
+impl StartupStage {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::ConfigLoad => "config-load",
+            Self::UdpTrackerBind => "udp-tracker-bind",
+            Self::SolarXrWsBind => "solarxr-ws-bind",
+            Self::DesktopIpcBind => "desktop-ipc-bind",
+        }
+    }
+
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::ConfigLoad => "load configuration",
+            Self::UdpTrackerBind => "bind UDP tracker socket",
+            Self::SolarXrWsBind => "bind SolarXR WebSocket listener",
+            Self::DesktopIpcBind => "bind desktop IPC socket",
+        }
+    }
+}
+
+/// Structured startup failure carrying the failing operation, endpoint, and underlying cause.
+#[derive(Debug)]
+pub struct StartupError {
+    pub stage: StartupStage,
+    pub endpoint: String,
+    pub source: Box<dyn std::error::Error + Send + Sync>,
+}
+
+impl StartupError {
+    fn new(
+        stage: StartupStage,
+        endpoint: impl Into<String>,
+        source: impl Into<Box<dyn std::error::Error + Send + Sync>>,
+    ) -> Self {
+        Self {
+            stage,
+            endpoint: endpoint.into(),
+            source: source.into(),
+        }
+    }
+
+    /// Returns `true` if the underlying OS error is `AddrInUse`.
+    #[must_use]
+    pub fn is_addr_in_use(&self) -> bool {
+        self.source
+            .downcast_ref::<io::Error>()
+            .is_some_and(|error| error.kind() == io::ErrorKind::AddrInUse)
+    }
+}
+
+impl fmt::Display for StartupError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "failed to {} ({}): {}",
+            self.stage.label(),
+            self.endpoint,
+            self.source
+        )
+    }
+}
+
+impl std::error::Error for StartupError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(self.source.as_ref())
+    }
+}
+
 /// An unapproved Wi-Fi tracker awaiting an explicit user decision.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PendingWifiDevice {
@@ -281,8 +360,8 @@ impl Control {
             .persisted
             .settings()
             .udp_timeout_delay();
-        let delay = Duration::try_from_secs_f32(delay_secs.max(0.0))
-            .unwrap_or(Duration::from_secs(15));
+        let delay =
+            Duration::try_from_secs_f32(delay_secs.max(0.0)).unwrap_or(Duration::from_secs(15));
         Duration::from_secs(5).saturating_add(delay)
     }
 
@@ -365,7 +444,10 @@ impl Control {
             return;
         }
         let now = Instant::now();
-        let mut pending = self.pending_wifi.lock().expect("pending Wi-Fi lock poisoned");
+        let mut pending = self
+            .pending_wifi
+            .lock()
+            .expect("pending Wi-Fi lock poisoned");
         pending.retain(|_, (_, seen_at)| {
             now.saturating_duration_since(*seen_at) < WIFI_DISCOVERY_WINDOW
         });
@@ -562,9 +644,8 @@ impl EngineHandle {
             })
         );
         let now_ms = (self.inner.control.now().as_duration().as_millis() as u64).max(1);
-        let elapsed_since = |stamp: u64| -> Option<u64> {
-            (stamp != 0).then(|| now_ms.saturating_sub(stamp))
-        };
+        let elapsed_since =
+            |stamp: u64| -> Option<u64> { (stamp != 0).then(|| now_ms.saturating_sub(stamp)) };
 
         let port = self.inner.vrc_osc.listening_port.load(Ordering::Relaxed);
         let input_error = self
@@ -1475,19 +1556,33 @@ pub struct RunningServer {
 impl RunningServer {
     /// Loads configuration, binds enabled transports, and starts tracking.
     pub fn start(options: HostOptions) -> HostResult<Self> {
+        let config_endpoint = options.config_dir.display().to_string();
         let store = ConfigStore::new(&options.config_dir);
-        let snapshot = store.load()?;
+        let snapshot = store.load().map_err(|error| {
+            StartupError::new(StartupStage::ConfigLoad, &config_endpoint, error)
+        })?;
         let bones = [BoneState::DEFAULT; BONE_COUNT];
         let mut core = TrackingCore::with_snapshot(SkeletonSolver::new(bones), &snapshot);
-        for (id, profile) in store.load_settings_profiles()? {
+        for (id, profile) in store
+            .load_settings_profiles()
+            .map_err(|error| StartupError::new(StartupStage::ConfigLoad, &config_endpoint, error))?
+        {
             core.register_settings_profile(id, profile);
         }
-        for (id, profile) in store.load_user_profiles()? {
+        for (id, profile) in store
+            .load_user_profiles()
+            .map_err(|error| StartupError::new(StartupStage::ConfigLoad, &config_endpoint, error))?
+        {
             core.register_user_profile(id, profile);
         }
 
         let bind_loopback_only =
             options.bind_loopback_only || std::env::var_os("SLIMEVR_BIND_LOOPBACK").is_some();
+        let bind_host = if bind_loopback_only {
+            "127.0.0.1"
+        } else {
+            "0.0.0.0"
+        };
         let udp_port_pinned = options.udp_tracker_port == 0
             || options.udp_tracker_port != DEFAULT_UDP_TRACKER_PORT
             || std::env::var_os("SLIMEVR_UDP_PORT").is_some();
@@ -1496,16 +1591,44 @@ impl RunningServer {
         } else {
             snapshot.settings().tracker_port()
         };
-        let udp = udp_server::bind(initial_udp_port, bind_loopback_only)?;
-        let udp_addr = udp.local_addr()?;
+        let udp_endpoint = format!("{bind_host}:{initial_udp_port}");
+        let udp = udp_server::bind(initial_udp_port, bind_loopback_only).map_err(|error| {
+            StartupError::new(StartupStage::UdpTrackerBind, &udp_endpoint, error)
+        })?;
+        let udp_addr = udp.local_addr().map_err(|error| {
+            StartupError::new(StartupStage::UdpTrackerBind, &udp_endpoint, error)
+        })?;
         let solarxr_ws = options
             .solarxr_ws_port
-            .map(|port| bridges::bind_tcp(port, bind_loopback_only))
+            .map(|port| {
+                let ws_endpoint = format!("{bind_host}:{port}");
+                bridges::bind_tcp(port, bind_loopback_only).map_err(|error| {
+                    StartupError::new(StartupStage::SolarXrWsBind, ws_endpoint, error)
+                })
+            })
             .transpose()?;
-        let solarxr_ws_addr = solarxr_ws.as_ref().map(|ws| ws.local_addr()).transpose()?;
+        let solarxr_ws_addr = solarxr_ws
+            .as_ref()
+            .map(|ws| {
+                ws.local_addr().map_err(|error| {
+                    StartupError::new(
+                        StartupStage::SolarXrWsBind,
+                        format!("{bind_host}:{}", options.solarxr_ws_port.unwrap_or(0)),
+                        error,
+                    )
+                })
+            })
+            .transpose()?;
         let ipc = options
             .enable_desktop_ipc
-            .then(|| bridges::DesktopIpc::bind(&options.config_dir))
+            .then(|| {
+                let ipc_endpoint = bridges::desktop_ipc_socket_path(&options.config_dir)
+                    .display()
+                    .to_string();
+                bridges::DesktopIpc::bind(&options.config_dir).map_err(|error| {
+                    StartupError::new(StartupStage::DesktopIpcBind, ipc_endpoint, error)
+                })
+            })
             .transpose()?;
 
         let (overview, initial_checklist) = core.project_overview_and_checklist();
@@ -1531,7 +1654,10 @@ impl RunningServer {
             logs.info("solarxr-ws", format!("Listening on {ws_addr}"));
         }
         if let Some(ipc) = &ipc {
-            logs.info("desktop-ipc", format!("Listening on {}", ipc.path().display()));
+            logs.info(
+                "desktop-ipc",
+                format!("Listening on {}", ipc.path().display()),
+            );
         }
         let pose = PosePool::new(PoseFrame {
             sequence: 0,
@@ -1554,7 +1680,7 @@ impl RunningServer {
             admission: Mutex::new(AdmissionState {
                 ring: AdmissionRing::new(ADMISSION_CAPACITY, CONTROL_RESERVE),
                 last_stamp: MonoTime::ZERO,
-            next_ticket: NonZeroU64::MIN,
+                next_ticket: NonZeroU64::MIN,
                 waiting_capacity: 0,
                 pending: false,
                 solver_running: true,
@@ -1648,7 +1774,8 @@ impl RunningServer {
             let engine = server.handle();
             let driver_ingress = server.mint_ingress(TransportOrigin::Driver);
             server.spawn("slimevr-ipc", move || {
-                ipc.run(&control, &engine, driver_ingress).map_err(Into::into)
+                ipc.run(&control, &engine, driver_ingress)
+                    .map_err(Into::into)
             })?;
         }
         if let Some(ws) = solarxr_ws {
@@ -1680,7 +1807,8 @@ impl RunningServer {
                 Ok(())
             })?;
         }
-        if options.enable_desktop_ipc && std::env::var_os("SLIMEVR_DISABLE_HOST_CHECKLIST").is_none()
+        if options.enable_desktop_ipc
+            && std::env::var_os("SLIMEVR_DISABLE_HOST_CHECKLIST").is_none()
         {
             let engine = server.handle();
             let control = Arc::clone(&control);
@@ -1918,8 +2046,7 @@ impl BridgeSupervisor {
             let changed = settings != previous[index] || (index == 1 && vrm_changed);
             if changed && let Some(settings) = settings {
                 let vrm = if index == 1 {
-                    let (offsets, status) =
-                        parse_vrm_offsets(next_vrm, &self.engine.inner.logs);
+                    let (offsets, status) = parse_vrm_offsets(next_vrm, &self.engine.inner.logs);
                     self.engine.inner.vmc.set_vrm_status(status);
                     offsets
                 } else {
@@ -1940,10 +2067,7 @@ impl BridgeSupervisor {
                     }
                     Err(error) => {
                         if index == 0 {
-                            self.engine
-                                .inner
-                                .vrc_osc
-                                .set_bind_error(error.to_string());
+                            self.engine.inner.vrc_osc.set_bind_error(error.to_string());
                         } else {
                             self.engine.inner.vmc.set_bind_error(error.to_string());
                         }
@@ -2032,9 +2156,11 @@ impl BridgeWorkers {
             origin: bridges::pose_origin(mode),
         };
         let logs = Arc::clone(&engine.inner.logs);
-        group.pose = Some(group.spawn(bridges::pose_thread_name(mode), logs, move |stop| {
-            bridge.run(&handle, ingress, &handle.inner.control, stop)
-        })?);
+        group.pose = Some(
+            group.spawn(bridges::pose_thread_name(mode), logs, move |stop| {
+                bridge.run(&handle, ingress, &handle.inner.control, stop)
+            })?,
+        );
         if let Some(http) = http {
             let address = http.local_addr()?;
             let handle = engine.clone();
@@ -2362,14 +2488,20 @@ fn log_overview_lifecycle(
         *last_settings_profile = snapshot.active_settings_profile.clone();
         logs.info(
             "config",
-            format!("Switched settings profile to '{}'", snapshot.active_settings_profile),
+            format!(
+                "Switched settings profile to '{}'",
+                snapshot.active_settings_profile
+            ),
         );
     }
     if &snapshot.active_user_profile != last_user_profile {
         *last_user_profile = snapshot.active_user_profile.clone();
         logs.info(
             "config",
-            format!("Switched user profile to '{}'", snapshot.active_user_profile),
+            format!(
+                "Switched user profile to '{}'",
+                snapshot.active_user_profile
+            ),
         );
     }
 }
@@ -2671,9 +2803,10 @@ fn run_saver(store: ConfigStore, jobs: Receiver<SaveJob>, control: Arc<Control>)
                 }
                 let ok = import_result.is_ok();
                 if let Err(failure) = import_result {
-                    control
-                        .logs()
-                        .error("config", format!("Failed to persist imported configuration: {failure}"));
+                    control.logs().error(
+                        "config",
+                        format!("Failed to persist imported configuration: {failure}"),
+                    );
                     error.get_or_insert(failure);
                 }
                 let _ = control.admit(WorldInput::ConfigImported { ticket_id, ok }, true);
@@ -2824,7 +2957,12 @@ mod checklist_observer_tests {
                 RawSample {
                     captured_at: at,
                     pose_time: PoseTime(at.0),
-                    rotation: Some(RawRotation::from_wire_xyzw([0.0, half.sin(), 0.0, half.cos()])),
+                    rotation: Some(RawRotation::from_wire_xyzw([
+                        0.0,
+                        half.sin(),
+                        0.0,
+                        half.cos(),
+                    ])),
                     position: None,
                     accel_mps2: None,
                     mag_ut: None,
@@ -3058,10 +3196,7 @@ mod osc_status_tests {
         engine.record_vmc_output_error("connection refused".into());
         let err_snap = engine.vmc_status();
         assert_eq!(err_snap.output_state, "error");
-        assert_eq!(
-            err_snap.output_error.as_deref(),
-            Some("connection refused")
-        );
+        assert_eq!(err_snap.output_error.as_deref(), Some("connection refused"));
 
         engine.clear_vmc_output_error();
         assert_eq!(engine.vmc_status().output_state, "ready");
@@ -3201,7 +3336,10 @@ mod osc_status_tests {
             .unwrap();
 
         assert_eq!(
-            engine.persistent_snapshot().global().selected_settings_profile,
+            engine
+                .persistent_snapshot()
+                .global()
+                .selected_settings_profile,
             "renamed"
         );
         let catalog = engine.profile_catalog();
@@ -3239,6 +3377,35 @@ mod osc_status_tests {
         assert_eq!(before.revision(), after.revision());
 
         assert!(server.shutdown().is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn startup_error_distinguishes_udp_addr_in_use() {
+        let occupied = std::net::UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).expect("bind test udp");
+        let port = occupied.local_addr().expect("udp local addr").port();
+        let dir = std::env::temp_dir().join(format!(
+            "slimevr-host-udp-addr-in-use-{}-{}",
+            std::process::id(),
+            port
+        ));
+        let err = RunningServer::start(HostOptions {
+            config_dir: dir.clone(),
+            udp_tracker_port: port,
+            solarxr_ws_port: None,
+            enable_desktop_ipc: false,
+            enable_hid: false,
+            auto_allow_unknown_udp: true,
+            enable_oscquery: false,
+            bind_loopback_only: true,
+        })
+        .expect_err("expected UDP bind failure");
+        let startup = err
+            .downcast_ref::<StartupError>()
+            .expect("expected structured StartupError");
+        assert_eq!(startup.stage, StartupStage::UdpTrackerBind);
+        assert_eq!(startup.endpoint, format!("127.0.0.1:{port}"));
+        assert!(startup.is_addr_in_use());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
