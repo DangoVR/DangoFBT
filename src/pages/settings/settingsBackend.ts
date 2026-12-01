@@ -226,7 +226,9 @@ export interface SettingsBackend {
   /** Opens a 115200 baud session; stopping observation closes it. */
   observeSerial?: (listener: (state: SerialState) => void, baud: 115200) => () => void;
   selectSerialPort?: (port: string | null) => Promise<void>;
+  disconnectSerial?: () => Promise<void>;
   sendSerialCommand?: (port: string, command: SerialCommand) => Promise<void>;
+  sendSerialRawCommand?: (port: string, command: string) => Promise<void>;
   sendSerialWifi?: (port: string, ssid: string, password: string) => Promise<void>;
   logs?: () => readonly LogEntry[];
   clearLogs?: () => Promise<void> | void;

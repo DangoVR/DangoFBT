@@ -78,6 +78,9 @@ export function SerialSettings(props: SettingsFormProps) {
   const state = signal<SerialState | null>(null);
   const sessionError = signal<string | null>(null);
   const searchQuery = signal("");
+  const commandDraft = signal("");
+  const lastSelection = signal("auto");
+  const manuallyDisconnected = signal(false);
   const autoScroll = signal(true);
   const pausedSnapshot = signal<readonly SerialLine[] | null>(null);
   const clearedAfterNumericId = signal<number | null>(null);
@@ -180,10 +183,35 @@ export function SerialSettings(props: SettingsFormProps) {
   function selectPort(value: string | null) {
     const select = props.settings?.selectSerialPort;
     if (!select || !value || !ports().some((option) => option.value === value)) return;
+    lastSelection.set(value);
+    manuallyDisconnected.set(false);
     clearedAfterNumericId.set(null);
     clearedIds.set(new Set());
     pausedSnapshot.set(null);
     void action.run(() => select(value === "auto" ? null : value.slice("port:".length)));
+  }
+
+  function disconnectPort() {
+    const disconnect = props.settings?.disconnectSerial;
+    if (!disconnect) return;
+    manuallyDisconnected.set(true);
+    void action.run(() => disconnect());
+  }
+
+  function reconnectPort() {
+    const target = ports().some((option) => option.value === lastSelection()) ? lastSelection() : "auto";
+    selectPort(target);
+  }
+
+  function submitCustomCommand() {
+    const port = state()?.openedPort;
+    const sendRaw = props.settings?.sendSerialRawCommand;
+    const cmd = commandDraft().trim();
+    if (!port || !sendRaw || cmd.length === 0) return;
+    void action.run(async () => {
+      await sendRaw(port.id, cmd);
+      commandDraft.set("");
+    });
   }
 
   function runCommand(kind: SerialCommand) {
@@ -274,6 +302,30 @@ export function SerialSettings(props: SettingsFormProps) {
             disabled={!props.settings?.selectSerialPort || state() === null || action.pending()}
             onChange={({ value }) => selectPort(value)}
           />
+          <If when={props.settings?.disconnectSerial}>
+            <If
+              when={Boolean(state()?.openedPort) || !manuallyDisconnected()}
+              else={
+                <Button
+                  testID="serial-console-connect"
+                  size="sm"
+                  variant="primary"
+                  label={t("settings-serial-connect")}
+                  disabled={!props.settings?.selectSerialPort || state() === null || action.pending()}
+                  onPress={reconnectPort}
+                />
+              }
+            >
+              <Button
+                testID="serial-console-disconnect"
+                size="sm"
+                variant="secondary"
+                label={t("settings-serial-disconnect")}
+                disabled={state() === null || action.pending()}
+                onPress={disconnectPort}
+              />
+            </If>
+          </If>
           {/* Wrap the connection details together; only the port label can give up space. */}
           <View class="min-w-0 max-w-full flex-row items-center gap-2">
             <Badge
@@ -379,6 +431,32 @@ export function SerialSettings(props: SettingsFormProps) {
           >
             {(line) => <AnsiLogLine text={line().raw} palette={palette()} />}
           </List>
+        </If>
+
+        <If when={props.settings?.sendSerialRawCommand}>
+          <View class="flex-row items-center gap-2 border-t border-border px-3 py-2">
+            <Input
+              testID="serial-console-command-input"
+              size="sm"
+              class="min-w-0 flex-1 font-mono"
+              value={commandDraft()}
+              placeholder={t("settings-serial-send_command-placeholder")}
+              accessibilityLabel={t("settings-serial-send_command-placeholder")}
+              autoCorrect={false}
+              autoComplete="off"
+              disabled={!state()?.openedPort || action.pending()}
+              onChange={({ value }) => commandDraft.set(value)}
+              onSubmit={submitCustomCommand}
+            />
+            <Button
+              testID="serial-console-command-send"
+              size="sm"
+              variant="primary"
+              label={t("settings-serial-send_command")}
+              disabled={!state()?.openedPort || commandDraft().trim().length === 0 || action.pending()}
+              onPress={submitCustomCommand}
+            />
+          </View>
         </If>
 
         <View class="flex-row flex-wrap items-center justify-between gap-2 border-t border-border px-3 py-2">

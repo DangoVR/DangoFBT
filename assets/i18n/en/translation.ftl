@@ -916,6 +916,8 @@ settings-serial-meow = Meow!
 settings-serial-save_logs = Save To File
 settings-serial-send_command = Send
 settings-serial-send_command-placeholder = Command...
+settings-serial-disconnect = Disconnect
+settings-serial-connect = Connect
 settings-serial-send_command-warning =
     <b>Warning:</b> Running serial commands can lead to data loss or brick the trackers.
 settings-serial-send_command-warning-ok = I know what I'm doing

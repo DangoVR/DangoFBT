@@ -1371,6 +1371,41 @@ impl SerialConsoleManager {
         Ok(())
     }
 
+    /// Sends a raw user-typed command line (CRLF-terminated) to the specified open port
+    /// and echoes it into the console ring.
+    pub fn send_raw_command(&mut self, port_id: &str, command: &str) -> Result<(), String> {
+        let trimmed = command.trim_end_matches(['\r', '\n']);
+        if trimmed.trim().is_empty() {
+            return Err("serial command must not be empty".into());
+        }
+        if trimmed.contains(['\0', '\r', '\n']) {
+            return Err("serial command must be a single line without control characters".into());
+        }
+        let open = self.opened(port_id)?;
+        let wire = format!("{trimmed}\r\n");
+        open.writer
+            .write_all(wire.as_bytes())
+            .map_err(|e| format!("writing to {port_id}: {e}"))?;
+        let mut ring = self.lines.lock().expect("serial line ring poisoned");
+        ring.push(format!("> {trimmed}"));
+        if trimmed.trim().eq_ignore_ascii_case("GET WIFISCAN") {
+            ring.wifi_scan.begin_scan();
+        }
+        Ok(())
+    }
+
+    /// Disconnects the currently open serial port without clearing retained console lines.
+    /// Subsequent `poll()` calls continue passive port discovery without auto-reopening.
+    pub fn disconnect(&mut self) -> SerialConsoleSnapshot {
+        self.baud = None;
+        self.selection = None;
+        self.lease_deadline = None;
+        self.close_port();
+        self.failed.clear();
+        let ports = self.discover().unwrap_or_default();
+        self.snapshot(ports)
+    }
+
     /// Sends escaped credentials to an ESP provisioning console without echoing the command.
     pub fn set_wifi(&mut self, port_id: &str, ssid: &str, password: &str) -> Result<(), String> {
         let open = self.opened(port_id)?;
@@ -1679,5 +1714,33 @@ mod tests {
         assert!(manager.baud.is_none());
         assert!(manager.selection.is_none());
         assert!(manager.lease_deadline.is_none());
+    }
+
+    #[test]
+    fn disconnect_releases_session_while_preserving_retained_lines() {
+        let mut manager = SerialConsoleManager::default();
+        manager.baud = Some(115200);
+        manager.selection = Some("COM9".into());
+        manager
+            .lines
+            .lock()
+            .unwrap()
+            .push("retained console line".into());
+
+        let snap = manager.disconnect();
+        assert!(snap.opened_port.is_none());
+        assert!(snap.selection.is_none());
+        assert!(manager.baud.is_none());
+        assert_eq!(snap.lines.len(), 1);
+        assert_eq!(snap.lines[0].1, "retained console line");
+    }
+
+    #[test]
+    fn send_raw_command_validates_input_and_open_port() {
+        let mut manager = SerialConsoleManager::default();
+        assert!(manager.send_raw_command("COM9", "   ").is_err());
+        assert!(manager.send_raw_command("COM9", "GET\nINFO").is_err());
+        assert!(manager.send_raw_command("COM9", "GET\0INFO").is_err());
+        assert!(manager.send_raw_command("COM9", "GET INFO").is_err());
     }
 }

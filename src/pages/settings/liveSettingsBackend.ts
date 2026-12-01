@@ -50,7 +50,9 @@ export interface NativeSettingsAdapter {
   setChecklistMuted(step: ChecklistStepId, muted: boolean): unknown;
   serialStart(selection: string | null, baud: number): unknown;
   serialPoll(): unknown;
+  serialDisconnect?(): unknown;
   serialSendCommand(port: string, command: SerialCommand): void | Promise<void>;
+  serialSendRawCommand?(port: string, command: string): void | Promise<void>;
   serialSetWifi?(port: string, ssid: string, password: string): void | Promise<void>;
   serialStop(): void;
   openConfigDirectory(): void | Promise<void>;
@@ -530,9 +532,17 @@ export function createNativeSettingsBackend(adapter: NativeSettingsAdapter): Set
       if (!serialListener) throw new Error("The serial console is not open.");
       serialListener(adapter.serialStart(port, 115200) as SerialState);
     },
+    disconnectSerial: adapter.serialDisconnect && (async () => {
+      if (!serialListener) throw new Error("The serial console is not open.");
+      serialListener(adapter.serialDisconnect!() as SerialState);
+    }),
     async sendSerialCommand(port, command) {
       await adapter.serialSendCommand(port, command);
     },
+    sendSerialRawCommand: adapter.serialSendRawCommand && (async (port, command) => {
+      await adapter.serialSendRawCommand!(port, command);
+      if (serialListener) serialListener(adapter.serialPoll() as SerialState);
+    }),
     sendSerialWifi: adapter.serialSetWifi && (async (port, ssid, password) => {
       await adapter.serialSetWifi!(port, ssid, password);
     }),

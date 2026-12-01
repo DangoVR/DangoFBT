@@ -3119,6 +3119,16 @@ impl SlimeEngineSession {
         self.serial.send_command(&port, &command)
     }
 
+    /// Sends a raw custom command line to the named open port.
+    pub fn serial_send_raw_command(&mut self, port: String, command: String) -> Result<(), String> {
+        self.serial.send_raw_command(&port, &command)
+    }
+
+    /// Disconnects the currently open serial port while preserving retained log lines.
+    pub fn serial_disconnect(&mut self) -> JsonValue {
+        serial_json(self.serial.disconnect())
+    }
+
     /// Provisions Wi-Fi credentials on the selected ESP bridge.
     pub fn serial_set_wifi(
         &mut self,
