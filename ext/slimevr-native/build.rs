@@ -28,10 +28,44 @@ fn format_utc_iso_secs(now: SystemTime) -> String {
     format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}Z")
 }
 
+fn extract_json_string_field(json: &str, key: &str) -> Option<String> {
+    let needle = format!("\"{key}\"");
+    let after_key = json.split_once(&needle)?.1;
+    let after_colon = after_key.trim_start().strip_prefix(':')?.trim_start();
+    let rest = after_colon.strip_prefix('"')?;
+    let mut out = String::new();
+    let mut escaped = false;
+    for ch in rest.chars() {
+        if escaped {
+            out.push(ch);
+            escaped = false;
+        } else if ch == '\\' {
+            escaped = true;
+        } else if ch == '"' {
+            return (!out.trim().is_empty()).then_some(out);
+        } else {
+            out.push(ch);
+        }
+    }
+    None
+}
+
 fn emit_build_metadata(manifest_dir: &std::path::Path) {
     println!("cargo:rerun-if-env-changed=SLIMEVR_BUILD_GIT_SHA");
     println!("cargo:rerun-if-env-changed=SLIMEVR_BUILD_TIME_UTC");
+    println!("cargo:rerun-if-changed=../../nsh.json");
     let repo_root = manifest_dir.join("../..");
+    let nsh_json = fs::read_to_string(repo_root.join("nsh.json")).ok();
+    let app_name = nsh_json
+        .as_deref()
+        .and_then(|json| extract_json_string_field(json, "name"))
+        .unwrap_or_else(|| "SlimeVR-Rust".to_owned());
+    let app_version = nsh_json
+        .as_deref()
+        .and_then(|json| extract_json_string_field(json, "version"))
+        .unwrap_or_else(|| env::var("CARGO_PKG_VERSION").unwrap_or_else(|_| "0.1.0".to_owned()));
+    println!("cargo:rustc-env=SLIMEVR_APP_NAME={app_name}");
+    println!("cargo:rustc-env=SLIMEVR_APP_VERSION={app_version}");
     let git_head = repo_root.join(".git/HEAD");
     if git_head.is_file() {
         println!("cargo:rerun-if-changed=../../.git/HEAD");

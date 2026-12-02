@@ -44,7 +44,8 @@ pub struct DiscordPresenceClient {
 
 impl std::fmt::Debug for DiscordPresenceClient {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("DiscordPresenceClient").finish_non_exhaustive()
+        f.debug_struct("DiscordPresenceClient")
+            .finish_non_exhaustive()
     }
 }
 
@@ -66,14 +67,27 @@ impl DiscordPresenceClient {
     /// Attaches a server log buffer for reporting connection and activity errors.
     pub fn set_log_buffer(&self, logs: Option<Arc<ServerLogBuffer>>) {
         *self.logs.lock().expect("discord logs lock poisoned") = logs.clone();
-        if let Some(shared) = self.active.lock().expect("discord worker lock poisoned").as_ref() {
-            shared.0.lock().expect("discord presence state poisoned").logs = logs;
+        if let Some(shared) = self
+            .active
+            .lock()
+            .expect("discord worker lock poisoned")
+            .as_ref()
+        {
+            shared
+                .0
+                .lock()
+                .expect("discord presence state poisoned")
+                .logs = logs;
         }
     }
 
     /// Updates or disables Discord Rich Presence without blocking on IPC pipe I/O.
     pub fn set_activity(&self, activity: Option<DiscordActivity>) {
-        let logs = self.logs.lock().expect("discord logs lock poisoned").clone();
+        let logs = self
+            .logs
+            .lock()
+            .expect("discord logs lock poisoned")
+            .clone();
         let mut active = self.active.lock().expect("discord worker lock poisoned");
         let Some(activity) = activity else {
             if let Some(shared) = active.take() {
@@ -175,7 +189,11 @@ fn run_worker(shared: Arc<(Mutex<SharedState>, Condvar)>) {
         let desired = {
             let (lock, cvar) = &*shared;
             let mut state = lock.lock().expect("discord presence state poisoned");
-            while !state.stopping && state.desired.is_some() && state.desired == last_sent && conn.is_some() {
+            while !state.stopping
+                && state.desired.is_some()
+                && state.desired == last_sent
+                && conn.is_some()
+            {
                 state = cvar.wait(state).expect("discord presence state poisoned");
             }
             if state.stopping || state.desired.is_none() {
@@ -252,7 +270,11 @@ fn connect_and_handshake(client_id: &str) -> io::Result<(Box<dyn ReadWriteSend>,
         let mut last_err: Option<io::Error> = None;
         for idx in 0..10 {
             let path = format!(r"\\.\pipe\discord-ipc-{idx}");
-            match std::fs::OpenOptions::new().read(true).write(true).open(&path) {
+            match std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(&path)
+            {
                 Ok(file) => {
                     let mut stream: Box<dyn ReadWriteSend> = Box::new(file);
                     match handshake(&mut *stream, client_id) {
@@ -315,7 +337,11 @@ fn connect_and_handshake(client_id: &str) -> io::Result<(Box<dyn ReadWriteSend>,
     }
 }
 
-pub(crate) fn write_ipc_frame(writer: &mut dyn Write, opcode: u32, json_payload: &str) -> io::Result<()> {
+pub(crate) fn write_ipc_frame(
+    writer: &mut dyn Write,
+    opcode: u32,
+    json_payload: &str,
+) -> io::Result<()> {
     let bytes = json_payload.as_bytes();
     let len = u32::try_from(bytes.len())
         .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "IPC payload too large"))?;
@@ -497,7 +523,12 @@ mod tests {
         }
 
         let mut ok_reply = Vec::new();
-        write_ipc_frame(&mut ok_reply, OP_FRAME, r#"{"cmd":"SET_ACTIVITY","evt":null}"#).unwrap();
+        write_ipc_frame(
+            &mut ok_reply,
+            OP_FRAME,
+            r#"{"cmd":"SET_ACTIVITY","evt":null}"#,
+        )
+        .unwrap();
         let mut pipe = CountingPipe {
             rx: Cursor::new(ok_reply),
             writes: Vec::new(),
@@ -508,7 +539,7 @@ mod tests {
             1_700_000_000,
             &DiscordActivity {
                 state_text: String::new(),
-                large_image_text: "SlimeVR 0.1.0".into(),
+                large_image_text: "SlimeVR-Rust 0.1.0".into(),
             },
             "n1",
         )
@@ -534,7 +565,7 @@ mod tests {
             1_700_000_000,
             &DiscordActivity {
                 state_text: "Using 3 trackers".into(),
-                large_image_text: "SlimeVR 0.1.0".into(),
+                large_image_text: "SlimeVR-Rust 0.1.0".into(),
             },
             "n2",
         )

@@ -1,4 +1,5 @@
 import { cleanup, computed, effect, List, signal, Text, View } from "nsh";
+import { APP_NAME, APP_VERSION } from "../../brand";
 import { Badge, Button, Card, Dialog, Input, RichLocalizedText, Select, Tabs } from "../../ui";
 import { OfficialConfigImportCard } from "./OfficialConfigImportCard";
 import { createAction, createSettingsForm, SettingSwitch, SettingsError, SettingsField, SettingsGroup, type SettingsFormProps } from "./SettingsControls";
@@ -59,8 +60,8 @@ export interface AppBuildInfo {
 export function AboutSettings(props: { store: SettingsFormProps["store"]; buildInfo?: AppBuildInfo }) {
   const t = props.store.t;
   const info = () => props.buildInfo ?? {
-    name: "SlimeVR-Rust",
-    version: "0.1.0",
+    name: APP_NAME,
+    version: APP_VERSION,
     gitSha: "unknown",
     buildTime: "",
   };

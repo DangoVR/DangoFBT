@@ -34,7 +34,7 @@ impl StartupFailure {
             stage: "shutting-down".to_owned(),
             endpoint: String::new(),
             addr_in_use: false,
-            message: "SlimeVR server is shutting down".to_owned(),
+            message: format!("{} server is shutting down", env!("SLIMEVR_APP_NAME")),
         }
     }
 
@@ -44,14 +44,20 @@ impl StartupFailure {
                 stage: startup.stage.as_str().to_owned(),
                 endpoint: startup.endpoint.clone(),
                 addr_in_use: startup.is_addr_in_use(),
-                message: format!("could not start the SlimeVR server: {startup}"),
+                message: format!(
+                    "could not start the {} server: {startup}",
+                    env!("SLIMEVR_APP_NAME")
+                ),
             }
         } else {
             Self {
                 stage: "unknown".to_owned(),
                 endpoint: String::new(),
                 addr_in_use: false,
-                message: format!("could not start the SlimeVR server: {error}"),
+                message: format!(
+                    "could not start the {} server: {error}",
+                    env!("SLIMEVR_APP_NAME")
+                ),
             }
         }
     }

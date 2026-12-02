@@ -659,7 +659,15 @@ mod tests {
         );
         assert_eq!(
             i18n.format("zh-Hans", "version_update-description", &[]),
-            "点击“更新”将为您下载 SlimeVR 安装程序。"
+            "点击“更新”将为您下载 SlimeVR-Rust 安装程序。"
+        );
+        assert_eq!(
+            i18n.format("en", "onboarding-home", &[]),
+            "Welcome to SlimeVR-Rust"
+        );
+        assert_eq!(
+            i18n.format("zh-Hans", "tray-tooltip", &[]),
+            "SlimeVR-Rust 服务器"
         );
     }
 

@@ -1225,7 +1225,7 @@ fn oscquery_serves_protocol_host_info_and_node_tree() {
     };
     assert_eq!(
         get(oscquery::HOST_INFO_PATH),
-        oscquery::HostInfo::new("SlimeVR", "127.0.0.1", osc_port).to_json(),
+        oscquery::HostInfo::new("SlimeVR-Rust", "127.0.0.1", osc_port).to_json(),
     );
     let tree = get("/");
     assert!(tree.starts_with(r#"{"FULL_PATH":"/","ACCESS":0,"CONTENTS":{"#));

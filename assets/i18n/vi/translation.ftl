@@ -9,14 +9,14 @@
 
 websocket-connecting = Đang kết nối với máy chủ
 websocket-connection_lost = Kết nối với máy chủ đã mất. Đang kết nối lại...
-websocket-connection_lost-desc = Máy chủ SlimeVR bị dừng. Hãy kiểm tra nhật ký logs và khởi động lại chương trình.
+websocket-connection_lost-desc = Máy chủ { -app-name } bị dừng. Hãy kiểm tra nhật ký logs và khởi động lại chương trình.
 websocket-timedout = Không thể tìm thấy máy chủ
-websocket-timedout-desc = Có vẻ như máy chủ SlimeVR đã bị sập hoặc hết thời gian chờ. Vui lòng kiểm tra nhật ký logs và khởi động lại chương trình.
-websocket-error-close = Thoát SlimeVR
+websocket-timedout-desc = Có vẻ như máy chủ { -app-name } đã bị sập hoặc hết thời gian chờ. Vui lòng kiểm tra nhật ký logs và khởi động lại chương trình.
+websocket-error-close = Thoát { -app-name }
 
 ## Update notification
 
-version_update-description = Nhấp vào "{ version_update-update }" sẽ tải xuống trình cài đặt SlimeVR cho bạn.
+version_update-description = Nhấp vào "{ version_update-update }" sẽ tải xuống trình cài đặt { -app-name } cho bạn.
 version_update-update = Cập nhật
 version_update-close = Đóng
 
@@ -255,7 +255,7 @@ settings-general-tracker_mechanics-yaw-reset-smooth-time = Thời gian thiết l
 settings-general-tracker_mechanics-save_mounting_reset = Lưu thiết bị đã giao tự động
 settings-general-tracker_mechanics-save_mounting_reset-description =
     Lưu thiết bị đã giao tự động cho các thiết bị giữa các lần khởi động lại. Có ích
-    khi mặc một bộ đồ SlimeVR mà trình theo dõi không di chuyển giữa các phiên. <b>Không được khuyến khích cho người dùng bình thường!</b>
+    khi mặc một bộ đồ { -app-name } mà trình theo dõi không di chuyển giữa các phiên. <b>Không được khuyến khích cho người dùng bình thường!</b>
 
 ## Stay Aligned pose recorder
 
@@ -331,14 +331,14 @@ settings-general-interface-feedback_sound = Âm thanh phản hồi
 settings-general-interface-feedback_sound-description = Tùy chọn này sẽ phát âm thanh khi thiết lập lại được kích hoạt.
 settings-general-interface-feedback_sound-volume = Âm lượng phản hồi
 settings-general-interface-connected_trackers_warning = Cảnh báo với thiết bị đã kết nối
-settings-general-interface-connected_trackers_warning-description = Tùy chọn này sẽ hiển thị cửa sổ bật lên mỗi khi bạn thử thoát khỏi SlimeVR trong khi có một hoặc nhiều thiết bị theo dõi được kết nối. Nó nhắc nhở bạn tắt trình theo dõi khi bạn hoàn tất để duy trì tuổi thọ pin.
+settings-general-interface-connected_trackers_warning-description = Tùy chọn này sẽ hiển thị cửa sổ bật lên mỗi khi bạn thử thoát khỏi { -app-name } trong khi có một hoặc nhiều thiết bị theo dõi được kết nối. Nó nhắc nhở bạn tắt trình theo dõi khi bạn hoàn tất để duy trì tuổi thọ pin.
 
 ## Behavior settings
 
 settings-general-interface-use_tray = Thu nhỏ vào khay hệ thống
-settings-general-interface-use_tray-description = Cho phép bạn đóng cửa sổ mà không cần đóng máy chủ SlimeVR để bạn có thể tiếp tục sử dụng nó mà không bị GUI làm phiền.
+settings-general-interface-use_tray-description = Cho phép bạn đóng cửa sổ mà không cần đóng máy chủ { -app-name } để bạn có thể tiếp tục sử dụng nó mà không bị GUI làm phiền.
 settings-general-interface-discord_presence = Chia sẻ hoạt động trên Discord
-settings-general-interface-discord_presence-description = Cho Discord của bạn biết rằng bạn đang sử dụng SlimeVR cùng với số lượng trình theo dõi IMU bạn đang sử dụng.
+settings-general-interface-discord_presence-description = Cho Discord của bạn biết rằng bạn đang sử dụng { -app-name } cùng với số lượng trình theo dõi IMU bạn đang sử dụng.
 settings-general-interface-discord_presence-message =
     { $amount ->
         [0] Đang quay trên Slime
@@ -402,7 +402,7 @@ settings-osc-vrchat-status-badge-unknown = Không rõ
 # This cares about multilines
 settings-osc-vmc-description =
     Thay đổi cài đặt cụ thể cho giao thức VMC (Virtual Motion Capture)
-        để gửi dữ liệu thân của SlimeVR và nhận dữ liệu thân từ các ứng dụng khác.
+        để gửi dữ liệu thân của { -app-name } và nhận dữ liệu thân từ các ứng dụng khác.
 settings-osc-vmc-enable = Bật
 settings-osc-vmc-enable-description = Cho phép nhận và gửi dữ liệu OSC
 settings-osc-vmc-network = Cổng mạng (Network ports)
@@ -450,7 +450,7 @@ onboarding-continue = Tiếp tục
 onboarding-previous_step = Quay lại
 onboarding-setup_warning =
     <b>Lưu ý:</b> Trình thiết lập ban đầu là cần thiết để theo dõi tốt,
-    bước này cần thiết nếu đây là lần đầu tiên bạn sử dụng SlimeVR.
+    bước này cần thiết nếu đây là lần đầu tiên bạn sử dụng { -app-name }.
 onboarding-setup_warning-skip = Bỏ qua cài đặt
 onboarding-setup_warning-cancel = Tiếp tục thiết lập
 
@@ -476,7 +476,7 @@ install-info_udev-rules_modal_button = Đóng
 
 ## Setup start
 
-onboarding-home = Chào mừng bạn đến với SlimeVR!
+onboarding-home = Chào mừng bạn đến với { -app-name }!
 onboarding-home-start = Bắt đầu thiết lập!
 
 ## Tracker connection setup
@@ -623,8 +623,8 @@ home-no_trackers-connect = Kết nối tracker
 trackers_still_on-modal-title = Tracker vẫn còn bật
 trackers_still_on-modal-description =
     Vẫn còn một hoặc nhiều tracker vẫn đang bật.
-    Bạn vẫn muốn thoát khỏi SlimeVR?
-trackers_still_on-modal-confirm = Thoát SlimeVR
+    Bạn vẫn muốn thoát khỏi { -app-name }?
+trackers_still_on-modal-confirm = Thoát { -app-name }
 trackers_still_on-modal-cancel = Vui lòng đợi...
 
 ## Firmware tool globals

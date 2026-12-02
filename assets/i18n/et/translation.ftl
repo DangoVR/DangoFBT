@@ -13,7 +13,7 @@ websocket-connection_lost = Ühendus serveriga on kaotatud. Ühenduse taastamine
 ## Update notification
 
 version_update-title = Uus versioon olemas: { $version }
-version_update-description = Vajutades "{ version_update-update }" tõmbab programm alla SlimeVR installeri.
+version_update-description = Vajutades "{ version_update-update }" tõmbab programm alla { -app-name } installeri.
 version_update-update = Värskenda
 version_update-close = Sulge
 
@@ -359,7 +359,7 @@ settings-osc-vrchat-status-badge-unknown = Tundmatu
 # This cares about multilines
 settings-osc-vmc-description =
     VMC (Virtual Motion Capture) protokollile omaste sätete muutmine
-        SlimeVR-i luuandmete saatmiseks ja luuandmete vastuvõtmiseks teistest rakendustest.
+        { -app-name }-i luuandmete saatmiseks ja luuandmete vastuvõtmiseks teistest rakendustest.
 settings-osc-vmc-enable = Luba
 settings-osc-vmc-enable-description = Lülitage andmete sisestamine sisse/välja.
 settings-osc-vmc-network = Pordid
@@ -399,7 +399,7 @@ onboarding-continue = Jätka
 onboarding-previous_step = Eelmine samm
 onboarding-setup_warning =
     <b>Hoiatus:</b> Hea jälgimise jaoks on vajalik esialgne seadistamine,
-    see on vajalik, kui kasutate SlimeVR-i esimest korda.
+    see on vajalik, kui kasutate { -app-name }-i esimest korda.
 onboarding-setup_warning-skip = Jäta seadistamine vahele
 onboarding-setup_warning-cancel = Jätka seadistamist
 
@@ -424,7 +424,7 @@ install-info_udev-rules_modal_button = Sulge
 
 ## Setup start
 
-onboarding-home = Tere tulemast SlimeVR-i
+onboarding-home = Tere tulemast { -app-name }-i
 onboarding-home-start = Hakkame sättima!
 
 ## Tracker connection setup

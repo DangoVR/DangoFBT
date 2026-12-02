@@ -9,15 +9,15 @@
 
 websocket-connecting = Загрузка...
 websocket-connection_lost = Произошел сбой сервера!
-websocket-connection_lost-desc = Похоже, что произошел сбой сервера SlimeVR. Проверьте логи и перезапустите программу
+websocket-connection_lost-desc = Похоже, что произошел сбой сервера { -app-name }. Проверьте логи и перезапустите программу
 websocket-timedout = Не удалось подключиться к серверу
-websocket-timedout-desc = Похоже, что произошел сбой сервера SlimeVR или превышено время ожидания. Проверьте логи и перезапустите программу
-websocket-error-close = Выйти из SlimeVR
+websocket-timedout-desc = Похоже, что произошел сбой сервера { -app-name } или превышено время ожидания. Проверьте логи и перезапустите программу
+websocket-error-close = Выйти из { -app-name }
 
 ## Update notification
 
 version_update-title = Доступна новая версия: { $version }
-version_update-description = Нажав «{ version_update-update }», вы загрузите установщик SlimeVR.
+version_update-description = Нажав «{ version_update-update }», вы загрузите установщик { -app-name }.
 version_update-update = Обновить
 version_update-close = Закрыть
 
@@ -416,15 +416,15 @@ settings-general-interface-feedback_sound = Звук уведомления
 settings-general-interface-feedback_sound-description = Эта опция будет воспроизводить звук при срабатывании сброса.
 settings-general-interface-feedback_sound-volume = Громкость звука уведомления
 settings-general-interface-connected_trackers_warning = Предупреждение о подключенных трекерах
-settings-general-interface-connected_trackers_warning-description = Эта опция будет показывать предупреждение каждый раз, когда вы пытаетесь выйти из SlimeVR с одним или несколькими подключенными трекерами. Он напомнит вам о необходимости выключить трекеры, когда вы закончите, чтобы продлить срок службы батареи.
+settings-general-interface-connected_trackers_warning-description = Эта опция будет показывать предупреждение каждый раз, когда вы пытаетесь выйти из { -app-name } с одним или несколькими подключенными трекерами. Он напомнит вам о необходимости выключить трекеры, когда вы закончите, чтобы продлить срок службы батареи.
 
 ## Behavior settings
 
 settings-interface-behavior = Поведение
 settings-general-interface-use_tray = Свернуть в системный трей
-settings-general-interface-use_tray-description = Позволяет закрыть окно, не закрывая сервер SlimeVR, так что вы можете продолжать использовать его, не беспокоясь о графическом интерфейсе.
+settings-general-interface-use_tray-description = Позволяет закрыть окно, не закрывая сервер { -app-name }, так что вы можете продолжать использовать его, не беспокоясь о графическом интерфейсе.
 settings-general-interface-discord_presence = Поделиться активностью в Discord
-settings-general-interface-discord_presence-description = Сообщает вашему приложению Discord, что вы используете SlimeVR, вместе с количеством IMU трекеров, которые вы используете.
+settings-general-interface-discord_presence-description = Сообщает вашему приложению Discord, что вы используете { -app-name }, вместе с количеством IMU трекеров, которые вы используете.
 settings-general-interface-discord_presence-message =
     { $amount ->
         [0] Чиллим со Слаймами
@@ -492,7 +492,7 @@ settings-osc-vrchat-status-badge-unknown = Неизвестно
 # This cares about multilines
 settings-osc-vmc-description =
     Измените настройки, специфичные для протокола VMC (Virtual Motion Capture)
-    , чтобы отправлять данные о костях SlimeVR и получать данные о костях из других приложений.
+    , чтобы отправлять данные о костях { -app-name } и получать данные о костях из других приложений.
 settings-osc-vmc-enable = Включить
 settings-osc-vmc-enable-description = Переключить отправку и получение данных.
 settings-osc-vmc-network = Сетевые порты
@@ -531,10 +531,10 @@ settings-utils-advanced-reset-all-label = Сбросить всё
 settings-utils-advanced-reset_warning-reset = Сброс настроек
 settings-utils-advanced-reset_warning-cancel = Отмена
 settings-utils-advanced-open_data-v1 = Папка конфигурации
-settings-utils-advanced-open_data-description-v1 = Открыть в проводнике папку конфигурации SlimeVR, содержащую файлы конфигурации
+settings-utils-advanced-open_data-description-v1 = Открыть в проводнике папку конфигурации { -app-name }, содержащую файлы конфигурации
 settings-utils-advanced-open_data-label = Открыть папку
 settings-utils-advanced-open_logs = Папка логов
-settings-utils-advanced-open_logs-description = Открыть в проводнике папку логов SlimeVR, содержащую логи приложения
+settings-utils-advanced-open_logs-description = Открыть в проводнике папку логов { -app-name }, содержащую логи приложения
 settings-utils-advanced-open_logs-label = Открыть папку
 
 ## Home Screen
@@ -550,7 +550,7 @@ onboarding-continue = Продолжить
 onboarding-previous_step = Предыдущий шаг
 onboarding-setup_warning =
     <b>Предупреждение.</b> Для правильного отслеживания требуется первоначальная настройка,
-    она необходима, если вы впервые используете SlimeVR.
+    она необходима, если вы впервые используете { -app-name }.
 onboarding-setup_warning-skip = Пропустить настройку
 onboarding-setup_warning-cancel = Продолжить настройку
 
@@ -579,7 +579,7 @@ install-info_udev-rules_modal_button = Закрыть
 
 ## Setup start
 
-onboarding-home = Добро пожаловать в SlimeVR
+onboarding-home = Добро пожаловать в { -app-name }
 onboarding-home-start = Давайте все настроим!
 
 ## Tracker connection setup
@@ -759,8 +759,8 @@ home-no_trackers-connect = Подключите трекеры
 trackers_still_on-modal-title = Трекеры все еще включены
 trackers_still_on-modal-description =
     Один или несколько трекеров все еще включены.
-    Вы точно хотите выйти из SlimeVR?
-trackers_still_on-modal-confirm = Выйти из SlimeVR
+    Вы точно хотите выйти из { -app-name }?
+trackers_still_on-modal-confirm = Выйти из { -app-name }
 trackers_still_on-modal-cancel = Погоди...
 
 ## Firmware tool globals
@@ -861,7 +861,7 @@ tray_or_exit_modal-cancel = Отмена
 
 # VRChat config warnings
 vrc_config-page-title = Предупреждение о настройках VRChat
-vrc_config-page-desc = На этой странице показаны выбранные настройки VRChat и указано, какие настройки несовместимы со SlimeVR. Настоятельно рекомендуется исправить все предупреждения, отображаемые здесь, для получения наилучшего опыта с использованием SlimeVR.
+vrc_config-page-desc = На этой странице показаны выбранные настройки VRChat и указано, какие настройки несовместимы со { -app-name }. Настоятельно рекомендуется исправить все предупреждения, отображаемые здесь, для получения наилучшего опыта с использованием { -app-name }.
 vrc_config-page-help = Не можете найти настройки?
 vrc_config-page-help-desc = Ознакомьтесь с нашей <a>документацией по этой теме!</a>
 vrc_config-page-big_menu = Отслеживание и IK (Развёрнутое меню)

@@ -9,16 +9,16 @@
 
 websocket-connecting = Verbinding maken met de server
 websocket-connection_lost = Verbinding met de server verbroken. Opniew verbinding maken...
-websocket-connection_lost-desc = Het ziet er naar uit dat de verbinding met de SlimeVR server is verbroken. Check het logboek en start het programma opnieuw.
+websocket-connection_lost-desc = Het ziet er naar uit dat de verbinding met de { -app-name } server is verbroken. Check het logboek en start het programma opnieuw.
 websocket-timedout = Kan niet verbinden met de server.
-websocket-timedout-desc = Het ziet er naar uit dat de SlimeVR server is gestopt. Check het logboek en start het programma opnieuw.
-websocket-error-close = SlimeVR afsluiten
+websocket-timedout-desc = Het ziet er naar uit dat de { -app-name } server is gestopt. Check het logboek en start het programma opnieuw.
+websocket-error-close = { -app-name } afsluiten
 websocket-error-logs = Open het logboek.
 
 ## Update notification
 
 version_update-title = Nieuwe versie beschikbaar: { $version }
-version_update-description = Als je op "{ version_update-update }" klikt, wordt het SlimeVR-installatieprogramma voor je gedownload.
+version_update-description = Als je op "{ version_update-update }" klikt, wordt het { -app-name }-installatieprogramma voor je gedownload.
 version_update-update = Bijwerken
 version_update-close = Sluiten
 
@@ -371,7 +371,7 @@ tracker-settings-name_section-description = Geef een schattige bijnaam :)
 tracker-settings-name_section-placeholder = NightyBeast's linkerbeen
 tracker-settings-name_section-label = Trackernaam
 tracker-settings-forget = Vergeet tracker
-tracker-settings-forget-description = Verwijdert de tracker van de SlimeVR Server en voorkomt dat deze verbinding kan maken totdat de server opnieuw wordt opgestart. De configuratie van de tracker blijft behouden.
+tracker-settings-forget-description = Verwijdert de tracker van de { -app-name } Server en voorkomt dat deze verbinding kan maken totdat de server opnieuw wordt opgestart. De configuratie van de tracker blijft behouden.
 tracker-settings-forget-label = Vergeet tracker
 tracker-settings-update-unavailable-v2 = Geen versies gevonden.
 tracker-settings-update-incompatible = Kan niet worden bijgewerkt. Incompatibel bord
@@ -579,17 +579,17 @@ settings-general-interface-feedback_sound-description = Speelt een geluid telken
 settings-general-interface-feedback_sound-label = Feedback geluid
 settings-general-interface-feedback_sound-volume = Feedback geluid volume
 settings-general-interface-connected_trackers_warning = Waarschuwing voor verbonden trackers
-settings-general-interface-connected_trackers_warning-description = Deze optie toont een pop-up bericht telkens wanneer je SlimeVR probeert af te sluiten terwijl er nog trackers verbonden zijn. Dit bericht herinnert je eraan om je trackers uit te schakelen wanneer je klaar bent om de batterijduur te sparen.
+settings-general-interface-connected_trackers_warning-description = Deze optie toont een pop-up bericht telkens wanneer je { -app-name } probeert af te sluiten terwijl er nog trackers verbonden zijn. Dit bericht herinnert je eraan om je trackers uit te schakelen wanneer je klaar bent om de batterijduur te sparen.
 settings-general-interface-connected_trackers_warning-label = Waarschuwing voor verbonden trackers bij het afsluiten
 
 ## Behavior settings
 
 settings-interface-behavior = Gedrag
 settings-general-interface-use_tray = Minimaliseren naar systeem vak
-settings-general-interface-use_tray-description = Hiermee kun je het venster sluiten zonder de SlimeVR server te beëindigen, zodat je deze op de achtergrond kunt blijven gebruiken zonder dat de GUI in de weg zit.
+settings-general-interface-use_tray-description = Hiermee kun je het venster sluiten zonder de { -app-name } server te beëindigen, zodat je deze op de achtergrond kunt blijven gebruiken zonder dat de GUI in de weg zit.
 settings-general-interface-use_tray-label = Minimaliseren naar systeem vak
 settings-general-interface-discord_presence = Activiteit delen op Discord
-settings-general-interface-discord_presence-description = Deelt op Discord dat je de SlimeVR server gebruikt, tezamen met het aantal IMU-Trackers.
+settings-general-interface-discord_presence-description = Deelt op Discord dat je de { -app-name } server gebruikt, tezamen met het aantal IMU-Trackers.
 settings-general-interface-discord_presence-label = Activiteit delen op Discord
 settings-general-interface-discord_presence-message =
     { $amount ->
@@ -661,7 +661,7 @@ settings-osc-vmc = Virtuele motion capture
 # This cares about multilines
 settings-osc-vmc-description =
     Verander instellingen specifiek voor het VMC (Virtual Motion Capture) protocol
-     botgegevens van SlimeVR te verzenden en botgegevens van andere apps te ontvangen.
+     botgegevens van { -app-name } te verzenden en botgegevens van andere apps te ontvangen.
 settings-osc-vmc-enable = Inschakelen
 settings-osc-vmc-enable-description = Schakel het verzenden en ontvangen van gegevens in en uit.
 settings-osc-vmc-enable-label = Inschakelen
@@ -718,10 +718,10 @@ settings-utils-advanced-reset_warning =
 settings-utils-advanced-reset_warning-reset = Instellingen resetten
 settings-utils-advanced-reset_warning-cancel = Annuleren
 settings-utils-advanced-open_data-v1 = Configuratiemap
-settings-utils-advanced-open_data-description-v1 = Open de configuratiemap van SlimeVR in de bestandsverkenner, met configuratiebestanden.
+settings-utils-advanced-open_data-description-v1 = Open de configuratiemap van { -app-name } in de bestandsverkenner, met configuratiebestanden.
 settings-utils-advanced-open_data-label = Map openen
 settings-utils-advanced-open_logs = logboeken
-settings-utils-advanced-open_logs-description = Open de logmap van SlimeVR in de bestandsverkenner, met de logboeken van de app
+settings-utils-advanced-open_logs-description = Open de logmap van { -app-name } in de bestandsverkenner, met de logboeken van de app
 settings-utils-advanced-open_logs-label = Map openen
 
 ## Home Screen
@@ -743,7 +743,7 @@ onboarding-continue = Doorgaan
 onboarding-previous_step = Vorige stap
 onboarding-setup_warning =
     <b>Waarschuwing:</b> De initiële setup is nodig voor een goede tracking ervaring,
-    het is aangeraden deze te volgen indien dit de eerste keer is dat je SlimeVR gebruikt.
+    het is aangeraden deze te volgen indien dit de eerste keer is dat je { -app-name } gebruikt.
 onboarding-setup_warning-skip = Setupgids overslaan
 onboarding-setup_warning-cancel = Doorgaan met setupgids
 
@@ -774,7 +774,7 @@ onboarding-wifi_creds-dongle-continue = Ga verder met een dongle
 
 ## Setup start
 
-onboarding-home = Welkom bij SlimeVR
+onboarding-home = Welkom bij { -app-name }
 onboarding-home-start = Laten we beginnen!
 
 ## Tracker connection setup
@@ -1062,8 +1062,8 @@ home-settings-close = Sluiten
 trackers_still_on-modal-title = Trackers staan nog steeds aan
 trackers_still_on-modal-description =
     Een of meer trackers staan nog aan.
-    Wil je SlimeVR toch afsluiten?
-trackers_still_on-modal-confirm = SlimeVR afsluiten
+    Wil je { -app-name } toch afsluiten?
+trackers_still_on-modal-confirm = { -app-name } afsluiten
 trackers_still_on-modal-cancel = Wacht even...
 
 ## Firmware tool globals
@@ -1205,7 +1205,7 @@ unknown_device-modal-confirm = Tuurlijk!
 unknown_device-modal-forget = Negeer het
 # VRChat config warnings
 vrc_config-page-title = VRChat-configuratie waarschuwingen
-vrc_config-page-desc = Deze pagina toont de status van je VRChat-instellingen en welke instellingen niet compatibel zijn met SlimeVR. Het wordt sterk aanbevolen om eventuele waarschuwingen hier te verhelpen voor de beste gebruikservaring met SlimeVR.
+vrc_config-page-desc = Deze pagina toont de status van je VRChat-instellingen en welke instellingen niet compatibel zijn met { -app-name }. Het wordt sterk aanbevolen om eventuele waarschuwingen hier te verhelpen voor de beste gebruikservaring met { -app-name }.
 vrc_config-page-help = Kan je de instellingen niet finden?
 vrc_config-page-help-desc = Bekijk onze <a>documentatie over dit onderwerp!</a>
 vrc_config-page-big_menu = Tracking & IK (Hoofdmenu)
@@ -1257,13 +1257,13 @@ error_collection_modal-cancel = Ik wil het niet
 tracking_checklist = Tracking Checklist
 tracking_checklist-settings = Instellingen voor trackingchecklists
 tracking_checklist-settings-close = Sluiten
-tracking_checklist-status-incomplete = U bent niet voorbereid om SlimeVR te gebruiken!
+tracking_checklist-status-incomplete = U bent niet voorbereid om { -app-name } te gebruiken!
 tracking_checklist-status-partial =
     { $count ->
         [one] U heeft 1 waarschuwing!
        *[other] U heeft { $count } waarschuwingen!
     }
-tracking_checklist-status-complete = U bent klaar om SlimeVR te gebruiken!
+tracking_checklist-status-complete = U bent klaar om { -app-name } te gebruiken!
 tracking_checklist-MOUNTING_CALIBRATION = Voer een montagekalibratie uit
 tracking_checklist-FEET_MOUNTING_CALIBRATION = Voer een voetmontage-kalibratie uit
 tracking_checklist-FULL_RESET = Voer een volledige reset uit
@@ -1285,12 +1285,12 @@ tracking_checklist-NETWORK_PROFILE_PUBLIC-desc =
     { $count ->
         [one]
             Uw netwerk-profiel is op dit moment of publiek ingesteld ({ $adapters })
-            Dit wordt niet aanbevolen voor een goede werking van SlimeVR
+            Dit wordt niet aanbevolen voor een goede werking van { -app-name }
             <PublicFixLink>Hier lees je hoe je dit kan oplossen</PublicFixLink>
        *[other]
             Sommige van je netwerkadapters staan ingesteld op openbaar:
             { $adapters }. 
-            Dit wordt niet aanbevolen voor een goede werking van SlimeVR.
+            Dit wordt niet aanbevolen voor een goede werking van { -app-name }.
             <PublicFixLink>Hier lees je hoe je dit kan oplossen.</PublicFixLink>
     }
 tracking_checklist-NETWORK_PROFILE_PUBLIC-open = Open Configuratiescherm

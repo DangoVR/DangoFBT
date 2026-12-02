@@ -9,15 +9,15 @@
 
 websocket-connecting = 正在连接到服务器
 websocket-connection_lost = 与服务器的连接丢失，正在尝试重新连接...
-websocket-connection_lost-desc = 看起来 SlimeVR 服务器崩溃了。检查日志并重新启动程序
+websocket-connection_lost-desc = 看起来 { -app-name } 服务器崩溃了。检查日志并重新启动程序
 websocket-timedout = 无法连接到服务器
-websocket-timedout-desc = 看起来 SlimeVR 服务器崩溃或超时了。检查日志并重新启动程序
-websocket-error-close = 退出 SlimeVR
+websocket-timedout-desc = 看起来 { -app-name } 服务器崩溃或超时了。检查日志并重新启动程序
+websocket-error-close = 退出 { -app-name }
 
 ## Update notification
 
 version_update-title = 新版本可用：{ $version }
-version_update-description = 点击“{ version_update-update }”将为您下载 SlimeVR 安装程序。
+version_update-description = 点击“{ version_update-update }”将为您下载 { -app-name } 安装程序。
 version_update-update = 更新
 version_update-close = 关闭
 
@@ -348,7 +348,7 @@ settings-general-tracker_mechanics-filtering-amount = 滤波强度
 settings-general-tracker_mechanics-yaw-reset-smooth-time = 重置航向轴平滑过渡时长（0s时关闭平滑瞬移到位）
 settings-general-tracker_mechanics-save_mounting_reset = 保存佩戴重置结果
 settings-general-tracker_mechanics-save_mounting_reset-description =
-    在SlimeVR服务器关闭时保留追踪器自动佩戴重置结果。适用于一体式动捕服等
+    在{ -app-name }服务器关闭时保留追踪器自动佩戴重置结果。适用于一体式动捕服等
     追踪器佩戴位置保持不变的场景。<b>不建议普通用户使用！</b>
 settings-general-tracker_mechanics-use_mag_on_all_trackers = 在支持的 IMU 追踪器上启用磁力计
 settings-general-tracker_mechanics-trackers_over_usb = 通过USB连接的追踪器
@@ -435,15 +435,15 @@ settings-general-interface-feedback_sound = 声音反馈
 settings-general-interface-feedback_sound-description = 开启此选项会在触发重置时发出提示音
 settings-general-interface-feedback_sound-volume = 提示音音量
 settings-general-interface-connected_trackers_warning = 已连接追踪器警告
-settings-general-interface-connected_trackers_warning-description = 启用本选项后，每次当退出 SlimeVR 时仍有追踪器连接着会显示通知，提醒你在使用完毕时关闭追踪器电源来节省电池电量。
+settings-general-interface-connected_trackers_warning-description = 启用本选项后，每次当退出 { -app-name } 时仍有追踪器连接着会显示通知，提醒你在使用完毕时关闭追踪器电源来节省电池电量。
 
 ## Behavior settings
 
 settings-interface-behavior = 行为
 settings-general-interface-use_tray = 最小化至任务栏
-settings-general-interface-use_tray-description = 关闭 SlimeVR 窗口时，SlimeVR 服务器将会隐藏至任务栏图标而不会直接退出，可以继续使用。
+settings-general-interface-use_tray-description = 关闭 { -app-name } 窗口时，{ -app-name } 服务器将会隐藏至任务栏图标而不会直接退出，可以继续使用。
 settings-general-interface-discord_presence = 向Discord发送状态
-settings-general-interface-discord_presence-description = 告诉你的Discord客户端你正在使用SlimeVR，同时显示你正在使用的IMU追踪器数量。
+settings-general-interface-discord_presence-description = 告诉你的Discord客户端你正在使用{ -app-name }，同时显示你正在使用的IMU追踪器数量。
 settings-general-interface-discord_presence-message =
     { $amount ->
         [0] { "" }
@@ -521,7 +521,7 @@ settings-osc-vrchat-status-badge-unknown = 未知
 # This cares about multilines
 settings-osc-vmc-description =
     修改 VMC (Virtual Motion Capture) 协定的相关设置
-    以发送 SlimeVR 的骨骼数据，并接收来自其他应用程序的骨骼数据
+    以发送 { -app-name } 的骨骼数据，并接收来自其他应用程序的骨骼数据
 settings-osc-vmc-enable = 启用
 settings-osc-vmc-enable-description = 切换数据的发送和接收
 settings-osc-vmc-network = 网络端口
@@ -561,10 +561,10 @@ settings-utils-advanced-reset-all-label = 重置所有设置
 settings-utils-advanced-reset_warning-reset = 重置设置
 settings-utils-advanced-reset_warning-cancel = 取消
 settings-utils-advanced-open_data-v1 = 配置文件夹
-settings-utils-advanced-open_data-description-v1 = 在文件管理器中打开SlimeVR的配置文件夹，查看配置文件。
+settings-utils-advanced-open_data-description-v1 = 在文件管理器中打开{ -app-name }的配置文件夹，查看配置文件。
 settings-utils-advanced-open_data-label = 打开文件夹
 settings-utils-advanced-open_logs = 日志文件夹
-settings-utils-advanced-open_logs-description = 在文件管理器中打开SlimeVR的日志文件夹，查看SlimeVR的日志文件。
+settings-utils-advanced-open_logs-description = 在文件管理器中打开{ -app-name }的日志文件夹，查看{ -app-name }的日志文件。
 settings-utils-advanced-open_logs-label = 打开文件夹
 
 ## Home Screen
@@ -584,7 +584,7 @@ onboarding-continue = 继续
 onboarding-previous_step = 上一步
 onboarding-setup_warning =
     <b>警告：</b> 需要进行设置以得到良好的追踪质量，
-    如果这是您第一次使用 SlimeVR 则需要先进行设置。
+    如果这是您第一次使用 { -app-name } 则需要先进行设置。
 onboarding-setup_warning-skip = 跳过设置
 onboarding-setup_warning-cancel = 继续设置
 
@@ -602,14 +602,14 @@ onboarding-quiz-slimeset-thirdparty-sets = 第三方或DIY追踪器
 onboarding-quiz-slimeset-answer-regular = SlimeVR V1.0 和 V1.2
 onboarding-quiz-slimeset-answer-butterfly = Butterfly (蝴蝶)
 onboarding-quiz-slimeset-answer-dongle = 通过USB接收器连接的追踪器
-onboarding-quiz-usage-title = 将使用SlimeVR进行何种应用？
-onboarding-quiz-usage-description = 如果打算将SlimeVR用至不同用途，可之后在设置中进行修改。
+onboarding-quiz-usage-title = 将使用{ -app-name }进行何种应用？
+onboarding-quiz-usage-description = 如果打算将{ -app-name }用至不同用途，可之后在设置中进行修改。
 onboarding-quiz-usage-answer-VRC = VR游戏（如VRChat）
 onboarding-quiz-usage-answer-mocap_vtubing = 动作捕捉与虚拟偶像直播
 onboarding-quiz-runtime-title = 将通过SteamVR运行游戏，还是在直接在头显上运行？
 onboarding-quiz-mocap_preferences-title = 动作捕捉偏好
-onboarding-quiz-mocap_preferences-desc = 设置使用SlimeVR进行动作捕捉或虚拟偶像直播的方式
-onboarding-quiz-mocap_preferences-playspace-desc = 如果选择站立使用，SlimeVR会试图追踪你的行走动作，而不是固定在原地。
+onboarding-quiz-mocap_preferences-desc = 设置使用{ -app-name }进行动作捕捉或虚拟偶像直播的方式
+onboarding-quiz-mocap_preferences-playspace-desc = 如果选择站立使用，{ -app-name }会试图追踪你的行走动作，而不是固定在原地。
 onboarding-quiz-mocap_preferences-head_tracker-title = 你头上戴着追踪器或VR头显吗？
 onboarding-quiz-mocap_preferences-head_tracker-yes = 是
 
@@ -639,7 +639,7 @@ install-info_udev-rules_modal_button = 关闭
 
 ## Setup start
 
-onboarding-home = 欢迎来到 SlimeVR
+onboarding-home = 欢迎来到 { -app-name }
 onboarding-home-start = 我准备好了！
 
 ## Tracker connection setup
@@ -757,8 +757,8 @@ onboarding-automatic_proportions-requirements-title = 准备工作
 onboarding-automatic_proportions-requirements-descriptionv2 =
     你需要足够的追踪器以追踪脚部（通常至少为 5 个）。
     你已经穿戴好并打开追踪器和头戴设备的电源。
-    你的追踪器和头戴设备都已经连接到 SlimeVR 服务器并正常工作（没有卡顿、断联等问题）。
-    你的头戴设备正在向 SlimeVR 服务器回报位置信息（通常需要 SteamVR 正在运行且通过 SlimeVR 的 SteamVR 驱动连接到 SlimeVR）。
+    你的追踪器和头戴设备都已经连接到 { -app-name } 服务器并正常工作（没有卡顿、断联等问题）。
+    你的头戴设备正在向 { -app-name } 服务器回报位置信息（通常需要 SteamVR 正在运行且通过 SlimeVR 的 SteamVR 驱动连接到 { -app-name }）。
     你的追踪器正常工作并能反应实际运动（进行过完整重置和佩戴重置，踢腿、弯腰、坐下等动作时虚拟骨骼向正确的方向弯曲）。
 onboarding-automatic_proportions-requirements-next = 我已阅读
 onboarding-automatic_proportions-start_recording-title = 准备录制运动
@@ -832,8 +832,8 @@ home-no_trackers-connect = 连接追踪器
 trackers_still_on-modal-title = 有追踪器的电源还开着
 trackers_still_on-modal-description =
     至少有一个追踪器的电源还开着。
-    确定要退出 SlimeVR 吗？
-trackers_still_on-modal-confirm = 退出 SlimeVR
+    确定要退出 { -app-name } 吗？
+trackers_still_on-modal-confirm = 退出 { -app-name }
 trackers_still_on-modal-cancel = 等会…
 
 ## Firmware tool globals
@@ -947,16 +947,16 @@ firmware_update-exit = 退出
 
 tray_menu-show = 显示窗口
 tray_menu-hide = 隐藏窗口
-tray_menu-quit = 退出 SlimeVR
+tray_menu-quit = 退出 { -app-name }
 
 ## First exit modal
 
 tray_or_exit_modal-title = 选择关闭按钮的功能
 # Multiline text
 tray_or_exit_modal-description =
-    你可以选择在按下关闭按钮时，是退出 SlimeVR 服务器，还是仅将窗口最小化至任务栏图标。
+    你可以选择在按下关闭按钮时，是退出 { -app-name } 服务器，还是仅将窗口最小化至任务栏图标。
     你也可以在设置-交互界面中修改这个选项
-tray_or_exit_modal-radio-exit = 退出 SlimeVR
+tray_or_exit_modal-radio-exit = 退出 { -app-name }
 tray_or_exit_modal-radio-tray = 最小化至任务栏
 tray_or_exit_modal-submit = 保存
 tray_or_exit_modal-cancel = 取消
@@ -965,7 +965,7 @@ tray_or_exit_modal-cancel = 取消
 
 # VRChat config warnings
 vrc_config-page-title = VRChat设置警告
-vrc_config-page-desc = 本页会显示当前VRChat设置的状态，并显示哪些设置与SlimeVR存在冲突。为获得最好的体验，建议修复此处显示的所有警告后再进行使用。
+vrc_config-page-desc = 本页会显示当前VRChat设置的状态，并显示哪些设置与{ -app-name }存在冲突。为获得最好的体验，建议修复此处显示的所有警告后再进行使用。
 vrc_config-page-help = 找不到设置信息？
 vrc_config-page-help-desc = 请查阅 <a>此处的说明文档</a>
 vrc_config-page-big_menu = 追踪与IK（大菜单）
@@ -1009,9 +1009,9 @@ error_collection_modal-cancel = 还是算了
 tracking_checklist = 追踪检查清单
 tracking_checklist-settings = 追踪检查清单设置
 tracking_checklist-settings-close = 关闭
-tracking_checklist-status-incomplete = 使用 SlimeVR 前的准备工作尚未完成！
+tracking_checklist-status-incomplete = 使用 { -app-name } 前的准备工作尚未完成！
 tracking_checklist-status-partial = 你有 { $count } 个警告！
-tracking_checklist-status-complete = 已经准备好使用 SlimeVR！
+tracking_checklist-status-complete = 已经准备好使用 { -app-name }！
 tracking_checklist-MOUNTING_CALIBRATION = 进行佩戴校准
 tracking_checklist-FEET_MOUNTING_CALIBRATION = 进行脚部佩戴校准
 tracking_checklist-FULL_RESET = 进行完整重置
@@ -1023,7 +1023,7 @@ tracking_checklist-TRACKERS_REST_CALIBRATION-desc = 您尚未执行追踪器校�
 tracking_checklist-TRACKER_ERROR = 追踪器出现错误
 tracking_checklist-TRACKER_ERROR-desc = 有追踪器发生错误，请重启黄色高亮标记的追踪器。
 tracking_checklist-VRCHAT_SETTINGS = 调整 VRChat 设置
-tracking_checklist-VRCHAT_SETTINGS-desc = VRChat 的设置有问题！这会影响到在 VRChat 中使用 SlimeVR 的体验。
+tracking_checklist-VRCHAT_SETTINGS-desc = VRChat 的设置有问题！这会影响到在 VRChat 中使用 { -app-name } 的体验。
 tracking_checklist-VRCHAT_SETTINGS-open = 前往 VRChat 警告页面
 tracking_checklist-NETWORK_PROFILE_PUBLIC = 更改网络配置文件类型
 tracking_checklist-NETWORK_PROFILE_PUBLIC-open = 打开控制面板
@@ -1074,7 +1074,7 @@ home-connection_group-vrc = VRChat OSC 追踪器
 home-connection_group-wifi = Wi-Fi 追踪器
 home-new_trackers-add = 添加
 home-new_trackers-count = { $count } 个新追踪器
-home-new_trackers-ignore = 忽略至下次启动 SlimeVR
+home-new_trackers-ignore = 忽略至下次启动 { -app-name }
 home-no_trackers-title = 未连接追踪器
 home-no_trackers-description = 连接新追踪器或开启已有的追踪器。
 tracker-table-column-tps = TPS
@@ -1135,7 +1135,7 @@ settings-interface-behavior-skeleton_mesh = 骨架预览样式
 settings-interface-behavior-skeleton_mesh-label = 使用 3D 模型
 settings-tracking_checklist-active_steps = 启用的检查项
 settings-tracking_checklist-active_steps-desc = 选择要在追踪检查清单中显示的项目。关闭后会一直隐藏，直到重新开启。
-settings-keybinds-description = 更改 SlimeVR 操作的快捷键。
+settings-keybinds-description = 更改 { -app-name } 操作的快捷键。
 settings-keybinds-delay_ms = 延迟（毫秒）
 settings-keybinds-edit = 编辑
 settings-keybinds-empty = 暂无可绑定快捷键的操作。
@@ -1258,11 +1258,11 @@ settings-config-refresh = 刷新 JSON
 settings-config-hide = 隐藏 JSON
 
 ## 桌面托盘、退出提醒与页面本地化
-tray-show = 显示 SlimeVR
-tray-quit = 退出 SlimeVR
-tray-tooltip = SlimeVR 服务器
+tray-show = 显示 { -app-name }
+tray-quit = 退出 { -app-name }
+tray-tooltip = { -app-name } 服务器
 exit_warning-title = 仍有追踪器处于连接状态
-exit_warning-description = 当前有 { $count } 个追踪器已连接。关闭 SlimeVR 将停止追踪。
+exit_warning-description = 当前有 { $count } 个追踪器已连接。关闭 { -app-name } 将停止追踪。
 exit_warning-confirm = 仍然退出
 exit_warning-minimize = 最小化到托盘
 exit_warning-cancel = 取消
@@ -1573,7 +1573,7 @@ tracker-settings-bone_offset_section-description = 骨骼相对于此追踪器�
 tracker-settings-bone_offset_section-x = X
 tracker-settings-bone_offset_section-y = Y
 tracker-settings-bone_offset_section-z = Z
-tracker-settings-forget-description = 断开此追踪器连接并将其从 SlimeVR 中移除，同时清除其已保存的设置（身体部位、佩戴方向、名称）。如果追踪器仍处于开机状态，它将重新出现在主页的新追踪器列表中供您再次添加。
+tracker-settings-forget-description = 断开此追踪器连接并将其从 { -app-name } 中移除，同时清除其已保存的设置（身体部位、佩戴方向、名称）。如果追踪器仍处于开机状态，它将重新出现在主页的新追踪器列表中供您再次添加。
 tracker-settings-forget-modal-title = 忘记此追踪器？
 tracker-settings-forget-modal-cancel = 取消
 tracker-settings-forget-modal-confirm = 忘记追踪器
@@ -1675,7 +1675,7 @@ settings-routing-hands-warning-done = 路由手部
 settings-driver-description = 适用于 SteamVR 和 Monado 的 SlimeVR 驱动设置。
 settings-driver-output_group = 输出
 settings-driver-data_group = 发送的数据
-settings-driver-enable-description = 通过 SlimeVR 驱动向 SteamVR 或 Monado 发送并接收追踪器数据。关闭后，它们将完全无法连接到 SlimeVR。
+settings-driver-enable-description = 通过 SlimeVR 驱动向 SteamVR 或 Monado 发送并接收追踪器数据。关闭后，它们将完全无法连接到 { -app-name }。
 settings-driver-status-title = 状态
 settings-driver-status-connection-connected = 驱动已连接并正在接收追踪器数据。
 settings-driver-status-connection-waiting = 正在等待 SteamVR 或 Monado 通过 SlimeVR 驱动连接。
@@ -1841,14 +1841,14 @@ settings-general-interface-feedback_sound-volume-description = 重置提示音�
 settings-interface-behavior-input_group = 输入
 settings-interface-behavior-privacy_group = 隐私
 settings-interface-behavior-error_tracking-summary = 分享错误报告和诊断数据，帮助发现并修复问题。
-settings-interface-behavior-error_tracking-no_personal_data = <b>我们不会收集个人隐私信息</b>（例如您的 IP 地址或无线网络凭据）。SlimeVR 重视您的隐私！
+settings-interface-behavior-error_tracking-no_personal_data = <b>我们不会收集个人隐私信息</b>（例如您的 IP 地址或无线网络凭据）。{ -app-name } 重视您的隐私！
 settings-interface-behavior-error_tracking-collects = 为了提供更好的使用体验，我们会收集：
 settings-interface-behavior-error_tracking-collects-errors = 错误报告和性能指标
 settings-interface-behavior-error_tracking-collects-system = 操作系统和追踪器硬件信息
-settings-interface-behavior-error_tracking-collects-recordings = SlimeVR 界面操作录屏（文本输入框内容会被隐藏）
+settings-interface-behavior-error_tracking-collects-recordings = { -app-name } 界面操作录屏（文本输入框内容会被隐藏）
 settings-interface-behavior-error_tracking-collects-usage = 您使用了哪些功能
 settings-interface-behavior-error_tracking-collects-proportions = 您的身体比例数据，以帮助改进自动身体比例功能
-settings-interface-behavior-error_tracking-footer = 这些数据仅关联到一个随机 ID，不会关联到您的真实身份，用于帮助我们排查 SlimeVR 的问题。数据通过 Sentry.io 收集。
+settings-interface-behavior-error_tracking-footer = 这些数据仅关联到一个随机 ID，不会关联到您的真实身份，用于帮助我们排查 { -app-name } 的问题。数据通过 Sentry.io 收集。
 settings-interface-behavior-skeleton_mesh-description = 使用立体 3D 形状而不是简单线条绘制骨架预览。低配设备可关闭此项。
 settings-interface-behavior-skeleton_mesh-lines = 线条
 settings-interface-behavior-skeleton_mesh-mesh = 3D 形状
@@ -2048,7 +2048,7 @@ onboarding-connect_tracker-all_caught_up = 全部处理完成，随时可插入�
 onboarding-connect_tracker-shake_tip = 不确定哪个是哪个？晃动追踪器即可看到它在列表中高亮显示。
 onboarding-connect_tracker-connection_status-obtaining_mac_address = 正在获取追踪器的 MAC 地址
 onboarding-connect_tracker-connection_error-desc = 请确认 Wi-Fi 名称和密码输入正确，且 2.4GHz 网络处于开启状态。
-onboarding-connect_tracker-could_not_find_server-desc = 追踪器已连接至 Wi-Fi，但在局域网内未能找到 SlimeVR 服务器，请检查防火墙设置。
+onboarding-connect_tracker-could_not_find_server-desc = 追踪器已连接至 Wi-Fi，但在局域网内未能找到 { -app-name } 服务器，请检查防火墙设置。
 onboarding-connect_tracker-setting_up = 正在配网（{ $amount }）
 
 ## Body assignment
@@ -2207,9 +2207,9 @@ tracking_checklist-STEAMVR_DISCONNECTED-enable = 启用驱动
 tracking_checklist-STEAMVR_HANDS_ENABLED-settings_desc = 当手部被路由到 SteamVR / Monado 并可能替代真实手柄输入时显示。
 tracking_checklist-STEAMVR_HANDS_ENABLED-go = 禁用手部路由
 tracking_checklist-STANDABLE_INSTALLED-desc =
-    Standable 与 SlimeVR 同时使用时经常导致追踪异常。建议在 Steam 中彻底卸载 Standable 以避免问题。
+    Standable 与 { -app-name } 同时使用时经常导致追踪异常。建议在 Steam 中彻底卸载 Standable 以避免问题。
     在 Steam 中卸载 Standable 前请先关闭 SteamVR。
-tracking_checklist-STANDABLE_INSTALLED-settings_desc = 检测到已安装 Standable 时显示，因为它经常导致 SlimeVR 追踪异常。
+tracking_checklist-STANDABLE_INSTALLED-settings_desc = 检测到已安装 Standable 时显示，因为它经常导致 { -app-name } 追踪异常。
 tracking_checklist-TRACKERS_REST_CALIBRATION-settings_desc = 当您的追踪器仍需静置在平稳表面进行校准时显示。
 tracking_checklist-TRACKER_ERROR-settings_desc = 当有追踪器报告错误并需要重启时显示。
 tracking_checklist-VRCHAT_SETTINGS-settings_desc = 当您的 VRChat 设置可能影响追踪效果时显示。
@@ -2217,11 +2217,11 @@ tracking_checklist-UNASSIGNED_HMD-desc = 请将 VR 头显分配为头部追踪�
 tracking_checklist-UNASSIGNED_HMD-settings_desc = 当您的 VR 头显尚未分配到头部时显示。
 tracking_checklist-NETWORK_PROFILE_PUBLIC-desc = { $count ->
     [one] 您当前的网络配置文件为“公用”（{ $adapters }）。
-          这可能导致 SlimeVR 无法正常工作。
+          这可能导致 { -app-name } 无法正常工作。
           <PublicFixLink>点击此处查看修复方法。</PublicFixLink>
     *[many] 您有多个网络适配器被设为“公用”：
             { $adapters }
-            这可能导致 SlimeVR 无法正常工作。
+            这可能导致 { -app-name } 无法正常工作。
             <PublicFixLink>点击此处查看修复方法。</PublicFixLink>
 }
 tracking_checklist-NETWORK_PROFILE_PUBLIC-settings_desc = 当网络适配器被设为“公用”（可能阻止追踪器连接）时显示。
@@ -2314,10 +2314,10 @@ official-import-serial-wifi_ssid = Wi-Fi 名称 (SSID)
 official-import-serial-wifi_password = 密码
 
 # 首次关闭托盘选择与桌面偏好
-tray_first_close-title = 关闭 SlimeVR？
-tray_first_close-description = 请选择关闭 SlimeVR 窗口时的行为，之后可随时在“设置 → 行为 → 关闭行为”中修改。
+tray_first_close-title = 关闭 { -app-name }？
+tray_first_close-description = 请选择关闭 { -app-name } 窗口时的行为，之后可随时在“设置 → 行为 → 关闭行为”中修改。
 tray_first_close-minimize = 最小化到托盘
-tray_first_close-quit = 退出 SlimeVR
+tray_first_close-quit = 退出 { -app-name }
 settings-interface-behavior-close_behavior = 关闭行为
 settings-interface-behavior-close_behavior-description = 选择点击主窗口关闭按钮时的操作。
 settings-interface-behavior-close_behavior-ask = 每次询问
@@ -2329,7 +2329,7 @@ settings-about-project = 项目名称
 settings-about-build_time = 构建时间
 settings-about-git_sha = 构建提交 (SHA)
 settings-about-disclaimer-title = 免责声明
-settings-about-disclaimer-body = SlimeVR-Rust 是基于 SlimeVR Server 重写、修改并更名的第三方版本。本项目与 SlimeVR 无隶属关系，也未获得其认可或支持。SlimeVR 不对本版本出现的问题负责。如遇问题，请向本项目反馈。相关名称和商标归各自所有者所有。
+settings-about-disclaimer-body = { -app-name } 是基于 SlimeVR Server 重写、修改并更名的第三方版本。本项目与 SlimeVR 无隶属关系，也未获得其认可或支持。SlimeVR 不对本版本出现的问题负责。如遇问题，请向本项目反馈。相关名称和商标归各自所有者所有。
 settings-interface-behavior-gamepad_navigation = 手柄导航
-settings-interface-behavior-gamepad_navigation-description = 允许已连接的游戏手柄导航 SlimeVR 界面。
+settings-interface-behavior-gamepad_navigation-description = 允许已连接的游戏手柄导航 { -app-name } 界面。
 settings-shortcuts-registration_failed = 一个或多个全局快捷键未能被系统注册。

@@ -1,6 +1,6 @@
 {
   "name": "SlimeVR-Rust",
-  "id": "dev.slimevr.server",
+  "id": "io.slimevr-rust.app",
   "version": "0.1.0",
   "build": 1,
   "icon": "assets/icon.png",

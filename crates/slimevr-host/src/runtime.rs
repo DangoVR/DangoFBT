@@ -1701,7 +1701,7 @@ impl RunningServer {
         logs.info(
             "runtime",
             format!(
-                "SlimeVR server starting (UDP {udp_addr}, config {})",
+                "SlimeVR-Rust server starting (UDP {udp_addr}, config {})",
                 options.config_dir.display()
             ),
         );
@@ -2010,7 +2010,7 @@ impl RunningServer {
         self.handle
             .inner
             .logs
-            .info("runtime", "SlimeVR server stopping");
+            .info("runtime", "SlimeVR-Rust server stopping");
         self.handle.inner.firmware.mark_stopping();
         self.handle.inner.control.stop();
         let mut result = Ok(());

@@ -9,15 +9,15 @@
 
 websocket-connecting = جاري التحميل...
 websocket-connection_lost = تعطل الخادم!
-websocket-connection_lost-desc = يبدو أن خادم SlimeVR تعطل. تحقق من السجلات وأعد تشغيل البرنامج
+websocket-connection_lost-desc = يبدو أن خادم { -app-name } تعطل. تحقق من السجلات وأعد تشغيل البرنامج
 websocket-timedout = تعذر الاتصال بالخادم
-websocket-timedout-desc = يبدو أن خادم SlimeVR قد تعطل أو انتهت مهلته. تحقق من السجلات وأعد تشغيل البرنامج
-websocket-error-close = الخروج من SlimeVR
+websocket-timedout-desc = يبدو أن خادم { -app-name } قد تعطل أو انتهت مهلته. تحقق من السجلات وأعد تشغيل البرنامج
+websocket-error-close = الخروج من { -app-name }
 
 ## Update notification
 
 version_update-title = نسخة جديدة متوفرة: { $version }
-version_update-description = سيؤدي النقر على "{ version_update-update }" إلى تنزيل مثبت SlimeVR نيابة عنك.
+version_update-description = سيؤدي النقر على "{ version_update-update }" إلى تنزيل مثبت { -app-name } نيابة عنك.
 version_update-update = تحديث
 version_update-close = أغلق
 
@@ -400,15 +400,15 @@ settings-general-interface-feedback_sound = صوت ردود الفعل
 settings-general-interface-feedback_sound-description = سيصدر هذا الخيار صوتًا عند تشغيل إعادة الضبط
 settings-general-interface-feedback_sound-volume = حجم صوت ردود الفعل
 settings-general-interface-connected_trackers_warning = تحذير عن أجهزة التعقب المتصلة
-settings-general-interface-connected_trackers_warning-description = سيعرض هذا الخيار نافذة كل مرة تحاول فيها الخروج من SlimeVR أثناء وجود جهاز أو أكثر من أجهزة التعقب المتصلة. سيذكرك بإيقاف تشغيل أجهزة التعقب عند الانتهاء للحفاظ على عمر البطارية.
+settings-general-interface-connected_trackers_warning-description = سيعرض هذا الخيار نافذة كل مرة تحاول فيها الخروج من { -app-name } أثناء وجود جهاز أو أكثر من أجهزة التعقب المتصلة. سيذكرك بإيقاف تشغيل أجهزة التعقب عند الانتهاء للحفاظ على عمر البطارية.
 
 ## Behavior settings
 
 settings-interface-behavior = السلوك
 settings-general-interface-use_tray = تصغير إلى علبة النظام
-settings-general-interface-use_tray-description = يتيح لك إغلاق النافذة دون إغلاق خادم SlimeVR حتى تتمكن من الاستمرار في استخدامه دون إزعاجك من واجهة المستخدم الرسومية.
+settings-general-interface-use_tray-description = يتيح لك إغلاق النافذة دون إغلاق خادم { -app-name } حتى تتمكن من الاستمرار في استخدامه دون إزعاجك من واجهة المستخدم الرسومية.
 settings-general-interface-discord_presence = مشاركة النشاط على Discord
-settings-general-interface-discord_presence-description = يخبر عميل Discord الخاص بك أنك تستخدم SlimeVR جنبا إلى جنب مع عدد أجهزة تعقب IMU التي تستخدمها.
+settings-general-interface-discord_presence-description = يخبر عميل Discord الخاص بك أنك تستخدم { -app-name } جنبا إلى جنب مع عدد أجهزة تعقب IMU التي تستخدمها.
 settings-general-interface-discord_presence-message =
     { $amount ->
         [0] صفر
@@ -516,10 +516,10 @@ settings-utils-advanced-reset-all-label = إعادة تعيين الكل
 settings-utils-advanced-reset_warning-reset = إعادة تعيين الإعدادات
 settings-utils-advanced-reset_warning-cancel = إلغاء
 settings-utils-advanced-open_data-v1 = مجلد التكوين
-settings-utils-advanced-open_data-description-v1 = فتح مجلد إعدادات SlimeVR في مستكشف الملفات ، والذي يحتوي على الإعدادات
+settings-utils-advanced-open_data-description-v1 = فتح مجلد إعدادات { -app-name } في مستكشف الملفات ، والذي يحتوي على الإعدادات
 settings-utils-advanced-open_data-label = فتح المجلد
 settings-utils-advanced-open_logs = مجلد السجلات
-settings-utils-advanced-open_logs-description = افتح مجلد سجلات SlimeVR في مستكشف الملفات ، والذي يحتوي على سجلات التطبيق
+settings-utils-advanced-open_logs-description = افتح مجلد سجلات { -app-name } في مستكشف الملفات ، والذي يحتوي على سجلات التطبيق
 settings-utils-advanced-open_logs-label = فتح المجلد
 
 ## Home Screen
@@ -738,8 +738,8 @@ home-no_trackers-connect = ربط أجهزة التعقب
 trackers_still_on-modal-title = أجهزة التعقب لا تزال قيد التشغيل
 trackers_still_on-modal-description =
     لا يزال واحد أو أكثر من أجهزة التعقب قيد التشغيل.
-    هل مازلت تريد الخروج من SlimeVR؟
-trackers_still_on-modal-confirm = الخروج من SlimeVR
+    هل مازلت تريد الخروج من { -app-name }؟
+trackers_still_on-modal-confirm = الخروج من { -app-name }
 trackers_still_on-modal-cancel = انتظر...
 
 ## Firmware tool globals

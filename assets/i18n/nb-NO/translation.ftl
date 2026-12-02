@@ -9,15 +9,15 @@
 
 websocket-connecting = Laster...
 websocket-connection_lost = Mistet server-tilkobling. Vennligst vent mens koblingen gjenopprettes...
-websocket-connection_lost-desc = Det ser ut som at SlimeVR serveren har krasjet. Sjekk loggene og restart programmet.
+websocket-connection_lost-desc = Det ser ut som at { -app-name } serveren har krasjet. Sjekk loggene og restart programmet.
 websocket-timedout = Klarte ikke å koble til serveren.
-websocket-timedout-desc = Det ser ut som at SlimeVR serveren har krasjet eller har brukt for lang til på å koble til. Sjekk loggene og restart programmet.
-websocket-error-close = Avslutt SlimeVR
+websocket-timedout-desc = Det ser ut som at { -app-name } serveren har krasjet eller har brukt for lang til på å koble til. Sjekk loggene og restart programmet.
+websocket-error-close = Avslutt { -app-name }
 
 ## Update notification
 
 version_update-title = Ny versjon tilgjengelig: { $version }
-version_update-description = Å klikke "{ version_update-update }" laster ned SlimeVR installatøren for deg.
+version_update-description = Å klikke "{ version_update-update }" laster ned { -app-name } installatøren for deg.
 version_update-update = Oppdater
 version_update-close = Lukk
 
@@ -381,7 +381,7 @@ install-info_udev-rules_modal_button = Lukk
 
 ## Setup start
 
-onboarding-home = Velkommen til SlimeVR
+onboarding-home = Velkommen til { -app-name }
 onboarding-home-start = La oss sette i gang!
 
 ## Tracker connection setup
@@ -496,7 +496,7 @@ home-no_trackers-connect = Koble til trackere
 
 ## Trackers Still On notification
 
-trackers_still_on-modal-confirm = Avslutt SlimeVR
+trackers_still_on-modal-confirm = Avslutt { -app-name }
 
 ## Firmware tool globals
 

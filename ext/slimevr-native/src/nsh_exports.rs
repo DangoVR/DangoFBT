@@ -2055,8 +2055,8 @@ impl SlimeEngineSession {
     /// Returns build metadata (`name`, `version`, `gitSha`, `buildTime`) embedded at compile time.
     pub fn build_info() -> JsonValue {
         json!({
-            "name": "SlimeVR-Rust",
-            "version": env!("CARGO_PKG_VERSION"),
+            "name": env!("SLIMEVR_APP_NAME"),
+            "version": env!("SLIMEVR_APP_VERSION"),
             "gitSha": env!("SLIMEVR_BUILD_GIT_SHA"),
             "buildTime": env!("SLIMEVR_BUILD_TIME_UTC"),
         })
@@ -2793,7 +2793,11 @@ impl SlimeEngineSession {
         let text = activity.unwrap_or_default();
         self.discord.set_activity(Some(DiscordActivity {
             state_text: text,
-            large_image_text: format!("SlimeVR {}", env!("CARGO_PKG_VERSION")),
+            large_image_text: format!(
+                "{} {}",
+                env!("SLIMEVR_APP_NAME"),
+                env!("SLIMEVR_APP_VERSION")
+            ),
         }));
     }
 

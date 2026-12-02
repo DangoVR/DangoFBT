@@ -9,12 +9,12 @@
 
 websocket-connecting = Yhdistetään palvelimeen
 websocket-connection_lost = Yhteys epäonnistui. Yritetään uudelleen...
-websocket-error-close = Poistu SlimeVR:stä
+websocket-error-close = Poistu { -app-name }:stä
 
 ## Update notification
 
 version_update-title = Uusi versio saatavilla: { $version }
-version_update-description = Valitsemalla "{ version_update-update }" lataa SlimeVR-asennusohjelman.
+version_update-description = Valitsemalla "{ version_update-update }" lataa { -app-name }-asennusohjelman.
 version_update-update = Päivitys
 version_update-close = Sulje
 
@@ -307,14 +307,14 @@ settings-general-interface-feedback_sound = Palaute ääni
 settings-general-interface-feedback_sound-description = Tämä asetus toistaa äänen nollauksen tapahtuessa.
 settings-general-interface-feedback_sound-volume = Palaute äänen voimakkuus
 settings-general-interface-connected_trackers_warning = Yhdistettyjen jäljittimien varoitus
-settings-general-interface-connected_trackers_warning-description = Tämä vaihtoehto näyttää ponnahdusikkunan aina, kun yrität poistua SlimeVR:stä, kun sinulla on yksi tai useampi yhdistetty jäljitin. Se muistuttaa sinua sammuttamaan jäljittimet, kun olet valmis, akun käyttöiän säästämiseksi.
+settings-general-interface-connected_trackers_warning-description = Tämä vaihtoehto näyttää ponnahdusikkunan aina, kun yrität poistua { -app-name }:stä, kun sinulla on yksi tai useampi yhdistetty jäljitin. Se muistuttaa sinua sammuttamaan jäljittimet, kun olet valmis, akun käyttöiän säästämiseksi.
 
 ## Behavior settings
 
 settings-general-interface-use_tray = Pienennä ilmaisinalueelle
-settings-general-interface-use_tray-description = Voit sulkea ikkunan sulkematta SlimeVR-palvelinta, jotta voit jatkaa sen käyttöä ilman, että graafinen käyttöliittymä häiritsee sinua.
+settings-general-interface-use_tray-description = Voit sulkea ikkunan sulkematta { -app-name }-palvelinta, jotta voit jatkaa sen käyttöä ilman, että graafinen käyttöliittymä häiritsee sinua.
 settings-general-interface-discord_presence = Jaa toiminta Discordissa
-settings-general-interface-discord_presence-description = Kertoo Discordille, että käytät SlimeVR:ää, sekä käyttämiesi IMU-seurantalaitteiden määrän.
+settings-general-interface-discord_presence-description = Kertoo Discordille, että käytät { -app-name }:ää, sekä käyttämiesi IMU-seurantalaitteiden määrän.
 
 ## Serial settings
 
@@ -365,7 +365,7 @@ settings-osc-vrchat-status-badge-unknown = Tuntematon
 # This cares about multilines
 settings-osc-vmc-description =
     Muuta VMC (Virtual Motion Capture) -protokollan asetuksia
-        lähettääksesi ja vastaanottaaksesi SlimeVR:n luutietoja muihin sovelluksiin.
+        lähettääksesi ja vastaanottaaksesi { -app-name }:n luutietoja muihin sovelluksiin.
 settings-osc-vmc-enable = Käytä
 settings-osc-vmc-enable-description = Vaihda tietojen lähettäminen ja vastaanottaminen.
 settings-osc-vmc-network = Verkkoportit
@@ -406,7 +406,7 @@ onboarding-continue = Jatka
 onboarding-previous_step = Edellinen vaihe
 onboarding-setup_warning =
     <b>Varoitus:</b> Alkuasennus vaaditaan hyvään jäljitykseen,
-    sitä tarvitaan, jos käytät SlimeVR:ää ensimmäistä kertaa.
+    sitä tarvitaan, jos käytät { -app-name }:ää ensimmäistä kertaa.
 onboarding-setup_warning-skip = Ohita asennus
 onboarding-setup_warning-cancel = Jatka asennusta
 
@@ -432,7 +432,7 @@ install-info_udev-rules_modal_button = Sulje
 
 ## Setup start
 
-onboarding-home = Tervetuloa SlimeVR:ään
+onboarding-home = Tervetuloa { -app-name }:ään
 onboarding-home-start = Mennään asentamaan!
 
 ## Tracker connection setup
@@ -560,8 +560,8 @@ home-no_trackers-connect = Yhdistä jäljittimet
 trackers_still_on-modal-title = Jäljittimet ovat vielä päällä
 trackers_still_on-modal-description =
     Yksi tai useampi jäljitin on edelleen päällä.
-    Haluatko silti poistua SlimeVR:stä?
-trackers_still_on-modal-confirm = Poistu SlimeVR:stä
+    Haluatko silti poistua { -app-name }:stä?
+trackers_still_on-modal-confirm = Poistu { -app-name }:stä
 trackers_still_on-modal-cancel = Odota...
 
 ## Firmware tool globals

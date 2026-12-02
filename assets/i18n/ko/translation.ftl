@@ -9,10 +9,10 @@
 
 websocket-connecting = 서버에 연결하는 중...
 websocket-connection_lost = 서버와의 연결이 끊어졌어요. 다시 연결하는 중...
-websocket-connection_lost-desc = SlimeVR 서버에 오류가 발생한 것 같습니다. 로그를 확인하고 프로그램을 재시작해 주세요
+websocket-connection_lost-desc = { -app-name } 서버에 오류가 발생한 것 같습니다. 로그를 확인하고 프로그램을 재시작해 주세요
 websocket-timedout = 서버에 연결할 수 없습니다
-websocket-timedout-desc = SlimeVR 서버에 오류가 발생했거나 연결 시간이 초과된 것 같습니다. 로그를 확인하고 프로그램을 재시작해 주세요
-websocket-error-close = SlimeVR 종료
+websocket-timedout-desc = { -app-name } 서버에 오류가 발생했거나 연결 시간이 초과된 것 같습니다. 로그를 확인하고 프로그램을 재시작해 주세요
+websocket-error-close = { -app-name } 종료
 
 ## Update notification
 
@@ -345,14 +345,14 @@ settings-general-interface-feedback_sound = 피드백 사운드
 settings-general-interface-feedback_sound-description = 이 옵션을 켜면 트래커를 정렬할 때 효과음을 재생해요
 settings-general-interface-feedback_sound-volume = 피드백 사운드 음량
 settings-general-interface-connected_trackers_warning = 작동 중인 트래커 경고
-settings-general-interface-connected_trackers_warning-description = 이 옵션은 트래커가 연결되어 있는 채로 SlimeVR을 종료하려고 할 때 팝업을 표시합니다. 그렇게 하면 실수로 트래커를 끄지 않아 배터리가 방전되는 일을 예방할 수 있어요.
+settings-general-interface-connected_trackers_warning-description = 이 옵션은 트래커가 연결되어 있는 채로 { -app-name }을 종료하려고 할 때 팝업을 표시합니다. 그렇게 하면 실수로 트래커를 끄지 않아 배터리가 방전되는 일을 예방할 수 있어요.
 
 ## Behavior settings
 
 settings-general-interface-use_tray = 작업 표시줄로 최소화
-settings-general-interface-use_tray-description = SlimeVR 서버를 닫지 않고 창만 닫을 수 있게 하여 사용 시 항상 GUI를 띄워 놓을 필요가 없게 해요.
+settings-general-interface-use_tray-description = { -app-name } 서버를 닫지 않고 창만 닫을 수 있게 하여 사용 시 항상 GUI를 띄워 놓을 필요가 없게 해요.
 settings-general-interface-discord_presence = Discord에서 활동 공유
-settings-general-interface-discord_presence-description = Discord 활동 상태에 SlimeVR을 사용 중이라는 것과 사용 중인 트래커의 개수를 같이 표시합니다.
+settings-general-interface-discord_presence-description = Discord 활동 상태에 { -app-name }을 사용 중이라는 것과 사용 중인 트래커의 개수를 같이 표시합니다.
 settings-general-interface-discord_presence-message =
     { $amount ->
         [0] 슬라임 갖고 노는 중
@@ -415,7 +415,7 @@ settings-osc-vrchat-status-badge-unknown = 알 수 없음
 
 # This cares about multilines
 settings-osc-vmc-description =
-    SlimeVR의 골격 데이터를 보내고 다른 앱에서 이 데이터를 수신하기 위해
+    { -app-name }의 골격 데이터를 보내고 다른 앱에서 이 데이터를 수신하기 위해
     VMC(Virtual Motion Capture) 프로토콜 설정을 변경합니다.
 settings-osc-vmc-enable = 활성화
 settings-osc-vmc-enable-description = 활성화해서 데이터 송수신
@@ -472,7 +472,7 @@ onboarding-continue = 계속하기
 onboarding-previous_step = 이전 단계
 onboarding-setup_warning =
     <b>주의:</b> 더 좋은 추적을 위해서는 초기 설정이 필요해요.
-    SlimeVR을 처음 사용하는 경우에도 필요합니다.
+    { -app-name }을 처음 사용하는 경우에도 필요합니다.
 onboarding-setup_warning-skip = 설정 건너뛰기
 onboarding-setup_warning-cancel = 설정 계속하기
 
@@ -501,7 +501,7 @@ install-info_udev-rules_modal_button = 닫기
 
 ## Setup start
 
-onboarding-home = SlimeVR에 어서오세요!
+onboarding-home = { -app-name }에 어서오세요!
 onboarding-home-start = 설정하러 가보죠!
 
 ## Tracker connection setup
@@ -653,8 +653,8 @@ home-no_trackers-connect = 트래커 연결
 ## Trackers Still On notification
 
 trackers_still_on-modal-title = 트래커가 아직 켜져 있어요!
-trackers_still_on-modal-description = 하나 이상의 트래커가 여전히 켜져 있는 것으로 보여요. SlimeVR을 종료할까요?
-trackers_still_on-modal-confirm = SlimeVR 종료
+trackers_still_on-modal-description = 하나 이상의 트래커가 여전히 켜져 있는 것으로 보여요. { -app-name }을 종료할까요?
+trackers_still_on-modal-confirm = { -app-name } 종료
 trackers_still_on-modal-cancel = 돌아가기
 
 ## Firmware tool globals
@@ -744,7 +744,7 @@ tray_or_exit_modal-description =
     이 옵션은 닫기 버튼을 누를 때 서버를 종료할지 또는 시스템 트레이로 최소화할지를 결정합니다.
     
     언제든지 설정의 인터페이스 탭에서 변경하실 수 있어요!
-tray_or_exit_modal-radio-exit = SlimeVR 종료하기
+tray_or_exit_modal-radio-exit = { -app-name } 종료하기
 tray_or_exit_modal-radio-tray = 작업 표시줄로 최소화
 tray_or_exit_modal-submit = 저장
 tray_or_exit_modal-cancel = 취소

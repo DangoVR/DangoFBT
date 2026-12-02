@@ -90,8 +90,10 @@ driver_lib="$target_dir/release/libslimevr_openvr_driver.so"
 [ -f "$driver_lib" ] || { echo "missing built driver: $driver_lib" >&2; exit 1; }
 
 # Locate the staged app directory produced by `nsh package --target linux`.
+manifest_name="$(python3 -c 'import json; print(json.load(open("nsh.json"))["name"])')"
+manifest_lower="$(printf '%s' "$manifest_name" | tr '[:upper:]' '[:lower:]')"
 app_dir=""
-for candidate in "$out_dir/SlimeVR" "$out_dir/slimevr"; do
+for candidate in "$out_dir/$manifest_name" "$out_dir/$manifest_lower" "$out_dir/SlimeVR" "$out_dir/slimevr"; do
   if [ -d "$candidate" ]; then
     app_dir="$candidate"
     break

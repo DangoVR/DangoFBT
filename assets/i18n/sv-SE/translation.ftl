@@ -9,15 +9,15 @@
 
 websocket-connecting = Ansluter till server
 websocket-connection_lost = Anslutning förlorad till server. Försöker återansluta
-websocket-connection_lost-desc = Det verkar som att SlimeVR servern kraschade. Kolla loggen och starta om programmet.
+websocket-connection_lost-desc = Det verkar som att { -app-name } servern kraschade. Kolla loggen och starta om programmet.
 websocket-timedout = Kunde ej koppla till servern.
-websocket-timedout-desc = Det verkar som att SlimeVR servern kraschade eller löpte ur tidsgränsen. Kolla loggen och starta om programmet.
-websocket-error-close = Stäng SlimeVR
+websocket-timedout-desc = Det verkar som att { -app-name } servern kraschade eller löpte ur tidsgränsen. Kolla loggen och starta om programmet.
+websocket-error-close = Stäng { -app-name }
 
 ## Update notification
 
 version_update-title = Ny version tillgänglig: { $version }
-version_update-description = Att trycka på "{ version_update-update }" kommer ladda ner SlimeVR installatorn för dig
+version_update-description = Att trycka på "{ version_update-update }" kommer ladda ner { -app-name } installatorn för dig
 version_update-update = Updatera
 version_update-close = Stäng
 
@@ -388,15 +388,15 @@ settings-general-interface-feedback_sound = Feedback-ljud
 settings-general-interface-feedback_sound-description = Detta alternativ spelar upp ett ljud när en återställning utlöses.
 settings-general-interface-feedback_sound-volume = Volym för återkopplingsljud
 settings-general-interface-connected_trackers_warning = Varning för uppkopplade spårare
-settings-general-interface-connected_trackers_warning-description = Detta alternativ kommer att visa ett popup-fönster varje gång du försöker lämna SlimeVR medan du har en eller flera anslutna trackers. Det påminner dig om att stänga av dina trackers när du är klar för att spara batteritid.
+settings-general-interface-connected_trackers_warning-description = Detta alternativ kommer att visa ett popup-fönster varje gång du försöker lämna { -app-name } medan du har en eller flera anslutna trackers. Det påminner dig om att stänga av dina trackers när du är klar för att spara batteritid.
 
 ## Behavior settings
 
 settings-interface-behavior = Beteende
 settings-general-interface-use_tray = Minimera till systemfältet
-settings-general-interface-use_tray-description = Låter dig stänga fönstret utan att stänga SlimeVR-servern så att du kan fortsätta använda den utan att GUI stör dig.
+settings-general-interface-use_tray-description = Låter dig stänga fönstret utan att stänga { -app-name }-servern så att du kan fortsätta använda den utan att GUI stör dig.
 settings-general-interface-discord_presence = Dela aktivitet på Discord
-settings-general-interface-discord_presence-description = Berättar för din Discord-klient att du använder SlimeVR tillsammans med antalet IMU-trackers du använder.
+settings-general-interface-discord_presence-description = Berättar för din Discord-klient att du använder { -app-name } tillsammans med antalet IMU-trackers du använder.
 settings-interface-behavior-error_tracking = Error samling via Sentry.io
 settings-interface-behavior-error_tracking-label = Skicka errors till utväcklare
 
@@ -483,10 +483,10 @@ settings-utils-advanced-reset-all-label = Återställ allt
 settings-utils-advanced-reset_warning-reset = Återställ inställningar
 settings-utils-advanced-reset_warning-cancel = Avbryt
 settings-utils-advanced-open_data-v1 = Config mapp
-settings-utils-advanced-open_data-description-v1 = Öppna SlimeVR's config mapp i filutforskaren, som innehåller konfigurationen.
+settings-utils-advanced-open_data-description-v1 = Öppna { -app-name }'s config mapp i filutforskaren, som innehåller konfigurationen.
 settings-utils-advanced-open_data-label = Öppna mapp
 settings-utils-advanced-open_logs = Logg-mapp
-settings-utils-advanced-open_logs-description = Öppna SlimeVR's config mapp i filutforskaren, som innehåller appens loggar
+settings-utils-advanced-open_logs-description = Öppna { -app-name }'s config mapp i filutforskaren, som innehåller appens loggar
 settings-utils-advanced-open_logs-label = Öppna mapp
 
 ## Home Screen
@@ -502,7 +502,7 @@ onboarding-continue = Fortsätt
 onboarding-previous_step = Föregående steget
 onboarding-setup_warning =
     <b>Varning:</b> Den inledande installationen krävs för bra spårning,
-    den behövs om det är första gången du använder SlimeVR.
+    den behövs om det är första gången du använder { -app-name }.
 onboarding-setup_warning-skip = Hoppa över inställning
 onboarding-setup_warning-cancel = Fortsätt inställning
 
@@ -529,7 +529,7 @@ install-info_udev-rules_modal_button = Stäng
 
 ## Setup start
 
-onboarding-home = Välkommen till SlimeVR
+onboarding-home = Välkommen till { -app-name }
 onboarding-home-start = Låt oss komma igång!
 
 ## Tracker connection setup
@@ -645,7 +645,7 @@ home-no_trackers-connect = Ansluta spårare
 
 ## Trackers Still On notification
 
-trackers_still_on-modal-confirm = Stäng SlimeVR
+trackers_still_on-modal-confirm = Stäng { -app-name }
 
 ## Firmware tool globals
 

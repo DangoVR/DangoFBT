@@ -48,6 +48,7 @@ import { createLiveFirmwareBackend, FirmwareToolPage, FirmwareUpdatePage } from 
 import { applySlimeTheme } from "./src/themes/presets";
 import { Badge, Button, Card, CardDescription, CardHeader, CardTitle, Icon } from "./src/ui";
 import { dispatchGamepadAction, isGamepadAction } from "./src/lib/gamepadNav";
+import { APP_NAME, APP_VERSION } from "./src/brand";
 import "./src/themes/fonts";
 
 /**
@@ -75,8 +76,8 @@ export const Viewport3D = nativeComponent<
 function parseBuildInfo(raw: unknown): AppBuildInfo {
   const obj = raw !== null && typeof raw === "object" ? raw as Record<string, unknown> : {};
   return {
-    name: typeof obj.name === "string" && obj.name.trim() ? obj.name : "SlimeVR-Rust",
-    version: typeof obj.version === "string" && obj.version.trim() ? obj.version : "0.1.0",
+    name: typeof obj.name === "string" && obj.name.trim() ? obj.name : APP_NAME,
+    version: typeof obj.version === "string" && obj.version.trim() ? obj.version : APP_VERSION,
     gitSha: typeof obj.gitSha === "string" && obj.gitSha.trim() ? obj.gitSha : "unknown",
     buildTime: typeof obj.buildTime === "string" ? obj.buildTime : "",
   };
@@ -1318,7 +1319,7 @@ export function App(props: AppProps) {
 }
 
 mount(() => (
-  <Window id="main" title="SlimeVR" closeOnPress={false} restoreBounds>
+  <Window id="main" title={APP_NAME} closeOnPress={false} restoreBounds>
     <App />
   </Window>
 ));

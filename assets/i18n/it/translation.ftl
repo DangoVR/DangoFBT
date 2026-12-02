@@ -9,15 +9,15 @@
 
 websocket-connecting = Connessione al server in corso
 websocket-connection_lost = Connessione con il server persa. Tentativo di riconnessione in corso...
-websocket-connection_lost-desc = Sembra che il server SlimeVR si sia crashato. Controlla i log e riavvia il programma
+websocket-connection_lost-desc = Sembra che il server { -app-name } si sia crashato. Controlla i log e riavvia il programma
 websocket-timedout = Impossibile connettersi al server
-websocket-timedout-desc = Sembra che il server SlimeVR si sia crashato o bloccato. Controlla i log e riavvia il programma
-websocket-error-close = Chiudi SlimeVR
+websocket-timedout-desc = Sembra che il server { -app-name } si sia crashato o bloccato. Controlla i log e riavvia il programma
+websocket-error-close = Chiudi { -app-name }
 
 ## Update notification
 
 version_update-title = Nuova versione disponibile: { $version }
-version_update-description = Cliccando su "{ version_update-update }" si scaricherà il programma di installazione di SlimeVR.
+version_update-description = Cliccando su "{ version_update-update }" si scaricherà il programma di installazione di { -app-name }.
 version_update-update = Aggiorna
 version_update-close = Chiudi
 
@@ -412,9 +412,9 @@ settings-general-interface-connected_trackers_warning-description = Questa opzio
 
 settings-interface-behavior = Comportamento
 settings-general-interface-use_tray = Riduci a icona nella barra delle applicazioni
-settings-general-interface-use_tray-description = Ti consente di chiudere la finestra senza chiudere il server SlimeVR in modo da poter continuare a usarlo senza che la GUI ti infastidisca.
+settings-general-interface-use_tray-description = Ti consente di chiudere la finestra senza chiudere il server { -app-name } in modo da poter continuare a usarlo senza che la GUI ti infastidisca.
 settings-general-interface-discord_presence = Condividi attività su Discord
-settings-general-interface-discord_presence-description = Dice al tuo client di Discord che stai utilizzando SlimeVR insieme al numero di tracker IMU che stai utilizzando.
+settings-general-interface-discord_presence-description = Dice al tuo client di Discord che stai utilizzando { -app-name } insieme al numero di tracker IMU che stai utilizzando.
 settings-general-interface-discord_presence-message =
     { $amount ->
         [0] Slimeggiando qua e là
@@ -481,7 +481,7 @@ settings-osc-vrchat-status-badge-unknown = Sconosciuto
 # This cares about multilines
 settings-osc-vmc-description =
     Cambia impostazioni legate al protocollo VMC (Virtual Motion Capture)
-     per inviare dati dello scheletro di SlimeVR e ricevere dati dello scheletro da altre applicazioni.
+     per inviare dati dello scheletro di { -app-name } e ricevere dati dello scheletro da altre applicazioni.
 settings-osc-vmc-enable = Attiva
 settings-osc-vmc-enable-description = Attiva o disattiva l'invio e la ricezione dei dati
 settings-osc-vmc-network = Porte di rete
@@ -520,10 +520,10 @@ settings-utils-advanced-reset-all-label = Ripristina tutto
 settings-utils-advanced-reset_warning-reset = Ripristina impostazioni
 settings-utils-advanced-reset_warning-cancel = Annulla
 settings-utils-advanced-open_data-v1 = Cartella di configurazione
-settings-utils-advanced-open_data-description-v1 = Apri la cartella di configurazione di SlimeVR in Esplora Risorse, contenente la configurazione
+settings-utils-advanced-open_data-description-v1 = Apri la cartella di configurazione di { -app-name } in Esplora Risorse, contenente la configurazione
 settings-utils-advanced-open_data-label = Apri cartella
 settings-utils-advanced-open_logs = Cartella dei Log
-settings-utils-advanced-open_logs-description = Apri la cartella dei log di SlimeVR in Esplora Risorse, contenente i log dell'app
+settings-utils-advanced-open_logs-description = Apri la cartella dei log di { -app-name } in Esplora Risorse, contenente i log dell'app
 settings-utils-advanced-open_logs-label = Apri cartella
 
 ## Home Screen
@@ -539,7 +539,7 @@ onboarding-continue = Continua
 onboarding-previous_step = Passaggio precedente
 onboarding-setup_warning =
     <b>Attenzione:</b> La configurazione è necessaria per un buon tracciamento,
-    è richiesta se è la prima volta che usi SlimeVR.
+    è richiesta se è la prima volta che usi { -app-name }.
 onboarding-setup_warning-skip = Salta la configurazione
 onboarding-setup_warning-cancel = Continua la configurazione
 
@@ -565,7 +565,7 @@ install-info_udev-rules_modal_button = Chiudi
 
 ## Setup start
 
-onboarding-home = Benvenuti a SlimeVR
+onboarding-home = Benvenuti a { -app-name }
 onboarding-home-start = Prepariamoci!
 
 ## Tracker connection setup
@@ -740,7 +740,7 @@ trackers_still_on-modal-title = I tracker sono ancora accesi
 trackers_still_on-modal-description =
     Uno o più tracker ancora accesi.
     Vuoi uscire comunque da SmileVR?
-trackers_still_on-modal-confirm = Chiudi SlimeVR
+trackers_still_on-modal-confirm = Chiudi { -app-name }
 trackers_still_on-modal-cancel = Attendi un momento...
 
 ## Firmware tool globals
@@ -840,7 +840,7 @@ tray_or_exit_modal-cancel = Annulla
 
 # VRChat config warnings
 vrc_config-page-title = Avvertimenti per le impostazioni di VRChat
-vrc_config-page-desc = Questa pagina mostra lo stato delle impostazioni di VRChat e quali impostazioni sono incompatibili con SlimeVR. Si consiglia vivamente di correggere eventuali avvisi visualizzati qui per una migliore esperienza utente con SlimeVR.
+vrc_config-page-desc = Questa pagina mostra lo stato delle impostazioni di VRChat e quali impostazioni sono incompatibili con { -app-name }. Si consiglia vivamente di correggere eventuali avvisi visualizzati qui per una migliore esperienza utente con { -app-name }.
 vrc_config-page-help = Non riesci a trovare le impostazioni?
 vrc_config-page-help-desc = Dai un'occhiata alla nostra <a>documentazione su questo argomento!</a>
 vrc_config-page-big_menu = Tracking e IK (Menu Grande)

@@ -13,7 +13,7 @@ websocket-connection_lost = З'єднання з сервером втрачен
 ## Update notification
 
 version_update-title = Доступна нова версія: { $version }
-version_update-description = Натискання "{ version_update-update }" почнеться завантаження SlimeVR installer.
+version_update-description = Натискання "{ version_update-update }" почнеться завантаження { -app-name } installer.
 version_update-update = Оновлення
 version_update-close = Закрити
 
@@ -321,14 +321,14 @@ settings-general-interface-feedback_sound = Звук зворотного зв'�
 settings-general-interface-feedback_sound-description = Ця опція відтворюватиме звуковий сигнал при спрацьовуванні скидання
 settings-general-interface-feedback_sound-volume = Гучність звуку зворотного зв'язку
 settings-general-interface-connected_trackers_warning = Попередження про підключені трекери
-settings-general-interface-connected_trackers_warning-description = Ця опція відображатиме спливаюче вікно кожного разу, коли ви намагатиметеся вийти зі SlimeVR, якщо підключено один або декілька трекерів. Він нагадує вам вимкнути ваші трекери, коли ви закінчите, щоб зберегти заряд батареї.
+settings-general-interface-connected_trackers_warning-description = Ця опція відображатиме спливаюче вікно кожного разу, коли ви намагатиметеся вийти зі { -app-name }, якщо підключено один або декілька трекерів. Він нагадує вам вимкнути ваші трекери, коли ви закінчите, щоб зберегти заряд батареї.
 
 ## Behavior settings
 
 settings-general-interface-use_tray = Згорнути в системний трей
-settings-general-interface-use_tray-description = Дозволяє закрити вікно, не закриваючи сервер SlimeVR, так що ви можете продовжувати використати його, не турбуючись про інтерфейс.
+settings-general-interface-use_tray-description = Дозволяє закрити вікно, не закриваючи сервер { -app-name }, так що ви можете продовжувати використати його, не турбуючись про інтерфейс.
 settings-general-interface-discord_presence = Ділитися активністю в Discord
-settings-general-interface-discord_presence-description = Повідомляє вашому клієнту Discord, що ви використовуєте SlimeVR, а також передає кількість трекерів IMU, які ви використовуєте.
+settings-general-interface-discord_presence-description = Повідомляє вашому клієнту Discord, що ви використовуєте { -app-name }, а також передає кількість трекерів IMU, які ви використовуєте.
 
 ## Serial settings
 
@@ -379,7 +379,7 @@ settings-osc-vrchat-status-badge-error = Помилка
 # This cares about multilines
 settings-osc-vmc-description =
     Змінення настройок протоколу VMC (Virtual Motion Capture)
-        щоб надсилати дані про кістки SlimeVR та отримувати дані про кістки з інших програм.
+        щоб надсилати дані про кістки { -app-name } та отримувати дані про кістки з інших програм.
 settings-osc-vmc-enable = Увімкнути
 settings-osc-vmc-enable-description = Перемикайте відправку та отримання даних.
 settings-osc-vmc-network = Мережеві порти
@@ -422,7 +422,7 @@ onboarding-continue = Продовжити
 onboarding-previous_step = Попередній крок
 onboarding-setup_warning =
     <b>Попередження:</b> Початкова настройка потрібна для хорошого відстеження,
-    це потрібно, якщо ви вперше використовуєте SlimeVR.
+    це потрібно, якщо ви вперше використовуєте { -app-name }.
 onboarding-setup_warning-skip = Пропустити налаштування
 onboarding-setup_warning-cancel = Продовжити налаштування
 
@@ -448,7 +448,7 @@ install-info_udev-rules_modal_button = Закрити
 
 ## Setup start
 
-onboarding-home = Ласкаво просимо до SlimeVR
+onboarding-home = Ласкаво просимо до { -app-name }
 onboarding-home-start = Давайте налаштуємося!
 
 ## Tracker connection setup

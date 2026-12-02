@@ -37,7 +37,13 @@ if (-not (Test-Path -LiteralPath $driverDll -PathType Leaf)) {
     throw "Missing built OpenVR driver: $driverDll"
 }
 
-$appDir = Join-Path $OutDir "SlimeVR"
+$manifest = Get-Content -LiteralPath "nsh.json" -Raw | ConvertFrom-Json
+$appName = $manifest.name
+if ([string]::IsNullOrWhiteSpace($appName)) {
+    throw "Missing 'name' in nsh.json"
+}
+
+$appDir = Join-Path $OutDir $appName
 if (-not (Test-Path -LiteralPath $appDir -PathType Container)) {
     throw "Missing staged Windows app directory: $appDir"
 }
@@ -73,14 +79,14 @@ if (-not [string]::IsNullOrWhiteSpace($openvrSrc)) {
     Write-Host "note: openvr_api.dll not staged (set SLIMEVR_OPENVR_LIB to bundle it alongside slimevr-bindings-provider.exe)"
 }
 
-$zipPath = Join-Path $OutDir "SlimeVR.zip"
+$zipPath = Join-Path $OutDir "$appName.zip"
 Write-Host "`n== rebuild $zipPath with bundled slimevr-bindings-provider.exe" -ForegroundColor Cyan
 if (Test-Path -LiteralPath $zipPath) {
     Remove-Item -LiteralPath $zipPath -Force
 }
 Compress-Archive -Path $appDir -DestinationPath $zipPath -Force
 
-$issPath = Join-Path $OutDir "SlimeVR.iss"
+$issPath = Join-Path $OutDir "$appName.iss"
 if (Test-Path -LiteralPath $issPath -PathType Leaf) {
     $issContent = Get-Content -LiteralPath $issPath -Raw
     if ($issContent -notmatch 'Name:\s*"steamvrdriver"') {
@@ -117,7 +123,7 @@ if ($isccExe -and (Test-Path -LiteralPath $issPath -PathType Leaf)) {
     & $isccExe "/O$resolvedOut" $issPath
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 } elseif (Test-Path -LiteralPath $issPath -PathType Leaf) {
-    Write-Warning "ISCC.exe not found; $OutDir\SlimeVR-setup.exe was NOT rebuilt with staged SteamVR driver/bindings files."
+    Write-Warning "ISCC.exe not found; $OutDir\$appName-setup.exe was NOT rebuilt with staged SteamVR driver/bindings files."
 }
 
 Write-Host "`npackaged: $appDir and $zipPath" -ForegroundColor Green

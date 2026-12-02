@@ -307,7 +307,7 @@ settings-osc-vrchat-status-badge-error = Fejl
 # This cares about multilines
 settings-osc-vmc-description =
     Skift indstillinger, der er specifikke for VMC-protokollen (Virtual Motion Capture)
-        for at sende SlimeVRs data og modtage data fra andre apps.
+        for at sende { -app-name }s data og modtage data fra andre apps.
 settings-osc-vmc-enable = Aktiver
 settings-osc-vmc-enable-description = Skift afsendelse og modtagelse af data.
 settings-osc-vmc-network = Netværksporte
@@ -345,7 +345,7 @@ onboarding-continue = Fortsæt
 onboarding-previous_step = Forrige trin
 onboarding-setup_warning =
     <b>Advarsel:</b> Den indledende opsætning er nødvendig for god tracking,
-    det er nødvendigt, hvis det er første gang, du bruger SlimeVR.
+    det er nødvendigt, hvis det er første gang, du bruger { -app-name }.
 onboarding-setup_warning-skip = Spring opsætning over
 onboarding-setup_warning-cancel = Fortsæt konfigurationen
 
@@ -370,7 +370,7 @@ install-info_udev-rules_modal_button = Tæt
 
 ## Setup start
 
-onboarding-home = Velkommen til SlimeVR
+onboarding-home = Velkommen til { -app-name }
 onboarding-home-start = Lad os komme i gang!
 
 ## Tracker connection setup

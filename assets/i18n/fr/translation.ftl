@@ -9,15 +9,15 @@
 
 websocket-connecting = Chargement...
 websocket-connection_lost = Connexion avec le serveur perdue. Reconnexion...
-websocket-connection_lost-desc = Il semble que le serveur SlimeVR ait planté. Vérifiez les logs et redémarrez le programme.
+websocket-connection_lost-desc = Il semble que le serveur { -app-name } ait planté. Vérifiez les logs et redémarrez le programme.
 websocket-timedout = Impossible de se connecter au serveur
-websocket-timedout-desc = Il semble que le serveur SlimeVR ait planté ou que le délai d'attente ait expiré. Vérifiez les logs et redémarrez le programme.
-websocket-error-close = Quitter SlimeVR
+websocket-timedout-desc = Il semble que le serveur { -app-name } ait planté ou que le délai d'attente ait expiré. Vérifiez les logs et redémarrez le programme.
+websocket-error-close = Quitter { -app-name }
 
 ## Update notification
 
 version_update-title = Nouvelle version disponible: { $version }
-version_update-description = Cliquer sur « { version_update-update } » téléchargera l'installateur SlimeVR pour vous.
+version_update-description = Cliquer sur « { version_update-update } » téléchargera l'installateur { -app-name } pour vous.
 version_update-update = Mettre à jour
 version_update-close = Fermer
 
@@ -427,15 +427,15 @@ settings-general-interface-feedback_sound = Son de retour
 settings-general-interface-feedback_sound-description = Cette option va jouer un son lorsqu'une réanitilisation est enclenchée.
 settings-general-interface-feedback_sound-volume = Volume du son de retour
 settings-general-interface-connected_trackers_warning = Avertissement de capteurs connectés
-settings-general-interface-connected_trackers_warning-description = Cette option affichera une fenêtre contextuelle à chaque fois que vous essaierez de quitter SlimeVR en ayant un ou plusieurs capteurs connectés. Il vous rappelle d'éteindre vos capteurs lorsque vous avez terminé pour préserver la durée de vie de la batterie.
+settings-general-interface-connected_trackers_warning-description = Cette option affichera une fenêtre contextuelle à chaque fois que vous essaierez de quitter { -app-name } en ayant un ou plusieurs capteurs connectés. Il vous rappelle d'éteindre vos capteurs lorsque vous avez terminé pour préserver la durée de vie de la batterie.
 
 ## Behavior settings
 
 settings-interface-behavior = Comportement
 settings-general-interface-use_tray = Minimiser dans la zone de notifications
-settings-general-interface-use_tray-description = Vous permet de fermer la fenêtre sans fermer le serveur SlimeVR afin que vous puissiez continuer à l'utiliser sans l'interface graphique.
+settings-general-interface-use_tray-description = Vous permet de fermer la fenêtre sans fermer le serveur { -app-name } afin que vous puissiez continuer à l'utiliser sans l'interface graphique.
 settings-general-interface-discord_presence = Partager l'activité sur Discord
-settings-general-interface-discord_presence-description = Indique à votre client Discord que vous utilisez SlimeVR avec le nombre de capteurs IMU que vous utilisez.
+settings-general-interface-discord_presence-description = Indique à votre client Discord que vous utilisez { -app-name } avec le nombre de capteurs IMU que vous utilisez.
 settings-general-interface-discord_presence-message =
     { $amount ->
         [0] Aucun capteur
@@ -506,7 +506,7 @@ settings-osc-vrchat-status-badge-unknown = Inconnu
 # This cares about multilines
 settings-osc-vmc-description =
     Modifier les paramètres spécifique au protocole VMC (Virtual Motion Capture)
-           pour envoyer les données de capture de SlimeVR et recevoir les données de capture d'autres applications.
+           pour envoyer les données de capture de { -app-name } et recevoir les données de capture d'autres applications.
 settings-osc-vmc-enable = Activer
 settings-osc-vmc-enable-description = Activer/désactiver l'envoi et la réception de données.
 settings-osc-vmc-network = Ports réseau
@@ -546,10 +546,10 @@ settings-utils-advanced-reset-all-label = Tout réinitialiser
 settings-utils-advanced-reset_warning-reset = Réinitialiser les paramètres
 settings-utils-advanced-reset_warning-cancel = Annuler
 settings-utils-advanced-open_data-v1 = Dossier de configuration
-settings-utils-advanced-open_data-description-v1 = Ouvre le dossier de configuration de SlimeVR, contenant les fichiers de configuration, dans l'explorateur de fichier
+settings-utils-advanced-open_data-description-v1 = Ouvre le dossier de configuration de { -app-name }, contenant les fichiers de configuration, dans l'explorateur de fichier
 settings-utils-advanced-open_data-label = Ouvrir le dossier
 settings-utils-advanced-open_logs = Dossier des logs
-settings-utils-advanced-open_logs-description = Ouvre le dossier des logs de SlimeVR, contenant ses logs, dans l'explorateur de fichier
+settings-utils-advanced-open_logs-description = Ouvre le dossier des logs de { -app-name }, contenant ses logs, dans l'explorateur de fichier
 settings-utils-advanced-open_logs-label = Ouvrir le dossier
 
 ## Home Screen
@@ -569,7 +569,7 @@ onboarding-continue = Continuer
 onboarding-previous_step = Étape précédente
 onboarding-setup_warning =
     <b>Avertissement:</b> La configuration est requise pour assurer une bonne capture des mouvements,
-    elle est nécessaire si vous utilisez SlimeVR pour la première fois.
+    elle est nécessaire si vous utilisez { -app-name } pour la première fois.
 onboarding-setup_warning-skip = Passer la configuration
 onboarding-setup_warning-cancel = Continuer la configuration
 
@@ -603,7 +603,7 @@ install-info_udev-rules_modal_button = Fermer
 
 ## Setup start
 
-onboarding-home = Bienvenue sur SlimeVR
+onboarding-home = Bienvenue sur { -app-name }
 onboarding-home-start = Commencer
 
 ## Tracker connection setup
@@ -806,8 +806,8 @@ home-no_trackers-connect = Connecter les capteurs
 trackers_still_on-modal-title = Capteurs encore allumés
 trackers_still_on-modal-description =
     Un ou plusieurs capteurs sont encore allumés.
-    Voulez-vous quand même quitter SlimeVR ?
-trackers_still_on-modal-confirm = Quitter SlimeVR
+    Voulez-vous quand même quitter { -app-name } ?
+trackers_still_on-modal-confirm = Quitter { -app-name }
 trackers_still_on-modal-cancel = Annuler...
 
 ## Firmware tool globals
@@ -940,7 +940,7 @@ tray_or_exit_modal-cancel = Annuler
 
 # VRChat config warnings
 vrc_config-page-title = Avertissements de configuration VRChat
-vrc_config-page-desc = Cette page montre l’état de vos paramètres VRChat et montre quels paramètres sont incompatibles avec SlimeVR. Il est fortement recommandé de corriger tous les avertissements qui s’affichent ici pour la meilleure expérience utilisateur avec SlimeVR.
+vrc_config-page-desc = Cette page montre l’état de vos paramètres VRChat et montre quels paramètres sont incompatibles avec { -app-name }. Il est fortement recommandé de corriger tous les avertissements qui s’affichent ici pour la meilleure expérience utilisateur avec { -app-name }.
 vrc_config-page-help = Vous ne trouvez pas les paramètres ?
 vrc_config-page-help-desc = Consultez notre <a>documentation à ce sujet !</a>
 vrc_config-page-big_menu = Suivi et CI (menu principal)
@@ -984,13 +984,13 @@ error_collection_modal-cancel = Je ne veux pas
 tracking_checklist = Checklist de suivi
 tracking_checklist-settings = Paramètres de lachecklist de suivi
 tracking_checklist-settings-close = Fermer
-tracking_checklist-status-incomplete = Vous n’êtes pas prêt à utiliser SlimeVR !
+tracking_checklist-status-incomplete = Vous n’êtes pas prêt à utiliser { -app-name } !
 tracking_checklist-status-partial =
     { $count ->
         [one] Vous avez 1 avertissement !
        *[other] Vous avez { $count } avertissements !
     }
-tracking_checklist-status-complete = Vous êtes prêt à utiliser SlimeVR !
+tracking_checklist-status-complete = Vous êtes prêt à utiliser { -app-name } !
 tracking_checklist-MOUNTING_CALIBRATION = Effectuer une calibration de l'alignement
 tracking_checklist-FEET_MOUNTING_CALIBRATION = Effectuer une calibration de l'alignement des pieds
 tracking_checklist-FULL_RESET = Faire une réinitialisation complète
@@ -1006,11 +1006,11 @@ tracking_checklist-VRCHAT_SETTINGS-open = Aller sur les avertissements de VRChat
 tracking_checklist-NETWORK_PROFILE_PUBLIC = Modifier votre profil de réseau
 tracking_checklist-NETWORK_PROFILE_PUBLIC-desc =
     { $count ->
-        [one] Votre profil de réseau est actuellement défini comme étant public. Ce n’est pas recommandé pour le fonctionnement correct de SlimeVR. <PublicFixLink>Voyez comment y remédier ici.</PublicFixLink>
+        [one] Votre profil de réseau est actuellement défini comme étant public. Ce n’est pas recommandé pour le fonctionnement correct de { -app-name }. <PublicFixLink>Voyez comment y remédier ici.</PublicFixLink>
        *[other]
             Certains de vos adaptateurs réseau sont réglés sur public :
             { $adapters }
-            Ce n’est pas recommandé pour que SlimeVR fonctionne correctement.
+            Ce n’est pas recommandé pour que { -app-name } fonctionne correctement.
             <PublicFixLink>Voyez comment y remédier ici.</PublicFixLink>
     }
 tracking_checklist-NETWORK_PROFILE_PUBLIC-open = Ouvrir le panneau de configuration

@@ -9,15 +9,15 @@
 
 websocket-connecting = 載入中…
 websocket-connection_lost = 伺服器當機了！
-websocket-connection_lost-desc = SlimeVR 伺服器程式似乎當機了。請檢查日誌並重新啟動程式
+websocket-connection_lost-desc = { -app-name } 伺服器程式似乎當機了。請檢查日誌並重新啟動程式
 websocket-timedout = 無法連接到伺服器
-websocket-timedout-desc = SlimeVR 伺服器程式似乎已當機或逾時。請檢查日誌並重新啟動程式
-websocket-error-close = 退出 SlimeVR
+websocket-timedout-desc = { -app-name } 伺服器程式似乎已當機或逾時。請檢查日誌並重新啟動程式
+websocket-error-close = 退出 { -app-name }
 
 ## Update notification
 
 version_update-title = 有可用的新版本：{ $version }
-version_update-description = 按下「{ version_update-update }」將為你下載 SlimeVR 安裝程式。
+version_update-description = 按下「{ version_update-update }」將為你下載 { -app-name } 安裝程式。
 version_update-update = 更新
 version_update-close = 關閉
 
@@ -495,7 +495,7 @@ settings-general-tracker_mechanics-yaw-reset-smooth-time = 左右偏擺重置平
 settings-general-tracker_mechanics-yaw-reset-smooth-time-description = 進行左右偏移重置時，平滑化追蹤器的旋轉角度。0 秒會關閉此選項。
 settings-general-tracker_mechanics-save_mounting_reset = 儲存自動配戴重置的校正
 settings-general-tracker_mechanics-save_mounting_reset-description =
-    儲存自動配戴重置的校正，重新啟動 SlimeVR 後不需要再進行校正。
+    儲存自動配戴重置的校正，重新啟動 { -app-name } 後不需要再進行校正。
     本設定適用於動捕服，因為多次穿戴後追蹤器的位置不會變化。<b>不建議一般使用者使用！</b>
 settings-general-tracker_mechanics-magnetometer_group = 磁力計
 settings-general-tracker_mechanics-connection_group = 連線
@@ -642,7 +642,7 @@ settings-general-interface-feedback_sound = 聲音回饋
 settings-general-interface-feedback_sound-description = 啟用本選項後，觸發重置時會發出提示音。
 settings-general-interface-feedback_sound-volume = 聲音回饋音量
 settings-general-interface-connected_trackers_warning = 已連接追蹤器警告
-settings-general-interface-connected_trackers_warning-description = 啟用本選項後，每次當退出 SlimeVR 時仍有追蹤器連接著會顯示通知，提醒你在使用完畢時關閉追蹤器電源來節省電池電量。
+settings-general-interface-connected_trackers_warning-description = 啟用本選項後，每次當退出 { -app-name } 時仍有追蹤器連接著會顯示通知，提醒你在使用完畢時關閉追蹤器電源來節省電池電量。
 
 ## Behavior settings
 
@@ -652,9 +652,9 @@ settings-interface-behavior-desktop_group = 桌面
 settings-interface-behavior-input_group = 輸入
 settings-interface-behavior-privacy_group = 隱私
 settings-general-interface-use_tray = 最小化到系統列
-settings-general-interface-use_tray-description = 本選項可以讓你在關閉視窗時不會關閉 SlimeVR 的伺服器程式，讓你在不受圖形介面的打擾下繼續使用追蹤器。
+settings-general-interface-use_tray-description = 本選項可以讓你在關閉視窗時不會關閉 { -app-name } 的伺服器程式，讓你在不受圖形介面的打擾下繼續使用追蹤器。
 settings-general-interface-discord_presence = 在 Discord 上分享活動
-settings-general-interface-discord_presence-description = 在 Discord 上顯示你正在使用 SlimeVR，以及使用中的追蹤器的數量。
+settings-general-interface-discord_presence-description = 在 Discord 上顯示你正在使用 { -app-name }，以及使用中的追蹤器的數量。
 settings-general-interface-discord_presence-message =
     { $amount ->
         [0] 正在捕捉史萊姆
@@ -782,7 +782,7 @@ settings-osc-vmc = Virtual Motion Capture
 # This cares about multilines
 settings-osc-vmc-description =
     修改 VMC (Virtual Motion Capture) 協定的相關設定，
-    以傳送 SlimeVR 的骨骼資料，並接收來自其他應用程式的骨骼資料。
+    以傳送 { -app-name } 的骨骼資料，並接收來自其他應用程式的骨骼資料。
 settings-osc-vmc-output_group = 輸出
 settings-osc-vmc-network_group = 網路
 settings-osc-vmc-enable = 啟用
@@ -849,10 +849,10 @@ settings-utils-advanced-reset_warning-reset = 重置設定
 settings-utils-advanced-reset_warning-cancel = 取消
 settings-utils-advanced-folders_group = 資料夾
 settings-utils-advanced-open_data-v1 = 設定資料夾
-settings-utils-advanced-open_data-description-v1 = 在檔案管理器中開啟 SlimeVR 的設定資料夾，該資料夾包含程式的設定。
+settings-utils-advanced-open_data-description-v1 = 在檔案管理器中開啟 { -app-name } 的設定資料夾，該資料夾包含程式的設定。
 settings-utils-advanced-open_data-label = 打開資料夾
 settings-utils-advanced-open_logs = 紀錄檔資料夾
-settings-utils-advanced-open_logs-description = 在檔案管理器中開啟 SlimeVR 的紀錄檔資料夾，該資料夾包含程式的紀錄檔。
+settings-utils-advanced-open_logs-description = 在檔案管理器中開啟 { -app-name } 的紀錄檔資料夾，該資料夾包含程式的紀錄檔。
 settings-utils-advanced-open_logs-label = 打開資料夾
 
 ## Home Screen
@@ -879,7 +879,7 @@ onboarding-continue = 繼續
 onboarding-previous_step = 上一步
 onboarding-setup_warning =
     <b>警告：</b>若要有良好的追蹤效果，必須進行初始設定，
-    若是第一次使用 SlimeVR，請繼續進行設定。
+    若是第一次使用 { -app-name }，請繼續進行設定。
 onboarding-setup_warning-skip = 跳過設定
 onboarding-setup_warning-cancel = 繼續設定
 
@@ -899,16 +899,16 @@ onboarding-quiz-slimeset-answer-regular = SlimeVR V1.0 & V1.2
 onboarding-quiz-slimeset-answer-butterfly = Butterfly
 onboarding-quiz-slimeset-answer-dongle = 使用接收器的 Slime 追蹤器
 onboarding-quiz-usage-title = 你使用追蹤器的用途為何？
-onboarding-quiz-usage-description = 如果你計畫將 SlimeVR 用於多個用途，稍後可以在相關設定中調整。
+onboarding-quiz-usage-description = 如果你計畫將 { -app-name } 用於多個用途，稍後可以在相關設定中調整。
 onboarding-quiz-usage-answer-VRC = VR 遊戲（如 VRChat）
 onboarding-quiz-usage-answer-mocap_vtubing = 動作捕捉與虛擬直播
 onboarding-quiz-runtime-title = 遊玩遊戲時會透過 SteamVR 或是在頭戴顯示器執行（單機）？
 onboarding-quiz-runtime-answer-steamvr = SteamVR
 onboarding-quiz-runtime-answer-standalone = 單機
 onboarding-quiz-mocap_preferences-title = 動作捕捉偏好
-onboarding-quiz-mocap_preferences-desc = 你將會怎麼使用 SlimeVR 於動作捕捉或虛擬直播上
+onboarding-quiz-mocap_preferences-desc = 你將會怎麼使用 { -app-name } 於動作捕捉或虛擬直播上
 onboarding-quiz-mocap_preferences-playspace-title = 你的活動空間為何？
-onboarding-quiz-mocap_preferences-playspace-desc = 若為站姿，SlimeVR 會嘗試追蹤行走姿勢，不會將你維持在同一個位置。
+onboarding-quiz-mocap_preferences-playspace-desc = 若為站姿，{ -app-name } 會嘗試追蹤行走姿勢，不會將你維持在同一個位置。
 onboarding-quiz-mocap_preferences-playspace-sitting = 坐姿
 onboarding-quiz-mocap_preferences-playspace-standing = 站姿
 onboarding-quiz-mocap_preferences-vrm_model-title = 你有 VRM 模型嗎？（可選用）
@@ -960,7 +960,7 @@ install-info_udev-rules_modal-dont-show-again_checkbox = 不要再顯示
 
 ## Setup start
 
-onboarding-home = 歡迎來到 SlimeVR
+onboarding-home = 歡迎來到 { -app-name }
 onboarding-home-start = 來開始設定吧！
 
 ## Tracker connection setup
@@ -989,7 +989,7 @@ onboarding-connect_tracker-connection_status-done = 已連線到伺服器
 onboarding-connect_tracker-connection_status-no_serial_log = 無法從追蹤器取得紀錄訊息
 onboarding-connect_tracker-connection_status-no_serial_device_found = 無法透過 USB 找到追蹤器
 onboarding-connect_tracker-connection_error-desc = 請確保 Wi-Fi 的 SSID 與密碼輸入正確，且 2.4GHz 網路已啟用。
-onboarding-connect_tracker-could_not_find_server-desc = 追蹤器已連接到 Wi-Fi，但找不到本地網路的 SlimeVR 伺服器，請檢查防火牆設定。
+onboarding-connect_tracker-could_not_find_server-desc = 追蹤器已連接到 Wi-Fi，但找不到本地網路的 { -app-name } 伺服器，請檢查防火牆設定。
 onboarding-connect_serial-error-modal-no_serial_log = 追蹤器電源開了嗎？
 onboarding-connect_serial-error-modal-no_serial_log-desc = 請確認追蹤器電源已開啟，並連接到這台電腦上
 # $amount (Number) - Amount of trackers connected (this is a number, but you can use CLDR plural rules for your language)
@@ -1291,8 +1291,8 @@ tracker-connection-expand = 展開群組
 trackers_still_on-modal-title = 有追蹤器的電源還開著
 trackers_still_on-modal-description =
     至少有一個追蹤器的電源還開著。
-    確定要退出 SlimeVR 嗎？
-trackers_still_on-modal-confirm = 退出 SlimeVR
+    確定要退出 { -app-name } 嗎？
+trackers_still_on-modal-confirm = 退出 { -app-name }
 trackers_still_on-modal-cancel = 先不要…
 
 ## Firmware tool globals
@@ -1421,7 +1421,7 @@ tray_or_exit_modal-description =
     你可以選擇在關閉視窗時，一併退出伺服器程式，或是將視窗最小化到系統列圖示中。
     
     本設定之後也可以在使用者介面設定中更改。
-tray_or_exit_modal-radio-exit = 退出 SlimeVR
+tray_or_exit_modal-radio-exit = 退出 { -app-name }
 tray_or_exit_modal-radio-tray = 最小化到系統列
 tray_or_exit_modal-submit = 儲存
 tray_or_exit_modal-cancel = 取消
@@ -1430,7 +1430,7 @@ tray_or_exit_modal-cancel = 取消
 
 # VRChat config warnings
 vrc_config-page-title = VRChat 設定警告
-vrc_config-page-desc = 本頁會顯示 VRChat 的設定並顯示哪些設定與 SlimeVR 不相容。非常建議您根據這裡顯示的警告來修改設定，以獲得最佳的 SlimeVR 使用體驗。
+vrc_config-page-desc = 本頁會顯示 VRChat 的設定並顯示哪些設定與 { -app-name } 不相容。非常建議您根據這裡顯示的警告來修改設定，以獲得最佳的 { -app-name } 使用體驗。
 vrc_config-page-help = 找不到設定在哪裡嗎？
 vrc_config-page-help-desc = 請查閱<a>本主題的相關文件</a>
 vrc_config-page-big_menu = 追蹤 & IK（主選單）
@@ -1482,9 +1482,9 @@ tracking_checklist-settings-close = 關閉
 # Accessible name and tooltip for the icon-only button that collapses/expands the checklist panel
 tracking_checklist-collapse = 收合檢查清單
 tracking_checklist-expand = 展開檢查清單
-tracking_checklist-status-incomplete = 還沒做完 SlimeVR 使用前的準備！
+tracking_checklist-status-incomplete = 還沒做完 { -app-name } 使用前的準備！
 tracking_checklist-status-partial = 你有 { $count } 項警告！
-tracking_checklist-status-complete = 已經準備好使用 SlimeVR 了！
+tracking_checklist-status-complete = 已經準備好使用 { -app-name } 了！
 tracking_checklist-MOUNTING_METHOD = 選擇配戴校正的方法
 tracking_checklist-MOUNTING_METHOD-desc = 選擇追蹤器校正配戴在身上的位置的方法。
 tracking_checklist-MOUNTING_CALIBRATION = 進行配戴校正
@@ -1500,13 +1500,13 @@ tracking_checklist-STEAMVR_HANDS_ENABLED = 手部追蹤器已開啟
 tracking_checklist-STEAMVR_HANDS_ENABLED-desc = 已開啟 SteamVR 的手部追蹤器，這會導致 VR 控制器按鍵的輸入無法在 SteamVR 與遊戲中使用。
 tracking_checklist-STEAMVR_HANDS_ENABLED-go = 關閉手部追蹤器
 tracking_checklist-STANDABLE_INSTALLED = 已安裝 Standable
-tracking_checklist-STANDABLE_INSTALLED-desc = Standable 與 SlimeVR 同時使用時會導致追蹤問題。為了確保沒有相關問題發生，請從 Steam 完整移除 Standable。必須先關閉 SteamVR 才能從 Steam 移除 Standable。
+tracking_checklist-STANDABLE_INSTALLED-desc = Standable 與 { -app-name } 同時使用時會導致追蹤問題。為了確保沒有相關問題發生，請從 Steam 完整移除 Standable。必須先關閉 SteamVR 才能從 Steam 移除 Standable。
 tracking_checklist-TRACKERS_REST_CALIBRATION = 校正追蹤器
 tracking_checklist-TRACKERS_REST_CALIBRATION-desc = 追蹤器尚未進行校正。請將以黃色標記的追蹤器放置在平面上幾秒鐘。
 tracking_checklist-TRACKER_ERROR = 追蹤器出現錯誤
 tracking_checklist-TRACKER_ERROR-desc = 有追蹤器發生錯誤，請重啟黃色標記的追蹤器。
 tracking_checklist-VRCHAT_SETTINGS = 調整 VRChat 設定
-tracking_checklist-VRCHAT_SETTINGS-desc = VRChat 的設定有問題，這會影響到在 VRChat 使用 SlimeVR 的體驗。
+tracking_checklist-VRCHAT_SETTINGS-desc = VRChat 的設定有問題，這會影響到在 VRChat 使用 { -app-name } 的體驗。
 tracking_checklist-VRCHAT_SETTINGS-open = 前往 VRChat 警告
 tracking_checklist-UNASSIGNED_HMD = VR 頭戴裝置尚未分配給頭部
 tracking_checklist-UNASSIGNED_HMD-desc = VR 頭戴顯示器應被分配為頭部追蹤器。
@@ -1515,12 +1515,12 @@ tracking_checklist-NETWORK_PROFILE_PUBLIC-desc =
     { $count ->
         [one]
             網路設定檔目前設定為「公開」({ $adapters })。
-            為了確保 SlimeVR 運作正常，不建議使用此設定。
+            為了確保 { -app-name } 運作正常，不建議使用此設定。
             <PublicFixLink>修正方法看這裡。</PublicFixLink>
        *[many]
             有多個網路卡的網路設定檔目前設定為「公開」：
             { $adapters }
-            為了確保 SlimeVR 運作正常，不建議使用此設定。
+            為了確保 { -app-name } 運作正常，不建議使用此設定。
             <PublicFixLink>修正方法看這裡。</PublicFixLink>
     
     }

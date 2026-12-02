@@ -591,7 +591,7 @@ test("Home Settings modal displays title and body controls, and Serial Console u
 test("MainLayout and App propagate active font-sans CJK font stack and align desktop shell margins", async () => {
   const app = await open("../test/fixtures/configuredApp.tsx", { width: 1280, height: 800, platform: "linux" });
   await app.waitFor("id:nav-/settings");
-  const titleStyle = app.spanStyle("id:top-bar >> text:SlimeVR");
+  const titleStyle = app.spanStyle("id:top-bar >> text:SlimeVR-Rust");
   expect(titleStyle.fontFamily).toBe("Noto Sans SC UI");
 
   const navbar = app.layout("id:desktop-navbar");

@@ -9,15 +9,15 @@
 
 websocket-connecting = กำลังเชื่อมต่อกับเซิร์ฟเวอร์...
 websocket-connection_lost = การเชื่อมต่อกับเซิร์ฟเวอร์ขาดหาย!
-websocket-connection_lost-desc = ดูเหมือนว่าเซิร์ฟเวอร์ SlimeVR หยุดการตอบสนองหรือการเชื่อมต่อขาดหาย กรุณาตรวจสอบไฟล์บันทึกและรีสตาร์ทโปรแกรม
+websocket-connection_lost-desc = ดูเหมือนว่าเซิร์ฟเวอร์ { -app-name } หยุดการตอบสนองหรือการเชื่อมต่อขาดหาย กรุณาตรวจสอบไฟล์บันทึกและรีสตาร์ทโปรแกรม
 websocket-timedout = ไม่สามารถเชื่อมต่อกับเซิร์ฟเวอร์ได้
-websocket-timedout-desc = ดูเหมือนว่าเซิร์ฟเวอร์ SlimeVR ขัดข้องหรือหมดเวลาการเชื่อมต่อ กรุณาตรวจสอบไฟล์บันทึกและรีสตาร์ทโปรแกรม
-websocket-error-close = ออกจาก SlimeVR
+websocket-timedout-desc = ดูเหมือนว่าเซิร์ฟเวอร์ { -app-name } ขัดข้องหรือหมดเวลาการเชื่อมต่อ กรุณาตรวจสอบไฟล์บันทึกและรีสตาร์ทโปรแกรม
+websocket-error-close = ออกจาก { -app-name }
 
 ## Update notification
 
 version_update-title = มีเวอร์ชันใหม่พร้อมแล้ว: { $version }
-version_update-description = คลิกที่ "{ version_update-update }" เพื่อดาวน์โหลดตัวติดตั้ง SlimeVR ให้คุณ
+version_update-description = คลิกที่ "{ version_update-update }" เพื่อดาวน์โหลดตัวติดตั้ง { -app-name } ให้คุณ
 version_update-update = อัปเดต
 version_update-close = ปิด
 
@@ -424,15 +424,15 @@ settings-general-interface-feedback_sound = การแจ้งเตือน
 settings-general-interface-feedback_sound-description = ตัวเลือกนี้จะเล่นเสียงเมื่อมีการใช้การรีเซ็ต
 settings-general-interface-feedback_sound-volume = ระดับเสียง
 settings-general-interface-connected_trackers_warning = แจ้งเตือนแทร็กเกอร์ที่ยังเปิดอยู่
-settings-general-interface-connected_trackers_warning-description = ตัวเลือกนี้จะแสดงหน้าต่างป๊อปอัพทุกครั้งที่คุณพยายามออกจาก SlimeVR ในขณะที่มีแทร็กเกอร์เชื่อมต่ออยู่ตั้งแต่หนึ่งตัวขึ้นไป เตือนให้คุณปิดแทร็กเกอร์เมื่อใช้งานเสร็จเพื่อรักษาอายุแบตเตอรี่
+settings-general-interface-connected_trackers_warning-description = ตัวเลือกนี้จะแสดงหน้าต่างป๊อปอัพทุกครั้งที่คุณพยายามออกจาก { -app-name } ในขณะที่มีแทร็กเกอร์เชื่อมต่ออยู่ตั้งแต่หนึ่งตัวขึ้นไป เตือนให้คุณปิดแทร็กเกอร์เมื่อใช้งานเสร็จเพื่อรักษาอายุแบตเตอรี่
 
 ## Behavior settings
 
 settings-interface-behavior = พฤติกรรมการทำงาน
 settings-general-interface-use_tray = ย่อไปที่ถาดระบบ
-settings-general-interface-use_tray-description = ช่วยให้คุณสามารถปิดหน้าต่างโดยไม่ต้องปิด SlimeVR Server คุณจึงสามารถใช้งานต่อได้โดยไม่มี GUI รบกวน
+settings-general-interface-use_tray-description = ช่วยให้คุณสามารถปิดหน้าต่างโดยไม่ต้องปิด { -app-name } Server คุณจึงสามารถใช้งานต่อได้โดยไม่มี GUI รบกวน
 settings-general-interface-discord_presence = แชร์กิจกรรมบน Discord
-settings-general-interface-discord_presence-description = บอกโปรแกรม Discord ของคุณว่าคุณกำลังใช้ SlimeVR พร้อมกับจำนวนแทร็กเกอร์ IMU ที่คุณกำลังใช้
+settings-general-interface-discord_presence-description = บอกโปรแกรม Discord ของคุณว่าคุณกำลังใช้ { -app-name } พร้อมกับจำนวนแทร็กเกอร์ IMU ที่คุณกำลังใช้
 settings-general-interface-discord_presence-message =
     { $amount ->
         [0] กำลังจะใส่ Slime
@@ -502,7 +502,7 @@ settings-osc-vrchat-status-badge-unknown = ไม่ทราบ
 # This cares about multilines
 settings-osc-vmc-description =
     เปลี่ยนการตั้งค่าเฉพาะสำหรับโปรโตคอล VMC (Virtual Motion Capture)
-    เพื่อส่งข้อมูลกระดูกของ SlimeVR และรับข้อมูลกระดูกจากแอปพลิเคชันอื่น
+    เพื่อส่งข้อมูลกระดูกของ { -app-name } และรับข้อมูลกระดูกจากแอปพลิเคชันอื่น
 settings-osc-vmc-enable = เปิดใช้งาน
 settings-osc-vmc-enable-description = เปิดการรับและส่งข้อมูล OSC
 settings-osc-vmc-network = พอร์ตเครือข่าย
@@ -542,10 +542,10 @@ settings-utils-advanced-reset-all-label = รีเซ็ตทั้งหม�
 settings-utils-advanced-reset_warning-reset = รีเซ็ตการตั้งค่า
 settings-utils-advanced-reset_warning-cancel = ยกเลิก
 settings-utils-advanced-open_data-v1 = โฟลเดอร์การตั้งค่า
-settings-utils-advanced-open_data-description-v1 = เปิดโฟลเดอร์การตั้งค่าของ SlimeVR โดยภายในจะมีไฟล์การตั้งค่าโปรแกรม
+settings-utils-advanced-open_data-description-v1 = เปิดโฟลเดอร์การตั้งค่าของ { -app-name } โดยภายในจะมีไฟล์การตั้งค่าโปรแกรม
 settings-utils-advanced-open_data-label = เปิดโฟลเดอร์
 settings-utils-advanced-open_logs = โฟลเดอร์บันทึก
-settings-utils-advanced-open_logs-description = เปิดโฟลเดอร์บันทึกไฟล์ของ SlimeVR โดยภายในจะมีไฟล์บันทึกการทำงานของแอป
+settings-utils-advanced-open_logs-description = เปิดโฟลเดอร์บันทึกไฟล์ของ { -app-name } โดยภายในจะมีไฟล์บันทึกการทำงานของแอป
 settings-utils-advanced-open_logs-label = เปิดโฟลเดอร์
 
 ## Home Screen
@@ -565,7 +565,7 @@ onboarding-continue = ดำเนินการต่อ
 onboarding-previous_step = ขั้นตอนก่อนหน้า
 onboarding-setup_warning =
     <b>คำเตือน:</b> การตั้งค่าเริ่มต้นนี้จำเป็นสำหรับการจับตำแหน่งที่ดี
-    จำเป็นต้องดำเนินการหากนี่เป็นครั้งแรกที่คุณใช้ SlimeVR
+    จำเป็นต้องดำเนินการหากนี่เป็นครั้งแรกที่คุณใช้ { -app-name }
 onboarding-setup_warning-skip = ข้ามการตั้งค่า
 onboarding-setup_warning-cancel = ดำเนินการตั้งค่าต่อ
 
@@ -599,7 +599,7 @@ install-info_udev-rules_modal_button = ปิด
 
 ## Setup start
 
-onboarding-home = ยินดีต้อนรับสู่ SlimeVR!
+onboarding-home = ยินดีต้อนรับสู่ { -app-name }!
 onboarding-home-start = มาเริ่มการใช้งานกันเลย!
 
 ## Tracker connection setup
@@ -790,8 +790,8 @@ home-no_trackers-connect = เชื่อมต่อแทร็กเกอ�
 trackers_still_on-modal-title = แทร็กเกอร์ยังคงเปิดอยู่
 trackers_still_on-modal-description =
     มีแทร็กเกอร์อยู่ตั้งแต่หนึ่งตัวขึ้นไปเปิดอยู่
-    คุณยังต้องการออกจาก SlimeVR หรือไม่?
-trackers_still_on-modal-confirm = ออกจาก SlimeVR
+    คุณยังต้องการออกจาก { -app-name } หรือไม่?
+trackers_still_on-modal-confirm = ออกจาก { -app-name }
 trackers_still_on-modal-cancel = ใจเย็นๆก่อน....
 
 ## Firmware tool globals
@@ -926,7 +926,7 @@ tray_or_exit_modal-cancel = ยกเลิก
 
 # VRChat config warnings
 vrc_config-page-title = คำเตือนการตั้งค่าใน VRChat
-vrc_config-page-desc = หน้านี้แสดงการตั้งค่าใน VRChat ของคุณ และการตั้งค่าที่ไม่เข้ากับ SlimeVR เราแนะนำเป็นอย่างยิ่งให้คุณแก้ไขการแจ้งเตือนที่แสดงให้เห็นเพื่อประสบการณ์การใช้ SlimeVR ที่ดีที่สุด
+vrc_config-page-desc = หน้านี้แสดงการตั้งค่าใน VRChat ของคุณ และการตั้งค่าที่ไม่เข้ากับ { -app-name } เราแนะนำเป็นอย่างยิ่งให้คุณแก้ไขการแจ้งเตือนที่แสดงให้เห็นเพื่อประสบการณ์การใช้ { -app-name } ที่ดีที่สุด
 vrc_config-page-help = ไม่พบการตั้งค่าใช่ไหม?
 vrc_config-page-help-desc = สามารถดู <a>เอกสารประกอบการตั้งค่าได้ที่นี่!</a>
 vrc_config-page-big_menu = แทร็กกิ้ง & IK (หน้าเมนูใหญ่)
@@ -970,9 +970,9 @@ error_collection_modal-cancel = ฉันไม่ต้องการ
 tracking_checklist = รายการเตรียมพร้อมแทร็กเกอร์
 tracking_checklist-settings = การตั้งค่ารายการเตรียมพร้อมแทร็กเกอร์
 tracking_checklist-settings-close = ปิด
-tracking_checklist-status-incomplete = คุณยังไม่พร้อมที่จะใช้ SlimeVR!
+tracking_checklist-status-incomplete = คุณยังไม่พร้อมที่จะใช้ { -app-name }!
 tracking_checklist-status-partial = คุณมี { $count } คำเตือน!
-tracking_checklist-status-complete = คุณพร้อมที่จะใช้ SlimeVR แล้ว!
+tracking_checklist-status-complete = คุณพร้อมที่จะใช้ { -app-name } แล้ว!
 tracking_checklist-MOUNTING_CALIBRATION = ทำการตั้งศูนย์การติดตั้ง
 tracking_checklist-FEET_MOUNTING_CALIBRATION = ตั้งศูนย์การติดตั้งแทร็กเกอร์เท้า
 tracking_checklist-FULL_RESET = ทำการรีเซ็ตทั้งหมด

@@ -11,6 +11,8 @@ import icon32 from "../../assets/icons/32x32.png";
 import icon128 from "../../assets/icons/128x128.png";
 
 test("nsh.json declares official 512x512 PNG app icon and bundled desktop icon assets resolve", () => {
+  expect(manifest.name).toBe("SlimeVR-Rust");
+  expect(manifest.version).toBe("0.1.0");
   expect(manifest.icon).toBe("assets/icon.png");
   expect(appIcon.url).toMatch(/\.png$/);
   expect(appIcon.size).toEqual({ width: 512, height: 512 });
@@ -26,7 +28,7 @@ test("nsh.json declares official 512x512 PNG app icon and bundled desktop icon a
   expect(NativeI18n.format("en", "tray_menu-quit")).toBe("Quit");
   expect(NativeI18n.format("zh-Hans", "tray_menu-show")).toBe("显示窗口");
   expect(NativeI18n.format("zh-Hans", "tray_menu-hide")).toBe("隐藏窗口");
-  expect(NativeI18n.format("zh-Hans", "tray_menu-quit")).toBe("退出 SlimeVR");
+  expect(NativeI18n.format("zh-Hans", "tray_menu-quit")).toBe("退出 SlimeVR-Rust");
 });
 
 test("desktop startup always registers PNG tray icon with localized menu actions even when minimizeToTray is false", async () => {

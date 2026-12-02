@@ -9,12 +9,12 @@
 
 websocket-connecting = サーバー接続中
 websocket-connection_lost = サーバーへの接続が失われました。再接続を試みています...
-websocket-error-close = SlimeVRを終了する
+websocket-error-close = { -app-name }を終了する
 
 ## Update notification
 
 version_update-title = 新しいバージョンが利用可能です：{ $version }
-version_update-description = { version_update-update }をクリックすると、SlimeVRインストーラーがダウンロードされます。
+version_update-description = { version_update-update }をクリックすると、{ -app-name }インストーラーがダウンロードされます。
 version_update-update = アップデート
 version_update-close = 閉じる
 
@@ -431,7 +431,7 @@ install-info_udev-rules_modal_button = 閉じる
 
 ## Setup start
 
-onboarding-home = SlimeVRへようこそ
+onboarding-home = { -app-name }へようこそ
 onboarding-home-start = セットアップ開始！
 
 ## Tracker connection setup
@@ -548,7 +548,7 @@ home-no_trackers-connect = 接続中のトラッカー
 
 ## Trackers Still On notification
 
-trackers_still_on-modal-confirm = SlimeVRを終了する
+trackers_still_on-modal-confirm = { -app-name }を終了する
 trackers_still_on-modal-cancel = ちょっと待って...
 
 ## Firmware tool globals

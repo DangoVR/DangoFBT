@@ -1,3 +1,5 @@
+-app-name = SlimeVR-Rust
+
 # Please developers (not translators) don't reuse a key inside another key
 # or concat text with a translation string in the code, use the appropriate
 # features like variables and selectors in each appropriate case!
@@ -7,18 +9,18 @@
 ## Websocket (server) status
 websocket-connecting = Loading...
 websocket-connection_lost = The server crashed!
-websocket-connection_lost-desc = It looks like the SlimeVR server crashed. Check the logs and restart the program.
+websocket-connection_lost-desc = It looks like the { -app-name } server crashed. Check the logs and restart the program.
 websocket-timedout = Could not connect to the server
-websocket-timedout-desc = It looks like the SlimeVR server crashed or timed out. Check the logs and restart the program.
+websocket-timedout-desc = It looks like the { -app-name } server crashed or timed out. Check the logs and restart the program.
 websocket-report-question = Help us fix this by sending an error report.
 websocket-report-send = Send report
 websocket-report-sent = Report sent. Thank you!
-websocket-error-close = Exit SlimeVR
+websocket-error-close = Exit { -app-name }
 websocket-error-logs = Open the logs folder
 
 ## Update notification
 version_update-title = New version available: { $version }
-version_update-description = Clicking "{ version_update-update }" will download the SlimeVR installer for you.
+version_update-description = Clicking "{ version_update-update }" will download the { -app-name } installer for you.
 version_update-update = Update
 version_update-close = Close
 
@@ -369,7 +371,7 @@ tracker-settings-name_section-placeholder = NightyBeast's left leg
 tracker-settings-name_section-label = Tracker name
 tracker-settings-name_section-save_error = Could not save the tracker name.
 tracker-settings-forget = Forget tracker
-tracker-settings-forget-description = Disconnects the tracker and removes it from SlimeVR, along with its saved settings (body part, mounting, name). If it's still on, it shows up under new trackers on the home page so you can add it back.
+tracker-settings-forget-description = Disconnects the tracker and removes it from { -app-name }, along with its saved settings (body part, mounting, name). If it's still on, it shows up under new trackers on the home page so you can add it back.
 tracker-settings-forget-label = Forget tracker
 tracker-settings-forget-modal-title = Forget this tracker?
 tracker-settings-forget-modal-cancel = Cancel
@@ -571,7 +573,7 @@ settings-driver-description = Settings for the SlimeVR driver, used by SteamVR a
 settings-driver-output_group = Output
 settings-driver-data_group = Data sent
 settings-driver-enable = Enable
-settings-driver-enable-description = Send your trackers to and receive trackers from SteamVR or Monado through the SlimeVR driver. If this is off, they won't be able to connect to SlimeVR at all.
+settings-driver-enable-description = Send your trackers to and receive trackers from SteamVR or Monado through the SlimeVR driver. If this is off, they won't be able to connect to { -app-name } at all.
 settings-driver-status-title = Status
 settings-driver-status-connection = Driver connection
 settings-driver-status-badge-connected = Connected
@@ -840,7 +842,7 @@ settings-general-interface-feedback_sound-description = This option plays a soun
 settings-general-interface-feedback_sound-volume = Feedback sound volume
 settings-general-interface-feedback_sound-volume-description = How loud the reset sound is.
 settings-general-interface-connected_trackers_warning = Connected trackers warning
-settings-general-interface-connected_trackers_warning-description = This option will show a pop-up every time you try exiting SlimeVR while having one or more connected trackers. It reminds you to turn off your trackers when you are done to preserve battery life.
+settings-general-interface-connected_trackers_warning-description = This option will show a pop-up every time you try exiting { -app-name } while having one or more connected trackers. It reminds you to turn off your trackers when you are done to preserve battery life.
 
 ## Behavior settings
 settings-interface-behavior = Behaviour
@@ -849,9 +851,9 @@ settings-interface-behavior-desktop_group = Desktop
 settings-interface-behavior-input_group = Input
 settings-interface-behavior-privacy_group = Privacy
 settings-general-interface-use_tray = Minimize to system tray
-settings-general-interface-use_tray-description = Lets you close the window without closing the SlimeVR Server so you can continue using it without having the GUI bother you.
+settings-general-interface-use_tray-description = Lets you close the window without closing the { -app-name } Server so you can continue using it without having the GUI bother you.
 settings-general-interface-discord_presence = Share activity on Discord
-settings-general-interface-discord_presence-description = Tells your Discord client that you are using SlimeVR along with the number of IMU trackers you are using.
+settings-general-interface-discord_presence-description = Tells your Discord client that you are using { -app-name } along with the number of IMU trackers you are using.
 settings-general-interface-discord_presence-message = { $amount ->
     [0] Sliming around
     [one] Using 1 tracker
@@ -861,14 +863,14 @@ settings-interface-behavior-error_tracking = Error collection via Sentry.io
 settings-interface-behavior-error_tracking-label = Send errors to developers
 settings-interface-behavior-error_tracking-summary = Share error reports and diagnostic data so bugs can be found and fixed.
 settings-interface-behavior-error_tracking-unconfigured = No error reporting endpoint is configured. Error reports are not sent to SlimeVR or any external server.
-settings-interface-behavior-error_tracking-no_personal_data = <b>We do not collect personal information</b> such as your IP address or wireless credentials. SlimeVR values your privacy!
+settings-interface-behavior-error_tracking-no_personal_data = <b>We do not collect personal information</b> such as your IP address or wireless credentials. { -app-name } values your privacy!
 settings-interface-behavior-error_tracking-collects = To provide the best user experience, we collect:
 settings-interface-behavior-error_tracking-collects-errors = Error reports and performance metrics
 settings-interface-behavior-error_tracking-collects-system = Operating system and tracker hardware information
-settings-interface-behavior-error_tracking-collects-recordings = Recordings of the SlimeVR interface (text fields are hidden)
+settings-interface-behavior-error_tracking-collects-recordings = Recordings of the { -app-name } interface (text fields are hidden)
 settings-interface-behavior-error_tracking-collects-usage = Which features you use
 settings-interface-behavior-error_tracking-collects-proportions = Your body proportions, to help us improve automatic proportions
-settings-interface-behavior-error_tracking-footer = This data is linked to a random ID, not to your identity, and helps us detect bugs and issues with SlimeVR. It is collected via Sentry.io.
+settings-interface-behavior-error_tracking-footer = This data is linked to a random ID, not to your identity, and helps us detect bugs and issues with { -app-name }. It is collected via Sentry.io.
 settings-interface-behavior-error_tracking-details = What we collect
 
 settings-interface-behavior-bvh_directory = Directory to save BVH recordings
@@ -1066,7 +1068,7 @@ settings-osc-vmc = Virtual Motion Capture
 # This cares about multilines
 settings-osc-vmc-description =
     Change settings specific to the VMC (Virtual Motion Capture) protocol
-    to send SlimeVR's bone data and receive bone data from other apps.
+    to send { -app-name }'s bone data and receive bone data from other apps.
 settings-osc-vmc-output_group = Output
 settings-osc-vmc-network_group = Network
 settings-osc-vmc-enable = Enable
@@ -1147,10 +1149,10 @@ settings-utils-advanced-reset_warning-cancel = Cancel
 
 settings-utils-advanced-folders_group = Folders
 settings-utils-advanced-open_data-v1 = Config folder
-settings-utils-advanced-open_data-description-v1 = Open SlimeVR's config folder in file explorer, containing the configuration
+settings-utils-advanced-open_data-description-v1 = Open { -app-name }'s config folder in file explorer, containing the configuration
 settings-utils-advanced-open_data-label = Open folder
 settings-utils-advanced-open_logs = Logs folder
-settings-utils-advanced-open_logs-description = Open SlimeVR's logs folder in file explorer, containing the logs of the app
+settings-utils-advanced-open_logs-description = Open { -app-name }'s logs folder in file explorer, containing the logs of the app
 settings-utils-advanced-open_logs-label = Open folder
 
 ## Home Screen
@@ -1181,7 +1183,7 @@ onboarding-continue = Continue
 onboarding-previous_step = Previous step
 onboarding-setup_warning =
     <b>Warning:</b> The initial setup is required for good tracking,
-    it is needed if this is your first time using SlimeVR.
+    it is needed if this is your first time using { -app-name }.
 onboarding-setup_warning-skip = Skip setup
 onboarding-setup_warning-cancel = Continue setup
 
@@ -1204,7 +1206,7 @@ onboarding-quiz-slimeset-answer-wifi = Wi-Fi-based Slime
 onboarding-quiz-slimeset-answer-dongle = Dongle-based Slime
 
 onboarding-quiz-usage-title = What are you using your trackers for?
-onboarding-quiz-usage-description = If you plan on using SlimeVR for multiple purposes, you can change the affected settings later.
+onboarding-quiz-usage-description = If you plan on using { -app-name } for multiple purposes, you can change the affected settings later.
 onboarding-quiz-usage-answer-VRC = VR Gaming (e.g. VRChat)
 onboarding-quiz-usage-answer-mocap_vtubing = Mocap and VTubing
 
@@ -1213,9 +1215,9 @@ onboarding-quiz-runtime-answer-steamvr = SteamVR
 onboarding-quiz-runtime-answer-standalone = Standalone
 
 onboarding-quiz-mocap_preferences-title = Mocap Preferences
-onboarding-quiz-mocap_preferences-desc = Specify how you plan to use SlimeVR for mocap or VTubing
+onboarding-quiz-mocap_preferences-desc = Specify how you plan to use { -app-name } for mocap or VTubing
 onboarding-quiz-mocap_preferences-playspace-title = What is your playspace?
-onboarding-quiz-mocap_preferences-playspace-desc = If standing, SlimeVR will try to track walking movement instead of anchoring you in one spot.
+onboarding-quiz-mocap_preferences-playspace-desc = If standing, { -app-name } will try to track walking movement instead of anchoring you in one spot.
 onboarding-quiz-mocap_preferences-playspace-sitting = Sitting
 onboarding-quiz-mocap_preferences-playspace-standing = Standing
 onboarding-quiz-mocap_preferences-vrm_model-title = Do you have a VRM model? (Optional)
@@ -1269,7 +1271,7 @@ install-info_udev-rules_warning = Access rules via udev are required for serial 
 install-info_udev-rules_modal_button = Close
 install-info_udev-rules_modal-dont-show-again_checkbox = Don't show again
 ## Setup start
-onboarding-home = Welcome to SlimeVR
+onboarding-home = Welcome to { -app-name }
 onboarding-home-start = Let's get set up!
 
 
@@ -1300,7 +1302,7 @@ onboarding-connect_tracker-connection_status-done = Connected to the Server
 onboarding-connect_tracker-connection_status-no_serial_log = Could not get logs from the tracker
 onboarding-connect_tracker-connection_status-no_serial_device_found = Could not find a tracker from USB
 onboarding-connect_tracker-connection_error-desc = Make sure your Wi-Fi SSID and password are entered correctly and that your 2.4GHz network is active.
-onboarding-connect_tracker-could_not_find_server-desc = The tracker connected to Wi-Fi, but could not find the SlimeVR server on your local network. Check your firewall settings.
+onboarding-connect_tracker-could_not_find_server-desc = The tracker connected to Wi-Fi, but could not find the { -app-name } server on your local network. Check your firewall settings.
 onboarding-connect_serial-error-modal-no_serial_log = Is the tracker turned on?
 onboarding-connect_serial-error-modal-no_serial_log-desc = Make sure the tracker is turned on and connected to your computer.
 # $amount (Number) - Amount of trackers connected (this is a number, but you can use CLDR plural rules for your language)
@@ -1516,8 +1518,8 @@ onboarding-automatic_proportions-requirements-title = Requirements
 onboarding-automatic_proportions-requirements-descriptionv2 =
     You have at least enough trackers to track your feet (generally 5 trackers).
     You have your trackers and headset on and are wearing them.
-    Your trackers and headset are connected to the SlimeVR server and are working properly (ex. no stuttering, disconnecting, etc).
-    Your headset is reporting positional data to the SlimeVR server (this generally means having SteamVR running and connected to SlimeVR using SlimeVR's SteamVR driver).
+    Your trackers and headset are connected to the { -app-name } server and are working properly (ex. no stuttering, disconnecting, etc).
+    Your headset is reporting positional data to the { -app-name } server (this generally means having SteamVR running and connected to { -app-name } using SlimeVR's SteamVR driver).
     Your tracking is working and is accurately representing your movements (ex. you have performed a full reset and they move the right direction when kicking, bending over, sitting, etc).
 onboarding-automatic_proportions-requirements-next = I have read the requirements
 
@@ -1606,7 +1608,7 @@ home-new_trackers-pill = { $count } new
 home-new_trackers-add = Add
 home-new_trackers-add_all = Add all
 home-new_trackers-adding = Connecting…
-home-new_trackers-ignore = Ignore until SlimeVR restarts
+home-new_trackers-ignore = Ignore until { -app-name } restarts
 home-new_trackers-official_board = SlimeVR Tracker
 home-no_trackers-title = No trackers connected
 home-no_trackers-description = Connect a tracker or turn on your existing trackers to get started
@@ -1622,8 +1624,8 @@ tracker-connection-expand = Expand group
 trackers_still_on-modal-title = Trackers still on
 trackers_still_on-modal-description =
     One or more trackers are still on.
-    Do you still want to exit SlimeVR?
-trackers_still_on-modal-confirm = Exit SlimeVR
+    Do you still want to exit { -app-name }?
+trackers_still_on-modal-confirm = Exit { -app-name }
 trackers_still_on-modal-cancel = Hold on...
 
 ## Firmware tool globals
@@ -1775,7 +1777,7 @@ tray_or_exit_modal-cancel = Cancel
 
 # VRChat config warnings
 vrc_config-page-title = VRChat configuration warnings
-vrc_config-page-desc = This page shows the state of your VRChat settings and shows what settings are incompatible with SlimeVR. It is highly recommended that you fix any warnings showing up here for the best user experience with SlimeVR.
+vrc_config-page-desc = This page shows the state of your VRChat settings and shows what settings are incompatible with { -app-name }. It is highly recommended that you fix any warnings showing up here for the best user experience with { -app-name }.
 vrc_config-page-help = Can't find the settings?
 vrc_config-page-help-desc = Check out our <a>documentation on this topic!</a>
 vrc_config-page-big_menu = Tracking & IK (Big Menu)
@@ -1828,12 +1830,12 @@ tracking_checklist-settings-close = Close
 # Accessible name and tooltip for the icon-only button that collapses/expands the checklist panel
 tracking_checklist-collapse = Collapse checklist
 tracking_checklist-expand = Expand checklist
-tracking_checklist-status-incomplete = You are not prepared to use SlimeVR!
+tracking_checklist-status-incomplete = You are not prepared to use { -app-name }!
 tracking_checklist-status-partial = {$count ->
     [one] You have 1 warning!
     *[many] You have {$count} warnings!
 }
-tracking_checklist-status-complete = You are prepared to use SlimeVR!
+tracking_checklist-status-complete = You are prepared to use { -app-name }!
 tracking_checklist-MOUNTING_METHOD = Pick a mounting calibration method
 tracking_checklist-MOUNTING_METHOD-desc = Choose how your trackers are calibrated to the way they are mounted on your body.
 tracking_checklist-MOUNTING_METHOD-settings_desc = Shown when you have not picked a mounting calibration method.
@@ -1858,9 +1860,9 @@ tracking_checklist-STEAMVR_HANDS_ENABLED-settings_desc = Shown when your hands a
 tracking_checklist-STEAMVR_HANDS_ENABLED-go = Disable them
 tracking_checklist-STANDABLE_INSTALLED = Standable is installed
 tracking_checklist-STANDABLE_INSTALLED-desc =
-    Standable frequently causes tracking issues when used alongside SlimeVR. Standable should be fully uninstalled in Steam to ensure no issues arise.
+    Standable frequently causes tracking issues when used alongside { -app-name }. Standable should be fully uninstalled in Steam to ensure no issues arise.
     You must close SteamVR before uninstalling Standable in Steam.
-tracking_checklist-STANDABLE_INSTALLED-settings_desc = Shown when Standable is installed, because it often causes tracking issues with SlimeVR.
+tracking_checklist-STANDABLE_INSTALLED-settings_desc = Shown when Standable is installed, because it often causes tracking issues with { -app-name }.
 tracking_checklist-TRACKERS_REST_CALIBRATION = Calibrate your trackers
 tracking_checklist-TRACKERS_REST_CALIBRATION-desc = You didn't perform tracker calibration. Please let your trackers (highlighted in yellow) rest on a stable surface for a few seconds.
 tracking_checklist-TRACKERS_REST_CALIBRATION-settings_desc = Shown when your trackers still need to rest on a stable surface to calibrate.
@@ -1877,11 +1879,11 @@ tracking_checklist-UNASSIGNED_HMD-settings_desc = Shown when your VR headset is 
 tracking_checklist-NETWORK_PROFILE_PUBLIC = Change your network profile
 tracking_checklist-NETWORK_PROFILE_PUBLIC-desc = {$count ->
     [one] Your network profile is currently set to Public ({$adapters}).
-          This is not recommended for SlimeVR to function properly.
+          This is not recommended for { -app-name } to function properly.
           <PublicFixLink>See how to fix it here.</PublicFixLink>
     *[many] Some of your network adapters are set to public:
             {$adapters}
-            This is not recommended for SlimeVR to function properly.
+            This is not recommended for { -app-name } to function properly.
             <PublicFixLink>See how to fix it here.</PublicFixLink>
 }
 tracking_checklist-NETWORK_PROFILE_PUBLIC-open = Open Control Panel
@@ -2001,13 +2003,13 @@ settings-config-refresh = Refresh raw JSON
 settings-config-hide = Hide JSON
 
 ## Desktop tray, close guard, and Wave 8 UI
-tray-show = Show SlimeVR
-tray-quit = Quit SlimeVR
-tray-tooltip = SlimeVR Server
+tray-show = Show { -app-name }
+tray-quit = Quit { -app-name }
+tray-tooltip = { -app-name } Server
 exit_warning-title = Trackers are still connected
 exit_warning-description = { $count ->
-    [one] 1 tracker is currently connected. Closing SlimeVR will stop tracking.
-    *[other] { $count } trackers are currently connected. Closing SlimeVR will stop tracking.
+    [one] 1 tracker is currently connected. Closing { -app-name } will stop tracking.
+    *[other] { $count } trackers are currently connected. Closing { -app-name } will stop tracking.
 }
 exit_warning-confirm = Quit anyway
 exit_warning-minimize = Minimize to tray
@@ -2282,10 +2284,10 @@ official-import-serial-wifi_ssid = Network SSID
 official-import-serial-wifi_password = Password
 
 # First-close tray choice & desktop preferences
-tray_first_close-title = Close SlimeVR?
-tray_first_close-description = Choose what happens when you close the SlimeVR window. You can change this later in Settings → Behavior → Close behavior.
+tray_first_close-title = Close { -app-name }?
+tray_first_close-description = Choose what happens when you close the { -app-name } window. You can change this later in Settings → Behavior → Close behavior.
 tray_first_close-minimize = Minimize to tray
-tray_first_close-quit = Quit SlimeVR
+tray_first_close-quit = Quit { -app-name }
 settings-interface-behavior-close_behavior = Close behavior
 settings-interface-behavior-close_behavior-description = Choose what happens when you click the main window close button.
 settings-interface-behavior-close_behavior-ask = Ask every time
@@ -2297,7 +2299,7 @@ settings-about-project = Project
 settings-about-build_time = Build time
 settings-about-git_sha = Build commit (SHA)
 settings-about-disclaimer-title = Disclaimer
-settings-about-disclaimer-body = SlimeVR-Rust is a third-party version of SlimeVR Server, rewritten, modified and released under a different name. It is not affiliated with, endorsed by, or supported by SlimeVR. SlimeVR is not responsible for issues with this version. Please report them to this project. All names and trademarks belong to their respective owners.
+settings-about-disclaimer-body = { -app-name } is a third-party version of SlimeVR Server, rewritten, modified and released under a different name. It is not affiliated with, endorsed by, or supported by SlimeVR. SlimeVR is not responsible for issues with this version. Please report them to this project. All names and trademarks belong to their respective owners.
 settings-interface-behavior-gamepad_navigation = Gamepad navigation
-settings-interface-behavior-gamepad_navigation-description = Allow connected gamepads to navigate the SlimeVR interface.
+settings-interface-behavior-gamepad_navigation-description = Allow connected gamepads to navigate the { -app-name } interface.
 settings-shortcuts-registration_failed = One or more global shortcuts could not be registered by the system.

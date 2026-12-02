@@ -10,7 +10,7 @@ use crate::bridges::{HttpConnection, MAX_HTTP_REQUEST, VrchatOscSharedState, bin
 use crate::runtime::{Control, EngineHandle};
 use crate::server_logs::ServerLogBuffer;
 
-const NAME: &str = "SlimeVR";
+const NAME: &str = "SlimeVR-Rust";
 const VRCHAT_CLIENT_PREFIX: &str = "VRChat-Client";
 const MULTICAST: SocketAddrV4 = SocketAddrV4::new(mdns::MULTICAST_ADDRESS, mdns::PORT);
 const MDNS_QUERY_INTERVAL: Duration = Duration::from_secs(5);

@@ -2,8 +2,8 @@
 Type=Application
 Name=SlimeVR-Rust
 Comment=Full-body VR tracking server
-Exec=SlimeVR
+Exec=SlimeVR-Rust
 Icon=slimevr
 Terminal=false
 Categories=Utility;Game;
-StartupWMClass=SlimeVR
+StartupWMClass=SlimeVR-Rust

@@ -9,15 +9,15 @@
 
 websocket-connecting = Sunucuya bağlanılıyor...
 websocket-connection_lost = Sunucuyla bağlantı kesildi. Tekrar bağlanılmaya çalışılıyor...
-websocket-connection_lost-desc = SlimeVR sunucusu çöktü. Kayıtları kontrol edip programı yeniden başlat.
+websocket-connection_lost-desc = { -app-name } sunucusu çöktü. Kayıtları kontrol edip programı yeniden başlat.
 websocket-timedout = Sunucuya bağlanılamadı
-websocket-timedout-desc = SlimeVR sunucusu çöktü veya zaman aşımına uğradı. Kayıtları kontrol et ve programı yeniden başlat.
-websocket-error-close = SlimeVR'ı kapat
+websocket-timedout-desc = { -app-name } sunucusu çöktü veya zaman aşımına uğradı. Kayıtları kontrol et ve programı yeniden başlat.
+websocket-error-close = { -app-name }'ı kapat
 
 ## Update notification
 
 version_update-title = Yeni sürüm mevcut: { $version }
-version_update-description = "{ version_update-update }" seçeneğine tıklamak SlimeVR kurulum uygulamasını indirir.
+version_update-description = "{ version_update-update }" seçeneğine tıklamak { -app-name } kurulum uygulamasını indirir.
 version_update-update = Güncelle
 version_update-close = Kapat
 
@@ -382,7 +382,7 @@ home-settings-close = Kapat
 
 ## Trackers Still On notification
 
-trackers_still_on-modal-confirm = SlimeVR'ı kapat
+trackers_still_on-modal-confirm = { -app-name }'ı kapat
 
 ## Firmware tool globals
 

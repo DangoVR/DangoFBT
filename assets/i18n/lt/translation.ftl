@@ -9,15 +9,15 @@
 
 websocket-connecting = Įkeliama...
 websocket-connection_lost = Įvyko techninė klaida!
-websocket-connection_lost-desc = Panašu, kad įvyko techninė klaida SlimeVR serveryje. Patikrinkite log'us ir bandykite jį perkrauti.
+websocket-connection_lost-desc = Panašu, kad įvyko techninė klaida { -app-name } serveryje. Patikrinkite log'us ir bandykite jį perkrauti.
 websocket-timedout = Nepavyko susisiekti su serveriu
-websocket-timedout-desc = Panašu, kad SlimeVR serveris užstrigo. Patikrinkite log'us ir bandykite jį perkrauti.
-websocket-error-close = Uždaryti SlimeVR
+websocket-timedout-desc = Panašu, kad { -app-name } serveris užstrigo. Patikrinkite log'us ir bandykite jį perkrauti.
+websocket-error-close = Uždaryti { -app-name }
 
 ## Update notification
 
 version_update-title = Yra nauja versija: { $version }
-version_update-description = Paspaudus „{ version_update-update }“, bus atsiųstas SlimeVR diegiklis.
+version_update-description = Paspaudus „{ version_update-update }“, bus atsiųstas { -app-name } diegiklis.
 version_update-update = Atnaujinti
 version_update-close = Atmesti
 
@@ -478,7 +478,7 @@ home-settings-close = Uždaryti
 
 ## Trackers Still On notification
 
-trackers_still_on-modal-confirm = Uždaryti SlimeVR
+trackers_still_on-modal-confirm = Uždaryti { -app-name }
 
 ## Firmware tool globals
 

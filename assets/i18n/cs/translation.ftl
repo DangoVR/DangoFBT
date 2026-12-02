@@ -9,15 +9,15 @@
 
 websocket-connecting = Připojování k serveru
 websocket-connection_lost = Ztraceno spojení se serverem. Pokouším se znovu připojit...
-websocket-connection_lost-desc = Vypadá to že SlimeVR server spadl. Zkontrolujte záznamy protokolů a restartuje aplikaci
+websocket-connection_lost-desc = Vypadá to že { -app-name } server spadl. Zkontrolujte záznamy protokolů a restartuje aplikaci
 websocket-timedout = Nepodařilo se připojit k serveru
-websocket-timedout-desc = Vypadá to že buď vypršel časový limit SlimeVR serveru, a nebo došlo k zhroucení. Zkontrolujte záznamy protokolů a restartuje aplikaci
-websocket-error-close = Ukončit SlimeVR
+websocket-timedout-desc = Vypadá to že buď vypršel časový limit { -app-name } serveru, a nebo došlo k zhroucení. Zkontrolujte záznamy protokolů a restartuje aplikaci
+websocket-error-close = Ukončit { -app-name }
 
 ## Update notification
 
 version_update-title = K dispozici je nová verze: { $version }
-version_update-description = Kliknutím na "{ version_update-update }", stáhnete instalační program SlimeVR.
+version_update-description = Kliknutím na "{ version_update-update }", stáhnete instalační program { -app-name }.
 version_update-update = Aktualizace
 version_update-close = Zavřít
 
@@ -397,15 +397,15 @@ settings-general-interface-feedback_sound = Zvuk zpětné vazby
 settings-general-interface-feedback_sound-description = Tato možnost spustí zvuk, když je aktivován reset.
 settings-general-interface-feedback_sound-volume = Hlasitost zvuku zpětné vazby
 settings-general-interface-connected_trackers_warning = Upozornění o připojených trackerů
-settings-general-interface-connected_trackers_warning-description = Tato možnost zobrazí vyskakovací okno pokaždé, když se pokusíte opustit SlimeVR, když máte připojen jeden nebo více trackerů. Připomene vám, abyste vypnuli své trackery, až budete hotovi, abyste prodloužili životnost baterie.
+settings-general-interface-connected_trackers_warning-description = Tato možnost zobrazí vyskakovací okno pokaždé, když se pokusíte opustit { -app-name }, když máte připojen jeden nebo více trackerů. Připomene vám, abyste vypnuli své trackery, až budete hotovi, abyste prodloužili životnost baterie.
 
 ## Behavior settings
 
 settings-interface-behavior = Chování
 settings-general-interface-use_tray = Minimalizovat do oznamovací oblasti
-settings-general-interface-use_tray-description = Umožňuje vám zavřít okno, aniž byste zavřeli SlimeVR Server, takže ho můžete nadále používat bez rozhraní.
+settings-general-interface-use_tray-description = Umožňuje vám zavřít okno, aniž byste zavřeli { -app-name } Server, takže ho můžete nadále používat bez rozhraní.
 settings-general-interface-discord_presence = Sdílet aktivitu na Discordu
-settings-general-interface-discord_presence-description = Sdělí Discord klientu, že používáte SlimeVR společně s počtem trackerů IMU, které používáte.
+settings-general-interface-discord_presence-description = Sdělí Discord klientu, že používáte { -app-name } společně s počtem trackerů IMU, které používáte.
 settings-general-interface-discord_presence-message =
     { $amount ->
         [0] Sliming around
@@ -477,7 +477,7 @@ settings-osc-vrchat-status-badge-unknown = Neznýmý
 # This cares about multilines
 settings-osc-vmc-description =
     Změna nastavení specificky pro VCM (Virtual Motion Capture) protokol
-        odesílat data o kostech SlimeVR a přijímat data o kostech z jiných aplikací.
+        odesílat data o kostech { -app-name } a přijímat data o kostech z jiných aplikací.
 settings-osc-vmc-enable = Zapnout
 settings-osc-vmc-enable-description = Vypnutí a zapnutí odesílání a přijímání dat.
 settings-osc-vmc-network = Síťové porty
@@ -516,10 +516,10 @@ settings-utils-advanced-reset-all-label = Obnovit vše
 settings-utils-advanced-reset_warning-reset = Obnovit nastavení
 settings-utils-advanced-reset_warning-cancel = Zrušit
 settings-utils-advanced-open_data-v1 = Složka s konfigurací
-settings-utils-advanced-open_data-description-v1 = Otevřít složku s konfiguračními soubory pro SlimeVR v průzkumníku souborů?
+settings-utils-advanced-open_data-description-v1 = Otevřít složku s konfiguračními soubory pro { -app-name } v průzkumníku souborů?
 settings-utils-advanced-open_data-label = Otevřít složku
 settings-utils-advanced-open_logs = Složka s záznamy protokolů
-settings-utils-advanced-open_logs-description = Otevřít složku s konfiguračními soubory pro SlimeVR v průzkumníku souborů?
+settings-utils-advanced-open_logs-description = Otevřít složku s konfiguračními soubory pro { -app-name } v průzkumníku souborů?
 settings-utils-advanced-open_logs-label = Otevřít složku
 
 ## Home Screen
@@ -539,7 +539,7 @@ onboarding-continue = Pokračovat
 onboarding-previous_step = Předchozí krok
 onboarding-setup_warning =
     <b>Varování:</b> Pro dobré trackování je vyžadována počáteční kalibrace a nastavení,
-    Je nutné, pokud používáte SlimeVR poprvé.
+    Je nutné, pokud používáte { -app-name } poprvé.
 onboarding-setup_warning-skip = Přeskočit nastavení
 onboarding-setup_warning-cancel = Pokračovat v nastavení
 
@@ -571,7 +571,7 @@ install-info_udev-rules_modal_button = Zavřít
 
 ## Setup start
 
-onboarding-home = Vítejte ve SlimeVR
+onboarding-home = Vítejte ve { -app-name }
 onboarding-home-start = Pusťme se do toho!
 
 ## Tracker connection setup
@@ -763,8 +763,8 @@ home-no_trackers-connect = Připojení trackerů
 trackers_still_on-modal-title = Máte trackery stále zapnuté
 trackers_still_on-modal-description =
     Jeden nebo více trackerů jsou stále zapnuty.
-    Opravdu chcete ukončit SlimeVR?
-trackers_still_on-modal-confirm = Zavřít SlimeVR
+    Opravdu chcete ukončit { -app-name }?
+trackers_still_on-modal-confirm = Zavřít { -app-name }
 trackers_still_on-modal-cancel = Dejte my chvilku!
 
 ## Firmware tool globals
@@ -889,7 +889,7 @@ tray_or_exit_modal-cancel = Zrušit
 
 # VRChat config warnings
 vrc_config-page-title = Varování VRChat konfigurace
-vrc_config-page-desc = Tato stránka slouží k zobrazení vašeho aktuálního stavu nastavení ve VRChat. přesněji, nástavní které jsou nekompatibilní s SlimeVR. Je silně doporučeno poupravit všechny chybné nastavení které jsou zde zobrazeny pro nejlepší zážitek s SlimeVR.
+vrc_config-page-desc = Tato stránka slouží k zobrazení vašeho aktuálního stavu nastavení ve VRChat. přesněji, nástavní které jsou nekompatibilní s { -app-name }. Je silně doporučeno poupravit všechny chybné nastavení které jsou zde zobrazeny pro nejlepší zážitek s { -app-name }.
 vrc_config-page-help = Nemůžete najít specifické nastavení?
 vrc_config-page-help-desc = Podívejte se na naší <a>dokumentaci k tomuto tématu!</a>
 vrc_config-page-big_menu = Sledování & IK (Velké Menu)
@@ -930,8 +930,8 @@ error_collection_modal-cancel = Nesouhlasím
 ## Tracking checklist section
 
 tracking_checklist-settings-close = Zavřít
-tracking_checklist-status-incomplete = Nejste připraveni používat SlimeVR!
-tracking_checklist-status-complete = Jste připravení k použití SlimeVR
+tracking_checklist-status-incomplete = Nejste připraveni používat { -app-name }!
+tracking_checklist-status-complete = Jste připravení k použití { -app-name }
 tracking_checklist-FULL_RESET = Proveďte plné obnovení
 tracking_checklist-STEAMVR_DISCONNECTED-open = Spusťte SteamVR
 tracking_checklist-TRACKERS_REST_CALIBRATION = Kalibrujte vaše trackery

@@ -4,9 +4,9 @@ import logo from "../../../assets/logo.svg";
 import { QuickSearchDialog } from "../../components";
 import type { AppRouter, EngineStore } from "../../store";
 import { AlertDialog, Button, Icon, IconButton, Popover, Sheet, Tooltip, type IconName } from "../../ui";
+import { APP_NAME, APP_VERSION } from "../../brand";
 
 const TITLEBAR_HEIGHT = 42;
-const RELEASES_URL = "https://github.com/SlimeVR/SlimeVR-Server/releases";
 const PROFILE_KINDS = ["settings", "user"] as const;
 type ProfileKind = typeof PROFILE_KINDS[number];
 const PROFILE_ICONS: Record<ProfileKind, IconName> = {
@@ -259,7 +259,7 @@ export function TopBar(props: TopBarProps) {
                   style={{ numberOfLines: 1, textAlignVertical: "center" }}
                   class="self-stretch truncate text-(length:--type-sm) font-semibold leading-tight text-foreground"
                 >
-                  SlimeVR
+                  {APP_NAME}
                 </Text>
               </Button>
             </View>
@@ -271,15 +271,15 @@ export function TopBar(props: TopBarProps) {
                 role="link"
                 variant="ghost"
                 size="sm"
-                accessibilityLabel="v0.1.0-rust"
+                accessibilityLabel={`v${APP_VERSION}`}
                 class="min-h-0 min-h-[22px] shrink-0 items-center justify-center rounded-md bg-success/20 px-2.5 py-0.5 hover:bg-success/25"
-                onPress={() => { void openUrl(RELEASES_URL); }}
+                onPress={() => { props.router.navigate("/settings/about"); }}
               >
                 <Text
                   style={{ numberOfLines: 1, textAlignVertical: "center" }}
                   class="self-stretch text-(length:--type-xs) font-semibold leading-tight text-success"
                 >
-                  v0.1.0-rust
+                  v{APP_VERSION}
                 </Text>
               </Button>
             </View>
