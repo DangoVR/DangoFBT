@@ -47,3 +47,25 @@ test("switching Settings pages keeps the scrolled link under the pointer", async
   expect(background(vmc)).toBe(idle);
   expect(background(logs)).toBe(highlight);
 });
+
+test("compact Settings navigation uses dropdown below 800px and sidebar at 800px+", async () => {
+  const compact = await open("../../test/fixtures/configuredApp.tsx", {
+    width: 720,
+    height: 760,
+    platform: "linux",
+  });
+  await compact.waitFor("id:nav-/settings");
+  await compact.press("id:nav-/settings");
+  await compact.waitFor("id:settings-section-select");
+  expect(compact.accessibility("id:settings-sidebar-search")).toBeNull();
+
+  const medium = await open("../../test/fixtures/configuredApp.tsx", {
+    width: 840,
+    height: 760,
+    platform: "linux",
+  });
+  await medium.waitFor("id:nav-/settings");
+  await medium.press("id:nav-/settings");
+  await medium.waitFor("id:settings-sidebar-search");
+  expect(medium.accessibility("id:settings-section-select")).toBeNull();
+});

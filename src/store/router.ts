@@ -57,9 +57,43 @@ function resolveRoute(route: RouteId, layout: ResponsiveBreakpoints | undefined)
   return route;
 }
 
-function replaceRoute(history: readonly RouteId[], next: RouteId): readonly RouteId[] {
+interface HistoryEntry {
+  readonly route: RouteId;
+  readonly alonePage: boolean;
+}
+
+export interface SettingHighlight {
+  readonly route: RouteId;
+  readonly label: string;
+}
+
+const activeHighlight = signal<SettingHighlight | null>(null);
+let highlightTimer: ReturnType<typeof setTimeout> | null = null;
+
+/** Reads the currently highlighted setting label (set by Quick Search), if any. */
+export function activeSettingHighlight(): SettingHighlight | null {
+  return activeHighlight();
+}
+
+function setActiveHighlight(next: SettingHighlight | null) {
+  if (highlightTimer !== null) {
+    clearTimeout(highlightTimer);
+    highlightTimer = null;
+  }
+  activeHighlight.set(next);
+  if (next !== null) {
+    highlightTimer = setTimeout(() => {
+      highlightTimer = null;
+      if (activeHighlight() === next) activeHighlight.set(null);
+    }, 3000);
+  }
+}
+
+function replaceRoute(history: readonly HistoryEntry[], next: HistoryEntry): readonly HistoryEntry[] {
   const previous = history.slice(0, -1);
-  if (previous.at(-1) !== next) previous.push(next);
+  if (previous.at(-1)?.route !== next.route || previous.at(-1)?.alonePage !== next.alonePage) {
+    previous.push(next);
+  }
   return previous;
 }
 
@@ -68,7 +102,9 @@ export interface AppRouter {
   alonePage: () => boolean;
   canGoBack: () => boolean;
   breakpoints: () => ResponsiveBreakpoints;
-  navigate: (route: RouteId, options?: { replace?: boolean; alonePage?: boolean }) => void;
+  highlightedSetting?: () => SettingHighlight | null;
+  clearHighlight?: () => void;
+  navigate: (route: RouteId, options?: { replace?: boolean; alonePage?: boolean; highlight?: string }) => void;
   goBack: () => boolean;
   setWidth: (width: number) => void;
 }
@@ -77,15 +113,19 @@ export interface AppRouter {
 export function createRouter(initialRoute: RouteId = "/", initialWidth?: number): AppRouter {
   const layout = signal(initialWidth === undefined ? undefined : getBreakpoints(initialWidth));
   const resolvedInitial = resolveRoute(initialRoute, layout());
-  const stack = signal<readonly RouteId[]>([resolvedInitial]);
-  const alone = signal(resolvedInitial !== "/onboarding/home");
-  const route = computed(() => stack().at(-1)!);
+  const stack = signal<readonly HistoryEntry[]>([
+    { route: resolvedInitial, alonePage: resolvedInitial !== "/onboarding/home" },
+  ]);
+  const route = computed(() => stack().at(-1)!.route);
+  const alonePage = computed(() => stack().at(-1)!.alonePage);
 
   return {
     route,
-    alonePage: alone,
+    alonePage,
     canGoBack: computed(() => stack().length > 1),
     breakpoints: () => layout() ?? DESKTOP,
+    highlightedSetting: activeSettingHighlight,
+    clearHighlight: () => setActiveHighlight(null),
     navigate(to, options) {
       const prev = route();
       const next = resolveRoute(to, layout());
@@ -96,13 +136,20 @@ export function createRouter(initialRoute: RouteId = "/", initialWidth?: number)
         : next === "/onboarding/home"
           ? false
           : nextIsOnboarding && prevIsOnboarding
-            ? alone()
+            ? alonePage()
             : true;
-      if (next === prev && nextAlone === alone()) return;
+      const nextHighlight = options?.highlight?.trim()
+        ? { route: next, label: options.highlight.trim() }
+        : null;
+      if (next === prev && nextAlone === alonePage() && !nextHighlight) {
+        setActiveHighlight(null);
+        return;
+      }
       batch(() => {
-        alone.set(nextAlone);
-        if (next !== prev) {
-          stack.update((history) => options?.replace ? replaceRoute(history, next) : [...history, next]);
+        setActiveHighlight(nextHighlight);
+        if (next !== prev || nextAlone !== alonePage()) {
+          const entry: HistoryEntry = { route: next, alonePage: nextAlone };
+          stack.update((history) => (options?.replace || next === prev) ? replaceRoute(history, entry) : [...history, entry]);
         }
       });
     },
@@ -112,18 +159,24 @@ export function createRouter(initialRoute: RouteId = "/", initialWidth?: number)
       const previous = history.slice(0, -1);
       const sizes = layout();
       const current = route();
-      while (previous.length > 1 && resolveRoute(previous.at(-1)!, sizes) === current) previous.pop();
-      previous[previous.length - 1] = resolveRoute(previous.at(-1)!, sizes);
-      stack.set(previous);
+      while (previous.length > 1 && resolveRoute(previous.at(-1)!.route, sizes) === current) previous.pop();
+      const top = previous[previous.length - 1]!;
+      previous[previous.length - 1] = { route: resolveRoute(top.route, sizes), alonePage: top.alonePage };
+      batch(() => {
+        setActiveHighlight(null);
+        stack.set(previous);
+      });
       return true;
     },
     setWidth(width) {
       const sizes = getBreakpoints(width);
-      const current = route();
-      const next = resolveRoute(current, sizes);
+      const current = stack().at(-1)!;
+      const next = resolveRoute(current.route, sizes);
       batch(() => {
         layout.set(sizes);
-        if (next !== current) stack.update((history) => replaceRoute(history, next));
+        if (next !== current.route) {
+          stack.update((history) => replaceRoute(history, { route: next, alonePage: current.alonePage }));
+        }
       });
     },
   };

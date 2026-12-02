@@ -66,23 +66,27 @@ const ROUTE_META = new Map(
   SIDEBAR_GROUPS.flatMap((group) => group.items.map((item) => [item.route, item] as const)),
 );
 
-/** Keep the content mounted while the 900px shared breakpoint changes navigation. */
+/** Keep the content mounted while the 800px desktopShell breakpoint switches between dropdown and sidebar. */
 export function SettingsLayout(props: SettingsLayoutProps) {
-  const wide = () => props.router.breakpoints().settingsTwoColumn;
-  const destinations = computed(() => SETTINGS_SEARCH_DESTINATIONS.map((entry) => ({
-    value: entry.route,
-    title: props.t(entry.titleKey),
-  })));
+  const wide = () => !props.router.breakpoints().compactShell;
+  const sectionItems = computed(() => [
+    ...SIDEBAR_GROUPS.flatMap((group) => group.items.map((item) => ({
+      value: item.route as SettingsDestinationRoute,
+      title: props.t(item.titleKey),
+    }))),
+    { value: "/onboarding/home" as SettingsDestinationRoute, title: props.t("navbar-onboarding") },
+  ]);
   const currentMeta = computed(() => ROUTE_META.get(props.route));
-  const navigate = (route: SettingsDestinationRoute) => props.router.navigate(route);
+  const navigate = (route: SettingsDestinationRoute, options?: { highlight?: string }) =>
+    props.router.navigate(route, options);
 
   return (
     <View testID="settings-layout" class={wide() ? "min-h-0 flex-1 flex-row" : "min-h-0 flex-1"}>
       <If when={wide()} else={(
         <View class="shrink-0 border-b border-border p-3">
-          <Select testID="settings-section-select" accessibilityLabel={props.t("settings-section-select")} items={destinations()} value={props.route}
+          <Select testID="settings-section-select" accessibilityLabel={props.t("settings-section-select")} items={sectionItems()} value={props.route}
             onChange={({ value }) => {
-              const next = destinations().find((entry) => entry.value === value);
+              const next = sectionItems().find((entry) => entry.value === value);
               if (next) navigate(next.value);
             }} />
         </View>
@@ -152,7 +156,7 @@ export function SettingsLayout(props: SettingsLayoutProps) {
             )}
           </If>
           <Text class="text-(length:--type-xl) font-semibold text-foreground" role="header">
-            {destinations().find((entry) => entry.value === props.route)?.title}
+            {sectionItems().find((entry) => entry.value === props.route)?.title}
           </Text>
         </View>
         {props.children}

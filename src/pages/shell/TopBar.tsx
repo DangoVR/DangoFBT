@@ -303,7 +303,7 @@ export function TopBar(props: TopBarProps) {
               store={props.store} router={props.router} compact={props.compact}
               settingsProfiles={props.settingsProfiles} userProfiles={props.userProfiles}
             />
-            <QuickSearchDialog t={props.store.t} navigate={(route) => props.router.navigate(route)} />
+            <QuickSearchDialog t={props.store.t} navigate={(route, options) => props.router.navigate(route, options)} />
             <If when={!props.compact}>
               <IconButton
                 size="sm" icon="settings" accessibilityLabel={props.store.t("titlebar-settings")}

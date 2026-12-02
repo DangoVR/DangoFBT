@@ -1,22 +1,27 @@
 import { batch, cleanup, computed, effect, keymap, List, platform, reduceMotion, signal, Text, View, type InputRef, type JSX, type ListRef } from "nsh";
-import { SETTINGS_SECTIONS, type SettingsRoute, type Translate } from "../store/types";
+import { SETTINGS_SECTIONS, type RouteId, type SettingsRoute, type Translate } from "../store/types";
 import { Button, IconButton } from "../ui/Button";
 import { Input } from "../ui/Controls";
 import { Dialog, Tooltip } from "../ui/Overlays";
 
-export type SettingsDestinationRoute = SettingsRoute | "/onboarding/home";
+export type SettingsDestinationRoute = RouteId;
 
 export interface SettingsSearchDestination {
+  readonly id?: string;
   readonly route: SettingsDestinationRoute;
   readonly titleKey: string;
   readonly descriptionKey: string;
   readonly keywordKeys?: readonly string[];
+  /** When set, navigating highlights the setting whose localized label matches this key. */
+  readonly highlightKey?: string;
 }
 
 interface IndexedDestination {
+  readonly id: string;
   readonly route: SettingsDestinationRoute;
   readonly title: string;
   readonly description: string;
+  readonly highlightLabel?: string;
   readonly searchText: string;
 }
 
@@ -230,13 +235,35 @@ const messages = {
   ],
 } as const satisfies Record<SettingsRoute, readonly [string, string, readonly string[]]>;
 
+const NON_SETTINGS_DESTINATIONS: readonly SettingsSearchDestination[] = [
+  { route: "/", titleKey: "navbar-home", descriptionKey: "home-no_trackers-title" },
+  { route: "/checklist", titleKey: "tracking_checklist", descriptionKey: "settings-tracking_checklist-active_steps-desc" },
+  { route: "/onboarding/home", titleKey: "navbar-onboarding", descriptionKey: "settings-sidebar-utils" },
+  { route: "/onboarding/trackers-assign", titleKey: "navbar-body_assignment", descriptionKey: "onboarding-assign_trackers-title" },
+  { route: "/onboarding/mounting/choose", titleKey: "navbar-mounting", descriptionKey: "onboarding-choose_mounting-description" },
+  { route: "/onboarding/body-proportions/scaled", titleKey: "navbar-body_proportions", descriptionKey: "onboarding-user_height-title" },
+  { route: "/onboarding/body-proportions/manual", titleKey: "onboarding-user_height-manual-proportions", descriptionKey: "navbar-body_proportions" },
+  { route: "/firmware-update", titleKey: "navbar-firmware_update", descriptionKey: "settings-sidebar-firmware-tool" },
+];
+
 export const SETTINGS_SEARCH_DESTINATIONS: readonly SettingsSearchDestination[] = [
   ...SETTINGS_SECTIONS.map((section) => {
     const route: SettingsRoute = `/settings/${section}`;
     const [titleKey, descriptionKey, keywordKeys] = messages[route];
     return { route, titleKey, descriptionKey, keywordKeys };
   }),
-  { route: "/onboarding/home", titleKey: "navbar-onboarding", descriptionKey: "settings-sidebar-utils" },
+  ...SETTINGS_SECTIONS.flatMap((section) => {
+    const route: SettingsRoute = `/settings/${section}`;
+    const [sectionTitleKey, , keywordKeys] = messages[route];
+    return keywordKeys.map((keywordKey) => ({
+      id: `${route}#${keywordKey}`,
+      route,
+      titleKey: keywordKey,
+      descriptionKey: sectionTitleKey,
+      highlightKey: keywordKey,
+    }));
+  }),
+  ...NON_SETTINGS_DESTINATIONS,
 ];
 
 export function buildSearchDestinationsIndex(
@@ -248,9 +275,11 @@ export function buildSearchDestinationsIndex(
     const description = t(destination.descriptionKey);
     const extra = destination.keywordKeys?.map((key) => t(key)).join(" ") ?? "";
     return {
+      id: destination.id ?? destination.route,
       route: destination.route,
       title,
       description,
+      highlightLabel: destination.highlightKey ? t(destination.highlightKey) : undefined,
       searchText: `${title} ${description} ${extra}`.normalize("NFKC").toLowerCase(),
     };
   });
@@ -268,7 +297,7 @@ export function filterIndexedDestinations(
 
 export interface QuickSearchDialogProps {
   t: Translate;
-  navigate: (route: SettingsDestinationRoute) => void;
+  navigate: (route: SettingsDestinationRoute, options?: { highlight?: string }) => void;
   /** Pass the routes available on the current platform if they differ from the default set. */
   destinations?: readonly SettingsSearchDestination[];
   /** Custom trigger element (defaults to a compact search icon button). */
@@ -280,11 +309,11 @@ export interface QuickSearchDialogProps {
 const shortcut = "mod+k";
 const searchTitle = "settings-sidebar-search";
 
-/** A modal settings route picker with localized search, pointer and keyboard activation. */
+/** A modal settings and destination picker with localized search, pointer and keyboard activation. */
 export function QuickSearchDialog(props: QuickSearchDialogProps) {
   const open = signal(false);
   const query = signal("");
-  const selected = signal<SettingsDestinationRoute | null>(null);
+  const selected = signal<string | null>(null);
   const inputFocused = signal(false);
   const composing = signal(false);
   let input: InputRef | undefined;
@@ -294,7 +323,7 @@ export function QuickSearchDialog(props: QuickSearchDialogProps) {
     buildSearchDestinationsIndex(props.destinations ?? SETTINGS_SEARCH_DESTINATIONS, props.t),
   );
   const results = computed(() => filterIndexedDestinations(indexed(), query()));
-  const selectedIndex = computed(() => Math.max(0, results().findIndex((result) => result.route === selected())));
+  const selectedIndex = computed(() => Math.max(0, results().findIndex((result) => result.id === selected())));
   const currentResult = computed(() => results()[selectedIndex()]);
 
   function openSearch() {
@@ -313,16 +342,16 @@ export function QuickSearchDialog(props: QuickSearchDialogProps) {
     });
   }
 
-  function navigate(route: SettingsDestinationRoute) {
+  function navigate(result: IndexedDestination) {
     closeSearch();
-    props.navigate(route);
+    props.navigate(result.route, result.highlightLabel ? { highlight: result.highlightLabel } : undefined);
   }
 
   function moveSelection(direction: -1 | 1) {
     const matches = results();
     if (matches.length === 0) return;
     const index = (selectedIndex() + direction + matches.length) % matches.length;
-    selected.set(matches[index]!.route);
+    selected.set(matches[index]!.id);
     list?.scrollToIndex({ index, viewPosition: 0.5, animated: !reduceMotion() });
   }
 
@@ -383,7 +412,7 @@ export function QuickSearchDialog(props: QuickSearchDialogProps) {
           }}
           onSubmit={() => {
             const result = currentResult();
-            if (!composing() && result) navigate(result.route);
+            if (!composing() && result) navigate(result);
           }}
         />
         <List
@@ -391,16 +420,16 @@ export function QuickSearchDialog(props: QuickSearchDialogProps) {
           class="h-64"
           contentClass="gap-1"
           each={results()}
-          keyExtractor={(result) => result.route}
+          keyExtractor={(result) => result.id}
           estimatedItemSize={56}
           empty={<Text class="text-muted-foreground">{props.t("settings-sidebar-search-empty")}</Text>}
         >
           {(result) => (
             <Button
-              variant={currentResult()?.route === result().route ? "secondary" : "ghost"}
+              variant={currentResult()?.id === result().id ? "secondary" : "ghost"}
               accessibilityLabel={`${result().title}: ${result().description}`}
               class="justify-start"
-              onPress={() => navigate(result().route)}
+              onPress={() => navigate(result())}
             >
               <View class="flex-1 gap-1">
                 <Text>{result().title}</Text>

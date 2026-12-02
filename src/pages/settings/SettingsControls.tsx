@@ -1,5 +1,6 @@
 import { signal, Text, View, type JSX, type ViewRef } from "nsh";
 import type { EngineStore } from "../../store";
+import { activeSettingHighlight } from "../../store/router";
 import { Button, Card, IconButton, Input, NumberInput, Select, Switch, Tooltip } from "../../ui";
 import type { SettingKey, SettingValues, SettingsBackend } from "./settingsBackend";
 
@@ -91,8 +92,9 @@ export function SettingsGroup(props: {
   children?: JSX.Element;
   class?: string;
 }) {
+  const highlighted = () => Boolean(props.title && activeSettingHighlight()?.label === props.title);
   return (
-    <View class={`min-w-0 gap-2.5 ${props.class ?? ""}`}>
+    <View class={`min-w-0 gap-2.5 ${highlighted() ? "rounded-xl bg-primary/10 p-2 ring-1 ring-primary" : ""} ${props.class ?? ""}`}>
       <If when={props.title || props.description || props.details}>
         <View class="min-w-0 gap-1.5 px-1">
           <If when={props.title}>
@@ -182,8 +184,9 @@ export function SettingsField(props: {
   disabled?: boolean;
   children?: JSX.Element;
 }) {
+  const highlighted = () => activeSettingHighlight()?.label === props.label;
   return (
-    <View class={`min-w-0 gap-2.5 border-t border-border/60 px-4 py-3.5 first:border-t-0 ${props.disabled ? "opacity-50" : ""}`}>
+    <View class={`min-w-0 gap-2.5 border-t border-border/60 px-4 py-3.5 first:border-t-0 ${highlighted() ? "bg-primary/15 ring-1 ring-inset ring-primary" : ""} ${props.disabled ? "opacity-50" : ""}`}>
       <View class="flex-row flex-wrap items-center justify-between gap-4">
         <View class="min-w-44 flex-1 flex-row items-start gap-2.5">
           {props.resetControl}

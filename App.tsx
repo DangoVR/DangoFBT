@@ -1207,6 +1207,9 @@ export function App(props: AppProps) {
           <VrModePage
             store={store}
             router={router}
+            chooseBvhPath={nativeHandle?.session && typeof nativeHandle.session.pickSaveFile === "function"
+              ? () => nativeHandle.session.pickSaveFile(store.t("bvh-save_title"), "slimevr-recording.bvh", "bvh")
+              : undefined}
             defaultBvhDirectory={() => settings?.values?.()?.bvhDirectory || undefined}
             skeletonSlot={() => renderSkeleton("vr-mode")}
           />
@@ -1249,6 +1252,9 @@ export function App(props: AppProps) {
         onResetCamera={() => sidebarViewportRef?.command("resetCamera")}
         onToggleSkeletonMesh={toggleSkeletonMesh}
         onToggleSkeletonPreview={toggleSkeletonPreview}
+        chooseBvhPath={nativeHandle?.session && typeof nativeHandle.session.pickSaveFile === "function"
+          ? () => nativeHandle.session.pickSaveFile(store.t("bvh-save_title"), "slimevr-recording.bvh", "bvh")
+          : undefined}
         defaultBvhDirectory={() => settings?.values?.()?.bvhDirectory || undefined}
         skeletonSlot={() => renderSkeleton("sidebar", (ref) => { sidebarViewportRef = ref; })}
         checklistSlot={({ collapsed, onCollapsedChange }) => (

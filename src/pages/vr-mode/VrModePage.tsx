@@ -14,13 +14,24 @@ export interface VrModePageProps {
   defaultBvhDirectory?: (() => string | undefined) | string;
 }
 
-type Action = "reset" | "pause" | "bvh";
+type Action = "reset" | "pause" | "bvh" | "recenter" | "height";
+
+function countBits(mask: number): number {
+  let value = mask >>> 0;
+  let count = 0;
+  while (value !== 0) {
+    value &= value - 1;
+    count++;
+  }
+  return count;
+}
 
 export function VrModePage(props: VrModePageProps) {
   const activeAction = signal<Action | null>(null);
   const error = signal<string | null>(null);
   const pathDialog = signal(false);
   const bvhPath = signal("");
+  const pendingChecklistCount = computed(() => countBits(props.store.checklistBits()));
   const trackerStatus = computed(() => {
     const counts = { online: 0, sleeping: 0, unavailable: 0 };
     for (const key of props.store.trackerKeys()) {
@@ -86,11 +97,19 @@ export function VrModePage(props: VrModePageProps) {
       <Scroll class="min-h-0 flex-1" contentClass="min-h-full gap-3 p-3">
         <View class="flex-row flex-wrap items-center justify-between gap-2">
           <Text role="header" class="text-(length:--type-lg) font-semibold text-foreground">{props.store.t("navbar-vr_mode")}</Text>
-          <Button
-            role="link" variant="ghost" size="lg" class="min-h-12 min-w-12" icon="checklist"
-            label={props.store.t("tracking_checklist")}
-            onPress={() => props.router.navigate("/checklist")}
-          />
+          <View class="flex-row items-center gap-2">
+            <If when={pendingChecklistCount() > 0}>
+              <View testID="vr-mode-checklist-warning">
+                <Badge status="warning" label={String(pendingChecklistCount())} />
+              </View>
+            </If>
+            <Button
+              testID="vr-mode-checklist"
+              role="link" variant={pendingChecklistCount() > 0 ? "secondary" : "ghost"} size="lg" class="min-h-12 min-w-12" icon="checklist"
+              label={props.store.t("tracking_checklist")}
+              onPress={() => props.router.navigate("/checklist")}
+            />
+          </View>
         </View>
         <View class="flex-row flex-wrap items-center gap-2" accessibilityLabel={props.store.t("vr_mode-status_summary")}>
           <If when={props.store.trackerKeys().length > 0} else={<Text class="text-muted-foreground">{props.store.t("home-no_trackers-title")}</Text>}>
@@ -127,6 +146,22 @@ export function VrModePage(props: VrModePageProps) {
             busy={activeAction() === "bvh"}
             disabled={activeAction() != null}
             onPress={pressRecord}
+          />
+          <Button
+            testID="vr-mode-recenter" size="lg" class="min-h-12 min-w-12" icon="reset"
+            variant="secondary"
+            label={props.store.t("preview-recenter_mocap")}
+            busy={activeAction() === "recenter"}
+            disabled={activeAction() != null}
+            onPress={() => { void run("recenter", () => props.store.recenterMocap()); }}
+          />
+          <Button
+            testID="vr-mode-height-calibration" size="lg" class="min-h-12 min-w-12" icon="ruler"
+            variant="secondary"
+            label={props.store.t("onboarding-user_height-title")}
+            busy={activeAction() === "height"}
+            disabled={activeAction() != null}
+            onPress={() => { void run("height", () => props.store.startHeightCalibration()); }}
           />
         </View>
         <If when={!pathDialog() && (error() ?? props.store.bvhError?.() ?? null)}>

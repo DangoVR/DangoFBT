@@ -82,7 +82,7 @@ test("first launch opens Setup Wizard until a skip is confirmed, then reopens Ho
   await configured.waitFor("id:onboarding-start");
   await configured.press("id:topbar-home");
 
-  await configured.setViewport(850, 800);
+  await configured.setViewport(720, 800);
   await configured.press("id:nav-/settings");
   await configured.press("id:settings-section-select");
   await configured.press(message("navbar-onboarding"));
