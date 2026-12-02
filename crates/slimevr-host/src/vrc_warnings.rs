@@ -435,8 +435,15 @@ mod windows_reg {
             .collect();
         let mut raw_key: Hkey = ptr::null_mut();
         // SAFETY: `subkey` is NUL-terminated UTF-16 and `raw_key` is a valid out pointer.
-        let status =
-            unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, subkey.as_ptr(), 0, KEY_READ, &mut raw_key) };
+        let status = unsafe {
+            RegOpenKeyExW(
+                HKEY_CURRENT_USER,
+                subkey.as_ptr(),
+                0,
+                KEY_READ,
+                &mut raw_key,
+            )
+        };
         if status != ERROR_SUCCESS || raw_key.is_null() {
             return None;
         }

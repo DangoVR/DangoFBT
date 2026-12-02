@@ -234,6 +234,9 @@ struct EngineShared {
     bvh_status: Arc<Mutex<BvhRecordingStatus>>,
     bindings_provider_health:
         Arc<std::sync::RwLock<crate::bindings_provider::BindingsProviderHealth>>,
+    bindings_provider_auto_start: AtomicBool,
+    bindings_provider_cmd: Mutex<Option<crate::bindings_provider::BindingsProviderCommand>>,
+    bindings_provider_clear_override: AtomicBool,
 }
 
 #[derive(Debug, Clone)]
@@ -263,6 +266,7 @@ pub(super) struct Control {
     capacity: Condvar,
     stop_mutex: Mutex<()>,
     stop_cvar: Condvar,
+    observer_wake_gen: AtomicU64,
 }
 
 #[derive(Debug)]
@@ -510,6 +514,35 @@ impl Control {
         self.ready.notify_one();
         self.capacity.notify_all();
         self.stop_cvar.notify_all();
+    }
+
+    fn wake_observer(&self) {
+        let _guard = self.stop_mutex.lock().expect("stop lock poisoned");
+        self.observer_wake_gen.fetch_add(1, Ordering::AcqRel);
+        self.stop_cvar.notify_all();
+    }
+
+    fn wait_stopping_or_wake(&self, timeout: Duration, last_gen: &mut u64) -> bool {
+        let deadline = Instant::now() + timeout;
+        let mut guard = self.stop_mutex.lock().expect("stop lock poisoned");
+        while !self.is_stopping() {
+            let current = self.observer_wake_gen.load(Ordering::Acquire);
+            if current != *last_gen {
+                *last_gen = current;
+                return false;
+            }
+            let Some(remaining) = deadline
+                .checked_duration_since(Instant::now())
+                .filter(|d| !d.is_zero())
+            else {
+                return false;
+            };
+            (guard, _) = self
+                .stop_cvar
+                .wait_timeout(guard, remaining)
+                .expect("stop lock poisoned");
+        }
+        true
     }
 
     pub(super) fn wait_stopping(&self, timeout: Duration) -> bool {
@@ -963,6 +996,38 @@ impl EngineHandle {
             .read()
             .map(|guard| guard.clone())
             .unwrap_or_default()
+    }
+
+    #[must_use]
+    pub fn bindings_provider_auto_start(&self) -> bool {
+        self.inner
+            .bindings_provider_auto_start
+            .load(Ordering::Acquire)
+    }
+
+    pub fn set_bindings_provider_auto_start(&self, enabled: bool) {
+        self.inner
+            .bindings_provider_auto_start
+            .store(enabled, Ordering::Release);
+        self.inner
+            .bindings_provider_clear_override
+            .store(true, Ordering::Release);
+        self.inner.control.wake_observer();
+    }
+
+    pub fn control_bindings_provider(
+        &self,
+        cmd: crate::bindings_provider::BindingsProviderCommand,
+    ) {
+        if cmd == crate::bindings_provider::BindingsProviderCommand::Disable {
+            self.inner
+                .bindings_provider_auto_start
+                .store(false, Ordering::Release);
+        }
+        if let Ok(mut slot) = self.inner.bindings_provider_cmd.lock() {
+            *slot = Some(cmd);
+        }
+        self.inner.control.wake_observer();
     }
 
     fn overview(&self) -> (Revision, Arc<OverviewSnapshot>) {
@@ -1762,6 +1827,7 @@ impl RunningServer {
             capacity: Condvar::new(),
             stop_mutex: Mutex::new(()),
             stop_cvar: Condvar::new(),
+            observer_wake_gen: AtomicU64::new(0),
         });
         let handle = EngineHandle {
             inner: Arc::new(EngineShared {
@@ -1787,6 +1853,9 @@ impl RunningServer {
                 bindings_provider_health: Arc::new(std::sync::RwLock::new(
                     crate::bindings_provider::BindingsProviderHealth::default(),
                 )),
+                bindings_provider_auto_start: AtomicBool::new(true),
+                bindings_provider_cmd: Mutex::new(None),
+                bindings_provider_clear_override: AtomicBool::new(false),
             }),
         };
         let enable_hid = cfg!(feature = "hid") && options.enable_hid;
@@ -3086,6 +3155,7 @@ fn run_host_checklist_observer(
         Arc::clone(&engine.inner.bindings_provider_health),
         Some(Arc::clone(&engine.inner.logs)),
     );
+    let mut wake_gen = control.observer_wake_gen.load(Ordering::Acquire);
 
     loop {
         if control.is_stopping() {
@@ -3120,7 +3190,23 @@ fn run_host_checklist_observer(
             false
         };
 
-        bindings_supervisor.reconcile(desktop_steamvr_supported && driver_enabled, steamvr_running);
+        if engine
+            .inner
+            .bindings_provider_clear_override
+            .swap(false, Ordering::AcqRel)
+        {
+            bindings_supervisor.clear_manual_override();
+        }
+        if let Ok(mut slot) = engine.inner.bindings_provider_cmd.lock()
+            && let Some(cmd) = slot.take()
+        {
+            bindings_supervisor.apply_command(cmd);
+        }
+        bindings_supervisor.reconcile_with_policy(
+            desktop_steamvr_supported && driver_enabled,
+            engine.bindings_provider_auto_start(),
+            steamvr_running,
+        );
 
         let public_networks = crate::network_profile::query_public_networks();
         let vrchat_settings_valid = engine
@@ -3153,7 +3239,7 @@ fn run_host_checklist_observer(
             }
         }
 
-        if control.wait_stopping(POLL_INTERVAL) {
+        if control.wait_stopping_or_wake(POLL_INTERVAL, &mut wake_gen) {
             break;
         }
     }

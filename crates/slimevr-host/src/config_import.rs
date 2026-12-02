@@ -168,18 +168,11 @@ fn standard_official_config_dirs() -> Vec<PathBuf> {
         for id in OFFICIAL_IDENTIFIERS {
             dirs.push(home.join(".config").join(id));
             dirs.push(home.join(".local").join("share").join(id));
-            dirs.push(
-                home.join("Library")
-                    .join("Application Support")
-                    .join(id),
-            );
+            dirs.push(home.join("Library").join("Application Support").join(id));
             dirs.push(home.join("Library").join("Preferences").join(id));
         }
         // Flatpak installation paths (`dev.slimevr.SlimeVR`)
-        let flatpak_base = home
-            .join(".var")
-            .join("app")
-            .join("dev.slimevr.SlimeVR");
+        let flatpak_base = home.join(".var").join("app").join("dev.slimevr.SlimeVR");
         for sub in [
             flatpak_base.join("config").join("dev.slimevr.SlimeVR"),
             flatpak_base.join("data").join("dev.slimevr.SlimeVR"),
@@ -284,7 +277,11 @@ fn load_v22_directory(dir: &Path) -> Result<OfficialConfigBundle, String> {
 
     let mut settings_profiles = BTreeMap::new();
     for sub in ["settings", "settings-profiles"] {
-        read_profile_dir(&dir.join(sub), SettingsProfile::from_json, &mut settings_profiles)?;
+        read_profile_dir(
+            &dir.join(sub),
+            SettingsProfile::from_json,
+            &mut settings_profiles,
+        )?;
     }
 
     let mut user_profiles = BTreeMap::new();
@@ -902,11 +899,7 @@ knownDevices:
                 ..Default::default()
             },
         );
-        fs::write(
-            src_dir.0.join("devices.json"),
-            devices.to_json().unwrap(),
-        )
-        .unwrap();
+        fs::write(src_dir.0.join("devices.json"), devices.to_json().unwrap()).unwrap();
 
         let dst_dir = TempDir::new("v22-dst");
         let dst_store = ConfigStore::new(&dst_dir.0);
@@ -984,7 +977,10 @@ knownDevices:
         .unwrap();
 
         let reloaded = dst_store.load().unwrap();
-        assert_eq!(reloaded.settings().vmc_vrm_json(), Some("{\"vrm\":\"existing\"}"));
+        assert_eq!(
+            reloaded.settings().vmc_vrm_json(),
+            Some("{\"vrm\":\"existing\"}")
+        );
         assert!(reloaded.settings().vrc_warning_muted("existingWarn"));
         assert!(reloaded.user().stay_aligned_poses["SITTING"].recorded);
         assert!(reloaded.user().stay_aligned_poses["STANDING"].recorded);
@@ -992,6 +988,9 @@ knownDevices:
         assert_eq!(t.body_part, Some(Bone::UpperChest));
         assert_eq!(t.custom_name.as_deref(), Some("Live Chest"));
         assert_eq!(t.mounting_reset_orientation, Some([0.0, 1.0, 0.0, 0.0]));
-        assert_eq!(t.bone_offsets.get(&Bone::UpperChest), Some(&[0.05, 0.0, 0.0]));
+        assert_eq!(
+            t.bone_offsets.get(&Bone::UpperChest),
+            Some(&[0.05, 0.0, 0.0])
+        );
     }
 }

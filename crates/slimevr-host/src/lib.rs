@@ -30,8 +30,8 @@ mod windows_ipc;
 mod windows_serial;
 
 pub use bindings_provider::{
-    BINDINGS_PROVIDER_BIN_NAME, BindingsProviderHealth, BindingsProviderState,
-    BindingsProviderSupervisor, discover_bindings_provider_binary,
+    BINDINGS_PROVIDER_BIN_NAME, BindingsProviderCommand, BindingsProviderHealth,
+    BindingsProviderState, BindingsProviderSupervisor, discover_bindings_provider_binary,
 };
 pub use bridges::{BvhRecordingStatus, desktop_ipc_socket_path};
 pub use config_import::{

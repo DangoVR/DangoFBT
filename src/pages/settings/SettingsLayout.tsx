@@ -57,6 +57,7 @@ const SIDEBAR_GROUPS: readonly SettingsNavGroup[] = [
       { route: "/settings/logs", titleKey: "settings-logs", icon: "info" },
       { route: "/settings/firmware-tool", titleKey: "settings-sidebar-firmware-tool", icon: "wrench" },
       { route: "/settings/vrc-warnings", titleKey: "settings-sidebar-vrc_warnings", icon: "alert-triangle" },
+      { route: "/settings/maintenance", titleKey: "settings-sidebar-maintenance", icon: "wrench" },
       { route: "/settings/advanced", titleKey: "settings-utils-advanced", icon: "bug" },
     ],
   },

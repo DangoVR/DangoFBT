@@ -194,7 +194,10 @@ impl HidReceiverLoop {
             };
             if len == 0 {
                 empty_reads = empty_reads.saturating_add(1);
-                if self.empty_read_limit.is_some_and(|limit| empty_reads >= limit) {
+                if self
+                    .empty_read_limit
+                    .is_some_and(|limit| empty_reads >= limit)
+                {
                     return Ok(HidReceiverExit::Reopen);
                 }
                 continue;

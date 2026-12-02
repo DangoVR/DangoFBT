@@ -83,6 +83,12 @@ export interface NativeSettingsAdapter {
   routingOrDriverActive?: () => boolean;
   syncStartOnBoot?(enabled: boolean): Promise<void>;
   readStartOnBoot?(): Promise<boolean | null>;
+  maintenanceStatus?(): unknown;
+  steamvrDriverAction?(action: "register" | "unregister" | "switch_rust" | "switch_official"): Promise<string>;
+  setBindingsProviderAutoStart?(enabled: boolean): void | Promise<void>;
+  bindingsProviderAction?(action: "start" | "stop" | "restart" | "disable"): void | Promise<void>;
+  openAppDirectory?(): void | Promise<void>;
+  openMaintenanceTools?(): void | Promise<void>;
 }
 
 const defaults = {
@@ -91,6 +97,7 @@ const defaults = {
   minimizeToTray: false,
   trayBehaviorConfigured: false,
   closeBehavior: "ask" as SettingValues["closeBehavior"],
+  bindingsProviderAutoStart: true,
   gamepadNavigation: true,
   startOnBoot: false,
   discordPresence: false,
@@ -375,6 +382,14 @@ export function createNativeSettingsBackend(adapter: NativeSettingsAdapter): Set
     });
   }
 
+  if (adapter.setBindingsProviderAutoStart) {
+    try {
+      void Promise.resolve(adapter.setBindingsProviderAutoStart(preferences().bindingsProviderAutoStart)).catch(() => {});
+    } catch {
+      // Ignore startup sync errors in headless/offline sessions.
+    }
+  }
+
   if (adapter.getVrcWarnings && adapter.warningsActive) {
     let timer: ReturnType<typeof setInterval> | null = null;
     const stop = () => {
@@ -439,6 +454,9 @@ export function createNativeSettingsBackend(adapter: NativeSettingsAdapter): Set
         if (key === "closeBehavior") {
           adapter.setPreference("minimizeToTray", value === "minimize");
           adapter.setPreference("trayBehaviorConfigured", value !== "ask");
+        }
+        if (key === "bindingsProviderAutoStart" && adapter.setBindingsProviderAutoStart) {
+          await adapter.setBindingsProviderAutoStart(Boolean(value));
         }
         preferences.set(readPreferences(adapter.setPreference(key, value)));
         return;
@@ -587,6 +605,24 @@ export function createNativeSettingsBackend(adapter: NativeSettingsAdapter): Set
     async openConfigDirectory() {
       await adapter.openConfigDirectory();
     },
+    maintenanceStatus: adapter.maintenanceStatus && (async () => {
+      return (await adapter.maintenanceStatus!()) as import("./settingsBackend").MaintenanceStatus;
+    }),
+    steamvrDriverAction: adapter.steamvrDriverAction && (async (action) => {
+      return await adapter.steamvrDriverAction!(action);
+    }),
+    bindingsProviderAction: adapter.bindingsProviderAction && (async (action) => {
+      await adapter.bindingsProviderAction!(action);
+      if (action === "disable") {
+        preferences.set(readPreferences(adapter.setPreference("bindingsProviderAutoStart", false)));
+      }
+    }),
+    openAppDirectory: adapter.openAppDirectory && (async () => {
+      await adapter.openAppDirectory!();
+    }),
+    openMaintenanceTools: adapter.openMaintenanceTools && (async () => {
+      await adapter.openMaintenanceTools!();
+    }),
     async readRawConfig() {
       return adapter.readRawConfig();
     },

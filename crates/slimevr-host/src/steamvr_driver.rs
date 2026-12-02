@@ -128,6 +128,133 @@ pub fn unregister_driver_with(vrpathreg: &Path, driver_dir: &Path) -> Result<(),
     run_vrpathreg(vrpathreg, "removedriver", &canonical)
 }
 
+/// Summary of OpenVR driver paths discovered from `openvrpaths.vrpath` and the local bundle.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SteamVrDriverPathsReport {
+    pub openvr_paths_file: Option<PathBuf>,
+    pub steamvr_settings_file: Option<PathBuf>,
+    pub bundled_dir: Option<PathBuf>,
+    pub bundled_registered_paths: Vec<PathBuf>,
+    pub official_detected_paths: Vec<PathBuf>,
+}
+
+/// Inspects `openvrpaths.vrpath` and the local bundle for registered `slimevr_rust` and official
+/// `slimevr` OpenVR drivers, without requiring SteamVR to be running.
+#[must_use]
+pub fn inspect_steamvr_driver_paths() -> SteamVrDriverPathsReport {
+    let vrpaths = default_openvrpaths_file();
+    let bundled = discover_bundled_driver_dir();
+    inspect_steamvr_driver_paths_in(vrpaths.as_deref(), bundled.as_deref())
+}
+
+/// Inspects explicit `openvrpaths.vrpath` and bundled driver paths (exposed for deterministic tests).
+#[must_use]
+pub fn inspect_steamvr_driver_paths_in(
+    openvrpaths: Option<&Path>,
+    bundled_dir: Option<&Path>,
+) -> SteamVrDriverPathsReport {
+    let mut report = SteamVrDriverPathsReport {
+        openvr_paths_file: openvrpaths.filter(|p| p.is_file()).map(Path::to_path_buf),
+        steamvr_settings_file: None,
+        bundled_dir: bundled_dir
+            .filter(|d| d.join("driver.vrdrivermanifest").is_file())
+            .map(Path::to_path_buf),
+        bundled_registered_paths: Vec::new(),
+        official_detected_paths: Vec::new(),
+    };
+    let Some(vrpaths_file) = report.openvr_paths_file.as_deref() else {
+        return report;
+    };
+    let Ok(text) = fs::read_to_string(vrpaths_file) else {
+        return report;
+    };
+    let config_dirs = extract_json_string_array(&text, "config");
+    report.steamvr_settings_file = config_dirs
+        .iter()
+        .map(|dir| PathBuf::from(dir).join("steamvr.vrsettings"))
+        .find(|p| p.is_file())
+        .or_else(|| {
+            config_dirs
+                .first()
+                .map(|dir| PathBuf::from(dir).join("steamvr.vrsettings"))
+        });
+
+    for entry in extract_json_string_array(&text, "external_drivers") {
+        let path = PathBuf::from(&entry);
+        match manifest_driver_name(&path) {
+            Some(name) if name == BUNDLED_DRIVER_ID => {
+                report.bundled_registered_paths.push(path);
+            }
+            Some(name) if name.eq_ignore_ascii_case(UPSTREAM_DRIVER_ID) => {
+                report.official_detected_paths.push(path);
+            }
+            None if path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|leaf| leaf == BUNDLED_DRIVER_ID) =>
+            {
+                report.bundled_registered_paths.push(path);
+            }
+            _ => {}
+        }
+    }
+
+    for runtime_dir in extract_json_string_array(&text, "runtime") {
+        let builtin = PathBuf::from(runtime_dir)
+            .join("drivers")
+            .join(UPSTREAM_DRIVER_ID);
+        if builtin.join("driver.vrdrivermanifest").is_file() {
+            report.official_detected_paths.push(builtin);
+        }
+    }
+    report
+}
+
+/// Registers the discovered bundled `slimevr_rust` driver after removing any stale `slimevr_rust`
+/// registrations pointing to other paths (never touching upstream `slimevr`).
+pub fn register_bundled_driver_clean() -> Result<PathBuf, String> {
+    let driver_dir = discover_bundled_driver_dir()
+        .ok_or_else(|| "bundled slimevr_rust OpenVR driver directory not found".to_owned())?;
+    let vrpaths = default_openvrpaths_file()
+        .ok_or_else(|| "could not determine openvrpaths.vrpath location".to_owned())?;
+    let vrpathreg = find_vrpathreg_in(&vrpaths)
+        .ok_or_else(|| format!("SteamVR vrpathreg not found via {}", vrpaths.display()))?;
+    let canonical = driver_dir
+        .canonicalize()
+        .unwrap_or_else(|_| driver_dir.clone());
+    let report = inspect_steamvr_driver_paths_in(Some(&vrpaths), Some(&driver_dir));
+    for existing in report.bundled_registered_paths {
+        let existing_canon = existing.canonicalize().unwrap_or_else(|_| existing.clone());
+        if existing_canon != canonical {
+            let _ = unregister_driver_with(&vrpathreg, &existing);
+        }
+    }
+    register_driver_with(&vrpathreg, &driver_dir)?;
+    Ok(canonical)
+}
+
+/// Unregisters all registered `slimevr_rust` driver entries from SteamVR (never touching upstream `slimevr`).
+pub fn unregister_all_bundled_drivers() -> Result<Vec<PathBuf>, String> {
+    let vrpaths = default_openvrpaths_file()
+        .ok_or_else(|| "could not determine openvrpaths.vrpath location".to_owned())?;
+    let vrpathreg = find_vrpathreg_in(&vrpaths)
+        .ok_or_else(|| format!("SteamVR vrpathreg not found via {}", vrpaths.display()))?;
+    let bundled = discover_bundled_driver_dir();
+    let report = inspect_steamvr_driver_paths_in(Some(&vrpaths), bundled.as_deref());
+    let mut removed = Vec::new();
+    for existing in report.bundled_registered_paths {
+        unregister_driver_with(&vrpathreg, &existing)?;
+        removed.push(existing);
+    }
+    if let Some(dir) = bundled
+        && !removed.iter().any(|p| p == &dir)
+    {
+        unregister_driver_with(&vrpathreg, &dir)?;
+        removed.push(dir);
+    }
+    Ok(removed)
+}
+
 /// Registers the discovered bundled `slimevr_rust` driver with the local SteamVR runtime.
 pub fn register_bundled_driver() -> Result<(), String> {
     let driver_dir = discover_bundled_driver_dir()

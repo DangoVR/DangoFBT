@@ -233,6 +233,15 @@ const messages = {
       "settings-utils-advanced-reset-all",
     ],
   ],
+  "/settings/maintenance": [
+    "settings-sidebar-maintenance",
+    "settings-maintenance-description",
+    [
+      "settings-maintenance-driver-title",
+      "settings-maintenance-bindings-title",
+      "settings-maintenance-tools-title",
+    ],
+  ],
   "/settings/about": [
     "settings-sidebar-about",
     "settings-about-description",

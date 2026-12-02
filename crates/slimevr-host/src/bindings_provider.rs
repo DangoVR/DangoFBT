@@ -28,10 +28,20 @@ pub const BINDINGS_PROVIDER_BIN_NAME: &str = "slimevr-bindings-provider";
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BindingsProviderState {
     Disabled,
+    Stopped,
     WaitingForSteamVr,
     BinaryMissing,
     Running { pid: u32 },
     Failed { reason: String },
+}
+
+/// Manual lifecycle control command for the bindings provider supervisor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BindingsProviderCommand {
+    Start,
+    Stop,
+    Restart,
+    Disable,
 }
 
 /// Diagnostic health snapshot for the bindings provider, kept separate from `driverBindings`.
@@ -78,6 +88,7 @@ pub struct BindingsProviderSupervisor {
     health: Arc<RwLock<BindingsProviderHealth>>,
     logs: Option<Arc<ServerLogBuffer>>,
     missing_logged: bool,
+    manual_override: Option<bool>,
 }
 
 impl BindingsProviderSupervisor {
@@ -110,11 +121,51 @@ impl BindingsProviderSupervisor {
             health,
             logs,
             missing_logged: false,
+            manual_override: None,
         }
+    }
+
+    /// Applies an explicit user lifecycle command to the supervisor.
+    pub fn apply_command(&mut self, cmd: BindingsProviderCommand) {
+        match cmd {
+            BindingsProviderCommand::Start => {
+                self.manual_override = Some(true);
+            }
+            BindingsProviderCommand::Stop => {
+                self.manual_override = Some(false);
+                self.stop_child();
+                self.update_state(BindingsProviderState::Stopped, None);
+            }
+            BindingsProviderCommand::Restart => {
+                self.stop_child();
+                self.manual_override = Some(true);
+            }
+            BindingsProviderCommand::Disable => {
+                self.manual_override = None;
+                self.stop_child();
+                self.update_state(BindingsProviderState::Disabled, None);
+            }
+        }
+    }
+
+    /// Clears any manual start/stop override so the supervisor follows `auto_start`.
+    pub fn clear_manual_override(&mut self) {
+        self.manual_override = None;
     }
 
     /// Reconciles the child process with the current enablement and `vrserver` state.
     pub fn reconcile(&mut self, enabled: bool, vrserver_running: bool) {
+        self.reconcile_with_policy(enabled, true, vrserver_running);
+    }
+
+    /// Reconciles the child process with driver enablement, auto-start policy, manual overrides,
+    /// and `vrserver` state.
+    pub fn reconcile_with_policy(
+        &mut self,
+        ipc_driver_enabled: bool,
+        auto_start: bool,
+        vrserver_running: bool,
+    ) {
         self.reap_if_exited();
 
         let Some(ipc_path) = self.ipc_path.as_deref() else {
@@ -123,7 +174,19 @@ impl BindingsProviderSupervisor {
             return;
         };
 
-        if !enabled {
+        if !ipc_driver_enabled {
+            self.stop_child();
+            self.update_state(BindingsProviderState::Disabled, None);
+            return;
+        }
+
+        if self.manual_override == Some(false) {
+            self.stop_child();
+            self.update_state(BindingsProviderState::Stopped, None);
+            return;
+        }
+
+        if !auto_start && self.manual_override != Some(true) {
             self.stop_child();
             self.update_state(BindingsProviderState::Disabled, None);
             return;

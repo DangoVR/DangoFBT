@@ -220,15 +220,12 @@ pub(crate) fn run_hid_watcher(ingress: IngressPort, control: Arc<Control>) {
                     continue;
                 }
                 let stop = Arc::new(AtomicBool::new(false));
-                let is_direct_tracker =
-                    is_direct_tracker_pid(info.vendor_id(), info.product_id());
+                let is_direct_tracker = is_direct_tracker_pid(info.vendor_id(), info.product_id());
                 let label = format_hid_label(info, is_direct_tracker);
                 match spawn_receiver(api, info, &ingress, &control, &stop) {
                     Ok(worker) => {
                         if !known_devices.contains_key(path) {
-                            control
-                                .logs()
-                                .info("hid", format!("Connected {label}"));
+                            control.logs().info("hid", format!("Connected {label}"));
                             known_devices.insert(path.to_owned(), label);
                         }
                         active.insert(
@@ -252,9 +249,7 @@ pub(crate) fn run_hid_watcher(ingress: IngressPort, control: Arc<Control>) {
                 let still_present =
                     active.contains_key(path.as_c_str()) || present_paths.contains(path);
                 if !still_present {
-                    control
-                        .logs()
-                        .info("hid", format!("Disconnected {label}"));
+                    control.logs().info("hid", format!("Disconnected {label}"));
                 }
                 still_present
             });
@@ -311,13 +306,35 @@ fn format_hid_label(info: &DeviceInfo, is_direct_tracker: bool) -> String {
     } else {
         "SlimeNRF HID receiver"
     };
-    let product = info.product_string().map(str::trim).filter(|s| !s.is_empty());
-    let serial = info.serial_number().map(str::trim).filter(|s| !s.is_empty());
+    let product = info
+        .product_string()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let serial = info
+        .serial_number()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
     match (product, serial) {
-        (Some(p), Some(s)) => format!("{kind} ({p}, S/N {s}, {:04X}:{:04X})", info.vendor_id(), info.product_id()),
-        (Some(p), None) => format!("{kind} ({p}, {:04X}:{:04X})", info.vendor_id(), info.product_id()),
-        (None, Some(s)) => format!("{kind} (S/N {s}, {:04X}:{:04X})", info.vendor_id(), info.product_id()),
-        (None, None) => format!("{kind} ({:04X}:{:04X})", info.vendor_id(), info.product_id()),
+        (Some(p), Some(s)) => format!(
+            "{kind} ({p}, S/N {s}, {:04X}:{:04X})",
+            info.vendor_id(),
+            info.product_id()
+        ),
+        (Some(p), None) => format!(
+            "{kind} ({p}, {:04X}:{:04X})",
+            info.vendor_id(),
+            info.product_id()
+        ),
+        (None, Some(s)) => format!(
+            "{kind} (S/N {s}, {:04X}:{:04X})",
+            info.vendor_id(),
+            info.product_id()
+        ),
+        (None, None) => format!(
+            "{kind} ({:04X}:{:04X})",
+            info.vendor_id(),
+            info.product_id()
+        ),
     }
 }
 

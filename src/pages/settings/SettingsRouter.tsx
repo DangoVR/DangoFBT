@@ -2,6 +2,7 @@ import { Scroll, Text, type JSX } from "nsh";
 import { SETTINGS_SECTIONS, type AppRouter, type EngineStore, type SettingsRoute } from "../../store";
 import { AppearanceSettings, BehaviorSettings, ChecklistSettings, HomeSettings, KeybindSettings, ProfilesSettings } from "./AppAndProfilesSettings";
 import { AboutSettings, AdvancedSettings, LogsSettings, type AppBuildInfo } from "./DiagnosticsSettings";
+import { MaintenanceSettings } from "./MaintenanceSettings";
 import { DriverSettings, RoutingSettings, VmcSettings, VrchatOscSettings, VrcWarningsSettings } from "./IntegrationsSettings";
 import { SettingsLayout } from "./SettingsLayout";
 import { ResetsSettings, TrackersSettings, TrackingSettings } from "./TrackingAndResetsSettings";
@@ -37,6 +38,7 @@ function page(section: Section, props: SettingsRouterProps) {
     case "osc/vrchat": return <VrchatOscSettings store={props.store} settings={props.settings} router={props.router} />;
     case "osc/vmc": return <VmcSettings store={props.store} settings={props.settings} router={props.router} />;
     case "vrc-warnings": return <VrcWarningsSettings store={props.store} settings={props.settings} />;
+    case "maintenance": return <MaintenanceSettings store={props.store} settings={props.settings} />;
     case "advanced": return <AdvancedSettings store={props.store} settings={props.settings} />;
     case "serial": return <SerialSettings store={props.store} settings={props.settings} />;
     case "logs": return <LogsSettings store={props.store} settings={props.settings} />;

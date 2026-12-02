@@ -1,0 +1,277 @@
+import { cleanup, signal, Text, View } from "nsh";
+import { Button, Card } from "../../ui";
+import { createAction, createSettingsForm, SettingSwitch, SettingsError, SettingsField, SettingsGroup, SettingsStatusPill, type SettingsFormProps, type StatusPillTone } from "./SettingsControls";
+import type { BindingsProviderAction, BindingsProviderLifecycleState, MaintenanceStatus, SteamVrDriverAction } from "./settingsBackend";
+
+const BP_TONES: Record<BindingsProviderLifecycleState, StatusPillTone> = {
+  running: "success",
+  waiting_for_steamvr: "special",
+  stopped: "neutral",
+  disabled: "neutral",
+  binary_missing: "warning",
+  failed: "destructive",
+};
+
+function driverStateLabel(
+  t: SettingsFormProps["store"]["t"],
+  installed: boolean,
+  enabled: boolean | null,
+  blocked: boolean,
+): { label: string; tone: StatusPillTone } {
+  if (!installed) return { label: t("settings-maintenance-state-not_installed"), tone: "neutral" };
+  if (blocked) return { label: t("settings-maintenance-state-blocked"), tone: "destructive" };
+  if (enabled === false) return { label: t("settings-maintenance-state-disabled"), tone: "neutral" };
+  return { label: t("settings-maintenance-state-enabled"), tone: "success" };
+}
+
+export function MaintenanceSettings(props: SettingsFormProps) {
+  const t = props.store.t;
+  const form = createSettingsForm(props);
+  const status = signal<MaintenanceStatus | null>(null);
+  const feedback = signal<string | null>(null);
+  const busy = createAction();
+
+  let disposed = false;
+  cleanup(() => { disposed = true; });
+
+  async function refresh() {
+    const fetchStatus = props.settings?.maintenanceStatus;
+    if (!fetchStatus) return;
+    const next = await fetchStatus();
+    if (!disposed) status.set(next);
+  }
+
+  void busy.run(refresh);
+
+  const runDriver = (action: SteamVrDriverAction) => {
+    const fn = props.settings?.steamvrDriverAction;
+    if (!fn) return;
+    feedback.set(null);
+    void busy.run(async () => {
+      const result = await fn(action);
+      if (!disposed) feedback.set(result);
+      await refresh();
+    });
+  };
+
+  const runBindings = (action: BindingsProviderAction) => {
+    const fn = props.settings?.bindingsProviderAction;
+    if (!fn) return;
+    feedback.set(null);
+    void busy.run(async () => {
+      await fn(action);
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      await refresh();
+    });
+  };
+
+  const snap = () => status();
+  const rustState = () => {
+    const s = snap()?.steamvr;
+    return driverStateLabel(t, Boolean(s?.bundledRegistered), s?.bundledEnabled ?? null, Boolean(s?.bundledBlocked));
+  };
+  const officialState = () => {
+    const s = snap()?.steamvr;
+    return driverStateLabel(t, Boolean(s?.officialDetected), s?.officialEnabled ?? null, Boolean(s?.officialBlocked));
+  };
+  const bpState = (): BindingsProviderLifecycleState => snap()?.bindingsProvider.state ?? "disabled";
+  const bpLabel = () => {
+    const bp = snap()?.bindingsProvider;
+    const base = t(`settings-maintenance-bindings-state-${bpState()}`);
+    return bp?.state === "running" && bp.pid != null ? `${base} (PID ${bp.pid})` : base;
+  };
+
+  return (
+    <View testID="maintenance-settings-page" class="gap-5 pb-6">
+      <View class="flex-row flex-wrap items-center justify-between gap-3">
+        <Text class="max-w-3xl text-(length:--type-sm) leading-relaxed text-muted-foreground">
+          {t("settings-maintenance-description")}
+        </Text>
+        <Button
+          testID="maintenance-refresh"
+          variant="secondary"
+          size="sm"
+          label={t("settings-config-refresh")}
+          disabled={busy.pending() || !props.settings?.maintenanceStatus}
+          onPress={() => {
+            feedback.set(null);
+            void busy.run(refresh);
+          }}
+        />
+      </View>
+
+      <SettingsGroup
+        title={t("settings-maintenance-driver-title")}
+        description={t("settings-maintenance-driver-description")}
+      >
+        <View class="gap-2 px-4 py-3">
+          <View class="flex-row flex-wrap items-center justify-between gap-2">
+            <Text class="text-(length:--type-sm) font-medium text-foreground">{t("settings-maintenance-steamvr-runtime")}</Text>
+            <SettingsStatusPill
+              label={t(snap()?.steamvr.running ? "settings-maintenance-state-running" : "settings-maintenance-state-not_running")}
+              tone={snap()?.steamvr.running ? "success" : "neutral"}
+            />
+          </View>
+          <View class="flex-row flex-wrap items-center justify-between gap-2">
+            <Text class="text-(length:--type-sm) font-medium text-foreground">{t("settings-maintenance-driver-rust")}</Text>
+            <SettingsStatusPill label={rustState().label} tone={rustState().tone} />
+          </View>
+          <View class="flex-row flex-wrap items-center justify-between gap-2">
+            <Text class="text-(length:--type-sm) font-medium text-foreground">{t("settings-maintenance-driver-official")}</Text>
+            <SettingsStatusPill label={officialState().label} tone={officialState().tone} />
+          </View>
+          <If when={snap()?.steamvr.conflictBothEnabled}>
+            <Text class="text-(length:--type-xs) text-warning">
+              {t("settings-maintenance-driver-conflict")}
+            </Text>
+          </If>
+        </View>
+        <SettingsField
+          label={t("settings-maintenance-driver-actions")}
+          description={t("settings-maintenance-driver-actions-description")}
+        >
+          <View class="flex-row flex-wrap items-center gap-2">
+            <Button
+              testID="maintenance-driver-register"
+              variant="secondary"
+              size="sm"
+              label={t("settings-maintenance-driver-register")}
+              disabled={busy.pending() || !props.settings?.steamvrDriverAction}
+              onPress={() => runDriver("register")}
+            />
+            <Button
+              testID="maintenance-driver-switch-rust"
+              variant="secondary"
+              size="sm"
+              label={t("settings-maintenance-driver-switch_rust")}
+              disabled={busy.pending() || !props.settings?.steamvrDriverAction}
+              onPress={() => runDriver("switch_rust")}
+            />
+            <Button
+              testID="maintenance-driver-switch-official"
+              variant="secondary"
+              size="sm"
+              label={t("settings-maintenance-driver-switch_official")}
+              disabled={busy.pending() || !props.settings?.steamvrDriverAction}
+              onPress={() => runDriver("switch_official")}
+            />
+            <Button
+              testID="maintenance-driver-unregister"
+              variant="ghost"
+              size="sm"
+              label={t("settings-maintenance-driver-unregister")}
+              disabled={busy.pending() || !props.settings?.steamvrDriverAction}
+              onPress={() => runDriver("unregister")}
+            />
+          </View>
+        </SettingsField>
+      </SettingsGroup>
+
+      <SettingsGroup
+        title={t("settings-maintenance-bindings-title")}
+        description={t("settings-maintenance-bindings-description")}
+      >
+        <View class="gap-1.5 px-4 py-3">
+          <View class="flex-row flex-wrap items-center justify-between gap-2">
+            <Text class="text-(length:--type-sm) font-medium text-foreground">{t("settings-maintenance-bindings-status")}</Text>
+            <SettingsStatusPill label={bpLabel()} tone={BP_TONES[bpState()]} />
+          </View>
+          <If when={snap()?.bindingsProvider.lastError}>
+            {(err) => <Text class="text-(length:--type-xs) text-destructive">{err()}</Text>}
+          </If>
+        </View>
+        <SettingSwitch
+          form={form}
+          name="bindingsProviderAutoStart"
+          defaultValue={true}
+          label={t("settings-maintenance-bindings-autostart")}
+          description={t("settings-maintenance-bindings-autostart-description")}
+        />
+        <SettingsField
+          label={t("settings-maintenance-bindings-actions")}
+          description={t("settings-maintenance-bindings-actions-description")}
+        >
+          <View class="flex-row flex-wrap items-center gap-2">
+            <Button
+              testID="maintenance-bindings-start"
+              variant="secondary"
+              size="sm"
+              label={t("settings-maintenance-bindings-start")}
+              disabled={busy.pending() || !props.settings?.bindingsProviderAction}
+              onPress={() => runBindings("start")}
+            />
+            <Button
+              testID="maintenance-bindings-stop"
+              variant="secondary"
+              size="sm"
+              label={t("settings-maintenance-bindings-stop")}
+              disabled={busy.pending() || !props.settings?.bindingsProviderAction}
+              onPress={() => runBindings("stop")}
+            />
+            <Button
+              testID="maintenance-bindings-restart"
+              variant="secondary"
+              size="sm"
+              label={t("settings-maintenance-bindings-restart")}
+              disabled={busy.pending() || !props.settings?.bindingsProviderAction}
+              onPress={() => runBindings("restart")}
+            />
+            <Button
+              testID="maintenance-bindings-disable"
+              variant="ghost"
+              size="sm"
+              label={t("settings-maintenance-bindings-disable")}
+              disabled={busy.pending() || !props.settings?.bindingsProviderAction}
+              onPress={() => runBindings("disable")}
+            />
+          </View>
+        </SettingsField>
+      </SettingsGroup>
+
+      <SettingsGroup
+        title={t("settings-maintenance-tools-title")}
+        description={t("settings-maintenance-tools-description")}
+      >
+        <SettingsField
+          label={t("settings-maintenance-tools-external")}
+          description={t("settings-maintenance-tools-external-description")}
+        >
+          <View class="flex-row flex-wrap items-center gap-2">
+            <Button
+              testID="maintenance-open-tools"
+              variant="secondary"
+              size="sm"
+              label={t("settings-maintenance-tools-open_script")}
+              disabled={busy.pending() || !props.settings?.openMaintenanceTools || !snap()?.tools.toolsLauncherFound}
+              onPress={() => {
+                const open = props.settings?.openMaintenanceTools;
+                if (open) void busy.run(open);
+              }}
+            />
+            <Button
+              testID="maintenance-open-app-dir"
+              variant="ghost"
+              size="sm"
+              label={t("settings-maintenance-tools-open_app_dir")}
+              disabled={busy.pending() || !props.settings?.openAppDirectory}
+              onPress={() => {
+                const open = props.settings?.openAppDirectory;
+                if (open) void busy.run(open);
+              }}
+            />
+          </View>
+        </SettingsField>
+      </SettingsGroup>
+
+      <If when={feedback()}>
+        {(msg) => (
+          <Card class="px-4 py-3">
+            <Text class="text-(length:--type-xs) text-foreground">{msg()}</Text>
+          </Card>
+        )}
+      </If>
+
+      <SettingsError message={busy.error() ?? form.error()} />
+    </View>
+  );
+}

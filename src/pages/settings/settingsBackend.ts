@@ -81,6 +81,7 @@ export interface SettingValues {
   automaticRouting: boolean;
   driverEnabled: boolean;
   driverSendVelocity: boolean;
+  bindingsProviderAutoStart: boolean;
   vrcEnabled: boolean;
   vrcOscQuery: boolean;
   vrcHost: string;
@@ -244,4 +245,52 @@ export interface SettingsBackend {
   openConfigDirectory?: () => Promise<void>;
   readRawConfig?: () => Promise<string>;
   resetSettings?: (scope: "gui" | "server" | "all") => Promise<void>;
+  maintenanceStatus?: () => Promise<MaintenanceStatus>;
+  steamvrDriverAction?: (action: SteamVrDriverAction) => Promise<string>;
+  bindingsProviderAction?: (action: BindingsProviderAction) => Promise<void>;
+  openAppDirectory?: () => Promise<void>;
+  openMaintenanceTools?: () => Promise<void>;
+}
+
+export type SteamVrDriverAction = "register" | "unregister" | "switch_rust" | "switch_official";
+export type BindingsProviderAction = "start" | "stop" | "restart" | "disable";
+export type BindingsProviderLifecycleState =
+  | "disabled"
+  | "stopped"
+  | "waiting_for_steamvr"
+  | "binary_missing"
+  | "running"
+  | "failed";
+
+export interface MaintenanceStatus {
+  readonly platform: "windows" | "linux" | "macos";
+  readonly steamvr: {
+    readonly running: boolean;
+    readonly openvrFound: boolean;
+    readonly bundledDirFound: boolean;
+    readonly bundledRegistered: boolean;
+    readonly bundledPaths: readonly string[];
+    readonly bundledEnabled: boolean | null;
+    readonly bundledBlocked: boolean;
+    readonly officialDetected: boolean;
+    readonly officialPaths: readonly string[];
+    readonly officialEnabled: boolean | null;
+    readonly officialBlocked: boolean;
+    readonly driverConnected: boolean;
+    readonly conflictBothEnabled: boolean;
+  };
+  readonly bindingsProvider: {
+    readonly state: BindingsProviderLifecycleState;
+    readonly pid: number | null;
+    readonly launchCount: number;
+    readonly lastError: string | null;
+    readonly autoStart: boolean;
+    readonly binaryFound: boolean;
+    readonly binaryPath: string | null;
+  };
+  readonly tools: {
+    readonly appDir: string | null;
+    readonly toolsLauncherFound: boolean;
+    readonly toolsLauncherPath: string | null;
+  };
 }
