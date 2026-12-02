@@ -78,7 +78,7 @@ slimevr-rust/
 - **Why custom `wgpu = "29"` + `gltf` instead of `threers`**:
   - SlimeVR only draws two simple rigid scenes (`body.glb` 61 unskinned rigid parts / 4px colored lines + radial fade grid; `tracker.gltf` / `extension.gltf` / `butterfly_slime.gltf` + axes + 2 arrows).
   - `threers` `v0.1.2` requires `rust-version = "1.99"`, `wgpu 30` with vendored patches, and owns its own `CommandEncoder` submission, conflicting with NSH's `wgpu = "29"` (`rust-version = "1.97"`).
-  - Furthermore, on NSH `v0.7.2` `nsh-gpu` does not exist, and on NSH `main` (`1fd5b20`) `MountItem::GpuView` is **unimplemented on Windows and Android**.
+  - Furthermore, in NSH `v0.8.0`, `nsh-gpu` (`MountItem::GpuView`) only renders on Linux (readback to `GdkMemoryTexture`); Windows D3D12, macOS IOSurface, and Android backends remain unimplemented.
 - **Unified Native Component (`"slimevr.viewport3d"`)**:
   - **Windows (Tier 1)**: Offscreen `wgpu` renders into shared DXGI textures on the DX12 path, with readback when sharing is unavailable. Direct2D presents without a child `HWND`, so popovers and dialogs can overlay the viewport.
   - **Linux (Tier 1)**: GTK4 `NativeComponent` presents `GdkMemoryTexture` from offscreen `wgpu`. Device initialization is asynchronous; each rendered frame is read back synchronously and moved into a GTK texture using a bounded three-buffer CPU pool.
