@@ -279,8 +279,10 @@ fn ensure_thread_windows_subclassed() {
     };
     PAN_DISPATCHER.with(|cell| {
         let mut disp = cell.borrow_mut();
-        disp.subclassed_hwnds
-            .retain(|&raw| unsafe { IsWindow(Some(HWND(raw as *mut _))).as_bool() });
+        disp.subclassed_hwnds.retain(|&raw| {
+            // SAFETY: `IsWindow` safely validates any integer handle value without dereferencing it.
+            unsafe { IsWindow(Some(HWND(raw as *mut _))).as_bool() }
+        });
         for hwnd in found {
             let key = hwnd.0 as isize;
             if !disp.subclassed_hwnds.contains(&key) {
@@ -1959,6 +1961,7 @@ mod tests {
         let dxgi_dev: IDXGIDevice = d3d11.cast().unwrap();
         // SAFETY: Creating D2D1 device & context over the live DXGI device.
         let d2d_dev = unsafe { factory.CreateDevice(&dxgi_dev).unwrap() };
+        // SAFETY: `d2d_dev` is a live D2D1 device created above on this thread.
         let dc = unsafe {
             d2d_dev
                 .CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE)
