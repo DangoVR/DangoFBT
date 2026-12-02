@@ -6,8 +6,8 @@ Rewrite of [`SlimeVR/SlimeVR-Server`](https://github.com/SlimeVR/SlimeVR-Server)
 
 ## Key Properties
 
-- **Single-process desktop app**: NSH views talk in-process to `slimevr-host` through `ext/slimevr-native`. Windows and Linux are the primary targets; macOS is compile-verified and Android is planned.
-- **Rust tracking and device I/O**: Wi-Fi UDP (`6969`), SlimeNRF USB HID (v2/v3), serial console, local `.bin` ESP OTA, a 500 Hz 61-bone FK/CCD-IK solver, Stay Aligned, VRChat OSC and VMC. External interfaces include `SlimeVRRpc` (AF_UNIX) for a compatible SteamVR driver and a subset of SolarXR over WebSocket (`:21110`).
+- **Single-process desktop app**: NSH views talk in-process to `slimevr-host` through `ext/slimevr-native`. Windows and Linux are the primary targets; macOS builds, tests, and packages on Apple silicon, and Android is planned.
+- **Rust tracking and device I/O**: Wi-Fi UDP (`6969`), SlimeNRF USB HID (v2/v3), serial console, local `.bin` ESP OTA, a 500 Hz 61-bone FK/CCD-IK solver, Stay Aligned, VRChat OSC/OSCQuery, VMC, and BVH recording. External interfaces include `SlimeVRRpc` (`AF_UNIX`) with a bundled Rust OpenVR tracker driver (`slimevr_rust`) and windowless SteamVR bindings provider, plus SolarXR over WebSocket (`:21110`).
 - **Native pose delivery**: The skeleton viewport reads the latest solved 61-bone pose from a preallocated three-slot Rust `PosePool`. Pose frames do not cross QuickJS.
 - **Native TSX UI**: Upstream React/Tailwind components (onboarding, settings, home cards/table, checklists, 10 palettes) map onto NSH TSX + Tailwind tokens (`src/ui/`, `src/pages/`).
 - **Headless CLI**: `cargo run -p slimevr-host --bin slimevr-server` starts the standalone server without NSH, QuickJS or GPU dependencies. Add `--features hid,serial` before `--bin` for USB HID and serial. The engine has a replay API; the binary has no replay command.

@@ -12,7 +12,7 @@ We adopt **NSH Mixed Mode (`App.tsx` + `ext/slimevr-native` linking the pure-Rus
 2. **Zero High-Frequency JS Crossing**:
    - **3D Skeleton & IMU Viewports (`slimevr.viewport3d`)** run in Rust on Windows, Linux and macOS. Skeleton views read the latest solved pose through `PosePool`; IMU views read native tracker data. Bone transforms do not enter QuickJS.
    - **Overview & Settings State** crosses to TSX as subscriber-relative deltas, with upserts and removals keyed by tracker or dongle ID. Unchanged snapshots emit no delta; subscribers still check for changes.
-   - **2D Diagnostics** currently sample the low-rate TSX overview when the Tracker/Dongle detail pages are active. This stream is not raw IMU capture; distinct raw sources remain open.
+   - **2D Diagnostics** stream source-timestamped Raw Rotation, Adjusted Rotation, Raw Acceleration, and Linear Acceleration IMU samples decimated at the native boundary, plus display-density receiver RSSI/loss/gap series (`sampleVisibleSeries`) backed by full retained history.
 3. **Native TSX Presentation**: NSH signals and retained views preserve the separation between screen composition and Rust domain state. Shared components use the semantic tokens in `theme.json`.
 4. **Headless Host**: The `slimevr-server` binary in `slimevr-host` runs without NSH, QuickJS or `wgpu`. It accepts `--config-dir`, `--udp-port` and `--no-ipc`; enable Cargo features `hid,serial` for USB HID and serial. `ReplayJournal` and `ReplayRunner` are engine library APIs, not CLI commands.
 
@@ -71,7 +71,7 @@ slimevr-rust/
    - Mounted previews check for visual changes about every 33 ms, with direct redraw requests for interactions. The desktop unmounts previews when the window is hidden or minimized. Debug fast mode changes overview cadence, not viewport cadence.
 4. **UI & External Bridge Clocks**:
    - TSX overview deltas use a 10 Hz normal cadence, plus immediate polls for selected transitions such as command refresh. Fast mode requests 90 Hz host projection, with periodic NSH polling on a 16 ms timer per listener. Background mode gates bridge checks to 1 Hz, though the NSH timer wakes every 250 ms.
-   - OSC/VMC use a topology subscription with lag resync and read the latest solved pose. `SlimeVRRpc` uses Unix/Winsock `AF_UNIX` and a little-endian `u32` total length up to 256 KiB. The WebSocket on `:21110` sends periodic data feeds; `SlimeVRRpc` handles driver sessions.
+   - OSC/VMC use a topology subscription with lag resync and read the latest solved pose. `SlimeVRRpc` uses Unix/Winsock `AF_UNIX` and a little-endian `u32` total length up to 256 KiB. The WebSocket on `:21110` sends periodic data feeds; `SlimeVRRpc` handles driver sessions. See [SOLARXR_RPC.md](SOLARXR_RPC.md) for the wire contract.
    - The seekable BVH recorder queues solved frames in order rather than polling the latest pose. It patches the frame count and mean interval on close.
 
 ### 3.2 3D Rendering and Platform Presentation
@@ -80,13 +80,13 @@ slimevr-rust/
   - `threers` `v0.1.2` requires `rust-version = "1.99"`, `wgpu 30` with vendored patches, and owns its own `CommandEncoder` submission, conflicting with NSH's `wgpu = "29"` (`rust-version = "1.97"`).
   - Furthermore, in NSH `v0.8.0`, `nsh-gpu` (`MountItem::GpuView`) only renders on Linux (readback to `GdkMemoryTexture`); Windows D3D12, macOS IOSurface, and Android backends remain unimplemented.
 - **Unified Native Component (`"slimevr.viewport3d"`)**:
-  - **Windows (Tier 1)**: Offscreen `wgpu` renders into shared DXGI textures on the DX12 path, with readback when sharing is unavailable. Direct2D presents without a child `HWND`, so popovers and dialogs can overlay the viewport.
+  - **Windows (Tier 1)**: Offscreen `wgpu` renders into shared DXGI textures on the DX12 path synchronized by dual `render_ready`/`present_release` fences (`DxgiRingSync`), with readback when sharing is unavailable. Direct2D presents without a child `HWND`, so popovers and dialogs can overlay the viewport.
   - **Linux (Tier 1)**: GTK4 `NativeComponent` presents `GdkMemoryTexture` from offscreen `wgpu`. Device initialization is asynchronous; each rendered frame is read back synchronously and moved into a GTK texture using a bounded three-buffer CPU pool.
-  - **macOS (compile-verified)**: An AppKit `NSView` draws from an `NSBitmapImageRep` after offscreen `wgpu` readback. Native runtime and packaging remain unverified.
+  - **macOS (Apple silicon verified)**: An AppKit `NSView` draws from an `NSBitmapImageRep` after offscreen `wgpu` readback; builds, tests, ad hoc packaging, and on-screen checks pass on Apple silicon (signing/notarization and gesture polish is pending).
   - **Android (planned)**: A same-process `ForegroundService` will own `RunningServer`, USB permissions and Wi-Fi/CPU wake locks. The planned viewport mounts a `TextureView`, with a `Bitmap` fallback.
-- GPU initialization starts on the first preview request, which can occur during desktop startup. After the last renderer drops, the pool holds the shared device, pipelines and assets for a three-second reuse window. Driver memory reclamation has no fixed deadline. Resource budget and open work
+- GPU initialization starts on the first preview request, which can occur during desktop startup. After the last renderer drops, the pool holds the shared device, pipelines and assets for a three-second reuse window. Driver memory reclamation has no fixed deadline.
 
 ### 3.3 Localization & Persistence Compatibility
 - **Fluent `.ftl` in Rust**: `ext/slimevr-native` embeds `fluent-bundle` + `unic-langid` over upstream `gui/app/public/i18n/*/translation.ftl` (25+ locales + optional `override.ftl`), returning structured `UiLocaleSpan[]` so plural rules, selectors, `.label`/`.placeholder` attributes, and `<docs>`/`<discord>` rich links work identically without duplicating FTL parsers in QuickJS.
-- **Persistence**: The app writes versioned split JSON and supports explicit import of classic `vrconfig.yml` (`modelVersion >= 14`) and v22 directories. Writes use per-document atomic replacement, with `500 ms` debounce and a `2 s` max dirty window. Imported fields can diverge between disk and the running engine; see configuration gaps.
+- **Persistence**: The app writes versioned split JSON and supports explicit atomic import of classic `vrconfig.yml` (`modelVersion >= 14`) and v22 directories into both the running engine and disk store with rollback on failure. Writes coalesce adjacent same-profile snapshots in `SaveQueue` and use per-document atomic replacement with `500 ms` debounce and a `2 s` max dirty window.
 - **AutoBone**: Neither implementation has a working optimizer.
