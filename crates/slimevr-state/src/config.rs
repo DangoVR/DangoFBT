@@ -41,6 +41,12 @@ enum ConfigFailure {
 }
 
 impl ConfigError {
+    /// Returns the configuration file path associated with this failure, if known.
+    #[must_use]
+    pub fn path(&self) -> Option<&Path> {
+        self.path.as_deref()
+    }
+
     fn schema(message: &'static str) -> Self {
         Self {
             path: None,

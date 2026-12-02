@@ -727,22 +727,35 @@ pub fn export_log_bundle(
     let wanted_source = source_filter
         .map(str::trim)
         .filter(|s| !s.is_empty() && *s != "all");
-    if wanted_source.is_none() || wanted_source == Some("slimevr_server") {
-        let live = server_logs.snapshot();
-        if !live.is_empty() {
-            out.push_str("=== slimevr_server :: live ===\n");
-            for entry in live {
-                if min_level.is_some_and(|min| entry.level < min) {
-                    continue;
-                }
-                out.push_str(&format!(
-                    "{} [{}] ({}) {}\n",
-                    entry.timestamp,
-                    entry.level.tag(),
-                    entry.source,
-                    entry.message
-                ));
+    let live: Vec<LogEntry> = server_logs
+        .snapshot()
+        .into_iter()
+        .filter(|entry| {
+            if min_level.is_some_and(|min| entry.level < min) {
+                return false;
             }
+            let Some(wanted) = wanted_source else {
+                return true;
+            };
+            let origin = match entry.source.as_ref() {
+                "bindings_provider" => "bindings_provider",
+                "openvr_driver" => "openvr_driver",
+                _ => "slimevr_server",
+            };
+            origin == wanted
+        })
+        .collect();
+    if !live.is_empty() {
+        let live_label = wanted_source.unwrap_or("slimevr_server");
+        out.push_str(&format!("=== {live_label} :: live ===\n"));
+        for entry in live {
+            out.push_str(&format!(
+                "{} [{}] ({}) {}\n",
+                entry.timestamp,
+                entry.level.tag(),
+                entry.source,
+                entry.message
+            ));
         }
     }
 

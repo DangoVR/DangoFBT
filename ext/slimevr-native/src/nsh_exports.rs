@@ -208,6 +208,7 @@ fn decimate_imu_samples(raw: &[TelemetrySample], min_interval_ms: f64) -> Vec<Js
 }
 
 /// Fluent `.ftl` localization catalog evaluated in Rust over `assets/i18n/`.
+#[derive(Debug)]
 #[module]
 pub struct NativeI18n;
 
@@ -1969,6 +1970,15 @@ pub struct SlimeEngineSession {
     presenter: ViewportPresenter,
 }
 
+impl std::fmt::Debug for SlimeEngineSession {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SlimeEngineSession")
+            .field("startup_error", &self.startup_error)
+            .field("window_visible", &self.window_visible)
+            .finish_non_exhaustive()
+    }
+}
+
 #[class]
 impl SlimeEngineSession {
     /// Starts the shared server if needed and attaches this session to it.
@@ -2565,11 +2575,16 @@ impl SlimeEngineSession {
             .logs()
             .into_iter()
             .map(|entry| {
+                let origin = match entry.source.as_ref() {
+                    "bindings_provider" => "bindings_provider",
+                    "openvr_driver" => "openvr_driver",
+                    _ => "slimevr_server",
+                };
                 wire_object([
                     ("id", entry.id.to_string().into()),
                     ("timestamp", entry.timestamp.as_ref().into()),
                     ("source", entry.source.as_ref().into()),
-                    ("origin", "slimevr_server".into()),
+                    ("origin", origin.into()),
                     ("level", entry.level.as_str().into()),
                     ("message", entry.message.as_ref().into()),
                 ])

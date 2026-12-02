@@ -22,6 +22,46 @@ pub fn preview_target_spec(width: f32, height: f32, dpi_scale: f32) -> Option<Vi
     ViewportMemoryBudget::default().target_spec(width, height, dpi_scale)
 }
 
+/// Latest IMU sensor orientation, linear acceleration, and optional magnetometer reading
+/// for the native 3D IMU preview widget.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ImuSample {
+    pub rotation_xyzw: [f32; 4],
+    pub accel_mps2: [f32; 3],
+    pub mag_ut: Option<[f32; 3]>,
+}
+
+impl ImuSample {
+    /// Returns `true` when `other` is visually indistinguishable from `self` on screen,
+    /// avoiding redundant GPU/CPU repaints for sub-pixel sensor noise.
+    #[must_use]
+    pub fn visually_matches(self, other: Self) -> bool {
+        let qdot = self.rotation_xyzw[0] * other.rotation_xyzw[0]
+            + self.rotation_xyzw[1] * other.rotation_xyzw[1]
+            + self.rotation_xyzw[2] * other.rotation_xyzw[2]
+            + self.rotation_xyzw[3] * other.rotation_xyzw[3];
+        if qdot.abs() < 0.999_999_5 {
+            return false;
+        }
+        let da0 = self.accel_mps2[0] - other.accel_mps2[0];
+        let da1 = self.accel_mps2[1] - other.accel_mps2[1];
+        let da2 = self.accel_mps2[2] - other.accel_mps2[2];
+        if da0 * da0 + da1 * da1 + da2 * da2 > 4e-4 {
+            return false;
+        }
+        match (self.mag_ut, other.mag_ut) {
+            (None, None) => true,
+            (Some(a), Some(b)) => {
+                let dm0 = a[0] - b[0];
+                let dm1 = a[1] - b[1];
+                let dm2 = a[2] - b[2];
+                dm0 * dm0 + dm1 * dm1 + dm2 * dm2 <= 0.04
+            }
+            _ => false,
+        }
+    }
+}
+
 /// Identifies the surface epoch within one presenter; async work carries this value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Generation(u64);

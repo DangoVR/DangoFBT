@@ -12,6 +12,16 @@ license = "MIT OR Apache-2.0"
 
 [workspace]
 
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+unreachable_pub = "warn"
+missing_debug_implementations = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+allow_attributes_without_reason = "warn"
+undocumented_unsafe_blocks = "warn"
+
 [dependencies]
 slimevr-domain = { path = "../../crates/slimevr-domain" }
 slimevr-protocol = { path = "../../crates/slimevr-protocol" }

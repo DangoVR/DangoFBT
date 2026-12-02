@@ -5,9 +5,17 @@
 //! on SteamVR quit, shutdown, or feature disable, and keeps companion health separate from
 //! `driverBindings`.
 
+use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, RwLock};
+use std::thread;
+
+use crate::server_logs::{LogLevel, ServerLogBuffer};
+
+const LOG_SOURCE: &str = "bindings_provider";
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 /// Executable basename of the standalone bindings provider binary.
 #[cfg(windows)]
@@ -68,6 +76,8 @@ pub struct BindingsProviderSupervisor {
     resources_dir: PathBuf,
     child: Option<Child>,
     health: Arc<RwLock<BindingsProviderHealth>>,
+    logs: Option<Arc<ServerLogBuffer>>,
+    missing_logged: bool,
 }
 
 impl BindingsProviderSupervisor {
@@ -79,12 +89,27 @@ impl BindingsProviderSupervisor {
         resources_dir: PathBuf,
         health: Arc<RwLock<BindingsProviderHealth>>,
     ) -> Self {
+        Self::with_logs(binary_path, ipc_path, resources_dir, health, None)
+    }
+
+    /// Creates a new supervisor that also streams companion stdout/stderr and lifecycle events
+    /// into `logs` under source `"bindings_provider"`.
+    #[must_use]
+    pub fn with_logs(
+        binary_path: Option<PathBuf>,
+        ipc_path: Option<PathBuf>,
+        resources_dir: PathBuf,
+        health: Arc<RwLock<BindingsProviderHealth>>,
+        logs: Option<Arc<ServerLogBuffer>>,
+    ) -> Self {
         Self {
             binary_path,
             ipc_path,
             resources_dir,
             child: None,
             health,
+            logs,
+            missing_logged: false,
         }
     }
 
@@ -115,22 +140,53 @@ impl BindingsProviderSupervisor {
         }
 
         let Some(bin) = self.binary_path.as_deref().filter(|p| p.is_file()) else {
+            if !self.missing_logged {
+                self.missing_logged = true;
+                self.log(
+                    LogLevel::Warn,
+                    format!("Bindings provider binary not found ({BINDINGS_PROVIDER_BIN_NAME})"),
+                );
+            }
             self.update_state(BindingsProviderState::BinaryMissing, None);
             return;
         };
+        self.missing_logged = false;
 
         match spawn_companion(bin, ipc_path, &self.resources_dir) {
-            Ok(child) => {
+            Ok(mut child) => {
                 let pid = child.id();
+                if let Some(logs) = &self.logs {
+                    if let Some(stdout) = child.stdout.take() {
+                        spawn_log_reader(
+                            "slimevr-bp-stdout",
+                            stdout,
+                            LogLevel::Info,
+                            Arc::clone(logs),
+                        );
+                    }
+                    if let Some(stderr) = child.stderr.take() {
+                        spawn_log_reader(
+                            "slimevr-bp-stderr",
+                            stderr,
+                            LogLevel::Error,
+                            Arc::clone(logs),
+                        );
+                    }
+                }
                 self.child = Some(child);
                 if let Ok(mut guard) = self.health.write() {
                     guard.state = BindingsProviderState::Running { pid };
                     guard.launch_count = guard.launch_count.saturating_add(1);
                     guard.last_error = None;
                 }
+                self.log(
+                    LogLevel::Info,
+                    format!("Bindings provider started (pid={pid})"),
+                );
             }
             Err(err) => {
                 let reason = format!("failed to launch bindings provider: {err}");
+                self.log(LogLevel::Error, reason.clone());
                 self.update_state(
                     BindingsProviderState::Failed {
                         reason: reason.clone(),
@@ -160,8 +216,11 @@ impl BindingsProviderSupervisor {
         match child.try_wait() {
             Ok(Some(status)) => {
                 self.child = None;
-                if !status.success() {
+                if status.success() {
+                    self.log(LogLevel::Info, "Bindings provider exited normally");
+                } else {
                     let reason = format!("bindings provider exited with {status}");
+                    self.log(LogLevel::Warn, reason.clone());
                     self.update_state(
                         BindingsProviderState::Failed {
                             reason: reason.clone(),
@@ -174,6 +233,7 @@ impl BindingsProviderSupervisor {
             Err(err) => {
                 self.child = None;
                 let reason = format!("failed to poll bindings provider: {err}");
+                self.log(LogLevel::Warn, reason.clone());
                 self.update_state(
                     BindingsProviderState::Failed {
                         reason: reason.clone(),
@@ -186,8 +246,19 @@ impl BindingsProviderSupervisor {
 
     fn stop_child(&mut self) {
         if let Some(mut child) = self.child.take() {
+            let pid = child.id();
             let _ = child.kill();
             let _ = child.wait();
+            self.log(
+                LogLevel::Info,
+                format!("Stopped bindings provider (pid={pid})"),
+            );
+        }
+    }
+
+    fn log(&self, level: LogLevel, message: impl Into<Box<str>>) {
+        if let Some(logs) = &self.logs {
+            logs.push(level, LOG_SOURCE, message);
         }
     }
 
@@ -208,15 +279,58 @@ impl Drop for BindingsProviderSupervisor {
 }
 
 fn spawn_companion(bin: &Path, ipc_path: &Path, resources_dir: &Path) -> std::io::Result<Child> {
-    Command::new(bin)
-        .arg("--ipc-path")
+    let mut cmd = Command::new(bin);
+    cmd.arg("--ipc-path")
         .arg(ipc_path)
         .arg("--resources-dir")
         .arg(resources_dir)
         .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd.spawn()
+}
+
+fn spawn_log_reader<R: Read + Send + 'static>(
+    name: &'static str,
+    reader: R,
+    default_level: LogLevel,
+    logs: Arc<ServerLogBuffer>,
+) {
+    let _ = thread::Builder::new()
+        .name(name.into())
+        .spawn(move || forward_log_stream(reader, default_level, &logs));
+}
+
+fn forward_log_stream<R: Read>(reader: R, default_level: LogLevel, logs: &ServerLogBuffer) {
+    for line in BufReader::new(reader).lines().map_while(Result::ok) {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let (level, message) = parse_companion_log_line(trimmed, default_level);
+        logs.push(level, LOG_SOURCE, message);
+    }
+}
+
+fn parse_companion_log_line(line: &str, default_level: LogLevel) -> (LogLevel, &str) {
+    for (prefix, level) in [
+        ("[TRACE]", LogLevel::Trace),
+        ("[DEBUG]", LogLevel::Debug),
+        ("[INFO]", LogLevel::Info),
+        ("[WARN]", LogLevel::Warn),
+        ("[WARNING]", LogLevel::Warn),
+        ("[ERROR]", LogLevel::Error),
+    ] {
+        if let Some(rest) = line.strip_prefix(prefix) {
+            return (level, rest.trim());
+        }
+    }
+    (default_level, line)
 }
 
 #[cfg(test)]
@@ -311,5 +425,32 @@ mod tests {
         assert_eq!(sup.health().state, BindingsProviderState::Disabled);
 
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn companion_log_stream_parses_prefixes_and_pushes_under_bindings_provider_source() {
+        let logs = ServerLogBuffer::with_capacity(16);
+        let stdout_data = b"[INFO] OpenVR connected\nplain stdout line\n\n";
+        let stderr_data = b"[WARN] IPC retry pending\n[ERROR] fatal error\nplain stderr line\n";
+        forward_log_stream(&stdout_data[..], LogLevel::Info, &logs);
+        forward_log_stream(&stderr_data[..], LogLevel::Error, &logs);
+
+        let entries = logs.snapshot();
+        assert_eq!(entries.len(), 5);
+        assert!(
+            entries
+                .iter()
+                .all(|e| e.source.as_ref() == "bindings_provider")
+        );
+        assert_eq!(entries[0].level, LogLevel::Info);
+        assert_eq!(entries[0].message.as_ref(), "OpenVR connected");
+        assert_eq!(entries[1].level, LogLevel::Info);
+        assert_eq!(entries[1].message.as_ref(), "plain stdout line");
+        assert_eq!(entries[2].level, LogLevel::Warn);
+        assert_eq!(entries[2].message.as_ref(), "IPC retry pending");
+        assert_eq!(entries[3].level, LogLevel::Error);
+        assert_eq!(entries[3].message.as_ref(), "fatal error");
+        assert_eq!(entries[4].level, LogLevel::Error);
+        assert_eq!(entries[4].message.as_ref(), "plain stderr line");
     }
 }

@@ -230,6 +230,32 @@ pub enum WorldInput {
     AsyncCompleted(AsyncOutcome),
 }
 
+/// Typed failure category reported when an off-thread profile I/O operation fails.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProfileIoFailure {
+    /// Underlying filesystem or persistence error.
+    DiskIo,
+    /// The target profile already exists on disk.
+    AlreadyExists,
+    /// The target profile could not be found on disk.
+    NotFound,
+    /// The configuration document failed schema or syntax validation.
+    InvalidDocument,
+}
+
+impl ProfileIoFailure {
+    /// Returns a concise stable message suitable for command error replies.
+    #[must_use]
+    pub const fn as_message(self) -> &'static str {
+        match self {
+            Self::DiskIo => "profile edit could not be completed on disk",
+            Self::AlreadyExists => "profile already exists on disk",
+            Self::NotFound => "profile not found on disk",
+            Self::InvalidDocument => "profile document could not be parsed or validated",
+        }
+    }
+}
+
 /// Completions from work performed off the tracking thread.
 #[derive(Debug, Clone)]
 pub enum AsyncOutcome {
@@ -239,7 +265,7 @@ pub enum AsyncOutcome {
     },
     ProfileEdited {
         ticket_id: NonZeroU64,
-        ok: bool,
+        result: Result<(), ProfileIoFailure>,
     },
     AutoBoneFinished {
         job: JobId,

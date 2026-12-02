@@ -1,6 +1,8 @@
+#![cfg_attr(windows, windows_subsystem = "windows")]
 //! Standalone SteamVR Input bindings provider binary for SlimeVR-Rust.
 
 use std::env;
+use std::io::{self, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::thread;
@@ -9,6 +11,24 @@ use slimevr_bindings_provider::{
     APP_KEY, BindingsRunner, OpenVrBackend, POLL_INTERVAL, StepOutcome, ipc::IpcClient,
     materialize_resources, openvr::DynamicOpenVr,
 };
+
+fn log_info(msg: &str) {
+    let mut out = io::stdout().lock();
+    let _ = writeln!(out, "[INFO] {msg}");
+    let _ = out.flush();
+}
+
+fn log_warn(msg: &str) {
+    let mut err = io::stderr().lock();
+    let _ = writeln!(err, "[WARN] {msg}");
+    let _ = err.flush();
+}
+
+fn log_error(msg: &str) {
+    let mut err = io::stderr().lock();
+    let _ = writeln!(err, "[ERROR] {msg}");
+    let _ = err.flush();
+}
 
 struct CliArgs {
     ipc_path: PathBuf,
@@ -76,15 +96,21 @@ fn main() -> ExitCode {
     let args = match parse_args() {
         Ok(args) => args,
         Err(err) => {
-            eprintln!("slimevr-bindings-provider: {err}");
+            log_error(&err);
             return ExitCode::from(2);
         }
     };
 
+    log_info(&format!(
+        "Starting bindings provider (app_key={APP_KEY}, ipc={}, resources={})",
+        args.ipc_path.display(),
+        args.resources_dir.display()
+    ));
+
     let manifest_path = match materialize_resources(&args.resources_dir) {
         Ok(path) => path,
         Err(err) => {
-            eprintln!("slimevr-bindings-provider: failed to materialize resources: {err}");
+            log_error(&format!("Failed to materialize resources: {err}"));
             return ExitCode::from(1);
         }
     };
@@ -92,28 +118,47 @@ fn main() -> ExitCode {
     let mut backend = match DynamicOpenVr::connect(args.openvr_lib.as_deref()) {
         Ok(backend) => backend,
         Err(err) => {
-            eprintln!("slimevr-bindings-provider: {err}");
+            log_error(&err);
             return ExitCode::from(1);
         }
     };
 
     if let Err(err) = backend.set_action_manifest_path(&manifest_path) {
-        eprintln!("slimevr-bindings-provider: {err}");
+        log_error(&err);
         return ExitCode::from(1);
     }
     if let Err(err) = backend.resolve_handles() {
-        eprintln!("slimevr-bindings-provider: {err}");
+        log_error(&err);
         return ExitCode::from(1);
     }
+    log_info(&format!(
+        "OpenVR connected and action manifest loaded ({})",
+        manifest_path.display()
+    ));
 
-    let transport = match IpcClient::connect(&args.ipc_path) {
-        Ok(client) => client,
-        Err(_) => IpcClient::disconnected(&args.ipc_path),
+    let (transport, initially_connected) = match IpcClient::connect(&args.ipc_path) {
+        Ok(client) => {
+            log_info(&format!(
+                "Connected to SlimeVRRpc IPC ({})",
+                args.ipc_path.display()
+            ));
+            (client, true)
+        }
+        Err(err) => {
+            log_warn(&format!(
+                "IPC not yet connected ({err}); will retry during polling"
+            ));
+            (IpcClient::disconnected(&args.ipc_path), false)
+        }
     };
     let mut runner = BindingsRunner::new(backend, transport);
+    if !initially_connected {
+        runner.mark_disconnected();
+    }
 
     loop {
         if runner.step() == StepOutcome::Quit {
+            log_info("Received OpenVR Quit event; exiting");
             break;
         }
         thread::sleep(POLL_INTERVAL);

@@ -20,7 +20,8 @@ use slimevr_engine::{
     Admission, AdmissionRing, AsyncOutcome, BridgeTopologyLog, CalibrationStatusSnapshot,
     ChecklistSnapshot, EngineEffect, EngineSink, HostChecklistFacts, ImportedConfigPayload,
     OverviewCadence, OverviewCoalescer, OverviewDelta, PosePool, PoseReader, ProfileCatalog,
-    ProfileEditOp, SealedAdvance, TopologyCursor, TopologyRead, TrackingCore, WorldInput,
+    ProfileEditOp, ProfileIoFailure, SealedAdvance, TopologyCursor, TopologyRead, TrackingCore,
+    WorldInput,
 };
 use slimevr_protocol::osc::vrchat;
 use slimevr_protocol::vmc::VrmOffsets;
@@ -2725,6 +2726,41 @@ impl Drop for SaverExit {
     }
 }
 
+fn format_config_error(err: &slimevr_state::ConfigError) -> String {
+    use std::error::Error as _;
+    let mut detail = err.to_string();
+    if let Some(source) = err.source() {
+        let source_text = source.to_string();
+        if !detail.contains(&source_text) {
+            detail.push_str(": ");
+            detail.push_str(&source_text);
+        }
+    }
+    if let Some(path) = err.path() {
+        let path_str = path.display().to_string();
+        if !detail.contains(&path_str) {
+            detail = format!("{path_str}: {detail}");
+        }
+    }
+    detail
+}
+
+fn classify_profile_io_error(err: &slimevr_state::ConfigError) -> ProfileIoFailure {
+    use std::error::Error as _;
+    if let Some(io_err) = err.source().and_then(|s| s.downcast_ref::<io::Error>()) {
+        return match io_err.kind() {
+            io::ErrorKind::AlreadyExists => ProfileIoFailure::AlreadyExists,
+            io::ErrorKind::NotFound => ProfileIoFailure::NotFound,
+            _ => ProfileIoFailure::DiskIo,
+        };
+    }
+    if err.source().is_some() {
+        ProfileIoFailure::InvalidDocument
+    } else {
+        ProfileIoFailure::DiskIo
+    }
+}
+
 fn run_saver(store: ConfigStore, jobs: Receiver<SaveJob>, control: Arc<Control>) -> HostResult<()> {
     let _exit = SaverExit(Arc::clone(&control));
     let mut error = None;
@@ -2757,9 +2793,13 @@ fn run_saver(store: ConfigStore, jobs: Receiver<SaveJob>, control: Arc<Control>)
                 let result = store.save(&snapshot);
                 let ok = result.is_ok();
                 if let Err(failure) = result {
-                    control
-                        .logs()
-                        .error("config", format!("Failed to save configuration: {failure}"));
+                    control.logs().error(
+                        "config",
+                        format!(
+                            "Failed to save configuration: {}",
+                            format_config_error(&failure)
+                        ),
+                    );
                     error.get_or_insert(failure);
                 }
                 AsyncOutcome::ConfigSaved {
@@ -2846,23 +2886,28 @@ fn run_saver(store: ConfigStore, jobs: Receiver<SaveJob>, control: Arc<Control>)
                         ),
                     ),
                 };
-                match &result {
+                let io_result = match &result {
                     Ok(()) => {
                         control
                             .logs()
                             .info("config", format!("{past_action} {kind} profile '{name}'"));
+                        Ok(())
                     }
                     Err(err) => {
                         control.logs().warn(
                             "config",
-                            format!("Failed to {action} {kind} profile '{name}': {err}"),
+                            format!(
+                                "Failed to {action} {kind} profile '{name}': {}",
+                                format_config_error(err)
+                            ),
                         );
+                        Err(classify_profile_io_error(err))
                     }
-                }
+                };
                 let _ = control.admit(
                     WorldInput::AsyncCompleted(AsyncOutcome::ProfileEdited {
                         ticket_id,
-                        ok: result.is_ok(),
+                        result: io_result,
                     }),
                     true,
                 );
@@ -2922,11 +2967,12 @@ fn run_host_checklist_observer(
     let mut cached_steamvr = crate::steamvr_status::SteamVrDriversReport::default();
     let mut steamvr_queried_this_session = false;
     let mut conflict_warned = false;
-    let mut bindings_supervisor = crate::bindings_provider::BindingsProviderSupervisor::new(
+    let mut bindings_supervisor = crate::bindings_provider::BindingsProviderSupervisor::with_logs(
         crate::bindings_provider::discover_bindings_provider_binary(),
         ipc_path,
         resources_dir,
         Arc::clone(&engine.inner.bindings_provider_health),
+        Some(Arc::clone(&engine.inner.logs)),
     );
 
     loop {

@@ -8,6 +8,7 @@ pub mod ipc;
 pub mod openvr;
 
 use std::fs;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -202,6 +203,7 @@ impl<B: OpenVrBackend, T: RpcTransport> BindingsRunner<B, T> {
 
         if !self.connected && self.transport.reconnect().is_ok() {
             self.connected = true;
+            log_stdout_info("Reconnected to SlimeVRRpc IPC");
         }
 
         if self.backend.update_action_state().is_err() {
@@ -219,7 +221,8 @@ impl<B: OpenVrBackend, T: RpcTransport> BindingsRunner<B, T> {
                 // Never buffer or replay stale presses across disconnects.
                 continue;
             }
-            if self.dispatch_action(action).is_err() {
+            if let Err(err) = self.dispatch_action(action) {
+                log_stderr_warn(&format!("Failed to dispatch {action:?}: {err}"));
                 self.connected = false;
             }
         }
@@ -232,22 +235,30 @@ impl<B: OpenVrBackend, T: RpcTransport> BindingsRunner<B, T> {
             BindingAction::YawReset => {
                 let tx = self.alloc_tx_id();
                 let bundle = encode_reset_request(Some(tx), ResetType::Yaw, &[], None);
-                self.transport.send_bundle(&bundle)
+                self.transport.send_bundle(&bundle)?;
+                log_stdout_info("Dispatched YawReset");
+                Ok(())
             }
             BindingAction::FullReset => {
                 let tx = self.alloc_tx_id();
                 let bundle = encode_reset_request(Some(tx), ResetType::Full, &[], None);
-                self.transport.send_bundle(&bundle)
+                self.transport.send_bundle(&bundle)?;
+                log_stdout_info("Dispatched FullReset");
+                Ok(())
             }
             BindingAction::MountingCalibration => {
                 let tx = self.alloc_tx_id();
                 let bundle = encode_reset_request(Some(tx), ResetType::Mounting, &[], None);
-                self.transport.send_bundle(&bundle)
+                self.transport.send_bundle(&bundle)?;
+                log_stdout_info("Dispatched MountingCalibration");
+                Ok(())
             }
             BindingAction::FeetMountingCalibration => {
                 let tx = self.alloc_tx_id();
                 let bundle = encode_feet_mounting_reset_request(Some(tx));
-                self.transport.send_bundle(&bundle)
+                self.transport.send_bundle(&bundle)?;
+                log_stdout_info("Dispatched FeetMountingCalibration");
+                Ok(())
             }
             BindingAction::ToggleTracking => self.dispatch_toggle_tracking(),
         }
@@ -282,8 +293,23 @@ impl<B: OpenVrBackend, T: RpcTransport> BindingsRunner<B, T> {
             }
         };
 
+        let next_paused = !current_paused;
         let set_tx = self.alloc_tx_id();
-        let set_bundle = encode_set_pause_tracking_request(Some(set_tx), !current_paused);
-        self.transport.send_bundle(&set_bundle)
+        let set_bundle = encode_set_pause_tracking_request(Some(set_tx), next_paused);
+        self.transport.send_bundle(&set_bundle)?;
+        log_stdout_info(&format!("Dispatched ToggleTracking (paused={next_paused})"));
+        Ok(())
     }
+}
+
+fn log_stdout_info(msg: &str) {
+    let mut out = io::stdout().lock();
+    let _ = writeln!(out, "[INFO] {msg}");
+    let _ = out.flush();
+}
+
+fn log_stderr_warn(msg: &str) {
+    let mut err = io::stderr().lock();
+    let _ = writeln!(err, "[WARN] {msg}");
+    let _ = err.flush();
 }

@@ -40,16 +40,24 @@ impl Change {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ProfileScope {
+    Settings,
+    User,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ProfileMutation {
+    Create,
+    Delete,
+}
+
 #[derive(Debug)]
 enum PendingProfileAction {
-    Create {
-        user: bool,
-        name: Box<str>,
-    },
-    Delete {
-        user: bool,
-        name: Box<str>,
-    },
+    CreateSettings(Box<str>),
+    CreateUser(Box<str>),
+    DeleteSettings(Box<str>),
+    DeleteUser(Box<str>),
     DuplicateSettings {
         name: Box<str>,
         profile: Box<SettingsProfile>,
@@ -81,8 +89,12 @@ pub(super) struct PendingProfileEdit {
 impl PendingProfileEdit {
     fn touches_profile(&self, user: bool, name: &str) -> bool {
         match &self.action {
-            PendingProfileAction::Create { user: u, name: n }
-            | PendingProfileAction::Delete { user: u, name: n } => *u == user && n.as_ref() == name,
+            PendingProfileAction::CreateSettings(n) | PendingProfileAction::DeleteSettings(n) => {
+                !user && n.as_ref() == name
+            }
+            PendingProfileAction::CreateUser(n) | PendingProfileAction::DeleteUser(n) => {
+                user && n.as_ref() == name
+            }
             PendingProfileAction::DuplicateSettings { name: n, .. } => !user && n.as_ref() == name,
             PendingProfileAction::DuplicateUser { name: n, .. } => user && n.as_ref() == name,
             PendingProfileAction::RenameSettings {
@@ -416,9 +428,21 @@ impl World {
                 }
                 Ok(Change::Persistent)
             }
-            Command::CreateProfile { user, name } | Command::DeleteProfile { user, name } => {
-                let create = matches!(command, Command::CreateProfile { .. });
-                self.edit_profile(ticket_id, *user, name, create, sink)
+            Command::CreateProfile { user, name } => {
+                let scope = if *user {
+                    ProfileScope::User
+                } else {
+                    ProfileScope::Settings
+                };
+                self.edit_profile(ticket_id, scope, ProfileMutation::Create, name, sink)
+            }
+            Command::DeleteProfile { user, name } => {
+                let scope = if *user {
+                    ProfileScope::User
+                } else {
+                    ProfileScope::Settings
+                };
+                self.edit_profile(ticket_id, scope, ProfileMutation::Delete, name, sink)
             }
             Command::DuplicateProfile { user, source, name } => {
                 self.duplicate_profile(ticket_id, *user, source, name, sink)
@@ -748,49 +772,53 @@ impl World {
     fn edit_profile(
         &mut self,
         ticket_id: NonZeroU64,
-        user: bool,
+        scope: ProfileScope,
+        mutation: ProfileMutation,
         name: &str,
-        create: bool,
         sink: &mut impl EngineSink,
     ) -> Result<Change, CommandError> {
-        let (active, exists) = if user {
-            (
+        let user = matches!(scope, ProfileScope::User);
+        let (active, exists) = match scope {
+            ProfileScope::User => (
                 &self.global.selected_user_profile,
                 self.user_profiles.contains_key(name),
-            )
-        } else {
-            (
+            ),
+            ProfileScope::Settings => (
                 &self.global.selected_settings_profile,
                 self.settings_profiles.contains_key(name),
-            )
+            ),
         };
         if name == active {
             return Err(CommandError::Precondition("profile is active"));
         }
         self.ensure_profile_idle(user, name)?;
-        if create && exists {
-            return Err(CommandError::Precondition("profile already exists"));
-        }
-        if !create && !exists {
-            return Err(CommandError::NotFound);
+        match mutation {
+            ProfileMutation::Create if exists => {
+                return Err(CommandError::Precondition("profile already exists"));
+            }
+            ProfileMutation::Delete if !exists => {
+                return Err(CommandError::NotFound);
+            }
+            _ => {}
         }
         let owned: Box<str> = name.into();
-        let action = if create {
-            PendingProfileAction::Create {
-                user,
-                name: owned.clone(),
-            }
-        } else {
-            PendingProfileAction::Delete {
-                user,
-                name: owned.clone(),
-            }
-        };
-        let op = match (user, create) {
-            (false, true) => ProfileEditOp::CreateSettings(owned),
-            (true, true) => ProfileEditOp::CreateUser(owned),
-            (false, false) => ProfileEditOp::DeleteSettings(owned),
-            (true, false) => ProfileEditOp::DeleteUser(owned),
+        let (action, op) = match (scope, mutation) {
+            (ProfileScope::Settings, ProfileMutation::Create) => (
+                PendingProfileAction::CreateSettings(owned.clone()),
+                ProfileEditOp::CreateSettings(owned),
+            ),
+            (ProfileScope::User, ProfileMutation::Create) => (
+                PendingProfileAction::CreateUser(owned.clone()),
+                ProfileEditOp::CreateUser(owned),
+            ),
+            (ProfileScope::Settings, ProfileMutation::Delete) => (
+                PendingProfileAction::DeleteSettings(owned.clone()),
+                ProfileEditOp::DeleteSettings(owned),
+            ),
+            (ProfileScope::User, ProfileMutation::Delete) => (
+                PendingProfileAction::DeleteUser(owned.clone()),
+                ProfileEditOp::DeleteUser(owned),
+            ),
         };
         let edit = PendingProfileEdit {
             action,
@@ -943,83 +971,89 @@ impl World {
         Ok(Change::AwaitingProfileIo)
     }
 
-    fn profile_edited(&mut self, ticket_id: NonZeroU64, ok: bool, sink: &mut impl EngineSink) {
+    fn profile_edited(
+        &mut self,
+        ticket_id: NonZeroU64,
+        io_result: Result<(), crate::ProfileIoFailure>,
+        sink: &mut impl EngineSink,
+    ) {
         let Some(edit) = self.profile_edits.remove(&ticket_id) else {
             return;
         };
-        let result = if ok {
-            let mut sync_persistent = false;
-            match edit.action {
-                PendingProfileAction::Create { user: true, name } => {
-                    self.user_profiles
-                        .insert(name.into_string(), UserProfile::default());
-                }
-                PendingProfileAction::Create { user: false, name } => {
-                    self.settings_profiles
-                        .insert(name.into_string(), SettingsProfile::default());
-                }
-                PendingProfileAction::Delete { user: true, name } => {
-                    self.user_profiles.remove(name.as_ref());
-                }
-                PendingProfileAction::Delete { user: false, name } => {
-                    self.settings_profiles.remove(name.as_ref());
-                }
-                PendingProfileAction::DuplicateSettings { name, profile } => {
-                    self.settings_profiles.insert(name.into_string(), *profile);
-                }
-                PendingProfileAction::DuplicateUser { name, profile } => {
-                    self.user_profiles.insert(name.into_string(), *profile);
-                }
-                PendingProfileAction::RenameSettings {
-                    old_name,
-                    new_name,
-                    is_active,
-                } => {
-                    if is_active {
-                        self.global.selected_settings_profile = new_name.into_string();
-                        sync_persistent = true;
-                    } else if let Some(profile) = self.settings_profiles.remove(old_name.as_ref()) {
+        let result = match io_result {
+            Ok(()) => {
+                let mut sync_persistent = false;
+                match edit.action {
+                    PendingProfileAction::CreateUser(name) => {
+                        self.user_profiles
+                            .insert(name.into_string(), UserProfile::default());
+                    }
+                    PendingProfileAction::CreateSettings(name) => {
                         self.settings_profiles
-                            .insert(new_name.into_string(), profile);
+                            .insert(name.into_string(), SettingsProfile::default());
                     }
-                }
-                PendingProfileAction::RenameUser {
-                    old_name,
-                    new_name,
-                    is_active,
-                } => {
-                    if is_active {
-                        self.global.selected_user_profile = new_name.into_string();
-                        sync_persistent = true;
-                    } else if let Some(profile) = self.user_profiles.remove(old_name.as_ref()) {
-                        self.user_profiles.insert(new_name.into_string(), profile);
+                    PendingProfileAction::DeleteUser(name) => {
+                        self.user_profiles.remove(name.as_ref());
                     }
+                    PendingProfileAction::DeleteSettings(name) => {
+                        self.settings_profiles.remove(name.as_ref());
+                    }
+                    PendingProfileAction::DuplicateSettings { name, profile } => {
+                        self.settings_profiles.insert(name.into_string(), *profile);
+                    }
+                    PendingProfileAction::DuplicateUser { name, profile } => {
+                        self.user_profiles.insert(name.into_string(), *profile);
+                    }
+                    PendingProfileAction::RenameSettings {
+                        old_name,
+                        new_name,
+                        is_active,
+                    } => {
+                        if is_active {
+                            self.global.selected_settings_profile = new_name.into_string();
+                            sync_persistent = true;
+                        } else if let Some(profile) =
+                            self.settings_profiles.remove(old_name.as_ref())
+                        {
+                            self.settings_profiles
+                                .insert(new_name.into_string(), profile);
+                        }
+                    }
+                    PendingProfileAction::RenameUser {
+                        old_name,
+                        new_name,
+                        is_active,
+                    } => {
+                        if is_active {
+                            self.global.selected_user_profile = new_name.into_string();
+                            sync_persistent = true;
+                        } else if let Some(profile) = self.user_profiles.remove(old_name.as_ref()) {
+                            self.user_profiles.insert(new_name.into_string(), profile);
+                        }
+                    }
+                    PendingProfileAction::ImportConfig(_) => {}
                 }
-                PendingProfileAction::ImportConfig(_) => {}
+                self.accepted_revision = self.accepted_revision.max(edit.revision);
+                if self.durable_revision >= edit.preceding_save {
+                    self.durable_revision = self.durable_revision.max(edit.revision);
+                }
+                self.changed();
+                if sync_persistent {
+                    sink.on_effect(EngineEffect::PersistentSynced {
+                        snapshot: Box::new(PersistentSnapshot::from_profiles(
+                            self.accepted_revision,
+                            self.global.clone(),
+                            self.settings.clone(),
+                            self.user.clone(),
+                            self.devices.clone(),
+                        )),
+                    });
+                }
+                Ok(CommandReceipt::Applied {
+                    accepted_rev: edit.revision,
+                })
             }
-            self.accepted_revision = self.accepted_revision.max(edit.revision);
-            if self.durable_revision >= edit.preceding_save {
-                self.durable_revision = self.durable_revision.max(edit.revision);
-            }
-            self.changed();
-            if sync_persistent {
-                sink.on_effect(EngineEffect::PersistentSynced {
-                    snapshot: Box::new(PersistentSnapshot::from_profiles(
-                        self.accepted_revision,
-                        self.global.clone(),
-                        self.settings.clone(),
-                        self.user.clone(),
-                        self.devices.clone(),
-                    )),
-                });
-            }
-            Ok(CommandReceipt::Applied {
-                accepted_rev: edit.revision,
-            })
-        } else {
-            Err(CommandError::Precondition(
-                "profile edit could not be completed on disk",
-            ))
+            Err(failure) => Err(CommandError::Precondition(failure.as_message())),
         };
         sink.on_effect(EngineEffect::CommandReply { ticket_id, result });
     }
@@ -1842,8 +1876,8 @@ impl World {
 
     pub(super) fn async_completed(&mut self, outcome: &AsyncOutcome, sink: &mut impl EngineSink) {
         match outcome {
-            AsyncOutcome::ProfileEdited { ticket_id, ok } => {
-                self.profile_edited(*ticket_id, *ok, sink)
+            AsyncOutcome::ProfileEdited { ticket_id, result } => {
+                self.profile_edited(*ticket_id, *result, sink)
             }
             AsyncOutcome::ConfigSaved {
                 durable_revision,
@@ -2000,7 +2034,7 @@ mod tests {
         world.async_completed(
             &AsyncOutcome::ProfileEdited {
                 ticket_id: t1,
-                ok: true,
+                result: Ok(()),
             },
             &mut out,
         );
@@ -2025,7 +2059,7 @@ mod tests {
         world.async_completed(
             &AsyncOutcome::ProfileEdited {
                 ticket_id: t2,
-                ok: true,
+                result: Ok(()),
             },
             &mut out,
         );
@@ -2049,7 +2083,7 @@ mod tests {
         world.async_completed(
             &AsyncOutcome::ProfileEdited {
                 ticket_id: t3,
-                ok: true,
+                result: Ok(()),
             },
             &mut out,
         );
@@ -2073,7 +2107,7 @@ mod tests {
         world.async_completed(
             &AsyncOutcome::ProfileEdited {
                 ticket_id: t4,
-                ok: true,
+                result: Ok(()),
             },
             &mut out,
         );
@@ -2279,7 +2313,7 @@ mod tests {
         world.async_completed(
             &AsyncOutcome::ProfileEdited {
                 ticket_id: t1,
-                ok: true,
+                result: Ok(()),
             },
             &mut out,
         );
@@ -2310,7 +2344,7 @@ mod tests {
         world.async_completed(
             &AsyncOutcome::ProfileEdited {
                 ticket_id: t2,
-                ok: true,
+                result: Ok(()),
             },
             &mut out,
         );
@@ -2342,7 +2376,7 @@ mod tests {
         world.async_completed(
             &AsyncOutcome::ProfileEdited {
                 ticket_id: t3,
-                ok: true,
+                result: Ok(()),
             },
             &mut out,
         );
