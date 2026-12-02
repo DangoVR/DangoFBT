@@ -86,6 +86,7 @@ export interface DesktopIntegrationOptions {
   getWindow: () => WindowRef | null;
   minimizeToTray: () => boolean;
   trayBehaviorConfigured?: () => boolean;
+  closeBehavior?: () => "ask" | "minimize" | "quit";
   onChooseMinimizeToTray?: (minimizeToTray: boolean) => void;
   connectedTrackersWarning: () => boolean;
   shortcuts: () => readonly Shortcut[];
@@ -222,7 +223,13 @@ export function setupDesktopIntegrations(options: DesktopIntegrationOptions): De
     }
   }
 
-  async function promptFirstCloseChoice() {
+  function effectiveCloseBehavior(): "ask" | "minimize" | "quit" {
+    if (options.closeBehavior) return options.closeBehavior();
+    if (options.trayBehaviorConfigured && !options.trayBehaviorConfigured()) return "ask";
+    return options.minimizeToTray() ? "minimize" : "quit";
+  }
+
+  async function promptCloseChoice() {
     if (promptOpen || quitting) return;
     promptOpen = true;
     showMainWindow();
@@ -238,10 +245,8 @@ export function setupDesktopIntegrations(options: DesktopIntegrationOptions): De
         closeOnEscape: true,
       });
       if (choice.action === "minimize") {
-        options.onChooseMinimizeToTray?.(true);
         hideMainWindow();
       } else if (choice.action === "quit") {
-        options.onChooseMinimizeToTray?.(false);
         promptOpen = false;
         await confirmQuit(false);
         return;
@@ -253,11 +258,12 @@ export function setupDesktopIntegrations(options: DesktopIntegrationOptions): De
 
   function handleWindowCloseRequest() {
     if (!isDesktopAvailable) return;
-    if (options.trayBehaviorConfigured && !options.trayBehaviorConfigured()) {
-      void promptFirstCloseChoice();
+    const behavior = effectiveCloseBehavior();
+    if (behavior === "ask") {
+      void promptCloseChoice();
       return;
     }
-    if (options.minimizeToTray()) {
+    if (behavior === "minimize") {
       hideMainWindow();
       return;
     }
@@ -317,7 +323,7 @@ export function setupDesktopIntegrations(options: DesktopIntegrationOptions): De
     // Always register the desktop tray icon (matching upstream Electron), while
     // `minimizeToTray` governs whether closing the window hides to tray vs quits.
     effect(() => {
-      const minimizeToTray = options.minimizeToTray();
+      const minimizeToTray = effectiveCloseBehavior() === "minimize";
       const paused = store.trackingPaused();
       // Read locale reactively so tray menu labels refresh immediately on locale switch.
       store.locale();

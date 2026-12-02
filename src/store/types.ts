@@ -263,7 +263,7 @@ export interface SlimeNativeBridge {
 export const SETTINGS_SECTIONS = [
   "tracking", "trackers", "resets", "stay-aligned", "profiles", "appearance", "behavior", "home",
   "checklist", "keybinds", "routing", "driver", "osc/vrchat", "osc/vmc", "serial", "logs", "firmware-tool",
-  "vrc-warnings", "advanced",
+  "vrc-warnings", "advanced", "about",
 ] as const;
 export type SettingsRoute = `/settings/${typeof SETTINGS_SECTIONS[number]}`;
 

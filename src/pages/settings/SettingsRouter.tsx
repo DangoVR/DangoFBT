@@ -1,7 +1,7 @@
 import { Scroll, Text, type JSX } from "nsh";
 import { SETTINGS_SECTIONS, type AppRouter, type EngineStore, type SettingsRoute } from "../../store";
 import { AppearanceSettings, BehaviorSettings, ChecklistSettings, HomeSettings, KeybindSettings, ProfilesSettings } from "./AppAndProfilesSettings";
-import { AdvancedSettings, LogsSettings } from "./DiagnosticsSettings";
+import { AboutSettings, AdvancedSettings, LogsSettings, type AppBuildInfo } from "./DiagnosticsSettings";
 import { DriverSettings, RoutingSettings, VmcSettings, VrchatOscSettings, VrcWarningsSettings } from "./IntegrationsSettings";
 import { SettingsLayout } from "./SettingsLayout";
 import { ResetsSettings, TrackersSettings, TrackingSettings } from "./TrackingAndResetsSettings";
@@ -13,6 +13,7 @@ export interface SettingsRouterProps {
   store: EngineStore;
   settings?: SettingsBackend;
   onPreviewResetSound?: () => void;
+  buildInfo?: AppBuildInfo;
   stayAlignedSlot?: () => JSX.Element;
   firmwareToolSlot?: () => JSX.Element;
 }
@@ -39,6 +40,7 @@ function page(section: Section, props: SettingsRouterProps) {
     case "advanced": return <AdvancedSettings store={props.store} settings={props.settings} />;
     case "serial": return <SerialSettings store={props.store} settings={props.settings} />;
     case "logs": return <LogsSettings store={props.store} settings={props.settings} />;
+    case "about": return <AboutSettings store={props.store} buildInfo={props.buildInfo} />;
     case "stay-aligned": return props.stayAlignedSlot?.() ?? <Text class="text-muted-foreground">{props.store.t("settings-host-feature_unavailable", { feature: props.store.t("settings-sidebar-stay_aligned") })}</Text>;
     case "firmware-tool": return props.firmwareToolSlot?.() ?? <Text class="text-muted-foreground">{props.store.t("settings-host-feature_unavailable", { feature: props.store.t("settings-sidebar-firmware-tool") })}</Text>;
   }
@@ -70,6 +72,7 @@ export function SettingsRouter(props: SettingsRouterProps) {
         {(selected) => (
           <SettingsContent store={props.store} router={props.router} settings={props.settings}
             onPreviewResetSound={props.onPreviewResetSound}
+            buildInfo={props.buildInfo}
             stayAlignedSlot={props.stayAlignedSlot} firmwareToolSlot={props.firmwareToolSlot} section={selected()} />
         )}
       </Each>

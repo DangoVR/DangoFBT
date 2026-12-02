@@ -620,12 +620,17 @@ export function BehaviorSettings(props: SettingsFormProps & { onPreviewResetSoun
         />
       </SettingsGroup>
       <SettingsGroup title={t("settings-interface-behavior-desktop_group")}>
-        <SettingSwitch
+        <SettingSelect
           form={form}
-          name="minimizeToTray"
-          defaultValue={false}
-          label={t("settings-general-interface-use_tray")}
-          description={t("settings-general-interface-use_tray-description")}
+          name="closeBehavior"
+          defaultValue="ask"
+          label={t("settings-interface-behavior-close_behavior")}
+          description={t("settings-interface-behavior-close_behavior-description")}
+          items={[
+            { value: "ask", title: t("settings-interface-behavior-close_behavior-ask") },
+            { value: "minimize", title: t("settings-interface-behavior-close_behavior-minimize") },
+            { value: "quit", title: t("settings-interface-behavior-close_behavior-quit") },
+          ]}
         />
         <SettingSwitch
           form={form}

@@ -62,9 +62,12 @@ const SIDEBAR_GROUPS: readonly SettingsNavGroup[] = [
   },
 ];
 
-const ROUTE_META = new Map(
-  SIDEBAR_GROUPS.flatMap((group) => group.items.map((item) => [item.route, item] as const)),
-);
+const ABOUT_ITEM = { route: "/settings/about" as SettingsRoute, titleKey: "settings-sidebar-about", icon: "info" as IconName };
+
+const ROUTE_META = new Map([
+  ...SIDEBAR_GROUPS.flatMap((group) => group.items.map((item) => [item.route, item] as const)),
+  [ABOUT_ITEM.route, ABOUT_ITEM] as const,
+]);
 
 /** Keep the content mounted while the 800px desktopShell breakpoint switches between dropdown and sidebar. */
 export function SettingsLayout(props: SettingsLayoutProps) {
@@ -75,6 +78,7 @@ export function SettingsLayout(props: SettingsLayoutProps) {
       title: props.t(item.titleKey),
     }))),
     { value: "/onboarding/home" as SettingsDestinationRoute, title: props.t("navbar-onboarding") },
+    { value: ABOUT_ITEM.route as SettingsDestinationRoute, title: props.t(ABOUT_ITEM.titleKey) },
   ]);
   const currentMeta = computed(() => ROUTE_META.get(props.route));
   const navigate = (route: SettingsDestinationRoute, options?: { highlight?: string }) =>
@@ -143,6 +147,14 @@ export function SettingsLayout(props: SettingsLayoutProps) {
                 </View>
               )}
             </Each>
+            <View class="border-t border-border pt-2">
+              <SidebarLink
+                testID="settings-nav--settings-about"
+                label={props.t(ABOUT_ITEM.titleKey)}
+                selected={props.route === ABOUT_ITEM.route}
+                onPress={() => navigate(ABOUT_ITEM.route)}
+              />
+            </View>
           </Scroll>
         </View>
       </If>

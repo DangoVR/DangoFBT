@@ -90,6 +90,7 @@ const defaults = {
   uiScalePercent: 100,
   minimizeToTray: false,
   trayBehaviorConfigured: false,
+  closeBehavior: "ask" as SettingValues["closeBehavior"],
   gamepadNavigation: true,
   startOnBoot: false,
   discordPresence: false,
@@ -164,12 +165,21 @@ function readPreferences(json: unknown): UiPreferences {
       if (value === "cards" || value === "table") merged.homeLayout = value;
     } else if (key === "trackerDisplay") {
       if (value === "assigned" || value === "all") merged.trackerDisplay = value;
+    } else if (key === "closeBehavior") {
+      if (value === "ask" || value === "minimize" || value === "quit") merged.closeBehavior = value;
     } else if (key === "bvhDirectory" || key === "homeTableColumnWidths" || key === "homeTableColumnOrder") {
       if (typeof value === "string") merged[key] = value;
     } else if (key === "uiScalePercent" || key === "resetVolumePercent") {
       if (typeof value === "number") merged[key] = value;
     } else if (typeof value === "boolean") {
       (merged as Record<string, unknown>)[key] = value;
+    }
+  }
+  if (stored.closeBehavior !== "ask" && stored.closeBehavior !== "minimize" && stored.closeBehavior !== "quit") {
+    if (merged.trayBehaviorConfigured) {
+      merged.closeBehavior = merged.minimizeToTray ? "minimize" : "quit";
+    } else {
+      merged.closeBehavior = "ask";
     }
   }
   return merged;
@@ -425,6 +435,10 @@ export function createNativeSettingsBackend(adapter: NativeSettingsAdapter): Set
           if (adapter.syncStartOnBoot) {
             await adapter.syncStartOnBoot(Boolean(value));
           }
+        }
+        if (key === "closeBehavior") {
+          adapter.setPreference("minimizeToTray", value === "minimize");
+          adapter.setPreference("trayBehaviorConfigured", value !== "ask");
         }
         preferences.set(readPreferences(adapter.setPreference(key, value)));
         return;

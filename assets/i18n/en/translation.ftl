@@ -944,6 +944,8 @@ settings-logs-export-selected =
        *[other] Export { $count } selected files (.zip)
     }
 settings-logs-sources = Sources
+settings-logs-module = Module
+settings-logs-module-all = All modules
 settings-logs-source-all = All
 settings-logs-source-slimevr_server = Server
 settings-logs-source-gui = GUI
@@ -2281,9 +2283,21 @@ official-import-serial-wifi_password = Password
 
 # First-close tray choice & desktop preferences
 tray_first_close-title = Close SlimeVR?
-tray_first_close-description = Choose what happens when you close the SlimeVR window. You can change this later in Settings → Interface.
+tray_first_close-description = Choose what happens when you close the SlimeVR window. You can change this later in Settings → Behavior → Close behavior.
 tray_first_close-minimize = Minimize to tray
 tray_first_close-quit = Quit SlimeVR
+settings-interface-behavior-close_behavior = Close behavior
+settings-interface-behavior-close_behavior-description = Choose what happens when you click the main window close button.
+settings-interface-behavior-close_behavior-ask = Ask every time
+settings-interface-behavior-close_behavior-minimize = Minimize to tray
+settings-interface-behavior-close_behavior-quit = Quit directly
+settings-sidebar-about = About
+settings-about-description = Project details, build metadata, disclaimer, and licenses.
+settings-about-project = Project
+settings-about-build_time = Build time
+settings-about-git_sha = Build commit (SHA)
+settings-about-disclaimer-title = Disclaimer
+settings-about-disclaimer-body = SlimeVR-Rust is a third-party version of SlimeVR Server, rewritten, modified and released under a different name. It is not affiliated with, endorsed by, or supported by SlimeVR. SlimeVR is not responsible for issues with this version. Please report them to this project. All names and trademarks belong to their respective owners.
 settings-interface-behavior-gamepad_navigation = Gamepad navigation
 settings-interface-behavior-gamepad_navigation-description = Allow connected gamepads to navigate the SlimeVR interface.
 settings-shortcuts-registration_failed = One or more global shortcuts could not be registered by the system.

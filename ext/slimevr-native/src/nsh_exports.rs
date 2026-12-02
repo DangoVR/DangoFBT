@@ -2052,6 +2052,16 @@ impl SlimeEngineSession {
         }
     }
 
+    /// Returns build metadata (`name`, `version`, `gitSha`, `buildTime`) embedded at compile time.
+    pub fn build_info() -> JsonValue {
+        json!({
+            "name": "SlimeVR-Rust",
+            "version": env!("CARGO_PKG_VERSION"),
+            "gitSha": env!("SLIMEVR_BUILD_GIT_SHA"),
+            "buildTime": env!("SLIMEVR_BUILD_TIME_UTC"),
+        })
+    }
+
     /// Drains and shuts down the process-wide SlimeVR server off the UI thread.
     pub async fn shutdown_server() -> Result<(), String> {
         blocking(shutdown_runtime)
@@ -5044,5 +5054,14 @@ mod tests {
             assert_ne!(sample.raw_rotation_deg, sample.adjusted_rotation_deg);
             assert_ne!(sample.raw_accel_mps2, sample.linear_accel_mps2);
         }
+    }
+
+    #[test]
+    fn build_info_exposes_non_empty_metadata() {
+        let info = SlimeEngineSession::build_info();
+        assert_eq!(info["name"], "SlimeVR-Rust");
+        assert!(!info["version"].as_str().unwrap_or_default().is_empty());
+        assert!(!info["gitSha"].as_str().unwrap_or_default().is_empty());
+        assert!(!info["buildTime"].as_str().unwrap_or_default().is_empty());
     }
 }

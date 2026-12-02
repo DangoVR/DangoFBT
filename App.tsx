@@ -43,7 +43,7 @@ import {
 } from "./src/pages/calibration";
 import { createLiveDongleDetailSource, createLiveTrackerDetailSource, DongleDetailPage, TrackerDetailPage } from "./src/pages/tracker";
 import { DongleDiagnosticScopes, TrackerDiagnosticScopes } from "./src/pages/charts";
-import { createNativeSettingsBackend, HomeSettings, SettingsRouter } from "./src/pages/settings";
+import { createNativeSettingsBackend, HomeSettings, SettingsRouter, type AppBuildInfo } from "./src/pages/settings";
 import { createLiveFirmwareBackend, FirmwareToolPage, FirmwareUpdatePage } from "./src/pages/firmware";
 import { applySlimeTheme } from "./src/themes/presets";
 import { Badge, Button, Card, CardDescription, CardHeader, CardTitle, Icon } from "./src/ui";
@@ -71,6 +71,16 @@ export const Viewport3D = nativeComponent<
   props: ["scene", "styleMode", "cameraPreset", "trackerKey", "imuModel", "paused", "throttled"],
   events: ["availability"],
 });
+
+function parseBuildInfo(raw: unknown): AppBuildInfo {
+  const obj = raw !== null && typeof raw === "object" ? raw as Record<string, unknown> : {};
+  return {
+    name: typeof obj.name === "string" && obj.name.trim() ? obj.name : "SlimeVR-Rust",
+    version: typeof obj.version === "string" && obj.version.trim() ? obj.version : "0.1.0",
+    gitSha: typeof obj.gitSha === "string" && obj.gitSha.trim() ? obj.gitSha : "unknown",
+    buildTime: typeof obj.buildTime === "string" ? obj.buildTime : "",
+  };
+}
 
 /** Live in-process bridge backed by the Rust `SlimeEngineSession` (`slimevr-host` runtime). */
 function createNativeBridge(onCommandCompleted?: (command: EngineCommand, receipt: CommandReceipt) => void): {
@@ -407,7 +417,8 @@ export function App(props: AppProps) {
         store: desktopStore,
         audio,
         getWindow: () => mainWindow,
-        minimizeToTray: () => settings?.values?.()?.minimizeToTray === true,
+        minimizeToTray: () => (settings?.values?.()?.closeBehavior ?? "ask") === "minimize",
+        closeBehavior: () => settings?.values?.()?.closeBehavior ?? "ask",
         trayBehaviorConfigured: () => settings?.values?.()?.trayBehaviorConfigured === true,
         onChooseMinimizeToTray: (minimize) => {
           const epoch = store.profileEpoch();
@@ -1105,6 +1116,7 @@ export function App(props: AppProps) {
           store={store}
           router={router}
           settings={settings}
+          buildInfo={parseBuildInfo(SlimeEngineSession.buildInfo())}
           onPreviewResetSound={() => audio.playResetEnd("full")}
           stayAlignedSlot={() => (
             <StayAlignedPage

@@ -1,5 +1,6 @@
 import { expect, open, test } from "nsh/test";
 import type { MenuItem, TrayOptions } from "nsh/desktop";
+import { formatLocalLogTimestamp } from "../pages/settings/DiagnosticsSettings";
 import { NativeI18n } from "slimevr-native";
 import manifest from "../../nsh.json";
 import appIcon from "../../assets/icon.png";
@@ -103,4 +104,15 @@ test("desktop main window closes cleanly when minimizeToTray is false and zero t
   await mainWin.pressClose();
   await app.waitUntil(() => app.quit());
   expect(app.quit()).toBe(true);
+});
+
+test("formatLocalLogTimestamp converts UTC/offset timestamps to local time and preserves timezone-less strings", () => {
+  expect(formatLocalLogTimestamp("")).toBe("");
+  expect(formatLocalLogTimestamp("2026-11-28 10:00:00")).toBe("2026-11-28 10:00:00");
+  const iso = formatLocalLogTimestamp("2026-11-28T12:00:00.123Z");
+  expect(iso).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.123$/);
+  const ext = formatLocalLogTimestamp("2026-11-28 12:00:00.123456+0000");
+  expect(ext).toBe(iso);
+  const noMs = formatLocalLogTimestamp("2026-11-28T12:00:00Z", false);
+  expect(noMs).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
 });

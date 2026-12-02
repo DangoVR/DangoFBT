@@ -50,6 +50,7 @@ export interface SettingValues {
   uiScalePercent: number;
   minimizeToTray: boolean;
   trayBehaviorConfigured: boolean;
+  closeBehavior: CloseBehavior;
   gamepadNavigation: boolean;
   startOnBoot: boolean;
   fastMode: boolean;
@@ -132,6 +133,7 @@ export interface SerialState {
 export const LOG_LEVELS = ["trace", "debug", "info", "warn", "error"] as const;
 export type LogLevel = (typeof LOG_LEVELS)[number];
 export type LogOrigin = "slimevr_server" | "openvr_driver" | "bindings_provider";
+export type CloseBehavior = "ask" | "minimize" | "quit";
 export interface LogEntry {
   id: string;
   timestamp: string;

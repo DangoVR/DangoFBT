@@ -233,6 +233,16 @@ const messages = {
       "settings-utils-advanced-reset-all",
     ],
   ],
+  "/settings/about": [
+    "settings-sidebar-about",
+    "settings-about-description",
+    [
+      "settings-about-project",
+      "settings-about-build_time",
+      "settings-about-git_sha",
+      "settings-about-disclaimer-title",
+    ],
+  ],
 } as const satisfies Record<SettingsRoute, readonly [string, string, readonly string[]]>;
 
 const NON_SETTINGS_DESTINATIONS: readonly SettingsSearchDestination[] = [
