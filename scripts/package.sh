@@ -115,6 +115,15 @@ if [ -f "third_party/openvr/LICENSE" ]; then
   install -m 644 "third_party/openvr/LICENSE" "$app_dir/LICENSE-OPENVR.txt"
 fi
 
+if [ -f "packaging/linux/io.slimevr_rust.SlimeVR.desktop" ]; then
+  mkdir -p "$app_dir/share/applications"
+  install -m 644 "packaging/linux/io.slimevr_rust.SlimeVR.desktop" "$app_dir/share/applications/io.slimevr_rust.SlimeVR.desktop"
+fi
+if [ -f "packaging/linux/99-slimevr-rust.rules" ]; then
+  mkdir -p "$app_dir/share/udev/rules.d"
+  install -m 644 "packaging/linux/99-slimevr-rust.rules" "$app_dir/share/udev/rules.d/99-slimevr-rust.rules"
+fi
+
 openvr_src="${SLIMEVR_OPENVR_LIB:-}"
 if [ -z "$openvr_src" ] && [ -f "third_party/openvr/linux64/libopenvr_api.so" ]; then
   openvr_src="third_party/openvr/linux64/libopenvr_api.so"

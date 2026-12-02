@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=SlimeVR-Rust
+Comment=Full-body VR tracking server
+Exec=SlimeVR
+Icon=slimevr
+Terminal=false
+Categories=Utility;Game;
+StartupWMClass=SlimeVR

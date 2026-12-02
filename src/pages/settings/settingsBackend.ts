@@ -49,6 +49,8 @@ export interface SettingValues {
   font: SlimeFontId;
   uiScalePercent: number;
   minimizeToTray: boolean;
+  trayBehaviorConfigured: boolean;
+  gamepadNavigation: boolean;
   startOnBoot: boolean;
   fastMode: boolean;
   resetSounds: boolean;

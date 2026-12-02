@@ -86,9 +86,12 @@ export interface DesktopIntegrationOptions {
   audio: SlimeAudioController;
   getWindow: () => WindowRef | null;
   minimizeToTray: () => boolean;
+  trayBehaviorConfigured?: () => boolean;
+  onChooseMinimizeToTray?: (minimizeToTray: boolean) => void;
   connectedTrackersWarning: () => boolean;
   shortcuts: () => readonly Shortcut[];
   shortcutRecording: () => boolean;
+  onShortcutStatus?: (status: Record<string, "registered" | "failed">) => void;
   resetDelaysMs: () => { full: number; yaw: number; mounting: number };
   beforeQuit?: () => Promise<void>;
 }
@@ -220,8 +223,41 @@ export function setupDesktopIntegrations(options: DesktopIntegrationOptions): De
     }
   }
 
+  async function promptFirstCloseChoice() {
+    if (promptOpen || quitting) return;
+    promptOpen = true;
+    showMainWindow();
+    try {
+      const choice = await AlertDialog.show({
+        title: store.t("tray_first_close-title"),
+        description: store.t("tray_first_close-description"),
+        actions: [
+          { id: "cancel", label: store.t("exit_warning-cancel"), role: "cancel" },
+          { id: "minimize", label: store.t("tray_first_close-minimize") },
+          { id: "quit", label: store.t("tray_first_close-quit"), role: "destructive" },
+        ],
+        closeOnEscape: true,
+      });
+      if (choice.action === "minimize") {
+        options.onChooseMinimizeToTray?.(true);
+        hideMainWindow();
+      } else if (choice.action === "quit") {
+        options.onChooseMinimizeToTray?.(false);
+        promptOpen = false;
+        await confirmQuit(false);
+        return;
+      }
+    } finally {
+      promptOpen = false;
+    }
+  }
+
   function handleWindowCloseRequest() {
     if (!isDesktopAvailable) return;
+    if (options.trayBehaviorConfigured && !options.trayBehaviorConfigured()) {
+      void promptFirstCloseChoice();
+      return;
+    }
     if (options.minimizeToTray()) {
       hideMainWindow();
       return;
@@ -320,7 +356,11 @@ export function setupDesktopIntegrations(options: DesktopIntegrationOptions): De
       const recording = options.shortcutRecording();
       const signature = shortcutSignature();
       GlobalShortcut.unregisterAll();
-      if (recording || !signature) return;
+      if (recording || !signature) {
+        options.onShortcutStatus?.({});
+        return;
+      }
+      const nextStatus: Record<string, "registered" | "failed"> = {};
       for (const entry of signature.split("|")) {
         const sep = entry.indexOf(":");
         const id = sep >= 0 ? entry.slice(0, sep) : "";
@@ -329,7 +369,15 @@ export function setupDesktopIntegrations(options: DesktopIntegrationOptions): De
         void GlobalShortcut.register(chord, () => {
           const latest = untracked(() => options.shortcuts().find((shortcut) => shortcut.id === id));
           if (latest) dispatchShortcutAction(latest);
-        }).catch(() => false);
+        })
+          .then((ok) => {
+            nextStatus[id] = ok === false ? "failed" : "registered";
+            options.onShortcutStatus?.({ ...nextStatus });
+          })
+          .catch(() => {
+            nextStatus[id] = "failed";
+            options.onShortcutStatus?.({ ...nextStatus });
+          });
       }
     });
   }

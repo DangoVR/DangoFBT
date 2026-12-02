@@ -1951,6 +1951,26 @@ fn dongle_metadata(config: Option<&DongleConfig>, hw: Option<&DongleHardwareMeta
     })
 }
 
+#[cfg_attr(
+    not(target_os = "linux"),
+    allow(dead_code, reason = "used on Linux and in unit tests")
+)]
+fn has_slimevr_udev_rules_in(dirs: &[&std::path::Path]) -> bool {
+    for dir in dirs {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let lower = name.to_string_lossy().to_ascii_lowercase();
+            if lower.contains("slimevr") && lower.ends_with(".rules") {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 /// Native session handle bridging TSX to the in-process `slimevr-host` runtime.
 #[class]
 pub struct SlimeEngineSession {
@@ -3786,6 +3806,21 @@ impl SlimeEngineSession {
             .into_iter()
             .map(|action| action.as_str().to_owned())
             .collect()
+    }
+
+    /// Returns `true` on non-Linux platforms, or on Linux when a SlimeVR udev rules file is installed.
+    pub fn check_linux_udev_rules(&self) -> bool {
+        #[cfg(target_os = "linux")]
+        {
+            has_slimevr_udev_rules_in(&[
+                std::path::Path::new("/etc/udev/rules.d"),
+                std::path::Path::new("/usr/lib/udev/rules.d"),
+            ])
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            true
+        }
     }
 
     /// Whether the viewport presenter owns an active surface.

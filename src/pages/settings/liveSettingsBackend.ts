@@ -89,6 +89,8 @@ const defaults = {
   font: "poppins" as SlimeFontId,
   uiScalePercent: 100,
   minimizeToTray: false,
+  trayBehaviorConfigured: false,
+  gamepadNavigation: true,
   startOnBoot: false,
   discordPresence: false,
   resetSounds: true,

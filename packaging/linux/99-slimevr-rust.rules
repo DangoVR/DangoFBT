@@ -1,0 +1,19 @@
+# SlimeVR-Rust USB HID receiver and serial tracker access rules
+# Install to /etc/udev/rules.d/99-slimevr-rust.rules and run:
+#   sudo udevadm control --reload-rules && sudo udevadm trigger
+
+# SlimeVR nRF52/nRF54 HID receivers (pid.codes 1209:7690, 1209:7692)
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1209", ATTRS{idProduct}=="7690", MODE="0660", TAG+="uaccess"
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1209", ATTRS{idProduct}=="7692", MODE="0660", TAG+="uaccess"
+SUBSYSTEM=="tty", ATTRS{idVendor}=="1209", ATTRS{idProduct}=="7690", MODE="0660", TAG+="uaccess"
+SUBSYSTEM=="tty", ATTRS{idVendor}=="1209", ATTRS{idProduct}=="7692", MODE="0660", TAG+="uaccess"
+
+# Nordic Semiconductor USB CDC/DFU
+SUBSYSTEM=="tty", ATTRS{idVendor}=="1915", MODE="0660", TAG+="uaccess"
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1915", MODE="0660", TAG+="uaccess"
+
+# Common ESP/SlimeVR USB-UART bridges (CP210x, CH340/CH341, FTDI, Espressif native USB)
+SUBSYSTEM=="tty", ATTRS{idVendor}=="10c4", MODE="0660", TAG+="uaccess"
+SUBSYSTEM=="tty", ATTRS{idVendor}=="1a86", MODE="0660", TAG+="uaccess"
+SUBSYSTEM=="tty", ATTRS{idVendor}=="0403", MODE="0660", TAG+="uaccess"
+SUBSYSTEM=="tty", ATTRS{idVendor}=="303a", MODE="0660", TAG+="uaccess"

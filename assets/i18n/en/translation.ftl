@@ -2278,3 +2278,12 @@ official-import-serial-wifi_title = Provision Tracker Wi-Fi
 official-import-serial-wifi_desc = Send Wi-Fi network credentials over USB serial to the connected ESP tracker.
 official-import-serial-wifi_ssid = Network SSID
 official-import-serial-wifi_password = Password
+
+# First-close tray choice & desktop preferences
+tray_first_close-title = Close SlimeVR?
+tray_first_close-description = Choose what happens when you close the SlimeVR window. You can change this later in Settings → Interface.
+tray_first_close-minimize = Minimize to tray
+tray_first_close-quit = Quit SlimeVR
+settings-interface-behavior-gamepad_navigation = Gamepad navigation
+settings-interface-behavior-gamepad_navigation-description = Allow connected gamepads to navigate the SlimeVR interface.
+settings-shortcuts-registration_failed = One or more global shortcuts could not be registered by the system.

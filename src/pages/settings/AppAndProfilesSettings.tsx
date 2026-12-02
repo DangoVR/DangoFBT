@@ -629,6 +629,13 @@ export function BehaviorSettings(props: SettingsFormProps & { onPreviewResetSoun
         />
         <SettingSwitch
           form={form}
+          name="gamepadNavigation"
+          defaultValue={true}
+          label={t("settings-interface-behavior-gamepad_navigation")}
+          description={t("settings-interface-behavior-gamepad_navigation-description")}
+        />
+        <SettingSwitch
+          form={form}
           name="startOnBoot"
           defaultValue={false}
           label={t("settings-interface-behavior-start_on_boot")}

@@ -2310,3 +2310,12 @@ official-import-serial-wifi_title = 通过串口配置 Wi-Fi
 official-import-serial-wifi_desc = 通过 USB 串口向已连接的 ESP 追踪器发送 Wi-Fi 凭据。
 official-import-serial-wifi_ssid = Wi-Fi 名称 (SSID)
 official-import-serial-wifi_password = 密码
+
+# 首次关闭托盘选择与桌面偏好
+tray_first_close-title = 关闭 SlimeVR？
+tray_first_close-description = 请选择关闭 SlimeVR 窗口时的行为，之后可随时在“设置 → 界面”中修改。
+tray_first_close-minimize = 最小化到托盘
+tray_first_close-quit = 退出 SlimeVR
+settings-interface-behavior-gamepad_navigation = 手柄导航
+settings-interface-behavior-gamepad_navigation-description = 允许已连接的游戏手柄导航 SlimeVR 界面。
+settings-shortcuts-registration_failed = 一个或多个全局快捷键未能被系统注册。

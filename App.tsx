@@ -400,6 +400,12 @@ export function App(props: AppProps) {
         audio,
         getWindow: () => mainWindow,
         minimizeToTray: () => settings?.values?.()?.minimizeToTray === true,
+        trayBehaviorConfigured: () => settings?.values?.()?.trayBehaviorConfigured === true,
+        onChooseMinimizeToTray: (minimize) => {
+          const epoch = store.profileEpoch();
+          void settings?.set?.("minimizeToTray", minimize, epoch).catch(() => {});
+          void settings?.set?.("trayBehaviorConfigured", true, epoch).catch(() => {});
+        },
         connectedTrackersWarning: () => settings?.values?.()?.connectedTrackersWarning !== false,
         shortcuts: () => settings?.shortcuts?.() ?? [],
         shortcutRecording,
@@ -680,6 +686,7 @@ export function App(props: AppProps) {
       if (!windowVisible() || !focused || shortcutRecording()) return;
       const timer = setInterval(() => {
         if (gamepadBusy) return;
+        if (settings?.values?.()?.gamepadNavigation === false) return;
         const actions = nativeHandle.session.pollGamepadActions();
         if (actions.length === 0) return;
         gamepadBusy = true;
