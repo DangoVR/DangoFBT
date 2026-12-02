@@ -1,4 +1,4 @@
-import { cleanup, computed, effect, untracked } from "nsh";
+import { cleanup, computed, effect, Notifications, untracked } from "nsh";
 import { Application, GlobalShortcut, isAvailable as isDesktopAvailable, Tray, type MenuItem, type WindowRef } from "nsh/desktop";
 import trayIcon from "../../assets/icon.png";
 import type { EngineStore, ResetKind } from "../store";
@@ -37,6 +37,15 @@ export function countConnectedTrackers(store: EngineStore): number {
     if (tracker && tracker.status.kind !== "Disconnected") connected++;
   }
   return connected;
+}
+
+export function countTrackerAlerts(store: EngineStore): number {
+  let alerts = 0;
+  for (const key of store.trackerKeys()) {
+    const tracker = store.tracker(key);
+    if (tracker && tracker.status.kind === "Error") alerts++;
+  }
+  return alerts;
 }
 
 /**
@@ -100,6 +109,7 @@ export function setupDesktopIntegrations(options: DesktopIntegrationOptions): De
   let promptOpen = false;
   let quitting = false;
   let disposed = false;
+  let lastBadge = 0;
   const activeTimers = new Set<ReturnType<typeof setTimeout>>();
 
   function schedule(fn: () => void, ms: number) {
@@ -242,13 +252,31 @@ export function setupDesktopIntegrations(options: DesktopIntegrationOptions): De
   if (isDesktopAvailable) {
     const stopReopen = Application.on("reopen", () => showMainWindow());
     const stopSecond = Application.on("secondInstance", () => showMainWindow());
+    const stopQuit = Application.on("quit", () => {
+      if (quitting) return;
+      quitting = true;
+      return options.beforeQuit?.();
+    });
     const stopQuitRequest = Application.on("quitRequest", () => {
       void confirmQuit(options.minimizeToTray(), true);
     });
     cleanup(() => {
       stopReopen();
       stopSecond();
+      stopQuit();
       stopQuitRequest();
+    });
+
+    effect(() => {
+      const interceptSystem = Boolean(options.connectedTrackersWarning() && countConnectedTrackers(store) > 0);
+      Application.setQuitRequestOptions?.({ system: interceptSystem });
+    });
+
+    effect(() => {
+      const count = countTrackerAlerts(store);
+      if (count === lastBadge) return;
+      lastBadge = count;
+      void Notifications.setBadge(count).catch(() => {});
     });
 
     // Always register the desktop tray icon (matching upstream Electron), while
@@ -272,7 +300,7 @@ export function setupDesktopIntegrations(options: DesktopIntegrationOptions): De
           onSelect: () => { void triggerTogglePause().catch(() => {}); },
         },
         { type: "separator" },
-        { label: store.t("tray_menu-quit"), onSelect: () => { void confirmQuit(false); } },
+        { label: store.t("tray_menu-quit"), destructive: true, onSelect: () => { void confirmQuit(false); } },
       ];
       Tray.set({
         icon: trayIcon,
@@ -313,6 +341,10 @@ export function setupDesktopIntegrations(options: DesktopIntegrationOptions): De
     if (isDesktopAvailable) {
       Tray.set(null);
       GlobalShortcut.unregisterAll();
+      if (lastBadge > 0) {
+        lastBadge = 0;
+        void Notifications.setBadge(0).catch(() => {});
+      }
     }
     audio.dispose();
   };

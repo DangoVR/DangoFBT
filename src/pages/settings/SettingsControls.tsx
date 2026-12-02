@@ -1,4 +1,4 @@
-import { signal, Text, View, type JSX } from "nsh";
+import { signal, Text, View, type JSX, type ViewRef } from "nsh";
 import type { EngineStore } from "../../store";
 import { Button, Card, IconButton, Input, NumberInput, Select, Switch, Tooltip } from "../../ui";
 import type { SettingKey, SettingValues, SettingsBackend } from "./settingsBackend";
@@ -175,6 +175,7 @@ export function SettingResetButton(props: {
 export function SettingsField(props: {
   label: string;
   description?: string;
+  descriptionRef?: (node: ViewRef | undefined) => void;
   details?: JSX.Element;
   below?: JSX.Element;
   resetControl?: JSX.Element;
@@ -189,7 +190,7 @@ export function SettingsField(props: {
           <View class="min-w-0 flex-1 gap-0.5">
             <Text class="text-(length:--type-sm) font-semibold text-foreground">{props.label}</Text>
             <If when={props.description}>
-              {(desc) => <Text class="text-(length:--type-xs) leading-relaxed text-muted-foreground">{desc()}</Text>}
+              {(desc) => <Text ref={props.descriptionRef} class="text-(length:--type-xs) leading-relaxed text-muted-foreground">{desc()}</Text>}
             </If>
             {props.details}
           </View>
@@ -224,11 +225,13 @@ export function SettingSwitch(props: {
   const checked = () => props.form.value(props.name) ?? false;
   const isDisabled = () => props.disabled || props.form.disabled(props.name);
   const modified = () => props.defaultValue !== undefined && props.form.value(props.name) !== undefined && checked() !== props.defaultValue;
+  const descriptionRef = signal<ViewRef | null>(null);
 
   return (
     <SettingsField
       label={props.label}
       description={props.description}
+      descriptionRef={(el) => descriptionRef.set(el ?? null)}
       resetControl={props.defaultValue !== undefined ? (
         <SettingResetButton
           modified={modified()} disabled={isDisabled()} label={props.form.resetLabel()}
@@ -237,7 +240,7 @@ export function SettingSwitch(props: {
       ) : undefined}
     >
       <Switch
-        accessibilityLabel={props.label} checked={checked()} disabled={isDisabled()}
+        accessibilityLabel={props.label} accessibilityDescribedBy={descriptionRef()} checked={checked()} disabled={isDisabled()}
         onChange={({ checked: next }) => props.form.set(props.name, next)}
       />
     </SettingsField>
@@ -293,10 +296,13 @@ export function SettingNumber(props: {
     return String(val);
   };
 
+  const descriptionRef = signal<ViewRef | null>(null);
+
   return (
     <SettingsField
       label={props.label}
       description={props.description}
+      descriptionRef={(el) => descriptionRef.set(el ?? null)}
       resetControl={props.defaultValue !== undefined ? (
         <SettingResetButton
           modified={modified()} disabled={isDisabled()} label={props.form.resetLabel()}
@@ -305,7 +311,7 @@ export function SettingNumber(props: {
       ) : undefined}
     >
       <If when={props.format === "percent" || props.format === "pt"} else={(
-        <NumberInput class="w-40" accessibilityLabel={props.label}
+        <NumberInput class="w-40" accessibilityLabel={props.label} accessibilityDescribedBy={descriptionRef()}
           value={draft() === undefined ? current() ?? null : draft() ?? null}
           min={props.min} max={props.max} step={step()} placeholder={props.placeholder}
           disabled={isDisabled()}
@@ -346,11 +352,13 @@ export function SettingSelect<K extends SettingKey<string>>(props: {
   const isDisabled = () => props.disabled || props.form.disabled(props.name);
   const modified = () => props.defaultValue !== undefined && props.form.value(props.name) !== undefined
     && props.form.value(props.name) !== props.defaultValue;
+  const descriptionRef = signal<ViewRef | null>(null);
 
   return (
     <SettingsField
       label={props.label}
       description={props.description}
+      descriptionRef={(el) => descriptionRef.set(el ?? null)}
       resetControl={props.defaultValue !== undefined ? (
         <SettingResetButton
           modified={modified()} disabled={isDisabled()} label={props.form.resetLabel()}
@@ -358,7 +366,7 @@ export function SettingSelect<K extends SettingKey<string>>(props: {
         />
       ) : undefined}
     >
-      <Select class="w-48" accessibilityLabel={props.label} value={props.form.value(props.name) ?? null} items={[...props.items]}
+      <Select class="w-48" accessibilityLabel={props.label} accessibilityDescribedBy={descriptionRef()} value={props.form.value(props.name) ?? null} items={[...props.items]}
         placeholder={props.form.unavailableLabel()} disabled={isDisabled()}
         onChange={({ value }) => {
           const selected = props.items.find((item) => item.value === value);
@@ -386,10 +394,12 @@ export function SettingAddress(props: {
     if (value) props.form.set(props.name, value);
     draft.set(null);
   }
+  const descriptionRef = signal<ViewRef | null>(null);
   return (
     <SettingsField
       label={props.label}
       description={props.description}
+      descriptionRef={(el) => descriptionRef.set(el ?? null)}
       resetControl={props.defaultValue !== undefined ? (
         <SettingResetButton
           modified={modified()} disabled={isDisabled()} label={props.form.resetLabel()}
@@ -397,7 +407,7 @@ export function SettingAddress(props: {
         />
       ) : undefined}
     >
-      <Input class="w-48" accessibilityLabel={props.label} value={draft() ?? current() ?? ""}
+      <Input class="w-48" accessibilityLabel={props.label} accessibilityDescribedBy={descriptionRef()} value={draft() ?? current() ?? ""}
         placeholder={props.placeholder}
         autoCapitalize="none" autoCorrect={false} returnKeyType="done"
         disabled={isDisabled()} onChange={({ value }) => draft.set(value)}

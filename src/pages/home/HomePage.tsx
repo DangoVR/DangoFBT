@@ -628,6 +628,8 @@ export function HomePage(props: HomePageProps) {
           <IconButton
             testID="home-layout-toggle"
             size="sm" icon={props.homeSettingsSlot ? "layout-grid" : (layout() === "table" ? "layout-grid" : "table")}
+            hasPopup={Boolean(props.homeSettingsSlot)}
+            expanded={props.homeSettingsSlot ? settingsOpen() : undefined}
             accessibilityLabel={props.homeSettingsSlot ? props.store.t("home-settings") : nextLayoutLabel()}
             tooltip={<Tooltip label={props.homeSettingsSlot ? props.store.t("home-settings") : nextLayoutLabel()} />}
             onPress={() => {

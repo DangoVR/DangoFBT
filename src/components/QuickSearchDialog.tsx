@@ -342,7 +342,7 @@ export function QuickSearchDialog(props: QuickSearchDialogProps) {
     <>
       {props.renderTrigger ? props.renderTrigger(openSearch, shortcutLabel) : (
         <IconButton
-          size="sm" icon="search" accessibilityLabel={props.t(searchTitle)}
+          size="sm" icon="search" hasPopup expanded={open()} accessibilityLabel={props.t(searchTitle)}
           tooltip={<Tooltip label={shortcutLabel ? `${props.t(searchTitle)} · ${shortcutLabel}` : props.t(searchTitle)} />}
           onPress={openSearch}
         />

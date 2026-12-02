@@ -79,6 +79,10 @@ test("desktop startup always registers PNG tray icon with localized menu actions
   expect(labels).toContain(NativeI18n.format(matchingLocale, "reset-mounting"));
   expect(labels).toContain(NativeI18n.format(matchingLocale, "tracking-unpaused"));
   expect(labels).toContain(NativeI18n.format(matchingLocale, "tray_menu-quit"));
+  const quitItem = (latest?.menu ?? []).find((item: MenuItem | null | undefined | false) =>
+    item && "label" in item && item.label === NativeI18n.format(matchingLocale, "tray_menu-quit"),
+  );
+  expect(quitItem && "destructive" in quitItem ? quitItem.destructive : false).toBe(true);
   expect(quitModes[quitModes.length - 1]).toBe("lastWindowClosed");
 });
 

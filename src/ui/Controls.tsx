@@ -166,7 +166,7 @@ function SliderOnAxis(props: SliderProps & { axis: NonNullable<SliderProps["axis
       trackClass={vertical ? "flex-1 w-7 items-center py-2 pointer-coarse:w-12" : "flex-1 h-7 justify-center px-2 pointer-coarse:h-12"}
       indicatorClass={vertical ? "h-full w-1.5 rounded-full bg-input" : "w-full h-1.5 rounded-full bg-input"}
       rangeClass="rounded-full bg-primary"
-      thumbClass={`size-4 rounded-full border border-ring bg-primary-foreground hover:bg-ring active:opacity-75 ${focusRing} ${controlMotion}`}
+      thumbClass={`size-4 rounded-full border border-ring bg-primary-foreground hover:bg-ring active:opacity-75 data-dragging:scale-110 data-dragging:bg-ring ${focusRing} ${controlMotion}`}
     >
       {own.children}
     </BaseSlider>

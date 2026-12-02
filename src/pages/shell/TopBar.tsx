@@ -165,6 +165,8 @@ function ProfileQuickSwitch(props: ProfileProps) {
             variant="secondary"
             size="sm"
             selected={open()}
+            hasPopup
+            expanded={open()}
             accessibilityLabel={title()}
             accessibilityHint={summary()}
             tooltip={!open() ? <Tooltip label={props.store.t("titlebar-profiles-tooltip")} /> : undefined}
@@ -197,7 +199,7 @@ function ProfileQuickSwitch(props: ProfileProps) {
         <ProfileChoices {...props} onClose={close} focusRef={(view) => { choices = view; }} />
       </Popover>
     )}>
-      <IconButton icon="sliders" accessibilityLabel={title()} selected={open()} onPress={() => open.set(true)} />
+      <IconButton icon="sliders" accessibilityLabel={title()} selected={open()} hasPopup expanded={open()} onPress={() => open.set(true)} />
       <Sheet open={open()} onOpenChange={({ open: next }) => open.set(next)} accessibilityLabel={title()} closeOnSwipe>
         <Text role="header" class="font-semibold">{title()}</Text>
         <ProfileChoices {...props} onClose={close} />

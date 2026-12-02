@@ -25,6 +25,7 @@ export function LocaleSelect(props: Pick<SelectProps, "testID" | "disabled" | "o
       placeholder={props.store.t("settings-general-interface-lang-placeholder")}
       items={items()}
       value={props.store.locale()}
+      searchable
       disabled={props.disabled}
       onOpenChange={props.onOpenChange}
       onChange={({ value }) => { if (value !== null) props.onSelect(value); }}

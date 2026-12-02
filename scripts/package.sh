@@ -3,7 +3,7 @@
 # supported SteamVR platforms (Linux).
 #
 # Usage:
-#   scripts/package.sh [--target linux|macos] [--out <dir>]
+#   scripts/package.sh [--target linux|macos] [--format tar|deb|rpm|appimage|flatpak] [--out <dir>]
 #
 # Optional environment:
 #   SLIMEVR_OPENVR_LIB=/path/to/libopenvr_api.so  stage OpenVR runtime alongside the helper
@@ -12,11 +12,16 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 target=""
+format=""
 out_dir=".nsh/out"
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --target)
       target="${2:-}"
+      shift 2
+      ;;
+    --format)
+      format="${2:-}"
       shift 2
       ;;
     --out)
@@ -45,12 +50,30 @@ if [ -z "$target" ]; then
   esac
 fi
 
+if [ -n "$format" ] && [ "$format" != "tar" ]; then
+  if [ "$target" != "linux" ]; then
+    echo "--format $format is only supported for --target linux" >&2
+    exit 2
+  fi
+  case "$format" in
+    deb | rpm | appimage | flatpak) ;;
+    *)
+      echo "unsupported Linux package format: $format (expected tar, deb, rpm, appimage, or flatpak)" >&2
+      exit 2
+      ;;
+  esac
+fi
+
 step() { printf '\n\033[1m== %s\033[0m\n' "$*"; }
 
 command -v nsh > /dev/null || { echo "nsh not on PATH" >&2; exit 1; }
 
-step "nsh package . --target $target --out $out_dir"
-nsh package . --target "$target" --out "$out_dir"
+pkg_args=(. --target "$target" --out "$out_dir")
+if [ -n "$format" ] && [ "$format" != "tar" ]; then
+  pkg_args+=(--format "$format")
+fi
+step "nsh package ${pkg_args[*]}"
+nsh package "${pkg_args[@]}"
 
 if [ "$target" != "linux" ]; then
   step "packaged $target (SteamVR bindings provider not applicable)"
@@ -108,3 +131,6 @@ tar_path="$out_dir/$app_name.tar.gz"
 step "rebuild $tar_path with bundled slimevr-bindings-provider"
 tar -C "$out_dir" -czf "$tar_path" "$app_name"
 echo "packaged: $app_dir and $tar_path"
+if [ -n "$format" ] && [ "$format" != "tar" ]; then
+  echo "note: native $format package was written under $out_dir by nsh package (staged SteamVR helper/driver live in $app_dir and $tar_path)"
+fi

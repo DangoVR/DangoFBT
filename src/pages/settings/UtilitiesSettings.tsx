@@ -1,4 +1,4 @@
-import { Clipboard, cleanup, computed, effect, Scroll, signal, Text, token, View, type ScrollRef } from "nsh";
+import { Clipboard, cleanup, computed, effect, Scroll, signal, Text, token, View, type ScrollRef, type ViewRef } from "nsh";
 import { AlertDialog, Badge, Button, Card, Dialog, Input, Popover, Select, Switch } from "../../ui";
 import {
   isDefaultAnsiStyle,
@@ -139,6 +139,7 @@ export function SerialSettings(props: SettingsFormProps) {
   const wifiSsid = signal("");
   const wifiPassword = signal("");
   let scrollRef: ScrollRef | undefined;
+  let logTextRef: ViewRef | undefined;
   let copyFeedbackTimer: ReturnType<typeof setTimeout> | null = null;
   let saveFeedbackTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -554,8 +555,13 @@ export function SerialSettings(props: SettingsFormProps) {
             ref={(el) => { scrollRef = el; }}
             class="min-h-0 flex-1"
             contentClass="px-2.5 py-2"
+            onKeyDown={(event) => {
+              if ((event.modifiers.control || event.modifiers.platform) && event.key.toLowerCase() === "a") {
+                logTextRef?.selectAll();
+              }
+            }}
           >
-            <Text style={{ userSelect: "text" }} class="font-mono text-(length:--type-xs) leading-4 text-foreground">
+            <Text ref={(el) => { logTextRef = el; }} style={{ userSelect: "text" }} class="font-mono text-(length:--type-xs) leading-4 text-foreground">
               <Each of={visibleRows()} key={(line) => line.id}>
                 {(line, index) => (
                   <InlineSerialLogRow
