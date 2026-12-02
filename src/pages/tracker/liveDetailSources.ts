@@ -279,6 +279,48 @@ interface PerTrackerRadioHistory {
   lastSeen: number;
 }
 
+const METADATA_REFRESH_MS = 1000;
+const MAX_CHART_POINTS = 240;
+
+/**
+ * Slices a retained time-series ring to `[startMs, endMs]` and decimates to display density
+ * while preserving `null` gap sentinels, endpoints, and leaving the underlying history intact.
+ */
+export function sampleVisibleSeries(
+  points: readonly (readonly [number, number | null])[],
+  startMs: number,
+  endMs: number,
+  maxPoints = MAX_CHART_POINTS,
+): (readonly [number, number | null])[] {
+  if (points.length === 0) return [];
+  let first = 0;
+  while (first < points.length && points[first][0] < startMs) first++;
+  let last = points.length - 1;
+  while (last >= first && points[last][0] > endMs) last--;
+  const visibleCount = last - first + 1;
+  if (visibleCount <= 0) return [];
+  if (visibleCount <= maxPoints) return points.slice(first, last + 1);
+  const out: (readonly [number, number | null])[] = [];
+  const stride = (visibleCount - 1) / (maxPoints - 1);
+  let lastIdx = -1;
+  for (let i = 0; i < maxPoints; i++) {
+    const idx = first + Math.round(i * stride);
+    if (idx === lastIdx) continue;
+    // Preserve any null gap sentinel crossed between the previous kept index and `idx`.
+    if (lastIdx >= first && idx > lastIdx + 1) {
+      for (let g = lastIdx + 1; g < idx; g++) {
+        if (points[g][1] === null) {
+          out.push(points[g]);
+          break;
+        }
+      }
+    }
+    out.push(points[idx]);
+    lastIdx = idx;
+  }
+  return out;
+}
+
 /** Receiver metrics and per-tracker multi-series radio + gap-event telemetry. */
 export function createLiveDongleDetailSource(adapter: LiveDetailAdapter): DongleDetailSource<DongleTelemetry> {
   const feed = detailFeed<string, DongleDetailSnapshot>(adapter, (id, metadata) => {
@@ -313,10 +355,26 @@ export function createLiveDongleDetailSource(adapter: LiveDetailAdapter): Dongle
       const loss = trace(span, DONGLE_SAMPLE_MS);
       const perTracker = new Map<string, PerTrackerRadioHistory>();
       let nextColor = 0;
+      let cachedMetadata = adapter.getDeviceMetadata() as DeviceMetadata;
+      let lastMetaMs = performance.now();
       return poll(() => {
         const endMs = performance.now();
+        const visibleStartMs = endMs - windowSec * 1000;
         const { rows, rssiDbm, packetLoss } = receiverLinks(adapter.store, id);
-        const metadata = adapter.getDeviceMetadata() as DeviceMetadata;
+        let needsMetaRefresh = endMs - lastMetaMs >= METADATA_REFRESH_MS;
+        if (!needsMetaRefresh) {
+          for (const row of rows) {
+            if (!perTracker.has(trackerKeyId(row.key))) {
+              needsMetaRefresh = true;
+              break;
+            }
+          }
+        }
+        if (needsMetaRefresh) {
+          cachedMetadata = adapter.getDeviceMetadata() as DeviceMetadata;
+          lastMetaMs = endMs;
+        }
+        const metadata = cachedMetadata;
         const trackers = [];
         const gapLanes: GapLane[] = [];
         for (const row of rows) {
@@ -392,10 +450,10 @@ export function createLiveDongleDetailSource(adapter: LiveDetailAdapter): Dongle
             id: key,
             label,
             colorIndex: entry.colorIndex,
-            rssiAvg: entry.rssiAvg(endMs, curRssi),
-            rssiMin: entry.rssiMin(endMs, curRssi === null ? null : minRssi),
-            rssiMax: entry.rssiMax(endMs, curRssi === null ? null : maxRssi),
-            lossPct: entry.lossPct(endMs, curLoss),
+            rssiAvg: sampleVisibleSeries(entry.rssiAvg(endMs, curRssi), visibleStartMs, endMs),
+            rssiMin: sampleVisibleSeries(entry.rssiMin(endMs, curRssi === null ? null : minRssi), visibleStartMs, endMs),
+            rssiMax: sampleVisibleSeries(entry.rssiMax(endMs, curRssi === null ? null : maxRssi), visibleStartMs, endMs),
+            lossPct: sampleVisibleSeries(entry.lossPct(endMs, curLoss), visibleStartMs, endMs),
             latestRssi: curRssi,
             latestLoss: curLoss,
           });
@@ -406,8 +464,8 @@ export function createLiveDongleDetailSource(adapter: LiveDetailAdapter): Dongle
         }
         publish({
           endMs,
-          rssiDbm: rssi(endMs, rssiDbm),
-          lossPct: loss(endMs, percent(packetLoss)),
+          rssiDbm: sampleVisibleSeries(rssi(endMs, rssiDbm), visibleStartMs, endMs),
+          lossPct: sampleVisibleSeries(loss(endMs, percent(packetLoss)), visibleStartMs, endMs),
           gapLanes,
           trackers,
         });

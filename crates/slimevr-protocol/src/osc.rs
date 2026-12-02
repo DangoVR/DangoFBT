@@ -57,6 +57,136 @@ pub enum OscPacket {
     Bundle(OscBundle),
 }
 
+/// Borrowed OSC argument for zero-allocation encoding into a reused output buffer.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum OscArgRef<'a> {
+    Int(i32),
+    Long(i64),
+    Float(f32),
+    Double(f64),
+    String(&'a str),
+    Blob(&'a [u8]),
+    Impulse,
+    Null,
+    True,
+    False,
+}
+
+impl OscArgRef<'_> {
+    const fn tag(self) -> u8 {
+        match self {
+            Self::Int(_) => b'i',
+            Self::Long(_) => b'h',
+            Self::Float(_) => b'f',
+            Self::Double(_) => b'd',
+            Self::String(_) => b's',
+            Self::Blob(_) => b'b',
+            Self::Impulse => b'I',
+            Self::Null => b'N',
+            Self::True => b'T',
+            Self::False => b'F',
+        }
+    }
+}
+
+/// Appends one OSC message from borrowed fields directly into `out` without allocating an
+/// intermediate [`OscMessage`] tree.
+///
+/// # Errors
+/// Returns an error and leaves `out` unchanged if a blob exceeds the signed 32-bit wire size.
+pub fn encode_message_ref(
+    address: &str,
+    args: &[OscArgRef<'_>],
+    out: &mut Vec<u8>,
+) -> Result<(), DecodeError> {
+    let start = out.len();
+    let result = encode_message_ref_inner(address, args, out);
+    if result.is_err() {
+        out.truncate(start);
+    }
+    result
+}
+
+fn encode_message_ref_inner(
+    address: &str,
+    args: &[OscArgRef<'_>],
+    out: &mut Vec<u8>,
+) -> Result<(), DecodeError> {
+    write_string(address, out);
+    out.push(b',');
+    out.extend(args.iter().copied().map(OscArgRef::tag));
+    out.push(0);
+    write_padding(args.len() + 2, out);
+    for &arg in args {
+        match arg {
+            OscArgRef::Int(value) => out.extend_from_slice(&value.to_be_bytes()),
+            OscArgRef::Long(value) => out.extend_from_slice(&value.to_be_bytes()),
+            OscArgRef::Float(value) => out.extend_from_slice(&value.to_be_bytes()),
+            OscArgRef::Double(value) => out.extend_from_slice(&value.to_be_bytes()),
+            OscArgRef::String(value) => write_string(value, out),
+            OscArgRef::Blob(value) => {
+                let length =
+                    i32::try_from(value.len()).map_err(|_| DecodeError("OSC blob too large"))?;
+                out.extend_from_slice(&length.to_be_bytes());
+                out.extend_from_slice(value);
+                write_padding(value.len(), out);
+            }
+            OscArgRef::Impulse | OscArgRef::Null | OscArgRef::True | OscArgRef::False => {}
+        }
+    }
+    Ok(())
+}
+
+/// Streaming writer for OSC bundle elements directly into a reused output buffer.
+#[derive(Debug)]
+pub struct OscBundleWriter<'a> {
+    out: &'a mut Vec<u8>,
+}
+
+impl OscBundleWriter<'_> {
+    /// Writes one length-prefixed OSC message element into the bundle.
+    ///
+    /// # Errors
+    /// Returns an error if the encoded element exceeds the signed 32-bit wire size.
+    pub fn write_message(
+        &mut self,
+        address: &str,
+        args: &[OscArgRef<'_>],
+    ) -> Result<(), DecodeError> {
+        let length_offset = self.out.len();
+        self.out.extend_from_slice(&[0; 4]);
+        let start = self.out.len();
+        encode_message_ref_inner(address, args, self.out)?;
+        let length = i32::try_from(self.out.len() - start)
+            .map_err(|_| DecodeError("OSC bundle element too large"))?;
+        self.out[length_offset..start].copy_from_slice(&length.to_be_bytes());
+        Ok(())
+    }
+}
+
+/// Encodes an OSC bundle directly into `out` without allocating an intermediate [`OscBundle`].
+///
+/// # Errors
+/// Returns an error and leaves `out` unchanged if any element fails to encode.
+pub fn encode_bundle_with<F>(
+    timetag: u64,
+    out: &mut Vec<u8>,
+    write_elements: F,
+) -> Result<(), DecodeError>
+where
+    F: FnOnce(&mut OscBundleWriter<'_>) -> Result<(), DecodeError>,
+{
+    let start = out.len();
+    out.extend_from_slice(BUNDLE_PREFIX);
+    out.extend_from_slice(&timetag.to_be_bytes());
+    let mut writer = OscBundleWriter { out };
+    let result = write_elements(&mut writer);
+    if result.is_err() {
+        out.truncate(start);
+    }
+    result
+}
+
 /// Appends one packet without aligning or clearing the caller's existing bytes.
 ///
 /// # Errors

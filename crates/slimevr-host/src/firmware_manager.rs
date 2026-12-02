@@ -15,6 +15,8 @@ use crate::server_logs::{LogLevel, ServerLogBuffer};
 
 const MAX_FIRMWARE_BYTES: usize = 16 * 1024 * 1024;
 const MAX_STAGED_ARTIFACTS: usize = 16;
+const MAX_TOTAL_STAGED_BYTES: usize = 32 * 1024 * 1024;
+const MAX_TERMINAL_JOBS: usize = 32;
 const MIN_OTA_BATTERY_PCT: f32 = 0.20;
 const OTA_RECONNECT_TIMEOUT: Duration = Duration::from_secs(60);
 const OTA_RECONNECT_POLL_INTERVAL: Duration = Duration::from_millis(50);
@@ -68,11 +70,18 @@ pub struct FirmwareOtaTarget {
 pub enum FirmwareTransferStage {
     Queued,
     Connecting,
-    Uploading { percent: u8 },
+    Uploading {
+        percent: u8,
+    },
     Verifying,
-    Rebooting { detail: Box<str> },
+    Rebooting {
+        detail: Box<str>,
+    },
     Complete,
-    Failed { error: Box<str>, percent: Option<u8> },
+    Failed {
+        error: Box<str>,
+        percent: Option<u8>,
+    },
 }
 
 impl FirmwareTransferStage {
@@ -108,10 +117,69 @@ struct StagedArtifact {
 struct FirmwareState {
     next_artifact: u64,
     next_job: u64,
+    latest_artifact_id: Option<Box<str>>,
     artifact_order: Vec<Box<str>>,
     artifacts: HashMap<Box<str>, StagedArtifact>,
     jobs: Vec<StoredJob>,
     workers: Vec<JoinHandle<()>>,
+}
+
+impl FirmwareState {
+    fn retained_bytes(&self) -> usize {
+        self.artifacts.values().map(|a| a.bytes.len()).sum()
+    }
+
+    fn active_or_retryable_artifacts(&self) -> HashSet<Box<str>> {
+        self.jobs
+            .iter()
+            .filter(|job| {
+                job.snapshot.stage.is_active()
+                    || matches!(job.snapshot.stage, FirmwareTransferStage::Failed { .. })
+            })
+            .map(|job| job.artifact_id.clone())
+            .collect()
+    }
+
+    fn evict_unprotected(&mut self, incoming_bytes: usize, protect_latest: bool) {
+        let mut protected = self.active_or_retryable_artifacts();
+        if protect_latest && let Some(latest) = &self.latest_artifact_id {
+            protected.insert(latest.clone());
+        }
+        while (self.retained_bytes().saturating_add(incoming_bytes) > MAX_TOTAL_STAGED_BYTES
+            || self.artifact_order.len() >= MAX_STAGED_ARTIFACTS)
+            && let Some(idx) = self
+                .artifact_order
+                .iter()
+                .position(|id| !protected.contains(id))
+        {
+            let evicted = self.artifact_order.remove(idx);
+            self.artifacts.remove(&evicted);
+        }
+    }
+
+    fn prune_terminal_jobs(&mut self) {
+        let terminal_count = self
+            .jobs
+            .iter()
+            .filter(|job| !job.snapshot.stage.is_active())
+            .count();
+        if terminal_count <= MAX_TERMINAL_JOBS {
+            return;
+        }
+        let mut to_remove = terminal_count - MAX_TERMINAL_JOBS;
+        self.jobs.retain(|job| {
+            if to_remove > 0 && !job.snapshot.stage.is_active() {
+                to_remove -= 1;
+                false
+            } else {
+                true
+            }
+        });
+    }
+
+    fn prune_finished_workers(&mut self) {
+        self.workers.retain(|handle| !handle.is_finished());
+    }
 }
 
 /// Owns staged local images and the background ESP OTA upload queue.
@@ -126,6 +194,27 @@ impl FirmwareManager {
     pub(crate) fn mark_stopping(&self) {
         self.stopping.store(true, Ordering::Relaxed);
     }
+
+    /// Cancels queued uploads and joins all in-flight OTA worker threads during host shutdown.
+    pub(crate) fn shutdown(&self) {
+        self.stopping.store(true, Ordering::Relaxed);
+        let workers = {
+            let mut state = self.state.lock().expect("firmware manager lock poisoned");
+            for job in &mut state.jobs {
+                if matches!(job.snapshot.stage, FirmwareTransferStage::Queued) {
+                    job.snapshot.stage = FirmwareTransferStage::Failed {
+                        error: "cancelled during shutdown".into(),
+                        percent: None,
+                    };
+                }
+            }
+            std::mem::take(&mut state.workers)
+        };
+        for worker in workers {
+            let _ = worker.join();
+        }
+    }
+
     /// Stores a local firmware binary in memory and returns its artifact handle.
     pub fn stage_local_image(
         &self,
@@ -144,14 +233,22 @@ impl FirmwareManager {
             label.trim().into()
         };
         let mut state = self.state.lock().expect("firmware manager lock poisoned");
+        let incoming = bytes.len();
+        state.evict_unprotected(incoming, true);
+        if state.retained_bytes().saturating_add(incoming) > MAX_TOTAL_STAGED_BYTES
+            || state.artifact_order.len() >= MAX_STAGED_ARTIFACTS
+        {
+            state.evict_unprotected(incoming, false);
+        }
+        if state.retained_bytes().saturating_add(incoming) > MAX_TOTAL_STAGED_BYTES {
+            return Err(
+                "staged firmware memory budget exceeded while OTA jobs are active or retryable"
+                    .into(),
+            );
+        }
         state.next_artifact += 1;
         let artifact_id: Box<str> = format!("local-{}", state.next_artifact).into();
-        if state.artifact_order.len() >= MAX_STAGED_ARTIFACTS
-            && let Some(oldest) = state.artifact_order.first().cloned()
-        {
-            state.artifact_order.remove(0);
-            state.artifacts.remove(&oldest);
-        }
+        state.latest_artifact_id = Some(artifact_id.clone());
         state.artifact_order.push(artifact_id.clone());
         state.artifacts.insert(
             artifact_id.clone(),
@@ -277,7 +374,10 @@ impl FirmwareManager {
         )
     }
 
-    #[expect(clippy::too_many_arguments, reason = "testable reconnect timeout override")]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "testable reconnect timeout override"
+    )]
     fn enqueue_ota_with_timeout(
         &self,
         targets: Vec<FirmwareOtaTarget>,
@@ -308,23 +408,25 @@ impl FirmwareManager {
             let mut target_meta = Vec::with_capacity(targets.len());
             for target in &targets {
                 if !batch_ids.insert(target.id.as_ref()) {
-                    return Err(format!("duplicate firmware target in request: {}", target.label));
+                    return Err(format!(
+                        "duplicate firmware target in request: {}",
+                        target.label
+                    ));
                 }
                 if target.host.parse::<IpAddr>().is_err() {
-                    return Err(format!("invalid OTA IP address for {}: {}", target.id, target.host));
+                    return Err(format!(
+                        "invalid OTA IP address for {}: {}",
+                        target.id, target.host
+                    ));
                 }
-                if state
-                    .jobs
-                    .iter()
-                    .any(|job| job.snapshot.target.id == target.id && job.snapshot.stage.is_active())
-                {
+                if state.jobs.iter().any(|job| {
+                    job.snapshot.target.id == target.id && job.snapshot.stage.is_active()
+                }) {
                     return Err(format!("an update is already running for {}", target.label));
                 }
                 let summary = summaries.get(target.id.as_ref());
-                let online = summary.map_or_else(
-                    || observer.device_online(&target.id),
-                    |s| s.online,
-                );
+                let online =
+                    summary.map_or_else(|| observer.device_online(&target.id), |s| s.online);
                 let board_id = target
                     .board_id
                     .as_deref()
@@ -332,8 +434,13 @@ impl FirmwareManager {
                 let battery_pct = summary.and_then(|s| s.battery_pct);
                 let (eligible, reason) = evaluate_ota_eligibility(online, board_id, battery_pct);
                 if !eligible {
-                    let detail = reason.as_deref().unwrap_or("target is not eligible for OTA");
-                    return Err(format!("{} is not eligible for OTA: {detail}", target.label));
+                    let detail = reason
+                        .as_deref()
+                        .unwrap_or("target is not eligible for OTA");
+                    return Err(format!(
+                        "{} is not eligible for OTA: {detail}",
+                        target.label
+                    ));
                 }
                 target_meta.push((
                     online,
@@ -373,6 +480,8 @@ impl FirmwareManager {
                     host: target.host,
                     port: target.port,
                 });
+                state.prune_terminal_jobs();
+                state.prune_finished_workers();
                 to_spawn.push((
                     job_id,
                     target.id,
@@ -423,11 +532,17 @@ impl FirmwareManager {
         let (new_job_id, target_id, label, addr, image) = {
             let mut state = self.state.lock().expect("firmware manager lock poisoned");
             state.workers.retain(|handle| !handle.is_finished());
-            let Some(pos) = state.jobs.iter().position(|job| job.snapshot.id.as_ref() == job_id)
+            let Some(pos) = state
+                .jobs
+                .iter()
+                .position(|job| job.snapshot.id.as_ref() == job_id)
             else {
                 return Err(format!("unknown firmware job: {job_id}"));
             };
-            if !matches!(state.jobs[pos].snapshot.stage, FirmwareTransferStage::Failed { .. }) {
+            if !matches!(
+                state.jobs[pos].snapshot.stage,
+                FirmwareTransferStage::Failed { .. }
+            ) {
                 return Err("only failed firmware jobs can be retried".into());
             }
             let target_id = state.jobs[pos].snapshot.target.id.clone();
@@ -439,10 +554,7 @@ impl FirmwareManager {
                 return Err("another firmware update is already running for this target".into());
             }
             let summary = summaries.get(target_id.as_ref());
-            let online = summary.map_or_else(
-                || observer.device_online(&target_id),
-                |s| s.online,
-            );
+            let online = summary.map_or_else(|| observer.device_online(&target_id), |s| s.online);
             let board_id = state.jobs[pos]
                 .snapshot
                 .target
@@ -452,7 +564,9 @@ impl FirmwareManager {
             let battery_pct = summary.and_then(|s| s.battery_pct);
             let (eligible, reason) = evaluate_ota_eligibility(online, board_id, battery_pct);
             if !eligible {
-                let detail = reason.as_deref().unwrap_or("target is not eligible for OTA");
+                let detail = reason
+                    .as_deref()
+                    .unwrap_or("target is not eligible for OTA");
                 return Err(format!(
                     "{} is not eligible for OTA: {detail}",
                     state.jobs[pos].snapshot.target.label
@@ -487,7 +601,15 @@ impl FirmwareManager {
                 port: prev.port,
             };
             state.jobs.push(next);
-            (next_id, target_id, label, SocketAddr::new(ip, prev.port), image)
+            state.prune_terminal_jobs();
+            state.prune_finished_workers();
+            (
+                next_id,
+                target_id,
+                label,
+                SocketAddr::new(ip, prev.port),
+                image,
+            )
         };
         self.spawn_ota_worker(
             new_job_id,
@@ -893,10 +1015,30 @@ mod tests {
             .unwrap();
         let overview = OverviewSnapshot {
             trackers: Box::new([
-                udp_summary("AA:AA:AA:AA:AA:01", TrackerStatus::Disconnected, 9, Some(0.9)),
-                udp_summary("AA:AA:AA:AA:AA:02", TrackerStatus::Active(ActiveStatus::Ok), 9, Some(0.15)),
-                udp_summary("AA:AA:AA:AA:AA:03", TrackerStatus::Active(ActiveStatus::Ok), 24, Some(0.95)), // BOARD_GENERIC_NRF
-                udp_summary("AA:AA:AA:AA:AA:04", TrackerStatus::Active(ActiveStatus::Ok), 9, Some(0.50)),  // eligible
+                udp_summary(
+                    "AA:AA:AA:AA:AA:01",
+                    TrackerStatus::Disconnected,
+                    9,
+                    Some(0.9),
+                ),
+                udp_summary(
+                    "AA:AA:AA:AA:AA:02",
+                    TrackerStatus::Active(ActiveStatus::Ok),
+                    9,
+                    Some(0.15),
+                ),
+                udp_summary(
+                    "AA:AA:AA:AA:AA:03",
+                    TrackerStatus::Active(ActiveStatus::Ok),
+                    24,
+                    Some(0.95),
+                ), // BOARD_GENERIC_NRF
+                udp_summary(
+                    "AA:AA:AA:AA:AA:04",
+                    TrackerStatus::Active(ActiveStatus::Ok),
+                    9,
+                    Some(0.50),
+                ), // eligible
             ]),
             ..empty_overview()
         };
@@ -938,7 +1080,10 @@ mod tests {
                     Arc::clone(&observer) as Arc<dyn OtaDeviceObserver>,
                 )
                 .unwrap_err();
-            assert!(err.contains("not eligible"), "unexpected error for {id}: {err}");
+            assert!(
+                err.contains("not eligible"),
+                "unexpected error for {id}: {err}"
+            );
         }
     }
 
@@ -953,7 +1098,12 @@ mod tests {
             let mut buf = [0u8; 128];
             let (len, peer) = udp.recv_from(&mut buf).unwrap();
             let invite = std::str::from_utf8(&buf[..len]).unwrap();
-            let tcp_port: u16 = invite.split_ascii_whitespace().nth(1).unwrap().parse().unwrap();
+            let tcp_port: u16 = invite
+                .split_ascii_whitespace()
+                .nth(1)
+                .unwrap()
+                .parse()
+                .unwrap();
             udp.send_to(b"OK", peer).unwrap();
             let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, tcp_port)).unwrap();
             stream
@@ -1021,7 +1171,11 @@ mod tests {
             thread::sleep(Duration::from_millis(15));
         }
         mock.join().unwrap();
-        assert!(logs.snapshot().iter().any(|l| l.message.contains("reconnected")));
+        assert!(
+            logs.snapshot()
+                .iter()
+                .any(|l| l.message.contains("reconnected"))
+        );
     }
 
     #[test]
@@ -1033,7 +1187,12 @@ mod tests {
             let mut buf = [0u8; 128];
             let (len, peer) = udp.recv_from(&mut buf).unwrap();
             let invite = std::str::from_utf8(&buf[..len]).unwrap();
-            let tcp_port: u16 = invite.split_ascii_whitespace().nth(1).unwrap().parse().unwrap();
+            let tcp_port: u16 = invite
+                .split_ascii_whitespace()
+                .nth(1)
+                .unwrap()
+                .parse()
+                .unwrap();
             udp.send_to(b"OK", peer).unwrap();
             let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, tcp_port)).unwrap();
             let mut chunk = [0u8; 4];
@@ -1100,7 +1259,12 @@ mod tests {
             let mut buf = [0u8; 128];
             let (len, peer) = udp.recv_from(&mut buf).unwrap();
             let invite = std::str::from_utf8(&buf[..len]).unwrap();
-            let tcp_port: u16 = invite.split_ascii_whitespace().nth(1).unwrap().parse().unwrap();
+            let tcp_port: u16 = invite
+                .split_ascii_whitespace()
+                .nth(1)
+                .unwrap()
+                .parse()
+                .unwrap();
             udp.send_to(b"OK", peer).unwrap();
             let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, tcp_port)).unwrap();
             let mut chunk = [0u8; 4];
@@ -1162,7 +1326,12 @@ mod tests {
             // Second attempt on retry:
             let (len, peer) = udp.recv_from(&mut buf).unwrap();
             let invite = std::str::from_utf8(&buf[..len]).unwrap();
-            let tcp_port: u16 = invite.split_ascii_whitespace().nth(1).unwrap().parse().unwrap();
+            let tcp_port: u16 = invite
+                .split_ascii_whitespace()
+                .nth(1)
+                .unwrap()
+                .parse()
+                .unwrap();
             udp.send_to(b"OK", peer).unwrap();
             let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, tcp_port)).unwrap();
             let mut chunk = [0u8; 4];
@@ -1218,7 +1387,10 @@ mod tests {
         assert_ne!(retried[0].id, first_id);
         let deadline = Instant::now() + Duration::from_secs(4);
         loop {
-            if matches!(manager.jobs()[0].stage, FirmwareTransferStage::Rebooting { .. }) {
+            if matches!(
+                manager.jobs()[0].stage,
+                FirmwareTransferStage::Rebooting { .. }
+            ) {
                 observer.seq.store(2, Ordering::SeqCst);
             }
             if manager.jobs()[0].stage == FirmwareTransferStage::Complete {

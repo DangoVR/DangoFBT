@@ -470,7 +470,9 @@ pub(crate) struct DriverPeer {
     trackers: HashMap<u16, DriverTrackerState>,
     tracker_by_hw: HashMap<Box<str>, u16>,
     last_bone_battery: HashMap<Bone, (u8, bool)>,
+    last_battery_overview_rev: Option<slimevr_domain::Revision>,
     last_routing: Option<OwnedBoneRouting>,
+    last_routing_key: Option<(u64, slimevr_domain::Revision, u64)>,
 }
 
 impl DriverPeer {
@@ -489,7 +491,9 @@ impl DriverPeer {
             trackers: HashMap::new(),
             tracker_by_hw: HashMap::new(),
             last_bone_battery: HashMap::new(),
+            last_battery_overview_rev: None,
             last_routing: None,
+            last_routing_key: None,
         }
     }
 
@@ -511,6 +515,7 @@ impl DriverPeer {
         }
         self.announced_available = false;
         self.last_routing = None;
+        self.last_routing_key = None;
         if self.driver_name.take().is_some() {
             self.bone_mask = None;
             self.close_session();
@@ -584,7 +589,9 @@ impl DriverPeer {
                         self.bone_mask = bone_mask;
                         self.last_pose_seq = 0;
                         self.last_bone_battery.clear();
+                        self.last_battery_overview_rev = None;
                         self.last_routing = None;
+                        self.last_routing_key = None;
                         HandshakeStatus::Accepted
                     };
                     replies.push(DriverOutgoing {
@@ -796,17 +803,36 @@ impl DriverPeer {
         else {
             return Vec::new();
         };
-        let routing = OwnedBoneRouting::capture(engine, true);
-        let routing_changed = self.last_routing.as_ref() != Some(&routing);
-        if routing_changed {
-            self.last_routing = Some(routing.clone());
-        }
+        let (overview_rev, overview) = engine.overview_revision_and_snapshot();
+        let routing_key = (
+            engine.persisted_generation(),
+            overview_rev,
+            engine.calibration_status().tracked_physical_bones,
+        );
+        let routing_changed = if self.last_routing_key != Some(routing_key) {
+            self.last_routing_key = Some(routing_key);
+            let routing = OwnedBoneRouting::capture(engine, true);
+            if self.last_routing.as_ref() != Some(&routing) {
+                self.last_routing = Some(routing);
+                true
+            } else {
+                false
+            }
+        } else {
+            false
+        };
         let mask = if settings.settings().driver_send_velocity() {
             raw_mask
         } else {
             raw_mask.without_velocity()
         };
-        let route_entries = routing_changed.then(|| routing.route_entries());
+        let route_entries = routing_changed
+            .then(|| {
+                self.last_routing
+                    .as_ref()
+                    .map(OwnedBoneRouting::route_entries)
+            })
+            .flatten();
         let route_refs: Vec<BoneRouteData<'_>> = route_entries
             .as_ref()
             .map(|entries| {
@@ -819,28 +845,42 @@ impl DriverPeer {
                     .collect()
             })
             .unwrap_or_default();
-        let outputs = routing.outputs();
+        let outputs = routing_changed
+            .then(|| self.last_routing.as_ref().map(OwnedBoneRouting::outputs))
+            .flatten();
         let routing_rpc = routing_changed.then(|| RpcResponse {
             reply_to: None,
             message: Response::BoneRoutingSettings(BoneRoutingSettingsData {
-                automatic: routing.automatic,
+                automatic: self.last_routing.as_ref().is_some_and(|r| r.automatic),
                 routes: &route_refs,
-                outputs: &outputs,
+                outputs: outputs.as_ref().map_or(&[][..], |o| o.as_slice()),
             }),
         });
-        let mut battery_updates = Vec::new();
-        let frame = engine.with_latest_pose(|pose| {
+
+        // Keep the pose pin short: copy out only when a newer sequence arrived.
+        let latest_pose = engine.with_latest_pose(|pose| {
             let pose = pose?;
             if pose.sequence == self.last_pose_seq {
                 return None;
             }
             self.last_pose_seq = pose.sequence;
-            let overview = engine.overview_snapshot();
-            collect_bone_batteries(&overview, &mut self.last_bone_battery, &mut battery_updates);
+            Some(*pose)
+        });
+
+        if let Some(pose) = latest_pose {
+            let mut battery_updates = Vec::new();
+            if self.last_battery_overview_rev != Some(overview_rev) {
+                self.last_battery_overview_rev = Some(overview_rev);
+                collect_bone_batteries(
+                    &overview,
+                    &mut self.last_bone_battery,
+                    &mut battery_updates,
+                );
+            }
             let mut outgoing = Vec::with_capacity(1 + battery_updates.len());
             outgoing.push(DriverOutgoing {
                 reply_to: None,
-                message: DriverMessage::SkeletonUpdate { pose, mask },
+                message: DriverMessage::SkeletonUpdate { pose: &pose, mask },
             });
             for &(bone, battery_level, charging) in &battery_updates {
                 outgoing.push(DriverOutgoing {
@@ -852,14 +892,11 @@ impl DriverPeer {
                     },
                 });
             }
-            Some(if let Some(rpc_msg) = routing_rpc {
+            return if let Some(rpc_msg) = routing_rpc {
                 solarxr::encode_driver_bundle(WireVersion::Rewrite, &[rpc_msg], &outgoing)
             } else {
                 solarxr::encode_driver_messages(&outgoing)
-            })
-        });
-        if let Some(bytes) = frame {
-            return bytes;
+            };
         }
         if let Some(rpc_msg) = routing_rpc {
             return solarxr::encode_driver_bundle(WireVersion::Rewrite, &[rpc_msg], &[]);

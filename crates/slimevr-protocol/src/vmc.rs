@@ -7,7 +7,7 @@ use std::f32::consts::FRAC_PI_2;
 use slimevr_domain::{Bone, BoneRegion, GltfSpace, Rotation, Vector, WorldSpace};
 
 use crate::DecodeError;
-use crate::osc::{self, OscArg, OscBundle, OscMessage, OscPacket};
+use crate::osc::{self, OscArg, OscMessage, OscPacket};
 
 const BONE_ADDRESS: &str = "/VMC/Ext/Bone/Pos";
 const ROOT_ADDRESS: &str = "/VMC/Ext/Root/Pos";
@@ -312,12 +312,37 @@ impl<'a> VmcMessage<'a> {
         }
     }
 
-    /// Encodes a standalone transform into the caller's OSC output buffer.
+    /// Encodes a standalone transform into the caller's OSC output buffer without allocating an
+    /// intermediate `OscMessage`.
     ///
     /// # Errors
     /// Returns an error if the message cannot be represented as OSC.
     pub fn encode(self, out: &mut Vec<u8>) -> Result<(), DecodeError> {
-        osc::encode(&OscPacket::Message(self.to_osc()), out)
+        let (address, args) = self.wire_fields();
+        osc::encode_message_ref(address, &args, out)
+    }
+
+    fn wire_fields(self) -> (&'static str, [osc::OscArgRef<'a>; 8]) {
+        let (address, name, transform) = match self {
+            Self::Bone { bone, transform } => (BONE_ADDRESS, bone.serial(), transform),
+            Self::Root { name, transform } => (ROOT_ADDRESS, name, transform),
+            Self::Tracker { serial, pose } => (pose.address(), serial, pose.transform),
+        };
+        let [px, py, pz] = transform.position.0;
+        let [qx, qy, qz, qw] = transform.rotation.xyzw();
+        (
+            address,
+            [
+                osc::OscArgRef::String(name),
+                osc::OscArgRef::Float(px),
+                osc::OscArgRef::Float(py),
+                osc::OscArgRef::Float(-pz),
+                osc::OscArgRef::Float(qx),
+                osc::OscArgRef::Float(qy),
+                osc::OscArgRef::Float(-qz),
+                osc::OscArgRef::Float(-qw),
+            ],
+        )
     }
 }
 
@@ -332,7 +357,8 @@ fn float(arg: &OscArg) -> Option<f32> {
     value.is_finite().then_some(value)
 }
 
-/// Encodes transforms in the caller's order with the supplied OSC timetag (`1` is immediate).
+/// Encodes transforms in the caller's order with the supplied OSC timetag (`1` is immediate),
+/// writing directly into `out` without allocating an intermediate `OscBundle`.
 ///
 /// # Errors
 /// Returns an error if any message or the containing bundle cannot be represented as OSC.
@@ -341,11 +367,13 @@ pub fn encode_bundle<'a>(
     messages: impl IntoIterator<Item = VmcMessage<'a>>,
     out: &mut Vec<u8>,
 ) -> Result<(), DecodeError> {
-    let contents = messages
-        .into_iter()
-        .map(|message| OscPacket::Message(message.to_osc()))
-        .collect();
-    osc::encode(&OscPacket::Bundle(OscBundle { timetag, contents }), out)
+    osc::encode_bundle_with(timetag, out, |writer| {
+        for message in messages {
+            let (address, args) = message.wire_fields();
+            writer.write_message(address, &args)?;
+        }
+        Ok(())
+    })
 }
 
 /// Accumulates the latest VMC pose for one sender across partial messages and bundles.
@@ -921,6 +949,7 @@ fn unescape(raw: &str) -> Result<Cow<'_, str>, DecodeError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::osc::OscBundle;
 
     const HIPS_WIRE: &[u8] = b"/VMC/Ext/Bone/Pos\0\0\0,sfffffff\0\0\0Hips\0\0\0\0\
         \x3f\x80\0\0\xc0\0\0\0\xc0\x40\0\0\x3f\0\0\0\x3f\0\0\0\x3f\0\0\0\xbf\0\0\0";

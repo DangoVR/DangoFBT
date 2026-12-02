@@ -945,6 +945,18 @@ impl EngineHandle {
     /// Returns the current health of the standalone bindings provider companion process,
     /// kept separate from the tracker-driver `driverBindings` handshake state.
     #[must_use]
+    /// Returns the monotonic generation counter bumped whenever persisted settings or profiles change.
+    pub(crate) fn persisted_generation(&self) -> u64 {
+        self.inner.control.persisted_gen.load(Ordering::Acquire)
+    }
+
+    /// Returns the current overview projection revision alongside its immutable snapshot.
+    pub(crate) fn overview_revision_and_snapshot(&self) -> (Revision, Arc<OverviewSnapshot>) {
+        let guard = self.inner.overview.lock().expect("overview lock poisoned");
+        (guard.0, Arc::clone(&guard.1))
+    }
+
+    #[must_use]
     pub fn bindings_provider_health(&self) -> crate::bindings_provider::BindingsProviderHealth {
         self.inner
             .bindings_provider_health
@@ -1785,7 +1797,7 @@ impl RunningServer {
             ipc_path: ipc.as_ref().map(|ipc| ipc.path().to_owned()),
             workers: Vec::with_capacity(8 + usize::from(enable_hid)),
         };
-        let (saves, jobs) = mpsc::channel();
+        let (saves, jobs) = save_queue();
         let (forget_wifi, forgotten_devices) = mpsc::channel();
         let (bridge_changed, bridge_changes) = mpsc::sync_channel(1);
         let bvh_control = Arc::clone(&control);
@@ -2015,6 +2027,7 @@ impl RunningServer {
                 result = status;
             }
         }
+        self.handle.inner.firmware.shutdown();
         result
     }
 }
@@ -2332,10 +2345,109 @@ enum SaveJob {
     },
 }
 
+struct SaveQueueInner {
+    jobs: VecDeque<SaveJob>,
+    closed: bool,
+}
+
+struct SaveQueue {
+    state: Mutex<SaveQueueInner>,
+    ready: Condvar,
+}
+
+struct SaveSender(Arc<SaveQueue>);
+
+struct SaveReceiver(Arc<SaveQueue>);
+
+fn save_queue() -> (SaveSender, SaveReceiver) {
+    let queue = Arc::new(SaveQueue {
+        state: Mutex::new(SaveQueueInner {
+            jobs: VecDeque::new(),
+            closed: false,
+        }),
+        ready: Condvar::new(),
+    });
+    (SaveSender(Arc::clone(&queue)), SaveReceiver(queue))
+}
+
+impl SaveSender {
+    fn send(&self, job: SaveJob) -> Result<(), ()> {
+        let mut state = self.0.state.lock().expect("save queue lock poisoned");
+        if state.closed {
+            return Err(());
+        }
+        if let SaveJob::Snapshot(newer) = job {
+            if let Some(SaveJob::Snapshot(older)) = state.jobs.back_mut()
+                && newer.global().selected_settings_profile
+                    == older.global().selected_settings_profile
+                && newer.global().selected_user_profile == older.global().selected_user_profile
+            {
+                *older = newer;
+                self.0.ready.notify_one();
+                return Ok(());
+            }
+            state.jobs.push_back(SaveJob::Snapshot(newer));
+        } else {
+            state.jobs.push_back(job);
+        }
+        self.0.ready.notify_one();
+        Ok(())
+    }
+}
+
+impl Drop for SaveSender {
+    fn drop(&mut self) {
+        let mut state = self.0.state.lock().expect("save queue lock poisoned");
+        state.closed = true;
+        self.0.ready.notify_all();
+    }
+}
+
+impl SaveReceiver {
+    fn recv(&self) -> Option<SaveJob> {
+        let mut state = self.0.state.lock().expect("save queue lock poisoned");
+        loop {
+            if let Some(job) = state.jobs.pop_front() {
+                return Some(job);
+            }
+            if state.closed {
+                return None;
+            }
+            state = self.0.ready.wait(state).expect("save queue lock poisoned");
+        }
+    }
+
+    fn recv_timeout(&self, timeout: Duration) -> Option<SaveJob> {
+        let deadline = Instant::now() + timeout;
+        let mut state = self.0.state.lock().expect("save queue lock poisoned");
+        loop {
+            if let Some(job) = state.jobs.pop_front() {
+                return Some(job);
+            }
+            if state.closed {
+                return None;
+            }
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return None;
+            }
+            let (next, wait_res) = self
+                .0
+                .ready
+                .wait_timeout(state, remaining)
+                .expect("save queue lock poisoned");
+            state = next;
+            if wait_res.timed_out() {
+                return state.jobs.pop_front();
+            }
+        }
+    }
+}
+
 struct SolverSink {
     inner: Arc<EngineShared>,
     pose: PosePool,
-    saves: Option<Sender<SaveJob>>,
+    saves: Option<SaveSender>,
     forget_wifi: Sender<Box<str>>,
     bridge_changed: SyncSender<()>,
     bvh: bridges::RecordingSink,
@@ -2761,16 +2873,16 @@ fn classify_profile_io_error(err: &slimevr_state::ConfigError) -> ProfileIoFailu
     }
 }
 
-fn run_saver(store: ConfigStore, jobs: Receiver<SaveJob>, control: Arc<Control>) -> HostResult<()> {
+fn run_saver(store: ConfigStore, jobs: SaveReceiver, control: Arc<Control>) -> HostResult<()> {
     let _exit = SaverExit(Arc::clone(&control));
     let mut error = None;
     let mut carried = None;
-    while let Some(job) = carried.take().or_else(|| jobs.recv().ok()) {
+    while let Some(job) = carried.take().or_else(|| jobs.recv()) {
         let outcome = match job {
             SaveJob::Snapshot(mut snapshot) => {
                 let cap = Instant::now() + MAX_SAVE_DELAY;
                 let mut due = Instant::now() + SAVE_DEBOUNCE;
-                while let Ok(next) =
+                while let Some(next) =
                     jobs.recv_timeout(due.saturating_duration_since(Instant::now()))
                 {
                     match next {
