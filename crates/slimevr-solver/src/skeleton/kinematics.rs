@@ -351,14 +351,14 @@ fn swing_twist(local: LocalRotation, max_twist: f32, max_swing: f32) -> LocalRot
 fn constrain_ankle_anatomical(local: LocalRotation, side: f32) -> LocalRotation {
     let rad = f32::to_radians;
     let [x, y, z] = local.to_euler_yxz();
-    let x = x.clamp(rad(-50.0), rad(25.0));
-    let y = y.clamp(rad(-18.0), rad(18.0));
+    let x = x.clamp(rad(-60.0), rad(35.0));
+    let y = y.clamp(rad(-25.0), rad(25.0));
     let (z_min, z_max) = if side > 0.0 {
         // LeftFoot: -Z is inversion (sole inward), +Z is eversion.
-        (rad(-35.0), rad(20.0))
+        (rad(-45.0), rad(30.0))
     } else {
         // RightFoot: +Z is inversion (sole inward), -Z is eversion.
-        (rad(-20.0), rad(35.0))
+        (rad(-30.0), rad(45.0))
     };
     let z = z.clamp(z_min, z_max);
     LocalRotation::from_euler_yxz(x, y, z)
@@ -373,7 +373,7 @@ fn constrain_knee_anatomical(local: LocalRotation) -> LocalRotation {
     let angle =
         Angle::from_radians(2.0 * Vector::<BoneSpace>::new(x, y, z).dot(Vector::X).atan2(w));
     let min = Angle::from_degrees(-165.0);
-    let max = Angle::from_degrees(6.0);
+    let max = Angle::from_degrees(10.0);
     let clamped_angle = if (min.radians()..=max.radians()).contains(&angle.radians()) {
         angle
     } else if angle.signed_radians_to(min).abs() < angle.signed_radians_to(max).abs() {
@@ -383,15 +383,15 @@ fn constrain_knee_anatomical(local: LocalRotation) -> LocalRotation {
     };
     let flex_clamped = LocalRotation::from_axis_angle(Vector::X, clamped_angle.radians());
     let flex_deg = (-clamped_angle.radians().to_degrees()).clamp(0.0, 90.0);
-    let max_yaw = 12.0 + (35.0 - 12.0) * (flex_deg / 90.0);
-    limit_angle(varus, rad(12.0)) * flex_clamped * limit_angle(twist_y, rad(max_yaw))
+    let max_yaw = 20.0 + (45.0 - 20.0) * (flex_deg / 90.0);
+    limit_angle(varus, rad(22.0)) * flex_clamped * limit_angle(twist_y, rad(max_yaw))
 }
 
 fn constrain_elbow_anatomical(local: LocalRotation, side: f32) -> LocalRotation {
     let rad = f32::to_radians;
     let (swing_xz, twist_y) = local.swing_twist_y();
-    hinge(swing_xz, Vector::Z.scale(-side), -160.0, 0.0, rad(12.0))
-        * limit_angle(twist_y, rad(80.0))
+    hinge(swing_xz, Vector::Z.scale(-side), -165.0, 10.0, rad(22.0))
+        * limit_angle(twist_y, rad(95.0))
 }
 
 fn constrain(
@@ -412,7 +412,7 @@ fn constrain(
     let result = match bone {
         LeftShoulder | RightShoulder => {
             if anatomical {
-                swing_twist(local, 45.0, 45.0)
+                swing_twist(local, 60.0, 55.0)
             } else {
                 swing_twist(local, 105.0, 70.0)
             }
@@ -434,7 +434,7 @@ fn constrain(
         LeftHand | RightHand => swing_twist(local, 70.0, 95.0),
         UpperChest => {
             if anatomical {
-                swing_twist(local, 85.0, 70.0)
+                swing_twist(local, 90.0, 85.0)
             } else {
                 swing_twist(local, 95.0, 105.0)
             }
@@ -444,7 +444,7 @@ fn constrain(
         LowerWaist => swing_twist(local, 35.0, 55.0),
         Hip => {
             if anatomical {
-                swing_twist(local, 35.0, 55.0)
+                swing_twist(local, 45.0, 70.0)
             } else {
                 swing_twist(local, 50.0, 80.0)
             }
@@ -703,7 +703,7 @@ mod tests {
             proposed,
             JointConstraintMode::Anatomical,
         );
-        assert!((limited.angle_between(Orientation::IDENTITY).to_degrees() - 6.0).abs() < 1e-4);
+        assert!((limited.angle_between(Orientation::IDENTITY).to_degrees() - 10.0).abs() < 1e-4);
     }
 
     #[test]
@@ -719,7 +719,7 @@ mod tests {
         );
         let [x, y, z] = anatomical.to_euler_yxz();
         assert!((x.to_degrees() - (-45.0)).abs() < 0.1);
-        assert!((y.to_degrees() - 18.0).abs() < 0.1);
+        assert!((y.to_degrees() - 25.0).abs() < 0.1);
         assert!((z.to_degrees() - (-30.0)).abs() < 0.1);
 
         // Classic mode allows 45° yaw inside its 55° cone.
@@ -747,7 +747,7 @@ mod tests {
         );
         assert!(out_flexed.angle_between(flexed).to_degrees() < 0.5);
 
-        // Straight knee with 30° twist: clamped to 12°.
+        // Straight knee with 30° twist: clamped to 20°.
         let straight = Orientation::from_axis_angle(Vector::Y, rad(30.0));
         let out_straight = constrain(
             Bone::LeftLowerLeg,
@@ -759,12 +759,12 @@ mod tests {
             (out_straight
                 .angle_between(Orientation::IDENTITY)
                 .to_degrees()
-                - 12.0)
+                - 20.0)
                 .abs()
                 < 0.1
         );
 
-        // Sideways varus 35°: clamped to 12°.
+        // Sideways varus 35°: clamped to 22°.
         let varus = Orientation::from_axis_angle(Vector::Z, rad(35.0));
         let out_varus = constrain(
             Bone::LeftLowerLeg,
@@ -772,7 +772,7 @@ mod tests {
             varus,
             JointConstraintMode::Anatomical,
         );
-        assert!((out_varus.angle_between(Orientation::IDENTITY).to_degrees() - 12.0).abs() < 0.1);
+        assert!((out_varus.angle_between(Orientation::IDENTITY).to_degrees() - 22.0).abs() < 0.1);
     }
 
     #[test]
@@ -798,7 +798,7 @@ mod tests {
             (out_sideways
                 .angle_between(Orientation::IDENTITY)
                 .to_degrees()
-                - 12.0)
+                - 22.0)
                 .abs()
                 < 0.1
         );

@@ -1128,7 +1128,7 @@ settings-general-step_mounting_algorithm-classic-description = 與上游 SlimeVR
 settings-general-fk_settings-constraint_mode = 關節約束方案
 settings-general-fk_settings-constraint_mode-description = 選擇解剖學分軸約束或 SlimeVR 經典約束，方便在盤腿坐等姿勢下對比測試。
 settings-general-fk_settings-constraint_mode-anatomical = 改進版（解剖學分軸）
-settings-general-fk_settings-constraint_mode-anatomical-description = 解耦腳踝左右扭轉（±18°）與內外翻、膝蓋扭轉隨屈膝角聯動、分離手肘側折與前臂旋轉，並在貼地與 IK 後重新約束腳踝。
+settings-general-fk_settings-constraint_mode-anatomical-description = 解耦腳踝左右扭轉（±25°）與內外翻、膝蓋扭轉隨屈膝角聯動、分離手肘側折與前臂旋轉，並在貼地與 IK 後重新約束腳踝。
 settings-general-fk_settings-constraint_mode-classic = 經典
 settings-general-fk_settings-constraint_mode-classic-description = 與上游 SlimeVR 約束錐角一致（腳踝 55°、膝蓋 65°、IK 後不再重約束腳踝）。
 
