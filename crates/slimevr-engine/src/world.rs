@@ -1369,6 +1369,7 @@ impl World {
         let calibrated = tracker.calibrated;
         let resolved_position = tracker.position;
         let prev_raw_xyzw = tracker.last_raw_rotation_xyzw;
+        let latest_raw_attitude = tracker.raw.map(|(_, raw)| raw.attitude());
         let raw_orientation = sample.rotation.map(|raw| raw.attitude().into_space());
         let display_orientation = raw_orientation.map(|raw_orientation| {
             if bone.is_some() {
@@ -1471,6 +1472,7 @@ impl World {
                     origin,
                     bone,
                     active_bones: self.tracked_physical_bones,
+                    rotation: latest_raw_attitude,
                 },
                 sample.captured_at.0,
                 raw_accel,

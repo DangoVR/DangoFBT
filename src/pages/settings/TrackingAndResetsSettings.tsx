@@ -344,7 +344,7 @@ function TrackerActionRow(props: {
 
   return (
     <View class={`flex-row flex-wrap items-center gap-2 py-3 ${props.divider ? "border-t border-border" : ""}`}>
-      <View class="w-52 shrink-0 flex-row items-center gap-2">
+      <View class="min-w-60 flex-1 flex-row items-center gap-2">
         <IconButton
           size="sm"
           icon="reset"
@@ -366,7 +366,7 @@ function TrackerActionRow(props: {
           {props.t(`settings-general-gesture_control-${s.id}-name`)}
         </Text>
       </View>
-      <View class={`min-w-36 flex-1 ${!enabled() ? "opacity-50" : ""}`}>
+      <View class={`w-44 shrink-0 ${!enabled() ? "opacity-50" : ""}`}>
         <Select
           size="sm"
           accessibilityLabel={props.t("settings-general-gesture_control-column-tracker")}
@@ -568,10 +568,10 @@ export function ResetsSettings(props: SettingsFormProps) {
       <Text class="text-(length:--type-xs) text-muted-foreground">{t("settings-general-gesture_control-description")}</Text>
       <Card class="gap-0 py-1">
         <View class="flex-row flex-wrap items-center gap-2 border-b border-border py-2.5">
-          <Text class="w-52 shrink-0 pl-9 text-(length:--type-xs) font-bold uppercase tracking-wider text-muted-foreground">
+          <Text class="min-w-60 flex-1 pl-9 text-(length:--type-xs) font-bold uppercase tracking-wider text-muted-foreground">
             {t("settings-general-gesture_control-column-action")}
           </Text>
-          <Text class="min-w-36 flex-1 text-(length:--type-xs) font-bold uppercase tracking-wider text-muted-foreground">
+          <Text class="w-44 shrink-0 text-(length:--type-xs) font-bold uppercase tracking-wider text-muted-foreground">
             {t("settings-general-gesture_control-column-tracker")}
           </Text>
           <Text class="w-28 shrink-0 text-(length:--type-xs) font-bold uppercase tracking-wider text-muted-foreground">

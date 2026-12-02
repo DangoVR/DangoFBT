@@ -1306,7 +1306,7 @@ export function App(props: AppProps) {
 }
 
 mount(() => (
-  <Window id="main" title="SlimeVR" closeOnPress={false}>
+  <Window id="main" title="SlimeVR" closeOnPress={false} restoreBounds>
     <App />
   </Window>
 ));

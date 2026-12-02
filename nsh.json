@@ -7,6 +7,9 @@
   "singleInstance": true,
   "appearance": "dark",
   "theme": "theme.json",
+  "window": {
+    "restoreBounds": true
+  },
   "dependencies": {
     "slimevr-native": { "path": "ext/slimevr-native" }
   }

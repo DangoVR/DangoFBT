@@ -99,6 +99,7 @@ test("desktop main window closes cleanly when minimizeToTray is false and zero t
   expect(mainWin.state()?.visible).toBe(true);
   expect(app.quit()).toBe(false);
 
+  app.onDialog((dialog) => dialog.buttons[dialog.buttons.length - 1] ?? null);
   await mainWin.pressClose();
   await app.waitUntil(() => app.quit());
   expect(app.quit()).toBe(true);
