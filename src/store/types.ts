@@ -254,6 +254,7 @@ export interface SlimeNativeBridge {
   /** Optional native session UI preference mutators. */
   setFastMode?(enabled: boolean): void;
   setWindowVisible?(visible: boolean): void;
+  setWindowFocused?(focused: boolean): void;
   setThemeId?(themeId: ThemeId): void;
   setLocale?(locale: string): void;
   availableLocales?(): readonly string[];

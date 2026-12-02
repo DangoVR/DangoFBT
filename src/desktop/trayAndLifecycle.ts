@@ -67,8 +67,7 @@ export function isWindowSurfaceVisible(
 /**
  * Returns whether the desktop window is actively in the foreground (visible,
  * not minimized, focused, and active). When false while `isWindowSurfaceVisible`
- * is still true, viewports stay mounted at a reduced refresh rate and overview
- * polling drops to background cadence.
+ * is still true, viewports and tracker list updates stay live, capped at 30 FPS / 30 Hz.
  */
 export function isWindowForeground(
   state: { readonly visible: boolean; readonly minimized: boolean; readonly focused?: boolean } | null | undefined,

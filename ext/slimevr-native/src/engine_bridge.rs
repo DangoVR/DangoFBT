@@ -23,7 +23,9 @@ pub enum OverviewRate {
     /// At most 10 Hz for ordinary use.
     #[default]
     Normal,
-    /// At most 90 Hz for debug fast mode.
+    /// At most 30 Hz for visible-but-unfocused debug fast mode.
+    UnfocusedFast,
+    /// At most 90 Hz for focused debug fast mode.
     Fast,
 }
 
@@ -34,6 +36,7 @@ impl OverviewRate {
         match self {
             Self::Background => Duration::from_secs(1),
             Self::Normal => Duration::from_millis(100),
+            Self::UnfocusedFast => Duration::from_nanos(1_000_000_000_u64.div_ceil(30)),
             Self::Fast => Duration::from_nanos(1_000_000_000_u64.div_ceil(90)),
         }
     }
@@ -190,7 +193,6 @@ fn has_background_change(snapshot: &OverviewSnapshot, previous: &OverviewSnapsho
                     || a.assigned_bone != b.assigned_bone
             })
 }
-
 
 type OverviewCallback = dyn Fn(&OverviewDelta<'_>) + Send + Sync;
 
@@ -352,7 +354,7 @@ impl EngineBridge {
             .subscribers
             .lock()
             .expect("overview subscription registry poisoned");
-        subscribers.desired_fast = rate == OverviewRate::Fast;
+        subscribers.desired_fast = matches!(rate, OverviewRate::Fast | OverviewRate::UnfocusedFast);
         subscribers.sync_fast_overview();
     }
 
@@ -808,7 +810,10 @@ mod tests {
         let paused_events = Arc::new(Mutex::new(Vec::new()));
         let capture = Arc::clone(&paused_events);
         let _token = bridge.subscribe(move |delta| {
-            capture.lock().unwrap().push((delta.initial, delta.tracking_paused));
+            capture
+                .lock()
+                .unwrap()
+                .push((delta.initial, delta.tracking_paused));
         });
 
         let start = Instant::now();
@@ -825,6 +830,41 @@ mod tests {
         assert!(bridge.update_offline_overview(unchanged));
         assert_eq!(bridge.poll(start + Duration::from_secs(4)), 0);
 
-        assert_eq!(*paused_events.lock().unwrap(), vec![(true, Some(false)), (false, Some(true))]);
+        assert_eq!(
+            *paused_events.lock().unwrap(),
+            vec![(true, Some(false)), (false, Some(true))]
+        );
+    }
+
+    #[test]
+    fn unfocused_fast_rate_delivers_telemetry_at_30hz_without_suppressing_updates() {
+        let mut bridge = EngineBridge::offline(snapshot(0));
+        let delivered = Arc::new(Mutex::new(Vec::new()));
+        let capture = Arc::clone(&delivered);
+        let _token = bridge.subscribe(move |delta| {
+            capture.lock().unwrap().push(
+                delta
+                    .updated_trackers
+                    .iter()
+                    .map(|row| row.row_revision)
+                    .collect::<Vec<_>>(),
+            );
+        });
+
+        let start = Instant::now();
+        assert_eq!(bridge.poll(start), 1);
+
+        bridge.set_rate(OverviewRate::UnfocusedFast);
+        let mut telemetry_only = snapshot(0);
+        telemetry_only.trackers = Box::new([tracker(0, 2)]);
+        assert!(bridge.update_offline_overview(telemetry_only));
+        // Too soon before the 30 Hz interval elapses.
+        assert_eq!(bridge.poll(start + Duration::from_millis(20)), 0);
+        // Delivers telemetry once the 30 Hz interval elapses.
+        assert_eq!(
+            bridge.poll(start + OverviewRate::UnfocusedFast.interval()),
+            1
+        );
+        assert_eq!(delivered.lock().unwrap()[1], vec![Revision(2)]);
     }
 }

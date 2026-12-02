@@ -62,13 +62,13 @@ export const Viewport3D = nativeComponent<
     trackerKey?: string;
     imuModel?: "OfficialTracker" | "Extension" | "Butterfly" | "auto";
     paused?: boolean;
-  throttled?: boolean;
+    throttled?: boolean;
   },
   {
     availability: { backend: "gpu" | "projected-fallback" };
   }
 >("slimevr.viewport3d", {
-  props: ["scene", "styleMode", "cameraPreset", "trackerKey", "imuModel", "paused"],
+  props: ["scene", "styleMode", "cameraPreset", "trackerKey", "imuModel", "paused", "throttled"],
   events: ["availability"],
 });
 
@@ -110,6 +110,9 @@ function createNativeBridge(onCommandCompleted?: (command: EngineCommand, receip
     },
     setWindowVisible(visible) {
       session.setWindowVisible(visible);
+    },
+    setWindowFocused(focused) {
+      session.setWindowFocused(focused);
     },
     setThemeId(themeId) {
       session.setThemeId(themeId);
@@ -294,7 +297,12 @@ export function App(props: AppProps) {
   });
   if (activeBridge.setWindowVisible) {
     effect(() => {
-      activeBridge.setWindowVisible!(windowForeground());
+      activeBridge.setWindowVisible!(windowVisible());
+    });
+  }
+  if (activeBridge.setWindowFocused) {
+    effect(() => {
+      activeBridge.setWindowFocused!(windowForeground());
     });
   }
 
@@ -1162,7 +1170,7 @@ export function App(props: AppProps) {
           <HomePage
             store={store}
             router={router}
-            motionActive={() => windowForeground()}
+            motionActive={() => windowVisible()}
             defaultLayout={() => settings?.values?.()?.homeLayout}
             onLayoutChange={settings?.set
               ? (layout) => { void settings.set!("homeLayout", layout, store.profileEpoch()); }

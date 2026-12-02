@@ -68,7 +68,7 @@ use crate::viewport_presenter::{
 };
 
 const WATCH_INTERVAL: Duration = Duration::from_millis(33);
-const THROTTLED_WATCH_INTERVAL: Duration = Duration::from_millis(250);
+const THROTTLED_WATCH_INTERVAL: Duration = Duration::from_millis(33);
 const WHEEL_STEP: f32 = 100.0;
 const STANDING_HEIGHT: f32 = SkeletonProportions::DEFAULT_HEIGHT.0 / 0.936;
 const SHARED_SLOTS: usize = 3;

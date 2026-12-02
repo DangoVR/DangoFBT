@@ -37,7 +37,7 @@ use crate::runtime_singleton::try_shared_engine_handle;
 use crate::viewport_presenter::{Generation, ImuSample, ViewportPresenter, preview_target_spec};
 
 const FRAME_INTERVAL: Duration = Duration::from_millis(33);
-const THROTTLED_FRAME_INTERVAL: Duration = Duration::from_millis(250);
+const THROTTLED_FRAME_INTERVAL: Duration = Duration::from_millis(33);
 const HEIGHT_REFRESH_INTERVAL: Duration = Duration::from_millis(250);
 const WHEEL_STEP: f32 = 100.0;
 const STANDING_HEIGHT: f32 = SkeletonProportions::DEFAULT_HEIGHT.0 / 0.936;

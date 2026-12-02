@@ -839,11 +839,13 @@ fn load_preferences(config: &ConfigStore) -> Map<String, JsonValue> {
     preferences
 }
 
-fn overview_rate(fast_mode: bool, window_visible: bool) -> OverviewRate {
+fn overview_rate(fast_mode: bool, window_visible: bool, window_focused: bool) -> OverviewRate {
     if !window_visible {
         OverviewRate::Background
-    } else if fast_mode {
+    } else if fast_mode && window_focused {
         OverviewRate::Fast
+    } else if fast_mode {
+        OverviewRate::UnfocusedFast
     } else {
         OverviewRate::Normal
     }
@@ -1987,6 +1989,7 @@ pub struct SlimeEngineSession {
     next_listener: u64,
     bvh_revision: Option<Revision>,
     window_visible: bool,
+    window_focused: bool,
     presenter: ViewportPresenter,
 }
 
@@ -1995,6 +1998,7 @@ impl std::fmt::Debug for SlimeEngineSession {
         f.debug_struct("SlimeEngineSession")
             .field("startup_error", &self.startup_error)
             .field("window_visible", &self.window_visible)
+            .field("window_focused", &self.window_focused)
             .finish_non_exhaustive()
     }
 }
@@ -2028,6 +2032,7 @@ impl SlimeEngineSession {
                 bridge.set_rate(overview_rate(
                     self.ui.borrow().fast_mode,
                     self.window_visible,
+                    self.window_focused,
                 ));
                 self.discord
                     .set_log_buffer(bridge.engine().map(|e| e.log_buffer()));
@@ -2178,9 +2183,11 @@ impl SlimeEngineSession {
         };
         if changed {
             let mut overview = self.overview.borrow_mut();
-            overview
-                .bridge
-                .set_rate(overview_rate(enabled, self.window_visible));
+            overview.bridge.set_rate(overview_rate(
+                enabled,
+                self.window_visible,
+                self.window_focused,
+            ));
             overview.wake_poll();
             drop(overview);
             self.post_ui_state();
@@ -2193,12 +2200,25 @@ impl SlimeEngineSession {
         if self.window_visible != visible {
             self.window_visible = visible;
             let fast_mode = self.ui.borrow().fast_mode;
-            let rate = overview_rate(fast_mode, visible);
+            let rate = overview_rate(fast_mode, visible, self.window_focused);
             let mut overview = self.overview.borrow_mut();
             overview.bridge.set_rate(rate);
             if visible {
                 overview.poll(true);
             }
+            overview.wake_poll();
+        }
+    }
+
+    /// Updates whether the host window has foreground focus so visible-but-unfocused
+    /// sessions keep updating tracker values while capping debug fast mode to 30 Hz.
+    pub fn set_window_focused(&mut self, focused: bool) {
+        if self.window_focused != focused {
+            self.window_focused = focused;
+            let fast_mode = self.ui.borrow().fast_mode;
+            let rate = overview_rate(fast_mode, self.window_visible, focused);
+            let mut overview = self.overview.borrow_mut();
+            overview.bridge.set_rate(rate);
             overview.wake_poll();
         }
     }
@@ -3851,7 +3871,7 @@ impl SlimeEngineSession {
         let preferences = load_preferences(&config);
         let ui = Rc::new(RefCell::new(UiState::from_preferences(&preferences)));
         let ui_listeners = Rc::default();
-        bridge.set_rate(overview_rate(ui.borrow().fast_mode, true));
+        bridge.set_rate(overview_rate(ui.borrow().fast_mode, true, true));
         let discord = DiscordPresenceClient::default();
         discord.set_log_buffer(bridge.engine().map(|e| e.log_buffer()));
         let overview = Rc::new(RefCell::new(OverviewListeners::new(
@@ -3876,6 +3896,7 @@ impl SlimeEngineSession {
             next_listener: 0,
             bvh_revision: None,
             window_visible: true,
+            window_focused: true,
             presenter: ViewportPresenter::default(),
         }
     }
@@ -3928,9 +3949,11 @@ impl SlimeEngineSession {
         };
         if fast_changed {
             let mut overview = self.overview.borrow_mut();
-            overview
-                .bridge
-                .set_rate(overview_rate(fast_mode, self.window_visible));
+            overview.bridge.set_rate(overview_rate(
+                fast_mode,
+                self.window_visible,
+                self.window_focused,
+            ));
             overview.wake_poll();
         }
     }
@@ -4894,6 +4917,12 @@ mod tests {
         session.set_fast_mode(true);
         assert_eq!(session.overview.borrow().bridge.rate(), OverviewRate::Fast);
 
+        session.set_window_focused(false);
+        assert_eq!(
+            session.overview.borrow().bridge.rate(),
+            OverviewRate::UnfocusedFast
+        );
+
         session.set_window_visible(false);
         assert_eq!(
             session.overview.borrow().bridge.rate(),
@@ -4911,6 +4940,15 @@ mod tests {
             session.overview.borrow().bridge.rate(),
             OverviewRate::Normal
         );
+
+        session.set_fast_mode(true);
+        assert_eq!(
+            session.overview.borrow().bridge.rate(),
+            OverviewRate::UnfocusedFast
+        );
+
+        session.set_window_focused(true);
+        assert_eq!(session.overview.borrow().bridge.rate(), OverviewRate::Fast);
     }
 
     #[test]
