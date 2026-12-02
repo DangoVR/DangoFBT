@@ -1243,15 +1243,9 @@ impl Session {
                 }
                 Request::ResetTrackerAssignments => {
                     let overview = engine.overview_snapshot();
-                    for tracker in &overview.trackers {
-                        if tracker.assigned_bone.is_some() {
-                            let _ = engine.submit_command(Command::AssignTracker {
-                                tracker: tracker.key,
-                                epoch: overview.profile_epoch,
-                                bone: None,
-                            });
-                        }
-                    }
+                    let _ = engine.submit_command(Command::ResetTrackerAssignments {
+                        epoch: overview.profile_epoch,
+                    });
                     continue;
                 }
                 Request::SetPauseTracking(paused) => {

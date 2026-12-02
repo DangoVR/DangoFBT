@@ -50,7 +50,20 @@ function parseRecording(raw: unknown): StayAlignedRecording | null {
     return { id: obj.id, pose, phase: obj.phase };
   }
   if (obj.phase === "failed") {
-    return { id: obj.id, pose, phase: "failed", message: typeof obj.message === "string" ? obj.message : undefined };
+    const reason = obj.reason === "missing_trackers"
+      || obj.reason === "not_calibrated"
+      || obj.reason === "not_still"
+      || obj.reason === "position_unknown"
+      || obj.reason === "wrong_pose"
+      ? obj.reason
+      : undefined;
+    return {
+      id: obj.id,
+      pose,
+      phase: "failed",
+      message: typeof obj.message === "string" ? obj.message : undefined,
+      reason,
+    };
   }
   return null;
 }

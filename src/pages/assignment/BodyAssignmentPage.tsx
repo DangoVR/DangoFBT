@@ -277,7 +277,7 @@ export function BodyAssignmentPage(props: BodyAssignmentPageProps) {
       neckAcknowledged = true;
     }
     const previous = bone ? sections().occupants.get(bone) : undefined;
-    if (previous && trackerKeyId(previous.key) !== key) {
+    if (previous && trackerKeyId(previous.key) !== key && previous.status.kind !== "Disconnected") {
       const replace = await AlertDialog.show({
         title: t("onboarding-assign_trackers-replace_title", { part: boneLabel(t, bone) }),
         description: t("onboarding-assign_trackers-replace_desc", {
@@ -401,10 +401,14 @@ export function BodyAssignmentPage(props: BodyAssignmentPageProps) {
       });
       if (answer.action !== "reset") return;
       const before = captureSnapshot();
-      for (const key of sections().assigned) {
-        if (!mounted) return;
-        const tracker = props.store.tracker(key);
-        if (tracker?.assignedBone) await props.store.assignTracker(tracker.key, null, epoch);
+      if (props.store.resetTrackerAssignments) {
+        await props.store.resetTrackerAssignments(epoch);
+      } else {
+        for (const key of sections().assigned) {
+          if (!mounted) return;
+          const tracker = props.store.tracker(key);
+          if (tracker?.assignedBone) await props.store.assignTracker(tracker.key, null, epoch);
+        }
       }
       if (mounted) {
         pushUndo(before);

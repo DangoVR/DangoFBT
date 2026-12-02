@@ -93,12 +93,47 @@ pub struct ChecklistSnapshot {
 pub const ACTIVE_TICK: Duration = Duration::from_millis(2); // 500 Hz
 pub const IDLE_TICK: Duration = Duration::from_millis(100); // 10 Hz
 
+/// Structured reason why a Stay Aligned relaxed-pose recording failed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StayAlignedRecordingFailure {
+    MissingTrackers,
+    NotCalibrated,
+    NotStill,
+    PositionUnknown,
+    WrongPose,
+}
+
+impl StayAlignedRecordingFailure {
+    #[must_use]
+    pub const fn wire_code(self) -> &'static str {
+        match self {
+            Self::MissingTrackers => "missing_trackers",
+            Self::NotCalibrated => "not_calibrated",
+            Self::NotStill => "not_still",
+            Self::PositionUnknown => "position_unknown",
+            Self::WrongPose => "wrong_pose",
+        }
+    }
+
+    #[must_use]
+    pub const fn message(self) -> &'static str {
+        match self {
+            Self::MissingTrackers => "upper body and all four leg trackers are required",
+            Self::NotCalibrated => "trackers must be calibrated before recording a relaxed pose",
+            Self::NotStill => "some trackers did not stay still",
+            Self::PositionUnknown => "could not recognize the current posture",
+            Self::WrongPose => "detected posture did not match the requested pose",
+        }
+    }
+}
+
 /// Latest Stay Aligned recording attempt, including its terminal result until the next start.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StayAlignedRecordingState {
     pub id: u64,
     pub pose: StayAlignedPreset,
     pub phase: StayAlignedRecordingPhase,
+    pub failure: Option<StayAlignedRecordingFailure>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

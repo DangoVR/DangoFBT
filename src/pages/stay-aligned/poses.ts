@@ -17,6 +17,13 @@ export interface StayAlignedPoseState {
   readonly angles?: { readonly upperLeg: number; readonly lowerLeg: number; readonly foot: number };
 }
 
+export type StayAlignedRecordingFailureReason =
+  | "missing_trackers"
+  | "not_calibrated"
+  | "not_still"
+  | "position_unknown"
+  | "wrong_pose";
+
 /** Recording outcomes are published by the engine; command admission alone does not save a pose. */
 export type StayAlignedRecording = {
   /** A new ID for every accepted recording, including retries of the same pose. */
@@ -24,7 +31,7 @@ export type StayAlignedRecording = {
   readonly pose: StayAlignedPreset;
 } & (
   | { readonly phase: "running" | "completed" | "cancelled" }
-  | { readonly phase: "failed"; readonly message?: string }
+  | { readonly phase: "failed"; readonly message?: string; readonly reason?: StayAlignedRecordingFailureReason }
 );
 
 export type StayAlignedPosition = StayAlignedPreset | "Kneeling";

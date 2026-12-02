@@ -167,7 +167,8 @@ impl OfficialConfigBundle {
             user_profile_names: self.user_profiles.keys().cloned().collect(),
             vrc_osc_enabled: active_settings.is_some_and(SettingsProfile::vrchat_osc_enabled),
             vmc_enabled: active_settings.is_some_and(SettingsProfile::vmc_enabled),
-            stay_aligned_enabled: active_settings.is_some_and(SettingsProfile::stay_aligned_enabled),
+            stay_aligned_enabled: active_settings
+                .is_some_and(SettingsProfile::stay_aligned_enabled),
         };
     }
 }
@@ -223,8 +224,7 @@ pub fn parse_official_json_file(
     file_name: &str,
     raw: &str,
 ) -> Result<OfficialConfigBundle, OfficialImportError> {
-    let value =
-        codec::parse_json(raw.trim_start_matches('\u{feff}')).map_err(ConfigError::from)?;
+    let value = codec::parse_json(raw.trim_start_matches('\u{feff}')).map_err(ConfigError::from)?;
     let Some(obj) = value.as_object() else {
         return Err(OfficialImportError::InvalidDocument(
             "expected a JSON object",
@@ -273,7 +273,10 @@ pub fn parse_official_json_file(
         bundle
             .user_profiles
             .insert(stem, UserProfile::from_json(raw)?);
-    } else if obj.contains_key("eyeHeightMetres") && obj.contains_key("measurements") {
+    } else if (obj.contains_key("eyeHeightMetres") && obj.contains_key("measurements"))
+        || obj.contains_key("skeletonParts")
+        || obj.contains_key("bones")
+    {
         bundle
             .user_profiles
             .insert(stem, parse_exported_proportions(obj)?);
@@ -298,6 +301,28 @@ pub fn parse_official_json_file(
     Ok(bundle)
 }
 
+fn skeleton_bone_from_id(id: i32) -> Option<&'static str> {
+    match id {
+        1 => Some("NECK"),
+        2 => Some("UPPER_CHEST"),
+        3 => Some("LOWER_CHEST"),
+        4 => Some("UPPER_WAIST"),
+        5 => Some("LOWER_WAIST"),
+        6 => Some("HIP"),
+        7 => Some("HIPS_WIDTH"),
+        8 => Some("UPPER_LEG"),
+        9 => Some("LOWER_LEG"),
+        10 => Some("FOOT_LENGTH"),
+        11 => Some("FOOT_SHIFT"),
+        12 => Some("SHOULDERS_DISTANCE"),
+        13 => Some("SHOULDERS_WIDTH"),
+        14 => Some("UPPER_ARM"),
+        15 => Some("LOWER_ARM"),
+        16 => Some("HAND"),
+        _ => None,
+    }
+}
+
 fn parse_exported_proportions(obj: &Object) -> Result<UserProfile, ConfigError> {
     let mut user = UserProfile::default();
     if let Some(eye_h) = obj.get("eyeHeightMetres").and_then(legacy_float)
@@ -305,8 +330,30 @@ fn parse_exported_proportions(obj: &Object) -> Result<UserProfile, ConfigError> 
     {
         user.set_user_height(eye_h)?;
     }
-    if let Some(items) = obj.get("measurements").and_then(Value::as_array) {
-        let mut updates = Vec::new();
+    let mut updates: Vec<(&str, f32)> = Vec::new();
+    if let Some(parts) = obj.get("skeletonParts").and_then(Value::as_array) {
+        for item in parts {
+            let Some(row) = item.as_object() else {
+                continue;
+            };
+            let bone = row.get("bone").and_then(|val| {
+                val.as_str()
+                    .or_else(|| legacy_int(val).and_then(skeleton_bone_from_id))
+            });
+            let Some(bone) = bone.filter(|name| *name != "NONE") else {
+                continue;
+            };
+            if let Some(metres) = row.get("value").and_then(legacy_float) {
+                updates.push((bone, metres));
+            }
+        }
+    } else if let Some(bones) = obj.get("bones").and_then(Value::as_object) {
+        for (bone, value) in bones {
+            if let Some(metres) = legacy_float(value) {
+                updates.push((bone.as_str(), metres));
+            }
+        }
+    } else if let Some(items) = obj.get("measurements").and_then(Value::as_array) {
         for item in items {
             if let Some(row) = item.as_object()
                 && let (Some(bone), Some(metres)) = (
@@ -317,18 +364,15 @@ fn parse_exported_proportions(obj: &Object) -> Result<UserProfile, ConfigError> 
                 updates.push((bone, metres));
             }
         }
-        if !updates.is_empty() {
-            user.set_proportions(&updates, false)?;
-        }
+    }
+    if !updates.is_empty() {
+        user.set_proportions(&updates, false)?;
     }
     Ok(user)
 }
 
 fn profile_stem(file_name: &str) -> String {
-    let base = file_name
-        .rsplit(['/', '\\'])
-        .next()
-        .unwrap_or(file_name);
+    let base = file_name.rsplit(['/', '\\']).next().unwrap_or(file_name);
     let stem = base
         .strip_suffix(".json")
         .or_else(|| base.strip_suffix(".JSON"))
@@ -688,18 +732,23 @@ fn migrate_settings(root: &Object) -> SettingsProfile {
         for (id, bind_key, delay_key) in [
             ("FULL_RESET", "fullResetBinding", "fullResetDelay"),
             ("YAW_RESET", "yawResetBinding", "yawResetDelay"),
-            ("MOUNTING_RESET", "mountingResetBinding", "mountingResetDelay"),
+            (
+                "MOUNTING_RESET",
+                "mountingResetBinding",
+                "mountingResetDelay",
+            ),
             (
                 "FEET_MOUNTING_RESET",
                 "feetMountingResetBinding",
                 "feetMountingResetDelay",
             ),
-            ("PAUSE_TRACKING", "pauseTrackingBinding", "pauseTrackingDelay"),
+            (
+                "PAUSE_TRACKING",
+                "pauseTrackingBinding",
+                "pauseTrackingDelay",
+            ),
         ] {
-            let current = settings
-                .keybinds()
-                .into_iter()
-                .find(|k| k.id == id);
+            let current = settings.keybinds().into_iter().find(|k| k.id == id);
             let Some(current) = current else { continue };
             let binding = kb_obj
                 .get(bind_key)
@@ -987,17 +1036,17 @@ fn migrate_devices(root: &Object) -> DevicesConfig {
             let mounting_reset_orientation = row
                 .get("mountingResetOrientation")
                 .and_then(parse_quat_xyzw);
-            let body_part = row
-                .get("designation")
-                .and_then(Value::as_str)
-                .and_then(|designation| {
-                    let clean = designation.trim();
-                    let stripped = clean
-                        .strip_prefix("body:")
-                        .or_else(|| clean.strip_prefix("BODY:"))
-                        .unwrap_or(clean);
-                    legacy_bone(&stripped.to_ascii_uppercase())
-                });
+            let body_part =
+                row.get("designation")
+                    .and_then(Value::as_str)
+                    .and_then(|designation| {
+                        let clean = designation.trim();
+                        let stripped = clean
+                            .strip_prefix("body:")
+                            .or_else(|| clean.strip_prefix("BODY:"))
+                            .unwrap_or(clean);
+                        legacy_bone(&stripped.to_ascii_uppercase())
+                    });
             let custom_name = row
                 .get("customName")
                 .and_then(Value::as_str)
@@ -1083,9 +1132,9 @@ fn is_mac(value: &str) -> bool {
 fn is_ipv4(value: &str) -> bool {
     let mut parts = value.split('.');
     (0..4).all(|_| {
-        parts.next().is_some_and(|part| {
-            (1..=3).contains(&part.len()) && part.parse::<u8>().is_ok()
-        })
+        parts
+            .next()
+            .is_some_and(|part| (1..=3).contains(&part.len()) && part.parse::<u8>().is_ok())
     }) && parts.next().is_none()
 }
 
@@ -1372,8 +1421,7 @@ knownDevices:
         assert!(settings.skeleton_toggle("mocapMode"));
         assert!(!settings.skeleton_toggle("enforceConstraints"));
         assert!(
-            (settings.skeleton_ratio("interpolateUpperLegsTwistWithLowerLegs") - 0.62).abs()
-                < 1e-4
+            (settings.skeleton_ratio("interpolateUpperLegsTwistWithLowerLegs") - 0.62).abs() < 1e-4
         );
         assert_eq!(settings.arms_mounting_reset_mode(), "SIDE");
         assert_eq!(
@@ -1419,5 +1467,53 @@ knownDevices:
             bundle.settings_profiles["default"].vmc_vrm_json(),
             Some(r#"{"nodes":[{"translation":[0,1,0]}]}"#)
         );
+    }
+
+    #[test]
+    fn imports_upstream_skeleton_parts_and_bones_proportions_formats() {
+        let upstream_strings = r#"{
+            "version": 1,
+            "skeletonParts": [
+                { "bone": "NECK", "value": 0.11 },
+                { "bone": "UPPER_LEG", "value": 0.43 },
+                { "bone": "LOWER_LEG", "value": 0.41 }
+            ]
+        }"#;
+        let bundle = parse_official_json_file("body-proportions.json", upstream_strings)
+            .expect("upstream string skeletonParts");
+        let user = &bundle.user_profiles["default"];
+        assert!((user.proportions["NECK"] - 0.11).abs() < 1e-4);
+        assert!((user.proportions["UPPER_LEG"] - 0.43).abs() < 1e-4);
+        assert!((user.proportions["LOWER_LEG"] - 0.41).abs() < 1e-4);
+
+        let upstream_ids = r#"{
+            "version": 1,
+            "skeletonParts": [
+                { "bone": 1, "value": 0.12 },
+                { "bone": 8, "value": 0.44 },
+                { "bone": 16, "value": 0.19 }
+            ]
+        }"#;
+        let bundle = parse_official_json_file("body-proportions.json", upstream_ids)
+            .expect("upstream numeric skeletonParts");
+        let user = &bundle.user_profiles["default"];
+        assert!((user.proportions["NECK"] - 0.12).abs() < 1e-4);
+        assert!((user.proportions["UPPER_LEG"] - 0.44).abs() < 1e-4);
+        assert!((user.proportions["HAND"] - 0.19).abs() < 1e-4);
+
+        let rust_bones = r#"{
+            "version": 1,
+            "eyeHeightMetres": 1.65,
+            "bones": {
+                "HIP": 0.05,
+                "UPPER_ARM": 0.28
+            }
+        }"#;
+        let bundle = parse_official_json_file("body-proportions.json", rust_bones)
+            .expect("rust bones export");
+        let user = &bundle.user_profiles["default"];
+        assert!((user.user_height - 1.65).abs() < 1e-4);
+        assert!((user.proportions["HIP"] - 0.05).abs() < 1e-4);
+        assert!((user.proportions["UPPER_ARM"] - 0.28).abs() < 1e-4);
     }
 }

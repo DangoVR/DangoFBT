@@ -267,49 +267,54 @@ impl TrackerListener<'_> {
         let mut earliest_retry: Option<MonoTime> = None;
         let peers = &mut self.peers;
         let pending_mag_sends = &mut self.pending_mag_sends;
-        let persisted_gen = self.control.with_wifi_devices(|devices, global_mag, persisted_gen| {
-            for (&addr, peer) in peers.iter_mut() {
-                for (&sensor, data) in &mut peer.sensors {
-                    if !data.has_mag {
-                        continue;
-                    }
-                    let desired = if !global_mag {
-                        false
-                    } else {
-                        devices
-                            .trackers
-                            .get(data.tracker_key.as_ref())
-                            .and_then(|tracker| tracker.mag_enabled)
-                            .unwrap_or(true)
-                    };
-                    if data.mag_enabled == desired {
-                        data.pending_mag_config = None;
-                        data.last_mag_config_sent = None;
-                        continue;
-                    }
-                    let due = match data.last_mag_config_sent {
-                        None => true,
-                        Some((sent_val, sent_at)) => {
-                            sent_val != desired
-                                || now.checked_since(sent_at).is_some_and(|dt| dt >= PING_INTERVAL)
+        let persisted_gen = self
+            .control
+            .with_wifi_devices(|devices, global_mag, persisted_gen| {
+                for (&addr, peer) in peers.iter_mut() {
+                    for (&sensor, data) in &mut peer.sensors {
+                        if !data.has_mag {
+                            continue;
                         }
-                    };
-                    let retry_at = if due {
-                        data.pending_mag_config = Some(desired);
-                        data.last_mag_config_sent = Some((desired, now));
-                        pending_mag_sends.push((addr, sensor, desired));
-                        MonoTime::from_elapsed(now.as_duration() + PING_INTERVAL)
-                    } else {
-                        let (_, sent_at) = data
-                            .last_mag_config_sent
-                            .expect("non-due mag config always has last_mag_config_sent");
-                        MonoTime::from_elapsed(sent_at.as_duration() + PING_INTERVAL)
-                    };
-                    earliest_retry = Some(earliest_retry.map_or(retry_at, |cur| cur.min(retry_at)));
+                        let desired = if !global_mag {
+                            false
+                        } else {
+                            devices
+                                .trackers
+                                .get(data.tracker_key.as_ref())
+                                .and_then(|tracker| tracker.mag_enabled)
+                                .unwrap_or(true)
+                        };
+                        if data.mag_enabled == desired {
+                            data.pending_mag_config = None;
+                            data.last_mag_config_sent = None;
+                            continue;
+                        }
+                        let due = match data.last_mag_config_sent {
+                            None => true,
+                            Some((sent_val, sent_at)) => {
+                                sent_val != desired
+                                    || now
+                                        .checked_since(sent_at)
+                                        .is_some_and(|dt| dt >= PING_INTERVAL)
+                            }
+                        };
+                        let retry_at = if due {
+                            data.pending_mag_config = Some(desired);
+                            data.last_mag_config_sent = Some((desired, now));
+                            pending_mag_sends.push((addr, sensor, desired));
+                            MonoTime::from_elapsed(now.as_duration() + PING_INTERVAL)
+                        } else {
+                            let (_, sent_at) = data
+                                .last_mag_config_sent
+                                .expect("non-due mag config always has last_mag_config_sent");
+                            MonoTime::from_elapsed(sent_at.as_duration() + PING_INTERVAL)
+                        };
+                        earliest_retry =
+                            Some(earliest_retry.map_or(retry_at, |cur| cur.min(retry_at)));
+                    }
                 }
-            }
-            persisted_gen
-        });
+                persisted_gen
+            });
         if let Some(socket) = &self.socket {
             for &(addr, sensor, desired) in &self.pending_mag_sends {
                 self.response.clear();
@@ -369,20 +374,29 @@ impl TrackerListener<'_> {
             let has_handshake = bundle
                 .into_iter()
                 .any(|member| matches!(member, Ok(Packet::Handshake(_))));
+            let mut loss_to_report: Option<u32> = None;
             if !has_handshake
+                && seq != 0
                 && let Some(peer) = self.peers.get_mut(&from)
             {
-                if seq != 0 && seq <= peer.last_sequence {
+                let lost = packets_lost_between(peer.last_sequence, seq);
+                let duplicate = peer.last_sequence.is_some_and(|prev| seq <= prev);
+                peer.last_sequence = Some(peer.last_sequence.map_or(seq, |prev| prev.max(seq)));
+                if duplicate {
+                    peer.report_packet_loss(at, 1, 0, &self.ingress)?;
                     return Ok(());
                 }
-                if seq != 0 {
-                    peer.last_sequence = seq;
-                }
+                loss_to_report = Some(lost);
             }
             for member in bundle.into_iter().map_while(Result::ok) {
                 if !matches!(member, Packet::Bundle(_)) {
                     self.receive(from, at, 0, member)?;
                 }
+            }
+            if let Some(lost) = loss_to_report
+                && let Some(peer) = self.peers.get(&from)
+            {
+                peer.report_packet_loss(at, 1, lost, &self.ingress)?;
             }
             return Ok(());
         }
@@ -390,16 +404,24 @@ impl TrackerListener<'_> {
         if let Packet::Handshake(handshake) = packet {
             self.handshake(from, at, handshake)?;
         } else if let Some(peer) = self.peers.get_mut(&from) {
-            if seq != 0 && seq <= peer.last_sequence {
-                return Ok(());
-            }
+            let mut loss_to_report: Option<u32> = None;
             if seq != 0 {
-                peer.last_sequence = seq;
+                let lost = packets_lost_between(peer.last_sequence, seq);
+                let duplicate = peer.last_sequence.is_some_and(|prev| seq <= prev);
+                peer.last_sequence = Some(peer.last_sequence.map_or(seq, |prev| prev.max(seq)));
+                if duplicate {
+                    peer.report_packet_loss(at, 1, 0, &self.ingress)?;
+                    return Ok(());
+                }
+                loss_to_report = Some(lost);
             }
             peer.last_packet = at.0;
             self.control.touch_udp_peer(&peer.id, from.ip());
             if peer.receive(at, packet, &self.ingress, &mut self.response)? {
                 self.mag_dirty = true;
+            }
+            if let Some(lost) = loss_to_report {
+                peer.report_packet_loss(at, 1, lost, &self.ingress)?;
             }
         } else if matches!(packet, Packet::Heartbeat) {
             udp::encode(ServerPacket::Heartbeat, &mut self.response);
@@ -475,7 +497,10 @@ impl TrackerListener<'_> {
                     .logs()
                     .info("udp", format!("Connected Wi-Fi tracker {id} from {from}"));
                 let first_due = MonoTime::from_elapsed(now.as_duration() + PING_INTERVAL);
-                self.next_ping_due = Some(self.next_ping_due.map_or(first_due, |cur| cur.min(first_due)));
+                self.next_ping_due = Some(
+                    self.next_ping_due
+                        .map_or(first_due, |cur| cur.min(first_due)),
+                );
                 entry.insert(Peer {
                     session: self.ingress.open_session()?,
                     id: id.into_boxed_str(),
@@ -484,7 +509,7 @@ impl TrackerListener<'_> {
                     imu_type: 0,
                     board_type: 0,
                     mcu_type: 0,
-                    last_sequence: 0,
+                    last_sequence: None,
                     last_packet: now,
                     last_ping_sent: Some(now),
                     pending_ping: None,
@@ -524,13 +549,11 @@ impl TrackerListener<'_> {
                 )?;
             }
         }
-        peer.last_sequence = 0;
+        peer.last_sequence = None;
         if peer.sensors.values().any(|data| data.has_mag) {
             self.mag_dirty = true;
         }
-        if peer.protocol_version < 9
-            && peer.register(0, None, None, &self.ingress)?
-        {
+        if peer.protocol_version < 9 && peer.register(0, None, None, &self.ingress)? {
             self.mag_dirty = true;
         }
         udp::encode(ServerPacket::Handshake, &mut self.response);
@@ -552,6 +575,14 @@ struct SensorTelemetry {
     rssi_dbm: Option<i8>,
 }
 
+fn packets_lost_between(last: Option<u64>, num: u64) -> u32 {
+    match last {
+        None => 0,
+        Some(prev) if num <= prev => 0,
+        Some(prev) => (num - prev - 1).min(u64::from(u32::MAX)) as u32,
+    }
+}
+
 struct Peer {
     session: SessionId,
     id: Box<str>,
@@ -560,7 +591,7 @@ struct Peer {
     imu_type: u16,
     board_type: u16,
     mcu_type: u16,
-    last_sequence: u64,
+    last_sequence: Option<u64>,
     last_packet: MonoTime,
     last_ping_sent: Option<MonoTime>,
     pending_ping: Option<(u32, MonoTime)>,
@@ -574,6 +605,24 @@ impl Peer {
             session: self.session,
             channel: ChannelIndex(u16::from(sensor)),
         }
+    }
+
+    fn report_packet_loss(
+        &self,
+        captured_at: CaptureTime,
+        received: u32,
+        lost: u32,
+        ingress: &IngressPort,
+    ) -> Result<(), IngressError> {
+        for &sensor in self.sensors.keys() {
+            ingress.push_lifecycle(IngressEvent::PacketLoss {
+                channel: self.channel(sensor),
+                captured_at,
+                received,
+                lost,
+            })?;
+        }
+        Ok(())
     }
 
     fn register(
@@ -716,12 +765,11 @@ impl Peer {
                     && expected == id
                 {
                     self.pending_ping = None;
-                    let rtt_ms = at
-                        .0
-                        .checked_since(sent_at)
-                        .unwrap_or_default()
-                        .as_millis()
-                        .min(u128::from(u16::MAX)) as u16;
+                    let rtt_ms =
+                        at.0.checked_since(sent_at)
+                            .unwrap_or_default()
+                            .as_millis()
+                            .min(u128::from(u16::MAX)) as u16;
                     for &sensor in self.sensors.keys() {
                         ingress.push_lifecycle(IngressEvent::PingRtt {
                             channel: self.channel(sensor),
@@ -1105,6 +1153,106 @@ mod tests {
         assert_eq!(&*peer.id, "11:22:33:44:55:66");
         assert!(peer.sensors.contains_key(&0));
         assert!(peer.last_packet >= t0.0);
+
+        drop(server);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn packets_lost_between_matches_gap_and_duplicate_semantics() {
+        assert_eq!(packets_lost_between(None, 1), 0);
+        assert_eq!(packets_lost_between(Some(10), 11), 0);
+        assert_eq!(packets_lost_between(Some(10), 12), 1);
+        assert_eq!(packets_lost_between(Some(10), 20), 9);
+        assert_eq!(packets_lost_between(Some(10), 10), 0);
+        assert_eq!(packets_lost_between(Some(20), 15), 0);
+        assert_eq!(packets_lost_between(Some(5_000), 5_600), 599);
+        assert_eq!(packets_lost_between(Some(0), u64::MAX), u32::MAX);
+    }
+
+    #[test]
+    fn udp_sequence_gap_projects_packet_loss_into_tracker_diagnostics() {
+        let dir = std::env::temp_dir().join(format!("slimevr-udp-loss-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let server = RunningServer::start(HostOptions {
+            config_dir: dir.clone(),
+            udp_tracker_port: 0,
+            solarxr_ws_port: None,
+            enable_desktop_ipc: false,
+            enable_hid: false,
+            auto_allow_unknown_udp: true,
+            enable_oscquery: false,
+            bind_loopback_only: true,
+        })
+        .unwrap();
+        let engine = server.handle();
+        let control = engine.control().clone();
+        let ingress = server.mint_ingress(slimevr_domain::TransportOrigin::Udp);
+
+        let tracker_socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let server_socket = bind(0, true).unwrap();
+        let server_port = server_socket.local_addr().unwrap().port();
+        let tracker_addr = tracker_socket.local_addr().unwrap();
+
+        let mut listener = TrackerListener {
+            socket: Some(server_socket),
+            bound_port: Some(server_port),
+            rebind_retry: None,
+            last_bind_failed_port: None,
+            ingress,
+            control: &control,
+            peers: HashMap::new(),
+            response: Vec::with_capacity(16),
+            next_ping_due: None,
+            last_mag_gen: 0,
+            mag_dirty: false,
+            next_mag_retry_due: None,
+            pending_mag_sends: Vec::new(),
+        };
+
+        // Handshake (protocol v8 auto-registers sensor 0).
+        let hs_payload: &[u8] = &[
+            0, 0, 0, 1, // board
+            0, 0, 0, 1, // imu
+            0, 0, 0, 1, // mcu
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, // legacy imu
+            0, 0, 0, 8, // protocol_version < 9
+            3, b'0', b'.', b'6', // firmware
+            0x22, 0x33, 0x44, 0x55, 0x66, 0x77, // mac
+        ];
+        let hs = udp::decode_payload(3, hs_payload).unwrap();
+        let t0 = listener.ingress.now();
+        listener.receive(tracker_addr, t0, 1, hs).unwrap();
+
+        // Sequence 10 (first post-handshake packet -> 0 lost), then 15 (4 lost), then late 12 (0 lost).
+        listener
+            .receive(tracker_addr, listener.ingress.now(), 10, Packet::Heartbeat)
+            .unwrap();
+        listener
+            .receive(tracker_addr, listener.ingress.now(), 15, Packet::Heartbeat)
+            .unwrap();
+        listener
+            .receive(tracker_addr, listener.ingress.now(), 12, Packet::Heartbeat)
+            .unwrap();
+
+        // Wait briefly for the runtime thread to project the overview snapshot.
+        let mut observed = None;
+        for _ in 0..50 {
+            let overview = engine.overview_snapshot();
+            if let Some(row) = overview.trackers.first()
+                && row.total_packets_received == Some(3)
+                && row.total_packets_lost == Some(4)
+            {
+                observed = Some((row.packet_loss_pct, row.packets_received, row.packets_lost));
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let (loss_pct, win_rx, win_lost) = observed.expect("projected UDP packet loss");
+        assert_eq!(win_rx, Some(3));
+        assert_eq!(win_lost, Some(4));
+        let expected = 4.0_f32 / 7.0_f32;
+        assert!((loss_pct.unwrap() - expected).abs() < 1e-4);
 
         drop(server);
         let _ = std::fs::remove_dir_all(&dir);

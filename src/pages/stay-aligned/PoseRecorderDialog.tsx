@@ -36,7 +36,15 @@ export function PoseRecorderDialog(props: PoseRecorderDialogProps) {
   const clockLabel = () => props.store.t(countdown() ? "settings-stay_aligned-recorder-get_into_position" : "settings-stay_aligned-recorder-live-hold");
   const failure = computed(() => {
     const state = result();
-    if (state?.phase === "failed") return state.message ?? props.store.t("settings-stay_aligned-recorder-live-not_still");
+    if (state?.phase === "failed") {
+      switch (state.reason) {
+        case "missing_trackers": return props.store.t("settings-stay_aligned-recorder-live-missing");
+        case "not_calibrated": return props.store.t("settings-stay_aligned-recorder-live-not_calibrated");
+        case "not_still": return props.store.t("settings-stay_aligned-recorder-live-not_still");
+        case "wrong_pose": return props.store.t("settings-stay_aligned-recorder-live-wrong_pose");
+        default: return state.message ?? props.store.t("settings-stay_aligned-recorder-live-not_still");
+      }
+    }
     if (state?.phase === "cancelled") return props.store.t("settings-stay_aligned-recorder-cancelled");
     return null;
   });

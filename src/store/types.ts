@@ -218,6 +218,7 @@ export type StayAlignedPreset = "Standing" | "SittingChair" | "FlatGround";
 export type EngineCommand =
   | { readonly kind: "Reset"; readonly reset: ResetKind }
   | { readonly kind: "AssignTracker"; readonly tracker: TrackerKey; readonly epoch: ProfileEpoch; readonly bone: Bone | null }
+  | { readonly kind: "ResetTrackerAssignments"; readonly epoch: ProfileEpoch }
   | { readonly kind: "SetManualMounting"; readonly tracker: TrackerKey; readonly epoch: ProfileEpoch; readonly rotationXyzw: QuaternionXyzw }
   | { readonly kind: "SetPauseTracking"; readonly paused: boolean }
   | { readonly kind: "SwitchSettingsProfile"; readonly profile: string }

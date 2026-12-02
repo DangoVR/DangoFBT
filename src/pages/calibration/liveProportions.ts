@@ -195,6 +195,25 @@ export function resolveProportionUpdate(
   return updates;
 }
 
+const SKELETON_BONE_BY_ID: Readonly<Record<number, ProportionBone>> = {
+  1: "NECK",
+  2: "UPPER_CHEST",
+  3: "LOWER_CHEST",
+  4: "UPPER_WAIST",
+  5: "LOWER_WAIST",
+  6: "HIP",
+  7: "HIPS_WIDTH",
+  8: "UPPER_LEG",
+  9: "LOWER_LEG",
+  10: "FOOT_LENGTH",
+  11: "FOOT_SHIFT",
+  12: "SHOULDERS_DISTANCE",
+  13: "SHOULDERS_WIDTH",
+  14: "UPPER_ARM",
+  15: "LOWER_ARM",
+  16: "HAND",
+};
+
 /** Parses an exported proportions JSON payload into validated bone lengths. */
 export function parseImportedProportions(
   rawJson: string,
@@ -205,11 +224,51 @@ export function parseImportedProportions(
     throw new Error("Invalid body proportions JSON file.");
   }
   const obj = parsed as Record<string, unknown>;
+  const byBone = new Map(measurements.map((row) => [row.bone, row] as const));
+  const updates: Record<string, number> = {};
+
+  if ("skeletonParts" in obj) {
+    if (!Array.isArray(obj.skeletonParts) || obj.skeletonParts.length === 0) {
+      throw new Error("Invalid body proportions JSON file: skeletonParts must be a non-empty array.");
+    }
+    for (const entry of obj.skeletonParts) {
+      if (!entry || typeof entry !== "object") {
+        throw new Error("Invalid entry in skeletonParts.");
+      }
+      const part = entry as Record<string, unknown>;
+      let boneName: ProportionBone | undefined;
+      if (typeof part.bone === "string") {
+        if (part.bone === "NONE") continue;
+        if (byBone.has(part.bone as ProportionBone)) {
+          boneName = part.bone as ProportionBone;
+        } else {
+          throw new Error(`Unrecognized skeleton bone: ${part.bone}.`);
+        }
+      } else if (typeof part.bone === "number" && Number.isInteger(part.bone)) {
+        if (part.bone === 0) continue;
+        boneName = SKELETON_BONE_BY_ID[part.bone];
+        if (!boneName) {
+          throw new Error(`Unrecognized skeleton bone ID: ${part.bone}.`);
+        }
+      } else {
+        throw new Error("Invalid skeletonParts bone identifier.");
+      }
+      const row = byBone.get(boneName);
+      if (!row) continue;
+      if (typeof part.value !== "number" || !Number.isFinite(part.value)) {
+        throw new Error(`Invalid measurement for ${boneName}.`);
+      }
+      updates[boneName] = Math.max(row.minMetres, Math.min(row.maxMetres, part.value));
+    }
+    if (Object.keys(updates).length === 0) {
+      throw new Error("The selected file does not contain any recognized body proportions.");
+    }
+    return updates;
+  }
+
   const source = obj.bones && typeof obj.bones === "object"
     ? obj.bones as Record<string, unknown>
     : obj;
-  const byBone = new Map(measurements.map((row) => [row.bone, row] as const));
-  const updates: Record<string, number> = {};
   for (const [bone, value] of Object.entries(source)) {
     const row = byBone.get(bone as ProportionBone);
     if (!row) continue;

@@ -6,7 +6,8 @@ use slimevr_state::{StayAlignedPoseConfig, UserProfile};
 
 use super::{Orientation, World};
 use crate::{
-    EngineEffect, EngineSink, JobProgress, StayAlignedRecordingPhase, StayAlignedRecordingState,
+    EngineEffect, EngineSink, JobProgress, StayAlignedRecordingFailure, StayAlignedRecordingPhase,
+    StayAlignedRecordingState,
 };
 
 const COUNTDOWN: Duration = Duration::from_secs(3);
@@ -32,6 +33,7 @@ pub(super) struct Recording {
     pose: StayAlignedPreset,
     started: MonoTime,
     status: JobProgress,
+    failure: Option<StayAlignedRecordingFailure>,
 }
 
 impl Recording {
@@ -47,6 +49,7 @@ impl Recording {
                     StayAlignedRecordingPhase::Failed(Some(reason.to_string()))
                 }
             },
+            failure: self.failure,
         }
     }
 
@@ -95,15 +98,16 @@ impl World {
         self.cancel_recording(sink);
         let id = self.relaxed_recording.as_ref().map_or(1, |r| r.id + 1);
         let ready = self.recording_ready();
-        let status = match ready {
-            Ok(()) => JobProgress::Running { pct: 0 },
-            Err(reason) => JobProgress::Failed(reason.into()),
+        let (status, failure) = match ready {
+            Ok(()) => (JobProgress::Running { pct: 0 }, None),
+            Err(reason) => (JobProgress::Failed(reason.message().into()), Some(reason)),
         };
         let recording = Recording {
             id,
             pose,
             started: at,
             status,
+            failure,
         };
         recording.publish(sink);
         self.relaxed_recording = Some(recording);
@@ -112,10 +116,10 @@ impl World {
         } else {
             self.bump_calibration_status();
         }
-        ready.map_err(CommandError::Precondition)
+        ready.map_err(|reason| CommandError::Precondition(reason.message()))
     }
 
-    fn recording_ready(&self) -> Result<(), &'static str> {
+    fn recording_ready(&self) -> Result<(), StayAlignedRecordingFailure> {
         if !LEGS
             .into_iter()
             .all(|bone| self.orientations[bone.index()].is_some())
@@ -123,11 +127,12 @@ impl World {
                 .into_iter()
                 .any(|bone| self.orientations[bone.index()].is_some())
         {
-            return Err("upper body and all four leg trackers are required");
+            return Err(StayAlignedRecordingFailure::MissingTrackers);
         }
-        let pose_without_feet = self.settings.mounting_method()
-            == slimevr_state::MountingMethod::Pose
-            && !self.settings.reset_mounting_feet();
+        let requires_mounting = matches!(
+            self.settings.mounting_method(),
+            slimevr_state::MountingMethod::Step | slimevr_state::MountingMethod::Pose
+        );
         if self
             .trackers
             .iter()
@@ -155,14 +160,12 @@ impl World {
                 !is_positional
             })
             .any(|row| {
-                let is_foot = matches!(row.assigned_bone, Some(Bone::LeftFoot | Bone::RightFoot));
                 self.trackers.calibration(row.key).is_some_and(|status| {
-                    status.needs_full_reset
-                        || (status.needs_mounting_reset && !(pose_without_feet && is_foot))
+                    status.needs_full_reset || (requires_mounting && status.needs_mounting_reset)
                 })
             })
         {
-            return Err("trackers must be calibrated before recording a relaxed pose");
+            return Err(StayAlignedRecordingFailure::NotCalibrated);
         }
         Ok(())
     }
@@ -191,16 +194,18 @@ impl World {
         if elapsed < COUNTDOWN {
             return false;
         }
-        let outcome = if let Some(config) = self.measure_pose(recording.pose) {
-            self.user
-                .stay_aligned_poses
-                .insert(recording.pose.config_key().into(), config);
-            self.relaxed = configured(&self.user);
-            JobProgress::Completed
-        } else if elapsed >= TIMEOUT {
-            JobProgress::Failed("trackers did not settle in the requested pose".into())
-        } else {
-            return false;
+        let (outcome, failure) = match self.measure_pose(recording.pose) {
+            Ok(config) => {
+                self.user
+                    .stay_aligned_poses
+                    .insert(recording.pose.config_key().into(), config);
+                self.relaxed = configured(&self.user);
+                (JobProgress::Completed, None)
+            }
+            Err(reason) if elapsed >= TIMEOUT => {
+                (JobProgress::Failed(reason.message().into()), Some(reason))
+            }
+            Err(_) => return false,
         };
         let saved = matches!(outcome, JobProgress::Completed);
         let recording = self
@@ -208,6 +213,7 @@ impl World {
             .as_mut()
             .expect("recording is running");
         recording.status = outcome;
+        recording.failure = failure;
         recording.publish(sink);
         if !saved {
             self.changed();
@@ -215,7 +221,19 @@ impl World {
         saved
     }
 
-    fn measure_pose(&self, target: StayAlignedPreset) -> Option<StayAlignedPoseConfig> {
+    fn measure_pose(
+        &self,
+        target: StayAlignedPreset,
+    ) -> Result<StayAlignedPoseConfig, StayAlignedRecordingFailure> {
+        if !LEGS
+            .into_iter()
+            .all(|bone| self.orientations[bone.index()].is_some())
+            || !UPPER
+                .into_iter()
+                .any(|bone| self.orientations[bone.index()].is_some())
+        {
+            return Err(StayAlignedRecordingFailure::MissingTrackers);
+        }
         let mut resting = [None; slimevr_domain::BONE_COUNT];
         for bone in UPPER
             .into_iter()
@@ -225,49 +243,23 @@ impl World {
             if self.orientations[bone.index()].is_none() {
                 continue;
             }
-            let input = self.inputs.get(&self.trackers.assigned_to(bone)?)?;
+            let Some(input) = self
+                .trackers
+                .assigned_to(bone)
+                .and_then(|key| self.inputs.get(&key))
+            else {
+                return Err(StayAlignedRecordingFailure::MissingTrackers);
+            };
             let YawMotion::Resting(rotation) = input.motion.motion else {
-                return None;
+                return Err(StayAlignedRecordingFailure::NotStill);
             };
             resting[bone.index()] = Some(rotation);
         }
-        // Read all four legs explicitly; a lost required tracker invalidates the recording.
-        let leg_facing = [
-            facing(self.orientations[Bone::LeftUpperLeg.index()]?),
-            facing(self.orientations[Bone::RightUpperLeg.index()]?),
-            facing(self.orientations[Bone::LeftLowerLeg.index()]?),
-            facing(self.orientations[Bone::RightLowerLeg.index()]?),
-        ];
-        let upper = summarize_upper(&self.orientations)?;
-        let [left_upper, right_upper, left_lower, right_lower] = leg_facing;
-        let shins_up = left_lower == Facing::Up && right_lower == Facing::Up;
-        let matches_pose = if upper.all_up && leg_facing == [Facing::Up; 4] {
-            target == StayAlignedPreset::Standing
-        } else if upper.upright
-            && left_upper == Facing::FrontUp
-            && right_upper == Facing::FrontUp
-            && shins_up
-        {
-            target == StayAlignedPreset::SittingChair
-        } else if [left_upper, right_upper]
-            .into_iter()
-            .all(|f| matches!(f, Facing::Up | Facing::FrontUp))
-            && left_lower == Facing::FrontDown
-            && right_lower == Facing::FrontDown
-        {
-            target == StayAlignedPreset::Kneeling
-        } else {
-            target == StayAlignedPreset::FlatGround
-                && (upper.upright || upper.all_front_up)
-                && [left_upper, right_upper]
-                    .into_iter()
-                    .all(|facing| matches!(facing, Facing::FrontUp | Facing::Down))
-                && [left_lower, right_lower]
-                    .into_iter()
-                    .all(|facing| matches!(facing, Facing::FrontUp | Facing::Up))
+        let Some(detected) = self.detect_stay_aligned_posture() else {
+            return Err(StayAlignedRecordingFailure::PositionUnknown);
         };
-        if !matches_pose {
-            return None;
+        if detected != target {
+            return Err(StayAlignedRecordingFailure::WrongPose);
         }
         let offset = |left: Bone, right: Bone| {
             resting[left.index()]
@@ -276,7 +268,7 @@ impl World {
                     ((yaw(left) - yaw(right)) * 0.5).degrees()
                 })
         };
-        Some(StayAlignedPoseConfig {
+        Ok(StayAlignedPoseConfig {
             recorded: true,
             enabled: true,
             upper_leg_angle_in_deg: offset(Bone::LeftUpperLeg, Bone::RightUpperLeg),

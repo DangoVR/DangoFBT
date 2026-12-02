@@ -8,9 +8,7 @@ use slimevr_domain::{
     TrackerHardwareMeta, TrackerIdentity, TrackerKey, TrackerStatus, TransportOrigin,
 };
 
-use crate::{
-    DongleSummary, MountingMethod, OverviewSnapshot, ResetFeedbackEvent, TrackerSummary,
-};
+use crate::{DongleSummary, MountingMethod, OverviewSnapshot, ResetFeedbackEvent, TrackerSummary};
 
 #[derive(Debug)]
 enum Entry<T> {
@@ -427,7 +425,8 @@ impl TrackerRegistry {
         Ok(displaced)
     }
 
-    /// Restores saved placement on admission if no already-registered tracker owns the bone.
+    /// Restores saved placement on admission if no active tracker owns the bone.
+    /// A disconnected occupant does not block a newly connecting tracker from reclaiming the slot.
     pub fn restore_placement(
         &mut self,
         key: TrackerKey,
@@ -435,11 +434,34 @@ impl TrackerRegistry {
         method: MountingMethod,
         revision: Revision,
     ) -> Result<bool, UnknownTracker> {
-        let entry = self.arena.get_mut(key).ok_or(UnknownTracker(key))?;
-        if entry.summary.assigned_bone.is_some() || self.assignments[bone.index()].is_some() {
+        let already_assigned = self
+            .arena
+            .get(key)
+            .ok_or(UnknownTracker(key))?
+            .summary
+            .assigned_bone
+            .is_some();
+        if already_assigned {
             return Ok(false);
         }
+        if let Some(occupant_key) = self.assignments[bone.index()] {
+            let occupant_present = self
+                .arena
+                .get(occupant_key)
+                .is_some_and(|entry| entry.summary.status.is_present());
+            if occupant_present {
+                return Ok(false);
+            }
+            if let Some(occupant) = self.arena.get_mut(occupant_key) {
+                occupant.summary.assigned_bone = None;
+                occupant.summary.row_revision = revision;
+            }
+        }
         self.assignments[bone.index()] = Some(key);
+        let entry = self
+            .arena
+            .get_mut(key)
+            .expect("the restored tracker remains registered");
         entry.summary.assigned_bone = Some(bone);
         entry.summary.row_revision = revision;
         entry.calibration.last_mounting_method = method;
@@ -789,5 +811,45 @@ mod tests {
         assert_eq!(trackers.completed_rest_calibration(key), Some(true));
         trackers.set_rest_calibration(key, None).unwrap();
         assert_eq!(trackers.completed_rest_calibration(key), None);
+    }
+
+    #[test]
+    fn disconnected_tracker_does_not_block_restore_placement_for_new_tracker() {
+        let mut trackers = TrackerRegistry::default();
+        let first = trackers.register(
+            TrackerIdentity::Persistent("udp:AA:BB:CC:DD:EE:01:0".parse().unwrap()),
+            Revision(1),
+        );
+        let second = trackers.register(
+            TrackerIdentity::Persistent("udp:AA:BB:CC:DD:EE:02:0".parse().unwrap()),
+            Revision(2),
+        );
+        let ok = TrackerStatus::Active(ActiveStatus::Ok);
+        trackers.set_status(first, ok, Revision(3)).unwrap();
+        trackers
+            .assign(first, Some(Bone::Hip), Revision(4))
+            .unwrap();
+        assert_eq!(trackers.assigned_to(Bone::Hip), Some(first));
+
+        // While first is present, second cannot reclaim Hip.
+        assert!(
+            !trackers
+                .restore_placement(second, Bone::Hip, MountingMethod::Manual, Revision(5))
+                .unwrap()
+        );
+        assert_eq!(trackers.assigned_to(Bone::Hip), Some(first));
+
+        // Once first disconnects, second reclaims Hip and clears first's in-memory assignment.
+        trackers
+            .set_status(first, TrackerStatus::Disconnected, Revision(6))
+            .unwrap();
+        assert!(
+            trackers
+                .restore_placement(second, Bone::Hip, MountingMethod::Manual, Revision(7))
+                .unwrap()
+        );
+        assert_eq!(trackers.assigned_to(Bone::Hip), Some(second));
+        assert_eq!(trackers.get(first).unwrap().assigned_bone, None);
+        assert_eq!(trackers.get(second).unwrap().assigned_bone, Some(Bone::Hip));
     }
 }

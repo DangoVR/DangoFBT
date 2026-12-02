@@ -2880,3 +2880,240 @@ fn tracker_imu_diagnostics_emit_distinct_raw_and_adjusted_streams_at_source_time
     assert_eq!(raw_acc, [2.0, 0.0, 0.0]);
     assert_ne!(raw_acc, lin_acc);
 }
+
+#[test]
+fn reset_tracker_assignments_restores_intended_roles_and_prefers_present_trackers() {
+    let mut core = engine();
+    let mut out = Collect::default();
+    let mut ring = AdmissionRing::new(32, 4);
+
+    let driver_ch = channel(1, 0);
+    let hid_ch1 = channel(2, 0);
+    let hid_ch2 = channel(2, 1);
+    admit(&mut ring, 0, open(driver_ch, TransportOrigin::Driver));
+    admit(&mut ring, 0, open(hid_ch1, TransportOrigin::HidV3));
+    admit(
+        &mut ring,
+        0,
+        registered(
+            driver_ch,
+            HardwareTrackerId::Driver {
+                hardware_id: "hmd".into(),
+            },
+            Some(Bone::Head),
+        ),
+    );
+    let id1 = HardwareTrackerId::HidRadio {
+        wireless_addr: [0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0x01],
+    };
+    let id2 = HardwareTrackerId::HidRadio {
+        wireless_addr: [0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0x02],
+    };
+    admit(&mut ring, 0, registered(hid_ch1, id1.clone(), None));
+    admit(
+        &mut ring,
+        0,
+        registered(hid_ch2, id2.clone(), Some(Bone::Hip)),
+    );
+    core.advance(ring.seal(ms(0)), &mut out);
+
+    let overview = core.project_overview();
+    let epoch = overview.profile_epoch;
+    let hmd = overview
+        .trackers
+        .iter()
+        .find(|row| row.assigned_bone == Some(Bone::Head))
+        .unwrap()
+        .key;
+    let plain = overview
+        .trackers
+        .iter()
+        .find(|row| row.identity == TrackerIdentity::Persistent(id1.clone()))
+        .unwrap()
+        .key;
+    let hip_intended = overview
+        .trackers
+        .iter()
+        .find(|row| row.identity == TrackerIdentity::Persistent(id2.clone()))
+        .unwrap()
+        .key;
+
+    // Move HMD off Head, assign plain tracker to UpperChest, and move hip_intended to LeftFoot.
+    admit(
+        &mut ring,
+        10,
+        command(
+            1,
+            Command::AssignTracker {
+                tracker: hmd,
+                epoch,
+                bone: Some(Bone::Neck),
+            },
+        ),
+    );
+    admit(
+        &mut ring,
+        10,
+        command(
+            2,
+            Command::AssignTracker {
+                tracker: plain,
+                epoch,
+                bone: Some(Bone::UpperChest),
+            },
+        ),
+    );
+    admit(
+        &mut ring,
+        10,
+        command(
+            3,
+            Command::AssignTracker {
+                tracker: hip_intended,
+                epoch,
+                bone: Some(Bone::LeftFoot),
+            },
+        ),
+    );
+    core.advance(ring.seal(ms(10)), &mut out);
+
+    // Resetting assignments clears plain tracker and restores HMD -> Head and hip_intended -> Hip.
+    admit(
+        &mut ring,
+        20,
+        command(4, Command::ResetTrackerAssignments { epoch }),
+    );
+    core.advance(ring.seal(ms(20)), &mut out);
+
+    let after = core.project_overview();
+    let bone_of = |key| {
+        after
+            .trackers
+            .iter()
+            .find(|row| row.key == key)
+            .and_then(|row| row.assigned_bone)
+    };
+    assert_eq!(bone_of(hmd), Some(Bone::Head));
+    assert_eq!(bone_of(plain), None);
+    assert_eq!(bone_of(hip_intended), Some(Bone::Hip));
+}
+
+#[test]
+fn stay_aligned_recording_respects_mounting_method_and_retains_specific_failure_reasons() {
+    use crate::StayAlignedRecordingFailure::{NotCalibrated, WrongPose};
+    use crate::StayAlignedRecordingPhase::{Failed, Running};
+    use slimevr_domain::StayAlignedPreset::{SittingChair, Standing};
+
+    let mut pose_settings = SettingsProfile::default();
+    pose_settings.set_mounting_method(slimevr_state::MountingMethod::Pose);
+    let pose_snapshot = slimevr_state::PersistentSnapshot::from_profiles(
+        slimevr_domain::Revision(0),
+        slimevr_state::GlobalConfig::default(),
+        pose_settings,
+        slimevr_state::UserProfile::default(),
+        slimevr_state::DevicesConfig::default(),
+    );
+    let mut pose_solver = SkeletonSolver::new([BoneState::DEFAULT; BONE_COUNT]);
+    pose_solver.options.smoothing_strength = 0.0;
+    pose_solver.options.prediction_strength = 0.0;
+    let mut core = TrackingCore::with_snapshot(pose_solver, &pose_snapshot);
+    let mut out = Collect::default();
+    let mut ring = AdmissionRing::new(32, 4);
+    let bones = [
+        Bone::Hip,
+        Bone::LeftUpperLeg,
+        Bone::RightUpperLeg,
+        Bone::LeftLowerLeg,
+        Bone::RightLowerLeg,
+        Bone::LeftFoot,
+    ];
+    admit(&mut ring, 0, open(channel(1, 0), TransportOrigin::Driver));
+    for (index, bone) in bones.into_iter().enumerate() {
+        let ch = channel(1, index as u16);
+        let id = HardwareTrackerId::Driver {
+            hardware_id: format!("sa-{bone:?}").into(),
+        };
+        admit(&mut ring, 0, registered(ch, id, Some(bone)));
+        admit(&mut ring, 0, sample(ch, 0, 0.0));
+    }
+    admit(&mut ring, 0, command(1, Command::Reset(ResetKind::Full)));
+    core.advance(ring.seal(ms(0)), &mut out);
+
+    // Default mounting method is Pose (reset_mounting_feet = false): unmounted trackers fail with NotCalibrated.
+    admit(
+        &mut ring,
+        1,
+        command(2, Command::StayAlignedRecordPose { pose: Standing }),
+    );
+    core.advance(ring.seal(ms(1)), &mut out);
+    let failed_pose = core.calibration_status().stay_aligned_recording.unwrap();
+    assert_eq!(failed_pose.failure, Some(NotCalibrated));
+    assert!(matches!(failed_pose.phase, Failed(Some(_))));
+
+    // Switching to Manual mounting allows recording after full reset without mounting reset.
+    let mut manual_settings = SettingsProfile::default();
+    manual_settings.set_mounting_method(slimevr_state::MountingMethod::Manual);
+    let manual_snapshot = slimevr_state::PersistentSnapshot::from_profiles(
+        slimevr_domain::Revision(0),
+        slimevr_state::GlobalConfig::default(),
+        manual_settings,
+        slimevr_state::UserProfile::default(),
+        slimevr_state::DevicesConfig::default(),
+    );
+    let mut manual_solver = SkeletonSolver::new([BoneState::DEFAULT; BONE_COUNT]);
+    manual_solver.options.smoothing_strength = 0.0;
+    manual_solver.options.prediction_strength = 0.0;
+    let mut manual_core = TrackingCore::with_snapshot(manual_solver, &manual_snapshot);
+    let mut ring = AdmissionRing::new(32, 4);
+    admit(&mut ring, 0, open(channel(1, 0), TransportOrigin::Driver));
+    for (index, bone) in bones.into_iter().enumerate() {
+        let ch = channel(1, index as u16);
+        let id = HardwareTrackerId::Driver {
+            hardware_id: format!("sa-manual-{bone:?}").into(),
+        };
+        admit(&mut ring, 0, registered(ch, id, Some(bone)));
+        admit(&mut ring, 0, sample(ch, 0, 0.0));
+    }
+    admit(&mut ring, 0, command(1, Command::Reset(ResetKind::Full)));
+    manual_core.advance(ring.seal(ms(0)), &mut out);
+    admit(
+        &mut ring,
+        2,
+        command(2, Command::StayAlignedRecordPose { pose: Standing }),
+    );
+    manual_core.advance(ring.seal(ms(2)), &mut out);
+    let running_manual = manual_core
+        .calibration_status()
+        .stay_aligned_recording
+        .unwrap();
+    assert_eq!(running_manual.phase, Running);
+    assert_eq!(running_manual.failure, None);
+
+    // Settle trackers in Standing pose, then request SittingChair and let it time out -> WrongPose.
+    for at in [10, 1020] {
+        for index in 0..bones.len() {
+            admit(
+                &mut ring,
+                at,
+                sample(channel(1, index as u16), at, 0.001 * at as f32 / 1020.0),
+            );
+        }
+        manual_core.advance(ring.seal(ms(at)), &mut out);
+    }
+    admit(
+        &mut ring,
+        1030,
+        command(5, Command::StayAlignedRecordPose { pose: SittingChair }),
+    );
+    manual_core.advance(ring.seal(ms(1030)), &mut out);
+    manual_core.advance(ring.seal(ms(14030)), &mut out);
+    let wrong_pose = manual_core
+        .calibration_status()
+        .stay_aligned_recording
+        .unwrap();
+    assert_eq!(wrong_pose.failure, Some(WrongPose));
+    assert_eq!(
+        wrong_pose.phase,
+        Failed(Some(WrongPose.message().to_owned()))
+    );
+}

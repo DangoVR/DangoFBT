@@ -203,6 +203,9 @@ impl World {
                 self.check_epoch(*epoch)?;
                 self.assign(*tracker, *bone, solver)
             }
+            Command::ResetTrackerAssignments { epoch } => {
+                self.reset_tracker_assignments(*epoch, solver)
+            }
             Command::ManualMounting { tracker, mounting } => {
                 self.mount_manually(*tracker, *mounting, solver)
             }
@@ -1287,6 +1290,53 @@ impl World {
         } else {
             Change::Transient
         })
+    }
+
+    fn reset_tracker_assignments(
+        &mut self,
+        epoch: ProfileEpoch,
+        solver: &mut SkeletonSolver,
+    ) -> Result<Change, CommandError> {
+        self.check_epoch(epoch)?;
+        let mut assigned_keys = Vec::new();
+        let mut intended: [Option<(TrackerKey, bool)>; slimevr_domain::BONE_COUNT] =
+            [None; slimevr_domain::BONE_COUNT];
+        for row in self.trackers.iter() {
+            if row.assigned_bone.is_some() {
+                assigned_keys.push(row.key);
+            }
+            let intended_bone = self
+                .trackers
+                .facts(row.key)
+                .and_then(|facts| facts.intended_bone)
+                .or_else(|| row.hardware.as_deref().and_then(|meta| meta.intended_role));
+            if let Some(bone) = intended_bone {
+                let present = row.status.is_present();
+                let slot = &mut intended[bone.index()];
+                match *slot {
+                    None => *slot = Some((row.key, present)),
+                    Some((_, false)) if present => *slot = Some((row.key, true)),
+                    _ => {}
+                }
+            }
+        }
+        let mut change = Change::None;
+        let mut merge = |next: Change| {
+            change = match (change, next) {
+                (Change::Persistent, _) | (_, Change::Persistent) => Change::Persistent,
+                (Change::Transient, _) | (_, Change::Transient) => Change::Transient,
+                _ => change,
+            };
+        };
+        for key in assigned_keys {
+            merge(self.assign(key, None, solver)?);
+        }
+        for bone in Bone::ALL {
+            if let Some((key, _)) = intended[bone.index()] {
+                merge(self.assign(key, Some(bone), solver)?);
+            }
+        }
+        Ok(change)
     }
 
     fn mount_manually(

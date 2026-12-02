@@ -250,6 +250,9 @@ pub enum Command {
         epoch: ProfileEpoch,
         bone: Option<Bone>,
     },
+    ResetTrackerAssignments {
+        epoch: ProfileEpoch,
+    },
     ManualMounting {
         tracker: TrackerKey,
         mounting: Rotation<SensorSpace, BoneSpace>,

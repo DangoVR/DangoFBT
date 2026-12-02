@@ -403,6 +403,9 @@ enum WireCommand {
         #[serde(with = "StayAlignedPresetDef")]
         pose: StayAlignedPreset,
     },
+    ResetTrackerAssignments {
+        epoch: u64,
+    },
 }
 
 fn parse_command(value: JsonValue) -> Result<Command, String> {
@@ -438,6 +441,9 @@ fn parse_command(value: JsonValue) -> Result<Command, String> {
         WireCommand::RecenterMocap => Command::RecenterMocap,
         WireCommand::SetTapSetupMode { enabled } => Command::SetTapSetupMode(enabled),
         WireCommand::StayAlignedRecordPose { pose } => Command::StayAlignedRecordPose { pose },
+        WireCommand::ResetTrackerAssignments { epoch } => Command::ResetTrackerAssignments {
+            epoch: ProfileEpoch(epoch),
+        },
     })
 }
 
@@ -2615,6 +2621,9 @@ impl SlimeEngineSession {
                 obj.insert("phase".into(), phase.into());
                 if let Some(msg) = message {
                     obj.insert("message".into(), msg.into());
+                }
+                if let Some(reason) = rec.failure {
+                    obj.insert("reason".into(), reason.wire_code().into());
                 }
                 JsonValue::Object(obj)
             });

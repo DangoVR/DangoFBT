@@ -41,6 +41,8 @@ export interface EngineStore {
   requestReset: (reset: ResetKind) => Promise<CommandReceipt>;
   /** For a retained assignment draft, pass the epoch captured when the draft was opened. */
   assignTracker: (tracker: TrackerKey, bone: Bone | null, epoch?: ProfileEpoch | null) => Promise<CommandReceipt>;
+  /** Unassigns all trackers and restores any hardware/driver intended roles. */
+  resetTrackerAssignments?: (epoch?: ProfileEpoch | null) => Promise<CommandReceipt>;
   setPauseTracking: (paused: boolean) => Promise<CommandReceipt>;
   switchSettingsProfile: (profile: string) => Promise<CommandReceipt>;
   switchUserProfile: (profile: string) => Promise<CommandReceipt>;
@@ -175,6 +177,10 @@ export function createEngineStore(bridge: SlimeNativeBridge): EngineStore {
     async assignTracker(tracker: TrackerKey, bone: Bone | null, epoch = profileEpoch()) {
       if (epoch === null) throw new Error("The active profile has not loaded.");
       return bridge.dispatchCommand({ kind: "AssignTracker", tracker, epoch, bone });
+    },
+    async resetTrackerAssignments(epoch = profileEpoch()) {
+      if (epoch === null) throw new Error("The active profile has not loaded.");
+      return bridge.dispatchCommand({ kind: "ResetTrackerAssignments", epoch });
     },
     setPauseTracking: (paused: boolean) => bridge.dispatchCommand({ kind: "SetPauseTracking", paused }),
     switchSettingsProfile: (profile: string) => bridge.dispatchCommand({ kind: "SwitchSettingsProfile", profile }),
