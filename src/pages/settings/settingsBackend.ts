@@ -236,7 +236,7 @@ export interface SettingsBackend {
   logFiles?: () => readonly LogFileItem[];
   readLogFile?: (fileId: string) => Promise<readonly LogEntry[]>;
   openLogsDirectory?: () => Promise<void>;
-  exportLogs?: (minimumLevel: LogLevel | null) => Promise<void>;
+  exportLogs?: (minimumLevel: LogLevel | null, options?: { source?: "all" | LogOrigin; fileId?: string | null }) => Promise<string | void>;
   openConfigDirectory?: () => Promise<void>;
   readRawConfig?: () => Promise<string>;
   resetSettings?: (scope: "gui" | "server" | "all") => Promise<void>;

@@ -25,6 +25,7 @@ export function LogsSettings(props: SettingsFormProps) {
   const searchQuery = signal("");
   const pausedSnapshot = signal<readonly LogEntry[] | null>(null);
   const viewingFile = signal<{ file: LogFileItem; entries: readonly LogEntry[] } | null>(null);
+  const exportedPath = signal<string | null>(null);
 
   const files = () => props.settings?.logFiles?.() ?? emptyLogFiles;
   const tabs = computed(() => [
@@ -116,7 +117,14 @@ export function LogsSettings(props: SettingsFormProps) {
             onPress={() => {
               const command = props.settings?.exportLogs;
               const level = minimum();
-              if (command) void action.run(() => command(level));
+              const source = sourceFilter();
+              const fileId = viewingFile()?.file.id ?? null;
+              if (command) {
+                void action.run(async () => {
+                  const saved = await command(level, { source, fileId });
+                  if (typeof saved === "string" && saved.trim()) exportedPath.set(saved);
+                });
+              }
             }}
           />
         </View>
@@ -237,18 +245,49 @@ export function LogsSettings(props: SettingsFormProps) {
                       {t(`settings-logs-source-${file().source}`)} · {formatFileSize(file().sizeBytes)}
                     </Text>
                   </View>
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    label={t("settings-logs-files-view")}
-                    disabled={!props.settings?.readLogFile || action.pending()}
-                    onPress={() => openLogFile(file())}
-                  />
+                  <View class="flex-row items-center gap-2">
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      label={t("settings-logs-files-view")}
+                      disabled={!props.settings?.readLogFile || action.pending()}
+                      onPress={() => openLogFile(file())}
+                    />
+                    <If when={props.settings?.exportLogs !== undefined}>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        label={t("settings-logs-export-title")}
+                        disabled={action.pending()}
+                        onPress={() => {
+                          const command = props.settings?.exportLogs;
+                          const targetId = file().id;
+                          if (command) {
+                            void action.run(async () => {
+                              const saved = await command(null, { fileId: targetId });
+                              if (typeof saved === "string" && saved.trim()) exportedPath.set(saved);
+                            });
+                          }
+                        }}
+                      />
+                    </If>
+                  </View>
                 </Card>
               )}
             </Each>
           </View>
         </If>
+      </If>
+
+      <If when={exportedPath()}>
+        {(path) => (
+          <Card class="flex-row flex-wrap items-center justify-between gap-2 py-2">
+            <View class="min-w-0 flex-1 gap-0.5">
+              <Badge label={t("settings-logs-export-title")} status="ok" />
+              <Text style={{ userSelect: "text" }} class="truncate font-mono text-(length:--type-xs) text-muted-foreground">{path()}</Text>
+            </View>
+          </Card>
+        )}
       </If>
 
       <SettingsError message={action.error()} />

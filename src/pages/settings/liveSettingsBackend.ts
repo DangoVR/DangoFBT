@@ -77,7 +77,7 @@ export interface NativeSettingsAdapter {
   listLogFiles?(): unknown;
   readLogFile?(fileId: string): unknown;
   openLogsDirectory?(): void | Promise<void>;
-  exportLogs?(minimumLevel: LogLevel | null): void | Promise<void>;
+  exportLogs?(minimumLevel: LogLevel | null, options?: { source?: "all" | LogOrigin; fileId?: string | null }): string | void | Promise<string | void>;
   logsActive?: () => boolean;
   warningsActive?: () => boolean;
   routingOrDriverActive?: () => boolean;
@@ -560,12 +560,13 @@ export function createNativeSettingsBackend(adapter: NativeSettingsAdapter): Set
     openLogsDirectory: adapter.openLogsDirectory && (async () => {
       await adapter.openLogsDirectory!();
     }),
-    exportLogs: adapter.exportLogs && (async (minimumLevel) => {
-      await adapter.exportLogs!(minimumLevel);
+    exportLogs: adapter.exportLogs && (async (minimumLevel, options) => {
+      const path = await adapter.exportLogs!(minimumLevel, options);
       if (!disposed) {
         if (adapter.getLogs) rawLogs.set(parseLogs(adapter.getLogs()));
         if (adapter.listLogFiles) rawLogFiles.set(parseLogFiles(adapter.listLogFiles()));
       }
+      return path;
     }),
     async openConfigDirectory() {
       await adapter.openConfigDirectory();

@@ -325,7 +325,10 @@ export function App(props: AppProps) {
         listLogFiles: () => nativeHandle.session.listLogFiles(),
         readLogFile: (fileId) => nativeHandle.session.readLogFile(fileId),
         openLogsDirectory: () => nativeHandle.session.openLogsDirectory(),
-        exportLogs: async (minimumLevel) => { nativeHandle.session.exportLogs(minimumLevel); },
+        exportLogs: async (minimumLevel, options) =>
+          typeof nativeHandle.session.exportLogsFiltered === "function"
+            ? nativeHandle.session.exportLogsFiltered(minimumLevel, options?.source ?? null, options?.fileId ?? null)
+            : nativeHandle.session.exportLogs(minimumLevel),
         logsActive: () => windowVisible() && currentRoute() === "/settings/logs",
         warningsActive: () => windowVisible() && currentRoute() === "/settings/vrc-warnings",
         routingOrDriverActive: () =>

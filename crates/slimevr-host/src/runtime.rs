@@ -1061,6 +1061,27 @@ impl EngineHandle {
         Ok(path)
     }
 
+    /// Exports either a specific viewed log file or selected log sources (including historical and
+    /// external driver/provider logs) into `<config_dir>/logs/`.
+    pub fn export_logs_filtered(
+        &self,
+        min_level: Option<LogLevel>,
+        source_filter: Option<&str>,
+        file_id: Option<&str>,
+    ) -> io::Result<PathBuf> {
+        let path = crate::server_logs::export_log_bundle(
+            &self.inner.config_dir,
+            &self.inner.logs,
+            min_level,
+            source_filter,
+            file_id,
+        )?;
+        self.inner
+            .logs
+            .info("logs", format!("Exported logs to {}", path.display()));
+        Ok(path)
+    }
+
     /// Evaluates VRChat IK settings against the active profile and tracked bones.
     /// Returns `None` when VRChat is not installed or unsupported on this platform.
     #[must_use]

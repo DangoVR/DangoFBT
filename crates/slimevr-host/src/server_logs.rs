@@ -418,6 +418,11 @@ fn prune_old_session_logs(logs_dir: &Path, keep: usize) {
 }
 
 const MAX_EXTERNAL_TAIL_BYTES: u64 = 64 * 1024;
+const MAX_VIEWED_LOG_BYTES: u64 = 4 * 1024 * 1024;
+const MAX_VIEWED_LOG_LINES: usize = 10_000;
+const CRASH_LOG_PREFIX: &str = "slimevr-crash-";
+const MAX_CRASH_LOG_FILES: usize = 10;
+const EXPORT_LOG_PREFIX: &str = "slimevr-export-";
 
 /// Metadata for a saved or external log file visible in the Logs settings page.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -553,6 +558,17 @@ pub fn read_log_file_tail(
     read_log_file_tail_since(path, default_source, 0, max_lines)
 }
 
+/// Reads structured log entries from a viewed log file, supporting up to 4 MiB / 10,000 lines.
+pub fn read_log_file_full(path: &Path, default_source: &str) -> io::Result<Vec<LogEntry>> {
+    read_log_file_window(
+        path,
+        default_source,
+        0,
+        MAX_VIEWED_LOG_BYTES,
+        MAX_VIEWED_LOG_LINES,
+    )
+}
+
 /// Reads recent structured log entries starting at or after `min_offset` (resetting to `0` if the
 /// file was truncated/rotated), using each line's file byte offset as its stable `LogEntry.id`.
 pub fn read_log_file_tail_since(
@@ -561,15 +577,29 @@ pub fn read_log_file_tail_since(
     min_offset: u64,
     max_lines: usize,
 ) -> io::Result<Vec<LogEntry>> {
+    read_log_file_window(
+        path,
+        default_source,
+        min_offset,
+        MAX_EXTERNAL_TAIL_BYTES,
+        max_lines,
+    )
+}
+
+fn read_log_file_window(
+    path: &Path,
+    default_source: &str,
+    min_offset: u64,
+    max_bytes: u64,
+    max_lines: usize,
+) -> io::Result<Vec<LogEntry>> {
     let mut file = File::open(path)?;
     let len = file.metadata()?.len();
     let effective_min = if min_offset <= len { min_offset } else { 0 };
     if len <= effective_min {
         return Ok(Vec::new());
     }
-    let window_start = len
-        .saturating_sub(MAX_EXTERNAL_TAIL_BYTES)
-        .max(effective_min);
+    let window_start = len.saturating_sub(max_bytes).max(effective_min);
     let mut skip_first_partial = window_start > effective_min && window_start > 0;
     if skip_first_partial {
         let mut prev = [0u8; 1];
@@ -630,6 +660,208 @@ pub fn read_log_file_tail_since(
             parse_external_log_line(byte_offset + 1, default_source, line)
         })
         .collect())
+}
+
+fn unique_log_path(logs_dir: &Path, stem: &str) -> PathBuf {
+    let base = logs_dir.join(format!("{stem}.log"));
+    if !base.exists() {
+        return base;
+    }
+    for suffix in 1..=9999u32 {
+        let candidate = logs_dir.join(format!("{stem}-{suffix}.log"));
+        if !candidate.exists() {
+            return candidate;
+        }
+    }
+    base
+}
+
+/// Exports either a specific viewed log file (`file_id`) or the selected log sources (including
+/// historical session, crash, and external driver/provider logs) into `<config_dir>/logs/`.
+pub fn export_log_bundle(
+    config_dir: &Path,
+    server_logs: &ServerLogBuffer,
+    min_level: Option<LogLevel>,
+    source_filter: Option<&str>,
+    file_id: Option<&str>,
+) -> io::Result<PathBuf> {
+    server_logs.flush();
+    let logs_dir = config_dir.join("logs");
+    fs::create_dir_all(&logs_dir)?;
+    let unix_secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
+    let out_path = unique_log_path(&logs_dir, &format!("{EXPORT_LOG_PREFIX}{unix_secs}"));
+    let mut out = String::new();
+
+    if let Some(target_id) = file_id.map(str::trim).filter(|s| !s.is_empty()) {
+        let files = list_log_files(config_dir);
+        let target = files
+            .into_iter()
+            .find(|f| f.id.as_ref() == target_id)
+            .ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::NotFound,
+                    format!("log file not found: {target_id}"),
+                )
+            })?;
+        let entries = read_log_file_full(&target.path, &target.source)?;
+        out.push_str(&format!("=== {} :: {} ===\n", target.source, target.name));
+        for entry in entries {
+            if min_level.is_some_and(|min| entry.level < min) {
+                continue;
+            }
+            out.push_str(&format!(
+                "{} [{}] ({}) {}\n",
+                entry.timestamp,
+                entry.level.tag(),
+                entry.source,
+                entry.message
+            ));
+        }
+        fs::write(&out_path, out)?;
+        return Ok(out_path);
+    }
+
+    let wanted_source = source_filter
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && *s != "all");
+    if wanted_source.is_none() || wanted_source == Some("slimevr_server") {
+        let live = server_logs.snapshot();
+        if !live.is_empty() {
+            out.push_str("=== slimevr_server :: live ===\n");
+            for entry in live {
+                if min_level.is_some_and(|min| entry.level < min) {
+                    continue;
+                }
+                out.push_str(&format!(
+                    "{} [{}] ({}) {}\n",
+                    entry.timestamp,
+                    entry.level.tag(),
+                    entry.source,
+                    entry.message
+                ));
+            }
+        }
+    }
+
+    for file in list_log_files(config_dir) {
+        if file.name.starts_with(EXPORT_LOG_PREFIX) {
+            continue;
+        }
+        if let Some(wanted) = wanted_source
+            && file.source.as_ref() != wanted
+        {
+            continue;
+        }
+        let Ok(entries) = read_log_file_full(&file.path, &file.source) else {
+            continue;
+        };
+        let mut section = String::new();
+        for entry in entries {
+            if min_level.is_some_and(|min| entry.level < min) {
+                continue;
+            }
+            section.push_str(&format!(
+                "{} [{}] ({}) {}\n",
+                entry.timestamp,
+                entry.level.tag(),
+                entry.source,
+                entry.message
+            ));
+        }
+        if !section.is_empty() {
+            if !out.is_empty() {
+                out.push('\n');
+            }
+            out.push_str(&format!("=== {} :: {} ===\n", file.source, file.name));
+            out.push_str(&section);
+        }
+    }
+
+    fs::write(&out_path, out)?;
+    Ok(out_path)
+}
+
+/// Writes a local crash report into `<config_dir>/logs/slimevr-crash-<unix_secs>.log` and prunes
+/// older crash files beyond `MAX_CRASH_LOG_FILES`.
+pub fn write_crash_report(
+    config_dir: &Path,
+    message: &str,
+    location: Option<&str>,
+    backtrace: &str,
+) -> io::Result<PathBuf> {
+    let logs_dir = config_dir.join("logs");
+    fs::create_dir_all(&logs_dir)?;
+    let unix_secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
+    let path = unique_log_path(&logs_dir, &format!("{CRASH_LOG_PREFIX}{unix_secs}"));
+    let mut body = String::new();
+    body.push_str(&format!(
+        "[ERROR] (crash) SlimeVR-Rust panic at unix={unix_secs}\n"
+    ));
+    body.push_str(&format!("[ERROR] (crash) message: {message}\n"));
+    if let Some(loc) = location {
+        body.push_str(&format!("[ERROR] (crash) location: {loc}\n"));
+    }
+    if !backtrace.trim().is_empty() {
+        body.push_str("[ERROR] (crash) backtrace:\n");
+        body.push_str(backtrace);
+        if !backtrace.ends_with('\n') {
+            body.push('\n');
+        }
+    }
+    fs::write(&path, body)?;
+
+    if let Ok(entries) = fs::read_dir(&logs_dir) {
+        let mut crash_files: Vec<(SystemTime, PathBuf)> = entries
+            .flatten()
+            .filter_map(|entry| {
+                let p = entry.path();
+                let name = p.file_name()?.to_str()?;
+                if !name.starts_with(CRASH_LOG_PREFIX) || !name.ends_with(".log") {
+                    return None;
+                }
+                let mtime = entry.metadata().ok()?.modified().unwrap_or(UNIX_EPOCH);
+                Some((mtime, p))
+            })
+            .collect();
+        if crash_files.len() > MAX_CRASH_LOG_FILES {
+            crash_files.sort_by_key(|(mtime, _)| std::cmp::Reverse(*mtime));
+            for (_, stale) in crash_files.into_iter().skip(MAX_CRASH_LOG_FILES) {
+                let _ = fs::remove_file(stale);
+            }
+        }
+    }
+    Ok(path)
+}
+
+/// Installs a process-wide panic hook once that writes local crash reports into `<config_dir>/logs/`
+/// before chaining to the previous panic hook.
+pub fn install_local_crash_hook(config_dir: &Path) {
+    static INSTALLED: std::sync::Once = std::sync::Once::new();
+    let dir = config_dir.to_path_buf();
+    INSTALLED.call_once(move || {
+        let prev = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            let msg = if let Some(s) = info.payload().downcast_ref::<&str>() {
+                (*s).to_owned()
+            } else if let Some(s) = info.payload().downcast_ref::<String>() {
+                s.clone()
+            } else {
+                "panic".to_owned()
+            };
+            let loc = info
+                .location()
+                .map(|l| format!("{}:{}:{}", l.file(), l.line(), l.column()));
+            let bt = std::backtrace::Backtrace::force_capture().to_string();
+            let _ = write_crash_report(&dir, &msg, loc.as_deref(), &bt);
+            prev(info);
+        }));
+    });
 }
 
 fn parse_external_log_line(id: u64, default_source: &str, line: &str) -> LogEntry {
@@ -839,6 +1071,65 @@ mod tests {
         drop(logs);
         let body_after_drop = fs::read_to_string(&session_path).unwrap();
         assert!(body_after_drop.contains("[INFO] (runtime) flushed on drop"));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn full_reader_bundle_export_and_crash_report_work_end_to_end() {
+        let dir = std::env::temp_dir().join(format!(
+            "slimevr-log-bundle-{}",
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        let logs_dir = dir.join("logs");
+        fs::create_dir_all(&logs_dir).unwrap();
+
+        // Write > 500 lines to verify full-file reading is not capped at 500.
+        let big_file = logs_dir.join("slimevr-session-big.log");
+        let mut big_content = String::new();
+        for i in 0..750 {
+            big_content.push_str(&format!("2026-01-01T00:00:00Z [INFO] (core) line {i}\n"));
+        }
+        fs::write(&big_file, &big_content).unwrap();
+        let read_all = read_log_file_full(&big_file, "slimevr_server").unwrap();
+        assert_eq!(read_all.len(), 750);
+
+        // Write a crash report and verify it is listed and rotated.
+        let crash_path =
+            write_crash_report(&dir, "boom", Some("src/main.rs:42:5"), "frame 0\n").unwrap();
+        let crash_body = fs::read_to_string(&crash_path).unwrap();
+        assert!(crash_body.contains("message: boom"));
+        assert!(crash_body.contains("location: src/main.rs:42:5"));
+        assert!(crash_body.contains("frame 0"));
+        assert!(list_log_files(&dir).iter().any(|f| f.path == crash_path));
+
+        // Export viewed file specifically.
+        let ring = ServerLogBuffer::with_log_dir(&dir);
+        ring.info("runtime", "live line");
+        let viewed_export = export_log_bundle(
+            &dir,
+            &ring,
+            None,
+            None,
+            Some("slimevr_server:slimevr-session-big.log"),
+        )
+        .unwrap();
+        let viewed_body = fs::read_to_string(&viewed_export).unwrap();
+        assert!(viewed_body.contains("=== slimevr_server :: slimevr-session-big.log ==="));
+        assert!(viewed_body.contains("line 749"));
+        assert!(!viewed_body.contains("live line"));
+
+        // Export all server logs (includes live + historical + crash, skips prior export).
+        let all_export =
+            export_log_bundle(&dir, &ring, None, Some("slimevr_server"), None).unwrap();
+        let all_body = fs::read_to_string(&all_export).unwrap();
+        assert!(all_body.contains("=== slimevr_server :: live ==="));
+        assert!(all_body.contains("live line"));
+        assert!(all_body.contains("message: boom"));
+        assert!(!all_body.contains(viewed_export.file_name().unwrap().to_str().unwrap()));
 
         let _ = fs::remove_dir_all(&dir);
     }

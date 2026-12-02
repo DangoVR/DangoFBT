@@ -52,8 +52,9 @@ pub use runtime::{
     VrchatOscStatusSnapshot, VrchatOscTrackingDataState, WIFI_DISCOVERY_WINDOW,
 };
 pub use server_logs::{
-    LogEntry, LogFileInfo, LogLevel, ServerLogBuffer, list_log_files, read_log_file_tail,
-    read_log_file_tail_since,
+    LogEntry, LogFileInfo, LogLevel, ServerLogBuffer, export_log_bundle, install_local_crash_hook,
+    list_log_files, read_log_file_full, read_log_file_tail, read_log_file_tail_since,
+    write_crash_report,
 };
 pub use slimevr_engine::{
     ACTIVE_TICK, CHECKLIST_STANDABLE_INSTALLED_BIT, CHECKLIST_STEAMVR_DISCONNECTED_BIT,

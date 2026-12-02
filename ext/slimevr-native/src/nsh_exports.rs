@@ -26,8 +26,8 @@ use slimevr_host::{
     FirmwareOtaTarget, FirmwareTargetInfo, FirmwareTargetMethod, FirmwareTransferStage,
     GamepadPoller, LogLevel, OfficialImportMode, OfficialImportResult, StayAlignedRecordingPhase,
     TelemetrySample, TelemetryTopic, VrcWarningReport, VrcWarningValue, discover_official_configs,
-    import_official_config_from_path, import_official_config_from_str, list_log_files,
-    read_log_file_tail, read_log_file_tail_since,
+    import_official_config_from_path, import_official_config_from_str, install_local_crash_hook,
+    list_log_files, read_log_file_full, read_log_file_tail_since,
 };
 use slimevr_protocol::vmc::{VrmOffsets, glb_json};
 use slimevr_solver::{HeightCalibrationStatus, ResetLifecycle, StepMountingStatus};
@@ -1977,7 +1977,9 @@ impl SlimeEngineSession {
             Ok(engine) => (EngineBridge::new(engine), None),
             Err(error) => (EngineBridge::detached(), Some(error)),
         };
-        Self::with_bridge(bridge, startup_error, ConfigStore::new(config_dir()))
+        let dir = config_dir();
+        install_local_crash_hook(&dir);
+        Self::with_bridge(bridge, startup_error, ConfigStore::new(dir))
     }
 
     /// Returns structured startup failure details if the in-process server failed to start.
@@ -2626,7 +2628,7 @@ impl SlimeEngineSession {
         )
     }
 
-    /// Reads structured tail entries from a listed log file.
+    /// Reads structured entries from a listed log file (up to 4 MiB / 10,000 lines).
     pub fn read_log_file(&self, file_id: String) -> Result<JsonValue, String> {
         let files = list_log_files(self.config.directory());
         let target = files
@@ -2634,7 +2636,7 @@ impl SlimeEngineSession {
             .find(|f| f.id.as_ref() == file_id)
             .ok_or_else(|| format!("log file not found: {file_id}"))?;
         let lines =
-            read_log_file_tail(&target.path, &target.source, 500).map_err(|err| err.to_string())?;
+            read_log_file_full(&target.path, &target.source).map_err(|err| err.to_string())?;
         Ok(JsonValue::Array(
             lines
                 .into_iter()
@@ -2745,6 +2747,32 @@ impl SlimeEngineSession {
             None => None,
         };
         let path = engine.export_logs(parsed).map_err(|err| err.to_string())?;
+        Ok(path.display().to_string())
+    }
+
+    /// Exports either a specific viewed log file or selected log sources (including historical and
+    /// external driver/provider logs) into `<config_dir>/logs/` and returns the resulting path.
+    pub fn export_logs_filtered(
+        &self,
+        min_level: Option<String>,
+        source_filter: Option<String>,
+        file_id: Option<String>,
+    ) -> Result<String, String> {
+        let overview = self.overview.borrow();
+        let engine = overview.bridge.engine().ok_or("engine not attached")?;
+        let parsed = match min_level
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            Some(level) => {
+                Some(LogLevel::parse(level).ok_or_else(|| format!("unknown log level: {level}"))?)
+            }
+            None => None,
+        };
+        let path = engine
+            .export_logs_filtered(parsed, source_filter.as_deref(), file_id.as_deref())
+            .map_err(|err| err.to_string())?;
         Ok(path.display().to_string())
     }
 
