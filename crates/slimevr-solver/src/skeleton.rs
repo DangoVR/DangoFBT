@@ -100,6 +100,7 @@ pub struct SkeletonSolver {
     ik_velocity: VelocityHistory,
     localizer: Localizer,
     skating: SkatingCorrection,
+    last_poles: [Option<Vector<WorldSpace>>; 4],
     paused: bool,
     frozen_body: Option<[InputSample; BONE_COUNT - PAUSED_BODY_START]>,
     leg_tweaks_suppressed: bool,
@@ -142,6 +143,7 @@ impl SkeletonSolver {
             ik_velocity: VelocityHistory::default(),
             localizer: Localizer::default(),
             skating: SkatingCorrection::default(),
+            last_poles: [None; 4],
             paused: false,
             frozen_body: None,
             leg_tweaks_suppressed: false,
@@ -246,6 +248,7 @@ impl SkeletonSolver {
         self.ik_velocity = VelocityHistory::default();
         self.localizer = Localizer::default();
         self.skating = SkatingCorrection::default();
+        self.last_poles = [None; 4];
     }
 
     /// Freezes the processed body pose after the next solve while head and neck stay live.
@@ -284,6 +287,14 @@ impl SkeletonSolver {
         let mut samples = std::array::from_fn(|i| {
             self.inputs[i].resample(at, dt, Bone::ALL[i], self.seed_rotations[i], &self.options)
         });
+        let raw_hand_rotations = [
+            samples[Bone::LeftHand.index()]
+                .rotation_active
+                .then_some(samples[Bone::LeftHand.index()].rotation),
+            samples[Bone::RightHand.index()]
+                .rotation_active
+                .then_some(samples[Bone::RightHand.index()].rotation),
+        ];
         input::impute(&mut samples, &self.options);
 
         let explicit_head = samples[Bone::Head.index()].position;
@@ -360,8 +371,12 @@ impl SkeletonSolver {
                 &mut samples,
                 &targets,
                 root,
-                true,
-                self.options.constraint_mode,
+                kinematics::IkState {
+                    constrained: true,
+                    constraint_mode: self.options.constraint_mode,
+                    last_poles: &mut self.last_poles,
+                    raw_hand_rotations,
+                },
             );
             if self.options.constraint_mode == JointConstraintMode::Anatomical {
                 kinematics::constrain_feet(
@@ -715,5 +730,68 @@ mod tests {
         solver.set_position(Bone::Head, Point::new(0.0, eye_height - 0.85, 0.0));
         assert!(!solver.reset_floor_level_if_standing(None));
         assert!((solver.floor_level().0 - (-0.40)).abs() < 1e-5);
+    }
+
+    #[test]
+    fn forearm_only_imu_pronation_does_not_rotate_ik_elbow_in_step() {
+        let solve_with_roll = |roll_deg: f32| {
+            let mut solver = solver();
+            solver.set_position(Bone::Head, Point::new(0.0, 1.6, 0.0));
+            let base = Orientation::from_axis_angle(Vector::X, 45.0_f32.to_radians());
+            let roll = LocalRotation::from_axis_angle(Vector::Y, roll_deg.to_radians());
+            solver.set_rotation(Bone::LeftLowerArm, pose_time(0), base * roll);
+            solver.set_position(Bone::LeftHand, Point::new(-0.18, 1.15, -0.25));
+            let pose = solver.step(pose_time(0), Duration::from_millis(2));
+            (
+                pose[Bone::LeftUpperArm.index()].tail,
+                pose[Bone::LeftLowerArm.index()].rotation,
+            )
+        };
+        let (elbow_neutral, forearm_neutral) = solve_with_roll(0.0);
+        let (elbow_pronated, forearm_pronated) = solve_with_roll(60.0);
+        assert!(
+            elbow_neutral.distance(elbow_pronated) < 0.01,
+            "forearm roll moved elbow by {}",
+            elbow_neutral.distance(elbow_pronated)
+        );
+        assert!(
+            forearm_neutral.angle_between(forearm_pronated).to_degrees() > 40.0,
+            "forearm pronation lost: {}",
+            forearm_neutral.angle_between(forearm_pronated).to_degrees()
+        );
+    }
+
+    #[test]
+    fn six_dof_hand_recovers_angle_relative_to_ik_forearm_and_updates_fingers() {
+        let mut solver = solver();
+        let eye_height = solver.eye_height;
+        solver.set_position(Bone::Head, Point::new(0.0, eye_height, 0.0));
+        let resting = solver.step(pose_time(0), Duration::from_millis(2));
+        let shoulder = resting[Bone::LeftUpperArm.index()].head;
+        // Raise hand target up/forward ~125 deg relative to straight-down FK rest (> 95 deg wrist swing cone
+        // relative to vertical FK forearm, yet well within limits relative to the raised IK forearm).
+        let reach = resting[Bone::LeftUpperArm.index()].length.0
+            + resting[Bone::LeftLowerArm.index()].length.0;
+        let hand_pos = shoulder + Vector::new(-0.08, 0.25, -(reach * 0.72));
+        let hand_rot = Orientation::from_axis_angle(Vector::X, 125.0_f32.to_radians());
+        solver.set_position(Bone::LeftHand, hand_pos);
+        solver.set_rotation(Bone::LeftHand, pose_time(2), hand_rot);
+        let pose = solver.step(pose_time(2), Duration::from_millis(2));
+
+        let solved_hand = pose[Bone::LeftHand.index()].rotation;
+        let hand_err_deg = solved_hand.angle_between(hand_rot).to_degrees();
+        assert!(
+            hand_err_deg < 5.0,
+            "6DoF hand kept stale FK-forearm clamp instead of re-constraining against IK forearm: err={hand_err_deg} deg"
+        );
+        // Untracked proximal finger must curl relative to final solved_hand (~0.15 rad curl), not old pre-IK hand.
+        let finger_delta_deg = pose[Bone::LeftIndexProximal.index()]
+            .rotation
+            .angle_between(solved_hand)
+            .to_degrees();
+        assert!(
+            (finger_delta_deg - 0.15_f32.to_degrees()).abs() < 1.5,
+            "untracked finger did not follow final 6DoF hand: delta={finger_delta_deg} deg"
+        );
     }
 }

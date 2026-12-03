@@ -3518,14 +3518,14 @@ fn occluded_hand_controller_clears_solver_position_target_until_active_again() {
         reached_wrist.distance(forward_target)
     );
 
-    // Transitioning LeftHand to Occluded must clear its positional IK target so arm relaxes to rest.
+    // Transitioning LeftHand to Occluded via real driver OcclusionChanged must clear its
+    // positional IK target so the arm relaxes back to rest.
     admit(
         &mut ring,
         20,
-        WorldInput::Ingress(IngressEvent::TrackerStatusUpdated {
+        WorldInput::Ingress(IngressEvent::OcclusionChanged {
             channel: hand,
-            status: TrackerStatus::Occluded,
-            completed_rest_calibration: None,
+            occluded: true,
         }),
     );
     core.advance(ring.seal(ms(250)), &mut out);
@@ -3536,22 +3536,38 @@ fn occluded_hand_controller_clears_solver_position_target_until_active_again() {
         relaxed_wrist.0[2]
     );
 
-    // Returning to Active must re-engage the latest position target cleanly.
+    // Recovering several seconds later at a DIFFERENT point B must snap cleanly to B on the first frame
+    // rather than interpolating slowly from the old pre-occlusion point A.
+    let target_b = slimevr_domain::Point::new(-0.35, 1.50, -0.35);
     admit(
         &mut ring,
-        260,
-        WorldInput::Ingress(IngressEvent::TrackerStatusUpdated {
+        3250,
+        WorldInput::Ingress(IngressEvent::OcclusionChanged {
             channel: hand,
-            status: TrackerStatus::Active(ActiveStatus::Ok),
-            completed_rest_calibration: None,
+            occluded: false,
         }),
     );
-    core.advance(ring.seal(ms(300)), &mut out);
+    admit(
+        &mut ring,
+        3250,
+        WorldInput::Ingress(IngressEvent::Sample {
+            channel: hand,
+            sample: RawSample {
+                captured_at: CaptureTime(ms(3250)),
+                pose_time: PoseTime(ms(3250)),
+                rotation: None,
+                accel_mps2: None,
+                mag_ut: None,
+                position: Some(target_b),
+            },
+        }),
+    );
+    core.advance(ring.seal(ms(3250)), &mut out);
     let restored_wrist = out.poses.last().unwrap().bones[Bone::LeftLowerArm.index()].tail;
     assert!(
-        restored_wrist.distance(forward_target) < 0.02,
-        "expected active recovery to re-engage wrist target, got dist={}",
-        restored_wrist.distance(forward_target)
+        restored_wrist.distance(target_b) < 0.02,
+        "expected active recovery at new point B to reach target_b on first frame without dragging from point A, got dist={}",
+        restored_wrist.distance(target_b)
     );
 }
 

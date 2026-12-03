@@ -132,14 +132,20 @@ const TARGET_CHAINS: &[(Bone, &[Bone])] = {
     ]
 };
 
+pub(super) struct IkState<'a> {
+    pub(super) constrained: bool,
+    pub(super) constraint_mode: JointConstraintMode,
+    pub(super) last_poles: &'a mut [Option<Vector<WorldSpace>>; 4],
+    pub(super) raw_hand_rotations: [Option<Orientation>; 2],
+}
+
 pub(super) fn solve_targets(
     bones: &mut [BoneState; BONE_COUNT],
     geometry: &[Geometry; BONE_COUNT],
     inputs: &mut [InputSample; BONE_COUNT],
     targets: &Targets,
     root: Position,
-    constrained: bool,
-    constraint_mode: JointConstraintMode,
+    ik: IkState<'_>,
 ) {
     // Compact active goals so the inner CCD loop touches only branches we need to solve.
     let mut goals = [None; TARGET_CHAINS.len()];
@@ -155,10 +161,22 @@ pub(super) fn solve_targets(
         geometry,
         inputs,
         root,
-        constrained,
-        constraint_mode,
+        constrained: ik.constrained,
+        constraint_mode: ik.constraint_mode,
+        last_poles: ik.last_poles,
+        raw_hand_rotations: ik.raw_hand_rotations,
     };
     ccd.solve(goals[..count].iter().flatten().copied(), 0.002);
+}
+
+fn limb_pole_index(upper: Bone) -> Option<usize> {
+    match upper {
+        Bone::LeftUpperLeg => Some(0),
+        Bone::RightUpperLeg => Some(1),
+        Bone::LeftUpperArm => Some(2),
+        Bone::RightUpperArm => Some(3),
+        _ => None,
+    }
 }
 
 struct Ccd<'a> {
@@ -168,6 +186,8 @@ struct Ccd<'a> {
     root: Position,
     constrained: bool,
     constraint_mode: JointConstraintMode,
+    last_poles: &'a mut [Option<Vector<WorldSpace>>; 4],
+    raw_hand_rotations: [Option<Orientation>; 2],
 }
 
 impl Ccd<'_> {
@@ -274,9 +294,9 @@ impl Ccd<'_> {
                 }
             }
         }
-        for (has_arm, lower, hand) in [
-            (has_left_arm, Bone::LeftLowerArm, Bone::LeftHand),
-            (has_right_arm, Bone::RightLowerArm, Bone::RightHand),
+        for (side_idx, has_arm, lower, hand) in [
+            (0, has_left_arm, Bone::LeftLowerArm, Bone::LeftHand),
+            (1, has_right_arm, Bone::RightLowerArm, Bone::RightHand),
         ] {
             if !has_arm {
                 continue;
@@ -285,9 +305,26 @@ impl Ccd<'_> {
                 self.inputs[hand.index()].rotation = self.inputs[lower.index()].rotation;
                 super::input::impute_hand_fingers(self.inputs, hand);
                 build_subtree(self.bones, self.geometry, self.inputs, self.root, hand);
-            } else if self.constrained {
-                self.inputs[hand.index()].rotation =
-                    self.constrained_rotation(hand, self.inputs[hand.index()].rotation);
+            } else {
+                let base_hand =
+                    self.raw_hand_rotations[side_idx].unwrap_or(self.inputs[hand.index()].rotation);
+                self.inputs[hand.index()].rotation = self.constrained_rotation(hand, base_hand);
+                super::input::impute_hand_fingers(self.inputs, hand);
+                if self.constrained {
+                    for &proximal in hand.children() {
+                        let intermediate = proximal.children()[0];
+                        let distal = intermediate.children()[0];
+                        for finger_bone in [proximal, intermediate, distal] {
+                            if self.inputs[finger_bone.index()].rotation_active {
+                                self.inputs[finger_bone.index()].rotation = self
+                                    .constrained_rotation(
+                                        finger_bone,
+                                        self.inputs[finger_bone.index()].rotation,
+                                    );
+                            }
+                        }
+                    }
+                }
                 build_subtree(self.bones, self.geometry, self.inputs, self.root, hand);
             }
         }
@@ -310,6 +347,7 @@ impl Ccd<'_> {
         }
         let orig_lower = self.inputs[lower.index()].rotation;
         let orig_lower_dir = (e_pos - k_pos).normalize_or_zero();
+        let fk_upper = k_pos - h_pos;
 
         let mut d_vec = target - h_pos;
         let mut d_raw = d_vec.length();
@@ -329,34 +367,43 @@ impl Ccd<'_> {
                 d_raw = d_vec.length();
             }
         }
-        if e_pos.distance(target) <= 0.002 {
-            return true;
-        }
         if d_raw <= 1e-5 {
             return false;
         }
+        let d_dir = d_vec.scale(1.0 / d_raw);
+        let hint_perp = knee_hint.and_then(|hint| {
+            let v = hint - h_pos;
+            let proj = v - d_dir.scale(v.dot(d_dir));
+            (proj.length_sq() > 1e-6).then(|| proj.normalize_or_zero())
+        });
+        let knee_aligned = hint_perp.is_none_or(|hint_dir| {
+            let cur_perp = (fk_upper - d_dir.scale(fk_upper.dot(d_dir))).normalize_or_zero();
+            cur_perp.length_sq() > 1e-6 && cur_perp.dot(hint_dir) > 0.9995
+        });
+        if e_pos.distance(target) <= 0.002 && knee_aligned {
+            return true;
+        }
+
         let min_reach = (l1 - l2).abs() + 1e-4;
         let max_reach = (l1 + l2 - 1e-4).max(min_reach);
         let d = d_raw.clamp(min_reach, max_reach);
-        let d_dir = d_vec.scale(1.0 / d_raw);
         let a = (l1 * l1 - l2 * l2 + d * d) / (2.0 * d);
         let h = (l1 * l1 - a * a).max(0.0).sqrt();
-
-        let fk_upper = k_pos - h_pos;
 
         let side = if upper.side() == BoneSide::Left {
             1.0
         } else {
             -1.0
         };
+        let forearm_only_imu = matches!(upper, Bone::LeftUpperArm | Bone::RightUpperArm)
+            && !self.inputs[upper.index()].rotation_active
+            && self.inputs[lower.index()].rotation_active;
         let anatomical_pole = match upper {
             Bone::LeftUpperLeg | Bone::RightUpperLeg => self.inputs[upper.index()]
                 .rotation
                 .rotate_vector(Vector::new(0.0, 0.0, -1.0)),
             Bone::LeftUpperArm | Bone::RightUpperArm => {
-                if self.inputs[upper.index()].rotation_active
-                    || self.inputs[lower.index()].rotation_active
-                {
+                if self.inputs[upper.index()].rotation_active {
                     self.inputs[upper.index()]
                         .rotation
                         .rotate_vector(Vector::new(-side, 0.0, 0.0))
@@ -368,9 +415,43 @@ impl Ccd<'_> {
             }
             _ => return false,
         };
+
+        let pole_idx = limb_pole_index(upper);
+        let prev_perp = pole_idx.and_then(|idx| {
+            self.last_poles[idx].and_then(|prev| {
+                let proj = prev - d_dir.scale(prev.dot(d_dir));
+                (proj.length_sq() > 1e-6).then(|| proj.normalize_or_zero())
+            })
+        });
+
         let fallback_proj = anatomical_pole - d_dir.scale(anatomical_pole.dot(d_dir));
-        let fallback_perp = if fallback_proj.length_sq() > 1e-8 {
-            fallback_proj.normalize_or_zero()
+        let fallback_proj_len = fallback_proj.length();
+        let fallback_perp = if let Some(prev) = prev_perp {
+            if fallback_proj_len <= 0.05 {
+                prev
+            } else {
+                let fb = fallback_proj.scale(1.0 / fallback_proj_len);
+                let dot = prev.dot(fb).clamp(-1.0, 1.0);
+                if dot < -0.2 && fallback_proj_len < 0.5 {
+                    prev
+                } else {
+                    let blend_w = ((fallback_proj_len - 0.05) / 0.20).clamp(0.0, 1.0);
+                    if blend_w >= 1.0 {
+                        fb
+                    } else {
+                        let angle = if dot < -0.98 {
+                            dot.acos()
+                        } else {
+                            d_dir.dot(prev.cross(fb)).atan2(dot)
+                        };
+                        Rotation::<WorldSpace, WorldSpace>::from_axis_angle(d_dir, angle * blend_w)
+                            .rotate_vector(prev)
+                            .normalize_or_zero()
+                    }
+                }
+            }
+        } else if fallback_proj_len > 1e-4 {
+            fallback_proj.scale(1.0 / fallback_proj_len)
         } else {
             let ortho = if d_dir.0[0].abs() < 0.9 {
                 Vector::X
@@ -380,21 +461,20 @@ impl Ccd<'_> {
             d_dir.cross(ortho).normalize_or_zero()
         };
 
-        let hint_perp = knee_hint.and_then(|hint| {
-            let v = hint - h_pos;
-            let proj = v - d_dir.scale(v.dot(d_dir));
-            (proj.length_sq() > 1e-6).then(|| proj.normalize_or_zero())
-        });
-
         let pole = if let Some(hint_dir) = hint_perp {
             hint_dir
         } else {
-            let fk_chord = e_pos - h_pos;
-            let fk_bend = if fk_chord.length_sq() > 1e-8 {
-                let chord_dir = fk_chord.normalize_or_zero();
-                fk_upper - chord_dir.scale(fk_upper.dot(chord_dir))
+            let fk_bend = if forearm_only_imu && orig_lower_dir.length_sq() > 1e-6 {
+                // Use only the longitudinal forearm axis so pronation/supination roll never rotates the elbow pole.
+                (target - h_pos) - orig_lower_dir.scale(l2)
             } else {
-                Vector::ZERO
+                let fk_chord = e_pos - h_pos;
+                if fk_chord.length_sq() > 1e-8 {
+                    let chord_dir = fk_chord.normalize_or_zero();
+                    fk_upper - chord_dir.scale(fk_upper.dot(chord_dir))
+                } else {
+                    Vector::ZERO
+                }
             };
             let fk_bend_perp = fk_bend - d_dir.scale(fk_bend.dot(d_dir));
             let trust = ((fk_bend_perp.length() - 0.01) / 0.04).clamp(0.0, 1.0);
@@ -405,16 +485,26 @@ impl Ccd<'_> {
             } else {
                 let fk_dir = fk_bend_perp.normalize_or_zero();
                 let dot = fallback_perp.dot(fk_dir).clamp(-1.0, 1.0);
-                if dot < -0.999 {
-                    fallback_perp
+                let angle = if dot < -0.98 {
+                    let sign = prev_perp.map_or(1.0, |p| {
+                        if d_dir.dot(fallback_perp.cross(p)) >= 0.0 {
+                            1.0
+                        } else {
+                            -1.0
+                        }
+                    });
+                    sign * dot.acos()
                 } else {
-                    let angle = d_dir.dot(fallback_perp.cross(fk_dir)).atan2(dot);
-                    Rotation::<WorldSpace, WorldSpace>::from_axis_angle(d_dir, angle * trust)
-                        .rotate_vector(fallback_perp)
-                        .normalize_or_zero()
-                }
+                    d_dir.dot(fallback_perp.cross(fk_dir)).atan2(dot)
+                };
+                Rotation::<WorldSpace, WorldSpace>::from_axis_angle(d_dir, angle * trust)
+                    .rotate_vector(fallback_perp)
+                    .normalize_or_zero()
             }
         };
+        if let Some(idx) = pole_idx {
+            self.last_poles[idx] = Some(pole);
+        }
 
         let k_target = h_pos + d_dir.scale(a) + pole.scale(h);
         let old_upper = self.inputs[upper.index()].rotation;
@@ -866,6 +956,31 @@ impl VelocityHistory {
 mod tests {
     use super::*;
 
+    fn solve_targets(
+        bones: &mut [BoneState; BONE_COUNT],
+        geometry: &[Geometry; BONE_COUNT],
+        inputs: &mut [InputSample; BONE_COUNT],
+        targets: &Targets,
+        root: Position,
+        constrained: bool,
+        constraint_mode: JointConstraintMode,
+    ) {
+        let mut last_poles = [None; 4];
+        super::solve_targets(
+            bones,
+            geometry,
+            inputs,
+            targets,
+            root,
+            IkState {
+                constrained,
+                constraint_mode,
+                last_poles: &mut last_poles,
+                raw_hand_rotations: [None; 2],
+            },
+        );
+    }
+
     fn solve_fixture(
         chain: &[Bone],
         target: Position,
@@ -889,6 +1004,8 @@ mod tests {
             root: Position::ORIGIN,
             constrained,
             constraint_mode: JointConstraintMode::Anatomical,
+            last_poles: &mut [None; 4],
+            raw_hand_rotations: [None; 2],
         }
         .solve(
             std::iter::once((end, chain, root + (target - Position::ORIGIN))),
@@ -1335,6 +1452,11 @@ mod tests {
             "wrist err={}",
             bones[Bone::LeftLowerArm.index()].tail.distance(target)
         );
+        // Verify elbow landed on the anatomical side (-X/+Z plane relative to shoulder) rather than drifting.
+        let shoulder = bones[Bone::LeftUpperArm.index()].head;
+        let elbow = bones[Bone::LeftUpperArm.index()].tail;
+        assert!(elbow.0[0] - shoulder.0[0] < -0.10, "elbow={elbow:?}");
+        assert!(elbow.0[2] - shoulder.0[2] > -0.05, "elbow={elbow:?}");
     }
 
     #[test]
@@ -1423,5 +1545,93 @@ mod tests {
         );
         let moved = bones_mid[Bone::LeftLowerArm.index()].tail.distance(before);
         assert!(moved > 0.05 && moved < reach * 0.9, "moved={moved}");
+    }
+
+    #[test]
+    fn fixed_ankle_and_rotated_knee_hint_moves_knee_without_moving_ankle() {
+        let mut bones = [BoneState::DEFAULT; BONE_COUNT];
+        let mut inputs = [InputSample::default(); BONE_COUNT];
+        let geometry = Bone::ALL.map(|b| Geometry::new(SkeletonProportions::DEFAULT, b));
+
+        // Initial pose has ankle already at target (within < 2 mm), knee pointed straight forward (-Z).
+        inputs[Bone::LeftUpperLeg.index()].rotation =
+            Orientation::from_axis_angle(Vector::X, 45.0_f32.to_radians());
+        inputs[Bone::LeftLowerLeg.index()].rotation =
+            Orientation::from_axis_angle(Vector::X, (-45.0_f32).to_radians());
+        build_all(&mut bones, &geometry, &inputs, Position::ORIGIN);
+        let ankle_target = bones[Bone::LeftLowerLeg.index()].tail;
+        let initial_knee = bones[Bone::LeftUpperLeg.index()].tail;
+        // Swivel knee outward (-X) while keeping ankle_target identical.
+        let knee_target = initial_knee + Vector::new(-0.18, 0.0, 0.0);
+
+        let mut targets = [None; BONE_COUNT];
+        targets[Bone::LeftUpperLeg.index()] = Some(knee_target);
+        targets[Bone::LeftLowerLeg.index()] = Some(ankle_target);
+        solve_targets(
+            &mut bones,
+            &geometry,
+            &mut inputs,
+            &targets,
+            Position::ORIGIN,
+            true,
+            JointConstraintMode::Anatomical,
+        );
+        assert!(
+            bones[Bone::LeftLowerLeg.index()]
+                .tail
+                .distance(ankle_target)
+                < 0.005,
+            "ankle moved off target"
+        );
+        assert!(
+            bones[Bone::LeftUpperLeg.index()].tail.0[0] < initial_knee.0[0] - 0.05,
+            "compatible knee hint was swallowed while ankle was already at target"
+        );
+    }
+
+    #[test]
+    fn multi_frame_straight_arm_sweep_across_anatomical_pole_stays_continuous() {
+        let geometry = Bone::ALL.map(|b| Geometry::new(SkeletonProportions::DEFAULT, b));
+        let mut last_poles = [None; 4];
+        let mut prev_elbow: Option<Position> = None;
+        let pole_axis = Vector::new(-0.7, -0.5, 0.5).normalize_or_zero();
+        // Sweep arm near full extension across the UpperChest anatomical pole ray (-0.7, -0.5, 0.5).
+        let base_dir = pole_axis;
+        let reach = geometry[Bone::LeftUpperArm.index()].length.0
+            + geometry[Bone::LeftLowerArm.index()].length.0
+            - 0.03;
+        for step in -10..=10 {
+            let mut bones = [BoneState::DEFAULT; BONE_COUNT];
+            let mut inputs = [InputSample::default(); BONE_COUNT];
+            build_all(&mut bones, &geometry, &inputs, Position::ORIGIN);
+            let shoulder = bones[Bone::LeftUpperArm.index()].head;
+            let sweep_dir =
+                (base_dir + Vector::new(0.0, step as f32 * 0.025, 0.0)).normalize_or_zero();
+            let target = shoulder + sweep_dir.scale(reach);
+            let mut targets = [None; BONE_COUNT];
+            targets[Bone::LeftLowerArm.index()] = Some(target);
+            super::solve_targets(
+                &mut bones,
+                &geometry,
+                &mut inputs,
+                &targets,
+                Position::ORIGIN,
+                IkState {
+                    constrained: true,
+                    constraint_mode: JointConstraintMode::Anatomical,
+                    last_poles: &mut last_poles,
+                    raw_hand_rotations: [None; 2],
+                },
+            );
+            let elbow = bones[Bone::LeftUpperArm.index()].tail;
+            if let Some(prev) = prev_elbow {
+                assert!(
+                    elbow.distance(prev) < 0.05,
+                    "straight-arm sweep across anatomical pole jumped at step {step}: {}",
+                    elbow.distance(prev)
+                );
+            }
+            prev_elbow = Some(elbow);
+        }
     }
 }
