@@ -1,4 +1,5 @@
 import { batch, cleanup, computed, effect, platform, signal, Text, untracked, View, type ViewRef } from "nsh";
+import { CUSTOM_SOUND_SLOTS, type CustomSoundSlot } from "../../desktop/audio";
 import { LocaleSelect } from "../../components/LocaleSelect";
 import { CHECKLIST_STEPS } from "../../store";
 import { SLIMEVR_FONTS, type SlimeFontId } from "../../themes/fonts";
@@ -542,7 +543,22 @@ const ERROR_TRACKING_ITEMS = [
   "settings-interface-behavior-error_tracking-collects-proportions",
 ] as const;
 
-export function BehaviorSettings(props: SettingsFormProps & { onPreviewResetSound?: () => void }) {
+const SOUND_SLOT_LABELS: Readonly<Record<CustomSoundSlot, string>> = {
+  "full-reset": "settings-interface-sounds-slot-full_reset",
+  "yaw-reset": "settings-interface-sounds-slot-yaw_reset",
+  "mounting-reset": "settings-interface-sounds-slot-mounting_reset",
+  countdown: "settings-interface-sounds-slot-countdown",
+  "tracking-pause": "settings-interface-sounds-slot-tracking_pause",
+  "tracking-play": "settings-interface-sounds-slot-tracking_play",
+  mew: "settings-interface-sounds-slot-mew",
+};
+
+export function BehaviorSettings(
+  props: SettingsFormProps & {
+    onPreviewResetSound?: () => void;
+    onPreviewSoundSlot?: (slot: CustomSoundSlot) => void;
+  },
+) {
   const form = createSettingsForm(props);
   const t = props.store.t;
   const bvhDraft = signal<string | null>(null);
@@ -618,6 +634,69 @@ export function BehaviorSettings(props: SettingsFormProps & { onPreviewResetSoun
           label={t("settings-general-interface-connected_trackers_warning")}
           description={t("settings-general-interface-connected_trackers_warning-description")}
         />
+        <If when={props.settings?.pickAndSetCustomSound}>
+          <SettingsField
+            label={t("settings-interface-sounds-custom_title")}
+            description={t("settings-interface-sounds-custom_description")}
+            below={(
+              <View testID="custom-feedback-sounds-list" class="gap-1.5">
+                <Each of={CUSTOM_SOUND_SLOTS} key={(slot) => slot}>
+                  {(slot) => {
+                    const customName = () => props.settings?.customSounds?.()?.[slot()];
+                    return (
+                      <View class="flex-row flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-muted/40 px-2.5 py-1.5">
+                        <View class="min-w-0 flex-1">
+                          <Text class="text-(length:--type-xs) font-medium text-foreground">
+                            {t(SOUND_SLOT_LABELS[slot()])}
+                          </Text>
+                          <Text style={{ numberOfLines: 1 }} class="truncate text-(length:--type-xs) text-muted-foreground">
+                            {customName() ?? t("settings-interface-sounds-default")}
+                          </Text>
+                        </View>
+                        <View class="flex-row items-center gap-1">
+                          <If when={props.onPreviewSoundSlot}>
+                            <IconButton
+                              testID={`custom-sound-preview-${slot()}`}
+                              size="sm"
+                              icon="play"
+                              accessibilityLabel={t("settings-interface-sounds-preview")}
+                              disabled={form.pending()}
+                              onPress={() => props.onPreviewSoundSlot?.(slot())}
+                            />
+                          </If>
+                          <Button
+                            testID={`custom-sound-pick-${slot()}`}
+                            size="sm"
+                            variant="secondary"
+                            label={t("settings-interface-sounds-choose")}
+                            disabled={form.pending()}
+                            onPress={() => {
+                              const pick = props.settings?.pickAndSetCustomSound;
+                              if (pick) void form.run(() => pick(slot()));
+                            }}
+                          />
+                          <If when={customName() !== undefined && props.settings?.clearCustomSound}>
+                            <Button
+                              testID={`custom-sound-reset-${slot()}`}
+                              size="sm"
+                              variant="ghost"
+                              label={t("settings-interface-sounds-reset")}
+                              disabled={form.pending()}
+                              onPress={() => {
+                                const clear = props.settings?.clearCustomSound;
+                                if (clear) void form.run(() => clear(slot()));
+                              }}
+                            />
+                          </If>
+                        </View>
+                      </View>
+                    );
+                  }}
+                </Each>
+              </View>
+            )}
+          />
+        </If>
       </SettingsGroup>
       <SettingsGroup title={t("settings-interface-behavior-desktop_group")}>
         <SettingSelect

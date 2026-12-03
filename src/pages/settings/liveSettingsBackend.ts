@@ -1,4 +1,5 @@
 import { cleanup, computed, effect, Picker, signal } from "nsh";
+import { CUSTOM_SOUND_SLOTS, type CustomSoundSlot } from "../../desktop/audio";
 import type { Bone, ChecklistStepId, EngineStore, ProfileEpoch, Translate } from "../../store";
 import { SLIMEVR_FONTS, type SlimeFontId } from "../../themes/fonts";
 import {
@@ -72,6 +73,10 @@ export interface NativeSettingsAdapter {
   removeVmcAvatar?(id: string, epoch: number): unknown;
   clearVmcAvatar?(epoch: number): unknown;
   pickVmcAvatarFile?(extensions: readonly [".vrm", ".glb"]): Promise<{ name: string; bytes: Uint8Array } | null>;
+  setCustomSound?(slot: string, fileName: string, bytes: Uint8Array): unknown;
+  clearCustomSound?(slot: string): unknown;
+  pickSoundFile?(): Promise<{ name: string; bytes: Uint8Array } | null>;
+  onCustomSoundChanged?(slot: CustomSoundSlot): void;
   pickDirectory?(title: string): Promise<string | null>;
   selectVrcOscTarget?(targetId: string): unknown;
   getVrcWarnings?(): unknown;
@@ -171,6 +176,20 @@ const VRC_WARNING_LABEL_KEYS: Readonly<Record<string, string>> = {
   trackerModelOk: "vrc_config-tracker_model",
   avatarMeasurementTypeOk: "vrc_config-avatar_measurement_type",
 };
+
+function readCustomSounds(json: unknown): Readonly<Partial<Record<CustomSoundSlot, string>>> {
+  const stored = json !== null && typeof json === "object" ? (json as Record<string, unknown>).customSounds : null;
+  if (!stored || typeof stored !== "object") return {};
+  const map = stored as Record<string, unknown>;
+  const out: Partial<Record<CustomSoundSlot, string>> = {};
+  for (const slot of CUSTOM_SOUND_SLOTS) {
+    const entry = map[slot];
+    if (entry && typeof entry === "object" && typeof (entry as { fileName?: unknown }).fileName === "string") {
+      out[slot] = (entry as { fileName: string }).fileName;
+    }
+  }
+  return out;
+}
 
 function readPreferences(json: unknown): UiPreferences {
   const stored = json !== null && typeof json === "object" ? json as Record<string, unknown> : {};
@@ -304,9 +323,27 @@ async function defaultPickVmcFile(
   return { name: first.name || first.file.name || "avatar.vrm", bytes };
 }
 
+async function defaultPickSoundFile(): Promise<{ name: string; bytes: Uint8Array } | null> {
+  const picked = await Picker.pickFiles({
+    filters: [{ name: "Audio Files", extensions: [".wav", ".ogg", ".mp3", ".flac"] }],
+    multiple: false,
+    maxSize: 5 * 1024 * 1024,
+  });
+  const first = picked[0];
+  if (!first) return null;
+  if (first.status === "tooLarge") {
+    throw new Error("Selected audio file exceeds 5 MB limit.");
+  }
+  if (first.status !== "read" || !first.file) return null;
+  const bytes = new Uint8Array(await first.file.arrayBuffer());
+  return { name: first.name || first.file.name || "sound.wav", bytes };
+}
+
 /** Settings, profile lists and console output are snapshots of the native session. */
 export function createNativeSettingsBackend(adapter: NativeSettingsAdapter): SettingsBackend {
-  const preferences = signal(readPreferences(adapter.getPreferences()));
+  const initialPrefs = adapter.getPreferences();
+  const preferences = signal(readPreferences(initialPrefs));
+  const customSounds = signal(readCustomSounds(initialPrefs));
   const updated = signal<{ epoch: ProfileEpoch | null; snapshot: EngineSettingsSnapshot } | null>(null);
   const rawLogs = signal<readonly LogEntry[]>(adapter.getLogs ? parseLogs(adapter.getLogs()) : []);
   const rawLogFiles = signal<readonly LogFileItem[]>(adapter.listLogFiles ? parseLogFiles(adapter.listLogFiles()) : []);
@@ -588,6 +625,22 @@ export function createNativeSettingsBackend(adapter: NativeSettingsAdapter): Set
       }
       applySnapshot(await adapter.removeVmcAvatar!(id, epoch), epoch);
     }),
+    customSounds: () => customSounds(),
+    pickAndSetCustomSound: adapter.setCustomSound && (async (slot) => {
+      const picked = await (adapter.pickSoundFile ?? defaultPickSoundFile)();
+      if (!picked) return false;
+      const next = await adapter.setCustomSound!(slot, picked.name, picked.bytes);
+      preferences.set(readPreferences(next));
+      customSounds.set(readCustomSounds(next));
+      adapter.onCustomSoundChanged?.(slot);
+      return true;
+    }),
+    clearCustomSound: adapter.clearCustomSound && (async (slot) => {
+      const next = await adapter.clearCustomSound!(slot);
+      preferences.set(readPreferences(next));
+      customSounds.set(readCustomSounds(next));
+      adapter.onCustomSoundChanged?.(slot);
+    }),
     vrcWarnings: adapter.getVrcWarnings ? vrcWarnings : undefined,
     setVrcWarningMuted: adapter.setVrcWarningMuted && (async (id, muted) => {
       const next = await adapter.setVrcWarningMuted!(id, muted);
@@ -686,6 +739,12 @@ export function createNativeSettingsBackend(adapter: NativeSettingsAdapter): Set
         const res = result as { preferences?: unknown; engine?: unknown };
         if (res.preferences !== undefined) {
           preferences.set(readPreferences(res.preferences));
+          customSounds.set(readCustomSounds(res.preferences));
+        }
+        if (scope === "gui" || scope === "all") {
+          for (const slot of CUSTOM_SOUND_SLOTS) {
+            adapter.onCustomSoundChanged?.(slot);
+          }
         }
         if (res.engine !== undefined) {
           applySnapshot(res.engine, adapter.store.profileEpoch());

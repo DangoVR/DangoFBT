@@ -1,3 +1,4 @@
+import type { CustomSoundSlot } from "../../desktop/audio";
 import type { Bone, ChecklistStepId, ProfileEpoch } from "../../store";
 import type { SlimeFontId } from "../../themes/fonts";
 import type { SlimeThemeId } from "../../themes/presets";
@@ -238,6 +239,9 @@ export interface SettingsBackend {
   addVmcAvatar?: (extensions: readonly [".vrm", ".glb"], epoch: ProfileEpoch | null) => Promise<boolean>;
   selectVmcAvatar?: (id: string, epoch: ProfileEpoch | null) => Promise<void>;
   removeVmcAvatar?: (id: string, epoch: ProfileEpoch | null) => Promise<void>;
+  customSounds?: () => Readonly<Partial<Record<CustomSoundSlot, string>>>;
+  pickAndSetCustomSound?: (slot: CustomSoundSlot) => Promise<boolean>;
+  clearCustomSound?: (slot: CustomSoundSlot) => Promise<void>;
   pickBvhDirectory?: () => Promise<string | null>;
   vrcWarnings?: () => readonly VrcWarning[] | null;
   setVrcWarningMuted?: (id: string, muted: boolean) => Promise<void>;

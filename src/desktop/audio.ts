@@ -17,9 +17,30 @@ import type { ResetKind } from "../store";
 
 export type ResetSoundType = "full" | "yaw" | "mounting";
 
+export const CUSTOM_SOUND_SLOTS = [
+  "full-reset",
+  "yaw-reset",
+  "mounting-reset",
+  "countdown",
+  "tracking-pause",
+  "tracking-play",
+  "mew",
+] as const;
+
+export type CustomSoundSlot = (typeof CUSTOM_SOUND_SLOTS)[number];
+
+export type SoundHandle = Pick<Sound, "play" | "dispose">;
+
+export interface SoundApi {
+  available(): Promise<boolean>;
+  load(source: string | Uint8Array): Promise<SoundHandle>;
+}
+
 export interface AudioFeedbackSettings {
   enabled: () => boolean;
   volumePercent: () => number;
+  readCustomSound?: (slot: CustomSoundSlot) => Promise<Uint8Array | null> | Uint8Array | null;
+  soundApi?: SoundApi;
 }
 
 const SOUND_ASSETS = {
@@ -117,35 +138,110 @@ export interface SlimeAudioController {
   playResetEnd(kind: ResetSoundType): void;
   playTrackingPause(paused: boolean): void;
   playTapSetupCue(): void;
+  previewSlot(slot: CustomSoundSlot): void;
+  invalidateSlot(slot: CustomSoundSlot): void;
   dispose(): void;
 }
 
-/** Lazy native `Sound` cache honoring `resetSounds` and `resetVolumePercent`. */
+function slotForAsset(key: SoundAssetKey): CustomSoundSlot | null {
+  switch (key) {
+    case "fullEnd":
+      return "full-reset";
+    case "yawEnd":
+      return "yaw-reset";
+    case "mountEnd":
+      return "mounting-reset";
+    case "fullClick1":
+    case "fullClick2":
+    case "fullClick3":
+    case "mountClick1":
+    case "mountClick2":
+    case "mountClick3":
+      return "countdown";
+    case "trackingPause":
+      return "tracking-pause";
+    case "trackingPlay":
+      return "tracking-play";
+    case "mew":
+      return "mew";
+    case "fullInit":
+    case "mountInit":
+      return null;
+  }
+}
+
+function defaultAssetForSlot(slot: CustomSoundSlot): SoundAssetKey {
+  switch (slot) {
+    case "full-reset":
+      return "fullEnd";
+    case "yaw-reset":
+      return "yawEnd";
+    case "mounting-reset":
+      return "mountEnd";
+    case "countdown":
+      return "fullClick1";
+    case "tracking-pause":
+      return "trackingPause";
+    case "tracking-play":
+      return "trackingPlay";
+    case "mew":
+      return "mew";
+  }
+}
+
+/** Lazy native `Sound` cache honoring `resetSounds`, `resetVolumePercent`, and custom slot overrides. */
 export function createAudioController(settings: AudioFeedbackSettings): SlimeAudioController {
-  const loaded = new Map<string, Sound>();
-  const loading = new Map<string, Promise<Sound | null>>();
+  const soundApi = settings.soundApi ?? Sound;
+  const loaded = new Map<string, SoundHandle>();
+  const loading = new Map<string, Promise<SoundHandle | null>>();
+  const slotGenerations = new Map<string, number>();
+  const customAbsent = new Set<CustomSoundSlot>();
   let availablePromise: Promise<boolean> | null = null;
   let tapIndex = 0;
   let disposed = false;
 
+  const generationOf = (id: string) => slotGenerations.get(id) ?? 0;
+
   async function isAvailable(): Promise<boolean> {
     if (disposed) return false;
-    availablePromise ??= Sound.available().catch(() => false);
+    availablePromise ??= soundApi.available().catch(() => false);
     return availablePromise;
   }
 
-  async function loadCached(id: string, source: string | Uint8Array): Promise<Sound | null> {
+  async function loadCached(
+    id: string,
+    resolveSource: () => Promise<string | Uint8Array> | string | Uint8Array,
+    fallbackSource?: string | Uint8Array,
+  ): Promise<SoundHandle | null> {
     if (disposed) return null;
+    const gen = generationOf(id);
     const existing = loaded.get(id);
     if (existing) return existing;
     const inflight = loading.get(id);
     if (inflight) return inflight;
-    const task = (async () => {
-      if (!(await isAvailable()) || disposed) return null;
+    let task!: Promise<SoundHandle | null>;
+    task = (async () => {
+      if (!(await isAvailable()) || disposed || generationOf(id) !== gen) return null;
       try {
-        const sound = await Sound.load(source);
-        if (disposed) {
-          sound.dispose();
+        let source: string | Uint8Array | null = null;
+        try {
+          source = await resolveSource();
+        } catch {
+          source = null;
+        }
+        if (disposed || generationOf(id) !== gen) return null;
+        const target = source ?? fallbackSource;
+        if (!target) return null;
+        let sound: SoundHandle;
+        try {
+          sound = await soundApi.load(target);
+        } catch {
+          if (!fallbackSource || target === fallbackSource) return null;
+          if (disposed || generationOf(id) !== gen) return null;
+          sound = await soundApi.load(fallbackSource);
+        }
+        if (disposed || generationOf(id) !== gen) {
+          try { sound.dispose(); } catch { /* ignore */ }
           return null;
         }
         loaded.set(id, sound);
@@ -153,31 +249,75 @@ export function createAudioController(settings: AudioFeedbackSettings): SlimeAud
       } catch {
         return null;
       } finally {
-        loading.delete(id);
+        if (loading.get(id) === task) loading.delete(id);
       }
     })();
     loading.set(id, task);
     return task;
   }
 
-  function playSource(id: string, source: string | Uint8Array) {
-    if (disposed || !settings.enabled()) return;
+  function playSource(
+    id: string,
+    resolveSource: () => Promise<string | Uint8Array> | string | Uint8Array,
+    fallbackSource?: string | Uint8Array,
+    ignoreEnabled = false,
+  ) {
+    if (disposed || (!ignoreEnabled && !settings.enabled())) return;
     const volume = perceptualVolume(settings.volumePercent());
     if (volume <= 0) return;
+    const gen = generationOf(id);
     const cached = loaded.get(id);
     if (cached) {
       try { cached.play({ volume }); } catch { /* ignore muted/unavailable audio device */ }
       return;
     }
-    void loadCached(id, source).then((sound) => {
-      if (sound && !disposed && settings.enabled()) {
+    void loadCached(id, resolveSource, fallbackSource).then((sound) => {
+      if (sound && !disposed && generationOf(id) === gen && (ignoreEnabled || settings.enabled())) {
         try { sound.play({ volume: perceptualVolume(settings.volumePercent()) }); } catch { /* ignore */ }
       }
     });
   }
 
-  function playAsset(key: SoundAssetKey) {
-    playSource(key, SOUND_ASSETS[key]);
+  function playAsset(key: SoundAssetKey, ignoreEnabled = false) {
+    const slot = slotForAsset(key);
+    const fallback = SOUND_ASSETS[key];
+    if (!slot || !settings.readCustomSound || customAbsent.has(slot)) {
+      playSource(key, () => fallback, fallback, ignoreEnabled);
+      return;
+    }
+    const cacheId = `slot:${slot}`;
+    if (loaded.has(cacheId)) {
+      playSource(cacheId, () => fallback, fallback, ignoreEnabled);
+      return;
+    }
+    if (disposed || (!ignoreEnabled && !settings.enabled())) return;
+    if (perceptualVolume(settings.volumePercent()) <= 0) return;
+    const slotGen = generationOf(cacheId);
+    void Promise.resolve()
+      .then(() => settings.readCustomSound!(slot))
+      .catch(() => null)
+      .then((customBytes) => {
+        if (disposed || generationOf(cacheId) !== slotGen) return;
+        if (customBytes !== null && customBytes !== undefined) {
+          customAbsent.delete(slot);
+          playSource(cacheId, () => customBytes, fallback, ignoreEnabled);
+        } else {
+          customAbsent.add(slot);
+          playSource(key, () => fallback, fallback, ignoreEnabled);
+        }
+      });
+  }
+
+  function invalidateSlot(slot: CustomSoundSlot) {
+    customAbsent.delete(slot);
+    const cacheId = `slot:${slot}`;
+    slotGenerations.set(cacheId, generationOf(cacheId) + 1);
+    loading.delete(cacheId);
+    const existing = loaded.get(cacheId);
+    if (existing) {
+      loaded.delete(cacheId);
+      try { existing.dispose(); } catch { /* ignore */ }
+    }
   }
 
   return {
@@ -210,10 +350,18 @@ export function createAudioController(settings: AudioFeedbackSettings): SlimeAud
     playTapSetupCue() {
       const idx = tapIndex;
       tapIndex = (tapIndex + 1) % TAP_CHORDS_HZ.length;
-      playSource(`tap:${idx}`, synthesizeXylophoneWav(TAP_CHORDS_HZ[idx]!));
+      const wav = synthesizeXylophoneWav(TAP_CHORDS_HZ[idx]!);
+      playSource(`tap:${idx}`, () => wav);
     },
+    previewSlot(slot) {
+      playAsset(defaultAssetForSlot(slot), true);
+    },
+    invalidateSlot,
     dispose() {
       disposed = true;
+      for (const id of new Set([...loaded.keys(), ...loading.keys()])) {
+        slotGenerations.set(id, generationOf(id) + 1);
+      }
       for (const sound of loaded.values()) {
         try { sound.dispose(); } catch { /* ignore */ }
       }

@@ -1861,6 +1861,17 @@ fn stay_aligned_preset_wire(pose: StayAlignedPreset) -> &'static str {
 
 const MAX_VRM_LIBRARY_ENTRIES: usize = 32;
 static VRM_LIBRARY_LOCK: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
+const MAX_CUSTOM_SOUND_BYTES: usize = 5 * 1024 * 1024;
+const CUSTOM_SOUND_SLOTS: [&str; 7] = [
+    "full-reset",
+    "yaw-reset",
+    "mounting-reset",
+    "countdown",
+    "tracking-pause",
+    "tracking-play",
+    "mew",
+];
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 struct VrmLibraryEntry {
@@ -1875,6 +1886,22 @@ fn is_safe_storage_id(id: &str) -> bool {
         && id
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+}
+
+fn is_valid_slot_sound_filename(slot: &str, name: &str) -> bool {
+    let Some(rest) = name.strip_prefix(slot) else {
+        return false;
+    };
+    let Some((stem, ext)) = rest.rsplit_once('.') else {
+        return false;
+    };
+    if !matches!(ext, "wav" | "ogg" | "flac" | "mp3") {
+        return false;
+    }
+    stem.is_empty()
+        || stem
+            .strip_prefix('-')
+            .is_some_and(|digits| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))
 }
 
 fn vrm_library_dir(config: &ConfigStore) -> PathBuf {
@@ -1904,6 +1931,32 @@ fn save_vrm_library(config: &ConfigStore, entries: &[VrmLibraryEntry]) -> Result
     let tmp = dir.join("index.json.tmp");
     fs::write(&tmp, &json).map_err(|err| err.to_string())?;
     fs::rename(&tmp, &path).map_err(|err| err.to_string())
+}
+
+fn custom_sounds_dir(config: &ConfigStore) -> PathBuf {
+    config.directory().join("sounds")
+}
+
+fn detect_audio_extension(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WAVE" {
+        Some("wav")
+    } else if bytes.starts_with(b"OggS") {
+        Some("ogg")
+    } else if bytes.starts_with(b"fLaC") {
+        Some("flac")
+    } else if bytes.starts_with(b"ID3")
+        || (bytes.len() >= 4
+            && bytes[0] == 0xFF
+            && (bytes[1] & 0xE0) == 0xE0
+            && ((bytes[1] >> 3) & 0x03) != 0b01
+            && ((bytes[1] >> 1) & 0x03) != 0b00
+            && (bytes[2] >> 4) != 0x0F
+            && ((bytes[2] >> 2) & 0x03) != 0x03)
+    {
+        Some("mp3")
+    } else {
+        None
+    }
 }
 
 fn vrm_display_name(vrm_json: &str, saved_name: Option<&str>) -> String {
@@ -3230,6 +3283,133 @@ impl SlimeEngineSession {
         })?;
         self.set_active_vmc_avatar_prefs(None)?;
         Ok(self.get_engine_settings())
+    }
+
+    /// Validates and saves a custom audio file for a feedback sound slot.
+    pub fn set_custom_sound(
+        &mut self,
+        slot: String,
+        file_name: String,
+        bytes: Vec<u8>,
+    ) -> Result<JsonValue, String> {
+        if !CUSTOM_SOUND_SLOTS.contains(&slot.as_str()) {
+            return Err(format!("unknown sound slot: {slot}"));
+        }
+        if bytes.is_empty() {
+            return Err("selected audio file is empty".into());
+        }
+        if bytes.len() > MAX_CUSTOM_SOUND_BYTES {
+            return Err("selected audio file exceeds 5 MB limit".into());
+        }
+        let ext = detect_audio_extension(&bytes).ok_or_else(|| {
+            "unsupported audio format (expected WAV, OGG, FLAC, or MP3)".to_owned()
+        })?;
+        let display = PathBuf::from(file_name.trim())
+            .file_name()
+            .and_then(|n| n.to_str())
+            .filter(|n| !n.is_empty())
+            .unwrap_or(slot.as_str())
+            .to_owned();
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let stored_file = format!("{slot}-{stamp}.{ext}");
+        let dir = custom_sounds_dir(&self.config);
+        fs::create_dir_all(&dir).map_err(|err| err.to_string())?;
+        let tmp_path = dir.join(format!(".{stored_file}.tmp"));
+        let final_path = dir.join(&stored_file);
+        fs::write(&tmp_path, &bytes).map_err(|err| err.to_string())?;
+        if let Err(err) = fs::rename(&tmp_path, &final_path) {
+            let _ = fs::remove_file(&tmp_path);
+            return Err(err.to_string());
+        }
+
+        let prev_file = self
+            .preferences
+            .get("customSounds")
+            .and_then(JsonValue::as_object)
+            .and_then(|map| map.get(&slot))
+            .and_then(|entry| entry.get("storedFile"))
+            .and_then(JsonValue::as_str)
+            .map(str::to_owned);
+
+        let mut sounds = self
+            .preferences
+            .get("customSounds")
+            .and_then(JsonValue::as_object)
+            .cloned()
+            .unwrap_or_default();
+        sounds.insert(
+            slot.clone(),
+            json!({
+                "fileName": display,
+                "storedFile": stored_file,
+            }),
+        );
+        let result = self.set_preference("customSounds".into(), JsonValue::Object(sounds));
+        if result.is_err() {
+            let _ = fs::remove_file(&final_path);
+            return result;
+        }
+        if let Some(prev) = prev_file
+            && prev != stored_file
+            && is_valid_slot_sound_filename(&slot, &prev)
+        {
+            let _ = fs::remove_file(dir.join(prev));
+        }
+        result
+    }
+
+    /// Removes any custom audio override for a feedback sound slot.
+    pub fn clear_custom_sound(&mut self, slot: String) -> Result<JsonValue, String> {
+        if !CUSTOM_SOUND_SLOTS.contains(&slot.as_str()) {
+            return Err(format!("unknown sound slot: {slot}"));
+        }
+        let mut sounds = self
+            .preferences
+            .get("customSounds")
+            .and_then(JsonValue::as_object)
+            .cloned()
+            .unwrap_or_default();
+        let prev_file = sounds.remove(&slot).and_then(|prev| {
+            prev.get("storedFile")
+                .and_then(JsonValue::as_str)
+                .map(str::to_owned)
+        });
+        let result = self.set_preference("customSounds".into(), JsonValue::Object(sounds));
+        if result.is_ok()
+            && let Some(stored_file) = prev_file
+            && is_valid_slot_sound_filename(&slot, &stored_file)
+        {
+            let _ = fs::remove_file(custom_sounds_dir(&self.config).join(stored_file));
+        }
+        result
+    }
+
+    /// Reads the stored custom audio bytes for a feedback sound slot, or returns `null`.
+    pub fn read_custom_sound(&self, slot: String) -> Result<Option<Vec<u8>>, String> {
+        if !CUSTOM_SOUND_SLOTS.contains(&slot.as_str()) {
+            return Err(format!("unknown sound slot: {slot}"));
+        }
+        let Some(stored_file) = self
+            .preferences
+            .get("customSounds")
+            .and_then(JsonValue::as_object)
+            .and_then(|map| map.get(&slot))
+            .and_then(|entry| entry.get("storedFile"))
+            .and_then(JsonValue::as_str)
+        else {
+            return Ok(None);
+        };
+        if !is_valid_slot_sound_filename(&slot, stored_file) {
+            return Ok(None);
+        }
+        match fs::read(custom_sounds_dir(&self.config).join(stored_file)) {
+            Ok(bytes) => Ok(Some(bytes)),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(err) => Err(err.to_string()),
+        }
     }
 
     /// Evaluates VRChat IK configuration warnings on supported desktop platforms, or returns null.
@@ -5815,6 +5995,56 @@ mod tests {
         let after_rm_active = session.remove_vmc_avatar(first_id, cur_epoch).unwrap();
         assert_eq!(after_rm_active["vmcAvatars"].as_array().unwrap().len(), 0);
         assert_eq!(after_rm_active["vmcAvatar"], JsonValue::Null);
+
+        // Custom feedback sound save / read / clear + ADTS AAC & cross-slot filename guard
+        let fake_wav = b"RIFF\x24\x00\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00\x44\xAC\x00\x00\x88\x58\x01\x00\x02\x00\x10\x00data\x00\x00\x00\x00";
+        let prefs_with_sound = session
+            .set_custom_sound("full-reset".into(), "chime.wav".into(), fake_wav.to_vec())
+            .unwrap();
+        assert_eq!(
+            prefs_with_sound["customSounds"]["full-reset"]["fileName"],
+            json!("chime.wav")
+        );
+        assert_eq!(
+            session.read_custom_sound("full-reset".into()).unwrap(),
+            Some(fake_wav.to_vec())
+        );
+        let prefs_cleared = session.clear_custom_sound("full-reset".into()).unwrap();
+        assert!(prefs_cleared["customSounds"].get("full-reset").is_none());
+        assert_eq!(
+            session.read_custom_sound("full-reset".into()).unwrap(),
+            None
+        );
+        assert!(
+            session
+                .set_custom_sound("../evil".into(), "x.wav".into(), fake_wav.to_vec())
+                .is_err()
+        );
+        assert!(
+            session
+                .set_custom_sound("full-reset".into(), "bad.txt".into(), b"not-audio".to_vec())
+                .is_err()
+        );
+        // ADTS AAC sync header has layer=0b00 and must be rejected as non-MP3.
+        assert!(
+            session
+                .set_custom_sound(
+                    "full-reset".into(),
+                    "fake.mp3".into(),
+                    vec![0xFF, 0xF1, 0x50, 0x80]
+                )
+                .is_err()
+        );
+        // Strict slot filename helper rejects Windows drive-relative / cross-slot paths.
+        assert!(!is_valid_slot_sound_filename(
+            "full-reset",
+            "C:full-reset.wav"
+        ));
+        assert!(!is_valid_slot_sound_filename("full-reset", "yaw-reset.wav"));
+        assert!(is_valid_slot_sound_filename(
+            "full-reset",
+            "full-reset-12345.wav"
+        ));
 
         // User height & bone proportions
         let props = session.set_user_height(1.80, cur_epoch).unwrap();

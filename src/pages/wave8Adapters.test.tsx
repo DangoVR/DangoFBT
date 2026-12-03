@@ -1,5 +1,5 @@
 import { expect, test } from "nsh/test";
-import { perceptualVolume, resetSoundTypeOf, synthesizeXylophoneWav } from "../desktop/audio";
+import { createAudioController, perceptualVolume, resetSoundTypeOf, synthesizeXylophoneWav, type SoundHandle } from "../desktop/audio";
 import { countConnectedTrackers, formatNshShortcut } from "../desktop/trayAndLifecycle";
 import type { EngineStore, TrackerKeyId, TrackerSummary } from "../store";
 import { createLiveProportionsAdapter, parseImportedProportions, resolveProportionUpdate } from "./calibration/liveProportions";
@@ -445,4 +445,186 @@ test("liveSettingsBackend hydrates startWithSteamVr, guards errors on sync, pers
   expect(calls).toContain("syncSteamVr:false");
   expect(backend.values?.()?.startWithSteamVr).toBe(false);
   expect(backend.values?.()?.closeWithSteamVr).toBe(false);
+});
+
+test("liveSettingsBackend manages multi-VRM avatar library and custom feedback sound overrides", async () => {
+  const store = mockStore();
+  let avatars = [{ id: "vrm-1", name: "Existing.vrm", active: true }];
+  let customSounds: Record<string, { fileName: string }> = {};
+  let engineState: Record<string, unknown> = {
+    values: { vmcEnabled: true },
+    profiles: { settings: ["default"], user: ["default"] },
+    mutedChecklist: [],
+    vmcAvatar: "Existing.vrm",
+    vmcAvatars: avatars,
+  };
+  const calls: string[] = [];
+
+  const backend = createNativeSettingsBackend({
+    store,
+    getPreferences: () => ({ customSounds }),
+    setPreference: (key, value) => ({ [key]: value, customSounds }),
+    getEngineSettings: () => engineState,
+    setEngineSetting: () => engineState,
+    createProfile: () => engineState,
+    deleteProfile: () => engineState,
+    setChecklistMuted: () => engineState,
+    serialStart: () => ({ ports: [], selection: null, openedPort: null, lines: [] }),
+    serialPoll: () => ({ ports: [], selection: null, openedPort: null, lines: [] }),
+    serialSendCommand: () => {},
+    serialStop: () => {},
+    openConfigDirectory: () => {},
+    readRawConfig: () => "{}",
+    pickVmcAvatarFile: async () => ({ name: "Second.vrm", bytes: new Uint8Array([9, 8, 7]) }),
+    addVmcAvatarGlb: (name, bytes, epoch) => {
+      calls.push(`add-vrm:${name}:${bytes.length}:${epoch}`);
+      avatars = [...avatars.map((a) => ({ ...a, active: false })), { id: "vrm-2", name, active: true }];
+      engineState = { ...engineState, vmcAvatar: name, vmcAvatars: avatars };
+      return engineState;
+    },
+    selectVmcAvatar: (id, epoch) => {
+      calls.push(`sel-vrm:${id}:${epoch}`);
+      avatars = avatars.map((a) => ({ ...a, active: a.id === id }));
+      const selected = avatars.find((a) => a.active);
+      engineState = { ...engineState, vmcAvatar: selected?.name ?? null, vmcAvatars: avatars };
+      return engineState;
+    },
+    removeVmcAvatar: (id, epoch) => {
+      calls.push(`rm-vrm:${id}:${epoch}`);
+      avatars = avatars.filter((a) => a.id !== id);
+      engineState = { ...engineState, vmcAvatar: avatars.find((a) => a.active)?.name ?? null, vmcAvatars: avatars };
+      return engineState;
+    },
+    pickSoundFile: async () => ({ name: "chime.wav", bytes: new Uint8Array([0x52, 0x49, 0x46, 0x46]) }),
+    setCustomSound: (slot, name, bytes) => {
+      calls.push(`set-snd:${slot}:${name}:${bytes.length}`);
+      customSounds = { ...customSounds, [slot]: { fileName: name } };
+      return { customSounds };
+    },
+    clearCustomSound: (slot) => {
+      calls.push(`clr-snd:${slot}`);
+      const next = { ...customSounds };
+      delete next[slot];
+      customSounds = next;
+      return { customSounds };
+    },
+    onCustomSoundChanged: (slot) => {
+      calls.push(`changed-snd:${slot}`);
+    },
+    resetSettings: () => {
+      customSounds = {};
+      return { preferences: { customSounds }, engine: engineState };
+    },
+  });
+
+  expect(backend.vmcAvatars?.()).toHaveLength(1);
+  expect(await backend.addVmcAvatar!([".vrm", ".glb"], 3)).toBe(true);
+  expect(backend.vmcAvatar?.()).toBe("Second.vrm");
+  expect(backend.vmcAvatars?.()).toHaveLength(2);
+
+  await backend.selectVmcAvatar!("vrm-1", 3);
+  expect(backend.vmcAvatar?.()).toBe("Existing.vrm");
+  await expect(backend.selectVmcAvatar!("vrm-2", 999)).rejects.toThrow("The active profile changed.");
+
+  await backend.removeVmcAvatar!("vrm-2", 3);
+  expect(backend.vmcAvatars?.()).toHaveLength(1);
+
+  expect(await backend.pickAndSetCustomSound!("full-reset")).toBe(true);
+  expect(backend.customSounds?.()?.["full-reset"]).toBe("chime.wav");
+  expect(calls).toContain("changed-snd:full-reset");
+
+  await backend.resetSettings!("gui");
+  expect(backend.customSounds?.()?.["full-reset"]).toBeUndefined();
+  expect(calls.filter((c) => c === "changed-snd:full-reset")).toHaveLength(2);
+
+  expect(await backend.pickAndSetCustomSound!("full-reset")).toBe(true);
+  await backend.clearCustomSound!("full-reset");
+  expect(backend.customSounds?.()?.["full-reset"]).toBeUndefined();
+  expect(calls.filter((c) => c === "changed-snd:full-reset")).toHaveLength(4);
+});
+
+test("audio invalidateSlot disposes stale load, readCustomSound errors fall back, and default countdown clicks stay distinct", async () => {
+  function deferred<T>() {
+    let resolve!: (value: T) => void;
+    const promise = new Promise<T>((res) => {
+      resolve = res;
+    });
+    return { promise, resolve };
+  }
+
+  const firstLoadDeferred = deferred<SoundHandle>();
+  const firstLoadStarted = deferred<void>();
+  let stalePlayed = 0;
+  let staleDisposed = 0;
+  let fallbackPlayed = 0;
+  let throwRead = false;
+  let nullRead = false;
+  const loadedSources: (string | Uint8Array)[] = [];
+  const defaultPlays: string[] = [];
+
+  const controller = createAudioController({
+    enabled: () => true,
+    volumePercent: () => 80,
+    readCustomSound: () => {
+      if (throwRead) throw new Error("disk read failure");
+      if (nullRead) return null;
+      return new Uint8Array([1, 2, 3, 4]);
+    },
+    soundApi: {
+      available: async () => true,
+      load: (source) => {
+        loadedSources.push(source);
+        if (loadedSources.length === 1) {
+          firstLoadStarted.resolve();
+          return firstLoadDeferred.promise;
+        }
+        if (source instanceof Uint8Array) {
+          return Promise.reject(new Error("corrupt custom wav"));
+        }
+        return Promise.resolve({
+          play: () => {
+            fallbackPlayed += 1;
+            defaultPlays.push(source);
+          },
+          dispose: () => {},
+        });
+      },
+    },
+  });
+
+  controller.previewSlot("full-reset");
+  await firstLoadStarted.promise;
+
+  // Invalidate while first Sound.load is still pending; stale handle must be disposed and never played.
+  controller.invalidateSlot("full-reset");
+  firstLoadDeferred.resolve({
+    play: () => { stalePlayed += 1; },
+    dispose: () => { staleDisposed += 1; },
+  });
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  expect(staleDisposed).toBe(1);
+  expect(stalePlayed).toBe(0);
+
+  // Subsequent preview sees custom bytes fail decode and falls back to built-in asset path.
+  controller.previewSlot("full-reset");
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  expect(fallbackPlayed).toBe(1);
+
+  // readCustomSound throwing must also fall back to the built-in asset rather than staying silent.
+  controller.invalidateSlot("yaw-reset");
+  throwRead = true;
+  controller.previewSlot("yaw-reset");
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  expect(fallbackPlayed).toBe(2);
+
+  // When countdown has no custom override, each click loads & plays its own asset rather than collapsing.
+  throwRead = false;
+  nullRead = true;
+  controller.playResetTick("full", 1);
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  controller.playResetTick("full", 2);
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  expect(fallbackPlayed).toBe(4);
+  expect(new Set(defaultPlays.slice(-2)).size).toBe(2);
+  controller.dispose();
 });

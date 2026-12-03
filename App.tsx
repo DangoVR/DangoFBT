@@ -338,6 +338,9 @@ export function App(props: AppProps) {
         selectVmcAvatar: (id, epoch) => nativeHandle.session.selectVmcAvatar(id, epoch),
         removeVmcAvatar: (id, epoch) => nativeHandle.session.removeVmcAvatar(id, epoch),
         clearVmcAvatar: (epoch) => nativeHandle.session.clearVmcAvatar(epoch),
+        setCustomSound: (slot, fileName, bytes) => nativeHandle.session.setCustomSound(slot, fileName, bytes),
+        clearCustomSound: (slot) => nativeHandle.session.clearCustomSound(slot),
+        onCustomSoundChanged: (slot) => audioRef?.invalidateSlot(slot),
         pickDirectory: (title) => nativeHandle.session.pickDirectory(title),
         selectVrcOscTarget: (targetId) => nativeHandle.session.selectVrcOscTarget(targetId),
         getVrcWarnings: () => nativeHandle.session.getVrcWarnings(),
@@ -393,6 +396,13 @@ export function App(props: AppProps) {
   const audio = props.audio ?? createAudioController({
     enabled: () => settings?.values?.()?.resetSounds === true,
     volumePercent: () => settings?.values?.()?.resetVolumePercent ?? 100,
+    readCustomSound: nativeHandle
+      ? async (slot) => {
+          const raw = nativeHandle.session.readCustomSound(slot);
+          if (!raw) return null;
+          return raw instanceof Uint8Array ? raw : new Uint8Array(raw as ArrayLike<number>);
+        }
+      : undefined,
   });
   audioRef = audio;
 
@@ -1154,6 +1164,7 @@ export function App(props: AppProps) {
           settings={settings}
           buildInfo={parseBuildInfo(SlimeEngineSession.buildInfo())}
           onPreviewResetSound={() => audio.playResetEnd("full")}
+          onPreviewSoundSlot={(slot) => audio.previewSlot(slot)}
           stayAlignedSlot={() => (
             <StayAlignedPage
               store={store}
