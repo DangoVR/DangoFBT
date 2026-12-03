@@ -1,9 +1,10 @@
 import { cleanup, computed, effect, List, signal, Text, View } from "nsh";
+import { formatLocalTimestamp, type DateFormatPreference } from "../../lib/dateFormat";
 import { APP_NAME, APP_VERSION } from "../../brand";
 import { Badge, Button, Card, Dialog, Input, RichLocalizedText, Select, Tabs } from "../../ui";
 import { OfficialConfigImportCard } from "./OfficialConfigImportCard";
 import { createAction, createSettingsForm, SettingSwitch, SettingsError, SettingsField, SettingsGroup, type SettingsFormProps } from "./SettingsControls";
-import { LOG_LEVELS, type LogEntry, type LogFileItem, type LogLevel, type LogOrigin } from "./settingsBackend";
+import { LOG_LEVELS, type LogEntry, type LogFileItem, type LogLevel, type LogOrigin, type SettingsBackend } from "./settingsBackend";
 
 export { SerialSettings } from "./UtilitiesSettings";
 
@@ -27,27 +28,15 @@ function pad3(n: number): string {
 
 /**
  * Formats an explicit-timezone UTC/offset timestamp (ISO-8601 `...Z` or `YYYY-MM-DD HH:MM:SS...+0000`)
- * into local time `YYYY-MM-DD HH:mm:ss.SSS` (or `YYYY-MM-DD HH:mm:ss` when `includeMs` is false).
- * Timezone-less or unparseable timestamps are returned unchanged.
+ * into local time using the configured date format. Timezone-less or unparseable timestamps are returned unchanged.
  */
-export function formatLocalLogTimestamp(raw: string, includeMs = true): string {
-  const trimmed = raw.trim();
-  if (!trimmed) return "";
-  const match = /^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}:\d{2})(?:\.(\d+))?(Z|[+-]\d{2}:?\d{2})$/i.exec(trimmed);
-  if (!match) return raw;
-  const datePart = match[1]!;
-  const timePart = match[2]!;
-  const frac = match[3] ? `.${match[3].slice(0, 3).padEnd(3, "0")}` : "";
-  const tzRaw = match[4]!;
-  const tz = tzRaw.toUpperCase() === "Z"
-    ? "Z"
-    : tzRaw.length === 5
-      ? `${tzRaw.slice(0, 3)}:${tzRaw.slice(3)}`
-      : tzRaw;
-  const parsed = new Date(`${datePart}T${timePart}${frac}${tz}`);
-  if (Number.isNaN(parsed.getTime())) return raw;
-  const base = `${parsed.getFullYear()}-${pad2(parsed.getMonth() + 1)}-${pad2(parsed.getDate())} ${pad2(parsed.getHours())}:${pad2(parsed.getMinutes())}:${pad2(parsed.getSeconds())}`;
-  return includeMs && match[3] !== undefined ? `${base}.${pad3(parsed.getMilliseconds())}` : base;
+export function formatLocalLogTimestamp(
+  raw: string,
+  includeMs = true,
+  dateFormat: DateFormatPreference = "YYYY-MM-DD",
+  locale = "en",
+): string {
+  return formatLocalTimestamp(raw, dateFormat, locale, includeMs);
 }
 
 export interface AppBuildInfo {
@@ -57,7 +46,7 @@ export interface AppBuildInfo {
   readonly buildTime: string;
 }
 
-export function AboutSettings(props: { store: SettingsFormProps["store"]; buildInfo?: AppBuildInfo }) {
+export function AboutSettings(props: { store: SettingsFormProps["store"]; settings?: SettingsBackend; buildInfo?: AppBuildInfo }) {
   const t = props.store.t;
   const info = () => props.buildInfo ?? {
     name: APP_NAME,
@@ -67,7 +56,8 @@ export function AboutSettings(props: { store: SettingsFormProps["store"]; buildI
   };
   const formattedBuildTime = computed(() => {
     const raw = info().buildTime;
-    return raw ? formatLocalLogTimestamp(raw, false) : "—";
+    const fmt = props.settings?.values?.()?.dateFormat ?? "auto";
+    return raw ? formatLocalLogTimestamp(raw, false, fmt, props.store.locale()) : "—";
   });
 
   return (
@@ -337,7 +327,9 @@ export function LogsSettings(props: SettingsFormProps) {
               <View class="gap-1 border-b border-border py-2">
                 <View class="flex-row flex-wrap items-center gap-2">
                   <Badge label={t(`settings-logs-level-${entry().level}`)} status={entry().level === "error" ? "error" : entry().level === "warn" ? "warning" : undefined} />
-                  <Text class="font-mono text-(length:--type-xs) text-muted-foreground">{formatLocalLogTimestamp(entry().timestamp)}</Text>
+                  <Text class="font-mono text-(length:--type-xs) text-muted-foreground">
+                    {formatLocalLogTimestamp(entry().timestamp, true, props.settings?.values?.()?.dateFormat ?? "auto", props.store.locale())}
+                  </Text>
                   <Text class="text-(length:--type-xs) font-medium text-muted-foreground">
                     {entry().origin && entry().origin !== "slimevr_server"
                       ? t(`settings-logs-source-${entry().origin}`)

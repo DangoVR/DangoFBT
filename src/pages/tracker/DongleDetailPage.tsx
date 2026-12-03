@@ -1,5 +1,6 @@
 import { computed, Scroll, signal, Text, View } from "nsh";
 import { TrackerStatusBadge } from "../../components";
+import { formatCalendarDate, type DateFormatPreference } from "../../lib/dateFormat";
 import { trackerRoute, type AppRouter, type EngineStore, type Stop, type TrackerKey, type Translate } from "../../store";
 import { Badge, Button, Card, CardDescription, CardTitle, Input } from "../../ui";
 import { detailAction, DetailMetric, measurement, observeDetail, percentage, trackerDisplayName, type DetailWindow, type DiagnosticSlot, type DiagnosticSlotProps } from "./detailState";
@@ -45,6 +46,7 @@ export interface DongleDetailPageProps<T> {
   router: AppRouter;
   source?: DongleDetailSource<T>;
   charts: DiagnosticSlot<T>;
+  dateFormat?: () => DateFormatPreference | undefined;
 }
 
 const NO_TRACKERS: readonly PairedTracker[] = [];
@@ -53,7 +55,7 @@ const NO_TRACKERS: readonly PairedTracker[] = [];
 export function DongleDetailPage<T>(props: DongleDetailPageProps<T>) {
   return (
     <Each of={[props.id]}>
-      {(id) => <DongleDetails id={id()} store={props.store} router={props.router} source={props.source} charts={props.charts} />}
+      {(id) => <DongleDetails id={id()} store={props.store} router={props.router} source={props.source} charts={props.charts} dateFormat={props.dateFormat} />}
     </Each>
   );
 }
@@ -135,7 +137,12 @@ function DongleDetails<T>(props: DongleDetailPageProps<T>) {
                     <DetailMetric label={t("tracker-infos-board_type")} value={details.value()?.board} />
                     <DetailMetric label={t("dongle-infos-hardware_revision")} value={details.value()?.hardwareRevision} />
                     <DetailMetric label={t("dongle-settings-update-title")} value={details.value()?.firmwareVersion} />
-                    <DetailMetric label={t("tracker-settings-build-date")} value={details.value()?.firmwareDate} />
+                    <DetailMetric
+                      label={t("tracker-settings-build-date")}
+                      value={details.value()?.firmwareDate
+                        ? formatCalendarDate(details.value()!.firmwareDate!, props.dateFormat?.() ?? "auto", props.store.locale())
+                        : undefined}
+                    />
                     <DetailMetric label={t("tracker-detail-rssi")} value={measurement(details.value()?.rssiDbm, " dBm")} />
                     <DetailMetric label={t("tracker-infos-packet_loss")} value={percentage(details.value()?.packetLoss, 1)} />
                     <DetailMetric label={t("tracker-infos-packets_lost")} value={details.value()?.packetsLost} />

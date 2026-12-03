@@ -1,5 +1,6 @@
 import { cleanup, computed, effect, Picker, signal } from "nsh";
 import { CUSTOM_SOUND_SLOTS, type CustomSoundSlot } from "../../desktop/audio";
+import { isDateFormatPreference, type DateFormatPreference } from "../../lib/dateFormat";
 import type { Bone, ChecklistStepId, EngineStore, ProfileEpoch, Translate } from "../../store";
 import { SLIMEVR_FONTS, type SlimeFontId } from "../../themes/fonts";
 import {
@@ -104,6 +105,7 @@ export interface NativeSettingsAdapter {
 }
 
 const defaults = {
+  dateFormat: "auto" as DateFormatPreference,
   font: "poppins" as SlimeFontId,
   uiScalePercent: 100,
   minimizeToTray: false,
@@ -196,7 +198,9 @@ function readPreferences(json: unknown): UiPreferences {
   const merged = { ...defaults };
   for (const key of Object.keys(defaults) as (keyof UiPreferences)[]) {
     const value = stored[key];
-    if (key === "font") {
+    if (key === "dateFormat") {
+      if (isDateFormatPreference(value)) merged.dateFormat = value;
+    } else if (key === "font") {
       if (typeof value === "string" && Object.hasOwn(SLIMEVR_FONTS, value)) merged.font = value as SlimeFontId;
     } else if (key === "homeLayout") {
       if (value === "cards" || value === "table") merged.homeLayout = value;

@@ -1,5 +1,6 @@
 import { batch, cleanup, computed, effect, platform, signal, Text, untracked, View, type ViewRef } from "nsh";
 import { CUSTOM_SOUND_SLOTS, type CustomSoundSlot } from "../../desktop/audio";
+import { DATE_FORMATS, formatCalendarParts, type DateFormatPreference } from "../../lib/dateFormat";
 import { LocaleSelect } from "../../components/LocaleSelect";
 import { CHECKLIST_STEPS } from "../../store";
 import { SLIMEVR_FONTS, type SlimeFontId } from "../../themes/fonts";
@@ -529,6 +530,21 @@ export function AppearanceSettings(props: SettingsFormProps) {
           <LocaleSelect store={props.store} disabled={form.pending()}
             onSelect={(locale) => form.set("locale", locale, () => props.store.setLocale(locale))} />
         </SettingsField>
+        <SettingSelect
+          form={form}
+          name="dateFormat"
+          defaultValue="auto"
+          label={t("settings-interface-appearance-date_format")}
+          description={t("settings-interface-appearance-date_format-description")}
+          items={DATE_FORMATS.map((fmt) => ({
+            value: fmt,
+            title: fmt === "auto"
+              ? t("settings-interface-appearance-date_format-auto", {
+                  sample: formatCalendarParts(2026, 12, 3, "auto", props.store.locale()),
+                })
+              : `${fmt} (${formatCalendarParts(2026, 12, 3, fmt, props.store.locale())})`,
+          }))}
+        />
       </SettingsGroup>
       <SettingsError message={form.error()} />
     </View>

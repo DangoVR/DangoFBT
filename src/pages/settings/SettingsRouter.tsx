@@ -1,4 +1,5 @@
 import { Scroll, Text, type JSX } from "nsh";
+import type { CustomSoundSlot } from "../../desktop/audio";
 import { SETTINGS_SECTIONS, type AppRouter, type EngineStore, type SettingsRoute } from "../../store";
 import { AppearanceSettings, BehaviorSettings, ChecklistSettings, HomeSettings, KeybindSettings, ProfilesSettings } from "./AppAndProfilesSettings";
 import { AboutSettings, AdvancedSettings, LogsSettings, type AppBuildInfo } from "./DiagnosticsSettings";
@@ -14,6 +15,7 @@ export interface SettingsRouterProps {
   store: EngineStore;
   settings?: SettingsBackend;
   onPreviewResetSound?: () => void;
+  onPreviewSoundSlot?: (slot: CustomSoundSlot) => void;
   buildInfo?: AppBuildInfo;
   stayAlignedSlot?: () => JSX.Element;
   firmwareToolSlot?: () => JSX.Element;
@@ -29,7 +31,14 @@ function page(section: Section, props: SettingsRouterProps) {
     case "resets": return <ResetsSettings store={props.store} settings={props.settings} />;
     case "profiles": return <ProfilesSettings store={props.store} settings={props.settings} />;
     case "appearance": return <AppearanceSettings store={props.store} settings={props.settings} />;
-    case "behavior": return <BehaviorSettings store={props.store} settings={props.settings} onPreviewResetSound={props.onPreviewResetSound} />;
+    case "behavior": return (
+      <BehaviorSettings
+        store={props.store}
+        settings={props.settings}
+        onPreviewResetSound={props.onPreviewResetSound}
+        onPreviewSoundSlot={props.onPreviewSoundSlot}
+      />
+    );
     case "home": return <HomeSettings store={props.store} settings={props.settings} />;
     case "checklist": return <ChecklistSettings store={props.store} settings={props.settings} />;
     case "keybinds": return <KeybindSettings store={props.store} settings={props.settings} />;
@@ -42,7 +51,7 @@ function page(section: Section, props: SettingsRouterProps) {
     case "advanced": return <AdvancedSettings store={props.store} settings={props.settings} />;
     case "serial": return <SerialSettings store={props.store} settings={props.settings} />;
     case "logs": return <LogsSettings store={props.store} settings={props.settings} />;
-    case "about": return <AboutSettings store={props.store} buildInfo={props.buildInfo} />;
+    case "about": return <AboutSettings store={props.store} settings={props.settings} buildInfo={props.buildInfo} />;
     case "stay-aligned": return props.stayAlignedSlot?.() ?? <Text class="text-muted-foreground">{props.store.t("settings-host-feature_unavailable", { feature: props.store.t("settings-sidebar-stay_aligned") })}</Text>;
     case "firmware-tool": return props.firmwareToolSlot?.() ?? <Text class="text-muted-foreground">{props.store.t("settings-host-feature_unavailable", { feature: props.store.t("settings-sidebar-firmware-tool") })}</Text>;
   }
@@ -74,6 +83,7 @@ export function SettingsRouter(props: SettingsRouterProps) {
         {(selected) => (
           <SettingsContent store={props.store} router={props.router} settings={props.settings}
             onPreviewResetSound={props.onPreviewResetSound}
+            onPreviewSoundSlot={props.onPreviewSoundSlot}
             buildInfo={props.buildInfo}
             stayAlignedSlot={props.stayAlignedSlot} firmwareToolSlot={props.firmwareToolSlot} section={selected()} />
         )}

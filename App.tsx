@@ -1187,6 +1187,7 @@ export function App(props: AppProps) {
           router={router}
           source={trackerDetailSource}
           charts={TrackerDiagnosticScopes}
+          dateFormat={() => settings?.values?.()?.dateFormat}
           imuViewportSlot={() => (
             <If when={windowVisible()}>
               <Viewport3D
@@ -1214,6 +1215,7 @@ export function App(props: AppProps) {
           router={router}
           source={dongleDetailSource}
           charts={DongleDiagnosticScopes}
+          dateFormat={() => settings?.values?.()?.dateFormat}
         />
       );
     }

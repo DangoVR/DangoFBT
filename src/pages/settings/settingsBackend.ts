@@ -1,4 +1,5 @@
 import type { CustomSoundSlot } from "../../desktop/audio";
+import type { DateFormatPreference } from "../../lib/dateFormat";
 import type { Bone, ChecklistStepId, ProfileEpoch } from "../../store";
 import type { SlimeFontId } from "../../themes/fonts";
 import type { SlimeThemeId } from "../../themes/presets";
@@ -47,6 +48,7 @@ export interface SettingValues {
   tapTrackerThreshold: number;
   themeId: SlimeThemeId;
   locale: string;
+  dateFormat: DateFormatPreference;
   font: SlimeFontId;
   uiScalePercent: number;
   minimizeToTray: boolean;

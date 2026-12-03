@@ -1,7 +1,8 @@
 import { computed, Scroll, signal, Text, View, type JSX } from "nsh";
 import { TrackerStatusBadge } from "../../components";
+import { formatCalendarDate, type DateFormatPreference } from "../../lib/dateFormat";
 import { trackerKeyId, type AppRouter, type Bone, type EngineStore, type ProfileEpoch, type Stop, type TrackerKey, type Translate } from "../../store";
-import { AlertDialog, Button, Card, CardDescription, CardTitle, Icon, Input, NumberInput, Select, Switch } from "../../ui";
+import { AlertDialog, Badge, Button, Card, CardDescription, CardTitle, Icon, Input, NumberInput, Select, Switch } from "../../ui";
 import { formatStayAlignedDegrees, formatTrackerVector, warmupBadgeInfo } from "../home/TrackerCard";
 import { boneLabel, detailAction, DetailMetric, hardwareIdentifier, measurement, observeDetail, percentage, trackerDisplayName, type DetailWindow, type DiagnosticSlot, type DiagnosticSlotProps } from "./detailState";
 
@@ -58,6 +59,7 @@ export interface TrackerDetailPageProps<T> {
   charts: DiagnosticSlot<T>;
   imuViewportSlot?: JSX.Element | (() => JSX.Element);
   onManualMounting?: (key: TrackerKey) => void;
+  dateFormat?: () => DateFormatPreference | undefined;
 }
 
 const SIDES = ["Left", "Right"] as const;
@@ -105,6 +107,7 @@ export function TrackerDetailPage<T>(props: TrackerDetailPageProps<T>) {
           trackerKey={props.trackerKey} store={props.store} router={props.router}
           source={props.source} charts={props.charts} imuViewportSlot={props.imuViewportSlot}
           onManualMounting={props.onManualMounting}
+          dateFormat={props.dateFormat}
         />
       )}
     </Each>
@@ -312,7 +315,12 @@ function TrackerDetails<T>(props: TrackerDetailPageProps<T>) {
                           : undefined}
                       />
                       <DetailMetric label={t("tracker-settings-update-title")} value={details.value()?.firmwareVersion} />
-                      <DetailMetric label={t("tracker-settings-build-date")} value={details.value()?.firmwareDate} />
+                      <DetailMetric
+                        label={t("tracker-settings-build-date")}
+                        value={details.value()?.firmwareDate
+                          ? formatCalendarDate(details.value()!.firmwareDate!, props.dateFormat?.() ?? "auto", props.store.locale())
+                          : undefined}
+                      />
                       <DetailMetric label={t("tracker-infos-network_version")} value={details.value()?.protocolVersion} />
                       <DetailMetric label={t("tracker-table-column-battery")} value={percentage(entry().batteryPct)} />
                       <DetailMetric label={t("tracker-detail-voltage")} value={measurement(entry().batteryVolts, " V", 2)} />
