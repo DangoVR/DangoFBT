@@ -8,7 +8,11 @@ use std::fmt;
 pub enum SerialDeviceKind {
     /// ESP programmer or USB-to-UART bridge.
     EspBridge,
-    /// Native nRF USB CDC device whose console depends on the host's line state.
+    /// SlimeNRF USB receiver dongle (`1209:7690`, Gestures `4E76:D2xx`).
+    SlimeNrfReceiver,
+    /// SlimeNRF USB tracker (`1209:7692`).
+    SlimeNrfTracker,
+    /// Generic native nRF USB CDC device (`1915:*`, `239A:*`) whose firmware capabilities are unverified.
     NativeUsbNrf,
     /// Unknown device; do not touch its reset lines.
     Other,
@@ -23,7 +27,9 @@ impl SerialDeviceKind {
             | (0x10c4, 0xea60)
             | (0x0403, 0x6001)
             | (0x303a, _) => Self::EspBridge,
-            (0x1209, 0x7690 | 0x7692) | (0x1915 | 0x239a, _) => Self::NativeUsbNrf,
+            (0x1209, 0x7690) | (0x4e76, 0xd200..=0xd2ff) => Self::SlimeNrfReceiver,
+            (0x1209, 0x7692) => Self::SlimeNrfTracker,
+            (0x1915 | 0x239a, _) => Self::NativeUsbNrf,
             _ => Self::Other,
         }
     }
@@ -32,6 +38,15 @@ impl SerialDeviceKind {
     #[must_use]
     pub const fn should_clear_dtr_rts_on_open(&self) -> bool {
         matches!(self, Self::EspBridge)
+    }
+
+    /// Returns whether the device is a native USB nRF CDC console that expects DTR asserted.
+    #[must_use]
+    pub const fn is_native_usb_nrf(&self) -> bool {
+        matches!(
+            self,
+            Self::SlimeNrfReceiver | Self::SlimeNrfTracker | Self::NativeUsbNrf
+        )
     }
 }
 
@@ -264,13 +279,13 @@ mod tests {
                 ][..],
             ),
             (
+                SerialDeviceKind::SlimeNrfReceiver,
+                &[(0x1209, 0x7690), (0x4e76, 0xd200), (0x4e76, 0xd2ff)][..],
+            ),
+            (SerialDeviceKind::SlimeNrfTracker, &[(0x1209, 0x7692)][..]),
+            (
                 SerialDeviceKind::NativeUsbNrf,
-                &[
-                    (0x1209, 0x7690),
-                    (0x1209, 0x7692),
-                    (0x1915, 0x521f),
-                    (0x239a, 0x8029),
-                ][..],
+                &[(0x1915, 0x521f), (0x239a, 0x8029)][..],
             ),
             (
                 SerialDeviceKind::Other,

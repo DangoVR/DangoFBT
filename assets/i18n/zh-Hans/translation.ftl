@@ -2301,3 +2301,6 @@ tracker-warmup-warming_up-short = 预热中 ({ $mins }分钟)
 tracker-warmup-warming_up-detail = 温度稳定性尚未确认（已运行 { $mins } 分钟）。仅供提示参考，不会阻塞追踪或校准。
 tracker-warmup-stable-short = 温度已稳定
 tracker-warmup-stable-detail = IMU 温度已趋于稳定（变化小于 0.5 °C），仅供提示参考。
+settings-serial-clear_pairing = 清除配对
+settings-serial-clear_pairing-confirm = 清除“{ $tracker }”上的配对信息？
+settings-serial-clear_pairing-loss = 此操作会清除该设备上保存的配对绑定信息，但不会重置其他设置。

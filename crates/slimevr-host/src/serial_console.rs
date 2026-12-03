@@ -148,18 +148,28 @@ fn commands(kind: SerialDeviceKind) -> &'static [(&'static str, &'static str)] {
             ("wifi-scan", "GET WIFISCAN\n"),
             ("factory-reset", "FRST\n"),
         ],
-        SerialDeviceKind::NativeUsbNrf => &[
+        SerialDeviceKind::SlimeNrfReceiver => &[
+            ("get-info", "info\n"),
+            ("reboot", "reboot\n"),
+            ("pair", "pair\n"),
+            ("exit", "exit\n"),
+            ("dfu", "dfu\n"),
+            ("meow", "meow\n"),
+            ("clear-pairing", "clear\n"),
+        ],
+        SerialDeviceKind::SlimeNrfTracker => &[
             ("get-info", "info\n"),
             ("reboot", "reboot\n"),
             ("calibrate", "calibrate\n"),
             ("6-side", "6-side\n"),
             ("pair", "pair\n"),
-            ("exit", "exit\n"),
             ("dfu", "dfu\n"),
             ("meow", "meow\n"),
-            ("factory-reset", "clear\n"),
+            ("clear-pairing", "clear\n"),
         ],
-        SerialDeviceKind::Other => &[("get-info", "info\n"), ("reboot", "reboot\n")],
+        SerialDeviceKind::NativeUsbNrf | SerialDeviceKind::Other => {
+            &[("get-info", "info\n"), ("reboot", "reboot\n")]
+        }
     }
 }
 
@@ -176,6 +186,8 @@ fn describe_port(id: String, usb: Option<(u16, u16, Option<&str>)>) -> SerialPor
         let name = product
             .filter(|value| !value.is_empty())
             .unwrap_or(match kind {
+                SerialDeviceKind::SlimeNrfReceiver => "SlimeNRF Receiver",
+                SerialDeviceKind::SlimeNrfTracker => "SlimeNRF Tracker",
                 SerialDeviceKind::NativeUsbNrf => "Native nRF USB",
                 SerialDeviceKind::EspBridge => "ESP serial bridge",
                 SerialDeviceKind::Other => "USB serial port",
@@ -234,7 +246,7 @@ fn open_lines(kind: SerialDeviceKind, baud: u32) -> Result<OpenLines, &'static s
         Ok(OpenLines::ClearDtrRts)
     } else if baud == 1200 {
         Err("refusing 1200-baud DFU touch on a native or unidentified serial port")
-    } else if kind == SerialDeviceKind::NativeUsbNrf {
+    } else if kind.is_native_usb_nrf() {
         Ok(OpenLines::AssertDtr)
     } else {
         Ok(OpenLines::Preserve)
@@ -1463,18 +1475,45 @@ impl Drop for SerialConsoleManager {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use SerialDeviceKind::{EspBridge, NativeUsbNrf, Other};
+    use SerialDeviceKind::{EspBridge, NativeUsbNrf, Other, SlimeNrfReceiver, SlimeNrfTracker};
 
     #[test]
     fn usb_identity_controls_advertised_commands_and_labels() {
-        let nrf = describe_port("COM5".into(), Some((0x1209, 0x7690, Some("Receiver"))));
-        assert_eq!(nrf.kind, NativeUsbNrf);
-        assert_eq!(nrf.label, "COM5 — Receiver (VID:1209 PID:7690)");
-        assert_eq!((nrf.vid, nrf.pid), (Some(0x1209), Some(0x7690)));
-        assert!(nrf.commands.contains(&"dfu"));
+        let receiver = describe_port("COM5".into(), Some((0x1209, 0x7690, Some("Receiver"))));
+        assert_eq!(receiver.kind, SlimeNrfReceiver);
+        assert_eq!(receiver.label, "COM5 — Receiver (VID:1209 PID:7690)");
+        assert_eq!((receiver.vid, receiver.pid), (Some(0x1209), Some(0x7690)));
+        assert!(receiver.commands.contains(&"dfu"));
+        assert!(receiver.commands.contains(&"exit"));
+        assert!(receiver.commands.contains(&"clear-pairing"));
+        assert!(!receiver.commands.contains(&"calibrate"));
+        assert!(!receiver.commands.contains(&"6-side"));
+
+        let gestures = describe_port("COM8".into(), Some((0x4e76, 0xd201, None)));
+        assert_eq!(gestures.kind, SlimeNrfReceiver);
+        assert_eq!(
+            gestures.label,
+            "COM8 — SlimeNRF Receiver (VID:4E76 PID:D201)"
+        );
+        assert!(gestures.commands.contains(&"pair"));
+        assert!(gestures.commands.contains(&"exit"));
+
+        let tracker = describe_port("COM7".into(), Some((0x1209, 0x7692, None)));
+        assert_eq!(tracker.kind, SlimeNrfTracker);
+        assert_eq!(tracker.label, "COM7 — SlimeNRF Tracker (VID:1209 PID:7692)");
+        assert!(tracker.commands.contains(&"calibrate"));
+        assert!(tracker.commands.contains(&"6-side"));
+        assert!(tracker.commands.contains(&"clear-pairing"));
+        assert!(!tracker.commands.contains(&"exit"));
+
+        let generic_nrf = describe_port("COM9".into(), Some((0x1915, 0x521f, None)));
+        assert_eq!(generic_nrf.kind, NativeUsbNrf);
+        assert_eq!(generic_nrf.commands, ["get-info", "reboot"]);
+
         let esp = describe_port("COM6".into(), Some((0x10c4, 0xea60, None)));
         assert_eq!(esp.kind, EspBridge);
         assert!(esp.commands.contains(&"wifi-scan"));
+        assert!(esp.commands.contains(&"factory-reset"));
         for unknown in [None, Some((0x1209, 0x7691, None))] {
             let port = describe_port("COM1".into(), unknown);
             assert_eq!(port.kind, Other);
@@ -1489,21 +1528,38 @@ mod tests {
             (EspBridge, "reboot", "REBOOT\n"),
             (EspBridge, "factory-reset", "FRST\n"),
             (EspBridge, "wifi-scan", "GET WIFISCAN\n"),
+            (SlimeNrfReceiver, "get-info", "info\n"),
+            (SlimeNrfReceiver, "reboot", "reboot\n"),
+            (SlimeNrfReceiver, "clear-pairing", "clear\n"),
+            (SlimeNrfReceiver, "pair", "pair\n"),
+            (SlimeNrfReceiver, "exit", "exit\n"),
+            (SlimeNrfReceiver, "dfu", "dfu\n"),
+            (SlimeNrfTracker, "get-info", "info\n"),
+            (SlimeNrfTracker, "reboot", "reboot\n"),
+            (SlimeNrfTracker, "clear-pairing", "clear\n"),
+            (SlimeNrfTracker, "calibrate", "calibrate\n"),
+            (SlimeNrfTracker, "6-side", "6-side\n"),
+            (SlimeNrfTracker, "pair", "pair\n"),
+            (SlimeNrfTracker, "dfu", "dfu\n"),
             (NativeUsbNrf, "get-info", "info\n"),
             (NativeUsbNrf, "reboot", "reboot\n"),
-            (NativeUsbNrf, "factory-reset", "clear\n"),
-            (NativeUsbNrf, "calibrate", "calibrate\n"),
-            (NativeUsbNrf, "6-side", "6-side\n"),
-            (NativeUsbNrf, "pair", "pair\n"),
-            (NativeUsbNrf, "exit", "exit\n"),
-            (NativeUsbNrf, "dfu", "dfu\n"),
         ] {
             assert_eq!(encode_command(kind, command).unwrap(), expected);
         }
         for (kind, command) in [
             (Other, "factory-reset"),
+            (Other, "clear-pairing"),
             (EspBridge, "dfu"),
-            (NativeUsbNrf, "wifi-scan"),
+            (EspBridge, "clear-pairing"),
+            (SlimeNrfReceiver, "wifi-scan"),
+            (SlimeNrfReceiver, "calibrate"),
+            (SlimeNrfReceiver, "6-side"),
+            (SlimeNrfReceiver, "factory-reset"),
+            (SlimeNrfTracker, "wifi-scan"),
+            (SlimeNrfTracker, "exit"),
+            (SlimeNrfTracker, "factory-reset"),
+            (NativeUsbNrf, "dfu"),
+            (NativeUsbNrf, "clear-pairing"),
         ] {
             assert!(encode_command(kind, command).is_err());
         }
@@ -1512,11 +1568,12 @@ mod tests {
     #[test]
     fn only_esp_clears_lines_or_allows_1200_baud() {
         assert_eq!(open_lines(EspBridge, 1200), Ok(OpenLines::ClearDtrRts));
-        assert_eq!(open_lines(NativeUsbNrf, 115200), Ok(OpenLines::AssertDtr));
-        assert_eq!(open_lines(Other, 115200), Ok(OpenLines::Preserve));
-        for kind in [Other, NativeUsbNrf] {
+        for kind in [SlimeNrfReceiver, SlimeNrfTracker, NativeUsbNrf] {
+            assert_eq!(open_lines(kind, 115200), Ok(OpenLines::AssertDtr));
             assert!(open_lines(kind, 1200).is_err());
         }
+        assert_eq!(open_lines(Other, 115200), Ok(OpenLines::Preserve));
+        assert!(open_lines(Other, 1200).is_err());
         assert!(open_lines(EspBridge, 0).is_err());
     }
 
@@ -1600,7 +1657,7 @@ mod tests {
             describe_port("B".into(), Some((0x10c4, 0xea60, None))),
         ];
         let snapshot = manager.poll_ports(ports);
-        assert_eq!(snapshot.ports[0].kind, NativeUsbNrf);
+        assert_eq!(snapshot.ports[0].kind, SlimeNrfReceiver);
         assert_eq!(snapshot.ports[1].kind, EspBridge);
         assert!(snapshot.selection.is_none() && snapshot.opened_port.is_none());
         assert!(snapshot.lines.is_empty() && manager.failed.is_empty());

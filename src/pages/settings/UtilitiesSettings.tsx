@@ -20,6 +20,7 @@ import type { SerialCommand, SerialLine, SerialState } from "./settingsBackend";
 const serialLabels: Record<SerialCommand, string> = {
   reboot: "settings-serial-reboot",
   "factory-reset": "settings-serial-factory_reset",
+  "clear-pairing": "settings-serial-clear_pairing",
   calibrate: "settings-serial-calibrate",
   "6-side": "settings-serial-six_side_calibrate",
   pair: "settings-serial-enter_pairing",
@@ -313,6 +314,10 @@ export function SerialSettings(props: SettingsFormProps) {
     const sendRaw = props.settings?.sendSerialRawCommand;
     const cmd = commandDraft().trim();
     if (!port || !sendRaw || cmd.length === 0) return;
+    if (cmd.toLowerCase() === "clear" && port.commands.includes("clear-pairing")) {
+      runCommand("clear-pairing");
+      return;
+    }
     void action.run(async () => {
       await sendRaw(port.id, cmd);
       commandHistory.update((prev) =>
@@ -366,13 +371,21 @@ export function SerialSettings(props: SettingsFormProps) {
     const send = props.settings?.sendSerialCommand;
     if (!port?.commands.includes(kind) || !send) return;
     void action.run(async () => {
-      if (kind === "factory-reset") {
+      if (kind === "factory-reset" || kind === "clear-pairing") {
+        const isClearPairing = kind === "clear-pairing";
         const choice = await AlertDialog.show({
-          title: t("settings-serial-factory_reset-confirm", { tracker: port.label }),
-          description: t("settings-serial-factory_reset-loss"),
+          title: t(
+            isClearPairing ? "settings-serial-clear_pairing-confirm" : "settings-serial-factory_reset-confirm",
+            { tracker: port.label },
+          ),
+          description: t(isClearPairing ? "settings-serial-clear_pairing-loss" : "settings-serial-factory_reset-loss"),
           actions: [
             { id: "cancel", label: t("settings-serial-factory_reset-warning-cancel"), role: "cancel" },
-            { id: "reset", label: t("settings-serial-factory_reset"), role: "destructive" },
+            {
+              id: "reset",
+              label: t(isClearPairing ? "settings-serial-clear_pairing" : "settings-serial-factory_reset"),
+              role: "destructive",
+            },
           ],
         });
         if (choice.action !== "reset") return;
@@ -624,7 +637,7 @@ export function SerialSettings(props: SettingsFormProps) {
                 }
               >
                 <View class="min-w-44 gap-1">
-                  <Each of={(state()?.openedPort?.commands ?? []).filter((c) => c !== "factory-reset")}>
+                  <Each of={(state()?.openedPort?.commands ?? []).filter((c) => c !== "factory-reset" && c !== "clear-pairing")}>
                     {(kind) => (
                       <Button
                         size="sm"
@@ -653,6 +666,21 @@ export function SerialSettings(props: SettingsFormProps) {
                         wifiDialogOpen.set(true);
                       }}
                     />
+                  </If>
+                  <If when={state()?.openedPort?.commands.includes("clear-pairing")}>
+                    <View class="border-t border-border/60 pt-1">
+                      <Button
+                        size="sm"
+                        variant="destructive"
+                        class="w-full justify-start"
+                        label={`${t("settings-serial-clear_pairing")}…`}
+                        disabled={action.pending() || !props.settings?.sendSerialCommand}
+                        onPress={() => {
+                          commandsOpen.set(false);
+                          runCommand("clear-pairing");
+                        }}
+                      />
+                    </View>
                   </If>
                   <If when={state()?.openedPort?.commands.includes("factory-reset")}>
                     <View class="border-t border-border/60 pt-1">

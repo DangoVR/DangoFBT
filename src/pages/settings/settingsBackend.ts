@@ -118,7 +118,7 @@ export interface VrcWarning {
   muted: boolean;
 }
 
-export type SerialCommand = "reboot" | "factory-reset" | "calibrate" | "6-side" | "pair" | "exit" | "dfu" | "get-info" | "wifi-scan" | "meow";
+export type SerialCommand = "reboot" | "factory-reset" | "clear-pairing" | "calibrate" | "6-side" | "pair" | "exit" | "dfu" | "get-info" | "wifi-scan" | "meow";
 export interface SerialPort {
   id: string;
   label: string;

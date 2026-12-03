@@ -2369,3 +2369,6 @@ tracker-warmup-warming_up-short = Warming up ({ $mins }m)
 tracker-warmup-warming_up-detail = Temperature stability not yet confirmed (running for { $mins } min). Informational only; calibration does not wait for this.
 tracker-warmup-stable-short = Temperature stable
 tracker-warmup-stable-detail = IMU temperature has stabilized (< 0.5 °C change). Informational only.
+settings-serial-clear_pairing = Clear Pairing
+settings-serial-clear_pairing-confirm = Clear pairing on { $tracker }?
+settings-serial-clear_pairing-loss = Paired tracker bonds stored on this device will be erased.
