@@ -475,6 +475,11 @@ export function App(props: AppProps) {
           nativeHandle.session.setBoneProportions(updates, resetToDefaults, epoch),
         cancelHeightCalibration: () => nativeHandle.session.cancelHeightCalibration(),
         cancelStepMounting: () => nativeHandle.session.cancelStepMounting(),
+        startAutoBoneRecording: (preserveUserHeight, epoch) =>
+          nativeHandle.session.startAutoboneRecording(preserveUserHeight, epoch),
+        finishAutoBoneRecording: (jobId) => nativeHandle.session.finishAutoboneRecording(jobId),
+        cancelAutoBone: (jobId) => nativeHandle.session.cancelAutobone(jobId),
+        applyAutoBone: (jobId, epoch) => nativeHandle.session.applyAutobone(jobId, epoch),
         exportProportions: (json) => nativeHandle.session.exportProportions(json),
       })
     : undefined;
@@ -864,7 +869,20 @@ export function App(props: AppProps) {
           />
         );
       case "/onboarding/body-proportions/auto":
-        return <BodyProportionsAutoPage store={store} router={router} onBack={handoff.back} onNext={handoff.next} />;
+        return (
+          <BodyProportionsAutoPage
+            store={store}
+            router={router}
+            autobone={proportions?.autobone() ?? null}
+            onStartAutoBone={proportions?.onStartAutoBone}
+            onFinishAutoBone={proportions?.onFinishAutoBone}
+            onCancelAutoBone={proportions?.onCancelAutoBone}
+            onApplyAutoBone={proportions?.onApplyAutoBone}
+            skeletonSlot={() => renderSkeleton("default")}
+            onBack={handoff.back}
+            onNext={handoff.next}
+          />
+        );
       case "/onboarding/body-proportions/manual":
         return (
           <BodyProportionsManualPage

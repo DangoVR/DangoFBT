@@ -12,6 +12,17 @@ export {
   parseImportedProportions,
   parseUserProportionsSnapshot,
   resolveProportionUpdate,
+  type AutoBoneAvailability,
+  type AutoBoneBoneEstimate,
+  type AutoBoneBoneSupport,
+  type AutoBoneFailure,
+  type AutoBonePhase,
+  type AutoBoneProcessingProgress,
+  type AutoBoneReadiness,
+  type AutoBoneRecordingProgress,
+  type AutoBoneRecordingSubPhase,
+  type AutoBoneResult,
+  type AutoBoneState,
   type LiveProportionsHandle,
   type NativeProportionsAdapter,
   type UserProportionsSnapshot,
@@ -21,4 +32,5 @@ export type { BodyProportionsScaledPageProps, HeightCalibrationState } from "./B
 export { BodyProportionsManualPage } from "./BodyProportionsManualPage";
 export type { BodyProportionsManualPageProps, ProportionBone, ProportionGroup, ProportionMeasurement, ProportionsFileOptions, ProportionsUpdate } from "./BodyProportionsManualPage";
 export { BodyProportionsAutoPage } from "./BodyProportionsAutoPage";
+export type { BodyProportionsAutoPageProps } from "./BodyProportionsAutoPage";
 export type { CalibrationPageProps, MountingAvailability } from "./CalibrationLayout";

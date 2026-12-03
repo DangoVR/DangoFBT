@@ -10,6 +10,94 @@ import type {
 import type { HeightCalibrationState } from "./BodyProportionsScaledPage";
 import type { StepMountingState } from "./StepMountingPage";
 
+export type AutoBoneAvailability = "available" | "unavailable";
+export type AutoBonePhase = "idle" | "recording" | "processing" | "ready" | "failed";
+export type AutoBoneRecordingSubPhase = "startNeutral" | "moving" | "endNeutral";
+export type AutoBoneBoneSupport = "dataDriven" | "bandCoupled" | "priorGuided" | "clamped";
+export type AutoBoneFailure =
+  | "WorkerUnavailable"
+  | "MissingTrackers"
+  | "InterruptedByReset"
+  | "InterruptedByPause"
+  | "InterruptedByConfigChange"
+  | "SourceChanged"
+  | "HmdTrackingUnstable"
+  | "InsufficientData"
+  | "InsufficientMovement"
+  | "ContactInconsistent"
+  | "HighResidual"
+  | "FkRegression"
+  | "InfeasibleBounds"
+  | "NumericalFailure"
+  | "Cancelled"
+  | "WorkerFailed";
+
+export interface AutoBoneReadiness {
+  readonly workerAvailable: boolean;
+  readonly hasHeadPosition: boolean;
+  readonly hasHeadRotation: boolean;
+  readonly hasTorso: boolean;
+  readonly hasLegs: boolean;
+  readonly busyOtherCalibration: boolean;
+  readonly paused: boolean;
+  readonly isReady: boolean;
+}
+
+export interface AutoBoneRecordingProgress {
+  readonly subPhase: AutoBoneRecordingSubPhase;
+  readonly elapsedSecs: number;
+  readonly totalSecs: number;
+  readonly progressRatio: number;
+  readonly usableFrames: number;
+  readonly hmdExcursionMetres: number;
+  readonly kneeExcursionDeg: number;
+  readonly canFinishEarly: boolean;
+  readonly preserveUserHeight: boolean;
+}
+
+export interface AutoBoneProcessingProgress {
+  readonly step: number;
+  readonly totalSteps: number;
+  readonly slideRmsMetres: number;
+}
+
+export interface AutoBoneBoneEstimate {
+  readonly bone: ProportionBone;
+  readonly previousMetres: number;
+  readonly estimatedMetres: number;
+  readonly deltaMetres: number;
+  readonly support: AutoBoneBoneSupport;
+}
+
+export interface AutoBoneResult {
+  readonly updatedEyeHeightMetres: number | null;
+  readonly updatedStandingHeightMetres: number | null;
+  readonly heightEstimationFallback: boolean;
+  readonly ankleSlideRmsBeforeMetres: number;
+  readonly ankleSlideRmsAfterMetres: number;
+  readonly ankleSlideP90AfterMetres: number;
+  readonly fkSlideRmsBeforeMetres: number;
+  readonly fkSlideRmsAfterMetres: number;
+  readonly inlierRatioLeft: number;
+  readonly inlierRatioRight: number;
+  readonly usableFrames: number;
+  readonly totalFrames: number;
+  readonly spineBandCount: number;
+  readonly estimates: readonly AutoBoneBoneEstimate[];
+}
+
+export interface AutoBoneState {
+  readonly availability: AutoBoneAvailability;
+  readonly phase: AutoBonePhase;
+  readonly jobId: number | null;
+  readonly epoch: number | null;
+  readonly readiness: AutoBoneReadiness;
+  readonly recording: AutoBoneRecordingProgress | null;
+  readonly processing: AutoBoneProcessingProgress | null;
+  readonly result: AutoBoneResult | null;
+  readonly failure: AutoBoneFailure | null;
+}
+
 export interface UserProportionsSnapshot {
   readonly eyeHeightMetres: number | null;
   readonly standingHeightMetres: number | null;
@@ -17,6 +105,7 @@ export interface UserProportionsSnapshot {
   readonly measurements: readonly ProportionMeasurement[];
   readonly heightCalibration: HeightCalibrationState | null;
   readonly stepMounting: StepMountingState | null;
+  readonly autobone: AutoBoneState | null;
 }
 
 export interface NativeProportionsAdapter {
@@ -28,6 +117,10 @@ export interface NativeProportionsAdapter {
   setBoneProportions(updates: Readonly<Record<string, number>>, resetToDefaults: boolean, epoch: number): unknown;
   cancelHeightCalibration(): unknown;
   cancelStepMounting(): unknown;
+  startAutoBoneRecording?(preserveUserHeight: boolean, epoch: number): unknown;
+  finishAutoBoneRecording?(jobId: number): unknown;
+  cancelAutoBone?(jobId: number): unknown;
+  applyAutoBone?(jobId: number, epoch: number): unknown;
   exportProportions?(json: string): string | Promise<string>;
   pickImportFile?(): Promise<string | null>;
 }
@@ -38,9 +131,14 @@ export interface LiveProportionsHandle {
   measurements: () => readonly ProportionMeasurement[] | null;
   heightCalibration: () => HeightCalibrationState | null;
   stepMounting: () => StepMountingState | null;
+  autobone: () => AutoBoneState | null;
   onApplyHeight: (event: { heightMetres: number; epoch?: ProfileEpoch | null }) => Promise<void>;
   onCancelHeightCalibration: () => Promise<void>;
   onCancelStepMounting: () => Promise<void>;
+  onStartAutoBone: (event: { preserveUserHeight: boolean; epoch: ProfileEpoch | null }) => Promise<void>;
+  onFinishAutoBone: (jobId: number) => Promise<void>;
+  onCancelAutoBone: (jobId: number) => Promise<void>;
+  onApplyAutoBone: (event: { jobId: number; epoch: ProfileEpoch | null }) => Promise<void>;
   onChangeProportions: (event: { update: ProportionsUpdate; epoch: ProfileEpoch | null }) => Promise<void>;
   onResetDefaults: (event: { epoch: ProfileEpoch | null }) => Promise<void>;
   onExport: (options: ProportionsFileOptions) => Promise<void>;
@@ -64,6 +162,148 @@ const VALID_STEP_STATUSES = new Set<StepMountingState["status"]>([
   "None", "WaitingForMovement", "Recording", "NeedMoreMovement", "Processing", "Done", "Canceled",
   "ErrorNoData", "ErrorThresholdExceeded", "ErrorTimeout",
 ]);
+
+const VALID_AUTOBONE_PHASES = new Set<AutoBonePhase>(["idle", "recording", "processing", "ready", "failed"]);
+const VALID_AUTOBONE_SUBPHASES = new Set<AutoBoneRecordingSubPhase>(["startNeutral", "moving", "endNeutral"]);
+const VALID_AUTOBONE_SUPPORTS = new Set<AutoBoneBoneSupport>(["dataDriven", "bandCoupled", "priorGuided", "clamped"]);
+const VALID_AUTOBONE_FAILURES = new Set<AutoBoneFailure>([
+  "WorkerUnavailable",
+  "MissingTrackers",
+  "InterruptedByReset",
+  "InterruptedByPause",
+  "InterruptedByConfigChange",
+  "SourceChanged",
+  "HmdTrackingUnstable",
+  "InsufficientData",
+  "InsufficientMovement",
+  "ContactInconsistent",
+  "HighResidual",
+  "FkRegression",
+  "InfeasibleBounds",
+  "NumericalFailure",
+  "Cancelled",
+  "WorkerFailed",
+]);
+
+function isAutoBoneRunning(state: AutoBoneState | null): boolean {
+  if (!state) return false;
+  return state.phase === "recording" || state.phase === "processing";
+}
+
+function asFiniteNumber(val: unknown): number | null {
+  return typeof val === "number" && Number.isFinite(val) ? val : null;
+}
+
+function parseAutoBoneState(raw: unknown): AutoBoneState | null {
+  if (!raw || typeof raw !== "object") return null;
+  const obj = raw as Record<string, unknown>;
+  const phase = typeof obj.phase === "string" && VALID_AUTOBONE_PHASES.has(obj.phase as AutoBonePhase)
+    ? obj.phase as AutoBonePhase
+    : null;
+  if (!phase) return null;
+  const availability: AutoBoneAvailability = obj.availability === "available" ? "available" : "unavailable";
+  const rObj = obj.readiness && typeof obj.readiness === "object"
+    ? obj.readiness as Record<string, unknown>
+    : {};
+  const readiness: AutoBoneReadiness = {
+    workerAvailable: rObj.workerAvailable === true,
+    hasHeadPosition: rObj.hasHeadPosition === true,
+    hasHeadRotation: rObj.hasHeadRotation === true,
+    hasTorso: rObj.hasTorso === true,
+    hasLegs: rObj.hasLegs === true,
+    busyOtherCalibration: rObj.busyOtherCalibration === true,
+    paused: rObj.paused === true,
+    isReady: rObj.isReady === true,
+  };
+
+  let recording: AutoBoneRecordingProgress | null = null;
+  if (obj.recording && typeof obj.recording === "object") {
+    const rec = obj.recording as Record<string, unknown>;
+    const subPhase = typeof rec.subPhase === "string" && VALID_AUTOBONE_SUBPHASES.has(rec.subPhase as AutoBoneRecordingSubPhase)
+      ? rec.subPhase as AutoBoneRecordingSubPhase
+      : "startNeutral";
+    recording = {
+      subPhase,
+      elapsedSecs: asFiniteNumber(rec.elapsedSecs) ?? 0,
+      totalSecs: asFiniteNumber(rec.totalSecs) ?? 20,
+      progressRatio: asFiniteNumber(rec.progressRatio) ?? 0,
+      usableFrames: asFiniteNumber(rec.usableFrames) ?? 0,
+      hmdExcursionMetres: asFiniteNumber(rec.hmdExcursionMetres) ?? 0,
+      kneeExcursionDeg: asFiniteNumber(rec.kneeExcursionDeg) ?? 0,
+      canFinishEarly: rec.canFinishEarly === true,
+      preserveUserHeight: rec.preserveUserHeight !== false,
+    };
+  }
+
+  let processing: AutoBoneProcessingProgress | null = null;
+  if (obj.processing && typeof obj.processing === "object") {
+    const proc = obj.processing as Record<string, unknown>;
+    processing = {
+      step: asFiniteNumber(proc.step) ?? 0,
+      totalSteps: asFiniteNumber(proc.totalSteps) ?? 25,
+      slideRmsMetres: asFiniteNumber(proc.slideRmsMetres) ?? 0,
+    };
+  }
+
+  let result: AutoBoneResult | null = null;
+  if (obj.result && typeof obj.result === "object") {
+    const res = obj.result as Record<string, unknown>;
+    const estimates: AutoBoneBoneEstimate[] = [];
+    if (Array.isArray(res.estimates)) {
+      for (const item of res.estimates) {
+        if (!item || typeof item !== "object") continue;
+        const est = item as Record<string, unknown>;
+        const previousMetres = asFiniteNumber(est.previousMetres);
+        const estimatedMetres = asFiniteNumber(est.estimatedMetres);
+        const deltaMetres = asFiniteNumber(est.deltaMetres);
+        const support = typeof est.support === "string" && VALID_AUTOBONE_SUPPORTS.has(est.support as AutoBoneBoneSupport)
+          ? est.support as AutoBoneBoneSupport
+          : "priorGuided";
+        if (typeof est.bone === "string" && previousMetres !== null && estimatedMetres !== null && deltaMetres !== null) {
+          estimates.push({
+            bone: est.bone as ProportionBone,
+            previousMetres,
+            estimatedMetres,
+            deltaMetres,
+            support,
+          });
+        }
+      }
+    }
+    result = {
+      updatedEyeHeightMetres: asFiniteNumber(res.updatedEyeHeightMetres),
+      updatedStandingHeightMetres: asFiniteNumber(res.updatedStandingHeightMetres),
+      heightEstimationFallback: res.heightEstimationFallback === true,
+      ankleSlideRmsBeforeMetres: asFiniteNumber(res.ankleSlideRmsBeforeMetres) ?? 0,
+      ankleSlideRmsAfterMetres: asFiniteNumber(res.ankleSlideRmsAfterMetres) ?? 0,
+      ankleSlideP90AfterMetres: asFiniteNumber(res.ankleSlideP90AfterMetres) ?? 0,
+      fkSlideRmsBeforeMetres: asFiniteNumber(res.fkSlideRmsBeforeMetres) ?? 0,
+      fkSlideRmsAfterMetres: asFiniteNumber(res.fkSlideRmsAfterMetres) ?? 0,
+      inlierRatioLeft: asFiniteNumber(res.inlierRatioLeft) ?? 0,
+      inlierRatioRight: asFiniteNumber(res.inlierRatioRight) ?? 0,
+      usableFrames: asFiniteNumber(res.usableFrames) ?? 0,
+      totalFrames: asFiniteNumber(res.totalFrames) ?? 0,
+      spineBandCount: asFiniteNumber(res.spineBandCount) ?? 0,
+      estimates,
+    };
+  }
+
+  const failure = typeof obj.failure === "string" && VALID_AUTOBONE_FAILURES.has(obj.failure as AutoBoneFailure)
+    ? obj.failure as AutoBoneFailure
+    : null;
+
+  return {
+    availability,
+    phase,
+    jobId: asFiniteNumber(obj.jobId),
+    epoch: asFiniteNumber(obj.epoch),
+    readiness,
+    recording,
+    processing,
+    result,
+    failure,
+  };
+}
 
 function isHeightRunning(state: HeightCalibrationState | null): boolean {
   if (!state) return false;
@@ -136,6 +376,8 @@ export function parseUserProportionsSnapshot(raw: unknown): UserProportionsSnaps
     }
   }
 
+  const autobone = parseAutoBoneState(obj.autobone);
+
   return {
     eyeHeightMetres,
     standingHeightMetres,
@@ -143,6 +385,7 @@ export function parseUserProportionsSnapshot(raw: unknown): UserProportionsSnaps
     measurements,
     heightCalibration,
     stepMounting,
+    autobone,
   };
 }
 
@@ -321,6 +564,92 @@ function sameMeasurements(a: readonly ProportionMeasurement[], b: readonly Propo
   return true;
 }
 
+function sameAutoBoneResult(a: AutoBoneResult | null, b: AutoBoneResult | null): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  if (
+    a.updatedEyeHeightMetres !== b.updatedEyeHeightMetres
+    || a.updatedStandingHeightMetres !== b.updatedStandingHeightMetres
+    || a.heightEstimationFallback !== b.heightEstimationFallback
+    || a.ankleSlideRmsBeforeMetres !== b.ankleSlideRmsBeforeMetres
+    || a.ankleSlideRmsAfterMetres !== b.ankleSlideRmsAfterMetres
+    || a.ankleSlideP90AfterMetres !== b.ankleSlideP90AfterMetres
+    || a.fkSlideRmsBeforeMetres !== b.fkSlideRmsBeforeMetres
+    || a.fkSlideRmsAfterMetres !== b.fkSlideRmsAfterMetres
+    || a.inlierRatioLeft !== b.inlierRatioLeft
+    || a.inlierRatioRight !== b.inlierRatioRight
+    || a.usableFrames !== b.usableFrames
+    || a.totalFrames !== b.totalFrames
+    || a.spineBandCount !== b.spineBandCount
+    || a.estimates.length !== b.estimates.length
+  ) {
+    return false;
+  }
+  for (let i = 0; i < a.estimates.length; i++) {
+    const ae = a.estimates[i];
+    const be = b.estimates[i];
+    if (
+      ae.bone !== be.bone
+      || ae.previousMetres !== be.previousMetres
+      || ae.estimatedMetres !== be.estimatedMetres
+      || ae.deltaMetres !== be.deltaMetres
+      || ae.support !== be.support
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function sameAutoBone(a: AutoBoneState | null, b: AutoBoneState | null): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  if (
+    a.availability !== b.availability
+    || a.phase !== b.phase
+    || a.jobId !== b.jobId
+    || a.epoch !== b.epoch
+    || a.failure !== b.failure
+    || a.readiness.workerAvailable !== b.readiness.workerAvailable
+    || a.readiness.hasHeadPosition !== b.readiness.hasHeadPosition
+    || a.readiness.hasHeadRotation !== b.readiness.hasHeadRotation
+    || a.readiness.hasTorso !== b.readiness.hasTorso
+    || a.readiness.hasLegs !== b.readiness.hasLegs
+    || a.readiness.busyOtherCalibration !== b.readiness.busyOtherCalibration
+    || a.readiness.paused !== b.readiness.paused
+    || a.readiness.isReady !== b.readiness.isReady
+  ) {
+    return false;
+  }
+  if ((a.recording === null) !== (b.recording === null)) return false;
+  if (a.recording && b.recording) {
+    if (
+      a.recording.subPhase !== b.recording.subPhase
+      || a.recording.elapsedSecs !== b.recording.elapsedSecs
+      || a.recording.totalSecs !== b.recording.totalSecs
+      || a.recording.progressRatio !== b.recording.progressRatio
+      || a.recording.usableFrames !== b.recording.usableFrames
+      || a.recording.hmdExcursionMetres !== b.recording.hmdExcursionMetres
+      || a.recording.kneeExcursionDeg !== b.recording.kneeExcursionDeg
+      || a.recording.canFinishEarly !== b.recording.canFinishEarly
+      || a.recording.preserveUserHeight !== b.recording.preserveUserHeight
+    ) {
+      return false;
+    }
+  }
+  if ((a.processing === null) !== (b.processing === null)) return false;
+  if (a.processing && b.processing) {
+    if (
+      a.processing.step !== b.processing.step
+      || a.processing.totalSteps !== b.processing.totalSteps
+      || a.processing.slideRmsMetres !== b.processing.slideRmsMetres
+    ) {
+      return false;
+    }
+  }
+  return sameAutoBoneResult(a.result, b.result);
+}
+
 function sameSnapshot(a: UserProportionsSnapshot | null, b: UserProportionsSnapshot | null): boolean {
   if (a === b) return true;
   if (!a || !b) return false;
@@ -329,6 +658,7 @@ function sameSnapshot(a: UserProportionsSnapshot | null, b: UserProportionsSnaps
     && a.customProportions === b.customProportions
     && sameHeightCalibration(a.heightCalibration, b.heightCalibration)
     && sameStepMounting(a.stepMounting, b.stepMounting)
+    && sameAutoBone(a.autobone, b.autobone)
     && sameMeasurements(a.measurements, b.measurements);
 }
 
@@ -378,6 +708,7 @@ export function createLiveProportionsAdapter(adapter: NativeProportionsAdapter):
         adapter.active!()
         || isHeightRunning(current?.heightCalibration ?? null)
         || isStepRunning(current?.stepMounting ?? null)
+        || isAutoBoneRunning(current?.autobone ?? null)
       );
       stopTimer();
       if (!shouldPoll) return;
@@ -398,6 +729,7 @@ export function createLiveProportionsAdapter(adapter: NativeProportionsAdapter):
     measurements: () => snapshot()?.measurements ?? null,
     heightCalibration: () => snapshot()?.heightCalibration ?? null,
     stepMounting: () => snapshot()?.stepMounting ?? null,
+    autobone: () => snapshot()?.autobone ?? null,
 
     async onApplyHeight({ heightMetres, epoch }) {
       const activeEpoch = requireEpoch(epoch !== undefined ? epoch : adapter.store.profileEpoch());
@@ -415,6 +747,34 @@ export function createLiveProportionsAdapter(adapter: NativeProportionsAdapter):
       const epoch = adapter.store.profileEpoch();
       const result = await adapter.cancelStepMounting();
       commitSnapshot(epoch, parseUserProportionsSnapshot(result));
+    },
+
+    async onStartAutoBone({ preserveUserHeight, epoch }) {
+      if (!adapter.startAutoBoneRecording) throw new Error("AutoBone is unavailable in this session.");
+      const activeEpoch = requireEpoch(epoch);
+      const result = await adapter.startAutoBoneRecording(preserveUserHeight, activeEpoch);
+      commitSnapshot(activeEpoch, parseUserProportionsSnapshot(result));
+    },
+
+    async onFinishAutoBone(jobId) {
+      if (!adapter.finishAutoBoneRecording) throw new Error("AutoBone is unavailable in this session.");
+      const epoch = adapter.store.profileEpoch();
+      const result = await adapter.finishAutoBoneRecording(jobId);
+      commitSnapshot(epoch, parseUserProportionsSnapshot(result));
+    },
+
+    async onCancelAutoBone(jobId) {
+      if (!adapter.cancelAutoBone) throw new Error("AutoBone is unavailable in this session.");
+      const epoch = adapter.store.profileEpoch();
+      const result = await adapter.cancelAutoBone(jobId);
+      commitSnapshot(epoch, parseUserProportionsSnapshot(result));
+    },
+
+    async onApplyAutoBone({ jobId, epoch }) {
+      if (!adapter.applyAutoBone) throw new Error("AutoBone is unavailable in this session.");
+      const activeEpoch = requireEpoch(epoch);
+      const result = await adapter.applyAutoBone(jobId, activeEpoch);
+      commitSnapshot(activeEpoch, parseUserProportionsSnapshot(result));
     },
 
     async onChangeProportions({ update, epoch }) {

@@ -15,22 +15,26 @@ use nsh_core::element::{CallCx, Callback, Instance, Stop, blocking, class, modul
 use serde::{Deserialize, Serialize, Serializer};
 use serde_json::{Map, json};
 use slimevr_domain::{
-    ActiveStatus, Bone, Command, CommandReceipt, DongleHardwareMeta, EphemeralOrigin,
-    HardwareTrackerId, Metres, ProfileEpoch, ResetKind, Revision, RoutingOutput,
-    SkeletonProportions, StayAlignedPreset, TrackerHardwareMeta, TrackerIdentity, TrackerKey,
-    TrackerStatus,
+    ActiveStatus, AutoBoneCommand, Bone, Command, CommandReceipt, DongleHardwareMeta,
+    EphemeralOrigin, HardwareTrackerId, JobId, Metres, ProfileEpoch, ResetKind, Revision,
+    RoutingOutput, SkeletonProportions, StayAlignedPreset, TrackerHardwareMeta, TrackerIdentity,
+    TrackerKey, TrackerStatus,
 };
 use slimevr_host::serial_console::{SerialConsoleManager, SerialConsoleSnapshot, SerialPortInfo};
 use slimevr_host::{
-    DiscordActivity, DiscordPresenceClient, DiscoveredOfficialConfig, FirmwareJobSnapshot,
-    FirmwareOtaTarget, FirmwareTargetInfo, FirmwareTargetMethod, FirmwareTransferStage,
-    GamepadPoller, LogLevel, OfficialImportMode, OfficialImportResult, StayAlignedRecordingPhase,
-    TelemetrySample, TelemetryTopic, VrcWarningReport, VrcWarningValue, discover_official_configs,
-    import_official_config_from_path, import_official_config_from_str, install_local_crash_hook,
-    list_log_files, read_log_file_full, read_log_file_tail_since,
+    AutoBonePhase, AutoBoneStatusSnapshot, DiscordActivity, DiscordPresenceClient,
+    DiscoveredOfficialConfig, FirmwareJobSnapshot, FirmwareOtaTarget, FirmwareTargetInfo,
+    FirmwareTargetMethod, FirmwareTransferStage, GamepadPoller, LogLevel, OfficialImportMode,
+    OfficialImportResult, StayAlignedRecordingPhase, TelemetrySample, TelemetryTopic,
+    VrcWarningReport, VrcWarningValue, discover_official_configs, import_official_config_from_path,
+    import_official_config_from_str, install_local_crash_hook, list_log_files, read_log_file_full,
+    read_log_file_tail_since,
 };
 use slimevr_protocol::vmc::{VrmOffsets, glb_json};
-use slimevr_solver::{HeightCalibrationStatus, ResetLifecycle, StepMountingStatus};
+use slimevr_solver::{
+    AutoBoneAvailability, AutoBoneFailure, AutoBoneRecordingSubPhase, AutoBoneResult, BoneSupport,
+    HeightCalibrationStatus, ResetLifecycle, StepMountingStatus,
+};
 use slimevr_state::{
     ChecklistStep, ConfigStore, DongleConfig, DongleSummary, OfficialConfigKind,
     OfficialImportSummary, PersistentSnapshot, ResetFeedbackEvent, ResetFeedbackKind, RoutingCell,
@@ -1425,7 +1429,10 @@ fn run_steamvr_driver_action(action: &str) -> Result<String, String> {
             }
             let mode = set_steamvr_driver_enabled_any(BUNDLED_DRIVER_ID, true, settings)?;
             let _ = set_steamvr_driver_enabled_any(UPSTREAM_DRIVER_ID, false, settings);
-            Ok(format!("Switched to slimevr_rust ({mode})"))
+            Ok(format!(
+                "Switched to {} ({mode})",
+                slimevr_host::brand::BUNDLED_DRIVER_ID
+            ))
         }
         "switch_official" => {
             let mode = set_steamvr_driver_enabled_any(UPSTREAM_DRIVER_ID, true, settings)?;
@@ -1990,6 +1997,172 @@ fn step_mounting_status_str(lifecycle: ResetLifecycle, status: StepMountingStatu
         StepMountingStatus::ErrorThresholdExceeded => "ErrorThresholdExceeded",
         StepMountingStatus::ErrorTimeout => "ErrorTimeout",
     }
+}
+
+fn autobone_availability_str(availability: AutoBoneAvailability) -> &'static str {
+    match availability {
+        AutoBoneAvailability::Available => "available",
+        AutoBoneAvailability::Unavailable => "unavailable",
+    }
+}
+
+fn autobone_phase_str(phase: AutoBonePhase) -> &'static str {
+    match phase {
+        AutoBonePhase::Idle => "idle",
+        AutoBonePhase::Recording => "recording",
+        AutoBonePhase::Processing => "processing",
+        AutoBonePhase::Ready => "ready",
+        AutoBonePhase::Failed => "failed",
+    }
+}
+
+fn autobone_subphase_str(sub_phase: AutoBoneRecordingSubPhase) -> &'static str {
+    match sub_phase {
+        AutoBoneRecordingSubPhase::StartNeutral => "startNeutral",
+        AutoBoneRecordingSubPhase::Moving => "moving",
+        AutoBoneRecordingSubPhase::EndNeutral => "endNeutral",
+    }
+}
+
+fn autobone_support_str(support: BoneSupport) -> &'static str {
+    match support {
+        BoneSupport::DataDriven => "dataDriven",
+        BoneSupport::BandCoupled => "bandCoupled",
+        BoneSupport::PriorGuided => "priorGuided",
+        BoneSupport::Clamped => "clamped",
+    }
+}
+
+fn autobone_failure_str(failure: AutoBoneFailure) -> &'static str {
+    match failure {
+        AutoBoneFailure::WorkerUnavailable => "WorkerUnavailable",
+        AutoBoneFailure::MissingTrackers => "MissingTrackers",
+        AutoBoneFailure::InterruptedByReset => "InterruptedByReset",
+        AutoBoneFailure::InterruptedByPause => "InterruptedByPause",
+        AutoBoneFailure::InterruptedByConfigChange => "InterruptedByConfigChange",
+        AutoBoneFailure::SourceChanged => "SourceChanged",
+        AutoBoneFailure::HmdTrackingUnstable => "HmdTrackingUnstable",
+        AutoBoneFailure::InsufficientData => "InsufficientData",
+        AutoBoneFailure::InsufficientMovement => "InsufficientMovement",
+        AutoBoneFailure::ContactInconsistent => "ContactInconsistent",
+        AutoBoneFailure::HighResidual => "HighResidual",
+        AutoBoneFailure::FkRegression => "FkRegression",
+        AutoBoneFailure::InfeasibleBounds => "InfeasibleBounds",
+        AutoBoneFailure::NumericalFailure => "NumericalFailure",
+        AutoBoneFailure::Cancelled => "Cancelled",
+        AutoBoneFailure::WorkerFailed => "WorkerFailed",
+    }
+}
+
+fn autobone_result_json(res: &AutoBoneResult) -> JsonValue {
+    let estimates: Vec<JsonValue> = res
+        .estimates
+        .iter()
+        .map(|est| {
+            let delta = f64::from(est.estimated_metres) - f64::from(est.previous_metres);
+            wire_object([
+                ("bone", est.bone_key.into()),
+                ("previousMetres", json!(est.previous_metres)),
+                ("estimatedMetres", json!(est.estimated_metres)),
+                ("deltaMetres", json!(delta)),
+                ("support", autobone_support_str(est.support).into()),
+            ])
+        })
+        .collect();
+    wire_object([
+        (
+            "updatedEyeHeightMetres",
+            res.updated_eye_height.map(|v| json!(v)).into(),
+        ),
+        (
+            "updatedStandingHeightMetres",
+            res.updated_eye_height
+                .map(|v| json!(f64::from(v) / EYE_HEIGHT_RATIO))
+                .into(),
+        ),
+        (
+            "heightEstimationFallback",
+            res.height_estimation_fallback.into(),
+        ),
+        (
+            "ankleSlideRmsBeforeMetres",
+            json!(res.ankle_slide_rms_before_m),
+        ),
+        (
+            "ankleSlideRmsAfterMetres",
+            json!(res.ankle_slide_rms_after_m),
+        ),
+        (
+            "ankleSlideP90AfterMetres",
+            json!(res.ankle_slide_p90_after_m),
+        ),
+        ("fkSlideRmsBeforeMetres", json!(res.fk_slide_rms_before_m)),
+        ("fkSlideRmsAfterMetres", json!(res.fk_slide_rms_after_m)),
+        ("inlierRatioLeft", json!(res.inlier_ratio_left)),
+        ("inlierRatioRight", json!(res.inlier_ratio_right)),
+        ("usableFrames", json!(res.usable_frames)),
+        ("totalFrames", json!(res.total_frames)),
+        ("spineBandCount", json!(res.spine_band_count)),
+        ("estimates", JsonValue::Array(estimates)),
+    ])
+}
+
+fn autobone_status_json(ab: &AutoBoneStatusSnapshot) -> JsonValue {
+    let readiness = wire_object([
+        ("workerAvailable", ab.readiness.worker_available.into()),
+        ("hasHeadPosition", ab.readiness.has_head_position.into()),
+        ("hasHeadRotation", ab.readiness.has_head_rotation.into()),
+        ("hasTorso", ab.readiness.has_torso.into()),
+        ("hasLegs", ab.readiness.has_legs.into()),
+        (
+            "busyOtherCalibration",
+            ab.readiness.busy_other_calibration.into(),
+        ),
+        ("paused", ab.readiness.paused.into()),
+        ("isReady", ab.readiness.is_ready().into()),
+    ]);
+    let recording = ab.recording.as_ref().map(|rec| {
+        wire_object([
+            ("subPhase", autobone_subphase_str(rec.sub_phase).into()),
+            ("elapsedSecs", json!(rec.elapsed_secs)),
+            ("totalSecs", json!(rec.total_secs)),
+            ("progressRatio", json!(rec.progress_ratio)),
+            ("usableFrames", json!(rec.usable_frames)),
+            ("hmdExcursionMetres", json!(rec.hmd_excursion_m)),
+            ("kneeExcursionDeg", json!(rec.knee_excursion_deg)),
+            ("canFinishEarly", rec.can_finish_early.into()),
+            ("preserveUserHeight", rec.preserve_user_height.into()),
+        ])
+    });
+    let processing = ab.processing.as_ref().map(|proc_state| {
+        wire_object([
+            ("step", json!(proc_state.step)),
+            ("totalSteps", json!(proc_state.total_steps)),
+            ("slideRmsMetres", json!(proc_state.slide_rms_m)),
+        ])
+    });
+    wire_object([
+        (
+            "availability",
+            autobone_availability_str(ab.availability).into(),
+        ),
+        ("phase", autobone_phase_str(ab.phase).into()),
+        ("jobId", ab.job_id.map(|j| json!(j.0.get())).into()),
+        ("epoch", ab.epoch.map(|e| json!(e.0)).into()),
+        ("readiness", readiness),
+        ("recording", recording.into()),
+        ("processing", processing.into()),
+        (
+            "result",
+            ab.result.as_ref().map(autobone_result_json).into(),
+        ),
+        (
+            "failure",
+            ab.failure
+                .map(|f| JsonValue::from(autobone_failure_str(f)))
+                .into(),
+        ),
+    ])
 }
 
 // SolarXR schema/datatypes/hardware_info.fbs. Code zero is UNKNOWN in all three enums.
@@ -3457,6 +3630,7 @@ impl SlimeEngineSession {
                 step_mounting_status_str(c.step_mounting_lifecycle, c.step_mounting_status).into(),
             )])
         });
+        let autobone = cal.as_ref().map(|c| autobone_status_json(&c.autobone));
         wire_object([
             ("eyeHeightMetres", json!(eye_height)),
             ("standingHeightMetres", json!(standing_height)),
@@ -3464,6 +3638,7 @@ impl SlimeEngineSession {
             ("measurements", JsonValue::Array(measurements)),
             ("heightCalibration", height_cal.into()),
             ("stepMounting", step_mounting.into()),
+            ("autobone", autobone.into()),
             (
                 "mountingAvailable",
                 cal.is_some_and(|c| c.mounting_available).into(),
@@ -3522,6 +3697,49 @@ impl SlimeEngineSession {
     /// Cancels an active Step Mounting calibration session.
     pub fn cancel_step_mounting(&mut self) -> Result<JsonValue, String> {
         self.run_command(Command::CancelStepMounting)?;
+        Ok(self.get_user_proportions())
+    }
+
+    /// Starts an AutoBone recording session at the active profile epoch.
+    pub fn start_autobone_recording(
+        &mut self,
+        preserve_user_height: bool,
+        epoch: u64,
+    ) -> Result<JsonValue, String> {
+        self.run_command(Command::AutoBone(AutoBoneCommand::StartRecording {
+            preserve_user_height,
+            epoch: ProfileEpoch(epoch),
+        }))?;
+        Ok(self.get_user_proportions())
+    }
+
+    /// Finishes movement capture early and begins AutoBone optimization after a neutral hold.
+    pub fn finish_autobone_recording(&mut self, job_id: u64) -> Result<JsonValue, String> {
+        let job = NonZeroU64::new(job_id)
+            .map(JobId)
+            .ok_or_else(|| "invalid autobone job id".to_owned())?;
+        self.run_command(Command::AutoBone(AutoBoneCommand::FinishRecording { job }))?;
+        Ok(self.get_user_proportions())
+    }
+
+    /// Cancels or dismisses an AutoBone recording, worker job, result, or error state.
+    pub fn cancel_autobone(&mut self, job_id: u64) -> Result<JsonValue, String> {
+        let job = NonZeroU64::new(job_id)
+            .map(JobId)
+            .ok_or_else(|| "invalid autobone job id".to_owned())?;
+        self.run_command(Command::AutoBone(AutoBoneCommand::Cancel { job }))?;
+        Ok(self.get_user_proportions())
+    }
+
+    /// Atomically applies ready AutoBone proportion estimates at the active profile epoch.
+    pub fn apply_autobone(&mut self, job_id: u64, epoch: u64) -> Result<JsonValue, String> {
+        let job = NonZeroU64::new(job_id)
+            .map(JobId)
+            .ok_or_else(|| "invalid autobone job id".to_owned())?;
+        self.run_command(Command::AutoBone(AutoBoneCommand::Apply {
+            job,
+            epoch: ProfileEpoch(epoch),
+        }))?;
         Ok(self.get_user_proportions())
     }
 
@@ -5482,9 +5700,164 @@ mod tests {
     #[test]
     fn build_info_exposes_non_empty_metadata() {
         let info = SlimeEngineSession::build_info();
-        assert_eq!(info["name"], "SlimeVR-Rust");
+        assert_eq!(info["name"], env!("SLIMEVR_APP_NAME"));
         assert!(!info["version"].as_str().unwrap_or_default().is_empty());
         assert!(!info["gitSha"].as_str().unwrap_or_default().is_empty());
         assert!(!info["buildTime"].as_str().unwrap_or_default().is_empty());
+    }
+
+    #[test]
+    fn autobone_status_json_serializes_ready_recording_and_failure_states() {
+        use slimevr_host::AutoBoneRecordingProgressSnapshot;
+        use slimevr_solver::{
+            AutoBoneAppliedValues, AutoBoneBoneEstimate, AutoBoneProgress, AutoBoneReadiness,
+        };
+
+        let readiness = AutoBoneReadiness {
+            worker_available: true,
+            has_head_position: true,
+            has_head_rotation: true,
+            has_torso: true,
+            has_legs: true,
+            busy_other_calibration: false,
+            paused: false,
+        };
+        let rec_snap = AutoBoneStatusSnapshot {
+            availability: AutoBoneAvailability::Available,
+            phase: AutoBonePhase::Recording,
+            readiness,
+            job_id: Some(JobId(NonZeroU64::new(7).unwrap())),
+            epoch: Some(ProfileEpoch(3)),
+            recording: Some(AutoBoneRecordingProgressSnapshot {
+                sub_phase: AutoBoneRecordingSubPhase::Moving,
+                elapsed_secs: 8.5,
+                total_secs: 20.0,
+                progress_ratio: 0.425,
+                usable_frames: 400,
+                hmd_excursion_m: 0.24,
+                knee_excursion_deg: 36.0,
+                can_finish_early: true,
+                preserve_user_height: true,
+            }),
+            processing: Some(AutoBoneProgress {
+                step: 10,
+                total_steps: 25,
+                slide_rms_m: 0.015,
+            }),
+            result: None,
+            failure: None,
+        };
+        let rec_json = autobone_status_json(&rec_snap);
+        assert_eq!(rec_json["availability"], "available");
+        assert_eq!(rec_json["phase"], "recording");
+        assert_eq!(rec_json["jobId"], json!(7));
+        assert_eq!(rec_json["epoch"], json!(3));
+        assert_eq!(rec_json["readiness"]["isReady"], json!(true));
+        assert_eq!(rec_json["recording"]["subPhase"], "moving");
+        assert_eq!(rec_json["recording"]["canFinishEarly"], json!(true));
+
+        let base = SkeletonProportions::DEFAULT;
+        let applied = AutoBoneAppliedValues {
+            neck: 0.11,
+            upper_chest: 0.16,
+            lower_chest: 0.14,
+            upper_waist: 0.13,
+            lower_waist: 0.12,
+            hip: 0.15,
+            hips_width: 0.27,
+            upper_leg: 0.42,
+            lower_leg: 0.41,
+        };
+        let mk = |bone_key, previous_metres, estimated_metres, support| AutoBoneBoneEstimate {
+            bone_key,
+            previous_metres,
+            estimated_metres,
+            support,
+        };
+        let ready_snap = AutoBoneStatusSnapshot {
+            availability: AutoBoneAvailability::Available,
+            phase: AutoBonePhase::Ready,
+            readiness,
+            job_id: Some(JobId(NonZeroU64::new(8).unwrap())),
+            epoch: Some(ProfileEpoch(3)),
+            recording: None,
+            processing: None,
+            result: Some(AutoBoneResult {
+                initial_proportions: base,
+                proposed_proportions: applied.apply_to(base),
+                applied_values: applied,
+                updated_eye_height: Some(1.6848),
+                height_estimation_fallback: false,
+                estimates: [
+                    mk("NECK", base.neck, applied.neck, BoneSupport::BandCoupled),
+                    mk(
+                        "UPPER_CHEST",
+                        base.upper_chest,
+                        applied.upper_chest,
+                        BoneSupport::BandCoupled,
+                    ),
+                    mk(
+                        "LOWER_CHEST",
+                        base.lower_chest,
+                        applied.lower_chest,
+                        BoneSupport::BandCoupled,
+                    ),
+                    mk(
+                        "UPPER_WAIST",
+                        base.upper_waist,
+                        applied.upper_waist,
+                        BoneSupport::BandCoupled,
+                    ),
+                    mk(
+                        "LOWER_WAIST",
+                        base.lower_waist,
+                        applied.lower_waist,
+                        BoneSupport::BandCoupled,
+                    ),
+                    mk("HIP", base.hip, applied.hip, BoneSupport::BandCoupled),
+                    mk(
+                        "HIPS_WIDTH",
+                        base.hips_width,
+                        applied.hips_width,
+                        BoneSupport::DataDriven,
+                    ),
+                    mk(
+                        "UPPER_LEG",
+                        base.upper_leg,
+                        applied.upper_leg,
+                        BoneSupport::DataDriven,
+                    ),
+                    mk(
+                        "LOWER_LEG",
+                        base.lower_leg,
+                        applied.lower_leg,
+                        BoneSupport::Clamped,
+                    ),
+                ],
+                ankle_slide_rms_before_m: 0.045,
+                ankle_slide_rms_after_m: 0.011,
+                ankle_slide_p90_after_m: 0.016,
+                fk_slide_rms_before_m: 0.047,
+                fk_slide_rms_after_m: 0.013,
+                inlier_ratio_left: 0.96,
+                inlier_ratio_right: 0.94,
+                usable_frames: 680,
+                total_frames: 710,
+                spine_band_count: 3,
+            }),
+            failure: Some(AutoBoneFailure::InterruptedByReset),
+        };
+        let ready_json = autobone_status_json(&ready_snap);
+        assert_eq!(ready_json["phase"], "ready");
+        assert_eq!(ready_json["failure"], "InterruptedByReset");
+        assert_eq!(
+            ready_json["result"]["estimates"][6]["support"],
+            "dataDriven"
+        );
+        assert_eq!(ready_json["result"]["estimates"][8]["support"], "clamped");
+        let standing = ready_json["result"]["updatedStandingHeightMetres"]
+            .as_f64()
+            .unwrap();
+        assert!((standing - 1.8).abs() < 1e-4);
     }
 }

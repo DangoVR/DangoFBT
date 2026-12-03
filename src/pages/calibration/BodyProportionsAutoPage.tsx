@@ -1,23 +1,555 @@
-import { Text, View } from "nsh";
-import { Badge, Button, Card } from "../../ui";
-import { CalibrationLayout, goBack, type CalibrationPageProps } from "./CalibrationLayout";
+import { computed, Scroll, signal, Text, View, type JSX } from "nsh";
+import { Badge, Button, Card, Icon, Progress, Switch, type Status } from "../../ui";
+import type { ProfileEpoch } from "../../store";
+import { CalibrationError, CalibrationLayout, createCalibrationAction, goBack, goNext, type CalibrationPageProps } from "./CalibrationLayout";
+import type {
+  AutoBoneBoneEstimate,
+  AutoBoneBoneSupport,
+  AutoBoneState,
+} from "./liveProportions";
 
-/** AutoBone is protocol-reserved but unavailable in the Phase 1 server. */
-export function BodyProportionsAutoPage(props: CalibrationPageProps) {
+export interface BodyProportionsAutoPageProps extends CalibrationPageProps {
+  autobone?: AutoBoneState | null;
+  skeletonSlot?: JSX.Element | (() => JSX.Element);
+  onStartAutoBone?: (event: { preserveUserHeight: boolean; epoch: ProfileEpoch | null }) => void | Promise<void>;
+  onFinishAutoBone?: (jobId: number) => void | Promise<void>;
+  onCancelAutoBone?: (jobId: number) => void | Promise<void>;
+  onApplyAutoBone?: (event: { jobId: number; epoch: ProfileEpoch | null }) => void | Promise<void>;
+}
+
+const SUPPORT_STATUS: Readonly<Record<AutoBoneBoneSupport, Status>> = {
+  dataDriven: "ok",
+  bandCoupled: "info",
+  priorGuided: "warning",
+  clamped: "warning",
+};
+
+const fmtCm = (metres: number) => (metres * 100).toFixed(1);
+
+const fmtSignedCm = (metres: number) => {
+  const cm = metres * 100;
+  const rounded = Math.abs(cm) < 0.05 ? 0 : cm;
+  return `${rounded > 0 ? "+" : ""}${rounded.toFixed(1)}`;
+};
+
+function ReadinessBadge(props: { ready: boolean; label: string }) {
   return (
-    <CalibrationLayout title={props.store.t("onboarding-automatic_proportions-title")}>
-      <Card>
-        <Badge class="self-start" label={props.store.t("settings-stay_aligned-unavailable")} status="info" />
-        <Text class="text-foreground">{props.store.t("calibration-autobone-unavailable_desc")}</Text>
-        <Text class="text-muted-foreground">{props.store.t("calibration-autobone-alternative")}</Text>
-        <View class="flex-row flex-wrap gap-2">
-          <Button variant="primary" label={props.store.t("calibration-autobone-scaled")} onPress={() => props.router.navigate("/onboarding/body-proportions/scaled")} />
-          <Button label={props.store.t("onboarding-user_height-manual-proportions")} onPress={() => props.router.navigate("/onboarding/body-proportions/manual")} />
-        </View>
-      </Card>
-      <If when={props.onBack}>
-        <Button class="self-start" icon="arrow-left" label={props.store.t("onboarding-previous_step")} onPress={() => goBack(props, "/onboarding/body-proportions/manual")} />
+    <Badge
+      status={props.ready ? "ok" : "disconnected"}
+      label={props.label}
+    />
+  );
+}
+
+function EstimateRow(props: {
+  estimate: AutoBoneBoneEstimate;
+  t: (key: string, args?: Readonly<Record<string, string | number>>) => string;
+}) {
+  return (
+    <View class="flex-row flex-wrap items-center justify-between gap-2 rounded-lg border border-border/60 bg-background/50 px-3 py-2">
+      <View class="min-w-0 flex-1 gap-0.5">
+        <Text class="text-(length:--type-sm) font-medium text-foreground">
+          {() => props.t(`skeleton_bone-${props.estimate.bone}`)}
+        </Text>
+        <Text class="text-(length:--type-xs) tabular-nums text-muted-foreground">
+          {() => props.t("calibration-autobone-estimate-delta", {
+            prevCm: fmtCm(props.estimate.previousMetres),
+            nextCm: fmtCm(props.estimate.estimatedMetres),
+            deltaCm: fmtSignedCm(props.estimate.deltaMetres),
+          })}
+        </Text>
+      </View>
+      <Badge
+        status={SUPPORT_STATUS[props.estimate.support]}
+        label={props.t(`calibration-autobone-support-${props.estimate.support}`)}
+      />
+    </View>
+  );
+}
+
+/** Local AutoBone recording, optimization, and honest review flow. */
+export function BodyProportionsAutoPage(props: BodyProportionsAutoPageProps) {
+  const preserveUserHeight = signal(true);
+  const appliedFeedback = signal(false);
+  const fullResetPending = signal(false);
+  const action = createCalibrationAction();
+  const t = (key: string, args?: Readonly<Record<string, string | number>>) => props.store.t(key, args);
+
+  const ab = () => props.autobone ?? null;
+  const phase = () => ab()?.phase ?? "idle";
+  const unavailable = () => !props.onStartAutoBone || ab()?.availability === "unavailable";
+  const canStart = () => !unavailable() && (ab()?.readiness.isReady ?? false) && !action.busy();
+
+  const recording = () => ab()?.recording ?? null;
+  const processing = () => ab()?.processing ?? null;
+  const readyResult = () => ab()?.result ?? null;
+  const activeRecording = () => (phase() === "recording" ? recording() : null);
+  const activeResult = () => (phase() === "ready" ? readyResult() : null);
+  const readyEstimates = () => readyResult()?.estimates ?? [];
+  const activeJobId = () => ab()?.jobId ?? null;
+
+  const processingPercent = computed(() => {
+    const proc = processing();
+    if (!proc || proc.totalSteps <= 0) return 0;
+    return Math.min(100, Math.max(0, (100 * proc.step) / proc.totalSteps));
+  });
+
+  function startRecording() {
+    const start = props.onStartAutoBone;
+    if (!start) return;
+    appliedFeedback.set(false);
+    const epoch = props.store.profileEpoch();
+    void action.run(
+      () => start({ preserveUserHeight: preserveUserHeight(), epoch }),
+      t("calibration-autobone-action_error"),
+    );
+  }
+
+  function finishEarly() {
+    const finish = props.onFinishAutoBone;
+    const jobId = activeJobId();
+    if (!finish || jobId === null) return;
+    void action.run(() => finish(jobId), t("calibration-autobone-action_error"));
+  }
+
+  function cancelOrDismiss() {
+    const cancel = props.onCancelAutoBone;
+    const jobId = activeJobId();
+    if (!cancel || jobId === null) return;
+    appliedFeedback.set(false);
+    void action.run(() => cancel(jobId), t("calibration-autobone-action_error"));
+  }
+
+  async function applyResults() {
+    const apply = props.onApplyAutoBone;
+    const jobId = activeJobId();
+    if (!apply || jobId === null) return;
+    const epoch = props.store.profileEpoch();
+    const ok = await action.run(
+      () => apply({ jobId, epoch }),
+      t("calibration-autobone-action_error"),
+    );
+    if (ok) appliedFeedback.set(true);
+  }
+
+  async function runFullReset() {
+    if (fullResetPending()) return;
+    fullResetPending.set(true);
+    try {
+      await props.store.requestReset({ kind: "Full" });
+    } catch (cause) {
+      action.error.set(cause instanceof Error ? cause.message : t("calibration-autobone-action_error"));
+    } finally {
+      fullResetPending.set(false);
+    }
+  }
+
+  const content = (
+    <View testID="body-proportions-auto" class="gap-4">
+      <If when={unavailable()}>
+        <Card>
+          <Badge class="self-start" label={t("settings-stay_aligned-unavailable")} status="info" />
+          <Text class="text-foreground">{t("calibration-autobone-unavailable_desc")}</Text>
+          <Text class="text-muted-foreground">{t("calibration-autobone-alternative")}</Text>
+          <View class="flex-row flex-wrap gap-2">
+            <Button
+              variant="primary"
+              label={t("calibration-autobone-scaled")}
+              onPress={() => props.router.navigate("/onboarding/body-proportions/scaled")}
+            />
+            <Button
+              label={t("onboarding-user_height-manual-proportions")}
+              onPress={() => props.router.navigate("/onboarding/body-proportions/manual")}
+            />
+          </View>
+        </Card>
       </If>
-    </CalibrationLayout>
+
+      <If when={appliedFeedback()}>
+        <Card class="border-success/50 bg-success/10">
+          <View class="flex-row items-center gap-2">
+            <Icon name="check" size={16} tone="success" />
+            <Text class="text-(length:--type-sm) font-medium text-foreground">
+              {t("calibration-autobone-applied")}
+            </Text>
+          </View>
+        </Card>
+      </If>
+
+      <If when={!unavailable() && phase() === "idle"}>
+        <Card>
+          <Text class="text-(length:--type-base) font-semibold text-card-foreground">
+            {t("calibration-autobone-readiness-title")}
+          </Text>
+          <View class="flex-row flex-wrap gap-2">
+            <ReadinessBadge
+              ready={ab()?.readiness.hasHeadPosition ?? false}
+              label={t("calibration-autobone-readiness-head_pos")}
+            />
+            <ReadinessBadge
+              ready={ab()?.readiness.hasHeadRotation ?? false}
+              label={t("calibration-autobone-readiness-head_rot")}
+            />
+            <ReadinessBadge
+              ready={ab()?.readiness.hasTorso ?? false}
+              label={t("calibration-autobone-readiness-torso")}
+            />
+            <ReadinessBadge
+              ready={ab()?.readiness.hasLegs ?? false}
+              label={t("calibration-autobone-readiness-legs")}
+            />
+          </View>
+          <If when={ab()?.readiness.paused}>
+            <Text class="text-(length:--type-xs) text-warning-text">
+              {t("calibration-autobone-readiness-paused")}
+            </Text>
+          </If>
+          <If when={ab()?.readiness.busyOtherCalibration}>
+            <Text class="text-(length:--type-xs) text-warning-text">
+              {t("calibration-autobone-readiness-busy")}
+            </Text>
+          </If>
+          <Text class="text-(length:--type-xs) text-muted-foreground">
+            {() => t(ab()?.readiness.isReady
+              ? "calibration-autobone-readiness-ready"
+              : "calibration-autobone-readiness-not_ready")}
+          </Text>
+        </Card>
+
+        <Card>
+          <Switch
+            testID="autobone-preserve-height"
+            checked={preserveUserHeight()}
+            label={t("calibration-autobone-preserve_height-label")}
+            onChange={({ checked }) => preserveUserHeight.set(checked)}
+          />
+          <Text class="text-(length:--type-xs) text-muted-foreground">
+            {t("calibration-autobone-preserve_height-desc")}
+          </Text>
+        </Card>
+
+        <Card>
+          <Text class="text-(length:--type-base) font-semibold text-card-foreground">
+            {t("calibration-autobone-guide-title")}
+          </Text>
+          <Text class="text-(length:--type-sm) text-foreground">{t("calibration-autobone-guide-step_1")}</Text>
+          <Text class="text-(length:--type-sm) text-foreground">{t("calibration-autobone-guide-step_2")}</Text>
+          <Text class="text-(length:--type-sm) text-foreground">{t("calibration-autobone-guide-step_3")}</Text>
+          <View class="flex-row flex-wrap items-center gap-2 pt-1">
+            <Button
+              testID="autobone-start"
+              variant="primary"
+              disabled={!canStart()}
+              busy={action.busy()}
+              label={t("calibration-autobone-start")}
+              onPress={startRecording}
+            />
+            <Button
+              testID="autobone-full-reset"
+              size="sm"
+              variant="secondary"
+              icon="reset"
+              label={t("reset-full")}
+              busy={fullResetPending()}
+              disabled={fullResetPending()}
+              onPress={() => { void runFullReset(); }}
+            />
+          </View>
+        </Card>
+      </If>
+
+      <If when={activeRecording()}>
+        {(rec) => (
+          <Card>
+            <Text class="text-(length:--type-base) font-semibold text-card-foreground">
+              {t("calibration-autobone-recording-title")}
+            </Text>
+            <Badge
+              status="info"
+              label={t(`calibration-autobone-recording-phase-${rec().subPhase}`)}
+            />
+            <Progress
+              value={Math.min(100, Math.max(0, rec().progressRatio * 100))}
+              accessibilityLabel={t("calibration-autobone-recording-title")}
+            />
+            <View class="flex-row flex-wrap items-center justify-between gap-2">
+              <Text class="text-(length:--type-sm) font-medium tabular-nums text-foreground">
+                {t("calibration-autobone-recording-timer", {
+                  elapsed: rec().elapsedSecs.toFixed(1),
+                  total: rec().totalSecs.toFixed(0),
+                })}
+              </Text>
+              <Text class="text-(length:--type-xs) tabular-nums text-muted-foreground">
+                {t("calibration-autobone-recording-frames", { frames: rec().usableFrames })}
+              </Text>
+            </View>
+            <Text class="text-(length:--type-xs) tabular-nums text-muted-foreground">
+              {t("calibration-autobone-recording-coverage", {
+                hmdCm: fmtCm(rec().hmdExcursionMetres),
+                kneeDeg: rec().kneeExcursionDeg.toFixed(0),
+              })}
+            </Text>
+            <View class="flex-row flex-wrap gap-2 pt-1">
+              <Button
+                testID="autobone-finish"
+                variant="primary"
+                disabled={!rec().canFinishEarly || action.busy()}
+                busy={action.busy()}
+                label={t("calibration-autobone-recording-finish_early")}
+                onPress={finishEarly}
+              />
+              <Button
+                testID="autobone-cancel"
+                variant="secondary"
+                disabled={action.busy()}
+                label={t("step_mounting-cancel")}
+                onPress={cancelOrDismiss}
+              />
+            </View>
+          </Card>
+        )}
+      </If>
+
+      <If when={phase() === "processing"}>
+        <Card>
+          <Text class="text-(length:--type-base) font-semibold text-card-foreground">
+            {t("calibration-autobone-processing-title")}
+          </Text>
+          <Progress
+            value={processingPercent()}
+            accessibilityLabel={t("calibration-autobone-processing-title")}
+          />
+          <Text class="text-(length:--type-sm) tabular-nums text-muted-foreground">
+            {() => {
+              const proc = processing();
+              return proc
+                ? t("calibration-autobone-processing-step", {
+                    step: proc.step,
+                    total: proc.totalSteps,
+                    rmsCm: fmtCm(proc.slideRmsMetres),
+                  })
+                : t("calibration-autobone-processing-title");
+            }}
+          </Text>
+          <Button
+            testID="autobone-cancel"
+            size="sm"
+            variant="secondary"
+            class="self-start"
+            disabled={action.busy()}
+            label={t("step_mounting-cancel")}
+            onPress={cancelOrDismiss}
+          />
+        </Card>
+      </If>
+
+      <If when={activeResult()}>
+        {(res) => (
+          <Card>
+            <Text class="text-(length:--type-base) font-semibold text-card-foreground">
+              {t("calibration-autobone-review-title")}
+            </Text>
+            <Text class="text-(length:--type-xs) text-muted-foreground">
+              {t("calibration-autobone-review-subtitle")}
+            </Text>
+            <View class="gap-2 rounded-lg border border-border bg-background/50 p-3">
+              <View class="flex-row flex-wrap items-center justify-between gap-2">
+                <Text class="text-(length:--type-xs) text-muted-foreground">
+                  {t("calibration-autobone-metric-fk_slide-label")}
+                </Text>
+                <Text class="text-(length:--type-sm) font-semibold tabular-nums text-foreground">
+                  {t("calibration-autobone-metric-fk_slide-value", {
+                    beforeCm: fmtCm(res().fkSlideRmsBeforeMetres),
+                    afterCm: fmtCm(res().fkSlideRmsAfterMetres),
+                  })}
+                </Text>
+              </View>
+              <View class="flex-row flex-wrap items-center justify-between gap-2">
+                <Text class="text-(length:--type-xs) text-muted-foreground">
+                  {t("calibration-autobone-metric-ankle_shift-label")}
+                </Text>
+                <Text class="text-(length:--type-sm) font-semibold tabular-nums text-foreground">
+                  {t("calibration-autobone-metric-ankle_shift-value", {
+                    beforeCm: fmtCm(res().ankleSlideRmsBeforeMetres),
+                    afterCm: fmtCm(res().ankleSlideRmsAfterMetres),
+                    p90Cm: fmtCm(res().ankleSlideP90AfterMetres),
+                  })}
+                </Text>
+              </View>
+              <View class="flex-row flex-wrap items-center justify-between gap-2">
+                <Text class="text-(length:--type-xs) text-muted-foreground">
+                  {t("calibration-autobone-metric-samples-label")}
+                </Text>
+                <Text class="text-(length:--type-xs) tabular-nums text-foreground">
+                  {t("calibration-autobone-metric-samples-value", {
+                    usable: res().usableFrames,
+                    total: res().totalFrames,
+                    bands: res().spineBandCount,
+                  })}
+                </Text>
+              </View>
+            </View>
+
+            <If when={res().updatedStandingHeightMetres !== null}>
+              <Text class="text-(length:--type-xs) font-medium text-foreground">
+                {t("calibration-autobone-height-updated", {
+                  heightCm: fmtCm(res().updatedStandingHeightMetres ?? 0),
+                })}
+              </Text>
+            </If>
+            <If when={res().heightEstimationFallback}>
+              <Text class="text-(length:--type-xs) text-warning-text">
+                {t("calibration-autobone-height-fallback")}
+              </Text>
+            </If>
+
+            <View class="gap-1.5">
+              <Each of={readyEstimates()} key={(est) => est.bone}>
+                {(est) => <EstimateRow estimate={est()} t={t} />}
+              </Each>
+            </View>
+
+            <View class="flex-row flex-wrap gap-2 pt-2">
+              <Button
+                testID="autobone-apply"
+                variant="primary"
+                busy={action.busy()}
+                disabled={action.busy()}
+                label={t("calibration-autobone-apply")}
+                onPress={() => { void applyResults(); }}
+              />
+              <Button
+                testID="autobone-redo"
+                variant="secondary"
+                disabled={!canStart()}
+                label={t("calibration-autobone-redo")}
+                onPress={startRecording}
+              />
+              <Button
+                testID="autobone-discard"
+                variant="ghost"
+                disabled={action.busy()}
+                label={t("calibration-autobone-discard")}
+                onPress={cancelOrDismiss}
+              />
+            </View>
+          </Card>
+        )}
+      </If>
+
+      <If when={phase() === "failed"}>
+        <Card>
+          <Text class="text-(length:--type-base) font-semibold text-card-foreground">
+            {t("calibration-autobone-failure-title")}
+          </Text>
+          <Badge
+            status="error"
+            label={t(`calibration-autobone-failure-${ab()?.failure ?? "WorkerFailed"}`)}
+          />
+          <View class="flex-row flex-wrap gap-2">
+            <ReadinessBadge
+              ready={ab()?.readiness.hasHeadPosition ?? false}
+              label={t("calibration-autobone-readiness-head_pos")}
+            />
+            <ReadinessBadge
+              ready={ab()?.readiness.hasHeadRotation ?? false}
+              label={t("calibration-autobone-readiness-head_rot")}
+            />
+            <ReadinessBadge
+              ready={ab()?.readiness.hasTorso ?? false}
+              label={t("calibration-autobone-readiness-torso")}
+            />
+            <ReadinessBadge
+              ready={ab()?.readiness.hasLegs ?? false}
+              label={t("calibration-autobone-readiness-legs")}
+            />
+          </View>
+          <View class="flex-row flex-wrap gap-2 pt-1">
+            <Button
+              testID="autobone-retry"
+              variant="primary"
+              disabled={!canStart()}
+              busy={action.busy()}
+              label={t("calibration-autobone-retry")}
+              onPress={startRecording}
+            />
+            <Button
+              testID="autobone-dismiss"
+              variant="secondary"
+              disabled={action.busy()}
+              label={t("calibration-autobone-dismiss")}
+              onPress={cancelOrDismiss}
+            />
+          </View>
+        </Card>
+      </If>
+
+      <CalibrationError message={action.error()} />
+
+      <View class="flex-row flex-wrap items-center justify-between gap-2">
+        <View class="flex-row flex-wrap items-center gap-2">
+          <If when={props.onBack}>
+            <Button
+              size="sm"
+              variant="ghost"
+              icon="arrow-left"
+              label={t("onboarding-previous_step")}
+              onPress={() => goBack(props, "/onboarding/body-proportions/manual")}
+            />
+          </If>
+          <Button
+            size="sm"
+            variant="secondary"
+            label={t("onboarding-user_height-manual-proportions")}
+            onPress={() => props.router.navigate("/onboarding/body-proportions/manual")}
+          />
+          <Button
+            size="sm"
+            variant="ghost"
+            label={t("calibration-autobone-scaled")}
+            onPress={() => props.router.navigate("/onboarding/body-proportions/scaled")}
+          />
+        </View>
+        <If when={props.onNext}>
+          <Button
+            size="sm"
+            variant="primary"
+            label={t("onboarding-continue")}
+            onPress={() => goNext(props, "/onboarding/quiz/usage")}
+          />
+        </If>
+      </View>
+    </View>
+  );
+
+  return (
+    <If
+      when={props.skeletonSlot}
+      else={
+        <CalibrationLayout
+          title={t("onboarding-automatic_proportions-title")}
+          description={t("onboarding-automatic_proportions-description")}
+        >
+          {content}
+        </CalibrationLayout>
+      }
+    >
+      <View class="min-h-0 flex-1 flex-col lg:flex-row">
+        <Scroll class="min-h-0 flex-1" contentClass="w-full max-w-3xl self-center gap-5 p-4">
+          <View class="gap-2">
+            <Text role="header" class="text-(length:--type-xl) font-semibold text-foreground">
+              {t("onboarding-automatic_proportions-title")}
+            </Text>
+            <Text class="text-muted-foreground">{t("onboarding-automatic_proportions-description")}</Text>
+          </View>
+          {content}
+        </Scroll>
+        <View class="relative h-64 w-full shrink-0 border-t border-border bg-background lg:h-auto lg:w-80 lg:border-l lg:border-t-0">
+          <View class="min-h-0 flex-1">
+            {typeof props.skeletonSlot === "function" ? props.skeletonSlot() : props.skeletonSlot}
+          </View>
+        </View>
+      </View>
+    </If>
   );
 }
