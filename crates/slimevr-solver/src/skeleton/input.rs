@@ -519,11 +519,22 @@ fn impute_spine(inputs: &mut [InputSample; BONE_COUNT], options: &SkeletonOption
             }
         };
         let forward = ratio(forward_a, forward_b);
-        inputs[bone.index()].rotation = if side_a.is_some() || side_b.is_some() {
+        let blended = if side_a.is_some() || side_b.is_some() {
             let side = ratio(side_a.unwrap_or(forward_a), side_b.unwrap_or(forward_b));
             blend_swing_twist(a, b, Vector::X, forward, side)
         } else {
             a.slerp(b, forward)
+        };
+        inputs[bone.index()].rotation = if active[i] {
+            const MAX_ACTIVE_SPINE_RELAXATION_RAD: f32 = 12.0_f32.to_radians();
+            let measured = rotations[i];
+            let delta = super::kinematics::limit_angle(
+                measured.inverse() * blended,
+                MAX_ACTIVE_SPINE_RELAXATION_RAD,
+            );
+            measured * delta
+        } else {
+            blended
         };
     }
 }
@@ -880,5 +891,35 @@ mod tests {
         );
         assert_eq!(delayed.position, Some(p1));
         assert_eq!(delayed.acceleration, Vector::new(0.0, 2.0, 0.0));
+    }
+
+    #[test]
+    fn active_hip_relaxation_is_capped_when_thighs_swing_sharply() {
+        let mut inputs = [InputSample::default(); BONE_COUNT];
+        let hip_measured = Orientation::IDENTITY;
+        inputs[Bone::UpperChest.index()].rotation = Orientation::IDENTITY;
+        inputs[Bone::UpperChest.index()].rotation_active = true;
+        inputs[Bone::Hip.index()].rotation = hip_measured;
+        inputs[Bone::Hip.index()].rotation_active = true;
+        // Both thighs pitched sharply forward/upward by 90 deg.
+        let thigh_up = Orientation::from_axis_angle(Vector::X, 90.0_f32.to_radians());
+        inputs[Bone::LeftUpperLeg.index()].rotation = thigh_up;
+        inputs[Bone::LeftUpperLeg.index()].rotation_active = true;
+        inputs[Bone::RightUpperLeg.index()].rotation = thigh_up;
+        inputs[Bone::RightUpperLeg.index()].rotation_active = true;
+
+        let options = SkeletonOptions {
+            spine_curvature: 1.0,
+            ..SkeletonOptions::default()
+        };
+        impute_spine(&mut inputs, &options);
+        let drift_deg = inputs[Bone::Hip.index()]
+            .rotation
+            .angle_between(hip_measured)
+            .to_degrees();
+        assert!(
+            drift_deg <= 12.05,
+            "active hip relaxed too far: {drift_deg}"
+        );
     }
 }

@@ -249,6 +249,8 @@ struct SkateContact {
 }
 
 const ANKLE_MULTIPLIER: f32 = 1.25;
+const ANGULAR_VEL_LOCK_THRESHOLD: f32 = 2.2;
+const ANGULAR_VEL_FAST_RELEASE: f32 = 4.5;
 
 #[derive(Debug, Default)]
 pub(super) struct SkatingCorrection([SkateContact; 2]);
@@ -313,8 +315,13 @@ impl SkatingCorrection {
             };
             let threshold = accel_threshold * distance_multiplier * lift * ankle_multiplier;
             let hysteresis = if contact.locked.is_some() { 1.1 } else { 1.0 };
+            let ang_speed = bones[foot_index]
+                .angular_velocity
+                .length()
+                .max(bones[shin.index()].angular_velocity.length());
             let should_lock = position.0[1] - floor <= 0.065 * hysteresis
-                && inputs[foot_index].acceleration.length() <= threshold * hysteresis;
+                && inputs[foot_index].acceleration.length() <= threshold * hysteresis
+                && ang_speed <= ANGULAR_VEL_LOCK_THRESHOLD * hysteresis;
 
             if let Some(locked) = &mut contact.locked {
                 locked.0[1] = position.0[1];
@@ -337,7 +344,15 @@ impl SkatingCorrection {
                 } else {
                     let started = *contact.unlocking_since.get_or_insert(time);
                     contact.locking_since = None;
-                    if elapsed(time, started) > release_warmup {
+                    let fast_release = position.0[1] - floor > 0.09
+                        || inputs[foot_index].acceleration.length() > threshold * 2.5
+                        || ang_speed > ANGULAR_VEL_FAST_RELEASE;
+                    let effective_warmup = if fast_release {
+                        release_warmup * 0.5
+                    } else {
+                        release_warmup
+                    };
+                    if elapsed(time, started) > effective_warmup {
                         contact.locked = None;
                         contact.unlocking_since = None;
                     }
@@ -563,6 +578,37 @@ mod tests {
         inputs[LEGS[0][2].index()].acceleration = Vector::X.scale(5.0);
         skating.apply(&mut targets, &inputs, &pose, frame(130));
         skating.apply(&mut targets, &inputs, &pose, frame(180));
+        assert!(skating.0[0].locked.is_none());
+    }
+
+    #[test]
+    fn skating_blocks_lock_and_speeds_release_under_high_angular_velocity() {
+        let mut skating = SkatingCorrection::default();
+        let inputs = [InputSample::default(); BONE_COUNT];
+        let mut pose = [BoneState::DEFAULT; BONE_COUNT];
+        let [thigh, shin, foot] = LEGS[0];
+        pose[thigh.index()] = BoneState::new(
+            Point::new(0.0, 1.0, 0.0),
+            Point::new(0.0, 0.4, 0.0),
+            Rotation::IDENTITY,
+        );
+        pose[shin.index()].tail = Point::new(0.0, 0.02, 0.0);
+        pose[foot.index()].angular_velocity = Vector::Y.scale(3.0);
+
+        let mut targets = [None; BONE_COUNT];
+        skating.apply(&mut targets, &inputs, &pose, frame(0));
+        skating.apply(&mut targets, &inputs, &pose, frame(140));
+        assert!(skating.0[0].locked.is_none());
+
+        // Stationary foot locks cleanly after warmup, then releases within ~25 ms at > 4.5 rad/s.
+        pose[foot.index()].angular_velocity = Vector::ZERO;
+        skating.apply(&mut targets, &inputs, &pose, frame(200));
+        skating.apply(&mut targets, &inputs, &pose, frame(330));
+        assert!(skating.0[0].locked.is_some());
+
+        pose[foot.index()].angular_velocity = Vector::Y.scale(5.0);
+        skating.apply(&mut targets, &inputs, &pose, frame(340));
+        skating.apply(&mut targets, &inputs, &pose, frame(365));
         assert!(skating.0[0].locked.is_none());
     }
 }
