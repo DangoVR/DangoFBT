@@ -80,6 +80,8 @@ function InlineSerialLogRow(props: {
   palette: AnsiPaletteOptions;
   isLast: boolean;
 }) {
+  const isUserCommand = () => props.row.message.startsWith("> ");
+  const commandBody = () => props.row.message.slice(2);
   const spans = computed(() => parseAnsiSpans(props.row.message));
   const mutedFg = () => token("muted-foreground");
   const fallbackColor = () => levelMessageColor(props.row.level);
@@ -93,22 +95,28 @@ function InlineSerialLogRow(props: {
   return (
     <Text>
       <Text style={{ color: mutedFg() }}>{`${props.row.timeText}  `}</Text>
-      <Text style={{ color: props.row.moduleColor ?? mutedFg() }}>
-        {props.row.moduleColor ? "● " : "○ "}
+      <Text style={{ color: isUserCommand() ? token("primary") : (props.row.moduleColor ?? mutedFg()) }}>
+        {isUserCommand() ? "❯ " : (props.row.moduleColor ? "● " : "○ ")}
       </Text>
-      <Text style={{ color: mutedFg() }}>{`${paddedModule()}  `}</Text>
-      <Each of={spans()}>
-        {(span) => {
-          const style = () => {
-            const resolved = resolveAnsiSpanStyle(span().style, props.palette);
-            if (!resolved.color && fallbackColor()) {
-              return { ...resolved, color: fallbackColor() };
-            }
-            return resolved;
-          };
-          return <Text style={style()}>{span().text}</Text>;
-        }}
-      </Each>
+      <Text style={{ color: isUserCommand() ? token("primary") : mutedFg() }}>
+        {isUserCommand() ? `${"cmd".padEnd(props.moduleWidth, " ")}  ` : `${paddedModule()}  `}
+      </Text>
+      <If when={isUserCommand()} else={(
+        <Each of={spans()}>
+          {(span) => {
+            const style = () => {
+              const resolved = resolveAnsiSpanStyle(span().style, props.palette);
+              if (!resolved.color && fallbackColor()) {
+                return { ...resolved, color: fallbackColor() };
+              }
+              return resolved;
+            };
+            return <Text style={style()}>{span().text}</Text>;
+          }}
+        </Each>
+      )}>
+        <Text style={{ color: token("primary"), fontWeight: "600" }}>{`> ${commandBody()}`}</Text>
+      </If>
       {props.isLast ? "" : "\n"}
     </Text>
   );

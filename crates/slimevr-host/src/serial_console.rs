@@ -1380,20 +1380,20 @@ impl SerialConsoleManager {
             .ok_or_else(|| format!("serial port {id} is not open"))
     }
 
-    /// Sends an advertised command only to the specified currently open port.
+    /// Sends an advertised command only to the specified currently open port
+    /// and echoes the wire command into the console ring.
     pub fn send_command(&mut self, port_id: &str, command: &str) -> Result<(), String> {
         let open = self.opened(port_id)?;
         let wire = encode_command(open.info.kind, command)?;
         open.writer
             .write_all(wire.as_bytes())
             .map_err(|e| format!("writing to {port_id}: {e}"))?;
-        if command == "wifi-scan" {
-            self.lines
-                .lock()
-                .expect("serial line ring poisoned")
-                .wifi_scan
-                .begin_scan();
-        }
+        let mut ring = self.lines.lock().expect("serial line ring poisoned");
+        record_sent_command(
+            &mut ring,
+            wire.trim_end_matches(['\r', '\n']),
+            command == "wifi-scan",
+        );
         Ok(())
     }
 
@@ -1413,10 +1413,11 @@ impl SerialConsoleManager {
             .write_all(wire.as_bytes())
             .map_err(|e| format!("writing to {port_id}: {e}"))?;
         let mut ring = self.lines.lock().expect("serial line ring poisoned");
-        ring.push(format!("> {trimmed}"));
-        if trimmed.trim().eq_ignore_ascii_case("GET WIFISCAN") {
-            ring.wifi_scan.begin_scan();
-        }
+        record_sent_command(
+            &mut ring,
+            trimmed,
+            trimmed.trim().eq_ignore_ascii_case("GET WIFISCAN"),
+        );
         Ok(())
     }
 
@@ -1469,6 +1470,13 @@ impl SerialConsoleManager {
 impl Drop for SerialConsoleManager {
     fn drop(&mut self) {
         self.stop();
+    }
+}
+
+fn record_sent_command(ring: &mut LineRing, command_line: &str, starts_wifi_scan: bool) {
+    ring.push(format!("> {command_line}"));
+    if starts_wifi_scan {
+        ring.wifi_scan.begin_scan();
     }
 }
 
@@ -1815,5 +1823,20 @@ mod tests {
         assert!(manager.send_raw_command("COM9", "GET\nINFO").is_err());
         assert!(manager.send_raw_command("COM9", "GET\0INFO").is_err());
         assert!(manager.send_raw_command("COM9", "GET INFO").is_err());
+    }
+
+    #[test]
+    fn record_sent_command_echoes_wire_command_and_tracks_wifi_scan() {
+        let mut ring = LineRing::default();
+        let wire = encode_command(SerialDeviceKind::SlimeNrfReceiver, "get-info").unwrap();
+        record_sent_command(&mut ring, wire.trim_end_matches(['\r', '\n']), false);
+        assert_eq!(ring.entries.len(), 1);
+        assert_eq!(ring.entries[0].2, "> info");
+        assert_eq!(ring.wifi_scan.snapshot().status, WifiScanStatus::Idle);
+
+        let scan_wire = encode_command(SerialDeviceKind::EspBridge, "wifi-scan").unwrap();
+        record_sent_command(&mut ring, scan_wire.trim_end_matches(['\r', '\n']), true);
+        assert_eq!(ring.entries[1].2, "> GET WIFISCAN");
+        assert_eq!(ring.wifi_scan.snapshot().status, WifiScanStatus::Scanning);
     }
 }
