@@ -56,6 +56,7 @@ struct TrackerInput {
     occluded: bool,
     transport_status: TrackerStatus,
     raw: Option<(PoseTime, RawRotation)>,
+    last_rotation_at: Option<CaptureTime>,
     raw_position: Option<(PoseTime, Point<WorldSpace>)>,
     position: Option<(PoseTime, Point<WorldSpace>)>,
     bone_offsets: BTreeMap<Bone, [f32; 3]>,
@@ -92,6 +93,7 @@ impl TrackerInput {
             occluded: false,
             transport_status: OK,
             raw: None,
+            last_rotation_at: None,
             raw_position: None,
             position: None,
             bone_offsets: BTreeMap::new(),
@@ -399,6 +401,7 @@ pub(crate) struct World {
     active_inputs: u64,
     tracked_physical_bones: u64,
     orientations: [Option<Orientation>; BONE_COUNT],
+    last_rotation_at: [Option<CaptureTime>; BONE_COUNT],
     neighbor_scratch: [YawNeighbor; BONE_COUNT],
     paused: bool,
     bvh_active: bool,
@@ -417,6 +420,7 @@ pub(crate) struct World {
     relaxed_recording: Option<relaxed_pose::Recording>,
     tap_detector: tap_detection::TapDetector,
     cached_posture: Option<StayAlignedPreset>,
+    posture_facing: [Option<relaxed_pose::Facing>; BONE_COUNT],
     posture_dirty: bool,
     calibration_status_rev: u64,
 }
@@ -459,10 +463,12 @@ impl World {
             active_inputs: 0,
             tracked_physical_bones: 0,
             orientations: [None; BONE_COUNT],
+            last_rotation_at: [None; BONE_COUNT],
             neighbor_scratch: [YawNeighbor {
                 bone: Bone::Head,
                 status: ActiveStatus::Ok,
                 calibrated_world: Rotation::IDENTITY,
+                age: Duration::ZERO,
             }; BONE_COUNT],
             paused: false,
             bvh_active: false,
@@ -481,6 +487,7 @@ impl World {
             relaxed_recording: None,
             tap_detector: tap_detection::TapDetector::default(),
             cached_posture: None,
+            posture_facing: [None; BONE_COUNT],
             posture_dirty: false,
             calibration_status_rev: 0,
         }
@@ -562,7 +569,7 @@ impl World {
         if !self.posture_dirty {
             return;
         }
-        let next = self.detect_stay_aligned_posture();
+        let next = self.detect_stay_aligned_posture_stable();
         self.posture_dirty = false;
         if self.cached_posture != next {
             self.cached_posture = next;
@@ -1237,7 +1244,11 @@ impl World {
             self.active_inputs &= !bit;
         }
         let next_orientation = input.and_then(|input| input.calibrated);
+        let next_rotation_at = input
+            .filter(|_| next_orientation.is_some())
+            .and_then(|input| input.last_rotation_at);
         let prev_orientation = self.orientations[bone.index()];
+        self.last_rotation_at[bone.index()] = next_rotation_at;
         if prev_orientation != next_orientation {
             self.orientations[bone.index()] = next_orientation;
             if relaxed_pose::is_posture_bone(bone) {
@@ -1323,7 +1334,9 @@ impl World {
             // Only the sampled, moving branch gathers calibrated tracker observations.
             let neighbors = &mut self.neighbor_scratch;
             let orientations = &self.orientations;
+            let rotation_times = &self.last_rotation_at;
             let keys = &self.trackers;
+            let sample_time = sample.captured_at;
             let current =
                 tracker
                     .yaw
@@ -1335,16 +1348,22 @@ impl World {
                             else {
                                 continue;
                             };
-                            let calibrated = if row.key == key {
-                                Some(unadjusted)
+                            let (calibrated, age) = if row.key == key {
+                                (Some(unadjusted), Duration::ZERO)
                             } else {
-                                orientations[other_bone.index()]
+                                (
+                                    orientations[other_bone.index()],
+                                    rotation_times[other_bone.index()]
+                                        .and_then(|t| sample_time.0.checked_since(t.0))
+                                        .unwrap_or(Duration::MAX),
+                                )
                             };
                             if let Some(calibrated_world) = calibrated {
                                 neighbors[len] = YawNeighbor {
                                     bone: other_bone,
                                     status,
                                     calibrated_world,
+                                    age,
                                 };
                                 len += 1;
                             }
@@ -1352,6 +1371,7 @@ impl World {
                         &neighbors[..len]
                     });
             tracker.raw = Some((sample.pose_time, raw));
+            tracker.last_rotation_at = Some(sample.captured_at);
             tracker.calibrated = Some(if current == prior || rate == 0.0 {
                 unadjusted
             } else {
@@ -1486,6 +1506,9 @@ impl World {
             self.sync_status(key, solver);
         }
         if let Some(bone) = bone {
+            if sample.rotation.is_some() {
+                self.last_rotation_at[bone.index()] = Some(sample.captured_at);
+            }
             let prev_orientation = self.orientations[bone.index()];
             if prev_orientation != calibrated {
                 self.orientations[bone.index()] = calibrated;

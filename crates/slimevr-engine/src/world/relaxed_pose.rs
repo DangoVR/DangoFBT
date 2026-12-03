@@ -261,9 +261,15 @@ impl World {
         if detected != target {
             return Err(StayAlignedRecordingFailure::WrongPose);
         }
+        for bone in LEGS {
+            if resting[bone.index()].is_some_and(|rot| !has_yaw(rot)) {
+                return Err(StayAlignedRecordingFailure::WrongPose);
+            }
+        }
         let offset = |left: Bone, right: Bone| {
             resting[left.index()]
                 .zip(resting[right.index()])
+                .filter(|&(left, right)| has_yaw(left) && has_yaw(right))
                 .map_or(0.0, |(left, right)| {
                     ((yaw(left) - yaw(right)) * 0.5).degrees()
                 })
@@ -300,36 +306,56 @@ impl World {
             facing(self.orientations[Bone::LeftLowerLeg.index()]?),
             facing(self.orientations[Bone::RightLowerLeg.index()]?),
         ];
-        let upper = summarize_upper(&self.orientations)?;
-        let [left_upper, right_upper, left_lower, right_lower] = leg_facing;
-        let shins_up = left_lower == Facing::Up && right_lower == Facing::Up;
-        if upper.all_up && leg_facing == [Facing::Up; 4] {
-            Some(StayAlignedPreset::Standing)
-        } else if upper.upright
-            && left_upper == Facing::FrontUp
-            && right_upper == Facing::FrontUp
-            && shins_up
-        {
-            Some(StayAlignedPreset::SittingChair)
-        } else if [left_upper, right_upper]
-            .into_iter()
-            .all(|dir| matches!(dir, Facing::Up | Facing::FrontUp))
-            && left_lower == Facing::FrontDown
-            && right_lower == Facing::FrontDown
-        {
-            Some(StayAlignedPreset::Kneeling)
-        } else if (upper.upright || upper.all_front_up)
-            && [left_upper, right_upper]
-                .into_iter()
-                .all(|dir| matches!(dir, Facing::FrontUp | Facing::Down))
-            && [left_lower, right_lower]
-                .into_iter()
-                .all(|dir| matches!(dir, Facing::FrontUp | Facing::Up))
-        {
-            Some(StayAlignedPreset::FlatGround)
-        } else {
-            None
+        let upper = summarize_upper(&self.orientations, None)?;
+        classify_posture(leg_facing, upper)
+    }
+
+    pub(super) fn detect_stay_aligned_posture_stable(&mut self) -> Option<StayAlignedPreset> {
+        let mut next_leg_facing = [Facing::Other; 4];
+        for (slot, bone) in next_leg_facing.iter_mut().zip(LEGS) {
+            let idx = bone.index();
+            let Some(rot) = self.orientations[idx] else {
+                self.posture_facing[idx] = None;
+                return None;
+            };
+            let dir = facing_with_hysteresis(rot, self.posture_facing[idx]);
+            self.posture_facing[idx] = Some(dir);
+            *slot = dir;
         }
+        let upper = summarize_upper(&self.orientations, Some(&mut self.posture_facing))?;
+        classify_posture(next_leg_facing, upper)
+    }
+}
+
+fn classify_posture(leg_facing: [Facing; 4], upper: UpperSummary) -> Option<StayAlignedPreset> {
+    let [left_upper, right_upper, left_lower, right_lower] = leg_facing;
+    let shins_up = left_lower == Facing::Up && right_lower == Facing::Up;
+    if upper.all_up && leg_facing == [Facing::Up; 4] {
+        Some(StayAlignedPreset::Standing)
+    } else if upper.upright
+        && left_upper == Facing::FrontUp
+        && right_upper == Facing::FrontUp
+        && shins_up
+    {
+        Some(StayAlignedPreset::SittingChair)
+    } else if [left_upper, right_upper]
+        .into_iter()
+        .all(|dir| matches!(dir, Facing::Up | Facing::FrontUp))
+        && left_lower == Facing::FrontDown
+        && right_lower == Facing::FrontDown
+    {
+        Some(StayAlignedPreset::Kneeling)
+    } else if (upper.upright || upper.all_front_up)
+        && [left_upper, right_upper]
+            .into_iter()
+            .all(|dir| matches!(dir, Facing::FrontUp | Facing::Down))
+        && [left_lower, right_lower]
+            .into_iter()
+            .all(|dir| matches!(dir, Facing::FrontUp | Facing::Up))
+    {
+        Some(StayAlignedPreset::FlatGround)
+    } else {
+        None
     }
 }
 
@@ -358,16 +384,28 @@ struct UpperSummary {
 
 fn summarize_upper(
     orientations: &[Option<Orientation>; slimevr_domain::BONE_COUNT],
+    mut cached: Option<&mut [Option<Facing>; slimevr_domain::BONE_COUNT]>,
 ) -> Option<UpperSummary> {
     let mut first = None;
     let mut all_up = true;
     let mut all_front_up = true;
     let mut all_up_or_front_up = true;
     for bone in UPPER {
-        let Some(orientation) = orientations[bone.index()] else {
+        let idx = bone.index();
+        let Some(orientation) = orientations[idx] else {
+            if let Some(cache) = cached.as_deref_mut() {
+                cache[idx] = None;
+            }
             continue;
         };
-        let dir = facing(orientation);
+        let dir = match cached.as_deref_mut() {
+            Some(cache) => {
+                let next = facing_with_hysteresis(orientation, cache[idx]);
+                cache[idx] = Some(next);
+                next
+            }
+            None => facing(orientation),
+        };
         first.get_or_insert(dir);
         all_up &= dir == Facing::Up;
         all_front_up &= dir == Facing::FrontUp;
@@ -382,7 +420,7 @@ fn summarize_upper(
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Facing {
+pub(super) enum Facing {
     Up,
     Down,
     FrontUp,
@@ -390,7 +428,7 @@ enum Facing {
     Other,
 }
 
-fn facing(rotation: Orientation) -> Facing {
+fn facing_components(rotation: Orientation) -> (f32, f32, f32) {
     let [x, y, z, w] = rotation.xyzw();
     let [xx, yy, zz, ww] = [x * x, y * y, z * z, w * w];
     let inv = (xx + yy + zz + ww).recip();
@@ -398,6 +436,29 @@ fn facing(rotation: Orientation) -> Facing {
     let x_dir = (x * y + w * z) * scale;
     let y_dir = ((ww - xx) + (yy - zz)) * inv;
     let z_dir = (y * z - w * x) * scale;
+    (x_dir, y_dir, z_dir)
+}
+
+fn facing_with_hysteresis(rotation: Orientation, previous: Option<Facing>) -> Facing {
+    const DEADBAND: f32 = 0.08;
+    let (x_dir, y_dir, z_dir) = facing_components(rotation);
+    if let Some(prev) = previous {
+        let keep = match prev {
+            Facing::Other => x_dir.abs() + DEADBAND >= y_dir.abs().max(z_dir.abs()),
+            Facing::Up => y_dir > 0.0 && y_dir + DEADBAND >= x_dir.abs().max(z_dir.abs()),
+            Facing::Down => -y_dir > 0.0 && (-y_dir) + DEADBAND >= x_dir.abs().max(z_dir.abs()),
+            Facing::FrontUp => -z_dir > 0.0 && (-z_dir) + DEADBAND >= x_dir.abs().max(y_dir.abs()),
+            Facing::FrontDown => z_dir > 0.0 && z_dir + DEADBAND >= x_dir.abs().max(y_dir.abs()),
+        };
+        if keep {
+            return prev;
+        }
+    }
+    facing(rotation)
+}
+
+fn facing(rotation: Orientation) -> Facing {
+    let (x_dir, y_dir, z_dir) = facing_components(rotation);
     if x_dir.abs() >= y_dir.abs().max(z_dir.abs()) {
         Facing::Other
     } else if y_dir.abs() >= z_dir.abs() {
@@ -411,6 +472,10 @@ fn facing(rotation: Orientation) -> Facing {
     } else {
         Facing::FrontDown
     }
+}
+
+fn has_yaw(rotation: Orientation) -> bool {
+    rotation.to_mat3()[1][0].abs() < 0.866_025_4
 }
 
 fn yaw(rotation: Orientation) -> Angle {
