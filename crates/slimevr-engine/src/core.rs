@@ -278,6 +278,11 @@ impl TrackingCore {
     ) -> Option<slimevr_state::TrackerFacts> {
         self.world.tracker_facts(key)
     }
+
+    #[cfg(test)]
+    pub(crate) const fn floor_level(&self) -> slimevr_domain::Metres {
+        self.solver.floor_level()
+    }
 }
 
 fn duration_from_nanos(nanos: u128) -> Duration {

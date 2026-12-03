@@ -12,6 +12,7 @@ pub(crate) fn t_pose() -> StagedSkeletonPose {
         head: Point([0.0; 3], PhantomData),
         tail: Point([0.0; 3], PhantomData),
         length: Metres(0.0),
+        rotation: Rotation::IDENTITY,
         geometric_orientation: Rotation::IDENTITY,
         output_orientation: Rotation::IDENTITY,
         linear_velocity: Vector([0.0; 3], PhantomData),

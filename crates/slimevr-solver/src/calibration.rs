@@ -177,6 +177,14 @@ impl HeightCalibration {
             _ => None,
         }
     }
+
+    /// Measured floor height to apply only once the calibration reached `Done`.
+    pub const fn floor(&self) -> Option<Metres> {
+        match (self.status, self.floor) {
+            (HeightCalibrationStatus::Done, Some(floor)) => Some(Metres(floor)),
+            _ => None,
+        }
+    }
 }
 
 /// Algorithm used by Step Mounting calibration.

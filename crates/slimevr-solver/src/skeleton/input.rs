@@ -6,6 +6,10 @@ use super::{
 
 const PREDICTION_CARRYOVER_TIME_SECS: f32 = 0.025;
 const MAX_PREDICTION_CARRYOVER_RATIO: f32 = 0.5;
+const MIN_PREDICTION_DT_SECS: f32 = 0.004;
+const MAX_PREDICTION_ANGLE_RAD: f32 = 25.0_f32.to_radians();
+const PREDICTION_RETRACT_GRACE_SECS: f32 = 0.020;
+const PREDICTION_RETRACT_WINDOW_SECS: f32 = 0.120;
 
 #[derive(Debug, Clone, Copy)]
 pub(super) struct InputSample {
@@ -75,6 +79,10 @@ impl Input {
         self.source.position
     }
 
+    pub(super) fn active_rotation(&self) -> Option<Orientation> {
+        self.source.rotation_active.then_some(self.source.rotation)
+    }
+
     pub(super) fn reset_filter(&mut self) {
         self.filter = None;
     }
@@ -126,11 +134,16 @@ impl Input {
                 };
                 let target_delta = previous.target.rotation.inverse() * target.rotation;
                 let extrapolated = if pose_dt > 0.0 {
-                    scale_rotation(target_delta, prediction / pose_dt)
+                    let effective_dt = pose_dt.max(MIN_PREDICTION_DT_SECS);
+                    scale_rotation(target_delta, prediction / effective_dt)
                 } else {
                     super::LocalRotation::IDENTITY
                 };
-                target.rotation * scale_rotation(previous_delta, carryover_ratio) * extrapolated
+                let delta = super::kinematics::limit_angle(
+                    scale_rotation(previous_delta, carryover_ratio) * extrapolated,
+                    MAX_PREDICTION_ANGLE_RAD,
+                );
+                target.rotation * delta
             } else {
                 target.rotation
             };
@@ -155,26 +168,28 @@ impl Input {
         let elapsed =
             at.0.checked_since(filter.start_at.0)
                 .map_or(frame_dt, |dt| dt.as_secs_f32() + frame_dt);
-        let base = remap(options.prediction_strength, 0.0, 1.0, 7.0, 3.0);
-        let interpolation = |interval: f32| {
-            if interval > 0.0 {
-                let ratio = elapsed.min(interval + 0.8) / interval;
-                if ratio <= 1.0 {
-                    ratio
-                } else {
-                    1.0 + ratio.log(base)
-                }
-            } else {
-                1.0
-            }
+        let upsample = if filter.interval > 0.0 {
+            (elapsed / filter.interval).clamp(0.0, 1.0)
+        } else {
+            1.0
         };
-        let upsample = interpolation(filter.interval);
         let mut out = filter.target;
         if out.rotation_active {
-            out.rotation = from.rotation.slerp(
-                filter.predicted,
-                interpolation(filter.interval + options.smoothing_strength * 0.05),
-            );
+            let rot_interval = filter.interval + options.smoothing_strength * 0.05;
+            out.rotation = if rot_interval > 0.0 && elapsed < rot_interval {
+                from.rotation
+                    .slerp(filter.predicted, elapsed / rot_interval)
+            } else {
+                let overdue = (elapsed - rot_interval).max(0.0);
+                if overdue <= PREDICTION_RETRACT_GRACE_SECS {
+                    filter.predicted
+                } else {
+                    let retract = ((overdue - PREDICTION_RETRACT_GRACE_SECS)
+                        / PREDICTION_RETRACT_WINDOW_SECS)
+                        .clamp(0.0, 1.0);
+                    filter.predicted.slerp(filter.target.rotation, retract)
+                }
+            };
         }
         if out.acceleration_active {
             out.acceleration = from.acceleration.lerp(out.acceleration, upsample);
@@ -182,7 +197,7 @@ impl Input {
         if let Some((previous, target)) = from.position.zip(out.position) {
             out.position = Some(previous.lerp(target, upsample));
         }
-        filter.remaining = filter.interval * (1.0 - upsample);
+        filter.remaining = (filter.interval - elapsed).max(0.0);
         filter.running = out;
         out
     }
@@ -531,8 +546,8 @@ fn impute_neck(inputs: &mut [InputSample; BONE_COUNT]) {
         let chest = inputs[UpperChest.index()].rotation;
         let head = inputs[Head.index()].rotation;
         let pitch = twist_about(chest.inverse() * head, Vector::X);
-        let [x, _, _, _] = pitch.xyzw();
-        let ratio = if x < 0.0 { 1.25 } else { 0.74 };
+        let [x, _, _, w] = pitch.xyzw();
+        let ratio = if x * w < 0.0 { 1.25 } else { 0.74 };
         inputs[Neck.index()].rotation = blend_swing_twist(chest, head, Vector::X, ratio, 1.0);
     }
 }
@@ -716,5 +731,154 @@ mod tests {
         assert!((medium - 0.075).abs() < 1e-4, "medium={medium}");
         assert!((slow - 0.03).abs() < 1e-4, "slow={slow}");
         assert!(medium > slow);
+    }
+
+    #[test]
+    fn impute_neck_is_invariant_to_quaternion_twin_polarity() {
+        for (pitch_deg, yaw_deg, roll_deg) in [
+            (-30.0_f32, 0.0_f32, 0.0_f32),
+            (30.0, 0.0, 0.0),
+            (-25.0, 40.0, -15.0),
+            (180.0, 0.0, 0.0),
+        ] {
+            let head = Orientation::from_euler_yxz(
+                pitch_deg.to_radians(),
+                yaw_deg.to_radians(),
+                roll_deg.to_radians(),
+            );
+            let twin =
+                Orientation::try_from_xyzw(head.xyzw().map(|c| -c)).expect("negated unit quat");
+
+            let mut a = [InputSample::default(); BONE_COUNT];
+            let mut b = [InputSample::default(); BONE_COUNT];
+            a[Bone::Head.index()].rotation = head;
+            a[Bone::Head.index()].rotation_active = true;
+            b[Bone::Head.index()].rotation = twin;
+            b[Bone::Head.index()].rotation_active = true;
+
+            impute_neck(&mut a);
+            impute_neck(&mut b);
+
+            let diff = a[Bone::Neck.index()]
+                .rotation
+                .angle_between(b[Bone::Neck.index()].rotation);
+            assert!(
+                diff < 1e-5,
+                "twin mismatch at ({pitch_deg}, {yaw_deg}, {roll_deg}): diff={diff}"
+            );
+        }
+    }
+
+    #[test]
+    fn prediction_is_bounded_on_burst_dt_and_retracts_after_stall() {
+        let mut input = Input::default();
+        let options = SkeletonOptions {
+            smoothing_strength: 0.0,
+            prediction_strength: 1.0,
+            ..SkeletonOptions::default()
+        };
+        // Initial sample and a tiny 0.5 ms burst arrival with a 2 degree step.
+        input.set_rotation(pose_time(0), Orientation::IDENTITY);
+        input.resample(
+            pose_time(0),
+            0.0,
+            Bone::LeftLowerArm,
+            Orientation::IDENTITY,
+            &options,
+        );
+        let target = yaw(2.0_f32.to_radians());
+        input.set_time(PoseTime(slimevr_domain::MonoTime::from_elapsed(
+            Duration::from_micros(500),
+        )));
+        input.set_rotation(
+            PoseTime(slimevr_domain::MonoTime::from_elapsed(
+                Duration::from_micros(500),
+            )),
+            target,
+        );
+        let at_burst = input.resample(
+            PoseTime(slimevr_domain::MonoTime::from_elapsed(
+                Duration::from_micros(500),
+            )),
+            0.0,
+            Bone::LeftLowerArm,
+            Orientation::IDENTITY,
+            &options,
+        );
+        // Lead must stay well under MAX_PREDICTION_ANGLE_RAD (25 deg) instead of 84x amplification.
+        assert!(
+            at_burst.rotation.angle_between(target) <= MAX_PREDICTION_ANGLE_RAD + 1e-4,
+            "burst lead too large: {}",
+            at_burst.rotation.angle_between(target).to_degrees()
+        );
+
+        // Now feed a large 12 deg step at 10 ms so prediction hits the 25 deg cap, then stall.
+        let large_target = yaw(14.0_f32.to_radians());
+        input.set_rotation(pose_time(11), large_target);
+        input.resample(
+            pose_time(11),
+            0.0,
+            Bone::LeftLowerArm,
+            Orientation::IDENTITY,
+            &options,
+        );
+        let lead = input
+            .filter
+            .as_ref()
+            .expect("filter initialized")
+            .predicted
+            .angle_between(large_target);
+        assert!(lead <= MAX_PREDICTION_ANGLE_RAD + 1e-4);
+
+        // After 200 ms of silence, rotation must retract cleanly back to target instead of overshooting.
+        let stalled = input.resample(
+            pose_time(211),
+            0.002,
+            Bone::LeftLowerArm,
+            Orientation::IDENTITY,
+            &options,
+        );
+        assert!(
+            stalled.rotation.angle_between(large_target) < 1e-5,
+            "stalled rotation did not retract to target: {}",
+            stalled.rotation.angle_between(large_target)
+        );
+    }
+
+    #[test]
+    fn position_and_acceleration_do_not_overshoot_on_delayed_packets() {
+        let mut input = Input::default();
+        let options = SkeletonOptions::default();
+        let p0 = Position::new(0.0, 1.0, 0.0);
+        let p1 = Position::new(0.0, 1.5, 0.0);
+        input.set_position(p0);
+        input.set_acceleration(Vector::ZERO);
+        input.set_time(pose_time(0));
+        input.resample(
+            pose_time(0),
+            0.0,
+            Bone::Head,
+            Orientation::IDENTITY,
+            &options,
+        );
+        input.set_position(p1);
+        input.set_acceleration(Vector::new(0.0, 2.0, 0.0));
+        input.set_time(pose_time(20));
+        input.resample(
+            pose_time(20),
+            0.0,
+            Bone::Head,
+            Orientation::IDENTITY,
+            &options,
+        );
+        let delayed = input.resample(
+            pose_time(250),
+            0.002,
+            Bone::Head,
+            Orientation::IDENTITY,
+            &options,
+        );
+        assert_eq!(delayed.position, Some(p1));
+        assert_eq!(delayed.acceleration, Vector::new(0.0, 2.0, 0.0));
     }
 }

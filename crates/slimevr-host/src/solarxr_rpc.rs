@@ -1519,7 +1519,7 @@ fn encode_feed_update(
                     raw_rotation: tracker.rotation_xyzw,
                     linear_acceleration: tracker.accel_mps2,
                     position: tracker.position_m.or_else(|| bone.map(|bone| bone.head.0)),
-                    adjusted_rotation: bone.map(|bone| bone.output_orientation.xyzw()),
+                    adjusted_rotation: bone.map(|bone| bone.rotation.xyzw()),
                 })
             })
             .collect();

@@ -734,7 +734,7 @@ impl PoseBridge {
                 if matches!(reset.kind, ResetFeedbackKind::Full | ResetFeedbackKind::Yaw)
                     && let Some(target) = active_target
                     && let Some(head_rot) = engine.with_latest_pose(|frame| {
-                        frame.map(|frame| frame.bones[Bone::Head.index()].output_orientation)
+                        frame.map(|frame| frame.bones[Bone::Head.index()].rotation)
                     })
                 {
                     tx.clear();
@@ -970,7 +970,7 @@ fn vmc_world(
         let state = &frame.bones[part.index()];
         let weight = 1.0 / (index + 1) as f32;
         position = position + ((state.head - Point::ORIGIN) - position).scale(weight);
-        rotation = rotation.slerp(state.output_orientation.into_space(), weight);
+        rotation = rotation.slerp(state.rotation.into_space(), weight);
     }
     if mirror {
         position.0[0] = -position.0[0];

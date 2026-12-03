@@ -1447,7 +1447,7 @@ fn encode_tracker(
 }
 
 fn encode_bone(b: &mut FbBuilder, version: WireVersion, part: u8, state: &BoneState) -> usize {
-    let rotation = Quat(state.output_orientation.xyzw());
+    let rotation = Quat(state.rotation.xyzw());
     let length = Word(state.length.0.to_bits());
     let head = Vec3(state.head.0);
     match version {
@@ -1455,7 +1455,7 @@ fn encode_bone(b: &mut FbBuilder, version: WireVersion, part: u8, state: &BoneSt
             Byte(part),
             length,
             rotation,
-            Quat(state.geometric_orientation.xyzw()),
+            Quat(state.output_orientation.xyzw()),
             head,
             Vec3(state.tail.0),
             Vec3(state.linear_velocity.0),
@@ -1474,12 +1474,12 @@ fn encode_masked_bone(b: &mut FbBuilder, part: u8, state: &BoneState, mask: Bone
             0
         }),
         if mask.rotation {
-            Quat(state.output_orientation.xyzw())
+            Quat(state.rotation.xyzw())
         } else {
             Absent
         },
         if mask.orientation {
-            Quat(state.geometric_orientation.xyzw())
+            Quat(state.output_orientation.xyzw())
         } else {
             Absent
         },
@@ -2699,10 +2699,12 @@ mod tests {
         };
         let hip_idx = Bone::Hip.index();
         pose.bones[hip_idx].length = slimevr_domain::Metres(0.24);
-        pose.bones[hip_idx].output_orientation =
+        pose.bones[hip_idx].rotation =
             Rotation::try_from_xyzw([0.0, 0.70710677, 0.0, 0.70710677]).unwrap();
-        pose.bones[hip_idx].geometric_orientation =
+        pose.bones[hip_idx].output_orientation =
             Rotation::try_from_xyzw([0.5, 0.5, 0.5, 0.5]).unwrap();
+        pose.bones[hip_idx].geometric_orientation =
+            Rotation::try_from_xyzw([0.0, 0.0, 0.70710677, 0.70710677]).unwrap();
         pose.bones[hip_idx].head = Point::new(0.1, 0.9, -0.2);
         pose.bones[hip_idx].tail = Point::new(0.1, 0.7, -0.2);
         pose.bones[hip_idx].linear_velocity = slimevr_domain::Vector::new(1.2, -0.4, 0.8);
@@ -2731,13 +2733,10 @@ mod tests {
         };
         let hip = bones.iter().find(|b| b.bone == Bone::Hip).unwrap();
         assert_eq!(hip.length, Some(0.24));
-        assert_eq!(
-            hip.rotation,
-            Some(pose.bones[hip_idx].output_orientation.xyzw())
-        );
+        assert_eq!(hip.rotation, Some(pose.bones[hip_idx].rotation.xyzw()));
         assert_eq!(
             hip.orientation,
-            Some(pose.bones[hip_idx].geometric_orientation.xyzw())
+            Some(pose.bones[hip_idx].output_orientation.xyzw())
         );
         assert_ne!(hip.rotation, hip.orientation);
         assert_eq!(hip.head, Some([0.1, 0.9, -0.2]));

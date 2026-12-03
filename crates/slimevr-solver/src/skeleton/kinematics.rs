@@ -84,6 +84,7 @@ fn build_bone(
     state.head = head;
     state.tail = tail;
     state.length = offsets.length;
+    state.rotation = rotation;
     state.geometric_orientation = orientation;
     state.output_orientation = orientation;
 }
@@ -300,7 +301,7 @@ fn offset_cone(bone: Bone) -> Option<f32> {
         _ => None,
     }
 }
-fn limit_angle(rotation: LocalRotation, max: f32) -> LocalRotation {
+pub(super) fn limit_angle(rotation: LocalRotation, max: f32) -> LocalRotation {
     if max >= std::f32::consts::PI {
         return rotation;
     }
@@ -539,8 +540,9 @@ pub(super) fn upper_legs_twist(
         let from = inputs[upper].rotation;
         let to = inputs[shin.index()].rotation;
         let local_heading = (from.inverse() * to).euler_heading();
-        bones[upper].output_orientation =
-            from * scale_rotation(local_heading, ratio) * geometry[upper].orientation_offset;
+        let twisted = from * scale_rotation(local_heading, ratio);
+        bones[upper].rotation = twisted;
+        bones[upper].output_orientation = twisted * geometry[upper].orientation_offset;
     }
 }
 
@@ -568,7 +570,7 @@ impl VelocityHistory {
         for (previous, bone) in self.0.iter_mut().zip(bones) {
             let mut current = VelocitySample {
                 position: bone.tail,
-                orientation: bone.output_orientation,
+                orientation: bone.rotation,
                 linear: Vector::ZERO,
                 angular: Vector::ZERO,
             };

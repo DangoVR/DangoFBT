@@ -182,6 +182,12 @@ impl SkeletonSolver {
         self.reset_filters();
     }
 
+    /// Current absolute ground height used for leg tweaks and head position fallback.
+    #[must_use]
+    pub const fn floor_level(&self) -> Metres {
+        Metres(self.floor)
+    }
+
     /// Sets the absolute ground height for leg tweaks and the head position fallback.
     pub fn set_floor_level(&mut self, level: Metres) {
         self.floor = level.0;
@@ -195,6 +201,28 @@ impl SkeletonSolver {
                 .position()
                 .map_or(0.0, |head| head.0[1] - self.eye_height),
         ));
+    }
+
+    /// Updates floor height from the headset only when the user appears upright and standing.
+    /// Returns `false` (preserving the prior floor) when no head position is present, the head is
+    /// tilted sharply (lying down), or the implied floor drops by more than 25 cm (seated/kneeling).
+    pub fn reset_floor_level_if_standing(&mut self) -> bool {
+        let head_input = &self.inputs[Bone::Head.index()];
+        let Some(head) = head_input.position() else {
+            return false;
+        };
+        if head_input
+            .active_rotation()
+            .is_some_and(|rot| rot.rotate_vector(Vector::Y).0[1] < 0.75)
+        {
+            return false;
+        }
+        let proposed = head.0[1] - self.eye_height;
+        if proposed < self.floor - 0.25 {
+            return false;
+        }
+        self.set_floor_level(Metres(proposed));
+        true
     }
 
     /// Clears kinematic and resampling history after calibration or a continuity break.
@@ -468,7 +496,8 @@ mod tests {
             let a = baseline.latest()[bone.index()];
             let b = twisted.latest()[bone.index()];
             assert_eq!(
-                a.with_output_orientation(b.output_orientation),
+                a.with_rotation(b.rotation)
+                    .with_output_orientation(b.output_orientation),
                 b,
                 "{bone:?}"
             );
@@ -476,10 +505,27 @@ mod tests {
         let i = Bone::LeftUpperLeg.index();
         assert!(
             baseline.latest()[i]
+                .rotation
+                .angle_between(twisted.latest()[i].rotation)
+                > 0.15
+        );
+        assert!(
+            baseline.latest()[i]
                 .output_orientation
                 .angle_between(twisted.latest()[i].output_orientation)
                 > 0.15
         );
+    }
+
+    #[test]
+    fn rest_pose_separates_segment_rotation_from_bone_aligned_orientation() {
+        let mut solver = solver();
+        let pose = solver.step(pose_time(0), Duration::from_millis(2));
+        let foot = pose[Bone::LeftFoot.index()];
+        assert!(foot.rotation.angle_between(Rotation::IDENTITY) < 1e-6);
+        let expected_orient = Rotation::from_axis_angle(Vector::X, std::f32::consts::FRAC_PI_2);
+        assert!(foot.output_orientation.angle_between(expected_orient) < 1e-5);
+        assert_eq!(foot.geometric_orientation, foot.output_orientation);
     }
 
     #[test]
@@ -614,5 +660,34 @@ mod tests {
             pitch <= 0.15,
             "CCD should remain constrained, got pitch={pitch}"
         );
+    }
+
+    #[test]
+    fn standing_floor_guard_preserves_floor_when_seated_or_lying() {
+        let mut solver = solver();
+        solver.set_floor_level(Metres(0.0));
+        let eye_height = solver.eye_height;
+
+        // Seated (45 cm below standing eye height): floor stays 0.0.
+        solver.set_position(Bone::Head, Point::new(0.0, eye_height - 0.45, 0.0));
+        solver.set_rotation(Bone::Head, pose_time(0), Rotation::IDENTITY);
+        assert!(!solver.reset_floor_level_if_standing());
+        assert_eq!(solver.floor_level(), Metres(0.0));
+
+        // Lying in bed (head tilted 90 deg, even near standing height): floor stays 0.0.
+        solver.set_position(Bone::Head, Point::new(0.0, eye_height, 0.0));
+        solver.set_rotation(
+            Bone::Head,
+            pose_time(2),
+            Rotation::from_axis_angle(Vector::Z, 90.0_f32.to_radians()),
+        );
+        assert!(!solver.reset_floor_level_if_standing());
+        assert_eq!(solver.floor_level(), Metres(0.0));
+
+        // Upright standing on a +0.12 m elevated platform: floor updates cleanly.
+        solver.set_position(Bone::Head, Point::new(0.0, eye_height + 0.12, 0.0));
+        solver.set_rotation(Bone::Head, pose_time(4), Rotation::IDENTITY);
+        assert!(solver.reset_floor_level_if_standing());
+        assert!((solver.floor_level().0 - 0.12).abs() < 1e-5);
     }
 }

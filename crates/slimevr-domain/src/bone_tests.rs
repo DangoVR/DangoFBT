@@ -150,6 +150,7 @@ fn scaled_proportions_keep_eye_height_and_apply_survey_curves() {
 fn bone_state_output_orientation_does_not_move_endpoints() {
     assert_eq!(BoneState::default(), BoneState::DEFAULT);
     assert_eq!(BoneState::DEFAULT.head, Point::ORIGIN);
+    assert_eq!(BoneState::DEFAULT.rotation, Rotation::IDENTITY);
     assert_eq!(BoneState::DEFAULT.geometric_orientation, Rotation::IDENTITY);
     assert_eq!(BoneState::DEFAULT.linear_velocity, Vector::ZERO);
     let state = BoneState::new(
@@ -158,7 +159,10 @@ fn bone_state_output_orientation_does_not_move_endpoints() {
         Rotation::IDENTITY,
     );
     let orientation = Rotation::from_axis_angle(Vector::Y, 0.5);
-    let changed = state.with_output_orientation(orientation);
+    let changed = state
+        .with_rotation(orientation)
+        .with_output_orientation(orientation);
+    assert_eq!(changed.rotation, orientation);
     assert_eq!(changed.output_orientation, orientation);
     assert_eq!(changed.geometric_orientation, state.geometric_orientation);
     assert_eq!(changed.head, state.head);

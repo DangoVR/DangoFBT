@@ -1515,7 +1515,7 @@ impl World {
         let saved = self.commit_resets(Some(kind), solver);
         if matches!(kind, ResetKind::Full) {
             self.last_full_reset = Some(at);
-            solver.reset_floor_level();
+            solver.reset_floor_level_if_standing();
         }
         match kind {
             ResetKind::Full => self.record_reset_feedback(slimevr_state::ResetFeedbackKind::Full),
@@ -1730,6 +1730,9 @@ impl World {
                     && self.user.set_user_height(height.0).is_ok()
                 {
                     solver.set_proportions(self.user.skeleton_proportions());
+                    if let Some(floor) = self.height.floor() {
+                        solver.set_floor_level(floor);
+                    }
                     save = true;
                 }
             }

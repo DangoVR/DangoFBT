@@ -416,7 +416,7 @@ pub mod vrchat {
             {
                 contents.push(OscPacket::Message(position_message(position, state.tail)));
                 let degrees = state
-                    .output_orientation
+                    .rotation
                     .into_space::<WorldSpace, WorldSpace>()
                     .to_unity()
                     .to_euler_yxz()
@@ -484,11 +484,11 @@ pub mod vrchat {
             ),
         ] {
             let Some(foot) = bone(foot) else { continue };
-            let foot_inverse = foot.output_orientation.inverse();
+            let foot_inverse = foot.rotation.inverse();
             for (index, id) in toes.into_iter().enumerate() {
                 let Some(toe) = bone(id) else { continue };
                 let toe_number = index + 1;
-                let relative = foot_inverse * toe.output_orientation;
+                let relative = foot_inverse * toe.rotation;
                 let [[_, _, zx], [_, yy, zy], [_, yz, zz]] = relative.to_mat3();
                 // ktmath XYZ decomposition; at gimbal lock the Z angle is zero.
                 let cos_y = (zy * zy + zz * zz).sqrt();
@@ -1181,7 +1181,7 @@ mod tests {
     #[test]
     fn vrchat_tracking_and_head_yaw_match_coordinate_goldens() {
         let pose = BoneState::new(Point::ORIGIN, Point::new(1.0, 2.0, 3.0), Rotation::IDENTITY)
-            .with_output_orientation(Rotation::from_euler_yxz(
+            .with_rotation(Rotation::from_euler_yxz(
                 30_f32.to_radians(),
                 40_f32.to_radians(),
                 (-20_f32).to_radians(),
@@ -1231,7 +1231,7 @@ mod tests {
         let head = message(&bundle.contents[16]);
         assert_eq!(head.address, "/tracking/trackers/head/position");
         assert_float_args(head, &[4.0, 5.0, -6.0]);
-        let align = vrchat::head_yaw_align(pose.output_orientation);
+        let align = vrchat::head_yaw_align(pose.rotation);
         assert_eq!(align.address, "/tracking/trackers/head/rotation");
         assert_float_args(&align, &[0.0, -40.0, 0.0]);
         assert_eq!(
@@ -1243,12 +1243,20 @@ mod tests {
 
     #[test]
     fn vrchat_toe_extension_uses_foot_relative_angles_and_big_toe_splay_sign() {
-        let foot = BoneState::new(Point::ORIGIN, Point::ORIGIN, Rotation::IDENTITY);
-        let toe = foot.with_output_orientation(Rotation::<BoneSpace, WorldSpace>::from_euler_yxz(
-            0.0,
-            45_f32.to_radians(),
-            0.0,
-        ));
+        let rest_foot_orient =
+            Rotation::<BoneSpace, WorldSpace>::from_euler_yxz(90_f32.to_radians(), 0.0, 0.0);
+        let foot = BoneState::new(Point::ORIGIN, Point::ORIGIN, Rotation::IDENTITY)
+            .with_output_orientation(rest_foot_orient);
+        let toe = foot
+            .with_rotation(Rotation::<BoneSpace, WorldSpace>::from_euler_yxz(
+                0.0,
+                45_f32.to_radians(),
+                0.0,
+            ))
+            .with_output_orientation(
+                Rotation::<BoneSpace, WorldSpace>::from_euler_yxz(0.0, 45_f32.to_radians(), 0.0)
+                    * rest_foot_orient.into_space(),
+            );
         let bundle = vrchat::tracking_bundle(
             |bone| match bone {
                 Bone::LeftFoot => Some(&foot),

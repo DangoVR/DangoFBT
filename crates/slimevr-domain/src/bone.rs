@@ -537,9 +537,11 @@ pub struct BoneState {
     pub head: Point<WorldSpace>,
     pub tail: Point<WorldSpace>,
     pub length: Metres,
-    /// Pre-twist geometric bone orientation solved by FK / constrained CCD IK.
+    /// Post-twist segment world rotation (identity at rest for all 61 bones; SolarXR `Bone.rotation`, OSC, VMC, BVH).
+    pub rotation: Rotation<BoneSpace, WorldSpace>,
+    /// Pre-twist bone-aligned orientation (`Q * O`; satisfies `head + geometric_orientation * (0, -length, 0) == tail`).
     pub geometric_orientation: Rotation<BoneSpace, WorldSpace>,
-    /// Output orientation after `UpperLegsTwist` post-processor (endpoints unchanged).
+    /// Post-twist bone-aligned orientation (`Q' * O`; SolarXR `Bone.orientation` / OpenVR driver, 3D viewport).
     pub output_orientation: Rotation<BoneSpace, WorldSpace>,
     pub linear_velocity: Vector<WorldSpace>,
     pub angular_velocity: Vector<WorldSpace>,
@@ -551,6 +553,7 @@ impl BoneState {
         head: Point::ORIGIN,
         tail: Point::ORIGIN,
         length: Metres(0.0),
+        rotation: Rotation::IDENTITY,
         geometric_orientation: Rotation::IDENTITY,
         output_orientation: Rotation::IDENTITY,
         linear_velocity: Vector::ZERO,
@@ -567,10 +570,16 @@ impl BoneState {
             head,
             tail,
             length: Metres(head.distance(tail)),
+            rotation: orientation,
             geometric_orientation: orientation,
             output_orientation: orientation,
             ..Self::DEFAULT
         }
+    }
+
+    /// Changes the emitted segment rotation without moving endpoints or changing geometric orientation.
+    pub const fn with_rotation(self, rotation: Rotation<BoneSpace, WorldSpace>) -> Self {
+        Self { rotation, ..self }
     }
 
     /// Changes the emitted orientation without moving endpoints or changing the solved rotation.

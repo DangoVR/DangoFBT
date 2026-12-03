@@ -1348,6 +1348,10 @@ fn assert_frame_bits(left: &PoseFrame, right: &PoseFrame) {
         );
         assert_eq!(left.length.0.to_bits(), right.length.0.to_bits());
         assert_eq!(
+            left.rotation.xyzw().map(f32::to_bits),
+            right.rotation.xyzw().map(f32::to_bits)
+        );
+        assert_eq!(
             left.geometric_orientation.xyzw().map(f32::to_bits),
             right.geometric_orientation.xyzw().map(f32::to_bits)
         );
@@ -3116,4 +3120,74 @@ fn stay_aligned_recording_respects_mounting_method_and_retains_specific_failure_
         wrong_pose.phase,
         Failed(Some(WrongPose.message().to_owned()))
     );
+}
+
+#[test]
+fn full_reset_while_seated_preserves_prior_floor_level() {
+    let mut core = engine();
+    let mut out = Collect::default();
+    let mut ring = AdmissionRing::new(16, 4);
+    let head = channel(1, 0);
+    let standing_eye_height = slimevr_domain::SkeletonProportions::DEFAULT.eye_height().0;
+
+    admit(&mut ring, 0, open(head, TransportOrigin::Driver));
+    admit(
+        &mut ring,
+        0,
+        registered(
+            head,
+            HardwareTrackerId::Driver {
+                hardware_id: "hmd-floor-guard".into(),
+            },
+            Some(Bone::Head),
+        ),
+    );
+    // Standing Full Reset sets floor near +0.10 m.
+    admit(
+        &mut ring,
+        0,
+        WorldInput::Ingress(IngressEvent::Sample {
+            channel: head,
+            sample: RawSample {
+                captured_at: CaptureTime(ms(0)),
+                pose_time: PoseTime(ms(0)),
+                rotation: Some(RawRotation::from_wire_xyzw([0.0, 0.0, 0.0, 1.0])),
+                accel_mps2: None,
+                mag_ut: None,
+                position: Some(slimevr_domain::Point::new(
+                    0.0,
+                    standing_eye_height + 0.10,
+                    0.0,
+                )),
+            },
+        }),
+    );
+    admit(&mut ring, 0, command(1, Command::Reset(ResetKind::Full)));
+    core.advance(ring.seal(ms(0)), &mut out);
+    let calibrated_floor = core.floor_level().0;
+    assert!((calibrated_floor - 0.10).abs() < 1e-4);
+
+    // Seated Full Reset (45 cm lower) must preserve the +0.10 m floor rather than dragging it to -0.35 m.
+    admit(
+        &mut ring,
+        10,
+        WorldInput::Ingress(IngressEvent::Sample {
+            channel: head,
+            sample: RawSample {
+                captured_at: CaptureTime(ms(10)),
+                pose_time: PoseTime(ms(10)),
+                rotation: Some(RawRotation::from_wire_xyzw([0.0, 0.0, 0.0, 1.0])),
+                accel_mps2: None,
+                mag_ut: None,
+                position: Some(slimevr_domain::Point::new(
+                    0.0,
+                    standing_eye_height - 0.35,
+                    0.0,
+                )),
+            },
+        }),
+    );
+    admit(&mut ring, 10, command(2, Command::Reset(ResetKind::Full)));
+    core.advance(ring.seal(ms(10)), &mut out);
+    assert!((core.floor_level().0 - calibrated_floor).abs() < 1e-6);
 }
