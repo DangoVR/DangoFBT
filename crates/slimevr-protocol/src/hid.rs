@@ -616,7 +616,11 @@ impl TrackerSlot {
         true
     }
 
-    fn registration(&self, channel: LiveChannel, version: HidProtocolVersion) -> Option<IngressEvent> {
+    fn registration(
+        &self,
+        channel: LiveChannel,
+        version: HidProtocolVersion,
+    ) -> Option<IngressEvent> {
         let identity = self.hardware_id?.into_tracker_identity();
         let tracker = self.info.unwrap_or_default();
         let [major, minor, patch] = tracker.firmware_version;
@@ -633,7 +637,8 @@ impl TrackerSlot {
                 board_type: u16::from(tracker.board_type),
                 custom_board: self.custom_board.clone(),
                 mcu_type: u16::from(tracker.mcu_type),
-                manufacturer: Some("SlimeVR".into()),
+                manufacturer: matches!(tracker.board_type, 1 | 2 | 9 | 22 | 25 | 26)
+                    .then(|| "SlimeVR".into()),
                 model: None,
                 firmware: self.info.map_or_else(
                     || "".into(),
@@ -807,7 +812,10 @@ impl SlimeHidDecoder {
                     firmware: self.firmware.as_deref().unwrap_or_default().into(),
                     protocol_version: Some(3),
                     firmware_date_unix: self.firmware_date_unix,
-                    model: self.model.clone().or_else(|| self.custom_hardware_type.clone()),
+                    model: self
+                        .model
+                        .clone()
+                        .or_else(|| self.custom_hardware_type.clone()),
                     manufacturer: self.manufacturer.clone(),
                     board_type: self.hardware_type.filter(|&kind| kind != 0).map(u16::from),
                     hardware_revision: self
@@ -884,7 +892,9 @@ impl SlimeHidDecoder {
                 registration_changed = slot.info != Some(tracker) || slot.sensor != sensor;
                 slot.info = Some(tracker);
                 slot.sensor = sensor;
-                if registration_changed && let Some(event) = slot.registration(channel, self.version) {
+                if registration_changed
+                    && let Some(event) = slot.registration(channel, self.version)
+                {
                     emit(event);
                 }
                 emit(telemetry_event(channel, captured_at, telemetry));
@@ -1277,6 +1287,31 @@ mod tests {
                 reg.mag_enabled, expected_mag_enabled,
                 "mag_status={mag_status}"
             );
+        }
+    }
+
+    #[test]
+    fn registration_limits_slimevr_manufacturer_to_official_boards() {
+        let at = CaptureTime(MonoTime::ZERO);
+        for (board, expected) in [(24_u8, None), (25_u8, Some("SlimeVR"))] {
+            let mut codec = decoder();
+            let mut events = Vec::new();
+            let raw = [
+                0, 205, 2, 1, b'R', 1, 15, 2, 1, 2, 3, 4, 5, 6, 7, board, 3, board, 9, 1, 0, 0, 0,
+                1, 0, 0, 2, 17, 2, 0, 16, 0, 1, 0, 0,
+            ];
+            codec
+                .decode_report_bytes(&raw, at, |e| events.push(e))
+                .unwrap();
+            let reg = events
+                .iter()
+                .rev()
+                .find_map(|event| match event {
+                    IngressEvent::TrackerRegistered { meta, .. } => Some(meta),
+                    _ => None,
+                })
+                .expect("registration event");
+            assert_eq!(reg.manufacturer.as_deref(), expected, "board={board}");
         }
     }
 }
