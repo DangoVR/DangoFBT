@@ -84,7 +84,7 @@ export function MaintenanceSettings(props: SettingsFormProps) {
   return (
     <View testID="maintenance-settings-page" class="gap-5 pb-6">
       <View class="flex-row flex-wrap items-center justify-between gap-3">
-        <Text class="max-w-3xl text-(length:--type-sm) leading-relaxed text-muted-foreground">
+        <Text class="text-(length:--type-sm) leading-relaxed text-muted-foreground">
           {t("settings-maintenance-description")}
         </Text>
         <Button
@@ -197,7 +197,7 @@ export function MaintenanceSettings(props: SettingsFormProps) {
               variant="secondary"
               size="sm"
               label={t("settings-maintenance-bindings-start")}
-              disabled={busy.pending() || !props.settings?.bindingsProviderAction}
+              disabled={busy.pending() || !props.settings?.bindingsProviderAction || !snap()?.steamvr.running}
               onPress={() => runBindings("start")}
             />
             <Button
@@ -213,7 +213,7 @@ export function MaintenanceSettings(props: SettingsFormProps) {
               variant="secondary"
               size="sm"
               label={t("settings-maintenance-bindings-restart")}
-              disabled={busy.pending() || !props.settings?.bindingsProviderAction}
+              disabled={busy.pending() || !props.settings?.bindingsProviderAction || !snap()?.steamvr.running}
               onPress={() => runBindings("restart")}
             />
             <Button

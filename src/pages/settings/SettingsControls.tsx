@@ -101,7 +101,7 @@ export function SettingsGroup(props: {
             {(title) => <SettingsSectionDivider title={title()} />}
           </If>
           <If when={props.description}>
-            {(desc) => <Text class="max-w-3xl text-(length:--type-xs) leading-relaxed text-muted-foreground">{desc()}</Text>}
+            {(desc) => <Text class="text-(length:--type-xs) leading-relaxed text-muted-foreground">{desc()}</Text>}
           </If>
           {props.details}
         </View>

@@ -1637,6 +1637,7 @@ mod tests {
             enable_hid: false,
             auto_allow_unknown_udp: false,
             enable_oscquery: false,
+            bindings_provider_auto_start: true,
             bind_loopback_only: true,
         })
         .unwrap();
@@ -1704,6 +1705,7 @@ mod tests {
             enable_hid: false,
             auto_allow_unknown_udp: false,
             enable_oscquery: false,
+            bindings_provider_auto_start: true,
             bind_loopback_only: true,
         })
         .unwrap();
@@ -1764,6 +1766,7 @@ mod tests {
             enable_hid: false,
             auto_allow_unknown_udp: false,
             enable_oscquery: false,
+            bindings_provider_auto_start: true,
             bind_loopback_only: true,
         })
         .unwrap();
@@ -1891,6 +1894,7 @@ mod tests {
             enable_hid: false,
             auto_allow_unknown_udp: false,
             enable_oscquery: false,
+            bindings_provider_auto_start: true,
             bind_loopback_only: true,
         })
         .unwrap();

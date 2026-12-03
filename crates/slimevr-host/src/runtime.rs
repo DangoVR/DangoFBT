@@ -1694,6 +1694,8 @@ pub struct HostOptions {
     pub auto_allow_unknown_udp: bool,
     /// Advertise the default VRChat OSC input using OSCQuery HTTP and mDNS.
     pub enable_oscquery: bool,
+    /// Auto-start `slimevr-bindings-provider` while SteamVR is running.
+    pub bindings_provider_auto_start: bool,
     /// Bind runtime network listeners to loopback only (used in automated tests).
     pub bind_loopback_only: bool,
 }
@@ -1710,6 +1712,7 @@ impl HostOptions {
             enable_hid: true,
             auto_allow_unknown_udp: true,
             enable_oscquery: false,
+            bindings_provider_auto_start: true,
             bind_loopback_only: false,
         }
     }
@@ -1914,7 +1917,7 @@ impl RunningServer {
                 bindings_provider_health: Arc::new(std::sync::RwLock::new(
                     crate::bindings_provider::BindingsProviderHealth::default(),
                 )),
-                bindings_provider_auto_start: AtomicBool::new(true),
+                bindings_provider_auto_start: AtomicBool::new(options.bindings_provider_auto_start),
                 bindings_provider_cmd: Mutex::new(None),
                 bindings_provider_clear_override: AtomicBool::new(false),
                 steamvr_running: AtomicBool::new(false),
@@ -3492,6 +3495,7 @@ mod checklist_observer_tests {
             enable_hid: false,
             auto_allow_unknown_udp: false,
             enable_oscquery: false,
+            bindings_provider_auto_start: true,
             bind_loopback_only: true,
         })
         .expect("start server");
@@ -3575,6 +3579,7 @@ mod checklist_observer_tests {
             enable_hid: false,
             auto_allow_unknown_udp: false,
             enable_oscquery: false,
+            bindings_provider_auto_start: true,
             bind_loopback_only: true,
         })
         .expect("start server");
@@ -3693,6 +3698,7 @@ mod osc_status_tests {
             enable_hid: false,
             auto_allow_unknown_udp: false,
             enable_oscquery: false,
+            bindings_provider_auto_start: true,
             bind_loopback_only: true,
         })
         .expect("start server");
@@ -3973,6 +3979,7 @@ mod osc_status_tests {
             enable_hid: false,
             auto_allow_unknown_udp: true,
             enable_oscquery: false,
+            bindings_provider_auto_start: true,
             bind_loopback_only: true,
         })
         .expect_err("expected UDP bind failure");
@@ -4050,6 +4057,28 @@ mod osc_status_tests {
         server
             .shutdown()
             .expect("shutdown cleanly with active autobone worker");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn host_options_bindings_provider_auto_start_seeds_runtime_handle() {
+        let dir =
+            std::env::temp_dir().join(format!("slimevr-bindings-autostart-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let server = RunningServer::start(HostOptions {
+            bindings_provider_auto_start: false,
+            config_dir: dir.clone(),
+            udp_tracker_port: 0,
+            solarxr_ws_port: None,
+            enable_desktop_ipc: false,
+            enable_hid: false,
+            auto_allow_unknown_udp: false,
+            enable_oscquery: false,
+            bind_loopback_only: true,
+        })
+        .expect("start server with auto-start disabled");
+        assert!(!server.handle().bindings_provider_auto_start());
+        server.shutdown().expect("shutdown server");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

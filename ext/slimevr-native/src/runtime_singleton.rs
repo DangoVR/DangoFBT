@@ -160,8 +160,10 @@ fn start() -> Result<RunningServer, StartupFailure> {
             )));
         }
     };
+    let config_dir = config_dir();
     let options = HostOptions {
-        config_dir: config_dir(),
+        bindings_provider_auto_start: saved_bindings_provider_auto_start(&config_dir),
+        config_dir,
         udp_tracker_port,
         auto_allow_unknown_udp: env::var_os("SLIMEVR_STRICT_UDP_PAIRING").is_none(),
         solarxr_ws_port: None,
@@ -171,6 +173,16 @@ fn start() -> Result<RunningServer, StartupFailure> {
         bind_loopback_only: env::var_os("SLIMEVR_BIND_LOOPBACK").is_some(),
     };
     RunningServer::start(options).map_err(StartupFailure::from_host_error)
+}
+
+fn saved_bindings_provider_auto_start(config_dir: &std::path::Path) -> bool {
+    slimevr_state::ConfigStore::new(config_dir)
+        .load_ui_preferences()
+        .ok()
+        .flatten()
+        .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
+        .and_then(|value| value.get("bindingsProviderAutoStart")?.as_bool())
+        .unwrap_or(true)
 }
 
 pub(crate) fn config_dir() -> PathBuf {
@@ -191,4 +203,36 @@ pub(crate) fn config_dir() -> PathBuf {
         None
     };
     base.unwrap_or_else(env::temp_dir).join("slimevr-rust")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::saved_bindings_provider_auto_start;
+    use std::fs;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn saved_bindings_provider_auto_start_reads_ui_preferences_with_true_default() {
+        let dir = std::env::temp_dir().join(format!(
+            "slimevr-runtime-singleton-{}",
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        assert!(saved_bindings_provider_auto_start(&dir));
+
+        let prefs = dir.join("ui_preferences.json");
+        fs::write(&prefs, r#"{"bindingsProviderAutoStart":false}"#).unwrap();
+        assert!(!saved_bindings_provider_auto_start(&dir));
+
+        fs::write(&prefs, r#"{"bindingsProviderAutoStart":true}"#).unwrap();
+        assert!(saved_bindings_provider_auto_start(&dir));
+
+        fs::write(&prefs, "not json").unwrap();
+        assert!(saved_bindings_provider_auto_start(&dir));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
 }
