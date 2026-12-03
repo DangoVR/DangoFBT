@@ -279,6 +279,7 @@ tracker-table-column-rotation = 旋轉 X/Y/Z
 tracker-table-column-position = 位置 X/Y/Z
 tracker-table-column-stay_aligned = 持續校正
 tracker-table-column-url = URL
+tracker-table-column-pairing_id = Pairing ID
 
 ## Tracker rotation
 tracker-rotation-front = 前
@@ -302,6 +303,7 @@ tracker-infos-mac_address = MAC 位址
 tracker-infos-imu = 慣性測量單元 (IMU)
 tracker-infos-board_type = 主板
 tracker-infos-network_version = 通訊協定版本
+tracker-infos-pairing_id = Pairing ID
 tracker-infos-magnetometer = 磁力計
 tracker-infos-magnetometer-status-v1 =
     { $status ->

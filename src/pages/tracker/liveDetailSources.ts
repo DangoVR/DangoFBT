@@ -134,6 +134,7 @@ export function createLiveTrackerDetailSource(adapter: LiveDetailAdapter): Track
       firmwareVersion: saved?.firmwareVersion?.trim() || undefined,
       firmwareDate: saved?.firmwareDate?.trim() || undefined,
       protocolVersion: saved?.protocolVersion ?? undefined,
+      pairingId: saved?.pairingId ?? undefined,
       address: saved?.ipAddress?.trim() || undefined,
       macAddress: saved?.macAddress?.trim() || undefined,
       packetLoss: row.packetLossPct ?? undefined,

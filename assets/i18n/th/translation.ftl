@@ -280,6 +280,7 @@ tracker-table-column-rotation = การหมุน X/Y/Z
 tracker-table-column-position = ตำแหน่ง X/Y/Z
 tracker-table-column-stay_aligned = จัดแนวต่อเนื่อง
 tracker-table-column-url = URL
+tracker-table-column-pairing_id = Pairing ID
 
 ## Tracker rotation
 tracker-rotation-front = หน้า
@@ -303,6 +304,7 @@ tracker-infos-mac_address = ที่อยู่ MAC
 tracker-infos-imu = เซ็นเซอร์ IMU
 tracker-infos-board_type = เมนบอร์ด
 tracker-infos-network_version = เวอร์ชันโปรโตคอล
+tracker-infos-pairing_id = Pairing ID
 tracker-infos-magnetometer = เซ็นเซอร์สนามแม่เหล็ก
 tracker-infos-magnetometer-status-v1 =
     { $status ->

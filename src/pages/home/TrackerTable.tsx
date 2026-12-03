@@ -37,6 +37,7 @@ export interface HomeTableColumns {
   readonly position: boolean;
   readonly stayAligned: boolean;
   readonly url: boolean;
+  readonly pairingId: boolean;
 }
 
 export const DEFAULT_HOME_COLUMNS: HomeTableColumns = {
@@ -50,6 +51,7 @@ export const DEFAULT_HOME_COLUMNS: HomeTableColumns = {
   position: false,
   stayAligned: true,
   url: false,
+  pairingId: false,
 };
 
 export interface TrackerGroup {
@@ -76,6 +78,7 @@ export const DEFAULT_HOME_COLUMN_ORDER: readonly HomeTableDataColumnId[] = [
   "position",
   "stayAligned",
   "url",
+  "pairingId",
 ];
 
 export interface TrackerTableProps {
@@ -101,13 +104,14 @@ export interface TrackerTableProps {
   active?: () => boolean;
 }
 
-export type SortKey = "bodyPart" | "name" | "type" | "battery" | "ping" | "tps" | "temperature";
+export type SortKey = "bodyPart" | "name" | "type" | "pairingId" | "battery" | "ping" | "tps" | "temperature";
 export type SortState = { readonly key: SortKey; readonly dir: "asc" | "desc" } | null;
 
 const VALID_SORT_KEYS: ReadonlySet<string> = new Set([
   "bodyPart",
   "name",
   "type",
+  "pairingId",
   "battery",
   "ping",
   "tps",
@@ -216,6 +220,7 @@ const ALL_COLUMNS: readonly ColumnSpec[] = [
   { id: "position", label: "tracker-table-column-position", widthPx: 160, minWidthPx: 96, maxWidthPx: 420 },
   { id: "stayAligned", label: "tracker-table-column-stay_aligned", widthPx: 96, minWidthPx: 64, maxWidthPx: 240 },
   { id: "url", label: "tracker-table-column-url", widthPx: 160, minWidthPx: 88, maxWidthPx: 420 },
+  { id: "pairingId", label: "tracker-table-column-pairing_id", sortKey: "pairingId", widthPx: 72, minWidthPx: 56, maxWidthPx: 160 },
 ] as const;
 
 const COL_BY_ID = Object.fromEntries(ALL_COLUMNS.map((c) => [c.id, c])) as Record<HomeTableColumnId, ColumnSpec>;
@@ -341,6 +346,7 @@ function resolveColumns(overrides?: Partial<HomeTableColumns>): HomeTableColumns
     position: overrides.position ?? DEFAULT_HOME_COLUMNS.position,
     stayAligned: overrides.stayAligned ?? DEFAULT_HOME_COLUMNS.stayAligned,
     url: overrides.url ?? DEFAULT_HOME_COLUMNS.url,
+    pairingId: overrides.pairingId ?? DEFAULT_HOME_COLUMNS.pairingId,
   };
 }
 
@@ -385,6 +391,9 @@ function sortKeys(
         break;
       case "type":
         cmp = (details?.(ka)?.manufacturer ?? "").localeCompare(details?.(kb)?.manufacturer ?? "");
+        break;
+      case "pairingId":
+        cmp = compareNullableNum(details?.(ka)?.pairingId, details?.(kb)?.pairingId);
         break;
       case "battery":
         if (a.batteryPct != null || b.batteryPct != null) {
@@ -600,6 +609,15 @@ function TrackerTableRow(props: TableRowProps) {
                   {details()?.ipAddress ?? details()?.macAddress ?? ""}
                 </Text>
               );
+            case "pairingId":
+              return (
+                <Text
+                  style={{ ...colStyle("pairingId"), numberOfLines: 1 }}
+                  class={`truncate text-center text-(length:--type-xs) tabular-nums ${props.highContrast ? "text-foreground" : "text-muted-foreground"}`}
+                >
+                  {details()?.pairingId != null ? `#${details()!.pairingId}` : missing}
+                </Text>
+              );
           }
         }
 
@@ -648,6 +666,7 @@ type GroupProps = Pick<
   group: TrackerGroup;
   table: boolean;
   orderedColumns: readonly HomeTableDataColumnId[];
+  showPairingId: boolean;
   columnWidths?: HomeTableColumnWidths;
   sort: SortState;
   viewportWidth?: number;
@@ -796,6 +815,7 @@ function TrackerRows(
     | "trackerDetails"
     | "table"
     | "orderedColumns"
+    | "showPairingId"
     | "columnWidths"
     | "showBatteryVoltage"
     | "showNumericSignal"
@@ -821,6 +841,7 @@ function TrackerRows(
                   store={props.store} router={props.router} trackerKey={key()} trackerDetails={props.trackerDetails}
                   velocity={velocity} warning={warning}
                   showBatteryVoltage={props.showBatteryVoltage} showNumericSignal={props.showNumericSignal}
+                  showPairingId={props.showPairingId}
                 />
               </View>
             )}>
@@ -908,7 +929,7 @@ function TrackerGroupSection(props: GroupProps) {
           <If when={sections().assigned.length > 0}>
             <TrackerRows
               store={props.store} router={props.router} trackerDetails={props.trackerDetails}
-              table={props.table} orderedColumns={props.orderedColumns} columnWidths={props.columnWidths}
+              table={props.table} orderedColumns={props.orderedColumns} showPairingId={props.showPairingId} columnWidths={props.columnWidths}
               showBatteryVoltage={props.showBatteryVoltage} showNumericSignal={props.showNumericSignal}
               highContrast={props.highContrast} preciseRotation={props.preciseRotation} rawSlimeRotation={props.rawSlimeRotation}
               velocityFor={props.velocityFor} warningFor={props.warningFor}
@@ -928,7 +949,7 @@ function TrackerGroupSection(props: GroupProps) {
             </If>
             <TrackerRows
               store={props.store} router={props.router} trackerDetails={props.trackerDetails}
-              table={props.table} orderedColumns={props.orderedColumns} columnWidths={props.columnWidths}
+              table={props.table} orderedColumns={props.orderedColumns} showPairingId={props.showPairingId} columnWidths={props.columnWidths}
               showBatteryVoltage={props.showBatteryVoltage} showNumericSignal={props.showNumericSignal}
               highContrast={props.highContrast} preciseRotation={props.preciseRotation} rawSlimeRotation={props.rawSlimeRotation}
               velocityFor={props.velocityFor} warningFor={props.warningFor}
@@ -1288,7 +1309,7 @@ export function TrackerTable(props: TrackerTableProps) {
         {(group) => (
           <TrackerGroupSection
             group={group()} store={props.store} router={props.router} trackerDetails={props.trackerDetails}
-            table={props.layout === "table"} orderedColumns={activeDataColumns()} columnWidths={effectiveWidths()} sort={activeSort()}
+            table={props.layout === "table"} orderedColumns={activeDataColumns()} showPairingId={visibleColumns().pairingId} columnWidths={effectiveWidths()} sort={activeSort()}
             showBatteryVoltage={props.showBatteryVoltage} showNumericSignal={props.showNumericSignal}
             highContrast={props.highContrast} preciseRotation={props.preciseRotation} rawSlimeRotation={props.rawSlimeRotation}
             velocityFor={props.velocityFor} warningFor={props.warningFor}

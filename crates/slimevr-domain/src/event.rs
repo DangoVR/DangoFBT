@@ -106,6 +106,7 @@ pub struct TrackerHardwareMeta {
     pub firmware: Box<str>,
     pub firmware_date: Option<Box<str>>,
     pub protocol_version: Option<u32>,
+    pub pairing_id: Option<u8>,
     pub intended_role: Option<Bone>,
     pub intended_bone_offset: Option<[f32; 3]>,
     pub reliable_reference: bool,

@@ -911,6 +911,7 @@ const TABLE_COLUMN_SETTINGS: readonly {
   { columnId: "position", key: "colPosition", labelKey: "tracker-table-column-position", defaultValue: false },
   { columnId: "stayAligned", key: "colStayAligned", labelKey: "tracker-table-column-stay_aligned", defaultValue: true },
   { columnId: "url", key: "colUrl", labelKey: "tracker-table-column-url", defaultValue: false },
+  { columnId: "pairingId", key: "colPairingId", labelKey: "tracker-table-column-pairing_id", defaultValue: false },
 ];
 const TABLE_COLUMN_BY_ID = Object.fromEntries(TABLE_COLUMN_SETTINGS.map((col) => [col.columnId, col])) as Record<
   HomeTableDataColumnId,

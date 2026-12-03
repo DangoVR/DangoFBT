@@ -281,6 +281,7 @@ tracker-table-column-rotation = Góc quay X/Y/Z
 tracker-table-column-position = Tọa độ X/Y/Z
 tracker-table-column-stay_aligned = Giữ căn chỉnh
 tracker-table-column-url = Đường dẫn
+tracker-table-column-pairing_id = Pairing ID
 
 ## Tracker rotation
 tracker-rotation-front = Trước
@@ -304,6 +305,7 @@ tracker-infos-mac_address = Địa chỉ MAC
 tracker-infos-imu = Cảm biến IMU (IMU Sensor)
 tracker-infos-board_type = Bảng mạch chính
 tracker-infos-network_version = Phiên bản giao thức
+tracker-infos-pairing_id = Pairing ID
 tracker-infos-magnetometer = Từ kế
 tracker-infos-magnetometer-status-v1 =
     { $status ->

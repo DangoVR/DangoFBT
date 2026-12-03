@@ -281,6 +281,7 @@ tracker-table-column-rotation = Rotace X/Y/Z
 tracker-table-column-position = Pozice X/Y/Z
 tracker-table-column-stay_aligned = Zůstaň Srovnaný (Stay Aligned)
 tracker-table-column-url = URL
+tracker-table-column-pairing_id = Pairing ID
 
 ## Tracker rotation
 tracker-rotation-front = Přední
@@ -304,6 +305,7 @@ tracker-infos-mac_address = MAC adresa
 tracker-infos-imu = Senzor IMU
 tracker-infos-board_type = Základní deska
 tracker-infos-network_version = Verze protokolu
+tracker-infos-pairing_id = Pairing ID
 tracker-infos-magnetometer = Magnetometr
 tracker-infos-magnetometer-status-v1 =
     { $status ->

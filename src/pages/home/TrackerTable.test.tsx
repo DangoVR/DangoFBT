@@ -111,6 +111,7 @@ test("column order helpers normalize, parse, serialize, and reorder columns", ()
     "position",
     "stayAligned",
     "url",
+    "pairingId",
   ]);
   expect(parseHomeTableColumnOrder("not-json")).toEqual(DEFAULT_HOME_COLUMN_ORDER);
   expect(parseHomeTableColumnOrder(JSON.stringify(["url", "tps"]))[0]).toBe("url");

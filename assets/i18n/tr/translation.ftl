@@ -280,6 +280,7 @@ tracker-table-column-rotation = Rotasyon X/Y/Z
 tracker-table-column-position = Pozisyon X/Y/Z
 tracker-table-column-stay_aligned = Hizalı Kal
 tracker-table-column-url = URL
+tracker-table-column-pairing_id = Pairing ID
 
 ## Tracker rotation
 tracker-rotation-front = Ön
@@ -303,6 +304,7 @@ tracker-infos-mac_address = MAC adresi
 tracker-infos-imu = IMU Sensör
 tracker-infos-board_type = Ana kart
 tracker-infos-network_version = Protokol Sürümü
+tracker-infos-pairing_id = Pairing ID
 tracker-infos-magnetometer = Manyetometre
 tracker-infos-magnetometer-status-v1 =
     { $status ->

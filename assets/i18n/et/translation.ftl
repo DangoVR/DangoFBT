@@ -281,6 +281,7 @@ tracker-table-column-rotation = Pööre X/Y/Z
 tracker-table-column-position = Positsioon X/Y/Z
 tracker-table-column-stay_aligned = Püsi joondatuna
 tracker-table-column-url = URL
+tracker-table-column-pairing_id = Pairing ID
 
 ## Tracker rotation
 tracker-rotation-front = Ees
@@ -304,6 +305,7 @@ tracker-infos-mac_address = MAC-aadress
 tracker-infos-imu = IMU sensor
 tracker-infos-board_type = Põhiplaat
 tracker-infos-network_version = Protokolli versioon
+tracker-infos-pairing_id = Pairing ID
 tracker-infos-magnetometer = Magnetomeeter
 tracker-infos-magnetometer-status-v1 =
     { $status ->

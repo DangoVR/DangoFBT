@@ -166,12 +166,15 @@ test("home table columns, display preferences, and device detail sources propaga
 
   expect(backend.values?.()?.colBattery).toBe(true);
   expect(backend.values?.()?.colType).toBe(false);
+  expect(backend.values?.()?.colPairingId).toBe(false);
   expect(backend.values?.()?.colPosition).toBe(false);
   expect(backend.values?.()?.showBatteryVoltage).toBe(true);
   expect(backend.values?.()?.showNumericSignal).toBe(true);
   expect(backend.values?.()?.skeletonPreviewVisible).toBe(true);
   await backend.set?.("colPosition", true, 1);
+  await backend.set?.("colPairingId", true, 1);
   expect(backend.values?.()?.colPosition).toBe(true);
+  expect(backend.values?.()?.colPairingId).toBe(true);
 
   const meta = {
     trackers: {
@@ -257,6 +260,7 @@ test("Wave 10 HID naming, address omission, battery runtime, and gap severity co
           mcu: "NRF52",
           manufacturer: "SlimeVR",
           protocolVersion: 2,
+          pairingId: 3,
           hasMag: false,
           allowMag: false,
         },
@@ -274,6 +278,7 @@ test("Wave 10 HID naming, address omission, battery runtime, and gap severity co
   expect(detail?.address).toBeUndefined();
   expect(detail?.macAddress).toBeUndefined();
   expect(detail?.protocolVersion).toBe(2);
+  expect(detail?.pairingId).toBe(3);
   expect(detail?.board).toBe("GENERIC_NRF");
   expect(detail?.imu).toBe("ICM45686");
   expect(detail?.mcu).toBe("NRF52");

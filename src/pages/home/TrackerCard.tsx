@@ -28,6 +28,7 @@ export interface TrackerDetails {
   readonly model?: string;
   readonly dongleId?: string;
   readonly manufacturer?: string;
+  readonly pairingId?: number;
   readonly ipAddress?: string;
   readonly macAddress?: string;
   /** Euler angles in degrees and measured acceleration in m/s², both XYZ. */
@@ -48,6 +49,7 @@ export interface TrackerCardProps {
   warning?: () => TrackerChecklistWarning | undefined;
   showBatteryVoltage?: boolean;
   showNumericSignal?: boolean;
+  showPairingId?: boolean;
 }
 
 export function trackerName(tracker: TrackerSummary, details?: TrackerDetails) {
@@ -283,8 +285,13 @@ export function TrackerCard(props: TrackerCardProps) {
             <TrackerIdentityCell tracker={row()} details={details()} warning={warning()} t={props.store.t} />
             <Icon name="chevron-right" tone="muted-foreground" />
           </View>
-          <If when={row().batteryPct != null || row().batteryVolts != null || row().rssiDbm != null || row().pingMs != null || row().stayAlignedYawDeg != null || row().stayAlignedLocked || warmup() !== null}>
+          <If when={row().batteryPct != null || row().batteryVolts != null || row().rssiDbm != null || row().pingMs != null || row().stayAlignedYawDeg != null || row().stayAlignedLocked || warmup() !== null || (props.showPairingId && details()?.pairingId != null)}>
             <View class="flex-row flex-wrap items-center gap-x-3 gap-y-1">
+              <If when={props.showPairingId && details()?.pairingId != null}>
+                <Text style={{ numberOfLines: 1 }} class="text-(length:--type-xs) tabular-nums text-muted-foreground">
+                  {`#${details()!.pairingId}`}
+                </Text>
+              </If>
               <If when={row().batteryPct != null || row().batteryVolts != null}>
                 <View class="flex-row items-center gap-1">
                   <Icon name={batteryIcon(row())} tone={batteryTone(row())} />

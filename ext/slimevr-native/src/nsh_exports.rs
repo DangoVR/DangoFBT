@@ -2452,6 +2452,7 @@ fn tracker_metadata(
         "firmwareVersion": hw.map(|h| h.firmware.as_ref()).filter(|s| !s.is_empty()),
         "firmwareDate": hw.and_then(|h| h.firmware_date.as_deref()),
         "protocolVersion": hw.and_then(|h| h.protocol_version),
+        "pairingId": hw.and_then(|h| h.pairing_id),
         "ipAddress": ip_address,
         "macAddress": mac_address,
     })
@@ -5257,6 +5258,7 @@ mod tests {
             "mcu",
             "firmwareVersion",
             "protocolVersion",
+            "pairingId",
             "customName",
             "allowMag",
             "manufacturer",
@@ -5641,6 +5643,7 @@ mod tests {
                     firmware: "1.0.0".into(),
                     firmware_date: Some("2026-11-27".into()),
                     protocol_version: Some(3),
+                    pairing_id: Some(0),
                     custom_board: None,
                     manufacturer: Some("SlimeNRF".into()),
                     model: Some("SlimeNRF Tracker".into()),
@@ -5661,6 +5664,10 @@ mod tests {
         loop {
             let metadata = session.get_device_metadata();
             if metadata["trackers"]["hid:0001020304050607"]["imu"] == "ICM45686" {
+                assert_eq!(
+                    metadata["trackers"]["hid:0001020304050607"]["pairingId"],
+                    json!(0)
+                );
                 assert_eq!(metadata["dongles"]["rx1"]["firmwareVersion"], "1.0.0");
                 break;
             }

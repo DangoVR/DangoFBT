@@ -650,6 +650,7 @@ impl TrackerSlot {
                         .then(|| format!("{year:04}-{month:02}-{day:02}").into_boxed_str())
                 }),
                 protocol_version: self.protocol.map(u32::from).or(fallback_proto),
+                pairing_id: u8::try_from(channel.channel.0).ok(),
                 intended_role: Bone::from_solarxr_body_part_id(self.sensor.default_body_position),
                 intended_bone_offset: None,
                 reliable_reference: false,
@@ -1291,27 +1292,77 @@ mod tests {
     }
 
     #[test]
-    fn registration_limits_slimevr_manufacturer_to_official_boards() {
+    fn registration_sets_pairing_id_and_limits_slimevr_manufacturer_to_official_boards() {
         let at = CaptureTime(MonoTime::ZERO);
-        for (board, expected) in [(24_u8, None), (25_u8, Some("SlimeVR"))] {
-            let mut codec = decoder();
-            let mut events = Vec::new();
-            let raw = [
-                0, 205, 2, 1, b'R', 1, 15, 2, 1, 2, 3, 4, 5, 6, 7, board, 3, board, 9, 1, 0, 0, 0,
-                1, 0, 0, 2, 17, 2, 0, 16, 0, 1, 0, 0,
-            ];
-            codec
-                .decode_report_bytes(&raw, at, |e| events.push(e))
-                .unwrap();
-            let reg = events
-                .iter()
-                .rev()
-                .find_map(|event| match event {
-                    IngressEvent::TrackerRegistered { meta, .. } => Some(meta),
-                    _ => None,
-                })
-                .expect("registration event");
-            assert_eq!(reg.manufacturer.as_deref(), expected, "board={board}");
-        }
+
+        // V3 generic DIY board (GENERIC_NRF = 24) in slot 2
+        let mut v3 = decoder();
+        let mut events = Vec::new();
+        let v3_generic = [
+            0, 205, 2, 1, b'R', // Dongle Model negotiates V3
+            1, 15, 2, 1, 2, 3, 4, 5, 6, 7, 8, 3, 24, 9, 1, 0, 0, 0, 1, 0,
+            0, // DeviceInfo (slot 2)
+            2, 17, 2, 0, 16, 0, 1, 0, 0, // SensorInfo (slot 2)
+        ];
+        v3.decode_report_bytes(&v3_generic, at, |event| events.push(event))
+            .unwrap();
+        let reg = events
+            .iter()
+            .rev()
+            .find_map(|event| match event {
+                IngressEvent::TrackerRegistered { meta, .. } => Some(meta),
+                _ => None,
+            })
+            .expect("v3 registration");
+        assert_eq!(reg.manufacturer, None);
+        assert_eq!(reg.pairing_id, Some(2));
+
+        // SlimeVR board (board_type = 25) gets "SlimeVR" manufacturer
+        let mut v3_official = decoder();
+        let mut official_events = Vec::new();
+        let v3_official_bytes = [
+            0, 205, 2, 1, b'R', 1, 15, 4, 1, 2, 3, 4, 5, 6, 7, 9, 3, 25, 9, 1, 0, 0, 0, 1, 0, 0, 2,
+            17, 4, 0, 16, 0, 1, 0, 0,
+        ];
+        v3_official
+            .decode_report_bytes(&v3_official_bytes, at, |event| official_events.push(event))
+            .unwrap();
+        let official_reg = official_events
+            .iter()
+            .rev()
+            .find_map(|event| match event {
+                IngressEvent::TrackerRegistered { meta, .. } => Some(meta),
+                _ => None,
+            })
+            .expect("v3 official registration");
+        assert_eq!(official_reg.manufacturer.as_deref(), Some("SlimeVR"));
+        assert_eq!(official_reg.pairing_id, Some(4));
+
+        // Legacy V2 packet format: LegacyRegister (255) + LegacyInfo (0) in slot 3 with board_type = 24
+        let mut v2 = decoder();
+        let mut v2_events = Vec::new();
+        let mut report = [254_u8; HID_REPORT_SIZE];
+        // Subpacket 0: LegacyRegister (raw[0] = 255, slot = 3, reversed 6-byte address at 2..8)
+        report[0] = 255;
+        report[1] = 3;
+        report[2..8].copy_from_slice(&[0x67, 0x43, 0x3E, 0x60, 0x61, 0x3B]);
+        // Subpacket 1: LegacyInfo (raw[0] = 0, slot = 3, board = 24, mcu = 9, imu = 16)
+        report[16] = 0;
+        report[17] = 3;
+        report[21] = 24;
+        report[22] = 9;
+        report[24] = 16;
+        v2.decode_report(&report, at, |event| v2_events.push(event))
+            .unwrap();
+        let v2_reg = v2_events
+            .iter()
+            .rev()
+            .find_map(|event| match event {
+                IngressEvent::TrackerRegistered { meta, .. } => Some(meta),
+                _ => None,
+            })
+            .expect("v2 registration");
+        assert_eq!(v2_reg.manufacturer, None);
+        assert_eq!(v2_reg.pairing_id, Some(3));
     }
 }

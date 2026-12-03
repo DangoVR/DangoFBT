@@ -25,6 +25,7 @@ export interface TrackerDetailSnapshot {
   readonly address?: string;
   readonly macAddress?: string;
   readonly protocolVersion?: number;
+  readonly pairingId?: number;
   readonly packetsLost?: number;
   readonly packetsReceived?: number;
   /** Packet loss ratio (0–1). */
@@ -322,6 +323,10 @@ function TrackerDetails<T>(props: TrackerDetailPageProps<T>) {
                           : undefined}
                       />
                       <DetailMetric label={t("tracker-infos-network_version")} value={details.value()?.protocolVersion} />
+                      <DetailMetric
+                        label={t("tracker-infos-pairing_id")}
+                        value={details.value()?.pairingId != null ? `#${details.value()!.pairingId}` : undefined}
+                      />
                       <DetailMetric label={t("tracker-table-column-battery")} value={percentage(entry().batteryPct)} />
                       <DetailMetric label={t("tracker-detail-voltage")} value={measurement(entry().batteryVolts, " V", 2)} />
                       <DetailMetric label={t("tracker-table-column-temperature")} value={measurement(entry().tempC, " °C", 1)} />

@@ -263,6 +263,7 @@ tracker-table-column-rotation = 回転 X/Y/Z
 tracker-table-column-position = 位置 X/Y/Z
 tracker-table-column-stay_aligned = Stay Aligned
 tracker-table-column-url = URL
+tracker-table-column-pairing_id = Pairing ID
 
 ## Tracker rotation
 tracker-rotation-front = 前
@@ -286,6 +287,7 @@ tracker-infos-mac_address = MAC アドレス
 tracker-infos-imu = 慣性計測センサー
 tracker-infos-board_type = メインボード
 tracker-infos-network_version = プロトコル・バージョン
+tracker-infos-pairing_id = Pairing ID
 tracker-infos-magnetometer = 磁気センサー
 tracker-infos-magnetometer-status-v1 =
     { $status ->

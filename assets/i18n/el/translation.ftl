@@ -281,6 +281,7 @@ tracker-table-column-rotation = Περιστροφή Χ/Υ/Ζ
 tracker-table-column-position = Θέση Χ/Υ/Ζ
 tracker-table-column-stay_aligned = Διαρκής ευθυγράμμιση
 tracker-table-column-url = διεύθυνση URL
+tracker-table-column-pairing_id = Pairing ID
 
 ## Tracker rotation
 tracker-rotation-front = Μπροστά
@@ -304,6 +305,7 @@ tracker-infos-mac_address = Διεύθυνση MAC
 tracker-infos-imu = Αισθητήρας IMU
 tracker-infos-board_type = Κύρια πλακέτα
 tracker-infos-network_version = Έκδοση πρωτοκόλλου
+tracker-infos-pairing_id = Pairing ID
 tracker-infos-magnetometer = Μαγνητόμετρο
 tracker-infos-magnetometer-status-v1 =
     { $status ->

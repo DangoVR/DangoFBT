@@ -310,6 +310,7 @@ tracker-table-column-rotation = Rotation X/Y/Z
 tracker-table-column-position = Position X/Y/Z
 tracker-table-column-stay_aligned = Stay Aligned
 tracker-table-column-url = URL
+tracker-table-column-pairing_id = Pairing ID
 
 ## Tracker rotation
 tracker-rotation-front = Front
@@ -333,6 +334,7 @@ tracker-infos-mac_address = MAC address
 tracker-infos-imu = IMU Sensor
 tracker-infos-board_type = Main board
 tracker-infos-network_version = Protocol Version
+tracker-infos-pairing_id = Pairing ID
 tracker-infos-magnetometer = Magnetometer
 tracker-infos-magnetometer-status-v1 = { $status ->
     *[NOT_SUPPORTED] Not supported

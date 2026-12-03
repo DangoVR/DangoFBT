@@ -75,6 +75,7 @@ export interface DeviceMetadata {
     readonly imu?: string | null;
     readonly mcu?: string | null;
     readonly protocolVersion?: number | null;
+    readonly pairingId?: number | null;
     readonly ipAddress?: string | null;
     readonly macAddress?: string | null;
   }>>;

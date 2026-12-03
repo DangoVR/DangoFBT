@@ -128,6 +128,7 @@ const messages = {
       "tracker-table-column-position",
       "tracker-table-column-stay_aligned",
       "tracker-table-column-url",
+      "tracker-table-column-pairing_id",
     ],
   ],
   "/settings/checklist": [

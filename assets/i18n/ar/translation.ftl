@@ -280,6 +280,7 @@ tracker-table-column-rotation = دوران X / Y / Z
 tracker-table-column-position = موضع X/Y/Z
 tracker-table-column-stay_aligned = الحفاظ على المحاذاة
 tracker-table-column-url = عنوان URL
+tracker-table-column-pairing_id = Pairing ID
 
 ## Tracker rotation
 tracker-rotation-front = المقدمة
@@ -303,6 +304,7 @@ tracker-infos-mac_address = عنوان MAC
 tracker-infos-imu = مستشعر IMU
 tracker-infos-board_type = اللوحة الرئيسية
 tracker-infos-network_version = نسخة البروتوكول
+tracker-infos-pairing_id = Pairing ID
 tracker-infos-magnetometer = المقياس المغناطيسي
 tracker-infos-magnetometer-status-v1 =
     { $status ->

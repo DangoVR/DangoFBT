@@ -79,6 +79,7 @@ export interface SettingValues {
   colPosition: boolean;
   colStayAligned: boolean;
   colUrl: boolean;
+  colPairingId: boolean;
   homeTableColumnWidths: string;
   homeTableColumnOrder: string;
   homeTableSort: string;

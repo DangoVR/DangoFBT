@@ -281,6 +281,7 @@ tracker-table-column-rotation = סיבוב X/Y/Z
 tracker-table-column-position = מיקום X/Y/Z
 tracker-table-column-stay_aligned = יישור מתמיד
 tracker-table-column-url = כתובת URL
+tracker-table-column-pairing_id = Pairing ID
 
 ## Tracker rotation
 tracker-rotation-front = קדימה
@@ -304,6 +305,7 @@ tracker-infos-mac_address = כתובת MAC
 tracker-infos-imu = חיישן IMU
 tracker-infos-board_type = לוח ראשי
 tracker-infos-network_version = גרסת פרוטוקול
+tracker-infos-pairing_id = Pairing ID
 tracker-infos-magnetometer = מגנטומטר
 tracker-infos-magnetometer-status-v1 =
     { $status ->

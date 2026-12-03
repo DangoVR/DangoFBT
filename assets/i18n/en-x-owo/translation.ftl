@@ -281,6 +281,7 @@ tracker-table-column-rotation = wotaytion x/y/z
 tracker-table-column-position = pawsytion x/y/z
 tracker-table-column-stay_aligned = Stay Awigned
 tracker-table-column-url = uawl
+tracker-table-column-pairing_id = Pairing ID
 
 ## Tracker rotation
 tracker-rotation-front = fwowt
@@ -304,6 +305,7 @@ tracker-infos-mac_address = MAC addwess
 tracker-infos-imu = imu sensow
 tracker-infos-board_type = mane bored
 tracker-infos-network_version = pwotocol vewsiowon
+tracker-infos-pairing_id = Pairing ID
 tracker-infos-magnetometer = magentometer
 tracker-infos-magnetometer-status-v1 =
     { $status ->

@@ -624,6 +624,7 @@ export function App(props: AppProps) {
           name: info.customName ?? undefined,
           model: info.model?.trim() || undefined,
           manufacturer: info.manufacturer ?? undefined,
+          pairingId: info.pairingId ?? undefined,
           ipAddress: info.ipAddress ?? undefined,
           macAddress: info.macAddress ?? undefined,
         };
@@ -644,6 +645,7 @@ export function App(props: AppProps) {
       position: vals.colPosition,
       stayAligned: vals.colStayAligned,
       url: vals.colUrl,
+      pairingId: vals.colPairingId,
     };
   });
 

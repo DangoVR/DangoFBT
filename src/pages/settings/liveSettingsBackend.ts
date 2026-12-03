@@ -135,6 +135,7 @@ const defaults = {
   colPosition: false,
   colStayAligned: true,
   colUrl: false,
+  colPairingId: false,
   homeTableColumnWidths: "",
   homeTableColumnOrder: "",
   homeTableSort: "",

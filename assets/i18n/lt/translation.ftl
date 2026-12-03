@@ -282,6 +282,7 @@ tracker-table-column-rotation = Rotacija X/Y/Z
 tracker-table-column-position = Pozicija X/Y/Z
 tracker-table-column-stay_aligned = Nuolatinis lygiavimas
 tracker-table-column-url = URL
+tracker-table-column-pairing_id = Pairing ID
 
 ## Tracker rotation
 tracker-rotation-front = Priekyje
@@ -305,6 +306,7 @@ tracker-infos-mac_address = MAC adresas
 tracker-infos-imu = IMU jutiklis
 tracker-infos-board_type = Pagrindinė plokštė
 tracker-infos-network_version = Protokolo versija
+tracker-infos-pairing_id = Pairing ID
 tracker-infos-magnetometer = Magnetometras
 tracker-infos-magnetometer-status-v1 =
     { $status ->

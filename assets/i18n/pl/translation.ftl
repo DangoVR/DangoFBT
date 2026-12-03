@@ -281,6 +281,7 @@ tracker-table-column-rotation = Rotacja X/Y/Z
 tracker-table-column-position = Pozycja X/Y/Z
 tracker-table-column-stay_aligned = Wyrównywanie
 tracker-table-column-url = URL
+tracker-table-column-pairing_id = Pairing ID
 
 ## Tracker rotation
 tracker-rotation-front = Przód
@@ -304,6 +305,7 @@ tracker-infos-mac_address = Adres MAC
 tracker-infos-imu = Czujnik IMU
 tracker-infos-board_type = Płyta główna
 tracker-infos-network_version = Wersja protokołu
+tracker-infos-pairing_id = Pairing ID
 tracker-infos-magnetometer = Magnetometr
 tracker-infos-magnetometer-status-v1 =
     { $status ->
