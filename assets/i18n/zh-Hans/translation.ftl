@@ -576,6 +576,8 @@ settings-general-tracker_mechanics-yaw-reset-smooth-time-description = 执行航
 settings-general-tracker_mechanics-save_mounting_reset = 保存佩戴重置结果
 settings-general-tracker_mechanics-save_mounting_reset-description = 在{ -app-name }服务器关闭时保留追踪器自动佩戴重置结果。适用于一体式动捕服等
     追踪器佩戴位置保持不变的场景。<b>不建议普通用户使用！</b>
+settings-general-fk_settings-reset_settings-auto_lying_yaw_reset = 躺姿自动航向重置
+settings-general-fk_settings-reset_settings-auto_lying_yaw_reset-description = 检测到平躺或侧躺时，自动改用头顶与骨骼纵轴的水平方向执行航向重置。侧躺重置时请保持腿部伸直、头部平直不低头。
 settings-general-tracker_mechanics-magnetometer_group = 磁力计
 settings-general-tracker_mechanics-connection_group = 连接
 settings-general-tracker_mechanics-use_mag_on_all_trackers = 在支持的 IMU 追踪器上启用磁力计

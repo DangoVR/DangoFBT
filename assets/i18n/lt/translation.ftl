@@ -583,6 +583,9 @@ settings-general-tracker_mechanics-yaw-reset-smooth-time-description = Sušvelni
 settings-general-tracker_mechanics-save_mounting_reset = Išsaugoti automatinio tvirtinimo pozicijų kalibravimą
 settings-general-tracker_mechanics-save_mounting_reset-description = Išsaugo sekiklių automatinio tvirtinimo pozicijų kalibravimą tarp paleidimų iš naujo. Tai yra naudinga,
     jeigu naudojate sekimo aprangą, kuriame sekikliai nepajuda tarp sesijų. <b>Nerekomenduojama įprastiems naudotojams!</b>
+settings-general-fk_settings-reset_settings-auto_lying_yaw_reset = Auto lying yaw reset
+settings-general-fk_settings-reset_settings-auto_lying_yaw_reset-description = Automatically align horizontal yaw using head and bone longitudinal axes when lying supine or on your side.
+    Keep your legs straight and chin neutral when resetting on your side.
 settings-general-tracker_mechanics-magnetometer_group = Magnetometras
 settings-general-tracker_mechanics-connection_group = Ryšys
 settings-general-tracker_mechanics-use_mag_on_all_trackers = Naudoti magnetometrą visuose IMU jutikliuose, kurie jį turi

@@ -580,6 +580,9 @@ settings-general-tracker_mechanics-yaw-reset-smooth-time-description = Εξομ�
 settings-general-tracker_mechanics-save_mounting_reset = Αποθήκευση αυτόματης βαθμονόμησης τοποθέτησης
 settings-general-tracker_mechanics-save_mounting_reset-description = Αποθηκεύει την αυτόματη βαθμονόμηση τοποθέτησης για τους ανιχνευτές μεταξύ επανεκκινήσεων. Χρήσιμο
     όταν φοράτε στολή όπου οι ανιχνευτές δεν μετακινούνται μεταξύ συνεδριών. <b>Δεν συνιστάται για απλούς χρήστες!</b>
+settings-general-fk_settings-reset_settings-auto_lying_yaw_reset = Auto lying yaw reset
+settings-general-fk_settings-reset_settings-auto_lying_yaw_reset-description = Automatically align horizontal yaw using head and bone longitudinal axes when lying supine or on your side.
+    Keep your legs straight and chin neutral when resetting on your side.
 settings-general-tracker_mechanics-magnetometer_group = Μαγνητόμετρο
 settings-general-tracker_mechanics-connection_group = Σύνδεση
 settings-general-tracker_mechanics-use_mag_on_all_trackers = Χρήση μαγνητομέτρου σε όλους τους ανιχνευτές IMU που το υποστηρίζουν

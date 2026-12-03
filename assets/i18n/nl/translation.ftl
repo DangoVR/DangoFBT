@@ -577,6 +577,9 @@ settings-general-tracker_mechanics-yaw-reset-smooth-time = Yaw reset vertraging 
 settings-general-tracker_mechanics-yaw-reset-smooth-time-description = Vlakt de rotaties van de trackers af bij het uitvoeren van een yaw-reset. 0s schakelt afvlakking uit.
 settings-general-tracker_mechanics-save_mounting_reset = Sla de automatische montage reset kalibratie op
 settings-general-tracker_mechanics-save_mounting_reset-description = Slaat de automatische montage reset kalibraties van de trackers op tussen herstarts. Nuttig als je een pak draagt waarbij trackers niet bewegen tussen sessies. <b>Niet aanbevolen voor normale gebruikers!</b>
+settings-general-fk_settings-reset_settings-auto_lying_yaw_reset = Auto lying yaw reset
+settings-general-fk_settings-reset_settings-auto_lying_yaw_reset-description = Automatically align horizontal yaw using head and bone longitudinal axes when lying supine or on your side.
+    Keep your legs straight and chin neutral when resetting on your side.
 settings-general-tracker_mechanics-magnetometer_group = Magnetometer
 settings-general-tracker_mechanics-connection_group = Verbinding
 settings-general-tracker_mechanics-use_mag_on_all_trackers = Gebruik de magnetometer op alle IMU-trackers die dit ondersteunen

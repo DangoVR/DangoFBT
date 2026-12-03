@@ -33,6 +33,7 @@ export interface SettingValues {
   resetMountingFeet: boolean;
   resetHmdAttitude: boolean;
   saveMountingReset: boolean;
+  autoLyingYawReset: boolean;
   tapYawReset: boolean;
   tapYawResetBodyPart: string;
   tapYawResetMethod: "BOTH" | "TAP" | "BUTTON";

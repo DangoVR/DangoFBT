@@ -579,6 +579,9 @@ settings-general-tracker_mechanics-yaw-reset-smooth-time-description = Sapma (ya
 settings-general-tracker_mechanics-save_mounting_reset = Otomatik montaj kalibrasyonunu kaydet
 settings-general-tracker_mechanics-save_mounting_reset-description = Yeniden başlatmalar arasında takipçiler için otomatik montaj kalibrasyonunu kaydeder. Oturumlar
     arasında takipçilerin yerinden oynamadığı bir kıyafet giyildiğinde kullanışlıdır. <b>Normal kullanıcılar için önerilmez!</b>
+settings-general-fk_settings-reset_settings-auto_lying_yaw_reset = Auto lying yaw reset
+settings-general-fk_settings-reset_settings-auto_lying_yaw_reset-description = Automatically align horizontal yaw using head and bone longitudinal axes when lying supine or on your side.
+    Keep your legs straight and chin neutral when resetting on your side.
 settings-general-tracker_mechanics-magnetometer_group = Manyetometre
 settings-general-tracker_mechanics-connection_group = Bağlantı
 settings-general-tracker_mechanics-use_mag_on_all_trackers = Destekleyen tüm IMU takipçilerinde manyetometreyi kullan

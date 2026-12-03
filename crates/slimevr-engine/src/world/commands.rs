@@ -828,6 +828,7 @@ impl World {
             } else {
                 StepMountingAlgorithm::Enhanced
             },
+            auto_lying_yaw_reset: settings.auto_lying_yaw_reset(),
         };
         let stay_aligned = settings.stay_aligned_enabled();
         let disconnect_after = configured_udp_disconnect(settings);

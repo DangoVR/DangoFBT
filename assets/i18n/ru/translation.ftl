@@ -589,6 +589,9 @@ settings-general-tracker_mechanics-yaw-reset-smooth-time-description = Сгла�
 settings-general-tracker_mechanics-save_mounting_reset = Сохранить калибровку автоматического сброса крепления
 settings-general-tracker_mechanics-save_mounting_reset-description = Сохраняет автоматические калибровки сброса крепления для трекеров между перезапусками. Полезно
     при ношении костюма, в котором трекеры не перемещаются между сессиями. <b>Не рекомендуется для обычных пользователей!</b>
+settings-general-fk_settings-reset_settings-auto_lying_yaw_reset = Auto lying yaw reset
+settings-general-fk_settings-reset_settings-auto_lying_yaw_reset-description = Automatically align horizontal yaw using head and bone longitudinal axes when lying supine or on your side.
+    Keep your legs straight and chin neutral when resetting on your side.
 settings-general-tracker_mechanics-magnetometer_group = Магнитометр
 settings-general-tracker_mechanics-connection_group = Подключение
 settings-general-tracker_mechanics-use_mag_on_all_trackers = Использовать магнитометр на всех IMU трекерах, которые его поддерживают

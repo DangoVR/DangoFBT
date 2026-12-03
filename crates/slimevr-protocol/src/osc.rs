@@ -341,7 +341,7 @@ fn read_array<const N: usize>(data: &mut &[u8]) -> Result<[u8; N], DecodeError> 
 pub mod vrchat {
     //! VRChat full-body tracking and head yaw alignment messages.
 
-    use slimevr_domain::{Bone, BoneRegion, BoneState, Point, Rotation, WorldSpace};
+    use slimevr_domain::{Bone, BoneRegion, BoneState, Point, Rotation, Vector, WorldSpace};
 
     use super::{OscArg, OscBundle, OscMessage, OscPacket};
 
@@ -438,8 +438,16 @@ pub mod vrchat {
     }
 
     /// Sends only the negated YXZ yaw (degrees) to VRChat's head rotation address.
+    /// When the head is horizontal (supine, prone, or side-lying), uses the longitudinal
+    /// `+Y` head axis projected on XZ to avoid YXZ gimbal-lock jumps near ±90° pitch.
     pub fn head_yaw_align<From>(head: Rotation<From, WorldSpace>) -> OscMessage {
-        let [_, yaw, _] = head.to_euler_yxz();
+        let head: Rotation<WorldSpace, WorldSpace> = head.into_space();
+        let head_up = head.rotate_vector(Vector::Y).0;
+        let yaw = if head_up[1].abs() < 0.45 && head_up[0].hypot(head_up[2]) >= 0.25 {
+            head_up[0].atan2(head_up[2])
+        } else {
+            head.to_euler_yxz()[1]
+        };
         float_message(HEAD_ROTATION_PATH, [0.0, -yaw.to_degrees(), 0.0])
     }
 
@@ -1415,5 +1423,27 @@ mod tests {
         assert!(mdns::decode_records(&response[..response.len() - 1]).is_err());
         let cycle = b"\0\0\0\0\0\x01\0\0\0\0\0\0\xc0\x0c\0\x0c\0\x01";
         assert!(mdns::decode_questions(cycle).is_err());
+    }
+
+    #[test]
+    fn vrchat_head_yaw_align_avoids_gimbal_lock_when_lying_horizontally() {
+        use std::f32::consts::{FRAC_PI_2, PI};
+        let bed_yaw = 65.0_f32.to_radians();
+        for roll in [0.0, FRAC_PI_2, -FRAC_PI_2, PI, 0.35] {
+            let head = Rotation::<WorldSpace, WorldSpace>::from_euler_yxz(FRAC_PI_2, bed_yaw, 0.0)
+                * Rotation::<WorldSpace, WorldSpace>::from_euler_yxz(0.0, roll, 0.0);
+            let msg = vrchat::head_yaw_align(head);
+            match &msg.args[1] {
+                OscArg::Float(deg) => assert!((*deg + 65.0).abs() < 1e-3, "roll={roll}: {deg}"),
+                other => panic!("unexpected arg {other:?}"),
+            }
+        }
+        // Standing pose keeps standard YXZ yaw extraction.
+        let upright = Rotation::<WorldSpace, WorldSpace>::from_euler_yxz(0.2, bed_yaw, 0.1);
+        let msg = vrchat::head_yaw_align(upright);
+        match &msg.args[1] {
+            OscArg::Float(deg) => assert!((*deg + 65.0).abs() < 1e-3, "upright: {deg}"),
+            other => panic!("unexpected arg {other:?}"),
+        }
     }
 }

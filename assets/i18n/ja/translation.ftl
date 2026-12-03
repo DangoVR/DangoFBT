@@ -557,6 +557,9 @@ settings-general-tracker_mechanics-yaw-reset-smooth-time-description = ヨーリ
 settings-general-tracker_mechanics-save_mounting_reset = 自動装着向きキャリブレーションを保存
 settings-general-tracker_mechanics-save_mounting_reset-description = 再起動後もトラッカーの自動装着向きキャリブレーション結果を保持します。セッション間でトラッカーの位置が
     変わらないトラッキングスーツなどを使用する場合に便利です。<b>通常のユーザーには推奨されません！</b>
+settings-general-fk_settings-reset_settings-auto_lying_yaw_reset = Auto lying yaw reset
+settings-general-fk_settings-reset_settings-auto_lying_yaw_reset-description = Automatically align horizontal yaw using head and bone longitudinal axes when lying supine or on your side.
+    Keep your legs straight and chin neutral when resetting on your side.
 settings-general-tracker_mechanics-magnetometer_group = 地磁気センサー
 settings-general-tracker_mechanics-connection_group = 接続
 settings-general-tracker_mechanics-use_mag_on_all_trackers = 対応するすべての IMU トラッカーで地磁気センサーを使用

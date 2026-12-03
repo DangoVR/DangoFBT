@@ -63,6 +63,7 @@ const messages = {
       "settings-general-fk_settings-leg_fk-reset_mounting_feet-v1",
       "settings-general-gesture_control-subtitle",
       "settings-general-tracker_mechanics-save_mounting_reset",
+      "settings-general-fk_settings-reset_settings-auto_lying_yaw_reset",
     ],
   ],
   "/settings/stay-aligned": [

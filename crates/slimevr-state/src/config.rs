@@ -339,7 +339,7 @@ const SETTINGS_DEFAULTS: &str = r#"{
         "mountingResetAction":{"enabled":true,"delay":1.0,"bodyPart":"RIGHT_UPPER_LEG","method":"BOTH","taps":3},
         "tapsTrackersOverThreshold":1
     },
-    "resetsConfig": {"resetMountingFeet":false,"armsMountingResetMode":"BACK","yawResetSmoothTime":0.0,"saveMountingReset":false,"resetHmdAttitude":false,"mountingMethod":"UNKNOWN","stepMountingAlgorithm":"ENHANCED"},
+    "resetsConfig": {"resetMountingFeet":false,"armsMountingResetMode":"BACK","yawResetSmoothTime":0.0,"saveMountingReset":false,"resetHmdAttitude":false,"autoLyingYawReset":true,"mountingMethod":"UNKNOWN","stepMountingAlgorithm":"ENHANCED"},
     "keybinds": [
         {"id":"FULL_RESET","binding":"CTRL+ALT+SHIFT+Y","delay":0.0},
         {"id":"YAW_RESET","binding":"CTRL+ALT+SHIFT+U","delay":0.0},
@@ -552,6 +552,7 @@ const UI_FIELDS: &[(&str, &str, UiField)] = {
         ("resetMountingFeet", "resetsConfig.resetMountingFeet", Flag),
         ("resetHmdAttitude", "resetsConfig.resetHmdAttitude", Flag),
         ("saveMountingReset", "resetsConfig.saveMountingReset", Flag),
+        ("autoLyingYawReset", "resetsConfig.autoLyingYawReset", Flag),
         (
             "tapYawReset",
             "trackerActionConfig.yawResetAction.enabled",
@@ -727,6 +728,9 @@ impl SettingsProfile {
     }
     pub fn save_mounting_reset(&self) -> bool {
         self.flag("resetsConfig", "saveMountingReset")
+    }
+    pub fn auto_lying_yaw_reset(&self) -> bool {
+        self.flag("resetsConfig", "autoLyingYawReset")
     }
     pub fn stay_aligned_enabled(&self) -> bool {
         self.flag("stayAlignedConfig", "enabled")
@@ -2950,6 +2954,7 @@ mod profile_ops_tests {
         let defaults = SettingsProfile::default();
         assert_eq!(defaults.yaw_reset_smooth_time(), 0.0);
         assert_eq!(defaults.tracker_port(), 6969);
+        assert!(defaults.auto_lying_yaw_reset());
 
         let clamped = SettingsProfile::from_json(
             r#"{
@@ -2961,16 +2966,18 @@ mod profile_ops_tests {
         .unwrap();
         assert_eq!(clamped.yaw_reset_smooth_time(), 1.0);
         assert_eq!(clamped.tracker_port(), 6969);
+        assert!(clamped.auto_lying_yaw_reset());
 
         let valid = SettingsProfile::from_json(
             r#"{
                 "version": 2,
-                "resetsConfig": {"yawResetSmoothTime": 0.35},
+                "resetsConfig": {"yawResetSmoothTime": 0.35, "autoLyingYawReset": false},
                 "trackersConfig": {"trackerPort": 7777}
             }"#,
         )
         .unwrap();
         assert!((valid.yaw_reset_smooth_time() - 0.35).abs() < 1e-6);
         assert_eq!(valid.tracker_port(), 7777);
+        assert!(!valid.auto_lying_yaw_reset());
     }
 }

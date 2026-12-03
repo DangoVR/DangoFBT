@@ -653,6 +653,13 @@ export function ResetsSettings(props: SettingsFormProps) {
           defaultValue={false}
           label={t("settings-general-tracker_mechanics-save_mounting_reset")}
         />
+        <SettingSwitch
+          form={form}
+          name="autoLyingYawReset"
+          defaultValue={true}
+          label={t("settings-general-fk_settings-reset_settings-auto_lying_yaw_reset")}
+          description={t("settings-general-fk_settings-reset_settings-auto_lying_yaw_reset-description")}
+        />
       </SettingsGroup>
       <SettingsError message={form.error()} />
     </View>

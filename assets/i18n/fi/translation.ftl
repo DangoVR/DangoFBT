@@ -580,6 +580,9 @@ settings-general-tracker_mechanics-yaw-reset-smooth-time-description = Tasoittaa
 settings-general-tracker_mechanics-save_mounting_reset = Tallenna automaattinen asennuskalibrointi
 settings-general-tracker_mechanics-save_mounting_reset-description = Tallentaa jäljittimien automaattisen asennuskalibroinnin käynnistysten välillä. Hyödyllinen
     käytettäessä pukua, jossa jäljittimet eivät liiku käyttökertojen välillä. <b>Ei suositella tavallisille käyttäjille!</b>
+settings-general-fk_settings-reset_settings-auto_lying_yaw_reset = Auto lying yaw reset
+settings-general-fk_settings-reset_settings-auto_lying_yaw_reset-description = Automatically align horizontal yaw using head and bone longitudinal axes when lying supine or on your side.
+    Keep your legs straight and chin neutral when resetting on your side.
 settings-general-tracker_mechanics-magnetometer_group = Magnetometri
 settings-general-tracker_mechanics-connection_group = Yhteys
 settings-general-tracker_mechanics-use_mag_on_all_trackers = Käytä magnetometria kaikissa sitä tukevissa IMU-jäljittimissä

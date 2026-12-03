@@ -588,6 +588,9 @@ settings-general-tracker_mechanics-yaw-reset-smooth-time-description = Vyhladí 
 settings-general-tracker_mechanics-save_mounting_reset = Uložit automatickou kalibraci obnovení připevnění
 settings-general-tracker_mechanics-save_mounting_reset-description = Uloží automatické kalibrování resetování umístění pro trackery mezi restarty. Užitečné
     pokud máte oblek, na kterém se umístění trackeru nemění mezi relacemi. <b>Nedoporučováno pro uživatele s běžnou sestavou</b>
+settings-general-fk_settings-reset_settings-auto_lying_yaw_reset = Auto lying yaw reset
+settings-general-fk_settings-reset_settings-auto_lying_yaw_reset-description = Automatically align horizontal yaw using head and bone longitudinal axes when lying supine or on your side.
+    Keep your legs straight and chin neutral when resetting on your side.
 settings-general-tracker_mechanics-magnetometer_group = Magnetometr
 settings-general-tracker_mechanics-connection_group = Připojení
 settings-general-tracker_mechanics-use_mag_on_all_trackers = Použít magnetometr na všech IMU trackerech, které jej podporují

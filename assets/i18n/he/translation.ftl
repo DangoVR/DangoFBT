@@ -580,6 +580,9 @@ settings-general-tracker_mechanics-yaw-reset-smooth-time-description = מחלי�
 settings-general-tracker_mechanics-save_mounting_reset = שמור כיול הצמדה אוטומטי
 settings-general-tracker_mechanics-save_mounting_reset-description = שומר את כיול ההצמדה האוטומטי של הגששים בין הפעלות מחדש. שימושי
     כאשר לובשים חליפה שבה הגששים אינם זזים בין הפעלות. <b>לא מומלץ למשתמשים רגילים!</b>
+settings-general-fk_settings-reset_settings-auto_lying_yaw_reset = Auto lying yaw reset
+settings-general-fk_settings-reset_settings-auto_lying_yaw_reset-description = Automatically align horizontal yaw using head and bone longitudinal axes when lying supine or on your side.
+    Keep your legs straight and chin neutral when resetting on your side.
 settings-general-tracker_mechanics-magnetometer_group = מגנטומטר
 settings-general-tracker_mechanics-connection_group = חיבור
 settings-general-tracker_mechanics-use_mag_on_all_trackers = השתמש במגנטומטר בכל גששי ה-IMU התומכים בכך

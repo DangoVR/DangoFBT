@@ -580,6 +580,9 @@ settings-general-tracker_mechanics-yaw-reset-smooth-time-description = Silub jä
 settings-general-tracker_mechanics-save_mounting_reset = Salvesta automaatne paigalduse kalibreerimine
 settings-general-tracker_mechanics-save_mounting_reset-description = Salvestab jälgijate automaatse paigalduse kalibreerimise taaskäivitamiste vahel. Kasulik
     kui kannad ülikonda, kus jälgijad ei liigu sessioonide vahel paigast. <b>Ei ole tavakasutajatele soovitatav!</b>
+settings-general-fk_settings-reset_settings-auto_lying_yaw_reset = Auto lying yaw reset
+settings-general-fk_settings-reset_settings-auto_lying_yaw_reset-description = Automatically align horizontal yaw using head and bone longitudinal axes when lying supine or on your side.
+    Keep your legs straight and chin neutral when resetting on your side.
 settings-general-tracker_mechanics-magnetometer_group = Magnetomeeter
 settings-general-tracker_mechanics-connection_group = Ühendus
 settings-general-tracker_mechanics-use_mag_on_all_trackers = Kasuta magnetomeetrit kõigil IMU-jälgijatel, mis seda toetavad

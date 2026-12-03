@@ -576,6 +576,9 @@ settings-general-tracker_mechanics-yaw-reset-smooth-time-description = Làm mư�
 settings-general-tracker_mechanics-save_mounting_reset = Lưu thiết bị đã giao tự động
 settings-general-tracker_mechanics-save_mounting_reset-description = Lưu thiết bị đã giao tự động cho các thiết bị giữa các lần khởi động lại. Có ích
     khi mặc một bộ đồ { -app-name } mà trình theo dõi không di chuyển giữa các phiên. <b>Không được khuyến khích cho người dùng bình thường!</b>
+settings-general-fk_settings-reset_settings-auto_lying_yaw_reset = Auto lying yaw reset
+settings-general-fk_settings-reset_settings-auto_lying_yaw_reset-description = Automatically align horizontal yaw using head and bone longitudinal axes when lying supine or on your side.
+    Keep your legs straight and chin neutral when resetting on your side.
 settings-general-tracker_mechanics-magnetometer_group = Từ kế
 settings-general-tracker_mechanics-connection_group = Kết nối
 settings-general-tracker_mechanics-use_mag_on_all_trackers = Dùng từ kế trên tất cả bộ theo dõi IMU hỗ trợ

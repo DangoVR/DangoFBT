@@ -578,6 +578,9 @@ settings-general-tracker_mechanics-yaw-reset-smooth-time = Tempo de suavização
 settings-general-tracker_mechanics-yaw-reset-smooth-time-description = Suaviza as rotações dos rastreadores ao fazer uma redefinição de guinada (yaw). 0s desativa a suavização.
 settings-general-tracker_mechanics-save_mounting_reset = Salvar calibração automática de montagem
 settings-general-tracker_mechanics-save_mounting_reset-description = Salva a calibração automática de montagem dos trackers entre reinicializações. Útil ao usar um traje em que os trackers não se movem entre as sessões. <b>Não recomendado para usuários normais!</b>
+settings-general-fk_settings-reset_settings-auto_lying_yaw_reset = Auto lying yaw reset
+settings-general-fk_settings-reset_settings-auto_lying_yaw_reset-description = Automatically align horizontal yaw using head and bone longitudinal axes when lying supine or on your side.
+    Keep your legs straight and chin neutral when resetting on your side.
 settings-general-tracker_mechanics-magnetometer_group = Magnetômetro
 settings-general-tracker_mechanics-connection_group = Conexão
 settings-general-tracker_mechanics-use_mag_on_all_trackers = Usar o magnetômetro em todos os trackers IMUs compatíveis

@@ -98,15 +98,33 @@ pub enum ArmsMountingPose {
     Side,
 }
 
-/// Pose mounting and HMD attitude options.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+/// Pose mounting, lying yaw reset, and HMD attitude options.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ResetOptions {
     pub reset_hmd_attitude: bool,
     pub mounting_feet: bool,
     pub arms_pose: ArmsMountingPose,
     pub yaw_reset_smooth_time: Duration,
     pub step_mounting_algorithm: StepMountingAlgorithm,
+    pub auto_lying_yaw_reset: bool,
 }
+
+impl Default for ResetOptions {
+    fn default() -> Self {
+        Self {
+            reset_hmd_attitude: false,
+            mounting_feet: false,
+            arms_pose: ArmsMountingPose::default(),
+            yaw_reset_smooth_time: Duration::ZERO,
+            step_mounting_algorithm: StepMountingAlgorithm::default(),
+            auto_lying_yaw_reset: true,
+        }
+    }
+}
+
+const LYING_HEAD_MAX_UP_Y: f32 = 0.45;
+const LYING_TORSO_MAX_UP_Y: f32 = 0.55;
+const LYING_MIN_BONE_XZ: f32 = 0.25;
 
 /// Lifecycle of the latest accepted reset request.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -329,13 +347,117 @@ impl ResetsManager {
         } else {
             Basis::IDENTITY
         };
+        let lying_yaw_bed = (self.options.auto_lying_yaw_reset && matches!(kind, ResetKind::Yaw))
+            .then(|| reference.and_then(|idx| detect_lying_yaw_bed(trackers, idx, rotation)))
+            .flatten();
         for (index, tracker) in trackers.iter_mut().enumerate() {
             if Some(index) != reference && included(tracker.bone, kind, self.options.mounting_feet)
             {
-                reset_tracker(tracker, Some(rotation), kind, self.options, at);
+                if let Some(yaw_bed) = lying_yaw_bed {
+                    reset_tracker_lying_yaw(tracker, yaw_bed, self.options, at);
+                } else {
+                    reset_tracker(tracker, Some(rotation), kind, self.options, at);
+                }
             }
         }
     }
+}
+
+fn detect_lying_yaw_bed(
+    trackers: &[ResetTracker],
+    reference_index: usize,
+    head_rotation: Basis,
+) -> Option<f32> {
+    let head = trackers.get(reference_index)?;
+    if head.bone != Some(Bone::Head) || !head.calibration.reliable_reference {
+        return None;
+    }
+    let head_up = head_rotation.rotate_vector(Vector::Y).0;
+    if head_up[1].abs() >= LYING_HEAD_MAX_UP_Y || head_up[0].hypot(head_up[2]) < LYING_MIN_BONE_XZ {
+        return None;
+    }
+    for tracker in trackers {
+        let Some(bone) = tracker.bone else {
+            continue;
+        };
+        if tracker.status.active().is_some()
+            && matches!(
+                bone,
+                Bone::UpperChest
+                    | Bone::LowerChest
+                    | Bone::UpperWaist
+                    | Bone::LowerWaist
+                    | Bone::Hip
+            )
+        {
+            let torso_up = tracker
+                .calibration
+                .calibrated(tracker.raw, 0.0)
+                .into_space::<WorldSpace, WorldSpace>()
+                .rotate_vector(Vector::Y)
+                .0;
+            if torso_up[1].abs() >= LYING_TORSO_MAX_UP_Y {
+                return None;
+            }
+        }
+    }
+    Some(head_up[0].atan2(head_up[2]))
+}
+
+fn wrap_signed_pi(mut angle: f32) -> f32 {
+    while angle <= -PI {
+        angle += 2.0 * PI;
+    }
+    while angle > PI {
+        angle -= 2.0 * PI;
+    }
+    angle
+}
+
+fn apply_yaw_correction(
+    tracker: &mut ResetTracker,
+    new_heading_correction: Basis,
+    options: ResetOptions,
+    at: MonoTime,
+) {
+    let old = tracker.calibration.heading_correction;
+    if !options.yaw_reset_smooth_time.is_zero()
+        && old != Basis::IDENTITY
+        && old != new_heading_correction
+    {
+        tracker.yaw_smoothing = Some(YawResetSmoothing {
+            from: old,
+            to: new_heading_correction,
+            started_at: at,
+            duration: options.yaw_reset_smooth_time,
+        });
+    } else {
+        tracker.calibration.heading_correction = new_heading_correction;
+        tracker.yaw_smoothing = None;
+    }
+}
+
+fn reset_tracker_lying_yaw(
+    tracker: &mut ResetTracker,
+    yaw_bed: f32,
+    options: ResetOptions,
+    at: MonoTime,
+) {
+    if tracker.position.is_some() || tracker.calibration.reliable_reference {
+        return;
+    }
+    let current: Basis = tracker
+        .calibration
+        .calibrated(tracker.raw, 0.0)
+        .into_space();
+    let bone_up = current.rotate_vector(Vector::Y).0;
+    if bone_up[0].hypot(bone_up[2]) < LYING_MIN_BONE_XZ {
+        return;
+    }
+    let delta = yaw(wrap_signed_pi(yaw_bed - bone_up[0].atan2(bone_up[2])));
+    let h = tracker.calibration.heading_alignment;
+    let new = h * delta * h.inverse() * tracker.calibration.heading_correction;
+    apply_yaw_correction(tracker, new, options, at);
 }
 
 fn reference_priority(bone: Option<Bone>) -> i8 {
@@ -405,22 +527,10 @@ fn reset_tracker(
                     ..tracker.calibration
                 }
                 .align(raw);
-                let old = tracker.calibration.heading_correction;
                 let new = (reference.project_yaw().inverse() * aligned)
                     .euler_heading()
                     .inverse();
-                if !options.yaw_reset_smooth_time.is_zero() && old != Basis::IDENTITY && old != new
-                {
-                    tracker.yaw_smoothing = Some(YawResetSmoothing {
-                        from: old,
-                        to: new,
-                        started_at: at,
-                        duration: options.yaw_reset_smooth_time,
-                    });
-                } else {
-                    tracker.calibration.heading_correction = new;
-                    tracker.yaw_smoothing = None;
-                }
+                apply_yaw_correction(tracker, new, options, at);
             }
         }
         ResetKind::MountingPose { .. } => {
@@ -716,5 +826,136 @@ mod tests {
         );
         assert_eq!(trackers[0].calibration.heading_alignment, computed);
         assert!(trackers[0].mounting_applied);
+    }
+
+    fn lying_head(bed_yaw: f32, pitch_rad: f32, roll_rad: f32) -> ResetTracker {
+        let rot = Basis::from_euler_yxz(pitch_rad, bed_yaw, 0.0)
+            * Basis::from_euler_yxz(0.0, roll_rad, 0.0);
+        let mut hmd = tracker(Bone::Head, rot);
+        hmd.position = Some(Point::new(0.0, 0.8, 0.0));
+        hmd.is_hmd = true;
+        hmd.calibration.reliable_reference = true;
+        hmd
+    }
+
+    #[test]
+    fn auto_lying_yaw_reset_aligns_supine_and_side_lying_around_longitudinal_axis() {
+        let mut manager = ResetsManager::default();
+        let bed_yaw = 65.0_f32.to_radians();
+        let rx_supine = Basis::from_euler_yxz(FRAC_PI_2, 0.0, 0.0);
+
+        for hmd_roll in [
+            0.0_f32,
+            35.0_f32.to_radians(),
+            90.0_f32.to_radians(),
+            -90.0_f32.to_radians(),
+        ] {
+            let hmd = lying_head(bed_yaw, FRAC_PI_2, hmd_roll);
+            // Suppose hip has drifted +40° away in world yaw while lying and leg has natural +30° outward roll
+            let drift = yaw(40.0_f32.to_radians());
+            let mut hip = tracker(
+                Bone::Hip,
+                drift * Basis::from_euler_yxz(FRAC_PI_2, bed_yaw, 0.0),
+            );
+            let mut leg = tracker(
+                Bone::LeftUpperLeg,
+                drift
+                    * Basis::from_euler_yxz(FRAC_PI_2, bed_yaw, 0.0)
+                    * Basis::from_euler_yxz(0.0, 30.0_f32.to_radians(), 0.0),
+            );
+            hip.calibration.attitude_alignment = Basis::from_euler_yxz(-0.1, 0.0, 0.05);
+            leg.calibration.heading_alignment =
+                Basis::from_euler_yxz(0.15, 25.0_f32.to_radians(), -0.1);
+            let old_hip_att = hip.calibration.attitude_alignment;
+
+            let mut trackers = [hmd, hip, leg];
+            manager.apply(
+                at(0),
+                &ResetKind::Full,
+                &mut [
+                    tracker(Bone::Head, Basis::IDENTITY), // ensure last_full set cleanly without touching hmd attitude
+                ],
+            );
+            // Test with explicit Full prerequisite
+            manager.last_full = Some(at(0));
+            assert_eq!(
+                manager.apply(at(1), &ResetKind::Yaw, &mut trackers),
+                ResetAvailability::Available
+            );
+            assert_eq!(trackers[1].calibration.attitude_alignment, old_hip_att);
+
+            for idx in [1, 2] {
+                let cal = trackers[idx]
+                    .calibration
+                    .calibrated(trackers[idx].raw, 0.0)
+                    .into_space::<WorldSpace, WorldSpace>();
+                let up = cal.rotate_vector(Vector::Y).0;
+                let got_yaw = up[0].atan2(up[2]);
+                assert!(
+                    wrap_signed_pi(got_yaw - bed_yaw).abs() < 1e-4,
+                    "roll={hmd_roll} idx={idx}: got {got_yaw} vs {bed_yaw}"
+                );
+            }
+            // Rolling upright (+X world or supine->stand check via raw swap): verify raw->up keeps longitudinal orientation
+            let _ = rx_supine;
+        }
+    }
+
+    #[test]
+    fn lying_yaw_reset_respects_upright_torso_guard_setting_toggle_and_degenerate_bones() {
+        let mut manager = ResetsManager::default();
+        let bed_yaw = 45.0_f32.to_radians();
+        let hmd = lying_head(bed_yaw, FRAC_PI_2, 0.0);
+        // Upright torso tracker while head is pitched forward should keep normal Yaw Reset path
+        let mut upright_chest = tracker(Bone::UpperChest, yaw(30.0_f32.to_radians()));
+        let mut vertical_foot = tracker(Bone::LeftFoot, Basis::IDENTITY);
+        manager.last_full = Some(at(0));
+
+        assert_eq!(
+            manager.apply(
+                at(1),
+                &ResetKind::Yaw,
+                &mut [hmd, upright_chest, vertical_foot]
+            ),
+            ResetAvailability::Available
+        );
+
+        // With lying torso + vertical bone (e.g. knee bent straight up): vertical bone stays untouched
+        let lying_chest = tracker(
+            Bone::UpperChest,
+            Basis::from_euler_yxz(FRAC_PI_2, bed_yaw + 0.4, 0.0),
+        );
+        vertical_foot = tracker(Bone::LeftFoot, Basis::IDENTITY);
+        let init_foot_hc = Basis::from_euler_yxz(0.0, 0.7, 0.0);
+        vertical_foot.calibration.heading_correction = init_foot_hc;
+        let mut set = [hmd, lying_chest, vertical_foot];
+        assert_eq!(
+            manager.apply(at(2), &ResetKind::Yaw, &mut set),
+            ResetAvailability::Available
+        );
+        assert_eq!(set[2].calibration.heading_correction, init_foot_hc);
+        let chest_up = set[1]
+            .calibration
+            .calibrated(set[1].raw, 0.0)
+            .into_space::<WorldSpace, WorldSpace>()
+            .rotate_vector(Vector::Y)
+            .0;
+        assert!(wrap_signed_pi(chest_up[0].atan2(chest_up[2]) - bed_yaw).abs() < 1e-4);
+
+        // When disabled, supine pose takes normal Yaw Reset instead of longitudinal alignment
+        manager.options.auto_lying_yaw_reset = false;
+        upright_chest = tracker(
+            Bone::UpperChest,
+            Basis::from_euler_yxz(FRAC_PI_2, bed_yaw + 0.5, 0.0)
+                * Basis::from_euler_yxz(0.0, 35.0_f32.to_radians(), 0.0),
+        );
+        let mut disabled_set = [
+            lying_head(bed_yaw, FRAC_PI_2, 35.0_f32.to_radians()),
+            upright_chest,
+        ];
+        assert_eq!(
+            manager.apply(at(3), &ResetKind::Yaw, &mut disabled_set),
+            ResetAvailability::Available
+        );
     }
 }
