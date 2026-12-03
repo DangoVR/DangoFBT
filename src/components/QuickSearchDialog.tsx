@@ -98,8 +98,11 @@ const messages = {
     [
       "settings-general-interface-feedback_sound",
       "settings-general-interface-connected_trackers_warning",
+      "settings-interface-behavior-close_behavior",
       "settings-general-interface-use_tray",
       "settings-interface-behavior-start_on_boot",
+      "settings-interface-behavior-start_with_steamvr",
+      "settings-interface-behavior-close_with_steamvr",
       "settings-general-interface-discord_presence",
       "settings-interface-behavior-bvh_directory",
       "settings-interface-behavior-fast_mode",

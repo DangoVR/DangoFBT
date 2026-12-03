@@ -237,6 +237,8 @@ struct EngineShared {
     bindings_provider_auto_start: AtomicBool,
     bindings_provider_cmd: Mutex<Option<crate::bindings_provider::BindingsProviderCommand>>,
     bindings_provider_clear_override: AtomicBool,
+    steamvr_running: AtomicBool,
+    steamvr_exit_generation: AtomicU64,
 }
 
 #[derive(Debug, Clone)]
@@ -1028,6 +1030,16 @@ impl EngineHandle {
             *slot = Some(cmd);
         }
         self.inner.control.wake_observer();
+    }
+
+    #[must_use]
+    pub fn is_steamvr_running(&self) -> bool {
+        self.inner.steamvr_running.load(Ordering::Acquire)
+    }
+
+    #[must_use]
+    pub fn steamvr_exit_generation(&self) -> u64 {
+        self.inner.steamvr_exit_generation.load(Ordering::Acquire)
     }
 
     fn overview(&self) -> (Revision, Arc<OverviewSnapshot>) {
@@ -1856,6 +1868,8 @@ impl RunningServer {
                 bindings_provider_auto_start: AtomicBool::new(true),
                 bindings_provider_cmd: Mutex::new(None),
                 bindings_provider_clear_override: AtomicBool::new(false),
+                steamvr_running: AtomicBool::new(false),
+                steamvr_exit_generation: AtomicU64::new(0),
             }),
         };
         let enable_hid = cfg!(feature = "hid") && options.enable_hid;
@@ -3148,6 +3162,8 @@ fn run_host_checklist_observer(
     let mut cached_steamvr = crate::steamvr_status::SteamVrDriversReport::default();
     let mut steamvr_queried_this_session = false;
     let mut conflict_warned = false;
+    let mut steamvr_exit_tracker =
+        crate::steamvr_status::SteamVrExitTracker::new(Duration::from_secs(3));
     let mut bindings_supervisor = crate::bindings_provider::BindingsProviderSupervisor::with_logs(
         crate::bindings_provider::discover_bindings_provider_binary(),
         ipc_path,
@@ -3163,8 +3179,21 @@ fn run_host_checklist_observer(
         }
         let driver_enabled = engine.driver_enabled();
         let driver_connected = engine.calibration_status().driver_connected;
+        let steamvr_process_running =
+            desktop_steamvr_supported && crate::steamvr_status::is_steamvr_process_running();
+        engine
+            .inner
+            .steamvr_running
+            .store(steamvr_process_running, Ordering::Release);
+        if steamvr_exit_tracker.observe(steamvr_process_running, Instant::now()) {
+            engine
+                .inner
+                .steamvr_exit_generation
+                .fetch_add(1, Ordering::AcqRel);
+            engine.log_buffer().info("steamvr", "SteamVR exited");
+        }
         let steamvr_running = if desktop_steamvr_supported && driver_enabled {
-            let running = crate::steamvr_status::is_steamvr_process_running();
+            let running = steamvr_process_running;
             if !running {
                 cached_steamvr = crate::steamvr_status::SteamVrDriversReport::default();
                 steamvr_queried_this_session = false;
@@ -3239,7 +3268,12 @@ fn run_host_checklist_observer(
             }
         }
 
-        if control.wait_stopping_or_wake(POLL_INTERVAL, &mut wake_gen) {
+        let wait_dur = if steamvr_exit_tracker.pending_exit() {
+            Duration::from_millis(1500)
+        } else {
+            POLL_INTERVAL
+        };
+        if control.wait_stopping_or_wake(wait_dur, &mut wake_gen) {
             break;
         }
     }

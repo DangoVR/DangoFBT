@@ -358,6 +358,9 @@ export function App(props: AppProps) {
             || currentRoute() === "/settings/osc/vmc"),
         syncStartOnBoot,
         readStartOnBoot,
+        steamvrLifecycleSupported: () => nativeHandle.session.steamvrLifecycleSupported(),
+        syncStartWithSteamVr: (enabled) => nativeHandle.session.syncStartWithSteamvr(enabled),
+        readStartWithSteamVr: () => nativeHandle.session.readStartWithSteamvr(),
         serialStart: (selection, baud) => nativeHandle.session.serialStart(selection, baud),
         serialPoll: () => nativeHandle.session.serialPoll(),
         serialDisconnect: () => nativeHandle.session.serialDisconnect(),
@@ -426,6 +429,7 @@ export function App(props: AppProps) {
         getWindow: () => mainWindow,
         minimizeToTray: () => (settings?.values?.()?.closeBehavior ?? "ask") === "minimize",
         closeBehavior: () => settings?.values?.()?.closeBehavior ?? "ask",
+        closeWithSteamVr: () => settings?.values?.()?.closeWithSteamVr === true,
         trayBehaviorConfigured: () => settings?.values?.()?.trayBehaviorConfigured === true,
         onChooseMinimizeToTray: (minimize) => {
           const epoch = store.profileEpoch();

@@ -118,3 +118,48 @@ test("formatLocalLogTimestamp converts UTC/offset timestamps to local time and p
   const noMs = formatLocalLogTimestamp("2026-11-28T12:00:00Z", false);
   expect(noMs).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
 });
+
+test("closeWithSteamVr quits directly on SteamVR exit even with connected trackers and minimizeToTray, without retroactive quit", async () => {
+  let quitCalls = 0;
+  const app = await open("./fixtures/steamvrLifecycleFixture.tsx", {
+    platform: "windows",
+    locale: "en-US",
+    width: 1100,
+    height: 760,
+    modules: {
+      "nsh/desktop": {
+        "Tray.set": () => {},
+        "Application.setQuitMode": () => {},
+        "Application.setQuitRequestOptions": () => {},
+        "Application.quit": () => { quitCalls += 1; },
+      },
+    },
+  });
+
+  await app.waitFor("id:behavior-settings-fixture");
+  const startLabel = NativeI18n.format("en", "settings-interface-behavior-start_with_steamvr");
+  const closeLabel = NativeI18n.format("en", "settings-interface-behavior-close_with_steamvr");
+  expect(app.shows(`text:${startLabel}`)).toBe(true);
+  expect(app.shows(`text:${closeLabel}`)).toBe(true);
+
+  // SteamVR exit while closeWithSteamVr is disabled must NOT quit, and enabling afterwards must NOT retroactively quit.
+  await app.press("id:emit-steamvr-exit");
+  await app.wait(20);
+  expect(quitCalls).toBe(0);
+  expect(app.shows("id:before-quit-count >> text:0")).toBe(true);
+
+  await app.press("id:toggle-close-with-steamvr");
+  await app.wait(20);
+  expect(quitCalls).toBe(0);
+  expect(app.shows("id:before-quit-count >> text:0")).toBe(true);
+
+  // Next SteamVR exit triggers beforeQuit + Application.quit() directly even with a connected tracker and minimizeToTray.
+  await app.press("id:emit-steamvr-exit");
+  await app.waitUntil(() => quitCalls === 1);
+  expect(app.shows("id:before-quit-count >> text:1")).toBe(true);
+
+  // Hiding unsupported SteamVR lifecycle removes both Behavior controls cleanly.
+  await app.press("id:toggle-steamvr-supported");
+  await app.waitUntil(() => !app.shows(`text:${startLabel}`));
+  expect(app.shows(`text:${closeLabel}`)).toBe(false);
+});

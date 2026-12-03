@@ -156,6 +156,8 @@ export interface OverviewDelta {
 export interface UiState {
   readonly bvhRecording: boolean;
   readonly bvhError?: string | null;
+  readonly steamvrRunning?: boolean;
+  readonly steamvrExitSeq?: number;
   readonly themeId: ThemeId;
   readonly locale: string;
   readonly fastMode: boolean;

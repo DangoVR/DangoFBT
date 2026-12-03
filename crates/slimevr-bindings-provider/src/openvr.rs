@@ -11,6 +11,7 @@ use std::time::Duration;
 use crate::{ACTION_SET_PATH, BindingAction, DigitalActionState, OpenVrBackend, VrEvent};
 
 const VR_APPLICATION_BACKGROUND: c_int = 3;
+const VR_APPLICATION_UTILITY: c_int = 4;
 const VR_INIT_ERROR_NONE: c_int = 0;
 const VR_INIT_ERROR_DRIVER_WIRELESS_HMD_NOT_CONNECTED: c_int = 213;
 const VR_INPUT_ERROR_NONE: c_int = 0;
@@ -20,11 +21,19 @@ const INVALID_HANDLE: u64 = 0;
 
 const IVR_SYSTEM_FN_TABLE: &[u8] = b"FnTable:IVRSystem_022\0";
 const IVR_INPUT_FN_TABLE: &[u8] = b"FnTable:IVRInput_010\0";
+const IVR_APPLICATIONS_FN_TABLE: &[u8] = b"FnTable:IVRApplications_007\0";
+const VR_APPLICATION_ERROR_NONE: c_int = 0;
+const VR_APPLICATION_ERROR_APP_KEY_ALREADY_EXISTS: c_int = 100;
+const VR_APPLICATION_ERROR_UNKNOWN_APPLICATION: c_int = 104;
+const IVR_APPLICATIONS_ADD_MANIFEST_SLOT: usize = 0;
+const IVR_APPLICATIONS_SET_AUTO_LAUNCH_SLOT: usize = 17;
 
 type VrInitInternalFn = unsafe extern "C" fn(*mut c_int, c_int) -> u32;
 type VrShutdownInternalFn = unsafe extern "C" fn();
 type VrGetGenericInterfaceFn = unsafe extern "C" fn(*const c_char, *mut c_int) -> *mut c_void;
 type VrGetInitErrorSymbolFn = unsafe extern "C" fn(c_int) -> *const c_char;
+type AddApplicationManifestFn = unsafe extern "C" fn(*const c_char, bool) -> c_int;
+type SetApplicationAutoLaunchFn = unsafe extern "C" fn(*const c_char, bool) -> c_int;
 
 // OpenVR C API `VREvent_t` (eventType is the first u32; total size <= 64 bytes across platforms).
 #[repr(C)]
@@ -191,6 +200,125 @@ impl Drop for DynamicOpenVr {
             (self.shutdown)();
         }
     }
+}
+
+struct OpenVrShutdownGuard {
+    _lib: DynamicLibrary,
+    shutdown: VrShutdownInternalFn,
+}
+
+impl Drop for OpenVrShutdownGuard {
+    fn drop(&mut self) {
+        // SAFETY: Paired with a successful `VR_InitInternal` call.
+        unsafe {
+            (self.shutdown)();
+        }
+    }
+}
+
+/// Connects to a running SteamVR instance as `VRApplication_Utility`, registers `manifest_path`
+/// (when provided and available), and updates the SteamVR auto-launch flag for `app_key`.
+pub fn configure_application_autolaunch(
+    lib_path: Option<&Path>,
+    manifest_path: Option<&Path>,
+    app_key: &str,
+    enabled: bool,
+) -> Result<(), String> {
+    let lib = DynamicLibrary::open(lib_path)?;
+    // SAFETY: Symbol signatures match Valve's `openvr_capi.h` exports.
+    let init: VrInitInternalFn = unsafe { lib.symbol(b"VR_InitInternal\0")? };
+    // SAFETY: Symbol signature matches `VR_ShutdownInternal` in `openvr_capi.h`.
+    let shutdown: VrShutdownInternalFn = unsafe { lib.symbol(b"VR_ShutdownInternal\0")? };
+    // SAFETY: Symbol signature matches `VR_GetGenericInterface` in `openvr_capi.h`.
+    let get_iface: VrGetGenericInterfaceFn = unsafe { lib.symbol(b"VR_GetGenericInterface\0")? };
+    // SAFETY: Symbol signature matches `VR_GetVRInitErrorAsSymbol` in `openvr_capi.h`.
+    let err_sym: Option<VrGetInitErrorSymbolFn> =
+        unsafe { lib.symbol(b"VR_GetVRInitErrorAsSymbol\0").ok() };
+
+    let mut err = VR_INIT_ERROR_NONE;
+    // SAFETY: `err` is a valid out-pointer; `VR_InitInternal` initializes OpenVR as Utility.
+    unsafe {
+        let _ = init(&mut err, VR_APPLICATION_UTILITY);
+    }
+    if err != VR_INIT_ERROR_NONE {
+        let symbol = err_sym
+            .and_then(|f| {
+                // SAFETY: `VR_GetVRInitErrorAsSymbol` returns a static NUL-terminated string.
+                let ptr = unsafe { f(err) };
+                if ptr.is_null() {
+                    None
+                } else {
+                    // SAFETY: `ptr` is non-null and points to a static NUL-terminated C string.
+                    Some(
+                        unsafe { CStr::from_ptr(ptr) }
+                            .to_string_lossy()
+                            .into_owned(),
+                    )
+                }
+            })
+            .unwrap_or_else(|| format!("code {err}"));
+        return Err(format!("OpenVR VR_InitInternal failed: {symbol}"));
+    }
+    let _guard = OpenVrShutdownGuard {
+        _lib: lib,
+        shutdown,
+    };
+
+    let mut iface_err = VR_INIT_ERROR_NONE;
+    // SAFETY: `IVR_APPLICATIONS_FN_TABLE` is NUL-terminated and `iface_err` is a valid out-pointer.
+    let apps_ptr = unsafe {
+        get_iface(
+            IVR_APPLICATIONS_FN_TABLE.as_ptr().cast::<c_char>(),
+            &mut iface_err,
+        )
+    };
+    if apps_ptr.is_null() || iface_err != VR_INIT_ERROR_NONE {
+        return Err(format!(
+            "OpenVR IVRApplications_007 unavailable (error {iface_err})"
+        ));
+    }
+
+    // SAFETY: `apps_ptr` points to OpenVR's `VR_IVRApplications_FnTable` function pointer array
+    // (`openvr_capi.h`: slot 0 = `AddApplicationManifest`, slot 17 = `SetApplicationAutoLaunch`).
+    let (add_manifest, set_auto_launch): (AddApplicationManifestFn, SetApplicationAutoLaunchFn) = unsafe {
+        let fn_table = apps_ptr.cast::<*const c_void>();
+        (
+            std::mem::transmute::<*const c_void, AddApplicationManifestFn>(
+                *fn_table.add(IVR_APPLICATIONS_ADD_MANIFEST_SLOT),
+            ),
+            std::mem::transmute::<*const c_void, SetApplicationAutoLaunchFn>(
+                *fn_table.add(IVR_APPLICATIONS_SET_AUTO_LAUNCH_SLOT),
+            ),
+        )
+    };
+
+    if let Some(path) = manifest_path.filter(|p| enabled || p.is_file()) {
+        let c_manifest = CString::new(path.to_string_lossy().as_bytes())
+            .map_err(|_| "application manifest path contains NUL byte".to_string())?;
+        // SAFETY: `c_manifest` is a valid NUL-terminated UTF-8 path and `add_manifest` is slot 0.
+        let app_err = unsafe { add_manifest(c_manifest.as_ptr(), false) };
+        if app_err != VR_APPLICATION_ERROR_NONE
+            && app_err != VR_APPLICATION_ERROR_APP_KEY_ALREADY_EXISTS
+        {
+            return Err(format!(
+                "OpenVR AddApplicationManifest failed (code {app_err})"
+            ));
+        }
+    }
+
+    let c_app_key =
+        CString::new(app_key).map_err(|_| "application key contains NUL byte".to_string())?;
+    // SAFETY: `c_app_key` is NUL-terminated and `set_auto_launch` is slot 17 of `IVRApplications_007`.
+    let auto_err = unsafe { set_auto_launch(c_app_key.as_ptr(), enabled) };
+    if auto_err != VR_APPLICATION_ERROR_NONE
+        && !(!enabled && auto_err == VR_APPLICATION_ERROR_UNKNOWN_APPLICATION)
+    {
+        return Err(format!(
+            "OpenVR SetApplicationAutoLaunch failed (code {auto_err})"
+        ));
+    }
+
+    Ok(())
 }
 
 impl OpenVrBackend for DynamicOpenVr {

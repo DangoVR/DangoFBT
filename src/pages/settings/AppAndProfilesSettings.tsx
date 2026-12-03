@@ -645,6 +645,22 @@ export function BehaviorSettings(props: SettingsFormProps & { onPreviewResetSoun
           defaultValue={false}
           label={t("settings-interface-behavior-start_on_boot")}
         />
+        <If when={props.settings?.steamvrLifecycleSupported?.() !== false}>
+          <SettingSwitch
+            form={form}
+            name="startWithSteamVr"
+            defaultValue={false}
+            label={t("settings-interface-behavior-start_with_steamvr")}
+            description={t("settings-interface-behavior-start_with_steamvr-description")}
+          />
+          <SettingSwitch
+            form={form}
+            name="closeWithSteamVr"
+            defaultValue={false}
+            label={t("settings-interface-behavior-close_with_steamvr")}
+            description={t("settings-interface-behavior-close_with_steamvr-description")}
+          />
+        </If>
         <SettingSwitch
           form={form}
           name="discordPresence"

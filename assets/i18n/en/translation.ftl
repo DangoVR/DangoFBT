@@ -2346,3 +2346,7 @@ settings-maintenance-tools-external-description = Launch the bundled interactive
 settings-maintenance-tools-open_script = Open Tools Console
 settings-maintenance-tools-open_app_dir = Open App Folder
 settings-shortcuts-registration_failed = One or more global shortcuts could not be registered by the system.
+settings-interface-behavior-start_with_steamvr = Start with SteamVR
+settings-interface-behavior-start_with_steamvr-description = Register { -app-name } as a SteamVR startup overlay app so it launches automatically when SteamVR starts.
+settings-interface-behavior-close_with_steamvr = Close with SteamVR
+settings-interface-behavior-close_with_steamvr-description = Automatically quit { -app-name } after SteamVR closes during a session.

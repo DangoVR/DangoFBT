@@ -11,6 +11,7 @@ pub mod linux_viewport;
 pub mod macos_viewport;
 pub mod nsh_exports;
 pub mod runtime_singleton;
+pub mod steamvr_autolaunch;
 pub mod viewport_presenter;
 #[cfg(target_os = "windows")]
 pub mod windows_viewport;

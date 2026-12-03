@@ -53,6 +53,8 @@ export interface SettingValues {
   closeBehavior: CloseBehavior;
   gamepadNavigation: boolean;
   startOnBoot: boolean;
+  startWithSteamVr: boolean;
+  closeWithSteamVr: boolean;
   fastMode: boolean;
   resetSounds: boolean;
   resetVolumePercent: number;
@@ -246,6 +248,7 @@ export interface SettingsBackend {
   readRawConfig?: () => Promise<string>;
   resetSettings?: (scope: "gui" | "server" | "all") => Promise<void>;
   maintenanceStatus?: () => Promise<MaintenanceStatus>;
+  steamvrLifecycleSupported?: () => boolean;
   steamvrDriverAction?: (action: SteamVrDriverAction) => Promise<string>;
   bindingsProviderAction?: (action: BindingsProviderAction) => Promise<void>;
   openAppDirectory?: () => Promise<void>;

@@ -29,6 +29,8 @@ export interface EngineStore {
   trackingPaused: () => boolean;
   bvhRecording: () => boolean;
   bvhError?: () => string | null;
+  steamvrRunning?: () => boolean;
+  steamvrExitSeq?: () => number;
   themeId: () => UiState["themeId"];
   locale: () => string;
   fastMode: () => boolean;
@@ -85,6 +87,8 @@ export function createEngineStore(bridge: SlimeNativeBridge): EngineStore {
   const trackingPaused = signal(false);
   const bvhRecording = signal(false);
   const bvhError = signal<string | null>(null);
+  const steamvrRunning = signal(false);
+  const steamvrExitSeq = signal(0);
   const themeId = signal<UiState["themeId"]>("slime");
   const locale = signal("en");
   const fastMode = signal(false);
@@ -132,6 +136,8 @@ export function createEngineStore(bridge: SlimeNativeBridge): EngineStore {
     batch(() => {
       bvhRecording.set(state.bvhRecording);
       bvhError.set(state.bvhError ?? null);
+      if (typeof state.steamvrRunning === "boolean") steamvrRunning.set(state.steamvrRunning);
+      if (typeof state.steamvrExitSeq === "number") steamvrExitSeq.set(state.steamvrExitSeq);
       themeId.set(Object.hasOwn(SLIMEVR_THEMES, state.themeId) ? state.themeId : "slime");
       locale.set(state.locale);
       fastMode.set(state.fastMode);
@@ -164,6 +170,8 @@ export function createEngineStore(bridge: SlimeNativeBridge): EngineStore {
     trackingPaused: () => trackingPaused(),
     bvhRecording: () => bvhRecording(),
     bvhError: () => bvhError(),
+    steamvrRunning: () => steamvrRunning(),
+    steamvrExitSeq: () => steamvrExitSeq(),
     themeId: () => themeId(),
     locale: () => locale(),
     fastMode: () => fastMode(),

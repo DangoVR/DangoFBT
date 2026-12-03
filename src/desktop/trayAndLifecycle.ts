@@ -87,6 +87,7 @@ export interface DesktopIntegrationOptions {
   minimizeToTray: () => boolean;
   trayBehaviorConfigured?: () => boolean;
   closeBehavior?: () => "ask" | "minimize" | "quit";
+  closeWithSteamVr?: () => boolean;
   onChooseMinimizeToTray?: (minimizeToTray: boolean) => void;
   connectedTrackersWarning: () => boolean;
   shortcuts: () => readonly Shortcut[];
@@ -311,6 +312,20 @@ export function setupDesktopIntegrations(options: DesktopIntegrationOptions): De
     effect(() => {
       const interceptSystem = Boolean(options.connectedTrackersWarning() && countConnectedTrackers(store) > 0);
       Application.setQuitRequestOptions?.({ system: interceptSystem });
+    });
+
+    let lastSteamVrExitSeq = untracked(() => store.steamvrExitSeq?.() ?? 0);
+    effect(() => {
+      const enabled = options.closeWithSteamVr?.() === true;
+      const seq = store.steamvrExitSeq?.() ?? 0;
+      if (!enabled) {
+        lastSteamVrExitSeq = seq;
+        return;
+      }
+      if (seq > lastSteamVrExitSeq) {
+        lastSteamVrExitSeq = seq;
+        void performQuit();
+      }
     });
 
     effect(() => {

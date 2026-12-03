@@ -132,6 +132,7 @@ pub fn unregister_driver_with(vrpathreg: &Path, driver_dir: &Path) -> Result<(),
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SteamVrDriverPathsReport {
     pub openvr_paths_file: Option<PathBuf>,
+    pub steamvr_config_dir: Option<PathBuf>,
     pub steamvr_settings_file: Option<PathBuf>,
     pub bundled_dir: Option<PathBuf>,
     pub bundled_registered_paths: Vec<PathBuf>,
@@ -155,6 +156,7 @@ pub fn inspect_steamvr_driver_paths_in(
 ) -> SteamVrDriverPathsReport {
     let mut report = SteamVrDriverPathsReport {
         openvr_paths_file: openvrpaths.filter(|p| p.is_file()).map(Path::to_path_buf),
+        steamvr_config_dir: None,
         steamvr_settings_file: None,
         bundled_dir: bundled_dir
             .filter(|d| d.join("driver.vrdrivermanifest").is_file())
@@ -169,15 +171,17 @@ pub fn inspect_steamvr_driver_paths_in(
         return report;
     };
     let config_dirs = extract_json_string_array(&text, "config");
-    report.steamvr_settings_file = config_dirs
+    report.steamvr_config_dir = config_dirs
         .iter()
-        .map(|dir| PathBuf::from(dir).join("steamvr.vrsettings"))
-        .find(|p| p.is_file())
-        .or_else(|| {
-            config_dirs
-                .first()
-                .map(|dir| PathBuf::from(dir).join("steamvr.vrsettings"))
-        });
+        .map(PathBuf::from)
+        .find(|dir| {
+            dir.join("steamvr.vrsettings").is_file() || dir.join("appconfig.json").is_file()
+        })
+        .or_else(|| config_dirs.first().map(PathBuf::from));
+    report.steamvr_settings_file = report
+        .steamvr_config_dir
+        .as_ref()
+        .map(|dir| dir.join("steamvr.vrsettings"));
 
     for entry in extract_json_string_array(&text, "external_drivers") {
         let path = PathBuf::from(&entry);

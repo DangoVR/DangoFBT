@@ -8,8 +8,10 @@ use std::process::ExitCode;
 use std::thread;
 
 use slimevr_bindings_provider::{
-    APP_KEY, BindingsRunner, OpenVrBackend, POLL_INTERVAL, StepOutcome, ipc::IpcClient,
-    materialize_resources, openvr::DynamicOpenVr,
+    APP_KEY, BindingsRunner, OpenVrBackend, POLL_INTERVAL, StepOutcome,
+    ipc::IpcClient,
+    materialize_resources,
+    openvr::{DynamicOpenVr, configure_application_autolaunch},
 };
 
 fn log_info(msg: &str) {
@@ -30,43 +32,107 @@ fn log_error(msg: &str) {
     let _ = err.flush();
 }
 
-struct CliArgs {
-    ipc_path: PathBuf,
-    resources_dir: PathBuf,
-    openvr_lib: Option<PathBuf>,
+#[derive(Debug, PartialEq, Eq)]
+enum CliMode {
+    RunProvider {
+        ipc_path: PathBuf,
+        resources_dir: PathBuf,
+        openvr_lib: Option<PathBuf>,
+    },
+    ConfigureAutoLaunch {
+        manifest: Option<PathBuf>,
+        app_key: String,
+        enabled: bool,
+        openvr_lib: Option<PathBuf>,
+    },
 }
 
-fn parse_args() -> Result<CliArgs, String> {
-    let mut ipc_path = env::var_os("SLIMEVR_IPC_PATH").map(PathBuf::from);
+fn parse_bool_flag(raw: &str) -> Result<bool, String> {
+    match raw {
+        "true" | "1" | "yes" => Ok(true),
+        "false" | "0" | "no" => Ok(false),
+        other => Err(format!("invalid boolean value for --autolaunch: {other}")),
+    }
+}
+
+fn parse_args_from<I, S>(args: I, env_ipc_path: Option<PathBuf>) -> Result<CliMode, String>
+where
+    I: IntoIterator<Item = S>,
+    S: Into<std::ffi::OsString>,
+{
+    let mut configure_autolaunch = false;
+    let mut ipc_path = env_ipc_path;
     let mut resources_dir = None;
     let mut openvr_lib = None;
+    let mut manifest = None;
+    let mut app_key = None;
+    let mut autolaunch_enabled = None;
 
-    let mut args = env::args_os().skip(1);
-    while let Some(arg) = args.next() {
+    let mut iter = args.into_iter().map(Into::into);
+    while let Some(arg) = iter.next() {
         match arg.to_string_lossy().as_ref() {
+            "--configure-autolaunch" => {
+                configure_autolaunch = true;
+            }
             "--ipc-path" => {
                 ipc_path = Some(
-                    args.next()
+                    iter.next()
                         .map(PathBuf::from)
                         .ok_or_else(|| "--ipc-path requires a value".to_string())?,
                 );
             }
             "--resources-dir" => {
                 resources_dir = Some(
-                    args.next()
+                    iter.next()
                         .map(PathBuf::from)
                         .ok_or_else(|| "--resources-dir requires a value".to_string())?,
                 );
             }
             "--openvr-lib" => {
                 openvr_lib = Some(
-                    args.next()
+                    iter.next()
                         .map(PathBuf::from)
                         .ok_or_else(|| "--openvr-lib requires a value".to_string())?,
                 );
             }
+            "--manifest" => {
+                manifest = Some(
+                    iter.next()
+                        .map(PathBuf::from)
+                        .ok_or_else(|| "--manifest requires a value".to_string())?,
+                );
+            }
+            "--app-key" => {
+                app_key = Some(
+                    iter.next()
+                        .ok_or_else(|| "--app-key requires a value".to_string())?
+                        .to_string_lossy()
+                        .into_owned(),
+                );
+            }
+            "--autolaunch" => {
+                let val = iter
+                    .next()
+                    .ok_or_else(|| "--autolaunch requires a value".to_string())?;
+                autolaunch_enabled = Some(parse_bool_flag(&val.to_string_lossy())?);
+            }
             other => return Err(format!("unknown argument: {other}")),
         }
+    }
+
+    if configure_autolaunch {
+        let app_key = app_key
+            .filter(|k| !k.trim().is_empty())
+            .ok_or_else(|| "--app-key <key> is required with --configure-autolaunch".to_string())?;
+        let enabled = autolaunch_enabled.ok_or_else(|| {
+            "--autolaunch <true|false> is required with --configure-autolaunch".to_string()
+        })?;
+        return Ok(CliMode::ConfigureAutoLaunch {
+            manifest,
+            app_key,
+            enabled,
+            openvr_lib,
+        });
     }
 
     let ipc_path = ipc_path.ok_or_else(|| {
@@ -75,11 +141,18 @@ fn parse_args() -> Result<CliArgs, String> {
     let resources_dir =
         resources_dir.unwrap_or_else(|| env::temp_dir().join("slimevr-rust-bindings-provider"));
 
-    Ok(CliArgs {
+    Ok(CliMode::RunProvider {
         ipc_path,
         resources_dir,
         openvr_lib,
     })
+}
+
+fn parse_args() -> Result<CliMode, String> {
+    parse_args_from(
+        env::args_os().skip(1),
+        env::var_os("SLIMEVR_IPC_PATH").map(PathBuf::from),
+    )
 }
 
 fn configure_app_key_env() {
@@ -91,23 +164,48 @@ fn configure_app_key_env() {
 }
 
 fn main() -> ExitCode {
-    configure_app_key_env();
-
-    let args = match parse_args() {
-        Ok(args) => args,
+    let mode = match parse_args() {
+        Ok(mode) => mode,
         Err(err) => {
             log_error(&err);
             return ExitCode::from(2);
         }
     };
 
+    let (ipc_path, resources_dir, openvr_lib) = match mode {
+        CliMode::ConfigureAutoLaunch {
+            manifest,
+            app_key,
+            enabled,
+            openvr_lib,
+        } => {
+            if let Err(err) = configure_application_autolaunch(
+                openvr_lib.as_deref(),
+                manifest.as_deref(),
+                &app_key,
+                enabled,
+            ) {
+                log_error(&err);
+                return ExitCode::from(1);
+            }
+            return ExitCode::SUCCESS;
+        }
+        CliMode::RunProvider {
+            ipc_path,
+            resources_dir,
+            openvr_lib,
+        } => (ipc_path, resources_dir, openvr_lib),
+    };
+
+    configure_app_key_env();
+
     log_info(&format!(
         "Starting bindings provider (app_key={APP_KEY}, ipc={}, resources={})",
-        args.ipc_path.display(),
-        args.resources_dir.display()
+        ipc_path.display(),
+        resources_dir.display()
     ));
 
-    let manifest_path = match materialize_resources(&args.resources_dir) {
+    let manifest_path = match materialize_resources(&resources_dir) {
         Ok(path) => path,
         Err(err) => {
             log_error(&format!("Failed to materialize resources: {err}"));
@@ -115,7 +213,7 @@ fn main() -> ExitCode {
         }
     };
 
-    let mut backend = match DynamicOpenVr::connect(args.openvr_lib.as_deref()) {
+    let mut backend = match DynamicOpenVr::connect(openvr_lib.as_deref()) {
         Ok(backend) => backend,
         Err(err) => {
             log_error(&err);
@@ -136,11 +234,11 @@ fn main() -> ExitCode {
         manifest_path.display()
     ));
 
-    let (transport, initially_connected) = match IpcClient::connect(&args.ipc_path) {
+    let (transport, initially_connected) = match IpcClient::connect(&ipc_path) {
         Ok(client) => {
             log_info(&format!(
                 "Connected to SlimeVRRpc IPC ({})",
-                args.ipc_path.display()
+                ipc_path.display()
             ));
             (client, true)
         }
@@ -148,7 +246,7 @@ fn main() -> ExitCode {
             log_warn(&format!(
                 "IPC not yet connected ({err}); will retry during polling"
             ));
-            (IpcClient::disconnected(&args.ipc_path), false)
+            (IpcClient::disconnected(&ipc_path), false)
         }
     };
     let mut runner = BindingsRunner::new(backend, transport);
@@ -165,4 +263,50 @@ fn main() -> ExitCode {
     }
 
     ExitCode::SUCCESS
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_configure_autolaunch_cli_arguments() {
+        let parsed = parse_args_from(
+            [
+                "--configure-autolaunch",
+                "--manifest",
+                "/tmp/steamvr-app.vrmanifest",
+                "--app-key",
+                "io.slimevr-rust.server",
+                "--autolaunch",
+                "true",
+            ],
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            parsed,
+            CliMode::ConfigureAutoLaunch {
+                manifest: Some(PathBuf::from("/tmp/steamvr-app.vrmanifest")),
+                app_key: "io.slimevr-rust.server".to_owned(),
+                enabled: true,
+                openvr_lib: None,
+            }
+        );
+
+        assert!(
+            parse_args_from(["--configure-autolaunch", "--autolaunch", "false"], None,).is_err()
+        );
+    }
+
+    #[test]
+    fn parses_provider_cli_arguments() {
+        let parsed = parse_args_from(["--ipc-path", "/tmp/SlimeVRRpc"], None).unwrap();
+        match parsed {
+            CliMode::RunProvider { ipc_path, .. } => {
+                assert_eq!(ipc_path, PathBuf::from("/tmp/SlimeVRRpc"));
+            }
+            CliMode::ConfigureAutoLaunch { .. } => panic!("unexpected configure mode"),
+        }
+    }
 }

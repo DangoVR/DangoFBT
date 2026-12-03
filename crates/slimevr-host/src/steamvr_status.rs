@@ -86,6 +86,51 @@ impl Default for SteamVrDriversReport {
     }
 }
 
+/// Tracks SteamVR running state across polls and emits a single exit transition after a grace period.
+#[derive(Debug, Clone)]
+pub struct SteamVrExitTracker {
+    was_running: bool,
+    absent_since: Option<std::time::Instant>,
+    grace: Duration,
+}
+
+impl SteamVrExitTracker {
+    /// Creates an exit tracker requiring SteamVR to remain absent for `grace` before signalling exit.
+    #[must_use]
+    pub const fn new(grace: Duration) -> Self {
+        Self {
+            was_running: false,
+            absent_since: None,
+            grace,
+        }
+    }
+
+    /// Observes whether SteamVR is running at `now`, returning `true` once when a live session ends.
+    pub fn observe(&mut self, running: bool, now: std::time::Instant) -> bool {
+        if running {
+            self.was_running = true;
+            self.absent_since = None;
+            return false;
+        }
+        if !self.was_running {
+            return false;
+        }
+        let since = *self.absent_since.get_or_insert(now);
+        if now.duration_since(since) >= self.grace {
+            self.was_running = false;
+            self.absent_since = None;
+            return true;
+        }
+        false
+    }
+
+    /// Whether SteamVR disappeared during an active session and is awaiting the grace timeout.
+    #[must_use]
+    pub const fn pending_exit(&self) -> bool {
+        self.absent_since.is_some()
+    }
+}
+
 /// Checks whether the SteamVR server process (`vrserver` / `vrserver.exe`) is currently running.
 #[must_use]
 pub fn is_steamvr_process_running() -> bool {
@@ -766,5 +811,36 @@ mod tests {
             bundled_report.active_provider,
             Some(SteamVrDriverProvider::Bundled)
         );
+    }
+
+    #[test]
+    fn steamvr_exit_tracker_waits_for_grace_tolerates_restarts_and_rearms() {
+        let mut tracker = SteamVrExitTracker::new(Duration::from_secs(3));
+        let t0 = std::time::Instant::now();
+
+        // Opening the server before SteamVR starts must never fire an exit event.
+        assert!(!tracker.observe(false, t0));
+        assert!(!tracker.pending_exit());
+
+        // SteamVR starts, then briefly disappears during a restart within the grace period.
+        assert!(!tracker.observe(true, t0 + Duration::from_secs(1)));
+        assert!(!tracker.observe(false, t0 + Duration::from_secs(2)));
+        assert!(tracker.pending_exit());
+        assert!(!tracker.observe(false, t0 + Duration::from_secs(4)));
+        assert!(!tracker.observe(true, t0 + Duration::from_millis(4500)));
+        assert!(!tracker.pending_exit());
+
+        // SteamVR exits past the grace period -> fires once and re-arms cleanly.
+        assert!(!tracker.observe(false, t0 + Duration::from_secs(5)));
+        assert!(tracker.pending_exit());
+        assert!(!tracker.observe(false, t0 + Duration::from_secs(7)));
+        assert!(tracker.observe(false, t0 + Duration::from_secs(8)));
+        assert!(!tracker.pending_exit());
+        assert!(!tracker.observe(false, t0 + Duration::from_secs(12)));
+
+        // Second session also works cleanly.
+        assert!(!tracker.observe(true, t0 + Duration::from_secs(20)));
+        assert!(!tracker.observe(false, t0 + Duration::from_secs(21)));
+        assert!(tracker.observe(false, t0 + Duration::from_secs(24)));
     }
 }

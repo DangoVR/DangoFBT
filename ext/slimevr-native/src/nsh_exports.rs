@@ -857,6 +857,8 @@ struct UiState {
     bvh_recording: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     bvh_error: Option<String>,
+    steamvr_running: bool,
+    steamvr_exit_seq: u64,
     theme_id: String,
     locale: String,
     fast_mode: bool,
@@ -867,6 +869,8 @@ impl UiState {
         Self {
             bvh_recording: false,
             bvh_error: None,
+            steamvr_running: false,
+            steamvr_exit_seq: 0,
             theme_id: preferences["themeId"]
                 .as_str()
                 .expect("normalized theme")
@@ -937,6 +941,8 @@ struct OverviewListeners {
     ui: Rc<RefCell<UiState>>,
     ui_listeners: Rc<RefCell<BTreeMap<u64, Callback<JsonValue>>>>,
     last_bvh_generation: u64,
+    last_steamvr_running: bool,
+    last_steamvr_exit_seq: u64,
 }
 
 impl OverviewListeners {
@@ -954,6 +960,8 @@ impl OverviewListeners {
             ui,
             ui_listeners,
             last_bvh_generation: 0,
+            last_steamvr_running: false,
+            last_steamvr_exit_seq: 0,
         }
     }
 
@@ -1004,8 +1012,35 @@ impl OverviewListeners {
         }
     }
 
+    fn sync_steamvr_lifecycle(&mut self) {
+        let Some(engine) = self.bridge.engine() else {
+            return;
+        };
+        let running = engine.is_steamvr_running();
+        let exit_seq = engine.steamvr_exit_generation();
+        if running == self.last_steamvr_running && exit_seq == self.last_steamvr_exit_seq {
+            return;
+        }
+        self.last_steamvr_running = running;
+        self.last_steamvr_exit_seq = exit_seq;
+        let changed = {
+            let mut ui = self.ui.borrow_mut();
+            let diff = ui.steamvr_running != running || ui.steamvr_exit_seq != exit_seq;
+            if diff {
+                ui.steamvr_running = running;
+                ui.steamvr_exit_seq = exit_seq;
+            }
+            diff
+        };
+        if changed {
+            let ui = self.ui.borrow();
+            broadcast_ui_state(&ui, &self.ui_listeners);
+        }
+    }
+
     fn poll(&mut self, immediate: bool) {
         self.sync_bvh_status();
+        self.sync_steamvr_lifecycle();
         let now = Instant::now();
         let delivered = if immediate {
             self.bridge.poll_now(now)
@@ -3094,6 +3129,38 @@ impl SlimeEngineSession {
         Ok(())
     }
 
+    /// Returns whether SteamVR startup/exit lifecycle integration is supported on this host OS.
+    pub fn steamvr_lifecycle_supported(&self) -> bool {
+        crate::steamvr_autolaunch::is_supported()
+    }
+
+    /// Reads whether `SlimeVR-Rust` is currently enabled to launch with SteamVR and refreshes its manifest path.
+    pub async fn read_start_with_steamvr(this: Instance<Self>) -> Result<Option<bool>, String> {
+        let dir = this.with(|session| session.config.directory().to_path_buf());
+        blocking(move || {
+            let exe = std::env::current_exe()
+                .map_err(|err| format!("could not resolve current executable path: {err}"))?;
+            crate::steamvr_autolaunch::read_and_refresh_autolaunch(&dir, &exe)
+        })
+        .await
+        .map_err(|err| err.to_string())?
+    }
+
+    /// Registers or unregisters `SlimeVR-Rust` as a SteamVR startup overlay application.
+    pub async fn sync_start_with_steamvr(
+        this: Instance<Self>,
+        enabled: bool,
+    ) -> Result<(), String> {
+        let dir = this.with(|session| session.config.directory().to_path_buf());
+        blocking(move || {
+            let exe = std::env::current_exe()
+                .map_err(|err| format!("could not resolve current executable path: {err}"))?;
+            crate::steamvr_autolaunch::sync_autolaunch(&dir, &exe, enabled)
+        })
+        .await
+        .map_err(|err| err.to_string())?
+    }
+
     /// Sends a manual lifecycle command (`start`, `stop`, `restart`, `disable`) to the bindings provider.
     pub fn bindings_provider_action(&self, action: String) -> Result<(), String> {
         use slimevr_host::BindingsProviderCommand;
@@ -4667,6 +4734,8 @@ mod tests {
             state.json(),
             json!({
                 "bvhRecording": false,
+                "steamvrRunning": false,
+                "steamvrExitSeq": 0,
                 "themeId": "slime",
                 "locale": state.locale,
                 "fastMode": false,

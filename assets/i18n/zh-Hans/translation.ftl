@@ -2376,3 +2376,7 @@ settings-maintenance-tools-external-description = 打开随包附带的交互式
 settings-maintenance-tools-open_script = 打开维护工具终端
 settings-maintenance-tools-open_app_dir = 打开应用目录
 settings-shortcuts-registration_failed = 一个或多个全局快捷键未能被系统注册。
+settings-interface-behavior-start_with_steamvr = 随 SteamVR 启动
+settings-interface-behavior-start_with_steamvr-description = 将 { -app-name } 注册为 SteamVR 启动叠加层应用，在 SteamVR 启动时自动启动服务器。
+settings-interface-behavior-close_with_steamvr = 随 SteamVR 关闭
+settings-interface-behavior-close_with_steamvr-description = 在本次会话中检测到 SteamVR 关闭后自动退出 { -app-name }。

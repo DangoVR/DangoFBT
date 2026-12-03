@@ -83,6 +83,9 @@ export interface NativeSettingsAdapter {
   routingOrDriverActive?: () => boolean;
   syncStartOnBoot?(enabled: boolean): Promise<void>;
   readStartOnBoot?(): Promise<boolean | null>;
+  steamvrLifecycleSupported?: () => boolean;
+  syncStartWithSteamVr?(enabled: boolean): Promise<void>;
+  readStartWithSteamVr?(): Promise<boolean | null>;
   maintenanceStatus?(): unknown;
   steamvrDriverAction?(action: "register" | "unregister" | "switch_rust" | "switch_official"): Promise<string>;
   setBindingsProviderAutoStart?(enabled: boolean): void | Promise<void>;
@@ -100,6 +103,8 @@ const defaults = {
   bindingsProviderAutoStart: true,
   gamepadNavigation: true,
   startOnBoot: false,
+  startWithSteamVr: false,
+  closeWithSteamVr: false,
   discordPresence: false,
   resetSounds: true,
   resetVolumePercent: 50,
@@ -302,12 +307,21 @@ export function createNativeSettingsBackend(adapter: NativeSettingsAdapter): Set
   const rawWarnings = signal<unknown>(adapter.getVrcWarnings ? adapter.getVrcWarnings() : undefined);
   let pendingVmcFile: { name: string; bytes: Uint8Array } | null = null;
   let startOnBootModified = false;
+  let startWithSteamVrModified = false;
   let disposed = false;
 
   if (adapter.readStartOnBoot) {
     void adapter.readStartOnBoot().then((osEnabled) => {
       if (disposed || startOnBootModified || osEnabled === null) return;
       preferences.update((prev) => (prev.startOnBoot === osEnabled ? prev : { ...prev, startOnBoot: osEnabled }));
+    }).catch(() => {});
+  }
+  if (adapter.readStartWithSteamVr) {
+    void adapter.readStartWithSteamVr().then((steamvrEnabled) => {
+      if (disposed || startWithSteamVrModified || steamvrEnabled === null) return;
+      preferences.update((prev) =>
+        prev.startWithSteamVr === steamvrEnabled ? prev : { ...prev, startWithSteamVr: steamvrEnabled },
+      );
     }).catch(() => {});
   }
 
@@ -449,6 +463,12 @@ export function createNativeSettingsBackend(adapter: NativeSettingsAdapter): Set
           startOnBootModified = true;
           if (adapter.syncStartOnBoot) {
             await adapter.syncStartOnBoot(Boolean(value));
+          }
+        }
+        if (key === "startWithSteamVr") {
+          startWithSteamVrModified = true;
+          if (adapter.syncStartWithSteamVr) {
+            await adapter.syncStartWithSteamVr(Boolean(value));
           }
         }
         if (key === "closeBehavior") {
@@ -608,6 +628,7 @@ export function createNativeSettingsBackend(adapter: NativeSettingsAdapter): Set
     maintenanceStatus: adapter.maintenanceStatus && (async () => {
       return (await adapter.maintenanceStatus!()) as import("./settingsBackend").MaintenanceStatus;
     }),
+    steamvrLifecycleSupported: adapter.steamvrLifecycleSupported,
     steamvrDriverAction: adapter.steamvrDriverAction && (async (action) => {
       return await adapter.steamvrDriverAction!(action);
     }),
@@ -627,7 +648,11 @@ export function createNativeSettingsBackend(adapter: NativeSettingsAdapter): Set
       return adapter.readRawConfig();
     },
     resetSettings: adapter.resetSettings && (async (scope) => {
+      const hadSteamVrAutoStart = preferences().startWithSteamVr;
       const result = await adapter.resetSettings!(scope);
+      if ((scope === "gui" || scope === "all") && hadSteamVrAutoStart && adapter.syncStartWithSteamVr) {
+        await adapter.syncStartWithSteamVr(false).catch(() => {});
+      }
       if (result && typeof result === "object") {
         const res = result as { preferences?: unknown; engine?: unknown };
         if (res.preferences !== undefined) {

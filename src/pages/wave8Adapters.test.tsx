@@ -375,3 +375,74 @@ test("liveFirmwareBackend tool flash settles cleanly when job disappears or fail
   ).rejects.toThrow("Firmware transfer job is no longer tracked.");
   fw.dispose();
 });
+
+test("liveSettingsBackend hydrates startWithSteamVr, guards errors on sync, persists closeWithSteamVr, and clears on GUI reset", async () => {
+  const store = mockStore();
+  let engineState = {
+    values: { automaticRouting: false },
+    profiles: { settings: ["default"], user: ["default"] },
+    mutedChecklist: [] as number[],
+  };
+  let storedPrefs: Record<string, unknown> = { startWithSteamVr: false, closeWithSteamVr: false };
+  let failSync = true;
+  const calls: string[] = [];
+
+  const backend = createNativeSettingsBackend({
+    store,
+    getPreferences: () => storedPrefs,
+    setPreference: (key, value) => {
+      calls.push(`pref:${key}=${String(value)}`);
+      storedPrefs = { ...storedPrefs, [key]: value };
+      return storedPrefs;
+    },
+    getEngineSettings: () => engineState,
+    setEngineSetting: () => engineState,
+    createProfile: () => engineState,
+    deleteProfile: () => engineState,
+    setChecklistMuted: () => engineState,
+    serialStart: () => ({ ports: [], selection: null, openedPort: null, lines: [] }),
+    serialPoll: () => ({ ports: [], selection: null, openedPort: null, lines: [] }),
+    serialSendCommand: () => {},
+    serialStop: () => {},
+    openConfigDirectory: () => {},
+    readRawConfig: () => "{}",
+    steamvrLifecycleSupported: () => true,
+    readStartWithSteamVr: async () => true,
+    syncStartWithSteamVr: async (enabled) => {
+      calls.push(`syncSteamVr:${enabled}`);
+      if (failSync) throw new Error("SteamVR installation not found");
+    },
+    resetSettings: () => {
+      calls.push("reset:gui");
+      storedPrefs = { startWithSteamVr: false, closeWithSteamVr: false };
+      return { preferences: storedPrefs, engine: engineState };
+    },
+  });
+
+  // Initial readStartWithSteamVr hydration sets startWithSteamVr to true.
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  expect(backend.steamvrLifecycleSupported?.()).toBe(true);
+  expect(backend.values?.()?.startWithSteamVr).toBe(true);
+
+  // Failed sync rejects without calling setPreference or flipping persisted state.
+  await expect(backend.set!("startWithSteamVr", false, 3)).rejects.toThrow("SteamVR installation not found");
+  expect(calls).not.toContain("pref:startWithSteamVr=false");
+  expect(backend.values?.()?.startWithSteamVr).toBe(true);
+
+  // Successful sync updates preference cleanly.
+  failSync = false;
+  await backend.set!("startWithSteamVr", true, 3);
+  expect(calls).toContain("syncSteamVr:true");
+  expect(calls).toContain("pref:startWithSteamVr=true");
+
+  await backend.set!("closeWithSteamVr", true, 3);
+  expect(calls).toContain("pref:closeWithSteamVr=true");
+  expect(backend.values?.()?.closeWithSteamVr).toBe(true);
+
+  // Resetting GUI preferences also disables SteamVR autolaunch.
+  await backend.resetSettings!("gui");
+  expect(calls).toContain("reset:gui");
+  expect(calls).toContain("syncSteamVr:false");
+  expect(backend.values?.()?.startWithSteamVr).toBe(false);
+  expect(backend.values?.()?.closeWithSteamVr).toBe(false);
+});
