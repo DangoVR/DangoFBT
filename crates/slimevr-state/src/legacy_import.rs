@@ -187,6 +187,7 @@ fn count_custom_proportions(
         (resolved.hips_width, defaults.hips_width),
         (resolved.upper_leg, defaults.upper_leg),
         (resolved.lower_leg, defaults.lower_leg),
+        (resolved.foot_distance, defaults.foot_distance),
         (resolved.foot_length, defaults.foot_length),
         (resolved.foot_shift, defaults.foot_shift),
         (resolved.shoulders_distance, defaults.shoulders_distance),
@@ -366,7 +367,13 @@ fn parse_exported_proportions(obj: &Object) -> Result<UserProfile, ConfigError> 
         }
     }
     if !updates.is_empty() {
-        user.set_proportions(&updates, false)?;
+        let mut owned: BTreeMap<String, f32> = updates
+            .into_iter()
+            .map(|(k, v)| (k.to_owned(), v))
+            .collect();
+        config::migrate_legacy_foot_distance(&mut owned, user.user_height);
+        let pairs: Vec<(&str, f32)> = owned.iter().map(|(k, &v)| (k.as_str(), v)).collect();
+        user.set_proportions(&pairs, false)?;
     }
     Ok(user)
 }
@@ -966,6 +973,11 @@ fn migrate_user(root: &Object) -> Result<(UserProfile, usize), ConfigError> {
                 user.user_height = derived;
             }
         }
+        let mut owned: BTreeMap<String, f32> =
+            pairs.into_iter().map(|(k, v)| (k.to_owned(), v)).collect();
+        config::migrate_legacy_foot_distance(&mut owned, user.user_height);
+        let migrated: Vec<(&str, f32)> = owned.iter().map(|(k, &v)| (k.as_str(), v)).collect();
+        user.set_proportions(&migrated, false)?;
     }
 
     for (pose, key) in [
@@ -1395,7 +1407,8 @@ knownDevices:
         assert!((p.hip - 0.05).abs() < 1e-4);
         assert!((p.hips_width - 0.25).abs() < 1e-4);
         assert!((p.upper_leg - 0.43).abs() < 1e-4);
-        assert!((p.lower_leg - 0.49).abs() < 1e-4);
+        assert!((p.lower_leg + p.foot_distance - 0.49).abs() < 1e-4);
+        assert!((p.foot_distance - 0.044 * 1.70).abs() < 1e-4);
         assert!((p.foot_length - 0.12).abs() < 1e-4);
         assert!((p.foot_shift - (-0.03)).abs() < 1e-4);
         assert!((p.shoulders_distance - 0.06).abs() < 1e-4);
@@ -1484,7 +1497,10 @@ knownDevices:
         let user = &bundle.user_profiles["default"];
         assert!((user.proportions["NECK"] - 0.11).abs() < 1e-4);
         assert!((user.proportions["UPPER_LEG"] - 0.43).abs() < 1e-4);
-        assert!((user.proportions["LOWER_LEG"] - 0.41).abs() < 1e-4);
+        let migrated_ll = user.proportions["LOWER_LEG"];
+        let migrated_fd = user.proportions["FOOT_DISTANCE"];
+        assert!(migrated_fd > 0.0);
+        assert!((migrated_ll + migrated_fd - 0.41).abs() < 1e-4);
 
         let upstream_ids = r#"{
             "version": 1,

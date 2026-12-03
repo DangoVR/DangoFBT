@@ -173,6 +173,8 @@ skeleton_bone-LOWER_LEG = Alt Bacak Uzunluğu
 skeleton_bone-LOWER_LEG-desc = Bu, dizlerinden ayak bileklerine kadar olan mesafedir.
     Ayarlamak için önce "{ skeleton_bone-leg_group }" değerini düzgünce ayarla, ardından sanal dizlerin
     gerçek dizlerinle aynı seviyeye gelene kadar bu değeri değiştir.
+skeleton_bone-FOOT_DISTANCE = Ankle Height
+skeleton_bone-FOOT_DISTANCE-desc = This is the vertical distance from your ankle pivot to the floor.
 skeleton_bone-FOOT_LENGTH = Ayak Uzunluğu
 skeleton_bone-FOOT_LENGTH-desc = Bu, ayak bileklerinden ayak parmaklarına olan mesafedir.
     Ayarlamak için parmak uçlarına çık ve sanal ayakların sabit kalana kadar bu değeri değiştir.

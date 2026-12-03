@@ -173,6 +173,8 @@ skeleton_bone-LOWER_LEG = 小腿长度
 skeleton_bone-LOWER_LEG-desc = 从膝盖到脚踝的距离。
     调节时，请先正确设置“{ skeleton_bone-leg_group }”，然后修改此参数，
     直到虚拟膝盖与您的真实膝盖处于同一高度。
+skeleton_bone-FOOT_DISTANCE = 脚踝高度
+skeleton_bone-FOOT_DISTANCE-desc = 从脚踝枢轴到地面的垂直距离。
 skeleton_bone-FOOT_LENGTH = 脚部长度
 skeleton_bone-FOOT_LENGTH-desc = 从脚踝到脚趾的距离。
     调节时，踮起脚尖并修改此参数，

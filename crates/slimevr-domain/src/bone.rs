@@ -208,6 +208,7 @@ pub struct SkeletonProportions {
     pub hips_width: f32,
     pub upper_leg: f32,
     pub lower_leg: f32,
+    pub foot_distance: f32,
     pub foot_length: f32,
     pub foot_shift: f32,
     pub shoulders_distance: f32,
@@ -218,7 +219,8 @@ pub struct SkeletonProportions {
 }
 
 impl SkeletonProportions {
-    /// `BONE_SPECS.default` and `DEFAULT_PROPORTIONS` from `skeleton/proportions.kt`.
+    /// `BONE_SPECS.default` and `DEFAULT_PROPORTIONS` from `skeleton/proportions.kt`, with the
+    /// ankle vertical offset separated into `foot_distance` (`lower_leg + foot_distance == 0.50`).
     pub const DEFAULT: Self = Self {
         neck: 0.1,
         upper_chest: 0.168,
@@ -228,7 +230,8 @@ impl SkeletonProportions {
         hip: 0.05,
         hips_width: 0.23,
         upper_leg: 0.4,
-        lower_leg: 0.5,
+        lower_leg: 0.43,
+        foot_distance: 0.07,
         foot_length: 0.115,
         foot_shift: -0.02,
         shoulders_distance: 0.05,
@@ -252,7 +255,8 @@ impl SkeletonProportions {
                 + self.lower_waist as f64
                 + self.hip as f64
                 + self.upper_leg as f64
-                + self.lower_leg as f64) as f32,
+                + self.lower_leg as f64
+                + self.foot_distance as f64) as f32,
         )
     }
 
@@ -275,6 +279,7 @@ impl SkeletonProportions {
             hips_width: scale(d.hips_width),
             upper_leg: scale(d.upper_leg) * interpolate(UPPER_LEG_LENGTH_BY_STATURE, stature),
             lower_leg: scale(d.lower_leg) * interpolate(LOWER_LEG_LENGTH_BY_STATURE, stature),
+            foot_distance: scale(d.foot_distance),
             foot_length: scale(d.foot_length) * interpolate(FOOT_LENGTH_BY_STATURE, stature),
             foot_shift: scale(d.foot_shift),
             shoulders_distance: scale(d.shoulders_distance),
@@ -294,6 +299,7 @@ impl SkeletonProportions {
             &mut weights.hip,
             &mut weights.upper_leg,
             &mut weights.lower_leg,
+            &mut weights.foot_distance,
         ] {
             *weight = height.0 * (*weight / height_weight);
         }
@@ -326,7 +332,9 @@ impl SkeletonProportions {
             LeftLowerLeg | RightLowerLeg => {
                 return Vector::new(0.0, -self.lower_leg, -self.foot_shift);
             }
-            LeftFoot | RightFoot => return Vector::new(0.0, 0.0, -self.foot_length),
+            LeftFoot | RightFoot => {
+                return Vector::new(0.0, -self.foot_distance, -self.foot_length);
+            }
             LeftShoulder | RightShoulder => {
                 return Vector::new(
                     sideways(bone, -0.5 * self.shoulders_width),

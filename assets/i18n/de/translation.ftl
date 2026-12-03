@@ -172,6 +172,8 @@ skeleton_bone-LOWER_LEG = Unterschenkellänge
 skeleton_bone-LOWER_LEG-desc = Dies ist der Abstand von den Knien bis zu den Knöcheln.
     Passen Sie zum Einstellen zuerst „{ skeleton_bone-leg_group }“ richtig an und ändern Sie diesen Wert dann,
     bis Ihre virtuellen Knie auf derselben Höhe wie Ihre echten sind.
+skeleton_bone-FOOT_DISTANCE = Ankle Height
+skeleton_bone-FOOT_DISTANCE-desc = This is the vertical distance from your ankle pivot to the floor.
 skeleton_bone-FOOT_LENGTH = Fußlänge
 skeleton_bone-FOOT_LENGTH-desc = Dies ist der Abstand von den Knöcheln bis zu den Zehen.
     Stellen Sie sich zum Einstellen auf die Zehenspitzen und passen Sie den Wert an, bis Ihre virtuellen Füße an Ort und Stelle bleiben.

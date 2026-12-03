@@ -174,6 +174,8 @@ skeleton_bone-LOWER_LEG = Blauzdos ilgis
 skeleton_bone-LOWER_LEG-desc = Tai atstumas nuo kelių iki kulkšnių.
     Norėdami jį sureguliuoti, pirmiausia tinkamai nustatykite „{ skeleton_bone-leg_group }“, tada keiskite šią reikšmę,
     kol virtualūs keliai bus tame pačiame lygyje kaip ir jūsų tikrieji.
+skeleton_bone-FOOT_DISTANCE = Ankle Height
+skeleton_bone-FOOT_DISTANCE-desc = This is the vertical distance from your ankle pivot to the floor.
 skeleton_bone-FOOT_LENGTH = Pėdos ilgis
 skeleton_bone-FOOT_LENGTH-desc = Tai atstumas nuo kulkšnių iki kojų pirštų.
     Norėdami tinkamai nustatyti, atsistokite ant pirštų galų ir koreguokite, kol

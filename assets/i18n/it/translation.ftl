@@ -172,6 +172,8 @@ skeleton_bone-LOWER_LEG = Lunghezza della parte inferiore della gamba
 skeleton_bone-LOWER_LEG-desc = Questa è la distanza dalle ginocchia alle caviglie.
     Per regolarla, imposta prima correttamente "{ skeleton_bone-leg_group }", poi modificala
     finché le ginocchia virtuali non si trovano allo stesso livello di quelle reali.
+skeleton_bone-FOOT_DISTANCE = Ankle Height
+skeleton_bone-FOOT_DISTANCE-desc = This is the vertical distance from your ankle pivot to the floor.
 skeleton_bone-FOOT_LENGTH = Lunghezza dei piedi
 skeleton_bone-FOOT_LENGTH-desc = La distanza tra le caviglie e le dita dei piedi.
     Cammina in punta di piedi e modificala finché i piedi virtuali non rimangono in posizione.

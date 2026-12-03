@@ -174,6 +174,8 @@ skeleton_bone-LOWER_LEG = אורך רגל תחתון
 skeleton_bone-LOWER_LEG-desc = זהו המרחק מהברכיים עד לקרסוליים.
     כדי לכוונן אותו, כווננו תחילה את "{ skeleton_bone-leg_group }" כראוי, ולאחר מכן שנו את הערך
     עד שהברכיים הווירטואליות יהיו באותו גובה כמו האמיתיות שלכם.
+skeleton_bone-FOOT_DISTANCE = Ankle Height
+skeleton_bone-FOOT_DISTANCE-desc = This is the vertical distance from your ankle pivot to the floor.
 skeleton_bone-FOOT_LENGTH = אורך כף הרגל
 skeleton_bone-FOOT_LENGTH-desc = זהו המרחק מהקרסוליים עד לאצבעות הרגליים.
     כדי לכוונן אותו, עלו על קצות האצבעות ושנו את הערך עד שכפות הרגליים הווירטואליות יישארו במקום.

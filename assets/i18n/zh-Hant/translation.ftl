@@ -172,6 +172,8 @@ skeleton_bone-LOWER_LEG = 小腿長度
 skeleton_bone-LOWER_LEG-desc = 這是從膝蓋到腳踝的距離。
     調整時，請先正確調整「{ skeleton_bone-leg_group }」，然後修改此數值，
     直到您的虛擬膝蓋與真實膝蓋處於同一高度。
+skeleton_bone-FOOT_DISTANCE = Ankle Height
+skeleton_bone-FOOT_DISTANCE-desc = This is the vertical distance from your ankle pivot to the floor.
 skeleton_bone-FOOT_LENGTH = 腳部長度
 skeleton_bone-FOOT_LENGTH-desc = 這是從腳踝到腳趾的距離。
     若要調整，請踮起腳尖，修改此數值，直到虛擬的腳部與實際腳部對齊。

@@ -150,7 +150,7 @@ pub struct AutoBoneAppliedValues {
 }
 
 impl AutoBoneAppliedValues {
-    /// Applies the 9 estimated measurements onto `base`, leaving the remaining 7 fields untouched.
+    /// Applies the 9 estimated measurements onto `base`, leaving the remaining 8 fields untouched.
     #[must_use]
     pub const fn apply_to(self, base: SkeletonProportions) -> SkeletonProportions {
         SkeletonProportions {
@@ -759,11 +759,11 @@ fn build_param_spec(
     recording: &AutoBoneRecording,
     valid_indices: &[usize],
     kinematics: &[FrameKinematics],
-    options: AutoBoneOptions,
+    _options: AutoBoneOptions,
 ) -> Result<ParamSpec, AutoBoneFailure> {
     let init = recording.initial_proportions;
     let h_baseline = f64::from(init.eye_height().0);
-    let h_ankle = options.ankle_height_ratio * h_baseline;
+    let h_ankle = f64::from(init.foot_distance);
     let mu = SkeletonProportions::for_eye_height(Metres(h_baseline as f32));
 
     let raw_init = [
@@ -901,18 +901,16 @@ fn build_param_spec(
     upper[ul_idx] = raw_upper[7].max(raw_init[7]);
     x_init[ul_idx] = raw_init[7].clamp(lower[ul_idx], upper[ul_idx]);
 
-    // Effective tibia q = lower_leg - h_ankle (3+B)
+    // Effective tibia q = lower_leg (ankle height h_ankle is modeled in foot_distance) (3+B)
     let q_idx = 3 + band_count;
-    let l_ll = raw_lower[8].min(raw_init[8].max(0.15));
-    let u_ll = raw_upper[8].max(raw_init[8]);
-    let l_q = (l_ll - h_ankle).max(0.10);
-    let u_q = u_ll - h_ankle;
+    let l_q = raw_lower[8].min(raw_init[8].max(0.10)).max(0.10);
+    let u_q = raw_upper[8].max(raw_init[8]);
     if l_q > u_q {
         return Err(AutoBoneFailure::InfeasibleBounds);
     }
     lower[q_idx] = l_q;
     upper[q_idx] = u_q;
-    x_init[q_idx] = (raw_init[8] - h_ankle).clamp(l_q, u_q);
+    x_init[q_idx] = raw_init[8].clamp(l_q, u_q);
 
     // Remaining z_hmd parallax (4+B)
     let z_idx = 4 + band_count;
@@ -1176,14 +1174,15 @@ fn accumulate_priors_with_const(
         }
     }
 
-    // Total leg length: UL + q + h_ankle ~ mu_UL + mu_LL
+    // Total leg length (tibia + thigh): UL + q ~ mu_UL + mu_q
     row.fill(0.0);
     row[spec.idx_upper_leg()] = 1.0;
     row[spec.idx_q()] = 1.0;
-    let mu_leg = f64::from(spec.mu.upper_leg) + f64::from(spec.mu.lower_leg);
-    add_prior(&row, mu_leg - spec.h_ankle, 0.075 * hb);
+    let mu_q_leg = f64::from(spec.mu.upper_leg) + f64::from(spec.mu.lower_leg);
+    add_prior(&row, mu_q_leg, 0.075 * hb);
 
     // Thigh-to-leg ratio: UL - r_UL * (UL + q + h_ankle) ~ 0
+    let mu_leg = mu_q_leg + spec.h_ankle;
     let r_ul = f64::from(spec.mu.upper_leg) / mu_leg.max(1e-6);
     row.fill(0.0);
     row[spec.idx_upper_leg()] = 1.0 - r_ul;
@@ -1324,7 +1323,7 @@ fn extract_applied_values(spec: &ParamSpec, x: &[f64]) -> AutoBoneAppliedValues 
         hip: spine[4] as f32,
         hips_width: x[spec.idx_hips_width()] as f32,
         upper_leg: x[spec.idx_upper_leg()] as f32,
-        lower_leg: (x[spec.idx_q()] + spec.h_ankle) as f32,
+        lower_leg: x[spec.idx_q()] as f32,
     }
 }
 
@@ -2457,8 +2456,9 @@ mod tests {
         // Exact two-foot planted kinematics: put pelvis moving in 3D (squat + lean + lateral sway + yaw)
         // and analytically solve BOTH left and right knee flexion (planar 2-link IK in sagittal plane)
         // plus right hip/ankle angles so BOTH feet stay pinned at exact world anchors!
-        let h_ankle = ankle_ratio * f64::from(truth.eye_height().0);
-        let q_true = f64::from(truth.lower_leg) - h_ankle;
+        let _ = ankle_ratio;
+        let _h_ankle = f64::from(truth.foot_distance);
+        let q_true = f64::from(truth.lower_leg);
         let ul_true = f64::from(truth.upper_leg);
         let hw_half = 0.5 * f64::from(truth.hips_width);
         let fs_true = f64::from(truth.foot_shift);
@@ -2780,7 +2780,7 @@ mod tests {
         truth.lower_waist = 0.0;
         truth.hip = 0.05;
         truth.upper_leg = 0.48;
-        truth.lower_leg = 0.56;
+        truth.lower_leg = 0.49;
         // Scale init to same eye_height as truth, with wrong leg/torso split (default ratios) + zero lower_waist
         let mut init = SkeletonProportions::for_eye_height(truth.eye_height());
         let init_torso =
@@ -3017,7 +3017,7 @@ mod tests {
     fn holdout_cycle_improves_written_back_pure_fk_and_full_solver_under_20ms_latency_skew() {
         let mut truth = SkeletonProportions::for_eye_height(Metres(1.70));
         truth.upper_leg = 0.49;
-        truth.lower_leg = 0.56;
+        truth.lower_leg = 0.49;
         truth.upper_chest = 0.14;
         truth.lower_chest = 0.14;
         truth.upper_waist = 0.08;

@@ -173,6 +173,8 @@ skeleton_bone-LOWER_LEG = طول الساق السفلي
 skeleton_bone-LOWER_LEG-desc = هذه هي المسافة من ركبتيك إلى كاحليك.
     لتعديلها، اضبط «{ skeleton_bone-leg_group }» بشكل صحيح أولًا، ثم غيّر القيمة
     حتى تصبح ركبتاك الافتراضيتان على نفس مستوى ركبتيك الحقيقيتين.
+skeleton_bone-FOOT_DISTANCE = Ankle Height
+skeleton_bone-FOOT_DISTANCE-desc = This is the vertical distance from your ankle pivot to the floor.
 skeleton_bone-FOOT_LENGTH = طول القدم
 skeleton_bone-FOOT_LENGTH-desc = هذه هي المسافة من كاحليك إلى أصابع قدميك.
     لتعديلها، قف على أطراف أصابعك وغيّر القيمة حتى تبقى قدماك الافتراضيتان ثابتتين في مكانهما.

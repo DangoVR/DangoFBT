@@ -174,6 +174,8 @@ skeleton_bone-LOWER_LEG = Délka dolní části nohy
 skeleton_bone-LOWER_LEG-desc = Jedná se o vzdálenost od kolen ke kotníkům.
     Pro nastavení nejprve správně nastavte parametr „{ skeleton_bone-leg_group }“ a poté hodnotu upravujte,
     dokud nebudou virtuální kolena ve stejné úrovni jako vaše skutečná.
+skeleton_bone-FOOT_DISTANCE = Ankle Height
+skeleton_bone-FOOT_DISTANCE-desc = This is the vertical distance from your ankle pivot to the floor.
 skeleton_bone-FOOT_LENGTH = Délka chodidla
 skeleton_bone-FOOT_LENGTH-desc = Toto je vzdálenost mezi vaši kotníky a prsty na nohou.
     Pro upravení, Choďte po špičkách dokud vaše virtuální nohy nezůstanou na místě.

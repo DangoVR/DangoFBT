@@ -174,6 +174,8 @@ skeleton_bone-LOWER_LEG = Chiều dài cẳng chân
 skeleton_bone-LOWER_LEG-desc = Đây là khoảng cách từ đầu gối đến mắt cá chân của bạn.
     Để điều chỉnh, hãy chỉnh đúng "{ skeleton_bone-leg_group }" trước, sau đó thay đổi giá trị
     cho đến khi đầu gối ảo ngang bằng với đầu gối thật của bạn.
+skeleton_bone-FOOT_DISTANCE = Ankle Height
+skeleton_bone-FOOT_DISTANCE-desc = This is the vertical distance from your ankle pivot to the floor.
 skeleton_bone-FOOT_LENGTH = Chiều dài bàn chân
 skeleton_bone-FOOT_LENGTH-desc = Đây là khoảng cách từ mắt cá chân đến đầu ngón chân của bạn.
     Để điều chỉnh, hãy kiễng chân và thay đổi giá trị cho đến khi bàn chân ảo giữ nguyên vị trí.

@@ -174,6 +174,8 @@ skeleton_bone-LOWER_LEG = Długość dolnej części nogi
 skeleton_bone-LOWER_LEG-desc = Jest to odległość od kolan do kostek.
     Aby ją dopasować, najpierw odpowiednio ustaw „{ skeleton_bone-leg_group }”, a następnie zmieniaj wartość,
     aż wirtualne kolana znajdą się na tym samym poziomie co rzeczywiste.
+skeleton_bone-FOOT_DISTANCE = Ankle Height
+skeleton_bone-FOOT_DISTANCE-desc = This is the vertical distance from your ankle pivot to the floor.
 skeleton_bone-FOOT_LENGTH = Długość stopy
 skeleton_bone-FOOT_LENGTH-desc = To jest odległość od twoich kostek do twoich palców.
     Aby go dostosować, na palcach i zmodyfikuj, aż twoje wirtualne stopy pozostaną na miejscu.

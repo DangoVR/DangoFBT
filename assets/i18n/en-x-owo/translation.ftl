@@ -174,6 +174,8 @@ skeleton_bone-LOWER_LEG = wowwe weg wength
 skeleton_bone-LOWER_LEG-desc = Dis is da distance fwom ur knees to ur ankwes.
     To adjust it, adjust "{ skeleton_bone-leg_group }" pwopewwy fiwst, den modify it
     untiw ur viwtuaw knees awe at da same wevew as ur weaw ones.
+skeleton_bone-FOOT_DISTANCE = Ankle Height
+skeleton_bone-FOOT_DISTANCE-desc = This is the vertical distance from your ankle pivot to the floor.
 skeleton_bone-FOOT_LENGTH = pawsies wength
 skeleton_bone-FOOT_LENGTH-desc = Dis is da distance fwom ur ankwes to ur toes.
     To adjust it, tiptoe and modify it untiw ur viwtuaw feet stay in pwace.

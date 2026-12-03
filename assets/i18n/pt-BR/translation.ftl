@@ -173,6 +173,8 @@ skeleton_bone-LOWER_LEG = Comprimento da Parte Inferior da Perna
 skeleton_bone-LOWER_LEG-desc = Esta é a distância dos seus joelhos até os seus tornozelos.
     Para ajustá-la, ajuste "{ skeleton_bone-leg_group }" corretamente primeiro e depois modifique-a
     até que seus joelhos virtuais fiquem no mesmo nível dos seus joelhos reais.
+skeleton_bone-FOOT_DISTANCE = Ankle Height
+skeleton_bone-FOOT_DISTANCE-desc = This is the vertical distance from your ankle pivot to the floor.
 skeleton_bone-FOOT_LENGTH = Comprimento do Pé
 skeleton_bone-FOOT_LENGTH-desc = Esta é a distância dos seus tornozelos até os seus dedos dos pés.
     Para ajustá-la, fique na ponta dos pés e faça ajustes até que seus pés virtuais permaneçam no lugar.

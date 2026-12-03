@@ -174,6 +174,8 @@ skeleton_bone-LOWER_LEG = Longueur des jambes inférieures
 skeleton_bone-LOWER_LEG-desc = Il s'agit de la distance entre vos genoux et vos chevilles.
     Pour l'ajuster, réglez d'abord correctement « { skeleton_bone-leg_group } », puis modifiez-la
     jusqu'à ce que vos genoux virtuels soient au même niveau que les vôtres.
+skeleton_bone-FOOT_DISTANCE = Ankle Height
+skeleton_bone-FOOT_DISTANCE-desc = This is the vertical distance from your ankle pivot to the floor.
 skeleton_bone-FOOT_LENGTH = Longueur des pieds
 skeleton_bone-FOOT_LENGTH-desc = Ceci est la distance entre vos chevilles et vos orteils.
     Pour l’ajuster, allez sur la pointe des pieds et modifiez-la jusqu’à ce que vos pieds virtuels restent en place.

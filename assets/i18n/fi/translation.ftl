@@ -174,6 +174,8 @@ skeleton_bone-LOWER_LEG = Säären pituus
 skeleton_bone-LOWER_LEG-desc = Tämä on etäisyys polvistasi nilkkoihisi.
     Säätääksesi sitä säädä ensin "{ skeleton_bone-leg_group }" oikein ja muuta sitten arvoa,
     kunnes virtuaaliset polvesi ovat samalla tasolla oikeiden polviesi kanssa.
+skeleton_bone-FOOT_DISTANCE = Ankle Height
+skeleton_bone-FOOT_DISTANCE-desc = This is the vertical distance from your ankle pivot to the floor.
 skeleton_bone-FOOT_LENGTH = Jalkaterän pituus
 skeleton_bone-FOOT_LENGTH-desc = Tämä on etäisyys nilkoistasi varpaisiisi.
     Säätääksesi sitä nouse varpaillesi ja muuta arvoa, kunnes virtuaaliset jalkateräsi pysyvät paikoillaan.

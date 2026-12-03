@@ -173,6 +173,8 @@ skeleton_bone-LOWER_LEG = ความยาวขาส่วนล่าง
 skeleton_bone-LOWER_LEG-desc = นี่คือระยะจากหัวเข่าถึงข้อเท้าของคุณ
     ในการปรับแต่ง ให้ปรับ "{ skeleton_bone-leg_group }" ให้เหมาะสมก่อน จากนั้นค่อยปรับค่านี้
     จนกว่าหัวเข่าเสมือนจะอยู่ในระดับเดียวกับหัวเข่าจริงของคุณ
+skeleton_bone-FOOT_DISTANCE = Ankle Height
+skeleton_bone-FOOT_DISTANCE-desc = This is the vertical distance from your ankle pivot to the floor.
 skeleton_bone-FOOT_LENGTH = ความยาวเท้า
 skeleton_bone-FOOT_LENGTH-desc = นี่คือระยะห่างจากข้อเท้าถึงนิ้วเท้า
     ปรับได้โดยเขย่งเท้าแล้วปรับจนกว่าเท้าเสมือนของคุณอยู่กับที่

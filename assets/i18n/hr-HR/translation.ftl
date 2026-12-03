@@ -174,6 +174,8 @@ skeleton_bone-LOWER_LEG = Duljina potkoljenice
 skeleton_bone-LOWER_LEG-desc = Ovo je udaljenost od koljena do gležnjeva.
     Za prilagodbu prvo ispravno podesite „{ skeleton_bone-leg_group }“, a zatim mijenjajte vrijednost
     dok vam virtualna koljena ne budu u istoj ravnini sa stvarnima.
+skeleton_bone-FOOT_DISTANCE = Ankle Height
+skeleton_bone-FOOT_DISTANCE-desc = This is the vertical distance from your ankle pivot to the floor.
 skeleton_bone-FOOT_LENGTH = Duljina stopala
 skeleton_bone-FOOT_LENGTH-desc = Ovo je udaljenost od gležnjeva do nožnih prstiju.
     Za prilagodbu stanite na prste i mijenjajte vrijednost dok vam virtualna stopala ne ostanu na mjestu.

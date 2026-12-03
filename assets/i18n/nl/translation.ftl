@@ -173,6 +173,8 @@ skeleton_bone-LOWER_LEG = Onderbeenlengte
 skeleton_bone-LOWER_LEG-desc = Dit is de afstand van je knieën tot je enkels.
     Om dit aan te passen, stel je eerst "{ skeleton_bone-leg_group }" goed in en pas je dit aan
     totdat je virtuele knieën op dezelfde hoogte zijn als je echte.
+skeleton_bone-FOOT_DISTANCE = Ankle Height
+skeleton_bone-FOOT_DISTANCE-desc = This is the vertical distance from your ankle pivot to the floor.
 skeleton_bone-FOOT_LENGTH = Voetlengte
 skeleton_bone-FOOT_LENGTH-desc = Dit is de afstand van je enkels tot je tenen.
     Om dit aan te passen, ga op je tenen staan en pas het aan totdat je virtuele voeten op hun plaats blijven.

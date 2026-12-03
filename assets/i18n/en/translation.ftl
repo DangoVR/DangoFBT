@@ -194,6 +194,9 @@ skeleton_bone-LOWER_LEG-desc =
     This is the distance from your knees to your ankles.
     To adjust it, adjust "{ skeleton_bone-leg_group }" properly first, then modify it
     until your virtual knees are at the same level as your real ones.
+skeleton_bone-FOOT_DISTANCE = Ankle Height
+skeleton_bone-FOOT_DISTANCE-desc =
+    This is the vertical distance from your ankle pivot to the floor.
 skeleton_bone-FOOT_LENGTH = Foot Length
 skeleton_bone-FOOT_LENGTH-desc =
     This is the distance from your ankles to your toes.

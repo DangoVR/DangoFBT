@@ -174,6 +174,8 @@ skeleton_bone-LOWER_LEG = Längd på underben
 skeleton_bone-LOWER_LEG-desc = Detta är avståndet från knäna till fotlederna.
     För att justera det, ställ först in "{ skeleton_bone-leg_group }" ordentligt och ändra det sedan
     tills dina virtuella knän är på samma nivå som dina verkliga.
+skeleton_bone-FOOT_DISTANCE = Ankle Height
+skeleton_bone-FOOT_DISTANCE-desc = This is the vertical distance from your ankle pivot to the floor.
 skeleton_bone-FOOT_LENGTH = Fot Längd
 skeleton_bone-FOOT_LENGTH-desc = Detta är distansen från dina höftleder till dina tår.
     För att justera det, gå på tå och modifiera det tills dina virtuella fötter stannar på plats.

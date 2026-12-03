@@ -206,6 +206,52 @@ fn proportion_batches_are_atomic_and_reset_at_the_profiles_eye_height() {
 }
 
 #[test]
+fn v1_user_profile_migrates_legacy_lower_leg_once_and_round_trips_foot_distance() {
+    let v1_with_lower_leg = r#"{
+        "version": 1,
+        "userHeight": 1.70,
+        "proportions": {
+            "LOWER_LEG": 0.49,
+            "UPPER_LEG": 0.43
+        }
+    }"#;
+    let migrated = UserProfile::from_json(v1_with_lower_leg).unwrap();
+    assert_eq!(migrated.version(), UserProfile::VERSION);
+    let expected_delta = 0.044 * 1.70;
+    assert!((migrated.proportions["FOOT_DISTANCE"] - expected_delta).abs() < 1e-5);
+    assert!((migrated.proportions["LOWER_LEG"] - (0.49 - expected_delta)).abs() < 1e-5);
+    assert!(
+        (migrated.proportions["LOWER_LEG"] + migrated.proportions["FOOT_DISTANCE"] - 0.49).abs()
+            < 1e-6
+    );
+    let defaults = proportions_at(1.70);
+    let expected_eye_height = defaults["NECK"]
+        + defaults["UPPER_CHEST"]
+        + defaults["LOWER_CHEST"]
+        + defaults["UPPER_WAIST"]
+        + defaults["LOWER_WAIST"]
+        + defaults["HIP"]
+        + 0.43
+        + 0.49;
+    assert!((migrated.skeleton_proportions().eye_height().0 - expected_eye_height).abs() < 1e-5);
+
+    // Loading a migrated v2 profile again must be strictly idempotent.
+    let v2_json = migrated.to_json().unwrap();
+    let reloaded = UserProfile::from_json(&v2_json).unwrap();
+    assert_eq!(reloaded, migrated);
+
+    // Explicit FOOT_DISTANCE round-trips and overrides the default.
+    let mut edited = reloaded;
+    assert!(
+        edited
+            .set_proportions(&[("FOOT_DISTANCE", 0.085)], false)
+            .unwrap()
+    );
+    let edited_reloaded = UserProfile::from_json(&edited.to_json().unwrap()).unwrap();
+    assert!((edited_reloaded.skeleton_proportions().foot_distance - 0.085).abs() < 1e-6);
+}
+
+#[test]
 fn pose_edits_store_only_changes_and_reset_to_implicit_defaults() {
     let mut user = UserProfile::default();
     for pose in ["STANDING", "SITTING", "FLAT"] {
@@ -323,6 +369,14 @@ fn all_four_versioned_documents_round_trip() {
     .unwrap();
     assert_eq!(user.proportions["HIP"], 0.1);
     assert_eq!(user.proportions["NECK"], proportions_at(1.93)["NECK"]);
+    assert_eq!(
+        user.proportions["LOWER_LEG"],
+        proportions_at(1.93)["LOWER_LEG"]
+    );
+    assert_eq!(
+        user.proportions["FOOT_DISTANCE"],
+        proportions_at(1.93)["FOOT_DISTANCE"]
+    );
     let devices = DevicesConfig::from_json(r#"{
         "version":2,"allowedUdpDevices":["AA:BB:CC:DD:EE:01"],
         "trackers":{"hid:01AA10BB02CC":{"bodyPart":"LEFT_INDEX_INTERMEDIATE","customName":"finger \"left\" 雪",
@@ -351,7 +405,7 @@ fn all_four_versioned_documents_round_trip() {
             loaded.user().version(),
             loaded.devices().version()
         ],
-        [1, 2, 1, 2]
+        [1, 2, 2, 2]
     );
     assert!(loaded.settings().to_json().contains("serverFutureSetting"));
     for file in [

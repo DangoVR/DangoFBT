@@ -1284,7 +1284,7 @@ pub fn encode_responses_with_configs<'a>(
                                 bone_mask,
                             ),
                             WireVersion::Legacy => {
-                                encode_bone(&mut b, version, part, &pose.bones[bone.index()])
+                                encode_bone(&mut b, version, bone, part, &pose.bones[bone.index()])
                             }
                         };
                         count += 1;
@@ -1446,26 +1446,42 @@ fn encode_tracker(
     ]))
 }
 
-fn encode_bone(b: &mut FbBuilder, version: WireVersion, part: u8, state: &BoneState) -> usize {
-    let length = Word(state.length.0.to_bits());
-    let head = Vec3(state.head.0);
+fn encode_bone(
+    b: &mut FbBuilder,
+    version: WireVersion,
+    bone: Bone,
+    part: u8,
+    state: &BoneState,
+) -> usize {
     match version {
         WireVersion::Rewrite => b.table([
             Byte(part),
-            length,
+            Word(state.length.0.to_bits()),
             Quat(state.rotation.xyzw()),
             Quat(state.output_orientation.xyzw()),
-            head,
+            Vec3(state.head.0),
             Vec3(state.tail.0),
             Vec3(state.linear_velocity.0),
             Vec3(state.angular_velocity.0),
         ]),
-        WireVersion::Legacy => b.table([
-            Byte(part),
-            Quat(state.output_orientation.xyzw()),
-            length,
-            head,
-        ]),
+        WireVersion::Legacy => {
+            let (head, length) = if matches!(bone, Bone::LeftFoot | Bone::RightFoot) {
+                let fwd = state
+                    .output_orientation
+                    .rotate_vector(slimevr_domain::Vector::new(0.0, -1.0, 0.0));
+                let horiz_len = (state.tail - state.head).dot(fwd).max(0.0);
+                let virtual_head = state.tail + fwd.scale(-horiz_len);
+                (virtual_head, horiz_len)
+            } else {
+                (state.head, state.length.0)
+            };
+            b.table([
+                Byte(part),
+                Quat(state.output_orientation.xyzw()),
+                Word(length.to_bits()),
+                Vec3(head.0),
+            ])
+        }
     }
 }
 
@@ -2946,5 +2962,67 @@ mod tests {
             (rewrite_dir - slimevr_domain::Vector::new(0.0, 0.0, -1.0)).length() < 1e-5,
             "rewrite_dir={rewrite_dir:?}"
         );
+    }
+
+    #[test]
+    fn legacy_foot_encoding_preserves_floor_tail_endpoint_from_ankle_pivot() {
+        let foot_orient =
+            Rotation::from_axis_angle(slimevr_domain::Vector::X, std::f32::consts::FRAC_PI_2);
+        let tail_off = slimevr_domain::Vector::new(0.0, -0.07, -0.115);
+        let head = Point::new(0.0, 0.07, 0.0);
+        let tail = Point::new(0.0, 0.0, -0.115);
+        let mut pose = PoseFrame {
+            sequence: 2,
+            profile_epoch: ProfileEpoch::default(),
+            topology_revision: Revision::default(),
+            solved_at: PoseTime(MonoTime::ZERO),
+            bones: [BoneState::DEFAULT; slimevr_domain::BONE_COUNT],
+            head_position: None,
+        };
+        pose.bones[Bone::LeftFoot.index()] = BoneState {
+            head,
+            tail,
+            length: slimevr_domain::Metres(tail_off.length()),
+            rotation: Rotation::IDENTITY,
+            geometric_orientation: Rotation::from_two_vectors(
+                slimevr_domain::Vector::new(0.0, -1.0, 0.0),
+                tail_off,
+            ),
+            output_orientation: foot_orient,
+            linear_velocity: slimevr_domain::Vector::ZERO,
+            angular_velocity: slimevr_domain::Vector::ZERO,
+        };
+
+        let legacy_payload = encode_responses(WireVersion::Legacy, &[], &[1], [], Some(&pose));
+        let legacy_reply = decode_responses(&legacy_payload, WireVersion::Legacy).unwrap();
+        let legacy_foot = legacy_reply.feeds[0]
+            .bones
+            .iter()
+            .find(|b| b.bone == Bone::LeftFoot)
+            .unwrap();
+        let leg_h = legacy_foot.head.unwrap();
+        let leg_head = Point::new(leg_h[0], leg_h[1], leg_h[2]);
+        let leg_rot =
+            Rotation::<slimevr_domain::BoneSpace, slimevr_domain::WorldSpace>::try_from_xyzw(
+                legacy_foot.rotation.unwrap(),
+            )
+            .unwrap();
+        let leg_len = legacy_foot.length.unwrap();
+        let leg_tail =
+            leg_head + leg_rot.rotate_vector(slimevr_domain::Vector::new(0.0, -leg_len, 0.0));
+        assert!(
+            leg_tail.distance(tail) < 1e-5,
+            "legacy reconstructed tail {leg_tail:?} != {tail:?}"
+        );
+
+        let rewrite_payload = encode_responses(WireVersion::Rewrite, &[], &[1], [], Some(&pose));
+        let rewrite_reply = decode_responses(&rewrite_payload, WireVersion::Rewrite).unwrap();
+        let rewrite_foot = rewrite_reply.feeds[0]
+            .bones
+            .iter()
+            .find(|b| b.bone == Bone::LeftFoot)
+            .unwrap();
+        assert_eq!(rewrite_foot.head, Some(head.0));
+        assert_eq!(rewrite_foot.tail, Some(tail.0));
     }
 }

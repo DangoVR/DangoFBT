@@ -620,7 +620,12 @@ mod tests {
         assert!(foot.rotation.angle_between(Rotation::IDENTITY) < 1e-6);
         let expected_orient = Rotation::from_axis_angle(Vector::X, std::f32::consts::FRAC_PI_2);
         assert!(foot.output_orientation.angle_between(expected_orient) < 1e-5);
-        assert_eq!(foot.geometric_orientation, foot.output_orientation);
+        let reconstructed_tail = foot.head
+            + foot
+                .geometric_orientation
+                .rotate_vector(Vector::Y.scale(-foot.length.0));
+        assert!(reconstructed_tail.distance(foot.tail) < 1e-5);
+        assert!(foot.head.0[1] - foot.tail.0[1] > 0.05);
     }
 
     #[test]

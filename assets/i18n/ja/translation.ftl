@@ -163,6 +163,8 @@ skeleton_bone-UPPER_LEG-desc = 腰（ヒップ）から膝までの距離です�
 skeleton_bone-LOWER_LEG = 足長さ
 skeleton_bone-LOWER_LEG-desc = 膝から足首までの距離です。
     調整するには、まず「{ skeleton_bone-leg_group }」を正しく設定してから、仮想の膝が実際の膝と同じ高さになるまで数値を変更してください。
+skeleton_bone-FOOT_DISTANCE = Ankle Height
+skeleton_bone-FOOT_DISTANCE-desc = This is the vertical distance from your ankle pivot to the floor.
 skeleton_bone-FOOT_LENGTH = 足先長さ
 skeleton_bone-FOOT_LENGTH-desc = 足首からつま先までの距離です。
     調整するには、つま先立ちをして、仮想の足の位置がずれなくなるまで数値を変更してください。

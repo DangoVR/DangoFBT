@@ -174,6 +174,8 @@ skeleton_bone-LOWER_LEG = Largo de la tibia
 skeleton_bone-LOWER_LEG-desc = Es la distancia desde tus rodillas hasta tus tobillos.
     Para ajustarla, primero configura correctamente "{ skeleton_bone-leg_group }", luego modifícala
     hasta que tus rodillas virtuales estén al mismo nivel que las reales.
+skeleton_bone-FOOT_DISTANCE = Ankle Height
+skeleton_bone-FOOT_DISTANCE-desc = This is the vertical distance from your ankle pivot to the floor.
 skeleton_bone-FOOT_LENGTH = Largo del pie
 skeleton_bone-FOOT_LENGTH-desc = Esta es la distancia entre tus tobillos hacia tus dedos del pie.
     Para ajustarla, párate de puntillas y modifícalo hasta que tus pies virtuales se mantengan en su lugar.

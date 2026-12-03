@@ -174,6 +174,8 @@ skeleton_bone-LOWER_LEG = Длина голени
 skeleton_bone-LOWER_LEG-desc = Это расстояние от колен до лодыжек.
     Для настройки сначала правильно задайте параметр «{ skeleton_bone-leg_group }», затем изменяйте это значение,
     пока виртуальные колени не окажутся на одном уровне с реальными.
+skeleton_bone-FOOT_DISTANCE = Ankle Height
+skeleton_bone-FOOT_DISTANCE-desc = This is the vertical distance from your ankle pivot to the floor.
 skeleton_bone-FOOT_LENGTH = Длинна стопы
 skeleton_bone-FOOT_LENGTH-desc = Это расстояние от ваших лодыжек до пальцев ног.
     Чтобы откалибровать его, поднимитесь на цыпочки и изменяйте

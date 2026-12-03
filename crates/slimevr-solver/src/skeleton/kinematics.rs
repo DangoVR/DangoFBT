@@ -15,17 +15,26 @@ pub(super) struct Geometry {
     pub(super) tail: Vector<BoneSpace>,
     pub(super) length: Metres,
     pub(super) orientation_offset: LocalRotation,
+    pub(super) output_orientation_offset: LocalRotation,
     preferred: Option<LocalRotation>,
 }
 
 impl Geometry {
     pub(super) fn new(proportions: SkeletonProportions, bone: Bone) -> Self {
         let tail = proportions.tail_offset(bone);
+        let orientation_offset = LocalRotation::from_two_vectors(Vector::Y.scale(-1.0), tail);
+        // Keep Foot output_orientation horizontal (+90 deg X) for OpenVR, 3D viewport, and legacy compatibility.
+        let output_orientation_offset = if matches!(bone, Bone::LeftFoot | Bone::RightFoot) {
+            LocalRotation::from_two_vectors(Vector::Y.scale(-1.0), Vector::Z.scale(-1.0))
+        } else {
+            orientation_offset
+        };
         Self {
             head: proportions.head_offset(bone).into_space(),
             tail,
             length: Metres(tail.length()),
-            orientation_offset: LocalRotation::from_two_vectors(Vector::Y.scale(-1.0), tail),
+            orientation_offset,
+            output_orientation_offset,
             preferred: preferred_rotation(bone),
         }
     }
@@ -79,14 +88,15 @@ fn build_bone(
     } else {
         head + rotation.rotate_vector(offsets.tail)
     };
-    let orientation = rotation * offsets.orientation_offset;
+    let geometric_orientation = rotation * offsets.orientation_offset;
+    let output_orientation = rotation * offsets.output_orientation_offset;
     let state = &mut bones[index];
     state.head = head;
     state.tail = tail;
     state.length = offsets.length;
     state.rotation = rotation;
-    state.geometric_orientation = orientation;
-    state.output_orientation = orientation;
+    state.geometric_orientation = geometric_orientation;
+    state.output_orientation = output_orientation;
 }
 
 pub(super) fn positional_targets(inputs: &[InputSample; BONE_COUNT], enabled: bool) -> Targets {
@@ -899,7 +909,7 @@ pub(super) fn upper_legs_twist(
         let local_heading = (from.inverse() * to).euler_heading();
         let twisted = from * scale_rotation(local_heading, ratio);
         bones[upper].rotation = twisted;
-        bones[upper].output_orientation = twisted * geometry[upper].orientation_offset;
+        bones[upper].output_orientation = twisted * geometry[upper].output_orientation_offset;
     }
 }
 

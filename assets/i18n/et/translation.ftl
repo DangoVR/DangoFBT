@@ -174,6 +174,8 @@ skeleton_bone-LOWER_LEG = Sääre pikkus
 skeleton_bone-LOWER_LEG-desc = See on kaugus põlvedest pahkluudeni.
     Seadistamiseks reguleerige esmalt õigesti väärtust "{ skeleton_bone-leg_group }", seejärel muutke seda,
     kuni teie virtuaalsed põlved on päris põlvedega samal kõrgusel.
+skeleton_bone-FOOT_DISTANCE = Ankle Height
+skeleton_bone-FOOT_DISTANCE-desc = This is the vertical distance from your ankle pivot to the floor.
 skeleton_bone-FOOT_LENGTH = Jala Pikkus
 skeleton_bone-FOOT_LENGTH-desc = See on kaugus pahkluudest varvasteni.
     Seadistamiseks tõuske kikivarvule ja muutke väärtust, kuni teie virtuaalsed jalad püsivad paigal.

@@ -208,10 +208,11 @@ impl UserProfile {
             return Err(ConfigError::schema("invalid eye height"));
         }
 
-        // Snapshot all 7 non-AutoBone measurements BEFORE updating user_height so height-derived
+        // Snapshot all 8 non-AutoBone measurements BEFORE updating user_height so height-derived
         // defaults on arms, shoulders, and feet do not shift unexpectedly.
         let before = self.skeleton_proportions();
         let preserved = [
+            ("FOOT_DISTANCE", before.foot_distance),
             ("FOOT_LENGTH", before.foot_length),
             ("FOOT_SHIFT", before.foot_shift),
             ("SHOULDERS_DISTANCE", before.shoulders_distance),

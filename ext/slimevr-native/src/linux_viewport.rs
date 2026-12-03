@@ -1068,7 +1068,14 @@ fn t_pose() -> StagedSkeletonPose {
                 });
         let direction = arm_turn(bone).rotate_vector(proportions.tail_offset(bone).into_space());
         let orientation = Rotation::from_two_vectors(Vector::new(0.0, -1.0, 0.0), direction);
-        bones[bone.index()] = BoneState::new(head, head + direction, orientation);
+        let mut state = BoneState::new(head, head + direction, orientation);
+        if matches!(bone, Bone::LeftFoot | Bone::RightFoot) {
+            state.output_orientation = Rotation::from_two_vectors(
+                Vector::new(0.0, -1.0, 0.0),
+                Vector::new(0.0, 0.0, -1.0),
+            );
+        }
+        bones[bone.index()] = state;
     }
     StagedSkeletonPose { sequence: 0, bones }
 }
@@ -1446,7 +1453,13 @@ mod tests {
         let right = pose.bones[Bone::RightHand.index()];
         assert!(left.tail.0[0] < -0.75 && right.tail.0[0] > 0.75);
         assert!((left.tail.0[1] - right.tail.0[1]).abs() < 1e-5);
-        assert!(pose.bones[Bone::LeftFoot.index()].head.0[1].abs() < 1e-5);
+        assert!(pose.bones[Bone::LeftFoot.index()].tail.0[1].abs() < 1e-5);
+        assert!(
+            (pose.bones[Bone::LeftFoot.index()].head.0[1]
+                - SkeletonProportions::DEFAULT.foot_distance)
+                .abs()
+                < 1e-5
+        );
     }
 
     #[test]

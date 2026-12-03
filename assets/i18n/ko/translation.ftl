@@ -174,6 +174,8 @@ skeleton_bone-LOWER_LEG = 아래쪽 다리 길이
 skeleton_bone-LOWER_LEG-desc = 무릎에서 발목까지의 거리입니다.
     조절하려면 먼저 "{ skeleton_bone-leg_group }"를 알맞게 맞춘 다음,
     가상의 무릎 높이가 실제 무릎 높이와 같아질 때까지 값을 조정하세요.
+skeleton_bone-FOOT_DISTANCE = Ankle Height
+skeleton_bone-FOOT_DISTANCE-desc = This is the vertical distance from your ankle pivot to the floor.
 skeleton_bone-FOOT_LENGTH = 발 크기
 skeleton_bone-FOOT_LENGTH-desc = 발목에서 발끝까지의 거리입니다.
     조절하려면 까치발을 든 상태에서 가상의 발이 제자리에 고정될 때까지 값을 조정하세요.

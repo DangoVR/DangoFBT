@@ -2072,7 +2072,7 @@ fn firmware_job_json(job: FirmwareJobSnapshot) -> JsonValue {
     JsonValue::Object(map)
 }
 
-fn proportion_entries(p: &SkeletonProportions) -> [(&'static str, f32, f32, f32); 16] {
+fn proportion_entries(p: &SkeletonProportions) -> [(&'static str, f32, f32, f32); 17] {
     [
         ("NECK", p.neck, 0.0, 2.5),
         ("UPPER_CHEST", p.upper_chest, 0.0, 2.5),
@@ -2083,6 +2083,7 @@ fn proportion_entries(p: &SkeletonProportions) -> [(&'static str, f32, f32, f32)
         ("HIPS_WIDTH", p.hips_width, 0.0, 2.5),
         ("UPPER_LEG", p.upper_leg, 0.0, 2.5),
         ("LOWER_LEG", p.lower_leg, 0.0, 2.5),
+        ("FOOT_DISTANCE", p.foot_distance, 0.0, 0.25),
         ("FOOT_LENGTH", p.foot_length, 0.0, 2.5),
         ("FOOT_SHIFT", p.foot_shift, -0.5, 0.5),
         ("SHOULDERS_DISTANCE", p.shoulders_distance, 0.0, 2.5),

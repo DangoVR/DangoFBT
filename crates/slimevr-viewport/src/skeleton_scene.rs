@@ -70,8 +70,9 @@ pub fn build_skeleton_instances_into(
         let profile = profile(bone);
         let mirrored = is_right_side(bone);
         let bone_length = state.length.0.max(1e-4);
-        let (size, offset) = profile.fit(bone_length, &proportions, mirrored);
         let orientation = math::rotation_columns(state.output_orientation.xyzw());
+        let foot_drop = math::dot(math::sub(state.tail.0, state.head.0), orientation[2]).max(0.0);
+        let (size, offset) = profile.fit(bone_length, &proportions, mirrored, foot_drop);
         let translation = math::add(state.head.0, math::transform_direction(orientation, offset));
         let mut basis: [Vec3; 3] =
             std::array::from_fn(|axis| math::scale(orientation[axis], size[axis]));
@@ -261,7 +262,7 @@ impl Profile {
         self
     }
 
-    fn fit(&self, length: f32, p: &Proportions, mirrored: bool) -> (Vec3, Vec3) {
+    fn fit(&self, length: f32, p: &Proportions, mirrored: bool, foot_drop: f32) -> (Vec3, Vec3) {
         let side = if mirrored { -1.0 } else { 1.0 };
         let (mut size, offset) = match self.placement {
             Placement::Span {
@@ -290,7 +291,7 @@ impl Profile {
                 let foot = length / 0.13;
                 (
                     [0.91 * foot, 1.12 * foot, 1.1 * p.stature],
-                    [0.0, -0.1 * length, -0.1 * p.stature],
+                    [0.0, -0.1 * length, foot_drop - 0.1 * p.stature],
                 )
             }
             Placement::Finger => (

@@ -174,6 +174,8 @@ skeleton_bone-LOWER_LEG = Μήκος κάτω ποδιού
 skeleton_bone-LOWER_LEG-desc = Αυτή είναι η απόσταση από τα γόνατά σας έως τους αστραγάλους σας.
     Για να την προσαρμόσετε, ρυθμίστε πρώτα σωστά το "{ skeleton_bone-leg_group }" και, στη συνέχεια, τροποποιήστε την
     έως ότου τα εικονικά σας γόνατα βρίσκονται στο ίδιο επίπεδο με τα πραγματικά σας.
+skeleton_bone-FOOT_DISTANCE = Ankle Height
+skeleton_bone-FOOT_DISTANCE-desc = This is the vertical distance from your ankle pivot to the floor.
 skeleton_bone-FOOT_LENGTH = Μήκος ποδιού
 skeleton_bone-FOOT_LENGTH-desc = Αυτή είναι η απόσταση από τους αστραγάλους σας έως τα δάκτυλα των ποδιών σας.
     Για να την προσαρμόσετε, σταθείτε στις μύτες των ποδιών και τροποποιήστε την έως ότου τα εικονικά σας πέλματα μένουν σταθερά στη θέση τους.

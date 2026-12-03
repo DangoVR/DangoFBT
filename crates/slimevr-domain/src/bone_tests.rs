@@ -87,7 +87,8 @@ fn default_ratios_and_rest_geometry_match_anthropometry() {
     let p = SkeletonProportions::default();
     near(p.eye_height().0, 1.596);
     assert_eq!(p.bone_length(Head), Metres(0.0));
-    assert_eq!(p.tail_offset(LeftLowerLeg).0, [0.0, -0.5, 0.02]);
+    assert_eq!(p.tail_offset(LeftLowerLeg).0, [0.0, -0.43, 0.02]);
+    assert_eq!(p.tail_offset(LeftFoot).0, [0.0, -0.07, -0.115]);
     assert_eq!(p.head_offset(RightUpperLeg).0, [0.115, 0.0, 0.0]);
     near(p.bone_length(LeftShoulder).0, 0.175_f32.hypot(0.05));
     near(p.bone_length(LeftThumbMetacarpal).0, 0.073 * 0.72 * 0.5);

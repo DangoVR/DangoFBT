@@ -1225,7 +1225,7 @@ impl Default for UserProfile {
 }
 
 impl UserProfile {
-    pub const VERSION: i32 = 1;
+    pub const VERSION: i32 = 2;
 
     pub fn version(&self) -> i32 {
         self.version
@@ -1254,17 +1254,23 @@ impl UserProfile {
 
     pub fn from_json(raw: &str) -> Result<Self, ConfigError> {
         let mut fields = parse_object(raw)?;
+        let raw_version = fields.get("version").and_then(Value::as_i32);
         let version = read_version(&mut fields, Self::VERSION)?;
         let user_height = get_float(&fields, "userHeight", DEFAULT_USER_HEIGHT)?;
         let mut proportions = proportions_at(user_height);
+        let mut explicit = BTreeMap::new();
         for (key, value) in take_object(&mut fields, "proportions")? {
-            proportions.insert(
+            explicit.insert(
                 key,
                 value
                     .as_f32()
                     .ok_or_else(|| ConfigError::schema("invalid bone proportion"))?,
             );
         }
+        if raw_version.unwrap_or(1) < 2 {
+            migrate_legacy_foot_distance(&mut explicit, user_height);
+        }
+        proportions.extend(explicit);
         let mut stay_aligned_poses = BTreeMap::new();
         for (name, value) in take_object(&mut fields, "stayAlignedPoses")? {
             let fields = value
@@ -1336,7 +1342,7 @@ impl UserProfile {
     }
 }
 
-fn proportion_fields(p: &mut SkeletonProportions) -> [(&'static str, &mut f32); 16] {
+fn proportion_fields(p: &mut SkeletonProportions) -> [(&'static str, &mut f32); 17] {
     [
         ("NECK", &mut p.neck),
         ("UPPER_CHEST", &mut p.upper_chest),
@@ -1347,6 +1353,7 @@ fn proportion_fields(p: &mut SkeletonProportions) -> [(&'static str, &mut f32); 
         ("HIPS_WIDTH", &mut p.hips_width),
         ("UPPER_LEG", &mut p.upper_leg),
         ("LOWER_LEG", &mut p.lower_leg),
+        ("FOOT_DISTANCE", &mut p.foot_distance),
         ("FOOT_LENGTH", &mut p.foot_length),
         ("FOOT_SHIFT", &mut p.foot_shift),
         ("SHOULDERS_DISTANCE", &mut p.shoulders_distance),
@@ -1355,6 +1362,23 @@ fn proportion_fields(p: &mut SkeletonProportions) -> [(&'static str, &mut f32); 
         ("LOWER_ARM", &mut p.lower_arm),
         ("HAND", &mut p.hand),
     ]
+}
+
+/// Splits legacy knee-to-floor `LOWER_LEG` into tibia (`LOWER_LEG`) + ankle height (`FOOT_DISTANCE`)
+/// while preserving `lower_leg + foot_distance` and `eye_height()` exactly.
+pub(crate) fn migrate_legacy_foot_distance(props: &mut BTreeMap<String, f32>, user_height: f32) {
+    if !props.contains_key("FOOT_DISTANCE")
+        && let Some(&ll_old) = props.get("LOWER_LEG")
+    {
+        let h = if user_height.is_finite() && user_height > 0.0 {
+            user_height
+        } else {
+            DEFAULT_USER_HEIGHT
+        };
+        let delta = (0.044 * h).min((ll_old - 0.10).max(0.0));
+        props.insert("LOWER_LEG".to_owned(), ll_old - delta);
+        props.insert("FOOT_DISTANCE".to_owned(), delta);
+    }
 }
 
 fn proportions_at(height: f32) -> BTreeMap<String, f32> {

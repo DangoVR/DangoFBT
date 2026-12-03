@@ -5,7 +5,7 @@ import { CalibrationError, createCalibrationAction, goBack, goNext, type Calibra
 
 /** SolarXR proportion names, rather than the left/right bones resolved by the solver. */
 export type ProportionBone = "NECK" | "UPPER_CHEST" | "LOWER_CHEST" | "UPPER_WAIST" | "LOWER_WAIST" | "HIP"
-  | "HIPS_WIDTH" | "UPPER_LEG" | "LOWER_LEG" | "FOOT_LENGTH" | "FOOT_SHIFT"
+  | "HIPS_WIDTH" | "UPPER_LEG" | "LOWER_LEG" | "FOOT_DISTANCE" | "FOOT_LENGTH" | "FOOT_SHIFT"
   | "SHOULDERS_DISTANCE" | "SHOULDERS_WIDTH" | "UPPER_ARM" | "LOWER_ARM" | "HAND";
 export type ProportionGroup = "torso" | "legs" | "arms";
 

@@ -173,6 +173,8 @@ skeleton_bone-LOWER_LEG = Довжина гомілки
 skeleton_bone-LOWER_LEG-desc = Це відстань від колін до щиколоток.
     Щоб налаштувати її, спочатку правильно виставте «{ skeleton_bone-leg_group }», а потім змінюйте значення,
     доки віртуальні коліна не будуть на одному рівні з реальними.
+skeleton_bone-FOOT_DISTANCE = Ankle Height
+skeleton_bone-FOOT_DISTANCE-desc = This is the vertical distance from your ankle pivot to the floor.
 skeleton_bone-FOOT_LENGTH = Довжина стопи
 skeleton_bone-FOOT_LENGTH-desc = Це відстань від щиколоток до пальців ніг.
     Щоб налаштувати її, станьте навшпиньки та змінюйте значення, доки віртуальні стопи не залишатимуться на місці.
