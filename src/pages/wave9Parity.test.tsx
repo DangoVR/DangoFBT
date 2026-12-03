@@ -455,3 +455,59 @@ test("router goBack restores wizard alonePage context and Quick Search indexes i
   expect(skating?.route).toBe("/settings/tracking");
   expect(skating?.highlightLabel).toBe("settings-general-fk_settings-leg_tweak-skating_correction");
 });
+
+test("tracker velocity tracker ignores sub-threshold jitter and non-motion updates and decays cleanly under fastMode", async () => {
+  const { store, pushOverview, setFastMode } = createTestStore();
+  const base: TrackerSummary = {
+    key: { slot: 0, generation: 1 },
+    rowRevision: 1,
+    identity: { kind: "Persistent", hardwareId: { kind: "HidRadioV3", hardwareId: [1, 2, 3, 4, 5, 6, 7, 8] } },
+    status: { kind: "Active", status: "Ok" },
+    tps: 100,
+    tempC: 30.0,
+    rotationXyzw: [0, 0, 0, 1],
+    accelMps2: [0, 0, 0],
+  };
+  pushOverview({ initial: true, updatedTrackers: [base], removedTrackers: [] });
+
+  const tracker = createTrackerVelocityTracker(store);
+  expect(tracker.velocity("0:1")).toBe(0);
+
+  // Tiny sensor noise within MOTION_EPSILON (<= 1e-4) keeps velocity at zero.
+  pushOverview({
+    initial: false,
+    updatedTrackers: [{
+      ...base,
+      rowRevision: 2,
+      rotationXyzw: [0, 0.0001, 0, Math.sqrt(1 - 0.0001 * 0.0001)],
+      accelMps2: [0.01, 0, 0],
+    }],
+    removedTrackers: [],
+  });
+  expect(tracker.velocity("0:1")).toBe(0);
+
+  // Non-motion metadata bumps (tps / tempC) must not trigger glow.
+  pushOverview({
+    initial: false,
+    updatedTrackers: [{ ...base, rowRevision: 3, tps: 120, tempC: 31.2 }],
+    removedTrackers: [],
+  });
+  expect(tracker.velocity("0:1")).toBe(0);
+
+  // Real motion under fastMode decays cleanly back to zero.
+  setFastMode(true);
+  pushOverview({
+    initial: false,
+    updatedTrackers: [{
+      ...base,
+      rowRevision: 4,
+      rotationXyzw: [0, Math.sin(0.35), 0, Math.cos(0.35)],
+    }],
+    removedTrackers: [],
+  });
+  expect(tracker.velocity("0:1")).toBeGreaterThan(0.5);
+  await new Promise((resolve) => setTimeout(resolve, 750));
+  expect(tracker.velocity("0:1")).toBe(0);
+  store.dispose();
+});
+

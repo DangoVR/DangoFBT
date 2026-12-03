@@ -12,6 +12,7 @@ export interface MotionSample {
 
 const DECAY_TICK_MS = 100;
 const DECAY_IDLE_MS = 120;
+const MOTION_EPSILON = 1e-4;
 
 /** Converts YXZ Euler angles (degrees) into a unit quaternion `[x, y, z, w]`. */
 export function quatFromEulerDeg([xDeg, yDeg, zDeg]: Vec3): QuatXyzw {
@@ -105,7 +106,7 @@ interface VelocityTrack {
   lastValue: number;
   lastRevision: number;
   lastSample: MotionSample;
-  lastUpdatedAt: number;
+  lastMotionAt: number;
   window: number[];
 }
 
@@ -161,13 +162,15 @@ export function createTrackerVelocityTracker(
       const maxLen = store.fastMode() ? 45 : 5;
       let anyActive = false;
       for (const track of entries.values()) {
-        if (track.lastValue <= 0) continue;
-        if (now - track.lastUpdatedAt >= DECAY_IDLE_MS) {
+        if (track.lastValue <= 0 && !track.window.some((v) => v > 0)) continue;
+        if (now - track.lastMotionAt >= DECAY_IDLE_MS) {
           // Decay roughly 20% of the window per 100 ms tick so the glow fades over ~0.5 s.
           const step = Math.max(1, Math.ceil(maxLen / 5));
           for (let i = 0; i < step; i++) track.window.push(0);
           const next = recompute(track, maxLen);
-          if (next > 0) anyActive = true;
+          const stillHasEnergy = next > 0 || track.window.some((v) => v > 0);
+          if (!stillHasEnergy) track.window.length = 0;
+          if (stillHasEnergy) anyActive = true;
         } else {
           anyActive = true;
         }
@@ -214,7 +217,7 @@ export function createTrackerVelocityTracker(
           lastValue: 0,
           lastRevision: row.rowRevision,
           lastSample: sample,
-          lastUpdatedAt: now,
+          lastMotionAt: now,
           window: [],
         });
         continue;
@@ -222,7 +225,7 @@ export function createTrackerVelocityTracker(
       if (rebaseline) {
         existing.lastRevision = row.rowRevision;
         existing.lastSample = sample;
-        existing.lastUpdatedAt = now;
+        existing.lastMotionAt = now;
         existing.window.length = 0;
         continue;
       }
@@ -230,10 +233,12 @@ export function createTrackerVelocityTracker(
       const delta = computeMotionDelta(existing.lastSample, sample);
       existing.lastRevision = row.rowRevision;
       existing.lastSample = sample;
-      existing.lastUpdatedAt = now;
-      existing.window.push(delta);
-      const next = recompute(existing, maxLen);
-      if (next > 0) ensureDecay();
+      if (delta > MOTION_EPSILON) {
+        existing.lastMotionAt = now;
+        existing.window.push(delta);
+        recompute(existing, maxLen);
+        ensureDecay();
+      }
     }
   });
 
@@ -252,7 +257,7 @@ export function createTrackerVelocityTracker(
           lastValue: 0,
           lastRevision: -1,
           lastSample: {},
-          lastUpdatedAt: 0,
+          lastMotionAt: 0,
           window: [],
         };
         entries.set(key, track);
