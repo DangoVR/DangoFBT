@@ -103,17 +103,24 @@ impl HeightCalibration {
         self.last_controller_sample = Some(at);
         let y = sample.position.0[1];
         if y > 0.10 {
+            self.floor = Option::None;
             self.stability = Stability::default();
             return;
         }
         let forward = sample.rotation.rotate_vector(Vector::Z.scale(-1.0));
         if -forward.0[1] < 0.5 {
+            self.floor = Option::None;
             self.status = WaitingForControllerPitch;
             self.stability = Stability::default();
             return;
         }
+        let settled = self.stability.update(at, sample.position, 0.005);
+        if self.stability.since.is_none() {
+            self.floor = Option::None;
+            return;
+        }
         self.floor = Some(self.floor.map_or(y, |floor| floor.min(y)));
-        if self.stability.update(at, sample.position, 0.005) >= Duration::from_millis(300) {
+        if settled >= Duration::from_millis(300) {
             self.status = WaitingForRise;
             self.stability = Stability::default();
         }
@@ -1107,6 +1114,28 @@ mod tests {
             assert_eq!(cal.status(), expected);
             assert_eq!(cal.result(), Option::None);
         }
+    }
+
+    #[test]
+    fn height_discards_early_low_outlier_after_movement_reset() {
+        use HeightCalibrationStatus::*;
+        let mut cal = HeightCalibration::default();
+        cal.start(at(0));
+        // Early low outlier (-0.25 m) followed by movement reset before settling at true 0.02 m floor.
+        cal.observe_controller(at(16), down(-0.25));
+        for ms in (32..=368).step_by(16) {
+            cal.observe_controller(at(ms), down(0.02));
+        }
+        assert_eq!(cal.status(), WaitingForRise);
+        for ms in (384..=1024).step_by(16) {
+            cal.observe_head(at(ms), head(1.72));
+        }
+        assert_eq!(cal.status(), Done);
+        assert!(
+            (cal.floor().expect("floor recorded").0 - 0.02).abs() < 1e-4,
+            "stale low outlier poisoned floor: {:?}",
+            cal.floor()
+        );
     }
 
     #[test]

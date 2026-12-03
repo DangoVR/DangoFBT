@@ -36,10 +36,12 @@ impl Default for InputSample {
 struct Filter {
     source_at: PoseTime,
     start_at: PoseTime,
+    initial_lead: f32,
     from: Option<InputSample>,
     target: InputSample,
     running: InputSample,
     predicted: Orientation,
+    lead_scale: f32,
     interval: f32,
     remaining: f32,
 }
@@ -66,6 +68,11 @@ impl Input {
 
     pub(super) fn set_position(&mut self, position: Position) {
         self.source.position = Some(position);
+        self.dirty = true;
+    }
+
+    pub(super) fn clear_position(&mut self) {
+        self.source.position = None;
         self.dirty = true;
     }
 
@@ -127,20 +134,26 @@ impl Input {
                 previous.filter(|_| prediction > 0.0 && target.rotation_active)
             {
                 let previous_delta = previous.target.rotation.inverse() * previous.predicted;
-                let carryover_ratio = if pose_dt > 0.0 {
+                let base_carryover = if pose_dt > 0.0 {
                     (PREDICTION_CARRYOVER_TIME_SECS / pose_dt).min(MAX_PREDICTION_CARRYOVER_RATIO)
                 } else {
                     MAX_PREDICTION_CARRYOVER_RATIO
                 };
+                let carryover_ratio = base_carryover * previous.lead_scale;
                 let target_delta = previous.target.rotation.inverse() * target.rotation;
                 let extrapolated = if pose_dt > 0.0 {
                     let effective_dt = pose_dt.max(MIN_PREDICTION_DT_SECS);
-                    scale_rotation(target_delta, prediction / effective_dt)
+                    extrapolate_bounded(
+                        target_delta,
+                        prediction / effective_dt,
+                        MAX_PREDICTION_ANGLE_RAD,
+                    )
                 } else {
                     super::LocalRotation::IDENTITY
                 };
                 let delta = super::kinematics::limit_angle(
-                    scale_rotation(previous_delta, carryover_ratio) * extrapolated,
+                    extrapolate_bounded(previous_delta, carryover_ratio, MAX_PREDICTION_ANGLE_RAD)
+                        * extrapolated,
                     MAX_PREDICTION_ANGLE_RAD,
                 );
                 target.rotation * delta
@@ -150,10 +163,12 @@ impl Input {
             self.filter = Some(Filter {
                 source_at,
                 start_at: at,
+                initial_lead: frame_dt.max(0.0),
                 from: previous.map(|p| p.running),
                 target,
                 running: target,
                 predicted,
+                lead_scale: 1.0,
                 interval,
                 remaining: 0.0,
             });
@@ -167,7 +182,9 @@ impl Input {
         };
         let elapsed =
             at.0.checked_since(filter.start_at.0)
-                .map_or(frame_dt, |dt| dt.as_secs_f32() + frame_dt);
+                .map_or(filter.initial_lead, |dt| {
+                    dt.as_secs_f32() + filter.initial_lead
+                });
         let upsample = if filter.interval > 0.0 {
             (elapsed / filter.interval).clamp(0.0, 1.0)
         } else {
@@ -177,16 +194,19 @@ impl Input {
         if out.rotation_active {
             let rot_interval = filter.interval + options.smoothing_strength * 0.05;
             out.rotation = if rot_interval > 0.0 && elapsed < rot_interval {
+                filter.lead_scale = 1.0;
                 from.rotation
                     .slerp(filter.predicted, elapsed / rot_interval)
             } else {
                 let overdue = (elapsed - rot_interval).max(0.0);
                 if overdue <= PREDICTION_RETRACT_GRACE_SECS {
+                    filter.lead_scale = 1.0;
                     filter.predicted
                 } else {
                     let retract = ((overdue - PREDICTION_RETRACT_GRACE_SECS)
                         / PREDICTION_RETRACT_WINDOW_SECS)
                         .clamp(0.0, 1.0);
+                    filter.lead_scale = (1.0 - retract).clamp(0.0, 1.0);
                     filter.predicted.slerp(filter.target.rotation, retract)
                 }
             };
@@ -201,6 +221,30 @@ impl Input {
         filter.running = out;
         out
     }
+}
+
+fn extrapolate_bounded(
+    delta: super::LocalRotation,
+    factor: f32,
+    max_angle: f32,
+) -> super::LocalRotation {
+    let [mut x, mut y, mut z, mut w] = delta.xyzw();
+    if w < 0.0 {
+        x = -x;
+        y = -y;
+        z = -z;
+        w = -w;
+    }
+    let sin_half = (x * x + y * y + z * z).sqrt();
+    if sin_half <= 1e-6 || factor <= 0.0 {
+        return super::LocalRotation::IDENTITY;
+    }
+    let half_angle = sin_half.atan2(w);
+    let angle = (2.0 * half_angle * factor).clamp(-max_angle, max_angle);
+    super::LocalRotation::from_axis_angle(
+        Vector::new(x / sin_half, y / sin_half, z / sin_half),
+        angle,
+    )
 }
 
 fn is_fast_arm(bone: Bone) -> bool {
@@ -539,6 +583,19 @@ fn impute_spine(inputs: &mut [InputSample; BONE_COUNT], options: &SkeletonOption
     }
 }
 
+fn canonicalize_local(q: super::LocalRotation) -> super::LocalRotation {
+    let [x, y, z, w] = q.xyzw();
+    let negative =
+        w < 0.0 || (w == 0.0 && (x < 0.0 || (x == 0.0 && (y < 0.0 || (y == 0.0 && z < 0.0)))));
+    let [cx, cy, cz, cw] = if negative {
+        [-x, -y, -z, -w]
+    } else {
+        [x, y, z, w]
+    };
+    let clean = |v: f32| if v == 0.0 { 0.0 } else { v };
+    super::LocalRotation::try_from_xyzw([clean(cx), clean(cy), clean(cz), clean(cw)]).unwrap_or(q)
+}
+
 fn blend_swing_twist(
     a: Orientation,
     b: Orientation,
@@ -546,7 +603,7 @@ fn blend_swing_twist(
     twist_ratio: f32,
     swing_ratio: f32,
 ) -> Orientation {
-    let local = a.inverse() * b;
+    let local = canonicalize_local(a.inverse() * b);
     let twist = twist_about(local, axis);
     a * scale_rotation(local * twist.inverse(), swing_ratio) * scale_rotation(twist, twist_ratio)
 }
@@ -556,7 +613,7 @@ fn impute_neck(inputs: &mut [InputSample; BONE_COUNT]) {
     if !inputs[Neck.index()].rotation_active {
         let chest = inputs[UpperChest.index()].rotation;
         let head = inputs[Head.index()].rotation;
-        let pitch = twist_about(chest.inverse() * head, Vector::X);
+        let pitch = twist_about(canonicalize_local(chest.inverse() * head), Vector::X);
         let [x, _, _, w] = pitch.xyzw();
         let ratio = if x * w < 0.0 { 1.25 } else { 0.74 };
         inputs[Neck.index()].rotation = blend_swing_twist(chest, head, Vector::X, ratio, 1.0);
@@ -612,47 +669,56 @@ fn impute_arms(inputs: &mut [InputSample; BONE_COUNT]) {
 }
 
 fn impute_fingers(inputs: &mut [InputSample; BONE_COUNT]) {
+    for hand in [Bone::LeftHand, Bone::RightHand] {
+        impute_hand_fingers(inputs, hand);
+    }
+}
+
+pub(super) fn impute_hand_fingers(inputs: &mut [InputSample; BONE_COUNT], hand: Bone) {
     const CURL: [f32; 3] = [1.0, 2.12, 3.03];
     const SIDE: [f32; 3] = [1.0, 1.04, 1.10];
     const ORDER: [[usize; 2]; 3] = [[1, 2], [2, 0], [1, 0]];
-    for (hand, sign) in [(Bone::LeftHand, 1.0), (Bone::RightHand, -1.0)] {
-        let hand_rotation = inputs[hand.index()].rotation;
-        for (finger, &proximal) in hand.children().iter().enumerate() {
-            let axis = if finger == 0 {
-                Vector::X.scale(-1.0)
-            } else {
-                Vector::Z.scale(sign)
-            };
-            let intermediate = proximal.children()[0];
-            let distal = intermediate.children()[0];
-            let chain = [proximal, intermediate, distal];
-            for (i, bone) in chain.into_iter().enumerate() {
-                if inputs[bone.index()].rotation_active {
-                    continue;
-                }
-                let other = ORDER[i]
-                    .into_iter()
-                    .find(|&j| inputs[chain[j].index()].rotation_active);
-                inputs[bone.index()].rotation = if let Some(j) = other {
-                    let target = inputs[chain[j].index()].rotation;
-                    let local = hand_rotation.inverse() * target;
-                    let [x, y, z, w] = local.xyzw();
-                    let bend = Vector::new(x, y, z).dot(axis) * w;
-                    if bend < 0.0 {
-                        hand_rotation.slerp(target, SIDE[i] / SIDE[j])
-                    } else {
-                        blend_swing_twist(
-                            hand_rotation,
-                            target,
-                            axis,
-                            CURL[i] / CURL[j],
-                            SIDE[i] / SIDE[j],
-                        )
-                    }
-                } else {
-                    hand_rotation * super::LocalRotation::from_axis_angle(axis, 0.15 * CURL[i])
-                };
+    let sign = if hand.side() == slimevr_domain::BoneSide::Left {
+        1.0
+    } else {
+        -1.0
+    };
+    let hand_rotation = inputs[hand.index()].rotation;
+    for (finger, &proximal) in hand.children().iter().enumerate() {
+        let axis = if finger == 0 {
+            Vector::X.scale(-1.0)
+        } else {
+            Vector::Z.scale(sign)
+        };
+        let intermediate = proximal.children()[0];
+        let distal = intermediate.children()[0];
+        let chain = [proximal, intermediate, distal];
+        for (i, bone) in chain.into_iter().enumerate() {
+            if inputs[bone.index()].rotation_active {
+                continue;
             }
+            let other = ORDER[i]
+                .into_iter()
+                .find(|&j| inputs[chain[j].index()].rotation_active);
+            inputs[bone.index()].rotation = if let Some(j) = other {
+                let target = inputs[chain[j].index()].rotation;
+                let local = hand_rotation.inverse() * target;
+                let [x, y, z, w] = local.xyzw();
+                let bend = Vector::new(x, y, z).dot(axis) * w;
+                if bend < 0.0 {
+                    hand_rotation.slerp(target, SIDE[i] / SIDE[j])
+                } else {
+                    blend_swing_twist(
+                        hand_rotation,
+                        target,
+                        axis,
+                        CURL[i] / CURL[j],
+                        SIDE[i] / SIDE[j],
+                    )
+                }
+            } else {
+                hand_rotation * super::LocalRotation::from_axis_angle(axis, 0.15 * CURL[i])
+            };
         }
     }
 }
@@ -778,6 +844,24 @@ mod tests {
                 "twin mismatch at ({pitch_deg}, {yaw_deg}, {roll_deg}): diff={diff}"
             );
         }
+
+        // Exact 180-deg half-turn twins [1, 0, 0, 0] and [-1, 0, 0, 0] must also agree.
+        let half_pos = Orientation::try_from_xyzw([1.0, 0.0, 0.0, 0.0]).unwrap();
+        let half_neg = Orientation::try_from_xyzw([-1.0, 0.0, 0.0, 0.0]).unwrap();
+        let mut a = [InputSample::default(); BONE_COUNT];
+        let mut b = [InputSample::default(); BONE_COUNT];
+        a[Bone::Head.index()].rotation = half_pos;
+        a[Bone::Head.index()].rotation_active = true;
+        b[Bone::Head.index()].rotation = half_neg;
+        b[Bone::Head.index()].rotation_active = true;
+        impute_neck(&mut a);
+        impute_neck(&mut b);
+        assert!(
+            a[Bone::Neck.index()]
+                .rotation
+                .angle_between(b[Bone::Neck.index()].rotation)
+                < 1e-5
+        );
     }
 
     #[test]
@@ -894,32 +978,134 @@ mod tests {
     }
 
     #[test]
-    fn active_hip_relaxation_is_capped_when_thighs_swing_sharply() {
-        let mut inputs = [InputSample::default(); BONE_COUNT];
-        let hip_measured = Orientation::IDENTITY;
-        inputs[Bone::UpperChest.index()].rotation = Orientation::IDENTITY;
-        inputs[Bone::UpperChest.index()].rotation_active = true;
-        inputs[Bone::Hip.index()].rotation = hip_measured;
-        inputs[Bone::Hip.index()].rotation_active = true;
-        // Both thighs pitched sharply forward/upward by 90 deg.
-        let thigh_up = Orientation::from_axis_angle(Vector::X, 90.0_f32.to_radians());
-        inputs[Bone::LeftUpperLeg.index()].rotation = thigh_up;
-        inputs[Bone::LeftUpperLeg.index()].rotation_active = true;
-        inputs[Bone::RightUpperLeg.index()].rotation = thigh_up;
-        inputs[Bone::RightUpperLeg.index()].rotation_active = true;
-
+    fn prediction_direction_stays_consistent_across_17_and_18_deg_bursts_at_4ms() {
         let options = SkeletonOptions {
-            spine_curvature: 1.0,
+            smoothing_strength: 0.0,
+            prediction_strength: 1.0,
             ..SkeletonOptions::default()
         };
-        impute_spine(&mut inputs, &options);
-        let drift_deg = inputs[Bone::Hip.index()]
-            .rotation
-            .angle_between(hip_measured)
-            .to_degrees();
-        assert!(
-            drift_deg <= 12.05,
-            "active hip relaxed too far: {drift_deg}"
+        for step_deg in [17.0_f32, 18.0_f32] {
+            let mut input = Input::default();
+            input.set_rotation(pose_time(0), Orientation::IDENTITY);
+            input.resample(
+                pose_time(0),
+                0.0,
+                Bone::LeftLowerArm,
+                Orientation::IDENTITY,
+                &options,
+            );
+            let target = yaw(step_deg.to_radians());
+            input.set_rotation(pose_time(4), target);
+            input.resample(
+                pose_time(4),
+                0.0,
+                Bone::LeftLowerArm,
+                Orientation::IDENTITY,
+                &options,
+            );
+            let predicted = input.filter.expect("filter initialized").predicted;
+            let lead = target.inverse() * predicted;
+            let [_, y, _, w] = lead.xyzw();
+            let signed_yaw_deg = (2.0 * y.atan2(w)).to_degrees();
+            assert!(
+                signed_yaw_deg > 20.0 && signed_yaw_deg <= 25.05,
+                "step={step_deg} deg flipped or exceeded prediction cap: signed_yaw_deg={signed_yaw_deg}"
+            );
+        }
+    }
+
+    #[test]
+    fn skipped_solver_frame_does_not_regress_resample_progress() {
+        let mut input = Input::default();
+        let options = SkeletonOptions {
+            smoothing_strength: 0.5,
+            prediction_strength: 0.0,
+            ..SkeletonOptions::default()
+        };
+        let p0 = Position::new(0.0, 1.0, 0.0);
+        let p1 = Position::new(0.0, 2.0, 0.0);
+        input.set_position(p0);
+        input.set_time(pose_time(0));
+        input.resample(
+            pose_time(0),
+            0.0,
+            Bone::Head,
+            Orientation::IDENTITY,
+            &options,
         );
+
+        // Next sample arrives at 20 ms; wait 80 ms before stepping solver so frame_dt = 0.080.
+        input.set_position(p1);
+        input.set_time(pose_time(100));
+        let first = input
+            .resample(
+                pose_time(100),
+                0.080,
+                Bone::Head,
+                Orientation::IDENTITY,
+                &options,
+            )
+            .position
+            .unwrap()
+            .0[1];
+
+        // 2 ms later with no new sample (frame_dt = 0.002), interpolated height must not step backward.
+        let second = input
+            .resample(
+                pose_time(102),
+                0.002,
+                Bone::Head,
+                Orientation::IDENTITY,
+                &options,
+            )
+            .position
+            .unwrap()
+            .0[1];
+        assert!(
+            second + 1e-6 >= first,
+            "resampler moved backward after skipped frame: first={first}, second={second}"
+        );
+    }
+
+    #[test]
+    fn active_hip_relaxation_is_capped_when_thighs_swing_sharply() {
+        for (thigh_deg, expect_capped) in [(90.0_f32, false), (150.0_f32, true)] {
+            let mut inputs = [InputSample::default(); BONE_COUNT];
+            let hip_measured = Orientation::IDENTITY;
+            inputs[Bone::UpperChest.index()].rotation = Orientation::IDENTITY;
+            inputs[Bone::UpperChest.index()].rotation_active = true;
+            inputs[Bone::Hip.index()].rotation = hip_measured;
+            inputs[Bone::Hip.index()].rotation_active = true;
+            let thigh_up = Orientation::from_axis_angle(Vector::X, thigh_deg.to_radians());
+            inputs[Bone::LeftUpperLeg.index()].rotation = thigh_up;
+            inputs[Bone::LeftUpperLeg.index()].rotation_active = true;
+            inputs[Bone::RightUpperLeg.index()].rotation = thigh_up;
+            inputs[Bone::RightUpperLeg.index()].rotation_active = true;
+
+            let options = SkeletonOptions {
+                spine_curvature: 1.0,
+                ..SkeletonOptions::default()
+            };
+            impute_spine(&mut inputs, &options);
+            let drift_deg = inputs[Bone::Hip.index()]
+                .rotation
+                .angle_between(hip_measured)
+                .to_degrees();
+            assert!(
+                drift_deg <= 12.05,
+                "active hip relaxed too far at {thigh_deg} deg: {drift_deg}"
+            );
+            if expect_capped {
+                assert!(
+                    (drift_deg - 12.0).abs() < 0.1,
+                    "expected 12 deg cap to engage at {thigh_deg} deg, got {drift_deg}"
+                );
+            } else {
+                assert!(
+                    drift_deg < 11.5,
+                    "expected under-cap relaxation at {thigh_deg} deg, got {drift_deg}"
+                );
+            }
+        }
     }
 }

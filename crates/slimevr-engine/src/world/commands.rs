@@ -1494,6 +1494,17 @@ impl World {
             return Ok(self.clear_mounting(solver));
         }
         self.prepare_resets();
+        let pre_reset_head_rotation = self
+            .reset_scratch
+            .iter()
+            .find(|t| t.bone == Some(Bone::Head))
+            .map(|t| {
+                if t.is_hmd {
+                    t.raw.attitude().into_space()
+                } else {
+                    t.calibration.calibrated(t.raw, 0.0)
+                }
+            });
         match self.resets.apply(at, kind, &mut self.reset_scratch) {
             ResetAvailability::Available => {}
             ResetAvailability::NoTrackers => {
@@ -1515,7 +1526,7 @@ impl World {
         let saved = self.commit_resets(Some(kind), solver);
         if matches!(kind, ResetKind::Full) {
             self.last_full_reset = Some(at);
-            solver.reset_floor_level_if_standing();
+            solver.reset_floor_level_if_standing(pre_reset_head_rotation);
         }
         match kind {
             ResetKind::Full => self.record_reset_feedback(slimevr_state::ResetFeedbackKind::Full),

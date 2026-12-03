@@ -3190,4 +3190,33 @@ fn full_reset_while_seated_preserves_prior_floor_level() {
     admit(&mut ring, 10, command(2, Command::Reset(ResetKind::Full)));
     core.advance(ring.seal(ms(10)), &mut out);
     assert!((core.floor_level().0 - calibrated_floor).abs() < 1e-6);
+
+    // Lying/tilted head full reset near standing height: pre-reset physical tilt must preserve floor
+    // even when ResetKind::Full levels virtual attitude.
+    let lying = slimevr_domain::Rotation::<slimevr_domain::BoneSpace, slimevr_domain::WorldSpace>::from_axis_angle(
+        slimevr_domain::Vector::Z,
+        90.0_f32.to_radians(),
+    );
+    admit(
+        &mut ring,
+        20,
+        WorldInput::Ingress(IngressEvent::Sample {
+            channel: head,
+            sample: RawSample {
+                captured_at: CaptureTime(ms(20)),
+                pose_time: PoseTime(ms(20)),
+                rotation: Some(RawRotation::from_wire_xyzw(lying.xyzw())),
+                accel_mps2: None,
+                mag_ut: None,
+                position: Some(slimevr_domain::Point::new(
+                    0.0,
+                    standing_eye_height + 0.45,
+                    0.0,
+                )),
+            },
+        }),
+    );
+    admit(&mut ring, 20, command(3, Command::Reset(ResetKind::Full)));
+    core.advance(ring.seal(ms(20)), &mut out);
+    assert!((core.floor_level().0 - calibrated_floor).abs() < 1e-6);
 }

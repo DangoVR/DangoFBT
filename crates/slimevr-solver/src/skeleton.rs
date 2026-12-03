@@ -92,6 +92,7 @@ pub struct SkeletonSolver {
     geometry: [Geometry; BONE_COUNT],
     eye_height: f32,
     floor: f32,
+    floor_calibrated: bool,
     initial_head: Option<Position>,
     inputs: [Input; BONE_COUNT],
     seed_rotations: [Orientation; BONE_COUNT],
@@ -133,6 +134,7 @@ impl SkeletonSolver {
             geometry,
             eye_height,
             floor: initial_head.map_or(0.0, |head| head.0[1] - eye_height),
+            floor_calibrated: initial_head.is_some(),
             initial_head,
             inputs: std::array::from_fn(|_| Input::default()),
             seed_rotations,
@@ -169,6 +171,11 @@ impl SkeletonSolver {
         self.inputs[bone.index()].set_acceleration(acceleration);
     }
 
+    /// Removes a bone's positional observation while preserving any active orientation.
+    pub fn clear_position(&mut self, bone: Bone) {
+        self.inputs[bone.index()].clear_position();
+    }
+
     /// Removes a bone's observations and resampling history, restoring inferred input.
     pub fn clear_input(&mut self, bone: Bone) {
         self.inputs[bone.index()] = Input::default();
@@ -191,6 +198,7 @@ impl SkeletonSolver {
     /// Sets the absolute ground height for leg tweaks and the head position fallback.
     pub fn set_floor_level(&mut self, level: Metres) {
         self.floor = level.0;
+        self.floor_calibrated = true;
         self.skating = SkatingCorrection::default();
     }
 
@@ -205,20 +213,24 @@ impl SkeletonSolver {
 
     /// Updates floor height from the headset only when the user appears upright and standing.
     /// Returns `false` (preserving the prior floor) when no head position is present, the head is
-    /// tilted sharply (lying down), or the implied floor drops by more than 25 cm (seated/kneeling).
-    pub fn reset_floor_level_if_standing(&mut self) -> bool {
+    /// tilted sharply (lying down), or the implied floor drops by more than 25 cm below a prior
+    /// calibrated floor (seated/kneeling).
+    pub fn reset_floor_level_if_standing(
+        &mut self,
+        pre_reset_head_rotation: Option<Orientation>,
+    ) -> bool {
         let head_input = &self.inputs[Bone::Head.index()];
         let Some(head) = head_input.position() else {
             return false;
         };
-        if head_input
-            .active_rotation()
+        if pre_reset_head_rotation
+            .or_else(|| head_input.active_rotation())
             .is_some_and(|rot| rot.rotate_vector(Vector::Y).0[1] < 0.75)
         {
             return false;
         }
         let proposed = head.0[1] - self.eye_height;
-        if proposed < self.floor - 0.25 {
+        if self.floor_calibrated && proposed < self.floor - 0.25 {
             return false;
         }
         self.set_floor_level(Metres(proposed));
@@ -671,23 +683,37 @@ mod tests {
         // Seated (45 cm below standing eye height): floor stays 0.0.
         solver.set_position(Bone::Head, Point::new(0.0, eye_height - 0.45, 0.0));
         solver.set_rotation(Bone::Head, pose_time(0), Rotation::IDENTITY);
-        assert!(!solver.reset_floor_level_if_standing());
+        assert!(!solver.reset_floor_level_if_standing(None));
         assert_eq!(solver.floor_level(), Metres(0.0));
 
         // Lying in bed (head tilted 90 deg, even near standing height): floor stays 0.0.
         solver.set_position(Bone::Head, Point::new(0.0, eye_height, 0.0));
-        solver.set_rotation(
-            Bone::Head,
-            pose_time(2),
-            Rotation::from_axis_angle(Vector::Z, 90.0_f32.to_radians()),
-        );
-        assert!(!solver.reset_floor_level_if_standing());
+        let tilted = Rotation::from_axis_angle(Vector::Z, 90.0_f32.to_radians());
+        solver.set_rotation(Bone::Head, pose_time(2), tilted);
+        assert!(!solver.reset_floor_level_if_standing(Some(tilted)));
         assert_eq!(solver.floor_level(), Metres(0.0));
 
         // Upright standing on a +0.12 m elevated platform: floor updates cleanly.
         solver.set_position(Bone::Head, Point::new(0.0, eye_height + 0.12, 0.0));
         solver.set_rotation(Bone::Head, pose_time(4), Rotation::IDENTITY);
-        assert!(solver.reset_floor_level_if_standing());
+        assert!(solver.reset_floor_level_if_standing(None));
         assert!((solver.floor_level().0 - 0.12).abs() < 1e-5);
+    }
+
+    #[test]
+    fn first_standing_full_reset_accepts_negative_playspace_floor_and_guards_later_seated_reset() {
+        let mut solver = solver();
+        let eye_height = solver.eye_height;
+
+        // Uncalibrated startup in a playspace whose floor is at -0.40 m must succeed when upright.
+        solver.set_position(Bone::Head, Point::new(0.0, eye_height - 0.40, 0.0));
+        solver.set_rotation(Bone::Head, pose_time(0), Rotation::IDENTITY);
+        assert!(solver.reset_floor_level_if_standing(None));
+        assert!((solver.floor_level().0 - (-0.40)).abs() < 1e-5);
+
+        // Subsequent seated reset (-0.85 m implied floor) must be rejected against the -0.40 m floor.
+        solver.set_position(Bone::Head, Point::new(0.0, eye_height - 0.85, 0.0));
+        assert!(!solver.reset_floor_level_if_standing(None));
+        assert!((solver.floor_level().0 - (-0.40)).abs() < 1e-5);
     }
 }
