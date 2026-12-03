@@ -3475,3 +3475,82 @@ fn stay_aligned_treats_slightly_ahead_cross_stream_neighbor_timestamps_as_fresh(
         "expected Stay Aligned moving correction to pull +yaw LeftUpperLeg toward 0 despite 1 ms ahead neighbors, got yaw_deg={left_thigh_yaw}"
     );
 }
+
+#[test]
+fn occluded_hand_controller_clears_solver_position_target_until_active_again() {
+    let mut core = engine();
+    let mut out = Collect::default();
+    let mut ring = AdmissionRing::new(16, 4);
+    let hand = channel(1, 0);
+    admit(&mut ring, 0, open(hand, TransportOrigin::Driver));
+    admit(
+        &mut ring,
+        0,
+        registered(
+            hand,
+            HardwareTrackerId::Driver {
+                hardware_id: "left-hand-occ".into(),
+            },
+            Some(Bone::LeftHand),
+        ),
+    );
+    let forward_target = slimevr_domain::Point::new(-0.20, 1.35, -0.45);
+    admit(
+        &mut ring,
+        0,
+        WorldInput::Ingress(IngressEvent::Sample {
+            channel: hand,
+            sample: RawSample {
+                captured_at: CaptureTime(ms(0)),
+                pose_time: PoseTime(ms(0)),
+                rotation: None,
+                accel_mps2: None,
+                mag_ut: None,
+                position: Some(forward_target),
+            },
+        }),
+    );
+    core.advance(ring.seal(ms(10)), &mut out);
+    let reached_wrist = out.poses.last().unwrap().bones[Bone::LeftLowerArm.index()].tail;
+    assert!(
+        reached_wrist.distance(forward_target) < 0.02,
+        "expected active controller to pull wrist near target, got dist={}",
+        reached_wrist.distance(forward_target)
+    );
+
+    // Transitioning LeftHand to Occluded must clear its positional IK target so arm relaxes to rest.
+    admit(
+        &mut ring,
+        20,
+        WorldInput::Ingress(IngressEvent::TrackerStatusUpdated {
+            channel: hand,
+            status: TrackerStatus::Occluded,
+            completed_rest_calibration: None,
+        }),
+    );
+    core.advance(ring.seal(ms(250)), &mut out);
+    let relaxed_wrist = out.poses.last().unwrap().bones[Bone::LeftLowerArm.index()].tail;
+    assert!(
+        relaxed_wrist.distance(forward_target) > 0.25,
+        "expected occluded hand target to clear so arm relaxes from forward target, got z={}",
+        relaxed_wrist.0[2]
+    );
+
+    // Returning to Active must re-engage the latest position target cleanly.
+    admit(
+        &mut ring,
+        260,
+        WorldInput::Ingress(IngressEvent::TrackerStatusUpdated {
+            channel: hand,
+            status: TrackerStatus::Active(ActiveStatus::Ok),
+            completed_rest_calibration: None,
+        }),
+    );
+    core.advance(ring.seal(ms(300)), &mut out);
+    let restored_wrist = out.poses.last().unwrap().bones[Bone::LeftLowerArm.index()].tail;
+    assert!(
+        restored_wrist.distance(forward_target) < 0.02,
+        "expected active recovery to re-engage wrist target, got dist={}",
+        restored_wrist.distance(forward_target)
+    );
+}

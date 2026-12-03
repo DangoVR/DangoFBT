@@ -1203,7 +1203,7 @@ impl World {
             return;
         }
         let present_changed = row.status.is_present() != status.is_present();
-        let became_active = row.status.active().is_none() && status.active().is_some();
+        let active_changed = row.status.active().is_some() != status.active().is_some();
         let bone = row.assigned_bone;
         let revision = self.changed();
         self.trackers
@@ -1215,7 +1215,7 @@ impl World {
         {
             input.clear_last_sent();
         }
-        if present_changed || became_active {
+        if present_changed || active_changed {
             self.sync_bone(bone, solver);
         }
     }
@@ -1258,6 +1258,11 @@ impl World {
                 }
             }
         }
+        let is_active = assigned_key.is_some_and(|key| {
+            self.trackers
+                .get(key)
+                .is_some_and(|row| row.status.active().is_some())
+        });
         if let Some(key) = assigned_key
             && let Some(input) = self.inputs.get_mut(&key)
         {
@@ -1267,11 +1272,16 @@ impl World {
                 solver.set_rotation(bone, at, rotation);
                 input.last_sent_rotation = Some(rotation);
             }
-            if let Some((at, position)) = input.position
-                && input.last_sent_position != Some(position)
-            {
-                solver.set_position_at(bone, at, position);
-                input.last_sent_position = Some(position);
+            if is_active {
+                if let Some((at, position)) = input.position
+                    && input.last_sent_position != Some(position)
+                {
+                    solver.set_position_at(bone, at, position);
+                    input.last_sent_position = Some(position);
+                }
+            } else if bone != Bone::Head {
+                solver.clear_position(bone);
+                input.last_sent_position = None;
             }
         } else {
             solver.clear_input(bone);

@@ -315,10 +315,11 @@ impl SkatingCorrection {
             };
             let threshold = accel_threshold * distance_multiplier * lift * ankle_multiplier;
             let hysteresis = if contact.locked.is_some() { 1.1 } else { 1.0 };
-            let ang_speed = bones[foot_index]
-                .angular_velocity
-                .length()
-                .max(bones[shin.index()].angular_velocity.length());
+            let ang_speed = if inputs[foot_index].rotation_active {
+                bones[foot_index].angular_velocity.length()
+            } else {
+                bones[shin.index()].angular_velocity.length()
+            };
             let should_lock = position.0[1] - floor <= 0.065 * hysteresis
                 && inputs[foot_index].acceleration.length() <= threshold * hysteresis
                 && ang_speed <= ANGULAR_VEL_LOCK_THRESHOLD * hysteresis;
@@ -584,9 +585,10 @@ mod tests {
     #[test]
     fn skating_blocks_lock_and_speeds_release_under_high_angular_velocity() {
         let mut skating = SkatingCorrection::default();
-        let inputs = [InputSample::default(); BONE_COUNT];
+        let mut inputs = [InputSample::default(); BONE_COUNT];
         let mut pose = [BoneState::DEFAULT; BONE_COUNT];
         let [thigh, shin, foot] = LEGS[0];
+        inputs[foot.index()].rotation_active = true;
         pose[thigh.index()] = BoneState::new(
             Point::new(0.0, 1.0, 0.0),
             Point::new(0.0, 0.4, 0.0),
@@ -610,6 +612,31 @@ mod tests {
         skating.apply(&mut targets, &inputs, &pose, frame(340));
         skating.apply(&mut targets, &inputs, &pose, frame(365));
         assert!(skating.0[0].locked.is_none());
+    }
+
+    #[test]
+    fn planted_active_foot_ignores_high_shin_angular_velocity() {
+        let mut skating = SkatingCorrection::default();
+        let mut inputs = [InputSample::default(); BONE_COUNT];
+        let mut pose = [BoneState::DEFAULT; BONE_COUNT];
+        let [thigh, shin, foot] = LEGS[0];
+        inputs[foot.index()].rotation_active = true;
+        pose[thigh.index()] = BoneState::new(
+            Point::new(0.0, 1.0, 0.0),
+            Point::new(0.0, 0.4, 0.0),
+            Rotation::IDENTITY,
+        );
+        pose[shin.index()].tail = Point::new(0.0, 0.02, 0.0);
+        pose[shin.index()].angular_velocity = Vector::X.scale(3.5);
+        pose[foot.index()].angular_velocity = Vector::ZERO;
+
+        let mut targets = [None; BONE_COUNT];
+        skating.apply(&mut targets, &inputs, &pose, frame(0));
+        skating.apply(&mut targets, &inputs, &pose, frame(140));
+        assert!(
+            skating.0[0].locked.is_some(),
+            "planted physical foot should lock despite shin angular velocity"
+        );
     }
 }
 
