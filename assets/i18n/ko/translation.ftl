@@ -1372,7 +1372,7 @@ settings-general-step_mounting_algorithm-classic-description = 업스트림 Slim
 settings-general-fk_settings-constraint_mode = 관절 제한 프로필
 settings-general-fk_settings-constraint_mode-description = 해부학적 분리 제한과 업스트림 SlimeVR 제한 원뿔 중 선택하여 A/B 비교를 수행합니다.
 settings-general-fk_settings-constraint_mode-anatomical = 개선됨 (해부학적)
-settings-general-fk_settings-constraint_mode-anatomical-description = 발목 요 회전(±25°)을 내번/외번과 분리하고, 무릎 비틀림을 굽힘 각도에 연동하며, 팔꿈치 좌우 굽힘과 전완 회전을 분리하고 IK 이후 발 제한을 다시 적용합니다.
+settings-general-fk_settings-constraint_mode-anatomical-description = 발목 요 회전을 내번/외번과 분리하고, 무릎 비틀림을 굽힘 각도에 연동하며, 팔꿈치 좌우 굽힘과 전완 회전을 분리하고 IK 이후 발 제한을 다시 적용합니다.
 settings-general-fk_settings-constraint_mode-classic = 클래식
 settings-general-fk_settings-constraint_mode-classic-description = 업스트림 SlimeVR 제한 원뿔과 동일(발목 55° 원뿔, 무릎 65° 원뿔, IK 후 발목 재제한 없음).
 

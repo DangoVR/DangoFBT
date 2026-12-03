@@ -1412,7 +1412,7 @@ settings-general-step_mounting_algorithm-classic-description = Matches upstweam 
 settings-general-fk_settings-constraint_mode = Joint constwaint pwofiwe
 settings-general-fk_settings-constraint_mode-description = Choose between decoupwed anatomicaw wimits and upstweam SlimeVR constwaint cones fow A/B compawison.
 settings-general-fk_settings-constraint_mode-anatomical = Impwoved (Anatomicaw)
-settings-general-fk_settings-constraint_mode-anatomical-description = Decoupwes ankwe yaw (±25°) fwom invewsion/evewsion, coupwes knee twist to fwexion, sepawates ewbow sideways bend fwom foweawm wotation, and we-constwains feet aftew IK.
+settings-general-fk_settings-constraint_mode-anatomical-description = Decoupwes ankwe yaw fwom invewsion/evewsion, coupwes knee twist to fwexion, sepawates ewbow sideways bend fwom foweawm wotation, and we-constwains feet aftew IK.
 settings-general-fk_settings-constraint_mode-classic = Cwassic
 settings-general-fk_settings-constraint_mode-classic-description = Matches upstweam SlimeVR constwaint cones (55° ankwe cone, 65° knee cone, no post-IK ankwe we-constwaint).
 

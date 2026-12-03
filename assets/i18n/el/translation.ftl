@@ -1409,7 +1409,7 @@ settings-general-step_mounting_algorithm-classic-description = Αντιστοι�
 settings-general-fk_settings-constraint_mode = Προφίλ περιορισμών αρθρώσεων
 settings-general-fk_settings-constraint_mode-description = Επιλέξτε ανάμεσα σε αποζευγμένα ανατομικά όρια και τους κώνους περιορισμού του SlimeVR για σύγκριση A/B.
 settings-general-fk_settings-constraint_mode-anatomical = Βελτιωμένο (Ανατομικό)
-settings-general-fk_settings-constraint_mode-anatomical-description = Αποζευγνύει την εκτροπή (yaw) του αστραγάλου (±25°) από την ανάσπαση/πρηνισμό, συνδέει τη στροφή του γόνατος με την κάμψη, διαχωρίζει την πλάγια κάμψη του αγκώνα από την περιστροφή του αντιβραχίου και εφαρμόζει ξανά περιορισμούς στα πέλματα μετά το IK.
+settings-general-fk_settings-constraint_mode-anatomical-description = Αποζευγνύει την εκτροπή (yaw) του αστραγάλου από την ανάσπαση/πρηνισμό, συνδέει τη στροφή του γόνατος με την κάμψη, διαχωρίζει την πλάγια κάμψη του αγκώνα από την περιστροφή του αντιβραχίου και εφαρμόζει ξανά περιορισμούς στα πέλματα μετά το IK.
 settings-general-fk_settings-constraint_mode-classic = Κλασικό
 settings-general-fk_settings-constraint_mode-classic-description = Αντιστοιχεί στους κώνους περιορισμού του SlimeVR (κώνος αστραγάλου 55°, κώνος γόνατος 65°, χωρίς εκ νέου περιορισμό αστραγάλου μετά το IK).
 

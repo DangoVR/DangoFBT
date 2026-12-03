@@ -1367,7 +1367,7 @@ settings-general-step_mounting_algorithm-classic-description = ตรงตา�
 settings-general-fk_settings-constraint_mode = โปรไฟล์ข้อจำกัดข้อต่อ
 settings-general-fk_settings-constraint_mode-description = เลือกระหว่างขีดจำกัดตามกายวิภาคแบบแยกแกนกับกรวยข้อจำกัดต้นฉบับของ SlimeVR เพื่อเปรียบเทียบแบบ A/B
 settings-general-fk_settings-constraint_mode-anatomical = แบบปรับปรุง (ตามกายวิภาค)
-settings-general-fk_settings-constraint_mode-anatomical-description = แยกการบิดข้อเท้า (±25°) ออกจากการพลิกเข้า/ออก เชื่อมการบิดเข่าเข้ากับการงอเข่า แยกการงอศอกด้านข้างออกจากการหมุนปลายแขน และจำกัดมุมเท้าซ้ำหลังการคำนวณ IK
+settings-general-fk_settings-constraint_mode-anatomical-description = แยกการบิดข้อเท้า ออกจากการพลิกเข้า/ออก เชื่อมการบิดเข่าเข้ากับการงอเข่า แยกการงอศอกด้านข้างออกจากการหมุนปลายแขน และจำกัดมุมเท้าซ้ำหลังการคำนวณ IK
 settings-general-fk_settings-constraint_mode-classic = คลาสสิก
 settings-general-fk_settings-constraint_mode-classic-description = ตรงตามกรวยข้อจำกัดต้นฉบับของ SlimeVR (กรวยข้อเท้า 55°, กรวยเข่า 65°, ไม่จำกัดมุมข้อเท้าซ้ำหลัง IK)
 

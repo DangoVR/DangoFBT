@@ -1411,7 +1411,7 @@ settings-general-step_mounting_algorithm-classic-description = Corrisponde a Sli
 settings-general-fk_settings-constraint_mode = Profilo dei vincoli articolari
 settings-general-fk_settings-constraint_mode-description = Scegli tra limiti anatomici disaccoppiati e coni di vincolo di SlimeVR originale per il confronto A/B.
 settings-general-fk_settings-constraint_mode-anatomical = Migliorato (Anatomico)
-settings-general-fk_settings-constraint_mode-anatomical-description = Disaccoppia l'imbardata della caviglia (±25°) da inversione/eversione, accoppia la torsione del ginocchio alla flessione, separa la flessione laterale del gomito dalla rotazione dell'avambraccio e riapplica i vincoli ai piedi dopo l'IK.
+settings-general-fk_settings-constraint_mode-anatomical-description = Disaccoppia l'imbardata della caviglia da inversione/eversione, accoppia la torsione del ginocchio alla flessione, separa la flessione laterale del gomito dalla rotazione dell'avambraccio e riapplica i vincoli ai piedi dopo l'IK.
 settings-general-fk_settings-constraint_mode-classic = Classico
 settings-general-fk_settings-constraint_mode-classic-description = Corrisponde ai coni di vincolo di SlimeVR originale (cono della caviglia di 55°, cono del ginocchio di 65°, nessun ri-vincolo della caviglia dopo l'IK).
 

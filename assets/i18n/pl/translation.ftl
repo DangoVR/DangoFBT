@@ -1436,7 +1436,7 @@ settings-general-step_mounting_algorithm-classic-description = Zgodny ze SlimeVR
 settings-general-fk_settings-constraint_mode = Profil ograniczeń stawów
 settings-general-fk_settings-constraint_mode-description = Wybierz między rozdzielonymi limitami anatomicznymi a stożkami ograniczeń ze SlimeVR do porównania A/B.
 settings-general-fk_settings-constraint_mode-anatomical = Ulepszony (Anatomiczny)
-settings-general-fk_settings-constraint_mode-anatomical-description = Rozdziela odchylenie kostki (±25°) od inwersji/ewersji, wiąże skręt kolana ze zgięciem, oddziela boczne zgięcie łokcia od rotacji przedramienia oraz ponownie ogranicza stopy po IK.
+settings-general-fk_settings-constraint_mode-anatomical-description = Rozdziela odchylenie kostki od inwersji/ewersji, wiąże skręt kolana ze zgięciem, oddziela boczne zgięcie łokcia od rotacji przedramienia oraz ponownie ogranicza stopy po IK.
 settings-general-fk_settings-constraint_mode-classic = Klasyczny
 settings-general-fk_settings-constraint_mode-classic-description = Odpowiada stożkom ograniczeń z oryginalnego SlimeVR (stożek kostki 55°, stożek kolana 65°, bez ponownego ograniczania kostki po IK).
 

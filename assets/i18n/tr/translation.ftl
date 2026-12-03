@@ -1410,7 +1410,7 @@ settings-general-step_mounting_algorithm-classic-description = SlimeVR ile uyuml
 settings-general-fk_settings-constraint_mode = Eklem kısıtlama profili
 settings-general-fk_settings-constraint_mode-description = A/B karşılaştırması için ayrıştırılmış anatomik sınırlar ile SlimeVR kısıtlama konileri arasında seçim yapın.
 settings-general-fk_settings-constraint_mode-anatomical = Geliştirilmiş (Anatomik)
-settings-general-fk_settings-constraint_mode-anatomical-description = Ayak bileği sapmasını (±25°) inversiyon/eversiyondan ayırır, diz dönmesini bükülmeye bağlar, dirseğin yana bükülmesini ön kol dönüşünden ayırır ve IK sonrasında ayakları yeniden kısıtlar.
+settings-general-fk_settings-constraint_mode-anatomical-description = Ayak bileği sapmasını inversiyon/eversiyondan ayırır, diz dönmesini bükülmeye bağlar, dirseğin yana bükülmesini ön kol dönüşünden ayırır ve IK sonrasında ayakları yeniden kısıtlar.
 settings-general-fk_settings-constraint_mode-classic = Klasik
 settings-general-fk_settings-constraint_mode-classic-description = SlimeVR kısıtlama konileriyle uyumludur (55° ayak bileği konisi, 65° diz konisi, IK sonrası ayak bileği yeniden kısıtlaması yok).
 

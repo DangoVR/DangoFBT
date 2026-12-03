@@ -1410,7 +1410,7 @@ settings-general-step_mounting_algorithm-classic-description = Samsvarer med opp
 settings-general-fk_settings-constraint_mode = Profil for leddbegrensninger
 settings-general-fk_settings-constraint_mode-description = Velg mellom frakoblede anatomiske grenser og begrensningskjegler fra oppstrøms SlimeVR for A/B-sammenligning.
 settings-general-fk_settings-constraint_mode-anatomical = Forbedret (anatomisk)
-settings-general-fk_settings-constraint_mode-anatomical-description = Skiller ankelrotasjon sideveis (±25°) fra inversjon/eversjon, kobler knevridning til knebøy, skiller sideveis albuebøy fra underarmsrotasjon, og begrenser føttene på nytt etter IK.
+settings-general-fk_settings-constraint_mode-anatomical-description = Skiller ankelrotasjon sideveis fra inversjon/eversjon, kobler knevridning til knebøy, skiller sideveis albuebøy fra underarmsrotasjon, og begrenser føttene på nytt etter IK.
 settings-general-fk_settings-constraint_mode-classic = Klassisk
 settings-general-fk_settings-constraint_mode-classic-description = Samsvarer med oppstrøms SlimeVR-begrensningskjegler (55° ankelkjegle, 65° knekjegle, ingen ny ankelbegrensning etter IK).
 

@@ -1410,7 +1410,7 @@ settings-general-step_mounting_algorithm-classic-description = Vastaa alkuperäi
 settings-general-fk_settings-constraint_mode = Nivelrajoitusten profiili
 settings-general-fk_settings-constraint_mode-description = Valitse eriytettyjen anatomisten rajoitusten ja alkuperäisen SlimeVR:n rajoituskartioiden välillä A/B-vertailua varten.
 settings-general-fk_settings-constraint_mode-anatomical = Parannettu (anatominen)
-settings-general-fk_settings-constraint_mode-anatomical-description = Erottaa nilkan sivukierron (±25°) inversiosta/eversiosta, kytkee polven kierron koukistukseen, erottaa kyynärpään sivutaivutuksen kyynärvarren kierrosta ja rajoittaa jalkaterät uudelleen IK:n jälkeen.
+settings-general-fk_settings-constraint_mode-anatomical-description = Erottaa nilkan sivukierron inversiosta/eversiosta, kytkee polven kierron koukistukseen, erottaa kyynärpään sivutaivutuksen kyynärvarren kierrosta ja rajoittaa jalkaterät uudelleen IK:n jälkeen.
 settings-general-fk_settings-constraint_mode-classic = Klassinen
 settings-general-fk_settings-constraint_mode-classic-description = Vastaa alkuperäisen SlimeVR:n rajoituskartioita (55° nilkkakartio, 65° polvikartio, ei nilkan uudelleenrajoitusta IK:n jälkeen).
 

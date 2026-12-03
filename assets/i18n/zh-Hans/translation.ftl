@@ -1372,7 +1372,7 @@ settings-general-step_mounting_algorithm-classic-description = 与上游 SlimeVR
 settings-general-fk_settings-constraint_mode = 关节约束方案
 settings-general-fk_settings-constraint_mode-description = 选择解剖学分轴约束或 SlimeVR 经典约束，便于在盘腿坐等场景下对比测试。
 settings-general-fk_settings-constraint_mode-anatomical = 改进版（解剖学分轴）
-settings-general-fk_settings-constraint_mode-anatomical-description = 解耦脚踝左右扭转（±25°）与内外翻、膝盖扭转随屈膝角联动、分离肘部侧折与前臂旋转，并在贴地与 IK 后重新约束脚踝。
+settings-general-fk_settings-constraint_mode-anatomical-description = 解耦脚踝左右扭转与内外翻、膝盖扭转随屈膝角联动、分离肘部侧折与前臂旋转，并在贴地与 IK 后重新约束脚踝。
 settings-general-fk_settings-constraint_mode-classic = 经典
 settings-general-fk_settings-constraint_mode-classic-description = 与上游 SlimeVR 约束锥角一致（脚踝 55°、膝盖 65°、IK 后不再重约束脚踝）。
 

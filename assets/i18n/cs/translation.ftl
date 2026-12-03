@@ -1437,7 +1437,7 @@ settings-general-step_mounting_algorithm-classic-description = Odpovídá původ
 settings-general-fk_settings-constraint_mode = Profil omezení kloubů
 settings-general-fk_settings-constraint_mode-description = Vyberte mezi oddělenými anatomickými limity a kužely omezení z původního SlimeVR pro A/B srovnání.
 settings-general-fk_settings-constraint_mode-anatomical = Vylepšený (anatomický)
-settings-general-fk_settings-constraint_mode-anatomical-description = Odděluje vybočení kotníku (±25°) od inverze/everze, váže rotaci kolene na ohnutí, odděluje boční ohnutí lokte od rotace předloktí a po IK znovu omezuje chodidla.
+settings-general-fk_settings-constraint_mode-anatomical-description = Odděluje vybočení kotníku od inverze/everze, váže rotaci kolene na ohnutí, odděluje boční ohnutí lokte od rotace předloktí a po IK znovu omezuje chodidla.
 settings-general-fk_settings-constraint_mode-classic = Klasický
 settings-general-fk_settings-constraint_mode-classic-description = Odpovídá kuželům omezení z původního SlimeVR (55° kužel kotníku, 65° kužel kolene, bez opětovného omezení kotníku po IK).
 

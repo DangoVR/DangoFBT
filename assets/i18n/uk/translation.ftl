@@ -1439,7 +1439,7 @@ settings-general-step_mounting_algorithm-classic-description = Відповід�
 settings-general-fk_settings-constraint_mode = Профіль обмежень суглобів
 settings-general-fk_settings-constraint_mode-description = Виберіть між розділеними анатомічними обмеженнями та конусами обмежень оригінального SlimeVR для A/B-порівняння.
 settings-general-fk_settings-constraint_mode-anatomical = Покращений (анатомічний)
-settings-general-fk_settings-constraint_mode-anatomical-description = Розділяє поворот щиколотки вбік (±25°) та інверсію/еверсію, пов'язує скручування коліна зі згинанням, відокремлює бічний згин ліктя від обертання передпліччя й повторно застосовує обмеження до стоп після IK.
+settings-general-fk_settings-constraint_mode-anatomical-description = Розділяє поворот щиколотки вбік та інверсію/еверсію, пов'язує скручування коліна зі згинанням, відокремлює бічний згин ліктя від обертання передпліччя й повторно застосовує обмеження до стоп після IK.
 settings-general-fk_settings-constraint_mode-classic = Класичний
 settings-general-fk_settings-constraint_mode-classic-description = Відповідає конусам обмежень оригінального SlimeVR (конус 55° для щиколотки, 65° для коліна, без повторного обмеження щиколотки після IK).
 

@@ -1410,7 +1410,7 @@ settings-general-step_mounting_algorithm-classic-description = Vastab algsele Sl
 settings-general-fk_settings-constraint_mode = Liigeste piirangute profiil
 settings-general-fk_settings-constraint_mode-description = Valige A/B-võrdluseks lahutatud anatoomiliste piiride ja algsete SlimeVR-i piirangukoonuste vahel.
 settings-general-fk_settings-constraint_mode-anatomical = Täiustatud (anatoomiline)
-settings-general-fk_settings-constraint_mode-anatomical-description = Lahutab hüppeliigese pöörde (±25°) inversioonist/eversioonist, seob põlve keerdumise painutusega, eraldab küünarnuki külgpainutuse küünarvarre pöörlemisest ning piirab jalalabasid pärast IK-d uuesti.
+settings-general-fk_settings-constraint_mode-anatomical-description = Lahutab hüppeliigese pöörde inversioonist/eversioonist, seob põlve keerdumise painutusega, eraldab küünarnuki külgpainutuse küünarvarre pöörlemisest ning piirab jalalabasid pärast IK-d uuesti.
 settings-general-fk_settings-constraint_mode-classic = Klassikaline
 settings-general-fk_settings-constraint_mode-classic-description = Vastab algsetele SlimeVR-i piirangukoonustele (55° hüppeliigese koonus, 65° põlve koonus, ilma IK-järgse hüppeliigese uuesti piiramiseta).
 

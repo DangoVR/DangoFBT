@@ -1442,7 +1442,7 @@ settings-general-step_mounting_algorithm-classic-description = Matches upstream 
 settings-general-fk_settings-constraint_mode = Joint constraint profile
 settings-general-fk_settings-constraint_mode-description = Choose between decoupled anatomical limits and upstream SlimeVR constraint cones for A/B comparison.
 settings-general-fk_settings-constraint_mode-anatomical = Improved (Anatomical)
-settings-general-fk_settings-constraint_mode-anatomical-description = Decouples ankle yaw (±25°) from inversion/eversion, couples knee twist to flexion, separates elbow sideways bend from forearm rotation, and re-constrains feet after IK.
+settings-general-fk_settings-constraint_mode-anatomical-description = Decouples ankle yaw from inversion/eversion, couples knee twist to flexion, separates elbow sideways bend from forearm rotation, and re-constrains feet after IK.
 settings-general-fk_settings-constraint_mode-classic = Classic
 settings-general-fk_settings-constraint_mode-classic-description = Matches upstream SlimeVR constraint cones (55° ankle cone, 65° knee cone, no post-IK ankle re-constraint).
 

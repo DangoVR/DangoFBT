@@ -1410,7 +1410,7 @@ settings-general-step_mounting_algorithm-classic-description = Svarer til upstre
 settings-general-fk_settings-constraint_mode = Profil for ledbegrænsning
 settings-general-fk_settings-constraint_mode-description = Vælg mellem afkoblet anatomisk begrænsning og upstream SlimeVR-begrænsningskegler til A/B-sammenligning.
 settings-general-fk_settings-constraint_mode-anatomical = Forbedret (Anatomisk)
-settings-general-fk_settings-constraint_mode-anatomical-description = Afkobler anklens drejning (yaw, ±25°) fra inversion/eversion, kobler knævridning til fleksion, adskiller albuens sidebøjning fra underarmens rotation og genbegrænser fødderne efter IK.
+settings-general-fk_settings-constraint_mode-anatomical-description = Afkobler anklens drejning (yaw) fra inversion/eversion, kobler knævridning til fleksion, adskiller albuens sidebøjning fra underarmens rotation og genbegrænser fødderne efter IK.
 settings-general-fk_settings-constraint_mode-classic = Klassisk
 settings-general-fk_settings-constraint_mode-classic-description = Matcher upstream SlimeVR-begrænsningskegler (55° ankelkegle, 65° knækegle, ingen genbegrænsning af ankel efter IK).
 

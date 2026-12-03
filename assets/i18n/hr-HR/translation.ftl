@@ -1419,7 +1419,7 @@ settings-general-step_mounting_algorithm-classic-description = Odgovara izvornom
 settings-general-fk_settings-constraint_mode = Profil ograničenja zglobova
 settings-general-fk_settings-constraint_mode-description = Odaberite između razdvojenih anatomskih ograničenja i stožaca ograničenja izvornog SlimeVR-a za A/B usporedbu.
 settings-general-fk_settings-constraint_mode-anatomical = Poboljšani (anatomski)
-settings-general-fk_settings-constraint_mode-anatomical-description = Razdvaja zakretanje gležnja (±25°) od inverzije/everzije, povezuje uvrtanje koljena sa savijanjem, odvaja bočno savijanje lakta od rotacije podlaktice i ponovno ograničava stopala nakon IK-a.
+settings-general-fk_settings-constraint_mode-anatomical-description = Razdvaja zakretanje gležnja od inverzije/everzije, povezuje uvrtanje koljena sa savijanjem, odvaja bočno savijanje lakta od rotacije podlaktice i ponovno ograničava stopala nakon IK-a.
 settings-general-fk_settings-constraint_mode-classic = Klasični
 settings-general-fk_settings-constraint_mode-classic-description = Odgovara stošcima ograničenja izvornog SlimeVR-a (stožac gležnja 55°, stožac koljena 65°, bez ponovnog ograničavanja gležnja nakon IK-a).
 

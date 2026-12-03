@@ -1457,7 +1457,7 @@ settings-general-step_mounting_algorithm-classic-description = تطابق إصد
 settings-general-fk_settings-constraint_mode = ملف قيود المفاصل
 settings-general-fk_settings-constraint_mode-description = اختر بين الحدود التشريحية المفصولة ومخاريط القيود الخاصة بـ SlimeVR للمقارنة بين الخيارين.
 settings-general-fk_settings-constraint_mode-anatomical = محسّن (تشريحي)
-settings-general-fk_settings-constraint_mode-anatomical-description = يفصل دوران الكاحل الأفقي (±25°) عن الانقلاب الداخلي والخارجي، ويربط التواء الركبة بالانثناء، ويفصل انحناء المرفق الجانبي عن دوران الساعد، ويعيد تقييد القدمين بعد الحركيات العكسية (IK).
+settings-general-fk_settings-constraint_mode-anatomical-description = يفصل دوران الكاحل الأفقي عن الانقلاب الداخلي والخارجي، ويربط التواء الركبة بالانثناء، ويفصل انحناء المرفق الجانبي عن دوران الساعد، ويعيد تقييد القدمين بعد الحركيات العكسية (IK).
 settings-general-fk_settings-constraint_mode-classic = كلاسيكي
 settings-general-fk_settings-constraint_mode-classic-description = يطابق مخاريط القيود في SlimeVR (مخروط الكاحل 55°، مخروط الركبة 65°، دون إعادة تقييد الكاحل بعد الحركيات العكسية).
 

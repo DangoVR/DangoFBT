@@ -1410,7 +1410,7 @@ settings-general-step_mounting_algorithm-classic-description = Correspond à Sli
 settings-general-fk_settings-constraint_mode = Profil de contraintes articulaires
 settings-general-fk_settings-constraint_mode-description = Choisissez entre les limites anatomiques découplées et les cônes de contrainte de SlimeVR pour une comparaison A/B.
 settings-general-fk_settings-constraint_mode-anatomical = Amélioré (Anatomique)
-settings-general-fk_settings-constraint_mode-anatomical-description = Découple le lacet de la cheville (±25°) de l'inversion/éversion, couple la torsion du genou à la flexion, sépare l'inclinaison latérale du coude de la rotation de l'avant-bras, et réapplique les contraintes aux pieds après la cinématique inverse (IK).
+settings-general-fk_settings-constraint_mode-anatomical-description = Découple le lacet de la cheville de l'inversion/éversion, couple la torsion du genou à la flexion, sépare l'inclinaison latérale du coude de la rotation de l'avant-bras, et réapplique les contraintes aux pieds après la cinématique inverse (IK).
 settings-general-fk_settings-constraint_mode-classic = Classique
 settings-general-fk_settings-constraint_mode-classic-description = Correspond aux cônes de contrainte de SlimeVR (cône de cheville de 55°, cône de genou de 65°, aucune re-contrainte de cheville après IK).
 

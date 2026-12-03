@@ -534,6 +534,7 @@ export function AppearanceSettings(props: SettingsFormProps) {
           form={form}
           name="dateFormat"
           defaultValue="auto"
+          selectClass="w-60"
           label={t("settings-interface-appearance-date_format")}
           description={t("settings-interface-appearance-date_format-description")}
           items={DATE_FORMATS.map((fmt) => ({

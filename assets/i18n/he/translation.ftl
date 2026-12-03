@@ -1409,7 +1409,7 @@ settings-general-step_mounting_algorithm-classic-description = תואם ל-Slime
 settings-general-fk_settings-constraint_mode = פרופיל מגבלות מפרקים
 settings-general-fk_settings-constraint_mode-description = בחרו בין מגבלות אנטומיות מופרדות לבין קונוסי המגבלות של SlimeVR המקורי לצורך השוואת A/B.
 settings-general-fk_settings-constraint_mode-anatomical = משופר (אנטומי)
-settings-general-fk_settings-constraint_mode-anatomical-description = מפריד את סבסוב הקרסול (±25°) מהטיה פנימה/החוצה, מקשר את פיתול הברך לכיפוף, מפריד את כיפוף המרפק הצדי מסיבוב האמה, ומגביל מחדש את כפות הרגליים לאחר IK.
+settings-general-fk_settings-constraint_mode-anatomical-description = מפריד את סבסוב הקרסול מהטיה פנימה/החוצה, מקשר את פיתול הברך לכיפוף, מפריד את כיפוף המרפק הצדי מסיבוב האמה, ומגביל מחדש את כפות הרגליים לאחר IK.
 settings-general-fk_settings-constraint_mode-classic = קלאסי
 settings-general-fk_settings-constraint_mode-classic-description = תואם לקונוסי המגבלות של SlimeVR המקורי (קונוס קרסול 55°, קונוס ברך 65°, ללא הגבלה מחדש של הקרסול לאחר IK).
 

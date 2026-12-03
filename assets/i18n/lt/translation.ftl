@@ -1434,7 +1434,7 @@ settings-general-step_mounting_algorithm-classic-description = Atitinka original
 settings-general-fk_settings-constraint_mode = Sąnarių apribojimų profilis
 settings-general-fk_settings-constraint_mode-description = Pasirinkite atskirtus anatominius apribojimus arba originalius „SlimeVR“ apribojimų kūgius A/B palyginimui.
 settings-general-fk_settings-constraint_mode-anatomical = Patobulintas (anatominis)
-settings-general-fk_settings-constraint_mode-anatomical-description = Atskiria čiurnos sukimąsi į šonus (±25°) nuo inversijos / eversijos, susieja kelio sukimąsi su lenkimu, atskiria alkūnės šoninį lenkimą nuo dilbio sukimosi ir pakartotinai apriboja pėdas po IK.
+settings-general-fk_settings-constraint_mode-anatomical-description = Atskiria čiurnos sukimąsi į šonus nuo inversijos / eversijos, susieja kelio sukimąsi su lenkimu, atskiria alkūnės šoninį lenkimą nuo dilbio sukimosi ir pakartotinai apriboja pėdas po IK.
 settings-general-fk_settings-constraint_mode-classic = Klasikinis
 settings-general-fk_settings-constraint_mode-classic-description = Atitinka originalius „SlimeVR“ apribojimų kūgius (55° čiurnos kūgis, 65° kelio kūgis, be pakartotinio čiurnos apribojimo po IK).
 

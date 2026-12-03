@@ -1408,7 +1408,7 @@ settings-general-step_mounting_algorithm-classic-description = Komt overeen met 
 settings-general-fk_settings-constraint_mode = Profiel voor gewrichtsbeperkingen
 settings-general-fk_settings-constraint_mode-description = Kies tussen ontkoppelde anatomische limieten en upstream SlimeVR-beperkingskegels voor A/B-vergelijking.
 settings-general-fk_settings-constraint_mode-anatomical = Verbeterd (Anatomisch)
-settings-general-fk_settings-constraint_mode-anatomical-description = Ontkoppelt enkel-yaw (±25°) van inversie/eversie, koppelt kniedraaiing aan flexie, scheidt zijwaartse elleboogbuiging van onderarmrotatie en beperkt voeten opnieuw na IK.
+settings-general-fk_settings-constraint_mode-anatomical-description = Ontkoppelt enkel-yaw van inversie/eversie, koppelt kniedraaiing aan flexie, scheidt zijwaartse elleboogbuiging van onderarmrotatie en beperkt voeten opnieuw na IK.
 settings-general-fk_settings-constraint_mode-classic = Klassiek
 settings-general-fk_settings-constraint_mode-classic-description = Komt overeen met upstream SlimeVR-beperkingskegels (55° enkelkegel, 65° kniekegel, geen herbeperking van de enkel na IK).
 

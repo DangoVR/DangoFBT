@@ -351,6 +351,7 @@ export function SettingSelect<K extends SettingKey<string>>(props: {
   defaultValue?: SettingValues[K];
   items: readonly { value: SettingValues[K]; title: string }[];
   disabled?: boolean;
+  selectClass?: string;
 }) {
   const isDisabled = () => props.disabled || props.form.disabled(props.name);
   const modified = () => props.defaultValue !== undefined && props.form.value(props.name) !== undefined
@@ -369,7 +370,7 @@ export function SettingSelect<K extends SettingKey<string>>(props: {
         />
       ) : undefined}
     >
-      <Select class="w-48" accessibilityLabel={props.label} accessibilityDescribedBy={descriptionRef()} value={props.form.value(props.name) ?? null} items={[...props.items]}
+      <Select class={props.selectClass ?? "w-48"} accessibilityLabel={props.label} accessibilityDescribedBy={descriptionRef()} value={props.form.value(props.name) ?? null} items={[...props.items]}
         placeholder={props.form.unavailableLabel()} disabled={isDisabled()}
         onChange={({ value }) => {
           const selected = props.items.find((item) => item.value === value);

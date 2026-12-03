@@ -37,11 +37,13 @@ test("first launch opens Setup Wizard until a skip is confirmed, then reopens Ho
   const first = await launch();
   await first.waitFor("id:onboarding-start");
   await first.press("id:onboarding-language");
-  await first.waitFor(languageOption);
+  await first.waitFor("id:onboarding-language-search");
   await first.keyboard.press("escape");
-  await first.waitUntil(() => !first.shows(languageOption));
+  await first.waitUntil(() => !first.shows("id:onboarding-language-search"));
   expect(first.dialogs()).toHaveLength(0);
   await first.press("id:onboarding-language");
+  await first.type("id:onboarding-language-search", nextLocale === "de" ? "Deut" : "Engl");
+  await first.waitFor(languageOption);
   await first.press(languageOption);
   await first.waitFor(translatedWelcome);
   await first.press("id:onboarding-start");
@@ -85,6 +87,8 @@ test("first launch opens Setup Wizard until a skip is confirmed, then reopens Ho
   await configured.setViewport(720, 800);
   await configured.press("id:nav-/settings");
   await configured.press("id:settings-section-select");
+  await configured.scroll(message("settings-sidebar-resets"), 600);
+  await configured.waitFor(message("navbar-onboarding"));
   await configured.press(message("navbar-onboarding"));
   await configured.waitFor("id:onboarding-start");
   await configured.quitRequest();

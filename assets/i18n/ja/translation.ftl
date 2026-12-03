@@ -1359,7 +1359,7 @@ settings-general-step_mounting_algorithm-classic-description = SlimeVR と同等
 settings-general-fk_settings-constraint_mode = 関節制約プロファイル
 settings-general-fk_settings-constraint_mode-description = A/B 比較用に、軸分離型の解剖学的制限とSlimeVR の制約コーンのどちらかを選択します。
 settings-general-fk_settings-constraint_mode-anatomical = 改良版（解剖学的制限）
-settings-general-fk_settings-constraint_mode-anatomical-description = 足首のヨー（±25°）と内反・外反を分離し、膝のねじれを屈曲角に連動させ、肘の側屈と前腕の回旋を分離した上で、IK 後に足首を再制約します。
+settings-general-fk_settings-constraint_mode-anatomical-description = 足首のヨーと内反・外反を分離し、膝のねじれを屈曲角に連動させ、肘の側屈と前腕の回旋を分離した上で、IK 後に足首を再制約します。
 settings-general-fk_settings-constraint_mode-classic = クラシック
 settings-general-fk_settings-constraint_mode-classic-description = SlimeVR の制約コーンと同等（足首 55° コーン、膝 65° コーン、IK 後の足首再制約なし）。
 

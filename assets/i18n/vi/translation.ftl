@@ -1382,7 +1382,7 @@ settings-general-step_mounting_algorithm-classic-description = Giống SlimeVR g
 settings-general-fk_settings-constraint_mode = Cấu hình giới hạn khớp
 settings-general-fk_settings-constraint_mode-description = Chọn giữa giới hạn giải phẫu tách trục và hình nón giới hạn của SlimeVR gốc để so sánh A/B.
 settings-general-fk_settings-constraint_mode-anatomical = Cải tiến (Giải phẫu)
-settings-general-fk_settings-constraint_mode-anatomical-description = Tách xoay ngang cổ chân (±25°) khỏi lật trong/ngoài, liên kết độ vặn gối với độ gập gối, tách gập ngang khuỷu tay khỏi xoay cẳng tay và giới hạn lại bàn chân sau IK.
+settings-general-fk_settings-constraint_mode-anatomical-description = Tách xoay ngang cổ chân khỏi lật trong/ngoài, liên kết độ vặn gối với độ gập gối, tách gập ngang khuỷu tay khỏi xoay cẳng tay và giới hạn lại bàn chân sau IK.
 settings-general-fk_settings-constraint_mode-classic = Cổ điển
 settings-general-fk_settings-constraint_mode-classic-description = Giống hình nón giới hạn của SlimeVR gốc (nón cổ chân 55°, nón đầu gối 65°, không giới hạn lại cổ chân sau IK).
 

@@ -1408,7 +1408,7 @@ settings-general-step_mounting_algorithm-classic-description = Entspricht SlimeV
 settings-general-fk_settings-constraint_mode = Profil für Gelenkbeschränkungen
 settings-general-fk_settings-constraint_mode-description = Wählen Sie für einen A/B-Vergleich zwischen entkoppelten anatomischen Grenzen und den SlimeVR-Beschränkungskegeln.
 settings-general-fk_settings-constraint_mode-anatomical = Verbessert (Anatomisch)
-settings-general-fk_settings-constraint_mode-anatomical-description = Entkoppelt die Knöcheldrehung (±25°) von Inversion/Eversion, koppelt die Kniedrehung an die Beugung, trennt das seitliche Einknicken des Ellbogens von der Unterarmrotation und begrenzt die Füße nach der IK erneut.
+settings-general-fk_settings-constraint_mode-anatomical-description = Entkoppelt die Knöcheldrehung von Inversion/Eversion, koppelt die Kniedrehung an die Beugung, trennt das seitliche Einknicken des Ellbogens von der Unterarmrotation und begrenzt die Füße nach der IK erneut.
 settings-general-fk_settings-constraint_mode-classic = Klassisch
 settings-general-fk_settings-constraint_mode-classic-description = Entspricht den SlimeVR-Beschränkungskegeln (55°-Knöchelkegel, 65°-Kniekegel, keine erneute Knöchelbeschränkung nach der IK).
 

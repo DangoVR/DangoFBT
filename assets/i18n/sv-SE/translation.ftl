@@ -1408,7 +1408,7 @@ settings-general-step_mounting_algorithm-classic-description = Motsvarar uppstr�
 settings-general-fk_settings-constraint_mode = Profil för ledbegränsningar
 settings-general-fk_settings-constraint_mode-description = Välj mellan frikopplade anatomiska gränser och begränsningskoner från uppströms SlimeVR för A/B-jämförelse.
 settings-general-fk_settings-constraint_mode-anatomical = Förbättrad (anatomisk)
-settings-general-fk_settings-constraint_mode-anatomical-description = Frikopplar fotledens girning (±25°) från inversion/eversion, kopplar knävridning till böjning, separerar armbågens sidoböjning från underarmsrotation och begränsar fötterna på nytt efter IK.
+settings-general-fk_settings-constraint_mode-anatomical-description = Frikopplar fotledens girning från inversion/eversion, kopplar knävridning till böjning, separerar armbågens sidoböjning från underarmsrotation och begränsar fötterna på nytt efter IK.
 settings-general-fk_settings-constraint_mode-classic = Klassisk
 settings-general-fk_settings-constraint_mode-classic-description = Motsvarar begränsningskonerna i uppströms SlimeVR (55° fotledskon, 65° knäkon, ingen ny fotledsbegränsning efter IK).
 

@@ -1411,7 +1411,7 @@ settings-general-step_mounting_algorithm-classic-description = Equivalente ao Sl
 settings-general-fk_settings-constraint_mode = Perfil de restrição articular
 settings-general-fk_settings-constraint_mode-description = Escolha entre limites anatômicos desacoplados e os cones de restrição do SlimeVR para comparação A/B.
 settings-general-fk_settings-constraint_mode-anatomical = Aprimorado (Anatômico)
-settings-general-fk_settings-constraint_mode-anatomical-description = Desacopla a guinada do tornozelo (±25°) da inversão/eversão, acopla a torção do joelho à flexão, separa a flexão lateral do cotovelo da rotação do antebraço e reaplica restrições aos pés após o IK.
+settings-general-fk_settings-constraint_mode-anatomical-description = Desacopla a guinada do tornozelo da inversão/eversão, acopla a torção do joelho à flexão, separa a flexão lateral do cotovelo da rotação do antebraço e reaplica restrições aos pés após o IK.
 settings-general-fk_settings-constraint_mode-classic = Clássico
 settings-general-fk_settings-constraint_mode-classic-description = Equivalente aos cones de restrição do SlimeVR (cone de tornozelo de 55°, cone de joelho de 65°, sem restrição de tornozelo pós-IK).
 
