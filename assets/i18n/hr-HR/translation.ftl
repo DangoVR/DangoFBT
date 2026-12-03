@@ -2373,3 +2373,15 @@ settings-interface-behavior-start_with_steamvr = Pokreni uz SteamVR
 settings-interface-behavior-start_with_steamvr-description = Registrira { -app-name } kao SteamVR overlay aplikaciju pri pokretanju tako da se automatski pokreće kad se SteamVR pokrene.
 settings-interface-behavior-close_with_steamvr = Zatvori uz SteamVR
 settings-interface-behavior-close_with_steamvr-description = Automatski zatvara { -app-name } nakon što se SteamVR zatvori tijekom sesije.
+
+## Windows installer
+installer-group-steamvr = Integracija sa SteamVR-om:
+installer-group-system = Integracija sa sustavom (neobavezno – traži administratorske ovlasti samo ako je odabrano):
+installer-task-steamvr_keep = Zadrži postojeći SteamVR upravljački program nepromijenjenim (sigurno dok je VR pokrenut)
+installer-task-steamvr_install = Instaliraj / ažuriraj i omogući upravljački program { -bundled-driver-name } (onemogućuje upravljački program SlimeVR ako postoji)
+installer-task-steamvr_remove = Odjavi / ukloni upravljački program { -bundled-driver-name } iz SteamVR-a
+installer-task-steamvr_official = Vrati na upravljački program SlimeVR (omogući SlimeVR, onemogući { -bundled-driver-name })
+installer-task-firewall = Dodaj / ažuriraj iznimke Windows vatrozida (UDP 6969/35903/8266, TCP 21110, aplikacija)
+installer-task-esp_ch340 = Instaliraj ESP USB upravljački program: CH340 / CH341 (NodeMCU v3 / Wemos / SlimeVR)
+installer-task-esp_cp210x = Instaliraj ESP USB upravljački program: CP210x (NodeMCU v2 / Silicon Labs UART)
+installer-task-esp_ch343 = Instaliraj ESP USB upravljački program: CH343 / CH9102x (ESP32-C3/S3 / novije ploče)

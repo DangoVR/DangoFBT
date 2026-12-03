@@ -614,6 +614,90 @@ def parse_locale_select_keys() -> set[str]:
     }
 
 
+def validate_isl_dir(isl_dir: Path = REPO_ROOT / "packaging" / "windows" / "languages") -> list[str]:
+    """Validates UTF-8 BOM, required sections/options, and placeholder parity for bundled .isl files."""
+    if not isl_dir.is_dir():
+        return []
+    files = sorted(isl_dir.glob("*.isl"))
+    if not files:
+        return []
+
+    errors: list[str] = []
+    parsed_files: dict[str, dict[str, dict[str, str]]] = {}
+
+    for path in files:
+        raw = path.read_bytes()
+        if not raw.startswith(b"\xef\xbb\xbf"):
+            errors.append(f"{path.name}: missing required UTF-8 BOM")
+            continue
+        try:
+            text = raw.decode("utf-8-sig")
+        except UnicodeDecodeError as exc:
+            errors.append(f"{path.name}: invalid UTF-8 ({exc})")
+            continue
+
+        sections: dict[str, dict[str, str]] = {}
+        current: str | None = None
+        for lineno, line in enumerate(text.splitlines(), 1):
+            s = line.strip()
+            if not s or s.startswith(";"):
+                continue
+            if s.startswith("[") and s.endswith("]"):
+                current = s[1:-1]
+                sections.setdefault(current, {})
+            elif current is not None and "=" in line:
+                k, v = line.split("=", 1)
+                sections[current][k] = v
+                for m in re.finditer(r"%(.)", v):
+                    if m.group(1) not in "123456789n%":
+                        errors.append(f"{path.name}:{lineno} [{k}]: invalid Inno Setup escape %{m.group(1)}")
+            else:
+                errors.append(f"{path.name}:{lineno}: unexpected line outside section: {s!r}")
+
+        for req_sec in ("LangOptions", "Messages", "CustomMessages"):
+            if req_sec not in sections:
+                errors.append(f"{path.name}: missing [{req_sec}] section")
+
+        lang_opts = sections.get("LangOptions", {})
+        if not lang_opts.get("LanguageName", "").strip():
+            errors.append(f"{path.name}: missing LanguageName in [LangOptions]")
+        if not lang_opts.get("LanguageID", "").strip():
+            errors.append(f"{path.name}: missing LanguageID in [LangOptions]")
+        if lang_opts.get("LanguageCodePage") != "0":
+            errors.append(f"{path.name}: LanguageCodePage must be 0 for UTF-8 BOM .isl")
+
+        parsed_files[path.name] = sections
+
+    if len(parsed_files) >= 2:
+        ref_name = sorted(parsed_files)[0]
+        ref = parsed_files[ref_name]
+        for sec in ("Messages", "CustomMessages"):
+            ref_sec = ref.get(sec, {})
+            for fname, sec_map in sorted(parsed_files.items()):
+                if fname == ref_name:
+                    continue
+                cur_sec = sec_map.get(sec, {})
+                missing = sorted(set(ref_sec) - set(cur_sec))
+                extra = sorted(set(cur_sec) - set(ref_sec))
+                if missing:
+                    errors.append(f"{fname}: missing [{sec}] keys vs {ref_name}: {missing[:5]}")
+                if extra:
+                    errors.append(f"{fname}: extra [{sec}] keys vs {ref_name}: {extra[:5]}")
+                for k, rv in ref_sec.items():
+                    if k not in cur_sec:
+                        continue
+                    cv = cur_sec[k]
+                    if bool(rv.strip()) != bool(cv.strip()):
+                        errors.append(f"{fname} [{k}]: empty mismatch vs {ref_name}")
+                        continue
+                    if Counter(re.findall(r"%[1-9]", rv)) != Counter(re.findall(r"%[1-9]", cv)):
+                        errors.append(f"{fname} [{k}]: placeholder mismatch vs {ref_name}")
+                    if ("%n" in rv) != ("%n" in cv):
+                        errors.append(f"{fname} [{k}]: %n line-break marker mismatch vs {ref_name}")
+
+    return errors
+
+
 def list_locale_dirs(i18n_dir: Path = I18N_DIR) -> list[str]:
     return sorted(d.name for d in i18n_dir.iterdir() if d.is_dir() and (d / CATALOG_NAME).is_file())
 
@@ -665,6 +749,9 @@ def check_all(
         only_disk = sorted(set(disk_locales) - ui_locales)
         only_ui = sorted(ui_locales - set(disk_locales))
         global_errors.append(f"LocaleSelect mismatch: only_on_disk={only_disk}, only_in_ui={only_ui}")
+
+    # 5. Bundled Inno Setup .isl language catalogs
+    global_errors.extend(validate_isl_dir())
 
     target_locales = locales_filter if locales_filter else disk_locales
     locale_reports: dict[str, dict[str, Any]] = {}

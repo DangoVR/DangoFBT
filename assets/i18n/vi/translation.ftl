@@ -2295,3 +2295,15 @@ settings-interface-behavior-start_with_steamvr = Khởi động cùng SteamVR
 settings-interface-behavior-start_with_steamvr-description = Đăng ký { -app-name } làm ứng dụng lớp phủ khởi động của SteamVR để tự động mở khi SteamVR khởi động.
 settings-interface-behavior-close_with_steamvr = Đóng cùng SteamVR
 settings-interface-behavior-close_with_steamvr-description = Tự động thoát { -app-name } sau khi SteamVR đóng trong phiên làm việc.
+
+## Windows installer
+installer-group-steamvr = Tích hợp SteamVR:
+installer-group-system = Tích hợp hệ thống (Tùy chọn - chỉ yêu cầu quyền Quản trị viên nếu được chọn):
+installer-task-steamvr_keep = Giữ nguyên trình điều khiển SteamVR hiện có (an toàn khi VR đang chạy)
+installer-task-steamvr_install = Cài đặt / cập nhật và bật trình điều khiển { -bundled-driver-name } (vô hiệu hóa trình điều khiển SlimeVR nếu có)
+installer-task-steamvr_remove = Hủy đăng ký / gỡ bỏ trình điều khiển { -bundled-driver-name } khỏi SteamVR
+installer-task-steamvr_official = Chuyển lại về trình điều khiển SlimeVR (bật trình điều khiển SlimeVR, vô hiệu hóa { -bundled-driver-name })
+installer-task-firewall = Thêm / cập nhật ngoại lệ Tường lửa Windows (UDP 6969/35903/8266, TCP 21110, ứng dụng)
+installer-task-esp_ch340 = Cài đặt trình điều khiển USB ESP: CH340 / CH341 (NodeMCU v3 / Wemos / SlimeVR)
+installer-task-esp_cp210x = Cài đặt trình điều khiển USB ESP: CP210x (NodeMCU v2 / Silicon Labs UART)
+installer-task-esp_ch343 = Cài đặt trình điều khiển USB ESP: CH343 / CH9102x (ESP32-C3/S3 / các bo mạch mới hơn)

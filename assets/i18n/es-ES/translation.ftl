@@ -2355,3 +2355,15 @@ settings-interface-behavior-start_with_steamvr = Iniciar con SteamVR
 settings-interface-behavior-start_with_steamvr-description = Registra { -app-name } como una aplicación de superposición de inicio de SteamVR para que se abra automáticamente al iniciar SteamVR.
 settings-interface-behavior-close_with_steamvr = Cerrar con SteamVR
 settings-interface-behavior-close_with_steamvr-description = Cierra automáticamente { -app-name } cuando se cierre SteamVR durante una sesión.
+
+## Windows installer
+installer-group-steamvr = Integración con SteamVR:
+installer-group-system = Integración con el sistema (opcional; solo solicita permisos de administrador si se selecciona):
+installer-task-steamvr_keep = Mantener sin cambios el controlador de SteamVR actual (seguro mientras VR está en ejecución)
+installer-task-steamvr_install = Instalar / actualizar y habilitar el controlador { -bundled-driver-name } (deshabilita el controlador de SlimeVR si está presente)
+installer-task-steamvr_remove = Anular el registro / eliminar el controlador { -bundled-driver-name } de SteamVR
+installer-task-steamvr_official = Habilitar el controlador de SlimeVR y deshabilitar { -bundled-driver-name }
+installer-task-firewall = Añadir / actualizar excepciones del Firewall de Windows (UDP 6969/35903/8266, TCP 21110, aplicación)
+installer-task-esp_ch340 = Instalar controlador USB ESP: CH340 / CH341 (NodeMCU v3 / Wemos / SlimeVR)
+installer-task-esp_cp210x = Instalar controlador USB ESP: CP210x (NodeMCU v2 / UART de Silicon Labs)
+installer-task-esp_ch343 = Instalar controlador USB ESP: CH343 / CH9102x (ESP32-C3/S3 / placas más recientes)

@@ -2405,3 +2405,15 @@ settings-interface-behavior-start_with_steamvr = Spustit se SteamVR
 settings-interface-behavior-start_with_steamvr-description = Zaregistruje { -app-name } jako překryvnou aplikaci při spuštění SteamVR, takže se spustí automaticky při startu SteamVR.
 settings-interface-behavior-close_with_steamvr = Zavřít se SteamVR
 settings-interface-behavior-close_with_steamvr-description = Automaticky ukončit aplikaci { -app-name } poté, co se během relace zavře SteamVR.
+
+## Windows installer
+installer-group-steamvr = Integrace SteamVR:
+installer-group-system = Systémová integrace (volitelné – vyžádá oprávnění správce pouze při výběru):
+installer-task-steamvr_keep = Ponechat stávající ovladač SteamVR beze změny (bezpečné při spuštěném VR)
+installer-task-steamvr_install = Nainstalovat / aktualizovat a povolit ovladač { -bundled-driver-name } (zakáže ovladač SlimeVR, pokud je přítomen)
+installer-task-steamvr_remove = Zrušit registraci / odebrat ovladač { -bundled-driver-name } ze SteamVR
+installer-task-steamvr_official = Přepnout zpět na ovladač SlimeVR (povolit SlimeVR, zakázat { -bundled-driver-name })
+installer-task-firewall = Přidat / aktualizovat výjimky brány Windows Firewall (UDP 6969/35903/8266, TCP 21110, aplikace)
+installer-task-esp_ch340 = Nainstalovat ESP USB ovladač: CH340 / CH341 (NodeMCU v3 / Wemos / SlimeVR)
+installer-task-esp_cp210x = Nainstalovat ESP USB ovladač: CP210x (NodeMCU v2 / Silicon Labs UART)
+installer-task-esp_ch343 = Nainstalovat ESP USB ovladač: CH343 / CH9102x (ESP32-C3/S3 / novější desky)

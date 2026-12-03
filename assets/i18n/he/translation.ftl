@@ -2346,3 +2346,15 @@ settings-interface-behavior-start_with_steamvr = הפעלה עם SteamVR
 settings-interface-behavior-start_with_steamvr-description = רשום את { -app-name } כיישום שכבת-על להפעלה עם SteamVR כך שיופעל אוטומטית בעת הפעלת SteamVR.
 settings-interface-behavior-close_with_steamvr = סגירה עם SteamVR
 settings-interface-behavior-close_with_steamvr-description = צא אוטומטית מ-{ -app-name } לאחר ש-SteamVR נסגר במהלך הפעלה.
+
+## Windows installer
+installer-group-steamvr = שילוב SteamVR:
+installer-group-system = שילוב במערכת (אופציונלי - מבקש הרשאות מנהל רק אם מסומן):
+installer-task-steamvr_keep = השאר את מנהל ההתקן הקיים של SteamVR ללא שינוי (בטוח בזמן ש-VR פועל)
+installer-task-steamvr_install = התקן / עדכן והפעל את מנהל ההתקן { -bundled-driver-name } (משבית את מנהל ההתקן של SlimeVR אם קיים)
+installer-task-steamvr_remove = בטל רישום / הסר את מנהל ההתקן { -bundled-driver-name } מ-SteamVR
+installer-task-steamvr_official = חזור למנהל ההתקן של SlimeVR (הפעל את SlimeVR, השבת את { -bundled-driver-name })
+installer-task-firewall = הוסף / עדכן חריגים בחומת האש של Windows (UDP 6969/35903/8266, TCP 21110, יישום)
+installer-task-esp_ch340 = התקן מנהל התקן ESP USB: CH340 / CH341 (NodeMCU v3 / Wemos / SlimeVR)
+installer-task-esp_cp210x = התקן מנהל התקן ESP USB: CP210x (NodeMCU v2 / Silicon Labs UART)
+installer-task-esp_ch343 = התקן מנהל התקן ESP USB: CH343 / CH9102x (ESP32-C3/S3 / לוחות חדשים יותר)

@@ -131,6 +131,28 @@ plural = { $amount ->
         reparsed, _ = i18n_tool.parse_ftl_text(serialized)
         self.assertEqual(reparsed, en_parsed)
 
+    def test_validate_isl_dir_checks_bom_and_placeholders(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            isl_dir = Path(tmp)
+            good = (
+                "[LangOptions]\r\n"
+                "LanguageName=LangA\r\n"
+                "LanguageID=$0409\r\n"
+                "LanguageCodePage=0\r\n"
+                "[Messages]\r\n"
+                "Hello=Install %1%nContinue?\r\n"
+                "[CustomMessages]\r\n"
+                "Launch=Run %1\r\n"
+            )
+            (isl_dir / "A.isl").write_bytes(good.encode("utf-8-sig"))
+            (isl_dir / "B.isl").write_bytes(good.replace("Install %1%nContinue?", "Install%nContinue?").encode("utf-8"))
+            errs = i18n_tool.validate_isl_dir(isl_dir)
+            self.assertTrue(any("missing required UTF-8 BOM" in e for e in errs))
+
+            (isl_dir / "B.isl").write_bytes(good.replace("Install %1%nContinue?", "Install%nContinue?").encode("utf-8-sig"))
+            errs2 = i18n_tool.validate_isl_dir(isl_dir)
+            self.assertTrue(any("placeholder mismatch" in e for e in errs2))
+
 
 if __name__ == "__main__":
     unittest.main()

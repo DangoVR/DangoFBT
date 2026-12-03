@@ -2347,3 +2347,15 @@ settings-interface-behavior-start_with_steamvr = Käynnistä SteamVR:n kanssa
 settings-interface-behavior-start_with_steamvr-description = Rekisteröi { -app-name } SteamVR:n käynnistyksen yhteydessä avattavaksi peittokuvasovellukseksi, jotta se käynnistyy automaattisesti SteamVR:n käynnistyessä.
 settings-interface-behavior-close_with_steamvr = Sulje SteamVR:n kanssa
 settings-interface-behavior-close_with_steamvr-description = Lopeta { -app-name } automaattisesti, kun SteamVR sulkeutuu istunnon aikana.
+
+## Windows installer
+installer-group-steamvr = SteamVR-integraatio:
+installer-group-system = Järjestelmäintegraatio (valinnainen – pyytää järjestelmänvalvojan oikeuksia vain, jos valittu):
+installer-task-steamvr_keep = Pidä nykyinen SteamVR-ajuri ennallaan (turvallista VR:n ollessa käynnissä)
+installer-task-steamvr_install = Asenna / päivitä ja ota käyttöön { -bundled-driver-name }-ajuri (poistaa SlimeVR-ajurin käytöstä, jos asennettuna)
+installer-task-steamvr_remove = Poista { -bundled-driver-name }-ajurin rekisteröinti / poista ajuri SteamVR:stä
+installer-task-steamvr_official = Ota SlimeVR-ajuri käyttöön ja poista { -bundled-driver-name } käytöstä
+installer-task-firewall = Lisää / päivitä Windowsin palomuuripoikkeukset (UDP 6969/35903/8266, TCP 21110, sovellus)
+installer-task-esp_ch340 = Asenna ESP USB -ajuri: CH340 / CH341 (NodeMCU v3 / Wemos / SlimeVR)
+installer-task-esp_cp210x = Asenna ESP USB -ajuri: CP210x (NodeMCU v2 / Silicon Labs UART)
+installer-task-esp_ch343 = Asenna ESP USB -ajuri: CH343 / CH9102x (ESP32-C3/S3 / uudemmat kehityslevyt)

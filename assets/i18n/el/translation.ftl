@@ -2362,3 +2362,15 @@ settings-interface-behavior-start_with_steamvr = Εκκίνηση με το Stea
 settings-interface-behavior-start_with_steamvr-description = Καταχωρίστε το { -app-name } ως εφαρμογή επικάλυψης εκκίνησης του SteamVR ώστε να εκκινείται αυτόματα κατά την έναρξη του SteamVR.
 settings-interface-behavior-close_with_steamvr = Κλείσιμο με το SteamVR
 settings-interface-behavior-close_with_steamvr-description = Αυτόματη έξοδος από το { -app-name } μετά το κλείσιμο του SteamVR κατά τη διάρκεια μιας συνεδρίας.
+
+## Windows installer
+installer-group-steamvr = Ενσωμάτωση SteamVR:
+installer-group-system = Ενσωμάτωση συστήματος (Προαιρετικό - ζητά δικαιώματα διαχειριστή μόνο αν επιλεγεί):
+installer-task-steamvr_keep = Διατήρηση του υπάρχοντος προγράμματος οδήγησης SteamVR αμετάβλητου (ασφαλές κατά τη λειτουργία του VR)
+installer-task-steamvr_install = Εγκατάσταση / ενημέρωση και ενεργοποίηση του προγράμματος οδήγησης { -bundled-driver-name } (απενεργοποιεί το πρόγραμμα οδήγησης SlimeVR εάν υπάρχει)
+installer-task-steamvr_remove = Κατάργηση εγγραφής / αφαίρεση του προγράμματος οδήγησης { -bundled-driver-name } από το SteamVR
+installer-task-steamvr_official = Επιστροφή στο πρόγραμμα οδήγησης SlimeVR (ενεργοποίηση του SlimeVR, απενεργοποίηση του { -bundled-driver-name })
+installer-task-firewall = Προσθήκη / ενημέρωση εξαιρέσεων του Τείχους προστασίας των Windows (UDP 6969/35903/8266, TCP 21110, εφαρμογή)
+installer-task-esp_ch340 = Εγκατάσταση προγράμματος οδήγησης ESP USB: CH340 / CH341 (NodeMCU v3 / Wemos / SlimeVR)
+installer-task-esp_cp210x = Εγκατάσταση προγράμματος οδήγησης ESP USB: CP210x (NodeMCU v2 / Silicon Labs UART)
+installer-task-esp_ch343 = Εγκατάσταση προγράμματος οδήγησης ESP USB: CH343 / CH9102x (ESP32-C3/S3 / νεότερες πλακέτες)

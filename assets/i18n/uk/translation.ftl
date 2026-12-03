@@ -2407,3 +2407,15 @@ settings-interface-behavior-start_with_steamvr = Запускати зі SteamVR
 settings-interface-behavior-start_with_steamvr-description = Зареєструвати { -app-name } як оверлей автозапуску SteamVR, щоб він запускався автоматично разом зі SteamVR.
 settings-interface-behavior-close_with_steamvr = Закривати зі SteamVR
 settings-interface-behavior-close_with_steamvr-description = Автоматично завершувати роботу { -app-name } після закриття SteamVR протягом сеансу.
+
+## Windows installer
+installer-group-steamvr = Інтеграція зі SteamVR:
+installer-group-system = Системна інтеграція (необов’язково — права адміністратора запитуються лише якщо вибрано):
+installer-task-steamvr_keep = Залишити наявний драйвер SteamVR без змін (безпечно під час роботи VR)
+installer-task-steamvr_install = Встановити / оновити та ввімкнути драйвер { -bundled-driver-name } (вимикає драйвер SlimeVR, якщо він є)
+installer-task-steamvr_remove = Скасувати реєстрацію / видалити драйвер { -bundled-driver-name } зі SteamVR
+installer-task-steamvr_official = Повернутися до драйвера SlimeVR (увімкнути SlimeVR, вимкнути { -bundled-driver-name })
+installer-task-firewall = Додати / оновити винятки брандмауера Windows (UDP 6969/35903/8266, TCP 21110, застосунок)
+installer-task-esp_ch340 = Встановити USB-драйвер ESP: CH340 / CH341 (NodeMCU v3 / Wemos / SlimeVR)
+installer-task-esp_cp210x = Встановити USB-драйвер ESP: CP210x (NodeMCU v2 / Silicon Labs UART)
+installer-task-esp_ch343 = Встановити USB-драйвер ESP: CH343 / CH9102x (ESP32-C3/S3 / новіші плати)

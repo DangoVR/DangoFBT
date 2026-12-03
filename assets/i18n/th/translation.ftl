@@ -2276,3 +2276,15 @@ settings-interface-behavior-start_with_steamvr = เริ่มทำงาน�
 settings-interface-behavior-start_with_steamvr-description = ลงทะเบียน { -app-name } เป็นแอปโอเวอร์เลย์เริ่มต้นของ SteamVR เพื่อให้เปิดทำงานโดยอัตโนมัติเมื่อ SteamVR เริ่มทำงาน
 settings-interface-behavior-close_with_steamvr = ปิดพร้อม SteamVR
 settings-interface-behavior-close_with_steamvr-description = ออกจาก { -app-name } โดยอัตโนมัติหลังจาก SteamVR ปิดลงระหว่างการใช้งาน
+
+## Windows installer
+installer-group-steamvr = การผสานรวมกับ SteamVR:
+installer-group-system = การผสานรวมกับระบบ (ไม่บังคับ - ขอสิทธิ์ผู้ดูแลระบบเฉพาะเมื่อเลือกเท่านั้น):
+installer-task-steamvr_keep = คงไดรเวอร์ SteamVR ที่มีอยู่ไว้ตามเดิม (ปลอดภัยขณะ VR กำลังทำงาน)
+installer-task-steamvr_install = ติดตั้ง / อัปเดตและเปิดใช้งานไดรเวอร์ { -bundled-driver-name } (ปิดใช้งานไดรเวอร์ SlimeVR หากมีอยู่)
+installer-task-steamvr_remove = ยกเลิกการลงทะเบียน / ลบไดรเวอร์ { -bundled-driver-name } ออกจาก SteamVR
+installer-task-steamvr_official = สลับกลับไปใช้ไดรเวอร์ SlimeVR (เปิดใช้งานไดรเวอร์ SlimeVR, ปิดใช้งาน { -bundled-driver-name })
+installer-task-firewall = เพิ่ม / อัปเดตข้อยกเว้น Windows Firewall (UDP 6969/35903/8266, TCP 21110, แอปพลิเคชัน)
+installer-task-esp_ch340 = ติดตั้งไดรเวอร์ ESP USB: CH340 / CH341 (NodeMCU v3 / Wemos / SlimeVR)
+installer-task-esp_cp210x = ติดตั้งไดรเวอร์ ESP USB: CP210x (NodeMCU v2 / Silicon Labs UART)
+installer-task-esp_ch343 = ติดตั้งไดรเวอร์ ESP USB: CH343 / CH9102x (ESP32-C3/S3 / บอร์ดรุ่นใหม่)

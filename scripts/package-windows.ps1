@@ -66,6 +66,24 @@ if ([string]::IsNullOrWhiteSpace($appName)) {
     throw "Missing 'name' in nsh.json"
 }
 
+$repoRoot = (Get-Location).Path
+$bundledDriverId = "slimevr_rust"
+$steamvrStatusRs = Join-Path $repoRoot "crates\slimevr-host\src\steamvr_status.rs"
+if (Test-Path -LiteralPath $steamvrStatusRs -PathType Leaf) {
+    $statusText = Get-Content -LiteralPath $steamvrStatusRs -Raw
+    if ($statusText -match 'pub const BUNDLED_DRIVER_ID:\s*&str\s*=\s*"([^"]+)"') {
+        $bundledDriverId = $Matches[1]
+    }
+}
+$bindingsProviderName = "slimevr-bindings-provider"
+$brandRs = Join-Path $repoRoot "crates\slimevr-host\src\brand.rs"
+if (Test-Path -LiteralPath $brandRs -PathType Leaf) {
+    $brandText = Get-Content -LiteralPath $brandRs -Raw
+    if ($brandText -match 'pub const BINDINGS_PROVIDER_NAME:\s*&str\s*=\s*"([^"]+)"') {
+        $bindingsProviderName = $Matches[1]
+    }
+}
+
 $appDir = Join-Path $OutDir $appName
 if (-not (Test-Path -LiteralPath $appDir -PathType Container)) {
     throw "Missing staged Windows app directory: $appDir"
@@ -127,6 +145,84 @@ if (Test-Path -LiteralPath $zipPath) {
 }
 Compress-Archive -Path $appDir -DestinationPath $zipPath -Force
 
+function Read-InstallerFtlMessages {
+    param(
+        [Parameter(Mandatory = $true)][string]$Locale,
+        [Parameter(Mandatory = $true)][string]$RepoRoot,
+        [Parameter(Mandatory = $true)][string]$AppName,
+        [Parameter(Mandatory = $true)][string]$BundledDriverId,
+        [Parameter(Mandatory = $true)][string]$BindingsProviderName
+    )
+    $ftlPath = Join-Path $RepoRoot "assets\i18n\$Locale\translation.ftl"
+    $values = @{}
+    if (-not (Test-Path -LiteralPath $ftlPath -PathType Leaf)) {
+        return $values
+    }
+    $currentKey = $null
+    $currentParts = [System.Collections.Generic.List[string]]::new()
+    foreach ($rawLine in [System.IO.File]::ReadAllLines($ftlPath, [System.Text.UTF8Encoding]::new($false))) {
+        $line = $rawLine.TrimStart([char]0xFEFF)
+        $trimmed = $line.Trim()
+        if ([string]::IsNullOrEmpty($trimmed)) { continue }
+        $indented = $line.StartsWith(" ") -or $line.StartsWith("`t")
+        if ($trimmed.StartsWith("#")) {
+            if ($currentKey -and $currentParts.Count -gt 0) {
+                $values[$currentKey] = ($currentParts -join " ").Trim()
+            }
+            $currentKey = $null
+            $currentParts.Clear()
+        } elseif ($indented -and $currentKey) {
+            $currentParts.Add($trimmed)
+        } else {
+            if ($currentKey -and $currentParts.Count -gt 0) {
+                $values[$currentKey] = ($currentParts -join " ").Trim()
+            }
+            $currentKey = $null
+            $currentParts.Clear()
+            if ($line -match '^([A-Za-z][A-Za-z0-9_-]*)\s*=\s*(.*)$') {
+                $k = $Matches[1]
+                if ($k.StartsWith("installer-")) {
+                    $currentKey = $k
+                    $v = $Matches[2].Trim()
+                    if ($v) { $currentParts.Add($v) }
+                }
+            }
+        }
+    }
+    if ($currentKey -and $currentParts.Count -gt 0) {
+        $values[$currentKey] = ($currentParts -join " ").Trim()
+    }
+    $resolved = @{}
+    foreach ($entry in $values.GetEnumerator()) {
+        $text = $entry.Value
+        $text = $text.Replace("{ -app-name }", $AppName)
+        $text = $text.Replace("{ -bundled-driver-name }", $BundledDriverId)
+        $text = $text.Replace("{ -bindings-provider-name }", $BindingsProviderName)
+        $text = $text.Replace("%", "%%")
+        $resolved[$entry.Key] = $text
+    }
+    return $resolved
+}
+
+$isccExe = $null
+$isccCmd = Get-Command ISCC.exe -ErrorAction SilentlyContinue
+if ($isccCmd) {
+    $isccExe = $isccCmd.Source
+} else {
+    foreach ($candidate in @(
+        (Join-Path $env:LOCALAPPDATA "Programs\Inno Setup 6\ISCC.exe"),
+        (Join-Path $env:USERPROFILE "AppData\Local\Programs\Inno Setup 6\ISCC.exe"),
+        (Join-Path ${env:ProgramFiles(x86)} "Inno Setup 6\ISCC.exe"),
+        (Join-Path $env:ProgramFiles "Inno Setup 6\ISCC.exe")
+    )) {
+        if ($candidate -and (Test-Path -LiteralPath $candidate -PathType Leaf)) {
+            $isccExe = $candidate
+            break
+        }
+    }
+}
+$innoRoot = if ($isccExe) { Split-Path -Parent $isccExe } else { $null }
+
 $issPath = Join-Path $OutDir "$appName.iss"
 if (Test-Path -LiteralPath $issPath -PathType Leaf) {
     $issContent = Get-Content -LiteralPath $issPath -Raw
@@ -135,8 +231,11 @@ if (Test-Path -LiteralPath $issPath -PathType Leaf) {
     if ($issContent -notmatch '(?m)^UsePreviousTasks=') {
         $issContent = $issContent -replace '(?m)^(PrivilegesRequired=lowest\r?\n)', "`$1UsePreviousTasks=no`r`n"
     }
+    if ($issContent -notmatch '(?m)^ShowLanguageDialog=') {
+        $issContent = $issContent -replace '(?m)^(WizardStyle=.*\r?\n)', "`$1ShowLanguageDialog=yes`r`nLanguageDetectionMethod=uilanguage`r`n"
+    }
     if ($issContent -notmatch '(?m)^CloseApplicationsFilter=') {
-        $issContent = $issContent -replace '(?m)^(CloseApplications=.*\r?\n)', "`$1CloseApplicationsFilter=$appName.exe,slimevr-bindings-provider.exe`r`n"
+        $issContent = $issContent -replace '(?m)^(CloseApplications=.*\r?\n)', "`$1CloseApplicationsFilter=$appName.exe,$bindingsProviderName.exe`r`n"
     }
 
     # Split [Files] so drivers\slimevr_rust\* is ONLY touched when steamvr_install is selected
@@ -148,17 +247,104 @@ if (Test-Path -LiteralPath $issPath -PathType Leaf) {
         )
     }
 
+    # Inject multilingual [Languages] and [CustomMessages] backed by .isl + assets/i18n/*/translation.ftl
+    if ($issContent -notmatch '(?m)^\[Languages\]') {
+        $installerLanguages = @(
+            @{ Inno = "en";    Ftl = "en";      CompilerIsl = "Default.isl";                 RepoIsl = $null },
+            @{ Inno = "zh_CN"; Ftl = "zh-Hans"; CompilerIsl = $null;                         RepoIsl = "packaging\windows\languages\ChineseSimplified.isl" },
+            @{ Inno = "zh_TW"; Ftl = "zh-Hant"; CompilerIsl = $null;                         RepoIsl = "packaging\windows\languages\ChineseTraditional.isl" },
+            @{ Inno = "ja";    Ftl = "ja";      CompilerIsl = "Languages\Japanese.isl";      RepoIsl = $null },
+            @{ Inno = "ko";    Ftl = "ko";      CompilerIsl = "Languages\Korean.isl";        RepoIsl = $null },
+            @{ Inno = "de";    Ftl = "de";      CompilerIsl = "Languages\German.isl";        RepoIsl = $null },
+            @{ Inno = "fr";    Ftl = "fr";      CompilerIsl = "Languages\French.isl";        RepoIsl = $null },
+            @{ Inno = "es";    Ftl = "es-ES";   CompilerIsl = "Languages\Spanish.isl";       RepoIsl = $null },
+            @{ Inno = "pt_BR"; Ftl = "pt-BR";   CompilerIsl = "Languages\BrazilianPortuguese.isl"; RepoIsl = $null },
+            @{ Inno = "ru";    Ftl = "ru";      CompilerIsl = "Languages\Russian.isl";       RepoIsl = $null },
+            @{ Inno = "it";    Ftl = "it";      CompilerIsl = "Languages\Italian.isl";       RepoIsl = $null },
+            @{ Inno = "nl";    Ftl = "nl";      CompilerIsl = "Languages\Dutch.isl";         RepoIsl = $null },
+            @{ Inno = "pl";    Ftl = "pl";      CompilerIsl = "Languages\Polish.isl";        RepoIsl = $null },
+            @{ Inno = "cs";    Ftl = "cs";      CompilerIsl = "Languages\Czech.isl";         RepoIsl = $null },
+            @{ Inno = "uk";    Ftl = "uk";      CompilerIsl = "Languages\Ukrainian.isl";     RepoIsl = $null },
+            @{ Inno = "tr";    Ftl = "tr";      CompilerIsl = "Languages\Turkish.isl";       RepoIsl = $null },
+            @{ Inno = "vi";    Ftl = "vi";      CompilerIsl = $null;                         RepoIsl = "packaging\windows\languages\Vietnamese.isl" },
+            @{ Inno = "th";    Ftl = "th";      CompilerIsl = "Languages\Thai.isl";          RepoIsl = $null },
+            @{ Inno = "ar";    Ftl = "ar";      CompilerIsl = "Languages\Arabic.isl";        RepoIsl = $null },
+            @{ Inno = "he";    Ftl = "he";      CompilerIsl = "Languages\Hebrew.isl";        RepoIsl = $null },
+            @{ Inno = "sv";    Ftl = "sv-SE";   CompilerIsl = "Languages\Swedish.isl";       RepoIsl = $null },
+            @{ Inno = "nb";    Ftl = "nb-NO";   CompilerIsl = "Languages\Norwegian.isl";     RepoIsl = $null },
+            @{ Inno = "da";    Ftl = "da";      CompilerIsl = "Languages\Danish.isl";        RepoIsl = $null },
+            @{ Inno = "fi";    Ftl = "fi";      CompilerIsl = "Languages\Finnish.isl";       RepoIsl = $null },
+            @{ Inno = "et";    Ftl = "et";      CompilerIsl = $null;                         RepoIsl = "packaging\windows\languages\Estonian.isl" },
+            @{ Inno = "lt";    Ftl = "lt";      CompilerIsl = $null;                         RepoIsl = "packaging\windows\languages\Lithuanian.isl" },
+            @{ Inno = "el";    Ftl = "el";      CompilerIsl = $null;                         RepoIsl = "packaging\windows\languages\Greek.isl" },
+            @{ Inno = "hr";    Ftl = "hr-HR";   CompilerIsl = $null;                         RepoIsl = "packaging\windows\languages\Croatian.isl" }
+        )
+        $taskMessageMap = @(
+            @{ Cm = "TaskGroupSteamVr";      Ftl = "installer-group-steamvr" },
+            @{ Cm = "TaskGroupSystem";       Ftl = "installer-group-system" },
+            @{ Cm = "TaskSteamVrKeep";       Ftl = "installer-task-steamvr_keep" },
+            @{ Cm = "TaskSteamVrInstall";    Ftl = "installer-task-steamvr_install" },
+            @{ Cm = "TaskSteamVrRemove";     Ftl = "installer-task-steamvr_remove" },
+            @{ Cm = "TaskSteamVrOfficial";   Ftl = "installer-task-steamvr_official" },
+            @{ Cm = "TaskFirewall";          Ftl = "installer-task-firewall" },
+            @{ Cm = "TaskEspCh340";          Ftl = "installer-task-esp_ch340" },
+            @{ Cm = "TaskEspCp210x";         Ftl = "installer-task-esp_cp210x" },
+            @{ Cm = "TaskEspCh343";          Ftl = "installer-task-esp_ch343" }
+        )
+
+        $enMessages = Read-InstallerFtlMessages -Locale "en" -RepoRoot $repoRoot -AppName $appName -BundledDriverId $bundledDriverId -BindingsProviderName $bindingsProviderName
+        $langLines = [System.Collections.Generic.List[string]]::new()
+        $cmLines = [System.Collections.Generic.List[string]]::new()
+
+        foreach ($entry in $installerLanguages) {
+            $msgFile = $null
+            if ($entry.RepoIsl) {
+                $fullRepoIsl = Join-Path $repoRoot $entry.RepoIsl
+                if (-not (Test-Path -LiteralPath $fullRepoIsl -PathType Leaf)) {
+                    throw "Missing bundled Inno Setup language file: $fullRepoIsl"
+                }
+                $msgFile = (Resolve-Path -LiteralPath $fullRepoIsl).Path
+            } elseif ($entry.CompilerIsl) {
+                if ($innoRoot -and -not (Test-Path -LiteralPath (Join-Path $innoRoot $entry.CompilerIsl) -PathType Leaf)) {
+                    if ($entry.Inno -eq "en") {
+                        throw "Missing Inno Setup Default.isl under $innoRoot"
+                    }
+                    Write-Warning "Skipping optional Inno Setup language $($entry.Inno): missing $($entry.CompilerIsl)"
+                    continue
+                }
+                $msgFile = "compiler:$($entry.CompilerIsl)"
+            }
+
+            $langLines.Add("Name: `"$($entry.Inno)`"; MessagesFile: `"$msgFile`"")
+            $locMessages = if ($entry.Ftl -eq "en") {
+                $enMessages
+            } else {
+                Read-InstallerFtlMessages -Locale $entry.Ftl -RepoRoot $repoRoot -AppName $appName -BundledDriverId $bundledDriverId -BindingsProviderName $bindingsProviderName
+            }
+            foreach ($mapEntry in $taskMessageMap) {
+                $text = if ($locMessages.ContainsKey($mapEntry.Ftl)) { $locMessages[$mapEntry.Ftl] } else { $enMessages[$mapEntry.Ftl] }
+                if ([string]::IsNullOrWhiteSpace($text)) {
+                    throw "Missing installer translation key '$($mapEntry.Ftl)' for locale '$($entry.Ftl)'"
+                }
+                $cmLines.Add("$($entry.Inno).$($mapEntry.Cm)=$text")
+            }
+        }
+
+        $i18nSections = "[Languages]`r`n" + ($langLines -join "`r`n") + "`r`n`r`n[CustomMessages]`r`n" + ($cmLines -join "`r`n") + "`r`n`r`n"
+        $issContent = $issContent -replace '(\[Tasks\]\r?\n)', "$i18nSections`$1"
+    }
+
     # Inject SteamVR driver radio options + optional on-demand admin tasks
     if ($issContent -notmatch 'Name:\s*"steamvr_keep"') {
         $tasksBlock = @(
-            'Name: "steamvr_keep"; Description: "Keep existing SteamVR driver unchanged (safe while VR is running)"; GroupDescription: "SteamVR Integration:"; Flags: exclusive',
-            'Name: "steamvr_install"; Description: "Install / update & enable slimevr_rust driver (disables official driver if present)"; GroupDescription: "SteamVR Integration:"; Flags: exclusive unchecked',
-            'Name: "steamvr_remove"; Description: "Unregister / remove slimevr_rust driver from SteamVR"; GroupDescription: "SteamVR Integration:"; Flags: exclusive unchecked',
-            'Name: "steamvr_official"; Description: "Switch back to SlimeVR driver (enable SlimeVR, disable slimevr_rust)"; GroupDescription: "SteamVR Integration:"; Flags: exclusive unchecked',
-            'Name: "firewall"; Description: "Add / update Windows Firewall exceptions (UDP 6969/35903/8266, TCP 21110, app)"; GroupDescription: "System Integration (Optional - requests Administrator only if selected):"; Flags: unchecked',
-            'Name: "esp_ch340"; Description: "Install ESP USB driver: CH340 / CH341 (NodeMCU v3 / Wemos / SlimeVR)"; GroupDescription: "System Integration (Optional - requests Administrator only if selected):"; Flags: unchecked',
-            'Name: "esp_cp210x"; Description: "Install ESP USB driver: CP210x (NodeMCU v2 / Silicon Labs UART)"; GroupDescription: "System Integration (Optional - requests Administrator only if selected):"; Flags: unchecked',
-            'Name: "esp_ch343"; Description: "Install ESP USB driver: CH343 / CH9102x (ESP32-C3/S3 / newer boards)"; GroupDescription: "System Integration (Optional - requests Administrator only if selected):"; Flags: unchecked'
+            'Name: "steamvr_keep"; Description: "{cm:TaskSteamVrKeep}"; GroupDescription: "{cm:TaskGroupSteamVr}"; Flags: exclusive',
+            'Name: "steamvr_install"; Description: "{cm:TaskSteamVrInstall}"; GroupDescription: "{cm:TaskGroupSteamVr}"; Flags: exclusive unchecked',
+            'Name: "steamvr_remove"; Description: "{cm:TaskSteamVrRemove}"; GroupDescription: "{cm:TaskGroupSteamVr}"; Flags: exclusive unchecked',
+            'Name: "steamvr_official"; Description: "{cm:TaskSteamVrOfficial}"; GroupDescription: "{cm:TaskGroupSteamVr}"; Flags: exclusive unchecked',
+            'Name: "firewall"; Description: "{cm:TaskFirewall}"; GroupDescription: "{cm:TaskGroupSystem}"; Flags: unchecked',
+            'Name: "esp_ch340"; Description: "{cm:TaskEspCh340}"; GroupDescription: "{cm:TaskGroupSystem}"; Flags: unchecked',
+            'Name: "esp_cp210x"; Description: "{cm:TaskEspCp210x}"; GroupDescription: "{cm:TaskGroupSystem}"; Flags: unchecked',
+            'Name: "esp_ch343"; Description: "{cm:TaskEspCh343}"; GroupDescription: "{cm:TaskGroupSystem}"; Flags: unchecked'
         ) -join "`r`n"
         $issContent = $issContent -replace '(\[Tasks\]\r?\n)', "`$1$tasksBlock`r`n"
     }
@@ -233,7 +419,7 @@ begin
     begin
       for I := 0 to WizardForm.TasksList.Items.Count - 1 do
       begin
-        if Pos('Install / update & enable slimevr_rust', WizardForm.TasksList.ItemCaption[I]) > 0 then
+        if WizardForm.TasksList.ItemCaption[I] = CustomMessage('TaskSteamVrInstall') then
         begin
           WizardForm.TasksList.CheckItem(I, coCheckWithChildren);
           Break;
@@ -247,24 +433,7 @@ end;
         $issContent = $issContent -replace '(\[Code\]\r?\n)', "`$1$pascalHelpers"
     }
 
-    Set-Content -LiteralPath $issPath -Value $issContent -NoNewline
-}
-$isccExe = $null
-$isccCmd = Get-Command ISCC.exe -ErrorAction SilentlyContinue
-if ($isccCmd) {
-    $isccExe = $isccCmd.Source
-} else {
-    foreach ($candidate in @(
-        (Join-Path $env:LOCALAPPDATA "Programs\Inno Setup 6\ISCC.exe"),
-        (Join-Path $env:USERPROFILE "AppData\Local\Programs\Inno Setup 6\ISCC.exe"),
-        (Join-Path ${env:ProgramFiles(x86)} "Inno Setup 6\ISCC.exe"),
-        (Join-Path $env:ProgramFiles "Inno Setup 6\ISCC.exe")
-    )) {
-        if ($candidate -and (Test-Path -LiteralPath $candidate -PathType Leaf)) {
-            $isccExe = $candidate
-            break
-        }
-    }
+    [System.IO.File]::WriteAllText((Resolve-Path -LiteralPath $issPath).Path, $issContent, [System.Text.UTF8Encoding]::new($true))
 }
 if ($isccExe -and (Test-Path -LiteralPath $issPath -PathType Leaf)) {
     $resolvedOut = (Resolve-Path -LiteralPath $OutDir).Path

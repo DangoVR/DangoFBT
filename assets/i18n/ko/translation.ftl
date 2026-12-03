@@ -2283,3 +2283,15 @@ settings-interface-behavior-start_with_steamvr = SteamVR과 함께 시작
 settings-interface-behavior-start_with_steamvr-description = { -app-name }을(를) SteamVR 시작 오버레이 앱으로 등록하여 SteamVR이 시작될 때 자동으로 실행되도록 합니다.
 settings-interface-behavior-close_with_steamvr = SteamVR과 함께 종료
 settings-interface-behavior-close_with_steamvr-description = 세션 중 SteamVR이 종료되면 { -app-name }을(를) 자동으로 종료합니다.
+
+## Windows installer
+installer-group-steamvr = SteamVR 통합:
+installer-group-system = 시스템 통합 (선택 사항 - 선택한 경우에만 관리자 권한 요청):
+installer-task-steamvr_keep = 기존 SteamVR 드라이버 유지 (VR 실행 중에도 안전)
+installer-task-steamvr_install = { -bundled-driver-name } 드라이버 설치 / 업데이트 및 활성화 (SlimeVR 드라이버가 있는 경우 비활성화)
+installer-task-steamvr_remove = SteamVR에서 { -bundled-driver-name } 드라이버 등록 해제 / 제거
+installer-task-steamvr_official = SlimeVR 드라이버로 다시 전환 (SlimeVR 드라이버 활성화, { -bundled-driver-name } 비활성화)
+installer-task-firewall = Windows 방화벽 예외 추가 / 업데이트 (UDP 6969/35903/8266, TCP 21110, 앱)
+installer-task-esp_ch340 = ESP USB 드라이버 설치: CH340 / CH341 (NodeMCU v3 / Wemos / SlimeVR)
+installer-task-esp_cp210x = ESP USB 드라이버 설치: CP210x (NodeMCU v2 / Silicon Labs UART)
+installer-task-esp_ch343 = ESP USB 드라이버 설치: CH343 / CH9102x (ESP32-C3/S3 / 최신 보드)

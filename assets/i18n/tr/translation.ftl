@@ -2347,3 +2347,15 @@ settings-interface-behavior-start_with_steamvr = SteamVR ile başlat
 settings-interface-behavior-start_with_steamvr-description = SteamVR başladığında otomatik olarak açılması için { -app-name } uygulamasını bir SteamVR başlangıç katmanı (overlay) uygulaması olarak kaydeder.
 settings-interface-behavior-close_with_steamvr = SteamVR ile kapat
 settings-interface-behavior-close_with_steamvr-description = Bir oturum sırasında SteamVR kapandıktan sonra { -app-name } uygulamasını otomatik olarak kapatır.
+
+## Windows installer
+installer-group-steamvr = SteamVR Entegrasyonu:
+installer-group-system = Sistem Entegrasyonu (İsteğe bağlı - yalnızca seçilirse Yönetici izni ister):
+installer-task-steamvr_keep = Mevcut SteamVR sürücüsünü değiştirme (VR çalışırken güvenli)
+installer-task-steamvr_install = { -bundled-driver-name } sürücüsünü kur / güncelle ve etkinleştir (varsa SlimeVR sürücüsünü devre dışı bırakır)
+installer-task-steamvr_remove = { -bundled-driver-name } sürücüsünü SteamVR'dan kaldır / kaydını sil
+installer-task-steamvr_official = SlimeVR sürücüsüne geri dön (SlimeVR sürücüsünü etkinleştir, { -bundled-driver-name } sürücüsünü devre dışı bırak)
+installer-task-firewall = Windows Güvenlik Duvarı istisnalarını ekle / güncelle (UDP 6969/35903/8266, TCP 21110, uygulama)
+installer-task-esp_ch340 = ESP USB sürücüsünü kur: CH340 / CH341 (NodeMCU v3 / Wemos / SlimeVR)
+installer-task-esp_cp210x = ESP USB sürücüsünü kur: CP210x (NodeMCU v2 / Silicon Labs UART)
+installer-task-esp_ch343 = ESP USB sürücüsünü kur: CH343 / CH9102x (ESP32-C3/S3 / daha yeni kartlar)

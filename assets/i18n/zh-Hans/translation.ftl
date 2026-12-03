@@ -2279,3 +2279,15 @@ settings-interface-behavior-start_with_steamvr = 随 SteamVR 启动
 settings-interface-behavior-start_with_steamvr-description = 将 { -app-name } 注册为 SteamVR 启动叠加层应用，在 SteamVR 启动时自动启动服务器。
 settings-interface-behavior-close_with_steamvr = 随 SteamVR 关闭
 settings-interface-behavior-close_with_steamvr-description = 在本次会话中检测到 SteamVR 关闭后自动退出 { -app-name }。
+
+## Windows installer
+installer-group-steamvr = SteamVR 集成：
+installer-group-system = 系统集成（可选，仅在勾选时请求管理员权限）：
+installer-task-steamvr_keep = 保持现有 SteamVR 驱动不变（VR 运行期间安全）
+installer-task-steamvr_install = 安装 / 更新并启用 { -bundled-driver-name } 驱动（如已启用 SlimeVR 驱动则自动禁用）
+installer-task-steamvr_remove = 从 SteamVR 注销 / 移除 { -bundled-driver-name } 驱动
+installer-task-steamvr_official = 切换回 SlimeVR 驱动（启用 SlimeVR，禁用 { -bundled-driver-name }）
+installer-task-firewall = 添加 / 更新 Windows 防火墙例外（UDP 6969/35903/8266、TCP 21110、应用程序）
+installer-task-esp_ch340 = 安装 ESP USB 驱动：CH340 / CH341（NodeMCU v3 / Wemos / SlimeVR）
+installer-task-esp_cp210x = 安装 ESP USB 驱动：CP210x（NodeMCU v2 / Silicon Labs 串口）
+installer-task-esp_ch343 = 安装 ESP USB 驱动：CH343 / CH9102x（ESP32-C3/S3 等新款开发板）

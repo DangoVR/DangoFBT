@@ -2268,3 +2268,15 @@ settings-interface-behavior-start_with_steamvr = SteamVR と同時に起動
 settings-interface-behavior-start_with_steamvr-description = { -app-name } を SteamVR の起動時オーバーレイアプリとして登録し、SteamVR の起動時に自動起動するようにします。
 settings-interface-behavior-close_with_steamvr = SteamVR の終了時に閉じる
 settings-interface-behavior-close_with_steamvr-description = セッション中に SteamVR が終了すると、{ -app-name } を自動的に終了します。
+
+## Windows installer
+installer-group-steamvr = SteamVR 連携：
+installer-group-system = システム統合（オプション - 選択時のみ管理者権限を要求）：
+installer-task-steamvr_keep = 既存の SteamVR ドライバーを変更しない（VR 実行中でも安全）
+installer-task-steamvr_install = { -bundled-driver-name } ドライバーをインストール / 更新して有効化（SlimeVR ドライバーがある場合は無効化）
+installer-task-steamvr_remove = SteamVR から { -bundled-driver-name } ドライバーを登録解除 / 削除
+installer-task-steamvr_official = SlimeVR ドライバーに戻す（SlimeVR を有効化、{ -bundled-driver-name } を無効化）
+installer-task-firewall = Windows ファイアウォールの例外を追加 / 更新（UDP 6969/35903/8266、TCP 21110、アプリ）
+installer-task-esp_ch340 = ESP USB ドライバーをインストール：CH340 / CH341（NodeMCU v3 / Wemos / SlimeVR）
+installer-task-esp_cp210x = ESP USB ドライバーをインストール：CP210x（NodeMCU v2 / Silicon Labs UART）
+installer-task-esp_ch343 = ESP USB ドライバーをインストール：CH343 / CH9102x（ESP32-C3/S3 / 新しいボード）
