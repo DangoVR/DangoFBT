@@ -2,6 +2,7 @@ import { expect, open, test } from "nsh/test";
 import type { MenuItem, TrayOptions } from "nsh/desktop";
 import { formatLocalLogTimestamp } from "../pages/settings/DiagnosticsSettings";
 import { NativeI18n } from "slimevr-native";
+import { APP_NAME, APP_VERSION } from "../brand";
 import manifest from "../../nsh.json";
 import appIcon from "../../assets/icon.png";
 import iconIcoUrl from "../../assets/icon.ico?url";
@@ -11,8 +12,8 @@ import icon32 from "../../assets/icons/32x32.png";
 import icon128 from "../../assets/icons/128x128.png";
 
 test("nsh.json declares official 512x512 PNG app icon and bundled desktop icon assets resolve", () => {
-  expect(manifest.name).toBe("SlimeVR-Rust");
-  expect(manifest.version).toBe("0.1.0");
+  expect(manifest.name).toBe(APP_NAME);
+  expect(manifest.version).toBe(APP_VERSION);
   expect(manifest.icon).toBe("assets/icon.png");
   expect(appIcon.url).toMatch(/\.png$/);
   expect(appIcon.size).toEqual({ width: 512, height: 512 });
@@ -28,7 +29,7 @@ test("nsh.json declares official 512x512 PNG app icon and bundled desktop icon a
   expect(NativeI18n.format("en", "tray_menu-quit")).toBe("Quit");
   expect(NativeI18n.format("zh-Hans", "tray_menu-show")).toBe("显示窗口");
   expect(NativeI18n.format("zh-Hans", "tray_menu-hide")).toBe("隐藏窗口");
-  expect(NativeI18n.format("zh-Hans", "tray_menu-quit")).toBe("退出 SlimeVR-Rust");
+  expect(NativeI18n.format("zh-Hans", "tray_menu-quit")).toBe(`退出 ${APP_NAME}`);
 });
 
 test("desktop startup always registers PNG tray icon with localized menu actions even when minimizeToTray is false", async () => {

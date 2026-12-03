@@ -491,7 +491,10 @@ pub fn list_log_files(config_dir: &Path) -> Vec<LogFileInfo> {
         for (filename, source) in [
             ("slimevr-rust-openvr-driver.log", "openvr_driver"),
             ("slimevr-openvr-driver.log", "openvr_driver"),
-            ("slimevr-bindings-provider.log", "bindings_provider"),
+            (
+                crate::brand::BINDINGS_PROVIDER_LOG_FILE,
+                "bindings_provider",
+            ),
         ] {
             let path = dir.join(filename);
             if let Ok(meta) = fs::metadata(&path)
@@ -814,7 +817,8 @@ pub fn write_crash_report(
     let path = unique_log_path(&logs_dir, &format!("{CRASH_LOG_PREFIX}{unix_secs}"));
     let mut body = String::new();
     body.push_str(&format!(
-        "[ERROR] (crash) SlimeVR-Rust panic at unix={unix_secs}\n"
+        "[ERROR] (crash) {} panic at unix={unix_secs}\n",
+        crate::brand::APP_NAME
     ));
     body.push_str(&format!("[ERROR] (crash) message: {message}\n"));
     if let Some(loc) = location {

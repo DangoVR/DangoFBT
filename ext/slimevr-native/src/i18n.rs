@@ -137,6 +137,7 @@ fn append_line(pattern: &mut String, text: &str, blank_lines: usize) {
 #[derive(Debug, Clone, Default)]
 pub struct FluentI18n {
     catalogs: HashMap<String, Patterns>,
+    brand_terms: HashMap<String, String>,
 }
 
 impl FluentI18n {
@@ -148,7 +149,25 @@ impl FluentI18n {
                 .into_iter()
                 .map(|catalog| (catalog.locale, catalog.patterns))
                 .collect(),
+            brand_terms: HashMap::new(),
         }
+    }
+
+    /// Attaches runtime brand term overrides (such as `-app-name`) resolved across all locales.
+    #[must_use]
+    pub fn with_brand_terms<'a>(
+        mut self,
+        terms: impl IntoIterator<Item = (&'a str, &'a str)>,
+    ) -> Self {
+        for (term, value) in terms {
+            let key = if term.starts_with('-') {
+                term.to_owned()
+            } else {
+                format!("-{term}")
+            };
+            self.brand_terms.insert(key, value.to_owned());
+        }
+        self
     }
 
     /// Loads each locale's `translation.ftl` under the given directory.
@@ -164,7 +183,10 @@ impl FluentI18n {
                 Ok((catalog.locale, catalog.patterns))
             })
             .collect::<io::Result<_>>()?;
-        Ok(Self { catalogs })
+        Ok(Self {
+            catalogs,
+            brand_terms: HashMap::new(),
+        })
     }
 
     /// Formats a message or `message.attribute`, returning the key if no locale defines it.
@@ -212,6 +234,11 @@ impl FluentI18n {
     }
 
     fn lookup(&self, locale: &str, key: &str) -> Option<(&str, &str)> {
+        if key.starts_with('-')
+            && let Some(value) = self.brand_terms.get(key)
+        {
+            return Some((value.as_str(), FALLBACK));
+        }
         std::iter::successors(Some(locale), |locale| {
             locale.rsplit_once('-').map(|(base, _)| base)
         })
@@ -221,6 +248,20 @@ impl FluentI18n {
             Some((patterns.get(key)?.as_str(), locale.as_str()))
         })
     }
+}
+
+fn default_brand_terms() -> [(&'static str, &'static str); 3] {
+    [
+        ("-app-name", slimevr_host::brand::APP_NAME),
+        (
+            "-bundled-driver-name",
+            slimevr_host::brand::BUNDLED_DRIVER_ID,
+        ),
+        (
+            "-bindings-provider-name",
+            slimevr_host::brand::BINDINGS_PROVIDER_NAME,
+        ),
+    ]
 }
 
 include!(concat!(env!("OUT_DIR"), "/embedded_i18n.rs"));
@@ -242,6 +283,7 @@ pub fn load_embedded() -> FluentI18n {
             .iter()
             .map(|(locale, source)| FluentCatalog::parse(locale, source)),
     )
+    .with_brand_terms(default_brand_terms())
 }
 
 /// Loads all compile-time embedded catalogs and optionally overlays any valid on-disk
@@ -274,7 +316,10 @@ pub fn load_with_fallback(override_dir: Option<&Path>) -> (Vec<String>, FluentI1
         locales.sort_unstable();
     }
 
-    (locales, FluentI18n::new(catalogs.into_values()))
+    (
+        locales,
+        FluentI18n::new(catalogs.into_values()).with_brand_terms(default_brand_terms()),
+    )
 }
 
 /// Discovers locale directories containing `translation.ftl`, sorted by their on-disk names.
@@ -575,6 +620,7 @@ mod tests {
             FluentCatalog::parse("en", EN),
             FluentCatalog::parse("zh-Hans", ZH),
         ])
+        .with_brand_terms(default_brand_terms())
     }
 
     #[test]
@@ -659,15 +705,18 @@ mod tests {
         );
         assert_eq!(
             i18n.format("zh-Hans", "version_update-description", &[]),
-            "点击“更新”将为您下载 SlimeVR-Rust 安装程序。"
+            format!(
+                "点击“更新”将为您下载 {} 安装程序。",
+                slimevr_host::brand::APP_NAME
+            )
         );
         assert_eq!(
             i18n.format("en", "onboarding-home", &[]),
-            "Welcome to SlimeVR-Rust"
+            format!("Welcome to {}", slimevr_host::brand::APP_NAME)
         );
         assert_eq!(
             i18n.format("zh-Hans", "tray-tooltip", &[]),
-            "SlimeVR-Rust 服务器"
+            format!("{} 服务器", slimevr_host::brand::APP_NAME)
         );
     }
 
@@ -693,7 +742,7 @@ mod tests {
                 "settings-general-interface-discord_presence-message",
                 &[("amount", FluentValue::Number(0.0))]
             ),
-            "Sliming around"
+            format!("Using {}", slimevr_host::brand::APP_NAME)
         );
         assert_eq!(
             i18n.format(
@@ -818,5 +867,67 @@ example = { $amount ->
             fallback_i18n.format("zh-Hans", "navbar-home", &[]),
             "navbar-home"
         );
+    }
+
+    #[test]
+    fn with_brand_terms_overrides_catalog_terms_across_locales() {
+        let i18n = FluentI18n::new([
+            FluentCatalog::parse(
+                "en",
+                "-app-name = OldApp\nwelcome = Hello { -app-name } ({ -bundled-driver-name } / { -bindings-provider-name })\n",
+            ),
+            FluentCatalog::parse(
+                "zh-Hans",
+                "-app-name = OldApp\nwelcome = 欢迎使用 { -app-name }（{ -bundled-driver-name } / { -bindings-provider-name }）\n",
+            ),
+        ])
+        .with_brand_terms([
+            ("-app-name", "SolidFBT"),
+            ("-bundled-driver-name", "solidfbt"),
+            ("-bindings-provider-name", "solidfbt-bindings"),
+        ]);
+
+        assert_eq!(
+            i18n.format("en", "welcome", &[]),
+            "Hello SolidFBT (solidfbt / solidfbt-bindings)"
+        );
+        assert_eq!(
+            i18n.format("zh-Hans", "welcome", &[]),
+            "欢迎使用 SolidFBT（solidfbt / solidfbt-bindings）"
+        );
+    }
+
+    #[test]
+    fn all_embedded_locales_cover_all_english_message_keys() {
+        let (_, en_source) = EMBEDDED_I18N_CATALOGS
+            .iter()
+            .find(|(locale, _)| *locale == "en")
+            .expect("en catalog embedded");
+        let en_catalog = FluentCatalog::parse("en", en_source);
+        let en_message_keys: Vec<&str> = en_catalog
+            .patterns
+            .keys()
+            .map(String::as_str)
+            .filter(|key| !key.starts_with('-'))
+            .collect();
+        assert!(!en_message_keys.is_empty());
+
+        for (locale, source) in EMBEDDED_I18N_CATALOGS {
+            if *locale == "en" {
+                continue;
+            }
+            let catalog = FluentCatalog::parse(locale, source);
+            let missing: Vec<&str> = en_message_keys
+                .iter()
+                .copied()
+                .filter(|key| !catalog.patterns.contains_key(*key))
+                .collect();
+            assert!(
+                missing.is_empty(),
+                "locale {locale} is missing {} English message key(s), sample: {:?}",
+                missing.len(),
+                &missing[..missing.len().min(10)]
+            );
+        }
     }
 }

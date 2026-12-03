@@ -1,4 +1,5 @@
 import { computed, Scroll, signal, Text, View } from "nsh";
+import { DOCS_LINKS } from "../../brand";
 import type { AppRouter, Bone, Translate } from "../../store";
 import { Button, Card, Checkbox, Dialog, Icon, RichLocalizedText, Select, Switch, Tooltip, type IconName } from "../../ui";
 import {
@@ -483,7 +484,7 @@ export function DriverSettings(props: IntegrationProps) {
 }
 
 const vrcOscLinks = {
-  OscTrackingLink: "https://docs.slimevr.dev/server/osc-information.html",
+  OscTrackingLink: DOCS_LINKS.oscTracking,
 };
 
 const VRC_PILL_TONES: Record<string, StatusPillTone> = {
@@ -1014,7 +1015,7 @@ export function VmcSettings(props: IntegrationProps) {
 
 const WRIST_MENU_IDS = new Set(["avatarMeasurementTypeOk"]);
 const vrcDocsLinks = {
-  a: "https://docs.slimevr.dev/tools/vrchat-config.html",
+  a: DOCS_LINKS.vrchatConfig,
 };
 
 function VrcWarningsTable(props: {

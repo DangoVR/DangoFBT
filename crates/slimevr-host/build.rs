@@ -1,0 +1,47 @@
+use std::env;
+use std::fs;
+use std::path::Path;
+
+fn extract_json_string_field(json: &str, key: &str) -> Option<String> {
+    let needle = format!("\"{key}\"");
+    let after_key = json.split_once(&needle)?.1;
+    let after_colon = after_key.trim_start().strip_prefix(':')?.trim_start();
+    let rest = after_colon.strip_prefix('"')?;
+    let mut out = String::new();
+    let mut escaped = false;
+    for ch in rest.chars() {
+        if escaped {
+            out.push(ch);
+            escaped = false;
+        } else if ch == '\\' {
+            escaped = true;
+        } else if ch == '"' {
+            return (!out.trim().is_empty()).then_some(out);
+        } else {
+            out.push(ch);
+        }
+    }
+    None
+}
+
+fn main() {
+    let manifest_dir = env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR");
+    let nsh_path = Path::new(&manifest_dir).join("../../nsh.json");
+    println!("cargo:rerun-if-changed=../../nsh.json");
+    let nsh_json = fs::read_to_string(&nsh_path).ok();
+    let app_name = nsh_json
+        .as_deref()
+        .and_then(|json| extract_json_string_field(json, "name"))
+        .unwrap_or_else(|| "SlimeVR-Rust".to_owned());
+    let app_id = nsh_json
+        .as_deref()
+        .and_then(|json| extract_json_string_field(json, "id"))
+        .unwrap_or_else(|| "io.slimevr-rust.app".to_owned());
+    let app_version = nsh_json
+        .as_deref()
+        .and_then(|json| extract_json_string_field(json, "version"))
+        .unwrap_or_else(|| env::var("CARGO_PKG_VERSION").unwrap_or_else(|_| "0.1.0".to_owned()));
+    println!("cargo:rustc-env=SLIMEVR_APP_NAME={app_name}");
+    println!("cargo:rustc-env=SLIMEVR_APP_ID={app_id}");
+    println!("cargo:rustc-env=SLIMEVR_APP_VERSION={app_version}");
+}

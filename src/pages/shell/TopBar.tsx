@@ -4,7 +4,7 @@ import logo from "../../../assets/logo.svg";
 import { QuickSearchDialog } from "../../components";
 import type { AppRouter, EngineStore } from "../../store";
 import { AlertDialog, Button, Icon, IconButton, Popover, Sheet, Tooltip, type IconName } from "../../ui";
-import { APP_NAME, APP_VERSION } from "../../brand";
+import { APP_NAME, APP_VERSION, DOCS_LINKS } from "../../brand";
 
 const TITLEBAR_HEIGHT = 42;
 const PROFILE_KINDS = ["settings", "user"] as const;
@@ -313,7 +313,7 @@ export function TopBar(props: TopBarProps) {
               <IconButton
                 size="sm" icon="circle-help" accessibilityLabel={props.store.t("titlebar-docs")}
                 tooltip={<Tooltip label={props.store.t("titlebar-docs")} />}
-                onPress={() => { void openUrl("https://docs.slimevr.dev/"); }}
+                onPress={() => { void openUrl(DOCS_LINKS.home); }}
               />
             </If>
           </If>

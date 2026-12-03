@@ -1,5 +1,6 @@
 import { Text, type JSX } from "nsh";
 import { Link } from "nsh/base";
+import { COMMUNITY_URL, DOCS_BASE_URL } from "../brand";
 import { focusRing } from "./styles";
 
 /** Structured localization output from FluentI18n.formatRich. */
@@ -20,8 +21,8 @@ export type RichLocalizedTextProps = {
   class?: string;
 };
 
-const docsSite = "https://docs.slimevr.dev";
-const discord = "https://discord.gg/slimevr";
+const docsSite = DOCS_BASE_URL;
+const discord = COMMUNITY_URL;
 
 function renderSpan(span: UiLocaleSpan, props: RichLocalizedTextProps): JSX.Element {
   switch (span.kind) {

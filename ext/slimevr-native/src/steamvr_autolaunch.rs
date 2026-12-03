@@ -110,8 +110,8 @@ pub fn build_server_manifest_json(exe_path: &Path) -> JsonValue {
         "strings".into(),
         json!({
             "en_us": {
-                "name": "SlimeVR-Rust",
-                "description": "SlimeVR-Rust full-body tracking server"
+                "name": env!("SLIMEVR_APP_NAME"),
+                "description": format!("{} full-body tracking server", env!("SLIMEVR_APP_NAME")),
             }
         }),
     );

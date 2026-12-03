@@ -1,4 +1,5 @@
 import { signal } from "nsh";
+import { DOCS_LINKS } from "../../brand";
 import {
   CHECKLIST_STEPS,
   trackerKeyId,
@@ -293,6 +294,6 @@ export function readChecklist(props: ChecklistProps) {
 }
 
 export const checklistLinks = {
-  OscTrackingLink: "https://docs.slimevr.dev/server/osc-information.html",
-  PublicFixLink: "https://docs.slimevr.dev/common-issues.html#network-profile-is-currently-set-to-public",
+  OscTrackingLink: DOCS_LINKS.oscTracking,
+  PublicFixLink: DOCS_LINKS.networkProfilePublic,
 };

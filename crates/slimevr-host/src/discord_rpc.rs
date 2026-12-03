@@ -533,13 +533,14 @@ mod tests {
             rx: Cursor::new(ok_reply),
             writes: Vec::new(),
         };
+        let brand_label = format!("{} {}", crate::brand::APP_NAME, crate::brand::APP_VERSION);
         send_activity(
             &mut pipe,
             42,
             1_700_000_000,
             &DiscordActivity {
                 state_text: String::new(),
-                large_image_text: "SlimeVR-Rust 0.1.0".into(),
+                large_image_text: brand_label.clone(),
             },
             "n1",
         )
@@ -565,7 +566,7 @@ mod tests {
             1_700_000_000,
             &DiscordActivity {
                 state_text: "Using 3 trackers".into(),
-                large_image_text: "SlimeVR-Rust 0.1.0".into(),
+                large_image_text: brand_label,
             },
             "n2",
         )
