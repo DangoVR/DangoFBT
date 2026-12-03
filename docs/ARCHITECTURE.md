@@ -89,4 +89,4 @@ slimevr-rust/
 ### 3.3 Localization & Persistence Compatibility
 - **Fluent `.ftl` in Rust**: `ext/slimevr-native` embeds `fluent-bundle` + `unic-langid` over upstream `gui/app/public/i18n/*/translation.ftl` (25+ locales + optional `override.ftl`), returning structured `UiLocaleSpan[]` so plural rules, selectors, `.label`/`.placeholder` attributes, and `<docs>`/`<discord>` rich links work identically without duplicating FTL parsers in QuickJS.
 - **Persistence**: The app writes versioned split JSON and supports explicit atomic import of classic `vrconfig.yml` (`modelVersion >= 14`) and v22 directories into both the running engine and disk store with rollback on failure. Writes coalesce adjacent same-profile snapshots in `SaveQueue` and use per-document atomic replacement with `500 ms` debounce and a `2 s` max dirty window.
-- **AutoBone**: Neither implementation has a working optimizer.
+- **Local AutoBone (`AutoBone` optimizer)**: Runs locally via `ext/slimevr-native` and NSH UI (`BodyProportionsAutoPage`), backed by `slimevr-solver::autobone` and `slimevr-host`'s persistent worker. SolarXR WebSocket `AutoBone*` RPCs remain unexposed in v1.
