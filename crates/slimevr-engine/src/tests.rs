@@ -800,6 +800,15 @@ fn relaxed_pose_recordings_keep_their_terminal_result_until_the_next_start() {
         }
     );
     run(&mut core, 1006, start(Standing));
+    for index in 0..bones.len() {
+        let yaw = if index == 1 { 0.12 } else { 0.0 };
+        admit(
+            &mut ring,
+            3500,
+            sample(channel(1, index as u16), 3500, yaw + 0.001),
+        );
+    }
+    core.advance(ring.seal(ms(3500)), &mut out);
     // Advancing to the countdown deadline records the settled standing pose.
     core.advance(ring.seal(ms(4006)), &mut out);
     let second = status(&core);
@@ -3110,6 +3119,12 @@ fn stay_aligned_recording_respects_mounting_method_and_retains_specific_failure_
         command(5, Command::StayAlignedRecordPose { pose: SittingChair }),
     );
     manual_core.advance(ring.seal(ms(1030)), &mut out);
+    for at in [5000, 9000, 13000] {
+        for index in 0..bones.len() {
+            admit(&mut ring, at, sample(channel(1, index as u16), at, 0.001));
+        }
+        manual_core.advance(ring.seal(ms(at)), &mut out);
+    }
     manual_core.advance(ring.seal(ms(14030)), &mut out);
     let wrong_pose = manual_core
         .calibration_status()
@@ -3219,4 +3234,244 @@ fn full_reset_while_seated_preserves_prior_floor_level() {
     admit(&mut ring, 20, command(3, Command::Reset(ResetKind::Full)));
     core.advance(ring.seal(ms(20)), &mut out);
     assert!((core.floor_level().0 - calibrated_floor).abs() < 1e-6);
+}
+
+#[test]
+fn stay_aligned_recording_rejects_sideways_foot_without_zeroing_saved_angle_and_requires_fresh_rotations()
+ {
+    use crate::StayAlignedRecordingFailure::WrongPose;
+    use crate::StayAlignedRecordingPhase::{Completed, Failed, Running};
+    use slimevr_domain::StayAlignedPreset::Standing;
+
+    let mut settings = SettingsProfile::default();
+    settings.set_mounting_method(slimevr_state::MountingMethod::Manual);
+    let mut user = slimevr_state::UserProfile::default();
+    user.stay_aligned_poses.insert(
+        "STANDING".into(),
+        slimevr_state::StayAlignedPoseConfig {
+            recorded: true,
+            enabled: true,
+            upper_leg_angle_in_deg: 2.0,
+            lower_leg_angle_in_deg: 3.0,
+            foot_angle_in_deg: 14.5,
+        },
+    );
+    let snapshot = slimevr_state::PersistentSnapshot::from_profiles(
+        slimevr_domain::Revision(0),
+        slimevr_state::GlobalConfig::default(),
+        settings,
+        user,
+        slimevr_state::DevicesConfig::default(),
+    );
+    let mut solver = SkeletonSolver::new([BoneState::DEFAULT; BONE_COUNT]);
+    solver.options.smoothing_strength = 0.0;
+    solver.options.prediction_strength = 0.0;
+    let mut core = TrackingCore::with_snapshot(solver, &snapshot);
+    let mut out = Collect::default();
+    let mut ring = AdmissionRing::new(32, 4);
+    let bones = [
+        Bone::Hip,
+        Bone::LeftUpperLeg,
+        Bone::RightUpperLeg,
+        Bone::LeftLowerLeg,
+        Bone::RightLowerLeg,
+        Bone::LeftFoot,
+        Bone::RightFoot,
+    ];
+    admit(&mut ring, 0, open(channel(1, 0), TransportOrigin::Driver));
+    for (index, bone) in bones.into_iter().enumerate() {
+        let ch = channel(1, index as u16);
+        let id = HardwareTrackerId::Driver {
+            hardware_id: format!("sa-foot-{bone:?}").into(),
+        };
+        admit(&mut ring, 0, registered(ch, id, Some(bone)));
+        admit(&mut ring, 0, sample(ch, 0, 0.0));
+    }
+    admit(&mut ring, 0, command(1, Command::Reset(ResetKind::Full)));
+    core.advance(ring.seal(ms(0)), &mut out);
+
+    let rolled_sideways =
+        Rotation::<WorldSpace, WorldSpace>::from_axis_angle(Vector::Z, 90.0_f32.to_radians());
+    let feed_all =
+        |ring: &mut AdmissionRing, at: u64, roll_right_foot: bool, include_right_shin: bool| {
+            for (index, bone) in bones.into_iter().enumerate() {
+                if !include_right_shin && bone == Bone::RightLowerLeg {
+                    continue;
+                }
+                let base = if roll_right_foot && bone == Bone::RightFoot {
+                    rolled_sideways
+                } else {
+                    Rotation::IDENTITY
+                };
+                let jitter = Rotation::<WorldSpace, WorldSpace>::from_euler_yxz(
+                    0.0,
+                    0.0002 * ((at % 7) as f32 + 1.0),
+                    0.0,
+                );
+                let rot = jitter * base;
+                admit(
+                    ring,
+                    at,
+                    WorldInput::Ingress(IngressEvent::Sample {
+                        channel: channel(1, index as u16),
+                        sample: RawSample {
+                            captured_at: CaptureTime(ms(at)),
+                            pose_time: PoseTime(ms(at)),
+                            rotation: Some(RawRotation::from_wire_xyzw(rot.xyzw())),
+                            position: None,
+                            accel_mps2: None,
+                            mag_ut: None,
+                        },
+                    }),
+                );
+            }
+        };
+
+    // Settle resting state with RightFoot rolled sideways (invalid yaw).
+    for at in [10, 1020] {
+        feed_all(&mut ring, at, true, true);
+        core.advance(ring.seal(ms(at)), &mut out);
+    }
+    admit(
+        &mut ring,
+        1030,
+        command(2, Command::StayAlignedRecordPose { pose: Standing }),
+    );
+    core.advance(ring.seal(ms(1030)), &mut out);
+    for at in [3500, 7500, 11500, 13800] {
+        feed_all(&mut ring, at, true, true);
+        core.advance(ring.seal(ms(at)), &mut out);
+    }
+    core.advance(ring.seal(ms(14030)), &mut out);
+    let rec = core.calibration_status().stay_aligned_recording.unwrap();
+    assert_eq!(rec.failure, Some(WrongPose));
+    assert!(matches!(rec.phase, Failed(Some(_))));
+    assert!(
+        !out.effects.iter().any(|effect| matches!(
+            effect,
+            EngineEffect::ScheduleSave { snapshot, .. }
+                if snapshot.user().stay_aligned_poses.get("STANDING").is_some_and(|p| p.foot_angle_in_deg == 0.0)
+        )),
+        "sideways foot recording overwrote existing non-zero foot_angle_in_deg with 0"
+    );
+
+    // Next, test stale rotation rejection on a 5-point-equivalent stall: hold RightFoot normal,
+    // settle Resting at 20_000..21_020, start recording, and stop RightLowerLeg updates past 2 s.
+    out.effects.clear();
+    for at in [20_000, 21_020] {
+        feed_all(&mut ring, at, false, true);
+        core.advance(ring.seal(ms(at)), &mut out);
+    }
+    admit(
+        &mut ring,
+        21_030,
+        command(3, Command::StayAlignedRecordPose { pose: Standing }),
+    );
+    core.advance(ring.seal(ms(21_030)), &mut out);
+    feed_all(&mut ring, 24_030, false, false);
+    core.advance(ring.seal(ms(24_030)), &mut out);
+    assert_eq!(
+        core.calibration_status()
+            .stay_aligned_recording
+            .unwrap()
+            .phase,
+        Running,
+        "stale RightLowerLeg must keep recording waiting instead of saving stale pose"
+    );
+
+    // Resuming fresh RightLowerLeg samples (and settling Resting) completes recording cleanly.
+    feed_all(&mut ring, 24_500, false, true);
+    core.advance(ring.seal(ms(24_500)), &mut out);
+    feed_all(&mut ring, 25_600, false, true);
+    core.advance(ring.seal(ms(25_600)), &mut out);
+    assert_eq!(
+        core.calibration_status()
+            .stay_aligned_recording
+            .unwrap()
+            .phase,
+        Completed
+    );
+}
+
+#[test]
+fn stay_aligned_treats_slightly_ahead_cross_stream_neighbor_timestamps_as_fresh() {
+    let mut settings = SettingsProfile::default();
+    settings.set_mounting_method(slimevr_state::MountingMethod::Manual);
+    settings.set_stay_aligned_enabled(true);
+    let mut user = slimevr_state::UserProfile::default();
+    user.stay_aligned_poses.insert(
+        "STANDING".into(),
+        slimevr_state::StayAlignedPoseConfig {
+            recorded: true,
+            enabled: true,
+            upper_leg_angle_in_deg: 0.0,
+            lower_leg_angle_in_deg: 0.0,
+            foot_angle_in_deg: 0.0,
+        },
+    );
+    let snapshot = slimevr_state::PersistentSnapshot::from_profiles(
+        slimevr_domain::Revision(0),
+        slimevr_state::GlobalConfig::default(),
+        settings,
+        user,
+        slimevr_state::DevicesConfig::default(),
+    );
+    let mut solver = SkeletonSolver::new([BoneState::DEFAULT; BONE_COUNT]);
+    solver.options.smoothing_strength = 0.0;
+    solver.options.prediction_strength = 0.0;
+    let mut core = TrackingCore::with_snapshot(solver, &snapshot);
+    let mut out = Collect::default();
+    let mut ring = AdmissionRing::new(32, 4);
+    let bones = [
+        Bone::Hip,
+        Bone::LeftUpperLeg,
+        Bone::RightUpperLeg,
+        Bone::LeftLowerLeg,
+        Bone::RightLowerLeg,
+    ];
+    admit(&mut ring, 0, open(channel(1, 0), TransportOrigin::Driver));
+    for (index, bone) in bones.into_iter().enumerate() {
+        let ch = channel(1, index as u16);
+        let id = HardwareTrackerId::Driver {
+            hardware_id: format!("sa-cross-{bone:?}").into(),
+        };
+        admit(&mut ring, 0, registered(ch, id, Some(bone)));
+        admit(&mut ring, 0, sample(ch, 0, 0.0));
+    }
+    admit(&mut ring, 0, command(1, Command::Reset(ResetKind::Full)));
+    core.advance(ring.seal(ms(0)), &mut out);
+
+    // Establish baseline and keep LeftUpperLeg rotating (+0.30 rad yaw error relative to body).
+    // Feed neighbors at t=101 ms first, then LeftUpperLeg at t=100 ms (1 ms earlier timestamp).
+    for (step, neighbor_at, leg_at) in [(0_usize, 20, 20), (1, 101, 100)] {
+        let leg_yaw = if step == 0 { 0.30 } else { 0.35 };
+        for (index, _) in bones.into_iter().enumerate() {
+            if index == 1 {
+                continue;
+            }
+            admit(
+                &mut ring,
+                neighbor_at,
+                sample(channel(1, index as u16), neighbor_at, 0.0),
+            );
+        }
+        admit(
+            &mut ring,
+            neighbor_at,
+            sample(channel(1, 1), leg_at, leg_yaw),
+        );
+        core.advance(ring.seal(ms(neighbor_at)), &mut out);
+    }
+
+    let left_thigh_yaw = core
+        .project_overview()
+        .trackers
+        .into_iter()
+        .find(|row| row.assigned_bone == Some(Bone::LeftUpperLeg))
+        .and_then(|row| row.stay_aligned_yaw_deg)
+        .unwrap_or(0.0);
+    assert!(
+        left_thigh_yaw < -0.001,
+        "expected Stay Aligned moving correction to pull +yaw LeftUpperLeg toward 0 despite 1 ms ahead neighbors, got yaw_deg={left_thigh_yaw}"
+    );
 }

@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use slimevr_domain::{Angle, Bone, CommandError, MonoTime, StayAlignedPreset};
+use slimevr_domain::{ActiveStatus, Angle, Bone, CommandError, MonoTime, StayAlignedPreset};
 use slimevr_solver::{RelaxedPose, RelaxedPoses, YawMotion};
 use slimevr_state::{StayAlignedPoseConfig, UserProfile};
 
@@ -194,7 +194,7 @@ impl World {
         if elapsed < COUNTDOWN {
             return false;
         }
-        let (outcome, failure) = match self.measure_pose(recording.pose) {
+        let (outcome, failure) = match self.measure_pose(at, recording.pose) {
             Ok(config) => {
                 self.user
                     .stay_aligned_poses
@@ -223,8 +223,10 @@ impl World {
 
     fn measure_pose(
         &self,
+        at: MonoTime,
         target: StayAlignedPreset,
     ) -> Result<StayAlignedPoseConfig, StayAlignedRecordingFailure> {
+        const FRESH_ROTATION_WINDOW: Duration = Duration::from_millis(2000);
         if !LEGS
             .into_iter()
             .all(|bone| self.orientations[bone.index()].is_some())
@@ -243,13 +245,24 @@ impl World {
             if self.orientations[bone.index()].is_none() {
                 continue;
             }
-            let Some(input) = self
-                .trackers
-                .assigned_to(bone)
-                .and_then(|key| self.inputs.get(&key))
-            else {
+            let Some((row, input)) = self.trackers.assigned_to(bone).and_then(|key| {
+                let row = self.trackers.get(key)?;
+                let input = self.inputs.get(&key)?;
+                Some((row, input))
+            }) else {
                 return Err(StayAlignedRecordingFailure::MissingTrackers);
             };
+            let fresh = match row.status.active() {
+                Some(ActiveStatus::Ok) => input.last_rotation_at.is_some_and(|rot_at| {
+                    at.checked_since(rot_at.0)
+                        .is_none_or(|age| age < FRESH_ROTATION_WINDOW)
+                }),
+                Some(ActiveStatus::Sleeping) => input.last_rotation_at.is_some(),
+                Some(ActiveStatus::TimedOut) | None => false,
+            };
+            if !fresh {
+                return Err(StayAlignedRecordingFailure::MissingTrackers);
+            }
             let YawMotion::Resting(rotation) = input.motion.motion else {
                 return Err(StayAlignedRecordingFailure::NotStill);
             };
@@ -269,17 +282,28 @@ impl World {
         let offset = |left: Bone, right: Bone| {
             resting[left.index()]
                 .zip(resting[right.index()])
-                .filter(|&(left, right)| has_yaw(left) && has_yaw(right))
                 .map_or(0.0, |(left, right)| {
                     ((yaw(left) - yaw(right)) * 0.5).degrees()
                 })
+        };
+        let foot_angle_in_deg = match (
+            resting[Bone::LeftFoot.index()],
+            resting[Bone::RightFoot.index()],
+        ) {
+            (Some(left), Some(right)) => {
+                if !has_yaw(left) || !has_yaw(right) {
+                    return Err(StayAlignedRecordingFailure::WrongPose);
+                }
+                ((yaw(left) - yaw(right)) * 0.5).degrees()
+            }
+            _ => 0.0,
         };
         Ok(StayAlignedPoseConfig {
             recorded: true,
             enabled: true,
             upper_leg_angle_in_deg: offset(Bone::LeftUpperLeg, Bone::RightUpperLeg),
             lower_leg_angle_in_deg: offset(Bone::LeftLowerLeg, Bone::RightLowerLeg),
-            foot_angle_in_deg: offset(Bone::LeftFoot, Bone::RightFoot),
+            foot_angle_in_deg,
         })
     }
 

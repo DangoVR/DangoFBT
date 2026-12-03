@@ -194,6 +194,7 @@ impl StayAlignedTrackerState {
             YawMotion::Rotating => {
                 let Some(bone) = observation.bone else { return };
                 if !has_yaw(calibrated(self.accumulated_yaw_rad)) {
+                    self.pending_posture = None;
                     return;
                 }
                 let observations = neighbors();
@@ -207,7 +208,14 @@ impl StayAlignedTrackerState {
                 else {
                     return;
                 };
-                self.choose(budget, |yaw| cost.evaluate(tracker_yaw(calibrated(yaw))));
+                self.choose(budget, |yaw| {
+                    let candidate = calibrated(yaw);
+                    if has_yaw(candidate) {
+                        cost.evaluate(tracker_yaw(candidate))
+                    } else {
+                        f32::INFINITY
+                    }
+                });
             }
         }
     }
@@ -485,8 +493,13 @@ impl MovingCost {
                 .filter(|(_, freshness)| *freshness > 0.0)
         };
         let mut average = CircularMean::default();
+        let mut external_weight = 0.0_f32;
         if let Some((head, freshness)) = first(Head).filter(|(q, _)| has_yaw(*q)) {
-            average.add(tracker_yaw(head), center_weight(Head) * freshness);
+            let w = center_weight(Head) * freshness;
+            average.add(tracker_yaw(head), w);
+            if bone != Head {
+                external_weight += w;
+            }
         }
         let mut upper: [Option<(Angle, f32)>; UPPER.len()] = [None; UPPER.len()];
         for (i, part) in UPPER.into_iter().enumerate() {
@@ -501,7 +514,11 @@ impl MovingCost {
                 }
                 let yaw = tracker_yaw(q);
                 upper[i].get_or_insert((yaw, freshness));
-                average.add(yaw, center_weight(part) * freshness);
+                let w = center_weight(part) * freshness;
+                average.add(yaw, w);
+                if part != bone {
+                    external_weight += w;
+                }
             }
         }
         let mut leg_yaw = [(Angle::ZERO, 0.0_f32); 4];
@@ -509,7 +526,14 @@ impl MovingCost {
             let (q, freshness) = first(part).filter(|(q, _)| has_yaw(*q))?;
             let yaw = tracker_yaw(q);
             leg_yaw[i] = (yaw, freshness);
-            average.add(yaw, center_weight(part) * freshness);
+            let w = center_weight(part) * freshness;
+            average.add(yaw, w);
+            if part != bone {
+                external_weight += w;
+            }
+        }
+        if external_weight < 0.25 {
+            return None;
         }
 
         let own_offset = pose_offset(bone, pose);
@@ -974,5 +998,26 @@ mod tests {
             state.on_observation(at(300), raw(0.04), 0.5, observation, || &unknown_neighbors);
         assert_eq!(after, before);
         assert_eq!(state.pending_posture, None);
+
+        // Self sideways (!has_yaw) must also clear any pending posture hold.
+        state.on_observation(at(320), raw(0.05), 0.5, observation, || &standing_neighbors);
+        assert_eq!(state.pending_posture, Some((Posture::Standing, at(320))));
+        let mut sideways_obs = observation;
+        sideways_obs.bone = Some(Bone::Hip);
+        let sideways = RawRotation::from_wire_xyzw(
+            Orientation::from_axis_angle(slimevr_domain::Vector::Z, 90.0_f32.to_radians()).xyzw(),
+        );
+        state.on_observation(at(500), sideways, 0.5, sideways_obs, || &standing_neighbors);
+        assert_eq!(state.pending_posture, None);
+        assert_eq!(state.active_posture, Some(Posture::Sitting));
+
+        // Nearly expired external neighbors (~1990 ms) must pause moving correction instead of self-pulling.
+        let stale_neighbors = standing_neighbors.map(|mut n| {
+            if n.bone != Bone::LeftUpperLeg {
+                n.age = Duration::from_millis(1990);
+            }
+            n
+        });
+        assert!(MovingCost::new(Bone::LeftUpperLeg, poses, &stale_neighbors).is_none());
     }
 }

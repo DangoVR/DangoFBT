@@ -1353,9 +1353,17 @@ impl World {
                             } else {
                                 (
                                     orientations[other_bone.index()],
-                                    rotation_times[other_bone.index()]
-                                        .and_then(|t| sample_time.0.checked_since(t.0))
-                                        .unwrap_or(Duration::MAX),
+                                    rotation_times[other_bone.index()].map_or(Duration::MAX, |t| {
+                                        if let Some(age) = sample_time.0.checked_since(t.0) {
+                                            age
+                                        } else if t.0.checked_since(sample_time.0)
+                                            <= Some(Duration::from_millis(50))
+                                        {
+                                            Duration::ZERO
+                                        } else {
+                                            Duration::MAX
+                                        }
+                                    }),
                                 )
                             };
                             if let Some(calibrated_world) = calibrated {
