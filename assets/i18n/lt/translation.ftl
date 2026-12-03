@@ -4,48 +4,66 @@
 # And also comment the string if it's something not easy to translate, so you help
 # translators on what it means
 
-
 ## Websocket (server) status
-
 websocket-connecting = Įkeliama...
 websocket-connection_lost = Įvyko techninė klaida!
 websocket-connection_lost-desc = Panašu, kad įvyko techninė klaida { -app-name } serveryje. Patikrinkite log'us ir bandykite jį perkrauti.
 websocket-timedout = Nepavyko susisiekti su serveriu
 websocket-timedout-desc = Panašu, kad { -app-name } serveris užstrigo. Patikrinkite log'us ir bandykite jį perkrauti.
+websocket-report-question = Padėkite mums tai ištaisyti atsiųsdami klaidos ataskaitą.
+websocket-report-send = Siųsti ataskaitą
+websocket-report-sent = Ataskaita išsiųsta. Ačiū!
 websocket-error-close = Uždaryti { -app-name }
+websocket-error-logs = Atidaryti žurnalų aplanką
 
 ## Update notification
-
 version_update-title = Yra nauja versija: { $version }
 version_update-description = Paspaudus „{ version_update-update }“, bus atsiųstas { -app-name } diegiklis.
 version_update-update = Atnaujinti
 version_update-close = Atmesti
 
 ## Tips
-
 tips-find_tracker = Neaiškų, kuris sekiklis yra kuris? Pakratykite vieną - atitinkamas elementas bus paryškintas.
 tips-do_not_move_heels = Įrašymo metu pasirūpinkite, kad kulnai nejudėtų!
 tips-file_select = Tempkite failus čia, arba <u>pasirinkite</u> rankiniu būdu.
 tips-failed_webgl = Įvyko techninė klaida inicijuojant WebGL.
 
 ## Units
-
+unit-meter = Metras
+unit-foot = Pėda
+unit-inch = Colis
+unit-cm = cm
 
 ## Dropdown
-
+dropdown_select-all = Pažymėti viską
+dropdown_unselect-all = Atžymėti viską
 
 ## Text input
-
+# Accessible name for the eye button that reveals/hides a typed password
+input-password-show = Rodyti slaptažodį
+input-password-hide = Slėpti slaptažodį
 
 ## File input
-
+# Accessible name and tooltip for the icon-only button that clears a picked path
+file_input-clear = Išvalyti failą
+file_input-clear_folder = Išvalyti aplanką
 
 ## Window controls
-
+# Accessible names for the icon-only buttons in the title bar
+titlebar-docs = Atidaryti dokumentaciją
+titlebar-search = Ieškoti
+titlebar-settings = Atidaryti nustatymus
+titlebar-update = Atsisiųsti atnaujinimą
+titlebar-minimize = Sumažinti
+titlebar-maximize = Padidinti
 titlebar-close = Uždaryti
+titlebar-profiles = Profiliai
+titlebar-profiles-tooltip = Perjungti nustatymų ir naudotojo profilius
+titlebar-profiles-settings = Nustatymai
+titlebar-profiles-user = Naudotojas
+titlebar-profiles-manage = Tvarkyti profilius
 
 ## Body parts
-
 body_part-NONE = Nepriskirta
 body_part-HEAD = Galva
 body_part-NECK = Kaklas
@@ -57,6 +75,9 @@ body_part-RIGHT_UPPER_LEG = Dešinioji šlaunis
 body_part-RIGHT_LOWER_LEG = Dešinioji blauzda
 body_part-RIGHT_FOOT = Dešinioji pėda
 body_part-UPPER_CHEST = Viršutinė krūtinės dalis
+body_part-LOWER_CHEST = Apatinė krūtinė
+body_part-UPPER_WAIST = Viršutinis juosmuo
+body_part-LOWER_WAIST = Apatinis juosmuo
 body_part-HIP = Klubai
 body_part-LEFT_SHOULDER = Kairysis petys
 body_part-LEFT_UPPER_ARM = Kairysis žastas
@@ -95,69 +116,134 @@ body_part-RIGHT_RING_DISTAL = Dešiniojo bevardžio piršto tolimiausioji dalis
 body_part-RIGHT_LITTLE_PROXIMAL = Dešiniojo mažylio artimoji dalis
 body_part-RIGHT_LITTLE_INTERMEDIATE = Dešiniojo mažylio vidurinė dalis
 body_part-RIGHT_LITTLE_DISTAL = Dešiniojo mažylio tolimiausioji dalis
+body_part-LEFT_BIG_TOE = Kairės kojos didysis pirštas
+body_part-LEFT_INDEX_TOE = Kairės kojos antrasis pirštas
+body_part-LEFT_MIDDLE_TOE = Kairės kojos vidurinysis pirštas
+body_part-LEFT_RING_TOE = Kairės kojos ketvirtasis pirštas
+body_part-LEFT_LITTLE_TOE = Kairės kojos mažasis pirštas
+body_part-RIGHT_TOES = Dešinės kojos pirštai
+body_part-RIGHT_BIG_TOE = Dešinės kojos didysis pirštas
+body_part-RIGHT_INDEX_TOE = Dešinės kojos antrasis pirštas
+body_part-RIGHT_MIDDLE_TOE = Dešinės kojos vidurinysis pirštas
+body_part-RIGHT_RING_TOE = Dešinės kojos ketvirtasis pirštas
+body_part-RIGHT_LITTLE_TOE = Dešinės kojos mažasis pirštas
 
 ## Proportions
-
 skeleton_bone-NONE = Nenurodyta
 skeleton_bone-NECK = Kaklo ilgis
-skeleton_bone-NECK-desc =
-    Tai atstumas nuo galvos centro iki kaklo pagrindo.
+skeleton_bone-NECK-desc = Tai atstumas nuo galvos centro iki kaklo pagrindo.
     Norėdami tinkamai nustatyti, linktelėkite galvą aukštyn ir žemyn, arba palenkite
     galvą į kairę ir dešinę ir koreguokite, kol judesys kituose sekikliuose taps minimalus
-skeleton_bone-torso_group-desc =
-    Tai atstumas nuo kaklo pagrindo iki klubų.
+skeleton_bone-torso_group = Liemens ilgis
+skeleton_bone-torso_group-desc = Tai atstumas nuo kaklo pagrindo iki klubų.
     Norėdami tinkamai nustatyti, stovėkite tiesiai ir koreguokite, kol
     virtualūs klubai sutaps su jūsų realiaisiais.
 skeleton_bone-UPPER_CHEST = Viršutinės krūtinės ilgis
+skeleton_bone-UPPER_CHEST-desc = Tai atstumas nuo kaklo pagrindo iki krūtinės vidurio.
+    Norėdami jį sureguliuoti, pirmiausia tinkamai nustatykite „{ skeleton_bone-torso_group }“, tada keiskite šią reikšmę įvairiose pozicijose
+    (sėdint, pasilenkus, gulint ir pan.), kol virtualus stuburas sutaps su jūsų tikruoju.
+skeleton_bone-LOWER_CHEST = Apatinės krūtinės ilgis
+skeleton_bone-LOWER_CHEST-desc = Tai atstumas nuo krūtinės vidurio iki stuburo vidurio.
+    Norėdami jį sureguliuoti, pirmiausia tinkamai nustatykite „{ skeleton_bone-torso_group }“, tada keiskite šią reikšmę įvairiose pozicijose
+    (sėdint, pasilenkus, gulint ir pan.), kol virtualus stuburas sutaps su jūsų tikruoju.
+skeleton_bone-UPPER_WAIST = Viršutinio juosmens ilgis
+skeleton_bone-UPPER_WAIST-desc = Tai atstumas nuo stuburo vidurio iki vietos šiek tiek virš bambos.
+    Norėdami jį sureguliuoti, pirmiausia tinkamai nustatykite „{ skeleton_bone-torso_group }“, tada keiskite šią reikšmę įvairiose pozicijose
+    (sėdint, pasilenkus, gulint ir pan.), kol virtualus stuburas sutaps su jūsų tikruoju.
+skeleton_bone-LOWER_WAIST = Apatinio juosmens ilgis
+skeleton_bone-LOWER_WAIST-desc = Tai atstumas nuo vietos šiek tiek virš bambos iki vietos šiek tiek žemiau jos.
+    Norėdami jį sureguliuoti, pirmiausia tinkamai nustatykite „{ skeleton_bone-torso_group }“, tada keiskite šią reikšmę įvairiose pozicijose
+    (sėdint, pasilenkus, gulint ir pan.), kol virtualus stuburas sutaps su jūsų tikruoju.
 skeleton_bone-HIP = Klubų ilgis
+skeleton_bone-HIP-desc = Tai atstumas nuo vietos šiek tiek žemiau bambos iki klubų.
+    Norėdami jį sureguliuoti, pirmiausia tinkamai nustatykite „{ skeleton_bone-torso_group }“, tada keiskite šią reikšmę įvairiose pozicijose
+    (sėdint, pasilenkus, gulint ir pan.), kol virtualus stuburas sutaps su jūsų tikruoju.
 skeleton_bone-HIPS_WIDTH = Klubų plotis
-skeleton_bone-HIPS_WIDTH-desc =
-    Tai atstumas tarp jūsų kojų pradžios taškų.
+skeleton_bone-HIPS_WIDTH-desc = Tai atstumas tarp jūsų kojų pradžios taškų.
     Norėdami tinkamai nustatyti, atlikite pilną atstatymą tiesiomis kojomis ir koreguokite,
     kol virtualios kojos horizontaliai sutaps su realiosiomis.
+skeleton_bone-leg_group = Kojų ilgis
+skeleton_bone-leg_group-desc = Tai atstumas nuo klubų iki pėdų.
+    Norėdami jį sureguliuoti, pirmiausia tinkamai nustatykite „{ skeleton_bone-torso_group }“, tada keiskite šią reikšmę,
+    kol virtualios pėdos bus tame pačiame lygyje kaip ir jūsų tikrosios.
 skeleton_bone-UPPER_LEG = Šlaunies ilgis
+skeleton_bone-UPPER_LEG-desc = Tai atstumas nuo klubų iki kelių.
+    Norėdami jį sureguliuoti, pirmiausia tinkamai nustatykite „{ skeleton_bone-leg_group }“, tada keiskite šią reikšmę,
+    kol virtualūs keliai bus tame pačiame lygyje kaip ir jūsų tikrieji.
 skeleton_bone-LOWER_LEG = Blauzdos ilgis
+skeleton_bone-LOWER_LEG-desc = Tai atstumas nuo kelių iki kulkšnių.
+    Norėdami jį sureguliuoti, pirmiausia tinkamai nustatykite „{ skeleton_bone-leg_group }“, tada keiskite šią reikšmę,
+    kol virtualūs keliai bus tame pačiame lygyje kaip ir jūsų tikrieji.
 skeleton_bone-FOOT_LENGTH = Pėdos ilgis
-skeleton_bone-FOOT_LENGTH-desc =
-    Tai atstumas nuo kulkšnių iki kojų pirštų.
+skeleton_bone-FOOT_LENGTH-desc = Tai atstumas nuo kulkšnių iki kojų pirštų.
     Norėdami tinkamai nustatyti, atsistokite ant pirštų galų ir koreguokite, kol
     virtualios pėdos stabiliai laikysis vietoje.
 skeleton_bone-FOOT_SHIFT = Pėdos poslinkis
+skeleton_bone-FOOT_SHIFT-desc = Ši reikšmė yra horizontalus atstumas nuo kelio iki kulkšnies.
+    Ji perkelia pėdų atramos tašką, kad būtų prisitaikyta prie skirtingų avataro skeletų.
+    Norėdami ją sureguliuoti, sukalibravę žaidime palenkite pėdą žemyn. Jei taip darant koja nusileidžia,
+    padidinkite reikšmę; jei koja pakyla, sumažinkite. Pakeitę būtinai sukalibruokite iš naujo.
 skeleton_bone-SHOULDERS_DISTANCE = Pečių atstumas
+skeleton_bone-SHOULDERS_DISTANCE-desc = Tai vertikalus atstumas nuo kaklo pagrindo iki pečių.
+    Norėdami jį sureguliuoti, nustatykite „{ skeleton_bone-UPPER_ARM }“ į 0 ir keiskite šią reikšmę, kol virtualūs alkūnių sekikliai
+    vertikaliai susilygiuos su jūsų tikraisiais pečiais.
 skeleton_bone-SHOULDERS_WIDTH = Pečių plotis
+skeleton_bone-SHOULDERS_WIDTH-desc = Tai horizontalus atstumas tarp pečių.
+    Norėdami jį sureguliuoti, nustatykite „{ skeleton_bone-UPPER_ARM }“ į 0 ir keiskite šią reikšmę, kol virtualūs alkūnių sekikliai
+    horizontaliai susilygiuos su jūsų tikraisiais pečiais.
+skeleton_bone-arm_group = Rankų ilgis
+skeleton_bone-arm_group-desc = Tai atstumas nuo pečių iki riešų.
+    Norėdami jį sureguliuoti, pirmiausia tinkamai nustatykite „{ skeleton_bone-SHOULDERS_DISTANCE }“, nustatykite „{ skeleton_bone-HAND }“
+    į 0, tada keiskite šią reikšmę, kol rankų sekikliai susilygiuos su jūsų riešais.
 skeleton_bone-UPPER_ARM = Žasto ilgis
+skeleton_bone-UPPER_ARM-desc = Tai atstumas nuo pečių iki alkūnių.
+    Norėdami jį sureguliuoti, pirmiausia tinkamai nustatykite „{ skeleton_bone-arm_group }“, tada keiskite šią reikšmę,
+    kol alkūnių sekikliai susilygiuos su jūsų tikrosiomis alkūnėmis.
 skeleton_bone-LOWER_ARM = Dilbio ilgis
+skeleton_bone-LOWER_ARM-desc = Tai atstumas nuo alkūnių iki riešų.
+    Norėdami jį sureguliuoti, pirmiausia tinkamai nustatykite „{ skeleton_bone-arm_group }“, tada keiskite šią reikšmę,
+    kol alkūnių sekikliai susilygiuos su jūsų tikrosiomis alkūnėmis.
+skeleton_bone-HAND = Plaštakos ilgis
+skeleton_bone-HAND-desc = Tai atstumas nuo riešų iki krumplių.
+    Norėdami jį sureguliuoti, pirmiausia tinkamai nustatykite „{ skeleton_bone-arm_group }“, tada keiskite šią reikšmę,
+    kol rankų sekikliai vertikaliai susilygiuos su jūsų krumpliais.
 
 ## Tracker reset buttons
-
 reset-reset_all = Atstatyti visas proporcijas
 reset-reset_all_warning-reset = Atstatyti proporcijas
 reset-reset_all_warning-cancel = Atšaukti
 reset-full = Pilnas atstatymas
 reset-mounting = Tvirtinimo pozicijų atstatymas
+reset-mounting-feet = Pėdų kalibravimas
+reset-mounting-toes = Kojų pirštų kalibravimas
+reset-mounting-fingers = Rankų pirštų kalibravimas
 reset-yaw = Horizontalus atstatymas
+reset-error-mounting-need_full_reset = Prieš tvirtinimo kalibravimą reikia atlikti visišką atstatymą
+reset-error-yaw-need_full_reset = Prieš krypties (yaw) atstatymą reikia atlikti visišką atstatymą
+reset-error-need_positional_head = Žingsniniam tvirtinimo kalibravimui reikalingi VR akiniai arba pozicinis sekiklis
+reset-error-no_trackers = Nėra pasiekiamų sekiklių
+reset-error-no_feet_tracker = Nepriskirtas arba nepasiekiamas pėdų sekiklis
 
 ## Navigation bar
-
 navbar-home = Pradžia
 navbar-body_proportions = Kūno proporcijos
 navbar-trackers_assign = Sekiklių priskyrimas
 navbar-mounting = Tvirtinimo kalibravimas
 navbar-onboarding = Sąrankos vedlys
 navbar-settings = Nustatymai
+navbar-connect_trackers = Prijungti sekiklius
 
 ## Biovision hierarchy recording
-
 bvh-start_recording = Įrašyti BVH
+bvh-stop_recording = Išsaugoti BVH įrašą
 bvh-recording = Įrašoma...
+bvh-save_title = Išsaugoti BVH įrašą
 
 ## Tracking pause
-
 tracking-unpaused = Pristabdyti sekimą
 tracking-paused = Tęsti sekimą
 
 ## Widget: Developer settings
-
 widget-developer_mode = Kūrėjo režimas
 widget-developer_mode-high_contrast = Didelis kontrastas
 widget-developer_mode-precise_rotation = Tiksli rotacija
@@ -165,7 +251,6 @@ widget-developer_mode-fast_data_feed = Greitas duomenų perdavimas
 widget-developer_mode-raw_slime_rotation = Neapdorota rotacija
 
 ## Widget: IMU Visualizer
-
 widget-imu_visualizer = Sekimo duomenys
 widget-imu_visualizer-preview = Peržiūra
 widget-imu_visualizer-hide = Slėpti
@@ -173,9 +258,9 @@ widget-imu_visualizer-rotation_raw = Neapdorota rotacija
 widget-imu_visualizer-rotation_preview = Rotacijos peržiūra
 widget-imu_visualizer-acceleration = Akceleracija
 widget-imu_visualizer-position = Pozicija
+widget-imu_visualizer-stay_aligned = Nuolatinis lygiavimas
 
 ## Tracker status
-
 tracker-status-none = Nėra būsenos
 tracker-status-busy = Užimtas
 tracker-status-error = Klaida
@@ -183,18 +268,22 @@ tracker-status-disconnected = Atjungtas
 tracker-status-occluded = Užblokuotas
 tracker-status-ok = Veikiantis
 tracker-status-timed_out = Nebepasiekiamas
+tracker-status-sleeping = Miega
 
 ## Tracker status columns
-
 tracker-table-column-name = Pavadinimas
 tracker-table-column-type = Tipas
 tracker-table-column-battery = Baterija
+tracker-table-column-ping = Ping
+tracker-table-column-tps = TPS
+tracker-table-column-temperature = Temp. °C
 tracker-table-column-linear-acceleration = Akcel. X/Y/Z
 tracker-table-column-rotation = Rotacija X/Y/Z
 tracker-table-column-position = Pozicija X/Y/Z
+tracker-table-column-stay_aligned = Nuolatinis lygiavimas
+tracker-table-column-url = URL
 
 ## Tracker rotation
-
 tracker-rotation-front = Priekyje
 tracker-rotation-front_left = Priekyje kairėje
 tracker-rotation-front_right = Priekyje dešinėje
@@ -204,27 +293,30 @@ tracker-rotation-back = Gale
 tracker-rotation-back_left = Gale kairėje
 tracker-rotation-back_right = Gale dešinėje
 tracker-rotation-custom = Pasirinktinis
+tracker-rotation-mounting_reset = (naudojant tvirtinimo atstatymo orientaciją)
 
 ## Tracker information
-
 tracker-infos-manufacturer = Gamintojas
 tracker-infos-display_name = Rodomas pavadinimas
 tracker-infos-custom_name = Pasirinktinis pavadinimas
 tracker-infos-url = Sekiklio URL
 tracker-infos-hardware_identifier = Įrenginio ID
+tracker-infos-mac_address = MAC adresas
 tracker-infos-imu = IMU jutiklis
 tracker-infos-board_type = Pagrindinė plokštė
 tracker-infos-network_version = Protokolo versija
 tracker-infos-magnetometer = Magnetometras
 tracker-infos-magnetometer-status-v1 =
     { $status ->
-        [DISABLED] Išjungtas
-        [ENABLED] Įjungtas
-       *[NOT_SUPPORTED] Nepalaikomas
+    [DISABLED] Išjungtas
+    [ENABLED] Įjungtas
+    *[NOT_SUPPORTED] Nepalaikomas
     }
+tracker-infos-packet_loss = Paketų praradimas
+tracker-infos-packets_lost = Prarasta paketų
+tracker-infos-packets_received = Gauta paketų
 
 ## Tracker settings
-
 tracker-settings-back = Grįžti į sekiklio sąrašą
 tracker-settings-title = Sekiklio nustatymai
 tracker-settings-assignment_section = Priskyrimas
@@ -234,39 +326,89 @@ tracker-settings-mounting_section = Tvirtinimo kryptis
 tracker-settings-mounting_section-description = Kur sekiklis yra tvirtinamas?
 tracker-settings-mounting_section-edit = Keisti tvirtinimą
 tracker-settings-use_mag = Leisti sekiklio magnetometro naudojimą
+
+# Multiline!
+tracker-settings-use_mag-description = Ar šis sekiklis turėtų naudoti savo magnetometrą dreifui mažinti, kai magnetometro naudojimas yra leidžiamas? <b>Neišjunkite sekiklio keisdami šį nustatymą!</b>
+
+    Pirmiausia turite leisti naudoti magnetometrą, <magSetting>spustelėkite čia, kad pereitumėte į nustatymą</magSetting>.
 tracker-settings-use_mag-label = Leisti magnetometro naudojimą
+
+# The .<name> means it's an attribute and it's related to the top key.
+# In this case that is the settings for the assignment section.
+tracker-settings-bone_offset_section = Kaulo poslinkis
+tracker-settings-bone_offset_section-description = Kaulo poslinkis nuo šio sekiklio, metrais.
+tracker-settings-bone_offset_section-x = X
+tracker-settings-bone_offset_section-y = Y
+tracker-settings-bone_offset_section-z = Z
 tracker-settings-name_section = Sekiklio pavadinimas
 tracker-settings-name_section-description = Sugalvokite jam mielą vardą :)
 tracker-settings-name_section-placeholder = NightyBeast kairė koja
 tracker-settings-name_section-label = Sekiklio pavadinimas
+tracker-settings-name_section-save_error = Nepavyko išsaugoti sekiklio pavadinimo.
 tracker-settings-forget = Pamiršti sekiklį
+tracker-settings-forget-description = Atjungia sekiklį ir pašalina jį iš { -app-name } kartu su jo išsaugotais nustatymais (kūno dalimi, tvirtinimu, pavadinimu). Jei jis vis dar įjungtas, jis pasirodys pagrindiniame puslapyje prie naujų sekiklių, kad galėtumėte jį vėl pridėti.
 tracker-settings-forget-label = Pamiršti sekiklį
+tracker-settings-forget-modal-title = Pamiršti šį sekiklį?
+tracker-settings-forget-modal-cancel = Atšaukti
+tracker-settings-forget-modal-confirm = Pamiršti sekiklį
+tracker-settings-imu_graphs-title = Tiesioginiai sekiklio duomenys
+tracker-settings-imu_graphs-raw_accel = Neapdorotas pagreitis
+tracker-settings-imu_graphs-linear_accel = Linijinis pagreitis
+tracker-settings-imu_graphs-raw_rotation = Neapdorotas sukimasis
+tracker-settings-imu_graphs-rotation = Sukimasis
+tracker-settings-imu_graphs-live-pause = Pristabdyti tiesioginį srautą
+tracker-settings-imu_graphs-live-resume = Tęsti tiesioginį srautą
+tracker-settings-update-unavailable-v2 = Leidimų nerasta
+tracker-settings-update-incompatible = Nepavyksta atnaujinti. Nesuderinama plokštės arba programinės įrangos versija
 tracker-settings-update-low-battery = Negalima atnaujinti, baterijos lygis žemesnis nei 50%
 tracker-settings-update-up_to_date = Atnaujinta
+tracker-settings-update-blocked = Atnaujinimas nepasiekiamas; nėra kito prieinamo leidimo.
 tracker-settings-update = Atnaujinti dabar
 tracker-settings-update-title = Programinės įrangos versija
+tracker-settings-current-version = Dabartinė
+tracker-settings-latest-version = Naujausia
+tracker-settings-build-date = Sukūrimo data
 
 ## Dongle settings
-
+dongle-infos-model = Modelis
 dongle-infos-hardware_revision = Įrenginio revizija
+dongle-status-connected = Prijungtas
 dongle-status-disconnected = Atjungtas
 dongle-settings-back = Grįžti į sekiklio sąrašą
+dongle-settings-title = Imtuvo nustatymai
+dongle-settings-name_section = Imtuvo pavadinimas
+dongle-settings-name_section-description = Suteikite jam mielą pravardę :3
+dongle-settings-name_section-placeholder = Futuros USB daikčiukas
 dongle-settings-update = Atnaujinti dabar
 dongle-settings-update-title = Programinės įrangos versija
+dongle-settings-paired_trackers = Suporuoti sekikliai
+dongle-settings-paired_trackers-empty = Prie šio imtuvo dar nesuporuotas nė vienas sekiklis.
+dongle-settings-pair = Suporuoti sekiklį
+dongle-settings-forget_tracker = Pamiršti
+dongle-settings-forget_tracker_aria = Pamiršti { $name }
+dongle-settings-telemetry-title = Tiesioginė telemetrija
+dongle-settings-telemetry-select_trackers = Pasirinkti sekiklius
+dongle-settings-telemetry-select_trackers-summary = { $count } iš { $total } sekiklių
+dongle-settings-telemetry-show_min_max = Min./Maks.
+dongle-settings-telemetry-chart_rssi = Signalo stiprumas (RSSI) · dBm
+dongle-settings-telemetry-chart_loss = Paketų praradimas · %
+dongle-settings-telemetry-chart_gaps = Praradimo tarpų įvykiai · Paketų tarpai pagal TPS
+dongle-settings-telemetry-footnote = Praradimo tarpų įvykiai žymi sritis, kuriose paketų atnaujinimai vėlavo, palyginti su sekiklio TPS dažniu. Tamsesnės ir platesnės žymės rodo ilgesnę ryšio nutrūkimo trukmę.
+
+# Accessible name and tooltip for the icon-only button that pauses/resumes the live telemetry feed
+dongle-settings-telemetry-live-pause = Pristabdyti tiesioginį srautą
+dongle-settings-telemetry-live-resume = Tęsti tiesioginį srautą
 
 ## Tracker part card info
-
 tracker-part_card-unassigned = Nepriskirtas
 
 ## Body assignment menu
-
 body_assignment_menu = Kur norite priskirti šį sekiklį?
 body_assignment_menu-description = Pasirinkite kūno vietą, į kurią priskirti šį sekikli. Taip pat galite valdyti visus sekiklius vienu metu, o ne po vieną.
 body_assignment_menu-manage_trackers = Tvarkyti visus sekiklius
 body_assignment_menu-unassign_tracker = Išvalyti sekiklio priskyrimą
 
 ## Tracker assignment menu
-
 # A -translation_key (with a dash in the front) means that it's a label.
 # It can only be used in the translation file, it's nice for reusing names and that kind of stuff.
 #
@@ -274,57 +416,290 @@ body_assignment_menu-unassign_tracker = Išvalyti sekiklio priskyrimą
 # maybe your language does.
 # This line cares about multilines.
 # <b>text</b> means that the text should be bold.
-tracker_selection_menu-neck_warning =
-    <b>Dėmesio:</b> Kaklo sekiklio naudojimas gali sutrikdyti kraujotaką į 
+tracker_selection_menu-neck_warning = <b>Dėmesio:</b> Kaklo sekiklio naudojimas gali sutrikdyti kraujotaką į
     galvą ir būti mirtinai pavojingas, jei dirželis netinkamai sureguliuotas!
 tracker_selection_menu-neck_warning-done = Suprantu riziką
 tracker_selection_menu-neck_warning-cancel = Atšaukti
 
 ## Mounting menu
-
 mounting_selection_menu = Kur norite tvirtinti šį sekiklį?
 mounting_selection_menu-close = Uždaryti
 
 ## Sidebar settings
-
+settings-advanced_section = Išplėstiniai nustatymai
+settings-sidebar-profiles = Profiliai
+settings-profiles-settings = Nustatymų profiliai
+settings-profiles-settings-description = Jūsų sąranka: sekikliai, išvestys, atstatymai, klavišų kombinacijos ir visi kiti nustatymai. Perjungus pritaikoma iš karto.
+settings-profiles-user = Naudotojo profiliai
+settings-profiles-user-description = Asmuo, dėvintis sekiklius: ūgis ir kūno proporcijos.
+settings-profiles-new_settings = Naujas profilis
+settings-profiles-new_user = Naujas profilis
+settings-profiles-default_name = Profilis { $n }
+settings-profiles-start_from = Pradėti nuo
+settings-profiles-start_from-defaults = Numatytieji nustatymai
+settings-profiles-start_from-copy = „{ $name }“ kopija
+settings-profiles-name = Profilio pavadinimas
+settings-profiles-create = Sukurti
+settings-profiles-save = Išsaugoti
+settings-profiles-cancel = Atšaukti
+settings-profiles-rename = Pervadinti
+settings-profiles-duplicate = Dubliuoti
+settings-profiles-delete = Ištrinti
+settings-profiles-delete-active = Pasirinkite kitą profilį, kad galėtumėte ištrinti šį
+settings-profiles-delete_action = Ištrinti
+settings-profiles-delete_confirm = Ištrinti „{ $name }“? Šio veiksmo atšaukti negalima.
+settings-profiles-copy_name = { $name } kopija
+settings-profiles-error-invalid_kind = Trūksta profilio tipo.
+settings-profiles-error-invalid_name = Pavadinime gali būti tik raidės, skaičiai, tarpai, - ir _, iki 64 simbolių.
+settings-profiles-error-already_exists = Profilis tokiu pavadinimu jau egzistuoja.
+settings-profiles-error-not_found = Šis profilis nebeegzistuoja.
+settings-profiles-error-is_active = Pasirinkto profilio ištrinti negalima. Pirmiausia pasirinkite kitą.
+settings-profiles-error-failed = Serveriui nepavyko išsaugoti profilio failų.
+settings-sidebar-search = Ieškoti nustatymų ir puslapių
+settings-sidebar-search-empty = Nėra jūsų paiešką atitinkančių rezultatų
+settings-sidebar-search-hint = Rašykite, kad ieškotumėte visuose nustatymuose ir puslapiuose
+settings-sidebar-search-navigate = Naršyti
+settings-sidebar-search-open = Atidaryti
+settings-sidebar-search-close = Uždaryti
+settings-search-section-page = Puslapis
+settings-search-manual_proportions = Rankinės proporcijos
 settings-sidebar-general = Bendrieji
+settings-sidebar-outputs = Išvestys
+settings-sidebar-routing = Kaulų maršrutizavimas
+settings-sidebar-driver = SteamVR / Monado tvarkyklė
+settings-sidebar-resets = Atstatymai
+settings-sidebar-stay_aligned = Nuolatinis lygiavimas
+settings-sidebar-tracking = Sekimas
+settings-sidebar-trackers = Sekikliai
 settings-sidebar-interface = Sąsaja
+settings-sidebar-vrchat_osc = VRChat OSC
+settings-sidebar-osc_vmc = VMC
 settings-sidebar-utils = Įrankiai
 settings-sidebar-serial = Serijinė konsolė
+settings-sidebar-logs = Žurnalai
 settings-sidebar-appearance = Išvaizda
+settings-sidebar-home = Pagrindinis ekranas
+settings-sidebar-checklist = Sekimo kontrolinis sąrašas
 settings-sidebar-behavior = Elgsena
 settings-sidebar-firmware-tool = DIY sekiklių programinės įrangos įrankis
+settings-sidebar-vrc_warnings = VRChat konfigūracijos įspėjimai
 settings-sidebar-advanced = Išplėstiniai
 
 ## Bone routing settings
+settings-routing = Kaulų maršrutizavimas
+settings-routing-description = Pasirinkite, ką siunčia kiekviena išvestis.
+    SteamVR / Monado, VRChat OSC ir VMC gali gauti skirtingus kūno dalių rinkinius.
+settings-routing-mode = Nukreipimo režimas
+settings-routing-automatic-label = Automatinis nukreipimas
+settings-routing-automatic-description = Siunčia kiekvieną kaulą į tinkamiausią išvestį, kad niekas nebūtų siunčiama du kartus. Išjunkite, jei norite patys pasirinkti išvestis kiekvienam kaului.
+settings-routing-bone = Kaulas
+settings-routing-cell-required = Privaloma šiai išvesčiai
+settings-routing-cell-unavailable = Šioje platformoje ši išvestis nepasiekiama
+settings-routing-cell-duplicate = Kaulas nukreiptas į kelias išvestis, todėl programose gali būti rodomi pasikartojantys sekikliai
+settings-routing-duplicate-warning =
+    { $bones } { $boneCount ->
+    [one] yra nukreiptas
+    [few] yra nukreipti
+    [many] yra nukreipti
+    *[other] yra nukreipti
+    } į kelias išvestis ({ $outputs }), todėl programose gali būti rodomi pasikartojantys sekikliai.
+settings-routing-outputs = Išvestys
+settings-routing-bones = Kaulai
+settings-routing-bones-description = Išjunkite automatinį režimą, kad galėtumėte patys pasirinkti kaulus kiekvienai išvesčiai.
+settings-routing-legend-sent = Siunčiama
+settings-routing-legend-not_sent = Palaikoma, nesiunčiama
+settings-routing-legend-unsupported = Nepalaikoma
+settings-routing-legend-editable = Galima perjungti
+settings-routing-output-driver = SteamVR / Monado tvarkyklė
+settings-routing-output-vrc_osc = VRChat OSC
+settings-routing-output-vmc = VMC
+settings-routing-output-bone-count = Nukreipta { $routed } iš { $accepts } kaulų
+settings-routing-output-badge-sending = Siunčiama
+settings-routing-output-sending-description = Prisijungta ir gaunami kaulų duomenys.
+settings-routing-output-badge-stopped = Neveikia
+settings-routing-output-stopped-description = SteamVR arba Monado tvarkyklė neprisijungusi.
+settings-routing-output-badge-idle = Laukia
+settings-routing-output-idle-description = Įjungta, tačiau nuotolinis galinis taškas nerastas.
+settings-routing-output-badge-off = Išjungta
+settings-routing-output-off-description = Išjungta jos nustatymuose.
+settings-routing-output-badge-empty = Nieko nenukreipta
+settings-routing-output-empty-description = Įjungta, tačiau į ją nenukreiptas nė vienas kaulas.
+settings-routing-output-badge-unavailable = Nepasiekiama
+settings-routing-output-unavailable-description = Šioje platformoje išvestis nepasiekiama.
+settings-routing-group-spine = Stuburas ir liemuo
+settings-routing-group-legs = Kojos
+settings-routing-group-arms = Rankos
+settings-routing-group-fingers = Pirštai
+settings-routing-row-left_fingers = Kairės rankos pirštai
+settings-routing-row-right_fingers = Dešinės rankos pirštai
+settings-routing-group-toes = Kojų pirštai
+settings-routing-row-left_toes = Kairės kojos pirštai
+settings-routing-row-right_toes = Dešinės kojos pirštai
+settings-routing-hands-warning = <b>Įspėjimas:</b> nukreipus rankas į SteamVR / Monado, bus pakeista tikrų valdiklių įvestis.
+    Tai darykite tik tuo atveju, jei norite, kad jūsų rankas sektų { -app-name } sekikliai.
 
+    Vis tiek nukreipti rankas ten?
 settings-routing-hands-warning-cancel = Atšaukti
+settings-routing-hands-warning-done = Nukreipti rankas
 
 ## SteamVR / Monado output settings
 
+settings-driver = SteamVR / Monado tvarkyklė
+settings-driver-description = SlimeVR tvarkyklės, kurią naudoja tiek SteamVR, tiek Monado, nustatymai.
+settings-driver-output_group = Išvestis
+settings-driver-data_group = Siunčiami duomenys
+settings-driver-enable = Įjungti
+settings-driver-enable-description = Siųskite savo sekiklius į SteamVR arba Monado ir gaukite juos per SlimeVR tvarkyklę. Jei tai išjungta, jie visai negalės prisijungti prie { -app-name }.
+settings-driver-status-title = Būsena
+settings-driver-status-connection = Tvarkyklės ryšys
+settings-driver-status-badge-connected = Prisijungta
+settings-driver-status-badge-waiting = Laukiama
+settings-driver-status-badge-disabled = Išjungta
+settings-driver-status-badge-unavailable = Nepasiekiama
+settings-driver-status-connection-connected = Tvarkyklė prisijungusi ir gauna jūsų sekiklių duomenis.
+settings-driver-status-connection-waiting = Laukiama, kol SteamVR arba Monado prisijungs per SlimeVR tvarkyklę.
+settings-driver-status-connection-disabled = Išjungta, todėl niekas negali prisijungti.
+settings-driver-status-connection-unavailable = Šioje platformoje ši išvestis neegzistuoja.
+settings-driver-bones = Siunčiami kaulai
+settings-driver-bones-description = Kurie kaulai siunčiami šia išvestimi, konfigūruojama skiltyje „Kaulų nukreipimas“.
+settings-driver-bones-link = Atidaryti kaulų nukreipimą
+settings-driver-velocity = Siųsti greitį
+settings-driver-velocity-description = Siųsti linijinio ir kampinio greičio duomenis tvarkyklei. Tai leidžia SteamVR / Monado numatyti sekiklių pozas ir užtikrina suderinamumą su programomis, kurioms šių duomenų reikia.
 
 ## Tracker mechanics
-
+settings-general-mounting_method = Tvirtinimo kalibravimo būdas
+settings-general-mounting_method-pose_only = Naudojama tik pozos tvirtinimo kalibravimui.
+settings-general-mounting_method-description = Koks tvirtinimo kalibravimo būdas naudojamas jūsų sekiklių tvirtinimo orientacijai sukalibruoti.
 settings-general-tracker_mechanics-filtering = Filtravimas
-settings-general-tracker_mechanics-filtering-type-none = Be filtravimo
-settings-general-tracker_mechanics-filtering-type-none-description = Naudoja judesius be jokio filtravimo.
-settings-general-tracker_mechanics-filtering-type-smoothing = Švelninimas
-settings-general-tracker_mechanics-filtering-type-smoothing-description = Sušvelnina judesius, bet prideda sekimo vėlavimą.
-settings-general-tracker_mechanics-filtering-type-prediction = Prognozavimas
-settings-general-tracker_mechanics-filtering-amount = Filtravimo stiprumas
+settings-general-tracker_mechanics-filtering-smoothing-strength = Glodinimo stiprumas
+settings-general-tracker_mechanics-filtering-smoothing-strength-description = Glodina judesius. Nustatykite 0, kad išjungtumėte.
+settings-general-tracker_mechanics-filtering-prediction-strength = Numatymo stiprumas
+settings-general-tracker_mechanics-filtering-prediction-strength-description = Kompensuoja delsą. Nustatykite 0, kad išjungtumėte.
+settings-general-fk_settings-reset_behaviour_group = Atstatymo elgsena
 settings-general-tracker_mechanics-yaw-reset-smooth-time = Horizontalaus atstatymo sušvelninimo laikas (0 s išjungs švelninimą)
+settings-general-tracker_mechanics-yaw-reset-smooth-time-description = Sušvelnina sekiklių pasisukimą atliekant posūkio (yaw) atstatymą. 0 s išjungia švelninimą.
 settings-general-tracker_mechanics-save_mounting_reset = Išsaugoti automatinio tvirtinimo pozicijų kalibravimą
-settings-general-tracker_mechanics-save_mounting_reset-description =
-    Išsaugo sekiklių automatinio tvirtinimo pozicijų kalibravimą tarp paleidimų iš naujo. Tai yra naudinga,
+settings-general-tracker_mechanics-save_mounting_reset-description = Išsaugo sekiklių automatinio tvirtinimo pozicijų kalibravimą tarp paleidimų iš naujo. Tai yra naudinga,
     jeigu naudojate sekimo aprangą, kuriame sekikliai nepajuda tarp sesijų. <b>Nerekomenduojama įprastiems naudotojams!</b>
+settings-general-tracker_mechanics-magnetometer_group = Magnetometras
+settings-general-tracker_mechanics-connection_group = Ryšys
 settings-general-tracker_mechanics-use_mag_on_all_trackers = Naudoti magnetometrą visuose IMU jutikliuose, kurie jį turi
+settings-general-tracker_mechanics-use_mag_on_all_trackers-description = Naudoja magnetometrą visuose sekikliuose su suderinama programine įranga, taip sumažindamas dreifą stabilioje magnetinėje aplinkoje.
+    Galima išjungti atskirai kiekvieno sekiklio nustatymuose. <b>Neišjunkite nė vieno sekiklio, kol perjungiate šią parinktį!</b>
+settings-general-tracker_mechanics-trackers_over_usb = Sekikliai per USB
+settings-general-tracker_mechanics-trackers_over_usb-description = Įjungia HID sekiklių duomenų gavimą per USB. Įsitikinkite, kad prijungtuose sekikliuose įjungtas <b>ryšys per HID</b>!
+settings-general-tracker_mechanics-timeout_delay = Atsijungimo laiko limitas
+settings-general-tracker_mechanics-timeout_delay-description = Kiek laiko turi praeiti praradus ryšį, kol sekiklis pažymimas kaip „{ tracker-status-disconnected }“.
+settings-stay_aligned-description = Stay Aligned sumažina sekiklių IMU dreifą. Nejudantys sekikliai užfiksuojami vietoje be jokio papildomo nustatymo. Norėdami koreguoti sekiklius ir judėdami, įrašykite naudojamas pozas.
+settings-stay_aligned-enabled-label = Įjungti Stay Aligned
+settings-stay_aligned-enabled-label-description = Įjunkite arba išjunkite Stay Aligned visiems savo sekikliams.
+settings-stay_aligned-status_group = Būsena
+settings-stay_aligned-status-correction = Koregavimas
+settings-stay_aligned-status-position = Dabartinė aptikta padėtis
+settings-stay_aligned-position-unknown = Neatpažinta
+settings-stay_aligned-position-standing = Stovima
+settings-stay_aligned-position-sitting = Sėdima
+settings-stay_aligned-position-flat = Ant grindų
+settings-stay_aligned-position-kneeling = Klūpima
+settings-stay_aligned-trackers-missing = Trūksta sekiklio šioms dalims: { $parts }.
+settings-stay_aligned-status-badge-disabled = Išjungta
+settings-stay_aligned-status-badge-correcting = Koreguojama
+settings-stay_aligned-status-badge-not_correcting = Nekoreguojama
+settings-stay_aligned-status-text-disabled = Įjunkite Stay Aligned, kad sekikliai būtų koreguojami.
+settings-stay_aligned-status-text-correcting = Judantys sekikliai koreguojami pagal jūsų dabartinę pozą.
+settings-stay_aligned-status-text-pose_unusable = Šioje pozoje judantys sekikliai nekoreguojami.
+settings-stay_aligned-status-pose-name = { $pose }.
+settings-stay_aligned-status-badge-pose-ready = Paruošta
+settings-stay_aligned-status-badge-pose-not_recorded = Neįrašyta
+settings-stay_aligned-status-badge-pose-disabled = Išjungta
+settings-stay_aligned-status-badge-pose-unknown = Neatpažinta
+settings-stay_aligned-status-pose-ready = Judančius sekiklius galima koreguoti naudojant šią pozą.
+settings-stay_aligned-status-pose-not_recorded = Įrašykite šią pozą, kad joje būtų galima koreguoti judančius sekiklius.
+settings-stay_aligned-status-pose-disabled = Ši poza yra išjungta, todėl joje judantys sekikliai nekoreguojami.
+settings-stay_aligned-status-pose-unknown = Jūsų padėtis neatitinka jokios pozos, todėl judantys sekikliai nekoreguojami.
+settings-stay_aligned-status-largest_correction = Didžiausia korekcija
+settings-stay_aligned-status-largest_correction-part = { $part } nuo paskutinio atstatymo.
+settings-stay_aligned-status-largest_correction-none = Nuo paskutinio atstatymo nebuvo koreguotas nė vienas sekiklis.
+settings-stay_aligned-status-largest_correction-off = Kai Stay Aligned išjungta, niekas nekoreguojama.
+settings-stay_aligned-poses_group = Laisvos pozos
+settings-stay_aligned-poses_group-description = Stay Aligned turi žinoti, kokia yra jūsų kojų padėtis kiekvienoje pozoje, kurioje žaidžiate. Įrašykite tas, kurias naudojate. Naudojami tik kojų ir liemens duomenys; rankos ir plaštakos gali būti bet kur.
+settings-stay_aligned-pose-standing = Stovint
+settings-stay_aligned-pose-standing-description = Stovėkite atsipalaidavę, kojas laikykite natūralioje padėtyje.
+settings-stay_aligned-pose-sitting = Sėdint ant kėdės
+settings-stay_aligned-pose-sitting-description = Atsipalaidavę sėdėkite ant kėdės, pėdomis liesdami grindis.
+settings-stay_aligned-pose-flat = Sėdint ant grindų arba gulint ant nugaros
+settings-stay_aligned-pose-flat-description = Atsipalaidavę sėdėkite ant grindų, ištiesę kojas priešais save.
+settings-stay_aligned-badge-recorded = Įrašyta
+settings-stay_aligned-badge-not_recorded = Neįrašyta
+settings-stay_aligned-badge-default = Numatytoji
+settings-stay_aligned-record = Įrašyti
+settings-stay_aligned-record_again = Įrašyti iš naujo
+settings-stay_aligned-toggle-record_first = Pirmiausia įrašykite šią pozą
+settings-stay_aligned-debug-label = Derinimas
+settings-stay_aligned-debug-description = Pranešdami apie Stay Aligned problemas, pridėkite savo nustatymus.
+settings-stay_aligned-debug-copy-label = Kopijuoti nustatymus į iškarpinę
+settings-stay_aligned-debug-copy-short = Kopijuoti
 
 ## Stay Aligned pose recorder
-
+settings-stay_aligned-recorder-close = Atšaukti
+settings-stay_aligned-recorder-step-trackers = Sekikliai
+settings-stay_aligned-recorder-step-full_reset = Pilnas atstatymas
+settings-stay_aligned-recorder-step-mounting = Tvirtinimo kalibravimas
+settings-stay_aligned-recorder-step-feet_mounting = Pėdų kalibravimas
+settings-stay_aligned-recorder-step-record = Įrašyti pozą
+settings-stay_aligned-recorder-trackers-intro = Stay Aligned reikia krūtinės, juosmens arba klubų sekiklio, taip pat abiejų šlaunų ir abiejų kulkšnių sekiklių.
+settings-stay_aligned-recorder-trackers-assign = Priskirti sekiklius
+settings-stay_aligned-recorder-full_reset-intro = Pozos matuojamos pagal sukalibruotus sekiklius, todėl pirmiausia reikia atlikti pilną sekiklių atstatymą.
+settings-stay_aligned-recorder-mounting-intro = Kojų kryptis nustatoma pagal tai, kaip pritvirtinti sekikliai, todėl juos pirmiausia reikia sukalibruoti.
+settings-stay_aligned-recorder-feet_mounting-intro = Pėdų kampai matuojami pagal tai, kaip pritvirtinti pėdų sekikliai, o pėdos turi atskirą kalibravimą.
+settings-stay_aligned-recorder-arms = Rankos ir plaštakos gali būti bet kur.
+settings-stay_aligned-recorder-record-step-0 = 1. Paspauskite „Pradėti“, tada užimkite pozą.
+settings-stay_aligned-recorder-record-step-1 = 2. Nejudėkite. Poza bus išsaugota iškart, kai visi sekikliai bus ramybės būsenoje.
+settings-stay_aligned-recorder-start = Pradėti
+settings-stay_aligned-recorder-start_over = Pradėti iš naujo
+settings-stay_aligned-recorder-try_again = Bandyti dar kartą
+settings-stay_aligned-recorder-redo_preparation = Pakartoti paruošimą
+settings-stay_aligned-recorder-live-hold = Išlaikykite pozą ir nejudinkite sekiklių.
+settings-stay_aligned-recorder-live-wrong_pose = Netinkama poza.
+settings-stay_aligned-recorder-live-detected = Aptikta: { $position }.
+settings-stay_aligned-recorder-live-not_still = Kai kurie sekikliai nebuvo visiškai ramūs.
+settings-stay_aligned-recorder-live-missing = Trūksta kai kurių sekiklių.
+settings-stay_aligned-recorder-live-not_calibrated = Pirmiausia reikia atstatyti sekiklius.
+settings-stay_aligned-recorder-part-upper_body = Viršutinė kūno dalis
+settings-stay_aligned-recorder-state-still = Nejuda
+settings-stay_aligned-recorder-state-moving = Juda
 
 ## Keybinds Page
-
+settings-keybinds-description = Keiskite įvairių sparčiųjų klavišų priskyrimus
+keybind_config-keybind_name = Spartusis klavišas
+keybind_config-keybind_value = Kombinacija
+keybind_config-keybind_delay = Delsa (sekundėmis)
+settings-keybinds_full-reset = Pilnas atstatymas
+settings-keybinds_yaw-reset = Posūkio (yaw) atstatymas
+settings-keybinds_mounting-reset = Tvirtinimo atstatymas
+settings-keybinds_feet-mounting-reset = Pėdų tvirtinimo atstatymas
+settings-keybinds_pause-tracking = Pristabdyti sekimą
+settings-keybinds_reset-all-button = Atstatyti viską
+settings-keybinds-system-managed-description = Jūsų darbalaukio aplinka pati tvarko visuotinius sparčiuosius klavišus, todėl juos reikia keisti sistemos nustatymuose.
+settings-keybinds-open-system-settings-button = Atidaryti sistemos nustatymus
+settings-keybinds-system-managed-hint = Nustatoma sistemos nustatymuose
+settings-keybinds-unsupported-description = Šioje platformoje visuotiniai spartieji klavišai nepalaikomi.
+settings-sidebar-keybinds = Spartieji klavišai
+settings-keybinds-recorder-modal-title = Priskirti spartųjį klavišą:
+settings-keybinds-recorder-modal-unbind-button = Atsieti
+settings-keybinds-recorder-modal-done-button = Atlikta
 settings-keybinds-recorder-modal-cancel-button = Atšaukti
+settings-keybinds-recorder-modal-key-enter = Enter
+settings-keybinds-recorder-modal-key-backspace = Backspace
+settings-keybinds-recorder-modal-key-escape = Esc
+settings-keybinds-already-assigned = Jau naudojama: { $name }
+settings-keybinds-click-to-record = Spustelėkite, kad įrašytumėte spartųjį klavišą
+settings-keybinds-change-shortcut = Spustelėkite, kad pakeistumėte spartųjį klavišą
+settings-keybinds-reset-single = Atkurti numatytąjį spartųjį klavišą
+settings-reset-single = Atkurti numatytąją šio nustatymo reikšmę
+settings-keybinds-recorder-hint-recording = Paspauskite ir palaikykite norimus klavišus, tada atleiskite
+settings-keybinds-error-unsupported-key = Šio klavišo negalima naudoti sparčiajame klaviše
+settings-keybinds-error-add-modifier = Kartu su šiuo klavišu palaikykite Ctrl, Alt arba Super
 
 ## FK/Tracking settings
 
@@ -332,6 +707,7 @@ settings-keybinds-recorder-modal-cancel-button = Atšaukti
 # Why the name: came from the idea of noclip in video games, but is the opposite where clipping to the floor is a desired feature
 # Definition: prevents the foot trackers from going lower than they were when a reset was performed
 settings-general-fk_settings-leg_tweak-floor_clip = Rėmimas prie grindų
+
 # Skating correction:
 # Why the name: without this enabled the feet will often slide across the ground as if you're skating across the ground.
 #  Since this largely prevents this, it corrects for it hence skating correction.
@@ -340,185 +716,1684 @@ settings-general-fk_settings-leg_tweak-skating_correction = Slydimo korekcija
 settings-general-fk_settings-leg_tweak-toe_snap = Pėdų pasukimo spėjimas
 settings-general-fk_settings-leg_tweak-foot_plant = Pėdos prispaudimas
 settings-general-fk_settings-leg_tweak-skating_correction-amount = Slydimo korekcijos stiprumas
+settings-general-fk_settings-leg_tweak-skating_correction-amount-description = Didesnė reikšmė lems agresyvesnį koregavimą, tačiau tam tikrų judesių metu gali sumažinti tikslumą.
+settings-general-fk_settings-leg_tweak-skating_correction-description = Koreguoja pėdų slydimą, tačiau tam tikrų judesių metu gali sumažinti tikslumą.
+settings-general-fk_settings-leg_tweak-floor_clip-description = Neleidžia pėdoms įsmigti į grindis – tai nutikus, jas kilsteli aukštyn.
+settings-general-fk_settings-leg_tweak-toe_snap-description = Kai nenaudojami pėdų sekikliai, apytiksliai nustato pėdų pasukimą pasistiebus ant pirštų galiukų.
+settings-general-fk_settings-leg_tweak-foot_plant-description = Kai nenaudojami pėdų sekikliai, išlaiko pėdas lygiagrečias žemei, kai jos ją liečia.
 settings-general-fk_settings-leg_fk = Kojų sekimas
+settings-general-fk_settings-leg_fk-reset_mounting_feet-v1 = Priverstinis pėdų tvirtinimo kalibravimas
+settings-general-fk_settings-leg_fk-reset_mounting_feet-description-v1 = Priverstinai atlikti pėdų tvirtinimo kalibravimą kūno tvirtinimo kalibravimo metu.
+settings-general-fk_settings-constraints_group = Apribojimai
+settings-general-fk_settings-enforce_joint_constraints = Skeleto sąnarių ribos
 settings-general-fk_settings-enforce_joint_constraints-enforce_constraints-description = Neleidžia sąnariams pasisukti už jų fiziologinės ribos.
+settings-general-fk_settings-position_group = Padėties sekimas
+settings-general-fk_settings-ik = Padėties duomenys
+settings-general-fk_settings-ik-use_position-description = Atvirkštinei kinematikai (IK) naudoja padėties duomenis iš sekiklių, kurie juos teikia. Įjungę šią parinktį, būtinai atlikite pilną atstatymą ir iš naujo sukalibruokite žaidime.
+settings-general-fk_settings-reset_settings-reset_reliable_reference_attitude = Atstatyti VR akinių orientaciją
+settings-general-fk_settings-reset_settings-reset_reliable_reference_attitude-description = Atliekant pilną atstatymą, atstatyti ir VR akinių vertikalųjį posūkį. Naudinga dėvint juos ant kaktos VTubing'ui arba judesių fiksavimui. Neįjunkite žaidžiant VR.
+settings-general-fk_settings-arms_mounting_reset_mode = Rankų tvirtinimo atstatymo režimas
+settings-general-fk_settings-arms_mounting_reset_mode-description = Pakeiskite, kokios rankų pozos tikimasi atliekant tvirtinimo atstatymą.
+settings-general-fk_settings-arms_mounting_reset_mode-back = Atgal
+settings-general-fk_settings-arms_mounting_reset_mode-back-description = Tikimasi, kad žastai bus atitraukti atgal, o dilbiai nukreipti į priekį. Rekomenduojama VR.
+settings-general-fk_settings-arms_mounting_reset_mode-t_pose = T poza
+settings-general-fk_settings-arms_mounting_reset_mode-t_pose-description = Tikimasi, kad rankos bus ištiestos į šonus.
+settings-general-fk_settings-arms_mounting_reset_mode-forward = Į priekį
+settings-general-fk_settings-arms_mounting_reset_mode-forward-description = Tikimasi, kad rankos bus ištiestos į priekį. Rekomenduojama VTubing'ui.
+settings-general-fk_settings-skeleton_settings-ratios = Skeleto proporcijos
+settings-general-fk_settings-skeleton_settings-ratios-description = Pakoreguokite skeleto elgseną. Pakeitus šiuos parametrus, gali tekti iš naujo pakoreguoti savo kūno proporcijas.
+settings-general-fk_settings-skeleton_settings-spine_curvature = Stuburo išlinkis
+settings-general-fk_settings-skeleton_settings-spine_curvature-description = Kiek stuburas išlinksta lenkiantis, užuot likęs tiesus. Naudokite mažesnę reikšmę standesniems judesiams arba didesnę – lankstesniems.
+settings-general-fk_settings-skeleton_settings-impute_spine_from_upper_to_lower = Įvertinti trūkstamus stuburo sekiklius iš viršaus į apačią
+settings-general-fk_settings-skeleton_settings-impute_spine_from_upper_to_lower-description = Kai trūksta stuburo sekiklių, kiek pasikliauti apatiniais sekikliais vietoj viršutinių. Naudokite mažesnę reikšmę didesnei klubų izoliacijai arba didesnę – didesniam stabilumui gulint.
+settings-general-fk_settings-skeleton_settings-interpolate_upper_legs_twist_with_lower_legs = Interpoliuoti šlaunų sukimąsi pagal blauzdas
+settings-general-fk_settings-skeleton_settings-interpolate_upper_legs_twist_with_lower_legs-description = Kiek šlaunų sukimasis seka blauzdų sukimąsi. Naudokite mažesnę reikšmę judesių fiksavimui arba didesnę – VR.
+settings-general-fk_settings-self_localization-title = Judesio fiksavimo (Mocap) režimas
+settings-general-fk_settings-self_localization-description = Judesio fiksavimo režimas leidžia skeletui apytiksliai sekti savo padėtį be jokio padėties sekiklio.
 
 ## Gesture control settings (tracker tapping)
-
+settings-general-gesture_control-subtitle = Sekiklių veiksmai
 settings-general-gesture_control-description = Leidžia atstatyti bakstelėjant sekiklį: aukščiausias krūtinės sekiklis yra naudojamas horizontaliam atstatymui; aukščiausias kairės kojos sekiklis pilnam atstatymui; o aukščiausias dešinės kojos - tvirtinimo pozicijų atstatymui. Bakstelėjimas turi būti atliktas per 0.3 sekundžių padauginus bakstelėjimų skaičiumi.
+
 # This is a unit: 3 taps, 2 taps, 1 tap
 # $amount (Number) - Amount of taps (touches to the tracker's case)
 settings-general-gesture_control-taps =
     { $amount ->
-        [one] { $amount } bakstelėjimas
-        [few] { $amount } bakstelėjimai
-        [many] { $amount } bakstelėjimo
-       *[other] { $amount } bakstelėjimų
+    [one] { $amount } bakstelėjimas
+    [few] { $amount } bakstelėjimai
+    [many] { $amount } bakstelėjimo
+    *[other] { $amount } bakstelėjimų
     }
+
 # This is a unit: 3 trackers, 2 trackers, 1 tracker
 # $amount (Number) - Amount of trackers
 settings-general-gesture_control-trackers =
     { $amount ->
-        [one] { $amount } sekiklis
-        [few] { $amount } sekikliai
-        [many] { $amount } sekiklio
-       *[other] { $amount } sekiklių
+    [one] { $amount } sekiklis
+    [few] { $amount } sekikliai
+    [many] { $amount } sekiklio
+    *[other] { $amount } sekiklių
     }
+settings-general-gesture_control-BUTTON = Mygtukas
+settings-general-gesture_control-TAP = Bakstelėjimas
+settings-general-gesture_control-BOTH = Abu
+settings-general-gesture_control-column-action = Veiksmas
+settings-general-gesture_control-column-tracker = Sekiklis
+settings-general-gesture_control-column-method = Būdas
+settings-general-gesture_control-column-taps = Bakstelėjimai
+settings-general-gesture_control-column-delay = Delsa
+settings-general-gesture_control-yawReset-name = Posūkio (Yaw) atstatymas
+settings-general-gesture_control-fullReset-name = Pilnas atstatymas
+settings-general-gesture_control-mountingReset-name = Tvirtinimo kalibravimas
+
+# The number of trackers that can have higher acceleration before a tap is rejected
+settings-general-gesture_control-tapsTrackersOverThreshold = Sekiklių, viršijusių bakstelėjimo slenkstį, skaičius
+settings-general-gesture_control-numberTrackersOverThreshold-description = Padidinkite šią reikšmę, jei bakstelėjimų aptikimas neveikia. Nedidinkite jos labiau, nei būtina, kad išvengtumėte klaidingų suveikimų.
 
 ## Appearance settings
-
 settings-interface-appearance = Išvaizda
+settings-interface-appearance-text_group = Tekstas
+settings-interface-appearance-language_group = Kalba
+settings-utils-advanced-developer_group = Kūrėjams
+settings-general-interface-dev_mode = Kūrėjo režimas
 settings-general-interface-dev_mode-description = This mode can be useful if you need in-depth data or need to interact with connected trackers on a more advanced level.
+settings-general-interface-theme = Spalvų tema
+settings-general-interface-theme-description = Spalvos, naudojamos visoje sąsajoje.
+settings-general-interface-lang = Pasirinkti kalbą
+settings-general-interface-lang-description = Pakeisti numatytąją kalbą.
+settings-general-interface-lang-placeholder = Pasirinkite norimą kalbą
+
+# Keep the font name untranslated
+settings-interface-appearance-font = Sąsajos šriftas
+settings-interface-appearance-font-description = Pakeičia sąsajoje naudojamą šriftą.
+settings-interface-appearance-font-placeholder = Numatytasis šriftas
+settings-interface-appearance-font-os_font = Sistemos šriftas
+settings-interface-appearance-font-slime_font = Numatytasis šriftas
+settings-interface-appearance-font_size = Bazinis šrifto mastelis
+settings-interface-appearance-font_size-description = Tai keičia visos sąsajos šrifto dydį, išskyrus šį nustatymų skydelį.
 
 ## Notification settings
-
+settings-general-interface-feedback_sound = Garsinis atsakas
+settings-general-interface-feedback_sound-description = Įjungus šią parinktį, atliekant atstatymą bus grojamas garsinis signalas.
+settings-general-interface-feedback_sound-volume = Garsinio atsako garsumas
+settings-general-interface-feedback_sound-volume-description = Atstatymo signalo garsumas.
+settings-general-interface-connected_trackers_warning = Įspėjimas apie prijungtus sekiklius
+settings-general-interface-connected_trackers_warning-description = Ši parinktis parodys iššokantįjį langą kaskart, kai bandysite uždaryti { -app-name } esant prijungtam bent vienam sekikliui. Tai primena baigus naudoti išjungti sekiklius, kad būtų taupoma baterija.
 
 ## Behavior settings
-
+settings-interface-behavior = Elgsena
+settings-interface-notifications = Pranešimai
+settings-interface-behavior-desktop_group = Darbalaukis
+settings-interface-behavior-input_group = Įvestis
+settings-interface-behavior-privacy_group = Privatumas
+settings-general-interface-use_tray = Sumažinti į sistemos dėklą
+settings-general-interface-use_tray-description = Leidžia uždaryti langą neuždarant { -app-name } serverio, kad galėtumėte toliau juo naudotis be trukdančios grafinės sąsajos.
+settings-general-interface-discord_presence = Dalintis veikla per Discord
+settings-general-interface-discord_presence-description = Praneša jūsų Discord klientui, kad naudojate { -app-name }, ir rodo naudojamų IMU sekiklių skaičių.
+settings-general-interface-discord_presence-message =
+    { $amount ->
+    [0] Naudojama { -app-name }
+    [one] Naudojamas { $amount } sekiklis
+    [few] Naudojami { $amount } sekikliai
+    [many] Naudojama { $amount } sekiklio
+    *[other] Naudojama { $amount } sekiklių
+    }
+settings-interface-behavior-error_tracking = Klaidų rinkimas per Sentry.io
+settings-interface-behavior-error_tracking-label = Siųsti klaidas kūrėjams
+settings-interface-behavior-error_tracking-summary = Dalinkitės klaidų ataskaitomis ir diagnostiniais duomenimis, kad būtų galima rasti ir ištaisyti klaidas.
+settings-interface-behavior-error_tracking-unconfigured = Nėra sukonfigūruotas joks klaidų siuntimo adresas. Klaidų ataskaitos nesiunčiamos SlimeVR ar jokiam kitam išoriniam serveriui.
+settings-interface-behavior-error_tracking-no_personal_data = <b>Mes nerenkame asmeninės informacijos</b>, pavyzdžiui, jūsų IP adreso ar belaidžio tinklo prisijungimo duomenų. { -app-name } vertina jūsų privatumą!
+settings-interface-behavior-error_tracking-collects = Siekdami užtikrinti geriausią patirtį, mes renkame:
+settings-interface-behavior-error_tracking-collects-errors = Klaidų ataskaitas ir našumo rodiklius
+settings-interface-behavior-error_tracking-collects-system = Operacinės sistemos ir sekiklių aparatinės įrangos informaciją
+settings-interface-behavior-error_tracking-collects-recordings = { -app-name } sąsajos veiksmų įrašus (teksto laukai yra paslėpti)
+settings-interface-behavior-error_tracking-collects-usage = Kokias funkcijas naudojate
+settings-interface-behavior-error_tracking-collects-proportions = Jūsų kūno proporcijas, kad galėtume tobulinti automatinį proporcijų nustatymą
+settings-interface-behavior-error_tracking-footer = Šie duomenys susieti su atsitiktiniu ID, o ne su jūsų tapatybe, ir padeda mums aptikti { -app-name } klaidas bei problemas. Duomenys renkami per Sentry.io.
+settings-interface-behavior-error_tracking-details = Ką mes renkame
+settings-interface-behavior-bvh_directory = Aplankas BVH įrašams išsaugoti
+settings-interface-behavior-bvh_directory-description = Pasirinkite aplanką BVH įrašams išsaugoti, kad nereikėtų kaskart rinktis išsaugojimo vietos.
+settings-interface-behavior-bvh_directory-label = BVH įrašų aplankas
+settings-interface-behavior-bvh_directory-browse = Pasirinkti aplanką…
+settings-interface-behavior-bvh_directory-clear = Išvalyti
+settings-interface-behavior-bvh_directory-placeholder = Kaskart klausti, kur išsaugoti
+settings-interface-behavior-skeleton_mesh = Skeleto peržiūros stilius
+settings-interface-behavior-skeleton_mesh-description = Atvaizduoti kūno peržiūrą tūrinėmis 3D formomis vietoj paprastų linijų. Silpnesniuose kompiuteriuose šią parinktį išjunkite.
+settings-interface-behavior-skeleton_mesh-label = Naudoti 3D formas
+settings-interface-behavior-skeleton_mesh-lines = Linijos
+settings-interface-behavior-skeleton_mesh-mesh = 3D formos
+settings-interface-behavior-controller_nav = Navigacija žaidimų pultu
+settings-interface-behavior-controller_nav-description = Valdykite sąsajos fokusą žaidimų pultu: kryžiuku arba kairiąja svirtele judėkite tarp valdiklių, A aktyvuoja, B grįžta atgal (veikia tik prijungus pultą). Laikant Ctrl arba Alt su rodyklių klavišais fokusas visada valdomas taip pat.
 
 ## Serial settings
+settings-serial = USB nuoseklioji konsolė
 
+# This cares about multilines
+settings-serial-description = Tai tiesioginis informacijos srautas iš nuoseklaus ryšio per USB.
+    Gali praversti derinant programinės ar aparatinės įrangos problemas.
+settings-serial-connection_lost = Prarastas ryšys su nuosekliuoju prievadu. Jungiamasi iš naujo...
+settings-serial-busy = Prievadą naudoja programinės įrangos atnaujinimas, konsolė vėl veiks jam pasibaigus
+settings-serial-opening = Atidaromas nuoseklusis prievadas...
+settings-serial-open_failed = Nepavyko atidaryti nuosekliojo prievado. Patikrinkite, ar jo nenaudoja kita programa ir ar turite prieigos teises.
+settings-serial-no_port = Nepasirinktas nuoseklusis įrenginys
+settings-serial-reboot = Perkrauti
+settings-serial-factory_reset = Atkurti gamyklinius nustatymus
+
+# This cares about multilines
+# <b>text</b> means that the text should be bold
+settings-serial-factory_reset-warning = <b>Įspėjimas:</b> Tai atkurs gamyklinius sekiklio nustatymus.
+    Tai reiškia, kad Wi-Fi ir kalibravimo nustatymai <b>bus visiškai prarasti!</b>
+settings-serial-factory_reset-warning-ok = Žinau, ką darau
 settings-serial-factory_reset-warning-cancel = Atšaukti
+settings-serial-serial_select = Pasirinkite nuoseklųjį prievadą
+settings-serial-get_wifi_scan = Nuskaityti Wi-Fi tinklus
+settings-serial-enter_pairing = Įjungti susiejimą
+settings-serial-exit_pairing = Išjungti susiejimą
+settings-serial-calibrate = Kalibruoti
+settings-serial-six_side_calibrate = 6 pusių kalibravimas
+settings-serial-dfu = Įjungti DFU režimą
+settings-serial-meow = Miau!
+settings-serial-save_logs = Išsaugoti į failą
+settings-serial-send_command = Siųsti
+settings-serial-send_command-placeholder = Komanda...
+settings-serial-disconnect = Atsijungti
+settings-serial-connect = Prisijungti
+settings-serial-send_command-warning = <b>Įspėjimas:</b> Nuosekliųjų komandų vykdymas gali lemti duomenų praradimą arba sugadinti sekiklius.
+settings-serial-send_command-warning-ok = Žinau, ką darau
 settings-serial-send_command-warning-cancel = Atšaukti
+settings-serial-search = Ieškoti išvestyje
+settings-serial-commands = Komandos
+settings-serial-module = Modulis
+settings-serial-module-all = Visi moduliai
 
 ## Logs settings
-
+settings-logs = Žurnalai
+settings-logs-description = Stebėkite žurnalus tiesiogiai. Prašydami pagalbos, eksportuokite juos ir prisekite .zip failą prie savo žinutės.
+settings-logs-tab-live = Tiesioginis
+settings-logs-tab-files = Failai ({ $count })
+settings-logs-copy = Kopijuoti rodomas eilutes
+settings-logs-export_all = Eksportuoti visus žurnalus (.zip)
+settings-logs-export-title = Eksportuoti žurnalus
+settings-logs-export-all = Visi žurnalo failai (.zip)
+settings-logs-export-all-description = Visi žurnalo failai, skirti klaidų pranešimams
+settings-logs-export-source = Tik { $source } failai (.zip)
+settings-logs-export-selected =
+    { $count ->
+    [one] Eksportuoti { $count } pasirinktą failą (.zip)
+    [few] Eksportuoti { $count } pasirinktus failus (.zip)
+    [many] Eksportuoti { $count } pasirinkto failo (.zip)
+    *[other] Eksportuoti { $count } pasirinktų failų (.zip)
+    }
+settings-logs-sources = Šaltiniai
+settings-logs-module = Modulis
+settings-logs-module-all = Visi moduliai
+settings-logs-source-all = Visi
+settings-logs-source-slimevr_server = Serveris
+settings-logs-source-gui = GUI
+settings-logs-source-openvr_driver = OpenVR tvarkyklė
+settings-logs-source-bindings_provider = Siejimų teikėjas
+settings-logs-level = Lygis
+settings-logs-level-debug = Derinimas
+settings-logs-level-info = Informacija
+settings-logs-level-warn = Įspėjimas
+settings-logs-level-error = Klaida
+settings-logs-logger = Registratorius
+settings-logs-logger-all = Visi
+settings-logs-search = Ieškoti pranešimuose
+settings-logs-filters = Filtrai
+settings-logs-details-show = Rodyti detales
+settings-logs-details-hide = Slėpti detales
+settings-logs-new_lines =
+    { $count ->
+    [one] { $count } nauja eilutė
+    [few] { $count } naujos eilutės
+    [many] { $count } naujos eilutės
+    *[other] { $count } naujų eilučių
+    }
+settings-logs-status-live = Tiesiogiai
+settings-logs-status-paused = Pristabdyta
+settings-logs-status-file = Failas
+settings-logs-lines =
+    { $total ->
+    [one] { $total } eilutė
+    [few] { $total } eilutės
+    [many] { $total } eilutės
+    *[other] { $total } eilučių
+    }
+settings-logs-lines-filtered = { $shown } iš { $total } eilučių
+settings-logs-pause = Pristabdyti
+settings-logs-resume = Tęsti
+settings-logs-clear = Išvalyti rodinį
+settings-logs-open_folder = Atidaryti žurnalų aplanką
+settings-logs-back = Grįžti į failus
+settings-logs-viewing = Peržiūrima: { $name }
+settings-logs-files-empty = Žurnalo failų dar nėra.
+settings-logs-files-current = dabartinis
+settings-logs-files-part = { $part } dalis
+settings-logs-files-count =
+    { $count ->
+    [one] { $count } failas
+    [few] { $count } failai
+    [many] { $count } failo
+    *[other] { $count } failų
+    }
+settings-logs-files-view = Peržiūrėti
+settings-logs-files-save = Išsaugoti
 
 ## OSC VRChat settings
+settings-osc-vrchat = VRChat OSC
 
+# This cares about multilines
+settings-osc-vrchat-description-v1 = Keiskite nustatymus, skirtus „VRChat OSC“ ir „OSC Trackers“ standartui, naudojamam siųsti
+    sekimo duomenis į programas be „SteamVR“ (pvz., autonominiam „Quest“).
+    Nepamirškite įjungti OSC „VRChat“ programoje per veiksmų meniu: OSC > Enabled.
+settings-osc-vrchat-output_group = Išvestis
+settings-osc-vrchat-network_group = Tinklas
+settings-osc-vrchat-enable = Įjungti
+settings-osc-vrchat-enable-description = Įjunkite arba išjunkite duomenų siuntimą ir gavimą.
+settings-osc-vrchat-network = Tinklo prievadai
+settings-osc-vrchat-network-port_in =
+    .label = Įvesties prievadas
+    .placeholder = Įvesties prievadas (numatytasis: 9001)
+settings-osc-vrchat-network-port_out =
+    .label = Išvesties prievadas
+    .placeholder = Išvesties prievadas (numatytasis: 9000)
+settings-osc-vrchat-network-address = Tinklo adresas
+settings-osc-vrchat-network-address-description-v1 = Pasirinkite adresą, į kurį bus siunčiami duomenys. Naudojant su „VRChat“ galima palikti nepakeistą.
+settings-osc-vrchat-network-address-placeholder = VRChat IP adresas
 
 ## VRChat OSC status
-
+settings-osc-vrchat-status-title = Būsena
+settings-osc-vrchat-status-input = Įvestis
 settings-osc-vrchat-status-tracking = Sekimo duomenys
+settings-osc-vrchat-status-output = Išvestis
+settings-osc-vrchat-status-oscquery = OSCQuery
+settings-osc-vrchat-status-input-idle = Neklausoma
+settings-osc-vrchat-status-input-listening = Klausomasi prievado {$port}
+settings-osc-vrchat-status-input-last-data = Paskutiniai duomenys iš „VRChat“: {$elapsed}.
+settings-osc-vrchat-status-input-no-data = Iš „VRChat“ duomenų dar negauta.
+settings-osc-vrchat-status-tracking-received = Paskutinė poza gauta: {$elapsed}.
+settings-osc-vrchat-status-tracking-disabled = „VRChat“ prijungtas, bet nesiunčia galvos ir riešų sekimo duomenų. „VRChat“ nustatymuose įjunkite OSC sekimo duomenų parinktį. <OscTrackingLink>Sužinokite, kaip ją įjungti.</OscTrackingLink>
+settings-osc-vrchat-status-tracking-unknown = Laukiama, kol prisijungs „VRChat“.
+settings-osc-vrchat-status-output-idle = Nėra tikslo
+settings-osc-vrchat-status-output-waiting = Tikslas {$address}:{$port} ({$source})
+settings-osc-vrchat-status-output-sending = Siunčiama į {$address}:{$port} ({$source})
+settings-osc-vrchat-status-output-target = Tikslas {$address}:{$port} ({$source})
+settings-osc-vrchat-status-output-last-frame = Paskutinis kadras išsiųstas: {$elapsed}
+settings-osc-vrchat-status-output-no-frame = Kadrų dar neišsiųsta.
+settings-osc-vrchat-status-source-manual = rankinis
+settings-osc-vrchat-status-source-auto = aptiktas automatiškai
+settings-osc-vrchat-status-oscquery-disabled = OSCQuery išjungtas
+settings-osc-vrchat-status-oscquery-advertising = Skelbiama per prievadą {$port}
+settings-osc-vrchat-status-oscquery-searching = „VRChat“ klientų dar nerasta.
+settings-osc-vrchat-status-oscquery-manual = „VRChat“ klientų neieškoma, duomenys siunčiami rankiniu būdu nurodytu adresu.
+settings-osc-vrchat-status-oscquery-discovered-title = Rasti „VRChat“ klientai:
+settings-osc-vrchat-status-oscquery-switch = Perjungti
+settings-osc-vrchat-status-oscquery-active = Aktyvus
+settings-osc-vrchat-status-network-mode = Tinklo režimas
+settings-osc-vrchat-status-network-mode-auto = Automatinis
+settings-osc-vrchat-status-network-mode-manual = Rankinis
+settings-osc-vrchat-status-network-mode-manual_only = Naudojama tik tada, kai tinklo režimas yra rankinis.
+settings-osc-vrchat-status-network-mode-description = Automatiniu režimu „VRChat“ aptinkamas per OSCQuery. Rankiniu režimu naudojami sukonfigūruoti adresas ir prievadai.
+settings-osc-vrchat-status-network-manual-description = Rankiniu būdu sukonfigūruokite vietinį įvesties prievadą ir „VRChat OSC“ tikslą.
+settings-osc-vrchat-status-badge-idle = Laukia
+settings-osc-vrchat-status-badge-listening = Klausomasi
+settings-osc-vrchat-status-badge-ready = Paruošta
+settings-osc-vrchat-status-badge-found = Rasta
+settings-osc-vrchat-status-badge-searching = Ieškoma
+settings-osc-vrchat-status-badge-disabled = Išjungta
 settings-osc-vrchat-status-badge-error = Klaida
+settings-osc-vrchat-status-badge-received = Gauta
+settings-osc-vrchat-status-badge-not-sent = Neišsiųsta
 settings-osc-vrchat-status-badge-unknown = Nežinoma
 
 ## VMC OSC settings
+settings-osc-vmc = Virtualus judesio fiksavimas (VMC)
 
+# This cares about multilines
+settings-osc-vmc-description = Keiskite VMC (Virtual Motion Capture) protokolo nustatymus,
+    kad galėtumėte siųsti { -app-name } kaulų duomenis ir gauti juos iš kitų programų.
+settings-osc-vmc-output_group = Išvestis
+settings-osc-vmc-network_group = Tinklas
+settings-osc-vmc-enable = Įjungti
+settings-osc-vmc-enable-description = Įjunkite arba išjunkite duomenų siuntimą ir gavimą.
+settings-osc-vmc-network = Tinklo prievadai
+settings-osc-vmc-network-description = Nustatykite prievadus duomenims klausytis ir siųsti per VMC.
+settings-osc-vmc-network-port_in =
+    .label = Įvesties prievadas
+    .placeholder = Įvesties prievadas (numatytasis: 39540)
+settings-osc-vmc-network-port_out =
+    .label = Išvesties prievadas
+    .placeholder = Išvesties prievadas (numatytasis: 39539)
+settings-osc-vmc-network-address = Tinklo adresas
+settings-osc-vmc-network-address-description = Pasirinkite adresą, kuriuo siųsti duomenis per VMC.
+settings-osc-vmc-network-address-placeholder = IPv4 adresas
+settings-osc-vmc-avatar_group = Avataras
+settings-osc-vmc-vrm = VRM modelis
+settings-osc-vmc-vrm-description = Įkelkite VRM modelį, kad būtų naudojamos jo kaulų proporcijos ir užtikrintas geresnis suderinamumas su kitomis programomis.
+settings-osc-vmc-vrm-untitled_model = Modelis be pavadinimo
+settings-osc-vmc-vrm-file_select = Nuvilkite norimą naudoti modelį arba <u>naršykite</u>
+settings-osc-vmc-anchor_hip = Fiksuoti ties klubais
+settings-osc-vmc-anchor_hip-description = Kai įjungta, avataras lieka pritvirtintas ties klubais ir siunčiami tik pasukimai – tai naudinga transliuojant sėdint. Kai išjungta, avataras seka jūsų galvą ir juda aplinkoje.
+settings-osc-vmc-mirror_tracking = Veidrodinis sekimas
+settings-osc-vmc-mirror_tracking-description = Atspindėti sekimą horizontaliai.
+settings-osc-vmc-status-input = Įvestis
+settings-osc-vmc-status-output = Išvestis
+settings-osc-vmc-status-vrm = VRM modelis
+settings-osc-vmc-status-input-idle = Neklausoma
+settings-osc-vmc-status-input-listening = Klausomasi prievado {$port}
+settings-osc-vmc-status-input-last-data = Paskutiniai duomenys gauti: {$elapsed}.
+settings-osc-vmc-status-input-no-data = Duomenų dar negauta.
+settings-osc-vmc-status-output-idle = Nėra tikslo
+settings-osc-vmc-status-output-waiting = Tikslas {$address}:{$port}, kadrų dar neišsiųsta
+settings-osc-vmc-status-output-sending = Siunčiama į {$address}:{$port}
+settings-osc-vmc-status-output-target = Tikslas {$address}:{$port}
+settings-osc-vmc-status-output-last-frame = Paskutinis kadras išsiųstas: {$elapsed}.
+settings-osc-vmc-status-output-no-frame = Kadrų dar neišsiųsta.
+settings-osc-vmc-status-vrm-none = Modelis neįkeltas, naudojami apskaičiuoti kaulų poslinkiai.
+settings-osc-vmc-status-vrm-loaded = Modelis įkeltas, naudojami jo kaulų poslinkiai.
+settings-osc-vmc-status-title = Būsena
+settings-osc-vmc-status-badge-idle = Laukia
+settings-osc-vmc-status-badge-listening = Klausomasi
+settings-osc-vmc-status-badge-ready = Paruošta
+settings-osc-vmc-status-badge-disabled = Išjungta
 settings-osc-vmc-status-badge-error = Klaida
 
 ## Common OSC settings
-
+settings-osc-common-network-ports_match_error-v2 = Įvesties ir išvesties prievadai negali sutapti!
+settings-osc-common-network-port_banned_error = Prievado { $port } naudoti negalima!
 
 ## Advanced settings
-
 settings-utils-advanced = Išplėstiniai
+settings-utils-advanced-danger_zone = Pavojinga zona
+settings-utils-advanced-danger_zone-description = Šie veiksmai ištrina jūsų nustatymus ir jų negalima atšaukti.
+settings-utils-advanced-reset-gui = Atkurti sąsajos nustatymus
+settings-utils-advanced-reset-gui-description = Atkurti numatytuosius sąsajos nustatymus.
+settings-utils-advanced-reset-gui-label = Atkurti sąsają
+settings-utils-advanced-reset-server = Atkurti sekimo nustatymus
+settings-utils-advanced-reset-server-description = Grįžti prie numatytųjų profilių ir atkurti jų numatytuosius sekimo nustatymus.
+settings-utils-advanced-reset-server-label = Atkurti sekimą
+settings-utils-advanced-reset-all = Atkurti visus nustatymus
+settings-utils-advanced-reset-all-description = Atkurti numatytuosius sąsajos nustatymus ir grįžti prie numatytųjų profilių su jų numatytaisiais sekimo nustatymais.
+settings-utils-advanced-reset-all-label = Atkurti viską
+settings-utils-advanced-reset_warning = <b>Įspėjimas:</b> Tai atkurs { $type ->
+    [gui] numatytuosius grafinės sąsajos
+    [server] numatytuosius sekimo
+    *[all] visus numatytuosius
+    } nustatymus.{ $type ->
+    [gui] {""}
+    *[other] {" "}Būsite grąžinti prie numatytųjų nustatymų ir naudotojo profilių.
+    }
+    Ar tikrai norite tai padaryti?
+settings-utils-advanced-reset_warning-reset = Atkurti nustatymus
 settings-utils-advanced-reset_warning-cancel = Atšaukti
+settings-utils-advanced-folders_group = Aplankai
+settings-utils-advanced-open_data-v1 = Konfigūracijos aplankas
+settings-utils-advanced-open_data-description-v1 = Atverti { -app-name } konfigūracijos aplanką failų naršyklėje, kuriame saugoma konfigūracija
+settings-utils-advanced-open_data-label = Atverti aplanką
+settings-utils-advanced-open_logs = Žurnalų aplankas
+settings-utils-advanced-open_logs-description = Atverti { -app-name } žurnalų aplanką failų naršyklėje, kuriame saugomi programos žurnalai
+settings-utils-advanced-open_logs-label = Atverti aplanką
 
 ## Home Screen
-
+settings-home-list-layout = Sekiklių sąrašo išdėstymas
+settings-home-list-layout-desc = Pasirinkite vieną iš galimų pagrindinio ekrano išdėstymų
+settings-home-list-layout-grid = Tinklelis
+settings-home-list-layout-table = Lentelė
+settings-home-table_columns = Lentelės stulpeliai
+settings-home-table_columns-desc = Pasirinkite, kurie stulpeliai rodomi sekiklių lentelėje
+settings-home-table_columns-move_up = Perkelti stulpelį „{ $column }“ kairėn
+settings-home-table_columns-move_down = Perkelti stulpelį „{ $column }“ dešinėn
+settings-home-display_group = Rodymas
+settings-home-tracker_display = Sekiklio informacija
+settings-home-tracker_display-desc = Pasirinkite, kokia papildoma informacija rodoma sekikliuose
+settings-home-tracker_display-battery_runtime_estimate = Numatomas baterijos veikimo laikas
+settings-home-tracker_display-battery_voltage = Baterijos įtampa
+settings-home-tracker_display-numeric_signal = Skaitinis signalo stiprumas
 
 ## Tracking Checklist
-
+settings-tracking_checklist-active_steps = Aktyvūs veiksmai
+settings-tracking_checklist-active_steps-desc = Pasirinkite, kurie veiksmai rodomi sekimo kontroliniame sąraše. Išjungus veiksmą jis bus paslėptas, kol vėl jį įjungsite, kitaip nei pasirinkus „Ignoruoti“, kuris galioja tik dabartiniam seansui.
 
 ## Setup/onboarding menu
-
+onboarding-skip = Praleisti sąranką
+onboarding-continue = Tęsti
+onboarding-previous_step = Ankstesnis žingsnis
+onboarding-setup_warning = <b>Įspėjimas:</b> Pradinė sąranka yra būtina kokybiškam sekimui,
+    ji reikalinga, jei { -app-name } naudojate pirmą kartą.
+onboarding-setup_warning-skip = Praleisti sąranką
+onboarding-setup_warning-cancel = Tęsti sąranką
 
 ## Quiz
-
+onboarding-quiz_continue = Tęsti
 onboarding-quiz_back = Gale
+onboarding-quiz-more_sets_modal-title = Ar prijungėte visus savo sekiklius?
+onboarding-quiz-more_sets_modal-desc = Jei turite skirtingų modelių rinkinių, galime juos prijungti dabar!
+onboarding-quiz-more_sets_modal-confirm = Prijungiau visus savo sekiklius
+onboarding-quiz-more_sets_modal-cancel = Noriu prijungti daugiau sekiklių
+onboarding-quiz-slimeset-title = Kokio tipo sekiklius jungiate?
+onboarding-quiz-slimeset-description = Jei turite kelis rinkinius, vėliau sąrankos metu jūsų bus paklausta dar kartą
+onboarding-quiz-slimeset-official-sets = SlimeVR sekikliai
+onboarding-quiz-slimeset-thirdparty-sets = Trečiųjų šalių arba savadarbiai (DIY) sekikliai
+onboarding-quiz-slimeset-answer-regular = SlimeVR V1.0 ir V1.2
+onboarding-quiz-slimeset-answer-butterfly = Butterfly
+onboarding-quiz-slimeset-answer-wifi = Wi-Fi sekiklis
+onboarding-quiz-slimeset-answer-dongle = Sekiklis su USB imtuvu
+onboarding-quiz-usage-title = Kam naudosite savo sekiklius?
+onboarding-quiz-usage-description = Jei planuojate naudoti { -app-name } keliems tikslams, susijusius nustatymus galėsite pakeisti vėliau.
+onboarding-quiz-usage-answer-VRC = VR žaidimai (pvz., VRChat)
+onboarding-quiz-usage-answer-mocap_vtubing = Judesio fiksavimas ir VTubing
+onboarding-quiz-runtime-title = Ar žaidimus leidžiate per „SteamVR“, ar pačiuose VR akiniuose (autonomiškai)?
+onboarding-quiz-runtime-answer-steamvr = SteamVR
+onboarding-quiz-runtime-answer-standalone = Autonominis režimas
+onboarding-quiz-mocap_preferences-title = Judesio fiksavimo nuostatos
+onboarding-quiz-mocap_preferences-desc = Nurodykite, kaip planuojate naudoti { -app-name } judesio fiksavimui ar VTubing
+onboarding-quiz-mocap_preferences-playspace-title = Kokia jūsų naudojimo padėtis?
+onboarding-quiz-mocap_preferences-playspace-desc = Jei stovite, { -app-name } bandys sekti vaikščiojimo judesius, o ne fiksuos jus vienoje vietoje.
+onboarding-quiz-mocap_preferences-playspace-sitting = Sėdint
+onboarding-quiz-mocap_preferences-playspace-standing = Stovint
+onboarding-quiz-mocap_preferences-vrm_model-title = Ar turite VRM modelį? (Pasirinktinai)
+onboarding-quiz-mocap_preferences-vrm_model-desc = Įkėlus VRM modelį pagerės sekimo kokybė ir suderinamumas su programomis, naudojančiomis VMC.
+onboarding-quiz-mocap_preferences-head_tracker-title = Ar ant galvos dėvite sekiklį arba VR akinius?
 onboarding-quiz-mocap_preferences-head_tracker-yes = Taip
+onboarding-quiz-mocap_preferences-head_tracker-no = Ne
+onboarding-quiz-mocap_preferences-head_tracker_location-title = Kur yra pritvirtintas jūsų galvos sekiklis?
+onboarding-quiz-mocap_preferences-head_tracker_location-forehead = Kakta
+onboarding-quiz-mocap_preferences-head_tracker_location-face = Veidas
 
 ## Wi-Fi setup
+onboarding-wifi_creds-back-v2 = Grįžti
+onboarding-wifi_creds-v2 = Sekliai su Wi-Fi
 
+# This cares about multilines
+onboarding-wifi_creds-description-v2 = Dauguma seklių (pavyzdžiui, „SlimeVR“ 1.0, 1.1 ir 1.2 sekliai) prie serverio jungiasi per Wi-Fi.
+    Įveskite Wi-Fi tinklo, prie kurio šiuo metu prijungtas jūsų įrenginys, prisijungimo duomenis.
+onboarding-wifi_creds-continue = Tęsti su Wi-Fi
 onboarding-wifi_creds-submit = Patvirtinti!
+onboarding-wifi_creds-retry = Bandyti dar kartą
+onboarding-wifi_creds-ssid-label = Wi-Fi pavadinimas
+onboarding-wifi_creds-ssid =
+    .placeholder = Įveskite Wi-Fi pavadinimą
+onboarding-wifi_creds-ssid-required = Wi-Fi pavadinimas yra privalomas
+onboarding-wifi_creds-ssid-scan =
+    .placeholder = Pasirinkite Wi-Fi tinklą
+onboarding-wifi_creds-network_band_tip = Sekliai gali naudoti tik 2,4 GHz Wi-Fi tinklus. Jei jūsų tinklo sąraše nėra, įsitikinkite, kad maršrutizatoriuje įjungtas 2,4 GHz dažnių diapazonas.
+onboarding-wifi_creds-scan_idle = Prijunkite seklį per USB, kad galėtumėte ieškoti netoliese esančių Wi-Fi tinklų.
+onboarding-wifi_creds-scanning = Ieškoma Wi-Fi tinklų...
+onboarding-wifi_creds-scan_unsupported = Šio seklio programinė įranga dar nepalaiko Wi-Fi tinklų paieškos. Įveskite tinklo pavadinimą rankiniu būdu.
+onboarding-wifi_creds-scan_failed = Sekliui nepavyko nuskaityti Wi-Fi tinklų.
+onboarding-wifi_creds-scan_error_no_device = Nepavyko rasti per USB prijungto seklio Wi-Fi tinklų paieškai.
+onboarding-wifi_creds-scan_error_no_logs = Wi-Fi paieškos metu nepavyko nuskaityti nuosekliosios sąsajos žurnalų iš seklio.
+onboarding-wifi_creds-rescan = Ieškoti iš naujo
+onboarding-wifi_creds-enter_manually = Nematote savo tinklo? Įveskite rankiniu būdu
+onboarding-wifi_creds-use_scanned = Pasirinkti iš rastų tinklų
+onboarding-wifi_creds-password =
+    .label = Slaptažodis
+    .placeholder = Įveskite Wi-Fi slaptažodį
+onboarding-wifi_creds-dongle-title = Sekliai su imtuvu
+onboarding-wifi_creds-dongle-description = Jei su sekliais gavote imtuvą, prijunkite jį prie savo įrenginio ir galėsite pradėti naudotis!
+onboarding-wifi_creds-dongle-wip = Ši skiltis dar kuriama. Netrukus bus sukurtas atskiras puslapis sekliams, prisijungiantiems per imtuvą, valdyti.
+onboarding-wifi_creds-dongle-continue = Tęsti su imtuvu
 
 ## Install info
-
+install-info_udev-rules_modal_title = Nerastos aparatūros „udev“ prieigos taisyklės
+install-info_udev-rules_warning = „udev“ prieigos taisyklės yra būtinos prieigai prie nuosekliosios konsolės ir ryšiui su imtuvu. Įklijuokite šią komandą į savo terminalą, kad pridėtumėte „udev“ taisykles.
 install-info_udev-rules_modal_button = Uždaryti
+install-info_udev-rules_modal-dont-show-again_checkbox = Daugiau nerodyti
 
 ## Setup start
-
+onboarding-home = Sveiki atvykę į { -app-name }
+onboarding-home-start = Pradėkime sąranką!
 
 ## Tracker connection setup
-
+onboarding-connect_tracker-title = Prijunkime jūsų seklius
+onboarding-connect_tracker-description = Žemiau įveskite savo Wi-Fi tinklo duomenis ir pateikite juos vieną kartą. Kiekvienas seklys, kurį prijungsite per USB dabar ar vėliau, automatiškai naudos šiuos duomenis.
+onboarding-connect_tracker-learn_more = Sužinoti daugiau
+onboarding-connect_tracker-issue-serial = Kyla problemų jungiantis!
+onboarding-connect_tracker-usb = USB seklys
+onboarding-connect_tracker-tracker_mac_name = Wi-Fi seklys ({ $suffix })
+onboarding-connect_tracker-tracker_port_name = USB seklys ({ $port })
+onboarding-connect_tracker-network_profile-ignore = Sukonfigūravau ugniasienę ir žinau, ką darau
+onboarding-connect_tracker-waiting_first_title = Laukiama pirmojo seklio
+onboarding-connect_tracker-waiting_first_desc = Norėdami pradėti, prijunkite vieną per USB.
+onboarding-connect_tracker-scan_results_title = Pasirinkite tinklą ir įveskite slaptažodį
+onboarding-connect_tracker-scan_results_desc = Kairėje įveskite savo Wi-Fi prisijungimo duomenis, kad prijungtumėte seklius.
+onboarding-connect_tracker-all_caught_up = Viskas paruošta. Bet kada galite prijungti daugiau seklių
+onboarding-connect_tracker-shake_tip = Nežinote, kuris seklys yra kuris? Papurtykite seklį ir pamatysite, kaip jis paryškinamas sąraše.
 onboarding-connect_tracker-close = Uždaryti
+onboarding-connect_tracker-connection_status-serial_init = Jungiamasi prie nuosekliojo įrenginio
+onboarding-connect_tracker-connection_status-obtaining_mac_address = Gaunamas seklio MAC adresas
+onboarding-connect_tracker-connection_status-provisioning = Siunčiami Wi-Fi prisijungimo duomenys
+onboarding-connect_tracker-connection_status-connecting = Bandoma prisijungti prie Wi-Fi
+onboarding-connect_tracker-connection_status-looking_for_server = Ieškoma serverio
+onboarding-connect_tracker-connection_status-connection_error = Nepavyko prisijungti prie Wi-Fi
+onboarding-connect_tracker-connection_status-could_not_find_server = Nepavyko rasti serverio
+onboarding-connect_tracker-connection_status-done = Prisijungta prie serverio
+onboarding-connect_tracker-connection_status-no_serial_log = Nepavyko gauti žurnalų iš seklio
+onboarding-connect_tracker-connection_status-no_serial_device_found = Nepavyko rasti seklio per USB
+onboarding-connect_tracker-connection_error-desc = Įsitikinkite, kad Wi-Fi SSID ir slaptažodis įvesti teisingai ir kad jūsų 2,4 GHz tinklas yra įjungtas.
+onboarding-connect_tracker-could_not_find_server-desc = Seklys prisijungė prie Wi-Fi, tačiau jūsų vietiniame tinkle nepavyko rasti { -app-name } serverio. Patikrinkite ugniasienės nustatymus.
+onboarding-connect_serial-error-modal-no_serial_log = Ar seklys įjungtas?
+onboarding-connect_serial-error-modal-no_serial_log-desc = Įsitikinkite, kad seklys yra įjungtas ir prijungtas prie kompiuterio.
+
+# $amount (Number) - Amount of trackers connected (this is a number, but you can use CLDR plural rules for your language)
+# More info on https://www.unicode.org/cldr/cldr-aux/charts/22/supplemental/language_plural_rules.html
+# English in this case only has 2 plural rules, which are "one" and "other",
+# we use 0 in an explicit way because there is no plural rule in english for 0, so we directly say
+# if $amount is 0 then we say "No trackers connected"
+onboarding-connect_tracker-connected_trackers =
+    { $amount ->
+    [0] Neprijungtas nė vienas seklys
+    [one] Prijungtas { $amount } seklys
+    [few] Prijungti { $amount } sekliai
+    [many] Prijungta { $amount } seklių
+    *[other] Prijungta { $amount } seklių
+    }
+onboarding-connect_tracker-setting_up = Nustatoma ({ $amount })
+onboarding-connect_tracker-next = Prijungiau visus savo seklius
 
 ## Tracker assignment setup
+onboarding-assign_trackers-title = Priskirti seklius
+onboarding-assign_trackers-description = Pasirinkime, kur tvirtinamas kiekvienas seklys. Spustelėkite vietą, kurioje norite uždėti seklį.
+onboarding-assign_trackers-reset_assignments = Nustatyti visus priskyrimus iš naujo
 
+# Look at translation of onboarding-connect_tracker-connected_trackers on how to use plurals
+# $assigned (Number) - Trackers that have been assigned a body part
+# $trackers (Number) - Trackers connected to the server
+onboarding-assign_trackers-assigned = Priskirta { $assigned } iš { $trackers ->
+    [one] { $trackers } seklio
+    [few] { $trackers } seklių
+    [many] { $trackers } seklių
+    *[other] { $trackers } seklių
+    }
+onboarding-assign_trackers-all_assigned-title = Visi sekliai priskirti!
+onboarding-assign_trackers-all_assigned-description = Esate pasiruošę pereiti prie kito žingsnio
+onboarding-assign_trackers-no_trackers-title = Nėra prijungtų seklių
+onboarding-assign_trackers-no_trackers-description = Prijunkite seklį, kad galėtumėte priskirti jį kūno daliai
+onboarding-assign_trackers-no_trackers-connect = Prijungti seklius
+onboarding-assign_trackers-show_all = Rodyti visas kūno dalis
+onboarding-assign_trackers-show_all-short = Rodyti visas dalis
+onboarding-assign_trackers-tap_modal-title = Bakstelėkite, kad priskirtumėte
+onboarding-assign_trackers-tap_modal-description = Du kartus bakstelėkite seklį, kurį norite priskirti, arba vieną kartą paspauskite jo mygtuką. Taip pat galite tiesiog nutempti seklį iš sąrašo.
 onboarding-assign_trackers-tap_modal-cancel = Atšaukti
+onboarding-assign_trackers-mobile-idle_title =
+    { $remaining ->
+    [one] Liko priskirti { $remaining } seklį
+    [few] Liko priskirti { $remaining } seklius
+    [many] Liko priskirti { $remaining } seklių
+    *[other] Liko priskirti { $remaining } seklių
+    }
+onboarding-assign_trackers-mobile-idle_hint = Paspauskite vietą ant kūno arba atverkite sąrašą apačioje
+onboarding-assign_trackers-mobile-idle_hint-open = Pasirinkite seklį, tada paspauskite jo vietą ant kūno
+onboarding-assign_trackers-mobile-choose_tracker = Pasirinkite seklį ({ $part })
+onboarding-assign_trackers-mobile-choose_tracker-hint = Arba du kartus bakstelėkite jį ant savo kūno
+onboarding-assign_trackers-mobile-choose_tracker-current = Šiuo metu: { $tracker }
+onboarding-assign_trackers-mobile-choose_spot = Pasirinkite vietą sekliui { $tracker }
+onboarding-assign_trackers-mobile-choose_spot-hint = Paspauskite vietą ant kūno viršuje
+onboarding-assign_trackers-mobile-unassign = Atšaukti priskyrimą ({ $part })
+onboarding-assign_trackers-tab-body = Kūnas
+onboarding-assign_trackers-tab-fingers = Pirštai
+onboarding-assign_trackers-tab-toes = Kojų pirštai
 onboarding-assign_trackers-side-right = Dešinėje
 onboarding-assign_trackers-side-left = Kairėje
 
-## Tracker assignment warnings
+# Accessible name for the left/right pill radiogroup in the assignment panel header
+onboarding-assign_trackers-side = Kūno pusė
 
+# Accessible name for the mirror-view pill toggle in the assignment panel header
+onboarding-assign_trackers-mirror = Veidrodinis vaizdas
+onboarding-assign_trackers-finger-thumb = Nykštys
+onboarding-assign_trackers-finger-index = Smilius
+onboarding-assign_trackers-finger-middle = Didysis pirštas
+onboarding-assign_trackers-finger-ring = Bevardis pirštas
+onboarding-assign_trackers-finger-little = Mažylis
+onboarding-assign_trackers-toes-middle = Viduriniai kojų pirštai
+onboarding-assign_trackers-toe-big = Didysis kojos pirštas
+onboarding-assign_trackers-toe-index = Antrasis kojos pirštas
+onboarding-assign_trackers-toe-middle = Vidurinis kojos pirštas
+onboarding-assign_trackers-toe-ring = Ketvirtasis kojos pirštas
+onboarding-assign_trackers-toe-little = Mažasis kojos pirštas
+onboarding-assign_trackers-joint-distal = Distalinis
+onboarding-assign_trackers-joint-intermediate = Vidurinis
+onboarding-assign_trackers-joint-proximal = Proksimalinis
+onboarding-assign_trackers-joint-metacarpal = Delnakaulis
+
+## Tracker assignment warnings
+# Note for devs, number is used for representing boolean states per bit.
+# $unassigned (Number) - Bits are based on BodyAssignment.ASSIGNMENT_RULES order
+# $part (String) - the body part a tracker is assigned to
+# $missing (String) - the body parts it still needs, already formatted as a list
+onboarding-assign_trackers-warning = Dalis „{ $part }“ yra priskirta, tačiau taip pat reikia priskirti ir „{ $missing }“!
+
+# $parts (String) - the body parts still missing a tracker, formatted as a list
+# $count (Number) - how many of them there are
+onboarding-assign_trackers-warning-required =
+    { $count ->
+    [one] { $parts }: vis dar trūksta seklio
+    [few] { $parts }: vis dar trūksta seklių
+    [many] { $parts }: vis dar trūksta seklių
+    *[other] { $parts }: vis dar trūksta seklių
+    }
 
 ## Tracker mounting method choose
+onboarding-choose_mounting = Kokį tvirtinimo kalibravimo metodą naudoti?
 
+# Multiline text
+onboarding-choose_mounting-description = Tvirtinimo kryptis pakoreguoja seklių išdėstymą ant jūsų kūno.
 
 ## Mounting method
+mounting_method_modal-title = Kaip norite sukalibruoti savo seklius?
+mounting_method_modal-description = Tvirtinimo kryptis pakoreguoja seklių padėtį ant jūsų kūno. Vėliau tai galėsite pakeisti nustatymuose.
 
+# Italicized text
+mounting_method-recommended = Rekomenduojama
+mounting_method-select = Pasirinkti
+mounting_method-step = Kalibravimas žingsniu
+mounting_method-step-description = Ženkite žingsnį į priekį, kad sukalibruotumėte seklius.
+mounting_method-step-needs_positional_head = Reikalingi VR akiniai arba seklys su pozicijos sekimu.
+mounting_method-pose = Kalibravimas poza
+mounting_method-pose-description = Išlaikykite slidininko pozą, kad sukalibruotumėte seklius.
+mounting_method-manual = Rankinis tvirtinimas
+mounting_method-manual-description = Pasirinkite tvirtinimo kryptį kiekvienam sekliui rankiniu būdu.
 
 ## Tracker step mounting setup
-
+onboarding-step_mounting-title = Tvirtinimo kalibravimas žingsniu
+onboarding-step_mounting-description = Kad sekliai veiktų, turime jiems priskirti tvirtinimo kryptį, atitinkančią faktinį fizinį seklių uždėjimą.
+onboarding-step_mounting-step-title = Tvirtinimo kalibravimas žingsniu
+onboarding-step_mounting-step-0 = 1. Paspauskite mygtuką „Tvirtinimo kalibravimas“.
+onboarding-step_mounting-step-1 = 2. Ženkite vieną žingsnį į priekį, tada sustokite ir nejudėkite, kol kalibravimas bus baigtas.
 
 ## Step mounting calibration
+step_mounting-title = Tvirtinimo kalibravimas žingsniu
 
+# $status (String) - StepMountingStatus enum member name
+step_mounting-instructions-WAITING_FOR_MOVEMENT = Ženkite žingsnį į priekį, tada stovėkite ramiai.
+step_mounting-instructions-RECORDING = Sustoję nejudėkite – vis dar įrašinėjame.
+step_mounting-instructions-NEED_MORE_MOVEMENT = Mažas patikimumas – ženkite dar vieną žingsnį arba grįžkite į pradinę vietą, tada stovėkite ramiai.
+step_mounting-instructions-PROCESSING = Palaukite, skaičiuojamas tvirtinimo poslinkis...
+step_mounting-status-WAITING_FOR_MOVEMENT = Laukiama judesio...
+step_mounting-status-RECORDING = Įrašomas jūsų žingsnis...
+step_mounting-status-NEED_MORE_MOVEMENT = Ženkite dar žingsnį arba atsitraukite atgal...
+step_mounting-status-PROCESSING = Apdorojama...
+step_mounting-status-DONE = Atlikta!
+step_mounting-status-ERROR_NO_DATA = Nepavyko aptikti jokio judesio. Bandykite dar kartą.
+step_mounting-status-ERROR_THRESHOLD_EXCEEDED = Seklio pagreičio duomenys buvo netinkami. Bandykite dar kartą.
+step_mounting-status-ERROR_TIMEOUT = Baigėsi judesio laukimo laikas. Bandykite dar kartą.
+step_mounting-cancel = Atšaukti
+step_mounting-close = Uždaryti
+step_mounting-next = Kitas žingsnis
+step_mounting-retry = Bandyti dar kartą
+settings-general-step_mounting_algorithm = Kalibravimo žingsniu algoritmas
+settings-general-step_mounting_algorithm-description = Pasirinkite, kaip kalibravimas žingsniu įvertina seklio kryptį pagal jūsų žingsnį.
+settings-general-step_mounting_algorithm-enhanced = Patobulintas (greičio + adaptyvus)
+settings-general-step_mounting_algorithm-enhanced-description = Naudoja 600 ms išankstinio įrašymo buferį ir greičio srities lygiavimą, o esant mažam patikimumui paprašo žengti dar vieną žingsnį arba grįžti atgal.
+settings-general-step_mounting_algorithm-classic = Klasikinis
+settings-general-step_mounting_algorithm-classic-description = Atitinka originalų „SlimeVR“: dvigubai integruoja pagreitį ne trumpesniame kaip 3 s intervale ir palygina galinį poslinkį.
+settings-general-fk_settings-constraint_mode = Sąnarių apribojimų profilis
+settings-general-fk_settings-constraint_mode-description = Pasirinkite atskirtus anatominius apribojimus arba originalius „SlimeVR“ apribojimų kūgius A/B palyginimui.
+settings-general-fk_settings-constraint_mode-anatomical = Patobulintas (anatominis)
+settings-general-fk_settings-constraint_mode-anatomical-description = Atskiria čiurnos sukimąsi į šonus (±25°) nuo inversijos / eversijos, susieja kelio sukimąsi su lenkimu, atskiria alkūnės šoninį lenkimą nuo dilbio sukimosi ir pakartotinai apriboja pėdas po IK.
+settings-general-fk_settings-constraint_mode-classic = Klasikinis
+settings-general-fk_settings-constraint_mode-classic-description = Atitinka originalius „SlimeVR“ apribojimų kūgius (55° čiurnos kūgis, 65° kelio kūgis, be pakartotinio čiurnos apribojimo po IK).
 
 ## Tracker manual mounting setup
-
+onboarding-manual_mounting = Rankinis tvirtinimas
+onboarding-manual_mounting-description = Spustelėkite kiekvieną seklį ir pasirinkite, kuria kryptimi jis pritvirtintas
+onboarding-manual_mounting-next = Kitas žingsnis
+onboarding-manual_mounting-automatic-title = Automatiškai sukalibruota
+onboarding-manual_mounting-automatic-description = Šių seklių kryptį nustatė tvirtinimo kalibravimas. Pasirinkite vieną, jei norite nustatyti kryptį rankiniu būdu.
+onboarding-manual_mounting-assign_link-title = Trūksta seklio?
+onboarding-manual_mounting-assign_link-description = Čia rodomi tik kūno dalims priskirti sekliai
 
 ## Tracker automatic mounting setup
-
 onboarding-automatic_mounting-title = Tvirtinimo kalibravimas
+onboarding-automatic_mounting-description = Kad sekliai veiktų, turime jiems priskirti tvirtinimo kryptį, atitinkančią fizinį seklių uždėjimą.
+onboarding-automatic_mounting-manual_mounting = Rankinis tvirtinimas
+onboarding-automatic_mounting-next = Kitas žingsnis
+onboarding-automatic_mounting-prev_step = Ankstesnis žingsnis
+onboarding-automatic_mounting-done-title = Tvirtinimo kryptys sukalibruotos.
+onboarding-automatic_mounting-done-description = Tvirtinimo kalibravimas baigtas!
+onboarding-automatic_mounting-done-restart = Bandyti dar kartą
 onboarding-automatic_mounting-mounting_reset-title = Tvirtinimo kalibravimas
+onboarding-automatic_mounting-mounting_reset-step-0 = 1. Pritūpkite „slidininko“ poza sulenktomis kojomis ir į priekį palinkusia viršutine kūno dalimi{ $feet ->
+    [tiptoe] , pasistiebę ant pirštų galų
+    *[flat] { "" }
+    }. { $arms ->
+    [forward] Ištieskite rankas tiesiai priešais save.
+    [tpose_up] Ištieskite rankas į šonus 90 laipsnių kampu.
+    [tpose_down] Nuleiskite rankas palei šonus.
+    *[back] Laikykite rankas sulenktas.
+    }
+onboarding-automatic_mounting-mounting_reset-step-1 = 2. Paspauskite mygtuką „Tvirtinimo kalibravimas“ ir palaukite 3 sekundes, kol seklių tvirtinimo kryptys bus nustatytos iš naujo.
+onboarding-automatic_mounting-mounting_reset-feet-step-0 = 1. Atsistokite ant pirštų galų abiem pėdomis į priekį. Taip pat tai galite padaryti sėdėdami ant kėdės.
+onboarding-automatic_mounting-mounting_reset-feet-step-1 = 2. Paspauskite mygtuką „Pėdų kalibravimas“ ir palaukite 3 sekundes, kol seklių tvirtinimo kryptys bus nustatytos iš naujo.
+onboarding-automatic_mounting-preparation-title = Pasiruošimas
+onboarding-automatic_mounting-preparation-v2-step-0 = 1. Paspauskite mygtuką „Visiškas nustatymas iš naujo“.
+onboarding-automatic_mounting-preparation-v2-step-1 = 2. Atsistokite tiesiai, rankas laikykite prie šonų. Būtinai žiūrėkite tiesiai į priekį.
+onboarding-automatic_mounting-preparation-v2-step-2 = 3. Išlaikykite šią poziciją, kol pasibaigs 3 s laikmatis.
+onboarding-automatic_mounting-preparation-v2-done = Atrodo, kad neseniai jau atlikote visišką nustatymą iš naujo!
+onboarding-automatic_mounting-preparation-example-front = Stovėkite tiesiai, kojos lygiagrečios, rankos prie šonų, žiūrėkite į priekį.
+onboarding-automatic_mounting-preparation-example-side = Iš šono laikykite kūną tiesiai ir nepasvirkite.
+onboarding-automatic_mounting-preparation-example-wrong = Neišskėskite kojų ir rankų.
+onboarding-automatic_mounting-return-home = Atlikta
 
 ## Tracker manual proportions setup
-
+onboarding-manual_proportions-back-scaled = Grįžti į masteliuotas proporcijas
+onboarding-manual_proportions-fine_tuning_button = Automatiškai tikslinti proporcijas
+onboarding-manual_proportions-fine_tuning_button-disabled-tooltip = Norėdami naudoti automatinį tikslinimą, prijunkite VR akinius
+onboarding-manual_proportions-export = Eksportuoti proporcijas
+onboarding-manual_proportions-import = Importuoti proporcijas
+onboarding-manual_proportions-normal_increment = Įprastas žingsnis
+onboarding-manual_proportions-precise_increment = Tikslus žingsnis
+onboarding-manual_proportions-grouped_proportions = Sugrupuotos proporcijos
+onboarding-manual_proportions-all_proportions = Visos proporcijos
+onboarding-manual_proportions-estimated_height = Apytikris naudotojo ūgis
 
 ## Tracker automatic proportions setup
+onboarding-automatic_proportions-back = Grįžti į rankines proporcijas
+onboarding-automatic_proportions-title = Išmatuokite savo kūną
+onboarding-automatic_proportions-description = Kad sekikliai veiktų tinkamai, turime žinoti jūsų kaulų ilgį. Šis trumpas kalibravimas juos išmatuos už jus.
+onboarding-automatic_proportions-prev_step = Ankstesnis žingsnis
+onboarding-automatic_proportions-put_trackers_on-title = Užsidėkite sekiklius
+onboarding-automatic_proportions-put_trackers_on-description = Norėdami sukalibruoti proporcijas, naudosime ką tik priskirtus sekiklius. Užsidėkite visus sekiklius – kuris yra kuris, matote paveikslėlyje dešinėje.
+onboarding-automatic_proportions-put_trackers_on-next = Visus sekiklius jau užsidėjau
+onboarding-automatic_proportions-requirements-title = Reikalavimai
 
+# Each line of text is a different list item
+onboarding-automatic_proportions-requirements-descriptionv2 = Turite bent tiek sekiklių, kad būtų galima sekti pėdas (paprastai 5 sekiklius).
+    Sekikliai ir VR akiniai yra įjungti bei juos dėvite.
+    Sekikliai ir VR akiniai yra prijungti prie { -app-name } serverio ir veikia tinkamai (pvz., nestringa, neatsijunginėja ir pan.).
+    VR akiniai perduoda padėties duomenis { -app-name } serveriui (paprastai tai reiškia, kad SteamVR veikia ir yra prijungtas prie { -app-name } per SlimeVR SteamVR tvarkyklę).
+    Sekimas veikia ir tiksliai atvaizduoja jūsų judesius (pvz., atlikote pilną nustatymą iš naujo, o spiriant, pasilenkus ar atsisėdus viskas juda teisinga kryptimi).
+onboarding-automatic_proportions-requirements-next = Perskaičiau reikalavimus
+onboarding-automatic_proportions-start_recording-title = Pasiruoškite judėti
+onboarding-automatic_proportions-start_recording-description = Dabar įrašysime kelias konkrečias pozas ir judesius. Nurodymai bus rodomi kitame ekrane. Pasiruoškite pradėti iškart paspaudus mygtuką!
+onboarding-automatic_proportions-start_recording-next = Pradėti įrašymą
+onboarding-automatic_proportions-recording-title = ĮRAŠOMA
+onboarding-automatic_proportions-recording-description-p0 = Vyksta įrašymas...
+onboarding-automatic_proportions-recording-description-p1 = Atlikite toliau nurodytus judesius:
+
+# Each line of text is a different list item
+onboarding-automatic_proportions-recording-steps = Stovėdami tiesiai, pasukite galvą ratu.
+    Pasilenkite nugara į priekį ir pritūpkite. Pritūpę pažiūrėkite į kairę, paskui – į dešinę.
+    Pasukite viršutinę kūno dalį į kairę (prieš laikrodžio rodyklę) ir siekite žemės.
+    Pasukite viršutinę kūno dalį į dešinę (pagal laikrodžio rodyklę) ir siekite žemės.
+    Sukite klubus ratu, tarsi suktumėte lanką.
+    Jei įrašymui dar liko laiko, kartokite šiuos veiksmus, kol įrašymas baigsis.
+onboarding-automatic_proportions-recording-processing = Apdorojamas rezultatas
+
+# $time (Number) - Seconds left for the automatic calibration recording to finish (max 20)
+onboarding-automatic_proportions-recording-timer =
+    { $time ->
+    [one] Liko { $time } sekundė
+    [few] Liko { $time } sekundės
+    [many] Liko { $time } sekundės
+    *[other] Liko { $time } sekundžių
+    }
+onboarding-automatic_proportions-verify_results-title = Patikrinkite rezultatus
+onboarding-automatic_proportions-verify_results-description = Peržiūrėkite toliau pateiktus rezultatus – ar jie atrodo teisingi?
+onboarding-automatic_proportions-verify_results-results = Įrašymo rezultatai
+onboarding-automatic_proportions-verify_results-processing = Apdorojamas rezultatas
+onboarding-automatic_proportions-verify_results-redo = Įrašyti iš naujo
+onboarding-automatic_proportions-verify_results-confirm = Jie teisingi
+onboarding-automatic_proportions-done-title = Kūnas išmatuotas ir duomenys išsaugoti.
+onboarding-automatic_proportions-done-description = Jūsų kūno proporcijų kalibravimas baigtas!
+onboarding-automatic_proportions-error_modal-v2 = <b>Įspėjimas:</b> apskaičiuojant proporcijas įvyko klaida!
+    Tikėtina, kad tai tvirtinimo kalibravimo problema. Prieš bandydami dar kartą įsitikinkite, kad sekimas veikia tinkamai.
+    <docs>Peržiūrėkite dokumentaciją</docs> arba prisijunkite prie mūsų <discord>Discord</discord>, kad gautumėte pagalbos ^_^
+onboarding-automatic_proportions-error_modal-confirm = Supratau!
+onboarding-automatic_proportions-smol_warning = Jūsų nustatytas ūgis ({ $height }) yra mažesnis už mažiausią leistiną ūgį ({ $minHeight }).
+    <b>Pakartokite matavimus ir įsitikinkite, kad jie tikslūs.</b>
+onboarding-automatic_proportions-smol_warning-cancel = Grįžti
 
 ## User height calibration
-
+onboarding-user_height-title = Koks jūsų ūgis?
+onboarding-user_height-need_head_tracker = Kalibravimui atlikti reikalingi VR akiniai ir valdikliai su padėties sekimu.
+onboarding-user_height-calculate = Automatiškai apskaičiuoti mano ūgį
+onboarding-user_height-error_bounds = Įvesta reikšmė per didelė arba per maža
+onboarding-user_height-error_format = Neteisingas įvesties formatas
+onboarding-user_height-next_step = Išsaugoti ir tęsti
+onboarding-user_height-manual-proportions = Rankinės proporcijos
+onboarding-user_height-calibration-title = Kalibravimo eiga
+onboarding-user_height-calibration-RECORDING_FLOOR = Palieskite grindis valdiklio galiuku
+onboarding-user_height-calibration-WAITING_FOR_RISE = Atsistokite
+onboarding-user_height-calibration-WAITING_FOR_FW_LOOK = Atsistokite ir žiūrėkite tiesiai į priekį
+onboarding-user_height-calibration-WAITING_FOR_FW_LOOK-ok = Įsitikinkite, kad laikote galvą tiesiai
+onboarding-user_height-calibration-WAITING_FOR_FW_LOOK-low = Nežiūrėkite į grindis
+onboarding-user_height-calibration-WAITING_FOR_FW_LOOK-high = Nežiūrėkite per aukštai
+onboarding-user_height-calibration-WAITING_FOR_CONTROLLER_PITCH = Įsitikinkite, kad valdiklis nukreiptas žemyn
+onboarding-user_height-calibration-RECORDING_HEIGHT = Atsistokite ir stovėkite ramiai!
+onboarding-user_height-calibration-DONE = Pavyko!
+onboarding-user_height-calibration-ERROR_TIMEOUT = Kalibravimo laikas baigėsi, bandykite dar kartą.
+onboarding-user_height-calibration-ERROR_TOO_HIGH = Aptiktas naudotojo ūgis per didelis, bandykite dar kartą.
+onboarding-user_height-calibration-ERROR_TOO_SMALL = Aptiktas naudotojo ūgis per mažas. Kalibravimo pabaigoje būtinai stovėkite tiesiai ir žiūrėkite į priekį.
+onboarding-user_height-calibration-error = Kalibravimas nepavyko
+onboarding-user_height-manual-tip = Reguliuodami ūgį išbandykite įvairias pozas ir stebėkite, kaip skeletas atitinka jūsų kūną.
+onboarding-user_height-reset-warning = <b>Įspėjimas:</b> tai atstatys jūsų proporcijas pagal nurodytą ūgį.
+    Ar tikrai norite tai padaryti?
 
 ## Home
-
+home-settings = Pradinio puslapio nustatymai
 home-settings-close = Uždaryti
+home-connection_group-wifi = Wi-Fi sekikliai
+home-connection_group-driver = VR įrenginiai
+home-connection_group-vmc = VMC sekikliai
+home-connection_group-vrc = VRChat OSC sekikliai
+home-new_trackers-count =
+    { $count ->
+    [one] { $count } naujas sekiklis
+    [few] { $count } nauji sekikliai
+    [many] { $count } naujo sekiklio
+    *[other] { $count } naujų sekiklių
+    }
+home-new_trackers-pill = Naujų: { $count }
+home-new_trackers-add = Pridėti
+home-new_trackers-add_all = Pridėti visus
+home-new_trackers-adding = Jungiamasi…
+home-new_trackers-ignore = Nepaisyti, kol { -app-name } bus paleistas iš naujo
+home-new_trackers-official_board = SlimeVR sekiklis
+home-no_trackers-title = Nėra prijungtų sekiklių
+home-no_trackers-description = Norėdami pradėti, prijunkite sekiklį arba įjunkite turimus sekiklius
+home-no_trackers-connect = Prijungti sekiklius
+home-no_trackers-guide = Peržiūrėti sąrankos vadovą
+
+# Accessible names and tooltips for the icon-only buttons in a connection group's toolbox
+tracker-connection-metrics = Tiesioginė telemetrija
+tracker-connection-dongle_settings = Imtuvo nustatymai
+tracker-connection-collapse = Sutraukti grupę
+tracker-connection-expand = Išskleisti grupę
 
 ## Trackers Still On notification
-
+trackers_still_on-modal-title = Sekikliai vis dar įjungti
+trackers_still_on-modal-description = Vienas ar keli sekikliai vis dar įjungti.
+    Ar vis tiek norite išeiti iš { -app-name }?
 trackers_still_on-modal-confirm = Uždaryti { -app-name }
+trackers_still_on-modal-cancel = Palaukite...
 
 ## Firmware tool globals
-
+firmware_tool-next_step = Kitas žingsnis
+firmware_tool-previous_step = Ankstesnis žingsnis
+firmware_tool-ok = Atrodo gerai
+firmware_tool-retry = Bandyti dar kartą
+firmware_tool-select_all = Pasirinkti visus sekiklius
 firmware_tool-loading = Įkeliama...
 
 ## Firmware tool Steps
-
+firmware_tool = DIY programinės įrangos įrankis
+firmware_tool-description = Leidžia konfigūruoti ir įrašyti mikroprogramą į jūsų DIY sekiklius
+firmware_tool-not_available = Oi, mikroprogramos įrankis šiuo metu nepasiekiamas. Sugrįžkite vėliau!
+firmware_tool-not_compatible = Mikroprogramos įrankis nesuderinamas su šia serverio versija. Atnaujinkite savo serverį!
+firmware_tool-select_source = Pasirinkite mikroprogramą įrašymui
+firmware_tool-select_source-description = Pasirinkite mikroprogramą, kurią norite įrašyti į savo plokštę
+firmware_tool-select_source-error = Nepavyko įkelti šaltinių
+firmware_tool-select_source-board_type = Plokštės tipas
+firmware_tool-select_source-firmware = Mikroprogramos šaltinis
 firmware_tool-select_source-version = Programinės įrangos versija
+firmware_tool-select_source-official = SlimeVR
+firmware_tool-select_source-dev = Kūrimo (Dev)
+firmware_tool-select_source-latest = Naujausia
+firmware_tool-select_source-prerelease = Išankstinis leidimas
+firmware_tool-select_source-not_selected = Šaltinis nepasirinktas
+firmware_tool-select_source-no_boards = Šiam šaltiniui nėra galimų plokščių
+firmware_tool-select_source-no_versions = Šiam šaltiniui nėra galimų versijų
+firmware_tool-board_defaults = Sukonfigūruokite savo plokštę
+firmware_tool-board_defaults-description = Nustatykite kontaktus arba parametrus pagal savo aparatinę įrangą
+firmware_tool-board_defaults-add = Pridėti
+
+# Accessible name for the trash icon that removes a component
+firmware_tool-board_defaults-remove = Pašalinti
+firmware_tool-board_defaults-reset = Atkurti numatytuosius
+firmware_tool-board_defaults-error-required = Privalomas laukas
+firmware_tool-board_defaults-error-format = Netinkamas formatas
+firmware_tool-board_defaults-error-format-number = Tai nėra skaičius
+firmware_tool-flash_method_step = Įrašymo būdas
+firmware_tool-flash_method_step-description = Pasirinkite norimą mikroprogramos įrašymo būdą
+firmware_tool-flash_method_step-ota-v2 =
+    .label = Wi-Fi
+    .description = Naudokite belaidį (OTA) būdą. Jūsų sekiklis atnaujins mikroprogramą per Wi-Fi. Veikia tik su jau sukonfigūruotais sekikliais.
+firmware_tool-flash_method_step-ota-info = Jūsų Wi-Fi prisijungimo duomenis naudojame tam, kad įrašytume sekiklio mikroprogramą ir patikrintume, ar viskas pavyko tinkamai.
+    <b>Mes nesaugome jūsų Wi-Fi prisijungimo duomenų!</b>
+firmware_tool-flash_method_step-serial-v2 =
+    .label = USB
+    .description = Atnaujinkite sekiklį naudodami USB laidą.
+firmware_tool-flashbtn_step = Paspauskite įkrovos (BOOT) mygtuką
+firmware_tool-flashbtn_step-description = Prieš pereidami prie kito žingsnio, atlikite kelis veiksmus
+firmware_tool-flashbtn_step-board_SLIMEVR = Išjunkite sekiklį, nuimkite korpusą (jei yra), prijunkite USB laidą prie kompiuterio ir atlikite veiksmus, atitinkančius jūsų SlimeVR plokštės versiją:
+firmware_tool-flashbtn_step-board_SLIMEVR-r11-v2 = Įjunkite sekiklį užtrumpinę antrą stačiakampį FLASH kontaktą nuo viršutinės plokštės krašto su metaliniu mikrovaldiklio ekranu. Sekiklio šviesos diodas turi trumpai sumirksėti.
+firmware_tool-flashbtn_step-board_SLIMEVR-r12-v2 = Įjunkite sekiklį užtrumpinę apvalų FLASH kontaktą viršutinėje plokštės pusėje su metaliniu mikrovaldiklio ekranu. Sekiklio šviesos diodas turi trumpai sumirksėti.
+firmware_tool-flashbtn_step-board_SLIMEVR-r14-v2 = Įjunkite sekiklį laikydami nuspaustą FLASH mygtuką viršutinėje plokštės pusėje. Sekiklio šviesos diodas turi trumpai sumirksėti.
+firmware_tool-flashbtn_step-board_OTHER = Prieš įrašant mikroprogramą, tikriausiai reikės įjungti sekiklio įkroviklio (bootloader) režimą.
+    Dažniausiai tai reiškia, kad prieš pradedant įrašymą reikia paspausti įkrovos (BOOT) mygtuką plokštėje.
+    Jei įrašymo procesas pradžioje baigiasi dėl skirtojo laiko, tikėtina, kad sekiklis nebuvo įkroviklio režime.
+    Norėdami sužinoti, kaip įjungti įkroviklio režimą, žr. savo plokštės įrašymo instrukcijas.
+firmware_tool-flash_method_ota-title = Įrašymas per Wi-Fi
+firmware_tool-flash_method_ota-devices = Aptikti OTA įrenginiai:
+firmware_tool-flash_method_ota-no_devices = Nėra plokščių, kurias būtų galima atnaujinti per OTA – įsitikinkite, kad pasirinkote tinkamą plokštės tipą
+firmware_tool-flash_method_serial-title = Įrašymas per USB
+firmware_tool-flash_method_serial-wifi = Wi-Fi prisijungimo duomenys:
+firmware_tool-flash_method_serial-devices-label = Aptikti nuoseklieji įrenginiai:
+firmware_tool-flash_method_serial-devices-placeholder = Pasirinkite nuoseklųjį įrenginį
+firmware_tool-flash_method_serial-unknown_device = { $name } (neatpažintas)
+firmware_tool-flash_method_serial-no_devices = Neaptikta jokių suderinamų nuosekliųjų įrenginių – įsitikinkite, kad sekiklis prijungtas
+firmware_tool-build_step = Kompiliavimas
+firmware_tool-build_step-description = Mikroprograma kompiliuojama, palaukite
+firmware_tool-flashing_step = Įrašymas
+firmware_tool-flashing_step-description = Į jūsų sekiklius įrašoma mikroprograma, vykdykite ekrane pateikiamus nurodymus
+firmware_tool-flashing_step-warning-v2 = Neatjunkite ir neišjunkite sekiklio įkėlimo metu, nebent būtų nurodyta kitaip – kitaip plokštė gali tapti netinkama naudoti
+firmware_tool-flashing_step-flash_more = Įrašyti į daugiau sekiklių
+firmware_tool-flashing_step-exit = Išeiti
 
 ## firmware tool build status
-
+firmware_tool-build-QUEUED = Laukiama kompiliavimo...
+firmware_tool-build-CREATING_BUILD_FOLDER = Kuriamas kompiliavimo aplankas
+firmware_tool-build-DOWNLOADING_SOURCE = Atsisiunčiamas pirminis kodas
+firmware_tool-build-EXTRACTING_SOURCE = Išskleidžiamas pirminis kodas
+firmware_tool-build-BUILDING = Kompiliuojama mikroprograma
+firmware_tool-build-SAVING = Išsaugomas kompiliavimo rezultatas
+firmware_tool-build-DONE = Kompiliavimas baigtas
+firmware_tool-build-ERROR = Nepavyko sukompiliuoti mikroprogramos
 
 ## Firmware update status
-
+firmware_update-status-DOWNLOADING = Atsisiunčiama mikroprograma
+firmware_update-status-NEED_MANUAL_REBOOT-v2 = Išjunkite sekiklį ir vėl jį įjunkite
+firmware_update-status-AUTHENTICATING = Atliekamas tapatybės patvirtinimas su MCU
+firmware_update-status-UPLOADING = Įkeliama mikroprograma
+firmware_update-status-SYNCING_WITH_MCU = Sinchronizuojama su MCU
+firmware_update-status-REBOOTING = Taikomas atnaujinimas
+firmware_update-status-PROVISIONING = Nustatomi Wi-Fi prisijungimo duomenys
+firmware_update-status-DONE = Atnaujinimas baigtas!
+firmware_update-status-ERROR_DEVICE_NOT_FOUND = Nepavyko rasti įrenginio
+firmware_update-status-ERROR_TIMEOUT = Baigėsi atnaujinimo procesui skirtas laikas
+firmware_update-status-ERROR_DOWNLOAD_FAILED = Nepavyko atsisiųsti mikroprogramos
+firmware_update-status-ERROR_AUTHENTICATION_FAILED = Nepavyko patvirtinti tapatybės su MCU
+firmware_update-status-ERROR_UPLOAD_FAILED = Nepavyko įkelti mikroprogramos
+firmware_update-status-ERROR_PROVISIONING_FAILED = Nepavyko nustatyti Wi-Fi prisijungimo duomenų
+firmware_update-status-ERROR_UNSUPPORTED_METHOD = Šis atnaujinimo būdas nepalaikomas
+firmware_update-status-ERROR_UNKNOWN = Nežinoma klaida
 
 ## Dedicated Firmware Update Page
-
+firmware_update-title = Mikroprogramos atnaujinimas
+firmware_update-devices = Galimi įrenginiai
+firmware_update-devices-description = Pasirinkite sekiklius, kuriuos norite atnaujinti į naujausią SlimeVR mikroprogramos versiją.
+firmware_update-no_devices = Įsitikinkite, kad sekikliai, kuriuos norite atnaujinti, yra ĮJUNGTI ir prijungti prie Wi-Fi!
+firmware_update-changelog-title = Atnaujinama į { $version }
+firmware_update-looking_for_devices = Ieškoma įrenginių, kuriuos galima atnaujinti...
+firmware_update-retry = Bandyti dar kartą
+firmware_update-update = Atnaujinti pasirinktus sekiklius
+firmware_update-exit = Išeiti
 
 ## Tray Menu
-
+tray_menu-show = Rodyti
 tray_menu-hide = Slėpti
+tray_menu-quit = Išeiti
 
 ## First exit modal
+tray_or_exit_modal-title = Ką turėtų daryti uždarymo mygtukas?
 
+# Multiline text
+tray_or_exit_modal-description = Pasirinkite, ar paspaudus uždarymo mygtuką išjungti serverį, ar sumažinti jį į sistemos dėklą.
+
+    Vėliau tai galėsite pakeisti sąsajos nustatymuose!
+tray_or_exit_modal-radio-exit = Išeiti uždarius
+tray_or_exit_modal-radio-tray = Sumažinti į sistemos dėklą
+tray_or_exit_modal-submit = Išsaugoti
 tray_or_exit_modal-cancel = Atšaukti
 
 ## Unknown device modal
 
+# VRChat config warnings
+vrc_config-page-title = VRChat konfigūracijos įspėjimai
+vrc_config-page-desc = Šiame puslapyje rodoma jūsų VRChat nustatymų būsena ir nurodoma, kurie nustatymai nesuderinami su { -app-name }. Norint užtikrinti geriausią patirtį naudojant { -app-name }, primygtinai rekomenduojama išspręsti visus čia rodomus įspėjimus.
+vrc_config-page-help = Nerandate nustatymų?
+vrc_config-page-help-desc = Peržiūrėkite mūsų <a>dokumentaciją šia tema!</a>
+vrc_config-page-big_menu = Sekimas ir IK (didysis meniu)
+vrc_config-page-big_menu-desc = Su IK susiję nustatymai didžiajame nustatymų meniu
+vrc_config-page-wrist_menu = Sekimas ir IK (riešo meniu)
+vrc_config-page-wrist_menu-desc = Su IK susiję nustatymai mažajame nustatymų meniu (riešo meniu)
+vrc_config-on = Įjungta
+vrc_config-off = Išjungta
+vrc_config-setting_name = VRChat nustatymo pavadinimas
+vrc_config-recommended_value = Rekomenduojama reikšmė
+vrc_config-current_value = Dabartinė reikšmė
+vrc_config-mute = Nutildyti įspėjimą
+vrc_config-mute-btn = Nutildyti
+vrc_config-unmute-btn = Nebetildyti
+vrc_config-legacy_mode = Naudoti senąjį IK skaičiavimą
+vrc_config-disable_shoulder_tracking = Išjungti pečių sekimą
+vrc_config-tracker_model = FBT sekiklio modelis
+vrc_config-avatar_measurement_type = Avataro matavimas
+vrc_config-calibration_visuals = Rodyti kalibravimo vizualizacijas
+vrc_config-user_height = Tikrasis naudotojo ūgis
 vrc_config-tracker_model-UNKNOWN = Nežinoma
+vrc_config-tracker_model-AXIS = Ašys
+vrc_config-tracker_model-BOX = Dėžutė
+vrc_config-tracker_model-SPHERE = Sfera
+vrc_config-tracker_model-SYSTEM = Sistema
 vrc_config-avatar_measurement_type-UNKNOWN = Nežinoma
+vrc_config-avatar_measurement_type-HEIGHT = Ūgis
+vrc_config-avatar_measurement_type-ARM_SPAN = Rankų mostas
 
 ## Error collection consent modal
-
+error_collection_modal-title = Ar galime rinkti klaidų ataskaitas?
+error_collection_modal-subtitle = Klaidų siuntimas padeda mums greičiau rasti ir ištaisyti programos klaidas.
+error_collection_modal-change_later = Šį nustatymą vėliau galėsite pakeisti nustatymų puslapio skiltyje „Elgsena“.
 error_collection_modal-confirm = Sutinku
 error_collection_modal-cancel = Nesutinku
 
 ## Crash screen
-
+crash_screen-title = Kažkas nutiko
+crash_screen-description = Sąsaja užstrigo. Įkėlus iš naujo problema dažniausiai išsisprendžia. Jei pranešite apie šią problemą, pridėkite žemiau esantį klaidos ID.
+crash_screen-event_id = Klaidos ID: { $id }
+crash_screen-copy = Kopijuoti klaidos ID
+crash_screen-reload = Įkelti iš naujo
 
 ## Tracking checklist section
-
+tracking_checklist = Sekimo kontrolinis sąrašas
+tracking_checklist-settings = Sekimo kontrolinio sąrašo nustatymai
 tracking_checklist-settings-close = Uždaryti
+
+# Accessible name and tooltip for the icon-only button that collapses/expands the checklist panel
+tracking_checklist-collapse = Suskleisti sąrašą
+tracking_checklist-expand = Išskleisti sąrašą
+tracking_checklist-status-incomplete = Dar nesate pasiruošę naudoti { -app-name }!
+tracking_checklist-status-partial =
+    { $count ->
+    [one] Turite { $count } įspėjimą!
+    [few] Turite { $count } įspėjimus!
+    [many] Turite { $count } įspėjimo!
+    *[other] Turite { $count } įspėjimų!
+    }
+tracking_checklist-status-complete = Esate pasiruošę naudoti { -app-name }!
+tracking_checklist-MOUNTING_METHOD = Pasirinkite tvirtinimo kalibravimo būdą
+tracking_checklist-MOUNTING_METHOD-desc = Pasirinkite, kaip sekikliai kalibruojami pagal jų tvirtinimo ant kūno padėtį.
+tracking_checklist-MOUNTING_METHOD-settings_desc = Rodoma, kai dar nepasirinkote tvirtinimo kalibravimo būdo.
+tracking_checklist-MOUNTING_CALIBRATION = Atlikite tvirtinimo kalibravimą
+tracking_checklist-MOUNTING_CALIBRATION-settings_desc = Rodoma, kai sekikliams reikia tvirtinimo kalibravimo.
+tracking_checklist-FEET_MOUNTING_CALIBRATION = Atlikite pėdų tvirtinimo kalibravimą
+tracking_checklist-FEET_MOUNTING_CALIBRATION-settings_desc = Rodoma, kai pėdų sekikliams reikia tvirtinimo kalibravimo.
+tracking_checklist-FULL_RESET = Atlikite pilną atstatymą
+tracking_checklist-FULL_RESET-desc = Kai kuriems sekikliams reikia atlikti atstatymą.
+tracking_checklist-FULL_RESET-settings_desc = Rodoma, kai kai kuriems sekikliams reikia pilno atstatymo.
+tracking_checklist-STEAMVR_DISCONNECTED = Prisijunkite prie SteamVR
+tracking_checklist-STEAMVR_DISCONNECTED-desc = SteamVR neveikia arba dar neprijungėte akinių prie SteamVR.
+tracking_checklist-STEAMVR_DISCONNECTED-settings_desc = Rodoma, kai SteamVR neveikia arba neįkelta SlimeVR tvarkyklė.
+tracking_checklist-STEAMVR_DISCONNECTED-driver_blocked-desc = SteamVR užblokavo tvarkyklę dėl ankstesnio SteamVR strigimo.
+tracking_checklist-STEAMVR_DISCONNECTED-driver_disabled-desc = Tvarkyklė išjungta SteamVR nustatymuose.
+tracking_checklist-STEAMVR_DISCONNECTED-driver_not_installed-desc = Tvarkyklė neįdiegta.
+tracking_checklist-STEAMVR_DISCONNECTED-open = Paleisti SteamVR
+tracking_checklist-STEAMVR_DISCONNECTED-enable = Įjungti tvarkyklę
+tracking_checklist-STEAMVR_HANDS_ENABLED = Rankų sekikliai įjungti
+tracking_checklist-STEAMVR_HANDS_ENABLED-desc = Įjungėte virtualius SteamVR rankų sekiklius. Dėl to neveiks mygtukų įvestis SteamVR ir žaidimuose.
+tracking_checklist-STEAMVR_HANDS_ENABLED-settings_desc = Rodoma, kai jūsų rankos nukreipiamos į SteamVR/Monado taip, kad pakeičia tikrųjų valdiklių įvestį.
+tracking_checklist-STEAMVR_HANDS_ENABLED-go = Išjungti
+tracking_checklist-STANDABLE_INSTALLED = Įdiegta „Standable“
+tracking_checklist-STANDABLE_INSTALLED-desc = Naudojant „Standable“ kartu su { -app-name }, dažnai kyla sekimo problemų. Kad išvengtumėte nesklandumų, „Standable“ reikėtų visiškai pašalinti per Steam.
+    Prieš šalindami „Standable“ iš Steam, turite uždaryti SteamVR.
+tracking_checklist-STANDABLE_INSTALLED-settings_desc = Rodoma, kai įdiegta „Standable“, nes ji dažnai sukelia sekimo problemų su { -app-name }.
+tracking_checklist-TRACKERS_REST_CALIBRATION = Sukalibruokite sekiklius
+tracking_checklist-TRACKERS_REST_CALIBRATION-desc = Neatlikote sekiklių kalibravimo. Palikite (geltonai paryškintus) sekiklius kelioms sekundėms ramiai gulėti ant stabilaus paviršiaus.
+tracking_checklist-TRACKERS_REST_CALIBRATION-settings_desc = Rodoma, kai sekikliai dar turi ramiai pagulėti ant stabilaus paviršiaus, kad susikalibruotų.
+tracking_checklist-TRACKER_ERROR = Sekikliai su klaidomis
+tracking_checklist-TRACKER_ERROR-desc = Kai kuriuose sekikliuose įvyko klaida. Paleiskite iš naujo geltonai paryškintus sekiklius.
+tracking_checklist-TRACKER_ERROR-settings_desc = Rodoma, kai sekiklis praneša apie klaidą ir jį reikia paleisti iš naujo.
+tracking_checklist-VRCHAT_SETTINGS = Sukonfigūruokite VRChat nustatymus
+tracking_checklist-VRCHAT_SETTINGS-desc = Netinkamai sukonfigūravote VRChat nustatymus! Tai gali neigiamai paveikti jūsų sekimą.
+tracking_checklist-VRCHAT_SETTINGS-settings_desc = Rodoma, kai jūsų VRChat nustatymai gali pabloginti sekimą.
+tracking_checklist-VRCHAT_SETTINGS-open = Eiti į VRChat įspėjimus
+tracking_checklist-UNASSIGNED_HMD = VR akiniai nepriskirti galvai
+tracking_checklist-UNASSIGNED_HMD-desc = VR akiniai turėtų būti priskirti kaip galvos sekiklis.
+tracking_checklist-UNASSIGNED_HMD-settings_desc = Rodoma, kai jūsų VR akiniai nėra priskirti galvai.
+tracking_checklist-NETWORK_PROFILE_PUBLIC = Pakeiskite tinklo profilį
+tracking_checklist-NETWORK_PROFILE_PUBLIC-desc =
+    { $count ->
+    [one] Jūsų tinklo profilis šiuo metu nustatytas kaip viešasis ({ $adapters }).
+    Tai nerekomenduojama, kad { -app-name } veiktų tinkamai.
+    <PublicFixLink>Sužinokite, kaip tai ištaisyti čia.</PublicFixLink>
+    *[other] Kai kurie jūsų tinklo adapteriai nustatyti kaip viešieji:
+    { $adapters }
+    Tai nerekomenduojama, kad { -app-name } veiktų tinkamai.
+    <PublicFixLink>Sužinokite, kaip tai ištaisyti čia.</PublicFixLink>
+    }
+tracking_checklist-NETWORK_PROFILE_PUBLIC-open = Atidaryti Valdymo skydą
+tracking_checklist-NETWORK_PROFILE_PUBLIC-settings_desc = Rodoma, kai tinklo adapteris nustatytas kaip viešas, nes tai gali neleisti sekikliams prisijungti.
+tracking_checklist-STAY_ALIGNED_CONFIGURED = Sukonfigūruokite „Stay Aligned“
+tracking_checklist-STAY_ALIGNED_CONFIGURED-desc = Įrašykite „Stay Aligned“ pozas, kad sumažintumėte dreifą
+tracking_checklist-STAY_ALIGNED_CONFIGURED-settings_desc = Rodoma, kai „Stay Aligned“ nėra įjungta.
+tracking_checklist-STAY_ALIGNED_CONFIGURED-open = Atidaryti „Stay Aligned“ nustatymus
+tracking_checklist-VRCHAT_OSC_TRACKING_DISABLED = Įjunkite VRChat OSC sekimo duomenis
+tracking_checklist-VRCHAT_OSC_TRACKING_DISABLED-desc = VRChat prijungtas, bet nesiunčia atgal jūsų galvos ir rankų sekimo duomenų. Įjunkite OSC sekimo duomenų jungiklį VRChat nustatymuose. <OscTrackingLink>Sužinokite, kaip tai įjungti.</OscTrackingLink>
+tracking_checklist-VRCHAT_OSC_TRACKING_DISABLED-settings_desc = Rodoma, kai VRChat prijungtas, bet nesiunčia atgal jūsų galvos ir rankų sekimo duomenų.
+tracking_checklist-VRCHAT_OSC_TRACKING_DISABLED-open = Eiti į VRChat OSC nustatymus
+tracking_checklist-ignore = Ignoruoti
+preview-recenter_mocap = Centruoti „Mocap“ režimą
+preview-disable_render = Išjungti atvaizdavimą
+preview-disabled_render = Atvaizdavimas išjungtas
+preview-render_mode = Keisti atvaizdavimo režimą
+preview-reset_camera = Atstatyti kamerą
 toolbar-mounting_calibration = Tvirtinimo kalibravimas
+toolbar-mounting_calibration-pick_method = Pasirinkti tvirtinimo būdą
+toolbar-mounting_calibration-default = Kūnas
+toolbar-mounting_calibration-feet = Pėdos
+toolbar-mounting_calibration-toes = Kojų pirštai
+toolbar-mounting_calibration-fingers = Pirštai
+toolbar-drift_reset = Dreifo atstatymas
+toolbar-assigned_trackers =
+    { $count ->
+    [one] Priskirtas { $count } sekiklis
+    [few] Priskirti { $count } sekikliai
+    [many] Priskirta { $count } sekiklio
+    *[other] Priskirta { $count } sekiklių
+    }
+toolbar-unassigned_trackers =
+    { $count ->
+    [one] Nepriskirtas { $count } sekiklis
+    [few] Nepriskirti { $count } sekikliai
+    [many] Nepriskirta { $count } sekiklio
+    *[other] Nepriskirta { $count } sekiklių
+    }
+
+## Native app
+titlebar-restore = Atkurti langą
+navbar-checklist = Kontrolinis sąrašas
+navbar-more = Daugiau
+navbar-vr_mode = VR režimas
+sidebar-skeleton = 3D skeletas
+sidebar-skeleton-unavailable = Skeleto peržiūra nepasiekiama
+bvh-save_path = BVH failo kelias
+home-connection_group-hid = HID sekikliai
+home-connection_group-dongle = Imtuvas #{ $id }
+home-no_assigned_trackers-title = Nėra priskirtų sekiklių
+home-no_assigned_trackers-description = Priskirkite sekiklius, kad jie būtų rodomi šiame sąraše.
+tracker-table-column-signal = Delsa / signalo stiprumas
+tracker-connection-rssi_series = { $tracker } · RSSI
+tracker-connection-loss_series = { $tracker } · { tracker-infos-packet_loss }
+tracker-connection-metrics_empty = Nėra naujos radijo telemetrijos
+tracker-stay_aligned-locked = „Stay Aligned“ užrakinta
+tracking_checklist-FIRMWARE_UPDATE = Atnaujinkite sekiklių programinę įrangą
+
+## Native settings
+settings-section-select = Nustatymų skiltis
+settings-host-feature_unavailable = { $feature } šiame įrenginyje nepasiekiama.
+settings-host-service_unavailable = Šis įrenginys neteikia nustatymų paslaugos.
+settings-profiles-active = Aktyvus profilis
+settings-profiles-active_badge = Aktyvus
+settings-profiles-no_active = Nėra aktyvaus profilio
+settings-interface-behavior-start_on_boot = Paleisti prisijungus
+settings-interface-behavior-performance = Našumas
+settings-interface-behavior-fast_mode = Greitasis režimas
+settings-interface-behavior-fast_mode-description = Dažniau atnaujinti tiesioginę sąsają.
+settings-home-trackers = Rodyti sekiklius
+settings-home-trackers-assigned = Priskirti sekikliai
+settings-home-trackers-all = Visi sekikliai
+settings-keybinds-delay_ms = Delsa (milisekundėmis)
+settings-keybinds-edit = Redaguoti
+settings-keybinds-empty = Nėra užregistruotų sparčiųjų klavišų veiksmų.
+settings-keybinds-record = Įrašyti spartųjį klavišą
+settings-keybinds-unbound = Nepriskirta
+settings-tracking-filtering-description = Subalansuokite virpėjimo mažinimą ir sekimo delsą.
+settings-tracking-position_constraints = Padėtis ir apribojimai
+settings-trackers-calibration_group = Magnetometras ir kalibravimas
+settings-trackers-calibration_mode = Kalibravimo režimas
+settings-trackers-drift_compensation = Dreifo kompensavimas
+settings-value-seconds = { $label } (sekundėmis)
+settings-resets-delays = Atstatymo delsos
+settings-resets-delays-description = Laikas pasiruošti pozai prieš kiekvieną atstatymą.
+settings-resets-tap = Bakstelėjimas atstatymui
+settings-resets-tap-description = Įjungti atstatymo gestus palaikomuose sekikliuose.
+settings-routing-cell-fixed = Fiksuota
+settings-routing-cell-na = Netaikoma
+settings-routing-output-driver_short = Tvarkyklė
+settings-routing-output-vrc_short = VRC
+settings-osc-vrchat-send_head = Siųsti galvą
+settings-osc-vrchat-send_toes = Siųsti kojų pirštus
+settings-osc-vrchat-use_oscquery = Aptikti per OSCQuery
+settings-osc-vmc-avatar-pick = Pasirinkti avatarą (.vrm arba .glb)…
+settings-osc-vmc-avatar-clear = Išvalyti avatarą
+settings-osc-vmc-avatar-none = Neįkeltas joks VRM avataras
+vrc_config-badge-matches = Atitinka
+vrc_config-badge-muted = Nutildyta
+vrc_config-badge-review = Patikrinti
+vrc_config-empty = Nėra nustatymų, kuriuos reikėtų patikrinti.
+settings-serial-auto = Automatinis
+settings-serial-baud = { $baud } bodų
+settings-serial-connect_tracker = Prijunkite sekiklį per USB ir pasirinkite jo nuoseklųjį prievadą.
+settings-serial-connection_failed = Nuoseklusis ryšys nepavyko
+settings-serial-device_disconnected = Pasirinktas sekiklis atsijungė.
+settings-serial-device_info = Įrenginio informacija
+settings-serial-factory_reset-confirm = Atkurti „{ $tracker }“ gamyklinius nustatymus?
+settings-serial-factory_reset-loss = Sekiklio Wi-Fi prisijungimo duomenys ir kalibravimas bus ištrinti.
+settings-serial-unavailable = Šiame įrenginyje nuoseklioji konsolė nepalaikoma.
+settings-serial-waiting_output = Laukiama nuosekliosios konsolės išvesties.
+settings-logs-level-all = Visi lygiai
+settings-logs-level-trace = Sekimas
+settings-logs-matches_empty = Pasirinktam lygiui nėra jokių žurnalo įrašų.
+settings-logs-unavailable = Šiame įrenginyje žurnalų transliavimas nepasiekiamas.
+settings-config-title = Konfigūracija
+settings-config-description = Peržiūrėkite dabartinę konfigūraciją arba atidarykite aplanką su jos failais.
+settings-config-inspect = Peržiūrėti neapdorotą JSON
+settings-config-refresh = Atnaujinti neapdorotą JSON
+settings-config-hide = Slėpti JSON
+
+## Desktop tray, close guard, and Wave 8 UI
+tray-show = Rodyti { -app-name }
+tray-quit = Išeiti iš { -app-name }
+tray-tooltip = { -app-name } serveris
+exit_warning-title = Sekikliai vis dar prijungti
+exit_warning-description =
+    { $count ->
+    [one] Šiuo metu prijungtas { $count } sekiklis. Uždarius { -app-name }, sekimas bus sustabdytas.
+    [few] Šiuo metu prijungti { $count } sekikliai. Uždarius { -app-name }, sekimas bus sustabdytas.
+    [many] Šiuo metu prijungta { $count } sekiklių. Uždarius { -app-name }, sekimas bus sustabdytas.
+    *[other] Šiuo metu prijungta { $count } sekiklių. Uždarius { -app-name }, sekimas bus sustabdytas.
+    }
+exit_warning-confirm = Vis tiek išeiti
+exit_warning-minimize = Sumažinti į dėklą
+exit_warning-cancel = Atšaukti
+settings-stay_aligned-unavailable = Nepasiekiama
+settings-stay_aligned-use_pose = Naudoti pozą
+settings-stay_aligned-reset_pose = Atstatyti pozą
+settings-stay_aligned-hide_poses = Slėpti ramybės pozų parinktis
+settings-stay_aligned-loading = Įkeliami „Stay Aligned“ nustatymai…
+settings-stay_aligned-settings_unavailable = „Stay Aligned“ nustatymai nepasiekiami.
+settings-stay_aligned-save_error = Nepavyko išsaugoti „Stay Aligned“ nustatymų.
+settings-stay_aligned-debug-report = Diagnostikos ataskaita
+settings-stay_aligned-debug-copied = Nukopijuota
+settings-stay_aligned-debug-copy_requested = Pateikta kopijavimo užklausa
+settings-stay_aligned-debug-copy_failed = Nepavyko nukopijuoti. Pažymėkite ataskaitą ir nukopijuokite rankiniu būdu.
+settings-stay_aligned-debug-no_corrections = Sekiklių korekcijų duomenų negauta.
+settings-stay_aligned-recorder-get_into_position = Užimkite pozą
+settings-stay_aligned-recorder-cancelled = Pozos įrašymas atšauktas.
+settings-stay_aligned-recorder-unavailable = Pozos įrašymas nepasiekiamas.
+settings-stay_aligned-recorder-already_running = Pozos įrašymas jau vyksta.
+settings-stay_aligned-recorder-start_error = Nepavyko pradėti pozos įrašymo.
+settings-stay_aligned-recorder-cancel_error = Nepavyko atšaukti pozos įrašymo.
+tracking_checklist-checking = Tikrinama sekimo sąranka…
+tracking_checklist-status-checking = Tikrinama
+tracking_checklist-status-clear = Veiksmų nereikia
+tracking_checklist-status-required = Privaloma
+tracking_checklist-status-blocked = Blokuoja ankstesnis žingsnis
+tracking_checklist-status-warning = Rekomenduojama
+tracking_checklist-muted_session = Nutildyta šiam seansui
+tracking_checklist-muted_permanent = Nutildyta visam laikui
+tracking_checklist-mute_session = Nutildyti šiam seansui
+tracking_checklist-mute_permanent = Nutildyti visam laikui
+tracking_checklist-muted_steps = Nutildyti žingsniai ({ $count })
+tracking_checklist-muted_empty = Nutildytų žingsnių nėra.
+tracking_checklist-permanent_unavailable = Nuolatinis nutildymas nepasiekiamas. Seanso nutildymai galioja iki seanso pabaigos.
+tracking_checklist-error-open_network = Nepavyko atidaryti tinklo nustatymų.
+tracking_checklist-error-run_action = Nepavyko įvykdyti šio veiksmo.
+tracking_checklist-error-save_mute = Nepavyko išsaugoti šio kontrolinio sąrašo nutildymo.
+vr_mode-unavailable_count = Nepasiekiama: { $count }
+vr_mode-status_summary = Sekiklių būsenos suvestinė
+onboarding-assign_trackers-update_error = Nepavyko atnaujinti sekiklių priskyrimų.
+onboarding-assign_trackers-stale = Sekiklis arba aktyvus profilis pasikeitė. Pasirinkite sekiklį iš naujo.
+onboarding-assign_trackers-replace_title = Pakeisti kūno daliai „{ $part }“ priskirtą sekiklį?
+onboarding-assign_trackers-replace_desc = „{ $tracker }“ priskyrimas bus panaikintas.
+onboarding-assign_trackers-replace_confirm = Pakeisti sekiklį
+onboarding-assign_trackers-changed = Priskirtas sekiklis pasikeitė. Pasirinkite kūno dalį iš naujo.
+onboarding-assign_trackers-reset_desc = Visų priskirtų sekiklių priskyrimas bus panaikintas.
+onboarding-save_error = Nepavyko išsaugoti sąrankos. Bandykite dar kartą.
+onboarding-confirm_error = Nepavyko atidaryti sąrankos patvirtinimo.
+onboarding-wifi-unavailable = Wi-Fi konfigūravimas per USB šiame seanse nepasiekiamas.
+onboarding-wifi-generic_error = Nepavyko sukonfigūruoti sekiklio per USB.
+onboarding-wifi-password_min = Įveskite bent 8 baitus arba palikite slaptažodį tuščią, jei tinklas atviras.
+calibration-unit-metric = Metrinė (cm)
+calibration-unit-imperial = Imperinė (pėd., col.)
+calibration-height-measure_vr = Išmatuoti VR aplinkoje
+calibration-height-measure_instructions = Nukreipkite vieną valdiklį žemyn ir jo galiuku palieskite grindis. Tada atsistokite tiesiai, žiūrėkite tiesiai į priekį ir nejudėkite.
+calibration-height-measured = Ūgis išmatuotas ir pritaikytas.
+calibration-height-no_progress = Ūgio kalibravimas užklaustas. Tiesioginės eigos duomenų negauta.
+calibration-height-manual = Įvesti ūgį rankiniu būdu
+calibration-height-feet = Pėdos
+calibration-height-inches = Coliai
+calibration-height-cm = Centimetrai
+calibration-height-apply = Taikyti ūgį
+calibration-height-unavailable = Įvesto ūgio pritaikymas šiame seanse nepasiekiamas.
+calibration-height-replace_title = Pakeisti pasirinktines kūno proporcijas?
+calibration-height-replace_desc = Keičiant mastelį pagal ūgį, jūsų pasirinktiniai kaulų ilgiai bus pakeisti proporcijomis pagal ūgį.
+calibration-height-replace_confirm = Pakeisti proporcijas
+calibration-height-apply_error = Nepavyko pritaikyti jūsų ūgio.
+calibration-height-start_error = Nepavyko pradėti ūgio kalibravimo.
+calibration-height-cancel_error = Nepavyko atšaukti ūgio kalibravimo.
+calibration-proportions-grouped = Sugrupuota / santykiai
+calibration-proportions-precise = Tikslūs ilgiai
+calibration-proportions-apply = Taikyti
+calibration-proportions-adjust_ratios = Koreguoti santykius: { $group }
+calibration-proportions-ratios_desc = Keičiant santykį, kiti šios grupės ilgiai perskirstomi nekeičiant bendro grupės ilgio.
+calibration-proportions-reset_title = Atstatyti kūno proporcijas?
+calibration-proportions-reset_desc = Jūsų pasirinktiniai kaulų ilgiai bus pakeisti numatytosiomis reikšmėmis pagal nustatytą ūgį.
+calibration-proportions-reset_button = Atstatyti numatytuosius…
+calibration-proportions-import = Importuoti JSON…
+calibration-proportions-export = Eksportuoti JSON…
+calibration-proportions-empty = Aktyviam profiliui nepateikta jokių kūno matavimų.
+calibration-proportions-grouped_hint = Koreguokite bendrą grupės ilgį arba tai, kaip paskirstytos jos atskiros dalys.
+calibration-proportions-precise_hint = Įveskite atskirus matavimus centimetrais.
+calibration-proportions-editing_unavailable = Matavimų redagavimas šiame seanse nepasiekiamas.
+calibration-proportions-save_error = Nepavyko išsaugoti šio matavimo.
+calibration-proportions-reset_error = Nepavyko atstatyti kūno proporcijų.
+calibration-proportions-import_error = Nepavyko importuoti body-proportions.json.
+calibration-proportions-export_error = Nepavyko eksportuoti body-proportions.json.
+calibration-autobone-unavailable_desc = 1-ojo etapo perrašyto serverio suderinamumo sluoksnis gali pranešti apie „AutoBone“ prieinamumą, tačiau pačio „AutoBone“ nevykdo. Pozų įrašymas ir pilnas kelių epochų optimizavimas suplanuoti 2-ajam etapui.
+calibration-autobone-alternative = Pakeiskite skeleto mastelį pagal savo ūgį arba pakoreguokite atskirus matavimus rankiniu būdu.
+calibration-autobone-scaled = Proporcijos pagal mastelį
+calibration-autobone-readiness-title = Sekiklių parengtis
+calibration-autobone-readiness-ready = Visi reikalingi sekikliai siunčia duomenis ir yra paruošti įrašymui.
+calibration-autobone-readiness-not_ready = „AutoBone“ funkcijai reikalingi aktyvūs VR akiniai arba galvos sekiklis (tvarkyklė / OSC), liemens sekiklis bei abiejų šlaunų ir blauzdų sekikliai. VMC skeletai neįtraukiami.
+calibration-autobone-readiness-head_pos = Galvos padėtis
+calibration-autobone-readiness-head_rot = Galvos pasukimas
+calibration-autobone-readiness-torso = Liemens sekiklis
+calibration-autobone-readiness-legs = Šlaunys ir blauzdos
+calibration-autobone-readiness-paused = Prieš paleisdami „AutoBone“, atnaujinkite sekimą.
+calibration-autobone-readiness-busy = Pirmiausia palaukite, kol baigsis ūgio arba tvirtinimo kalibravimas.
+calibration-autobone-preserve_height-label = Išlaikyti dabartinį ūgį
+calibration-autobone-preserve_height-desc = Pagal numatytuosius nustatymus nurodytas ūgis nekeičiamas. Išjunkite, kad „AutoBone“ taip pat galėtų įvertinti ūgį, jei įrašyti judesiai jį pakankamai tiksliai apibrėžia.
+calibration-autobone-guide-title = Įrašymo žingsniai (20 sekundžių)
+calibration-autobone-guide-step_1 = 1. Pirmąsias 2 sekundes stovėkite ramiai ir žiūrėkite tiesiai į priekį.
+calibration-autobone-guide-step_2 = 2. Sklandžiai pritūpkite, pasilenkite, perkelkite svorį į šonus ir palinkite pirmyn bei atgal, bent vieną pėdą laikydami tvirtai ant grindų.
+calibration-autobone-guide-step_3 = 3. Paskutines 1,5 sekundės grįžkite į pradinę neutralią stovėseną ir nejudėkite (arba paspauskite „Baigti anksčiau“, kai būsite pasiruošę).
+calibration-autobone-start = Pradėti įrašymą
+calibration-autobone-recording-title = Įrašomi judesiai
+calibration-autobone-recording-phase-startNeutral = Išlaikykite neutralią stovėseną…
+calibration-autobone-recording-phase-moving = Sklandžiai tūpkite, linguokite ir lenkitės
+calibration-autobone-recording-phase-endNeutral = Grįžkite į neutralią stovėseną ir nejudėkite…
+calibration-autobone-recording-timer = { $elapsed } / { $total } s
+calibration-autobone-recording-frames =
+    { $frames ->
+    [one] { $frames } sinchronizuotas kadras
+    [few] { $frames } sinchronizuoti kadrai
+    [many] { $frames } sinchronizuoto kadro
+    *[other] { $frames } sinchronizuotų kadrų
+    }
+calibration-autobone-recording-coverage = Galvos ΔY { $hmdCm } cm · Kelių lenkimas { $kneeDeg }°
+calibration-autobone-recording-finish_early = Baigti anksčiau
+calibration-autobone-processing-title = Optimizuojamos kūno proporcijos
+calibration-autobone-processing-step = Iteracija { $step } / { $total } · Kulkšnies RMS { $rmsCm } cm
+calibration-autobone-review-title = Peržiūrėti „AutoBone“ įverčius
+calibration-autobone-review-subtitle = Prieš pritaikydami profiliui, patikrinkite įvertintus kaulų ilgius ir judesių nuoseklumą.
+calibration-autobone-metric-fk_slide-label = Grynojo FK pėdų slydimas (šis įrašas)
+calibration-autobone-metric-fk_slide-value = { $beforeCm } cm → { $afterCm } cm
+calibration-autobone-metric-ankle_shift-label = Įvertintas kulkšnies poslinkis (fiksuoto kulkšnies aukščio modelis)
+calibration-autobone-metric-ankle_shift-value = { $beforeCm } cm → { $afterCm } cm (p90 { $p90Cm } cm)
+calibration-autobone-metric-samples-label = Įrašymo aprėptis
+calibration-autobone-metric-samples-value =
+    { $usable } / { $total } kadrų · { $bands ->
+    [one] { $bands } stuburo segmentas
+    [few] { $bands } stuburo segmentai
+    [many] { $bands } stuburo segmento
+    *[other] { $bands } stuburo segmentų
+    }
+calibration-autobone-height-updated = Įvertintas stovimas ūgis: { $heightCm } cm (bus išsaugotas pritaikius).
+calibration-autobone-height-fallback = Stovimas ūgis liko nepakeistas, nes šiame įraše akių aukštis nebuvo pakankamai tiksliai apribotas.
+calibration-autobone-support-dataDriven = Duomenimis pagrįstas
+calibration-autobone-support-bandCoupled = Susietas segmente
+calibration-autobone-support-priorGuided = Apriorinis
+calibration-autobone-support-clamped = Apribotas
+calibration-autobone-estimate-delta = { $prevCm } cm → { $nextCm } cm ({ $deltaCm } cm)
+calibration-autobone-apply = Taikyti proporcijas
+calibration-autobone-redo = Įrašyti iš naujo
+calibration-autobone-discard = Atmesti
+calibration-autobone-applied = „AutoBone“ proporcijos pritaikytos jūsų profiliui.
+calibration-autobone-retry = Bandyti dar kartą
+calibration-autobone-dismiss = Uždaryti
+calibration-autobone-action_error = Nepavyko užbaigti šio „AutoBone“ veiksmo.
+calibration-autobone-failure-title = Nepavyko užbaigti „AutoBone“
+calibration-autobone-failure-WorkerUnavailable = „AutoBone“ foninis procesas nepasiekiamas.
+calibration-autobone-failure-MissingTrackers = Įrašymo metu reikalingi galvos, liemens arba kojų sekikliai nustojo siųsti duomenis.
+calibration-autobone-failure-InterruptedByReset = Įrašymą nutraukė skeleto atkūrimas.
+calibration-autobone-failure-InterruptedByPause = Įrašymas nutrauktas, nes sekimas buvo pristabdytas.
+calibration-autobone-failure-InterruptedByConfigChange = „AutoBone“ buvo nutrauktas, nes pasikeitė profilio nustatymai arba sekiklių priskyrimai.
+calibration-autobone-failure-SourceChanged = Įrašymo metu vienas ar keli sekiklių šaltiniai pasikeitė arba prisijungė iš naujo.
+calibration-autobone-failure-HmdTrackingUnstable = VR akinių sekimas netikėtai šoktelėjo; patikrinkite sekimo stabilumą ir bandykite dar kartą.
+calibration-autobone-failure-InsufficientData = Užfiksuota per mažai sinchronizuotų kadrų.
+calibration-autobone-failure-InsufficientMovement = Aptikta per mažai pritūpimų, kelių lenkimo ar liemens judesių.
+calibration-autobone-failure-ContactInconsistent = Nepavyko pradinės ir galinės neutralios stovėsenos arba atraminės pėdos pastovumo patikra.
+calibration-autobone-failure-HighResidual = Po optimizavimo likęs pėdų slydimas vis dar per didelis.
+calibration-autobone-failure-FkRegression = Optimizavimas pablogino grynojo FK pėdų slydimą šiame įraše, todėl rezultatas buvo atmestas.
+calibration-autobone-failure-InfeasibleBounds = Įrašyta geometrija prieštaravo fizinėms kaulų ilgio riboms.
+calibration-autobone-failure-NumericalFailure = Optimizavimo metu aptiktos nestabilios skaitinės reikšmės.
+calibration-autobone-failure-Cancelled = „AutoBone“ kalibravimas buvo atšauktas.
+calibration-autobone-failure-WorkerFailed = „AutoBone“ foninis procesas netikėtai sutriko.
+calibration-mounting-blocker-full_reset = Prieš pradėdami tvirtinimo kalibravimą, atsistokite tiesiai, žiūrėkite tiesiai į priekį ir atlikite pilną atstatymą.
+calibration-mounting-blocker-no_trackers = Prieš kalibruodami tvirtinimą, prijunkite ir priskirkite bent vieną aktyvų sekiklį.
+calibration-mounting-blocker-positional_head = Žingsnio kalibravimui reikalingi VR akiniai arba galvos sekiklis su padėties sekimu.
+calibration-mounting-auto_hint = Pradėkite atgalinį skaičiavimą ir išlaikykite pozą, kol jis baigsis.
+calibration-mounting-step_hint = Prieš pradėdami stovėkite ramiai ir žiūrėkite į priekį. Ženkite vieną žingsnį tiesiai į priekį, sustokite ir nejudėkite, kol bus apskaičiuotos jūsų sekiklių orientacijos.
+calibration-mounting-step_start = Pradėti žingsnio kalibravimą
+calibration-mounting-step_canceled = Žingsnio kalibravimas atšauktas.
+calibration-mounting-step_no_progress = Žingsnio kalibravimas užklaustas. Tiesioginės eigos duomenų negauta.
+calibration-mounting-manual-no_orientation = Orientacija nepranešta
+calibration-mounting-manual-hint = Kai kryptis sufokusuota, naudokite rodyklių klavišus arba įveskite pasirinktinį kampą.
+calibration-mounting-manual-gamepad_hint = Naudokite rodyklių klavišus arba kryžminį valdiklį (D-pad), kad pasirinktumėte kryptį. Patvirtinkite, kad pritaikytumėte.
+calibration-mounting-manual-custom_yaw = Pasirinktinis posūkio kampas (laipsniais)
+calibration-mounting-manual-apply = Taikyti orientaciją
+calibration-mounting-manual-unavailable = Tvirtinimo orientacijos keitimas šiame seanse nepasiekiamas.
+calibration-mounting-manual-save_error = Nepavyko išsaugoti tvirtinimo orientacijos.
+calibration-mounting-select_error = Nepavyko pasirinkti tvirtinimo kalibravimo metodo.
+tracker-detail-unavailable = Sekiklis nebepasiekiamas
+tracker-detail-hardware_radio = Aparatinė įranga ir radijas
+tracker-detail-voltage = Akumuliatoriaus įtampa
+tracker-detail-charging = Įkraunama
+tracker-detail-rssi = RSSI
+tracker-detail-mcu = MCU
+tracker-detail-enable_mag_first = Pirmiausia įjunkite magnetometro naudojimą sekiklio nustatymuose.
+tracker-detail-save_offset = Išsaugoti poslinkį
+tracker-detail-forget_unavailable = Wi-Fi įrenginių pamiršimas nepasiekiamas.
+tracker-detail-extra_unavailable = Papildomi sekiklio valdikliai nepasiekiami.
+tracker-detail-info_error = Nepavyko įkelti sekiklio informacijos.
+tracker-detail-telemetry_error = Nepavyko įkelti sekiklio telemetrijos.
+dongle-detail-unavailable = Adapteris nebepasiekiamas
+dongle-detail-save_name = Išsaugoti pavadinimą
+dongle-detail-rename_unavailable = Šio adapterio pervardijimas nepasiekiamas.
+dongle-detail-info_error = Nepavyko įkelti adapterio informacijos.
+dongle-detail-paired_unavailable = Susietų sekiklių informacija nepasiekiama.
+dongle-detail-telemetry_error = Nepavyko įkelti imtuvo telemetrijos.
+dongle-detail-tracker_details = Sekiklio informacija
+firmware-update-title = Programinės įrangos atnaujinimas
+firmware-update-description = Atnaujinkite suderinamus sekiklius per Wi-Fi arba USB. Laikykite juos įjungtus ir prijungtus, kol atnaujinimas baigsis.
+firmware-update-unavailable = Šiame įrenginyje programinės įrangos atnaujinimai nepasiekiami.
+firmware-update-available = Galimi atnaujinimai
+firmware-update-checking = Tikrinama, ar prijungtiems sekikliams yra suderinamų leidimų…
+firmware-update-none = Prijungtiems sekikliams suderinamų atnaujinimų nėra.
+firmware-update-local_file = Pasirinkti vietinę programinę įrangą (.bin)…
+firmware-update-local_selected = Pasirinktas atvaizdas: { $name }
+firmware-update-unknown_version = Nežinoma versija
+firmware-update-version_change = { $current } → { $available }
+firmware-update-queue_selected = Įtraukti pasirinktus atnaujinimus į eilę
+firmware-update-queue_title = Atnaujinimų eilė
+firmware-update-retry = Bandyti dar kartą
+firmware-transport-ota = ESP OTA (TCP prievadas { $port })
+firmware-transport-serial = Nuoseklusis prievadas ({ $port })
+firmware-stage-queued = Eilėje
+firmware-stage-downloading = Atsisiunčiama programinė įranga
+firmware-stage-connecting = Jungiamasi
+firmware-stage-authenticating = Autentifikuojama
+firmware-stage-waiting-for-bootloader = Laukiama paleidyklės
+firmware-stage-uploading = Įkeliama
+firmware-stage-verifying = Tikrinama programinė įranga
+firmware-stage-rebooting = Iš naujo paleidžiamas sekiklis
+firmware-stage-provisioning = Konfigūruojamas Wi-Fi
+firmware-stage-complete = Baigta
+firmware-stage-failed = Nepavyko
+firmware-tool-intro = Sukompiliuokite arba pasirinkite programinę įrangą savo sekiklio plokštei ir IMU, tada įrašykite ją per palaikomą ryšį.
+firmware-tool-unavailable = Šiame įrenginyje programinės įrangos kompiliavimas ir įrašymas nepasiekiami.
+firmware-tool-step-configure = Konfigūruoti
+firmware-tool-step-build = Kompiliuoti
+firmware-tool-step-target = Pasirinkti įrenginį
+firmware-tool-step-flash = Įrašyti
+firmware-tool-current = (dabartinis)
+firmware-tool-board_imu = Plokštė ir IMU
+firmware-tool-loading_sources = Įkeliami programinės įrangos šaltiniai…
+firmware-tool-reload_sources = Iš naujo įkelti programinės įrangos šaltinius
+firmware-tool-no_sources = Nėra jokių pasiekiamų programinės įrangos šaltinių.
+firmware-tool-choose_source = Pasirinkite programinės įrangos šaltinį
+firmware-tool-choose_board = Pasirinkite plokštę
+firmware-tool-choose_imu = Pasirinkite IMU
+firmware-tool-build_button = Kurti programinę įrangą
+firmware-tool-select_local_bin = Pasirinkti vietinį .bin atvaizdą…
+firmware-tool-back_configure = Grįžti į konfigūravimą
+firmware-tool-retry_build = Kartoti kūrimą
+firmware-tool-choose_device = Pasirinkite įrenginį
+firmware-tool-built_image = Sukurtas atvaizdas: { $label }
+firmware-tool-no_targets = Suderinamų taikinių nerasta. Prijunkite plokštę per USB arba įjunkite tinkamą OTA sekiklį.
+firmware-tool-boot_button_hint = Prieš įrašydami, plokštės įkrovos („Boot“) mygtuku įjunkite įkrovos tvarkyklės režimą.
+firmware-tool-unknown_board_hint = Šiame prievade nepavyksta aptikti plokštės tipo. Patikrinkite, ar prijungta plokštė atitinka atvaizdą.
+firmware-tool-wifi_after_flash = Nustatyti Wi-Fi po įrašymo
+firmware-tool-wifi_usb_hint = Prisijungimo duomenys sekikliui siunčiami per USB, o ne į kūrimo paslaugą.
+firmware-tool-keep_powered = Įrašymo metu neatjunkite įrenginio maitinimo ir ryšio.
+firmware-tool-change_config = Keisti konfigūraciją
+firmware-tool-flash_wifi = Įrašyti per Wi-Fi
+firmware-tool-flash_usb = Įrašyti per USB
+firmware-tool-retry_flash = Kartoti įrašymą
+firmware-tool-build_another = Kurti kitą atvaizdą
+
+# Diagnostic charts
+
+charts-history_window = Istorijos langas
+charts-now = Dabar
+charts-no_samples = Šiame lange nėra matavimų
+charts-latest_samples = Naujausi matavimai
+charts-seconds_ago = prieš { $seconds } s
+charts-telemetry_unavailable = Tiesioginė telemetrija nepasiekiama
+charts-telemetry_waiting = Laukiama sekiklio telemetrijos
+charts-receiver_unavailable = Imtuvo telemetrija nepasiekiama
+charts-receiver_waiting = Laukiama imtuvo telemetrijos
+charts-rotation_euler = { $label } (Oilerio)
+charts-gyro_mag = Giroskopas / magnetometras
+charts-radio_rssi_loss = Radijo RSSI / praradimas
+charts-min_max = Min./Maks.
+charts-series_loss = Praradimas
+charts-column_gap = Tarpas
+charts-packet_gaps = Paketų tarpai ir praradimai
+charts-no_receiver_history = Nėra imtuvo istorijos
+charts-no_gaps = Šiame lange nepastebėta tarpų
+charts-gaps_summary =
+    { $count ->
+    [one] { $count } tarpas šiame lange · Trumpi stulpeliai: vėluoja · Aukšti stulpeliai: prarasti
+    [few] { $count } tarpai šiame lange · Trumpi stulpeliai: vėluoja · Aukšti stulpeliai: prarasti
+    [many] { $count } tarpo šiame lange · Trumpi stulpeliai: vėluoja · Aukšti stulpeliai: prarasti
+    *[other] { $count } tarpų šiame lange · Trumpi stulpeliai: vėluoja · Aukšti stulpeliai: prarasti
+    }
+charts-packets_dropped = prarasta: { $count }
+charts-no_confirmed_loss = patvirtinto paketų praradimo nėra
+charts-gap_timeline_label = Paketų tarpų laiko juosta. Norėdami peržiūrėti įvykius, naudokite rodyklių klavišus.
+charts-observed_outage = pastebėtas ryšio nutrūkimas
+tracker-detail-assign_error = Nepavyko pakeisti sekiklio priskyrimo.
+tracker-detail-mag_error = Nepavyko pakeisti magnetometro naudojimo.
+tracker-detail-offset_error = Nepavyko išsaugoti kaulo poslinkio.
+tracker-detail-forget_error = Nepavyko pamiršti Wi-Fi sekiklio.
+tracker-detail-mag_unsupported = Šis sekiklis neturi magnetometro.
+dongle-detail-rename_error = Nepavyko pervadinti adapterio.
+calibration-mounting-calibrate_error = Nepavyko sukalibruoti tvirtinimo.
+calibration-mounting-full_reset_error = Nepavyko atlikti visiško atstatymo.
+calibration-mounting-countdown = Tvirtinimo atgalinis skaičiavimas
+calibration-mounting-stand_upright_hint = Prieš paspausdami atsistokite tiesiai ir žiūrėkite tiesiai į priekį.
+calibration-proportions-autobone = AutoBone
+settings-reset_default = Atkurti numatytuosius
+preview-enable_render = Įjungti atvaizdavimą
+preview-hidden_click_to_enable = Spustelėkite, kad vėl įjungtumėte 3D peržiūrą
+tracker-rotation-raw = Neapdorotas sukimas
+tracker-settings-model_preview-hide = Slėpti
+tracker-settings-model_preview-show = Rodyti 3D peržiūrą
+widget-skeleton_visualizer-pause = Pristabdyti
+widget-skeleton_visualizer-resume = Tęsti
+onboarding-assign_trackers-undo = Atšaukti
+onboarding-assign_trackers-reset_confirm_count = Visų priskirtų sekiklių ({ $count }) priskyrimas bus panaikintas. Iškart po to galėsite tai atšaukti.
+onboarding-assign_trackers-reset_undone = Ankstesni priskyrimai atkurti.
+
+# Official Config Import & Serial Console Controls
+official-import-title = Importuoti iš SlimeVR
+official-import-description = Perkelkite kūno proporcijas, sekiklių priskyrimus, tvirtinimo kryptis, „Stay Aligned“ pozas ir OSC/VMC išvestis iš klasikinės SlimeVR (vrconfig.yml) arba SlimeVR v22.
+official-import-rescan = Nuskaityti iš naujo
+official-import-choose_file = Pasirinkti failą…
+official-import-mode-new_profile = Importuoti į naują profilį
+official-import-mode-new_profile_desc = Sukurti ir perjungti į atskirą importuotą profilį, užuot perrašius aktyvų profilį.
+official-import-profile_name = Naujo profilio pavadinimas
+official-import-profile_name_placeholder = importuotas
+official-import-detected_heading = Aptikti SlimeVR diegimai
+official-import-detected_scanning = Nuskaitomi standartiniai SlimeVR konfigūracijos aplankai…
+official-import-detected_empty = Standartinėse vietose neaptikta SlimeVR konfigūracijos aplankų. Pasirinkite vrconfig.yml arba v22 JSON failą arba žemiau įveskite aplanko kelią.
+official-import-badge-classic = Klasikinis vrconfig.yml (v{ $version })
+official-import-badge-v22 = SlimeVR v22
+official-import-action = Importuoti
+official-import-path_placeholder = Kelias iki vrconfig.yml arba SlimeVR v22 konfigūracijos aplanko…
+official-import-import_path = Importavimo kelias
+official-import-summary-height = Ūgis { $heightCm } cm (pasirinktinių kaulų: { $bones })
+official-import-summary-bones_only = Pasirinktinių kaulų: { $bones }
+official-import-summary-trackers = Priskirta sekiklių: { $assigned }/{ $total }
+official-import-result-title = Importuota į nustatymų profilį „{ $settingsProfile }“ ir naudotojo profilį „{ $userProfile }“
+official-import-serial-autoscroll = Automatinis slinkimas
+official-import-serial-copy = Kopijuoti
+official-import-serial-copied = Nukopijuota
+official-import-serial-set_wifi = Nustatyti Wi-Fi…
+official-import-serial-wifi_title = Paruošti sekiklio Wi-Fi
+official-import-serial-wifi_desc = Siųskite Wi-Fi tinklo prisijungimo duomenis per nuoseklųjį USB prievadą prijungtam ESP sekikliui.
+official-import-serial-wifi_ssid = Tinklo SSID
+official-import-serial-wifi_password = Slaptažodis
+
+# First-close tray choice & desktop preferences
+tray_first_close-title = Uždaryti { -app-name }?
+tray_first_close-description = Pasirinkite, kas nutinka uždarius { -app-name } langą. Vėliau tai galėsite pakeisti skiltyje Nustatymai → Elgsena → Uždarymo elgsena.
+tray_first_close-minimize = Sumažinti į dėklą
+tray_first_close-quit = Išeiti iš { -app-name }
+settings-interface-behavior-close_behavior = Uždarymo elgsena
+settings-interface-behavior-close_behavior-description = Pasirinkite, kas nutinka spustelėjus pagrindinio lango uždarymo mygtuką.
+settings-interface-behavior-close_behavior-ask = Klausti kiekvieną kartą
+settings-interface-behavior-close_behavior-minimize = Sumažinti į dėklą
+settings-interface-behavior-close_behavior-quit = Išeiti iš karto
+settings-sidebar-about = Apie
+settings-about-description = Projekto informacija, rinkinio metaduomenys, atsakomybės ribojimas ir licencijos.
+settings-about-project = Projektas
+settings-about-build_time = Sukūrimo laikas
+settings-about-git_sha = Rinkinio pakeitimas (SHA)
+settings-about-disclaimer-title = Atsakomybės ribojimas
+settings-about-disclaimer-body = { -app-name } yra trečiosios šalies sukurta „SlimeVR Server“ versija, perrašyta, pakeista ir išleista kitu pavadinimu. Ši versija nesusijusi su „SlimeVR“. „SlimeVR“ jos nepatvirtino ir nepalaiko. „SlimeVR“ neatsako už šios versijos problemas. Praneškite apie jas šiam projektui. Visi pavadinimai ir prekių ženklai priklauso jų savininkams.
+settings-interface-behavior-gamepad_navigation = Valdymas žaidimų pultu
+settings-interface-behavior-gamepad_navigation-description = Leisti prijungtais žaidimų pultais naršyti { -app-name } sąsajoje.
+settings-sidebar-maintenance = Priežiūra
+settings-maintenance-description = Tikrinkite ir tvarkykite „SteamVR OpenVR“ tvarkykles, „SteamVR“ susiejimų teikėją ir išorinius sistemos priežiūros įrankius.
+settings-maintenance-driver-title = „SteamVR OpenVR“ tvarkyklė
+settings-maintenance-driver-description = Tvarkykite integruotą { -bundled-driver-name } tvarkyklę ir perjunkite tarp { -bundled-driver-name } bei SlimeVR tvarkyklės be administratoriaus teisių.
+settings-maintenance-steamvr-runtime = „SteamVR“ vykdymo būsena
+settings-maintenance-driver-rust = Integruota tvarkyklė ({ -bundled-driver-name })
+settings-maintenance-driver-official = SlimeVR tvarkyklė
+settings-maintenance-driver-conflict = Įjungtos ir { -bundled-driver-name }, ir SlimeVR tvarkyklės. Perjunkite į vieną iš jų, kad išvengtumėte pasikartojančių virtualių sekiklių.
+settings-maintenance-driver-actions = Tvarkyklės veiksmai
+settings-maintenance-driver-actions-description = Jei „SteamVR“ šiuo metu veikia, pakeitimai įsigalios jį paleidus iš naujo.
+settings-maintenance-driver-register = Registruoti ir įjungti
+settings-maintenance-driver-unregister = Išregistruoti
+settings-maintenance-driver-switch_rust = Naudoti { -bundled-driver-name }
+settings-maintenance-driver-switch_official = Perjungti į SlimeVR
+settings-maintenance-state-running = Veikia
+settings-maintenance-state-not_running = Neveikia
+settings-maintenance-state-enabled = Įjungta
+settings-maintenance-state-disabled = Išjungta
+settings-maintenance-state-blocked = Užblokuota
+settings-maintenance-state-not_installed = Neįdiegta
+settings-maintenance-bindings-title = „SteamVR“ susiejimų teikėjas
+settings-maintenance-bindings-description = Valdo pagalbinį { -bindings-provider-name } procesą, kuris pateikia „SteamVR Input“ veiksmus.
+settings-maintenance-bindings-status = Proceso būsena
+settings-maintenance-bindings-autostart = Automatiškai paleisti su „SteamVR“
+settings-maintenance-bindings-autostart-description = Automatiškai paleisti { -bindings-provider-name }, kai veikia „SteamVR“.
+settings-maintenance-bindings-actions = Proceso valdymas
+settings-maintenance-bindings-actions-description = Paleiskite, sustabdykite, paleiskite iš naujo arba išjunkite pagalbinį susiejimų teikėjo procesą.
+settings-maintenance-bindings-start = Paleisti
+settings-maintenance-bindings-stop = Sustabdyti
+settings-maintenance-bindings-restart = Paleisti iš naujo
+settings-maintenance-bindings-disable = Išjungti
+settings-maintenance-bindings-state-running = Veikia
+settings-maintenance-bindings-state-waiting_for_steamvr = Laukiama „SteamVR“
+settings-maintenance-bindings-state-stopped = Sustabdyta
+settings-maintenance-bindings-state-disabled = Išjungta
+settings-maintenance-bindings-state-binary_missing = Trūksta vykdomojo failo
+settings-maintenance-bindings-state-failed = Nepavyko
+settings-maintenance-tools-title = Sistemos priežiūros įrankiai
+settings-maintenance-tools-description = „Windows“ užkardos išimtims ir „ESP USB-to-Serial“ tvarkyklėms reikia administratoriaus teisių, todėl jos vykdomos atskirame matomame konsolės lange, siekiant išvengti tylaus teisių pakėlimo ir klaidingų antivirusinių programų perspėjimų.
+settings-maintenance-tools-external = Išoriniai įrankiai
+settings-maintenance-tools-external-description = Atidarykite integruotą interaktyvią įrankių konsolę arba programos aplanką.
+settings-maintenance-tools-open_script = Atidaryti įrankių konsolę
+settings-maintenance-tools-open_app_dir = Atidaryti programos aplanką
+settings-shortcuts-registration_failed = Sistemai nepavyko užregistruoti vieno ar kelių visuotinių sparčiųjų klavišų.
+settings-interface-behavior-start_with_steamvr = Paleisti su „SteamVR“
+settings-interface-behavior-start_with_steamvr-description = Užregistruoti { -app-name } kaip „SteamVR“ paleisties perdangos programą, kad ji pasileistų automatiškai paleidus „SteamVR“.
+settings-interface-behavior-close_with_steamvr = Uždaryti su „SteamVR“
+settings-interface-behavior-close_with_steamvr-description = Automatiškai uždaryti { -app-name }, kai seanso metu uždaroma „SteamVR“.

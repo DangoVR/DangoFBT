@@ -389,7 +389,7 @@ export function DongleDiagnosticScopes(props: ScopeProps<DongleTelemetry>) {
             <Switch
               checked={showMinMax()}
               onChange={(event) => showMinMax.set(event.checked)}
-              label="Min/Max"
+              label={props.t("charts-min_max")}
             />
             <ChartWindowPicker windowSec={props.windowSec} onChange={props.onWindowChange} extended t={props.t} />
             <IconButton
@@ -465,7 +465,7 @@ export function DongleDiagnosticScopes(props: ScopeProps<DongleTelemetry>) {
             <Text class="min-w-0 flex-1 text-(length:--type-xs) font-medium text-muted-foreground">{props.t("tracker-table-column-name")}</Text>
             <Text class="w-36 text-right text-(length:--type-xs) font-medium text-muted-foreground">RSSI</Text>
             <Text class="w-16 text-right text-(length:--type-xs) font-medium text-muted-foreground">{props.t("charts-series_loss")}</Text>
-            <Text class="w-16 text-right text-(length:--type-xs) font-medium text-muted-foreground">Gap</Text>
+            <Text class="w-16 text-right text-(length:--type-xs) font-medium text-muted-foreground">{props.t("charts-column_gap")}</Text>
           </View>
           <Each of={visibleTrackers()} key={(item) => item.id}>
             {(item) => {

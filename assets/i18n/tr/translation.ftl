@@ -4,51 +4,66 @@
 # And also comment the string if it's something not easy to translate, so you help
 # translators on what it means
 
-
 ## Websocket (server) status
-
 websocket-connecting = Sunucuya bağlanılıyor...
 websocket-connection_lost = Sunucuyla bağlantı kesildi. Tekrar bağlanılmaya çalışılıyor...
 websocket-connection_lost-desc = { -app-name } sunucusu çöktü. Kayıtları kontrol edip programı yeniden başlat.
 websocket-timedout = Sunucuya bağlanılamadı
 websocket-timedout-desc = { -app-name } sunucusu çöktü veya zaman aşımına uğradı. Kayıtları kontrol et ve programı yeniden başlat.
+websocket-report-question = Hata raporu göndererek bunu düzeltmemize yardımcı ol.
+websocket-report-send = Rapor gönder
+websocket-report-sent = Rapor gönderildi. Teşekkürler!
 websocket-error-close = { -app-name }'ı kapat
+websocket-error-logs = Kayıtlar klasörünü aç
 
 ## Update notification
-
 version_update-title = Yeni sürüm mevcut: { $version }
 version_update-description = "{ version_update-update }" seçeneğine tıklamak { -app-name } kurulum uygulamasını indirir.
 version_update-update = Güncelle
 version_update-close = Kapat
 
 ## Tips
-
 tips-find_tracker = Hangi takipçi hangisi emin değil misin? Takipçilerden birini hareket ettirerek belirleyebilirsin.
 tips-do_not_move_heels = Kayıt sırasında ayaklarının hareket etmediğinden emin ol!
 tips-file_select = Dosyaları sürükleyip bırak veya dosyalarından <u>seç</u>.
 tips-failed_webgl = WebGL başlatılamadı.
 
 ## Units
-
 unit-meter = Metre
 unit-foot = Ayak
 unit-inch = Inç
+unit-cm = cm
 
 ## Dropdown
-
+dropdown_select-all = Tümünü Seç
+dropdown_unselect-all = Tüm Seçimi Kaldır
 
 ## Text input
-
+# Accessible name for the eye button that reveals/hides a typed password
+input-password-show = Şifreyi göster
+input-password-hide = Şifreyi gizle
 
 ## File input
-
+# Accessible name and tooltip for the icon-only button that clears a picked path
+file_input-clear = Dosyayı temizle
+file_input-clear_folder = Klasörü temizle
 
 ## Window controls
-
+# Accessible names for the icon-only buttons in the title bar
+titlebar-docs = Belgeleri aç
+titlebar-search = Ara
+titlebar-settings = Ayarları aç
+titlebar-update = Güncellemeyi indir
+titlebar-minimize = Küçült
+titlebar-maximize = Büyüt
 titlebar-close = Kapat
+titlebar-profiles = Profiller
+titlebar-profiles-tooltip = Ayar ve kullanıcı profilleri arasında geçiş yap
+titlebar-profiles-settings = Ayarlar
+titlebar-profiles-user = Kullanıcı
+titlebar-profiles-manage = Profilleri yönet
 
 ## Body parts
-
 body_part-NONE = Atanmamış
 body_part-HEAD = Kafa
 body_part-NECK = Boyun
@@ -60,6 +75,9 @@ body_part-RIGHT_UPPER_LEG = Sağ Uyluk
 body_part-RIGHT_LOWER_LEG = Sağ Ayak Bileği
 body_part-RIGHT_FOOT = Sağ Ayak
 body_part-UPPER_CHEST = Üst Göğüs
+body_part-LOWER_CHEST = Alt Göğüs
+body_part-UPPER_WAIST = Üst Bel
+body_part-LOWER_WAIST = Alt Bel
 body_part-HIP = Kalça
 body_part-LEFT_SHOULDER = Sol Omuz
 body_part-LEFT_UPPER_ARM = Sol Üst Kol
@@ -98,328 +116,2234 @@ body_part-RIGHT_RING_DISTAL = Sağ yüzük parmağının distal falanks kemiği
 body_part-RIGHT_LITTLE_PROXIMAL = Sağ küçük parmağın proksimal falanks kemiği
 body_part-RIGHT_LITTLE_INTERMEDIATE = Sağ küçük parmağın orta falanks kemiği
 body_part-RIGHT_LITTLE_DISTAL = Sağ küçük parmağın distal falanks kemiği
+body_part-LEFT_BIG_TOE = Sol Ayak Başparmağı
+body_part-LEFT_INDEX_TOE = Sol İkinci Ayak Parmağı
+body_part-LEFT_MIDDLE_TOE = Sol Orta Ayak Parmağı
+body_part-LEFT_RING_TOE = Sol Dördüncü Ayak Parmağı
+body_part-LEFT_LITTLE_TOE = Sol Küçük Ayak Parmağı
+body_part-RIGHT_TOES = Sağ Ayak Parmakları
+body_part-RIGHT_BIG_TOE = Sağ Ayak Başparmağı
+body_part-RIGHT_INDEX_TOE = Sağ İkinci Ayak Parmağı
+body_part-RIGHT_MIDDLE_TOE = Sağ Orta Ayak Parmağı
+body_part-RIGHT_RING_TOE = Sağ Dördüncü Ayak Parmağı
+body_part-RIGHT_LITTLE_TOE = Sağ Küçük Ayak Parmağı
 
 ## Proportions
-
 skeleton_bone-NONE = Yok
 skeleton_bone-NECK = Boyun Uzunluğu
-skeleton_bone-NECK-desc =
-    Bu, başının ortasından boynunun başlangıcına kadar olan mesafedir.
+skeleton_bone-NECK-desc = Bu, başının ortasından boynunun başlangıcına kadar olan mesafedir.
     Ayarlamak için başını 'evet' der gibi yukarı-aşağı hareket ettir veya başını hafifçe öne eğip, başını sola ve sağa kaydır,
     diğer takipçiler yerinden oynamayana kadar bunu tekrarlayıp ayarla.
-skeleton_bone-torso_group-desc =
-    Bu, boynunun başlangıcından kalçalarına kadar olan mesafedir.
+skeleton_bone-torso_group = Gövde Uzunluğu
+skeleton_bone-torso_group-desc = Bu, boynunun başlangıcından kalçalarına kadar olan mesafedir.
     Ayarlamak için dik dur ve sanal kalçaların, gerçek kalçalarınla hizalanana kadar değeri değiştir.
 skeleton_bone-UPPER_CHEST = Üst Göğüs Uzunluğu
+skeleton_bone-UPPER_CHEST-desc = Bu, boynunun başlangıcından göğsünün ortasına kadar olan mesafedir.
+    Ayarlamak için önce "{ skeleton_bone-torso_group }" değerini düzgünce ayarla, ardından sanal omurgan gerçek omurganla eşleşene kadar
+    farklı pozisyonlarda (oturma, eğilme, uzanma vb.) bu değeri düzenle.
+skeleton_bone-LOWER_CHEST = Alt Göğüs Uzunluğu
+skeleton_bone-LOWER_CHEST-desc = Bu, göğsünün ortasından omurganın ortasına kadar olan mesafedir.
+    Ayarlamak için önce "{ skeleton_bone-torso_group }" değerini düzgünce ayarla, ardından sanal omurgan gerçek omurganla eşleşene kadar
+    farklı pozisyonlarda (oturma, eğilme, uzanma vb.) bu değeri düzenle.
+skeleton_bone-UPPER_WAIST = Üst Bel Uzunluğu
+skeleton_bone-UPPER_WAIST-desc = Bu, omurganın ortasından göbek deliğinin biraz yukarısına kadar olan mesafedir.
+    Ayarlamak için önce "{ skeleton_bone-torso_group }" değerini düzgünce ayarla, ardından sanal omurgan gerçek omurganla eşleşene kadar
+    farklı pozisyonlarda (oturma, eğilme, uzanma vb.) bu değeri düzenle.
+skeleton_bone-LOWER_WAIST = Alt Bel Uzunluğu
+skeleton_bone-LOWER_WAIST-desc = Bu, göbek deliğinin biraz yukarısından biraz aşağısına kadar olan mesafedir.
+    Ayarlamak için önce "{ skeleton_bone-torso_group }" değerini düzgünce ayarla, ardından sanal omurgan gerçek omurganla eşleşene kadar
+    farklı pozisyonlarda (oturma, eğilme, uzanma vb.) bu değeri düzenle.
 skeleton_bone-HIP = Kalça Uzunluğu
+skeleton_bone-HIP-desc = Bu, göbek deliğinin biraz aşağısından kalçalarına kadar olan mesafedir.
+    Ayarlamak için önce "{ skeleton_bone-torso_group }" değerini düzgünce ayarla, ardından sanal omurgan gerçek omurganla eşleşene kadar
+    farklı pozisyonlarda (oturma, eğilme, uzanma vb.) bu değeri düzenle.
 skeleton_bone-HIPS_WIDTH = Kalça Genişliği
-skeleton_bone-HIPS_WIDTH-desc =
-    Bu, bacaklarının başladığı noktalar arasındaki mesafedir.
+skeleton_bone-HIPS_WIDTH-desc = Bu, bacaklarının başladığı noktalar arasındaki mesafedir.
     Ayarlamak için bacaklarını düz tutarak tam bir sıfırlama yap ve,
     sanal bacaklarının aralığı, gerçek bacaklarının aralığıyla hizalanana kadar bu değeri değiştir.
+skeleton_bone-leg_group = Bacak Uzunluğu
+skeleton_bone-leg_group-desc = Bu, kalçalarından ayaklarına kadar olan mesafedir.
+    Ayarlamak için önce "{ skeleton_bone-torso_group }" değerini düzgünce ayarla, ardından sanal ayakların
+    gerçek ayaklarınla aynı seviyeye gelene kadar bu değeri değiştir.
 skeleton_bone-UPPER_LEG = Üst Bacak Uzunluğu
+skeleton_bone-UPPER_LEG-desc = Bu, kalçalarından dizlerine kadar olan mesafedir.
+    Ayarlamak için önce "{ skeleton_bone-leg_group }" değerini düzgünce ayarla, ardından sanal dizlerin
+    gerçek dizlerinle aynı seviyeye gelene kadar bu değeri değiştir.
 skeleton_bone-LOWER_LEG = Alt Bacak Uzunluğu
+skeleton_bone-LOWER_LEG-desc = Bu, dizlerinden ayak bileklerine kadar olan mesafedir.
+    Ayarlamak için önce "{ skeleton_bone-leg_group }" değerini düzgünce ayarla, ardından sanal dizlerin
+    gerçek dizlerinle aynı seviyeye gelene kadar bu değeri değiştir.
 skeleton_bone-FOOT_LENGTH = Ayak Uzunluğu
-skeleton_bone-FOOT_LENGTH-desc =
-    Bu, ayak bileklerinden ayak parmaklarına olan mesafedir.
+skeleton_bone-FOOT_LENGTH-desc = Bu, ayak bileklerinden ayak parmaklarına olan mesafedir.
     Ayarlamak için parmak uçlarına çık ve sanal ayakların sabit kalana kadar bu değeri değiştir.
 skeleton_bone-FOOT_SHIFT = Ayak hizası
+skeleton_bone-FOOT_SHIFT-desc = Bu değer, dizinden ayak bileğine kadar olan yatay mesafedir.
+    Farklı iskelet yapılarına uyum sağlamak için ayaklarının dayanak noktasını kaydırır.
+    Ayarlamak için oyun içinde kalibrasyon yaptıktan sonra ayağını aşağı doğru eğ. Bunu yaptığında bacağın aşağı iniyorsa
+    değeri artır; bacağın yukarı çıkıyorsa değeri azalt. Değiştirdikten sonra mutlaka yeniden kalibre et.
 skeleton_bone-SHOULDERS_DISTANCE = Omuz Mesafesi
+skeleton_bone-SHOULDERS_DISTANCE-desc = Bu, boynunun başlangıcından omuzlarına kadar olan dikey mesafedir.
+    Ayarlamak için "{ skeleton_bone-UPPER_ARM }" değerini 0 yap ve sanal dirsek takipçilerin
+    gerçek omuzlarınla dikey olarak hizalanana kadar bu değeri değiştir.
 skeleton_bone-SHOULDERS_WIDTH = Omuz Genişliği
+skeleton_bone-SHOULDERS_WIDTH-desc = Bu, omuzların arasındaki yatay mesafedir.
+    Ayarlamak için "{ skeleton_bone-UPPER_ARM }" değerini 0 yap ve sanal dirsek takipçilerin
+    gerçek omuzlarınla yatay olarak hizalanana kadar bu değeri değiştir.
+skeleton_bone-arm_group = Kol Uzunluğu
+skeleton_bone-arm_group-desc = Bu, omuzlarından bileklerine kadar olan mesafedir.
+    Ayarlamak için önce "{ skeleton_bone-SHOULDERS_DISTANCE }" değerini düzgünce ayarla, "{ skeleton_bone-HAND }" değerini
+    0 yap ve ardından el takipçilerin bileklerinle hizalanana kadar bu değeri değiştir.
 skeleton_bone-UPPER_ARM = Üst Kol Uzunluğu
+skeleton_bone-UPPER_ARM-desc = Bu, omuzlarından dirseklerine kadar olan mesafedir.
+    Ayarlamak için önce "{ skeleton_bone-arm_group }" değerini düzgünce ayarla, ardından dirsek takipçilerin
+    gerçek dirseklerinle hizalanana kadar bu değeri değiştir.
 skeleton_bone-LOWER_ARM = Alt Kol Uzunluğu
+skeleton_bone-LOWER_ARM-desc = Bu, dirseklerinden bileklerine kadar olan mesafedir.
+    Ayarlamak için önce "{ skeleton_bone-arm_group }" değerini düzgünce ayarla, ardından dirsek takipçilerin
+    gerçek dirseklerinle hizalanana kadar bu değeri değiştir.
+skeleton_bone-HAND = El Uzunluğu
+skeleton_bone-HAND-desc = Bu, bileklerinden parmak boğumlarına kadar olan mesafedir.
+    Ayarlamak için önce "{ skeleton_bone-arm_group }" değerini düzgünce ayarla, ardından el takipçilerin
+    parmak boğumlarınla dikey olarak hizalanana kadar bu değeri değiştir.
 
 ## Tracker reset buttons
-
 reset-reset_all = Tüm oranları sıfırla
+reset-reset_all_warning-reset = Oranları sıfırla
 reset-reset_all_warning-cancel = İptal et
 reset-full = Sıfırlama
+reset-mounting = Takma Kalibrasyonu
 reset-mounting-feet = Ayak Kalibrasyonu
+reset-mounting-toes = Ayak Parmağı Kalibrasyonu
 reset-mounting-fingers = Parmak Kalibrasyonu
+reset-yaw = Yaw Sıfırlama
+reset-error-mounting-need_full_reset = Takma kalibrasyonundan önce tam sıfırlama gerekli
+reset-error-yaw-need_full_reset = Yaw sıfırlamasından önce tam sıfırlama gerekli
+reset-error-need_positional_head = Adımlı takma kalibrasyonu için bir VR başlığı veya konumsal takipçi gerekir
+reset-error-no_trackers = Kullanılabilir takipçi yok
+reset-error-no_feet_tracker = Atanmış / kullanılabilir ayak takipçisi yok
 
 ## Navigation bar
-
 navbar-home = Ana Menü
 navbar-body_proportions = Vücut Oranları
+navbar-trackers_assign = Takipçi Atama
+navbar-mounting = Takma Kalibrasyonu
 navbar-onboarding = Kurulum Sihirbazı
 navbar-settings = Ayarlar
+navbar-connect_trackers = Takipçileri Bağla
 
 ## Biovision hierarchy recording
-
 bvh-start_recording = BVH Kaydet
+bvh-stop_recording = BVH kaydını kaydet
 bvh-recording = Kaydediliyor
+bvh-save_title = BVH kaydını kaydet
 
 ## Tracking pause
-
 tracking-unpaused = Takibi duraklat
+tracking-paused = Takibi devam ettir
 
 ## Widget: Developer settings
-
 widget-developer_mode = Geliştirici Modu
 widget-developer_mode-high_contrast = Yüksek kontrast
 widget-developer_mode-precise_rotation = Hassas dönüş
+widget-developer_mode-fast_data_feed = Hızlı veri akışı
+widget-developer_mode-raw_slime_rotation = Ham rotasyon
 
 ## Widget: IMU Visualizer
-
 widget-imu_visualizer = Rotasyon
 widget-imu_visualizer-preview = Önizle
 widget-imu_visualizer-hide = Gizle
+widget-imu_visualizer-rotation_raw = Ham rotasyon
 widget-imu_visualizer-rotation_preview = Önizle
+widget-imu_visualizer-acceleration = İvme
+widget-imu_visualizer-position = Pozisyon
+widget-imu_visualizer-stay_aligned = Hizalı Kal
 
 ## Tracker status
-
 tracker-status-none = Durum Yok
 tracker-status-busy = Meşgul
 tracker-status-error = Hata
 tracker-status-disconnected = Bağlantı kesildi
+tracker-status-occluded = Görüşü kapalı
 tracker-status-ok = İYİ
 tracker-status-timed_out = Zaman aşımı
+tracker-status-sleeping = Uyku modunda
 
 ## Tracker status columns
-
 tracker-table-column-name = İsim
 tracker-table-column-type = Tür
 tracker-table-column-battery = Pil
+tracker-table-column-ping = Ping
+tracker-table-column-tps = TPS
 tracker-table-column-temperature = Sıcaklık °C
+tracker-table-column-linear-acceleration = İvme X/Y/Z
 tracker-table-column-rotation = Rotasyon X/Y/Z
 tracker-table-column-position = Pozisyon X/Y/Z
+tracker-table-column-stay_aligned = Hizalı Kal
+tracker-table-column-url = URL
 
 ## Tracker rotation
-
 tracker-rotation-front = Ön
+tracker-rotation-front_left = Ön-Sol
+tracker-rotation-front_right = Ön-Sağ
 tracker-rotation-left = Sol
 tracker-rotation-right = Sağ
 tracker-rotation-back = Arka
+tracker-rotation-back_left = Arka-Sol
+tracker-rotation-back_right = Arka-Sağ
+tracker-rotation-custom = Özel
+tracker-rotation-mounting_reset = (takma kalibrasyonu yönü kullanılıyor)
 
 ## Tracker information
-
 tracker-infos-manufacturer = Üretici
 tracker-infos-display_name = Görünen Ad
 tracker-infos-custom_name = Özel Ad
 tracker-infos-url = Takipçi URL'si
 tracker-infos-hardware_identifier = Donanım Kimliği
+tracker-infos-mac_address = MAC adresi
 tracker-infos-imu = IMU Sensör
 tracker-infos-board_type = Ana kart
+tracker-infos-network_version = Protokol Sürümü
+tracker-infos-magnetometer = Manyetometre
+tracker-infos-magnetometer-status-v1 =
+    { $status ->
+    *[NOT_SUPPORTED] Desteklenmiyor
+    [DISABLED] Devre dışı
+    [ENABLED] Etkin
+    }
+tracker-infos-packet_loss = Paket Kaybı
+tracker-infos-packets_lost = Kaybolan Paketler
+tracker-infos-packets_received = Alınan Paketler
 
 ## Tracker settings
-
 tracker-settings-back = Takipçi listesine geri dön
 tracker-settings-title = Takipçi ayarları
+tracker-settings-assignment_section = Atama
 tracker-settings-assignment_section-description = Tracker'in vücudun hangi kısmına atandığı.
+tracker-settings-assignment_section-edit = Atamayı düzenle
+tracker-settings-mounting_section = Takma yönü
+tracker-settings-mounting_section-description = Takipçi nereye takılı?
+tracker-settings-mounting_section-edit = Takmayı düzenle
+tracker-settings-use_mag = Bu takipçide manyetometreye izin ver
+
+# Multiline!
+tracker-settings-use_mag-description = Manyetometre kullanımına izin verildiğinde bu takipçi kaymayı azaltmak için manyetometresini kullansın mı? <b>Bu ayarı değiştirirken takipçiyi kapatmayın!</b>
+
+    Önce manyetometre kullanımına izin vermeniz gerekir, <magSetting>ayara gitmek için buraya tıklayın</magSetting>.
+tracker-settings-use_mag-label = Manyetometreye izin ver
+
+# The .<name> means it's an attribute and it's related to the top key.
+# In this case that is the settings for the assignment section.
+tracker-settings-bone_offset_section = Kemik ofseti
+tracker-settings-bone_offset_section-description = Kemiğin bu takipçiden metre cinsinden ofseti.
+tracker-settings-bone_offset_section-x = X
+tracker-settings-bone_offset_section-y = Y
+tracker-settings-bone_offset_section-z = Z
 tracker-settings-name_section = Takipçi adı
+tracker-settings-name_section-description = Ona sevimli bir takma ad ver :3
 tracker-settings-name_section-placeholder = NightyBeast'in sol bacağı
 tracker-settings-name_section-label = Takipçi adı
+tracker-settings-name_section-save_error = Takipçi adı kaydedilemedi.
+tracker-settings-forget = Takipçiyi unut
+tracker-settings-forget-description = Takipçinin bağlantısını keser ve kayıtlı ayarlarıyla (vücut bölümü, takma yönü, ad) birlikte { -app-name } uygulamasından kaldırır. Hâlâ açıksa, tekrar ekleyebilmen için ana sayfadaki yeni takipçiler altında görünür.
+tracker-settings-forget-label = Takipçiyi unut
+tracker-settings-forget-modal-title = Bu takipçi unutulsun mu?
+tracker-settings-forget-modal-cancel = İptal
+tracker-settings-forget-modal-confirm = Takipçiyi unut
+tracker-settings-imu_graphs-title = Canlı takipçi verileri
+tracker-settings-imu_graphs-raw_accel = Ham ivme
+tracker-settings-imu_graphs-linear_accel = Doğrusal ivme
+tracker-settings-imu_graphs-raw_rotation = Ham rotasyon
+tracker-settings-imu_graphs-rotation = Rotasyon
+tracker-settings-imu_graphs-live-pause = Canlı akışı duraklat
+tracker-settings-imu_graphs-live-resume = Canlı akışı sürdür
+tracker-settings-update-unavailable-v2 = Sürüm bulunamadı
+tracker-settings-update-incompatible = Güncellenemiyor. Uyumsuz kart veya aygıt yazılımı sürümü
+tracker-settings-update-low-battery = Güncellenemiyor. Pil %50'nin altında
+tracker-settings-update-up_to_date = Güncel
+tracker-settings-update-blocked = Güncelleme yok; başka bir sürüm mevcut değil.
+tracker-settings-update = Şimdi güncelle
+tracker-settings-update-title = Aygıt yazılımı sürümü
+tracker-settings-current-version = Mevcut
+tracker-settings-latest-version = En son
+tracker-settings-build-date = Derleme Tarihi
 
 ## Dongle settings
-
+dongle-infos-model = Model
 dongle-infos-hardware_revision = Donanım Revizyonu
+dongle-status-connected = Bağlı
 dongle-status-disconnected = Bağlantı kesildi
 dongle-settings-back = Takipçi listesine geri dön
+dongle-settings-title = Dongle ayarları
+dongle-settings-name_section = Dongle adı
+dongle-settings-name_section-description = Ona sevimli bir takma ad ver :3
+dongle-settings-name_section-placeholder = Futura'nın USB zımbırtısı
+dongle-settings-update = Şimdi güncelle
+dongle-settings-update-title = Aygıt yazılımı sürümü
+dongle-settings-paired_trackers = Eşleştirilmiş Takipçiler
+dongle-settings-paired_trackers-empty = Bu dongle ile henüz eşleştirilmiş takipçi yok.
+dongle-settings-pair = Takipçi Eşleştir
+dongle-settings-forget_tracker = Unut
+dongle-settings-forget_tracker_aria = { $name } takipçisini unut
+dongle-settings-telemetry-title = Canlı telemetri
+dongle-settings-telemetry-select_trackers = Takipçileri seç
+dongle-settings-telemetry-select_trackers-summary = { $count } / { $total } takipçi
+dongle-settings-telemetry-show_min_max = Min/Maks
+dongle-settings-telemetry-chart_rssi = Sinyal gücü (RSSI) · dBm
+dongle-settings-telemetry-chart_loss = Paket kaybı · %
+dongle-settings-telemetry-chart_gaps = Kayıp boşluğu olayları · TPS'ye göre paket boşlukları
+dongle-settings-telemetry-footnote = Kayıp boşluğu olayları, paket güncellemelerinin takipçinin TPS hızına göre geciktiği bölgeleri işaretler. Daha koyu ve geniş işaretler daha uzun kesinti sürelerini gösterir.
+
+# Accessible name and tooltip for the icon-only button that pauses/resumes the live telemetry feed
+dongle-settings-telemetry-live-pause = Canlı akışı duraklat
+dongle-settings-telemetry-live-resume = Canlı akışı sürdür
 
 ## Tracker part card info
-
 tracker-part_card-unassigned = Atanmamış
 
 ## Body assignment menu
-
 body_assignment_menu = Bu takipçinin nerede olmasını istiyorsunuz?
+body_assignment_menu-description = Bu takipçinin atanmasını istediğiniz konumu seçin. Alternatif olarak, takipçileri tek tek yerine hepsini aynı anda yönetmeyi seçebilirsiniz.
 body_assignment_menu-manage_trackers = Tüm takipçileri yönet
+body_assignment_menu-unassign_tracker = Takipçi atamasını kaldır
 
 ## Tracker assignment menu
-
+# A -translation_key (with a dash in the front) means that it's a label.
+# It can only be used in the translation file, it's nice for reusing names and that kind of stuff.
+#
+# We are using it here because english doesn't require changing the text in each case but
+# maybe your language does.
+# This line cares about multilines.
+# <b>text</b> means that the text should be bold.
+tracker_selection_menu-neck_warning = <b>Uyarı:</b> Boyun takipçisi çok sıkı ayarlanırsa ölümcül olabilir;
+    kayış başınıza giden kan dolaşımını kesebilir!
 tracker_selection_menu-neck_warning-done = Riskleri anlıyorum
 tracker_selection_menu-neck_warning-cancel = İptal
 
 ## Mounting menu
-
 mounting_selection_menu = Bu takipçinin nerede olmasını istiyorsunuz?
 mounting_selection_menu-close = Kapat
 
 ## Sidebar settings
-
+settings-advanced_section = Gelişmiş ayarlar
+settings-sidebar-profiles = Profiller
+settings-profiles-settings = Ayar profilleri
+settings-profiles-settings-description = Kurulumunuz: takipçiler, çıktılar, sıfırlamalar, tuş atamaları ve diğer tüm ayarlar. Değiştirdiğinizde hemen uygulanır.
+settings-profiles-user = Kullanıcı profilleri
+settings-profiles-user-description = Takipçileri takan kişi: boy ve vücut oranları.
+settings-profiles-new_settings = Yeni profil
+settings-profiles-new_user = Yeni profil
+settings-profiles-default_name = Profil { $n }
+settings-profiles-start_from = Şundan başla
+settings-profiles-start_from-defaults = Varsayılanlar
+settings-profiles-start_from-copy = { $name } kopyası
+settings-profiles-name = Profil adı
+settings-profiles-create = Oluştur
+settings-profiles-save = Kaydet
+settings-profiles-cancel = İptal
+settings-profiles-rename = Yeniden adlandır
+settings-profiles-duplicate = Çoğalt
+settings-profiles-delete = Sil
+settings-profiles-delete-active = Bu profili silmek için başka bir profil seçin
+settings-profiles-delete_action = Sil
+settings-profiles-delete_confirm = "{ $name }" silinsin mi? Bu işlem geri alınamaz.
+settings-profiles-copy_name = { $name } kopyası
+settings-profiles-error-invalid_kind = Profil türü eksik.
+settings-profiles-error-invalid_name = Adlar en fazla 64 karakter uzunluğunda olabilir ve yalnızca harf, rakam, boşluk, - ve _ içerebilir.
+settings-profiles-error-already_exists = Bu adda bir profil zaten mevcut.
+settings-profiles-error-not_found = Bu profil artık mevcut değil.
+settings-profiles-error-is_active = Seçili profil silinemez. Önce başka bir profil seçin.
+settings-profiles-error-failed = Sunucu profil dosyalarını kaydedemedi.
+settings-sidebar-search = Ayarları ve sayfaları ara
+settings-sidebar-search-empty = Aramanızla eşleşen sonuç yok
+settings-sidebar-search-hint = Tüm ayarlarda ve sayfalarda aramak için yazın
+settings-sidebar-search-navigate = Gezin
+settings-sidebar-search-open = Aç
+settings-sidebar-search-close = Kapat
+settings-search-section-page = Sayfa
+settings-search-manual_proportions = Manuel Vücut Oranları
 settings-sidebar-general = Genel
+settings-sidebar-outputs = Çıkışlar
+settings-sidebar-routing = Kemik Yönlendirme
+settings-sidebar-driver = SteamVR / Monado Sürücüsü
+settings-sidebar-resets = Sıfırlamalar
+settings-sidebar-stay_aligned = Hizalı Kal
+settings-sidebar-tracking = Takip
+settings-sidebar-trackers = Takipçiler
 settings-sidebar-interface = Arayüz
+settings-sidebar-vrchat_osc = VRChat OSC
+settings-sidebar-osc_vmc = VMC
+settings-sidebar-utils = Araçlar
 settings-sidebar-serial = Seri konsol
+settings-sidebar-logs = Kayıtlar
+settings-sidebar-appearance = Görünüm
+settings-sidebar-home = Ana Ekran
+settings-sidebar-checklist = Takip kontrol listesi
+settings-sidebar-behavior = Davranış
+settings-sidebar-firmware-tool = DIY Yazılım Aracı
+settings-sidebar-vrc_warnings = VRChat Yapılandırma Uyarıları
+settings-sidebar-advanced = Gelişmiş
 
 ## Bone routing settings
+settings-routing = Kemik Yönlendirme
+settings-routing-description = Her çıkışın ne göndereceğini seçin.
+    SteamVR/Monado, VRChat OSC ve VMC farklı vücut bölgeleri kümesi alabilir.
+settings-routing-mode = Yönlendirme modu
+settings-routing-automatic-label = Otomatik yönlendirme
+settings-routing-automatic-description = Hiçbir şeyin iki kez gönderilmemesi için her kemiği en uygun çıkışa gönderir. Her kemik için çıkışları kendiniz seçmek istiyorsanız kapatın.
+settings-routing-bone = Kemik
+settings-routing-cell-required = Bu çıkış için zorunlu
+settings-routing-cell-unavailable = Çıkış bu platformda kullanılamıyor
+settings-routing-cell-duplicate = Kemik birden fazla çıkışa yönlendirilmiş; bu durum uygulamalarda yinelenen takipçilerin görünmesine yol açabilir
+settings-routing-duplicate-warning =
+    { $bones } { $boneCount ->
+    [one] kemiği
+    *[other] kemikleri
+    } birden fazla çıkışa ({ $outputs }) yönlendirilmiş; bu durum uygulamalarda yinelenen takipçilerin görünmesine yol açabilir.
+settings-routing-outputs = Çıkışlar
+settings-routing-bones = Kemikler
+settings-routing-bones-description = Her çıkış için kemikleri kendiniz seçmek üzere Otomatik yönlendirmeyi kapatın.
+settings-routing-legend-sent = Gönderilen
+settings-routing-legend-not_sent = Destekleniyor, gönderilmiyor
+settings-routing-legend-unsupported = Desteklenmiyor
+settings-routing-legend-editable = Açılıp kapatılabilir
+settings-routing-output-driver = SteamVR / Monado Sürücüsü
+settings-routing-output-vrc_osc = VRChat OSC
+settings-routing-output-vmc = VMC
+settings-routing-output-bone-count = { $accepts } kemikten { $routed } tanesi yönlendirildi
+settings-routing-output-badge-sending = Gönderiliyor
+settings-routing-output-sending-description = Bağlı ve kemik verilerini alıyor.
+settings-routing-output-badge-stopped = Çalışmıyor
+settings-routing-output-stopped-description = SteamVR veya Monado sürücüsü bağlı değil.
+settings-routing-output-badge-idle = Boşta
+settings-routing-output-idle-description = Etkin, ancak uzak uç nokta bulunamadı.
+settings-routing-output-badge-off = Kapalı
+settings-routing-output-off-description = Ayarlarından devre dışı bırakılmış.
+settings-routing-output-badge-empty = Yönlendirilen yok
+settings-routing-output-empty-description = Etkin, ancak buna hiçbir kemik yönlendirilmemiş.
+settings-routing-output-badge-unavailable = Kullanılamıyor
+settings-routing-output-unavailable-description = Çıkış bu platformda kullanılamıyor.
+settings-routing-group-spine = Omurga ve gövde
+settings-routing-group-legs = Bacaklar
+settings-routing-group-arms = Kollar
+settings-routing-group-fingers = Parmaklar
+settings-routing-row-left_fingers = Sol el parmakları
+settings-routing-row-right_fingers = Sağ el parmakları
+settings-routing-group-toes = Ayak parmakları
+settings-routing-row-left_toes = Sol ayak parmakları
+settings-routing-row-right_toes = Sağ ayak parmakları
+settings-routing-hands-warning = <b>Uyarı:</b> Ellerinizi SteamVR/Monado'ya yönlendirmek gerçek kontrolcülerinizden gelen girdinin yerini alır.
+    Bunu yalnızca { -app-name } takipçilerinin ellerinizi takip etmesini istiyorsanız yapın.
 
+    Eller yine de oraya yönlendirilsin mi?
 settings-routing-hands-warning-cancel = İptal
+settings-routing-hands-warning-done = Elleri yönlendir
 
 ## SteamVR / Monado output settings
 
+settings-driver = SteamVR / Monado Sürücüsü
+settings-driver-description = Hem SteamVR hem de Monado tarafından kullanılan SlimeVR sürücüsü ayarları.
+settings-driver-output_group = Çıkış
+settings-driver-data_group = Gönderilen veriler
 settings-driver-enable = Etkinleştir
+settings-driver-enable-description = Takipçilerinizi SlimeVR sürücüsü aracılığıyla SteamVR veya Monado'ya gönderin ve onlardan takipçi verisi alın. Bu kapalıysa { -app-name } uygulamasına hiç bağlanamazlar.
+settings-driver-status-title = Durum
+settings-driver-status-connection = Sürücü bağlantısı
+settings-driver-status-badge-connected = Bağlı
+settings-driver-status-badge-waiting = Bekleniyor
+settings-driver-status-badge-disabled = Kapalı
+settings-driver-status-badge-unavailable = Kullanılamıyor
+settings-driver-status-connection-connected = Bir sürücü bağlı ve takipçilerinizi alıyor.
+settings-driver-status-connection-waiting = SteamVR veya Monado'nun SlimeVR sürücüsü üzerinden bağlanması bekleniyor.
+settings-driver-status-connection-disabled = Kapalı olduğu için hiçbir şey bağlanamıyor.
+settings-driver-status-connection-unavailable = Bu çıkış bu platformda mevcut değil.
+settings-driver-bones = Gönderilen kemikler
+settings-driver-bones-description = Bu çıkışın hangi kemikleri göndereceği Kemik Yönlendirme bölümünde yapılandırılır.
+settings-driver-bones-link = Kemik Yönlendirme'yi Aç
+settings-driver-velocity = Hız verisi gönder
+settings-driver-velocity-description = Sürücüye doğrusal ve açısal hız verisi gönderin. SteamVR/Monado takipçi poz tahminine ve bu veriyi bekleyen uygulamalarla uyumluluğa olanak tanır.
 
 ## Tracker mechanics
-
-settings-general-tracker_mechanics-filtering-amount = Miktar
+settings-general-mounting_method = Montaj kalibrasyonu yöntemi
+settings-general-mounting_method-pose_only = Yalnızca poz montaj kalibrasyonu tarafından kullanılır.
+settings-general-mounting_method-description = Takipçilerinizin montaj yönelimlerini kalibre etmek için hangi montaj kalibrasyonu yönteminin kullanılacağını seçin.
+settings-general-tracker_mechanics-filtering = Filtreleme
+settings-general-tracker_mechanics-filtering-smoothing-strength = Yumuşatma gücü
+settings-general-tracker_mechanics-filtering-smoothing-strength-description = Hareketi yumuşatır. Devre dışı bırakmak için 0 olarak ayarlayın.
+settings-general-tracker_mechanics-filtering-prediction-strength = Tahmin gücü
+settings-general-tracker_mechanics-filtering-prediction-strength-description = Gecikmeyi telafi eder. Devre dışı bırakmak için 0 olarak ayarlayın.
+settings-general-fk_settings-reset_behaviour_group = Sıfırlama davranışı
+settings-general-tracker_mechanics-yaw-reset-smooth-time = Sapma (yaw) sıfırlama yumuşatma süresi
+settings-general-tracker_mechanics-yaw-reset-smooth-time-description = Sapma (yaw) sıfırlaması yapıldığında takipçilerin dönüşünü yumuşatır. 0 sn yumuşatmayı devre dışı bırakır.
+settings-general-tracker_mechanics-save_mounting_reset = Otomatik montaj kalibrasyonunu kaydet
+settings-general-tracker_mechanics-save_mounting_reset-description = Yeniden başlatmalar arasında takipçiler için otomatik montaj kalibrasyonunu kaydeder. Oturumlar
+    arasında takipçilerin yerinden oynamadığı bir kıyafet giyildiğinde kullanışlıdır. <b>Normal kullanıcılar için önerilmez!</b>
+settings-general-tracker_mechanics-magnetometer_group = Manyetometre
+settings-general-tracker_mechanics-connection_group = Bağlantı
+settings-general-tracker_mechanics-use_mag_on_all_trackers = Destekleyen tüm IMU takipçilerinde manyetometreyi kullan
+settings-general-tracker_mechanics-use_mag_on_all_trackers-description = Uyumlu yazılıma sahip tüm takipçilerde manyetometreyi kullanarak kararlı manyetik ortamlarda kaymayı azaltır.
+    Takipçi ayarlarından her takipçi için ayrı ayrı devre dışı bırakılabilir. <b>Bunu açıp kapatırken lütfen hiçbir takipçiyi kapatmayın!</b>
+settings-general-tracker_mechanics-trackers_over_usb = USB üzerinden takipçiler
+settings-general-tracker_mechanics-trackers_over_usb-description = USB üzerinden HID takipçi verisi almayı etkinleştirir. Bağlı takipçilerde <b>HID üzerinden bağlantı</b> seçeneğinin etkin olduğundan emin olun!
+settings-general-tracker_mechanics-timeout_delay = Zaman aşımı gecikmesi
+settings-general-tracker_mechanics-timeout_delay-description = Bağlantı kesildiğinde bir takipçinin '{ tracker-status-disconnected }' olarak işaretlenmesine kadar geçecek süre.
+settings-stay_aligned-description = Hizalı Kal, takipçilerin IMU kaymasını azaltır. Hareketsiz kalan takipçiler herhangi bir kurulum gerektirmeden yerinde sabitlenir. Hareket ederken de takipçileri düzeltmek için onlarla kullandığınız pozları kaydedin.
+settings-stay_aligned-enabled-label = Hizalı Kal'ı etkinleştir
+settings-stay_aligned-enabled-label-description = Tüm takipçileriniz için Hizalı Kal özelliğini açın veya kapatın.
+settings-stay_aligned-status_group = Durum
+settings-stay_aligned-status-correction = Düzeltme
+settings-stay_aligned-status-position = Şu an algılanan pozisyon
+settings-stay_aligned-position-unknown = Tanınmadı
+settings-stay_aligned-position-standing = Ayakta
+settings-stay_aligned-position-sitting = Oturuyor
+settings-stay_aligned-position-flat = Yerde
+settings-stay_aligned-position-kneeling = Diz çökmüş
+settings-stay_aligned-trackers-missing = Şunlar için takipçi yok: { $parts }.
+settings-stay_aligned-status-badge-disabled = Kapalı
+settings-stay_aligned-status-badge-correcting = Düzeltiliyor
+settings-stay_aligned-status-badge-not_correcting = Düzeltilmiyor
+settings-stay_aligned-status-text-disabled = Takipçilerinizi düzeltmek için Hizalı Kal'ı etkinleştirin.
+settings-stay_aligned-status-text-correcting = Hareket eden takipçiler bulunduğunuz poz kullanılarak düzeltiliyor.
+settings-stay_aligned-status-text-pose_unusable = Hareket eden takipçiler bu pozda düzeltilmiyor.
+settings-stay_aligned-status-pose-name = { $pose }.
+settings-stay_aligned-status-badge-pose-ready = Hazır
+settings-stay_aligned-status-badge-pose-not_recorded = Kaydedilmedi
+settings-stay_aligned-status-badge-pose-disabled = Kapalı
+settings-stay_aligned-status-badge-pose-unknown = Tanınmıyor
+settings-stay_aligned-status-pose-ready = Hareket eden takipçiler bu pozla düzeltilebilir.
+settings-stay_aligned-status-pose-not_recorded = Hareket eden takipçilerin bu pozda düzeltilebilmesi için bu pozu kaydedin.
+settings-stay_aligned-status-pose-disabled = Bu poz kapatıldığı için hareket eden takipçiler bu pozda düzeltilmiyor.
+settings-stay_aligned-status-pose-unknown = Pozisyonunuz hiçbir pozla eşleşmiyor, bu nedenle hareket eden takipçiler düzeltilmiyor.
+settings-stay_aligned-status-largest_correction = En büyük düzeltme
+settings-stay_aligned-status-largest_correction-part = Son sıfırlamanızdan bu yana { $part }.
+settings-stay_aligned-status-largest_correction-none = Son sıfırlamanızdan bu yana hiçbir takipçi düzeltilmedi.
+settings-stay_aligned-status-largest_correction-off = Hizalı Kal kapalıyken hiçbir düzeltme yapılmaz.
+settings-stay_aligned-poses_group = Rahat pozlar
+settings-stay_aligned-poses_group-description = Hizalı Kal, oynadığınız her pozda bacaklarınızın nasıl durduğunu bilmeye ihtiyaç duyar. Kullandıklarınızı kaydedin. Yalnızca bacaklarınız ve gövdeniz kullanılır; kollarınız ve elleriniz herhangi bir yerde olabilir.
+settings-stay_aligned-pose-standing = Ayakta
+settings-stay_aligned-pose-standing-description = Bacaklarınız doğal duruşundayken rahat bir şekilde ayakta durun.
+settings-stay_aligned-pose-sitting = Sandalyede oturma
+settings-stay_aligned-pose-sitting-description = Ayaklarınız yere değecek şekilde sandalyede rahatça oturun.
+settings-stay_aligned-pose-flat = Yerde oturma veya sırtüstü uzanma
+settings-stay_aligned-pose-flat-description = Bacaklarınız önünüzde olacak şekilde yerde rahatça oturun.
+settings-stay_aligned-badge-recorded = Kaydedildi
+settings-stay_aligned-badge-not_recorded = Kaydedilmedi
+settings-stay_aligned-badge-default = Varsayılan
+settings-stay_aligned-record = Kaydet
+settings-stay_aligned-record_again = Tekrar kaydet
+settings-stay_aligned-toggle-record_first = Önce bu pozu kaydedin
+settings-stay_aligned-debug-label = Hata ayıklama
+settings-stay_aligned-debug-description = Hizalı Kal ile ilgili sorunları bildirirken lütfen ayarlarınızı da ekleyin.
+settings-stay_aligned-debug-copy-label = Ayarları panoya kopyala
+settings-stay_aligned-debug-copy-short = Kopyala
 
 ## Stay Aligned pose recorder
-
+settings-stay_aligned-recorder-close = İptal
+settings-stay_aligned-recorder-step-trackers = Takipçiler
+settings-stay_aligned-recorder-step-full_reset = Tam sıfırlama
+settings-stay_aligned-recorder-step-mounting = Montaj kalibrasyonu
+settings-stay_aligned-recorder-step-feet_mounting = Ayak kalibrasyonu
+settings-stay_aligned-recorder-step-record = Pozu kaydet
+settings-stay_aligned-recorder-trackers-intro = Hizalı Kal için bir göğüs, bel veya kalça takipçisi ile her iki uyluk ve her iki ayak bileği takipçisi gerekir.
+settings-stay_aligned-recorder-trackers-assign = Takipçileri ata
+settings-stay_aligned-recorder-full_reset-intro = Pozlar kalibre edilmiş takipçilerden ölçülür, bu nedenle önce takipçilerinize tam sıfırlama yapmanız gerekir.
+settings-stay_aligned-recorder-mounting-intro = Bacak yönleriniz takipçilerin nasıl yerleştirildiğine göre ölçülür, bu nedenle önce kalibre edilmeleri gerekir.
+settings-stay_aligned-recorder-feet_mounting-intro = Ayak açılarınız ayak takipçilerinin nasıl yerleştirildiğine göre ölçülür ve ayaklarınızın kendine özgü bir kalibrasyonu vardır.
+settings-stay_aligned-recorder-arms = Kollar ve eller herhangi bir konumda olabilir.
+settings-stay_aligned-recorder-record-step-0 = 1. "Başlat" düğmesine basın, ardından poza geçin.
+settings-stay_aligned-recorder-record-step-1 = 2. Sabit kalın. Tüm takipçileriniz sabitlendiği anda poz kaydedilir.
+settings-stay_aligned-recorder-start = Başlat
+settings-stay_aligned-recorder-start_over = Baştan başla
+settings-stay_aligned-recorder-try_again = Tekrar dene
+settings-stay_aligned-recorder-redo_preparation = Hazırlığı tekrarla
+settings-stay_aligned-recorder-live-hold = Pozu koruyun ve takipçilerinizi sabit tutun.
+settings-stay_aligned-recorder-live-wrong_pose = Yanlış poz.
+settings-stay_aligned-recorder-live-detected = Algılanan: { $position }.
+settings-stay_aligned-recorder-live-not_still = Bazı takipçiler sabit kalmadı.
+settings-stay_aligned-recorder-live-missing = Bazı takipçiler eksik.
+settings-stay_aligned-recorder-live-not_calibrated = Takipçilerinizin önce sıfırlanması gerekiyor.
+settings-stay_aligned-recorder-part-upper_body = Üst vücut
+settings-stay_aligned-recorder-state-still = Sabit
+settings-stay_aligned-recorder-state-moving = Hareketli
 
 ## Keybinds Page
-
+settings-keybinds-description = Çeşitli kısayollar için tuş atamalarını değiştirin
+keybind_config-keybind_name = Tuş ataması
+keybind_config-keybind_value = Kombinasyon
+keybind_config-keybind_delay = Gecikme (saniye)
+settings-keybinds_full-reset = Tam sıfırlama
+settings-keybinds_yaw-reset = Yaw sıfırlama
+settings-keybinds_mounting-reset = Yerleşim sıfırlama
+settings-keybinds_feet-mounting-reset = Ayak yerleşimi sıfırlama
+settings-keybinds_pause-tracking = Takibi duraklat
+settings-keybinds_reset-all-button = Tümünü sıfırla
+settings-keybinds-system-managed-description = Masaüstü ortamınız genel kısayolları kendisi yönettiğinden, bunların sistem ayarlarınızdan değiştirilmesi gerekir.
+settings-keybinds-open-system-settings-button = Sistem ayarlarını aç
+settings-keybinds-system-managed-hint = Sistem ayarlarından belirleyin
+settings-keybinds-unsupported-description = Genel tuş atamaları bu platformda desteklenmiyor.
+settings-sidebar-keybinds = Tuş atamaları
+settings-keybinds-recorder-modal-title = Şunun için tuş ata:
+settings-keybinds-recorder-modal-unbind-button = Atamayı kaldır
+settings-keybinds-recorder-modal-done-button = Bitti
 settings-keybinds-recorder-modal-cancel-button = İptal
+settings-keybinds-recorder-modal-key-enter = Enter
+settings-keybinds-recorder-modal-key-backspace = Backspace
+settings-keybinds-recorder-modal-key-escape = Esc
+settings-keybinds-already-assigned = { $name } tarafından zaten kullanılıyor
+settings-keybinds-click-to-record = Kısayol kaydetmek için tıklayın
+settings-keybinds-change-shortcut = Kısayolu değiştirmek için tıklayın
+settings-keybinds-reset-single = Tuş atamasını varsayılana sıfırla
+settings-reset-single = Bu ayarı varsayılan değerine sıfırla
+settings-keybinds-recorder-hint-recording = İstediğiniz tuşları basılı tutun, ardından bırakın
+settings-keybinds-error-unsupported-key = Bu tuş bir kısayolda kullanılamaz
+settings-keybinds-error-add-modifier = Bu tuşla birlikte Ctrl, Alt veya Super tuşunu basılı tutun
 
 ## FK/Tracking settings
 
+# Floor clip:
+# Why the name: came from the idea of noclip in video games, but is the opposite where clipping to the floor is a desired feature
+# Definition: prevents the foot trackers from going lower than they were when a reset was performed
+settings-general-fk_settings-leg_tweak-floor_clip = Zemine geçmeyi önleme
+
+# Skating correction:
+# Why the name: without this enabled the feet will often slide across the ground as if you're skating across the ground.
+#  Since this largely prevents this, it corrects for it hence skating correction.
+# Definition: Guesses when each foot is in contact with the ground and uses that information to lock them in place.
+settings-general-fk_settings-leg_tweak-skating_correction = Kayma düzeltmesi
+settings-general-fk_settings-leg_tweak-toe_snap = Parmak ucu hizalama
+settings-general-fk_settings-leg_tweak-foot_plant = Ayağı yere sabitleme
+settings-general-fk_settings-leg_tweak-skating_correction-amount = Kayma düzeltme gücü
+settings-general-fk_settings-leg_tweak-skating_correction-amount-description = Daha yüksek bir değer daha güçlü düzeltme sağlar, ancak belirli hareketlerde doğruluğu azaltabilir.
+settings-general-fk_settings-leg_tweak-skating_correction-description = Ayak kaymasını düzeltir, ancak belirli hareketler sırasında doğruluğu azaltabilir.
+settings-general-fk_settings-leg_tweak-floor_clip-description = Ayaklar zeminin içine geçtiğinde onları yukarı kaydırarak zeminden geçmelerini önler.
+settings-general-fk_settings-leg_tweak-toe_snap-description = Ayak takipçisi kullanılmadığında, parmak ucuna kalktığınızda ayaklarınızın dönüşünü tahmin eder.
+settings-general-fk_settings-leg_tweak-foot_plant-description = Ayak takipçisi kullanılmadığında, ayaklarınız yere değdiğinde onları zemine paralel tutar.
 settings-general-fk_settings-leg_fk = Bacak takibi
+settings-general-fk_settings-leg_fk-reset_mounting_feet-v1 = Ayak yerleşimi kalibrasyonunu zorla
+settings-general-fk_settings-leg_fk-reset_mounting_feet-description-v1 = Vücut yerleşimi kalibrasyonu sırasında ayak yerleşimi kalibrasyonunu zorla.
+settings-general-fk_settings-constraints_group = Kısıtlamalar
+settings-general-fk_settings-enforce_joint_constraints = İskelet sınırları
+settings-general-fk_settings-enforce_joint_constraints-enforce_constraints-description = Eklemlerin sınırlarının ötesine dönmesini önler
+settings-general-fk_settings-position_group = Konum takibi
+settings-general-fk_settings-ik = Konum verisi
+settings-general-fk_settings-ik-use_position-description = IK için konum verisi sağlayan takipçilerin konum verilerini kullanır. Bunu etkinleştirdiğinizde tam sıfırlama yapmayı ve oyun içinde yeniden kalibre etmeyi unutmayın.
+settings-general-fk_settings-reset_settings-reset_reliable_reference_attitude = HMD yönelimini sıfırla
+settings-general-fk_settings-reset_settings-reset_reliable_reference_attitude-description = Tam sıfırlama yapıldığında VR başlığının dikey dönüşünü sıfırlar. VTubing veya hareket yakalama için başlığı alnınızda takarken kullanışlıdır. VR kullanımı için etkinleştirmeyin.
+settings-general-fk_settings-arms_mounting_reset_mode = Kol yerleşimi sıfırlama modu
+settings-general-fk_settings-arms_mounting_reset_mode-description = Yerleşim sıfırlaması için beklenen kol pozunu değiştirin.
+settings-general-fk_settings-arms_mounting_reset_mode-back = Geriye
+settings-general-fk_settings-arms_mounting_reset_mode-back-description = Üst kollarınızın geriye, alt kollarınızın ileriye doğru olmasını bekler. VR için önerilir.
+settings-general-fk_settings-arms_mounting_reset_mode-t_pose = T pozu
+settings-general-fk_settings-arms_mounting_reset_mode-t_pose-description = Kollarınızın yanlara doğru kaldırılmış olmasını bekler.
+settings-general-fk_settings-arms_mounting_reset_mode-forward = İleriye
+settings-general-fk_settings-arms_mounting_reset_mode-forward-description = Kollarınızın ileriye doğru kaldırılmış olmasını bekler. VTubing için önerilir.
+settings-general-fk_settings-skeleton_settings-ratios = İskelet oranları
+settings-general-fk_settings-skeleton_settings-ratios-description = İskeletin davranışını ince ayarlayın. Bunları değiştirdikten sonra vücut oranlarınızı yeniden ayarlamanız gerekebilir.
+settings-general-fk_settings-skeleton_settings-spine_curvature = Omurga eğriliği
+settings-general-fk_settings-skeleton_settings-spine_curvature-description = Eğilirken omurganın düz kalmak yerine ne kadar büküleceğini belirler. Daha sert hareketler için düşük, daha esnek hareketler için yüksek bir değer kullanın.
+settings-general-fk_settings-skeleton_settings-impute_spine_from_upper_to_lower = Eksik omurga takipçilerini yukarıdan aşağıya tahmin et
+settings-general-fk_settings-skeleton_settings-impute_spine_from_upper_to_lower-description = Eksik omurga takipçileri için üst takipçiler yerine alt takipçilere ne kadar güvenileceğini belirler. Daha fazla kalça ayrımı için düşük, uzanırken daha fazla kararlılık için yüksek bir değer kullanın.
+settings-general-fk_settings-skeleton_settings-interpolate_upper_legs_twist_with_lower_legs = Üst bacak dönüşünü alt bacaklarla ilişkilendir
+settings-general-fk_settings-skeleton_settings-interpolate_upper_legs_twist_with_lower_legs-description = Üst bacaklarınızın dönme hareketinin alt bacaklarınızı ne kadar takip edeceğini belirler. Hareket yakalama için düşük, VR için yüksek bir değer kullanın.
+settings-general-fk_settings-self_localization-title = Hareket yakalama modu
+settings-general-fk_settings-self_localization-description = Hareket Yakalama Modu, herhangi bir konum takipçisi olmadan iskeletin kendi konumunu kabaca takip etmesine olanak tanır.
 
 ## Gesture control settings (tracker tapping)
+settings-general-gesture_control-subtitle = Takipçi eylemleri
+settings-general-gesture_control-description = Bir takipçiye art arda dokunarak veya düğmesine basarak sıfırlamaların tetiklenmesine olanak tanır.
 
+# This is a unit: 3 taps, 2 taps, 1 tap
+# $amount (Number) - Amount of taps (touches to the tracker's case)
+settings-general-gesture_control-taps =
+    { $amount ->
+    [one] 1 dokunma
+    *[other] { $amount } dokunma
+    }
+
+# This is a unit: 3 trackers, 2 trackers, 1 tracker
+# $amount (Number) - Amount of trackers
+settings-general-gesture_control-trackers =
+    { $amount ->
+    [one] 1 takipçi
+    *[other] { $amount } takipçi
+    }
+settings-general-gesture_control-BUTTON = Düğme
+settings-general-gesture_control-TAP = Dokunma
+settings-general-gesture_control-BOTH = Her ikisi
+settings-general-gesture_control-column-action = Eylem
+settings-general-gesture_control-column-tracker = Takipçi
+settings-general-gesture_control-column-method = Yöntem
+settings-general-gesture_control-column-taps = Dokunma sayısı
+settings-general-gesture_control-column-delay = Gecikme
+settings-general-gesture_control-yawReset-name = Yaw sıfırlama
+settings-general-gesture_control-fullReset-name = Tam sıfırlama
+settings-general-gesture_control-mountingReset-name = Yerleşim kalibrasyonu
+
+# The number of trackers that can have higher acceleration before a tap is rejected
+settings-general-gesture_control-tapsTrackersOverThreshold = Dokunma eşiğini aşan takipçi sayısı
+settings-general-gesture_control-numberTrackersOverThreshold-description = Dokunma algılama çalışmıyorsa bu değeri artırın. Yanlış tetiklemeleri önlemek için gerekenden fazla yükseltmeyin.
 
 ## Appearance settings
-
+settings-interface-appearance = Görünüm
+settings-interface-appearance-text_group = Metin
+settings-interface-appearance-language_group = Dil
+settings-utils-advanced-developer_group = Geliştirici
+settings-general-interface-dev_mode = Geliştirici modu
 settings-general-interface-dev_mode-description = This mode can be useful if you need in-depth data or need to interact with connected trackers on a more advanced level.
+settings-general-interface-theme = Renk teması
+settings-general-interface-theme-description = Tüm arayüzde kullanılan renkler.
+settings-general-interface-lang = Dil seçin
+settings-general-interface-lang-description = Varsayılan dili değiştirin.
+settings-general-interface-lang-placeholder = Kullanılacak dili seçin
+
+# Keep the font name untranslated
+settings-interface-appearance-font = Arayüz yazı tipi
+settings-interface-appearance-font-description = Arayüz tarafından kullanılan yazı tipini değiştirir.
+settings-interface-appearance-font-placeholder = Varsayılan yazı tipi
+settings-interface-appearance-font-os_font = Sistem yazı tipi
+settings-interface-appearance-font-slime_font = Varsayılan yazı tipi
+settings-interface-appearance-font_size = Temel yazı tipi ölçeği
+settings-interface-appearance-font_size-description = Bu ayar paneli dışındaki tüm arayüzün yazı tipi boyutunu etkiler.
 
 ## Notification settings
-
+settings-general-interface-feedback_sound = Geri bildirim sesi
+settings-general-interface-feedback_sound-description = Bu seçenek, bir sıfırlama tetiklendiğinde ses çalar.
+settings-general-interface-feedback_sound-volume = Geri bildirim sesi düzeyi
+settings-general-interface-feedback_sound-volume-description = Sıfırlama sesinin ne kadar yüksek olacağı.
+settings-general-interface-connected_trackers_warning = Bağlı takipçi uyarısı
+settings-general-interface-connected_trackers_warning-description = Bu seçenek, bir veya daha fazla takipçi bağlıyken { -app-name } uygulamasından çıkmaya çalıştığınızda bir açılır pencere gösterir. Pil ömrünü korumak için işiniz bittiğinde takipçilerinizi kapatmanızı hatırlatır.
 
 ## Behavior settings
-
+settings-interface-behavior = Davranış
+settings-interface-notifications = Bildirimler
+settings-interface-behavior-desktop_group = Masaüstü
+settings-interface-behavior-input_group = Girdi
+settings-interface-behavior-privacy_group = Gizlilik
+settings-general-interface-use_tray = Sistem tepsisine küçült
+settings-general-interface-use_tray-description = { -app-name } Sunucusunu kapatmadan pencereyi kapatmanıza olanak tanır; böylece arayüz sizi rahatsız etmeden kullanmaya devam edebilirsiniz.
+settings-general-interface-discord_presence = Etkinliği Discord'da paylaş
+settings-general-interface-discord_presence-description = Discord istemcinize { -app-name } kullandığınızı ve kullandığınız IMU takipçi sayısını bildirir.
+settings-general-interface-discord_presence-message =
+    { $amount ->
+    [0] { -app-name } kullanıyor
+    [one] 1 takipçi kullanıyor
+    *[other] { $amount } takipçi kullanıyor
+    }
+settings-interface-behavior-error_tracking = Sentry.io aracılığıyla hata toplama
+settings-interface-behavior-error_tracking-label = Hataları geliştiricilere gönder
+settings-interface-behavior-error_tracking-summary = Hataların bulunup düzeltilebilmesi için hata raporlarını ve tanılama verilerini paylaşın.
+settings-interface-behavior-error_tracking-unconfigured = Hata bildirimi için hedef adres yapılandırılmamış. Hata raporları SlimeVR'a veya herhangi bir harici sunucuya gönderilmez.
+settings-interface-behavior-error_tracking-no_personal_data = IP adresiniz veya kablosuz ağ bilgileriniz gibi <b>kişisel bilgileri toplamıyoruz</b>. { -app-name } gizliliğinize değer verir!
+settings-interface-behavior-error_tracking-collects = En iyi kullanıcı deneyimini sunmak için şunları topluyoruz:
+settings-interface-behavior-error_tracking-collects-errors = Hata raporları ve performans ölçümleri
+settings-interface-behavior-error_tracking-collects-system = İşletim sistemi ve takipçi donanım bilgileri
+settings-interface-behavior-error_tracking-collects-recordings = { -app-name } arayüzünün kayıtları (metin alanları gizlenir)
+settings-interface-behavior-error_tracking-collects-usage = Hangi özellikleri kullandığınız
+settings-interface-behavior-error_tracking-collects-proportions = Otomatik vücut oranlarını geliştirmemize yardımcı olmak için vücut oranlarınız
+settings-interface-behavior-error_tracking-footer = Bu veriler kimliğinize değil rastgele bir kimliğe bağlanır ve { -app-name } ile ilgili hataları ve sorunları tespit etmemize yardımcı olur. Veriler Sentry.io aracılığıyla toplanır.
+settings-interface-behavior-error_tracking-details = Neler topluyoruz
+settings-interface-behavior-bvh_directory = BVH kayıtlarının kaydedileceği dizin
+settings-interface-behavior-bvh_directory-description = Her seferinde nereye kaydedeceğinizi seçmek zorunda kalmamak için BVH kayıtlarınızı kaydedeceğiniz bir dizin seçin.
+settings-interface-behavior-bvh_directory-label = BVH kayıtları için dizin
+settings-interface-behavior-bvh_directory-browse = Klasör seç…
+settings-interface-behavior-bvh_directory-clear = Temizle
+settings-interface-behavior-bvh_directory-placeholder = Her seferinde nereye kaydedileceğini sor
+settings-interface-behavior-skeleton_mesh = İskelet önizleme stili
+settings-interface-behavior-skeleton_mesh-description = Vücut önizlemesini basit çizgiler yerine katı 3D şekillerle çizer. Düşük donanımlı bilgisayarlarda bunu kapatın.
+settings-interface-behavior-skeleton_mesh-label = 3D şekiller kullan
+settings-interface-behavior-skeleton_mesh-lines = Çizgiler
+settings-interface-behavior-skeleton_mesh-mesh = 3D şekiller
+settings-interface-behavior-controller_nav = Oyun kumandası ile gezinme
+settings-interface-behavior-controller_nav-description = Bir oyun kumandası ile arayüzde odaklanmayı hareket ettirin: yalnızca bir kumanda bağlıyken yön tuşları (D-pad) veya sol çubuk kontroller arasında gezinir, A etkinleştirir, B geri gider. Ok tuşlarıyla birlikte Ctrl veya Alt tuşunu basılı tutmak da odağı her zaman aynı şekilde hareket ettirir.
 
 ## Serial settings
+settings-serial = USB Seri Konsol
 
+# This cares about multilines
+settings-serial-description = Bu, USB üzerinden seri iletişim için canlı bir bilgi akışıdır.
+    Yazılım (firmware) veya donanım sorunlarını gidermek için yararlı olabilir.
+settings-serial-connection_lost = Seri port bağlantısı kesildi. Yeniden bağlanılıyor...
+settings-serial-busy = Bağlantı noktası bir yazılım güncellemesi tarafından kullanılıyor, konsol daha sonra devam edecek
+settings-serial-opening = Seri port açılıyor...
+settings-serial-open_failed = Seri port açılamadı. Başka bir programın kullanmadığından ve erişim izninizin olduğundan emin olun.
+settings-serial-no_port = Seri cihaz seçilmedi
 settings-serial-reboot = Yeniden Başlat
+settings-serial-factory_reset = Fabrika Ayarlarına Sıfırla
+
+# This cares about multilines
+# <b>text</b> means that the text should be bold
+settings-serial-factory_reset-warning = <b>Uyarı:</b> Bu işlem takipçiyi fabrika ayarlarına sıfırlayacaktır.
+    Bu da Wi-Fi ve kalibrasyon ayarlarının <b>tümünün kaybolacağı anlamına gelir!</b>
 settings-serial-factory_reset-warning-ok = Ben ne yaptığımı biliyorum
 settings-serial-factory_reset-warning-cancel = İptal et
+settings-serial-serial_select = Bir seri port seçin
+settings-serial-get_wifi_scan = Wi-Fi Taraması Yap
+settings-serial-enter_pairing = Eşleştirmeye Gir
+settings-serial-exit_pairing = Eşleştirmeden Çık
+settings-serial-calibrate = Kalibre Et
+settings-serial-six_side_calibrate = 6 Yönlü Kalibre Et
+settings-serial-dfu = DFU Moduna Gir
+settings-serial-meow = Miyav!
+settings-serial-save_logs = Dosyaya Kaydet
+settings-serial-send_command = Gönder
+settings-serial-send_command-placeholder = Komut...
+settings-serial-disconnect = Bağlantıyı kes
+settings-serial-connect = Bağlan
+settings-serial-send_command-warning = <b>Uyarı:</b> Seri komutları çalıştırmak veri kaybına veya takipçilerin kullanılamaz hale gelmesine yol açabilir.
 settings-serial-send_command-warning-ok = Ben ne yaptığımı biliyorum
 settings-serial-send_command-warning-cancel = İptal
+settings-serial-search = Çıktıda ara
+settings-serial-commands = Komutlar
+settings-serial-module = Modül
+settings-serial-module-all = Tüm modüller
 
 ## Logs settings
-
+settings-logs = Günlükler
+settings-logs-description = Günlükleri canlı olarak takip edin. Yardım isterken günlükleri dışa aktarın ve .zip dosyasını mesajınıza ekleyin.
+settings-logs-tab-live = Canlı
+settings-logs-tab-files = Dosyalar ({ $count })
+settings-logs-copy = Gösterilen satırları kopyala
+settings-logs-export_all = Tüm günlükleri dışa aktar (.zip)
+settings-logs-export-title = Günlükleri dışa aktar
+settings-logs-export-all = Tüm günlük dosyaları (.zip)
+settings-logs-export-all-description = Hata bildirimleri için tüm günlük dosyaları
+settings-logs-export-source = Yalnızca { $source } dosyaları (.zip)
+settings-logs-export-selected =
+    { $count ->
+    [one] Seçili 1 dosyayı dışa aktar (.zip)
+    *[other] Seçili { $count } dosyayı dışa aktar (.zip)
+    }
+settings-logs-sources = Kaynaklar
+settings-logs-module = Modül
+settings-logs-module-all = Tüm modüller
+settings-logs-source-all = Tümü
+settings-logs-source-slimevr_server = Sunucu
+settings-logs-source-gui = Arayüz
+settings-logs-source-openvr_driver = OpenVR sürücüsü
+settings-logs-source-bindings_provider = Atama sağlayıcısı
+settings-logs-level = Seviye
+settings-logs-level-debug = Hata ayıklama
+settings-logs-level-info = Bilgi
+settings-logs-level-warn = Uyarı
+settings-logs-level-error = Hata
+settings-logs-logger = Günlükleyici
+settings-logs-logger-all = Tümü
+settings-logs-search = Mesajlarda ara
+settings-logs-filters = Filtreler
+settings-logs-details-show = Ayrıntıları göster
+settings-logs-details-hide = Ayrıntıları gizle
+settings-logs-new_lines =
+    { $count ->
+    [one] 1 yeni satır
+    *[other] { $count } yeni satır
+    }
+settings-logs-status-live = Canlı
+settings-logs-status-paused = Duraklatıldı
+settings-logs-status-file = Dosya
+settings-logs-lines =
+    { $total ->
+    [one] 1 satır
+    *[other] { $total } satır
+    }
+settings-logs-lines-filtered = { $shown } / { $total } satır
+settings-logs-pause = Duraklat
+settings-logs-resume = Devam et
+settings-logs-clear = Görünümü temizle
+settings-logs-open_folder = Günlük klasörünü aç
+settings-logs-back = Dosyalara dön
+settings-logs-viewing = { $name } görüntüleniyor
+settings-logs-files-empty = Henüz günlük dosyası yok.
+settings-logs-files-current = geçerli
+settings-logs-files-part = Bölüm { $part }
+settings-logs-files-count =
+    { $count ->
+    [one] 1 dosya
+    *[other] { $count } dosya
+    }
+settings-logs-files-view = Görüntüle
+settings-logs-files-save = Kaydet
 
 ## OSC VRChat settings
+settings-osc-vrchat = VRChat OSC
 
+# This cares about multilines
+settings-osc-vrchat-description-v1 = VRChat OSC'ye ve SteamVR olmadan uygulamalara (ör. tek başına Quest) takip verisi
+    göndermek için kullanılan OSC Trackers standardına özgü ayarları değiştirin.
+    VRChat içindeki Eylem Menüsünden OSC > Etkin yoluyla OSC'yi etkinleştirdiğinizden emin olun.
+settings-osc-vrchat-output_group = Çıkış
+settings-osc-vrchat-network_group = Ağ
 settings-osc-vrchat-enable = Etkinleştir
+settings-osc-vrchat-enable-description = Veri gönderme ve almayı açın veya kapatın.
+settings-osc-vrchat-network = Ağ portları
+settings-osc-vrchat-network-port_in =
+    .label = Giriş Portu
+    .placeholder = Giriş portu (varsayılan: 9001)
+settings-osc-vrchat-network-port_out =
+    .label = Çıkış Portu
+    .placeholder = Çıkış portu (varsayılan: 9000)
 settings-osc-vrchat-network-address = Ağ adresi
+settings-osc-vrchat-network-address-description-v1 = Verilerin gönderileceği adresi seçin. VRChat için olduğu gibi bırakılabilir.
+settings-osc-vrchat-network-address-placeholder = VRChat IP adresi
 
 ## VRChat OSC status
-
+settings-osc-vrchat-status-title = Durum
+settings-osc-vrchat-status-input = Giriş
 settings-osc-vrchat-status-tracking = Rotasyon
+settings-osc-vrchat-status-output = Çıkış
+settings-osc-vrchat-status-oscquery = OSCQuery
+settings-osc-vrchat-status-input-idle = Dinlenmiyor
+settings-osc-vrchat-status-input-listening = {$port} portunda dinleniyor
+settings-osc-vrchat-status-input-last-data = VRChat'ten son veri: {$elapsed}.
+settings-osc-vrchat-status-input-no-data = VRChat'ten henüz veri alınmadı.
+settings-osc-vrchat-status-tracking-received = Alınan son poz: {$elapsed}.
+settings-osc-vrchat-status-tracking-disabled = VRChat bağlı, ancak baş/bilek takip verisi göndermiyor. VRChat ayarlarından OSC takip verisi anahtarını açın. <OscTrackingLink>Nasıl etkinleştirileceğini görün.</OscTrackingLink>
+settings-osc-vrchat-status-tracking-unknown = VRChat'in bağlanması bekleniyor.
+settings-osc-vrchat-status-output-idle = Hedef yok
+settings-osc-vrchat-status-output-waiting = Hedef {$address}:{$port} ({$source})
+settings-osc-vrchat-status-output-sending = {$address}:{$port} adresine gönderiliyor ({$source})
+settings-osc-vrchat-status-output-target = Hedef {$address}:{$port} ({$source})
+settings-osc-vrchat-status-output-last-frame = Gönderilen son kare: {$elapsed}
+settings-osc-vrchat-status-output-no-frame = Henüz kare gönderilmedi.
+settings-osc-vrchat-status-source-manual = manuel
+settings-osc-vrchat-status-source-auto = otomatik algılandı
+settings-osc-vrchat-status-oscquery-disabled = OSCQuery kapalı
+settings-osc-vrchat-status-oscquery-advertising = {$port} portunda yayınlanıyor
+settings-osc-vrchat-status-oscquery-searching = Henüz VRChat istemcisi bulunamadı.
+settings-osc-vrchat-status-oscquery-manual = VRChat istemcileri aranmıyor, bunun yerine manuel adrese gönderiliyor.
+settings-osc-vrchat-status-oscquery-discovered-title = Bulunan VRChat istemcileri:
+settings-osc-vrchat-status-oscquery-switch = Değiştir
+settings-osc-vrchat-status-oscquery-active = Etkin
+settings-osc-vrchat-status-network-mode = Ağ modu
+settings-osc-vrchat-status-network-mode-auto = Otomatik
+settings-osc-vrchat-status-network-mode-manual = Manuel
+settings-osc-vrchat-status-network-mode-manual_only = Yalnızca ağ modu manuel olduğunda kullanılır.
+settings-osc-vrchat-status-network-mode-description = Otomatik mod VRChat'i OSCQuery üzerinden bulur. Manuel mod ise yapılandırılan adres ve portları kullanır.
+settings-osc-vrchat-status-network-manual-description = Yerel giriş portunu ve VRChat OSC hedefini manuel olarak yapılandırın.
+settings-osc-vrchat-status-badge-idle = Boşta
+settings-osc-vrchat-status-badge-listening = Dinlemede
+settings-osc-vrchat-status-badge-ready = Hazır
+settings-osc-vrchat-status-badge-found = Bulundu
+settings-osc-vrchat-status-badge-searching = Aranıyor
+settings-osc-vrchat-status-badge-disabled = Devre dışı
 settings-osc-vrchat-status-badge-error = Hata
+settings-osc-vrchat-status-badge-received = Alındı
+settings-osc-vrchat-status-badge-not-sent = Gönderilmedi
 settings-osc-vrchat-status-badge-unknown = Bilinmeyen
 
 ## VMC OSC settings
+settings-osc-vmc = Sanal Hareket Yakalama (VMC)
 
+# This cares about multilines
+settings-osc-vmc-description =
+    { -app-name } kemik verilerini göndermek ve diğer uygulamalardan kemik verisi almak için
+    VMC (Virtual Motion Capture) protokolüne özgü ayarları değiştirin.
+settings-osc-vmc-output_group = Çıkış
+settings-osc-vmc-network_group = Ağ
 settings-osc-vmc-enable = Etkinleştir
+settings-osc-vmc-enable-description = Veri gönderme ve almayı açın veya kapatın.
+settings-osc-vmc-network = Ağ portları
+settings-osc-vmc-network-description = VMC üzerinden veri dinleme ve gönderme portlarını ayarlayın.
+settings-osc-vmc-network-port_in =
+    .label = Giriş Portu
+    .placeholder = Giriş portu (varsayılan: 39540)
+settings-osc-vmc-network-port_out =
+    .label = Çıkış Portu
+    .placeholder = Çıkış portu (varsayılan: 39539)
 settings-osc-vmc-network-address = Ağ adresi
+settings-osc-vmc-network-address-description = VMC üzerinden verilerin gönderileceği adresi seçin.
+settings-osc-vmc-network-address-placeholder = IPv4 adresi
+settings-osc-vmc-avatar_group = Avatar
+settings-osc-vmc-vrm = VRM Modeli
+settings-osc-vmc-vrm-description = Kendi kemik oranlarını kullanmak ve diğer uygulamalarla daha yüksek uyumluluk sağlamak için bir VRM modeli yükleyin.
+settings-osc-vmc-vrm-untitled_model = Adsız model
+settings-osc-vmc-vrm-file_select = Kullanmak için bir modeli sürükleyip bırakın veya <u>göz atın</u>
+settings-osc-vmc-anchor_hip = Kalçaya sabitle
+settings-osc-vmc-anchor_hip-description = Etkinleştirildiğinde avatar kalçasından sabit kalır ve yalnızca dönüşler gönderilir; oturarak VTubing yapmak için kullanışlıdır. Devre dışı bırakıldığında avatar başınızı takip eder ve etrafta hareket eder.
+settings-osc-vmc-mirror_tracking = Takibi aynala
+settings-osc-vmc-mirror_tracking-description = Takibi yatay olarak aynala.
+settings-osc-vmc-status-input = Giriş
+settings-osc-vmc-status-output = Çıkış
+settings-osc-vmc-status-vrm = VRM modeli
+settings-osc-vmc-status-input-idle = Dinlenmiyor
+settings-osc-vmc-status-input-listening = {$port} portunda dinleniyor
+settings-osc-vmc-status-input-last-data = Alınan son veri: {$elapsed}.
+settings-osc-vmc-status-input-no-data = Henüz veri alınmadı.
+settings-osc-vmc-status-output-idle = Hedef yok
+settings-osc-vmc-status-output-waiting = Hedef {$address}:{$port}, henüz kare gönderilmedi
+settings-osc-vmc-status-output-sending = {$address}:{$port} adresine gönderiliyor
+settings-osc-vmc-status-output-target = Hedef {$address}:{$port}
+settings-osc-vmc-status-output-last-frame = Gönderilen son kare: {$elapsed}.
+settings-osc-vmc-status-output-no-frame = Henüz kare gönderilmedi.
+settings-osc-vmc-status-vrm-none = Model yüklenmedi, tahmini kemik ofsetleri kullanılıyor.
+settings-osc-vmc-status-vrm-loaded = Model yüklendi, modelin kemik ofsetleri kullanılıyor.
+settings-osc-vmc-status-title = Durum
+settings-osc-vmc-status-badge-idle = Boşta
+settings-osc-vmc-status-badge-listening = Dinlemede
+settings-osc-vmc-status-badge-ready = Hazır
+settings-osc-vmc-status-badge-disabled = Devre dışı
 settings-osc-vmc-status-badge-error = Hata
 
 ## Common OSC settings
-
+settings-osc-common-network-ports_match_error-v2 = Giriş ve çıkış portları aynı olamaz!
+settings-osc-common-network-port_banned_error = { $port } portu kullanılamaz!
 
 ## Advanced settings
-
+settings-utils-advanced = Gelişmiş
+settings-utils-advanced-danger_zone = Tehlikeli alan
+settings-utils-advanced-danger_zone-description = Bu işlemler ayarlarınızı siler ve geri alınamaz.
+settings-utils-advanced-reset-gui = Arayüz ayarlarını sıfırla
+settings-utils-advanced-reset-gui-description = Arayüz için varsayılan ayarları geri yükleyin.
+settings-utils-advanced-reset-gui-label = Arayüzü sıfırla
+settings-utils-advanced-reset-server = Takip ayarlarını sıfırla
+settings-utils-advanced-reset-server-description = Varsayılan profillere geri dönün ve varsayılan takip ayarlarını geri yükleyin.
+settings-utils-advanced-reset-server-label = Takibi sıfırla
+settings-utils-advanced-reset-all = Tüm ayarları sıfırla
+settings-utils-advanced-reset-all-description = Arayüz için varsayılan ayarları geri yükleyin ve varsayılan takip ayarlarıyla birlikte varsayılan profillere geri dönün.
+settings-utils-advanced-reset-all-label = Tümünü sıfırla
+settings-utils-advanced-reset_warning = <b>Uyarı:</b> Bu işlem { $type ->
+    [gui] arayüz
+    [server] takip
+    *[all] tüm
+    } ayarlarınızı varsayılanlara sıfırlayacaktır.{ $type ->
+    [gui] {""}
+    *[other] {" "}Varsayılan ayarlara ve kullanıcı profillerine geri döndürüleceksiniz.
+    }
+    Bunu yapmak istediğinizden emin misiniz?
+settings-utils-advanced-reset_warning-reset = Ayarları sıfırla
 settings-utils-advanced-reset_warning-cancel = İptal
+settings-utils-advanced-folders_group = Klasörler
+settings-utils-advanced-open_data-v1 = Yapılandırma klasörü
+settings-utils-advanced-open_data-description-v1 = Yapılandırmayı içeren { -app-name } yapılandırma klasörünü dosya gezgininde açın
+settings-utils-advanced-open_data-label = Klasörü aç
+settings-utils-advanced-open_logs = Günlükler klasörü
+settings-utils-advanced-open_logs-description = Uygulamanın günlüklerini içeren { -app-name } günlükler klasörünü dosya gezgininde açın
+settings-utils-advanced-open_logs-label = Klasörü aç
 
 ## Home Screen
-
+settings-home-list-layout = Takipçi listesi düzeni
+settings-home-list-layout-desc = Ana ekran için olası düzenlerden birini seçin
+settings-home-list-layout-grid = Izgara
+settings-home-list-layout-table = Tablo
+settings-home-table_columns = Tablo sütunları
+settings-home-table_columns-desc = Takipçi tablosunda hangi sütunların gösterileceğini seçin
+settings-home-table_columns-move_up = { $column } sütununu sola taşı
+settings-home-table_columns-move_down = { $column } sütununu sağa taşı
+settings-home-display_group = Görünüm
+settings-home-tracker_display = Takipçi bilgisi
+settings-home-tracker_display-desc = Takipçilerde hangi ek bilgilerin gösterileceğini seçin
+settings-home-tracker_display-battery_runtime_estimate = Tahmini pil süresi
+settings-home-tracker_display-battery_voltage = Pil voltajı
+settings-home-tracker_display-numeric_signal = Sayısal sinyal gücü
 
 ## Tracking Checklist
-
+settings-tracking_checklist-active_steps = Etkin adımlar
+settings-tracking_checklist-active_steps-desc = Takip kontrol listesinde hangi adımların görüneceğini seçin. Bir adımı kapatmak, yalnızca geçerli oturum için geçerli olan Yoksay seçeneğinin aksine, siz yeniden açana kadar adımı gizler.
 
 ## Setup/onboarding menu
-
+onboarding-skip = Kurulumu atla
+onboarding-continue = Devam et
+onboarding-previous_step = Önceki adım
+onboarding-setup_warning = <b>Uyarı:</b> İyi bir takip performansı için ilk kurulum gereklidir,
+    { -app-name } uygulamasını ilk kez kullanıyorsanız bu kurulumu yapmanız gerekir.
+onboarding-setup_warning-skip = Kurulumu atla
+onboarding-setup_warning-cancel = Kuruluma devam et
 
 ## Quiz
-
+onboarding-quiz_continue = Devam et
 onboarding-quiz_back = Arka
+onboarding-quiz-more_sets_modal-title = Tüm takipçilerinizi bağladınız mı?
+onboarding-quiz-more_sets_modal-desc = Farklı modellerden setleriniz varsa bunları da hemen bağlayabiliriz!
+onboarding-quiz-more_sets_modal-confirm = Tüm takipçilerimi bağladım
+onboarding-quiz-more_sets_modal-cancel = Daha fazla takipçi bağlamak istiyorum
+onboarding-quiz-slimeset-title = Ne tür takipçiler bağlıyorsunuz?
+onboarding-quiz-slimeset-description = Birden fazla setiniz varsa kurulumun ilerleyen aşamalarında tekrar sorulacaktır
+onboarding-quiz-slimeset-official-sets = SlimeVR Takipçileri
+onboarding-quiz-slimeset-thirdparty-sets = Üçüncü Taraf veya DIY Takipçiler
+onboarding-quiz-slimeset-answer-regular = SlimeVR V1.0 ve V1.2
+onboarding-quiz-slimeset-answer-butterfly = Butterfly
+onboarding-quiz-slimeset-answer-wifi = Wi-Fi tabanlı takipçi
+onboarding-quiz-slimeset-answer-dongle = Alıcı (dongle) tabanlı takipçi
+onboarding-quiz-usage-title = Takipçilerinizi ne amaçla kullanıyorsunuz?
+onboarding-quiz-usage-description = { -app-name } uygulamasını birden fazla amaçla kullanmayı planlıyorsanız ilgili ayarları daha sonra değiştirebilirsiniz.
+onboarding-quiz-usage-answer-VRC = VR Oyunları (ör. VRChat)
+onboarding-quiz-usage-answer-mocap_vtubing = Hareket Yakalama (Mocap) ve VTubing
+onboarding-quiz-runtime-title = Oyunları SteamVR üzerinden mi yoksa doğrudan başlığın kendisinde mi (bağımsız) çalıştırıyorsunuz?
+onboarding-quiz-runtime-answer-steamvr = SteamVR
+onboarding-quiz-runtime-answer-standalone = Bağımsız (Standalone)
+onboarding-quiz-mocap_preferences-title = Hareket Yakalama (Mocap) Tercihleri
+onboarding-quiz-mocap_preferences-desc = { -app-name } uygulamasını hareket yakalama veya VTubing için nasıl kullanmayı planladığınızı belirtin
+onboarding-quiz-mocap_preferences-playspace-title = Oyun alanınız nasıl?
+onboarding-quiz-mocap_preferences-playspace-desc = Ayakta seçilirse { -app-name }, sizi tek bir noktaya sabitlemek yerine yürüme hareketlerini de takip etmeye çalışır.
+onboarding-quiz-mocap_preferences-playspace-sitting = Oturarak
+onboarding-quiz-mocap_preferences-playspace-standing = Ayakta
+onboarding-quiz-mocap_preferences-vrm_model-title = Bir VRM modeliniz var mı? (İsteğe bağlı)
+onboarding-quiz-mocap_preferences-vrm_model-desc = Bir VRM modeli yüklemek, takip kalitesini ve VMC kullanan uygulamalarla uyumluluğu artırır.
+onboarding-quiz-mocap_preferences-head_tracker-title = Başınızda bir takipçi veya VR başlığı takılı mı?
+onboarding-quiz-mocap_preferences-head_tracker-yes = Evet
+onboarding-quiz-mocap_preferences-head_tracker-no = Hayır
+onboarding-quiz-mocap_preferences-head_tracker_location-title = Baş takipçiniz nerede konumlandırılmış?
+onboarding-quiz-mocap_preferences-head_tracker_location-forehead = Alın
+onboarding-quiz-mocap_preferences-head_tracker_location-face = Yüz
 
 ## Wi-Fi setup
+onboarding-wifi_creds-back-v2 = Geri dön
+onboarding-wifi_creds-v2 = Wi-Fi kullanan takipçiler
 
+# This cares about multilines
+onboarding-wifi_creds-description-v2 = Çoğu takipçi (SlimeVR 1.0, 1.1 ve 1.2 takipçileri gibi) sunucuya bağlanmak için Wi-Fi kullanır.
+    Cihazınızın şu anda bağlı olduğu Wi-Fi ağının bilgilerini girin.
+onboarding-wifi_creds-continue = Wi-Fi ile devam et
 onboarding-wifi_creds-submit = Gönder!
+onboarding-wifi_creds-retry = Tekrar dene
+onboarding-wifi_creds-ssid-label = Wi-Fi adı
+onboarding-wifi_creds-ssid =
+    .placeholder = Wi-Fi adını girin
+onboarding-wifi_creds-ssid-required = Wi-Fi adı gereklidir
+onboarding-wifi_creds-ssid-scan =
+    .placeholder = Wi-Fi ağı seçin
+onboarding-wifi_creds-network_band_tip = Takipçiler yalnızca 2.4GHz Wi-Fi ağlarını kullanabilir. Ağınız listede görünmüyorsa yönlendiricinizde (router) 2.4GHz bandının etkin olduğundan emin olun.
+onboarding-wifi_creds-scan_idle = Yakındaki Wi-Fi ağlarını taramak için USB üzerinden bir takipçi bağlayın.
+onboarding-wifi_creds-scanning = Wi-Fi ağları taranıyor...
+onboarding-wifi_creds-scan_unsupported = Wi-Fi tarama bu takipçinin donanım yazılımında henüz desteklenmiyor. Ağ adınızı manuel olarak girin.
+onboarding-wifi_creds-scan_failed = Takipçide Wi-Fi taraması başarısız oldu.
+onboarding-wifi_creds-scan_error_no_device = Wi-Fi ağlarını taramak için USB üzerinden bağlı bir takipçi bulunamadı.
+onboarding-wifi_creds-scan_error_no_logs = Wi-Fi taraması sırasında takipçiden seri port günlükleri okunamadı.
+onboarding-wifi_creds-rescan = Yeniden tara
+onboarding-wifi_creds-enter_manually = Ağınızı göremiyor musunuz? Manuel olarak girin
+onboarding-wifi_creds-use_scanned = Bunun yerine taranan ağlardan seçin
+onboarding-wifi_creds-password =
+    .label = Şifre
+    .placeholder = Wi-Fi şifrenizi girin
+onboarding-wifi_creds-dongle-title = Alıcı (dongle) kullanan takipçiler
+onboarding-wifi_creds-dongle-description = Takipçileriniz bir alıcı (dongle) ile geldiyse bunu cihazınıza takın; kullanıma hazır olacaksınız!
+onboarding-wifi_creds-dongle-wip = Bu bölüm henüz geliştirme aşamasındadır. Alıcı (dongle) üzerinden bağlanan takipçileri yönetmek için yakında özel bir sayfa eklenecektir.
+onboarding-wifi_creds-dongle-continue = Alıcı (dongle) ile devam et
 
 ## Install info
-
+install-info_udev-rules_modal_title = Donanım udev erişim kuralları bulunamadı
+install-info_udev-rules_warning = Seri konsol erişimi ve alıcı (dongle) bağlantısı için udev üzerinden erişim kuralları gereklidir. udev kurallarını eklemek için aşağıdaki komutu terminalinize yapıştırın.
 install-info_udev-rules_modal_button = Kapat
+install-info_udev-rules_modal-dont-show-again_checkbox = Bir daha gösterme
 
 ## Setup start
-
+onboarding-home = { -app-name } uygulamasına hoş geldiniz
+onboarding-home-start = Kuruluma başlayalım!
 
 ## Tracker connection setup
-
+onboarding-connect_tracker-title = Takipçilerinizi bağlayalım
+onboarding-connect_tracker-description = Aşağıya Wi-Fi ağ bilgilerinizi girip bir kez gönderin. Şimdi veya daha sonra USB üzerinden bağlayacağınız her takipçi bu bilgileri otomatik olarak kullanacaktır.
+onboarding-connect_tracker-learn_more = Daha fazla bilgi
+onboarding-connect_tracker-issue-serial = Bağlanmakta sorun yaşıyorum!
+onboarding-connect_tracker-usb = USB Takipçi
+onboarding-connect_tracker-tracker_mac_name = Wi-Fi Takipçi ({ $suffix })
+onboarding-connect_tracker-tracker_port_name = USB Takipçi ({ $port })
+onboarding-connect_tracker-network_profile-ignore = Güvenlik duvarımı yapılandırdım ve ne yaptığımı biliyorum
+onboarding-connect_tracker-waiting_first_title = İlk takipçiniz bekleniyor
+onboarding-connect_tracker-waiting_first_desc = Başlamak için USB üzerinden bir tane takın.
+onboarding-connect_tracker-scan_results_title = Ağı seçin ve şifreyi girin
+onboarding-connect_tracker-scan_results_desc = Takipçilerinizi bağlamak için sol tarafa Wi-Fi bilgilerinizi girin.
+onboarding-connect_tracker-all_caught_up = Her şey tamam. İstediğiniz zaman yenilerini takabilirsiniz
+onboarding-connect_tracker-shake_tip = Hangisinin hangi takipçi olduğundan emin değil misiniz? Listede yanıp söndüğünü görmek için bir takipçiyi sallayın.
 onboarding-connect_tracker-close = Kapat
+onboarding-connect_tracker-connection_status-serial_init = Seri cihaza bağlanılıyor
+onboarding-connect_tracker-connection_status-obtaining_mac_address = Takipçinin MAC adresi alınıyor
+onboarding-connect_tracker-connection_status-provisioning = Wi-Fi bilgileri gönderiliyor
+onboarding-connect_tracker-connection_status-connecting = Wi-Fi ağına bağlanılmaya çalışılıyor
+onboarding-connect_tracker-connection_status-looking_for_server = Sunucu aranıyor
+onboarding-connect_tracker-connection_status-connection_error = Wi-Fi ağına bağlanılamıyor
+onboarding-connect_tracker-connection_status-could_not_find_server = Sunucu bulunamadı
+onboarding-connect_tracker-connection_status-done = Sunucuya Bağlandı
+onboarding-connect_tracker-connection_status-no_serial_log = Takipçiden günlükler alınamadı
+onboarding-connect_tracker-connection_status-no_serial_device_found = USB üzerinden takipçi bulunamadı
+onboarding-connect_tracker-connection_error-desc = Wi-Fi adını (SSID) ve şifrenizi doğru girdiğinizden ve 2.4GHz ağınızın etkin olduğundan emin olun.
+onboarding-connect_tracker-could_not_find_server-desc = Takipçi Wi-Fi ağına bağlandı ancak yerel ağınızda { -app-name } sunucusunu bulamadı. Güvenlik duvarı ayarlarınızı kontrol edin.
+onboarding-connect_serial-error-modal-no_serial_log = Takipçi açık mı?
+onboarding-connect_serial-error-modal-no_serial_log-desc = Takipçinin açık olduğundan ve bilgisayarınıza bağlı olduğundan emin olun.
+
+# $amount (Number) - Amount of trackers connected (this is a number, but you can use CLDR plural rules for your language)
+# More info on https://www.unicode.org/cldr/cldr-aux/charts/22/supplemental/language_plural_rules.html
+# English in this case only has 2 plural rules, which are "one" and "other",
+# we use 0 in an explicit way because there is no plural rule in english for 0, so we directly say
+# if $amount is 0 then we say "No trackers connected"
+onboarding-connect_tracker-connected_trackers =
+    { $amount ->
+    [0] Bağlı takipçi yok
+    [one] 1 takipçi bağlandı
+    *[other] { $amount } takipçi bağlandı
+    }
+onboarding-connect_tracker-setting_up = Kuruluyor ({ $amount })
+onboarding-connect_tracker-next = Tüm takipçilerimi bağladım
 
 ## Tracker assignment setup
+onboarding-assign_trackers-title = Takipçileri ata
+onboarding-assign_trackers-description = Hangi takipçinin nereye takılacağını seçelim. Bir takipçi yerleştirmek istediğiniz konuma tıklayın.
+onboarding-assign_trackers-reset_assignments = Tüm atamaları sıfırla
 
+# Look at translation of onboarding-connect_tracker-connected_trackers on how to use plurals
+# $assigned (Number) - Trackers that have been assigned a body part
+# $trackers (Number) - Trackers connected to the server
+onboarding-assign_trackers-assigned =
+    { $trackers ->
+    [one] { $assigned } / 1 takipçi atandı
+    *[other] { $assigned } / { $trackers } takipçi atandı
+    }
+onboarding-assign_trackers-all_assigned-title = Tüm takipçiler atandı!
+onboarding-assign_trackers-all_assigned-description = Bir sonraki adıma geçmeye hazırsınız
+onboarding-assign_trackers-no_trackers-title = Bağlı takipçi yok
+onboarding-assign_trackers-no_trackers-description = Bir vücut bölgesine atamaya başlamak için bir takipçi bağlayın
+onboarding-assign_trackers-no_trackers-connect = Takipçileri bağla
+onboarding-assign_trackers-show_all = Tüm vücut bölgelerini göster
+onboarding-assign_trackers-show_all-short = Tüm bölgeleri göster
+onboarding-assign_trackers-tap_modal-title = Atamak için dokunun
+onboarding-assign_trackers-tap_modal-description = Atamak istediğiniz takipçiye iki kez hafifçe vurun veya düğmesine bir kez basın. Alternatif olarak listeden bir takipçiyi sürükleyip bırakabilirsiniz.
 onboarding-assign_trackers-tap_modal-cancel = İptal
+onboarding-assign_trackers-mobile-idle_title =
+    { $remaining ->
+    [one] Atanacak 1 takipçi kaldı
+    *[other] Atanacak { $remaining } takipçi kaldı
+    }
+onboarding-assign_trackers-mobile-idle_hint = Vücut üzerindeki bir noktaya dokunun veya aşağıdaki listeyi açın
+onboarding-assign_trackers-mobile-idle_hint-open = Bir takipçi seçin, ardından vücut üzerindeki yerine dokunun
+onboarding-assign_trackers-mobile-choose_tracker = { $part } için bir takipçi seçin
+onboarding-assign_trackers-mobile-choose_tracker-hint = Veya vücudunuzdaki takipçiye iki kez hafifçe vurun
+onboarding-assign_trackers-mobile-choose_tracker-current = Şu anda: { $tracker }
+onboarding-assign_trackers-mobile-choose_spot = { $tracker } için bir yer seçin
+onboarding-assign_trackers-mobile-choose_spot-hint = Yukarıdaki vücut üzerindeki bir noktaya dokunun
+onboarding-assign_trackers-mobile-unassign = { $part } atamasını kaldır
+onboarding-assign_trackers-tab-body = Vücut
+onboarding-assign_trackers-tab-fingers = Parmaklar
+onboarding-assign_trackers-tab-toes = Ayak Parmakları
 onboarding-assign_trackers-side-right = Sağ
 onboarding-assign_trackers-side-left = Sol
 
-## Tracker assignment warnings
+# Accessible name for the left/right pill radiogroup in the assignment panel header
+onboarding-assign_trackers-side = Vücut tarafı
 
+# Accessible name for the mirror-view pill toggle in the assignment panel header
+onboarding-assign_trackers-mirror = Ayna görünümü
+onboarding-assign_trackers-finger-thumb = Başparmak
+onboarding-assign_trackers-finger-index = İşaret parmağı
+onboarding-assign_trackers-finger-middle = Orta parmak
+onboarding-assign_trackers-finger-ring = Yüzük parmağı
+onboarding-assign_trackers-finger-little = Serçe parmak
+onboarding-assign_trackers-toes-middle = Orta ayak parmakları
+onboarding-assign_trackers-toe-big = Ayak başparmağı
+onboarding-assign_trackers-toe-index = İkinci ayak parmağı
+onboarding-assign_trackers-toe-middle = Orta ayak parmağı
+onboarding-assign_trackers-toe-ring = Dördüncü ayak parmağı
+onboarding-assign_trackers-toe-little = Küçük ayak parmağı
+onboarding-assign_trackers-joint-distal = Distal
+onboarding-assign_trackers-joint-intermediate = Medial
+onboarding-assign_trackers-joint-proximal = Proksimal
+onboarding-assign_trackers-joint-metacarpal = Metakarpal
+
+## Tracker assignment warnings
+# Note for devs, number is used for representing boolean states per bit.
+# $unassigned (Number) - Bits are based on BodyAssignment.ASSIGNMENT_RULES order
+# $part (String) - the body part a tracker is assigned to
+# $missing (String) - the body parts it still needs, already formatted as a list
+onboarding-assign_trackers-warning = { $part } atandı ancak { $missing } atamasının da yapılması gerekiyor!
+
+# $parts (String) - the body parts still missing a tracker, formatted as a list
+# $count (Number) - how many of them there are
+onboarding-assign_trackers-warning-required =
+    { $count ->
+    [one] { $parts } için hâlâ bir takipçi gerekiyor
+    *[other] { $parts } için hâlâ takipçiler gerekiyor
+    }
 
 ## Tracker mounting method choose
+onboarding-choose_mounting = Hangi takma yönü kalibrasyon yöntemi kullanılsın?
 
+# Multiline text
+onboarding-choose_mounting-description = Takma yönü, takipçilerin vücudunuza yerleştirilme açısını düzeltir.
 
 ## Mounting method
+mounting_method_modal-title = Takipçilerinizi nasıl kalibre etmek istersiniz?
+mounting_method_modal-description = Takma yönü, takipçilerin vücudunuza yerleştirilme açısını düzeltir. Bunu daha sonra ayarlardan değiştirebilirsiniz.
 
+# Italicized text
+mounting_method-recommended = Önerilen
+mounting_method-select = Seç
+mounting_method-step = Adım ile takma yönü
+mounting_method-step-description = Takipçilerinizi kalibre etmek için bir adım öne çıkın.
+mounting_method-step-needs_positional_head = Konum takibi yapabilen bir başlık veya takipçi gerektirir.
+mounting_method-pose = Poz ile takma yönü
+mounting_method-pose-description = Takipçilerinizi kalibre etmek için kayak pozisyonunda bekleyin.
+mounting_method-manual = Manuel takma yönü
+mounting_method-manual-description = Her takipçi için takma yönünü manuel olarak seçin.
 
 ## Tracker step mounting setup
-
+onboarding-step_mounting-title = Adım ile Takma Yönü Kalibrasyonu
+onboarding-step_mounting-description = Takipçilerinizin düzgün çalışabilmesi için, fiziksel yerleşimleriyle hizalanacak şekilde her birine bir takma yönü atamamız gerekir.
+onboarding-step_mounting-step-title = Adım ile Takma Yönü Kalibrasyonu
+onboarding-step_mounting-step-0 = 1. "Takma Yönü Kalibrasyonu" düğmesine basın.
+onboarding-step_mounting-step-1 = 2. Bir adım öne çıkın, ardından durun ve kalibrasyon tamamlanana kadar sabit bekleyin.
 
 ## Step mounting calibration
+step_mounting-title = Adım ile Takma Yönü Kalibrasyonu
 
+# $status (String) - StepMountingStatus enum member name
+step_mounting-instructions-WAITING_FOR_MOVEMENT = Bir adım öne çıkın, ardından sabit durun.
+step_mounting-instructions-RECORDING = Durduktan sonra kıpırdamayın, kayıt devam ediyor.
+step_mounting-instructions-NEED_MORE_MOVEMENT = Güven düzeyi düşük — bir adım daha atın veya başlangıç noktanıza geri dönün, ardından sabit durun.
+step_mounting-instructions-PROCESSING = Lütfen bekleyin, takma yönü sapması hesaplanıyor...
+step_mounting-status-WAITING_FOR_MOVEMENT = Hareket bekleniyor...
+step_mounting-status-RECORDING = Adımınız kaydediliyor...
+step_mounting-status-NEED_MORE_MOVEMENT = Bir adım daha atın veya geri adım atın...
+step_mounting-status-PROCESSING = İşleniyor...
+step_mounting-status-DONE = Tamamlandı!
+step_mounting-status-ERROR_NO_DATA = Herhangi bir hareket algılanamadı. Tekrar deneyin.
+step_mounting-status-ERROR_THRESHOLD_EXCEEDED = Takipçi ivme verisi geçersiz. Tekrar deneyin.
+step_mounting-status-ERROR_TIMEOUT = Hareket beklenirken zaman aşımına uğradı. Tekrar deneyin.
+step_mounting-cancel = İptal
+step_mounting-close = Kapat
+step_mounting-next = Sonraki adım
+step_mounting-retry = Tekrar dene
+settings-general-step_mounting_algorithm = Adım montaj algoritması
+settings-general-step_mounting_algorithm-description = Adım montajının adımınızdan takipçi yönünü nasıl tahmin edeceğini seçin.
+settings-general-step_mounting_algorithm-enhanced = Geliştirilmiş (Hız + Uyarlanabilir)
+settings-general-step_mounting_algorithm-enhanced-description = 600 ms ön arabellek ve hız alanı hizalaması kullanır; güven düzeyi düşükse bir adım daha atmanızı veya geri adım atmanızı ister.
+settings-general-step_mounting_algorithm-classic = Klasik
+settings-general-step_mounting_algorithm-classic-description = SlimeVR ile uyumludur: ivmeyi en az 3 saniyelik pencerede iki kez entegre eder ve uç nokta yer değiştirmesini karşılaştırır.
+settings-general-fk_settings-constraint_mode = Eklem kısıtlama profili
+settings-general-fk_settings-constraint_mode-description = A/B karşılaştırması için ayrıştırılmış anatomik sınırlar ile SlimeVR kısıtlama konileri arasında seçim yapın.
+settings-general-fk_settings-constraint_mode-anatomical = Geliştirilmiş (Anatomik)
+settings-general-fk_settings-constraint_mode-anatomical-description = Ayak bileği sapmasını (±25°) inversiyon/eversiyondan ayırır, diz dönmesini bükülmeye bağlar, dirseğin yana bükülmesini ön kol dönüşünden ayırır ve IK sonrasında ayakları yeniden kısıtlar.
+settings-general-fk_settings-constraint_mode-classic = Klasik
+settings-general-fk_settings-constraint_mode-classic-description = SlimeVR kısıtlama konileriyle uyumludur (55° ayak bileği konisi, 65° diz konisi, IK sonrası ayak bileği yeniden kısıtlaması yok).
 
 ## Tracker manual mounting setup
-
+onboarding-manual_mounting = Elle Montaj
+onboarding-manual_mounting-description = Her takipçiye tıklayın ve hangi yönde takıldığını seçin
+onboarding-manual_mounting-next = Sonraki adım
+onboarding-manual_mounting-automatic-title = Otomatik montajlı
+onboarding-manual_mounting-automatic-description = Bunlar bir montaj kalibrasyonu tarafından ayarlandı. Yönünü elle ayarlamak için birini seçin.
+onboarding-manual_mounting-assign_link-title = Takipçi eksik mi?
+onboarding-manual_mounting-assign_link-description = Burada yalnızca bir vücut bölümüne atanmış takipçiler görünür
 
 ## Tracker automatic mounting setup
-
+onboarding-automatic_mounting-title = Montaj Kalibrasyonu
+onboarding-automatic_mounting-description = Takipçilerinizin çalışması için, fiziksel takipçi yerleşiminizle hizalamak üzere takipçilerinize bir montaj yönü atamamız gerekir.
+onboarding-automatic_mounting-manual_mounting = Elle montaj
+onboarding-automatic_mounting-next = Sonraki adım
+onboarding-automatic_mounting-prev_step = Önceki adım
+onboarding-automatic_mounting-done-title = Montaj yönleri kalibre edildi.
+onboarding-automatic_mounting-done-description = Montaj kalibrasyonunuz tamamlandı!
+onboarding-automatic_mounting-done-restart = Tekrar dene
+onboarding-automatic_mounting-mounting_reset-title = Montaj Kalibrasyonu
+onboarding-automatic_mounting-mounting_reset-step-0 = 1. Bacaklarınız bükülü ve üst gövdeniz öne eğik şekilde{ $feet ->
+    [tiptoe] , parmak uçlarınızda durarak
+    *[flat] { "" }
+    } "kayak" pozisyonunda çömelin. { $arms ->
+    [forward] Kollarınızı doğrudan önünüze doğru uzatın.
+    [tpose_up] Kollarınızı 90 derece açıyla yanlara doğru uzatın.
+    [tpose_down] Kollarınızı yanlarınızda serbest bırakın.
+    *[back] Kollarınızı bükülü tutun.
+    }
+onboarding-automatic_mounting-mounting_reset-step-1 = 2. "Montaj kalibrasyonu" düğmesine basın ve takipçilerin montaj yönleri sıfırlanmadan önce 3 saniye bekleyin.
+onboarding-automatic_mounting-mounting_reset-feet-step-0 = 1. Her iki ayağınız da ileri bakacak şekilde parmak uçlarınızda durun. Alternatif olarak bunu bir sandalyede oturarak da yapabilirsiniz.
+onboarding-automatic_mounting-mounting_reset-feet-step-1 = 2. "Ayak kalibrasyonu" düğmesine basın ve takipçilerin montaj yönleri sıfırlanmadan önce 3 saniye bekleyin.
+onboarding-automatic_mounting-preparation-title = Hazırlık
+onboarding-automatic_mounting-preparation-v2-step-0 = 1. "Tam Sıfırlama" düğmesine basın.
+onboarding-automatic_mounting-preparation-v2-step-1 = 2. Kollarınız yanlarınızda olacak şekilde dik durun. İleri baktığınızdan emin olun.
+onboarding-automatic_mounting-preparation-v2-step-2 = 3. 3 saniyelik zamanlayıcı bitene kadar bu pozisyonu koruyun.
+onboarding-automatic_mounting-preparation-v2-done = Görünüşe göre yakın zamanda zaten tam sıfırlama yapmışsınız!
+onboarding-automatic_mounting-preparation-example-front = Bacaklarınız paralel, kollarınız yanlarınızda olacak şekilde dik durun ve ileri bakın.
+onboarding-automatic_mounting-preparation-example-side = Yandan bakıldığında dik durun ve eğilmeyin.
+onboarding-automatic_mounting-preparation-example-wrong = Bacaklarınızı veya kollarınızı açmayın.
+onboarding-automatic_mounting-return-home = Bitti
 
 ## Tracker manual proportions setup
-
+onboarding-manual_proportions-back-scaled = Ölçekli Oranlara geri dön
+onboarding-manual_proportions-fine_tuning_button = Oranlara otomatik ince ayar yap
+onboarding-manual_proportions-fine_tuning_button-disabled-tooltip = Otomatik ince ayarı kullanmak için lütfen bir VR başlığı bağlayın
+onboarding-manual_proportions-export = Oranları dışa aktar
+onboarding-manual_proportions-import = Oranları içe aktar
+onboarding-manual_proportions-normal_increment = Normal artış
+onboarding-manual_proportions-precise_increment = Hassas artış
+onboarding-manual_proportions-grouped_proportions = Gruplanmış oranlar
+onboarding-manual_proportions-all_proportions = Tüm oranlar
+onboarding-manual_proportions-estimated_height = Tahmini kullanıcı boyu
 
 ## Tracker automatic proportions setup
+onboarding-automatic_proportions-back = Elle Oranlara geri dön
+onboarding-automatic_proportions-title = Vücudunuzu ölçün
+onboarding-automatic_proportions-description = Takipçilerinizin çalışması için kemiklerinizin uzunluğunu bilmemiz gerekir. Bu kısa kalibrasyon bunu sizin için ölçecektir.
+onboarding-automatic_proportions-prev_step = Önceki adım
+onboarding-automatic_proportions-put_trackers_on-title = Takipçilerinizi takın
+onboarding-automatic_proportions-put_trackers_on-description = Oranlarınızı kalibre etmek için az önce atadığınız takipçileri kullanacağız. Tüm takipçilerinizi takın; hangisinin hangisi olduğunu sağdaki şekilde görebilirsiniz.
+onboarding-automatic_proportions-put_trackers_on-next = Tüm takipçilerimi taktım
+onboarding-automatic_proportions-requirements-title = Gereksinimler
 
+# Each line of text is a different list item
+onboarding-automatic_proportions-requirements-descriptionv2 = En azından ayaklarınızı takip etmeye yetecek kadar takipçiniz var (genellikle 5 takipçi).
+    Takipçileriniz ve başlığınız açık ve üzerinize takılı.
+    Takipçileriniz ve başlığınız { -app-name } sunucusuna bağlı ve düzgün çalışıyor (ör. takılma, bağlantı kesilmesi vb. yok).
+    Başlığınız { -app-name } sunucusuna konum verisi bildiriyor (bu genellikle SteamVR'ın çalışıyor olması ve SlimeVR'ın SteamVR sürücüsü kullanılarak { -app-name } uygulamasına bağlı olması anlamına gelir).
+    Takibiniz çalışıyor ve hareketlerinizi doğru şekilde yansıtıyor (ör. tam sıfırlama yaptınız ve tekme atarken, eğilirken, otururken vb. doğru yöne hareket ediyorlar).
+onboarding-automatic_proportions-requirements-next = Gereksinimleri okudum
+onboarding-automatic_proportions-start_recording-title = Hareket etmeye hazırlanın
+onboarding-automatic_proportions-start_recording-description = Şimdi belirli pozları ve hareketleri kaydedeceğiz. Bunlar bir sonraki ekranda gösterilecek. Düğmeye basıldığında başlamaya hazır olun!
+onboarding-automatic_proportions-start_recording-next = Kaydı Başlat
+onboarding-automatic_proportions-recording-title = KAYIT
+onboarding-automatic_proportions-recording-description-p0 = Kayıt sürüyor...
+onboarding-automatic_proportions-recording-description-p1 = Aşağıda gösterilen hareketleri yapın:
+
+# Each line of text is a different list item
+onboarding-automatic_proportions-recording-steps = Dik durarak başınızı dairesel şekilde döndürün.
+    Sırtınızı öne eğip çömelin. Çömelmiş haldeyken önce solunuza, ardından sağınıza bakın.
+    Üst gövdenizi sola (saat yönünün tersine) çevirin, ardından yere doğru uzanın.
+    Üst gövdenizi sağa (saat yönünde) çevirin, ardından yere doğru uzanın.
+    Kalçanızı hulahop çeviriyormuş gibi dairesel hareketlerle döndürün.
+    Kayıtta süre kaldıysa bitene kadar bu adımları tekrarlayabilirsiniz.
+onboarding-automatic_proportions-recording-processing = Sonuç işleniyor
+
+# $time (Number) - Seconds left for the automatic calibration recording to finish (max 20)
+onboarding-automatic_proportions-recording-timer =
+    { $time ->
+    [one] 1 saniye kaldı
+    *[other] { $time } saniye kaldı
+    }
+onboarding-automatic_proportions-verify_results-title = Sonuçları doğrula
+onboarding-automatic_proportions-verify_results-description = Aşağıdaki sonuçları kontrol edin, doğru görünüyorlar mı?
+onboarding-automatic_proportions-verify_results-results = Kayıt sonuçları
+onboarding-automatic_proportions-verify_results-processing = Sonuç işleniyor
+onboarding-automatic_proportions-verify_results-redo = Kaydı tekrarla
+onboarding-automatic_proportions-verify_results-confirm = Doğrular
+onboarding-automatic_proportions-done-title = Vücut ölçüldü ve kaydedildi.
+onboarding-automatic_proportions-done-description = Vücut oranları kalibrasyonunuz tamamlandı!
+onboarding-automatic_proportions-error_modal-v2 = <b>Uyarı:</b> Oranlar tahmin edilirken bir hata oluştu!
+    Bu büyük olasılıkla bir montaj kalibrasyonu sorunudur. Tekrar denemeden önce takibinizin düzgün çalıştığından emin olun.
+    Yardım için lütfen <docs>belgelere göz atın</docs> veya <discord>Discord</discord> sunucumuza katılın ^_^
+onboarding-automatic_proportions-error_modal-confirm = Anlaşıldı!
+onboarding-automatic_proportions-smol_warning = Ayarlanan { $height } boy değeri, kabul edilen en düşük { $minHeight } boy değerinden küçük.
+    <b>Lütfen ölçümleri yeniden yapın ve doğru olduklarından emin olun.</b>
+onboarding-automatic_proportions-smol_warning-cancel = Geri dön
 
 ## User height calibration
-
+onboarding-user_height-title = Boyunuz kaç?
+onboarding-user_height-need_head_tracker = Kalibrasyonu gerçekleştirmek için konum takipli bir VR başlığı ve kontrolcüler gereklidir.
+onboarding-user_height-calculate = Boyumu otomatik hesapla
+onboarding-user_height-error_bounds = Girilen değer çok yüksek veya çok düşük
+onboarding-user_height-error_format = Hatalı giriş biçimi
+onboarding-user_height-next_step = Kaydet ve devam et
+onboarding-user_height-manual-proportions = Elle Oranlar
+onboarding-user_height-calibration-title = Kalibrasyon İlerlemesi
+onboarding-user_height-calibration-RECORDING_FLOOR = Kontrolcünüzün ucuyla zemine dokunun
+onboarding-user_height-calibration-WAITING_FOR_RISE = Tekrar ayağa kalkın
+onboarding-user_height-calibration-WAITING_FOR_FW_LOOK = Tekrar ayağa kalkın ve ileri bakın
+onboarding-user_height-calibration-WAITING_FOR_FW_LOOK-ok = Başınızın düz durduğundan emin olun
+onboarding-user_height-calibration-WAITING_FOR_FW_LOOK-low = Zemine bakmayın
+onboarding-user_height-calibration-WAITING_FOR_FW_LOOK-high = Çok yukarı bakmayın
+onboarding-user_height-calibration-WAITING_FOR_CONTROLLER_PITCH = Kontrolcünün aşağıyı gösterdiğinden emin olun
+onboarding-user_height-calibration-RECORDING_HEIGHT = Tekrar ayağa kalkın ve kıpırdamadan durun!
+onboarding-user_height-calibration-DONE = Başarılı!
+onboarding-user_height-calibration-ERROR_TIMEOUT = Kalibrasyon zaman aşımına uğradı, tekrar deneyin.
+onboarding-user_height-calibration-ERROR_TOO_HIGH = Algılanan kullanıcı boyu çok yüksek, tekrar deneyin.
+onboarding-user_height-calibration-ERROR_TOO_SMALL = Algılanan kullanıcı boyu çok düşük. Kalibrasyonun sonunda dik durduğunuzdan ve ileri baktığınızdan emin olun.
+onboarding-user_height-calibration-error = Kalibrasyon Başarısız
+onboarding-user_height-manual-tip = Boyunuzu ayarlarken farklı pozlar deneyin ve iskeletin vücudunuzla nasıl eşleştiğine bakın.
+onboarding-user_height-reset-warning = <b>Uyarı:</b> Bu işlem, oranlarınızı boyunuza göre yeniden ayarlayacaktır.
+    Bunu yapmak istediğinizden emin misiniz?
 
 ## Home
-
+home-settings = Ana Sayfa Ayarları
 home-settings-close = Kapat
+home-connection_group-wifi = Wi-Fi Takipçileri
+home-connection_group-driver = VR Cihazları
+home-connection_group-vmc = VMC Takipçileri
+home-connection_group-vrc = VRChat OSC Takipçileri
+home-new_trackers-count =
+    { $count ->
+    [one] { $count } yeni takipçi
+    *[other] { $count } yeni takipçi
+    }
+home-new_trackers-pill = { $count } yeni
+home-new_trackers-add = Ekle
+home-new_trackers-add_all = Tümünü ekle
+home-new_trackers-adding = Bağlanıyor…
+home-new_trackers-ignore = { -app-name } yeniden başlatılana kadar yoksay
+home-new_trackers-official_board = SlimeVR Takipçisi
+home-no_trackers-title = Bağlı takipçi yok
+home-no_trackers-description = Başlamak için bir takipçi bağlayın veya mevcut takipçilerinizi açın
+home-no_trackers-connect = Takipçileri bağla
+home-no_trackers-guide = Kurulum kılavuzunu görüntüle
+
+# Accessible names and tooltips for the icon-only buttons in a connection group's toolbox
+tracker-connection-metrics = Canlı telemetri
+tracker-connection-dongle_settings = Alıcı ayarları
+tracker-connection-collapse = Grubu daralt
+tracker-connection-expand = Grubu genişlet
 
 ## Trackers Still On notification
-
+trackers_still_on-modal-title = Takipçiler hâlâ açık
+trackers_still_on-modal-description = Bir veya daha fazla takipçi hâlâ açık.
+    Yine de { -app-name } uygulamasından çıkmak istiyor musunuz?
 trackers_still_on-modal-confirm = { -app-name }'ı kapat
+trackers_still_on-modal-cancel = Bekle...
 
 ## Firmware tool globals
-
+firmware_tool-next_step = Sonraki Adım
+firmware_tool-previous_step = Önceki Adım
+firmware_tool-ok = İyi görünüyor
+firmware_tool-retry = Tekrar dene
+firmware_tool-select_all = Tüm takipçileri seç
 firmware_tool-loading = Sunucuya bağlanılıyor...
 
 ## Firmware tool Steps
-
+firmware_tool = DIY Donanım Yazılımı Aracı
+firmware_tool-description = DIY takipçilerinizi yapılandırmanıza ve donanım yazılımını yazdırmanıza olanak tanır
+firmware_tool-not_available = Tüh, donanım yazılımı aracı şu anda kullanılamıyor. Daha sonra tekrar deneyin!
+firmware_tool-not_compatible = Donanım yazılımı aracı bu sunucu sürümüyle uyumlu değil. Lütfen sunucunuzu güncelleyin!
+firmware_tool-select_source = Yazdırılacak donanım yazılımını seçin
+firmware_tool-select_source-description = Kartınıza yazdırmak istediğiniz donanım yazılımını seçin
+firmware_tool-select_source-error = Kaynaklar yüklenemedi
+firmware_tool-select_source-board_type = Kart Türü
+firmware_tool-select_source-firmware = Donanım Yazılımı Kaynağı
 firmware_tool-select_source-version = Yazılım Sürümü
+firmware_tool-select_source-official = SlimeVR
+firmware_tool-select_source-dev = Geliştirme
+firmware_tool-select_source-latest = En güncel
+firmware_tool-select_source-prerelease = Ön sürüm
+firmware_tool-select_source-not_selected = Kaynak seçilmedi
+firmware_tool-select_source-no_boards = Bu kaynak için kullanılabilir kart yok
+firmware_tool-select_source-no_versions = Bu kaynak için kullanılabilir sürüm yok
+firmware_tool-board_defaults = Kartınızı yapılandırın
+firmware_tool-board_defaults-description = Donanımınıza göre pinleri veya ayarları belirleyin
+firmware_tool-board_defaults-add = Ekle
+
+# Accessible name for the trash icon that removes a component
+firmware_tool-board_defaults-remove = Kaldır
+firmware_tool-board_defaults-reset = Varsayılana Sıfırla
+firmware_tool-board_defaults-error-required = Zorunlu alan
+firmware_tool-board_defaults-error-format = Geçersiz biçim
+firmware_tool-board_defaults-error-format-number = Sayı değil
+firmware_tool-flash_method_step = Yazdırma Yöntemi
+firmware_tool-flash_method_step-description = Lütfen kullanmak istediğiniz yazdırma yöntemini seçin
+firmware_tool-flash_method_step-ota-v2 =
+    .label = Wi-Fi
+    .description = Kablosuz (OTA) yöntemi kullanın. Takipçiniz donanım yazılımını güncellemek için Wi-Fi kullanacaktır. Yalnızca kurulumu yapılmış takipçilerde çalışır.
+firmware_tool-flash_method_step-ota-info = Takipçiye yazılım yazdırmak ve her şeyin doğru çalıştığını doğrulamak için Wi-Fi bilgilerinizi kullanıyoruz.
+    <b>Wi-Fi bilgilerinizi saklamıyoruz!</b>
+firmware_tool-flash_method_step-serial-v2 =
+    .label = USB
+    .description = Takipçinizi güncellemek için bir USB kablosu kullanın.
+firmware_tool-flashbtn_step = Boot düğmesine basın
+firmware_tool-flashbtn_step-description = Sonraki adıma geçmeden önce yapmanız gereken birkaç şey var
+firmware_tool-flashbtn_step-board_SLIMEVR = Takipçiyi kapatın, varsa kasasını çıkarın, USB kablosunu bilgisayarınıza bağlayın ve ardından SlimeVR kart revizyonunuz için uygun adımları izleyin:
+firmware_tool-flashbtn_step-board_SLIMEVR-r11-v2 = Kartın üst yüzünde kenardan ikinci dikdörtgen FLASH pedini mikrodenetleyicinin metal kalkanına kısa devre yaparken takipçiyi açın. Takipçi LED'i kısa bir kez yanıp sönmelidir.
+firmware_tool-flashbtn_step-board_SLIMEVR-r12-v2 = Kartın üst yüzündeki dairesel FLASH pedini mikrodenetleyicinin metal kalkanına kısa devre yaparken takipçiyi açın. Takipçi LED'i kısa bir kez yanıp sönmelidir.
+firmware_tool-flashbtn_step-board_SLIMEVR-r14-v2 = Kartın üst yüzündeki FLASH düğmesine basılı tutarken takipçiyi açın. Takipçi LED'i kısa bir kez yanıp sönmelidir.
+firmware_tool-flashbtn_step-board_OTHER = Bellenimi yazmadan önce büyük olasılıkla takipçiyi önyükleyici (bootloader) moduna almanız gerekecektir.
+    Bu genellikle yazma işlemi başlamadan önce kart üzerindeki boot düğmesine basmak anlamına gelir.
+    Yazma işlemi başlangıçta zaman aşımına uğrarsa, bu büyük olasılıkla takipçinin önyükleyici modunda olmadığı anlamına gelir.
+    Önyükleyici moduna nasıl gireceğinizi öğrenmek için kartınızın bellenim yazma talimatlarına bakın.
+firmware_tool-flash_method_ota-title = Wi-Fi üzerinden yazma
+firmware_tool-flash_method_ota-devices = Algılanan OTA Cihazları:
+firmware_tool-flash_method_ota-no_devices = OTA ile güncellenebilecek kart bulunamadı, doğru kart türünü seçtiğinizden emin olun
+firmware_tool-flash_method_serial-title = USB üzerinden yazma
+firmware_tool-flash_method_serial-wifi = Wi-Fi Kimlik Bilgileri:
+firmware_tool-flash_method_serial-devices-label = Algılanan Seri Cihazlar:
+firmware_tool-flash_method_serial-devices-placeholder = Bir seri cihaz seçin
+firmware_tool-flash_method_serial-unknown_device = { $name } (tanınmayan)
+firmware_tool-flash_method_serial-no_devices = Uyumlu seri cihaz algılanmadı, takipçinin takılı olduğundan emin olun
+firmware_tool-build_step = Derleniyor
+firmware_tool-build_step-description = Bellenim derleniyor, lütfen bekleyin
+firmware_tool-flashing_step = Yazılıyor
+firmware_tool-flashing_step-description = Takipçilerinize bellenim yazılıyor, lütfen ekrandaki talimatları izleyin
+firmware_tool-flashing_step-warning-v2 = Söylenmedikçe yükleme işlemi sırasında takipçiyi çıkarmayın veya kapatmayın; bu, kartınızı kullanılamaz hale getirebilir
+firmware_tool-flashing_step-flash_more = Daha fazla takipçiye yaz
+firmware_tool-flashing_step-exit = Çıkış
 
 ## firmware tool build status
-
+firmware_tool-build-QUEUED = Derleme için bekleniyor...
+firmware_tool-build-CREATING_BUILD_FOLDER = Derleme klasörü oluşturuluyor
+firmware_tool-build-DOWNLOADING_SOURCE = Kaynak kodu indiriliyor
+firmware_tool-build-EXTRACTING_SOURCE = Kaynak kodu çıkarılıyor
+firmware_tool-build-BUILDING = Bellenim derleniyor
+firmware_tool-build-SAVING = Derleme kaydediliyor
+firmware_tool-build-DONE = Derleme Tamamlandı
+firmware_tool-build-ERROR = Bellenim derlenemedi
 
 ## Firmware update status
-
+firmware_update-status-DOWNLOADING = Bellenim indiriliyor
+firmware_update-status-NEED_MANUAL_REBOOT-v2 = Lütfen takipçinizi kapatıp tekrar açın
+firmware_update-status-AUTHENTICATING = MCU ile kimlik doğrulanıyor
+firmware_update-status-UPLOADING = Bellenim yükleniyor
+firmware_update-status-SYNCING_WITH_MCU = MCU ile senkronize ediliyor
+firmware_update-status-REBOOTING = Güncelleme uygulanıyor
+firmware_update-status-PROVISIONING = Wi-Fi kimlik bilgileri ayarlanıyor
+firmware_update-status-DONE = Güncelleme tamamlandı!
+firmware_update-status-ERROR_DEVICE_NOT_FOUND = Cihaz bulunamadı
+firmware_update-status-ERROR_TIMEOUT = Güncelleme işlemi zaman aşımına uğradı
+firmware_update-status-ERROR_DOWNLOAD_FAILED = Bellenim indirilemedi
+firmware_update-status-ERROR_AUTHENTICATION_FAILED = MCU ile kimlik doğrulaması yapılamadı
+firmware_update-status-ERROR_UPLOAD_FAILED = Bellenim yüklenemedi
+firmware_update-status-ERROR_PROVISIONING_FAILED = Wi-Fi kimlik bilgileri ayarlanamadı
+firmware_update-status-ERROR_UNSUPPORTED_METHOD = Güncelleme yöntemi desteklenmiyor
+firmware_update-status-ERROR_UNKNOWN = Bilinmeyen hata
 
 ## Dedicated Firmware Update Page
-
+firmware_update-title = Bellenim güncellemesi
+firmware_update-devices = Kullanılabilir Cihazlar
+firmware_update-devices-description = Lütfen en son SlimeVR bellenim sürümüne güncellemek istediğiniz takipçileri seçin.
+firmware_update-no_devices = Lütfen güncellemek istediğiniz takipçilerin AÇIK olduğundan ve Wi-Fi'a bağlı olduğundan emin olun!
+firmware_update-changelog-title = { $version } sürümüne güncelleniyor
+firmware_update-looking_for_devices = Güncellenecek cihazlar aranıyor...
+firmware_update-retry = Yeniden dene
+firmware_update-update = Seçili Takipçileri Güncelle
+firmware_update-exit = Çıkış
 
 ## Tray Menu
-
+tray_menu-show = Göster
 tray_menu-hide = Gizle
+tray_menu-quit = Çık
 
 ## First exit modal
+tray_or_exit_modal-title = Kapatma düğmesi ne yapmalı?
 
+# Multiline text
+tray_or_exit_modal-description = Kapatma düğmesine tıklandığında sunucudan çıkılacağını mı yoksa sistem tepsisine küçültüleceğini mi seçin.
+
+    Bunu daha sonra arayüz ayarlarından değiştirebilirsiniz!
+tray_or_exit_modal-radio-exit = Kapatınca çık
+tray_or_exit_modal-radio-tray = Sistem tepsisine küçült
+tray_or_exit_modal-submit = Kaydet
 tray_or_exit_modal-cancel = İptal
 
 ## Unknown device modal
 
+# VRChat config warnings
+vrc_config-page-title = VRChat yapılandırma uyarıları
+vrc_config-page-desc = Bu sayfa VRChat ayarlarınızın durumunu ve hangi ayarların { -app-name } ile uyumsuz olduğunu gösterir. { -app-name } ile en iyi kullanıcı deneyimini elde etmek için burada görünen tüm uyarıları düzeltmeniz önemle tavsiye edilir.
+vrc_config-page-help = Ayarları bulamıyor musunuz?
+vrc_config-page-help-desc = Bu konudaki <a>belgelerimize göz atın!</a>
+vrc_config-page-big_menu = Takip ve IK (Büyük Menü)
+vrc_config-page-big_menu-desc = Büyük ayarlar menüsündeki IK ile ilgili ayarlar
+vrc_config-page-wrist_menu = Takip ve IK (Bilek Menüsü)
+vrc_config-page-wrist_menu-desc = Küçük ayarlar menüsündeki (bilek menüsü) IK ile ilgili ayarlar
+vrc_config-on = Açık
+vrc_config-off = Kapalı
+vrc_config-setting_name = VRChat Ayar adı
+vrc_config-recommended_value = Önerilen Değer
+vrc_config-current_value = Mevcut Değer
+vrc_config-mute = Uyarıyı Sessize Al
+vrc_config-mute-btn = Sessize Al
+vrc_config-unmute-btn = Sessizden Çıkar
+vrc_config-legacy_mode = Eski IK Çözümlemesini Kullan
+vrc_config-disable_shoulder_tracking = Omuz Takibini Devre Dışı Bırak
+vrc_config-tracker_model = FBT Takipçi Modeli
+vrc_config-avatar_measurement_type = Avatar Ölçümü
+vrc_config-calibration_visuals = Kalibrasyon Görsellerini Göster
+vrc_config-user_height = Kullanıcının Gerçek Boyu
 vrc_config-tracker_model-UNKNOWN = Bilinmeyen
+vrc_config-tracker_model-AXIS = Eksen
+vrc_config-tracker_model-BOX = Kutu
+vrc_config-tracker_model-SPHERE = Küre
+vrc_config-tracker_model-SYSTEM = Sistem
 vrc_config-avatar_measurement_type-UNKNOWN = Bilinmeyen
+vrc_config-avatar_measurement_type-HEIGHT = Boy
+vrc_config-avatar_measurement_type-ARM_SPAN = Kol Açıklığı
 
 ## Error collection consent modal
-
+error_collection_modal-title = Hata verilerini toplayabilir miyiz?
+error_collection_modal-subtitle = Hataları paylaşmak, sorunları daha hızlı bulmamıza ve düzeltmemize yardımcı olur.
+error_collection_modal-change_later = Bu ayarı daha sonra ayarlar sayfasındaki Davranış bölümünden değiştirebilirsiniz.
+error_collection_modal-confirm = Kabul ediyorum
+error_collection_modal-cancel = İstemiyorum
 
 ## Crash screen
-
+crash_screen-title = Bir şeyler ters gitti
+crash_screen-description = Arayüz çöktü. Yeniden yüklemek genellikle sorunu çözer. Bu sorunu bildirirseniz aşağıdaki hata kimliğini ekleyin.
+crash_screen-event_id = Hata kimliği: { $id }
+crash_screen-copy = Hata kimliğini kopyala
+crash_screen-reload = Yeniden yükle
 
 ## Tracking checklist section
-
+tracking_checklist = Takip Kontrol Listesi
+tracking_checklist-settings = Takip Kontrol Listesi Ayarları
 tracking_checklist-settings-close = Kapat
+
+# Accessible name and tooltip for the icon-only button that collapses/expands the checklist panel
+tracking_checklist-collapse = Kontrol listesini daralt
+tracking_checklist-expand = Kontrol listesini genişlet
+tracking_checklist-status-incomplete = { -app-name } kullanmaya henüz hazır değilsiniz!
+tracking_checklist-status-partial =
+    { $count ->
+    [one] 1 uyarınız var!
+    *[other] { $count } uyarınız var!
+    }
+tracking_checklist-status-complete = { -app-name } kullanmaya hazırsınız!
+tracking_checklist-MOUNTING_METHOD = Bir takma kalibrasyonu yöntemi seçin
+tracking_checklist-MOUNTING_METHOD-desc = Takipçilerinizin vücudunuza takılma şekline göre nasıl kalibre edileceğini seçin.
+tracking_checklist-MOUNTING_METHOD-settings_desc = Henüz bir takma kalibrasyonu yöntemi seçmediğinizde gösterilir.
+tracking_checklist-MOUNTING_CALIBRATION = Takma kalibrasyonu yapın
+tracking_checklist-MOUNTING_CALIBRATION-settings_desc = Takipçileriniz için takma kalibrasyonu gerektiğinde gösterilir.
+tracking_checklist-FEET_MOUNTING_CALIBRATION = Ayak takma kalibrasyonu yapın
+tracking_checklist-FEET_MOUNTING_CALIBRATION-settings_desc = Ayak takipçileriniz için takma kalibrasyonu gerektiğinde gösterilir.
+tracking_checklist-FULL_RESET = Tam sıfırlama yapın
+tracking_checklist-FULL_RESET-desc = Bazı takipçilerin sıfırlanması gerekiyor.
+tracking_checklist-FULL_RESET-settings_desc = Bazı takipçileriniz için tam sıfırlama gerektiğinde gösterilir.
+tracking_checklist-STEAMVR_DISCONNECTED = SteamVR'a bağlanın
+tracking_checklist-STEAMVR_DISCONNECTED-desc = SteamVR çalışmıyor veya başlığınızı henüz SteamVR'a bağlamadınız.
+tracking_checklist-STEAMVR_DISCONNECTED-settings_desc = SteamVR çalışmadığında veya SlimeVR sürücüsü yüklenmediğinde gösterilir.
+tracking_checklist-STEAMVR_DISCONNECTED-driver_blocked-desc = Sürücü, önceki bir SteamVR çökmesi nedeniyle SteamVR tarafından engellendi.
+tracking_checklist-STEAMVR_DISCONNECTED-driver_disabled-desc = Sürücü SteamVR ayarlarında devre dışı bırakılmış.
+tracking_checklist-STEAMVR_DISCONNECTED-driver_not_installed-desc = Sürücü yüklü değil.
+tracking_checklist-STEAMVR_DISCONNECTED-open = SteamVR'ı Başlat
+tracking_checklist-STEAMVR_DISCONNECTED-enable = Sürücüyü etkinleştir
+tracking_checklist-STEAMVR_HANDS_ENABLED = El takipçileri açıldı
+tracking_checklist-STEAMVR_HANDS_ENABLED-desc = SteamVR sanal el takipçilerini etkinleştirdiniz. Bu durum SteamVR ve oyunlarda düğme girişlerinin çalışmamasına neden olur.
+tracking_checklist-STEAMVR_HANDS_ENABLED-settings_desc = Elleriniz gerçek kontrolcülerinizin girişlerinin yerini alacak şekilde SteamVR/Monado'ya yönlendirildiğinde gösterilir.
+tracking_checklist-STEAMVR_HANDS_ENABLED-go = Bunları devre dışı bırak
+tracking_checklist-STANDABLE_INSTALLED = Standable yüklü
+tracking_checklist-STANDABLE_INSTALLED-desc = Standable, { -app-name } ile birlikte kullanıldığında sık sık takip sorunlarına yol açar. Sorun yaşamamak için Standable'ı Steam'den tamamen kaldırmanız gerekir.
+    Standable'ı Steam'de kaldırmadan önce SteamVR'ı kapatmalısınız.
+tracking_checklist-STANDABLE_INSTALLED-settings_desc = Standable yüklü olduğunda gösterilir; çünkü { -app-name } ile sık sık takip sorunlarına neden olur.
+tracking_checklist-TRACKERS_REST_CALIBRATION = Takipçilerinizi kalibre edin
+tracking_checklist-TRACKERS_REST_CALIBRATION-desc = Takipçi kalibrasyonu yapmadınız. Lütfen (sarıyla vurgulanan) takipçilerinizi birkaç saniye boyunca sabit bir yüzeyde hareketsiz bırakın.
+tracking_checklist-TRACKERS_REST_CALIBRATION-settings_desc = Takipçilerinizin kalibrasyon için hâlâ sabit bir yüzeyde bekletilmesi gerektiğinde gösterilir.
+tracking_checklist-TRACKER_ERROR = Hatalı Takipçiler
+tracking_checklist-TRACKER_ERROR-desc = Bazı takipçilerinizde hata var. Lütfen sarıyla vurgulanan takipçileri yeniden başlatın.
+tracking_checklist-TRACKER_ERROR-settings_desc = Bir takipçi hata bildirdiğinde ve yeniden başlatılması gerektiğinde gösterilir.
+tracking_checklist-VRCHAT_SETTINGS = VRChat ayarlarını yapılandırın
+tracking_checklist-VRCHAT_SETTINGS-desc = Yanlış yapılandırılmış VRChat ayarlarınız var! Bu durum takibinizi olumsuz etkileyebilir.
+tracking_checklist-VRCHAT_SETTINGS-settings_desc = VRChat ayarlarınız takibinize zarar verebileceğinde gösterilir.
+tracking_checklist-VRCHAT_SETTINGS-open = VRChat Uyarılarına Git
+tracking_checklist-UNASSIGNED_HMD = VR başlığı Kafa olarak atanmamış
+tracking_checklist-UNASSIGNED_HMD-desc = VR başlığı kafa takipçisi olarak atanmalıdır.
+tracking_checklist-UNASSIGNED_HMD-settings_desc = VR başlığınız kafaya atanmadığında gösterilir.
+tracking_checklist-NETWORK_PROFILE_PUBLIC = Ağ profilinizi değiştirin
+tracking_checklist-NETWORK_PROFILE_PUBLIC-desc =
+    { $count ->
+    [one] Ağ profiliniz şu anda Ortak olarak ayarlı ({ $adapters }).
+    { -app-name } uygulamasının düzgün çalışması için bu önerilmez.
+    <PublicFixLink>Nasıl düzelteceğinizi buradan görün.</PublicFixLink>
+    *[other] Bazı ağ bağdaştırıcılarınız Ortak olarak ayarlı:
+    { $adapters }
+    { -app-name } uygulamasının düzgün çalışması için bu önerilmez.
+    <PublicFixLink>Nasıl düzelteceğinizi buradan görün.</PublicFixLink>
+    }
+tracking_checklist-NETWORK_PROFILE_PUBLIC-open = Denetim Masasını Aç
+tracking_checklist-NETWORK_PROFILE_PUBLIC-settings_desc = Bir ağ bağdaştırıcısı Ortak olarak ayarlandığında (takipçilerin bağlanmasını engelleyebilir) gösterilir.
+tracking_checklist-STAY_ALIGNED_CONFIGURED = Stay Aligned'ı yapılandırın
+tracking_checklist-STAY_ALIGNED_CONFIGURED-desc = Kaymayı azaltmak için Stay Aligned pozlarını kaydedin
+tracking_checklist-STAY_ALIGNED_CONFIGURED-settings_desc = Stay Aligned etkinleştirilmediğinde gösterilir.
+tracking_checklist-STAY_ALIGNED_CONFIGURED-open = Stay Aligned ayarlarını aç
+tracking_checklist-VRCHAT_OSC_TRACKING_DISABLED = VRChat OSC takip verilerini etkinleştirin
+tracking_checklist-VRCHAT_OSC_TRACKING_DISABLED-desc = VRChat bağlı, ancak kafa ve el takip verilerinizi geri göndermiyor. VRChat ayarlarında OSC takip verileri anahtarını açın. <OscTrackingLink>Nasıl etkinleştirileceğini görün.</OscTrackingLink>
+tracking_checklist-VRCHAT_OSC_TRACKING_DISABLED-settings_desc = VRChat bağlı olduğunda ancak kafa ve el takip verilerinizi geri göndermediğinde gösterilir.
+tracking_checklist-VRCHAT_OSC_TRACKING_DISABLED-open = VRChat OSC Ayarlarına Git
+tracking_checklist-ignore = Yoksay
+preview-recenter_mocap = Mocap Modunu Yeniden Ortala
+preview-disable_render = Görselleştirmeyi devre dışı bırak
+preview-disabled_render = Görselleştirme devre dışı
+preview-render_mode = Görselleştirme modunu değiştir
+preview-reset_camera = Kamerayı sıfırla
+toolbar-mounting_calibration = Takma Kalibrasyonu
+toolbar-mounting_calibration-pick_method = Takma yöntemini seçin
+toolbar-mounting_calibration-default = Vücut
+toolbar-mounting_calibration-feet = Ayaklar
+toolbar-mounting_calibration-toes = Ayak Parmakları
+toolbar-mounting_calibration-fingers = Parmaklar
+toolbar-drift_reset = Kayma Sıfırlama
+toolbar-assigned_trackers =
+    { $count ->
+    [one] { $count } atanmış takipçi
+    *[other] { $count } atanmış takipçi
+    }
+toolbar-unassigned_trackers =
+    { $count ->
+    [one] { $count } atanmamış takipçi
+    *[other] { $count } atanmamış takipçi
+    }
+
+## Native app
+titlebar-restore = Pencereyi geri yükle
+navbar-checklist = Kontrol Listesi
+navbar-more = Daha Fazla
+navbar-vr_mode = VR modu
+sidebar-skeleton = 3D iskelet
+sidebar-skeleton-unavailable = İskelet önizlemesi kullanılamıyor
+bvh-save_path = BVH dosya yolu
+home-connection_group-hid = HID takipçileri
+home-connection_group-dongle = Dongle #{ $id }
+home-no_assigned_trackers-title = Atanmış takipçi yok
+home-no_assigned_trackers-description = Bu listede görünmeleri için takipçilerinizi atayın.
+tracker-table-column-signal = Gecikme / Sinyal Gücü
+tracker-connection-rssi_series = { $tracker } · RSSI
+tracker-connection-loss_series = { $tracker } · { tracker-infos-packet_loss }
+tracker-connection-metrics_empty = Yakın zamanlı radyo telemetrisi yok
+tracker-stay_aligned-locked = Stay Aligned kilitlendi
+tracking_checklist-FIRMWARE_UPDATE = Takipçi donanım yazılımını güncelle
+
+## Native settings
+settings-section-select = Ayarlar bölümü
+settings-host-feature_unavailable = { $feature } bu cihazda kullanılamıyor.
+settings-host-service_unavailable = Bu cihaz bir ayar hizmeti sağlamıyor.
+settings-profiles-active = Etkin profil
+settings-profiles-active_badge = Etkin
+settings-profiles-no_active = Etkin profil yok
+settings-interface-behavior-start_on_boot = Oturum açtığımda başlat
+settings-interface-behavior-performance = Performans
+settings-interface-behavior-fast_mode = Hızlı mod
+settings-interface-behavior-fast_mode-description = Canlı arayüzü daha sık yenileyin.
+settings-home-trackers = Takipçileri göster
+settings-home-trackers-assigned = Atanmış takipçiler
+settings-home-trackers-all = Tüm takipçiler
+settings-keybinds-delay_ms = Gecikme (milisaniye)
+settings-keybinds-edit = Düzenle
+settings-keybinds-empty = Kayıtlı kısayol eylemi yok.
+settings-keybinds-record = Kısayol kaydet
+settings-keybinds-unbound = Atanmamış
+settings-tracking-filtering-description = Titremeyi azaltma ile takip gecikmesi arasında denge kurun.
+settings-tracking-position_constraints = Konum ve kısıtlamalar
+settings-trackers-calibration_group = Manyetometre ve kalibrasyon
+settings-trackers-calibration_mode = Kalibrasyon modu
+settings-trackers-drift_compensation = Kayma telafisi
+settings-value-seconds = { $label } (saniye)
+settings-resets-delays = Sıfırlama gecikmeleri
+settings-resets-delays-description = Her sıfırlamadan önce pozisyon almak için tanınan süre.
+settings-resets-tap = Dokunarak sıfırla
+settings-resets-tap-description = Desteklenen takipçilerde sıfırlama hareketlerini etkinleştirin.
+settings-routing-cell-fixed = Sabit
+settings-routing-cell-na = Uygulanamaz
+settings-routing-output-driver_short = Sürücü
+settings-routing-output-vrc_short = VRC
+settings-osc-vrchat-send_head = Kafayı gönder
+settings-osc-vrchat-send_toes = Ayak parmaklarını gönder
+settings-osc-vrchat-use_oscquery = OSCQuery ile keşfet
+settings-osc-vmc-avatar-pick = Avatar seç (.vrm veya .glb)…
+settings-osc-vmc-avatar-clear = Avatarı temizle
+settings-osc-vmc-avatar-none = Yüklü VRM avatarı yok
+vrc_config-badge-matches = Uyumlu
+vrc_config-badge-muted = Yoksayıldı
+vrc_config-badge-review = İncele
+vrc_config-empty = Kontrol edilecek ayar yok.
+settings-serial-auto = Otomatik
+settings-serial-baud = { $baud } baud
+settings-serial-connect_tracker = USB üzerinden bir takipçi bağlayın ve seri bağlantı noktasını seçin.
+settings-serial-connection_failed = Seri bağlantı başarısız oldu
+settings-serial-device_disconnected = Seçili takipçinin bağlantısı kesildi.
+settings-serial-device_info = Cihaz bilgisi
+settings-serial-factory_reset-confirm = { $tracker } fabrika ayarlarına sıfırlansın mı?
+settings-serial-factory_reset-loss = Takipçinin Wi-Fi bilgileri ve kalibrasyonu silinecektir.
+settings-serial-unavailable = Bu cihaz bir seri konsol sağlamıyor.
+settings-serial-waiting_output = Seri çıktı bekleniyor.
+settings-logs-level-all = Tüm seviyeler
+settings-logs-level-trace = İzleme
+settings-logs-matches_empty = Seçili seviyeyle eşleşen günlük kaydı yok.
+settings-logs-unavailable = Bu cihazda günlük akışı kullanılamıyor.
+settings-config-title = Yapılandırma
+settings-config-description = Geçerli yapılandırmayı görüntüleyin veya dosyalarının bulunduğu klasörü açın.
+settings-config-inspect = Ham JSON'ı görüntüle
+settings-config-refresh = Ham JSON'ı yenile
+settings-config-hide = JSON'ı gizle
+
+## Desktop tray, close guard, and Wave 8 UI
+tray-show = { -app-name } uygulamasını göster
+tray-quit = { -app-name } uygulamasından çık
+tray-tooltip = { -app-name } Sunucusu
+exit_warning-title = Takipçiler hâlâ bağlı
+exit_warning-description =
+    { $count ->
+    [one] Şu anda 1 takipçi bağlı. { -app-name } kapatılırsa takip durur.
+    *[other] Şu anda { $count } takipçi bağlı. { -app-name } kapatılırsa takip durur.
+    }
+exit_warning-confirm = Yine de çık
+exit_warning-minimize = Tepsiye küçült
+exit_warning-cancel = İptal
+settings-stay_aligned-unavailable = Kullanılamıyor
+settings-stay_aligned-use_pose = Pozu kullan
+settings-stay_aligned-reset_pose = Pozu sıfırla
+settings-stay_aligned-hide_poses = Dinlenme pozu seçeneklerini gizle
+settings-stay_aligned-loading = Stay Aligned ayarları yükleniyor…
+settings-stay_aligned-settings_unavailable = Stay Aligned ayarları kullanılamıyor.
+settings-stay_aligned-save_error = Stay Aligned ayarları kaydedilemedi.
+settings-stay_aligned-debug-report = Tanılama raporu
+settings-stay_aligned-debug-copied = Kopyalandı
+settings-stay_aligned-debug-copy_requested = Kopyalama istendi
+settings-stay_aligned-debug-copy_failed = Kopyalanamadı. Elle kopyalamak için raporu seçin.
+settings-stay_aligned-debug-no_corrections = Bildirilen takipçi düzeltmesi yok.
+settings-stay_aligned-recorder-get_into_position = Pozisyon alın
+settings-stay_aligned-recorder-cancelled = Poz kaydı iptal edildi.
+settings-stay_aligned-recorder-unavailable = Poz kaydı kullanılamıyor.
+settings-stay_aligned-recorder-already_running = Zaten bir poz kaydı devam ediyor.
+settings-stay_aligned-recorder-start_error = Poz kaydı başlatılamadı.
+settings-stay_aligned-recorder-cancel_error = Poz kaydı iptal edilemedi.
+tracking_checklist-checking = Takip kurulumu kontrol ediliyor…
+tracking_checklist-status-checking = Kontrol ediliyor
+tracking_checklist-status-clear = İşlem gerekmiyor
+tracking_checklist-status-required = Gerekli
+tracking_checklist-status-blocked = Önceki bir adım tarafından engellendi
+tracking_checklist-status-warning = Önerilen
+tracking_checklist-muted_session = Bu oturum için yoksayıldı
+tracking_checklist-muted_permanent = Kalıcı olarak yoksayıldı
+tracking_checklist-mute_session = Bu oturum için yoksay
+tracking_checklist-mute_permanent = Kalıcı olarak yoksay
+tracking_checklist-muted_steps = Yoksayılan adımlar ({ $count })
+tracking_checklist-muted_empty = Yoksayılan adım yok.
+tracking_checklist-permanent_unavailable = Kalıcı yoksaymalar kullanılamıyor. Oturum yoksaymaları oturum sona erene kadar geçerlidir.
+tracking_checklist-error-open_network = Ağ ayarları açılamadı.
+tracking_checklist-error-run_action = Bu eylem çalıştırılamadı.
+tracking_checklist-error-save_mute = Bu kontrol listesi yoksayma ayarı kaydedilemedi.
+vr_mode-unavailable_count = Kullanılamayan: { $count }
+vr_mode-status_summary = Takipçi durum özeti
+onboarding-assign_trackers-update_error = Takipçi atamaları güncellenemedi.
+onboarding-assign_trackers-stale = Takipçi veya etkin profil değişti. Takipçiyi yeniden seçin.
+onboarding-assign_trackers-replace_title = { $part } için atanan takipçi değiştirilsin mi?
+onboarding-assign_trackers-replace_desc = { $tracker } takipçisinin ataması kaldırılacaktır.
+onboarding-assign_trackers-replace_confirm = Takipçiyi değiştir
+onboarding-assign_trackers-changed = Atanan takipçi değişti. Vücut bölümünü yeniden seçin.
+onboarding-assign_trackers-reset_desc = Atanmış tüm takipçilerin ataması kaldırılacaktır.
+onboarding-save_error = Kurulum kaydedilemedi. Tekrar deneyin.
+onboarding-confirm_error = Kurulum onayı açılamadı.
+onboarding-wifi-unavailable = Bu oturumda USB üzerinden Wi-Fi yapılandırması kullanılamıyor.
+onboarding-wifi-generic_error = Takipçi USB üzerinden yapılandırılamadı.
+onboarding-wifi-password_min = En az 8 bayt girin veya açık bir ağ için parolayı boş bırakın.
+calibration-unit-metric = Metrik (cm)
+calibration-unit-imperial = Emperyal (ft, in)
+calibration-height-measure_vr = VR içinde ölç
+calibration-height-measure_instructions = Bir kontrolcüyü aşağı doğru tutun ve ucuyla zemine dokunun. Ardından dik durun, doğrudan karşıya bakın ve sabit kalın.
+calibration-height-measured = Boy ölçüldü ve uygulandı.
+calibration-height-no_progress = Boy kalibrasyonu istendi. Henüz canlı ilerleme bildirilmedi.
+calibration-height-manual = Boyu elle gir
+calibration-height-feet = Feet
+calibration-height-inches = İnç
+calibration-height-cm = Santimetre
+calibration-height-apply = Boyu uygula
+calibration-height-unavailable = Bu oturumda girilen boyu uygulama kullanılamıyor.
+calibration-height-replace_title = Özel vücut oranları değiştirilsin mi?
+calibration-height-replace_desc = Boya göre ölçeklendirme, özel kemik uzunluklarınızı boya dayalı oranlarla değiştirir.
+calibration-height-replace_confirm = Oranları değiştir
+calibration-height-apply_error = Boyunuz uygulanamadı.
+calibration-height-start_error = Boy kalibrasyonu başlatılamadı.
+calibration-height-cancel_error = Boy kalibrasyonu iptal edilemedi.
+calibration-proportions-grouped = Gruplanmış / oranlar
+calibration-proportions-precise = Hassas uzunluklar
+calibration-proportions-apply = Uygula
+calibration-proportions-adjust_ratios = Oranları ayarla: { $group }
+calibration-proportions-ratios_desc = Bir oranı değiştirmek, toplam uzunluğu değiştirmeden bu gruptaki diğer uzunlukları yeniden dağıtır.
+calibration-proportions-reset_title = Vücut oranları sıfırlansın mı?
+calibration-proportions-reset_desc = Özel kemik uzunluklarınız, ayarlanan boyunuz için varsayılan değerlerle değiştirilecektir.
+calibration-proportions-reset_button = Varsayılanlara sıfırla…
+calibration-proportions-import = JSON içe aktar…
+calibration-proportions-export = JSON dışa aktar…
+calibration-proportions-empty = Etkin profil için bildirilmiş vücut ölçüsü yok.
+calibration-proportions-grouped_hint = Bir grubun toplam uzunluğunu veya alt parçalarının nasıl bölündüğünü ayarlayın.
+calibration-proportions-precise_hint = Tek tek ölçüleri santimetre cinsinden girin.
+calibration-proportions-editing_unavailable = Bu oturumda ölçü düzenleme kullanılamıyor.
+calibration-proportions-save_error = Bu ölçü kaydedilemedi.
+calibration-proportions-reset_error = Vücut oranları sıfırlanamadı.
+calibration-proportions-import_error = body-proportions.json içe aktarılamadı.
+calibration-proportions-export_error = body-proportions.json dışa aktarılamadı.
+calibration-autobone-unavailable_desc = 1. Aşama sunucu yeniden yazım uyumluluk katmanı AutoBone kullanılabilirliğini bildirebilir ancak AutoBone'u çalıştırmaz. Poz kaydı ve tam çok aşamalı optimizasyon 2. Aşama için planlanmıştır.
+calibration-autobone-alternative = İskeleti boyunuzu kullanarak ölçeklendirin veya tek tek ölçüleri elle ayarlayın.
+calibration-autobone-scaled = Ölçeklendirilmiş oranlar
+calibration-autobone-readiness-title = Takipçi hazırlık durumu
+calibration-autobone-readiness-ready = Gerekli tüm takipçiler veri aktarıyor ve kayda hazır.
+calibration-autobone-readiness-not_ready = AutoBone için etkin bir VR başlığı veya kafa takipçisi (Sürücü / OSC), bir gövde takipçisi ve her iki üst ve alt bacak takipçisi gerekir. VMC iskeletleri hariç tutulur.
+calibration-autobone-readiness-head_pos = Kafa konumu
+calibration-autobone-readiness-head_rot = Kafa dönüşü
+calibration-autobone-readiness-torso = Gövde takipçisi
+calibration-autobone-readiness-legs = Üst ve alt bacaklar
+calibration-autobone-readiness-paused = AutoBone'u başlatmadan önce takibi devam ettirin.
+calibration-autobone-readiness-busy = Önce boy veya takma kalibrasyonunun bitmesini bekleyin.
+calibration-autobone-preserve_height-label = Mevcut ayakta boyu koru
+calibration-autobone-preserve_height-desc = Varsayılan olarak ayarlanan boyunuzu sabit tutar. Kaydedilen hareket boyu güçlü biçimde kısıtladığında AutoBone'un boyu da tahmin etmesine izin vermek için kapatın.
+calibration-autobone-guide-title = Kayıt adımları (20 saniye)
+calibration-autobone-guide-step_1 = 1. İlk 2 saniye boyunca tam karşıya bakarak sabit durun.
+calibration-autobone-guide-step_2 = 2. En az bir ayağınızı yere sabit basılı tutarak yumuşakça çömelin, eğilin, ağırlığınızı iki yana aktarın ve öne/arkaya eğilin.
+calibration-autobone-guide-step_3 = 3. Son 1,5 saniyede başlangıçtaki nötr duruşa dönün ve sabit kalın (veya hazır olduğunuzda Erken Bitir'e tıklayın).
+calibration-autobone-start = Kaydı Başlat
+calibration-autobone-recording-title = Hareket kaydediliyor
+calibration-autobone-recording-phase-startNeutral = Nötr duruşu koruyun…
+calibration-autobone-recording-phase-moving = Yumuşakça çömelin, salının ve eğilin
+calibration-autobone-recording-phase-endNeutral = Nötr duruşa dönün ve sabit kalın…
+calibration-autobone-recording-timer = { $elapsed } / { $total } sn
+calibration-autobone-recording-frames = { $frames } eşzamanlı kare
+calibration-autobone-recording-coverage = Kafa ΔY { $hmdCm } cm · Diz bükülmesi { $kneeDeg }°
+calibration-autobone-recording-finish_early = Erken Bitir
+calibration-autobone-processing-title = Vücut oranları optimize ediliyor
+calibration-autobone-processing-step = Yineleme { $step } / { $total } · Ayak bileği RMS { $rmsCm } cm
+calibration-autobone-review-title = AutoBone tahminlerini inceleyin
+calibration-autobone-review-subtitle = Profilinize uygulamadan önce tahmin edilen kemik uzunluklarını ve hareket tutarlılığını kontrol edin.
+calibration-autobone-metric-fk_slide-label = Saf FK ayak kayması (bu kayıt)
+calibration-autobone-metric-fk_slide-value = { $beforeCm } cm → { $afterCm } cm
+calibration-autobone-metric-ankle_shift-label = Tahmini ayak bileği kayması (sabit ayak bileği yüksekliği modeli)
+calibration-autobone-metric-ankle_shift-value = { $beforeCm } cm → { $afterCm } cm (p90 { $p90Cm } cm)
+calibration-autobone-metric-samples-label = Kayıt kapsamı
+calibration-autobone-metric-samples-value = { $usable } / { $total } kare · { $bands } omurga bandı
+calibration-autobone-height-updated = Tahmini ayakta boy: { $heightCm } cm (Uygula'ya basıldığında kaydedilir).
+calibration-autobone-height-fallback = Bu kayıt göz yüksekliğini yeterince kısıtlamadığı için ayakta boy değiştirilmeden korundu.
+calibration-autobone-support-dataDriven = Veri odaklı
+calibration-autobone-support-bandCoupled = Bant bağlantılı
+calibration-autobone-support-priorGuided = Önsel güdümlü
+calibration-autobone-support-clamped = Sınırlandırılmış
+calibration-autobone-estimate-delta = { $prevCm } cm → { $nextCm } cm ({ $deltaCm } cm)
+calibration-autobone-apply = Oranları Uygula
+calibration-autobone-redo = Yeniden Kaydet
+calibration-autobone-discard = Vazgeç
+calibration-autobone-applied = AutoBone oranları profilinize uygulandı.
+calibration-autobone-retry = Tekrar Dene
+calibration-autobone-dismiss = Kapat
+calibration-autobone-action_error = Bu AutoBone işlemi tamamlanamadı.
+calibration-autobone-failure-title = AutoBone tamamlanamadı
+calibration-autobone-failure-WorkerUnavailable = AutoBone arka plan çalışanı kullanılamıyor.
+calibration-autobone-failure-MissingTrackers = Kayıt sırasında gerekli kafa, gövde veya bacak takipçilerinin veri aktarımı durdu.
+calibration-autobone-failure-InterruptedByReset = Kayıt, bir iskelet sıfırlaması nedeniyle kesildi.
+calibration-autobone-failure-InterruptedByPause = Takip duraklatıldığı için kayıt kesildi.
+calibration-autobone-failure-InterruptedByConfigChange = Profil ayarları veya takipçi atamaları değiştiği için AutoBone kesildi.
+calibration-autobone-failure-SourceChanged = Kayıt sırasında bir veya daha fazla takipçi kaynağı değişti ya da yeniden bağlandı.
+calibration-autobone-failure-HmdTrackingUnstable = VR başlığı takibi beklenmedik şekilde sıçradı; takip kararlılığını kontrol edip tekrar deneyin.
+calibration-autobone-failure-InsufficientData = Yeterli sayıda eşzamanlı kare yakalanamadı.
+calibration-autobone-failure-InsufficientMovement = Yeterli çömelme, diz bükülmesi veya gövde hareketi algılanamadı.
+calibration-autobone-failure-ContactInconsistent = Nötr duruş kapanışı veya yere basan ayak tutarlılığı denetimi başarısız oldu.
+calibration-autobone-failure-HighResidual = Optimizasyondan sonra kalan ayak kayması çok yüksek.
+calibration-autobone-failure-FkRegression = Optimizasyon bu kayıttaki saf FK ayak kaymasını kötüleştirdiği için reddedildi.
+calibration-autobone-failure-InfeasibleBounds = Kaydedilen geometri fiziksel kemik sınırlarıyla çakıştı.
+calibration-autobone-failure-NumericalFailure = Optimizasyon kararsız sayısal değerlerle karşılaştı.
+calibration-autobone-failure-Cancelled = AutoBone kalibrasyonu iptal edildi.
+calibration-autobone-failure-WorkerFailed = AutoBone arka plan çalışanı beklenmedik şekilde başarısız oldu.
+calibration-mounting-blocker-full_reset = Takma kalibrasyonuna başlamadan önce dik durun, doğrudan karşıya bakın ve tam sıfırlama yapın.
+calibration-mounting-blocker-no_trackers = Takma kalibrasyonu yapmadan önce en az bir etkin takipçi bağlayın ve atayın.
+calibration-mounting-blocker-positional_head = Adımlı takma kalibrasyonu, konum takipli bir başlık veya kafa takipçisi gerektirir.
+calibration-mounting-auto_hint = Geri sayımı başlatın ve bitene kadar pozu koruyun.
+calibration-mounting-step_hint = Başlamadan önce sabit durun ve karşıya bakın. Doğrudan ileri doğru bir adım atın, durun ve takipçi yönelimleriniz hesaplanırken hareketsiz kalın.
+calibration-mounting-step_start = Adımlı takma kalibrasyonunu başlat
+calibration-mounting-step_canceled = Adımlı takma kalibrasyonu iptal edildi.
+calibration-mounting-step_no_progress = Adımlı takma kalibrasyonu istendi. Henüz canlı ilerleme bildirilmedi.
+calibration-mounting-manual-no_orientation = Bildirilen yönelim yok
+calibration-mounting-manual-hint = Bir yön odaklandığında ok tuşlarını kullanın veya özel bir açı girin.
+calibration-mounting-manual-gamepad_hint = Bir yön seçmek için ok tuşlarını veya D-pad'i kullanın. Uygulamak için onaylayın.
+calibration-mounting-manual-custom_yaw = Özel yaw (derece)
+calibration-mounting-manual-apply = Yönelimi uygula
+calibration-mounting-manual-unavailable = Bu oturumda takma yönü değişiklikleri kullanılamıyor.
+calibration-mounting-manual-save_error = Takma yönü kaydedilemedi.
+calibration-mounting-select_error = Takma yöntemi seçilemedi.
+tracker-detail-unavailable = Takipçi artık kullanılamıyor
+tracker-detail-hardware_radio = Donanım ve radyo
+tracker-detail-voltage = Pil voltajı
+tracker-detail-charging = Şarj oluyor
+tracker-detail-rssi = RSSI
+tracker-detail-mcu = MCU
+tracker-detail-enable_mag_first = Önce Takipçi ayarlarından manyetometre kullanımını etkinleştirin.
+tracker-detail-save_offset = Ofseti kaydet
+tracker-detail-forget_unavailable = Wi-Fi cihazlarını unutma özelliği kullanılamıyor.
+tracker-detail-extra_unavailable = Ek takipçi denetimleri kullanılamıyor.
+tracker-detail-info_error = Takipçi bilgileri yüklenemedi.
+tracker-detail-telemetry_error = Takipçi telemetrisi yüklenemedi.
+dongle-detail-unavailable = Dongle artık kullanılamıyor
+dongle-detail-save_name = Adı kaydet
+dongle-detail-rename_unavailable = Bu dongle yeniden adlandırılamıyor.
+dongle-detail-info_error = Dongle bilgileri yüklenemedi.
+dongle-detail-paired_unavailable = Eşleştirilmiş takipçi ayrıntıları kullanılamıyor.
+dongle-detail-telemetry_error = Alıcı telemetrisi yüklenemedi.
+dongle-detail-tracker_details = Takipçi ayrıntıları
+firmware-update-title = Donanım yazılımı güncellemesi
+firmware-update-description = Uyumlu takipçileri Wi-Fi veya USB üzerinden güncelleyin. Güncelleme bitene kadar cihazları açık ve bağlı tutun.
+firmware-update-unavailable = Bu ana makinede donanım yazılımı güncellemeleri kullanılamıyor.
+firmware-update-available = Kullanılabilir güncellemeler
+firmware-update-checking = Bağlı takipçiler için uyumlu sürümler denetleniyor…
+firmware-update-none = Bağlı takipçiler için uyumlu bir güncelleme yok.
+firmware-update-local_file = Yerel donanım yazılımı (.bin) seç…
+firmware-update-local_selected = Seçilen imaj: { $name }
+firmware-update-unknown_version = Bilinmeyen sürüm
+firmware-update-version_change = { $current } → { $available }
+firmware-update-queue_selected = Seçilen güncellemeleri sıraya ekle
+firmware-update-queue_title = Güncelleme sırası
+firmware-update-retry = Yeniden dene
+firmware-transport-ota = ESP OTA (TCP bağlantı noktası { $port })
+firmware-transport-serial = Seri ({ $port })
+firmware-stage-queued = Sırada
+firmware-stage-downloading = Donanım yazılımı indiriliyor
+firmware-stage-connecting = Bağlanıyor
+firmware-stage-authenticating = Kimlik doğrulanıyor
+firmware-stage-waiting-for-bootloader = Önyükleyici bekleniyor
+firmware-stage-uploading = Yükleniyor
+firmware-stage-verifying = Donanım yazılımı doğrulanıyor
+firmware-stage-rebooting = Takipçi yeniden başlatılıyor
+firmware-stage-provisioning = Wi-Fi ayarlanıyor
+firmware-stage-complete = Tamamlandı
+firmware-stage-failed = Başarısız
+firmware-tool-intro = Takipçinizin kartı ve IMU'su için donanım yazılımını derleyin veya seçin, ardından desteklenen bir bağlantı üzerinden yazdırın.
+firmware-tool-unavailable = Bu ana makinede donanım yazılımı derleme ve yazdırma kullanılamıyor.
+firmware-tool-step-configure = Yapılandır
+firmware-tool-step-build = Derle
+firmware-tool-step-target = Cihaz seç
+firmware-tool-step-flash = Yazdır
+firmware-tool-current = (mevcut)
+firmware-tool-board_imu = Kart ve IMU
+firmware-tool-loading_sources = Donanım yazılımı kaynakları yükleniyor…
+firmware-tool-reload_sources = Donanım yazılımı kaynaklarını yeniden yükle
+firmware-tool-no_sources = Kullanılabilir donanım yazılımı kaynağı yok.
+firmware-tool-choose_source = Bir donanım yazılımı kaynağı seçin
+firmware-tool-choose_board = Kartınızı seçin
+firmware-tool-choose_imu = Bir IMU seçin
+firmware-tool-build_button = Donanım yazılımını derle
+firmware-tool-select_local_bin = Yerel .bin imajı seç…
+firmware-tool-back_configure = Yapılandırmaya dön
+firmware-tool-retry_build = Derlemeyi yeniden dene
+firmware-tool-choose_device = Bir cihaz seçin
+firmware-tool-built_image = Derlenen imaj: { $label }
+firmware-tool-no_targets = Uyumlu hedef bulunamadı. Kartınızı USB ile bağlayın veya OTA destekli bir takipçiyi açın.
+firmware-tool-boot_button_hint = Yazdırmadan önce kartın boot düğmesini kullanarak kartı önyükleyici moduna alın.
+firmware-tool-unknown_board_hint = Bu bağlantı noktası üzerinden kart türü algılanamıyor. Bağlı kartın seçilen imajla eşleştiğini doğrulayın.
+firmware-tool-wifi_after_flash = Yazdırdıktan sonra Wi-Fi'yi ayarla
+firmware-tool-wifi_usb_hint = Wi-Fi kimlik bilgileri derleme hizmetine değil, USB üzerinden doğrudan takipçiye gönderilir.
+firmware-tool-keep_powered = Yazdırma sırasında cihazın gücünü ve bağlantısını kesmeyin.
+firmware-tool-change_config = Yapılandırmayı değiştir
+firmware-tool-flash_wifi = Wi-Fi üzerinden yazdır
+firmware-tool-flash_usb = USB üzerinden yazdır
+firmware-tool-retry_flash = Yazdırmayı yeniden dene
+firmware-tool-build_another = Başka bir imaj derle
+
+# Diagnostic charts
+
+charts-history_window = Geçmiş penceresi
+charts-now = Şimdi
+charts-no_samples = Bu pencerede örnek yok
+charts-latest_samples = Son örnekler
+charts-seconds_ago = { $seconds } sn önce
+charts-telemetry_unavailable = Canlı telemetri kullanılamıyor
+charts-telemetry_waiting = Takipçi telemetrisi bekleniyor
+charts-receiver_unavailable = Alıcı telemetrisi kullanılamıyor
+charts-receiver_waiting = Alıcı telemetrisi bekleniyor
+charts-rotation_euler = { $label } (Euler)
+charts-gyro_mag = Jiroskop / manyetometre
+charts-radio_rssi_loss = Radyo RSSI / kayıp
+charts-min_max = Min/Maks
+charts-series_loss = Kayıp
+charts-column_gap = Boşluk
+charts-packet_gaps = Paket boşlukları ve kayıplar
+charts-no_receiver_history = Alıcı geçmişi yok
+charts-no_gaps = Bu pencerede gözlemlenen boşluk yok
+charts-gaps_summary =
+    { $count ->
+    [one] Bu pencerede { $count } boşluk · Kısa çubuklar: geciken · Uzun çubuklar: düşen
+    *[other] Bu pencerede { $count } boşluk · Kısa çubuklar: geciken · Uzun çubuklar: düşen
+    }
+charts-packets_dropped = { $count } paket düştü
+charts-no_confirmed_loss = doğrulanmış paket kaybı yok
+charts-gap_timeline_label = Paket boşluğu zaman çizelgesi. Olayları incelemek için ok tuşlarını kullanın.
+charts-observed_outage = gözlemlenen kesinti
+tracker-detail-assign_error = Takipçi ataması değiştirilemedi.
+tracker-detail-mag_error = Manyetometre kullanımı değiştirilemedi.
+tracker-detail-offset_error = Kemik ofseti kaydedilemedi.
+tracker-detail-forget_error = Wi-Fi takipçisi unutulamadı.
+tracker-detail-mag_unsupported = Bu takipçide manyetometre yok.
+dongle-detail-rename_error = Dongle yeniden adlandırılamadı.
+calibration-mounting-calibrate_error = Takma yönü kalibre edilemedi.
+calibration-mounting-full_reset_error = Tam sıfırlama çalıştırılamadı.
+calibration-mounting-countdown = Takma yönü geri sayımı
+calibration-mounting-stand_upright_hint = Basmadan önce dik durun ve tam karşıya bakın.
+calibration-proportions-autobone = AutoBone
+settings-reset_default = Varsayılana sıfırla
+preview-enable_render = 3B görüntülemeyi etkinleştir
+preview-hidden_click_to_enable = 3B önizlemeyi yeniden etkinleştirmek için tıklayın
+tracker-rotation-raw = Ham dönüş
+tracker-settings-model_preview-hide = Gizle
+tracker-settings-model_preview-show = 3B önizlemeyi göster
+widget-skeleton_visualizer-pause = Duraklat
+widget-skeleton_visualizer-resume = Devam et
+onboarding-assign_trackers-undo = Geri al
+onboarding-assign_trackers-reset_confirm_count = Atanan { $count } takipçinin tümünün ataması kaldırılacak. Bu işlemi hemen ardından geri alabilirsiniz.
+onboarding-assign_trackers-reset_undone = Önceki atamalar geri yüklendi.
+
+# Official Config Import & Serial Console Controls
+official-import-title = SlimeVR'dan İçe Aktar
+official-import-description = Klasik SlimeVR (vrconfig.yml) veya SlimeVR v22 üzerinden vücut oranlarını, takipçi atamalarını, takma yönlerini, Stay Aligned pozlarını ve OSC/VMC çıktılarını aktarın.
+official-import-rescan = Yeniden tara
+official-import-choose_file = Dosya Seç…
+official-import-mode-new_profile = Yeni bir profile içe aktar
+official-import-mode-new_profile_desc = Etkin profilinizin üzerine yazmak yerine içe aktarılan ayrı bir profil oluşturun ve ona geçin.
+official-import-profile_name = Yeni profil adı
+official-import-profile_name_placeholder = içe aktarılan
+official-import-detected_heading = Algılanan SlimeVR Kurulumları
+official-import-detected_scanning = Standart SlimeVR yapılandırma klasörleri taranıyor…
+official-import-detected_empty = Standart konumlarda SlimeVR yapılandırma klasörü algılanmadı. Bir vrconfig.yml veya v22 JSON dosyası seçin ya da aşağıya bir klasör yolu girin.
+official-import-badge-classic = Klasik vrconfig.yml (v{ $version })
+official-import-badge-v22 = SlimeVR v22
+official-import-action = İçe aktar
+official-import-path_placeholder = vrconfig.yml dosyası veya SlimeVR v22 yapılandırma klasörü yolu…
+official-import-import_path = İçe Aktarma Yolu
+official-import-summary-height = Boy { $heightCm } cm ({ $bones } özel kemik)
+official-import-summary-bones_only = { $bones } özel kemik
+official-import-summary-trackers = { $assigned }/{ $total } takipçi atandı
+official-import-result-title = "{ $settingsProfile }" ayarlarına ve "{ $userProfile }" kullanıcısına içe aktarıldı
+official-import-serial-autoscroll = Otomatik kaydır
+official-import-serial-copy = Kopyala
+official-import-serial-copied = Kopyalandı
+official-import-serial-set_wifi = Wi-Fi Ayarla…
+official-import-serial-wifi_title = Takipçi Wi-Fi Yapılandırması
+official-import-serial-wifi_desc = Bağlı ESP takipçisine USB seri bağlantısı üzerinden Wi-Fi ağ kimlik bilgilerini gönderin.
+official-import-serial-wifi_ssid = Ağ Adı (SSID)
+official-import-serial-wifi_password = Parola
+
+# First-close tray choice & desktop preferences
+tray_first_close-title = { -app-name } kapatılsın mı?
+tray_first_close-description = { -app-name } penceresini kapattığınızda ne olacağını seçin. Bunu daha sonra Ayarlar → Davranış → Kapatma davranışı bölümünden değiştirebilirsiniz.
+tray_first_close-minimize = Sistem tepsisine küçült
+tray_first_close-quit = { -app-name } uygulamasından çık
+settings-interface-behavior-close_behavior = Kapatma davranışı
+settings-interface-behavior-close_behavior-description = Ana pencere kapatma düğmesine tıkladığınızda ne olacağını seçin.
+settings-interface-behavior-close_behavior-ask = Her seferinde sor
+settings-interface-behavior-close_behavior-minimize = Sistem tepsisine küçült
+settings-interface-behavior-close_behavior-quit = Doğrudan çık
+settings-sidebar-about = Hakkında
+settings-about-description = Proje ayrıntıları, derleme bilgileri, sorumluluk reddi ve lisanslar.
+settings-about-project = Proje
+settings-about-build_time = Derleme zamanı
+settings-about-git_sha = Derleme commit'i (SHA)
+settings-about-disclaimer-title = Sorumluluk reddi
+settings-about-disclaimer-body = { -app-name }, SlimeVR Server'ın değişikliklerle yeniden yazılmış ve farklı bir adla yayımlanmış sürümüdür. Üçüncü taraflarca geliştirilmiş bir sürümdür; SlimeVR ile bağlantısı yoktur ve SlimeVR tarafından desteklenmez veya onaylanmaz. SlimeVR bu sürümdeki sorunlardan sorumlu değildir; sorunları bu projeye bildirin. İlgili tüm adlar ve ticari markalar kendi sahiplerine aittir.
+settings-interface-behavior-gamepad_navigation = Oyun kumandası ile gezinme
+settings-interface-behavior-gamepad_navigation-description = Bağlı oyun kumandalarının { -app-name } arayüzünde gezinmesine izin verin.
+settings-sidebar-maintenance = Bakım
+settings-maintenance-description = SteamVR OpenVR sürücülerini, SteamVR tuş atama sağlayıcısını (bindings provider) ve harici sistem bakım araçlarını inceleyin ve yönetin.
+settings-maintenance-driver-title = SteamVR OpenVR Sürücüsü
+settings-maintenance-driver-description = Birlikte gelen { -bundled-driver-name } sürücüsünü yönetin ve yönetici ayrıcalığı olmadan { -bundled-driver-name } ile SlimeVR sürücüsü arasında geçiş yapın.
+settings-maintenance-steamvr-runtime = SteamVR çalışma zamanı
+settings-maintenance-driver-rust = Dahili sürücü ({ -bundled-driver-name })
+settings-maintenance-driver-official = SlimeVR sürücüsü
+settings-maintenance-driver-conflict = Hem { -bundled-driver-name } hem de SlimeVR sürücüleri etkin. Yinelenen sanal takipçileri önlemek için birine geçin.
+settings-maintenance-driver-actions = Sürücü işlemleri
+settings-maintenance-driver-actions-description = SteamVR şu anda çalışıyorsa değişiklikler SteamVR yeniden başlatıldıktan sonra geçerli olur.
+settings-maintenance-driver-register = Kaydet ve Etkinleştir
+settings-maintenance-driver-unregister = Kaydı Kaldır
+settings-maintenance-driver-switch_rust = { -bundled-driver-name } kullan
+settings-maintenance-driver-switch_official = SlimeVR Sürücüsüne Geç
+settings-maintenance-state-running = Çalışıyor
+settings-maintenance-state-not_running = Çalışmıyor
+settings-maintenance-state-enabled = Etkin
+settings-maintenance-state-disabled = Devre dışı
+settings-maintenance-state-blocked = Engellendi
+settings-maintenance-state-not_installed = Yüklü değil
+settings-maintenance-bindings-title = SteamVR Atama Sağlayıcısı
+settings-maintenance-bindings-description = SteamVR Input eylemlerini sunan eşlikçi { -bindings-provider-name } işlemini yönetir.
+settings-maintenance-bindings-status = İşlem durumu
+settings-maintenance-bindings-autostart = SteamVR ile otomatik başlat
+settings-maintenance-bindings-autostart-description = SteamVR çalışırken { -bindings-provider-name } işlemini otomatik olarak başlatır.
+settings-maintenance-bindings-actions = Yaşam döngüsü denetimleri
+settings-maintenance-bindings-actions-description = Atama sağlayıcısı eşlikçi işlemini başlatın, durdurun, yeniden başlatın veya devre dışı bırakın.
+settings-maintenance-bindings-start = Başlat
+settings-maintenance-bindings-stop = Durdur
+settings-maintenance-bindings-restart = Yeniden başlat
+settings-maintenance-bindings-disable = Devre dışı bırak
+settings-maintenance-bindings-state-running = Çalışıyor
+settings-maintenance-bindings-state-waiting_for_steamvr = SteamVR bekleniyor
+settings-maintenance-bindings-state-stopped = Durduruldu
+settings-maintenance-bindings-state-disabled = Devre dışı
+settings-maintenance-bindings-state-binary_missing = Çalıştırılabilir dosya eksik
+settings-maintenance-bindings-state-failed = Başarısız
+settings-maintenance-tools-title = Sistem Bakım Araçları
+settings-maintenance-tools-description = Windows Güvenlik Duvarı istisnaları ve ESP USB-Seri sürücüleri Yönetici izinleri gerektirir; sessiz yetki yükseltmeyi ve hatalı antivirüs uyarılarını önlemek için ayrı, görünür bir konsol penceresinde çalıştırılır.
+settings-maintenance-tools-external = Harici araçlar
+settings-maintenance-tools-external-description = Birlikte gelen etkileşimli araçlar konsolunu başlatın veya uygulama klasörünü açın.
+settings-maintenance-tools-open_script = Araçlar Konsolunu Aç
+settings-maintenance-tools-open_app_dir = Uygulama Klasörünü Aç
+settings-shortcuts-registration_failed = Bir veya daha fazla genel kısayol sistem tarafından kaydedilemedi.
+settings-interface-behavior-start_with_steamvr = SteamVR ile başlat
+settings-interface-behavior-start_with_steamvr-description = SteamVR başladığında otomatik olarak açılması için { -app-name } uygulamasını bir SteamVR başlangıç katmanı (overlay) uygulaması olarak kaydeder.
+settings-interface-behavior-close_with_steamvr = SteamVR ile kapat
+settings-interface-behavior-close_with_steamvr-description = Bir oturum sırasında SteamVR kapandıktan sonra { -app-name } uygulamasını otomatik olarak kapatır.

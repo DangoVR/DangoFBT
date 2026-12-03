@@ -4,39 +4,66 @@
 # And also comment the string if it's something not easy to translate, so you help
 # translators on what it means
 
-
 ## Websocket (server) status
-
 websocket-connecting = Σύνδεση με τον διακομιστή
 websocket-connection_lost = Η σύνδεση μεταξύ του διακομιστή χάθηκε. Προσπαθώντας να επανασυνδεθεί...
+websocket-connection_lost-desc = Φαίνεται ότι ο διακομιστής του { -app-name } κατέρρευσε. Ελέγξτε τα αρχεία καταγραφής και επανεκκινήστε το πρόγραμμα.
+websocket-timedout = Αδυναμία σύνδεσης με τον διακομιστή
+websocket-timedout-desc = Φαίνεται ότι ο διακομιστής του { -app-name } κατέρρευσε ή έληξε το χρονικό όριο σύνδεσης. Ελέγξτε τα αρχεία καταγραφής και επανεκκινήστε το πρόγραμμα.
+websocket-report-question = Βοηθήστε μας να διορθώσουμε αυτό το πρόβλημα στέλνοντας μια αναφορά σφάλματος.
+websocket-report-send = Αποστολή αναφοράς
+websocket-report-sent = Η αναφορά στάλθηκε. Ευχαριστούμε!
+websocket-error-close = Έξοδος από το { -app-name }
+websocket-error-logs = Άνοιγμα φακέλου αρχείων καταγραφής
 
 ## Update notification
-
+version_update-title = Διαθέσιμη νέα έκδοση: { $version }
+version_update-description = Κάνοντας κλικ στο "{ version_update-update }" θα γίνει λήψη του προγράμματος εγκατάστασης του { -app-name }.
+version_update-update = Ενημέρωση
 version_update-close = Κλείσιμο
 
 ## Tips
-
 tips-find_tracker = Δεν είστε σίγουροι ποιος ανιχνευτής είναι ποιος; Κουνήστε έναν ανιχνευτή και θα επισημάνει το αντίστοιχο στοιχείο.
 tips-do_not_move_heels = Βεβαιωθείτε ότι οι φτέρνες σας δεν κινούνται κατά την εγγραφή!
+tips-file_select = Σύρετε και αποθέστε αρχεία για χρήση ή κάντε <u>αναζήτηση</u>.
+tips-failed_webgl = Αποτυχία αρχικοποίησης του WebGL.
 
 ## Units
-
+unit-meter = Μέτρο
+unit-foot = Πόδι
+unit-inch = Ίντσα
+unit-cm = εκ.
 
 ## Dropdown
-
+dropdown_select-all = Επιλογή όλων
+dropdown_unselect-all = Αποεπιλογή όλων
 
 ## Text input
-
+# Accessible name for the eye button that reveals/hides a typed password
+input-password-show = Εμφάνιση κωδικού πρόσβασης
+input-password-hide = Απόκρυψη κωδικού πρόσβασης
 
 ## File input
-
+# Accessible name and tooltip for the icon-only button that clears a picked path
+file_input-clear = Εκκαθάριση αρχείου
+file_input-clear_folder = Εκκαθάριση φακέλου
 
 ## Window controls
-
+# Accessible names for the icon-only buttons in the title bar
+titlebar-docs = Άνοιγμα τεκμηρίωσης
+titlebar-search = Αναζήτηση
+titlebar-settings = Άνοιγμα ρυθμίσεων
+titlebar-update = Λήψη ενημέρωσης
+titlebar-minimize = Ελαχιστοποίηση
+titlebar-maximize = Μεγιστοποίηση
 titlebar-close = Κλείσιμο
+titlebar-profiles = Προφίλ
+titlebar-profiles-tooltip = Εναλλαγή προφίλ ρυθμίσεων και χρήστη
+titlebar-profiles-settings = Ρυθμίσεις
+titlebar-profiles-user = Χρήστης
+titlebar-profiles-manage = Διαχείριση προφίλ
 
 ## Body parts
-
 body_part-NONE = Μη εκχωρημένο
 body_part-HEAD = Κεφάλι
 body_part-NECK = Λαιμός
@@ -47,6 +74,10 @@ body_part-RIGHT_HAND = Δεξί χέρι
 body_part-RIGHT_UPPER_LEG = Δεξιός μηρός
 body_part-RIGHT_LOWER_LEG = Δεξιός αστράγαλος
 body_part-RIGHT_FOOT = Δεξί πόδι
+body_part-UPPER_CHEST = Άνω θώρακας
+body_part-LOWER_CHEST = Κάτω θώρακας
+body_part-UPPER_WAIST = Άνω μέση
+body_part-LOWER_WAIST = Κάτω μέση
 body_part-HIP = Γοφοί
 body_part-LEFT_SHOULDER = Αριστερός ώμος
 body_part-LEFT_UPPER_ARM = Αριστερό μπράτσο
@@ -55,47 +86,163 @@ body_part-LEFT_HAND = Αριστερό χέρι
 body_part-LEFT_UPPER_LEG = Αριστερός μηρός
 body_part-LEFT_LOWER_LEG = Αριστερός αστράγαλος
 body_part-LEFT_FOOT = Αριστερό πόδι
+body_part-LEFT_THUMB_METACARPAL = Μετακάρπιο αριστερού αντίχειρα
+body_part-LEFT_THUMB_PROXIMAL = Εγγύς φάλαγγα αριστερού αντίχειρα
+body_part-LEFT_THUMB_DISTAL = Άπω φάλαγγα αριστερού αντίχειρα
+body_part-LEFT_INDEX_PROXIMAL = Εγγύς φάλαγγα αριστερού δείκτη
+body_part-LEFT_INDEX_INTERMEDIATE = Μέση φάλαγγα αριστερού δείκτη
+body_part-LEFT_INDEX_DISTAL = Άπω φάλαγγα αριστερού δείκτη
+body_part-LEFT_MIDDLE_PROXIMAL = Εγγύς φάλαγγα αριστερού μέσου
+body_part-LEFT_MIDDLE_INTERMEDIATE = Μέση φάλαγγα αριστερού μέσου
+body_part-LEFT_MIDDLE_DISTAL = Άπω φάλαγγα αριστερού μέσου
+body_part-LEFT_RING_PROXIMAL = Εγγύς φάλαγγα αριστερού παράμεσου
+body_part-LEFT_RING_INTERMEDIATE = Μέση φάλαγγα αριστερού παράμεσου
+body_part-LEFT_RING_DISTAL = Άπω φάλαγγα αριστερού παράμεσου
+body_part-LEFT_LITTLE_PROXIMAL = Εγγύς φάλαγγα αριστερού μικρού δακτύλου
+body_part-LEFT_LITTLE_INTERMEDIATE = Μέση φάλαγγα αριστερού μικρού δακτύλου
+body_part-LEFT_LITTLE_DISTAL = Άπω φάλαγγα αριστερού μικρού δακτύλου
+body_part-RIGHT_THUMB_METACARPAL = Μετακάρπιο δεξιού αντίχειρα
+body_part-RIGHT_THUMB_PROXIMAL = Εγγύς φάλαγγα δεξιού αντίχειρα
+body_part-RIGHT_THUMB_DISTAL = Άπω φάλαγγα δεξιού αντίχειρα
+body_part-RIGHT_INDEX_PROXIMAL = Εγγύς φάλαγγα δεξιού δείκτη
+body_part-RIGHT_INDEX_INTERMEDIATE = Μέση φάλαγγα δεξιού δείκτη
+body_part-RIGHT_INDEX_DISTAL = Άπω φάλαγγα δεξιού δείκτη
+body_part-RIGHT_MIDDLE_PROXIMAL = Εγγύς φάλαγγα δεξιού μέσου
+body_part-RIGHT_MIDDLE_INTERMEDIATE = Μέση φάλαγγα δεξιού μέσου
+body_part-RIGHT_MIDDLE_DISTAL = Άπω φάλαγγα δεξιού μέσου
+body_part-RIGHT_RING_PROXIMAL = Εγγύς φάλαγγα δεξιού παράμεσου
+body_part-RIGHT_RING_INTERMEDIATE = Μέση φάλαγγα δεξιού παράμεσου
+body_part-RIGHT_RING_DISTAL = Άπω φάλαγγα δεξιού παράμεσου
+body_part-RIGHT_LITTLE_PROXIMAL = Εγγύς φάλαγγα δεξιού μικρού δακτύλου
+body_part-RIGHT_LITTLE_INTERMEDIATE = Μέση φάλαγγα δεξιού μικρού δακτύλου
+body_part-RIGHT_LITTLE_DISTAL = Άπω φάλαγγα δεξιού μικρού δακτύλου
+body_part-LEFT_BIG_TOE = Αριστερό μεγάλο δάκτυλο ποδιού
+body_part-LEFT_INDEX_TOE = Αριστερό δεύτερο δάκτυλο ποδιού
+body_part-LEFT_MIDDLE_TOE = Αριστερό μεσαίο δάκτυλο ποδιού
+body_part-LEFT_RING_TOE = Αριστερό τέταρτο δάκτυλο ποδιού
+body_part-LEFT_LITTLE_TOE = Αριστερό μικρό δάκτυλο ποδιού
+body_part-RIGHT_TOES = Δεξιά δάκτυλα ποδιού
+body_part-RIGHT_BIG_TOE = Δεξί μεγάλο δάκτυλο ποδιού
+body_part-RIGHT_INDEX_TOE = Δεξί δεύτερο δάκτυλο ποδιού
+body_part-RIGHT_MIDDLE_TOE = Δεξί μεσαίο δάκτυλο ποδιού
+body_part-RIGHT_RING_TOE = Δεξί τέταρτο δάκτυλο ποδιού
+body_part-RIGHT_LITTLE_TOE = Δεξί μικρό δάκτυλο ποδιού
 
 ## Proportions
-
 skeleton_bone-NONE = Τίποτα
 skeleton_bone-NECK = Μήκος λαιμού
+skeleton_bone-NECK-desc = Αυτή είναι η απόσταση από το κέντρο του κεφαλιού σας έως τη βάση του λαιμού σας.
+    Για να την προσαρμόσετε, κουνήστε το κεφάλι σας πάνω-κάτω σαν να γνέφετε ή γείρετε το κεφάλι σας
+    αριστερά και δεξιά και τροποποιήστε την έως ότου οποιαδήποτε κίνηση σε άλλους ανιχνευτές είναι αμελητέα.
+skeleton_bone-torso_group = Μήκος κορμού
+skeleton_bone-torso_group-desc = Αυτή είναι η απόσταση από τη βάση του λαιμού σας έως τους γοφούς σας.
+    Για να την προσαρμόσετε, τροποποιήστε την όρθιοι έως ότου οι εικονικοί γοφοί σας ευθυγραμμιστούν
+    με τους πραγματικούς σας.
+skeleton_bone-UPPER_CHEST = Μήκος άνω θώρακα
+skeleton_bone-UPPER_CHEST-desc = Αυτή είναι η απόσταση από τη βάση του λαιμού σας έως το μέσο του στήθους σας.
+    Για να την προσαρμόσετε, ρυθμίστε πρώτα σωστά το "{ skeleton_bone-torso_group }" και, στη συνέχεια, τροποποιήστε την σε διάφορες στάσεις
+    (καθιστοί, σκυμμένοι, ξαπλωμένοι κ.λπ.) έως ότου η εικονική σπονδυλική σας στήλη ταιριάζει με την πραγματική σας.
+skeleton_bone-LOWER_CHEST = Μήκος κάτω θώρακα
+skeleton_bone-LOWER_CHEST-desc = Αυτή είναι η απόσταση από το μέσο του στήθους σας έως το μέσο της σπονδυλικής σας στήλης.
+    Για να την προσαρμόσετε, ρυθμίστε πρώτα σωστά το "{ skeleton_bone-torso_group }" και, στη συνέχεια, τροποποιήστε την σε διάφορες στάσεις
+    (καθιστοί, σκυμμένοι, ξαπλωμένοι κ.λπ.) έως ότου η εικονική σπονδυλική σας στήλη ταιριάζει με την πραγματική σας.
+skeleton_bone-UPPER_WAIST = Μήκος άνω μέσης
+skeleton_bone-UPPER_WAIST-desc = Αυτή είναι η απόσταση από το μέσο της σπονδυλικής σας στήλης έως λίγο πάνω από τον αφαλό σας.
+    Για να την προσαρμόσετε, ρυθμίστε πρώτα σωστά το "{ skeleton_bone-torso_group }" και, στη συνέχεια, τροποποιήστε την σε διάφορες στάσεις
+    (καθιστοί, σκυμμένοι, ξαπλωμένοι κ.λπ.) έως ότου η εικονική σπονδυλική σας στήλη ταιριάζει με την πραγματική σας.
+skeleton_bone-LOWER_WAIST = Μήκος κάτω μέσης
+skeleton_bone-LOWER_WAIST-desc = Αυτή είναι η απόσταση από λίγο πάνω από τον αφαλό σας έως λίγο κάτω από αυτόν.
+    Για να την προσαρμόσετε, ρυθμίστε πρώτα σωστά το "{ skeleton_bone-torso_group }" και, στη συνέχεια, τροποποιήστε την σε διάφορες στάσεις
+    (καθιστοί, σκυμμένοι, ξαπλωμένοι κ.λπ.) έως ότου η εικονική σπονδυλική σας στήλη ταιριάζει με την πραγματική σας.
 skeleton_bone-HIP = Μήκος γοφών
+skeleton_bone-HIP-desc = Αυτή είναι η απόσταση από λίγο κάτω από τον αφαλό σας έως τους γοφούς σας.
+    Για να την προσαρμόσετε, ορίστε πρώτα σωστά το "{ skeleton_bone-torso_group }" και, στη συνέχεια, τροποποιήστε την σε διάφορες στάσεις
+    (καθιστοί, σκυμμένοι, ξαπλωμένοι κ.λπ.) έως ότου η εικονική σπονδυλική σας στήλη ταιριάζει με την πραγματική σας.
 skeleton_bone-HIPS_WIDTH = Πλάτος γοφών
+skeleton_bone-HIPS_WIDTH-desc = Αυτή είναι η απόσταση μεταξύ της αρχής των ποδιών σας.
+    Για να την προσαρμόσετε, εκτελέστε μια πλήρη επαναφορά με τα πόδια σας ίσια και τροποποιήστε την έως ότου
+    τα εικονικά σας πόδια ευθυγραμμιστούν οριζόντια με τα πραγματικά σας.
+skeleton_bone-leg_group = Μήκος ποδιών
+skeleton_bone-leg_group-desc = Αυτή είναι η απόσταση από τους γοφούς σας έως τα πέλματά σας.
+    Για να την προσαρμόσετε, ρυθμίστε πρώτα σωστά το "{ skeleton_bone-torso_group }" και, στη συνέχεια, τροποποιήστε την
+    έως ότου τα εικονικά σας πέλματα βρίσκονται στο ίδιο επίπεδο με τα πραγματικά σας.
 skeleton_bone-UPPER_LEG = Μήκος άνω ποδιού
+skeleton_bone-UPPER_LEG-desc = Αυτή είναι η απόσταση από τους γοφούς σας έως τα γόνατά σας.
+    Για να την προσαρμόσετε, ρυθμίστε πρώτα σωστά το "{ skeleton_bone-leg_group }" και, στη συνέχεια, τροποποιήστε την
+    έως ότου τα εικονικά σας γόνατα βρίσκονται στο ίδιο επίπεδο με τα πραγματικά σας.
 skeleton_bone-LOWER_LEG = Μήκος κάτω ποδιού
+skeleton_bone-LOWER_LEG-desc = Αυτή είναι η απόσταση από τα γόνατά σας έως τους αστραγάλους σας.
+    Για να την προσαρμόσετε, ρυθμίστε πρώτα σωστά το "{ skeleton_bone-leg_group }" και, στη συνέχεια, τροποποιήστε την
+    έως ότου τα εικονικά σας γόνατα βρίσκονται στο ίδιο επίπεδο με τα πραγματικά σας.
 skeleton_bone-FOOT_LENGTH = Μήκος ποδιού
+skeleton_bone-FOOT_LENGTH-desc = Αυτή είναι η απόσταση από τους αστραγάλους σας έως τα δάκτυλα των ποδιών σας.
+    Για να την προσαρμόσετε, σταθείτε στις μύτες των ποδιών και τροποποιήστε την έως ότου τα εικονικά σας πέλματα μένουν σταθερά στη θέση τους.
 skeleton_bone-FOOT_SHIFT = Μετατόπιση ποδιών
+skeleton_bone-FOOT_SHIFT-desc = Αυτή η τιμή είναι η οριζόντια απόσταση από το γόνατό σας έως τον αστράγαλό σας.
+    Μετακινεί το σημείο αγκύρωσης των ποδιών σας για να προσαρμόζεται σε διαφορετικούς σκελετούς.
+    Για να την προσαρμόσετε, γείρετε ένα πέλμα προς τα κάτω μετά τη βαθμονόμηση εντός παιχνιδιού. Εάν το πόδι σας κατεβαίνει όταν το κάνετε,
+    αυξήστε την· εάν το πόδι σας ανεβαίνει, μειώστε την. Φροντίστε να επαναβαθμονομήσετε μετά την αλλαγή της.
 skeleton_bone-SHOULDERS_DISTANCE = Απόσταση ώμων
+skeleton_bone-SHOULDERS_DISTANCE-desc = Αυτή είναι η κατακόρυφη απόσταση από τη βάση του λαιμού σας έως τους ώμους σας.
+    Για να την προσαρμόσετε, ορίστε το "{ skeleton_bone-UPPER_ARM }" στο 0 και τροποποιήστε την έως ότου οι εικονικοί ανιχνευτές αγκώνων σας
+    ευθυγραμμιστούν κατακόρυφα με τους πραγματικούς σας ώμους.
 skeleton_bone-SHOULDERS_WIDTH = Πλάτος ώμων
+skeleton_bone-SHOULDERS_WIDTH-desc = Αυτή είναι η οριζόντια απόσταση μεταξύ των ώμων σας.
+    Για να την προσαρμόσετε, ορίστε το "{ skeleton_bone-UPPER_ARM }" στο 0 και τροποποιήστε την έως ότου οι εικονικοί ανιχνευτές αγκώνων σας
+    ευθυγραμμιστούν οριζόντια με τους πραγματικούς σας ώμους.
+skeleton_bone-arm_group = Μήκος βραχίονα
+skeleton_bone-arm_group-desc = Αυτή είναι η απόσταση από τους ώμους σας έως τους καρπούς σας.
+    Για να την προσαρμόσετε, ρυθμίστε πρώτα σωστά το "{ skeleton_bone-SHOULDERS_DISTANCE }", ορίστε το "{ skeleton_bone-HAND }"
+    στο 0 και, στη συνέχεια, τροποποιήστε την έως ότου οι ανιχνευτές χεριών σας ευθυγραμμιστούν με τους καρπούς σας.
 skeleton_bone-UPPER_ARM = Μήκος μπράτσου
+skeleton_bone-UPPER_ARM-desc = Αυτή είναι η απόσταση από τους ώμους σας έως τους αγκώνες σας.
+    Για να την προσαρμόσετε, ρυθμίστε πρώτα σωστά το "{ skeleton_bone-arm_group }" και, στη συνέχεια, τροποποιήστε την έως ότου
+    οι ανιχνευτές αγκώνων σας ευθυγραμμιστούν με τους πραγματικούς σας αγκώνες.
 skeleton_bone-LOWER_ARM = Μήκος αγγόνα
+skeleton_bone-LOWER_ARM-desc = Αυτή είναι η απόσταση από τους αγκώνες σας έως τους καρπούς σας.
+    Για να την προσαρμόσετε, ρυθμίστε πρώτα σωστά το "{ skeleton_bone-arm_group }" και, στη συνέχεια, τροποποιήστε την έως ότου
+    οι ανιχνευτές αγκώνων σας ευθυγραμμιστούν με τους πραγματικούς σας αγκώνες.
+skeleton_bone-HAND = Μήκος χεριού
+skeleton_bone-HAND-desc = Αυτή είναι η απόσταση από τους καρπούς σας έως τις αρθρώσεις των δακτύλων σας.
+    Για να την προσαρμόσετε, ρυθμίστε πρώτα σωστά το "{ skeleton_bone-arm_group }" και, στη συνέχεια, τροποποιήστε την έως ότου
+    οι ανιχνευτές χεριών σας ευθυγραμμιστούν κατακόρυφα με τις αρθρώσεις των δακτύλων σας.
 
 ## Tracker reset buttons
-
 reset-reset_all = Επαναφορά όλων των αναλογιών
+reset-reset_all_warning-reset = Επαναφορά αναλογιών
+reset-reset_all_warning-cancel = Ακύρωση
 reset-full = Επαναφορά
 reset-mounting = Επαναφορά τοποθέτησης
+reset-mounting-feet = Βαθμονόμηση ποδιών
+reset-mounting-toes = Βαθμονόμηση δακτύλων ποδιών
+reset-mounting-fingers = Βαθμονόμηση δακτύλων
+reset-yaw = Επαναφορά εκτροπής (Yaw)
+reset-error-mounting-need_full_reset = Απαιτείται πλήρης επαναφορά πριν από τη βαθμονόμηση τοποθέτησης
+reset-error-yaw-need_full_reset = Απαιτείται πλήρης επαναφορά πριν από την επαναφορά εκτροπής (Yaw)
+reset-error-need_positional_head = Η βαθμονόμηση τοποθέτησης με βήμα απαιτεί κάσκα VR ή ανιχνευτή θέσης
+reset-error-no_trackers = Δεν υπάρχει διαθέσιμος ανιχνευτής
+reset-error-no_feet_tracker = Δεν έχει αντιστοιχιστεί / δεν υπάρχει διαθέσιμος ανιχνευτής ποδιών
 
 ## Navigation bar
-
 navbar-home = Αρχική σελίδα
 navbar-body_proportions = Αναλογίες Σώματος
 navbar-trackers_assign = Ανάθεση ανιχνευτή
 navbar-mounting = Βαθμονόμηση τοποθέτησης
 navbar-onboarding = Οδηγός εγκατάστασης
 navbar-settings = Ρυθμίσεις
+navbar-connect_trackers = Σύνδεση ανιχνευτών
 
 ## Biovision hierarchy recording
-
 bvh-start_recording = Εγγραφή BVH
+bvh-stop_recording = Αποθήκευση εγγραφής BVH
 bvh-recording = Γίνεται εγγραφή...
+bvh-save_title = Αποθήκευση εγγραφής BVH
 
 ## Tracking pause
-
+tracking-unpaused = Παύση παρακολούθησης
+tracking-paused = Συνέχιση παρακολούθησης
 
 ## Widget: Developer settings
-
 widget-developer_mode = Λειτουργία προγραμματιστή
 widget-developer_mode-high_contrast = Υψηλή αντίθεση
 widget-developer_mode-precise_rotation = Ακριβής περιστροφή
@@ -103,47 +250,72 @@ widget-developer_mode-fast_data_feed = Γρήγορη ροή δεδομένων
 widget-developer_mode-raw_slime_rotation = Ακατέργαστη περιστροφή
 
 ## Widget: IMU Visualizer
-
 widget-imu_visualizer = Περιστροφή
+widget-imu_visualizer-preview = Προεπισκόπηση
+widget-imu_visualizer-hide = Απόκρυψη
 widget-imu_visualizer-rotation_raw = Ακατέργαστο
 widget-imu_visualizer-rotation_preview = Προεπισκόπηση
+widget-imu_visualizer-acceleration = Επιτάχυνση
+widget-imu_visualizer-position = Θέση
+widget-imu_visualizer-stay_aligned = Διαρκής ευθυγράμμιση
 
 ## Tracker status
-
 tracker-status-none = Χωρίς κατάσταση
 tracker-status-busy = Απασχολημένο
 tracker-status-error = σφάλμα
 tracker-status-disconnected = αποσυνδεδεμένο
 tracker-status-occluded = Αποφραγμένo
+tracker-status-ok = Εντάξει
+tracker-status-timed_out = Έληξε το χρονικό όριο
+tracker-status-sleeping = Σε αναστολή
 
 ## Tracker status columns
-
 tracker-table-column-name = Όνομα
 tracker-table-column-type = τύπος
 tracker-table-column-battery = Μπαταρία
 tracker-table-column-ping = ping
+tracker-table-column-tps = TPS
 tracker-table-column-temperature = Θερμοκρασία °C
 tracker-table-column-linear-acceleration = Eπιταχυνσιόμετρο X/Y/Z
 tracker-table-column-rotation = Περιστροφή Χ/Υ/Ζ
 tracker-table-column-position = Θέση Χ/Υ/Ζ
+tracker-table-column-stay_aligned = Διαρκής ευθυγράμμιση
 tracker-table-column-url = διεύθυνση URL
 
 ## Tracker rotation
-
 tracker-rotation-front = Μπροστά
+tracker-rotation-front_left = Μπροστά-Αριστερά
+tracker-rotation-front_right = Μπροστά-Δεξιά
 tracker-rotation-left = Αριστερά
 tracker-rotation-right = Δεξιά
 tracker-rotation-back = Πίσω
+tracker-rotation-back_left = Πίσω-Αριστερά
+tracker-rotation-back_right = Πίσω-Δεξιά
+tracker-rotation-custom = Προσαρμοσμένος
+tracker-rotation-mounting_reset = (με χρήση προσανατολισμού επαναφοράς τοποθέτησης)
 
 ## Tracker information
-
 tracker-infos-manufacturer = Παραγωγός
 tracker-infos-display_name = Εμφανιζόμενο όνομα
 tracker-infos-custom_name = Προσαρμοσμένο όνομα
 tracker-infos-url = Διεύθυνση URL ανιχνευτή
+tracker-infos-hardware_identifier = Αναγνωριστικό υλικού
+tracker-infos-mac_address = Διεύθυνση MAC
+tracker-infos-imu = Αισθητήρας IMU
+tracker-infos-board_type = Κύρια πλακέτα
+tracker-infos-network_version = Έκδοση πρωτοκόλλου
+tracker-infos-magnetometer = Μαγνητόμετρο
+tracker-infos-magnetometer-status-v1 =
+    { $status ->
+    *[NOT_SUPPORTED] Δεν υποστηρίζεται
+    [DISABLED] Απενεργοποιημένο
+    [ENABLED] Ενεργοποιημένο
+    }
+tracker-infos-packet_loss = Απώλεια πακέτων
+tracker-infos-packets_lost = Χαμένα πακέτα
+tracker-infos-packets_received = Ληφθέντα πακέτα
 
 ## Tracker settings
-
 tracker-settings-back = Επιστροφή στη λίστα ανιχνευτών
 tracker-settings-title = Ρυθμίσεις ανιχνευτή
 tracker-settings-assignment_section = Εκχώρηση
@@ -152,197 +324,2041 @@ tracker-settings-assignment_section-edit = Επεξεργασία ανάθεση
 tracker-settings-mounting_section = Θέση τοποθέτησης
 tracker-settings-mounting_section-description = Πού είναι τοποθετημένος ο ανιχνευτής;
 tracker-settings-mounting_section-edit = Επεξεργασία τοποθέτησης
+tracker-settings-use_mag = Να επιτρέπεται το μαγνητόμετρο σε αυτόν τον ανιχνευτή
+
+# Multiline!
+tracker-settings-use_mag-description = Θα πρέπει αυτός ο ανιχνευτής να χρησιμοποιεί το μαγνητόμετρό του για τη μείωση της απόκλισης όταν επιτρέπεται η χρήση μαγνητομέτρου; <b>Μην απενεργοποιείτε τον ανιχνευτή σας κατά την εναλλαγή αυτής της ρύθμισης!</b>
+
+    Πρέπει πρώτα να επιτρέψετε τη χρήση μαγνητομέτρου, <magSetting>κάντε κλικ εδώ για να μεταβείτε στη ρύθμιση</magSetting>.
+tracker-settings-use_mag-label = Να επιτρέπεται το μαγνητόμετρο
+
+# The .<name> means it's an attribute and it's related to the top key.
+# In this case that is the settings for the assignment section.
+tracker-settings-bone_offset_section = Μετατόπιση οστού
+tracker-settings-bone_offset_section-description = Μετατόπιση του οστού από αυτόν τον ανιχνευτή, σε μέτρα.
+tracker-settings-bone_offset_section-x = X
+tracker-settings-bone_offset_section-y = Y
+tracker-settings-bone_offset_section-z = Z
 tracker-settings-name_section = Όνομα ανιχνευτή
 tracker-settings-name_section-description = Δώστε του ένα χαριτωμένο ψευδώνυμο :)
 tracker-settings-name_section-placeholder = Το αριστερό πόδι του NightyBeast
 tracker-settings-name_section-label = Όνομα ανιχνευτή
+tracker-settings-name_section-save_error = Αδυναμία αποθήκευσης του ονόματος του ανιχνευτή.
+tracker-settings-forget = Λήθη ανιχνευτή
+tracker-settings-forget-description = Αποσυνδέει τον ανιχνευτή και τον αφαιρεί από το { -app-name }, μαζί με τις αποθηκευμένες ρυθμίσεις του (μέρος σώματος, τοποθέτηση, όνομα). Εάν παραμένει ενεργοποιημένος, εμφανίζεται στην ενότητα νέων ανιχνευτών στην αρχική σελίδα ώστε να μπορείτε να τον προσθέσετε ξανά.
+tracker-settings-forget-label = Λήθη ανιχνευτή
+tracker-settings-forget-modal-title = Λήθη αυτού του ανιχνευτή;
+tracker-settings-forget-modal-cancel = Ακύρωση
+tracker-settings-forget-modal-confirm = Λήθη ανιχνευτή
+tracker-settings-imu_graphs-title = Ζωντανά δεδομένα ανιχνευτή
+tracker-settings-imu_graphs-raw_accel = Ακατέργαστη επιτάχυνση
+tracker-settings-imu_graphs-linear_accel = Γραμμική επιτάχυνση
+tracker-settings-imu_graphs-raw_rotation = Ακατέργαστη περιστροφή
+tracker-settings-imu_graphs-rotation = Περιστροφή
+tracker-settings-imu_graphs-live-pause = Παύση ζωντανής ροής
+tracker-settings-imu_graphs-live-resume = Συνέχιση ζωντανής ροής
+tracker-settings-update-unavailable-v2 = Δεν βρέθηκαν εκδόσεις
+tracker-settings-update-incompatible = Αδυναμία ενημέρωσης. Μη συμβατή πλακέτα ή έκδοση υλικολογισμικού
+tracker-settings-update-low-battery = Αδυναμία ενημέρωσης. Μπαταρία κάτω από 50%
+tracker-settings-update-up_to_date = Ενημερωμένο
+tracker-settings-update-blocked = Δεν υπάρχει διαθέσιμη ενημέρωση· δεν υπάρχει άλλη διαθέσιμη έκδοση.
+tracker-settings-update = Ενημέρωση τώρα
+tracker-settings-update-title = Έκδοση υλικολογισμικού
+tracker-settings-current-version = Τρέχουσα
+tracker-settings-latest-version = Τελευταία
+tracker-settings-build-date = Ημερομηνία δόμησης
 
 ## Dongle settings
-
+dongle-infos-model = Μοντέλο
+dongle-infos-hardware_revision = Αναθεώρηση υλικού
+dongle-status-connected = Συνδεδεμένο
 dongle-status-disconnected = αποσυνδεδεμένο
 dongle-settings-back = Επιστροφή στη λίστα ανιχνευτών
+dongle-settings-title = Ρυθμίσεις dongle
+dongle-settings-name_section = Όνομα dongle
+dongle-settings-name_section-description = Δώστε του ένα χαριτωμένο παρατσούκλι :3
+dongle-settings-name_section-placeholder = Το USB μαραφέτι της Futura
+dongle-settings-update = Ενημέρωση τώρα
+dongle-settings-update-title = Έκδοση υλικολογισμικού
+dongle-settings-paired_trackers = Συζευγμένοι ανιχνευτές
+dongle-settings-paired_trackers-empty = Δεν έχουν συζευχθεί ακόμη ανιχνευτές με αυτό το dongle.
+dongle-settings-pair = Σύζευξη ανιχνευτή
+dongle-settings-forget_tracker = Παράβλεψη
+dongle-settings-forget_tracker_aria = Παράβλεψη { $name }
+dongle-settings-telemetry-title = Ζωντανή τηλεμετρία
+dongle-settings-telemetry-select_trackers = Επιλογή ανιχνευτών
+dongle-settings-telemetry-select_trackers-summary = { $count } από { $total } ανιχνευτές
+dongle-settings-telemetry-show_min_max = Ελάχ./Μέγ.
+dongle-settings-telemetry-chart_rssi = Ισχύς σήματος (RSSI) · dBm
+dongle-settings-telemetry-chart_loss = Απώλεια πακέτων · %
+dongle-settings-telemetry-chart_gaps = Συμβάντα κενών απώλειας · Κενά πακέτων σχετικά με το TPS
+dongle-settings-telemetry-footnote = Τα συμβάντα κενών απώλειας επισημαίνουν περιοχές όπου οι ενημερώσεις πακέτων καθυστέρησαν σε σχέση με τον ρυθμό TPS του ανιχνευτή. Πιο σκούρα και φαρδιά σημάδια υποδεικνύουν μεγαλύτερη διάρκεια διακοπής.
+
+# Accessible name and tooltip for the icon-only button that pauses/resumes the live telemetry feed
+dongle-settings-telemetry-live-pause = Παύση ζωντανής ροής
+dongle-settings-telemetry-live-resume = Συνέχιση ζωντανής ροής
 
 ## Tracker part card info
-
 tracker-part_card-unassigned = Μη εκχωρημένο
 
 ## Body assignment menu
-
 body_assignment_menu = Πού θέλετε να είναι αυτός ο ανιχνευτής;
 body_assignment_menu-description = Επιλέξτε μια θέση στην οποία θέλετε να εκχωρηθεί ο ανιχνευτής. Εναλλακτικά, μπορείτε να επιλέξετε να διαχειριστείτε όλους τους ανιχνευτές ταυτόχρονα αντί για έναν προς έναν.
 body_assignment_menu-manage_trackers = Διαχείριση όλων των ανιχνευτών
 body_assignment_menu-unassign_tracker = Μη εκχωρημένος ανιχνευτής
 
 ## Tracker assignment menu
-
+# A -translation_key (with a dash in the front) means that it's a label.
+# It can only be used in the translation file, it's nice for reusing names and that kind of stuff.
+#
+# We are using it here because english doesn't require changing the text in each case but
+# maybe your language does.
+# This line cares about multilines.
+# <b>text</b> means that the text should be bold.
+tracker_selection_menu-neck_warning = <b>Προειδοποίηση:</b> Ένας ανιχνευτής λαιμού μπορεί να αποβεί θανατηφόρος αν σφιχτεί υπερβολικά·
+    ο ιμάντας μπορεί να διακόψει την κυκλοφορία του αίματος προς το κεφάλι σας!
+tracker_selection_menu-neck_warning-done = Κατανοώ τους κινδύνους
+tracker_selection_menu-neck_warning-cancel = Ακύρωση
 
 ## Mounting menu
-
+mounting_selection_menu = Προς τα πού είναι στραμμένος αυτός ο ανιχνευτής;
 mounting_selection_menu-close = Κλείσιμο
 
 ## Sidebar settings
-
+settings-advanced_section = Ρυθμίσεις για προχωρημένους
+settings-sidebar-profiles = Προφίλ
+settings-profiles-settings = Προφίλ ρυθμίσεων
+settings-profiles-settings-description = Η διαμόρφωσή σας: ανιχνευτές, έξοδοι, επαναφορές, συντομεύσεις πλήκτρων και κάθε άλλη ρύθμιση. Η εναλλαγή εφαρμόζεται αμέσως.
+settings-profiles-user = Προφίλ χρηστών
+settings-profiles-user-description = Το άτομο που φοράει τους ανιχνευτές: ύψος και αναλογίες σώματος.
+settings-profiles-new_settings = Νέο προφίλ
+settings-profiles-new_user = Νέο προφίλ
+settings-profiles-default_name = Προφίλ { $n }
+settings-profiles-start_from = Έναρξη από
+settings-profiles-start_from-defaults = Προεπιλογές
+settings-profiles-start_from-copy = Αντίγραφο του { $name }
+settings-profiles-name = Όνομα προφίλ
+settings-profiles-create = Δημιουργία
+settings-profiles-save = Αποθήκευση
+settings-profiles-cancel = Ακύρωση
+settings-profiles-rename = Μετονομασία
+settings-profiles-duplicate = Δημιουργία αντιγράφου
+settings-profiles-delete = Διαγραφή
+settings-profiles-delete-active = Επιλέξτε ένα άλλο προφίλ για να διαγράψετε αυτό
+settings-profiles-delete_action = Διαγραφή
+settings-profiles-delete_confirm = Διαγραφή του «{ $name }»; Αυτή η ενέργεια δεν μπορεί να αναιρεθεί.
+settings-profiles-copy_name = { $name } αντίγραφο
+settings-profiles-error-invalid_kind = Λείπει ο τύπος προφίλ.
+settings-profiles-error-invalid_name = Τα ονόματα μπορούν να περιέχουν μόνο γράμματα, αριθμούς, κενά, - και _, έως 64 χαρακτήρες.
+settings-profiles-error-already_exists = Υπάρχει ήδη ένα προφίλ με αυτό το όνομα.
+settings-profiles-error-not_found = Αυτό το προφίλ δεν υπάρχει πλέον.
+settings-profiles-error-is_active = Το επιλεγμένο προφίλ δεν μπορεί να διαγραφεί. Επιλέξτε πρώτα ένα άλλο.
+settings-profiles-error-failed = Ο διακομιστής δεν μπόρεσε να αποθηκεύσει τα αρχεία προφίλ.
+settings-sidebar-search = Αναζήτηση ρυθμίσεων και σελίδων
+settings-sidebar-search-empty = Δεν βρέθηκε τίποτα που να ταιριάζει με την αναζήτησή σας
+settings-sidebar-search-hint = Πληκτρολογήστε για αναζήτηση σε όλες τις ρυθμίσεις και σελίδες
+settings-sidebar-search-navigate = Πλοήγηση
+settings-sidebar-search-open = Άνοιγμα
+settings-sidebar-search-close = Κλείσιμο
+settings-search-section-page = Σελίδα
+settings-search-manual_proportions = Χειροκίνητες αναλογίες
+settings-sidebar-general = Γενικά
+settings-sidebar-outputs = Έξοδοι
+settings-sidebar-routing = Δρομολόγηση οστών
+settings-sidebar-driver = SteamVR / Monado
+settings-sidebar-resets = Επαναφορές
+settings-sidebar-stay_aligned = Διαρκής ευθυγράμμιση
+settings-sidebar-tracking = Παρακολούθηση
+settings-sidebar-trackers = Ανιχνευτές
+settings-sidebar-interface = Διεπαφή
+settings-sidebar-vrchat_osc = VRChat OSC
+settings-sidebar-osc_vmc = VMC
+settings-sidebar-utils = Εργαλεία
+settings-sidebar-serial = Σειριακή κονσόλα USB
+settings-sidebar-logs = Αρχεία καταγραφής
+settings-sidebar-appearance = Εμφάνιση
+settings-sidebar-home = Αρχική οθόνη
+settings-sidebar-checklist = Λίστα ελέγχου παρακολούθησης
+settings-sidebar-behavior = Συμπεριφορά
+settings-sidebar-firmware-tool = Εργαλείο υλικολογισμικού DIY
+settings-sidebar-vrc_warnings = Προειδοποιήσεις ρυθμίσεων VRChat
+settings-sidebar-advanced = Για προχωρημένους
 
 ## Bone routing settings
+settings-routing = Δρομολόγηση οστών
+settings-routing-description = Επιλέξτε τι στέλνει κάθε έξοδος.
+    Τα SteamVR/Monado, VRChat OSC και VMC μπορούν να λαμβάνουν διαφορετικό σύνολο μερών του σώματος το καθένα.
+settings-routing-mode = Λειτουργία δρομολόγησης
+settings-routing-automatic-label = Αυτόματη δρομολόγηση
+settings-routing-automatic-description = Στέλνει κάθε οστό στην καλύτερη έξοδο ώστε να μη στέλνεται τίποτα διπλά. Απενεργοποιήστε το για να επιλέξετε μόνοι σας τις εξόδους για κάθε οστό.
+settings-routing-bone = Οστό
+settings-routing-cell-required = Υποχρεωτικό για αυτή την έξοδο
+settings-routing-cell-unavailable = Η έξοδος δεν είναι διαθέσιμη σε αυτή την πλατφόρμα
+settings-routing-cell-duplicate = Το οστό δρομολογείται σε πολλαπλές εξόδους, κάτι που μπορεί να εμφανίσει διπλούς ανιχνευτές στις εφαρμογές
+settings-routing-duplicate-warning =
+    { $bones } { $boneCount ->
+    [one] δρομολογείται
+    *[other] δρομολογούνται
+    } σε πολλαπλές εξόδους ({ $outputs }), κάτι που μπορεί να εμφανίσει διπλούς ανιχνευτές στις εφαρμογές.
+settings-routing-outputs = Έξοδοι
+settings-routing-bones = Οστά
+settings-routing-bones-description = Απενεργοποιήστε την αυτόματη δρομολόγηση για να επιλέξετε μόνοι σας τα οστά για κάθε έξοδο.
+settings-routing-legend-sent = Στέλνεται
+settings-routing-legend-not_sent = Υποστηρίζεται, δεν στέλνεται
+settings-routing-legend-unsupported = Δεν υποστηρίζεται
+settings-routing-legend-editable = Δυνατότητα εναλλαγής
+settings-routing-output-driver = SteamVR / Monado
+settings-routing-output-vrc_osc = VRChat OSC
+settings-routing-output-vmc = VMC
+settings-routing-output-bone-count = Δρομολογήθηκαν { $routed } από { $accepts } οστά
+settings-routing-output-badge-sending = Αποστολή
+settings-routing-output-sending-description = Συνδεδεμένο και λαμβάνει οστά.
+settings-routing-output-badge-stopped = Δεν εκτελείται
+settings-routing-output-stopped-description = Το πρόγραμμα οδήγησης SteamVR ή Monado δεν είναι συνδεδεμένο.
+settings-routing-output-badge-idle = Αδρανές
+settings-routing-output-idle-description = Ενεργοποιημένο, αλλά δεν έχει βρεθεί απομακρυσμένο τελικό σημείο.
+settings-routing-output-badge-off = Ανενεργό
+settings-routing-output-off-description = Απενεργοποιημένο στις ρυθμίσεις του.
+settings-routing-output-badge-empty = Καμία δρομολόγηση
+settings-routing-output-empty-description = Ενεργοποιημένο, αλλά δεν έχουν δρομολογηθεί οστά σε αυτό.
+settings-routing-output-badge-unavailable = Μη διαθέσιμο
+settings-routing-output-unavailable-description = Η έξοδος δεν είναι διαθέσιμη σε αυτή την πλατφόρμα.
+settings-routing-group-spine = Σπονδυλική στήλη & κορμός
+settings-routing-group-legs = Πόδια
+settings-routing-group-arms = Χέρια
+settings-routing-group-fingers = Δάχτυλα
+settings-routing-row-left_fingers = Αριστερά δάχτυλα
+settings-routing-row-right_fingers = Δεξιά δάχτυλα
+settings-routing-group-toes = Δάχτυλα ποδιών
+settings-routing-row-left_toes = Αριστερά δάχτυλα ποδιών
+settings-routing-row-right_toes = Δεξιά δάχτυλα ποδιών
+settings-routing-hands-warning = <b>Προειδοποίηση:</b> Η δρομολόγηση των χεριών σας στο SteamVR/Monado αντικαθιστά την είσοδο από τα πραγματικά σας χειριστήρια.
+    Κάντε το μόνο αν θέλετε οι ανιχνευτές του { -app-name } να παρακολουθούν τα χέρια σας.
 
+    Να δρομολογηθούν τα χέρια εκεί ούτως ή άλλως;
+settings-routing-hands-warning-cancel = Ακύρωση
+settings-routing-hands-warning-done = Δρομολόγηση χεριών
 
 ## SteamVR / Monado output settings
 
+settings-driver = SteamVR / Monado
+settings-driver-description = Ρυθμίσεις για το πρόγραμμα οδήγησης SlimeVR, που χρησιμοποιείται τόσο από το SteamVR όσο και από το Monado.
+settings-driver-output_group = Έξοδος
+settings-driver-data_group = Απεσταλμένα δεδομένα
+settings-driver-enable = Ενεργοποίηση
+settings-driver-enable-description = Αποστολή και λήψη των ανιχνευτών σας από το SteamVR ή το Monado μέσω του προγράμματος οδήγησης SlimeVR. Αν είναι απενεργοποιημένο, δεν θα μπορούν να συνδεθούν καθόλου με το { -app-name }.
+settings-driver-status-title = Κατάσταση
+settings-driver-status-connection = Σύνδεση προγράμματος οδήγησης
+settings-driver-status-badge-connected = Συνδεδεμένο
+settings-driver-status-badge-waiting = Αναμονή
+settings-driver-status-badge-disabled = Ανενεργό
+settings-driver-status-badge-unavailable = Μη διαθέσιμο
+settings-driver-status-connection-connected = Ένα πρόγραμμα οδήγησης είναι συνδεδεμένο και λαμβάνει τους ανιχνευτές σας.
+settings-driver-status-connection-waiting = Αναμονή για σύνδεση του SteamVR ή του Monado μέσω του προγράμματος οδήγησης SlimeVR.
+settings-driver-status-connection-disabled = Είναι απενεργοποιημένο, οπότε τίποτα δεν μπορεί να συνδεθεί.
+settings-driver-status-connection-unavailable = Αυτή η έξοδος δεν υπάρχει σε αυτή την πλατφόρμα.
+settings-driver-bones = Απεσταλμένα οστά
+settings-driver-bones-description = Τα οστά που στέλνει αυτή η έξοδος ρυθμίζονται στη Δρομολόγηση οστών.
+settings-driver-bones-link = Άνοιγμα Δρομολόγησης οστών
+settings-driver-velocity = Αποστολή ταχύτητας
+settings-driver-velocity-description = Αποστολή δεδομένων γραμμικής και γωνιακής ταχύτητας στο πρόγραμμα οδήγησης. Επιτρέπει την πρόβλεψη στάσης ανιχνευτή στο SteamVR/Monado και συμβατότητα με εφαρμογές που αναμένουν αυτά τα δεδομένα.
 
 ## Tracker mechanics
-
+settings-general-mounting_method = Μέθοδος βαθμονόμησης τοποθέτησης
+settings-general-mounting_method-pose_only = Χρησιμοποιείται μόνο από τη βαθμονόμηση τοποθέτησης με στάση.
+settings-general-mounting_method-description = Ποια μέθοδο βαθμονόμησης τοποθέτησης θα χρησιμοποιηθεί για τη βαθμονόμηση του προσανατολισμού τοποθέτησης των ανιχνευτών σας.
+settings-general-tracker_mechanics-filtering = Φιλτράρισμα
+settings-general-tracker_mechanics-filtering-smoothing-strength = Ένταση εξομάλυνσης
+settings-general-tracker_mechanics-filtering-smoothing-strength-description = Εξομαλύνει την κίνηση. Ορίστε σε 0 για απενεργοποίηση.
+settings-general-tracker_mechanics-filtering-prediction-strength = Ένταση πρόβλεψης
+settings-general-tracker_mechanics-filtering-prediction-strength-description = Αντισταθμίζει την καθυστέρηση. Ορίστε σε 0 για απενεργοποίηση.
+settings-general-fk_settings-reset_behaviour_group = Συμπεριφορά επαναφοράς
+settings-general-tracker_mechanics-yaw-reset-smooth-time = Χρόνος εξομάλυνσης επαναφοράς εκτροπής (yaw)
+settings-general-tracker_mechanics-yaw-reset-smooth-time-description = Εξομαλύνει τις περιστροφές των ανιχνευτών κατά την επαναφορά εκτροπής (yaw). 0s απενεργοποιεί την εξομάλυνση.
+settings-general-tracker_mechanics-save_mounting_reset = Αποθήκευση αυτόματης βαθμονόμησης τοποθέτησης
+settings-general-tracker_mechanics-save_mounting_reset-description = Αποθηκεύει την αυτόματη βαθμονόμηση τοποθέτησης για τους ανιχνευτές μεταξύ επανεκκινήσεων. Χρήσιμο
+    όταν φοράτε στολή όπου οι ανιχνευτές δεν μετακινούνται μεταξύ συνεδριών. <b>Δεν συνιστάται για απλούς χρήστες!</b>
+settings-general-tracker_mechanics-magnetometer_group = Μαγνητόμετρο
+settings-general-tracker_mechanics-connection_group = Σύνδεση
+settings-general-tracker_mechanics-use_mag_on_all_trackers = Χρήση μαγνητομέτρου σε όλους τους ανιχνευτές IMU που το υποστηρίζουν
+settings-general-tracker_mechanics-use_mag_on_all_trackers-description = Χρησιμοποιεί το μαγνητόμετρο σε όλους τους ανιχνευτές που διαθέτουν συμβατό υλικολογισμικό, μειώνοντας την απόκλιση σε σταθερά μαγνητικά περιβάλλοντα.
+    Μπορεί να απενεργοποιηθεί ανά ανιχνευτή στις ρυθμίσεις του. <b>Παρακαλούμε μην απενεργοποιείτε κανέναν ανιχνευτή κατά την εναλλαγή αυτής της ρύθμισης!</b>
+settings-general-tracker_mechanics-trackers_over_usb = Ανιχνευτές μέσω USB
+settings-general-tracker_mechanics-trackers_over_usb-description = Ενεργοποιεί τη λήψη δεδομένων ανιχνευτών HID μέσω USB. Βεβαιωθείτε ότι οι συνδεδεμένοι ανιχνευτές έχουν ενεργοποιημένη τη <b>σύνδεση μέσω HID</b>!
+settings-general-tracker_mechanics-timeout_delay = Καθυστέρηση λήξης χρονικού ορίου
+settings-general-tracker_mechanics-timeout_delay-description = Πόσος χρόνος θα περάσει μέχρι ένας ανιχνευτής να επισημανθεί ως «{ tracker-status-disconnected }» όταν χαθεί η σύνδεση.
+settings-stay_aligned-description = Η Διαρκής ευθυγράμμιση μειώνει την απόκλιση IMU των ανιχνευτών. Οι ανιχνευτές που παραμένουν ακίνητοι κλειδώνουν στη θέση τους χωρίς καμία ρύθμιση. Για να διορθώνετε τους ανιχνευτές και ενώ κινείστε, καταγράψτε τις στάσεις που χρησιμοποιείτε με αυτούς.
+settings-stay_aligned-enabled-label = Ενεργοποίηση Διαρκούς ευθυγράμμισης
+settings-stay_aligned-enabled-label-description = Ενεργοποιήστε ή απενεργοποιήστε τη Διαρκή ευθυγράμμιση για όλους τους ανιχνευτές σας.
+settings-stay_aligned-status_group = Κατάσταση
+settings-stay_aligned-status-correction = Διόρθωση
+settings-stay_aligned-status-position = Τρέχουσα ανιχνευμένη θέση
+settings-stay_aligned-position-unknown = Δεν αναγνωρίζεται
+settings-stay_aligned-position-standing = Όρθια στάση
+settings-stay_aligned-position-sitting = Καθιστή στάση
+settings-stay_aligned-position-flat = Στο πάτωμα
+settings-stay_aligned-position-kneeling = Γονατιστή στάση
+settings-stay_aligned-trackers-missing = Δεν υπάρχει ιχνηλάτης για: { $parts }.
+settings-stay_aligned-status-badge-disabled = Ανενεργό
+settings-stay_aligned-status-badge-correcting = Διόρθωση
+settings-stay_aligned-status-badge-not_correcting = Χωρίς διόρθωση
+settings-stay_aligned-status-text-disabled = Ενεργοποιήστε τη Διατήρηση ευθυγράμμισης για να διορθώνονται οι ιχνηλάτες σας.
+settings-stay_aligned-status-text-correcting = Οι ιχνηλάτες που κινούνται διορθώνονται με βάση τη στάση στην οποία βρίσκεστε.
+settings-stay_aligned-status-text-pose_unusable = Οι ιχνηλάτες που κινούνται δεν διορθώνονται σε αυτή τη στάση.
+settings-stay_aligned-status-pose-name = { $pose }.
+settings-stay_aligned-status-badge-pose-ready = Έτοιμη
+settings-stay_aligned-status-badge-pose-not_recorded = Μη καταγεγραμμένη
+settings-stay_aligned-status-badge-pose-disabled = Απενεργοποιημένη
+settings-stay_aligned-status-badge-pose-unknown = Μη αναγνωρισμένη
+settings-stay_aligned-status-pose-ready = Οι ιχνηλάτες που κινούνται μπορούν να διορθωθούν με αυτή τη στάση.
+settings-stay_aligned-status-pose-not_recorded = Καταγράψτε αυτή τη στάση ώστε οι ιχνηλάτες που κινούνται να μπορούν να διορθώνονται σε αυτήν.
+settings-stay_aligned-status-pose-disabled = Αυτή η στάση είναι απενεργοποιημένη, οπότε οι ιχνηλάτες που κινούνται δεν διορθώνονται σε αυτήν.
+settings-stay_aligned-status-pose-unknown = Η θέση σας δεν ταιριάζει με καμία στάση, οπότε οι ιχνηλάτες που κινούνται δεν διορθώνονται.
+settings-stay_aligned-status-largest_correction = Μεγαλύτερη διόρθωση
+settings-stay_aligned-status-largest_correction-part = { $part }, από την τελευταία σας επαναφορά.
+settings-stay_aligned-status-largest_correction-none = Δεν διορθώθηκε κανένας ιχνηλάτης από την τελευταία σας επαναφορά.
+settings-stay_aligned-status-largest_correction-off = Δεν διορθώνεται τίποτα όσο η Διατήρηση ευθυγράμμισης είναι ανενεργή.
+settings-stay_aligned-poses_group = Χαλαρές στάσεις
+settings-stay_aligned-poses_group-description = Η Διατήρηση ευθυγράμμισης πρέπει να γνωρίζει πώς αναπαύονται τα πόδια σας σε κάθε στάση στην οποία παίζετε. Καταγράψτε αυτές που χρησιμοποιείτε. Χρησιμοποιούνται μόνο τα πόδια και ο κορμός σας· τα χέρια σας μπορούν να βρίσκονται οπουδήποτε.
+settings-stay_aligned-pose-standing = Όρθια στάση
+settings-stay_aligned-pose-standing-description = Σταθείτε χαλαρά με τα πόδια σας στη φυσική τους στάση.
+settings-stay_aligned-pose-sitting = Καθιστή στάση σε καρέκλα
+settings-stay_aligned-pose-sitting-description = Καθίστε χαλαρά σε μια καρέκλα, με τα πέλματα να ακουμπούν στο πάτωμα.
+settings-stay_aligned-pose-flat = Καθιστή στο πάτωμα ή ξαπλωτή ανάσκελα
+settings-stay_aligned-pose-flat-description = Καθίστε χαλαρά στο πάτωμα με τα πόδια σας τεντωμένα μπροστά σας.
+settings-stay_aligned-badge-recorded = Καταγεγραμμένη
+settings-stay_aligned-badge-not_recorded = Μη καταγεγραμμένη
+settings-stay_aligned-badge-default = Προεπιλογή
+settings-stay_aligned-record = Καταγραφή
+settings-stay_aligned-record_again = Εκ νέου καταγραφή
+settings-stay_aligned-toggle-record_first = Καταγράψτε πρώτα αυτή τη στάση
+settings-stay_aligned-debug-label = Αποσφαλμάτωση
+settings-stay_aligned-debug-description = Παρακαλούμε συμπεριλάβετε τις ρυθμίσεις σας όταν αναφέρετε προβλήματα σχετικά με τη Διατήρηση ευθυγράμμισης.
+settings-stay_aligned-debug-copy-label = Αντιγραφή ρυθμίσεων στο πρόχειρο
+settings-stay_aligned-debug-copy-short = Αντιγραφή
 
 ## Stay Aligned pose recorder
-
+settings-stay_aligned-recorder-close = Ακύρωση
+settings-stay_aligned-recorder-step-trackers = Ιχνηλάτες
+settings-stay_aligned-recorder-step-full_reset = Πλήρης επαναφορά
+settings-stay_aligned-recorder-step-mounting = Βαθμονόμηση τοποθέτησης
+settings-stay_aligned-recorder-step-feet_mounting = Βαθμονόμηση ποδιών
+settings-stay_aligned-recorder-step-record = Καταγραφή στάσης
+settings-stay_aligned-recorder-trackers-intro = Η Διατήρηση ευθυγράμμισης χρειάζεται έναν ιχνηλάτη στήθους, μέσης ή γοφών, καθώς και ιχνηλάτες και στους δύο μηρούς και τους δύο αστραγάλους.
+settings-stay_aligned-recorder-trackers-assign = Αντιστοίχιση ιχνηλατών
+settings-stay_aligned-recorder-full_reset-intro = Οι στάσεις μετρώνται από βαθμονομημένους ιχνηλάτες, επομένως οι ιχνηλάτες σας χρειάζονται πρώτα μια πλήρη επαναφορά.
+settings-stay_aligned-recorder-mounting-intro = Η κατεύθυνση των ποδιών σας μετράται από τον τρόπο τοποθέτησης των ιχνηλατών, επομένως χρειάζονται πρώτα βαθμονόμηση.
+settings-stay_aligned-recorder-feet_mounting-intro = Οι γωνίες των πελμάτων σας μετρώνται από τον τρόπο τοποθέτησης των ιχνηλατών ποδιών, και τα πόδια σας διαθέτουν ξεχωριστή βαθμονόμηση.
+settings-stay_aligned-recorder-arms = Τα χέρια μπορούν να βρίσκονται οπουδήποτε.
+settings-stay_aligned-recorder-record-step-0 = 1. Πατήστε «Έναρξη» και, στη συνέχεια, πάρτε τη στάση.
+settings-stay_aligned-recorder-record-step-1 = 2. Μείνετε ακίνητοι. Η στάση αποθηκεύεται μόλις όλοι οι ιχνηλάτες σας παραμείνουν ακίνητοι.
+settings-stay_aligned-recorder-start = Έναρξη
+settings-stay_aligned-recorder-start_over = Εκκίνηση από την αρχή
+settings-stay_aligned-recorder-try_again = Δοκιμάστε ξανά
+settings-stay_aligned-recorder-redo_preparation = Επανάληψη προετοιμασίας
+settings-stay_aligned-recorder-live-hold = Κρατήστε τη στάση και διατηρήστε τους ιχνηλάτες σας ακίνητους.
+settings-stay_aligned-recorder-live-wrong_pose = Λάθος στάση.
+settings-stay_aligned-recorder-live-detected = Εντοπίστηκε: { $position }.
+settings-stay_aligned-recorder-live-not_still = Ορισμένοι ιχνηλάτες δεν παρέμειναν ακίνητοι.
+settings-stay_aligned-recorder-live-missing = Λείπουν ορισμένοι ιχνηλάτες.
+settings-stay_aligned-recorder-live-not_calibrated = Οι ιχνηλάτες σας χρειάζονται πρώτα επαναφορά.
+settings-stay_aligned-recorder-part-upper_body = Άνω σώμα
+settings-stay_aligned-recorder-state-still = Σε ακινησία
+settings-stay_aligned-recorder-state-moving = Σε κίνηση
 
 ## Keybinds Page
-
+settings-keybinds-description = Αλλάξτε τους συνδυασμούς πλήκτρων για διάφορες συντομεύσεις
+keybind_config-keybind_name = Συντόμευση
+keybind_config-keybind_value = Συνδυασμός
+keybind_config-keybind_delay = Καθυστέρηση (δευτερόλεπτα)
+settings-keybinds_full-reset = Πλήρης επαναφορά
+settings-keybinds_yaw-reset = Επαναφορά εκτροπής (yaw)
+settings-keybinds_mounting-reset = Επαναφορά τοποθέτησης
+settings-keybinds_feet-mounting-reset = Επαναφορά τοποθέτησης ποδιών
+settings-keybinds_pause-tracking = Παύση παρακολούθησης
+settings-keybinds_reset-all-button = Επαναφορά όλων
+settings-keybinds-system-managed-description = Το περιβάλλον εργασίας σας διαχειρίζεται το ίδιο τις καθολικές συντομεύσεις, επομένως πρέπει να τις αλλάξετε από τις ρυθμίσεις του συστήματός σας.
+settings-keybinds-open-system-settings-button = Άνοιγμα ρυθμίσεων συστήματος
+settings-keybinds-system-managed-hint = Ρύθμιση στις ρυθμίσεις συστήματος
+settings-keybinds-unsupported-description = Οι καθολικές συντομεύσεις πλήκτρων δεν υποστηρίζονται σε αυτή την πλατφόρμα.
+settings-sidebar-keybinds = Συντομεύσεις πλήκτρων
+settings-keybinds-recorder-modal-title = Αντιστοίχιση συντόμευσης για
+settings-keybinds-recorder-modal-unbind-button = Αποδέσμευση
+settings-keybinds-recorder-modal-done-button = Τέλος
+settings-keybinds-recorder-modal-cancel-button = Ακύρωση
+settings-keybinds-recorder-modal-key-enter = Enter
+settings-keybinds-recorder-modal-key-backspace = Backspace
+settings-keybinds-recorder-modal-key-escape = Esc
+settings-keybinds-already-assigned = Χρησιμοποιείται ήδη από: { $name }
+settings-keybinds-click-to-record = Κάντε κλικ για καταγραφή συντόμευσης
+settings-keybinds-change-shortcut = Κάντε κλικ για αλλαγή συντόμευσης
+settings-keybinds-reset-single = Επαναφορά συντόμευσης στην προεπιλογή
+settings-reset-single = Επαναφορά αυτής της ρύθμισης στην προεπιλογή
+settings-keybinds-recorder-hint-recording = Κρατήστε πατημένα τα πλήκτρα που θέλετε και, στη συνέχεια, αφήστε τα
+settings-keybinds-error-unsupported-key = Αυτό το πλήκτρο δεν μπορεί να χρησιμοποιηθεί σε συντόμευση
+settings-keybinds-error-add-modifier = Κρατήστε πατημένο το Ctrl, Alt ή Super μαζί με αυτό το πλήκτρο
 
 ## FK/Tracking settings
 
+# Floor clip:
+# Why the name: came from the idea of noclip in video games, but is the opposite where clipping to the floor is a desired feature
+# Definition: prevents the foot trackers from going lower than they were when a reset was performed
+settings-general-fk_settings-leg_tweak-floor_clip = Περιορισμός δαπέδου
+
+# Skating correction:
+# Why the name: without this enabled the feet will often slide across the ground as if you're skating across the ground.
+#  Since this largely prevents this, it corrects for it hence skating correction.
+# Definition: Guesses when each foot is in contact with the ground and uses that information to lock them in place.
+settings-general-fk_settings-leg_tweak-skating_correction = Διόρθωση ολίσθησης
+settings-general-fk_settings-leg_tweak-toe_snap = Προσκόλληση δακτύλων
+settings-general-fk_settings-leg_tweak-foot_plant = Σταθεροποίηση πέλματος
+settings-general-fk_settings-leg_tweak-skating_correction-amount = Ένταση διόρθωσης ολίσθησης
+settings-general-fk_settings-leg_tweak-skating_correction-amount-description = Μια υψηλότερη τιμή θα επιφέρει πιο έντονη διόρθωση εις βάρος της ακρίβειας κατά τη διάρκεια ορισμένων κινήσεων.
+settings-general-fk_settings-leg_tweak-skating_correction-description = Διορθώνει την ολίσθηση των ποδιών, αλλά μπορεί να μειώσει την ακρίβεια κατά τη διάρκεια ορισμένων κινήσεων.
+settings-general-fk_settings-leg_tweak-floor_clip-description = Αποτρέπει τη διείσδυση των ποδιών μέσα από το δάπεδο, μετακινώντας τα προς τα πάνω όταν συμβαίνει.
+settings-general-fk_settings-leg_tweak-toe_snap-description = Όταν δεν χρησιμοποιείτε ιχνηλάτες ποδιών, εκτιμά την περιστροφή των πελμάτων σας όταν στέκεστε στις μύτες των ποδιών.
+settings-general-fk_settings-leg_tweak-foot_plant-description = Όταν δεν χρησιμοποιείτε ιχνηλάτες ποδιών, διατηρεί τα πέλματά σας παράλληλα με το έδαφος όταν το ακουμπούν.
+settings-general-fk_settings-leg_fk = Παρακολούθηση ποδιών
+settings-general-fk_settings-leg_fk-reset_mounting_feet-v1 = Επιβολή βαθμονόμησης τοποθέτησης ποδιών
+settings-general-fk_settings-leg_fk-reset_mounting_feet-description-v1 = Επιβολή βαθμονόμησης τοποθέτησης ποδιών κατά τη βαθμονόμηση τοποθέτησης σώματος.
+settings-general-fk_settings-constraints_group = Περιορισμοί
+settings-general-fk_settings-enforce_joint_constraints = Όρια σκελετού
+settings-general-fk_settings-enforce_joint_constraints-enforce_constraints-description = Αποτρέπει την περιστροφή των αρθρώσεων πέρα από το όριό τους
+settings-general-fk_settings-position_group = Παρακολούθηση θέσης
+settings-general-fk_settings-ik = Δεδομένα θέσης
+settings-general-fk_settings-ik-use_position-description = Χρησιμοποιεί δεδομένα θέσης για IK από ιχνηλάτες που τα παρέχουν. Όταν το ενεργοποιείτε, βεβαιωθείτε ότι έχετε κάνει πλήρη επαναφορά και εκ νέου βαθμονόμηση εντός του παιχνιδιού.
+settings-general-fk_settings-reset_settings-reset_reliable_reference_attitude = Επαναφορά προσανατολισμού HMD
+settings-general-fk_settings-reset_settings-reset_reliable_reference_attitude-description = Επαναφορά της κατακόρυφης περιστροφής ενός VR headset κατά την εκτέλεση πλήρους επαναφοράς. Χρήσιμο όταν το φοράτε στο μέτωπο για VTubing ή καταγραφή κίνησης (mocap). Μην το ενεργοποιείτε για VR.
+settings-general-fk_settings-arms_mounting_reset_mode = Λειτουργία επαναφοράς τοποθέτησης βραχιόνων
+settings-general-fk_settings-arms_mounting_reset_mode-description = Αλλάξτε ποια στάση βραχιόνων αναμένεται για την επαναφορά τοποθέτησης.
+settings-general-fk_settings-arms_mounting_reset_mode-back = Πίσω
+settings-general-fk_settings-arms_mounting_reset_mode-back-description = Αναμένει τους βραχίονες να πηγαίνουν προς τα πίσω και τους πήχεις προς τα εμπρός. Συνιστάται για VR.
+settings-general-fk_settings-arms_mounting_reset_mode-t_pose = Στάση T (T-pose)
+settings-general-fk_settings-arms_mounting_reset_mode-t_pose-description = Αναμένει τα χέρια σας να είναι σηκωμένα στα πλάγια.
+settings-general-fk_settings-arms_mounting_reset_mode-forward = Μπροστά
+settings-general-fk_settings-arms_mounting_reset_mode-forward-description = Αναμένει τα χέρια σας να είναι σηκωμένα προς τα εμπρός. Συνιστάται για VTubing.
+settings-general-fk_settings-skeleton_settings-ratios = Αναλογίες σκελετού
+settings-general-fk_settings-skeleton_settings-ratios-description = Προσαρμόστε τη συμπεριφορά του σκελετού. Ίσως χρειαστεί να ρυθμίσετε ξανά τις αναλογίες σας μετά την αλλαγή αυτών.
+settings-general-fk_settings-skeleton_settings-spine_curvature = Καμπυλότητα σπονδυλικής στήλης
+settings-general-fk_settings-skeleton_settings-spine_curvature-description = Πόσο καμπυλώνει η σπονδυλική στήλη κατά το σκύψιμο αντί να παραμένει ίσια. Χρησιμοποιήστε χαμηλότερη τιμή για πιο άκαμπτες κινήσεις ή υψηλότερη για πιο ευέλικτες κινήσεις.
+settings-general-fk_settings-skeleton_settings-impute_spine_from_upper_to_lower = Εκτίμηση ελλιπών ιχνηλατών σπονδυλικής στήλης από άνω προς κάτω
+settings-general-fk_settings-skeleton_settings-impute_spine_from_upper_to_lower-description = Για ιχνηλάτες σπονδυλικής στήλης που λείπουν, σε ποιο βαθμό να βασίζεται στους κάτω ιχνηλάτες αντί για τους άνω. Χρησιμοποιήστε χαμηλότερη τιμή για μεγαλύτερη απομόνωση των γοφών ή υψηλότερη για αυξημένη σταθερότητα σε ξαπλωτή στάση.
+settings-general-fk_settings-skeleton_settings-interpolate_upper_legs_twist_with_lower_legs = Παρεμβολή στρέψης των μηρών με τις κνήμες
+settings-general-fk_settings-skeleton_settings-interpolate_upper_legs_twist_with_lower_legs-description = Πόσο ακολουθεί η στρέψη των μηρών σας αυτή των κνημών σας. Χρησιμοποιήστε χαμηλότερη τιμή για καταγραφή κίνησης (mocap) ή υψηλότερη για VR.
+settings-general-fk_settings-self_localization-title = Λειτουργία καταγραφής κίνησης
+settings-general-fk_settings-self_localization-description = Η Λειτουργία καταγραφής κίνησης επιτρέπει στον σκελετό να παρακολουθεί κατά προσέγγιση τη θέση του χωρίς ιχνηλάτη θέσης.
 
 ## Gesture control settings (tracker tapping)
+settings-general-gesture_control-subtitle = Ενέργειες ιχνηλατών
+settings-general-gesture_control-description = Επιτρέπει την ενεργοποίηση επαναφορών με επαναλαμβανόμενο ελαφρύ χτύπημα ενός ιχνηλάτη ή πατώντας το κουμπί του.
 
+# This is a unit: 3 taps, 2 taps, 1 tap
+# $amount (Number) - Amount of taps (touches to the tracker's case)
+settings-general-gesture_control-taps =
+    { $amount ->
+    [one] 1 χτύπημα
+    *[other] { $amount } χτυπήματα
+    }
+
+# This is a unit: 3 trackers, 2 trackers, 1 tracker
+# $amount (Number) - Amount of trackers
+settings-general-gesture_control-trackers =
+    { $amount ->
+    [one] 1 ιχνηλάτης
+    *[other] { $amount } ιχνηλάτες
+    }
+settings-general-gesture_control-BUTTON = Κουμπί
+settings-general-gesture_control-TAP = Χτύπημα
+settings-general-gesture_control-BOTH = Και τα δύο
+settings-general-gesture_control-column-action = Ενέργεια
+settings-general-gesture_control-column-tracker = Ιχνηλάτης
+settings-general-gesture_control-column-method = Μέθοδος
+settings-general-gesture_control-column-taps = Χτυπήματα
+settings-general-gesture_control-column-delay = Καθυστέρηση
+settings-general-gesture_control-yawReset-name = Επαναφορά εκτροπής (yaw)
+settings-general-gesture_control-fullReset-name = Πλήρης επαναφορά
+settings-general-gesture_control-mountingReset-name = Βαθμονόμηση τοποθέτησης
+
+# The number of trackers that can have higher acceleration before a tap is rejected
+settings-general-gesture_control-tapsTrackersOverThreshold = Ιχνηλάτες χτυπημάτων πάνω από το όριο
+settings-general-gesture_control-numberTrackersOverThreshold-description = Αυξήστε αυτή την τιμή αν δεν λειτουργεί ο εντοπισμός χτυπημάτων. Μην την αυξάνετε περισσότερο από όσο χρειάζεται για να λειτουργήσει, ώστε να αποφύγετε ψευδείς ενεργοποιήσεις.
 
 ## Appearance settings
-
+settings-interface-appearance = Εμφάνιση
+settings-interface-appearance-text_group = Κείμενο
+settings-interface-appearance-language_group = Γλώσσα
+settings-utils-advanced-developer_group = Προγραμματιστής
+settings-general-interface-dev_mode = Λειτουργία προγραμματιστή
 settings-general-interface-dev_mode-description = This mode can be useful if you need in-depth data or need to interact with connected trackers on a more advanced level.
+settings-general-interface-theme = Θέμα χρωμάτων
+settings-general-interface-theme-description = Τα χρώματα που χρησιμοποιούνται σε όλη τη διεπαφή.
+settings-general-interface-lang = Επιλογή γλώσσας
+settings-general-interface-lang-description = Αλλάξτε την προεπιλεγμένη γλώσσα.
+settings-general-interface-lang-placeholder = Επιλέξτε τη γλώσσα που θέλετε να χρησιμοποιήσετε
+
+# Keep the font name untranslated
+settings-interface-appearance-font = Γραμματοσειρά διεπαφής
+settings-interface-appearance-font-description = Αυτό αλλάζει τη γραμματοσειρά που χρησιμοποιεί η διεπαφή.
+settings-interface-appearance-font-placeholder = Προεπιλεγμένη γραμματοσειρά
+settings-interface-appearance-font-os_font = Γραμματοσειρά συστήματος
+settings-interface-appearance-font-slime_font = Προεπιλεγμένη γραμματοσειρά
+settings-interface-appearance-font_size = Βασική κλίμακα γραμματοσειράς
+settings-interface-appearance-font_size-description = Αυτό επηρεάζει το μέγεθος γραμματοσειράς ολόκληρης της διεπαφής, εκτός από αυτό το πλαίσιο ρυθμίσεων.
 
 ## Notification settings
-
+settings-general-interface-feedback_sound = Ήχος ανάδρασης
+settings-general-interface-feedback_sound-description = Αυτή η επιλογή αναπαράγει έναν ήχο όταν ενεργοποιείται μια επαναφορά.
+settings-general-interface-feedback_sound-volume = Ένταση ήχου ανάδρασης
+settings-general-interface-feedback_sound-volume-description = Πόσο δυνατός είναι ο ήχος επαναφοράς.
+settings-general-interface-connected_trackers_warning = Προειδοποίηση συνδεδεμένων ιχνηλατών
+settings-general-interface-connected_trackers_warning-description = Αυτή η επιλογή εμφανίζει ένα αναδυόμενο παράθυρο κάθε φορά που προσπαθείτε να κλείσετε το { -app-name } ενώ έχετε έναν ή περισσότερους συνδεδεμένους ιχνηλάτες. Σας υπενθυμίζει να απενεργοποιείτε τους ιχνηλάτες σας όταν τελειώσετε για εξοικονόμηση μπαταρίας.
 
 ## Behavior settings
-
+settings-interface-behavior = Συμπεριφορά
+settings-interface-notifications = Ειδοποιήσεις
+settings-interface-behavior-desktop_group = Επιφάνεια εργασίας
+settings-interface-behavior-input_group = Είσοδος
+settings-interface-behavior-privacy_group = Απόρρητο
+settings-general-interface-use_tray = Ελαχιστοποίηση στην περιοχή ειδοποιήσεων
+settings-general-interface-use_tray-description = Σας επιτρέπει να κλείσετε το παράθυρο χωρίς να κλείσει ο διακομιστής { -app-name }, ώστε να συνεχίσετε να τον χρησιμοποιείτε χωρίς να σας ενοχλεί το GUI.
+settings-general-interface-discord_presence = Κοινοποίηση δραστηριότητας στο Discord
+settings-general-interface-discord_presence-description = Ενημερώνει την εφαρμογή Discord ότι χρησιμοποιείτε το { -app-name } μαζί με τον αριθμό των ανιχνευτών IMU που χρησιμοποιείτε.
+settings-general-interface-discord_presence-message =
+    { $amount ->
+    [0] Χρήση του { -app-name }
+    [one] Χρήση 1 ανιχνευτή
+    *[other] Χρήση { $amount } ανιχνευτών
+    }
+settings-interface-behavior-error_tracking = Συλλογή σφαλμάτων μέσω Sentry.io
+settings-interface-behavior-error_tracking-label = Αποστολή σφαλμάτων στους προγραμματιστές
+settings-interface-behavior-error_tracking-summary = Κοινοποιήστε αναφορές σφαλμάτων και διαγνωστικά δεδομένα για τον εντοπισμό και τη διόρθωση προβλημάτων.
+settings-interface-behavior-error_tracking-unconfigured = Δεν έχει οριστεί προορισμός για τις αναφορές σφαλμάτων. Οι αναφορές δεν αποστέλλονται στο SlimeVR ή σε εξωτερικούς διακομιστές.
+settings-interface-behavior-error_tracking-no_personal_data = <b>Δεν συλλέγουμε προσωπικές πληροφορίες</b>, όπως τη διεύθυνση IP ή τα διαπιστευτήρια ασύρματου δικτύου σας. Το { -app-name } σέβεται το απόρρητό σας!
+settings-interface-behavior-error_tracking-collects = Για να παρέχουμε την καλύτερη εμπειρία χρήσης, συλλέγουμε:
+settings-interface-behavior-error_tracking-collects-errors = Αναφορές σφαλμάτων και μετρήσεις απόδοσης
+settings-interface-behavior-error_tracking-collects-system = Πληροφορίες λειτουργικού συστήματος και υλικού ανιχνευτών
+settings-interface-behavior-error_tracking-collects-recordings = Καταγραφές της διεπαφής του { -app-name } (τα πεδία κειμένου αποκρύπτονται)
+settings-interface-behavior-error_tracking-collects-usage = Ποιες λειτουργίες χρησιμοποιείτε
+settings-interface-behavior-error_tracking-collects-proportions = Τις αναλογίες του σώματός σας, για να βελτιώσουμε τις αυτόματες αναλογίες
+settings-interface-behavior-error_tracking-footer = Αυτά τα δεδομένα συνδέονται με ένα τυχαίο αναγνωριστικό και όχι με την ταυτότητά σας, και μας βοηθούν να εντοπίζουμε σφάλματα και προβλήματα στο { -app-name }. Συλλέγονται μέσω του Sentry.io.
+settings-interface-behavior-error_tracking-details = Τι συλλέγουμε
+settings-interface-behavior-bvh_directory = Φάκελος αποθήκευσης εγγραφών BVH
+settings-interface-behavior-bvh_directory-description = Επιλέξτε έναν φάκελο για την αποθήκευση των εγγραφών σας BVH, ώστε να μην χρειάζεται να επιλέγετε τοποθεσία κάθε φορά.
+settings-interface-behavior-bvh_directory-label = Φάκελος για εγγραφές BVH
+settings-interface-behavior-bvh_directory-browse = Επιλογή φακέλου…
+settings-interface-behavior-bvh_directory-clear = Εκκαθάριση
+settings-interface-behavior-bvh_directory-placeholder = Ερώτηση για τοποθεσία κάθε φορά
+settings-interface-behavior-skeleton_mesh = Στυλ προεπισκόπησης σκελετού
+settings-interface-behavior-skeleton_mesh-description = Σχεδίαση της προεπισκόπησης σώματος με συμπαγή τρισδιάστατα σχήματα αντί για απλές γραμμές. Απενεργοποιήστε το σε συσκευές χαμηλής ισχύος.
+settings-interface-behavior-skeleton_mesh-label = Χρήση 3D σχημάτων
+settings-interface-behavior-skeleton_mesh-lines = Γραμμές
+settings-interface-behavior-skeleton_mesh-mesh = 3D σχήματα
+settings-interface-behavior-controller_nav = Πλοήγηση με χειριστήριο παιχνιδιών
+settings-interface-behavior-controller_nav-description = Μετακινήστε την εστίαση στη διεπαφή με ένα χειριστήριο παιχνιδιών: το D-pad ή ο αριστερός μοχλός μετακινούνται μεταξύ στοιχείων ελέγχου, το A ενεργοποιεί, το B επιστρέφει, μόνο όταν είναι συνδεδεμένο χειριστήριο. Κρατώντας πατημένο το Ctrl ή το Alt με τα βελάκια μετακινείται πάντα την εστίαση με τον ίδιο τρόπο.
 
 ## Serial settings
+settings-serial = Σειριακή κονσόλα USB
 
+# This cares about multilines
+settings-serial-description = Αυτή είναι μια ζωντανή ροή πληροφοριών για τη σειριακή επικοινωνία μέσω USB.
+    Μπορεί να φανεί χρήσιμη για τον εντοπισμό προβλημάτων υλικολογισμικού ή υλικού.
+settings-serial-connection_lost = Η σειριακή σύνδεση χάθηκε. Επανασύνδεση...
+settings-serial-busy = Η θύρα χρησιμοποιείται από μια ενημέρωση υλικολογισμικού, η κονσόλα θα συνεχίσει μετά
+settings-serial-opening = Άνοιγμα της σειριακής θύρας...
+settings-serial-open_failed = Δεν ήταν δυνατό το άνοιγμα της σειριακής θύρας. Βεβαιωθείτε ότι δεν τη χρησιμοποιεί κάποιο άλλο πρόγραμμα και ότι έχετε δικαίωμα πρόσβασης σε αυτή.
+settings-serial-no_port = Δεν έχει επιλεγεί σειριακή συσκευή
+settings-serial-reboot = Επανεκκίνηση
+settings-serial-factory_reset = Επαναφορά εργοστασιακών ρυθμίσεων
+
+# This cares about multilines
+# <b>text</b> means that the text should be bold
+settings-serial-factory_reset-warning = <b>Προειδοποίηση:</b> Αυτό θα επαναφέρει τον ανιχνευτή στις εργοστασιακές ρυθμίσεις.
+    Αυτό σημαίνει ότι οι ρυθμίσεις Wi-Fi και βαθμονόμησης <b>θα χαθούν όλες!</b>
+settings-serial-factory_reset-warning-ok = Γνωρίζω τι κάνω
+settings-serial-factory_reset-warning-cancel = Ακύρωση
+settings-serial-serial_select = Επιλέξτε σειριακή θύρα
+settings-serial-get_wifi_scan = Σάρωση Wi-Fi
+settings-serial-enter_pairing = Είσοδος σε σύζευξη
+settings-serial-exit_pairing = Έξοδος από σύζευξη
+settings-serial-calibrate = Βαθμονόμηση
+settings-serial-six_side_calibrate = Βαθμονόμηση 6 πλευρών
+settings-serial-dfu = Είσοδος σε DFU
+settings-serial-meow = Νιάου!
+settings-serial-save_logs = Αποθήκευση σε αρχείο
+settings-serial-send_command = Αποστολή
+settings-serial-send_command-placeholder = Εντολή...
+settings-serial-disconnect = Αποσύνδεση
+settings-serial-connect = Σύνδεση
+settings-serial-send_command-warning = <b>Προειδοποίηση:</b> Η εκτέλεση σειριακών εντολών μπορεί να οδηγήσει σε απώλεια δεδομένων ή να αχρηστεύσει τους ανιχνευτές.
+settings-serial-send_command-warning-ok = Γνωρίζω τι κάνω
+settings-serial-send_command-warning-cancel = Ακύρωση
+settings-serial-search = Αναζήτηση στην έξοδο
+settings-serial-commands = Εντολές
+settings-serial-module = Μονάδα
+settings-serial-module-all = Όλες οι μονάδες
 
 ## Logs settings
-
+settings-logs = Αρχεία καταγραφής
+settings-logs-description = Παρακολουθήστε τις καταγραφές σε πραγματικό χρόνο. Όταν ζητάτε βοήθεια, εξαγάγετέ τες και επισυνάψτε το αρχείο .zip στο μήνυμά σας.
+settings-logs-tab-live = Ζωντανά
+settings-logs-tab-files = Αρχεία ({ $count })
+settings-logs-copy = Αντιγραφή εμφανιζόμενων γραμμών
+settings-logs-export_all = Εξαγωγή όλων των καταγραφών (.zip)
+settings-logs-export-title = Εξαγωγή καταγραφών
+settings-logs-export-all = Όλα τα αρχεία καταγραφής (.zip)
+settings-logs-export-all-description = Κάθε αρχείο καταγραφής, για αναφορές σφαλμάτων
+settings-logs-export-source = Μόνο αρχεία { $source } (.zip)
+settings-logs-export-selected =
+    { $count ->
+    [one] Εξαγωγή 1 επιλεγμένου αρχείου (.zip)
+    *[other] Εξαγωγή { $count } επιλεγμένων αρχείων (.zip)
+    }
+settings-logs-sources = Πηγές
+settings-logs-module = Μονάδα
+settings-logs-module-all = Όλες οι μονάδες
+settings-logs-source-all = Όλες
+settings-logs-source-slimevr_server = Διακομιστής
+settings-logs-source-gui = GUI
+settings-logs-source-openvr_driver = Πρόγραμμα οδήγησης OpenVR
+settings-logs-source-bindings_provider = Πάροχος αντιστοιχίσεων
+settings-logs-level = Επίπεδο
+settings-logs-level-debug = Αποσφαλμάτωση
+settings-logs-level-info = Πληροφορίες
+settings-logs-level-warn = Προειδοποίηση
+settings-logs-level-error = Σφάλμα
+settings-logs-logger = Καταγραφέας
+settings-logs-logger-all = Όλα
+settings-logs-search = Αναζήτηση μηνυμάτων
+settings-logs-filters = Φίλτρα
+settings-logs-details-show = Εμφάνιση λεπτομερειών
+settings-logs-details-hide = Απόκρυψη λεπτομερειών
+settings-logs-new_lines =
+    { $count ->
+    [one] 1 νέα γραμμή
+    *[other] { $count } νέες γραμμές
+    }
+settings-logs-status-live = Ζωντανά
+settings-logs-status-paused = Σε παύση
+settings-logs-status-file = Αρχείο
+settings-logs-lines =
+    { $total ->
+    [one] 1 γραμμή
+    *[other] { $total } γραμμές
+    }
+settings-logs-lines-filtered = { $shown } από { $total } γραμμές
+settings-logs-pause = Παύση
+settings-logs-resume = Συνέχιση
+settings-logs-clear = Εκκαθάριση προβολής
+settings-logs-open_folder = Άνοιγμα φακέλου καταγραφών
+settings-logs-back = Επιστροφή στα αρχεία
+settings-logs-viewing = Προβολή του { $name }
+settings-logs-files-empty = Δεν υπάρχουν ακόμη αρχεία καταγραφής.
+settings-logs-files-current = τρέχον
+settings-logs-files-part = Μέρος { $part }
+settings-logs-files-count =
+    { $count ->
+    [one] 1 αρχείο
+    *[other] { $count } αρχεία
+    }
+settings-logs-files-view = Προβολή
+settings-logs-files-save = Αποθήκευση
 
 ## OSC VRChat settings
+settings-osc-vrchat = VRChat OSC
 
+# This cares about multilines
+settings-osc-vrchat-description-v1 = Αλλάξτε τις ρυθμίσεις για το VRChat OSC και το πρότυπο OSC Trackers που χρησιμοποιείται για την αποστολή
+    δεδομένων ανίχνευσης σε εφαρμογές χωρίς SteamVR (π.χ. αυτόνομο Quest).
+    Βεβαιωθείτε ότι έχετε ενεργοποιήσει το OSC στο VRChat από το Action Menu, στην ενότητα OSC > Enabled.
+settings-osc-vrchat-output_group = Έξοδος
+settings-osc-vrchat-network_group = Δίκτυο
+settings-osc-vrchat-enable = Ενεργοποίηση
+settings-osc-vrchat-enable-description = Ενεργοποίηση ή απενεργοποίηση της αποστολής και λήψης δεδομένων.
+settings-osc-vrchat-network = Θύρες δικτύου
+settings-osc-vrchat-network-port_in =
+    .label = Θύρα εισόδου
+    .placeholder = Θύρα εισόδου (προεπιλογή: 9001)
+settings-osc-vrchat-network-port_out =
+    .label = Θύρα εξόδου
+    .placeholder = Θύρα εξόδου (προεπιλογή: 9000)
+settings-osc-vrchat-network-address = Διεύθυνση δικτύου
+settings-osc-vrchat-network-address-description-v1 = Επιλέξτε τη διεύθυνση στην οποία θα αποστέλλονται τα δεδομένα. Μπορεί να παραμείνει ως έχει για το VRChat.
+settings-osc-vrchat-network-address-placeholder = Διεύθυνση IP του VRChat
 
 ## VRChat OSC status
-
+settings-osc-vrchat-status-title = Κατάσταση
+settings-osc-vrchat-status-input = Είσοδος
 settings-osc-vrchat-status-tracking = Περιστροφή
+settings-osc-vrchat-status-output = Έξοδος
+settings-osc-vrchat-status-oscquery = OSCQuery
+settings-osc-vrchat-status-input-idle = Χωρίς ακρόαση
+settings-osc-vrchat-status-input-listening = Ακρόαση στη θύρα {$port}
+settings-osc-vrchat-status-input-last-data = Τελευταία δεδομένα από το VRChat: {$elapsed}.
+settings-osc-vrchat-status-input-no-data = Δεν έχουν ληφθεί ακόμη δεδομένα από το VRChat.
+settings-osc-vrchat-status-tracking-received = Τελευταία στάση που ελήφθη: {$elapsed}.
+settings-osc-vrchat-status-tracking-disabled = Το VRChat είναι συνδεδεμένο, αλλά δεν στέλνει δεδομένα ανίχνευσης κεφαλιού/καρπού. Ενεργοποιήστε τον διακόπτη δεδομένων ανίχνευσης OSC στις ρυθμίσεις του VRChat. <OscTrackingLink>Δείτε πώς να το ενεργοποιήσετε.</OscTrackingLink>
+settings-osc-vrchat-status-tracking-unknown = Αναμονή για σύνδεση του VRChat.
+settings-osc-vrchat-status-output-idle = Χωρίς προορισμό
+settings-osc-vrchat-status-output-waiting = Προορισμός {$address}:{$port} ({$source})
+settings-osc-vrchat-status-output-sending = Αποστολή σε {$address}:{$port} ({$source})
+settings-osc-vrchat-status-output-target = Προορισμός {$address}:{$port} ({$source})
+settings-osc-vrchat-status-output-last-frame = Τελευταίο καρέ που εστάλη: {$elapsed}
+settings-osc-vrchat-status-output-no-frame = Δεν έχει σταλεί κανένα καρέ ακόμη.
+settings-osc-vrchat-status-source-manual = χειροκίνητο
+settings-osc-vrchat-status-source-auto = αυτόματος εντοπισμός
+settings-osc-vrchat-status-oscquery-disabled = OSCQuery ανενεργό
+settings-osc-vrchat-status-oscquery-advertising = Γνωστοποίηση στη θύρα {$port}
+settings-osc-vrchat-status-oscquery-searching = Δεν βρέθηκαν ακόμη πελάτες VRChat.
+settings-osc-vrchat-status-oscquery-manual = Δεν γίνεται αναζήτηση πελατών VRChat· αποστολή στη χειροκίνητη διεύθυνση.
+settings-osc-vrchat-status-oscquery-discovered-title = Πελάτες VRChat που εντοπίστηκαν:
+settings-osc-vrchat-status-oscquery-switch = Εναλλαγή
+settings-osc-vrchat-status-oscquery-active = Ενεργό
+settings-osc-vrchat-status-network-mode = Λειτουργία δικτύου
+settings-osc-vrchat-status-network-mode-auto = Αυτόματη
+settings-osc-vrchat-status-network-mode-manual = Χειροκίνητη
+settings-osc-vrchat-status-network-mode-manual_only = Χρησιμοποιείται μόνο όταν η λειτουργία δικτύου είναι χειροκίνητη.
+settings-osc-vrchat-status-network-mode-description = Η αυτόματη λειτουργία εντοπίζει το VRChat μέσω OSCQuery. Η χειροκίνητη λειτουργία χρησιμοποιεί την καθορισμένη διεύθυνση και τις θύρες.
+settings-osc-vrchat-status-network-manual-description = Ρυθμίστε χειροκίνητα την τοπική θύρα εισόδου και τον προορισμό VRChat OSC.
+settings-osc-vrchat-status-badge-idle = Αδρανές
+settings-osc-vrchat-status-badge-listening = Ακρόαση
+settings-osc-vrchat-status-badge-ready = Έτοιμο
+settings-osc-vrchat-status-badge-found = Βρέθηκε
+settings-osc-vrchat-status-badge-searching = Αναζήτηση
+settings-osc-vrchat-status-badge-disabled = Απενεργοποιημένο
 settings-osc-vrchat-status-badge-error = σφάλμα
+settings-osc-vrchat-status-badge-received = Ελήφθη
+settings-osc-vrchat-status-badge-not-sent = Δεν εστάλη
+settings-osc-vrchat-status-badge-unknown = Άγνωστο
 
 ## VMC OSC settings
+settings-osc-vmc = Εικονική καταγραφή κίνησης (VMC)
 
+# This cares about multilines
+settings-osc-vmc-description = Αλλάξτε τις ρυθμίσεις για το πρωτόκολλο VMC (Virtual Motion Capture)
+    ώστε να στέλνετε δεδομένα οστών του { -app-name } και να λαμβάνετε δεδομένα οστών από άλλες εφαρμογές.
+settings-osc-vmc-output_group = Έξοδος
+settings-osc-vmc-network_group = Δίκτυο
+settings-osc-vmc-enable = Ενεργοποίηση
+settings-osc-vmc-enable-description = Ενεργοποίηση ή απενεργοποίηση της αποστολής και λήψης δεδομένων.
+settings-osc-vmc-network = Θύρες δικτύου
+settings-osc-vmc-network-description = Ορίστε τις θύρες για ακρόαση και αποστολή δεδομένων μέσω VMC.
+settings-osc-vmc-network-port_in =
+    .label = Θύρα εισόδου
+    .placeholder = Θύρα εισόδου (προεπιλογή: 39540)
+settings-osc-vmc-network-port_out =
+    .label = Θύρα εξόδου
+    .placeholder = Θύρα εξόδου (προεπιλογή: 39539)
+settings-osc-vmc-network-address = Διεύθυνση δικτύου
+settings-osc-vmc-network-address-description = Επιλέξτε σε ποια διεύθυνση θα αποστέλλονται τα δεδομένα μέσω VMC.
+settings-osc-vmc-network-address-placeholder = Διεύθυνση IPv4
+settings-osc-vmc-avatar_group = Άβαταρ
+settings-osc-vmc-vrm = Μοντέλο VRM
+settings-osc-vmc-vrm-description = Φορτώστε ένα μοντέλο VRM για να χρησιμοποιήσετε τις αναλογίες οστών του και να εξασφαλίσετε μεγαλύτερη συμβατότητα με άλλες εφαρμογές.
+settings-osc-vmc-vrm-untitled_model = Μοντέλο χωρίς τίτλο
+settings-osc-vmc-vrm-file_select = Σύρετε και αποθέστε ένα μοντέλο για χρήση ή <u>αναζητήστε</u>
+settings-osc-vmc-anchor_hip = Αγκύρωση στους γοφούς
+settings-osc-vmc-anchor_hip-description = Όταν είναι ενεργοποιημένο, το άβαταρ παραμένει αγκυρωμένο στους γοφούς και αποστέλλονται μόνο οι περιστροφές, χρήσιμο για καθιστό VTubing. Όταν είναι απενεργοποιημένο, το άβαταρ ακολουθεί το κεφάλι σας και κινείται στον χώρο.
+settings-osc-vmc-mirror_tracking = Κατοπτρισμός παρακολούθησης
+settings-osc-vmc-mirror_tracking-description = Οριζόντιος κατοπτρισμός της παρακολούθησης.
+settings-osc-vmc-status-input = Είσοδος
+settings-osc-vmc-status-output = Έξοδος
+settings-osc-vmc-status-vrm = Μοντέλο VRM
+settings-osc-vmc-status-input-idle = Δεν γίνεται ακρόαση
+settings-osc-vmc-status-input-listening = Ακρόαση στη θύρα {$port}
+settings-osc-vmc-status-input-last-data = Τελευταία λήψη δεδομένων: {$elapsed}.
+settings-osc-vmc-status-input-no-data = Δεν έχουν ληφθεί δεδομένα ακόμα.
+settings-osc-vmc-status-output-idle = Χωρίς προορισμό
+settings-osc-vmc-status-output-waiting = Προορισμός {$address}:{$port}, δεν έχει σταλεί καρέ ακόμα
+settings-osc-vmc-status-output-sending = Αποστολή προς {$address}:{$port}
+settings-osc-vmc-status-output-target = Προορισμός {$address}:{$port}
+settings-osc-vmc-status-output-last-frame = Τελευταία αποστολή καρέ: {$elapsed}.
+settings-osc-vmc-status-output-no-frame = Δεν έχει σταλεί καρέ ακόμα.
+settings-osc-vmc-status-vrm-none = Δεν έχει φορτωθεί μοντέλο, χρήση εκτιμώμενων μετατοπίσεων οστών.
+settings-osc-vmc-status-vrm-loaded = Το μοντέλο φορτώθηκε, χρήση των μετατοπίσεων οστών του.
+settings-osc-vmc-status-title = Κατάσταση
+settings-osc-vmc-status-badge-idle = Αδρανές
+settings-osc-vmc-status-badge-listening = Σε ακρόαση
+settings-osc-vmc-status-badge-ready = Έτοιμο
+settings-osc-vmc-status-badge-disabled = Απενεργοποιημένο
 settings-osc-vmc-status-badge-error = σφάλμα
 
 ## Common OSC settings
-
+settings-osc-common-network-ports_match_error-v2 = Οι θύρες εισόδου και εξόδου δεν μπορούν να είναι ίδιες!
+settings-osc-common-network-port_banned_error = Η θύρα { $port } δεν μπορεί να χρησιμοποιηθεί!
 
 ## Advanced settings
-
+settings-utils-advanced = Για προχωρημένους
+settings-utils-advanced-danger_zone = Ζώνη κινδύνου
+settings-utils-advanced-danger_zone-description = Αυτές οι ενέργειες διαγράφουν τις ρυθμίσεις σας και δεν μπορούν να αναιρεθούν.
+settings-utils-advanced-reset-gui = Επαναφορά ρυθμίσεων GUI
+settings-utils-advanced-reset-gui-description = Επαναφορά των προεπιλεγμένων ρυθμίσεων για τη διεπαφή.
+settings-utils-advanced-reset-gui-label = Επαναφορά GUI
+settings-utils-advanced-reset-server = Επαναφορά ρυθμίσεων παρακολούθησης
+settings-utils-advanced-reset-server-description = Επιστροφή στα προεπιλεγμένα προφίλ και επαναφορά των προεπιλεγμένων ρυθμίσεων παρακολούθησης.
+settings-utils-advanced-reset-server-label = Επαναφορά παρακολούθησης
+settings-utils-advanced-reset-all = Επαναφορά όλων των ρυθμίσεων
+settings-utils-advanced-reset-all-description = Επαναφορά των προεπιλεγμένων ρυθμίσεων για τη διεπαφή και επιστροφή στα προεπιλεγμένα προφίλ με τις προεπιλεγμένες ρυθμίσεις παρακολούθησης.
+settings-utils-advanced-reset-all-label = Επαναφορά όλων
+settings-utils-advanced-reset_warning = <b>Προειδοποίηση:</b> Αυτό θα επαναφέρει { $type ->
+    [gui] τις ρυθμίσεις του GUI σας
+    [server] τις ρυθμίσεις παρακολούθησής σας
+    *[all] όλες τις ρυθμίσεις σας
+    } στις προεπιλογές.{ $type ->
+    [gui] {""}
+    *[other] {" "}Θα επιστρέψετε στις προεπιλεγμένες ρυθμίσεις και προφίλ χρήστη.
+    }
+    Είστε σίγουροι ότι θέλετε να το κάνετε αυτό;
+settings-utils-advanced-reset_warning-reset = Επαναφορά ρυθμίσεων
+settings-utils-advanced-reset_warning-cancel = Ακύρωση
+settings-utils-advanced-folders_group = Φάκελοι
+settings-utils-advanced-open_data-v1 = Φάκελος ρυθμίσεων
+settings-utils-advanced-open_data-description-v1 = Άνοιγμα του φακέλου ρυθμίσεων του { -app-name } στην Εξερεύνηση αρχείων, ο οποίος περιέχει τη διαμόρφωση
+settings-utils-advanced-open_data-label = Άνοιγμα φακέλου
+settings-utils-advanced-open_logs = Φάκελος αρχείων καταγραφής
+settings-utils-advanced-open_logs-description = Άνοιγμα του φακέλου καταγραφής του { -app-name } στην Εξερεύνηση αρχείων, ο οποίος περιέχει τα αρχεία καταγραφής της εφαρμογής
+settings-utils-advanced-open_logs-label = Άνοιγμα φακέλου
 
 ## Home Screen
-
+settings-home-list-layout = Διάταξη λίστας ιχνηλατών
+settings-home-list-layout-desc = Επιλέξτε μία από τις διαθέσιμες διατάξεις της αρχικής οθόνης
+settings-home-list-layout-grid = Πλέγμα
+settings-home-list-layout-table = Πίνακας
+settings-home-table_columns = Στήλες πίνακα
+settings-home-table_columns-desc = Επιλέξτε ποιες στήλες θα εμφανίζονται στον πίνακα ιχνηλατών
+settings-home-table_columns-move_up = Μετακίνηση της στήλης { $column } αριστερά
+settings-home-table_columns-move_down = Μετακίνηση της στήλης { $column } δεξιά
+settings-home-display_group = Εμφάνιση
+settings-home-tracker_display = Πληροφορίες ιχνηλάτη
+settings-home-tracker_display-desc = Επιλέξτε ποιες επιπλέον λεπτομέρειες εμφανίζονται στους ιχνηλάτες
+settings-home-tracker_display-battery_runtime_estimate = Εκτιμώμενη διάρκεια μπαταρίας
+settings-home-tracker_display-battery_voltage = Τάση μπαταρίας
+settings-home-tracker_display-numeric_signal = Αριθμητική ισχύς σήματος
 
 ## Tracking Checklist
-
+settings-tracking_checklist-active_steps = Ενεργά βήματα
+settings-tracking_checklist-active_steps-desc = Επιλέξτε ποια βήματα εμφανίζονται στη λίστα ελέγχου παρακολούθησης. Η απενεργοποίηση ενός βήματος το αποκρύπτει μέχρι να το ενεργοποιήσετε ξανά, σε αντίθεση με την επιλογή Αγνόηση, η οποία διαρκεί μόνο για την τρέχουσα συνεδρία.
 
 ## Setup/onboarding menu
-
+onboarding-skip = Παράλειψη ρύθμισης
+onboarding-continue = Συνέχεια
+onboarding-previous_step = Προηγούμενο βήμα
+onboarding-setup_warning = <b>Προειδοποίηση:</b> Η αρχική ρύθμιση είναι απαραίτητη για καλή παρακολούθηση,
+    και χρειάζεται αν χρησιμοποιείτε το { -app-name } για πρώτη φορά.
+onboarding-setup_warning-skip = Παράλειψη ρύθμισης
+onboarding-setup_warning-cancel = Συνέχιση ρύθμισης
 
 ## Quiz
-
+onboarding-quiz_continue = Συνέχεια
 onboarding-quiz_back = Πίσω
+onboarding-quiz-more_sets_modal-title = Έχετε συνδέσει όλους τους ιχνηλάτες σας;
+onboarding-quiz-more_sets_modal-desc = Αν έχετε σετ διαφορετικών μοντέλων, μπορούμε να τα συνδέσουμε αμέσως τώρα!
+onboarding-quiz-more_sets_modal-confirm = Έχω συνδέσει όλους τους ιχνηλάτες μου
+onboarding-quiz-more_sets_modal-cancel = Θέλω να συνδέσω περισσότερους ιχνηλάτες
+onboarding-quiz-slimeset-title = Τι τύπο ιχνηλατών συνδέετε;
+onboarding-quiz-slimeset-description = Αν έχετε πολλαπλά σετ, θα ερωτηθείτε ξανά αργότερα κατά τη διαδικασία
+onboarding-quiz-slimeset-official-sets = Ιχνηλάτες SlimeVR
+onboarding-quiz-slimeset-thirdparty-sets = Ιχνηλάτες τρίτων ή DIY
+onboarding-quiz-slimeset-answer-regular = SlimeVR V1.0 και V1.2
+onboarding-quiz-slimeset-answer-butterfly = Butterfly
+onboarding-quiz-slimeset-answer-wifi = Ιχνηλάτης μέσω Wi-Fi
+onboarding-quiz-slimeset-answer-dongle = Ιχνηλάτης μέσω dongle
+onboarding-quiz-usage-title = Για ποιον σκοπό χρησιμοποιείτε τους ιχνηλάτες σας;
+onboarding-quiz-usage-description = Αν σκοπεύετε να χρησιμοποιήσετε το { -app-name } για πολλαπλούς σκοπούς, μπορείτε να αλλάξετε τις σχετικές ρυθμίσεις αργότερα.
+onboarding-quiz-usage-answer-VRC = Παιχνίδια VR (π.χ. VRChat)
+onboarding-quiz-usage-answer-mocap_vtubing = Καταγραφή κίνησης (Mocap) και VTubing
+onboarding-quiz-runtime-title = Εκτελείτε τα παιχνίδια μέσω SteamVR ή απευθείας στο ίδιο το headset (αυτόνομα);
+onboarding-quiz-runtime-answer-steamvr = SteamVR
+onboarding-quiz-runtime-answer-standalone = Αυτόνομα (Standalone)
+onboarding-quiz-mocap_preferences-title = Προτιμήσεις καταγραφής κίνησης (Mocap)
+onboarding-quiz-mocap_preferences-desc = Καθορίστε πώς σκοπεύετε να χρησιμοποιήσετε το { -app-name } για καταγραφή κίνησης (mocap) ή VTubing
+onboarding-quiz-mocap_preferences-playspace-title = Ποια είναι η στάση χρήσης σας;
+onboarding-quiz-mocap_preferences-playspace-desc = Σε όρθια θέση, το { -app-name } θα προσπαθήσει να παρακολουθεί την κίνηση βαδίσματος αντί να σας αγκυρώνει σε ένα σημείο.
+onboarding-quiz-mocap_preferences-playspace-sitting = Καθιστή θέση
+onboarding-quiz-mocap_preferences-playspace-standing = Όρθια θέση
+onboarding-quiz-mocap_preferences-vrm_model-title = Έχετε μοντέλο VRM; (Προαιρετικό)
+onboarding-quiz-mocap_preferences-vrm_model-desc = Η φόρτωση ενός μοντέλου VRM βελτιώνει την ποιότητα παρακολούθησης και τη συμβατότητα με εφαρμογές που χρησιμοποιούν VMC.
+onboarding-quiz-mocap_preferences-head_tracker-title = Φοράτε ιχνηλάτη ή VR headset στο κεφάλι σας;
+onboarding-quiz-mocap_preferences-head_tracker-yes = Ναι
+onboarding-quiz-mocap_preferences-head_tracker-no = Όχι
+onboarding-quiz-mocap_preferences-head_tracker_location-title = Πού βρίσκεται τοποθετημένος ο ιχνηλάτης κεφαλιού σας;
+onboarding-quiz-mocap_preferences-head_tracker_location-forehead = Μέτωπο
+onboarding-quiz-mocap_preferences-head_tracker_location-face = Πρόσωπο
 
 ## Wi-Fi setup
+onboarding-wifi_creds-back-v2 = Επιστροφή
+onboarding-wifi_creds-v2 = Ιχνηλάτες μέσω Wi-Fi
 
+# This cares about multilines
+onboarding-wifi_creds-description-v2 = Οι περισσότεροι ιχνηλάτες (όπως οι ιχνηλάτες SlimeVR 1.0, 1.1 και 1.2) χρησιμοποιούν Wi-Fi για να συνδεθούν στον διακομιστή.
+    Χρησιμοποιήστε τα στοιχεία σύνδεσης του δικτύου Wi-Fi στο οποίο είναι συνδεδεμένη αυτή τη στιγμή η συσκευή σας.
+onboarding-wifi_creds-continue = Συνέχεια με Wi-Fi
 onboarding-wifi_creds-submit = Υπόβαλλε!
+onboarding-wifi_creds-retry = Επανάληψη
+onboarding-wifi_creds-ssid-label = Όνομα Wi-Fi
+onboarding-wifi_creds-ssid =
+    .placeholder = Εισαγάγετε το όνομα του Wi-Fi
+onboarding-wifi_creds-ssid-required = Το όνομα Wi-Fi είναι υποχρεωτικό
+onboarding-wifi_creds-ssid-scan =
+    .placeholder = Επιλέξτε δίκτυο Wi-Fi
+onboarding-wifi_creds-network_band_tip = Οι ιχνηλάτες μπορούν να χρησιμοποιήσουν μόνο δίκτυα Wi-Fi 2.4GHz. Αν το δίκτυό σας δεν εμφανίζεται στη λίστα, βεβαιωθείτε ότι η ζώνη 2.4GHz είναι ενεργοποιημένη στον δρομολογητή (router) σας.
+onboarding-wifi_creds-scan_idle = Συνδέστε έναν ιχνηλάτη μέσω USB για σάρωση κοντινών δικτύων Wi-Fi.
+onboarding-wifi_creds-scanning = Σάρωση για δίκτυα Wi-Fi...
+onboarding-wifi_creds-scan_unsupported = Η σάρωση Wi-Fi δεν υποστηρίζεται ακόμα στο υλικολογισμικό (firmware) αυτού του ιχνηλάτη. Εισαγάγετε το όνομα του δικτύου σας χειροκίνητα.
+onboarding-wifi_creds-scan_failed = Η σάρωση Wi-Fi απέτυχε στον ιχνηλάτη.
+onboarding-wifi_creds-scan_error_no_device = Δεν βρέθηκε ιχνηλάτης μέσω USB για σάρωση δικτύων Wi-Fi.
+onboarding-wifi_creds-scan_error_no_logs = Δεν ήταν δυνατή η ανάγνωση των σειριακών αρχείων καταγραφής από τον ιχνηλάτη κατά τη σάρωση Wi-Fi.
+onboarding-wifi_creds-rescan = Επανάληψη σάρωσης
+onboarding-wifi_creds-enter_manually = Δεν βλέπετε το δίκτυό σας; Εισαγάγετέ το χειροκίνητα
+onboarding-wifi_creds-use_scanned = Επιλογή από τα δίκτυα που σαρώθηκαν
+onboarding-wifi_creds-password =
+    .label = Κωδικός πρόσβασης
+    .placeholder = Εισαγάγετε τον κωδικό πρόσβασης Wi-Fi
+onboarding-wifi_creds-dongle-title = Ιχνηλάτες μέσω dongle
+onboarding-wifi_creds-dongle-description = Αν οι ιχνηλάτες σας συνοδεύονται από dongle, συνδέστε το στη συσκευή σας και είστε έτοιμοι!
+onboarding-wifi_creds-dongle-wip = Αυτή η ενότητα βρίσκεται υπό κατασκευή. Σύντομα θα δημιουργηθεί μια ειδική σελίδα για τη διαχείριση ιχνηλατών που συνδέονται μέσω dongle.
+onboarding-wifi_creds-dongle-continue = Συνέχεια με dongle
 
 ## Install info
-
+install-info_udev-rules_modal_title = Δεν βρέθηκαν κανόνες πρόσβασης udev υλικού
+install-info_udev-rules_warning = Απαιτούνται κανόνες πρόσβασης μέσω udev για την πρόσβαση στη σειριακή κονσόλα και τη σύνδεση dongle. Επικολλήστε την παρακάτω εντολή στο τερματικό σας για να προσθέσετε τους κανόνες udev.
 install-info_udev-rules_modal_button = Κλείσιμο
+install-info_udev-rules_modal-dont-show-again_checkbox = Να μην εμφανιστεί ξανά
 
 ## Setup start
-
+onboarding-home = Καλώς ήρθατε στο { -app-name }
+onboarding-home-start = Ας ξεκινήσουμε τη ρύθμιση!
 
 ## Tracker connection setup
-
+onboarding-connect_tracker-title = Ας συνδέσουμε τους ιχνηλάτες σας
+onboarding-connect_tracker-description = Εισαγάγετε το δίκτυο Wi-Fi σας παρακάτω και υποβάλετε μία φορά. Κάθε ιχνηλάτης που συνδέετε μέσω USB, τώρα ή αργότερα, θα χρησιμοποιεί αυτόματα αυτά τα στοιχεία σύνδεσης.
+onboarding-connect_tracker-learn_more = Μάθετε περισσότερα
+onboarding-connect_tracker-issue-serial = Αντιμετωπίζω πρόβλημα σύνδεσης!
+onboarding-connect_tracker-usb = Ιχνηλάτης USB
+onboarding-connect_tracker-tracker_mac_name = Ιχνηλάτης Wi-Fi ({ $suffix })
+onboarding-connect_tracker-tracker_port_name = Ιχνηλάτης USB ({ $port })
+onboarding-connect_tracker-network_profile-ignore = Έχω ρυθμίσει το τείχος προστασίας μου και ξέρω τι κάνω
+onboarding-connect_tracker-waiting_first_title = Αναμονή για τον πρώτο σας ιχνηλάτη
+onboarding-connect_tracker-waiting_first_desc = Συνδέστε έναν μέσω USB για να ξεκινήσετε.
+onboarding-connect_tracker-scan_results_title = Επιλέξτε δίκτυο και εισαγάγετε κωδικό
+onboarding-connect_tracker-scan_results_desc = Εισαγάγετε τα στοιχεία του Wi-Fi σας στα αριστερά για να συνδέσετε τους ιχνηλάτες σας.
+onboarding-connect_tracker-all_caught_up = Όλα είναι έτοιμα. Συνδέστε κι άλλους ανά πάσα στιγμή
+onboarding-connect_tracker-shake_tip = Δεν είστε σίγουροι ποιος ιχνηλάτης είναι ποιος; Κουνήστε έναν ιχνηλάτη για να τον δείτε να φωτίζεται στη λίστα.
 onboarding-connect_tracker-close = Κλείσιμο
+onboarding-connect_tracker-connection_status-serial_init = Σύνδεση με σειριακή συσκευή
+onboarding-connect_tracker-connection_status-obtaining_mac_address = Λήψη της διεύθυνσης MAC του ιχνηλάτη
+onboarding-connect_tracker-connection_status-provisioning = Αποστολή στοιχείων Wi-Fi
+onboarding-connect_tracker-connection_status-connecting = Προσπάθεια σύνδεσης στο Wi-Fi
+onboarding-connect_tracker-connection_status-looking_for_server = Αναζήτηση διακομιστή
+onboarding-connect_tracker-connection_status-connection_error = Αδυναμία σύνδεσης στο Wi-Fi
+onboarding-connect_tracker-connection_status-could_not_find_server = Δεν ήταν δυνατή η εύρεση του διακομιστή
+onboarding-connect_tracker-connection_status-done = Συνδέθηκε στον διακομιστή
+onboarding-connect_tracker-connection_status-no_serial_log = Δεν ήταν δυνατή η λήψη αρχείων καταγραφής από τον ιχνηλάτη
+onboarding-connect_tracker-connection_status-no_serial_device_found = Δεν βρέθηκε ιχνηλάτης μέσω USB
+onboarding-connect_tracker-connection_error-desc = Βεβαιωθείτε ότι το SSID και ο κωδικός πρόσβασης του Wi-Fi έχουν εισαχθεί σωστά και ότι το δίκτυό σας 2.4GHz είναι ενεργό.
+onboarding-connect_tracker-could_not_find_server-desc = Ο ιχνηλάτης συνδέθηκε στο Wi-Fi, αλλά δεν μπόρεσε να βρει τον διακομιστή του { -app-name } στο τοπικό σας δίκτυο. Ελέγξτε τις ρυθμίσεις του τείχους προστασίας σας.
+onboarding-connect_serial-error-modal-no_serial_log = Είναι ενεργοποιημένος ο ιχνηλάτης;
+onboarding-connect_serial-error-modal-no_serial_log-desc = Βεβαιωθείτε ότι ο ιχνηλάτης είναι ενεργοποιημένος και συνδεδεμένος στον υπολογιστή σας.
+
+# $amount (Number) - Amount of trackers connected (this is a number, but you can use CLDR plural rules for your language)
+# More info on https://www.unicode.org/cldr/cldr-aux/charts/22/supplemental/language_plural_rules.html
+# English in this case only has 2 plural rules, which are "one" and "other",
+# we use 0 in an explicit way because there is no plural rule in english for 0, so we directly say
+# if $amount is 0 then we say "No trackers connected"
+onboarding-connect_tracker-connected_trackers =
+    { $amount ->
+    [0] Κανένας συνδεδεμένος ιχνηλάτης
+    [one] 1 συνδεδεμένος ιχνηλάτης
+    *[other] { $amount } συνδεδεμένοι ιχνηλάτες
+    }
+onboarding-connect_tracker-setting_up = Ρύθμιση ({ $amount })
+onboarding-connect_tracker-next = Σύνδεσα όλους τους ιχνηλάτες μου
 
 ## Tracker assignment setup
+onboarding-assign_trackers-title = Αντιστοίχιση ιχνηλατών
+onboarding-assign_trackers-description = Ας επιλέξουμε ποιος ιχνηλάτης πηγαίνει πού. Κάντε κλικ στο σημείο όπου θέλετε να τοποθετήσετε έναν ιχνηλάτη.
+onboarding-assign_trackers-reset_assignments = Επαναφορά όλων των αντιστοιχίσεων
 
+# Look at translation of onboarding-connect_tracker-connected_trackers on how to use plurals
+# $assigned (Number) - Trackers that have been assigned a body part
+# $trackers (Number) - Trackers connected to the server
+onboarding-assign_trackers-assigned = Αντιστοιχισμένοι: { $assigned } από { $trackers ->
+    [one] 1 ιχνηλάτη
+    *[other] { $trackers } ιχνηλάτες
+    }
+onboarding-assign_trackers-all_assigned-title = Όλοι οι ιχνηλάτες αντιστοιχίστηκαν!
+onboarding-assign_trackers-all_assigned-description = Είστε έτοιμοι να προχωρήσετε στο επόμενο βήμα
+onboarding-assign_trackers-no_trackers-title = Δεν υπάρχουν συνδεδεμένοι ανιχνευτές
+onboarding-assign_trackers-no_trackers-description = Συνδέστε έναν ανιχνευτή για να ξεκινήσετε την ανάθεσή του σε ένα μέρος του σώματος
+onboarding-assign_trackers-no_trackers-connect = Σύνδεση ανιχνευτών
+onboarding-assign_trackers-show_all = Εμφάνιση όλων των μερών του σώματος
+onboarding-assign_trackers-show_all-short = Εμφάνιση όλων
+onboarding-assign_trackers-tap_modal-title = Χτύπημα για ανάθεση
+onboarding-assign_trackers-tap_modal-description = Χτυπήστε απαλά δύο φορές τον ανιχνευτή που θέλετε να αναθέσετε ή πατήστε το κουμπί του μία φορά. Εναλλακτικά, μπορείτε να σύρετε έναν ανιχνευτή από τη λίστα.
+onboarding-assign_trackers-tap_modal-cancel = Ακύρωση
+onboarding-assign_trackers-mobile-idle_title =
+    { $remaining ->
+    [one] Απομένει 1 ανιχνευτής για ανάθεση
+    *[other] Απομένουν { $remaining } ανιχνευτές για ανάθεση
+    }
+onboarding-assign_trackers-mobile-idle_hint = Πατήστε ένα σημείο στο σώμα ή ανοίξτε την παρακάτω λίστα
+onboarding-assign_trackers-mobile-idle_hint-open = Επιλέξτε έναν ανιχνευτή και έπειτα πατήστε το αντίστοιχο σημείο στο σώμα
+onboarding-assign_trackers-mobile-choose_tracker = Επιλέξτε ανιχνευτή για { $part }
+onboarding-assign_trackers-mobile-choose_tracker-hint = Ή χτυπήστε τον απαλά δύο φορές πάνω στο σώμα σας
+onboarding-assign_trackers-mobile-choose_tracker-current = Τρέχων: { $tracker }
+onboarding-assign_trackers-mobile-choose_spot = Επιλέξτε σημείο για { $tracker }
+onboarding-assign_trackers-mobile-choose_spot-hint = Πατήστε ένα σημείο στο σώμα παραπάνω
+onboarding-assign_trackers-mobile-unassign = Κατάργηση ανάθεσης για { $part }
+onboarding-assign_trackers-tab-body = Σώμα
+onboarding-assign_trackers-tab-fingers = Δάχτυλα
+onboarding-assign_trackers-tab-toes = Δάχτυλα ποδιών
 onboarding-assign_trackers-side-right = Δεξιά
 onboarding-assign_trackers-side-left = Αριστερά
 
-## Tracker assignment warnings
+# Accessible name for the left/right pill radiogroup in the assignment panel header
+onboarding-assign_trackers-side = Πλευρά σώματος
 
+# Accessible name for the mirror-view pill toggle in the assignment panel header
+onboarding-assign_trackers-mirror = Κατοπτρική προβολή
+onboarding-assign_trackers-finger-thumb = Αντίχειρας
+onboarding-assign_trackers-finger-index = Δείκτης
+onboarding-assign_trackers-finger-middle = Μέσος
+onboarding-assign_trackers-finger-ring = Παράμεσος
+onboarding-assign_trackers-finger-little = Μικρό δάχτυλο
+onboarding-assign_trackers-toes-middle = Μεσαία δάχτυλα ποδιών
+onboarding-assign_trackers-toe-big = Μεγάλο δάχτυλο
+onboarding-assign_trackers-toe-index = Δεύτερο δάχτυλο
+onboarding-assign_trackers-toe-middle = Μεσαίο δάχτυλο
+onboarding-assign_trackers-toe-ring = Τέταρτο δάχτυλο
+onboarding-assign_trackers-toe-little = Μικρό δάχτυλο
+onboarding-assign_trackers-joint-distal = Άπω
+onboarding-assign_trackers-joint-intermediate = Μέση
+onboarding-assign_trackers-joint-proximal = Εγγύς
+onboarding-assign_trackers-joint-metacarpal = Μετακάρπιο
+
+## Tracker assignment warnings
+# Note for devs, number is used for representing boolean states per bit.
+# $unassigned (Number) - Bits are based on BodyAssignment.ASSIGNMENT_RULES order
+# $part (String) - the body part a tracker is assigned to
+# $missing (String) - the body parts it still needs, already formatted as a list
+onboarding-assign_trackers-warning = Ανατέθηκε { $part }, αλλά πρέπει να ανατεθεί και { $missing }!
+
+# $parts (String) - the body parts still missing a tracker, formatted as a list
+# $count (Number) - how many of them there are
+onboarding-assign_trackers-warning-required =
+    { $count ->
+    [one] { $parts } χρειάζεται ακόμη ανιχνευτή
+    *[other] { $parts } χρειάζονται ακόμη ανιχνευτές
+    }
 
 ## Tracker mounting method choose
+onboarding-choose_mounting = Ποια μέθοδο βαθμονόμησης τοποθέτησης θέλετε να χρησιμοποιήσετε;
 
+# Multiline text
+onboarding-choose_mounting-description = Ο προσανατολισμός τοποθέτησης διορθώνει τη θέση των ανιχνευτών πάνω στο σώμα σας.
 
 ## Mounting method
+mounting_method_modal-title = Πώς θέλετε να βαθμονομήσετε τους ανιχνευτές σας;
+mounting_method_modal-description = Ο προσανατολισμός τοποθέτησης διορθώνει τη θέση των ανιχνευτών πάνω στο σώμα σας. Μπορείτε να το αλλάξετε αργότερα στις ρυθμίσεις.
 
+# Italicized text
+mounting_method-recommended = Προτεινόμενη
+mounting_method-select = Επιλογή
+mounting_method-step = Τοποθέτηση με βήμα
+mounting_method-step-description = Κάντε ένα βήμα μπροστά για να βαθμονομήσετε τους ανιχνευτές σας.
+mounting_method-step-needs_positional_head = Απαιτεί κράνος VR ή ανιχνευτή με παρακολούθηση θέσης.
+mounting_method-pose = Τοποθέτηση με στάση
+mounting_method-pose-description = Κρατήστε στάση σκι για να βαθμονομήσετε τους ανιχνευτές σας.
+mounting_method-manual = Χειροκίνητη τοποθέτηση
+mounting_method-manual-description = Επιλέξτε χειροκίνητα τον προσανατολισμό τοποθέτησης για κάθε ανιχνευτή.
 
 ## Tracker step mounting setup
-
+onboarding-step_mounting-title = Βαθμονόμηση τοποθέτησης με βήμα
+onboarding-step_mounting-description = Για να λειτουργούν σωστά οι ανιχνευτές σας, πρέπει να τους ορίσουμε έναν προσανατολισμό τοποθέτησης ώστε να ευθυγραμμίζονται με τη φυσική τους θέση πάνω σας.
+onboarding-step_mounting-step-title = Βαθμονόμηση τοποθέτησης με βήμα
+onboarding-step_mounting-step-0 = 1. Πατήστε το κουμπί «Βαθμονόμηση τοποθέτησης».
+onboarding-step_mounting-step-1 = 2. Κάντε ένα βήμα μπροστά, σταματήστε και μείνετε ακίνητοι μέχρι να ολοκληρωθεί η βαθμονόμηση.
 
 ## Step mounting calibration
+step_mounting-title = Βαθμονόμηση τοποθέτησης με βήμα
 
+# $status (String) - StepMountingStatus enum member name
+step_mounting-instructions-WAITING_FOR_MOVEMENT = Κάντε ένα βήμα μπροστά και έπειτα σταθείτε ακίνητοι.
+step_mounting-instructions-RECORDING = Μείνετε ακίνητοι μόλις σταματήσετε, η καταγραφή συνεχίζεται.
+step_mounting-instructions-NEED_MORE_MOVEMENT = Χαμηλή βεβαιότητα — κάντε ένα ακόμη βήμα ή επιστρέψτε στο αρχικό σας σημείο και σταθείτε ακίνητοι.
+step_mounting-instructions-PROCESSING = Περιμένετε, υπολογίζεται η μετατόπιση τοποθέτησης...
+step_mounting-status-WAITING_FOR_MOVEMENT = Αναμονή για κίνηση...
+step_mounting-status-RECORDING = Καταγραφή του βήματός σας...
+step_mounting-status-NEED_MORE_MOVEMENT = Κάντε ένα ακόμη βήμα ή κάντε ένα βήμα πίσω...
+step_mounting-status-PROCESSING = Επεξεργασία...
+step_mounting-status-DONE = Ολοκληρώθηκε!
+step_mounting-status-ERROR_NO_DATA = Δεν εντοπίστηκε καμία κίνηση. Δοκιμάστε ξανά.
+step_mounting-status-ERROR_THRESHOLD_EXCEEDED = Η επιτάχυνση του ανιχνευτή δεν ήταν έγκυρη. Δοκιμάστε ξανά.
+step_mounting-status-ERROR_TIMEOUT = Έληξε το χρονικό όριο αναμονής για κίνηση. Δοκιμάστε ξανά.
+step_mounting-cancel = Ακύρωση
+step_mounting-close = Κλείσιμο
+step_mounting-next = Επόμενο βήμα
+step_mounting-retry = Δοκιμάστε ξανά
+settings-general-step_mounting_algorithm = Αλγόριθμος τοποθέτησης με βήμα
+settings-general-step_mounting_algorithm-description = Επιλέξτε πώς η τοποθέτηση με βήμα εκτιμά την κατεύθυνση του ανιχνευτή από το βήμα σας.
+settings-general-step_mounting_algorithm-enhanced = Βελτιωμένος (Ταχύτητα + Προσαρμοστικός)
+settings-general-step_mounting_algorithm-enhanced-description = Χρησιμοποιεί ενδιάμεση μνήμη προ-καταγραφής 600 ms και ευθυγράμμιση στο πεδίο ταχύτητας, ενώ ζητά ένα ακόμη βήμα ή βήμα πίσω αν η βεβαιότητα είναι χαμηλή.
+settings-general-step_mounting_algorithm-classic = Κλασικός
+settings-general-step_mounting_algorithm-classic-description = Αντιστοιχεί στον αλγόριθμο του SlimeVR: εκτελεί διπλή ολοκλήρωση της επιτάχυνσης σε ελάχιστο παράθυρο 3 s και συγκρίνει τη μετατόπιση των άκρων.
+settings-general-fk_settings-constraint_mode = Προφίλ περιορισμών αρθρώσεων
+settings-general-fk_settings-constraint_mode-description = Επιλέξτε ανάμεσα σε αποζευγμένα ανατομικά όρια και τους κώνους περιορισμού του SlimeVR για σύγκριση A/B.
+settings-general-fk_settings-constraint_mode-anatomical = Βελτιωμένο (Ανατομικό)
+settings-general-fk_settings-constraint_mode-anatomical-description = Αποζευγνύει την εκτροπή (yaw) του αστραγάλου (±25°) από την ανάσπαση/πρηνισμό, συνδέει τη στροφή του γόνατος με την κάμψη, διαχωρίζει την πλάγια κάμψη του αγκώνα από την περιστροφή του αντιβραχίου και εφαρμόζει ξανά περιορισμούς στα πέλματα μετά το IK.
+settings-general-fk_settings-constraint_mode-classic = Κλασικό
+settings-general-fk_settings-constraint_mode-classic-description = Αντιστοιχεί στους κώνους περιορισμού του SlimeVR (κώνος αστραγάλου 55°, κώνος γόνατος 65°, χωρίς εκ νέου περιορισμό αστραγάλου μετά το IK).
 
 ## Tracker manual mounting setup
-
+onboarding-manual_mounting = Χειροκίνητη τοποθέτηση
+onboarding-manual_mounting-description = Κάντε κλικ σε κάθε ανιχνευτή και επιλέξτε με ποιον τρόπο είναι τοποθετημένος
+onboarding-manual_mounting-next = Επόμενο βήμα
+onboarding-manual_mounting-automatic-title = Αυτόματα τοποθετημένοι
+onboarding-manual_mounting-automatic-description = Αυτοί ορίστηκαν μέσω βαθμονόμησης τοποθέτησης. Επιλέξτε έναν για να ορίσετε χειροκίνητα την κατεύθυνσή του.
+onboarding-manual_mounting-assign_link-title = Λείπει κάποιος ανιχνευτής;
+onboarding-manual_mounting-assign_link-description = Εδώ εμφανίζονται μόνο οι ανιχνευτές που έχουν ανατεθεί σε κάποιο μέρος του σώματος
 
 ## Tracker automatic mounting setup
-
 onboarding-automatic_mounting-title = Βαθμονόμηση τοποθέτησης
+onboarding-automatic_mounting-description = Για να λειτουργούν σωστά οι ανιχνευτές σας, πρέπει να τους ορίσουμε έναν προσανατολισμό τοποθέτησης ώστε να ευθυγραμμίζονται με τη φυσική τους θέση πάνω σας.
+onboarding-automatic_mounting-manual_mounting = Χειροκίνητη τοποθέτηση
+onboarding-automatic_mounting-next = Επόμενο βήμα
+onboarding-automatic_mounting-prev_step = Προηγούμενο βήμα
+onboarding-automatic_mounting-done-title = Οι προσανατολισμοί τοποθέτησης βαθμονομήθηκαν.
+onboarding-automatic_mounting-done-description = Η βαθμονόμηση τοποθέτησης ολοκληρώθηκε!
+onboarding-automatic_mounting-done-restart = Δοκιμάστε ξανά
 onboarding-automatic_mounting-mounting_reset-title = Βαθμονόμηση τοποθέτησης
+onboarding-automatic_mounting-mounting_reset-step-0 = 1. Λυγίστε τα γόνατα σε στάση «σκι» με τον κορμό σας γερμένο μπροστά{ $feet ->
+    [tiptoe] , στηριζόμενοι στις μύτες των ποδιών σας
+    *[flat] { "" }
+    }. { $arms ->
+    [forward] Τεντώστε τα χέρια σας ευθεία μπροστά σας.
+    [tpose_up] Ανοίξτε τα χέρια σας τεντωμένα στο πλάι στις 90 μοίρες.
+    [tpose_down] Αφήστε τα χέρια σας χαλαρά στα πλάγια.
+    *[back] Κρατήστε τα χέρια σας λυγισμένα.
+    }
+onboarding-automatic_mounting-mounting_reset-step-1 = 2. Πατήστε το κουμπί «Βαθμονόμηση τοποθέτησης» και περιμένετε 3 δευτερόλεπτα μέχρι να επαναφερθούν οι προσανατολισμοί τοποθέτησης των ανιχνευτών.
+onboarding-automatic_mounting-mounting_reset-feet-step-0 = 1. Σταθείτε στις μύτες των ποδιών σας με τα δύο πέλματα να κοιτούν μπροστά. Εναλλακτικά, μπορείτε να το κάνετε καθιστοί σε μια καρέκλα.
+onboarding-automatic_mounting-mounting_reset-feet-step-1 = 2. Πατήστε το κουμπί «Βαθμονόμηση πελμάτων» και περιμένετε 3 δευτερόλεπτα μέχρι να επαναφερθούν οι προσανατολισμοί τοποθέτησης των ανιχνευτών.
+onboarding-automatic_mounting-preparation-title = Προετοιμασία
+onboarding-automatic_mounting-preparation-v2-step-0 = 1. Πατήστε το κουμπί «Πλήρης επαναφορά».
+onboarding-automatic_mounting-preparation-v2-step-1 = 2. Σταθείτε όρθιοι με τα χέρια σας στα πλάγια. Βεβαιωθείτε ότι κοιτάζετε μπροστά.
+onboarding-automatic_mounting-preparation-v2-step-2 = 3. Κρατήστε τη στάση μέχρι να λήξει το χρονόμετρο των 3 δευτερολέπτων.
+onboarding-automatic_mounting-preparation-v2-done = Φαίνεται ότι έχετε ήδη εκτελέσει πλήρη επαναφορά πρόσφατα!
+onboarding-automatic_mounting-preparation-example-front = Σταθείτε όρθιοι, με τα πόδια παράλληλα, τα χέρια στα πλάγια και το βλέμμα μπροστά.
+onboarding-automatic_mounting-preparation-example-side = Από το πλάι, μείνετε ίσιοι και μη γέρνετε.
+onboarding-automatic_mounting-preparation-example-wrong = Μην ανοίγετε τα πόδια ή τα χέρια σας.
+onboarding-automatic_mounting-return-home = Έτοιμο
 
 ## Tracker manual proportions setup
-
+onboarding-manual_proportions-back-scaled = Επιστροφή στις κλιμακωτές αναλογίες
+onboarding-manual_proportions-fine_tuning_button = Αυτόματη μικρορύθμιση αναλογιών
+onboarding-manual_proportions-fine_tuning_button-disabled-tooltip = Συνδέστε ένα κράνος VR για να χρησιμοποιήσετε την αυτόματη μικρορύθμιση
+onboarding-manual_proportions-export = Εξαγωγή αναλογιών
+onboarding-manual_proportions-import = Εισαγωγή αναλογιών
+onboarding-manual_proportions-normal_increment = Κανονικό βήμα
+onboarding-manual_proportions-precise_increment = Βήμα ακριβείας
+onboarding-manual_proportions-grouped_proportions = Ομαδοποιημένες αναλογίες
+onboarding-manual_proportions-all_proportions = Όλες οι αναλογίες
+onboarding-manual_proportions-estimated_height = Εκτιμώμενο ύψος χρήστη
 
 ## Tracker automatic proportions setup
+onboarding-automatic_proportions-back = Επιστροφή στις χειροκίνητες αναλογίες
+onboarding-automatic_proportions-title = Μέτρηση του σώματός σας
+onboarding-automatic_proportions-description = Για να λειτουργούν σωστά οι ανιχνευτές σας, πρέπει να γνωρίζουμε το μήκος των οστών σας. Αυτή η σύντομη βαθμονόμηση θα το μετρήσει για εσάς.
+onboarding-automatic_proportions-prev_step = Προηγούμενο βήμα
+onboarding-automatic_proportions-put_trackers_on-title = Φορέστε τους ανιχνευτές σας
+onboarding-automatic_proportions-put_trackers_on-description = Για να βαθμονομήσουμε τις αναλογίες σας, θα χρησιμοποιήσουμε τους ανιχνευτές που μόλις αναθέσατε. Φορέστε όλους τους ανιχνευτές σας· μπορείτε να δείτε ποιος είναι ποιος στο σχήμα στα δεξιά.
+onboarding-automatic_proportions-put_trackers_on-next = Φοράω όλους τους ανιχνευτές μου
+onboarding-automatic_proportions-requirements-title = Απαιτήσεις
 
+# Each line of text is a different list item
+onboarding-automatic_proportions-requirements-descriptionv2 = Διαθέτετε τουλάχιστον αρκετούς ανιχνευτές για την παρακολούθηση των ποδιών σας (συνήθως 5 ανιχνευτές).
+    Έχετε ενεργοποιήσει και φοράτε τους ανιχνευτές και το κράνος VR σας.
+    Οι ανιχνευτές και το κράνος VR σας είναι συνδεδεμένα στον διακομιστή του { -app-name } και λειτουργούν σωστά (π.χ. χωρίς κολλήματα, αποσυνδέσεις κ.λπ.).
+    Το κράνος VR σας αναφέρει δεδομένα θέσης στον διακομιστή του { -app-name } (αυτό συνήθως σημαίνει ότι το SteamVR εκτελείται και είναι συνδεδεμένο με το { -app-name } μέσω του προγράμματος οδήγησης SteamVR του SlimeVR).
+    Η παρακολούθησή σας λειτουργεί και αποδίδει με ακρίβεια τις κινήσεις σας (π.χ. έχετε κάνει πλήρη επαναφορά και οι ανιχνευτές κινούνται προς τη σωστή κατεύθυνση όταν κλωτσάτε, σκύβετε, κάθεστε κ.λπ.).
+onboarding-automatic_proportions-requirements-next = Διάβασα τις απαιτήσεις
+onboarding-automatic_proportions-start_recording-title = Ετοιμαστείτε να κινηθείτε
+onboarding-automatic_proportions-start_recording-description = Τώρα θα καταγράψουμε μερικές συγκεκριμένες στάσεις και κινήσεις. Θα εμφανιστούν στην επόμενη οθόνη. Να είστε έτοιμοι να ξεκινήσετε μόλις πατηθεί το κουμπί!
+onboarding-automatic_proportions-start_recording-next = Έναρξη καταγραφής
+onboarding-automatic_proportions-recording-title = REC
+onboarding-automatic_proportions-recording-description-p0 = Καταγραφή σε εξέλιξη...
+onboarding-automatic_proportions-recording-description-p1 = Κάντε τις κινήσεις που φαίνονται παρακάτω:
+
+# Each line of text is a different list item
+onboarding-automatic_proportions-recording-steps = Σταθείτε όρθιοι και περιστρέψτε το κεφάλι σας κυκλικά.
+    Σκύψτε μπροστά και κάντε βαθύ κάθισμα. Ενώ βρίσκεστε στο κάθισμα, κοιτάξτε αριστερά και έπειτα δεξιά.
+    Στρέψτε τον κορμό σας προς τα αριστερά (αριστερόστροφα) και έπειτα σκύψτε προς το έδαφος.
+    Στρέψτε τον κορμό σας προς τα δεξιά (δεξιόστροφα) και έπειτα σκύψτε προς το έδαφος.
+    Περιστρέψτε τους γοφούς σας κυκλικά σαν να κάνετε χούλα χουπ.
+    Αν απομένει χρόνος στην καταγραφή, μπορείτε να επαναλάβετε αυτά τα βήματα μέχρι να ολοκληρωθεί.
+onboarding-automatic_proportions-recording-processing = Επεξεργασία αποτελέσματος
+
+# $time (Number) - Seconds left for the automatic calibration recording to finish (max 20)
+onboarding-automatic_proportions-recording-timer =
+    { $time ->
+    [one] Απομένει 1 δευτερόλεπτο
+    *[other] Απομένουν { $time } δευτερόλεπτα
+    }
+onboarding-automatic_proportions-verify_results-title = Επαλήθευση αποτελεσμάτων
+onboarding-automatic_proportions-verify_results-description = Ελέγξτε τα παρακάτω αποτελέσματα· φαίνονται σωστά;
+onboarding-automatic_proportions-verify_results-results = Αποτελέσματα καταγραφής
+onboarding-automatic_proportions-verify_results-processing = Επεξεργασία αποτελέσματος
+onboarding-automatic_proportions-verify_results-redo = Επανάληψη καταγραφής
+onboarding-automatic_proportions-verify_results-confirm = Είναι σωστά
+onboarding-automatic_proportions-done-title = Οι μετρήσεις του σώματος αποθηκεύτηκαν.
+onboarding-automatic_proportions-done-description = Η βαθμονόμηση των αναλογιών του σώματός σας ολοκληρώθηκε!
+onboarding-automatic_proportions-error_modal-v2 = <b>Προειδοποίηση:</b> Παρουσιάστηκε σφάλμα κατά την εκτίμηση των αναλογιών!
+    Πιθανότατα πρόκειται για πρόβλημα στη βαθμονόμηση τοποθέτησης. Βεβαιωθείτε ότι η παρακολούθηση λειτουργεί σωστά πριν δοκιμάσετε ξανά.
+    <docs>Δείτε την τεκμηρίωση</docs> ή μπείτε στον διακομιστή μας στο <discord>Discord</discord> για βοήθεια ^_^
+onboarding-automatic_proportions-error_modal-confirm = Κατανοητό!
+onboarding-automatic_proportions-smol_warning = Το ρυθμισμένο ύψος σας ({ $height }) είναι μικρότερο από το ελάχιστο αποδεκτό ύψος ({ $minHeight }).
+    <b>Παρακαλούμε επαναλάβετε τις μετρήσεις και βεβαιωθείτε ότι είναι σωστές.</b>
+onboarding-automatic_proportions-smol_warning-cancel = Πίσω
 
 ## User height calibration
-
+onboarding-user_height-title = Ποιο είναι το ύψος σας;
+onboarding-user_height-need_head_tracker = Για τη βαθμονόμηση απαιτούνται κράνος VR και χειριστήρια με παρακολούθηση θέσης.
+onboarding-user_height-calculate = Αυτόματος υπολογισμός του ύψους μου
+onboarding-user_height-error_bounds = Η τιμή είναι υπερβολικά υψηλή ή χαμηλή
+onboarding-user_height-error_format = Λανθασμένη μορφή καταχώρισης
+onboarding-user_height-next_step = Συνέχεια και αποθήκευση
+onboarding-user_height-manual-proportions = Χειροκίνητες αναλογίες
+onboarding-user_height-calibration-title = Πρόοδος βαθμονόμησης
+onboarding-user_height-calibration-RECORDING_FLOOR = Αγγίξτε το πάτωμα με την άκρη του χειριστηρίου σας
+onboarding-user_height-calibration-WAITING_FOR_RISE = Σηκωθείτε ξανά όρθιοι
+onboarding-user_height-calibration-WAITING_FOR_FW_LOOK = Σηκωθείτε ξανά όρθιοι και κοιτάξτε μπροστά
+onboarding-user_height-calibration-WAITING_FOR_FW_LOOK-ok = Βεβαιωθείτε ότι το κεφάλι σας είναι ευθυγραμμισμένο οριζόντια
+onboarding-user_height-calibration-WAITING_FOR_FW_LOOK-low = Μην κοιτάζετε το πάτωμα
+onboarding-user_height-calibration-WAITING_FOR_FW_LOOK-high = Μην κοιτάζετε πολύ ψηλά
+onboarding-user_height-calibration-WAITING_FOR_CONTROLLER_PITCH = Βεβαιωθείτε ότι το χειριστήριο δείχνει προς τα κάτω
+onboarding-user_height-calibration-RECORDING_HEIGHT = Σηκωθείτε ξανά όρθιοι και μείνετε ακίνητοι!
+onboarding-user_height-calibration-DONE = Επιτυχία!
+onboarding-user_height-calibration-ERROR_TIMEOUT = Έληξε το χρονικό όριο βαθμονόμησης, δοκιμάστε ξανά.
+onboarding-user_height-calibration-ERROR_TOO_HIGH = Το ανιχνευμένο ύψος χρήστη είναι υπερβολικά μεγάλο, δοκιμάστε ξανά.
+onboarding-user_height-calibration-ERROR_TOO_SMALL = Το ανιχνευμένο ύψος χρήστη είναι υπερβολικά μικρό. Βεβαιωθείτε ότι στέκεστε ίσια και κοιτάζετε μπροστά στο τέλος της βαθμονόμησης.
+onboarding-user_height-calibration-error = Η βαθμονόμηση απέτυχε
+onboarding-user_height-manual-tip = Καθώς ρυθμίζετε το ύψος σας, δοκιμάστε διάφορες στάσεις και δείτε πώς ταιριάζει ο σκελετός με το σώμα σας.
+onboarding-user_height-reset-warning = <b>Προειδοποίηση:</b> Αυτό θα επαναφέρει τις αναλογίες σας με βάση το ύψος σας.
+    Είστε βέβαιοι ότι θέλετε να συνεχίσετε;
 
 ## Home
-
+home-settings = Ρυθμίσεις αρχικής σελίδας
 home-settings-close = Κλείσιμο
+home-connection_group-wifi = Ανιχνευτές Wi-Fi
+home-connection_group-driver = Συσκευές VR
+home-connection_group-vmc = Ιχνηλάτες VMC
+home-connection_group-vrc = Ιχνηλάτες VRChat OSC
+home-new_trackers-count =
+    { $count ->
+    [one] { $count } νέος ιχνηλάτης
+    *[other] { $count } νέοι ιχνηλάτες
+    }
+home-new_trackers-pill =
+    { $count ->
+    [one] { $count } νέος
+    *[other] { $count } νέοι
+    }
+home-new_trackers-add = Προσθήκη
+home-new_trackers-add_all = Προσθήκη όλων
+home-new_trackers-adding = Σύνδεση…
+home-new_trackers-ignore = Παράβλεψη μέχρι την επανεκκίνηση του { -app-name }
+home-new_trackers-official_board = Ιχνηλάτης SlimeVR
+home-no_trackers-title = Δεν υπάρχουν συνδεδεμένοι ιχνηλάτες
+home-no_trackers-description = Συνδέστε έναν ιχνηλάτη ή ενεργοποιήστε τους υπάρχοντες ιχνηλάτες σας για να ξεκινήσετε
+home-no_trackers-connect = Σύνδεση ιχνηλατών
+home-no_trackers-guide = Προβολή οδηγού ρύθμισης
+
+# Accessible names and tooltips for the icon-only buttons in a connection group's toolbox
+tracker-connection-metrics = Ζωντανή τηλεμετρία
+tracker-connection-dongle_settings = Ρυθμίσεις δέκτη
+tracker-connection-collapse = Σύμπτυξη ομάδας
+tracker-connection-expand = Ανάπτυξη ομάδας
 
 ## Trackers Still On notification
-
+trackers_still_on-modal-title = Ιχνηλάτες ακόμα ενεργοί
+trackers_still_on-modal-description = Ένας ή περισσότεροι ιχνηλάτες είναι ακόμα ενεργοί.
+    Θέλετε σίγουρα να εξέλθετε από το { -app-name };
+trackers_still_on-modal-confirm = Έξοδος από το { -app-name }
+trackers_still_on-modal-cancel = Μισό λεπτό...
 
 ## Firmware tool globals
-
+firmware_tool-next_step = Επόμενο βήμα
+firmware_tool-previous_step = Προηγούμενο βήμα
+firmware_tool-ok = Φαίνεται εντάξει
+firmware_tool-retry = Δοκιμή ξανά
+firmware_tool-select_all = Επιλογή όλων των ιχνηλατών
 firmware_tool-loading = Σύνδεση με τον διακομιστή
 
 ## Firmware tool Steps
+firmware_tool = Εργαλείο υλικολογισμικού DIY
+firmware_tool-description = Σας επιτρέπει να διαμορφώσετε και να εγγράψετε το υλικολογισμικό των DIY ιχνηλατών σας
+firmware_tool-not_available = Ωχ, το εργαλείο υλικολογισμικού δεν είναι διαθέσιμο αυτή τη στιγμή. Επιστρέψτε αργότερα!
+firmware_tool-not_compatible = Το εργαλείο υλικολογισμικού δεν είναι συμβατό με αυτήν την έκδοση του διακομιστή. Παρακαλούμε ενημερώστε τον διακομιστή σας!
+firmware_tool-select_source = Επιλέξτε το υλικολογισμικό για εγγραφή
+firmware_tool-select_source-description = Επιλέξτε το υλικολογισμικό που θέλετε να εγγράψετε στην πλακέτα σας
+firmware_tool-select_source-error = Αδυναμία φόρτωσης πηγών
+firmware_tool-select_source-board_type = Τύπος πλακέτας
+firmware_tool-select_source-firmware = Πηγή υλικολογισμικού
+firmware_tool-select_source-version = Έκδοση υλικολογισμικού
+firmware_tool-select_source-official = SlimeVR
+firmware_tool-select_source-dev = Ανάπτυξης
+firmware_tool-select_source-latest = Τελευταία
+firmware_tool-select_source-prerelease = Προέκδοση
+firmware_tool-select_source-not_selected = Δεν επιλέχθηκε πηγή
+firmware_tool-select_source-no_boards = Δεν υπάρχουν διαθέσιμες πλακέτες για αυτήν την πηγή
+firmware_tool-select_source-no_versions = Δεν υπάρχουν διαθέσιμες εκδόσεις για αυτήν την πηγή
+firmware_tool-board_defaults = Διαμόρφωση της πλακέτας σας
+firmware_tool-board_defaults-description = Ορίστε τις ακίδες (pins) ή τις ρυθμίσεις που αντιστοιχούν στο υλικό σας
+firmware_tool-board_defaults-add = Προσθήκη
 
+# Accessible name for the trash icon that removes a component
+firmware_tool-board_defaults-remove = Αφαίρεση
+firmware_tool-board_defaults-reset = Επαναφορά προεπιλογών
+firmware_tool-board_defaults-error-required = Απαιτούμενο πεδίο
+firmware_tool-board_defaults-error-format = Μη έγκυρη μορφή
+firmware_tool-board_defaults-error-format-number = Δεν είναι αριθμός
+firmware_tool-flash_method_step = Μέθοδος εγγραφής
+firmware_tool-flash_method_step-description = Παρακαλούμε επιλέξτε τη μέθοδο εγγραφής που θέλετε να χρησιμοποιήσετε
+firmware_tool-flash_method_step-ota-v2 =
+    .label = Wi-Fi
+    .description = Χρησιμοποιήστε την ασύρματη μέθοδο (OTA). Ο ιχνηλάτης σας θα χρησιμοποιήσει το Wi-Fi για να ενημερώσει το υλικολογισμικό του. Λειτουργεί μόνο σε ιχνηλάτες που έχουν ήδη ρυθμιστεί.
+firmware_tool-flash_method_step-ota-info = Χρησιμοποιούμε τα διαπιστευτήρια του Wi-Fi σας για να εγγράψουμε τον ιχνηλάτη και να επιβεβαιώσουμε ότι όλα λειτούργησαν σωστά.
+    <b>Δεν αποθηκεύουμε τα διαπιστευτήρια του Wi-Fi σας!</b>
+firmware_tool-flash_method_step-serial-v2 =
+    .label = USB
+    .description = Χρησιμοποιήστε ένα καλώδιο USB για να ενημερώσετε τον ιχνηλάτη σας.
+firmware_tool-flashbtn_step = Πατήστε το κουμπί εκκίνησης (boot)
+firmware_tool-flashbtn_step-description = Πριν προχωρήσετε στο επόμενο βήμα, υπάρχουν μερικά πράγματα που πρέπει να κάνετε
+firmware_tool-flashbtn_step-board_SLIMEVR = Απενεργοποιήστε τον ιχνηλάτη, αφαιρέστε το περίβλημα (αν υπάρχει), συνδέστε το καλώδιο USB στον υπολογιστή σας και, στη συνέχεια, ακολουθήστε τα κατάλληλα βήματα για την έκδοση της πλακέτας SlimeVR σας:
+firmware_tool-flashbtn_step-board_SLIMEVR-r11-v2 = Ενεργοποιήστε τον ιχνηλάτη ενώ βραχυκυκλώνετε τη δεύτερη ορθογώνια επαφή FLASH από την άκρη στην επάνω πλευρά της πλακέτας με τη μεταλλική θωράκιση του μικροελεγκτή. Η λυχνία LED του ιχνηλάτη θα πρέπει να αναβοσβήσει σύντομα.
+firmware_tool-flashbtn_step-board_SLIMEVR-r12-v2 = Ενεργοποιήστε τον ιχνηλάτη ενώ βραχυκυκλώνετε την κυκλική επαφή FLASH στην επάνω πλευρά της πλακέτας με τη μεταλλική θωράκιση του μικροελεγκτή. Η λυχνία LED του ιχνηλάτη θα πρέπει να αναβοσβήσει σύντομα.
+firmware_tool-flashbtn_step-board_SLIMEVR-r14-v2 = Ενεργοποιήστε τον ιχνηλάτη ενώ κρατάτε πατημένο το κουμπί FLASH στην επάνω πλευρά της πλακέτας. Η λυχνία LED του ιχνηλάτη θα πρέπει να αναβοσβήσει σύντομα.
+firmware_tool-flashbtn_step-board_OTHER = Πριν από την εγγραφή, πιθανότατα θα χρειαστεί να θέσετε τον ιχνηλάτη σε λειτουργία bootloader.
+    Τις περισσότερες φορές, αυτό σημαίνει να πατήσετε το κουμπί εκκίνησης (boot) στην πλακέτα πριν ξεκινήσει η διαδικασία εγγραφής.
+    Εάν η διαδικασία εγγραφής λήξει χρονικά στην αρχή, πιθανότατα σημαίνει ότι ο ιχνηλάτης δεν βρισκόταν σε λειτουργία bootloader.
+    Ανατρέξτε στις οδηγίες εγγραφής της πλακέτας σας για να μάθετε πώς να εισέλθετε σε λειτουργία bootloader.
+firmware_tool-flash_method_ota-title = Εγγραφή μέσω Wi-Fi
+firmware_tool-flash_method_ota-devices = Εντοπισμένες συσκευές OTA:
+firmware_tool-flash_method_ota-no_devices = Δεν υπάρχουν πλακέτες που να μπορούν να ενημερωθούν μέσω OTA, βεβαιωθείτε ότι έχετε επιλέξει τον σωστό τύπο πλακέτας
+firmware_tool-flash_method_serial-title = Εγγραφή μέσω USB
+firmware_tool-flash_method_serial-wifi = Διαπιστευτήρια Wi-Fi:
+firmware_tool-flash_method_serial-devices-label = Εντοπισμένες σειριακές συσκευές:
+firmware_tool-flash_method_serial-devices-placeholder = Επιλέξτε μια σειριακή συσκευή
+firmware_tool-flash_method_serial-unknown_device = { $name } (μη αναγνωρισμένη)
+firmware_tool-flash_method_serial-no_devices = Δεν εντοπίστηκαν συμβατές σειριακές συσκευές, βεβαιωθείτε ότι ο ιχνηλάτης είναι συνδεδεμένος
+firmware_tool-build_step = Μεταγλώττιση
+firmware_tool-build_step-description = Το υλικολογισμικό μεταγλωττίζεται, παρακαλούμε περιμένετε
+firmware_tool-flashing_step = Εγγραφή
+firmware_tool-flashing_step-description = Γίνεται εγγραφή στους ιχνηλάτες σας, παρακαλούμε ακολουθήστε τις οδηγίες στην οθόνη
+firmware_tool-flashing_step-warning-v2 = Μην αποσυνδέσετε ή απενεργοποιήσετε τον ιχνηλάτη κατά τη διάρκεια της μεταφόρτωσης εκτός εάν σας ζητηθεί, καθώς μπορεί να καταστήσει την πλακέτα σας μη λειτουργική
+firmware_tool-flashing_step-flash_more = Εγγραφή περισσότερων ιχνηλατών
+firmware_tool-flashing_step-exit = Έξοδος
 
 ## firmware tool build status
-
+firmware_tool-build-QUEUED = Αναμονή για μεταγλώττιση...
+firmware_tool-build-CREATING_BUILD_FOLDER = Δημιουργία φακέλου μεταγλώττισης
+firmware_tool-build-DOWNLOADING_SOURCE = Λήψη του πηγαίου κώδικα
+firmware_tool-build-EXTRACTING_SOURCE = Αποσυμπίεση του πηγαίου κώδικα
+firmware_tool-build-BUILDING = Μεταγλώττιση του υλικολογισμικού
+firmware_tool-build-SAVING = Αποθήκευση της μεταγλώττισης
+firmware_tool-build-DONE = Η μεταγλώττιση ολοκληρώθηκε
+firmware_tool-build-ERROR = Αδυναμία μεταγλώττισης του υλικολογισμικού
 
 ## Firmware update status
-
+firmware_update-status-DOWNLOADING = Λήψη του υλικολογισμικού
+firmware_update-status-NEED_MANUAL_REBOOT-v2 = Παρακαλούμε απενεργοποιήστε και ενεργοποιήστε ξανά τον ιχνηλάτη σας
+firmware_update-status-AUTHENTICATING = Έλεγχος ταυτότητας με το MCU
+firmware_update-status-UPLOADING = Μεταφόρτωση του υλικολογισμικού
+firmware_update-status-SYNCING_WITH_MCU = Συγχρονισμός με το MCU
+firmware_update-status-REBOOTING = Εφαρμογή της ενημέρωσης
+firmware_update-status-PROVISIONING = Ορισμός διαπιστευτηρίων Wi-Fi
+firmware_update-status-DONE = Η ενημέρωση ολοκληρώθηκε!
+firmware_update-status-ERROR_DEVICE_NOT_FOUND = Δεν ήταν δυνατή η εύρεση της συσκευής
+firmware_update-status-ERROR_TIMEOUT = Η διαδικασία ενημέρωσης έληξε χρονικά
+firmware_update-status-ERROR_DOWNLOAD_FAILED = Δεν ήταν δυνατή η λήψη του υλικολογισμικού
+firmware_update-status-ERROR_AUTHENTICATION_FAILED = Αποτυχία ελέγχου ταυτότητας με το MCU
+firmware_update-status-ERROR_UPLOAD_FAILED = Δεν ήταν δυνατή η μεταφόρτωση του υλικολογισμικού
+firmware_update-status-ERROR_PROVISIONING_FAILED = Δεν ήταν δυνατός ο ορισμός των διαπιστευτηρίων Wi-Fi
+firmware_update-status-ERROR_UNSUPPORTED_METHOD = Η μέθοδος ενημέρωσης δεν υποστηρίζεται
+firmware_update-status-ERROR_UNKNOWN = Άγνωστο σφάλμα
 
 ## Dedicated Firmware Update Page
-
+firmware_update-title = Ενημέρωση υλικολογισμικού
+firmware_update-devices = Διαθέσιμες συσκευές
+firmware_update-devices-description = Παρακαλούμε επιλέξτε τους ιχνηλάτες που θέλετε να ενημερώσετε στην τελευταία έκδοση του υλικολογισμικού SlimeVR.
+firmware_update-no_devices = Παρακαλούμε βεβαιωθείτε ότι οι ιχνηλάτες που θέλετε να ενημερώσετε είναι ΕΝΕΡΓΟΠΟΙΗΜΕΝΟΙ και συνδεδεμένοι στο Wi-Fi!
+firmware_update-changelog-title = Ενημέρωση στην έκδοση {$version}
+firmware_update-looking_for_devices = Αναζήτηση συσκευών για ενημέρωση...
+firmware_update-retry = Δοκιμή ξανά
+firmware_update-update = Ενημέρωση επιλεγμένων ιχνηλατών
+firmware_update-exit = Έξοδος
 
 ## Tray Menu
-
+tray_menu-show = Εμφάνιση
+tray_menu-hide = Απόκρυψη
+tray_menu-quit = Τερματισμός
 
 ## First exit modal
+tray_or_exit_modal-title = Τι να κάνει το κουμπί κλεισίματος;
 
+# Multiline text
+tray_or_exit_modal-description = Επιλέξτε εάν θέλετε να γίνεται έξοδος από τον διακομιστή ή ελαχιστοποίηση στην περιοχή ειδοποιήσεων (tray) όταν πατάτε το κουμπί κλεισίματος.
+
+    Μπορείτε να το αλλάξετε αργότερα στις ρυθμίσεις διεπαφής!
+tray_or_exit_modal-radio-exit = Έξοδος κατά το κλείσιμο
+tray_or_exit_modal-radio-tray = Ελαχιστοποίηση στην περιοχή ειδοποιήσεων
+tray_or_exit_modal-submit = Αποθήκευση
+tray_or_exit_modal-cancel = Ακύρωση
 
 ## Unknown device modal
 
+# VRChat config warnings
+vrc_config-page-title = Προειδοποιήσεις ρυθμίσεων VRChat
+vrc_config-page-desc = Αυτή η σελίδα εμφανίζει την κατάσταση των ρυθμίσεών σας στο VRChat και ποιες ρυθμίσεις δεν είναι συμβατές με το { -app-name }. Συνιστάται ιδιαίτερα να επιδιορθώσετε τυχόν προειδοποιήσεις που εμφανίζονται εδώ για την καλύτερη εμπειρία χρήσης με το { -app-name }.
+vrc_config-page-help = Δεν μπορείτε να βρείτε τις ρυθμίσεις;
+vrc_config-page-help-desc = Δείτε την <a>τεκμηρίωσή μας σχετικά με αυτό το θέμα!</a>
+vrc_config-page-big_menu = Παρακολούθηση & IK (Μεγάλο μενού)
+vrc_config-page-big_menu-desc = Ρυθμίσεις σχετικές με το IK στο μεγάλο μενού ρυθμίσεων
+vrc_config-page-wrist_menu = Παρακολούθηση & IK (Μενού καρπού)
+vrc_config-page-wrist_menu-desc = Ρυθμίσεις σχετικές με το IK στο μικρό μενού ρυθμίσεων (μενού καρπού)
+vrc_config-on = Ενεργό
+vrc_config-off = Ανενεργό
+vrc_config-setting_name = Όνομα ρύθμισης VRChat
+vrc_config-recommended_value = Προτεινόμενη τιμή
+vrc_config-current_value = Τρέχουσα τιμή
+vrc_config-mute = Σίγαση προειδοποίησης
+vrc_config-mute-btn = Σίγαση
+vrc_config-unmute-btn = Άρση σίγασης
+vrc_config-legacy_mode = Χρήση παλαιάς επίλυσης IK
+vrc_config-disable_shoulder_tracking = Απενεργοποίηση παρακολούθησης ώμων
+vrc_config-tracker_model = Μοντέλο ιχνηλάτη FBT
+vrc_config-avatar_measurement_type = Μέτρηση avatar
+vrc_config-calibration_visuals = Εμφάνιση οπτικών στοιχείων βαθμονόμησης
+vrc_config-user_height = Πραγματικό ύψος χρήστη
+vrc_config-tracker_model-UNKNOWN = Άγνωστο
+vrc_config-tracker_model-AXIS = Άξονας
+vrc_config-tracker_model-BOX = Κουτί
+vrc_config-tracker_model-SPHERE = Σφαίρα
+vrc_config-tracker_model-SYSTEM = Σύστημα
+vrc_config-avatar_measurement_type-UNKNOWN = Άγνωστο
+vrc_config-avatar_measurement_type-HEIGHT = Ύψος
+vrc_config-avatar_measurement_type-ARM_SPAN = Άνοιγμα χεριών
 
 ## Error collection consent modal
-
+error_collection_modal-title = Μπορούμε να συλλέγουμε σφάλματα;
+error_collection_modal-subtitle = Η κοινοποίηση σφαλμάτων μάς βοηθά να εντοπίζουμε και να διορθώνουμε προβλήματα πιο γρήγορα.
+error_collection_modal-change_later = Μπορείτε να αλλάξετε αυτήν τη ρύθμιση αργότερα στην ενότητα «Συμπεριφορά» της σελίδας ρυθμίσεων.
+error_collection_modal-confirm = Συμφωνώ
+error_collection_modal-cancel = Δεν θέλω
 
 ## Crash screen
-
+crash_screen-title = Κάτι πήγε στραβά
+crash_screen-description = Η διεπαφή κατέρρευσε. Η επαναφόρτωση συνήθως το διορθώνει. Εάν αναφέρετε αυτό το πρόβλημα, συμπεριλάβετε το παρακάτω αναγνωριστικό σφάλματος.
+crash_screen-event_id = Αναγνωριστικό σφάλματος: { $id }
+crash_screen-copy = Αντιγραφή αναγνωριστικού σφάλματος
+crash_screen-reload = Επαναφόρτωση
 
 ## Tracking checklist section
-
+tracking_checklist = Λίστα ελέγχου παρακολούθησης
+tracking_checklist-settings = Ρυθμίσεις λίστας ελέγχου παρακολούθησης
 tracking_checklist-settings-close = Κλείσιμο
+
+# Accessible name and tooltip for the icon-only button that collapses/expands the checklist panel
+tracking_checklist-collapse = Σύμπτυξη λίστας ελέγχου
+tracking_checklist-expand = Ανάπτυξη λίστας ελέγχου
+tracking_checklist-status-incomplete = Δεν είστε έτοιμοι να χρησιμοποιήσετε το { -app-name }!
+tracking_checklist-status-partial =
+    { $count ->
+    [one] Έχετε 1 προειδοποίηση!
+    *[other] Έχετε { $count } προειδοποιήσεις!
+    }
+tracking_checklist-status-complete = Είστε έτοιμοι να χρησιμοποιήσετε το { -app-name }!
+tracking_checklist-MOUNTING_METHOD = Επιλέξτε μια μέθοδο βαθμονόμησης τοποθέτησης
+tracking_checklist-MOUNTING_METHOD-desc = Επιλέξτε πώς βαθμονομούνται οι ιχνηλάτες σας ανάλογα με τον τρόπο που είναι τοποθετημένοι στο σώμα σας.
+tracking_checklist-MOUNTING_METHOD-settings_desc = Εμφανίζεται όταν δεν έχετε επιλέξει μέθοδο βαθμονόμησης τοποθέτησης.
+tracking_checklist-MOUNTING_CALIBRATION = Εκτελέστε βαθμονόμηση τοποθέτησης
+tracking_checklist-MOUNTING_CALIBRATION-settings_desc = Εμφανίζεται όταν οι ιχνηλάτες σας χρειάζονται βαθμονόμηση τοποθέτησης.
+tracking_checklist-FEET_MOUNTING_CALIBRATION = Εκτελέστε βαθμονόμηση τοποθέτησης ποδιών
+tracking_checklist-FEET_MOUNTING_CALIBRATION-settings_desc = Εμφανίζεται όταν οι ιχνηλάτες των ποδιών σας χρειάζονται βαθμονόμηση τοποθέτησης.
+tracking_checklist-FULL_RESET = Εκτελέστε πλήρη επαναφορά
+tracking_checklist-FULL_RESET-desc = Ορισμένοι ιχνηλάτες χρειάζονται επαναφορά.
+tracking_checklist-FULL_RESET-settings_desc = Εμφανίζεται όταν ορισμένοι από τους ιχνηλάτες σας χρειάζονται πλήρη επαναφορά.
+tracking_checklist-STEAMVR_DISCONNECTED = Σύνδεση στο SteamVR
+tracking_checklist-STEAMVR_DISCONNECTED-desc = Το SteamVR δεν εκτελείται ή δεν έχετε συνδέσει ακόμα την κάσκα VR στο SteamVR.
+tracking_checklist-STEAMVR_DISCONNECTED-settings_desc = Εμφανίζεται όταν το SteamVR δεν εκτελείται ή δεν φορτώνεται το πρόγραμμα οδήγησης του SlimeVR.
+tracking_checklist-STEAMVR_DISCONNECTED-driver_blocked-desc = Το πρόγραμμα οδήγησης έχει αποκλειστεί από το SteamVR λόγω προηγούμενης κατάρρευσης του SteamVR.
+tracking_checklist-STEAMVR_DISCONNECTED-driver_disabled-desc = Το πρόγραμμα οδήγησης είναι απενεργοποιημένο στις ρυθμίσεις του SteamVR.
+tracking_checklist-STEAMVR_DISCONNECTED-driver_not_installed-desc = Το πρόγραμμα οδήγησης δεν είναι εγκατεστημένο.
+tracking_checklist-STEAMVR_DISCONNECTED-open = Εκκίνηση SteamVR
+tracking_checklist-STEAMVR_DISCONNECTED-enable = Ενεργοποίηση προγράμματος οδήγησης
+tracking_checklist-STEAMVR_HANDS_ENABLED = Οι ιχνηλάτες χεριών είναι ενεργοποιημένοι
+tracking_checklist-STEAMVR_HANDS_ENABLED-desc = Έχετε ενεργοποιήσει τους εικονικούς ιχνηλάτες χεριών του SteamVR. Αυτό θα κάνει τα κουμπιά να μη λειτουργούν στο SteamVR και στα παιχνίδια.
+tracking_checklist-STEAMVR_HANDS_ENABLED-settings_desc = Εμφανίζεται όταν τα χέρια σας δρομολογούνται στο SteamVR/Monado με τρόπο που αντικαθιστά την είσοδο από τα πραγματικά χειριστήριά σας.
+tracking_checklist-STEAMVR_HANDS_ENABLED-go = Απενεργοποίηση
+tracking_checklist-STANDABLE_INSTALLED = Το Standable είναι εγκατεστημένο
+tracking_checklist-STANDABLE_INSTALLED-desc = Το Standable προκαλεί συχνά προβλήματα ιχνηλάτησης όταν χρησιμοποιείται παράλληλα με το { -app-name }. Θα πρέπει να απεγκαταστήσετε πλήρως το Standable από το Steam για να αποφύγετε προβλήματα.
+    Πρέπει να κλείσετε το SteamVR πριν απεγκαταστήσετε το Standable στο Steam.
+tracking_checklist-STANDABLE_INSTALLED-settings_desc = Εμφανίζεται όταν είναι εγκατεστημένο το Standable, επειδή συχνά προκαλεί προβλήματα ιχνηλάτησης με το { -app-name }.
+tracking_checklist-TRACKERS_REST_CALIBRATION = Βαθμονομήστε τους ιχνηλάτες σας
+tracking_checklist-TRACKERS_REST_CALIBRATION-desc = Δεν εκτελέσατε βαθμονόμηση ιχνηλατών. Αφήστε τους ιχνηλάτες σας (επισημασμένους με κίτρινο χρώμα) ακίνητους σε μια σταθερή επιφάνεια για λίγα δευτερόλεπτα.
+tracking_checklist-TRACKERS_REST_CALIBRATION-settings_desc = Εμφανίζεται όταν οι ιχνηλάτες σας πρέπει ακόμα να παραμείνουν ακίνητοι σε σταθερή επιφάνεια για βαθμονόμηση.
+tracking_checklist-TRACKER_ERROR = Ιχνηλάτες με σφάλματα
+tracking_checklist-TRACKER_ERROR-desc = Ορισμένοι από τους ιχνηλάτες σας παρουσιάζουν σφάλμα. Επανεκκινήστε τους ιχνηλάτες που επισημαίνονται με κίτρινο χρώμα.
+tracking_checklist-TRACKER_ERROR-settings_desc = Εμφανίζεται όταν ένας ιχνηλάτης αναφέρει σφάλμα και χρειάζεται επανεκκίνηση.
+tracking_checklist-VRCHAT_SETTINGS = Διαμόρφωση ρυθμίσεων VRChat
+tracking_checklist-VRCHAT_SETTINGS-desc = Έχετε εσφαλμένες ρυθμίσεις στο VRChat! Αυτό μπορεί να επηρεάσει αρνητικά την ιχνηλάτησή σας.
+tracking_checklist-VRCHAT_SETTINGS-settings_desc = Εμφανίζεται όταν οι ρυθμίσεις σας στο VRChat ενδέχεται να επηρεάσουν αρνητικά την ιχνηλάτηση.
+tracking_checklist-VRCHAT_SETTINGS-open = Μετάβαση στις προειδοποιήσεις VRChat
+tracking_checklist-UNASSIGNED_HMD = Η κάσκα VR δεν έχει ανατεθεί στο Κεφάλι
+tracking_checklist-UNASSIGNED_HMD-desc = Η κάσκα VR θα πρέπει να ανατεθεί ως ιχνηλάτης κεφαλιού.
+tracking_checklist-UNASSIGNED_HMD-settings_desc = Εμφανίζεται όταν η κάσκα VR δεν έχει ανατεθεί στο κεφάλι.
+tracking_checklist-NETWORK_PROFILE_PUBLIC = Αλλαγή προφίλ δικτύου
+tracking_checklist-NETWORK_PROFILE_PUBLIC-desc =
+    { $count ->
+    [one] Το προφίλ δικτύου σας είναι ορισμένο ως «Δημόσιο» ({ $adapters }).
+    Αυτό δεν συνιστάται για τη σωστή λειτουργία του { -app-name }.
+    <PublicFixLink>Δείτε πώς να το διορθώσετε εδώ.</PublicFixLink>
+    *[other] Ορισμένοι προσαρμογείς δικτύου σας είναι ορισμένοι ως «Δημόσιοι»:
+    { $adapters }
+    Αυτό δεν συνιστάται για τη σωστή λειτουργία του { -app-name }.
+    <PublicFixLink>Δείτε πώς να το διορθώσετε εδώ.</PublicFixLink>
+    }
+tracking_checklist-NETWORK_PROFILE_PUBLIC-open = Άνοιγμα Πίνακα Ελέγχου
+tracking_checklist-NETWORK_PROFILE_PUBLIC-settings_desc = Εμφανίζεται όταν ένας προσαρμογέας δικτύου είναι ορισμένος ως «Δημόσιος», κάτι που μπορεί να εμποδίσει τη σύνδεση των ιχνηλατών.
+tracking_checklist-STAY_ALIGNED_CONFIGURED = Ρύθμιση του Stay Aligned
+tracking_checklist-STAY_ALIGNED_CONFIGURED-desc = Καταγράψτε τις στάσεις του Stay Aligned για να μειώσετε την ολίσθηση
+tracking_checklist-STAY_ALIGNED_CONFIGURED-settings_desc = Εμφανίζεται όταν το Stay Aligned δεν είναι ενεργοποιημένο.
+tracking_checklist-STAY_ALIGNED_CONFIGURED-open = Άνοιγμα ρυθμίσεων Stay Aligned
+tracking_checklist-VRCHAT_OSC_TRACKING_DISABLED = Ενεργοποίηση δεδομένων ιχνηλάτησης VRChat OSC
+tracking_checklist-VRCHAT_OSC_TRACKING_DISABLED-desc = Το VRChat είναι συνδεδεμένο, αλλά δεν στέλνει πίσω τα δεδομένα ιχνηλάτησης κεφαλιού και χεριών. Ενεργοποιήστε τον διακόπτη δεδομένων ιχνηλάτησης OSC στις ρυθμίσεις του VRChat. <OscTrackingLink>Δείτε πώς να το ενεργοποιήσετε.</OscTrackingLink>
+tracking_checklist-VRCHAT_OSC_TRACKING_DISABLED-settings_desc = Εμφανίζεται όταν το VRChat είναι συνδεδεμένο, αλλά δεν επιστρέφει τα δεδομένα ιχνηλάτησης κεφαλιού και χεριών.
+tracking_checklist-VRCHAT_OSC_TRACKING_DISABLED-open = Μετάβαση στις ρυθμίσεις VRChat OSC
+tracking_checklist-ignore = Αγνόηση
+preview-recenter_mocap = Επανακεντράρισμα λειτουργίας Mocap
+preview-disable_render = Απενεργοποίηση απόδοσης
+preview-disabled_render = Απενεργοποιημένη απόδοση
+preview-render_mode = Αλλαγή λειτουργίας απόδοσης
+preview-reset_camera = Επαναφορά κάμερας
 toolbar-mounting_calibration = Βαθμονόμηση τοποθέτησης
+toolbar-mounting_calibration-pick_method = Επιλογή μεθόδου τοποθέτησης
+toolbar-mounting_calibration-default = Σώμα
 toolbar-mounting_calibration-feet = Πόδια
+toolbar-mounting_calibration-toes = Δάχτυλα ποδιών
+toolbar-mounting_calibration-fingers = Δάχτυλα χεριών
+toolbar-drift_reset = Επαναφορά ολίσθησης
+toolbar-assigned_trackers =
+    { $count ->
+    [one] { $count } ανατεθειμένος ιχνηλάτης
+    *[other] { $count } ανατεθειμένοι ιχνηλάτες
+    }
+toolbar-unassigned_trackers =
+    { $count ->
+    [one] { $count } μη ανατεθειμένος ιχνηλάτης
+    *[other] { $count } μη ανατεθειμένοι ιχνηλάτες
+    }
+
+## Native app
+titlebar-restore = Επαναφορά παραθύρου
+navbar-checklist = Λίστα ελέγχου
+navbar-more = Περισσότερα
+navbar-vr_mode = Λειτουργία VR
+sidebar-skeleton = 3D σκελετός
+sidebar-skeleton-unavailable = Η προεπισκόπηση σκελετού δεν είναι διαθέσιμη
+bvh-save_path = Διαδρομή αρχείου BVH
+home-connection_group-hid = Ιχνηλάτες HID
+home-connection_group-dongle = Dongle #{ $id }
+home-no_assigned_trackers-title = Δεν υπάρχουν ανατεθειμένοι ιχνηλάτες
+home-no_assigned_trackers-description = Αναθέστε τους ιχνηλάτες σας για να εμφανιστούν σε αυτήν τη λίστα.
+tracker-table-column-signal = Ping / Ισχύς σήματος
+tracker-connection-rssi_series = { $tracker } · RSSI
+tracker-connection-loss_series = { $tracker } · { tracker-infos-packet_loss }
+tracker-connection-metrics_empty = Δεν υπάρχουν πρόσφατα δεδομένα ασύρματης τηλεμετρίας
+tracker-stay_aligned-locked = Το Stay Aligned κλειδώθηκε
+tracking_checklist-FIRMWARE_UPDATE = Ενημέρωση υλικολογισμικού ιχνηλατών
+
+## Native settings
+settings-section-select = Ενότητα ρυθμίσεων
+settings-host-feature_unavailable = Το { $feature } δεν είναι διαθέσιμο σε αυτόν τον κεντρικό υπολογιστή.
+settings-host-service_unavailable = Αυτός ο κεντρικός υπολογιστής δεν παρέχει υπηρεσία ρυθμίσεων.
+settings-profiles-active = Ενεργό προφίλ
+settings-profiles-active_badge = Ενεργό
+settings-profiles-no_active = Κανένα ενεργό προφίλ
+settings-interface-behavior-start_on_boot = Εκκίνηση κατά τη σύνδεση
+settings-interface-behavior-performance = Επιδόσεις
+settings-interface-behavior-fast_mode = Γρήγορη λειτουργία
+settings-interface-behavior-fast_mode-description = Πιο συχνή ανανέωση της ζωντανής διεπαφής.
+settings-home-trackers = Εμφάνιση ιχνηλατών
+settings-home-trackers-assigned = Ανατεθειμένοι ιχνηλάτες
+settings-home-trackers-all = Όλοι οι ιχνηλάτες
+settings-keybinds-delay_ms = Καθυστέρηση (χιλιοστά του δευτερολέπτου)
+settings-keybinds-edit = Επεξεργασία
+settings-keybinds-empty = Δεν έχουν καταχωριστεί ενέργειες συντομεύσεων.
+settings-keybinds-record = Καταγραφή συντόμευσης
+settings-keybinds-unbound = Χωρίς αντιστοίχιση
+settings-tracking-filtering-description = Ισορροπία μεταξύ μειωμένου τρεμοπαίγματος και καθυστέρησης ιχνηλάτησης.
+settings-tracking-position_constraints = Θέση και περιορισμοί
+settings-trackers-calibration_group = Μαγνητόμετρο και βαθμονόμηση
+settings-trackers-calibration_mode = Λειτουργία βαθμονόμησης
+settings-trackers-drift_compensation = Αντιστάθμιση ολίσθησης
+settings-value-seconds = { $label } (δευτερόλεπτα)
+settings-resets-delays = Καθυστερήσεις επαναφοράς
+settings-resets-delays-description = Χρόνος για να πάρετε θέση πριν από κάθε επαναφορά.
+settings-resets-tap = Χτύπημα για επαναφορά
+settings-resets-tap-description = Ενεργοποίηση χειρονομιών επαναφοράς σε υποστηριζόμενους ιχνηλάτες.
+settings-routing-cell-fixed = Σταθερό
+settings-routing-cell-na = Μ/Δ
+settings-routing-output-driver_short = Οδηγός
+settings-routing-output-vrc_short = VRC
+settings-osc-vrchat-send_head = Αποστολή κεφαλιού
+settings-osc-vrchat-send_toes = Αποστολή δακτύλων ποδιών
+settings-osc-vrchat-use_oscquery = Εντοπισμός μέσω OSCQuery
+settings-osc-vmc-avatar-pick = Επιλογή άβαταρ (.vrm ή .glb)…
+settings-osc-vmc-avatar-clear = Εκκαθάριση άβαταρ
+settings-osc-vmc-avatar-none = Δεν έχει φορτωθεί άβαταρ VRM
+vrc_config-badge-matches = Συμφωνεί
+vrc_config-badge-muted = Σε σίγαση
+vrc_config-badge-review = Έλεγχος
+vrc_config-empty = Δεν υπάρχουν ρυθμίσεις για έλεγχο.
+settings-serial-auto = Αυτόματο
+settings-serial-baud = { $baud } baud
+settings-serial-connect_tracker = Συνδέστε έναν ιχνηλάτη μέσω USB και επιλέξτε τη σειριακή θύρα του.
+settings-serial-connection_failed = Η σειριακή σύνδεση απέτυχε
+settings-serial-device_disconnected = Ο επιλεγμένος ιχνηλάτης αποσυνδέθηκε.
+settings-serial-device_info = Πληροφορίες συσκευής
+settings-serial-factory_reset-confirm = Επαναφορά εργοστασιακών ρυθμίσεων για το { $tracker };
+settings-serial-factory_reset-loss = Τα διαπιστευτήρια Wi-Fi και τα δεδομένα βαθμονόμησης του ιχνηλάτη θα διαγραφούν.
+settings-serial-unavailable = Αυτός ο κεντρικός υπολογιστής δεν παρέχει σειριακή κονσόλα.
+settings-serial-waiting_output = Αναμονή για σειριακή έξοδο.
+settings-logs-level-all = Όλα τα επίπεδα
+settings-logs-level-trace = Ίχνος
+settings-logs-matches_empty = Καμία καταχώριση αρχείου καταγραφής δεν αντιστοιχεί στο επιλεγμένο επίπεδο.
+settings-logs-unavailable = Η ροή αρχείων καταγραφής δεν είναι διαθέσιμη σε αυτόν τον κεντρικό υπολογιστή.
+settings-config-title = Διαμόρφωση
+settings-config-description = Δείτε την τρέχουσα διαμόρφωση ή ανοίξτε τον φάκελο που περιέχει τα αρχεία της.
+settings-config-inspect = Προβολή ακατέργαστου JSON
+settings-config-refresh = Ανανέωση ακατέργαστου JSON
+settings-config-hide = Απόκρυψη JSON
+
+## Desktop tray, close guard, and Wave 8 UI
+tray-show = Εμφάνιση { -app-name }
+tray-quit = Έξοδος από { -app-name }
+tray-tooltip = Διακομιστής { -app-name }
+exit_warning-title = Υπάρχουν ακόμη συνδεδεμένοι ιχνηλάτες
+exit_warning-description =
+    { $count ->
+    [one] 1 ιχνηλάτης είναι συνδεδεμένος αυτή τη στιγμή. Το κλείσιμο του { -app-name } θα διακόψει την ιχνηλάτηση.
+    *[other] { $count } ιχνηλάτες είναι συνδεδεμένοι αυτή τη στιγμή. Το κλείσιμο του { -app-name } θα διακόψει την ιχνηλάτηση.
+    }
+exit_warning-confirm = Έξοδος ούτως ή άλλως
+exit_warning-minimize = Ελαχιστοποίηση στην περιοχή ειδοποιήσεων
+exit_warning-cancel = Ακύρωση
+settings-stay_aligned-unavailable = Μη διαθέσιμο
+settings-stay_aligned-use_pose = Χρήση στάσης
+settings-stay_aligned-reset_pose = Επαναφορά στάσης
+settings-stay_aligned-hide_poses = Απόκρυψη επιλογών στάσης ανάπαυσης
+settings-stay_aligned-loading = Φόρτωση ρυθμίσεων Stay Aligned…
+settings-stay_aligned-settings_unavailable = Οι ρυθμίσεις Stay Aligned δεν είναι διαθέσιμες.
+settings-stay_aligned-save_error = Δεν ήταν δυνατή η αποθήκευση των ρυθμίσεων Stay Aligned.
+settings-stay_aligned-debug-report = Διαγνωστική αναφορά
+settings-stay_aligned-debug-copied = Αντιγράφηκε
+settings-stay_aligned-debug-copy_requested = Ζητήθηκε αντιγραφή
+settings-stay_aligned-debug-copy_failed = Δεν ήταν δυνατή η αντιγραφή. Επιλέξτε την αναφορά για να την αντιγράψετε χειροκίνητα.
+settings-stay_aligned-debug-no_corrections = Δεν έχουν αναφερθεί διορθώσεις ιχνηλατών.
+settings-stay_aligned-recorder-get_into_position = Πάρτε θέση
+settings-stay_aligned-recorder-cancelled = Η καταγραφή στάσης ακυρώθηκε.
+settings-stay_aligned-recorder-unavailable = Η καταγραφή στάσης δεν είναι διαθέσιμη.
+settings-stay_aligned-recorder-already_running = Βρίσκεται ήδη σε εξέλιξη μια καταγραφή στάσης.
+settings-stay_aligned-recorder-start_error = Δεν ήταν δυνατή η έναρξη της καταγραφής στάσης.
+settings-stay_aligned-recorder-cancel_error = Δεν ήταν δυνατή η ακύρωση της καταγραφής στάσης.
+tracking_checklist-checking = Έλεγχος ρύθμισης ιχνηλάτησης…
+tracking_checklist-status-checking = Έλεγχος
+tracking_checklist-status-clear = Δεν απαιτείται ενέργεια
+tracking_checklist-status-required = Απαιτείται
+tracking_checklist-status-blocked = Αποκλείστηκε από προηγούμενο βήμα
+tracking_checklist-status-warning = Προτείνεται
+tracking_checklist-muted_session = Σε σίγαση για αυτήν τη συνεδρία
+tracking_checklist-muted_permanent = Σε μόνιμη σίγαση
+tracking_checklist-mute_session = Σίγαση για αυτήν τη συνεδρία
+tracking_checklist-mute_permanent = Μόνιμη σίγαση
+tracking_checklist-muted_steps = Βήματα σε σίγαση ({ $count })
+tracking_checklist-muted_empty = Δεν υπάρχουν βήματα σε σίγαση.
+tracking_checklist-permanent_unavailable = Οι μόνιμες σιγάσεις δεν είναι διαθέσιμες. Οι σιγάσεις συνεδρίας διαρκούν μέχρι το τέλος της συνεδρίας.
+tracking_checklist-error-open_network = Δεν ήταν δυνατό το άνοιγμα των ρυθμίσεων δικτύου.
+tracking_checklist-error-run_action = Δεν ήταν δυνατή η εκτέλεση αυτής της ενέργειας.
+tracking_checklist-error-save_mute = Δεν ήταν δυνατή η αποθήκευση αυτής της σίγασης στη λίστα ελέγχου.
+vr_mode-unavailable_count = Μη διαθέσιμα: { $count }
+vr_mode-status_summary = Σύνοψη κατάστασης ιχνηλατών
+onboarding-assign_trackers-update_error = Δεν ήταν δυνατή η ενημέρωση των αναθέσεων ιχνηλατών.
+onboarding-assign_trackers-stale = Ο ιχνηλάτης ή το ενεργό προφίλ άλλαξε. Επιλέξτε ξανά τον ιχνηλάτη.
+onboarding-assign_trackers-replace_title = Αντικατάσταση του ιχνηλάτη που έχει ανατεθεί στη θέση «{ $part }»;
+onboarding-assign_trackers-replace_desc = Θα καταργηθεί η ανάθεση του { $tracker }.
+onboarding-assign_trackers-replace_confirm = Αντικατάσταση ιχνηλάτη
+onboarding-assign_trackers-changed = Ο εκχωρημένος ανιχνευτής άλλαξε. Επιλέξτε ξανά το μέρος του σώματος.
+onboarding-assign_trackers-reset_desc = Όλοι οι εκχωρημένοι ανιχνευτές θα γίνουν μη εκχωρημένοι.
+onboarding-save_error = Δεν ήταν δυνατή η αποθήκευση της ρύθμισης. Προσπαθήστε ξανά.
+onboarding-confirm_error = Δεν ήταν δυνατό το άνοιγμα της επιβεβαίωσης ρύθμισης.
+onboarding-wifi-unavailable = Η ρύθμιση Wi-Fi μέσω USB δεν είναι διαθέσιμη σε αυτήν τη συνεδρία.
+onboarding-wifi-generic_error = Δεν ήταν δυνατή η ρύθμιση του ανιχνευτή μέσω USB.
+onboarding-wifi-password_min = Εισαγάγετε τουλάχιστον 8 bytes ή αφήστε τον κωδικό πρόσβασης κενό για ανοιχτό δίκτυο.
+calibration-unit-metric = Μετρικό (cm)
+calibration-unit-imperial = Αγγλοσαξονικό (ft, in)
+calibration-height-measure_vr = Μέτρηση σε VR
+calibration-height-measure_instructions = Στρέψτε ένα χειριστήριο προς τα κάτω και ακουμπήστε το πάτωμα με την άκρη του. Έπειτα σταθείτε όρθιοι, κοιτάξτε ευθεία μπροστά και μείνετε ακίνητοι.
+calibration-height-measured = Το ύψος μετρήθηκε και εφαρμόστηκε.
+calibration-height-no_progress = Ζητήθηκε βαθμονόμηση ύψους. Δεν έχει αναφερθεί ζωντανή πρόοδος.
+calibration-height-manual = Μη αυτόματη εισαγωγή ύψους
+calibration-height-feet = Πόδια
+calibration-height-inches = Ίντσες
+calibration-height-cm = Εκατοστά
+calibration-height-apply = Εφαρμογή ύψους
+calibration-height-unavailable = Η εφαρμογή εισαγόμενου ύψους δεν είναι διαθέσιμη σε αυτήν τη συνεδρία.
+calibration-height-replace_title = Αντικατάσταση προσαρμοσμένων αναλογιών σώματος;
+calibration-height-replace_desc = Η κλιμάκωση βάσει ύψους αντικαθιστά τα προσαρμοσμένα μήκη οστών με αναλογίες βάσει ύψους.
+calibration-height-replace_confirm = Αντικατάσταση αναλογιών
+calibration-height-apply_error = Δεν ήταν δυνατή η εφαρμογή του ύψους σας.
+calibration-height-start_error = Δεν ήταν δυνατή η έναρξη της βαθμονόμησης ύψους.
+calibration-height-cancel_error = Δεν ήταν δυνατή η ακύρωση της βαθμονόμησης ύψους.
+calibration-proportions-grouped = Ομαδοποιημένα / αναλογίες
+calibration-proportions-precise = Ακριβή μήκη
+calibration-proportions-apply = Εφαρμογή
+calibration-proportions-adjust_ratios = Προσαρμογή αναλογιών: { $group }
+calibration-proportions-ratios_desc = Η αλλαγή μιας αναλογίας ανακατανέμει τα υπόλοιπα μήκη σε αυτήν την ομάδα χωρίς να αλλάζει το συνολικό της μήκος.
+calibration-proportions-reset_title = Επαναφορά αναλογιών σώματος;
+calibration-proportions-reset_desc = Τα προσαρμοσμένα μήκη οστών σας θα αντικατασταθούν από τις προεπιλογές για το ρυθμισμένο ύψος σας.
+calibration-proportions-reset_button = Επαναφορά προεπιλογών…
+calibration-proportions-import = Εισαγωγή JSON…
+calibration-proportions-export = Εξαγωγή JSON…
+calibration-proportions-empty = Δεν έχουν αναφερθεί μετρήσεις σώματος για το ενεργό προφίλ.
+calibration-proportions-grouped_hint = Προσαρμόστε το συνολικό μήκος μιας ομάδας ή τον τρόπο κατανομής των επιμέρους τμημάτων της.
+calibration-proportions-precise_hint = Εισαγάγετε μεμονωμένες μετρήσεις σε εκατοστά.
+calibration-proportions-editing_unavailable = Η επεξεργασία μετρήσεων δεν είναι διαθέσιμη σε αυτήν τη συνεδρία.
+calibration-proportions-save_error = Δεν ήταν δυνατή η αποθήκευση αυτής της μέτρησης.
+calibration-proportions-reset_error = Δεν ήταν δυνατή η επαναφορά των αναλογιών σώματος.
+calibration-proportions-import_error = Δεν ήταν δυνατή η εισαγωγή του body-proportions.json.
+calibration-proportions-export_error = Δεν ήταν δυνατή η εξαγωγή του body-proportions.json.
+calibration-autobone-unavailable_desc = Το επίπεδο συμβατότητας της Φάσης 1 μπορεί να αναφέρει τη διαθεσιμότητα του AutoBone, αλλά δεν εκτελεί το AutoBone. Η καταγραφή στάσεων και η πλήρης βελτιστοποίηση πολλαπλών εποχών προγραμματίζονται για τη Φάση 2.
+calibration-autobone-alternative = Κλιμακώστε τον σκελετό χρησιμοποιώντας το ύψος σας ή προσαρμόστε μεμονωμένες μετρήσεις χειροκίνητα.
+calibration-autobone-scaled = Κλιμακωμένες αναλογίες
+calibration-autobone-readiness-title = Ετοιμότητα ιχνηλατών
+calibration-autobone-readiness-ready = Όλοι οι απαιτούμενοι ιχνηλάτες μεταδίδουν δεδομένα και είναι έτοιμοι για εγγραφή.
+calibration-autobone-readiness-not_ready = Το AutoBone απαιτεί ένα ενεργό σετ κεφαλής VR ή ιχνηλάτη κεφαλής (Πρόγραμμα οδήγησης / OSC), έναν ιχνηλάτη κορμού και ιχνηλάτες για τους μηρούς και τις κνήμες. Οι σκελετοί VMC εξαιρούνται.
+calibration-autobone-readiness-head_pos = Θέση κεφαλής
+calibration-autobone-readiness-head_rot = Περιστροφή κεφαλής
+calibration-autobone-readiness-torso = Ιχνηλάτης κορμού
+calibration-autobone-readiness-legs = Μηροί και κνήμες
+calibration-autobone-readiness-paused = Συνεχίστε την παρακολούθηση πριν ξεκινήσετε το AutoBone.
+calibration-autobone-readiness-busy = Περιμένετε πρώτα να ολοκληρωθεί η βαθμονόμηση ύψους ή τοποθέτησης.
+calibration-autobone-preserve_height-label = Διατήρηση τρέχοντος ύψους όρθιας στάσης
+calibration-autobone-preserve_height-desc = Διατηρεί το καθορισμένο ύψος σας σταθερό από προεπιλογή. Απενεργοποιήστε το για να επιτρέψετε στο AutoBone να εκτιμήσει και το ύψος όταν η καταγεγραμμένη κίνηση το περιορίζει επαρκώς.
+calibration-autobone-guide-title = Βήματα εγγραφής (20 δευτερόλεπτα)
+calibration-autobone-guide-step_1 = 1. Σταθείτε ακίνητοι κοιτάζοντας ευθεία μπροστά για τα πρώτα 2 δευτερόλεπτα.
+calibration-autobone-guide-step_2 = 2. Κάντε ομαλά βαθύ κάθισμα, σκύψτε, μεταφέρετε το βάρος σας από πλευρά σε πλευρά και γείρετε εμπρός/πίσω, διατηρώντας τουλάχιστον ένα πέλμα σταθερά στο έδαφος.
+calibration-autobone-guide-step_3 = 3. Επιστρέψτε στην αρχική ουδέτερη στάση και μείνετε ακίνητοι για τα τελευταία 1,5 δευτερόλεπτα (ή πατήστε «Πρόωρη ολοκλήρωση» όταν είστε έτοιμοι).
+calibration-autobone-start = Έναρξη εγγραφής
+calibration-autobone-recording-title = Εγγραφή κίνησης
+calibration-autobone-recording-phase-startNeutral = Διατηρήστε ουδέτερη στάση…
+calibration-autobone-recording-phase-moving = Κάντε ομαλά καθίσματα, ταλαντώσεις και κάμψεις
+calibration-autobone-recording-phase-endNeutral = Επιστρέψτε στην ουδέτερη στάση και μείνετε ακίνητοι…
+calibration-autobone-recording-timer = { $elapsed } / { $total } δευτ.
+calibration-autobone-recording-frames = { $frames } συγχρονισμένα καρέ
+calibration-autobone-recording-coverage = ΔY κεφαλής { $hmdCm } cm · Κάμψη γονάτων { $kneeDeg }°
+calibration-autobone-recording-finish_early = Πρόωρη ολοκλήρωση
+calibration-autobone-processing-title = Βελτιστοποίηση αναλογιών σώματος
+calibration-autobone-processing-step = Επανάληψη { $step } / { $total } · RMS αστραγάλου { $rmsCm } cm
+calibration-autobone-review-title = Έλεγχος εκτιμήσεων AutoBone
+calibration-autobone-review-subtitle = Ελέγξτε τα εκτιμώμενα μήκη οστών και τη συνέπεια της κίνησης πριν τα εφαρμόσετε στο προφίλ σας.
+calibration-autobone-metric-fk_slide-label = Ολίσθηση ποδιού καθαρού FK (αυτή η εγγραφή)
+calibration-autobone-metric-fk_slide-value = { $beforeCm } cm → { $afterCm } cm
+calibration-autobone-metric-ankle_shift-label = Εκτιμώμενη μετατόπιση αστραγάλου (μοντέλο σταθερού ύψους αστραγάλου)
+calibration-autobone-metric-ankle_shift-value = { $beforeCm } cm → { $afterCm } cm (p90 { $p90Cm } cm)
+calibration-autobone-metric-samples-label = Κάλυψη εγγραφής
+calibration-autobone-metric-samples-value = { $usable } / { $total } καρέ · { $bands } ζώνες σπονδυλικής στήλης
+calibration-autobone-height-updated = Εκτιμώμενο ύψος όρθιας στάσης: { $heightCm } cm (θα αποθηκευτεί με την Εφαρμογή).
+calibration-autobone-height-fallback = Το ύψος όρθιας στάσης διατηρήθηκε αμετάβλητο, επειδή αυτή η εγγραφή δεν περιόρισε επαρκώς το ύψος των ματιών.
+calibration-autobone-support-dataDriven = Βάσει δεδομένων
+calibration-autobone-support-bandCoupled = Συζευγμένο ανά ζώνη
+calibration-autobone-support-priorGuided = Με εκ των προτέρων καθοδήγηση
+calibration-autobone-support-clamped = Περιορισμένο στα όρια
+calibration-autobone-estimate-delta = { $prevCm } cm → { $nextCm } cm ({ $deltaCm } cm)
+calibration-autobone-apply = Εφαρμογή αναλογιών
+calibration-autobone-redo = Επανάληψη εγγραφής
+calibration-autobone-discard = Απόρριψη
+calibration-autobone-applied = Οι αναλογίες AutoBone εφαρμόστηκαν στο προφίλ σας.
+calibration-autobone-retry = Δοκιμάστε ξανά
+calibration-autobone-dismiss = Κλείσιμο
+calibration-autobone-action_error = Δεν ήταν δυνατή η ολοκλήρωση αυτής της ενέργειας του AutoBone.
+calibration-autobone-failure-title = Το AutoBone δεν μπόρεσε να ολοκληρωθεί
+calibration-autobone-failure-WorkerUnavailable = Η διεργασία παρασκηνίου του AutoBone δεν είναι διαθέσιμη.
+calibration-autobone-failure-MissingTrackers = Απαιτούμενοι ιχνηλάτες κεφαλής, κορμού ή ποδιών σταμάτησαν να μεταδίδουν δεδομένα κατά την εγγραφή.
+calibration-autobone-failure-InterruptedByReset = Η εγγραφή διακόπηκε λόγω επαναφοράς σκελετού.
+calibration-autobone-failure-InterruptedByPause = Η εγγραφή διακόπηκε επειδή η παρακολούθηση τέθηκε σε παύση.
+calibration-autobone-failure-InterruptedByConfigChange = Το AutoBone διακόπηκε επειδή άλλαξαν οι ρυθμίσεις προφίλ ή οι αντιστοιχίσεις ιχνηλατών.
+calibration-autobone-failure-SourceChanged = Μία ή περισσότερες πηγές ιχνηλατών άλλαξαν ή επανασυνδέθηκαν κατά την εγγραφή.
+calibration-autobone-failure-HmdTrackingUnstable = Η παρακολούθηση του σετ κεφαλής παρουσίασε απότομο άλμα· ελέγξτε τη σταθερότητα της παρακολούθησης και δοκιμάστε ξανά.
+calibration-autobone-failure-InsufficientData = Δεν καταγράφηκαν αρκετά συγχρονισμένα καρέ.
+calibration-autobone-failure-InsufficientMovement = Δεν ανιχνεύθηκε επαρκές βάθος καθίσματος, κάμψη γονάτων ή κίνηση κορμού.
+calibration-autobone-failure-ContactInconsistent = Απέτυχε ο έλεγχος επιστροφής στην ουδέτερη στάση ή της σταθερότητας του πέλματος στήριξης.
+calibration-autobone-failure-HighResidual = Η υπολειπόμενη ολίσθηση ποδιού παρέμεινε υπερβολικά υψηλή μετά τη βελτιστοποίηση.
+calibration-autobone-failure-FkRegression = Η βελτιστοποίηση επιδείνωσε την ολίσθηση ποδιού καθαρού FK σε αυτή την εγγραφή και απορρίφθηκε.
+calibration-autobone-failure-InfeasibleBounds = Η καταγεγραμμένη γεωμετρία ήρθε σε σύγκρουση με τα φυσικά όρια των οστών.
+calibration-autobone-failure-NumericalFailure = Η βελτιστοποίηση συνάντησε ασταθείς αριθμητικές τιμές.
+calibration-autobone-failure-Cancelled = Η βαθμονόμηση AutoBone ακυρώθηκε.
+calibration-autobone-failure-WorkerFailed = Η διεργασία παρασκηνίου του AutoBone απέτυχε απροσδόκητα.
+calibration-mounting-blocker-full_reset = Σταθείτε όρθιοι, κοιτάξτε ευθεία μπροστά και εκτελέστε πλήρη επαναφορά πριν ξεκινήσετε τη βαθμονόμηση τοποθέτησης.
+calibration-mounting-blocker-no_trackers = Συνδέστε και εκχωρήστε τουλάχιστον έναν ενεργό ανιχνευτή πριν από τη βαθμονόμηση τοποθέτησης.
+calibration-mounting-blocker-positional_head = Η βαθμονόμηση τοποθέτησης με βήμα απαιτεί κάσκα VR ή ανιχνευτή κεφαλής με παρακολούθηση θέσης.
+calibration-mounting-auto_hint = Ξεκινήστε την αντίστροφη μέτρηση και διατηρήστε τη στάση μέχρι να ολοκληρωθεί.
+calibration-mounting-step_hint = Σταθείτε ακίνητοι κοιτάζοντας μπροστά πριν ξεκινήσετε. Κάντε ένα βήμα ευθεία μπροστά, σταματήστε και μείνετε ακίνητοι όσο υπολογίζονται οι προσανατολισμοί των ανιχνευτών σας.
+calibration-mounting-step_start = Έναρξη τοποθέτησης με βήμα
+calibration-mounting-step_canceled = Η τοποθέτηση με βήμα ακυρώθηκε.
+calibration-mounting-step_no_progress = Ζητήθηκε τοποθέτηση με βήμα. Δεν έχει αναφερθεί ζωντανή πρόοδος.
+calibration-mounting-manual-no_orientation = Δεν αναφέρθηκε προσανατολισμός
+calibration-mounting-manual-hint = Χρησιμοποιήστε τα πλήκτρα βελών όταν μια κατεύθυνση είναι εστιασμένη ή εισαγάγετε προσαρμοσμένη γωνία.
+calibration-mounting-manual-gamepad_hint = Χρησιμοποιήστε τα πλήκτρα βελών ή το D-pad για να επιλέξετε κατεύθυνση. Επιβεβαιώστε για εφαρμογή.
+calibration-mounting-manual-custom_yaw = Προσαρμοσμένη εκτροπή (μοίρες)
+calibration-mounting-manual-apply = Εφαρμογή προσανατολισμού
+calibration-mounting-manual-unavailable = Οι αλλαγές προσανατολισμού τοποθέτησης δεν είναι διαθέσιμες σε αυτήν τη συνεδρία.
+calibration-mounting-manual-save_error = Δεν ήταν δυνατή η αποθήκευση του προσανατολισμού τοποθέτησης.
+calibration-mounting-select_error = Δεν ήταν δυνατή η επιλογή της μεθόδου τοποθέτησης.
+tracker-detail-unavailable = Ο ανιχνευτής δεν είναι πλέον διαθέσιμος
+tracker-detail-hardware_radio = Υλικό και ασύρματη σύνδεση
+tracker-detail-voltage = Τάση μπαταρίας
+tracker-detail-charging = Φόρτιση
+tracker-detail-rssi = RSSI
+tracker-detail-mcu = MCU
+tracker-detail-enable_mag_first = Ενεργοποιήστε πρώτα τη χρήση μαγνητομέτρου στις ρυθμίσεις ανιχνευτή.
+tracker-detail-save_offset = Αποθήκευση μετατόπισης
+tracker-detail-forget_unavailable = Η κατάργηση αποθήκευσης συσκευών Wi-Fi δεν είναι διαθέσιμη.
+tracker-detail-extra_unavailable = Τα πρόσθετα στοιχεία ελέγχου του ανιχνευτή δεν είναι διαθέσιμα.
+tracker-detail-info_error = Δεν ήταν δυνατή η φόρτωση των πληροφοριών του ανιχνευτή.
+tracker-detail-telemetry_error = Δεν ήταν δυνατή η φόρτωση της τηλεμετρίας του ανιχνευτή.
+dongle-detail-unavailable = Το dongle δεν είναι πλέον διαθέσιμο
+dongle-detail-save_name = Αποθήκευση ονόματος
+dongle-detail-rename_unavailable = Η μετονομασία αυτού του dongle δεν είναι διαθέσιμη.
+dongle-detail-info_error = Δεν ήταν δυνατή η φόρτωση των πληροφοριών του dongle.
+dongle-detail-paired_unavailable = Οι λεπτομέρειες των συζευγμένων ανιχνευτών δεν είναι διαθέσιμες.
+dongle-detail-telemetry_error = Δεν ήταν δυνατή η φόρτωση της τηλεμετρίας του δέκτη.
+dongle-detail-tracker_details = Λεπτομέρειες ανιχνευτή
+firmware-update-title = Ενημέρωση υλικολογισμικού
+firmware-update-description = Ενημερώστε συμβατούς ανιχνευτές μέσω Wi-Fi ή USB. Διατηρήστε τους ενεργοποιημένους και συνδεδεμένους μέχρι να ολοκληρωθεί η ενημέρωση.
+firmware-update-unavailable = Οι ενημερώσεις υλικολογισμικού δεν είναι διαθέσιμες σε αυτόν τον κεντρικό υπολογιστή.
+firmware-update-available = Διαθέσιμες ενημερώσεις
+firmware-update-checking = Έλεγχος συνδεδεμένων ανιχνευτών για συμβατές εκδόσεις…
+firmware-update-none = Δεν υπάρχουν διαθέσιμες συμβατές ενημερώσεις για τους συνδεδεμένους ανιχνευτές.
+firmware-update-local_file = Επιλογή τοπικού υλικολογισμικού (.bin)…
+firmware-update-local_selected = Επιλεγμένο αρχείο εικόνας: { $name }
+firmware-update-unknown_version = Άγνωστη έκδοση
+firmware-update-version_change = { $current } σε { $available }
+firmware-update-queue_selected = Προσθήκη επιλεγμένων ενημερώσεων στην ουρά
+firmware-update-queue_title = Ουρά ενημερώσεων
+firmware-update-retry = Επανάληψη
+firmware-transport-ota = ESP OTA (θύρα TCP { $port })
+firmware-transport-serial = Σειριακή ({ $port })
+firmware-stage-queued = Στην ουρά
+firmware-stage-downloading = Λήψη υλικολογισμικού
+firmware-stage-connecting = Σύνδεση
+firmware-stage-authenticating = Έλεγχος ταυτότητας
+firmware-stage-waiting-for-bootloader = Αναμονή για bootloader
+firmware-stage-uploading = Μεταφόρτωση
+firmware-stage-verifying = Επαλήθευση υλικολογισμικού
+firmware-stage-rebooting = Επανεκκίνηση ανιχνευτή
+firmware-stage-provisioning = Ρύθμιση Wi-Fi
+firmware-stage-complete = Ολοκληρώθηκε
+firmware-stage-failed = Απέτυχε
+firmware-tool-intro = Δημιουργήστε ή επιλέξτε υλικολογισμικό για την πλακέτα και το IMU του ανιχνευτή σας και έπειτα εγγράψτε το μέσω υποστηριζόμενης σύνδεσης.
+firmware-tool-unavailable = Η δημιουργία και η εγγραφή υλικολογισμικού δεν είναι διαθέσιμες σε αυτόν τον κεντρικό υπολογιστή.
+firmware-tool-step-configure = Διαμόρφωση
+firmware-tool-step-build = Δημιουργία
+firmware-tool-step-target = Επιλογή συσκευής
+firmware-tool-step-flash = Εγγραφή
+firmware-tool-current = (τρέχον)
+firmware-tool-board_imu = Πλακέτα και IMU
+firmware-tool-loading_sources = Φόρτωση πηγών υλικολογισμικού…
+firmware-tool-reload_sources = Επαναφόρτωση πηγών υλικολογισμικού
+firmware-tool-no_sources = Δεν υπάρχουν διαθέσιμες πηγές υλικολογισμικού.
+firmware-tool-choose_source = Επιλέξτε πηγή υλικολογισμικού
+firmware-tool-choose_board = Επιλέξτε την πλακέτα σας
+firmware-tool-choose_imu = Επιλέξτε IMU
+firmware-tool-build_button = Δημιουργία υλικολογισμικού
+firmware-tool-select_local_bin = Επιλογή τοπικού αρχείου .bin…
+firmware-tool-back_configure = Επιστροφή στη διαμόρφωση
+firmware-tool-retry_build = Επανάληψη δημιουργίας
+firmware-tool-choose_device = Επιλογή συσκευής
+firmware-tool-built_image = Εικόνα που δημιουργήθηκε: { $label }
+firmware-tool-no_targets = Δεν βρέθηκε συμβατός προορισμός. Συνδέστε την πλακέτα σας μέσω USB ή ενεργοποιήστε έναν κατάλληλο ανιχνευτή OTA.
+firmware-tool-boot_button_hint = Θέστε την πλακέτα σε λειτουργία bootloader χρησιμοποιώντας το κουμπί boot πριν από την εγγραφή.
+firmware-tool-unknown_board_hint = Ο τύπος πλακέτας δεν μπορεί να ανιχνευτεί μέσω αυτής της θύρας. Βεβαιωθείτε ότι η συνδεδεμένη πλακέτα ταιριάζει με την εικόνα.
+firmware-tool-wifi_after_flash = Ρύθμιση Wi-Fi μετά την εγγραφή
+firmware-tool-wifi_usb_hint = Τα διαπιστευτήρια αποστέλλονται στον ανιχνευτή μέσω USB και όχι στην υπηρεσία δημιουργίας.
+firmware-tool-keep_powered = Διατηρήστε τη συσκευή ενεργοποιημένη και συνδεδεμένη κατά τη διάρκεια της εγγραφής.
+firmware-tool-change_config = Αλλαγή διαμόρφωσης
+firmware-tool-flash_wifi = Εγγραφή μέσω Wi-Fi
+firmware-tool-flash_usb = Εγγραφή μέσω USB
+firmware-tool-retry_flash = Επανάληψη εγγραφής
+firmware-tool-build_another = Δημιουργία άλλης εικόνας
+
+# Diagnostic charts
+
+charts-history_window = Παράθυρο ιστορικού
+charts-now = Τώρα
+charts-no_samples = Κανένα δείγμα σε αυτό το παράθυρο
+charts-latest_samples = Τελευταία δείγματα
+charts-seconds_ago = Πριν από { $seconds } δευτ.
+charts-telemetry_unavailable = Η ζωντανή τηλεμετρία δεν είναι διαθέσιμη
+charts-telemetry_waiting = Αναμονή για τηλεμετρία ανιχνευτή
+charts-receiver_unavailable = Η τηλεμετρία δέκτη δεν είναι διαθέσιμη
+charts-receiver_waiting = Αναμονή για τηλεμετρία δέκτη
+charts-rotation_euler = { $label } (Euler)
+charts-gyro_mag = Γυροσκόπιο / μαγνητόμετρο
+charts-radio_rssi_loss = RSSI ασύρματου / απώλεια
+charts-min_max = Ελάχ./Μέγ.
+charts-series_loss = Απώλεια
+charts-column_gap = Κενό
+charts-packet_gaps = Κενά και απώλειες πακέτων
+charts-no_receiver_history = Κανένα ιστορικό δέκτη
+charts-no_gaps = Δεν παρατηρήθηκαν κενά σε αυτό το παράθυρο
+charts-gaps_summary =
+    { $count ->
+    [one] 1 κενό σε αυτό το παράθυρο · Μικρές μπάρες: καθυστέρηση · Μεγάλες μπάρες: απώλεια
+    *[other] { $count } κενά σε αυτό το παράθυρο · Μικρές μπάρες: καθυστέρηση · Μεγάλες μπάρες: απώλεια
+    }
+charts-packets_dropped = Απώλεια { $count }
+charts-no_confirmed_loss = καμία επιβεβαιωμένη απώλεια πακέτων
+charts-gap_timeline_label = Χρονολόγιο κενών πακέτων. Χρησιμοποιήστε τα πλήκτρα βελών για να επιθεωρήσετε τα συμβάντα.
+charts-observed_outage = παρατηρημένη διακοπή
+tracker-detail-assign_error = Δεν ήταν δυνατή η αλλαγή της ανάθεσης του ανιχνευτή.
+tracker-detail-mag_error = Δεν ήταν δυνατή η αλλαγή χρήσης του μαγνητομέτρου.
+tracker-detail-offset_error = Δεν ήταν δυνατή η αποθήκευση της μετατόπισης οστού.
+tracker-detail-forget_error = Δεν ήταν δυνατή η κατάργηση αποθήκευσης του ανιχνευτή Wi-Fi.
+tracker-detail-mag_unsupported = Αυτός ο ανιχνευτής δεν διαθέτει μαγνητόμετρο.
+dongle-detail-rename_error = Δεν ήταν δυνατή η μετονομασία του dongle.
+calibration-mounting-calibrate_error = Δεν ήταν δυνατή η βαθμονόμηση τοποθέτησης.
+calibration-mounting-full_reset_error = Δεν ήταν δυνατή η εκτέλεση πλήρους επαναφοράς.
+calibration-mounting-countdown = Αντίστροφη μέτρηση τοποθέτησης
+calibration-mounting-stand_upright_hint = Σταθείτε όρθιοι και κοιτάξτε ευθεία μπροστά πριν πατήσετε.
+calibration-proportions-autobone = AutoBone
+settings-reset_default = Επαναφορά προεπιλογής
+preview-enable_render = Ενεργοποίηση απόδοσης
+preview-hidden_click_to_enable = Κάντε κλικ για εκ νέου ενεργοποίηση της τρισδιάστατης προεπισκόπησης
+tracker-rotation-raw = Ακατέργαστη περιστροφή
+tracker-settings-model_preview-hide = Απόκρυψη
+tracker-settings-model_preview-show = Εμφάνιση τρισδιάστατης προεπισκόπησης
+widget-skeleton_visualizer-pause = Παύση
+widget-skeleton_visualizer-resume = Συνέχιση
+onboarding-assign_trackers-undo = Αναίρεση
+onboarding-assign_trackers-reset_confirm_count =
+    { $count ->
+    [one] Ο { $count } αντιστοιχισμένος ιχνηλάτης θα αποδεσμευτεί. Μπορείτε να το αναιρέσετε αμέσως μετά.
+    *[other] Όλοι οι { $count } αντιστοιχισμένοι ιχνηλάτες θα αποδεσμευτούν. Μπορείτε να το αναιρέσετε αμέσως μετά.
+    }
+onboarding-assign_trackers-reset_undone = Επαναφέρθηκαν οι προηγούμενες αντιστοιχίσεις.
+
+# Official Config Import & Serial Console Controls
+official-import-title = Εισαγωγή από το SlimeVR
+official-import-description = Μεταφέρετε αναλογίες σώματος, αντιστοιχίσεις ιχνηλατών, προσανατολισμούς τοποθέτησης, στάσεις Stay Aligned και εξόδους OSC/VMC από το κλασικό SlimeVR (vrconfig.yml) ή το SlimeVR v22.
+official-import-rescan = Επανάληψη σάρωσης
+official-import-choose_file = Επιλογή αρχείου…
+official-import-mode-new_profile = Εισαγωγή σε νέο προφίλ
+official-import-mode-new_profile_desc = Δημιουργία και εναλλαγή σε ξεχωριστό εισαγόμενο προφίλ αντί να αντικατασταθεί το ενεργό σας προφίλ.
+official-import-profile_name = Όνομα νέου προφίλ
+official-import-profile_name_placeholder = εισαγόμενο
+official-import-detected_heading = Εγκαταστάσεις SlimeVR που εντοπίστηκαν
+official-import-detected_scanning = Σάρωση τυπικών φακέλων ρυθμίσεων του SlimeVR…
+official-import-detected_empty = Δεν εντοπίστηκαν φάκελοι ρυθμίσεων του SlimeVR στις τυπικές τοποθεσίες. Επιλέξτε ένα αρχείο vrconfig.yml ή JSON του v22, ή εισαγάγετε μια διαδρομή φακέλου παρακάτω.
+official-import-badge-classic = Κλασικό vrconfig.yml (v{ $version })
+official-import-badge-v22 = SlimeVR v22
+official-import-action = Εισαγωγή
+official-import-path_placeholder = Διαδρομή προς το vrconfig.yml ή τον φάκελο ρυθμίσεων του SlimeVR v22…
+official-import-import_path = Διαδρομή εισαγωγής
+official-import-summary-height =
+    { $bones ->
+    [one] Ύψος { $heightCm } cm ({ $bones } προσαρμοσμένο οστό)
+    *[other] Ύψος { $heightCm } cm ({ $bones } προσαρμοσμένα οστά)
+    }
+official-import-summary-bones_only =
+    { $bones ->
+    [one] { $bones } προσαρμοσμένο οστό
+    *[other] { $bones } προσαρμοσμένα οστά
+    }
+official-import-summary-trackers = { $assigned }/{ $total } αντιστοιχισμένοι ιχνηλάτες
+official-import-result-title = Έγινε εισαγωγή στις ρυθμίσεις «{ $settingsProfile }» και στον χρήστη «{ $userProfile }»
+official-import-serial-autoscroll = Αυτόματη κύλιση
+official-import-serial-copy = Αντιγραφή
+official-import-serial-copied = Αντιγράφηκε
+official-import-serial-set_wifi = Ρύθμιση Wi-Fi…
+official-import-serial-wifi_title = Ρύθμιση Wi-Fi ιχνηλάτη
+official-import-serial-wifi_desc = Αποστολή διαπιστευτηρίων δικτύου Wi-Fi μέσω σειριακής θύρας USB στον συνδεδεμένο ιχνηλάτη ESP.
+official-import-serial-wifi_ssid = SSID δικτύου
+official-import-serial-wifi_password = Κωδικός πρόσβασης
+
+# First-close tray choice & desktop preferences
+tray_first_close-title = Κλείσιμο του { -app-name };
+tray_first_close-description = Επιλέξτε τι θα συμβαίνει όταν κλείνετε το παράθυρο του { -app-name }. Μπορείτε να το αλλάξετε αργότερα από Ρυθμίσεις → Συμπεριφορά → Συμπεριφορά κλεισίματος.
+tray_first_close-minimize = Ελαχιστοποίηση στην περιοχή ειδοποιήσεων
+tray_first_close-quit = Έξοδος από το { -app-name }
+settings-interface-behavior-close_behavior = Συμπεριφορά κλεισίματος
+settings-interface-behavior-close_behavior-description = Επιλέξτε τι θα συμβαίνει όταν κάνετε κλικ στο κουμπί κλεισίματος του κύριου παραθύρου.
+settings-interface-behavior-close_behavior-ask = Ερώτηση κάθε φορά
+settings-interface-behavior-close_behavior-minimize = Ελαχιστοποίηση στην περιοχή ειδοποιήσεων
+settings-interface-behavior-close_behavior-quit = Άμεση έξοδος
+settings-sidebar-about = Σχετικά
+settings-about-description = Λεπτομέρειες έργου, στοιχεία έκδοσης, αποποίηση ευθύνης και άδειες χρήσης.
+settings-about-project = Έργο
+settings-about-build_time = Χρόνος δημιουργίας
+settings-about-git_sha = Commit έκδοσης (SHA)
+settings-about-disclaimer-title = Αποποίηση ευθύνης
+settings-about-disclaimer-body = Το { -app-name } είναι μια τροποποιημένη επανεγγραφή του SlimeVR Server, που κυκλοφορεί με διαφορετικό όνομα. Πρόκειται για έκδοση τρίτου μέρους που δεν συνδέεται με το SlimeVR, ούτε εγκρίνεται ή υποστηρίζεται από αυτό. Το SlimeVR δεν ευθύνεται για προβλήματα αυτής της έκδοσης· αναφέρετέ τα σε αυτό το έργο. Όλες οι σχετικές ονομασίες και τα εμπορικά σήματα ανήκουν στους αντίστοιχους κατόχους τους.
+settings-interface-behavior-gamepad_navigation = Πλοήγηση με χειριστήριο
+settings-interface-behavior-gamepad_navigation-description = Να επιτρέπεται στα συνδεδεμένα χειριστήρια η πλοήγηση στη διεπαφή του { -app-name }.
+settings-sidebar-maintenance = Συντήρηση
+settings-maintenance-description = Επιθεωρήστε και διαχειριστείτε τα προγράμματα οδήγησης OpenVR του SteamVR, τον πάροχο δεσμεύσεων του SteamVR και τα εξωτερικά εργαλεία συντήρησης συστήματος.
+settings-maintenance-driver-title = Πρόγραμμα οδήγησης SteamVR OpenVR
+settings-maintenance-driver-description = Διαχειριστείτε το ενσωματωμένο πρόγραμμα οδήγησης { -bundled-driver-name } και εναλλάξτε μεταξύ του { -bundled-driver-name } και του προγράμματος οδήγησης SlimeVR χωρίς δικαιώματα διαχειριστή.
+settings-maintenance-steamvr-runtime = Περιβάλλον εκτέλεσης SteamVR
+settings-maintenance-driver-rust = Ενσωματωμένο πρόγραμμα οδήγησης ({ -bundled-driver-name })
+settings-maintenance-driver-official = Πρόγραμμα οδήγησης SlimeVR
+settings-maintenance-driver-conflict = Τόσο το πρόγραμμα οδήγησης { -bundled-driver-name } όσο και το πρόγραμμα οδήγησης SlimeVR είναι ενεργοποιημένα. Επιλέξτε μόνο ένα για να αποφύγετε διπλούς εικονικούς ιχνηλάτες.
+settings-maintenance-driver-actions = Ενέργειες προγράμματος οδήγησης
+settings-maintenance-driver-actions-description = Οι αλλαγές τίθενται σε ισχύ μετά την επανεκκίνηση του SteamVR εάν εκτελείται αυτήν τη στιγμή.
+settings-maintenance-driver-register = Καταχώριση & Ενεργοποίηση
+settings-maintenance-driver-unregister = Κατάργηση καταχώρισης
+settings-maintenance-driver-switch_rust = Χρήση του { -bundled-driver-name }
+settings-maintenance-driver-switch_official = Εναλλαγή στο πρόγραμμα οδήγησης SlimeVR
+settings-maintenance-state-running = Εκτελείται
+settings-maintenance-state-not_running = Δεν εκτελείται
+settings-maintenance-state-enabled = Ενεργοποιημένο
+settings-maintenance-state-disabled = Απενεργοποιημένο
+settings-maintenance-state-blocked = Αποκλεισμένο
+settings-maintenance-state-not_installed = Δεν έχει εγκατασταθεί
+settings-maintenance-bindings-title = Πάροχος δεσμεύσεων SteamVR
+settings-maintenance-bindings-description = Ελέγχει τη συνοδευτική διεργασία { -bindings-provider-name } που εκθέτει τις ενέργειες εισόδου του SteamVR.
+settings-maintenance-bindings-status = Κατάσταση διεργασίας
+settings-maintenance-bindings-autostart = Αυτόματη εκκίνηση με το SteamVR
+settings-maintenance-bindings-autostart-description = Αυτόματη εκκίνηση του { -bindings-provider-name } όταν εκτελείται το SteamVR.
+settings-maintenance-bindings-actions = Έλεγχος κύκλου ζωής
+settings-maintenance-bindings-actions-description = Εκκίνηση, διακοπή, επανεκκίνηση ή απενεργοποίηση της συνοδευτικής διεργασίας παρόχου δεσμεύσεων.
+settings-maintenance-bindings-start = Εκκίνηση
+settings-maintenance-bindings-stop = Διακοπή
+settings-maintenance-bindings-restart = Επανεκκίνηση
+settings-maintenance-bindings-disable = Απενεργοποίηση
+settings-maintenance-bindings-state-running = Εκτελείται
+settings-maintenance-bindings-state-waiting_for_steamvr = Αναμονή για SteamVR
+settings-maintenance-bindings-state-stopped = Σταματημένο
+settings-maintenance-bindings-state-disabled = Απενεργοποιημένο
+settings-maintenance-bindings-state-binary_missing = Λείπει το εκτελέσιμο
+settings-maintenance-bindings-state-failed = Απέτυχε
+settings-maintenance-tools-title = Εργαλεία συντήρησης συστήματος
+settings-maintenance-tools-description = Οι εξαιρέσεις του Τείχους προστασίας των Windows και τα προγράμματα οδήγησης ESP USB-σε-σειριακή απαιτούν δικαιώματα διαχειριστή και εκτελούνται σε ξεχωριστό ορατό παράθυρο κονσόλας, ώστε να αποφεύγεται η αθόρυβη αναβάθμιση δικαιωμάτων και τα ψευδώς θετικά από προγράμματα προστασίας από ιούς.
+settings-maintenance-tools-external = Εξωτερικά εργαλεία
+settings-maintenance-tools-external-description = Εκκινήστε την ενσωματωμένη διαδραστική κονσόλα εργαλείων ή ανοίξτε τον φάκελο της εφαρμογής.
+settings-maintenance-tools-open_script = Άνοιγμα κονσόλας εργαλείων
+settings-maintenance-tools-open_app_dir = Άνοιγμα φακέλου εφαρμογής
+settings-shortcuts-registration_failed = Δεν ήταν δυνατή η καταχώριση μίας ή περισσότερων καθολικών συντομεύσεων από το σύστημα.
+settings-interface-behavior-start_with_steamvr = Εκκίνηση με το SteamVR
+settings-interface-behavior-start_with_steamvr-description = Καταχωρίστε το { -app-name } ως εφαρμογή επικάλυψης εκκίνησης του SteamVR ώστε να εκκινείται αυτόματα κατά την έναρξη του SteamVR.
+settings-interface-behavior-close_with_steamvr = Κλείσιμο με το SteamVR
+settings-interface-behavior-close_with_steamvr-description = Αυτόματη έξοδος από το { -app-name } μετά το κλείσιμο του SteamVR κατά τη διάρκεια μιας συνεδρίας.

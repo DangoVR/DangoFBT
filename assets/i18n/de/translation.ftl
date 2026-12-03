@@ -4,65 +4,66 @@
 # And also comment the string if it's something not easy to translate, so you help
 # translators on what it means
 
-
 ## Websocket (server) status
-
 websocket-connecting = Verbindung zum Server wird hergestellt...
 websocket-connection_lost = Verbindung zum Server verloren. Versuche Verbindung wiederherzustellen ...
 websocket-connection_lost-desc = Es sieht so aus, als wäre der { -app-name }-Server abgestürzt. Überprüfen Sie die Protokolle und starten Sie das Programm neu.
 websocket-timedout = Es konnte keine Verbindung zum Server hergestellt werden.
 websocket-timedout-desc = Es sieht so aus, als ob der { -app-name }-Server abgestürzt ist oder nicht rechtzeitig geantwortet hat. Überprüfen Sie die Protokolle und starten Sie das Programm neu.
+websocket-report-question = Helfen Sie uns, dieses Problem zu beheben, indem Sie einen Fehlerbericht senden.
+websocket-report-send = Bericht senden
+websocket-report-sent = Bericht gesendet. Vielen Dank!
 websocket-error-close = { -app-name } beenden
 websocket-error-logs = Öffne den Logs-Ordner
 
 ## Update notification
-
 version_update-title = Neue Version verfügbar: { $version }
 version_update-description = Wenn Sie auf "{ version_update-update }" klicken, wird das { -app-name }-Installationsprogramm heruntergeladen.
 version_update-update = Aktualisieren
 version_update-close = Schließen
 
 ## Tips
-
 tips-find_tracker = Sie sind sich nicht sicher, welcher Tracker welcher ist? Schütteln Sie einen Tracker, um den zugehörigen Eintrag hervorzuheben.
 tips-do_not_move_heels = Stellen Sie sicher, dass Sie Ihre Fersen während der Aufnahme nicht bewegen!
 tips-file_select = Dateien per Drag & Drop verwenden oder <u>durchsuchen</u>
 tips-failed_webgl = Fehler beim Initialisieren von WebGL.
 
 ## Units
-
 unit-meter = Meter
 unit-foot = Fuß
 unit-inch = Zoll
 unit-cm = Zentimeter
 
 ## Dropdown
-
 dropdown_select-all = Alles auswählen
 dropdown_unselect-all = Alles abwählen
 
 ## Text input
-
 # Accessible name for the eye button that reveals/hides a typed password
 input-password-show = Passwort anzeigen
 input-password-hide = Passwort verstecken
 
 ## File input
-
+# Accessible name and tooltip for the icon-only button that clears a picked path
+file_input-clear = Datei entfernen
+file_input-clear_folder = Ordner entfernen
 
 ## Window controls
-
 # Accessible names for the icon-only buttons in the title bar
 titlebar-docs = Dokumentation öffnen
+titlebar-search = Suchen
 titlebar-settings = Einstellungen öffnen
 titlebar-update = Update herunterladen
 titlebar-minimize = Minimieren
 titlebar-maximize = Maximieren
 titlebar-close = Schließen
+titlebar-profiles = Profile
+titlebar-profiles-tooltip = Einstellungs- und Benutzerprofile wechseln
 titlebar-profiles-settings = Einstellungen
+titlebar-profiles-user = Benutzer
+titlebar-profiles-manage = Profile verwalten
 
 ## Body parts
-
 body_part-NONE = Nicht zugewiesen
 body_part-HEAD = Kopf
 body_part-NECK = Hals
@@ -128,44 +129,99 @@ body_part-RIGHT_RING_TOE = Rechter vierter Zeh
 body_part-RIGHT_LITTLE_TOE = Rechter kleiner Zeh
 
 ## Proportions
-
 skeleton_bone-NONE = Keine
 skeleton_bone-NECK = Halslänge
-skeleton_bone-NECK-desc =
-    Dies ist der Abstand von der Mitte Ihres Kopfes bis zum Ansatz Ihres Nackens.
+skeleton_bone-NECK-desc = Dies ist der Abstand von der Mitte Ihres Kopfes bis zum Ansatz Ihres Nackens.
     Um diesen anzupassen, nicken Sie mit Ihren Kopf, als würden Sie "ja" sagen, oder neigen Sie Ihren Kopf nach links und rechts. und modifizieren Sie es, bis die Bewegung in anderen Trackern vernachlässigbar ist. Passen Sie den Wert so lange an, bis Bewegungen anderer Tracker kaum noch vorhanden sind.
-skeleton_bone-torso_group-desc =
-    Dies ist der Abstand vom Ansatz Ihres Nackens bis zu Ihren Hüften.
+skeleton_bone-torso_group = Oberkörperlänge
+skeleton_bone-torso_group-desc = Dies ist der Abstand vom Ansatz Ihres Nackens bis zu Ihren Hüften.
     Stehen Sie aufrecht und ändern Sie den Wert, bis Ihre virtuellen Hüften mit Ihren echten übereinstimmen.
 skeleton_bone-UPPER_CHEST = Obere Brustlänge
+skeleton_bone-UPPER_CHEST-desc = Dies ist der Abstand vom Halsansatz bis zur Mitte der Brust.
+    Passen Sie zum Einstellen zuerst „{ skeleton_bone-torso_group }“ richtig an und ändern Sie diesen Wert dann in verschiedenen Positionen
+    (Sitzen, Vorbeugen, Liegen usw.), bis Ihre virtuelle Wirbelsäule mit Ihrer echten übereinstimmt.
+skeleton_bone-LOWER_CHEST = Untere Brustlänge
+skeleton_bone-LOWER_CHEST-desc = Dies ist der Abstand von der Mitte der Brust bis zur Mitte der Wirbelsäule.
+    Passen Sie zum Einstellen zuerst „{ skeleton_bone-torso_group }“ richtig an und ändern Sie diesen Wert dann in verschiedenen Positionen
+    (Sitzen, Vorbeugen, Liegen usw.), bis Ihre virtuelle Wirbelsäule mit Ihrer echten übereinstimmt.
 skeleton_bone-UPPER_WAIST = Obere Taillenlänge
+skeleton_bone-UPPER_WAIST-desc = Dies ist der Abstand von der Mitte der Wirbelsäule bis etwas oberhalb des Bauchnabels.
+    Passen Sie zum Einstellen zuerst „{ skeleton_bone-torso_group }“ richtig an und ändern Sie diesen Wert dann in verschiedenen Positionen
+    (Sitzen, Vorbeugen, Liegen usw.), bis Ihre virtuelle Wirbelsäule mit Ihrer echten übereinstimmt.
 skeleton_bone-LOWER_WAIST = Obere Taillenlänge
+skeleton_bone-LOWER_WAIST-desc = Dies ist der Abstand von etwas oberhalb des Bauchnabels bis etwas darunter.
+    Passen Sie zum Einstellen zuerst „{ skeleton_bone-torso_group }“ richtig an und ändern Sie diesen Wert dann in verschiedenen Positionen
+    (Sitzen, Vorbeugen, Liegen usw.), bis Ihre virtuelle Wirbelsäule mit Ihrer echten übereinstimmt.
 skeleton_bone-HIP = Hüftlänge
+skeleton_bone-HIP-desc = Dies ist der Abstand von etwas unterhalb des Bauchnabels bis zur Hüfte.
+    Stellen Sie zum Einstellen zuerst „{ skeleton_bone-torso_group }“ richtig ein und ändern Sie diesen Wert dann in verschiedenen Positionen
+    (Sitzen, Vorbeugen, Liegen usw.), bis Ihre virtuelle Wirbelsäule mit Ihrer echten übereinstimmt.
 skeleton_bone-HIPS_WIDTH = Hüftbreite
+skeleton_bone-HIPS_WIDTH-desc = Dies ist der Abstand zwischen den Ansätzen Ihrer Beine.
+    Führen Sie zum Einstellen mit gestreckten Beinen ein vollständiges Zurücksetzen durch und passen Sie den Wert an,
+    bis Ihre virtuellen Beine horizontal mit Ihren echten übereinstimmen.
+skeleton_bone-leg_group = Beinlänge
+skeleton_bone-leg_group-desc = Dies ist der Abstand von der Hüfte bis zu den Füßen.
+    Passen Sie zum Einstellen zuerst „{ skeleton_bone-torso_group }“ richtig an und ändern Sie diesen Wert dann,
+    bis Ihre virtuellen Füße auf derselben Höhe wie Ihre echten sind.
 skeleton_bone-UPPER_LEG = Linker Oberschenkellänge
+skeleton_bone-UPPER_LEG-desc = Dies ist der Abstand von der Hüfte bis zu den Knien.
+    Passen Sie zum Einstellen zuerst „{ skeleton_bone-leg_group }“ richtig an und ändern Sie diesen Wert dann,
+    bis Ihre virtuellen Knie auf derselben Höhe wie Ihre echten sind.
 skeleton_bone-LOWER_LEG = Unterschenkellänge
+skeleton_bone-LOWER_LEG-desc = Dies ist der Abstand von den Knien bis zu den Knöcheln.
+    Passen Sie zum Einstellen zuerst „{ skeleton_bone-leg_group }“ richtig an und ändern Sie diesen Wert dann,
+    bis Ihre virtuellen Knie auf derselben Höhe wie Ihre echten sind.
 skeleton_bone-FOOT_LENGTH = Fußlänge
+skeleton_bone-FOOT_LENGTH-desc = Dies ist der Abstand von den Knöcheln bis zu den Zehen.
+    Stellen Sie sich zum Einstellen auf die Zehenspitzen und passen Sie den Wert an, bis Ihre virtuellen Füße an Ort und Stelle bleiben.
 skeleton_bone-FOOT_SHIFT = Fußverschiebung
+skeleton_bone-FOOT_SHIFT-desc = Dieser Wert gibt den horizontalen Abstand vom Knie zum Knöchel an.
+    Er verschiebt den Ankerpunkt Ihrer Füße, um verschiedene Skelettstrukturen (Armatures) auszugleichen.
+    Neigen Sie zum Einstellen nach der Kalibrierung im Spiel einen Fuß nach unten. Bewegt sich Ihr Bein dabei nach unten,
+    erhöhen Sie den Wert; bewegt es sich nach oben, verringern Sie ihn. Kalibrieren Sie nach einer Änderung unbedingt neu.
 skeleton_bone-SHOULDERS_DISTANCE = Schulterentfernung
+skeleton_bone-SHOULDERS_DISTANCE-desc = Dies ist der vertikale Abstand vom Halsansatz bis zu den Schultern.
+    Setzen Sie zum Einstellen „{ skeleton_bone-UPPER_ARM }“ auf 0 und passen Sie diesen Wert an, bis Ihre virtuellen Ellenbogen-Tracker
+    vertikal mit Ihren echten Schultern übereinstimmen.
 skeleton_bone-SHOULDERS_WIDTH = Schulterbreite
+skeleton_bone-SHOULDERS_WIDTH-desc = Dies ist der horizontale Abstand zwischen Ihren Schultern.
+    Setzen Sie zum Einstellen „{ skeleton_bone-UPPER_ARM }“ auf 0 und passen Sie diesen Wert an, bis Ihre virtuellen Ellenbogen-Tracker
+    horizontal mit Ihren echten Schultern übereinstimmen.
+skeleton_bone-arm_group = Armlänge
+skeleton_bone-arm_group-desc = Dies ist der Abstand von den Schultern bis zu den Handgelenken.
+    Passen Sie zum Einstellen zuerst „{ skeleton_bone-SHOULDERS_DISTANCE }“ richtig an, setzen Sie „{ skeleton_bone-HAND }“
+    auf 0 und ändern Sie diesen Wert dann, bis Ihre Hand-Tracker mit Ihren Handgelenken übereinstimmen.
 skeleton_bone-UPPER_ARM = Oberarmlänge
+skeleton_bone-UPPER_ARM-desc = Dies ist der Abstand von den Schultern bis zu den Ellenbogen.
+    Passen Sie zum Einstellen zuerst „{ skeleton_bone-arm_group }“ richtig an und ändern Sie diesen Wert dann,
+    bis Ihre Ellenbogen-Tracker mit Ihren echten Ellenbogen übereinstimmen.
 skeleton_bone-LOWER_ARM = Unterarmlänge
+skeleton_bone-LOWER_ARM-desc = Dies ist der Abstand von den Ellenbogen bis zu den Handgelenken.
+    Passen Sie zum Einstellen zuerst „{ skeleton_bone-arm_group }“ richtig an und ändern Sie diesen Wert dann,
+    bis Ihre Ellenbogen-Tracker mit Ihren echten Ellenbogen übereinstimmen.
+skeleton_bone-HAND = Handlänge
+skeleton_bone-HAND-desc = Dies ist der Abstand von den Handgelenken bis zu den Fingerknöcheln.
+    Passen Sie zum Einstellen zuerst „{ skeleton_bone-arm_group }“ richtig an und ändern Sie diesen Wert dann, bis Ihre
+    Hand-Tracker vertikal mit Ihren Fingerknöcheln übereinstimmen.
 
 ## Tracker reset buttons
-
 reset-reset_all = Alle Proportionen zurücksetzen
 reset-reset_all_warning-reset = Proportionen zurücksetzen
 reset-reset_all_warning-cancel = Abbrechen
 reset-full = Reset
 reset-mounting = Befestigungs-Reset
 reset-mounting-feet = Fuß-Befestigungs-Reset
+reset-mounting-toes = Zehen-Kalibrierung
 reset-mounting-fingers = Fingerkalibrierung
 reset-yaw = Horizontaler Reset
 reset-error-mounting-need_full_reset = Ein vollständiger Reset ist vor der Tracker-Ausrichtung erforderlich.
 reset-error-yaw-need_full_reset = Für den Yaw-Reset ist ein vollständiger Reset erforderlich.
+reset-error-need_positional_head = Die Schritt-Ausrichtung erfordert ein VR-Headset oder einen Positions-Tracker
+reset-error-no_trackers = Kein Tracker verfügbar
+reset-error-no_feet_tracker = Kein Fuß-Tracker zugewiesen / verfügbar
 
 ## Navigation bar
-
 navbar-home = Start
 navbar-body_proportions = Körperproportionen
 navbar-trackers_assign = Tracker-Zuordnung
@@ -175,19 +231,16 @@ navbar-settings = Einstellungen
 navbar-connect_trackers = Tracker verbinden
 
 ## Biovision hierarchy recording
-
 bvh-start_recording = BVH aufnehmen
 bvh-stop_recording = BVH-Aufnahme speichern
 bvh-recording = Aufnahme läuft...
 bvh-save_title = BVH-Aufnahme speichern
 
 ## Tracking pause
-
 tracking-unpaused = Tracking pausieren
 tracking-paused = Tracking fortsetzen
 
 ## Widget: Developer settings
-
 widget-developer_mode = Entwicklermodus
 widget-developer_mode-high_contrast = Hoher Kontrast
 widget-developer_mode-precise_rotation = Präzise Drehung
@@ -195,16 +248,16 @@ widget-developer_mode-fast_data_feed = Schnelleres Update-Intervall
 widget-developer_mode-raw_slime_rotation = Rohe Drehung
 
 ## Widget: IMU Visualizer
-
 widget-imu_visualizer = Drehung
 widget-imu_visualizer-preview = Vorschau
 widget-imu_visualizer-hide = Ausblenden
 widget-imu_visualizer-rotation_raw = Rohe Drehung
 widget-imu_visualizer-rotation_preview = Vorschau
 widget-imu_visualizer-acceleration = Beschleunigung
+widget-imu_visualizer-position = Position
+widget-imu_visualizer-stay_aligned = Ausgerichtet bleiben
 
 ## Tracker status
-
 tracker-status-none = Kein Status
 tracker-status-busy = Beschäftigt
 tracker-status-error = Fehler
@@ -212,9 +265,9 @@ tracker-status-disconnected = Getrennt
 tracker-status-occluded = Verdeckt
 tracker-status-ok = Verbunden
 tracker-status-timed_out = Zeitüberschreitung
+tracker-status-sleeping = Ruhemodus
 
 ## Tracker status columns
-
 tracker-table-column-name = Name
 tracker-table-column-type = Typ
 tracker-table-column-battery = Batterie
@@ -224,10 +277,10 @@ tracker-table-column-temperature = Temp. °C
 tracker-table-column-linear-acceleration = Beschleunigung X/Y/Z
 tracker-table-column-rotation = Rotation X/Y/Z
 tracker-table-column-position = Position X/Y/Z
+tracker-table-column-stay_aligned = Ausgerichtet bleiben
 tracker-table-column-url = Adresse
 
 ## Tracker rotation
-
 tracker-rotation-front = Vorne
 tracker-rotation-front_left = Vorne-Links
 tracker-rotation-front_right = Vorne-Rechts
@@ -237,31 +290,30 @@ tracker-rotation-back = Hinten
 tracker-rotation-back_left = Hinten-Links
 tracker-rotation-back_right = Hinten-Rechts
 tracker-rotation-custom = Benutzerdefiniert
+tracker-rotation-mounting_reset = (verwendet zurückgesetzte Montageausrichtung)
 
 ## Tracker information
-
 tracker-infos-manufacturer = Hersteller
 tracker-infos-display_name = Anzeigename
 tracker-infos-custom_name = Benutzerdefinierter Name
 tracker-infos-url = Tracker-Adresse
 tracker-infos-hardware_identifier = Hardware-ID
-tracker-infos-data_type = Datentyp
+tracker-infos-mac_address = MAC-Adresse
 tracker-infos-imu = IMU-Sensor
 tracker-infos-board_type = Platine
 tracker-infos-network_version = Protokoll Version
 tracker-infos-magnetometer = Magnetometer
 tracker-infos-magnetometer-status-v1 =
     { $status ->
-        [DISABLED] Ausgeschalten
-        [ENABLED] Angeschalten
-       *[NOT_SUPPORTED] Nicht unterstützt
+    [DISABLED] Ausgeschalten
+    [ENABLED] Angeschalten
+    *[NOT_SUPPORTED] Nicht unterstützt
     }
 tracker-infos-packet_loss = Paketverlust
 tracker-infos-packets_lost = Pakete verloren
 tracker-infos-packets_received = Pakete empfangen
 
 ## Tracker settings
-
 tracker-settings-back = Zurück zur Tracker-Liste
 tracker-settings-title = Tracker-Einstellungen
 tracker-settings-assignment_section = Zuweisung
@@ -271,17 +323,43 @@ tracker-settings-mounting_section = Befestigungsposition
 tracker-settings-mounting_section-description = Wo ist der Tracker befestigt?
 tracker-settings-mounting_section-edit = Befestigung bearbeiten
 tracker-settings-use_mag = Magnetometer auf diesem Tracker zulassen
+
+# Multiline!
+tracker-settings-use_mag-description = Soll dieser Tracker sein Magnetometer zur Reduzierung von Drift verwenden, wenn die Magnetometer-Nutzung erlaubt ist? <b>Schalten Sie den Tracker während des Umschaltens nicht aus!</b>
+
+    Sie müssen die Magnetometer-Nutzung zuerst erlauben, <magSetting>klicken Sie hier, um zur Einstellung zu gelangen</magSetting>.
 tracker-settings-use_mag-label = Magnetometer zulassen
+
+# The .<name> means it's an attribute and it's related to the top key.
+# In this case that is the settings for the assignment section.
+tracker-settings-bone_offset_section = Knochenversatz
+tracker-settings-bone_offset_section-description = Versatz des Knochens von diesem Tracker in Metern.
+tracker-settings-bone_offset_section-x = X
+tracker-settings-bone_offset_section-y = Y
+tracker-settings-bone_offset_section-z = Z
 tracker-settings-name_section = Trackername
 tracker-settings-name_section-description = Geben Sie ihm einen süßen Spitznamen :)
 tracker-settings-name_section-placeholder = NightyBeast's linkes Bein
 tracker-settings-name_section-label = Trackername
+tracker-settings-name_section-save_error = Der Tracker-Name konnte nicht gespeichert werden.
 tracker-settings-forget = Tracker Vergessen
+tracker-settings-forget-description = Trennt die Verbindung zum Tracker und entfernt ihn zusammen mit seinen gespeicherten Einstellungen (Körperteil, Ausrichtung, Name) aus { -app-name }. Wenn er noch eingeschaltet ist, erscheint er auf der Startseite unter neuen Trackern, sodass Sie ihn wieder hinzufügen können.
 tracker-settings-forget-label = Tracker Vergessen
+tracker-settings-forget-modal-title = Diesen Tracker vergessen?
+tracker-settings-forget-modal-cancel = Abbrechen
+tracker-settings-forget-modal-confirm = Tracker vergessen
+tracker-settings-imu_graphs-title = Live-Tracker-Daten
+tracker-settings-imu_graphs-raw_accel = Rohbeschleunigung
+tracker-settings-imu_graphs-linear_accel = Lineare Beschleunigung
+tracker-settings-imu_graphs-raw_rotation = Rohrotation
+tracker-settings-imu_graphs-rotation = Rotation
+tracker-settings-imu_graphs-live-pause = Live-Ansicht pausieren
+tracker-settings-imu_graphs-live-resume = Live-Ansicht fortsetzen
 tracker-settings-update-unavailable-v2 = Keine Veröffentlichungen gefunden
 tracker-settings-update-incompatible = Update nicht möglich. Board inkompatibel
 tracker-settings-update-low-battery = Aktualisierung nicht möglich. Akku unter 50 %
 tracker-settings-update-up_to_date = Auf dem neusten Stand
+tracker-settings-update-blocked = Kein Update verfügbar; keine andere Version vorhanden.
 tracker-settings-update = Jetzt aktualisieren
 tracker-settings-update-title = Firmware-Version
 tracker-settings-current-version = Aktuelle
@@ -289,7 +367,6 @@ tracker-settings-latest-version = Aktuelleste
 tracker-settings-build-date = Herstellungsdatum
 
 ## Dongle settings
-
 dongle-infos-model = Modell
 dongle-infos-hardware_revision = Hardware-Version
 dongle-status-connected = Verbunden
@@ -298,26 +375,37 @@ dongle-settings-back = Zurück zur Tracker-Liste
 dongle-settings-title = Dongle Einstellungen
 dongle-settings-name_section = Dongle Name
 dongle-settings-name_section-description = Geben Sie ihm einen süßen Spitznamen :)
+dongle-settings-name_section-placeholder = Futuras USB-Ding
 dongle-settings-update = Jetzt aktualisieren
 dongle-settings-update-title = Firmware-Version
+dongle-settings-paired_trackers = Gekoppelte Tracker
+dongle-settings-paired_trackers-empty = Mit diesem Dongle sind noch keine Tracker gekoppelt.
+dongle-settings-pair = Tracker koppeln
+dongle-settings-forget_tracker = Vergessen
+dongle-settings-forget_tracker_aria = { $name } vergessen
+dongle-settings-telemetry-title = Live-Telemetrie
+dongle-settings-telemetry-select_trackers = Tracker auswählen
 dongle-settings-telemetry-select_trackers-summary = { $count } von { $total } Trackern
 dongle-settings-telemetry-show_min_max = Min/Max
-dongle-settings-telemetry-chart_rssi = RSSI · dBm
+dongle-settings-telemetry-chart_rssi = Signalstärke (RSSI) · dBm
 dongle-settings-telemetry-chart_loss = Paketverlust · %
+dongle-settings-telemetry-chart_gaps = Verlustlücken-Ereignisse · Paketlücken relativ zur TPS
+dongle-settings-telemetry-footnote = Verlustlücken-Ereignisse markieren Bereiche, in denen Paketaktualisierungen relativ zur TPS-Rate des Trackers verzögert waren. Dunklere und breitere Markierungen weisen auf längere Ausfallzeiten hin.
+
+# Accessible name and tooltip for the icon-only button that pauses/resumes the live telemetry feed
+dongle-settings-telemetry-live-pause = Live-Ansicht pausieren
+dongle-settings-telemetry-live-resume = Live-Ansicht fortsetzen
 
 ## Tracker part card info
-
 tracker-part_card-unassigned = Nicht zugewiesen
 
 ## Body assignment menu
-
 body_assignment_menu = Wo tragen Sie diesen Tracker?
 body_assignment_menu-description = Wählen Sie die Position aus, an dem Sie diesen Tracker befestigt haben. Alternativ können Sie auch alle Tracker auf einmal verwalten statt einzeln.
 body_assignment_menu-manage_trackers = Verwalte alle Tracker
 body_assignment_menu-unassign_tracker = Zuweisung des Trackers aufheben
 
 ## Tracker assignment menu
-
 # A -translation_key (with a dash in the front) means that it's a label.
 # It can only be used in the translation file, it's nice for reusing names and that kind of stuff.
 #
@@ -325,30 +413,67 @@ body_assignment_menu-unassign_tracker = Zuweisung des Trackers aufheben
 # maybe your language does.
 # This line cares about multilines.
 # <b>text</b> means that the text should be bold.
-tracker_selection_menu-neck_warning =
-    <b>Warnung:</b> Ein Hals-Tracker kann tödlich sein, wenn dieser zu fest angezogen ist.
+tracker_selection_menu-neck_warning = <b>Warnung:</b> Ein Hals-Tracker kann tödlich sein, wenn dieser zu fest angezogen ist.
     Der Riemen kann die Blutzirkulation zu Ihrem Kopf unterbrechen!
 tracker_selection_menu-neck_warning-done = Ich verstehe die Risiken
 tracker_selection_menu-neck_warning-cancel = Abbruch
 
 ## Mounting menu
-
 mounting_selection_menu = Wo möchten Sie diesen Tracker platzieren?
 mounting_selection_menu-close = Schließen
 
 ## Sidebar settings
-
+settings-advanced_section = Erweiterte Einstellungen
+settings-sidebar-profiles = Profile
+settings-profiles-settings = Einstellungsprofile
+settings-profiles-settings-description = Ihre Einrichtung: Tracker, Ausgaben, Zurücksetzen, Tastenkürzel und alle weiteren Einstellungen. Beim Wechseln wird das Profil sofort angewendet.
+settings-profiles-user = Benutzerprofile
+settings-profiles-user-description = Die Person, die die Tracker trägt: Körpergröße und Körperproportionen.
+settings-profiles-new_settings = Neues Profil
+settings-profiles-new_user = Neues Profil
+settings-profiles-default_name = Profil { $n }
+settings-profiles-start_from = Erstellen auf Basis von
+settings-profiles-start_from-defaults = Standardwerte
+settings-profiles-start_from-copy = Kopie von { $name }
+settings-profiles-name = Profilname
+settings-profiles-create = Erstellen
 settings-profiles-save = Speichern
 settings-profiles-cancel = Abbruch
+settings-profiles-rename = Umbenennen
+settings-profiles-duplicate = Duplizieren
+settings-profiles-delete = Löschen
+settings-profiles-delete-active = Wählen Sie ein anderes Profil aus, um dieses zu löschen
+settings-profiles-delete_action = Löschen
+settings-profiles-delete_confirm = „{ $name }“ löschen? Dies kann nicht rückgängig gemacht werden.
+settings-profiles-copy_name = { $name } (Kopie)
+settings-profiles-error-invalid_kind = Der Profiltyp fehlt.
+settings-profiles-error-invalid_name = Namen dürfen nur Buchstaben, Zahlen, Leerzeichen, - und _ enthalten und maximal 64 Zeichen lang sein.
+settings-profiles-error-already_exists = Ein Profil mit diesem Namen existiert bereits.
+settings-profiles-error-not_found = Dieses Profil existiert nicht mehr.
+settings-profiles-error-is_active = Das ausgewählte Profil kann nicht gelöscht werden. Wählen Sie zuerst ein anderes aus.
+settings-profiles-error-failed = Der Server konnte die Profildateien nicht speichern.
+settings-sidebar-search = Einstellungen und Seiten durchsuchen
+settings-sidebar-search-empty = Keine Treffer für Ihre Suche
+settings-sidebar-search-hint = Tippen, um alle Einstellungen und Seiten zu durchsuchen
+settings-sidebar-search-navigate = Navigieren
+settings-sidebar-search-open = Öffnen
 settings-sidebar-search-close = Schließen
+settings-search-section-page = Seite
+settings-search-manual_proportions = Manuelle Proportionen
 settings-sidebar-general = Allgemein
-settings-sidebar-driver = SteamVR / Monado
+settings-sidebar-outputs = Ausgaben
+settings-sidebar-routing = Knochen-Routing
+settings-sidebar-driver = SteamVR- / Monado-Treiber
+settings-sidebar-resets = Zurücksetzen
 settings-sidebar-stay_aligned = Bleibe Ausgerichtet
+settings-sidebar-tracking = Tracking
 settings-sidebar-trackers = Tracker
 settings-sidebar-interface = Bedienoberfläche
+settings-sidebar-vrchat_osc = VRChat OSC
 settings-sidebar-osc_vmc = VMC
 settings-sidebar-utils = Werkzeuge
 settings-sidebar-serial = Serielle Konsole
+settings-sidebar-logs = Protokolle
 settings-sidebar-appearance = Erscheinungsbild
 settings-sidebar-home = Startbildschirm
 settings-sidebar-checklist = Tracking-Checkliste
@@ -358,80 +483,218 @@ settings-sidebar-vrc_warnings = VRChat Konfigurations-Warnungen
 settings-sidebar-advanced = Erweitert
 
 ## Bone routing settings
-
-settings-routing-description =
-    Wählen Sie aus, was jede Ausgabe sendet.
+settings-routing = Knochen-Routing
+settings-routing-description = Wählen Sie aus, was jede Ausgabe sendet.
     SteamVR/Monado, VRChat OSC und VMC können jeweils ein anderes Set von Körperteilen erhalten.
+settings-routing-mode = Routing-Modus
+settings-routing-automatic-label = Automatisches Routing
+settings-routing-automatic-description = Sendet jeden Knochen an die beste Ausgabe, sodass nichts doppelt gesendet wird. Schalten Sie dies aus, um die Ausgaben für jeden Knochen selbst zu wählen.
 settings-routing-bone = Knochen
+settings-routing-cell-required = Für diese Ausgabe erforderlich
+settings-routing-cell-unavailable = Ausgabe ist auf dieser Plattform nicht verfügbar
+settings-routing-cell-duplicate = Knochen wird an mehrere Ausgaben geleitet, was in Anwendungen zu doppelten Trackern führen kann
 settings-routing-duplicate-warning =
     { $bones } { $boneCount ->
-        [one] ist
-       *[many] sind
+    [one] ist
+    *[many] sind
     } zu mehreren Ausgängen geleitet ({ $outputs }), die doppelte Tracker in Anwendungen anzeigen können.
-settings-routing-output-driver = SteamVR / Monado
+settings-routing-outputs = Ausgaben
+settings-routing-bones = Knochen
+settings-routing-bones-description = Schalten Sie „Automatisch“ aus, um die Knochen für jede Ausgabe selbst auszuwählen.
+settings-routing-legend-sent = Gesendet
+settings-routing-legend-not_sent = Unterstützt, nicht gesendet
+settings-routing-legend-unsupported = Nicht unterstützt
+settings-routing-legend-editable = Umschaltbar
+settings-routing-output-driver = SteamVR- / Monado-Treiber
+settings-routing-output-vrc_osc = VRChat OSC
 settings-routing-output-vmc = VMC
+settings-routing-output-bone-count = { $routed } von { $accepts } Knochen weitergeleitet
+settings-routing-output-badge-sending = Sendet
+settings-routing-output-sending-description = Verbunden und empfängt Knochendaten.
+settings-routing-output-badge-stopped = Läuft nicht
 settings-routing-output-stopped-description = SteamVR oder Monado Treiber nicht verbunden.
+settings-routing-output-badge-idle = Inaktiv
+settings-routing-output-idle-description = Aktiviert, aber ein entfernter Endpunkt wurde noch nicht gefunden.
 settings-routing-output-badge-off = Aus
+settings-routing-output-off-description = In den jeweiligen Einstellungen deaktiviert.
+settings-routing-output-badge-empty = Nichts weitergeleitet
+settings-routing-output-empty-description = Aktiviert, aber es wurden keine Knochen dorthin weitergeleitet.
+settings-routing-output-badge-unavailable = Nicht verfügbar
+settings-routing-output-unavailable-description = Ausgabe ist auf dieser Plattform nicht verfügbar.
+settings-routing-group-spine = Wirbelsäule & Oberkörper
+settings-routing-group-legs = Beine
+settings-routing-group-arms = Arme
 settings-routing-group-fingers = Finger
-settings-routing-hands-warning =
-    <b>Warnung:</b> Die Hände zu SteamVR/Monado zu leiten ersetzt den Input deiner echten Controller.
-    Tue dies nur, wenn du willst, dass SlimeVR Tracker deine Hände tracken.
-    
-    Trotzdem die Hände dorthin leiten?
+settings-routing-row-left_fingers = Linke Finger
+settings-routing-row-right_fingers = Rechte Finger
+settings-routing-group-toes = Zehen
+settings-routing-row-left_toes = Linke Zehen
+settings-routing-row-right_toes = Rechte Zehen
+settings-routing-hands-warning = <b>Warnung:</b> Wenn Sie Ihre Hände an SteamVR/Monado weiterleiten, wird die Eingabe Ihrer echten Controller ersetzt.
+    Tun Sie dies nur, wenn { -app-name }-Tracker Ihre Hände erfassen sollen.
+
+    Hände trotzdem dorthin weiterleiten?
 settings-routing-hands-warning-cancel = Abbruch
+settings-routing-hands-warning-done = Hände weiterleiten
 
 ## SteamVR / Monado output settings
 
-settings-driver = SteamVR / Monado
+settings-driver = SteamVR- / Monado-Treiber
 settings-driver-description = Einstellungen für den SlimeVR-Treiber, verwendet von SteamVR und Monado gleichermaßen.
+settings-driver-output_group = Ausgabe
+settings-driver-data_group = Gesendete Daten
 settings-driver-enable = Aktivieren
+settings-driver-enable-description = Senden Sie Ihre Tracker über den SlimeVR-Treiber an SteamVR oder Monado und empfangen Sie Tracker von dort. Wenn dies deaktiviert ist, können sie überhaupt keine Verbindung zu { -app-name } herstellen.
+settings-driver-status-title = Status
 settings-driver-status-connection = Treiberverbindung
+settings-driver-status-badge-connected = Verbunden
+settings-driver-status-badge-waiting = Wartet
 settings-driver-status-badge-disabled = Aus
+settings-driver-status-badge-unavailable = Nicht verfügbar
+settings-driver-status-connection-connected = Ein Treiber ist verbunden und empfängt Ihre Tracker.
 settings-driver-status-connection-waiting = Warte auf die Verbindung von SteamVR oder Monado über den SlimeVR Treiber.
+settings-driver-status-connection-disabled = Deaktiviert, daher kann keine Verbindung hergestellt werden.
+settings-driver-status-connection-unavailable = Diese Ausgabe existiert auf dieser Plattform nicht.
+settings-driver-bones = Gesendete Knochen
+settings-driver-bones-description = Welche Knochen diese Ausgabe sendet, wird unter „Knochen-Routing“ konfiguriert.
+settings-driver-bones-link = Knochen-Routing öffnen
+settings-driver-velocity = Geschwindigkeit senden
+settings-driver-velocity-description = Lineare und Winkelgeschwindigkeitsdaten an den Treiber senden. Ermöglicht die Posen-Vorhersage von Trackern in SteamVR/Monado sowie die Kompatibilität mit Anwendungen, die diese Daten erwarten.
 
 ## Tracker mechanics
-
+settings-general-mounting_method = Methode zur Ausrichtungskalibrierung
+settings-general-mounting_method-pose_only = Wird nur bei der Ausrichtungskalibrierung per Pose verwendet.
+settings-general-mounting_method-description = Welche Kalibrierungsmethode verwendet werden soll, um die Montageausrichtung Ihrer Tracker zu kalibrieren.
 settings-general-tracker_mechanics-filtering = Filtern
-settings-general-tracker_mechanics-filtering-type = Filter-Typ
-# This also cares about multilines
-settings-general-tracker_mechanics-filtering-description =
-    Wählen Sie den Filter-Typ für Ihre Tracker aus.
-    "{ settings-general-tracker_mechanics-filtering-type-smoothing }" glättet die Bewegung, während "{ settings-general-tracker_mechanics-filtering-type-prediction }" die Latenz minimiert.
-settings-general-tracker_mechanics-filtering-type-none = Kein Filter
-settings-general-tracker_mechanics-filtering-type-none-description = Verwendet die unveränderten Rotationsdaten der Tracker.
-settings-general-tracker_mechanics-filtering-type-smoothing = Glättung
-settings-general-tracker_mechanics-filtering-type-smoothing-description = Glättet Bewegungen, fügt aber etwas Verzögerung hinzu.
-settings-general-tracker_mechanics-filtering-type-prediction = Vorhersage
-settings-general-tracker_mechanics-filtering-type-prediction-description = Verringert die Latenz und macht die Bewegungen direkter, erhöht jedoch das Zittern.
-settings-general-tracker_mechanics-filtering-amount = Stärke
+settings-general-tracker_mechanics-filtering-smoothing-strength = Glättungsstärke
+settings-general-tracker_mechanics-filtering-smoothing-strength-description = Glättet Bewegungen. Zum Deaktivieren auf 0 setzen.
+settings-general-tracker_mechanics-filtering-prediction-strength = Vorhersagestärke
+settings-general-tracker_mechanics-filtering-prediction-strength-description = Gleicht Latenz aus. Zum Deaktivieren auf 0 setzen.
+settings-general-fk_settings-reset_behaviour_group = Verhalten beim Zurücksetzen
 settings-general-tracker_mechanics-yaw-reset-smooth-time = Horizontaler Reset Glättungszeit (0s deaktiviert die Glättung)
 settings-general-tracker_mechanics-yaw-reset-smooth-time-description = Glättet die Rotation der Tracker nach einem Gier-Reset. 0s deaktiviert das Glätten.
 settings-general-tracker_mechanics-save_mounting_reset = Automatische Tracker-Ausrichtung speichern
-settings-general-tracker_mechanics-save_mounting_reset-description =
-    Speichert die automatische Tracker-Ausrichtung für die Tracker zwischen den Neustarts. Nützlich
+settings-general-tracker_mechanics-save_mounting_reset-description = Speichert die automatische Tracker-Ausrichtung für die Tracker zwischen den Neustarts. Nützlich
     wenn Sie einen Anzug tragen, bei dem sich die Tracker zwischen den Sitzungen nicht bewegen. <b>Für normale Benutzer nicht zu empfehlen!</b>
 settings-general-tracker_mechanics-magnetometer_group = Magnetometer
+settings-general-tracker_mechanics-connection_group = Verbindung
 settings-general-tracker_mechanics-use_mag_on_all_trackers = Verwende das Magnetometer auf allen IMU-Trackern, die dies unterstützen.
+settings-general-tracker_mechanics-use_mag_on_all_trackers-description = Verwendet das Magnetometer auf allen Trackern mit kompatibler Firmware, um Drift in stabilen magnetischen Umgebungen zu reduzieren.
+    Kann für jeden Tracker einzeln in den Tracker-Einstellungen deaktiviert werden. <b>Bitte schalten Sie während des Umschaltens keinen der Tracker aus!</b>
 settings-general-tracker_mechanics-trackers_over_usb = Tracker über USB
+settings-general-tracker_mechanics-trackers_over_usb-description = Ermöglicht den Empfang von HID-Tracker-Daten über USB. Stellen Sie sicher, dass bei verbundenen Trackern die <b>Verbindung über HID</b> aktiviert ist!
+settings-general-tracker_mechanics-timeout_delay = Zeitüberschreitung
+settings-general-tracker_mechanics-timeout_delay-description = Wie lange gewartet wird, bis ein Tracker bei Verbindungsverlust als „{ tracker-status-disconnected }“ markiert wird.
+settings-stay_aligned-description = Stay Aligned reduziert die IMU-Drift der Tracker. Stillstehende Tracker werden ohne Einrichtung an ihrer Position fixiert. Um Tracker auch während der Bewegung zu korrigieren, zeichnen Sie die von Ihnen verwendeten Posen auf.
+settings-stay_aligned-enabled-label = Stay Aligned aktivieren
+settings-stay_aligned-enabled-label-description = Aktivieren oder deaktivieren Sie Stay Aligned für alle Ihre Tracker.
 settings-stay_aligned-status_group = Status
+settings-stay_aligned-status-correction = Korrektur
+settings-stay_aligned-status-position = Aktuell erkannte Position
+settings-stay_aligned-position-unknown = Nicht erkannt
 settings-stay_aligned-position-standing = Stehend
 settings-stay_aligned-position-sitting = Sitzend
+settings-stay_aligned-position-flat = Auf dem Boden
+settings-stay_aligned-position-kneeling = Kniend
+settings-stay_aligned-trackers-missing = Kein Tracker für: { $parts }.
 settings-stay_aligned-status-badge-disabled = Aus
+settings-stay_aligned-status-badge-correcting = Wird korrigiert
+settings-stay_aligned-status-badge-not_correcting = Wird nicht korrigiert
+settings-stay_aligned-status-text-disabled = Aktivieren Sie Stay Aligned, um Ihre Tracker zu korrigieren.
+settings-stay_aligned-status-text-correcting = Sich bewegende Tracker werden anhand Ihrer aktuellen Pose korrigiert.
+settings-stay_aligned-status-text-pose_unusable = Sich bewegende Tracker werden in dieser Pose nicht korrigiert.
+settings-stay_aligned-status-pose-name = { $pose }.
 settings-stay_aligned-status-badge-pose-ready = Bereit
+settings-stay_aligned-status-badge-pose-not_recorded = Nicht aufgezeichnet
+settings-stay_aligned-status-badge-pose-disabled = Deaktiviert
+settings-stay_aligned-status-badge-pose-unknown = Nicht erkannt
+settings-stay_aligned-status-pose-ready = Sich bewegende Tracker können mit dieser Pose korrigiert werden.
+settings-stay_aligned-status-pose-not_recorded = Zeichnen Sie diese Pose auf, damit sich bewegende Tracker darin korrigiert werden können.
+settings-stay_aligned-status-pose-disabled = Diese Pose ist deaktiviert, daher werden sich bewegende Tracker darin nicht korrigiert.
+settings-stay_aligned-status-pose-unknown = Ihre Position stimmt mit keiner Pose überein, daher werden sich bewegende Tracker nicht korrigiert.
+settings-stay_aligned-status-largest_correction = Größte Korrektur
+settings-stay_aligned-status-largest_correction-part = { $part }, seit dem letzten Zurücksetzen.
+settings-stay_aligned-status-largest_correction-none = Seit dem letzten Zurücksetzen wurde kein Tracker korrigiert.
+settings-stay_aligned-status-largest_correction-off = Solange Stay Aligned deaktiviert ist, wird nichts korrigiert.
+settings-stay_aligned-poses_group = Entspannte Posen
+settings-stay_aligned-poses_group-description = Stay Aligned muss wissen, wie Ihre Beine in den verschiedenen Posen ruhen, in denen Sie spielen. Zeichnen Sie die Posen auf, die Sie verwenden. Nur Ihre Beine und Ihr Oberkörper werden verwendet; Ihre Arme und Hände können sich in beliebiger Position befinden.
 settings-stay_aligned-pose-standing = Stehend
+settings-stay_aligned-pose-standing-description = Stehen Sie entspannt mit Ihren Beinen in Ihrer natürlichen Haltung.
+settings-stay_aligned-pose-sitting = Auf einem Stuhl sitzend
+settings-stay_aligned-pose-sitting-description = Sitzen Sie entspannt auf einem Stuhl, wobei die Füße den Boden berühren.
+settings-stay_aligned-pose-flat = Auf dem Boden sitzend oder auf dem Rücken liegend
+settings-stay_aligned-pose-flat-description = Sitzen Sie entspannt mit den Beinen vor sich auf dem Boden.
+settings-stay_aligned-badge-recorded = Aufgezeichnet
+settings-stay_aligned-badge-not_recorded = Nicht aufgezeichnet
+settings-stay_aligned-badge-default = Standard
+settings-stay_aligned-record = Aufzeichnen
+settings-stay_aligned-record_again = Erneut aufzeichnen
+settings-stay_aligned-toggle-record_first = Diese Pose zuerst aufzeichnen
 settings-stay_aligned-debug-label = Debuggen
 settings-stay_aligned-debug-description = Bitte geben Sie Ihre Einstellungen mit an, wenn Sie Probleme mit Stay Aligned melden.
 settings-stay_aligned-debug-copy-label = Einstellungen in die Zwischenablage kopieren
+settings-stay_aligned-debug-copy-short = Kopieren
 
 ## Stay Aligned pose recorder
-
 settings-stay_aligned-recorder-close = Abbruch
+settings-stay_aligned-recorder-step-trackers = Tracker
+settings-stay_aligned-recorder-step-full_reset = Vollständiges Zurücksetzen
+settings-stay_aligned-recorder-step-mounting = Ausrichtungskalibrierung
+settings-stay_aligned-recorder-step-feet_mounting = Fußkalibrierung
+settings-stay_aligned-recorder-step-record = Pose aufzeichnen
+settings-stay_aligned-recorder-trackers-intro = Stay Aligned benötigt einen Brust-, Taillen- oder Hüft-Tracker sowie beide Oberschenkel- und beide Knöchel-Tracker.
+settings-stay_aligned-recorder-trackers-assign = Tracker zuweisen
+settings-stay_aligned-recorder-full_reset-intro = Posen werden anhand kalibrierter Tracker gemessen, daher müssen Ihre Tracker zuerst vollständig zurückgesetzt werden.
+settings-stay_aligned-recorder-mounting-intro = Ihre Beinrichtungen werden anhand der Ausrichtung der angebrachten Tracker gemessen, daher müssen diese zuerst kalibriert werden.
+settings-stay_aligned-recorder-feet_mounting-intro = Ihre Fußwinkel werden anhand der Ausrichtung der Fuß-Tracker gemessen, und Ihre Füße haben eine eigene Kalibrierung.
+settings-stay_aligned-recorder-arms = Arme und Hände können sich in beliebiger Position befinden.
+settings-stay_aligned-recorder-record-step-0 = 1. Drücken Sie auf „Start“ und nehmen Sie dann die Pose ein.
+settings-stay_aligned-recorder-record-step-1 = 2. Halten Sie still. Die Pose wird gespeichert, sobald alle Ihre Tracker stillstehen.
+settings-stay_aligned-recorder-start = Start
+settings-stay_aligned-recorder-start_over = Neu beginnen
+settings-stay_aligned-recorder-try_again = Erneut versuchen
+settings-stay_aligned-recorder-redo_preparation = Vorbereitung wiederholen
+settings-stay_aligned-recorder-live-hold = Halten Sie die Pose und bewegen Sie Ihre Tracker nicht.
+settings-stay_aligned-recorder-live-wrong_pose = Falsche Pose.
+settings-stay_aligned-recorder-live-detected = Erkannt: { $position }.
+settings-stay_aligned-recorder-live-not_still = Einige Tracker sind nicht stillgeblieben.
+settings-stay_aligned-recorder-live-missing = Einige Tracker fehlen.
+settings-stay_aligned-recorder-live-not_calibrated = Ihre Tracker müssen zuerst zurückgesetzt werden.
+settings-stay_aligned-recorder-part-upper_body = Oberkörper
+settings-stay_aligned-recorder-state-still = Still
+settings-stay_aligned-recorder-state-moving = In Bewegung
 
 ## Keybinds Page
-
+settings-keybinds-description = Tastenkürzel für verschiedene Aktionen ändern
+keybind_config-keybind_name = Tastenkürzel
+keybind_config-keybind_value = Tastenkombination
+keybind_config-keybind_delay = Verzögerung (Sekunden)
+settings-keybinds_full-reset = Vollständiges Zurücksetzen
+settings-keybinds_yaw-reset = Yaw-Zurücksetzen
+settings-keybinds_mounting-reset = Ausrichtung zurücksetzen
+settings-keybinds_feet-mounting-reset = Fußausrichtung zurücksetzen
+settings-keybinds_pause-tracking = Tracking pausieren
 settings-keybinds_reset-all-button = Alles zurücksetzen
+settings-keybinds-system-managed-description = Ihre Desktop-Umgebung verwaltet globale Tastenkürzel selbst, daher müssen sie in den Systemeinstellungen geändert werden.
+settings-keybinds-open-system-settings-button = Systemeinstellungen öffnen
+settings-keybinds-system-managed-hint = In den Systemeinstellungen festlegen
+settings-keybinds-unsupported-description = Globale Tastenkürzel werden auf dieser Plattform nicht unterstützt.
+settings-sidebar-keybinds = Tastenkürzel
+settings-keybinds-recorder-modal-title = Tastenkürzel zuweisen für
+settings-keybinds-recorder-modal-unbind-button = Zuweisung aufheben
 settings-keybinds-recorder-modal-done-button = Fertig
 settings-keybinds-recorder-modal-cancel-button = Abbruch
+settings-keybinds-recorder-modal-key-enter = Enter
+settings-keybinds-recorder-modal-key-backspace = Rücktaste
+settings-keybinds-recorder-modal-key-escape = Esc
+settings-keybinds-already-assigned = Bereits belegt durch { $name }
+settings-keybinds-click-to-record = Klicken, um Tastenkürzel aufzuzeichnen
+settings-keybinds-change-shortcut = Klicken, um Tastenkürzel zu ändern
+settings-keybinds-reset-single = Tastenkürzel auf Standard zurücksetzen
+settings-reset-single = Diese Einstellung auf Standard zurücksetzen
+settings-keybinds-recorder-hint-recording = Halten Sie die gewünschten Tasten gedrückt und lassen Sie sie dann los
+settings-keybinds-error-unsupported-key = Diese Taste kann nicht in einem Tastenkürzel verwendet werden
+settings-keybinds-error-add-modifier = Halten Sie Strg, Alt oder Super zusammen mit dieser Taste gedrückt
 
 ## FK/Tracking settings
 
@@ -439,6 +702,7 @@ settings-keybinds-recorder-modal-cancel-button = Abbruch
 # Why the name: came from the idea of noclip in video games, but is the opposite where clipping to the floor is a desired feature
 # Definition: prevents the foot trackers from going lower than they were when a reset was performed
 settings-general-fk_settings-leg_tweak-floor_clip = Bodenclip
+
 # Skating correction:
 # Why the name: without this enabled the feet will often slide across the ground as if you're skating across the ground.
 #  Since this largely prevents this, it corrects for it hence skating correction.
@@ -447,52 +711,89 @@ settings-general-fk_settings-leg_tweak-skating_correction = Rutschkorrektur
 settings-general-fk_settings-leg_tweak-toe_snap = Zehenausrichtung
 settings-general-fk_settings-leg_tweak-foot_plant = Fußkorrektur
 settings-general-fk_settings-leg_tweak-skating_correction-amount = Rutschkorrekturstärke
+settings-general-fk_settings-leg_tweak-skating_correction-amount-description = Ein höherer Wert führt zu einer stärkeren Korrektur auf Kosten der Genauigkeit bei bestimmten Bewegungen.
+settings-general-fk_settings-leg_tweak-skating_correction-description = Korrigiert das Rutschen der Füße, kann jedoch die Genauigkeit bei bestimmten Bewegungen verringern.
+settings-general-fk_settings-leg_tweak-floor_clip-description = Verhindert, dass die Füße durch den Boden ragen, indem sie bei Bedarf nach oben verschoben werden.
+settings-general-fk_settings-leg_tweak-toe_snap-description = Wenn keine Fuß-Tracker verwendet werden, wird die Drehung Ihrer Füße geschätzt, wenn Sie auf Zehenspitzen gehen.
+settings-general-fk_settings-leg_tweak-foot_plant-description = Wenn keine Fuß-Tracker verwendet werden, bleiben Ihre Füße parallel zum Boden, wenn sie ihn berühren.
 settings-general-fk_settings-leg_fk = Beintracking
 settings-general-fk_settings-leg_fk-reset_mounting_feet-v1 = Fuß-Ausrichtung kalibrieren
 settings-general-fk_settings-leg_fk-reset_mounting_feet-description-v1 = Erzwinge Fußausrichtungs-Kalibrierung während der Körperausrichtungs-Kalibrierung.
+settings-general-fk_settings-constraints_group = Einschränkungen
+settings-general-fk_settings-enforce_joint_constraints = Skelettbegrenzungen
 settings-general-fk_settings-enforce_joint_constraints-enforce_constraints-description = Verhindert, dass sich Gelenke über ihre Grenzen hinaus drehen
+settings-general-fk_settings-position_group = Positionstracking
 settings-general-fk_settings-ik = Positionsdaten
+settings-general-fk_settings-ik-use_position-description = Verwendet Positionsdaten von Trackern, die diese für IK bereitstellen. Führen Sie nach dem Aktivieren unbedingt ein vollständiges Zurücksetzen durch und kalibrieren Sie im Spiel neu.
+settings-general-fk_settings-reset_settings-reset_reliable_reference_attitude = HMD-Ausrichtung zurücksetzen
+settings-general-fk_settings-reset_settings-reset_reliable_reference_attitude-description = Setzt die vertikale Drehung eines VR-Headsets bei einem vollständigen Zurücksetzen zurück. Nützlich, wenn ein Headset für VTubing oder Mocap auf der Stirn getragen wird. Für normales VR nicht aktivieren.
+settings-general-fk_settings-arms_mounting_reset_mode = Modus zum Zurücksetzen der Arm-Ausrichtung
+settings-general-fk_settings-arms_mounting_reset_mode-description = Ändern Sie, welche Armpose beim Zurücksetzen der Ausrichtung erwartet wird.
+settings-general-fk_settings-arms_mounting_reset_mode-back = Nach hinten
+settings-general-fk_settings-arms_mounting_reset_mode-back-description = Erwartet, dass Ihre Oberarme nach hinten und Ihre Unterarme nach vorne zeigen. Empfohlen für VR.
+settings-general-fk_settings-arms_mounting_reset_mode-t_pose = T-Pose
+settings-general-fk_settings-arms_mounting_reset_mode-t_pose-description = Erwartet, dass Ihre Arme seitlich ausgestreckt sind.
+settings-general-fk_settings-arms_mounting_reset_mode-forward = Nach vorne
+settings-general-fk_settings-arms_mounting_reset_mode-forward-description = Erwartet, dass Ihre Arme nach vorne ausgestreckt sind. Empfohlen für VTubing.
 settings-general-fk_settings-skeleton_settings-ratios = Skelettverhältnisse
+settings-general-fk_settings-skeleton_settings-ratios-description = Passen Sie das Verhalten des Skeletts an. Nach Änderungen müssen Sie möglicherweise Ihre Proportionen neu anpassen.
+settings-general-fk_settings-skeleton_settings-spine_curvature = Wirbelsäulenkrümmung
+settings-general-fk_settings-skeleton_settings-spine_curvature-description = Wie stark sich die Wirbelsäule beim Beugen krümmt, anstatt gerade zu bleiben. Verwenden Sie einen niedrigeren Wert für steifere oder einen höheren Wert für flexiblere Bewegungen.
+settings-general-fk_settings-skeleton_settings-impute_spine_from_upper_to_lower = Fehlende Wirbelsäulen-Tracker von oben nach unten schätzen
+settings-general-fk_settings-skeleton_settings-impute_spine_from_upper_to_lower-description = Wie stark bei fehlenden Wirbelsäulen-Trackern auf die unteren statt auf die oberen Tracker zurückgegriffen wird. Verwenden Sie einen niedrigeren Wert für mehr Hüftisolation oder einen höheren Wert für mehr Stabilität im Liegen.
+settings-general-fk_settings-skeleton_settings-interpolate_upper_legs_twist_with_lower_legs = Drehung der Oberschenkel anhand der Unterschenkel interpolieren
+settings-general-fk_settings-skeleton_settings-interpolate_upper_legs_twist_with_lower_legs-description = Wie stark die Drehung Ihrer Oberschenkel Ihren Unterschenkeln folgt. Verwenden Sie einen niedrigeren Wert für Motion-Capture oder einen höheren für VR.
 settings-general-fk_settings-self_localization-title = Motion-Capture-Modus
+settings-general-fk_settings-self_localization-description = Der Mocap-Modus ermöglicht es dem Skelett, seine eigene Position grob ohne Positionstracker zu verfolgen.
 
 ## Gesture control settings (tracker tapping)
-
+settings-general-gesture_control-subtitle = Tracker-Aktionen
 settings-general-gesture_control-description = Erlaubt Reset durch das Antippen eines Trackers auszulösen. Der höchste Tracker auf dem Oberkörper wird für schnelle Resets genutzt, der höchste Tracker auf dem linken Bein wird für Reset genutzt und der höchste Tracker auf dem rechten Bein wird für Reset der Tracker-Ausrichtung genutzt. Das Antippen muss innerhalb von 0.5 Sekunden erfolgen, um erkannt zu werden.
+
 # This is a unit: 3 taps, 2 taps, 1 tap
 # $amount (Number) - Amount of taps (touches to the tracker's case)
 settings-general-gesture_control-taps =
     { $amount ->
-        [one] 1-mal antippen
-       *[other] { $amount }-mal antippen
+    [one] 1-mal antippen
+    *[other] { $amount }-mal antippen
     }
+
 # This is a unit: 3 trackers, 2 trackers, 1 tracker
 # $amount (Number) - Amount of trackers
 settings-general-gesture_control-trackers =
     { $amount ->
-        [one] 1 Tracker
-       *[other] { $amount } Tracker
+    [one] 1 Tracker
+    *[other] { $amount } Tracker
     }
-settings-general-gesture_control-yawResetEnabled = Horizontaler Reset durch Antippen
-settings-general-gesture_control-yawResetDelay = Verzögerung für einen horizontalen Reset
-settings-general-gesture_control-yawResetTaps = Antipp-Anzahl für einen horizontalen Reset
-settings-general-gesture_control-fullResetEnabled = Vollständiger Reset durch Antippen
-settings-general-gesture_control-fullResetDelay = Verzögerung für einen vollständigen Reset
-settings-general-gesture_control-fullResetTaps = Antipp-Anzahl für einen vollständigen Reset
-settings-general-gesture_control-mountingResetEnabled = Aktivieren von Antippen für Reset der Tracker-Ausrichtung
-settings-general-gesture_control-mountingResetDelay = Verzögerung von Reset der Tracker-Ausrichtung
-settings-general-gesture_control-mountingResetTaps = Anzahl für Befestigungs-Reset
+settings-general-gesture_control-BUTTON = Taste
+settings-general-gesture_control-TAP = Tippen
+settings-general-gesture_control-BOTH = Beides
+settings-general-gesture_control-column-action = Aktion
+settings-general-gesture_control-column-tracker = Tracker
+settings-general-gesture_control-column-method = Methode
+settings-general-gesture_control-column-taps = Tipps
+settings-general-gesture_control-column-delay = Verzögerung
+settings-general-gesture_control-yawReset-name = Yaw-Zurücksetzen
+settings-general-gesture_control-fullReset-name = Vollständiges Zurücksetzen
+settings-general-gesture_control-mountingReset-name = Ausrichtungskalibrierung
+
 # The number of trackers that can have higher acceleration before a tap is rejected
-settings-general-gesture_control-numberTrackersOverThreshold = Tracker über Schwellwert
+settings-general-gesture_control-tapsTrackersOverThreshold = Tracker über Tipp-Schwellenwert
+settings-general-gesture_control-numberTrackersOverThreshold-description = Erhöhen Sie diesen Wert, wenn die Tipperkennung nicht funktioniert. Erhöhen Sie ihn nicht weiter als nötig, um Fehlauslösungen zu vermeiden.
 
 ## Appearance settings
-
 settings-interface-appearance = Erscheinungsbild
+settings-interface-appearance-text_group = Text
+settings-interface-appearance-language_group = Sprache
+settings-utils-advanced-developer_group = Entwickler
 settings-general-interface-dev_mode = Entwicklermodus
 settings-general-interface-dev_mode-description = Der Entwicklermodus stellt mehr Daten dar und erlaubt auch erweiterte Einstellungen, so wie erweiterte Optionen bei verbundenen Trackern.
 settings-general-interface-theme = Farbschema
+settings-general-interface-theme-description = Die in der gesamten Benutzeroberfläche verwendeten Farben.
 settings-general-interface-lang = Sprachauswahl
 settings-general-interface-lang-description = Ändern Sie die Standard-Sprache, die Sie verwenden möchten
 settings-general-interface-lang-placeholder = Wählen Sie die zu verwendende Sprache aus
+
 # Keep the font name untranslated
 settings-interface-appearance-font = GUI-Schriftart
 settings-interface-appearance-font-description = Verändert die Schriftart der Benutzeroberfläche.
@@ -503,75 +804,173 @@ settings-interface-appearance-font_size = Standard-Schriftgröße
 settings-interface-appearance-font_size-description = Verändert die Schriftgröße der gesamten Oberfläche außer diesem Einstellungs-Panel.
 
 ## Notification settings
-
 settings-general-interface-feedback_sound = Feedback-Geräusch
 settings-general-interface-feedback_sound-description = Diese Option wird ein Geräusch abspielen, wenn ein Reset ausgeführt wurde.
 settings-general-interface-feedback_sound-volume = Feedback-Sound-Lautstärke
+settings-general-interface-feedback_sound-volume-description = Wie laut der Zurücksetz-Ton ist.
 settings-general-interface-connected_trackers_warning = Warnung zu verbundenen Trackern
 settings-general-interface-connected_trackers_warning-description = Diese Option zeigt jedes Mal ein Pop-up-Fenster an, wenn Sie versuchen, { -app-name } zu beenden, während ein oder mehrere Tracker verbunden sind. Es erinnert Sie daran, die Tracker auszuschalten, um die Akkulaufzeit zu verlängern.
 
 ## Behavior settings
-
 settings-interface-behavior = Verhalten
+settings-interface-notifications = Benachrichtigungen
+settings-interface-behavior-desktop_group = Desktop
+settings-interface-behavior-input_group = Eingabe
+settings-interface-behavior-privacy_group = Datenschutz
 settings-general-interface-use_tray = In den Infobereich minimieren
 settings-general-interface-use_tray-description = Erlaubt Ihnen, das Fenster zu schließen, ohne den { -app-name }-Server zu beenden. Dies erlaubt Ihnen diesen weiterzuverwenden, ohne dass das Fenster stört.
 settings-general-interface-discord_presence = Aktivität auf Discord teilen
 settings-general-interface-discord_presence-description = Teilt Ihrem Discord-Client mit, dass Sie { -app-name } verwenden, zusammen mit der Anzahl der IMU-Tracker, die Sie benutzen.
 settings-general-interface-discord_presence-message =
     { $amount ->
-        [0] Sliming around
-        [one] nutzt 1 Tracker
-       *[other] nutzt { $amount } Tracker
+    [0] nutzt { -app-name }
+    [one] nutzt 1 Tracker
+    *[other] nutzt { $amount } Tracker
     }
 settings-interface-behavior-error_tracking = Fehlererfassung über Sentry.io
 settings-interface-behavior-error_tracking-label = Fehler an Entwickler senden
+settings-interface-behavior-error_tracking-summary = Teilen Sie Fehlerberichte und Diagnosedaten, damit Fehler gefunden und behoben werden können.
+settings-interface-behavior-error_tracking-unconfigured = Es ist kein Endpunkt für Fehlerberichte konfiguriert. Fehlerberichte werden weder an SlimeVR noch an einen externen Server gesendet.
+settings-interface-behavior-error_tracking-no_personal_data = <b>Wir erfassen keine personenbezogenen Daten</b> wie Ihre IP-Adresse oder WLAN-Zugangsdaten. { -app-name } schätzt Ihre Privatsphäre!
+settings-interface-behavior-error_tracking-collects = Um das beste Nutzererlebnis zu bieten, erfassen wir:
+settings-interface-behavior-error_tracking-collects-errors = Fehlerberichte und Leistungsmetriken
+settings-interface-behavior-error_tracking-collects-system = Informationen zu Betriebssystem und Tracker-Hardware
+settings-interface-behavior-error_tracking-collects-recordings = Aufzeichnungen der { -app-name }-Benutzeroberfläche (Textfelder werden ausgeblendet)
+settings-interface-behavior-error_tracking-collects-usage = Welche Funktionen Sie nutzen
+settings-interface-behavior-error_tracking-collects-proportions = Ihre Körperproportionen, um die automatische Proportionsberechnung zu verbessern
+settings-interface-behavior-error_tracking-footer = Diese Daten sind mit einer zufälligen ID verknüpft, nicht mit Ihrer Identität, und helfen uns, Fehler und Probleme mit { -app-name } zu erkennen. Sie werden über Sentry.io erfasst.
+settings-interface-behavior-error_tracking-details = Was wir erfassen
 settings-interface-behavior-bvh_directory = Verzeichnis zum Speichern von BVH-Aufnahmen
 settings-interface-behavior-bvh_directory-description = Wähle ein Verzeichnis, um deine BVH-Aufnahmen zu speichern, anstatt jedes Mal wählen zu müssen wo gespeichert werden soll.
 settings-interface-behavior-bvh_directory-label = Verzeichnis für BVH-Aufnahmen
+settings-interface-behavior-bvh_directory-browse = Ordner auswählen…
+settings-interface-behavior-bvh_directory-clear = Leeren
+settings-interface-behavior-bvh_directory-placeholder = Jedes Mal nach Speicherort fragen
 settings-interface-behavior-skeleton_mesh = Skelettvorschau Stil
 settings-interface-behavior-skeleton_mesh-description = Zeichne die Körpervorschau mit festen 3D-Formen anstatt simplen Linien. Deaktiviere dies auf Low-End-Maschinen.
+settings-interface-behavior-skeleton_mesh-label = 3D-Formen verwenden
+settings-interface-behavior-skeleton_mesh-lines = Linien
+settings-interface-behavior-skeleton_mesh-mesh = 3D-Formen
+settings-interface-behavior-controller_nav = Gamecontroller-Navigation
 settings-interface-behavior-controller_nav-description = Bewege den Fokus über das Interface mit einem Spiele-Controller: Das D-Pad oder der linke Stick bewegt sich zwischen den Steuerelementen, A aktiviert, B geht zurück, nur wenn ein Controller angeschlossen ist. Strg oder Alt mit den Pfeiltasten gedrückt zu halten fokussiert immer gleich.
 
 ## Serial settings
-
 settings-serial = Serielle Konsole
+
 # This cares about multilines
-settings-serial-description =
-    Dies ist ein Live-Ansicht der seriellen Kommunikation.
+settings-serial-description = Dies ist ein Live-Ansicht der seriellen Kommunikation.
     Diese ist zur Unterstützung bei der Problemsuche mit Trackern.
+settings-serial-connection_lost = Serielle Verbindung verloren. Verbindung wird wiederhergestellt...
+settings-serial-busy = Der Port wird von einem Firmware-Update verwendet, die Konsole wird danach fortgesetzt
+settings-serial-opening = Serieller Port wird geöffnet...
+settings-serial-open_failed = Der serielle Port konnte nicht geöffnet werden. Prüfen Sie, ob kein anderes Programm ihn verwendet und ob Sie Zugriffsberechtigungen besitzen.
+settings-serial-no_port = Kein serielles Gerät ausgewählt
 settings-serial-reboot = Neustart
 settings-serial-factory_reset = Werkseinstellungen zurücksetzen
+
 # This cares about multilines
 # <b>text</b> means that the text should be bold
-settings-serial-factory_reset-warning =
-    <b>Warnung:</b> Dadurch wird der Tracker auf die Werkseinstellungen zurückgesetzt.
+settings-serial-factory_reset-warning = <b>Warnung:</b> Dadurch wird der Tracker auf die Werkseinstellungen zurückgesetzt.
     Das bedeutet, dass die WLAN- und Kalibrierungseinstellungen <b>verloren gehen!</b>
 settings-serial-factory_reset-warning-ok = Ich weiß, was ich tue
 settings-serial-factory_reset-warning-cancel = Abbruch
 settings-serial-serial_select = Wählen Sie einen seriellen Anschluss
 settings-serial-get_wifi_scan = WLAN-Scan
+settings-serial-enter_pairing = Kopplungsmodus starten
+settings-serial-exit_pairing = Kopplungsmodus beenden
+settings-serial-calibrate = Kalibrieren
+settings-serial-six_side_calibrate = 6-Seiten-Kalibrierung
+settings-serial-dfu = DFU-Modus starten
 settings-serial-meow = Miau!
 settings-serial-save_logs = In Datei speichern
 settings-serial-send_command = Senden
 settings-serial-send_command-placeholder = Befehl...
+settings-serial-disconnect = Trennen
+settings-serial-connect = Verbinden
 settings-serial-send_command-warning = <b>Warnung:</b> Das Ausführen serieller Befehle kann zu Datenverlust führen oder die Tracker unbrauchbar machen.
 settings-serial-send_command-warning-ok = Ich weiß, was ich tue
 settings-serial-send_command-warning-cancel = Abbruch
+settings-serial-search = Ausgabe durchsuchen
+settings-serial-commands = Befehle
+settings-serial-module = Modul
+settings-serial-module-all = Alle Module
 
 ## Logs settings
-
+settings-logs = Protokolle
+settings-logs-description = Verfolgen Sie die Protokolle live. Wenn Sie um Hilfe bitten, exportieren Sie sie und hängen Sie die .zip-Datei an Ihre Nachricht an.
+settings-logs-tab-live = Live
+settings-logs-tab-files = Dateien ({ $count })
+settings-logs-copy = Angezeigte Zeilen kopieren
+settings-logs-export_all = Alle Protokolle exportieren (.zip)
+settings-logs-export-title = Protokolle exportieren
+settings-logs-export-all = Alle Protokolldateien (.zip)
+settings-logs-export-all-description = Alle Protokolldateien für Fehlerberichte
+settings-logs-export-source = Nur { $source }-Dateien (.zip)
+settings-logs-export-selected =
+    { $count ->
+    [one] 1 ausgewählte Datei exportieren (.zip)
+    *[other] { $count } ausgewählte Dateien exportieren (.zip)
+    }
+settings-logs-sources = Quellen
+settings-logs-module = Modul
+settings-logs-module-all = Alle Module
+settings-logs-source-all = Alle
+settings-logs-source-slimevr_server = Server
+settings-logs-source-gui = GUI
+settings-logs-source-openvr_driver = OpenVR-Treiber
+settings-logs-source-bindings_provider = Bindings-Anbieter
+settings-logs-level = Stufe
+settings-logs-level-debug = Debug
+settings-logs-level-info = Info
+settings-logs-level-warn = Warnung
 settings-logs-level-error = Fehler
+settings-logs-logger = Logger
+settings-logs-logger-all = Alle
+settings-logs-search = Nachrichten durchsuchen
+settings-logs-filters = Filter
+settings-logs-details-show = Details anzeigen
+settings-logs-details-hide = Details ausblenden
+settings-logs-new_lines =
+    { $count ->
+    [one] 1 neue Zeile
+    *[other] { $count } neue Zeilen
+    }
+settings-logs-status-live = Live
+settings-logs-status-paused = Pausiert
+settings-logs-status-file = Datei
+settings-logs-lines =
+    { $total ->
+    [one] 1 Zeile
+    *[other] { $total } Zeilen
+    }
+settings-logs-lines-filtered = { $shown } von { $total } Zeilen
+settings-logs-pause = Pausieren
+settings-logs-resume = Fortsetzen
+settings-logs-clear = Ansicht leeren
+settings-logs-open_folder = Protokollordner öffnen
+settings-logs-back = Zurück zu den Dateien
+settings-logs-viewing = Anzeige von { $name }
+settings-logs-files-empty = Noch keine Protokolldateien vorhanden.
+settings-logs-files-current = aktuell
+settings-logs-files-part = Teil { $part }
+settings-logs-files-count =
+    { $count ->
+    [one] 1 Datei
+    *[other] { $count } Dateien
+    }
+settings-logs-files-view = Anzeigen
 settings-logs-files-save = Speichern
 
 ## OSC VRChat settings
-
 settings-osc-vrchat = VRChat OSC
+
 # This cares about multilines
-settings-osc-vrchat-description-v1 =
-    Ändern Sie die Einstellungen, die speziell für den OSC-Trackers-Standard verwendet werden, um Tracking-Daten an Anwendungen ohne SteamVR zu senden (z. B. für Quest Standalone).
+settings-osc-vrchat-description-v1 = Ändern Sie die Einstellungen, die speziell für den OSC-Trackers-Standard verwendet werden, um Tracking-Daten an Anwendungen ohne SteamVR zu senden (z. B. für Quest Standalone).
     Stellen Sie sicher, dass Sie OSC in VRChat über das Aktionsmenü unter OSC > Aktiviert einschalten.
     Um das Empfangen von HMD- und Controller-Daten von VRChat zu ermöglichen, gehen Sie in Ihrem Hauptmenü
     zu den Einstellungen unter Tracking & IK > Erlaube das Senden von Kopf- und Handgelenk-VR-Tracking-OSC-Daten.
+settings-osc-vrchat-output_group = Ausgang
+settings-osc-vrchat-network_group = Netzwerk
 settings-osc-vrchat-enable = Aktivieren
 settings-osc-vrchat-enable-description = Ein- und Ausschalten des Sendens und Empfangen von Daten
 settings-osc-vrchat-network = Netzwerk-Ports
@@ -586,11 +985,13 @@ settings-osc-vrchat-network-address-description-v1 = Wählen Sie die IP-Adresse,
 settings-osc-vrchat-network-address-placeholder = VRChat IP-Adresse
 
 ## VRChat OSC status
-
 settings-osc-vrchat-status-title = Status
+settings-osc-vrchat-status-input = Eingang
 settings-osc-vrchat-status-tracking = Drehung
 settings-osc-vrchat-status-output = Output
 settings-osc-vrchat-status-oscquery = OSCQuery
+settings-osc-vrchat-status-input-idle = Lauscht nicht
+settings-osc-vrchat-status-input-listening = Lauscht auf Port {$port}
 settings-osc-vrchat-status-input-last-data = Letzte Daten von VRChat: { $elapsed}.
 settings-osc-vrchat-status-input-no-data = Noch keine Daten von VRChat empfangen.
 settings-osc-vrchat-status-tracking-received = Letzte Pose erhalten: { $elapsed }.
@@ -602,8 +1003,23 @@ settings-osc-vrchat-status-output-sending = Senden an { $address }:{ $port } ({ 
 settings-osc-vrchat-status-output-target = Ziel { $address }:{ $port } ({ $source })
 settings-osc-vrchat-status-output-last-frame = Letzter Frame gesendet: { $elapsed }
 settings-osc-vrchat-status-output-no-frame = Noch kein Frame gesendet.
+settings-osc-vrchat-status-source-manual = manuell
+settings-osc-vrchat-status-source-auto = automatisch erkannt
+settings-osc-vrchat-status-oscquery-disabled = OSCQuery aus
+settings-osc-vrchat-status-oscquery-advertising = Wird auf Port {$port} angekündigt
 settings-osc-vrchat-status-oscquery-searching = Noch keine VRChat-Clients gefunden.
+settings-osc-vrchat-status-oscquery-manual = Es wird nicht nach VRChat-Clients gesucht; stattdessen wird an die manuelle Adresse gesendet.
 settings-osc-vrchat-status-oscquery-discovered-title = Gefundene VRChat-Clients:
+settings-osc-vrchat-status-oscquery-switch = Wechseln
+settings-osc-vrchat-status-oscquery-active = Aktiv
+settings-osc-vrchat-status-network-mode = Netzwerkmodus
+settings-osc-vrchat-status-network-mode-auto = Automatisch
+settings-osc-vrchat-status-network-mode-manual = Manuell
+settings-osc-vrchat-status-network-mode-manual_only = Wird nur verwendet, wenn der Netzwerkmodus auf „Manuell“ steht.
+settings-osc-vrchat-status-network-mode-description = Der automatische Modus erkennt VRChat über OSCQuery. Der manuelle Modus verwendet die konfigurierte Adresse und Ports.
+settings-osc-vrchat-status-network-manual-description = Konfigurieren Sie den lokalen Eingangsport und das VRChat-OSC-Ziel manuell.
+settings-osc-vrchat-status-badge-idle = Inaktiv
+settings-osc-vrchat-status-badge-listening = Lauscht
 settings-osc-vrchat-status-badge-ready = Bereit
 settings-osc-vrchat-status-badge-found = Gefunden
 settings-osc-vrchat-status-badge-searching = Suche
@@ -614,10 +1030,12 @@ settings-osc-vrchat-status-badge-not-sent = Nicht gesendet
 settings-osc-vrchat-status-badge-unknown = Unbekannt
 
 ## VMC OSC settings
+settings-osc-vmc = Virtuelle Bewegungserfassung
 
-settings-osc-vmc = Virtual Motion Capture
 # This cares about multilines
 settings-osc-vmc-description = Einstellungsänderungen spezifisch für das VMC-Protokoll (Virtual Motion Capture Protocol), um die Skelett-Daten von { -app-name } zu senden und Skelett-Daten von anderen Applikationen zu empfangen.
+settings-osc-vmc-output_group = Ausgang
+settings-osc-vmc-network_group = Netzwerk
 settings-osc-vmc-enable = Aktivieren
 settings-osc-vmc-enable-description = Ein- und Ausschalten des Sendens und Empfangen von Daten.
 settings-osc-vmc-network = Netzwerk-Ports
@@ -631,6 +1049,7 @@ settings-osc-vmc-network-port_out =
 settings-osc-vmc-network-address = Netzwerkadresse
 settings-osc-vmc-network-address-description = Setze die Adresse, wo die Daten hinversendet werden sollen.
 settings-osc-vmc-network-address-placeholder = IPv4-Adresse
+settings-osc-vmc-avatar_group = Avatar
 settings-osc-vmc-vrm = VRM-Model
 settings-osc-vmc-vrm-description = Lade ein VRM-Modell um die Kopfverankerung anzuschalten und eine bessere Kompatibilität mit anderen Anwendungen zu bekommen.
 settings-osc-vmc-vrm-untitled_model = Unbenanntes Modell
@@ -639,24 +1058,57 @@ settings-osc-vmc-anchor_hip = Hüftenverankerung
 settings-osc-vmc-anchor_hip-description = Die Hüften-Verankerung für das Tracking ist nützlich für VTubing im Sitzen. Beim Deaktivieren muss ein VRM-Model geladen werden.
 settings-osc-vmc-mirror_tracking = Tracking spiegeln
 settings-osc-vmc-mirror_tracking-description = Tracking horizontal spiegeln
+settings-osc-vmc-status-input = Eingang
+settings-osc-vmc-status-output = Ausgang
+settings-osc-vmc-status-vrm = VRM-Modell
+settings-osc-vmc-status-input-idle = Lauscht nicht
+settings-osc-vmc-status-input-listening = Lauscht auf Port {$port}
+settings-osc-vmc-status-input-last-data = Zuletzt Daten empfangen: {$elapsed}.
+settings-osc-vmc-status-input-no-data = Noch keine Daten empfangen.
+settings-osc-vmc-status-output-idle = Kein Ziel
+settings-osc-vmc-status-output-waiting = Ziel {$address}:{$port}, noch kein Frame gesendet
+settings-osc-vmc-status-output-sending = Sendet an {$address}:{$port}
+settings-osc-vmc-status-output-target = Ziel {$address}:{$port}
+settings-osc-vmc-status-output-last-frame = Zuletzt gesendeter Frame: {$elapsed}.
+settings-osc-vmc-status-output-no-frame = Noch kein Frame gesendet.
+settings-osc-vmc-status-vrm-none = Kein Modell geladen, es werden geschätzte Knochenversätze verwendet.
+settings-osc-vmc-status-vrm-loaded = Modell geladen, dessen Knochenversätze werden verwendet.
+settings-osc-vmc-status-title = Status
+settings-osc-vmc-status-badge-idle = Inaktiv
+settings-osc-vmc-status-badge-listening = Lauscht
+settings-osc-vmc-status-badge-ready = Bereit
+settings-osc-vmc-status-badge-disabled = Deaktiviert
 settings-osc-vmc-status-badge-error = Fehler
 
 ## Common OSC settings
-
+settings-osc-common-network-ports_match_error-v2 = Eingangs- und Ausgangsport dürfen nicht identisch sein!
 settings-osc-common-network-port_banned_error = Der Port { $port } kann nicht verwendet werden!
 
 ## Advanced settings
-
 settings-utils-advanced = Erweitert
+settings-utils-advanced-danger_zone = Gefahrenbereich
+settings-utils-advanced-danger_zone-description = Diese Aktionen löschen Ihre Einstellungen und können nicht rückgängig gemacht werden.
 settings-utils-advanced-reset-gui = Einstellungen der Benutzeroberfläche zurücksetzen
 settings-utils-advanced-reset-gui-description = Stellt die Standardeinstellungen für die Benutzeroberfläche wieder her.
 settings-utils-advanced-reset-gui-label = Benutzeroberfläche zurücksetzen
 settings-utils-advanced-reset-server = Tracking-Einstellungen zurücksetzen
+settings-utils-advanced-reset-server-description = Zu den Standardprofilen zurückkehren und deren Standard-Tracking-Einstellungen wiederherstellen.
 settings-utils-advanced-reset-server-label = Tracking zurücksetzen
 settings-utils-advanced-reset-all = Alle Einstellungen zurücksetzen
+settings-utils-advanced-reset-all-description = Standardeinstellungen für die Benutzeroberfläche wiederherstellen und zu den Standardprofilen mit deren Standard-Tracking-Einstellungen zurückkehren.
 settings-utils-advanced-reset-all-label = Alles zurücksetzen
+settings-utils-advanced-reset_warning = <b>Warnung:</b> Dadurch werden { $type ->
+    [gui] Ihre GUI-Einstellungen
+    [server] Ihre Tracking-Einstellungen
+    *[all] alle Ihre Einstellungen
+    } auf die Standardwerte zurückgesetzt.{ $type ->
+    [gui] {""}
+    *[other] {" "}Sie werden wieder auf die Standardeinstellungen und Standard-Benutzerprofile zurückgesetzt.
+    }
+    Sind Sie sicher, dass Sie das tun möchten?
 settings-utils-advanced-reset_warning-reset = Einstellungen zurücksetzen
 settings-utils-advanced-reset_warning-cancel = Abbrechen
+settings-utils-advanced-folders_group = Ordner
 settings-utils-advanced-open_data-v1 = Konfigurationsordner
 settings-utils-advanced-open_data-description-v1 = Öffnet den Konfigurationsordner von { -app-name } im Explorer, der Konfigurationsdateien enthält
 settings-utils-advanced-open_data-label = Ordner öffnen
@@ -665,66 +1117,133 @@ settings-utils-advanced-open_logs-description = Öffnet den Logs-Ordner von { -a
 settings-utils-advanced-open_logs-label = Ordner öffnen
 
 ## Home Screen
-
 settings-home-list-layout = Layout der Tracker-Liste
 settings-home-list-layout-desc = Wählen Sie eines der möglichen Startbildschirm-Layouts aus
 settings-home-list-layout-grid = Raster
 settings-home-list-layout-table = Tabelle
+settings-home-table_columns = Tabellenspalten
+settings-home-table_columns-desc = Wählen Sie aus, welche Spalten in der Tracker-Tabelle angezeigt werden
+settings-home-table_columns-move_up = { $column } nach links verschieben
+settings-home-table_columns-move_down = { $column } nach rechts verschieben
+settings-home-display_group = Anzeige
+settings-home-tracker_display = Tracker-Infos
+settings-home-tracker_display-desc = Wählen Sie aus, welche zusätzlichen Details für Tracker angezeigt werden
+settings-home-tracker_display-battery_runtime_estimate = Geschätzte Akkulaufzeit
+settings-home-tracker_display-battery_voltage = Akkuspannung
+settings-home-tracker_display-numeric_signal = Numerische Signalstärke
 
 ## Tracking Checklist
-
+settings-tracking_checklist-active_steps = Aktive Schritte
+settings-tracking_checklist-active_steps-desc = Wählen Sie aus, welche Schritte in der Tracking-Checkliste angezeigt werden. Wenn Sie einen Schritt deaktivieren, bleibt er ausgeblendet, bis Sie ihn wieder aktivieren – im Gegensatz zu „Ignorieren“, das nur für die aktuelle Sitzung gilt.
 
 ## Setup/onboarding menu
-
 onboarding-skip = Einrichtung überspringen
 onboarding-continue = Fortsetzen
 onboarding-previous_step = Vorheriger Schritt
-onboarding-setup_warning = <b>Warnung:</b> Für gutes Tracking ist die Ersteinrichtung erforderlich! Bei der ersten Benutzung dies benötigt.
+onboarding-setup_warning = <b>Warnung:</b> Die Ersteinrichtung ist für ein gutes Tracking erforderlich;
+    sie wird benötigt, wenn Sie { -app-name } zum ersten Mal verwenden.
 onboarding-setup_warning-skip = Einrichtung überspringen
 onboarding-setup_warning-cancel = Einrichtung fortsetzen
 
 ## Quiz
-
 onboarding-quiz_continue = Fortsetzen
 onboarding-quiz_back = nach Hinten
+onboarding-quiz-more_sets_modal-title = Haben Sie alle Ihre Tracker verbunden?
+onboarding-quiz-more_sets_modal-desc = Wenn Sie Sets verschiedener Modelle besitzen, können wir diese jetzt direkt verbinden!
+onboarding-quiz-more_sets_modal-confirm = Ich habe alle meine Tracker verbunden
+onboarding-quiz-more_sets_modal-cancel = Ich möchte weitere Tracker verbinden
+onboarding-quiz-slimeset-title = Welche Art von Trackern möchten Sie verbinden?
+onboarding-quiz-slimeset-description = Wenn Sie mehrere Sets haben, werden Sie später im Ablauf erneut gefragt
 onboarding-quiz-slimeset-official-sets = SlimeVR-Tracker
 onboarding-quiz-slimeset-thirdparty-sets = Drittanbieter oder DIY Tracker
-onboarding-quiz-slimeset-answer-regular = SlimeVR V1.0 & V1.2
+onboarding-quiz-slimeset-answer-regular = SlimeVR V1.0 und V1.2
 onboarding-quiz-slimeset-answer-butterfly = Butterfly
+onboarding-quiz-slimeset-answer-wifi = WLAN-basierter Tracker
+onboarding-quiz-slimeset-answer-dongle = Dongle-basierter Tracker
+onboarding-quiz-usage-title = Wofür verwenden Sie Ihre Tracker?
+onboarding-quiz-usage-description = Wenn Sie { -app-name } für mehrere Zwecke verwenden möchten, können Sie die entsprechenden Einstellungen später ändern.
+onboarding-quiz-usage-answer-VRC = VR-Gaming (z. B. VRChat)
+onboarding-quiz-usage-answer-mocap_vtubing = Mocap und VTubing
+onboarding-quiz-runtime-title = Führen Sie Spiele über SteamVR oder direkt auf dem Headset (Standalone) aus?
+onboarding-quiz-runtime-answer-steamvr = SteamVR
+onboarding-quiz-runtime-answer-standalone = Standalone
+onboarding-quiz-mocap_preferences-title = Mocap-Einstellungen
+onboarding-quiz-mocap_preferences-desc = Legen Sie fest, wie Sie { -app-name } für Mocap oder VTubing verwenden möchten
+onboarding-quiz-mocap_preferences-playspace-title = Was ist Ihr Spielbereich?
+onboarding-quiz-mocap_preferences-playspace-desc = Wenn Sie stehen, versucht { -app-name }, Gehbewegungen zu erfassen, anstatt Sie an einer Stelle zu verankern.
+onboarding-quiz-mocap_preferences-playspace-sitting = Sitzend
+onboarding-quiz-mocap_preferences-playspace-standing = Stehend
+onboarding-quiz-mocap_preferences-vrm_model-title = Haben Sie ein VRM-Modell? (Optional)
+onboarding-quiz-mocap_preferences-vrm_model-desc = Das Laden eines VRM-Modells verbessert die Tracking-Qualität und die Kompatibilität mit Anwendungen, die VMC verwenden.
+onboarding-quiz-mocap_preferences-head_tracker-title = Tragen Sie einen Tracker oder ein VR-Headset auf dem Kopf?
 onboarding-quiz-mocap_preferences-head_tracker-yes = Ja
+onboarding-quiz-mocap_preferences-head_tracker-no = Nein
+onboarding-quiz-mocap_preferences-head_tracker_location-title = Wo befindet sich Ihr Kopf-Tracker?
+onboarding-quiz-mocap_preferences-head_tracker_location-forehead = Stirn
+onboarding-quiz-mocap_preferences-head_tracker_location-face = Gesicht
 
 ## Wi-Fi setup
-
 onboarding-wifi_creds-back-v2 = Zurück
 onboarding-wifi_creds-v2 = Tracker mit WLAN
+
+# This cares about multilines
+onboarding-wifi_creds-description-v2 = Die meisten Tracker (wie die SlimeVR-Tracker 1.0, 1.1 und 1.2) verbinden sich über WLAN mit dem Server.
+    Verwenden Sie die Zugangsdaten des WLAN-Netzwerks, mit dem Ihr Gerät aktuell verbunden ist.
+onboarding-wifi_creds-continue = Mit WLAN fortfahren
 onboarding-wifi_creds-submit = Weiter!
 onboarding-wifi_creds-retry = Erneut versuchen
 onboarding-wifi_creds-ssid-label = WLAN-Name
 onboarding-wifi_creds-ssid =
     .placeholder = WLAN-Name eingeben
 onboarding-wifi_creds-ssid-required = WLAN-Name ist erforderlich
+onboarding-wifi_creds-ssid-scan =
+    .placeholder = WLAN-Netzwerk auswählen
+onboarding-wifi_creds-network_band_tip = Tracker können nur 2,4-GHz-WLAN-Netzwerke verwenden. Wenn Ihr Netzwerk nicht in der Liste erscheint, stellen Sie sicher, dass ein 2,4-GHz-Band auf Ihrem Router aktiviert ist.
+onboarding-wifi_creds-scan_idle = Schließen Sie einen Tracker per USB an, um nach WLAN-Netzwerken in der Nähe zu suchen.
+onboarding-wifi_creds-scanning = Suche nach WLAN-Netzwerken...
+onboarding-wifi_creds-scan_unsupported = Die WLAN-Suche wird von der Firmware dieses Trackers noch nicht unterstützt. Geben Sie Ihren Netzwerknamen manuell ein.
+onboarding-wifi_creds-scan_failed = WLAN-Suche auf dem Tracker fehlgeschlagen.
+onboarding-wifi_creds-scan_error_no_device = Über USB konnte kein Tracker gefunden werden, um nach WLAN-Netzwerken zu suchen.
+onboarding-wifi_creds-scan_error_no_logs = Während der WLAN-Suche konnten keine seriellen Protokolle vom Tracker gelesen werden.
 onboarding-wifi_creds-rescan = Neu scannen
+onboarding-wifi_creds-enter_manually = Ihr Netzwerk wird nicht angezeigt? Manuell eingeben
+onboarding-wifi_creds-use_scanned = Stattdessen aus gescannten Netzwerken auswählen
 onboarding-wifi_creds-password =
     .label = Passwort
-    .placeholder = Enter your Wi-Fi password
+    .placeholder = WLAN-Passwort eingeben
 onboarding-wifi_creds-dongle-title = Tracker mit einem Dongle
+onboarding-wifi_creds-dongle-description = Wenn Ihre Tracker mit einem Dongle geliefert wurden, schließen Sie ihn an Ihr Gerät an und Sie können direkt loslegen!
+onboarding-wifi_creds-dongle-wip = Dieser Bereich befindet sich noch in Arbeit. Eine eigene Seite zur Verwaltung von Trackern, die über einen Dongle verbunden werden, wird bald hinzugefügt.
 onboarding-wifi_creds-dongle-continue = Fahre mit einem Dongle fort
 
 ## Install info
-
+install-info_udev-rules_modal_title = Hardware-udev-Zugriffsregeln nicht gefunden
+install-info_udev-rules_warning = Für den Zugriff auf die serielle Konsole und die Dongle-Verbindung sind udev-Zugriffsregeln erforderlich. Fügen Sie den folgenden Befehl in Ihr Terminal ein, um die udev-Regeln hinzuzufügen.
 install-info_udev-rules_modal_button = Schließen
+install-info_udev-rules_modal-dont-show-again_checkbox = Nicht mehr anzeigen
 
 ## Setup start
-
 onboarding-home = Willkommen zu { -app-name }
 onboarding-home-start = Los geht’s!
 
 ## Tracker connection setup
-
 onboarding-connect_tracker-title = Verbinde Tracker
+onboarding-connect_tracker-description = Geben Sie unten Ihr WLAN-Netzwerk ein und senden Sie es einmal ab. Jeder Tracker, den Sie jetzt oder später über USB anschließen, verwendet automatisch diese Zugangsdaten.
+onboarding-connect_tracker-learn_more = Mehr erfahren
 onboarding-connect_tracker-issue-serial = Ich habe Schwierigkeiten die Tracker zu verbinden!
+onboarding-connect_tracker-usb = USB-Tracker
+onboarding-connect_tracker-tracker_mac_name = WLAN-Tracker ({ $suffix })
+onboarding-connect_tracker-tracker_port_name = USB-Tracker ({ $port })
+onboarding-connect_tracker-network_profile-ignore = Ich habe meine Firewall konfiguriert und weiß, was ich tue
+onboarding-connect_tracker-waiting_first_title = Warten auf Ihren ersten Tracker
+onboarding-connect_tracker-waiting_first_desc = Schließen Sie einen über USB an, um zu beginnen.
+onboarding-connect_tracker-scan_results_title = Netzwerk auswählen und Passwort eingeben
+onboarding-connect_tracker-scan_results_desc = Geben Sie links Ihre WLAN-Zugangsdaten ein, um Ihre Tracker zu verbinden.
+onboarding-connect_tracker-all_caught_up = Alles eingerichtet. Sie können jederzeit weitere anschließen
+onboarding-connect_tracker-shake_tip = Nicht sicher, welcher Tracker welcher ist? Schütteln Sie einen Tracker, damit er in der Liste aufleuchtet.
 onboarding-connect_tracker-close = Schließen
 onboarding-connect_tracker-connection_status-serial_init = Verbindung zum seriellen Gerät wird hergestellt
+onboarding-connect_tracker-connection_status-obtaining_mac_address = MAC-Adresse des Trackers wird abgerufen
 onboarding-connect_tracker-connection_status-provisioning = Sende WLAN-Zugangsdaten
 onboarding-connect_tracker-connection_status-connecting = Sende WLAN-Zugangsdaten
 onboarding-connect_tracker-connection_status-looking_for_server = Suche nach Server
@@ -733,8 +1252,11 @@ onboarding-connect_tracker-connection_status-could_not_find_server = Server konn
 onboarding-connect_tracker-connection_status-done = Verbindung zum Server hergestellt.
 onboarding-connect_tracker-connection_status-no_serial_log = Konnte keine Logs vom Tracker abrufen
 onboarding-connect_tracker-connection_status-no_serial_device_found = Konnte keinen Tracker über USB finden
+onboarding-connect_tracker-connection_error-desc = Stellen Sie sicher, dass Ihre WLAN-SSID und Ihr Passwort korrekt eingegeben wurden und Ihr 2,4-GHz-Netzwerk aktiv ist.
+onboarding-connect_tracker-could_not_find_server-desc = Der Tracker hat sich mit dem WLAN verbunden, konnte jedoch den { -app-name }-Server in Ihrem lokalen Netzwerk nicht finden. Überprüfen Sie Ihre Firewall-Einstellungen.
 onboarding-connect_serial-error-modal-no_serial_log = Ist der Tracker eingeschaltet?
 onboarding-connect_serial-error-modal-no_serial_log-desc = Stellen Sie sicher, dass der Tracker eingeschaltet und mit Ihrem Computer verbunden ist.
+
 # $amount (Number) - Amount of trackers connected (this is a number, but you can use CLDR plural rules for your language)
 # More info on https://www.unicode.org/cldr/cldr-aux/charts/22/supplemental/language_plural_rules.html
 # English in this case only has 2 plural rules, which are "one" and "other",
@@ -742,31 +1264,58 @@ onboarding-connect_serial-error-modal-no_serial_log-desc = Stellen Sie sicher, d
 # if $amount is 0 then we say "No trackers connected"
 onboarding-connect_tracker-connected_trackers =
     { $amount ->
-        [0] Kein Tracker verbunden
-        [one] 1 Tracker verbunden
-       *[other] { $amount } Tracker verbunden
+    [0] Kein Tracker verbunden
+    [one] 1 Tracker verbunden
+    *[other] { $amount } Tracker verbunden
     }
+onboarding-connect_tracker-setting_up = Einrichtung läuft ({ $amount })
 onboarding-connect_tracker-next = Ich habe alle meine Tracker verbunden.
 
 ## Tracker assignment setup
-
 onboarding-assign_trackers-title = Tracker zuweisen
+onboarding-assign_trackers-description = Legen Sie fest, welcher Tracker wohin gehört. Klicken Sie auf eine Stelle, an der Sie einen Tracker anbringen möchten.
+onboarding-assign_trackers-reset_assignments = Alle Zuweisungen zurücksetzen
+
 # Look at translation of onboarding-connect_tracker-connected_trackers on how to use plurals
 # $assigned (Number) - Trackers that have been assigned a body part
 # $trackers (Number) - Trackers connected to the server
 onboarding-assign_trackers-assigned =
     { $trackers ->
-        [one] { $assigned } von 1 Tracker zugewiesen
-       *[other] { $assigned } von { $trackers } Tracker zugewiesen
+    [one] { $assigned } von 1 Tracker zugewiesen
+    *[other] { $assigned } von { $trackers } Tracker zugewiesen
     }
+onboarding-assign_trackers-all_assigned-title = Alle Tracker zugewiesen!
+onboarding-assign_trackers-all_assigned-description = Sie sind bereit für den nächsten Schritt
+onboarding-assign_trackers-no_trackers-title = Keine Tracker verbunden
+onboarding-assign_trackers-no_trackers-description = Verbinden Sie einen Tracker, um ihn einem Körperteil zuzuweisen
+onboarding-assign_trackers-no_trackers-connect = Tracker verbinden
+onboarding-assign_trackers-show_all = Alle Körperteile anzeigen
+onboarding-assign_trackers-show_all-short = Alle Körperteile anzeigen
+onboarding-assign_trackers-tap_modal-title = Zum Zuweisen antippen
+onboarding-assign_trackers-tap_modal-description = Tippen Sie zweimal auf den Tracker, den Sie zuweisen möchten, oder drücken Sie einmal dessen Taste. Sie können stattdessen auch einen Tracker aus der Liste ziehen.
 onboarding-assign_trackers-tap_modal-cancel = Abbruch
+onboarding-assign_trackers-mobile-idle_title =
+    { $remaining ->
+    [one] Noch 1 Tracker zuzuweisen
+    *[other] Noch { $remaining } Tracker zuzuweisen
+    }
+onboarding-assign_trackers-mobile-idle_hint = Tippen Sie auf eine Stelle am Körper oder öffnen Sie die Liste unten
+onboarding-assign_trackers-mobile-idle_hint-open = Wählen Sie einen Tracker aus und tippen Sie dann auf die entsprechende Stelle am Körper
+onboarding-assign_trackers-mobile-choose_tracker = Tracker für { $part } auswählen
+onboarding-assign_trackers-mobile-choose_tracker-hint = Oder tippen Sie ihn zweimal direkt an Ihrem Körper an
+onboarding-assign_trackers-mobile-choose_tracker-current = Aktuell: { $tracker }
+onboarding-assign_trackers-mobile-choose_spot = Position für { $tracker } auswählen
+onboarding-assign_trackers-mobile-choose_spot-hint = Tippen Sie oben auf eine Stelle am Körper
+onboarding-assign_trackers-mobile-unassign = Zuweisung für { $part } aufheben
 onboarding-assign_trackers-tab-body = Körper
 onboarding-assign_trackers-tab-fingers = Finger
 onboarding-assign_trackers-tab-toes = Zehen
 onboarding-assign_trackers-side-right = Rechts
 onboarding-assign_trackers-side-left = Links
+
 # Accessible name for the left/right pill radiogroup in the assignment panel header
 onboarding-assign_trackers-side = Körperseite
+
 # Accessible name for the mirror-view pill toggle in the assignment panel header
 onboarding-assign_trackers-mirror = Ansicht spiegeln
 onboarding-assign_trackers-finger-thumb = Daumen
@@ -780,37 +1329,99 @@ onboarding-assign_trackers-toe-index = Zweiter Zeh
 onboarding-assign_trackers-toe-middle = Dritter Zeh
 onboarding-assign_trackers-toe-ring = Vierter Zeh
 onboarding-assign_trackers-toe-little = Kleiner Zeh
+onboarding-assign_trackers-joint-distal = Distal
+onboarding-assign_trackers-joint-intermediate = Medial
+onboarding-assign_trackers-joint-proximal = Proximal
+onboarding-assign_trackers-joint-metacarpal = Metakarpal
 
 ## Tracker assignment warnings
+# Note for devs, number is used for representing boolean states per bit.
+# $unassigned (Number) - Bits are based on BodyAssignment.ASSIGNMENT_RULES order
+# $part (String) - the body part a tracker is assigned to
+# $missing (String) - the body parts it still needs, already formatted as a list
+onboarding-assign_trackers-warning = { $part } ist zugewiesen, aber { $missing } muss ebenfalls zugewiesen sein!
 
+# $parts (String) - the body parts still missing a tracker, formatted as a list
+# $count (Number) - how many of them there are
+onboarding-assign_trackers-warning-required =
+    { $count ->
+    [one] { $parts } benötigt noch einen Tracker
+    *[other] { $parts } benötigen noch Tracker
+    }
 
 ## Tracker mounting method choose
-
 onboarding-choose_mounting = Welche Kalibrierungsmethode ist zu verwenden?
+
 # Multiline text
 onboarding-choose_mounting-description = Die Montageausrichtung korrigiert die Platzierung von Trackern am Körper.
 
 ## Mounting method
+mounting_method_modal-title = Wie möchten Sie Ihre Tracker kalibrieren?
+mounting_method_modal-description = Die Ausrichtung der Befestigung korrigiert, wie die Tracker an Ihrem Körper angebracht sind. Sie können dies später in den Einstellungen ändern.
 
+# Italicized text
+mounting_method-recommended = Empfohlen
+mounting_method-select = Auswählen
+mounting_method-step = Schritt-Ausrichtung
+mounting_method-step-description = Machen Sie einen Schritt nach vorn, um Ihre Tracker zu kalibrieren.
+mounting_method-step-needs_positional_head = Erfordert ein Headset oder einen Tracker mit Positions-Tracking.
+mounting_method-pose = Posen-Ausrichtung
+mounting_method-pose-description = Halten Sie eine Skipose, um Ihre Tracker zu kalibrieren.
+mounting_method-manual = Manuelle Ausrichtung
+mounting_method-manual-description = Wählen Sie die Befestigungsausrichtung für jeden Tracker manuell aus.
 
 ## Tracker step mounting setup
-
+onboarding-step_mounting-title = Schritt-Ausrichtungskalibrierung
+onboarding-step_mounting-description = Damit Ihre Tracker funktionieren, müssen wir ihnen eine Ausrichtung zuweisen, die ihrer physischen Befestigung an Ihrem Körper entspricht.
+onboarding-step_mounting-step-title = Schritt-Ausrichtungskalibrierung
+onboarding-step_mounting-step-0 = 1. Drücken Sie die Schaltfläche „Ausrichtungskalibrierung“.
+onboarding-step_mounting-step-1 = 2. Machen Sie einen Schritt nach vorn, bleiben Sie dann stehen und halten Sie still, bis die Kalibrierung abgeschlossen ist.
 
 ## Step mounting calibration
+step_mounting-title = Schritt-Ausrichtungskalibrierung
 
+# $status (String) - StepMountingStatus enum member name
+step_mounting-instructions-WAITING_FOR_MOVEMENT = Machen Sie einen Schritt nach vorn und stehen Sie dann still.
+step_mounting-instructions-RECORDING = Bleiben Sie ruhig stehen, sobald Sie angehalten haben – die Aufzeichnung läuft noch.
+step_mounting-instructions-NEED_MORE_MOVEMENT = Geringe Konfidenz – machen Sie einen weiteren Schritt oder treten Sie zurück zu Ihrem Ausgangspunkt und stehen Sie dann still.
+step_mounting-instructions-PROCESSING = Bitte warten, Ihr Ausrichtungs-Offset wird berechnet…
+step_mounting-status-WAITING_FOR_MOVEMENT = Warte auf Bewegung…
+step_mounting-status-RECORDING = Schritt wird aufgezeichnet…
+step_mounting-status-NEED_MORE_MOVEMENT = Machen Sie einen weiteren Schritt oder treten Sie zurück…
+step_mounting-status-PROCESSING = Wird verarbeitet…
+step_mounting-status-DONE = Fertig!
+step_mounting-status-ERROR_NO_DATA = Es konnte keine Bewegung erkannt werden. Versuchen Sie es erneut.
+step_mounting-status-ERROR_THRESHOLD_EXCEEDED = Die Tracker-Beschleunigung war ungültig. Versuchen Sie es erneut.
+step_mounting-status-ERROR_TIMEOUT = Zeitüberschreitung beim Warten auf eine Bewegung. Versuchen Sie es erneut.
 step_mounting-cancel = Abbruch
 step_mounting-close = Schließen
+step_mounting-next = Nächster Schritt
+step_mounting-retry = Erneut versuchen
+settings-general-step_mounting_algorithm = Algorithmus für Schritt-Ausrichtung
+settings-general-step_mounting_algorithm-description = Wählen Sie, wie die Schritt-Ausrichtung die Blickrichtung des Trackers aus Ihrem Schritt schätzt.
+settings-general-step_mounting_algorithm-enhanced = Verbessert (Geschwindigkeit + Adaptiv)
+settings-general-step_mounting_algorithm-enhanced-description = Verwendet einen 600-ms-Vorlaufpuffer und eine Ausrichtung im Geschwindigkeitsbereich und fordert bei geringer Konfidenz zu einem weiteren Schritt oder Zurücktreten auf.
+settings-general-step_mounting_algorithm-classic = Klassisch
+settings-general-step_mounting_algorithm-classic-description = Entspricht SlimeVR: integriert die Beschleunigung doppelt über ein Zeitfenster von mindestens 3 s und vergleicht die Endpunktverschiebung.
+settings-general-fk_settings-constraint_mode = Profil für Gelenkbeschränkungen
+settings-general-fk_settings-constraint_mode-description = Wählen Sie für einen A/B-Vergleich zwischen entkoppelten anatomischen Grenzen und den SlimeVR-Beschränkungskegeln.
+settings-general-fk_settings-constraint_mode-anatomical = Verbessert (Anatomisch)
+settings-general-fk_settings-constraint_mode-anatomical-description = Entkoppelt die Knöcheldrehung (±25°) von Inversion/Eversion, koppelt die Kniedrehung an die Beugung, trennt das seitliche Einknicken des Ellbogens von der Unterarmrotation und begrenzt die Füße nach der IK erneut.
+settings-general-fk_settings-constraint_mode-classic = Klassisch
+settings-general-fk_settings-constraint_mode-classic-description = Entspricht den SlimeVR-Beschränkungskegeln (55°-Knöchelkegel, 65°-Kniekegel, keine erneute Knöchelbeschränkung nach der IK).
 
 ## Tracker manual mounting setup
-
 onboarding-manual_mounting = Manuelle Definition der Befestigungsposition
 onboarding-manual_mounting-description = Klicken Sie auf jeden Tracker und wählen Sie aus, in welche Richtung diese montiert sind
 onboarding-manual_mounting-next = Nächster Schritt
+onboarding-manual_mounting-automatic-title = Automatisch ausgerichtet
+onboarding-manual_mounting-automatic-description = Diese wurden durch eine Ausrichtungskalibrierung festgelegt. Wählen Sie einen aus, um die Richtung manuell einzustellen.
+onboarding-manual_mounting-assign_link-title = Fehlt ein Tracker?
+onboarding-manual_mounting-assign_link-description = Hier werden nur Tracker angezeigt, die einem Körperteil zugewiesen sind
 
 ## Tracker automatic mounting setup
-
 onboarding-automatic_mounting-title = Kalibrierung der Tracker-Befestigung/Rotation
-onboarding-automatic_mounting-description = Damit die SlimeVR-Tracker korrekt funktionieren, müssen wir ihnen eine Drehung zuweisen, welche der Drehung entspricht wie diese befestigt sind.
+onboarding-automatic_mounting-description = Damit Ihre Tracker korrekt funktionieren, müssen wir ihnen eine Ausrichtung zuweisen, die ihrer physischen Befestigung entspricht.
 onboarding-automatic_mounting-manual_mounting = Drehung manuell einstellen
 onboarding-automatic_mounting-next = Nächster Schritt
 onboarding-automatic_mounting-prev_step = Vorheriger Schritt
@@ -818,40 +1429,56 @@ onboarding-automatic_mounting-done-title = Tracker Rotation kalibriert.
 onboarding-automatic_mounting-done-description = Ihre Rotations-Kalibrierung ist abgeschlossen!
 onboarding-automatic_mounting-done-restart = Zurück zum Start
 onboarding-automatic_mounting-mounting_reset-title = Befestigungs-Reset
+onboarding-automatic_mounting-mounting_reset-step-0 = 1. Gehen Sie in eine „Skipose“ mit gebeugten Beinen und leicht nach vorn geneigtem Oberkörper{ $feet ->
+    [tiptoe] , wobei Sie auf den Zehenspitzen stehen bleiben
+    *[flat] { "" }
+    }. { $arms ->
+    [forward] Strecken Sie Ihre Arme gerade nach vorn aus.
+    [tpose_up] Strecken Sie Ihre Arme im 90-Grad-Winkel seitlich aus.
+    [tpose_down] Lassen Sie Ihre Arme seitlich herunterhängen.
+    *[back] Halten Sie Ihre Arme angewinkelt.
+    }
 onboarding-automatic_mounting-mounting_reset-step-1 = 2. Drücken Sie die Schaltfläche "Befestigungs-Reset" und warten Sie 3 Sekunden, bevor die Drehungen der Tracker gesetzt werden.
+onboarding-automatic_mounting-mounting_reset-feet-step-0 = 1. Stellen Sie sich mit beiden Füßen nach vorn zeigend auf die Zehenspitzen. Alternativ können Sie dies auch auf einem Stuhl sitzend ausführen.
+onboarding-automatic_mounting-mounting_reset-feet-step-1 = 2. Drücken Sie die Schaltfläche „Fußkalibrierung“ und warten Sie 3 Sekunden, bis die Ausrichtung der Tracker zurückgesetzt wird.
 onboarding-automatic_mounting-preparation-title = Vorbereitung
 onboarding-automatic_mounting-preparation-v2-step-0 = 1. Drücke den Knopf "Kompletter Reset".
 onboarding-automatic_mounting-preparation-v2-step-1 = 2. Stehe aufrecht mit den Armen an den Seiten. Schaue unbedingt nach vorne.
 onboarding-automatic_mounting-preparation-v2-step-2 = 3. Halte die Position, bis 3 Sekunden abgelaufen sind.
+onboarding-automatic_mounting-preparation-v2-done = Anscheinend haben Sie vor Kurzem bereits ein vollständiges Zurücksetzen durchgeführt!
+onboarding-automatic_mounting-preparation-example-front = Stehen Sie aufrecht, die Beine parallel, die Arme an den Seiten, mit Blick nach vorn.
+onboarding-automatic_mounting-preparation-example-side = Bleiben Sie von der Seite gesehen gerade und lehnen Sie sich nicht vor oder zurück.
+onboarding-automatic_mounting-preparation-example-wrong = Spreizen Sie weder Beine noch Arme.
 onboarding-automatic_mounting-return-home = Fertig
 
 ## Tracker manual proportions setup
-
+onboarding-manual_proportions-back-scaled = Zurück zu den skalierten Proportionen
 onboarding-manual_proportions-fine_tuning_button = Automatische Feinabstimmung der Proportionen
 onboarding-manual_proportions-fine_tuning_button-disabled-tooltip = Bitte schließen Sie ein VR-Headset an, um die automatische Feinabstimmung zu nutzen
 onboarding-manual_proportions-export = Proportionen exportieren
 onboarding-manual_proportions-import = Proportionen importieren
+onboarding-manual_proportions-normal_increment = Normale Schrittweite
+onboarding-manual_proportions-precise_increment = Feine Schrittweite
 onboarding-manual_proportions-grouped_proportions = Gruppierte Proportionen
 onboarding-manual_proportions-all_proportions = Alle Proportionen
 onboarding-manual_proportions-estimated_height = Geschätzte Benutzergröße
 
 ## Tracker automatic proportions setup
-
 onboarding-automatic_proportions-back = Gehen Sie zurück zum Reset-Tutorial
 onboarding-automatic_proportions-title = Messen Sie Ihre Proportionen
-onboarding-automatic_proportions-description = Damit die SlimeVR-Tracker funktionieren, müssen wir Ihre Proportionen kennen. Diese kurze Kalibrierung wird sie für Sie messen.
+onboarding-automatic_proportions-description = Damit Ihre Tracker funktionieren, müssen wir Ihre Knochenlängen kennen. Diese kurze Kalibrierung misst sie für Sie.
 onboarding-automatic_proportions-prev_step = Vorheriger Schritt
 onboarding-automatic_proportions-put_trackers_on-title = Legen Sie Ihre Tracker an
 onboarding-automatic_proportions-put_trackers_on-description = Um Ihre Proportionen zu kalibrieren, werden wir die Tracker verwenden, die Sie gerade zugewiesen haben. Legen Sie alle Ihre Tracker an. Sie können rechts in der Abbildung sehen, welche welche sind.
 onboarding-automatic_proportions-put_trackers_on-next = Ich habe alle meine Tracker angelegt
 onboarding-automatic_proportions-requirements-title = Anforderungen
+
 # Each line of text is a different list item
-onboarding-automatic_proportions-requirements-descriptionv2 =
-    Sie haben genug Tracken, um Ihre Füße zu tracken (in der Regel 5 Tracker).
-    Sie haben Ihre Tracker an und Ihr Headset auf.
-    Ihre Tracker und Ihr Headset ist mit dem SlimeVR-Server verbunden und funktionieren ordnunsgemäß (z.B. kein Stottern, kein Trennen der Verbindung, usw.).
-    Ihr Headset sendet Positionsdaten an den SlimeVR-Server (das bedeutet allgemein, dass SteamVR läuft und über den SlimeVR-SteamVR Treiber mit SteamVR verbunden ist).
-    Ihr Tracking funktioniert und stellt Ihre Bewegungen akkurat dar (z.B.: Sie haben einen Reset durchgeführt und Ihre Tracker bewegen sich beim Treten, Bücken, Sitzen, usw. richtig).
+onboarding-automatic_proportions-requirements-descriptionv2 = Sie haben mindestens genug Tracker, um Ihre Füße zu erfassen (in der Regel 5 Tracker).
+    Sie haben Ihre Tracker angelegt und Ihr Headset aufgesetzt.
+    Ihre Tracker und Ihr Headset sind mit dem { -app-name }-Server verbunden und funktionieren ordnungsgemäß (z. B. kein Ruckeln, keine Verbindungsabbrüche usw.).
+    Ihr Headset sendet Positionsdaten an den { -app-name }-Server (das bedeutet in der Regel, dass SteamVR läuft und über den SteamVR-Treiber von SlimeVR mit { -app-name } verbunden ist).
+    Ihr Tracking funktioniert und stellt Ihre Bewegungen akkurat dar (z. B. haben Sie ein vollständiges Zurücksetzen durchgeführt und die Tracker bewegen sich beim Treten, Bücken, Sitzen usw. in die richtige Richtung).
 onboarding-automatic_proportions-requirements-next = Ich habe die Anforderungen gelesen
 onboarding-automatic_proportions-start_recording-title = Bereiten Sie sich auf ein paar Bewegungen vor
 onboarding-automatic_proportions-start_recording-description = Wir werden nun einige bestimmte Posen und Bewegungen aufnehmen. Diese werden im nächsten Schritt angezeigt. Sei bereit damit zu beginnen, wenn du auf den Knopf drückst!
@@ -859,20 +1486,21 @@ onboarding-automatic_proportions-start_recording-next = Aufnahme starten
 onboarding-automatic_proportions-recording-title = Aufnahme
 onboarding-automatic_proportions-recording-description-p0 = Aufnahme läuft...
 onboarding-automatic_proportions-recording-description-p1 = Machen Sie die unten beschriebenen Bewegungen:
+
 # Each line of text is a different list item
-onboarding-automatic_proportions-recording-steps =
-    Stehen Sie aufrecht und drehen Sie den Kopf im Kreis.
+onboarding-automatic_proportions-recording-steps = Stehen Sie aufrecht und drehen Sie den Kopf im Kreis.
     Beugen Sie den Rücken nach vorne und gehen Sie in die Hocke. Schauen Sie in der Hocke erst nach links, dann nach rechts.
     Drehen Sie Ihren Oberkörper nach links (gegen den Uhrzeigersinn), dann strecken Sie sich nach unten zum Boden.
     Drehen Sie Ihren Oberkörper nach rechts (im Uhrzeigersinn) und strecken Sie ihn dann nach unten zum Boden.
     Rollen Sie Ihre Hüften in einer kreisförmigen Bewegung, als ob Sie einen Hula-Hoop-Reifen benutzen würden.
     Wenn die Aufnahme noch nicht zu Ende ist, können Sie diese Schritte wiederholen, bis sie zu Ende ist.
 onboarding-automatic_proportions-recording-processing = Aufnahme wird verarbeitet...
+
 # $time (Number) - Seconds left for the automatic calibration recording to finish (max 20)
 onboarding-automatic_proportions-recording-timer =
     { $time ->
-        [one] 1 Sekunde verbleibend
-       *[other] { $time } Sekunden verbleibend
+    [one] 1 Sekunde verbleibend
+    *[other] { $time } Sekunden verbleibend
     }
 onboarding-automatic_proportions-verify_results-title = Ergebnisse überprüfen
 onboarding-automatic_proportions-verify_results-description = Sehen die untenstehenden Ergebnisse korrekt aus?
@@ -882,23 +1510,24 @@ onboarding-automatic_proportions-verify_results-redo = Aufnahme wiederholen
 onboarding-automatic_proportions-verify_results-confirm = Ergebnisse sind korrekt
 onboarding-automatic_proportions-done-title = Körper gemessen und gespeichert.
 onboarding-automatic_proportions-done-description = Ihre Körperproportionen-Kalibrierung ist abgeschlossen!
-onboarding-automatic_proportions-error_modal-v2 =
-    <b>Warnung:</b> Bei der Schätzung der Proportionen ist ein Fehler aufgetreten!
+onboarding-automatic_proportions-error_modal-v2 = <b>Warnung:</b> Bei der Schätzung der Proportionen ist ein Fehler aufgetreten!
     Dies ist wahrscheinlich ein Problem mit der Tracker-Ausrichtung. Vergewissern Sie sich, dass Ihre Tracker ordnungsgemäß funktioniert, bevor Sie es erneut versuchen.
     Bitte <docs>überprüfen Sie die Dokumentation</docs> oder treten Sie unserem <discord>Discord</discord> bei, um Hilfe zu erhalten ^_^
 onboarding-automatic_proportions-error_modal-confirm = Verstanden!
-onboarding-automatic_proportions-smol_warning =
-    Ihre konfigurierte Höhe von { $height } ist kleiner als die minimale akzeptierte Höhe von { $minHeight }.
+onboarding-automatic_proportions-smol_warning = Ihre konfigurierte Höhe von { $height } ist kleiner als die minimale akzeptierte Höhe von { $minHeight }.
     <b>Bitte wiederholen Sie die Messungen und stellen Sie sicher, dass sie korrekt sind.</b>
 onboarding-automatic_proportions-smol_warning-cancel = Zurück
 
 ## User height calibration
-
 onboarding-user_height-title = Wie groß bist du?
+onboarding-user_height-need_head_tracker = Für die Kalibrierung werden ein Headset und Controller mit Positions-Tracking benötigt.
 onboarding-user_height-calculate = Berechne meine Körpergröße automatisch
+onboarding-user_height-error_bounds = Eingabe zu hoch oder zu niedrig
+onboarding-user_height-error_format = Falsches Eingabeformat
 onboarding-user_height-next_step = Fortfahren und speichern
 onboarding-user_height-manual-proportions = Manuelle Körperproportionen
 onboarding-user_height-calibration-title = Kalibrierungsfortschritt
+onboarding-user_height-calibration-RECORDING_FLOOR = Berühren Sie den Boden mit der Spitze Ihres Controllers
 onboarding-user_height-calibration-WAITING_FOR_RISE = Steh wieder auf
 onboarding-user_height-calibration-WAITING_FOR_FW_LOOK = Steh wieder auf und schau nach vorne
 onboarding-user_height-calibration-WAITING_FOR_FW_LOOK-ok = Achte darauf, dass dein Kopf waagerecht ist
@@ -909,36 +1538,57 @@ onboarding-user_height-calibration-RECORDING_HEIGHT = Steh wieder auf und steh s
 onboarding-user_height-calibration-DONE = Erfolg!
 onboarding-user_height-calibration-ERROR_TIMEOUT = Die Kalibrierung ist abgelaufen, versuche es nochmal.
 onboarding-user_height-calibration-ERROR_TOO_HIGH = Die erkannte Benutzerhöhe ist zu hoch, versuche es erneut.
+onboarding-user_height-calibration-ERROR_TOO_SMALL = Die erkannte Körpergröße ist zu gering. Achten Sie darauf, am Ende der Kalibrierung gerade zu stehen und nach vorn zu blicken.
 onboarding-user_height-calibration-error = Kalibrierung fehlgeschlagen
-onboarding-user_height-reset-warning =
-    <b>Achtung:</b> Die Proportionen werden zurückgesetzt und auf Basis deiner Körpergröße neu berechnet.
+onboarding-user_height-manual-tip = Probieren Sie beim Anpassen Ihrer Körpergröße verschiedene Posen aus und prüfen Sie, wie gut das Skelett zu Ihrem Körper passt.
+onboarding-user_height-reset-warning = <b>Achtung:</b> Die Proportionen werden zurückgesetzt und auf Basis deiner Körpergröße neu berechnet.
     Bist du dir sicher?
 
 ## Home
-
 home-settings = Startseiten-Einstellungen
 home-settings-close = Schließen
+home-connection_group-wifi = WLAN-Tracker
+home-connection_group-driver = VR-Geräte
+home-connection_group-vmc = VMC-Tracker
+home-connection_group-vrc = VRChat-OSC-Tracker
+home-new_trackers-count =
+    { $count ->
+    [one] { $count } neuer Tracker
+    *[other] { $count } neue Tracker
+    }
+home-new_trackers-pill = { $count } neu
+home-new_trackers-add = Hinzufügen
+home-new_trackers-add_all = Alle hinzufügen
+home-new_trackers-adding = Verbinden…
+home-new_trackers-ignore = Bis zum Neustart von { -app-name } ignorieren
+home-new_trackers-official_board = SlimeVR-Tracker
+home-no_trackers-title = Keine Tracker verbunden
+home-no_trackers-description = Verbinden Sie einen Tracker oder schalten Sie Ihre vorhandenen Tracker ein, um zu beginnen
 home-no_trackers-connect = Verbinde Tracker
+home-no_trackers-guide = Einrichtungsanleitung ansehen
+
+# Accessible names and tooltips for the icon-only buttons in a connection group's toolbox
+tracker-connection-metrics = Live-Telemetrie
+tracker-connection-dongle_settings = Dongle-Einstellungen
+tracker-connection-collapse = Gruppe einklappen
+tracker-connection-expand = Gruppe ausklappen
 
 ## Trackers Still On notification
-
 trackers_still_on-modal-title = Es sind noch Tracker eingeschaltet
-trackers_still_on-modal-description =
-    Ein oder mehrere Tracker sind noch eingeschaltet.
+trackers_still_on-modal-description = Ein oder mehrere Tracker sind noch eingeschaltet.
     Möchten Sie { -app-name } trotzdem beenden?
 trackers_still_on-modal-confirm = { -app-name } beenden
 trackers_still_on-modal-cancel = Bitte warten...
 
 ## Firmware tool globals
-
 firmware_tool-next_step = Nächster Schritt
 firmware_tool-previous_step = Vorheriger Schritt
 firmware_tool-ok = Sieht gut aus
 firmware_tool-retry = Erneut versuchen
+firmware_tool-select_all = Alle Tracker auswählen
 firmware_tool-loading = Lade...
 
 ## Firmware tool Steps
-
 firmware_tool = DIY Firmware-Tool
 firmware_tool-description = Erlaubt ihnen das Konfigurieren und Flashen von DIY Trackern
 firmware_tool-not_available = Das Firmware Tool ist im Moment nicht verfügbar. Versuche sie später erneut!
@@ -950,13 +1600,18 @@ firmware_tool-select_source-board_type = Boardtyp
 firmware_tool-select_source-firmware = Firmware-Quelle
 firmware_tool-select_source-version = Firmware-Version
 firmware_tool-select_source-official = SlimeVR
+firmware_tool-select_source-dev = Dev
 firmware_tool-select_source-latest = Aktuelleste
+firmware_tool-select_source-prerelease = Vorabversion
 firmware_tool-select_source-not_selected = Keine Quelle ausgewählt
 firmware_tool-select_source-no_boards = Keine verfügbaren Boards für diese Quelle
 firmware_tool-select_source-no_versions = Keine verfügbaren Versionen für diese Quelle
 firmware_tool-board_defaults = Konfigurieren Sie Ihr Board
 firmware_tool-board_defaults-description = Stelle die Pins oder Einstellungen relativ zu deiner Hardware ein
 firmware_tool-board_defaults-add = Hinzufügen
+
+# Accessible name for the trash icon that removes a component
+firmware_tool-board_defaults-remove = Entfernen
 firmware_tool-board_defaults-reset = Auf Standard zurücksetzen
 firmware_tool-board_defaults-error-required = Erforderliches Feld
 firmware_tool-board_defaults-error-format = Ungültiges Format
@@ -966,8 +1621,7 @@ firmware_tool-flash_method_step-description = Bitte wählen Sie die Flash-Method
 firmware_tool-flash_method_step-ota-v2 =
     .label = WLAN
     .description = Verwenden Sie die Over-the-Air-Methode. Ihr Tracker wird seine Firmware über WLAN aktualisieren. Funktioniert nur bei Trackern, die bereits eingerichtet wurden.
-firmware_tool-flash_method_step-ota-info =
-    Wir nutzen Ihre WLAN-Zugangsdaten, um den Tracker zu flashen und zu bestätigen, dass alles korrekt funktioniert hat.
+firmware_tool-flash_method_step-ota-info = Wir nutzen Ihre WLAN-Zugangsdaten, um den Tracker zu flashen und zu bestätigen, dass alles korrekt funktioniert hat.
     <b>Wir speichern Ihre WLAN-Zugangsdaten nicht!</b>
 firmware_tool-flash_method_step-serial-v2 =
     .label = USB
@@ -975,8 +1629,10 @@ firmware_tool-flash_method_step-serial-v2 =
 firmware_tool-flashbtn_step = Drücken Sie den Boot-Button
 firmware_tool-flashbtn_step-description = Bevor Sie mit dem nächsten Schritt fortfahren, gibt es ein paar Dinge, die Sie erledigen müssen.
 firmware_tool-flashbtn_step-board_SLIMEVR = Schalten Sie den Tracker aus, entfernen Sie das Gehäuse (falls vorhanden), verbinden Sie ein USB-Kabel mit diesem Computer und führen Sie dann einen der folgenden Schritte entsprechend Ihrer SlimeVR-Board-Revision aus:
-firmware_tool-flashbtn_step-board_OTHER =
-    Bevor Sie den Tracker flashen, müssen Sie ihn wahrscheinlich in den Bootloader-Modus versetzen.
+firmware_tool-flashbtn_step-board_SLIMEVR-r11-v2 = Schalten Sie den Tracker ein, während Sie das zweite rechteckige FLASH-Pad vom Rand auf der Oberseite der Platine mit der Metallabschirmung des Mikrocontrollers kurzschließen. Die Tracker-LED sollte kurz blinken.
+firmware_tool-flashbtn_step-board_SLIMEVR-r12-v2 = Schalten Sie den Tracker ein, während Sie das runde FLASH-Pad auf der Oberseite der Platine mit der Metallabschirmung des Mikrocontrollers kurzschließen. Die Tracker-LED sollte kurz blinken.
+firmware_tool-flashbtn_step-board_SLIMEVR-r14-v2 = Schalten Sie den Tracker ein, während Sie den FLASH-Taster auf der Oberseite der Platine gedrückt halten. Die Tracker-LED sollte kurz blinken.
+firmware_tool-flashbtn_step-board_OTHER = Bevor Sie den Tracker flashen, müssen Sie ihn wahrscheinlich in den Bootloader-Modus versetzen.
     In den meisten Fällen bedeutet das, dass Sie die Boot-Taste auf dem Board drücken müssen, bevor der Flash-Vorgang beginnt.
     Wenn der Flash-Vorgang zu Beginn aufgrund eines Timeouts fehlschlägt, bedeutet das wahrscheinlich, dass der Tracker nicht im Bootloader-Modus war.
     Bitte beziehen Sie sich auf die Flash-Anweisungen Ihres Boards, um zu erfahren, wie Sie den Bootloader-Modus aktivieren.
@@ -987,7 +1643,9 @@ firmware_tool-flash_method_serial-title = Über USB flashen
 firmware_tool-flash_method_serial-wifi = WLAN-Zugangsdaten:
 firmware_tool-flash_method_serial-devices-label = Erkannte serielle Geräte:
 firmware_tool-flash_method_serial-devices-placeholder = Wählen Sie ein serielles Gerät aus
+firmware_tool-flash_method_serial-unknown_device = { $name } (nicht erkannt)
 firmware_tool-flash_method_serial-no_devices = Es wurden keine kompatiblen seriellen Geräte erkannt. Stellen Sie sicher, dass der Tracker angeschlossen ist.
+firmware_tool-build_step = Wird erstellt
 firmware_tool-build_step-description = Die Firmware wird erstellt, bitte warten.
 firmware_tool-flashing_step = Flashen
 firmware_tool-flashing_step-description = Ihre Tracker werden geflasht, bitte folgen Sie den Anweisungen auf dem Bildschirm.
@@ -996,7 +1654,7 @@ firmware_tool-flashing_step-flash_more = Weitere Tracker flashen
 firmware_tool-flashing_step-exit = Schließen
 
 ## firmware tool build status
-
+firmware_tool-build-QUEUED = Wartet auf Erstellung…
 firmware_tool-build-CREATING_BUILD_FOLDER = Erstelle den Build-Ordner
 firmware_tool-build-DOWNLOADING_SOURCE = Lade den Quellcode herunter
 firmware_tool-build-EXTRACTING_SOURCE = Entpacken des Quellcode
@@ -1006,23 +1664,24 @@ firmware_tool-build-DONE = Erstellen abgeschlossen
 firmware_tool-build-ERROR = Die Firmware konnte nicht erstellt werden
 
 ## Firmware update status
-
 firmware_update-status-DOWNLOADING = Lade die Firmware herunter
 firmware_update-status-NEED_MANUAL_REBOOT-v2 = Bitte schalten Sie Ihren Tracker aus und wieder ein.
+firmware_update-status-AUTHENTICATING = Authentifizierung mit der MCU läuft
 firmware_update-status-UPLOADING = Lade die Firmware hoch
+firmware_update-status-SYNCING_WITH_MCU = Synchronisierung mit der MCU läuft
 firmware_update-status-REBOOTING = Wende das Update an
 firmware_update-status-PROVISIONING = WLAN-Zugangsdaten werden gesendet
 firmware_update-status-DONE = Update abgeschlossen!
 firmware_update-status-ERROR_DEVICE_NOT_FOUND = Gerät konnte nicht gefunden werden
 firmware_update-status-ERROR_TIMEOUT = Während des Updates ist eine Zeitüberschreitung aufgetreten
 firmware_update-status-ERROR_DOWNLOAD_FAILED = Die Firmware konnte nicht heruntergeladen werden
+firmware_update-status-ERROR_AUTHENTICATION_FAILED = Authentifizierung mit der MCU fehlgeschlagen
 firmware_update-status-ERROR_UPLOAD_FAILED = Die Firmware konnte nicht hochgeladen werden
 firmware_update-status-ERROR_PROVISIONING_FAILED = Die WLAN-Zugangsdaten konnten nicht festgelegt werden
 firmware_update-status-ERROR_UNSUPPORTED_METHOD = Die Update-Methode wird nicht unterstützt
 firmware_update-status-ERROR_UNKNOWN = Unbekannter Fehler
 
 ## Dedicated Firmware Update Page
-
 firmware_update-title = Firmware-Update
 firmware_update-devices = Verfügbare Geräte
 firmware_update-devices-description = Bitte wählen Sie die Tracker aus, die Sie auf die neueste Version der SlimeVR-Firmware aktualisieren möchten
@@ -1034,18 +1693,16 @@ firmware_update-update = Aktualisiere ausgewählte Tracker
 firmware_update-exit = Schließen
 
 ## Tray Menu
-
 tray_menu-show = Anzeigen
 tray_menu-hide = Ausblenden
 tray_menu-quit = Beenden
 
 ## First exit modal
-
 tray_or_exit_modal-title = Was soll der Schließen-Knopf tun?
+
 # Multiline text
-tray_or_exit_modal-description =
-    Hier können Sie auswählen, ob sich der Server beim Schließen beenden oder in den Infobereich minimiert werden soll.
-    
+tray_or_exit_modal-description = Hier können Sie auswählen, ob sich der Server beim Schließen beenden oder in den Infobereich minimiert werden soll.
+
     Sie können dies später in den Einstellungen der Bedienoberfläche ändern!
 tray_or_exit_modal-radio-exit = Beenden
 tray_or_exit_modal-radio-tray = In den Infobereich minimieren
@@ -1079,61 +1736,105 @@ vrc_config-calibration_visuals = Display-Kalibrierungsvisualisierungen
 vrc_config-user_height = Echte Benutzergröße
 vrc_config-tracker_model-UNKNOWN = Unbekannt
 vrc_config-tracker_model-AXIS = Achse
+vrc_config-tracker_model-BOX = Box
 vrc_config-tracker_model-SPHERE = Sphäre
+vrc_config-tracker_model-SYSTEM = System
 vrc_config-avatar_measurement_type-UNKNOWN = Unbekannt
 vrc_config-avatar_measurement_type-HEIGHT = Höhe
 vrc_config-avatar_measurement_type-ARM_SPAN = Armspannweite
 
 ## Error collection consent modal
-
 error_collection_modal-title = Können wir Fehler sammeln?
+error_collection_modal-subtitle = Das Teilen von Fehlerberichten hilft uns, Fehler schneller zu finden und zu beheben.
+error_collection_modal-change_later = Sie können diese Einstellung später in den Einstellungen im Bereich „Verhalten“ ändern.
 error_collection_modal-confirm = Ich stimme zu
 error_collection_modal-cancel = Ich will nicht
 
 ## Crash screen
-
+crash_screen-title = Etwas ist schiefgelaufen
+crash_screen-description = Die Benutzeroberfläche ist abgestürzt. Ein Neuladen behebt dies normalerweise. Wenn Sie dieses Problem melden, geben Sie bitte die untenstehende Fehler-ID an.
+crash_screen-event_id = Fehler-ID: { $id }
+crash_screen-copy = Fehler-ID kopieren
+crash_screen-reload = Neu laden
 
 ## Tracking checklist section
-
 tracking_checklist = Tracking-Checkliste
 tracking_checklist-settings = Einstellungen der Tracking-Checkliste
 tracking_checklist-settings-close = Schließen
+
+# Accessible name and tooltip for the icon-only button that collapses/expands the checklist panel
+tracking_checklist-collapse = Checkliste einklappen
+tracking_checklist-expand = Checkliste ausklappen
 tracking_checklist-status-incomplete = Du bist nicht darauf vorbereitet, { -app-name } zu benutzen!
 tracking_checklist-status-partial =
     { $count ->
-        [one] Sie haben 1 Warnung!
-       *[other] Sie haben { $count } Warnungen!
+    [one] Sie haben 1 Warnung!
+    *[other] Sie haben { $count } Warnungen!
     }
 tracking_checklist-status-complete = Du bist bereit, { -app-name } zu nutzen!
+tracking_checklist-MOUNTING_METHOD = Methode zur Ausrichtungskalibrierung wählen
+tracking_checklist-MOUNTING_METHOD-desc = Wählen Sie, wie Ihre Tracker auf ihre Befestigung an Ihrem Körper kalibriert werden.
+tracking_checklist-MOUNTING_METHOD-settings_desc = Wird angezeigt, wenn Sie noch keine Methode zur Ausrichtungskalibrierung gewählt haben.
 tracking_checklist-MOUNTING_CALIBRATION = Tracker-Ausrichtung durchführen
+tracking_checklist-MOUNTING_CALIBRATION-settings_desc = Wird angezeigt, wenn Ihre Tracker eine Ausrichtungskalibrierung benötigen.
 tracking_checklist-FEET_MOUNTING_CALIBRATION = Führe eine Fußmontage-Kalibrierung durch
+tracking_checklist-FEET_MOUNTING_CALIBRATION-settings_desc = Wird angezeigt, wenn Ihre Fuß-Tracker eine Ausrichtungskalibrierung benötigen.
 tracking_checklist-FULL_RESET = Führe einen vollständigen Reset durch
 tracking_checklist-FULL_RESET-desc = Manche Tracker benötigen eine erneute Kalibrierung.
+tracking_checklist-FULL_RESET-settings_desc = Wird angezeigt, wenn einige Ihrer Tracker ein vollständiges Zurücksetzen benötigen.
+tracking_checklist-STEAMVR_DISCONNECTED = Mit SteamVR verbinden
+tracking_checklist-STEAMVR_DISCONNECTED-desc = SteamVR läuft nicht, oder Sie haben Ihr Headset noch nicht mit SteamVR verbunden.
+tracking_checklist-STEAMVR_DISCONNECTED-settings_desc = Wird angezeigt, wenn SteamVR nicht läuft oder der SlimeVR-Treiber nicht geladen wird.
+tracking_checklist-STEAMVR_DISCONNECTED-driver_blocked-desc = Der Treiber wurde aufgrund eines früheren SteamVR-Absturzes von SteamVR blockiert.
+tracking_checklist-STEAMVR_DISCONNECTED-driver_disabled-desc = Der Treiber ist in den SteamVR-Einstellungen deaktiviert.
+tracking_checklist-STEAMVR_DISCONNECTED-driver_not_installed-desc = Der Treiber ist nicht installiert.
 tracking_checklist-STEAMVR_DISCONNECTED-open = SteamVR starten
+tracking_checklist-STEAMVR_DISCONNECTED-enable = Treiber aktivieren
+tracking_checklist-STEAMVR_HANDS_ENABLED = Hand-Tracker aktiviert
+tracking_checklist-STEAMVR_HANDS_ENABLED-desc = Sie haben die virtuellen SteamVR-Hand-Tracker aktiviert. Dies führt dazu, dass Tasteneingaben in SteamVR und in Spielen nicht funktionieren.
+tracking_checklist-STEAMVR_HANDS_ENABLED-settings_desc = Wird angezeigt, wenn Ihre Hände so an SteamVR/Monado weitergeleitet werden, dass sie die Eingaben Ihrer echten Controller ersetzen.
+tracking_checklist-STEAMVR_HANDS_ENABLED-go = Deaktivieren
+tracking_checklist-STANDABLE_INSTALLED = Standable ist installiert
+tracking_checklist-STANDABLE_INSTALLED-desc = Standable verursacht bei gemeinsamer Verwendung mit { -app-name } häufig Tracking-Probleme. Um Probleme zu vermeiden, sollte Standable vollständig über Steam deinstalliert werden.
+    Sie müssen SteamVR schließen, bevor Sie Standable in Steam deinstallieren.
+tracking_checklist-STANDABLE_INSTALLED-settings_desc = Wird angezeigt, wenn Standable installiert ist, da dies häufig zu Tracking-Problemen mit { -app-name } führt.
 tracking_checklist-TRACKERS_REST_CALIBRATION = Kalibriere deine Tracker
 tracking_checklist-TRACKERS_REST_CALIBRATION-desc = Sie haben keine Tracker-Kalibrierung durchgeführt. Bitte lassen Sie Ihre Tracker (gelb markiert) für einige Sekunden auf einer stabilen Oberfläche ruhen.
+tracking_checklist-TRACKERS_REST_CALIBRATION-settings_desc = Wird angezeigt, wenn Ihre Tracker zur Kalibrierung noch auf einer stabilen Oberfläche ruhen müssen.
 tracking_checklist-TRACKER_ERROR = Tracker mit Fehlern
 tracking_checklist-TRACKER_ERROR-desc = Einige deiner Tracker haben einen Fehler. Bitte starte die gelb markierten Tracker neu.
+tracking_checklist-TRACKER_ERROR-settings_desc = Wird angezeigt, wenn ein Tracker einen Fehler meldet und neu gestartet werden muss.
 tracking_checklist-VRCHAT_SETTINGS = VRChat-Einstellungen konfigurieren
 tracking_checklist-VRCHAT_SETTINGS-desc = Du hast die VRChat-Einstellungen falsch konfiguriert! Das kann sich negativ auf dein Tracking auswirken.
+tracking_checklist-VRCHAT_SETTINGS-settings_desc = Wird angezeigt, wenn Ihre VRChat-Einstellungen Ihr Tracking beeinträchtigen könnten.
 tracking_checklist-VRCHAT_SETTINGS-open = Gehen sie zu den VRChat-Warnungen
+tracking_checklist-UNASSIGNED_HMD = VR-Headset nicht dem Kopf zugewiesen
+tracking_checklist-UNASSIGNED_HMD-desc = Das VR-Headset sollte als Kopf-Tracker zugewiesen sein.
+tracking_checklist-UNASSIGNED_HMD-settings_desc = Wird angezeigt, wenn Ihr VR-Headset nicht dem Kopf zugewiesen ist.
 tracking_checklist-NETWORK_PROFILE_PUBLIC = Ändere dein Netzwerkprofil
 tracking_checklist-NETWORK_PROFILE_PUBLIC-desc =
     { $count ->
-        [one] Dein Netzwerkprofil ist derzeit auf Öffentlich ({ $adapters }) eingestellt. Dies wird für das ordnungsgemäße Funktionieren von { -app-name } nicht empfohlen. <PublicFixLink>Hier erfährst du, wie du das beheben kannst.</PublicFixLink>
-       *[other] Einige deiner Netzwerkadapter sind auf Öffentlich eingestellt:¶{ $adapters }¶Das wird nicht empfohlen, damit { -app-name } ordnungsgemäß funktioniert.¶<PublicFixLink>Hier erfährst du, wie du das beheben kannst.</PublicFixLink>
+    [one] Dein Netzwerkprofil ist derzeit auf Öffentlich ({ $adapters }) eingestellt. Dies wird für das ordnungsgemäße Funktionieren von { -app-name } nicht empfohlen. <PublicFixLink>Hier erfährst du, wie du das beheben kannst.</PublicFixLink>
+    *[other] Einige deiner Netzwerkadapter sind auf Öffentlich eingestellt:¶{ $adapters }¶Das wird nicht empfohlen, damit { -app-name } ordnungsgemäß funktioniert.¶<PublicFixLink>Hier erfährst du, wie du das beheben kannst.</PublicFixLink>
     }
 tracking_checklist-NETWORK_PROFILE_PUBLIC-open = Kontrollpanel öffnen
+tracking_checklist-NETWORK_PROFILE_PUBLIC-settings_desc = Wird angezeigt, wenn ein Netzwerkadapter auf „Öffentlich“ eingestellt ist, was die Verbindung von Trackern verhindern kann.
 tracking_checklist-STAY_ALIGNED_CONFIGURED = Stay Aligned konfigurieren
 tracking_checklist-STAY_ALIGNED_CONFIGURED-desc = Zeichne die Stay Aligned-Posen auf, um Drift zu reduzieren
+tracking_checklist-STAY_ALIGNED_CONFIGURED-settings_desc = Wird angezeigt, wenn Stay Aligned nicht aktiviert ist.
+tracking_checklist-STAY_ALIGNED_CONFIGURED-open = Stay-Aligned-Einstellungen öffnen
+tracking_checklist-VRCHAT_OSC_TRACKING_DISABLED = VRChat-OSC-Tracking-Daten aktivieren
+tracking_checklist-VRCHAT_OSC_TRACKING_DISABLED-desc = VRChat ist verbunden, sendet aber Ihre Kopf- und Hand-Tracking-Daten nicht zurück. Aktivieren Sie den Schalter für OSC-Tracking-Daten in den VRChat-Einstellungen. <OscTrackingLink>Anleitung zum Aktivieren ansehen.</OscTrackingLink>
+tracking_checklist-VRCHAT_OSC_TRACKING_DISABLED-settings_desc = Wird angezeigt, wenn VRChat verbunden ist, aber Ihre Kopf- und Hand-Tracking-Daten nicht zurücksendet.
 tracking_checklist-VRCHAT_OSC_TRACKING_DISABLED-open = Gehe zu VRChat OSC Einstellungen
 tracking_checklist-ignore = Ignorieren
-preview-mocap_mode_soon = Mocap-Modus (Bald™)
+preview-recenter_mocap = Mocap-Modus zentrieren
 preview-disable_render = Vorschau deaktivieren
 preview-disabled_render = Vorschau deaktiviert
 preview-render_mode = Rendering-Modus ändern
 preview-reset_camera = Kamera zurücksetzen
 toolbar-mounting_calibration = Tracker-Ausrichtung
+toolbar-mounting_calibration-pick_method = Ausrichtungsmethode wählen
 toolbar-mounting_calibration-default = Körper
 toolbar-mounting_calibration-feet = Füße
 toolbar-mounting_calibration-toes = Zehen
@@ -1141,3 +1842,493 @@ toolbar-mounting_calibration-fingers = Finger
 toolbar-drift_reset = Drift-Reset
 toolbar-assigned_trackers = { $count } Tracker zugewiesen
 toolbar-unassigned_trackers = { $count } Tracker nicht zugewiesen
+
+## Native app
+titlebar-restore = Fenster wiederherstellen
+navbar-checklist = Checkliste
+navbar-more = Mehr
+navbar-vr_mode = VR-Modus
+sidebar-skeleton = 3D-Skelett
+sidebar-skeleton-unavailable = Skelettvorschau nicht verfügbar
+bvh-save_path = BVH-Dateipfad
+home-connection_group-hid = HID-Tracker
+home-connection_group-dongle = Dongle #{ $id }
+home-no_assigned_trackers-title = Keine zugewiesenen Tracker
+home-no_assigned_trackers-description = Weisen Sie Ihre Tracker zu, um sie in dieser Liste anzuzeigen.
+tracker-table-column-signal = Ping / Signalstärke
+tracker-connection-rssi_series = { $tracker } · RSSI
+tracker-connection-loss_series = { $tracker } · { tracker-infos-packet_loss }
+tracker-connection-metrics_empty = Keine aktuellen Funk-Telemetriedaten
+tracker-stay_aligned-locked = Stay Aligned gesperrt
+tracking_checklist-FIRMWARE_UPDATE = Tracker-Firmware aktualisieren
+
+## Native settings
+settings-section-select = Einstellungsbereich
+settings-host-feature_unavailable = { $feature } ist auf diesem Host nicht verfügbar.
+settings-host-service_unavailable = Dieser Host stellt keinen Einstellungsdienst bereit.
+settings-profiles-active = Aktives Profil
+settings-profiles-active_badge = Aktiv
+settings-profiles-no_active = Kein aktives Profil
+settings-interface-behavior-start_on_boot = Beim Anmelden starten
+settings-interface-behavior-performance = Leistung
+settings-interface-behavior-fast_mode = Schnellmodus
+settings-interface-behavior-fast_mode-description = Live-Oberfläche häufiger aktualisieren.
+settings-home-trackers = Tracker anzeigen
+settings-home-trackers-assigned = Zugewiesene Tracker
+settings-home-trackers-all = Alle Tracker
+settings-keybinds-delay_ms = Verzögerung (Millisekunden)
+settings-keybinds-edit = Bearbeiten
+settings-keybinds-empty = Keine Tastenkürzel-Aktionen registriert.
+settings-keybinds-record = Tastenkürzel aufzeichnen
+settings-keybinds-unbound = Nicht belegt
+settings-tracking-filtering-description = Weniger Zittern gegen Tracking-Verzögerung abwägen.
+settings-tracking-position_constraints = Position und Einschränkungen
+settings-trackers-calibration_group = Magnetometer und Kalibrierung
+settings-trackers-calibration_mode = Kalibrierungsmodus
+settings-trackers-drift_compensation = Driftkompensation
+settings-value-seconds = { $label } (Sekunden)
+settings-resets-delays = Verzögerungen beim Zurücksetzen
+settings-resets-delays-description = Zeit, um vor jedem Zurücksetzen die Position einzunehmen.
+settings-resets-tap = Tippen zum Zurücksetzen
+settings-resets-tap-description = Zurücksetz-Gesten auf unterstützten Trackern aktivieren.
+settings-routing-cell-fixed = Fest
+settings-routing-cell-na = k. A.
+settings-routing-output-driver_short = Treiber
+settings-routing-output-vrc_short = VRC
+settings-osc-vrchat-send_head = Kopf senden
+settings-osc-vrchat-send_toes = Zehen senden
+settings-osc-vrchat-use_oscquery = Über OSCQuery erkennen
+settings-osc-vmc-avatar-pick = Avatar wählen (.vrm oder .glb)…
+settings-osc-vmc-avatar-clear = Avatar entfernen
+settings-osc-vmc-avatar-none = Kein VRM-Avatar geladen
+vrc_config-badge-matches = Stimmt überein
+vrc_config-badge-muted = Stummgeschaltet
+vrc_config-badge-review = Prüfen
+vrc_config-empty = Keine Einstellungen zu prüfen.
+settings-serial-auto = Automatisch
+settings-serial-baud = { $baud } Baud
+settings-serial-connect_tracker = Schließen Sie einen Tracker per USB an und wählen Sie seinen seriellen Port aus.
+settings-serial-connection_failed = Serielle Verbindung fehlgeschlagen
+settings-serial-device_disconnected = Die Verbindung zum ausgewählten Tracker wurde getrennt.
+settings-serial-device_info = Geräteinformationen
+settings-serial-factory_reset-confirm = { $tracker } auf Werkseinstellungen zurücksetzen?
+settings-serial-factory_reset-loss = Die WLAN-Zugangsdaten und die Kalibrierung des Trackers werden gelöscht.
+settings-serial-unavailable = Dieses Gerät stellt keine serielle Konsole bereit.
+settings-serial-waiting_output = Warte auf serielle Ausgabe.
+settings-logs-level-all = Alle Stufen
+settings-logs-level-trace = Trace
+settings-logs-matches_empty = Keine Protokolleinträge entsprechen der ausgewählten Stufe.
+settings-logs-unavailable = Protokoll-Streaming ist auf diesem Gerät nicht verfügbar.
+settings-config-title = Konfiguration
+settings-config-description = Aktuelle Konfiguration anzeigen oder den Ordner mit den Konfigurationsdateien öffnen.
+settings-config-inspect = Roh-JSON anzeigen
+settings-config-refresh = Roh-JSON aktualisieren
+settings-config-hide = JSON ausblenden
+
+## Desktop tray, close guard, and Wave 8 UI
+tray-show = { -app-name } anzeigen
+tray-quit = { -app-name } beenden
+tray-tooltip = { -app-name } Server
+exit_warning-title = Es sind noch Tracker verbunden
+exit_warning-description =
+    { $count ->
+    [one] Derzeit ist 1 Tracker verbunden. Durch das Schließen von { -app-name } wird das Tracking beendet.
+    *[other] Derzeit sind { $count } Tracker verbunden. Durch das Schließen von { -app-name } wird das Tracking beendet.
+    }
+exit_warning-confirm = Trotzdem beenden
+exit_warning-minimize = In den Infobereich minimieren
+exit_warning-cancel = Abbrechen
+settings-stay_aligned-unavailable = Nicht verfügbar
+settings-stay_aligned-use_pose = Pose verwenden
+settings-stay_aligned-reset_pose = Pose zurücksetzen
+settings-stay_aligned-hide_poses = Optionen für Ruheposen ausblenden
+settings-stay_aligned-loading = Stay-Aligned-Einstellungen werden geladen…
+settings-stay_aligned-settings_unavailable = Stay-Aligned-Einstellungen sind nicht verfügbar.
+settings-stay_aligned-save_error = Stay-Aligned-Einstellungen konnten nicht gespeichert werden.
+settings-stay_aligned-debug-report = Diagnosebericht
+settings-stay_aligned-debug-copied = Kopiert
+settings-stay_aligned-debug-copy_requested = Kopieren angefordert
+settings-stay_aligned-debug-copy_failed = Kopieren fehlgeschlagen. Markieren Sie den Bericht, um ihn manuell zu kopieren.
+settings-stay_aligned-debug-no_corrections = Keine Tracker-Korrekturen gemeldet.
+settings-stay_aligned-recorder-get_into_position = Nehmen Sie die Position ein
+settings-stay_aligned-recorder-cancelled = Posenaufnahme wurde abgebrochen.
+settings-stay_aligned-recorder-unavailable = Posenaufnahme ist nicht verfügbar.
+settings-stay_aligned-recorder-already_running = Eine Posenaufnahme läuft bereits.
+settings-stay_aligned-recorder-start_error = Posenaufnahme konnte nicht gestartet werden.
+settings-stay_aligned-recorder-cancel_error = Posenaufnahme konnte nicht abgebrochen werden.
+tracking_checklist-checking = Tracking-Einrichtung wird überprüft…
+tracking_checklist-status-checking = Wird überprüft
+tracking_checklist-status-clear = Keine Aktion erforderlich
+tracking_checklist-status-required = Erforderlich
+tracking_checklist-status-blocked = Durch einen vorherigen Schritt blockiert
+tracking_checklist-status-warning = Empfohlen
+tracking_checklist-muted_session = Für diese Sitzung stummgeschaltet
+tracking_checklist-muted_permanent = Dauerhaft stummgeschaltet
+tracking_checklist-mute_session = Für diese Sitzung stummschalten
+tracking_checklist-mute_permanent = Dauerhaft stummschalten
+tracking_checklist-muted_steps = Stummgeschaltete Schritte ({ $count })
+tracking_checklist-muted_empty = Keine stummgeschalteten Schritte.
+tracking_checklist-permanent_unavailable = Dauerhaftes Stummschalten ist nicht verfügbar. Stummschaltungen für diese Sitzung gelten bis zum Sitzungsende.
+tracking_checklist-error-open_network = Netzwerkeinstellungen konnten nicht geöffnet werden.
+tracking_checklist-error-run_action = Diese Aktion konnte nicht ausgeführt werden.
+tracking_checklist-error-save_mute = Diese Stummschaltung für die Checkliste konnte nicht gespeichert werden.
+vr_mode-unavailable_count = Nicht verfügbar: { $count }
+vr_mode-status_summary = Tracker-Statusübersicht
+onboarding-assign_trackers-update_error = Tracker-Zuweisungen konnten nicht aktualisiert werden.
+onboarding-assign_trackers-stale = Der Tracker oder das aktive Profil wurde geändert. Wählen Sie den Tracker erneut aus.
+onboarding-assign_trackers-replace_title = Den für { $part } zugewiesenen Tracker ersetzen?
+onboarding-assign_trackers-replace_desc = Die Zuweisung von { $tracker } wird aufgehoben.
+onboarding-assign_trackers-replace_confirm = Tracker ersetzen
+onboarding-assign_trackers-changed = Der zugewiesene Tracker hat sich geändert. Wählen Sie das Körperteil erneut aus.
+onboarding-assign_trackers-reset_desc = Die Zuweisung aller zugewiesenen Tracker wird aufgehoben.
+onboarding-save_error = Einrichtung konnte nicht gespeichert werden. Versuchen Sie es erneut.
+onboarding-confirm_error = Einrichtungsbestätigung konnte nicht geöffnet werden.
+onboarding-wifi-unavailable = Die WLAN-Einrichtung über USB ist in dieser Sitzung nicht verfügbar.
+onboarding-wifi-generic_error = Der Tracker konnte nicht über USB konfiguriert werden.
+onboarding-wifi-password_min = Geben Sie mindestens 8 Bytes ein oder lassen Sie das Passwort für ein offenes Netzwerk leer.
+calibration-unit-metric = Metrisch (cm)
+calibration-unit-imperial = Imperiales Maßsystem (Fuß, Zoll)
+calibration-height-measure_vr = In VR messen
+calibration-height-measure_instructions = Richten Sie einen Controller nach unten und berühren Sie mit seiner Spitze den Boden. Stehen Sie anschließend aufrecht, blicken Sie geradeaus und halten Sie still.
+calibration-height-measured = Körpergröße gemessen und übernommen.
+calibration-height-no_progress = Größenkalibrierung wurde angefordert. Es wurde noch kein Live-Fortschritt gemeldet.
+calibration-height-manual = Körpergröße manuell eingeben
+calibration-height-feet = Fuß
+calibration-height-inches = Zoll
+calibration-height-cm = Zentimeter
+calibration-height-apply = Körpergröße übernehmen
+calibration-height-unavailable = Das Übernehmen einer eingegebenen Körpergröße ist in dieser Sitzung nicht verfügbar.
+calibration-height-replace_title = Benutzerdefinierte Körperproportionen ersetzen?
+calibration-height-replace_desc = Durch das Skalieren nach Körpergröße werden Ihre benutzerdefinierten Knochenlängen durch größenbasierte Proportionen ersetzt.
+calibration-height-replace_confirm = Proportionen ersetzen
+calibration-height-apply_error = Ihre Körpergröße konnte nicht übernommen werden.
+calibration-height-start_error = Größenkalibrierung konnte nicht gestartet werden.
+calibration-height-cancel_error = Größenkalibrierung konnte nicht abgebrochen werden.
+calibration-proportions-grouped = Gruppiert / Verhältnisse
+calibration-proportions-precise = Exakte Längen
+calibration-proportions-apply = Übernehmen
+calibration-proportions-adjust_ratios = Verhältnisse anpassen: { $group }
+calibration-proportions-ratios_desc = Das Ändern eines Verhältnisses verteilt die übrigen Längen in dieser Gruppe neu, ohne deren Gesamtlänge zu verändern.
+calibration-proportions-reset_title = Körperproportionen zurücksetzen?
+calibration-proportions-reset_desc = Ihre benutzerdefinierten Knochenlängen werden durch die Standardwerte für Ihre konfigurierte Körpergröße ersetzt.
+calibration-proportions-reset_button = Auf Standardwerte zurücksetzen…
+calibration-proportions-import = JSON importieren…
+calibration-proportions-export = JSON exportieren…
+calibration-proportions-empty = Für das aktive Profil wurden keine Körpermaße gemeldet.
+calibration-proportions-grouped_hint = Passen Sie die Gesamtlänge einer Gruppe oder die Aufteilung ihrer einzelnen Abschnitte an.
+calibration-proportions-precise_hint = Geben Sie einzelne Maße in Zentimetern ein.
+calibration-proportions-editing_unavailable = Die Bearbeitung von Körpermaßen ist in dieser Sitzung nicht verfügbar.
+calibration-proportions-save_error = Dieses Maß konnte nicht gespeichert werden.
+calibration-proportions-reset_error = Körperproportionen konnten nicht zurückgesetzt werden.
+calibration-proportions-import_error = body-proportions.json konnte nicht importiert werden.
+calibration-proportions-export_error = body-proportions.json konnte nicht exportiert werden.
+calibration-autobone-unavailable_desc = Die Kompatibilitätsschicht der Server-Neuentwicklung in Phase 1 kann die Verfügbarkeit von AutoBone melden, führt AutoBone jedoch nicht aus. Posenaufnahme und vollständige Multi-Epochen-Optimierung sind für Phase 2 geplant.
+calibration-autobone-alternative = Skalieren Sie das Skelett anhand Ihrer Körpergröße oder passen Sie einzelne Maße manuell an.
+calibration-autobone-scaled = Skalierte Proportionen
+calibration-autobone-readiness-title = Tracker-Bereitschaft
+calibration-autobone-readiness-ready = Alle erforderlichen Tracker senden Daten und sind für die Aufnahme bereit.
+calibration-autobone-readiness-not_ready = AutoBone erfordert ein aktives VR-Headset oder einen Kopf-Tracker (Treiber / OSC), einen Torso-Tracker sowie Tracker für beide Ober- und Unterschenkel. VMC-Skelette sind ausgeschlossen.
+calibration-autobone-readiness-head_pos = Kopfposition
+calibration-autobone-readiness-head_rot = Kopfrotation
+calibration-autobone-readiness-torso = Torso-Tracker
+calibration-autobone-readiness-legs = Ober- & Unterschenkel
+calibration-autobone-readiness-paused = Setzen Sie das Tracking fort, bevor Sie AutoBone starten.
+calibration-autobone-readiness-busy = Warten Sie zuerst, bis die Größen- oder Montagekalibrierung abgeschlossen ist.
+calibration-autobone-preserve_height-label = Aktuelle Körpergröße beibehalten
+calibration-autobone-preserve_height-desc = Behält Ihre festgelegte Körpergröße standardmäßig bei. Deaktivieren Sie diese Option, damit AutoBone die Körpergröße ebenfalls schätzt, wenn die aufgezeichnete Bewegung sie ausreichend stark eingrenzt.
+calibration-autobone-guide-title = Aufnahmeschritte (20 Sekunden)
+calibration-autobone-guide-step_1 = 1. Stehen Sie in den ersten 2 Sekunden ruhig und schauen Sie geradeaus.
+calibration-autobone-guide-step_2 = 2. Gehen Sie gleichmäßig in die Hocke, beugen Sie sich nach unten, verlagern Sie Ihr Gewicht seitlich und lehnen Sie sich vor und zurück, während mindestens ein Fuß fest auf dem Boden bleibt.
+calibration-autobone-guide-step_3 = 3. Kehren Sie in die neutrale Ausgangsposition zurück und halten Sie in den letzten 1,5 Sekunden still (oder klicken Sie auf „Vorzeitig beenden“, sobald Sie fertig sind).
+calibration-autobone-start = Aufnahme starten
+calibration-autobone-recording-title = Bewegung wird aufgenommen
+calibration-autobone-recording-phase-startNeutral = Neutrale Standposition halten…
+calibration-autobone-recording-phase-moving = Gleichmäßig in die Hocke gehen, verlagern und beugen
+calibration-autobone-recording-phase-endNeutral = In die neutrale Standposition zurückkehren und stillhalten…
+calibration-autobone-recording-timer = { $elapsed } / { $total } s
+calibration-autobone-recording-frames = { $frames } synchronisierte Frames
+calibration-autobone-recording-coverage = Kopf-ΔY { $hmdCm } cm · Kniebeugung { $kneeDeg }°
+calibration-autobone-recording-finish_early = Vorzeitig beenden
+calibration-autobone-processing-title = Körperproportionen werden optimiert
+calibration-autobone-processing-step = Iteration { $step } / { $total } · Knöchel-RMS { $rmsCm } cm
+calibration-autobone-review-title = AutoBone-Schätzungen überprüfen
+calibration-autobone-review-subtitle = Überprüfen Sie die geschätzten Knochenlängen und die Bewegungskonsistenz, bevor Sie diese auf Ihr Profil anwenden.
+calibration-autobone-metric-fk_slide-label = Reines FK-Fußrutschen (diese Aufnahme)
+calibration-autobone-metric-fk_slide-value = { $beforeCm } cm → { $afterCm } cm
+calibration-autobone-metric-ankle_shift-label = Geschätzte Knöchelverschiebung (Modell mit fester Knöchelhöhe)
+calibration-autobone-metric-ankle_shift-value = { $beforeCm } cm → { $afterCm } cm (p90 { $p90Cm } cm)
+calibration-autobone-metric-samples-label = Aufnahmeabdeckung
+calibration-autobone-metric-samples-value = { $usable } / { $total } Frames · { $bands } Wirbelsäulenabschnitte
+calibration-autobone-height-updated = Geschätzte Körpergröße: { $heightCm } cm (wird beim Anwenden gespeichert).
+calibration-autobone-height-fallback = Die Körpergröße wurde unverändert gelassen, da diese Aufnahme die Augenhöhe nicht ausreichend genau eingrenzen konnte.
+calibration-autobone-support-dataDriven = Datenbasiert
+calibration-autobone-support-bandCoupled = Abschnittsgekoppelt
+calibration-autobone-support-priorGuided = A-priori-gestützt
+calibration-autobone-support-clamped = Begrenzt
+calibration-autobone-estimate-delta = { $prevCm } cm → { $nextCm } cm ({ $deltaCm } cm)
+calibration-autobone-apply = Proportionen anwenden
+calibration-autobone-redo = Erneut aufnehmen
+calibration-autobone-discard = Verwerfen
+calibration-autobone-applied = AutoBone-Proportionen wurden auf Ihr Profil angewendet.
+calibration-autobone-retry = Erneut versuchen
+calibration-autobone-dismiss = Schließen
+calibration-autobone-action_error = Diese AutoBone-Aktion konnte nicht abgeschlossen werden.
+calibration-autobone-failure-title = AutoBone konnte nicht abgeschlossen werden
+calibration-autobone-failure-WorkerUnavailable = Der AutoBone-Hintergrundprozess ist nicht verfügbar.
+calibration-autobone-failure-MissingTrackers = Erforderliche Kopf-, Torso- oder Bein-Tracker haben während der Aufnahme keine Daten mehr gesendet.
+calibration-autobone-failure-InterruptedByReset = Die Aufnahme wurde durch ein Zurücksetzen des Skeletts unterbrochen.
+calibration-autobone-failure-InterruptedByPause = Die Aufnahme wurde unterbrochen, da das Tracking pausiert wurde.
+calibration-autobone-failure-InterruptedByConfigChange = AutoBone wurde unterbrochen, da Profileinstellungen oder Zuweisungen geändert wurden.
+calibration-autobone-failure-SourceChanged = Eine oder mehrere Tracker-Quellen haben während der Aufnahme gewechselt oder sich neu verbunden.
+calibration-autobone-failure-HmdTrackingUnstable = Das Headset-Tracking ist unerwartet gesprungen; überprüfen Sie die Tracking-Stabilität und versuchen Sie es erneut.
+calibration-autobone-failure-InsufficientData = Es wurden nicht genügend synchronisierte Frames erfasst.
+calibration-autobone-failure-InsufficientMovement = Es wurden nicht genügend Hock-, Kniebeuge- oder Torsobewegungen erkannt.
+calibration-autobone-failure-ContactInconsistent = Die Prüfung auf Rückkehr in die neutrale Standposition oder auf stabilen Bodenkontakt ist fehlgeschlagen.
+calibration-autobone-failure-HighResidual = Das verbleibende Fußrutschen war nach der Optimierung noch zu hoch.
+calibration-autobone-failure-FkRegression = Die Optimierung hat das reine FK-Fußrutschen bei dieser Aufnahme verschlechtert und wurde verworfen.
+calibration-autobone-failure-InfeasibleBounds = Die aufgezeichnete Geometrie stand im Konflikt mit den physischen Knochengrenzwerten.
+calibration-autobone-failure-NumericalFailure = Bei der Optimierung sind instabile numerische Werte aufgetreten.
+calibration-autobone-failure-Cancelled = Die AutoBone-Kalibrierung wurde abgebrochen.
+calibration-autobone-failure-WorkerFailed = Der AutoBone-Hintergrundprozess ist unerwartet fehlgeschlagen.
+calibration-mounting-blocker-full_reset = Stehen Sie aufrecht, blicken Sie geradeaus und führen Sie ein vollständiges Zurücksetzen durch, bevor Sie die Ausrichtungskalibrierung starten.
+calibration-mounting-blocker-no_trackers = Verbinden Sie mindestens einen aktiven Tracker und weisen Sie ihn zu, bevor Sie die Ausrichtung kalibrieren.
+calibration-mounting-blocker-positional_head = Die Schritt-Ausrichtung erfordert ein Headset oder einen Kopf-Tracker mit Positions-Tracking.
+calibration-mounting-auto_hint = Starten Sie den Countdown und halten Sie die Pose, bis er endet.
+calibration-mounting-step_hint = Stehen Sie vor dem Start ruhig und blicken Sie geradeaus. Machen Sie einen Schritt geradeaus, bleiben Sie stehen und halten Sie still, während die Ausrichtungen Ihrer Tracker berechnet werden.
+calibration-mounting-step_start = Schritt-Ausrichtung starten
+calibration-mounting-step_canceled = Schritt-Ausrichtung abgebrochen.
+calibration-mounting-step_no_progress = Schritt-Ausrichtung wurde angefordert. Es wurde noch kein Live-Fortschritt gemeldet.
+calibration-mounting-manual-no_orientation = Keine Ausrichtung gemeldet
+calibration-mounting-manual-hint = Verwenden Sie die Pfeiltasten, wenn eine Richtung fokussiert ist, oder geben Sie einen benutzerdefinierten Winkel ein.
+calibration-mounting-manual-gamepad_hint = Wählen Sie mit den Pfeiltasten oder dem Steuerkreuz eine Richtung aus. Bestätigen Sie zum Übernehmen.
+calibration-mounting-manual-custom_yaw = Benutzerdefinierter Gierwinkel (Grad)
+calibration-mounting-manual-apply = Ausrichtung übernehmen
+calibration-mounting-manual-unavailable = Änderungen der Ausrichtung sind in dieser Sitzung nicht verfügbar.
+calibration-mounting-manual-save_error = Die Ausrichtung konnte nicht gespeichert werden.
+calibration-mounting-select_error = Die Ausrichtungsmethode konnte nicht ausgewählt werden.
+tracker-detail-unavailable = Tracker ist nicht mehr verfügbar
+tracker-detail-hardware_radio = Hardware und Funk
+tracker-detail-voltage = Akkuspannung
+tracker-detail-charging = Lädt
+tracker-detail-rssi = RSSI
+tracker-detail-mcu = MCU
+tracker-detail-enable_mag_first = Aktivieren Sie zunächst die Magnetometer-Nutzung in den Tracker-Einstellungen.
+tracker-detail-save_offset = Offset speichern
+tracker-detail-forget_unavailable = Das Entfernen von WLAN-Geräten ist nicht verfügbar.
+tracker-detail-extra_unavailable = Zusätzliche Tracker-Steuerungen sind nicht verfügbar.
+tracker-detail-info_error = Tracker-Informationen konnten nicht geladen werden.
+tracker-detail-telemetry_error = Tracker-Telemetrie konnte nicht geladen werden.
+dongle-detail-unavailable = Dongle ist nicht mehr verfügbar
+dongle-detail-save_name = Namen speichern
+dongle-detail-rename_unavailable = Dieser Dongle kann nicht umbenannt werden.
+dongle-detail-info_error = Dongle-Informationen konnten nicht geladen werden.
+dongle-detail-paired_unavailable = Details zu gekoppelten Trackern sind nicht verfügbar.
+dongle-detail-telemetry_error = Empfänger-Telemetrie konnte nicht geladen werden.
+dongle-detail-tracker_details = Tracker-Details
+firmware-update-title = Firmware-Update
+firmware-update-description = Aktualisieren Sie kompatible Tracker über WLAN oder USB. Lassen Sie sie eingeschaltet und verbunden, bis das Update abgeschlossen ist.
+firmware-update-unavailable = Firmware-Updates sind auf diesem Host nicht verfügbar.
+firmware-update-available = Verfügbare Updates
+firmware-update-checking = Verbundene Tracker werden auf kompatible Versionen geprüft…
+firmware-update-none = Für verbundene Tracker sind keine kompatiblen Updates verfügbar.
+firmware-update-local_file = Lokale Firmware (.bin) auswählen…
+firmware-update-local_selected = Ausgewähltes Image: { $name }
+firmware-update-unknown_version = Unbekannte Version
+firmware-update-version_change = { $current } auf { $available }
+firmware-update-queue_selected = Ausgewählte Updates in Warteschlange stellen
+firmware-update-queue_title = Update-Warteschlange
+firmware-update-retry = Erneut versuchen
+firmware-transport-ota = ESP OTA (TCP-Port { $port })
+firmware-transport-serial = Seriell ({ $port })
+firmware-stage-queued = In Warteschlange
+firmware-stage-downloading = Firmware wird heruntergeladen
+firmware-stage-connecting = Verbindung wird hergestellt
+firmware-stage-authenticating = Authentifizierung läuft
+firmware-stage-waiting-for-bootloader = Warten auf Bootloader
+firmware-stage-uploading = Wird hochgeladen
+firmware-stage-verifying = Firmware wird überprüft
+firmware-stage-rebooting = Tracker wird neu gestartet
+firmware-stage-provisioning = WLAN wird eingerichtet
+firmware-stage-complete = Abgeschlossen
+firmware-stage-failed = Fehlgeschlagen
+firmware-tool-intro = Erstellen oder wählen Sie eine Firmware für das Board und die IMU Ihres Trackers und flashen Sie sie über eine unterstützte Verbindung.
+firmware-tool-unavailable = Erstellen und Flashen von Firmware sind auf diesem Host nicht verfügbar.
+firmware-tool-step-configure = Konfigurieren
+firmware-tool-step-build = Erstellen
+firmware-tool-step-target = Gerät auswählen
+firmware-tool-step-flash = Flashen
+firmware-tool-current = (aktuell)
+firmware-tool-board_imu = Board und IMU
+firmware-tool-loading_sources = Firmware-Quellen werden geladen…
+firmware-tool-reload_sources = Firmware-Quellen neu laden
+firmware-tool-no_sources = Keine Firmware-Quellen verfügbar.
+firmware-tool-choose_source = Firmware-Quelle auswählen
+firmware-tool-choose_board = Board auswählen
+firmware-tool-choose_imu = IMU auswählen
+firmware-tool-build_button = Firmware erstellen
+firmware-tool-select_local_bin = Lokales .bin-Image auswählen…
+firmware-tool-back_configure = Zurück zur Konfiguration
+firmware-tool-retry_build = Erstellung wiederholen
+firmware-tool-choose_device = Gerät auswählen
+firmware-tool-built_image = Erstelltes Image: { $label }
+firmware-tool-no_targets = Kein kompatibles Ziel gefunden. Verbinden Sie Ihr Board per USB oder schalten Sie einen OTA-fähigen Tracker ein.
+firmware-tool-boot_button_hint = Versetzen Sie das Board vor dem Flashen über die Boot-Taste in den Bootloader-Modus.
+firmware-tool-unknown_board_hint = Der Board-Typ kann über diesen Port nicht erkannt werden. Prüfen Sie, ob das angeschlossene Board zum Image passt.
+firmware-tool-wifi_after_flash = WLAN nach dem Flashen einrichten
+firmware-tool-wifi_usb_hint = Die Zugangsdaten werden per USB direkt an den Tracker gesendet und nicht an den Build-Dienst.
+firmware-tool-keep_powered = Lassen Sie das Gerät während des Flashens eingeschaltet und verbunden.
+firmware-tool-change_config = Konfiguration ändern
+firmware-tool-flash_wifi = Über WLAN flashen
+firmware-tool-flash_usb = Über USB flashen
+firmware-tool-retry_flash = Flashen wiederholen
+firmware-tool-build_another = Weiteres Image erstellen
+
+# Diagnostic charts
+
+charts-history_window = Verlaufsfenster
+charts-now = Jetzt
+charts-no_samples = Keine Messwerte in diesem Zeitfenster
+charts-latest_samples = Neueste Messwerte
+charts-seconds_ago = vor { $seconds } s
+charts-telemetry_unavailable = Live-Telemetrie ist nicht verfügbar
+charts-telemetry_waiting = Warten auf Tracker-Telemetrie
+charts-receiver_unavailable = Empfänger-Telemetrie ist nicht verfügbar
+charts-receiver_waiting = Warten auf Empfänger-Telemetrie
+charts-rotation_euler = { $label } (Euler)
+charts-gyro_mag = Gyroskop / Magnetometer
+charts-radio_rssi_loss = Funk-RSSI / Paketverlust
+charts-min_max = Min/Max
+charts-series_loss = Verlust
+charts-column_gap = Lücke
+charts-packet_gaps = Paketlücken und -verluste
+charts-no_receiver_history = Kein Empfängerverlauf
+charts-no_gaps = Keine Lücken in diesem Zeitfenster beobachtet
+charts-gaps_summary =
+    { $count ->
+    [one] 1 Lücke in diesem Zeitfenster · Kurze Balken: verzögert · Hohe Balken: verworfen
+    *[other] { $count } Lücken in diesem Zeitfenster · Kurze Balken: verzögert · Hohe Balken: verworfen
+    }
+charts-packets_dropped = { $count } verworfen
+charts-no_confirmed_loss = kein bestätigter Paketverlust
+charts-gap_timeline_label = Zeitachse der Paketlücken. Verwenden Sie die Pfeiltasten, um Ereignisse zu prüfen.
+charts-observed_outage = beobachteter Ausfall
+tracker-detail-assign_error = Tracker-Zuweisung konnte nicht geändert werden.
+tracker-detail-mag_error = Magnetometer-Nutzung konnte nicht geändert werden.
+tracker-detail-offset_error = Knochenversatz konnte nicht gespeichert werden.
+tracker-detail-forget_error = WLAN-Tracker konnte nicht entfernt werden.
+tracker-detail-mag_unsupported = Dieser Tracker verfügt über kein Magnetometer.
+dongle-detail-rename_error = Dongle konnte nicht umbenannt werden.
+calibration-mounting-calibrate_error = Befestigung konnte nicht kalibriert werden.
+calibration-mounting-full_reset_error = Vollständiges Zurücksetzen konnte nicht ausgeführt werden.
+calibration-mounting-countdown = Befestigungs-Countdown
+calibration-mounting-stand_upright_hint = Stehen Sie aufrecht und blicken Sie nach vorne, bevor Sie drücken.
+calibration-proportions-autobone = AutoBone
+settings-reset_default = Auf Standard zurücksetzen
+preview-enable_render = Rendering aktivieren
+preview-hidden_click_to_enable = Klicken, um die 3D-Vorschau wieder zu aktivieren
+tracker-rotation-raw = Rohrotation
+tracker-settings-model_preview-hide = Ausblenden
+tracker-settings-model_preview-show = 3D-Vorschau anzeigen
+widget-skeleton_visualizer-pause = Pausieren
+widget-skeleton_visualizer-resume = Fortsetzen
+onboarding-assign_trackers-undo = Rückgängig
+onboarding-assign_trackers-reset_confirm_count = Die Zuweisung aller { $count } zugewiesenen Tracker wird aufgehoben. Sie können dies direkt danach rückgängig machen.
+onboarding-assign_trackers-reset_undone = Vorherige Zuweisungen wiederhergestellt.
+
+# Official Config Import & Serial Console Controls
+official-import-title = Aus SlimeVR importieren
+official-import-description = Übernehmen Sie Körperproportionen, Tracker-Zuweisungen, Befestigungsausrichtungen, Stay-Aligned-Posen und OSC-/VMC-Ausgaben aus dem klassischen SlimeVR (vrconfig.yml) oder SlimeVR v22.
+official-import-rescan = Erneut scannen
+official-import-choose_file = Datei auswählen…
+official-import-mode-new_profile = In ein neues Profil importieren
+official-import-mode-new_profile_desc = Erstellen Sie ein separates importiertes Profil und wechseln Sie dorthin, anstatt Ihr aktives Profil zu überschreiben.
+official-import-profile_name = Name des neuen Profils
+official-import-profile_name_placeholder = importiert
+official-import-detected_heading = Erkannte SlimeVR-Installationen
+official-import-detected_scanning = Standard-Konfigurationsordner von SlimeVR werden durchsucht…
+official-import-detected_empty = An den Standardorten wurden keine SlimeVR-Konfigurationsordner erkannt. Wählen Sie eine vrconfig.yml- oder v22-JSON-Datei aus oder geben Sie unten einen Ordnerpfad ein.
+official-import-badge-classic = Klassische vrconfig.yml (v{ $version })
+official-import-badge-v22 = SlimeVR v22
+official-import-action = Importieren
+official-import-path_placeholder = Pfad zur vrconfig.yml oder zum SlimeVR-v22-Konfigurationsordner…
+official-import-import_path = Pfad importieren
+official-import-summary-height = Körpergröße { $heightCm } cm ({ $bones } benutzerdefinierte Knochen)
+official-import-summary-bones_only = { $bones } benutzerdefinierte Knochen
+official-import-summary-trackers = { $assigned }/{ $total } Tracker zugewiesen
+official-import-result-title = Importiert in Einstellungen „{ $settingsProfile }“ und Benutzer „{ $userProfile }“
+official-import-serial-autoscroll = Automatisch scrollen
+official-import-serial-copy = Kopieren
+official-import-serial-copied = Kopiert
+official-import-serial-set_wifi = WLAN einrichten…
+official-import-serial-wifi_title = Tracker-WLAN einrichten
+official-import-serial-wifi_desc = Senden Sie WLAN-Zugangsdaten über USB-Seriell an den verbundenen ESP-Tracker.
+official-import-serial-wifi_ssid = Netzwerk-SSID
+official-import-serial-wifi_password = Passwort
+
+# First-close tray choice & desktop preferences
+tray_first_close-title = { -app-name } schließen?
+tray_first_close-description = Wählen Sie aus, was beim Schließen des { -app-name }-Fensters passiert. Sie können dies später unter Einstellungen → Verhalten → Schließverhalten ändern.
+tray_first_close-minimize = In den Infobereich minimieren
+tray_first_close-quit = { -app-name } beenden
+settings-interface-behavior-close_behavior = Schließverhalten
+settings-interface-behavior-close_behavior-description = Wählen Sie aus, was passiert, wenn Sie auf die Schließen-Schaltfläche des Hauptfensters klicken.
+settings-interface-behavior-close_behavior-ask = Jedes Mal fragen
+settings-interface-behavior-close_behavior-minimize = In den Infobereich minimieren
+settings-interface-behavior-close_behavior-quit = Direkt beenden
+settings-sidebar-about = Über
+settings-about-description = Projektdetails, Build-Metadaten, Haftungsausschluss und Lizenzen.
+settings-about-project = Projekt
+settings-about-build_time = Build-Zeitpunkt
+settings-about-git_sha = Build-Commit (SHA)
+settings-about-disclaimer-title = Haftungsausschluss
+settings-about-disclaimer-body = { -app-name } ist eine Drittanbieterversion von SlimeVR Server, die neu geschrieben, geändert und unter einem anderen Namen veröffentlicht wurde. Diese Version steht in keiner Verbindung zu SlimeVR und wird von SlimeVR weder gebilligt noch unterstützt. SlimeVR ist für Probleme mit dieser Version nicht verantwortlich. Bitte melden Sie diese diesem Projekt. Alle Namen und Marken gehören ihren jeweiligen Eigentümern.
+settings-interface-behavior-gamepad_navigation = Gamepad-Navigation
+settings-interface-behavior-gamepad_navigation-description = Ermöglicht es angeschlossenen Gamepads, die { -app-name }-Oberfläche zu steuern.
+settings-sidebar-maintenance = Wartung
+settings-maintenance-description = Prüfen und verwalten Sie SteamVR-OpenVR-Treiber, den SteamVR-Bindings-Provider sowie externe Systemwartungswerkzeuge.
+settings-maintenance-driver-title = SteamVR-OpenVR-Treiber
+settings-maintenance-driver-description = Verwalten Sie den mitgelieferten Treiber { -bundled-driver-name } und wechseln Sie ohne Administratorrechte zwischen { -bundled-driver-name } und dem SlimeVR-Treiber.
+settings-maintenance-steamvr-runtime = SteamVR-Laufzeit
+settings-maintenance-driver-rust = Mitgelieferter Treiber ({ -bundled-driver-name })
+settings-maintenance-driver-official = SlimeVR-Treiber
+settings-maintenance-driver-conflict = Sowohl { -bundled-driver-name } als auch der SlimeVR-Treiber sind aktiviert. Wechseln Sie zu einem der beiden, um doppelte virtuelle Tracker zu vermeiden.
+settings-maintenance-driver-actions = Treiberaktionen
+settings-maintenance-driver-actions-description = Änderungen werden nach einem Neustart von SteamVR wirksam, falls SteamVR derzeit läuft.
+settings-maintenance-driver-register = Registrieren & aktivieren
+settings-maintenance-driver-unregister = Registrierung aufheben
+settings-maintenance-driver-switch_rust = { -bundled-driver-name } verwenden
+settings-maintenance-driver-switch_official = Zu SlimeVR wechseln
+settings-maintenance-state-running = Läuft
+settings-maintenance-state-not_running = Läuft nicht
+settings-maintenance-state-enabled = Aktiviert
+settings-maintenance-state-disabled = Deaktiviert
+settings-maintenance-state-blocked = Blockiert
+settings-maintenance-state-not_installed = Nicht installiert
+settings-maintenance-bindings-title = SteamVR-Bindings-Provider
+settings-maintenance-bindings-description = Steuert den Begleitprozess { -bindings-provider-name }, der SteamVR-Input-Aktionen bereitstellt.
+settings-maintenance-bindings-status = Prozessstatus
+settings-maintenance-bindings-autostart = Mit SteamVR automatisch starten
+settings-maintenance-bindings-autostart-description = { -bindings-provider-name } automatisch starten, wenn SteamVR läuft.
+settings-maintenance-bindings-actions = Prozesssteuerung
+settings-maintenance-bindings-actions-description = Den Begleitprozess des Bindings-Providers starten, stoppen, neu starten oder deaktivieren.
+settings-maintenance-bindings-start = Starten
+settings-maintenance-bindings-stop = Stoppen
+settings-maintenance-bindings-restart = Neu starten
+settings-maintenance-bindings-disable = Deaktivieren
+settings-maintenance-bindings-state-running = Läuft
+settings-maintenance-bindings-state-waiting_for_steamvr = Wartet auf SteamVR
+settings-maintenance-bindings-state-stopped = Gestoppt
+settings-maintenance-bindings-state-disabled = Deaktiviert
+settings-maintenance-bindings-state-binary_missing = Programmdatei fehlt
+settings-maintenance-bindings-state-failed = Fehlgeschlagen
+settings-maintenance-tools-title = Systemwartungstools
+settings-maintenance-tools-description = Ausnahmen für die Windows-Firewall und ESP-USB-zu-Seriell-Treiber erfordern Administratorrechte und werden in einem separaten, sichtbaren Konsolenfenster ausgeführt, um stille Rechteerweiterungen und Fehlalarme von Antivirenprogrammen zu vermeiden.
+settings-maintenance-tools-external = Externe Tools
+settings-maintenance-tools-external-description = Die mitgelieferte interaktive Tools-Konsole starten oder den Anwendungsordner öffnen.
+settings-maintenance-tools-open_script = Tools-Konsole öffnen
+settings-maintenance-tools-open_app_dir = Anwendungsordner öffnen
+settings-shortcuts-registration_failed = Eine oder mehrere globale Tastenkombinationen konnten vom System nicht registriert werden.
+settings-interface-behavior-start_with_steamvr = Mit SteamVR starten
+settings-interface-behavior-start_with_steamvr-description = { -app-name } als SteamVR-Start-Overlay-App registrieren, damit die Anwendung beim Start von SteamVR automatisch gestartet wird.
+settings-interface-behavior-close_with_steamvr = Mit SteamVR schließen
+settings-interface-behavior-close_with_steamvr-description = { -app-name } automatisch beenden, nachdem SteamVR während einer Sitzung geschlossen wurde.

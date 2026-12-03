@@ -1,0 +1,21 @@
+{
+  "exact_strings": [
+    "— RSSI · dBm",
+    "RSSI",
+    "SlimeVR",
+    "SlimeVR v1.2",
+    "NodeMCU (ESP8266)",
+    "Wemos D1 Mini",
+    "ESP32 WROOM",
+    "Lolin C3 Mini",
+    "ESP32-S3 SuperMini",
+    "Custom ESP Board",
+    "Local firmware image (.bin)",
+    "Clear selection"
+  ],
+  "patterns": [
+    "^\\d+(\\.\\d+)?\\s*(ms|Hz|s|%|dBm|cm|m|deg|°|V)?$",
+    "^X$|^Y$|^Z$"
+  ]
+}
+

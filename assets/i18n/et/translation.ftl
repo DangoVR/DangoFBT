@@ -4,43 +4,66 @@
 # And also comment the string if it's something not easy to translate, so you help
 # translators on what it means
 
-
 ## Websocket (server) status
-
 websocket-connecting = Serveriga ühendamine
 websocket-connection_lost = Ühendus serveriga on kaotatud. Ühenduse taastamine...
+websocket-connection_lost-desc = Paistab, et { -app-name } server jooksis kokku. Kontrollige logisid ja taaskäivitage programm.
+websocket-timedout = Serveriga ei õnnestunud ühendust luua
+websocket-timedout-desc = Paistab, et { -app-name } server jooksis kokku või ühendus aegus. Kontrollige logisid ja taaskäivitage programm.
+websocket-report-question = Aidake meil seda parandada, saates veateate.
+websocket-report-send = Saada teade
+websocket-report-sent = Teade saadetud. Aitäh!
+websocket-error-close = Välju rakendusest { -app-name }
+websocket-error-logs = Ava logide kaust
 
 ## Update notification
-
 version_update-title = Uus versioon olemas: { $version }
 version_update-description = Vajutades "{ version_update-update }" tõmbab programm alla { -app-name } installeri.
 version_update-update = Värskenda
 version_update-close = Sulge
 
 ## Tips
-
 tips-find_tracker = Ei ole kindel milline jälgija on mis? Raputage jälgijat, ning õige jälgija tõstetakse esile.
 tips-do_not_move_heels = Veenduge, et teie kannad ei liigu salvestamise ajal!
 tips-file_select = Pukseerige failid kasutamiseks, või <u>sirvi</u>.
+tips-failed_webgl = WebGL-i lähtestamine ebaõnnestus.
 
 ## Units
-
+unit-meter = Meeter
+unit-foot = Jalg
+unit-inch = Toll
+unit-cm = cm
 
 ## Dropdown
-
+dropdown_select-all = Vali kõik
+dropdown_unselect-all = Tühista kõik valikud
 
 ## Text input
-
+# Accessible name for the eye button that reveals/hides a typed password
+input-password-show = Näita parooli
+input-password-hide = Peida parool
 
 ## File input
-
+# Accessible name and tooltip for the icon-only button that clears a picked path
+file_input-clear = Eemalda fail
+file_input-clear_folder = Eemalda kaust
 
 ## Window controls
-
+# Accessible names for the icon-only buttons in the title bar
+titlebar-docs = Ava dokumentatsioon
+titlebar-search = Otsi
+titlebar-settings = Ava seaded
+titlebar-update = Laadi värskendus alla
+titlebar-minimize = Minimeeri
+titlebar-maximize = Maksimeeri
 titlebar-close = Sulge
+titlebar-profiles = Profiilid
+titlebar-profiles-tooltip = Vaheta seadete ja kasutaja profiile
+titlebar-profiles-settings = Seaded
+titlebar-profiles-user = Kasutaja
+titlebar-profiles-manage = Halda profiile
 
 ## Body parts
-
 body_part-NONE = Määramata
 body_part-HEAD = Pea
 body_part-NECK = Kael
@@ -52,6 +75,9 @@ body_part-RIGHT_UPPER_LEG = Parem reis
 body_part-RIGHT_LOWER_LEG = Parem säär
 body_part-RIGHT_FOOT = Parem jalg
 body_part-UPPER_CHEST = Rinna ülaosa
+body_part-LOWER_CHEST = Rinna alaosa
+body_part-UPPER_WAIST = Vöökoha ülaosa
+body_part-LOWER_WAIST = Vöökoha alaosa
 body_part-HIP = Puus
 body_part-LEFT_SHOULDER = Vasak õlg
 body_part-LEFT_UPPER_ARM = Vasak õlavars
@@ -60,51 +86,163 @@ body_part-LEFT_HAND = Vasak käsi
 body_part-LEFT_UPPER_LEG = Vasak reis
 body_part-LEFT_LOWER_LEG = Vasak säär
 body_part-LEFT_FOOT = Vasak jalg
+body_part-LEFT_THUMB_METACARPAL = Vasaku pöidla kämblaluu
+body_part-LEFT_THUMB_PROXIMAL = Vasaku pöidla proksimaalne lüli
+body_part-LEFT_THUMB_DISTAL = Vasaku pöidla distaalne lüli
+body_part-LEFT_INDEX_PROXIMAL = Vasaku nimetissõrme proksimaalne lüli
+body_part-LEFT_INDEX_INTERMEDIATE = Vasaku nimetissõrme keskmine lüli
+body_part-LEFT_INDEX_DISTAL = Vasaku nimetissõrme distaalne lüli
+body_part-LEFT_MIDDLE_PROXIMAL = Vasaku keskmise sõrme proksimaalne lüli
+body_part-LEFT_MIDDLE_INTERMEDIATE = Vasaku keskmise sõrme keskmine lüli
+body_part-LEFT_MIDDLE_DISTAL = Vasaku keskmise sõrme distaalne lüli
+body_part-LEFT_RING_PROXIMAL = Vasaku nimeta sõrme proksimaalne lüli
+body_part-LEFT_RING_INTERMEDIATE = Vasaku nimeta sõrme keskmine lüli
+body_part-LEFT_RING_DISTAL = Vasaku nimeta sõrme distaalne lüli
+body_part-LEFT_LITTLE_PROXIMAL = Vasaku väikese sõrme proksimaalne lüli
+body_part-LEFT_LITTLE_INTERMEDIATE = Vasaku väikese sõrme keskmine lüli
+body_part-LEFT_LITTLE_DISTAL = Vasaku väikese sõrme distaalne lüli
+body_part-RIGHT_THUMB_METACARPAL = Parema pöidla kämblaluu
+body_part-RIGHT_THUMB_PROXIMAL = Parema pöidla proksimaalne lüli
+body_part-RIGHT_THUMB_DISTAL = Parema pöidla distaalne lüli
+body_part-RIGHT_INDEX_PROXIMAL = Parema nimetissõrme proksimaalne lüli
+body_part-RIGHT_INDEX_INTERMEDIATE = Parema nimetissõrme keskmine lüli
+body_part-RIGHT_INDEX_DISTAL = Parema nimetissõrme distaalne lüli
+body_part-RIGHT_MIDDLE_PROXIMAL = Parema keskmise sõrme proksimaalne lüli
+body_part-RIGHT_MIDDLE_INTERMEDIATE = Parema keskmise sõrme keskmine lüli
+body_part-RIGHT_MIDDLE_DISTAL = Parema keskmise sõrme distaalne lüli
+body_part-RIGHT_RING_PROXIMAL = Parema nimeta sõrme proksimaalne lüli
+body_part-RIGHT_RING_INTERMEDIATE = Parema nimeta sõrme keskmine lüli
+body_part-RIGHT_RING_DISTAL = Parema nimeta sõrme distaalne lüli
+body_part-RIGHT_LITTLE_PROXIMAL = Parema väikese sõrme proksimaalne lüli
+body_part-RIGHT_LITTLE_INTERMEDIATE = Parema väikese sõrme keskmine lüli
+body_part-RIGHT_LITTLE_DISTAL = Parema väikese sõrme distaalne lüli
+body_part-LEFT_BIG_TOE = Vasak suur varvas
+body_part-LEFT_INDEX_TOE = Vasak teine varvas
+body_part-LEFT_MIDDLE_TOE = Vasak keskmine varvas
+body_part-LEFT_RING_TOE = Vasak neljas varvas
+body_part-LEFT_LITTLE_TOE = Vasak väike varvas
+body_part-RIGHT_TOES = Paremad varbad
+body_part-RIGHT_BIG_TOE = Parem suur varvas
+body_part-RIGHT_INDEX_TOE = Parem teine varvas
+body_part-RIGHT_MIDDLE_TOE = Parem keskmine varvas
+body_part-RIGHT_RING_TOE = Parem neljas varvas
+body_part-RIGHT_LITTLE_TOE = Parem väike varvas
 
 ## Proportions
-
 skeleton_bone-NONE = Mitte midagi
 skeleton_bone-NECK = Kaela Pikkus
+skeleton_bone-NECK-desc = See on kaugus pea keskosast kaela alaosani.
+    Seadistamiseks liigutage pead üles-alla nagu noogutades või kallutage pead
+    vasakule ja paremale ning muutke väärtust, kuni teiste jälgijate liikumine on tühine.
+skeleton_bone-torso_group = Kere pikkus
+skeleton_bone-torso_group-desc = See on kaugus kaela alaosast puusadeni.
+    Seadistamiseks muutke väärtust sirgelt püsti seistes, kuni teie virtuaalsed puusad
+    joonduvad päris puusadega.
 skeleton_bone-UPPER_CHEST = Rinna ülaosa pikkus
+skeleton_bone-UPPER_CHEST-desc = See on kaugus kaela alaosast rindkere keskosani.
+    Seadistamiseks reguleerige esmalt õigesti väärtust "{ skeleton_bone-torso_group }", seejärel muutke seda erinevates asendites
+    (istudes, ette kummardudes, lamades jne), kuni teie virtuaalne selgroog ühtib päris selgrooga.
+skeleton_bone-LOWER_CHEST = Rinna alaosa pikkus
+skeleton_bone-LOWER_CHEST-desc = See on kaugus rindkere keskosast selgroo keskosani.
+    Seadistamiseks reguleerige esmalt õigesti väärtust "{ skeleton_bone-torso_group }", seejärel muutke seda erinevates asendites
+    (istudes, ette kummardudes, lamades jne), kuni teie virtuaalne selgroog ühtib päris selgrooga.
+skeleton_bone-UPPER_WAIST = Vöökoha ülaosa pikkus
+skeleton_bone-UPPER_WAIST-desc = See on kaugus selgroo keskosast veidi naba kohale.
+    Seadistamiseks reguleerige esmalt õigesti väärtust "{ skeleton_bone-torso_group }", seejärel muutke seda erinevates asendites
+    (istudes, ette kummardudes, lamades jne), kuni teie virtuaalne selgroog ühtib päris selgrooga.
+skeleton_bone-LOWER_WAIST = Vöökoha alaosa pikkus
+skeleton_bone-LOWER_WAIST-desc = See on kaugus veidi naba kohalt veidi naba alla.
+    Seadistamiseks reguleerige esmalt õigesti väärtust "{ skeleton_bone-torso_group }", seejärel muutke seda erinevates asendites
+    (istudes, ette kummardudes, lamades jne), kuni teie virtuaalne selgroog ühtib päris selgrooga.
 skeleton_bone-HIP = Puusa pikkus
+skeleton_bone-HIP-desc = See on kaugus veidi naba alt puusadeni.
+    Seadistamiseks määrake esmalt õigesti väärtus "{ skeleton_bone-torso_group }", seejärel muutke seda erinevates asendites
+    (istudes, ette kummardudes, lamades jne), kuni teie virtuaalne selgroog ühtib päris selgrooga.
 skeleton_bone-HIPS_WIDTH = Puusa Laius
+skeleton_bone-HIPS_WIDTH-desc = See on kaugus jalgade alguspunktide vahel.
+    Seadistamiseks tehke sirgete jalgadega täielik lähtestamine ja muutke väärtust, kuni
+    teie virtuaalsed jalad ühtivad horisontaalselt päris jalgadega.
+skeleton_bone-leg_group = Jala kogupikkus
+skeleton_bone-leg_group-desc = See on kaugus puusadest jalalabadeni.
+    Seadistamiseks reguleerige esmalt õigesti väärtust "{ skeleton_bone-torso_group }", seejärel muutke seda,
+    kuni teie virtuaalsed jalad on päris jalgadega samal kõrgusel.
 skeleton_bone-UPPER_LEG = Jala ülaosa pikkus
+skeleton_bone-UPPER_LEG-desc = See on kaugus puusadest põlvedeni.
+    Seadistamiseks reguleerige esmalt õigesti väärtust "{ skeleton_bone-leg_group }", seejärel muutke seda,
+    kuni teie virtuaalsed põlved on päris põlvedega samal kõrgusel.
+skeleton_bone-LOWER_LEG = Sääre pikkus
+skeleton_bone-LOWER_LEG-desc = See on kaugus põlvedest pahkluudeni.
+    Seadistamiseks reguleerige esmalt õigesti väärtust "{ skeleton_bone-leg_group }", seejärel muutke seda,
+    kuni teie virtuaalsed põlved on päris põlvedega samal kõrgusel.
 skeleton_bone-FOOT_LENGTH = Jala Pikkus
+skeleton_bone-FOOT_LENGTH-desc = See on kaugus pahkluudest varvasteni.
+    Seadistamiseks tõuske kikivarvule ja muutke väärtust, kuni teie virtuaalsed jalad püsivad paigal.
 skeleton_bone-FOOT_SHIFT = Jala Nihe
+skeleton_bone-FOOT_SHIFT-desc = See väärtus on horisontaalne kaugus põlvest pahkluuni.
+    See nihutab jalgade ankurpunkti erinevate avatariluustikega arvestamiseks.
+    Seadistamiseks kallutage jalalaba pärast mängusisest kalibreerimist allapoole. Kui jalg liigub seejuures alla,
+    suurendage väärtust; kui jalg liigub üles, vähendage seda. Pärast muutmist kalibreerige kindlasti uuesti.
 skeleton_bone-SHOULDERS_DISTANCE = Õlgade Kaugus
+skeleton_bone-SHOULDERS_DISTANCE-desc = See on vertikaalne kaugus kaela alaosast õlgadeni.
+    Seadistamiseks määrake väärtus "{ skeleton_bone-UPPER_ARM }" nulliks ja muutke seda, kuni teie virtuaalsed küünarnuki jälgijad
+    joonduvad vertikaalselt päris õlgadega.
 skeleton_bone-SHOULDERS_WIDTH = Õlgade Laius
+skeleton_bone-SHOULDERS_WIDTH-desc = See on horisontaalne kaugus õlgade vahel.
+    Seadistamiseks määrake väärtus "{ skeleton_bone-UPPER_ARM }" nulliks ja muutke seda, kuni teie virtuaalsed küünarnuki jälgijad
+    joonduvad horisontaalselt päris õlgadega.
+skeleton_bone-arm_group = Käe pikkus
+skeleton_bone-arm_group-desc = See on kaugus õlgadest randmeteni.
+    Seadistamiseks reguleerige esmalt õigesti väärtust "{ skeleton_bone-SHOULDERS_DISTANCE }", määrake "{ skeleton_bone-HAND }"
+    nulliks ja muutke seda, kuni teie käejälgijad joonduvad randmetega.
 skeleton_bone-UPPER_ARM = Õlavarre Pikkus
+skeleton_bone-UPPER_ARM-desc = See on kaugus õlgadest küünarnukkideni.
+    Seadistamiseks reguleerige esmalt õigesti väärtust "{ skeleton_bone-arm_group }", seejärel muutke seda, kuni
+    teie küünarnuki jälgijad joonduvad päris küünarnukkidega.
 skeleton_bone-LOWER_ARM = Käsivarre Kaugus
+skeleton_bone-LOWER_ARM-desc = See on kaugus küünarnukkidest randmeteni.
+    Seadistamiseks reguleerige esmalt õigesti väärtust "{ skeleton_bone-arm_group }", seejärel muutke seda, kuni
+    teie küünarnuki jälgijad joonduvad päris küünarnukkidega.
+skeleton_bone-HAND = Käelaba pikkus
+skeleton_bone-HAND-desc = See on kaugus randmetest sõrmenukkideni.
+    Seadistamiseks reguleerige esmalt õigesti väärtust "{ skeleton_bone-arm_group }", seejärel muutke seda, kuni teie
+    käejälgijad joonduvad vertikaalselt sõrmenukkidega.
 
 ## Tracker reset buttons
-
 reset-reset_all = Lähtesta kõik proportsioonid
+reset-reset_all_warning-reset = Lähtesta proportsioonid
 reset-reset_all_warning-cancel = Tühista
 reset-full = Lähtesta
 reset-mounting = Lähtesta Paigaldusasend
+reset-mounting-feet = Jalgade kalibreerimine
+reset-mounting-toes = Varvaste kalibreerimine
+reset-mounting-fingers = Sõrmede kalibreerimine
 reset-yaw = Lähtesta lengerdus
+reset-error-mounting-need_full_reset = Enne paigalduse kalibreerimist on vaja täielikku lähtestamist
+reset-error-yaw-need_full_reset = Enne lengerduse lähtestamist on vaja täielikku lähtestamist
+reset-error-need_positional_head = Sammuga paigalduse kalibreerimiseks on vaja VR-peakomplekti või positsioonijälgijat
+reset-error-no_trackers = Ühtegi jälgijat pole saadaval
+reset-error-no_feet_tracker = Ühtegi jalajälgijat pole määratud / saadaval
 
 ## Navigation bar
-
 navbar-home = Kodu
 navbar-body_proportions = Keha Proportsioonid
 navbar-trackers_assign = Jälgija Määramine
 navbar-mounting = Jälgijate Paigalduse Kalibreerimine
 navbar-onboarding = Häälestusviisard
 navbar-settings = Seaded
+navbar-connect_trackers = Ühenda jälgijad
 
 ## Biovision hierarchy recording
-
 bvh-start_recording = Salvesta BVH
+bvh-stop_recording = Salvesta BVH-salvestis
 bvh-recording = Salvestamine...
+bvh-save_title = Salvesta BVH-salvestis
 
 ## Tracking pause
-
 tracking-unpaused = Peata jälgimine
 tracking-paused = Jätka jälgimine
 
 ## Widget: Developer settings
-
 widget-developer_mode = Arendaja režiim
 widget-developer_mode-high_contrast = Kõrge kontrastsus
 widget-developer_mode-precise_rotation = Täpne pööre
@@ -112,29 +250,39 @@ widget-developer_mode-fast_data_feed = Kiire andmevoog
 widget-developer_mode-raw_slime_rotation = Toores pööre
 
 ## Widget: IMU Visualizer
-
 widget-imu_visualizer = Rotatsiooni
+widget-imu_visualizer-preview = Eelvaade
+widget-imu_visualizer-hide = Peida
 widget-imu_visualizer-rotation_raw = Toores
 widget-imu_visualizer-rotation_preview = Eelvaade
+widget-imu_visualizer-acceleration = Kiirendus
+widget-imu_visualizer-position = Positsioon
+widget-imu_visualizer-stay_aligned = Püsi joondatuna
 
 ## Tracker status
-
 tracker-status-none = Staatuseta
 tracker-status-busy = Hõivatud
 tracker-status-error = Viga
 tracker-status-disconnected = Ühendus katkestatud
 tracker-status-occluded = Jälgija kadunud
+tracker-status-ok = OK
+tracker-status-timed_out = Aegunud
+tracker-status-sleeping = Unerežiimis
 
 ## Tracker status columns
-
 tracker-table-column-name = Nimi
 tracker-table-column-type = Tüüp
 tracker-table-column-battery = Patarei
+tracker-table-column-ping = Ping
+tracker-table-column-tps = TPS
+tracker-table-column-temperature = Temp. °C
+tracker-table-column-linear-acceleration = Kiirendus X/Y/Z
 tracker-table-column-rotation = Pööre X/Y/Z
 tracker-table-column-position = Positsioon X/Y/Z
+tracker-table-column-stay_aligned = Püsi joondatuna
+tracker-table-column-url = URL
 
 ## Tracker rotation
-
 tracker-rotation-front = Ees
 tracker-rotation-front_left = Ees vasakul
 tracker-rotation-front_right = Ees paremal
@@ -144,19 +292,30 @@ tracker-rotation-back = Taga
 tracker-rotation-back_left = Taga vasakul
 tracker-rotation-back_right = Taga paremal
 tracker-rotation-custom = Kohandatud
+tracker-rotation-mounting_reset = (kasutades paigaldusasendi lähtestuse suunda)
 
 ## Tracker information
-
 tracker-infos-manufacturer = Tootja
 tracker-infos-display_name = Kuvatav Nimi
 tracker-infos-custom_name = Kohandatud Nimi
 tracker-infos-url = Jälgija URL
 tracker-infos-hardware_identifier = Riistvara ID
+tracker-infos-mac_address = MAC-aadress
 tracker-infos-imu = IMU sensor
 tracker-infos-board_type = Põhiplaat
+tracker-infos-network_version = Protokolli versioon
+tracker-infos-magnetometer = Magnetomeeter
+tracker-infos-magnetometer-status-v1 =
+    { $status ->
+    *[NOT_SUPPORTED] Pole toetatud
+    [DISABLED] Keelatud
+    [ENABLED] Lubatud
+    }
+tracker-infos-packet_loss = Paketikaotus
+tracker-infos-packets_lost = Kaotatud paketid
+tracker-infos-packets_received = Vastuvõetud paketid
 
 ## Tracker settings
-
 tracker-settings-back = Minge tagasi jälgija loendise
 tracker-settings-title = Jälgija Seaded
 tracker-settings-assignment_section = Jälgija asukoha määramine
@@ -165,30 +324,90 @@ tracker-settings-assignment_section-edit = Muuda jälgija asukohta
 tracker-settings-mounting_section = Paigaldusasend
 tracker-settings-mounting_section-description = Kuhu on jälgija paigaldatud.
 tracker-settings-mounting_section-edit = Muuda paigaldusasendit
+tracker-settings-use_mag = Luba magnetomeeter sellel jälgijal
+
+# Multiline!
+tracker-settings-use_mag-description = Kas see jälgija peaks triivi vähendamiseks kasutama oma magnetomeetrit, kui magnetomeetri kasutamine on lubatud? <b>Ärge lülitage jälgijat selle muutmise ajal välja!</b>
+
+    Esmalt peate magnetomeetri kasutamise lubama, <magSetting>klõpsake siin, et minna seade juurde</magSetting>.
+tracker-settings-use_mag-label = Luba magnetomeeter
+
+# The .<name> means it's an attribute and it's related to the top key.
+# In this case that is the settings for the assignment section.
+tracker-settings-bone_offset_section = Luu nihe
+tracker-settings-bone_offset_section-description = Luu nihe sellest jälgijast meetrites.
+tracker-settings-bone_offset_section-x = X
+tracker-settings-bone_offset_section-y = Y
+tracker-settings-bone_offset_section-z = Z
 tracker-settings-name_section = Jälgija Nimi
 tracker-settings-name_section-description = Anna talle armas hüüdnimi :)
 tracker-settings-name_section-placeholder = NightyBeast-i vasak käsi
 tracker-settings-name_section-label = Jälgija Nimi
+tracker-settings-name_section-save_error = Jälgija nime ei õnnestunud salvestada.
+tracker-settings-forget = Unusta jälgija
+tracker-settings-forget-description = Katkestab jälgija ühenduse ja eemaldab selle rakendusest { -app-name } koos salvestatud seadetega (kehaosa, paigaldusasend, nimi). Kui jälgija on endiselt sisse lülitatud, kuvatakse see avalehel uute jälgijate all, et saaksite selle uuesti lisada.
+tracker-settings-forget-label = Unusta jälgija
+tracker-settings-forget-modal-title = Kas unustada see jälgija?
+tracker-settings-forget-modal-cancel = Tühista
+tracker-settings-forget-modal-confirm = Unusta jälgija
+tracker-settings-imu_graphs-title = Jälgija reaalajas andmed
+tracker-settings-imu_graphs-raw_accel = Toores kiirendus
+tracker-settings-imu_graphs-linear_accel = Lineaarne kiirendus
+tracker-settings-imu_graphs-raw_rotation = Toores pööre
+tracker-settings-imu_graphs-rotation = Pööre
+tracker-settings-imu_graphs-live-pause = Peata reaalajas voog
+tracker-settings-imu_graphs-live-resume = Jätka reaalajas voogu
+tracker-settings-update-unavailable-v2 = Väljalaskeid ei leitud
+tracker-settings-update-incompatible = Ei saa värskendada. Ühildumatu põhiplaat või püsivara versioon
+tracker-settings-update-low-battery = Ei saa värskendada. Aku laetus on alla 50%
+tracker-settings-update-up_to_date = Ajakohane
+tracker-settings-update-blocked = Värskendus pole saadaval; teisi väljalaskeid pole.
+tracker-settings-update = Värskenda kohe
+tracker-settings-update-title = Püsivara versioon
+tracker-settings-current-version = Praegune
+tracker-settings-latest-version = Uusim
+tracker-settings-build-date = Koostamise kuupäev
 
 ## Dongle settings
-
+dongle-infos-model = Mudel
 dongle-infos-hardware_revision = Riistvara revisjon
+dongle-status-connected = Ühendatud
 dongle-status-disconnected = Ühendus katkestatud
 dongle-settings-back = Minge tagasi jälgija loendise
+dongle-settings-title = Dongli seaded
+dongle-settings-name_section = Dongli nimi
+dongle-settings-name_section-description = Anna talle armas hüüdnimi :3
+dongle-settings-name_section-placeholder = Futura USB-vidin
+dongle-settings-update = Värskenda kohe
+dongle-settings-update-title = Püsivara versioon
+dongle-settings-paired_trackers = Seotud jälgijad
+dongle-settings-paired_trackers-empty = Selle dongliga pole veel ühtegi jälgijat seotud.
+dongle-settings-pair = Seo jälgija
+dongle-settings-forget_tracker = Unusta
+dongle-settings-forget_tracker_aria = Unusta { $name }
+dongle-settings-telemetry-title = Reaalajas telemeetria
+dongle-settings-telemetry-select_trackers = Vali jälgijad
+dongle-settings-telemetry-select_trackers-summary = { $count } / { $total } jälgijat
+dongle-settings-telemetry-show_min_max = Min/Maks
+dongle-settings-telemetry-chart_rssi = RSSI · dBm
+dongle-settings-telemetry-chart_loss = Paketikaotus · %
+dongle-settings-telemetry-chart_gaps = Kaotuslüngad · TPS-i suhtelised paketilüngad
+dongle-settings-telemetry-footnote = Kaotuslüngad tähistavad lõike, kus pakettide uuendused viibisid võrreldes jälgija TPS-i sagedusega. Tumedamad ja laiemad märgid näitavad pikemat katkestust.
+
+# Accessible name and tooltip for the icon-only button that pauses/resumes the live telemetry feed
+dongle-settings-telemetry-live-pause = Peata reaalajas voog
+dongle-settings-telemetry-live-resume = Jätka reaalajas voogu
 
 ## Tracker part card info
-
 tracker-part_card-unassigned = Määramata
 
 ## Body assignment menu
-
 body_assignment_menu = Kus te soovite, et jälgija oleks?
 body_assignment_menu-description = Vali asukoht kuhu te soovite, et jälgija määratakse. Alternatiivina saate te hallata kõiki jälgijaid korraga mitte ükshaaval.
 body_assignment_menu-manage_trackers = Halda kõiki jälgijaid
 body_assignment_menu-unassign_tracker = Tühista jälgija määramine
 
 ## Tracker assignment menu
-
 # A -translation_key (with a dash in the front) means that it's a label.
 # It can only be used in the translation file, it's nice for reusing names and that kind of stuff.
 #
@@ -196,50 +415,288 @@ body_assignment_menu-unassign_tracker = Tühista jälgija määramine
 # maybe your language does.
 # This line cares about multilines.
 # <b>text</b> means that the text should be bold.
-tracker_selection_menu-neck_warning =
-    <b>Hoiatus:</b> Kaelajälgija võib olla surmav, kui seda liiga tihedalt reguleerida,
+tracker_selection_menu-neck_warning = <b>Hoiatus:</b> Kaelajälgija võib olla surmav, kui seda liiga tihedalt reguleerida,
     rihm võib vere ringluse pähe lõpetada!
 tracker_selection_menu-neck_warning-done = Ma mõistan riske
 tracker_selection_menu-neck_warning-cancel = Tühista
 
 ## Mounting menu
-
 mounting_selection_menu = Kus te soovite, et see jälgija paikneks?
 mounting_selection_menu-close = Sulge
 
 ## Sidebar settings
-
+settings-advanced_section = Täpsemad seaded
+settings-sidebar-profiles = Profiilid
+settings-profiles-settings = Seadete profiilid
+settings-profiles-settings-description = Sinu seadistus: jälgijad, väljundid, lähtestamised, kiirklahvid ja kõik muud seaded. Profiili vahetamine rakendab need kohe.
+settings-profiles-user = Kasutajaprofiilid
+settings-profiles-user-description = Jälgijate kandja andmed: pikkus ja kehaproportsioonid.
+settings-profiles-new_settings = Uus profiil
+settings-profiles-new_user = Uus profiil
+settings-profiles-default_name = Profiil { $n }
+settings-profiles-start_from = Alusta valikust
+settings-profiles-start_from-defaults = Vaikeseaded
+settings-profiles-start_from-copy = Koopia profiilist { $name }
+settings-profiles-name = Profiili nimi
+settings-profiles-create = Loo
+settings-profiles-save = Salvesta
+settings-profiles-cancel = Tühista
+settings-profiles-rename = Nimeta ümber
+settings-profiles-duplicate = Dubleeri
+settings-profiles-delete = Kustuta
+settings-profiles-delete-active = Selle profiili kustutamiseks vali esmalt mõni teine profiil
+settings-profiles-delete_action = Kustuta
+settings-profiles-delete_confirm = Kas kustutada "{ $name }"? Seda toimingut ei saa tagasi võtta.
+settings-profiles-copy_name = { $name } koopia
+settings-profiles-error-invalid_kind = Profiili tüüp puudub.
+settings-profiles-error-invalid_name = Nimed võivad sisaldada ainult tähti, numbreid, tühikuid ning märke - ja _, pikkusega kuni 64 tähemärki.
+settings-profiles-error-already_exists = Selle nimega profiil on juba olemas.
+settings-profiles-error-not_found = Seda profiili pole enam olemas.
+settings-profiles-error-is_active = Valitud profiili ei saa kustutada. Vali esmalt teine profiil.
+settings-profiles-error-failed = Server ei saanud profiilifaile salvestada.
+settings-sidebar-search = Otsi seadeid ja lehti
+settings-sidebar-search-empty = Otsingule vastavaid tulemusi ei leitud
+settings-sidebar-search-hint = Kirjuta, et otsida kõigi seadete ja lehtede seast
+settings-sidebar-search-navigate = Liigu
+settings-sidebar-search-open = Ava
+settings-sidebar-search-close = Sulge
+settings-search-section-page = Leht
+settings-search-manual_proportions = Käsitsi proportsioonid
 settings-sidebar-general = Tavaline
+settings-sidebar-outputs = Väljundid
+settings-sidebar-routing = Luude suunamine
+settings-sidebar-driver = SteamVR / Monado
+settings-sidebar-resets = Lähtestamised
+settings-sidebar-stay_aligned = Püsiv joondus
+settings-sidebar-tracking = Jälgimine
 settings-sidebar-trackers = Jälgia
 settings-sidebar-interface = Liides
+settings-sidebar-vrchat_osc = VRChat OSC
+settings-sidebar-osc_vmc = VMC
 settings-sidebar-utils = Olemus / Lisad
 settings-sidebar-serial = Jadakonsool
+settings-sidebar-logs = Logid
 settings-sidebar-appearance = Välimus
+settings-sidebar-home = Avakuva
+settings-sidebar-checklist = Jälgimise kontroll-loend
+settings-sidebar-behavior = Käitumine
+settings-sidebar-firmware-tool = DIY püsivara tööriist
+settings-sidebar-vrc_warnings = VRChat-i seadistuse hoiatused
+settings-sidebar-advanced = Täpsemad
 
 ## Bone routing settings
+settings-routing = Luude suunamine
+settings-routing-description = Vali, mida iga väljund saadab.
+    SteamVR/Monado, VRChat OSC ja VMC võivad saada erineva kehaosade komplekti.
+settings-routing-mode = Suunamisrežiim
+settings-routing-automatic-label = Automaatne suunamine
+settings-routing-automatic-description = Saadab iga luu sobivaimale väljundile, et midagi ei saadetaks topelt. Lülita see välja, et valida iga luu väljundid käsitsi.
+settings-routing-bone = Luu
+settings-routing-cell-required = Selle väljundi jaoks kohustuslik
+settings-routing-cell-unavailable = Väljund pole sellel platvormil saadaval
+settings-routing-cell-duplicate = Luu on suunatud mitmele väljundile, mis võib rakendustes kuvada topeltjälgijaid
+settings-routing-duplicate-warning =
+    { $bones } { $boneCount ->
+    [one] on
+    *[other] on
+    } suunatud mitmele väljundile ({ $outputs }), mis võib rakendustes kuvada topeltjälgijaid.
+settings-routing-outputs = Väljundid
+settings-routing-bones = Luud
+settings-routing-bones-description = Lülita automaatne suunamine välja, et valida iga väljundi luud käsitsi.
+settings-routing-legend-sent = Saadetud
+settings-routing-legend-not_sent = Toetatud, ei saadeta
+settings-routing-legend-unsupported = Ei ole toetatud
+settings-routing-legend-editable = Saab sisse/välja lülitada
+settings-routing-output-driver = SteamVR / Monado
+settings-routing-output-vrc_osc = VRChat OSC
+settings-routing-output-vmc = VMC
+settings-routing-output-bone-count = { $routed } / { $accepts } luud suunatud
+settings-routing-output-badge-sending = Saadab
+settings-routing-output-sending-description = Ühendatud ja võtab luuandmeid vastu.
+settings-routing-output-badge-stopped = Ei tööta
+settings-routing-output-stopped-description = SteamVR-i või Monado draiver pole ühendatud.
+settings-routing-output-badge-idle = Ootel
+settings-routing-output-idle-description = Lubatud, kuid kaugotspunkti pole veel leitud.
+settings-routing-output-badge-off = Väljas
+settings-routing-output-off-description = Keelatud selle seadetes.
+settings-routing-output-badge-empty = Midagi pole suunatud
+settings-routing-output-empty-description = Lubatud, kuid sellele pole ühtegi luud suunatud.
+settings-routing-output-badge-unavailable = Pole saadaval
+settings-routing-output-unavailable-description = Väljund pole sellel platvormil saadaval.
+settings-routing-group-spine = Selgroog ja torso
+settings-routing-group-legs = Jalad
+settings-routing-group-arms = Käed
+settings-routing-group-fingers = Sõrmed
+settings-routing-row-left_fingers = Vasaku käe sõrmed
+settings-routing-row-right_fingers = Parema käe sõrmed
+settings-routing-group-toes = Varbad
+settings-routing-row-left_toes = Vasaku jala varbad
+settings-routing-row-right_toes = Parema jala varbad
+settings-routing-hands-warning = <b>Hoiatus:</b> Käte suunamine SteamVR-i/Monadosse asendab sinu päris kontrollerite sisendi.
+    Tee seda ainult siis, kui soovid, et { -app-name }-i jälgijad jälgiksid sinu käsi.
 
+    Kas suunata käed ikkagi sinna?
 settings-routing-hands-warning-cancel = Tühista
+settings-routing-hands-warning-done = Suuna käed
 
 ## SteamVR / Monado output settings
 
+settings-driver = SteamVR / Monado
+settings-driver-description = SlimeVR-i draiveri seaded, mida kasutavad nii SteamVR kui ka Monado.
+settings-driver-output_group = Väljund
+settings-driver-data_group = Saadetavad andmed
 settings-driver-enable = Luba
+settings-driver-enable-description = Saada oma jälgijad SteamVR-i või Monadosse ja võta neid sealt vastu SlimeVR-i draiveri kaudu. Kui see on välja lülitatud, ei saa need üldse rakendusega { -app-name } ühenduda.
+settings-driver-status-title = Olek
+settings-driver-status-connection = Draiveri ühendus
+settings-driver-status-badge-connected = Ühendatud
+settings-driver-status-badge-waiting = Ootel
+settings-driver-status-badge-disabled = Väljas
+settings-driver-status-badge-unavailable = Pole saadaval
+settings-driver-status-connection-connected = Draiver on ühendatud ja võtab sinu jälgijaid vastu.
+settings-driver-status-connection-waiting = Ootab, kuni SteamVR või Monado ühendub SlimeVR-i draiveri kaudu.
+settings-driver-status-connection-disabled = Välja lülitatud, seega ei saa miski ühenduda.
+settings-driver-status-connection-unavailable = Seda väljundit sellel platvormil ei eksisteeri.
+settings-driver-bones = Saadetavad luud
+settings-driver-bones-description = Selle väljundi saadetavad luud seadistatakse jaotises Luude suunamine.
+settings-driver-bones-link = Ava Luude suunamine
+settings-driver-velocity = Saada kiirus
+settings-driver-velocity-description = Saada draiverile lineaar- ja nurkkiiruse andmed. Võimaldab SteamVR-i/Monado jälgijate asendi ennustamist ning ühilduvust rakendustega, mis neid andmeid eeldavad.
 
 ## Tracker mechanics
-
+settings-general-mounting_method = Paigaldusasendi kalibreerimismeetod
+settings-general-mounting_method-pose_only = Kasutatakse ainult poosi abil paigalduse kalibreerimisel.
+settings-general-mounting_method-description = Millist paigalduskalibreerimise meetodit kasutada jälgijate paigaldusasendi kalibreerimiseks.
 settings-general-tracker_mechanics-filtering = Filtreerimine
-settings-general-tracker_mechanics-filtering-type-none = Ei mingit filtreerimist
-settings-general-tracker_mechanics-filtering-type-none-description = Kasutage pöörlemist nii nagu on. Ei tee mingit filtreerimist.
-settings-general-tracker_mechanics-filtering-type-smoothing = Silestamine
-settings-general-tracker_mechanics-filtering-type-smoothing-description = Teeb liigutused siledaks, aga lisab aega jälgija ja programmi vahel.
-settings-general-tracker_mechanics-filtering-type-prediction = Ennustamine
-settings-general-tracker_mechanics-filtering-amount = Amount
+settings-general-tracker_mechanics-filtering-smoothing-strength = Silumise tugevus
+settings-general-tracker_mechanics-filtering-smoothing-strength-description = Silub liikumist. Keelamiseks määra väärtuseks 0.
+settings-general-tracker_mechanics-filtering-prediction-strength = Ennustamise tugevus
+settings-general-tracker_mechanics-filtering-prediction-strength-description = Kompenseerib viivitust. Keelamiseks määra väärtuseks 0.
+settings-general-fk_settings-reset_behaviour_group = Lähtestamise käitumine
+settings-general-tracker_mechanics-yaw-reset-smooth-time = Lengerduse lähtestamise silumisaeg
+settings-general-tracker_mechanics-yaw-reset-smooth-time-description = Silub jälgijate pööret lengerduse lähtestamisel. 0s keelab silumise.
+settings-general-tracker_mechanics-save_mounting_reset = Salvesta automaatne paigalduse kalibreerimine
+settings-general-tracker_mechanics-save_mounting_reset-description = Salvestab jälgijate automaatse paigalduse kalibreerimise taaskäivitamiste vahel. Kasulik
+    kui kannad ülikonda, kus jälgijad ei liigu sessioonide vahel paigast. <b>Ei ole tavakasutajatele soovitatav!</b>
+settings-general-tracker_mechanics-magnetometer_group = Magnetomeeter
+settings-general-tracker_mechanics-connection_group = Ühendus
+settings-general-tracker_mechanics-use_mag_on_all_trackers = Kasuta magnetomeetrit kõigil IMU-jälgijatel, mis seda toetavad
+settings-general-tracker_mechanics-use_mag_on_all_trackers-description = Kasutab magnetomeetrit kõigil jälgijatel, millel on selleks ühilduv püsivara, vähendades triivi stabiilse magnetväljaga keskkonnas.
+    Saab iga jälgija seadetes eraldi keelata. <b>Palun ära lülita selle valiku muutmise ajal ühtegi jälgijat välja!</b>
+settings-general-tracker_mechanics-trackers_over_usb = Jälgijad USB kaudu
+settings-general-tracker_mechanics-trackers_over_usb-description = Lubab HID-jälgijate andmete vastuvõtmise USB kaudu. Veendu, et ühendatud jälgijatel oleks <b>ühendus HID kaudu</b> lubatud!
+settings-general-tracker_mechanics-timeout_delay = Aegumise viivitus
+settings-general-tracker_mechanics-timeout_delay-description = Kui kaua oodatakse enne, kui jälgija märgitakse ühenduse katkemisel olekusse '{ tracker-status-disconnected }'.
+settings-stay_aligned-description = Püsiv joondus vähendab jälgijate IMU triivi. Paigal püsivad jälgijad lukustatakse kohale ilma seadistamiseta. Et korrigeerida jälgijaid ka liikumise ajal, salvesta poosid, mida nendega kasutad.
+settings-stay_aligned-enabled-label = Luba püsiv joondus
+settings-stay_aligned-enabled-label-description = Lülita püsiv joondus kõigil oma jälgijatel sisse või välja.
+settings-stay_aligned-status_group = Olek
+settings-stay_aligned-status-correction = Korrigeerimine
+settings-stay_aligned-status-position = Praegu tuvastatud asend
+settings-stay_aligned-position-unknown = Tundmatu
+settings-stay_aligned-position-standing = Seisev
+settings-stay_aligned-position-sitting = Istuv
+settings-stay_aligned-position-flat = Põrandal
+settings-stay_aligned-position-kneeling = Põlvili
+settings-stay_aligned-trackers-missing = Jälgija puudub järgmistele osadele: { $parts }.
+settings-stay_aligned-status-badge-disabled = Väljas
+settings-stay_aligned-status-badge-correcting = Korrigeerib
+settings-stay_aligned-status-badge-not_correcting = Ei korrigeeri
+settings-stay_aligned-status-text-disabled = Jälgijate korrigeerimiseks luba püsiv joondus.
+settings-stay_aligned-status-text-correcting = Liikuvaid jälgijaid korrigeeritakse sinu praeguse poosi põhjal.
+settings-stay_aligned-status-text-pose_unusable = Liikuvaid jälgijaid selles poosis ei korrigeerita.
+settings-stay_aligned-status-pose-name = { $pose }.
+settings-stay_aligned-status-badge-pose-ready = Valmis
+settings-stay_aligned-status-badge-pose-not_recorded = Salvestamata
+settings-stay_aligned-status-badge-pose-disabled = Välja lülitatud
+settings-stay_aligned-status-badge-pose-unknown = Tuvastamata
+settings-stay_aligned-status-pose-ready = Liikuvaid jälgijaid saab selle poosi abil korrigeerida.
+settings-stay_aligned-status-pose-not_recorded = Salvesta see poos, et liikuvaid jälgijaid saaks selles korrigeerida.
+settings-stay_aligned-status-pose-disabled = See poos on välja lülitatud, seega selles liikuvaid jälgijaid ei korrigeerita.
+settings-stay_aligned-status-pose-unknown = Sinu asend ei vasta ühelegi poosile, seega liikuvaid jälgijaid ei korrigeerita.
+settings-stay_aligned-status-largest_correction = Suurim korrigeerimine
+settings-stay_aligned-status-largest_correction-part = { $part }, alates viimasest lähtestamisest.
+settings-stay_aligned-status-largest_correction-none = Alates viimasest lähtestamisest pole ühtegi jälgijat korrigeeritud.
+settings-stay_aligned-status-largest_correction-off = Kui püsiv joondus on välja lülitatud, ei korrigeerita midagi.
+settings-stay_aligned-poses_group = Lõdvestunud poosid
+settings-stay_aligned-poses_group-description = Püsiv joondus peab teadma, kuidas su jalad igas mänguasendis puhkavad. Salvesta need poosid, mida kasutad. Kasutatakse ainult jalgu ja torsot; su käed võivad olla ükskõik kus.
+settings-stay_aligned-pose-standing = Seistes
+settings-stay_aligned-pose-standing-description = Seiske lõdvestunult, jalad loomulikus asendis.
+settings-stay_aligned-pose-sitting = Toolil istumine
+settings-stay_aligned-pose-sitting-description = Istuge lõdvestunult toolil nii, et jalad puudutavad põrandat.
+settings-stay_aligned-pose-flat = Põrandal istumine või selili lamamine
+settings-stay_aligned-pose-flat-description = Istuge lõdvestunult põrandal, jalad enda ees.
+settings-stay_aligned-badge-recorded = Salvestatud
+settings-stay_aligned-badge-not_recorded = Salvestamata
+settings-stay_aligned-badge-default = Vaikimisi
+settings-stay_aligned-record = Salvesta
+settings-stay_aligned-record_again = Salvesta uuesti
+settings-stay_aligned-toggle-record_first = Salvestage see poos esmalt
+settings-stay_aligned-debug-label = Silumine
+settings-stay_aligned-debug-description = Palun lisage oma seaded, kui teatate Stay Alignediga seotud probleemidest.
+settings-stay_aligned-debug-copy-label = Kopeeri seaded lõikelauale
+settings-stay_aligned-debug-copy-short = Kopeeri
 
 ## Stay Aligned pose recorder
-
+settings-stay_aligned-recorder-close = Tühista
+settings-stay_aligned-recorder-step-trackers = Jälgijad
+settings-stay_aligned-recorder-step-full_reset = Täielik lähtestamine
+settings-stay_aligned-recorder-step-mounting = Paigalduse kalibreerimine
+settings-stay_aligned-recorder-step-feet_mounting = Jalgade kalibreerimine
+settings-stay_aligned-recorder-step-record = Poosi salvestamine
+settings-stay_aligned-recorder-trackers-intro = Stay Aligned vajab rinna-, vöö- või puusajälgijat ning mõlema reie ja mõlema pahkluu jälgijat.
+settings-stay_aligned-recorder-trackers-assign = Määra jälgijad
+settings-stay_aligned-recorder-full_reset-intro = Poose mõõdetakse kalibreeritud jälgijate põhjal, seega tuleb teie jälgijatele esmalt teha täielik lähtestamine.
+settings-stay_aligned-recorder-mounting-intro = Teie jalgade suunda mõõdetakse selle järgi, kuidas jälgijad on paigaldatud, seega tuleb need esmalt kalibreerida.
+settings-stay_aligned-recorder-feet_mounting-intro = Teie jalalabade nurka mõõdetakse selle järgi, kuidas jalajälgijad on paigaldatud, ning jalgadel on omaette kalibreerimine.
+settings-stay_aligned-recorder-arms = Käsivarred ja käed võivad olla mis tahes asendis.
+settings-stay_aligned-recorder-record-step-0 = 1. Vajutage "Alusta" ja võtke seejärel poos sisse.
+settings-stay_aligned-recorder-record-step-1 = 2. Olge paigal. Poos salvestatakse niipea, kui kõik teie jälgijad on paigal.
+settings-stay_aligned-recorder-start = Alusta
+settings-stay_aligned-recorder-start_over = Alusta uuesti
+settings-stay_aligned-recorder-try_again = Proovi uuesti
+settings-stay_aligned-recorder-redo_preparation = Tee ettevalmistus uuesti
+settings-stay_aligned-recorder-live-hold = Hoidke poosi ja hoidke jälgijad paigal.
+settings-stay_aligned-recorder-live-wrong_pose = Vale poos.
+settings-stay_aligned-recorder-live-detected = Tuvastatud: { $position }.
+settings-stay_aligned-recorder-live-not_still = Mõned jälgijad ei püsinud paigal.
+settings-stay_aligned-recorder-live-missing = Mõned jälgijad on puudu.
+settings-stay_aligned-recorder-live-not_calibrated = Teie jälgijad vajavad esmalt lähtestamist.
+settings-stay_aligned-recorder-part-upper_body = Ülakeha
+settings-stay_aligned-recorder-state-still = Paigal
+settings-stay_aligned-recorder-state-moving = Liigub
 
 ## Keybinds Page
-
+settings-keybinds-description = Muutke erinevate otseteede kiirklahve
+keybind_config-keybind_name = Kiirklahv
+keybind_config-keybind_value = Kombinatsioon
+keybind_config-keybind_delay = Viivitus (sekundites)
+settings-keybinds_full-reset = Täielik lähtestamine
+settings-keybinds_yaw-reset = Lengerduse lähtestamine
+settings-keybinds_mounting-reset = Paigaldusasendi lähtestamine
+settings-keybinds_feet-mounting-reset = Jalgade paigaldusasendi lähtestamine
+settings-keybinds_pause-tracking = Peata jälgimine
+settings-keybinds_reset-all-button = Lähtesta kõik
+settings-keybinds-system-managed-description = Teie töölaud haldab globaalseid kiirklahve ise, seega tuleb neid muuta süsteemi seadetes.
+settings-keybinds-open-system-settings-button = Ava süsteemi seaded
+settings-keybinds-system-managed-hint = Määratakse süsteemi seadetes
+settings-keybinds-unsupported-description = Globaalsed kiirklahvid ei ole sellel platvormil toetatud.
+settings-sidebar-keybinds = Kiirklahvid
+settings-keybinds-recorder-modal-title = Määra kiirklahv toimingule
+settings-keybinds-recorder-modal-unbind-button = Eemalda seos
+settings-keybinds-recorder-modal-done-button = Valmis
 settings-keybinds-recorder-modal-cancel-button = Tühista
+settings-keybinds-recorder-modal-key-enter = Enter
+settings-keybinds-recorder-modal-key-backspace = Backspace
+settings-keybinds-recorder-modal-key-escape = Esc
+settings-keybinds-already-assigned = Juba kasutusel: { $name }
+settings-keybinds-click-to-record = Klõpsake kiirklahvi salvestamiseks
+settings-keybinds-change-shortcut = Klõpsake kiirklahvi muutmiseks
+settings-keybinds-reset-single = Taasta vaikimisi kiirklahv
+settings-reset-single = Taasta selle sätte vaikeväärtus
+settings-keybinds-recorder-hint-recording = Hoidke soovitud klahve all ja seejärel vabastage need
+settings-keybinds-error-unsupported-key = Seda klahvi ei saa kiirklahvina kasutada
+settings-keybinds-error-add-modifier = Hoidke koos selle klahviga all Ctrl, Alt või Super
 
 ## FK/Tracking settings
 
@@ -247,6 +704,7 @@ settings-keybinds-recorder-modal-cancel-button = Tühista
 # Why the name: came from the idea of noclip in video games, but is the opposite where clipping to the floor is a desired feature
 # Definition: prevents the foot trackers from going lower than they were when a reset was performed
 settings-general-fk_settings-leg_tweak-floor_clip = Põranda läbimine
+
 # Skating correction:
 # Why the name: without this enabled the feet will often slide across the ground as if you're skating across the ground.
 #  Since this largely prevents this, it corrects for it hence skating correction.
@@ -255,47 +713,91 @@ settings-general-fk_settings-leg_tweak-skating_correction = Libisemise korrigeer
 settings-general-fk_settings-leg_tweak-toe_snap = Varba klõpsatus maha
 settings-general-fk_settings-leg_tweak-foot_plant = Jalg maas
 settings-general-fk_settings-leg_tweak-skating_correction-amount = Libisemise korrigeerimine jõud
+settings-general-fk_settings-leg_tweak-skating_correction-amount-description = Suurem väärtus annab tugevama korrigeerimise, kuid võib teatud liigutuste ajal täpsust vähendada.
+settings-general-fk_settings-leg_tweak-skating_correction-description = Korrigeerib jalgade libisemist, kuid võib teatud liigutuste ajal täpsust vähendada.
+settings-general-fk_settings-leg_tweak-floor_clip-description = Takistab jalgade läbi põranda vajumist, tõstes neid vajadusel ülespoole.
+settings-general-fk_settings-leg_tweak-toe_snap-description = Kui jalajälgijaid ei kasutata, hindab kikivarvule tõusmisel jalgade pööret.
+settings-general-fk_settings-leg_tweak-foot_plant-description = Kui jalajälgijaid ei kasutata, hoiab jalad maapinnaga paralleelsena, kui need maad puudutavad.
 settings-general-fk_settings-leg_fk = Jalgade jälgimine
+settings-general-fk_settings-leg_fk-reset_mounting_feet-v1 = Sunni jalgade paigalduse kalibreerimine
+settings-general-fk_settings-leg_fk-reset_mounting_feet-description-v1 = Sunni keha paigalduse kalibreerimise ajal ka jalgade paigalduse kalibreerimine.
+settings-general-fk_settings-constraints_group = Piirangud
+settings-general-fk_settings-enforce_joint_constraints = Skeleti piirangud
+settings-general-fk_settings-enforce_joint_constraints-enforce_constraints-description = Takistab liigeste pöördumist üle nende piiri
+settings-general-fk_settings-position_group = Positsiooni jälgimine
+settings-general-fk_settings-ik = Positsiooniandmed
+settings-general-fk_settings-ik-use_position-description = Kasutab IK jaoks positsiooniandmeid jälgijatelt, mis neid pakuvad. Selle lubamisel tehke kindlasti täielik lähtestamine ja kalibreerige mängus uuesti.
+settings-general-fk_settings-reset_settings-reset_reliable_reference_attitude = Lähtesta HMD asend
+settings-general-fk_settings-reset_settings-reset_reliable_reference_attitude-description = Lähtestab täieliku lähtestamise käigus VR-peakomplekti vertikaalse pöörde. Kasulik, kui kannate seda otsaesisel VTubingu või mocapi jaoks. Ärge lubage tavaliseks VR-iks.
+settings-general-fk_settings-arms_mounting_reset_mode = Käte paigaldusasendi lähtestamise režiim
+settings-general-fk_settings-arms_mounting_reset_mode-description = Muutke, millist käte poosi oodatakse paigaldusasendi lähtestamisel.
+settings-general-fk_settings-arms_mounting_reset_mode-back = Taha
+settings-general-fk_settings-arms_mounting_reset_mode-back-description = Ootab, et õlavarred oleksid suunatud taha ja küünarvarred ette. Soovitatav VR-i jaoks.
+settings-general-fk_settings-arms_mounting_reset_mode-t_pose = T-poos
+settings-general-fk_settings-arms_mounting_reset_mode-t_pose-description = Ootab, et käed oleksid tõstetud külgedele.
+settings-general-fk_settings-arms_mounting_reset_mode-forward = Ette
+settings-general-fk_settings-arms_mounting_reset_mode-forward-description = Ootab, et käed oleksid tõstetud ette. Soovitatav VTubingu jaoks.
 settings-general-fk_settings-skeleton_settings-ratios = Skeleti suhted
+settings-general-fk_settings-skeleton_settings-ratios-description = Kohandage skeleti käitumist. Pärast nende muutmist võib olla vaja proportsioone uuesti reguleerida.
+settings-general-fk_settings-skeleton_settings-spine_curvature = Selgroo kõverus
+settings-general-fk_settings-skeleton_settings-spine_curvature-description = Kui palju selgroog painutamisel kõverdub, selle asemel et sirgeks jääda. Jäigemate liigutuste jaoks kasutage väiksemat väärtust, paindlikumate jaoks suuremat.
+settings-general-fk_settings-skeleton_settings-impute_spine_from_upper_to_lower = Hinda puuduvaid selgroojälgijaid ülalt alla
+settings-general-fk_settings-skeleton_settings-impute_spine_from_upper_to_lower-description = Puuduvate selgroojälgijate korral määrab, kui palju tugineda ülemiste jälgijate asemel alumistele. Väiksem väärtus annab suurema puusade iseseisvuse, suurem väärtus parandab stabiilsust pikali asendis.
+settings-general-fk_settings-skeleton_settings-interpolate_upper_legs_twist_with_lower_legs = Interpoleeri reite pööret säärte järgi
+settings-general-fk_settings-skeleton_settings-interpolate_upper_legs_twist_with_lower_legs-description = Kui palju järgib reite pööre säärte pööret. Liikumishõive (mocap) jaoks kasutage väiksemat väärtust, VR-i jaoks suuremat.
 settings-general-fk_settings-self_localization-title = Mocapi režiim
+settings-general-fk_settings-self_localization-description = Mocapi režiim võimaldab skeletil ligikaudselt oma asukohta jälgida ilma positsioonijälgijata.
 
 ## Gesture control settings (tracker tapping)
-
+settings-general-gesture_control-subtitle = Jälgija toimingud
 settings-general-gesture_control-description = Lubab lähtestada jälgija puudutades jälgijat. Jälgija kere kõige kõrgemal osal kasutatakse kiireks lähtestamiseks, jälgija vasaku jala kõige kõrgemal osal kasutatakse lähtestamiseks ja jälgija parema jala kõige kõrgemal osal kasutatakse paigalduse lähtestamiseks. Vajutused peavad toimuma 0.3 sekundi jooksul, et need registreeritaks.
+
 # This is a unit: 3 taps, 2 taps, 1 tap
 # $amount (Number) - Amount of taps (touches to the tracker's case)
 settings-general-gesture_control-taps =
     { $amount ->
-        [one] 1 puudutus
-       *[other] { $amount } puudutusi
+    [one] 1 puudutus
+    *[other] { $amount } puudutusi
     }
+
 # This is a unit: 3 trackers, 2 trackers, 1 tracker
 # $amount (Number) - Amount of trackers
 settings-general-gesture_control-trackers =
     { $amount ->
-        [one] 1 jälgija
-       *[other] { $amount } jälgijat
+    [one] 1 jälgija
+    *[other] { $amount } jälgijat
     }
-settings-general-gesture_control-yawResetEnabled = Luba puudutamine lengerduse lähtestamiseks
-settings-general-gesture_control-yawResetDelay = Lengerduse lähtestamise viivitus
-settings-general-gesture_control-yawResetTaps = Puudutust lengerduse lähtestamiseks
-settings-general-gesture_control-fullResetEnabled = Luba puudutus täielikuks lähtestamiseks
-settings-general-gesture_control-fullResetDelay = Tavalise lähtestamise viivitus
-settings-general-gesture_control-fullResetTaps = Puudutust tavaliseks lähtestamiseks
-settings-general-gesture_control-mountingResetEnabled = Luba, et vajutus lähtestab paigalduseasendi
-settings-general-gesture_control-mountingResetDelay = Paigaldusasendi lähtestamise viivitus
-settings-general-gesture_control-mountingResetTaps = Paigaldusasendi lähtestamise vajutus
+settings-general-gesture_control-BUTTON = Nupp
+settings-general-gesture_control-TAP = Puudutus
+settings-general-gesture_control-BOTH = Mõlemad
+settings-general-gesture_control-column-action = Toiming
+settings-general-gesture_control-column-tracker = Jälgija
+settings-general-gesture_control-column-method = Meetod
+settings-general-gesture_control-column-taps = Puudutused
+settings-general-gesture_control-column-delay = Viivitus
+settings-general-gesture_control-yawReset-name = Lengerduse lähtestamine
+settings-general-gesture_control-fullReset-name = Täielik lähtestamine
+settings-general-gesture_control-mountingReset-name = Paigalduse kalibreerimine
+
 # The number of trackers that can have higher acceleration before a tap is rejected
-settings-general-gesture_control-numberTrackersOverThreshold = Jälgijad üle läve
+settings-general-gesture_control-tapsTrackersOverThreshold = Puudutustel üle läve olevad jälgijad
+settings-general-gesture_control-numberTrackersOverThreshold-description = Suurendage seda väärtust, kui puudutuste tuvastamine ei tööta. Valetuvastuste vältimiseks ärge suurendage seda rohkem, kui tööks vajalik.
 
 ## Appearance settings
-
 settings-interface-appearance = Välimus
+settings-interface-appearance-text_group = Tekst
+settings-interface-appearance-language_group = Keel
+settings-utils-advanced-developer_group = Arendaja
+settings-general-interface-dev_mode = Arendaja režiim
 settings-general-interface-dev_mode-description = See režiim on kasulik, kui on vaja põhjalike andmeid või või suhelda ühendatud jälgijatega kõrgemal tasemel.
 settings-general-interface-theme = Värviteema
+settings-general-interface-theme-description = Kogu liideses kasutatavad värvid.
 settings-general-interface-lang = Vaikekeel
 settings-general-interface-lang-description = Muutke vaikekeelt, mida soovite kasutada.
 settings-general-interface-lang-placeholder = Vali keel, mida kasutada
+
+# Keep the font name untranslated
+settings-interface-appearance-font = Kasutajaliidese font
 settings-interface-appearance-font-description = See muudab liidese kasutatavat fonti.
 settings-interface-appearance-font-placeholder = Vaikimisi font
 settings-interface-appearance-font-os_font = OS-i font
@@ -304,39 +806,172 @@ settings-interface-appearance-font_size = Fondi mastaapimise alus
 settings-interface-appearance-font_size-description = See mõjutab kogu liidese fondi suurust, välja arvatud see seadete paneel.
 
 ## Notification settings
-
 settings-general-interface-feedback_sound = Tagasiside heli
 settings-general-interface-feedback_sound-description = See suvand esitab lähtestamise käivitamisel heli.
 settings-general-interface-feedback_sound-volume = Tagasiside helitugevus
+settings-general-interface-feedback_sound-volume-description = Kui vali on lähtestamise heli.
+settings-general-interface-connected_trackers_warning = Ühendatud jälgijate hoiatus
+settings-general-interface-connected_trackers_warning-description = See valik kuvab hüpikakna iga kord, kui proovite väljuda rakendusest { -app-name }, kui üks või mitu jälgijat on ühendatud. See tuletab meelde, et lülitaksite lõpetamisel jälgijad aku säästmiseks välja.
 
 ## Behavior settings
-
+settings-interface-behavior = Käitumine
+settings-interface-notifications = Teavitused
+settings-interface-behavior-desktop_group = Töölaud
+settings-interface-behavior-input_group = Sisend
+settings-interface-behavior-privacy_group = Privaatsus
+settings-general-interface-use_tray = Minimeeri süsteemisalve
+settings-general-interface-use_tray-description = Võimaldab akna sulgeda ilma { -app-name } serverit sulgemata, nii et saate seda edasi kasutada, ilma et kasutajaliides teid segaks.
+settings-general-interface-discord_presence = Jaga tegevust Discordis
+settings-general-interface-discord_presence-description = Annab teie Discordi kliendile teada, et kasutate rakendust { -app-name }, koos kasutatavate IMU jälgijate arvuga.
+settings-general-interface-discord_presence-message =
+    { $amount ->
+    [0] Kasutab rakendust { -app-name }
+    [one] Kasutab 1 jälgijat
+    *[other] Kasutab { $amount } jälgijat
+    }
+settings-interface-behavior-error_tracking = Vigade kogumine Sentry.io kaudu
+settings-interface-behavior-error_tracking-label = Saada veateated arendajatele
+settings-interface-behavior-error_tracking-summary = Jagage veateateid ja diagnostikaandmeid, et vigu saaks leida ja parandada.
+settings-interface-behavior-error_tracking-unconfigured = Veateadete lõpp-punkti pole seadistatud. Veateateid ei saadeta SlimeVR-ile ega ühelegi välisele serverile.
+settings-interface-behavior-error_tracking-no_personal_data = <b>Me ei kogu isikuandmeid</b>, nagu teie IP-aadress või traadita võrgu sisselogimisandmed. { -app-name } väärtustab teie privaatsust!
+settings-interface-behavior-error_tracking-collects = Parima kasutajakogemuse pakkumiseks kogume:
+settings-interface-behavior-error_tracking-collects-errors = Veateateid ja jõudlusnäitajaid
+settings-interface-behavior-error_tracking-collects-system = Operatsioonisüsteemi ja jälgijate riistvara teavet
+settings-interface-behavior-error_tracking-collects-recordings = Rakenduse { -app-name } liidese salvestisi (tekstiväljad on peidetud)
+settings-interface-behavior-error_tracking-collects-usage = Milliseid funktsioone te kasutate
+settings-interface-behavior-error_tracking-collects-proportions = Teie keha proportsioone, et aidata meil parandada automaatseid proportsioone
+settings-interface-behavior-error_tracking-footer = Need andmed on seotud juhusliku ID-ga, mitte teie isikuga, ning aitavad meil tuvastada rakenduse { -app-name } vigu ja probleeme. Andmeid kogutakse Sentry.io kaudu.
+settings-interface-behavior-error_tracking-details = Mida me kogume
+settings-interface-behavior-bvh_directory = Kataloog BVH-salvestiste salvestamiseks
+settings-interface-behavior-bvh_directory-description = Valige kataloog oma BVH-salvestiste salvestamiseks, selle asemel et peaksite iga kord salvestuskohta valima.
+settings-interface-behavior-bvh_directory-label = BVH-salvestiste kataloog
+settings-interface-behavior-bvh_directory-browse = Vali kaust…
+settings-interface-behavior-bvh_directory-clear = Tühjenda
+settings-interface-behavior-bvh_directory-placeholder = Küsi iga kord, kuhu salvestada
+settings-interface-behavior-skeleton_mesh = Skeleti eelvaate stiil
+settings-interface-behavior-skeleton_mesh-description = Kuvage keha eelvaadet lihtsate joonte asemel täidetud 3D-kujunditega. Nõrgematel seadmetel lülitage see välja.
+settings-interface-behavior-skeleton_mesh-label = Kasuta 3D-kujundeid
+settings-interface-behavior-skeleton_mesh-lines = Jooned
+settings-interface-behavior-skeleton_mesh-mesh = 3D-kujundid
+settings-interface-behavior-controller_nav = Mängupuldiga navigeerimine
+settings-interface-behavior-controller_nav-description = Liigutage liideses fookust mängupuldiga: suunapadi või vasak kang liigub juhtelementide vahel, A aktiveerib, B läheb tagasi, ainult kui mängupult on ühendatud. Ctrl või Alt hoidmine koos nooleklahvidega liigutab fookust alati samamoodi.
 
 ## Serial settings
-
 settings-serial = Jadakonsool
+
 # This cares about multilines
-settings-serial-description =
-    See on reaalajas teabevoog jadaside jaoks.
+settings-serial-description = See on reaalajas teabevoog jadaside jaoks.
     Võib olla kasulik, kui on vaja teada, kas püsivara töötab.
+settings-serial-connection_lost = Ühendus jadapordiga katkes. Taasühendamine...
+settings-serial-busy = Port on püsivara uuendamise tõttu hõivatud, konsool jätkab pärast seda
+settings-serial-opening = Jadapordi avamine...
+settings-serial-open_failed = Jadaporti ei õnnestunud avada. Kontrollige, et ükski teine programm seda ei kasutaks ja et teil oleks sellele juurdepääsuõigus.
+settings-serial-no_port = Jadaseadet pole valitud
 settings-serial-reboot = Taaskäivitage
 settings-serial-factory_reset = Tehaseseadete taastamine
+
 # This cares about multilines
 # <b>text</b> means that the text should be bold
-settings-serial-factory_reset-warning =
-    <b>Hoiatus:</b> See lähtestab jälgija tehaseseadetele.
+settings-serial-factory_reset-warning = <b>Hoiatus:</b> See lähtestab jälgija tehaseseadetele.
     Mis tähendab et WI-FI ja kalibreerimis sätted <b>kustutatakse!</b>
 settings-serial-factory_reset-warning-ok = Ma tean mida ma teen
 settings-serial-factory_reset-warning-cancel = Tühista
 settings-serial-serial_select = Valige jadaport
+settings-serial-get_wifi_scan = Skanni Wi-Fi-võrke
+settings-serial-enter_pairing = Sisene sidumisrežiimi
+settings-serial-exit_pairing = Välju sidumisrežiimist
+settings-serial-calibrate = Kalibreeri
+settings-serial-six_side_calibrate = 6-küljeline kalibreerimine
+settings-serial-dfu = Sisene DFU-režiimi
+settings-serial-meow = Mjäu!
+settings-serial-save_logs = Salvesta faili
+settings-serial-send_command = Saada
+settings-serial-send_command-placeholder = Käsk...
+settings-serial-disconnect = Katkesta ühendus
+settings-serial-connect = Ühenda
+settings-serial-send_command-warning = <b>Hoiatus:</b> Jadakäskude käivitamine võib põhjustada andmekadu või muuta jälgijad kasutuskõlbmatuks.
 settings-serial-send_command-warning-ok = Ma tean mida ma teen
 settings-serial-send_command-warning-cancel = Tühista
+settings-serial-search = Otsi väljundist
+settings-serial-commands = Käsud
+settings-serial-module = Moodul
+settings-serial-module-all = Kõik moodulid
 
 ## Logs settings
-
+settings-logs = Logid
+settings-logs-description = Jälgi logisid reaalajas. Abi küsimisel ekspordi need ja lisa .zip-fail oma sõnumile.
+settings-logs-tab-live = Reaalajas
+settings-logs-tab-files = Failid ({ $count })
+settings-logs-copy = Kopeeri kuvatud read
+settings-logs-export_all = Ekspordi kõik logid (.zip)
+settings-logs-export-title = Ekspordi logid
+settings-logs-export-all = Kõik logifailid (.zip)
+settings-logs-export-all-description = Kõik logifailid veateadete jaoks
+settings-logs-export-source = Ainult allika { $source } failid (.zip)
+settings-logs-export-selected =
+    { $count ->
+    [one] Ekspordi 1 valitud fail (.zip)
+    *[other] Ekspordi { $count } valitud faili (.zip)
+    }
+settings-logs-sources = Allikad
+settings-logs-module = Moodul
+settings-logs-module-all = Kõik moodulid
+settings-logs-source-all = Kõik
+settings-logs-source-slimevr_server = Server
+settings-logs-source-gui = Kasutajaliides
+settings-logs-source-openvr_driver = OpenVR-i draiver
+settings-logs-source-bindings_provider = Sidumiste pakkuja
+settings-logs-level = Tase
+settings-logs-level-debug = Silumine
+settings-logs-level-info = Teave
+settings-logs-level-warn = Hoiatus
+settings-logs-level-error = Viga
+settings-logs-logger = Logija
+settings-logs-logger-all = Kõik
+settings-logs-search = Otsi sõnumeid
+settings-logs-filters = Filtrid
+settings-logs-details-show = Kuva üksikasjad
+settings-logs-details-hide = Peida üksikasjad
+settings-logs-new_lines =
+    { $count ->
+    [one] 1 uus rida
+    *[other] { $count } uut rida
+    }
+settings-logs-status-live = Reaalajas
+settings-logs-status-paused = Peatatud
+settings-logs-status-file = Fail
+settings-logs-lines =
+    { $total ->
+    [one] 1 rida
+    *[other] { $total } rida
+    }
+settings-logs-lines-filtered = { $shown } / { $total } rida
+settings-logs-pause = Peata
+settings-logs-resume = Jätka
+settings-logs-clear = Tühjenda vaade
+settings-logs-open_folder = Ava logide kaust
+settings-logs-back = Tagasi failide juurde
+settings-logs-viewing = Vaadatakse faili { $name }
+settings-logs-files-empty = Logifaile veel pole.
+settings-logs-files-current = praegune
+settings-logs-files-part = Osa { $part }
+settings-logs-files-count =
+    { $count ->
+    [one] 1 fail
+    *[other] { $count } faili
+    }
+settings-logs-files-view = Vaata
+settings-logs-files-save = Salvesta
 
 ## OSC VRChat settings
+settings-osc-vrchat = VRChat OSC
 
+# This cares about multilines
+settings-osc-vrchat-description-v1 = Muuda sätteid, mis on seotud VRChat OSC ja OSC Trackers standardiga, mida kasutatakse
+    jälgimisandmete saatmiseks rakendustele ilma SteamVR-ita (nt eraldiseisev Quest).
+    Lülita OSC kindlasti sisse VRChati tegevusmenüüs jaotises OSC > Enabled.
+settings-osc-vrchat-output_group = Väljund
+settings-osc-vrchat-network_group = Võrk
 settings-osc-vrchat-enable = Luba
 settings-osc-vrchat-enable-description = Lülitage andmete sisestamine sisse/välja.
 settings-osc-vrchat-network = Võrgupordid
@@ -347,19 +982,62 @@ settings-osc-vrchat-network-port_out =
     .label = Võrguport välja
     .placeholder = Võrguport välja (vaikimisi: 9000)
 settings-osc-vrchat-network-address = Võrgu aadress
+settings-osc-vrchat-network-address-description-v1 = Vali aadress, kuhu andmeid saata. VRChati puhul võib selle muutmata jätta.
+settings-osc-vrchat-network-address-placeholder = VRChati IP-aadress
 
 ## VRChat OSC status
-
+settings-osc-vrchat-status-title = Olek
+settings-osc-vrchat-status-input = Sisend
 settings-osc-vrchat-status-tracking = Rotatsiooni
+settings-osc-vrchat-status-output = Väljund
+settings-osc-vrchat-status-oscquery = OSCQuery
+settings-osc-vrchat-status-input-idle = Ei kuula
+settings-osc-vrchat-status-input-listening = Kuulab pordil {$port}
+settings-osc-vrchat-status-input-last-data = Viimased andmed VRChatist: {$elapsed}.
+settings-osc-vrchat-status-input-no-data = VRChatist pole veel andmeid saadud.
+settings-osc-vrchat-status-tracking-received = Viimane poos saadud: {$elapsed}.
+settings-osc-vrchat-status-tracking-disabled = VRChat on ühendatud, kuid ei saada pea/randme jälgimisandmeid. Lülita VRChati sätetes sisse OSC jälgimisandmete lüliti. <OscTrackingLink>Vaata, kuidas seda lubada.</OscTrackingLink>
+settings-osc-vrchat-status-tracking-unknown = VRChati ühenduse ootamine.
+settings-osc-vrchat-status-output-idle = Sihtmärk puudub
+settings-osc-vrchat-status-output-waiting = Sihtmärk {$address}:{$port} ({$source})
+settings-osc-vrchat-status-output-sending = Saatmine aadressile {$address}:{$port} ({$source})
+settings-osc-vrchat-status-output-target = Sihtmärk {$address}:{$port} ({$source})
+settings-osc-vrchat-status-output-last-frame = Viimane kaader saadetud: {$elapsed}
+settings-osc-vrchat-status-output-no-frame = Ühtegi kaadrit pole veel saadetud.
+settings-osc-vrchat-status-source-manual = käsitsi
+settings-osc-vrchat-status-source-auto = automaatselt tuvastatud
+settings-osc-vrchat-status-oscquery-disabled = OSCQuery väljas
+settings-osc-vrchat-status-oscquery-advertising = Kuulutab pordil {$port}
+settings-osc-vrchat-status-oscquery-searching = VRChati kliente pole veel leitud.
+settings-osc-vrchat-status-oscquery-manual = VRChati kliente ei otsita, saadetakse käsitsi määratud aadressile.
+settings-osc-vrchat-status-oscquery-discovered-title = Leitud VRChati kliendid:
+settings-osc-vrchat-status-oscquery-switch = Lülitu
+settings-osc-vrchat-status-oscquery-active = Aktiivne
+settings-osc-vrchat-status-network-mode = Võrgurežiim
+settings-osc-vrchat-status-network-mode-auto = Automaatne
+settings-osc-vrchat-status-network-mode-manual = Käsitsi
+settings-osc-vrchat-status-network-mode-manual_only = Kasutatakse ainult siis, kui võrgurežiim on käsitsi.
+settings-osc-vrchat-status-network-mode-description = Automaatrežiim tuvastab VRChati OSCQuery kaudu. Käsitsirežiim kasutab määratud aadressi ja porte.
+settings-osc-vrchat-status-network-manual-description = Seadista kohalik sisendport ja VRChat OSC sihtmärk käsitsi.
+settings-osc-vrchat-status-badge-idle = Jõude
+settings-osc-vrchat-status-badge-listening = Kuulab
+settings-osc-vrchat-status-badge-ready = Valmis
+settings-osc-vrchat-status-badge-found = Leitud
+settings-osc-vrchat-status-badge-searching = Otsib
+settings-osc-vrchat-status-badge-disabled = Keelatud
 settings-osc-vrchat-status-badge-error = Viga
+settings-osc-vrchat-status-badge-received = Vastu võetud
+settings-osc-vrchat-status-badge-not-sent = Pole saadetud
 settings-osc-vrchat-status-badge-unknown = Tundmatu
 
 ## VMC OSC settings
+settings-osc-vmc = Virtuaalne liikumishõive (VMC)
 
 # This cares about multilines
-settings-osc-vmc-description =
-    VMC (Virtual Motion Capture) protokollile omaste sätete muutmine
-        { -app-name }-i luuandmete saatmiseks ja luuandmete vastuvõtmiseks teistest rakendustest.
+settings-osc-vmc-description = VMC (Virtual Motion Capture) protokollile omaste sätete muutmine
+    { -app-name }-i luuandmete saatmiseks ja luuandmete vastuvõtmiseks teistest rakendustest.
+settings-osc-vmc-output_group = Väljund
+settings-osc-vmc-network_group = Võrk
 settings-osc-vmc-enable = Luba
 settings-osc-vmc-enable-description = Lülitage andmete sisestamine sisse/välja.
 settings-osc-vmc-network = Pordid
@@ -372,74 +1050,215 @@ settings-osc-vmc-network-port_out =
     .placeholder = Port välja (vaikimisi 39539)
 settings-osc-vmc-network-address = Võrgu aadress
 settings-osc-vmc-network-address-description = Valige, millisel aadressil soovite VMC kaudu andmeid saata.
+settings-osc-vmc-network-address-placeholder = IPv4-aadress
+settings-osc-vmc-avatar_group = Avatar
 settings-osc-vmc-vrm = VRM-mudel
 settings-osc-vmc-vrm-description = Laadige VRM-mudel, et võimaldada peaankurdamist ja suuremat ühilduvust teiste rakendustega.
+settings-osc-vmc-vrm-untitled_model = Pealkirjata mudel
 settings-osc-vmc-vrm-file_select = Kasutatava mudeli pukseerimine või <u>sirvimine</u>
 settings-osc-vmc-anchor_hip = Ankurda puusadel
 settings-osc-vmc-anchor_hip-description = Ankurdage jälgimine puusadele, mis on kasulik istuva VTubingu jaoks. Keelamise korral laadige VRM-mudel.
+settings-osc-vmc-mirror_tracking = Peegelda jälgimist
+settings-osc-vmc-mirror_tracking-description = Peegelda jälgimist horisontaalselt.
+settings-osc-vmc-status-input = Sisend
+settings-osc-vmc-status-output = Väljund
+settings-osc-vmc-status-vrm = VRM-mudel
+settings-osc-vmc-status-input-idle = Ei kuula
+settings-osc-vmc-status-input-listening = Kuulab pordil {$port}
+settings-osc-vmc-status-input-last-data = Viimased andmed saadud: {$elapsed}.
+settings-osc-vmc-status-input-no-data = Andmeid pole veel saadud.
+settings-osc-vmc-status-output-idle = Sihtmärk puudub
+settings-osc-vmc-status-output-waiting = Sihtmärk {$address}:{$port}, ühtegi kaadrit pole veel saadetud
+settings-osc-vmc-status-output-sending = Saatmine aadressile {$address}:{$port}
+settings-osc-vmc-status-output-target = Sihtmärk {$address}:{$port}
+settings-osc-vmc-status-output-last-frame = Viimane kaader saadetud: {$elapsed}.
+settings-osc-vmc-status-output-no-frame = Ühtegi kaadrit pole veel saadetud.
+settings-osc-vmc-status-vrm-none = Mudelit pole laaditud, kasutatakse hinnangulisi luude nihkeid.
+settings-osc-vmc-status-vrm-loaded = Mudel on laaditud, kasutatakse selle luude nihkeid.
+settings-osc-vmc-status-title = Olek
+settings-osc-vmc-status-badge-idle = Jõude
+settings-osc-vmc-status-badge-listening = Kuulab
+settings-osc-vmc-status-badge-ready = Valmis
+settings-osc-vmc-status-badge-disabled = Keelatud
 settings-osc-vmc-status-badge-error = Viga
 
 ## Common OSC settings
-
+settings-osc-common-network-ports_match_error-v2 = Sisend- ja väljundport ei saa olla samad!
+settings-osc-common-network-port_banned_error = Porti { $port } ei saa kasutada!
 
 ## Advanced settings
-
+settings-utils-advanced = Täpsemad
+settings-utils-advanced-danger_zone = Ohutsoon
+settings-utils-advanced-danger_zone-description = Need toimingud kustutavad sinu sätted ja neid ei saa tagasi võtta.
+settings-utils-advanced-reset-gui = Lähtesta kasutajaliidese sätted
+settings-utils-advanced-reset-gui-description = Taasta kasutajaliidese vaikesätted.
+settings-utils-advanced-reset-gui-label = Lähtesta kasutajaliides
+settings-utils-advanced-reset-server = Lähtesta jälgimise sätted
+settings-utils-advanced-reset-server-description = Lülitu tagasi vaikeprofiilidele ja taasta nende vaikesätted jälgimiseks.
+settings-utils-advanced-reset-server-label = Lähtesta jälgimine
+settings-utils-advanced-reset-all = Lähtesta kõik sätted
+settings-utils-advanced-reset-all-description = Taasta kasutajaliidese vaikesätted ning lülitu tagasi vaikeprofiilidele koos nende jälgimise vaikesätetega.
+settings-utils-advanced-reset-all-label = Lähtesta kõik
+settings-utils-advanced-reset_warning = <b>Hoiatus:</b> See lähtestab { $type ->
+    [gui] sinu kasutajaliidese
+    [server] sinu jälgimise
+    *[all] kõik sinu
+    } sätted vaikeväärtustele.{ $type ->
+    [gui] {""}
+    *[other] {" "}Sind lülitatakse tagasi vaikesätetele ja vaikeprofiilidele.
+    }
+    Kas oled kindel, et soovid seda teha?
+settings-utils-advanced-reset_warning-reset = Lähtesta sätted
 settings-utils-advanced-reset_warning-cancel = Tühista
+settings-utils-advanced-folders_group = Kaustad
+settings-utils-advanced-open_data-v1 = Konfiguratsioonikaust
+settings-utils-advanced-open_data-description-v1 = Ava failihalduris rakenduse { -app-name } konfiguratsioonikaust, kus asuvad seadistusfailid
+settings-utils-advanced-open_data-label = Ava kaust
+settings-utils-advanced-open_logs = Logide kaust
+settings-utils-advanced-open_logs-description = Ava failihalduris rakenduse { -app-name } logide kaust, kus asuvad rakenduse logifailid
+settings-utils-advanced-open_logs-label = Ava kaust
 
 ## Home Screen
-
+settings-home-list-layout = Jälgijate loendi paigutus
+settings-home-list-layout-desc = Vali üks avakuva võimalikest paigutustest
+settings-home-list-layout-grid = Ruudustik
+settings-home-list-layout-table = Tabel
+settings-home-table_columns = Tabeli veerud
+settings-home-table_columns-desc = Vali, milliseid veerge jälgijate tabelis kuvatakse
+settings-home-table_columns-move_up = Liiguta veergu { $column } vasakule
+settings-home-table_columns-move_down = Liiguta veergu { $column } paremale
+settings-home-display_group = Kuva
+settings-home-tracker_display = Jälgija teave
+settings-home-tracker_display-desc = Vali, milliseid lisaandmeid jälgijatel kuvatakse
+settings-home-tracker_display-battery_runtime_estimate = Hinnanguline aku kestus
+settings-home-tracker_display-battery_voltage = Aku pinge
+settings-home-tracker_display-numeric_signal = Signaalitugevus numbriliselt
 
 ## Tracking Checklist
-
+settings-tracking_checklist-active_steps = Aktiivsed sammud
+settings-tracking_checklist-active_steps-desc = Vali, millised sammud kuvatakse jälgimise kontrollnimekirjas. Sammu väljalülitamine peidab selle kuni uuesti sisselülitamiseni, erinevalt valikust „Eira“, mis kehtib ainult praeguse seansi jooksul.
 
 ## Setup/onboarding menu
-
 onboarding-skip = Jäta seadistamine vahele
 onboarding-continue = Jätka
 onboarding-previous_step = Eelmine samm
-onboarding-setup_warning =
-    <b>Hoiatus:</b> Hea jälgimise jaoks on vajalik esialgne seadistamine,
+onboarding-setup_warning = <b>Hoiatus:</b> Hea jälgimise jaoks on vajalik esialgne seadistamine,
     see on vajalik, kui kasutate { -app-name }-i esimest korda.
 onboarding-setup_warning-skip = Jäta seadistamine vahele
 onboarding-setup_warning-cancel = Jätka seadistamist
 
 ## Quiz
-
 onboarding-quiz_continue = Jätka
 onboarding-quiz_back = Taga
+onboarding-quiz-more_sets_modal-title = Kas oled kõik oma jälgijad ühendanud?
+onboarding-quiz-more_sets_modal-desc = Kui sul on erinevate mudelite komplekte, saame need kohe ära ühendada!
+onboarding-quiz-more_sets_modal-confirm = Olen kõik oma jälgijad ühendanud
+onboarding-quiz-more_sets_modal-cancel = Soovin ühendada veel jälgijaid
+onboarding-quiz-slimeset-title = Mis tüüpi jälgijaid sa ühendad?
+onboarding-quiz-slimeset-description = Kui sul on mitu komplekti, küsitakse seda hiljem uuesti
+onboarding-quiz-slimeset-official-sets = SlimeVR-i jälgijad
+onboarding-quiz-slimeset-thirdparty-sets = Kolmanda osapoole või isetehtud jälgijad
+onboarding-quiz-slimeset-answer-regular = SlimeVR V1.0 ja V1.2
+onboarding-quiz-slimeset-answer-butterfly = Butterfly
+onboarding-quiz-slimeset-answer-wifi = Wi-Fi-põhine jälgija
+onboarding-quiz-slimeset-answer-dongle = Vastuvõtjapulgaga jälgija
+onboarding-quiz-usage-title = Milleks sa oma jälgijaid kasutad?
+onboarding-quiz-usage-description = Kui plaanid rakendust { -app-name } kasutada mitmel eesmärgil, saad asjakohaseid sätteid hiljem muuta.
+onboarding-quiz-usage-answer-VRC = VR-mängud (nt VRChat)
+onboarding-quiz-usage-answer-mocap_vtubing = Liikumishõive ja VTubing
+onboarding-quiz-runtime-title = Kas käivitate mänge SteamVR-i kaudu või otse peakomplektis (iseseisvalt)?
+onboarding-quiz-runtime-answer-steamvr = SteamVR
+onboarding-quiz-runtime-answer-standalone = Iseseisev
+onboarding-quiz-mocap_preferences-title = Liikumishõive eelistused
+onboarding-quiz-mocap_preferences-desc = Määrake, kuidas kavatsete rakendust { -app-name } liikumishõiveks või VTubinguks kasutada
+onboarding-quiz-mocap_preferences-playspace-title = Milline on teie mänguala?
+onboarding-quiz-mocap_preferences-playspace-desc = Kui valite seismise, proovib { -app-name } jälgida kõndimisliigutusi, selle asemel et teid ühte kohta ankurdada.
+onboarding-quiz-mocap_preferences-playspace-sitting = Istuv
+onboarding-quiz-mocap_preferences-playspace-standing = Seisev
+onboarding-quiz-mocap_preferences-vrm_model-title = Kas teil on VRM-mudel? (Valikuline)
+onboarding-quiz-mocap_preferences-vrm_model-desc = VRM-mudeli laadimine parandab jälgimiskvaliteeti ja ühilduvust rakendustega, mis kasutavad VMC-d.
+onboarding-quiz-mocap_preferences-head_tracker-title = Kas kannate peas jälgijat või VR-peakomplekti?
+onboarding-quiz-mocap_preferences-head_tracker-yes = Jah
+onboarding-quiz-mocap_preferences-head_tracker-no = Ei
+onboarding-quiz-mocap_preferences-head_tracker_location-title = Kus asub teie peajälgija?
+onboarding-quiz-mocap_preferences-head_tracker_location-forehead = Otsmik
+onboarding-quiz-mocap_preferences-head_tracker_location-face = Nägu
 
 ## Wi-Fi setup
+onboarding-wifi_creds-back-v2 = Tagasi
+onboarding-wifi_creds-v2 = Wi-Fi-d kasutavad jälgijad
 
+# This cares about multilines
+onboarding-wifi_creds-description-v2 = Enamik jälgijaid (nt SlimeVR 1.0, 1.1 ja 1.2 jälgijad) kasutavad serveriga ühenduse loomiseks Wi-Fi-t.
+    Kasutage selle Wi-Fi-võrgu andmeid, millega teie seade on praegu ühendatud.
+onboarding-wifi_creds-continue = Jätka Wi-Fi-ga
 onboarding-wifi_creds-submit = Jätka!
+onboarding-wifi_creds-retry = Proovi uuesti
 onboarding-wifi_creds-ssid-label = SSID
 onboarding-wifi_creds-ssid =
     .placeholder = Sisesta SSID
+onboarding-wifi_creds-ssid-required = Wi-Fi-võrgu nimi on kohustuslik
+onboarding-wifi_creds-ssid-scan =
+    .placeholder = Valige Wi-Fi-võrk
+onboarding-wifi_creds-network_band_tip = Jälgijad saavad kasutada ainult 2,4 GHz Wi-Fi-võrke. Kui teie võrku loendis ei kuvata, veenduge, et teie ruuteris oleks 2,4 GHz sagedusala lubatud.
+onboarding-wifi_creds-scan_idle = Läheduses asuvate Wi-Fi-võrkude otsimiseks ühendage jälgija USB kaudu.
+onboarding-wifi_creds-scanning = Wi-Fi-võrkude otsimine...
+onboarding-wifi_creds-scan_unsupported = Selle jälgija püsivara ei toeta veel Wi-Fi-võrkude otsimist. Sisestage oma võrgu nimi käsitsi.
+onboarding-wifi_creds-scan_failed = Wi-Fi-võrkude otsimine jälgijas ebaõnnestus.
+onboarding-wifi_creds-scan_error_no_device = Wi-Fi-võrkude otsimiseks ei leitud USB kaudu ühendatud jälgijat.
+onboarding-wifi_creds-scan_error_no_logs = Wi-Fi-võrkude otsimise ajal ei õnnestunud jälgijalt jadapordi logisid lugeda.
+onboarding-wifi_creds-rescan = Otsi uuesti
+onboarding-wifi_creds-enter_manually = Kas te ei näe oma võrku? Sisestage see käsitsi
+onboarding-wifi_creds-use_scanned = Valige hoopis leitud võrkude hulgast
 onboarding-wifi_creds-password =
     .label = Parool
-    .placeholder = Enter your Wi-Fi password
+    .placeholder = Sisestage oma Wi-Fi parool
+onboarding-wifi_creds-dongle-title = Donglit kasutavad jälgijad
+onboarding-wifi_creds-dongle-description = Kui teie jälgijatega oli kaasas dongel, ühendage see oma seadmega ja oletegi valmis!
+onboarding-wifi_creds-dongle-wip = See jaotis on veel pooleli. Peagi luuakse eraldi leht dongli kaudu ühenduvate jälgijate haldamiseks.
+onboarding-wifi_creds-dongle-continue = Jätka dongliga
 
 ## Install info
-
+install-info_udev-rules_modal_title = Riistvara udev-juurdepääsureegleid ei leitud
+install-info_udev-rules_warning = Jadapordi konsoolile juurdepääsuks ja dongli ühendamiseks on vaja udev-juurdepääsureegleid. Reeglite lisamiseks kleepige järgmine käsk terminali.
 install-info_udev-rules_modal_button = Sulge
+install-info_udev-rules_modal-dont-show-again_checkbox = Ära enam kuva
 
 ## Setup start
-
 onboarding-home = Tere tulemast { -app-name }-i
 onboarding-home-start = Hakkame sättima!
 
 ## Tracker connection setup
-
 onboarding-connect_tracker-title = Ühendage jälgijad
+onboarding-connect_tracker-description = Sisestage allpool oma Wi-Fi-võrgu andmed ja saatke need üks kord. Iga jälgija, mille ühendate USB kaudu nüüd või hiljem, kasutab neid andmeid automaatselt.
+onboarding-connect_tracker-learn_more = Lisateave
 onboarding-connect_tracker-issue-serial = Mul on probleeme ühenduse loomisega!
 onboarding-connect_tracker-usb = USB Jälgija
+onboarding-connect_tracker-tracker_mac_name = Wi-Fi jälgija ({ $suffix })
+onboarding-connect_tracker-tracker_port_name = USB jälgija ({ $port })
+onboarding-connect_tracker-network_profile-ignore = Olen oma tulemüüri seadistanud ja tean, mida teen
+onboarding-connect_tracker-waiting_first_title = Esimese jälgija ootamine
+onboarding-connect_tracker-waiting_first_desc = Alustamiseks ühendage üks jälgija USB kaudu.
+onboarding-connect_tracker-scan_results_title = Valige võrk ja sisestage parool
+onboarding-connect_tracker-scan_results_desc = Jälgijate ühendamiseks sisestage vasakul oma Wi-Fi-andmed.
+onboarding-connect_tracker-all_caught_up = Kõik on valmis. Võite igal ajal veel jälgijaid ühendada
+onboarding-connect_tracker-shake_tip = Pole kindel, milline jälgija on milline? Raputage jälgijat, et näha seda loendis esiletõstetuna.
 onboarding-connect_tracker-close = Sulge
 onboarding-connect_tracker-connection_status-serial_init = Ühenduse loomine jadaseadmega
+onboarding-connect_tracker-connection_status-obtaining_mac_address = Jälgija MAC-aadressi hankimine
 onboarding-connect_tracker-connection_status-provisioning = Saadame Wi-Fi andmeid
 onboarding-connect_tracker-connection_status-connecting = Saadame Wi-Fi andmeid
 onboarding-connect_tracker-connection_status-looking_for_server = Serveri otsimine
 onboarding-connect_tracker-connection_status-connection_error = Wi-Fi-ga ei saa ühendust luua!
 onboarding-connect_tracker-connection_status-could_not_find_server = Serverit ei leitud
 onboarding-connect_tracker-connection_status-done = Ühendatud serveriga
+onboarding-connect_tracker-connection_status-no_serial_log = Jälgijalt ei õnnestunud logisid saada
+onboarding-connect_tracker-connection_status-no_serial_device_found = USB kaudu ei leitud ühtegi jälgijat
+onboarding-connect_tracker-connection_error-desc = Veenduge, et teie Wi-Fi SSID ja parool on õigesti sisestatud ning 2,4 GHz võrk on aktiivne.
+onboarding-connect_tracker-could_not_find_server-desc = Jälgija ühendus Wi-Fi-ga, kuid ei leidnud teie kohtvõrgust { -app-name } serverit. Kontrollige oma tulemüüri seadeid.
+onboarding-connect_serial-error-modal-no_serial_log = Kas jälgija on sisse lülitatud?
+onboarding-connect_serial-error-modal-no_serial_log-desc = Veenduge, et jälgija on sisse lülitatud ja teie arvutiga ühendatud.
+
 # $amount (Number) - Amount of trackers connected (this is a number, but you can use CLDR plural rules for your language)
 # More info on https://www.unicode.org/cldr/cldr-aux/charts/22/supplemental/language_plural_rules.html
 # English in this case only has 2 plural rules, which are "one" and "other",
@@ -447,52 +1266,164 @@ onboarding-connect_tracker-connection_status-done = Ühendatud serveriga
 # if $amount is 0 then we say "No trackers connected"
 onboarding-connect_tracker-connected_trackers =
     { $amount ->
-        [0] Mitte ühtegi jälgijat ühendatud connected
-        [one] 1 jälgija connected
-       *[other] { $amount } jälgijat connected
+    [0] Mitte ühtegi jälgijat ühendatud connected
+    [one] 1 jälgija connected
+    *[other] { $amount } jälgijat connected
     }
+onboarding-connect_tracker-setting_up = Seadistamine ({ $amount })
 onboarding-connect_tracker-next = Olen ühendanud kõik oma jälgijad
 
 ## Tracker assignment setup
-
 onboarding-assign_trackers-title = Määrake jälgijad asukoht
+onboarding-assign_trackers-description = Valime, milline jälgija kuhu läheb. Klõpsake asukohal, kuhu soovite jälgija paigutada.
+onboarding-assign_trackers-reset_assignments = Lähtesta kõik määrangud
+
 # Look at translation of onboarding-connect_tracker-connected_trackers on how to use plurals
 # $assigned (Number) - Trackers that have been assigned a body part
 # $trackers (Number) - Trackers connected to the server
 onboarding-assign_trackers-assigned =
     { $trackers ->
-        [one] { $assigned } of 1 jälgija assigned
-       *[other] { $assigned } of { $trackers } jälgijat assigned
+    [one] { $assigned } of 1 jälgija assigned
+    *[other] { $assigned } of { $trackers } jälgijat assigned
     }
+onboarding-assign_trackers-all_assigned-title = Kõik jälgijad on määratud!
+onboarding-assign_trackers-all_assigned-description = Olete valmis järgmise sammu juurde liikuma
+onboarding-assign_trackers-no_trackers-title = Ühtegi jälgijat pole ühendatud
+onboarding-assign_trackers-no_trackers-description = Kehaosale määramise alustamiseks ühendage jälgija
+onboarding-assign_trackers-no_trackers-connect = Ühenda jälgijad
+onboarding-assign_trackers-show_all = Kuva kõik kehaosad
+onboarding-assign_trackers-show_all-short = Kuva kõik osad
+onboarding-assign_trackers-tap_modal-title = Koputage määramiseks
+onboarding-assign_trackers-tap_modal-description = Koputage kaks korda jälgijale, mida soovite määrata, või vajutage üks kord selle nuppu. Võite ka jälgija lihtsalt loendist lohistada.
 onboarding-assign_trackers-tap_modal-cancel = Tühista
+onboarding-assign_trackers-mobile-idle_title =
+    { $remaining ->
+    [one] 1 jälgija on veel määramata
+    *[other] { $remaining } jälgijat on veel määramata
+    }
+onboarding-assign_trackers-mobile-idle_hint = Vajutage kohale kehal või avage allolev loend
+onboarding-assign_trackers-mobile-idle_hint-open = Valige jälgija ja vajutage seejärel selle asukohale kehal
+onboarding-assign_trackers-mobile-choose_tracker = Valige jälgija asukohale { $part }
+onboarding-assign_trackers-mobile-choose_tracker-hint = Või topeltkoputage seda oma kehal
+onboarding-assign_trackers-mobile-choose_tracker-current = Praegu: { $tracker }
+onboarding-assign_trackers-mobile-choose_spot = Valige asukoht jälgijale { $tracker }
+onboarding-assign_trackers-mobile-choose_spot-hint = Vajutage kohale ülaloleval kehal
+onboarding-assign_trackers-mobile-unassign = Eemalda määrang: { $part }
+onboarding-assign_trackers-tab-body = Keha
+onboarding-assign_trackers-tab-fingers = Sõrmed
+onboarding-assign_trackers-tab-toes = Varbad
 onboarding-assign_trackers-side-right = Parem
 onboarding-assign_trackers-side-left = Vasak
 
-## Tracker assignment warnings
+# Accessible name for the left/right pill radiogroup in the assignment panel header
+onboarding-assign_trackers-side = Keha pool
 
+# Accessible name for the mirror-view pill toggle in the assignment panel header
+onboarding-assign_trackers-mirror = Peegelvaade
+onboarding-assign_trackers-finger-thumb = Pöial
+onboarding-assign_trackers-finger-index = Nimetissõrm
+onboarding-assign_trackers-finger-middle = Keskmine sõrm
+onboarding-assign_trackers-finger-ring = Nimeta sõrm
+onboarding-assign_trackers-finger-little = Väike sõrm
+onboarding-assign_trackers-toes-middle = Keskmised varbad
+onboarding-assign_trackers-toe-big = Suur varvas
+onboarding-assign_trackers-toe-index = Teine varvas
+onboarding-assign_trackers-toe-middle = Keskmine varvas
+onboarding-assign_trackers-toe-ring = Neljas varvas
+onboarding-assign_trackers-toe-little = Väike varvas
+onboarding-assign_trackers-joint-distal = Distaalne
+onboarding-assign_trackers-joint-intermediate = Mediaalne
+onboarding-assign_trackers-joint-proximal = Proksimaalne
+onboarding-assign_trackers-joint-metacarpal = Kämblaluu
+
+## Tracker assignment warnings
+# Note for devs, number is used for representing boolean states per bit.
+# $unassigned (Number) - Bits are based on BodyAssignment.ASSIGNMENT_RULES order
+# $part (String) - the body part a tracker is assigned to
+# $missing (String) - the body parts it still needs, already formatted as a list
+onboarding-assign_trackers-warning = { $part } on määratud, kuid määrata tuleb ka: { $missing }!
+
+# $parts (String) - the body parts still missing a tracker, formatted as a list
+# $count (Number) - how many of them there are
+onboarding-assign_trackers-warning-required =
+    { $count ->
+    [one] { $parts } vajab veel jälgijat
+    *[other] { $parts } vajavad veel jälgijaid
+    }
 
 ## Tracker mounting method choose
+onboarding-choose_mounting = Millist paigalduskalibreerimise meetodit kasutada?
 
+# Multiline text
+onboarding-choose_mounting-description = Paigaldussuund korrigeerib jälgijate asetust teie kehal.
 
 ## Mounting method
+mounting_method_modal-title = Kuidas soovite oma jälgijaid kalibreerida?
+mounting_method_modal-description = Paigaldussuund korrigeerib jälgijate asetust teie kehal. Saate seda hiljem seadetes muuta.
 
+# Italicized text
+mounting_method-recommended = Soovitatav
+mounting_method-select = Vali
+mounting_method-step = Sammuga paigaldus
+mounting_method-step-description = Astuge jälgijate kalibreerimiseks üks samm edasi.
+mounting_method-step-needs_positional_head = Vajab peakomplekti või positsioonijälgimisega jälgijat.
+mounting_method-pose = Poosiga paigaldus
+mounting_method-pose-description = Hoidke jälgijate kalibreerimiseks suusapoosi.
+mounting_method-manual = Käsitsi paigaldus
+mounting_method-manual-description = Valige iga jälgija paigaldussuund käsitsi.
 
 ## Tracker step mounting setup
-
+onboarding-step_mounting-title = Sammuga paigalduskalibreerimine
+onboarding-step_mounting-description = Et teie jälgijad töötaksid, peame neile määrama paigaldussuuna, et need joondada teie jälgijate füüsilise paigaldusega.
+onboarding-step_mounting-step-title = Sammuga paigalduskalibreerimine
+onboarding-step_mounting-step-0 = 1. Vajutage nuppu "Paigalduskalibreerimine".
+onboarding-step_mounting-step-1 = 2. Astuge üks samm edasi, seejärel peatuge ja seiske paigal, kuni kalibreerimine on lõppenud.
 
 ## Step mounting calibration
+step_mounting-title = Sammuga paigalduskalibreerimine
 
+# $status (String) - StepMountingStatus enum member name
+step_mounting-instructions-WAITING_FOR_MOVEMENT = Astuge samm edasi ja seiske seejärel paigal.
+step_mounting-instructions-RECORDING = Kui olete peatunud, püsige paigal — me ikka veel salvestame.
+step_mounting-instructions-NEED_MORE_MOVEMENT = Madal kindlus — astuge veel üks samm või astuge tagasi alguspunkti ja seiske seejärel paigal.
+step_mounting-instructions-PROCESSING = Oodake, arvutame teie paigaldusnihet...
+step_mounting-status-WAITING_FOR_MOVEMENT = Liikumise ootamine...
+step_mounting-status-RECORDING = Sammu salvestamine...
+step_mounting-status-NEED_MORE_MOVEMENT = Astuge veel üks samm või astuge tagasi...
+step_mounting-status-PROCESSING = Töötlemine...
+step_mounting-status-DONE = Valmis!
+step_mounting-status-ERROR_NO_DATA = Liikumist ei õnnestunud tuvastada. Proovige uuesti.
+step_mounting-status-ERROR_THRESHOLD_EXCEEDED = Jälgija kiirendus oli vigane. Proovige uuesti.
+step_mounting-status-ERROR_TIMEOUT = Liikumise ootamine aegus. Proovige uuesti.
+step_mounting-cancel = Tühista
+step_mounting-close = Sulge
+step_mounting-next = Järgmine samm
+step_mounting-retry = Proovi uuesti
+settings-general-step_mounting_algorithm = Sammuga paigalduse algoritm
+settings-general-step_mounting_algorithm-description = Valige, kuidas sammuga paigaldus teie sammu põhjal jälgija suunda hindab.
+settings-general-step_mounting_algorithm-enhanced = Täiustatud (kiirus + adaptiivne)
+settings-general-step_mounting_algorithm-enhanced-description = Kasutab 600 ms eelpuhvrit ja kiirusruumi joondamist ning küsib madala kindluse korral uut sammu või tagasiastumist.
+settings-general-step_mounting_algorithm-classic = Klassikaline
+settings-general-step_mounting_algorithm-classic-description = Vastab algsele SlimeVR-ile: integreerib kiirendust kaks korda vähemalt 3 s aknas ja võrdleb lõpp-punktide nihet.
+settings-general-fk_settings-constraint_mode = Liigeste piirangute profiil
+settings-general-fk_settings-constraint_mode-description = Valige A/B-võrdluseks lahutatud anatoomiliste piiride ja algsete SlimeVR-i piirangukoonuste vahel.
+settings-general-fk_settings-constraint_mode-anatomical = Täiustatud (anatoomiline)
+settings-general-fk_settings-constraint_mode-anatomical-description = Lahutab hüppeliigese pöörde (±25°) inversioonist/eversioonist, seob põlve keerdumise painutusega, eraldab küünarnuki külgpainutuse küünarvarre pöörlemisest ning piirab jalalabasid pärast IK-d uuesti.
+settings-general-fk_settings-constraint_mode-classic = Klassikaline
+settings-general-fk_settings-constraint_mode-classic-description = Vastab algsetele SlimeVR-i piirangukoonustele (55° hüppeliigese koonus, 65° põlve koonus, ilma IK-järgse hüppeliigese uuesti piiramiseta).
 
 ## Tracker manual mounting setup
-
 onboarding-manual_mounting = Käsitsi paigaldamine
 onboarding-manual_mounting-description = Vajutage iga jälgija peale ja valige, kuidas see on paigaldatud
 onboarding-manual_mounting-next = Järgmine Samm
+onboarding-manual_mounting-automatic-title = Automaatselt paigaldatud
+onboarding-manual_mounting-automatic-description = Need määras paigalduskalibreerimine. Valige üks, et selle suund käsitsi määrata.
+onboarding-manual_mounting-assign_link-title = Jälgija puudub?
+onboarding-manual_mounting-assign_link-description = Siin kuvatakse ainult kehaosale määratud jälgijaid
 
 ## Tracker automatic mounting setup
-
 onboarding-automatic_mounting-title = Paigaldamis kalibreerimine
-onboarding-automatic_mounting-description = Et SlimeVR jälgijad töötaksid peame me nendele seadistama paigaldamise pöörde, et need joondada teie füüsilise jälgijate paigaldusega.
+onboarding-automatic_mounting-description = Et teie jälgijad töötaksid, peame me neile seadistama paigaldamise pöörde, et need joondada teie füüsilise jälgijate paigaldusega.
 onboarding-automatic_mounting-manual_mounting = Manuaalselt seadistamine
 onboarding-automatic_mounting-next = Järgmine Samm
 onboarding-automatic_mounting-prev_step = Eelmine Samm
@@ -500,42 +1431,78 @@ onboarding-automatic_mounting-done-title = Paigalduse pööre kalibreeritud.
 onboarding-automatic_mounting-done-description = Teie paigalduse kalibreerimine on valmis!
 onboarding-automatic_mounting-done-restart = Minge algusese
 onboarding-automatic_mounting-mounting_reset-title = Paigalduse lähtestamine
+onboarding-automatic_mounting-mounting_reset-step-0 = 1. Kükitage "suusatamise" poosis, jalad kõverdatud ja ülakeha ettepoole kallutatud{ $feet ->
+    [tiptoe] , püsides varvastel
+    *[flat] { "" }
+    }. { $arms ->
+    [forward] Sirutage käed otse enda ette.
+    [tpose_up] Sirutage käed 90 kraadi all külgedele välja.
+    [tpose_down] Laske kätel vabalt külgedel rippuda.
+    *[back] Hoidke käed kõverdatult.
+    }
 onboarding-automatic_mounting-mounting_reset-step-1 = 2. Vajutage "Lähtesta Paigaldusasend" nuppu ja oodage 3 sekuntit ja jälgijate paigaldusasend lähtestatakse.
+onboarding-automatic_mounting-mounting_reset-feet-step-0 = 1. Tõuske varvastele nii, et mõlemad jalad on suunatud ettepoole. Teise võimalusena saate seda teha toolil istudes.
+onboarding-automatic_mounting-mounting_reset-feet-step-1 = 2. Vajutage nuppu "Jalgade kalibreerimine" ja oodake 3 sekundit, kuni jälgijate paigaldussuunad lähtestatakse.
 onboarding-automatic_mounting-preparation-title = Ettevalmistus
+onboarding-automatic_mounting-preparation-v2-step-0 = 1. Vajutage nuppu "Täielik lähtestamine".
+onboarding-automatic_mounting-preparation-v2-step-1 = 2. Seiske sirgelt, käed külgedel. Vaadake kindlasti otse ette.
+onboarding-automatic_mounting-preparation-v2-step-2 = 3. Hoidke asendit, kuni 3 s taimer lõpeb.
+onboarding-automatic_mounting-preparation-v2-done = Tundub, et olete hiljuti juba täieliku lähtestamise teinud!
+onboarding-automatic_mounting-preparation-example-front = Seiske sirgelt, jalad paralleelselt, käed külgedel ja vaadake ette.
+onboarding-automatic_mounting-preparation-example-side = Külgvaates püsige sirgelt ja ärge kallutage.
+onboarding-automatic_mounting-preparation-example-wrong = Ärge ajage jalgu ega käsi laiali.
+onboarding-automatic_mounting-return-home = Valmis
 
 ## Tracker manual proportions setup
-
+onboarding-manual_proportions-back-scaled = Tagasi skaleeritud proportsioonide juurde
+onboarding-manual_proportions-fine_tuning_button = Peenhäälesta proportsioone automaatselt
+onboarding-manual_proportions-fine_tuning_button-disabled-tooltip = Automaatse peenhäälestuse kasutamiseks ühendage VR-peakomplekt
+onboarding-manual_proportions-export = Ekspordi proportsioonid
+onboarding-manual_proportions-import = Impordi proportsioonid
+onboarding-manual_proportions-normal_increment = Tavaline samm
+onboarding-manual_proportions-precise_increment = Täpne samm
+onboarding-manual_proportions-grouped_proportions = Rühmitatud proportsioonid
+onboarding-manual_proportions-all_proportions = Kõik proportsioonid
+onboarding-manual_proportions-estimated_height = Kasutaja hinnanguline pikkus
 
 ## Tracker automatic proportions setup
-
 onboarding-automatic_proportions-back = Mine tagasi lähtestamise õppetusse
 onboarding-automatic_proportions-title = Mõõtke oma keha
-onboarding-automatic_proportions-description = Et SlimeVR jälgijad töötaks peame me teadma teie kontide pikkust. See lühike kalibreerimine mõõdab selle teie jaoks.
+onboarding-automatic_proportions-description = Et teie jälgijad töötaksid, peame me teadma teie kontide pikkust. See lühike kalibreerimine mõõdab selle teie jaoks.
 onboarding-automatic_proportions-prev_step = Eelmine Samm
 onboarding-automatic_proportions-put_trackers_on-title = Pange kõik jälgijad peale
 onboarding-automatic_proportions-put_trackers_on-description = Et kalibreerida teie proportsioone pange kõik jälgijad peale ja te näete mis on mis jälgijad paremal pool ekraani.
 onboarding-automatic_proportions-put_trackers_on-next = Mul on kõik jälgijad küljes
 onboarding-automatic_proportions-requirements-title = Nõuded
+
+# Each line of text is a different list item
+onboarding-automatic_proportions-requirements-descriptionv2 = Teil on vähemalt piisavalt jälgijaid jalgade jälgimiseks (tavaliselt 5 jälgijat).
+    Teie jälgijad ja peakomplekt on sisse lülitatud ning te kannate neid.
+    Teie jälgijad ja peakomplekt on ühendatud { -app-name } serveriga ja töötavad korralikult (nt ei jõnksuta, ei katke jne).
+    Teie peakomplekt edastab positsiooniandmeid { -app-name } serverile (tavaliselt tähendab see, et SteamVR töötab ja on ühendatud rakendusega { -app-name } SlimeVR-i SteamVR-i draiveri kaudu).
+    Teie jälgimine töötab ja kajastab teie liigutusi täpselt (nt olete teinud täieliku lähtestamise ning need liiguvad jalgadega lüües, ette kummardades, istudes jne õiges suunas).
 onboarding-automatic_proportions-requirements-next = Olen lugenud nõudeid
 onboarding-automatic_proportions-start_recording-title = Olge valmis liikuma
 onboarding-automatic_proportions-start_recording-description = Me nüüd salvestame teatud poose ja liigutusi neid näete järgmisel ekraanil. Olge valmis, kui te vajutate nuppu!
 onboarding-automatic_proportions-start_recording-next = Alusta salvestamist
+onboarding-automatic_proportions-recording-title = REC
 onboarding-automatic_proportions-recording-description-p0 = Salvestamine on pooleli...
 onboarding-automatic_proportions-recording-description-p1 = Tehke allpool näidatud liigutusi:
+
 # Each line of text is a different list item
-onboarding-automatic_proportions-recording-steps =
-    Sirgelt püsti seistes pöörage pea ringi igas suunas.
+onboarding-automatic_proportions-recording-steps = Sirgelt püsti seistes pöörage pea ringi igas suunas.
     Painutage selg ettepoole ja kükitage. Kükitades vaadake vasakule, seejärel paremale.
     Keerake ülakeha vasakule (vastupäeva), seejärel sirutage alla maapinna poole.
     Keerake ülakeha paremale (päripäeva), seejärel sirutage alla maapinna poole.
     Pöörage puusi ringiratast, nagu kasutaksite hularõngast.
     Kui salvestusel on veel aega, korrake juhiseid, kuni aeg on läbi.
 onboarding-automatic_proportions-recording-processing = Tulemuse töötlemine
+
 # $time (Number) - Seconds left for the automatic calibration recording to finish (max 20)
 onboarding-automatic_proportions-recording-timer =
     { $time ->
-        [one] 1 sekund
-       *[other] { $time } sekundit
+    [one] 1 sekund
+    *[other] { $time } sekundit
     }
 onboarding-automatic_proportions-verify_results-title = Kontrollige tulemust
 onboarding-automatic_proportions-verify_results-description = Kontrollige tulemust all, kas kõik näeb välja korrektne?
@@ -545,56 +1512,853 @@ onboarding-automatic_proportions-verify_results-redo = Tee salvestus uuesti
 onboarding-automatic_proportions-verify_results-confirm = Nad on õiged
 onboarding-automatic_proportions-done-title = Kere mõõdetud ja salvestatud.
 onboarding-automatic_proportions-done-description = Teie keha proportsioonid kalibreerimine on valmis!
+onboarding-automatic_proportions-error_modal-v2 = <b>Hoiatus:</b> Proportsioonide hindamisel ilmnes viga!
+    Tõenäoliselt on see paigalduskalibreerimise probleem. Veenduge enne uuesti proovimist, et teie jälgimine töötab korralikult.
+    Abi saamiseks <docs>tutvuge dokumentatsiooniga</docs> või liituge meie <discord>Discordi</discord> serveriga ^_^
 onboarding-automatic_proportions-error_modal-confirm = Sain aru!
+onboarding-automatic_proportions-smol_warning = Sinu seadistatud pikkus { $height } on väiksem kui minimaalne lubatud pikkus { $minHeight }.
+    <b>Palun tee mõõtmised uuesti ja veendu, et need on õiged.</b>
+onboarding-automatic_proportions-smol_warning-cancel = Mine tagasi
 
 ## User height calibration
-
+onboarding-user_height-title = Kui pikk sa oled?
+onboarding-user_height-need_head_tracker = Kalibreerimiseks on vaja positsioonijälgimisega peakomplekti ja kontrollereid.
+onboarding-user_height-calculate = Arvuta minu pikkus automaatselt
+onboarding-user_height-error_bounds = Sisestatud väärtus on liiga suur või liiga väike
+onboarding-user_height-error_format = Vale sisestusvorming
+onboarding-user_height-next_step = Salvesta ja jätka
+onboarding-user_height-manual-proportions = Käsitsi proportsioonid
+onboarding-user_height-calibration-title = Kalibreerimise edenemine
+onboarding-user_height-calibration-RECORDING_FLOOR = Puuduta kontrolleri otsaga põrandat
+onboarding-user_height-calibration-WAITING_FOR_RISE = Tõuse uuesti püsti
+onboarding-user_height-calibration-WAITING_FOR_FW_LOOK = Tõuse uuesti püsti ja vaata otse ette
+onboarding-user_height-calibration-WAITING_FOR_FW_LOOK-ok = Veendu, et su pea on otse
+onboarding-user_height-calibration-WAITING_FOR_FW_LOOK-low = Ära vaata põrandale
+onboarding-user_height-calibration-WAITING_FOR_FW_LOOK-high = Ära vaata liiga kõrgele üles
+onboarding-user_height-calibration-WAITING_FOR_CONTROLLER_PITCH = Veendu, et kontroller on suunatud alla
+onboarding-user_height-calibration-RECORDING_HEIGHT = Tõuse uuesti püsti ja seisa paigal!
+onboarding-user_height-calibration-DONE = Õnnestus!
+onboarding-user_height-calibration-ERROR_TIMEOUT = Kalibreerimine aegus, proovi uuesti.
+onboarding-user_height-calibration-ERROR_TOO_HIGH = Tuvastatud pikkus on liiga suur, proovi uuesti.
+onboarding-user_height-calibration-ERROR_TOO_SMALL = Tuvastatud pikkus on liiga väike. Seisa kalibreerimise lõpus kindlasti sirgelt ja vaata otse ette.
+onboarding-user_height-calibration-error = Kalibreerimine ebaõnnestus
+onboarding-user_height-manual-tip = Pikkuse reguleerimise ajal proovi erinevaid poose ja vaata, kuidas skelett sinu kehaga sobitub.
+onboarding-user_height-reset-warning = <b>Hoiatus:</b> See lähtestab sinu proportsioonid vastavalt sinu pikkusele.
+    Kas oled kindel, et soovid seda teha?
 
 ## Home
-
+home-settings = Avalehe seaded
 home-settings-close = Sulge
+home-connection_group-wifi = Wi-Fi jälgijad
+home-connection_group-driver = VR-seadmed
+home-connection_group-vmc = VMC jälgijad
+home-connection_group-vrc = VRChat OSC jälgijad
+home-new_trackers-count =
+    { $count ->
+    [one] { $count } uus jälgija
+    *[other] { $count } uut jälgijat
+    }
+home-new_trackers-pill =
+    { $count ->
+    [one] { $count } uus
+    *[other] { $count } uut
+    }
+home-new_trackers-add = Lisa
+home-new_trackers-add_all = Lisa kõik
+home-new_trackers-adding = Ühendamine…
+home-new_trackers-ignore = Eira kuni rakenduse { -app-name } taaskäivitamiseni
+home-new_trackers-official_board = SlimeVR jälgija
+home-no_trackers-title = Ühtegi jälgijat pole ühendatud
+home-no_trackers-description = Alustamiseks ühenda jälgija või lülita olemasolevad jälgijad sisse
 home-no_trackers-connect = Ühendage jälgijad
+home-no_trackers-guide = Vaata seadistusjuhendit
+
+# Accessible names and tooltips for the icon-only buttons in a connection group's toolbox
+tracker-connection-metrics = Reaalajas telemeetria
+tracker-connection-dongle_settings = Vastuvõtja seaded
+tracker-connection-collapse = Ahenda grupp
+tracker-connection-expand = Laienda grupp
 
 ## Trackers Still On notification
-
+trackers_still_on-modal-title = Jälgijad on endiselt sees
+trackers_still_on-modal-description = Üks või mitu jälgijat on endiselt sisse lülitatud.
+    Kas soovid siiski rakendusest { -app-name } väljuda?
+trackers_still_on-modal-confirm = Välju rakendusest { -app-name }
+trackers_still_on-modal-cancel = Oota...
 
 ## Firmware tool globals
-
+firmware_tool-next_step = Järgmine samm
+firmware_tool-previous_step = Eelmine samm
+firmware_tool-ok = Paistab korras
+firmware_tool-retry = Proovi uuesti
+firmware_tool-select_all = Vali kõik jälgijad
 firmware_tool-loading = Serveriga ühendamine
 
 ## Firmware tool Steps
-
+firmware_tool = DIY püsivara tööriist
+firmware_tool-description = Võimaldab seadistada DIY-jälgijaid ja neile püsivara kirjutada
+firmware_tool-not_available = Ups, püsivara tööriist pole hetkel saadaval. Tule hiljem tagasi!
+firmware_tool-not_compatible = Püsivara tööriist ei ühildu selle serveri versiooniga. Palun uuenda oma serverit!
+firmware_tool-select_source = Vali kirjutatav püsivara
+firmware_tool-select_source-description = Vali püsivara, mille soovid oma plaadile kirjutada
+firmware_tool-select_source-error = Allikaid ei õnnestunud laadida
+firmware_tool-select_source-board_type = Plaadi tüüp
+firmware_tool-select_source-firmware = Püsivara allikas
 firmware_tool-select_source-version = Püsivara versioon
+firmware_tool-select_source-official = SlimeVR
+firmware_tool-select_source-dev = Arendusversioon
+firmware_tool-select_source-latest = Uusim
+firmware_tool-select_source-prerelease = Eelväljaanne
+firmware_tool-select_source-not_selected = Allikas on valimata
+firmware_tool-select_source-no_boards = Selle allika jaoks pole saadaolevaid plaate
+firmware_tool-select_source-no_versions = Selle allika jaoks pole saadaolevaid versioone
+firmware_tool-board_defaults = Seadista oma plaat
+firmware_tool-board_defaults-description = Määra oma riistvarale vastavad viigud või seaded
+firmware_tool-board_defaults-add = Lisa
+
+# Accessible name for the trash icon that removes a component
+firmware_tool-board_defaults-remove = Eemalda
+firmware_tool-board_defaults-reset = Taasta vaikeväärtused
+firmware_tool-board_defaults-error-required = Kohustuslik väli
+firmware_tool-board_defaults-error-format = Vigane vorming
+firmware_tool-board_defaults-error-format-number = Pole number
+firmware_tool-flash_method_step = Kirjutamisviis
+firmware_tool-flash_method_step-description = Palun vali püsivara kirjutamise viis, mida soovid kasutada
+firmware_tool-flash_method_step-ota-v2 =
+    .label = Wi-Fi
+    .description = Kasuta juhtmevaba (OTA) meetodit. Sinu jälgija kasutab püsivara uuendamiseks Wi-Fi-ühendust. Töötab ainult juba seadistatud jälgijatel.
+firmware_tool-flash_method_step-ota-info = Kasutame sinu Wi-Fi võrguandmeid jälgijale püsivara kirjutamiseks ja veendumiseks, et kõik õnnestus.
+    <b>Me ei salvesta sinu Wi-Fi võrguandmeid!</b>
+firmware_tool-flash_method_step-serial-v2 =
+    .label = USB
+    .description = Kasuta jälgija uuendamiseks USB-kaablit.
+firmware_tool-flashbtn_step = Vajuta boot-nuppu
+firmware_tool-flashbtn_step-description = Enne järgmise sammu juurde asumist pead tegema mõned toimingud
+firmware_tool-flashbtn_step-board_SLIMEVR = Lülita jälgija välja, eemalda korpus (kui see on olemas), ühenda USB-kaabel arvutiga ja seejärel järgi oma SlimeVR plaadi versioonile vastavaid juhiseid:
+firmware_tool-flashbtn_step-board_SLIMEVR-r11-v2 = Lülita jälgija sisse, lühistades samal ajal plaadi pealmisel küljel servast teise ristkülikukujulise FLASH-kontakti mikrokontrolleri metallkattega. Jälgija LED peaks korraks vilgatama.
+firmware_tool-flashbtn_step-board_SLIMEVR-r12-v2 = Lülita jälgija sisse, lühistades samal ajal plaadi pealmisel küljel oleva ümmarguse FLASH-kontakti mikrokontrolleri metallkattega. Jälgija LED peaks korraks vilgatama.
+firmware_tool-flashbtn_step-board_SLIMEVR-r14-v2 = Lülita jälgija sisse, hoides samal ajal all plaadi pealmisel küljel olevat FLASH-nuppu. Jälgija LED peaks korraks vilgatama.
+firmware_tool-flashbtn_step-board_OTHER = Enne püsivara kirjutamist pead jälgija ilmselt panema alglaaduri (bootloader) režiimi.
+    Enamasti tähendab see enne kirjutamisprotsessi algust plaadil oleva boot-nupu vajutamist.
+    Kui kirjutamine alguses aegub, tähendab see tõenäoliselt, et jälgija polnud alglaaduri režiimis.
+    Vaata oma plaadi püsivara kirjutamise juhistest, kuidas alglaaduri režiimi siseneda.
+firmware_tool-flash_method_ota-title = Kirjutamine Wi-Fi kaudu
+firmware_tool-flash_method_ota-devices = Tuvastatud OTA-seadmed:
+firmware_tool-flash_method_ota-no_devices = Ühtegi OTA kaudu uuendatavat plaati ei leitud; veendu, et valisid õige plaadi tüübi
+firmware_tool-flash_method_serial-title = Kirjutamine USB kaudu
+firmware_tool-flash_method_serial-wifi = Wi-Fi võrguandmed:
+firmware_tool-flash_method_serial-devices-label = Tuvastatud jadaseadmed:
+firmware_tool-flash_method_serial-devices-placeholder = Vali jadaseade
+firmware_tool-flash_method_serial-unknown_device = { $name } (tundmatu)
+firmware_tool-flash_method_serial-no_devices = Ühilduvaid jadaseadmeid ei tuvastatud; veendu, et jälgija on ühendatud
+firmware_tool-build_step = Koostamine
+firmware_tool-build_step-description = Püsivara koostatakse, palun oota
+firmware_tool-flashing_step = Kirjutamine
+firmware_tool-flashing_step-description = Jälgijatele kirjutatakse püsivara, palun järgi ekraanil olevaid juhiseid
+firmware_tool-flashing_step-warning-v2 = Ära ühenda jälgijat üleslaadimise ajal lahti ega lülita seda välja, kui sulle pole nii öeldud — see võib muuta plaadi kasutuskõlbmatuks
+firmware_tool-flashing_step-flash_more = Kirjuta püsivara veel jälgijatele
+firmware_tool-flashing_step-exit = Välju
 
 ## firmware tool build status
-
+firmware_tool-build-QUEUED = Koostamise ootel...
+firmware_tool-build-CREATING_BUILD_FOLDER = Koostamiskausta loomine
+firmware_tool-build-DOWNLOADING_SOURCE = Lähtekoodi allalaadimine
+firmware_tool-build-EXTRACTING_SOURCE = Lähtekoodi lahtipakkimine
+firmware_tool-build-BUILDING = Püsivara koostamine
+firmware_tool-build-SAVING = Koostamistulemuse salvestamine
+firmware_tool-build-DONE = Koostamine lõpetatud
+firmware_tool-build-ERROR = Püsivara ei õnnestunud koostada
 
 ## Firmware update status
-
+firmware_update-status-DOWNLOADING = Püsivara allalaadimine
+firmware_update-status-NEED_MANUAL_REBOOT-v2 = Palun lülita jälgija välja ja uuesti sisse
+firmware_update-status-AUTHENTICATING = MCU-ga autentimine
+firmware_update-status-UPLOADING = Püsivara üleslaadimine
+firmware_update-status-SYNCING_WITH_MCU = MCU-ga sünkroonimine
+firmware_update-status-REBOOTING = Uuenduse rakendamine
+firmware_update-status-PROVISIONING = Wi-Fi võrguandmete seadistamine
+firmware_update-status-DONE = Uuendamine lõpetatud!
+firmware_update-status-ERROR_DEVICE_NOT_FOUND = Seadet ei leitud
+firmware_update-status-ERROR_TIMEOUT = Uuendusprotsess aegus
+firmware_update-status-ERROR_DOWNLOAD_FAILED = Püsivara ei õnnestunud alla laadida
+firmware_update-status-ERROR_AUTHENTICATION_FAILED = MCU-ga autentimine ebaõnnestus
+firmware_update-status-ERROR_UPLOAD_FAILED = Püsivara ei õnnestunud üles laadida
+firmware_update-status-ERROR_PROVISIONING_FAILED = Wi-Fi võrguandmeid ei õnnestunud seadistada
+firmware_update-status-ERROR_UNSUPPORTED_METHOD = Uuendusmeetod pole toetatud
+firmware_update-status-ERROR_UNKNOWN = Tundmatu viga
 
 ## Dedicated Firmware Update Page
-
+firmware_update-title = Püsivara uuendus
+firmware_update-devices = Saadaolevad seadmed
+firmware_update-devices-description = Palun vali jälgijad, mille soovid uuendada SlimeVR püsivara uusimale versioonile.
+firmware_update-no_devices = Veendu, et jälgijad, mida soovid uuendada, on SISSE lülitatud ja Wi-Fi-ga ühendatud!
+firmware_update-changelog-title = Uuendamine versioonile {$version}
+firmware_update-looking_for_devices = Uuendatavate seadmete otsimine...
+firmware_update-retry = Proovi uuesti
+firmware_update-update = Uuenda valitud jälgijaid
+firmware_update-exit = Välju
 
 ## Tray Menu
-
+tray_menu-show = Näita
+tray_menu-hide = Peida
+tray_menu-quit = Välju
 
 ## First exit modal
+tray_or_exit_modal-title = Mida peaks sulgemisnupp tegema?
 
+# Multiline text
+tray_or_exit_modal-description = Vali, kas sulgemisnupule vajutades väljutakse serverist või minimeeritakse see süsteemisalve.
+
+    Saad seda hiljem liidese seadetes muuta!
+tray_or_exit_modal-radio-exit = Välju sulgemisel
+tray_or_exit_modal-radio-tray = Minimeeri süsteemisalve
+tray_or_exit_modal-submit = Salvesta
 tray_or_exit_modal-cancel = Tühista
 
 ## Unknown device modal
 
+# VRChat config warnings
+vrc_config-page-title = VRChati seadistuse hoiatused
+vrc_config-page-desc = See leht näitab sinu VRChati seadete olekut ja seda, millised seaded ei ühildu rakendusega { -app-name }. Parima kasutuskogemuse saamiseks rakendusega { -app-name } on tungivalt soovitatav kõik siin kuvatavad hoiatused parandada.
+vrc_config-page-help = Ei leia seadeid?
+vrc_config-page-help-desc = Vaata meie <a>selle teema dokumentatsiooni!</a>
+vrc_config-page-big_menu = Jälgimine ja IK (suur menüü)
+vrc_config-page-big_menu-desc = Suures seadete menüüs asuvad IK-ga seotud seaded
+vrc_config-page-wrist_menu = Jälgimine ja IK (randmemenüü)
+vrc_config-page-wrist_menu-desc = Väikeses seadete menüüs (randmemenüüs) asuvad IK-ga seotud seaded
+vrc_config-on = Sees
+vrc_config-off = Väljas
+vrc_config-setting_name = VRChati seadistuse nimi
+vrc_config-recommended_value = Soovitatav väärtus
+vrc_config-current_value = Praegune väärtus
+vrc_config-mute = Vaigista hoiatus
+vrc_config-mute-btn = Vaigista
+vrc_config-unmute-btn = Tühista vaigistus
+vrc_config-legacy_mode = Kasuta vana IK-lahendust
+vrc_config-disable_shoulder_tracking = Keela õlgade jälgimine
+vrc_config-tracker_model = FBT-jälgija mudel
+vrc_config-avatar_measurement_type = Avatari mõõtmine
+vrc_config-calibration_visuals = Kuva kalibreerimise visuaalid
+vrc_config-user_height = Kasutaja tegelik pikkus
 vrc_config-tracker_model-UNKNOWN = Tundmatu
+vrc_config-tracker_model-AXIS = Telg
+vrc_config-tracker_model-BOX = Kast
+vrc_config-tracker_model-SPHERE = Kera
+vrc_config-tracker_model-SYSTEM = Süsteem
 vrc_config-avatar_measurement_type-UNKNOWN = Tundmatu
+vrc_config-avatar_measurement_type-HEIGHT = Pikkus
+vrc_config-avatar_measurement_type-ARM_SPAN = Käte siruulatus
 
 ## Error collection consent modal
-
+error_collection_modal-title = Kas tohime veateateid koguda?
+error_collection_modal-subtitle = Veateadete jagamine aitab meil vigu kiiremini leida ja parandada.
+error_collection_modal-change_later = Saad seda seadistust hiljem muuta seadete lehe jaotises Käitumine.
+error_collection_modal-confirm = Nõustun
+error_collection_modal-cancel = Ma ei soovi
 
 ## Crash screen
-
+crash_screen-title = Midagi läks valesti
+crash_screen-description = Kasutajaliides jooksis kokku. Uuesti laadimine lahendab selle tavaliselt. Kui te selle vea kohta teate esitate, lisage allolev vea ID.
+crash_screen-event_id = Vea ID: { $id }
+crash_screen-copy = Kopeeri vea ID
+crash_screen-reload = Laadi uuesti
 
 ## Tracking checklist section
-
+tracking_checklist = Jälgimise kontrollnimekiri
+tracking_checklist-settings = Jälgimise kontrollnimekirja seaded
 tracking_checklist-settings-close = Sulge
+
+# Accessible name and tooltip for the icon-only button that collapses/expands the checklist panel
+tracking_checklist-collapse = Ahenda kontrollnimekiri
+tracking_checklist-expand = Laienda kontrollnimekiri
+tracking_checklist-status-incomplete = Te ei ole valmis rakendust { -app-name } kasutama!
+tracking_checklist-status-partial =
+    { $count ->
+    [one] Teil on 1 hoiatus!
+    *[other] Teil on { $count } hoiatust!
+    }
+tracking_checklist-status-complete = Olete valmis rakendust { -app-name } kasutama!
+tracking_checklist-MOUNTING_METHOD = Valige paigalduse kalibreerimise meetod
+tracking_checklist-MOUNTING_METHOD-desc = Valige, kuidas teie jälgijad kalibreeritakse vastavalt sellele, kuidas need teie kehale on paigaldatud.
+tracking_checklist-MOUNTING_METHOD-settings_desc = Kuvatakse, kui te ei ole valinud paigalduse kalibreerimise meetodit.
+tracking_checklist-MOUNTING_CALIBRATION = Tehke paigalduse kalibreerimine
+tracking_checklist-MOUNTING_CALIBRATION-settings_desc = Kuvatakse, kui teie jälgijad vajavad paigalduse kalibreerimist.
+tracking_checklist-FEET_MOUNTING_CALIBRATION = Tehke jalgade paigalduse kalibreerimine
+tracking_checklist-FEET_MOUNTING_CALIBRATION-settings_desc = Kuvatakse, kui teie jalgade jälgijad vajavad paigalduse kalibreerimist.
+tracking_checklist-FULL_RESET = Tehke täielik lähtestamine
+tracking_checklist-FULL_RESET-desc = Mõned jälgijad vajavad lähtestamist.
+tracking_checklist-FULL_RESET-settings_desc = Kuvatakse, kui mõned teie jälgijad vajavad täielikku lähtestamist.
+tracking_checklist-STEAMVR_DISCONNECTED = Ühenda SteamVR-iga
+tracking_checklist-STEAMVR_DISCONNECTED-desc = SteamVR ei tööta või te ei ole veel oma peakomplekti SteamVR-iga ühendanud.
+tracking_checklist-STEAMVR_DISCONNECTED-settings_desc = Kuvatakse, kui SteamVR ei tööta või SlimeVR-i draiverit ei laadita.
+tracking_checklist-STEAMVR_DISCONNECTED-driver_blocked-desc = SteamVR on draiveri varasema SteamVR-i krahhi tõttu blokeerinud.
+tracking_checklist-STEAMVR_DISCONNECTED-driver_disabled-desc = Draiver on SteamVR-i seadetes keelatud.
+tracking_checklist-STEAMVR_DISCONNECTED-driver_not_installed-desc = Draiver ei ole installitud.
+tracking_checklist-STEAMVR_DISCONNECTED-open = Käivita SteamVR
+tracking_checklist-STEAMVR_DISCONNECTED-enable = Luba draiver
+tracking_checklist-STEAMVR_HANDS_ENABLED = Käejälgijad on sisse lülitatud
+tracking_checklist-STEAMVR_HANDS_ENABLED-desc = Olete lubanud SteamVR-i virtuaalsed käejälgijad. See põhjustab olukorra, kus nupusisendid ei tööta SteamVR-is ega mängudes.
+tracking_checklist-STEAMVR_HANDS_ENABLED-settings_desc = Kuvatakse, kui teie käed suunatakse SteamVR-i/Monadosse viisil, mis asendab teie päris kontrollerite sisendi.
+tracking_checklist-STEAMVR_HANDS_ENABLED-go = Keela need
+tracking_checklist-STANDABLE_INSTALLED = Standable on installitud
+tracking_checklist-STANDABLE_INSTALLED-desc = Standable põhjustab koos rakendusega { -app-name } kasutamisel sageli jälgimisprobleeme. Probleemide vältimiseks tuleks Standable Steamis täielikult desinstallida.
+    Enne Standable'i desinstallimist Steamis peate SteamVR-i sulgema.
+tracking_checklist-STANDABLE_INSTALLED-settings_desc = Kuvatakse, kui Standable on installitud, kuna see põhjustab rakendusega { -app-name } sageli jälgimisprobleeme.
+tracking_checklist-TRACKERS_REST_CALIBRATION = Kalibreerige oma jälgijad
+tracking_checklist-TRACKERS_REST_CALIBRATION-desc = Te ei ole jälgijaid kalibreerinud. Palun laske oma jälgijatel (kollasega esile tõstetud) mõned sekundid kindlal pinnal paigal seista.
+tracking_checklist-TRACKERS_REST_CALIBRATION-settings_desc = Kuvatakse, kui teie jälgijad peavad kalibreerimiseks veel kindlal pinnal paigal seisma.
+tracking_checklist-TRACKER_ERROR = Vigadega jälgijad
+tracking_checklist-TRACKER_ERROR-desc = Mõnel teie jälgijal on viga. Palun taaskäivitage kollasega esile tõstetud jälgijad.
+tracking_checklist-TRACKER_ERROR-settings_desc = Kuvatakse, kui jälgija teatab veast ja vajab taaskäivitamist.
+tracking_checklist-VRCHAT_SETTINGS = Seadistage VRChati sätted
+tracking_checklist-VRCHAT_SETTINGS-desc = Teie VRChati sätted on valesti konfigureeritud! See võib teie jälgimist negatiivselt mõjutada.
+tracking_checklist-VRCHAT_SETTINGS-settings_desc = Kuvatakse, kui teie VRChati sätted võivad jälgimise kvaliteeti halvendada.
+tracking_checklist-VRCHAT_SETTINGS-open = Ava VRChati hoiatused
+tracking_checklist-UNASSIGNED_HMD = VR-peakomplekt ei ole peale määratud
+tracking_checklist-UNASSIGNED_HMD-desc = VR-peakomplekt tuleks määrata peajälgijaks.
+tracking_checklist-UNASSIGNED_HMD-settings_desc = Kuvatakse, kui teie VR-peakomplekt ei ole peale määratud.
+tracking_checklist-NETWORK_PROFILE_PUBLIC = Muutke oma võrguprofiili
+tracking_checklist-NETWORK_PROFILE_PUBLIC-desc =
+    { $count ->
+    [one] Teie võrguprofiil on praegu seatud olekusse Avalik ({ $adapters }).
+    See ei ole soovitatav, et { -app-name } töötaks korralikult.
+    <PublicFixLink>Vaadake siit, kuidas seda parandada.</PublicFixLink>
+    *[other] Mõned teie võrguadapterid on seatud olekusse Avalik:
+    { $adapters }
+    See ei ole soovitatav, et { -app-name } töötaks korralikult.
+    <PublicFixLink>Vaadake siit, kuidas seda parandada.</PublicFixLink>
+    }
+tracking_checklist-NETWORK_PROFILE_PUBLIC-open = Ava Juhtpaneel
+tracking_checklist-NETWORK_PROFILE_PUBLIC-settings_desc = Kuvatakse, kui võrguadapter on seatud olekusse Avalik, mis võib takistada jälgijate ühendumist.
+tracking_checklist-STAY_ALIGNED_CONFIGURED = Seadistage Stay Aligned
+tracking_checklist-STAY_ALIGNED_CONFIGURED-desc = Salvestage Stay Aligned poosid triivi vähendamiseks
+tracking_checklist-STAY_ALIGNED_CONFIGURED-settings_desc = Kuvatakse, kui Stay Aligned ei ole lubatud.
+tracking_checklist-STAY_ALIGNED_CONFIGURED-open = Ava Stay Aligned seaded
+tracking_checklist-VRCHAT_OSC_TRACKING_DISABLED = Luba VRChati OSC jälgimisandmed
+tracking_checklist-VRCHAT_OSC_TRACKING_DISABLED-desc = VRChat on ühendatud, kuid ei saada tagasi teie pea ja käte jälgimisandmeid. Lülitage VRChati seadetes sisse OSC jälgimisandmete lüliti. <OscTrackingLink>Vaadake, kuidas seda lubada.</OscTrackingLink>
+tracking_checklist-VRCHAT_OSC_TRACKING_DISABLED-settings_desc = Kuvatakse, kui VRChat on ühendatud, kuid ei saada tagasi teie pea ja käte jälgimisandmeid.
+tracking_checklist-VRCHAT_OSC_TRACKING_DISABLED-open = Ava VRChati OSC seaded
+tracking_checklist-ignore = Eira
+preview-recenter_mocap = Tsentreeri mocap-režiim uuesti
+preview-disable_render = Keela renderdamine
+preview-disabled_render = Renderdamine keelatud
+preview-render_mode = Muuda renderdusrežiimi
+preview-reset_camera = Lähtesta kaamera
 toolbar-mounting_calibration = Paigalduse lähtestamine
+toolbar-mounting_calibration-pick_method = Vali paigaldusmeetod
+toolbar-mounting_calibration-default = Keha
 toolbar-mounting_calibration-feet = Jalad
+toolbar-mounting_calibration-toes = Varbad
+toolbar-mounting_calibration-fingers = Sõrmed
+toolbar-drift_reset = Triivi lähtestamine
+toolbar-assigned_trackers =
+    { $count ->
+    [one] { $count } jälgija määratud
+    *[other] { $count } jälgijat määratud
+    }
+toolbar-unassigned_trackers =
+    { $count ->
+    [one] { $count } jälgija määramata
+    *[other] { $count } jälgijat määramata
+    }
+
+## Native app
+titlebar-restore = Taasta aken
+navbar-checklist = Kontrollnimekiri
+navbar-more = Rohkem
+navbar-vr_mode = VR-režiim
+sidebar-skeleton = 3D-skelett
+sidebar-skeleton-unavailable = Skeleti eelvaade pole saadaval
+bvh-save_path = BVH-faili asukoht
+home-connection_group-hid = HID-jälgijad
+home-connection_group-dongle = Vastuvõtja #{ $id }
+home-no_assigned_trackers-title = Määratud jälgijaid pole
+home-no_assigned_trackers-description = Määrake oma jälgijad, et neid selles loendis kuvada.
+tracker-table-column-signal = Viivitus / RSSI
+tracker-connection-rssi_series = { $tracker } · RSSI
+tracker-connection-loss_series = { $tracker } · { tracker-infos-packet_loss }
+tracker-connection-metrics_empty = Hiljutine raadiotelemeetria puudub
+tracker-stay_aligned-locked = Stay Aligned lukustatud
+tracking_checklist-FIRMWARE_UPDATE = Uuendage jälgija püsivara
+
+## Native settings
+settings-section-select = Seadete jaotis
+settings-host-feature_unavailable = { $feature } ei ole selles hostis saadaval.
+settings-host-service_unavailable = See host ei paku seadete teenust.
+settings-profiles-active = Aktiivne profiil
+settings-profiles-active_badge = Aktiivne
+settings-profiles-no_active = Aktiivne profiil puudub
+settings-interface-behavior-start_on_boot = Käivita sisselogimisel
+settings-interface-behavior-performance = Jõudlus
+settings-interface-behavior-fast_mode = Kiire režiim
+settings-interface-behavior-fast_mode-description = Värskendab reaalajas liidest sagedamini.
+settings-home-trackers = Kuva jälgijaid
+settings-home-trackers-assigned = Määratud jälgijad
+settings-home-trackers-all = Kõik jälgijad
+settings-keybinds-delay_ms = Viivitus (millisekundites)
+settings-keybinds-edit = Muuda
+settings-keybinds-empty = Ühtegi kiirklahvi toimingut pole registreeritud.
+settings-keybinds-record = Salvesta kiirklahv
+settings-keybinds-unbound = Sidumata
+settings-tracking-filtering-description = Tasakaalustab vähendatud värina ja jälgimisviivituse.
+settings-tracking-position_constraints = Asukoht ja piirangud
+settings-trackers-calibration_group = Magnetomeeter ja kalibreerimine
+settings-trackers-calibration_mode = Kalibreerimisrežiim
+settings-trackers-drift_compensation = Triivi kompenseerimine
+settings-value-seconds = { $label } (sekundites)
+settings-resets-delays = Lähtestamise viivitused
+settings-resets-delays-description = Aeg enne iga lähtestamist asendisse asumiseks.
+settings-resets-tap = Puudutusega lähtestamine
+settings-resets-tap-description = Luba toetatud jälgijatel lähtestamisžestid.
+settings-routing-cell-fixed = Fikseeritud
+settings-routing-cell-na = Ei kohaldu
+settings-routing-output-driver_short = Draiver
+settings-routing-output-vrc_short = VRC
+settings-osc-vrchat-send_head = Saada pea
+settings-osc-vrchat-send_toes = Saada varbad
+settings-osc-vrchat-use_oscquery = Tuvasta OSCQuery abil
+settings-osc-vmc-avatar-pick = Vali avatar (.vrm või .glb)…
+settings-osc-vmc-avatar-clear = Eemalda avatar
+settings-osc-vmc-avatar-none = VRM-avatari pole laaditud
+vrc_config-badge-matches = Vastab
+vrc_config-badge-muted = Vaigistatud
+vrc_config-badge-review = Kontrolli
+vrc_config-empty = Kontrollitavaid seadeid pole.
+settings-serial-auto = Automaatne
+settings-serial-baud = { $baud } boodi
+settings-serial-connect_tracker = Ühendage jälgija USB kaudu ja valige selle jadaport.
+settings-serial-connection_failed = Jadaühendus ebaõnnestus
+settings-serial-device_disconnected = Valitud jälgija ühendus katkes.
+settings-serial-device_info = Seadme teave
+settings-serial-factory_reset-confirm = Kas taastada jälgija { $tracker } tehaseseaded?
+settings-serial-factory_reset-loss = Jälgija Wi-Fi-andmed ja kalibreerimine kustutatakse.
+settings-serial-unavailable = See host ei paku jadakonsooli.
+settings-serial-waiting_output = Jadaväljundi ootamine.
+settings-logs-level-all = Kõik tasemed
+settings-logs-level-trace = Jälitus
+settings-logs-matches_empty = Valitud tasemele ei vasta ükski logikirje.
+settings-logs-unavailable = Logide voogedastus ei ole selles hostis saadaval.
+settings-config-title = Konfiguratsioon
+settings-config-description = Vaadake praegust konfiguratsiooni või avage selle faile sisaldav kaust.
+settings-config-inspect = Vaata töötlemata JSON-i
+settings-config-refresh = Värskenda töötlemata JSON-i
+settings-config-hide = Peida JSON
+
+## Desktop tray, close guard, and Wave 8 UI
+tray-show = Kuva { -app-name }
+tray-quit = Sulge { -app-name }
+tray-tooltip = { -app-name } server
+exit_warning-title = Jälgijad on endiselt ühendatud
+exit_warning-description =
+    { $count ->
+    [one] 1 jälgija on praegu ühendatud. Rakenduse { -app-name } sulgemine peatab jälgimise.
+    *[other] { $count } jälgijat on praegu ühendatud. Rakenduse { -app-name } sulgemine peatab jälgimise.
+    }
+exit_warning-confirm = Sulge ikkagi
+exit_warning-minimize = Minimeeri süsteemisalve
+exit_warning-cancel = Tühista
+settings-stay_aligned-unavailable = Pole saadaval
+settings-stay_aligned-use_pose = Kasuta poosi
+settings-stay_aligned-reset_pose = Lähtesta poos
+settings-stay_aligned-hide_poses = Peida puhkepoosivalikud
+settings-stay_aligned-loading = Stay Aligned seadete laadimine…
+settings-stay_aligned-settings_unavailable = Stay Aligned seaded ei ole saadaval.
+settings-stay_aligned-save_error = Stay Aligned seadeid ei õnnestunud salvestada.
+settings-stay_aligned-debug-report = Diagnostikaaruanne
+settings-stay_aligned-debug-copied = Kopeeritud
+settings-stay_aligned-debug-copy_requested = Kopeerimine taotletud
+settings-stay_aligned-debug-copy_failed = Kopeerimine ebaõnnestus. Valige aruanne, et see käsitsi kopeerida.
+settings-stay_aligned-debug-no_corrections = Ühestki jälgija korrigeerimisest pole teatatud.
+settings-stay_aligned-recorder-get_into_position = Asuge asendisse
+settings-stay_aligned-recorder-cancelled = Poosi salvestamine tühistati.
+settings-stay_aligned-recorder-unavailable = Poosi salvestamine ei ole saadaval.
+settings-stay_aligned-recorder-already_running = Poosi salvestamine on juba pooleli.
+settings-stay_aligned-recorder-start_error = Poosi salvestamist ei õnnestunud alustada.
+settings-stay_aligned-recorder-cancel_error = Poosi salvestamist ei õnnestunud tühistada.
+tracking_checklist-checking = Jälgimisseadistuse kontrollimine…
+tracking_checklist-status-checking = Kontrollimine
+tracking_checklist-status-clear = Toimingut pole vaja
+tracking_checklist-status-required = Nõutav
+tracking_checklist-status-blocked = Eelnev samm blokeerib
+tracking_checklist-status-warning = Soovitatav
+tracking_checklist-muted_session = Selleks seansiks vaigistatud
+tracking_checklist-muted_permanent = Jäädavalt vaigistatud
+tracking_checklist-mute_session = Vaigista selleks seansiks
+tracking_checklist-mute_permanent = Vaigista jäädavalt
+tracking_checklist-muted_steps = Vaigistatud sammud ({ $count })
+tracking_checklist-muted_empty = Vaigistatud samme pole.
+tracking_checklist-permanent_unavailable = Jäädav vaigistamine pole saadaval. Seansipõhine vaigistamine kehtib seansi lõpuni.
+tracking_checklist-error-open_network = Võrgusätteid ei õnnestunud avada.
+tracking_checklist-error-run_action = Seda toimingut ei õnnestunud käivitada.
+tracking_checklist-error-save_mute = Selle kontrollnimekirja sammu vaigistamist ei õnnestunud salvestada.
+vr_mode-unavailable_count = Pole saadaval: { $count }
+vr_mode-status_summary = Jälgijate oleku kokkuvõte
+onboarding-assign_trackers-update_error = Jälgijate määranguid ei õnnestunud uuendada.
+onboarding-assign_trackers-stale = Jälgija või aktiivne profiil on muutunud. Vali jälgija uuesti.
+onboarding-assign_trackers-replace_title = Kas asendada kehaosale { $part } määratud jälgija?
+onboarding-assign_trackers-replace_desc = Jälgija { $tracker } määramine eemaldatakse.
+onboarding-assign_trackers-replace_confirm = Asenda jälgija
+onboarding-assign_trackers-changed = Määratud jälgija on muutunud. Vali kehaosa uuesti.
+onboarding-assign_trackers-reset_desc = Kõigi määratud jälgijate määrangud eemaldatakse.
+onboarding-save_error = Seadistust ei õnnestunud salvestada. Proovi uuesti.
+onboarding-confirm_error = Seadistuse kinnitust ei õnnestunud avada.
+onboarding-wifi-unavailable = Wi-Fi seadistamine USB kaudu pole selles seansis saadaval.
+onboarding-wifi-generic_error = Jälgijat ei õnnestunud USB kaudu seadistada.
+onboarding-wifi-password_min = Sisesta vähemalt 8 baiti või jäta parool avatud võrgu jaoks tühjaks.
+calibration-unit-metric = Meetermõõdustik (cm)
+calibration-unit-imperial = Inglise mõõdustik (ft, in)
+calibration-height-measure_vr = Mõõda VR-is
+calibration-height-measure_instructions = Suuna üks kontroller alla ja puuduta selle otsaga põrandat. Seejärel seisa sirgelt, vaata otse ette ja püsi paigal.
+calibration-height-measured = Pikkus on mõõdetud ja rakendatud.
+calibration-height-no_progress = Pikkuse kalibreerimine on taotletud. Reaalajas edenemist pole veel teatatud.
+calibration-height-manual = Sisesta pikkus käsitsi
+calibration-height-feet = Jalad
+calibration-height-inches = Tollid
+calibration-height-cm = Sentimeetrid
+calibration-height-apply = Rakenda pikkus
+calibration-height-unavailable = Sisestatud pikkuse rakendamine pole selles seansis saadaval.
+calibration-height-replace_title = Kas asendada kohandatud kehaproportsioonid?
+calibration-height-replace_desc = Pikkuse järgi skaleerimine asendab sinu kohandatud luupikkused pikkusel põhinevate proportsioonidega.
+calibration-height-replace_confirm = Asenda proportsioonid
+calibration-height-apply_error = Sinu pikkust ei õnnestunud rakendada.
+calibration-height-start_error = Pikkuse kalibreerimist ei õnnestunud alustada.
+calibration-height-cancel_error = Pikkuse kalibreerimist ei õnnestunud tühistada.
+calibration-proportions-grouped = Rühmitatud / suhted
+calibration-proportions-precise = Täpsed pikkused
+calibration-proportions-apply = Rakenda
+calibration-proportions-adjust_ratios = Kohanda suhteid: { $group }
+calibration-proportions-ratios_desc = Suhte muutmine jaotab teised selle rühma pikkused ümber ilma rühma kogupikkust muutmata.
+calibration-proportions-reset_title = Kas lähtestada kehaproportsioonid?
+calibration-proportions-reset_desc = Sinu kohandatud luupikkused asendatakse määratud pikkuse vaikeväärtustega.
+calibration-proportions-reset_button = Lähtesta vaikeväärtustele…
+calibration-proportions-import = Impordi JSON…
+calibration-proportions-export = Ekspordi JSON…
+calibration-proportions-empty = Aktiivse profiili kohta pole kehamõõtmeid teatatud.
+calibration-proportions-grouped_hint = Kohanda rühma kogupikkust või seda, kuidas selle üksikud osad jagunevad.
+calibration-proportions-precise_hint = Sisesta üksikud mõõdud sentimeetrites.
+calibration-proportions-editing_unavailable = Mõõtmete muutmine pole selles seansis saadaval.
+calibration-proportions-save_error = Seda mõõtu ei õnnestunud salvestada.
+calibration-proportions-reset_error = Kehaproportsioone ei õnnestunud lähtestada.
+calibration-proportions-import_error = Faili body-proportions.json ei õnnestunud importida.
+calibration-proportions-export_error = Faili body-proportions.json ei õnnestunud eksportida.
+calibration-autobone-unavailable_desc = 1. etapi serveri ümberkirjutuse ühilduvuskiht suudab teatada AutoBone'i saadavusest, kuid ei käivita AutoBone'i. Pooside salvestamine ja täielik mitme epohhiga optimeerimine on kavandatud 2. etappi.
+calibration-autobone-alternative = Skaleeri skelett oma pikkuse järgi või kohanda üksikuid mõõte käsitsi.
+calibration-autobone-scaled = Skaleeritud proportsioonid
+calibration-autobone-readiness-title = Jälgijate valmisolek
+calibration-autobone-readiness-ready = Kõik vajalikud jälgijad edastavad andmeid ja on salvestamiseks valmis.
+calibration-autobone-readiness-not_ready = AutoBone vajab aktiivset VR-peakomplekti või peajälgijat (draiver / OSC), kerejälgijat ning mõlema jala reie- ja säärejälgijaid. VMC-skeletid on välistatud.
+calibration-autobone-readiness-head_pos = Pea asukoht
+calibration-autobone-readiness-head_rot = Pea pööre
+calibration-autobone-readiness-torso = Kerejälgija
+calibration-autobone-readiness-legs = Reied ja sääred
+calibration-autobone-readiness-paused = Jätka jälgimist enne AutoBone'i alustamist.
+calibration-autobone-readiness-busy = Oota esmalt, kuni pikkuse või kinnituse kalibreerimine lõpeb.
+calibration-autobone-preserve_height-label = Säilita praegune seisupikkus
+calibration-autobone-preserve_height-desc = Hoia määratud pikkus vaikimisi muutumatuna. Lülita välja, et lasta AutoBone'il hinnata ka pikkust, kui salvestatud liikumine seda tugevalt piiritleb.
+calibration-autobone-guide-title = Salvestamise sammud (20 sekundit)
+calibration-autobone-guide-step_1 = 1. Seisa esimesed 2 sekundit paigal ja vaata otse ette.
+calibration-autobone-guide-step_2 = 2. Kükita sujuvalt, kummardu, kanna raskust küljelt küljele ning kalluta ette ja taha, hoides vähemalt ühe jala kindlalt maas.
+calibration-autobone-guide-step_3 = 3. Naase algasendisse ja seisa viimased 1,5 sekundit paigal (või klõpsa valmisolekul „Lõpeta varem”).
+calibration-autobone-start = Alusta salvestamist
+calibration-autobone-recording-title = Liikumise salvestamine
+calibration-autobone-recording-phase-startNeutral = Hoia neutraalset asendit…
+calibration-autobone-recording-phase-moving = Kükita, kanna raskust ja kummardu sujuvalt
+calibration-autobone-recording-phase-endNeutral = Naase neutraalsesse asendisse ja püsi paigal…
+calibration-autobone-recording-timer = { $elapsed } / { $total } s
+calibration-autobone-recording-frames = { $frames } sünkroonitud kaadrit
+calibration-autobone-recording-coverage = Pea ΔY { $hmdCm } cm · Põlvepainutus { $kneeDeg }°
+calibration-autobone-recording-finish_early = Lõpeta varem
+calibration-autobone-processing-title = Kehaproportsioonide optimeerimine
+calibration-autobone-processing-step = Iteratsioon { $step } / { $total } · Pahkluu RMS { $rmsCm } cm
+calibration-autobone-review-title = Vaata üle AutoBone'i hinnangud
+calibration-autobone-review-subtitle = Kontrolli hinnatud luupikkusi ja liikumise kooskõla enne nende profiilile rakendamist.
+calibration-autobone-metric-fk_slide-label = Puhta FK jalalibisemine (see salvestus)
+calibration-autobone-metric-fk_slide-value = { $beforeCm } cm → { $afterCm } cm
+calibration-autobone-metric-ankle_shift-label = Hinnanguline pahkluu nihe (fikseeritud pahkluukõrguse mudel)
+calibration-autobone-metric-ankle_shift-value = { $beforeCm } cm → { $afterCm } cm (p90 { $p90Cm } cm)
+calibration-autobone-metric-samples-label = Salvestuse katvus
+calibration-autobone-metric-samples-value = { $usable } / { $total } kaadrit · { $bands } selgroolõiku
+calibration-autobone-height-updated = Hinnanguline seisupikkus: { $heightCm } cm (salvestatakse rakendamisel).
+calibration-autobone-height-fallback = Seisupikkus jäeti muutmata, kuna see salvestus ei piiritlenud silmade kõrgust piisavalt tugevalt.
+calibration-autobone-support-dataDriven = Andmepõhine
+calibration-autobone-support-bandCoupled = Lõiguti seotud
+calibration-autobone-support-priorGuided = Eelteabest juhitud
+calibration-autobone-support-clamped = Piiratud
+calibration-autobone-estimate-delta = { $prevCm } cm → { $nextCm } cm ({ $deltaCm } cm)
+calibration-autobone-apply = Rakenda proportsioonid
+calibration-autobone-redo = Salvesta uuesti
+calibration-autobone-discard = Loobu
+calibration-autobone-applied = AutoBone'i proportsioonid rakendati sinu profiilile.
+calibration-autobone-retry = Proovi uuesti
+calibration-autobone-dismiss = Sulge
+calibration-autobone-action_error = Seda AutoBone'i toimingut ei õnnestunud lõpule viia.
+calibration-autobone-failure-title = AutoBone'i ei õnnestunud lõpule viia
+calibration-autobone-failure-WorkerUnavailable = AutoBone'i taustatöötleja pole saadaval.
+calibration-autobone-failure-MissingTrackers = Vajalikud pea-, kere- või jalajälgijad lõpetasid salvestamise ajal andmeedastuse.
+calibration-autobone-failure-InterruptedByReset = Salvestamine katkes skeleti lähtestamise tõttu.
+calibration-autobone-failure-InterruptedByPause = Salvestamine katkes, kuna jälgimine peatati.
+calibration-autobone-failure-InterruptedByConfigChange = AutoBone katkes, kuna profiili seadeid või jälgijate määranguid muudeti.
+calibration-autobone-failure-SourceChanged = Üks või mitu jälgija allikat muutus või ühendus uuesti salvestamise ajal.
+calibration-autobone-failure-HmdTrackingUnstable = Peakomplekti jälgimine hüppas ootamatult; kontrolli jälgimise stabiilsust ja proovi uuesti.
+calibration-autobone-failure-InsufficientData = Piisavalt sünkroonitud kaadreid ei kogutud.
+calibration-autobone-failure-InsufficientMovement = Ei tuvastatud piisavalt kükitamist, põlvepainutust ega kere liikumist.
+calibration-autobone-failure-ContactInconsistent = Neutraalse alg- ja lõppasendi sulgumise või toetava jala püsivuse kontroll ebaõnnestus.
+calibration-autobone-failure-HighResidual = Jääk-jalalibisemine jäi pärast optimeerimist liiga suureks.
+calibration-autobone-failure-FkRegression = Optimeerimine halvendas sellel salvestusel puhta FK jalalibisemist ja lükati tagasi.
+calibration-autobone-failure-InfeasibleBounds = Salvestatud geomeetria oli vastuolus luude füüsiliste piiridega.
+calibration-autobone-failure-NumericalFailure = Optimeerimisel ilmnesid ebastabiilsed arvväärtused.
+calibration-autobone-failure-Cancelled = AutoBone'i kalibreerimine tühistati.
+calibration-autobone-failure-WorkerFailed = AutoBone'i taustatöötleja nurjus ootamatult.
+calibration-mounting-blocker-full_reset = Seisa sirgelt, vaata otse ette ja tee enne kinnituse kalibreerimise alustamist täielik lähtestamine.
+calibration-mounting-blocker-no_trackers = Ühenda ja määra enne kinnituse kalibreerimist vähemalt üks aktiivne jälgija.
+calibration-mounting-blocker-positional_head = Sammuga kinnituse kalibreerimine nõuab asukohajälgimisega VR-prille või peajälgijat.
+calibration-mounting-auto_hint = Alusta loendust ja hoia asendit selle lõpuni.
+calibration-mounting-step_hint = Seisa enne alustamist paigal ja vaata otse ette. Astu üks samm otse edasi, peatu ja püsi paigal, kuni jälgijate suunad arvutatakse.
+calibration-mounting-step_start = Alusta sammuga kalibreerimist
+calibration-mounting-step_canceled = Sammuga kalibreerimine tühistati.
+calibration-mounting-step_no_progress = Sammuga kalibreerimine on taotletud. Reaalajas edenemist pole veel teatatud.
+calibration-mounting-manual-no_orientation = Suunda pole teatatud
+calibration-mounting-manual-hint = Kasuta suuna fookuses olles nooleklahve või sisesta kohandatud nurk.
+calibration-mounting-manual-gamepad_hint = Kasuta suuna valimiseks nooleklahve või suunapatja (D-pad). Rakendamiseks kinnita.
+calibration-mounting-manual-custom_yaw = Kohandatud lengerdusnurk (kraadides)
+calibration-mounting-manual-apply = Rakenda suund
+calibration-mounting-manual-unavailable = Kinnitussuuna muutmine pole selles seansis saadaval.
+calibration-mounting-manual-save_error = Kinnitussuunda ei õnnestunud salvestada.
+calibration-mounting-select_error = Kinnituse kalibreerimismeetodit ei õnnestunud valida.
+tracker-detail-unavailable = Jälgija pole enam saadaval
+tracker-detail-hardware_radio = Riistvara ja raadio
+tracker-detail-voltage = Aku pinge
+tracker-detail-charging = Laadimine
+tracker-detail-rssi = RSSI
+tracker-detail-mcu = MCU
+tracker-detail-enable_mag_first = Luba esmalt jälgija sätetes magnetomeetri kasutamine.
+tracker-detail-save_offset = Salvesta nihe
+tracker-detail-forget_unavailable = Wi-Fi-seadmete unustamine pole saadaval.
+tracker-detail-extra_unavailable = Täiendavad jälgija juhtelemendid pole saadaval.
+tracker-detail-info_error = Jälgija teavet ei õnnestunud laadida.
+tracker-detail-telemetry_error = Jälgija telemeetriat ei õnnestunud laadida.
+dongle-detail-unavailable = Vastuvõtja pole enam saadaval
+dongle-detail-save_name = Salvesta nimi
+dongle-detail-rename_unavailable = Selle vastuvõtja ümbernimetamine pole saadaval.
+dongle-detail-info_error = Vastuvõtja teavet ei õnnestunud laadida.
+dongle-detail-paired_unavailable = Seotud jälgija üksikasjad pole saadaval.
+dongle-detail-telemetry_error = Vastuvõtja telemeetriat ei õnnestunud laadida.
+dongle-detail-tracker_details = Jälgija üksikasjad
+firmware-update-title = Püsivara uuendus
+firmware-update-description = Uuenda ühilduvaid jälgijaid Wi-Fi või USB kaudu. Hoia need toitel ja ühendatuna, kuni uuendamine lõpeb.
+firmware-update-unavailable = Püsivara uuendused pole selles hostis saadaval.
+firmware-update-available = Saadaolevad uuendused
+firmware-update-checking = Ühendatud jälgijate ühilduvate väljalasete kontrollimine…
+firmware-update-none = Ühendatud jälgijate jaoks pole ühilduvaid uuendusi saadaval.
+firmware-update-local_file = Vali kohalik püsivara (.bin)…
+firmware-update-local_selected = Valitud tõmmis: { $name }
+firmware-update-unknown_version = Tundmatu versioon
+firmware-update-version_change = { $current } → { $available }
+firmware-update-queue_selected = Lisa valitud uuendused järjekorda
+firmware-update-queue_title = Uuenduste järjekord
+firmware-update-retry = Proovi uuesti
+firmware-transport-ota = ESP OTA (TCP port { $port })
+firmware-transport-serial = Jadaport ({ $port })
+firmware-stage-queued = Järjekorras
+firmware-stage-downloading = Püsivara allalaadimine
+firmware-stage-connecting = Ühendamine
+firmware-stage-authenticating = Autentimine
+firmware-stage-waiting-for-bootloader = Alglaaduri ootamine
+firmware-stage-uploading = Üleslaadimine
+firmware-stage-verifying = Püsivara kontrollimine
+firmware-stage-rebooting = Jälgija taaskäivitamine
+firmware-stage-provisioning = Wi-Fi seadistamine
+firmware-stage-complete = Valmis
+firmware-stage-failed = Ebaõnnestus
+firmware-tool-intro = Ehita või vali oma jälgija plaadile ja IMU-le sobiv püsivara ning kirjuta see toetatud ühenduse kaudu seadmesse.
+firmware-tool-unavailable = Püsivara ehitamine ja kirjutamine pole selles hostis saadaval.
+firmware-tool-step-configure = Seadista
+firmware-tool-step-build = Ehita
+firmware-tool-step-target = Vali seade
+firmware-tool-step-flash = Kirjuta
+firmware-tool-current = (praegune)
+firmware-tool-board_imu = Plaat ja IMU
+firmware-tool-loading_sources = Püsivara allikate laadimine…
+firmware-tool-reload_sources = Laadi püsivara allikad uuesti
+firmware-tool-no_sources = Ühtegi püsivara allikat pole saadaval.
+firmware-tool-choose_source = Vali püsivara allikas
+firmware-tool-choose_board = Vali oma plaat
+firmware-tool-choose_imu = Vali IMU
+firmware-tool-build_button = Ehita püsivara
+firmware-tool-select_local_bin = Vali kohalik .bin-tõmmis…
+firmware-tool-back_configure = Tagasi seadistusse
+firmware-tool-retry_build = Proovi ehitamist uuesti
+firmware-tool-choose_device = Vali seade
+firmware-tool-built_image = Ehitatud tõmmis: { $label }
+firmware-tool-no_targets = Ühilduvat sihtseadet ei leitud. Ühenda plaat USB kaudu või lülita sisse OTA-toega jälgija.
+firmware-tool-boot_button_hint = Enne püsivara kirjutamist vii plaat alglaaduri režiimi, kasutades selle käivitusnuppu (boot).
+firmware-tool-unknown_board_hint = Plaadi tüüpi ei saa selle pordi kaudu tuvastada. Kontrolli, kas ühendatud plaat vastab tõmmisele.
+firmware-tool-wifi_after_flash = Seadista Wi-Fi pärast kirjutamist
+firmware-tool-wifi_usb_hint = Mandaadid saadetakse jälgijale USB kaudu, mitte ehitusteenusele.
+firmware-tool-keep_powered = Hoia seade kirjutamise ajal toitel ja ühendatuna.
+firmware-tool-change_config = Muuda seadistust
+firmware-tool-flash_wifi = Kirjuta Wi-Fi kaudu
+firmware-tool-flash_usb = Kirjuta USB kaudu
+firmware-tool-retry_flash = Proovi kirjutamist uuesti
+firmware-tool-build_another = Ehita teine tõmmis
+
+# Diagnostic charts
+
+charts-history_window = Ajalooaken
+charts-now = Praegu
+charts-no_samples = Selles aknas pole mõõtmisi
+charts-latest_samples = Viimased mõõtmised
+charts-seconds_ago = { $seconds } s tagasi
+charts-telemetry_unavailable = Reaalajas telemeetria pole saadaval
+charts-telemetry_waiting = Jälgija telemeetria ootamine
+charts-receiver_unavailable = Vastuvõtja telemeetria pole saadaval
+charts-receiver_waiting = Vastuvõtja telemeetria ootamine
+charts-rotation_euler = { $label } (Euler)
+charts-gyro_mag = Güroskoop / magnetomeeter
+charts-radio_rssi_loss = Raadio RSSI / kadu
+charts-min_max = Min/Max
+charts-series_loss = Kadu
+charts-column_gap = Lünk
+charts-packet_gaps = Pakettide lüngad ja kaod
+charts-no_receiver_history = Vastuvõtja ajalugu puudub
+charts-no_gaps = Selles aknas ei tuvastatud ühtegi lünka
+charts-gaps_summary =
+    { $count ->
+    [one] 1 lünk selles aknas · Lühikesed tulbad: hilinenud · Pikad tulbad: kadunud
+    *[other] { $count } lünka selles aknas · Lühikesed tulbad: hilinenud · Pikad tulbad: kadunud
+    }
+charts-packets_dropped = { $count } kadunud
+charts-no_confirmed_loss = kinnitatud paketikadu puudub
+charts-gap_timeline_label = Pakettide vahede ajajoon. Sündmuste uurimiseks kasuta nooleklahve.
+charts-observed_outage = täheldatud katkestus
+tracker-detail-assign_error = Jälgija määramist ei õnnestunud muuta.
+tracker-detail-mag_error = Magnetomeetri kasutust ei õnnestunud muuta.
+tracker-detail-offset_error = Luu nihet ei õnnestunud salvestada.
+tracker-detail-forget_error = Wi-Fi jälgijat ei õnnestunud unustada.
+tracker-detail-mag_unsupported = Sellel jälgijal puudub magnetomeeter.
+dongle-detail-rename_error = Vastuvõtjat ei õnnestunud ümber nimetada.
+calibration-mounting-calibrate_error = Kinnitust ei õnnestunud kalibreerida.
+calibration-mounting-full_reset_error = Täielikku lähtestamist ei õnnestunud käivitada.
+calibration-mounting-countdown = Kinnituse pöördloendus
+calibration-mounting-stand_upright_hint = Enne vajutamist seisa sirgelt ja vaata otse ette.
+calibration-proportions-autobone = AutoBone
+settings-reset_default = Taasta vaikeväärtused
+preview-enable_render = Luba renderdamine
+preview-hidden_click_to_enable = Klõpsa 3D-eelvaate uuesti lubamiseks
+tracker-rotation-raw = Töötlemata pööre
+tracker-settings-model_preview-hide = Peida
+tracker-settings-model_preview-show = Kuva 3D-eelvaade
+widget-skeleton_visualizer-pause = Peata
+widget-skeleton_visualizer-resume = Jätka
+onboarding-assign_trackers-undo = Võta tagasi
+onboarding-assign_trackers-reset_confirm_count =
+    { $count ->
+    [one] { $count } määratud jälgija määramine tühistatakse. Saad selle kohe pärast tagasi võtta.
+    *[other] Kõigi { $count } määratud jälgija määramine tühistatakse. Saad selle kohe pärast tagasi võtta.
+    }
+onboarding-assign_trackers-reset_undone = Eelmised määramised taastati.
+
+# Official Config Import & Serial Console Controls
+official-import-title = Impordi SlimeVR-ist
+official-import-description = Too üle kehaproportsioonid, jälgijate määramised, kinnitussuunad, Stay Aligned asendid ning OSC/VMC väljundid klassikalisest SlimeVR-ist (vrconfig.yml) või versioonist SlimeVR v22.
+official-import-rescan = Skanni uuesti
+official-import-choose_file = Vali fail…
+official-import-mode-new_profile = Impordi uude profiili
+official-import-mode-new_profile_desc = Loo ja aktiveeri eraldi imporditud profiil, selle asemel et aktiivne profiil üle kirjutada.
+official-import-profile_name = Uue profiili nimi
+official-import-profile_name_placeholder = imporditud
+official-import-detected_heading = Tuvastatud SlimeVR-i paigaldused
+official-import-detected_scanning = Standardsete SlimeVR-i seadistuskaustade skannimine…
+official-import-detected_empty = Standardsetest asukohtadest ei leitud SlimeVR-i seadistuskaustu. Vali vrconfig.yml või v22 JSON-fail või sisesta kausta tee allpool.
+official-import-badge-classic = Klassikaline vrconfig.yml (v{ $version })
+official-import-badge-v22 = SlimeVR v22
+official-import-action = Impordi
+official-import-path_placeholder = vrconfig.yml faili või SlimeVR v22 seadistuskausta tee…
+official-import-import_path = Imporditee
+official-import-summary-height = Pikkus { $heightCm } cm ({ $bones ->
+    [one] { $bones } kohandatud luu
+    *[other] { $bones } kohandatud luud
+    })
+official-import-summary-bones_only =
+    { $bones ->
+    [one] { $bones } kohandatud luu
+    *[other] { $bones } kohandatud luud
+    }
+official-import-summary-trackers = { $assigned }/{ $total } jälgijat määratud
+official-import-result-title = Imporditud seadete profiili "{ $settingsProfile }" ja kasutajaprofiili "{ $userProfile }"
+official-import-serial-autoscroll = Automaatne kerimine
+official-import-serial-copy = Kopeeri
+official-import-serial-copied = Kopeeritud
+official-import-serial-set_wifi = Määra Wi-Fi…
+official-import-serial-wifi_title = Jälgija Wi-Fi seadistamine
+official-import-serial-wifi_desc = Saada Wi-Fi võrgu mandaadid USB-jadaliidese kaudu ühendatud ESP-jälgijale.
+official-import-serial-wifi_ssid = Võrgu SSID
+official-import-serial-wifi_password = Parool
+
+# First-close tray choice & desktop preferences
+tray_first_close-title = Kas sulgeda { -app-name }?
+tray_first_close-description = Vali, mis juhtub rakenduse { -app-name } akna sulgemisel. Saad seda hiljem muuta asukohas Seaded → Käitumine → Sulgemiskäitumine.
+tray_first_close-minimize = Minimeeri süsteemisalve
+tray_first_close-quit = Sulge { -app-name }
+settings-interface-behavior-close_behavior = Sulgemiskäitumine
+settings-interface-behavior-close_behavior-description = Vali, mis juhtub põhiakna sulgemisnupu klõpsamisel.
+settings-interface-behavior-close_behavior-ask = Küsi iga kord
+settings-interface-behavior-close_behavior-minimize = Minimeeri süsteemisalve
+settings-interface-behavior-close_behavior-quit = Välju otse
+settings-sidebar-about = Teave
+settings-about-description = Projekti üksikasjad, järgu metaandmed, vastutusest lahtiütlus ja litsentsid.
+settings-about-project = Projekt
+settings-about-build_time = Järgu aeg
+settings-about-git_sha = Järgu commit (SHA)
+settings-about-disclaimer-title = Vastutusest lahtiütlus
+settings-about-disclaimer-body = { -app-name } on SlimeVR Serveri kolmanda osapoole versioon, mis on ümber kirjutatud, muudetud ja avaldatud teise nime all. See versioon ei ole SlimeVR-iga seotud ning SlimeVR ei ole seda heaks kiitnud ega toeta seda. SlimeVR ei vastuta selle versiooni probleemide eest. Palun teata neist sellele projektile. Kõik nimed ja kaubamärgid kuuluvad nende omanikele.
+settings-interface-behavior-gamepad_navigation = Mängupuldiga navigeerimine
+settings-interface-behavior-gamepad_navigation-description = Luba ühendatud mängupultidel kasutada { -app-name } kasutajaliidest.
+settings-sidebar-maintenance = Hooldus
+settings-maintenance-description = Kontrolli ja halda SteamVR-i OpenVR-i draivereid, SteamVR-i sisendseoste pakkujat ja väliseid süsteemihooldustööriistu.
+settings-maintenance-driver-title = SteamVR-i OpenVR-i draiver
+settings-maintenance-driver-description = Halda kaasasolevat { -bundled-driver-name } draiverit ja lülitu { -bundled-driver-name } ning SlimeVR-i draiveri vahel ilma administraatoriõigusteta.
+settings-maintenance-steamvr-runtime = SteamVR-i käituskeskkond
+settings-maintenance-driver-rust = Kaasasolev draiver ({ -bundled-driver-name })
+settings-maintenance-driver-official = SlimeVR-i draiver
+settings-maintenance-driver-conflict = Nii { -bundled-driver-name } kui ka SlimeVR-i draiver on lubatud. Topelt virtuaalsete jälgijate vältimiseks lülitu ühele neist.
+settings-maintenance-driver-actions = Draiveri toimingud
+settings-maintenance-driver-actions-description = Kui SteamVR hetkel töötab, jõustuvad muudatused pärast SteamVR-i taaskäivitamist.
+settings-maintenance-driver-register = Registreeri ja luba
+settings-maintenance-driver-unregister = Eemalda registreering
+settings-maintenance-driver-switch_rust = Kasuta draiverit { -bundled-driver-name }
+settings-maintenance-driver-switch_official = Lülitu SlimeVR-ile
+settings-maintenance-state-running = Töötab
+settings-maintenance-state-not_running = Ei tööta
+settings-maintenance-state-enabled = Lubatud
+settings-maintenance-state-disabled = Keelatud
+settings-maintenance-state-blocked = Blokeeritud
+settings-maintenance-state-not_installed = Pole paigaldatud
+settings-maintenance-bindings-title = SteamVR-i sisendseoste pakkuja
+settings-maintenance-bindings-description = Juhib kaasprotsessi { -bindings-provider-name }, mis pakub SteamVR Input toiminguid.
+settings-maintenance-bindings-status = Protsessi olek
+settings-maintenance-bindings-autostart = Käivita automaatselt koos SteamVR-iga
+settings-maintenance-bindings-autostart-description = Käivita { -bindings-provider-name } automaatselt, kui SteamVR töötab.
+settings-maintenance-bindings-actions = Elutsükli juhtimine
+settings-maintenance-bindings-actions-description = Käivita, peata, taaskäivita või keela sisendseoste pakkuja kaasprotsess.
+settings-maintenance-bindings-start = Käivita
+settings-maintenance-bindings-stop = Peata
+settings-maintenance-bindings-restart = Taaskäivita
+settings-maintenance-bindings-disable = Keela
+settings-maintenance-bindings-state-running = Töötab
+settings-maintenance-bindings-state-waiting_for_steamvr = SteamVR-i ootel
+settings-maintenance-bindings-state-stopped = Peatatud
+settings-maintenance-bindings-state-disabled = Keelatud
+settings-maintenance-bindings-state-binary_missing = Käivitusfail puudub
+settings-maintenance-bindings-state-failed = Ebaõnnestus
+settings-maintenance-tools-title = Süsteemihooldustööriistad
+settings-maintenance-tools-description = Windowsi tulemüüri erandid ja ESP USB-jadadraiverid nõuavad administraatoriõigusi ning käivitatakse eraldi nähtavas konsooliaknas, et vältida vaikset õiguste kõrgendamist ja viirusetõrje valepositiivseid teateid.
+settings-maintenance-tools-external = Välised tööriistad
+settings-maintenance-tools-external-description = Käivita kaasasolev interaktiivne tööriistakonsool või ava rakenduse kaust.
+settings-maintenance-tools-open_script = Ava tööriistakonsool
+settings-maintenance-tools-open_app_dir = Ava rakenduse kaust
+settings-shortcuts-registration_failed = Süsteem ei suutnud ühte või mitut globaalset kiirklahvi registreerida.
+settings-interface-behavior-start_with_steamvr = Käivita koos SteamVR-iga
+settings-interface-behavior-start_with_steamvr-description = Registreeri { -app-name } SteamVR-i käivituva ülekatterakendusena, et see käivituks automaatselt SteamVR-i käivitamisel.
+settings-interface-behavior-close_with_steamvr = Sulge koos SteamVR-iga
+settings-interface-behavior-close_with_steamvr-description = Sulge { -app-name } automaatselt pärast seda, kui SteamVR seansi ajal suletakse.

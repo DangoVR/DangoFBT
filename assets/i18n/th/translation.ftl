@@ -4,52 +4,66 @@
 # And also comment the string if it's something not easy to translate, so you help
 # translators on what it means
 
-
 ## Websocket (server) status
-
 websocket-connecting = กำลังเชื่อมต่อกับเซิร์ฟเวอร์...
 websocket-connection_lost = การเชื่อมต่อกับเซิร์ฟเวอร์ขาดหาย!
 websocket-connection_lost-desc = ดูเหมือนว่าเซิร์ฟเวอร์ { -app-name } หยุดการตอบสนองหรือการเชื่อมต่อขาดหาย กรุณาตรวจสอบไฟล์บันทึกและรีสตาร์ทโปรแกรม
 websocket-timedout = ไม่สามารถเชื่อมต่อกับเซิร์ฟเวอร์ได้
 websocket-timedout-desc = ดูเหมือนว่าเซิร์ฟเวอร์ { -app-name } ขัดข้องหรือหมดเวลาการเชื่อมต่อ กรุณาตรวจสอบไฟล์บันทึกและรีสตาร์ทโปรแกรม
+websocket-report-question = ช่วยเราแก้ไขปัญหานี้ด้วยการส่งรายงานข้อผิดพลาด
+websocket-report-send = ส่งรายงาน
+websocket-report-sent = ส่งรายงานแล้ว ขอบคุณ!
 websocket-error-close = ออกจาก { -app-name }
+websocket-error-logs = เปิดโฟลเดอร์ไฟล์บันทึก
 
 ## Update notification
-
 version_update-title = มีเวอร์ชันใหม่พร้อมแล้ว: { $version }
 version_update-description = คลิกที่ "{ version_update-update }" เพื่อดาวน์โหลดตัวติดตั้ง { -app-name } ให้คุณ
 version_update-update = อัปเดต
 version_update-close = ปิด
 
 ## Tips
-
 tips-find_tracker = ไม่แน่ใจว่าแทร็กเกอร์ตัวไหน? ให้ขยับแทร็กเกอร์ตัวนั้นเพื่อสังเกตว่าอุปกรณ์ใดกำลังสว่างอยู่
 tips-do_not_move_heels = ห้ามขยับส้นเท้าในระหว่างการบันทึก!
 tips-file_select = ลากและวางไฟล์ที่จะใช้ หรือ<u>เรียกดู</u>
 tips-failed_webgl = ไม่สามารถเริ่มต้น WebGL ได้
 
 ## Units
-
 unit-meter = เมตร
 unit-foot = ฟุต
 unit-inch = นิ้ว
 unit-cm = ซม.
 
 ## Dropdown
-
+dropdown_select-all = เลือกทั้งหมด
+dropdown_unselect-all = ยกเลิกการเลือกทั้งหมด
 
 ## Text input
-
+# Accessible name for the eye button that reveals/hides a typed password
+input-password-show = แสดงรหัสผ่าน
+input-password-hide = ซ่อนรหัสผ่าน
 
 ## File input
-
+# Accessible name and tooltip for the icon-only button that clears a picked path
+file_input-clear = ล้างไฟล์
+file_input-clear_folder = ล้างโฟลเดอร์
 
 ## Window controls
-
+# Accessible names for the icon-only buttons in the title bar
+titlebar-docs = เปิดคู่มือการใช้งาน
+titlebar-search = ค้นหา
+titlebar-settings = เปิดการตั้งค่า
+titlebar-update = ดาวน์โหลดการอัปเดต
+titlebar-minimize = ย่อหน้าต่าง
+titlebar-maximize = ขยายหน้าต่าง
 titlebar-close = ปิด
+titlebar-profiles = โปรไฟล์
+titlebar-profiles-tooltip = สลับโปรไฟล์การตั้งค่าและโปรไฟล์ผู้ใช้
+titlebar-profiles-settings = การตั้งค่า
+titlebar-profiles-user = ผู้ใช้
+titlebar-profiles-manage = จัดการโปรไฟล์
 
 ## Body parts
-
 body_part-NONE = ไม่ได้กำหนด
 body_part-HEAD = หัว
 body_part-NECK = คอ
@@ -61,6 +75,9 @@ body_part-RIGHT_UPPER_LEG = ต้นขาขวา
 body_part-RIGHT_LOWER_LEG = ข้อเท้าขวา
 body_part-RIGHT_FOOT = เท้าขวา
 body_part-UPPER_CHEST = หน้าอกส่วนบน
+body_part-LOWER_CHEST = หน้าอกส่วนล่าง
+body_part-UPPER_WAIST = เอวส่วนบน
+body_part-LOWER_WAIST = เอวส่วนล่าง
 body_part-HIP = สะโพก
 body_part-LEFT_SHOULDER = ไหล่ซ้าย
 body_part-LEFT_UPPER_ARM = แขนซ้ายส่วนบน
@@ -99,52 +116,113 @@ body_part-RIGHT_RING_DISTAL = ปลายนิ้วนางขวา
 body_part-RIGHT_LITTLE_PROXIMAL = โคนนิ้วก้อยขวา
 body_part-RIGHT_LITTLE_INTERMEDIATE = ข้อนิ้วก้อยกลางขวา
 body_part-RIGHT_LITTLE_DISTAL = ปลายนิ้วก้อยขวา
+body_part-LEFT_BIG_TOE = นิ้วโป้งเท้าซ้าย
+body_part-LEFT_INDEX_TOE = นิ้วชี้เท้าซ้าย
+body_part-LEFT_MIDDLE_TOE = นิ้วกลางเท้าซ้าย
+body_part-LEFT_RING_TOE = นิ้วนางเท้าซ้าย
+body_part-LEFT_LITTLE_TOE = นิ้วก้อยเท้าซ้าย
+body_part-RIGHT_TOES = นิ้วเท้าขวา
+body_part-RIGHT_BIG_TOE = นิ้วโป้งเท้าขวา
+body_part-RIGHT_INDEX_TOE = นิ้วชี้เท้าขวา
+body_part-RIGHT_MIDDLE_TOE = นิ้วกลางเท้าขวา
+body_part-RIGHT_RING_TOE = นิ้วนางเท้าขวา
+body_part-RIGHT_LITTLE_TOE = นิ้วก้อยเท้าขวา
 
 ## Proportions
-
 skeleton_bone-NONE = ไม่มี
 skeleton_bone-NECK = ความยาวคอ
-skeleton_bone-NECK-desc =
-    นี่เป็นระยะห่างจากบริเวณกลางศีรษะไปยังโคนคอ
+skeleton_bone-NECK-desc = นี่เป็นระยะห่างจากบริเวณกลางศีรษะไปยังโคนคอ
     ปรับด้วยการพยักหน้าหรือการเอียงคอไปทางซ้ายและขวา
     และปรับค่าจนกว่าการเคลื่อนไหวในแทร็กเกอร์อื่นๆ จะน้อยจนไม่สังเกตเห็น
-skeleton_bone-torso_group-desc =
-    นี่เป็นระยะห่างรวมจากฐานคอถึงสะโพก
+skeleton_bone-torso_group = ความยาวลำตัว
+skeleton_bone-torso_group-desc = นี่เป็นระยะห่างรวมจากฐานคอถึงสะโพก
     ปรับด้วยการยืนตรงและปรับค่านี้กระทั่งสะโพกเสมือนของคุณนั้นตรงกับสะโพกจริง
 skeleton_bone-UPPER_CHEST = ความยาวหน้าอกส่วนบน
+skeleton_bone-UPPER_CHEST-desc = นี่คือระยะจากโคนคอถึงกลางหน้าอกของคุณ
+    ในการปรับแต่ง ให้ปรับ "{ skeleton_bone-torso_group }" ให้เหมาะสมก่อน จากนั้นค่อยปรับค่านี้ในท่าทางต่างๆ
+    (เช่น นั่ง ก้มตัว นอน ฯลฯ) จนกว่ากระดูกสันหลังเสมือนจะตรงกับกระดูกสันหลังจริงของคุณ
+skeleton_bone-LOWER_CHEST = ความยาวหน้าอกส่วนล่าง
+skeleton_bone-LOWER_CHEST-desc = นี่คือระยะจากกลางหน้าอกถึงกลางกระดูกสันหลังของคุณ
+    ในการปรับแต่ง ให้ปรับ "{ skeleton_bone-torso_group }" ให้เหมาะสมก่อน จากนั้นค่อยปรับค่านี้ในท่าทางต่างๆ
+    (เช่น นั่ง ก้มตัว นอน ฯลฯ) จนกว่ากระดูกสันหลังเสมือนจะตรงกับกระดูกสันหลังจริงของคุณ
+skeleton_bone-UPPER_WAIST = ความยาวเอวส่วนบน
+skeleton_bone-UPPER_WAIST-desc = นี่คือระยะจากกลางกระดูกสันหลังถึงเหนือสะดือเล็กน้อยของคุณ
+    ในการปรับแต่ง ให้ปรับ "{ skeleton_bone-torso_group }" ให้เหมาะสมก่อน จากนั้นค่อยปรับค่านี้ในท่าทางต่างๆ
+    (เช่น นั่ง ก้มตัว นอน ฯลฯ) จนกว่ากระดูกสันหลังเสมือนจะตรงกับกระดูกสันหลังจริงของคุณ
+skeleton_bone-LOWER_WAIST = ความยาวเอวส่วนล่าง
+skeleton_bone-LOWER_WAIST-desc = นี่คือระยะจากเหนือสะดือเล็กน้อยถึงใต้สะดือเล็กน้อยของคุณ
+    ในการปรับแต่ง ให้ปรับ "{ skeleton_bone-torso_group }" ให้เหมาะสมก่อน จากนั้นค่อยปรับค่านี้ในท่าทางต่างๆ
+    (เช่น นั่ง ก้มตัว นอน ฯลฯ) จนกว่ากระดูกสันหลังเสมือนจะตรงกับกระดูกสันหลังจริงของคุณ
 skeleton_bone-HIP = ความยาวสะโพก
+skeleton_bone-HIP-desc = นี่คือระยะจากใต้สะดือเล็กน้อยถึงสะโพกของคุณ
+    ในการปรับแต่ง ให้ตั้งค่า "{ skeleton_bone-torso_group }" ให้เหมาะสมก่อน จากนั้นค่อยปรับค่านี้ในท่าทางต่างๆ
+    (เช่น นั่ง ก้มตัว นอน ฯลฯ) จนกว่ากระดูกสันหลังเสมือนจะตรงกับกระดูกสันหลังจริงของคุณ
 skeleton_bone-HIPS_WIDTH = ความกว้างสะโพก
-skeleton_bone-HIPS_WIDTH-desc =
-    นี่เป็นระยะห่างจากจุดเริ่มต้นของขาทั้งสอง
-    ปรับด้วยการเริ่มจากการรีเซ็ตทั้งหมดในขณะที่ยืนตรง 
+skeleton_bone-HIPS_WIDTH-desc = นี่เป็นระยะห่างจากจุดเริ่มต้นของขาทั้งสอง
+    ปรับด้วยการเริ่มจากการรีเซ็ตทั้งหมดในขณะที่ยืนตรง
     ขาตรง และจึงปรับค่านี้จนกระทั่งขาเสมือนของคุณตรงกับขาจริงในแนวนอน
+skeleton_bone-leg_group = ความยาวขา
+skeleton_bone-leg_group-desc = นี่คือระยะจากสะโพกถึงเท้าของคุณ
+    ในการปรับแต่ง ให้ปรับ "{ skeleton_bone-torso_group }" ให้เหมาะสมก่อน จากนั้นค่อยปรับค่านี้
+    จนกว่าเท้าเสมือนจะอยู่ในระดับเดียวกับเท้าจริงของคุณ
 skeleton_bone-UPPER_LEG = ความยาวขาส่วนบน
+skeleton_bone-UPPER_LEG-desc = นี่คือระยะจากสะโพกถึงหัวเข่าของคุณ
+    ในการปรับแต่ง ให้ปรับ "{ skeleton_bone-leg_group }" ให้เหมาะสมก่อน จากนั้นค่อยปรับค่านี้
+    จนกว่าหัวเข่าเสมือนจะอยู่ในระดับเดียวกับหัวเข่าจริงของคุณ
 skeleton_bone-LOWER_LEG = ความยาวขาส่วนล่าง
+skeleton_bone-LOWER_LEG-desc = นี่คือระยะจากหัวเข่าถึงข้อเท้าของคุณ
+    ในการปรับแต่ง ให้ปรับ "{ skeleton_bone-leg_group }" ให้เหมาะสมก่อน จากนั้นค่อยปรับค่านี้
+    จนกว่าหัวเข่าเสมือนจะอยู่ในระดับเดียวกับหัวเข่าจริงของคุณ
 skeleton_bone-FOOT_LENGTH = ความยาวเท้า
-skeleton_bone-FOOT_LENGTH-desc =
-    นี่คือระยะห่างจากข้อเท้าถึงนิ้วเท้า
+skeleton_bone-FOOT_LENGTH-desc = นี่คือระยะห่างจากข้อเท้าถึงนิ้วเท้า
     ปรับได้โดยเขย่งเท้าแล้วปรับจนกว่าเท้าเสมือนของคุณอยู่กับที่
 skeleton_bone-FOOT_SHIFT = การปรับชดเชยการวางเท้า
+skeleton_bone-FOOT_SHIFT-desc = ค่านี้คือระยะในแนวนอนจากหัวเข่าถึงข้อเท้าของคุณ
+    ใช้เลื่อนจุดยึดของเท้าเพื่อรองรับโครงสร้างอวาตาร์ที่แตกต่างกัน
+    ในการปรับแต่ง ให้กดปลายเท้าลงหลังจากคาลิเบรตในเกม หากขาเลื่อนลงตาม ให้เพิ่มค่านี้
+    หากขาเลื่อนขึ้น ให้ลดค่านี้ อย่าลืมคาลิเบรตใหม่อีกครั้งหลังจากเปลี่ยนค่า
 skeleton_bone-SHOULDERS_DISTANCE = ระยะความกว้างไหล่
+skeleton_bone-SHOULDERS_DISTANCE-desc = นี่คือระยะในแนวตั้งจากโคนคอถึงไหล่ของคุณ
+    ในการปรับแต่ง ให้ตั้งค่า "{ skeleton_bone-UPPER_ARM }" เป็น 0 แล้วปรับค่านี้จนกว่าแทร็กเกอร์ข้อศอกเสมือน
+    จะตรงกับไหล่จริงของคุณในแนวตั้ง
 skeleton_bone-SHOULDERS_WIDTH = ความกว้างไหล่
+skeleton_bone-SHOULDERS_WIDTH-desc = นี่คือระยะในแนวนอนระหว่างไหล่ทั้งสองข้างของคุณ
+    ในการปรับแต่ง ให้ตั้งค่า "{ skeleton_bone-UPPER_ARM }" เป็น 0 แล้วปรับค่านี้จนกว่าแทร็กเกอร์ข้อศอกเสมือน
+    จะตรงกับไหล่จริงของคุณในแนวนอน
+skeleton_bone-arm_group = ความยาวแขน
+skeleton_bone-arm_group-desc = นี่คือระยะจากไหล่ถึงข้อมือของคุณ
+    ในการปรับแต่ง ให้ปรับ "{ skeleton_bone-SHOULDERS_DISTANCE }" ให้เหมาะสมก่อน ตั้งค่า "{ skeleton_bone-HAND }"
+    เป็น 0 แล้วปรับค่านี้จนกว่าแทร็กเกอร์มือจะตรงกับข้อมือของคุณ
 skeleton_bone-UPPER_ARM = ความยาวแขนส่วนบน
+skeleton_bone-UPPER_ARM-desc = นี่คือระยะจากไหล่ถึงข้อศอกของคุณ
+    ในการปรับแต่ง ให้ปรับ "{ skeleton_bone-arm_group }" ให้เหมาะสมก่อน จากนั้นปรับค่านี้จนกว่า
+    แทร็กเกอร์ข้อศอกของคุณจะตรงกับข้อศอกจริงของคุณ
 skeleton_bone-LOWER_ARM = ความยาวแขนส่วนล่าง
+skeleton_bone-LOWER_ARM-desc = นี่คือระยะจากข้อศอกถึงข้อมือของคุณ
+    ในการปรับแต่ง ให้ปรับ "{ skeleton_bone-arm_group }" ให้เหมาะสมก่อน จากนั้นปรับค่านี้จนกว่า
+    แทร็กเกอร์ข้อศอกของคุณจะตรงกับข้อศอกจริงของคุณ
+skeleton_bone-HAND = ความยาวมือ
+skeleton_bone-HAND-desc = นี่คือระยะจากข้อมือถึงข้อนิ้วมือของคุณ
+    ในการปรับแต่ง ให้ปรับ "{ skeleton_bone-arm_group }" ให้เหมาะสมก่อน จากนั้นปรับค่านี้จนกว่า
+    แทร็กเกอร์มือของคุณจะตรงกับข้อนิ้วมือในแนวตั้ง
 
 ## Tracker reset buttons
-
 reset-reset_all = รีเซ็ตสัดส่วนทั้งหมด
 reset-reset_all_warning-reset = รีเซ็ตสัดส่วน
 reset-reset_all_warning-cancel = ยกเลิก
 reset-full = รีเซ็ตทั้งหมด
 reset-mounting = รีเซ็ตตั้งศูนย์การติดตั้ง
 reset-mounting-feet = รีเซ็ตทิศทางติดตั้งเท้า
+reset-mounting-toes = การคาลิเบรตนิ้วเท้า
 reset-mounting-fingers = รีเซ็ตการติดตั้งนิ้วมือ
 reset-yaw = รีเซ็ตแกนตั้ง
 reset-error-mounting-need_full_reset = ต้องรีเซ็ตทั้งหมดก่อนการตั้งศูนย์การติดตั้ง
 reset-error-yaw-need_full_reset = ต้องรีเซ็ตทั้งหมดก่อนรีเซ็ตแกนตั้ง
+reset-error-need_positional_head = การปรับเทียบทิศทางการสวมใส่แบบก้าวเท้าต้องใช้แว่น VR หรือแทร็กเกอร์ที่ระบุตำแหน่งได้
+reset-error-no_trackers = ไม่มีแทร็กเกอร์ที่พร้อมใช้งาน
+reset-error-no_feet_tracker = ยังไม่ได้กำหนด หรือไม่มีแทร็กเกอร์เท้าที่พร้อมใช้งาน
 
 ## Navigation bar
-
 navbar-home = หน้าหลัก
 navbar-body_proportions = สัดส่วนร่างกาย
 navbar-trackers_assign = กำหนดแทร็กเกอร์
@@ -154,19 +232,16 @@ navbar-settings = ตั้งค่า
 navbar-connect_trackers = เชื่อมต่อแทร็กเกอร์
 
 ## Biovision hierarchy recording
-
 bvh-start_recording = บันทึก BVH
 bvh-stop_recording = หยุดบันทึกไฟล์ BVH
 bvh-recording = กำลังบันทึก...
 bvh-save_title = บันทึกไฟล์ BVH
 
 ## Tracking pause
-
 tracking-unpaused = หยุดการติดตามชั่วคราว
 tracking-paused = ยกเลิกหยุดการติดตาม
 
 ## Widget: Developer settings
-
 widget-developer_mode = โหมดนักพัฒนา
 widget-developer_mode-high_contrast = สีคอนทราสต์สูง
 widget-developer_mode-precise_rotation = ค่าหมุนแบบแม่นยำ
@@ -174,7 +249,6 @@ widget-developer_mode-fast_data_feed = ฟีดข้อมูลความ�
 widget-developer_mode-raw_slime_rotation = ค่าการหมุนแบบดิบ
 
 ## Widget: IMU Visualizer
-
 widget-imu_visualizer = ข้อมูลแทร็กเกอร์
 widget-imu_visualizer-preview = ดูตัวอย่าง
 widget-imu_visualizer-hide = ซ่อน
@@ -182,28 +256,32 @@ widget-imu_visualizer-rotation_raw = ค่าการหมุนดิบ
 widget-imu_visualizer-rotation_preview = ค่าตัวอย่างการหมุน
 widget-imu_visualizer-acceleration = ความเร่ง
 widget-imu_visualizer-position = ตำแหน่ง
+widget-imu_visualizer-stay_aligned = จัดแนวต่อเนื่อง
 
 ## Tracker status
-
 tracker-status-none = ไม่มีสถานะ
 tracker-status-busy = ไม่ว่าง
 tracker-status-error = มีปัญหา
 tracker-status-disconnected = ขาดการเชื่อมต่อ
 tracker-status-occluded = ถูกบดบัง
+tracker-status-ok = ปกติ
 tracker-status-timed_out = หมดเวลาเชื่อมต่อ
+tracker-status-sleeping = กำลังพัก
 
 ## Tracker status columns
-
 tracker-table-column-name = ชื่อ
 tracker-table-column-type = ชนิด
 tracker-table-column-battery = แบตเตอรี่
+tracker-table-column-ping = Ping
+tracker-table-column-tps = TPS
 tracker-table-column-temperature = อุณหภูมิ °C
 tracker-table-column-linear-acceleration = ความเร่ง X/Y/Z
 tracker-table-column-rotation = การหมุน X/Y/Z
 tracker-table-column-position = ตำแหน่ง X/Y/Z
+tracker-table-column-stay_aligned = จัดแนวต่อเนื่อง
+tracker-table-column-url = URL
 
 ## Tracker rotation
-
 tracker-rotation-front = หน้า
 tracker-rotation-front_left = หน้าซ้าย
 tracker-rotation-front_right = หน้าขวา
@@ -213,30 +291,30 @@ tracker-rotation-back = หลัง
 tracker-rotation-back_left = หลังซ้าย
 tracker-rotation-back_right = หลังขวา
 tracker-rotation-custom = กำหนดเอง
+tracker-rotation-mounting_reset = (ใช้ทิศทางจากการรีเซ็ตการสวมใส่)
 
 ## Tracker information
-
 tracker-infos-manufacturer = ผู้ผลิต
 tracker-infos-display_name = ชื่อที่แสดง
 tracker-infos-custom_name = ชื่อที่ตั้งเอง
 tracker-infos-url = URL แทร็กเกอร์
 tracker-infos-hardware_identifier = ID ฮาร์ดแวร์
+tracker-infos-mac_address = ที่อยู่ MAC
 tracker-infos-imu = เซ็นเซอร์ IMU
 tracker-infos-board_type = เมนบอร์ด
 tracker-infos-network_version = เวอร์ชันโปรโตคอล
 tracker-infos-magnetometer = เซ็นเซอร์สนามแม่เหล็ก
 tracker-infos-magnetometer-status-v1 =
     { $status ->
-        [DISABLED] ปิดการใช้งาน
-        [ENABLED] เปิดใช้งาน
-       *[NOT_SUPPORTED] ไม่รองรับ
+    [DISABLED] ปิดการใช้งาน
+    [ENABLED] เปิดใช้งาน
+    *[NOT_SUPPORTED] ไม่รองรับ
     }
 tracker-infos-packet_loss = สูญเสียแพ็คเก็ต
 tracker-infos-packets_lost = สูญเสียแพ็คเก็ต
 tracker-infos-packets_received = ได้รับแพ็คเก็ต
 
 ## Tracker settings
-
 tracker-settings-back = กลับไปที่รายการแทร็กเกอร์
 tracker-settings-title = การตั้งค่าแทร็กเกอร์
 tracker-settings-assignment_section = กำหนดแทร็กเกอร์
@@ -246,17 +324,43 @@ tracker-settings-mounting_section = ทิศทางการติดตั�
 tracker-settings-mounting_section-description = แทร็กเกอร์นี้อยู่ด้านไหนของคุณ?
 tracker-settings-mounting_section-edit = แก้ไขการติดตั้ง
 tracker-settings-use_mag = เปิดใช้งานเซ็นเซอร์สนามแม่เหล็กสำหรับแทร็กเกอร์ตัวนี้
+
+# Multiline!
+tracker-settings-use_mag-description = แทร็กเกอร์นี้ควรใช้แมกนีโตมิเตอร์เพื่อลดการดริฟต์เมื่ออนุญาตให้ใช้งานแมกนีโตมิเตอร์หรือไม่? <b>ห้ามปิดแทร็กเกอร์ขณะสลับการตั้งค่านี้!</b>
+
+    คุณต้องอนุญาตให้ใช้แมกนีโตมิเตอร์ก่อน <magSetting>คลิกที่นี่เพื่อไปที่การตั้งค่า</magSetting>
 tracker-settings-use_mag-label = เปิดใช้เซ็นเซอร์สนามแม่เหล็ก
+
+# The .<name> means it's an attribute and it's related to the top key.
+# In this case that is the settings for the assignment section.
+tracker-settings-bone_offset_section = ระยะชดเชยกระดูก
+tracker-settings-bone_offset_section-description = ระยะชดเชยของกระดูกจากแทร็กเกอร์นี้ (หน่วยเป็นเมตร)
+tracker-settings-bone_offset_section-x = X
+tracker-settings-bone_offset_section-y = Y
+tracker-settings-bone_offset_section-z = Z
 tracker-settings-name_section = ชื่อแทร็กเกอร์
 tracker-settings-name_section-description = ตั้งชื่อน่ารักๆ ให้มันสิ :)
 tracker-settings-name_section-placeholder = แข้งซ้ายของ NightyBeast!
 tracker-settings-name_section-label = ชื่อแทร็กเกอร์
+tracker-settings-name_section-save_error = ไม่สามารถบันทึกชื่อแทร็กเกอร์ได้
 tracker-settings-forget = ลืมแทร็กเกอร์
+tracker-settings-forget-description = ตัดการเชื่อมต่อแทร็กเกอร์และลบออกจาก { -app-name } พร้อมการตั้งค่าที่บันทึกไว้ทั้งหมด (ส่วนของร่างกาย ทิศทางการสวมใส่ ชื่อ) หากแทร็กเกอร์ยังเปิดอยู่ ระบบจะแสดงในรายการแทร็กเกอร์ใหม่ที่หน้าแรกเพื่อให้คุณเพิ่มกลับเข้าไปได้
 tracker-settings-forget-label = ลืมแทร็กเกอร์
+tracker-settings-forget-modal-title = ลืมแทร็กเกอร์นี้หรือไม่?
+tracker-settings-forget-modal-cancel = ยกเลิก
+tracker-settings-forget-modal-confirm = ลืมแทร็กเกอร์
+tracker-settings-imu_graphs-title = ข้อมูลแทร็กเกอร์แบบเรียลไทม์
+tracker-settings-imu_graphs-raw_accel = ความเร่งดิบ
+tracker-settings-imu_graphs-linear_accel = ความเร่งเชิงเส้น
+tracker-settings-imu_graphs-raw_rotation = การหมุนดิบ
+tracker-settings-imu_graphs-rotation = การหมุน
+tracker-settings-imu_graphs-live-pause = หยุดฟีดข้อมูลชั่วคราว
+tracker-settings-imu_graphs-live-resume = แสดงฟีดข้อมูลต่อ
 tracker-settings-update-unavailable-v2 = ไม่พบเวอร์ชันที่เผยแพร่
 tracker-settings-update-incompatible = ไม่สามารถอัปเดตได้ บอร์ดไม่รองรับ
 tracker-settings-update-low-battery = ไม่สามารถอัปเดตได้ แบตเตอรี่ต่ำกว่า 50%
 tracker-settings-update-up_to_date = เป็นเวอร์ชันล่าสุดแล้ว
+tracker-settings-update-blocked = ไม่มีการอัปเดต ยังไม่มีเวอร์ชันอื่นที่พร้อมใช้งาน
 tracker-settings-update = อัปเดตทันที
 tracker-settings-update-title = เวอร์ชันเฟิร์มแวร์
 tracker-settings-current-version = ปัจจุบัน
@@ -264,26 +368,45 @@ tracker-settings-latest-version = ล่าสุด
 tracker-settings-build-date = วันที่สร้าง
 
 ## Dongle settings
-
+dongle-infos-model = รุ่น
 dongle-infos-hardware_revision = เวอร์ชันฮาร์ดแวร์
+dongle-status-connected = เชื่อมต่อแล้ว
 dongle-status-disconnected = ขาดการเชื่อมต่อ
 dongle-settings-back = กลับไปที่รายการแทร็กเกอร์
+dongle-settings-title = การตั้งค่าดองเกิล
+dongle-settings-name_section = ชื่อดองเกิล
+dongle-settings-name_section-description = ตั้งชื่อเล่นน่ารักๆ ให้มันเลย :3
+dongle-settings-name_section-placeholder = เจ้าตัวรับ USB ของฉัน
 dongle-settings-update = อัปเดตทันที
 dongle-settings-update-title = เวอร์ชันเฟิร์มแวร์
+dongle-settings-paired_trackers = แทร็กเกอร์ที่จับคู่แล้ว
+dongle-settings-paired_trackers-empty = ยังไม่มีแทร็กเกอร์ที่จับคู่กับดองเกิลนี้
+dongle-settings-pair = จับคู่แทร็กเกอร์
+dongle-settings-forget_tracker = ลืม
+dongle-settings-forget_tracker_aria = ลืม { $name }
+dongle-settings-telemetry-title = เทเลเมทรีแบบเรียลไทม์
+dongle-settings-telemetry-select_trackers = เลือกแทร็กเกอร์
+dongle-settings-telemetry-select_trackers-summary = แทร็กเกอร์ { $count } จาก { $total } ตัว
+dongle-settings-telemetry-show_min_max = ต่ำสุด/สูงสุด
+dongle-settings-telemetry-chart_rssi = ความแรงสัญญาณ (RSSI) · dBm
+dongle-settings-telemetry-chart_loss = แพ็กเก็ตสูญหาย · %
+dongle-settings-telemetry-chart_gaps = ช่วงที่สัญญาณขาดหาย · ช่องว่างแพ็กเก็ตเทียบกับ TPS
+dongle-settings-telemetry-footnote = ช่วงที่สัญญาณขาดหายจะระบุบริเวณที่การอัปเดตแพ็กเก็ตล่าช้าเมื่อเทียบกับอัตรา TPS ของแทร็กเกอร์ แถบที่เข้มและกว้างกว่าหมายถึงระยะเวลาที่สัญญาณขาดหายนานกว่า
+
+# Accessible name and tooltip for the icon-only button that pauses/resumes the live telemetry feed
+dongle-settings-telemetry-live-pause = หยุดฟีดข้อมูลชั่วคราว
+dongle-settings-telemetry-live-resume = แสดงฟีดข้อมูลต่อ
 
 ## Tracker part card info
-
 tracker-part_card-unassigned = ไม่ได้กำหนด
 
 ## Body assignment menu
-
 body_assignment_menu = คุณต้องการกำหนดแทร็กเกอร์นี้ไปที่ส่วนใด?
 body_assignment_menu-description = เลือกตำแหน่งที่คุณต้องการกำหนดแทร็กเกอร์นี้ หรือคุณอาจเลือกจัดการแทร็กเกอร์ทั้งหมดพร้อมกัน แทนที่จะเลือกทีละตัว
 body_assignment_menu-manage_trackers = จัดการแทร็กเกอร์ทั้งหมด
 body_assignment_menu-unassign_tracker = ยกเลิกการกำหนดแทร็กเกอร์
 
 ## Tracker assignment menu
-
 # A -translation_key (with a dash in the front) means that it's a label.
 # It can only be used in the translation file, it's nice for reusing names and that kind of stuff.
 #
@@ -291,24 +414,67 @@ body_assignment_menu-unassign_tracker = ยกเลิกการกำหน�
 # maybe your language does.
 # This line cares about multilines.
 # <b>text</b> means that the text should be bold.
-tracker_selection_menu-neck_warning =
-    <b>คำเตือน:</b> การรัดแทร็กเกอร์คอแน่นเกินไปอาจเป็นอันตรายถึงชีวิตได้
+tracker_selection_menu-neck_warning = <b>คำเตือน:</b> การรัดแทร็กเกอร์คอแน่นเกินไปอาจเป็นอันตรายถึงชีวิตได้
     สายรัดอาจขัดขวางการไหลเวียนโลหิตไปยังศีรษะ!
 tracker_selection_menu-neck_warning-done = ฉันเข้าใจในความเสี่ยง
 tracker_selection_menu-neck_warning-cancel = ยกเลิก
 
 ## Mounting menu
-
 mounting_selection_menu = คุณต้องการกำหนดแทร็กเกอร์นี้ไปที่ส่วนใด?
 mounting_selection_menu-close = ปิด
 
 ## Sidebar settings
-
+settings-advanced_section = การตั้งค่าขั้นสูง
+settings-sidebar-profiles = โปรไฟล์
+settings-profiles-settings = โปรไฟล์การตั้งค่า
+settings-profiles-settings-description = การตั้งค่าทั้งหมดของคุณ ทั้งแทร็กเกอร์ เอาต์พุต การรีเซ็ต คีย์ลัด และการตั้งค่าอื่นๆ ทั้งหมด เมื่อสลับแล้วจะมีผลทันที
+settings-profiles-user = โปรไฟล์ผู้ใช้
+settings-profiles-user-description = ข้อมูลผู้สวมใส่แทร็กเกอร์ ได้แก่ ส่วนสูงและสัดส่วนร่างกาย
+settings-profiles-new_settings = โปรไฟล์ใหม่
+settings-profiles-new_user = โปรไฟล์ใหม่
+settings-profiles-default_name = โปรไฟล์ { $n }
+settings-profiles-start_from = เริ่มต้นจาก
+settings-profiles-start_from-defaults = ค่าเริ่มต้น
+settings-profiles-start_from-copy = สำเนาของ { $name }
+settings-profiles-name = ชื่อโปรไฟล์
+settings-profiles-create = สร้าง
+settings-profiles-save = บันทึก
+settings-profiles-cancel = ยกเลิก
+settings-profiles-rename = เปลี่ยนชื่อ
+settings-profiles-duplicate = ทำซ้ำ
+settings-profiles-delete = ลบ
+settings-profiles-delete-active = เลือกโปรไฟล์อื่นก่อนเพื่อลบโปรไฟล์นี้
+settings-profiles-delete_action = ลบ
+settings-profiles-delete_confirm = ลบ "{ $name }" หรือไม่? การดำเนินการนี้ไม่สามารถย้อนกลับได้
+settings-profiles-copy_name = { $name } (สำเนา)
+settings-profiles-error-invalid_kind = ไม่พบประเภทของโปรไฟล์
+settings-profiles-error-invalid_name = ชื่อสามารถใช้ได้เฉพาะตัวอักษร ตัวเลข ช่องว่าง เครื่องหมาย - และ _ และมีความยาวไม่เกิน 64 ตัวอักษร
+settings-profiles-error-already_exists = มีโปรไฟล์ชื่อนี้อยู่แล้ว
+settings-profiles-error-not_found = ไม่มีโปรไฟล์นี้อยู่อีกต่อไป
+settings-profiles-error-is_active = ไม่สามารถลบโปรไฟล์ที่ใช้งานอยู่ได้ กรุณาเลือกโปรไฟล์อื่นก่อน
+settings-profiles-error-failed = เซิร์ฟเวอร์ไม่สามารถบันทึกไฟล์โปรไฟล์ได้
+settings-sidebar-search = ค้นหาการตั้งค่าและหน้าต่างๆ
+settings-sidebar-search-empty = ไม่พบรายการที่ตรงกับการค้นหา
+settings-sidebar-search-hint = พิมพ์เพื่อค้นหาการตั้งค่าและหน้าทั้งหมด
+settings-sidebar-search-navigate = เลื่อนดู
+settings-sidebar-search-open = เปิด
+settings-sidebar-search-close = ปิด
+settings-search-section-page = หน้า
+settings-search-manual_proportions = ปรับสัดส่วนร่างกายด้วยตนเอง
 settings-sidebar-general = ทั่วไป
+settings-sidebar-outputs = เอาต์พุต
+settings-sidebar-routing = การกำหนดเส้นทางกระดูก
+settings-sidebar-driver = ไดรเวอร์ SteamVR / Monado
+settings-sidebar-resets = การรีเซ็ต
+settings-sidebar-stay_aligned = จัดแนวต่อเนื่อง
+settings-sidebar-tracking = การติดตาม
 settings-sidebar-trackers = แทร็กเกอร์
 settings-sidebar-interface = อินเทอร์เฟซ
+settings-sidebar-vrchat_osc = VRChat OSC
+settings-sidebar-osc_vmc = VMC
 settings-sidebar-utils = เครื่องมือ
 settings-sidebar-serial = คอนโซล Serial
+settings-sidebar-logs = ไฟล์บันทึก
 settings-sidebar-appearance = รูปแบบ
 settings-sidebar-home = หน้าหลัก
 settings-sidebar-checklist = รายการเตรียมความพร้อมแทร็กเกอร์
@@ -318,45 +484,214 @@ settings-sidebar-vrc_warnings = คำเตือนการตั้งค่
 settings-sidebar-advanced = ขั้นสูง
 
 ## Bone routing settings
-
+settings-routing = การกำหนดเส้นทางกระดูก
+settings-routing-description = เลือกว่าจะให้แต่ละเอาต์พุตส่งข้อมูลใดบ้าง
+    SteamVR/Monado, VRChat OSC และ VMC สามารถรับข้อมูลชุดส่วนของร่างกายที่แตกต่างกันได้
+settings-routing-mode = โหมดกำหนดเส้นทาง
+settings-routing-automatic-label = กำหนดเส้นทางอัตโนมัติ
+settings-routing-automatic-description = ส่งข้อมูลแต่ละกระดูกไปยังเอาต์พุตที่เหมาะสมที่สุดเพื่อไม่ให้ส่งซ้ำซ้อน ปิดตัวเลือกนี้เพื่อเลือกเอาต์พุตสำหรับแต่ละกระดูกด้วยตนเอง
+settings-routing-bone = กระดูก
+settings-routing-cell-required = จำเป็นสำหรับเอาต์พุตนี้
+settings-routing-cell-unavailable = เอาต์พุตนี้ไม่พร้อมใช้งานบนแพลตฟอร์มนี้
+settings-routing-cell-duplicate = กระดูกนี้ถูกส่งไปยังหลายเอาต์พุต ซึ่งอาจทำให้แอปพลิเคชันแสดงแทร็กเกอร์ซ้ำซ้อนได้
+settings-routing-duplicate-warning = { $bones } ถูกส่งไปยังหลายเอาต์พุต ({ $outputs }) ซึ่งอาจทำให้แอปพลิเคชันแสดงแทร็กเกอร์ซ้ำซ้อนได้
+settings-routing-outputs = เอาต์พุต
+settings-routing-bones = กระดูก
+settings-routing-bones-description = ปิดการกำหนดเส้นทางอัตโนมัติเพื่อเลือกกระดูกสำหรับแต่ละเอาต์พุตด้วยตนเอง
+settings-routing-legend-sent = ส่งแล้ว
+settings-routing-legend-not_sent = รองรับ แต่ไม่ได้ส่ง
+settings-routing-legend-unsupported = ไม่รองรับ
+settings-routing-legend-editable = สลับเปิด/ปิดได้
+settings-routing-output-driver = ไดรเวอร์ SteamVR / Monado
+settings-routing-output-vrc_osc = VRChat OSC
+settings-routing-output-vmc = VMC
+settings-routing-output-bone-count = กำหนดเส้นทางกระดูกแล้ว { $routed } จาก { $accepts } ชิ้น
+settings-routing-output-badge-sending = กำลังส่ง
+settings-routing-output-sending-description = เชื่อมต่อแล้วและกำลังรับข้อมูลกระดูก
+settings-routing-output-badge-stopped = ไม่ได้ทำงาน
+settings-routing-output-stopped-description = ไม่ได้เชื่อมต่อไดรเวอร์ SteamVR หรือ Monado
+settings-routing-output-badge-idle = ว่าง
+settings-routing-output-idle-description = เปิดใช้งานอยู่ แต่ยังไม่พบปลายทางระยะไกล
 settings-routing-output-badge-off = ปิด
+settings-routing-output-off-description = ปิดใช้งานในการตั้งค่าของรายการนี้
+settings-routing-output-badge-empty = ไม่ได้กำหนดเส้นทาง
+settings-routing-output-empty-description = เปิดใช้งานอยู่ แต่ยังไม่มีกระดูกที่ถูกกำหนดเส้นทางมายังส่วนนี้
+settings-routing-output-badge-unavailable = ไม่พร้อมใช้งาน
+settings-routing-output-unavailable-description = เอาต์พุตนี้ไม่พร้อมใช้งานบนแพลตฟอร์มนี้
+settings-routing-group-spine = กระดูกสันหลังและลำตัว
+settings-routing-group-legs = ขา
+settings-routing-group-arms = แขน
 settings-routing-group-fingers = นิ้ว
+settings-routing-row-left_fingers = นิ้วมือซ้าย
+settings-routing-row-right_fingers = นิ้วมือขวา
+settings-routing-group-toes = นิ้วเท้า
+settings-routing-row-left_toes = นิ้วเท้าซ้าย
+settings-routing-row-right_toes = นิ้วเท้าขวา
+settings-routing-hands-warning = <b>คำเตือน:</b> การกำหนดเส้นทางมือของคุณไปยัง SteamVR/Monado จะแทนที่อินพุตจากคอนโทรลเลอร์จริงของคุณ
+    ให้ทำเช่นนี้เฉพาะเมื่อคุณต้องการให้แทร็กเกอร์ของ { -app-name } ติดตามมือของคุณเท่านั้น
+
+    ต้องการกำหนดเส้นทางมือไปที่นั่นต่อไปหรือไม่?
 settings-routing-hands-warning-cancel = ยกเลิก
+settings-routing-hands-warning-done = กำหนดเส้นทางมือ
 
 ## SteamVR / Monado output settings
 
+settings-driver = ไดรเวอร์ SteamVR / Monado
+settings-driver-description = การตั้งค่าสำหรับไดรเวอร์ SlimeVR ซึ่งใช้งานร่วมกันทั้ง SteamVR และ Monado
+settings-driver-output_group = เอาต์พุต
+settings-driver-data_group = ข้อมูลที่ส่ง
 settings-driver-enable = เปิดใช้งาน
+settings-driver-enable-description = ส่งและรับข้อมูลแทร็กเกอร์จาก SteamVR หรือ Monado ผ่านไดรเวอร์ SlimeVR หากปิดใช้งานส่วนนี้ จะไม่สามารถเชื่อมต่อกับ { -app-name } ได้เลย
+settings-driver-status-title = สถานะ
+settings-driver-status-connection = การเชื่อมต่อไดรเวอร์
+settings-driver-status-badge-connected = เชื่อมต่อแล้ว
+settings-driver-status-badge-waiting = รอการเชื่อมต่อ
 settings-driver-status-badge-disabled = ปิด
+settings-driver-status-badge-unavailable = ไม่พร้อมใช้งาน
+settings-driver-status-connection-connected = ไดรเวอร์เชื่อมต่อแล้วและกำลังรับข้อมูลแทร็กเกอร์ของคุณ
+settings-driver-status-connection-waiting = กำลังรอให้ SteamVR หรือ Monado เชื่อมต่อผ่านไดรเวอร์ SlimeVR
+settings-driver-status-connection-disabled = ปิดใช้งานอยู่ จึงไม่สามารถเชื่อมต่อได้
+settings-driver-status-connection-unavailable = เอาต์พุตนี้ไม่มีให้ใช้งานบนแพลตฟอร์มนี้
+settings-driver-bones = กระดูกที่ส่ง
+settings-driver-bones-description = สามารถตั้งค่ากระดูกที่เอาต์พุตนี้ส่งได้ในการกำหนดเส้นทางกระดูก
+settings-driver-bones-link = เปิดการกำหนดเส้นทางกระดูก
+settings-driver-velocity = ส่งข้อมูลความเร็ว
+settings-driver-velocity-description = ส่งข้อมูลความเร็วเชิงเส้นและความเร็วเชิงมุมไปยังไดรเวอร์ ช่วยให้ SteamVR/Monado คาดการณ์ท่าทางของแทร็กเกอร์ได้และเข้ากันได้กับแอปพลิเคชันที่ต้องการข้อมูลนี้
 
 ## Tracker mechanics
-
+settings-general-mounting_method = วิธีการปรับเทียบการสวมใส่
+settings-general-mounting_method-pose_only = ใช้สำหรับการปรับเทียบการสวมใส่แบบท่าทางเท่านั้น
+settings-general-mounting_method-description = เลือกวิธีการปรับเทียบการสวมใส่ที่จะใช้ปรับเทียบทิศทางการติดแทร็กเกอร์ของคุณ
 settings-general-tracker_mechanics-filtering = การกรองข้อมูล
-settings-general-tracker_mechanics-filtering-type-none = ไม่มีการกรอง
-settings-general-tracker_mechanics-filtering-type-none-description = ใช้ค่าการหมุนตามจริง จะไม่มีการกรองข้อมูลใดๆ
-settings-general-tracker_mechanics-filtering-type-smoothing = ทำให้ราบรื่น
-settings-general-tracker_mechanics-filtering-type-smoothing-description = ทำให้การเคลื่อนไหวราบรื่นขึ้น แต่จะเพิ่มความหน่วง
-settings-general-tracker_mechanics-filtering-type-prediction = คาดการณ์
-settings-general-tracker_mechanics-filtering-amount = ปริมาณ
+settings-general-tracker_mechanics-filtering-smoothing-strength = ระดับการปรับให้เรียบ
+settings-general-tracker_mechanics-filtering-smoothing-strength-description = ปรับการเคลื่อนไหวให้นุ่มนวลขึ้น ตั้งเป็น 0 เพื่อปิดใช้งาน
+settings-general-tracker_mechanics-filtering-prediction-strength = ระดับการคาดการณ์
+settings-general-tracker_mechanics-filtering-prediction-strength-description = ชดเชยความหน่วง ตั้งเป็น 0 เพื่อปิดใช้งาน
+settings-general-fk_settings-reset_behaviour_group = พฤติกรรมการรีเซ็ต
 settings-general-tracker_mechanics-yaw-reset-smooth-time = เวลาหน่วงการรีเซ็ตแกนตั้ง(ตั้งที่ 0 วินาทีเพื่อปิดการใช้)
+settings-general-tracker_mechanics-yaw-reset-smooth-time-description = ปรับการหมุนของแทร็กเกอร์ให้นุ่มนวลเมื่อทำการรีเซ็ตแกน Yaw ตั้งเป็น 0 วินาทีเพื่อปิดใช้งาน
 settings-general-tracker_mechanics-save_mounting_reset = บันทึกค่าการตั้งศูนย์การติดตั้งโดยอัตโนมัติ
-settings-general-tracker_mechanics-save_mounting_reset-description =
-    บันทึกการตั้งศูนย์การติดตั้งแทร็กเกอร์อัตโนมัติ เพื่อใช้ซ้ำเมื่อรีสตาร์ท
+settings-general-tracker_mechanics-save_mounting_reset-description = บันทึกการตั้งศูนย์การติดตั้งแทร็กเกอร์อัตโนมัติ เพื่อใช้ซ้ำเมื่อรีสตาร์ท
     มีประโยชน์เมื่อสวมชุดที่ตำแหน่งแทร็กเกอร์ไม่เปลี่ยนแปลงระหว่างการใช้งาน <b>ไม่แนะนำสำหรับผู้ใช้ทั่วไป!</b>
+settings-general-tracker_mechanics-magnetometer_group = แมกนีโตมิเตอร์
+settings-general-tracker_mechanics-connection_group = การเชื่อมต่อ
 settings-general-tracker_mechanics-use_mag_on_all_trackers = ใช้เซ็นเซอร์สนามแม่เหล็กบนแทร็กเกอร์ที่ IMU รองรับ
+settings-general-tracker_mechanics-use_mag_on_all_trackers-description = ใช้แมกนีโตมิเตอร์บนแทร็กเกอร์ทั้งหมดที่มีเฟิร์มแวร์รองรับ เพื่อช่วยลดการคลาดเคลื่อนในสภาพแวดล้อมที่มีสนามแม่เหล็กเสถียร
+    สามารถปิดใช้งานแยกตามตัวได้ในการตั้งค่าของแทร็กเกอร์แต่ละตัว <b>โปรดอย่าปิดเครื่องแทร็กเกอร์ใดๆ ในขณะที่สลับตัวเลือกนี้!</b>
 settings-general-tracker_mechanics-trackers_over_usb = ต่อแทร็กเกอร์ผ่าน USB
 settings-general-tracker_mechanics-trackers_over_usb-description = เปิดใช้งานการรับข้อมูลแทร็กเกอร์แบบ HID ผ่านสาย USB ตรวจสอบว่าแทร็กเกอร์ของคุณได้เปิด <b>การเชื่อมต่อผ่าน HID</b> เอาไว้!
+settings-general-tracker_mechanics-timeout_delay = ระยะเวลาหมดเวลาการเชื่อมต่อ
+settings-general-tracker_mechanics-timeout_delay-description = ระยะเวลาที่จะรอก่อนระบุสถานะแทร็กเกอร์เป็น '{ tracker-status-disconnected }' เมื่อการเชื่อมต่อขาดหาย
+settings-stay_aligned-description = Stay Aligned ช่วยลดการคลาดเคลื่อนของ IMU ในแทร็กเกอร์ แทร็กเกอร์ที่อยู่นิ่งจะถูกล็อกตำแหน่งไว้โดยไม่ต้องตั้งค่าเพิ่มเติม หากต้องการปรับแก้แทร็กเกอร์ขณะเคลื่อนไหวด้วย ให้บันทึกท่าทางที่คุณใช้งานร่วมกับแทร็กเกอร์เหล่านั้น
+settings-stay_aligned-enabled-label = เปิดใช้งาน Stay Aligned
+settings-stay_aligned-enabled-label-description = เปิดหรือปิดใช้งาน Stay Aligned สำหรับแทร็กเกอร์ทั้งหมดของคุณ
+settings-stay_aligned-status_group = สถานะ
+settings-stay_aligned-status-correction = การปรับแก้
+settings-stay_aligned-status-position = ท่าทางที่ตรวจพบในปัจจุบัน
+settings-stay_aligned-position-unknown = ไม่สามารถระบุได้
+settings-stay_aligned-position-standing = ยืน
+settings-stay_aligned-position-sitting = นั่ง
+settings-stay_aligned-position-flat = อยู่บนพื้น
+settings-stay_aligned-position-kneeling = คุกเข่า
+settings-stay_aligned-trackers-missing = ไม่มีแทร็กเกอร์สำหรับ: { $parts }
+settings-stay_aligned-status-badge-disabled = ปิด
+settings-stay_aligned-status-badge-correcting = กำลังปรับแก้
+settings-stay_aligned-status-badge-not_correcting = ไม่ได้ปรับแก้
+settings-stay_aligned-status-text-disabled = เปิดใช้งาน Stay Aligned เพื่อปรับแก้แทร็กเกอร์ของคุณ
+settings-stay_aligned-status-text-correcting = กำลังปรับแก้แทร็กเกอร์ที่เคลื่อนไหวโดยใช้ท่าทางที่คุณอยู่ในขณะนี้
+settings-stay_aligned-status-text-pose_unusable = จะไม่ปรับแก้แทร็กเกอร์ที่เคลื่อนไหวในท่าทางนี้
+settings-stay_aligned-status-pose-name = { $pose }
+settings-stay_aligned-status-badge-pose-ready = พร้อมใช้งาน
+settings-stay_aligned-status-badge-pose-not_recorded = ยังไม่ได้บันทึก
+settings-stay_aligned-status-badge-pose-disabled = ปิดใช้งานอยู่
+settings-stay_aligned-status-badge-pose-unknown = ไม่สามารถระบุได้
+settings-stay_aligned-status-pose-ready = สามารถใช้ท่าทางนี้ปรับแก้แทร็กเกอร์ที่เคลื่อนไหวได้
+settings-stay_aligned-status-pose-not_recorded = บันทึกท่าทางนี้เพื่อให้สามารถปรับแก้แทร็กเกอร์ที่เคลื่อนไหวในท่าทางนี้ได้
+settings-stay_aligned-status-pose-disabled = ท่าทางนี้ถูกปิดใช้งานอยู่ จึงไม่มีการปรับแก้แทร็กเกอร์ที่เคลื่อนไหวในท่าทางนี้
+settings-stay_aligned-status-pose-unknown = ตำแหน่งท่าทางของคุณไม่ตรงกับท่าใดๆ จึงไม่มีการปรับแก้แทร็กเกอร์ที่เคลื่อนไหว
+settings-stay_aligned-status-largest_correction = การปรับแก้มากที่สุด
+settings-stay_aligned-status-largest_correction-part = { $part } นับตั้งแต่การรีเซ็ตครั้งล่าสุด
+settings-stay_aligned-status-largest_correction-none = ยังไม่มีแทร็กเกอร์ใดถูกปรับแก้นับตั้งแต่การรีเซ็ตครั้งล่าสุด
+settings-stay_aligned-status-largest_correction-off = จะไม่มีการปรับแก้ใดๆ ขณะที่ปิดใช้งาน Stay Aligned
+settings-stay_aligned-poses_group = ท่าทางผ่อนคลาย
+settings-stay_aligned-poses_group-description = Stay Aligned จำเป็นต้องทราบลักษณะการวางขาของคุณในแต่ละท่าทางที่คุณใช้เล่น โปรดบันทึกท่าทางที่คุณใช้ โดยจะใช้เฉพาะข้อมูลขาและลำตัว ส่วนแขนและมือสามารถวางไว้ที่ใดก็ได้
+settings-stay_aligned-pose-standing = ยืน
+settings-stay_aligned-pose-standing-description = ยืนอย่างผ่อนคลายโดยให้ขาสบายๆ ตามท่ายืนปกติ
+settings-stay_aligned-pose-sitting = นั่งบนเก้าอี้
+settings-stay_aligned-pose-sitting-description = นั่งอย่างผ่อนคลายบนเก้าอี้ โดยให้เท้าแตะพื้น
+settings-stay_aligned-pose-flat = นั่งบนพื้นหรือนอนหงาย
+settings-stay_aligned-pose-flat-description = นั่งอย่างผ่อนคลายบนพื้นโดยเหยียดขาไปด้านหน้า
+settings-stay_aligned-badge-recorded = บันทึกแล้ว
+settings-stay_aligned-badge-not_recorded = ยังไม่ได้บันทึก
+settings-stay_aligned-badge-default = ค่าเริ่มต้น
+settings-stay_aligned-record = บันทึก
+settings-stay_aligned-record_again = บันทึกอีกครั้ง
+settings-stay_aligned-toggle-record_first = บันทึกท่าทางนี้ก่อน
 settings-stay_aligned-debug-label = การดีบัก
 settings-stay_aligned-debug-description = กรุณาระบุการตั้งค่าของคุณเมื่อรายงานปัญหาเกี่ยวกับ Stay Aligned ด้วย
 settings-stay_aligned-debug-copy-label = คัดลอกการตั้งค่าไปยังคลิปบอร์ด
+settings-stay_aligned-debug-copy-short = คัดลอก
 
 ## Stay Aligned pose recorder
-
+settings-stay_aligned-recorder-close = ยกเลิก
+settings-stay_aligned-recorder-step-trackers = แทร็กเกอร์
+settings-stay_aligned-recorder-step-full_reset = รีเซ็ตทั้งหมด
+settings-stay_aligned-recorder-step-mounting = การปรับเทียบการสวมใส่
+settings-stay_aligned-recorder-step-feet_mounting = การปรับเทียบเท้า
+settings-stay_aligned-recorder-step-record = บันทึกท่าทาง
+settings-stay_aligned-recorder-trackers-intro = Stay Aligned ต้องใช้แทร็กเกอร์ที่หน้าอก เอว หรือสะโพก ร่วมกับต้นขาทั้งสองข้างและข้อเท้าทั้งสองข้าง
+settings-stay_aligned-recorder-trackers-assign = กำหนดแทร็กเกอร์
+settings-stay_aligned-recorder-full_reset-intro = ระบบจะวัดท่าทางจากแทร็กเกอร์ที่ปรับเทียบแล้ว ดังนั้นคุณจึงต้องรีเซ็ตแทร็กเกอร์ทั้งหมดก่อน
+settings-stay_aligned-recorder-mounting-intro = ทิศทางของขาจะวัดจากลักษณะการสวมใส่แทร็กเกอร์ จึงจำเป็นต้องปรับเทียบก่อน
+settings-stay_aligned-recorder-feet_mounting-intro = มุมของเท้าจะวัดจากลักษณะการสวมใส่แทร็กเกอร์ที่เท้า และเท้าของคุณจำเป็นต้องปรับเทียบแยกต่างหาก
+settings-stay_aligned-recorder-arms = แขนและมือสามารถวางไว้ที่ใดก็ได้
+settings-stay_aligned-recorder-record-step-0 = 1. กด "เริ่มต้น" แล้วจัดท่าทางให้อยู่ในท่าที่ต้องการ
+settings-stay_aligned-recorder-record-step-1 = 2. อยู่นิ่งๆ ระบบจะบันทึกท่าทางทันทีที่แทร็กเกอร์ทั้งหมดของคุณหยุดนิ่ง
+settings-stay_aligned-recorder-start = เริ่มต้น
+settings-stay_aligned-recorder-start_over = เริ่มใหม่
+settings-stay_aligned-recorder-try_again = ลองอีกครั้ง
+settings-stay_aligned-recorder-redo_preparation = เตรียมการใหม่
+settings-stay_aligned-recorder-live-hold = ค้างท่าทางนี้ไว้และอย่าขยับแทร็กเกอร์
+settings-stay_aligned-recorder-live-wrong_pose = ท่าทางไม่ถูกต้อง
+settings-stay_aligned-recorder-live-detected = ตรวจพบ: { $position }
+settings-stay_aligned-recorder-live-not_still = แทร็กเกอร์บางตัวไม่นิ่ง
+settings-stay_aligned-recorder-live-missing = ไม่พบแทร็กเกอร์บางตัว
+settings-stay_aligned-recorder-live-not_calibrated = ต้องรีเซ็ตแทร็กเกอร์ของคุณก่อน
+settings-stay_aligned-recorder-part-upper_body = ลำตัวส่วนบน
+settings-stay_aligned-recorder-state-still = นิ่ง
+settings-stay_aligned-recorder-state-moving = กำลังเคลื่อนไหว
 
 ## Keybinds Page
-
+settings-keybinds-description = เปลี่ยนปุ่มลัดสำหรับคำสั่งต่างๆ
+keybind_config-keybind_name = ปุ่มลัด
+keybind_config-keybind_value = ชุดปุ่มกด
+keybind_config-keybind_delay = หน่วงเวลา (วินาที)
+settings-keybinds_full-reset = รีเซ็ตทั้งหมด
+settings-keybinds_yaw-reset = รีเซ็ตแกน Yaw
+settings-keybinds_mounting-reset = รีเซ็ตการสวมใส่
+settings-keybinds_feet-mounting-reset = รีเซ็ตการสวมใส่เท้า
+settings-keybinds_pause-tracking = หยุดการติดตามชั่วคราว
 settings-keybinds_reset-all-button = รีเซ็ตทั้งหมด
+settings-keybinds-system-managed-description = สภาพแวดล้อมเดสก์ท็อปของคุณจัดการปุ่มลัดส่วนกลางด้วยตัวเอง จึงต้องไปเปลี่ยนที่การตั้งค่าระบบของคุณ
+settings-keybinds-open-system-settings-button = เปิดการตั้งค่าระบบ
+settings-keybinds-system-managed-hint = ตั้งค่าในการตั้งค่าระบบ
+settings-keybinds-unsupported-description = แพลตฟอร์มนี้ไม่รองรับปุ่มลัดส่วนกลาง
+settings-sidebar-keybinds = ปุ่มลัด
+settings-keybinds-recorder-modal-title = กำหนดปุ่มลัดสำหรับ
+settings-keybinds-recorder-modal-unbind-button = ยกเลิกการผูกปุ่ม
 settings-keybinds-recorder-modal-done-button = เสร็จแล้ว
 settings-keybinds-recorder-modal-cancel-button = ยกเลิก
+settings-keybinds-recorder-modal-key-enter = Enter
+settings-keybinds-recorder-modal-key-backspace = Backspace
+settings-keybinds-recorder-modal-key-escape = Esc
+settings-keybinds-already-assigned = ถูกใช้งานโดย { $name } แล้ว
+settings-keybinds-click-to-record = คลิกเพื่อบันทึกปุ่มลัด
+settings-keybinds-change-shortcut = คลิกเพื่อเปลี่ยนปุ่มลัด
+settings-keybinds-reset-single = รีเซ็ตปุ่มลัดเป็นค่าเริ่มต้น
+settings-reset-single = รีเซ็ตการตั้งค่านี้เป็นค่าเริ่มต้น
+settings-keybinds-recorder-hint-recording = กดปุ่มที่ต้องการค้างไว้ แล้วปล่อย
+settings-keybinds-error-unsupported-key = ไม่สามารถใช้ปุ่มนั้นในปุ่มลัดได้
+settings-keybinds-error-add-modifier = กด Ctrl, Alt หรือ Super ค้างไว้ร่วมกับปุ่มนั้น
 
 ## FK/Tracking settings
 
@@ -364,6 +699,7 @@ settings-keybinds-recorder-modal-cancel-button = ยกเลิก
 # Why the name: came from the idea of noclip in video games, but is the opposite where clipping to the floor is a desired feature
 # Definition: prevents the foot trackers from going lower than they were when a reset was performed
 settings-general-fk_settings-leg_tweak-floor_clip = ล็อคระดับพื้น
+
 # Skating correction:
 # Why the name: without this enabled the feet will often slide across the ground as if you're skating across the ground.
 #  Since this largely prevents this, it corrects for it hence skating correction.
@@ -372,43 +708,81 @@ settings-general-fk_settings-leg_tweak-skating_correction = การแก้�
 settings-general-fk_settings-leg_tweak-toe_snap = เดาการหมุนเท้า
 settings-general-fk_settings-leg_tweak-foot_plant = ปรับสมดุลเท้า
 settings-general-fk_settings-leg_tweak-skating_correction-amount = ปริมาณการแก้ไขการไถล
+settings-general-fk_settings-leg_tweak-skating_correction-amount-description = ค่าที่สูงขึ้นจะช่วยแก้ปัญหาเท้าไถลได้มากขึ้น แต่อาจลดความแม่นยำในการเคลื่อนไหวบางรูปแบบ
+settings-general-fk_settings-leg_tweak-skating_correction-description = แก้ไขอาการเท้าไถล แต่อาจลดความแม่นยำในการเคลื่อนไหวบางรูปแบบ
+settings-general-fk_settings-leg_tweak-floor_clip-description = ป้องกันไม่ให้เท้าจมทะลุพื้นโดยจะยกเท้าขึ้นเมื่อเกิดการทะลุ
+settings-general-fk_settings-leg_tweak-toe_snap-description = เมื่อไม่ได้ใช้แทร็กเกอร์ที่เท้า ระบบจะคาดเดาการหมุนของเท้าเมื่อคุณเขย่งปลายเท้า
+settings-general-fk_settings-leg_tweak-foot_plant-description = เมื่อไม่ได้ใช้แทร็กเกอร์ที่เท้า จะช่วยให้เท้าขนานกับพื้นเมื่อสัมผัสพื้น
 settings-general-fk_settings-leg_fk = การจับตำแหน่งขา
 settings-general-fk_settings-leg_fk-reset_mounting_feet-v1 = บังคับรีเซ็ตการติดตั้งเท้า
 settings-general-fk_settings-leg_fk-reset_mounting_feet-description-v1 = บังคับรีเซ็ตการติดตั้งเท้าในระหว่างการรีเซ็ตการติดตั้งทั่วไป
+settings-general-fk_settings-constraints_group = ข้อจำกัด
+settings-general-fk_settings-enforce_joint_constraints = ขีดจำกัดของโครงกระดูก
 settings-general-fk_settings-enforce_joint_constraints-enforce_constraints-description = ป้องกันไม่ให้ข้อต่อหมุนเกินขีดจำกัด
+settings-general-fk_settings-position_group = การติดตามตำแหน่ง
 settings-general-fk_settings-ik = ข้อมูลตำแหน่ง
+settings-general-fk_settings-ik-use_position-description = ใช้ข้อมูลตำแหน่งจากแทร็กเกอร์ที่รองรับสำหรับ IK เมื่อเปิดใช้งาน โปรดทำการรีเซ็ตทั้งหมดและปรับเทียบใหม่ในเกมด้วย
+settings-general-fk_settings-reset_settings-reset_reliable_reference_attitude = รีเซ็ตองศาของ HMD
+settings-general-fk_settings-reset_settings-reset_reliable_reference_attitude-description = รีเซ็ตการหมุนแนวตั้งของแว่น VR เมื่อทำการรีเซ็ตทั้งหมด เหมาะสำหรับการสวมไว้ที่หน้าผากเพื่อทำ VTubing หรือ Mocap ห้ามเปิดใช้งานสำหรับการเล่น VR ปกติ
+settings-general-fk_settings-arms_mounting_reset_mode = โหมดรีเซ็ตการสวมใส่แขน
+settings-general-fk_settings-arms_mounting_reset_mode-description = เปลี่ยนท่าทางแขนที่ระบบคาดหวังสำหรับการรีเซ็ตการสวมใส่
+settings-general-fk_settings-arms_mounting_reset_mode-back = ไปด้านหลัง
+settings-general-fk_settings-arms_mounting_reset_mode-back-description = ให้ต้นแขนเอนไปด้านหลังและแขนท่อนล่างยื่นไปด้านหน้า แนะนำสำหรับ VR
+settings-general-fk_settings-arms_mounting_reset_mode-t_pose = ท่า T-pose
+settings-general-fk_settings-arms_mounting_reset_mode-t_pose-description = ให้กางแขนทั้งสองข้างออกไปด้านข้าง
+settings-general-fk_settings-arms_mounting_reset_mode-forward = ไปด้านหน้า
+settings-general-fk_settings-arms_mounting_reset_mode-forward-description = ให้ยื่นแขนทั้งสองข้างไปด้านหน้า แนะนำสำหรับ VTubing
 settings-general-fk_settings-skeleton_settings-ratios = สัดส่วนโครงกระดูก
+settings-general-fk_settings-skeleton_settings-ratios-description = ปรับแต่งการทำงานของโครงกระดูก คุณอาจต้องปรับสัดส่วนร่างกายใหม่หลังจากเปลี่ยนค่าเหล่านี้
+settings-general-fk_settings-skeleton_settings-spine_curvature = ความโค้งของกระดูกสันหลัง
+settings-general-fk_settings-skeleton_settings-spine_curvature-description = ระดับความโค้งของกระดูกสันหลังเมื่อก้มตัวแทนที่จะตั้งตรง ใช้ค่าต่ำเพื่อให้ท่าทางดูแข็งและตรงขึ้น หรือใช้ค่าสูงเพื่อให้เคลื่อนไหวได้ยืดหยุ่นมากขึ้น
+settings-general-fk_settings-skeleton_settings-impute_spine_from_upper_to_lower = ประมาณค่าแทร็กเกอร์กระดูกสันหลังที่ขาดหายจากส่วนบนลงล่าง
+settings-general-fk_settings-skeleton_settings-impute_spine_from_upper_to_lower-description = สำหรับแทร็กเกอร์กระดูกสันหลังที่ขาดหาย ให้กำหนดว่าควรอ้างอิงจากแทร็กเกอร์ส่วนล่างมากน้อยเพียงใดเมื่อเทียบกับส่วนบน ใช้ค่าต่ำเพื่อแยกการเคลื่อนไหวของสะโพกให้ชัดขึ้น หรือใช้ค่าสูงเพื่อเพิ่มความนิ่งขณะนอนลง
+settings-general-fk_settings-skeleton_settings-interpolate_upper_legs_twist_with_lower_legs = คำนวณการบิดของต้นขาตามการบิดของขาส่วนล่าง
+settings-general-fk_settings-skeleton_settings-interpolate_upper_legs_twist_with_lower_legs-description = ระดับที่การบิดของต้นขาจะหมุนตามขาส่วนล่าง ใช้ค่าต่ำสำหรับการจับการเคลื่อนไหว (Mocap) หรือใช้ค่าสูงสำหรับ VR
 settings-general-fk_settings-self_localization-title = โหมด Mocap
+settings-general-fk_settings-self_localization-description = โหมด Mocap ช่วยให้โครงกระดูกสามารถติดตามตำแหน่งของตัวเองได้คร่าวๆ โดยไม่ต้องใช้แทร็กเกอร์ติดตามตำแหน่ง
 
 ## Gesture control settings (tracker tapping)
-
+settings-general-gesture_control-subtitle = การทำงานของแทร็กเกอร์
 settings-general-gesture_control-description = เปิดใช้การรีเซ็ตด้วยการแตะแทร็กเกอร์ แทร็กเกอร์ที่อยู่สูงที่สุดบนลำตัวจะใช้สำหรับการรีเซ็ตแกนตั้ง แทร็กเกอร์ที่อยู่สูงที่สุดบนขาซ้ายใช้สำหรับรีเซ็ตทั้งหมด และแทร็กเกอร์ที่อยู่สูงที่สุดบนขาขวาใช้สำหรับรีเซ็ตตั้งศูนย์การติดตั้ง โดยการแตะจะต้องเกิดขึ้นภายในเวลา 0.3 วินาทีคูณด้วยจำนวนครั้งของการแตะเพื่อให้ระบบรับรู้
+
 # This is a unit: 3 taps, 2 taps, 1 tap
 # $amount (Number) - Amount of taps (touches to the tracker's case)
 settings-general-gesture_control-taps = { $amount } ครั้ง
+
 # This is a unit: 3 trackers, 2 trackers, 1 tracker
 # $amount (Number) - Amount of trackers
 settings-general-gesture_control-trackers = { $amount } ตัว
-settings-general-gesture_control-yawResetEnabled = ใช้การแตะเพื่อรีเซ็ตแกนตั้ง
-settings-general-gesture_control-yawResetDelay = เวลาหน่วงก่อนรีเซ็ตแกนตั้ง
-settings-general-gesture_control-yawResetTaps = แตะเพื่อรีเซ็ตแกนตั้ง
-settings-general-gesture_control-fullResetEnabled = ใช้การแตะเพื่อรีเซ็ตทั้งหมด
-settings-general-gesture_control-fullResetDelay = เวลาหน่วงก่อนรีเซ็ตทั้งหมด
-settings-general-gesture_control-fullResetTaps = แตะเพื่อรีเซ็ตทั้งหมด
-settings-general-gesture_control-mountingResetEnabled = ใช้การแตะเพื่อรีเซ็ตการตั้งศูนย์การติดตั้ง
-settings-general-gesture_control-mountingResetDelay = เวลาหน่วงก่อนทำการรีเซ็ตการติดตั้ง
-settings-general-gesture_control-mountingResetTaps = แตะเพื่อรีเซ็ตการติดตั้ง
+settings-general-gesture_control-BUTTON = ปุ่มกด
+settings-general-gesture_control-TAP = แตะ
+settings-general-gesture_control-BOTH = ทั้งสองอย่าง
+settings-general-gesture_control-column-action = การทำงาน
+settings-general-gesture_control-column-tracker = แทร็กเกอร์
+settings-general-gesture_control-column-method = วิธีการ
+settings-general-gesture_control-column-taps = จำนวนครั้งที่แตะ
+settings-general-gesture_control-column-delay = หน่วงเวลา
+settings-general-gesture_control-yawReset-name = รีเซ็ต Yaw
+settings-general-gesture_control-fullReset-name = รีเซ็ตเต็มรูปแบบ
+settings-general-gesture_control-mountingReset-name = ปรับเทียบตำแหน่งการสวมใส่
+
 # The number of trackers that can have higher acceleration before a tap is rejected
-settings-general-gesture_control-numberTrackersOverThreshold = จำนวนแทร็กเกอร์ที่เกินเกณฑ์
+settings-general-gesture_control-tapsTrackersOverThreshold = จำนวนแทร็กเกอร์ที่แตะเกินเกณฑ์
+settings-general-gesture_control-numberTrackersOverThreshold-description = เพิ่มค่านี้หากการตรวจจับการแตะไม่ทำงาน แต่ไม่ควรปรับสูงเกินความจำเป็นเพื่อป้องกันการทำงานผิดพลาด
 
 ## Appearance settings
-
 settings-interface-appearance = รูปแบบ
+settings-interface-appearance-text_group = ข้อความ
+settings-interface-appearance-language_group = ภาษา
+settings-utils-advanced-developer_group = นักพัฒนา
+settings-general-interface-dev_mode = โหมดนักพัฒนา
 settings-general-interface-dev_mode-description = โหมดนี้มีประโยชน์หากคุณต้องการข้อมูลเชิงลึก หรือต้องการโต้ตอบกับแทร็กเกอร์ที่เชื่อมต่อในระดับที่สูงขึ้น
 settings-general-interface-theme = ธีมสี
+settings-general-interface-theme-description = ชุดสีที่ใช้ทั่วทั้งอินเทอร์เฟซ
 settings-general-interface-lang = เลือกภาษา
 settings-general-interface-lang-description = เปลี่ยนภาษาเริ่มต้น
 settings-general-interface-lang-placeholder = เลือกภาษาที่จะใช้
+
 # Keep the font name untranslated
 settings-interface-appearance-font = ฟอนต์ของ GUI
 settings-interface-appearance-font-description = ตัวเลือกนี้เปลี่ยนฟอนต์ที่ใช้อินเทอร์เฟซ
@@ -419,66 +793,155 @@ settings-interface-appearance-font_size = ขนาดฟอนต์พื้�
 settings-interface-appearance-font_size-description = ตัวเลือกนี้ส่งผลต่อขนาดฟอนต์ของอินเทอร์เฟซทั้งหมด ยกเว้นแผงการตั้งค่านี้
 
 ## Notification settings
-
 settings-general-interface-feedback_sound = การแจ้งเตือนด้วยเสียง
 settings-general-interface-feedback_sound-description = ตัวเลือกนี้จะเล่นเสียงเมื่อมีการใช้การรีเซ็ต
 settings-general-interface-feedback_sound-volume = ระดับเสียง
+settings-general-interface-feedback_sound-volume-description = ระดับความดังของเสียงแจ้งเตือนการรีเซ็ต
 settings-general-interface-connected_trackers_warning = แจ้งเตือนแทร็กเกอร์ที่ยังเปิดอยู่
 settings-general-interface-connected_trackers_warning-description = ตัวเลือกนี้จะแสดงหน้าต่างป๊อปอัพทุกครั้งที่คุณพยายามออกจาก { -app-name } ในขณะที่มีแทร็กเกอร์เชื่อมต่ออยู่ตั้งแต่หนึ่งตัวขึ้นไป เตือนให้คุณปิดแทร็กเกอร์เมื่อใช้งานเสร็จเพื่อรักษาอายุแบตเตอรี่
 
 ## Behavior settings
-
 settings-interface-behavior = พฤติกรรมการทำงาน
+settings-interface-notifications = การแจ้งเตือน
+settings-interface-behavior-desktop_group = เดสก์ท็อป
+settings-interface-behavior-input_group = อินพุต
+settings-interface-behavior-privacy_group = ความเป็นส่วนตัว
 settings-general-interface-use_tray = ย่อไปที่ถาดระบบ
 settings-general-interface-use_tray-description = ช่วยให้คุณสามารถปิดหน้าต่างโดยไม่ต้องปิด { -app-name } Server คุณจึงสามารถใช้งานต่อได้โดยไม่มี GUI รบกวน
 settings-general-interface-discord_presence = แชร์กิจกรรมบน Discord
 settings-general-interface-discord_presence-description = บอกโปรแกรม Discord ของคุณว่าคุณกำลังใช้ { -app-name } พร้อมกับจำนวนแทร็กเกอร์ IMU ที่คุณกำลังใช้
 settings-general-interface-discord_presence-message =
     { $amount ->
-        [0] กำลังจะใส่ Slime
-       *[other] ใช้แทร็กเกอร์อยู่ { $amount } ตัว
+    [0] กำลังใช้งาน { -app-name }
+    *[other] ใช้แทร็กเกอร์อยู่ { $amount } ตัว
     }
 settings-interface-behavior-error_tracking = รวบรวมข้อผิดพลาดผ่าน Sentry.io
 settings-interface-behavior-error_tracking-label = ส่งข้อผิดพลาดให้นักพัฒนา
+settings-interface-behavior-error_tracking-summary = แชร์รายงานข้อผิดพลาดและข้อมูลการวินิจฉัยเพื่อช่วยค้นหาและแก้ไขบั๊ก
+settings-interface-behavior-error_tracking-unconfigured = ยังไม่ได้ตั้งค่าปลายทางสำหรับรายงานข้อผิดพลาด จึงไม่มีการส่งรายงานไปยัง SlimeVR หรือเซิร์ฟเวอร์ภายนอกใดๆ
+settings-interface-behavior-error_tracking-no_personal_data = <b>เราไม่เก็บข้อมูลส่วนบุคคล</b> เช่น ที่อยู่ IP หรือข้อมูลการเชื่อมต่อไร้สายของคุณ { -app-name } ให้ความสำคัญกับความเป็นส่วนตัวของคุณ!
+settings-interface-behavior-error_tracking-collects = เพื่อมอบประสบการณ์การใช้งานที่ดีที่สุด เราจะเก็บรวบรวม:
+settings-interface-behavior-error_tracking-collects-errors = รายงานข้อผิดพลาดและตัวชี้วัดประสิทธิภาพ
+settings-interface-behavior-error_tracking-collects-system = ข้อมูลระบบปฏิบัติการและฮาร์ดแวร์ของแทร็กเกอร์
+settings-interface-behavior-error_tracking-collects-recordings = บันทึกหน้าจออินเทอร์เฟซของ { -app-name } (ช่องข้อความจะถูกซ่อนไว้)
+settings-interface-behavior-error_tracking-collects-usage = ฟีเจอร์ที่คุณใช้งาน
+settings-interface-behavior-error_tracking-collects-proportions = สัดส่วนร่างกายของคุณ เพื่อช่วยเราปรับปรุงระบบคำนวณสัดส่วนอัตโนมัติ
+settings-interface-behavior-error_tracking-footer = ข้อมูลนี้จะเชื่อมโยงกับ ID แบบสุ่ม ไม่ใช่ตัวตนของคุณ และช่วยให้เราตรวจพบบั๊กและปัญหาของ { -app-name } โดยจัดเก็บผ่าน Sentry.io
+settings-interface-behavior-error_tracking-details = สิ่งที่เราเก็บรวบรวม
 settings-interface-behavior-bvh_directory = ไดเร็กทอรีสำหรับบันทึกไฟล์ BVH
 settings-interface-behavior-bvh_directory-description = เลือกไดเร็กทอรีเพื่อบันทึกไฟล์ BVH แทนที่จะต้องเลือกที่บันทึกทุกครั้ง
 settings-interface-behavior-bvh_directory-label = ไดเร็กทอรีสำหรับบันทึกไฟล์ BVH
+settings-interface-behavior-bvh_directory-browse = เลือกโฟลเดอร์…
+settings-interface-behavior-bvh_directory-clear = ล้าง
+settings-interface-behavior-bvh_directory-placeholder = ถามตำแหน่งบันทึกทุกครั้ง
+settings-interface-behavior-skeleton_mesh = รูปแบบตัวอย่างโครงกระดูก
+settings-interface-behavior-skeleton_mesh-description = แสดงตัวอย่างร่างกายด้วยรูปทรง 3 มิติแบบทึบแทนเส้นธรรมดา ปิดตัวเลือกนี้หากใช้งานบนเครื่องสเปกต่ำ
+settings-interface-behavior-skeleton_mesh-label = ใช้รูปทรง 3 มิติ
+settings-interface-behavior-skeleton_mesh-lines = เส้น
+settings-interface-behavior-skeleton_mesh-mesh = รูปทรง 3 มิติ
+settings-interface-behavior-controller_nav = การนำทางด้วยคอนโทรลเลอร์เกม
+settings-interface-behavior-controller_nav-description = เลื่อนโฟกัสไปมารอบอินเทอร์เฟซด้วยคอนโทรลเลอร์เกม: ปุ่มทิศทาง (D-pad) หรืออนาล็อกซ้ายใช้เลื่อนระหว่างปุ่มควบคุม ปุ่ม A เพื่อเลือก และปุ่ม B เพื่อย้อนกลับ เฉพาะขณะเชื่อมต่อคอนโทรลเลอร์อยู่เท่านั้น นอกจากนี้การกด Ctrl หรือ Alt ค้างไว้พร้อมปุ่มลูกศรก็สามารถเลื่อนโฟกัสแบบเดียวกันได้ตลอดเวลา
 
 ## Serial settings
-
 settings-serial = คอนโซล Serial
+
 # This cares about multilines
-settings-serial-description =
-    นี่คือฟีดข้อมูลสดสำหรับการสื่อสารแบบ Serial
+settings-serial-description = นี่คือฟีดข้อมูลสดสำหรับการสื่อสารแบบ Serial
     อาจมีประโยชน์สำหรับการดีบักเฟิร์มแวร์หรือปัญหาฮาร์ดแวร์
+settings-serial-connection_lost = การเชื่อมต่อซีเรียลขาดหาย กำลังเชื่อมต่อใหม่...
+settings-serial-busy = พอร์ตกำลังถูกใช้งานเพื่ออัปเดตเฟิร์มแวร์ คอนโซลจะกลับมาทำงานต่อเมื่อเสร็จสิ้น
+settings-serial-opening = กำลังเปิดพอร์ตซีเรียล...
+settings-serial-open_failed = ไม่สามารถเปิดพอร์ตซีเรียลได้ โปรดตรวจสอบว่าไม่มีโปรแกรมอื่นใช้งานพอร์ตนี้อยู่และคุณมีสิทธิ์ในการเข้าถึง
+settings-serial-no_port = ยังไม่ได้เลือกอุปกรณ์ซีเรียล
 settings-serial-reboot = เริ่มการทำงานใหม่
 settings-serial-factory_reset = รีเซ็ตเป็นค่าโรงงาน
+
 # This cares about multilines
 # <b>text</b> means that the text should be bold
-settings-serial-factory_reset-warning =
-    <b>คำเตือน:</b> นี่จะรีเซ็ตแทร็กเกอร์กลับเป็นการตั้งค่าจากโรงงาน
+settings-serial-factory_reset-warning = <b>คำเตือน:</b> นี่จะรีเซ็ตแทร็กเกอร์กลับเป็นการตั้งค่าจากโรงงาน
     ซึ่งหมายความว่าการตั้งค่า Wi-Fi และการตั้งศูนย์ <b>จะสูญหายทั้งหมด!</b>
 settings-serial-factory_reset-warning-ok = ฉันรู้ว่าฉันทำอะไรอยู่
 settings-serial-factory_reset-warning-cancel = ยกเลิก
 settings-serial-serial_select = เลือกพอร์ต Serial
 settings-serial-get_wifi_scan = สแกนเครือข่าย WiFi
+settings-serial-enter_pairing = เข้าสู่โหมดจับคู่
+settings-serial-exit_pairing = ออกจากโหมดจับคู่
+settings-serial-calibrate = ปรับเทียบ
+settings-serial-six_side_calibrate = ปรับเทียบ 6 ด้าน
+settings-serial-dfu = เข้าสู่โหมด DFU
+settings-serial-meow = เหมียว!
 settings-serial-save_logs = บันทึกลงไฟล์
 settings-serial-send_command = ส่ง
 settings-serial-send_command-placeholder = คำสั่ง...
+settings-serial-disconnect = ตัดการเชื่อมต่อ
+settings-serial-connect = เชื่อมต่อ
 settings-serial-send_command-warning = <b>คำเตือน:</b> การรันคำสั่ง Serial อาจนำไปสู่การสูญหายของข้อมูลหรือทำให้อุปกรณ์เสียหายได้
 settings-serial-send_command-warning-ok = ฉันรู้ว่ากำลังทำอะไร
 settings-serial-send_command-warning-cancel = ยกเลิก
+settings-serial-search = ค้นหาเอาต์พุต
+settings-serial-commands = คำสั่ง
+settings-serial-module = โมดูล
+settings-serial-module-all = ทุกโมดูล
 
 ## Logs settings
-
+settings-logs = บันทึกการทำงาน
+settings-logs-description = ติดตามบันทึกการทำงานแบบเรียลไทม์ เมื่อต้องการขอความช่วยเหลือ ให้ส่งออกและแนบไฟล์ .zip ไปกับข้อความของคุณ
+settings-logs-tab-live = เรียลไทม์
+settings-logs-tab-files = ไฟล์ ({ $count })
+settings-logs-copy = คัดลอกบรรทัดที่แสดง
+settings-logs-export_all = ส่งออกบันทึกทั้งหมด (.zip)
+settings-logs-export-title = ส่งออกบันทึก
+settings-logs-export-all = ไฟล์บันทึกทั้งหมด (.zip)
+settings-logs-export-all-description = ไฟล์บันทึกทุกไฟล์ สำหรับแจ้งปัญหา
+settings-logs-export-source = เฉพาะไฟล์จาก { $source } (.zip)
+settings-logs-export-selected = ส่งออกไฟล์ที่เลือก { $count } ไฟล์ (.zip)
+settings-logs-sources = แหล่งที่มา
+settings-logs-module = โมดูล
+settings-logs-module-all = ทุกโมดูล
+settings-logs-source-all = ทั้งหมด
+settings-logs-source-slimevr_server = เซิร์ฟเวอร์
+settings-logs-source-gui = GUI
+settings-logs-source-openvr_driver = ไดรเวอร์ OpenVR
+settings-logs-source-bindings_provider = ตัวจัดการ Bindings
+settings-logs-level = ระดับ
+settings-logs-level-debug = ดีบัก
+settings-logs-level-info = ข้อมูล
+settings-logs-level-warn = คำเตือน
+settings-logs-level-error = ข้อผิดพลาด
+settings-logs-logger = ตัวบันทึก
+settings-logs-logger-all = ทั้งหมด
+settings-logs-search = ค้นหาข้อความ
+settings-logs-filters = ตัวกรอง
+settings-logs-details-show = แสดงรายละเอียด
+settings-logs-details-hide = ซ่อนรายละเอียด
+settings-logs-new_lines = { $count } บรรทัดใหม่
+settings-logs-status-live = เรียลไทม์
+settings-logs-status-paused = หยุดชั่วคราว
+settings-logs-status-file = ไฟล์
+settings-logs-lines = { $total } บรรทัด
+settings-logs-lines-filtered = { $shown } จาก { $total } บรรทัด
+settings-logs-pause = หยุดชั่วคราว
+settings-logs-resume = ดำเนินการต่อ
+settings-logs-clear = ล้างมุมมอง
+settings-logs-open_folder = เปิดโฟลเดอร์บันทึก
+settings-logs-back = กลับไปยังรายการไฟล์
+settings-logs-viewing = กำลังดู { $name }
+settings-logs-files-empty = ยังไม่มีไฟล์บันทึก
+settings-logs-files-current = ปัจจุบัน
+settings-logs-files-part = ส่วนที่ { $part }
+settings-logs-files-count = { $count } ไฟล์
+settings-logs-files-view = ดู
+settings-logs-files-save = บันทึก
 
 ## OSC VRChat settings
+settings-osc-vrchat = VRChat OSC
 
 # This cares about multilines
-settings-osc-vrchat-description-v1 =
-    เปลี่ยนการตั้งค่าเฉพาะสำหรับมาตรฐานแทร็กเกอร์ OSC ที่ใช้ในการส่งข้อมูลการติดตาม
+settings-osc-vrchat-description-v1 = เปลี่ยนการตั้งค่าเฉพาะสำหรับมาตรฐานแทร็กเกอร์ OSC ที่ใช้ในการส่งข้อมูลการติดตาม
     ไปยังแอปพลิเคชันที่ไม่ได้ใช้ SteamVR (เช่น เฮดเซ็ท VR แบบ Standalone )
     ตรวจสอบให้แน่ใจว่าได้เปิดใช้งาน OSC ใน VRChat ผ่านเมนู Action Menu แล้วไปที่ ตัวเลือก>OSC > เปิดใช้งาน
+settings-osc-vrchat-output_group = เอาต์พุต
+settings-osc-vrchat-network_group = เครือข่าย
 settings-osc-vrchat-enable = เปิดใช้งาน
 settings-osc-vrchat-enable-description = เปิดการรับและส่งข้อมูล
 settings-osc-vrchat-network = พอร์ตเครือข่าย
@@ -490,19 +953,61 @@ settings-osc-vrchat-network-port_out =
     .placeholder = พอร์ตขาออก (ค่าเริ่มต้น: 9000)
 settings-osc-vrchat-network-address = ที่อยู่เครือข่าย
 settings-osc-vrchat-network-address-description-v1 = เลือกที่อยู่ที่จะส่งข้อมูลออกไป สามารถปล่อยว่างไว้สำหรับ VRChat
+settings-osc-vrchat-network-address-placeholder = ที่อยู่ IP ของ VRChat
 
 ## VRChat OSC status
-
+settings-osc-vrchat-status-title = สถานะ
+settings-osc-vrchat-status-input = อินพุต
 settings-osc-vrchat-status-tracking = ข้อมูลแทร็กเกอร์
+settings-osc-vrchat-status-output = เอาต์พุต
+settings-osc-vrchat-status-oscquery = OSCQuery
+settings-osc-vrchat-status-input-idle = ไม่ได้รอรับข้อมูล
+settings-osc-vrchat-status-input-listening = กำลังรอรับข้อมูลบนพอร์ต {$port}
+settings-osc-vrchat-status-input-last-data = ได้รับข้อมูลจาก VRChat ล่าสุด: {$elapsed}
+settings-osc-vrchat-status-input-no-data = ยังไม่ได้รับข้อมูลจาก VRChat
+settings-osc-vrchat-status-tracking-received = ได้รับข้อมูลท่าทางล่าสุด: {$elapsed}
+settings-osc-vrchat-status-tracking-disabled = เชื่อมต่อกับ VRChat แล้ว แต่ไม่ได้ส่งข้อมูลการติดตามศีรษะ/ข้อมือ โปรดเปิดสวิตช์ข้อมูลการติดตาม OSC ในการตั้งค่าของ VRChat <OscTrackingLink>ดูวิธีเปิดใช้งาน</OscTrackingLink>
+settings-osc-vrchat-status-tracking-unknown = กำลังรอ VRChat เชื่อมต่อ
+settings-osc-vrchat-status-output-idle = ไม่มีเป้าหมาย
+settings-osc-vrchat-status-output-waiting = เป้าหมาย {$address}:{$port} ({$source})
+settings-osc-vrchat-status-output-sending = กำลังส่งไปยัง {$address}:{$port} ({$source})
+settings-osc-vrchat-status-output-target = เป้าหมาย {$address}:{$port} ({$source})
+settings-osc-vrchat-status-output-last-frame = ส่งเฟรมล่าสุด: {$elapsed}
+settings-osc-vrchat-status-output-no-frame = ยังไม่ได้ส่งเฟรมใดๆ
+settings-osc-vrchat-status-source-manual = กำหนดเอง
+settings-osc-vrchat-status-source-auto = ตรวจพบอัตโนมัติ
+settings-osc-vrchat-status-oscquery-disabled = OSCQuery ปิดอยู่
+settings-osc-vrchat-status-oscquery-advertising = กำลังประกาศบริการบนพอร์ต {$port}
+settings-osc-vrchat-status-oscquery-searching = ยังไม่พบไคลเอนต์ VRChat
+settings-osc-vrchat-status-oscquery-manual = ไม่ได้ค้นหาไคลเอนต์ VRChat จะส่งไปยังที่อยู่ที่กำหนดเองแทน
+settings-osc-vrchat-status-oscquery-discovered-title = ไคลเอนต์ VRChat ที่พบ:
+settings-osc-vrchat-status-oscquery-switch = สลับ
+settings-osc-vrchat-status-oscquery-active = กำลังใช้งาน
+settings-osc-vrchat-status-network-mode = โหมดเครือข่าย
+settings-osc-vrchat-status-network-mode-auto = อัตโนมัติ
+settings-osc-vrchat-status-network-mode-manual = กำหนดเอง
+settings-osc-vrchat-status-network-mode-manual_only = ใช้เฉพาะเมื่อโหมดเครือข่ายเป็นกำหนดเองเท่านั้น
+settings-osc-vrchat-status-network-mode-description = โหมดอัตโนมัติจะค้นหา VRChat ผ่าน OSCQuery ส่วนโหมดกำหนดเองจะใช้ที่อยู่และพอร์ตที่ตั้งค่าไว้
+settings-osc-vrchat-status-network-manual-description = กำหนดค่าพอร์ตอินพุตภายในเครื่องและเป้าหมาย VRChat OSC ด้วยตนเอง
+settings-osc-vrchat-status-badge-idle = รอทำงาน
+settings-osc-vrchat-status-badge-listening = กำลังรอรับ
+settings-osc-vrchat-status-badge-ready = พร้อม
+settings-osc-vrchat-status-badge-found = พบแล้ว
+settings-osc-vrchat-status-badge-searching = กำลังค้นหา
+settings-osc-vrchat-status-badge-disabled = ปิดใช้งาน
 settings-osc-vrchat-status-badge-error = มีปัญหา
+settings-osc-vrchat-status-badge-received = ได้รับแล้ว
+settings-osc-vrchat-status-badge-not-sent = ยังไม่ส่ง
 settings-osc-vrchat-status-badge-unknown = ไม่ทราบ
 
 ## VMC OSC settings
+settings-osc-vmc = การจับการเคลื่อนไหวเสมือน (VMC)
 
 # This cares about multilines
-settings-osc-vmc-description =
-    เปลี่ยนการตั้งค่าเฉพาะสำหรับโปรโตคอล VMC (Virtual Motion Capture)
+settings-osc-vmc-description = เปลี่ยนการตั้งค่าเฉพาะสำหรับโปรโตคอล VMC (Virtual Motion Capture)
     เพื่อส่งข้อมูลกระดูกของ { -app-name } และรับข้อมูลกระดูกจากแอปพลิเคชันอื่น
+settings-osc-vmc-output_group = เอาต์พุต
+settings-osc-vmc-network_group = เครือข่าย
 settings-osc-vmc-enable = เปิดใช้งาน
 settings-osc-vmc-enable-description = เปิดการรับและส่งข้อมูล OSC
 settings-osc-vmc-network = พอร์ตเครือข่าย
@@ -515,6 +1020,8 @@ settings-osc-vmc-network-port_out =
     .placeholder = พอร์ตขาออก (ค่าเริ่มต้น: 39539)
 settings-osc-vmc-network-address = ที่อยู่เครือข่าย
 settings-osc-vmc-network-address-description = เลือกที่อยู่เครือข่ายที่จะส่งข้อมูลผ่าน VMC
+settings-osc-vmc-network-address-placeholder = ที่อยู่ IPv4
+settings-osc-vmc-avatar_group = อวาตาร์
 settings-osc-vmc-vrm = โมเดล VRM
 settings-osc-vmc-vrm-description = โหลดโมเดล VRM เพื่อเปิดใช้งานการยึดศีรษะและเพิ่มความเข้ากันได้กับแอปพลิเคชันอื่น
 settings-osc-vmc-vrm-untitled_model = โมเดลที่ไม่มีชื่อ
@@ -523,24 +1030,57 @@ settings-osc-vmc-anchor_hip = ยึดตำแหน่งที่สะโ�
 settings-osc-vmc-anchor_hip-description = ยึดการติดตามที่สะโพก มีประโยชน์สำหรับการทำ VTubing ในขณะนั่ง หากปิดใช้งาน ให้โหลดโมเดล VRM
 settings-osc-vmc-mirror_tracking = สะท้อนตำแหน่งการติดตาม
 settings-osc-vmc-mirror_tracking-description = สะท้อนการติดตามในแนวนอน
+settings-osc-vmc-status-input = อินพุต
+settings-osc-vmc-status-output = เอาต์พุต
+settings-osc-vmc-status-vrm = โมเดล VRM
+settings-osc-vmc-status-input-idle = ไม่ได้รอรับข้อมูล
+settings-osc-vmc-status-input-listening = กำลังรอรับข้อมูลบนพอร์ต {$port}
+settings-osc-vmc-status-input-last-data = ได้รับข้อมูลล่าสุด: {$elapsed}
+settings-osc-vmc-status-input-no-data = ยังไม่ได้รับข้อมูลใดๆ
+settings-osc-vmc-status-output-idle = ไม่มีเป้าหมาย
+settings-osc-vmc-status-output-waiting = เป้าหมาย {$address}:{$port} ยังไม่ได้ส่งเฟรมใดๆ
+settings-osc-vmc-status-output-sending = กำลังส่งไปยัง {$address}:{$port}
+settings-osc-vmc-status-output-target = เป้าหมาย {$address}:{$port}
+settings-osc-vmc-status-output-last-frame = ส่งเฟรมล่าสุด: {$elapsed}
+settings-osc-vmc-status-output-no-frame = ยังไม่ได้ส่งเฟรมใดๆ
+settings-osc-vmc-status-vrm-none = ไม่ได้โหลดโมเดล กำลังใช้ค่าชดเชยกระดูกโดยประมาณ
+settings-osc-vmc-status-vrm-loaded = โหลดโมเดลแล้ว กำลังใช้ค่าชดเชยกระดูกของโมเดล
+settings-osc-vmc-status-title = สถานะ
+settings-osc-vmc-status-badge-idle = รอทำงาน
+settings-osc-vmc-status-badge-listening = กำลังรอรับ
+settings-osc-vmc-status-badge-ready = พร้อม
+settings-osc-vmc-status-badge-disabled = ปิดใช้งาน
 settings-osc-vmc-status-badge-error = มีปัญหา
 
 ## Common OSC settings
-
+settings-osc-common-network-ports_match_error-v2 = พอร์ตอินพุตและเอาต์พุตต้องไม่ตรงกัน!
 settings-osc-common-network-port_banned_error = ไม่สามารถใช้งานพอร์ต { $port } ได้!
 
 ## Advanced settings
-
 settings-utils-advanced = ขั้นสูง
+settings-utils-advanced-danger_zone = โซนอันตราย
+settings-utils-advanced-danger_zone-description = การดำเนินการเหล่านี้จะลบการตั้งค่าของคุณและไม่สามารถยกเลิกได้
 settings-utils-advanced-reset-gui = รีเซ็ตตั้งค่า GUI
 settings-utils-advanced-reset-gui-description = คืนค่าการตั้งค่าเริ่มต้นสำหรับอินเทอร์เฟซ
 settings-utils-advanced-reset-gui-label = รีเซ็ต GUI
 settings-utils-advanced-reset-server = รีเซ็ตการตั้งค่าแทร็กเกอร์
+settings-utils-advanced-reset-server-description = สลับกลับไปใช้โปรไฟล์เริ่มต้นและคืนค่าการตั้งค่าการติดตามเริ่มต้น
 settings-utils-advanced-reset-server-label = รีเซ็ตการจับตำแหน่ง
 settings-utils-advanced-reset-all = รีเซ็ตการตั้งค่าทั้งหมด
+settings-utils-advanced-reset-all-description = คืนค่าการตั้งค่าเริ่มต้นสำหรับอินเทอร์เฟซ และสลับกลับไปใช้โปรไฟล์เริ่มต้นพร้อมการตั้งค่าการติดตามเริ่มต้น
 settings-utils-advanced-reset-all-label = รีเซ็ตทั้งหมด
+settings-utils-advanced-reset_warning = <b>คำเตือน:</b> การดำเนินการนี้จะรีเซ็ต{ $type ->
+    [gui] การตั้งค่า GUI ของคุณ
+    [server] การตั้งค่าการติดตามของคุณ
+    *[all] การตั้งค่าทั้งหมดของคุณ
+    }กลับเป็นค่าเริ่มต้น{ $type ->
+    [gui] {""}
+    *[other] {" "}คุณจะถูกสลับกลับไปใช้การตั้งค่าและโปรไฟล์ผู้ใช้เริ่มต้น
+    }
+    คุณแน่ใจหรือไม่ว่าต้องการดำเนินการนี้?
 settings-utils-advanced-reset_warning-reset = รีเซ็ตการตั้งค่า
 settings-utils-advanced-reset_warning-cancel = ยกเลิก
+settings-utils-advanced-folders_group = โฟลเดอร์
 settings-utils-advanced-open_data-v1 = โฟลเดอร์การตั้งค่า
 settings-utils-advanced-open_data-description-v1 = เปิดโฟลเดอร์การตั้งค่าของ { -app-name } โดยภายในจะมีไฟล์การตั้งค่าโปรแกรม
 settings-utils-advanced-open_data-label = เปิดโฟลเดอร์
@@ -549,66 +1089,133 @@ settings-utils-advanced-open_logs-description = เปิดโฟลเดอ�
 settings-utils-advanced-open_logs-label = เปิดโฟลเดอร์
 
 ## Home Screen
-
 settings-home-list-layout = รูปแบบการแสดงรายการแทร็กเกอร์
 settings-home-list-layout-desc = เลือกรูปแบบการจัดวางของแทร็กเกอร์บนหน้าหลัก
 settings-home-list-layout-grid = แบบตาราง
 settings-home-list-layout-table = แบบรายการ
+settings-home-table_columns = คอลัมน์ตาราง
+settings-home-table_columns-desc = เลือกคอลัมน์ที่จะแสดงในตารางแทร็กเกอร์
+settings-home-table_columns-move_up = ย้าย { $column } ไปทางซ้าย
+settings-home-table_columns-move_down = ย้าย { $column } ไปทางขวา
+settings-home-display_group = การแสดงผล
+settings-home-tracker_display = ข้อมูลแทร็กเกอร์
+settings-home-tracker_display-desc = เลือกรายละเอียดเพิ่มเติมที่จะแสดงบนแทร็กเกอร์
+settings-home-tracker_display-battery_runtime_estimate = ระยะเวลาใช้งานแบตเตอรี่โดยประมาณ
+settings-home-tracker_display-battery_voltage = แรงดันไฟฟ้าแบตเตอรี่
+settings-home-tracker_display-numeric_signal = ความแรงสัญญาณแบบตัวเลข
 
 ## Tracking Checklist
-
+settings-tracking_checklist-active_steps = ขั้นตอนที่เปิดใช้งาน
+settings-tracking_checklist-active_steps-desc = เลือกว่าจะให้ขั้นตอนใดแสดงในรายการตรวจสอบการติดตาม การปิดขั้นตอนจะซ่อนขั้นตอนนั้นไว้จนกว่าคุณจะเปิดใหม่อีกครั้ง ต่างจากการละเว้นซึ่งจะมีผลเฉพาะในเซสชันปัจจุบันเท่านั้น
 
 ## Setup/onboarding menu
-
 onboarding-skip = ข้ามการตั้งค่า
 onboarding-continue = ดำเนินการต่อ
 onboarding-previous_step = ขั้นตอนก่อนหน้า
-onboarding-setup_warning =
-    <b>คำเตือน:</b> การตั้งค่าเริ่มต้นนี้จำเป็นสำหรับการจับตำแหน่งที่ดี
+onboarding-setup_warning = <b>คำเตือน:</b> การตั้งค่าเริ่มต้นนี้จำเป็นสำหรับการจับตำแหน่งที่ดี
     จำเป็นต้องดำเนินการหากนี่เป็นครั้งแรกที่คุณใช้ { -app-name }
 onboarding-setup_warning-skip = ข้ามการตั้งค่า
 onboarding-setup_warning-cancel = ดำเนินการตั้งค่าต่อ
 
 ## Quiz
-
 onboarding-quiz_continue = ดำเนินการต่อ
 onboarding-quiz_back = ยื่นไปด้านหลัง
+onboarding-quiz-more_sets_modal-title = คุณเชื่อมต่อแทร็กเกอร์ทั้งหมดแล้วหรือยัง?
+onboarding-quiz-more_sets_modal-desc = หากคุณมีชุดแทร็กเกอร์ต่างรุ่นกัน เราสามารถเชื่อมต่อเพิ่มเติมได้ตอนนี้เลย!
+onboarding-quiz-more_sets_modal-confirm = ฉันเชื่อมต่อแทร็กเกอร์ทั้งหมดแล้ว
+onboarding-quiz-more_sets_modal-cancel = ฉันต้องการเชื่อมต่อแทร็กเกอร์เพิ่มเติม
+onboarding-quiz-slimeset-title = คุณกำลังเชื่อมต่อแทร็กเกอร์ประเภทใด?
+onboarding-quiz-slimeset-description = หากคุณมีหลายชุด ระบบจะถามคุณอีกครั้งในขั้นตอนถัดไป
+onboarding-quiz-slimeset-official-sets = แทร็กเกอร์ SlimeVR
+onboarding-quiz-slimeset-thirdparty-sets = แทร็กเกอร์จากผู้ผลิตรายอื่นหรือแบบ DIY
+onboarding-quiz-slimeset-answer-regular = SlimeVR V1.0 และ V1.2
+onboarding-quiz-slimeset-answer-butterfly = Butterfly
+onboarding-quiz-slimeset-answer-wifi = แทร็กเกอร์แบบ Wi-Fi
+onboarding-quiz-slimeset-answer-dongle = แทร็กเกอร์แบบดองเกิล
+onboarding-quiz-usage-title = คุณใช้แทร็กเกอร์ของคุณเพื่อทำอะไร?
+onboarding-quiz-usage-description = หากคุณวางแผนที่จะใช้ { -app-name } เพื่อหลายวัตถุประสงค์ คุณสามารถเปลี่ยนการตั้งค่าที่เกี่ยวข้องได้ในภายหลัง
+onboarding-quiz-usage-answer-VRC = เล่นเกม VR (เช่น VRChat)
+onboarding-quiz-usage-answer-mocap_vtubing = โมแคป (Mocap) และ VTubing
+onboarding-quiz-runtime-title = คุณเล่นเกมผ่าน SteamVR หรือบนแว่น VR โดยตรง (แบบสแตนด์อโลน)?
+onboarding-quiz-runtime-answer-steamvr = SteamVR
+onboarding-quiz-runtime-answer-standalone = สแตนด์อโลน
+onboarding-quiz-mocap_preferences-title = การตั้งค่า Mocap
+onboarding-quiz-mocap_preferences-desc = ระบุวิธีที่คุณวางแผนจะใช้ { -app-name } สำหรับ Mocap หรือ VTubing
+onboarding-quiz-mocap_preferences-playspace-title = รูปแบบพื้นที่ใช้งานของคุณเป็นแบบใด?
+onboarding-quiz-mocap_preferences-playspace-desc = หากเลือกแบบยืน { -app-name } จะพยายามติดตามการเคลื่อนไหวขณะเดินแทนการตรึงตำแหน่งไว้กับที่
+onboarding-quiz-mocap_preferences-playspace-sitting = นั่ง
+onboarding-quiz-mocap_preferences-playspace-standing = ยืน
+onboarding-quiz-mocap_preferences-vrm_model-title = คุณมีโมเดล VRM หรือไม่? (ไม่บังคับ)
+onboarding-quiz-mocap_preferences-vrm_model-desc = การโหลดโมเดล VRM จะช่วยเพิ่มคุณภาพการติดตามและความเข้ากันได้กับแอปพลิเคชันที่ใช้ VMC
+onboarding-quiz-mocap_preferences-head_tracker-title = คุณสวมแทร็กเกอร์หรือแว่น VR บนศีรษะอยู่หรือไม่?
 onboarding-quiz-mocap_preferences-head_tracker-yes = ตกลง
+onboarding-quiz-mocap_preferences-head_tracker-no = ไม่
+onboarding-quiz-mocap_preferences-head_tracker_location-title = แทร็กเกอร์ที่ศีรษะของคุณติดตั้งอยู่ที่ใด?
+onboarding-quiz-mocap_preferences-head_tracker_location-forehead = หน้าผาก
+onboarding-quiz-mocap_preferences-head_tracker_location-face = ใบหน้า
 
 ## Wi-Fi setup
-
 onboarding-wifi_creds-back-v2 = ย้อนกลับ
 onboarding-wifi_creds-v2 = แทร็กเกอร์ที่ใช้ Wi-Fi
+
+# This cares about multilines
+onboarding-wifi_creds-description-v2 = แทร็กเกอร์ส่วนใหญ่ (เช่น แทร็กเกอร์ SlimeVR 1.0, 1.1 และ 1.2) ใช้ Wi-Fi เพื่อเชื่อมต่อกับเซิร์ฟเวอร์
+    ใช้ข้อมูลรับรองของเครือข่าย Wi-Fi ที่อุปกรณ์ของคุณเชื่อมต่ออยู่ในปัจจุบัน
+onboarding-wifi_creds-continue = ดำเนินการต่อด้วย Wi-Fi
 onboarding-wifi_creds-submit = ยืนยัน!
 onboarding-wifi_creds-retry = ลองอีกครั้ง
 onboarding-wifi_creds-ssid-label = ชื่อ Wi-Fi
 onboarding-wifi_creds-ssid =
     .placeholder = ใส่ชื่อ Wi-Fi
 onboarding-wifi_creds-ssid-required = ต้องระบุชื่อ Wi-Fi
+onboarding-wifi_creds-ssid-scan =
+    .placeholder = เลือกเครือข่าย Wi-Fi
+onboarding-wifi_creds-network_band_tip = แทร็กเกอร์สามารถใช้งานได้เฉพาะเครือข่าย Wi-Fi คลื่น 2.4GHz เท่านั้น หากเครือข่ายของคุณไม่ปรากฏในรายการ โปรดตรวจสอบว่าเราเตอร์ของคุณเปิดใช้งานย่านความถี่ 2.4GHz แล้ว
+onboarding-wifi_creds-scan_idle = เสียบแทร็กเกอร์ผ่าน USB เพื่อสแกนหาเครือข่าย Wi-Fi ในบริเวณใกล้เคียง
+onboarding-wifi_creds-scanning = กำลังสแกนหาเครือข่าย Wi-Fi...
+onboarding-wifi_creds-scan_unsupported = เฟิร์มแวร์ของแทร็กเกอร์นี้ยังไม่รองรับการสแกน Wi-Fi โปรดป้อนชื่อเครือข่ายด้วยตนเอง
+onboarding-wifi_creds-scan_failed = การสแกน Wi-Fi บนแทร็กเกอร์ล้มเหลว
+onboarding-wifi_creds-scan_error_no_device = ไม่พบแทร็กเกอร์ที่เชื่อมต่อผ่าน USB เพื่อใช้สแกนหาเครือข่าย Wi-Fi
+onboarding-wifi_creds-scan_error_no_logs = ไม่สามารถอ่านบันทึกระบบอนุกรม (serial logs) จากแทร็กเกอร์ระหว่างการสแกน Wi-Fi ได้
+onboarding-wifi_creds-rescan = สแกนอีกครั้ง
+onboarding-wifi_creds-enter_manually = ไม่พบเครือข่ายของคุณใช่ไหม? ป้อนด้วยตนเอง
+onboarding-wifi_creds-use_scanned = เลือกจากเครือข่ายที่สแกนพบแทน
 onboarding-wifi_creds-password =
     .label = รหัสผ่าน
-    .placeholder = Enter your Wi-Fi password
+    .placeholder = ป้อนรหัสผ่าน Wi-Fi ของคุณ
 onboarding-wifi_creds-dongle-title = แทร็กเกอร์ที่ใช้ดองเกิล
 onboarding-wifi_creds-dongle-description = หากแทร็กเกอร์ของคุณมาพร้อมกับดองเกิล ให้เสียบมันเข้ากับอุปกรณ์ของคุณ แล้วก็สามารถเริ่มต้นใช้งานได้เลย!
 onboarding-wifi_creds-dongle-wip = ส่วนนี้กำลังอยู่ระหว่างการพัฒนา เป็นหน้าสำหรับจัดการแทร็กเกอรืที่เชื่อมต่อผ่านดองเกิลที่กำลังจะถูกทำขึ้นมาเร็วๆ นี้
 onboarding-wifi_creds-dongle-continue = ดำเนินการต่อด้วยดองเกิล
 
 ## Install info
-
+install-info_udev-rules_modal_title = ไม่พบกฎการเข้าถึงฮาร์ดแวร์ udev
+install-info_udev-rules_warning = จำเป็นต้องมีกฎการเข้าถึงผ่าน udev เพื่อใช้งานคอนโซลอนุกรมและการเชื่อมต่อดองเกิล วางคำสั่งต่อไปนี้ลงในเทอร์มินัลของคุณเพื่อเพิ่มกฎ udev
 install-info_udev-rules_modal_button = ปิด
+install-info_udev-rules_modal-dont-show-again_checkbox = ไม่ต้องแสดงอีก
 
 ## Setup start
-
 onboarding-home = ยินดีต้อนรับสู่ { -app-name }!
 onboarding-home-start = มาเริ่มการใช้งานกันเลย!
 
 ## Tracker connection setup
-
 onboarding-connect_tracker-title = เชื่อมต่อแทร็กเกอร์
+onboarding-connect_tracker-description = ป้อนข้อมูลเครือข่าย Wi-Fi ของคุณด้านล่างแล้วส่งเพียงครั้งเดียว แทร็กเกอร์ทุกตัวที่คุณเชื่อมต่อผ่าน USB ทั้งในตอนนี้หรือภายหลังจะใช้ข้อมูลรับรองนี้โดยอัตโนมัติ
+onboarding-connect_tracker-learn_more = เรียนรู้เพิ่มเติม
 onboarding-connect_tracker-issue-serial = ฉันมีปัญหาในการเชื่อมต่อ!
 onboarding-connect_tracker-usb = USB แทร็กเกอร์
+onboarding-connect_tracker-tracker_mac_name = แทร็กเกอร์ Wi-Fi ({ $suffix })
+onboarding-connect_tracker-tracker_port_name = แทร็กเกอร์ USB ({ $port })
+onboarding-connect_tracker-network_profile-ignore = ฉันได้ตั้งค่าไฟร์วอลล์แล้วและเข้าใจสิ่งที่กำลังทำอยู่
+onboarding-connect_tracker-waiting_first_title = กำลังรอแทร็กเกอร์ตัวแรกของคุณ
+onboarding-connect_tracker-waiting_first_desc = เสียบแทร็กเกอร์ผ่าน USB เพื่อเริ่มต้นใช้งาน
+onboarding-connect_tracker-scan_results_title = เลือกเครือข่ายและป้อนรหัสผ่าน
+onboarding-connect_tracker-scan_results_desc = ป้อนข้อมูลรับรอง Wi-Fi ของคุณทางด้านซ้ายเพื่อเชื่อมต่อแทร็กเกอร์
+onboarding-connect_tracker-all_caught_up = เรียบร้อยทั้งหมดแล้ว คุณสามารถเสียบเพิ่มเติมได้ตลอดเวลา
+onboarding-connect_tracker-shake_tip = ไม่แน่ใจว่าตัวไหนเป็นตัวไหน? ลองเขย่าแทร็กเกอร์เพื่อดูแถบสว่างขึ้นในรายการ
 onboarding-connect_tracker-close = ปิด
 onboarding-connect_tracker-connection_status-serial_init = กำลังเชื่อมต่อกับอุปกรณ์ Serial
+onboarding-connect_tracker-connection_status-obtaining_mac_address = กำลังดึงที่อยู่ MAC ของแทร็กเกอร์
 onboarding-connect_tracker-connection_status-provisioning = กำลังส่งข้อมูลเครือข่าย Wi-Fi
 onboarding-connect_tracker-connection_status-connecting = กำลังพยายามเชื่อมต่อ Wi-Fi
 onboarding-connect_tracker-connection_status-looking_for_server = กำลังหาเซิร์ฟเวอร์
@@ -617,8 +1224,11 @@ onboarding-connect_tracker-connection_status-could_not_find_server = ไม่�
 onboarding-connect_tracker-connection_status-done = เชื่อมต่อกับเซิร์ฟเวอร์แล้ว
 onboarding-connect_tracker-connection_status-no_serial_log = ไม่สามารถรับบันทึกจากแทร็กเกอร์ได้
 onboarding-connect_tracker-connection_status-no_serial_device_found = ไม่พบแทร็กเกอร์จาก USB
+onboarding-connect_tracker-connection_error-desc = ตรวจสอบให้แน่ใจว่าได้ป้อนชื่อ Wi-Fi (SSID) และรหัสผ่านถูกต้อง และเครือข่าย 2.4GHz ของคุณเปิดใช้งานอยู่
+onboarding-connect_tracker-could_not_find_server-desc = แทร็กเกอร์เชื่อมต่อกับ Wi-Fi แล้ว แต่ไม่พบเซิร์ฟเวอร์ { -app-name } ในเครือข่ายท้องถิ่นของคุณ โปรดตรวจสอบการตั้งค่าไฟร์วอลล์
 onboarding-connect_serial-error-modal-no_serial_log = แทร็กเกอร์คุณเปิดอยู่หรือเปล่า?
 onboarding-connect_serial-error-modal-no_serial_log-desc = ตรวจสอบให้แน่ใจว่าแทร็กเกอร์เปิดอยู่และเชื่อมต่อกับคอมพิวเตอร์ของคุณ
+
 # $amount (Number) - Amount of trackers connected (this is a number, but you can use CLDR plural rules for your language)
 # More info on https://www.unicode.org/cldr/cldr-aux/charts/22/supplemental/language_plural_rules.html
 # English in this case only has 2 plural rules, which are "one" and "other",
@@ -626,54 +1236,151 @@ onboarding-connect_serial-error-modal-no_serial_log-desc = ตรวจสอบ
 # if $amount is 0 then we say "No trackers connected"
 onboarding-connect_tracker-connected_trackers =
     { $amount ->
-        [0] ไม่มีแทร็กเกอร์เชื่อมต่ออยู่
-       *[other] แทร็กเกอร์เชื่อมต่ออยู่ { $amount } ตัว
+    [0] ไม่มีแทร็กเกอร์เชื่อมต่ออยู่
+    *[other] แทร็กเกอร์เชื่อมต่ออยู่ { $amount } ตัว
     }
+onboarding-connect_tracker-setting_up = กำลังตั้งค่า ({ $amount })
 onboarding-connect_tracker-next = ฉันเชื่อมต่อแทร็กเกอร์ทั้งหมดแล้ว
 
 ## Tracker assignment setup
-
 onboarding-assign_trackers-title = กำหนดตำแหน่งแทร็กเกอร์
+onboarding-assign_trackers-description = มาเลือกกันว่าแทร็กเกอร์ตัวไหนอยู่ที่ส่วนใด คลิกที่ตำแหน่งที่คุณต้องการติดตั้งแทร็กเกอร์
+onboarding-assign_trackers-reset_assignments = รีเซ็ตการกำหนดตำแหน่งทั้งหมด
+
 # Look at translation of onboarding-connect_tracker-connected_trackers on how to use plurals
 # $assigned (Number) - Trackers that have been assigned a body part
 # $trackers (Number) - Trackers connected to the server
 onboarding-assign_trackers-assigned = แทร็กเกอร์ { $assigned } จาก { $trackers } ตัว ได้ถูกกำหนดตำแหน่งแล้ว
+onboarding-assign_trackers-all_assigned-title = กำหนดตำแหน่งแทร็กเกอร์ครบทั้งหมดแล้ว!
+onboarding-assign_trackers-all_assigned-description = คุณพร้อมที่จะไปยังขั้นตอนถัดไปแล้ว
+onboarding-assign_trackers-no_trackers-title = ไม่มีแทร็กเกอร์เชื่อมต่ออยู่
+onboarding-assign_trackers-no_trackers-description = เชื่อมต่อแทร็กเกอร์เพื่อเริ่มกำหนดตำแหน่งบนร่างกาย
+onboarding-assign_trackers-no_trackers-connect = เชื่อมต่อแทร็กเกอร์
+onboarding-assign_trackers-show_all = แสดงส่วนของร่างกายทั้งหมด
+onboarding-assign_trackers-show_all-short = แสดงทุกส่วน
+onboarding-assign_trackers-tap_modal-title = แตะเพื่อกำหนดตำแหน่ง
+onboarding-assign_trackers-tap_modal-description = แตะแทร็กเกอร์ที่ต้องการกำหนดตำแหน่งสองครั้ง หรือกดปุ่มบนแทร็กเกอร์หนึ่งครั้ง คุณยังสามารถลากแทร็กเกอร์จากรายการแทนได้เช่นกัน
 onboarding-assign_trackers-tap_modal-cancel = ยกเลิก
+onboarding-assign_trackers-mobile-idle_title = เหลือแทร็กเกอร์ที่ต้องกำหนดอีก { $remaining } ตัว
+onboarding-assign_trackers-mobile-idle_hint = กดที่จุดบนร่างกาย หรือเปิดรายการด้านล่าง
+onboarding-assign_trackers-mobile-idle_hint-open = เลือกแทร็กเกอร์ จากนั้นกดที่จุดบนร่างกาย
+onboarding-assign_trackers-mobile-choose_tracker = เลือกแทร็กเกอร์สำหรับ { $part }
+onboarding-assign_trackers-mobile-choose_tracker-hint = หรือแตะสองครั้งที่แทร็กเกอร์บนตัวคุณ
+onboarding-assign_trackers-mobile-choose_tracker-current = ปัจจุบัน: { $tracker }
+onboarding-assign_trackers-mobile-choose_spot = เลือกตำแหน่งสำหรับ { $tracker }
+onboarding-assign_trackers-mobile-choose_spot-hint = กดที่จุดบนร่างกายด้านบน
+onboarding-assign_trackers-mobile-unassign = ยกเลิกการกำหนด { $part }
 onboarding-assign_trackers-tab-body = ร่างกาย
 onboarding-assign_trackers-tab-fingers = นิ้ว
+onboarding-assign_trackers-tab-toes = นิ้วเท้า
 onboarding-assign_trackers-side-right = ขวา
 onboarding-assign_trackers-side-left = ซ้าย
+
+# Accessible name for the left/right pill radiogroup in the assignment panel header
+onboarding-assign_trackers-side = ด้านของร่างกาย
+
 # Accessible name for the mirror-view pill toggle in the assignment panel header
 onboarding-assign_trackers-mirror = มุมมองภาพสะท้อน
+onboarding-assign_trackers-finger-thumb = นิ้วโป้ง
+onboarding-assign_trackers-finger-index = นิ้วชี้
+onboarding-assign_trackers-finger-middle = นิ้วกลาง
+onboarding-assign_trackers-finger-ring = นิ้วนาง
+onboarding-assign_trackers-finger-little = นิ้วก้อย
+onboarding-assign_trackers-toes-middle = นิ้วเท้าส่วนกลาง
+onboarding-assign_trackers-toe-big = นิ้วโป้งเท้า
+onboarding-assign_trackers-toe-index = นิ้วชี้เท้า
+onboarding-assign_trackers-toe-middle = นิ้วกลางเท้า
+onboarding-assign_trackers-toe-ring = นิ้วนางเท้า
+onboarding-assign_trackers-toe-little = นิ้วก้อยเท้า
+onboarding-assign_trackers-joint-distal = ข้อปลาย
+onboarding-assign_trackers-joint-intermediate = ข้อกลาง
+onboarding-assign_trackers-joint-proximal = ข้อโคน
+onboarding-assign_trackers-joint-metacarpal = กระดูกฝ่ามือ
 
 ## Tracker assignment warnings
+# Note for devs, number is used for representing boolean states per bit.
+# $unassigned (Number) - Bits are based on BodyAssignment.ASSIGNMENT_RULES order
+# $part (String) - the body part a tracker is assigned to
+# $missing (String) - the body parts it still needs, already formatted as a list
+onboarding-assign_trackers-warning = กำหนด { $part } แล้ว แต่คุณยังต้องกำหนด { $missing } ด้วย!
 
+# $parts (String) - the body parts still missing a tracker, formatted as a list
+# $count (Number) - how many of them there are
+onboarding-assign_trackers-warning-required = { $parts } ยังต้องการแทร็กเกอร์
 
 ## Tracker mounting method choose
-
 onboarding-choose_mounting = ต้องการใช้วิธีการตั้งศูนย์การติดตั้งแบบใด?
+
 # Multiline text
 onboarding-choose_mounting-description = การตั้งศูนย์การติดตั้งจะแก้ไขทิศทางการติดตั้งของแทร็กเกอร์บนร่างกายของคุณ
 
 ## Mounting method
+mounting_method_modal-title = คุณต้องการปรับเทียบทิศทางแทร็กเกอร์ด้วยวิธีใด?
+mounting_method_modal-description = ทิศทางการติดตั้งใช้สำหรับปรับแก้ตำแหน่งและทิศทางของแทร็กเกอร์ที่สวมใส่บนร่างกาย คุณสามารถเปลี่ยนค่านี้ภายหลังได้ในการตั้งค่า
 
+# Italicized text
+mounting_method-recommended = แนะนำ
+mounting_method-select = เลือก
+mounting_method-step = การติดตั้งแบบก้าวเดิน
+mounting_method-step-description = ก้าวไปข้างหน้าหนึ่งก้าวเพื่อปรับเทียบแทร็กเกอร์ของคุณ
+mounting_method-step-needs_positional_head = ต้องใช้แว่น VR หรือแทร็กเกอร์ที่รองรับการติดตามตำแหน่ง
+mounting_method-pose = การติดตั้งแบบทำท่าทาง
+mounting_method-pose-description = ค้างท่าสกีไว้เพื่อปรับเทียบแทร็กเกอร์ของคุณ
+mounting_method-manual = การติดตั้งด้วยตนเอง
+mounting_method-manual-description = เลือกทิศทางการติดตั้งด้วยตนเองสำหรับแทร็กเกอร์แต่ละตัว
 
 ## Tracker step mounting setup
-
+onboarding-step_mounting-title = การปรับเทียบการติดตั้งแบบก้าวเดิน
+onboarding-step_mounting-description = เพื่อให้แทร็กเกอร์ของคุณทำงานได้ เราจำเป็นต้องกำหนดทิศทางการติดตั้งให้กับแทร็กเกอร์เพื่อจัดแนวให้ตรงกับการติดตั้งแทร็กเกอร์จริงบนร่างกายคุณ
+onboarding-step_mounting-step-title = การปรับเทียบการติดตั้งแบบก้าวเดิน
+onboarding-step_mounting-step-0 = 1. กดปุ่ม "การปรับเทียบการติดตั้ง"
+onboarding-step_mounting-step-1 = 2. ก้าวไปข้างหน้าหนึ่งก้าว จากนั้นหยุดและยืนนิ่งจนกว่าการปรับเทียบจะเสร็จสิ้น
 
 ## Step mounting calibration
+step_mounting-title = การปรับเทียบการติดตั้งแบบก้าวเดิน
 
+# $status (String) - StepMountingStatus enum member name
+step_mounting-instructions-WAITING_FOR_MOVEMENT = ก้าวไปข้างหน้าหนึ่งก้าว จากนั้นยืนนิ่งๆ
+step_mounting-instructions-RECORDING = กรุณายืนนิ่งหลังจากหยุดเดิน ระบบกำลังบันทึกข้อมูลอยู่
+step_mounting-instructions-NEED_MORE_MOVEMENT = ความมั่นใจต่ำ — กรุณาก้าวเพิ่มอีกหนึ่งก้าวหรือก้าวถอยกลับไปยังจุดเริ่มต้น จากนั้นยืนนิ่งๆ
+step_mounting-instructions-PROCESSING = รอสักครู่ กำลังคำนวณค่าชดเชยทิศทางการติดตั้ง...
+step_mounting-status-WAITING_FOR_MOVEMENT = กำลังรอการเคลื่อนไหว...
+step_mounting-status-RECORDING = กำลังบันทึกการก้าวเดินของคุณ...
+step_mounting-status-NEED_MORE_MOVEMENT = ก้าวเพิ่มอีกหนึ่งก้าวหรือก้าวถอยกลับ...
+step_mounting-status-PROCESSING = กำลังประมวลผล...
+step_mounting-status-DONE = เสร็จสิ้น!
+step_mounting-status-ERROR_NO_DATA = ไม่สามารถตรวจจับการเคลื่อนไหวได้ โปรดลองอีกครั้ง
+step_mounting-status-ERROR_THRESHOLD_EXCEEDED = ค่าความเร่งของแทร็กเกอร์ไม่ถูกต้อง โปรดลองอีกครั้ง
+step_mounting-status-ERROR_TIMEOUT = หมดเวลารอการเคลื่อนไหว โปรดลองอีกครั้ง
+step_mounting-cancel = ยกเลิก
+step_mounting-close = ปิด
+step_mounting-next = ขั้นตอนถัดไป
+step_mounting-retry = ลองอีกครั้ง
+settings-general-step_mounting_algorithm = อัลกอริทึมการติดตั้งแบบก้าวเดิน
+settings-general-step_mounting_algorithm-description = เลือกรูปแบบที่การติดตั้งแบบก้าวเดินใช้ประมาณค่าทิศทางของแทร็กเกอร์จากการก้าวเดินของคุณ
+settings-general-step_mounting_algorithm-enhanced = แบบปรับปรุง (ความเร็ว + ปรับตัวอัตโนมัติ)
+settings-general-step_mounting_algorithm-enhanced-description = ใช้บัฟเฟอร์ล่วงหน้า 600 ms และการจัดแนวในโดเมนความเร็ว พร้อมแจ้งให้ก้าวเพิ่มหรือก้าวถอยกลับหากความมั่นใจต่ำ
+settings-general-step_mounting_algorithm-classic = คลาสสิก
+settings-general-step_mounting_algorithm-classic-description = ตรงตามต้นฉบับ SlimeVR: อินทิเกรตความเร่งสองครั้งในช่วงเวลาขั้นต่ำ 3 วินาที และเปรียบเทียบการกระจัดที่จุดเริ่มต้นและจุดสิ้นสุด
+settings-general-fk_settings-constraint_mode = โปรไฟล์ข้อจำกัดข้อต่อ
+settings-general-fk_settings-constraint_mode-description = เลือกระหว่างขีดจำกัดตามกายวิภาคแบบแยกแกนกับกรวยข้อจำกัดต้นฉบับของ SlimeVR เพื่อเปรียบเทียบแบบ A/B
+settings-general-fk_settings-constraint_mode-anatomical = แบบปรับปรุง (ตามกายวิภาค)
+settings-general-fk_settings-constraint_mode-anatomical-description = แยกการบิดข้อเท้า (±25°) ออกจากการพลิกเข้า/ออก เชื่อมการบิดเข่าเข้ากับการงอเข่า แยกการงอศอกด้านข้างออกจากการหมุนปลายแขน และจำกัดมุมเท้าซ้ำหลังการคำนวณ IK
+settings-general-fk_settings-constraint_mode-classic = คลาสสิก
+settings-general-fk_settings-constraint_mode-classic-description = ตรงตามกรวยข้อจำกัดต้นฉบับของ SlimeVR (กรวยข้อเท้า 55°, กรวยเข่า 65°, ไม่จำกัดมุมข้อเท้าซ้ำหลัง IK)
 
 ## Tracker manual mounting setup
-
 onboarding-manual_mounting = ตั้งศูนย์การติดตั้งด้วยตนเอง
 onboarding-manual_mounting-description = ให้คลิกที่แทร็กเกอร์แต่ละตัว และเลือกทิศทางการติดตั้งที่ถูกต้อง
 onboarding-manual_mounting-next = ขั้นตอนถัดไป
+onboarding-manual_mounting-automatic-title = ติดตั้งแบบอัตโนมัติแล้ว
+onboarding-manual_mounting-automatic-description = รายการเหล่านี้ถูกตั้งค่าจากการปรับเทียบการติดตั้ง เลือกรายการหนึ่งเพื่อกำหนดทิศทางด้วยตนเอง
+onboarding-manual_mounting-assign_link-title = หาแทร็กเกอร์ไม่เจอ?
+onboarding-manual_mounting-assign_link-description = เฉพาะแทร็กเกอร์ที่กำหนดให้กับส่วนของร่างกายแล้วเท่านั้นที่จะแสดงที่นี่
 
 ## Tracker automatic mounting setup
-
 onboarding-automatic_mounting-title = ตั้งศูนย์การติดตั้งแทร็กเกอร์
-onboarding-automatic_mounting-description = เพื่อให้แทร็กเกอร์ SlimeVR ทำงานได้ เราจำเป็นต้องกำหนดทิศทางการติดตั้งให้กับแทร็กเกอร์ของคุณเพื่อจัดแนวให้ตรงกับการติดตั้งแทร็กเกอร์บนร่างกายคุณ
+onboarding-automatic_mounting-description = เพื่อให้แทร็กเกอร์ของคุณทำงานได้ เราจำเป็นต้องกำหนดทิศทางการติดตั้งให้กับแทร็กเกอร์ของคุณเพื่อจัดแนวให้ตรงกับการติดตั้งแทร็กเกอร์บนร่างกายคุณ
 onboarding-automatic_mounting-manual_mounting = ตั้งศูนย์การติดตั้งด้วยตนเอง
 onboarding-automatic_mounting-next = ขั้นตอนถัดไป
 onboarding-automatic_mounting-prev_step = ขั้นตอนก่อนหน้า
@@ -681,6 +1388,15 @@ onboarding-automatic_mounting-done-title = ทิศทางแทร็กเ�
 onboarding-automatic_mounting-done-description = ตั้งศูนย์การติดตั้งแทร็กเกอร์ของคุณสำเร็จแล้ว!
 onboarding-automatic_mounting-done-restart = ลองอีกครั้ง
 onboarding-automatic_mounting-mounting_reset-title = ตั้งศูนย์การติดตั้ง
+onboarding-automatic_mounting-mounting_reset-step-0 = 1. ย่อตัวในท่า "สกี" โดยงอเข่าและโน้มตัวท่อนบนไปข้างหน้า{ $feet ->
+    [tiptoe] { " " }พร้อมเขย่งปลายเท้าขึ้น
+    *[flat] { "" }
+    } { $arms ->
+    [forward] เหยียดแขนทั้งสองข้างตรงไปข้างหน้า
+    [tpose_up] กางแขนทั้งสองข้างออกด้านข้างทำมุม 90 องศา
+    [tpose_down] ปล่อยแขนลงข้างลำตัวตามธรรมชาติ
+    *[back] งอแขนไว้
+    }
 onboarding-automatic_mounting-mounting_reset-step-1 = 2. กดปุ่ม "ตั้งศูนย์การติดตั้ง" และรอ 3 วินาที ก่อนที่ทิศทางการติดตั้งของแทร็กเกอร์จะถูกรีเซ็ต
 onboarding-automatic_mounting-mounting_reset-feet-step-0 = 1. ยืนเขย่งปลายเท้าทั้งสองข้างโดยให้เท้าชี้ไปด้านหน้า หรืออีกทางเลือกหนึ่งคือคุณสามารถทำได้ขณะนั่งอยู่บนเก้าอี้
 onboarding-automatic_mounting-mounting_reset-feet-step-1 = 2. กดปุ่ม "ตั้งศูนย์เท้า" และรอ 3 วินาที ก่อนที่ทิศทางการติดตั้งของแทร็กเกอร์จะถูกรีเซ็ต
@@ -688,10 +1404,13 @@ onboarding-automatic_mounting-preparation-title = การเตรียมต
 onboarding-automatic_mounting-preparation-v2-step-0 = 1. กดที่ปุ่ม "รีเซ็ตทั้งหมด"
 onboarding-automatic_mounting-preparation-v2-step-1 = 2. ยืนตัวตรง แขนแนบลำตัว ตรวจสอบให้แน่ใจว่ากำลังมองตรงไปข้างหน้า
 onboarding-automatic_mounting-preparation-v2-step-2 = 3. ค้างท่าทางไว้จนกว่าตัวจับเวลา 3 วินาทีจะสิ้นสุดลง
+onboarding-automatic_mounting-preparation-v2-done = ดูเหมือนว่าคุณเพิ่งทำการรีเซ็ตแบบเต็มไปเมื่อสักครู่นี้!
+onboarding-automatic_mounting-preparation-example-front = ยืนตัวตรง ขาขนานกัน แขนแนบข้างลำตัว และมองตรงไปข้างหน้า
+onboarding-automatic_mounting-preparation-example-side = เมื่อมองจากด้านข้าง ให้ลำตัวตรงและอย่าเอนตัว
+onboarding-automatic_mounting-preparation-example-wrong = อย่ากางขาหรือกางแขนออก
 onboarding-automatic_mounting-return-home = เสร็จแล้ว
 
 ## Tracker manual proportions setup
-
 onboarding-manual_proportions-back-scaled = กลับไปที่สัดส่วนที่อ้างอิงขนาด
 onboarding-manual_proportions-fine_tuning_button = ปรับสัดส่วนโดยละเอียดอัตโนมัติ
 onboarding-manual_proportions-fine_tuning_button-disabled-tooltip = โปรดเชื่อมต่อเฮดเซ็ท VR เพื่อใช้การปรับโดยละเอียดอัตโนมัติ
@@ -704,37 +1423,38 @@ onboarding-manual_proportions-all_proportions = สัดส่วนทั้�
 onboarding-manual_proportions-estimated_height = ความสูงของผู้ใช้โดยประมาณ
 
 ## Tracker automatic proportions setup
-
 onboarding-automatic_proportions-back = กลับไปยังการปรับสัดส่วนด้วยตัวเอง
 onboarding-automatic_proportions-title = วัดสัดส่วนร่างกายของคุณ
-onboarding-automatic_proportions-description = เพื่อให้ SlimeVR แทร็กเกอร์ทำงานได้ เราจะต้องรู้ความยาวของกระดูกของคุณ การตั้งศูนย์อย่างไวนี้จะวัดค่ามันให้คุณ
+onboarding-automatic_proportions-description = เพื่อให้แทร็กเกอร์ของคุณทำงานได้ เราจำเป็นต้องรู้ความยาวกระดูกของคุณ การปรับเทียบสั้นๆ นี้จะช่วยวัดค่าให้คุณ
 onboarding-automatic_proportions-prev_step = ขั้นตอนก่อนหน้า
 onboarding-automatic_proportions-put_trackers_on-title = ใส่แทร็กเกอร์ของคุณ
 onboarding-automatic_proportions-put_trackers_on-description = เราจะใช้แทร็กเกอร์ที่ถูกกำหนดตำแหน่งไว้แล้วในการตั้งศูนย์สัดส่วน ใส่แทร็กเกอร์ของคุณได้เลย หากไม่แน่ใจว่าแทร็กเกอร์เป็นตัวไหน สามารถดูได้จากภาพด้านขวา
 onboarding-automatic_proportions-put_trackers_on-next = ฉันสวมแทร็กเกอร์ครบทุกตัวแล้ว
 onboarding-automatic_proportions-requirements-title = สิ่งที่ต้องการ
+
 # Each line of text is a different list item
-onboarding-automatic_proportions-requirements-descriptionv2 =
-    คุณมีแทร็กเกอร์เพียงพอต่อการติดตามเท้าของคุณเป็นอย่างน้อย (โดยทั่วไปคือ 5 ตัว)
+onboarding-automatic_proportions-requirements-descriptionv2 = คุณมีแทร็กเกอร์เพียงพอต่อการติดตามเท้าของคุณเป็นอย่างน้อย (โดยทั่วไปคือ 5 ตัว)
     คุณได้สวมใส่แทร็กเกอร์และแว่น VR เรียบร้อยแล้ว
-    แทร็กเกอร์และแว่นของคุณเชื่อมต่อกับเซิร์ฟเวอร์ SlimeVR และทำงานได้อย่างถูกต้อง (เช่น ไม่กระตุก, ไม่หลุดการเชื่อมต่อ, เป็นต้น)
-    แว่นของคุณกำลังส่งข้อมูลตำแหน่งไปยังเซิร์ฟเวอร์ SlimeVR (โดยทั่วไปหมายถึงการเปิดใช้งาน SteamVR และเชื่อมต่อกับ SlimeVR โดยใช้ไดรเวอร์ SteamVR ของ SlimeVR)
+    แทร็กเกอร์และแว่นของคุณเชื่อมต่อกับเซิร์ฟเวอร์ { -app-name } และทำงานได้อย่างถูกต้อง (เช่น ไม่กระตุก, ไม่หลุดการเชื่อมต่อ, เป็นต้น)
+    แว่นของคุณกำลังส่งข้อมูลตำแหน่งไปยังเซิร์ฟเวอร์ { -app-name } (โดยทั่วไปหมายถึงการเปิดใช้งาน SteamVR และเชื่อมต่อกับ { -app-name } โดยใช้ไดรเวอร์ SteamVR ของ SlimeVR)
     แทร็กเกอร์ของคุณทำงาน และจับการเคลื่อนไหวของคุณได้อย่างแม่นยำ (เช่น คุณได้ทำการรีเซ็ตแบบเต็มแล้ว และแทร็กเกอร์เคลื่อนที่ไปในทิศทางที่ถูกต้องเมื่อเตะ, ก้มตัว, นั่ง, เป็นต้น)
 onboarding-automatic_proportions-requirements-next = ฉันได้อ่านสิ่งที่ต้องการแล้ว
 onboarding-automatic_proportions-start_recording-title = เตรียมพร้อมสำหรับการเคลื่อนไหว
 onboarding-automatic_proportions-start_recording-description = เราจะทำการบันทึกท่าทางและการเคลื่อนไหวเฉพาะบางอย่าง ซึ่งจะปรากฏขึ้นบนหน้าจอถัดไป โปรดเตรียมพร้อมที่จะเริ่มทันทีเมื่อกดปุ่ม!
 onboarding-automatic_proportions-start_recording-next = เริ่มการบันทึก
+onboarding-automatic_proportions-recording-title = กำลังบันทึก
 onboarding-automatic_proportions-recording-description-p0 = กำลังบันทึก...
 onboarding-automatic_proportions-recording-description-p1 = โปรดทำท่าทางการเคลื่อนไหวที่แสดงด้านล่างนี้:
+
 # Each line of text is a different list item
-onboarding-automatic_proportions-recording-steps =
-    ยืนตัวตรง แล้วหมุนศีรษะเป็นวงกลม
+onboarding-automatic_proportions-recording-steps = ยืนตัวตรง แล้วหมุนศีรษะเป็นวงกลม
     ก้มหลังไปด้านหน้าแล้วย่อตัว ขณะย่อตัว ให้มองไปทางซ้ายจากนั้นมองไปทางขวา
     บิดลำตัวส่วนบนไปทางซ้าย (ทวนเข็มนาฬิกา) จากนั้นเอื้อมมือลงไปที่พื้น
     บิดลำตัวส่วนบนไปทางขวา (ตามเข็มนาฬิกา) จากนั้นเอื้อมมือลงไปที่พื้น
     หมุนสะโพกเป็นวงกลมราวกับกำลังเล่นฮูลาฮูป
     หากเหลือเวลาในการบันทึก คุณสามารถทำตามขั้นตอนเหล่านี้ซ้ำได้จนกว่าจะเสร็จสิ้น
 onboarding-automatic_proportions-recording-processing = กำลังประมวลผลผลลัพธ์
+
 # $time (Number) - Seconds left for the automatic calibration recording to finish (max 20)
 onboarding-automatic_proportions-recording-timer = เหลือ { $time } วินาที
 onboarding-automatic_proportions-verify_results-title = ตรวจสอบผลลัพธ์
@@ -745,21 +1465,20 @@ onboarding-automatic_proportions-verify_results-redo = ทำการบัน�
 onboarding-automatic_proportions-verify_results-confirm = ถูกต้องแล้ว
 onboarding-automatic_proportions-done-title = วัดสัดส่วนร่างกายและบันทึกเรียบร้อยแล้ว
 onboarding-automatic_proportions-done-description = การตั้งศูนย์สัดส่วนร่างกายของคุณเสร็จสมบูรณ์แล้ว!
-onboarding-automatic_proportions-error_modal-v2 =
-    <b>คำเตือน:</b> เกิดข้อผิดพลาดระหว่างการประมาณสัดส่วน!
+onboarding-automatic_proportions-error_modal-v2 = <b>คำเตือน:</b> เกิดข้อผิดพลาดระหว่างการประมาณสัดส่วน!
     อาจเกิดจากตำแหน่งการติดตั้งแทร็กเกอร์ที่ไม่ถูกต้อง โปรดตรวจสอบว่าแทร็กเกอร์ทำงานอย่างถูกต้อง แล้วลองอีกครั้ง
     โปรดตรวจสอบ <docs>เอกสาร</docs> หรือเข้าร่วม <discord>Discord</discord> ของเราเพื่อขอความช่วยเหลือ ^_^
 onboarding-automatic_proportions-error_modal-confirm = รับทราบ!
-onboarding-automatic_proportions-smol_warning =
-    ความสูงที่คุณกำหนดไว้ที่ { $height } ต่ำกว่าความสูงขั้นต่ำที่ยอมรับได้ที่ { $minHeight }
+onboarding-automatic_proportions-smol_warning = ความสูงที่คุณกำหนดไว้ที่ { $height } ต่ำกว่าความสูงขั้นต่ำที่ยอมรับได้ที่ { $minHeight }
     <b>โปรดทำการวัดซ้ำและตรวจสอบให้แน่ใจว่าค่าที่ได้นั้นถูกต้อง</b>
 onboarding-automatic_proportions-smol_warning-cancel = ย้อนกลับ
 
 ## User height calibration
-
 onboarding-user_height-title = ความสูงของคุณคือเท่าไหร่?
 onboarding-user_height-need_head_tracker = จำเป็นต้องใช้เฮดเซ็ต (หรือแทร็กเกอร์ส่วนหัว) และคอนโทรลเลอร์ที่มีการติดตามตำแหน่งเพื่อทำการตั้งศูนย์
 onboarding-user_height-calculate = คำนวณความสูงของฉันโดยอัตโนมัติ
+onboarding-user_height-error_bounds = ค่าที่ป้อนสูงหรือต่ำเกินไป
+onboarding-user_height-error_format = รูปแบบข้อมูลไม่ถูกต้อง
 onboarding-user_height-next_step = บันทึกและดำเนินการต่อ
 onboarding-user_height-manual-proportions = ปรับสัดส่วนด้วยตัวเอง
 onboarding-user_height-calibration-title = ความคืบหน้าการตั้งศูนย์
@@ -777,37 +1496,54 @@ onboarding-user_height-calibration-ERROR_TOO_HIGH = ความสูงขอ�
 onboarding-user_height-calibration-ERROR_TOO_SMALL = ความสูงของผู้ใช้ที่ตรวจพบเตี้ยเกินไป ตรวจสอบให้แน่ใจว่ายืนตัวตรงในระหว่างการตั้งศูนย์
 onboarding-user_height-calibration-error = ตั้งศูนย์ไม่สำเร็จ
 onboarding-user_height-manual-tip = ขณะปรับความสูงของคุณ ให้ลองทำท่าทางต่างๆ และดูว่าการเคลื่อนไหวของโครงกระดูกตรงกับร่างกายของคุณหรือไม่
-onboarding-user_height-reset-warning = คุณได้ตั้งค่าสัดส่วนไว้แล้วโดยใช้หน้าสัดส่วนแบบปรับเอง การดำเนินการต่อจะเป็นการรีเซ็ตสัดส่วนเหล่านี้เพื่อใช้เฉพาะความสูงของคุณเท่านั้น คุณต้องการดำเนินการต่อหรือไม่?
+onboarding-user_height-reset-warning = <b>คำเตือน:</b> การดำเนินการนี้จะรีเซ็ตสัดส่วนของคุณให้คำนวณจากความสูง
+    คุณแน่ใจหรือไม่ว่าต้องการดำเนินการต่อ?
 
 ## Home
-
 home-settings = การตั้งค่าหน้าหลัก
 home-settings-close = ปิด
+home-connection_group-wifi = แทร็กเกอร์ Wi-Fi
+home-connection_group-driver = อุปกรณ์ VR
+home-connection_group-vmc = แทร็กเกอร์ VMC
+home-connection_group-vrc = แทร็กเกอร์ VRChat OSC
+home-new_trackers-count = แทร็กเกอร์ใหม่ { $count } ตัว
+home-new_trackers-pill = ใหม่ { $count }
+home-new_trackers-add = เพิ่ม
+home-new_trackers-add_all = เพิ่มทั้งหมด
+home-new_trackers-adding = กำลังเชื่อมต่อ…
+home-new_trackers-ignore = ละเว้นจนกว่าจะรีสตาร์ท { -app-name }
+home-new_trackers-official_board = แทร็กเกอร์ SlimeVR
+home-no_trackers-title = ไม่มีแทร็กเกอร์ที่เชื่อมต่ออยู่
+home-no_trackers-description = เชื่อมต่อแทร็กเกอร์หรือเปิดแทร็กเกอร์ที่มีอยู่เพื่อเริ่มต้นใช้งาน
 home-no_trackers-connect = เชื่อมต่อแทร็กเกอร์
+home-no_trackers-guide = ดูคู่มือการตั้งค่า
+
+# Accessible names and tooltips for the icon-only buttons in a connection group's toolbox
+tracker-connection-metrics = เทเลเมทรีแบบเรียลไทม์
+tracker-connection-dongle_settings = การตั้งค่าดองเกิล
+tracker-connection-collapse = ยุบกลุ่ม
+tracker-connection-expand = ขยายกลุ่ม
 
 ## Trackers Still On notification
-
 trackers_still_on-modal-title = แทร็กเกอร์ยังคงเปิดอยู่
-trackers_still_on-modal-description =
-    มีแทร็กเกอร์อยู่ตั้งแต่หนึ่งตัวขึ้นไปเปิดอยู่
+trackers_still_on-modal-description = มีแทร็กเกอร์อยู่ตั้งแต่หนึ่งตัวขึ้นไปเปิดอยู่
     คุณยังต้องการออกจาก { -app-name } หรือไม่?
 trackers_still_on-modal-confirm = ออกจาก { -app-name }
 trackers_still_on-modal-cancel = ใจเย็นๆก่อน....
 
 ## Firmware tool globals
-
 firmware_tool-next_step = ขั้นตอนถัดไป
 firmware_tool-previous_step = ขั้นตอนก่อนหน้า
 firmware_tool-ok = ดูโอเคแล้ว
 firmware_tool-retry = ลองอีกครั้ง
+firmware_tool-select_all = เลือกแทร็กเกอร์ทั้งหมด
 firmware_tool-loading = กำลังโหลด...
 
 ## Firmware tool Steps
-
 firmware_tool = เครื่องมือเฟิร์มแวร์ DIY
 firmware_tool-description = ช่วยให้คุณกำหนดค่าและลงเฟิร์มแวร์แทร็กเกอร์ DIY ของคุณ
 firmware_tool-not_available = ขออภัย เครื่องมือเฟิร์มแวร์ยังไม่พร้อมใช้งานในขณะนี้ โปรดกลับมาในภายหลัง!
-firmware_tool-not_compatible = เครื่องมือเฟิร์มแวร์ไม่เข้ากันกับ SlimeVR Server เวอร์ชันนี้ โปรดอัปเดต SlimeVR Server ของคุณ!
+firmware_tool-not_compatible = เครื่องมือเฟิร์มแวร์ไม่เข้ากันกับเซิร์ฟเวอร์เวอร์ชันนี้ โปรดอัปเดตเซิร์ฟเวอร์ของคุณ!
 firmware_tool-select_source = เลือกเฟิร์มแวร์ที่คุณจะติดตั้ง
 firmware_tool-select_source-description = เลือกเฟิร์มแวร์ที่คุณต้องการลงบนบอร์ดของคุณ
 firmware_tool-select_source-error = ไม่สามารถโหลดแหล่งที่มาได้
@@ -817,12 +1553,16 @@ firmware_tool-select_source-version = เวอร์ชันของเฟิ
 firmware_tool-select_source-official = SlimeVR
 firmware_tool-select_source-dev = รุ่นพัฒนา
 firmware_tool-select_source-latest = ล่าสุด
+firmware_tool-select_source-prerelease = รุ่นพรีรีลีส
 firmware_tool-select_source-not_selected = ยังไม่ได้กำหนดแหล่งเฟิร์มแวร์
 firmware_tool-select_source-no_boards = ไม่มีเฟิร์มแวร์บอร์ดสำหรับแหล่งนี้
 firmware_tool-select_source-no_versions = ไม่มีเวอร์ชั่นที่ใช้ได้สำหรับแหล่งนี้
 firmware_tool-board_defaults = กำหนดค่าบอร์ดของคุณ
 firmware_tool-board_defaults-description = ตั้งค่า Pin หรือการตั้งค่าที่เกี่ยวข้องกับฮาร์ดแวร์ของคุณ
 firmware_tool-board_defaults-add = เพิ่ม
+
+# Accessible name for the trash icon that removes a component
+firmware_tool-board_defaults-remove = นำออก
 firmware_tool-board_defaults-reset = รีเซ็ตเป็นค่าเริ่มต้น
 firmware_tool-board_defaults-error-required = ช่องที่จำเป็น
 firmware_tool-board_defaults-error-format = รูปแบบไม่ถูกต้อง
@@ -832,8 +1572,7 @@ firmware_tool-flash_method_step-description = กรุณาเลือกว�
 firmware_tool-flash_method_step-ota-v2 =
     .label = Wi-Fi
     .description = ใช้การอัปเดตแบบ Over-the-air (OTA) โดยแทร็กเกอร์คุณจะใช้ Wi-Fi เพื่ออัปเดตเฟิร์มแวร์ ใช้งานได้เฉพาะแทร็กเกอร์ที่ได้รับการตั้งค่าแล้วเท่านั้น
-firmware_tool-flash_method_step-ota-info =
-    เราใช้ข้อมูลรับรอง Wi-Fi ของคุณเพื่อลงเฟิร์มแวร์แทร็กเกอร์และยืนยันว่าทุกอย่างทำงานได้อย่างถูกต้อง
+firmware_tool-flash_method_step-ota-info = เราใช้ข้อมูลรับรอง Wi-Fi ของคุณเพื่อลงเฟิร์มแวร์แทร็กเกอร์และยืนยันว่าทุกอย่างทำงานได้อย่างถูกต้อง
     <b>เราไม่จัดเก็บข้อมูล Wi-Fi ของคุณ!</b>
 firmware_tool-flash_method_step-serial-v2 =
     .label = USB
@@ -844,8 +1583,7 @@ firmware_tool-flashbtn_step-board_SLIMEVR = ปิดแทร็กเกอร
 firmware_tool-flashbtn_step-board_SLIMEVR-r11-v2 = เปิดแทร็กเกอร์ขณะทำการลัดวงจรแพด FLASH สี่เหลี่ยมอันที่สองจากขอบด้านบนของบอร์ดเข้ากับฝาโลหะของไมโครคอนโทรลเลอร์ ไฟ LED ของแทร็กเกอร์ควรกะพริบสั้นๆ
 firmware_tool-flashbtn_step-board_SLIMEVR-r12-v2 = เปิดแทร็กเกอร์ขณะทำการลัดวงจรแพด FLASH วงกลมที่ด้านบนของบอร์ดเข้ากับฝาครอบโลหะของไมโครคอนโทรลเลอร์ ไฟ LED ของแทร็กเกอร์ควรกะพริบสั้นๆ
 firmware_tool-flashbtn_step-board_SLIMEVR-r14-v2 = เปิดแทร็กเกอร์ขณะกดปุ่ม FLASH ที่ด้านบนของบอร์ดค้างไว้ ไฟ LED ของแทร็กเกอร์ควรกะพริบสั้นๆ
-firmware_tool-flashbtn_step-board_OTHER =
-    ก่อนลงเฟิร์มแวร์ คุณอาจต้องตั้งค่าแทร็กเกอร์ให้อยู่ในโหมดบูตโหลดเดอร์ก่อน
+firmware_tool-flashbtn_step-board_OTHER = ก่อนลงเฟิร์มแวร์ คุณอาจต้องตั้งค่าแทร็กเกอร์ให้อยู่ในโหมดบูตโหลดเดอร์ก่อน
     โดยส่วนใหญ่ คุณจะต้องกดปุ่มบูตบนบอร์ดก่อนที่กระบวนการลงเฟิร์มแวร์จะเริ่มต้น
     หากกระบวนการหมดเวลาตั้งแต่เริ่มต้น อาจหมายความว่าแทร็กเกอร์ไม่ได้อยู่ในโหมดบูตโหลดเดอร์
     โปรดดูคำแนะนำการลงเฟิร์มแวร์ของบอร์ดของคุณเพื่อทราบวิธีเปิดโหมดบูตโหลดเดอร์
@@ -856,6 +1594,7 @@ firmware_tool-flash_method_serial-title = กำลังลงเฟิร์�
 firmware_tool-flash_method_serial-wifi = ข้อมูลเครือข่าย Wi-Fi:
 firmware_tool-flash_method_serial-devices-label = พบอุปกรณ์ Serial:
 firmware_tool-flash_method_serial-devices-placeholder = เลือกอุปกรณ์ Serial ของคุณ
+firmware_tool-flash_method_serial-unknown_device = { $name } (ไม่รู้จัก)
 firmware_tool-flash_method_serial-no_devices = ไม่พบอุปกรณ์ Serial ที่เข้ากันได้ ตรวจสอบให้แน่ใจว่าได้เสียบแทร็กเกอร์แล้ว
 firmware_tool-build_step = สร้างเฟิร์มแวร์
 firmware_tool-build_step-description = เฟิร์มแวร์กำลังสร้าง โปรดรอสักครู่
@@ -866,7 +1605,7 @@ firmware_tool-flashing_step-flash_more = ลงเฟิร์มแวร์ใ
 firmware_tool-flashing_step-exit = ออก
 
 ## firmware tool build status
-
+firmware_tool-build-QUEUED = กำลังรอบิลด์...
 firmware_tool-build-CREATING_BUILD_FOLDER = กำลังสร้างโฟลเดอร์บิลด์
 firmware_tool-build-DOWNLOADING_SOURCE = กำลังดาวน์โหลดซอร์สโค้ด
 firmware_tool-build-EXTRACTING_SOURCE = กำลังแตกไฟล์ซอร์สโค้ด
@@ -876,23 +1615,24 @@ firmware_tool-build-DONE = สร้างเสร็จสมบูรณ์
 firmware_tool-build-ERROR = ไม่สามารถสร้างเฟิร์มแวร์ได้
 
 ## Firmware update status
-
 firmware_update-status-DOWNLOADING = กำลังดาวน์โหลดเฟิร์มแวร์
 firmware_update-status-NEED_MANUAL_REBOOT-v2 = โปรดปิดและเปิดแทร็กเกอร์ของคุณอีกครั้ง
+firmware_update-status-AUTHENTICATING = กำลังยืนยันตัวตนกับ MCU
 firmware_update-status-UPLOADING = กำลังอัปโหลดเฟิร์มแวร์
+firmware_update-status-SYNCING_WITH_MCU = กำลังซิงค์กับ MCU
 firmware_update-status-REBOOTING = กำลังใช้การอัปเดต
 firmware_update-status-PROVISIONING = ตั้งค่าข้อมูลเครือข่าย Wi-Fi
 firmware_update-status-DONE = อัปเดตสำเร็จ!
 firmware_update-status-ERROR_DEVICE_NOT_FOUND = ไม่พบอุปกรณ์
 firmware_update-status-ERROR_TIMEOUT = กระบวนการอัปเดตหมดเวลา
 firmware_update-status-ERROR_DOWNLOAD_FAILED = ไม่สามารถดาวน์โหลดเฟิร์มแวร์
+firmware_update-status-ERROR_AUTHENTICATION_FAILED = ไม่สามารถยืนยันตัวตนกับ MCU ได้
 firmware_update-status-ERROR_UPLOAD_FAILED = ไม่สามารถอัปโหลดเฟิร์มแวร์
 firmware_update-status-ERROR_PROVISIONING_FAILED = ไม่สามารถตั้งค่าข้อมูลเครือข่าย Wi-Fi
 firmware_update-status-ERROR_UNSUPPORTED_METHOD = ยังไม่รองรับวิธีการอัปเดตนี้
 firmware_update-status-ERROR_UNKNOWN = เกิดข้อผิดพลาดที่ไม่รู้จัก
 
 ## Dedicated Firmware Update Page
-
 firmware_update-title = อัปเดตเฟิร์มแวร์
 firmware_update-devices = อุปกรณ์ที่พร้อมใช้งาน
 firmware_update-devices-description = โปรดเลือกแทร็กเกอร์ที่คุณต้องการอัปเดตเป็นเฟิร์มแวร์ SlimeVR เวอร์ชันล่าสุด
@@ -904,18 +1644,16 @@ firmware_update-update = อัปเดตแทร็กเกอร์ที�
 firmware_update-exit = ออก
 
 ## Tray Menu
-
 tray_menu-show = แสดง
 tray_menu-hide = ซ่อน
 tray_menu-quit = ออก
 
 ## First exit modal
-
 tray_or_exit_modal-title = คุณต้องการให้ปุ่มปิดทำอะไร?
+
 # Multiline text
-tray_or_exit_modal-description =
-    เลือกที่จะออกจากโปรแกรม หรือย่อไปที่ถาดระบบเมื่อคลิกปุ่มปิด
-    
+tray_or_exit_modal-description = เลือกที่จะออกจากโปรแกรม หรือย่อไปที่ถาดระบบเมื่อคลิกปุ่มปิด
+
     คุณสามารถเปลี่ยนการตั้งค่านี้ได้ภายหลังในส่วนการตั้งค่าอินเทอร์เฟซ
 tray_or_exit_modal-radio-exit = ออกเมื่อปิด
 tray_or_exit_modal-radio-tray = ย่อไปที่ถาดระบบ
@@ -957,46 +1695,584 @@ vrc_config-avatar_measurement_type-HEIGHT = ความสูง:
 vrc_config-avatar_measurement_type-ARM_SPAN = ช่วงแขน
 
 ## Error collection consent modal
-
 error_collection_modal-title = อนุญาตให้เราเก็บข้อมูลข้อผิดพลาดหรือไม่?
+error_collection_modal-subtitle = การส่งรายงานข้อผิดพลาดช่วยให้เราค้นหาและแก้ไขบั๊กได้เร็วขึ้น
+error_collection_modal-change_later = คุณสามารถเปลี่ยนการตั้งค่านี้ได้ภายหลังในส่วนพฤติกรรมของหน้าการตั้งค่า
 error_collection_modal-confirm = ฉันตกลง
 error_collection_modal-cancel = ฉันไม่ต้องการ
 
 ## Crash screen
-
+crash_screen-title = เกิดข้อผิดพลาดบางอย่าง
+crash_screen-description = อินเทอร์เฟซเกิดข้อผิดพลาด การโหลดซ้ำมักจะช่วยแก้ไขได้ หากคุณรายงานปัญหานี้ โปรดแนบรหัสข้อผิดพลาดด้านล่าง
+crash_screen-event_id = รหัสข้อผิดพลาด: { $id }
+crash_screen-copy = คัดลอกรหัสข้อผิดพลาด
+crash_screen-reload = โหลดซ้ำ
 
 ## Tracking checklist section
-
 tracking_checklist = รายการเตรียมพร้อมแทร็กเกอร์
 tracking_checklist-settings = การตั้งค่ารายการเตรียมพร้อมแทร็กเกอร์
 tracking_checklist-settings-close = ปิด
+
+# Accessible name and tooltip for the icon-only button that collapses/expands the checklist panel
+tracking_checklist-collapse = ย่อรายการเตรียมพร้อม
+tracking_checklist-expand = ขยายรายการเตรียมพร้อม
 tracking_checklist-status-incomplete = คุณยังไม่พร้อมที่จะใช้ { -app-name }!
 tracking_checklist-status-partial = คุณมี { $count } คำเตือน!
 tracking_checklist-status-complete = คุณพร้อมที่จะใช้ { -app-name } แล้ว!
+tracking_checklist-MOUNTING_METHOD = เลือกวิธีการปรับเทียบการติดตั้ง
+tracking_checklist-MOUNTING_METHOD-desc = เลือกวิธีปรับเทียบแทร็กเกอร์ให้ตรงกับลักษณะการติดตั้งบนร่างกายของคุณ
+tracking_checklist-MOUNTING_METHOD-settings_desc = แสดงเมื่อคุณยังไม่ได้เลือกวิธีการปรับเทียบการติดตั้ง
 tracking_checklist-MOUNTING_CALIBRATION = ทำการตั้งศูนย์การติดตั้ง
+tracking_checklist-MOUNTING_CALIBRATION-settings_desc = แสดงเมื่อแทร็กเกอร์ของคุณจำเป็นต้องปรับเทียบการติดตั้ง
 tracking_checklist-FEET_MOUNTING_CALIBRATION = ตั้งศูนย์การติดตั้งแทร็กเกอร์เท้า
+tracking_checklist-FEET_MOUNTING_CALIBRATION-settings_desc = แสดงเมื่อแทร็กเกอร์เท้าของคุณจำเป็นต้องปรับเทียบการติดตั้ง
 tracking_checklist-FULL_RESET = ทำการรีเซ็ตทั้งหมด
 tracking_checklist-FULL_RESET-desc = แทร็กเกอร์บางส่วนจำเป็นต้องทำการรีเซ็ต
+tracking_checklist-FULL_RESET-settings_desc = แสดงเมื่อแทร็กเกอร์บางตัวจำเป็นต้องรีเซ็ตแบบเต็มรูปแบบ
+tracking_checklist-STEAMVR_DISCONNECTED = เชื่อมต่อกับ SteamVR
+tracking_checklist-STEAMVR_DISCONNECTED-desc = SteamVR ไม่ได้ทำงานอยู่ หรือคุณยังไม่ได้เชื่อมต่อชุดหูฟัง VR กับ SteamVR
+tracking_checklist-STEAMVR_DISCONNECTED-settings_desc = แสดงเมื่อ SteamVR ไม่ได้ทำงานอยู่ หรือไม่ได้โหลดไดรเวอร์ SlimeVR
+tracking_checklist-STEAMVR_DISCONNECTED-driver_blocked-desc = ไดรเวอร์ถูกบล็อกโดย SteamVR เนื่องจาก SteamVR ขัดข้องก่อนหน้านี้
+tracking_checklist-STEAMVR_DISCONNECTED-driver_disabled-desc = ไดรเวอร์ถูกปิดใช้งานในการตั้งค่า SteamVR
+tracking_checklist-STEAMVR_DISCONNECTED-driver_not_installed-desc = ยังไม่ได้ติดตั้งไดรเวอร์
 tracking_checklist-STEAMVR_DISCONNECTED-open = เปิด SteamVR
+tracking_checklist-STEAMVR_DISCONNECTED-enable = เปิดใช้งานไดรเวอร์
+tracking_checklist-STEAMVR_HANDS_ENABLED = เปิดใช้งานแทร็กเกอร์มือแล้ว
+tracking_checklist-STEAMVR_HANDS_ENABLED-desc = คุณได้เปิดใช้งานแทร็กเกอร์มือเสมือนของ SteamVR ซึ่งจะทำให้การกดปุ่มไม่ทำงานใน SteamVR และในเกม
+tracking_checklist-STEAMVR_HANDS_ENABLED-settings_desc = แสดงเมื่อมีการส่งข้อมูลมือไปยัง SteamVR/Monado ในลักษณะที่มาแทนที่อินพุตจากคอนโทรลเลอร์จริงของคุณ
+tracking_checklist-STEAMVR_HANDS_ENABLED-go = ปิดใช้งาน
+tracking_checklist-STANDABLE_INSTALLED = ติดตั้ง Standable ไว้แล้ว
+tracking_checklist-STANDABLE_INSTALLED-desc = Standable มักทำให้เกิดปัญหาการติดตามเมื่อใช้งานร่วมกับ { -app-name } ควรถอนการติดตั้ง Standable ออกจาก Steam ให้หมดจดเพื่อป้องกันปัญหา
+    คุณต้องปิด SteamVR ก่อนถอนการติดตั้ง Standable ใน Steam
+tracking_checklist-STANDABLE_INSTALLED-settings_desc = แสดงเมื่อตรวจพบการติดตั้ง Standable เนื่องจากมักทำให้เกิดปัญหาการติดตามร่วมกับ { -app-name }
 tracking_checklist-TRACKERS_REST_CALIBRATION = ตั้งศูนย์แทร็กเกอร์ของคุณ
 tracking_checklist-TRACKERS_REST_CALIBRATION-desc = คุณยังไม่ได้ทำการตั้งศูนย์แทร็กเกอร์ โปรดวางแทร็กเกอร์ของคุณ (ที่ไฮไลต์ด้วยสีเหลือง) ไว้บนพื้นที่ราบเวลาสองสามวินาที
+tracking_checklist-TRACKERS_REST_CALIBRATION-settings_desc = แสดงเมื่อแทร็กเกอร์ของคุณยังต้องวางนิ่งบนพื้นผิวที่มั่นคงเพื่อปรับเทียบ
 tracking_checklist-TRACKER_ERROR = แทร็กเกอร์ที่มีปัญหา
 tracking_checklist-TRACKER_ERROR-desc = แทร็กเกอร์บางตัวของคุณมีปัญหา โปรดทำการรีสตาร์ทแทร็กเกอร์ที่ไฮไลต์ด้วยสีเหลือง
+tracking_checklist-TRACKER_ERROR-settings_desc = แสดงเมื่อแทร็กเกอร์รายงานข้อผิดพลาดและจำเป็นต้องรีสตาร์ท
 tracking_checklist-VRCHAT_SETTINGS = การตั้งค่าใน VRChat
 tracking_checklist-VRCHAT_SETTINGS-desc = คุณมีการตั้งค่าใน VRChat ที่ไม่ถูกต้อง! ซึ่งอาจส่งผลเสียต่อการจับตำแหน่งของแทร็กเกอร์คุณ
+tracking_checklist-VRCHAT_SETTINGS-settings_desc = แสดงเมื่อการตั้งค่า VRChat ของคุณอาจส่งผลเสียต่อการติดตาม
 tracking_checklist-VRCHAT_SETTINGS-open = ไปยังคำเตือนการตั้งค่า VRChat
+tracking_checklist-UNASSIGNED_HMD = ยังไม่ได้กำหนดชุดหูฟัง VR เป็นตำแหน่งศีรษะ
+tracking_checklist-UNASSIGNED_HMD-desc = ควรกำหนดชุดหูฟัง VR เป็นแทร็กเกอร์ศีรษะ
+tracking_checklist-UNASSIGNED_HMD-settings_desc = แสดงเมื่อชุดหูฟัง VR ของคุณยังไม่ได้กำหนดให้กับตำแหน่งศีรษะ
 tracking_checklist-NETWORK_PROFILE_PUBLIC = แก้ไขโปรไฟล์เครือข่าย
+tracking_checklist-NETWORK_PROFILE_PUBLIC-desc =
+    { $count ->
+    [1] โปรไฟล์เครือข่ายของคุณตั้งค่าเป็นสาธารณะอยู่ในขณะนี้ ({ $adapters })
+    ไม่แนะนำให้ใช้ค่านี้เพื่อให้ { -app-name } ทำงานได้อย่างถูกต้อง
+    <PublicFixLink>ดูวิธีแก้ไขได้ที่นี่</PublicFixLink>
+    *[other] อะแดปเตอร์เครือข่ายบางตัวของคุณถูกตั้งค่าเป็นสาธารณะ:
+    { $adapters }
+    ไม่แนะนำให้ใช้ค่านี้เพื่อให้ { -app-name } ทำงานได้อย่างถูกต้อง
+    <PublicFixLink>ดูวิธีแก้ไขได้ที่นี่</PublicFixLink>
+    }
 tracking_checklist-NETWORK_PROFILE_PUBLIC-open = เปิด Control Panel
+tracking_checklist-NETWORK_PROFILE_PUBLIC-settings_desc = แสดงเมื่ออะแดปเตอร์เครือข่ายถูกตั้งค่าเป็นสาธารณะ ซึ่งอาจทำให้แทร็กเกอร์ไม่สามารถเชื่อมต่อได้
 tracking_checklist-STAY_ALIGNED_CONFIGURED = ตั้งค่า Stay Aligned
 tracking_checklist-STAY_ALIGNED_CONFIGURED-desc = บันทึกท่าท่างใน Stay Aligned เพื่อลดการดริฟท์
+tracking_checklist-STAY_ALIGNED_CONFIGURED-settings_desc = แสดงเมื่อยังไม่ได้เปิดใช้งาน Stay Aligned
+tracking_checklist-STAY_ALIGNED_CONFIGURED-open = เปิดการตั้งค่า Stay Aligned
+tracking_checklist-VRCHAT_OSC_TRACKING_DISABLED = เปิดใช้งานข้อมูลการติดตาม VRChat OSC
+tracking_checklist-VRCHAT_OSC_TRACKING_DISABLED-desc = เชื่อมต่อ VRChat แล้ว แต่ไม่ได้ส่งข้อมูลการติดตามศีรษะและมือกลับมา โปรดเปิดสวิตช์ข้อมูลการติดตาม OSC ในการตั้งค่าของ VRChat <OscTrackingLink>ดูวิธีเปิดใช้งาน</OscTrackingLink>
+tracking_checklist-VRCHAT_OSC_TRACKING_DISABLED-settings_desc = แสดงเมื่อเชื่อมต่อ VRChat แล้ว แต่ไม่ได้ส่งข้อมูลการติดตามศีรษะและมือกลับมา
+tracking_checklist-VRCHAT_OSC_TRACKING_DISABLED-open = ไปที่การตั้งค่า VRChat OSC
 tracking_checklist-ignore = ละเว้น
-preview-mocap_mode_soon = โหมด Mocap (เร็ว ๆ นี้™)
+preview-recenter_mocap = จัดกึ่งกลางโหมด Mocap ใหม่
 preview-disable_render = ปิดการแสดงตัวอย่าง
 preview-disabled_render = การแสดงตัวอย่างถูกปิด
+preview-render_mode = เปลี่ยนโหมดการเรนเดอร์
+preview-reset_camera = รีเซ็ตมุมกล้อง
 toolbar-mounting_calibration = ตั้งศูนย์การติดตั้ง
+toolbar-mounting_calibration-pick_method = เลือกวิธีปรับเทียบการติดตั้ง
 toolbar-mounting_calibration-default = ร่างกาย
 toolbar-mounting_calibration-feet = เท้า
+toolbar-mounting_calibration-toes = ปลายเท้า
 toolbar-mounting_calibration-fingers = นิ้ว
 toolbar-drift_reset = แก้ไขการดริฟท์
 toolbar-assigned_trackers = แทร็กเกอร์ถูกกำหนดแล้ว { $count } ตัว
 toolbar-unassigned_trackers = แทร็กเกอร์ยังไม่ถูกกำหนด { $count } ตัว
+
+## Native app
+titlebar-restore = คืนค่าหน้าต่าง
+navbar-checklist = รายการตรวจสอบ
+navbar-more = เพิ่มเติม
+navbar-vr_mode = โหมด VR
+sidebar-skeleton = โครงกระดูก 3 มิติ
+sidebar-skeleton-unavailable = ไม่สามารถแสดงตัวอย่างโครงกระดูกได้
+bvh-save_path = เส้นทางไฟล์ BVH
+home-connection_group-hid = แทร็กเกอร์ HID
+home-connection_group-dongle = ดองเกิล #{ $id }
+home-no_assigned_trackers-title = ไม่มีแทร็กเกอร์ที่กำหนดไว้
+home-no_assigned_trackers-description = กำหนดตำแหน่งแทร็กเกอร์ของคุณเพื่อแสดงในรายการนี้
+tracker-table-column-signal = ปิง / ความแรงสัญญาณ
+tracker-connection-rssi_series = { $tracker } · RSSI
+tracker-connection-loss_series = { $tracker } · { tracker-infos-packet_loss }
+tracker-connection-metrics_empty = ไม่มีข้อมูลเทเลเมทรีวิทยุล่าสุด
+tracker-stay_aligned-locked = ล็อก Stay Aligned แล้ว
+tracking_checklist-FIRMWARE_UPDATE = อัปเดตเฟิร์มแวร์แทร็กเกอร์
+
+## Native settings
+settings-section-select = หมวดหมู่การตั้งค่า
+settings-host-feature_unavailable = { $feature } ไม่พร้อมใช้งานบนโฮสต์นี้
+settings-host-service_unavailable = โฮสต์นี้ไม่ได้ให้บริการการตั้งค่า
+settings-profiles-active = โปรไฟล์ที่ใช้งานอยู่
+settings-profiles-active_badge = ใช้งานอยู่
+settings-profiles-no_active = ไม่มีโปรไฟล์ที่ใช้งานอยู่
+settings-interface-behavior-start_on_boot = เริ่มทำงานเมื่อลงชื่อเข้าใช้
+settings-interface-behavior-performance = ประสิทธิภาพ
+settings-interface-behavior-fast_mode = โหมดเร็ว
+settings-interface-behavior-fast_mode-description = รีเฟรชอินเทอร์เฟซแบบเรียลไทม์ให้บ่อยขึ้น
+settings-home-trackers = แสดงแทร็กเกอร์
+settings-home-trackers-assigned = แทร็กเกอร์ที่กำหนดไว้
+settings-home-trackers-all = แทร็กเกอร์ทั้งหมด
+settings-keybinds-delay_ms = ความหน่วง (มิลลิวินาที)
+settings-keybinds-edit = แก้ไข
+settings-keybinds-empty = ไม่มีการลงทะเบียนคำสั่งคีย์ลัด
+settings-keybinds-record = บันทึกคีย์ลัด
+settings-keybinds-unbound = ไม่ได้กำหนด
+settings-tracking-filtering-description = สร้างสมดุลระหว่างการลดการสั่นไหวและความหน่วงในการติดตาม
+settings-tracking-position_constraints = ตำแหน่งและข้อจำกัด
+settings-trackers-calibration_group = แมกนีโตมิเตอร์และการปรับเทียบ
+settings-trackers-calibration_mode = โหมดการปรับเทียบ
+settings-trackers-drift_compensation = การชดเชยการดริฟต์
+settings-value-seconds = { $label } (วินาที)
+settings-resets-delays = หน่วงเวลารีเซ็ต
+settings-resets-delays-description = เวลาสำหรับจัดท่าทางให้พร้อมก่อนการรีเซ็ตแต่ละครั้ง
+settings-resets-tap = แตะเพื่อรีเซ็ต
+settings-resets-tap-description = เปิดใช้ท่าทางรีเซ็ตบนแทร็กเกอร์ที่รองรับ
+settings-routing-cell-fixed = คงที่
+settings-routing-cell-na = ไม่ระบุ
+settings-routing-output-driver_short = ไดรเวอร์
+settings-routing-output-vrc_short = VRC
+settings-osc-vrchat-send_head = ส่งข้อมูลศีรษะ
+settings-osc-vrchat-send_toes = ส่งข้อมูลปลายเท้า
+settings-osc-vrchat-use_oscquery = ค้นหาด้วย OSCQuery
+settings-osc-vmc-avatar-pick = เลือกอวาตาร์ (.vrm หรือ .glb)…
+settings-osc-vmc-avatar-clear = ล้างอวาตาร์
+settings-osc-vmc-avatar-none = ยังไม่ได้โหลดอวาตาร์ VRM
+vrc_config-badge-matches = ตรงกัน
+vrc_config-badge-muted = ละเว้นแล้ว
+vrc_config-badge-review = ตรวจสอบ
+vrc_config-empty = ไม่มีการตั้งค่าที่ต้องตรวจสอบ
+settings-serial-auto = อัตโนมัติ
+settings-serial-baud = { $baud } baud
+settings-serial-connect_tracker = เชื่อมต่อแทร็กเกอร์ผ่าน USB แล้วเลือกพอร์ตซีเรียล
+settings-serial-connection_failed = การเชื่อมต่อซีเรียลล้มเหลว
+settings-serial-device_disconnected = แทร็กเกอร์ที่เลือกตัดการเชื่อมต่อแล้ว
+settings-serial-device_info = ข้อมูลอุปกรณ์
+settings-serial-factory_reset-confirm = รีเซ็ต { $tracker } เป็นค่าเริ่มต้นจากโรงงานหรือไม่?
+settings-serial-factory_reset-loss = ข้อมูล Wi-Fi และค่าการปรับเทียบของแทร็กเกอร์จะถูกลบออก
+settings-serial-unavailable = โฮสต์นี้ไม่มีคอนโซลซีเรียลให้บริการ
+settings-serial-waiting_output = กำลังรอข้อมูลส่งออกจากซีเรียล
+settings-logs-level-all = ทุกระดับ
+settings-logs-level-trace = Trace
+settings-logs-matches_empty = ไม่มีรายการบันทึกที่ตรงกับระดับที่เลือก
+settings-logs-unavailable = การสตรีมบันทึกไม่พร้อมใช้งานบนโฮสต์นี้
+settings-config-title = การกำหนดค่า
+settings-config-description = ดูการกำหนดค่าปัจจุบันหรือเปิดโฟลเดอร์ที่เก็บไฟล์การกำหนดค่า
+settings-config-inspect = ดู JSON ดิบ
+settings-config-refresh = รีเฟรช JSON ดิบ
+settings-config-hide = ซ่อน JSON
+
+## Desktop tray, close guard, and Wave 8 UI
+tray-show = แสดง { -app-name }
+tray-quit = ออกจาก { -app-name }
+tray-tooltip = เซิร์ฟเวอร์ { -app-name }
+exit_warning-title = ยังมีแทร็กเกอร์ที่เชื่อมต่ออยู่
+exit_warning-description = ขณะนี้มีแทร็กเกอร์เชื่อมต่ออยู่ { $count } ตัว การปิด { -app-name } จะหยุดการติดตาม
+exit_warning-confirm = ยืนยันที่จะออก
+exit_warning-minimize = ย่อไปยังถาดระบบ
+exit_warning-cancel = ยกเลิก
+settings-stay_aligned-unavailable = ไม่พร้อมใช้งาน
+settings-stay_aligned-use_pose = ใช้ท่าทางนี้
+settings-stay_aligned-reset_pose = รีเซ็ตท่าทาง
+settings-stay_aligned-hide_poses = ซ่อนตัวเลือกท่าทางพัก
+settings-stay_aligned-loading = กำลังโหลดการตั้งค่า Stay Aligned…
+settings-stay_aligned-settings_unavailable = การตั้งค่า Stay Aligned ไม่พร้อมใช้งาน
+settings-stay_aligned-save_error = ไม่สามารถบันทึกการตั้งค่า Stay Aligned ได้
+settings-stay_aligned-debug-report = รายงานการวินิจฉัย
+settings-stay_aligned-debug-copied = คัดลอกแล้ว
+settings-stay_aligned-debug-copy_requested = ส่งคำขอคัดลอกแล้ว
+settings-stay_aligned-debug-copy_failed = ไม่สามารถคัดลอกได้ โปรดเลือกข้อความรายงานเพื่อคัดลอกด้วยตนเอง
+settings-stay_aligned-debug-no_corrections = ยังไม่มีรายงานการปรับแก้ของแทร็กเกอร์
+settings-stay_aligned-recorder-get_into_position = เตรียมตัวในท่าทาง
+settings-stay_aligned-recorder-cancelled = ยกเลิกการบันทึกท่าทางแล้ว
+settings-stay_aligned-recorder-unavailable = การบันทึกท่าทางไม่พร้อมใช้งาน
+settings-stay_aligned-recorder-already_running = กำลังบันทึกท่าทางอยู่แล้ว
+settings-stay_aligned-recorder-start_error = ไม่สามารถเริ่มการบันทึกท่าทางได้
+settings-stay_aligned-recorder-cancel_error = ไม่สามารถยกเลิกการบันทึกท่าทางได้
+tracking_checklist-checking = กำลังตรวจสอบการตั้งค่าการติดตาม…
+tracking_checklist-status-checking = กำลังตรวจสอบ
+tracking_checklist-status-clear = ไม่ต้องดำเนินการ
+tracking_checklist-status-required = จำเป็น
+tracking_checklist-status-blocked = ถูกบล็อกโดยขั้นตอนก่อนหน้า
+tracking_checklist-status-warning = แนะนำ
+tracking_checklist-muted_session = ปิดการแจ้งเตือนสำหรับเซสชันนี้แล้ว
+tracking_checklist-muted_permanent = ปิดการแจ้งเตือนถาวรแล้ว
+tracking_checklist-mute_session = ปิดการแจ้งเตือนสำหรับเซสชันนี้
+tracking_checklist-mute_permanent = ปิดการแจ้งเตือนถาวร
+tracking_checklist-muted_steps = ขั้นตอนที่ปิดการแจ้งเตือน ({ $count })
+tracking_checklist-muted_empty = ไม่มีขั้นตอนที่ปิดการแจ้งเตือน
+tracking_checklist-permanent_unavailable = ไม่สามารถปิดการแจ้งเตือนถาวรได้ การปิดการแจ้งเตือนสำหรับเซสชันจะมีผลจนกว่าจะจบเซสชัน
+tracking_checklist-error-open_network = ไม่สามารถเปิดการตั้งค่าเครือข่ายได้
+tracking_checklist-error-run_action = ไม่สามารถดำเนินการนี้ได้
+tracking_checklist-error-save_mute = ไม่สามารถบันทึกการปิดการแจ้งเตือนรายการตรวจสอบนี้ได้
+vr_mode-unavailable_count = ไม่พร้อมใช้งาน: { $count }
+vr_mode-status_summary = สรุปสถานะตัวติดตาม
+onboarding-assign_trackers-update_error = ไม่สามารถอัปเดตการกำหนดตัวติดตามได้
+onboarding-assign_trackers-stale = ตัวติดตามหรือโปรไฟล์ที่ใช้งานอยู่มีการเปลี่ยนแปลง โปรดเลือกตัวติดตามอีกครั้ง
+onboarding-assign_trackers-replace_title = แทนที่ตัวติดตามที่กำหนดให้กับ { $part } หรือไม่?
+onboarding-assign_trackers-replace_desc = { $tracker } จะถูกยกเลิกการกำหนด
+onboarding-assign_trackers-replace_confirm = แทนที่ตัวติดตาม
+onboarding-assign_trackers-changed = ตัวติดตามที่กำหนดไว้มีการเปลี่ยนแปลง โปรดเลือกส่วนของร่างกายอีกครั้ง
+onboarding-assign_trackers-reset_desc = ตัวติดตามที่กำหนดไว้ทั้งหมดจะถูกยกเลิกการกำหนด
+onboarding-save_error = ไม่สามารถบันทึกการตั้งค่าได้ โปรดลองอีกครั้ง
+onboarding-confirm_error = ไม่สามารถเปิดหน้าต่างยืนยันการตั้งค่าได้
+onboarding-wifi-unavailable = ไม่สามารถตั้งค่า Wi-Fi ผ่าน USB ในเซสชันนี้ได้
+onboarding-wifi-generic_error = ไม่สามารถกำหนดค่าตัวติดตามผ่าน USB ได้
+onboarding-wifi-password_min = ป้อนรหัสผ่านอย่างน้อย 8 ไบต์ หรือเว้นว่างไว้สำหรับเครือข่ายแบบเปิด
+calibration-unit-metric = เมตริก (ซม.)
+calibration-unit-imperial = อิมพีเรียล (ฟุต, นิ้ว)
+calibration-height-measure_vr = วัดใน VR
+calibration-height-measure_instructions = ชี้คอนโทรลเลอร์ข้างหนึ่งลงและแตะปลายที่พื้น จากนั้นยืนตัวตรง มองตรงไปข้างหน้า และอยู่นิ่งๆ
+calibration-height-measured = วัดและปรับใช้ความสูงแล้ว
+calibration-height-no_progress = ส่งคำขอปรับเทียบความสูงแล้ว แต่ยังไม่มีการรายงานความคืบหน้าแบบเรียลไทม์
+calibration-height-manual = ป้อนความสูงด้วยตนเอง
+calibration-height-feet = ฟุต
+calibration-height-inches = นิ้ว
+calibration-height-cm = เซนติเมตร
+calibration-height-apply = ใช้ความสูง
+calibration-height-unavailable = ไม่สามารถใช้ความสูงที่ป้อนในเซสชันนี้ได้
+calibration-height-replace_title = แทนที่สัดส่วนร่างกายที่กำหนดเองหรือไม่?
+calibration-height-replace_desc = การปรับขนาดตามความสูงจะแทนที่ความยาวกระดูกที่คุณกำหนดเองด้วยสัดส่วนตามความสูง
+calibration-height-replace_confirm = แทนที่สัดส่วน
+calibration-height-apply_error = ไม่สามารถใช้ความสูงของคุณได้
+calibration-height-start_error = ไม่สามารถเริ่มการปรับเทียบความสูงได้
+calibration-height-cancel_error = ไม่สามารถยกเลิกการปรับเทียบความสูงได้
+calibration-proportions-grouped = แบบกลุ่ม / อัตราส่วน
+calibration-proportions-precise = ความยาวแบบละเอียด
+calibration-proportions-apply = นำไปใช้
+calibration-proportions-adjust_ratios = ปรับอัตราส่วน: { $group }
+calibration-proportions-ratios_desc = การเปลี่ยนอัตราส่วนจะกระจายความยาวส่วนอื่นในกลุ่มนี้ใหม่โดยไม่เปลี่ยนความยาวรวมของกลุ่ม
+calibration-proportions-reset_title = รีเซ็ตสัดส่วนร่างกายหรือไม่?
+calibration-proportions-reset_desc = ความยาวกระดูกที่คุณกำหนดเองจะถูกแทนที่ด้วยค่าเริ่มต้นสำหรับความสูงที่คุณตั้งค่าไว้
+calibration-proportions-reset_button = รีเซ็ตเป็นค่าเริ่มต้น…
+calibration-proportions-import = นำเข้า JSON…
+calibration-proportions-export = ส่งออก JSON…
+calibration-proportions-empty = ยังไม่มีรายงานการวัดสัดส่วนร่างกายสำหรับโปรไฟล์ที่ใช้งานอยู่
+calibration-proportions-grouped_hint = ปรับความยาวโดยรวมของกลุ่มหรือวิธีแบ่งสัดส่วนย่อยภายในกลุ่ม
+calibration-proportions-precise_hint = ป้อนค่าการวัดแต่ละส่วนเป็นหน่วยเซนติเมตร
+calibration-proportions-editing_unavailable = ไม่สามารถแก้ไขค่าการวัดในเซสชันนี้ได้
+calibration-proportions-save_error = ไม่สามารถบันทึกค่าการวัดนี้ได้
+calibration-proportions-reset_error = ไม่สามารถรีเซ็ตสัดส่วนร่างกายได้
+calibration-proportions-import_error = ไม่สามารถนำเข้า body-proportions.json ได้
+calibration-proportions-export_error = ไม่สามารถส่งออก body-proportions.json ได้
+calibration-autobone-unavailable_desc = เลเยอร์ความเข้ากันได้ของการเขียนเซิร์ฟเวอร์ใหม่ระยะที่ 1 สามารถรายงานความพร้อมใช้งานของ AutoBone ได้ แต่ยังไม่สามารถรัน AutoBone ได้ การบันทึกท่าทางและการปรับแต่งแบบหลายรอบเต็มรูปแบบมีแผนจะเพิ่มในระยะที่ 2
+calibration-autobone-alternative = ปรับขนาดโครงกระดูกโดยใช้ความสูงของคุณ หรือปรับค่าการวัดแต่ละส่วนด้วยตนเอง
+calibration-autobone-scaled = สัดส่วนที่ปรับขนาดแล้ว
+calibration-autobone-readiness-title = ความพร้อมของแทร็กเกอร์
+calibration-autobone-readiness-ready = แทร็กเกอร์ที่จำเป็นทั้งหมดกำลังส่งข้อมูลและพร้อมสำหรับการบันทึกแล้ว
+calibration-autobone-readiness-not_ready = AutoBone ต้องใช้เฮดเซ็ต VR หรือแทร็กเกอร์ส่วนหัวที่ใช้งานอยู่ (ไดรเวอร์ / OSC) แทร็กเกอร์ลำตัว และแทร็กเกอร์ต้นขาและหน้าแข้งทั้งสองข้าง (ไม่รองรับโครงกระดูกจาก VMC)
+calibration-autobone-readiness-head_pos = ตำแหน่งศีรษะ
+calibration-autobone-readiness-head_rot = การหมุนศีรษะ
+calibration-autobone-readiness-torso = แทร็กเกอร์ลำตัว
+calibration-autobone-readiness-legs = ต้นขาและหน้าแข้ง
+calibration-autobone-readiness-paused = กรุณาเปิดการติดตามต่อก่อนเริ่ม AutoBone
+calibration-autobone-readiness-busy = กรุณารอให้การตั้งศูนย์ความสูงหรือการตั้งศูนย์การติดตั้งเสร็จสิ้นก่อน
+calibration-autobone-preserve_height-label = คงค่าความสูงขณะยืนปัจจุบันไว้
+calibration-autobone-preserve_height-desc = คงค่าความสูงที่ตั้งไว้ตามค่าเริ่มต้น ปิดตัวเลือกนี้เพื่อให้ AutoBone ประมาณค่าความสูงขณะยืนร่วมด้วยเมื่อการเคลื่อนไหวที่บันทึกมีข้อจำกัดเชิงเรขาคณิตเพียงพอ
+calibration-autobone-guide-title = ขั้นตอนการบันทึก (20 วินาที)
+calibration-autobone-guide-step_1 = 1. ยืนนิ่งและมองตรงไปข้างหน้าในช่วง 2 วินาทีแรก
+calibration-autobone-guide-step_2 = 2. ย่อตัวสควอทอย่างนุ่มนวล ก้มตัว ถ่ายน้ำหนักซ้ายขวา และเอนตัวไปข้างหน้า/ข้างหลัง โดยให้เท้าอย่างน้อยหนึ่งข้างวางราบกับพื้นตลอดเวลา
+calibration-autobone-guide-step_3 = 3. กลับสู่ท่ายืนปกติเริ่มต้นและยืนนิ่งในช่วง 1.5 วินาทีสุดท้าย (หรือคลิก "เสร็จสิ้นก่อนกำหนด" เมื่อพร้อม)
+calibration-autobone-start = เริ่มบันทึก
+calibration-autobone-recording-title = กำลังบันทึกการเคลื่อนไหว
+calibration-autobone-recording-phase-startNeutral = กรุณายืนนิ่งในท่าปกติ…
+calibration-autobone-recording-phase-moving = ย่อตัว ถ่ายน้ำหนัก และก้มตัวสลับกันอย่างนุ่มนวล
+calibration-autobone-recording-phase-endNeutral = กลับสู่ท่ายืนปกติและยืนนิ่ง…
+calibration-autobone-recording-timer = { $elapsed } / { $total } วินาที
+calibration-autobone-recording-frames = ซิงค์แล้ว { $frames } เฟรม
+calibration-autobone-recording-coverage = ระยะ ΔY ศีรษะ { $hmdCm } ซม. · งอเข่า { $kneeDeg }°
+calibration-autobone-recording-finish_early = เสร็จสิ้นก่อนกำหนด
+calibration-autobone-processing-title = กำลังปรับปรุงสัดส่วนร่างกาย
+calibration-autobone-processing-step = รอบที่ { $step } / { $total } · ค่า RMS ข้อเท้า { $rmsCm } ซม.
+calibration-autobone-review-title = ตรวจสอบค่าประมาณของ AutoBone
+calibration-autobone-review-subtitle = ตรวจสอบความยาวกระดูกที่ประมาณได้และความสอดคล้องของการเคลื่อนไหวก่อนนำไปใช้กับโปรไฟล์ของคุณ
+calibration-autobone-metric-fk_slide-label = การไถลของเท้าแบบ FK ล้วน (การบันทึกนี้)
+calibration-autobone-metric-fk_slide-value = { $beforeCm } ซม. → { $afterCm } ซม.
+calibration-autobone-metric-ankle_shift-label = การเลื่อนของข้อเท้าโดยประมาณ (โมเดลความสูงข้อเท้าคงที่)
+calibration-autobone-metric-ankle_shift-value = { $beforeCm } ซม. → { $afterCm } ซม. (p90 { $p90Cm } ซม.)
+calibration-autobone-metric-samples-label = ความครอบคลุมของการบันทึก
+calibration-autobone-metric-samples-value = { $usable } / { $total } เฟรม · { $bands } ช่วงกระดูกสันหลัง
+calibration-autobone-height-updated = ความสูงขณะยืนโดยประมาณ: { $heightCm } ซม. (จะบันทึกเมื่อกดนำไปใช้)
+calibration-autobone-height-fallback = คงค่าความสูงขณะยืนไว้ตามเดิม เนื่องจากการบันทึกนี้ยังจำกัดความสูงระดับสายตาได้ไม่ชัดเจนพอ
+calibration-autobone-support-dataDriven = อิงจากข้อมูล
+calibration-autobone-support-bandCoupled = เชื่อมโยงตามช่วง
+calibration-autobone-support-priorGuided = อิงค่าตั้งต้น
+calibration-autobone-support-clamped = จำกัดขอบเขต
+calibration-autobone-estimate-delta = { $prevCm } ซม. → { $nextCm } ซม. ({ $deltaCm } ซม.)
+calibration-autobone-apply = ใช้สัดส่วนนี้
+calibration-autobone-redo = บันทึกใหม่
+calibration-autobone-discard = ละทิ้ง
+calibration-autobone-applied = นำสัดส่วน AutoBone ไปใช้กับโปรไฟล์ของคุณแล้ว
+calibration-autobone-retry = ลองอีกครั้ง
+calibration-autobone-dismiss = ปิด
+calibration-autobone-action_error = ไม่สามารถดำเนินการ AutoBone ดังกล่าวได้
+calibration-autobone-failure-title = AutoBone ไม่สามารถดำเนินการได้สำเร็จ
+calibration-autobone-failure-WorkerUnavailable = เวิร์กเกอร์เบื้องหลังของ AutoBone ไม่พร้อมใช้งาน
+calibration-autobone-failure-MissingTrackers = แทร็กเกอร์ส่วนหัว ลำตัว หรือขาที่จำเป็นหยุดส่งข้อมูลระหว่างการบันทึก
+calibration-autobone-failure-InterruptedByReset = การบันทึกถูกขัดจังหวะเนื่องจากการรีเซ็ตโครงกระดูก
+calibration-autobone-failure-InterruptedByPause = การบันทึกถูกขัดจังหวะเนื่องจากการติดตามถูกหยุดชั่วคราว
+calibration-autobone-failure-InterruptedByConfigChange = AutoBone ถูกขัดจังหวะเนื่องจากการตั้งค่าโปรไฟล์หรือการกำหนดแทร็กเกอร์มีการเปลี่ยนแปลง
+calibration-autobone-failure-SourceChanged = แหล่งที่มาของแทร็กเกอร์อย่างน้อยหนึ่งตัวเปลี่ยนไปหรือเชื่อมต่อใหม่ระหว่างการบันทึก
+calibration-autobone-failure-HmdTrackingUnstable = การติดตามของเฮดเซ็ตกระโดดผิดปกติ โปรดตรวจสอบความเสถียรของการติดตามแล้วลองอีกครั้ง
+calibration-autobone-failure-InsufficientData = บันทึกเฟรมที่ซิงค์ได้ไม่เพียงพอ
+calibration-autobone-failure-InsufficientMovement = ตรวจไม่พบการย่อตัว การงอเข่า หรือการเคลื่อนไหวของลำตัวมากพอ
+calibration-autobone-failure-ContactInconsistent = การตรวจสอบความสอดคล้องของท่ายืนปกติเริ่มต้น/สิ้นสุด หรือความนิ่งของเท้าที่วางบนพื้นไม่ผ่าน
+calibration-autobone-failure-HighResidual = ค่าการไถลของเท้าที่หลงเหลือหลังการปรับปรุงยังคงสูงเกินไป
+calibration-autobone-failure-FkRegression = การปรับปรุงทำให้การไถลของเท้าแบบ FK ล้วนในการบันทึกนี้แย่ลง จึงถูกปฏิเสธ
+calibration-autobone-failure-InfeasibleBounds = ข้อมูลเชิงเรขาคณิตที่บันทึกขัดแย้งกับขีดจำกัดความยาวกระดูกตามหลักกายภาพ
+calibration-autobone-failure-NumericalFailure = พบความไม่เสถียรของค่าตัวเลขระหว่างการปรับปรุง
+calibration-autobone-failure-Cancelled = ยกเลิกการตั้งศูนย์ AutoBone แล้ว
+calibration-autobone-failure-WorkerFailed = เวิร์กเกอร์เบื้องหลังของ AutoBone ล้มเหลวโดยไม่คาดคิด
+calibration-mounting-blocker-full_reset = ยืนตัวตรง มองตรงไปข้างหน้า และทำการรีเซ็ตเต็มรูปแบบก่อนเริ่มการปรับเทียบการสวมใส่
+calibration-mounting-blocker-no_trackers = เชื่อมต่อและกำหนดตัวติดตามที่ใช้งานอยู่อย่างน้อยหนึ่งตัวก่อนปรับเทียบการสวมใส่
+calibration-mounting-blocker-positional_head = การปรับเทียบการสวมใส่แบบก้าวเดินต้องใช้ชุดหูฟัง VR หรือตัวติดตามศีรษะที่รองรับการติดตามตำแหน่ง
+calibration-mounting-auto_hint = เริ่มนับถอยหลังและค้างท่าไว้จนกว่าจะหมดเวลา
+calibration-mounting-step_hint = ยืนนิ่งและหันหน้าตรงไปข้างหน้าก่อนเริ่ม จากนั้นก้าวไปข้างหน้าตรงๆ หนึ่งก้าว หยุด และอยู่นิ่งๆ ขณะระบบคำนวณทิศทางของตัวติดตาม
+calibration-mounting-step_start = เริ่มการปรับเทียบแบบก้าวเดิน
+calibration-mounting-step_canceled = ยกเลิกการปรับเทียบแบบก้าวเดินแล้ว
+calibration-mounting-step_no_progress = ส่งคำขอการปรับเทียบแบบก้าวเดินแล้ว แต่ยังไม่มีการรายงานความคืบหน้าแบบเรียลไทม์
+calibration-mounting-manual-no_orientation = ไม่มีรายงานทิศทาง
+calibration-mounting-manual-hint = ใช้ปุ่มลูกศรเมื่อโฟกัสที่ทิศทาง หรือป้อนมุมที่กำหนดเอง
+calibration-mounting-manual-gamepad_hint = ใช้ปุ่มลูกศรหรือ D-pad เพื่อเลือกทิศทาง จากนั้นยืนยันเพื่อนำไปใช้
+calibration-mounting-manual-custom_yaw = มุมหันเห (Yaw) กำหนดเอง (องศา)
+calibration-mounting-manual-apply = ใช้ทิศทาง
+calibration-mounting-manual-unavailable = ไม่สามารถเปลี่ยนทิศทางการสวมใส่ในเซสชันนี้ได้
+calibration-mounting-manual-save_error = ไม่สามารถบันทึกทิศทางการสวมใส่ได้
+calibration-mounting-select_error = ไม่สามารถเลือกวิธีการปรับเทียบการสวมใส่ได้
+tracker-detail-unavailable = ตัวติดตามไม่พร้อมใช้งานแล้ว
+tracker-detail-hardware_radio = ฮาร์ดแวร์และสัญญาณวิทยุ
+tracker-detail-voltage = แรงดันไฟฟ้าแบตเตอรี่
+tracker-detail-charging = กำลังชาร์จ
+tracker-detail-rssi = ความแรงสัญญาณ (RSSI)
+tracker-detail-mcu = MCU
+tracker-detail-enable_mag_first = โปรดเปิดใช้งานมาตรวัดสนามแม่เหล็กในการตั้งค่าตัวติดตามก่อน
+tracker-detail-save_offset = บันทึกค่าชดเชย
+tracker-detail-forget_unavailable = ไม่สามารถลบอุปกรณ์ Wi-Fi ที่จำไว้ได้
+tracker-detail-extra_unavailable = ไม่สามารถใช้การควบคุมตัวติดตามเพิ่มเติมได้
+tracker-detail-info_error = ไม่สามารถโหลดข้อมูลตัวติดตามได้
+tracker-detail-telemetry_error = ไม่สามารถโหลดข้อมูลเทเลเมทรีของตัวติดตามได้
+dongle-detail-unavailable = ดองเกิลไม่พร้อมใช้งานแล้ว
+dongle-detail-save_name = บันทึกชื่อ
+dongle-detail-rename_unavailable = ไม่สามารถเปลี่ยนชื่อดองเกิลนี้ได้
+dongle-detail-info_error = ไม่สามารถโหลดข้อมูลดองเกิลได้
+dongle-detail-paired_unavailable = ไม่มีรายละเอียดของตัวติดตามที่จับคู่ไว้
+dongle-detail-telemetry_error = ไม่สามารถโหลดข้อมูลเทเลเมทรีของตัวรับสัญญาณได้
+dongle-detail-tracker_details = รายละเอียดตัวติดตาม
+firmware-update-title = อัปเดตเฟิร์มแวร์
+firmware-update-description = อัปเดตตัวติดตามที่รองรับผ่าน Wi-Fi หรือ USB โปรดเปิดเครื่องและเชื่อมต่อไว้จนกว่าการอัปเดตจะเสร็จสิ้น
+firmware-update-unavailable = โฮสต์นี้ไม่รองรับการอัปเดตเฟิร์มแวร์
+firmware-update-available = อัปเดตที่มีให้ใช้งาน
+firmware-update-checking = กำลังตรวจสอบเวอร์ชันที่เข้ากันได้สำหรับตัวติดตามที่เชื่อมต่ออยู่…
+firmware-update-none = ไม่มีอัปเดตที่เข้ากันได้สำหรับตัวติดตามที่เชื่อมต่ออยู่
+firmware-update-local_file = เลือกเฟิร์มแวร์ในเครื่อง (.bin)…
+firmware-update-local_selected = อิมเมจที่เลือก: { $name }
+firmware-update-unknown_version = ไม่ทราบเวอร์ชัน
+firmware-update-version_change = { $current } เป็น { $available }
+firmware-update-queue_selected = เพิ่มอัปเดตที่เลือกเข้าคิว
+firmware-update-queue_title = คิวการอัปเดต
+firmware-update-retry = ลองใหม่
+firmware-transport-ota = ESP OTA (พอร์ต TCP { $port })
+firmware-transport-serial = พอร์ตอนุกรม ({ $port })
+firmware-stage-queued = อยู่ในคิว
+firmware-stage-downloading = กำลังดาวน์โหลดเฟิร์มแวร์
+firmware-stage-connecting = กำลังเชื่อมต่อ
+firmware-stage-authenticating = กำลังยืนยันตัวตน
+firmware-stage-waiting-for-bootloader = กำลังรอ bootloader
+firmware-stage-uploading = กำลังอัปโหลด
+firmware-stage-verifying = กำลังตรวจสอบเฟิร์มแวร์
+firmware-stage-rebooting = กำลังรีบูตตัวติดตาม
+firmware-stage-provisioning = กำลังตั้งค่า Wi-Fi
+firmware-stage-complete = เสร็จสมบูรณ์
+firmware-stage-failed = ล้มเหลว
+firmware-tool-intro = สร้างหรือเลือกเฟิร์มแวร์สำหรับบอร์ดและ IMU ของตัวติดตาม จากนั้นแฟลชผ่านการเชื่อมต่อที่รองรับ
+firmware-tool-unavailable = โฮสต์นี้ไม่รองรับการสร้างและแฟลชเฟิร์มแวร์
+firmware-tool-step-configure = กำหนดค่า
+firmware-tool-step-build = สร้าง
+firmware-tool-step-target = เลือกอุปกรณ์
+firmware-tool-step-flash = แฟลช
+firmware-tool-current = (ปัจจุบัน)
+firmware-tool-board_imu = บอร์ดและ IMU
+firmware-tool-loading_sources = กำลังโหลดแหล่งที่มาของเฟิร์มแวร์…
+firmware-tool-reload_sources = โหลดแหล่งที่มาของเฟิร์มแวร์ใหม่
+firmware-tool-no_sources = ไม่มีแหล่งที่มาของเฟิร์มแวร์ที่พร้อมใช้งาน
+firmware-tool-choose_source = เลือกแหล่งที่มาของเฟิร์มแวร์
+firmware-tool-choose_board = เลือกบอร์ดของคุณ
+firmware-tool-choose_imu = เลือก IMU
+firmware-tool-build_button = สร้างเฟิร์มแวร์
+firmware-tool-select_local_bin = เลือกอิมเมจ .bin ในเครื่อง…
+firmware-tool-back_configure = กลับไปที่การกำหนดค่า
+firmware-tool-retry_build = ลองสร้างใหม่
+firmware-tool-choose_device = เลือกอุปกรณ์
+firmware-tool-built_image = อิมเมจที่สร้างแล้ว: { $label }
+firmware-tool-no_targets = ไม่พบอุปกรณ์เป้าหมายที่รองรับ โปรดเชื่อมต่อบอร์ดผ่าน USB หรือเปิดตัวติดตามที่รองรับ OTA
+firmware-tool-boot_button_hint = กดปุ่ม Boot เพื่อนำบอร์ดเข้าสู่โหมด bootloader ก่อนทำการแฟลช
+firmware-tool-unknown_board_hint = ไม่สามารถตรวจจับประเภทบอร์ดผ่านพอร์ตนี้ได้ โปรดตรวจสอบว่าบอร์ดที่เชื่อมต่อตรงกับอิมเมจเฟิร์มแวร์
+firmware-tool-wifi_after_flash = ตั้งค่า Wi-Fi หลังแฟลช
+firmware-tool-wifi_usb_hint = ข้อมูลรับรอง Wi-Fi จะถูกส่งไปยังตัวติดตามผ่าน USB เท่านั้น ไม่ได้ส่งไปยังบริการสร้างเฟิร์มแวร์
+firmware-tool-keep_powered = โปรดเปิดอุปกรณ์และเชื่อมต่อไว้ตลอดระหว่างการแฟลช
+firmware-tool-change_config = เปลี่ยนการกำหนดค่า
+firmware-tool-flash_wifi = แฟลชผ่าน Wi-Fi
+firmware-tool-flash_usb = แฟลชผ่าน USB
+firmware-tool-retry_flash = ลองแฟลชใหม่
+firmware-tool-build_another = สร้างอิมเมจอื่น
+
+# Diagnostic charts
+
+charts-history_window = ช่วงเวลาประวัติ
+charts-now = ตอนนี้
+charts-no_samples = ไม่มีตัวอย่างข้อมูลในช่วงเวลานี้
+charts-latest_samples = ตัวอย่างข้อมูลล่าสุด
+charts-seconds_ago = { $seconds } วินาทีที่แล้ว
+charts-telemetry_unavailable = ไม่สามารถใช้งานข้อมูลเทเลเมทรีแบบเรียลไทม์ได้
+charts-telemetry_waiting = กำลังรอข้อมูลเทเลเมทรีของตัวติดตาม
+charts-receiver_unavailable = ไม่สามารถใช้งานข้อมูลเทเลเมทรีของตัวรับสัญญาณได้
+charts-receiver_waiting = กำลังรอข้อมูลเทเลเมทรีของตัวรับสัญญาณ
+charts-rotation_euler = { $label } (ออยเลอร์)
+charts-gyro_mag = ไจโรสโคป / มาตรวัดสนามแม่เหล็ก
+charts-radio_rssi_loss = ความแรงสัญญาณวิทยุ (RSSI) / อัตราแพ็กเก็ตสูญหาย
+charts-min_max = ต่ำสุด/สูงสุด
+charts-series_loss = สูญหาย
+charts-column_gap = ช่องว่าง
+charts-packet_gaps = ช่องว่างและการสูญหายของแพ็กเก็ต
+charts-no_receiver_history = ไม่มีประวัติของตัวรับสัญญาณ
+charts-no_gaps = ไม่พบช่องว่างของแพ็กเก็ตในช่วงเวลานี้
+charts-gaps_summary = พบ { $count } ช่องว่างในช่วงเวลานี้ · แท่งสั้น: ล่าช้า · แท่งสูง: สูญหาย
+charts-packets_dropped = ตกหล่น { $count } แพ็กเก็ต
+charts-no_confirmed_loss = ไม่พบแพ็กเก็ตสูญหายที่ยืนยันได้
+charts-gap_timeline_label = ไทม์ไลน์ช่วงขาดหายของแพ็กเก็ต ใช้ปุ่มลูกศรเพื่อตรวจสอบเหตุการณ์
+charts-observed_outage = ช่วงสัญญาณขาดหายที่ตรวจพบ
+tracker-detail-assign_error = ไม่สามารถเปลี่ยนการกำหนดตำแหน่งแทร็กเกอร์ได้
+tracker-detail-mag_error = ไม่สามารถเปลี่ยนการใช้งานเซ็นเซอร์สนามแม่เหล็กได้
+tracker-detail-offset_error = ไม่สามารถบันทึกค่าชดเชยกระดูกได้
+tracker-detail-forget_error = ไม่สามารถลืมแทร็กเกอร์ Wi-Fi นี้ได้
+tracker-detail-mag_unsupported = แทร็กเกอร์นี้ไม่มีเซ็นเซอร์สนามแม่เหล็ก
+dongle-detail-rename_error = ไม่สามารถเปลี่ยนชื่อดองเกิลได้
+calibration-mounting-calibrate_error = ไม่สามารถตั้งศูนย์การติดตั้งได้
+calibration-mounting-full_reset_error = ไม่สามารถรีเซ็ตทั้งหมดได้
+calibration-mounting-countdown = นับถอยหลังตั้งศูนย์การติดตั้ง
+calibration-mounting-stand_upright_hint = ยืนตัวตรงและหันหน้าตรงไปข้างหน้าก่อนกดปุ่ม
+calibration-proportions-autobone = ปรับสัดส่วนอัตโนมัติ (AutoBone)
+settings-reset_default = รีเซ็ตเป็นค่าเริ่มต้น
+preview-enable_render = เปิดการแสดงตัวอย่าง 3D
+preview-hidden_click_to_enable = คลิกเพื่อเปิดการแสดงตัวอย่าง 3D อีกครั้ง
+tracker-rotation-raw = ค่าการหมุนดิบ
+tracker-settings-model_preview-hide = ซ่อน
+tracker-settings-model_preview-show = แสดงตัวอย่าง 3D
+widget-skeleton_visualizer-pause = หยุดชั่วคราว
+widget-skeleton_visualizer-resume = เล่นต่อ
+onboarding-assign_trackers-undo = เลิกทำ
+onboarding-assign_trackers-reset_confirm_count = แทร็กเกอร์ที่กำหนดตำแหน่งไว้ทั้งหมด { $count } ตัวจะถูกยกเลิกการกำหนด คุณสามารถกดเลิกทำได้ทันทีหลังจากนั้น
+onboarding-assign_trackers-reset_undone = กู้คืนการกำหนดตำแหน่งก่อนหน้าแล้ว
+
+# Official Config Import & Serial Console Controls
+official-import-title = นำเข้าจาก SlimeVR
+official-import-description = นำเข้าสัดส่วนร่างกาย การกำหนดตำแหน่งแทร็กเกอร์ ทิศทางการติดตั้ง ท่าทาง Stay Aligned และการส่งออก OSC/VMC จาก SlimeVR รุ่นคลาสสิก (vrconfig.yml) หรือ SlimeVR v22
+official-import-rescan = สแกนอีกครั้ง
+official-import-choose_file = เลือกไฟล์…
+official-import-mode-new_profile = นำเข้าเป็นโปรไฟล์ใหม่
+official-import-mode-new_profile_desc = สร้างและสลับไปยังโปรไฟล์ที่นำเข้าแยกต่างหาก แทนที่จะเขียนทับโปรไฟล์ที่ใช้งานอยู่
+official-import-profile_name = ชื่อโปรไฟล์ใหม่
+official-import-profile_name_placeholder = นำเข้าแล้ว
+official-import-detected_heading = การติดตั้ง SlimeVR ที่ตรวจพบ
+official-import-detected_scanning = กำลังสแกนโฟลเดอร์การตั้งค่ามาตรฐานของ SlimeVR…
+official-import-detected_empty = ไม่พบโฟลเดอร์การตั้งค่า SlimeVR ในตำแหน่งมาตรฐาน โปรดเลือกไฟล์ vrconfig.yml หรือไฟล์ JSON ของ v22 หรือป้อนเส้นทางโฟลเดอร์ด้านล่าง
+official-import-badge-classic = vrconfig.yml รุ่นคลาสสิก (v{ $version })
+official-import-badge-v22 = SlimeVR v22
+official-import-action = นำเข้า
+official-import-path_placeholder = เส้นทางไปยัง vrconfig.yml หรือโฟลเดอร์ตั้งค่า SlimeVR v22…
+official-import-import_path = เส้นทางนำเข้า
+official-import-summary-height = ความสูง { $heightCm } ซม. (กระดูกที่กำหนดเอง { $bones } รายการ)
+official-import-summary-bones_only = กระดูกที่กำหนดเอง { $bones } รายการ
+official-import-summary-trackers = กำหนดตำแหน่งแทร็กเกอร์แล้ว { $assigned }/{ $total } ตัว
+official-import-result-title = นำเข้าสู่โปรไฟล์การตั้งค่า "{ $settingsProfile }" และโปรไฟล์ผู้ใช้ "{ $userProfile }" แล้ว
+official-import-serial-autoscroll = เลื่อนอัตโนมัติ
+official-import-serial-copy = คัดลอก
+official-import-serial-copied = คัดลอกแล้ว
+official-import-serial-set_wifi = ตั้งค่า Wi-Fi…
+official-import-serial-wifi_title = ตั้งค่า Wi-Fi ให้แทร็กเกอร์
+official-import-serial-wifi_desc = ส่งข้อมูลเครือข่าย Wi-Fi ผ่านพอร์ต Serial ทาง USB ไปยังแทร็กเกอร์ ESP ที่เชื่อมต่ออยู่
+official-import-serial-wifi_ssid = ชื่อเครือข่าย (SSID)
+official-import-serial-wifi_password = รหัสผ่าน
+
+# First-close tray choice & desktop preferences
+tray_first_close-title = ปิด { -app-name } หรือไม่?
+tray_first_close-description = เลือกว่าจะให้เกิดอะไรขึ้นเมื่อคุณปิดหน้าต่าง { -app-name } คุณสามารถเปลี่ยนการตั้งค่านี้ได้ภายหลังที่ การตั้งค่า → พฤติกรรมการทำงาน → พฤติกรรมเมื่อปิดหน้าต่าง
+tray_first_close-minimize = ย่อไปที่ถาดระบบ
+tray_first_close-quit = ออกจาก { -app-name }
+settings-interface-behavior-close_behavior = พฤติกรรมเมื่อปิดหน้าต่าง
+settings-interface-behavior-close_behavior-description = เลือกว่าจะให้เกิดอะไรขึ้นเมื่อคุณคลิกปุ่มปิดหน้าต่างหลัก
+settings-interface-behavior-close_behavior-ask = ถามทุกครั้ง
+settings-interface-behavior-close_behavior-minimize = ย่อไปที่ถาดระบบ
+settings-interface-behavior-close_behavior-quit = ออกทันที
+settings-sidebar-about = เกี่ยวกับ
+settings-about-description = รายละเอียดโปรเจกต์ ข้อมูลการบิลด์ ข้อจำกัดความรับผิด และสัญญาอนุญาต
+settings-about-project = โปรเจกต์
+settings-about-build_time = เวลาที่บิลด์
+settings-about-git_sha = คอมมิตที่บิลด์ (SHA)
+settings-about-disclaimer-title = ข้อจำกัดความรับผิด
+settings-about-disclaimer-body = { -app-name } เป็นเวอร์ชันของ SlimeVR Server ที่เขียนขึ้นใหม่พร้อมปรับแก้และเผยแพร่ในชื่ออื่น เวอร์ชันนี้พัฒนาโดยบุคคลที่สาม ไม่มีความเกี่ยวข้องกับ SlimeVR และไม่ได้รับการสนับสนุนหรือรับรองจาก SlimeVR ทาง SlimeVR ไม่รับผิดชอบต่อปัญหาที่เกิดกับเวอร์ชันนี้ โปรดรายงานปัญหาไปยังโปรเจกต์นี้ ชื่อและเครื่องหมายการค้าที่เกี่ยวข้องทั้งหมดเป็นของเจ้าของแต่ละราย
+settings-interface-behavior-gamepad_navigation = การนำทางด้วยจอยเกม
+settings-interface-behavior-gamepad_navigation-description = อนุญาตให้จอยเกมที่เชื่อมต่ออยู่ใช้ควบคุมและนำทางอินเทอร์เฟซของ { -app-name } ได้
+settings-sidebar-maintenance = การบำรุงรักษา
+settings-maintenance-description = ตรวจสอบและจัดการไดรเวอร์ SteamVR OpenVR ตัวให้บริการ SteamVR Bindings และเครื่องมือบำรุงรักษาระบบภายนอก
+settings-maintenance-driver-title = ไดรเวอร์ SteamVR OpenVR
+settings-maintenance-driver-description = จัดการไดรเวอร์ { -bundled-driver-name } ที่มาพร้อมโปรแกรม และสลับระหว่าง { -bundled-driver-name } กับไดรเวอร์ SlimeVR ได้โดยไม่ต้องใช้สิทธิ์ผู้ดูแลระบบ
+settings-maintenance-steamvr-runtime = รันไทม์ SteamVR
+settings-maintenance-driver-rust = ไดรเวอร์ที่มาพร้อมโปรแกรม ({ -bundled-driver-name })
+settings-maintenance-driver-official = ไดรเวอร์ SlimeVR
+settings-maintenance-driver-conflict = ทั้งไดรเวอร์ { -bundled-driver-name } และไดรเวอร์ SlimeVR เปิดใช้งานอยู่พร้อมกัน โปรดสลับไปใช้อย่างใดอย่างหนึ่งเพื่อหลีกเลี่ยงแทร็กเกอร์เสมือนซ้ำซ้อน
+settings-maintenance-driver-actions = การจัดการไดรเวอร์
+settings-maintenance-driver-actions-description = หาก SteamVR กำลังทำงานอยู่ การเปลี่ยนแปลงจะมีผลหลังจากรีสตาร์ท SteamVR
+settings-maintenance-driver-register = ลงทะเบียนและเปิดใช้งาน
+settings-maintenance-driver-unregister = ยกเลิกการลงทะเบียน
+settings-maintenance-driver-switch_rust = ใช้ { -bundled-driver-name }
+settings-maintenance-driver-switch_official = สลับเป็นไดรเวอร์ SlimeVR
+settings-maintenance-state-running = กำลังทำงาน
+settings-maintenance-state-not_running = ไม่ได้ทำงาน
+settings-maintenance-state-enabled = เปิดใช้งาน
+settings-maintenance-state-disabled = ปิดใช้งาน
+settings-maintenance-state-blocked = ถูกบล็อก
+settings-maintenance-state-not_installed = ไม่ได้ติดตั้ง
+settings-maintenance-bindings-title = ตัวให้บริการ SteamVR Bindings
+settings-maintenance-bindings-description = ควบคุมโปรเซสเสริม { -bindings-provider-name } ที่ทำหน้าที่เปิดใช้งาน SteamVR Input actions
+settings-maintenance-bindings-status = สถานะโปรเซส
+settings-maintenance-bindings-autostart = เริ่มทำงานอัตโนมัติพร้อม SteamVR
+settings-maintenance-bindings-autostart-description = เปิดใช้งาน { -bindings-provider-name } โดยอัตโนมัติเมื่อ SteamVR กำลังทำงาน
+settings-maintenance-bindings-actions = ควบคุมการทำงานของโปรเซส
+settings-maintenance-bindings-actions-description = เริ่ม หยุด รีสตาร์ท หรือปิดใช้งานโปรเซสเสริมของตัวให้บริการ Bindings
+settings-maintenance-bindings-start = เริ่ม
+settings-maintenance-bindings-stop = หยุด
+settings-maintenance-bindings-restart = รีสตาร์ท
+settings-maintenance-bindings-disable = ปิดใช้งาน
+settings-maintenance-bindings-state-running = กำลังทำงาน
+settings-maintenance-bindings-state-waiting_for_steamvr = กำลังรอ SteamVR
+settings-maintenance-bindings-state-stopped = หยุดแล้ว
+settings-maintenance-bindings-state-disabled = ปิดใช้งาน
+settings-maintenance-bindings-state-binary_missing = ไม่พบไฟล์โปรแกรม
+settings-maintenance-bindings-state-failed = ล้มเหลว
+settings-maintenance-tools-title = เครื่องมือบำรุงรักษาระบบ
+settings-maintenance-tools-description = การเพิ่มข้อยกเว้น Windows Firewall และไดรเวอร์ ESP USB-to-Serial จำเป็นต้องใช้สิทธิ์ผู้ดูแลระบบ และจะทำงานในหน้าต่างคอนโซลแยกที่มองเห็นได้ เพื่อหลีกเลี่ยงการขอสิทธิ์แบบซ่อนและการตรวจจับผิดพลาดจากโปรแกรมป้องกันไวรัส
+settings-maintenance-tools-external = เครื่องมือภายนอก
+settings-maintenance-tools-external-description = เปิดคอนโซลเครื่องมือแบบโต้ตอบที่มาพร้อมโปรแกรม หรือเปิดโฟลเดอร์แอปพลิเคชัน
+settings-maintenance-tools-open_script = เปิดคอนโซลเครื่องมือ
+settings-maintenance-tools-open_app_dir = เปิดโฟลเดอร์แอป
+settings-shortcuts-registration_failed = ไม่สามารถลงทะเบียนปุ่มลัดส่วนกลางอย่างน้อยหนึ่งรายการกับระบบได้
+settings-interface-behavior-start_with_steamvr = เริ่มทำงานพร้อม SteamVR
+settings-interface-behavior-start_with_steamvr-description = ลงทะเบียน { -app-name } เป็นแอปโอเวอร์เลย์เริ่มต้นของ SteamVR เพื่อให้เปิดทำงานโดยอัตโนมัติเมื่อ SteamVR เริ่มทำงาน
+settings-interface-behavior-close_with_steamvr = ปิดพร้อม SteamVR
+settings-interface-behavior-close_with_steamvr-description = ออกจาก { -app-name } โดยอัตโนมัติหลังจาก SteamVR ปิดลงระหว่างการใช้งาน

@@ -4,48 +4,66 @@
 # And also comment the string if it's something not easy to translate, so you help
 # translators on what it means
 
-
 ## Websocket (server) status
-
 websocket-connecting = connyecting to teh sewvew
 websocket-connection_lost = oopsie woopsie~ connyection wost to teh sewvew ;m;... uwu am twying to weconnyect owo!
-websocket-connection_lost-desc = uh ohs! it look like da swimevr serber cwashed... check ur logs and stuffs and maybe westawt da pwogwam.
+websocket-connection_lost-desc = uh ohs! it look like da { -app-name } serber cwashed... check ur logs and stuffs and maybe westawt da pwogwam.
 websocket-timedout = could nawt connec to da serwer
-websocket-timedout-desc = it look like da swimevr serwer cwashed ow time out, omg!! check da log and westawt da pwogwam.
-websocket-error-close = Exit SwimeVR
+websocket-timedout-desc = it look like da { -app-name } serwer cwashed ow time out, omg!! check da log and westawt da pwogwam.
+websocket-report-question = Hewp us fix dis by sending an ewwow wepowt owo.
+websocket-report-send = Send wepowt
+websocket-report-sent = Wepowt sent! Thank uuu~
+websocket-error-close = Exit { -app-name }
+websocket-error-logs = Open da wogs fowdew
 
 ## Update notification
-
 version_update-title = mew vewsion avaiwabwe: { $version }
-version_update-description = cwicking "{ version_update-update }" will downwoad da SwimeVR instawlew fow u.
+version_update-description = cwicking "{ version_update-update }" will downwoad da { -app-name } instawlew fow u.
 version_update-update = pupdate
 version_update-close = cwose
 
 ## Tips
-
 tips-find_tracker = nawt suwe whicsh twayckyaw is whicsh? shayke a twackaw and it will hyighwight the cowowesponding iytem.
 tips-do_not_move_heels = ensuwe yoowr pawsies do nawt mowve duwing wecowding! ^w^
 tips-file_select = dwag & dwop fiwes to use OwO, ow <u>bwowse</u>.
 tips-failed_webgl = oh nooooo :( faiwled to initiawizwe WebGL...
 
 ## Units
-
+unit-meter = Metew
+unit-foot = Foot
+unit-inch = Inch
+unit-cm = cm
 
 ## Dropdown
-
+dropdown_select-all = Sewect Aww
+dropdown_unselect-all = Unsewect Aww
 
 ## Text input
-
+# Accessible name for the eye button that reveals/hides a typed password
+input-password-show = Show passwowd
+input-password-hide = Hide passwowd
 
 ## File input
-
+# Accessible name and tooltip for the icon-only button that clears a picked path
+file_input-clear = Cweaw fiwe
+file_input-clear_folder = Cweaw fowdew
 
 ## Window controls
-
+# Accessible names for the icon-only buttons in the title bar
+titlebar-docs = Open docyumentation
+titlebar-search = Seawch
+titlebar-settings = Open settings
+titlebar-update = Downwoad update
+titlebar-minimize = Minwimize
+titlebar-maximize = Maxwimize
 titlebar-close = cwose
+titlebar-profiles = Pwofiwes
+titlebar-profiles-tooltip = Switch settings and usew pwofiwes
+titlebar-profiles-settings = Settings
+titlebar-profiles-user = Usew
+titlebar-profiles-manage = Manage pwofiwes
 
 ## Body parts
-
 body_part-NONE = unassyigned
 body_part-HEAD = hed
 body_part-NECK = nyecky wecky
@@ -57,6 +75,9 @@ body_part-RIGHT_UPPER_LEG = wight uppew weg
 body_part-RIGHT_LOWER_LEG = wight wowwe weg
 body_part-RIGHT_FOOT = wight pawb
 body_part-UPPER_CHEST = uppew chest
+body_part-LOWER_CHEST = Wowew chest
+body_part-UPPER_WAIST = Uppew waist
+body_part-LOWER_WAIST = Wowew waist
 body_part-HIP = hyip
 body_part-LEFT_SHOULDER = weft shouwder~
 body_part-LEFT_UPPER_ARM = weft uppew awm
@@ -95,53 +116,133 @@ body_part-RIGHT_RING_DISTAL = wight wing distol
 body_part-RIGHT_LITTLE_PROXIMAL = wight widdle pwoximal
 body_part-RIGHT_LITTLE_INTERMEDIATE = wight widdle imternediate
 body_part-RIGHT_LITTLE_DISTAL = wight widdle distol
+body_part-LEFT_BIG_TOE = Weft Big Toe
+body_part-LEFT_INDEX_TOE = Weft Index Toe
+body_part-LEFT_MIDDLE_TOE = Weft Middwe Toe
+body_part-LEFT_RING_TOE = Weft Wing Toe
+body_part-LEFT_LITTLE_TOE = Weft Wittwe Toe
+body_part-RIGHT_TOES = Wight Toes
+body_part-RIGHT_BIG_TOE = Wight Big Toe
+body_part-RIGHT_INDEX_TOE = Wight Index Toe
+body_part-RIGHT_MIDDLE_TOE = Wight Middwe Toe
+body_part-RIGHT_RING_TOE = Wight Wing Toe
+body_part-RIGHT_LITTLE_TOE = Wight Wittwe Toe
 
 ## Proportions
-
 skeleton_bone-NONE = none
 skeleton_bone-NECK = nyeck wength
+skeleton_bone-NECK-desc = Dis is da distance fwom da middwe of ur head to da base of ur neck.
+    To adjust it, move ur head up and down wike u'we nodding ow tiwt ur head
+    to da weft and wight and modify it untiw any movement in othew twackews is negwigibwe.
+skeleton_bone-torso_group = Towso Wength
+skeleton_bone-torso_group-desc = Dis is da distance fwom da base of ur neck to ur hips.
+    To adjust it, modify it standing up stwaight untiw ur viwtuaw hips wine
+    up wif ur weaw ones.
 skeleton_bone-UPPER_CHEST = uppew chest wength
+skeleton_bone-UPPER_CHEST-desc = Dis is da distance fwom da base of ur neck to da middwe of ur chest.
+    To adjust it, adjust "{ skeleton_bone-torso_group }" pwopewwy fiwst, den modify it in vawious positions
+    (sitting down, bending ovew, wying down, etc.) untiw ur viwtuaw spine matches wif ur weaw one.
+skeleton_bone-LOWER_CHEST = Wowew Chest Wength
+skeleton_bone-LOWER_CHEST-desc = Dis is da distance fwom da middwe of ur chest to da middwe of ur spine.
+    To adjust it, adjust "{ skeleton_bone-torso_group }" pwopewwy fiwst, den modify it in vawious positions
+    (sitting down, bending ovew, wying down, etc.) untiw ur viwtuaw spine matches wif ur weaw one.
+skeleton_bone-UPPER_WAIST = Uppew Waist Wength
+skeleton_bone-UPPER_WAIST-desc = Dis is da distance fwom da middwe of ur spine to a bit above ur bewwy button.
+    To adjust it, adjust "{ skeleton_bone-torso_group }" pwopewwy fiwst, den modify it in vawious positions
+    (sitting down, bending ovew, wying down, etc.) untiw ur viwtuaw spine matches wif ur weaw one.
+skeleton_bone-LOWER_WAIST = Wowew Waist Wength
+skeleton_bone-LOWER_WAIST-desc = Dis is da distance fwom a bit above ur bewwy button to a bit bewow it.
+    To adjust it, adjust "{ skeleton_bone-torso_group }" pwopewwy fiwst, den modify it in vawious positions
+    (sitting down, bending ovew, wying down, etc.) untiw ur viwtuaw spine matches wif ur weaw one.
 skeleton_bone-HIP = hip wength
+skeleton_bone-HIP-desc = Dis is da distance fwom a bit bewow ur bewwy button to ur hips.
+    To adjust it, set "{ skeleton_bone-torso_group }" pwopewwy fiwst, den modify it in vawious positions
+    (sitting down, bending ovew, wying down, etc.) untiw ur viwtuaw spine matches wif ur weaw one.
 skeleton_bone-HIPS_WIDTH = hyips wiwdth
+skeleton_bone-HIPS_WIDTH-desc = Dis is da distance between da stawt of ur wegs.
+    To adjust it, pewfowm a fuww weset wif ur wegs stwaight and modify it untiw
+    ur viwtuaw wegs match up wif ur weaw ones howizontawwy.
+skeleton_bone-leg_group = Weg Wength
+skeleton_bone-leg_group-desc = Dis is da distance fwom ur hips to ur feet.
+    To adjust it, adjust "{ skeleton_bone-torso_group }" pwopewwy fiwst, den modify it
+    untiw ur viwtuaw feet awe at da same wevew as ur weaw ones.
 skeleton_bone-UPPER_LEG = uppew weg wength
+skeleton_bone-UPPER_LEG-desc = Dis is da distance fwom ur hips to ur knees.
+    To adjust it, adjust "{ skeleton_bone-leg_group }" pwopewwy fiwst, den modify it
+    untiw ur viwtuaw knees awe at da same wevew as ur weaw ones.
 skeleton_bone-LOWER_LEG = wowwe weg wength
+skeleton_bone-LOWER_LEG-desc = Dis is da distance fwom ur knees to ur ankwes.
+    To adjust it, adjust "{ skeleton_bone-leg_group }" pwopewwy fiwst, den modify it
+    untiw ur viwtuaw knees awe at da same wevew as ur weaw ones.
 skeleton_bone-FOOT_LENGTH = pawsies wength
+skeleton_bone-FOOT_LENGTH-desc = Dis is da distance fwom ur ankwes to ur toes.
+    To adjust it, tiptoe and modify it untiw ur viwtuaw feet stay in pwace.
 skeleton_bone-FOOT_SHIFT = pawsies shyft
+skeleton_bone-FOOT_SHIFT-desc = Dis vawue is da howizontaw distance fwom ur knee to ur ankwe.
+    It moves da anchow of ur feet to account fow diffewent awmatuwes.
+    To adjust it, tiwt a foot down aftew cawibwating in-game. If ur weg goes down when u do,
+    incwease it; if ur weg goes up, decwease it. Make suwe to we-cawibwate aftew changing it.
 skeleton_bone-SHOULDERS_DISTANCE = shouwdews disyance
+skeleton_bone-SHOULDERS_DISTANCE-desc = Dis is da vewticaw distance fwom da base of ur neck to ur showdews.
+    To adjust it, set "{ skeleton_bone-UPPER_ARM }" to 0 and modify it untiw ur viwtuaw ewbow twackews
+    wine up vewticawwy wif ur weaw showdews.
 skeleton_bone-SHOULDERS_WIDTH = shouwdews wiwdth
+skeleton_bone-SHOULDERS_WIDTH-desc = Dis is da howizontaw distance between ur showdews.
+    To adjust it, set "{ skeleton_bone-UPPER_ARM }" to 0 and modify it untiw ur viwtuaw ewbow twackews
+    wine up howizontawwy wif ur weaw showdews.
+skeleton_bone-arm_group = Awm Wength
+skeleton_bone-arm_group-desc = Dis is da distance fwom ur showdews to ur wwists.
+    To adjust it, adjust "{ skeleton_bone-SHOULDERS_DISTANCE }" pwopewwy fiwst, set "{ skeleton_bone-HAND }"
+    to 0 den modify it untiw ur hand twackews wine up wif ur wwists.
 skeleton_bone-UPPER_ARM = uppew awm wength
+skeleton_bone-UPPER_ARM-desc = Dis is da distance fwom ur showdews to ur ewbows.
+    To adjust it, adjust "{ skeleton_bone-arm_group }" pwopewwy fiwst, den modify it untiw
+    ur ewbow twackews wine up wif ur weaw ewbows.
 skeleton_bone-LOWER_ARM = wowwer awm wength
+skeleton_bone-LOWER_ARM-desc = Dis is da distance fwom ur ewbows to ur wwists.
+    To adjust it, adjust "{ skeleton_bone-arm_group }" pwopewwy fiwst, den modify it untiw
+    ur ewbow twackews wine up wif ur weaw ewbows.
+skeleton_bone-HAND = Hand Wength
+skeleton_bone-HAND-desc = Dis is da distance fwom ur wwists to ur knuckwes.
+    To adjust it, adjust "{ skeleton_bone-arm_group }" pwopewwy fiwst, den modify it untiw ur
+    hand twackews wine up vewticawwy wif ur knuckwes.
 
 ## Tracker reset buttons
-
 reset-reset_all = weset aww pwopowtions~
 reset-reset_all_warning-reset = weset pwopawshuns
 reset-reset_all_warning-cancel = cancew :o
 reset-full = fuww weset~
 reset-mounting = weset meownting
+reset-mounting-feet = Feet Cawibwation
+reset-mounting-toes = Toes Cawibwation
+reset-mounting-fingers = Fingews Cawibwation
 reset-yaw = yaw weset
+reset-error-mounting-need_full_reset = Need a fuww weset befowe mounting owo
+reset-error-yaw-need_full_reset = Need a fuww weset befowe yaw weset owo
+reset-error-need_positional_head = Step mounting needs a VW headset ow a positionaw twackew
+reset-error-no_trackers = No twackew avaiwabwe :c
+reset-error-no_feet_tracker = No feet twackew assigned / avaiwabwe :c
 
 ## Navigation bar
-
 navbar-home = howme
 navbar-body_proportions = body pwopowshons
 navbar-trackers_assign = twackaws assigwment
 navbar-mounting = meownting calibwation
 navbar-onboarding = suwep wisawd
 navbar-settings = sewtings
+navbar-connect_trackers = Connect Twackews
 
 ## Biovision hierarchy recording
-
 bvh-start_recording = wecowd bvh
+bvh-stop_recording = Save BVH wecowding
 bvh-recording = wecowding...
+bvh-save_title = Save BVH wecowding
 
 ## Tracking pause
-
 tracking-unpaused = pauws twacking
 tracking-paused = unpauws twacking
 
 ## Widget: Developer settings
-
 widget-developer_mode = devwowwewow mode
 widget-developer_mode-high_contrast = high contwast
 widget-developer_mode-precise_rotation = pwecise wotation
@@ -149,7 +250,6 @@ widget-developer_mode-fast_data_feed = fast data feed
 widget-developer_mode-raw_slime_rotation = waw wotation
 
 ## Widget: IMU Visualizer
-
 widget-imu_visualizer = wotation
 widget-imu_visualizer-preview = pwewiew
 widget-imu_visualizer-hide = hoide
@@ -157,9 +257,9 @@ widget-imu_visualizer-rotation_raw = waw
 widget-imu_visualizer-rotation_preview = pwewiew
 widget-imu_visualizer-acceleration = accewewation
 widget-imu_visualizer-position = pawsition
+widget-imu_visualizer-stay_aligned = Stay Awigned
 
 ## Tracker status
-
 tracker-status-none = no stawtus
 tracker-status-busy = busy
 tracker-status-error = ewwow
@@ -167,9 +267,9 @@ tracker-status-disconnected = disconnyected
 tracker-status-occluded = occwuded
 tracker-status-ok = oki
 tracker-status-timed_out = Timed owt
+tracker-status-sleeping = Sweeping
 
 ## Tracker status columns
-
 tracker-table-column-name = nayme
 tracker-table-column-type = type
 tracker-table-column-battery = battewy
@@ -179,10 +279,10 @@ tracker-table-column-temperature = temp. °C
 tracker-table-column-linear-acceleration = accew. X/Y/Z
 tracker-table-column-rotation = wotaytion x/y/z
 tracker-table-column-position = pawsytion x/y/z
+tracker-table-column-stay_aligned = Stay Awigned
 tracker-table-column-url = uawl
 
 ## Tracker rotation
-
 tracker-rotation-front = fwowt
 tracker-rotation-front_left = fwont-weft
 tracker-rotation-front_right = fwont-wight
@@ -192,27 +292,30 @@ tracker-rotation-back = bak
 tracker-rotation-back_left = back-weft
 tracker-rotation-back_right = back-wight
 tracker-rotation-custom = custowm
+tracker-rotation-mounting_reset = (using mounting weset owientation)
 
 ## Tracker information
-
 tracker-infos-manufacturer = mawufactuwer
 tracker-infos-display_name = dispway name
 tracker-infos-custom_name = custowm name
 tracker-infos-url = twackaw uawl
 tracker-infos-hardware_identifier = hawdwawe id
+tracker-infos-mac_address = MAC addwess
 tracker-infos-imu = imu sensow
 tracker-infos-board_type = mane bored
 tracker-infos-network_version = pwotocol vewsiowon
 tracker-infos-magnetometer = magentometer
 tracker-infos-magnetometer-status-v1 =
     { $status ->
-        [DISABLED] disabled.
-        [ENABLED] enabled!!
-       *[NOT_SUPPORTED] nawt suppowted...
+    [DISABLED] disabled.
+    [ENABLED] enabled!!
+    *[NOT_SUPPORTED] nawt suppowted...
     }
+tracker-infos-packet_loss = Packet Woss
+tracker-infos-packets_lost = Packets Wost
+tracker-infos-packets_received = Packets Weceived
 
 ## Tracker settings
-
 tracker-settings-back = go bak to twackaws liwst
 tracker-settings-title = twackaw sewtings
 tracker-settings-assignment_section = assiwnment
@@ -222,36 +325,91 @@ tracker-settings-mounting_section = meownting pawsition
 tracker-settings-mounting_section-description = whewe is the twackaw mownted?
 tracker-settings-mounting_section-edit = edit meownting
 tracker-settings-use_mag = awwow magentometer on dis twackew
+
+# Multiline!
+tracker-settings-use_mag-description = Shouwd dis twackew use its magnetometew to weduce dwift when magnetometew usage is awwowed? <b>Do not shut down ur twackew whiwe toggwing dis!</b>
+
+    U need to awwow magnetometew usage fiwst, <magSetting>cwick hewe to go to da setting</magSetting>.
 tracker-settings-use_mag-label = awwow magnetomemer
+
+# The .<name> means it's an attribute and it's related to the top key.
+# In this case that is the settings for the assignment section.
+tracker-settings-bone_offset_section = Bone offset
+tracker-settings-bone_offset_section-description = Offset of da bone fwom dis twackew, in metews.
+tracker-settings-bone_offset_section-x = X
+tracker-settings-bone_offset_section-y = Y
+tracker-settings-bone_offset_section-z = Z
 tracker-settings-name_section = twackaw name
 tracker-settings-name_section-description = owo whats dis?
 tracker-settings-name_section-placeholder = ewimewl's weft pawb
 tracker-settings-name_section-label = twackaw name
-tracker-settings-forget = *forgors the tracker*
-tracker-settings-forget-label = *forgors the tracker*
+tracker-settings-name_section-save_error = Couwd not save da twackew name :c
+tracker-settings-forget =
+    *forgors the tracker*
+tracker-settings-forget-description = Disconnects da twackew and wemoves it fwom { -app-name }, awong wif its saved settings (body pawt, mounting, name). If it's stiww on, it shows up undew new twackews on da home page so u can add it back.
+tracker-settings-forget-label =
+    *forgors the tracker*
+tracker-settings-forget-modal-title = Fowget dis twackew?
+tracker-settings-forget-modal-cancel = Cancew
+tracker-settings-forget-modal-confirm = Fowget twackew
+tracker-settings-imu_graphs-title = Wive twackew data
+tracker-settings-imu_graphs-raw_accel = Waw accewewation
+tracker-settings-imu_graphs-linear_accel = Wineaw accewewation
+tracker-settings-imu_graphs-raw_rotation = Waw wotation
+tracker-settings-imu_graphs-rotation = Wotation
+tracker-settings-imu_graphs-live-pause = Pause wive feed
+tracker-settings-imu_graphs-live-resume = Wesume wive feed
+tracker-settings-update-unavailable-v2 = No weleases found :c
+tracker-settings-update-incompatible = Cannot update. Incompatibwe boawd ow fiwmwawe vewsion :c
+tracker-settings-update-low-battery = Cannot update. Battewy wowew than 50% :c
 tracker-settings-update-up_to_date = up to dayte!! ^w^
+tracker-settings-update-blocked = Update not avaiwabwe; no othew welease avaiwabwe :c
 tracker-settings-update = uwupdate meow!
+tracker-settings-update-title = Fiwmwawe vewsion
+tracker-settings-current-version = Cuwwent
+tracker-settings-latest-version = Watest
+tracker-settings-build-date = Buiwd Date
 
 ## Dongle settings
-
+dongle-infos-model = Modew
 dongle-infos-hardware_revision = hawdwawe revision
+dongle-status-connected = Connected
 dongle-status-disconnected = disconnyected
 dongle-settings-back = go bak to twackaws liwst
+dongle-settings-title = Dongwe settings
+dongle-settings-name_section = Dongwe name
+dongle-settings-name_section-description = Give it a cute nickname :3
+dongle-settings-name_section-placeholder = Futuwa's usb thingie
 dongle-settings-update = uwupdate meow!
+dongle-settings-update-title = Fiwmwawe vewsion
+dongle-settings-paired_trackers = Paiwed Twackews
+dongle-settings-paired_trackers-empty = No twackews paiwed to dis dongwe yet owo.
+dongle-settings-pair = Paiw Twackew
+dongle-settings-forget_tracker = Fowget
+dongle-settings-forget_tracker_aria = Fowget { $name }
+dongle-settings-telemetry-title = Wive tewemetwy
+dongle-settings-telemetry-select_trackers = Sewect twackews
+dongle-settings-telemetry-select_trackers-summary = { $count } of { $total } twackews
+dongle-settings-telemetry-show_min_max = Min/Max
+dongle-settings-telemetry-chart_rssi = RSSI · dBm
+dongle-settings-telemetry-chart_loss = Packet woss · %
+dongle-settings-telemetry-chart_gaps = Woss gap events · TPS-wewative packet gaps
+dongle-settings-telemetry-footnote = Woss gap events mawk wegions whewe packet updates wewe dewayed wewative to da twackew's TPS wate. Dawkew and widew mawks indicate wongew dwop duwations.
+
+# Accessible name and tooltip for the icon-only button that pauses/resumes the live telemetry feed
+dongle-settings-telemetry-live-pause = Pause wive feed
+dongle-settings-telemetry-live-resume = Wesume wive feed
 
 ## Tracker part card info
-
 tracker-part_card-unassigned = unassigwed
 
 ## Body assignment menu
-
 body_assignment_menu = whewe doo yew want dis twayckaw to be?? >~>
 body_assignment_menu-description = chooce a wocation whewe yew want dis twayckaw to be assyigned. awtwernativewy, yew can chooce to manage awl twackaws at ownce instawd of won by won.
 body_assignment_menu-manage_trackers = manage awl twackaws
 body_assignment_menu-unassign_tracker = unassyign twayckaw
 
 ## Tracker assignment menu
-
 # A -translation_key (with a dash in the front) means that it's a label.
 # It can only be used in the translation file, it's nice for reusing names and that kind of stuff.
 #
@@ -259,56 +417,288 @@ body_assignment_menu-unassign_tracker = unassyign twayckaw
 # maybe your language does.
 # This line cares about multilines.
 # <b>text</b> means that the text should be bold.
-tracker_selection_menu-neck_warning =
-    <b>wawning:</b> a neck twackew can be deadwy if adjusted too tightwy,
-            the stwap (collar) couwd cut the ciwcuwation to youw head!
+tracker_selection_menu-neck_warning = <b>wawning:</b> a neck twackew can be deadwy if adjusted too tightwy,
+    the stwap (collar) couwd cut the ciwcuwation to youw head!
 tracker_selection_menu-neck_warning-done = i undewstand the wisks~
 tracker_selection_menu-neck_warning-cancel = cancew :o
 
 ## Mounting menu
-
 mounting_selection_menu = whewe doo yew want dis twayckaw to be?
 mounting_selection_menu-close = cwose
 
 ## Sidebar settings
-
+settings-advanced_section = Advanced settings
+settings-sidebar-profiles = Pwofiwes
+settings-profiles-settings = Settings pwofiwes
+settings-profiles-settings-description = Ur setup: twackews, outputs, wesets, keybinds and evewy othew setting. Switching appwies it wight away~
+settings-profiles-user = Usew pwofiwes
+settings-profiles-user-description = Da pewson weawing da twackews: height and body pwopowtions.
+settings-profiles-new_settings = New pwofiwe
+settings-profiles-new_user = New pwofiwe
+settings-profiles-default_name = Pwofiwe { $n }
+settings-profiles-start_from = Stawt fwom
+settings-profiles-start_from-defaults = Defauwts
+settings-profiles-start_from-copy = Copy of { $name }
+settings-profiles-name = Pwofiwe name
+settings-profiles-create = Cweate
+settings-profiles-save = Save
+settings-profiles-cancel = Cancew
+settings-profiles-rename = Wename
+settings-profiles-duplicate = Dupwicate
+settings-profiles-delete = Dewete
+settings-profiles-delete-active = Sewect anothew pwofiwe to dewete dis one
+settings-profiles-delete_action = Dewete
+settings-profiles-delete_confirm = Dewete "{ $name }"? Dis can't be undone >.<
+settings-profiles-copy_name = { $name } copy
+settings-profiles-error-invalid_kind = Da pwofiwe type is missing :c
+settings-profiles-error-invalid_name = Names can onwy contain wettews, numbews, spaces, - and _, up to 64 chawactews.
+settings-profiles-error-already_exists = A pwofiwe wif dis name awweady exists!
+settings-profiles-error-not_found = Dis pwofiwe doesn't exist anymowe :c
+settings-profiles-error-is_active = Da sewected pwofiwe can't be deweted. Sewect anothew one fiwst.
+settings-profiles-error-failed = Da sewvew couwdn't save da pwofiwe fiwes :c
+settings-sidebar-search = Seawch settings and pages
+settings-sidebar-search-empty = Nofing matches ur seawch :c
+settings-sidebar-search-hint = Type to seawch evewy setting and page
+settings-sidebar-search-navigate = Navigate
+settings-sidebar-search-open = Open
+settings-sidebar-search-close = Cwose
+settings-search-section-page = Page
+settings-search-manual_proportions = Manuaw Pwopowtions
 settings-sidebar-general = genyawaw
+settings-sidebar-outputs = Outputs
+settings-sidebar-routing = Bone Wouting
+settings-sidebar-driver = SteamVR / Monado
+settings-sidebar-resets = Wesets
+settings-sidebar-stay_aligned = Stay Awigned
+settings-sidebar-tracking = Twacking
 settings-sidebar-trackers = trayckawws
 settings-sidebar-interface = intyawface~
+settings-sidebar-vrchat_osc = VRChat OSC
+settings-sidebar-osc_vmc = VMC
 settings-sidebar-utils = utiwities
 settings-sidebar-serial = sewiaw cownsaw
+settings-sidebar-logs = Wogs
 settings-sidebar-appearance = appeawance
+settings-sidebar-home = Home Scween
+settings-sidebar-checklist = Twacking checkwist
 settings-sidebar-behavior = behavur
+settings-sidebar-firmware-tool = DIY Fiwmwawe Toow
+settings-sidebar-vrc_warnings = VRChat Config Wawnings
+settings-sidebar-advanced = Advanced
 
 ## Bone routing settings
+settings-routing = Bone Wouting
+settings-routing-description = Choose what each output sends~
+    SteamVR/Monado, VRChat OSC and VMC can each get a diffewent set of body pawts!
+settings-routing-mode = Wouting mode
+settings-routing-automatic-label = Automatic wouting
+settings-routing-automatic-description = Sends each bone to the best output so nothing is sent twice. Tuwn it off to choose the outputs fow evewy bone youwsewf~
+settings-routing-bone = Bone
+settings-routing-cell-required = Mandatowy fow this output
+settings-routing-cell-unavailable = Output is unavaiwabwe on this pwatfowm
+settings-routing-cell-duplicate = Bone is wouted to muwtipwe outputs, which may show dupwicate twackews in appwications
+settings-routing-duplicate-warning =
+    { $bones } { $boneCount ->
+    [one] is
+    *[other] are
+    } wouted to muwtipwe outputs ({ $outputs }), which may show dupwicate twackews in appwications owo.
+settings-routing-outputs = Outputs
+settings-routing-bones = Bones
+settings-routing-bones-description = Tuwn off Automatic to pick the bones fow each output youwsewf~
+settings-routing-legend-sent = Sent
+settings-routing-legend-not_sent = Suppowted, not sent
+settings-routing-legend-unsupported = Not suppowted
+settings-routing-legend-editable = Can be toggwed
+settings-routing-output-driver = SteamVR / Monado
+settings-routing-output-vrc_osc = VRChat OSC
+settings-routing-output-vmc = VMC
+settings-routing-output-bone-count = { $routed } of { $accepts } bones wouted
+settings-routing-output-badge-sending = Sending
+settings-routing-output-sending-description = Connected and weceiving bones~
+settings-routing-output-badge-stopped = Not wunning
+settings-routing-output-stopped-description = SteamVR ow Monado dwivew not connected.
+settings-routing-output-badge-idle = Idwe
+settings-routing-output-idle-description = Enabwed, but a wemote endpoint has not been found.
+settings-routing-output-badge-off = Off
+settings-routing-output-off-description = Disabwed in its settings.
+settings-routing-output-badge-empty = Nothing wouted
+settings-routing-output-empty-description = Enabwed, but no bones have been wouted to it.
+settings-routing-output-badge-unavailable = Unavaiwabwe
+settings-routing-output-unavailable-description = Output is unavaiwabwe on this pwatfowm.
+settings-routing-group-spine = Spine & towso
+settings-routing-group-legs = Wegs
+settings-routing-group-arms = Awms
+settings-routing-group-fingers = Fingews
+settings-routing-row-left_fingers = Weft fingews
+settings-routing-row-right_fingers = Wight fingews
+settings-routing-group-toes = Toes
+settings-routing-row-left_toes = Weft toes
+settings-routing-row-right_toes = Wight toes
+settings-routing-hands-warning = <b>Wawning:</b> Wouting youw hands to SteamVR/Monado wepwaces the input fwom youw weaw contwowwews.
+    Onwy do this if you want { -app-name } twackews to twack youw hands.
 
+    Woute hands thewe anyway?
 settings-routing-hands-warning-cancel = cancew
+settings-routing-hands-warning-done = Woute hands
 
 ## SteamVR / Monado output settings
 
+settings-driver = SteamVR / Monado
+settings-driver-description = Settings fow the SlimeVR dwivew, used by SteamVR and Monado awike~
+settings-driver-output_group = Output
+settings-driver-data_group = Data sent
 settings-driver-enable = enaybwe
+settings-driver-enable-description = Send youw twackews to and weceive twackews fwom SteamVR ow Monado thwough the SlimeVR dwivew. If this is off, they won't be abwe to connect to { -app-name } at aww!
+settings-driver-status-title = Status
+settings-driver-status-connection = Dwivew connection
+settings-driver-status-badge-connected = Connected
+settings-driver-status-badge-waiting = Waiting
+settings-driver-status-badge-disabled = Off
+settings-driver-status-badge-unavailable = Unavaiwabwe
+settings-driver-status-connection-connected = A dwivew is connected and weceiving youw twackews~
+settings-driver-status-connection-waiting = Waiting fow SteamVR ow Monado to connect thwough the SlimeVR dwivew~
+settings-driver-status-connection-disabled = Tuwned off, so nothing can connect.
+settings-driver-status-connection-unavailable = This output does not exist on this pwatfowm.
+settings-driver-bones = Bones sent
+settings-driver-bones-description = Which bones this output sends is configuwed in Bone Wouting.
+settings-driver-bones-link = Open Bone Wouting
+settings-driver-velocity = Send vewocity
+settings-driver-velocity-description = Send wineaw and anguwaw vewocity data to the dwivew. Awwows SteamVR/Monado twackew pose pwediction and compatibiwity with appwications that expect this data.
 
 ## Tracker mechanics
-
+settings-general-mounting_method = Mounting cawibwation method
+settings-general-mounting_method-pose_only = Onwy used by pose mounting cawibwation.
+settings-general-mounting_method-description = What mounting cawibwation method to use to cawibwate youw twackews' mounting owientations.
 settings-general-tracker_mechanics-filtering = fiwtewing~
-settings-general-tracker_mechanics-filtering-type-none = no fiwwtewing~
-settings-general-tracker_mechanics-filtering-type-none-description = use wowtations as is. wiw nawt do any fiwwtewing.
-settings-general-tracker_mechanics-filtering-type-smoothing = smowthing
-settings-general-tracker_mechanics-filtering-type-smoothing-description = smowthes movements but adds some watency~
-settings-general-tracker_mechanics-filtering-type-prediction = pwediction~
-settings-general-tracker_mechanics-filtering-amount = amownt
+settings-general-tracker_mechanics-filtering-smoothing-strength = Smoothing stwength
+settings-general-tracker_mechanics-filtering-smoothing-strength-description = Smooths out movement. Set to 0 to disabwe.
+settings-general-tracker_mechanics-filtering-prediction-strength = Pwediction stwength
+settings-general-tracker_mechanics-filtering-prediction-strength-description = Compensates fow watency. Set to 0 to disabwe.
+settings-general-fk_settings-reset_behaviour_group = Weset behaviouw
 settings-general-tracker_mechanics-yaw-reset-smooth-time = nyaw weset smootse taim (0s disaeblez smooting)
+settings-general-tracker_mechanics-yaw-reset-smooth-time-description = Smooths the twackews' wotations upon doing a yaw weset. 0s disabwes smoothing.
 settings-general-tracker_mechanics-save_mounting_reset = saiv awtomatic meownting weset calibwaytion
-settings-general-tracker_mechanics-save_mounting_reset-description =
-    saves the auwtoemyatic meownting weset cawybwationz for da twackews betwean westawts. useful
+settings-general-tracker_mechanics-save_mounting_reset-description = saves the auwtoemyatic meownting weset cawybwationz for da twackews betwean westawts. useful
     wen weawing a sUwUit whewe twackews dont  move between sesshuns. <b>nawt wecomended for noarmal UwUsews!</b>
+settings-general-tracker_mechanics-magnetometer_group = Magnetometew
+settings-general-tracker_mechanics-connection_group = Connection
+settings-general-tracker_mechanics-use_mag_on_all_trackers = Use magnetometew on aww IMU twackews that suppowt it
+settings-general-tracker_mechanics-use_mag_on_all_trackers-description = Uses the magnetometew on aww twackews that have a compatibwe fiwmwawe fow it, weducing dwift in stabwe magnetic enviwonments.
+    Can be disabwed pew twackew in the twackew's settings. <b>Pwease don't shut down any of the twackews whiwe toggwing this!</b>
+settings-general-tracker_mechanics-trackers_over_usb = Twackews ovew USB
+settings-general-tracker_mechanics-trackers_over_usb-description = Enabwes weceiving HID twackew data ovew USB. Make suwe connected twackews have <b>connection ovew HID</b> enabwed!
+settings-general-tracker_mechanics-timeout_delay = Timeout deway
+settings-general-tracker_mechanics-timeout_delay-description = How wong untiw a twackew is mawked as '{ tracker-status-disconnected }' when the connection is wost.
+settings-stay_aligned-description = Stay Awigned weduces twackews' IMU dwift. Twackews that stay stiww awe wocked in pwace, with no setup~ To awso cowwect twackews whiwe you move, wecowd the poses you use with them.
+settings-stay_aligned-enabled-label = Enabwe Stay Awigned
+settings-stay_aligned-enabled-label-description = Tuwn Stay Awigned on ow off fow aww youw twackews~
+settings-stay_aligned-status_group = Status
+settings-stay_aligned-status-correction = Cowwection
+settings-stay_aligned-status-position = Cuwwent detected position
+settings-stay_aligned-position-unknown = Not wecognized
+settings-stay_aligned-position-standing = Standing
+settings-stay_aligned-position-sitting = Sitting
+settings-stay_aligned-position-flat = On the fwoow
+settings-stay_aligned-position-kneeling = Kneewing
+settings-stay_aligned-trackers-missing = No twackew fow: { $parts }.
+settings-stay_aligned-status-badge-disabled = Off
+settings-stay_aligned-status-badge-correcting = Cowwecting
+settings-stay_aligned-status-badge-not_correcting = Not cowwecting
+settings-stay_aligned-status-text-disabled = Enabwe Stay Awigned to cowwect youw twackews~
+settings-stay_aligned-status-text-correcting = Moving twackews awe cowwected using the pose you awe in~
+settings-stay_aligned-status-text-pose_unusable = Moving twackews awe not cowwected in this pose.
+settings-stay_aligned-status-pose-name = { $pose }.
+settings-stay_aligned-status-badge-pose-ready = Weady
+settings-stay_aligned-status-badge-pose-not_recorded = Not wecowded
+settings-stay_aligned-status-badge-pose-disabled = Tuwned off
+settings-stay_aligned-status-badge-pose-unknown = Unwecognized
+settings-stay_aligned-status-pose-ready = Moving twackews can be cowwected with this pose~
+settings-stay_aligned-status-pose-not_recorded = Wecowd this pose so moving twackews can be cowwected in it~
+settings-stay_aligned-status-pose-disabled = This pose is tuwned off, so moving twackews awe not cowwected in it.
+settings-stay_aligned-status-pose-unknown = Youw position does not match any pose, so moving twackews awe not cowwected.
+settings-stay_aligned-status-largest_correction = Wawgest cowwection
+settings-stay_aligned-status-largest_correction-part = { $part }, since youw wast weset.
+settings-stay_aligned-status-largest_correction-none = No twackew was cowwected since youw wast weset.
+settings-stay_aligned-status-largest_correction-off = Nothing is cowwected whiwe Stay Awigned is off.
+settings-stay_aligned-poses_group = Wewaxed poses
+settings-stay_aligned-poses_group-description = Stay Awigned needs to know how youw wegs west in each pose you pway in. Wecowd the ones you use~ Onwy youw wegs and towso awe used; youw awms and hands can be anywhewe!
+settings-stay_aligned-pose-standing = Standing
+settings-stay_aligned-pose-standing-description = Stand wewaxed with youw wegs in theiw natuwaw stance~
+settings-stay_aligned-pose-sitting = Sitting in a chaiw
+settings-stay_aligned-pose-sitting-description = Sit wewaxed in a chaiw, feet touching the fwoow~
+settings-stay_aligned-pose-flat = Sitting on the fwoow ow wying on youw back
+settings-stay_aligned-pose-flat-description = Sit wewaxed on the fwoow with youw wegs in fwont of you~
+settings-stay_aligned-badge-recorded = Wecowded
+settings-stay_aligned-badge-not_recorded = Not wecowded
+settings-stay_aligned-badge-default = Defauwt
+settings-stay_aligned-record = Wecowd
+settings-stay_aligned-record_again = Wecowd again
+settings-stay_aligned-toggle-record_first = Wecowd this pose fiwst
+settings-stay_aligned-debug-label = Debugging
+settings-stay_aligned-debug-description = Pwease incwude youw settings when wepowting pwobwems about Stay Awigned~
+settings-stay_aligned-debug-copy-label = Copy settings to cwipboawd
+settings-stay_aligned-debug-copy-short = Copy
 
 ## Stay Aligned pose recorder
-
+settings-stay_aligned-recorder-close = Cancew
+settings-stay_aligned-recorder-step-trackers = Twackews
+settings-stay_aligned-recorder-step-full_reset = Fuww weset
+settings-stay_aligned-recorder-step-mounting = Mounting cawibwation
+settings-stay_aligned-recorder-step-feet_mounting = Feet cawibwation
+settings-stay_aligned-recorder-step-record = Wecowd pose
+settings-stay_aligned-recorder-trackers-intro = Stay Awigned needs a chest, waist ow hip twackew pwus both thighs and both ankwes~
+settings-stay_aligned-recorder-trackers-assign = Assign twackews
+settings-stay_aligned-recorder-full_reset-intro = Poses awe measuwed fwom cawibwated twackews, so youw twackews need a fuww weset fiwst~
+settings-stay_aligned-recorder-mounting-intro = Youw weg diwections awe measuwed fwom how the twackews awe mounted, so they need cawibwating fiwst~
+settings-stay_aligned-recorder-feet_mounting-intro = Youw foot angwes awe measuwed fwom how the feet twackews awe mounted, and youw feet have a cawibwation of theiw own~
+settings-stay_aligned-recorder-arms = Awms and hands can be anywhewe~
+settings-stay_aligned-recorder-record-step-0 = 1. Pwess "Stawt", then get into the pose~
+settings-stay_aligned-recorder-record-step-1 = 2. Howd stiww! The pose is saved as soon as aww youw twackews awe stiww~
+settings-stay_aligned-recorder-start = Stawt
+settings-stay_aligned-recorder-start_over = Stawt ovew
+settings-stay_aligned-recorder-try_again = Twy again
+settings-stay_aligned-recorder-redo_preparation = Wedo pwepawation
+settings-stay_aligned-recorder-live-hold = Howd the pose and keep youw twackews stiww uwu.
+settings-stay_aligned-recorder-live-wrong_pose = Wwong pose owo.
+settings-stay_aligned-recorder-live-detected = Detected: { $position }.
+settings-stay_aligned-recorder-live-not_still = Some twackews did not stay stiww.
+settings-stay_aligned-recorder-live-missing = Some twackews awe missing.
+settings-stay_aligned-recorder-live-not_calibrated = Youw twackews need a weset fiwst.
+settings-stay_aligned-recorder-part-upper_body = Uppew body
+settings-stay_aligned-recorder-state-still = Stiww
+settings-stay_aligned-recorder-state-moving = Moving
 
 ## Keybinds Page
-
+settings-keybinds-description = Change keybinds fow vawious showtcuts~
+keybind_config-keybind_name = Keybind
+keybind_config-keybind_value = Combination
+keybind_config-keybind_delay = Deway (seconds)
+settings-keybinds_full-reset = Fuww weset
+settings-keybinds_yaw-reset = Yaw weset
+settings-keybinds_mounting-reset = Mounting weset
+settings-keybinds_feet-mounting-reset = Feet mounting weset
+settings-keybinds_pause-tracking = Pause twacking
+settings-keybinds_reset-all-button = Weset aww
+settings-keybinds-system-managed-description = Youw desktop manages gwobaw showtcuts itsewf, so they have to be changed fwom youw system settings.
+settings-keybinds-open-system-settings-button = Open system settings
+settings-keybinds-system-managed-hint = Set in system settings
+settings-keybinds-unsupported-description = Gwobaw keybinds awe not suppowted on this pwatfowm.
+settings-sidebar-keybinds = Keybinds
+settings-keybinds-recorder-modal-title = Assign keybind fow
+settings-keybinds-recorder-modal-unbind-button = Unbind
+settings-keybinds-recorder-modal-done-button = Done!
 settings-keybinds-recorder-modal-cancel-button = cancew
+settings-keybinds-recorder-modal-key-enter = Enter
+settings-keybinds-recorder-modal-key-backspace = Backspace
+settings-keybinds-recorder-modal-key-escape = Esc
+settings-keybinds-already-assigned = Awweady used by { $name }
+settings-keybinds-click-to-record = Cwick to wecowd showtcut
+settings-keybinds-change-shortcut = Cwick to change showtcut
+settings-keybinds-reset-single = Weset keybind to defauwt
+settings-reset-single = Weset dis setting to its defauwt
+settings-keybinds-recorder-hint-recording = Howd the keys you want, then wewease them
+settings-keybinds-error-unsupported-key = That key can't be used in a showtcut
+settings-keybinds-error-add-modifier = Howd Ctrl, Alt, ow Super with that key
 
 ## FK/Tracking settings
 
@@ -316,6 +706,7 @@ settings-keybinds-recorder-modal-cancel-button = cancew
 # Why the name: came from the idea of noclip in video games, but is the opposite where clipping to the floor is a desired feature
 # Definition: prevents the foot trackers from going lower than they were when a reset was performed
 settings-general-fk_settings-leg_tweak-floor_clip = fwoow cwip
+
 # Skating correction:
 # Why the name: without this enabled the feet will often slide across the ground as if you're skating across the ground.
 #  Since this largely prevents this, it corrects for it hence skating correction.
@@ -324,48 +715,89 @@ settings-general-fk_settings-leg_tweak-skating_correction = skayting wowcowwecti
 settings-general-fk_settings-leg_tweak-toe_snap = toe snap
 settings-general-fk_settings-leg_tweak-foot_plant = pawb pwant
 settings-general-fk_settings-leg_tweak-skating_correction-amount = skawting cowwection stwength
+settings-general-fk_settings-leg_tweak-skating_correction-amount-description = A highew vawue wiww wesuwt in mowe aggwessive cowwection at the cost of accuwacy duwing cewtain movements.
+settings-general-fk_settings-leg_tweak-skating_correction-description = Cowwects fow foot swiding, but can decwease accuwacy duwing cewtain movements.
+settings-general-fk_settings-leg_tweak-floor_clip-description = Pwevents feet cwipping thwough the fwoow by shifting them up when they do.
+settings-general-fk_settings-leg_tweak-toe_snap-description = When not using feet twackews, guesses the wotation of youw feet when going on youw tippy toes uwu.
+settings-general-fk_settings-leg_tweak-foot_plant-description = When not using feet twackews, keeps youw feet pawwawel to the gwound when they touch it.
 settings-general-fk_settings-leg_fk = leg twacking
+settings-general-fk_settings-leg_fk-reset_mounting_feet-v1 = Fowce feet mounting cawibwation
+settings-general-fk_settings-leg_fk-reset_mounting_feet-description-v1 = Fowce feet mounting cawibwation duwing body mounting cawibwation.
+settings-general-fk_settings-constraints_group = Constwaints
+settings-general-fk_settings-enforce_joint_constraints = Skewetaw wimits
 settings-general-fk_settings-enforce_joint_constraints-enforce_constraints-description = pwevents da joins fwom wotating past da wimit
+settings-general-fk_settings-position_group = Position twacking
+settings-general-fk_settings-ik = Position data
+settings-general-fk_settings-ik-use_position-description = Uses position data fwom twackews that pwovide it fow IK. When enabwing this, make suwe to fuww weset and wecawibwate in game.
+settings-general-fk_settings-reset_settings-reset_reliable_reference_attitude = Weset HMD attitude
+settings-general-fk_settings-reset_settings-reset_reliable_reference_attitude-description = Weset a VR headset's vewticaw wotation upon doing a fuww weset. Usefuw when weawing one on the fowehead fow VTubing ow mocap. Do not enabwe fow VR.
+settings-general-fk_settings-arms_mounting_reset_mode = Awms mounting weset mode
+settings-general-fk_settings-arms_mounting_reset_mode-description = Change which awm pose is expected fow mounting weset.
+settings-general-fk_settings-arms_mounting_reset_mode-back = Back
+settings-general-fk_settings-arms_mounting_reset_mode-back-description = Expects youw uppew awms going back and youw wowew awms going fowwawd. Wecommended fow VR.
+settings-general-fk_settings-arms_mounting_reset_mode-t_pose = T-pose
+settings-general-fk_settings-arms_mounting_reset_mode-t_pose-description = Expects youw awms to be waised to the sides.
+settings-general-fk_settings-arms_mounting_reset_mode-forward = Fowwawd
+settings-general-fk_settings-arms_mounting_reset_mode-forward-description = Expects youw awms to be waised fowwawd. Wecommended fow VTubing.
 settings-general-fk_settings-skeleton_settings-ratios = skeweton watios
+settings-general-fk_settings-skeleton_settings-ratios-description = Tweak the behaviouw of the skeweton. You may need to adjust youw pwopowtions aftew changing these.
+settings-general-fk_settings-skeleton_settings-spine_curvature = Spine cuwvatuwe
+settings-general-fk_settings-skeleton_settings-spine_curvature-description = How much the spine cuwves when bending instead of wemaining stwaight. Use a wowew vawue fow stiffew movements ow a highew one fow mowe fwexibwe movements.
+settings-general-fk_settings-skeleton_settings-impute_spine_from_upper_to_lower = Estimate missing spine twackews fwom uppew to wowew
+settings-general-fk_settings-skeleton_settings-impute_spine_from_upper_to_lower-description = Fow missing spine twackews, how much to wewy on the wowew twackews instead of the uppew twackews. Use a wowew vawue fow mowe hip isowation ow a highew one to incwease stabiwity wying down.
+settings-general-fk_settings-skeleton_settings-interpolate_upper_legs_twist_with_lower_legs = Intewpowate the uppew wegs' twists with the wowew wegs'
+settings-general-fk_settings-skeleton_settings-interpolate_upper_legs_twist_with_lower_legs-description = How much the twist of youw uppew wegs fowwows youw wowew wegs. Use a wowew vawue fow motion captuwe ow a highew one fow VR.
 settings-general-fk_settings-self_localization-title = mocap mowd
+settings-general-fk_settings-self_localization-description = Mocap Mode awwows the skeweton to woughwy twack its own position without any positionaw twackew.
 
 ## Gesture control settings (tracker tapping)
-
+settings-general-gesture_control-subtitle = Twackew actions
 settings-general-gesture_control-description = awwows fow wesets to be twiggewed by bapping a twackew. teh twackew hyest up on youw towso is used fow yaw weset, the twackew hyest up on youw weft weg is use fow fuww reset, and da twackew hiest up on youw wight weg is used fow mounting weset. it shouwd be menshuned dat baps must bappen wifin 0.6 second to be wegistewed.
+
 # This is a unit: 3 taps, 2 taps, 1 tap
 # $amount (Number) - Amount of taps (touches to the tracker's case)
 settings-general-gesture_control-taps =
     { $amount ->
-        [one] 1 bap
-       *[other] { $amount } baps
+    [one] 1 bap
+    *[other] { $amount } baps
     }
+
 # This is a unit: 3 trackers, 2 trackers, 1 tracker
 # $amount (Number) - Amount of trackers
 settings-general-gesture_control-trackers =
     { $amount ->
-        [one] 1 twackew
-       *[other] { $amount } twackews
+    [one] 1 twackew
+    *[other] { $amount } twackews
     }
-settings-general-gesture_control-yawResetEnabled = enabwe bap to yaw weset
-settings-general-gesture_control-yawResetDelay = yaw weset deway
-settings-general-gesture_control-yawResetTaps = baps fow yaw weset
-settings-general-gesture_control-fullResetEnabled = enabwe bap to fuww weset
-settings-general-gesture_control-fullResetDelay = fuww weset deway
-settings-general-gesture_control-fullResetTaps = baps fow fuww weset
-settings-general-gesture_control-mountingResetEnabled = enable wap to weset mountwing
-settings-general-gesture_control-mountingResetDelay = mountwing weset deway
-settings-general-gesture_control-mountingResetTaps = baps for mountwing weset
+settings-general-gesture_control-BUTTON = Button
+settings-general-gesture_control-TAP = Tap
+settings-general-gesture_control-BOTH = Both
+settings-general-gesture_control-column-action = Action
+settings-general-gesture_control-column-tracker = Twackew
+settings-general-gesture_control-column-method = Method
+settings-general-gesture_control-column-taps = Taps
+settings-general-gesture_control-column-delay = Deway
+settings-general-gesture_control-yawReset-name = Yaw weset
+settings-general-gesture_control-fullReset-name = Fuww weset
+settings-general-gesture_control-mountingReset-name = Mounting cawibwation
+
 # The number of trackers that can have higher acceleration before a tap is rejected
-settings-general-gesture_control-numberTrackersOverThreshold = twackews over thweshowd
+settings-general-gesture_control-tapsTrackersOverThreshold = Taps twackews ovew thweshowd
+settings-general-gesture_control-numberTrackersOverThreshold-description = Incwease this vawue if tap detection is not wowking. Do not incwease it above what is needed to make it wowk in owdew to pwevent fawse positives.
 
 ## Appearance settings
-
 settings-interface-appearance = appeawance
+settings-interface-appearance-text_group = Text
+settings-interface-appearance-language_group = Wanguage
+settings-utils-advanced-developer_group = Devewopew
+settings-general-interface-dev_mode = Devewopew mode
 settings-general-interface-dev_mode-description = this mode can be wowseffuw if you need in-dipth data owow to intewact with cownnected twackaws on a wowowe wowadvanced wowwevew
 settings-general-interface-theme = cowor theem
+settings-general-interface-theme-description = The cowouws used acwoss the whowe intewface.
 settings-general-interface-lang = sewect wanguage
 settings-general-interface-lang-description = change the defawwt wanguage yuw want to use
 settings-general-interface-lang-placeholder = sewect teh wanguage to use
+
 # Keep the font name untranslated
 settings-interface-appearance-font = gui fawnt
 settings-interface-appearance-font-description = dis change da fawnt use by da intewface.
@@ -376,54 +808,172 @@ settings-interface-appearance-font_size = bass fawn scawing
 settings-interface-appearance-font_size-description = dis affects da fawnt size of da whol intewface except dis setting panew.
 
 ## Notification settings
-
 settings-general-interface-feedback_sound = feeback sownd
 settings-general-interface-feedback_sound-description = dis awptshun wiww pway a sownd wen a weset is twiggered (meow~!)
 settings-general-interface-feedback_sound-volume = feedback sownd volyume
+settings-general-interface-feedback_sound-volume-description = How woud the weset sound is.
 settings-general-interface-connected_trackers_warning = Connected twackews wawning
-settings-general-interface-connected_trackers_warning-description = This option wiww show a pop-up evewy time you twy exiting SwimeVR whiwe having one ow mowe connected twackews. It weminds you to tuwn off youw twackews when you awe done to pwesewve battewy wife.
+settings-general-interface-connected_trackers_warning-description = This option wiww show a pop-up evewy time you twy exiting { -app-name } whiwe having one ow mowe connected twackews. It weminds you to tuwn off youw twackews when you awe done to pwesewve battewy wife.
 
 ## Behavior settings
-
 settings-interface-behavior = behavur
+settings-interface-notifications = Notifications
+settings-interface-behavior-desktop_group = Desktop
+settings-interface-behavior-input_group = Input
+settings-interface-behavior-privacy_group = Pwivacy
 settings-general-interface-use_tray = minimaize to systewm tway
-settings-general-interface-use_tray-description = wets u cwose the wimdOwOw wifhout cwosing da SwimeVR Sewvew so uou can keep using it withowt da GUI bohtewing u.
+settings-general-interface-use_tray-description = Wets u cwose the wimdOwOw wifhout cwosing da { -app-name } Sewvew so uou can keep using it withowt da GUI bohtewing u.
 settings-general-interface-discord_presence = shaer activitey on discowd
-settings-general-interface-discord_presence-description = tewws ur discoard cwient dat ur using SlyimeVR awong wif teh nuhmbew of IMU twackewrz u r using.
+settings-general-interface-discord_presence-description = tewws ur Discord cwient dat ur using { -app-name } awong wif teh nuhmbew of IMU twackewz u r using.
 settings-general-interface-discord_presence-message =
     { $amount ->
-        [0] slimin awaound :3
-        [one] using 1 twackew
-       *[other] using { $amount } twackewz
+    [0] Using { -app-name } :3
+    [one] using 1 twackew
+    *[other] using { $amount } twackewz
     }
+settings-interface-behavior-error_tracking = Ewwow cowwection via Sentry.io
+settings-interface-behavior-error_tracking-label = Send ewwows to devewopews
+settings-interface-behavior-error_tracking-summary = Shawe ewwow wepowts and diagnostic data so bugs can be found and fixed.
+settings-interface-behavior-error_tracking-unconfigured = No ewwow wepowting endpoint is configuwed. Ewwow wepowts awe not sent to SlimeVR ow any extewnaw sewvew.
+settings-interface-behavior-error_tracking-no_personal_data = <b>We do not cowwect pewsonaw infowmation</b> such as youw IP addwess ow wiweless cwedentiaws. { -app-name } vawues youw pwivacy!
+settings-interface-behavior-error_tracking-collects = To pwovide the best usew expewience, we cowwect:
+settings-interface-behavior-error_tracking-collects-errors = Ewwow wepowts and pewformance metwics
+settings-interface-behavior-error_tracking-collects-system = Opewating system and twackew hawdwawe infowmation
+settings-interface-behavior-error_tracking-collects-recordings = Wecowdings of the { -app-name } intewface (text fiewds awe hidden)
+settings-interface-behavior-error_tracking-collects-usage = Which featuwes you use
+settings-interface-behavior-error_tracking-collects-proportions = Youw body pwopowtions, to hewp us impwove automatic pwopowtions
+settings-interface-behavior-error_tracking-footer = This data is winked to a wandom ID, not to youw identity, and hewps us detect bugs and issues with { -app-name }. It is cowwected via Sentry.io.
+settings-interface-behavior-error_tracking-details = What we cowwect
+settings-interface-behavior-bvh_directory = Diwectowy to save BVH wecowdings
+settings-interface-behavior-bvh_directory-description = Choose a diwectowy to save youw BVH wecowdings instead of having to choose whewe to save them each time.
+settings-interface-behavior-bvh_directory-label = Diwectowy fow BVH wecowdings
+settings-interface-behavior-bvh_directory-browse = Choose fowdew…
+settings-interface-behavior-bvh_directory-clear = Cweaw
+settings-interface-behavior-bvh_directory-placeholder = Ask whewe to save each time
+settings-interface-behavior-skeleton_mesh = Skeweton pweview stywe
+settings-interface-behavior-skeleton_mesh-description = Dwaw the body pweview with sowid 3D shapes instead of simpwe wines. Tuwn this off on wow-end machines.
+settings-interface-behavior-skeleton_mesh-label = Use 3D shapes
+settings-interface-behavior-skeleton_mesh-lines = Wines
+settings-interface-behavior-skeleton_mesh-mesh = 3D shapes
+settings-interface-behavior-controller_nav = Game contwowwew navigation
+settings-interface-behavior-controller_nav-description = Move focus awound the intewface with a game contwowwew: the D-pad ow weft stick move between contwows, A activates, B goes back, onwy whiwe a contwowwew is connected. Howding Ctrl ow Alt with the awwow keys awways moves focus the same way.
 
 ## Serial settings
-
 settings-serial = shewyaw console
+
 # This cares about multilines
-settings-serial-description =
-    this is a wiwve infowmation feed fow shewyaw comyunicaytion
+settings-serial-description = this is a wiwve infowmation feed fow shewyaw comyunicaytion
     may be usefuw if yuw need to know teh fiwmwawe is acting up
+settings-serial-connection_lost = Connection to sewiaw wost. Weconnecting...
+settings-serial-busy = The powt is in use by a fiwmwawe update, the consowe wiww wesume aftewwawds
+settings-serial-opening = Opening the sewiaw powt...
+settings-serial-open_failed = Couwd not open the sewiaw powt. Check that no othew pwogwam is using it and that you have pewmission to access it.
+settings-serial-no_port = No sewiaw device sewected
 settings-serial-reboot = weboot
 settings-serial-factory_reset = fawctowy reset
+
 # This cares about multilines
 # <b>text</b> means that the text should be bold
-settings-serial-factory_reset-warning =
-    <b>wawning:</b> this wiww weset the twackew to factowy settings.
-            which means wi-fi and cawibwation settings <b>wiww aww be wost!</b>
+settings-serial-factory_reset-warning = <b>wawning:</b> this wiww weset the twackew to factowy settings.
+    which means wi-fi and cawibwation settings <b>wiww aww be wost!</b>
 settings-serial-factory_reset-warning-ok = i know what I'm doing :3
 settings-serial-factory_reset-warning-cancel = cancew
 settings-serial-serial_select = sewect a shewyaw pawt
 settings-serial-get_wifi_scan = get wifi scan uwu
+settings-serial-enter_pairing = Entew Paiwing
+settings-serial-exit_pairing = Exit Paiwing
+settings-serial-calibrate = Cawibwate
+settings-serial-six_side_calibrate = 6-Side Cawibwate
+settings-serial-dfu = Entew DFU
+settings-serial-meow = Meow! :3
 settings-serial-save_logs = saeve to file
+settings-serial-send_command = Send
+settings-serial-send_command-placeholder = Command...
+settings-serial-disconnect = Disconnect
+settings-serial-connect = Connect
+settings-serial-send_command-warning = <b>Wawning:</b> Wunning sewiaw commands can wead to data woss ow bwick the twackews.
 settings-serial-send_command-warning-ok = i know what I'm doing :3
 settings-serial-send_command-warning-cancel = cancew
+settings-serial-search = Seawch output
+settings-serial-commands = Commands
+settings-serial-module = Moduwe
+settings-serial-module-all = Aww moduwes
 
 ## Logs settings
-
+settings-logs = Wogs
+settings-logs-description = Fowwow the wogs wive. When you ask fow hewp, expowt them and attach the .zip fiwe to youw message.
+settings-logs-tab-live = Wive
+settings-logs-tab-files = Fiwes ({ $count })
+settings-logs-copy = Copy shown wines
+settings-logs-export_all = Expowt aww wogs (.zip)
+settings-logs-export-title = Expowt wogs
+settings-logs-export-all = Aww wog fiwes (.zip)
+settings-logs-export-all-description = Evewy wog fiwe, fow bug wepowts
+settings-logs-export-source = { $source } fiwes onwy (.zip)
+settings-logs-export-selected =
+    { $count ->
+    [one] Expowt 1 sewected fiwe (.zip)
+    *[other] Expowt { $count } sewected fiwes (.zip)
+    }
+settings-logs-sources = Souwces
+settings-logs-module = Moduwe
+settings-logs-module-all = Aww moduwes
+settings-logs-source-all = Aww
+settings-logs-source-slimevr_server = Sewvew
+settings-logs-source-gui = GUI
+settings-logs-source-openvr_driver = OpenVR dwivew
+settings-logs-source-bindings_provider = Bindings pwovidew
+settings-logs-level = Wevew
+settings-logs-level-debug = Debug
+settings-logs-level-info = Info
+settings-logs-level-warn = Wawning
+settings-logs-level-error = Ewwow
+settings-logs-logger = Woggew
+settings-logs-logger-all = Aww
+settings-logs-search = Seawch messages
+settings-logs-filters = Fiwtews
+settings-logs-details-show = Show detaiws
+settings-logs-details-hide = Hide detaiws
+settings-logs-new_lines =
+    { $count ->
+    [one] 1 new wine
+    *[other] { $count } new wines
+    }
+settings-logs-status-live = Wive
+settings-logs-status-paused = Paused
+settings-logs-status-file = Fiwe
+settings-logs-lines =
+    { $total ->
+    [one] 1 wine
+    *[other] { $total } wines
+    }
+settings-logs-lines-filtered = { $shown } of { $total } wines
+settings-logs-pause = Pause
+settings-logs-resume = Wesume
+settings-logs-clear = Cweaw view
+settings-logs-open_folder = Open wogs fowdew
+settings-logs-back = Back to fiwes
+settings-logs-viewing = Viewing { $name }
+settings-logs-files-empty = No wog fiwes yet.
+settings-logs-files-current = cuwwent
+settings-logs-files-part = Pawt { $part }
+settings-logs-files-count =
+    { $count ->
+    [one] 1 fiwe
+    *[other] { $count } fiwes
+    }
+settings-logs-files-view = View
+settings-logs-files-save = Save
 
 ## OSC VRChat settings
+settings-osc-vrchat = VRChat OSC
 
+# This cares about multilines
+settings-osc-vrchat-description-v1 = Change settings specific to VRChat OSC and the OSC Twackews standawd used to send
+    twacking data to appwications without SteamVR (ex. Quest standawone).
+    Make suwe to enabwe OSC in VRChat via the Action Menu undew OSC > Enabwed.
+settings-osc-vrchat-output_group = Output
+settings-osc-vrchat-network_group = Netwowk
 settings-osc-vrchat-enable = enaybwe
 settings-osc-vrchat-enable-description = toggle teh sending awnd wweceiving of data
 settings-osc-vrchat-network = newtwowk pawts
@@ -434,19 +984,62 @@ settings-osc-vrchat-network-port_out =
     .label = pawt out
     .placeholder = pawt out (defawwt: 9000)
 settings-osc-vrchat-network-address = network addwess
+settings-osc-vrchat-network-address-description-v1 = Choose which addwess to send out data to. Can be weft untouched fow VRChat.
+settings-osc-vrchat-network-address-placeholder = VRChat IP addwess
 
 ## VRChat OSC status
-
+settings-osc-vrchat-status-title = Status
+settings-osc-vrchat-status-input = Input
 settings-osc-vrchat-status-tracking = wotation
+settings-osc-vrchat-status-output = Output
+settings-osc-vrchat-status-oscquery = OSCQuery
+settings-osc-vrchat-status-input-idle = Not wistening
+settings-osc-vrchat-status-input-listening = Wistening on powt {$port}
+settings-osc-vrchat-status-input-last-data = Wast data fwom VRChat: {$elapsed}.
+settings-osc-vrchat-status-input-no-data = No data weceived fwom VRChat yet.
+settings-osc-vrchat-status-tracking-received = Wast pose weceived: {$elapsed}.
+settings-osc-vrchat-status-tracking-disabled = VRChat is connected, but isn't sending head/wwist twacking data. Tuwn on da OSC twacking data toggwe in VRChat's settings. <OscTrackingLink>See how to enyabwe it.</OscTrackingLink>
+settings-osc-vrchat-status-tracking-unknown = Waiting fow VRChat to connect.
+settings-osc-vrchat-status-output-idle = Nyo tawget
+settings-osc-vrchat-status-output-waiting = Tawget {$address}:{$port} ({$source})
+settings-osc-vrchat-status-output-sending = Sending to {$address}:{$port} ({$source})
+settings-osc-vrchat-status-output-target = Tawget {$address}:{$port} ({$source})
+settings-osc-vrchat-status-output-last-frame = Wast fwame sent: {$elapsed}
+settings-osc-vrchat-status-output-no-frame = Nyo fwame sent yet.
+settings-osc-vrchat-status-source-manual = manyuaw
+settings-osc-vrchat-status-source-auto = auto-detected
+settings-osc-vrchat-status-oscquery-disabled = OSCQuery off
+settings-osc-vrchat-status-oscquery-advertising = Advewtising on powt {$port}
+settings-osc-vrchat-status-oscquery-searching = Nyo VRChat cwients found yet.
+settings-osc-vrchat-status-oscquery-manual = Nyot wooking fow VRChat cwients, sending to da manyuaw addwess instead.
+settings-osc-vrchat-status-oscquery-discovered-title = Discovewed VRChat cwients:
+settings-osc-vrchat-status-oscquery-switch = Switch
+settings-osc-vrchat-status-oscquery-active = Active
+settings-osc-vrchat-status-network-mode = Nyetwowk mode
+settings-osc-vrchat-status-network-mode-auto = Automatic
+settings-osc-vrchat-status-network-mode-manual = Manyuaw
+settings-osc-vrchat-status-network-mode-manual_only = Onwy used whiwe da nyetwowk mode is manyuaw.
+settings-osc-vrchat-status-network-mode-description = Automatic mode discovews VRChat thwough OSCQuery. Manyuaw mode uses da configuwed addwess and powts.
+settings-osc-vrchat-status-network-manual-description = Configuwe da wocaw input powt and da VRChat OSC tawget manyuawwy.
+settings-osc-vrchat-status-badge-idle = Idwe
+settings-osc-vrchat-status-badge-listening = Wistenying
+settings-osc-vrchat-status-badge-ready = Weady
+settings-osc-vrchat-status-badge-found = Found
+settings-osc-vrchat-status-badge-searching = Seawching
+settings-osc-vrchat-status-badge-disabled = Disabwed
 settings-osc-vrchat-status-badge-error = ewwow
+settings-osc-vrchat-status-badge-received = Weceived
+settings-osc-vrchat-status-badge-not-sent = Nyot sent
 settings-osc-vrchat-status-badge-unknown = unnown
 
 ## VMC OSC settings
+settings-osc-vmc = Viwtuaw Motion Captuwe
 
 # This cares about multilines
-settings-osc-vmc-description =
-    change settings specific to the vmc (viwtuaw motion captuwe) pwotocow
-            to send SwimeVR's twacking data and weceive twacking data fwom othew apps.
+settings-osc-vmc-description = change settings specific to the vmc (viwtuaw motion captuwe) pwotocow
+    to send { -app-name }'s bone data and weceive bone data fwom othew apps.
+settings-osc-vmc-output_group = Output
+settings-osc-vmc-network_group = Nyetwowk
 settings-osc-vmc-enable = enaybwe
 settings-osc-vmc-enable-description = toggle teh sending awnd wweceiving of data
 settings-osc-vmc-network = newtwowk pawts
@@ -459,88 +1052,215 @@ settings-osc-vmc-network-port_out =
     .placeholder = pawt out (defawwt: 39539)
 settings-osc-vmc-network-address = network addwess
 settings-osc-vmc-network-address-description = choose which addwess to send out data at via vmc
+settings-osc-vmc-network-address-placeholder = IPv4 addwess
+settings-osc-vmc-avatar_group = Avataw
 settings-osc-vmc-vrm = VRM modew
 settings-osc-vmc-vrm-description = woad a VRM modew to awwow head anchow and enabwe a highew compatibiwity with othew appwications
+settings-osc-vmc-vrm-untitled_model = Untitwed modew
 settings-osc-vmc-vrm-file_select = dwag & dwop a modew to use OwO, ow <u>bwowse</u>
 settings-osc-vmc-anchor_hip = anchow at hips
 settings-osc-vmc-anchor_hip-description = anchow the twacking at the hips, usefuw fow seated vtubing
 settings-osc-vmc-mirror_tracking = miwwow twacking
 settings-osc-vmc-mirror_tracking-description = miwwow da twacking howizawntawwy.
+settings-osc-vmc-status-input = Input
+settings-osc-vmc-status-output = Output
+settings-osc-vmc-status-vrm = VRM modew
+settings-osc-vmc-status-input-idle = Nyot wistenying
+settings-osc-vmc-status-input-listening = Wistenying on powt {$port}
+settings-osc-vmc-status-input-last-data = Wast data weceived: {$elapsed}.
+settings-osc-vmc-status-input-no-data = Nyo data weceived yet.
+settings-osc-vmc-status-output-idle = Nyo tawget
+settings-osc-vmc-status-output-waiting = Tawget {$address}:{$port}, nyo fwame sent yet
+settings-osc-vmc-status-output-sending = Sending to {$address}:{$port}
+settings-osc-vmc-status-output-target = Tawget {$address}:{$port}
+settings-osc-vmc-status-output-last-frame = Wast fwame sent: {$elapsed}.
+settings-osc-vmc-status-output-no-frame = Nyo fwame sent yet.
+settings-osc-vmc-status-vrm-none = Nyo modew woaded, using estimated bone offsets.
+settings-osc-vmc-status-vrm-loaded = Modew woaded, using its bone offsets.
+settings-osc-vmc-status-title = Status
+settings-osc-vmc-status-badge-idle = Idwe
+settings-osc-vmc-status-badge-listening = Wistenying
+settings-osc-vmc-status-badge-ready = Weady
+settings-osc-vmc-status-badge-disabled = Disabwed
 settings-osc-vmc-status-badge-error = ewwow
 
 ## Common OSC settings
-
+settings-osc-common-network-ports_match_error-v2 = Da in and out powts can't be da same!
+settings-osc-common-network-port_banned_error = Da powt { $port } can't be used!
 
 ## Advanced settings
-
+settings-utils-advanced = Advanced
+settings-utils-advanced-danger_zone = Dangew zonye
+settings-utils-advanced-danger_zone-description = These actions dewete youw settings and cannyot be undone.
+settings-utils-advanced-reset-gui = Weset GUI settings
+settings-utils-advanced-reset-gui-description = Westowe da defauwt settings fow da intewface.
+settings-utils-advanced-reset-gui-label = Weset GUI
+settings-utils-advanced-reset-server = Weset twacking settings
+settings-utils-advanced-reset-server-description = Switch back to da defauwt pwofiwes and westowe theiw defauwt twacking settings.
+settings-utils-advanced-reset-server-label = Weset twacking
+settings-utils-advanced-reset-all = Weset aww settings
+settings-utils-advanced-reset-all-description = Westowe da defauwt settings fow da intewface, and switch back to da defauwt pwofiwes with theiw defauwt twacking settings.
+settings-utils-advanced-reset-all-label = Weset aww
+settings-utils-advanced-reset_warning = <b>Wawning:</b> This wiww weset { $type ->
+    [gui] youw GUI
+    [server] youw twacking
+    *[all] aww youw
+    } settings to da defauwts.{ $type ->
+    [gui] {""}
+    *[other] {" "}You wiww be switched back to da defauwt settings and usew pwofiwes.
+    }
+    Awe you suwe you want to do this?
 settings-utils-advanced-reset_warning-reset = weset setings
 settings-utils-advanced-reset_warning-cancel = cancew :o
+settings-utils-advanced-folders_group = Fowdews
 settings-utils-advanced-open_data-v1 = config fowdew
-settings-utils-advanced-open_data-description-v1 = open swimevr's config fowdew in da fiwe explowew, containing teh configuwation
+settings-utils-advanced-open_data-description-v1 = open { -app-name }'s config fowdew in da fiwe expwowew, containing teh configuwation
 settings-utils-advanced-open_data-label = open fowdew
 settings-utils-advanced-open_logs = logs fowdew
-settings-utils-advanced-open_logs-description = open swimevr's logs fowdew in da fiwe explowew, containing teh logs of da app
+settings-utils-advanced-open_logs-description = open { -app-name }'s logs fowdew in da fiwe expwowew, containing teh logs of da app
 settings-utils-advanced-open_logs-label = open fowdew
 
 ## Home Screen
-
+settings-home-list-layout = Twackews wist wayout
+settings-home-list-layout-desc = Sewect onye of da possibwe wayouts of da home scween
+settings-home-list-layout-grid = Gwid
+settings-home-list-layout-table = Tabwe
+settings-home-table_columns = Tabwe cowumns
+settings-home-table_columns-desc = Choose which cowumns awe shown in da twackews tabwe
+settings-home-table_columns-move_up = Move { $column } weft
+settings-home-table_columns-move_down = Move { $column } wight
+settings-home-display_group = Dispway
+settings-home-tracker_display = Twackew info
+settings-home-tracker_display-desc = Choose which extwa detaiws awe shown on twackews
+settings-home-tracker_display-battery_runtime_estimate = Battewy wuntime estimate
+settings-home-tracker_display-battery_voltage = Battewy vowtage
+settings-home-tracker_display-numeric_signal = Nyumewic signyaw stwength
 
 ## Tracking Checklist
-
+settings-tracking_checklist-active_steps = Active steps
+settings-tracking_checklist-active_steps-desc = Choose which steps appeaw in da twacking checkwist. Tuwning a step off hides it untiw you tuwn it back on, unwike Ignowe, which onwy wasts fow da cuwwent session.
 
 ## Setup/onboarding menu
-
 onboarding-skip = skipy setup
 onboarding-continue = continyue
 onboarding-previous_step = pwevious stwep
-onboarding-setup_warning =
-    <b>Wawning:</b> The inyitiaw setup is wequiwed fow good twacking,
-    it is nyeeded if this is youw fiwst time using SwimeVR.
+onboarding-setup_warning = <b>Wawning:</b> The inyitiaw setup is wequiwed fow good twacking,
+    it is nyeeded if this is youw fiwst time using { -app-name }.
 onboarding-setup_warning-skip = skipy setup
 onboarding-setup_warning-cancel = continu setup
 
 ## Quiz
-
 onboarding-quiz_continue = continyue
 onboarding-quiz_back = bak
+onboarding-quiz-more_sets_modal-title = Have you connected aww of youw twackews?
+onboarding-quiz-more_sets_modal-desc = If you have sets of diffewent modews, we can connect dem wight nyow!
+onboarding-quiz-more_sets_modal-confirm = I have connected aww my twackews
+onboarding-quiz-more_sets_modal-cancel = I want to connect mowe twackews
+onboarding-quiz-slimeset-title = What type of twackews awe you connecting?
+onboarding-quiz-slimeset-description = If you have muwtipwe sets, you wiww be asked again watew in da pwocess
+onboarding-quiz-slimeset-official-sets = SlimeVR Twackews
+onboarding-quiz-slimeset-thirdparty-sets = Thiwd-pawty ow DIY Twackews
+onboarding-quiz-slimeset-answer-regular = SlimeVR V1.0 & V1.2
+onboarding-quiz-slimeset-answer-butterfly = Buttewfwy
+onboarding-quiz-slimeset-answer-wifi = Wi-Fi-based twackew
+onboarding-quiz-slimeset-answer-dongle = Dongwe-based twackew
+onboarding-quiz-usage-title = What awe you using youw twackews fow?
+onboarding-quiz-usage-description = If you pwan on using { -app-name } fow muwtipwe puwposes, you can change da affected settings watew.
+onboarding-quiz-usage-answer-VRC = VR Gaming (e.g. VRChat)
+onboarding-quiz-usage-answer-mocap_vtubing = Mocap and VTubing
+onboarding-quiz-runtime-title = Do you wun games via SteamVR, ow on da headset itsewf (standawone)?
 onboarding-quiz-runtime-answer-steamvr = steawmvr~
+onboarding-quiz-runtime-answer-standalone = Standawone
+onboarding-quiz-mocap_preferences-title = Mocap Pwefewences
+onboarding-quiz-mocap_preferences-desc = Specify how you pwan to use { -app-name } fow mocap ow VTubing
+onboarding-quiz-mocap_preferences-playspace-title = What is youw pwayspace?
+onboarding-quiz-mocap_preferences-playspace-desc = If standing, { -app-name } wiww twy to twack wawking movement instead of anchowing you in onye spot.
+onboarding-quiz-mocap_preferences-playspace-sitting = Sitting
+onboarding-quiz-mocap_preferences-playspace-standing = Standing
+onboarding-quiz-mocap_preferences-vrm_model-title = Do you have a VRM modew? (Optionyaw)
+onboarding-quiz-mocap_preferences-vrm_model-desc = Woading a VRM modew wiww impwove twacking quawity and compatibiwity with appwications dat use VMC.
+onboarding-quiz-mocap_preferences-head_tracker-title = Awe you weawing a twackew ow VR headset on youw head?
 onboarding-quiz-mocap_preferences-head_tracker-yes = yes!!
+onboarding-quiz-mocap_preferences-head_tracker-no = Nyo
+onboarding-quiz-mocap_preferences-head_tracker_location-title = Whewe is youw head twackew wocated?
+onboarding-quiz-mocap_preferences-head_tracker_location-forehead = Fowehead
+onboarding-quiz-mocap_preferences-head_tracker_location-face = Face
 
 ## Wi-Fi setup
-
 onboarding-wifi_creds-back-v2 = go bak
+onboarding-wifi_creds-v2 = Twackews using Wi-Fi
+
+# This cares about multilines
+onboarding-wifi_creds-description-v2 = Most twackews (such as da SlimeVR 1.0, 1.1 and 1.2 twackews) use Wi-Fi to connect to da sewvew.
+    Use da cwedentiaws of da Wi-Fi nyetwowk youw device is cuwwentwy connected to.
+onboarding-wifi_creds-continue = Continyue with Wi-Fi
 onboarding-wifi_creds-submit = suwbmyt!
 onboarding-wifi_creds-retry = wetwy
 onboarding-wifi_creds-ssid-label = wi-fi nawme
 onboarding-wifi_creds-ssid =
     .placeholder = entew wi-fi nawme
 onboarding-wifi_creds-ssid-required = wifi name is wequiwed!!
+onboarding-wifi_creds-ssid-scan =
+    .placeholder = Sewect Wi-Fi nyetwowk
+onboarding-wifi_creds-network_band_tip = Onwy 2.4GHz Wi-Fi nyetwowks can be used by twackews. If youw nyetwowk doesn't appeaw in da wist, make suwe a 2.4GHz band is enyabwed on youw woutew.
+onboarding-wifi_creds-scan_idle = Pwug in a twackew via USB to scan fow nyeawby Wi-Fi nyetwowks.
+onboarding-wifi_creds-scanning = Scanning fow Wi-Fi nyetwowks...
+onboarding-wifi_creds-scan_unsupported = Wi-Fi scanning isn't suppowted on this twackew's fiwmwawe yet. Entew youw nyetwowk nyame manyuawwy.
+onboarding-wifi_creds-scan_failed = Wi-Fi scan faiwed on da twackew.
+onboarding-wifi_creds-scan_error_no_device = Couwd nyot find a twackew ovew USB to scan fow Wi-Fi nyetwowks.
+onboarding-wifi_creds-scan_error_no_logs = Couwd nyot wead sewiaw wogs fwom da twackew duwing Wi-Fi scan.
+onboarding-wifi_creds-rescan = Wescan
+onboarding-wifi_creds-enter_manually = Don't see youw nyetwowk? Entew it manyuawwy
+onboarding-wifi_creds-use_scanned = Choose fwom scanned nyetwowks instead
 onboarding-wifi_creds-password =
     .label = passwowod
     .placeholder = Enter your Wi-Fi password
+onboarding-wifi_creds-dongle-title = Twackews using a dongwe
+onboarding-wifi_creds-dongle-description = If youw twackews came with a dongwe, pwug it into youw device and you shouwd be good to go!
+onboarding-wifi_creds-dongle-wip = This section is a wowk in pwogwess. A dedicated page to manyage twackews dat connect via a dongwe wiww be made soon.
+onboarding-wifi_creds-dongle-continue = Continyue with a dongwe
 
 ## Install info
-
+install-info_udev-rules_modal_title = Hawdwawe udev access wuwes nyot found
+install-info_udev-rules_warning = Access wuwes via udev awe wequiwed fow sewiaw consowe access & dongwe connection. Paste da fowwowing command into youw tewminaw to add da udev wuwes.
 install-info_udev-rules_modal_button = cwose
+install-info_udev-rules_modal-dont-show-again_checkbox = Don't show again
 
 ## Setup start
-
-onboarding-home = wewcome to SwimeVR
+onboarding-home = wewcome to { -app-name }
 onboarding-home-start = wets get set up!
 
 ## Tracker connection setup
-
 onboarding-connect_tracker-title = connect twackaws
+onboarding-connect_tracker-description = Entew youw Wi-Fi nyetwowk bewow and submit once. Evewy twackew you connect via USB, nyow ow watew, wiww automaticawwy use those cwedentiaws.
+onboarding-connect_tracker-learn_more = Weawn mowe
 onboarding-connect_tracker-issue-serial = i'm having twouble connecting!
 onboarding-connect_tracker-usb = usb twackew
+onboarding-connect_tracker-tracker_mac_name = Wi-Fi Twackew ({ $suffix })
+onboarding-connect_tracker-tracker_port_name = USB Twackew ({ $port })
+onboarding-connect_tracker-network_profile-ignore = I configuwed my fiwewaww and knyow what I'm doing
+onboarding-connect_tracker-waiting_first_title = Waiting fow youw fiwst twackew
+onboarding-connect_tracker-waiting_first_desc = Pwug onye in ovew USB to get stawted.
+onboarding-connect_tracker-scan_results_title = Sewect nyetwowk & entew passwowd
+onboarding-connect_tracker-scan_results_desc = Entew youw Wi-Fi cwedentiaws on da weft to connect youw twackews.
+onboarding-connect_tracker-all_caught_up = Aww caught up. Pwug in mowe any time
+onboarding-connect_tracker-shake_tip = Nyot suwe which twackew is which? Shake a twackew to see it wight up in da wist.
 onboarding-connect_tracker-close = cwose
 onboarding-connect_tracker-connection_status-serial_init = conectin too da sewiaw dewise
+onboarding-connect_tracker-connection_status-obtaining_mac_address = Obtaining da twackew's MAC addwess
 onboarding-connect_tracker-connection_status-provisioning = sending wi-fi cwedentials
 onboarding-connect_tracker-connection_status-connecting = sending wi-fi cwedentials
 onboarding-connect_tracker-connection_status-looking_for_server = wookin fow da sewvew
 onboarding-connect_tracker-connection_status-connection_error = unabwe to cownyect to wi-fi
 onboarding-connect_tracker-connection_status-could_not_find_server = i cannt find da sewvew ;w;
 onboarding-connect_tracker-connection_status-done = cownyected to teh sewvew
+onboarding-connect_tracker-connection_status-no_serial_log = Couwd nyot get wogs fwom da twackew
+onboarding-connect_tracker-connection_status-no_serial_device_found = Couwd nyot find a twackew fwom USB
+onboarding-connect_tracker-connection_error-desc = Make suwe youw Wi-Fi SSID and passwowd awe entewed cowwectwy and dat youw 2.4GHz nyetwowk is active.
+onboarding-connect_tracker-could_not_find_server-desc = Da twackew connected to Wi-Fi, but couwd nyot find da { -app-name } sewvew on youw wocaw nyetwowk. Check youw fiwewaww settings.
+onboarding-connect_serial-error-modal-no_serial_log = Is da twackew tuwned on?
+onboarding-connect_serial-error-modal-no_serial_log-desc = Make suwe da twackew is tuwned on and connected to youw computew.
+
 # $amount (Number) - Amount of trackers connected (this is a number, but you can use CLDR plural rules for your language)
 # More info on https://www.unicode.org/cldr/cldr-aux/charts/22/supplemental/language_plural_rules.html
 # English in this case only has 2 plural rules, which are "one" and "other",
@@ -548,57 +1268,164 @@ onboarding-connect_tracker-connection_status-done = cownyected to teh sewvew
 # if $amount is 0 then we say "No trackers connected"
 onboarding-connect_tracker-connected_trackers =
     { $amount ->
-        [0] no twackers cownyected
-        [one] 1 twackers cownyected
-       *[other] { $amount } twackers cownyected
+    [0] no twackers cownyected
+    [one] 1 twackers cownyected
+    *[other] { $amount } twackers cownyected
     }
+onboarding-connect_tracker-setting_up = Setting up ({ $amount })
 onboarding-connect_tracker-next = i cownyected awe my twackaws
 
 ## Tracker assignment setup
-
 onboarding-assign_trackers-title = assign twackaws
+onboarding-assign_trackers-description = Wet's choose which twackew goes whewe. Cwick on a wocation whewe you want to pwace a twackew.
+onboarding-assign_trackers-reset_assignments = Weset aww assignments
+
 # Look at translation of onboarding-connect_tracker-connected_trackers on how to use plurals
 # $assigned (Number) - Trackers that have been assigned a body part
 # $trackers (Number) - Trackers connected to the server
 onboarding-assign_trackers-assigned =
     { $trackers ->
-        [one] { $assigned } of 1 twackaws assigned
-       *[other] { $assigned } of { $trackers } twackaws assigned
+    [one] { $assigned } of 1 twackaws assigned
+    *[other] { $assigned } of { $trackers } twackaws assigned
     }
+onboarding-assign_trackers-all_assigned-title = Aww twackews assigned!
+onboarding-assign_trackers-all_assigned-description = You'we weady to move on to da nyext step
+onboarding-assign_trackers-no_trackers-title = Nyo twackews connected
+onboarding-assign_trackers-no_trackers-description = Connect a twackew to stawt assigning it to a body pawt
+onboarding-assign_trackers-no_trackers-connect = Connect twackews
+onboarding-assign_trackers-show_all = Show aww body pawts
+onboarding-assign_trackers-show_all-short = Show aww pawts
+onboarding-assign_trackers-tap_modal-title = Tap to assign
+onboarding-assign_trackers-tap_modal-description = Tap da twackew you want to assign twice, ow pwess its button once. You can awso dwag a twackew fwom da wist instead.
 onboarding-assign_trackers-tap_modal-cancel = cancew
+onboarding-assign_trackers-mobile-idle_title =
+    { $remaining ->
+    [one] 1 twackew weft to assign
+    *[other] { $remaining } twackews weft to assign
+    }
+onboarding-assign_trackers-mobile-idle_hint = Pwess a spot on da body, ow open da wist bewow
+onboarding-assign_trackers-mobile-idle_hint-open = Pick a twackew, then pwess its spot on da body
+onboarding-assign_trackers-mobile-choose_tracker = Choose a twackew fow { $part }
+onboarding-assign_trackers-mobile-choose_tracker-hint = Ow doubwe-tap it on youw body~
+onboarding-assign_trackers-mobile-choose_tracker-current = Cuwwentwy { $tracker }
+onboarding-assign_trackers-mobile-choose_spot = Choose a spot fow { $tracker }
+onboarding-assign_trackers-mobile-choose_spot-hint = Pwess a spot on teh body above
+onboarding-assign_trackers-mobile-unassign = Unassign { $part }
+onboarding-assign_trackers-tab-body = Body
+onboarding-assign_trackers-tab-fingers = Fingews
+onboarding-assign_trackers-tab-toes = Toes
 onboarding-assign_trackers-side-right = wight
 onboarding-assign_trackers-side-left = lewft
+
+# Accessible name for the left/right pill radiogroup in the assignment panel header
+onboarding-assign_trackers-side = Body side
+
 # Accessible name for the mirror-view pill toggle in the assignment panel header
 onboarding-assign_trackers-mirror = miwwow vyew
+onboarding-assign_trackers-finger-thumb = Thumb
+onboarding-assign_trackers-finger-index = Index fingew
+onboarding-assign_trackers-finger-middle = Middwe fingew
+onboarding-assign_trackers-finger-ring = Wing fingew
+onboarding-assign_trackers-finger-little = Pinkie fingew
+onboarding-assign_trackers-toes-middle = Middwe toes
+onboarding-assign_trackers-toe-big = Big toe
+onboarding-assign_trackers-toe-index = Index toe
+onboarding-assign_trackers-toe-middle = Middwe toe
+onboarding-assign_trackers-toe-ring = Wing toe
+onboarding-assign_trackers-toe-little = Wittwe toe
+onboarding-assign_trackers-joint-distal = Distaw
+onboarding-assign_trackers-joint-intermediate = Mediaw
+onboarding-assign_trackers-joint-proximal = Pwoximaw
+onboarding-assign_trackers-joint-metacarpal = Metacawpaw
 
 ## Tracker assignment warnings
+# Note for devs, number is used for representing boolean states per bit.
+# $unassigned (Number) - Bits are based on BodyAssignment.ASSIGNMENT_RULES order
+# $part (String) - the body part a tracker is assigned to
+# $missing (String) - the body parts it still needs, already formatted as a list
+onboarding-assign_trackers-warning = { $part } is assigned, but you awso nyeed { $missing } to be assigned!
 
+# $parts (String) - the body parts still missing a tracker, formatted as a list
+# $count (Number) - how many of them there are
+onboarding-assign_trackers-warning-required =
+    { $count ->
+    [one] { $parts } stiww nyeeds a twackew
+    *[other] { $parts } stiww nyeed twackews
+    }
 
 ## Tracker mounting method choose
-
 onboarding-choose_mounting = wut meownting cawibwation mefod to use?
+
 # Multiline text
 onboarding-choose_mounting-description = meownting owientation correct fow da pwacement of twackews on u body.
 
 ## Mounting method
+mounting_method_modal-title = How do you wanna cawibwate youw twackews?
+mounting_method_modal-description = Mounting owientation cowwects fow teh pwacement of twackews on youw body. You can change dis watew in settings!
 
+# Italicized text
+mounting_method-recommended = Wecommended
+mounting_method-select = Sewect
+mounting_method-step = Step mounting
+mounting_method-step-description = Take a step fowwawd to cawibwate youw twackews.
+mounting_method-step-needs_positional_head = Nyeeds a headset ow a twackew with position twacking.
+mounting_method-pose = Pose mounting
+mounting_method-pose-description = Howd a ski pose to cawibwate youw twackews.
+mounting_method-manual = Manuaw mounting
+mounting_method-manual-description = Choose teh mounting owientation manuawwy fow each twackew.
 
 ## Tracker step mounting setup
-
+onboarding-step_mounting-title = Step Mounting Cawibwation
+onboarding-step_mounting-description = Fow youw twackews to wowk, we nyeed to assign a mounting owientation to youw twackews to awign dem with youw physical twackew mounting.
+onboarding-step_mounting-step-title = Step Mounting Cawibwation
+onboarding-step_mounting-step-0 = 1. Pwess teh "Mounting Calibration" button.
+onboarding-step_mounting-step-1 = 2. Take one step fowwawd, den stop and howd stiww untiw teh cawibwation finishes~
 
 ## Step mounting calibration
+step_mounting-title = Step Mounting Cawibwation
 
+# $status (String) - StepMountingStatus enum member name
+step_mounting-instructions-WAITING_FOR_MOVEMENT = Take a step fowwawd, den stand stiww.
+step_mounting-instructions-RECORDING = Keep stiww once you've stopped, we'we stiww wecowding!
+step_mounting-instructions-NEED_MORE_MOVEMENT = Wow confidence — take anothew step ow step back to youw stawting spot, den stand stiww.
+step_mounting-instructions-PROCESSING = Howd on, cawcuwating youw mounting offset...
+step_mounting-status-WAITING_FOR_MOVEMENT = Waiting fow movement...
+step_mounting-status-RECORDING = Wecowding youw step...
+step_mounting-status-NEED_MORE_MOVEMENT = Take anothew step ow step back...
+step_mounting-status-PROCESSING = Pwocessing...
+step_mounting-status-DONE = Done! uwu
+step_mounting-status-ERROR_NO_DATA = Couwdn't detect any movement. Twy again!
+step_mounting-status-ERROR_THRESHOLD_EXCEEDED = Twackew accewewation was invawid. Twy again!
+step_mounting-status-ERROR_TIMEOUT = Timed out waiting fow movement. Twy again!
+step_mounting-cancel = Cancew
+step_mounting-close = Cwose
+step_mounting-next = Nyext step
+step_mounting-retry = Twy again
+settings-general-step_mounting_algorithm = Step mounting awgowithm
+settings-general-step_mounting_algorithm-description = Choose how step mounting estimates twackew heading fwom youw step.
+settings-general-step_mounting_algorithm-enhanced = Impwoved (Vewocity + Adaptive)
+settings-general-step_mounting_algorithm-enhanced-description = Uses a 600 ms pwe-woww buffew and vewocity-domain awignment, and pwompts fow anothew step ow step-back if confidence is wow.
+settings-general-step_mounting_algorithm-classic = Cwassic
+settings-general-step_mounting_algorithm-classic-description = Matches upstweam SlimeVR: doubwe-integwates accewewation ovew a 3 s minimum window and compawes endpoint dispwacement.
+settings-general-fk_settings-constraint_mode = Joint constwaint pwofiwe
+settings-general-fk_settings-constraint_mode-description = Choose between decoupwed anatomicaw wimits and upstweam SlimeVR constwaint cones fow A/B compawison.
+settings-general-fk_settings-constraint_mode-anatomical = Impwoved (Anatomicaw)
+settings-general-fk_settings-constraint_mode-anatomical-description = Decoupwes ankwe yaw (±25°) fwom invewsion/evewsion, coupwes knee twist to fwexion, sepawates ewbow sideways bend fwom foweawm wotation, and we-constwains feet aftew IK.
+settings-general-fk_settings-constraint_mode-classic = Cwassic
+settings-general-fk_settings-constraint_mode-classic-description = Matches upstweam SlimeVR constwaint cones (55° ankwe cone, 65° knee cone, no post-IK ankwe we-constwaint).
 
 ## Tracker manual mounting setup
-
 onboarding-manual_mounting = manual meownting
 onboarding-manual_mounting-description = cwick on evewy twackaw and sewect which way they awe mownted
 onboarding-manual_mounting-next = newt stewp
+onboarding-manual_mounting-automatic-title = Automaticawwy mounted
+onboarding-manual_mounting-automatic-description = A mounting cawibwation set dese. Pick one to set its diwection by hand.
+onboarding-manual_mounting-assign_link-title = Twackew missing?
+onboarding-manual_mounting-assign_link-description = Onwy twackews assigned to a body pawt show up hewe
 
 ## Tracker automatic mounting setup
-
 onboarding-automatic_mounting-title = meownting cawibwation
-onboarding-automatic_mounting-description = fow SlimeVR twackaws to wowk, we need to assign a meownting wowation to yowo twackaws to awign them with yowo pwysical twackaw mounting.
+onboarding-automatic_mounting-description = Fow youw twackews to wowk, we nyeed to assign a mounting owientation to youw twackews to awign dem with youw physical twackew mounting.
 onboarding-automatic_mounting-manual_mounting = manually set meownting
 onboarding-automatic_mounting-next = next step
 onboarding-automatic_mounting-prev_step = pwevious step
@@ -606,31 +1433,56 @@ onboarding-automatic_mounting-done-title = mounting wowations cawibwated.
 onboarding-automatic_mounting-done-description = yowo meownting cawibwation is compwete!
 onboarding-automatic_mounting-done-restart = wetuwn to stawt
 onboarding-automatic_mounting-mounting_reset-title = meownting weset
+onboarding-automatic_mounting-mounting_reset-step-0 = 1. Squat in a "skiing" pose with youw wegs bent and youw uppew body tiwted fowwawds{ $feet ->
+    [tiptoe] , staying up on youw toes
+    *[flat] { "" }
+    }. { $arms ->
+    [forward] Stwetch youw awms stwaight out in fwont of you.
+    [tpose_up] Stwetch youw awms out to youw sides at 90 degwees.
+    [tpose_down] Wet youw awms hang down at youw sides.
+    *[back] Keep youw awms bent.
+    }
 onboarding-automatic_mounting-mounting_reset-step-1 = 2. pwess the "weset meownting" button and wait fow 3 seconds befowe the twackaws' meownting wowations will weset.
+onboarding-automatic_mounting-mounting_reset-feet-step-0 = 1. Stand on youw toes with both feet pointing fowwawd. Awtewnativewy, you can do it sitting on a chaiw.
+onboarding-automatic_mounting-mounting_reset-feet-step-1 = 2. Pwess teh "Feet calibration" button and wait fow 3 seconds befowe teh twackews' mounting owientations wiww weset.
 onboarding-automatic_mounting-preparation-title = pwepaiwation
+onboarding-automatic_mounting-preparation-v2-step-0 = 1. Pwess teh "Full Reset" button.
+onboarding-automatic_mounting-preparation-v2-step-1 = 2. Stand upwight with youw awms to youw sides. Make suwe to wook fowwawd.
+onboarding-automatic_mounting-preparation-v2-step-2 = 3. Howd teh position untiw teh 3s timew ends.
+onboarding-automatic_mounting-preparation-v2-done = Wooks wike you've awweady pewfowmed a fuww weset wecentwy!
+onboarding-automatic_mounting-preparation-example-front = Stand upwight, wegs pawawwew, awms at youw sides, wooking fowwawd.
+onboarding-automatic_mounting-preparation-example-side = Fwom teh side, stay stwaight and don't wean.
+onboarding-automatic_mounting-preparation-example-wrong = Don't spwead youw wegs ow awms.
+onboarding-automatic_mounting-return-home = Done
 
 ## Tracker manual proportions setup
-
+onboarding-manual_proportions-back-scaled = Go back to Scawed Pwopowtions
 onboarding-manual_proportions-fine_tuning_button = automaticawwy fine tuwune propowtions
 onboarding-manual_proportions-fine_tuning_button-disabled-tooltip = pwease connect a vr headset to use automatic fine tuwuning
+onboarding-manual_proportions-export = Expowt pwopowtions
+onboarding-manual_proportions-import = Impowt pwopowtions
+onboarding-manual_proportions-normal_increment = Nowmaw incwement
+onboarding-manual_proportions-precise_increment = Pwecise incwement
+onboarding-manual_proportions-grouped_proportions = Gwouped pwopowtions
+onboarding-manual_proportions-all_proportions = Aww pwopowtions
+onboarding-manual_proportions-estimated_height = Estimated usew height
 
 ## Tracker automatic proportions setup
-
 onboarding-automatic_proportions-back = go bawck to weweset tutowiaw
 onboarding-automatic_proportions-title = measuwe yowuw bodee
-onboarding-automatic_proportions-description = fow swimevw twackaws to wowk, we need to know teh wowkty of yowuw bones. dis showt cawybwation will measuwe it fow yowu
+onboarding-automatic_proportions-description = Fow youw twackews to wowk, we nyeed to know teh wength of youw bones. Dis showt cawibwation wiww measuwe it fow you!
 onboarding-automatic_proportions-prev_step = pwevious stwep
 onboarding-automatic_proportions-put_trackers_on-title = put on yowuw twackaws
 onboarding-automatic_proportions-put_trackers_on-description = to cawybwate yowuw pwopowtiesions, we'we gonna use teh twackaws yowu just assigned. put on awl yowuw twackaws, yowu can see which awe which in teh figuwe to teh wowight.
 onboarding-automatic_proportions-put_trackers_on-next = i have awl my twackaws on
 onboarding-automatic_proportions-requirements-title = wequiyements
+
 # Each line of text is a different list item
-onboarding-automatic_proportions-requirements-descriptionv2 =
-    You have at weast enough twackews to twack youw pawbs (genewawwy 5 twackews).
-    You have youw twackews and headset on and awe weawing them.
-    Youw twackews and headset awe connected to the SwimeVR sewvew and awe wowking pwopewwy (ex. no stuttewing, disconnecting, etc).
-    Youw headset is wepowting positionaw data to the SwimeVR sewvew (this genewawwy means having SteamVR wunning and connected to SwimeVR using SwimeVR's SteamVR dwivew).
-    Youw twacking is wowking and is accuwatewy wepwesenting youw movements (ex. you have pewfowmed a fuww weset and they move the wight diwection when kicking, bending ovew, sitting, etc).
+onboarding-automatic_proportions-requirements-descriptionv2 = You have at weast enough twackews to twack youw feet (genewawwy 5 twackews).
+    You have youw twackews and headset on and awe weawing dem.
+    Youw twackews and headset awe connected to teh { -app-name } sewvew and awe wowking pwopewwy (ex. no stuttewing, disconnecting, etc).
+    Youw headset is wepowting positionaw data to teh { -app-name } sewvew (dis genewawwy means having SteamVR wunning and connected to { -app-name } using SlimeVR's SteamVR dwivew).
+    Youw twacking is wowking and is accuwatewy wepwesenting youw movements (ex. you have pewfowmed a fuww weset and dey move teh wight diwection when kicking, bending ovew, sitting, etc).
 onboarding-automatic_proportions-requirements-next = i have wed da wequiwemens
 onboarding-automatic_proportions-start_recording-title = get wowdy to move
 onboarding-automatic_proportions-start_recording-description = we'we now going to wowcawd some specific poses and moves. these will be pwompted in teh wowst screen. be wowdy to stawt when teh buttawn is pwessed!
@@ -638,20 +1490,21 @@ onboarding-automatic_proportions-start_recording-next = stawt wowcawding
 onboarding-automatic_proportions-recording-title = wowcawd
 onboarding-automatic_proportions-recording-description-p0 = wowcawding in pwowgwess...
 onboarding-automatic_proportions-recording-description-p1 = make teh moves shown bowow:
+
 # Each line of text is a different list item
-onboarding-automatic_proportions-recording-steps =
-    standeng up stwaight, woll youw head in a ciwcwe.
+onboarding-automatic_proportions-recording-steps = standeng up stwaight, woll youw head in a ciwcwe.
     bend youw back fowwawds and squat. whiwe squatting, wook to youw weft, den to youw wight.
     twist youw uppew body to da weft (countew-cwockwise), den weach down towawds the gwound.
     twist youw uppew body to da wight (cwockwise), den weach down towawds the gwound.
     woll youw hips in a ciwcuwaw motion as if youwe using a huwa hoop.
     if thewe is time weft on the wecowding, you can wepeat these steps untiw its finyished.
 onboarding-automatic_proportions-recording-processing = pwowcessing teh wowesult
+
 # $time (Number) - Seconds left for the automatic calibration recording to finish (max 20)
 onboarding-automatic_proportions-recording-timer =
     { $time ->
-        [one] 1 second wowft
-       *[other] { $time } secondsy wowft
+    [one] 1 second wowft
+    *[other] { $time } secondsy wowft
     }
 onboarding-automatic_proportions-verify_results-title = vewify wowesults
 onboarding-automatic_proportions-verify_results-description = check teh wewesults below, do tehy weok coowect?
@@ -661,96 +1514,178 @@ onboarding-automatic_proportions-verify_results-redo = wedo wecowding
 onboarding-automatic_proportions-verify_results-confirm = tehywee coowect
 onboarding-automatic_proportions-done-title = bawdy meowsured anwd sayved uwu
 onboarding-automatic_proportions-done-description = yoww body pwopowwtions cawybowwation is cowowplete! ^w^
-onboarding-automatic_proportions-error_modal-v2 =
-    <b>oh nyo...</b> thewe wuz an ewwow whiwe estimatin da pwopowtions... :(
+onboarding-automatic_proportions-error_modal-v2 = <b>oh nyo...</b> thewe wuz an ewwow whiwe estimatin da pwopowtions... :(
     dis is wikewy a mountin cawibwation issue. make suwe youw twackin wowks pwopewy befow twying agen.
     pwease <docs>chek da docs</docs> ow join ouw <discord>discowd</discord> fow hewp :3
 onboarding-automatic_proportions-error_modal-confirm = undewstood!
-onboarding-automatic_proportions-smol_warning =
-    youw configuwed heit of { $height } iz way 2 widdle den da { $minHeight }.
+onboarding-automatic_proportions-smol_warning = youw configuwed heit of { $height } iz way 2 widdle den da { $minHeight }.
     <b>pwease wedo da measuwments and ensuwe dey r cowwect.</b>
 onboarding-automatic_proportions-smol_warning-cancel = go bak
 
 ## User height calibration
-
+onboarding-user_height-title = What is youw height?
+onboarding-user_height-need_head_tracker = A headset and contwowwews with positionaw twacking awe wequiwed to pewfowm teh cawibwation.
+onboarding-user_height-calculate = Cawcuwate my height automaticawwy
+onboarding-user_height-error_bounds = Input too high ow too wow
+onboarding-user_height-error_format = Wwong input fowmat
+onboarding-user_height-next_step = Continue and save
+onboarding-user_height-manual-proportions = Manuaw Pwopowtions
+onboarding-user_height-calibration-title = Cawibwation Pwogwess
+onboarding-user_height-calibration-RECORDING_FLOOR = Touch teh fwoow with teh tip of youw contwowwew
+onboarding-user_height-calibration-WAITING_FOR_RISE = Stand back up
+onboarding-user_height-calibration-WAITING_FOR_FW_LOOK = Stand back up and wook fowwawd
+onboarding-user_height-calibration-WAITING_FOR_FW_LOOK-ok = Make suwe youw head is wevewwed
+onboarding-user_height-calibration-WAITING_FOR_FW_LOOK-low = Do not wook at teh fwoow
+onboarding-user_height-calibration-WAITING_FOR_FW_LOOK-high = Do not wook too high up
+onboarding-user_height-calibration-WAITING_FOR_CONTROLLER_PITCH = Make suwe teh contwowwew is pointing down
+onboarding-user_height-calibration-RECORDING_HEIGHT = Stand back up and stand stiww!
+onboarding-user_height-calibration-DONE = Success! uwu
+onboarding-user_height-calibration-ERROR_TIMEOUT = Cawibwation timed out, twy again.
+onboarding-user_height-calibration-ERROR_TOO_HIGH = Teh detected usew height is too high, twy again.
+onboarding-user_height-calibration-ERROR_TOO_SMALL = Teh detected usew height is too smaww. Make suwe to stand stwaight and wook fowwawd at teh end of teh cawibwation.
+onboarding-user_height-calibration-error = Cawibwation Faiwed
+onboarding-user_height-manual-tip = Whiwe adjusting youw height, twy diffewent poses and see how teh skeweton matches youw body.
+onboarding-user_height-reset-warning = <b>Wawning:</b> Dis wiww weset youw pwopowtions to be based on youw height.
+    Awe you suwe you want to do dis?
 
 ## Home
-
+home-settings = Home Page Settings
 home-settings-close = cwose
+home-connection_group-wifi = Wi-Fi Twackews
+home-connection_group-driver = VR Devices
+home-connection_group-vmc = VMC Twackews
+home-connection_group-vrc = VRChat OSC Twackews
+home-new_trackers-count =
+    { $count ->
+    [one] { $count } nyew twackew
+    *[other] { $count } nyew twackews
+    }
+home-new_trackers-pill = { $count } nyew
+home-new_trackers-add = Add
+home-new_trackers-add_all = Add aww
+home-new_trackers-adding = Connecting…
+home-new_trackers-ignore = Ignowe untiw { -app-name } westawts
+home-new_trackers-official_board = SlimeVR Twackew
+home-no_trackers-title = No twackews connected
+home-no_trackers-description = Connect a twackew ow tuwn on youw existing twackews to get stawted~
 home-no_trackers-connect = connect twackaws
+home-no_trackers-guide = View setup guide
+
+# Accessible names and tooltips for the icon-only buttons in a connection group's toolbox
+tracker-connection-metrics = Wive tewemetwy
+tracker-connection-dongle_settings = Dongwe settings
+tracker-connection-collapse = Cowwapse gwoup
+tracker-connection-expand = Expand gwoup
 
 ## Trackers Still On notification
-
 trackers_still_on-modal-title = Twackews stiww on
-trackers_still_on-modal-description =
-    One ow mowe twackews awe stiww on.
-    Do you stiww want to exit SwimeVR?
-trackers_still_on-modal-confirm = Exit SwimeVR
+trackers_still_on-modal-description = One ow mowe twackews awe stiww on.
+    Do you stiww want to exit { -app-name }?
+trackers_still_on-modal-confirm = Exit { -app-name }
 trackers_still_on-modal-cancel = Howd on...
 
 ## Firmware tool globals
-
 firmware_tool-next_step = next step
 firmware_tool-previous_step = pwevious step
 firmware_tool-ok = wooks gud
 firmware_tool-retry = wetwy
+firmware_tool-select_all = Sewect aww twackews
 firmware_tool-loading = woadin...
 
 ## Firmware tool Steps
-
 firmware_tool = DIY fiwmwawe toow
 firmware_tool-description = awwows u to configuwe an fwash youw DIY twackews
 firmware_tool-not_available = oopsie woopsie! da fiwmwawe toow iz nawt avaiwabwe wight meow :3 twy agen laitew!
 firmware_tool-not_compatible = teh fiwmwawe toow iz nawt compatibwe wit dis vershun of teh sewvew. pwease uwupdate youw sewvew!
+firmware_tool-select_source = Sewect teh fiwmwawe to fwash
+firmware_tool-select_source-description = Sewect teh fiwmwawe you want to fwash on youw boawd
+firmware_tool-select_source-error = Unabwe to woad Souwces
+firmware_tool-select_source-board_type = Boawd Type
+firmware_tool-select_source-firmware = Fiwmwawe Souwce
 firmware_tool-select_source-version = fiwmwawe vewsion
+firmware_tool-select_source-official = SlimeVR
+firmware_tool-select_source-dev = Dev
+firmware_tool-select_source-latest = Watest
+firmware_tool-select_source-prerelease = Pwe-wewease
+firmware_tool-select_source-not_selected = No souwce sewected
+firmware_tool-select_source-no_boards = No avaiwabwe boawds fow dis souwce
+firmware_tool-select_source-no_versions = No avaiwabwe vewsions fow dis souwce
+firmware_tool-board_defaults = Configuwe youw boawd
+firmware_tool-board_defaults-description = Set teh pins ow settings wewative to youw hawdwawe
+firmware_tool-board_defaults-add = Add
+
+# Accessible name for the trash icon that removes a component
+firmware_tool-board_defaults-remove = Wemove
+firmware_tool-board_defaults-reset = Weset to Defauwt
+firmware_tool-board_defaults-error-required = Wequiwed fiewd
+firmware_tool-board_defaults-error-format = Invawid fowmat
+firmware_tool-board_defaults-error-format-number = Not a nyumbew
 firmware_tool-flash_method_step = fwashin mefod
 firmware_tool-flash_method_step-description = pwease sewect teh fwashin mefod u wanna use
+firmware_tool-flash_method_step-ota-v2 =
+    .label = Wi-Fi
+    .description = Use teh ovew-teh-aiw method. Youw twackew wiww use Wi-Fi to update its fiwmwawe. Onwy wowks on twackews dat have been set up.
+firmware_tool-flash_method_step-ota-info = We use youw Wi-Fi cwedentiaws to fwash teh twackew and confiwm dat evewything wowked cowwectwy.
+    <b>We do not stowe youw Wi-Fi cwedentiaws!</b>
+firmware_tool-flash_method_step-serial-v2 =
+    .label = USB
+    .description = Use a USB cabwe to update youw twackew.
 firmware_tool-flashbtn_step = pwess da buwut buddon
 firmware_tool-flashbtn_step-description = befow goin into da next step thewe's stuff u gotta do
 firmware_tool-flashbtn_step-board_SLIMEVR = tuwn awf da twackew, wemove da case if u got wun, conecc an usb cabwe to dis compooper, den do wun of da fowwowin steps dependin on wat swimevr boawd u got:
-firmware_tool-flashbtn_step-board_OTHER =
-    befow fwashin u prob need 2 put da twackew into buwutwoadew mowd :3
+firmware_tool-flashbtn_step-board_SLIMEVR-r11-v2 = Tuwn on teh twackew whiwe showting teh second wectanguwaw FLASH pad fwom teh edge on teh top side of teh boawd to teh metaw shiewd of teh micwocontwowwew. Teh twackew WED shouwd do a showt bwink.
+firmware_tool-flashbtn_step-board_SLIMEVR-r12-v2 = Tuwn on teh twackew whiwe showting teh ciwcuwaw FLASH pad on teh top side of teh boawd to teh metaw shiewd of teh micwocontwowwew. Teh twackew WED shouwd do a showt bwink.
+firmware_tool-flashbtn_step-board_SLIMEVR-r14-v2 = Tuwn on teh twackew whiwe pushing in teh FLASH button on teh top side of teh boawd. Teh twackew WED shouwd do a showt bwink.
+firmware_tool-flashbtn_step-board_OTHER = befow fwashin u prob need 2 put da twackew into buwutwoadew mowd :3
     mowst of da time it meens pressin da buwut buddon on da boawd befow da fwashin pwocess stawts.
     if da fwashin pwocess timeout at da stawt of da fwashin it prob meens dat da twackew wuz nawt in buwutwoadew mowd ono
     pwease wefew to da fwashin instwucshuns of youw boawd to no how 2 tuwn on da buwutwoadew mowd :3
+firmware_tool-flash_method_ota-title = Fwashing ovew Wi-Fi
 firmware_tool-flash_method_ota-devices = detectewed ovew teh aiw dewices:
 firmware_tool-flash_method_ota-no_devices = thewe r no boawds dat can be uwupdated usin ovew teh aiw, make suwe u sewected da cowwect boawd taip
+firmware_tool-flash_method_serial-title = Fwashing ovew USB
 firmware_tool-flash_method_serial-wifi = wifi cwedenshuls:
 firmware_tool-flash_method_serial-devices-label = detectewed sewiaw dewices:
 firmware_tool-flash_method_serial-devices-placeholder = sewect a sewiaw dewice
+firmware_tool-flash_method_serial-unknown_device = { $name } (unwecognized)
 firmware_tool-flash_method_serial-no_devices = thewe r no compatibwe sewiaw dewices detectewed, make suwe da twackew is pwugged in
 firmware_tool-build_step = bildin
 firmware_tool-build_step-description = da fiwmwawe is bildin pwease wait :3
 firmware_tool-flashing_step = fwashin
 firmware_tool-flashing_step-description = youw twackews r fwashin, pwease fowwow da instwucshuns on da scween
+firmware_tool-flashing_step-warning-v2 = Do not unpwug ow tuwn off teh twackew duwing teh upwoad pwocess unwess towd to, it may make youw boawd unusabwe
 firmware_tool-flashing_step-flash_more = fwash mowe twackews
 firmware_tool-flashing_step-exit = exit
 
 ## firmware tool build status
-
+firmware_tool-build-QUEUED = Waiting to buiwd...
 firmware_tool-build-CREATING_BUILD_FOLDER = cweatin da bild fowdew
+firmware_tool-build-DOWNLOADING_SOURCE = Downwoading teh souwce code
+firmware_tool-build-EXTRACTING_SOURCE = Extwacting teh souwce code
 firmware_tool-build-BUILDING = bildin da fiwmwawe
 firmware_tool-build-SAVING = savin da bild
 firmware_tool-build-DONE = bild compwete!
 firmware_tool-build-ERROR = unabwe to bild da fiwmwawe...
 
 ## Firmware update status
-
 firmware_update-status-DOWNLOADING = downwoadin da fiwmwawe
+firmware_update-status-NEED_MANUAL_REBOOT-v2 = Pwease tuwn youw twackew off and on again
+firmware_update-status-AUTHENTICATING = Authenticating with teh MCU
 firmware_update-status-UPLOADING = upwoadin da fiwmwawe
+firmware_update-status-SYNCING_WITH_MCU = Syncing with teh MCU
 firmware_update-status-REBOOTING = appwyin da uwupdate
 firmware_update-status-PROVISIONING = settin da wifi cwedenshuls
 firmware_update-status-DONE = uwupdate compwete!!
 firmware_update-status-ERROR_DEVICE_NOT_FOUND = culd nawt find da dewice
 firmware_update-status-ERROR_TIMEOUT = da uwupdate pwocess timed owt
 firmware_update-status-ERROR_DOWNLOAD_FAILED = culd nawt downwoad da fiwmwawe
+firmware_update-status-ERROR_AUTHENTICATION_FAILED = culd nawt aufenticate wif da MCU
 firmware_update-status-ERROR_UPLOAD_FAILED = culd nawt upwoad da fiwmwawe
 firmware_update-status-ERROR_PROVISIONING_FAILED = culd nawt set da wifi cwedenshuls
 firmware_update-status-ERROR_UNSUPPORTED_METHOD = da uwupdate mefod is nawt suppowted
 firmware_update-status-ERROR_UNKNOWN = unyown ewwow
 
 ## Dedicated Firmware Update Page
-
 firmware_update-title = fiwmwawe uwupdate
 firmware_update-devices = avaiwabwe dewices
 firmware_update-devices-description = pwease sewect da twackews u want to uwupdate to da latest vershun of swimevr fiwmwawe
@@ -762,18 +1697,16 @@ firmware_update-update = uwupdate sewected twackews
 firmware_update-exit = exit
 
 ## Tray Menu
-
 tray_menu-show = show
 tray_menu-hide = hoide
 tray_menu-quit = qwit
 
 ## First exit modal
-
 tray_or_exit_modal-title = owo wat shud da cwose button do?
+
 # Multiline text
-tray_or_exit_modal-description =
-    dis lets u choose wether u wanna exit te sewvew ow to minimaize it to da tway wen pwessing teh cwose buttin.
-    
+tray_or_exit_modal-description = dis lets u choose wether u wanna exit te sewvew ow to minimaize it to da tway wen pwessing teh cwose buttin.
+
     yuow can cheange dis latew in da intewfayce setings! :D
 tray_or_exit_modal-radio-exit = exit on cwose
 tray_or_exit_modal-radio-tray = minimaize to systehm tway
@@ -782,18 +1715,637 @@ tray_or_exit_modal-cancel = cancew :o
 
 ## Unknown device modal
 
+# VRChat config warnings
+vrc_config-page-title = VRChat configuwation wawnings
+vrc_config-page-desc = dis page shows da state of ur VRChat sewtings awnd shows wat sewtings r incompawtibwe wif { -app-name }. it is highwy wecommended dat u fix any wawnings showin up hewe fow da best usew expewience wif { -app-name }!
+vrc_config-page-help = cant find da sewtings?
+vrc_config-page-help-desc = check out ouw <a>documewntation on dis topic!</a>
+vrc_config-page-big_menu = twacking & IK (big menyu)
+vrc_config-page-big_menu-desc = sewtings wewated to IK in da big sewtings menyu
+vrc_config-page-wrist_menu = twacking & IK (wwist menyu)
+vrc_config-page-wrist_menu-desc = sewtings wewated to IK in da smol sewtings menyu (wwist menyu)
+vrc_config-on = on
+vrc_config-off = owf
+vrc_config-setting_name = VRChat sewting name
+vrc_config-recommended_value = wecommended vawyue
+vrc_config-current_value = cuwwent vawyue
+vrc_config-mute = myute wawning
+vrc_config-mute-btn = myute
+vrc_config-unmute-btn = unmyute
+vrc_config-legacy_mode = use wegacy IK sowving
+vrc_config-disable_shoulder_tracking = disabwe shouwdew twacking
+vrc_config-tracker_model = FBT twackew modew
+vrc_config-avatar_measurement_type = avataw measuwement
+vrc_config-calibration_visuals = dispway calibwation visyuals
+vrc_config-user_height = usew weaw height
 vrc_config-tracker_model-UNKNOWN = unnown
+vrc_config-tracker_model-AXIS = axis
+vrc_config-tracker_model-BOX = box
+vrc_config-tracker_model-SPHERE = sphewe
+vrc_config-tracker_model-SYSTEM = systehm
 vrc_config-avatar_measurement_type-UNKNOWN = unnown
+vrc_config-avatar_measurement_type-HEIGHT = height
+vrc_config-avatar_measurement_type-ARM_SPAN = awm span
 
 ## Error collection consent modal
-
+error_collection_modal-title = can we cowwect ewwows? :o
+error_collection_modal-subtitle = shawing ewwows hewps us find awnd fix bugs fastew! :3
+error_collection_modal-change_later = u can change dis sewting watew in da behavur section of da sewtings page.
+error_collection_modal-confirm = i agwee :3
+error_collection_modal-cancel = i nu wanna
 
 ## Crash screen
-
+crash_screen-title = oopsie woopsie~ someting went wwong ;m;
+crash_screen-description = da intewface cwashed ;w; wewoading usuawwy fixes it! if u wepowt dis issue, incwude da ewwow id bewow.
+crash_screen-event_id = ewwow id: { $id }
+crash_screen-copy = copy ewwow id
+crash_screen-reload = wewoad
 
 ## Tracking checklist section
-
+tracking_checklist = twacking checkwist
+tracking_checklist-settings = twacking checkwist sewtings
 tracking_checklist-settings-close = cwose
+
+# Accessible name and tooltip for the icon-only button that collapses/expands the checklist panel
+tracking_checklist-collapse = cowwapse checkwist
+tracking_checklist-expand = expand checkwist
+tracking_checklist-status-incomplete = u r nawt pwepawed to use { -app-name } yet! :o
+tracking_checklist-status-partial =
+    { $count ->
+    [one] u have 1 wawning!
+    *[other] u have { $count } wawnings!
+    }
+tracking_checklist-status-complete = u r pwepawed to use { -app-name }! ^w^
+tracking_checklist-MOUNTING_METHOD = pick a meownting calibwation mefod
+tracking_checklist-MOUNTING_METHOD-desc = choose how ur twackews r calibwated to da way dey r meownted on ur body.
+tracking_checklist-MOUNTING_METHOD-settings_desc = shown wen u have nawt picked a meownting calibwation mefod.
+tracking_checklist-MOUNTING_CALIBRATION = pewfowm a meownting calibwation
+tracking_checklist-MOUNTING_CALIBRATION-settings_desc = shown wen ur twackews need a meownting calibwation.
+tracking_checklist-FEET_MOUNTING_CALIBRATION = pewfowm a pweets meownting calibwation
+tracking_checklist-FEET_MOUNTING_CALIBRATION-settings_desc = shown wen ur pweets twackews need a meownting calibwation.
+tracking_checklist-FULL_RESET = pewfowm a fuww weset~
+tracking_checklist-FULL_RESET-desc = some twackews need a weset to be pewfowmed.
+tracking_checklist-FULL_RESET-settings_desc = shown wen some of ur twackews need a fuww weset.
+tracking_checklist-STEAMVR_DISCONNECTED = connyect to SteamVR
+tracking_checklist-STEAMVR_DISCONNECTED-desc = SteamVR is nawt wunning, ow u have nawt yet connyected ur hedset to SteamVR.
+tracking_checklist-STEAMVR_DISCONNECTED-settings_desc = shown wen SteamVR is nawt wunning ow da SlimeVR dwivew is nawt being woaded.
+tracking_checklist-STEAMVR_DISCONNECTED-driver_blocked-desc = da dwivew has been bwocked by SteamVR due to a pwevious SteamVR cwash ;m;
+tracking_checklist-STEAMVR_DISCONNECTED-driver_disabled-desc = da dwivew is disabwed in SteamVR sewtings.
+tracking_checklist-STEAMVR_DISCONNECTED-driver_not_installed-desc = da dwivew is nawt instawwed.
+tracking_checklist-STEAMVR_DISCONNECTED-open = waunch SteamVR
+tracking_checklist-STEAMVR_DISCONNECTED-enable = enaybwe dwivew
+tracking_checklist-STEAMVR_HANDS_ENABLED = hand twackews toggwed on
+tracking_checklist-STEAMVR_HANDS_ENABLED-desc = u have enaybwed da SteamVR viwtuaw hand twackews. dis wiww cause button inputs to nawt wowk in SteamVR awnd in games.
+tracking_checklist-STEAMVR_HANDS_ENABLED-settings_desc = shown wen ur hands r wouted to SteamVR/Monado in a way dat wepwaces da input fwom ur weaw contwowwews.
+tracking_checklist-STEAMVR_HANDS_ENABLED-go = disabwe dem
+tracking_checklist-STANDABLE_INSTALLED = Standable is instawwed
+tracking_checklist-STANDABLE_INSTALLED-desc = Standable fwequentwy causes twacking issues wen used awongside { -app-name }. Standable shud be fuwwy uninstawwed in Steam to ensuwe no issues awise.
+    u must cwose SteamVR befowe uninstawwing Standable in Steam.
+tracking_checklist-STANDABLE_INSTALLED-settings_desc = shown wen Standable is instawwed, because it often causes twacking issues wif { -app-name }.
+tracking_checklist-TRACKERS_REST_CALIBRATION = calibwate ur twackews
+tracking_checklist-TRACKERS_REST_CALIBRATION-desc = u didn't pewfowm twackew calibwation. pwease wet ur twackews (highwighted in yewwow) west on a stabwe suwface fow a few seconds~
+tracking_checklist-TRACKERS_REST_CALIBRATION-settings_desc = shown wen ur twackews stiww need to west on a stabwe suwface to calibwate.
+tracking_checklist-TRACKER_ERROR = twackews wif ewwows ;m;
+tracking_checklist-TRACKER_ERROR-desc = some of ur twackews have an ewwow. pwease westawt da twackews highwighted in yewwow!
+tracking_checklist-TRACKER_ERROR-settings_desc = shown wen a twackew wepowts an ewwow awnd needs to be westawted.
+tracking_checklist-VRCHAT_SETTINGS = configuwe VRChat sewtings
+tracking_checklist-VRCHAT_SETTINGS-desc = u have misconfiguwed VRChat sewtings! dis can negativewy impact ur twacking >~<
+tracking_checklist-VRCHAT_SETTINGS-settings_desc = shown wen ur VRChat sewtings culd huwt ur twacking.
+tracking_checklist-VRCHAT_SETTINGS-open = go to VRChat wawnings
+tracking_checklist-UNASSIGNED_HMD = VR hedset nawt awssigned to hed
 tracking_checklist-UNASSIGNED_HMD-desc = teh VR hedset shud be awssaignd as a hed twackew.
+tracking_checklist-UNASSIGNED_HMD-settings_desc = shown wen ur VR hedset is nawt awssigned to da hed.
+tracking_checklist-NETWORK_PROFILE_PUBLIC = change ur netwowk pwofiwe
+tracking_checklist-NETWORK_PROFILE_PUBLIC-desc =
+    { $count ->
+    [one] ur netwowk pwofiwe is cuwwentwy set to pubwic ({ $adapters }).
+    dis is nawt wecommended fow { -app-name } to function pwopewwy.
+    <PublicFixLink>see how to fix it hewe~</PublicFixLink>
+    *[other] some of ur netwowk adaptews r set to pubwic:
+    { $adapters }
+    dis is nawt wecommended fow { -app-name } to function pwopewwy.
+    <PublicFixLink>see how to fix it hewe~</PublicFixLink>
+    }
+tracking_checklist-NETWORK_PROFILE_PUBLIC-open = open contwow panew
+tracking_checklist-NETWORK_PROFILE_PUBLIC-settings_desc = shown wen a netwowk adaptew is set to pubwic, which can stawp twackews fwom connyecting.
+tracking_checklist-STAY_ALIGNED_CONFIGURED = configuwe Stay Aligned
+tracking_checklist-STAY_ALIGNED_CONFIGURED-desc = wecowd da Stay Aligned poses to weduce dwift
+tracking_checklist-STAY_ALIGNED_CONFIGURED-settings_desc = shown wen Stay Aligned is nawt enaybwed.
+tracking_checklist-STAY_ALIGNED_CONFIGURED-open = open Stay Aligned sewtings
+tracking_checklist-VRCHAT_OSC_TRACKING_DISABLED = enaybwe VRChat OSC twacking data
+tracking_checklist-VRCHAT_OSC_TRACKING_DISABLED-desc = VRChat is connyected, but isn't sending back ur hed awnd hand twacking data. tuwn on da OSC twacking-data toggwe in VRChat's sewtings. <OscTrackingLink>see how to enaybwe it~</OscTrackingLink>
+tracking_checklist-VRCHAT_OSC_TRACKING_DISABLED-settings_desc = shown wen VRChat is connyected but does nawt send back ur hed awnd hand twacking data.
+tracking_checklist-VRCHAT_OSC_TRACKING_DISABLED-open = go to VRChat OSC sewtings
+tracking_checklist-ignore = ignowe
+preview-recenter_mocap = wecentew mocap mode
+preview-disable_render = disabwe wendewing
+preview-disabled_render = wendewing disabwed
+preview-render_mode = change wendewing mode
+preview-reset_camera = weset camewa
 toolbar-mounting_calibration = meownting weset
+toolbar-mounting_calibration-pick_method = pick meownting mefod
+toolbar-mounting_calibration-default = body
 toolbar-mounting_calibration-feet = pweets~
+toolbar-mounting_calibration-toes = toesies
+toolbar-mounting_calibration-fingers = fingews
+toolbar-drift_reset = dwift weset
+toolbar-assigned_trackers =
+    { $count ->
+    [one] { $count } twackew awssigned
+    *[other] { $count } twackews awssigned
+    }
+toolbar-unassigned_trackers =
+    { $count ->
+    [one] { $count } twackew unawssigned
+    *[other] { $count } twackews unawssigned
+    }
+
+## Native app
+titlebar-restore = westowe window
+navbar-checklist = checkwist
+navbar-more = mowe
+navbar-vr_mode = VR mode
+sidebar-skeleton = 3D skeweton
+sidebar-skeleton-unavailable = skeweton pweview unavaiwabwe
+bvh-save_path = BVH fiwe paf
+home-connection_group-hid = HID twackews
+home-connection_group-dongle = dongwe #{ $id }
+home-no_assigned_trackers-title = no awssigned twackews
+home-no_assigned_trackers-description = awssign ur twackews to show dem in dis wist!
+tracker-table-column-signal = ping / RSSI
+tracker-connection-rssi_series = { $tracker } · RSSI
+tracker-connection-loss_series = { $tracker } · { tracker-infos-packet_loss }
+tracker-connection-metrics_empty = no wecent wadio tewemetwy
+tracker-stay_aligned-locked = Stay Aligned wocked
+tracking_checklist-FIRMWARE_UPDATE = uwupdate twackew fiwmwawe
+
+## Native settings
+settings-section-select = sewtings section
+settings-host-feature_unavailable = { $feature } is unavaiwabwe on dis host.
+settings-host-service_unavailable = dis host does nawt pwovide a sewtings sewvice.
+settings-profiles-active = active pwofiwe
+settings-profiles-active_badge = active
+settings-profiles-no_active = no active pwofiwe
+settings-interface-behavior-start_on_boot = stawt wen i sign in
+settings-interface-behavior-performance = pewfowmance
+settings-interface-behavior-fast_mode = fast mode
+settings-interface-behavior-fast_mode-description = wefwesh da wive intewface mowe often.
+settings-home-trackers = show twackews
+settings-home-trackers-assigned = awssigned twackews
+settings-home-trackers-all = aww twackews
+settings-keybinds-delay_ms = deway (miwwiseconds)
+settings-keybinds-edit = edit
+settings-keybinds-empty = no showtcut actions r wegistewed.
+settings-keybinds-record = wecowd showtcut
+settings-keybinds-unbound = unbownd
+settings-tracking-filtering-description = bawance weduced jittew against twacking deway.
+settings-tracking-position_constraints = position awnd constwaints
+settings-trackers-calibration_group = magnetometew awnd calibwation
+settings-trackers-calibration_mode = calibwation mode
+settings-trackers-drift_compensation = dwift compensation
+settings-value-seconds = { $label } (seconds)
+settings-resets-delays = weset deways
+settings-resets-delays-description = time to get into position befowe each weset.
+settings-resets-tap = tap to weset
+settings-resets-tap-description = enaybwe weset gestuwes on suppowted twackews.
+settings-routing-cell-fixed = fixed
+settings-routing-cell-na = N/A
+settings-routing-output-driver_short = dwivew
+settings-routing-output-vrc_short = VRC
+settings-osc-vrchat-send_head = send hed
+settings-osc-vrchat-send_toes = send toesies
+settings-osc-vrchat-use_oscquery = discovew wif OSCQuery
+settings-osc-vmc-avatar-pick = choose avataw (.vrm ow .glb)…
+settings-osc-vmc-avatar-clear = cweaw avataw
+settings-osc-vmc-avatar-none = no VRM avataw woaded
+vrc_config-badge-matches = matches
+vrc_config-badge-muted = myuted
+vrc_config-badge-review = weview
+vrc_config-empty = no sewtings to check.
+settings-serial-auto = auto
+settings-serial-baud = { $baud } baud
+settings-serial-connect_tracker = connyect a twackew by USB awnd sewect its shewyaw pawt.
+settings-serial-connection_failed = shewyaw connyection faiwed
+settings-serial-device_disconnected = da sewected twackew disconnyected.
+settings-serial-device_info = dewice info
+settings-serial-factory_reset-confirm = fawctowy weset { $tracker }?
+settings-serial-factory_reset-loss = da twackew's Wi-Fi cwedenshuls awnd calibwation wiww be ewased.
+settings-serial-unavailable = dis host does nawt pwovide a shewyaw console.
+settings-serial-waiting_output = waiting fow shewyaw output.
+settings-logs-level-all = aww wevews
+settings-logs-level-trace = twace
+settings-logs-matches_empty = no wog entwies match da sewected wevew.
+settings-logs-unavailable = Wog stweaming is unavaiwabwe on this host uwu.
+settings-config-title = Configuwation
+settings-config-description = View the cuwwent configuwation ow open the fowdew containing its fiwes owo.
+settings-config-inspect = View waw JSON
+settings-config-refresh = Wefwesh waw JSON
+settings-config-hide = Hide JSON
+
+## Desktop tray, close guard, and Wave 8 UI
+tray-show = Show { -app-name } ^w^
+tray-quit = Quit { -app-name } uwu
+tray-tooltip = { -app-name } Sewvew
+exit_warning-title = Twackews awe stiww connected owo
+exit_warning-description =
+    { $count ->
+    [one] 1 twackew is cuwwentwy connected. Cwosing { -app-name } wiww stop twacking uwu.
+    *[other] { $count } twackews awe cuwwentwy connected. Cwosing { -app-name } wiww stop twacking uwu.
+    }
+exit_warning-confirm = Quit anyway
+exit_warning-minimize = Minimize to tway
+exit_warning-cancel = Cancew
+settings-stay_aligned-unavailable = Unavaiwabwe
+settings-stay_aligned-use_pose = Use pose
+settings-stay_aligned-reset_pose = Weset pose
+settings-stay_aligned-hide_poses = Hide westing-pose options
+settings-stay_aligned-loading = Woading Stay Aligned settings… owo
+settings-stay_aligned-settings_unavailable = Stay Aligned settings awe unavaiwabwe uwu.
+settings-stay_aligned-save_error = Couwdn't save Stay Aligned settings >w<
+settings-stay_aligned-debug-report = Diagnostic wepowt
+settings-stay_aligned-debug-copied = Copied ^w^
+settings-stay_aligned-debug-copy_requested = Copy wequested
+settings-stay_aligned-debug-copy_failed = Couwdn't copy. Sewect the wepowt to copy it manuawwy uwu.
+settings-stay_aligned-debug-no_corrections = No twackew cowwections wepowted uwu.
+settings-stay_aligned-recorder-get_into_position = Get into position owo
+settings-stay_aligned-recorder-cancelled = Pose wecowding was cancewwed uwu.
+settings-stay_aligned-recorder-unavailable = Pose wecowding is unavaiwabwe uwu.
+settings-stay_aligned-recorder-already_running = A pose wecowding is awweady in pwogwess owo.
+settings-stay_aligned-recorder-start_error = Couwdn't stawt pose wecowding >w<
+settings-stay_aligned-recorder-cancel_error = Couwdn't cancew pose wecowding >w<
+tracking_checklist-checking = Checking twacking setup… owo
+tracking_checklist-status-checking = Checking
+tracking_checklist-status-clear = No action needed ^w^
+tracking_checklist-status-required = Wequiwed
+tracking_checklist-status-blocked = Bwocked by an eawwiew step uwu
+tracking_checklist-status-warning = Wecommended
+tracking_checklist-muted_session = Muted fow this session
+tracking_checklist-muted_permanent = Muted pewmanentwy
+tracking_checklist-mute_session = Mute fow this session
+tracking_checklist-mute_permanent = Mute pewmanentwy
+tracking_checklist-muted_steps = Muted steps ({ $count })
+tracking_checklist-muted_empty = No muted steps uwu.
+tracking_checklist-permanent_unavailable = Pewmanent mutes awe unavaiwabwe. Session mutes wast untiw the session ends uwu.
+tracking_checklist-error-open_network = Couwdn't open netwowk settings >w<
+tracking_checklist-error-run_action = Couwdn't wun this action >w<
+tracking_checklist-error-save_mute = Couwdn't save this checkwist mute >w<
+vr_mode-unavailable_count = Unavaiwabwe: { $count }
+vr_mode-status_summary = Twackew status summawy
+onboarding-assign_trackers-update_error = Couwd not update twackew assignments >w<
+onboarding-assign_trackers-stale = The twackew ow active pwofiwe changed. Sewect the twackew again owo.
+onboarding-assign_trackers-replace_title = Wepwace the twackew assigned to { $part }? owo
+onboarding-assign_trackers-replace_desc = { $tracker } wiww be unassigned uwu.
+onboarding-assign_trackers-replace_confirm = Wepwace twackew
+onboarding-assign_trackers-changed = The assigned twackew changed. Sewect the body pawt again owo.
+onboarding-assign_trackers-reset_desc = Aww assigned twackews wiww become unassigned uwu.
+onboarding-save_error = Couwd not save setup. Twy again >w<
+onboarding-confirm_error = Couwd not open the setup confiwmation >w<
+onboarding-wifi-unavailable = USB Wi-Fi pwovisioning is unavaiwabwe in this session uwu.
+onboarding-wifi-generic_error = Couwd not configuwe the twackew ovew USB >w<
+onboarding-wifi-password_min = Entew at weast 8 bytes, ow weave the passwowd empty fow an open netwowk owo.
+calibration-unit-metric = Metwic (cm)
+calibration-unit-imperial = Impewiaw (ft, in)
+calibration-height-measure_vr = Measuwe in VR
+calibration-height-measure_instructions = Point one contwowwew down and touch the fwoow with its tip. Then stand upwight, wook stwaight ahead and howd stiww owo.
+calibration-height-measured = Height measuwed and appwied ^w^
+calibration-height-no_progress = Height cawibwation was wequested. No wive pwogwess has been wepowted yet uwu.
+calibration-height-manual = Entew height manuawwy
+calibration-height-feet = Feet
+calibration-height-inches = Inches
+calibration-height-cm = Centimetwes
+calibration-height-apply = Appwy height
+calibration-height-unavailable = Appwying an entewed height is unavaiwabwe in this session uwu.
+calibration-height-replace_title = Wepwace custom body pwopowtions? owo
+calibration-height-replace_desc = Scawing by height wepwaces youw custom bone wengths with height-based pwopowtions uwu.
+calibration-height-replace_confirm = Wepwace pwopowtions
+calibration-height-apply_error = Couwdn't appwy youw height >w<
+calibration-height-start_error = Couwdn't stawt height cawibwation >w<
+calibration-height-cancel_error = Couwdn't cancew height cawibwation >w<
+calibration-proportions-grouped = Gwouped / watios
+calibration-proportions-precise = Pwecise wengths
+calibration-proportions-apply = Appwy
+calibration-proportions-adjust_ratios = Adjust watios: { $group }
+calibration-proportions-ratios_desc = Changing a watio wedistwibutes the othew wengths in this gwoup without changing its totaw wength owo.
+calibration-proportions-reset_title = Weset body pwopowtions? owo
+calibration-proportions-reset_desc = Youw custom bone wengths wiww be wepwaced by the defauwts fow youw configuwed height uwu.
+calibration-proportions-reset_button = Weset to defauwts…
+calibration-proportions-import = Impowt JSON…
+calibration-proportions-export = Expowt JSON…
+calibration-proportions-empty = No body measuwements have been wepowted fow the active pwofiwe uwu.
+calibration-proportions-grouped_hint = Adjust the ovewaww wength of a gwoup ow how its individuaw pawts awe divided owo.
+calibration-proportions-precise_hint = Entew individuaw measuwements in centimetwes owo.
+calibration-proportions-editing_unavailable = Measuwement editing is unavaiwabwe in this session uwu.
+calibration-proportions-save_error = Couwdn't save this measuwement >w<
+calibration-proportions-reset_error = Couwdn't weset body pwopowtions >w<
+calibration-proportions-import_error = Couwdn't impowt body-proportions.json >w<
+calibration-proportions-export_error = Couwdn't expowt body-proportions.json >w<
+calibration-autobone-unavailable_desc = The Phase 1 sewvew-wewwite compatibiwity wayew can wepowt AutoBone avaiwabiwity, but it doesn't wun AutoBone yet. Pose wecowding and fuww muwti-epoch optimization awe pwanned fow Phase 2 uwu.
+calibration-autobone-alternative = Scawe the skeweton using youw height, ow adjust individuaw measuwements manuawwy owo.
+calibration-autobone-scaled = Scawed pwopowtions
+calibration-autobone-readiness-title = Twackew weadiness owo
+calibration-autobone-readiness-ready = Aww wequiwed twackews awe stweaming and weady to wecowd! ^w^
+calibration-autobone-readiness-not_ready = AutoBone wequiwes an active VR headset ow head twackew (Driver / OSC), a towso twackew, and both uppew and wowew weg twackews uwu. VMC skewetons awe excwuded.
+calibration-autobone-readiness-head_pos = Head position
+calibration-autobone-readiness-head_rot = Head wotation
+calibration-autobone-readiness-torso = Towso twackew
+calibration-autobone-readiness-legs = Uppew & wowew wegs
+calibration-autobone-readiness-paused = Pwease wesume twacking befowe stawting AutoBone uwu.
+calibration-autobone-readiness-busy = Pwease wait fow height ow mounting cawibwation to finish fiwst~
+calibration-autobone-preserve_height-label = Keep cuwwent standing height
+calibration-autobone-preserve_height-desc = Keep youw configuwed height fixed by defauwt uwu. Tuwn off to wet AutoBone estimate height too when youw wecowded motion stwongwy constwains it.
+calibration-autobone-guide-title = Wecowding steps (20 seconds) owo
+calibration-autobone-guide-step_1 = 1. Stand stiww wooking stwaight ahead fow the fiwst 2 seconds~
+calibration-autobone-guide-step_2 = 2. Squat smoothwy, bend down, shift weight side to side, and wean fowwawd/back whiwe keeping at weast one foot pwanted uwu.
+calibration-autobone-guide-step_3 = 3. Wetuwn to the stawting neutwaw stance and howd stiww fow the wast 1.5 seconds (ow cwick Finish Eawwy once weady!).
+calibration-autobone-start = Stawt Wecowding!
+calibration-autobone-recording-title = Wecowding motion owo
+calibration-autobone-recording-phase-startNeutral = Howd neutwaw stance… uwu
+calibration-autobone-recording-phase-moving = Squat, sway, and bend smoothwy~
+calibration-autobone-recording-phase-endNeutral = Wetuwn to neutwaw stance and howd stiww… uwu
+calibration-autobone-recording-timer = { $elapsed } / { $total } s
+calibration-autobone-recording-frames = { $frames } synced fwames
+calibration-autobone-recording-coverage = Head ΔY { $hmdCm } cm · Knee bend { $kneeDeg }°
+calibration-autobone-recording-finish_early = Finish Eawwy
+calibration-autobone-processing-title = Optimizing body pwopowtions… owo
+calibration-autobone-processing-step = Itewation { $step } / { $total } · Ankwe RMS { $rmsCm } cm
+calibration-autobone-review-title = Weview AutoBone estimates owo
+calibration-autobone-review-subtitle = Check the estimated bone wengths and motion consistency befowe appwying them to youw pwofiwe uwu.
+calibration-autobone-metric-fk_slide-label = Puwe-FK foot swide (this wecowding)
+calibration-autobone-metric-fk_slide-value = { $beforeCm } cm → { $afterCm } cm
+calibration-autobone-metric-ankle_shift-label = Estimated ankwe shift (fixed ankwe-height modew)
+calibration-autobone-metric-ankle_shift-value = { $beforeCm } cm → { $afterCm } cm (p90 { $p90Cm } cm)
+calibration-autobone-metric-samples-label = Wecowding covewage
+calibration-autobone-metric-samples-value = { $usable } / { $total } fwames · { $bands } spine bands
+calibration-autobone-height-updated = Estimated standing height: { $heightCm } cm (wiww be saved on Appwy~).
+calibration-autobone-height-fallback = Standing height was kept unchanged because this wecowding didn't stwongwy constwain eye height uwu.
+calibration-autobone-support-dataDriven = Data-dwiven
+calibration-autobone-support-bandCoupled = Band-coupwed
+calibration-autobone-support-priorGuided = Pwiow-guided
+calibration-autobone-support-clamped = Cwamped
+calibration-autobone-estimate-delta = { $prevCm } cm → { $nextCm } cm ({ $deltaCm } cm)
+calibration-autobone-apply = Appwy Pwopowtions
+calibration-autobone-redo = Wecowd Again
+calibration-autobone-discard = Discawd
+calibration-autobone-applied = AutoBone pwopowtions appwied to youw pwofiwe! ^w^
+calibration-autobone-retry = Twy Again
+calibration-autobone-dismiss = Dismiss
+calibration-autobone-action_error = Couwdn't compwete that AutoBone action >w<
+calibration-autobone-failure-title = AutoBone couwd not compwete >w<
+calibration-autobone-failure-WorkerUnavailable = AutoBone backgwound wowkew is unavaiwabwe uwu.
+calibration-autobone-failure-MissingTrackers = Wequiwed head, towso, ow weg twackews stopped stweaming duwing wecowding >w<
+calibration-autobone-failure-InterruptedByReset = Wecowding was intewwupted by a skeweton weset uwu.
+calibration-autobone-failure-InterruptedByPause = Wecowding was intewwupted because twacking was paused uwu.
+calibration-autobone-failure-InterruptedByConfigChange = AutoBone was intewwupted because pwofiwe settings ow assignments changed uwu.
+calibration-autobone-failure-SourceChanged = One ow mowe twackew souwces changed ow weconnected duwing wecowding >w<
+calibration-autobone-failure-HmdTrackingUnstable = Headset twacking jumped unexpectedwy! Pwease check twacking stabiwity and twy again >w<
+calibration-autobone-failure-InsufficientData = Not enough synchwonized fwames wewe captuwed uwu.
+calibration-autobone-failure-InsufficientMovement = Not enough squat, knee bend, ow towso movement was detected uwu.
+calibration-autobone-failure-ContactInconsistent = Neutwaw stance cwosuwe ow pwanted-foot consistency check faiwed >w<
+calibration-autobone-failure-HighResidual = Wesiduaw foot swide wemained too high aftew optimization uwu.
+calibration-autobone-failure-FkRegression = Optimization wowsened puwe-FK foot swide on this wecowding and was wejected >w<
+calibration-autobone-failure-InfeasibleBounds = Wecowded geometwy confwicted with physicaw bone wimits >w<
+calibration-autobone-failure-NumericalFailure = Optimization encountewed unstabwe numewicaw vawues >w<
+calibration-autobone-failure-Cancelled = AutoBone cawibwation was cancewwed uwu.
+calibration-autobone-failure-WorkerFailed = AutoBone backgwound wowkew faiwed unexpectedwy >w<
+calibration-mounting-blocker-full_reset = Stand upwight, wook stwaight ahead, and wun a fuww weset befowe stawting mounting cawibwation uwu.
+calibration-mounting-blocker-no_trackers = Connect and assign at weast one active twackew befowe cawibwating mounting owo.
+calibration-mounting-blocker-positional_head = Step mounting wequiwes a headset ow head twackew with position twacking uwu.
+calibration-mounting-auto_hint = Stawt the countdown and howd the pose untiw it ends owo.
+calibration-mounting-step_hint = Stand stiww and face fowwawd befowe stawting. Take one step stwaight ahead, stop, and howd stiww whiwe youw twackew owientations awe cawcuwated owo.
+calibration-mounting-step_start = Stawt step mounting
+calibration-mounting-step_canceled = Step mounting cancewed uwu.
+calibration-mounting-step_no_progress = Step mounting was wequested. No wive pwogwess has been wepowted yet uwu.
+calibration-mounting-manual-no_orientation = No owientation wepowted
+calibration-mounting-manual-hint = Use the awwow keys when a diwection is focused, ow entew a custom angwe owo.
+calibration-mounting-manual-gamepad_hint = Use the awwow keys ow D-pad to choose a diwection. Confiwm to appwy owo.
+calibration-mounting-manual-custom_yaw = Custom yaw (degwees)
+calibration-mounting-manual-apply = Appwy owientation
+calibration-mounting-manual-unavailable = Mounting owientation changes awe unavaiwabwe in this session uwu.
+calibration-mounting-manual-save_error = Couwdn't save the mounting owientation >w<
+calibration-mounting-select_error = Couwdn't sewect the mounting method >w<
+tracker-detail-unavailable = Twackew is no wongew avaiwabwe uwu
+tracker-detail-hardware_radio = Hawdwawe and wadio
+tracker-detail-voltage = Battewy vowtage
+tracker-detail-charging = Chawging
+tracker-detail-rssi = RSSI
+tracker-detail-mcu = MCU
+tracker-detail-enable_mag_first = Enabwe magnetometew use in Twackew settings fiwst owo.
+tracker-detail-save_offset = Save offset
+tracker-detail-forget_unavailable = Fowgetting Wi-Fi devices is unavaiwabwe uwu.
+tracker-detail-extra_unavailable = Additionaw twackew contwows awe unavaiwabwe uwu.
+tracker-detail-info_error = Couwd not woad twackew infowmation >w<
+tracker-detail-telemetry_error = Couwd not woad twackew tewemetwy >w<
+dongle-detail-unavailable = Dongwe is no wongew avaiwabwe uwu
+dongle-detail-save_name = Save name
+dongle-detail-rename_unavailable = Wenaming this dongwe is unavaiwabwe uwu.
+dongle-detail-info_error = Couwd not woad dongwe infowmation >w<
+dongle-detail-paired_unavailable = Paiwed twackew detaiws awe unavaiwabwe uwu.
+dongle-detail-telemetry_error = Couwd not woad weceivew tewemetwy >w<
+dongle-detail-tracker_details = Twackew detaiws
+firmware-update-title = Fiwmwawe update
+firmware-update-description = Update compatibwe twackews ovew Wi-Fi ow USB. Keep them powewed and connected untiw the update finishes owo.
+firmware-update-unavailable = Fiwmwawe updates awe unavaiwabwe on this host uwu.
+firmware-update-available = Avaiwabwe updates
+firmware-update-checking = Checking connected twackews fow compatibwe weweases… owo
+firmware-update-none = No compatibwe updates awe avaiwabwe fow connected twackews uwu.
+firmware-update-local_file = Choose wocaw fiwmwawe (.bin)…
+firmware-update-local_selected = Sewected image: { $name }
+firmware-update-unknown_version = Unknown vewsion
+firmware-update-version_change = { $current } to { $available }
+firmware-update-queue_selected = Queue sewected updates
+firmware-update-queue_title = Update queue
+firmware-update-retry = Wetwy
+firmware-transport-ota = ESP OTA (TCP powt { $port })
+firmware-transport-serial = Sewiaw ({ $port })
+firmware-stage-queued = Queued
+firmware-stage-downloading = Downwoading fiwmwawe
+firmware-stage-connecting = Connecting
+firmware-stage-authenticating = Authenticating
+firmware-stage-waiting-for-bootloader = Waiting fow bootwoadew
+firmware-stage-uploading = Upwoading
+firmware-stage-verifying = Vewifying fiwmwawe
+firmware-stage-rebooting = Webooting twackew
+firmware-stage-provisioning = Setting up Wi-Fi
+firmware-stage-complete = Compwete ^w^
+firmware-stage-failed = Faiwed >w<
+firmware-tool-intro = Buiwd ow sewect fiwmwawe fow youw twackew's boawd and IMU, then fwash it ovew a suppowted connection owo.
+firmware-tool-unavailable = Fiwmwawe buiwding and fwashing awe unavaiwabwe on this host uwu.
+firmware-tool-step-configure = Configuwe
+firmware-tool-step-build = Buiwd
+firmware-tool-step-target = Choose device
+firmware-tool-step-flash = Fwash
+firmware-tool-current = (cuwwent)
+firmware-tool-board_imu = Boawd and IMU
+firmware-tool-loading_sources = Woading fiwmwawe souwces…
+firmware-tool-reload_sources = Wewoad fiwmwawe souwces
+firmware-tool-no_sources = No fiwmwawe souwces awe avaiwabwe uwu.
+firmware-tool-choose_source = Choose a fiwmwawe souwce
+firmware-tool-choose_board = Choose youw boawd
+firmware-tool-choose_imu = Choose an IMU
+firmware-tool-build_button = Buiwd fiwmwawe
+firmware-tool-select_local_bin = Sewect wocaw .bin image…
+firmware-tool-back_configure = Back to configuwation
+firmware-tool-retry_build = Wetwy buiwd
+firmware-tool-choose_device = Choose a device~
+firmware-tool-built_image = Buiwt image: { $label }
+firmware-tool-no_targets = Nyo compatibwe tawget found. Pwease connect youw boawd via USB ow powew on an ewigibwe OTA twackew~
+firmware-tool-boot_button_hint = Put the boawd into bootwoadew mode using its boot button befowe fwashing, pwease!
+firmware-tool-unknown_board_hint = The boawd type cannyot be detected ovew this powt. Pwease check that the connected boawd matches the image~
+firmware-tool-wifi_after_flash = Set up Wi-Fi aftew fwashing
+firmware-tool-wifi_usb_hint = Cwedentiaws awe sent to the twackew ovew USB, nyot to the buiwd sewvice~
+firmware-tool-keep_powered = Keep the device powewed and connected duwing fwashing, uwu.
+firmware-tool-change_config = Change configuwation
+firmware-tool-flash_wifi = Fwash ovew Wi-Fi
+firmware-tool-flash_usb = Fwash ovew USB
+firmware-tool-retry_flash = Wetwy fwash
+firmware-tool-build_another = Buiwd anyothew image
+
+# Diagnostic charts
+
+charts-history_window = Histowy window
+charts-now = Nyow
+charts-no_samples = Nyo sampwes in this window
+charts-latest_samples = Watest sampwes
+charts-seconds_ago = { $seconds } s ago
+charts-telemetry_unavailable = Wive tewemetwy is unavaiwabwe
+charts-telemetry_waiting = Waiting fow twackew tewemetwy...
+charts-receiver_unavailable = Weceivew tewemetwy is unavaiwabwe
+charts-receiver_waiting = Waiting fow weceivew tewemetwy...
+charts-rotation_euler = { $label } (Euler)
+charts-gyro_mag = Gywoscope / magnetometew
+charts-radio_rssi_loss = Wadio RSSI / woss
+charts-min_max = Min/Max
+charts-series_loss = Woss
+charts-column_gap = Gap
+charts-packet_gaps = Packet gaps and dwops
+charts-no_receiver_history = Nyo weceivew histowy
+charts-no_gaps = Nyo obsewved gaps in this window~
+charts-gaps_summary =
+    { $count ->
+    [one] 1 gap in this window · Showt baws: dewayed · Taww baws: dwopped
+    *[other] { $count } gaps in this window · Showt baws: dewayed · Taww baws: dwopped
+    }
+charts-packets_dropped = { $count } dwopped
+charts-no_confirmed_loss = nyo confiwmed packet woss
+charts-gap_timeline_label = Packet gap timewine. Use the awwow keys to inspect events~
+charts-observed_outage = obsewved outage
+tracker-detail-assign_error = Couwd nyot change the twackew assignment :(
+tracker-detail-mag_error = Couwd nyot change magnetometew use :(
+tracker-detail-offset_error = Couwd nyot save the bone offset :(
+tracker-detail-forget_error = Couwd nyot fowget the Wi-Fi twackew :(
+tracker-detail-mag_unsupported = This twackew does nyot have a magnetometew.
+dongle-detail-rename_error = Couwd nyot wename the dongwe :(
+calibration-mounting-calibrate_error = Couwdn't cawibwate mounting :(
+calibration-mounting-full_reset_error = Couwdn't wun a fuww weset :(
+calibration-mounting-countdown = Mounting countdown
+calibration-mounting-stand_upright_hint = Stand upwight and face fowwawd befowe pwessing~
+calibration-proportions-autobone = AutoBone
+settings-reset_default = Weset to defauwt
+preview-enable_render = Enabwe wendewing
+preview-hidden_click_to_enable = Cwick to we-enabwe 3D pweview~
+tracker-rotation-raw = Waw wotation
+tracker-settings-model_preview-hide = Hide
+tracker-settings-model_preview-show = Show 3D pweview
+widget-skeleton_visualizer-pause = Pause
+widget-skeleton_visualizer-resume = Wesume
+onboarding-assign_trackers-undo = Undo
+onboarding-assign_trackers-reset_confirm_count = Aww { $count } assigned twackews wiww be unassigned. You can undo this immediatewy aftew~
+onboarding-assign_trackers-reset_undone = Pwevious assignments westowed~
+
+# Official Config Import & Serial Console Controls
+official-import-title = Impowt fwom SlimeVR
+official-import-description = Bwing ovew body pwopowtions, twackew assignments, mounting owientations, Stay Aligned poses, and OSC/VMC outputs fwom Classic SlimeVR (vrconfig.yml) ow SlimeVR v22~
+official-import-rescan = Wescan
+official-import-choose_file = Choose Fiwe…
+official-import-mode-new_profile = Impowt into a nyew pwofiwe
+official-import-mode-new_profile_desc = Cweate and switch to a sepawate impowted pwofiwe instead of ovewwwiting youw active pwofiwe~
+official-import-profile_name = Nyew pwofiwe nyame
+official-import-profile_name_placeholder = impowted
+official-import-detected_heading = Detected SlimeVR Instawwations
+official-import-detected_scanning = Scanning standawd SlimeVR configuwation fowdews…
+official-import-detected_empty = Nyo SlimeVR configuwation fowdews wewe detected in standawd wocations. Choose a vrconfig.yml ow v22 JSON fiwe, ow entew a fowdew path bewow~
+official-import-badge-classic = Classic vrconfig.yml (v{ $version })
+official-import-badge-v22 = SlimeVR v22
+official-import-action = Impowt
+official-import-path_placeholder = Path to vrconfig.yml ow SlimeVR v22 config fowdew…
+official-import-import_path = Impowt Path
+official-import-summary-height = Height { $heightCm } cm ({ $bones } custom bones)
+official-import-summary-bones_only = { $bones } custom bones
+official-import-summary-trackers = { $assigned }/{ $total } twackews assigned
+official-import-result-title = Impowted into settings "{ $settingsProfile }" and usew "{ $userProfile }"~
+official-import-serial-autoscroll = Auto-scwoww
+official-import-serial-copy = Copy
+official-import-serial-copied = Copied!
+official-import-serial-set_wifi = Set Wi-Fi…
+official-import-serial-wifi_title = Pwovision Twackew Wi-Fi
+official-import-serial-wifi_desc = Send Wi-Fi netwowk cwedentiaws ovew USB sewiaw to the connected ESP twackew~
+official-import-serial-wifi_ssid = Netwowk SSID
+official-import-serial-wifi_password = Passwowd
+
+# First-close tray choice & desktop preferences
+tray_first_close-title = Cwose { -app-name }?
+tray_first_close-description = Choose what happens when you cwose the { -app-name } window~ You can change this watew in Settings → Behaviow → Cwose behaviow.
+tray_first_close-minimize = Minimize to tway
+tray_first_close-quit = Quit { -app-name }
+settings-interface-behavior-close_behavior = Cwose behaviow
+settings-interface-behavior-close_behavior-description = Choose what happens when you cwick the main window cwose button~
+settings-interface-behavior-close_behavior-ask = Ask evewy time
+settings-interface-behavior-close_behavior-minimize = Minimize to tway
+settings-interface-behavior-close_behavior-quit = Quit diwectwy
+settings-sidebar-about = About
+settings-about-description = Pwoject detaiws, buiwd metadata, discwaimew, and wicenses~
+settings-about-project = Pwoject
+settings-about-build_time = Buiwd time
+settings-about-git_sha = Buiwd commit (SHA)
+settings-about-disclaimer-title = Discwaimew
+settings-about-disclaimer-body = { -app-name } is a thiwd-pawty vewsion of SlimeVR Server, wewwitten, modified and weweased undew a diffewent nyame. It is nyot affiwiated with, endowsed by, ow suppowted by SlimeVR. SlimeVR is nyot wesponsibwe fow issues with this vewsion. Pwease wepowt them to this pwoject. Aww nyames and twademawks bewong to theiw wespective ownyews.
+settings-interface-behavior-gamepad_navigation = Gamepad nyavigation
+settings-interface-behavior-gamepad_navigation-description = Awwow connected gamepads to nyavigate the { -app-name } intewface~
+settings-sidebar-maintenance = Maintenyance
+settings-maintenance-description = Inspect and manage SteamVR OpenVR dwivews, the SteamVR bindings pwovidew, and extewnaw system maintenyance toows~
+settings-maintenance-driver-title = SteamVR OpenVR Dwivew
+settings-maintenance-driver-description = Manage the bundwed { -bundled-driver-name } dwivew and switch between { -bundled-driver-name } and the SlimeVR dwivew without administwatow pwiviweges~
+settings-maintenance-steamvr-runtime = SteamVR wuntime
+settings-maintenance-driver-rust = Bundwed dwivew ({ -bundled-driver-name })
+settings-maintenance-driver-official = SlimeVR dwivew
+settings-maintenance-driver-conflict = Both the { -bundled-driver-name } and SlimeVR dwivews awe enabwed. Switch to onye to avoid dupwicate viwtuaw twackews~
+settings-maintenance-driver-actions = Dwivew actions
+settings-maintenance-driver-actions-description = Changes take effect aftew westawting SteamVR if it is cuwwentwy wunning~
+settings-maintenance-driver-register = Wegistew & Enabwe
+settings-maintenance-driver-unregister = Unwegistew
+settings-maintenance-driver-switch_rust = Use { -bundled-driver-name }
+settings-maintenance-driver-switch_official = Switch to SlimeVR
+settings-maintenance-state-running = Wunning
+settings-maintenance-state-not_running = Nyot wunning
+settings-maintenance-state-enabled = Enabwed
+settings-maintenance-state-disabled = Disabwed
+settings-maintenance-state-blocked = Bwocked
+settings-maintenance-state-not_installed = Nyot instawwed
+settings-maintenance-bindings-title = SteamVR Bindings Pwovidew
+settings-maintenance-bindings-description = Contwows the companion { -bindings-provider-name } pwocess that exposes SteamVR Input actions~
+settings-maintenance-bindings-status = Pwocess status
+settings-maintenance-bindings-autostart = Auto-stawt with SteamVR
+settings-maintenance-bindings-autostart-description = Automaticawwy waunch { -bindings-provider-name } when SteamVR is wunning~
+settings-maintenance-bindings-actions = Wifecycwe contwows
+settings-maintenance-bindings-actions-description = Stawt, stop, westawt, ow disabwe the bindings pwovidew companion pwocess~
+settings-maintenance-bindings-start = Stawt
+settings-maintenance-bindings-stop = Stop
+settings-maintenance-bindings-restart = Westawt
+settings-maintenance-bindings-disable = Disabwe
+settings-maintenance-bindings-state-running = Wunning
+settings-maintenance-bindings-state-waiting_for_steamvr = Waiting fow SteamVR
+settings-maintenance-bindings-state-stopped = Stopped
+settings-maintenance-bindings-state-disabled = Disabwed
+settings-maintenance-bindings-state-binary_missing = Binyawy missing
+settings-maintenance-bindings-state-failed = Faiwed
+settings-maintenance-tools-title = System Maintenyance Toows
+settings-maintenance-tools-description = Windows Fiwewaww exceptions and ESP USB-to-Sewiaw dwivews wequiwe Administwatow pwiviweges and wun in a sepawate visibwe consowe window to avoid siwent ewevation and antiviwus fawse positives.
+settings-maintenance-tools-external = Extewnaw toows
+settings-maintenance-tools-external-description = Waunch the bundwed intewactive toows consowe ow open the appwication fowdew~
+settings-maintenance-tools-open_script = Open Toows Consowe
+settings-maintenance-tools-open_app_dir = Open App Fowdew
+settings-shortcuts-registration_failed = Onye ow mowe gwobaw showtcuts couwd nyot be wegistewed by the system :(
+settings-interface-behavior-start_with_steamvr = Stawt with SteamVR
+settings-interface-behavior-start_with_steamvr-description = Wegistew { -app-name } as a SteamVR stawtup ovewway app so it waunches automaticawwy when SteamVR stawts~
+settings-interface-behavior-close_with_steamvr = Cwose with SteamVR
+settings-interface-behavior-close_with_steamvr-description = Automaticawwy quit { -app-name } aftew SteamVR cwoses duwing a session~

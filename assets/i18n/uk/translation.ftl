@@ -4,44 +4,66 @@
 # And also comment the string if it's something not easy to translate, so you help
 # translators on what it means
 
-
 ## Websocket (server) status
-
 websocket-connecting = Підключення до сервера
 websocket-connection_lost = З'єднання з сервером втрачено. Повторне підключення...
+websocket-connection_lost-desc = Схоже, сервер { -app-name } аварійно завершив роботу. Перевірте журнали та перезапустіть програму.
+websocket-timedout = Не вдалося підключитися до сервера
+websocket-timedout-desc = Схоже, сервер { -app-name } аварійно завершив роботу або вичерпав час очікування. Перевірте журнали та перезапустіть програму.
+websocket-report-question = Допоможіть нам виправити це, надіславши звіт про помилку.
+websocket-report-send = Надіслати звіт
+websocket-report-sent = Звіт надіслано. Дякуємо!
+websocket-error-close = Вийти з { -app-name }
+websocket-error-logs = Відкрити теку журналів
 
 ## Update notification
-
 version_update-title = Доступна нова версія: { $version }
 version_update-description = Натискання "{ version_update-update }" почнеться завантаження { -app-name } installer.
 version_update-update = Оновлення
 version_update-close = Закрити
 
 ## Tips
-
 tips-find_tracker = Не знаєте який трекер вибирати? Потрясіть трекер і він підсвітить відповідний пункт.
 tips-do_not_move_heels = Переконайтеся, що не рухаєте п'ятами під час запису!
 tips-file_select = Перетягніть файли для використання або <u>знайдіть</u>.
 tips-failed_webgl = Не вдалося ініціалізувати WebGL.
 
 ## Units
-
+unit-meter = Метр
+unit-foot = Фут
+unit-inch = Дюйм
+unit-cm = см
 
 ## Dropdown
-
+dropdown_select-all = Вибрати все
+dropdown_unselect-all = Зняти вибір
 
 ## Text input
-
+# Accessible name for the eye button that reveals/hides a typed password
+input-password-show = Показати пароль
+input-password-hide = Приховати пароль
 
 ## File input
-
+# Accessible name and tooltip for the icon-only button that clears a picked path
+file_input-clear = Очистити файл
+file_input-clear_folder = Очистити теку
 
 ## Window controls
-
+# Accessible names for the icon-only buttons in the title bar
+titlebar-docs = Відкрити документацію
+titlebar-search = Пошук
+titlebar-settings = Відкрити налаштування
+titlebar-update = Завантажити оновлення
+titlebar-minimize = Згорнути
+titlebar-maximize = Розгорнути
 titlebar-close = Закрити
+titlebar-profiles = Профілі
+titlebar-profiles-tooltip = Перемикання профілів налаштувань і користувача
+titlebar-profiles-settings = Налаштування
+titlebar-profiles-user = Користувач
+titlebar-profiles-manage = Керування профілями
 
 ## Body parts
-
 body_part-NONE = Не призначено
 body_part-HEAD = Голова
 body_part-NECK = Шия
@@ -53,6 +75,9 @@ body_part-RIGHT_UPPER_LEG = Праве стегно
 body_part-RIGHT_LOWER_LEG = Права щиколотка
 body_part-RIGHT_FOOT = Права нога
 body_part-UPPER_CHEST = Верхня частина грудей
+body_part-LOWER_CHEST = Нижня частина грудей
+body_part-UPPER_WAIST = Верхня частина талії
+body_part-LOWER_WAIST = Нижня частина талії
 body_part-HIP = Стегно
 body_part-LEFT_SHOULDER = Ліве плече
 body_part-LEFT_UPPER_ARM = Ліва верхня частина руки
@@ -61,52 +86,162 @@ body_part-LEFT_HAND = Ліва рука
 body_part-LEFT_UPPER_LEG = Ліве стегно
 body_part-LEFT_LOWER_LEG = Ліва щиколотка
 body_part-LEFT_FOOT = Ліва нога
+body_part-LEFT_THUMB_METACARPAL = Лівий великий палець (п'ясток)
+body_part-LEFT_THUMB_PROXIMAL = Лівий великий палець (проксимальна фаланга)
+body_part-LEFT_THUMB_DISTAL = Лівий великий палець (дистальна фаланга)
+body_part-LEFT_INDEX_PROXIMAL = Лівий вказівний палець (проксимальна фаланга)
+body_part-LEFT_INDEX_INTERMEDIATE = Лівий вказівний палець (середня фаланга)
+body_part-LEFT_INDEX_DISTAL = Лівий вказівний палець (дистальна фаланга)
+body_part-LEFT_MIDDLE_PROXIMAL = Лівий середній палець (проксимальна фаланга)
+body_part-LEFT_MIDDLE_INTERMEDIATE = Лівий середній палець (середня фаланга)
+body_part-LEFT_MIDDLE_DISTAL = Лівий середній палець (дистальна фаланга)
+body_part-LEFT_RING_PROXIMAL = Лівий безіменний палець (проксимальна фаланга)
+body_part-LEFT_RING_INTERMEDIATE = Лівий безіменний палець (середня фаланга)
+body_part-LEFT_RING_DISTAL = Лівий безіменний палець (дистальна фаланга)
+body_part-LEFT_LITTLE_PROXIMAL = Лівий мізинець (проксимальна фаланга)
+body_part-LEFT_LITTLE_INTERMEDIATE = Лівий мізинець (середня фаланга)
+body_part-LEFT_LITTLE_DISTAL = Лівий мізинець (дистальна фаланга)
+body_part-RIGHT_THUMB_METACARPAL = Правий великий палець (п'ясток)
+body_part-RIGHT_THUMB_PROXIMAL = Правий великий палець (проксимальна фаланга)
+body_part-RIGHT_THUMB_DISTAL = Правий великий палець (дистальна фаланга)
+body_part-RIGHT_INDEX_PROXIMAL = Правий вказівний палець (проксимальна фаланга)
+body_part-RIGHT_INDEX_INTERMEDIATE = Правий вказівний палець (середня фаланга)
+body_part-RIGHT_INDEX_DISTAL = Правий вказівний палець (дистальна фаланга)
+body_part-RIGHT_MIDDLE_PROXIMAL = Правий середній палець (проксимальна фаланга)
+body_part-RIGHT_MIDDLE_INTERMEDIATE = Правий середній палець (середня фаланга)
+body_part-RIGHT_MIDDLE_DISTAL = Правий середній палець (дистальна фаланга)
+body_part-RIGHT_RING_PROXIMAL = Правий безіменний палець (проксимальна фаланга)
+body_part-RIGHT_RING_INTERMEDIATE = Правий безіменний палець (середня фаланга)
+body_part-RIGHT_RING_DISTAL = Правий безіменний палець (дистальна фаланга)
+body_part-RIGHT_LITTLE_PROXIMAL = Правий мізинець (проксимальна фаланга)
+body_part-RIGHT_LITTLE_INTERMEDIATE = Правий мізинець (середня фаланга)
+body_part-RIGHT_LITTLE_DISTAL = Правий мізинець (дистальна фаланга)
+body_part-LEFT_BIG_TOE = Лівий великий палець ноги
+body_part-LEFT_INDEX_TOE = Лівий другий палець ноги
+body_part-LEFT_MIDDLE_TOE = Лівий середній палець ноги
+body_part-LEFT_RING_TOE = Лівий четвертий палець ноги
+body_part-LEFT_LITTLE_TOE = Лівий мізинець ноги
+body_part-RIGHT_TOES = Пальці правої ноги
+body_part-RIGHT_BIG_TOE = Правий великий палець ноги
+body_part-RIGHT_INDEX_TOE = Правий другий палець ноги
+body_part-RIGHT_MIDDLE_TOE = Правий середній палець ноги
+body_part-RIGHT_RING_TOE = Правий четвертий палець ноги
+body_part-RIGHT_LITTLE_TOE = Правий мізинець ноги
 
 ## Proportions
-
 skeleton_bone-NONE = Нічого
 skeleton_bone-NECK = Довжина шиї
+skeleton_bone-NECK-desc = Це відстань від середини голови до основи шиї.
+    Щоб налаштувати її, кивайте головою вгору-вниз або нахиляйте її вліво-вправо
+    та змінюйте значення, доки рух інших трекерів не стане непомітним.
+skeleton_bone-torso_group = Довжина тулуба
+skeleton_bone-torso_group-desc = Це відстань від основи шиї до стегон.
+    Щоб налаштувати її, станьте рівно й змінюйте значення, доки ваші віртуальні стегна не вирівняються з реальними.
 skeleton_bone-UPPER_CHEST = Довжина верхньої частини грудей
+skeleton_bone-UPPER_CHEST-desc = Це відстань від основи шиї до середини грудей.
+    Щоб налаштувати її, спочатку правильно виставте «{ skeleton_bone-torso_group }», а потім змінюйте значення в різних позах
+    (сидячи, нахилившись, лежачи тощо), доки віртуальний хребет не збігатиметься з вашим реальним.
+skeleton_bone-LOWER_CHEST = Довжина нижньої частини грудей
+skeleton_bone-LOWER_CHEST-desc = Це відстань від середини грудей до середини хребта.
+    Щоб налаштувати її, спочатку правильно виставте «{ skeleton_bone-torso_group }», а потім змінюйте значення в різних позах
+    (сидячи, нахилившись, лежачи тощо), доки віртуальний хребет не збігатиметься з вашим реальним.
+skeleton_bone-UPPER_WAIST = Довжина верхньої частини талії
+skeleton_bone-UPPER_WAIST-desc = Це відстань від середини хребта до точки трохи вище пупка.
+    Щоб налаштувати її, спочатку правильно виставте «{ skeleton_bone-torso_group }», а потім змінюйте значення в різних позах
+    (сидячи, нахилившись, лежачи тощо), доки віртуальний хребет не збігатиметься з вашим реальним.
+skeleton_bone-LOWER_WAIST = Довжина нижньої частини талії
+skeleton_bone-LOWER_WAIST-desc = Це відстань від точки трохи вище пупка до точки трохи нижче нього.
+    Щоб налаштувати її, спочатку правильно виставте «{ skeleton_bone-torso_group }», а потім змінюйте значення в різних позах
+    (сидячи, нахилившись, лежачи тощо), доки віртуальний хребет не збігатиметься з вашим реальним.
 skeleton_bone-HIP = Довжина стегна
+skeleton_bone-HIP-desc = Це відстань від точки трохи нижче пупка до стегон.
+    Щоб налаштувати її, спочатку правильно виставте «{ skeleton_bone-torso_group }», а потім змінюйте значення в різних позах
+    (сидячи, нахилившись, лежачи тощо), доки віртуальний хребет не збігатиметься з вашим реальним.
 skeleton_bone-HIPS_WIDTH = Ширина стегон
+skeleton_bone-HIPS_WIDTH-desc = Це відстань між основами ваших ніг.
+    Щоб налаштувати її, виконайте повне скидання, стоячи з прямими ногами, і змінюйте значення,
+    доки віртуальні ноги не вирівняються з реальними по горизонталі.
+skeleton_bone-leg_group = Довжина ніг
+skeleton_bone-leg_group-desc = Це відстань від стегон до стоп.
+    Щоб налаштувати її, спочатку правильно виставте «{ skeleton_bone-torso_group }», а потім змінюйте значення,
+    доки віртуальні стопи не будуть на одному рівні з реальними.
 skeleton_bone-UPPER_LEG = Довжина верхньої частини ноги
+skeleton_bone-UPPER_LEG-desc = Це відстань від стегон до колін.
+    Щоб налаштувати її, спочатку правильно виставте «{ skeleton_bone-leg_group }», а потім змінюйте значення,
+    доки віртуальні коліна не будуть на одному рівні з реальними.
 skeleton_bone-LOWER_LEG = Довжина гомілки
+skeleton_bone-LOWER_LEG-desc = Це відстань від колін до щиколоток.
+    Щоб налаштувати її, спочатку правильно виставте «{ skeleton_bone-leg_group }», а потім змінюйте значення,
+    доки віртуальні коліна не будуть на одному рівні з реальними.
 skeleton_bone-FOOT_LENGTH = Довжина стопи
+skeleton_bone-FOOT_LENGTH-desc = Це відстань від щиколоток до пальців ніг.
+    Щоб налаштувати її, станьте навшпиньки та змінюйте значення, доки віртуальні стопи не залишатимуться на місці.
 skeleton_bone-FOOT_SHIFT = Зміщення стопи
+skeleton_bone-FOOT_SHIFT-desc = Це горизонтальна відстань від коліна до щиколотки.
+    Вона зміщує точку прив'язки стоп для сумісності з різними скелетами аватарів.
+    Щоб налаштувати її, після калібрування в грі нахиліть стопу вниз. Якщо нога при цьому опускається —
+    збільште значення; якщо піднімається — зменште. Не забудьте повторно відкалібруватися після зміни.
 skeleton_bone-SHOULDERS_DISTANCE = Відстань між плечима
+skeleton_bone-SHOULDERS_DISTANCE-desc = Це вертикальна відстань від основи шиї до плечей.
+    Щоб налаштувати її, задайте для «{ skeleton_bone-UPPER_ARM }» значення 0 і змінюйте цей параметр,
+    доки віртуальні ліктьові трекери не вирівняються по вертикалі з вашими реальними плечима.
 skeleton_bone-SHOULDERS_WIDTH = Ширина плечей
+skeleton_bone-SHOULDERS_WIDTH-desc = Це горизонтальна відстань між плечима.
+    Щоб налаштувати її, задайте для «{ skeleton_bone-UPPER_ARM }» значення 0 і змінюйте цей параметр,
+    доки віртуальні ліктьові трекери не вирівняються по горизонталі з вашими реальними плечима.
+skeleton_bone-arm_group = Довжина рук
+skeleton_bone-arm_group-desc = Це відстань від плечей до зап'ясть.
+    Щоб налаштувати її, спочатку правильно виставте «{ skeleton_bone-SHOULDERS_DISTANCE }», задайте для «{ skeleton_bone-HAND }» значення 0,
+    а потім змінюйте цей параметр, доки трекери кистей не вирівняються з вашими зап'ястями.
 skeleton_bone-UPPER_ARM = Довжина верхньої частини руки
+skeleton_bone-UPPER_ARM-desc = Це відстань від плечей до ліктів.
+    Щоб налаштувати її, спочатку правильно виставте «{ skeleton_bone-arm_group }», а потім змінюйте значення,
+    доки ліктьові трекери не вирівняються з вашими реальними ліктями.
 skeleton_bone-LOWER_ARM = Довжина нижньої частини руки
+skeleton_bone-LOWER_ARM-desc = Це відстань від ліктів до зап'ясть.
+    Щоб налаштувати її, спочатку правильно виставте «{ skeleton_bone-arm_group }», а потім змінюйте значення,
+    доки ліктьові трекери не вирівняються з вашими реальними ліктями.
+skeleton_bone-HAND = Довжина кисті
+skeleton_bone-HAND-desc = Це відстань від зап'ясть до кісточок пальців.
+    Щоб налаштувати її, спочатку правильно виставте «{ skeleton_bone-arm_group }», а потім змінюйте значення,
+    доки трекери кистей не вирівняються по вертикалі з кісточками пальців.
 
 ## Tracker reset buttons
-
 reset-reset_all = Скинути всі пропорції
+reset-reset_all_warning-reset = Скинути пропорції
 reset-reset_all_warning-cancel = Скасувати
 reset-full = Повне скидання
 reset-mounting = Скинути положення
+reset-mounting-feet = Калібрування стоп
+reset-mounting-toes = Калібрування пальців ніг
+reset-mounting-fingers = Калібрування пальців рук
 reset-yaw = Скинути нахил
+reset-error-mounting-need_full_reset = Перед калібруванням кріплення потрібне повне скидання
+reset-error-yaw-need_full_reset = Перед скиданням рискання потрібне повне скидання
+reset-error-need_positional_head = Крокове калібрування потребує VR-шолома або трекера з позиційним відстеженням
+reset-error-no_trackers = Немає доступних трекерів
+reset-error-no_feet_tracker = Немає призначених або доступних трекерів стоп
 
 ## Navigation bar
-
 navbar-home = Домашня сторінка
 navbar-body_proportions = Пропорції тіла
 navbar-trackers_assign = Призначення трекера
 navbar-mounting = Калібрування положення
 navbar-onboarding = Майстер налаштування
 navbar-settings = Параметри
+navbar-connect_trackers = Підключити трекери
 
 ## Biovision hierarchy recording
-
 bvh-start_recording = Запис BVH
+bvh-stop_recording = Зберегти запис BVH
 bvh-recording = Запис...
+bvh-save_title = Зберегти запис BVH
 
 ## Tracking pause
-
 tracking-unpaused = Призупинити трекінг
 tracking-paused = Продовжити трекінг
 
 ## Widget: Developer settings
-
 widget-developer_mode = Режим розробника
 widget-developer_mode-high_contrast = Висока контрастність
 widget-developer_mode-precise_rotation = Точне обертання
@@ -114,34 +249,39 @@ widget-developer_mode-fast_data_feed = Швидка подача даних
 widget-developer_mode-raw_slime_rotation = Необроблене обертання
 
 ## Widget: IMU Visualizer
-
 widget-imu_visualizer = Обертання
+widget-imu_visualizer-preview = Попередній перегляд
 widget-imu_visualizer-hide = Сховати
 widget-imu_visualizer-rotation_raw = Необроблене
 widget-imu_visualizer-rotation_preview = Попередній перегляд
+widget-imu_visualizer-acceleration = Прискорення
+widget-imu_visualizer-position = Положення
+widget-imu_visualizer-stay_aligned = Постійне вирівнювання
 
 ## Tracker status
-
 tracker-status-none = Немає статусу
 tracker-status-busy = Зайнятий
 tracker-status-error = Помилка
 tracker-status-disconnected = Відключено
 tracker-status-occluded = Закрито
+tracker-status-ok = ОК
 tracker-status-timed_out = Минув час очікування
+tracker-status-sleeping = Режим сну
 
 ## Tracker status columns
-
 tracker-table-column-name = Ім'я
 tracker-table-column-type = Тип
 tracker-table-column-battery = Батарея
 tracker-table-column-ping = Пінг
+tracker-table-column-tps = TPS
 tracker-table-column-temperature = Темп. °C
 tracker-table-column-linear-acceleration = Прискорення X/Y/Z
 tracker-table-column-rotation = Обертання X/Y/Z
 tracker-table-column-position = Позиція X/Y/Z
+tracker-table-column-stay_aligned = Постійне вирівнювання
+tracker-table-column-url = URL
 
 ## Tracker rotation
-
 tracker-rotation-front = Спереду
 tracker-rotation-front_left = Ліва сторона передньої частини
 tracker-rotation-front_right = Права сторона передньої частини
@@ -151,20 +291,30 @@ tracker-rotation-back = Ззаду
 tracker-rotation-back_left = Ліва сторона задньої частини
 tracker-rotation-back_right = Права сторона задньої частини
 tracker-rotation-custom = Персональне
+tracker-rotation-mounting_reset = (використовується орієнтація скидання кріплення)
 
 ## Tracker information
-
 tracker-infos-manufacturer = Виробник
 tracker-infos-display_name = Відображуване ім'я
 tracker-infos-custom_name = Персональне ім'я
 tracker-infos-url = URL трекера
 tracker-infos-hardware_identifier = Ідентифікатор обладнання
+tracker-infos-mac_address = MAC-адреса
 tracker-infos-imu = IMU Сенсор
 tracker-infos-board_type = Основна плата
 tracker-infos-network_version = Версія протоколу
+tracker-infos-magnetometer = Магнітометр
+tracker-infos-magnetometer-status-v1 =
+    { $status ->
+    *[NOT_SUPPORTED] Не підтримується
+    [DISABLED] Вимкнено
+    [ENABLED] Увімкнено
+    }
+tracker-infos-packet_loss = Втрата пакетів
+tracker-infos-packets_lost = Втрачено пакетів
+tracker-infos-packets_received = Отримано пакетів
 
 ## Tracker settings
-
 tracker-settings-back = Повернутися до списку трекерів
 tracker-settings-title = Налаштування трекеру
 tracker-settings-assignment_section = Призначення
@@ -173,32 +323,96 @@ tracker-settings-assignment_section-edit = Редагування признач
 tracker-settings-mounting_section = Позиція трекера
 tracker-settings-mounting_section-description = Де закріплено трекер?
 tracker-settings-mounting_section-edit = Змінити місце розташування
+tracker-settings-use_mag = Дозволити магнітометр на цьому трекері
+
+# Multiline!
+tracker-settings-use_mag-description = Чи має цей трекер використовувати свій магнітометр для зменшення дрейфу, коли використання магнітометра дозволено? <b>Не вимикайте трекер під час перемикання цього параметра!</b>
+
+    Спочатку потрібно дозволити використання магнітометра, <magSetting>натисніть тут, щоб перейти до налаштування</magSetting>.
+tracker-settings-use_mag-label = Дозволити магнітометр
+
+# The .<name> means it's an attribute and it's related to the top key.
+# In this case that is the settings for the assignment section.
+tracker-settings-bone_offset_section = Зміщення кістки
+tracker-settings-bone_offset_section-description = Зміщення кістки відносно цього трекера, у метрах.
+tracker-settings-bone_offset_section-x = X
+tracker-settings-bone_offset_section-y = Y
+tracker-settings-bone_offset_section-z = Z
 tracker-settings-name_section = Ім'я трекера
 tracker-settings-name_section-description = Дайте йому миле прізвисько °^°
 tracker-settings-name_section-placeholder = Ліва нога NightyBeast
 tracker-settings-name_section-label = Ім'я трекера
+tracker-settings-name_section-save_error = Не вдалося зберегти назву трекера.
 tracker-settings-forget = Забути трекери
+tracker-settings-forget-description = Відключає трекер і видаляє його з { -app-name } разом зі збереженими налаштуваннями (частина тіла, кріплення, назва). Якщо він досі увімкнений, він з'явиться серед нових трекерів на головній сторінці, щоб ви могли додати його знову.
 tracker-settings-forget-label = Забути трекери
+tracker-settings-forget-modal-title = Забути цей трекер?
+tracker-settings-forget-modal-cancel = Скасувати
+tracker-settings-forget-modal-confirm = Забути трекер
+tracker-settings-imu_graphs-title = Дані трекера в реальному часі
+tracker-settings-imu_graphs-raw_accel = Сире прискорення
+tracker-settings-imu_graphs-linear_accel = Лінійне прискорення
+tracker-settings-imu_graphs-raw_rotation = Сире обертання
+tracker-settings-imu_graphs-rotation = Обертання
+tracker-settings-imu_graphs-live-pause = Призупинити потік
+tracker-settings-imu_graphs-live-resume = Відновити потік
+tracker-settings-update-unavailable-v2 = Випусків не знайдено
+tracker-settings-update-incompatible = Неможливо оновити. Несумісна плата або версія прошивки
+tracker-settings-update-low-battery = Неможливо оновити. Заряд батареї менше 50%
+tracker-settings-update-up_to_date = Актуальна версія
+tracker-settings-update-blocked = Оновлення недоступне; інших випусків немає.
+tracker-settings-update = Оновити зараз
+tracker-settings-update-title = Версія прошивки
+tracker-settings-current-version = Поточна
+tracker-settings-latest-version = Остання
+tracker-settings-build-date = Дата збірки
 
 ## Dongle settings
-
+dongle-infos-model = Модель
 dongle-infos-hardware_revision = Ревізія обладнання
+dongle-status-connected = Підключено
 dongle-status-disconnected = Відключено
 dongle-settings-back = Повернутися до списку трекерів
+dongle-settings-title = Налаштування донгла
+dongle-settings-name_section = Назва донгла
+dongle-settings-name_section-description = Дайте йому миле прізвисько :3
+dongle-settings-name_section-placeholder = USB-штучка Футури
+dongle-settings-update = Оновити зараз
+dongle-settings-update-title = Версія прошивки
+dongle-settings-paired_trackers = Сполучені трекери
+dongle-settings-paired_trackers-empty = Із цим донглом ще не сполучено жодного трекера.
+dongle-settings-pair = Сполучити трекер
+dongle-settings-forget_tracker = Забути
+dongle-settings-forget_tracker_aria = Забути { $name }
+dongle-settings-telemetry-title = Телеметрія в реальному часі
+dongle-settings-telemetry-select_trackers = Вибрати трекери
+dongle-settings-telemetry-select_trackers-summary =
+    { $total ->
+    [one] { $count } з { $total } трекера
+    [few] { $count } з { $total } трекерів
+    [many] { $count } з { $total } трекерів
+    *[other] { $count } з { $total } трекерів
+    }
+dongle-settings-telemetry-show_min_max = Мін/Макс
+dongle-settings-telemetry-chart_rssi = RSSI · дБм
+dongle-settings-telemetry-chart_loss = Втрата пакетів · %
+dongle-settings-telemetry-chart_gaps = Події пропусків · Розриви пакетів відносно TPS
+dongle-settings-telemetry-footnote = Події пропусків позначають ділянки, де оновлення пакетів затримувалися відносно частоти TPS трекера. Темніші та ширші мітки вказують на триваліші перебої.
+
+# Accessible name and tooltip for the icon-only button that pauses/resumes the live telemetry feed
+dongle-settings-telemetry-live-pause = Призупинити потік
+dongle-settings-telemetry-live-resume = Відновити потік
 
 ## Tracker part card info
-
 tracker-part_card-unassigned = Непризначений
 
 ## Body assignment menu
-
 body_assignment_menu = Де ви хочете, щоб був цей трекер?
 body_assignment_menu-description = Виберіть місце, куди потрібно призначити цей трекер. Крім того, ви можете керувати всіма трекерами одночасно, а не по одному.
 body_assignment_menu-manage_trackers = Керування всіма трекерами
 body_assignment_menu-unassign_tracker = Відв'язати трекер
 
 ## Tracker assignment menu
-
 # A -translation_key (with a dash in the front) means that it's a label.
 # It can only be used in the translation file, it's nice for reusing names and that kind of stuff.
 #
@@ -206,55 +420,290 @@ body_assignment_menu-unassign_tracker = Відв'язати трекер
 # maybe your language does.
 # This line cares about multilines.
 # <b>text</b> means that the text should be bold.
-tracker_selection_menu-neck_warning =
-    <b>Попередження:</b> Трекер шиї може бути смертельно небезпечним, якщо його регулювати занадто щільно,
+tracker_selection_menu-neck_warning = <b>Попередження:</b> Трекер шиї може бути смертельно небезпечним, якщо його регулювати занадто щільно,
     Ремінь може скоротити кровообіг до вашої голови!
 tracker_selection_menu-neck_warning-done = Я розумію ризики
 tracker_selection_menu-neck_warning-cancel = Скасувати
 
 ## Mounting menu
-
 mounting_selection_menu = Де ви хочете розташувати цей трекер?
 mounting_selection_menu-close = Закрити
 
 ## Sidebar settings
-
+settings-advanced_section = Додаткові налаштування
+settings-sidebar-profiles = Профілі
+settings-profiles-settings = Профілі налаштувань
+settings-profiles-settings-description = Ваша конфігурація: трекери, виводи, скидання, гарячі клавіші та всі інші налаштування. Перемикання застосовує профіль одразу.
+settings-profiles-user = Профілі користувачів
+settings-profiles-user-description = Людина, яка носить трекери: зріст і пропорції тіла.
+settings-profiles-new_settings = Новий профіль
+settings-profiles-new_user = Новий профіль
+settings-profiles-default_name = Профіль { $n }
+settings-profiles-start_from = Створити на основі
+settings-profiles-start_from-defaults = Стандартні налаштування
+settings-profiles-start_from-copy = Копія { $name }
+settings-profiles-name = Назва профілю
+settings-profiles-create = Створити
+settings-profiles-save = Зберегти
+settings-profiles-cancel = Скасувати
+settings-profiles-rename = Перейменувати
+settings-profiles-duplicate = Дублювати
+settings-profiles-delete = Видалити
+settings-profiles-delete-active = Виберіть інший профіль, щоб видалити цей
+settings-profiles-delete_action = Видалити
+settings-profiles-delete_confirm = Видалити «{ $name }»? Цю дію неможливо скасувати.
+settings-profiles-copy_name = { $name } копія
+settings-profiles-error-invalid_kind = Не вказано тип профілю.
+settings-profiles-error-invalid_name = Назва може містити лише літери, цифри, пробіли, символи - та _, не більше 64 символів.
+settings-profiles-error-already_exists = Профіль із такою назвою вже існує.
+settings-profiles-error-not_found = Цього профілю більше не існує.
+settings-profiles-error-is_active = Вибраний профіль не можна видалити. Спочатку виберіть інший.
+settings-profiles-error-failed = Серверу не вдалося зберегти файли профілю.
+settings-sidebar-search = Пошук налаштувань і сторінок
+settings-sidebar-search-empty = За вашим запитом нічого не знайдено
+settings-sidebar-search-hint = Введіть текст для пошуку серед усіх налаштувань і сторінок
+settings-sidebar-search-navigate = Навігація
+settings-sidebar-search-open = Відкрити
+settings-sidebar-search-close = Закрити
+settings-search-section-page = Сторінка
+settings-search-manual_proportions = Ручне налаштування пропорцій
 settings-sidebar-general = Загальні
+settings-sidebar-outputs = Виводи
+settings-sidebar-routing = Маршрутизація кісток
+settings-sidebar-driver = SteamVR / Monado
+settings-sidebar-resets = Скидання
+settings-sidebar-stay_aligned = Постійне вирівнювання
+settings-sidebar-tracking = Відстеження
 settings-sidebar-trackers = Трекери
 settings-sidebar-interface = Інтерфейс
+settings-sidebar-vrchat_osc = VRChat OSC
+settings-sidebar-osc_vmc = VMC
 settings-sidebar-utils = Утиліти
 settings-sidebar-serial = Послідовна консоль
+settings-sidebar-logs = Журнал
 settings-sidebar-appearance = Зовнішність
+settings-sidebar-home = Головний екран
+settings-sidebar-checklist = Контрольний список відстеження
+settings-sidebar-behavior = Поведінка
+settings-sidebar-firmware-tool = Інструмент прошивки DIY
+settings-sidebar-vrc_warnings = Попередження конфігурації VRChat
+settings-sidebar-advanced = Додаткові
 
 ## Bone routing settings
+settings-routing = Маршрутизація кісток
+settings-routing-description = Виберіть, що надсилає кожен вивід.
+    SteamVR/Monado, VRChat OSC і VMC можуть отримувати різні набори частин тіла.
+settings-routing-mode = Режим маршрутизації
+settings-routing-automatic-label = Автоматична маршрутизація
+settings-routing-automatic-description = Надсилає кожну кістку на найкращий вивід, щоб нічого не дублювалося. Вимкніть, щоб вибрати виводи для кожної кістки вручну.
+settings-routing-bone = Кістка
+settings-routing-cell-required = Обов'язково для цього виводу
+settings-routing-cell-unavailable = Вивід недоступний на цій платформі
+settings-routing-cell-duplicate = Кістка маршрутизується на кілька виводів, через що в застосунках можуть з'являтися дублікати трекерів
+settings-routing-duplicate-warning =
+    { $bones } { $boneCount ->
+    [one] маршрутизується
+    [few] маршрутизуються
+    [many] маршрутизуються
+    *[other] маршрутизуються
+    } на кілька виводів ({ $outputs }), через що в застосунках можуть з'являтися дублікати трекерів.
+settings-routing-outputs = Виводи
+settings-routing-bones = Кістки
+settings-routing-bones-description = Вимкніть автоматичну маршрутизацію, щоб вибрати кістки для кожного виводу вручну.
+settings-routing-legend-sent = Надсилається
+settings-routing-legend-not_sent = Підтримується, не надсилається
+settings-routing-legend-unsupported = Не підтримується
+settings-routing-legend-editable = Можна перемикати
+settings-routing-output-driver = SteamVR / Monado
+settings-routing-output-vrc_osc = VRChat OSC
+settings-routing-output-vmc = VMC
+settings-routing-output-bone-count = Маршрутизовано кісток: { $routed } з { $accepts }
+settings-routing-output-badge-sending = Надсилання
+settings-routing-output-sending-description = Підключено й отримує дані кісток.
+settings-routing-output-badge-stopped = Не запущено
+settings-routing-output-stopped-description = Драйвер SteamVR або Monado не підключено.
+settings-routing-output-badge-idle = Очікування
+settings-routing-output-idle-description = Увімкнено, але віддалену точку призначення не знайдено.
+settings-routing-output-badge-off = Вимк.
+settings-routing-output-off-description = Вимкнено в налаштуваннях цього виводу.
+settings-routing-output-badge-empty = Нічого не маршрутизовано
+settings-routing-output-empty-description = Увімкнено, але жодної кістки туди не маршрутизовано.
+settings-routing-output-badge-unavailable = Недоступно
+settings-routing-output-unavailable-description = Вивід недоступний на цій платформі.
+settings-routing-group-spine = Хребет і тулуб
+settings-routing-group-legs = Ноги
+settings-routing-group-arms = Руки
+settings-routing-group-fingers = Пальці рук
+settings-routing-row-left_fingers = Пальці лівої руки
+settings-routing-row-right_fingers = Пальці правої руки
+settings-routing-group-toes = Пальці ніг
+settings-routing-row-left_toes = Пальці лівої ноги
+settings-routing-row-right_toes = Пальці правої ноги
+settings-routing-hands-warning = <b>Попередження:</b> маршрутизація рук у SteamVR/Monado замінить введення з ваших справжніх контролерів.
+    Робіть це лише в тому разі, якщо хочете, щоб трекери { -app-name } відстежували ваші руки.
 
+    Усе одно маршрутизувати руки?
 settings-routing-hands-warning-cancel = Скасувати
+settings-routing-hands-warning-done = Маршрутизувати руки
 
 ## SteamVR / Monado output settings
 
+settings-driver = SteamVR / Monado
+settings-driver-description = Налаштування драйвера SlimeVR, який використовують SteamVR і Monado.
+settings-driver-output_group = Вивід
+settings-driver-data_group = Дані, що надсилаються
 settings-driver-enable = Увімкнути
+settings-driver-enable-description = Надсилати ваші трекери до SteamVR або Monado та отримувати трекери з них через драйвер SlimeVR. Якщо вимкнути цей параметр, вони взагалі не зможуть підключитися до { -app-name }.
+settings-driver-status-title = Стан
+settings-driver-status-connection = Підключення драйвера
+settings-driver-status-badge-connected = Підключено
+settings-driver-status-badge-waiting = Очікування
+settings-driver-status-badge-disabled = Вимк.
+settings-driver-status-badge-unavailable = Недоступно
+settings-driver-status-connection-connected = Драйвер підключено, і він отримує дані ваших трекерів.
+settings-driver-status-connection-waiting = Очікування підключення SteamVR або Monado через драйвер SlimeVR.
+settings-driver-status-connection-disabled = Вимкнено, тому підключення неможливе.
+settings-driver-status-connection-unavailable = Цей вивід недоступний на цій платформі.
+settings-driver-bones = Кістки, що надсилаються
+settings-driver-bones-description = Які кістки надсилає цей вивід, налаштовується в розділі «Маршрутизація кісток».
+settings-driver-bones-link = Відкрити маршрутизацію кісток
+settings-driver-velocity = Надсилати швидкість
+settings-driver-velocity-description = Надсилати драйверу дані лінійної та кутової швидкості. Це дає змогу SteamVR/Monado прогнозувати положення трекерів і забезпечує сумісність із застосунками, які очікують ці дані.
 
 ## Tracker mechanics
-
+settings-general-mounting_method = Метод калібрування кріплення
+settings-general-mounting_method-pose_only = Використовується лише під час калібрування кріплення за позою.
+settings-general-mounting_method-description = Який метод калібрування кріплення використовувати для визначення орієнтації встановлення ваших трекерів.
 settings-general-tracker_mechanics-filtering = Фільтрація
-settings-general-tracker_mechanics-filtering-type-none = Без фільтрації
-settings-general-tracker_mechanics-filtering-type-none-description = Використовуйте обертання як є. Ніякої фільтрації не зробить.
-settings-general-tracker_mechanics-filtering-type-smoothing = Згладжування
-settings-general-tracker_mechanics-filtering-type-smoothing-description = Згладжує рухи, але додає деяку затримку.
-settings-general-tracker_mechanics-filtering-type-prediction = Передбачення
-settings-general-tracker_mechanics-filtering-amount = Кількість
+settings-general-tracker_mechanics-filtering-smoothing-strength = Сила згладжування
+settings-general-tracker_mechanics-filtering-smoothing-strength-description = Згладжує рухи. Установіть 0, щоб вимкнути.
+settings-general-tracker_mechanics-filtering-prediction-strength = Сила прогнозування
+settings-general-tracker_mechanics-filtering-prediction-strength-description = Компенсує затримку. Установіть 0, щоб вимкнути.
+settings-general-fk_settings-reset_behaviour_group = Поведінка скидання
 settings-general-tracker_mechanics-yaw-reset-smooth-time = Час згладжування скидання рискання (0 сек. відключає згладжування)
+settings-general-tracker_mechanics-yaw-reset-smooth-time-description = Згладжує обертання трекерів під час скидання курсу (yaw). Значення 0 с вимикає згладжування.
 settings-general-tracker_mechanics-save_mounting_reset = Зберегти автоматичне калібрування положення трекерів
-settings-general-tracker_mechanics-save_mounting_reset-description =
-    Зберігає калібрування положення трекерів на тілі між перезавантаженнями. Корисний
+settings-general-tracker_mechanics-save_mounting_reset-description = Зберігає калібрування положення трекерів на тілі між перезавантаженнями. Корисний
     при носінні костюма, в якому трекери не переміщаються між сесіями. <b>Не рекомендується для звичайних користувачів!</b>
+settings-general-tracker_mechanics-magnetometer_group = Магнітометр
+settings-general-tracker_mechanics-connection_group = Підключення
+settings-general-tracker_mechanics-use_mag_on_all_trackers = Використовувати магнітометр на всіх IMU-трекерах, що його підтримують
+settings-general-tracker_mechanics-use_mag_on_all_trackers-description = Використовує магнітометр на всіх трекерах із сумісною прошивкою, що зменшує дрейф у стабільному магнітному середовищі.
+    Можна вимкнути окремо в налаштуваннях кожного трекера. <b>Будь ласка, не вимикайте жоден трекер під час перемикання цього параметра!</b>
+settings-general-tracker_mechanics-trackers_over_usb = Трекери через USB
+settings-general-tracker_mechanics-trackers_over_usb-description = Вмикає отримання даних HID-трекерів через USB. Переконайтеся, що на підключених трекерах увімкнено <b>підключення через HID</b>!
+settings-general-tracker_mechanics-timeout_delay = Затримка очікування
+settings-general-tracker_mechanics-timeout_delay-description = Через який час трекер буде позначено як «{ tracker-status-disconnected }» після втрати з'єднання.
+settings-stay_aligned-description = Постійне вирівнювання зменшує дрейф IMU трекерів. Нерухомі трекери фіксуються на місці без жодного налаштування. Щоб коригувати трекери також під час руху, запишіть пози, які ви використовуєте.
+settings-stay_aligned-enabled-label = Увімкнути постійне вирівнювання
+settings-stay_aligned-enabled-label-description = Увімкнути або вимкнути постійне вирівнювання для всіх трекерів.
+settings-stay_aligned-status_group = Стан
+settings-stay_aligned-status-correction = Корекція
+settings-stay_aligned-status-position = Поточне виявлене положення
+settings-stay_aligned-position-unknown = Не розпізнано
+settings-stay_aligned-position-standing = Стоячи
+settings-stay_aligned-position-sitting = Сидячи
+settings-stay_aligned-position-flat = На підлозі
+settings-stay_aligned-position-kneeling = На колінах
+settings-stay_aligned-trackers-missing = Немає трекера для: { $parts }.
+settings-stay_aligned-status-badge-disabled = Вимк.
+settings-stay_aligned-status-badge-correcting = Коригується
+settings-stay_aligned-status-badge-not_correcting = Не коригується
+settings-stay_aligned-status-text-disabled = Увімкніть постійне вирівнювання, щоб коригувати трекери.
+settings-stay_aligned-status-text-correcting = Рухомі трекери коригуються відповідно до вашої поточної пози.
+settings-stay_aligned-status-text-pose_unusable = У цій позі рухомі трекери не коригуються.
+settings-stay_aligned-status-pose-name = { $pose }.
+settings-stay_aligned-status-badge-pose-ready = Готово
+settings-stay_aligned-status-badge-pose-not_recorded = Не записано
+settings-stay_aligned-status-badge-pose-disabled = Вимкнено
+settings-stay_aligned-status-badge-pose-unknown = Не розпізнано
+settings-stay_aligned-status-pose-ready = За допомогою цієї пози можна коригувати рухомі трекери.
+settings-stay_aligned-status-pose-not_recorded = Запишіть цю позу, щоб у ній можна було коригувати рухомі трекери.
+settings-stay_aligned-status-pose-disabled = Цю позу вимкнено, тому рухомі трекери в ній не коригуються.
+settings-stay_aligned-status-pose-unknown = Ваше положення не відповідає жодній позі, тому рухомі трекери не коригуються.
+settings-stay_aligned-status-largest_correction = Найбільша корекція
+settings-stay_aligned-status-largest_correction-part = { $part }, після останнього скидання.
+settings-stay_aligned-status-largest_correction-none = Після останнього скидання жоден трекер не коригувався.
+settings-stay_aligned-status-largest_correction-off = Поки постійне вирівнювання вимкнено, корекція не виконується.
+settings-stay_aligned-poses_group = Розслаблені пози
+settings-stay_aligned-poses_group-description = Для постійного вирівнювання потрібно знати положення ваших ніг у кожній позі, в якій ви граєте. Запишіть ті, якими користуєтеся. Використовуються лише ноги й тулуб; руки та кисті можуть бути в будь-якому положенні.
+settings-stay_aligned-pose-standing = Стоячи
+settings-stay_aligned-pose-standing-description = Станьте розслаблено, розташувавши ноги в природній стійці.
+settings-stay_aligned-pose-sitting = Сидячи на стільці
+settings-stay_aligned-pose-sitting-description = Сядьте розслаблено на стілець так, щоб стопи торкалися підлоги.
+settings-stay_aligned-pose-flat = Сидячи на підлозі або лежачи на спині
+settings-stay_aligned-pose-flat-description = Сядьте розслаблено на підлогу, витягнувши ноги перед собою.
+settings-stay_aligned-badge-recorded = Записано
+settings-stay_aligned-badge-not_recorded = Не записано
+settings-stay_aligned-badge-default = За замовчуванням
+settings-stay_aligned-record = Записати
+settings-stay_aligned-record_again = Записати знову
+settings-stay_aligned-toggle-record_first = Спочатку запишіть цю позу
+settings-stay_aligned-debug-label = Налагодження
+settings-stay_aligned-debug-description = Будь ласка, додавайте ці налаштування, коли повідомляєте про проблеми з постійним вирівнюванням.
+settings-stay_aligned-debug-copy-label = Скопіювати налаштування в буфер обміну
+settings-stay_aligned-debug-copy-short = Копіювати
 
 ## Stay Aligned pose recorder
-
+settings-stay_aligned-recorder-close = Скасувати
+settings-stay_aligned-recorder-step-trackers = Трекери
+settings-stay_aligned-recorder-step-full_reset = Повне скидання
+settings-stay_aligned-recorder-step-mounting = Калібрування кріплення
+settings-stay_aligned-recorder-step-feet_mounting = Калібрування стоп
+settings-stay_aligned-recorder-step-record = Запис пози
+settings-stay_aligned-recorder-trackers-intro = Для «Stay Aligned» потрібен трекер на грудях, талії або тазу, а також трекери на обох стегнах і обох щиколотках.
+settings-stay_aligned-recorder-trackers-assign = Призначити трекери
+settings-stay_aligned-recorder-full_reset-intro = Пози вимірюються за відкаліброваними трекерами, тому спочатку потрібно виконати повне скидання трекерів.
+settings-stay_aligned-recorder-mounting-intro = Напрямок ваших ніг визначається за тим, як закріплені трекери, тому спочатку потрібно відкалібрувати кріплення.
+settings-stay_aligned-recorder-feet_mounting-intro = Кути нахилу стоп визначаються за тим, як закріплені трекери стоп, і для стоп потрібне окреме калібрування.
+settings-stay_aligned-recorder-arms = Руки та кисті можуть бути в будь-якому положенні.
+settings-stay_aligned-recorder-record-step-0 = 1. Натисніть «Почати», а потім прийміть позу.
+settings-stay_aligned-recorder-record-step-1 = 2. Не рухайтеся. Поза збережеться, щойно всі трекери стануть нерухомими.
+settings-stay_aligned-recorder-start = Почати
+settings-stay_aligned-recorder-start_over = Почати спочатку
+settings-stay_aligned-recorder-try_again = Спробувати знову
+settings-stay_aligned-recorder-redo_preparation = Повторити підготовку
+settings-stay_aligned-recorder-live-hold = Утримуйте позу й не рухайте трекерами.
+settings-stay_aligned-recorder-live-wrong_pose = Неправильна поза.
+settings-stay_aligned-recorder-live-detected = Виявлено: { $position }.
+settings-stay_aligned-recorder-live-not_still = Деякі трекери рухалися.
+settings-stay_aligned-recorder-live-missing = Бракує деяких трекерів.
+settings-stay_aligned-recorder-live-not_calibrated = Спочатку потрібно скинути трекери.
+settings-stay_aligned-recorder-part-upper_body = Верхня частина тіла
+settings-stay_aligned-recorder-state-still = Нерухомо
+settings-stay_aligned-recorder-state-moving = Рухається
 
 ## Keybinds Page
-
+settings-keybinds-description = Змініть комбінації клавіш для різних швидких дій
+keybind_config-keybind_name = Гаряча клавіша
+keybind_config-keybind_value = Комбінація
+keybind_config-keybind_delay = Затримка (секунди)
+settings-keybinds_full-reset = Повне скидання
+settings-keybinds_yaw-reset = Скидання повороту (Yaw)
+settings-keybinds_mounting-reset = Скидання кріплення
+settings-keybinds_feet-mounting-reset = Скидання кріплення стоп
+settings-keybinds_pause-tracking = Призупинити відстеження
+settings-keybinds_reset-all-button = Скинути все
+settings-keybinds-system-managed-description = Ваше стільничне середовище самостійно керує глобальними комбінаціями клавіш, тому їх потрібно змінювати в системних налаштуваннях.
+settings-keybinds-open-system-settings-button = Відкрити системні налаштування
+settings-keybinds-system-managed-hint = Налаштовується в системі
+settings-keybinds-unsupported-description = Глобальні гарячі клавіші не підтримуються на цій платформі.
+settings-sidebar-keybinds = Гарячі клавіші
+settings-keybinds-recorder-modal-title = Призначити гарячу клавішу для
+settings-keybinds-recorder-modal-unbind-button = Відв’язати
+settings-keybinds-recorder-modal-done-button = Готово
 settings-keybinds-recorder-modal-cancel-button = Скасувати
+settings-keybinds-recorder-modal-key-enter = Enter
+settings-keybinds-recorder-modal-key-backspace = Backspace
+settings-keybinds-recorder-modal-key-escape = Esc
+settings-keybinds-already-assigned = Уже використовується для «{ $name }»
+settings-keybinds-click-to-record = Натисніть, щоб записати комбінацію
+settings-keybinds-change-shortcut = Натисніть, щоб змінити комбінацію
+settings-keybinds-reset-single = Скинути гарячу клавішу до типової
+settings-reset-single = Скинути це налаштування до типового
+settings-keybinds-recorder-hint-recording = Затисніть потрібні клавіші, а потім відпустіть їх
+settings-keybinds-error-unsupported-key = Цю клавішу не можна використовувати в комбінації
+settings-keybinds-error-add-modifier = Затисніть Ctrl, Alt або Super разом із цією клавішею
 
 ## FK/Tracking settings
 
@@ -262,6 +711,7 @@ settings-keybinds-recorder-modal-cancel-button = Скасувати
 # Why the name: came from the idea of noclip in video games, but is the opposite where clipping to the floor is a desired feature
 # Definition: prevents the foot trackers from going lower than they were when a reset was performed
 settings-general-fk_settings-leg_tweak-floor_clip = Прив'язка до підлоги
+
 # Skating correction:
 # Why the name: without this enabled the feet will often slide across the ground as if you're skating across the ground.
 #  Since this largely prevents this, it corrects for it hence skating correction.
@@ -270,42 +720,93 @@ settings-general-fk_settings-leg_tweak-skating_correction = корекція к�
 settings-general-fk_settings-leg_tweak-toe_snap = корекція пальців ноги
 settings-general-fk_settings-leg_tweak-foot_plant = корекція ступні
 settings-general-fk_settings-leg_tweak-skating_correction-amount = Сила корекції ковзання
+settings-general-fk_settings-leg_tweak-skating_correction-amount-description = Вище значення забезпечує агресивніше виправлення ковзання, але може знизити точність під час певних рухів.
+settings-general-fk_settings-leg_tweak-skating_correction-description = Виправляє ковзання ніг, але може знизити точність під час певних рухів.
+settings-general-fk_settings-leg_tweak-floor_clip-description = Запобігає провалюванню стоп крізь підлогу, піднімаючи їх угору, коли це стається.
+settings-general-fk_settings-leg_tweak-toe_snap-description = Якщо трекери стоп не використовуються, оцінює нахил стоп під час підйому на носочки.
+settings-general-fk_settings-leg_tweak-foot_plant-description = Якщо трекери стоп не використовуються, утримує стопи паралельно підлозі під час торкання.
 settings-general-fk_settings-leg_fk = Трекінг ноги
+settings-general-fk_settings-leg_fk-reset_mounting_feet-v1 = Примусове калібрування кріплення стоп
+settings-general-fk_settings-leg_fk-reset_mounting_feet-description-v1 = Примусово виконувати калібрування кріплення стоп під час калібрування кріплення тіла.
+settings-general-fk_settings-constraints_group = Обмеження
+settings-general-fk_settings-enforce_joint_constraints = Обмеження суглобів скелета
+settings-general-fk_settings-enforce_joint_constraints-enforce_constraints-description = Запобігає вигинанню суглобів за межі допустимого діапазону
+settings-general-fk_settings-position_group = Позиційне відстеження
+settings-general-fk_settings-ik = Дані позиції
+settings-general-fk_settings-ik-use_position-description = Використовує для інверсної кінематики (IK) дані позиції з трекерів, які їх надають. Після ввімкнення обов’язково виконайте повне скидання та повторне калібрування у грі.
+settings-general-fk_settings-reset_settings-reset_reliable_reference_attitude = Скидати орієнтацію шолома (HMD)
+settings-general-fk_settings-reset_settings-reset_reliable_reference_attitude-description = Скидає вертикальний кут нахилу VR-шолома під час повного скидання. Корисно, якщо ви носите його на лобі для VTubing або захоплення руху. Не вмикайте для звичайного VR.
+settings-general-fk_settings-arms_mounting_reset_mode = Режим скидання кріплення рук
+settings-general-fk_settings-arms_mounting_reset_mode-description = Змінює позу рук, яка очікується під час скидання кріплення.
+settings-general-fk_settings-arms_mounting_reset_mode-back = Назад
+settings-general-fk_settings-arms_mounting_reset_mode-back-description = Плечі відведені назад, а передпліччя витягнуті вперед. Рекомендовано для VR.
+settings-general-fk_settings-arms_mounting_reset_mode-t_pose = T-поза
+settings-general-fk_settings-arms_mounting_reset_mode-t_pose-description = Руки підняті в боки.
+settings-general-fk_settings-arms_mounting_reset_mode-forward = Уперед
+settings-general-fk_settings-arms_mounting_reset_mode-forward-description = Руки витягнуті вперед. Рекомендовано для VTubing.
 settings-general-fk_settings-skeleton_settings-ratios = Співвідношення скелета
+settings-general-fk_settings-skeleton_settings-ratios-description = Налаштуйте поведінку скелета. Після зміни цих параметрів може знадобитися скоригувати пропорції тіла.
+settings-general-fk_settings-skeleton_settings-spine_curvature = Вигин хребта
+settings-general-fk_settings-skeleton_settings-spine_curvature-description = Наскільки сильно згинається хребет під час нахилу замість того, щоб залишатися прямим. Менше значення робить рухи жорсткішими, а більше — гнучкішими.
+settings-general-fk_settings-skeleton_settings-impute_spine_from_upper_to_lower = Оцінювати відсутні трекери хребта зверху вниз
+settings-general-fk_settings-skeleton_settings-impute_spine_from_upper_to_lower-description = Для відсутніх трекерів хребта визначає, наскільки більше покладатися на нижні трекери замість верхніх. Менше значення забезпечує кращу ізоляцію стегон, а більше — підвищує стабільність у положенні лежачи.
+settings-general-fk_settings-skeleton_settings-interpolate_upper_legs_twist_with_lower_legs = Інтерполювати скручування стегон за гомілками
+settings-general-fk_settings-skeleton_settings-interpolate_upper_legs_twist_with_lower_legs-description = Наскільки скручування стегон повторює рух гомілок. Менше значення підходить для захоплення руху, а більше — для VR.
 settings-general-fk_settings-self_localization-title = Режим Мокап
+settings-general-fk_settings-self_localization-description = Режим захоплення руху (Mocap) дозволяє скелету приблизно відстежувати власну позицію без жодного позиційного трекера.
 
 ## Gesture control settings (tracker tapping)
-
+settings-general-gesture_control-subtitle = Дії трекерів
 settings-general-gesture_control-description = Дозволяє запускати скидання, торкнувшись трекера. Трекер найвищий на вашому тулубі використовується для скидання рискання, трекер найвищий на лівій нозі використовується для повного скидання, а трекер найвищий на правій нозі використовується для скидання положення. Слід зазначити, що для реєстрації дотики мають тривати протягом 0,3 секунди.
+
 # This is a unit: 3 taps, 2 taps, 1 tap
 # $amount (Number) - Amount of taps (touches to the tracker's case)
 settings-general-gesture_control-taps =
     { $amount ->
-        [one] 1 дотик
-        [few] 2 дотика
-        [many] { $amount } дотиків
-       *[other] { $amount } дотиків
+    [one] 1 дотик
+    [few] 2 дотика
+    [many] { $amount } дотиків
+    *[other] { $amount } дотиків
     }
-settings-general-gesture_control-yawResetEnabled = Увімкнути дотик, щоб скинути нахил
-settings-general-gesture_control-yawResetDelay = Затримка скидання нахилу
-settings-general-gesture_control-yawResetTaps = Дотики для скидання нахилу
-settings-general-gesture_control-fullResetEnabled = Увімкнути дотик для повного скидання
-settings-general-gesture_control-fullResetDelay = Затримка повного скидання
-settings-general-gesture_control-fullResetTaps = Дотики для повного скидання
-settings-general-gesture_control-mountingResetEnabled = Увімкнути дотик для скидання положення
-settings-general-gesture_control-mountingResetDelay = Затримка скидання положення
-settings-general-gesture_control-mountingResetTaps = Дотики для скидання положення
+
+# This is a unit: 3 trackers, 2 trackers, 1 tracker
+# $amount (Number) - Amount of trackers
+settings-general-gesture_control-trackers =
+    { $amount ->
+    [one] 1 трекер
+    [few] { $amount } трекери
+    [many] { $amount } трекерів
+    *[other] { $amount } трекерів
+    }
+settings-general-gesture_control-BUTTON = Кнопка
+settings-general-gesture_control-TAP = Постукування
+settings-general-gesture_control-BOTH = Обидва
+settings-general-gesture_control-column-action = Дія
+settings-general-gesture_control-column-tracker = Трекер
+settings-general-gesture_control-column-method = Спосіб
+settings-general-gesture_control-column-taps = Постукування
+settings-general-gesture_control-column-delay = Затримка
+settings-general-gesture_control-yawReset-name = Скидання повороту (Yaw)
+settings-general-gesture_control-fullReset-name = Повне скидання
+settings-general-gesture_control-mountingReset-name = Калібрування кріплення
+
 # The number of trackers that can have higher acceleration before a tap is rejected
-settings-general-gesture_control-numberTrackersOverThreshold = Трекери перевищують поріг
+settings-general-gesture_control-tapsTrackersOverThreshold = Кількість трекерів понад поріг постукування
+settings-general-gesture_control-numberTrackersOverThreshold-description = Збільште це значення, якщо розпізнавання постукувань не спрацьовує. Не збільшуйте його більше, ніж потрібно для коректної роботи, щоб уникнути хибних спрацьовувань.
 
 ## Appearance settings
-
 settings-interface-appearance = Зовнішність
+settings-interface-appearance-text_group = Текст
+settings-interface-appearance-language_group = Мова
+settings-utils-advanced-developer_group = Для розробника
+settings-general-interface-dev_mode = Режим розробника
 settings-general-interface-dev_mode-description = Цей режим може бути корисним, якщо вам потрібні поглиблені дані або для взаємодії з підключеними трекерами на більш просунутому рівні.
 settings-general-interface-theme = Варіація оформлення
+settings-general-interface-theme-description = Кольори, що використовуються для всього інтерфейсу.
 settings-general-interface-lang = Виберіть мову
 settings-general-interface-lang-description = Змініть мову за замовчуванням, яку ви хочете використовувати.
 settings-general-interface-lang-placeholder = Виберіть мову для використання
+
 # Keep the font name untranslated
 settings-interface-appearance-font = Шрифт GUI
 settings-interface-appearance-font-description = Це змінює шрифт, який використовується інтерфейсом.
@@ -316,47 +817,182 @@ settings-interface-appearance-font_size = Базове масштабуванн�
 settings-interface-appearance-font_size-description = Це впливає на розмір шрифту всього інтерфейсу, крім цієї панелі налаштувань.
 
 ## Notification settings
-
 settings-general-interface-feedback_sound = Звук зворотного зв'язку
 settings-general-interface-feedback_sound-description = Ця опція відтворюватиме звуковий сигнал при спрацьовуванні скидання
 settings-general-interface-feedback_sound-volume = Гучність звуку зворотного зв'язку
+settings-general-interface-feedback_sound-volume-description = Гучність звуку під час скидання.
 settings-general-interface-connected_trackers_warning = Попередження про підключені трекери
 settings-general-interface-connected_trackers_warning-description = Ця опція відображатиме спливаюче вікно кожного разу, коли ви намагатиметеся вийти зі { -app-name }, якщо підключено один або декілька трекерів. Він нагадує вам вимкнути ваші трекери, коли ви закінчите, щоб зберегти заряд батареї.
 
 ## Behavior settings
-
+settings-interface-behavior = Поведінка
+settings-interface-notifications = Сповіщення
+settings-interface-behavior-desktop_group = Стільниця
+settings-interface-behavior-input_group = Введення
+settings-interface-behavior-privacy_group = Приватність
 settings-general-interface-use_tray = Згорнути в системний трей
 settings-general-interface-use_tray-description = Дозволяє закрити вікно, не закриваючи сервер { -app-name }, так що ви можете продовжувати використати його, не турбуючись про інтерфейс.
 settings-general-interface-discord_presence = Ділитися активністю в Discord
 settings-general-interface-discord_presence-description = Повідомляє вашому клієнту Discord, що ви використовуєте { -app-name }, а також передає кількість трекерів IMU, які ви використовуєте.
+settings-general-interface-discord_presence-message =
+    { $amount ->
+    [0] Використовує { -app-name }
+    [one] Використовує 1 трекер
+    [few] Використовує { $amount } трекери
+    [many] Використовує { $amount } трекерів
+    *[other] Використовує { $amount } трекерів
+    }
+settings-interface-behavior-error_tracking = Збір звітів про помилки через Sentry.io
+settings-interface-behavior-error_tracking-label = Надсилати звіти про помилки розробникам
+settings-interface-behavior-error_tracking-summary = Діліться звітами про помилки та діагностичними даними, щоб допомагати знаходити й виправляти несправності.
+settings-interface-behavior-error_tracking-unconfigured = Сервер для отримання звітів про помилки не налаштовано. Звіти не надсилаються ні на сервери SlimeVR, ні на інші зовнішні сервери.
+settings-interface-behavior-error_tracking-no_personal_data = <b>Ми не збираємо особисту інформацію</b>, як-от вашу IP-адресу чи облікові дані бездротової мережі. { -app-name } цінує вашу приватність!
+settings-interface-behavior-error_tracking-collects = Щоб забезпечити найкращий досвід користування, ми збираємо:
+settings-interface-behavior-error_tracking-collects-errors = Звіти про помилки та показники продуктивності
+settings-interface-behavior-error_tracking-collects-system = Інформацію про операційну систему та апаратне забезпечення трекерів
+settings-interface-behavior-error_tracking-collects-recordings = Записи взаємодії з інтерфейсом { -app-name } (текстові поля приховуються)
+settings-interface-behavior-error_tracking-collects-usage = Дані про те, якими функціями ви користуєтеся
+settings-interface-behavior-error_tracking-collects-proportions = Ваші пропорції тіла, щоб допомогти вдосконалити автоматичне визначення пропорцій
+settings-interface-behavior-error_tracking-footer = Ці дані прив’язуються до випадкового ідентифікатора, а не до вашої особи, і допомагають виявляти помилки та проблеми в { -app-name }. Збір здійснюється через Sentry.io.
+settings-interface-behavior-error_tracking-details = Що ми збираємо
+settings-interface-behavior-bvh_directory = Тека для збереження BVH-записів
+settings-interface-behavior-bvh_directory-description = Виберіть теку для збереження BVH-записів, щоб не обирати місце щоразу вручну.
+settings-interface-behavior-bvh_directory-label = Тека для BVH-записів
+settings-interface-behavior-bvh_directory-browse = Вибрати теку…
+settings-interface-behavior-bvh_directory-clear = Очистити
+settings-interface-behavior-bvh_directory-placeholder = Щоразу запитувати, куди зберігати
+settings-interface-behavior-skeleton_mesh = Стиль попереднього перегляду скелета
+settings-interface-behavior-skeleton_mesh-description = Відображати модель тіла суцільними 3D-фігурами замість простих ліній. Вимкніть на слабких пристроях.
+settings-interface-behavior-skeleton_mesh-label = Використовувати 3D-фігури
+settings-interface-behavior-skeleton_mesh-lines = Лінії
+settings-interface-behavior-skeleton_mesh-mesh = 3D-фігури
+settings-interface-behavior-controller_nav = Навігація геймпадом
+settings-interface-behavior-controller_nav-description = Переміщуйте фокус по інтерфейсу за допомогою геймпада (лише коли він підключений): хрестовина або лівий стік перемикають елементи керування, A активує, B повертає назад. Утримання Ctrl або Alt зі стрілками на клавіатурі завжди працює так само.
 
 ## Serial settings
-
 settings-serial = Послідовна консоль
+
 # This cares about multilines
-settings-serial-description =
-    Це інформаційна стрічка для послідовного зв'язку.
+settings-serial-description = Це інформаційна стрічка для послідовного зв'язку.
     Може бути корисним, якщо вам потрібно знати, що прошивка не працює.
+settings-serial-connection_lost = З’єднання через послідовний порт втрачено. Повторне підключення…
+settings-serial-busy = Порт використовується для оновлення прошивки; після завершення робота консолі відновиться
+settings-serial-opening = Відкриття послідовного порту…
+settings-serial-open_failed = Не вдалося відкрити послідовний порт. Переконайтеся, що його не використовує інша програма і що ви маєте права доступу.
+settings-serial-no_port = Не вибрано жодного послідовного пристрою
 settings-serial-reboot = Перезавантажити
 settings-serial-factory_reset = Скидання до заводських налаштувань
+
 # This cares about multilines
 # <b>text</b> means that the text should be bold
-settings-serial-factory_reset-warning =
-    <b>Попередження:</b> Це скине трекер до заводських налаштувань.
+settings-serial-factory_reset-warning = <b>Попередження:</b> Це скине трекер до заводських налаштувань.
     Це означає, що Wi-Fi та налаштування калібрування <b>будуть втрачені!</b>
 settings-serial-factory_reset-warning-ok = Я знаю, що роблю
 settings-serial-factory_reset-warning-cancel = Скасувати
 settings-serial-serial_select = Вибір послідовного порту
 settings-serial-get_wifi_scan = Сканувати мережу Wi-Fi
+settings-serial-enter_pairing = Режим сполучення
+settings-serial-exit_pairing = Вийти зі сполучення
+settings-serial-calibrate = Відкалібрувати
+settings-serial-six_side_calibrate = 6-стороннє калібрування
+settings-serial-dfu = Перейти в DFU
+settings-serial-meow = Няв!
 settings-serial-save_logs = Зберегти у файл
+settings-serial-send_command = Надіслати
+settings-serial-send_command-placeholder = Команда…
+settings-serial-disconnect = Від’єднатися
+settings-serial-connect = Під’єднатися
+settings-serial-send_command-warning = <b>Попередження:</b> виконання команд послідовного порту може призвести до втрати даних або виходу трекерів із ладу.
 settings-serial-send_command-warning-ok = Я знаю, що роблю
 settings-serial-send_command-warning-cancel = Скасувати
+settings-serial-search = Пошук у виводі
+settings-serial-commands = Команди
+settings-serial-module = Модуль
+settings-serial-module-all = Усі модулі
 
 ## Logs settings
-
+settings-logs = Журнали
+settings-logs-description = Переглядайте журнали в реальному часі. Звертаючись по допомогу, експортуйте їх і прикріпіть файл .zip до свого повідомлення.
+settings-logs-tab-live = Наживо
+settings-logs-tab-files = Файли ({ $count })
+settings-logs-copy = Копіювати показані рядки
+settings-logs-export_all = Експортувати всі журнали (.zip)
+settings-logs-export-title = Експорт журналів
+settings-logs-export-all = Усі файли журналів (.zip)
+settings-logs-export-all-description = Усі файли журналів для звітів про помилки
+settings-logs-export-source = Лише файли { $source } (.zip)
+settings-logs-export-selected =
+    { $count ->
+    [one] Експортувати 1 вибраний файл (.zip)
+    [few] Експортувати { $count } вибрані файли (.zip)
+    [many] Експортувати { $count } вибраних файлів (.zip)
+    *[other] Експортувати { $count } вибраних файлів (.zip)
+    }
+settings-logs-sources = Джерела
+settings-logs-module = Модуль
+settings-logs-module-all = Усі модулі
+settings-logs-source-all = Усі
+settings-logs-source-slimevr_server = Сервер
+settings-logs-source-gui = Інтерфейс
+settings-logs-source-openvr_driver = Драйвер OpenVR
+settings-logs-source-bindings_provider = Постачальник прив'язок
+settings-logs-level = Рівень
+settings-logs-level-debug = Налагодження
+settings-logs-level-info = Інформація
+settings-logs-level-warn = Попередження
+settings-logs-level-error = Помилка
+settings-logs-logger = Логер
+settings-logs-logger-all = Усі
+settings-logs-search = Пошук повідомлень
+settings-logs-filters = Фільтри
+settings-logs-details-show = Показати деталі
+settings-logs-details-hide = Приховати деталі
+settings-logs-new_lines =
+    { $count ->
+    [one] { $count } новий рядок
+    [few] { $count } нові рядки
+    [many] { $count } нових рядків
+    *[other] { $count } нових рядків
+    }
+settings-logs-status-live = Наживо
+settings-logs-status-paused = Призупинено
+settings-logs-status-file = Файл
+settings-logs-lines =
+    { $total ->
+    [one] { $total } рядок
+    [few] { $total } рядки
+    [many] { $total } рядків
+    *[other] { $total } рядків
+    }
+settings-logs-lines-filtered = { $shown } з { $total } рядків
+settings-logs-pause = Призупинити
+settings-logs-resume = Продовжити
+settings-logs-clear = Очистити перегляд
+settings-logs-open_folder = Відкрити папку журналів
+settings-logs-back = Назад до файлів
+settings-logs-viewing = Перегляд { $name }
+settings-logs-files-empty = Файлів журналів ще немає.
+settings-logs-files-current = поточний
+settings-logs-files-part = Частина { $part }
+settings-logs-files-count =
+    { $count ->
+    [one] { $count } файл
+    [few] { $count } файли
+    [many] { $count } файлів
+    *[other] { $count } файлів
+    }
+settings-logs-files-view = Переглянути
+settings-logs-files-save = Зберегти
 
 ## OSC VRChat settings
+settings-osc-vrchat = VRChat OSC
 
+# This cares about multilines
+settings-osc-vrchat-description-v1 = Змінюйте налаштування для VRChat OSC і стандарту OSC Trackers, який використовується для надсилання
+    даних відстеження до застосунків без SteamVR (напр., автономний режим Quest).
+    Переконайтеся, що OSC увімкнено у VRChat через меню дій (Action Menu) у розділі OSC > Enabled.
+settings-osc-vrchat-output_group = Вихід
+settings-osc-vrchat-network_group = Мережа
 settings-osc-vrchat-enable = Увімкнути
 settings-osc-vrchat-enable-description = Перемикайте відправку та отримання даних.
 settings-osc-vrchat-network = Мережеві порти
@@ -368,18 +1004,61 @@ settings-osc-vrchat-network-port_out =
     .placeholder = Вихідний Порт (зазвичай: 9000)
 settings-osc-vrchat-network-address = Мережева адреса
 settings-osc-vrchat-network-address-description-v1 = Виберіть, за якою адресою надсилати дані. Можна залишити без змін для VRChat.
+settings-osc-vrchat-network-address-placeholder = IP-адреса VRChat
 
 ## VRChat OSC status
-
+settings-osc-vrchat-status-title = Стан
+settings-osc-vrchat-status-input = Вхід
 settings-osc-vrchat-status-tracking = Обертання
+settings-osc-vrchat-status-output = Вихід
+settings-osc-vrchat-status-oscquery = OSCQuery
+settings-osc-vrchat-status-input-idle = Не прослуховується
+settings-osc-vrchat-status-input-listening = Прослуховування порту {$port}
+settings-osc-vrchat-status-input-last-data = Останні дані від VRChat: {$elapsed}.
+settings-osc-vrchat-status-input-no-data = Дані від VRChat ще не надходили.
+settings-osc-vrchat-status-tracking-received = Остання отримана поза: {$elapsed}.
+settings-osc-vrchat-status-tracking-disabled = VRChat підключено, але він не надсилає дані відстеження голови/зап'ясть. Увімкніть передачу даних відстеження OSC у налаштуваннях VRChat. <OscTrackingLink>Дізнайтеся, як це увімкнути.</OscTrackingLink>
+settings-osc-vrchat-status-tracking-unknown = Очікування підключення VRChat.
+settings-osc-vrchat-status-output-idle = Немає цілі
+settings-osc-vrchat-status-output-waiting = Ціль {$address}:{$port} ({$source})
+settings-osc-vrchat-status-output-sending = Надсилання на {$address}:{$port} ({$source})
+settings-osc-vrchat-status-output-target = Ціль {$address}:{$port} ({$source})
+settings-osc-vrchat-status-output-last-frame = Останній надісланий кадр: {$elapsed}
+settings-osc-vrchat-status-output-no-frame = Жодного кадру ще не надіслано.
+settings-osc-vrchat-status-source-manual = вручну
+settings-osc-vrchat-status-source-auto = виявлено автоматично
+settings-osc-vrchat-status-oscquery-disabled = OSCQuery вимкнено
+settings-osc-vrchat-status-oscquery-advertising = Анонсування на порту {$port}
+settings-osc-vrchat-status-oscquery-searching = Клієнтів VRChat ще не знайдено.
+settings-osc-vrchat-status-oscquery-manual = Пошук клієнтів VRChat вимкнено; дані надсилаються на вказану вручну адресу.
+settings-osc-vrchat-status-oscquery-discovered-title = Виявлені клієнти VRChat:
+settings-osc-vrchat-status-oscquery-switch = Перемкнути
+settings-osc-vrchat-status-oscquery-active = Активний
+settings-osc-vrchat-status-network-mode = Режим мережі
+settings-osc-vrchat-status-network-mode-auto = Автоматичний
+settings-osc-vrchat-status-network-mode-manual = Ручний
+settings-osc-vrchat-status-network-mode-manual_only = Використовується лише в ручному режимі мережі.
+settings-osc-vrchat-status-network-mode-description = Автоматичний режим виявляє VRChat через OSCQuery. Ручний режим використовує вказані адресу та порти.
+settings-osc-vrchat-status-network-manual-description = Налаштуйте локальний вхідний порт і ціль VRChat OSC вручну.
+settings-osc-vrchat-status-badge-idle = Очікування
+settings-osc-vrchat-status-badge-listening = Прослуховування
+settings-osc-vrchat-status-badge-ready = Готово
+settings-osc-vrchat-status-badge-found = Знайдено
+settings-osc-vrchat-status-badge-searching = Пошук
+settings-osc-vrchat-status-badge-disabled = Вимкнено
 settings-osc-vrchat-status-badge-error = Помилка
+settings-osc-vrchat-status-badge-received = Отримано
+settings-osc-vrchat-status-badge-not-sent = Не надіслано
+settings-osc-vrchat-status-badge-unknown = Невідомо
 
 ## VMC OSC settings
+settings-osc-vmc = Віртуальне захоплення руху (VMC)
 
 # This cares about multilines
-settings-osc-vmc-description =
-    Змінення настройок протоколу VMC (Virtual Motion Capture)
-        щоб надсилати дані про кістки { -app-name } та отримувати дані про кістки з інших програм.
+settings-osc-vmc-description = Змінення настройок протоколу VMC (Virtual Motion Capture)
+    щоб надсилати дані про кістки { -app-name } та отримувати дані про кістки з інших програм.
+settings-osc-vmc-output_group = Вихід
+settings-osc-vmc-network_group = Мережа
 settings-osc-vmc-enable = Увімкнути
 settings-osc-vmc-enable-description = Перемикайте відправку та отримання даних.
 settings-osc-vmc-network = Мережеві порти
@@ -392,78 +1071,215 @@ settings-osc-vmc-network-port_out =
     .placeholder = Вихідний Порт (зазвичай: 39539)
 settings-osc-vmc-network-address = Мережева адреса
 settings-osc-vmc-network-address-description = Виберіть, за якою адресою надсилати дані через VMC
+settings-osc-vmc-network-address-placeholder = IPv4-адреса
+settings-osc-vmc-avatar_group = Аватар
 settings-osc-vmc-vrm = Модель VRM
 settings-osc-vmc-vrm-description = Завантажте модель VRM, щоб дозволити головний якір і забезпечити більш високу сумісність з іншими програмами
+settings-osc-vmc-vrm-untitled_model = Модель без назви
 settings-osc-vmc-vrm-file_select = Перетягніть модель для використання або <u>знайдіть</u>
 settings-osc-vmc-anchor_hip = Якір у стегон
 settings-osc-vmc-anchor_hip-description = Закріпіть стеження на стегнах, корисно для сидячих VTubing. Якщо вимкнено, завантажте модель VRM.
 settings-osc-vmc-mirror_tracking = Дзеркальний трекінг
 settings-osc-vmc-mirror_tracking-description = Віддзеркалити трекери горизонтально.
+settings-osc-vmc-status-input = Вхід
+settings-osc-vmc-status-output = Вихід
+settings-osc-vmc-status-vrm = Модель VRM
+settings-osc-vmc-status-input-idle = Не прослуховується
+settings-osc-vmc-status-input-listening = Прослуховування порту {$port}
+settings-osc-vmc-status-input-last-data = Останні отримані дані: {$elapsed}.
+settings-osc-vmc-status-input-no-data = Дані ще не надходили.
+settings-osc-vmc-status-output-idle = Немає цілі
+settings-osc-vmc-status-output-waiting = Ціль {$address}:{$port}, кадрів ще не надіслано
+settings-osc-vmc-status-output-sending = Надсилання на {$address}:{$port}
+settings-osc-vmc-status-output-target = Ціль {$address}:{$port}
+settings-osc-vmc-status-output-last-frame = Останній надісланий кадр: {$elapsed}.
+settings-osc-vmc-status-output-no-frame = Жодного кадру ще не надіслано.
+settings-osc-vmc-status-vrm-none = Модель не завантажено, використовуються оцінені зміщення кісток.
+settings-osc-vmc-status-vrm-loaded = Модель завантажено, використовуються її зміщення кісток.
+settings-osc-vmc-status-title = Стан
+settings-osc-vmc-status-badge-idle = Очікування
+settings-osc-vmc-status-badge-listening = Прослуховування
+settings-osc-vmc-status-badge-ready = Готово
+settings-osc-vmc-status-badge-disabled = Вимкнено
 settings-osc-vmc-status-badge-error = Помилка
 
 ## Common OSC settings
-
+settings-osc-common-network-ports_match_error-v2 = Вхідний і вихідний порти не можуть збігатися!
+settings-osc-common-network-port_banned_error = Порт { $port } не можна використовувати!
 
 ## Advanced settings
-
+settings-utils-advanced = Додатково
+settings-utils-advanced-danger_zone = Небезпечна зона
+settings-utils-advanced-danger_zone-description = Ці дії видаляють ваші налаштування і не можуть бути скасовані.
+settings-utils-advanced-reset-gui = Скинути налаштування інтерфейсу
+settings-utils-advanced-reset-gui-description = Відновити стандартні налаштування інтерфейсу.
+settings-utils-advanced-reset-gui-label = Скинути інтерфейс
+settings-utils-advanced-reset-server = Скинути налаштування відстеження
+settings-utils-advanced-reset-server-description = Повернутися до стандартних профілів і відновити їхні стандартні налаштування відстеження.
+settings-utils-advanced-reset-server-label = Скинути відстеження
+settings-utils-advanced-reset-all = Скинути всі налаштування
+settings-utils-advanced-reset-all-description = Відновити стандартні налаштування інтерфейсу та повернутися до стандартних профілів із їхніми стандартними налаштуваннями відстеження.
+settings-utils-advanced-reset-all-label = Скинути все
+settings-utils-advanced-reset_warning = <b>Увага:</b> Це скине { $type ->
+    [gui] ваші налаштування інтерфейсу
+    [server] ваші налаштування відстеження
+    *[all] всі ваші налаштування
+    } до значень за замовчуванням.{ $type ->
+    [gui] {""}
+    *[other] {" "}Ви повернетеся до стандартних налаштувань і профілів користувачів.
+    }
+    Ви впевнені, що хочете це зробити?
 settings-utils-advanced-reset_warning-reset = Скинути налаштування
 settings-utils-advanced-reset_warning-cancel = Скасувати
+settings-utils-advanced-folders_group = Папки
+settings-utils-advanced-open_data-v1 = Папка конфігурації
+settings-utils-advanced-open_data-description-v1 = Відкрити папку конфігурації { -app-name } із файлами налаштувань у провіднику
+settings-utils-advanced-open_data-label = Відкрити папку
+settings-utils-advanced-open_logs = Папка журналів
+settings-utils-advanced-open_logs-description = Відкрити папку журналів { -app-name } у провіднику, де зберігаються логи застосунку
+settings-utils-advanced-open_logs-label = Відкрити папку
 
 ## Home Screen
-
+settings-home-list-layout = Макет списку трекерів
+settings-home-list-layout-desc = Оберіть один із доступних макетів головного екрана
+settings-home-list-layout-grid = Сітка
+settings-home-list-layout-table = Таблиця
+settings-home-table_columns = Стовпці таблиці
+settings-home-table_columns-desc = Оберіть, які стовпці відображатимуться в таблиці трекерів
+settings-home-table_columns-move_up = Перемістити { $column } ліворуч
+settings-home-table_columns-move_down = Перемістити { $column } праворуч
+settings-home-display_group = Відображення
+settings-home-tracker_display = Інформація про трекер
+settings-home-tracker_display-desc = Оберіть, які додаткові відомості показувати на трекерах
+settings-home-tracker_display-battery_runtime_estimate = Оцінка часу роботи від батареї
+settings-home-tracker_display-battery_voltage = Напруга батареї
+settings-home-tracker_display-numeric_signal = Числове значення рівня сигналу
 
 ## Tracking Checklist
-
+settings-tracking_checklist-active_steps = Активні кроки
+settings-tracking_checklist-active_steps-desc = Оберіть, які кроки відображаються в контрольному списку відстеження. Вимкнення кроку приховує його, доки ви знову не ввімкнете його — на відміну від «Ігнорувати», яке діє лише протягом поточного сеансу.
 
 ## Setup/onboarding menu
-
 onboarding-skip = Пропустити налаштування
 onboarding-continue = Продовжити
 onboarding-previous_step = Попередній крок
-onboarding-setup_warning =
-    <b>Попередження:</b> Початкова настройка потрібна для хорошого відстеження,
+onboarding-setup_warning = <b>Попередження:</b> Початкова настройка потрібна для хорошого відстеження,
     це потрібно, якщо ви вперше використовуєте { -app-name }.
 onboarding-setup_warning-skip = Пропустити налаштування
 onboarding-setup_warning-cancel = Продовжити налаштування
 
 ## Quiz
-
 onboarding-quiz_continue = Продовжити
 onboarding-quiz_back = Назад
+onboarding-quiz-more_sets_modal-title = Чи всі трекери вже підключено?
+onboarding-quiz-more_sets_modal-desc = Якщо у вас є комплекти різних моделей, можемо підключити їх просто зараз!
+onboarding-quiz-more_sets_modal-confirm = Усі мої трекери підключено
+onboarding-quiz-more_sets_modal-cancel = Я хочу підключити ще трекери
+onboarding-quiz-slimeset-title = Який тип трекерів ви підключаєте?
+onboarding-quiz-slimeset-description = Якщо у вас кілька комплектів, ми запитаємо про це знову пізніше
+onboarding-quiz-slimeset-official-sets = Трекери SlimeVR
+onboarding-quiz-slimeset-thirdparty-sets = Сторонні або DIY-трекери
+onboarding-quiz-slimeset-answer-regular = SlimeVR V1.0 і V1.2
+onboarding-quiz-slimeset-answer-butterfly = Butterfly
+onboarding-quiz-slimeset-answer-wifi = Wi-Fi трекер
+onboarding-quiz-slimeset-answer-dongle = Трекер із приймачем
+onboarding-quiz-usage-title = Для чого ви використовуватимете трекери?
+onboarding-quiz-usage-description = Якщо ви плануєте використовувати { -app-name } для кількох цілей, відповідні налаштування можна змінити пізніше.
+onboarding-quiz-usage-answer-VRC = VR-ігри (напр., VRChat)
+onboarding-quiz-usage-answer-mocap_vtubing = Захоплення руху та VTubing
+onboarding-quiz-runtime-title = Ви запускаєте ігри через SteamVR чи безпосередньо на шоломі (автономно)?
+onboarding-quiz-runtime-answer-steamvr = SteamVR
+onboarding-quiz-runtime-answer-standalone = Автономно
+onboarding-quiz-mocap_preferences-title = Параметри захоплення руху
+onboarding-quiz-mocap_preferences-desc = Укажіть, як ви плануєте використовувати { -app-name } для захоплення руху або VTubing
+onboarding-quiz-mocap_preferences-playspace-title = Який ваш ігровий простір?
+onboarding-quiz-mocap_preferences-playspace-desc = Якщо ви стоїте, { -app-name } намагатиметься відстежувати ходьбу замість того, щоб фіксувати вас на одному місці.
+onboarding-quiz-mocap_preferences-playspace-sitting = Сидячи
+onboarding-quiz-mocap_preferences-playspace-standing = Стоячи
+onboarding-quiz-mocap_preferences-vrm_model-title = Чи маєте ви VRM-модель? (Необов'язково)
+onboarding-quiz-mocap_preferences-vrm_model-desc = Завантаження VRM-моделі покращить якість відстеження та сумісність із застосунками, що використовують VMC.
+onboarding-quiz-mocap_preferences-head_tracker-title = Ви носите трекер або VR-шолом на голові?
 onboarding-quiz-mocap_preferences-head_tracker-yes = Так
+onboarding-quiz-mocap_preferences-head_tracker-no = Ні
+onboarding-quiz-mocap_preferences-head_tracker_location-title = Де розташований ваш головний трекер?
+onboarding-quiz-mocap_preferences-head_tracker_location-forehead = Лоб
+onboarding-quiz-mocap_preferences-head_tracker_location-face = Обличчя
 
 ## Wi-Fi setup
+onboarding-wifi_creds-back-v2 = Назад
+onboarding-wifi_creds-v2 = Трекери через Wi-Fi
 
+# This cares about multilines
+onboarding-wifi_creds-description-v2 = Більшість трекерів (наприклад, трекери SlimeVR 1.0, 1.1 та 1.2) використовують Wi-Fi для підключення до сервера.
+    Укажіть облікові дані мережі Wi-Fi, до якої зараз підключено ваш пристрій.
+onboarding-wifi_creds-continue = Продовжити з Wi-Fi
 onboarding-wifi_creds-submit = Підтвердити!
+onboarding-wifi_creds-retry = Повторити
 onboarding-wifi_creds-ssid-label = Назва Wi-Fi
 onboarding-wifi_creds-ssid =
     .placeholder = Введіть назву Wi-Fi
+onboarding-wifi_creds-ssid-required = Назва Wi-Fi обов'язкова
+onboarding-wifi_creds-ssid-scan =
+    .placeholder = Виберіть мережу Wi-Fi
+onboarding-wifi_creds-network_band_tip = Трекери підтримують лише мережі Wi-Fi 2,4 ГГц. Якщо вашої мережі немає у списку, переконайтеся, що на маршрутизаторі ввімкнено діапазон 2,4 ГГц.
+onboarding-wifi_creds-scan_idle = Підключіть трекер через USB, щоб знайти мережі Wi-Fi поблизу.
+onboarding-wifi_creds-scanning = Сканування мереж Wi-Fi...
+onboarding-wifi_creds-scan_unsupported = Прошивка цього трекера ще не підтримує сканування Wi-Fi. Введіть назву мережі вручну.
+onboarding-wifi_creds-scan_failed = Не вдалося виконати сканування Wi-Fi на трекері.
+onboarding-wifi_creds-scan_error_no_device = Не вдалося знайти трекер через USB для сканування мереж Wi-Fi.
+onboarding-wifi_creds-scan_error_no_logs = Не вдалося прочитати журнали послідовного порту з трекера під час сканування Wi-Fi.
+onboarding-wifi_creds-rescan = Сканувати знову
+onboarding-wifi_creds-enter_manually = Не бачите своєї мережі? Введіть її вручну
+onboarding-wifi_creds-use_scanned = Вибрати зі знайдених мереж
 onboarding-wifi_creds-password =
     .label = Пароль
-    .placeholder = Enter your Wi-Fi password
+    .placeholder = Введіть пароль Wi-Fi
+onboarding-wifi_creds-dongle-title = Трекери з донглом
+onboarding-wifi_creds-dongle-description = Якщо ваші трекери постачалися з донглом, підключіть його до свого пристрою — і все готово до роботи!
+onboarding-wifi_creds-dongle-wip = Цей розділ ще в розробці. Незабаром з'явиться окрема сторінка для керування трекерами, що підключаються через донгл.
+onboarding-wifi_creds-dongle-continue = Продовжити з донглом
 
 ## Install info
-
+install-info_udev-rules_modal_title = Правила доступу udev до обладнання не знайдено
+install-info_udev-rules_warning = Правила доступу через udev необхідні для доступу до послідовної консолі та підключення донгла. Вставте наведену нижче команду в термінал, щоб додати правила udev.
 install-info_udev-rules_modal_button = Закрити
+install-info_udev-rules_modal-dont-show-again_checkbox = Більше не показувати
 
 ## Setup start
-
 onboarding-home = Ласкаво просимо до { -app-name }
 onboarding-home-start = Давайте налаштуємося!
 
 ## Tracker connection setup
-
 onboarding-connect_tracker-title = Підключіть трекери
+onboarding-connect_tracker-description = Введіть дані вашої мережі Wi-Fi нижче й надішліть один раз. Кожен трекер, який ви підключите через USB зараз або пізніше, автоматично використовуватиме ці облікові дані.
+onboarding-connect_tracker-learn_more = Докладніше
 onboarding-connect_tracker-issue-serial = У мене виникли проблеми з підключенням!
 onboarding-connect_tracker-usb = USB-трекер
+onboarding-connect_tracker-tracker_mac_name = Wi-Fi трекер ({ $suffix })
+onboarding-connect_tracker-tracker_port_name = USB трекер ({ $port })
+onboarding-connect_tracker-network_profile-ignore = Я налаштував брандмауер і знаю, що роблю
+onboarding-connect_tracker-waiting_first_title = Очікування першого трекера
+onboarding-connect_tracker-waiting_first_desc = Підключіть трекер через USB, щоб почати.
+onboarding-connect_tracker-scan_results_title = Виберіть мережу та введіть пароль
+onboarding-connect_tracker-scan_results_desc = Введіть дані Wi-Fi ліворуч, щоб підключити трекери.
+onboarding-connect_tracker-all_caught_up = Усе готово. Можете підключати інші трекери будь-коли
+onboarding-connect_tracker-shake_tip = Не знаєте, який трекер де? Потрусіть трекер, щоб він підсвітився у списку.
 onboarding-connect_tracker-close = Закрити
 onboarding-connect_tracker-connection_status-serial_init = Підключення до послідовного пристрою
+onboarding-connect_tracker-connection_status-obtaining_mac_address = Отримання MAC-адреси трекера
 onboarding-connect_tracker-connection_status-provisioning = Надсилання даних Wi-Fi
 onboarding-connect_tracker-connection_status-connecting = Спроба підключення до Wi-Fi
 onboarding-connect_tracker-connection_status-looking_for_server = Шукаю сервер
 onboarding-connect_tracker-connection_status-connection_error = Не вдається підключитися до мережі Wi-Fi
 onboarding-connect_tracker-connection_status-could_not_find_server = Не вдалося знайти сервер
 onboarding-connect_tracker-connection_status-done = Підключено до сервера
+onboarding-connect_tracker-connection_status-no_serial_log = Не вдалося отримати журнали з трекера
+onboarding-connect_tracker-connection_status-no_serial_device_found = Не вдалося знайти трекер через USB
+onboarding-connect_tracker-connection_error-desc = Переконайтеся, що назву (SSID) і пароль Wi-Fi введено правильно, а мережа 2.4 ГГц активна.
+onboarding-connect_tracker-could_not_find_server-desc = Трекер підключився до Wi-Fi, але не зміг знайти сервер { -app-name } у вашій локальній мережі. Перевірте налаштування брандмауера.
+onboarding-connect_serial-error-modal-no_serial_log = Трекер увімкнено?
+onboarding-connect_serial-error-modal-no_serial_log-desc = Переконайтеся, що трекер увімкнений і підключений до комп'ютера.
+
 # $amount (Number) - Amount of trackers connected (this is a number, but you can use CLDR plural rules for your language)
 # More info on https://www.unicode.org/cldr/cldr-aux/charts/22/supplemental/language_plural_rules.html
 # English in this case only has 2 plural rules, which are "one" and "other",
@@ -471,123 +1287,458 @@ onboarding-connect_tracker-connection_status-done = Підключено до с
 # if $amount is 0 then we say "No trackers connected"
 onboarding-connect_tracker-connected_trackers =
     { $amount ->
-        [0] Трекери не підключенно
-        [one] 1 трекер підключенний
-        [few] { $amount } трекерів підключенно
-        [many] { $amount } трекерів підключенно
-       *[other] { $amount } трекерів підключенно
+    [0] Трекери не підключенно
+    [one] 1 трекер підключенний
+    [few] { $amount } трекерів підключенно
+    [many] { $amount } трекерів підключенно
+    *[other] { $amount } трекерів підключенно
     }
+onboarding-connect_tracker-setting_up = Налаштування ({ $amount })
 onboarding-connect_tracker-next = Я підключив усі свої трекери
 
 ## Tracker assignment setup
-
 onboarding-assign_trackers-title = Призначити трекери
+onboarding-assign_trackers-description = Виберімо, який трекер куди кріпиться. Натисніть на місце, де хочете розмістити трекер.
+onboarding-assign_trackers-reset_assignments = Скинути всі призначення
+
 # Look at translation of onboarding-connect_tracker-connected_trackers on how to use plurals
 # $assigned (Number) - Trackers that have been assigned a body part
 # $trackers (Number) - Trackers connected to the server
 onboarding-assign_trackers-assigned =
     { $trackers ->
-        [one] { $assigned } з 1 трекеру призначенно
-        [few] { $assigned } з { $trackers } трекерів призначенно
-        [many] { $assigned } з { $trackers } трекерів призначенно
-       *[other] { $assigned } з { $trackers } трекерів призначенно
+    [one] { $assigned } з 1 трекеру призначенно
+    [few] { $assigned } з { $trackers } трекерів призначенно
+    [many] { $assigned } з { $trackers } трекерів призначенно
+    *[other] { $assigned } з { $trackers } трекерів призначенно
     }
+onboarding-assign_trackers-all_assigned-title = Усі трекери призначено!
+onboarding-assign_trackers-all_assigned-description = Ви готові перейти до наступного кроку
+onboarding-assign_trackers-no_trackers-title = Немає підключених трекерів
+onboarding-assign_trackers-no_trackers-description = Підключіть трекер, щоб почати призначати його на частину тіла
+onboarding-assign_trackers-no_trackers-connect = Підключити трекери
+onboarding-assign_trackers-show_all = Показати всі частини тіла
+onboarding-assign_trackers-show_all-short = Показати всі частини
+onboarding-assign_trackers-tap_modal-title = Торкніться для призначення
+onboarding-assign_trackers-tap_modal-description = Двічі постукайте по трекеру, який хочете призначити, або натисніть його кнопку один раз. Також можна перетягнути трекер зі списку.
 onboarding-assign_trackers-tap_modal-cancel = Скасувати
+onboarding-assign_trackers-mobile-idle_title =
+    { $remaining ->
+    [one] Залишилося призначити { $remaining } трекер
+    [few] Залишилося призначити { $remaining } трекери
+    [many] Залишилося призначити { $remaining } трекерів
+    *[other] Залишилося призначити { $remaining } трекера
+    }
+onboarding-assign_trackers-mobile-idle_hint = Натисніть на точку на тілі або відкрийте список нижче
+onboarding-assign_trackers-mobile-idle_hint-open = Виберіть трекер, а потім натисніть відповідну точку на тілі
+onboarding-assign_trackers-mobile-choose_tracker = Виберіть трекер для: { $part }
+onboarding-assign_trackers-mobile-choose_tracker-hint = Або двічі постукайте по ньому на тілі
+onboarding-assign_trackers-mobile-choose_tracker-current = Зараз: { $tracker }
+onboarding-assign_trackers-mobile-choose_spot = Виберіть місце для { $tracker }
+onboarding-assign_trackers-mobile-choose_spot-hint = Натисніть на точку на тілі вище
+onboarding-assign_trackers-mobile-unassign = Скасувати призначення: { $part }
+onboarding-assign_trackers-tab-body = Тіло
+onboarding-assign_trackers-tab-fingers = Пальці
+onboarding-assign_trackers-tab-toes = Пальці ніг
 onboarding-assign_trackers-side-right = Справа
 onboarding-assign_trackers-side-left = Зліва
+
+# Accessible name for the left/right pill radiogroup in the assignment panel header
+onboarding-assign_trackers-side = Сторона тіла
+
 # Accessible name for the mirror-view pill toggle in the assignment panel header
 onboarding-assign_trackers-mirror = Дзеркальний вигляд
+onboarding-assign_trackers-finger-thumb = Великий палець
+onboarding-assign_trackers-finger-index = Вказівний палець
+onboarding-assign_trackers-finger-middle = Середній палець
+onboarding-assign_trackers-finger-ring = Безіменний палець
+onboarding-assign_trackers-finger-little = Мізинець
+onboarding-assign_trackers-toes-middle = Середні пальці ніг
+onboarding-assign_trackers-toe-big = Великий палець ноги
+onboarding-assign_trackers-toe-index = Другий палець ноги
+onboarding-assign_trackers-toe-middle = Середній палець ноги
+onboarding-assign_trackers-toe-ring = Безіменний палець ноги
+onboarding-assign_trackers-toe-little = Мізинець ноги
+onboarding-assign_trackers-joint-distal = Дистальна
+onboarding-assign_trackers-joint-intermediate = Середня
+onboarding-assign_trackers-joint-proximal = Проксимальна
+onboarding-assign_trackers-joint-metacarpal = П'ясткова
 
 ## Tracker assignment warnings
+# Note for devs, number is used for representing boolean states per bit.
+# $unassigned (Number) - Bits are based on BodyAssignment.ASSIGNMENT_RULES order
+# $part (String) - the body part a tracker is assigned to
+# $missing (String) - the body parts it still needs, already formatted as a list
+onboarding-assign_trackers-warning = { $part } призначено, але також потрібно призначити: { $missing }!
 
+# $parts (String) - the body parts still missing a tracker, formatted as a list
+# $count (Number) - how many of them there are
+onboarding-assign_trackers-warning-required =
+    { $count ->
+    [one] { $parts } усе ще потребує трекера
+    [few] { $parts } усе ще потребують трекерів
+    [many] { $parts } усе ще потребують трекерів
+    *[other] { $parts } усе ще потребують трекерів
+    }
 
 ## Tracker mounting method choose
-
 onboarding-choose_mounting = Який спосіб калібрування положення використовувати?
+
 # Multiline text
 onboarding-choose_mounting-description = Орієнтація кріплення коригується для розміщення трекерів на вашому тілі.
 
 ## Mounting method
+mounting_method_modal-title = Як ви хочете відкалібрувати трекери?
+mounting_method_modal-description = Орієнтація кріплення коригує положення трекерів на вашому тілі. Ви зможете змінити це пізніше в налаштуваннях.
 
+# Italicized text
+mounting_method-recommended = Рекомендовано
+mounting_method-select = Вибрати
+mounting_method-step = Калібрування кроком
+mounting_method-step-description = Зробіть крок уперед, щоб відкалібрувати трекери.
+mounting_method-step-needs_positional_head = Потрібен шолом або трекер із відстеженням позиції.
+mounting_method-pose = Калібрування позою
+mounting_method-pose-description = Прийміть позу лижника, щоб відкалібрувати трекери.
+mounting_method-manual = Ручне налаштування кріплення
+mounting_method-manual-description = Виберіть орієнтацію кріплення вручну для кожного трекера.
 
 ## Tracker step mounting setup
-
+onboarding-step_mounting-title = Калібрування кріплення кроком
+onboarding-step_mounting-description = Щоб трекери працювали правильно, нам потрібно задати для них орієнтацію кріплення відповідно до того, як вони фізично закріплені на тілі.
+onboarding-step_mounting-step-title = Калібрування кріплення кроком
+onboarding-step_mounting-step-0 = 1. Натисніть кнопку «Калібрування кріплення».
+onboarding-step_mounting-step-1 = 2. Зробіть один крок уперед, зупиніться й стійте нерухомо до завершення калібрування.
 
 ## Step mounting calibration
+step_mounting-title = Калібрування кріплення кроком
 
+# $status (String) - StepMountingStatus enum member name
+step_mounting-instructions-WAITING_FOR_MOVEMENT = Зробіть крок уперед і стійте нерухомо.
+step_mounting-instructions-RECORDING = Після зупинки не рухайтеся — запис ще триває.
+step_mounting-instructions-NEED_MORE_MOVEMENT = Низька точність — зробіть іще один крок або поверніться на вихідну позицію, а потім стійте нерухомо.
+step_mounting-instructions-PROCESSING = Зачекайте, обчислюємо зміщення кріплення...
+step_mounting-status-WAITING_FOR_MOVEMENT = Очікування руху...
+step_mounting-status-RECORDING = Запис вашого кроку...
+step_mounting-status-NEED_MORE_MOVEMENT = Зробіть ще один крок або крок назад...
+step_mounting-status-PROCESSING = Обробка...
+step_mounting-status-DONE = Готово!
+step_mounting-status-ERROR_NO_DATA = Не вдалося виявити рух. Спробуйте ще раз.
+step_mounting-status-ERROR_THRESHOLD_EXCEEDED = Некоректне прискорення трекера. Спробуйте ще раз.
+step_mounting-status-ERROR_TIMEOUT = Вичерпано час очікування руху. Спробуйте ще раз.
+step_mounting-cancel = Скасувати
+step_mounting-close = Закрити
+step_mounting-next = Наступний крок
+step_mounting-retry = Спробувати ще раз
+settings-general-step_mounting_algorithm = Алгоритм калібрування кроком
+settings-general-step_mounting_algorithm-description = Виберіть, як калібрування кроком визначає напрямок трекера за вашим кроком.
+settings-general-step_mounting_algorithm-enhanced = Покращений (швидкість + адаптивний)
+settings-general-step_mounting_algorithm-enhanced-description = Використовує буфер попереднього запису 600 мс і вирівнювання в області швидкості, а за низької впевненості просить зробити ще один крок або крок назад.
+settings-general-step_mounting_algorithm-classic = Класичний
+settings-general-step_mounting_algorithm-classic-description = Відповідає оригінальному SlimeVR: подвійно інтегрує прискорення в межах мінімум 3-секундного вікна й порівнює зміщення між початком і кінцем.
+settings-general-fk_settings-constraint_mode = Профіль обмежень суглобів
+settings-general-fk_settings-constraint_mode-description = Виберіть між розділеними анатомічними обмеженнями та конусами обмежень оригінального SlimeVR для A/B-порівняння.
+settings-general-fk_settings-constraint_mode-anatomical = Покращений (анатомічний)
+settings-general-fk_settings-constraint_mode-anatomical-description = Розділяє поворот щиколотки вбік (±25°) та інверсію/еверсію, пов'язує скручування коліна зі згинанням, відокремлює бічний згин ліктя від обертання передпліччя й повторно застосовує обмеження до стоп після IK.
+settings-general-fk_settings-constraint_mode-classic = Класичний
+settings-general-fk_settings-constraint_mode-classic-description = Відповідає конусам обмежень оригінального SlimeVR (конус 55° для щиколотки, 65° для коліна, без повторного обмеження щиколотки після IK).
 
 ## Tracker manual mounting setup
-
 onboarding-manual_mounting = Самостійна прив'язка
 onboarding-manual_mounting-description = Натисніть на кожен трекер і виберіть, як вони розташовані
 onboarding-manual_mounting-next = Наступний крок
+onboarding-manual_mounting-automatic-title = Відкалібровано автоматично
+onboarding-manual_mounting-automatic-description = Їх налаштувало калібрування кріплення. Виберіть трекер, щоб задати його напрямок вручну.
+onboarding-manual_mounting-assign_link-title = Не вистачає трекера?
+onboarding-manual_mounting-assign_link-description = Тут відображаються лише трекери, призначені на частину тіла
 
 ## Tracker automatic mounting setup
-
 onboarding-automatic_mounting-title = Калібрування положення
+onboarding-automatic_mounting-description = Щоб трекери працювали правильно, нам потрібно задати для них орієнтацію кріплення відповідно до того, як вони фізично закріплені на тілі.
 onboarding-automatic_mounting-manual_mounting = Самостійна прив'язка
 onboarding-automatic_mounting-next = Наступний крок
 onboarding-automatic_mounting-prev_step = Попередній крок
+onboarding-automatic_mounting-done-title = Орієнтацію кріплення відкалібровано.
+onboarding-automatic_mounting-done-description = Калібрування кріплення завершено!
 onboarding-automatic_mounting-done-restart = Спробуйте знову
 onboarding-automatic_mounting-mounting_reset-title = Калібрування положення
+onboarding-automatic_mounting-mounting_reset-step-0 = 1. Присядьте в позу «лижника», зігнувши ноги та нахиливши верхню частину тіла вперед{ $feet ->
+    [tiptoe] , піднявшись на носки
+    *[flat] { "" }
+    }. { $arms ->
+    [forward] Витягніть руки прямо перед собою.
+    [tpose_up] Розведіть руки в сторони під кутом 90 градусів.
+    [tpose_down] Опустіть руки вздовж тіла.
+    *[back] Тримайте руки зігнутими.
+    }
+onboarding-automatic_mounting-mounting_reset-step-1 = 2. Натисніть кнопку «Калібрування кріплення» й зачекайте 3 секунди, доки орієнтація кріплення трекерів скинеться.
+onboarding-automatic_mounting-mounting_reset-feet-step-0 = 1. Встаньте на носки, спрямувавши обидві стопи вперед. Або ж можете виконати це сидячи на стільці.
+onboarding-automatic_mounting-mounting_reset-feet-step-1 = 2. Натисніть кнопку «Калібрування стоп» й зачекайте 3 секунди, доки орієнтація кріплення трекерів скинеться.
+onboarding-automatic_mounting-preparation-title = Підготовка
+onboarding-automatic_mounting-preparation-v2-step-0 = 1. Натисніть кнопку «Повне скидання».
+onboarding-automatic_mounting-preparation-v2-step-1 = 2. Встаньте прямо, опустивши руки вздовж тіла. Обов'язково дивіться вперед.
+onboarding-automatic_mounting-preparation-v2-step-2 = 3. Утримуйте позу, доки не завершиться 3-секундний таймер.
+onboarding-automatic_mounting-preparation-v2-done = Схоже, ви вже нещодавно виконували повне скидання!
+onboarding-automatic_mounting-preparation-example-front = Стійте прямо, ноги паралельно, руки вздовж тіла, погляд спрямований уперед.
+onboarding-automatic_mounting-preparation-example-side = Збоку спина має бути рівною — не нахиляйтеся.
+onboarding-automatic_mounting-preparation-example-wrong = Не розставляйте ноги та не розводьте руки.
+onboarding-automatic_mounting-return-home = Готово
 
 ## Tracker manual proportions setup
-
+onboarding-manual_proportions-back-scaled = Повернутися до масштабованих пропорцій
+onboarding-manual_proportions-fine_tuning_button = Автоматично точно налаштувати пропорції
+onboarding-manual_proportions-fine_tuning_button-disabled-tooltip = Підключіть VR-шолом, щоб використовувати автоматичне точне налаштування
+onboarding-manual_proportions-export = Експортувати пропорції
+onboarding-manual_proportions-import = Імпортувати пропорції
+onboarding-manual_proportions-normal_increment = Звичайний крок
+onboarding-manual_proportions-precise_increment = Точний крок
+onboarding-manual_proportions-grouped_proportions = Згруповані пропорції
+onboarding-manual_proportions-all_proportions = Усі пропорції
+onboarding-manual_proportions-estimated_height = Оцінений зріст користувача
 
 ## Tracker automatic proportions setup
-
+onboarding-automatic_proportions-back = Повернутися до ручних пропорцій
+onboarding-automatic_proportions-title = Виміряйте своє тіло
+onboarding-automatic_proportions-description = Щоб трекери працювали правильно, нам потрібно знати довжину ваших кісток. Це коротке калібрування виміряє їх за вас.
 onboarding-automatic_proportions-prev_step = Попередній крок
+onboarding-automatic_proportions-put_trackers_on-title = Одягніть трекери
+onboarding-automatic_proportions-put_trackers_on-description = Для калібрування пропорцій ми використаємо трекери, які ви щойно призначили. Одягніть усі трекери — їхнє розташування показано на схемі праворуч.
+onboarding-automatic_proportions-put_trackers_on-next = Усі трекери одягнуто
+onboarding-automatic_proportions-requirements-title = Вимоги
+
+# Each line of text is a different list item
+onboarding-automatic_proportions-requirements-descriptionv2 = У вас достатньо трекерів принаймні для відстеження стоп (зазвичай 5 трекерів).
+    Трекери та шолом увімкнені й одягнуті на вас.
+    Трекери та шолом підключені до сервера { -app-name } і працюють справно (без ривків, роз'єднань тощо).
+    Ваш шолом передає дані про позицію на сервер { -app-name } (зазвичай це означає, що SteamVR запущено й підключено до { -app-name } через драйвер SlimeVR для SteamVR).
+    Відстеження працює і точно передає ваші рухи (ви виконали повне скидання, і трекери рухаються в правильному напрямку під час ударів ногами, нахилів, сидіння тощо).
 onboarding-automatic_proportions-requirements-next = Я ознайомився з вимогами
 onboarding-automatic_proportions-start_recording-title = Приготуйтеся рухатися
+onboarding-automatic_proportions-start_recording-description = Зараз ми запишемо кілька спеціальних поз і рухів. Підказки з'являться на наступному екрані. Будьте готові почати одразу після натискання кнопки!
 onboarding-automatic_proportions-start_recording-next = Почати запис
 onboarding-automatic_proportions-recording-title = ЗАПИС
+onboarding-automatic_proportions-recording-description-p0 = Триває запис...
 onboarding-automatic_proportions-recording-description-p1 = Повторюйте рухи, показані нижче:
+
+# Each line of text is a different list item
+onboarding-automatic_proportions-recording-steps = Стоячи прямо, зробіть коловий рух головою.
+    Нахиліться вперед і присядьте. У присяді подивіться ліворуч, а потім праворуч.
+    Поверніть верхню частину тіла ліворуч (проти годинникової стрілки), а потім потягніться вниз до підлоги.
+    Поверніть верхню частину тіла праворуч (за годинниковою стрілкою), а потім потягніться вниз до підлоги.
+    Обертайте стегнами по колу, ніби крутите обруч.
+    Якщо до кінця запису ще залишився час, повторюйте ці рухи до завершення.
 onboarding-automatic_proportions-recording-processing = Обробка результату
+
 # $time (Number) - Seconds left for the automatic calibration recording to finish (max 20)
 onboarding-automatic_proportions-recording-timer =
     { $time ->
-        [one] залишилась { $time }  секунда
-        [few] залишилось { $time } секунди
-        [many] залишилось { $time } секунд
-       *[other] залишилось { $time } секунд
+    [one] залишилась { $time }  секунда
+    [few] залишилось { $time } секунди
+    [many] залишилось { $time } секунд
+    *[other] залишилось { $time } секунд
     }
 onboarding-automatic_proportions-verify_results-title = Перевірити результати
+onboarding-automatic_proportions-verify_results-description = Перевірте результати нижче — чи виглядають вони правильно?
+onboarding-automatic_proportions-verify_results-results = Результати запису
 onboarding-automatic_proportions-verify_results-processing = Обробка результату
+onboarding-automatic_proportions-verify_results-redo = Перезаписати
+onboarding-automatic_proportions-verify_results-confirm = Вони правильні
+onboarding-automatic_proportions-done-title = Параметри тіла виміряно та збережено.
+onboarding-automatic_proportions-done-description = Калібрування пропорцій вашого тіла завершено!
+onboarding-automatic_proportions-error_modal-v2 = <b>Увага:</b> Під час оцінювання пропорцій сталася помилка!
+    Найімовірніше, проблема в калібруванні кріплення. Переконайтеся, що відстеження працює належним чином, перш ніж спробувати ще раз.
+    Будь ласка, <docs>перегляньте документацію</docs> або приєднуйтеся до нашого <discord>Discord</discord> по допомогу ^_^
+onboarding-automatic_proportions-error_modal-confirm = Зрозуміло!
+onboarding-automatic_proportions-smol_warning = Указаний вами зріст { $height } менший за мінімально допустимий зріст { $minHeight }.
+    <b>Будь ласка, повторіть вимірювання та переконайтеся, що вони точні.</b>
+onboarding-automatic_proportions-smol_warning-cancel = Назад
 
 ## User height calibration
-
+onboarding-user_height-title = Який у вас зріст?
+onboarding-user_height-need_head_tracker = Для виконання калібрування потрібні шолом і контролери з відстеженням позиції.
+onboarding-user_height-calculate = Автоматично обчислити мій зріст
+onboarding-user_height-error_bounds = Уведене значення занадто велике або занадто мале
+onboarding-user_height-error_format = Неправильний формат введення
+onboarding-user_height-next_step = Зберегти та продовжити
+onboarding-user_height-manual-proportions = Ручні пропорції
+onboarding-user_height-calibration-title = Прогрес калібрування
+onboarding-user_height-calibration-RECORDING_FLOOR = Торкніться підлоги кінчиком контролера
+onboarding-user_height-calibration-WAITING_FOR_RISE = Встаньте прямо
+onboarding-user_height-calibration-WAITING_FOR_FW_LOOK = Знову встаньте прямо і дивіться вперед
+onboarding-user_height-calibration-WAITING_FOR_FW_LOOK-ok = Переконайтеся, що ви тримаєте голову рівно
+onboarding-user_height-calibration-WAITING_FOR_FW_LOOK-low = Не дивіться на підлогу
+onboarding-user_height-calibration-WAITING_FOR_FW_LOOK-high = Не дивіться занадто високо
+onboarding-user_height-calibration-WAITING_FOR_CONTROLLER_PITCH = Переконайтеся, що контролер спрямований донизу
+onboarding-user_height-calibration-RECORDING_HEIGHT = Знову встаньте прямо і не рухайтеся!
+onboarding-user_height-calibration-DONE = Успішно!
+onboarding-user_height-calibration-ERROR_TIMEOUT = Час калібрування вичерпано, спробуйте ще раз.
+onboarding-user_height-calibration-ERROR_TOO_HIGH = Визначений зріст завеликий, спробуйте ще раз.
+onboarding-user_height-calibration-ERROR_TOO_SMALL = Визначений зріст замалий. Наприкінці калібрування обов'язково стійте прямо і дивіться вперед.
+onboarding-user_height-calibration-error = Помилка калібрування
+onboarding-user_height-manual-tip = Під час налаштування зросту спробуйте різні пози та перевірте, як скелет відповідає вашому тілу.
+onboarding-user_height-reset-warning = <b>Попередження:</b> Це скине ваші пропорції так, щоб вони розраховувалися на основі вашого зросту.
+    Ви впевнені, що хочете це зробити?
 
 ## Home
-
+home-settings = Налаштування головної сторінки
 home-settings-close = Закрити
+home-connection_group-wifi = Wi-Fi трекери
+home-connection_group-driver = VR-пристрої
+home-connection_group-vmc = VMC-трекери
+home-connection_group-vrc = Трекери VRChat OSC
+home-new_trackers-count =
+    { $count ->
+    [one] { $count } новий трекер
+    [few] { $count } нові трекери
+    [many] { $count } нових трекерів
+    *[other] { $count } нових трекерів
+    }
+home-new_trackers-pill = Нових: { $count }
+home-new_trackers-add = Додати
+home-new_trackers-add_all = Додати всі
+home-new_trackers-adding = Підключення…
+home-new_trackers-ignore = Ігнорувати до перезапуску { -app-name }
+home-new_trackers-official_board = Трекер SlimeVR
+home-no_trackers-title = Немає підключених трекерів
+home-no_trackers-description = Підключіть трекер або увімкніть наявні трекери, щоб почати
 home-no_trackers-connect = Підключіть трекери
+home-no_trackers-guide = Переглянути посібник із налаштування
+
+# Accessible names and tooltips for the icon-only buttons in a connection group's toolbox
+tracker-connection-metrics = Телеметрія в реальному часі
+tracker-connection-dongle_settings = Налаштування донгла
+tracker-connection-collapse = Згорнути групу
+tracker-connection-expand = Розгорнути групу
 
 ## Trackers Still On notification
-
+trackers_still_on-modal-title = Трекери все ще увімкнені
+trackers_still_on-modal-description = Один або кілька трекерів досі увімкнені.
+    Ви все одно хочете вийти з { -app-name }?
+trackers_still_on-modal-confirm = Вийти з { -app-name }
+trackers_still_on-modal-cancel = Зачекайте...
 
 ## Firmware tool globals
-
+firmware_tool-next_step = Наступний крок
+firmware_tool-previous_step = Попередній крок
+firmware_tool-ok = Усе гаразд
+firmware_tool-retry = Повторити
+firmware_tool-select_all = Вибрати всі трекери
 firmware_tool-loading = Підключення до сервера
 
 ## Firmware tool Steps
-
+firmware_tool = Інструмент прошивки DIY
+firmware_tool-description = Дозволяє налаштувати та прошити ваші саморобні (DIY) трекери
+firmware_tool-not_available = Ой, інструмент прошивки зараз недоступний. Спробуйте пізніше!
+firmware_tool-not_compatible = Інструмент прошивки несумісний із цією версією сервера. Будь ласка, оновіть сервер!
+firmware_tool-select_source = Виберіть прошивку для запису
+firmware_tool-select_source-description = Виберіть прошивку, яку ви хочете встановити на вашу плату
+firmware_tool-select_source-error = Не вдалося завантажити джерела
+firmware_tool-select_source-board_type = Тип плати
+firmware_tool-select_source-firmware = Джерело прошивки
 firmware_tool-select_source-version = Версія прошивки
+firmware_tool-select_source-official = SlimeVR
+firmware_tool-select_source-dev = Розробницька (Dev)
+firmware_tool-select_source-latest = Остання
+firmware_tool-select_source-prerelease = Попередній випуск
+firmware_tool-select_source-not_selected = Джерело не вибрано
+firmware_tool-select_source-no_boards = Немає доступних плат для цього джерела
+firmware_tool-select_source-no_versions = Немає доступних версій для цього джерела
+firmware_tool-board_defaults = Налаштуйте вашу плату
+firmware_tool-board_defaults-description = Вкажіть піни або параметри відповідно до вашого обладнання
+firmware_tool-board_defaults-add = Додати
+
+# Accessible name for the trash icon that removes a component
+firmware_tool-board_defaults-remove = Видалити
+firmware_tool-board_defaults-reset = Скинути за замовчуванням
+firmware_tool-board_defaults-error-required = Обов'язкове поле
+firmware_tool-board_defaults-error-format = Неправильний формат
+firmware_tool-board_defaults-error-format-number = Не є числом
+firmware_tool-flash_method_step = Спосіб прошивання
+firmware_tool-flash_method_step-description = Виберіть спосіб прошивання, який ви хочете використати
+firmware_tool-flash_method_step-ota-v2 =
+    .label = Wi-Fi
+    .description = Використовуйте бездротове оновлення (OTA). Трекер оновить прошивку через Wi-Fi. Працює лише на вже налаштованих трекерах.
+firmware_tool-flash_method_step-ota-info = Ми використовуємо ваші облікові дані Wi-Fi для прошивання трекера та перевірки, що все пройшло успішно.
+    <b>Ми не зберігаємо ваші дані Wi-Fi!</b>
+firmware_tool-flash_method_step-serial-v2 =
+    .label = USB
+    .description = Використовуйте USB-кабель для оновлення трекера.
+firmware_tool-flashbtn_step = Натисніть кнопку завантаження (BOOT)
+firmware_tool-flashbtn_step-description = Перш ніж перейти до наступного кроку, потрібно виконати кілька дій
+firmware_tool-flashbtn_step-board_SLIMEVR = Вимкніть трекер, зніміть корпус (якщо є), підключіть USB-кабель до комп'ютера та виконайте кроки для вашої ревізії плати SlimeVR:
+firmware_tool-flashbtn_step-board_SLIMEVR-r11-v2 = Увімкніть трекер, замикаючи другий від краю прямокутний контакт FLASH на верхній стороні плати з металевим екраном мікроконтролера. Світлодіод трекера має коротко блимнути.
+firmware_tool-flashbtn_step-board_SLIMEVR-r12-v2 = Увімкніть трекер, замикаючи круглий контакт FLASH на верхній стороні плати з металевим екраном мікроконтролера. Світлодіод трекера має коротко блимнути.
+firmware_tool-flashbtn_step-board_SLIMEVR-r14-v2 = Увімкніть трекер, утримуючи кнопку FLASH на верхній стороні плати. Світлодіод трекера має коротко блимнути.
+firmware_tool-flashbtn_step-board_OTHER = Перед прошиванням, імовірно, знадобиться перевести трекер у режим завантажувача (bootloader).
+    Зазвичай для цього потрібно натиснути кнопку boot на платі перед початком прошивання.
+    Якщо на початку процесу виникне тайм-аут, імовірно, трекер не перебував у режимі завантажувача.
+    Зверніться до інструкції з прошивання вашої плати, щоб дізнатися, як увійти в режим завантажувача.
+firmware_tool-flash_method_ota-title = Прошивання через Wi-Fi
+firmware_tool-flash_method_ota-devices = Виявлені OTA-пристрої:
+firmware_tool-flash_method_ota-no_devices = Немає плат, які можна оновити через OTA. Переконайтеся, що ви вибрали правильний тип плати
+firmware_tool-flash_method_serial-title = Прошивання через USB
+firmware_tool-flash_method_serial-wifi = Облікові дані Wi-Fi:
+firmware_tool-flash_method_serial-devices-label = Виявлені послідовні (Serial) пристрої:
+firmware_tool-flash_method_serial-devices-placeholder = Виберіть послідовний пристрій
+firmware_tool-flash_method_serial-unknown_device = { $name } (нерозпізнаний)
+firmware_tool-flash_method_serial-no_devices = Не виявлено сумісних послідовних пристроїв. Переконайтеся, що трекер підключено
+firmware_tool-build_step = Збирання
+firmware_tool-build_step-description = Прошивка збирається, будь ласка, зачекайте
+firmware_tool-flashing_step = Прошивання
+firmware_tool-flashing_step-description = Ваші трекери прошиваються, дотримуйтеся інструкцій на екрані
+firmware_tool-flashing_step-warning-v2 = Не відключайте і не вимикайте трекер під час завантаження, якщо цього не вимагає інструкція — це може вивести плату з ладу
+firmware_tool-flashing_step-flash_more = Прошити ще трекери
+firmware_tool-flashing_step-exit = Вийти
 
 ## firmware tool build status
-
+firmware_tool-build-QUEUED = Очікування на збирання...
+firmware_tool-build-CREATING_BUILD_FOLDER = Створення папки збірки
+firmware_tool-build-DOWNLOADING_SOURCE = Завантаження вихідного коду
+firmware_tool-build-EXTRACTING_SOURCE = Розпакування вихідного коду
+firmware_tool-build-BUILDING = Збирання прошивки
+firmware_tool-build-SAVING = Збереження збірки
+firmware_tool-build-DONE = Збирання завершено
+firmware_tool-build-ERROR = Не вдалося зібрати прошивку
 
 ## Firmware update status
-
+firmware_update-status-DOWNLOADING = Завантаження прошивки
+firmware_update-status-NEED_MANUAL_REBOOT-v2 = Вимкніть і знову увімкніть трекер
+firmware_update-status-AUTHENTICATING = Автентифікація з мікроконтролером (MCU)
+firmware_update-status-UPLOADING = Завантаження прошивки на пристрій
+firmware_update-status-SYNCING_WITH_MCU = Синхронізація з мікроконтролером (MCU)
+firmware_update-status-REBOOTING = Застосування оновлення
+firmware_update-status-PROVISIONING = Налаштування даних Wi-Fi
+firmware_update-status-DONE = Оновлення завершено!
+firmware_update-status-ERROR_DEVICE_NOT_FOUND = Не вдалося знайти пристрій
+firmware_update-status-ERROR_TIMEOUT = Час очікування оновлення вичерпано
+firmware_update-status-ERROR_DOWNLOAD_FAILED = Не вдалося завантажити прошивку
+firmware_update-status-ERROR_AUTHENTICATION_FAILED = Не вдалося пройти автентифікацію з MCU
+firmware_update-status-ERROR_UPLOAD_FAILED = Не вдалося передати прошивку на пристрій
+firmware_update-status-ERROR_PROVISIONING_FAILED = Не вдалося налаштувати дані Wi-Fi
+firmware_update-status-ERROR_UNSUPPORTED_METHOD = Цей спосіб оновлення не підтримується
+firmware_update-status-ERROR_UNKNOWN = Невідома помилка
 
 ## Dedicated Firmware Update Page
-
+firmware_update-title = Оновлення прошивки
+firmware_update-devices = Доступні пристрої
+firmware_update-devices-description = Виберіть трекери, які ви хочете оновити до останньої версії прошивки SlimeVR.
+firmware_update-no_devices = Переконайтеся, що трекери, які ви хочете оновити, УВІМКНЕНІ та підключені до Wi-Fi!
+firmware_update-changelog-title = Оновлення до {$version}
+firmware_update-looking_for_devices = Пошук пристроїв для оновлення...
+firmware_update-retry = Повторити
+firmware_update-update = Оновити вибрані трекери
+firmware_update-exit = Вийти
 
 ## Tray Menu
-
+tray_menu-show = Показати
 tray_menu-hide = Сховати
+tray_menu-quit = Вийти
 
 ## First exit modal
+tray_or_exit_modal-title = Що має робити кнопка закриття?
 
+# Multiline text
+tray_or_exit_modal-description = Виберіть, чи потрібно завершувати роботу сервера або згортати його в системний трей при натисканні кнопки закриття.
+
+    Ви зможете змінити це пізніше в налаштуваннях інтерфейсу!
 tray_or_exit_modal-radio-exit = Вийти після закриття
 tray_or_exit_modal-radio-tray = Згорнути в системний трей
 tray_or_exit_modal-submit = Зберегти
@@ -595,15 +1746,664 @@ tray_or_exit_modal-cancel = Скасувати
 
 ## Unknown device modal
 
+# VRChat config warnings
+vrc_config-page-title = Попередження конфігурації VRChat
+vrc_config-page-desc = На цій сторінці відображається стан ваших налаштувань VRChat і параметри, несумісні з { -app-name }. Настійно рекомендуємо виправити всі зазначені тут попередження для найкращої роботи з { -app-name }.
+vrc_config-page-help = Не можете знайти налаштування?
+vrc_config-page-help-desc = Перегляньте нашу <a>документацію з цієї теми!</a>
+vrc_config-page-big_menu = Відстеження та IK (велике меню)
+vrc_config-page-big_menu-desc = Налаштування, пов'язані з IK, у великому меню налаштувань
+vrc_config-page-wrist_menu = Відстеження та IK (меню на зап'ясті)
+vrc_config-page-wrist_menu-desc = Налаштування, пов'язані з IK, у малому меню налаштувань (меню на зап'ясті)
+vrc_config-on = Увімк.
+vrc_config-off = Вимк.
+vrc_config-setting_name = Назва налаштування VRChat
+vrc_config-recommended_value = Рекомендоване значення
+vrc_config-current_value = Поточне значення
+vrc_config-mute = Приховати попередження
+vrc_config-mute-btn = Приховати
+vrc_config-unmute-btn = Відновити
+vrc_config-legacy_mode = Використовувати застаріле розв'язання IK
+vrc_config-disable_shoulder_tracking = Вимкнути відстеження плечей
+vrc_config-tracker_model = Модель трекера FBT
+vrc_config-avatar_measurement_type = Вимірювання аватара
+vrc_config-calibration_visuals = Показувати візуалізацію калібрування
+vrc_config-user_height = Реальний зріст користувача
+vrc_config-tracker_model-UNKNOWN = Невідомо
+vrc_config-tracker_model-AXIS = Осі
+vrc_config-tracker_model-BOX = Куб
+vrc_config-tracker_model-SPHERE = Сфера
+vrc_config-tracker_model-SYSTEM = Системна
+vrc_config-avatar_measurement_type-UNKNOWN = Невідомо
+vrc_config-avatar_measurement_type-HEIGHT = Зріст
+vrc_config-avatar_measurement_type-ARM_SPAN = Розмах рук
 
 ## Error collection consent modal
-
+error_collection_modal-title = Чи можемо ми збирати звіти про помилки?
+error_collection_modal-subtitle = Надсилання звітів про помилки допомагає нам швидше знаходити та виправляти несправності.
+error_collection_modal-change_later = Ви можете змінити цей параметр пізніше в розділі «Поведінка» на сторінці налаштувань.
+error_collection_modal-confirm = Погоджуюся
+error_collection_modal-cancel = Не хочу
 
 ## Crash screen
-
+crash_screen-title = Щось пішло не так
+crash_screen-description = Роботу інтерфейсу аварійно завершено. Перезавантаження зазвичай вирішує цю проблему. Якщо ви повідомляєте про цю помилку, вкажіть ідентифікатор помилки нижче.
+crash_screen-event_id = Ідентифікатор помилки: { $id }
+crash_screen-copy = Копіювати ID помилки
+crash_screen-reload = Перезавантажити
 
 ## Tracking checklist section
-
+tracking_checklist = Контрольний список відстеження
+tracking_checklist-settings = Налаштування контрольного списку відстеження
 tracking_checklist-settings-close = Закрити
+
+# Accessible name and tooltip for the icon-only button that collapses/expands the checklist panel
+tracking_checklist-collapse = Згорнути список
+tracking_checklist-expand = Розгорнути список
+tracking_checklist-status-incomplete = Ви ще не готові до використання { -app-name }!
+tracking_checklist-status-partial =
+    { $count ->
+    [one] У вас { $count } попередження!
+    [few] У вас { $count } попередження!
+    [many] У вас { $count } попереджень!
+    *[other] У вас { $count } попередження!
+    }
+tracking_checklist-status-complete = Ви готові до використання { -app-name }!
+tracking_checklist-MOUNTING_METHOD = Виберіть спосіб калібрування кріплення
+tracking_checklist-MOUNTING_METHOD-desc = Виберіть спосіб калібрування трекерів відповідно до того, як вони закріплені на вашому тілі.
+tracking_checklist-MOUNTING_METHOD-settings_desc = Показується, коли ви ще не вибрали спосіб калібрування кріплення.
+tracking_checklist-MOUNTING_CALIBRATION = Виконайте калібрування кріплення
+tracking_checklist-MOUNTING_CALIBRATION-settings_desc = Показується, коли трекерам потрібне калібрування кріплення.
+tracking_checklist-FEET_MOUNTING_CALIBRATION = Виконайте калібрування кріплення стоп
+tracking_checklist-FEET_MOUNTING_CALIBRATION-settings_desc = Показується, коли трекерам стоп потрібне калібрування кріплення.
+tracking_checklist-FULL_RESET = Виконайте повне скидання
+tracking_checklist-FULL_RESET-desc = Деяким трекерам потрібно виконати скидання.
+tracking_checklist-FULL_RESET-settings_desc = Показується, коли деяким вашим трекерам потрібне повне скидання.
+tracking_checklist-STEAMVR_DISCONNECTED = Підключіться до SteamVR
+tracking_checklist-STEAMVR_DISCONNECTED-desc = SteamVR не запущено або ви ще не підключили шолом до SteamVR.
+tracking_checklist-STEAMVR_DISCONNECTED-settings_desc = Показується, коли SteamVR не запущено або драйвер SlimeVR не завантажено.
+tracking_checklist-STEAMVR_DISCONNECTED-driver_blocked-desc = Драйвер заблоковано SteamVR через попередній збій SteamVR.
+tracking_checklist-STEAMVR_DISCONNECTED-driver_disabled-desc = Драйвер вимкнено в налаштуваннях SteamVR.
+tracking_checklist-STEAMVR_DISCONNECTED-driver_not_installed-desc = Драйвер не встановлено.
+tracking_checklist-STEAMVR_DISCONNECTED-open = Запустити SteamVR
+tracking_checklist-STEAMVR_DISCONNECTED-enable = Увімкнути драйвер
+tracking_checklist-STEAMVR_HANDS_ENABLED = Трекери рук увімкнено
+tracking_checklist-STEAMVR_HANDS_ENABLED-desc = Ви ввімкнули віртуальні трекери рук SteamVR. Через це натискання кнопок не працюватимуть у SteamVR та іграх.
+tracking_checklist-STEAMVR_HANDS_ENABLED-settings_desc = Показується, коли дані рук передаються до SteamVR/Monado так, що замінюють введення з реальних контролерів.
+tracking_checklist-STEAMVR_HANDS_ENABLED-go = Вимкнути їх
+tracking_checklist-STANDABLE_INSTALLED = Встановлено Standable
+tracking_checklist-STANDABLE_INSTALLED-desc = Standable часто спричиняє проблеми з трекінгом під час використання разом із { -app-name }. Щоб уникнути збоїв, Standable слід повністю видалити в Steam.
+    Перед видаленням Standable у Steam необхідно закрити SteamVR.
+tracking_checklist-STANDABLE_INSTALLED-settings_desc = Показується, коли встановлено Standable, оскільки він часто спричиняє проблеми з трекінгом у { -app-name }.
+tracking_checklist-TRACKERS_REST_CALIBRATION = Відкалібруйте трекери
+tracking_checklist-TRACKERS_REST_CALIBRATION-desc = Ви не виконали калібрування трекерів. Покладіть трекери (підсвічені жовтим) на нерухому рівну поверхню на кілька секунд.
+tracking_checklist-TRACKERS_REST_CALIBRATION-settings_desc = Показується, коли трекерам усе ще потрібно полежати на нерухомій поверхні для калібрування.
+tracking_checklist-TRACKER_ERROR = Трекери з помилками
+tracking_checklist-TRACKER_ERROR-desc = У деяких трекерів виникла помилка. Перезапустіть трекери, підсвічені жовтим.
+tracking_checklist-TRACKER_ERROR-settings_desc = Показується, коли трекер повідомляє про помилку та потребує перезапуску.
+tracking_checklist-VRCHAT_SETTINGS = Налаштуйте параметри VRChat
+tracking_checklist-VRCHAT_SETTINGS-desc = У вас неправильно налаштовані параметри VRChat! Це може негативно вплинути на якість трекінгу.
+tracking_checklist-VRCHAT_SETTINGS-settings_desc = Показується, коли налаштування VRChat можуть погіршити трекінг.
+tracking_checklist-VRCHAT_SETTINGS-open = Перейти до попереджень VRChat
+tracking_checklist-UNASSIGNED_HMD = VR-шолом не призначено для голови
+tracking_checklist-UNASSIGNED_HMD-desc = VR-шолом має бути призначений як трекер голови.
+tracking_checklist-UNASSIGNED_HMD-settings_desc = Показується, коли VR-шолом не призначено на голову.
+tracking_checklist-NETWORK_PROFILE_PUBLIC = Змініть профіль мережі
+tracking_checklist-NETWORK_PROFILE_PUBLIC-desc =
+    { $count ->
+    [one] Ваш мережевий профіль наразі налаштовано як публічний ({ $adapters }).
+    Це не рекомендовано для належної роботи { -app-name }.
+    <PublicFixLink>Дізнайтеся, як це виправити.</PublicFixLink>
+    *[other] Деякі з ваших мережевих адаптерів налаштовано як публічні:
+    { $adapters }
+    Це не рекомендовано для належної роботи { -app-name }.
+    <PublicFixLink>Дізнайтеся, як це виправити.</PublicFixLink>
+    }
+tracking_checklist-NETWORK_PROFILE_PUBLIC-open = Відкрити Панель керування
+tracking_checklist-NETWORK_PROFILE_PUBLIC-settings_desc = Показується, коли для мережевого адаптера встановлено загальнодоступний профіль, що може перешкоджати підключенню трекерів.
+tracking_checklist-STAY_ALIGNED_CONFIGURED = Налаштуйте Stay Aligned
+tracking_checklist-STAY_ALIGNED_CONFIGURED-desc = Запишіть пози для Stay Aligned, щоб зменшити дрейф
+tracking_checklist-STAY_ALIGNED_CONFIGURED-settings_desc = Показується, коли функцію Stay Aligned не ввімкнено.
+tracking_checklist-STAY_ALIGNED_CONFIGURED-open = Відкрити налаштування Stay Aligned
+tracking_checklist-VRCHAT_OSC_TRACKING_DISABLED = Увімкніть дані трекінгу OSC у VRChat
+tracking_checklist-VRCHAT_OSC_TRACKING_DISABLED-desc = VRChat підключено, але він не передає назад дані трекінгу голови та рук. Увімкніть перемикач даних трекінгу OSC у налаштуваннях VRChat. <OscTrackingLink>Дізнайтеся, як це ввімкнути.</OscTrackingLink>
+tracking_checklist-VRCHAT_OSC_TRACKING_DISABLED-settings_desc = Показується, коли VRChat підключено, але він не передає назад дані трекінгу голови та рук.
+tracking_checklist-VRCHAT_OSC_TRACKING_DISABLED-open = Перейти до налаштувань OSC у VRChat
+tracking_checklist-ignore = Ігнорувати
+preview-recenter_mocap = Відцентрувати режим захоплення руху
+preview-disable_render = Вимкнути рендеринг
+preview-disabled_render = Рендеринг вимкнено
+preview-render_mode = Змінити режим рендерингу
+preview-reset_camera = Скинути камеру
 toolbar-mounting_calibration = Калібрування положення
+toolbar-mounting_calibration-pick_method = Вибрати спосіб кріплення
+toolbar-mounting_calibration-default = Тіло
 toolbar-mounting_calibration-feet = Ступні
+toolbar-mounting_calibration-toes = Пальці ніг
+toolbar-mounting_calibration-fingers = Пальці рук
+toolbar-drift_reset = Скидання дрейфу
+toolbar-assigned_trackers =
+    { $count ->
+    [one] { $count } трекер призначено
+    [few] { $count } трекери призначено
+    [many] { $count } трекерів призначено
+    *[other] { $count } трекера призначено
+    }
+toolbar-unassigned_trackers =
+    { $count ->
+    [one] { $count } трекер не призначено
+    [few] { $count } трекери не призначено
+    [many] { $count } трекерів не призначено
+    *[other] { $count } трекера не призначено
+    }
+
+## Native app
+titlebar-restore = Відновити вікно
+navbar-checklist = Контрольний список
+navbar-more = Ще
+navbar-vr_mode = Режим VR
+sidebar-skeleton = 3D-скелет
+sidebar-skeleton-unavailable = Попередній перегляд скелета недоступний
+bvh-save_path = Шлях до файлу BVH
+home-connection_group-hid = HID-трекери
+home-connection_group-dongle = Донгл №{ $id }
+home-no_assigned_trackers-title = Немає призначених трекерів
+home-no_assigned_trackers-description = Призначте трекери, щоб вони відображалися в цьому списку.
+tracker-table-column-signal = Пінг / RSSI
+tracker-connection-rssi_series = { $tracker } · RSSI
+tracker-connection-loss_series = { $tracker } · { tracker-infos-packet_loss }
+tracker-connection-metrics_empty = Немає недавньої радіотелеметрії
+tracker-stay_aligned-locked = Stay Aligned зафіксовано
+tracking_checklist-FIRMWARE_UPDATE = Оновіть прошивку трекера
+
+## Native settings
+settings-section-select = Розділ налаштувань
+settings-host-feature_unavailable = «{ $feature }» недоступно на цьому хості.
+settings-host-service_unavailable = Цей хост не надає службу налаштувань.
+settings-profiles-active = Активний профіль
+settings-profiles-active_badge = Активний
+settings-profiles-no_active = Немає активного профілю
+settings-interface-behavior-start_on_boot = Запускати під час входу в систему
+settings-interface-behavior-performance = Продуктивність
+settings-interface-behavior-fast_mode = Швидкий режим
+settings-interface-behavior-fast_mode-description = Частіше оновлювати інтерфейс у реальному часі.
+settings-home-trackers = Показувати трекери
+settings-home-trackers-assigned = Призначені трекери
+settings-home-trackers-all = Усі трекери
+settings-keybinds-delay_ms = Затримка (мілісекунди)
+settings-keybinds-edit = Змінити
+settings-keybinds-empty = Немає зареєстрованих дій для гарячих клавіш.
+settings-keybinds-record = Записати комбінацію клавіш
+settings-keybinds-unbound = Не призначено
+settings-tracking-filtering-description = Баланс між зменшенням тремтіння та затримкою трекінгу.
+settings-tracking-position_constraints = Положення та обмеження
+settings-trackers-calibration_group = Магнітометр і калібрування
+settings-trackers-calibration_mode = Режим калібрування
+settings-trackers-drift_compensation = Компенсація дрейфу
+settings-value-seconds = { $label } (секунди)
+settings-resets-delays = Затримки скидання
+settings-resets-delays-description = Час на підготовку пози перед кожним скиданням.
+settings-resets-tap = Скидання постукуванням
+settings-resets-tap-description = Увімкнути жести скидання на підтримуваних трекерах.
+settings-routing-cell-fixed = Фіксовано
+settings-routing-cell-na = Н/Д
+settings-routing-output-driver_short = Драйвер
+settings-routing-output-vrc_short = VRC
+settings-osc-vrchat-send_head = Надсилати голову
+settings-osc-vrchat-send_toes = Надсилати пальці ніг
+settings-osc-vrchat-use_oscquery = Виявляти через OSCQuery
+settings-osc-vmc-avatar-pick = Вибрати аватар (.vrm або .glb)…
+settings-osc-vmc-avatar-clear = Очистити аватар
+settings-osc-vmc-avatar-none = VRM-аватар не завантажено
+vrc_config-badge-matches = Відповідає
+vrc_config-badge-muted = Ігнорується
+vrc_config-badge-review = Перевірити
+vrc_config-empty = Немає налаштувань для перевірки.
+settings-serial-auto = Авто
+settings-serial-baud = { $baud } бод
+settings-serial-connect_tracker = Підключіть трекер через USB та виберіть його послідовний порт.
+settings-serial-connection_failed = Помилка послідовного підключення
+settings-serial-device_disconnected = Вибраний трекер відключився.
+settings-serial-device_info = Інформація про пристрій
+settings-serial-factory_reset-confirm = Скинути «{ $tracker }» до заводських налаштувань?
+settings-serial-factory_reset-loss = Облікові дані Wi-Fi та калібрування трекера буде стерто.
+settings-serial-unavailable = Цей хост не надає послідовну консоль.
+settings-serial-waiting_output = Очікування виводу послідовного порту.
+settings-logs-level-all = Усі рівні
+settings-logs-level-trace = Трасування
+settings-logs-matches_empty = Немає записів журналу, що відповідають вибраному рівню.
+settings-logs-unavailable = Потокова передача журналу недоступна на цьому хості.
+settings-config-title = Конфігурація
+settings-config-description = Перегляньте поточну конфігурацію або відкрийте папку з її файлами.
+settings-config-inspect = Переглянути JSON
+settings-config-refresh = Оновити JSON
+settings-config-hide = Сховати JSON
+
+## Desktop tray, close guard, and Wave 8 UI
+tray-show = Показати { -app-name }
+tray-quit = Вийти з { -app-name }
+tray-tooltip = Сервер { -app-name }
+exit_warning-title = Трекери все ще підключені
+exit_warning-description =
+    { $count ->
+    [one] Зараз підключено { $count } трекер. Закриття { -app-name } зупинить трекінг.
+    [few] Зараз підключено { $count } трекери. Закриття { -app-name } зупинить трекінг.
+    [many] Зараз підключено { $count } трекерів. Закриття { -app-name } зупинить трекінг.
+    *[other] Зараз підключено { $count } трекера. Закриття { -app-name } зупинить трекінг.
+    }
+exit_warning-confirm = Усе одно вийти
+exit_warning-minimize = Згорнути в трей
+exit_warning-cancel = Скасувати
+settings-stay_aligned-unavailable = Недоступно
+settings-stay_aligned-use_pose = Використовувати позу
+settings-stay_aligned-reset_pose = Скинути позу
+settings-stay_aligned-hide_poses = Сховати параметри поз спокою
+settings-stay_aligned-loading = Завантаження налаштувань Stay Aligned…
+settings-stay_aligned-settings_unavailable = Налаштування Stay Aligned недоступні.
+settings-stay_aligned-save_error = Не вдалося зберегти налаштування Stay Aligned.
+settings-stay_aligned-debug-report = Діагностичний звіт
+settings-stay_aligned-debug-copied = Скопійовано
+settings-stay_aligned-debug-copy_requested = Запитано копіювання
+settings-stay_aligned-debug-copy_failed = Не вдалося скопіювати. Виділіть звіт, щоб скопіювати його вручну.
+settings-stay_aligned-debug-no_corrections = Корекції трекерів не зафіксовані.
+settings-stay_aligned-recorder-get_into_position = Займіть позу
+settings-stay_aligned-recorder-cancelled = Запис пози скасовано.
+settings-stay_aligned-recorder-unavailable = Запис пози недоступний.
+settings-stay_aligned-recorder-already_running = Запис пози вже триває.
+settings-stay_aligned-recorder-start_error = Не вдалося розпочати запис пози.
+settings-stay_aligned-recorder-cancel_error = Не вдалося скасувати запис пози.
+tracking_checklist-checking = Перевірка налаштувань трекінгу…
+tracking_checklist-status-checking = Перевірка
+tracking_checklist-status-clear = Дії не потрібні
+tracking_checklist-status-required = Обов'язково
+tracking_checklist-status-blocked = Заблоковано попереднім кроком
+tracking_checklist-status-warning = Рекомендовано
+tracking_checklist-muted_session = Ігнорується в цій сесії
+tracking_checklist-muted_permanent = Ігнорується постійно
+tracking_checklist-mute_session = Ігнорувати в цій сесії
+tracking_checklist-mute_permanent = Ігнорувати постійно
+tracking_checklist-muted_steps = Проігноровані кроки ({ $count })
+tracking_checklist-muted_empty = Немає ігнорованих кроків.
+tracking_checklist-permanent_unavailable = Постійне ігнорування недоступне. Ігнорування на сеанс діє до його завершення.
+tracking_checklist-error-open_network = Не вдалося відкрити налаштування мережі.
+tracking_checklist-error-run_action = Не вдалося виконати цю дію.
+tracking_checklist-error-save_mute = Не вдалося зберегти ігнорування для цього пункту списку.
+vr_mode-unavailable_count = Недоступно: { $count }
+vr_mode-status_summary = Зведення стану трекерів
+onboarding-assign_trackers-update_error = Не вдалося оновити призначення трекерів.
+onboarding-assign_trackers-stale = Трекер або активний профіль змінився. Виберіть трекер ще раз.
+onboarding-assign_trackers-replace_title = Замінити трекер, призначений для «{ $part }»?
+onboarding-assign_trackers-replace_desc = Призначення { $tracker } буде скасовано.
+onboarding-assign_trackers-replace_confirm = Замінити трекер
+onboarding-assign_trackers-changed = Призначений трекер змінився. Виберіть частину тіла ще раз.
+onboarding-assign_trackers-reset_desc = Призначення всіх трекерів буде скасовано.
+onboarding-save_error = Не вдалося зберегти налаштування. Спробуйте ще раз.
+onboarding-confirm_error = Не вдалося відкрити підтвердження налаштувань.
+onboarding-wifi-unavailable = Налаштування Wi-Fi через USB недоступне в цьому сеансі.
+onboarding-wifi-generic_error = Не вдалося налаштувати трекер через USB.
+onboarding-wifi-password_min = Введіть щонайменше 8 байтів або залиште пароль порожнім для відкритої мережі.
+calibration-unit-metric = Метрична (см)
+calibration-unit-imperial = Імперська (фути, дюйми)
+calibration-height-measure_vr = Виміряти у VR
+calibration-height-measure_instructions = Спрямуйте один контролер донизу й торкніться підлоги його кінчиком. Потім станьте рівно, дивіться прямо перед собою та не рухайтеся.
+calibration-height-measured = Зріст виміряно та застосовано.
+calibration-height-no_progress = Запитано калібрування зросту. Дані про поточний прогрес ще не надійшли.
+calibration-height-manual = Ввести зріст вручну
+calibration-height-feet = Фути
+calibration-height-inches = Дюйми
+calibration-height-cm = Сантиметри
+calibration-height-apply = Застосувати зріст
+calibration-height-unavailable = Застосування введеного зросту недоступне в цьому сеансі.
+calibration-height-replace_title = Замінити власні пропорції тіла?
+calibration-height-replace_desc = Масштабування за зростом замінить ваші власні довжини кісток пропорціями на основі зросту.
+calibration-height-replace_confirm = Замінити пропорції
+calibration-height-apply_error = Не вдалося застосувати ваш зріст.
+calibration-height-start_error = Не вдалося розпочати калібрування зросту.
+calibration-height-cancel_error = Не вдалося скасувати калібрування зросту.
+calibration-proportions-grouped = Групи / співвідношення
+calibration-proportions-precise = Точні довжини
+calibration-proportions-apply = Застосувати
+calibration-proportions-adjust_ratios = Налаштувати співвідношення: { $group }
+calibration-proportions-ratios_desc = Зміна співвідношення перерозподіляє інші довжини в цій групі без зміни її загальної довжини.
+calibration-proportions-reset_title = Скинути пропорції тіла?
+calibration-proportions-reset_desc = Ваші власні довжини кісток будуть замінені типовими значеннями для заданого зросту.
+calibration-proportions-reset_button = Скинути до типових…
+calibration-proportions-import = Імпортувати JSON…
+calibration-proportions-export = Експортувати JSON…
+calibration-proportions-empty = Для активного профілю не передано жодних вимірів тіла.
+calibration-proportions-grouped_hint = Налаштуйте загальну довжину групи або пропорції розподілу її окремих частин.
+calibration-proportions-precise_hint = Введіть окремі виміри в сантиметрах.
+calibration-proportions-editing_unavailable = Редагування вимірів недоступне в цьому сеансі.
+calibration-proportions-save_error = Не вдалося зберегти цей вимір.
+calibration-proportions-reset_error = Не вдалося скинути пропорції тіла.
+calibration-proportions-import_error = Не вдалося імпортувати body-proportions.json.
+calibration-proportions-export_error = Не вдалося експортувати body-proportions.json.
+calibration-autobone-unavailable_desc = Шар сумісності першої фази переписування сервера може повідомляти про доступність AutoBone, але не запускає AutoBone. Запис поз і повну багатоепохову оптимізацію заплановано на другу фазу.
+calibration-autobone-alternative = Масштабуйте скелет за зростом або налаштуйте окремі виміри вручну.
+calibration-autobone-scaled = Масштабовані пропорції
+calibration-autobone-readiness-title = Готовність трекерів
+calibration-autobone-readiness-ready = Усі необхідні трекери передають дані та готові до запису.
+calibration-autobone-readiness-not_ready = Для AutoBone потрібна активна VR-гарнітура або трекер голови (Драйвер / OSC), трекер тулуба, а також трекери обох стегон і гомілок. Скелети VMC не підтримуються.
+calibration-autobone-readiness-head_pos = Позиція голови
+calibration-autobone-readiness-head_rot = Обертання голови
+calibration-autobone-readiness-torso = Трекер тулуба
+calibration-autobone-readiness-legs = Стегна та гомілки
+calibration-autobone-readiness-paused = Відновіть відстеження перед запуском AutoBone.
+calibration-autobone-readiness-busy = Спочатку дочекайтеся завершення калібрування зросту або кріплення.
+calibration-autobone-preserve_height-label = Зберігати поточний зріст стоячи
+calibration-autobone-preserve_height-desc = Типово фіксує вказаний вами зріст. Вимкніть, щоб AutoBone також оцінював зріст, якщо записаний рух достатньо точно його обмежує.
+calibration-autobone-guide-title = Етапи запису (20 секунд)
+calibration-autobone-guide-step_1 = 1. Протягом перших 2 секунд стійте нерухомо та дивіться прямо перед собою.
+calibration-autobone-guide-step_2 = 2. Плавно присідайте, нахиляйтеся, переносьте вагу з боку в бік та нахиляйтеся вперед і назад, тримаючи хоча б одну стопу на підлозі.
+calibration-autobone-guide-step_3 = 3. Поверніться у початкову нейтральну стійку та завмріть на останні 1,5 секунди (або натисніть «Завершити достроково», коли буде достатньо даних).
+calibration-autobone-start = Почати запис
+calibration-autobone-recording-title = Запис руху
+calibration-autobone-recording-phase-startNeutral = Утримуйте нейтральну стійку…
+calibration-autobone-recording-phase-moving = Плавно присідайте, похитуйтесь і нахиляйтеся
+calibration-autobone-recording-phase-endNeutral = Поверніться у нейтральну стійку та не рухайтесь…
+calibration-autobone-recording-timer = { $elapsed } / { $total } с
+calibration-autobone-recording-frames = { $frames -> [one] { $frames } синхронізований кадр [few] { $frames } синхронізовані кадри [many] { $frames } синхронізованих кадрів *[other] { $frames } синхронізованих кадрів }
+calibration-autobone-recording-coverage = Голова ΔY { $hmdCm } см · Згин колін { $kneeDeg }°
+calibration-autobone-recording-finish_early = Завершити достроково
+calibration-autobone-processing-title = Оптимізація пропорцій тіла
+calibration-autobone-processing-step = Ітерація { $step } / { $total } · RMS щиколотки { $rmsCm } см
+calibration-autobone-review-title = Перегляд результатів AutoBone
+calibration-autobone-review-subtitle = Перевірте оцінені довжини кісток і узгодженість руху, перш ніж застосувати їх до профілю.
+calibration-autobone-metric-fk_slide-label = Ковзання стоп за чистим FK (цей запис)
+calibration-autobone-metric-fk_slide-value = { $beforeCm } см → { $afterCm } см
+calibration-autobone-metric-ankle_shift-label = Оцінений зсув щиколотки (модель із фіксованою висотою щиколотки)
+calibration-autobone-metric-ankle_shift-value = { $beforeCm } см → { $afterCm } см (p90 { $p90Cm } см)
+calibration-autobone-metric-samples-label = Охоплення запису
+calibration-autobone-metric-samples-value = { $usable } / { $total } кадрів · { $bands -> [one] { $bands } сегмент хребта [few] { $bands } сегменти хребта [many] { $bands } сегментів хребта *[other] { $bands } сегментів хребта }
+calibration-autobone-height-updated = Оцінений зріст стоячи: { $heightCm } см (буде збережено після натискання «Застосувати пропорції»).
+calibration-autobone-height-fallback = Зріст стоячи залишено без змін, оскільки цей запис недостатньо точно обмежує висоту очей.
+calibration-autobone-support-dataDriven = На основі даних
+calibration-autobone-support-bandCoupled = Зв’язано в сегменті
+calibration-autobone-support-priorGuided = За апріорними даними
+calibration-autobone-support-clamped = Обмежено межами
+calibration-autobone-estimate-delta = { $prevCm } см → { $nextCm } см ({ $deltaCm } см)
+calibration-autobone-apply = Застосувати пропорції
+calibration-autobone-redo = Записати знову
+calibration-autobone-discard = Відхилити
+calibration-autobone-applied = Пропорції AutoBone застосовано до вашого профілю.
+calibration-autobone-retry = Спробувати знову
+calibration-autobone-dismiss = Закрити
+calibration-autobone-action_error = Не вдалося виконати цю дію AutoBone.
+calibration-autobone-failure-title = Не вдалося завершити AutoBone
+calibration-autobone-failure-WorkerUnavailable = Фоновий обробник AutoBone недоступний.
+calibration-autobone-failure-MissingTrackers = Під час запису необхідні трекери голови, тулуба або ніг припинили передачу даних.
+calibration-autobone-failure-InterruptedByReset = Запис було перервано скиданням скелета.
+calibration-autobone-failure-InterruptedByPause = Запис було перервано, оскільки відстеження призупинено.
+calibration-autobone-failure-InterruptedByConfigChange = Роботу AutoBone перервано через зміну параметрів профілю або призначень трекерів.
+calibration-autobone-failure-SourceChanged = Під час запису одне або кілька джерел трекерів змінилися чи перепідключилися.
+calibration-autobone-failure-HmdTrackingUnstable = Виявлено різкий стрибок відстеження гарнітури; перевірте стабільність відстеження та спробуйте ще раз.
+calibration-autobone-failure-InsufficientData = Зібрано недостатньо синхронізованих кадрів.
+calibration-autobone-failure-InsufficientMovement = Виявлено недостатньо присідань, згинань колін або рухів тулуба.
+calibration-autobone-failure-ContactInconsistent = Не пройдено перевірку повернення до нейтральної стійки або стабільності опорної стопи.
+calibration-autobone-failure-HighResidual = Після оптимізації залишкове ковзання стоп усе ще занадто велике.
+calibration-autobone-failure-FkRegression = Оптимізація погіршила ковзання стоп за чистим FK у цьому записі, тому результат відхилено.
+calibration-autobone-failure-InfeasibleBounds = Записана геометрія суперечить фізичним обмеженням довжини кісток.
+calibration-autobone-failure-NumericalFailure = Під час оптимізації виникли нестабільні числові значення.
+calibration-autobone-failure-Cancelled = Калібрування AutoBone скасовано.
+calibration-autobone-failure-WorkerFailed = У фоновому обробнику AutoBone сталася неочікувана помилка.
+calibration-mounting-blocker-full_reset = Станьте рівно, дивіться прямо перед собою та виконайте повне скидання перед початком калібрування кріплення.
+calibration-mounting-blocker-no_trackers = Підключіть і призначте принаймні один активний трекер перед калібруванням кріплення.
+calibration-mounting-blocker-positional_head = Калібрування кріплення кроком потребує шолома або трекера голови з відстеженням позиції.
+calibration-mounting-auto_hint = Запустіть зворотний відлік і утримуйте позу до його завершення.
+calibration-mounting-step_hint = Перед початком стійте нерухомо та дивіться вперед. Зробіть один крок прямо вперед, зупиніться й не рухайтеся, доки обчислюється орієнтація ваших трекерів.
+calibration-mounting-step_start = Почати калібрування кроком
+calibration-mounting-step_canceled = Калібрування кроком скасовано.
+calibration-mounting-step_no_progress = Запитано калібрування кроком. Дані про поточний прогрес ще не надійшли.
+calibration-mounting-manual-no_orientation = Орієнтацію не передано
+calibration-mounting-manual-hint = Використовуйте клавіші зі стрілками, коли фокус на напрямку, або введіть власний кут.
+calibration-mounting-manual-gamepad_hint = Використовуйте клавіші зі стрілками або хрестовину (D-pad), щоб вибрати напрямок. Підтвердьте для застосування.
+calibration-mounting-manual-custom_yaw = Власний кут yaw (градуси)
+calibration-mounting-manual-apply = Застосувати орієнтацію
+calibration-mounting-manual-unavailable = Зміна орієнтації кріплення недоступна в цьому сеансі.
+calibration-mounting-manual-save_error = Не вдалося зберегти орієнтацію кріплення.
+calibration-mounting-select_error = Не вдалося вибрати спосіб калібрування кріплення.
+tracker-detail-unavailable = Трекер більше недоступний
+tracker-detail-hardware_radio = Апаратне забезпечення та радіо
+tracker-detail-voltage = Напруга батареї
+tracker-detail-charging = Заряджається
+tracker-detail-rssi = RSSI
+tracker-detail-mcu = MCU
+tracker-detail-enable_mag_first = Спочатку ввімкніть використання магнітометра в налаштуваннях трекера.
+tracker-detail-save_offset = Зберегти зсув
+tracker-detail-forget_unavailable = Забування Wi-Fi-пристроїв недоступне.
+tracker-detail-extra_unavailable = Додаткові елементи керування трекером недоступні.
+tracker-detail-info_error = Не вдалося завантажити інформацію про трекер.
+tracker-detail-telemetry_error = Не вдалося завантажити телеметрію трекера.
+dongle-detail-unavailable = Донгл більше недоступний
+dongle-detail-save_name = Зберегти назву
+dongle-detail-rename_unavailable = Перейменування цього донгла недоступне.
+dongle-detail-info_error = Не вдалося завантажити інформацію про донгл.
+dongle-detail-paired_unavailable = Деталі сполучених трекерів недоступні.
+dongle-detail-telemetry_error = Не вдалося завантажити телеметрію приймача.
+dongle-detail-tracker_details = Деталі трекера
+firmware-update-title = Оновлення прошивки
+firmware-update-description = Оновлюйте сумісні трекери через Wi-Fi або USB. Тримайте їх увімкненими та підключеними до завершення оновлення.
+firmware-update-unavailable = Оновлення прошивки недоступне на цьому хості.
+firmware-update-available = Доступні оновлення
+firmware-update-checking = Перевірка підключених трекерів на наявність сумісних випусків…
+firmware-update-none = Немає сумісних оновлень для підключених трекерів.
+firmware-update-local_file = Вибрати локальну прошивку (.bin)…
+firmware-update-local_selected = Вибраний образ: { $name }
+firmware-update-unknown_version = Невідома версія
+firmware-update-version_change = { $current } → { $available }
+firmware-update-queue_selected = Додати вибрані в чергу
+firmware-update-queue_title = Черга оновлень
+firmware-update-retry = Повторити
+firmware-transport-ota = ESP OTA (TCP-порт { $port })
+firmware-transport-serial = Послідовний порт ({ $port })
+firmware-stage-queued = У черзі
+firmware-stage-downloading = Завантаження прошивки
+firmware-stage-connecting = Підключення
+firmware-stage-authenticating = Автентифікація
+firmware-stage-waiting-for-bootloader = Очікування завантажувача
+firmware-stage-uploading = Передавання
+firmware-stage-verifying = Перевірка прошивки
+firmware-stage-rebooting = Перезавантаження трекера
+firmware-stage-provisioning = Налаштування Wi-Fi
+firmware-stage-complete = Завершено
+firmware-stage-failed = Помилка
+firmware-tool-intro = Зберіть або виберіть прошивку для плати та IMU вашого трекера, а потім прошийте її через підтримуване з’єднання.
+firmware-tool-unavailable = Збирання та прошивання недоступні на цьому хості.
+firmware-tool-step-configure = Налаштування
+firmware-tool-step-build = Збирання
+firmware-tool-step-target = Вибір пристрою
+firmware-tool-step-flash = Прошивання
+firmware-tool-current = (поточний)
+firmware-tool-board_imu = Плата та IMU
+firmware-tool-loading_sources = Завантаження джерел прошивки…
+firmware-tool-reload_sources = Перезавантажити джерела прошивки
+firmware-tool-no_sources = Немає доступних джерел прошивки.
+firmware-tool-choose_source = Виберіть джерело прошивки
+firmware-tool-choose_board = Виберіть плату
+firmware-tool-choose_imu = Виберіть IMU
+firmware-tool-build_button = Зібрати прошивку
+firmware-tool-select_local_bin = Вибрати локальний .bin-образ…
+firmware-tool-back_configure = Назад до налаштувань
+firmware-tool-retry_build = Повторити збирання
+firmware-tool-choose_device = Виберіть пристрій
+firmware-tool-built_image = Зібраний образ: { $label }
+firmware-tool-no_targets = Сумісну ціль не знайдено. Підключіть плату через USB або ввімкніть сумісний трекер з підтримкою OTA.
+firmware-tool-boot_button_hint = Перед прошиванням переведіть плату в режим завантажувача за допомогою кнопки Boot.
+firmware-tool-unknown_board_hint = Неможливо визначити тип плати через цей порт. Переконайтеся, що підключена плата відповідає вибраному образу.
+firmware-tool-wifi_after_flash = Налаштувати Wi-Fi після прошивання
+firmware-tool-wifi_usb_hint = Облікові дані надсилаються до трекера через USB, а не до сервісу збирання.
+firmware-tool-keep_powered = Тримайте пристрій увімкненим і підключеним під час прошивання.
+firmware-tool-change_config = Змінити налаштування
+firmware-tool-flash_wifi = Прошити через Wi-Fi
+firmware-tool-flash_usb = Прошити через USB
+firmware-tool-retry_flash = Повторити прошивання
+firmware-tool-build_another = Зібрати інший образ
+
+# Diagnostic charts
+
+charts-history_window = Вікно історії
+charts-now = Зараз
+charts-no_samples = У цьому вікні немає вибірок
+charts-latest_samples = Останні вибірки
+charts-seconds_ago = { $seconds } с тому
+charts-telemetry_unavailable = Телеметрія в реальному часі недоступна
+charts-telemetry_waiting = Очікування телеметрії трекера
+charts-receiver_unavailable = Телеметрія приймача недоступна
+charts-receiver_waiting = Очікування телеметрії приймача
+charts-rotation_euler = { $label } (кути Ейлера)
+charts-gyro_mag = Гіроскоп / магнітометр
+charts-radio_rssi_loss = Радіо RSSI / втрати
+charts-min_max = Мін/Макс
+charts-series_loss = Втрати
+charts-column_gap = Розрив
+charts-packet_gaps = Розриви та втрати пакетів
+charts-no_receiver_history = Немає історії приймача
+charts-no_gaps = У цьому вікні не виявлено розривів
+charts-gaps_summary =
+    { $count ->
+    [one] { $count } розрив у цьому вікні · Короткі стовпчики: затримка · Високі стовпчики: втрата
+    [few] { $count } розриви у цьому вікні · Короткі стовпчики: затримка · Високі стовпчики: втрата
+    [many] { $count } розривів у цьому вікні · Короткі стовпчики: затримка · Високі стовпчики: втрата
+    *[other] { $count } розриву у цьому вікні · Короткі стовпчики: затримка · Високі стовпчики: втрата
+    }
+charts-packets_dropped = { $count } втрачено
+charts-no_confirmed_loss = без підтверджених втрат пакетів
+charts-gap_timeline_label = Шкала розривів пакетів. Використовуйте клавіші зі стрілками для перегляду подій.
+charts-observed_outage = зафіксоване переривання
+tracker-detail-assign_error = Не вдалося змінити призначення трекера.
+tracker-detail-mag_error = Не вдалося змінити використання магнітометра.
+tracker-detail-offset_error = Не вдалося зберегти зсув кістки.
+tracker-detail-forget_error = Не вдалося забути Wi-Fi-трекер.
+tracker-detail-mag_unsupported = Цей трекер не має магнітометра.
+dongle-detail-rename_error = Не вдалося перейменувати донгл.
+calibration-mounting-calibrate_error = Не вдалося відкалібрувати кріплення.
+calibration-mounting-full_reset_error = Не вдалося виконати повне скидання.
+calibration-mounting-countdown = Зворотний відлік кріплення
+calibration-mounting-stand_upright_hint = Станьте рівно та дивіться прямо вперед перед натисканням.
+calibration-proportions-autobone = AutoBone
+settings-reset_default = Скинути до стандартних
+preview-enable_render = Увімкнути рендеринг
+preview-hidden_click_to_enable = Натисніть, щоб знову ввімкнути 3D-перегляд
+tracker-rotation-raw = Необроблене обертання
+tracker-settings-model_preview-hide = Приховати
+tracker-settings-model_preview-show = Показати 3D-перегляд
+widget-skeleton_visualizer-pause = Пауза
+widget-skeleton_visualizer-resume = Продовжити
+onboarding-assign_trackers-undo = Скасувати
+onboarding-assign_trackers-reset_confirm_count =
+    { $count ->
+    [one] Призначення { $count } трекера буде знято.
+    [few] Призначення всіх { $count } трекерів буде знято.
+    [many] Призначення всіх { $count } трекерів буде знято.
+    *[other] Призначення всіх { $count } трекерів буде знято.
+    } Ви зможете одразу скасувати цю дію.
+onboarding-assign_trackers-reset_undone = Попередні призначення відновлено.
+
+# Official Config Import & Serial Console Controls
+official-import-title = Імпорт зі SlimeVR
+official-import-description = Перенесіть пропорції тіла, призначення трекерів, орієнтацію кріплення, пози Stay Aligned та виходи OSC/VMC з класичного SlimeVR (vrconfig.yml) або SlimeVR v22.
+official-import-rescan = Пересканувати
+official-import-choose_file = Вибрати файл…
+official-import-mode-new_profile = Імпортувати в новий профіль
+official-import-mode-new_profile_desc = Створити окремий імпортований профіль і переключитися на нього, не перезаписуючи активний профіль.
+official-import-profile_name = Назва нового профілю
+official-import-profile_name_placeholder = імпортований
+official-import-detected_heading = Виявлені інсталяції SlimeVR
+official-import-detected_scanning = Сканування стандартних тек конфігурації SlimeVR…
+official-import-detected_empty = У стандартних розташуваннях не виявлено тек конфігурації SlimeVR. Виберіть файл vrconfig.yml або JSON від v22 чи введіть шлях до теки нижче.
+official-import-badge-classic = Класичний vrconfig.yml (v{ $version })
+official-import-badge-v22 = SlimeVR v22
+official-import-action = Імпортувати
+official-import-path_placeholder = Шлях до vrconfig.yml або теки конфігурації SlimeVR v22…
+official-import-import_path = Шлях імпорту
+official-import-summary-height = Зріст { $heightCm } см ({ $bones ->
+    [one] { $bones } налаштована кістка
+    [few] { $bones } налаштовані кістки
+    [many] { $bones } налаштованих кісток
+    *[other] { $bones } налаштованих кісток
+    })
+official-import-summary-bones_only =
+    { $bones ->
+    [one] { $bones } налаштована кістка
+    [few] { $bones } налаштовані кістки
+    [many] { $bones } налаштованих кісток
+    *[other] { $bones } налаштованих кісток
+    }
+official-import-summary-trackers = Призначено трекерів: { $assigned }/{ $total }
+official-import-result-title = Імпортовано до профілю налаштувань «{ $settingsProfile }» і профілю користувача «{ $userProfile }»
+official-import-serial-autoscroll = Автопрокрутка
+official-import-serial-copy = Копіювати
+official-import-serial-copied = Скопійовано
+official-import-serial-set_wifi = Налаштувати Wi-Fi…
+official-import-serial-wifi_title = Налаштування Wi-Fi трекера
+official-import-serial-wifi_desc = Надіслати облікові дані мережі Wi-Fi через послідовний порт USB на під’єднаний трекер ESP.
+official-import-serial-wifi_ssid = Назва мережі (SSID)
+official-import-serial-wifi_password = Пароль
+
+# First-close tray choice & desktop preferences
+tray_first_close-title = Закрити { -app-name }?
+tray_first_close-description = Виберіть, що має відбуватися при закритті вікна { -app-name }. Пізніше це можна змінити в розділі Налаштування → Поведінка → Поведінка при закритті.
+tray_first_close-minimize = Згорнути в трей
+tray_first_close-quit = Вийти з { -app-name }
+settings-interface-behavior-close_behavior = Поведінка при закритті
+settings-interface-behavior-close_behavior-description = Виберіть дію при натисканні кнопки закриття головного вікна.
+settings-interface-behavior-close_behavior-ask = Питати щоразу
+settings-interface-behavior-close_behavior-minimize = Згорнути в трей
+settings-interface-behavior-close_behavior-quit = Вийти одразу
+settings-sidebar-about = Про програму
+settings-about-description = Відомості про проєкт і збірку, відмова від відповідальності та ліцензії.
+settings-about-project = Проєкт
+settings-about-build_time = Час збірки
+settings-about-git_sha = Коміт збірки (SHA)
+settings-about-disclaimer-title = Відмова від відповідальності
+settings-about-disclaimer-body = { -app-name } є зміненою версією SlimeVR Server, переписаною заново та випущеною під іншою назвою. Це стороння версія, яка не пов’язана зі SlimeVR, не схвалена й не підтримується ним. SlimeVR не несе відповідальності за проблеми з цією версією; повідомляйте про них розробникам цього проєкту. Усі пов’язані назви та торговельні марки належать їхнім власникам.
+settings-interface-behavior-gamepad_navigation = Навігація геймпадом
+settings-interface-behavior-gamepad_navigation-description = Дозволити під’єднаним геймпадам керувати навігацією в інтерфейсі { -app-name }.
+settings-sidebar-maintenance = Обслуговування
+settings-maintenance-description = Перегляд і керування драйверами SteamVR OpenVR, постачальником прив’язок SteamVR і зовнішніми інструментами обслуговування системи.
+settings-maintenance-driver-title = Драйвер SteamVR OpenVR
+settings-maintenance-driver-description = Керуйте вбудованим драйвером { -bundled-driver-name } і перемикайтеся між { -bundled-driver-name } та драйвером SlimeVR без прав адміністратора.
+settings-maintenance-steamvr-runtime = Середовище SteamVR
+settings-maintenance-driver-rust = Вбудований драйвер ({ -bundled-driver-name })
+settings-maintenance-driver-official = Драйвер SlimeVR
+settings-maintenance-driver-conflict = Увімкнено одночасно { -bundled-driver-name } та драйвер SlimeVR. Перемкніться на один із них, щоб уникнути дублювання віртуальних трекерів.
+settings-maintenance-driver-actions = Дії з драйвером
+settings-maintenance-driver-actions-description = Зміни набудуть чинності після перезапуску SteamVR, якщо він зараз працює.
+settings-maintenance-driver-register = Зареєструвати та ввімкнути
+settings-maintenance-driver-unregister = Скасувати реєстрацію
+settings-maintenance-driver-switch_rust = Використовувати { -bundled-driver-name }
+settings-maintenance-driver-switch_official = Перемкнутися на драйвер SlimeVR
+settings-maintenance-state-running = Працює
+settings-maintenance-state-not_running = Не працює
+settings-maintenance-state-enabled = Увімкнено
+settings-maintenance-state-disabled = Вимкнено
+settings-maintenance-state-blocked = Заблоковано
+settings-maintenance-state-not_installed = Не встановлено
+settings-maintenance-bindings-title = Постачальник прив’язок SteamVR
+settings-maintenance-bindings-description = Керує допоміжним процесом { -bindings-provider-name }, який надає дії введення SteamVR Input.
+settings-maintenance-bindings-status = Стан процесу
+settings-maintenance-bindings-autostart = Автозапуск разом зі SteamVR
+settings-maintenance-bindings-autostart-description = Автоматично запускати { -bindings-provider-name }, коли працює SteamVR.
+settings-maintenance-bindings-actions = Керування життєвим циклом
+settings-maintenance-bindings-actions-description = Запускайте, зупиняйте, перезапускайте або вимикайте допоміжний процес постачальника прив’язок.
+settings-maintenance-bindings-start = Запустити
+settings-maintenance-bindings-stop = Зупинити
+settings-maintenance-bindings-restart = Перезапустити
+settings-maintenance-bindings-disable = Вимкнути
+settings-maintenance-bindings-state-running = Працює
+settings-maintenance-bindings-state-waiting_for_steamvr = Очікування SteamVR
+settings-maintenance-bindings-state-stopped = Зупинено
+settings-maintenance-bindings-state-disabled = Вимкнено
+settings-maintenance-bindings-state-binary_missing = Виконуваний файл відсутній
+settings-maintenance-bindings-state-failed = Збій
+settings-maintenance-tools-title = Інструменти обслуговування системи
+settings-maintenance-tools-description = Винятки брандмауера Windows та драйвери ESP USB-to-Serial потребують прав адміністратора і запускаються в окремому видимому вікні консолі, щоб уникнути прихованого підвищення прав і хибних спрацьовувань антивірусів.
+settings-maintenance-tools-external = Зовнішні інструменти
+settings-maintenance-tools-external-description = Запустіть вбудовану інтерактивну консоль інструментів або відкрийте теку програми.
+settings-maintenance-tools-open_script = Відкрити консоль інструментів
+settings-maintenance-tools-open_app_dir = Відкрити теку програми
+settings-shortcuts-registration_failed = Системі не вдалося зареєструвати одну або кілька глобальних комбінацій клавіш.
+settings-interface-behavior-start_with_steamvr = Запускати зі SteamVR
+settings-interface-behavior-start_with_steamvr-description = Зареєструвати { -app-name } як оверлей автозапуску SteamVR, щоб він запускався автоматично разом зі SteamVR.
+settings-interface-behavior-close_with_steamvr = Закривати зі SteamVR
+settings-interface-behavior-close_with_steamvr-description = Автоматично завершувати роботу { -app-name } після закриття SteamVR протягом сеансу.

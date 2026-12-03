@@ -4,48 +4,66 @@
 # And also comment the string if it's something not easy to translate, so you help
 # translators on what it means
 
-
 ## Websocket (server) status
-
 websocket-connecting = Ansluter till server
 websocket-connection_lost = Anslutning förlorad till server. Försöker återansluta
 websocket-connection_lost-desc = Det verkar som att { -app-name } servern kraschade. Kolla loggen och starta om programmet.
 websocket-timedout = Kunde ej koppla till servern.
 websocket-timedout-desc = Det verkar som att { -app-name } servern kraschade eller löpte ur tidsgränsen. Kolla loggen och starta om programmet.
+websocket-report-question = Hjälp oss att åtgärda detta genom att skicka en felrapport.
+websocket-report-send = Skicka rapport
+websocket-report-sent = Rapport skickad. Tack!
 websocket-error-close = Stäng { -app-name }
+websocket-error-logs = Öppna loggmappen
 
 ## Update notification
-
 version_update-title = Ny version tillgänglig: { $version }
 version_update-description = Att trycka på "{ version_update-update }" kommer ladda ner { -app-name } installatorn för dig
 version_update-update = Updatera
 version_update-close = Stäng
 
 ## Tips
-
 tips-find_tracker = Osäker vilken spårare är vilken? Dela en spårare och den kommer markera motsvarande spårare.
 tips-do_not_move_heels = Se till att dina hälar inte rör sig under inspelningen!
 tips-file_select = Dra och släpp filer som du vill använda, eller <u>bläddra</u>.
 tips-failed_webgl = Misslyckades att initiera WebGL.
 
 ## Units
-
+unit-meter = Meter
+unit-foot = Fot
+unit-inch = Tum
+unit-cm = cm
 
 ## Dropdown
-
+dropdown_select-all = Markera alla
+dropdown_unselect-all = Avmarkera alla
 
 ## Text input
-
+# Accessible name for the eye button that reveals/hides a typed password
+input-password-show = Visa lösenord
+input-password-hide = Dölj lösenord
 
 ## File input
-
+# Accessible name and tooltip for the icon-only button that clears a picked path
+file_input-clear = Rensa fil
+file_input-clear_folder = Rensa mapp
 
 ## Window controls
-
+# Accessible names for the icon-only buttons in the title bar
+titlebar-docs = Öppna dokumentation
+titlebar-search = Sök
+titlebar-settings = Öppna inställningar
+titlebar-update = Ladda ned uppdatering
+titlebar-minimize = Minimera
+titlebar-maximize = Maximera
 titlebar-close = Stäng
+titlebar-profiles = Profiler
+titlebar-profiles-tooltip = Byt inställnings- och användarprofiler
+titlebar-profiles-settings = Inställningar
+titlebar-profiles-user = Användare
+titlebar-profiles-manage = Hantera profiler
 
 ## Body parts
-
 body_part-NONE = Ej tilldelad
 body_part-HEAD = Huvud
 body_part-NECK = Nacke
@@ -57,6 +75,9 @@ body_part-RIGHT_UPPER_LEG = Höger lår
 body_part-RIGHT_LOWER_LEG = Höger vrist
 body_part-RIGHT_FOOT = Höger fot
 body_part-UPPER_CHEST = Över bröst
+body_part-LOWER_CHEST = Nedre bröst
+body_part-UPPER_WAIST = Övre midja
+body_part-LOWER_WAIST = Nedre midja
 body_part-HIP = Höft
 body_part-LEFT_SHOULDER = Vänster axel
 body_part-LEFT_UPPER_ARM = Vänster överarm
@@ -95,68 +116,133 @@ body_part-RIGHT_RING_DISTAL = Höger ringfinger distal falang
 body_part-RIGHT_LITTLE_PROXIMAL = Höger ringfinger proximal falang
 body_part-RIGHT_LITTLE_INTERMEDIATE = Höger lillfinger mellanfalang
 body_part-RIGHT_LITTLE_DISTAL = Höger lillfinger distal falang
+body_part-LEFT_BIG_TOE = Vänster stortå
+body_part-LEFT_INDEX_TOE = Vänster pektå
+body_part-LEFT_MIDDLE_TOE = Vänster mellantå
+body_part-LEFT_RING_TOE = Vänster ringtå
+body_part-LEFT_LITTLE_TOE = Vänster lilltå
+body_part-RIGHT_TOES = Höger tår
+body_part-RIGHT_BIG_TOE = Höger stortå
+body_part-RIGHT_INDEX_TOE = Höger pektå
+body_part-RIGHT_MIDDLE_TOE = Höger mellantå
+body_part-RIGHT_RING_TOE = Höger ringtå
+body_part-RIGHT_LITTLE_TOE = Höger lilltå
 
 ## Proportions
-
 skeleton_bone-NONE = Ingen
 skeleton_bone-NECK = Halsens längd
-skeleton_bone-NECK-desc =
-    Detta är distansen från mittpunkten av ditt huvud till din nackes bas.
+skeleton_bone-NECK-desc = Detta är distansen från mittpunkten av ditt huvud till din nackes bas.
     För att justera det, skaka ditt huvud upp och ner, som om att du säger ja eller luta ditt
     huvud höger eller vänster och modifiera det tills någon rörelse i andra rörelsesensorer är obetydlig.
-skeleton_bone-torso_group-desc =
-    Detta är distansen från din nackes bas till dina höfter.
+skeleton_bone-torso_group = Bållängd
+skeleton_bone-torso_group-desc = Detta är distansen från din nackes bas till dina höfter.
     För att justera det, modifiera det stående rakt upp tills dina virtuella höfter
     matchar dina riktiga.
 skeleton_bone-UPPER_CHEST = Övre bröstkorgens längd
+skeleton_bone-UPPER_CHEST-desc = Detta är avståndet från basen av nacken till mitten av bröstkorgen.
+    För att justera det, ställ först in "{ skeleton_bone-torso_group }" ordentligt och ändra det sedan i olika ställningar
+    (sittande, framåtböjd, liggande osv.) tills din virtuella ryggrad stämmer överens med din verkliga.
+skeleton_bone-LOWER_CHEST = Nedre bröstlängd
+skeleton_bone-LOWER_CHEST-desc = Detta är avståndet från mitten av bröstkorgen till mitten av ryggraden.
+    För att justera det, ställ först in "{ skeleton_bone-torso_group }" ordentligt och ändra det sedan i olika ställningar
+    (sittande, framåtböjd, liggande osv.) tills din virtuella ryggrad stämmer överens med din verkliga.
+skeleton_bone-UPPER_WAIST = Övre midjelängd
+skeleton_bone-UPPER_WAIST-desc = Detta är avståndet från mitten av ryggraden till strax ovanför naveln.
+    För att justera det, ställ först in "{ skeleton_bone-torso_group }" ordentligt och ändra det sedan i olika ställningar
+    (sittande, framåtböjd, liggande osv.) tills din virtuella ryggrad stämmer överens med din verkliga.
+skeleton_bone-LOWER_WAIST = Nedre midjelängd
+skeleton_bone-LOWER_WAIST-desc = Detta är avståndet från strax ovanför naveln till strax nedanför den.
+    För att justera det, ställ först in "{ skeleton_bone-torso_group }" ordentligt och ändra det sedan i olika ställningar
+    (sittande, framåtböjd, liggande osv.) tills din virtuella ryggrad stämmer överens med din verkliga.
 skeleton_bone-HIP = Höftlängd
+skeleton_bone-HIP-desc = Detta är avståndet från strax nedanför naveln till höfterna.
+    För att justera det, ställ först in "{ skeleton_bone-torso_group }" ordentligt och ändra det sedan i olika ställningar
+    (sittande, framåtböjd, liggande osv.) tills din virtuella ryggrad stämmer överens med din verkliga.
 skeleton_bone-HIPS_WIDTH = Höftbredd
-skeleton_bone-HIPS_WIDTH-desc =
-    Detta är distansen mellan början på dina ben.
+skeleton_bone-HIPS_WIDTH-desc = Detta är distansen mellan början på dina ben.
     För att justera det, utför en full återställning med dina ben raka och modifiera den
     tills dina virtuella ben matchar med dina riktiga horisontellt.
+skeleton_bone-leg_group = Benlängd
+skeleton_bone-leg_group-desc = Detta är avståndet från höfterna till fötterna.
+    För att justera det, ställ först in "{ skeleton_bone-torso_group }" ordentligt och ändra det sedan
+    tills dina virtuella fötter är på samma nivå som dina verkliga.
 skeleton_bone-UPPER_LEG = Längd på övre delen av benet
+skeleton_bone-UPPER_LEG-desc = Detta är avståndet från höfterna till knäna.
+    För att justera det, ställ först in "{ skeleton_bone-leg_group }" ordentligt och ändra det sedan
+    tills dina virtuella knän är på samma nivå som dina verkliga.
 skeleton_bone-LOWER_LEG = Längd på underben
+skeleton_bone-LOWER_LEG-desc = Detta är avståndet från knäna till fotlederna.
+    För att justera det, ställ först in "{ skeleton_bone-leg_group }" ordentligt och ändra det sedan
+    tills dina virtuella knän är på samma nivå som dina verkliga.
 skeleton_bone-FOOT_LENGTH = Fot Längd
-skeleton_bone-FOOT_LENGTH-desc =
-    Detta är distansen från dina höftleder till dina tår.
+skeleton_bone-FOOT_LENGTH-desc = Detta är distansen från dina höftleder till dina tår.
     För att justera det, gå på tå och modifiera det tills dina virtuella fötter stannar på plats.
 skeleton_bone-FOOT_SHIFT = Fotförskjutning
+skeleton_bone-FOOT_SHIFT-desc = Detta värde är det horisontella avståndet från knäet till fotleden.
+    Det flyttar fötternas ankarpunkt för att anpassas till olika skelettstrukturer.
+    För att justera det, vinkla en fot nedåt efter kalibrering i spelet. Om benet åker nedåt när du gör det,
+    öka värdet; om benet åker uppåt, minska det. Kom ihåg att kalibrera om efter att du ändrat det.
 skeleton_bone-SHOULDERS_DISTANCE = Avstånd mellan axlar
+skeleton_bone-SHOULDERS_DISTANCE-desc = Detta är det vertikala avståndet från basen av nacken till axlarna.
+    För att justera det, sätt "{ skeleton_bone-UPPER_ARM }" till 0 och ändra värdet tills dina virtuella armbågsspårare
+    ligger vertikalt i linje med dina verkliga axlar.
 skeleton_bone-SHOULDERS_WIDTH = Axlarnas bredd
+skeleton_bone-SHOULDERS_WIDTH-desc = Detta är det horisontella avståndet mellan dina axlar.
+    För att justera det, sätt "{ skeleton_bone-UPPER_ARM }" till 0 och ändra värdet tills dina virtuella armbågsspårare
+    ligger horisontellt i linje med dina verkliga axlar.
+skeleton_bone-arm_group = Armlängd
+skeleton_bone-arm_group-desc = Detta är avståndet från axlarna till handlederna.
+    För att justera det, ställ först in "{ skeleton_bone-SHOULDERS_DISTANCE }" ordentligt, sätt "{ skeleton_bone-HAND }"
+    till 0 och ändra det sedan tills dina handspårare ligger i linje med dina handleder.
 skeleton_bone-UPPER_ARM = Längd på överarm
+skeleton_bone-UPPER_ARM-desc = Detta är avståndet från axlarna till armbågarna.
+    För att justera det, ställ först in "{ skeleton_bone-arm_group }" ordentligt och ändra det sedan tills
+    dina armbågsspårare ligger i linje med dina verkliga armbågar.
 skeleton_bone-LOWER_ARM = Längd på underarm
+skeleton_bone-LOWER_ARM-desc = Detta är avståndet från armbågarna till handlederna.
+    För att justera det, ställ först in "{ skeleton_bone-arm_group }" ordentligt och ändra det sedan tills
+    dina armbågsspårare ligger i linje med dina verkliga armbågar.
+skeleton_bone-HAND = Handlängd
+skeleton_bone-HAND-desc = Detta är avståndet från handlederna till knogarna.
+    För att justera det, ställ först in "{ skeleton_bone-arm_group }" ordentligt och ändra det sedan tills dina
+    handspårare ligger vertikalt i linje med dina knogar.
 
 ## Tracker reset buttons
-
 reset-reset_all = Återställ alla proportioner
 reset-reset_all_warning-reset = Återställ proportioner
 reset-reset_all_warning-cancel = Avbryt
 reset-full = Fullständig återställning
 reset-mounting = Återställning av montering
+reset-mounting-feet = Fotkalibrering
+reset-mounting-toes = Tåkalibrering
+reset-mounting-fingers = Fingerkalibrering
 reset-yaw = Återställning av gir
+reset-error-mounting-need_full_reset = En fullständig återställning krävs före monteringskalibrering
+reset-error-yaw-need_full_reset = En fullständig återställning krävs före yaw-återställning
+reset-error-need_positional_head = Stegmontering kräver ett VR-headset eller en positionsspårare
+reset-error-no_trackers = Ingen spårare tillgänglig
+reset-error-no_feet_tracker = Ingen fotspårare tilldelad / tillgänglig
 
 ## Navigation bar
-
 navbar-home = Hem
 navbar-body_proportions = Kroppsproportioner
 navbar-trackers_assign = Tracker Uppgift
 navbar-mounting = Kalibrering av montering
 navbar-onboarding = Inställningsguide
 navbar-settings = Inställningar
+navbar-connect_trackers = Anslut spårare
 
 ## Biovision hierarchy recording
-
 bvh-start_recording = Spela in BVH-rekord
+bvh-stop_recording = Spara BVH-inspelning
 bvh-recording = Inspelning...
+bvh-save_title = Spara BVH-inspelning
 
 ## Tracking pause
-
 tracking-unpaused = Pausa spårning
 tracking-paused = Avbryt spårning
 
 ## Widget: Developer settings
-
 widget-developer_mode = Utvecklarläge
 widget-developer_mode-high_contrast = Hög kontrast
 widget-developer_mode-precise_rotation = Exakt rotation
@@ -164,16 +250,16 @@ widget-developer_mode-fast_data_feed = Snabb dataflöde
 widget-developer_mode-raw_slime_rotation = Rå rotation
 
 ## Widget: IMU Visualizer
-
 widget-imu_visualizer = Rotation
 widget-imu_visualizer-preview = Förhandsvisa
 widget-imu_visualizer-hide = Göm
 widget-imu_visualizer-rotation_raw = Rå rotation
 widget-imu_visualizer-rotation_preview = Förhandsgranska rotation
+widget-imu_visualizer-acceleration = Acceleration
+widget-imu_visualizer-position = Position
 widget-imu_visualizer-stay_aligned = Behåll inriktning
 
 ## Tracker status
-
 tracker-status-none = Ingen status
 tracker-status-busy = Upptagen
 tracker-status-error = Fel
@@ -181,18 +267,22 @@ tracker-status-disconnected = Frånkopplad
 tracker-status-occluded = Ocklusivt
 tracker-status-ok = Okej
 tracker-status-timed_out = Tid ute
+tracker-status-sleeping = Viloläge
 
 ## Tracker status columns
-
 tracker-table-column-name = Namn
 tracker-table-column-type = Typ
 tracker-table-column-battery = Batteri
+tracker-table-column-ping = Ping
+tracker-table-column-tps = TPS
 tracker-table-column-temperature = Temperatur i Celsius:
+tracker-table-column-linear-acceleration = Accel. X/Y/Z
+tracker-table-column-rotation = Rotation X/Y/Z
+tracker-table-column-position = Position X/Y/Z
 tracker-table-column-stay_aligned = Behåll inriktning
 tracker-table-column-url = WEBBADRESS
 
 ## Tracker rotation
-
 tracker-rotation-front = Fram
 tracker-rotation-front_left = Fram-vänster
 tracker-rotation-front_right = Fram-höger
@@ -202,26 +292,30 @@ tracker-rotation-back = Bak
 tracker-rotation-back_left = Bak-väster
 tracker-rotation-back_right = Bak-höger
 tracker-rotation-custom = Egenanpassad
+tracker-rotation-mounting_reset = (använder orientering från monteringsåterställning)
 
 ## Tracker information
-
 tracker-infos-manufacturer = Tillverkare
 tracker-infos-display_name = Visa namn
 tracker-infos-custom_name = Anpassat namn
 tracker-infos-url = URL för spårare
 tracker-infos-hardware_identifier = Hårdvaru-ID
+tracker-infos-mac_address = MAC-adress
 tracker-infos-imu = IMU-sensor
 tracker-infos-board_type = Huvudkrets
 tracker-infos-network_version = Protokollsversion
+tracker-infos-magnetometer = Magnetometer
 tracker-infos-magnetometer-status-v1 =
     { $status ->
-        [DISABLED] Avaktiverad
-        [ENABLED] Aktiverad
-       *[NOT_SUPPORTED] Ej stödd
+    [DISABLED] Avaktiverad
+    [ENABLED] Aktiverad
+    *[NOT_SUPPORTED] Ej stödd
     }
+tracker-infos-packet_loss = Paketförlust
+tracker-infos-packets_lost = Förlorade paket
+tracker-infos-packets_received = Mottagna paket
 
 ## Tracker settings
-
 tracker-settings-back = Gå tillbaka till trackerslistan
 tracker-settings-title = Inställningar för spårare
 tracker-settings-assignment_section = Uppdrag
@@ -231,39 +325,89 @@ tracker-settings-mounting_section = Monteringsriktning
 tracker-settings-mounting_section-description = Var är spårningsenheten monterad?
 tracker-settings-mounting_section-edit = Redigera montering
 tracker-settings-use_mag = Aktivera magnetometer på denna sensorn.
+
+# Multiline!
+tracker-settings-use_mag-description = Ska denna spårare använda sin magnetometer för att minska drift när användning av magnetometer är tillåten? <b>Stäng inte av spåraren medan du ändrar detta!</b>
+
+    Du måste tillåta användning av magnetometer först, <magSetting>klicka här för att gå till inställningen</magSetting>.
 tracker-settings-use_mag-label = Tillåt magnetometer
+
+# The .<name> means it's an attribute and it's related to the top key.
+# In this case that is the settings for the assignment section.
+tracker-settings-bone_offset_section = Benförskjutning
+tracker-settings-bone_offset_section-description = Benets förskjutning från denna spårare, i meter.
+tracker-settings-bone_offset_section-x = X
+tracker-settings-bone_offset_section-y = Y
+tracker-settings-bone_offset_section-z = Z
 tracker-settings-name_section = Sensorns namn
 tracker-settings-name_section-description = Ge den ett gulligt smeknamn :)
 tracker-settings-name_section-placeholder = Bokstensmannens vänstra ben
 tracker-settings-name_section-label = Sensorns namn
+tracker-settings-name_section-save_error = Kunde inte spara spårarens namn.
 tracker-settings-forget = Glöm spårning
+tracker-settings-forget-description = Kopplar från spåraren och tar bort den från { -app-name }, tillsammans med dess sparade inställningar (kroppsdel, montering, namn). Om den fortfarande är påslagen visas den under nya spårare på startsidan så att du kan lägga till den igen.
 tracker-settings-forget-label = Glöm spårning
+tracker-settings-forget-modal-title = Glöm denna spårare?
+tracker-settings-forget-modal-cancel = Avbryt
+tracker-settings-forget-modal-confirm = Glöm spårare
+tracker-settings-imu_graphs-title = Realtidsdata för spårare
+tracker-settings-imu_graphs-raw_accel = Rå acceleration
+tracker-settings-imu_graphs-linear_accel = Linjär acceleration
+tracker-settings-imu_graphs-raw_rotation = Rå rotation
+tracker-settings-imu_graphs-rotation = Rotation
+tracker-settings-imu_graphs-live-pause = Pausa realtidsflöde
+tracker-settings-imu_graphs-live-resume = Återuppta realtidsflöde
+tracker-settings-update-unavailable-v2 = Inga versioner hittades
+tracker-settings-update-incompatible = Kan inte uppdatera. Inkompatibelt kretskort eller inkompatibel firmware-version
 tracker-settings-update-low-battery = Kan ej uppdatera. Batteriet är under 50%
 tracker-settings-update-up_to_date = Uppdaterad
+tracker-settings-update-blocked = Uppdatering är inte tillgänglig; ingen annan version finns.
 tracker-settings-update = Uppdatera nu
 tracker-settings-update-title = Mjukvaroversion
+tracker-settings-current-version = Nuvarande
+tracker-settings-latest-version = Senaste
+tracker-settings-build-date = Byggdatum
 
 ## Dongle settings
-
+dongle-infos-model = Modell
 dongle-infos-hardware_revision = Revision av hårdvara
+dongle-status-connected = Ansluten
 dongle-status-disconnected = Frånkopplad
 dongle-settings-back = Gå tillbaka till trackerslistan
+dongle-settings-title = Dongelinställningar
+dongle-settings-name_section = Dongelnamn
+dongle-settings-name_section-description = Ge den ett gulligt smeknamn :3
+dongle-settings-name_section-placeholder = Futuras usb-pryl
 dongle-settings-update = Uppdatera nu
 dongle-settings-update-title = Mjukvaroversion
+dongle-settings-paired_trackers = Parkopplade spårare
+dongle-settings-paired_trackers-empty = Inga spårare har parkopplats med denna dongel än.
+dongle-settings-pair = Parkoppla spårare
+dongle-settings-forget_tracker = Glöm
+dongle-settings-forget_tracker_aria = Glöm { $name }
+dongle-settings-telemetry-title = Realtidstelemetri
+dongle-settings-telemetry-select_trackers = Välj spårare
+dongle-settings-telemetry-select_trackers-summary = { $count } av { $total } spårare
+dongle-settings-telemetry-show_min_max = Min/Max
+dongle-settings-telemetry-chart_rssi = Signalstyrka (RSSI) · dBm
+dongle-settings-telemetry-chart_loss = Paketförlust · %
+dongle-settings-telemetry-chart_gaps = Bortfallsluckor · TPS-relativa paketluckor
+dongle-settings-telemetry-footnote = Bortfallsluckor markerar områden där paketuppdateringar fördröjdes i förhållande till spårarens TPS-frekvens. Mörkare och bredare markeringar indikerar längre avbrott.
+
+# Accessible name and tooltip for the icon-only button that pauses/resumes the live telemetry feed
+dongle-settings-telemetry-live-pause = Pausa realtidsflöde
+dongle-settings-telemetry-live-resume = Återuppta realtidsflöde
 
 ## Tracker part card info
-
 tracker-part_card-unassigned = Ej tilldelad
 
 ## Body assignment menu
-
 body_assignment_menu = Var vill du att den här trackern ska vara?
 body_assignment_menu-description = Välj en plats där du vill att denna tracker ska tilldelas. Alternativt kan du välja att hantera alla trackers på en gång istället för en och en.
 body_assignment_menu-manage_trackers = Hantera alla spårare
 body_assignment_menu-unassign_tracker = Ta bort tilldelning av spårare
 
 ## Tracker assignment menu
-
 # A -translation_key (with a dash in the front) means that it's a label.
 # It can only be used in the translation file, it's nice for reusing names and that kind of stuff.
 #
@@ -271,65 +415,287 @@ body_assignment_menu-unassign_tracker = Ta bort tilldelning av spårare
 # maybe your language does.
 # This line cares about multilines.
 # <b>text</b> means that the text should be bold.
-tracker_selection_menu-neck_warning =
-    <b>Varning:</b> En halsboja kan vara livsfarlig om den sitter för hårt,
+tracker_selection_menu-neck_warning = <b>Varning:</b> En halsboja kan vara livsfarlig om den sitter för hårt,
     då kan remmen skära av blodcirkulationen till huvudet!
 tracker_selection_menu-neck_warning-done = Jag förstår riskerna
 tracker_selection_menu-neck_warning-cancel = Avbryt
 
 ## Mounting menu
-
 mounting_selection_menu = Var vill du att den här trackern ska vara?
 mounting_selection_menu-close = Stäng
 
 ## Sidebar settings
-
+settings-advanced_section = Avancerade inställningar
+settings-sidebar-profiles = Profiler
+settings-profiles-settings = Inställningsprofiler
+settings-profiles-settings-description = Din konfiguration: spårare, utdata, återställningar, snabbtangenter och alla andra inställningar. Byte tillämpas direkt.
+settings-profiles-user = Användarprofiler
+settings-profiles-user-description = Personen som bär spårarna: längd och kroppsproportioner.
+settings-profiles-new_settings = Ny profil
+settings-profiles-new_user = Ny profil
+settings-profiles-default_name = Profil { $n }
+settings-profiles-start_from = Utgå från
+settings-profiles-start_from-defaults = Standardvärden
+settings-profiles-start_from-copy = Kopia av { $name }
+settings-profiles-name = Profilnamn
+settings-profiles-create = Skapa
+settings-profiles-save = Spara
+settings-profiles-cancel = Avbryt
+settings-profiles-rename = Byt namn
+settings-profiles-duplicate = Duplicera
+settings-profiles-delete = Ta bort
+settings-profiles-delete-active = Välj en annan profil för att ta bort denna
+settings-profiles-delete_action = Ta bort
+settings-profiles-delete_confirm = Ta bort "{ $name }"? Detta kan inte ångras.
+settings-profiles-copy_name = { $name } kopia
+settings-profiles-error-invalid_kind = Profiltypen saknas.
+settings-profiles-error-invalid_name = Namn får endast innehålla bokstäver, siffror, mellanslag, - och _, upp till 64 tecken.
+settings-profiles-error-already_exists = Det finns redan en profil med detta namn.
+settings-profiles-error-not_found = Denna profil finns inte längre.
+settings-profiles-error-is_active = Den valda profilen kan inte tas bort. Välj en annan profil först.
+settings-profiles-error-failed = Servern kunde inte spara profilfilerna.
+settings-sidebar-search = Sök bland inställningar och sidor
+settings-sidebar-search-empty = Inget matchar din sökning
+settings-sidebar-search-hint = Skriv för att söka bland alla inställningar och sidor
+settings-sidebar-search-navigate = Navigera
+settings-sidebar-search-open = Öppna
+settings-sidebar-search-close = Stäng
+settings-search-section-page = Sida
+settings-search-manual_proportions = Manuella proportioner
 settings-sidebar-general = Allmänt
+settings-sidebar-outputs = Utdata
+settings-sidebar-routing = Benroutning
+settings-sidebar-driver = SteamVR / Monado
+settings-sidebar-resets = Återställningar
 settings-sidebar-stay_aligned = Behåll inriktning
+settings-sidebar-tracking = Spårning
 settings-sidebar-trackers = Spårare
 settings-sidebar-interface = Gränssnitt
+settings-sidebar-vrchat_osc = VRChat OSC
+settings-sidebar-osc_vmc = VMC
 settings-sidebar-utils = Verktyg
 settings-sidebar-serial = Seriell konsol
+settings-sidebar-logs = Loggar
 settings-sidebar-appearance = Utseende
+settings-sidebar-home = Startsida
+settings-sidebar-checklist = Checklista för spårning
 settings-sidebar-behavior = Beteende
 settings-sidebar-firmware-tool = DIY Mjukvaroverktyg
 settings-sidebar-vrc_warnings = VRChat Config varningar
 settings-sidebar-advanced = Avancerat
 
 ## Bone routing settings
-
+settings-routing = Benroutning
+settings-routing-description = Välj vad varje utdata ska skicka.
+    SteamVR/Monado, VRChat OSC och VMC kan få varsin uppsättning kroppsdelar.
+settings-routing-mode = Dirigeringsläge
+settings-routing-automatic-label = Automatisk dirigering
+settings-routing-automatic-description = Skickar varje ben till den bästa utgången så att inget skickas två gånger. Stäng av detta för att själv välja utgångar för varje ben.
+settings-routing-bone = Ben
+settings-routing-cell-required = Obligatoriskt för den här utgången
+settings-routing-cell-unavailable = Utgången är inte tillgänglig på den här plattformen
+settings-routing-cell-duplicate = Benet dirigeras till flera utgångar, vilket kan visa duplicerade spårare i program
+settings-routing-duplicate-warning =
+    { $bones } { $boneCount ->
+    [one] dirigeras
+    *[other] dirigeras
+    } till flera utgångar ({ $outputs }), vilket kan visa duplicerade spårare i program.
+settings-routing-outputs = Utgångar
+settings-routing-bones = Ben
+settings-routing-bones-description = Stäng av Automatisk för att själv välja ben för varje utgång.
+settings-routing-legend-sent = Skickas
+settings-routing-legend-not_sent = Stöds, skickas inte
+settings-routing-legend-unsupported = Stöds inte
+settings-routing-legend-editable = Kan växlas
+settings-routing-output-driver = SteamVR / Monado
+settings-routing-output-vrc_osc = VRChat OSC
+settings-routing-output-vmc = VMC
+settings-routing-output-bone-count = { $routed } av { $accepts } ben dirigerade
+settings-routing-output-badge-sending = Skickar
+settings-routing-output-sending-description = Ansluten och tar emot ben.
+settings-routing-output-badge-stopped = Körs inte
+settings-routing-output-stopped-description = SteamVR- eller Monado-drivrutinen är inte ansluten.
+settings-routing-output-badge-idle = Inaktiv
+settings-routing-output-idle-description = Aktiverad, men ingen fjärrslutpunkt har hittats.
 settings-routing-output-badge-off = Av
+settings-routing-output-off-description = Inaktiverad i sina inställningar.
+settings-routing-output-badge-empty = Inget dirigerat
+settings-routing-output-empty-description = Aktiverad, men inga ben har dirigerats dit.
+settings-routing-output-badge-unavailable = Otillgänglig
+settings-routing-output-unavailable-description = Utgången är inte tillgänglig på den här plattformen.
+settings-routing-group-spine = Ryggrad och bål
+settings-routing-group-legs = Ben
+settings-routing-group-arms = Armar
+settings-routing-group-fingers = Fingrar
+settings-routing-row-left_fingers = Vänster fingrar
+settings-routing-row-right_fingers = Höger fingrar
+settings-routing-group-toes = Tår
+settings-routing-row-left_toes = Vänster tår
+settings-routing-row-right_toes = Höger tår
+settings-routing-hands-warning = <b>Varning:</b> Att dirigera dina händer till SteamVR/Monado ersätter indata från dina riktiga handkontroller.
+    Gör bara detta om du vill att spårare i { -app-name } ska spåra dina händer.
+
+    Vill du dirigera händerna dit ändå?
 settings-routing-hands-warning-cancel = Avbryt
+settings-routing-hands-warning-done = Dirigera händer
 
 ## SteamVR / Monado output settings
 
+settings-driver = SteamVR / Monado
+settings-driver-description = Inställningar för SlimeVR-drivrutinen, som används av både SteamVR och Monado.
+settings-driver-output_group = Utgång
+settings-driver-data_group = Data som skickas
 settings-driver-enable = Aktivera
+settings-driver-enable-description = Skicka dina spårare till och ta emot spårare från SteamVR eller Monado via SlimeVR-drivrutinen. Om detta är avstängt kan de inte ansluta till { -app-name } alls.
+settings-driver-status-title = Status
+settings-driver-status-connection = Drivrutinsanslutning
+settings-driver-status-badge-connected = Ansluten
+settings-driver-status-badge-waiting = Väntar
 settings-driver-status-badge-disabled = Av
+settings-driver-status-badge-unavailable = Otillgänglig
+settings-driver-status-connection-connected = En drivrutin är ansluten och tar emot dina spårare.
+settings-driver-status-connection-waiting = Väntar på att SteamVR eller Monado ska ansluta via SlimeVR-drivrutinen.
+settings-driver-status-connection-disabled = Avstängd, så inget kan ansluta.
+settings-driver-status-connection-unavailable = Den här utgången finns inte på den här plattformen.
+settings-driver-bones = Ben som skickas
+settings-driver-bones-description = Vilka ben den här utgången skickar konfigureras i Bendirigering.
+settings-driver-bones-link = Öppna Bendirigering
+settings-driver-velocity = Skicka hastighet
+settings-driver-velocity-description = Skicka linjär hastighet och vinkelhastighet till drivrutinen. Möjliggör positionsförutsägelse för spårare i SteamVR/Monado samt kompatibilitet med program som förväntar sig dessa data.
 
 ## Tracker mechanics
-
+settings-general-mounting_method = Metod för monteringskalibrering
+settings-general-mounting_method-pose_only = Används endast vid monteringskalibrering med pose.
+settings-general-mounting_method-description = Vilken metod för monteringskalibrering som ska användas för att kalibrera dina spårares monteringsriktning.
 settings-general-tracker_mechanics-filtering = Filtrering
-settings-general-tracker_mechanics-filtering-type-none = Ingen filtrering
-settings-general-tracker_mechanics-filtering-type-none-description = Använd rotationer som de är. Kommer inte att göra någon filtrering.
-settings-general-tracker_mechanics-filtering-type-smoothing = Utjämning
-settings-general-tracker_mechanics-filtering-type-smoothing-description = Utjämnar rörelser men ger viss fördröjning.
-settings-general-tracker_mechanics-filtering-type-prediction = Förutsägelse
-settings-general-tracker_mechanics-filtering-amount = Belopp
+settings-general-tracker_mechanics-filtering-smoothing-strength = Utjämningsstyrka
+settings-general-tracker_mechanics-filtering-smoothing-strength-description = Jämnar ut rörelser. Ange 0 för att inaktivera.
+settings-general-tracker_mechanics-filtering-prediction-strength = Förutsägelsestyrka
+settings-general-tracker_mechanics-filtering-prediction-strength-description = Kompenserar för fördröjning. Ange 0 för att inaktivera.
+settings-general-fk_settings-reset_behaviour_group = Återställningsbeteende
 settings-general-tracker_mechanics-yaw-reset-smooth-time = Tid för utjämning av Yaw reset (0s avaktiverar utjämning)
+settings-general-tracker_mechanics-yaw-reset-smooth-time-description = Jämnar ut spårarnas rotationer vid en yaw-återställning. 0 s inaktiverar utjämning.
 settings-general-tracker_mechanics-save_mounting_reset = Spara automatisk montering återställning kalibrering
 settings-general-tracker_mechanics-save_mounting_reset-description = Sparar de automatiska kalibreringarna för återställning av montering för trackers mellan omstarter. Användbart när du bär en dräkt där trackers inte flyttas mellan sessionerna. <b>Rekommenderas inte för normala användare!</b>
+settings-general-tracker_mechanics-magnetometer_group = Magnetometer
+settings-general-tracker_mechanics-connection_group = Anslutning
 settings-general-tracker_mechanics-use_mag_on_all_trackers = Använd magnetometern på alla IMU-sensorer som stödjer det
+settings-general-tracker_mechanics-use_mag_on_all_trackers-description = Använder magnetometern på alla spårare som har kompatibel fast programvara för det, vilket minskar drift i stabila magnetiska miljöer.
+    Kan inaktiveras per spårare i spårarens inställningar. <b>Stäng inte av några spårare medan du växlar detta!</b>
+settings-general-tracker_mechanics-trackers_over_usb = Spårare via USB
+settings-general-tracker_mechanics-trackers_over_usb-description = Aktiverar mottagning av HID-spårardata via USB. Se till att anslutna spårare har <b>anslutning via HID</b> aktiverat!
+settings-general-tracker_mechanics-timeout_delay = Timeout-fördröjning
+settings-general-tracker_mechanics-timeout_delay-description = Hur lång tid det tar innan en spårare markeras som "{ tracker-status-disconnected }" när anslutningen tappas.
+settings-stay_aligned-description = Stay Aligned minskar spårarnas IMU-drift. Spårare som hålls stilla låses på plats utan någon konfiguration. För att även korrigera spårare medan du rör dig, spela in de poser du använder med dem.
+settings-stay_aligned-enabled-label = Aktivera Stay Aligned
+settings-stay_aligned-enabled-label-description = Slå på eller av Stay Aligned för alla dina spårare.
+settings-stay_aligned-status_group = Status
+settings-stay_aligned-status-correction = Korrigering
+settings-stay_aligned-status-position = Aktuell detekterad position
+settings-stay_aligned-position-unknown = Känns inte igen
+settings-stay_aligned-position-standing = Stående
+settings-stay_aligned-position-sitting = Sittande
+settings-stay_aligned-position-flat = På golvet
+settings-stay_aligned-position-kneeling = Knästående
+settings-stay_aligned-trackers-missing = Ingen spårare för: { $parts }.
+settings-stay_aligned-status-badge-disabled = Av
+settings-stay_aligned-status-badge-correcting = Korrigerar
+settings-stay_aligned-status-badge-not_correcting = Korrigerar inte
+settings-stay_aligned-status-text-disabled = Aktivera Stay Aligned för att korrigera dina spårare.
+settings-stay_aligned-status-text-correcting = Spårare i rörelse korrigeras utifrån den pose du befinner dig i.
+settings-stay_aligned-status-text-pose_unusable = Spårare i rörelse korrigeras inte i den här posen.
+settings-stay_aligned-status-pose-name = { $pose }.
+settings-stay_aligned-status-badge-pose-ready = Redo
+settings-stay_aligned-status-badge-pose-not_recorded = Inte inspelad
+settings-stay_aligned-status-badge-pose-disabled = Avstängd
+settings-stay_aligned-status-badge-pose-unknown = Ej igenkänd
+settings-stay_aligned-status-pose-ready = Spårare i rörelse kan korrigeras med den här posen.
+settings-stay_aligned-status-pose-not_recorded = Spela in den här posen så att spårare i rörelse kan korrigeras i den.
+settings-stay_aligned-status-pose-disabled = Den här posen är avstängd, så spårare i rörelse korrigeras inte i den.
+settings-stay_aligned-status-pose-unknown = Din position matchar inte någon pose, så spårare i rörelse korrigeras inte.
+settings-stay_aligned-status-largest_correction = Största korrigering
+settings-stay_aligned-status-largest_correction-part = { $part }, sedan din senaste återställning.
+settings-stay_aligned-status-largest_correction-none = Ingen spårare har korrigerats sedan din senaste återställning.
+settings-stay_aligned-status-largest_correction-off = Inget korrigeras medan Stay Aligned är avstängt.
+settings-stay_aligned-poses_group = Avslappnade poser
+settings-stay_aligned-poses_group-description = Stay Aligned behöver veta hur dina ben vilar i varje pose du spelar i. Spela in de du använder. Endast dina ben och din bål används; dina armar och händer kan vara var som helst.
+settings-stay_aligned-pose-standing = Stående
+settings-stay_aligned-pose-standing-description = Stå avslappnad med benen i sin naturliga ställning.
+settings-stay_aligned-pose-sitting = Sittande på en stol
+settings-stay_aligned-pose-sitting-description = Sitt avslappnad på en stol med fötterna i golvet.
+settings-stay_aligned-pose-flat = Sittande på golvet eller liggande på rygg
+settings-stay_aligned-pose-flat-description = Sitt avslappnad på golvet med benen framför dig.
+settings-stay_aligned-badge-recorded = Inspelad
+settings-stay_aligned-badge-not_recorded = Inte inspelad
+settings-stay_aligned-badge-default = Standard
+settings-stay_aligned-record = Spela in
+settings-stay_aligned-record_again = Spela in igen
+settings-stay_aligned-toggle-record_first = Spela in den här posen först
 settings-stay_aligned-debug-label = Avbuggning
 settings-stay_aligned-debug-description = Var vänlig inkludera dina inställningar när du rapporterar problem om Behåll inriktning.
 settings-stay_aligned-debug-copy-label = Kopiera inställningar till urklipp
+settings-stay_aligned-debug-copy-short = Kopiera
 
 ## Stay Aligned pose recorder
-
+settings-stay_aligned-recorder-close = Avbryt
+settings-stay_aligned-recorder-step-trackers = Spårare
+settings-stay_aligned-recorder-step-full_reset = Fullständig återställning
+settings-stay_aligned-recorder-step-mounting = Monteringskalibrering
+settings-stay_aligned-recorder-step-feet_mounting = Fotkalibrering
+settings-stay_aligned-recorder-step-record = Spela in pose
+settings-stay_aligned-recorder-trackers-intro = Stay Aligned behöver en bröst-, midje- eller höftspårare samt båda låren och båda fotlederna.
+settings-stay_aligned-recorder-trackers-assign = Tilldela spårare
+settings-stay_aligned-recorder-full_reset-intro = Poser mäts utifrån kalibrerade spårare, så dina spårare behöver en fullständig återställning först.
+settings-stay_aligned-recorder-mounting-intro = Dina bens riktning mäts utifrån hur spårarna är monterade, så de måste kalibreras först.
+settings-stay_aligned-recorder-feet_mounting-intro = Dina fötters vinklar mäts utifrån hur fotspårarna är monterade, och dina fötter har en egen kalibrering.
+settings-stay_aligned-recorder-arms = Armar och händer kan vara var som helst.
+settings-stay_aligned-recorder-record-step-0 = 1. Tryck på "Starta" och inta sedan posen.
+settings-stay_aligned-recorder-record-step-1 = 2. Håll dig stilla. Posen sparas så snart alla dina spårare är stilla.
+settings-stay_aligned-recorder-start = Starta
+settings-stay_aligned-recorder-start_over = Börja om
+settings-stay_aligned-recorder-try_again = Försök igen
+settings-stay_aligned-recorder-redo_preparation = Gör om förberedelsen
+settings-stay_aligned-recorder-live-hold = Håll posen och håll dina spårare stilla.
+settings-stay_aligned-recorder-live-wrong_pose = Fel pose.
+settings-stay_aligned-recorder-live-detected = Detekterad: { $position }.
+settings-stay_aligned-recorder-live-not_still = Vissa spårare hölls inte stilla.
+settings-stay_aligned-recorder-live-missing = Vissa spårare saknas.
+settings-stay_aligned-recorder-live-not_calibrated = Dina spårare måste återställas först.
+settings-stay_aligned-recorder-part-upper_body = Överkropp
+settings-stay_aligned-recorder-state-still = Stilla
+settings-stay_aligned-recorder-state-moving = Rör sig
 
 ## Keybinds Page
-
+settings-keybinds-description = Ändra snabbtangenter för olika kortkommandon
+keybind_config-keybind_name = Snabbtangent
+keybind_config-keybind_value = Kombination
+keybind_config-keybind_delay = Fördröjning (sekunder)
+settings-keybinds_full-reset = Fullständig återställning
+settings-keybinds_yaw-reset = Yaw-återställning
+settings-keybinds_mounting-reset = Monteringsåterställning
+settings-keybinds_feet-mounting-reset = Fotmonteringsåterställning
+settings-keybinds_pause-tracking = Pausa spårning
 settings-keybinds_reset-all-button = Återställ allt
+settings-keybinds-system-managed-description = Ditt skrivbord hanterar globala kortkommandon självt, så de måste ändras i systeminställningarna.
+settings-keybinds-open-system-settings-button = Öppna systeminställningar
+settings-keybinds-system-managed-hint = Ställs in i systeminställningar
+settings-keybinds-unsupported-description = Globala snabbtangenter stöds inte på den här plattformen.
+settings-sidebar-keybinds = Snabbtangenter
+settings-keybinds-recorder-modal-title = Tilldela snabbtangent för
+settings-keybinds-recorder-modal-unbind-button = Ta bort bindning
+settings-keybinds-recorder-modal-done-button = Klar
 settings-keybinds-recorder-modal-cancel-button = Avbryt
+settings-keybinds-recorder-modal-key-enter = Enter
+settings-keybinds-recorder-modal-key-backspace = Backsteg
+settings-keybinds-recorder-modal-key-escape = Esc
+settings-keybinds-already-assigned = Används redan av { $name }
+settings-keybinds-click-to-record = Klicka för att spela in kortkommando
+settings-keybinds-change-shortcut = Klicka för att ändra kortkommando
+settings-keybinds-reset-single = Återställ snabbtangent till standard
+settings-reset-single = Återställ den här inställningen till standard
+settings-keybinds-recorder-hint-recording = Håll ned tangenterna du vill använda och släpp dem sedan
+settings-keybinds-error-unsupported-key = Den tangenten kan inte användas i ett kortkommando
+settings-keybinds-error-add-modifier = Håll ned Ctrl, Alt eller Super tillsammans med den tangenten
 
 ## FK/Tracking settings
 
@@ -337,6 +703,7 @@ settings-keybinds-recorder-modal-cancel-button = Avbryt
 # Why the name: came from the idea of noclip in video games, but is the opposite where clipping to the floor is a desired feature
 # Definition: prevents the foot trackers from going lower than they were when a reset was performed
 settings-general-fk_settings-leg_tweak-floor_clip = Golvklämma
+
 # Skating correction:
 # Why the name: without this enabled the feet will often slide across the ground as if you're skating across the ground.
 #  Since this largely prevents this, it corrects for it hence skating correction.
@@ -345,34 +712,89 @@ settings-general-fk_settings-leg_tweak-skating_correction = Korrigering av skrid
 settings-general-fk_settings-leg_tweak-toe_snap = Snäppning av tå
 settings-general-fk_settings-leg_tweak-foot_plant = Fotväxt
 settings-general-fk_settings-leg_tweak-skating_correction-amount = Styrka vid korrigering av skridskoåkning
+settings-general-fk_settings-leg_tweak-skating_correction-amount-description = Ett högre värde ger kraftigare korrigering på bekostnad av noggrannheten under vissa rörelser.
+settings-general-fk_settings-leg_tweak-skating_correction-description = Korrigerar fotglidning, men kan minska noggrannheten under vissa rörelser.
+settings-general-fk_settings-leg_tweak-floor_clip-description = Förhindrar att fötterna går igenom golvet genom att flytta upp dem när det händer.
+settings-general-fk_settings-leg_tweak-toe_snap-description = När fottrackers inte används gissas rotationen på dina fötter när du står på tå.
+settings-general-fk_settings-leg_tweak-foot_plant-description = När fottrackers inte används hålls dina fötter parallella med marken när de nuddar den.
 settings-general-fk_settings-leg_fk = Spårning av ben
+settings-general-fk_settings-leg_fk-reset_mounting_feet-v1 = Tvinga monteringskalibrering för fötter
+settings-general-fk_settings-leg_fk-reset_mounting_feet-description-v1 = Tvinga monteringskalibrering för fötter under monteringskalibrering av kroppen.
+settings-general-fk_settings-constraints_group = Begränsningar
+settings-general-fk_settings-enforce_joint_constraints = Skelettbegränsningar
 settings-general-fk_settings-enforce_joint_constraints-enforce_constraints-description = Förhindra leder från att rotera förbi dess gränser
+settings-general-fk_settings-position_group = Positionsspårning
+settings-general-fk_settings-ik = Positionsdata
+settings-general-fk_settings-ik-use_position-description = Använder positionsdata för IK från trackers som tillhandahåller det. När du aktiverar detta, se till att göra en fullständig återställning och kalibrera om i spelet.
+settings-general-fk_settings-reset_settings-reset_reliable_reference_attitude = Återställ HMD-orientering
+settings-general-fk_settings-reset_settings-reset_reliable_reference_attitude-description = Återställ ett VR-headsets vertikala rotation vid en fullständig återställning. Användbart när headsetet bärs på pannan för VTubing eller mocap. Aktivera inte för vanlig VR.
+settings-general-fk_settings-arms_mounting_reset_mode = Läge för monteringsåterställning av armar
+settings-general-fk_settings-arms_mounting_reset_mode-description = Ändra vilken armposition som förväntas vid monteringsåterställning.
+settings-general-fk_settings-arms_mounting_reset_mode-back = Bakåt
+settings-general-fk_settings-arms_mounting_reset_mode-back-description = Förväntar att dina överarmar pekar bakåt och dina underarmar pekar framåt. Rekommenderas för VR.
+settings-general-fk_settings-arms_mounting_reset_mode-t_pose = T-pose
+settings-general-fk_settings-arms_mounting_reset_mode-t_pose-description = Förväntar att dina armar hålls ut åt sidorna.
+settings-general-fk_settings-arms_mounting_reset_mode-forward = Framåt
+settings-general-fk_settings-arms_mounting_reset_mode-forward-description = Förväntar att dina armar hålls sträckta framåt. Rekommenderas för VTubing.
 settings-general-fk_settings-skeleton_settings-ratios = Skelettets proportioner
+settings-general-fk_settings-skeleton_settings-ratios-description = Finjustera skelettets beteende. Du kan behöva justera dina proportioner efter att ha ändrat dessa.
+settings-general-fk_settings-skeleton_settings-spine_curvature = Ryggradens krökning
+settings-general-fk_settings-skeleton_settings-spine_curvature-description = Hur mycket ryggraden kröks när du böjer dig i stället för att förbli rak. Använd ett lägre värde för stelare rörelser eller ett högre för mer följsamma rörelser.
+settings-general-fk_settings-skeleton_settings-impute_spine_from_upper_to_lower = Uppskatta saknade ryggradstrackers uppifrån och ned
+settings-general-fk_settings-skeleton_settings-impute_spine_from_upper_to_lower-description = Vid saknade ryggradstrackers, hur mycket beräkningen ska förlita sig på de nedre trackerna i stället för de övre. Använd ett lägre värde för mer höftisolering eller ett högre för ökad stabilitet när du ligger ned.
+settings-general-fk_settings-skeleton_settings-interpolate_upper_legs_twist_with_lower_legs = Interpolera lårens vridning med underbenens
+settings-general-fk_settings-skeleton_settings-interpolate_upper_legs_twist_with_lower_legs-description = Hur mycket vridningen i dina lår följer dina underben. Använd ett lägre värde för motion capture eller ett högre för VR.
 settings-general-fk_settings-self_localization-title = Mocap-läge
+settings-general-fk_settings-self_localization-description = Mocap-läget låter skelettet ungefärligt spåra sin egen position utan någon positionstracker.
 
 ## Gesture control settings (tracker tapping)
-
+settings-general-gesture_control-subtitle = Tracker-åtgärder
 settings-general-gesture_control-description = Gör att återställningar kan utlösas genom att trycka på en tracker. Den tracker som sitter högst upp på din bål används för Yaw Reset, den tracker som sitter högst upp på ditt vänstra ben används för Full Reset och den tracker som sitter högst upp på ditt högra ben används för Mounting Reset. Taps måste ske inom tidsgränsen 0,3 sekunder gånger antalet taps som ska erkännas.
-settings-general-gesture_control-yawResetEnabled = Aktivera återställning av tap till yaw
-settings-general-gesture_control-yawResetDelay = Fördröjning av återställning av yaw
-settings-general-gesture_control-yawResetTaps = Tryck för återställning av yaw
-settings-general-gesture_control-fullResetEnabled = Aktivera tryck för fullständig återställning
-settings-general-gesture_control-fullResetDelay = Fördröjning vid fullständig återställning
-settings-general-gesture_control-fullResetTaps = Kranar för fullständig återställning
-settings-general-gesture_control-mountingResetEnabled = Aktivera tryck för att återställa montering
-settings-general-gesture_control-mountingResetDelay = Fördröjning av återställning av montering
-settings-general-gesture_control-mountingResetTaps = Gängtappar för montering av återställning
+
+# This is a unit: 3 taps, 2 taps, 1 tap
+# $amount (Number) - Amount of taps (touches to the tracker's case)
+settings-general-gesture_control-taps =
+    { $amount ->
+    [one] 1 knackning
+    *[other] { $amount } knackningar
+    }
+
+# This is a unit: 3 trackers, 2 trackers, 1 tracker
+# $amount (Number) - Amount of trackers
+settings-general-gesture_control-trackers =
+    { $amount ->
+    [one] 1 tracker
+    *[other] { $amount } trackers
+    }
+settings-general-gesture_control-BUTTON = Knapp
+settings-general-gesture_control-TAP = Knackning
+settings-general-gesture_control-BOTH = Båda
+settings-general-gesture_control-column-action = Åtgärd
+settings-general-gesture_control-column-tracker = Tracker
+settings-general-gesture_control-column-method = Metod
+settings-general-gesture_control-column-taps = Knackningar
+settings-general-gesture_control-column-delay = Fördröjning
+settings-general-gesture_control-yawReset-name = Yaw-återställning
+settings-general-gesture_control-fullReset-name = Fullständig återställning
+settings-general-gesture_control-mountingReset-name = Monteringskalibrering
+
 # The number of trackers that can have higher acceleration before a tap is rejected
-settings-general-gesture_control-numberTrackersOverThreshold = Trackers över tröskelvärdet
+settings-general-gesture_control-tapsTrackersOverThreshold = Knackningstrackers över tröskelvärde
+settings-general-gesture_control-numberTrackersOverThreshold-description = Öka detta värde om knackningsdetekteringen inte fungerar. Öka det inte mer än nödvändigt för att undvika falska utslag.
 
 ## Appearance settings
-
 settings-interface-appearance = Utseende
+settings-interface-appearance-text_group = Text
+settings-interface-appearance-language_group = Språk
+settings-utils-advanced-developer_group = Utvecklare
+settings-general-interface-dev_mode = Utvecklarläge
 settings-general-interface-dev_mode-description = Det här läget kan vara användbart om du behöver djupgående data eller vill interagera med anslutna trackers på en mer avancerad nivå.
 settings-general-interface-theme = Färg tema
+settings-general-interface-theme-description = Färgerna som används i hela gränssnittet.
 settings-general-interface-lang = Välj språk
 settings-general-interface-lang-description = Ändra det standardspråk som du vill använda.
 settings-general-interface-lang-placeholder = Välj det språk du vill använda
+
 # Keep the font name untranslated
 settings-interface-appearance-font = GUI-teckensnitt
 settings-interface-appearance-font-description = Detta ändrar det teckensnitt som används av gränssnittet.
@@ -383,68 +805,237 @@ settings-interface-appearance-font_size = Skalning av basteckensnitt
 settings-interface-appearance-font_size-description = Detta påverkar teckenstorleken i hela gränssnittet utom i denna inställningspanel.
 
 ## Notification settings
-
 settings-general-interface-feedback_sound = Feedback-ljud
 settings-general-interface-feedback_sound-description = Detta alternativ spelar upp ett ljud när en återställning utlöses.
 settings-general-interface-feedback_sound-volume = Volym för återkopplingsljud
+settings-general-interface-feedback_sound-volume-description = Hur högt återställningsljudet är.
 settings-general-interface-connected_trackers_warning = Varning för uppkopplade spårare
 settings-general-interface-connected_trackers_warning-description = Detta alternativ kommer att visa ett popup-fönster varje gång du försöker lämna { -app-name } medan du har en eller flera anslutna trackers. Det påminner dig om att stänga av dina trackers när du är klar för att spara batteritid.
 
 ## Behavior settings
-
 settings-interface-behavior = Beteende
+settings-interface-notifications = Aviseringar
+settings-interface-behavior-desktop_group = Skrivbord
+settings-interface-behavior-input_group = Inmatning
+settings-interface-behavior-privacy_group = Integritet
 settings-general-interface-use_tray = Minimera till systemfältet
 settings-general-interface-use_tray-description = Låter dig stänga fönstret utan att stänga { -app-name }-servern så att du kan fortsätta använda den utan att GUI stör dig.
 settings-general-interface-discord_presence = Dela aktivitet på Discord
 settings-general-interface-discord_presence-description = Berättar för din Discord-klient att du använder { -app-name } tillsammans med antalet IMU-trackers du använder.
+settings-general-interface-discord_presence-message =
+    { $amount ->
+    [0] Använder { -app-name }
+    [one] Använder 1 tracker
+    *[other] Använder { $amount } trackers
+    }
 settings-interface-behavior-error_tracking = Error samling via Sentry.io
 settings-interface-behavior-error_tracking-label = Skicka errors till utväcklare
+settings-interface-behavior-error_tracking-summary = Dela felrapporter och diagnostikdata så att buggar kan hittas och åtgärdas.
+settings-interface-behavior-error_tracking-unconfigured = Ingen slutpunkt för felrapportering är konfigurerad. Felrapporter skickas inte till SlimeVR eller någon extern server.
+settings-interface-behavior-error_tracking-no_personal_data = <b>Vi samlar inte in personuppgifter</b> som din IP-adress eller trådlösa inloggningsuppgifter. { -app-name } värnar om din integritet!
+settings-interface-behavior-error_tracking-collects = För att ge dig den bästa användarupplevelsen samlar vi in:
+settings-interface-behavior-error_tracking-collects-errors = Felrapporter och prestandamätvärden
+settings-interface-behavior-error_tracking-collects-system = Information om operativsystem och tracker-hårdvara
+settings-interface-behavior-error_tracking-collects-recordings = Inspelningar av { -app-name }-gränssnittet (textfält döljs)
+settings-interface-behavior-error_tracking-collects-usage = Vilka funktioner du använder
+settings-interface-behavior-error_tracking-collects-proportions = Dina kroppsproportioner, för att hjälpa oss förbättra automatiska proportioner
+settings-interface-behavior-error_tracking-footer = Denna data kopplas till ett slumpmässigt ID, inte till din identitet, och hjälper oss att upptäcka buggar och problem med { -app-name }. Den samlas in via Sentry.io.
+settings-interface-behavior-error_tracking-details = Vad vi samlar in
+settings-interface-behavior-bvh_directory = Mapp för att spara BVH-inspelningar
+settings-interface-behavior-bvh_directory-description = Välj en mapp där dina BVH-inspelningar ska sparas i stället för att behöva välja plats varje gång.
+settings-interface-behavior-bvh_directory-label = Mapp för BVH-inspelningar
+settings-interface-behavior-bvh_directory-browse = Välj mapp…
+settings-interface-behavior-bvh_directory-clear = Rensa
+settings-interface-behavior-bvh_directory-placeholder = Fråga var filen ska sparas varje gång
+settings-interface-behavior-skeleton_mesh = Stil för skelettförhandsvisning
+settings-interface-behavior-skeleton_mesh-description = Rita kroppsförhandsvisningen med solida 3D-former i stället för enkla linjer. Stäng av detta på svagare datorer.
+settings-interface-behavior-skeleton_mesh-label = Använd 3D-former
+settings-interface-behavior-skeleton_mesh-lines = Linjer
+settings-interface-behavior-skeleton_mesh-mesh = 3D-former
+settings-interface-behavior-controller_nav = Navigering med handkontroll
+settings-interface-behavior-controller_nav-description = Flytta fokus i gränssnittet med en handkontroll: styrkorset eller vänster styrspak flyttar mellan kontroller, A aktiverar och B går tillbaka, men bara när en handkontroll är ansluten. Att hålla ned Ctrl eller Alt med piltangenterna flyttar alltid fokus på samma sätt.
 
 ## Serial settings
-
 settings-serial = Seriell konsol
+
 # This cares about multilines
 settings-serial-description = Detta är en live informationsflöde för seriell kommunikation. Kan vara användbart för att felsöka problem med firmware eller maskinvara.
+settings-serial-connection_lost = Seriell anslutning bröts. Återansluter...
+settings-serial-busy = Porten används av en firmware-uppdatering; konsolen återupptas efteråt
+settings-serial-opening = Öppnar serieporten...
+settings-serial-open_failed = Kunde inte öppna serieporten. Kontrollera att inget annat program använder den och att du har behörighet att komma åt den.
+settings-serial-no_port = Ingen seriell enhet vald
 settings-serial-reboot = Omstart
 settings-serial-factory_reset = Fabriksåterställning
+
 # This cares about multilines
 # <b>text</b> means that the text should be bold
-settings-serial-factory_reset-warning =
-    <b>Warning:</b> Detta återställer trackern till fabriksinställningarna.<b>
+settings-serial-factory_reset-warning = <b>Varning:</b> Detta återställer trackern till fabriksinställningarna.
     Det innebär att Wi-Fi- och kalibreringsinställningar <b>kommer att gå förlorade!</b>
 settings-serial-factory_reset-warning-ok = Jag vet vad jag gör
 settings-serial-factory_reset-warning-cancel = Avbryt
 settings-serial-serial_select = Välj en serieport
 settings-serial-get_wifi_scan = Hämta WiFi-skanning
+settings-serial-enter_pairing = Starta parkoppling
+settings-serial-exit_pairing = Avsluta parkoppling
+settings-serial-calibrate = Kalibrera
+settings-serial-six_side_calibrate = 6-sidig kalibrering
+settings-serial-dfu = Gå till DFU-läge
+settings-serial-meow = Mjau!
 settings-serial-save_logs = Spara till fil
+settings-serial-send_command = Skicka
+settings-serial-send_command-placeholder = Kommando...
+settings-serial-disconnect = Koppla från
+settings-serial-connect = Anslut
+settings-serial-send_command-warning = <b>Varning:</b> Att köra seriekommandon kan leda till dataförlust eller göra trackerna obrukbara.
 settings-serial-send_command-warning-ok = Jag vet vad jag gör
 settings-serial-send_command-warning-cancel = Avbryt
+settings-serial-search = Sök i utdata
+settings-serial-commands = Kommandon
+settings-serial-module = Modul
+settings-serial-module-all = Alla moduler
 
 ## Logs settings
-
+settings-logs = Loggar
+settings-logs-description = Följ loggarna i realtid. När du ber om hjälp, exportera dem och bifoga .zip-filen i ditt meddelande.
+settings-logs-tab-live = Realtid
+settings-logs-tab-files = Filer ({ $count })
+settings-logs-copy = Kopiera visade rader
+settings-logs-export_all = Exportera alla loggar (.zip)
+settings-logs-export-title = Exportera loggar
+settings-logs-export-all = Alla loggfiler (.zip)
+settings-logs-export-all-description = Varje loggfil, för felrapporter
+settings-logs-export-source = Endast { $source }-filer (.zip)
+settings-logs-export-selected =
+    { $count ->
+    [one] Exportera 1 vald fil (.zip)
+    *[other] Exportera { $count } valda filer (.zip)
+    }
+settings-logs-sources = Källor
+settings-logs-module = Modul
+settings-logs-module-all = Alla moduler
+settings-logs-source-all = Alla
+settings-logs-source-slimevr_server = Server
+settings-logs-source-gui = GUI
+settings-logs-source-openvr_driver = OpenVR-drivrutin
+settings-logs-source-bindings_provider = Bindningsleverantör
+settings-logs-level = Nivå
+settings-logs-level-debug = Felsökning
+settings-logs-level-info = Info
+settings-logs-level-warn = Varning
+settings-logs-level-error = Fel
+settings-logs-logger = Loggare
+settings-logs-logger-all = Alla
+settings-logs-search = Sök i meddelanden
+settings-logs-filters = Filter
+settings-logs-details-show = Visa detaljer
+settings-logs-details-hide = Dölj detaljer
+settings-logs-new_lines =
+    { $count ->
+    [one] 1 ny rad
+    *[other] { $count } nya rader
+    }
+settings-logs-status-live = Realtid
+settings-logs-status-paused = Pausad
+settings-logs-status-file = Fil
+settings-logs-lines =
+    { $total ->
+    [one] 1 rad
+    *[other] { $total } rader
+    }
+settings-logs-lines-filtered = { $shown } av { $total } rader
+settings-logs-pause = Pausa
+settings-logs-resume = Återuppta
+settings-logs-clear = Rensa vy
+settings-logs-open_folder = Öppna loggmapp
+settings-logs-back = Tillbaka till filer
+settings-logs-viewing = Visar { $name }
+settings-logs-files-empty = Inga loggfiler ännu.
+settings-logs-files-current = aktuell
+settings-logs-files-part = Del { $part }
+settings-logs-files-count =
+    { $count ->
+    [one] 1 fil
+    *[other] { $count } filer
+    }
+settings-logs-files-view = Visa
+settings-logs-files-save = Spara
 
 ## OSC VRChat settings
+settings-osc-vrchat = VRChat OSC
 
+# This cares about multilines
+settings-osc-vrchat-description-v1 = Ändra inställningar specifika för VRChat OSC och OSC Trackers-standarden som används för att skicka
+    spårningsdata till applikationer utan SteamVR (t.ex. fristående Quest).
+    Se till att aktivera OSC i VRChat via åtgärdsmenyn under OSC > Enabled.
+settings-osc-vrchat-output_group = Utdata
+settings-osc-vrchat-network_group = Nätverk
 settings-osc-vrchat-enable = Aktivera
 settings-osc-vrchat-enable-description = Växla mellan sändning och mottagning av data.
 settings-osc-vrchat-network = Nätverksportar
 settings-osc-vrchat-network-port_in =
     .label = Port in
-    .placeholder = Port in (default: 9001)
+    .placeholder = Inkommande port (standard: 9001)
 settings-osc-vrchat-network-port_out =
     .label = Port Ut
     .placeholder = Port ut (default: 9000)
 settings-osc-vrchat-network-address = Nätverksadress
 settings-osc-vrchat-network-address-description-v1 = Välj vilken adress du vill skicka data till. Kan lämnas orörd för VRChat.
+settings-osc-vrchat-network-address-placeholder = VRChat IP-adress
 
 ## VRChat OSC status
-
+settings-osc-vrchat-status-title = Status
+settings-osc-vrchat-status-input = Inkommande
 settings-osc-vrchat-status-tracking = Rotation
+settings-osc-vrchat-status-output = Utgående
+settings-osc-vrchat-status-oscquery = OSCQuery
+settings-osc-vrchat-status-input-idle = Lyssnar inte
+settings-osc-vrchat-status-input-listening = Lyssnar på port {$port}
+settings-osc-vrchat-status-input-last-data = Senaste data från VRChat: {$elapsed}.
+settings-osc-vrchat-status-input-no-data = Ingen data har tagits emot från VRChat ännu.
+settings-osc-vrchat-status-tracking-received = Senaste pose mottagen: {$elapsed}.
+settings-osc-vrchat-status-tracking-disabled = VRChat är anslutet, men skickar ingen spårningsdata för huvud/handled. Slå på reglaget för OSC-spårningsdata i VRChats inställningar. <OscTrackingLink>Se hur du aktiverar det.</OscTrackingLink>
+settings-osc-vrchat-status-tracking-unknown = Väntar på att VRChat ska ansluta.
+settings-osc-vrchat-status-output-idle = Inget mål
+settings-osc-vrchat-status-output-waiting = Mål {$address}:{$port} ({$source})
+settings-osc-vrchat-status-output-sending = Skickar till {$address}:{$port} ({$source})
+settings-osc-vrchat-status-output-target = Mål {$address}:{$port} ({$source})
+settings-osc-vrchat-status-output-last-frame = Senaste bildruta skickad: {$elapsed}
+settings-osc-vrchat-status-output-no-frame = Ingen bildruta har skickats ännu.
+settings-osc-vrchat-status-source-manual = manuell
+settings-osc-vrchat-status-source-auto = automatiskt upptäckt
+settings-osc-vrchat-status-oscquery-disabled = OSCQuery av
+settings-osc-vrchat-status-oscquery-advertising = Annonserar på port {$port}
+settings-osc-vrchat-status-oscquery-searching = Inga VRChat-klienter har hittats ännu.
+settings-osc-vrchat-status-oscquery-manual = Söker inte efter VRChat-klienter, skickar till den manuella adressen i stället.
+settings-osc-vrchat-status-oscquery-discovered-title = Upptäckta VRChat-klienter:
+settings-osc-vrchat-status-oscquery-switch = Byt
+settings-osc-vrchat-status-oscquery-active = Aktiv
+settings-osc-vrchat-status-network-mode = Nätverksläge
+settings-osc-vrchat-status-network-mode-auto = Automatiskt
+settings-osc-vrchat-status-network-mode-manual = Manuellt
+settings-osc-vrchat-status-network-mode-manual_only = Används endast när nätverksläget är manuellt.
+settings-osc-vrchat-status-network-mode-description = Automatiskt läge upptäcker VRChat via OSCQuery. Manuellt läge använder den konfigurerade adressen och portarna.
+settings-osc-vrchat-status-network-manual-description = Konfigurera den lokala ingångsporten och VRChat OSC-målet manuellt.
+settings-osc-vrchat-status-badge-idle = Inaktiv
+settings-osc-vrchat-status-badge-listening = Lyssnar
+settings-osc-vrchat-status-badge-ready = Redo
+settings-osc-vrchat-status-badge-found = Hittad
+settings-osc-vrchat-status-badge-searching = Söker
+settings-osc-vrchat-status-badge-disabled = Inaktiverad
 settings-osc-vrchat-status-badge-error = Fel
+settings-osc-vrchat-status-badge-received = Mottaget
+settings-osc-vrchat-status-badge-not-sent = Ej skickat
 settings-osc-vrchat-status-badge-unknown = Okänd
 
 ## VMC OSC settings
+settings-osc-vmc = Virtuell rörelsefångst (VMC)
 
+# This cares about multilines
+settings-osc-vmc-description = Ändra inställningar specifika för VMC-protokollet (Virtual Motion Capture)
+    för att skicka bendata från { -app-name } och ta emot bendata från andra appar.
+settings-osc-vmc-output_group = Utdata
+settings-osc-vmc-network_group = Nätverk
 settings-osc-vmc-enable = Aktivera
 settings-osc-vmc-enable-description = Växla mellan sändning och mottagning av data.
 settings-osc-vmc-network = Nätverksportar
@@ -457,6 +1048,8 @@ settings-osc-vmc-network-port_out =
     .placeholder = Port ut (standard: 39539)
 settings-osc-vmc-network-address = Nätverksadress
 settings-osc-vmc-network-address-description = Välj vilken adress du vill skicka ut data till via VMC.
+settings-osc-vmc-network-address-placeholder = IPv4-adress
+settings-osc-vmc-avatar_group = Avatar
 settings-osc-vmc-vrm = VRM-modell
 settings-osc-vmc-vrm-description = Ladda en VRM-modell för att tillåta huvudförankring och möjliggöra högre kompatibilitet med andra applikationer.
 settings-osc-vmc-vrm-untitled_model = Namnlös modell
@@ -465,23 +1058,57 @@ settings-osc-vmc-anchor_hip = Förankring vid höfterna
 settings-osc-vmc-anchor_hip-description = Förankra följningen i höfterna, användbart för sittande VTubing. Om du inaktiverar, ladda en VRM-modell.
 settings-osc-vmc-mirror_tracking = Spegla spårning
 settings-osc-vmc-mirror_tracking-description = Spegla spårning horisontellt.
+settings-osc-vmc-status-input = Indata
+settings-osc-vmc-status-output = Utdata
+settings-osc-vmc-status-vrm = VRM-modell
+settings-osc-vmc-status-input-idle = Lyssnar inte
+settings-osc-vmc-status-input-listening = Lyssnar på port {$port}
+settings-osc-vmc-status-input-last-data = Senast mottagna data: {$elapsed}.
+settings-osc-vmc-status-input-no-data = Ingen data har tagits emot ännu.
+settings-osc-vmc-status-output-idle = Inget mål
+settings-osc-vmc-status-output-waiting = Mål {$address}:{$port}, ingen bildruta skickad ännu
+settings-osc-vmc-status-output-sending = Skickar till {$address}:{$port}
+settings-osc-vmc-status-output-target = Mål {$address}:{$port}
+settings-osc-vmc-status-output-last-frame = Senast skickade bildruta: {$elapsed}.
+settings-osc-vmc-status-output-no-frame = Ingen bildruta skickad ännu.
+settings-osc-vmc-status-vrm-none = Ingen modell inläst, använder uppskattade benförskjutningar.
+settings-osc-vmc-status-vrm-loaded = Modell inläst, använder dess benförskjutningar.
+settings-osc-vmc-status-title = Status
+settings-osc-vmc-status-badge-idle = Inaktiv
+settings-osc-vmc-status-badge-listening = Lyssnar
+settings-osc-vmc-status-badge-ready = Redo
+settings-osc-vmc-status-badge-disabled = Inaktiverad
 settings-osc-vmc-status-badge-error = Fel
 
 ## Common OSC settings
-
+settings-osc-common-network-ports_match_error-v2 = In- och utporten kan inte vara samma!
+settings-osc-common-network-port_banned_error = Porten { $port } kan inte användas!
 
 ## Advanced settings
-
 settings-utils-advanced = Avancerad
+settings-utils-advanced-danger_zone = Farozon
+settings-utils-advanced-danger_zone-description = Dessa åtgärder raderar dina inställningar och kan inte ångras.
 settings-utils-advanced-reset-gui = Återställ GUI-inställningar
 settings-utils-advanced-reset-gui-description = Återställ standardinställningarna för gränssnittet
 settings-utils-advanced-reset-gui-label = Återställ GUI
 settings-utils-advanced-reset-server = Återställ spårnings-inställningarna
+settings-utils-advanced-reset-server-description = Växla tillbaka till standardprofilerna och återställ deras standardinställningar för spårning.
 settings-utils-advanced-reset-server-label = Återställ spårning
 settings-utils-advanced-reset-all = Återställ alla inställningar
+settings-utils-advanced-reset-all-description = Återställ standardinställningarna för gränssnittet och växla tillbaka till standardprofilerna med deras standardinställningar för spårning.
 settings-utils-advanced-reset-all-label = Återställ allt
+settings-utils-advanced-reset_warning = <b>Varning:</b> Detta kommer att återställa { $type ->
+    [gui] dina gränssnittsinställningar
+    [server] dina spårningsinställningar
+    *[all] alla dina inställningar
+    } till standardvärdena.{ $type ->
+    [gui] {""}
+    *[other] {" "}Du kommer att växlas tillbaka till standardinställningarna och användarprofilerna.
+    }
+    Är du säker på att du vill göra detta?
 settings-utils-advanced-reset_warning-reset = Återställ inställningar
 settings-utils-advanced-reset_warning-cancel = Avbryt
+settings-utils-advanced-folders_group = Mappar
 settings-utils-advanced-open_data-v1 = Config mapp
 settings-utils-advanced-open_data-description-v1 = Öppna { -app-name }'s config mapp i filutforskaren, som innehåller konfigurationen.
 settings-utils-advanced-open_data-label = Öppna mapp
@@ -490,55 +1117,133 @@ settings-utils-advanced-open_logs-description = Öppna { -app-name }'s config ma
 settings-utils-advanced-open_logs-label = Öppna mapp
 
 ## Home Screen
-
+settings-home-list-layout = Layout för spårarlistan
+settings-home-list-layout-desc = Välj en av de tillgängliga layouterna för hemskärmen
+settings-home-list-layout-grid = Rutnät
+settings-home-list-layout-table = Tabell
+settings-home-table_columns = Tabellkolumner
+settings-home-table_columns-desc = Välj vilka kolumner som ska visas i spårartabellen
+settings-home-table_columns-move_up = Flytta { $column } åt vänster
+settings-home-table_columns-move_down = Flytta { $column } åt höger
+settings-home-display_group = Visning
+settings-home-tracker_display = Spårarinformation
+settings-home-tracker_display-desc = Välj vilka extra detaljer som ska visas på spårarna
+settings-home-tracker_display-battery_runtime_estimate = Uppskattad batteritid
+settings-home-tracker_display-battery_voltage = Batterispänning
+settings-home-tracker_display-numeric_signal = Numerisk signalstyrka
 
 ## Tracking Checklist
-
+settings-tracking_checklist-active_steps = Aktiva steg
+settings-tracking_checklist-active_steps-desc = Välj vilka steg som ska visas i spårningschecklistan. Om du stänger av ett steg döljs det tills du slår på det igen, till skillnad från Ignorera som bara gäller för den aktuella sessionen.
 
 ## Setup/onboarding menu
-
 onboarding-skip = Hoppa över inställning
 onboarding-continue = Fortsätt
 onboarding-previous_step = Föregående steget
-onboarding-setup_warning =
-    <b>Varning:</b> Den inledande installationen krävs för bra spårning,
+onboarding-setup_warning = <b>Varning:</b> Den inledande installationen krävs för bra spårning,
     den behövs om det är första gången du använder { -app-name }.
 onboarding-setup_warning-skip = Hoppa över inställning
 onboarding-setup_warning-cancel = Fortsätt inställning
 
 ## Quiz
-
 onboarding-quiz_continue = Fortsätt
 onboarding-quiz_back = Tillbaka
+onboarding-quiz-more_sets_modal-title = Har du anslutit alla dina spårare?
+onboarding-quiz-more_sets_modal-desc = Om du har uppsättningar av olika modeller kan vi ansluta dem nu direkt!
+onboarding-quiz-more_sets_modal-confirm = Jag har anslutit alla mina spårare
+onboarding-quiz-more_sets_modal-cancel = Jag vill ansluta fler spårare
+onboarding-quiz-slimeset-title = Vilken typ av spårare ansluter du?
+onboarding-quiz-slimeset-description = Om du har flera uppsättningar kommer du att få frågan igen senare i processen
+onboarding-quiz-slimeset-official-sets = SlimeVR-spårare
+onboarding-quiz-slimeset-thirdparty-sets = Tredjeparts- eller DIY-spårare
+onboarding-quiz-slimeset-answer-regular = SlimeVR V1.0 och V1.2
+onboarding-quiz-slimeset-answer-butterfly = Butterfly
+onboarding-quiz-slimeset-answer-wifi = Wi-Fi-baserad spårare
+onboarding-quiz-slimeset-answer-dongle = Dongelbaserad spårare
+onboarding-quiz-usage-title = Vad ska du använda dina spårare till?
+onboarding-quiz-usage-description = Om du planerar att använda { -app-name } för flera ändamål kan du ändra de berörda inställningarna senare.
+onboarding-quiz-usage-answer-VRC = VR-spel (t.ex. VRChat)
+onboarding-quiz-usage-answer-mocap_vtubing = Mocap och VTubing
+onboarding-quiz-runtime-title = Kör du spel via SteamVR eller direkt på själva headsetet (fristående)?
+onboarding-quiz-runtime-answer-steamvr = SteamVR
+onboarding-quiz-runtime-answer-standalone = Fristående
+onboarding-quiz-mocap_preferences-title = Mocap-inställningar
+onboarding-quiz-mocap_preferences-desc = Ange hur du planerar att använda { -app-name } för mocap eller VTubing
+onboarding-quiz-mocap_preferences-playspace-title = Vilket är ditt spelutrymme?
+onboarding-quiz-mocap_preferences-playspace-desc = Om du står upp kommer { -app-name } att försöka spåra gångrörelser i stället för att förankra dig på en plats.
+onboarding-quiz-mocap_preferences-playspace-sitting = Sittande
+onboarding-quiz-mocap_preferences-playspace-standing = Stående
+onboarding-quiz-mocap_preferences-vrm_model-title = Har du en VRM-modell? (Valfritt)
+onboarding-quiz-mocap_preferences-vrm_model-desc = Att läsa in en VRM-modell förbättrar spårningskvaliteten och kompatibiliteten med program som använder VMC.
+onboarding-quiz-mocap_preferences-head_tracker-title = Har du en spårare eller ett VR-headset på huvudet?
 onboarding-quiz-mocap_preferences-head_tracker-yes = Ja
+onboarding-quiz-mocap_preferences-head_tracker-no = Nej
+onboarding-quiz-mocap_preferences-head_tracker_location-title = Var sitter din huvudspårare?
+onboarding-quiz-mocap_preferences-head_tracker_location-forehead = Panna
+onboarding-quiz-mocap_preferences-head_tracker_location-face = Ansikte
 
 ## Wi-Fi setup
+onboarding-wifi_creds-back-v2 = Gå tillbaka
+onboarding-wifi_creds-v2 = Spårare som använder Wi-Fi
 
+# This cares about multilines
+onboarding-wifi_creds-description-v2 = De flesta spårare (som de SlimeVR 1.0-, 1.1- och 1.2-spårarna) använder Wi-Fi för att ansluta till servern.
+    Använd uppgifterna för det Wi-Fi-nätverk som din enhet för närvarande är ansluten till.
+onboarding-wifi_creds-continue = Fortsätt med Wi-Fi
 onboarding-wifi_creds-submit = Överlämna!
+onboarding-wifi_creds-retry = Försök igen
 onboarding-wifi_creds-ssid-label = Wi-Fi namn
 onboarding-wifi_creds-ssid =
     .placeholder = Fyll i Wi-Fi namn
 onboarding-wifi_creds-ssid-required = Wi-Fi namn är nödvändigt
+onboarding-wifi_creds-ssid-scan =
+    .placeholder = Välj Wi-Fi-nätverk
+onboarding-wifi_creds-network_band_tip = Endast 2,4 GHz Wi-Fi-nätverk kan användas av spårare. Om ditt nätverk inte visas i listan, kontrollera att 2,4 GHz-bandet är aktiverat på din router.
+onboarding-wifi_creds-scan_idle = Anslut en spårare via USB för att söka efter Wi-Fi-nätverk i närheten.
+onboarding-wifi_creds-scanning = Söker efter Wi-Fi-nätverk...
+onboarding-wifi_creds-scan_unsupported = Wi-Fi-skanning stöds inte i den här spårarens firmware ännu. Ange nätverksnamnet manuellt.
+onboarding-wifi_creds-scan_failed = Wi-Fi-skanningen misslyckades på spåraren.
+onboarding-wifi_creds-scan_error_no_device = Kunde inte hitta någon spårare via USB för att söka efter Wi-Fi-nätverk.
+onboarding-wifi_creds-scan_error_no_logs = Kunde inte läsa seriella loggar från spåraren under Wi-Fi-skanningen.
+onboarding-wifi_creds-rescan = Sök igen
+onboarding-wifi_creds-enter_manually = Ser du inte ditt nätverk? Ange det manuellt
+onboarding-wifi_creds-use_scanned = Välj bland skannade nätverk i stället
 onboarding-wifi_creds-password =
     .label = Lösenord
-    .placeholder = Enter your Wi-Fi password
+    .placeholder = Ange ditt Wi-Fi-lösenord
+onboarding-wifi_creds-dongle-title = Spårare som använder en dongel
+onboarding-wifi_creds-dongle-description = Om dina spårare levererades med en dongel ansluter du den till din enhet så är du redo att köra!
+onboarding-wifi_creds-dongle-wip = Detta avsnitt är under utveckling. En särskild sida för att hantera spårare som ansluter via dongel kommer snart.
+onboarding-wifi_creds-dongle-continue = Fortsätt med en dongel
 
 ## Install info
-
+install-info_udev-rules_modal_title = Åtkomstregler för hårdvara (udev) hittades inte
+install-info_udev-rules_warning = Åtkomstregler via udev krävs för åtkomst till seriekonsolen och anslutning via dongel. Klistra in följande kommando i din terminal för att lägga till udev-reglerna.
 install-info_udev-rules_modal_button = Stäng
+install-info_udev-rules_modal-dont-show-again_checkbox = Visa inte igen
 
 ## Setup start
-
 onboarding-home = Välkommen till { -app-name }
 onboarding-home-start = Låt oss komma igång!
 
 ## Tracker connection setup
-
 onboarding-connect_tracker-title = Ansluta spårare
+onboarding-connect_tracker-description = Ange ditt Wi-Fi-nätverk nedan och skicka en gång. Varje spårare du ansluter via USB, nu eller senare, kommer automatiskt att använda dessa uppgifter.
+onboarding-connect_tracker-learn_more = Läs mer
 onboarding-connect_tracker-issue-serial = Jag har problem med att ansluta!
 onboarding-connect_tracker-usb = USB spårare
+onboarding-connect_tracker-tracker_mac_name = Wi-Fi-spårare ({ $suffix })
+onboarding-connect_tracker-tracker_port_name = USB-spårare ({ $port })
+onboarding-connect_tracker-network_profile-ignore = Jag har konfigurerat min brandvägg och vet vad jag gör
+onboarding-connect_tracker-waiting_first_title = Väntar på din första spårare
+onboarding-connect_tracker-waiting_first_desc = Anslut en via USB för att komma igång.
+onboarding-connect_tracker-scan_results_title = Välj nätverk och ange lösenord
+onboarding-connect_tracker-scan_results_desc = Ange dina Wi-Fi-uppgifter till vänster för att ansluta dina spårare.
+onboarding-connect_tracker-all_caught_up = Allt är klart. Anslut fler när som helst
+onboarding-connect_tracker-shake_tip = Osäker på vilken spårare som är vilken? Skaka en spårare för att se den lysa upp i listan.
 onboarding-connect_tracker-close = Stäng
 onboarding-connect_tracker-connection_status-serial_init = Anslutning till seriell enhet
+onboarding-connect_tracker-connection_status-obtaining_mac_address = Hämtar spårarens MAC-adress
 onboarding-connect_tracker-connection_status-provisioning = Skicka Wi-Fi-autentiseringsuppgifter
 onboarding-connect_tracker-connection_status-connecting = Försöker ansluta till Wi-Fi
 onboarding-connect_tracker-connection_status-looking_for_server = Söker server
@@ -547,8 +1252,11 @@ onboarding-connect_tracker-connection_status-could_not_find_server = Kunde inte 
 onboarding-connect_tracker-connection_status-done = Ansluten till servern
 onboarding-connect_tracker-connection_status-no_serial_log = Kunde inte få en logg från trackern.
 onboarding-connect_tracker-connection_status-no_serial_device_found = Kunde inte hitta en tracker från usb
+onboarding-connect_tracker-connection_error-desc = Kontrollera att ditt Wi-Fi-namn (SSID) och lösenord är korrekt angivna och att ditt 2,4 GHz-nätverk är aktivt.
+onboarding-connect_tracker-could_not_find_server-desc = Spåraren anslöt till Wi-Fi, men kunde inte hitta { -app-name }-servern på ditt lokala nätverk. Kontrollera dina brandväggsinställningar.
 onboarding-connect_serial-error-modal-no_serial_log = Är trackern påslagen?
 onboarding-connect_serial-error-modal-no_serial_log-desc = Säkerställ att trackern är på och är kopplad till din dator.
+
 # $amount (Number) - Amount of trackers connected (this is a number, but you can use CLDR plural rules for your language)
 # More info on https://www.unicode.org/cldr/cldr-aux/charts/22/supplemental/language_plural_rules.html
 # English in this case only has 2 plural rules, which are "one" and "other",
@@ -556,49 +1264,164 @@ onboarding-connect_serial-error-modal-no_serial_log-desc = Säkerställ att trac
 # if $amount is 0 then we say "No trackers connected"
 onboarding-connect_tracker-connected_trackers =
     { $amount ->
-        [0] Inga spårare anslutna
-        [one] En spårare ansluten
-       *[other] { $amount } spårare anslutna
+    [0] Inga spårare anslutna
+    [one] En spårare ansluten
+    *[other] { $amount } spårare anslutna
     }
+onboarding-connect_tracker-setting_up = Konfigurerar ({ $amount })
 onboarding-connect_tracker-next = Jag har anslutit alla mina spårare
 
 ## Tracker assignment setup
-
 onboarding-assign_trackers-title = Utse trackers
+onboarding-assign_trackers-description = Låt oss välja vilken spårare som ska sitta var. Klicka på en plats där du vill placera en spårare.
+onboarding-assign_trackers-reset_assignments = Återställ alla tilldelningar
+
+# Look at translation of onboarding-connect_tracker-connected_trackers on how to use plurals
+# $assigned (Number) - Trackers that have been assigned a body part
+# $trackers (Number) - Trackers connected to the server
+onboarding-assign_trackers-assigned =
+    { $assigned } av { $trackers ->
+    [one] 1 spårare
+    *[other] { $trackers } spårare
+    } har tilldelats
+onboarding-assign_trackers-all_assigned-title = Alla spårare har tilldelats!
+onboarding-assign_trackers-all_assigned-description = Du är redo att gå vidare till nästa steg
+onboarding-assign_trackers-no_trackers-title = Inga spårare anslutna
+onboarding-assign_trackers-no_trackers-description = Anslut en spårare för att börja tilldela den till en kroppsdel
+onboarding-assign_trackers-no_trackers-connect = Anslut spårare
+onboarding-assign_trackers-show_all = Visa alla kroppsdelar
+onboarding-assign_trackers-show_all-short = Visa alla delar
+onboarding-assign_trackers-tap_modal-title = Knacka för att tilldela
+onboarding-assign_trackers-tap_modal-description = Knacka två gånger på spåraren du vill tilldela, eller tryck en gång på dess knapp. Du kan också dra en spårare från listan i stället.
 onboarding-assign_trackers-tap_modal-cancel = Avbryt
+onboarding-assign_trackers-mobile-idle_title =
+    { $remaining ->
+    [one] 1 spårare kvar att tilldela
+    *[other] { $remaining } spårare kvar att tilldela
+    }
+onboarding-assign_trackers-mobile-idle_hint = Tryck på en plats på kroppen eller öppna listan nedan
+onboarding-assign_trackers-mobile-idle_hint-open = Välj en spårare och tryck sedan på dess plats på kroppen
+onboarding-assign_trackers-mobile-choose_tracker = Välj en spårare för { $part }
+onboarding-assign_trackers-mobile-choose_tracker-hint = Eller dubbelknacka på den på din kropp
+onboarding-assign_trackers-mobile-choose_tracker-current = Nuvarande: { $tracker }
+onboarding-assign_trackers-mobile-choose_spot = Välj en plats för { $tracker }
+onboarding-assign_trackers-mobile-choose_spot-hint = Tryck på en plats på kroppen ovan
+onboarding-assign_trackers-mobile-unassign = Ta bort tilldelning för { $part }
+onboarding-assign_trackers-tab-body = Kropp
+onboarding-assign_trackers-tab-fingers = Fingrar
+onboarding-assign_trackers-tab-toes = Tår
 onboarding-assign_trackers-side-right = Höger
 onboarding-assign_trackers-side-left = Vänster
+
+# Accessible name for the left/right pill radiogroup in the assignment panel header
+onboarding-assign_trackers-side = Kroppssida
+
 # Accessible name for the mirror-view pill toggle in the assignment panel header
 onboarding-assign_trackers-mirror = Spegla vy
+onboarding-assign_trackers-finger-thumb = Tumme
+onboarding-assign_trackers-finger-index = Pekfinger
+onboarding-assign_trackers-finger-middle = Långfinger
+onboarding-assign_trackers-finger-ring = Ringfinger
+onboarding-assign_trackers-finger-little = Lillfinger
+onboarding-assign_trackers-toes-middle = Mellantår
+onboarding-assign_trackers-toe-big = Stortå
+onboarding-assign_trackers-toe-index = Andra tå
+onboarding-assign_trackers-toe-middle = Mellantå
+onboarding-assign_trackers-toe-ring = Fjärde tå
+onboarding-assign_trackers-toe-little = Lilltå
+onboarding-assign_trackers-joint-distal = Distal
+onboarding-assign_trackers-joint-intermediate = Medial
+onboarding-assign_trackers-joint-proximal = Proximal
+onboarding-assign_trackers-joint-metacarpal = Metakarpal
 
 ## Tracker assignment warnings
+# Note for devs, number is used for representing boolean states per bit.
+# $unassigned (Number) - Bits are based on BodyAssignment.ASSIGNMENT_RULES order
+# $part (String) - the body part a tracker is assigned to
+# $missing (String) - the body parts it still needs, already formatted as a list
+onboarding-assign_trackers-warning = { $part } är tilldelad, men du måste också tilldela { $missing }!
 
+# $parts (String) - the body parts still missing a tracker, formatted as a list
+# $count (Number) - how many of them there are
+onboarding-assign_trackers-warning-required =
+    { $count ->
+    [one] { $parts } behöver fortfarande en spårare
+    *[other] { $parts } behöver fortfarande spårare
+    }
 
 ## Tracker mounting method choose
-
 onboarding-choose_mounting = Vilken kalibrerings-metod ska man använda?
+
 # Multiline text
 onboarding-choose_mounting-description = Monteringsriktningen korrigerar för placeringen av trackers på din kropp.
 
 ## Mounting method
+mounting_method_modal-title = Hur vill du kalibrera dina spårare?
+mounting_method_modal-description = Monteringsriktning korrigerar för spårarnas placering på din kropp. Du kan ändra detta senare i inställningarna.
 
+# Italicized text
+mounting_method-recommended = Rekommenderas
+mounting_method-select = Välj
+mounting_method-step = Stegmontering
+mounting_method-step-description = Ta ett steg framåt för att kalibrera dina trackers.
+mounting_method-step-needs_positional_head = Kräver ett headset eller en tracker med positionsspårning.
+mounting_method-pose = Posemontering
+mounting_method-pose-description = Håll en skidposition för att kalibrera dina trackers.
+mounting_method-manual = Manuell montering
+mounting_method-manual-description = Välj monteringsriktning manuellt för varje tracker.
 
 ## Tracker step mounting setup
-
+onboarding-step_mounting-title = Stegkalibrering av montering
+onboarding-step_mounting-description = För att dina trackers ska fungera måste vi tilldela dem en monteringsriktning så att de riktas in efter din fysiska montering.
+onboarding-step_mounting-step-title = Stegkalibrering av montering
+onboarding-step_mounting-step-0 = 1. Tryck på knappen "Monteringskalibrering".
+onboarding-step_mounting-step-1 = 2. Ta ett steg framåt, stanna sedan och stå helt stilla tills kalibreringen är klar.
 
 ## Step mounting calibration
+step_mounting-title = Stegkalibrering av montering
 
+# $status (String) - StepMountingStatus enum member name
+step_mounting-instructions-WAITING_FOR_MOVEMENT = Ta ett steg framåt och stå sedan stilla.
+step_mounting-instructions-RECORDING = Stå stilla när du har stannat, vi spelar fortfarande in.
+step_mounting-instructions-NEED_MORE_MOVEMENT = Låg tillförlitlighet — ta ett steg till eller gå tillbaka till din startpunkt och stå sedan stilla.
+step_mounting-instructions-PROCESSING = Vänta, beräknar din monteringsförskjutning...
+step_mounting-status-WAITING_FOR_MOVEMENT = Väntar på rörelse...
+step_mounting-status-RECORDING = Spelar in ditt steg...
+step_mounting-status-NEED_MORE_MOVEMENT = Ta ett steg till eller gå tillbaka...
+step_mounting-status-PROCESSING = Bearbetar...
+step_mounting-status-DONE = Klar!
+step_mounting-status-ERROR_NO_DATA = Kunde inte upptäcka någon rörelse. Försök igen.
+step_mounting-status-ERROR_THRESHOLD_EXCEEDED = Trackerns acceleration var ogiltig. Försök igen.
+step_mounting-status-ERROR_TIMEOUT = Tidsgränsen överskreds i väntan på rörelse. Försök igen.
+step_mounting-cancel = Avbryt
+step_mounting-close = Stäng
+step_mounting-next = Nästa steg
+step_mounting-retry = Försök igen
+settings-general-step_mounting_algorithm = Algoritm för stegmontering
+settings-general-step_mounting_algorithm-description = Välj hur stegmontering uppskattar trackerns riktning utifrån ditt steg.
+settings-general-step_mounting_algorithm-enhanced = Förbättrad (hastighet + adaptiv)
+settings-general-step_mounting_algorithm-enhanced-description = Använder en 600 ms förbuffert och justering i hastighetsdomänen, och ber om ett extra steg eller att du kliver tillbaka om tillförlitligheten är låg.
+settings-general-step_mounting_algorithm-classic = Klassisk
+settings-general-step_mounting_algorithm-classic-description = Motsvarar uppströms SlimeVR: dubbelintegrerar acceleration över ett fönster på minst 3 s och jämför förflyttningen mellan start- och slutpunkt.
+settings-general-fk_settings-constraint_mode = Profil för ledbegränsningar
+settings-general-fk_settings-constraint_mode-description = Välj mellan frikopplade anatomiska gränser och begränsningskoner från uppströms SlimeVR för A/B-jämförelse.
+settings-general-fk_settings-constraint_mode-anatomical = Förbättrad (anatomisk)
+settings-general-fk_settings-constraint_mode-anatomical-description = Frikopplar fotledens girning (±25°) från inversion/eversion, kopplar knävridning till böjning, separerar armbågens sidoböjning från underarmsrotation och begränsar fötterna på nytt efter IK.
+settings-general-fk_settings-constraint_mode-classic = Klassisk
+settings-general-fk_settings-constraint_mode-classic-description = Motsvarar begränsningskonerna i uppströms SlimeVR (55° fotledskon, 65° knäkon, ingen ny fotledsbegränsning efter IK).
 
 ## Tracker manual mounting setup
-
 onboarding-manual_mounting = Manuell montering
 onboarding-manual_mounting-description = Klicka på varje tracker och välj vilket håll de är monterade på
 onboarding-manual_mounting-next = Nästa steg
+onboarding-manual_mounting-automatic-title = Automatiskt monterade
+onboarding-manual_mounting-automatic-description = Dessa ställdes in av en monteringskalibrering. Välj en för att ange dess riktning manuellt.
+onboarding-manual_mounting-assign_link-title = Saknas en tracker?
+onboarding-manual_mounting-assign_link-description = Endast trackers som är tilldelade en kroppsdel visas här
 
 ## Tracker automatic mounting setup
-
 onboarding-automatic_mounting-title = Monterings-Kalibrering
-onboarding-automatic_mounting-description = För att SlimeVR trackers ska fungera, so måste vi tilldela en monterings-riktning för dina trackers för att linjera de med din fysiska tracker-montering.
+onboarding-automatic_mounting-description = För att dina trackers ska fungera måste vi tilldela dem en monteringsriktning så att de riktas in efter din fysiska montering.
 onboarding-automatic_mounting-manual_mounting = Manuell montering
 onboarding-automatic_mounting-next = Nästa steg
 onboarding-automatic_mounting-prev_step = Föregående steg
@@ -606,14 +1429,30 @@ onboarding-automatic_mounting-done-title = Monterings orientering kalibrerad.
 onboarding-automatic_mounting-done-description = Din monterings kalibrering är klar!
 onboarding-automatic_mounting-done-restart = Försök igen
 onboarding-automatic_mounting-mounting_reset-title = Monterings-återställning
+onboarding-automatic_mounting-mounting_reset-step-0 = 1. Sitt på huk i en "skidåkningspose" med böjda ben och överkroppen lutad framåt{ $feet ->
+    [tiptoe] , samtidigt som du står på tå
+    *[flat] { "" }
+    }. { $arms ->
+    [forward] Sträck armarna rakt fram framför dig.
+    [tpose_up] Sträck armarna rakt ut åt sidorna i 90 grader.
+    [tpose_down] Låt armarna hänga ner längs sidorna.
+    *[back] Håll armarna böjda.
+    }
 onboarding-automatic_mounting-mounting_reset-step-1 = 2. Tryck på "Återställ montering" knappen och vänta 3 sekunder innan trackerns montering kommer att återställas.
+onboarding-automatic_mounting-mounting_reset-feet-step-0 = 1. Stå på tå med båda fötterna pekande framåt. Alternativt kan du göra detta sittande på en stol.
+onboarding-automatic_mounting-mounting_reset-feet-step-1 = 2. Tryck på knappen "Fotkalibrering" och vänta i 3 sekunder innan trackernas monteringsriktning återställs.
 onboarding-automatic_mounting-preparation-title = Förberedning
 onboarding-automatic_mounting-preparation-v2-step-0 = 1. Tryck på "Full återställning" knappen.
 onboarding-automatic_mounting-preparation-v2-step-1 = 2. Stå rakt upp med dina armar vid sidan av dig. Kom ihåg att kolla framåt.
 onboarding-automatic_mounting-preparation-v2-step-2 = 3. Håll positioner tills 3s timern går ut.
+onboarding-automatic_mounting-preparation-v2-done = Det verkar som att du redan har utfört en fullständig återställning nyligen!
+onboarding-automatic_mounting-preparation-example-front = Stå rakt upp med benen parallella, armarna längs sidorna och titta rakt fram.
+onboarding-automatic_mounting-preparation-example-side = Sett från sidan ska du stå rakt och inte luta dig.
+onboarding-automatic_mounting-preparation-example-wrong = Sära inte på benen eller armarna.
+onboarding-automatic_mounting-return-home = Klar
 
 ## Tracker manual proportions setup
-
+onboarding-manual_proportions-back-scaled = Gå tillbaka till skalade proportioner
 onboarding-manual_proportions-fine_tuning_button = Finjustera automatiskt proportioner
 onboarding-manual_proportions-fine_tuning_button-disabled-tooltip = Var vänlig anslut ett VR-headset för att använda automatisk finjustering
 onboarding-manual_proportions-export = Exportera proportioner
@@ -625,40 +1464,186 @@ onboarding-manual_proportions-all_proportions = Alla proportioner
 onboarding-manual_proportions-estimated_height = Uppskattad användarlängd
 
 ## Tracker automatic proportions setup
-
 onboarding-automatic_proportions-back = Gå tillbaka till manuella proportioner
 onboarding-automatic_proportions-title = Mät din kropp
-onboarding-automatic_proportions-description = För att SlimeVR-trackers ska fungera behöver vi veta längden på dina ben. Denna korta kalibrering kommer att mäta den åt dig.
+onboarding-automatic_proportions-description = För att dina trackers ska fungera behöver vi veta längden på dina ben. Denna korta kalibrering kommer att mäta den åt dig.
 onboarding-automatic_proportions-prev_step = Föregående steg
 onboarding-automatic_proportions-put_trackers_on-title = Sätt på alla dina trackers
 onboarding-automatic_proportions-put_trackers_on-description = För att kalibrera proportionerna ska vi använda de trackers du just tilldelade. Sätt på dig alla dina trackers, du kan se vilka som är vilka i figuren till höger.
 onboarding-automatic_proportions-put_trackers_on-next = Jag har på mig alla trackers
+onboarding-automatic_proportions-requirements-title = Krav
+
+# Each line of text is a different list item
+onboarding-automatic_proportions-requirements-descriptionv2 = Du har åtminstone tillräckligt många trackers för att spåra dina fötter (vanligtvis 5 trackers).
+    Du har på dig dina trackers och ditt headset.
+    Dina trackers och ditt headset är anslutna till { -app-name }-servern och fungerar som de ska (t.ex. inget hackande, inga frånkopplingar osv.).
+    Ditt headset skickar positionsdata till { -app-name }-servern (detta innebär vanligtvis att SteamVR körs och är anslutet till { -app-name } via SlimeVR:s SteamVR-drivrutin).
+    Din spårning fungerar och återger dina rörelser korrekt (du har t.ex. utfört en fullständig återställning och de rör sig åt rätt håll när du sparkar, böjer dig framåt, sätter dig ner osv.).
+onboarding-automatic_proportions-requirements-next = Jag har läst kraven
+onboarding-automatic_proportions-start_recording-title = Gör dig redo att röra på dig
 onboarding-automatic_proportions-start_recording-description = Vi kommer nu att spela in några specifika poser och rörelser. Dessa kommer att visas på nästa skärm. Var redo att starta när du trycker på knappen!
+onboarding-automatic_proportions-start_recording-next = Starta inspelning
+onboarding-automatic_proportions-recording-title = REC
+onboarding-automatic_proportions-recording-description-p0 = Inspelning pågår...
+onboarding-automatic_proportions-recording-description-p1 = Gör rörelserna som visas nedan:
+
+# Each line of text is a different list item
+onboarding-automatic_proportions-recording-steps = Stå rakt upp och rulla huvudet i en cirkel.
+    Böj ryggen framåt och sätt dig på huk. Medan du sitter på huk, titta åt vänster och sedan åt höger.
+    Vrid överkroppen åt vänster (moturs) och sträck dig ner mot golvet.
+    Vrid överkroppen åt höger (medurs) och sträck dig ner mot golvet.
+    Rulla höfterna i en cirkelrörelse som om du använder en rockring.
+    Om det finns tid kvar av inspelningen kan du upprepa dessa steg tills den är klar.
+onboarding-automatic_proportions-recording-processing = Bearbetar resultatet
+
+# $time (Number) - Seconds left for the automatic calibration recording to finish (max 20)
+onboarding-automatic_proportions-recording-timer =
+    { $time ->
+    [one] 1 sekund kvar
+    *[other] { $time } sekunder kvar
+    }
+onboarding-automatic_proportions-verify_results-title = Verifiera resultat
+onboarding-automatic_proportions-verify_results-description = Kontrollera resultaten nedan, ser de korrekta ut?
+onboarding-automatic_proportions-verify_results-results = Inspelningsresultat
+onboarding-automatic_proportions-verify_results-processing = Bearbetar resultatet
+onboarding-automatic_proportions-verify_results-redo = Gör om inspelningen
+onboarding-automatic_proportions-verify_results-confirm = De stämmer
+onboarding-automatic_proportions-done-title = Kroppen uppmätt och sparad.
+onboarding-automatic_proportions-done-description = Kalibreringen av dina kroppsproportioner är klar!
+onboarding-automatic_proportions-error_modal-v2 = <b>Varning:</b> Ett fel uppstod när proportionerna skulle beräknas!
+    Detta beror troligen på ett problem med monteringskalibreringen. Se till att din spårning fungerar som den ska innan du försöker igen.
+    Vänligen <docs>läs dokumentationen</docs> eller gå med i vår <discord>Discord</discord> för hjälp ^_^
+onboarding-automatic_proportions-error_modal-confirm = Uppfattat!
+onboarding-automatic_proportions-smol_warning = Din angivna längd på { $height } är mindre än den lägsta godkända längden på { $minHeight }.
+    <b>Gör om mätningarna och kontrollera att de är korrekta.</b>
+onboarding-automatic_proportions-smol_warning-cancel = Gå tillbaka
 
 ## User height calibration
-
+onboarding-user_height-title = Hur lång är du?
+onboarding-user_height-need_head_tracker = Ett headset och handkontroller med positionsspårning krävs för att utföra kalibreringen.
+onboarding-user_height-calculate = Beräkna min längd automatiskt
+onboarding-user_height-error_bounds = Inmatat värde är för högt eller för lågt
+onboarding-user_height-error_format = Felaktigt inmatningsformat
+onboarding-user_height-next_step = Fortsätt och spara
+onboarding-user_height-manual-proportions = Manuella proportioner
+onboarding-user_height-calibration-title = Kalibreringsförlopp
+onboarding-user_height-calibration-RECORDING_FLOOR = Nudda golvet med spetsen på din handkontroll
+onboarding-user_height-calibration-WAITING_FOR_RISE = Ställ dig upp igen
+onboarding-user_height-calibration-WAITING_FOR_FW_LOOK = Ställ dig upp igen och titta framåt
+onboarding-user_height-calibration-WAITING_FOR_FW_LOOK-ok = Se till att huvudet är rakt och vågrätt
+onboarding-user_height-calibration-WAITING_FOR_FW_LOOK-low = Titta inte ner i golvet
+onboarding-user_height-calibration-WAITING_FOR_FW_LOOK-high = Titta inte för högt upp
+onboarding-user_height-calibration-WAITING_FOR_CONTROLLER_PITCH = Se till att handkontrollen pekar nedåt
+onboarding-user_height-calibration-RECORDING_HEIGHT = Ställ dig upp och stå helt stilla!
+onboarding-user_height-calibration-DONE = Lyckades!
+onboarding-user_height-calibration-ERROR_TIMEOUT = Tidsgränsen för kalibrering överskreds, försök igen.
+onboarding-user_height-calibration-ERROR_TOO_HIGH = Den uppmätta längden är för hög, försök igen.
+onboarding-user_height-calibration-ERROR_TOO_SMALL = Den uppmätta längden är för låg. Se till att stå rakt och titta framåt i slutet av kalibreringen.
+onboarding-user_height-calibration-error = Kalibreringen misslyckades
+onboarding-user_height-manual-tip = Medan du justerar din längd kan du prova olika poser och se hur skelettet stämmer överens med din kropp.
+onboarding-user_height-reset-warning = <b>Varning:</b> Detta återställer dina proportioner så att de baseras på din längd.
+    Är du säker på att du vill göra detta?
 
 ## Home
-
+home-settings = Inställningar för startsidan
 home-settings-close = Stäng
+home-connection_group-wifi = Wi-Fi-trackers
+home-connection_group-driver = VR-enheter
+home-connection_group-vmc = VMC-trackers
+home-connection_group-vrc = VRChat OSC-trackers
+home-new_trackers-count =
+    { $count ->
+    [one] { $count } ny tracker
+    *[other] { $count } nya trackers
+    }
+home-new_trackers-pill = { $count } nya
+home-new_trackers-add = Lägg till
+home-new_trackers-add_all = Lägg till alla
+home-new_trackers-adding = Ansluter…
+home-new_trackers-ignore = Ignorera tills { -app-name } startar om
+home-new_trackers-official_board = SlimeVR Tracker
+home-no_trackers-title = Inga trackers anslutna
+home-no_trackers-description = Anslut en tracker eller slå på dina befintliga trackers för att komma igång
 home-no_trackers-connect = Ansluta spårare
+home-no_trackers-guide = Visa installationsguide
+
+# Accessible names and tooltips for the icon-only buttons in a connection group's toolbox
+tracker-connection-metrics = Realtidstelemetri
+tracker-connection-dongle_settings = Dongle-inställningar
+tracker-connection-collapse = Fäll ihop grupp
+tracker-connection-expand = Expandera grupp
 
 ## Trackers Still On notification
-
+trackers_still_on-modal-title = Trackers är fortfarande på
+trackers_still_on-modal-description = En eller flera trackers är fortfarande på.
+    Vill du ändå avsluta { -app-name }?
 trackers_still_on-modal-confirm = Stäng { -app-name }
+trackers_still_on-modal-cancel = Vänta...
 
 ## Firmware tool globals
-
+firmware_tool-next_step = Nästa steg
+firmware_tool-previous_step = Föregående steg
+firmware_tool-ok = Ser bra ut
+firmware_tool-retry = Försök igen
+firmware_tool-select_all = Välj alla trackers
 firmware_tool-loading = Ansluter till server
 
 ## Firmware tool Steps
-
+firmware_tool = DIY-firmwareverktyg
+firmware_tool-description = Gör att du kan konfigurera och flasha dina DIY-trackers
+firmware_tool-not_available = Hoppsan, firmwareverktyget är inte tillgängligt för tillfället. Kom tillbaka senare!
+firmware_tool-not_compatible = Firmwareverktyget är inte kompatibelt med denna version av servern. Uppdatera din server!
+firmware_tool-select_source = Välj firmware att flasha
+firmware_tool-select_source-description = Välj den firmware du vill flasha på ditt kort
+firmware_tool-select_source-error = Kunde inte läsa in källor
+firmware_tool-select_source-board_type = Korttyp
+firmware_tool-select_source-firmware = Firmware-källa
 firmware_tool-select_source-version = Firmware-version
+firmware_tool-select_source-official = SlimeVR
+firmware_tool-select_source-dev = Utveckling
+firmware_tool-select_source-latest = Senaste
+firmware_tool-select_source-prerelease = Förhandsversion
+firmware_tool-select_source-not_selected = Ingen källa vald
+firmware_tool-select_source-no_boards = Inga tillgängliga kort för denna källa
+firmware_tool-select_source-no_versions = Inga tillgängliga versioner för denna källa
+firmware_tool-board_defaults = Konfigurera ditt kort
+firmware_tool-board_defaults-description = Ställ in stift eller inställningar för din hårdvara
+firmware_tool-board_defaults-add = Lägg till
+
+# Accessible name for the trash icon that removes a component
+firmware_tool-board_defaults-remove = Ta bort
+firmware_tool-board_defaults-reset = Återställ till standard
+firmware_tool-board_defaults-error-required = Obligatoriskt fält
+firmware_tool-board_defaults-error-format = Ogiltigt format
+firmware_tool-board_defaults-error-format-number = Inte ett tal
+firmware_tool-flash_method_step = Flashningsmetod
+firmware_tool-flash_method_step-description = Välj vilken flashningsmetod du vill använda
+firmware_tool-flash_method_step-ota-v2 =
+    .label = Wi-Fi
+    .description = Använd trådlös metod (OTA). Din tracker använder Wi-Fi för att uppdatera sin firmware. Fungerar endast på trackers som redan har konfigurerats.
+firmware_tool-flash_method_step-ota-info = Vi använder dina Wi-Fi-uppgifter för att flasha trackern och bekräfta att allt fungerade korrekt.
+    <b>Vi lagrar inte dina Wi-Fi-uppgifter!</b>
+firmware_tool-flash_method_step-serial-v2 =
+    .label = USB
+    .description = Använd en USB-kabel för att uppdatera din tracker.
+firmware_tool-flashbtn_step = Tryck på boot-knappen
+firmware_tool-flashbtn_step-description = Innan du går vidare till nästa steg finns det några saker du behöver göra
+firmware_tool-flashbtn_step-board_SLIMEVR = Stäng av trackern, ta bort höljet (om det finns något), anslut USB-kabeln till datorn och följ sedan stegen för din revision av SlimeVR-kortet:
+firmware_tool-flashbtn_step-board_SLIMEVR-r11-v2 = Slå på trackern samtidigt som du kortsluter den andra rektangulära FLASH-kontaktytan från kanten på ovansidan av kortet mot mikrokontrollerns metallskärm. Trackerns lysdiod bör blinka kort.
+firmware_tool-flashbtn_step-board_SLIMEVR-r12-v2 = Slå på trackern samtidigt som du kortsluter den runda FLASH-kontaktytan på ovansidan av kortet mot mikrokontrollerns metallskärm. Trackerns lysdiod bör blinka kort.
+firmware_tool-flashbtn_step-board_SLIMEVR-r14-v2 = Slå på trackern samtidigt som du håller in FLASH-knappen på ovansidan av kortet. Trackerns lysdiod bör blinka kort.
+firmware_tool-flashbtn_step-board_OTHER = Innan du flashar behöver du troligen försätta trackern i bootloader-läge.
+    Oftast innebär det att du trycker på boot-knappen på kortet innan flashningen startar.
+    Om flashningen får timeout i början beror det troligen på att trackern inte var i bootloader-läge.
+    Se flashningsinstruktionerna för ditt kort för att lära dig hur du går in i bootloader-läge.
+firmware_tool-flash_method_ota-title = Flashar via Wi-Fi
 firmware_tool-flash_method_ota-devices = Upptäckta OTA enheter:
 firmware_tool-flash_method_ota-no_devices = Det finns inga kort som kan uppdateras med OTA, se till att du valde rätt kort-typ
+firmware_tool-flash_method_serial-title = Flashar via USB
 firmware_tool-flash_method_serial-wifi = Wi-Fi information:
 firmware_tool-flash_method_serial-devices-label = Upptäckta seriell enheter:
 firmware_tool-flash_method_serial-devices-placeholder = Välj en seriell enhet.
+firmware_tool-flash_method_serial-unknown_device = { $name } (ej igenkänd)
 firmware_tool-flash_method_serial-no_devices = Det finns inga kompatibla upptäckta seriella enheter, se till att trackern är inkopplad
 firmware_tool-build_step = Bygger
 firmware_tool-build_step-description = Mjukvaran byggs, var vänlig vänta
@@ -669,48 +1654,64 @@ firmware_tool-flashing_step-flash_more = Flasha fler trackers
 firmware_tool-flashing_step-exit = Stäng
 
 ## firmware tool build status
-
+firmware_tool-build-QUEUED = Väntar på att byggas...
 firmware_tool-build-CREATING_BUILD_FOLDER = Skapar bygges-filen
+firmware_tool-build-DOWNLOADING_SOURCE = Laddar ner källkoden
+firmware_tool-build-EXTRACTING_SOURCE = Extraherar källkoden
 firmware_tool-build-BUILDING = Bygger mjukvaran.
 firmware_tool-build-SAVING = Sparar bygget.
 firmware_tool-build-DONE = Byggning färdig
 firmware_tool-build-ERROR = Kunde ej bygga mjukvaran
 
 ## Firmware update status
-
 firmware_update-status-DOWNLOADING = Laddar ner mjukvaran
 firmware_update-status-NEED_MANUAL_REBOOT-v2 = Var vänlig och stäng av och på trackern
+firmware_update-status-AUTHENTICATING = Autentiserar med MCU:n
 firmware_update-status-UPLOADING = Laddar upp mjukvaran
+firmware_update-status-SYNCING_WITH_MCU = Synkroniserar med MCU:n
 firmware_update-status-REBOOTING = Tillämpar uppdateringen
 firmware_update-status-PROVISIONING = Ställer in Wi-Fi informationen
 firmware_update-status-DONE = Uppdatering klar!
 firmware_update-status-ERROR_DEVICE_NOT_FOUND = Kunde inte hitta enheten
 firmware_update-status-ERROR_TIMEOUT = Uppdateringsprocessen är i timeout
 firmware_update-status-ERROR_DOWNLOAD_FAILED = Kunde inte ladda ner mjukvaran
+firmware_update-status-ERROR_AUTHENTICATION_FAILED = Kunde inte autentisera med MCU:n
 firmware_update-status-ERROR_UPLOAD_FAILED = Kunde inte ladda upp mjukvaran
 firmware_update-status-ERROR_PROVISIONING_FAILED = Kunde inte ställa in Wi-Fi informationen
 firmware_update-status-ERROR_UNSUPPORTED_METHOD = Uppdaterings-metoden är inte stödd
 firmware_update-status-ERROR_UNKNOWN = Okänd errror
 
 ## Dedicated Firmware Update Page
-
 firmware_update-title = Mjukvaro-uppdatering
 firmware_update-devices = Tillgängliga enheter
+firmware_update-devices-description = Välj de trackers du vill uppdatera till den senaste versionen av SlimeVR-firmware.
+firmware_update-no_devices = Se till att de trackers du vill uppdatera är PÅ och anslutna till Wi-Fi!
+firmware_update-changelog-title = Uppdaterar till { $version }
+firmware_update-looking_for_devices = Söker efter enheter att uppdatera...
+firmware_update-retry = Försök igen
+firmware_update-update = Uppdatera valda spårare
 firmware_update-exit = Stäng
 
 ## Tray Menu
-
+tray_menu-show = Visa
 tray_menu-hide = Göm
+tray_menu-quit = Avsluta
 
 ## First exit modal
+tray_or_exit_modal-title = Vad ska stängningsknappen göra?
 
 # Multiline text
 tray_or_exit_modal-description = Detta gör att du kan välja om du vill avsluta servern eller minimera den till facket när du trycker på stäng-knappen. Du kan ändra detta senare i gränssnittsinställningarna!
+tray_or_exit_modal-radio-exit = Avsluta vid stängning
 tray_or_exit_modal-radio-tray = Minimera till systemfältet
+tray_or_exit_modal-submit = Spara
 tray_or_exit_modal-cancel = Avbryt
 
 ## Unknown device modal
 
+# VRChat config warnings
+vrc_config-page-title = Konfigurationsvarningar för VRChat
+vrc_config-page-desc = Den här sidan visar status för dina VRChat-inställningar och vilka inställningar som är inkompatibla med { -app-name }. Vi rekommenderar starkt att du åtgärdar alla varningar som visas här för bästa användarupplevelse med { -app-name }.
 vrc_config-page-help = Hittar inte inställningen?
 vrc_config-page-help-desc = Kolla vår <a>dokumentation på detta området!</a>
 vrc_config-page-big_menu = Tracking & IK (stora menyn)
@@ -735,21 +1736,610 @@ vrc_config-tracker_model-UNKNOWN = Okänd
 vrc_config-tracker_model-AXIS = Vridaxel
 vrc_config-tracker_model-BOX = Låda
 vrc_config-tracker_model-SPHERE = Sfär
+vrc_config-tracker_model-SYSTEM = System
 vrc_config-avatar_measurement_type-UNKNOWN = Okänd
 vrc_config-avatar_measurement_type-HEIGHT = Längd
 vrc_config-avatar_measurement_type-ARM_SPAN = Armspann
 
 ## Error collection consent modal
-
 error_collection_modal-title = Kan vi samla errors?
+error_collection_modal-subtitle = Att dela felrapporter hjälper oss att hitta och åtgärda buggar snabbare.
+error_collection_modal-change_later = Du kan ändra den här inställningen senare under avsnittet Beteende på inställningssidan.
 error_collection_modal-confirm = Jag tillåter.
 error_collection_modal-cancel = Jag vill inte
 
 ## Crash screen
-
+crash_screen-title = Något gick fel
+crash_screen-description = Gränssnittet kraschade. Att ladda om brukar lösa det. Om du rapporterar problemet, bifoga fel-ID:t nedan.
+crash_screen-event_id = Fel-ID: { $id }
+crash_screen-copy = Kopiera fel-ID
+crash_screen-reload = Ladda om
 
 ## Tracking checklist section
-
+tracking_checklist = Checklista för spårning
+tracking_checklist-settings = Inställningar för spårningschecklista
 tracking_checklist-settings-close = Stäng
+
+# Accessible name and tooltip for the icon-only button that collapses/expands the checklist panel
+tracking_checklist-collapse = Fäll ihop checklista
+tracking_checklist-expand = Expandera checklista
+tracking_checklist-status-incomplete = Du är inte redo att använda { -app-name }!
+tracking_checklist-status-partial =
+    { $count ->
+    [one] Du har 1 varning!
+    *[other] Du har { $count } varningar!
+    }
+tracking_checklist-status-complete = Du är redo att använda { -app-name }!
+tracking_checklist-MOUNTING_METHOD = Välj en metod för monteringskalibrering
+tracking_checklist-MOUNTING_METHOD-desc = Välj hur dina spårare ska kalibreras efter hur de är monterade på kroppen.
+tracking_checklist-MOUNTING_METHOD-settings_desc = Visas när du inte har valt en metod för monteringskalibrering.
+tracking_checklist-MOUNTING_CALIBRATION = Utför en monteringskalibrering
+tracking_checklist-MOUNTING_CALIBRATION-settings_desc = Visas när dina spårare behöver en monteringskalibrering.
+tracking_checklist-FEET_MOUNTING_CALIBRATION = Utför en monteringskalibrering för fötter
+tracking_checklist-FEET_MOUNTING_CALIBRATION-settings_desc = Visas när dina fotspårare behöver en monteringskalibrering.
+tracking_checklist-FULL_RESET = Utför en fullständig återställning
+tracking_checklist-FULL_RESET-desc = Vissa spårare behöver återställas.
+tracking_checklist-FULL_RESET-settings_desc = Visas när vissa av dina spårare behöver en fullständig återställning.
+tracking_checklist-STEAMVR_DISCONNECTED = Anslut till SteamVR
+tracking_checklist-STEAMVR_DISCONNECTED-desc = SteamVR körs inte, eller så har du ännu inte anslutit ditt headset till SteamVR.
+tracking_checklist-STEAMVR_DISCONNECTED-settings_desc = Visas när SteamVR inte körs eller SlimeVR-drivrutinen inte läses in.
+tracking_checklist-STEAMVR_DISCONNECTED-driver_blocked-desc = Drivrutinen har blockerats av SteamVR på grund av en tidigare SteamVR-krasch.
+tracking_checklist-STEAMVR_DISCONNECTED-driver_disabled-desc = Drivrutinen är inaktiverad i SteamVR-inställningarna.
+tracking_checklist-STEAMVR_DISCONNECTED-driver_not_installed-desc = Drivrutinen är inte installerad.
+tracking_checklist-STEAMVR_DISCONNECTED-open = Starta SteamVR
+tracking_checklist-STEAMVR_DISCONNECTED-enable = Aktivera drivrutin
+tracking_checklist-STEAMVR_HANDS_ENABLED = Handspårare aktiverade
+tracking_checklist-STEAMVR_HANDS_ENABLED-desc = Du har aktiverat de virtuella handspårarna i SteamVR. Detta gör att knapptryckningar inte fungerar i SteamVR och i spel.
+tracking_checklist-STEAMVR_HANDS_ENABLED-settings_desc = Visas när dina händer dirigeras till SteamVR/Monado på ett sätt som ersätter indata från dina riktiga handkontroller.
+tracking_checklist-STEAMVR_HANDS_ENABLED-go = Inaktivera dem
+tracking_checklist-STANDABLE_INSTALLED = Standable är installerat
+tracking_checklist-STANDABLE_INSTALLED-desc = Standable orsakar ofta spårningsproblem när det används tillsammans med { -app-name }. Standable bör avinstalleras helt i Steam för att undvika problem.
+    Du måste stänga SteamVR innan du avinstallerar Standable i Steam.
+tracking_checklist-STANDABLE_INSTALLED-settings_desc = Visas när Standable är installerat, eftersom det ofta orsakar spårningsproblem med { -app-name }.
+tracking_checklist-TRACKERS_REST_CALIBRATION = Kalibrera dina spårare
+tracking_checklist-TRACKERS_REST_CALIBRATION-desc = Du utförde inte spårarkalibrering. Låt dina spårare (markerade i gult) vila på en stabil yta i några sekunder.
+tracking_checklist-TRACKERS_REST_CALIBRATION-settings_desc = Visas när dina spårare fortfarande behöver vila på en stabil yta för att kalibreras.
+tracking_checklist-TRACKER_ERROR = Spårare med fel
+tracking_checklist-TRACKER_ERROR-desc = Vissa av dina spårare har ett fel. Starta om spårarna som är markerade i gult.
+tracking_checklist-TRACKER_ERROR-settings_desc = Visas när en spårare rapporterar ett fel och behöver startas om.
+tracking_checklist-VRCHAT_SETTINGS = Konfigurera VRChat-inställningar
+tracking_checklist-VRCHAT_SETTINGS-desc = Du har felkonfigurerade VRChat-inställningar! Detta kan påverka din spårning negativt.
+tracking_checklist-VRCHAT_SETTINGS-settings_desc = Visas när dina VRChat-inställningar kan försämra din spårning.
+tracking_checklist-VRCHAT_SETTINGS-open = Gå till VRChat-varningar
+tracking_checklist-UNASSIGNED_HMD = VR-headset inte tilldelat till Huvud
+tracking_checklist-UNASSIGNED_HMD-desc = VR-headsetet bör tilldelas som en huvudspårare.
+tracking_checklist-UNASSIGNED_HMD-settings_desc = Visas när ditt VR-headset inte är tilldelat till huvudet.
+tracking_checklist-NETWORK_PROFILE_PUBLIC = Ändra din nätverksprofil
+tracking_checklist-NETWORK_PROFILE_PUBLIC-desc =
+    { $count ->
+    [one] Din nätverksprofil är för närvarande inställd på Offentlig ({ $adapters }).
+    Detta rekommenderas inte för att { -app-name } ska fungera korrekt.
+    <PublicFixLink>Se hur du åtgärdar det här.</PublicFixLink>
+    *[other] Vissa av dina nätverkskort är inställda på offentlig:
+    { $adapters }
+    Detta rekommenderas inte för att { -app-name } ska fungera korrekt.
+    <PublicFixLink>Se hur du åtgärdar det här.</PublicFixLink>
+    }
+tracking_checklist-NETWORK_PROFILE_PUBLIC-open = Öppna Kontrollpanelen
+tracking_checklist-NETWORK_PROFILE_PUBLIC-settings_desc = Visas när ett nätverkskort är inställt på Offentligt, vilket kan hindra spårare från att ansluta.
+tracking_checklist-STAY_ALIGNED_CONFIGURED = Konfigurera Stay Aligned
+tracking_checklist-STAY_ALIGNED_CONFIGURED-desc = Spela in Stay Aligned-poserna för att minska drift
+tracking_checklist-STAY_ALIGNED_CONFIGURED-settings_desc = Visas när Stay Aligned inte är aktiverat.
+tracking_checklist-STAY_ALIGNED_CONFIGURED-open = Öppna inställningar för Stay Aligned
+tracking_checklist-VRCHAT_OSC_TRACKING_DISABLED = Aktivera OSC-spårningsdata i VRChat
+tracking_checklist-VRCHAT_OSC_TRACKING_DISABLED-desc = VRChat är anslutet, men skickar inte tillbaka dina spårningsdata för huvud och händer. Slå på reglaget för OSC-spårningsdata i VRChats inställningar. <OscTrackingLink>Se hur du aktiverar det.</OscTrackingLink>
+tracking_checklist-VRCHAT_OSC_TRACKING_DISABLED-settings_desc = Visas när VRChat är anslutet men inte skickar tillbaka dina spårningsdata för huvud och händer.
+tracking_checklist-VRCHAT_OSC_TRACKING_DISABLED-open = Gå till VRChats OSC-inställningar
+tracking_checklist-ignore = Ignorera
+preview-recenter_mocap = Centrera om mocap-läge
+preview-disable_render = Inaktivera rendering
+preview-disabled_render = Rendering inaktiverad
+preview-render_mode = Byt renderingsläge
+preview-reset_camera = Återställ kamera
 toolbar-mounting_calibration = Monterings-återställning
+toolbar-mounting_calibration-pick_method = Välj monteringsmetod
+toolbar-mounting_calibration-default = Kropp
 toolbar-mounting_calibration-feet = Fötter
+toolbar-mounting_calibration-toes = Tår
+toolbar-mounting_calibration-fingers = Fingrar
+toolbar-drift_reset = Driftåterställning
+toolbar-assigned_trackers =
+    { $count ->
+    [one] { $count } spårare tilldelad
+    *[other] { $count } spårare tilldelade
+    }
+toolbar-unassigned_trackers =
+    { $count ->
+    [one] { $count } spårare otilldelad
+    *[other] { $count } spårare otilldelade
+    }
+
+## Native app
+titlebar-restore = Återställ fönster
+navbar-checklist = Checklista
+navbar-more = Mer
+navbar-vr_mode = VR-läge
+sidebar-skeleton = 3D-skelett
+sidebar-skeleton-unavailable = Skelettförhandsvisning inte tillgänglig
+bvh-save_path = Sökväg till BVH-fil
+home-connection_group-hid = HID-spårare
+home-connection_group-dongle = Dongel #{ $id }
+home-no_assigned_trackers-title = Inga tilldelade spårare
+home-no_assigned_trackers-description = Tilldela dina spårare för att visa dem i den här listan.
+tracker-table-column-signal = Ping / Signalstyrka
+tracker-connection-rssi_series = { $tracker } · RSSI
+tracker-connection-loss_series = { $tracker } · { tracker-infos-packet_loss }
+tracker-connection-metrics_empty = Ingen aktuell radiotelemetri
+tracker-stay_aligned-locked = Stay Aligned låst
+tracking_checklist-FIRMWARE_UPDATE = Uppdatera spårarfirmware
+
+## Native settings
+settings-section-select = Inställningsavsnitt
+settings-host-feature_unavailable = { $feature } är inte tillgängligt på den här värden.
+settings-host-service_unavailable = Den här värden tillhandahåller ingen inställningstjänst.
+settings-profiles-active = Aktiv profil
+settings-profiles-active_badge = Aktiv
+settings-profiles-no_active = Ingen aktiv profil
+settings-interface-behavior-start_on_boot = Starta när jag loggar in
+settings-interface-behavior-performance = Prestanda
+settings-interface-behavior-fast_mode = Snabbläge
+settings-interface-behavior-fast_mode-description = Uppdatera livegränssnittet oftare.
+settings-home-trackers = Visa spårare
+settings-home-trackers-assigned = Tilldelade spårare
+settings-home-trackers-all = Alla spårare
+settings-keybinds-delay_ms = Fördröjning (millisekunder)
+settings-keybinds-edit = Redigera
+settings-keybinds-empty = Inga genvägsåtgärder är registrerade.
+settings-keybinds-record = Spela in genväg
+settings-keybinds-unbound = Obunden
+settings-tracking-filtering-description = Balansera minskat skak mot spårningsfördröjning.
+settings-tracking-position_constraints = Position och begränsningar
+settings-trackers-calibration_group = Magnetometer och kalibrering
+settings-trackers-calibration_mode = Kalibreringsläge
+settings-trackers-drift_compensation = Driftkompensation
+settings-value-seconds = { $label } (sekunder)
+settings-resets-delays = Återställningsfördröjningar
+settings-resets-delays-description = Tid att inta position före varje återställning.
+settings-resets-tap = Knacka för att återställa
+settings-resets-tap-description = Aktivera återställningsgester på spårare som stöds.
+settings-routing-cell-fixed = Fast
+settings-routing-cell-na = Ej tillämpligt
+settings-routing-output-driver_short = Drivrutin
+settings-routing-output-vrc_short = VRC
+settings-osc-vrchat-send_head = Skicka huvud
+settings-osc-vrchat-send_toes = Skicka tår
+settings-osc-vrchat-use_oscquery = Upptäck med OSCQuery
+settings-osc-vmc-avatar-pick = Välj avatar (.vrm eller .glb)…
+settings-osc-vmc-avatar-clear = Rensa avatar
+settings-osc-vmc-avatar-none = Ingen VRM-avatar inläst
+vrc_config-badge-matches = Matchar
+vrc_config-badge-muted = Tystad
+vrc_config-badge-review = Granska
+vrc_config-empty = Inga inställningar att kontrollera.
+settings-serial-auto = Auto
+settings-serial-baud = { $baud } baud
+settings-serial-connect_tracker = Anslut en spårare via USB och välj dess serieport.
+settings-serial-connection_failed = Seriell anslutning misslyckades
+settings-serial-device_disconnected = Den valda spåraren kopplades från.
+settings-serial-device_info = Enhetsinfo
+settings-serial-factory_reset-confirm = Fabriksåterställ { $tracker }?
+settings-serial-factory_reset-loss = Spårarens Wi-Fi-uppgifter och kalibrering kommer att raderas.
+settings-serial-unavailable = Den här värden tillhandahåller ingen seriekonsol.
+settings-serial-waiting_output = Väntar på seriell utdata.
+settings-logs-level-all = Alla nivåer
+settings-logs-level-trace = Spårning
+settings-logs-matches_empty = Inga loggposter matchar den valda nivån.
+settings-logs-unavailable = Loggströmning är inte tillgänglig på den här värden.
+settings-config-title = Konfiguration
+settings-config-description = Visa den aktuella konfigurationen eller öppna mappen som innehåller dess filer.
+settings-config-inspect = Visa rå JSON
+settings-config-refresh = Uppdatera rå JSON
+settings-config-hide = Dölj JSON
+
+## Desktop tray, close guard, and Wave 8 UI
+tray-show = Visa { -app-name }
+tray-quit = Avsluta { -app-name }
+tray-tooltip = { -app-name } Server
+exit_warning-title = Spårare är fortfarande anslutna
+exit_warning-description =
+    { $count ->
+    [one] 1 spårare är för närvarande ansluten. Om du stänger { -app-name } stoppas spårningen.
+    *[other] { $count } spårare är för närvarande anslutna. Om du stänger { -app-name } stoppas spårningen.
+    }
+exit_warning-confirm = Avsluta ändå
+exit_warning-minimize = Minimera till systemfältet
+exit_warning-cancel = Avbryt
+settings-stay_aligned-unavailable = Inte tillgänglig
+settings-stay_aligned-use_pose = Använd pose
+settings-stay_aligned-reset_pose = Återställ pose
+settings-stay_aligned-hide_poses = Dölj alternativ för vilopose
+settings-stay_aligned-loading = Läser in inställningar för Stay Aligned…
+settings-stay_aligned-settings_unavailable = Inställningar för Stay Aligned är inte tillgängliga.
+settings-stay_aligned-save_error = Kunde inte spara inställningar för Stay Aligned.
+settings-stay_aligned-debug-report = Diagnostikrapport
+settings-stay_aligned-debug-copied = Kopierat
+settings-stay_aligned-debug-copy_requested = Kopiering begärd
+settings-stay_aligned-debug-copy_failed = Kunde inte kopiera. Markera rapporten för att kopiera den manuellt.
+settings-stay_aligned-debug-no_corrections = Inga spårarkorrigeringar har rapporterats.
+settings-stay_aligned-recorder-get_into_position = Inta position
+settings-stay_aligned-recorder-cancelled = Poseinspelningen avbröts.
+settings-stay_aligned-recorder-unavailable = Poseinspelning är inte tillgänglig.
+settings-stay_aligned-recorder-already_running = En poseinspelning pågår redan.
+settings-stay_aligned-recorder-start_error = Kunde inte starta poseinspelningen.
+settings-stay_aligned-recorder-cancel_error = Kunde inte avbryta poseinspelningen.
+tracking_checklist-checking = Kontrollerar spårningskonfigurationen…
+tracking_checklist-status-checking = Kontrollerar
+tracking_checklist-status-clear = Ingen åtgärd krävs
+tracking_checklist-status-required = Krävs
+tracking_checklist-status-blocked = Blockerad av ett tidigare steg
+tracking_checklist-status-warning = Rekommenderas
+tracking_checklist-muted_session = Tystad för den här sessionen
+tracking_checklist-muted_permanent = Tystad permanent
+tracking_checklist-mute_session = Tysta för den här sessionen
+tracking_checklist-mute_permanent = Tysta permanent
+tracking_checklist-muted_steps = Tystade steg ({ $count })
+tracking_checklist-muted_empty = Inga tystade steg.
+tracking_checklist-permanent_unavailable = Permanent tystning är inte tillgänglig. Sessionstystningar gäller tills sessionen avslutas.
+tracking_checklist-error-open_network = Kunde inte öppna nätverksinställningarna.
+tracking_checklist-error-run_action = Kunde inte köra den här åtgärden.
+tracking_checklist-error-save_mute = Kunde inte spara tystningen i checklistan.
+vr_mode-unavailable_count = Otillgängliga: { $count }
+vr_mode-status_summary = Statusöversikt för spårare
+onboarding-assign_trackers-update_error = Kunde inte uppdatera spårartilldelningarna.
+onboarding-assign_trackers-stale = Spåraren eller den aktiva profilen har ändrats. Välj spåraren igen.
+onboarding-assign_trackers-replace_title = Ersätta spåraren som är tilldelad { $part }?
+onboarding-assign_trackers-replace_desc = Tilldelningen för { $tracker } tas bort.
+onboarding-assign_trackers-replace_confirm = Ersätt spårare
+onboarding-assign_trackers-changed = Den tilldelade spåraren har ändrats. Välj kroppsdelen igen.
+onboarding-assign_trackers-reset_desc = Tilldelningen tas bort för alla tilldelade spårare.
+onboarding-save_error = Kunde inte spara konfigurationen. Försök igen.
+onboarding-confirm_error = Kunde inte öppna bekräftelsen för konfigurationen.
+onboarding-wifi-unavailable = Wi-Fi-konfigurering via USB är inte tillgänglig i den här sessionen.
+onboarding-wifi-generic_error = Kunde inte konfigurera spåraren via USB.
+onboarding-wifi-password_min = Ange minst 8 byte, eller lämna lösenordet tomt för ett öppet nätverk.
+calibration-unit-metric = Metriskt (cm)
+calibration-unit-imperial = Imperiskt (ft, in)
+calibration-height-measure_vr = Mät i VR
+calibration-height-measure_instructions = Rikta en handkontroll nedåt och nudda golvet med dess spets. Stå sedan rakt, titta rakt fram och håll dig stilla.
+calibration-height-measured = Längd uppmätt och tillämpad.
+calibration-height-no_progress = Längdkalibrering har begärts. Inga realtidsframsteg har rapporterats.
+calibration-height-manual = Ange längd manuellt
+calibration-height-feet = Fot
+calibration-height-inches = Tum
+calibration-height-cm = Centimeter
+calibration-height-apply = Tillämpa längd
+calibration-height-unavailable = Det går inte att tillämpa en angiven längd i den här sessionen.
+calibration-height-replace_title = Ersätta anpassade kroppsproportioner?
+calibration-height-replace_desc = Skalning efter längd ersätter dina anpassade benlängder med längdbaserade proportioner.
+calibration-height-replace_confirm = Ersätt proportioner
+calibration-height-apply_error = Kunde inte tillämpa din längd.
+calibration-height-start_error = Kunde inte starta längdkalibreringen.
+calibration-height-cancel_error = Kunde inte avbryta längdkalibreringen.
+calibration-proportions-grouped = Grupperade / proportioner
+calibration-proportions-precise = Exakta längder
+calibration-proportions-apply = Tillämpa
+calibration-proportions-adjust_ratios = Justera proportioner: { $group }
+calibration-proportions-ratios_desc = Om du ändrar en proportion omfördelas övriga längder i gruppen utan att den totala längden ändras.
+calibration-proportions-reset_title = Återställa kroppsproportioner?
+calibration-proportions-reset_desc = Dina anpassade benlängder ersätts med standardvärdena för din inställda längd.
+calibration-proportions-reset_button = Återställ till standard…
+calibration-proportions-import = Importera JSON…
+calibration-proportions-export = Exportera JSON…
+calibration-proportions-empty = Inga kroppsmått har rapporterats för den aktiva profilen.
+calibration-proportions-grouped_hint = Justera den totala längden för en grupp eller hur dess enskilda delar fördelas.
+calibration-proportions-precise_hint = Ange enskilda mått i centimeter.
+calibration-proportions-editing_unavailable = Redigering av mått är inte tillgänglig i den här sessionen.
+calibration-proportions-save_error = Kunde inte spara det här måttet.
+calibration-proportions-reset_error = Kunde inte återställa kroppsproportionerna.
+calibration-proportions-import_error = Kunde inte importera body-proportions.json.
+calibration-proportions-export_error = Kunde inte exportera body-proportions.json.
+calibration-autobone-unavailable_desc = Kompatibilitetslagret för serveromskrivningen i fas 1 kan rapportera AutoBone-tillgänglighet, men kör inte AutoBone. Poseinspelning och fullständig optimering över flera epoker planeras för fas 2.
+calibration-autobone-alternative = Skala skelettet med hjälp av din längd eller justera enskilda mått manuellt.
+calibration-autobone-scaled = Skalade proportioner
+calibration-autobone-readiness-title = Spårarnas beredskap
+calibration-autobone-readiness-ready = Alla nödvändiga spårare strömmar data och är redo för inspelning.
+calibration-autobone-readiness-not_ready = AutoBone kräver ett aktivt VR-headset eller en huvudspårare (drivrutin / OSC), en bålspårare samt spårare på både lår och underben. VMC-skelett är exkluderade.
+calibration-autobone-readiness-head_pos = Huvudposition
+calibration-autobone-readiness-head_rot = Huvudrotation
+calibration-autobone-readiness-torso = Bålspårare
+calibration-autobone-readiness-legs = Lår och underben
+calibration-autobone-readiness-paused = Återuppta spårningen innan du startar AutoBone.
+calibration-autobone-readiness-busy = Vänta tills längd- eller monteringskalibreringen är klar först.
+calibration-autobone-preserve_height-label = Behåll nuvarande stående längd
+calibration-autobone-preserve_height-desc = Behåll din inställda längd fast som standard. Stäng av för att låta AutoBone även uppskatta din längd när den inspelade rörelsen begränsar den tillräckligt väl.
+calibration-autobone-guide-title = Inspelningssteg (20 sekunder)
+calibration-autobone-guide-step_1 = 1. Stå stilla och titta rakt fram under de första 2 sekunderna.
+calibration-autobone-guide-step_2 = 2. Gör mjuka knäböj, böj dig ner, flytta vikten från sida till sida och luta dig framåt/bakåt samtidigt som du håller minst en fot stadigt i golvet.
+calibration-autobone-guide-step_3 = 3. Återgå till den neutrala startpositionen och stå stilla under de sista 1,5 sekunderna (eller klicka på Avsluta i förtid när du är klar).
+calibration-autobone-start = Starta inspelning
+calibration-autobone-recording-title = Spelar in rörelse
+calibration-autobone-recording-phase-startNeutral = Håll neutral position…
+calibration-autobone-recording-phase-moving = Gör mjuka knäböj, gunga och böj dig
+calibration-autobone-recording-phase-endNeutral = Återgå till neutral position och stå stilla…
+calibration-autobone-recording-timer = { $elapsed } / { $total } s
+calibration-autobone-recording-frames = { $frames } synkroniserade bildrutor
+calibration-autobone-recording-coverage = Huvud ΔY { $hmdCm } cm · Knäböjning { $kneeDeg }°
+calibration-autobone-recording-finish_early = Avsluta i förtid
+calibration-autobone-processing-title = Optimerar kroppsproportioner
+calibration-autobone-processing-step = Iteration { $step } / { $total } · Vrist-RMS { $rmsCm } cm
+calibration-autobone-review-title = Granska AutoBone-uppskattningar
+calibration-autobone-review-subtitle = Kontrollera de uppskattade benlängderna och rörelsekonsistensen innan du tillämpar dem på din profil.
+calibration-autobone-metric-fk_slide-label = Ren FK-fotglidning (denna inspelning)
+calibration-autobone-metric-fk_slide-value = { $beforeCm } cm → { $afterCm } cm
+calibration-autobone-metric-ankle_shift-label = Uppskattad vristförskjutning (modell med fast vristhöjd)
+calibration-autobone-metric-ankle_shift-value = { $beforeCm } cm → { $afterCm } cm (p90 { $p90Cm } cm)
+calibration-autobone-metric-samples-label = Inspelningens täckning
+calibration-autobone-metric-samples-value = { $usable } / { $total } bildrutor · { $bands } ryggradssegment
+calibration-autobone-height-updated = Uppskattad stående längd: { $heightCm } cm (sparas när du tillämpar).
+calibration-autobone-height-fallback = Stående längd behölls oförändrad eftersom denna inspelning inte gav tillräckligt starka begränsningar för ögonhöjden.
+calibration-autobone-support-dataDriven = Datadriven
+calibration-autobone-support-bandCoupled = Segmentkopplad
+calibration-autobone-support-priorGuided = Priorstyrd
+calibration-autobone-support-clamped = Begränsad
+calibration-autobone-estimate-delta = { $prevCm } cm → { $nextCm } cm ({ $deltaCm } cm)
+calibration-autobone-apply = Tillämpa proportioner
+calibration-autobone-redo = Spela in igen
+calibration-autobone-discard = Kassera
+calibration-autobone-applied = AutoBone-proportioner har tillämpats på din profil.
+calibration-autobone-retry = Försök igen
+calibration-autobone-dismiss = Stäng
+calibration-autobone-action_error = Det gick inte att slutföra AutoBone-åtgärden.
+calibration-autobone-failure-title = AutoBone kunde inte slutföras
+calibration-autobone-failure-WorkerUnavailable = AutoBones bakgrundsprocess är inte tillgänglig.
+calibration-autobone-failure-MissingTrackers = Nödvändiga spårare för huvud, bål eller ben slutade strömma under inspelningen.
+calibration-autobone-failure-InterruptedByReset = Inspelningen avbröts av en skelettåterställning.
+calibration-autobone-failure-InterruptedByPause = Inspelningen avbröts eftersom spårningen pausades.
+calibration-autobone-failure-InterruptedByConfigChange = AutoBone avbröts eftersom profilinställningar eller spårartilldelningar ändrades.
+calibration-autobone-failure-SourceChanged = En eller flera spårarkällor ändrades eller återanslöts under inspelningen.
+calibration-autobone-failure-HmdTrackingUnstable = Headsetets spårning hoppade oväntat; kontrollera spårningsstabiliteten och försök igen.
+calibration-autobone-failure-InsufficientData = Inte tillräckligt många synkroniserade bildrutor fångades.
+calibration-autobone-failure-InsufficientMovement = Otillräcklig rörelse i knäböj, knäböjning eller bål upptäcktes.
+calibration-autobone-failure-ContactInconsistent = Kontrollen av återgång till neutral position eller stabilt fotstöd misslyckades.
+calibration-autobone-failure-HighResidual = Återstående fotglidning förblev för hög efter optimeringen.
+calibration-autobone-failure-FkRegression = Optimeringen försämrade den rena FK-fotglidningen för denna inspelning och avvisades.
+calibration-autobone-failure-InfeasibleBounds = Den inspelade geometrin stod i konflikt med fysiska begränsningar för benlängder.
+calibration-autobone-failure-NumericalFailure = Optimeringen stötte på instabila numeriska värden.
+calibration-autobone-failure-Cancelled = AutoBone-kalibreringen avbröts.
+calibration-autobone-failure-WorkerFailed = AutoBones bakgrundsprocess misslyckades oväntat.
+calibration-mounting-blocker-full_reset = Stå rakt, titta rakt fram och kör en fullständig återställning innan du startar monteringskalibreringen.
+calibration-mounting-blocker-no_trackers = Anslut och tilldela minst en aktiv spårare innan du kalibrerar monteringen.
+calibration-mounting-blocker-positional_head = Stegmontering kräver ett headset eller en huvudspårare med positionsspårning.
+calibration-mounting-auto_hint = Starta nedräkningen och håll posen tills den tar slut.
+calibration-mounting-step_hint = Stå stilla och vänd dig framåt innan du börjar. Ta ett steg rakt fram, stanna och håll dig stilla medan spårarnas orientering beräknas.
+calibration-mounting-step_start = Starta stegmontering
+calibration-mounting-step_canceled = Stegmontering avbruten.
+calibration-mounting-step_no_progress = Stegmontering har begärts. Inga realtidsframsteg har rapporterats.
+calibration-mounting-manual-no_orientation = Ingen orientering rapporterad
+calibration-mounting-manual-hint = Använd piltangenterna när en riktning är fokuserad, eller ange en anpassad vinkel.
+calibration-mounting-manual-gamepad_hint = Använd piltangenterna eller styrkorset för att välja riktning. Bekräfta för att tillämpa.
+calibration-mounting-manual-custom_yaw = Anpassad yaw (grader)
+calibration-mounting-manual-apply = Tillämpa orientering
+calibration-mounting-manual-unavailable = Ändringar av monteringsorientering är inte tillgängliga i den här sessionen.
+calibration-mounting-manual-save_error = Kunde inte spara monteringsorienteringen.
+calibration-mounting-select_error = Kunde inte välja monteringsmetod.
+tracker-detail-unavailable = Spåraren är inte längre tillgänglig
+tracker-detail-hardware_radio = Hårdvara och radio
+tracker-detail-voltage = Batterispänning
+tracker-detail-charging = Laddar
+tracker-detail-rssi = RSSI
+tracker-detail-mcu = MCU
+tracker-detail-enable_mag_first = Aktivera användning av magnetometer i spårarinställningarna först.
+tracker-detail-save_offset = Spara offset
+tracker-detail-forget_unavailable = Det går inte att glömma Wi-Fi-enheter.
+tracker-detail-extra_unavailable = Ytterligare spårarkontroller är inte tillgängliga.
+tracker-detail-info_error = Kunde inte läsa in spårarinformation.
+tracker-detail-telemetry_error = Kunde inte läsa in spårartelemetri.
+dongle-detail-unavailable = Dongeln är inte längre tillgänglig
+dongle-detail-save_name = Spara namn
+dongle-detail-rename_unavailable = Det går inte att byta namn på den här dongeln.
+dongle-detail-info_error = Kunde inte läsa in dongelinformation.
+dongle-detail-paired_unavailable = Detaljer för parkopplade spårare är inte tillgängliga.
+dongle-detail-telemetry_error = Kunde inte läsa in mottagartelemetri.
+dongle-detail-tracker_details = Spårardetaljer
+firmware-update-title = Firmwareuppdatering
+firmware-update-description = Uppdatera kompatibla spårare via Wi-Fi eller USB. Håll dem påslagna och anslutna tills uppdateringen är klar.
+firmware-update-unavailable = Firmwareuppdateringar är inte tillgängliga på den här värden.
+firmware-update-available = Tillgängliga uppdateringar
+firmware-update-checking = Söker efter kompatibla versioner för anslutna spårare…
+firmware-update-none = Inga kompatibla uppdateringar finns tillgängliga för anslutna spårare.
+firmware-update-local_file = Välj lokal firmware (.bin)…
+firmware-update-local_selected = Vald avbildning: { $name }
+firmware-update-unknown_version = Okänd version
+firmware-update-version_change = { $current } till { $available }
+firmware-update-queue_selected = Lägg valda uppdateringar i kö
+firmware-update-queue_title = Uppdateringskö
+firmware-update-retry = Försök igen
+firmware-transport-ota = ESP OTA (TCP-port { $port })
+firmware-transport-serial = Seriell ({ $port })
+firmware-stage-queued = I kö
+firmware-stage-downloading = Laddar ner firmware
+firmware-stage-connecting = Ansluter
+firmware-stage-authenticating = Autentiserar
+firmware-stage-waiting-for-bootloader = Väntar på bootloader
+firmware-stage-uploading = Laddar upp
+firmware-stage-verifying = Verifierar firmware
+firmware-stage-rebooting = Startar om spåraren
+firmware-stage-provisioning = Konfigurerar Wi-Fi
+firmware-stage-complete = Slutförd
+firmware-stage-failed = Misslyckades
+firmware-tool-intro = Bygg eller välj firmware för spårarens kort och IMU och flasha den sedan via en anslutning som stöds.
+firmware-tool-unavailable = Det går inte att bygga eller flasha firmware på den här värden.
+firmware-tool-step-configure = Konfigurera
+firmware-tool-step-build = Bygg
+firmware-tool-step-target = Välj enhet
+firmware-tool-step-flash = Flasha
+firmware-tool-current = (nuvarande)
+firmware-tool-board_imu = Kort och IMU
+firmware-tool-loading_sources = Läser in firmwarekällor…
+firmware-tool-reload_sources = Läs in firmwarekällor igen
+firmware-tool-no_sources = Inga firmwarekällor är tillgängliga.
+firmware-tool-choose_source = Välj en firmwarekälla
+firmware-tool-choose_board = Välj ditt kort
+firmware-tool-choose_imu = Välj en IMU
+firmware-tool-build_button = Bygg firmware
+firmware-tool-select_local_bin = Välj lokal .bin-avbildning…
+firmware-tool-back_configure = Tillbaka till konfiguration
+firmware-tool-retry_build = Försök bygga igen
+firmware-tool-choose_device = Välj en enhet
+firmware-tool-built_image = Byggd avbildning: { $label }
+firmware-tool-no_targets = Inget kompatibelt mål hittades. Anslut kortet via USB eller slå på en spårare som stöder OTA.
+firmware-tool-boot_button_hint = Försätt kortet i bootloader-läge med dess boot-knapp innan du flashar.
+firmware-tool-unknown_board_hint = Korttypen kan inte identifieras via den här porten. Kontrollera att det anslutna kortet stämmer överens med avbildningen.
+firmware-tool-wifi_after_flash = Konfigurera Wi-Fi efter flashning
+firmware-tool-wifi_usb_hint = Inloggningsuppgifterna skickas till spåraren via USB, inte till byggtjänsten.
+firmware-tool-keep_powered = Håll enheten påslagen och ansluten under flashningen.
+firmware-tool-change_config = Ändra konfiguration
+firmware-tool-flash_wifi = Flasha via Wi-Fi
+firmware-tool-flash_usb = Flasha via USB
+firmware-tool-retry_flash = Försök flasha igen
+firmware-tool-build_another = Bygg en annan avbildning
+
+# Diagnostic charts
+
+charts-history_window = Historikfönster
+charts-now = Nu
+charts-no_samples = Inga mätvärden i det här fönstret
+charts-latest_samples = Senaste mätvärden
+charts-seconds_ago = för { $seconds } s sedan
+charts-telemetry_unavailable = Realtidstelemetri är inte tillgänglig
+charts-telemetry_waiting = Väntar på spårartelemetri
+charts-receiver_unavailable = Mottagartelemetri är inte tillgänglig
+charts-receiver_waiting = Väntar på mottagartelemetri
+charts-rotation_euler = { $label } (Euler)
+charts-gyro_mag = Gyroskop / magnetometer
+charts-radio_rssi_loss = Radio-RSSI / paketförlust
+charts-min_max = Min/Max
+charts-series_loss = Förlust
+charts-column_gap = Lucka
+charts-packet_gaps = Paketluckor och tappade paket
+charts-no_receiver_history = Ingen mottagarhistorik
+charts-no_gaps = Inga observerade luckor i det här fönstret
+charts-gaps_summary =
+    { $count ->
+    [one] 1 lucka i det här fönstret · Korta staplar: fördröjda · Höga staplar: tappade
+    *[other] { $count } luckor i det här fönstret · Korta staplar: fördröjda · Höga staplar: tappade
+    }
+charts-packets_dropped = { $count } tappade
+charts-no_confirmed_loss = ingen bekräftad paketförlust
+charts-gap_timeline_label = Tidslinje för paketluckor. Använd piltangenterna för att granska händelser.
+charts-observed_outage = observerat avbrott
+tracker-detail-assign_error = Det gick inte att ändra spårarens tilldelning.
+tracker-detail-mag_error = Det gick inte att ändra användningen av magnetometern.
+tracker-detail-offset_error = Det gick inte att spara benförskjutningen.
+tracker-detail-forget_error = Det gick inte att glömma Wi-Fi-spåraren.
+tracker-detail-mag_unsupported = Den här spåraren har ingen magnetometer.
+dongle-detail-rename_error = Det gick inte att byta namn på dongeln.
+calibration-mounting-calibrate_error = Det gick inte att kalibrera monteringen.
+calibration-mounting-full_reset_error = Det gick inte att köra en fullständig återställning.
+calibration-mounting-countdown = Nedräkning för montering
+calibration-mounting-stand_upright_hint = Stå rakt och titta rakt fram innan du trycker.
+calibration-proportions-autobone = AutoBone
+settings-reset_default = Återställ till standard
+preview-enable_render = Aktivera rendering
+preview-hidden_click_to_enable = Klicka för att aktivera 3D-förhandsvisningen igen
+tracker-rotation-raw = Rå rotation
+tracker-settings-model_preview-hide = Dölj
+tracker-settings-model_preview-show = Visa 3D-förhandsvisning
+widget-skeleton_visualizer-pause = Pausa
+widget-skeleton_visualizer-resume = Återuppta
+onboarding-assign_trackers-undo = Ångra
+onboarding-assign_trackers-reset_confirm_count = Tilldelningen för alla { $count } spårare kommer att rensas. Du kan ångra detta direkt efteråt.
+onboarding-assign_trackers-reset_undone = Tidigare tilldelningar återställda.
+
+# Official Config Import & Serial Console Controls
+official-import-title = Importera från SlimeVR
+official-import-description = Hämta kroppsproportioner, spårartilldelningar, monteringsriktningar, Stay Aligned-poser och OSC/VMC-utdata från Classic SlimeVR (vrconfig.yml) eller SlimeVR v22.
+official-import-rescan = Skanna igen
+official-import-choose_file = Välj fil…
+official-import-mode-new_profile = Importera till en ny profil
+official-import-mode-new_profile_desc = Skapa och byt till en separat importerad profil i stället för att skriva över din aktiva profil.
+official-import-profile_name = Nytt profilnamn
+official-import-profile_name_placeholder = importerad
+official-import-detected_heading = Identifierade SlimeVR-installationer
+official-import-detected_scanning = Skannar standardmappar för SlimeVR-konfiguration…
+official-import-detected_empty = Inga konfigurationsmappar för SlimeVR hittades på standardplatserna. Välj en vrconfig.yml- eller v22 JSON-fil, eller ange en mappsökväg nedan.
+official-import-badge-classic = Klassisk vrconfig.yml (v{ $version })
+official-import-badge-v22 = SlimeVR v22
+official-import-action = Importera
+official-import-path_placeholder = Sökväg till vrconfig.yml eller konfigurationsmapp för SlimeVR v22…
+official-import-import_path = Importsökväg
+official-import-summary-height = Längd { $heightCm } cm ({ $bones } anpassade ben)
+official-import-summary-bones_only = { $bones } anpassade ben
+official-import-summary-trackers = { $assigned }/{ $total } spårare tilldelade
+official-import-result-title = Importerat till inställningarna "{ $settingsProfile }" och användaren "{ $userProfile }"
+official-import-serial-autoscroll = Rulla automatiskt
+official-import-serial-copy = Kopiera
+official-import-serial-copied = Kopierad
+official-import-serial-set_wifi = Ställ in Wi-Fi…
+official-import-serial-wifi_title = Konfigurera spårarens Wi-Fi
+official-import-serial-wifi_desc = Skicka inloggningsuppgifter för Wi-Fi-nätverket via USB-seriell anslutning till den anslutna ESP-spåraren.
+official-import-serial-wifi_ssid = Nätverkets SSID
+official-import-serial-wifi_password = Lösenord
+
+# First-close tray choice & desktop preferences
+tray_first_close-title = Stänga { -app-name }?
+tray_first_close-description = Välj vad som ska hända när du stänger fönstret för { -app-name }. Du kan ändra detta senare under Inställningar → Beteende → Stängningsbeteende.
+tray_first_close-minimize = Minimera till systemfältet
+tray_first_close-quit = Avsluta { -app-name }
+settings-interface-behavior-close_behavior = Stängningsbeteende
+settings-interface-behavior-close_behavior-description = Välj vad som ska hända när du klickar på huvudfönstrets stängknapp.
+settings-interface-behavior-close_behavior-ask = Fråga varje gång
+settings-interface-behavior-close_behavior-minimize = Minimera till systemfältet
+settings-interface-behavior-close_behavior-quit = Avsluta direkt
+settings-sidebar-about = Om
+settings-about-description = Projektinformation, byggmetadata, ansvarsfriskrivning och licenser.
+settings-about-project = Projekt
+settings-about-build_time = Byggtid
+settings-about-git_sha = Bygg-commit (SHA)
+settings-about-disclaimer-title = Ansvarsfriskrivning
+settings-about-disclaimer-body = { -app-name } är en tredjepartsversion av SlimeVR Server som har skrivits om, ändrats och getts ut under ett annat namn. Versionen saknar anknytning till SlimeVR och är varken godkänd eller stödd av SlimeVR. SlimeVR ansvarar inte för problem med den här versionen. Rapportera dem till det här projektet. Alla namn och varumärken tillhör sina respektive ägare.
+settings-interface-behavior-gamepad_navigation = Navigering med handkontroll
+settings-interface-behavior-gamepad_navigation-description = Tillåt anslutna handkontroller att navigera i gränssnittet för { -app-name }.
+settings-sidebar-maintenance = Underhåll
+settings-maintenance-description = Granska och hantera SteamVR OpenVR-drivrutiner, SteamVR-bindningsleverantören och externa verktyg för systemunderhåll.
+settings-maintenance-driver-title = SteamVR OpenVR-drivrutin
+settings-maintenance-driver-description = Hantera den medföljande drivrutinen { -bundled-driver-name } och växla mellan { -bundled-driver-name } och SlimeVR-drivrutinen utan administratörsbehörighet.
+settings-maintenance-steamvr-runtime = SteamVR-körtid
+settings-maintenance-driver-rust = Medföljande drivrutin ({ -bundled-driver-name })
+settings-maintenance-driver-official = SlimeVR-drivrutin
+settings-maintenance-driver-conflict = Både { -bundled-driver-name } och SlimeVR-drivrutinen är aktiverade. Byt till en av dem för att undvika dubbla virtuella spårare.
+settings-maintenance-driver-actions = Drivrutinsåtgärder
+settings-maintenance-driver-actions-description = Ändringar träder i kraft efter omstart av SteamVR om det körs just nu.
+settings-maintenance-driver-register = Registrera och aktivera
+settings-maintenance-driver-unregister = Avregistrera
+settings-maintenance-driver-switch_rust = Använd { -bundled-driver-name }
+settings-maintenance-driver-switch_official = Byt till SlimeVR
+settings-maintenance-state-running = Körs
+settings-maintenance-state-not_running = Körs inte
+settings-maintenance-state-enabled = Aktiverad
+settings-maintenance-state-disabled = Inaktiverad
+settings-maintenance-state-blocked = Blockerad
+settings-maintenance-state-not_installed = Inte installerad
+settings-maintenance-bindings-title = SteamVR-bindningsleverantör
+settings-maintenance-bindings-description = Styr den medföljande processen { -bindings-provider-name } som exponerar åtgärder för SteamVR Input.
+settings-maintenance-bindings-status = Processtatus
+settings-maintenance-bindings-autostart = Starta automatiskt med SteamVR
+settings-maintenance-bindings-autostart-description = Starta { -bindings-provider-name } automatiskt när SteamVR körs.
+settings-maintenance-bindings-actions = Livscykelkontroller
+settings-maintenance-bindings-actions-description = Starta, stoppa, starta om eller inaktivera den medföljande processen för bindningsleverantören.
+settings-maintenance-bindings-start = Starta
+settings-maintenance-bindings-stop = Stoppa
+settings-maintenance-bindings-restart = Starta om
+settings-maintenance-bindings-disable = Inaktivera
+settings-maintenance-bindings-state-running = Körs
+settings-maintenance-bindings-state-waiting_for_steamvr = Väntar på SteamVR
+settings-maintenance-bindings-state-stopped = Stoppad
+settings-maintenance-bindings-state-disabled = Inaktiverad
+settings-maintenance-bindings-state-binary_missing = Binärfil saknas
+settings-maintenance-bindings-state-failed = Misslyckades
+settings-maintenance-tools-title = Verktyg för systemunderhåll
+settings-maintenance-tools-description = Undantag i Windows-brandväggen och ESP USB-till-seriell-drivrutiner kräver administratörsbehörighet och körs i ett separat synligt konsolfönster för att undvika tyst behörighetshöjning och falsklarm från antivirusprogram.
+settings-maintenance-tools-external = Externa verktyg
+settings-maintenance-tools-external-description = Öppna den medföljande interaktiva verktygskonsolen eller öppna programmappen.
+settings-maintenance-tools-open_script = Öppna verktygskonsolen
+settings-maintenance-tools-open_app_dir = Öppna programmappen
+settings-shortcuts-registration_failed = Ett eller flera globala kortkommandon kunde inte registreras av systemet.
+settings-interface-behavior-start_with_steamvr = Starta med SteamVR
+settings-interface-behavior-start_with_steamvr-description = Registrera { -app-name } som en SteamVR-överläggsapp vid start så att den startas automatiskt när SteamVR startar.
+settings-interface-behavior-close_with_steamvr = Stäng med SteamVR
+settings-interface-behavior-close_with_steamvr-description = Avsluta { -app-name } automatiskt när SteamVR stängs under en session.

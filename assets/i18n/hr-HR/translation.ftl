@@ -4,232 +4,2372 @@
 # And also comment the string if it's something not easy to translate, so you help
 # translators on what it means
 
-
 ## Websocket (server) status
-
+websocket-connecting = Učitavanje...
+websocket-connection_lost = Poslužitelj se srušio!
+websocket-connection_lost-desc = Čini se da se { -app-name } poslužitelj srušio. Provjerite zapisnike i ponovno pokrenite program.
+websocket-timedout = Nije moguće povezati se s poslužiteljem
+websocket-timedout-desc = Čini se da se { -app-name } poslužitelj srušio ili je isteklo vrijeme čekanja. Provjerite zapisnike i ponovno pokrenite program.
+websocket-report-question = Pomozite nam riješiti ovaj problem slanjem izvješća o pogrešci.
+websocket-report-send = Pošalji izvješće
+websocket-report-sent = Izvješće je poslano. Hvala!
+websocket-error-close = Zatvori { -app-name }
+websocket-error-logs = Otvori mapu zapisnika
 
 ## Update notification
-
+version_update-title = Dostupna je nova verzija: { $version }
+version_update-description = Klikom na „{ version_update-update }“ preuzet će se instalacijski program za { -app-name }.
+version_update-update = Ažuriraj
+version_update-close = Zatvori
 
 ## Tips
-
+tips-find_tracker = Niste sigurni koji je koji tragač? Protresite tragač i odgovarajuća će se stavka istaknuti.
+tips-do_not_move_heels = Pazite da vam se pete ne pomiču tijekom snimanja!
+tips-file_select = Povucite i ispustite datoteke za upotrebu ili ih <u>potražite</u>.
+tips-failed_webgl = Inicijalizacija WebGL-a nije uspjela.
 
 ## Units
-
+unit-meter = Metar
+unit-foot = Stopa
+unit-inch = Inč
+unit-cm = cm
 
 ## Dropdown
-
+dropdown_select-all = Odaberi sve
+dropdown_unselect-all = Odznači sve
 
 ## Text input
-
+# Accessible name for the eye button that reveals/hides a typed password
+input-password-show = Prikaži lozinku
+input-password-hide = Sakrij lozinku
 
 ## File input
-
+# Accessible name and tooltip for the icon-only button that clears a picked path
+file_input-clear = Ukloni datoteku
+file_input-clear_folder = Ukloni mapu
 
 ## Window controls
-
+# Accessible names for the icon-only buttons in the title bar
+titlebar-docs = Otvori dokumentaciju
+titlebar-search = Pretraži
+titlebar-settings = Otvori postavke
+titlebar-update = Preuzmi ažuriranje
+titlebar-minimize = Minimiziraj
+titlebar-maximize = Maksimiziraj
+titlebar-close = Zatvori
+titlebar-profiles = Profili
+titlebar-profiles-tooltip = Promijeni profile postavki i korisničke profile
+titlebar-profiles-settings = Postavke
+titlebar-profiles-user = Korisnik
+titlebar-profiles-manage = Upravljaj profilima
 
 ## Body parts
-
+body_part-NONE = Nedodijeljeno
+body_part-HEAD = Glava
+body_part-NECK = Vrat
+body_part-RIGHT_SHOULDER = Desno rame
+body_part-RIGHT_UPPER_ARM = Desna nadlaktica
+body_part-RIGHT_LOWER_ARM = Desna podlaktica
+body_part-RIGHT_HAND = Desna šaka
+body_part-RIGHT_UPPER_LEG = Desno bedro
+body_part-RIGHT_LOWER_LEG = Desni gležanj
+body_part-RIGHT_FOOT = Desno stopalo
+body_part-UPPER_CHEST = Gornji dio prsa
+body_part-LOWER_CHEST = Donji dio prsa
+body_part-UPPER_WAIST = Gornji dio struka
+body_part-LOWER_WAIST = Donji dio struka
+body_part-HIP = Kuk
+body_part-LEFT_SHOULDER = Lijevo rame
+body_part-LEFT_UPPER_ARM = Lijeva nadlaktica
+body_part-LEFT_LOWER_ARM = Lijeva podlaktica
+body_part-LEFT_HAND = Lijeva šaka
+body_part-LEFT_UPPER_LEG = Lijevo bedro
+body_part-LEFT_LOWER_LEG = Lijevi gležanj
+body_part-LEFT_FOOT = Lijevo stopalo
+body_part-LEFT_THUMB_METACARPAL = Lijevi palac – metakarpalna kost
+body_part-LEFT_THUMB_PROXIMAL = Lijevi palac – proksimalni članak
+body_part-LEFT_THUMB_DISTAL = Lijevi palac – distalni članak
+body_part-LEFT_INDEX_PROXIMAL = Lijevi kažiprst – proksimalni članak
+body_part-LEFT_INDEX_INTERMEDIATE = Lijevi kažiprst – srednji članak
+body_part-LEFT_INDEX_DISTAL = Lijevi kažiprst – distalni članak
+body_part-LEFT_MIDDLE_PROXIMAL = Lijevi srednji prst – proksimalni članak
+body_part-LEFT_MIDDLE_INTERMEDIATE = Lijevi srednji prst – srednji članak
+body_part-LEFT_MIDDLE_DISTAL = Lijevi srednji prst – distalni članak
+body_part-LEFT_RING_PROXIMAL = Lijevi prstenjak – proksimalni članak
+body_part-LEFT_RING_INTERMEDIATE = Lijevi prstenjak – srednji članak
+body_part-LEFT_RING_DISTAL = Lijevi prstenjak – distalni članak
+body_part-LEFT_LITTLE_PROXIMAL = Lijevi mali prst – proksimalni članak
+body_part-LEFT_LITTLE_INTERMEDIATE = Lijevi mali prst – srednji članak
+body_part-LEFT_LITTLE_DISTAL = Lijevi mali prst – distalni članak
+body_part-RIGHT_THUMB_METACARPAL = Desni palac – metakarpalna kost
+body_part-RIGHT_THUMB_PROXIMAL = Desni palac – proksimalni članak
+body_part-RIGHT_THUMB_DISTAL = Desni palac – distalni članak
+body_part-RIGHT_INDEX_PROXIMAL = Desni kažiprst – proksimalni članak
+body_part-RIGHT_INDEX_INTERMEDIATE = Desni kažiprst – srednji članak
+body_part-RIGHT_INDEX_DISTAL = Desni kažiprst – distalni članak
+body_part-RIGHT_MIDDLE_PROXIMAL = Desni srednji prst – proksimalni članak
+body_part-RIGHT_MIDDLE_INTERMEDIATE = Desni srednji prst – srednji članak
+body_part-RIGHT_MIDDLE_DISTAL = Desni srednji prst – distalni članak
+body_part-RIGHT_RING_PROXIMAL = Desni prstenjak – proksimalni članak
+body_part-RIGHT_RING_INTERMEDIATE = Desni prstenjak – srednji članak
+body_part-RIGHT_RING_DISTAL = Desni prstenjak – distalni članak
+body_part-RIGHT_LITTLE_PROXIMAL = Desni mali prst – proksimalni članak
+body_part-RIGHT_LITTLE_INTERMEDIATE = Desni mali prst – srednji članak
+body_part-RIGHT_LITTLE_DISTAL = Desni mali prst – distalni članak
+body_part-LEFT_BIG_TOE = Lijevi nožni palac
+body_part-LEFT_INDEX_TOE = Lijevi drugi nožni prst
+body_part-LEFT_MIDDLE_TOE = Lijevi srednji nožni prst
+body_part-LEFT_RING_TOE = Lijevi četvrti nožni prst
+body_part-LEFT_LITTLE_TOE = Lijevi mali nožni prst
+body_part-RIGHT_TOES = Desni nožni prsti
+body_part-RIGHT_BIG_TOE = Desni nožni palac
+body_part-RIGHT_INDEX_TOE = Desni drugi nožni prst
+body_part-RIGHT_MIDDLE_TOE = Desni srednji nožni prst
+body_part-RIGHT_RING_TOE = Desni četvrti nožni prst
+body_part-RIGHT_LITTLE_TOE = Desni mali nožni prst
 
 ## Proportions
-
+skeleton_bone-NONE = Ništa
+skeleton_bone-NECK = Duljina vrata
+skeleton_bone-NECK-desc = Ovo je udaljenost od sredine glave do korijena vrata.
+    Za prilagodbu pomičite glavu gore-dolje kao da kimate ili je nagnite
+    lijevo i desno te mijenjajte vrijednost dok pomicanje drugih tragača ne postane zanemarivo.
+skeleton_bone-torso_group = Duljina trupa
+skeleton_bone-torso_group-desc = Ovo je udaljenost od korijena vrata do kukova.
+    Za prilagodbu stanite uspravno i mijenjajte vrijednost dok se vaši virtualni kukovi
+    ne poravnaju sa stvarnima.
+skeleton_bone-UPPER_CHEST = Duljina gornjeg dijela prsa
+skeleton_bone-UPPER_CHEST-desc = Ovo je udaljenost od korijena vrata do sredine prsa.
+    Za prilagodbu prvo ispravno podesite „{ skeleton_bone-torso_group }“, a zatim mijenjajte vrijednost u raznim položajima
+    (sjedenje, sagibanje, ležanje itd.) dok se vaša virtualna kralježnica ne poklopi sa stvarnom.
+skeleton_bone-LOWER_CHEST = Duljina donjeg dijela prsa
+skeleton_bone-LOWER_CHEST-desc = Ovo je udaljenost od sredine prsa do sredine kralježnice.
+    Za prilagodbu prvo ispravno podesite „{ skeleton_bone-torso_group }“, a zatim mijenjajte vrijednost u raznim položajima
+    (sjedenje, sagibanje, ležanje itd.) dok se vaša virtualna kralježnica ne poklopi sa stvarnom.
+skeleton_bone-UPPER_WAIST = Duljina gornjeg dijela struka
+skeleton_bone-UPPER_WAIST-desc = Ovo je udaljenost od sredine kralježnice do malo iznad pupka.
+    Za prilagodbu prvo ispravno podesite „{ skeleton_bone-torso_group }“, a zatim mijenjajte vrijednost u raznim položajima
+    (sjedenje, sagibanje, ležanje itd.) dok se vaša virtualna kralježnica ne poklopi sa stvarnom.
+skeleton_bone-LOWER_WAIST = Duljina donjeg dijela struka
+skeleton_bone-LOWER_WAIST-desc = Ovo je udaljenost od malo iznad pupka do malo ispod njega.
+    Za prilagodbu prvo ispravno podesite „{ skeleton_bone-torso_group }“, a zatim mijenjajte vrijednost u raznim položajima
+    (sjedenje, sagibanje, ležanje itd.) dok se vaša virtualna kralježnica ne poklopi sa stvarnom.
+skeleton_bone-HIP = Duljina kuka
+skeleton_bone-HIP-desc = Ovo je udaljenost od malo ispod pupka do kukova.
+    Za prilagodbu prvo ispravno podesite „{ skeleton_bone-torso_group }“, a zatim mijenjajte vrijednost u raznim položajima
+    (sjedenje, sagibanje, ležanje itd.) dok se vaša virtualna kralježnica ne poklopi sa stvarnom.
+skeleton_bone-HIPS_WIDTH = Širina kukova
+skeleton_bone-HIPS_WIDTH-desc = Ovo je udaljenost između početka vaših nogu.
+    Za prilagodbu izvedite potpuno resetiranje s ravnim nogama i mijenjajte vrijednost dok se
+    vaše virtualne noge vodoravno ne poravnaju sa stvarnima.
+skeleton_bone-leg_group = Duljina nogu
+skeleton_bone-leg_group-desc = Ovo je udaljenost od kukova do stopala.
+    Za prilagodbu prvo ispravno podesite „{ skeleton_bone-torso_group }“, a zatim mijenjajte vrijednost
+    dok vam virtualna stopala ne budu u istoj ravnini sa stvarnima.
+skeleton_bone-UPPER_LEG = Duljina natkoljenice
+skeleton_bone-UPPER_LEG-desc = Ovo je udaljenost od kukova do koljena.
+    Za prilagodbu prvo ispravno podesite „{ skeleton_bone-leg_group }“, a zatim mijenjajte vrijednost
+    dok vam virtualna koljena ne budu u istoj ravnini sa stvarnima.
+skeleton_bone-LOWER_LEG = Duljina potkoljenice
+skeleton_bone-LOWER_LEG-desc = Ovo je udaljenost od koljena do gležnjeva.
+    Za prilagodbu prvo ispravno podesite „{ skeleton_bone-leg_group }“, a zatim mijenjajte vrijednost
+    dok vam virtualna koljena ne budu u istoj ravnini sa stvarnima.
+skeleton_bone-FOOT_LENGTH = Duljina stopala
+skeleton_bone-FOOT_LENGTH-desc = Ovo je udaljenost od gležnjeva do nožnih prstiju.
+    Za prilagodbu stanite na prste i mijenjajte vrijednost dok vam virtualna stopala ne ostanu na mjestu.
+skeleton_bone-FOOT_SHIFT = Pomak stopala
+skeleton_bone-FOOT_SHIFT-desc = Ova vrijednost predstavlja vodoravnu udaljenost od koljena do gležnja.
+    Pomiče sidrište stopala kako bi se prilagodilo različitim kosturima avatara.
+    Za prilagodbu nagnite stopalo prema dolje nakon kalibracije u igri. Ako vam noga pritom ide prema dolje,
+    povećajte vrijednost; ako ide prema gore, smanjite je. Obavezno ponovno kalibrirajte nakon promjene.
+skeleton_bone-SHOULDERS_DISTANCE = Udaljenost ramena
+skeleton_bone-SHOULDERS_DISTANCE-desc = Ovo je okomita udaljenost od korijena vrata do ramena.
+    Za prilagodbu postavite „{ skeleton_bone-UPPER_ARM }“ na 0 i mijenjajte vrijednost dok se virtualni tragači laktova
+    ne poravnaju okomito s vašim stvarnim ramenima.
+skeleton_bone-SHOULDERS_WIDTH = Širina ramena
+skeleton_bone-SHOULDERS_WIDTH-desc = Ovo je vodoravna udaljenost između vaših ramena.
+    Za prilagodbu postavite „{ skeleton_bone-UPPER_ARM }“ na 0 i mijenjajte vrijednost dok se virtualni tragači laktova
+    ne poravnaju vodoravno s vašim stvarnim ramenima.
+skeleton_bone-arm_group = Duljina ruke
+skeleton_bone-arm_group-desc = Ovo je udaljenost od ramena do zapešća.
+    Za prilagodbu prvo ispravno podesite „{ skeleton_bone-SHOULDERS_DISTANCE }“, postavite „{ skeleton_bone-HAND }“
+    na 0, a zatim mijenjajte vrijednost dok se tragači šaka ne poravnaju s vašim zapešćima.
+skeleton_bone-UPPER_ARM = Duljina nadlaktice
+skeleton_bone-UPPER_ARM-desc = Ovo je udaljenost od ramena do laktova.
+    Za prilagodbu prvo ispravno podesite „{ skeleton_bone-arm_group }“, a zatim mijenjajte vrijednost dok se
+    tragači laktova ne poravnaju s vašim stvarnim laktovima.
+skeleton_bone-LOWER_ARM = Duljina podlaktice
+skeleton_bone-LOWER_ARM-desc = Ovo je udaljenost od laktova do zapešća.
+    Za prilagodbu prvo ispravno podesite „{ skeleton_bone-arm_group }“, a zatim mijenjajte vrijednost dok se
+    tragači laktova ne poravnaju s vašim stvarnim laktovima.
+skeleton_bone-HAND = Duljina šake
+skeleton_bone-HAND-desc = Ovo je udaljenost od zapešća do zglobova prstiju.
+    Za prilagodbu prvo ispravno podesite „{ skeleton_bone-arm_group }“, a zatim mijenjajte vrijednost dok se
+    tragači šaka okomito ne poravnaju s vašim zglobovima prstiju.
 
 ## Tracker reset buttons
-
+reset-reset_all = Resetiraj sve proporcije
+reset-reset_all_warning-reset = Resetiraj proporcije
+reset-reset_all_warning-cancel = Odustani
+reset-full = Potpuno resetiranje
+reset-mounting = Kalibracija postavljanja
+reset-mounting-feet = Kalibracija stopala
+reset-mounting-toes = Kalibracija nožnih prstiju
+reset-mounting-fingers = Kalibracija prstiju
+reset-yaw = Resetiranje osi Yaw
+reset-error-mounting-need_full_reset = Prije kalibracije postavljanja potrebno je potpuno resetiranje
+reset-error-yaw-need_full_reset = Prije resetiranja osi Yaw potrebno je potpuno resetiranje
+reset-error-need_positional_head = Kalibracija korakom zahtijeva VR naočale ili pozicijski tragač
+reset-error-no_trackers = Nema dostupnih tragača
+reset-error-no_feet_tracker = Nijedan tragač za stopala nije dodijeljen / dostupan
 
 ## Navigation bar
-
+navbar-home = Početna
+navbar-body_proportions = Tjelesne proporcije
+navbar-trackers_assign = Dodjela tragača
+navbar-mounting = Kalibracija postavljanja
+navbar-onboarding = Čarobnjak za postavljanje
+navbar-settings = Postavke
+navbar-connect_trackers = Poveži tragače
 
 ## Biovision hierarchy recording
-
+bvh-start_recording = Snimi BVH
+bvh-stop_recording = Spremi BVH snimku
+bvh-recording = Snimanje...
+bvh-save_title = Spremi BVH snimku
 
 ## Tracking pause
-
+tracking-unpaused = Pauziraj praćenje
+tracking-paused = Nastavi praćenje
 
 ## Widget: Developer settings
-
+widget-developer_mode = Razvojni način
+widget-developer_mode-high_contrast = Visoki kontrast
+widget-developer_mode-precise_rotation = Precizna rotacija
+widget-developer_mode-fast_data_feed = Brzi prijenos podataka
+widget-developer_mode-raw_slime_rotation = Sirova rotacija
 
 ## Widget: IMU Visualizer
-
+widget-imu_visualizer = Podaci praćenja
+widget-imu_visualizer-preview = Pregled
+widget-imu_visualizer-hide = Sakrij
+widget-imu_visualizer-rotation_raw = Sirova rotacija
+widget-imu_visualizer-rotation_preview = Pregled rotacije
+widget-imu_visualizer-acceleration = Ubrzanje
+widget-imu_visualizer-position = Pozicija
+widget-imu_visualizer-stay_aligned = Održavanje poravnanja
 
 ## Tracker status
-
+tracker-status-none = Bez statusa
+tracker-status-busy = Zauzeto
+tracker-status-error = Greška
+tracker-status-disconnected = Odspojeno
+tracker-status-occluded = Zaklonjeno
+tracker-status-ok = U redu
+tracker-status-timed_out = Isteklo vrijeme
+tracker-status-sleeping = U mirovanju
 
 ## Tracker status columns
-
+tracker-table-column-name = Naziv
+tracker-table-column-type = Vrsta
+tracker-table-column-battery = Baterija
+tracker-table-column-ping = Ping
+tracker-table-column-tps = TPS
+tracker-table-column-temperature = Temp. °C
+tracker-table-column-linear-acceleration = Ubrz. X/Y/Z
+tracker-table-column-rotation = Rotacija X/Y/Z
+tracker-table-column-position = Pozicija X/Y/Z
+tracker-table-column-stay_aligned = Održavanje poravnanja
+tracker-table-column-url = URL
 
 ## Tracker rotation
-
+tracker-rotation-front = Sprijeda
+tracker-rotation-front_left = Sprijeda-lijevo
+tracker-rotation-front_right = Sprijeda-desno
+tracker-rotation-left = Lijevo
+tracker-rotation-right = Desno
+tracker-rotation-back = Straga
+tracker-rotation-back_left = Straga-lijevo
+tracker-rotation-back_right = Straga-desno
+tracker-rotation-custom = Prilagođeno
+tracker-rotation-mounting_reset = (koristi se orijentacija resetiranja postavljanja)
 
 ## Tracker information
-
+tracker-infos-manufacturer = Proizvođač
+tracker-infos-display_name = Prikazani naziv
+tracker-infos-custom_name = Prilagođeni naziv
+tracker-infos-url = URL trackera
+tracker-infos-hardware_identifier = Hardverski ID
+tracker-infos-mac_address = MAC adresa
+tracker-infos-imu = IMU senzor
+tracker-infos-board_type = Glavna ploča
+tracker-infos-network_version = Verzija protokola
+tracker-infos-magnetometer = Magnetometar
+tracker-infos-magnetometer-status-v1 =
+    { $status ->
+    *[NOT_SUPPORTED] Nije podržano
+    [DISABLED] Onemogućeno
+    [ENABLED] Omogućeno
+    }
+tracker-infos-packet_loss = Gubitak paketa
+tracker-infos-packets_lost = Izgubljeni paketi
+tracker-infos-packets_received = Primljeni paketi
 
 ## Tracker settings
+tracker-settings-back = Povratak na popis trackera
+tracker-settings-title = Postavke trackera
+tracker-settings-assignment_section = Dodjela
+tracker-settings-assignment_section-description = Kojem dijelu tijela je tracker dodijeljen.
+tracker-settings-assignment_section-edit = Uredi dodjelu
+tracker-settings-mounting_section = Orijentacija postavljanja
+tracker-settings-mounting_section-description = Gdje je tracker postavljen?
+tracker-settings-mounting_section-edit = Uredi postavljanje
+tracker-settings-use_mag = Dopusti magnetometar na ovom trackeru
 
+# Multiline!
+tracker-settings-use_mag-description = Treba li ovaj tracker koristiti svoj magnetometar za smanjenje zanošenja kada je korištenje magnetometra dopušteno? <b>Nemojte isključivati tracker dok mijenjate ovu opciju!</b>
+
+    Prvo morate dopustiti korištenje magnetometra, <magSetting>kliknite ovdje za odlazak na tu postavku</magSetting>.
+tracker-settings-use_mag-label = Dopusti magnetometar
+
+# The .<name> means it's an attribute and it's related to the top key.
+# In this case that is the settings for the assignment section.
+tracker-settings-bone_offset_section = Pomak kosti
+tracker-settings-bone_offset_section-description = Pomak kosti u odnosu na ovaj tracker, u metrima.
+tracker-settings-bone_offset_section-x = X
+tracker-settings-bone_offset_section-y = Y
+tracker-settings-bone_offset_section-z = Z
+tracker-settings-name_section = Naziv trackera
+tracker-settings-name_section-description = Dajte mu sladak nadimak :3
+tracker-settings-name_section-placeholder = Lijeva noga NightyBeasta
+tracker-settings-name_section-label = Naziv trackera
+tracker-settings-name_section-save_error = Nije moguće spremiti naziv trackera.
+tracker-settings-forget = Zaboravi tracker
+tracker-settings-forget-description = Odspaja tracker i uklanja ga iz aplikacije { -app-name }, zajedno s njegovim spremljenim postavkama (dio tijela, postavljanje, naziv). Ako je još uvijek uključen, pojavit će se pod novim trackerima na početnoj stranici kako biste ga mogli ponovno dodati.
+tracker-settings-forget-label = Zaboravi tracker
+tracker-settings-forget-modal-title = Zaboraviti ovaj tracker?
+tracker-settings-forget-modal-cancel = Odustani
+tracker-settings-forget-modal-confirm = Zaboravi tracker
+tracker-settings-imu_graphs-title = Podaci trackera uživo
+tracker-settings-imu_graphs-raw_accel = Sirovo ubrzanje
+tracker-settings-imu_graphs-linear_accel = Linearno ubrzanje
+tracker-settings-imu_graphs-raw_rotation = Sirova rotacija
+tracker-settings-imu_graphs-rotation = Rotacija
+tracker-settings-imu_graphs-live-pause = Pauziraj prikaz uživo
+tracker-settings-imu_graphs-live-resume = Nastavi prikaz uživo
+tracker-settings-update-unavailable-v2 = Nisu pronađena izdanja
+tracker-settings-update-incompatible = Ažuriranje nije moguće. Nekompatibilna ploča ili verzija firmvera
+tracker-settings-update-low-battery = Ažuriranje nije moguće. Razina baterije je ispod 50 %
+tracker-settings-update-up_to_date = Ažurirano
+tracker-settings-update-blocked = Ažuriranje nije dostupno; nema drugih dostupnih izdanja.
+tracker-settings-update = Ažuriraj sada
+tracker-settings-update-title = Verzija firmvera
+tracker-settings-current-version = Trenutna
+tracker-settings-latest-version = Najnovija
+tracker-settings-build-date = Datum izrade
 
 ## Dongle settings
+dongle-infos-model = Model
+dongle-infos-hardware_revision = Revizija hardvera
+dongle-status-connected = Povezano
+dongle-status-disconnected = Odspojeno
+dongle-settings-back = Povratak na popis trackera
+dongle-settings-title = Postavke prijemnika
+dongle-settings-name_section = Naziv prijemnika
+dongle-settings-name_section-description = Dajte mu sladak nadimak :3
+dongle-settings-name_section-placeholder = Futurina USB stvarčica
+dongle-settings-update = Ažuriraj sada
+dongle-settings-update-title = Verzija firmvera
+dongle-settings-paired_trackers = Upareni trackeri
+dongle-settings-paired_trackers-empty = S ovim prijemnikom još nije uparen nijedan tracker.
+dongle-settings-pair = Upari tracker
+dongle-settings-forget_tracker = Zaboravi
+dongle-settings-forget_tracker_aria = Zaboravi { $name }
+dongle-settings-telemetry-title = Telemetrija uživo
+dongle-settings-telemetry-select_trackers = Odaberi trackere
+dongle-settings-telemetry-select_trackers-summary = { $count } od { $total } trackera
+dongle-settings-telemetry-show_min_max = Min/Max
+dongle-settings-telemetry-chart_rssi = Jačina signala (RSSI) · dBm
+dongle-settings-telemetry-chart_loss = Gubitak paketa · %
+dongle-settings-telemetry-chart_gaps = Praznine gubitka · prekidi paketa u odnosu na TPS
+dongle-settings-telemetry-footnote = Praznine gubitka označavaju razdoblja u kojima su ažuriranja paketa kasnila u odnosu na TPS stopu trackera. Tamnije i šire oznake označavaju dulje trajanje prekida.
 
+# Accessible name and tooltip for the icon-only button that pauses/resumes the live telemetry feed
+dongle-settings-telemetry-live-pause = Pauziraj prikaz uživo
+dongle-settings-telemetry-live-resume = Nastavi prikaz uživo
 
 ## Tracker part card info
-
+tracker-part_card-unassigned = Nedodijeljeno
 
 ## Body assignment menu
-
+body_assignment_menu = Gdje želite postaviti ovaj tracker?
+body_assignment_menu-description = Odaberite mjesto kojem želite dodijeliti ovaj tracker. Umjesto pojedinačnog upravljanja, možete odabrati i upravljanje svim trackerima odjednom.
+body_assignment_menu-manage_trackers = Upravljaj svim trackerima
+body_assignment_menu-unassign_tracker = Poništi dodjelu trackera
 
 ## Tracker assignment menu
-
+# A -translation_key (with a dash in the front) means that it's a label.
+# It can only be used in the translation file, it's nice for reusing names and that kind of stuff.
+#
+# We are using it here because english doesn't require changing the text in each case but
+# maybe your language does.
+# This line cares about multilines.
+# <b>text</b> means that the text should be bold.
+tracker_selection_menu-neck_warning = <b>Upozorenje:</b> Tracker na vratu može biti smrtonosan ako se prečvrsto zategne;
+    remen bi mogao prekinuti krvotok prema glavi!
+tracker_selection_menu-neck_warning-done = Razumijem rizike
+tracker_selection_menu-neck_warning-cancel = Odustani
 
 ## Mounting menu
-
+mounting_selection_menu = U kojem smjeru je okrenut ovaj tracker?
+mounting_selection_menu-close = Zatvori
 
 ## Sidebar settings
-
+settings-advanced_section = Napredne postavke
+settings-sidebar-profiles = Profili
+settings-profiles-settings = Profili postavki
+settings-profiles-settings-description = Vaša konfiguracija: trackeri, izlazi, resetiranja, tipkovnički prečaci i sve ostale postavke. Prebacivanje se primjenjuje odmah.
+settings-profiles-user = Korisnički profili
+settings-profiles-user-description = Osoba koja nosi trackere: visina i tjelesne proporcije.
+settings-profiles-new_settings = Novi profil
+settings-profiles-new_user = Novi profil
+settings-profiles-default_name = Profil { $n }
+settings-profiles-start_from = Započni od
+settings-profiles-start_from-defaults = Zadane postavke
+settings-profiles-start_from-copy = Kopija profila { $name }
+settings-profiles-name = Naziv profila
+settings-profiles-create = Stvori
+settings-profiles-save = Spremi
+settings-profiles-cancel = Odustani
+settings-profiles-rename = Preimenuj
+settings-profiles-duplicate = Dupliciraj
+settings-profiles-delete = Izbriši
+settings-profiles-delete-active = Odaberite drugi profil da biste izbrisali ovaj
+settings-profiles-delete_action = Izbriši
+settings-profiles-delete_confirm = Izbrisati "{ $name }"? Ova se radnja ne može poništiti.
+settings-profiles-copy_name = { $name } kopija
+settings-profiles-error-invalid_kind = Nedostaje vrsta profila.
+settings-profiles-error-invalid_name = Nazivi mogu sadržavati samo slova, brojeve, razmake, - i _, do 64 znaka.
+settings-profiles-error-already_exists = Profil s ovim nazivom već postoji.
+settings-profiles-error-not_found = Ovaj profil više ne postoji.
+settings-profiles-error-is_active = Odabrani profil se ne može izbrisati. Prvo odaberite drugi.
+settings-profiles-error-failed = Poslužitelj nije uspio spremiti datoteke profila.
+settings-sidebar-search = Pretraži postavke i stranice
+settings-sidebar-search-empty = Nema rezultata koji odgovaraju pretrazi
+settings-sidebar-search-hint = Upišite za pretraživanje svih postavki i stranica
+settings-sidebar-search-navigate = Navigacija
+settings-sidebar-search-open = Otvori
+settings-sidebar-search-close = Zatvori
+settings-search-section-page = Stranica
+settings-search-manual_proportions = Ručne proporcije
+settings-sidebar-general = Općenito
+settings-sidebar-outputs = Izlazi
+settings-sidebar-routing = Usmjeravanje kostiju
+settings-sidebar-driver = SteamVR / Monado
+settings-sidebar-resets = Resetiranja
+settings-sidebar-stay_aligned = Održavanje poravnanja
+settings-sidebar-tracking = Praćenje
+settings-sidebar-trackers = Trackeri
+settings-sidebar-interface = Sučelje
+settings-sidebar-vrchat_osc = VRChat OSC
+settings-sidebar-osc_vmc = VMC
+settings-sidebar-utils = Alati
+settings-sidebar-serial = USB serijska konzola
+settings-sidebar-logs = Zapisnici
+settings-sidebar-appearance = Izgled
+settings-sidebar-home = Početni zaslon
+settings-sidebar-checklist = Kontrolni popis praćenja
+settings-sidebar-behavior = Ponašanje
+settings-sidebar-firmware-tool = DIY alat za firmware
+settings-sidebar-vrc_warnings = Upozorenja o VRChat postavkama
+settings-sidebar-advanced = Napredno
 
 ## Bone routing settings
+settings-routing = Usmjeravanje kosti
+settings-routing-description = Odaberite što pojedini izlaz šalje.
+    SteamVR/Monado, VRChat OSC i VMC mogu svaki primati različit skup dijelova tijela.
+settings-routing-mode = Način usmjeravanja
+settings-routing-automatic-label = Automatsko usmjeravanje
+settings-routing-automatic-description = Šalje svaku kost na najbolji izlaz kako se ništa ne bi slalo dvaput. Isključite ovu opciju ako želite sami odabrati izlaze za svaku kost.
+settings-routing-bone = Kost
+settings-routing-cell-required = Obavezno za ovaj izlaz
+settings-routing-cell-unavailable = Izlaz nije dostupan na ovoj platformi
+settings-routing-cell-duplicate = Kost je usmjerena na više izlaza, što može uzrokovati prikaz dvostrukih trackera u aplikacijama
+settings-routing-duplicate-warning =
+    { $boneCount ->
+    [one] Kost { $bones } je usmjerena
+    [few] Kosti { $bones } su usmjerene
+    *[other] Kosti { $bones } su usmjerene
+    } na više izlaza ({ $outputs }), što može uzrokovati prikaz dvostrukih trackera u aplikacijama.
+settings-routing-outputs = Izlazi
+settings-routing-bones = Kosti
+settings-routing-bones-description = Isključite automatsko usmjeravanje da biste sami odabrali kosti za svaki izlaz.
+settings-routing-legend-sent = Šalje se
+settings-routing-legend-not_sent = Podržano, ne šalje se
+settings-routing-legend-unsupported = Nije podržano
+settings-routing-legend-editable = Može se mijenjati
+settings-routing-output-driver = SteamVR / Monado
+settings-routing-output-vrc_osc = VRChat OSC
+settings-routing-output-vmc = VMC
+settings-routing-output-bone-count = Usmjereno { $routed } od { $accepts } kosti
+settings-routing-output-badge-sending = Slanje
+settings-routing-output-sending-description = Povezano i prima podatke o kostima.
+settings-routing-output-badge-stopped = Nije pokrenuto
+settings-routing-output-stopped-description = Upravljački program za SteamVR ili Monado nije povezan.
+settings-routing-output-badge-idle = U mirovanju
+settings-routing-output-idle-description = Omogućeno, ali udaljena krajnja točka nije pronađena.
+settings-routing-output-badge-off = Isključeno
+settings-routing-output-off-description = Onemogućeno u pripadajućim postavkama.
+settings-routing-output-badge-empty = Ništa nije usmjereno
+settings-routing-output-empty-description = Omogućeno, ali nijedna kost nije usmjerena na ovaj izlaz.
+settings-routing-output-badge-unavailable = Nedostupno
+settings-routing-output-unavailable-description = Izlaz nije dostupan na ovoj platformi.
+settings-routing-group-spine = Kralježnica i torzo
+settings-routing-group-legs = Noge
+settings-routing-group-arms = Ruke
+settings-routing-group-fingers = Prsti
+settings-routing-row-left_fingers = Prsti lijeve ruke
+settings-routing-row-right_fingers = Prsti desne ruke
+settings-routing-group-toes = Nožni prsti
+settings-routing-row-left_toes = Lijevi nožni prsti
+settings-routing-row-right_toes = Desni nožni prsti
+settings-routing-hands-warning = <b>Upozorenje:</b> Usmjeravanje šaka na SteamVR/Monado zamjenjuje unos s vaših stvarnih kontrolera.
+    Učinite to samo ako želite da { -app-name } trackeri prate vaše šake.
 
+    Svejedno usmjeriti šake tamo?
+settings-routing-hands-warning-cancel = Odustani
+settings-routing-hands-warning-done = Usmjeri šake
 
 ## SteamVR / Monado output settings
 
+settings-driver = SteamVR / Monado
+settings-driver-description = Postavke za SlimeVR upravljački program koji koriste i SteamVR i Monado.
+settings-driver-output_group = Izlaz
+settings-driver-data_group = Poslani podaci
+settings-driver-enable = Omogući
+settings-driver-enable-description = Šaljite svoje trackere u SteamVR ili Monado i primajte ih putem SlimeVR upravljačkog programa. Ako je ovo isključeno, uopće se neće moći povezati s aplikacijom { -app-name }.
+settings-driver-status-title = Status
+settings-driver-status-connection = Veza upravljačkog programa
+settings-driver-status-badge-connected = Povezano
+settings-driver-status-badge-waiting = Čekanje
+settings-driver-status-badge-disabled = Isključeno
+settings-driver-status-badge-unavailable = Nedostupno
+settings-driver-status-connection-connected = Upravljački program je povezan i prima vaše trackere.
+settings-driver-status-connection-waiting = Čeka se povezivanje SteamVR-a ili Monada putem SlimeVR upravljačkog programa.
+settings-driver-status-connection-disabled = Isključeno je, pa se ništa ne može povezati.
+settings-driver-status-connection-unavailable = Ovaj izlaz ne postoji na ovoj platformi.
+settings-driver-bones = Poslane kosti
+settings-driver-bones-description = Koje kosti ovaj izlaz šalje podešava se u Usmjeravanju kosti.
+settings-driver-bones-link = Otvori Usmjeravanje kosti
+settings-driver-velocity = Šalji brzinu
+settings-driver-velocity-description = Šalje podatke o linearnoj i kutnoj brzini upravljačkom programu. Omogućuje predviđanje položaja trackera u SteamVR-u/Monadu te kompatibilnost s aplikacijama koje očekuju te podatke.
 
 ## Tracker mechanics
-
+settings-general-mounting_method = Način kalibracije postavljanja
+settings-general-mounting_method-pose_only = Koristi se samo pri kalibraciji postavljanja pozom.
+settings-general-mounting_method-description = Koji način kalibracije postavljanja koristiti za kalibraciju orijentacije vaših trackera.
+settings-general-tracker_mechanics-filtering = Filtriranje
+settings-general-tracker_mechanics-filtering-smoothing-strength = Jačina zaglađivanja
+settings-general-tracker_mechanics-filtering-smoothing-strength-description = Zaglađuje pokrete. Postavite na 0 da biste onemogućili.
+settings-general-tracker_mechanics-filtering-prediction-strength = Jačina predviđanja
+settings-general-tracker_mechanics-filtering-prediction-strength-description = Kompenzira kašnjenje. Postavite na 0 da biste onemogućili.
+settings-general-fk_settings-reset_behaviour_group = Ponašanje resetiranja
+settings-general-tracker_mechanics-yaw-reset-smooth-time = Vrijeme zaglađivanja resetiranja smjera (yaw)
+settings-general-tracker_mechanics-yaw-reset-smooth-time-description = Zaglađuje rotaciju trackera prilikom resetiranja smjera (yaw). 0 s onemogućuje zaglađivanje.
+settings-general-tracker_mechanics-save_mounting_reset = Spremi automatsku kalibraciju postavljanja
+settings-general-tracker_mechanics-save_mounting_reset-description = Sprema automatsku kalibraciju postavljanja trackera između ponovnih pokretanja. Korisno
+    kad nosite odijelo u kojem se trackeri ne pomiču između sesija. <b>Ne preporučuje se običnim korisnicima!</b>
+settings-general-tracker_mechanics-magnetometer_group = Magnetometar
+settings-general-tracker_mechanics-connection_group = Veza
+settings-general-tracker_mechanics-use_mag_on_all_trackers = Koristi magnetometar na svim IMU trackerima koji ga podržavaju
+settings-general-tracker_mechanics-use_mag_on_all_trackers-description = Koristi magnetometar na svim trackerima s kompatibilnim firmwareom, čime se smanjuje zanošenje u stabilnim magnetskim okruženjima.
+    Može se onemogućiti za pojedini tracker u njegovim postavkama. <b>Nemojte isključivati nijedan tracker dok mijenjate ovu postavku!</b>
+settings-general-tracker_mechanics-trackers_over_usb = Trackeri putem USB-a
+settings-general-tracker_mechanics-trackers_over_usb-description = Omogućuje primanje podataka HID trackera putem USB-a. Provjerite imaju li povezani trackeri omogućenu opciju <b>povezivanje putem HID-a</b>!
+settings-general-tracker_mechanics-timeout_delay = Vrijeme isteka veze
+settings-general-tracker_mechanics-timeout_delay-description = Koliko dugo treba proći dok se tracker ne označi kao „{ tracker-status-disconnected }” nakon gubitka veze.
+settings-stay_aligned-description = Stay Aligned smanjuje IMU zanošenje trackera. Trackeri koji miruju zaključavaju se na mjestu bez ikakvog podešavanja. Kako biste ispravljali trackere i dok se krećete, snimite poze koje koristite.
+settings-stay_aligned-enabled-label = Omogući Stay Aligned
+settings-stay_aligned-enabled-label-description = Uključite ili isključite Stay Aligned za sve svoje trackere.
+settings-stay_aligned-status_group = Status
+settings-stay_aligned-status-correction = Ispravljanje
+settings-stay_aligned-status-position = Trenutno prepoznat položaj
+settings-stay_aligned-position-unknown = Nije prepoznato
+settings-stay_aligned-position-standing = Stajanje
+settings-stay_aligned-position-sitting = Sjedenje
+settings-stay_aligned-position-flat = Na podu
+settings-stay_aligned-position-kneeling = Klečanje
+settings-stay_aligned-trackers-missing = Nema trackera za: { $parts }.
+settings-stay_aligned-status-badge-disabled = Isključeno
+settings-stay_aligned-status-badge-correcting = Ispravljanje
+settings-stay_aligned-status-badge-not_correcting = Ne ispravlja se
+settings-stay_aligned-status-text-disabled = Omogućite Stay Aligned za ispravljanje vaših trackera.
+settings-stay_aligned-status-text-correcting = Trackeri u pokretu ispravljaju se pomoću poze u kojoj se nalazite.
+settings-stay_aligned-status-text-pose_unusable = Trackeri u pokretu ne ispravljaju se u ovoj pozi.
+settings-stay_aligned-status-pose-name = { $pose }.
+settings-stay_aligned-status-badge-pose-ready = Spremno
+settings-stay_aligned-status-badge-pose-not_recorded = Nije snimljeno
+settings-stay_aligned-status-badge-pose-disabled = Isključeno
+settings-stay_aligned-status-badge-pose-unknown = Neprepoznato
+settings-stay_aligned-status-pose-ready = Trackeri u pokretu mogu se ispravljati pomoću ove poze.
+settings-stay_aligned-status-pose-not_recorded = Snimite ovu pozu kako bi se trackeri u pokretu mogli ispravljati u njoj.
+settings-stay_aligned-status-pose-disabled = Ova je poza isključena, pa se trackeri u pokretu ne ispravljaju u njoj.
+settings-stay_aligned-status-pose-unknown = Vaš položaj ne odgovara nijednoj pozi, pa se trackeri u pokretu ne ispravljaju.
+settings-stay_aligned-status-largest_correction = Najveći ispravak
+settings-stay_aligned-status-largest_correction-part = { $part }, od vašeg zadnjeg resetiranja.
+settings-stay_aligned-status-largest_correction-none = Nijedan tracker nije ispravljen od vašeg zadnjeg resetiranja.
+settings-stay_aligned-status-largest_correction-off = Ništa se ne ispravlja dok je Stay Aligned isključen.
+settings-stay_aligned-poses_group = Opuštene poze
+settings-stay_aligned-poses_group-description = Stay Aligned treba znati kako su vaše noge opuštene u svakoj pozi u kojoj igrate. Snimite one koje koristite. Koriste se samo noge i torzo; ruke i šake mogu biti bilo gdje.
+settings-stay_aligned-pose-standing = Stajanje
+settings-stay_aligned-pose-standing-description = Stanite opušteno s nogama u prirodnom stavu.
+settings-stay_aligned-pose-sitting = Sjedenje na stolici
+settings-stay_aligned-pose-sitting-description = Sjednite opušteno na stolicu tako da stopala dodiruju pod.
+settings-stay_aligned-pose-flat = Sjedenje na podu ili ležanje na leđima
+settings-stay_aligned-pose-flat-description = Sjednite opušteno na pod s nogama ispruženim ispred sebe.
+settings-stay_aligned-badge-recorded = Snimljeno
+settings-stay_aligned-badge-not_recorded = Nije snimljeno
+settings-stay_aligned-badge-default = Zadano
+settings-stay_aligned-record = Snimi
+settings-stay_aligned-record_again = Snimi ponovno
+settings-stay_aligned-toggle-record_first = Prvo snimite ovu pozu
+settings-stay_aligned-debug-label = Otklanjanje pogrešaka
+settings-stay_aligned-debug-description = Priložite svoje postavke prilikom prijavljivanja problema sa značajkom Stay Aligned.
+settings-stay_aligned-debug-copy-label = Kopiraj postavke u međuspremnik
+settings-stay_aligned-debug-copy-short = Kopiraj
 
 ## Stay Aligned pose recorder
-
+settings-stay_aligned-recorder-close = Odustani
+settings-stay_aligned-recorder-step-trackers = Trackeri
+settings-stay_aligned-recorder-step-full_reset = Potpuno resetiranje
+settings-stay_aligned-recorder-step-mounting = Kalibracija postavljanja
+settings-stay_aligned-recorder-step-feet_mounting = Kalibracija stopala
+settings-stay_aligned-recorder-step-record = Snimi pozu
+settings-stay_aligned-recorder-trackers-intro = Stay Aligned zahtijeva tracker za prsa, struk ili kukove te oba bedra i oba gležnja.
+settings-stay_aligned-recorder-trackers-assign = Dodijeli trackere
+settings-stay_aligned-recorder-full_reset-intro = Poze se mjere pomoću kalibriranih trackera, pa je prvo potrebno izvršiti potpuno resetiranje trackera.
+settings-stay_aligned-recorder-mounting-intro = Smjerovi vaših nogu mjere se prema tome kako su trackeri postavljeni, pa ih je prvo potrebno kalibrirati.
+settings-stay_aligned-recorder-feet_mounting-intro = Kutovi vaših stopala mjere se prema tome kako su trackeri za stopala postavljeni, a stopala imaju vlastitu kalibraciju.
+settings-stay_aligned-recorder-arms = Ruke i šake mogu biti bilo gdje.
+settings-stay_aligned-recorder-record-step-0 = 1. Pritisnite „Pokreni”, zatim zauzmite pozu.
+settings-stay_aligned-recorder-record-step-1 = 2. Mirujte. Poza se sprema čim svi vaši trackeri budu mirni.
+settings-stay_aligned-recorder-start = Pokreni
+settings-stay_aligned-recorder-start_over = Kreni ispočetka
+settings-stay_aligned-recorder-try_again = Pokušaj ponovno
+settings-stay_aligned-recorder-redo_preparation = Ponovi pripremu
+settings-stay_aligned-recorder-live-hold = Zadržite pozu i držite trackere mirnima.
+settings-stay_aligned-recorder-live-wrong_pose = Pogrešna poza.
+settings-stay_aligned-recorder-live-detected = Prepoznato: { $position }.
+settings-stay_aligned-recorder-live-not_still = Neki trackeri nisu mirovali.
+settings-stay_aligned-recorder-live-missing = Nedostaju neki trackeri.
+settings-stay_aligned-recorder-live-not_calibrated = Vaše trackere prvo je potrebno resetirati.
+settings-stay_aligned-recorder-part-upper_body = Gornji dio tijela
+settings-stay_aligned-recorder-state-still = Miruje
+settings-stay_aligned-recorder-state-moving = U pokretu
 
 ## Keybinds Page
-
+settings-keybinds-description = Promijenite tipkovne prečace za razne radnje
+keybind_config-keybind_name = Tipkovni prečac
+keybind_config-keybind_value = Kombinacija
+keybind_config-keybind_delay = Odgoda (sekunde)
+settings-keybinds_full-reset = Potpuno resetiranje
+settings-keybinds_yaw-reset = Resetiranje smjera (yaw)
+settings-keybinds_mounting-reset = Resetiranje postavljanja
+settings-keybinds_feet-mounting-reset = Resetiranje postavljanja stopala
+settings-keybinds_pause-tracking = Pauziraj praćenje
+settings-keybinds_reset-all-button = Resetiraj sve
+settings-keybinds-system-managed-description = Vaše radno okruženje samo upravlja globalnim prečacima, pa ih morate promijeniti u postavkama sustava.
+settings-keybinds-open-system-settings-button = Otvori postavke sustava
+settings-keybinds-system-managed-hint = Postavlja se u postavkama sustava
+settings-keybinds-unsupported-description = Globalni tipkovni prečaci nisu podržani na ovoj platformi.
+settings-sidebar-keybinds = Tipkovni prečaci
+settings-keybinds-recorder-modal-title = Dodijeli prečac za
+settings-keybinds-recorder-modal-unbind-button = Ukloni prečac
+settings-keybinds-recorder-modal-done-button = Gotovo
+settings-keybinds-recorder-modal-cancel-button = Odustani
+settings-keybinds-recorder-modal-key-enter = Enter
+settings-keybinds-recorder-modal-key-backspace = Backspace
+settings-keybinds-recorder-modal-key-escape = Esc
+settings-keybinds-already-assigned = Već se koristi za { $name }
+settings-keybinds-click-to-record = Kliknite za snimanje prečaca
+settings-keybinds-change-shortcut = Kliknite za promjenu prečaca
+settings-keybinds-reset-single = Vrati prečac na zadano
+settings-reset-single = Vrati ovu postavku na zadano
+settings-keybinds-recorder-hint-recording = Držite željene tipke, zatim ih otpustite
+settings-keybinds-error-unsupported-key = Ta se tipka ne može koristiti u prečacu
+settings-keybinds-error-add-modifier = Držite Ctrl, Alt ili Super uz tu tipku
 
 ## FK/Tracking settings
 
+# Floor clip:
+# Why the name: came from the idea of noclip in video games, but is the opposite where clipping to the floor is a desired feature
+# Definition: prevents the foot trackers from going lower than they were when a reset was performed
+settings-general-fk_settings-leg_tweak-floor_clip = Ograničenje poda
+
+# Skating correction:
+# Why the name: without this enabled the feet will often slide across the ground as if you're skating across the ground.
+#  Since this largely prevents this, it corrects for it hence skating correction.
+# Definition: Guesses when each foot is in contact with the ground and uses that information to lock them in place.
+settings-general-fk_settings-leg_tweak-skating_correction = Ispravljanje klizanja
+settings-general-fk_settings-leg_tweak-toe_snap = Prianjanje prstiju
+settings-general-fk_settings-leg_tweak-foot_plant = Oslonac stopala
+settings-general-fk_settings-leg_tweak-skating_correction-amount = Jačina ispravljanja klizanja
+settings-general-fk_settings-leg_tweak-skating_correction-amount-description = Veća vrijednost rezultira snažnijim ispravljanjem nauštrb točnosti pri određenim pokretima.
+settings-general-fk_settings-leg_tweak-skating_correction-description = Ispravlja klizanje stopala, ali može smanjiti točnost pri određenim pokretima.
+settings-general-fk_settings-leg_tweak-floor_clip-description = Sprječava propadanje stopala kroz pod podizanjem prema gore kada do toga dođe.
+settings-general-fk_settings-leg_tweak-toe_snap-description = Kada ne koristite trackere za stopala, procjenjuje rotaciju stopala pri podizanju na prste.
+settings-general-fk_settings-leg_tweak-foot_plant-description = Kada ne koristite trackere za stopala, održava stopala paralelna s podom kada ga dodiruju.
+settings-general-fk_settings-leg_fk = Praćenje nogu
+settings-general-fk_settings-leg_fk-reset_mounting_feet-v1 = Prisili kalibraciju postavljanja stopala
+settings-general-fk_settings-leg_fk-reset_mounting_feet-description-v1 = Prisili kalibraciju postavljanja stopala tijekom kalibracije postavljanja na tijelo.
+settings-general-fk_settings-constraints_group = Ograničenja
+settings-general-fk_settings-enforce_joint_constraints = Ograničenja kostura
+settings-general-fk_settings-enforce_joint_constraints-enforce_constraints-description = Sprječava zakretanje zglobova izvan njihovih granica
+settings-general-fk_settings-position_group = Praćenje položaja
+settings-general-fk_settings-ik = Podaci o položaju
+settings-general-fk_settings-ik-use_position-description = Koristi podatke o položaju za IK s trackera koji ih pružaju. Kada uključite ovu opciju, obavezno izvršite potpuno resetiranje i ponovno kalibrirajte u igri.
+settings-general-fk_settings-reset_settings-reset_reliable_reference_attitude = Resetiraj orijentaciju HMD-a
+settings-general-fk_settings-reset_settings-reset_reliable_reference_attitude-description = Resetira okomitu rotaciju VR naglavnika prilikom potpunog resetiranja. Korisno kada ga nosite na čelu za VTubing ili snimanje pokreta. Nemojte uključivati za VR.
+settings-general-fk_settings-arms_mounting_reset_mode = Način resetiranja postavljanja ruku
+settings-general-fk_settings-arms_mounting_reset_mode-description = Promijenite koja se poza ruku očekuje za resetiranje postavljanja.
+settings-general-fk_settings-arms_mounting_reset_mode-back = Unatrag
+settings-general-fk_settings-arms_mounting_reset_mode-back-description = Očekuje se da su nadlaktice usmjerene unatrag, a podlaktice prema naprijed. Preporučeno za VR.
+settings-general-fk_settings-arms_mounting_reset_mode-t_pose = T-poza
+settings-general-fk_settings-arms_mounting_reset_mode-t_pose-description = Očekuje se da su ruke podignute u stranu.
+settings-general-fk_settings-arms_mounting_reset_mode-forward = Naprijed
+settings-general-fk_settings-arms_mounting_reset_mode-forward-description = Očekuje se da su ruke podignute prema naprijed. Preporučeno za VTubing.
+settings-general-fk_settings-skeleton_settings-ratios = Omjeri kostura
+settings-general-fk_settings-skeleton_settings-ratios-description = Prilagodite ponašanje kostura. Nakon promjene ovih postavki možda ćete morati ponovno podesiti svoje proporcije.
+settings-general-fk_settings-skeleton_settings-spine_curvature = Zakrivljenost kralježnice
+settings-general-fk_settings-skeleton_settings-spine_curvature-description = Koliko se kralježnica savija pri sagibanju umjesto da ostane ravna. Koristite nižu vrijednost za kruće pokrete ili višu za fleksibilnije pokrete.
+settings-general-fk_settings-skeleton_settings-impute_spine_from_upper_to_lower = Procjena nedostajućih trackera kralježnice od gornjeg prema donjem
+settings-general-fk_settings-skeleton_settings-impute_spine_from_upper_to_lower-description = Za nedostajuće trackere kralježnice, koliko se oslanjati na donje trackere umjesto na gornje. Koristite nižu vrijednost za bolju izolaciju kukova ili višu za veću stabilnost u ležećem položaju.
+settings-general-fk_settings-skeleton_settings-interpolate_upper_legs_twist_with_lower_legs = Interpoliraj uvijanje natkoljenica s potkoljenicama
+settings-general-fk_settings-skeleton_settings-interpolate_upper_legs_twist_with_lower_legs-description = Koliko uvijanje natkoljenica prati potkoljenice. Koristite nižu vrijednost za snimanje pokreta (mocap) ili višu za VR.
+settings-general-fk_settings-self_localization-title = Mocap način
+settings-general-fk_settings-self_localization-description = Mocap način omogućuje kosturu da grubo prati vlastiti položaj bez ikakvog pozicijskog trackera.
 
 ## Gesture control settings (tracker tapping)
+settings-general-gesture_control-subtitle = Radnje trackera
+settings-general-gesture_control-description = Omogućuje pokretanje resetiranja uzastopnim tapkanjem po trackeru ili pritiskom na njegov gumb.
 
+# This is a unit: 3 taps, 2 taps, 1 tap
+# $amount (Number) - Amount of taps (touches to the tracker's case)
+settings-general-gesture_control-taps =
+    { $amount ->
+    [one] { $amount } tapkanje
+    [few] { $amount } tapkanja
+    *[other] { $amount } tapkanja
+    }
+
+# This is a unit: 3 trackers, 2 trackers, 1 tracker
+# $amount (Number) - Amount of trackers
+settings-general-gesture_control-trackers =
+    { $amount ->
+    [one] { $amount } tracker
+    [few] { $amount } trackera
+    *[other] { $amount } trackera
+    }
+settings-general-gesture_control-BUTTON = Gumb
+settings-general-gesture_control-TAP = Tapkanje
+settings-general-gesture_control-BOTH = Oboje
+settings-general-gesture_control-column-action = Radnja
+settings-general-gesture_control-column-tracker = Tracker
+settings-general-gesture_control-column-method = Način
+settings-general-gesture_control-column-taps = Tapkanja
+settings-general-gesture_control-column-delay = Odgoda
+settings-general-gesture_control-yawReset-name = Resetiranje zakretanja (Yaw)
+settings-general-gesture_control-fullReset-name = Potpuno resetiranje
+settings-general-gesture_control-mountingReset-name = Kalibracija postavljanja
+
+# The number of trackers that can have higher acceleration before a tap is rejected
+settings-general-gesture_control-tapsTrackersOverThreshold = Broj trackera iznad praga tapkanja
+settings-general-gesture_control-numberTrackersOverThreshold-description = Povećajte ovu vrijednost ako prepoznavanje tapkanja ne radi. Nemojte je povećavati više nego što je potrebno kako biste izbjegli lažne aktivacije.
 
 ## Appearance settings
-
+settings-interface-appearance = Izgled
+settings-interface-appearance-text_group = Tekst
+settings-interface-appearance-language_group = Jezik
+settings-utils-advanced-developer_group = Razvojni alati
+settings-general-interface-dev_mode = Način za razvojne programere
 settings-general-interface-dev_mode-description = This mode can be useful if you need in-depth data or need to interact with connected trackers on a more advanced level.
+settings-general-interface-theme = Tema boja
+settings-general-interface-theme-description = Boje koje se koriste u cijelom sučelju.
+settings-general-interface-lang = Odaberite jezik
+settings-general-interface-lang-description = Promijenite zadani jezik.
+settings-general-interface-lang-placeholder = Odaberite jezik koji želite koristiti
+
+# Keep the font name untranslated
+settings-interface-appearance-font = Font sučelja
+settings-interface-appearance-font-description = Mijenja font koji koristi sučelje.
+settings-interface-appearance-font-placeholder = Zadani font
+settings-interface-appearance-font-os_font = Font sustava
+settings-interface-appearance-font-slime_font = Zadani font
+settings-interface-appearance-font_size = Osnovno skaliranje fonta
+settings-interface-appearance-font_size-description = Utječe na veličinu fonta cijelog sučelja osim ove ploče s postavkama.
 
 ## Notification settings
-
+settings-general-interface-feedback_sound = Zvuk povratne informacije
+settings-general-interface-feedback_sound-description = Ova opcija reproducira zvuk kada se pokrene resetiranje.
+settings-general-interface-feedback_sound-volume = Glasnoća zvuka povratne informacije
+settings-general-interface-feedback_sound-volume-description = Koliko je glasan zvuk resetiranja.
+settings-general-interface-connected_trackers_warning = Upozorenje o povezanim trackerima
+settings-general-interface-connected_trackers_warning-description = Ova opcija prikazuje skočni prozor svaki put kada pokušate zatvoriti { -app-name } dok imate jedan ili više povezanih trackera. Podsjeća vas da isključite trackere nakon završetka kako biste uštedjeli bateriju.
 
 ## Behavior settings
-
+settings-interface-behavior = Ponašanje
+settings-interface-notifications = Obavijesti
+settings-interface-behavior-desktop_group = Radna površina
+settings-interface-behavior-input_group = Unos
+settings-interface-behavior-privacy_group = Privatnost
+settings-general-interface-use_tray = Minimiziraj u sistemsku traku
+settings-general-interface-use_tray-description = Omogućuje zatvaranje prozora bez zatvaranja poslužitelja { -app-name }, tako da ga možete nastaviti koristiti bez da vam grafičko sučelje smeta.
+settings-general-interface-discord_presence = Dijeli aktivnost na Discordu
+settings-general-interface-discord_presence-description = Obavještava vašeg Discord klijenta da koristite { -app-name } zajedno s brojem IMU trackera koje koristite.
+settings-general-interface-discord_presence-message =
+    { $amount ->
+    [0] Koristi { -app-name }
+    [one] Koristi { $amount } tracker
+    [few] Koristi { $amount } trackera
+    *[other] Koristi { $amount } trackera
+    }
+settings-interface-behavior-error_tracking = Prikupljanje pogrešaka putem Sentry.io
+settings-interface-behavior-error_tracking-label = Šalji pogreške razvojnim programerima
+settings-interface-behavior-error_tracking-summary = Dijelite izvješća o pogreškama i dijagnostičke podatke kako bi se greške mogle pronaći i ispraviti.
+settings-interface-behavior-error_tracking-unconfigured = Nije postavljeno odredište za prijavu pogrešaka. Izvješća o pogreškama ne šalju se SlimeVR-u niti bilo kojem vanjskom poslužitelju.
+settings-interface-behavior-error_tracking-no_personal_data = <b>Ne prikupljamo osobne podatke</b> kao što su vaša IP adresa ili podaci za prijavu na bežičnu mrežu. { -app-name } cijeni vašu privatnost!
+settings-interface-behavior-error_tracking-collects = Kako bismo pružili najbolje korisničko iskustvo, prikupljamo:
+settings-interface-behavior-error_tracking-collects-errors = Izvješća o pogreškama i pokazatelje performansi
+settings-interface-behavior-error_tracking-collects-system = Informacije o operacijskom sustavu i hardveru trackera
+settings-interface-behavior-error_tracking-collects-recordings = Snimke sučelja aplikacije { -app-name } (tekstualna polja su skrivena)
+settings-interface-behavior-error_tracking-collects-usage = Koje značajke koristite
+settings-interface-behavior-error_tracking-collects-proportions = Vaše tjelesne proporcije, kako biste nam pomogli poboljšati automatsko određivanje proporcija
+settings-interface-behavior-error_tracking-footer = Ovi su podaci povezani s nasumičnim ID-jem, a ne s vašim identitetom, te nam pomažu otkriti greške i probleme u aplikaciji { -app-name }. Prikupljaju se putem servisa Sentry.io.
+settings-interface-behavior-error_tracking-details = Što prikupljamo
+settings-interface-behavior-bvh_directory = Mapa za spremanje BVH snimki
+settings-interface-behavior-bvh_directory-description = Odaberite mapu za spremanje BVH snimki umjesto da svaki put birate lokaciju za spremanje.
+settings-interface-behavior-bvh_directory-label = Mapa za BVH snimke
+settings-interface-behavior-bvh_directory-browse = Odaberi mapu…
+settings-interface-behavior-bvh_directory-clear = Očisti
+settings-interface-behavior-bvh_directory-placeholder = Pitaj gdje spremiti svaki put
+settings-interface-behavior-skeleton_mesh = Stil pregleda kostura
+settings-interface-behavior-skeleton_mesh-description = Prikazuje pregled tijela punim 3D oblicima umjesto jednostavnim linijama. Isključite ovu opciju na slabijim računalima.
+settings-interface-behavior-skeleton_mesh-label = Koristi 3D oblike
+settings-interface-behavior-skeleton_mesh-lines = Linije
+settings-interface-behavior-skeleton_mesh-mesh = 3D oblici
+settings-interface-behavior-controller_nav = Navigacija kontrolerom za igre
+settings-interface-behavior-controller_nav-description = Pomičite fokus po sučelju pomoću kontrolera za igre: D-pad ili lijeva palica pomiču se između kontrola, A aktivira, B vraća natrag, samo dok je kontroler povezan. Držanje tipke Ctrl ili Alt sa strelicama uvijek pomiče fokus na isti način.
 
 ## Serial settings
+settings-serial = USB serijska konzola
 
+# This cares about multilines
+settings-serial-description = Ovo je prikaz informacija uživo za serijsku komunikaciju putem USB-a.
+    Može biti koristan za otklanjanje pogrešaka firmvera ili hardvera.
+settings-serial-connection_lost = Veza sa serijskim priključkom je izgubljena. Ponovno povezivanje...
+settings-serial-busy = Priključak je zauzet ažuriranjem firmvera, konzola će nastaviti s radom nakon završetka
+settings-serial-opening = Otvaranje serijskog priključka...
+settings-serial-open_failed = Nije moguće otvoriti serijski priključak. Provjerite koristi li ga neki drugi program i imate li dopuštenje za pristup.
+settings-serial-no_port = Nije odabran nijedan serijski uređaj
+settings-serial-reboot = Ponovno pokreni
+settings-serial-factory_reset = Tvorničko resetiranje
+
+# This cares about multilines
+# <b>text</b> means that the text should be bold
+settings-serial-factory_reset-warning = <b>Upozorenje:</b> Ovo će vratiti tracker na tvorničke postavke.
+    To znači da će sve postavke Wi-Fi mreže i kalibracije <b>biti izgubljene!</b>
+settings-serial-factory_reset-warning-ok = Znam što radim
+settings-serial-factory_reset-warning-cancel = Odustani
+settings-serial-serial_select = Odaberite serijski priključak
+settings-serial-get_wifi_scan = Skeniraj Wi-Fi mreže
+settings-serial-enter_pairing = Pokreni uparivanje
+settings-serial-exit_pairing = Izađi iz uparivanja
+settings-serial-calibrate = Kalibriraj
+settings-serial-six_side_calibrate = Kalibracija sa 6 strana
+settings-serial-dfu = Uđi u DFU
+settings-serial-meow = Mjau!
+settings-serial-save_logs = Spremi u datoteku
+settings-serial-send_command = Pošalji
+settings-serial-send_command-placeholder = Naredba...
+settings-serial-disconnect = Prekini vezu
+settings-serial-connect = Poveži
+settings-serial-send_command-warning = <b>Upozorenje:</b> Izvršavanje serijskih naredbi može dovesti do gubitka podataka ili trajno oštetiti trackere.
+settings-serial-send_command-warning-ok = Znam što radim
+settings-serial-send_command-warning-cancel = Odustani
+settings-serial-search = Pretraži izlaz
+settings-serial-commands = Naredbe
+settings-serial-module = Modul
+settings-serial-module-all = Svi moduli
 
 ## Logs settings
-
+settings-logs = Zapisnici
+settings-logs-description = Pratite zapisnike uživo. Kada tražite pomoć, izvezite ih i priložite .zip datoteku svojoj poruci.
+settings-logs-tab-live = Uživo
+settings-logs-tab-files = Datoteke ({ $count })
+settings-logs-copy = Kopiraj prikazane retke
+settings-logs-export_all = Izvezi sve zapisnike (.zip)
+settings-logs-export-title = Izvoz zapisnika
+settings-logs-export-all = Sve datoteke zapisnika (.zip)
+settings-logs-export-all-description = Sve datoteke zapisnika, za prijavu pogrešaka
+settings-logs-export-source = Samo datoteke izvora { $source } (.zip)
+settings-logs-export-selected =
+    { $count ->
+    [one] Izvezi { $count } odabranu datoteku (.zip)
+    [few] Izvezi { $count } odabrane datoteke (.zip)
+    *[other] Izvezi { $count } odabranih datoteka (.zip)
+    }
+settings-logs-sources = Izvori
+settings-logs-module = Modul
+settings-logs-module-all = Svi moduli
+settings-logs-source-all = Sve
+settings-logs-source-slimevr_server = Poslužitelj
+settings-logs-source-gui = Sučelje
+settings-logs-source-openvr_driver = OpenVR upravljački program
+settings-logs-source-bindings_provider = Pružatelj povezivanja
+settings-logs-level = Razina
+settings-logs-level-debug = Debug
+settings-logs-level-info = Info
+settings-logs-level-warn = Upozorenje
+settings-logs-level-error = Pogreška
+settings-logs-logger = Zapisivač
+settings-logs-logger-all = Sve
+settings-logs-search = Pretraži poruke
+settings-logs-filters = Filtri
+settings-logs-details-show = Prikaži pojedinosti
+settings-logs-details-hide = Sakrij pojedinosti
+settings-logs-new_lines =
+    { $count ->
+    [one] { $count } novi redak
+    [few] { $count } nova retka
+    *[other] { $count } novih redaka
+    }
+settings-logs-status-live = Uživo
+settings-logs-status-paused = Pauzirano
+settings-logs-status-file = Datoteka
+settings-logs-lines =
+    { $total ->
+    [one] { $total } redak
+    [few] { $total } retka
+    *[other] { $total } redaka
+    }
+settings-logs-lines-filtered = { $shown } od { $total } redaka
+settings-logs-pause = Pauziraj
+settings-logs-resume = Nastavi
+settings-logs-clear = Očisti prikaz
+settings-logs-open_folder = Otvori mapu zapisnika
+settings-logs-back = Natrag na datoteke
+settings-logs-viewing = Pregled datoteke { $name }
+settings-logs-files-empty = Još nema datoteka zapisnika.
+settings-logs-files-current = trenutačna
+settings-logs-files-part = Dio { $part }
+settings-logs-files-count =
+    { $count ->
+    [one] { $count } datoteka
+    [few] { $count } datoteke
+    *[other] { $count } datoteka
+    }
+settings-logs-files-view = Prikaži
+settings-logs-files-save = Spremi
 
 ## OSC VRChat settings
+settings-osc-vrchat = VRChat OSC
 
+# This cares about multilines
+settings-osc-vrchat-description-v1 = Promijenite postavke specifične za VRChat OSC i standard OSC Trackers koji se koristi za slanje
+    podataka praćenja aplikacijama bez SteamVR-a (npr. samostalni Quest).
+    Obavezno uključite OSC u VRChatu putem akcijskog izbornika pod OSC > Enabled.
+settings-osc-vrchat-output_group = Izlaz
+settings-osc-vrchat-network_group = Mreža
+settings-osc-vrchat-enable = Omogući
+settings-osc-vrchat-enable-description = Uključite ili isključite slanje i primanje podataka.
+settings-osc-vrchat-network = Mrežni portovi
+settings-osc-vrchat-network-port_in =
+    .label = Ulazni port
+    .placeholder = Ulazni port (zadano: 9001)
+settings-osc-vrchat-network-port_out =
+    .label = Izlazni port
+    .placeholder = Izlazni port (zadano: 9000)
+settings-osc-vrchat-network-address = Mrežna adresa
+settings-osc-vrchat-network-address-description-v1 = Odaberite adresu na koju se šalju podaci. Za VRChat je možete ostaviti nepromijenjenom.
+settings-osc-vrchat-network-address-placeholder = IP adresa za VRChat
 
 ## VRChat OSC status
-
+settings-osc-vrchat-status-title = Status
+settings-osc-vrchat-status-input = Ulaz
+settings-osc-vrchat-status-tracking = Podaci praćenja
+settings-osc-vrchat-status-output = Izlaz
+settings-osc-vrchat-status-oscquery = OSCQuery
+settings-osc-vrchat-status-input-idle = Ne sluša
+settings-osc-vrchat-status-input-listening = Slušanje na portu {$port}
+settings-osc-vrchat-status-input-last-data = Posljednji podaci iz VRChata: {$elapsed}.
+settings-osc-vrchat-status-input-no-data = Podaci iz VRChata još nisu primljeni.
+settings-osc-vrchat-status-tracking-received = Posljednja primljena poza: {$elapsed}.
+settings-osc-vrchat-status-tracking-disabled = VRChat je povezan, ali ne šalje podatke praćenja glave/zapešća. Uključite opciju za OSC podatke praćenja u postavkama VRChata. <OscTrackingLink>Pogledajte kako je uključiti.</OscTrackingLink>
+settings-osc-vrchat-status-tracking-unknown = Čekanje na povezivanje VRChata.
+settings-osc-vrchat-status-output-idle = Nema odredišta
+settings-osc-vrchat-status-output-waiting = Odredište {$address}:{$port} ({$source})
+settings-osc-vrchat-status-output-sending = Slanje na {$address}:{$port} ({$source})
+settings-osc-vrchat-status-output-target = Odredište {$address}:{$port} ({$source})
+settings-osc-vrchat-status-output-last-frame = Posljednji poslani okvir: {$elapsed}
+settings-osc-vrchat-status-output-no-frame = Nijedan okvir još nije poslan.
+settings-osc-vrchat-status-source-manual = ručno
+settings-osc-vrchat-status-source-auto = automatski otkriveno
+settings-osc-vrchat-status-oscquery-disabled = OSCQuery isključen
+settings-osc-vrchat-status-oscquery-advertising = Oglašavanje na portu {$port}
+settings-osc-vrchat-status-oscquery-searching = VRChat klijenti još nisu pronađeni.
+settings-osc-vrchat-status-oscquery-manual = Ne traže se VRChat klijenti; umjesto toga šalje se na ručno unesenu adresu.
+settings-osc-vrchat-status-oscquery-discovered-title = Otkriveni VRChat klijenti:
+settings-osc-vrchat-status-oscquery-switch = Prebaci
+settings-osc-vrchat-status-oscquery-active = Aktivno
+settings-osc-vrchat-status-network-mode = Mrežni način rada
+settings-osc-vrchat-status-network-mode-auto = Automatski
+settings-osc-vrchat-status-network-mode-manual = Ručno
+settings-osc-vrchat-status-network-mode-manual_only = Koristi se samo dok je mrežni način rada postavljen na ručno.
+settings-osc-vrchat-status-network-mode-description = Automatski način rada otkriva VRChat putem OSCQueryja. Ručni način koristi konfiguriranu adresu i portove.
+settings-osc-vrchat-status-network-manual-description = Ručno konfigurirajte lokalni ulazni port i VRChat OSC odredište.
+settings-osc-vrchat-status-badge-idle = Neaktivno
+settings-osc-vrchat-status-badge-listening = Slušanje
+settings-osc-vrchat-status-badge-ready = Spremno
+settings-osc-vrchat-status-badge-found = Pronađeno
+settings-osc-vrchat-status-badge-searching = Pretraživanje
+settings-osc-vrchat-status-badge-disabled = Onemogućeno
+settings-osc-vrchat-status-badge-error = Pogreška
+settings-osc-vrchat-status-badge-received = Primljeno
+settings-osc-vrchat-status-badge-not-sent = Nije poslano
+settings-osc-vrchat-status-badge-unknown = Nepoznato
 
 ## VMC OSC settings
+settings-osc-vmc = Virtualno snimanje pokreta (VMC)
 
+# This cares about multilines
+settings-osc-vmc-description = Promijenite postavke specifične za protokol VMC (Virtual Motion Capture)
+    kako biste slali podatke o kostima aplikacije { -app-name } i primali podatke o kostima iz drugih aplikacija.
+settings-osc-vmc-output_group = Izlaz
+settings-osc-vmc-network_group = Mreža
+settings-osc-vmc-enable = Omogući
+settings-osc-vmc-enable-description = Uključite ili isključite slanje i primanje podataka.
+settings-osc-vmc-network = Mrežni portovi
+settings-osc-vmc-network-description = Postavite portove za slušanje i slanje podataka putem VMC-a.
+settings-osc-vmc-network-port_in =
+    .label = Ulazni port
+    .placeholder = Ulazni port (zadano: 39540)
+settings-osc-vmc-network-port_out =
+    .label = Izlazni port
+    .placeholder = Izlazni port (zadano: 39539)
+settings-osc-vmc-network-address = Mrežna adresa
+settings-osc-vmc-network-address-description = Odaberite adresu na koju želite slati podatke putem VMC-a.
+settings-osc-vmc-network-address-placeholder = IPv4 adresa
+settings-osc-vmc-avatar_group = Avatar
+settings-osc-vmc-vrm = VRM model
+settings-osc-vmc-vrm-description = Učitajte VRM model kako biste koristili njegove vlastite proporcije kostiju i postigli bolju kompatibilnost s drugim aplikacijama.
+settings-osc-vmc-vrm-untitled_model = Neimenovani model
+settings-osc-vmc-vrm-file_select = Povucite i ispustite model ili <u>odaberite datoteku</u>
+settings-osc-vmc-anchor_hip = Usidri na kukovima
+settings-osc-vmc-anchor_hip-description = Kada je uključeno, avatar ostaje pričvršćen na kukovima i šalju se samo rotacije, što je korisno za VTubing u sjedećem položaju. Kada je isključeno, avatar prati vašu glavu i kreće se u prostoru.
+settings-osc-vmc-mirror_tracking = Zrcali praćenje
+settings-osc-vmc-mirror_tracking-description = Zrcali praćenje vodoravno.
+settings-osc-vmc-status-input = Ulaz
+settings-osc-vmc-status-output = Izlaz
+settings-osc-vmc-status-vrm = VRM model
+settings-osc-vmc-status-input-idle = Ne sluša
+settings-osc-vmc-status-input-listening = Slušanje na portu {$port}
+settings-osc-vmc-status-input-last-data = Posljednji primljeni podaci: {$elapsed}.
+settings-osc-vmc-status-input-no-data = Podaci još nisu primljeni.
+settings-osc-vmc-status-output-idle = Nema odredišta
+settings-osc-vmc-status-output-waiting = Odredište {$address}:{$port}, nijedan okvir još nije poslan
+settings-osc-vmc-status-output-sending = Slanje na {$address}:{$port}
+settings-osc-vmc-status-output-target = Odredište {$address}:{$port}
+settings-osc-vmc-status-output-last-frame = Posljednji poslani okvir: {$elapsed}.
+settings-osc-vmc-status-output-no-frame = Nijedan okvir još nije poslan.
+settings-osc-vmc-status-vrm-none = Nijedan model nije učitan, koriste se procijenjeni pomaci kostiju.
+settings-osc-vmc-status-vrm-loaded = Model je učitan, koriste se njegovi pomaci kostiju.
+settings-osc-vmc-status-title = Status
+settings-osc-vmc-status-badge-idle = Neaktivno
+settings-osc-vmc-status-badge-listening = Slušanje
+settings-osc-vmc-status-badge-ready = Spremno
+settings-osc-vmc-status-badge-disabled = Onemogućeno
+settings-osc-vmc-status-badge-error = Pogreška
 
 ## Common OSC settings
-
+settings-osc-common-network-ports_match_error-v2 = Ulazni i izlazni port ne mogu biti isti!
+settings-osc-common-network-port_banned_error = Port { $port } se ne može koristiti!
 
 ## Advanced settings
-
+settings-utils-advanced = Napredno
+settings-utils-advanced-danger_zone = Opasna zona
+settings-utils-advanced-danger_zone-description = Ove radnje brišu vaše postavke i ne mogu se poništiti.
+settings-utils-advanced-reset-gui = Resetiraj postavke sučelja
+settings-utils-advanced-reset-gui-description = Vratite zadane postavke za sučelje.
+settings-utils-advanced-reset-gui-label = Resetiraj sučelje
+settings-utils-advanced-reset-server = Resetiraj postavke praćenja
+settings-utils-advanced-reset-server-description = Vratite se na zadane profile i vratite njihove zadane postavke praćenja.
+settings-utils-advanced-reset-server-label = Resetiraj praćenje
+settings-utils-advanced-reset-all = Resetiraj sve postavke
+settings-utils-advanced-reset-all-description = Vratite zadane postavke za sučelje te se vratite na zadane profile s njihovim zadanim postavkama praćenja.
+settings-utils-advanced-reset-all-label = Resetiraj sve
+settings-utils-advanced-reset_warning = <b>Upozorenje:</b> Ovo će vratiti { $type ->
+    [gui] postavke sučelja
+    [server] postavke praćenja
+    *[all] sve vaše postavke
+    } na zadane vrijednosti.{ $type ->
+    [gui] {""}
+    *[other] {" "}Bit ćete vraćeni na zadane postavke i korisničke profile.
+    }
+    Jeste li sigurni da to želite učiniti?
+settings-utils-advanced-reset_warning-reset = Resetiraj postavke
+settings-utils-advanced-reset_warning-cancel = Odustani
+settings-utils-advanced-folders_group = Mape
+settings-utils-advanced-open_data-v1 = Mapa konfiguracije
+settings-utils-advanced-open_data-description-v1 = Otvorite mapu konfiguracije aplikacije { -app-name } u pregledniku datoteka koja sadrži konfiguraciju
+settings-utils-advanced-open_data-label = Otvori mapu
+settings-utils-advanced-open_logs = Mapa zapisnika
+settings-utils-advanced-open_logs-description = Otvorite mapu zapisnika aplikacije { -app-name } u pregledniku datoteka koja sadrži zapisnike aplikacije
+settings-utils-advanced-open_logs-label = Otvori mapu
 
 ## Home Screen
-
+settings-home-list-layout = Izgled popisa trackera
+settings-home-list-layout-desc = Odaberite jedan od mogućih izgleda početnog zaslona
+settings-home-list-layout-grid = Mreža
+settings-home-list-layout-table = Tablica
+settings-home-table_columns = Stupci tablice
+settings-home-table_columns-desc = Odaberite koji se stupci prikazuju u tablici trackera
+settings-home-table_columns-move_up = Pomakni stupac { $column } ulijevo
+settings-home-table_columns-move_down = Pomakni stupac { $column } udesno
+settings-home-display_group = Prikaz
+settings-home-tracker_display = Podaci o trackeru
+settings-home-tracker_display-desc = Odaberite koje se dodatne pojedinosti prikazuju na trackerima
+settings-home-tracker_display-battery_runtime_estimate = Procjena trajanja baterije
+settings-home-tracker_display-battery_voltage = Napon baterije
+settings-home-tracker_display-numeric_signal = Numerička jačina signala
 
 ## Tracking Checklist
-
+settings-tracking_checklist-active_steps = Aktivni koraci
+settings-tracking_checklist-active_steps-desc = Odaberite koji se koraci prikazuju na kontrolnom popisu za praćenje. Isključivanjem koraka on ostaje skriven dok ga ponovno ne uključite, za razliku od opcije Zanemari koja vrijedi samo za trenutačnu sesiju.
 
 ## Setup/onboarding menu
-
+onboarding-skip = Preskoči postavljanje
+onboarding-continue = Nastavi
+onboarding-previous_step = Prethodni korak
+onboarding-setup_warning = <b>Upozorenje:</b> Početno postavljanje je potrebno za kvalitetno praćenje,
+    i nužno je ako prvi put koristite { -app-name }.
+onboarding-setup_warning-skip = Preskoči postavljanje
+onboarding-setup_warning-cancel = Nastavi postavljanje
 
 ## Quiz
-
+onboarding-quiz_continue = Nastavi
+onboarding-quiz_back = Natrag
+onboarding-quiz-more_sets_modal-title = Jeste li povezali sve svoje trackere?
+onboarding-quiz-more_sets_modal-desc = Ako imate komplete različitih modela, možemo ih odmah povezati!
+onboarding-quiz-more_sets_modal-confirm = Svi moji trackeri su povezani
+onboarding-quiz-more_sets_modal-cancel = Želim povezati još trackera
+onboarding-quiz-slimeset-title = Koju vrstu trackera povezujete?
+onboarding-quiz-slimeset-description = Ako imate više kompleta, sustav će vas ponovno pitati kasnije tijekom postupka
+onboarding-quiz-slimeset-official-sets = SlimeVR trackeri
+onboarding-quiz-slimeset-thirdparty-sets = Trackeri trećih strana ili DIY trackeri
+onboarding-quiz-slimeset-answer-regular = SlimeVR V1.0 i V1.2
+onboarding-quiz-slimeset-answer-butterfly = Butterfly
+onboarding-quiz-slimeset-answer-wifi = Wi-Fi tracker
+onboarding-quiz-slimeset-answer-dongle = Tracker s prijemnikom
+onboarding-quiz-usage-title = Za što koristite svoje trackere?
+onboarding-quiz-usage-description = Ako planirate koristiti { -app-name } u više svrha, povezane postavke možete promijeniti kasnije.
+onboarding-quiz-usage-answer-VRC = VR igranje (npr. VRChat)
+onboarding-quiz-usage-answer-mocap_vtubing = Snimanje pokreta (mocap) i VTubing
+onboarding-quiz-runtime-title = Pokrećete li igre putem SteamVR-a ili izravno na samim VR naočalama (samostalno)?
+onboarding-quiz-runtime-answer-steamvr = SteamVR
+onboarding-quiz-runtime-answer-standalone = Samostalno
+onboarding-quiz-mocap_preferences-title = Postavke snimanja pokreta
+onboarding-quiz-mocap_preferences-desc = Navedite kako planirate koristiti { -app-name } za snimanje pokreta ili VTubing
+onboarding-quiz-mocap_preferences-playspace-title = Kakav je vaš prostor za igru?
+onboarding-quiz-mocap_preferences-playspace-desc = Ako stojite, { -app-name } će pokušati pratiti hodanje umjesto da vas fiksira na jednom mjestu.
+onboarding-quiz-mocap_preferences-playspace-sitting = Sjedeći
+onboarding-quiz-mocap_preferences-playspace-standing = Stojeći
+onboarding-quiz-mocap_preferences-vrm_model-title = Imate li VRM model? (Neobavezno)
+onboarding-quiz-mocap_preferences-vrm_model-desc = Učitavanje VRM modela poboljšat će kvalitetu praćenja i kompatibilnost s aplikacijama koje koriste VMC.
+onboarding-quiz-mocap_preferences-head_tracker-title = Nosite li tracker ili VR naočale na glavi?
+onboarding-quiz-mocap_preferences-head_tracker-yes = Da
+onboarding-quiz-mocap_preferences-head_tracker-no = Ne
+onboarding-quiz-mocap_preferences-head_tracker_location-title = Gdje se nalazi vaš tracker za glavu?
+onboarding-quiz-mocap_preferences-head_tracker_location-forehead = Čelo
+onboarding-quiz-mocap_preferences-head_tracker_location-face = Lice
 
 ## Wi-Fi setup
+onboarding-wifi_creds-back-v2 = Idi natrag
+onboarding-wifi_creds-v2 = Trackeri koji koriste Wi-Fi
 
+# This cares about multilines
+onboarding-wifi_creds-description-v2 = Većina trackera (kao što su SlimeVR 1.0, 1.1 i 1.2 trackeri) koristi Wi-Fi za povezivanje s poslužiteljem.
+    Koristite podatke za prijavu na Wi-Fi mrežu na koju je vaš uređaj trenutačno povezan.
+onboarding-wifi_creds-continue = Nastavi s Wi-Fi mrežom
+onboarding-wifi_creds-submit = Pošalji!
+onboarding-wifi_creds-retry = Pokušaj ponovno
+onboarding-wifi_creds-ssid-label = Naziv Wi-Fi mreže
+onboarding-wifi_creds-ssid =
+    .placeholder = Unesite naziv Wi-Fi mreže
+onboarding-wifi_creds-ssid-required = Naziv Wi-Fi mreže je obavezan
+onboarding-wifi_creds-ssid-scan =
+    .placeholder = Odaberite Wi-Fi mrežu
+onboarding-wifi_creds-network_band_tip = Trackeri mogu koristiti samo Wi-Fi mreže od 2.4GHz. Ako se vaša mreža ne pojavljuje na popisu, provjerite je li na vašem usmjerivaču omogućen pojas od 2.4GHz.
+onboarding-wifi_creds-scan_idle = Priključite tracker putem USB-a kako biste skenirali obližnje Wi-Fi mreže.
+onboarding-wifi_creds-scanning = Skeniranje Wi-Fi mreža...
+onboarding-wifi_creds-scan_unsupported = Skeniranje Wi-Fi mreža još nije podržano na firmveru ovog trackera. Unesite naziv svoje mreže ručno.
+onboarding-wifi_creds-scan_failed = Skeniranje Wi-Fi mreža na trackeru nije uspjelo.
+onboarding-wifi_creds-scan_error_no_device = Nije moguće pronaći tracker putem USB-a za skeniranje Wi-Fi mreža.
+onboarding-wifi_creds-scan_error_no_logs = Nije moguće pročitati serijske zapise s trackera tijekom skeniranja Wi-Fi mreža.
+onboarding-wifi_creds-rescan = Ponovno skeniraj
+onboarding-wifi_creds-enter_manually = Ne vidite svoju mrežu? Unesite je ručno
+onboarding-wifi_creds-use_scanned = Umjesto toga odaberite iz skeniranih mreža
+onboarding-wifi_creds-password =
+    .label = Lozinka
+    .placeholder = Unesite svoju Wi-Fi lozinku
+onboarding-wifi_creds-dongle-title = Trackeri koji koriste prijemnik
+onboarding-wifi_creds-dongle-description = Ako su vaši trackeri došli s prijemnikom, priključite ga u svoj uređaj i spremni ste za rad!
+onboarding-wifi_creds-dongle-wip = Ovaj je odjeljak u izradi. Namjenska stranica za upravljanje trackerima koji se povezuju putem prijemnika bit će dostupna uskoro.
+onboarding-wifi_creds-dongle-continue = Nastavi s prijemnikom
 
 ## Install info
-
+install-info_udev-rules_modal_title = Hardverska udev pristupna pravila nisu pronađena
+install-info_udev-rules_warning = Pristupna pravila putem udev-a potrebna su za pristup serijskoj konzoli i povezivanje s prijemnikom. Zalijepite sljedeću naredbu u svoj terminal kako biste dodali udev pravila.
+install-info_udev-rules_modal_button = Zatvori
+install-info_udev-rules_modal-dont-show-again_checkbox = Ne prikazuj ponovno
 
 ## Setup start
-
+onboarding-home = Dobrodošli u { -app-name }
+onboarding-home-start = Krenimo s postavljanjem!
 
 ## Tracker connection setup
+onboarding-connect_tracker-title = Povežimo vaše trackere
+onboarding-connect_tracker-description = Unesite svoju Wi-Fi mrežu u nastavku i pošaljite jednom. Svaki tracker koji povežete putem USB-a, sada ili kasnije, automatski će koristiti te podatke za prijavu.
+onboarding-connect_tracker-learn_more = Saznajte više
+onboarding-connect_tracker-issue-serial = Imam problema s povezivanjem!
+onboarding-connect_tracker-usb = USB tracker
+onboarding-connect_tracker-tracker_mac_name = Wi-Fi tracker ({ $suffix })
+onboarding-connect_tracker-tracker_port_name = USB tracker ({ $port })
+onboarding-connect_tracker-network_profile-ignore = Imam podešen vatrozid i znam što radim
+onboarding-connect_tracker-waiting_first_title = Čekanje na prvi tracker
+onboarding-connect_tracker-waiting_first_desc = Priključite jedan putem USB-a za početak.
+onboarding-connect_tracker-scan_results_title = Odaberite mrežu i unesite lozinku
+onboarding-connect_tracker-scan_results_desc = Unesite svoje Wi-Fi podatke s lijeve strane kako biste povezali trackere.
+onboarding-connect_tracker-all_caught_up = Sve je spremno. Možete priključiti još u bilo kojem trenutku
+onboarding-connect_tracker-shake_tip = Niste sigurni koji je koji tracker? Protresite tracker kako biste vidjeli koji će zasvijetliti na popisu.
+onboarding-connect_tracker-close = Zatvori
+onboarding-connect_tracker-connection_status-serial_init = Povezivanje sa serijskim uređajem
+onboarding-connect_tracker-connection_status-obtaining_mac_address = Dohvaćanje MAC adrese trackera
+onboarding-connect_tracker-connection_status-provisioning = Slanje Wi-Fi podataka
+onboarding-connect_tracker-connection_status-connecting = Pokušaj povezivanja na Wi-Fi
+onboarding-connect_tracker-connection_status-looking_for_server = Traženje poslužitelja
+onboarding-connect_tracker-connection_status-connection_error = Nije moguće povezati se na Wi-Fi
+onboarding-connect_tracker-connection_status-could_not_find_server = Poslužitelj nije pronađen
+onboarding-connect_tracker-connection_status-done = Povezano s poslužiteljem
+onboarding-connect_tracker-connection_status-no_serial_log = Nije moguće dohvatiti zapise s trackera
+onboarding-connect_tracker-connection_status-no_serial_device_found = Nije moguće pronaći tracker putem USB-a
+onboarding-connect_tracker-connection_error-desc = Provjerite jesu li naziv Wi-Fi mreže (SSID) i lozinka ispravno uneseni te je li vaša 2.4GHz mreža aktivna.
+onboarding-connect_tracker-could_not_find_server-desc = Tracker se povezao na Wi-Fi, ali nije mogao pronaći { -app-name } poslužitelj na vašoj lokalnoj mreži. Provjerite postavke vatrozida.
+onboarding-connect_serial-error-modal-no_serial_log = Je li tracker uključen?
+onboarding-connect_serial-error-modal-no_serial_log-desc = Provjerite je li tracker uključen i povezan s računalom.
 
+# $amount (Number) - Amount of trackers connected (this is a number, but you can use CLDR plural rules for your language)
+# More info on https://www.unicode.org/cldr/cldr-aux/charts/22/supplemental/language_plural_rules.html
+# English in this case only has 2 plural rules, which are "one" and "other",
+# we use 0 in an explicit way because there is no plural rule in english for 0, so we directly say
+# if $amount is 0 then we say "No trackers connected"
+onboarding-connect_tracker-connected_trackers =
+    { $amount ->
+    [0] Nema povezanih trackera
+    [one] { $amount } tracker povezan
+    [few] { $amount } trackera povezana
+    *[other] { $amount } trackera povezano
+    }
+onboarding-connect_tracker-setting_up = Postavljanje ({ $amount })
+onboarding-connect_tracker-next = Svi moji trackeri su povezani
 
 ## Tracker assignment setup
+onboarding-assign_trackers-title = Dodijeli trackere
+onboarding-assign_trackers-description = Odaberimo koji tracker ide kamo. Kliknite na mjesto na koje želite postaviti tracker.
+onboarding-assign_trackers-reset_assignments = Resetiraj sve dodjele
 
+# Look at translation of onboarding-connect_tracker-connected_trackers on how to use plurals
+# $assigned (Number) - Trackers that have been assigned a body part
+# $trackers (Number) - Trackers connected to the server
+onboarding-assign_trackers-assigned = Dodijeljeno { $assigned } od { $trackers ->
+    [one] { $trackers } trackera
+    *[other] { $trackers } trackera
+    }
+onboarding-assign_trackers-all_assigned-title = Svi trackeri su dodijeljeni!
+onboarding-assign_trackers-all_assigned-description = Spremni ste za prelazak na sljedeći korak
+onboarding-assign_trackers-no_trackers-title = Nema povezanih trackera
+onboarding-assign_trackers-no_trackers-description = Povežite tracker kako biste ga počeli dodjeljivati dijelu tijela
+onboarding-assign_trackers-no_trackers-connect = Poveži trackere
+onboarding-assign_trackers-show_all = Prikaži sve dijelove tijela
+onboarding-assign_trackers-show_all-short = Prikaži sve dijelove
+onboarding-assign_trackers-tap_modal-title = Kucnite za dodjelu
+onboarding-assign_trackers-tap_modal-description = Dvaput kucnite tracker koji želite dodijeliti ili jednom pritisnite njegov gumb. Umjesto toga možete i povući tracker s popisa.
+onboarding-assign_trackers-tap_modal-cancel = Odustani
+onboarding-assign_trackers-mobile-idle_title =
+    { $remaining ->
+    [one] Preostao je { $remaining } tracker za dodjelu
+    [few] Preostala su { $remaining } trackera za dodjelu
+    *[other] Preostalo je { $remaining } trackera za dodjelu
+    }
+onboarding-assign_trackers-mobile-idle_hint = Dodirnite mjesto na tijelu ili otvorite popis u nastavku
+onboarding-assign_trackers-mobile-idle_hint-open = Odaberite tracker, a zatim dodirnite njegovo mjesto na tijelu
+onboarding-assign_trackers-mobile-choose_tracker = Odaberite tracker za: { $part }
+onboarding-assign_trackers-mobile-choose_tracker-hint = Ili ga dvaput kucnite na tijelu
+onboarding-assign_trackers-mobile-choose_tracker-current = Trenutačno: { $tracker }
+onboarding-assign_trackers-mobile-choose_spot = Odaberite mjesto za: { $tracker }
+onboarding-assign_trackers-mobile-choose_spot-hint = Dodirnite mjesto na tijelu iznad
+onboarding-assign_trackers-mobile-unassign = Ukloni dodjelu za: { $part }
+onboarding-assign_trackers-tab-body = Tijelo
+onboarding-assign_trackers-tab-fingers = Prsti
+onboarding-assign_trackers-tab-toes = Nožni prsti
+onboarding-assign_trackers-side-right = Desno
+onboarding-assign_trackers-side-left = Lijevo
+
+# Accessible name for the left/right pill radiogroup in the assignment panel header
+onboarding-assign_trackers-side = Strana tijela
+
+# Accessible name for the mirror-view pill toggle in the assignment panel header
+onboarding-assign_trackers-mirror = Zrcalni prikaz
+onboarding-assign_trackers-finger-thumb = Palac
+onboarding-assign_trackers-finger-index = Kažiprst
+onboarding-assign_trackers-finger-middle = Srednji prst
+onboarding-assign_trackers-finger-ring = Prstenjak
+onboarding-assign_trackers-finger-little = Mali prst
+onboarding-assign_trackers-toes-middle = Srednji nožni prsti
+onboarding-assign_trackers-toe-big = Nožni palac
+onboarding-assign_trackers-toe-index = Drugi nožni prst
+onboarding-assign_trackers-toe-middle = Srednji nožni prst
+onboarding-assign_trackers-toe-ring = Četvrti nožni prst
+onboarding-assign_trackers-toe-little = Mali nožni prst
+onboarding-assign_trackers-joint-distal = Distalni
+onboarding-assign_trackers-joint-intermediate = Medijalni
+onboarding-assign_trackers-joint-proximal = Proksimalni
+onboarding-assign_trackers-joint-metacarpal = Metakarpalni
 
 ## Tracker assignment warnings
+# Note for devs, number is used for representing boolean states per bit.
+# $unassigned (Number) - Bits are based on BodyAssignment.ASSIGNMENT_RULES order
+# $part (String) - the body part a tracker is assigned to
+# $missing (String) - the body parts it still needs, already formatted as a list
+onboarding-assign_trackers-warning = Dio tijela „{ $part }” je dodijeljen, ali je potrebno dodijeliti i: { $missing }!
 
+# $parts (String) - the body parts still missing a tracker, formatted as a list
+# $count (Number) - how many of them there are
+onboarding-assign_trackers-warning-required =
+    { $count ->
+    [one] { $parts } još uvijek treba tracker
+    *[other] { $parts } još uvijek trebaju trackere
+    }
 
 ## Tracker mounting method choose
+onboarding-choose_mounting = Koju metodu kalibracije postavljanja želite koristiti?
 
+# Multiline text
+onboarding-choose_mounting-description = Orijentacija postavljanja ispravlja položaj trackera na vašem tijelu.
 
 ## Mounting method
+mounting_method_modal-title = Kako želite kalibrirati svoje trackere?
+mounting_method_modal-description = Orijentacija postavljanja ispravlja položaj trackera na vašem tijelu. To možete promijeniti kasnije u postavkama.
 
+# Italicized text
+mounting_method-recommended = Preporučeno
+mounting_method-select = Odaberi
+mounting_method-step = Postavljanje korakom
+mounting_method-step-description = Zakoračite prema naprijed kako biste kalibrirali svoje trackere.
+mounting_method-step-needs_positional_head = Zahtijeva VR naočale ili tracker s pozicijskim praćenjem.
+mounting_method-pose = Postavljanje pozom
+mounting_method-pose-description = Zadržite skijaški položaj za kalibraciju trackera.
+mounting_method-manual = Ručno postavljanje
+mounting_method-manual-description = Ručno odaberite orijentaciju postavljanja za svaki tracker.
 
 ## Tracker step mounting setup
-
+onboarding-step_mounting-title = Kalibracija postavljanja korakom
+onboarding-step_mounting-description = Kako bi vaši trackeri ispravno radili, moramo im dodijeliti orijentaciju postavljanja da bi se uskladili s vašim fizičkim postavljanjem trackera.
+onboarding-step_mounting-step-title = Kalibracija postavljanja korakom
+onboarding-step_mounting-step-0 = 1. Pritisnite gumb "Kalibracija postavljanja".
+onboarding-step_mounting-step-1 = 2. Napravite jedan korak naprijed, zatim stanite i mirujte dok se kalibracija ne dovrši.
 
 ## Step mounting calibration
+step_mounting-title = Kalibracija postavljanja korakom
 
+# $status (String) - StepMountingStatus enum member name
+step_mounting-instructions-WAITING_FOR_MOVEMENT = Napravite korak naprijed, a zatim mirujte.
+step_mounting-instructions-RECORDING = Ostanite mirni nakon što stanete, još uvijek snimamo.
+step_mounting-instructions-NEED_MORE_MOVEMENT = Niska pouzdanost — napravite još jedan korak ili zakoračite natrag na početno mjesto, a zatim mirujte.
+step_mounting-instructions-PROCESSING = Pričekajte, izračunavanje odstupanja postavljanja...
+step_mounting-status-WAITING_FOR_MOVEMENT = Čekanje pokreta...
+step_mounting-status-RECORDING = Snimanje vašeg koraka...
+step_mounting-status-NEED_MORE_MOVEMENT = Napravite još jedan korak ili zakoračite natrag...
+step_mounting-status-PROCESSING = Obrada...
+step_mounting-status-DONE = Gotovo!
+step_mounting-status-ERROR_NO_DATA = Nije bilo moguće otkriti nikakav pokret. Pokušajte ponovno.
+step_mounting-status-ERROR_THRESHOLD_EXCEEDED = Ubrzanje trackera nije bilo valjano. Pokušajte ponovno.
+step_mounting-status-ERROR_TIMEOUT = Isteklo je vrijeme čekanja pokreta. Pokušajte ponovno.
+step_mounting-cancel = Odustani
+step_mounting-close = Zatvori
+step_mounting-next = Sljedeći korak
+step_mounting-retry = Pokušaj ponovno
+settings-general-step_mounting_algorithm = Algoritam postavljanja korakom
+settings-general-step_mounting_algorithm-description = Odaberite kako postavljanje korakom procjenjuje usmjerenje trackera na temelju vašeg koraka.
+settings-general-step_mounting_algorithm-enhanced = Poboljšani (brzina + prilagodljivo)
+settings-general-step_mounting_algorithm-enhanced-description = Koristi predmemoriju od 600 ms i poravnanje u domeni brzine te traži još jedan korak ili korak natrag ako je pouzdanost niska.
+settings-general-step_mounting_algorithm-classic = Klasični
+settings-general-step_mounting_algorithm-classic-description = Odgovara izvornom SlimeVR-u: dvostruko integrira ubrzanje u minimalnom prozoru od 3 s i uspoređuje pomak krajnjih točaka.
+settings-general-fk_settings-constraint_mode = Profil ograničenja zglobova
+settings-general-fk_settings-constraint_mode-description = Odaberite između razdvojenih anatomskih ograničenja i stožaca ograničenja izvornog SlimeVR-a za A/B usporedbu.
+settings-general-fk_settings-constraint_mode-anatomical = Poboljšani (anatomski)
+settings-general-fk_settings-constraint_mode-anatomical-description = Razdvaja zakretanje gležnja (±25°) od inverzije/everzije, povezuje uvrtanje koljena sa savijanjem, odvaja bočno savijanje lakta od rotacije podlaktice i ponovno ograničava stopala nakon IK-a.
+settings-general-fk_settings-constraint_mode-classic = Klasični
+settings-general-fk_settings-constraint_mode-classic-description = Odgovara stošcima ograničenja izvornog SlimeVR-a (stožac gležnja 55°, stožac koljena 65°, bez ponovnog ograničavanja gležnja nakon IK-a).
 
 ## Tracker manual mounting setup
-
+onboarding-manual_mounting = Ručno postavljanje
+onboarding-manual_mounting-description = Kliknite na svaki tracker i odaberite način na koji je postavljen
+onboarding-manual_mounting-next = Sljedeći korak
+onboarding-manual_mounting-automatic-title = Automatski postavljeno
+onboarding-manual_mounting-automatic-description = Ovi su postavljeni kalibracijom postavljanja. Odaberite jedan za ručno postavljanje smjera.
+onboarding-manual_mounting-assign_link-title = Nedostaje tracker?
+onboarding-manual_mounting-assign_link-description = Ovdje se prikazuju samo trackeri dodijeljeni dijelu tijela
 
 ## Tracker automatic mounting setup
-
+onboarding-automatic_mounting-title = Kalibracija postavljanja
+onboarding-automatic_mounting-description = Kako bi vaši trackeri radili, moramo im dodijeliti orijentaciju postavljanja da se usklade s vašim fizičkim postavljanjem.
+onboarding-automatic_mounting-manual_mounting = Ručno postavljanje
+onboarding-automatic_mounting-next = Sljedeći korak
+onboarding-automatic_mounting-prev_step = Prethodni korak
+onboarding-automatic_mounting-done-title = Orijentacije postavljanja kalibrirane.
+onboarding-automatic_mounting-done-description = Vaša kalibracija postavljanja je dovršena!
+onboarding-automatic_mounting-done-restart = Pokušajte ponovno
+onboarding-automatic_mounting-mounting_reset-title = Kalibracija postavljanja
+onboarding-automatic_mounting-mounting_reset-step-0 = 1. Čučnite u "skijaški" položaj sa savijenim nogama i gornjim dijelom tijela nagnutim prema naprijed{ $feet ->
+    [tiptoe] , oslanjajući se na prste stopala
+    *[flat] { "" }
+    }. { $arms ->
+    [forward] Ispružite ruke ravno ispred sebe.
+    [tpose_up] Ispružite ruke u stranu pod kutom od 90 stupnjeva.
+    [tpose_down] Pustite ruke da vise uz tijelo.
+    *[back] Držite ruke savijenima.
+    }
+onboarding-automatic_mounting-mounting_reset-step-1 = 2. Pritisnite gumb "Kalibracija postavljanja" i pričekajte 3 sekunde prije nego što se orijentacije postavljanja trackera resetiraju.
+onboarding-automatic_mounting-mounting_reset-feet-step-0 = 1. Stanite na prste s oba stopala usmjerena prema naprijed. Alternativno, to možete učiniti sjedeći na stolcu.
+onboarding-automatic_mounting-mounting_reset-feet-step-1 = 2. Pritisnite gumb "Kalibracija stopala" i pričekajte 3 sekunde prije nego što se orijentacije postavljanja trackera resetiraju.
+onboarding-automatic_mounting-preparation-title = Priprema
+onboarding-automatic_mounting-preparation-v2-step-0 = 1. Pritisnite gumb "Potpuno resetiranje".
+onboarding-automatic_mounting-preparation-v2-step-1 = 2. Stanite uspravno s rukama uz tijelo. Obavezno gledajte ravno naprijed.
+onboarding-automatic_mounting-preparation-v2-step-2 = 3. Zadržite položaj dok tajmer od 3 s ne završi.
+onboarding-automatic_mounting-preparation-v2-done = Čini se da ste nedavno već izvršili potpuno resetiranje!
+onboarding-automatic_mounting-preparation-example-front = Stanite uspravno, noge paralelne, ruke uz tijelo, gledajući naprijed.
+onboarding-automatic_mounting-preparation-example-side = Sa strane ostanite uspravni i nemojte se naginjati.
+onboarding-automatic_mounting-preparation-example-wrong = Nemojte širiti noge ni ruke.
+onboarding-automatic_mounting-return-home = Gotovo
 
 ## Tracker manual proportions setup
-
+onboarding-manual_proportions-back-scaled = Povratak na skalirane proporcije
+onboarding-manual_proportions-fine_tuning_button = Automatski fino podesi proporcije
+onboarding-manual_proportions-fine_tuning_button-disabled-tooltip = Povežite VR headset kako biste koristili automatsko fino podešavanje
+onboarding-manual_proportions-export = Izvezi proporcije
+onboarding-manual_proportions-import = Uvezi proporcije
+onboarding-manual_proportions-normal_increment = Uobičajeni korak
+onboarding-manual_proportions-precise_increment = Precizni korak
+onboarding-manual_proportions-grouped_proportions = Grupirane proporcije
+onboarding-manual_proportions-all_proportions = Sve proporcije
+onboarding-manual_proportions-estimated_height = Procijenjena visina korisnika
 
 ## Tracker automatic proportions setup
+onboarding-automatic_proportions-back = Povratak na ručne proporcije
+onboarding-automatic_proportions-title = Izmjerite svoje tijelo
+onboarding-automatic_proportions-description = Kako bi vaši trackeri radili, moramo znati duljinu vaših kostiju. Ova kratka kalibracija izmjerit će ih za vas.
+onboarding-automatic_proportions-prev_step = Prethodni korak
+onboarding-automatic_proportions-put_trackers_on-title = Stavite svoje trackere
+onboarding-automatic_proportions-put_trackers_on-description = Za kalibraciju vaših proporcija koristit ćemo trackere koje ste upravo dodijelili. Stavite sve svoje trackere; na slici desno možete vidjeti koji je koji.
+onboarding-automatic_proportions-put_trackers_on-next = Svi trackeri su na meni
+onboarding-automatic_proportions-requirements-title = Zahtjevi
 
+# Each line of text is a different list item
+onboarding-automatic_proportions-requirements-descriptionv2 = Imate najmanje dovoljno trackera za praćenje stopala (obično 5 trackera).
+    Trackeri i headset su vam uključeni i nosite ih.
+    Vaši trackeri i headset povezani su s poslužiteljem { -app-name } i rade ispravno (npr. bez trzanja, prekidanja veze itd.).
+    Vaš headset šalje podatke o položaju poslužitelju { -app-name } (to obično znači da je SteamVR pokrenut i povezan s aplikacijom { -app-name } putem SlimeVR-ovog upravljačkog programa za SteamVR).
+    Vaše praćenje radi i točno prikazuje vaše pokrete (npr. obavili ste potpuno resetiranje i pomiču se u pravom smjeru pri udarcu nogom, saginjanju, sjedenju itd.).
+onboarding-automatic_proportions-requirements-next = Pročitao/la sam zahtjeve
+onboarding-automatic_proportions-start_recording-title = Pripremite se za kretanje
+onboarding-automatic_proportions-start_recording-description = Sada ćemo snimiti neke specifične poze i pokrete. Oni će biti prikazani na sljedećem zaslonu. Budite spremni početi čim pritisnete gumb!
+onboarding-automatic_proportions-start_recording-next = Započni snimanje
+onboarding-automatic_proportions-recording-title = SNIMANJE
+onboarding-automatic_proportions-recording-description-p0 = Snimanje u tijeku...
+onboarding-automatic_proportions-recording-description-p1 = Izvedite dolje prikazane pokrete:
+
+# Each line of text is a different list item
+onboarding-automatic_proportions-recording-steps = Stojeći uspravno, zakružite glavom u krug.
+    Savijte leđa prema naprijed i čučnite. Dok čučite, pogledajte ulijevo, zatim udesno.
+    Zakrenite gornji dio tijela ulijevo (suprotno od kazaljke na satu), zatim se sagnite prema tlu.
+    Zakrenite gornji dio tijela udesno (u smjeru kazaljke na satu), zatim se sagnite prema tlu.
+    Zavrtite bokovima kružnim pokretom kao da vrtite hulahop.
+    Ako je ostalo još vremena na snimanju, možete ponavljati ove korake dok ne završi.
+onboarding-automatic_proportions-recording-processing = Obrada rezultata
+
+# $time (Number) - Seconds left for the automatic calibration recording to finish (max 20)
+onboarding-automatic_proportions-recording-timer =
+    { $time ->
+    [one] Još { $time } sekunda
+    [few] Još { $time } sekunde
+    *[other] Još { $time } sekundi
+    }
+onboarding-automatic_proportions-verify_results-title = Provjera rezultata
+onboarding-automatic_proportions-verify_results-description = Provjerite rezultate u nastavku, izgledaju li ispravno?
+onboarding-automatic_proportions-verify_results-results = Rezultati snimanja
+onboarding-automatic_proportions-verify_results-processing = Obrada rezultata
+onboarding-automatic_proportions-verify_results-redo = Ponovi snimanje
+onboarding-automatic_proportions-verify_results-confirm = Ispravni su
+onboarding-automatic_proportions-done-title = Tijelo izmjereno i spremljeno.
+onboarding-automatic_proportions-done-description = Kalibracija vaših tjelesnih proporcija je dovršena!
+onboarding-automatic_proportions-error_modal-v2 = <b>Upozorenje:</b> Došlo je do pogreške prilikom procjene proporcija!
+    To je vjerojatno problem s kalibracijom postavljanja. Provjerite radi li vaše praćenje ispravno prije nego što pokušate ponovno.
+    Molimo <docs>provjerite dokumentaciju</docs> ili se pridružite našem <discord>Discordu</discord> za pomoć ^_^
+onboarding-automatic_proportions-error_modal-confirm = Razumijem!
+onboarding-automatic_proportions-smol_warning = Vaša konfigurirana visina od { $height } manja je od najmanje dopuštene visine od { $minHeight }.
+    <b>Molimo ponovite mjerenja i provjerite jesu li točna.</b>
+onboarding-automatic_proportions-smol_warning-cancel = Natrag
 
 ## User height calibration
-
+onboarding-user_height-title = Kolika je vaša visina?
+onboarding-user_height-need_head_tracker = Za izvođenje kalibracije potrebni su headset i kontroleri s praćenjem položaja.
+onboarding-user_height-calculate = Automatski izračunaj moju visinu
+onboarding-user_height-error_bounds = Unos je previsok ili prenizak
+onboarding-user_height-error_format = Neispravan format unosa
+onboarding-user_height-next_step = Nastavi i spremi
+onboarding-user_height-manual-proportions = Ručne proporcije
+onboarding-user_height-calibration-title = Napredak kalibracije
+onboarding-user_height-calibration-RECORDING_FLOOR = Dodirnite pod vrhom svog kontrolera
+onboarding-user_height-calibration-WAITING_FOR_RISE = Ponovno ustanite
+onboarding-user_height-calibration-WAITING_FOR_FW_LOOK = Ponovno ustanite i gledajte ravno naprijed
+onboarding-user_height-calibration-WAITING_FOR_FW_LOOK-ok = Provjerite je li vam glava u ravnini
+onboarding-user_height-calibration-WAITING_FOR_FW_LOOK-low = Nemojte gledati u pod
+onboarding-user_height-calibration-WAITING_FOR_FW_LOOK-high = Nemojte gledati previsoko
+onboarding-user_height-calibration-WAITING_FOR_CONTROLLER_PITCH = Provjerite je li kontroler usmjeren prema dolje
+onboarding-user_height-calibration-RECORDING_HEIGHT = Ponovno ustanite i stojte mirno!
+onboarding-user_height-calibration-DONE = Uspjeh!
+onboarding-user_height-calibration-ERROR_TIMEOUT = Vrijeme kalibracije je isteklo, pokušajte ponovno.
+onboarding-user_height-calibration-ERROR_TOO_HIGH = Otkrivena visina korisnika je previsoka, pokušajte ponovno.
+onboarding-user_height-calibration-ERROR_TOO_SMALL = Otkrivena visina korisnika je premala. Na kraju kalibracije obavezno stojte uspravno i gledajte ravno naprijed.
+onboarding-user_height-calibration-error = Kalibracija nije uspjela
+onboarding-user_height-manual-tip = Dok podešavate visinu, isprobajte različite poze i pogledajte kako se kostur podudara s vašim tijelom.
+onboarding-user_height-reset-warning = <b>Upozorenje:</b> Ovo će resetirati vaše proporcije tako da se temelje na vašoj visini.
+    Jeste li sigurni da to želite učiniti?
 
 ## Home
+home-settings = Postavke početne stranice
+home-settings-close = Zatvori
+home-connection_group-wifi = Wi-Fi trackeri
+home-connection_group-driver = VR uređaji
+home-connection_group-vmc = VMC trackeri
+home-connection_group-vrc = VRChat OSC trackeri
+home-new_trackers-count =
+    { $count ->
+    [one] { $count } novi tracker
+    [few] { $count } nova trackera
+    *[other] { $count } novih trackera
+    }
+home-new_trackers-pill = { $count } novo
+home-new_trackers-add = Dodaj
+home-new_trackers-add_all = Dodaj sve
+home-new_trackers-adding = Povezivanje…
+home-new_trackers-ignore = Ignoriraj dok se { -app-name } ponovno ne pokrene
+home-new_trackers-official_board = SlimeVR tracker
+home-no_trackers-title = Nema povezanih trackera
+home-no_trackers-description = Povežite tracker ili uključite postojeće trackere za početak
+home-no_trackers-connect = Poveži trackere
+home-no_trackers-guide = Pogledaj vodič za postavljanje
 
+# Accessible names and tooltips for the icon-only buttons in a connection group's toolbox
+tracker-connection-metrics = Telemetrija uživo
+tracker-connection-dongle_settings = Postavke prijemnika
+tracker-connection-collapse = Sažmi grupu
+tracker-connection-expand = Proširi grupu
 
 ## Trackers Still On notification
-
+trackers_still_on-modal-title = Trackeri su još uvijek uključeni
+trackers_still_on-modal-description = Jedan ili više trackera još su uključeni.
+    Želite li svejedno zatvoriti { -app-name }?
+trackers_still_on-modal-confirm = Zatvori { -app-name }
+trackers_still_on-modal-cancel = Pričekaj...
 
 ## Firmware tool globals
-
+firmware_tool-next_step = Sljedeći korak
+firmware_tool-previous_step = Prethodni korak
+firmware_tool-ok = Izgleda dobro
+firmware_tool-retry = Pokušaj ponovno
+firmware_tool-select_all = Odaberi sve trackere
+firmware_tool-loading = Učitavanje...
 
 ## Firmware tool Steps
+firmware_tool = Alat za DIY firmware
+firmware_tool-description = Omogućuje vam konfiguriranje i flashanje vaših DIY trackera
+firmware_tool-not_available = Ups, alat za firmware trenutačno nije dostupan. Navratite kasnije!
+firmware_tool-not_compatible = Alat za firmware nije kompatibilan s ovom verzijom poslužitelja. Ažurirajte svoj poslužitelj!
+firmware_tool-select_source = Odaberite firmware za flashanje
+firmware_tool-select_source-description = Odaberite firmware koji želite flashati na svoju pločicu
+firmware_tool-select_source-error = Nije moguće učitati izvore
+firmware_tool-select_source-board_type = Vrsta pločice
+firmware_tool-select_source-firmware = Izvor firmwarea
+firmware_tool-select_source-version = Verzija firmwarea
+firmware_tool-select_source-official = SlimeVR
+firmware_tool-select_source-dev = Razvojni
+firmware_tool-select_source-latest = Najnoviji
+firmware_tool-select_source-prerelease = Predizdanje
+firmware_tool-select_source-not_selected = Nije odabran izvor
+firmware_tool-select_source-no_boards = Nema dostupnih pločica za ovaj izvor
+firmware_tool-select_source-no_versions = Nema dostupnih verzija za ovaj izvor
+firmware_tool-board_defaults = Konfigurirajte svoju pločicu
+firmware_tool-board_defaults-description = Postavite pinove ili postavke vezane uz vaš hardver
+firmware_tool-board_defaults-add = Dodaj
 
+# Accessible name for the trash icon that removes a component
+firmware_tool-board_defaults-remove = Ukloni
+firmware_tool-board_defaults-reset = Vrati na zadano
+firmware_tool-board_defaults-error-required = Obavezno polje
+firmware_tool-board_defaults-error-format = Neispravan format
+firmware_tool-board_defaults-error-format-number = Nije broj
+firmware_tool-flash_method_step = Način flashanja
+firmware_tool-flash_method_step-description = Odaberite način flashanja koji želite koristiti
+firmware_tool-flash_method_step-ota-v2 =
+    .label = Wi-Fi
+    .description = Koristite bežičnu (OTA) metodu. Vaš će tracker koristiti Wi-Fi za ažuriranje firmwarea. Radi samo na trackerima koji su već postavljeni.
+firmware_tool-flash_method_step-ota-info = Koristimo vaše Wi-Fi podatke za flashanje trackera i potvrdu da je sve prošlo ispravno.
+    <b>Ne pohranjujemo vaše Wi-Fi podatke!</b>
+firmware_tool-flash_method_step-serial-v2 =
+    .label = USB
+    .description = Koristite USB kabel za ažuriranje svog trackera.
+firmware_tool-flashbtn_step = Pritisnite gumb za pokretanje (boot)
+firmware_tool-flashbtn_step-description = Prije prelaska na sljedeći korak morate učiniti nekoliko stvari
+firmware_tool-flashbtn_step-board_SLIMEVR = Isključite tracker, uklonite kućište (ako postoji), povežite USB kabel s računalom, a zatim slijedite odgovarajuće korake za vašu reviziju SlimeVR pločice:
+firmware_tool-flashbtn_step-board_SLIMEVR-r11-v2 = Uključite tracker dok kratko spajate drugu pravokutnu FLASH kontaktnu pločicu od ruba na gornjoj strani ploče s metalnim oklopom mikrokontrolera. LED dioda trackera trebala bi kratko zatreperiti.
+firmware_tool-flashbtn_step-board_SLIMEVR-r12-v2 = Uključite tracker dok kratko spajate kružnu FLASH kontaktnu pločicu na gornjoj strani ploče s metalnim oklopom mikrokontrolera. LED dioda trackera trebala bi kratko zatreperiti.
+firmware_tool-flashbtn_step-board_SLIMEVR-r14-v2 = Uključite tracker dok držite pritisnutim gumb FLASH na gornjoj strani pločice. LED dioda trackera trebala bi kratko zatreperiti.
+firmware_tool-flashbtn_step-board_OTHER = Prije flashanja vjerojatno ćete morati prebaciti tracker u bootloader način rada.
+    To najčešće znači pritiskanje gumba za pokretanje (boot) na pločici prije početka procesa flashanja.
+    Ako proces flashanja istekne na samom početku, to vjerojatno znači da tracker nije bio u bootloader načinu rada.
+    Pogledajte upute za flashanje svoje pločice kako biste saznali kako ući u bootloader način rada.
+firmware_tool-flash_method_ota-title = Flashanje putem Wi-Fi mreže
+firmware_tool-flash_method_ota-devices = Otkriveni OTA uređaji:
+firmware_tool-flash_method_ota-no_devices = Nema pločica koje se mogu ažurirati putem OTA-e, provjerite jeste li odabrali ispravnu vrstu pločice
+firmware_tool-flash_method_serial-title = Flashanje putem USB-a
+firmware_tool-flash_method_serial-wifi = Wi-Fi podaci za prijavu:
+firmware_tool-flash_method_serial-devices-label = Otkriveni serijski uređaji:
+firmware_tool-flash_method_serial-devices-placeholder = Odaberite serijski uređaj
+firmware_tool-flash_method_serial-unknown_device = { $name } (neprepoznato)
+firmware_tool-flash_method_serial-no_devices = Nisu otkriveni kompatibilni serijski uređaji; provjerite je li uređaj za praćenje priključen
+firmware_tool-build_step = Izgradnja
+firmware_tool-build_step-description = Firmware se izgrađuje, pričekajte
+firmware_tool-flashing_step = Snimanje firmvera
+firmware_tool-flashing_step-description = Snima se firmware na vaše uređaje za praćenje, slijedite upute na zaslonu
+firmware_tool-flashing_step-warning-v2 = Nemojte odspajati niti isključivati uređaj za praćenje tijekom postupka prijenosa osim ako vam nije tako rečeno; to može učiniti vašu pločicu neupotrebljivom
+firmware_tool-flashing_step-flash_more = Snimi na još uređaja za praćenje
+firmware_tool-flashing_step-exit = Izlaz
 
 ## firmware tool build status
-
+firmware_tool-build-QUEUED = Čekanje na izgradnju...
+firmware_tool-build-CREATING_BUILD_FOLDER = Stvaranje mape za izgradnju
+firmware_tool-build-DOWNLOADING_SOURCE = Preuzimanje izvornog koda
+firmware_tool-build-EXTRACTING_SOURCE = Raspakiravanje izvornog koda
+firmware_tool-build-BUILDING = Izgradnja firmvera
+firmware_tool-build-SAVING = Spremanje izgradnje
+firmware_tool-build-DONE = Izgradnja dovršena
+firmware_tool-build-ERROR = Nije moguće izgraditi firmware
 
 ## Firmware update status
-
+firmware_update-status-DOWNLOADING = Preuzimanje firmvera
+firmware_update-status-NEED_MANUAL_REBOOT-v2 = Isključite i ponovno uključite svoj uređaj za praćenje
+firmware_update-status-AUTHENTICATING = Provjera autentičnosti s MCU-om
+firmware_update-status-UPLOADING = Prijenos firmvera
+firmware_update-status-SYNCING_WITH_MCU = Sinkronizacija s MCU-om
+firmware_update-status-REBOOTING = Primjena ažuriranja
+firmware_update-status-PROVISIONING = Postavljanje Wi-Fi vjerodajnica
+firmware_update-status-DONE = Ažuriranje dovršeno!
+firmware_update-status-ERROR_DEVICE_NOT_FOUND = Uređaj nije pronađen
+firmware_update-status-ERROR_TIMEOUT = Postupak ažuriranja je istekao
+firmware_update-status-ERROR_DOWNLOAD_FAILED = Nije moguće preuzeti firmware
+firmware_update-status-ERROR_AUTHENTICATION_FAILED = Provjera autentičnosti s MCU-om nije uspjela
+firmware_update-status-ERROR_UPLOAD_FAILED = Prijenos firmvera nije uspio
+firmware_update-status-ERROR_PROVISIONING_FAILED = Postavljanje Wi-Fi vjerodajnica nije uspjelo
+firmware_update-status-ERROR_UNSUPPORTED_METHOD = Način ažuriranja nije podržan
+firmware_update-status-ERROR_UNKNOWN = Nepoznata pogreška
 
 ## Dedicated Firmware Update Page
-
+firmware_update-title = Ažuriranje firmvera
+firmware_update-devices = Dostupni uređaji
+firmware_update-devices-description = Odaberite uređaje za praćenje koje želite ažurirati na najnoviju verziju SlimeVR firmvera.
+firmware_update-no_devices = Provjerite jesu li uređaji za praćenje koje želite ažurirati UKLJUČENI i povezani na Wi-Fi!
+firmware_update-changelog-title = Ažuriranje na { $version }
+firmware_update-looking_for_devices = Traženje uređaja za ažuriranje...
+firmware_update-retry = Pokušaj ponovno
+firmware_update-update = Ažuriraj odabrane uređaje za praćenje
+firmware_update-exit = Izlaz
 
 ## Tray Menu
-
+tray_menu-show = Prikaži
+tray_menu-hide = Sakrij
+tray_menu-quit = Izlaz
 
 ## First exit modal
+tray_or_exit_modal-title = Što bi trebao činiti gumb za zatvaranje?
 
+# Multiline text
+tray_or_exit_modal-description = Odaberite želite li zatvoriti poslužitelj ili ga smanjiti u traku sustava klikom na gumb za zatvaranje.
+
+    Ovo možete kasnije promijeniti u postavkama sučelja!
+tray_or_exit_modal-radio-exit = Izađi pri zatvaranju
+tray_or_exit_modal-radio-tray = Smanji u traku sustava
+tray_or_exit_modal-submit = Spremi
+tray_or_exit_modal-cancel = Odustani
 
 ## Unknown device modal
 
+# VRChat config warnings
+vrc_config-page-title = Upozorenja za konfiguraciju VRChata
+vrc_config-page-desc = Ova stranica prikazuje stanje vaših postavki VRChata te koje su postavke nekompatibilne s aplikacijom { -app-name }. Toplo preporučujemo da popravite sva upozorenja koja se ovdje prikazuju za najbolje korisničko iskustvo uz { -app-name }.
+vrc_config-page-help = Ne možete pronaći postavke?
+vrc_config-page-help-desc = Pogledajte našu <a>dokumentaciju o ovoj temi!</a>
+vrc_config-page-big_menu = Praćenje i IK (Veliki izbornik)
+vrc_config-page-big_menu-desc = Postavke povezane s IK-om u velikom izborniku postavki
+vrc_config-page-wrist_menu = Praćenje i IK (Izbornik na zapešću)
+vrc_config-page-wrist_menu-desc = Postavke povezane s IK-om u malom izborniku postavki (izborniku na zapešću)
+vrc_config-on = Uključeno
+vrc_config-off = Isključeno
+vrc_config-setting_name = Naziv postavke u VRChatu
+vrc_config-recommended_value = Preporučena vrijednost
+vrc_config-current_value = Trenutačna vrijednost
+vrc_config-mute = Utišaj upozorenje
+vrc_config-mute-btn = Utišaj
+vrc_config-unmute-btn = Poništi utišavanje
+vrc_config-legacy_mode = Koristi zastarjelo IK rješavanje
+vrc_config-disable_shoulder_tracking = Onemogući praćenje ramena
+vrc_config-tracker_model = Model FBT uređaja za praćenje
+vrc_config-avatar_measurement_type = Mjerenje avatara
+vrc_config-calibration_visuals = Prikaži vizuale kalibracije
+vrc_config-user_height = Stvarna visina korisnika
+vrc_config-tracker_model-UNKNOWN = Nepoznato
+vrc_config-tracker_model-AXIS = Os
+vrc_config-tracker_model-BOX = Kutija
+vrc_config-tracker_model-SPHERE = Kugla
+vrc_config-tracker_model-SYSTEM = Sustav
+vrc_config-avatar_measurement_type-UNKNOWN = Nepoznato
+vrc_config-avatar_measurement_type-HEIGHT = Visina
+vrc_config-avatar_measurement_type-ARM_SPAN = Raspon ruku
 
 ## Error collection consent modal
-
+error_collection_modal-title = Možemo li prikupljati pogreške?
+error_collection_modal-subtitle = Dijeljenje pogrešaka pomaže nam brže pronaći i ispraviti greške.
+error_collection_modal-change_later = Ovu postavku možete kasnije promijeniti u odjeljku Ponašanje na stranici postavki.
+error_collection_modal-confirm = Slažem se
+error_collection_modal-cancel = Ne želim
 
 ## Crash screen
-
+crash_screen-title = Nešto je pošlo po zlu
+crash_screen-description = Sučelje se srušilo. Ponovno učitavanje obično rješava problem. Ako prijavite ovaj problem, priložite ID pogreške u nastavku.
+crash_screen-event_id = ID pogreške: { $id }
+crash_screen-copy = Kopiraj ID pogreške
+crash_screen-reload = Ponovno učitaj
 
 ## Tracking checklist section
+tracking_checklist = Popis za provjeru praćenja
+tracking_checklist-settings = Postavke popisa za provjeru praćenja
+tracking_checklist-settings-close = Zatvori
 
+# Accessible name and tooltip for the icon-only button that collapses/expands the checklist panel
+tracking_checklist-collapse = Sažmi popis
+tracking_checklist-expand = Proširi popis
+tracking_checklist-status-incomplete = Niste spremni za korištenje aplikacije { -app-name }!
+tracking_checklist-status-partial =
+    { $count ->
+    [one] Imate { $count } upozorenje!
+    [few] Imate { $count } upozorenja!
+    *[other] Imate { $count } upozorenja!
+    }
+tracking_checklist-status-complete = Spremni ste za korištenje aplikacije { -app-name }!
+tracking_checklist-MOUNTING_METHOD = Odaberite način kalibracije postavljanja
+tracking_checklist-MOUNTING_METHOD-desc = Odaberite kako se vaši uređaji za praćenje kalibriraju prema načinu na koji su postavljeni na vaše tijelo.
+tracking_checklist-MOUNTING_METHOD-settings_desc = Prikazuje se kada niste odabrali način kalibracije postavljanja.
+tracking_checklist-MOUNTING_CALIBRATION = Izvršite kalibraciju postavljanja
+tracking_checklist-MOUNTING_CALIBRATION-settings_desc = Prikazuje se kada je vašim uređajima za praćenje potrebna kalibracija postavljanja.
+tracking_checklist-FEET_MOUNTING_CALIBRATION = Izvršite kalibraciju postavljanja stopala
+tracking_checklist-FEET_MOUNTING_CALIBRATION-settings_desc = Prikazuje se kada je vašim uređajima za praćenje stopala potrebna kalibracija postavljanja.
+tracking_checklist-FULL_RESET = Izvršite potpuno resetiranje
+tracking_checklist-FULL_RESET-desc = Neke uređaje za praćenje potrebno je resetirati.
+tracking_checklist-FULL_RESET-settings_desc = Prikazuje se kada je za neke od vaših uređaja za praćenje potrebno potpuno resetiranje.
+tracking_checklist-STEAMVR_DISCONNECTED = Povežite se sa SteamVR-om
+tracking_checklist-STEAMVR_DISCONNECTED-desc = SteamVR nije pokrenut ili još niste povezali svoje VR naočale sa SteamVR-om.
+tracking_checklist-STEAMVR_DISCONNECTED-settings_desc = Prikazuje se kada SteamVR nije pokrenut ili upravljački program SlimeVR nije učitan.
+tracking_checklist-STEAMVR_DISCONNECTED-driver_blocked-desc = SteamVR je blokirao upravljački program zbog prethodnog rušenja SteamVR-a.
+tracking_checklist-STEAMVR_DISCONNECTED-driver_disabled-desc = Upravljački program je onemogućen u postavkama SteamVR-a.
+tracking_checklist-STEAMVR_DISCONNECTED-driver_not_installed-desc = Upravljački program nije instaliran.
+tracking_checklist-STEAMVR_DISCONNECTED-open = Pokreni SteamVR
+tracking_checklist-STEAMVR_DISCONNECTED-enable = Omogući upravljački program
+tracking_checklist-STEAMVR_HANDS_ENABLED = Uređaji za praćenje ruku su uključeni
+tracking_checklist-STEAMVR_HANDS_ENABLED-desc = Uključili ste virtualne uređaje za praćenje ruku u SteamVR-u. Zbog toga unosi gumbima neće raditi u SteamVR-u i u igrama.
+tracking_checklist-STEAMVR_HANDS_ENABLED-settings_desc = Prikazuje se kada su vaše ruke usmjerene u SteamVR/Monado na način koji zamjenjuje unos vaših stvarnih kontrolera.
+tracking_checklist-STEAMVR_HANDS_ENABLED-go = Onemogući ih
+tracking_checklist-STANDABLE_INSTALLED = Standable je instaliran
+tracking_checklist-STANDABLE_INSTALLED-desc = Standable često uzrokuje probleme s praćenjem kada se koristi uz { -app-name }. Standable treba u potpunosti deinstalirati u Steamu kako biste izbjegli probleme.
+    Morate zatvoriti SteamVR prije deinstalacije aplikacije Standable u Steamu.
+tracking_checklist-STANDABLE_INSTALLED-settings_desc = Prikazuje se kada je Standable instaliran jer često uzrokuje probleme s praćenjem u aplikaciji { -app-name }.
+tracking_checklist-TRACKERS_REST_CALIBRATION = Kalibrirajte svoje uređaje za praćenje
+tracking_checklist-TRACKERS_REST_CALIBRATION-desc = Niste izvršili kalibraciju uređaja za praćenje. Ostavite svoje uređaje za praćenje (označene žutom bojom) da miruju na stabilnoj površini nekoliko sekundi.
+tracking_checklist-TRACKERS_REST_CALIBRATION-settings_desc = Prikazuje se kada vaši uređaji za praćenje još uvijek trebaju mirovati na stabilnoj površini radi kalibracije.
+tracking_checklist-TRACKER_ERROR = Uređaji za praćenje s pogreškama
+tracking_checklist-TRACKER_ERROR-desc = Neki od vaših uređaja za praćenje imaju pogrešku. Ponovno pokrenite uređaje za praćenje označene žutom bojom.
+tracking_checklist-TRACKER_ERROR-settings_desc = Prikazuje se kada uređaj za praćenje prijavi pogrešku i treba ga ponovno pokrenuti.
+tracking_checklist-VRCHAT_SETTINGS = Konfigurirajte postavke VRChata
+tracking_checklist-VRCHAT_SETTINGS-desc = Postavke VRChata nisu ispravno konfigurirane! To može negativno utjecati na vaše praćenje.
+tracking_checklist-VRCHAT_SETTINGS-settings_desc = Prikazuje se kada bi vaše postavke VRChata mogle narušiti praćenje.
+tracking_checklist-VRCHAT_SETTINGS-open = Idi na upozorenja za VRChat
+tracking_checklist-UNASSIGNED_HMD = VR naočale nisu dodijeljene za glavu
+tracking_checklist-UNASSIGNED_HMD-desc = VR naočale trebaju biti dodijeljene kao uređaj za praćenje glave.
+tracking_checklist-UNASSIGNED_HMD-settings_desc = Prikazuje se kada vaše VR naočale nisu dodijeljene glavi.
+tracking_checklist-NETWORK_PROFILE_PUBLIC = Promijenite mrežni profil
+tracking_checklist-NETWORK_PROFILE_PUBLIC-desc =
+    { $count ->
+    [one] Vaš mrežni profil trenutačno je postavljen na Javni ({ $adapters }).
+    To nije preporučeno za pravilan rad aplikacije { -app-name }.
+    <PublicFixLink>Pogledajte kako to popraviti ovdje.</PublicFixLink>
+    *[other] Neki od vaših mrežnih prilagodnika postavljeni su na javnu mrežu:
+    { $adapters }
+    To nije preporučeno za pravilan rad aplikacije { -app-name }.
+    <PublicFixLink>Pogledajte kako to popraviti ovdje.</PublicFixLink>
+    }
+tracking_checklist-NETWORK_PROFILE_PUBLIC-open = Otvori Upravljačku ploču
+tracking_checklist-NETWORK_PROFILE_PUBLIC-settings_desc = Prikazuje se kada je mrežni prilagodnik postavljen na Javni, što može spriječiti povezivanje uređaja za praćenje.
+tracking_checklist-STAY_ALIGNED_CONFIGURED = Konfigurirajte Stay Aligned
+tracking_checklist-STAY_ALIGNED_CONFIGURED-desc = Zabilježite poze za Stay Aligned kako biste smanjili zanošenje
+tracking_checklist-STAY_ALIGNED_CONFIGURED-settings_desc = Prikazuje se kada značajka Stay Aligned nije omogućena.
+tracking_checklist-STAY_ALIGNED_CONFIGURED-open = Otvori postavke značajke Stay Aligned
+tracking_checklist-VRCHAT_OSC_TRACKING_DISABLED = Omogućite OSC podatke praćenja u VRChatu
+tracking_checklist-VRCHAT_OSC_TRACKING_DISABLED-desc = VRChat je povezan, ali ne šalje natrag podatke praćenja vaše glave i ruku. Uključite prekidač za OSC podatke praćenja u postavkama VRChata. <OscTrackingLink>Pogledajte kako ga omogućiti.</OscTrackingLink>
+tracking_checklist-VRCHAT_OSC_TRACKING_DISABLED-settings_desc = Prikazuje se kada je VRChat povezan, ali ne šalje natrag podatke praćenja vaše glave i ruku.
+tracking_checklist-VRCHAT_OSC_TRACKING_DISABLED-open = Idi na VRChat OSC postavke
+tracking_checklist-ignore = Zanemari
+preview-recenter_mocap = Ponovno centriraj Mocap način
+preview-disable_render = Onemogući prikaz
+preview-disabled_render = Prikaz onemogućen
+preview-render_mode = Promijeni način prikaza
+preview-reset_camera = Resetiraj kameru
+toolbar-mounting_calibration = Kalibracija postavljanja
+toolbar-mounting_calibration-pick_method = Odaberi način postavljanja
+toolbar-mounting_calibration-default = Tijelo
+toolbar-mounting_calibration-feet = Stopala
+toolbar-mounting_calibration-toes = Nožni prsti
+toolbar-mounting_calibration-fingers = Prsti
+toolbar-drift_reset = Resetiranje zanošenja
+toolbar-assigned_trackers =
+    { $count ->
+    [one] { $count } dodijeljeni uređaj za praćenje
+    [few] { $count } dodijeljena uređaja za praćenje
+    *[other] { $count } dodijeljenih uređaja za praćenje
+    }
+toolbar-unassigned_trackers =
+    { $count ->
+    [one] { $count } nedodijeljeni uređaj za praćenje
+    [few] { $count } nedodijeljena uređaja za praćenje
+    *[other] { $count } nedodijeljenih uređaja za praćenje
+    }
+
+## Native app
+titlebar-restore = Vrati prozor
+navbar-checklist = Popis za provjeru
+navbar-more = Više
+navbar-vr_mode = VR način
+sidebar-skeleton = 3D kostur
+sidebar-skeleton-unavailable = Pregled kostura nije dostupan
+bvh-save_path = Putanja BVH datoteke
+home-connection_group-hid = HID uređaji za praćenje
+home-connection_group-dongle = Prijamnik #{ $id }
+home-no_assigned_trackers-title = Nema dodijeljenih uređaja za praćenje
+home-no_assigned_trackers-description = Dodijelite svoje uređaje za praćenje kako bi se prikazali na ovom popisu.
+tracker-table-column-signal = Ping / jačina signala
+tracker-connection-rssi_series = { $tracker } · RSSI
+tracker-connection-loss_series = { $tracker } · { tracker-infos-packet_loss }
+tracker-connection-metrics_empty = Nema nedavne radijske telemetrije
+tracker-stay_aligned-locked = Stay Aligned zaključan
+tracking_checklist-FIRMWARE_UPDATE = Ažuriraj firmware trackera
+
+## Native settings
+settings-section-select = Odjeljak postavki
+settings-host-feature_unavailable = Značajka { $feature } nije dostupna na ovom uređaju.
+settings-host-service_unavailable = Ovaj uređaj ne pruža uslugu postavki.
+settings-profiles-active = Aktivni profil
+settings-profiles-active_badge = Aktivan
+settings-profiles-no_active = Nema aktivnog profila
+settings-interface-behavior-start_on_boot = Pokreni pri prijavi
+settings-interface-behavior-performance = Performanse
+settings-interface-behavior-fast_mode = Brzi način
+settings-interface-behavior-fast_mode-description = Češće osvježavaj sučelje uživo.
+settings-home-trackers = Prikaži trackere
+settings-home-trackers-assigned = Dodijeljeni trackeri
+settings-home-trackers-all = Svi trackeri
+settings-keybinds-delay_ms = Kašnjenje (milisekunde)
+settings-keybinds-edit = Uredi
+settings-keybinds-empty = Nema registriranih radnji za prečace.
+settings-keybinds-record = Snimi prečac
+settings-keybinds-unbound = Nedodijeljeno
+settings-tracking-filtering-description = Uravnotežite smanjenje podrhtavanja i kašnjenje praćenja.
+settings-tracking-position_constraints = Položaj i ograničenja
+settings-trackers-calibration_group = Magnetometar i kalibracija
+settings-trackers-calibration_mode = Način kalibracije
+settings-trackers-drift_compensation = Kompenzacija zanošenja
+settings-value-seconds = { $label } (sekunde)
+settings-resets-delays = Odgode resetiranja
+settings-resets-delays-description = Vrijeme za zauzimanje položaja prije svakog resetiranja.
+settings-resets-tap = Resetiranje dodirom
+settings-resets-tap-description = Omogući geste resetiranja na podržanim trackerima.
+settings-routing-cell-fixed = Fiksno
+settings-routing-cell-na = N/P
+settings-routing-output-driver_short = Driver
+settings-routing-output-vrc_short = VRC
+settings-osc-vrchat-send_head = Šalji glavu
+settings-osc-vrchat-send_toes = Šalji nožne prste
+settings-osc-vrchat-use_oscquery = Otkrivaj pomoću OSCQuery
+settings-osc-vmc-avatar-pick = Odaberi avatar (.vrm ili .glb)…
+settings-osc-vmc-avatar-clear = Ukloni avatar
+settings-osc-vmc-avatar-none = Nijedan VRM avatar nije učitan
+vrc_config-badge-matches = Odgovara
+vrc_config-badge-muted = Zanemareno
+vrc_config-badge-review = Provjeri
+vrc_config-empty = Nema postavki za provjeru.
+settings-serial-auto = Automatski
+settings-serial-baud = { $baud } baud
+settings-serial-connect_tracker = Povežite tracker putem USB-a i odaberite njegov serijski priključak.
+settings-serial-connection_failed = Serijska veza nije uspjela
+settings-serial-device_disconnected = Odabrani tracker je odspojen.
+settings-serial-device_info = Podaci o uređaju
+settings-serial-factory_reset-confirm = Vratiti { $tracker } na tvorničke postavke?
+settings-serial-factory_reset-loss = Wi-Fi podaci i kalibracija trackera bit će izbrisani.
+settings-serial-unavailable = Ovaj uređaj ne pruža serijsku konzolu.
+settings-serial-waiting_output = Čekanje serijskog izlaza.
+settings-logs-level-all = Sve razine
+settings-logs-level-trace = Trace
+settings-logs-matches_empty = Nijedan zapis dnevnika ne odgovara odabranoj razini.
+settings-logs-unavailable = Prijenos zapisa dnevnika nije dostupan na ovom uređaju.
+settings-config-title = Konfiguracija
+settings-config-description = Pregledajte trenutačnu konfiguraciju ili otvorite mapu s njezinim datotekama.
+settings-config-inspect = Prikaži sirovi JSON
+settings-config-refresh = Osvježi sirovi JSON
+settings-config-hide = Sakrij JSON
+
+## Desktop tray, close guard, and Wave 8 UI
+tray-show = Prikaži { -app-name }
+tray-quit = Zatvori { -app-name }
+tray-tooltip = { -app-name } poslužitelj
+exit_warning-title = Trackeri su još uvijek povezani
+exit_warning-description =
+    { $count ->
+    [one] Trenutačno je povezan { $count } tracker. Zatvaranje aplikacije { -app-name } zaustavit će praćenje.
+    [few] Trenutačno su povezana { $count } trackera. Zatvaranje aplikacije { -app-name } zaustavit će praćenje.
+    *[other] Trenutačno je povezano { $count } trackera. Zatvaranje aplikacije { -app-name } zaustavit će praćenje.
+    }
+exit_warning-confirm = Ipak zatvori
+exit_warning-minimize = Minimiziraj u sistemsku traku
+exit_warning-cancel = Odustani
+settings-stay_aligned-unavailable = Nedostupno
+settings-stay_aligned-use_pose = Koristi pozu
+settings-stay_aligned-reset_pose = Resetiraj pozu
+settings-stay_aligned-hide_poses = Sakrij opcije poza mirovanja
+settings-stay_aligned-loading = Učitavanje postavki za Stay Aligned…
+settings-stay_aligned-settings_unavailable = Postavke za Stay Aligned nisu dostupne.
+settings-stay_aligned-save_error = Spremanje postavki za Stay Aligned nije uspjelo.
+settings-stay_aligned-debug-report = Dijagnostičko izvješće
+settings-stay_aligned-debug-copied = Kopirano
+settings-stay_aligned-debug-copy_requested = Zatraženo kopiranje
+settings-stay_aligned-debug-copy_failed = Kopiranje nije uspjelo. Označite izvješće kako biste ga ručno kopirali.
+settings-stay_aligned-debug-no_corrections = Nema prijavljenih ispravaka trackera.
+settings-stay_aligned-recorder-get_into_position = Zauzmite položaj
+settings-stay_aligned-recorder-cancelled = Snimanje poze je otkazano.
+settings-stay_aligned-recorder-unavailable = Snimanje poze nije dostupno.
+settings-stay_aligned-recorder-already_running = Snimanje poze je već u tijeku.
+settings-stay_aligned-recorder-start_error = Pokretanje snimanja poze nije uspjelo.
+settings-stay_aligned-recorder-cancel_error = Otkazivanje snimanja poze nije uspjelo.
+tracking_checklist-checking = Provjera postavki praćenja…
+tracking_checklist-status-checking = Provjera
+tracking_checklist-status-clear = Nije potrebna radnja
+tracking_checklist-status-required = Obavezno
+tracking_checklist-status-blocked = Blokirano prethodnim korakom
+tracking_checklist-status-warning = Preporučeno
+tracking_checklist-muted_session = Zanemareno za ovu sesiju
+tracking_checklist-muted_permanent = Trajno zanemareno
+tracking_checklist-mute_session = Zanemari za ovu sesiju
+tracking_checklist-mute_permanent = Trajno zanemari
+tracking_checklist-muted_steps = Zanemareni koraci ({ $count })
+tracking_checklist-muted_empty = Nema zanemarenih koraka.
+tracking_checklist-permanent_unavailable = Trajno zanemarivanje nije dostupno. Zanemarivanja za sesiju traju do kraja sesije.
+tracking_checklist-error-open_network = Otvaranje mrežnih postavki nije uspjelo.
+tracking_checklist-error-run_action = Izvršavanje ove radnje nije uspjelo.
+tracking_checklist-error-save_mute = Spremanje zanemarivanja ove stavke nije uspjelo.
+vr_mode-unavailable_count = Nedostupno: { $count }
+vr_mode-status_summary = Sažetak statusa trackera
+onboarding-assign_trackers-update_error = Ažuriranje dodjela trackera nije uspjelo.
+onboarding-assign_trackers-stale = Tracker ili aktivni profil se promijenio. Ponovno odaberite tracker.
+onboarding-assign_trackers-replace_title = Zamijeniti tracker dodijeljen dijelu tijela { $part }?
+onboarding-assign_trackers-replace_desc = { $tracker } više neće biti dodijeljen.
+onboarding-assign_trackers-replace_confirm = Zamijeni tracker
+onboarding-assign_trackers-changed = Dodijeljeni tracker se promijenio. Ponovno odaberite dio tijela.
+onboarding-assign_trackers-reset_desc = Svim dodijeljenim trackerima bit će uklonjena dodjela.
+onboarding-save_error = Spremanje postavljanja nije uspjelo. Pokušajte ponovno.
+onboarding-confirm_error = Otvaranje potvrde postavljanja nije uspjelo.
+onboarding-wifi-unavailable = Postavljanje Wi-Fi mreže putem USB-a nije dostupno u ovoj sesiji.
+onboarding-wifi-generic_error = Konfiguriranje trackera putem USB-a nije uspjelo.
+onboarding-wifi-password_min = Unesite najmanje 8 bajtova ili ostavite lozinku praznom za otvorenu mrežu.
+calibration-unit-metric = Metrički (cm)
+calibration-unit-imperial = Imperijalni (ft, in)
+calibration-height-measure_vr = Izmjeri u VR-u
+calibration-height-measure_instructions = Usmjerite jedan kontroler prema dolje i dodirnite pod njegovim vrhom. Zatim stanite uspravno, gledajte ravno naprijed i ostanite mirni.
+calibration-height-measured = Visina je izmjerena i primijenjena.
+calibration-height-no_progress = Zatražena je kalibracija visine. Nema prijavljenog napretka uživo.
+calibration-height-manual = Ručno unesite visinu
+calibration-height-feet = Stope
+calibration-height-inches = Inči
+calibration-height-cm = Centimetri
+calibration-height-apply = Primijeni visinu
+calibration-height-unavailable = Primjena unesene visine nije dostupna u ovoj sesiji.
+calibration-height-replace_title = Zamijeniti prilagođene tjelesne proporcije?
+calibration-height-replace_desc = Skaliranje prema visini zamjenjuje vaše prilagođene duljine kostiju proporcijama temeljenim na visini.
+calibration-height-replace_confirm = Zamijeni proporcije
+calibration-height-apply_error = Primjena vaše visine nije uspjela.
+calibration-height-start_error = Pokretanje kalibracije visine nije uspjelo.
+calibration-height-cancel_error = Otkazivanje kalibracije visine nije uspjelo.
+calibration-proportions-grouped = Grupirano / omjeri
+calibration-proportions-precise = Precizne duljine
+calibration-proportions-apply = Primijeni
+calibration-proportions-adjust_ratios = Prilagodi omjere: { $group }
+calibration-proportions-ratios_desc = Promjena omjera preraspodjeljuje ostale duljine u ovoj grupi bez promjene njezine ukupne duljine.
+calibration-proportions-reset_title = Resetirati tjelesne proporcije?
+calibration-proportions-reset_desc = Vaše prilagođene duljine kostiju bit će zamijenjene zadanim vrijednostima za vašu postavljenu visinu.
+calibration-proportions-reset_button = Vrati na zadano…
+calibration-proportions-import = Uvezi JSON…
+calibration-proportions-export = Izvezi JSON…
+calibration-proportions-empty = Nema prijavljenih tjelesnih mjera za aktivni profil.
+calibration-proportions-grouped_hint = Prilagodite ukupnu duljinu grupe ili način podjele njezinih pojedinačnih dijelova.
+calibration-proportions-precise_hint = Unesite pojedinačne mjere u centimetrima.
+calibration-proportions-editing_unavailable = Uređivanje mjera nije dostupno u ovoj sesiji.
+calibration-proportions-save_error = Spremanje ove mjere nije uspjelo.
+calibration-proportions-reset_error = Resetiranje tjelesnih proporcija nije uspjelo.
+calibration-proportions-import_error = Uvoz datoteke body-proportions.json nije uspio.
+calibration-proportions-export_error = Izvoz datoteke body-proportions.json nije uspio.
+calibration-autobone-unavailable_desc = Sloj kompatibilnosti prepisanog poslužitelja iz 1. faze može prijaviti dostupnost značajke AutoBone, ali ne pokreće AutoBone. Snimanje poza i potpuna višeepohalna optimizacija planirani su za 2. fazu.
+calibration-autobone-alternative = Skalirajte kostur pomoću svoje visine ili ručno prilagodite pojedinačne mjere.
+calibration-autobone-scaled = Skalirane proporcije
+calibration-autobone-readiness-title = Spremnost uređaja za praćenje
+calibration-autobone-readiness-ready = Svi potrebni uređaji za praćenje šalju podatke i spremni su za snimanje.
+calibration-autobone-readiness-not_ready = AutoBone zahtijeva aktivne VR naočale ili uređaj za praćenje glave (upravljački program / OSC), uređaj za praćenje torza te uređaje za praćenje obiju natkoljenica i potkoljenica. VMC kosturi su isključeni.
+calibration-autobone-readiness-head_pos = Položaj glave
+calibration-autobone-readiness-head_rot = Rotacija glave
+calibration-autobone-readiness-torso = Uređaj za praćenje torza
+calibration-autobone-readiness-legs = Natkoljenice i potkoljenice
+calibration-autobone-readiness-paused = Nastavite praćenje prije pokretanja AutoBonea.
+calibration-autobone-readiness-busy = Najprije pričekajte da završi kalibracija visine ili postavljanja.
+calibration-autobone-preserve_height-label = Zadrži trenutačnu visinu u stojećem stavu
+calibration-autobone-preserve_height-desc = Zadano zadržava vašu postavljenu visinu nepromijenjenom. Isključite kako bi AutoBone mogao procijeniti i visinu ako je snimljeni pokret snažno ograničava.
+calibration-autobone-guide-title = Koraci snimanja (20 sekundi)
+calibration-autobone-guide-step_1 = 1. Prve 2 sekunde stojte mirno i gledajte ravno naprijed.
+calibration-autobone-guide-step_2 = 2. Glatko čučnite, sagnite se, prebacujte težinu s jedne strane na drugu i nagnite se naprijed/natrag dok barem jedno stopalo držite čvrsto na podu.
+calibration-autobone-guide-step_3 = 3. Vratite se u početni neutralni stav i mirujte posljednjih 1,5 sekundi (ili kliknite Završi ranije kada ste spremni).
+calibration-autobone-start = Započni snimanje
+calibration-autobone-recording-title = Snimanje pokreta
+calibration-autobone-recording-phase-startNeutral = Zadržite neutralni stav…
+calibration-autobone-recording-phase-moving = Glatko čučnite, njišite se i sagibajte
+calibration-autobone-recording-phase-endNeutral = Vratite se u neutralni stav i mirujte…
+calibration-autobone-recording-timer = { $elapsed } / { $total } s
+calibration-autobone-recording-frames =
+    { $frames ->
+    [one] { $frames } sinkronizirani okvir
+    [few] { $frames } sinkronizirana okvira
+    *[other] { $frames } sinkroniziranih okvira
+    }
+calibration-autobone-recording-coverage = Glava ΔY { $hmdCm } cm · Savijanje koljena { $kneeDeg }°
+calibration-autobone-recording-finish_early = Završi ranije
+calibration-autobone-processing-title = Optimizacija tjelesnih proporcija
+calibration-autobone-processing-step = Iteracija { $step } / { $total } · RMS gležnja { $rmsCm } cm
+calibration-autobone-review-title = Pregled AutoBone procjena
+calibration-autobone-review-subtitle = Provjerite procijenjene duljine kostiju i dosljednost pokreta prije primjene na svoj profil.
+calibration-autobone-metric-fk_slide-label = Klizanje stopala čistog FK-a (ovo snimanje)
+calibration-autobone-metric-fk_slide-value = { $beforeCm } cm → { $afterCm } cm
+calibration-autobone-metric-ankle_shift-label = Procijenjeni pomak gležnja (model fiksne visine gležnja)
+calibration-autobone-metric-ankle_shift-value = { $beforeCm } cm → { $afterCm } cm (p90 { $p90Cm } cm)
+calibration-autobone-metric-samples-label = Pokrivenost snimanja
+calibration-autobone-metric-samples-value =
+    { $usable } / { $total } okvira · { $bands ->
+    [one] { $bands } pojas kralježnice
+    [few] { $bands } pojasa kralježnice
+    *[other] { $bands } pojaseva kralježnice
+    }
+calibration-autobone-height-updated = Procijenjena visina u stojećem stavu: { $heightCm } cm (spremit će se pri primjeni).
+calibration-autobone-height-fallback = Visina u stojećem stavu ostala je nepromijenjena jer ovo snimanje nije dovoljno snažno ograničilo visinu očiju.
+calibration-autobone-support-dataDriven = Temeljeno na podacima
+calibration-autobone-support-bandCoupled = Pojasno spregnuto
+calibration-autobone-support-priorGuided = Apriorno vođeno
+calibration-autobone-support-clamped = Ograničeno
+calibration-autobone-estimate-delta = { $prevCm } cm → { $nextCm } cm ({ $deltaCm } cm)
+calibration-autobone-apply = Primijeni proporcije
+calibration-autobone-redo = Snimi ponovno
+calibration-autobone-discard = Odbaci
+calibration-autobone-applied = AutoBone proporcije primijenjene su na vaš profil.
+calibration-autobone-retry = Pokušaj ponovno
+calibration-autobone-dismiss = Zatvori
+calibration-autobone-action_error = Nije bilo moguće dovršiti tu AutoBone radnju.
+calibration-autobone-failure-title = AutoBone se nije mogao dovršiti
+calibration-autobone-failure-WorkerUnavailable = Pozadinski proces za AutoBone nije dostupan.
+calibration-autobone-failure-MissingTrackers = Potrebni uređaji za praćenje glave, torza ili nogu prestali su slati podatke tijekom snimanja.
+calibration-autobone-failure-InterruptedByReset = Snimanje je prekinuto ponovnim postavljanjem kostura.
+calibration-autobone-failure-InterruptedByPause = Snimanje je prekinuto jer je praćenje pauzirano.
+calibration-autobone-failure-InterruptedByConfigChange = AutoBone je prekinut jer su promijenjene postavke profila ili dodjele.
+calibration-autobone-failure-SourceChanged = Jedan ili više izvora uređaja za praćenje promijenilo se ili ponovno povezalo tijekom snimanja.
+calibration-autobone-failure-HmdTrackingUnstable = Praćenje VR naočala neočekivano je skočilo; provjerite stabilnost praćenja i pokušajte ponovno.
+calibration-autobone-failure-InsufficientData = Nije snimljeno dovoljno sinkroniziranih okvira.
+calibration-autobone-failure-InsufficientMovement = Nije otkriveno dovoljno čučnjeva, savijanja koljena ili pomicanja torza.
+calibration-autobone-failure-ContactInconsistent = Provjera zatvaranja neutralnog stava ili dosljednosti stopala na podu nije uspjela.
+calibration-autobone-failure-HighResidual = Preostalo klizanje stopala ostalo je previsoko nakon optimizacije.
+calibration-autobone-failure-FkRegression = Optimizacija je pogoršala klizanje stopala čistog FK-a na ovom snimanju i odbijena je.
+calibration-autobone-failure-InfeasibleBounds = Snimljena geometrija bila je u sukobu s fizičkim ograničenjima kostiju.
+calibration-autobone-failure-NumericalFailure = Optimizacija je naišla na nestabilne numeričke vrijednosti.
+calibration-autobone-failure-Cancelled = AutoBone kalibracija je otkazana.
+calibration-autobone-failure-WorkerFailed = Pozadinski proces za AutoBone neočekivano je zakazao.
+calibration-mounting-blocker-full_reset = Stanite uspravno, gledajte ravno naprijed i pokrenite puno resetiranje prije početka kalibracije postavljanja.
+calibration-mounting-blocker-no_trackers = Povežite i dodijelite barem jedan aktivni tracker prije kalibracije postavljanja.
+calibration-mounting-blocker-positional_head = Kalibracija korakom zahtijeva headset ili tracker za glavu s praćenjem položaja.
+calibration-mounting-auto_hint = Pokrenite odbrojavanje i zadržite pozu dok ne završi.
+calibration-mounting-step_hint = Prije početka stanite mirno i gledajte ravno naprijed. Zakoračite jedan korak ravno naprijed, zaustavite se i ostanite mirni dok se izračunavaju orijentacije vaših trackera.
+calibration-mounting-step_start = Pokreni kalibraciju korakom
+calibration-mounting-step_canceled = Kalibracija korakom je otkazana.
+calibration-mounting-step_no_progress = Zatražena je kalibracija korakom. Nema prijavljenog napretka uživo.
+calibration-mounting-manual-no_orientation = Nema prijavljene orijentacije
+calibration-mounting-manual-hint = Koristite tipke sa strelicama kada je smjer fokusiran ili unesite prilagođeni kut.
+calibration-mounting-manual-gamepad_hint = Koristite tipke sa strelicama ili D-pad za odabir smjera. Potvrdite za primjenu.
+calibration-mounting-manual-custom_yaw = Prilagođeni zakret (stupnjevi)
+calibration-mounting-manual-apply = Primijeni orijentaciju
+calibration-mounting-manual-unavailable = Promjene orijentacije postavljanja nisu dostupne u ovoj sesiji.
+calibration-mounting-manual-save_error = Spremanje orijentacije postavljanja nije uspjelo.
+calibration-mounting-select_error = Odabir načina postavljanja nije uspio.
+tracker-detail-unavailable = Tracker više nije dostupan
+tracker-detail-hardware_radio = Hardver i radio
+tracker-detail-voltage = Napon baterije
+tracker-detail-charging = Punjenje
+tracker-detail-rssi = RSSI
+tracker-detail-mcu = MCU
+tracker-detail-enable_mag_first = Prvo omogućite upotrebu magnetometra u postavkama trackera.
+tracker-detail-save_offset = Spremi pomak
+tracker-detail-forget_unavailable = Zaboravljanje Wi-Fi uređaja nije dostupno.
+tracker-detail-extra_unavailable = Dodatne kontrole trackera nisu dostupne.
+tracker-detail-info_error = Nije moguće učitati podatke o trackeru.
+tracker-detail-telemetry_error = Nije moguće učitati telemetriju trackera.
+dongle-detail-unavailable = Dongle više nije dostupan
+dongle-detail-save_name = Spremi naziv
+dongle-detail-rename_unavailable = Preimenovanje ovog donglea nije dostupno.
+dongle-detail-info_error = Nije moguće učitati podatke o dongleu.
+dongle-detail-paired_unavailable = Pojedinosti o uparenim trackerima nisu dostupne.
+dongle-detail-telemetry_error = Nije moguće učitati telemetriju prijamnika.
+dongle-detail-tracker_details = Pojedinosti o trackeru
+firmware-update-title = Ažuriranje firmwarea
+firmware-update-description = Ažurirajte kompatibilne trackere putem Wi-Fi mreže ili USB-a. Ostavite ih uključene i povezane dok se ažuriranje ne završi.
+firmware-update-unavailable = Ažuriranja firmwarea nisu dostupna na ovom sustavu.
+firmware-update-available = Dostupna ažuriranja
+firmware-update-checking = Provjera kompatibilnih izdanja za povezane trackere…
+firmware-update-none = Nema dostupnih kompatibilnih ažuriranja za povezane trackere.
+firmware-update-local_file = Odaberi lokalni firmware (.bin)…
+firmware-update-local_selected = Odabrana slika: { $name }
+firmware-update-unknown_version = Nepoznata verzija
+firmware-update-version_change = { $current } na { $available }
+firmware-update-queue_selected = Dodaj odabrana ažuriranja u red
+firmware-update-queue_title = Red ažuriranja
+firmware-update-retry = Pokušaj ponovno
+firmware-transport-ota = ESP OTA (TCP port { $port })
+firmware-transport-serial = Serijski ({ $port })
+firmware-stage-queued = U redu čekanja
+firmware-stage-downloading = Preuzimanje firmwarea
+firmware-stage-connecting = Povezivanje
+firmware-stage-authenticating = Provjera autentičnosti
+firmware-stage-waiting-for-bootloader = Čekanje na bootloader
+firmware-stage-uploading = Slanje
+firmware-stage-verifying = Provjera firmwarea
+firmware-stage-rebooting = Ponovno pokretanje trackera
+firmware-stage-provisioning = Postavljanje Wi-Fi veze
+firmware-stage-complete = Dovršeno
+firmware-stage-failed = Neuspjelo
+firmware-tool-intro = Izgradite ili odaberite firmware za pločicu i IMU vašeg trackera, zatim ga flashajte putem podržane veze.
+firmware-tool-unavailable = Izgradnja i flashanje firmwarea nisu dostupni na ovom sustavu.
+firmware-tool-step-configure = Konfiguriraj
+firmware-tool-step-build = Izgradi
+firmware-tool-step-target = Odaberi uređaj
+firmware-tool-step-flash = Flashaj
+firmware-tool-current = (trenutačno)
+firmware-tool-board_imu = Pločica i IMU
+firmware-tool-loading_sources = Učitavanje izvora firmwarea…
+firmware-tool-reload_sources = Ponovno učitaj izvore firmwarea
+firmware-tool-no_sources = Nema dostupnih izvora firmwarea.
+firmware-tool-choose_source = Odaberite izvor firmwarea
+firmware-tool-choose_board = Odaberite svoju pločicu
+firmware-tool-choose_imu = Odaberite IMU
+firmware-tool-build_button = Izgradi firmware
+firmware-tool-select_local_bin = Odaberi lokalnu .bin sliku…
+firmware-tool-back_configure = Natrag na konfiguraciju
+firmware-tool-retry_build = Ponovi izgradnju
+firmware-tool-choose_device = Odaberite uređaj
+firmware-tool-built_image = Izgrađena slika: { $label }
+firmware-tool-no_targets = Nije pronađen kompatibilan uređaj. Povežite pločicu putem USB-a ili uključite podržani OTA tracker.
+firmware-tool-boot_button_hint = Prije flashanja prebacite pločicu u bootloader način rada pomoću njezine tipke za pokretanje (boot).
+firmware-tool-unknown_board_hint = Vrsta pločice ne može se otkriti putem ovog porta. Provjerite odgovara li povezana pločica odabranoj slici.
+firmware-tool-wifi_after_flash = Postavi Wi-Fi nakon flashanja
+firmware-tool-wifi_usb_hint = Podaci za prijavu šalju se trackeru putem USB-a, a ne servisu za izgradnju.
+firmware-tool-keep_powered = Ostavite uređaj uključen i povezan tijekom flashanja.
+firmware-tool-change_config = Promijeni konfiguraciju
+firmware-tool-flash_wifi = Flashaj putem Wi-Fi-ja
+firmware-tool-flash_usb = Flashaj putem USB-a
+firmware-tool-retry_flash = Ponovi flashanje
+firmware-tool-build_another = Izgradi drugu sliku
+
+# Diagnostic charts
+
+charts-history_window = Povijesni prozor
+charts-now = Sada
+charts-no_samples = Nema uzoraka u ovom prozoru
+charts-latest_samples = Najnoviji uzorci
+charts-seconds_ago = prije { $seconds } s
+charts-telemetry_unavailable = Telemetrija uživo nije dostupna
+charts-telemetry_waiting = Čekanje telemetrije trackera
+charts-receiver_unavailable = Telemetrija prijamnika nije dostupna
+charts-receiver_waiting = Čekanje telemetrije prijamnika
+charts-rotation_euler = { $label } (Euler)
+charts-gyro_mag = Žiroskop / magnetometar
+charts-radio_rssi_loss = Radio RSSI / gubitak
+charts-min_max = Min/Maks
+charts-series_loss = Gubitak
+charts-column_gap = Praznina
+charts-packet_gaps = Praznine i gubici paketa
+charts-no_receiver_history = Nema povijesti prijamnika
+charts-no_gaps = Nema zabilježenih praznina u ovom prozoru
+charts-gaps_summary =
+    { $count ->
+    [one] { $count } praznina u ovom prozoru · Kratki stupci: zakašnjeli · Visoki stupci: izgubljeni
+    [few] { $count } praznine u ovom prozoru · Kratki stupci: zakašnjeli · Visoki stupci: izgubljeni
+    *[other] { $count } praznina u ovom prozoru · Kratki stupci: zakašnjeli · Visoki stupci: izgubljeni
+    }
+charts-packets_dropped = { $count } izgubljeno
+charts-no_confirmed_loss = nema potvrđenog gubitka paketa
+charts-gap_timeline_label = Vremenska crta praznina paketa. Za pregled događaja koristite tipke sa strelicama.
+charts-observed_outage = zabilježeni prekid
+tracker-detail-assign_error = Nije moguće promijeniti dodjelu trackera.
+tracker-detail-mag_error = Nije moguće promijeniti upotrebu magnetometra.
+tracker-detail-offset_error = Nije moguće spremiti pomak kosti.
+tracker-detail-forget_error = Nije moguće zaboraviti Wi-Fi tracker.
+tracker-detail-mag_unsupported = Ovaj tracker nema magnetometar.
+dongle-detail-rename_error = Nije moguće preimenovati dongle.
+calibration-mounting-calibrate_error = Nije moguće kalibrirati postavljanje.
+calibration-mounting-full_reset_error = Nije moguće pokrenuti potpuno resetiranje.
+calibration-mounting-countdown = Odbrojavanje za kalibraciju postavljanja
+calibration-mounting-stand_upright_hint = Stanite uspravno i okrenite se prema naprijed prije pritiska.
+calibration-proportions-autobone = AutoBone
+settings-reset_default = Vrati na zadano
+preview-enable_render = Omogući renderiranje
+preview-hidden_click_to_enable = Kliknite za ponovno omogućavanje 3D pregleda
+tracker-rotation-raw = Sirova rotacija
+tracker-settings-model_preview-hide = Sakrij
+tracker-settings-model_preview-show = Prikaži 3D pregled
+widget-skeleton_visualizer-pause = Pauziraj
+widget-skeleton_visualizer-resume = Nastavi
+onboarding-assign_trackers-undo = Poništi
+onboarding-assign_trackers-reset_confirm_count = Svim dodijeljenim trackerima ({ $count }) bit će uklonjena dodjela. Ovu radnju možete odmah poništiti.
+onboarding-assign_trackers-reset_undone = Prethodne dodjele su vraćene.
+
+# Official Config Import & Serial Console Controls
+official-import-title = Uvoz iz aplikacije SlimeVR
+official-import-description = Prenesite proporcije tijela, dodjele trackera, orijentacije postavljanja, Stay Aligned poze te OSC/VMC izlaze iz klasične verzije SlimeVR (vrconfig.yml) ili verzije SlimeVR v22.
+official-import-rescan = Ponovno skeniraj
+official-import-choose_file = Odaberi datoteku…
+official-import-mode-new_profile = Uvezi u novi profil
+official-import-mode-new_profile_desc = Stvorite i prebacite se na zaseban uvezeni profil umjesto prebrisavanja aktivnog profila.
+official-import-profile_name = Naziv novog profila
+official-import-profile_name_placeholder = uvezeno
+official-import-detected_heading = Otkrivene instalacije aplikacije SlimeVR
+official-import-detected_scanning = Skeniranje standardnih mapa konfiguracije za SlimeVR…
+official-import-detected_empty = Na standardnim lokacijama nisu otkrivene mape konfiguracije za SlimeVR. Odaberite datoteku vrconfig.yml ili v22 JSON ili ispod unesite putanju mape.
+official-import-badge-classic = Klasični vrconfig.yml (v{ $version })
+official-import-badge-v22 = SlimeVR v22
+official-import-action = Uvezi
+official-import-path_placeholder = Putanja do datoteke vrconfig.yml ili mape konfiguracije SlimeVR v22…
+official-import-import_path = Uvezi putanju
+official-import-summary-height = Visina { $heightCm } cm (prilagođene kosti: { $bones })
+official-import-summary-bones_only = Prilagođene kosti: { $bones }
+official-import-summary-trackers = Dodijeljeno trackera: { $assigned }/{ $total }
+official-import-result-title = Uvezeno u postavke "{ $settingsProfile }" i korisnički profil "{ $userProfile }"
+official-import-serial-autoscroll = Automatsko pomicanje
+official-import-serial-copy = Kopiraj
+official-import-serial-copied = Kopirano
+official-import-serial-set_wifi = Postavi Wi-Fi…
+official-import-serial-wifi_title = Postavljanje Wi-Fi veze trackera
+official-import-serial-wifi_desc = Pošaljite podatke za prijavu na Wi-Fi mrežu putem USB serijske veze na povezani ESP tracker.
+official-import-serial-wifi_ssid = Naziv mreže (SSID)
+official-import-serial-wifi_password = Lozinka
+
+# First-close tray choice & desktop preferences
+tray_first_close-title = Zatvoriti { -app-name }?
+tray_first_close-description = Odaberite što se događa kada zatvorite prozor aplikacije { -app-name }. To možete kasnije promijeniti u Postavke → Ponašanje → Ponašanje pri zatvaranju.
+tray_first_close-minimize = Minimiziraj u sistemsku traku
+tray_first_close-quit = Izađi iz aplikacije { -app-name }
+settings-interface-behavior-close_behavior = Ponašanje pri zatvaranju
+settings-interface-behavior-close_behavior-description = Odaberite što se događa kada kliknete gumb za zatvaranje glavnog prozora.
+settings-interface-behavior-close_behavior-ask = Pitaj svaki put
+settings-interface-behavior-close_behavior-minimize = Minimiziraj u sistemsku traku
+settings-interface-behavior-close_behavior-quit = Izađi odmah
+settings-sidebar-about = O aplikaciji
+settings-about-description = Pojedinosti o projektu i izgradnji, odricanje od odgovornosti i licence.
+settings-about-project = Projekt
+settings-about-build_time = Vrijeme izgradnje
+settings-about-git_sha = Commit izgradnje (SHA)
+settings-about-disclaimer-title = Odricanje od odgovornosti
+settings-about-disclaimer-body = { -app-name } je izmijenjena, ponovno napisana verzija programa SlimeVR Server, objavljena pod drugim nazivom. Riječ je o verziji treće strane koja nije povezana s projektom SlimeVR i koju SlimeVR ne podržava ni odobrava. SlimeVR nije odgovoran za probleme s ovom verzijom; prijavite ih ovom projektu. Svi povezani nazivi i zaštitni znakovi pripadaju svojim vlasnicima.
+settings-interface-behavior-gamepad_navigation = Navigacija kontrolerom
+settings-interface-behavior-gamepad_navigation-description = Dopusti povezanim kontrolerima navigaciju sučeljem aplikacije { -app-name }.
+settings-sidebar-maintenance = Održavanje
+settings-maintenance-description = Pregledajte i upravljajte SteamVR OpenVR upravljačkim programima, pružateljem SteamVR povezivanja i vanjskim alatima za održavanje sustava.
+settings-maintenance-driver-title = SteamVR OpenVR upravljački program
+settings-maintenance-driver-description = Upravljajte ugrađenim upravljačkim programom { -bundled-driver-name } i prebacujte između { -bundled-driver-name } i upravljačkog programa SlimeVR bez administratorskih ovlasti.
+settings-maintenance-steamvr-runtime = SteamVR runtime
+settings-maintenance-driver-rust = Ugrađeni upravljački program ({ -bundled-driver-name })
+settings-maintenance-driver-official = Upravljački program SlimeVR
+settings-maintenance-driver-conflict = Omogućeni su i { -bundled-driver-name } i upravljački program SlimeVR. Prebacite se na jedan od njih kako biste izbjegli duplicirane virtualne trackere.
+settings-maintenance-driver-actions = Radnje upravljačkog programa
+settings-maintenance-driver-actions-description = Promjene stupaju na snagu nakon ponovnog pokretanja SteamVR-a ako je trenutačno pokrenut.
+settings-maintenance-driver-register = Registriraj i omogući
+settings-maintenance-driver-unregister = Poništi registraciju
+settings-maintenance-driver-switch_rust = Koristi { -bundled-driver-name }
+settings-maintenance-driver-switch_official = Prebaci na upravljački program SlimeVR
+settings-maintenance-state-running = Pokrenuto
+settings-maintenance-state-not_running = Nije pokrenuto
+settings-maintenance-state-enabled = Omogućeno
+settings-maintenance-state-disabled = Onemogućeno
+settings-maintenance-state-blocked = Blokirano
+settings-maintenance-state-not_installed = Nije instalirano
+settings-maintenance-bindings-title = Pružatelj SteamVR mapiranja
+settings-maintenance-bindings-description = Upravlja pratećim procesom { -bindings-provider-name } koji izlaže SteamVR Input radnje.
+settings-maintenance-bindings-status = Status procesa
+settings-maintenance-bindings-autostart = Automatski pokreni uz SteamVR
+settings-maintenance-bindings-autostart-description = Automatski pokreće { -bindings-provider-name } dok je SteamVR pokrenut.
+settings-maintenance-bindings-actions = Kontrole životnog ciklusa
+settings-maintenance-bindings-actions-description = Pokrenite, zaustavite, ponovno pokrenite ili onemogućite prateći proces pružatelja mapiranja.
+settings-maintenance-bindings-start = Pokreni
+settings-maintenance-bindings-stop = Zaustavi
+settings-maintenance-bindings-restart = Ponovno pokreni
+settings-maintenance-bindings-disable = Onemogući
+settings-maintenance-bindings-state-running = Pokrenuto
+settings-maintenance-bindings-state-waiting_for_steamvr = Čekanje na SteamVR
+settings-maintenance-bindings-state-stopped = Zaustavljeno
+settings-maintenance-bindings-state-disabled = Onemogućeno
+settings-maintenance-bindings-state-binary_missing = Nedostaje izvršna datoteka
+settings-maintenance-bindings-state-failed = Neuspješno
+settings-maintenance-tools-title = Alati za održavanje sustava
+settings-maintenance-tools-description = Iznimke za Windows vatrozid i ESP USB-to-Serial upravljački programi zahtijevaju administratorske ovlasti te se pokreću u zasebnom vidljivom prozoru konzole kako bi se izbjeglo tiho podizanje ovlasti i lažno pozitivne detekcije antivirusnih programa.
+settings-maintenance-tools-external = Vanjski alati
+settings-maintenance-tools-external-description = Pokrenite priloženu interaktivnu konzolu alata ili otvorite mapu aplikacije.
+settings-maintenance-tools-open_script = Otvori konzolu alata
+settings-maintenance-tools-open_app_dir = Otvori mapu aplikacije
+settings-shortcuts-registration_failed = Sustav nije mogao registrirati jedan ili više globalnih prečaca.
+settings-interface-behavior-start_with_steamvr = Pokreni uz SteamVR
+settings-interface-behavior-start_with_steamvr-description = Registrira { -app-name } kao SteamVR overlay aplikaciju pri pokretanju tako da se automatski pokreće kad se SteamVR pokrene.
+settings-interface-behavior-close_with_steamvr = Zatvori uz SteamVR
+settings-interface-behavior-close_with_steamvr-description = Automatski zatvara { -app-name } nakon što se SteamVR zatvori tijekom sesije.

@@ -51,6 +51,13 @@ cargo test -p slimevr-host --features hid,serial
 step "cargo test ext/slimevr-native"
 cargo test --manifest-path ext/slimevr-native/Cargo.toml
 
+if command -v python3 > /dev/null; then
+  step "i18n checks (scripts/i18n_tool.py)"
+  python3 -m unittest scripts/test_i18n_tool.py
+  python3 scripts/i18n_tool.py check --strict
+  python3 scripts/i18n_tool.py scan-hardcoded --strict
+fi
+
 if [ "$run_fmt" = 1 ]; then
   step "cargo fmt --check"
   cargo fmt --all --check

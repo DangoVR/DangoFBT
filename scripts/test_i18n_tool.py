@@ -1,0 +1,137 @@
+#!/usr/bin/env python3
+"""Unit tests for scripts/i18n_tool.py."""
+
+from __future__ import annotations
+
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import i18n_tool  # noqa: E402
+
+
+class I18nToolTests(unittest.TestCase):
+    def test_parse_and_roundtrip_attributes_multiline_and_selects(self) -> None:
+        src = """\ufeff-app-name = SlimeVR-Rust
+
+## Section
+simple = Hello world
+input-field =
+    .label = Port In
+    .placeholder = Enter port
+multi =
+    Line one
+    Line two
+plural = { $amount ->
+    [one] 1 tap
+   *[other] { $amount } taps
+}
+"""
+        parsed, order = i18n_tool.parse_ftl_text(src)
+        self.assertEqual(
+            order,
+            [
+                "-app-name",
+                "simple",
+                "input-field.label",
+                "input-field.placeholder",
+                "multi",
+                "plural",
+            ],
+        )
+        self.assertEqual(parsed["input-field.label"], "Port In")
+        self.assertEqual(parsed["multi"], "Line one\nLine two")
+
+        template = i18n_tool.parse_en_template(src)
+        serialized = i18n_tool.serialize_catalog(template, parsed, include_terms=True)
+        reparsed, _ = i18n_tool.parse_ftl_text(serialized)
+        self.assertEqual(reparsed, parsed)
+
+    def test_validate_entry_distinguishes_interpolated_and_selector_only_vars(self) -> None:
+        en_val = (
+            "{ $bones } { $boneCount ->\n"
+            "    [one] is\n"
+            "   *[many] are\n"
+            "} routed ({ $outputs })."
+        )
+        # zh-Hans omits plural-selector-only $boneCount: valid
+        zh_ok = "{ $bones } 已路由（{ $outputs }）。"
+        self.assertEqual(
+            i18n_tool.validate_entry("settings-routing-duplicate-warning", "zh-Hans", zh_ok, en_val),
+            [],
+        )
+        # Missing interpolated $outputs: invalid
+        zh_bad = "{ $bones } 已路由。"
+        errs = i18n_tool.validate_entry("settings-routing-duplicate-warning", "zh-Hans", zh_bad, en_val)
+        self.assertTrue(any("missing interpolated variable" in e for e in errs))
+
+        # Plural-inflected locale omitting selector-only $boneCount: flagged
+        de_bad = "{ $bones } sind weitergeleitet ({ $outputs })."
+        errs_de = i18n_tool.validate_entry("settings-routing-duplicate-warning", "de", de_bad, en_val)
+        self.assertTrue(any("missing plural selector" in e for e in errs_de))
+
+    def test_validate_entry_enforces_brand_terms_and_rich_tags(self) -> None:
+        en_brand = "Welcome to { -app-name }"
+        self.assertEqual(
+            i18n_tool.validate_entry("onboarding-home", "fr", "Bienvenue dans { -app-name }", en_brand),
+            [],
+        )
+        errs = i18n_tool.validate_entry("onboarding-home", "fr", "Bienvenue dans SlimeVR", en_brand)
+        self.assertTrue(any("-app-name" in e for e in errs))
+        self.assertTrue(any("SlimeVR" in e for e in errs))
+
+        en_tags = '<b>Warning:</b> See <docs path="a/b.html">docs</docs>.'
+        self.assertEqual(
+            i18n_tool.validate_entry(
+                "warn-key", "ja", '<b>警告:</b> <docs path="a/b.html">ドキュメント</docs>を確認。', en_tags
+            ),
+            [],
+        )
+        bad_path = '<b>警告:</b> <docs path="wrong.html">ドキュメント</docs>を確認。'
+        errs_tag = i18n_tool.validate_entry("warn-key", "ja", bad_path, en_tags)
+        self.assertTrue(any("markup tags mismatch" in e for e in errs_tag))
+
+    def test_rejects_unsupported_fluent_functions(self) -> None:
+        errs = i18n_tool.validate_entry("k", "de", "Count: { NUMBER($n) }", "Count: { $n }")
+        self.assertTrue(any("unsupported Fluent function" in e for e in errs))
+
+    def test_scan_hardcoded_catches_raw_text_and_ignores_i18n_keys(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "App.tsx").write_text(
+                'export function App(props: { t: (k: string) => string }) {\n'
+                '  return <Text>Hardcoded Title</Text>;\n'
+                '}\n',
+                encoding="utf-8",
+            )
+            (root / "src").mkdir()
+            (root / "src" / "Demo.tsx").write_text(
+                'const steps = [{ id: "a", title: "Step A", key: "step-a" }];\n'
+                'const obj = { label: "tracking_checklist-STEAMVR_DISCONNECTED-open" };\n'
+                'export const el = <Button label="Click Me Now" />;\n',
+                encoding="utf-8",
+            )
+            allow = root / "allow.json"
+            allow.write_text(json.dumps({"exact_strings": [], "patterns": []}), encoding="utf-8")
+            hits = i18n_tool.scan_hardcoded(root=root, allowlist_path=allow)
+            snippets = [h[2] for h in hits]
+            self.assertIn("<Text>Hardcoded Title</Text>", snippets)
+            self.assertIn('label="Click Me Now"', snippets)
+            self.assertEqual(len(hits), 2)
+
+    def test_sync_roundtrip_with_real_english_catalog(self) -> None:
+        en_path = i18n_tool.I18N_DIR / "en" / i18n_tool.CATALOG_NAME
+        en_text = en_path.read_text(encoding="utf-8")
+        en_parsed, _ = i18n_tool.parse_ftl_text(en_text)
+        template = i18n_tool.parse_en_template(en_text)
+        serialized = i18n_tool.serialize_catalog(template, en_parsed, include_terms=True)
+        reparsed, _ = i18n_tool.parse_ftl_text(serialized)
+        self.assertEqual(reparsed, en_parsed)
+
+
+if __name__ == "__main__":
+    unittest.main()
+

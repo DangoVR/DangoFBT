@@ -4,40 +4,66 @@
 # And also comment the string if it's something not easy to translate, so you help
 # translators on what it means
 
-
 ## Websocket (server) status
-
 websocket-connecting = Verbinding maken met de server
 websocket-connection_lost = Verbinding met de server verbroken. Opniew verbinding maken...
 websocket-connection_lost-desc = Het ziet er naar uit dat de verbinding met de { -app-name } server is verbroken. Check het logboek en start het programma opnieuw.
 websocket-timedout = Kan niet verbinden met de server.
 websocket-timedout-desc = Het ziet er naar uit dat de { -app-name } server is gestopt. Check het logboek en start het programma opnieuw.
+websocket-report-question = Help ons dit op te lossen door een foutrapport te versturen.
+websocket-report-send = Rapport versturen
+websocket-report-sent = Rapport verstuurd. Bedankt!
 websocket-error-close = { -app-name } afsluiten
 websocket-error-logs = Open het logboek.
 
 ## Update notification
-
 version_update-title = Nieuwe versie beschikbaar: { $version }
 version_update-description = Als je op "{ version_update-update }" klikt, wordt het { -app-name }-installatieprogramma voor je gedownload.
 version_update-update = Bijwerken
 version_update-close = Sluiten
 
 ## Tips
-
 tips-find_tracker = Weet je niet welke tracker welke is? Schud een tracker en het corresponderende item zal worden gemarkeerd.
 tips-do_not_move_heels = Zorg ervoor dat je hielen niet bewegen tijdens de opname!
 tips-file_select = Sleep bestanden naar hier om ze te gebruiken of <u>blader</u>.
 tips-failed_webgl = WebGL initialiseren is gefaald.
 
 ## Units
-
 unit-meter = Meter
 unit-foot = Voet
 unit-inch = Inch
 unit-cm = cm
 
-## Body parts
+## Dropdown
+dropdown_select-all = Alles selecteren
+dropdown_unselect-all = Alles deselecteren
 
+## Text input
+# Accessible name for the eye button that reveals/hides a typed password
+input-password-show = Wachtwoord tonen
+input-password-hide = Wachtwoord verbergen
+
+## File input
+# Accessible name and tooltip for the icon-only button that clears a picked path
+file_input-clear = Bestand wissen
+file_input-clear_folder = Map wissen
+
+## Window controls
+# Accessible names for the icon-only buttons in the title bar
+titlebar-docs = Documentatie openen
+titlebar-search = Zoeken
+titlebar-settings = Instellingen openen
+titlebar-update = Update downloaden
+titlebar-minimize = Minimaliseren
+titlebar-maximize = Maximaliseren
+titlebar-close = Sluiten
+titlebar-profiles = Profielen
+titlebar-profiles-tooltip = Wisselen tussen instellingen- en gebruikersprofielen
+titlebar-profiles-settings = Instellingen
+titlebar-profiles-user = Gebruiker
+titlebar-profiles-manage = Profielen beheren
+
+## Body parts
 body_part-NONE = Niet toegewezen
 body_part-HEAD = Hoofd
 body_part-NECK = Nek
@@ -49,8 +75,9 @@ body_part-RIGHT_UPPER_LEG = Rechterdij
 body_part-RIGHT_LOWER_LEG = Rechterenkel
 body_part-RIGHT_FOOT = Rechtervoet
 body_part-UPPER_CHEST = Bovenborst
-body_part-CHEST = Borst
-body_part-WAIST = Taille
+body_part-LOWER_CHEST = Onderborst
+body_part-UPPER_WAIST = Boventaille
+body_part-LOWER_WAIST = Ondertaille
 body_part-HIP = Heup
 body_part-LEFT_SHOULDER = Linkerschouder
 body_part-LEFT_UPPER_ARM = Linkerbovenarm
@@ -89,167 +116,113 @@ body_part-RIGHT_RING_DISTAL = Rechter ringvinger distaal
 body_part-RIGHT_LITTLE_PROXIMAL = Rechter kleine vinger proximaal
 body_part-RIGHT_LITTLE_INTERMEDIATE = Rechter middelste kootje van de kleine vinger
 body_part-RIGHT_LITTLE_DISTAL = Rechter kleine vinger distaal
-
-## BoardType
-
-board_type-UNKNOWN = Onbekend
-board_type-NODEMCU = NodeMCU
-board_type-CUSTOM = Custom bord
-board_type-WROOM32 = WROOM32
-board_type-WEMOSD1MINI = Wemos D1 Mini
-board_type-TTGO_TBASE = TTGO T-Base
-board_type-ESP01 = ESP-01
-board_type-SLIMEVR = SlimeVR
-board_type-SLIMEVR_DEV = SlimeVR-ontwikkelingsbord
-board_type-SLIMEVR_V1_2 = SlimeVR v1.2
-board_type-LOLIN_C3_MINI = Lolin C3 Mini
-board_type-BEETLE32C3 = Beetle ESP32-C3
-board_type-ESP32C3DEVKITM1 = Espressif ESP32-C3 DevKitM-1
-board_type-OWOTRACK = owoTrack
-board_type-WRANGLER = Wrangler Joycons
-board_type-MOCOPI = Sony Mocopi
-board_type-WEMOSWROOM02 = Wemos Wroom-02 D1 Mini
-board_type-XIAO_ESP32C3 = Seeed Studio XIAO ESP32C3
-board_type-HARITORA = Haritora
-board_type-ESP32C6DEVKITC1 = Espressif ESP32-C6 DevKitC-1
-board_type-GLOVE_IMU_SLIMEVR_DEV = SlimeVR Dev IMU Handschoen
-board_type-GESTURES = Gebaren
-board_type-ESP32S3_SUPERMINI = ESP32-S3 Supermini
-board_type-GENERIC_NRF = Generic nRF
-board_type-SLIMEVR_BUTTERFLY_DEV = SlimeVR Dev Butterfly
-board_type-SLIMEVR_BUTTERFLY = SlimeVR Butterfly
+body_part-LEFT_BIG_TOE = Linker grote teen
+body_part-LEFT_INDEX_TOE = Linker tweede teen
+body_part-LEFT_MIDDLE_TOE = Linker middelste teen
+body_part-LEFT_RING_TOE = Linker vierde teen
+body_part-LEFT_LITTLE_TOE = Linker kleine teen
+body_part-RIGHT_TOES = Rechtertenen
+body_part-RIGHT_BIG_TOE = Rechter grote teen
+body_part-RIGHT_INDEX_TOE = Rechter tweede teen
+body_part-RIGHT_MIDDLE_TOE = Rechter middelste teen
+body_part-RIGHT_RING_TOE = Rechter vierde teen
+body_part-RIGHT_LITTLE_TOE = Rechter kleine teen
 
 ## Proportions
-
 skeleton_bone-NONE = Geen
-skeleton_bone-HEAD = Hoofdverschuiving
-skeleton_bone-HEAD-desc =
-    Dit is de afstand tussen je headset en het midden van je hoofd.
-    Om dit aan te passen, schud je je hoofd naar links en rechts alsof je 'nee' zegt,
-    pas het aan totdat beweging van de andere trackers te verwaarlozen is.
 skeleton_bone-NECK = Neklengte
-skeleton_bone-NECK-desc =
-    Dit is de afstand tussen het midden van je hoofd en de basis van je nek.
+skeleton_bone-NECK-desc = Dit is de afstand tussen het midden van je hoofd en de basis van je nek.
     Om dit aan te passen, beweeg je je hoofd op en neer alsof je knikt, of kantel je je hoofd
     naar links en rechts. Wijzig de positie totdat beweging in andere trackers verwaarloosbaar is.
 skeleton_bone-torso_group = Romp lengte
-skeleton_bone-torso_group-desc =
-    Dit is de afstand van je nek tot je heupen.
+skeleton_bone-torso_group-desc = Dit is de afstand van je nek tot je heupen.
     Om dit aan te passen, ga rechtop staan en pas het aan totdat je virtuele heupen
     in lijn zijn met je echte heupen.
 skeleton_bone-UPPER_CHEST = Bovenborst Lengte
-skeleton_bone-UPPER_CHEST-desc =
-    Dit is de afstand tussen de basis van je nek en het midden van je borst.
-    Om dit aan te passen, stel je de torso-lengte correct af en pas je deze aan in verschillende houdingen
+skeleton_bone-UPPER_CHEST-desc = Dit is de afstand van de basis van je nek tot het midden van je borst.
+    Om dit aan te passen, stel je eerst "{ skeleton_bone-torso_group }" goed in en pas je dit aan in verschillende houdingen
     (zitten, bukken, liggen, enz.) totdat je virtuele ruggengraat overeenkomt met je echte.
-skeleton_bone-CHEST = Borstafstand
-skeleton_bone-CHEST-desc =
-    Dit is de afstand van het midden van je borst tot het midden van je ruggengraat.
-    Om dit aan te passen, stel je de torso-lengte correct af en pas je deze aan in verschillende houdingen
+skeleton_bone-LOWER_CHEST = Onderborstlengte
+skeleton_bone-LOWER_CHEST-desc = Dit is de afstand van het midden van je borst tot het midden van je ruggengraat.
+    Om dit aan te passen, stel je eerst "{ skeleton_bone-torso_group }" goed in en pas je dit aan in verschillende houdingen
     (zitten, bukken, liggen, enz.) totdat je virtuele ruggengraat overeenkomt met je echte.
-skeleton_bone-WAIST = Taille lengte
-skeleton_bone-WAIST-desc =
-    Dit is de afstand van het midden van je ruggengraat tot je navel.
-    Om dit aan te passen, stel je de torso-lengte correct af en pas je deze aan in verschillende houdingen
+skeleton_bone-UPPER_WAIST = Boventaillelengte
+skeleton_bone-UPPER_WAIST-desc = Dit is de afstand van het midden van je ruggengraat tot iets boven je navel.
+    Om dit aan te passen, stel je eerst "{ skeleton_bone-torso_group }" goed in en pas je dit aan in verschillende houdingen
+    (zitten, bukken, liggen, enz.) totdat je virtuele ruggengraat overeenkomt met je echte.
+skeleton_bone-LOWER_WAIST = Ondertaillelengte
+skeleton_bone-LOWER_WAIST-desc = Dit is de afstand van iets boven je navel tot iets eronder.
+    Om dit aan te passen, stel je eerst "{ skeleton_bone-torso_group }" goed in en pas je dit aan in verschillende houdingen
     (zitten, bukken, liggen, enz.) totdat je virtuele ruggengraat overeenkomt met je echte.
 skeleton_bone-HIP = Heuplengte
-skeleton_bone-HIP-desc =
-    Dit is de afstand van je navel tot je heupen.
-    Om dit aan te passen, stel je de torso-lengte correct in en pas je deze aan in verschillende houdingen
+skeleton_bone-HIP-desc = Dit is de afstand van iets onder je navel tot je heupen.
+    Om dit aan te passen, stel je eerst "{ skeleton_bone-torso_group }" goed in en pas je dit aan in verschillende houdingen
     (zitten, bukken, liggen, enz.) totdat je virtuele ruggengraat overeenkomt met je echte.
 skeleton_bone-HIPS_WIDTH = Heupbreedte
-skeleton_bone-HIPS_WIDTH-desc =
-    Dit is de afstand tussen het begin van je benen.
+skeleton_bone-HIPS_WIDTH-desc = Dit is de afstand tussen het begin van je benen.
     Om dit aan te passen, voer je een volledige reset uit met je benen gestrekt en pas je het aan totdat je virtuele benen horizontaal overeenkomen met je echte.
 skeleton_bone-leg_group = Beenlengte
-skeleton_bone-leg_group-desc =
-    Dit is de afstand van je heupen tot je voeten.
-    Om dit aan te passen, pas je je torso-lengte op de juiste manier aan
-    totdat je virtuele voeten op hetzelfde niveau staan als je echte.
+skeleton_bone-leg_group-desc = Dit is de afstand van je heupen tot je voeten.
+    Om dit aan te passen, stel je eerst "{ skeleton_bone-torso_group }" goed in en pas je dit aan
+    totdat je virtuele voeten op dezelfde hoogte staan als je echte.
 skeleton_bone-UPPER_LEG = Bovenbeenlengte
-skeleton_bone-UPPER_LEG-desc =
-    Dit is de afstand van je heupen tot je knieën.
-    Om dit aan te passen, pas je je beenlengte op de juiste manier aan
+skeleton_bone-UPPER_LEG-desc = Dit is de afstand van je heupen tot je knieën.
+    Om dit aan te passen, stel je eerst "{ skeleton_bone-leg_group }" goed in en pas je dit aan
     totdat je virtuele knieën op dezelfde hoogte zijn als je echte.
 skeleton_bone-LOWER_LEG = Onderbeenlengte
-skeleton_bone-LOWER_LEG-desc =
-    Dit is de afstand van je knieën tot je enkels.
-    Om dit aan te passen, pas je je beenlengte op de juiste manier aan
-    totdat je virtuele knieën op dezelfde hoogte zijn als je echte knieën.
+skeleton_bone-LOWER_LEG-desc = Dit is de afstand van je knieën tot je enkels.
+    Om dit aan te passen, stel je eerst "{ skeleton_bone-leg_group }" goed in en pas je dit aan
+    totdat je virtuele knieën op dezelfde hoogte zijn als je echte.
 skeleton_bone-FOOT_LENGTH = Voetlengte
-skeleton_bone-FOOT_LENGTH-desc =
-    Dit is de afstand van je enkels tot je tenen.
+skeleton_bone-FOOT_LENGTH-desc = Dit is de afstand van je enkels tot je tenen.
     Om dit aan te passen, ga op je tenen staan en pas het aan totdat je virtuele voeten op hun plaats blijven.
 skeleton_bone-FOOT_SHIFT = Voetverschuiving
-skeleton_bone-FOOT_SHIFT-desc =
-    Deze waarde is de horizontale afstand van je knie tot je enkel.
+skeleton_bone-FOOT_SHIFT-desc = Deze waarde is de horizontale afstand van je knie tot je enkel.
     Dit houdt rekening met het feit dat je onderbenen naar achteren staan wanneer je rechtop staat.
     Om dit aan te passen, stel je de voetlengte in op 0, voer je een volledige reset uit,
     en pas je het aan totdat je virtuele voeten op één lijn liggen met het midden van je enkels.
 skeleton_bone-SHOULDERS_DISTANCE = Schoudersafstand
-skeleton_bone-SHOULDERS_DISTANCE-desc =
-    Dit is de verticale afstand van de basis van je nek tot je schouders.
-    Om dit aan te passen, stel je de lengte van je bovenarm in op 0 en
-    pas je deze aan totdat je virtuele elleboogtrackers verticaal uitlijnen met je echte schouders.
+skeleton_bone-SHOULDERS_DISTANCE-desc = Dit is de verticale afstand van de basis van je nek tot je schouders.
+    Om dit aan te passen, stel je "{ skeleton_bone-UPPER_ARM }" in op 0 en pas je dit aan totdat je virtuele elleboogtrackers
+    verticaal op één lijn liggen met je echte schouders.
 skeleton_bone-SHOULDERS_WIDTH = Schouderbreedte
-skeleton_bone-SHOULDERS_WIDTH-desc =
-    Dit is de horizontale afstand van de basis van je nek tot je schouders.
-    Om dit aan te passen, stel je de lengte van je bovenarm in op 0 en pas je deze aan
-    totdat je virtuele elleboogtrackers horizontaal uitlijnen met je echte schouders.
+skeleton_bone-SHOULDERS_WIDTH-desc = Dit is de horizontale afstand tussen je schouders.
+    Om dit aan te passen, stel je "{ skeleton_bone-UPPER_ARM }" in op 0 en pas je dit aan totdat je virtuele elleboogtrackers
+    horizontaal op één lijn liggen met je echte schouders.
 skeleton_bone-arm_group = Armlengte
-skeleton_bone-arm_group-desc =
-    Dit is de afstand van je schouders tot je polsen.
-    Om dit aan te passen, pas je de schouderafstand correct aan, stel je Handafstand Y in op 0,
-    en pas je deze aan totdat je handtrackers op één lijn liggen met je polsen.
+skeleton_bone-arm_group-desc = Dit is de afstand van je schouders tot je polsen.
+    Om dit aan te passen, stel je eerst "{ skeleton_bone-SHOULDERS_DISTANCE }" goed in, zet je "{ skeleton_bone-HAND }"
+    op 0 en pas je dit aan totdat je handtrackers op één lijn liggen met je polsen.
 skeleton_bone-UPPER_ARM = Bovenarmlengte
-skeleton_bone-UPPER_ARM-desc =
-    Dit is de afstand van je schouders tot je ellebogen.
-    Om dit aan te passen, pas je de armlengte correct aan en pas je deze aan
-    totdat je elleboogtrackers overeenkomen met je echte ellebogen.
+skeleton_bone-UPPER_ARM-desc = Dit is de afstand van je schouders tot je ellebogen.
+    Om dit aan te passen, stel je eerst "{ skeleton_bone-arm_group }" goed in en pas je dit aan totdat
+    je elleboogtrackers op één lijn liggen met je echte ellebogen.
 skeleton_bone-LOWER_ARM = Onderarmlengte
-skeleton_bone-LOWER_ARM-desc =
-    Dit is de afstand van je ellebogen tot je polsen.
-    Om dit aan te passen, pas je de armlengte correct aan en pas je deze aan
-    totdat je elleboogtrackers overeenkomen met je echte ellebogen.
-skeleton_bone-HAND_Y = Afstand hand Y
-skeleton_bone-HAND_Y-desc =
-    Dit is de verticale afstand van je polsen tot het midden van je hand.
-    Om dit aan te passen voor motion capture, pas je de armlengte correct aan
-    en pas je deze aan totdat je handtrackers verticaal uitgelijnd zijn met het midden van je handen.
-    Wil je het aanpassen voor elleboogtracking vanaf je controllers,
-    stel dan de armlengte in op 0 en pas je deze aan totdat je elleboogtrackers verticaal op één lijn liggen met je polsen.
-skeleton_bone-HAND_Z = Afstand hand Z
-skeleton_bone-HAND_Z-desc =
-    Dit is de horizontale afstand van je polsen tot het midden van je hand.
-    Als je dit wilt aanpassen voor motion capture, stel je deze in op 0.
-    Wil je het aanpassen voor elleboogtracking vanaf je controllers, stel dan de armlengte in op 0
-    en pas je deze aan totdat je elleboogtrackers horizontaal op één lijn liggen met je polsen.
+skeleton_bone-LOWER_ARM-desc = Dit is de afstand van je ellebogen tot je polsen.
+    Om dit aan te passen, stel je eerst "{ skeleton_bone-arm_group }" goed in en pas je dit aan totdat
+    je elleboogtrackers op één lijn liggen met je echte ellebogen.
+skeleton_bone-HAND = Handlengte
+skeleton_bone-HAND-desc = Dit is de afstand van je polsen tot je knokkels.
+    Om dit aan te passen, stel je eerst "{ skeleton_bone-arm_group }" goed in en pas je dit aan totdat je
+    handtrackers verticaal op één lijn liggen met je knokkels.
 
 ## Tracker reset buttons
-
 reset-reset_all = Alle afmetingen resetten
 reset-reset_all_warning-reset = Verhoudingen resetten
 reset-reset_all_warning-cancel = Annuleren
 reset-full = Volledige reset
 reset-mounting = Reset montage
 reset-mounting-feet = Reset voetmontage
+reset-mounting-toes = Tenenkalibratie
 reset-mounting-fingers = Reset vingermontage
 reset-yaw = Yaw Reset
 reset-error-mounting-need_full_reset = Je hebt een volledige reset nodig voordat je een montagekalibratie kunt uitvoeren.
 reset-error-yaw-need_full_reset = Je hebt een volledige reset nodig voordat je een yaw reset kunt uitvoeren.
-
-## Serial detection stuff
-
-serial_detection-new_device-p0 = Nieuw serieel apparaat gedetecteerd!
-serial_detection-new_device-p1 = Voer je WiFi-inloggegevens in!
-serial_detection-new_device-p2 = Selecteer wat je wil doen
-serial_detection-open_wifi = Verbind met Wi-Fi
-serial_detection-open_serial = Seriële console openen
-serial_detection-submit = Verzenden!
-serial_detection-close = Sluiten
+reset-error-need_positional_head = Stapkalibratie vereist een VR-headset of een positionele tracker
+reset-error-no_trackers = Geen tracker beschikbaar
+reset-error-no_feet_tracker = Geen voettracker toegewezen / beschikbaar
 
 ## Navigation bar
-
 navbar-home = Startpagina
 navbar-body_proportions = Lichaamsverhoudingen
 navbar-trackers_assign = Tracker-toewijzing
@@ -259,29 +232,23 @@ navbar-settings = Instellingen
 navbar-connect_trackers = Verbind Trackers
 
 ## Biovision hierarchy recording
-
 bvh-start_recording = BVH opnemen
 bvh-stop_recording = Sla BVH-opname op
 bvh-recording = Opname bezig...
 bvh-save_title = Sla BVH-opname op
 
 ## Tracking pause
-
 tracking-unpaused = Pauzeer tracking
 tracking-paused = Hervat tracking
 
 ## Widget: Developer settings
-
 widget-developer_mode = Developer Mode
 widget-developer_mode-high_contrast = Hoog contrast
 widget-developer_mode-precise_rotation = Precieze rotatie
 widget-developer_mode-fast_data_feed = Snelle data feed
-widget-developer_mode-sort_by_name = Sorteer op naam
 widget-developer_mode-raw_slime_rotation = Ruwe rotatie
-widget-developer_mode-more_info = Meer informatie
 
 ## Widget: IMU Visualizer
-
 widget-imu_visualizer = Rotatie
 widget-imu_visualizer-preview = Voorbeeld
 widget-imu_visualizer-hide = Verbergen
@@ -292,7 +259,6 @@ widget-imu_visualizer-position = Positie
 widget-imu_visualizer-stay_aligned = Blijf in lijn
 
 ## Tracker status
-
 tracker-status-none = Geen status
 tracker-status-busy = Bezig
 tracker-status-error = Fout
@@ -300,9 +266,9 @@ tracker-status-disconnected = Verbinding verbroken
 tracker-status-occluded = Verborgen
 tracker-status-ok = OK
 tracker-status-timed_out = Timed Out
+tracker-status-sleeping = Slaapstand
 
 ## Tracker status columns
-
 tracker-table-column-name = Naam
 tracker-table-column-type = Type
 tracker-table-column-battery = Batterij
@@ -316,7 +282,6 @@ tracker-table-column-stay_aligned = Blijf in lijn
 tracker-table-column-url = URL
 
 ## Tracker rotation
-
 tracker-rotation-front = Voorzijde
 tracker-rotation-front_left = Linksvoor
 tracker-rotation-front_right = Rechtsvoor
@@ -326,30 +291,30 @@ tracker-rotation-back = Achterzijde
 tracker-rotation-back_left = Linksachter
 tracker-rotation-back_right = Rechtsachter
 tracker-rotation-custom = Aangepast
+tracker-rotation-mounting_reset = (gebruikt oriëntatie van bevestigingsreset)
 
 ## Tracker information
-
 tracker-infos-manufacturer = Fabrikant
 tracker-infos-display_name = Weergavenaam
 tracker-infos-custom_name = Aangepaste naam
 tracker-infos-url = Tracker URL
 tracker-infos-hardware_identifier = Hardware-id
+tracker-infos-mac_address = MAC-adres
 tracker-infos-imu = IMU-sensor
 tracker-infos-board_type = Mainbord
 tracker-infos-network_version = Protocol Versie
 tracker-infos-magnetometer = Magnetometer
 tracker-infos-magnetometer-status-v1 =
     { $status ->
-        [DISABLED] Uitgeschakeld
-        [ENABLED] Ingeschakeld
-       *[NOT_SUPPORTED] Niet ondersteund
+    [DISABLED] Uitgeschakeld
+    [ENABLED] Ingeschakeld
+    *[NOT_SUPPORTED] Niet ondersteund
     }
 tracker-infos-packet_loss = Pakketverlies
 tracker-infos-packets_lost = Verloren pakketten
 tracker-infos-packets_received = Ontvangen pakketten
 
 ## Tracker settings
-
 tracker-settings-back = Terug naar trackerslijst
 tracker-settings-title = Trackersinstellingen
 tracker-settings-assignment_section = Toewijzing
@@ -359,20 +324,37 @@ tracker-settings-mounting_section = Montage oriëntatie
 tracker-settings-mounting_section-description = Waar is de tracker gemonteerd?
 tracker-settings-mounting_section-edit = Montage bewerken
 tracker-settings-use_mag = Sta de magnetometer toe op deze tracker.
+
 # Multiline!
-tracker-settings-use_mag-description =
-    Wilt je dat deze tracker de magnetometer gebruikt om drift te verminderen wanneer de magnetometer is toegestaan? <b>Zet de tracker niet uit terwijl je dit aan of uit zet.</b>
+tracker-settings-use_mag-description = Wilt je dat deze tracker de magnetometer gebruikt om drift te verminderen wanneer de magnetometer is toegestaan? <b>Zet de tracker niet uit terwijl je dit aan of uit zet.</b>
     Je moet eerst de magnetometer toestemming geven,<magSetting>click hier om naar de instellingen te gaan</magSetting>.
 tracker-settings-use_mag-label = Laat magnetometer toe
+
 # The .<name> means it's an attribute and it's related to the top key.
 # In this case that is the settings for the assignment section.
+tracker-settings-bone_offset_section = Botverschuiving
+tracker-settings-bone_offset_section-description = Verschuiving van het bot ten opzichte van deze tracker, in meters.
+tracker-settings-bone_offset_section-x = X
+tracker-settings-bone_offset_section-y = Y
+tracker-settings-bone_offset_section-z = Z
 tracker-settings-name_section = Trackernaam
 tracker-settings-name_section-description = Geef een schattige bijnaam :)
 tracker-settings-name_section-placeholder = NightyBeast's linkerbeen
 tracker-settings-name_section-label = Trackernaam
+tracker-settings-name_section-save_error = Kon de trackernaam niet opslaan.
 tracker-settings-forget = Vergeet tracker
 tracker-settings-forget-description = Verwijdert de tracker van de { -app-name } Server en voorkomt dat deze verbinding kan maken totdat de server opnieuw wordt opgestart. De configuratie van de tracker blijft behouden.
 tracker-settings-forget-label = Vergeet tracker
+tracker-settings-forget-modal-title = Deze tracker vergeten?
+tracker-settings-forget-modal-cancel = Annuleren
+tracker-settings-forget-modal-confirm = Tracker vergeten
+tracker-settings-imu_graphs-title = Live trackerdata
+tracker-settings-imu_graphs-raw_accel = Ruwe versnelling
+tracker-settings-imu_graphs-linear_accel = Lineaire versnelling
+tracker-settings-imu_graphs-raw_rotation = Ruwe rotatie
+tracker-settings-imu_graphs-rotation = Rotatie
+tracker-settings-imu_graphs-live-pause = Live weergave pauzeren
+tracker-settings-imu_graphs-live-resume = Live weergave hervatten
 tracker-settings-update-unavailable-v2 = Geen versies gevonden.
 tracker-settings-update-incompatible = Kan niet worden bijgewerkt. Incompatibel bord
 tracker-settings-update-low-battery = Kan niet worden bijgewerkt. Batterij lager dan 50%
@@ -384,181 +366,434 @@ tracker-settings-current-version = Actueel
 tracker-settings-latest-version = Nieuwste
 tracker-settings-build-date = Creatiedatum
 
-## Tracker part card info
+## Dongle settings
+dongle-infos-model = Model
+dongle-infos-hardware_revision = Hardwarerevisie
+dongle-status-connected = Verbonden
+dongle-status-disconnected = Verbinding verbroken
+dongle-settings-back = Terug naar trackerlijst
+dongle-settings-title = Dongle-instellingen
+dongle-settings-name_section = Donglenaam
+dongle-settings-name_section-description = Geef 'm een schattige bijnaam :3
+dongle-settings-name_section-placeholder = Futura's usb-dingetje
+dongle-settings-update = Nu updaten
+dongle-settings-update-title = Firmwareversie
+dongle-settings-paired_trackers = Gekoppelde trackers
+dongle-settings-paired_trackers-empty = Er zijn nog geen trackers aan deze dongle gekoppeld.
+dongle-settings-pair = Tracker koppelen
+dongle-settings-forget_tracker = Vergeten
+dongle-settings-forget_tracker_aria = { $name } vergeten
+dongle-settings-telemetry-title = Live telemetrie
+dongle-settings-telemetry-select_trackers = Trackers selecteren
+dongle-settings-telemetry-select_trackers-summary = { $count } van { $total } trackers
+dongle-settings-telemetry-show_min_max = Min/Max
+dongle-settings-telemetry-chart_rssi = Signaalsterkte (RSSI) · dBm
+dongle-settings-telemetry-chart_loss = Pakketverlies · %
+dongle-settings-telemetry-chart_gaps = Verliesintervallen · TPS-relatieve pakketgaten
+dongle-settings-telemetry-footnote = Verliesintervallen markeren perioden waarin pakketupdates vertraagd waren ten opzichte van de TPS-snelheid van de tracker. Donkerdere en bredere markeringen duiden op langere onderbrekingen.
 
+# Accessible name and tooltip for the icon-only button that pauses/resumes the live telemetry feed
+dongle-settings-telemetry-live-pause = Live weergave pauzeren
+dongle-settings-telemetry-live-resume = Live weergave hervatten
+
+## Tracker part card info
 tracker-part_card-unassigned = Niet toegewezen
 
 ## Body assignment menu
-
 body_assignment_menu = Waar wil je deze tracker bevestigen?
 body_assignment_menu-description = Kies een locatie waar je deze tracker wilt toewijzen. Als alternatief kun je kiezen om alle trackers tegelijk te beheren in plaats van één voor één.
 body_assignment_menu-manage_trackers = Beheer alle trackers
 body_assignment_menu-unassign_tracker = Tracker niet toewijzen
 
 ## Tracker assignment menu
-
+# A -translation_key (with a dash in the front) means that it's a label.
+# It can only be used in the translation file, it's nice for reusing names and that kind of stuff.
+#
+# We are using it here because english doesn't require changing the text in each case but
+# maybe your language does.
 # This line cares about multilines.
 # <b>text</b> means that the text should be bold.
-tracker_selection_menu-neck_warning =
-    <b>Waarschuwing:</b> Een nektracker kan dodelijk zijn indien deze te strak wordt afgesteld,
+tracker_selection_menu-neck_warning = <b>Waarschuwing:</b> Een nektracker kan dodelijk zijn indien deze te strak wordt afgesteld,
     de band kan de bloedsomloop naar je hoofd afsnijden!
 tracker_selection_menu-neck_warning-done = Ik begrijp de risico's
 tracker_selection_menu-neck_warning-cancel = Annuleren
 
 ## Mounting menu
-
 mounting_selection_menu = Waar wil je deze tracker hebben bevestigd?
 mounting_selection_menu-close = Sluiten
 
 ## Sidebar settings
-
-settings-sidebar-title = Instellingen
+settings-advanced_section = Geavanceerde instellingen
+settings-sidebar-profiles = Profielen
+settings-profiles-settings = Instellingenprofielen
+settings-profiles-settings-description = Je configuratie: trackers, uitvoer, resets, sneltoetsen en alle andere instellingen. Wisselen past dit direct toe.
+settings-profiles-user = Gebruikersprofielen
+settings-profiles-user-description = De persoon die de trackers draagt: lengte en lichaamsverhoudingen.
+settings-profiles-new_settings = Nieuw profiel
+settings-profiles-new_user = Nieuw profiel
+settings-profiles-default_name = Profiel { $n }
+settings-profiles-start_from = Beginnen vanaf
+settings-profiles-start_from-defaults = Standaardwaarden
+settings-profiles-start_from-copy = Kopie van { $name }
+settings-profiles-name = Profielnaam
+settings-profiles-create = Aanmaken
+settings-profiles-save = Opslaan
+settings-profiles-cancel = Annuleren
+settings-profiles-rename = Hernoemen
+settings-profiles-duplicate = Dupliceren
+settings-profiles-delete = Verwijderen
+settings-profiles-delete-active = Selecteer een ander profiel om dit te verwijderen
+settings-profiles-delete_action = Verwijderen
+settings-profiles-delete_confirm = "{ $name }" verwijderen? Dit kan niet ongedaan worden gemaakt.
+settings-profiles-copy_name = { $name } kopie
+settings-profiles-error-invalid_kind = Het profieltype ontbreekt.
+settings-profiles-error-invalid_name = Namen mogen alleen letters, cijfers, spaties, - en _ bevatten, maximaal 64 tekens.
+settings-profiles-error-already_exists = Er bestaat al een profiel met deze naam.
+settings-profiles-error-not_found = Dit profiel bestaat niet meer.
+settings-profiles-error-is_active = Het geselecteerde profiel kan niet worden verwijderd. Selecteer eerst een ander profiel.
+settings-profiles-error-failed = De server kon de profielbestanden niet opslaan.
+settings-sidebar-search = Zoek instellingen en pagina's
+settings-sidebar-search-empty = Geen resultaten gevonden
+settings-sidebar-search-hint = Typ om alle instellingen en pagina's te doorzoeken
+settings-sidebar-search-navigate = Navigeren
+settings-sidebar-search-open = Openen
+settings-sidebar-search-close = Sluiten
+settings-search-section-page = Pagina
+settings-search-manual_proportions = Handmatige verhoudingen
 settings-sidebar-general = Algemeen
+settings-sidebar-outputs = Uitvoer
+settings-sidebar-routing = Botroutering
+settings-sidebar-driver = SteamVR / Monado
+settings-sidebar-resets = Resets
 settings-sidebar-stay_aligned = Blijf in lijn
+settings-sidebar-tracking = Tracking
+settings-sidebar-trackers = Trackers
 settings-sidebar-interface = Interface
-settings-sidebar-osc_trackers = VRChat OSC Trackers
+settings-sidebar-vrchat_osc = VRChat OSC
 settings-sidebar-osc_vmc = VMC
 settings-sidebar-utils = Hulpmiddelen
 settings-sidebar-serial = Serieel console
+settings-sidebar-logs = Logboeken
 settings-sidebar-appearance = Uiterlijk
 settings-sidebar-home = Startscherm
 settings-sidebar-checklist = Tracking checklist
-settings-sidebar-notifications = Notificaties
 settings-sidebar-behavior = Gedrag
-settings-sidebar-firmware-tool = DIY Firmware Tool
+settings-sidebar-firmware-tool = Doe-het-zelf firmwaretool
 settings-sidebar-vrc_warnings = VRChat Configuratie-waarschuwingen
 settings-sidebar-advanced = Geavanceerd
 
-## Tracker mechanics
+## Bone routing settings
+settings-routing = Botroutering
+settings-routing-description = Kies wat elke uitvoer verstuurt.
+    SteamVR/Monado, VRChat OSC en VMC kunnen elk een andere set lichaamsdelen ontvangen.
+settings-routing-mode = Routeringsmodus
+settings-routing-automatic-label = Automatische routering
+settings-routing-automatic-description = Stuurt elk bot naar de beste uitvoer zodat niets dubbel wordt verstuurd. Schakel dit uit om zelf de uitvoer per bot te kiezen.
+settings-routing-bone = Bot
+settings-routing-cell-required = Verplicht voor deze uitvoer
+settings-routing-cell-unavailable = Uitvoer is niet beschikbaar op dit platform
+settings-routing-cell-duplicate = Bot is naar meerdere uitvoeren gerouteerd, wat dubbele trackers in applicaties kan tonen
+settings-routing-duplicate-warning =
+    { $bones } { $boneCount ->
+    [one] is
+    *[other] zijn
+    } naar meerdere uitvoeren gerouteerd ({ $outputs }), wat dubbele trackers in applicaties kan tonen.
+settings-routing-outputs = Uitvoer
+settings-routing-bones = Botten
+settings-routing-bones-description = Schakel Automatisch uit om zelf de botten voor elke uitvoer te kiezen.
+settings-routing-legend-sent = Verstuurd
+settings-routing-legend-not_sent = Ondersteund, niet verstuurd
+settings-routing-legend-unsupported = Niet ondersteund
+settings-routing-legend-editable = Kan worden geschakeld
+settings-routing-output-driver = SteamVR / Monado
+settings-routing-output-vrc_osc = VRChat OSC
+settings-routing-output-vmc = VMC
+settings-routing-output-bone-count = { $routed } van { $accepts } botten gerouteerd
+settings-routing-output-badge-sending = Verzenden
+settings-routing-output-sending-description = Verbonden en ontvangt botten.
+settings-routing-output-badge-stopped = Niet actief
+settings-routing-output-stopped-description = SteamVR- of Monado-stuurprogramma niet verbonden.
+settings-routing-output-badge-idle = Inactief
+settings-routing-output-idle-description = Ingeschakeld, maar er is geen extern eindpunt gevonden.
+settings-routing-output-badge-off = Uit
+settings-routing-output-off-description = Uitgeschakeld in de bijbehorende instellingen.
+settings-routing-output-badge-empty = Niets gerouteerd
+settings-routing-output-empty-description = Ingeschakeld, maar er zijn geen botten naartoe gerouteerd.
+settings-routing-output-badge-unavailable = Niet beschikbaar
+settings-routing-output-unavailable-description = Uitvoer is niet beschikbaar op dit platform.
+settings-routing-group-spine = Wervelkolom en romp
+settings-routing-group-legs = Benen
+settings-routing-group-arms = Armen
+settings-routing-group-fingers = Vingers
+settings-routing-row-left_fingers = Linkervingers
+settings-routing-row-right_fingers = Rechtervingers
+settings-routing-group-toes = Tenen
+settings-routing-row-left_toes = Linkertenen
+settings-routing-row-right_toes = Rechtertenen
+settings-routing-hands-warning = <b>Waarschuwing:</b> Als je je handen naar SteamVR/Monado routeert, vervangt dit de invoer van je echte controllers.
+    Doe dit alleen als je wilt dat { -app-name }-trackers je handen volgen.
 
+    Handen toch daarheen routeren?
+settings-routing-hands-warning-cancel = Annuleren
+settings-routing-hands-warning-done = Handen routeren
+
+## SteamVR / Monado output settings
+
+settings-driver = SteamVR / Monado
+settings-driver-description = Instellingen voor het SlimeVR-stuurprogramma, gebruikt door zowel SteamVR als Monado.
+settings-driver-output_group = Uitvoer
+settings-driver-data_group = Verzonden gegevens
+settings-driver-enable = Inschakelen
+settings-driver-enable-description = Verzend je trackers naar en ontvang trackers van SteamVR of Monado via het SlimeVR-stuurprogramma. Als dit is uitgeschakeld, kunnen ze helemaal geen verbinding maken met { -app-name }.
+settings-driver-status-title = Status
+settings-driver-status-connection = Stuurprogrammaverbinding
+settings-driver-status-badge-connected = Verbonden
+settings-driver-status-badge-waiting = Wachten
+settings-driver-status-badge-disabled = Uit
+settings-driver-status-badge-unavailable = Niet beschikbaar
+settings-driver-status-connection-connected = Er is een stuurprogramma verbonden dat je trackers ontvangt.
+settings-driver-status-connection-waiting = Wachten tot SteamVR of Monado verbinding maakt via het SlimeVR-stuurprogramma.
+settings-driver-status-connection-disabled = Uitgeschakeld, dus er kan niets verbinding maken.
+settings-driver-status-connection-unavailable = Deze uitvoer bestaat niet op dit platform.
+settings-driver-bones = Verzonden botten
+settings-driver-bones-description = Welke botten deze uitvoer verzendt, wordt geconfigureerd in Botroutering.
+settings-driver-bones-link = Botroutering openen
+settings-driver-velocity = Snelheid verzenden
+settings-driver-velocity-description = Verzend lineaire en hoeksnelheidsgegevens naar het stuurprogramma. Maakt posevoorspelling voor trackers in SteamVR/Monado en compatibiliteit met toepassingen die deze gegevens verwachten mogelijk.
+
+## Tracker mechanics
+settings-general-mounting_method = Montagekalibratiemethode
+settings-general-mounting_method-pose_only = Alleen gebruikt bij montagekalibratie via poses.
+settings-general-mounting_method-description = Welke montagekalibratiemethode moet worden gebruikt om de montageoriëntatie van je trackers te kalibreren.
 settings-general-tracker_mechanics-filtering = Filtering
-# This also cares about multilines
-settings-general-tracker_mechanics-filtering-description =
-    Kies het type filter voor je trackers.
-    Voorspelling voorspelt beweging terwijl smoothing bewegingen vloeiender maakt.
-settings-general-tracker_mechanics-filtering-type = Filtering type
-settings-general-tracker_mechanics-filtering-type-none = Geen filtering
-settings-general-tracker_mechanics-filtering-type-none-description = Gebruik rotaties zoals ze zijn. Zal geen filtering uitvoeren.
-settings-general-tracker_mechanics-filtering-type-smoothing = Smoothing
-settings-general-tracker_mechanics-filtering-type-smoothing-description = Maakt bewegingen vloeiender, maar voegt enige latentie toe.
-settings-general-tracker_mechanics-filtering-type-prediction = Voorspelling
-settings-general-tracker_mechanics-filtering-type-prediction-description = Verlaagt latentie en maakt bewegingen snappier, maar kan jitter verhogen.
-settings-general-tracker_mechanics-filtering-amount = Hoeveelheid
+settings-general-tracker_mechanics-filtering-smoothing-strength = Afvlakkingssterkte
+settings-general-tracker_mechanics-filtering-smoothing-strength-description = Vlakt bewegingen af. Stel in op 0 om uit te schakelen.
+settings-general-tracker_mechanics-filtering-prediction-strength = Voorspellingssterkte
+settings-general-tracker_mechanics-filtering-prediction-strength-description = Compenseert voor vertraging. Stel in op 0 om uit te schakelen.
+settings-general-fk_settings-reset_behaviour_group = Resetgedrag
 settings-general-tracker_mechanics-yaw-reset-smooth-time = Yaw reset vertraging (0s schakelt afvlakking uit)
+settings-general-tracker_mechanics-yaw-reset-smooth-time-description = Vlakt de rotaties van de trackers af bij het uitvoeren van een yaw-reset. 0s schakelt afvlakking uit.
 settings-general-tracker_mechanics-save_mounting_reset = Sla de automatische montage reset kalibratie op
 settings-general-tracker_mechanics-save_mounting_reset-description = Slaat de automatische montage reset kalibraties van de trackers op tussen herstarts. Nuttig als je een pak draagt waarbij trackers niet bewegen tussen sessies. <b>Niet aanbevolen voor normale gebruikers!</b>
-settings-general-tracker_mechanics-save_mounting_reset-enabled-label = Montage configuratie opslaan
+settings-general-tracker_mechanics-magnetometer_group = Magnetometer
+settings-general-tracker_mechanics-connection_group = Verbinding
 settings-general-tracker_mechanics-use_mag_on_all_trackers = Gebruik de magnetometer op alle IMU-trackers die dit ondersteunen
-settings-general-tracker_mechanics-use_mag_on_all_trackers-description =
-    Gebruikt magnetometer op alle trackers die er een compatibele firmware voor hebben, waardoor drift in stabiele magnetische omgevingen wordt verminderd.
+settings-general-tracker_mechanics-use_mag_on_all_trackers-description = Gebruikt magnetometer op alle trackers die er een compatibele firmware voor hebben, waardoor drift in stabiele magnetische omgevingen wordt verminderd.
     Je kan dit per individuele tracker uit zetten in de instellingen van de tracker. <b>Sluit geen van de trackers af terwijl u dit in- en uitschakelt!</b>
-settings-general-tracker_mechanics-use_mag_on_all_trackers-label = Gebruik magnetometer op de trackers
 settings-general-tracker_mechanics-trackers_over_usb = Trackers via USB
 settings-general-tracker_mechanics-trackers_over_usb-description = Maakt het mogelijk om HID-trackergegevens via USB te ontvangen. Zorg ervoor dat verbonden trackers <b>"verbinding over HID"</b> hebben ingeschakeld!
-settings-general-tracker_mechanics-trackers_over_usb-enabled-label = Laat HID-trackers direct via USB verbinden
-settings-stay_aligned = Blijf in lijn
+settings-general-tracker_mechanics-timeout_delay = Time-outvertraging
+settings-general-tracker_mechanics-timeout_delay-description = Hoe lang het duurt voordat een tracker als '{ tracker-status-disconnected }' wordt gemarkeerd wanneer de verbinding wordt verbroken.
 settings-stay_aligned-description = Blijf in lijn vermindert drift door je trackers geleidelijk aan te passen zodat ze overeenkomen met je ontspannen houdingen.
-settings-stay_aligned-setup-label = Blijf in lijn instellen
-settings-stay_aligned-setup-description = Je moet "Blijf in lijn instellen" voltooien om Blijf in lijn te activeren.
 settings-stay_aligned-enabled-label = Trackers aanpassen
-settings-stay_aligned-general-label = Algemeen
-settings-stay_aligned-relaxed_poses-label = Ontspannen houdingen
-settings-stay_aligned-relaxed_poses-description = Blijf in lijn gebruikt je ontspannen houdingen om je trackers in lijn te houden. Gebruik "Stel Blijf in lijn in" om deze houdingen bij te werken.
-settings-stay_aligned-relaxed_poses-standing = Pas trackers aan terwijl je staat
-settings-stay_aligned-relaxed_poses-sitting = Pas trackers aan terwijl je op een stoel zit
-settings-stay_aligned-relaxed_poses-flat = Pas trackers aan terwijl je op de grond zit of op je rug ligt.
-settings-stay_aligned-relaxed_poses-save_pose = Sla houding op
-settings-stay_aligned-relaxed_poses-reset_pose = Reset houding
-settings-stay_aligned-relaxed_poses-close = Sluiten
+settings-stay_aligned-enabled-label-description = Schakel Stay Aligned in of uit voor al je trackers.
+settings-stay_aligned-status_group = Status
+settings-stay_aligned-status-correction = Correctie
+settings-stay_aligned-status-position = Huidige gedetecteerde houding
+settings-stay_aligned-position-unknown = Niet herkend
+settings-stay_aligned-position-standing = Staand
+settings-stay_aligned-position-sitting = Zittend
+settings-stay_aligned-position-flat = Op de grond
+settings-stay_aligned-position-kneeling = Knielend
+settings-stay_aligned-trackers-missing = Geen tracker voor: { $parts }.
+settings-stay_aligned-status-badge-disabled = Uit
+settings-stay_aligned-status-badge-correcting = Corrigeren
+settings-stay_aligned-status-badge-not_correcting = Corrigeert niet
+settings-stay_aligned-status-text-disabled = Schakel Stay Aligned in om je trackers te corrigeren.
+settings-stay_aligned-status-text-correcting = Bewegende trackers worden gecorrigeerd met behulp van je huidige pose.
+settings-stay_aligned-status-text-pose_unusable = Bewegende trackers worden in deze pose niet gecorrigeerd.
+settings-stay_aligned-status-pose-name = { $pose }.
+settings-stay_aligned-status-badge-pose-ready = Gereed
+settings-stay_aligned-status-badge-pose-not_recorded = Niet opgenomen
+settings-stay_aligned-status-badge-pose-disabled = Uitgeschakeld
+settings-stay_aligned-status-badge-pose-unknown = Niet herkend
+settings-stay_aligned-status-pose-ready = Bewegende trackers kunnen met deze pose worden gecorrigeerd.
+settings-stay_aligned-status-pose-not_recorded = Neem deze pose op zodat bewegende trackers hierin gecorrigeerd kunnen worden.
+settings-stay_aligned-status-pose-disabled = Deze pose is uitgeschakeld, dus bewegende trackers worden hierin niet gecorrigeerd.
+settings-stay_aligned-status-pose-unknown = Je houding komt niet overeen met een pose, dus bewegende trackers worden niet gecorrigeerd.
+settings-stay_aligned-status-largest_correction = Grootste correctie
+settings-stay_aligned-status-largest_correction-part = { $part }, sinds je laatste reset.
+settings-stay_aligned-status-largest_correction-none = Er is geen tracker gecorrigeerd sinds je laatste reset.
+settings-stay_aligned-status-largest_correction-off = Er wordt niets gecorrigeerd terwijl Stay Aligned uitstaat.
+settings-stay_aligned-poses_group = Ontspannen poses
+settings-stay_aligned-poses_group-description = Stay Aligned moet weten hoe je benen rusten in elke pose waarin je speelt. Neem de poses op die je gebruikt. Alleen je benen en romp worden gebruikt; je armen en handen mogen overal zijn.
+settings-stay_aligned-pose-standing = Staand
+settings-stay_aligned-pose-standing-description = Sta ontspannen met je benen in hun natuurlijke houding.
+settings-stay_aligned-pose-sitting = Zittend op een stoel
+settings-stay_aligned-pose-sitting-description = Zit ontspannen op een stoel met je voeten op de grond.
+settings-stay_aligned-pose-flat = Zittend op de grond of liggend op je rug
+settings-stay_aligned-pose-flat-description = Zit ontspannen op de grond met je benen voor je uitgestrekt.
+settings-stay_aligned-badge-recorded = Opgenomen
+settings-stay_aligned-badge-not_recorded = Niet opgenomen
+settings-stay_aligned-badge-default = Standaard
+settings-stay_aligned-record = Opnemen
+settings-stay_aligned-record_again = Opnieuw opnemen
+settings-stay_aligned-toggle-record_first = Neem deze pose eerst op
 settings-stay_aligned-debug-label = Foutopsporing
 settings-stay_aligned-debug-description = Voeg je instellingen toe wanneer je problemen met Blijf in lijn rapporteert.
 settings-stay_aligned-debug-copy-label = Instellingen naar klembord kopiëren
+settings-stay_aligned-debug-copy-short = Kopiëren
+
+## Stay Aligned pose recorder
+settings-stay_aligned-recorder-close = Annuleren
+settings-stay_aligned-recorder-step-trackers = Trackers
+settings-stay_aligned-recorder-step-full_reset = Volledige reset
+settings-stay_aligned-recorder-step-mounting = Montagekalibratie
+settings-stay_aligned-recorder-step-feet_mounting = Voetenkalibratie
+settings-stay_aligned-recorder-step-record = Pose opnemen
+settings-stay_aligned-recorder-trackers-intro = Stay Aligned heeft een borst-, taille- of heuptracker nodig, plus beide dijen en beide enkels.
+settings-stay_aligned-recorder-trackers-assign = Trackers toewijzen
+settings-stay_aligned-recorder-full_reset-intro = Poses worden gemeten vanaf gekalibreerde trackers, dus je trackers hebben eerst een volledige reset nodig.
+settings-stay_aligned-recorder-mounting-intro = De richtingen van je benen worden gemeten vanaf hoe de trackers zijn gemonteerd, dus moeten ze eerst worden gekalibreerd.
+settings-stay_aligned-recorder-feet_mounting-intro = Je voethoeken worden gemeten vanaf hoe de voettrackers zijn gemonteerd, en je voeten hebben hun eigen kalibratie.
+settings-stay_aligned-recorder-arms = Armen en handen mogen overal zijn.
+settings-stay_aligned-recorder-record-step-0 = 1. Druk op "Start" en neem daarna de pose aan.
+settings-stay_aligned-recorder-record-step-1 = 2. Blijf stil. De pose wordt opgeslagen zodra al je trackers stil zijn.
+settings-stay_aligned-recorder-start = Start
+settings-stay_aligned-recorder-start_over = Opnieuw beginnen
+settings-stay_aligned-recorder-try_again = Opnieuw proberen
+settings-stay_aligned-recorder-redo_preparation = Voorbereiding opnieuw doen
+settings-stay_aligned-recorder-live-hold = Houd de pose vast en houd je trackers stil.
+settings-stay_aligned-recorder-live-wrong_pose = Verkeerde pose.
+settings-stay_aligned-recorder-live-detected = Gedetecteerd: { $position }.
+settings-stay_aligned-recorder-live-not_still = Sommige trackers bleven niet stil.
+settings-stay_aligned-recorder-live-missing = Sommige trackers ontbreken.
+settings-stay_aligned-recorder-live-not_calibrated = Je trackers moeten eerst worden gereset.
+settings-stay_aligned-recorder-part-upper_body = Bovenlichaam
+settings-stay_aligned-recorder-state-still = Stil
+settings-stay_aligned-recorder-state-moving = Bewegend
+
+## Keybinds Page
+settings-keybinds-description = Wijzig de toetscombinaties voor verschillende sneltoetsen
+keybind_config-keybind_name = Sneltoets
+keybind_config-keybind_value = Combinatie
+keybind_config-keybind_delay = Vertraging (seconden)
+settings-keybinds_full-reset = Volledige reset
+settings-keybinds_yaw-reset = Yaw-reset
+settings-keybinds_mounting-reset = Montagereset
+settings-keybinds_feet-mounting-reset = Voeten-montagereset
+settings-keybinds_pause-tracking = Tracking pauzeren
+settings-keybinds_reset-all-button = Alles herstellen
+settings-keybinds-system-managed-description = Je desktopomgeving beheert globale sneltoetsen zelf, dus deze moeten worden gewijzigd in je systeeminstellingen.
+settings-keybinds-open-system-settings-button = Systeeminstellingen openen
+settings-keybinds-system-managed-hint = Instellen in systeeminstellingen
+settings-keybinds-unsupported-description = Globale sneltoetsen worden niet ondersteund op dit platform.
+settings-sidebar-keybinds = Sneltoetsen
+settings-keybinds-recorder-modal-title = Sneltoets toewijzen voor
+settings-keybinds-recorder-modal-unbind-button = Ontkoppelen
+settings-keybinds-recorder-modal-done-button = Klaar
+settings-keybinds-recorder-modal-cancel-button = Annuleren
+settings-keybinds-recorder-modal-key-enter = Enter
+settings-keybinds-recorder-modal-key-backspace = Backspace
+settings-keybinds-recorder-modal-key-escape = Esc
+settings-keybinds-already-assigned = Al gebruikt door { $name }
+settings-keybinds-click-to-record = Klik om sneltoets op te nemen
+settings-keybinds-change-shortcut = Klik om sneltoets te wijzigen
+settings-keybinds-reset-single = Sneltoets herstellen naar standaard
+settings-reset-single = Deze instelling herstellen naar standaard
+settings-keybinds-recorder-hint-recording = Houd de gewenste toetsen ingedrukt en laat ze daarna los
+settings-keybinds-error-unsupported-key = Die toets kan niet in een sneltoets worden gebruikt
+settings-keybinds-error-add-modifier = Houd Ctrl, Alt of Super samen met die toets ingedrukt
 
 ## FK/Tracking settings
 
-settings-general-fk_settings = Tracking instellingen
 # Floor clip:
-# why the name - came from the idea of noclip in video games, but is the opposite where clipping to the floor is a desired feature
-# definition - Prevents the foot trackers from going lower than they where when a reset was performed
+# Why the name: came from the idea of noclip in video games, but is the opposite where clipping to the floor is a desired feature
+# Definition: prevents the foot trackers from going lower than they were when a reset was performed
 settings-general-fk_settings-leg_tweak-floor_clip = Floor-clip
+
 # Skating correction:
-# why the name - without this enabled the feet will often slide across the ground as if your skating across the ground,
-# since this largely prevents this it corrects for it hence skating correction (note this may be renamed to sliding correction)
-# definition - Guesses when each foot is in contact with the ground and uses that information to improve tracking
+# Why the name: without this enabled the feet will often slide across the ground as if you're skating across the ground.
+#  Since this largely prevents this, it corrects for it hence skating correction.
+# Definition: Guesses when each foot is in contact with the ground and uses that information to lock them in place.
 settings-general-fk_settings-leg_tweak-skating_correction = Skating-correctie
 settings-general-fk_settings-leg_tweak-toe_snap = Teen snap
 settings-general-fk_settings-leg_tweak-foot_plant = Voetplant
 settings-general-fk_settings-leg_tweak-skating_correction-amount = Skating-correctie sterkte
+settings-general-fk_settings-leg_tweak-skating_correction-amount-description = Een hogere waarde zorgt voor een agressievere correctie, ten koste van de nauwkeurigheid tijdens bepaalde bewegingen.
 settings-general-fk_settings-leg_tweak-skating_correction-description = Schaatscorrectie corrigeert voor schaatsen, maar kan de nauwkeurigheid van bepaalde bewegingspatronen verminderen. Zorg ervoor dat je bij het inschakelen een volledige reset uitvoert en opnieuw kalibreert in het spel.
-settings-general-fk_settings-leg_tweak-floor_clip-description =
-    Floor-clip kan het doorknippen van de vloer verminderen of zelfs elimineren.
+settings-general-fk_settings-leg_tweak-floor_clip-description = Floor-clip kan het doorknippen van de vloer verminderen of zelfs elimineren.
     Zorg ervoor dat u bij het inschakelen een volledige reset uitvoert en opnieuw kalibreert in het spel.
 settings-general-fk_settings-leg_tweak-toe_snap-description = Toe-snap probeert de rotatie van uw voeten te raden als voet-trackers niet worden gebruikt.
 settings-general-fk_settings-leg_tweak-foot_plant-description = Foot-plant roteert je voeten zodat ze evenwijdig aan de grond zijn wanneer ze in contact zijn.
 settings-general-fk_settings-leg_fk = Been tracking
-settings-general-fk_settings-leg_fk-reset_mounting_feet-description-v1 = Forceer de voet montage reset tijdens normale montage resets.
 settings-general-fk_settings-leg_fk-reset_mounting_feet-v1 = Forceer voet montage reset
+settings-general-fk_settings-leg_fk-reset_mounting_feet-description-v1 = Forceer de voet montage reset tijdens normale montage resets.
+settings-general-fk_settings-constraints_group = Beperkingen
 settings-general-fk_settings-enforce_joint_constraints = Bewegingslimieten van het skelet
-settings-general-fk_settings-enforce_joint_constraints-enforce_constraints = Beperkingen toepassen
 settings-general-fk_settings-enforce_joint_constraints-enforce_constraints-description = Voorkomt dat gewrichten over hun limiet draaien
+settings-general-fk_settings-position_group = Positietracking
 settings-general-fk_settings-ik = Positie gegevens
-settings-general-fk_settings-ik-use_position = Positiegegevens gebruiken
 settings-general-fk_settings-ik-use_position-description = Maakt gebruik van positiegegevens mogelijk van de trackers die deze leveren. Zorg er voor dat je een volledige reset doet en opnieuw kalibreert in het spel wanneer je dit inschakelt.
-settings-general-fk_settings-arm_fk-reset_mode-description = Pas de verwachte armhouding aan voor het resetten van de montage.
-settings-general-fk_settings-arm_fk-back = Achterzijde
-settings-general-fk_settings-arm_fk-back-description = De standaardmodus, waarbij de bovenarmen  naar achteren gaan en de onderarmen naar voren.
-settings-general-fk_settings-arm_fk-tpose_up = T-pose (omhoog)
-settings-general-fk_settings-arm_fk-tpose_up-description = Verwacht je armen langs je zeiden te hangen tijdens een volledige reset, en 90 graden omhoog langs je zeiden tijdens een Montage Reset.
-settings-general-fk_settings-arm_fk-tpose_down = T-pose (omlaag)
-settings-general-fk_settings-arm_fk-tpose_down-description = Verwacht dat je armen 90 graden naar de zijkanten zijn tijdens een Volledige reset, en aan de zijkanten naar beneden tijdens een montage reset.
-settings-general-fk_settings-arm_fk-forward = Voorwaards
-settings-general-fk_settings-arm_fk-forward-description = Verwacht dat je armen 90 graden naar voren staan. Handig voor VTubing.
+settings-general-fk_settings-reset_settings-reset_reliable_reference_attitude = HMD-oriëntatie resetten
+settings-general-fk_settings-reset_settings-reset_reliable_reference_attitude-description = Reset de verticale rotatie van een VR-headset bij een volledige reset. Handig bij gebruik op het voorhoofd voor VTubing of mocap. Niet inschakelen voor VR.
+settings-general-fk_settings-arms_mounting_reset_mode = Montageresetmodus voor armen
+settings-general-fk_settings-arms_mounting_reset_mode-description = Wijzig welke armhouding wordt verwacht voor een montagereset.
+settings-general-fk_settings-arms_mounting_reset_mode-back = Naar achteren
+settings-general-fk_settings-arms_mounting_reset_mode-back-description = Verwacht dat je bovenarmen naar achteren wijzen en je onderarmen naar voren. Aanbevolen voor VR.
+settings-general-fk_settings-arms_mounting_reset_mode-t_pose = T-pose
+settings-general-fk_settings-arms_mounting_reset_mode-t_pose-description = Verwacht dat je armen zijwaarts geheven zijn.
+settings-general-fk_settings-arms_mounting_reset_mode-forward = Naar voren
+settings-general-fk_settings-arms_mounting_reset_mode-forward-description = Verwacht dat je armen naar voren geheven zijn. Aanbevolen voor VTubing.
 settings-general-fk_settings-skeleton_settings-ratios = skelet verhoudingen
 settings-general-fk_settings-skeleton_settings-ratios-description = Pas de waardes van de skelet instellingen aan. Het kan zijn dat je hierna je lichaams proporties moet aanpassen.
+settings-general-fk_settings-skeleton_settings-spine_curvature = Wervelkolomkromming
+settings-general-fk_settings-skeleton_settings-spine_curvature-description = Hoeveel de wervelkolom buigt bij het bukken in plaats van recht te blijven. Gebruik een lagere waarde voor stijvere bewegingen of een hogere voor flexibelere bewegingen.
+settings-general-fk_settings-skeleton_settings-impute_spine_from_upper_to_lower = Ontbrekende wervelkolomtrackers schatten van boven naar beneden
+settings-general-fk_settings-skeleton_settings-impute_spine_from_upper_to_lower-description = Hoeveel er bij ontbrekende wervelkolomtrackers wordt gesteund op de onderste trackers in plaats van de bovenste. Gebruik een lagere waarde voor meer heupisolatie of een hogere waarde voor meer stabiliteit tijdens het liggen.
+settings-general-fk_settings-skeleton_settings-interpolate_upper_legs_twist_with_lower_legs = Draaiing van bovenbenen interpoleren met onderbenen
+settings-general-fk_settings-skeleton_settings-interpolate_upper_legs_twist_with_lower_legs-description = Hoeveel de draaiing van je bovenbenen die van je onderbenen volgt. Gebruik een lagere waarde voor motion capture of een hogere voor VR.
 settings-general-fk_settings-self_localization-title = Mocap modus
 settings-general-fk_settings-self_localization-description = Mocap modus staat het skelet model toe om zijn eigen positie te bepalen zonder het gebruik van een headset of andere trackers. Dit vergt wel het gebruik van voet en hoofd trackers, dit is momenteel nog expirimenteel.
 
 ## Gesture control settings (tracker tapping)
-
 settings-general-gesture_control-subtitle = Op tik gebaseerde resets
 settings-general-gesture_control-description = Maakt het mogelijk om resets te activeren door op een tracker te tikken. De tracker het hoogst op je bovenlichaam wordt gebruikt voor Quick Reset, de tracker het hoogst op je linkerbeen voor Reset en de tracker het hoogst op je rechterbeen voor Montage Reset. Het moet worden vermeld dat tikken binnen 0,6 seconden moeten gebeuren om geregistreerd te worden.
+
 # This is a unit: 3 taps, 2 taps, 1 tap
 # $amount (Number) - Amount of taps (touches to the tracker's case)
 settings-general-gesture_control-taps =
     { $amount ->
-        [one] 1 tik
-       *[other] { $amount } tikken
+    [one] 1 tik
+    *[other] { $amount } tikken
     }
+
 # This is a unit: 3 trackers, 2 trackers, 1 tracker
 # $amount (Number) - Amount of trackers
 settings-general-gesture_control-trackers =
     { $amount ->
-        [one] één
-       *[other] anders
+    [one] één
+    *[other] anders
     }
-settings-general-gesture_control-yawResetEnabled = Activeer tikken voor horizontale reset
-settings-general-gesture_control-yawResetDelay = Vertraging horizontale reset
-settings-general-gesture_control-yawResetTaps = Hoeveelheid tikken voor horizontale reset
-settings-general-gesture_control-fullResetEnabled = Activeer tikken voor volledige reset
-settings-general-gesture_control-fullResetDelay = Vertraging volledige reset
-settings-general-gesture_control-fullResetTaps = Hoeveelheid tikken voor volledige reset
-settings-general-gesture_control-mountingResetEnabled = Activeer tikken voor montage-kalibratie
-settings-general-gesture_control-mountingResetDelay = Vertraging montage-kalibratie
-settings-general-gesture_control-mountingResetTaps = Hoeveelheid tikken voor montage-kalibratie
+settings-general-gesture_control-BUTTON = Knop
+settings-general-gesture_control-TAP = Tikken
+settings-general-gesture_control-BOTH = Beide
+settings-general-gesture_control-column-action = Actie
+settings-general-gesture_control-column-tracker = Tracker
+settings-general-gesture_control-column-method = Methode
+settings-general-gesture_control-column-taps = Aantal tikken
+settings-general-gesture_control-column-delay = Vertraging
+settings-general-gesture_control-yawReset-name = Yaw-reset
+settings-general-gesture_control-fullReset-name = Volledige reset
+settings-general-gesture_control-mountingReset-name = Montagekalibratie
+
 # The number of trackers that can have higher acceleration before a tap is rejected
-settings-general-gesture_control-numberTrackersOverThreshold = Trackers over drempelwaarde
+settings-general-gesture_control-tapsTrackersOverThreshold = Tik-trackers boven drempelwaarde
 settings-general-gesture_control-numberTrackersOverThreshold-description = Verhoog deze waarde als de tik detectie niet werkt. Zet deze waarde niet te hoog om tik detectie te laten werken, dit kan vals positieve resultaten creëren.
 
 ## Appearance settings
-
 settings-interface-appearance = Uiterlijk
+settings-interface-appearance-text_group = Tekst
+settings-interface-appearance-language_group = Taal
+settings-utils-advanced-developer_group = Ontwikkelaar
 settings-general-interface-dev_mode = Ontwikkelaarsmodus
 settings-general-interface-dev_mode-description = Deze modus kan nuttig zijn als je diepgaande gegevens nodig hebt of op een geavanceerd niveau wilt communiceren met aangesloten trackers.
-settings-general-interface-dev_mode-label = Ontwikkelaarsmodus
 settings-general-interface-theme = Themakleur
+settings-general-interface-theme-description = De kleuren die in de hele interface worden gebruikt.
 settings-general-interface-lang = Selecteer taal
 settings-general-interface-lang-description = Verander de standaardtaal die je wilt gebruiken.
 settings-general-interface-lang-placeholder = Selecteer de te gebruiken taal
+
 # Keep the font name untranslated
 settings-interface-appearance-font = GUI lettertype
 settings-interface-appearance-font-description = Dit past het lettertype aan welke gebruikt wordt binnen het interface
@@ -569,81 +804,172 @@ settings-interface-appearance-font_size = Standaard lettertype grote
 settings-interface-appearance-font_size-description = Dit past het lettertype grote aan voor het gehele interfeace, behalve voor deze instellingen pagina.
 
 ## Notification settings
-
-settings-interface-notifications = Notificaties
-settings-general-interface-serial_detection = Detectie van seriële apparaten
-settings-general-interface-serial_detection-description = Met deze optie verschijnt er elke keer dat je een nieuw serieel apparaat aansluit dat mogelijk een tracker is, een pop-up. Dit helpt bij het verbeteren van het instelproces van een tracker.
-settings-general-interface-serial_detection-label = Detectie van seriële apparaten
 settings-general-interface-feedback_sound = Feedback geluid
 settings-general-interface-feedback_sound-description = Speelt een geluid telkens de reset wordt uitgevoerd
-settings-general-interface-feedback_sound-label = Feedback geluid
 settings-general-interface-feedback_sound-volume = Feedback geluid volume
+settings-general-interface-feedback_sound-volume-description = Hoe luid het resetgeluid is.
 settings-general-interface-connected_trackers_warning = Waarschuwing voor verbonden trackers
 settings-general-interface-connected_trackers_warning-description = Deze optie toont een pop-up bericht telkens wanneer je { -app-name } probeert af te sluiten terwijl er nog trackers verbonden zijn. Dit bericht herinnert je eraan om je trackers uit te schakelen wanneer je klaar bent om de batterijduur te sparen.
-settings-general-interface-connected_trackers_warning-label = Waarschuwing voor verbonden trackers bij het afsluiten
 
 ## Behavior settings
-
 settings-interface-behavior = Gedrag
+settings-interface-notifications = Notificaties
+settings-interface-behavior-desktop_group = Desktop
+settings-interface-behavior-input_group = Invoer
+settings-interface-behavior-privacy_group = Privacy
 settings-general-interface-use_tray = Minimaliseren naar systeem vak
 settings-general-interface-use_tray-description = Hiermee kun je het venster sluiten zonder de { -app-name } server te beëindigen, zodat je deze op de achtergrond kunt blijven gebruiken zonder dat de GUI in de weg zit.
-settings-general-interface-use_tray-label = Minimaliseren naar systeem vak
 settings-general-interface-discord_presence = Activiteit delen op Discord
 settings-general-interface-discord_presence-description = Deelt op Discord dat je de { -app-name } server gebruikt, tezamen met het aantal IMU-Trackers.
-settings-general-interface-discord_presence-label = Activiteit delen op Discord
 settings-general-interface-discord_presence-message =
     { $amount ->
-        [0] Aan het slimen
-        [one] Gebruikt 1 tracker
-       *[other] Gebruikt { $amount } trackers
+    [0] Gebruikt { -app-name }
+    [one] Gebruikt 1 tracker
+    *[other] Gebruikt { $amount } trackers
     }
 settings-interface-behavior-error_tracking = Foutverzameling via Sentry.io
-settings-interface-behavior-error_tracking-description_v2 =
-    <h1>Geef je toestemming voor het verzamelen van geanonimiseerde foutgegevens?</h1>
-    
-    <b>We verzamelen geen persoonlijke informatie</b> zoals jouw IP-adres of draadloze inloggegevens. SlimeVR hecht veel waarde aan je privacy!
-    
-    Om de beste gebruikerservaring te bieden, verzamelen we geanonimiseerde foutrapporten, prestatiestatistieken en informatie over het besturingssysteem. Dit helpt ons bij het detecteren van fouten en problemen met SlimeVR. Deze statistieken worden verzameld via Sentry.io.
 settings-interface-behavior-error_tracking-label = Stuur fouten naar de ontwikkelaars
+settings-interface-behavior-error_tracking-summary = Deel foutmeldingen en diagnostische gegevens zodat bugs gevonden en opgelost kunnen worden.
+settings-interface-behavior-error_tracking-unconfigured = Er is geen eindpunt voor foutrapportage geconfigureerd. Foutmeldingen worden niet naar SlimeVR of een andere externe server verzonden.
+settings-interface-behavior-error_tracking-no_personal_data = <b>We verzamelen geen persoonlijke gegevens</b> zoals je IP-adres of wifi-inloggegevens. { -app-name } hecht veel waarde aan je privacy!
+settings-interface-behavior-error_tracking-collects = Om de beste gebruikerservaring te bieden, verzamelen we:
+settings-interface-behavior-error_tracking-collects-errors = Foutrapporten en prestatiestatistieken
+settings-interface-behavior-error_tracking-collects-system = Gegevens over je besturingssysteem en trackerhardware
+settings-interface-behavior-error_tracking-collects-recordings = Opnamen van de { -app-name }-interface (tekstvelden worden verborgen)
+settings-interface-behavior-error_tracking-collects-usage = Welke functies je gebruikt
+settings-interface-behavior-error_tracking-collects-proportions = Je lichaamsverhoudingen, om ons te helpen automatische verhoudingen te verbeteren
+settings-interface-behavior-error_tracking-footer = Deze gegevens zijn gekoppeld aan een willekeurig ID, niet aan je identiteit, en helpen ons bugs en problemen met { -app-name } op te sporen. Ze worden verzameld via Sentry.io.
+settings-interface-behavior-error_tracking-details = Wat we verzamelen
 settings-interface-behavior-bvh_directory = Map om BVH-opnames op te slaan
 settings-interface-behavior-bvh_directory-description = Kies een map om je BVH-opnames op te slaan, zodat je niet elke keer hoeft te kiezen waar je ze opslaat.
 settings-interface-behavior-bvh_directory-label = Map voor BVH-opnames
+settings-interface-behavior-bvh_directory-browse = Map kiezen…
+settings-interface-behavior-bvh_directory-clear = Wissen
+settings-interface-behavior-bvh_directory-placeholder = Elke keer vragen waar op te slaan
+settings-interface-behavior-skeleton_mesh = Stijl van skeletvoorbeeld
+settings-interface-behavior-skeleton_mesh-description = Teken het lichaamsvoorbeeld met gevulde 3D-vormen in plaats van eenvoudige lijnen. Schakel dit uit op tragere apparaten.
+settings-interface-behavior-skeleton_mesh-label = 3D-vormen gebruiken
+settings-interface-behavior-skeleton_mesh-lines = Lijnen
+settings-interface-behavior-skeleton_mesh-mesh = 3D-vormen
+settings-interface-behavior-controller_nav = Navigatie met gamecontroller
+settings-interface-behavior-controller_nav-description = Verplaats de focus door de interface met een gamecontroller: de D-pad of linkerstick navigeert tussen bedieningselementen, A activeert en B gaat terug, alleen zolang er een controller is verbonden. Als je Ctrl of Alt ingedrukt houdt met de pijltoetsen, verplaats je de focus altijd op dezelfde manier.
 
 ## Serial settings
-
 settings-serial = Seriele console
+
 # This cares about multilines
-settings-serial-description =
-    Dit is een live informatiefeed voor seriële communicatie.
+settings-serial-description = Dit is een live informatiefeed voor seriële communicatie.
     Kan handig zijn als je wilt weten dat de firmware werkt.
 settings-serial-connection_lost = Verbinding met seriële poort verloren, opnieuw verbinden...
+settings-serial-busy = De poort is in gebruik voor een firmware-update; de console gaat daarna weer verder
+settings-serial-opening = Seriële poort openen...
+settings-serial-open_failed = Kan de seriële poort niet openen. Controleer of geen ander programma de poort gebruikt en of je toegangsrechten hebt.
+settings-serial-no_port = Geen serieel apparaat geselecteerd
 settings-serial-reboot = Opnieuw opstarten
 settings-serial-factory_reset = Fabrieksinstellingen herstellen
+
 # This cares about multilines
 # <b>text</b> means that the text should be bold
-settings-serial-factory_reset-warning =
-    <b>Waarschuwing:</b> Hiermee wordt de tracker teruggezet naar de fabrieksinstellingen.
+settings-serial-factory_reset-warning = <b>Waarschuwing:</b> Hiermee wordt de tracker teruggezet naar de fabrieksinstellingen.
     Wat betekent dat Wi-Fi en kalibratie-instellingen <b>allemaal verloren gaan!</b>
 settings-serial-factory_reset-warning-ok = Ik weet wat ik doe
 settings-serial-factory_reset-warning-cancel = Annuleren
 settings-serial-serial_select = Selecteer een seriële poort
-settings-serial-auto_dropdown_item = Automatisch
 settings-serial-get_wifi_scan = WiFi-scan uitvoeren
+settings-serial-enter_pairing = Koppelmodus starten
+settings-serial-exit_pairing = Koppelmodus verlaten
+settings-serial-calibrate = Kalibreren
+settings-serial-six_side_calibrate = 6-zijdenkalibratie
+settings-serial-dfu = DFU-modus starten
+settings-serial-meow = Miauw!
 settings-serial-save_logs = Opslaan in bestand
 settings-serial-send_command = Verzenden
 settings-serial-send_command-placeholder = Commando...
+settings-serial-disconnect = Verbinding verbreken
+settings-serial-connect = Verbinden
 settings-serial-send_command-warning = <b>Waarschuwing:</b> Het uitvoeren van seriële opdrachten kan leiden tot gegevensverlies of de trackers stuk maken.
 settings-serial-send_command-warning-ok = Ik weet wat ik doe
 settings-serial-send_command-warning-cancel = Annuleren
+settings-serial-search = Uitvoer doorzoeken
+settings-serial-commands = Opdrachten
+settings-serial-module = Module
+settings-serial-module-all = Alle modules
+
+## Logs settings
+settings-logs = Logboeken
+settings-logs-description = Volg de logboeken live. Als je om hulp vraagt, exporteer ze dan en voeg het .zip-bestand toe aan je bericht.
+settings-logs-tab-live = Live
+settings-logs-tab-files = Bestanden ({ $count })
+settings-logs-copy = Getoonde regels kopiëren
+settings-logs-export_all = Alle logboeken exporteren (.zip)
+settings-logs-export-title = Logboeken exporteren
+settings-logs-export-all = Alle logbestanden (.zip)
+settings-logs-export-all-description = Alle logbestanden, voor bugrapporten
+settings-logs-export-source = Alleen { $source }-bestanden (.zip)
+settings-logs-export-selected =
+    { $count ->
+    [one] 1 geselecteerd bestand exporteren (.zip)
+    *[other] { $count } geselecteerde bestanden exporteren (.zip)
+    }
+settings-logs-sources = Bronnen
+settings-logs-module = Module
+settings-logs-module-all = Alle modules
+settings-logs-source-all = Alle
+settings-logs-source-slimevr_server = Server
+settings-logs-source-gui = GUI
+settings-logs-source-openvr_driver = OpenVR-driver
+settings-logs-source-bindings_provider = Bindings-provider
+settings-logs-level = Niveau
+settings-logs-level-debug = Debug
+settings-logs-level-info = Info
+settings-logs-level-warn = Waarschuwing
+settings-logs-level-error = Fout
+settings-logs-logger = Logger
+settings-logs-logger-all = Alle
+settings-logs-search = Berichten doorzoeken
+settings-logs-filters = Filters
+settings-logs-details-show = Details tonen
+settings-logs-details-hide = Details verbergen
+settings-logs-new_lines =
+    { $count ->
+    [one] 1 nieuwe regel
+    *[other] { $count } nieuwe regels
+    }
+settings-logs-status-live = Live
+settings-logs-status-paused = Gepauzeerd
+settings-logs-status-file = Bestand
+settings-logs-lines =
+    { $total ->
+    [one] 1 regel
+    *[other] { $total } regels
+    }
+settings-logs-lines-filtered = { $shown } van { $total } regels
+settings-logs-pause = Pauzeren
+settings-logs-resume = Hervatten
+settings-logs-clear = Weergave wissen
+settings-logs-open_folder = Logmap openen
+settings-logs-back = Terug naar bestanden
+settings-logs-viewing = { $name } bekijken
+settings-logs-files-empty = Nog geen logbestanden.
+settings-logs-files-current = huidig
+settings-logs-files-part = Deel { $part }
+settings-logs-files-count =
+    { $count ->
+    [one] 1 bestand
+    *[other] { $count } bestanden
+    }
+settings-logs-files-view = Bekijken
+settings-logs-files-save = Opslaan
 
 ## OSC VRChat settings
-
 settings-osc-vrchat = VRChat OSC Trackers
+
 # This cares about multilines
 settings-osc-vrchat-description-v1 = Wijzig instellingen die specifiek zijn voor de OSC Trackers-standaard die wordt gebruikt voor het verzenden van trackinggegevens naar applicaties zonder SteamVR (bijv. Quest standalone). Zorg ervoor dat OSC is ingeschakeld in VRChat via het Actiemenu onder OSC > Ingeschakeld. Om het ontvangen van HMD- en controllergegevens van VRChat mogelijk te maken, ga in je hoofdmenu naar Instellingen onder Tracking & IK > Allow Sending Head and Wrist VR Tracking OSC Data.
+settings-osc-vrchat-output_group = Uitvoer
+settings-osc-vrchat-network_group = Netwerk
 settings-osc-vrchat-enable = Inschakelen
 settings-osc-vrchat-enable-description = Schakel het verzenden en ontvangen van gegevens in en uit.
-settings-osc-vrchat-enable-label = Inschakelen
 settings-osc-vrchat-network = Netwerkpoorten
 settings-osc-vrchat-network-port_in =
     .label = Poort In
@@ -655,16 +981,61 @@ settings-osc-vrchat-network-address = Netwerkadres
 settings-osc-vrchat-network-address-description-v1 = Kies naar welk adres u gegevens wilt verzenden. Kan op standaardinstellingen blijven voor VRChat.
 settings-osc-vrchat-network-address-placeholder = VRChat IP-adres
 
-## VMC OSC settings
+## VRChat OSC status
+settings-osc-vrchat-status-title = Status
+settings-osc-vrchat-status-input = Invoer
+settings-osc-vrchat-status-tracking = Trackinggegevens
+settings-osc-vrchat-status-output = Uitvoer
+settings-osc-vrchat-status-oscquery = OSCQuery
+settings-osc-vrchat-status-input-idle = Luistert niet
+settings-osc-vrchat-status-input-listening = Luistert op poort {$port}
+settings-osc-vrchat-status-input-last-data = Laatste gegevens van VRChat: {$elapsed}.
+settings-osc-vrchat-status-input-no-data = Nog geen gegevens van VRChat ontvangen.
+settings-osc-vrchat-status-tracking-received = Laatste pose ontvangen: {$elapsed}.
+settings-osc-vrchat-status-tracking-disabled = VRChat is verbonden, maar stuurt geen trackinggegevens voor hoofd en polsen. Schakel de optie voor OSC-trackinggegevens in bij de instellingen van VRChat. <OscTrackingLink>Bekijk hoe je dit inschakelt.</OscTrackingLink>
+settings-osc-vrchat-status-tracking-unknown = Wachten tot VRChat verbinding maakt.
+settings-osc-vrchat-status-output-idle = Geen doel
+settings-osc-vrchat-status-output-waiting = Doel {$address}:{$port} ({$source})
+settings-osc-vrchat-status-output-sending = Verzenden naar {$address}:{$port} ({$source})
+settings-osc-vrchat-status-output-target = Doel {$address}:{$port} ({$source})
+settings-osc-vrchat-status-output-last-frame = Laatste frame verzonden: {$elapsed}
+settings-osc-vrchat-status-output-no-frame = Nog geen frame verzonden.
+settings-osc-vrchat-status-source-manual = handmatig
+settings-osc-vrchat-status-source-auto = automatisch gedetecteerd
+settings-osc-vrchat-status-oscquery-disabled = OSCQuery uit
+settings-osc-vrchat-status-oscquery-advertising = Adverteert op poort {$port}
+settings-osc-vrchat-status-oscquery-searching = Nog geen VRChat-clients gevonden.
+settings-osc-vrchat-status-oscquery-manual = Er wordt niet gezocht naar VRChat-clients; in plaats daarvan wordt verzonden naar het handmatige adres.
+settings-osc-vrchat-status-oscquery-discovered-title = Gevonden VRChat-clients:
+settings-osc-vrchat-status-oscquery-switch = Wisselen
+settings-osc-vrchat-status-oscquery-active = Actief
+settings-osc-vrchat-status-network-mode = Netwerkmodus
+settings-osc-vrchat-status-network-mode-auto = Automatisch
+settings-osc-vrchat-status-network-mode-manual = Handmatig
+settings-osc-vrchat-status-network-mode-manual_only = Wordt alleen gebruikt als de netwerkmodus op handmatig staat.
+settings-osc-vrchat-status-network-mode-description = De automatische modus ontdekt VRChat via OSCQuery. De handmatige modus gebruikt het ingestelde adres en de ingestelde poorten.
+settings-osc-vrchat-status-network-manual-description = Stel de lokale invoerpoort en het VRChat OSC-doel handmatig in.
+settings-osc-vrchat-status-badge-idle = Inactief
+settings-osc-vrchat-status-badge-listening = Luistert
+settings-osc-vrchat-status-badge-ready = Gereed
+settings-osc-vrchat-status-badge-found = Gevonden
+settings-osc-vrchat-status-badge-searching = Zoeken
+settings-osc-vrchat-status-badge-disabled = Uitgeschakeld
+settings-osc-vrchat-status-badge-error = Fout
+settings-osc-vrchat-status-badge-received = Ontvangen
+settings-osc-vrchat-status-badge-not-sent = Niet verzonden
+settings-osc-vrchat-status-badge-unknown = Onbekend
 
+## VMC OSC settings
 settings-osc-vmc = Virtuele motion capture
+
 # This cares about multilines
-settings-osc-vmc-description =
-    Verander instellingen specifiek voor het VMC (Virtual Motion Capture) protocol
-     botgegevens van { -app-name } te verzenden en botgegevens van andere apps te ontvangen.
+settings-osc-vmc-description = Verander instellingen specifiek voor het VMC (Virtual Motion Capture) protocol
+    botgegevens van { -app-name } te verzenden en botgegevens van andere apps te ontvangen.
+settings-osc-vmc-output_group = Uitvoer
+settings-osc-vmc-network_group = Netwerk
 settings-osc-vmc-enable = Inschakelen
 settings-osc-vmc-enable-description = Schakel het verzenden en ontvangen van gegevens in en uit.
-settings-osc-vmc-enable-label = Inschakelen
 settings-osc-vmc-network = Netwerkpoorten
 settings-osc-vmc-network-description = Stel de poorten in voor het zenden en ontvangen van VMC-gegevens.
 settings-osc-vmc-network-port_in =
@@ -676,24 +1047,45 @@ settings-osc-vmc-network-port_out =
 settings-osc-vmc-network-address = Netwerkadres
 settings-osc-vmc-network-address-description = Stel het adres in waarnaar gegevens moeten worden verzonden via VMC.
 settings-osc-vmc-network-address-placeholder = IPV4-adres
+settings-osc-vmc-avatar_group = Avatar
 settings-osc-vmc-vrm = VRM Model
 settings-osc-vmc-vrm-description = Laad een VRM-model om hoofdverankering mogelijk te maken en zorg voor een hogere compatibiliteit met andere applicaties.
 settings-osc-vmc-vrm-untitled_model = Naamloos model
 settings-osc-vmc-vrm-file_select = Sleep een modelbestand naar hier om ze te gebruiken of <u>blader</u>.
 settings-osc-vmc-anchor_hip = Heupverankering
 settings-osc-vmc-anchor_hip-description = Veranker de tracking aan de heupen, handig voor zittende VTubing. Als u deze uitschakelt, laadt u een VRM-model.
-settings-osc-vmc-anchor_hip-label = Heupverankering
 settings-osc-vmc-mirror_tracking = Gespiegelde tracking
 settings-osc-vmc-mirror_tracking-description = De tracking horizontaal spiegelen.
-settings-osc-vmc-mirror_tracking-label = Gespiegelde tracking
+settings-osc-vmc-status-input = Invoer
+settings-osc-vmc-status-output = Uitvoer
+settings-osc-vmc-status-vrm = VRM-model
+settings-osc-vmc-status-input-idle = Luistert niet
+settings-osc-vmc-status-input-listening = Luistert op poort {$port}
+settings-osc-vmc-status-input-last-data = Laatste gegevens ontvangen: {$elapsed}.
+settings-osc-vmc-status-input-no-data = Nog geen gegevens ontvangen.
+settings-osc-vmc-status-output-idle = Geen doel
+settings-osc-vmc-status-output-waiting = Doel {$address}:{$port}, nog geen frame verzonden
+settings-osc-vmc-status-output-sending = Verzenden naar {$address}:{$port}
+settings-osc-vmc-status-output-target = Doel {$address}:{$port}
+settings-osc-vmc-status-output-last-frame = Laatste frame verzonden: {$elapsed}.
+settings-osc-vmc-status-output-no-frame = Nog geen frame verzonden.
+settings-osc-vmc-status-vrm-none = Geen model geladen, geschatte bot-offsets worden gebruikt.
+settings-osc-vmc-status-vrm-loaded = Model geladen, de bot-offsets ervan worden gebruikt.
+settings-osc-vmc-status-title = Status
+settings-osc-vmc-status-badge-idle = Inactief
+settings-osc-vmc-status-badge-listening = Luistert
+settings-osc-vmc-status-badge-ready = Gereed
+settings-osc-vmc-status-badge-disabled = Uitgeschakeld
+settings-osc-vmc-status-badge-error = Fout
 
 ## Common OSC settings
-
+settings-osc-common-network-ports_match_error-v2 = De invoer- en uitvoerpoort mogen niet hetzelfde zijn!
 settings-osc-common-network-port_banned_error = Het poort { $port } kan niet worden gebruikt!
 
 ## Advanced settings
-
 settings-utils-advanced = Geavanceerd
+settings-utils-advanced-danger_zone = Gevarenzone
+settings-utils-advanced-danger_zone-description = Deze acties verwijderen je instellingen en kunnen niet ongedaan worden gemaakt.
 settings-utils-advanced-reset-gui = GUI-instellingen resetten
 settings-utils-advanced-reset-gui-description = Herstel de standaardwaarden voor instellingen van de interface.
 settings-utils-advanced-reset-gui-label = GUI resetten
@@ -703,20 +1095,18 @@ settings-utils-advanced-reset-server-label = Tracking resetten
 settings-utils-advanced-reset-all = Alle instellingen resetten
 settings-utils-advanced-reset-all-description = Herstel de standaardwaarden voor instellingen van beide de interface en de tracking.
 settings-utils-advanced-reset-all-label = Alles resetten
-settings-utils-advanced-reset_warning =
-    { $type ->
-        [gui]
-            <b>Waarschuwing</b>Hiermee worden al je GUI instellingen teruggezet naar de standaardinstellingen.
-            Weet je zeker dat je dit wilt doen?
-        [server]
-            <b>Waarschuwing</b>Hiermee worden al je tracking instellingen teruggezet naar de standaardinstellingen.
-            Weet je zeker dat je dit wilt doen?
-       *[all]
-            <b>Waarschuwing:</b> Hiermee worden al je instellingen teruggezet naar de standaardinstellingen.
-            Weet je zeker dat je dit wilt doen?
+settings-utils-advanced-reset_warning = <b>Waarschuwing:</b> Hiermee worden { $type ->
+    [gui] je GUI-instellingen
+    [server] je trackinginstellingen
+    *[all] al je instellingen
+    } teruggezet naar de standaardwaarden.{ $type ->
+    [gui] {""}
+    *[other] {" "}Je wordt teruggezet naar de standaardinstellingen en gebruikersprofielen.
     }
+    Weet je zeker dat je dit wilt doen?
 settings-utils-advanced-reset_warning-reset = Instellingen resetten
 settings-utils-advanced-reset_warning-cancel = Annuleren
+settings-utils-advanced-folders_group = Mappen
 settings-utils-advanced-open_data-v1 = Configuratiemap
 settings-utils-advanced-open_data-description-v1 = Open de configuratiemap van { -app-name } in de bestandsverkenner, met configuratiebestanden.
 settings-utils-advanced-open_data-label = Map openen
@@ -725,42 +1115,99 @@ settings-utils-advanced-open_logs-description = Open de logmap van { -app-name }
 settings-utils-advanced-open_logs-label = Map openen
 
 ## Home Screen
-
 settings-home-list-layout = Trackers lijst indeling
 settings-home-list-layout-desc = Selecteer een van de mogelijke indelingen voor het startscherm
 settings-home-list-layout-grid = Rooster
 settings-home-list-layout-table = Tabel
+settings-home-table_columns = Tabelkolommen
+settings-home-table_columns-desc = Kies welke kolommen worden weergegeven in de trackertabel
+settings-home-table_columns-move_up = { $column } naar links verplaatsen
+settings-home-table_columns-move_down = { $column } naar rechts verplaatsen
+settings-home-display_group = Weergave
+settings-home-tracker_display = Trackerinformatie
+settings-home-tracker_display-desc = Kies welke extra details op trackers worden weergegeven
+settings-home-tracker_display-battery_runtime_estimate = Geschatte batterijduur
+settings-home-tracker_display-battery_voltage = Batterijspanning
+settings-home-tracker_display-numeric_signal = Numerieke signaalsterkte
 
-## Tracking Checlist
-
+## Tracking Checklist
 settings-tracking_checklist-active_steps = Actieve stappen
 settings-tracking_checklist-active_steps-desc = Laat alle stappen die in de tracking checklist komen zien. U kan of dit uitzetten of negeerbare stappen laten zien.
 
 ## Setup/onboarding menu
-
 onboarding-skip = Setupgids overslaan
 onboarding-continue = Doorgaan
 onboarding-previous_step = Vorige stap
-onboarding-setup_warning =
-    <b>Waarschuwing:</b> De initiële setup is nodig voor een goede tracking ervaring,
+onboarding-setup_warning = <b>Waarschuwing:</b> De initiële setup is nodig voor een goede tracking ervaring,
     het is aangeraden deze te volgen indien dit de eerste keer is dat je { -app-name } gebruikt.
 onboarding-setup_warning-skip = Setupgids overslaan
 onboarding-setup_warning-cancel = Doorgaan met setupgids
 
 ## Quiz
-
+onboarding-quiz_continue = Doorgaan
+onboarding-quiz_back = Terug
+onboarding-quiz-more_sets_modal-title = Heb je al je trackers verbonden?
+onboarding-quiz-more_sets_modal-desc = Als je sets van verschillende modellen hebt, kunnen we ze nu meteen verbinden!
+onboarding-quiz-more_sets_modal-confirm = Ik heb al mijn trackers verbonden
+onboarding-quiz-more_sets_modal-cancel = Ik wil meer trackers verbinden
+onboarding-quiz-slimeset-title = Wat voor soort trackers verbind je?
+onboarding-quiz-slimeset-description = Als je meerdere sets hebt, wordt dit later in het proces opnieuw gevraagd
+onboarding-quiz-slimeset-official-sets = SlimeVR-trackers
+onboarding-quiz-slimeset-thirdparty-sets = Trackers van derden of DIY-trackers
+onboarding-quiz-slimeset-answer-regular = SlimeVR V1.0 en V1.2
+onboarding-quiz-slimeset-answer-butterfly = Butterfly
+onboarding-quiz-slimeset-answer-wifi = Tracker via Wi-Fi
+onboarding-quiz-slimeset-answer-dongle = Tracker via dongle
+onboarding-quiz-usage-title = Waarvoor gebruik je je trackers?
+onboarding-quiz-usage-description = Als je van plan bent { -app-name } voor meerdere doeleinden te gebruiken, kun je de betreffende instellingen later wijzigen.
+onboarding-quiz-usage-answer-VRC = VR-gaming (bijv. VRChat)
+onboarding-quiz-usage-answer-mocap_vtubing = Mocap en VTubing
+onboarding-quiz-runtime-title = Speel je games via SteamVR of op de headset zelf (standalone)?
+onboarding-quiz-runtime-answer-steamvr = SteamVR
+onboarding-quiz-runtime-answer-standalone = Standalone
+onboarding-quiz-mocap_preferences-title = Mocap-voorkeuren
+onboarding-quiz-mocap_preferences-desc = Geef aan hoe je { -app-name } wilt gebruiken voor mocap of VTubing
+onboarding-quiz-mocap_preferences-playspace-title = Wat is je speelruimte?
+onboarding-quiz-mocap_preferences-playspace-desc = Als je kiest voor staand, probeert { -app-name } loopbewegingen te volgen in plaats van je op één plek te verankeren.
+onboarding-quiz-mocap_preferences-playspace-sitting = Zittend
+onboarding-quiz-mocap_preferences-playspace-standing = Staand
+onboarding-quiz-mocap_preferences-vrm_model-title = Heb je een VRM-model? (Optioneel)
+onboarding-quiz-mocap_preferences-vrm_model-desc = Het laden van een VRM-model verbetert de trackingkwaliteit en compatibiliteit met applicaties die VMC gebruiken.
+onboarding-quiz-mocap_preferences-head_tracker-title = Draag je een tracker of VR-headset op je hoofd?
+onboarding-quiz-mocap_preferences-head_tracker-yes = Ja
+onboarding-quiz-mocap_preferences-head_tracker-no = Nee
+onboarding-quiz-mocap_preferences-head_tracker_location-title = Waar zit je hoofdtracker?
+onboarding-quiz-mocap_preferences-head_tracker_location-forehead = Voorhoofd
+onboarding-quiz-mocap_preferences-head_tracker_location-face = Gezicht
 
 ## Wi-Fi setup
-
+onboarding-wifi_creds-back-v2 = Ga terug
 onboarding-wifi_creds-v2 = Trackers die Wi-Fi gebruiken
+
 # This cares about multilines
 onboarding-wifi_creds-description-v2 = De meeste trackers (zoals de SlimeVR-trackers) gebruiken Wi-Fi om verbinding te maken met de server.
     Gebruik de inloggegevens van het Wi-Fi-netwerk waarmee je apparaat momenteel is verbonden.
+
+    Zorg ervoor dat je een 2,4GHz-Wi-Fi-verbinding gebruikt voor jouw trackers!
+onboarding-wifi_creds-continue = Doorgaan met Wi-Fi
 onboarding-wifi_creds-submit = Verzenden!
+onboarding-wifi_creds-retry = Opnieuw proberen
+onboarding-wifi_creds-ssid-label = Wi-Fi-naam
 onboarding-wifi_creds-ssid =
-    .label = WiFi naam
     .placeholder = Vul WiFi naam in
 onboarding-wifi_creds-ssid-required = Wi-Fi-naam is vereist
+onboarding-wifi_creds-ssid-scan =
+    .placeholder = Selecteer Wi-Fi-netwerk
+onboarding-wifi_creds-network_band_tip = Trackers kunnen alleen 2.4GHz Wi-Fi-netwerken gebruiken. Als je netwerk niet in de lijst staat, controleer dan of een 2.4GHz-band is ingeschakeld op je router.
+onboarding-wifi_creds-scan_idle = Sluit een tracker aan via USB om naar Wi-Fi-netwerken in de buurt te scannen.
+onboarding-wifi_creds-scanning = Scannen naar Wi-Fi-netwerken...
+onboarding-wifi_creds-scan_unsupported = Wi-Fi scannen wordt nog niet ondersteund door de firmware van deze tracker. Voer je netwerknaam handmatig in.
+onboarding-wifi_creds-scan_failed = Wi-Fi-scan op de tracker mislukt.
+onboarding-wifi_creds-scan_error_no_device = Kan geen tracker via USB vinden om naar Wi-Fi-netwerken te scannen.
+onboarding-wifi_creds-scan_error_no_logs = Kan seriële logs van de tracker niet lezen tijdens de Wi-Fi-scan.
+onboarding-wifi_creds-rescan = Opnieuw scannen
+onboarding-wifi_creds-enter_manually = Zie je je netwerk niet? Voer het handmatig in
+onboarding-wifi_creds-use_scanned = Kies in plaats daarvan uit gescande netwerken
 onboarding-wifi_creds-password =
     .label = Paswoord
     .placeholder = Vul paswoord in
@@ -770,18 +1217,31 @@ onboarding-wifi_creds-dongle-wip = Dit gedeelte is nog in ontwikkeling. Er komt 
 onboarding-wifi_creds-dongle-continue = Ga verder met een dongle
 
 ## Install info
-
+install-info_udev-rules_modal_title = Hardware udev-toegangsregels niet gevonden
+install-info_udev-rules_warning = Toegangsregels via udev zijn vereist voor toegang tot de seriële console en dongle-verbinding. Plak de volgende opdracht in je terminal om de udev-regels toe te voegen.
+install-info_udev-rules_modal_button = Sluiten
+install-info_udev-rules_modal-dont-show-again_checkbox = Niet meer tonen
 
 ## Setup start
-
 onboarding-home = Welkom bij { -app-name }
 onboarding-home-start = Laten we beginnen!
 
 ## Tracker connection setup
-
 onboarding-connect_tracker-title = Trackers verbinden
+onboarding-connect_tracker-description = Voer hieronder eenmalig je Wi-Fi-netwerk in en verzend het. Elke tracker die je nu of later via USB aansluit, gebruikt automatisch deze gegevens.
+onboarding-connect_tracker-learn_more = Meer informatie
 onboarding-connect_tracker-issue-serial = Ik heb problemen met verbinden!
 onboarding-connect_tracker-usb = USB Tracker
+onboarding-connect_tracker-tracker_mac_name = Wi-Fi-tracker ({ $suffix })
+onboarding-connect_tracker-tracker_port_name = USB-tracker ({ $port })
+onboarding-connect_tracker-network_profile-ignore = Ik heb mijn firewall geconfigureerd en weet wat ik doe
+onboarding-connect_tracker-waiting_first_title = Wachten op je eerste tracker
+onboarding-connect_tracker-waiting_first_desc = Sluit er een aan via USB om te beginnen.
+onboarding-connect_tracker-scan_results_title = Selecteer netwerk en voer wachtwoord in
+onboarding-connect_tracker-scan_results_desc = Voer links je Wi-Fi-gegevens in om je trackers te verbinden.
+onboarding-connect_tracker-all_caught_up = Alles ingesteld. Sluit op elk moment meer trackers aan
+onboarding-connect_tracker-shake_tip = Weet je niet zeker welke tracker welke is? Schud een tracker om hem in de lijst te zien oplichten.
+onboarding-connect_tracker-close = Sluiten
 onboarding-connect_tracker-connection_status-serial_init = Verbinding maken met een serieel apparaat
 onboarding-connect_tracker-connection_status-obtaining_mac_address = Het mac-adres van de tracker verkrijgen
 onboarding-connect_tracker-connection_status-provisioning = Wifi-inloggegevens verzenden
@@ -792,8 +1252,11 @@ onboarding-connect_tracker-connection_status-could_not_find_server = Kan de serv
 onboarding-connect_tracker-connection_status-done = Verbonden met de server
 onboarding-connect_tracker-connection_status-no_serial_log = Kon geen logbestanden van de tracker ophalen.
 onboarding-connect_tracker-connection_status-no_serial_device_found = Kon geen tracker via USB vinden.
+onboarding-connect_tracker-connection_error-desc = Controleer of je Wi-Fi-SSID en wachtwoord correct zijn ingevoerd en of je 2.4GHz-netwerk actief is.
+onboarding-connect_tracker-could_not_find_server-desc = De tracker is verbonden met Wi-Fi, maar kan de { -app-name }-server niet vinden op je lokale netwerk. Controleer je firewallinstellingen.
 onboarding-connect_serial-error-modal-no_serial_log = Staat de tracker aan?
 onboarding-connect_serial-error-modal-no_serial_log-desc = Zorg dat de tracker aan staat en verbonden is met je computer.
+
 # $amount (Number) - Amount of trackers connected (this is a number, but you can use CLDR plural rules for your language)
 # More info on https://www.unicode.org/cldr/cldr-aux/charts/22/supplemental/language_plural_rules.html
 # English in this case only has 2 plural rules, which are "one" and "other",
@@ -801,114 +1264,162 @@ onboarding-connect_serial-error-modal-no_serial_log-desc = Zorg dat de tracker a
 # if $amount is 0 then we say "No trackers connected"
 onboarding-connect_tracker-connected_trackers =
     { $amount ->
-        [0] Geen trackers verbonden
-        [one] 1 tracker verbonden
-       *[other] { $amount } trackers verbonden
+    [0] Geen trackers verbonden
+    [one] 1 tracker verbonden
+    *[other] { $amount } trackers verbonden
     }
+onboarding-connect_tracker-setting_up = Instellen ({ $amount })
 onboarding-connect_tracker-next = Ik heb al mijn trackers verbonden
 
 ## Tracker assignment setup
-
 onboarding-assign_trackers-title = Trackers toewijzen
 onboarding-assign_trackers-description = Laten we de bevesteging van je trackers bepalen. Klik op de lichaamslocatie waar je een tracker wilt toewijzen.
+onboarding-assign_trackers-reset_assignments = Alle toewijzingen resetten
+
 # Look at translation of onboarding-connect_tracker-connected_trackers on how to use plurals
 # $assigned (Number) - Trackers that have been assigned a body part
 # $trackers (Number) - Trackers connected to the server
 onboarding-assign_trackers-assigned =
     { $trackers ->
-        [one] { $assigned } van 1 tracker toegewezen
-       *[other] { $assigned } van { $trackers } trackers toegewezen
+    [one] { $assigned } van 1 tracker toegewezen
+    *[other] { $assigned } van { $trackers } trackers toegewezen
     }
+onboarding-assign_trackers-all_assigned-title = Alle trackers toegewezen!
+onboarding-assign_trackers-all_assigned-description = Je bent klaar om naar de volgende stap te gaan
+onboarding-assign_trackers-no_trackers-title = Geen trackers verbonden
+onboarding-assign_trackers-no_trackers-description = Verbind een tracker om deze aan een lichaamsdeel toe te wijzen
+onboarding-assign_trackers-no_trackers-connect = Trackers verbinden
+onboarding-assign_trackers-show_all = Alle lichaamsdelen tonen
+onboarding-assign_trackers-show_all-short = Alle delen tonen
+onboarding-assign_trackers-tap_modal-title = Tik om toe te wijzen
+onboarding-assign_trackers-tap_modal-description = Tik twee keer op de tracker die je wilt toewijzen, of druk één keer op de knop ervan. Je kunt ook een tracker uit de lijst slepen.
+onboarding-assign_trackers-tap_modal-cancel = Annuleren
+onboarding-assign_trackers-mobile-idle_title =
+    { $remaining ->
+    [one] Nog 1 tracker toe te wijzen
+    *[other] Nog { $remaining } trackers toe te wijzen
+    }
+onboarding-assign_trackers-mobile-idle_hint = Tik op een plek op het lichaam, of open de lijst hieronder
+onboarding-assign_trackers-mobile-idle_hint-open = Kies een tracker en tik daarna op de bijbehorende plek op het lichaam
+onboarding-assign_trackers-mobile-choose_tracker = Kies een tracker voor { $part }
+onboarding-assign_trackers-mobile-choose_tracker-hint = Of tik er twee keer op op je lichaam
+onboarding-assign_trackers-mobile-choose_tracker-current = Momenteel { $tracker }
+onboarding-assign_trackers-mobile-choose_spot = Kies een plek voor { $tracker }
+onboarding-assign_trackers-mobile-choose_spot-hint = Tik op een plek op het lichaam hierboven
+onboarding-assign_trackers-mobile-unassign = Toewijzing van { $part } opheffen
+onboarding-assign_trackers-tab-body = Lichaam
+onboarding-assign_trackers-tab-fingers = Vingers
+onboarding-assign_trackers-tab-toes = Tenen
+onboarding-assign_trackers-side-right = Rechts
+onboarding-assign_trackers-side-left = Links
+
+# Accessible name for the left/right pill radiogroup in the assignment panel header
+onboarding-assign_trackers-side = Lichaamszijde
+
+# Accessible name for the mirror-view pill toggle in the assignment panel header
+onboarding-assign_trackers-mirror = Weergave spiegelen
+onboarding-assign_trackers-finger-thumb = Duim
+onboarding-assign_trackers-finger-index = Wijsvinger
+onboarding-assign_trackers-finger-middle = Middelvinger
+onboarding-assign_trackers-finger-ring = Ringvinger
+onboarding-assign_trackers-finger-little = Pink
+onboarding-assign_trackers-toes-middle = Middelste tenen
+onboarding-assign_trackers-toe-big = Grote teen
+onboarding-assign_trackers-toe-index = Tweede teen
+onboarding-assign_trackers-toe-middle = Middelste teen
+onboarding-assign_trackers-toe-ring = Vierde teen
+onboarding-assign_trackers-toe-little = Kleine teen
+onboarding-assign_trackers-joint-distal = Distaal
+onboarding-assign_trackers-joint-intermediate = Mediaal
+onboarding-assign_trackers-joint-proximal = Proximaal
+onboarding-assign_trackers-joint-metacarpal = Metacarpaal
 
 ## Tracker assignment warnings
-
 # Note for devs, number is used for representing boolean states per bit.
 # $unassigned (Number) - Bits are based on BodyAssignment.ASSIGNMENT_RULES order
-onboarding-assign_trackers-warning-LEFT_FOOT =
-    { $unassigned ->
-        [0] De linkervoet is toegewezen, maar de linkerenkel, linkerdij en de borst, heup of taille moeten ook worden toegewezen!
-        [1] De linkervoet is toegewezen, maar het linkerdij en de borst, heup of taille moeten ook worden toegewezen!
-        [2] De linkervoet is toegewezen, maar de linkerenkel en de borst, heup of taille moeten ook worden toegewezen!
-        [3] De linkervoet is toegewezen, maar de borst, heup of taille moeten ook worden toegewezen!
-        [4] De linkervoet is toegewezen, maar de linkerenkel en linkerdij moeten ook worden toegewezen!
-        [5] De linkervoet is toegewezen, maar het linkerdij moet ook worden toegewezen!
-        [6] De linkervoet is toegewezen, maar de linkerenkel moet ook worden toegewezen!
-       *[other] De linkervoet is toegewezen, maar het onbekend lichaamsdeel moet ook worden toegewezen!
-    }
-# $unassigned (Number) - Bits are based on BodyAssignment.ASSIGNMENT_RULES order
-onboarding-assign_trackers-warning-RIGHT_FOOT =
-    { $unassigned ->
-        [0] De rechtervoet is toegewezen, maar de rechterenkel, rechterdij en de borst, heup of taille moeten ook worden toegewezen!
-        [1] De rechtervoet is toegewezen, maar het rechterdij en de borst, heup of taille moeten ook worden toegewezen!
-        [2] De rechtervoet is toegewezen, maar de rechterenkel en de borst, heup of taille moeten ook worden toegewezen!
-        [3] De rechtervoet is toegewezen, maar de borst, heup of taille moeten ook worden toegewezen!
-        [4] De rechtervoet is toegewezen, maar de rechterenkel en rechterdij moeten ook worden toegewezen!
-        [5] De rechtervoet is toegewezen, maar het rechterdij moet ook worden toegewezen!
-        [6] De rechtervoet is toegewezen, maar de rechterenkel moet ook worden toegewezen!
-       *[other] De rechtervoet is toegewezen, maar het onbekend lichaamsdeel moet ook worden toegewezen!
-    }
-# $unassigned (Number) - Bits are based on BodyAssignment.ASSIGNMENT_RULES order
-onboarding-assign_trackers-warning-LEFT_LOWER_LEG =
-    { $unassigned ->
-        [0] De linkerenkel is toegewezen, maar de linkerdij en de borst, heup of taille moeten ook worden toegewezen!
-        [1] De linkerenkel is toegewezen, maar de borst, heup of taille moeten ook worden toegewezen!
-        [2] De linkerenkel is toegewezen, maar de linkerdij moet ook worden toegewezen!
-       *[other] De linkerenkel is toegewezen, maar het onbekend lichaamsdeel moet ook worden toegewezen!
-    }
-# $unassigned (Number) - Bits are based on BodyAssignment.ASSIGNMENT_RULES order
-onboarding-assign_trackers-warning-RIGHT_LOWER_LEG =
-    { $unassigned ->
-        [0] De rechterenkel is toegewezen, maar de rechterdij en de borst, heup of taille moeten ook worden toegewezen!
-        [1] De rechterenkel is toegewezen, maar de borst, heup of taille moeten ook worden toegewezen!
-        [2] De rechterenkel is toegewezen, maar de rechterdij moet ook worden toegewezen!
-       *[other] De rechterenkel is toegewezen, maar het onbekend lichaamsdeel moet ook worden toegewezen!
-    }
-# $unassigned (Number) - Bits are based on BodyAssignment.ASSIGNMENT_RULES order
-onboarding-assign_trackers-warning-LEFT_UPPER_LEG =
-    { $unassigned ->
-        [0] De linkerdij is toegewezen, maar de borst, heup of taille moeten ook worden toegewezen!
-       *[other] De linkerdij is toegewezen, maar het onbekend lichaamsdeel moet ook worden toegewezen!
-    }
-# $unassigned (Number) - Bits are based on BodyAssignment.ASSIGNMENT_RULES order
-onboarding-assign_trackers-warning-RIGHT_UPPER_LEG =
-    { $unassigned ->
-        [0] De rechterdij is toegewezen, maar de borst, heup of taille moeten ook worden toegewezen!
-       *[other] De rechterdij is toegewezen, maar het onbekend lichaamsdeel moet ook worden toegewezen!
-    }
-# $unassigned (Number) - Bits are based on BodyAssignment.ASSIGNMENT_RULES order
-onboarding-assign_trackers-warning-HIP =
-    { $unassigned ->
-        [0] De heup is toegewezen, maar de borst moet ook worden toegewezen!
-       *[other] De heup is toegewezen, maar het onbekend lichaamsdeel moet ook worden toegewezen!
-    }
-# $unassigned (Number) - Bits are based on BodyAssignment.ASSIGNMENT_RULES order
-onboarding-assign_trackers-warning-WAIST =
-    { $unassigned ->
-        [0] De taille is toegewezen, maar de borst moet ook worden toegewezen!
-       *[other] De taille is toegewezen, maar het onbekend lichaamsdeel moet ook worden toegewezen!
+# $part (String) - the body part a tracker is assigned to
+# $missing (String) - the body parts it still needs, already formatted as a list
+onboarding-assign_trackers-warning = { $part } is toegewezen, maar { $missing } moet ook worden toegewezen!
+
+# $parts (String) - the body parts still missing a tracker, formatted as a list
+# $count (Number) - how many of them there are
+onboarding-assign_trackers-warning-required =
+    { $count ->
+    [one] { $parts } heeft nog een tracker nodig
+    *[other] { $parts } hebben nog trackers nodig
     }
 
 ## Tracker mounting method choose
-
 onboarding-choose_mounting = Welke montagekalibratiemethode moet worden gebruikt?
+
 # Multiline text
 onboarding-choose_mounting-description = De oriëntatie van de montage corrigeert de plaatsing van trackers op je lichaam.
-onboarding-choose_mounting-auto_mounting = Automatische bevestiging
+
+## Mounting method
+mounting_method_modal-title = Hoe wil je je trackers kalibreren?
+mounting_method_modal-description = De bevestigingsoriëntatie corrigeert voor hoe de trackers op je lichaam zijn geplaatst. Je kunt dit later wijzigen in de instellingen.
+
 # Italicized text
-onboarding-choose_mounting-auto_mounting-label-v2 = Aanbevolen
-onboarding-choose_mounting-auto_mounting-description = Dit detecteert automatisch de montagerichtingen voor al uw trackers door middel van 2 poses
-onboarding-choose_mounting-manual_mounting = Handmatige bevestiging
-onboarding-choose_mounting-manual_mounting-description = Hiermee kunt u de montagerichting handmatig kiezen voor elke tracker
+mounting_method-recommended = Aanbevolen
+mounting_method-select = Selecteren
+mounting_method-step = Stapkalibratie
+mounting_method-step-description = Zet een stap naar voren om je trackers te kalibreren.
+mounting_method-step-needs_positional_head = Vereist een headset of een tracker met positietracking.
+mounting_method-pose = Posekalibratie
+mounting_method-pose-description = Houd een skihouding aan om je trackers te kalibreren.
+mounting_method-manual = Handmatige bevestiging
+mounting_method-manual-description = Kies handmatig de bevestigingsoriëntatie voor elke tracker.
+
+## Tracker step mounting setup
+onboarding-step_mounting-title = Bevestigingskalibratie via stap
+onboarding-step_mounting-description = Om je trackers te laten werken, moeten we een bevestigingsoriëntatie toewijzen zodat ze overeenkomen met hoe de trackers fysiek op je lichaam zitten.
+onboarding-step_mounting-step-title = Bevestigingskalibratie via stap
+onboarding-step_mounting-step-0 = 1. Druk op de knop "Bevestigingskalibratie".
+onboarding-step_mounting-step-1 = 2. Zet één stap naar voren, stop dan en blijf stil staan totdat de kalibratie is voltooid.
+
+## Step mounting calibration
+step_mounting-title = Bevestigingskalibratie via stap
+
+# $status (String) - StepMountingStatus enum member name
+step_mounting-instructions-WAITING_FOR_MOVEMENT = Zet een stap naar voren en blijf daarna stil staan.
+step_mounting-instructions-RECORDING = Blijf stil staan zodra je bent gestopt, we zijn nog aan het opnemen.
+step_mounting-instructions-NEED_MORE_MOVEMENT = Lage betrouwbaarheid — zet nog een stap of stap terug naar je beginpunt en blijf daarna stil staan.
+step_mounting-instructions-PROCESSING = Even geduld, je bevestigingsafwijking wordt berekend...
+step_mounting-status-WAITING_FOR_MOVEMENT = Wachten op beweging...
+step_mounting-status-RECORDING = Je stap wordt opgenomen...
+step_mounting-status-NEED_MORE_MOVEMENT = Zet nog een stap of stap terug...
+step_mounting-status-PROCESSING = Verwerken...
+step_mounting-status-DONE = Klaar!
+step_mounting-status-ERROR_NO_DATA = Kan geen beweging detecteren. Probeer het opnieuw.
+step_mounting-status-ERROR_THRESHOLD_EXCEEDED = Trackerversnelling was ongeldig. Probeer het opnieuw.
+step_mounting-status-ERROR_TIMEOUT = Time-out bij wachten op beweging. Probeer het opnieuw.
+step_mounting-cancel = Annuleren
+step_mounting-close = Sluiten
+step_mounting-next = Volgende stap
+step_mounting-retry = Opnieuw proberen
+settings-general-step_mounting_algorithm = Algoritme voor stapkalibratie
+settings-general-step_mounting_algorithm-description = Kies hoe stapkalibratie de richting van de tracker schat op basis van je stap.
+settings-general-step_mounting_algorithm-enhanced = Verbeterd (Snelheid + Adaptief)
+settings-general-step_mounting_algorithm-enhanced-description = Gebruikt een pre-roll-buffer van 600 ms en uitlijning in het snelheidsdomein, en vraagt om nog een stap of terug te stappen bij lage betrouwbaarheid.
+settings-general-step_mounting_algorithm-classic = Klassiek
+settings-general-step_mounting_algorithm-classic-description = Komt overeen met upstream SlimeVR: dubbel-integreert versnelling over een venster van minimaal 3 s en vergelijkt de eindpuntverplaatsing.
+settings-general-fk_settings-constraint_mode = Profiel voor gewrichtsbeperkingen
+settings-general-fk_settings-constraint_mode-description = Kies tussen ontkoppelde anatomische limieten en upstream SlimeVR-beperkingskegels voor A/B-vergelijking.
+settings-general-fk_settings-constraint_mode-anatomical = Verbeterd (Anatomisch)
+settings-general-fk_settings-constraint_mode-anatomical-description = Ontkoppelt enkel-yaw (±25°) van inversie/eversie, koppelt kniedraaiing aan flexie, scheidt zijwaartse elleboogbuiging van onderarmrotatie en beperkt voeten opnieuw na IK.
+settings-general-fk_settings-constraint_mode-classic = Klassiek
+settings-general-fk_settings-constraint_mode-classic-description = Komt overeen met upstream SlimeVR-beperkingskegels (55° enkelkegel, 65° kniekegel, geen herbeperking van de enkel na IK).
 
 ## Tracker manual mounting setup
-
 onboarding-manual_mounting = Handmatige montage
 onboarding-manual_mounting-description = Klik op elke tracker en selecteer op welke manier ze zijn bevestigd
-onboarding-manual_mounting-auto_mounting = Automatische montage
 onboarding-manual_mounting-next = Volgende stap
+onboarding-manual_mounting-automatic-title = Automatisch bevestigd
+onboarding-manual_mounting-automatic-description = Deze zijn ingesteld via een bevestigingskalibratie. Kies er een om de richting handmatig in te stellen.
+onboarding-manual_mounting-assign_link-title = Ontbreekt er een tracker?
+onboarding-manual_mounting-assign_link-description = Alleen trackers die aan een lichaamsdeel zijn toegewezen worden hier weergegeven
 
 ## Tracker automatic mounting setup
-
 onboarding-automatic_mounting-title = Montage-kalibratie
 onboarding-automatic_mounting-description = Om je trackers te laten werken, moet de rotatie worden ingesteld hoe deze zijn bevestigd op je lichaam.
 onboarding-automatic_mounting-manual_mounting = Montage handmatig instellen
@@ -918,7 +1429,15 @@ onboarding-automatic_mounting-done-title = Montagerichtingen gekalibreerd.
 onboarding-automatic_mounting-done-description = Je montage-kalibratie is compleet!
 onboarding-automatic_mounting-done-restart = Terug naar start
 onboarding-automatic_mounting-mounting_reset-title = Montage-reset
-onboarding-automatic_mounting-mounting_reset-step-0 = 1. Ga staan in een "skie"-houding met gebogen benen, je bovenlichaam naar voren gekanteld en armen gebogen.
+onboarding-automatic_mounting-mounting_reset-step-0 = 1. Hurk in een "ski"-houding met gebogen benen en je bovenlichaam naar voren gekanteld{ $feet ->
+    [tiptoe] , terwijl je op je tenen blijft staan
+    *[flat] { "" }
+    }. { $arms ->
+    [forward] Strek je armen recht voor je uit.
+    [tpose_up] Strek je armen zijwaarts uit op 90 graden.
+    [tpose_down] Laat je armen langs je zij hangen.
+    *[back] Houd je armen gebogen.
+    }
 onboarding-automatic_mounting-mounting_reset-step-1 = 2. Druk op de knop "Reset montage" en wacht 3 seconden voordat de montagerichtingen van de trackers opnieuw worden ingesteld.
 onboarding-automatic_mounting-mounting_reset-feet-step-0 = 1. Sta op je tenen met beide voeten naar voren gericht. Je kunt het ook zittend op een stoel doen.
 onboarding-automatic_mounting-mounting_reset-feet-step-1 = 2. Druk op de knop "Voetkalibratie" en wacht 3 seconden voordat de montageoriëntaties van de trackers gereset worden.
@@ -926,13 +1445,13 @@ onboarding-automatic_mounting-preparation-title = Voorbereiding
 onboarding-automatic_mounting-preparation-v2-step-0 = 1. Druk op de knop "Volledige reset".
 onboarding-automatic_mounting-preparation-v2-step-1 = 2. Ga rechtop staan met je armen langs je zij. Zorg dat je recht vooruit kijkt.
 onboarding-automatic_mounting-preparation-v2-step-2 = 3. Houd deze houding aan totdat de timer van 3 seconden is afgelopen.
-onboarding-automatic_mounting-put_trackers_on-title = Doe je trackers aan
-onboarding-automatic_mounting-put_trackers_on-description = Om montagerichtingen te kalibreren gaan we gebruik maken van de trackers die je net hebt toegewezen. Doe al je trackers aan, je kunt zien welke trackers welke zijn in de figuur rechts.
-onboarding-automatic_mounting-put_trackers_on-next = Ik heb al mijn trackers aan
+onboarding-automatic_mounting-preparation-v2-done = Het lijkt erop dat je onlangs al een volledige reset hebt uitgevoerd!
+onboarding-automatic_mounting-preparation-example-front = Sta rechtop, benen parallel, armen langs je zij, kijk recht vooruit.
+onboarding-automatic_mounting-preparation-example-side = Blijf van opzij gezien recht staan en leun niet.
+onboarding-automatic_mounting-preparation-example-wrong = Spreid je benen of armen niet.
 onboarding-automatic_mounting-return-home = Klaar
 
-## Tracker manual proportions setupa
-
+## Tracker manual proportions setup
 onboarding-manual_proportions-back-scaled = Ga terug naar geschaalde proporties
 onboarding-manual_proportions-fine_tuning_button = Automatisch afstemmen van verhoudingen
 onboarding-manual_proportions-fine_tuning_button-disabled-tooltip = Sluit een VR-headset aan om automatische fijnafstelling te gebruiken
@@ -945,17 +1464,21 @@ onboarding-manual_proportions-all_proportions = Alle verhoudingen
 onboarding-manual_proportions-estimated_height = Geschatte gebruikerslengte
 
 ## Tracker automatic proportions setup
-
 onboarding-automatic_proportions-back = Ga terug naar de reset tutorial
 onboarding-automatic_proportions-title = Meet je lichaam
-onboarding-automatic_proportions-description = Om SlimeVR-trackers te laten werken, moeten we de lengte van je botten weten. Deze korte kalibratie meet het voor je.
+onboarding-automatic_proportions-description = Om je trackers te laten werken, moeten we de lengte van je botten weten. Deze korte kalibratie meet het voor je.
 onboarding-automatic_proportions-prev_step = Vorige stap
 onboarding-automatic_proportions-put_trackers_on-title = Doe je trackers aan
 onboarding-automatic_proportions-put_trackers_on-description = Om je verhoudingen te kalibreren, gaan we gebruik maken van de trackers die je net hebt toegewezen. Doe al je trackers aan, je kunt zien welke trackers welke zijn in de figuur rechts.
 onboarding-automatic_proportions-put_trackers_on-next = Ik heb al mijn trackers aan
 onboarding-automatic_proportions-requirements-title = Vereisten
+
 # Each line of text is a different list item
-onboarding-automatic_proportions-requirements-descriptionv2 = Je hebt voldaan aan de minimale vereisten om je voeten te tracken (over het algemeen 5 trackers). Je hebt je trackers en headset aan en draagt ze. Je trackers en headset zijn verbonden met de SlimeVR server en werken naar behoren (zonder haperingen, loskoppelingen etc.). Je headset stuurt positiedata naar de SlimeVR server (dit vereist doorgaans dat SteamVR draait en verbonden is met SlimeVR via de SlimeVR SteamVR-driver). De tracking werkt en registreert je bewegingen nauwkeurig (je hebt bijvoorbeeld een volledige reset uitgevoerd en de trackers bewegen in de juiste richting bij schoppen, bukken, zitten etc.).
+onboarding-automatic_proportions-requirements-descriptionv2 = Je hebt ten minste genoeg trackers om je voeten te tracken (over het algemeen 5 trackers).
+    Je hebt je trackers en headset aan en draagt ze.
+    Je trackers en headset zijn verbonden met de { -app-name }-server en werken naar behoren (bijv. geen haperingen, loskoppelingen enz.).
+    Je headset stuurt positiedata naar de { -app-name }-server (dit betekent doorgaans dat SteamVR draait en verbonden is met { -app-name } via de SteamVR-driver van SlimeVR).
+    De tracking werkt en geeft je bewegingen nauwkeurig weer (je hebt bijvoorbeeld een volledige reset uitgevoerd en ze bewegen in de juiste richting bij schoppen, bukken, zitten enz.).
 onboarding-automatic_proportions-requirements-next = Ik heb de vereisten gelezen
 onboarding-automatic_proportions-start_recording-title = Zorg dat je klaar bent om te bewegen
 onboarding-automatic_proportions-start_recording-description = We gaan nu enkele specifieke houdingen en bewegingen opnemen. Deze worden in het volgende scherm geprompt. Zorg dat je klaar bent om te beginnen als de knop wordt ingedrukt!
@@ -963,20 +1486,21 @@ onboarding-automatic_proportions-start_recording-next = Start opname
 onboarding-automatic_proportions-recording-title = REC
 onboarding-automatic_proportions-recording-description-p0 = Opname bezig...
 onboarding-automatic_proportions-recording-description-p1 = Voer de onderstaande bewegingen uit:
+
 # Each line of text is a different list item
-onboarding-automatic_proportions-recording-steps =
-    Sta rechtop, rol je hoofd in een cirkel.
+onboarding-automatic_proportions-recording-steps = Sta rechtop, rol je hoofd in een cirkel.
     Buig je rug naar voren en hurk. Kijk tijdens het hurken naar links en dan naar rechts.
     Draai je bovenlichaam naar links (tegen de klok in) en reik dan naar beneden naar de grond.
     Draai je bovenlichaam naar rechts (met de klok mee) en reik dan naar beneden naar de grond.
     Rol je heupen in een cirkelvormige beweging alsof je een hoelahoep gebruikt.
     Als er nog tijd over is voor de opname, kunt u deze stappen herhalen totdat deze is voltooid.
 onboarding-automatic_proportions-recording-processing = Resultaat verwerken
+
 # $time (Number) - Seconds left for the automatic calibration recording to finish (max 20)
 onboarding-automatic_proportions-recording-timer =
     { $time ->
-        [one] 1 seconde resterend
-       *[other] { $time } seconden resterend
+    [one] 1 seconde resterend
+    *[other] { $time } seconden resterend
     }
 onboarding-automatic_proportions-verify_results-title = Resultaten controleren
 onboarding-automatic_proportions-verify_results-description = Controleer de resultaten hieronder, zien ze er correct uit?
@@ -986,21 +1510,20 @@ onboarding-automatic_proportions-verify_results-redo = Opname opnieuw doen
 onboarding-automatic_proportions-verify_results-confirm = Ze zijn correct
 onboarding-automatic_proportions-done-title = Lichaam gemeten en opgeslagen.
 onboarding-automatic_proportions-done-description = Je kalibratie voor lichaamsverhoudingen is voltooid!
-onboarding-automatic_proportions-error_modal-v2 =
-    <b>Waarschuwing:</b> Er is een fout opgetreden bij het schatten van de verhoudingen!
+onboarding-automatic_proportions-error_modal-v2 = <b>Waarschuwing:</b> Er is een fout opgetreden bij het schatten van de verhoudingen!
     Dit is waarschijnlijk een probleem met de montagekalibratie. Zorg ervoor dat je tracking goed werkt voordat je het opnieuw probeert.
-     <docs>Bekijk de documentatie</docs> of word lid van onze <discord>Discord</discord> voor hulp ^_^
+    <docs>Bekijk de documentatie</docs> of word lid van onze <discord>Discord</discord> voor hulp ^_^
 onboarding-automatic_proportions-error_modal-confirm = Begrepen!
-onboarding-automatic_proportions-smol_warning =
-    Jouw ingestelde lengte van { $height } is lager dan de toegestane minimumlengte van { $minHeight }.
+onboarding-automatic_proportions-smol_warning = Jouw ingestelde lengte van { $height } is lager dan de toegestane minimumlengte van { $minHeight }.
     <b>Voer de metingen opnieuw uit en controleer of ze correct zijn.</b>
 onboarding-automatic_proportions-smol_warning-cancel = Ga terug
 
 ## User height calibration
-
 onboarding-user_height-title = Wat is jouw lengte?
 onboarding-user_height-need_head_tracker = Voor de kalibratie zijn een headset en controllers met positionele tracking vereist.
 onboarding-user_height-calculate = Bereken mijn lengte automatisch
+onboarding-user_height-error_bounds = Invoer te hoog of te laag
+onboarding-user_height-error_format = Verkeerd invoerformaat
 onboarding-user_height-next_step = Doorgaan en opslaan
 onboarding-user_height-manual-proportions = Handmatige lichaamsverhoudingen
 onboarding-user_height-calibration-title = Vooruitgang van de kalibratie
@@ -1018,64 +1541,54 @@ onboarding-user_height-calibration-ERROR_TOO_HIGH = De gedetecteerde gebruikersh
 onboarding-user_height-calibration-ERROR_TOO_SMALL = De gedetecteerde gebruikerslengte is te klein. Zorg dat je voor het einde van de kalibratie rechtop staat en naar voren kijkt.
 onboarding-user_height-calibration-error = Kalibratie mislukt
 onboarding-user_height-manual-tip = Tijdens het aanpassen van je lengte kan je verschillende poses proberen en kijken hoe het skelet met jouw lichaam overeenkomt.
-onboarding-user_height-reset-warning =
-    <b>Waarschuwing:</b> Dit zet je verhoudingen terug op basis van jouw lengte.
+onboarding-user_height-reset-warning = <b>Waarschuwing:</b> Dit zet je verhoudingen terug op basis van jouw lengte.
     Weet je zeker dat je dit wilt doen?
 
-## Stay Aligned setup
-
-onboarding-stay_aligned-title = Blijf in lijn
-onboarding-stay_aligned-description = Stel Blijf in lijn in om je trackers in lijn te houden.
-onboarding-stay_aligned-put_trackers_on-title = Doe je trackers aan
-onboarding-stay_aligned-put_trackers_on-description = Om je ontspannen houdingen op te slaan, gebruiken we de trackers die je zojuist hebt toegewezen. Doe al je trackers om; je kunt zien welke welke zijn op de afbeelding rechts.
-onboarding-stay_aligned-put_trackers_on-trackers_warning = Je hebt momenteel minder dan 5 trackers aangesloten en toegewezen! Dit is het minimale aantal trackers dat nodig is om Blijf in lijn goed te laten werken.
-onboarding-stay_aligned-put_trackers_on-next = Ik heb al mijn trackers aan
-onboarding-stay_aligned-verify_mounting-title = Controleer je montage
-onboarding-stay_aligned-preparation-title = Voorbereiding
-onboarding-stay_aligned-preparation-tip = Zorg dat je rechtop staat. Blijf recht vooruit kijken en houd je armen langs je zij.
-onboarding-stay_aligned-relaxed_poses-standing-title = Ontspannen Staande Houding
-onboarding-stay_aligned-relaxed_poses-standing-step-0 = 1. Ga in een comfortabele houding staan. Ontspan!
-onboarding-stay_aligned-relaxed_poses-standing-step-1-v2 = 2. Druk op de knop "Houding opslaan".
-onboarding-stay_aligned-relaxed_poses-sitting-title = Ontspannen Zittende Houding op Stoel
-onboarding-stay_aligned-relaxed_poses-sitting-step-0 = 1. Ga comfortabel zitten. Ontspan!
-onboarding-stay_aligned-relaxed_poses-sitting-step-1-v2 = 2. Druk op de knop "Houding opslaan".
-onboarding-stay_aligned-relaxed_poses-flat-title = Ontspannen Zittende Houding op de Vloer
-onboarding-stay_aligned-relaxed_poses-flat-step-0 = 1. Ga op de vloer zitten met je benen voor je uit. Ontspan!
-onboarding-stay_aligned-relaxed_poses-flat-step-1-v2 = 2. Druk op de knop "Houding opslaan".
-onboarding-stay_aligned-relaxed_poses-skip_step = Overslaan
-onboarding-stay_aligned-done-title = Blijf in lijn ingeschakeld!
-onboarding-stay_aligned-done-description = Je Blijf in lijn-instelling is voltooid!
-onboarding-stay_aligned-done-description-2 = De setup is voltooid! Je kunt het proces opnieuw starten als je de houdingen opnieuw wilt kalibreren.
-onboarding-stay_aligned-previous_step = Vorige
-onboarding-stay_aligned-next_step = Volgende
-onboarding-stay_aligned-restart = Herstarten
-onboarding-stay_aligned-done = Klaar
-onboarding-stay_aligned-manual_mounting-done = Klaar
-
 ## Home
-
 home-settings = Startpagina-instellingen
 home-settings-close = Sluiten
+home-connection_group-wifi = Wi-Fi-trackers
+home-connection_group-driver = VR-apparaten
+home-connection_group-vmc = VMC-trackers
+home-connection_group-vrc = VRChat OSC-trackers
+home-new_trackers-count =
+    { $count ->
+    [one] { $count } nieuwe tracker
+    *[other] { $count } nieuwe trackers
+    }
+home-new_trackers-pill = { $count } nieuw
+home-new_trackers-add = Toevoegen
+home-new_trackers-add_all = Alles toevoegen
+home-new_trackers-adding = Verbinden…
+home-new_trackers-ignore = Negeren tot { -app-name } opnieuw start
+home-new_trackers-official_board = SlimeVR-tracker
+home-no_trackers-title = Geen trackers verbonden
+home-no_trackers-description = Verbind een tracker of schakel je bestaande trackers in om te beginnen
+home-no_trackers-connect = Trackers verbinden
+home-no_trackers-guide = Installatiehandleiding bekijken
+
+# Accessible names and tooltips for the icon-only buttons in a connection group's toolbox
+tracker-connection-metrics = Live telemetrie
+tracker-connection-dongle_settings = Dongle-instellingen
+tracker-connection-collapse = Groep samenvouwen
+tracker-connection-expand = Groep uitvouwen
 
 ## Trackers Still On notification
-
 trackers_still_on-modal-title = Trackers staan nog steeds aan
-trackers_still_on-modal-description =
-    Een of meer trackers staan nog aan.
+trackers_still_on-modal-description = Een of meer trackers staan nog aan.
     Wil je { -app-name } toch afsluiten?
 trackers_still_on-modal-confirm = { -app-name } afsluiten
 trackers_still_on-modal-cancel = Wacht even...
 
 ## Firmware tool globals
-
 firmware_tool-next_step = Volgende stap
 firmware_tool-previous_step = Vorige stap
 firmware_tool-ok = Ziet er goed uit
 firmware_tool-retry = Opnieuw
+firmware_tool-select_all = Alle trackers selecteren
 firmware_tool-loading = Laden...
 
 ## Firmware tool Steps
-
 firmware_tool = DIY firmware-tool
 firmware_tool-description = Hiermee kan je uw DIY-trackers configureren en flashen
 firmware_tool-not_available = Oeps, de firmwaretool is momenteel niet beschikbaar. Kom later terug!
@@ -1088,12 +1601,17 @@ firmware_tool-select_source-firmware = Firmware-bron
 firmware_tool-select_source-version = Firmware versie
 firmware_tool-select_source-official = SlimeVR
 firmware_tool-select_source-dev = Ontwikkelaar
+firmware_tool-select_source-latest = Nieuwste
+firmware_tool-select_source-prerelease = Pre-release
 firmware_tool-select_source-not_selected = Geen bron geselecteerd
 firmware_tool-select_source-no_boards = Geen beschikbare borden voor deze bron
 firmware_tool-select_source-no_versions = Geen beschikbare versies voor deze bron
 firmware_tool-board_defaults = Configureer je bord
 firmware_tool-board_defaults-description = Stel de pinnen of instellingen in ten opzichte van jouw hardware
 firmware_tool-board_defaults-add = Toevoegen
+
+# Accessible name for the trash icon that removes a component
+firmware_tool-board_defaults-remove = Verwijderen
 firmware_tool-board_defaults-reset = Reset naar standaard
 firmware_tool-board_defaults-error-required = Verplicht veld
 firmware_tool-board_defaults-error-format = Ongeldig formaat
@@ -1103,8 +1621,7 @@ firmware_tool-flash_method_step-description = Kies de flashingsmethode die je wi
 firmware_tool-flash_method_step-ota-v2 =
     .label = Wi-Fi
     .description = Gebruik de over-the-air methode. Jouw tracker zal via wifi de firmware bijwerken. Werkt alleen op trackers die al zijn ingesteld.
-firmware_tool-flash_method_step-ota-info =
-    We gebruiken jouw wifi-inloggegevens om de tracker te flashen en te bevestigen dat alles correct werkte.
+firmware_tool-flash_method_step-ota-info = We gebruiken jouw wifi-inloggegevens om de tracker te flashen en te bevestigen dat alles correct werkte.
     <b>We slaan je wifi-gegevens niet op!</b>
 firmware_tool-flash_method_step-serial-v2 =
     .label = USB
@@ -1115,8 +1632,7 @@ firmware_tool-flashbtn_step-board_SLIMEVR = Zet de tracker uit, verwijder de beh
 firmware_tool-flashbtn_step-board_SLIMEVR-r11-v2 = Zet de tracker aan terwijl je het tweede rechthoekige FLASH-contact vlak bij de rand aan de bovenkant van de printplaat kortsluit tot het metalen schild van de microcontroller. De LED van de tracker zou kort moeten knipperen.
 firmware_tool-flashbtn_step-board_SLIMEVR-r12-v2 = Zet de tracker aan terwijl je het ronde FLASH-contact aan de bovenkant van de printplaat kortsluit tot het metalen schild van de microcontroller. De LED van de tracker zou kort moeten knipperen.
 firmware_tool-flashbtn_step-board_SLIMEVR-r14-v2 = Zet de tracker aan terwijl je de FLASH-knop aan de bovenkant van de printplaat ingedrukt houdt. De LED van de tracker zou kort moeten knipperen.
-firmware_tool-flashbtn_step-board_OTHER =
-    Voordat je gaat flashen, moet de tracker waarschijnlijk in de bootloader-modus worden gezet.
+firmware_tool-flashbtn_step-board_OTHER = Voordat je gaat flashen, moet de tracker waarschijnlijk in de bootloader-modus worden gezet.
     Meestal betekent dit het indrukken van de bootknop op het board voordat het flashproces begint.
     Als het flashproces verloopt bij het begin van het flashen, betekent dit waarschijnlijk dat de tracker niet in de bootloader-modus stond.
     Raadpleeg de flashing-instructies van je board om te weten hoe je de bootloader-modus inschakelt.
@@ -1127,6 +1643,7 @@ firmware_tool-flash_method_serial-title = Flashen over USB
 firmware_tool-flash_method_serial-wifi = Wi-Fi-gegevens:
 firmware_tool-flash_method_serial-devices-label = Gedetecteerde serial apparaten:
 firmware_tool-flash_method_serial-devices-placeholder = Selecteer een serieel apparaat
+firmware_tool-flash_method_serial-unknown_device = { $name } (niet herkend)
 firmware_tool-flash_method_serial-no_devices = Er zijn geen compatibele seriële apparaten gedetecteerd, zorg ervoor dat de tracker is aangesloten.
 firmware_tool-build_step = Aan het bouwen
 firmware_tool-build_step-description = De firmware wordt gebouwd, even geduld a.u.b.
@@ -1137,7 +1654,6 @@ firmware_tool-flashing_step-flash_more = Flash meer trackers
 firmware_tool-flashing_step-exit = Sluit
 
 ## firmware tool build status
-
 firmware_tool-build-QUEUED = Wachten om te maken....
 firmware_tool-build-CREATING_BUILD_FOLDER = De buildmap maken
 firmware_tool-build-DOWNLOADING_SOURCE = Broncode wordt gedownload
@@ -1148,7 +1664,6 @@ firmware_tool-build-DONE = Build voltooid
 firmware_tool-build-ERROR = Kan de firmware niet bouwen
 
 ## Firmware update status
-
 firmware_update-status-DOWNLOADING = Firmware wordt gedownload
 firmware_update-status-NEED_MANUAL_REBOOT-v2 = Zet je tracker uit en daarna weer aan.
 firmware_update-status-AUTHENTICATING = Authenticatie met de mcu
@@ -1167,7 +1682,6 @@ firmware_update-status-ERROR_UNSUPPORTED_METHOD = De updatemethode wordt niet on
 firmware_update-status-ERROR_UNKNOWN = Onbekende fout
 
 ## Dedicated Firmware Update Page
-
 firmware_update-title = Firmware-update
 firmware_update-devices = Beschikbare apparaten
 firmware_update-devices-description = Selecteer de trackers die u wilt updaten naar de nieuwste versie van SlimeVR-firmware
@@ -1179,18 +1693,16 @@ firmware_update-update = Geselecteerde trackers bijwerken
 firmware_update-exit = Sluit
 
 ## Tray Menu
-
 tray_menu-show = Weergeven
 tray_menu-hide = Verbergen
 tray_menu-quit = Beëindigen
 
 ## First exit modal
-
 tray_or_exit_modal-title = Wat is de actie van de sluitknop?
+
 # Multiline text
-tray_or_exit_modal-description =
-    Hiermee kun je kiezen wat er gebeurt als je op de sluitknop klikt: het programma afsluiten of minimaliseren naar het systeemvak.
-    
+tray_or_exit_modal-description = Hiermee kun je kiezen wat er gebeurt als je op de sluitknop klikt: het programma afsluiten of minimaliseren naar het systeemvak.
+
     Deze instelling kun je later altijd nog wijzigen in de interface instellingen!
 tray_or_exit_modal-radio-exit = Afsluiten bij sluiten
 tray_or_exit_modal-radio-tray = Minimaliseren naar systeemvak
@@ -1199,10 +1711,6 @@ tray_or_exit_modal-cancel = Annuleren
 
 ## Unknown device modal
 
-unknown_device-modal-title = Er is een nieuwe tracker gevonden!
-unknown_device-modal-description = Er is een nieuwe tracker gevonden met MAC-adres <b>{ $deviceId }</b>. Wil je deze verbinden met SlimeVR?
-unknown_device-modal-confirm = Tuurlijk!
-unknown_device-modal-forget = Negeer het
 # VRChat config warnings
 vrc_config-page-title = VRChat-configuratie waarschuwingen
 vrc_config-page-desc = Deze pagina toont de status van je VRChat-instellingen en welke instellingen niet compatibel zijn met { -app-name }. Het wordt sterk aanbevolen om eventuele waarschuwingen hier te verhelpen voor de beste gebruikservaring met { -app-name }.
@@ -1220,19 +1728,12 @@ vrc_config-current_value = Huidige waarde
 vrc_config-mute = Waarschuwing dempen
 vrc_config-mute-btn = Dempen
 vrc_config-unmute-btn = Dempen opheffen
-vrc_config-legacy_mode = Use Legacy IK Solving
-vrc_config-disable_shoulder_tracking = Disable Shoulder Tracking
-vrc_config-shoulder_width_compensation = Shoulder Width Compensation
-vrc_config-spine_mode = FBT Spine Mode
-vrc_config-tracker_model = FBT Tracker Model
+vrc_config-legacy_mode = Oude IK-berekening gebruiken
+vrc_config-disable_shoulder_tracking = Schoudertracking uitschakelen
+vrc_config-tracker_model = FBT-trackermodel
 vrc_config-avatar_measurement_type = Avatar Measurement
-vrc_config-calibration_range = Calibration Range
-vrc_config-calibration_visuals = Display Calibration Visuals
-vrc_config-user_height = User Real Height
-vrc_config-spine_mode-UNKNOWN = Onbekend
-vrc_config-spine_mode-LOCK_BOTH = Lock Both
-vrc_config-spine_mode-LOCK_HEAD = Lock Head
-vrc_config-spine_mode-LOCK_HIP = Lock Hip
+vrc_config-calibration_visuals = Kalibratievisualisaties weergeven
+vrc_config-user_height = Werkelijke lengte van gebruiker
 vrc_config-tracker_model-UNKNOWN = Onbekend
 vrc_config-tracker_model-AXIS = Axis
 vrc_config-tracker_model-BOX = Box
@@ -1243,68 +1744,598 @@ vrc_config-avatar_measurement_type-HEIGHT = Height
 vrc_config-avatar_measurement_type-ARM_SPAN = Arm Span
 
 ## Error collection consent modal
-
 error_collection_modal-title = Kunnen we fouten verzamelen?
-error_collection_modal-description_v2 =
-    { settings-interface-behavior-error_tracking-description_v2 }
-    
-    U kunt deze instelling later wijzigen in de sectie Gedrag van de instellingenpagina.
+error_collection_modal-subtitle = Door fouten te delen kunnen we bugs sneller vinden en oplossen.
+error_collection_modal-change_later = Je kunt deze instelling later wijzigen in de sectie Gedrag van de instellingenpagina.
 error_collection_modal-confirm = Ik ben akkoord
 error_collection_modal-cancel = Ik wil het niet
 
-## Tracking checklist section
+## Crash screen
+crash_screen-title = Er is iets misgegaan
+crash_screen-description = De interface is gecrasht. Opnieuw laden lost dit meestal op. Vermeld het onderstaande fout-ID als je dit probleem meldt.
+crash_screen-event_id = Fout-ID: { $id }
+crash_screen-copy = Fout-ID kopiëren
+crash_screen-reload = Opnieuw laden
 
+## Tracking checklist section
 tracking_checklist = Tracking Checklist
 tracking_checklist-settings = Instellingen voor trackingchecklists
 tracking_checklist-settings-close = Sluiten
+
+# Accessible name and tooltip for the icon-only button that collapses/expands the checklist panel
+tracking_checklist-collapse = Checklist samenvouwen
+tracking_checklist-expand = Checklist uitvouwen
 tracking_checklist-status-incomplete = U bent niet voorbereid om { -app-name } te gebruiken!
 tracking_checklist-status-partial =
     { $count ->
-        [one] U heeft 1 waarschuwing!
-       *[other] U heeft { $count } waarschuwingen!
+    [one] U heeft 1 waarschuwing!
+    *[other] U heeft { $count } waarschuwingen!
     }
 tracking_checklist-status-complete = U bent klaar om { -app-name } te gebruiken!
+tracking_checklist-MOUNTING_METHOD = Kies een montagekalibratiemethode
+tracking_checklist-MOUNTING_METHOD-desc = Kies hoe je trackers worden gekalibreerd op de manier waarop ze op je lichaam zijn bevestigd.
+tracking_checklist-MOUNTING_METHOD-settings_desc = Wordt weergegeven wanneer je geen montagekalibratiemethode hebt gekozen.
 tracking_checklist-MOUNTING_CALIBRATION = Voer een montagekalibratie uit
+tracking_checklist-MOUNTING_CALIBRATION-settings_desc = Wordt weergegeven wanneer je trackers een montagekalibratie nodig hebben.
 tracking_checklist-FEET_MOUNTING_CALIBRATION = Voer een voetmontage-kalibratie uit
+tracking_checklist-FEET_MOUNTING_CALIBRATION-settings_desc = Wordt weergegeven wanneer je voettrackers een montagekalibratie nodig hebben.
 tracking_checklist-FULL_RESET = Voer een volledige reset uit
 tracking_checklist-FULL_RESET-desc = Sommige trackers hebben een reset nodig
+tracking_checklist-FULL_RESET-settings_desc = Wordt weergegeven wanneer sommige van je trackers een volledige reset nodig hebben.
 tracking_checklist-STEAMVR_DISCONNECTED = SteamVR draait niet
 tracking_checklist-STEAMVR_DISCONNECTED-desc = SteamVR draait niet. Gebruik je het voor VR?
+tracking_checklist-STEAMVR_DISCONNECTED-settings_desc = Wordt weergegeven wanneer SteamVR niet actief is of de SlimeVR-driver niet wordt geladen.
+tracking_checklist-STEAMVR_DISCONNECTED-driver_blocked-desc = De driver is door SteamVR geblokkeerd vanwege een eerdere crash van SteamVR.
+tracking_checklist-STEAMVR_DISCONNECTED-driver_disabled-desc = De driver is uitgeschakeld in de SteamVR-instellingen.
+tracking_checklist-STEAMVR_DISCONNECTED-driver_not_installed-desc = De driver is niet geïnstalleerd.
 tracking_checklist-STEAMVR_DISCONNECTED-open = Open SteamVR
+tracking_checklist-STEAMVR_DISCONNECTED-enable = Driver inschakelen
+tracking_checklist-STEAMVR_HANDS_ENABLED = Handtrackers ingeschakeld
+tracking_checklist-STEAMVR_HANDS_ENABLED-desc = Je hebt de virtuele handtrackers van SteamVR ingeschakeld. Hierdoor werkt knopinvoer niet in SteamVR en in games.
+tracking_checklist-STEAMVR_HANDS_ENABLED-settings_desc = Wordt weergegeven wanneer je handen naar SteamVR/Monado worden gerouteerd op een manier die de invoer van je echte controllers vervangt.
+tracking_checklist-STEAMVR_HANDS_ENABLED-go = Uitschakelen
+tracking_checklist-STANDABLE_INSTALLED = Standable is geïnstalleerd
+tracking_checklist-STANDABLE_INSTALLED-desc = Standable veroorzaakt vaak trackingproblemen bij gelijktijdig gebruik met { -app-name }. Standable moet volledig in Steam worden verwijderd om problemen te voorkomen.
+    Je moet SteamVR sluiten voordat je Standable in Steam verwijdert.
+tracking_checklist-STANDABLE_INSTALLED-settings_desc = Wordt weergegeven wanneer Standable is geïnstalleerd, omdat dit vaak trackingproblemen veroorzaakt met { -app-name }.
 tracking_checklist-TRACKERS_REST_CALIBRATION = Kalibreer je trackers
 tracking_checklist-TRACKERS_REST_CALIBRATION-desc = Je hebt geen tracker kalibratie uitgevoerd. Laat je Slimes (gemarkeerd met geel) rusten op een stabiele ondergrond voor een paar secondes.
+tracking_checklist-TRACKERS_REST_CALIBRATION-settings_desc = Wordt weergegeven wanneer je trackers nog op een stabiele ondergrond moeten rusten om te kalibreren.
 tracking_checklist-TRACKER_ERROR = Trackers met fouten
 tracking_checklist-TRACKER_ERROR-desc = Sommige van je trackers hebben een fout. Herstart de tracker die in het geel zijn gemarkeerd aub.
+tracking_checklist-TRACKER_ERROR-settings_desc = Wordt weergegeven wanneer een tracker een fout meldt en opnieuw moet worden opgestart.
 tracking_checklist-VRCHAT_SETTINGS = Configureer VRChat-instellingen
 tracking_checklist-VRCHAT_SETTINGS-desc = Je hebt enkele VRchat-instellingen verkeerd geconfigureerd! Dit kan jouw trackingervaring negatief beïnvloeden.
+tracking_checklist-VRCHAT_SETTINGS-settings_desc = Wordt weergegeven wanneer je VRChat-instellingen je tracking negatief kunnen beïnvloeden.
 tracking_checklist-VRCHAT_SETTINGS-open = Ga naar VRChat Waarschuwingen
 tracking_checklist-UNASSIGNED_HMD = VR-headset niet toegewezen aan Hoofd
 tracking_checklist-UNASSIGNED_HMD-desc = De VR-headset moet worden toegewezen als hoofdtracker.
+tracking_checklist-UNASSIGNED_HMD-settings_desc = Wordt weergegeven wanneer je VR-headset niet is toegewezen aan het hoofd.
 tracking_checklist-NETWORK_PROFILE_PUBLIC = Verander je netwerkprofiel
 tracking_checklist-NETWORK_PROFILE_PUBLIC-desc =
     { $count ->
-        [one]
-            Uw netwerk-profiel is op dit moment of publiek ingesteld ({ $adapters })
-            Dit wordt niet aanbevolen voor een goede werking van { -app-name }
-            <PublicFixLink>Hier lees je hoe je dit kan oplossen</PublicFixLink>
-       *[other]
-            Sommige van je netwerkadapters staan ingesteld op openbaar:
-            { $adapters }. 
-            Dit wordt niet aanbevolen voor een goede werking van { -app-name }.
-            <PublicFixLink>Hier lees je hoe je dit kan oplossen.</PublicFixLink>
+    [one]
+    Uw netwerk-profiel is op dit moment of publiek ingesteld ({ $adapters })
+    Dit wordt niet aanbevolen voor een goede werking van { -app-name }
+    <PublicFixLink>Hier lees je hoe je dit kan oplossen</PublicFixLink>
+    *[other]
+    Sommige van je netwerkadapters staan ingesteld op openbaar:
+    { $adapters }.
+    Dit wordt niet aanbevolen voor een goede werking van { -app-name }.
+    <PublicFixLink>Hier lees je hoe je dit kan oplossen.</PublicFixLink>
     }
 tracking_checklist-NETWORK_PROFILE_PUBLIC-open = Open Configuratiescherm
+tracking_checklist-NETWORK_PROFILE_PUBLIC-settings_desc = Wordt weergegeven wanneer een netwerkadapter is ingesteld op Openbaar, wat kan verhinderen dat trackers verbinding maken.
 tracking_checklist-STAY_ALIGNED_CONFIGURED = Configureer Blijf in lijn
 tracking_checklist-STAY_ALIGNED_CONFIGURED-desc = Noteer de blijf in lijn posities voor een verbeterde imu-drift
+tracking_checklist-STAY_ALIGNED_CONFIGURED-settings_desc = Wordt weergegeven wanneer Blijf in lijn niet is ingeschakeld.
 tracking_checklist-STAY_ALIGNED_CONFIGURED-open = Open Blijf in lijn wizard
+tracking_checklist-VRCHAT_OSC_TRACKING_DISABLED = VRChat OSC-trackinggegevens inschakelen
+tracking_checklist-VRCHAT_OSC_TRACKING_DISABLED-desc = VRChat is verbonden, maar stuurt je hoofd- en handtrackinggegevens niet terug. Schakel de optie voor OSC-trackinggegevens in via de instellingen van VRChat. <OscTrackingLink>Bekijk hoe je dit inschakelt.</OscTrackingLink>
+tracking_checklist-VRCHAT_OSC_TRACKING_DISABLED-settings_desc = Wordt weergegeven wanneer VRChat is verbonden, maar geen hoofd- en handtrackinggegevens terugstuurt.
+tracking_checklist-VRCHAT_OSC_TRACKING_DISABLED-open = Ga naar VRChat OSC-instellingen
 tracking_checklist-ignore = Negeren
-preview-mocap_mode_soon = Mocap-modus (binnenkort™)
+preview-recenter_mocap = Mocap-modus opnieuw centreren
 preview-disable_render = Schakel rendering uit
 preview-disabled_render = Rendering uitgeschakeld
+preview-render_mode = Renderingmodus wijzigen
+preview-reset_camera = Camera resetten
 toolbar-mounting_calibration = Montage-kalibratie
+toolbar-mounting_calibration-pick_method = Montagemethode kiezen
 toolbar-mounting_calibration-default = Lichaam
 toolbar-mounting_calibration-feet = Voeten
+toolbar-mounting_calibration-toes = Tenen
 toolbar-mounting_calibration-fingers = Vingers
 toolbar-drift_reset = Drift Reset
 toolbar-assigned_trackers = { $count } trackers toegewezen
 toolbar-unassigned_trackers = { $count } trackers niet toegewezen
+
+## Native app
+titlebar-restore = Venster herstellen
+navbar-checklist = Checklist
+navbar-more = Meer
+navbar-vr_mode = VR-modus
+sidebar-skeleton = 3D-skelet
+sidebar-skeleton-unavailable = Skeletvoorvertoning niet beschikbaar
+bvh-save_path = BVH-bestandspad
+home-connection_group-hid = HID-trackers
+home-connection_group-dongle = Dongle #{ $id }
+home-no_assigned_trackers-title = Geen toegewezen trackers
+home-no_assigned_trackers-description = Wijs je trackers toe om ze in deze lijst weer te geven.
+tracker-table-column-signal = Ping / Signaalsterkte
+tracker-connection-rssi_series = { $tracker } · RSSI
+tracker-connection-loss_series = { $tracker } · { tracker-infos-packet_loss }
+tracker-connection-metrics_empty = Geen recente radiotelemetrie
+tracker-stay_aligned-locked = Blijf in lijn vergrendeld
+tracking_checklist-FIRMWARE_UPDATE = Trackerfirmware bijwerken
+
+## Native settings
+settings-section-select = Instellingensectie
+settings-host-feature_unavailable = { $feature } is niet beschikbaar op deze host.
+settings-host-service_unavailable = Deze host biedt geen instellingenservice.
+settings-profiles-active = Actief profiel
+settings-profiles-active_badge = Actief
+settings-profiles-no_active = Geen actief profiel
+settings-interface-behavior-start_on_boot = Starten bij aanmelden
+settings-interface-behavior-performance = Prestaties
+settings-interface-behavior-fast_mode = Snelle modus
+settings-interface-behavior-fast_mode-description = Vernieuw de live interface vaker.
+settings-home-trackers = Trackers weergeven
+settings-home-trackers-assigned = Toegewezen trackers
+settings-home-trackers-all = Alle trackers
+settings-keybinds-delay_ms = Vertraging (milliseconden)
+settings-keybinds-edit = Bewerken
+settings-keybinds-empty = Er zijn geen sneltoetsacties geregistreerd.
+settings-keybinds-record = Sneltoets opnemen
+settings-keybinds-unbound = Niet toegewezen
+settings-tracking-filtering-description = Vind een balans tussen minder trillingen en trackingvertraging.
+settings-tracking-position_constraints = Positie en beperkingen
+settings-trackers-calibration_group = Magnetometer en kalibratie
+settings-trackers-calibration_mode = Kalibratiemodus
+settings-trackers-drift_compensation = Driftcompensatie
+settings-value-seconds = { $label } (seconden)
+settings-resets-delays = Resetvertragingen
+settings-resets-delays-description = Tijd om in positie te gaan voor elke reset.
+settings-resets-tap = Tikken om te resetten
+settings-resets-tap-description = Schakel resetgebaren in op ondersteunde trackers.
+settings-routing-cell-fixed = Vast
+settings-routing-cell-na = N.v.t.
+settings-routing-output-driver_short = Driver
+settings-routing-output-vrc_short = VRC
+settings-osc-vrchat-send_head = Hoofd verzenden
+settings-osc-vrchat-send_toes = Tenen verzenden
+settings-osc-vrchat-use_oscquery = Detecteren met OSCQuery
+settings-osc-vmc-avatar-pick = Kies avatar (.vrm of .glb)…
+settings-osc-vmc-avatar-clear = Avatar wissen
+settings-osc-vmc-avatar-none = Geen VRM-avatar geladen
+vrc_config-badge-matches = Komt overeen
+vrc_config-badge-muted = Gedempt
+vrc_config-badge-review = Controleren
+vrc_config-empty = Geen instellingen om te controleren.
+settings-serial-auto = Automatisch
+settings-serial-baud = { $baud } baud
+settings-serial-connect_tracker = Sluit een tracker aan via USB en selecteer de seriële poort.
+settings-serial-connection_failed = Seriële verbinding mislukt
+settings-serial-device_disconnected = De verbinding met de geselecteerde tracker is verbroken.
+settings-serial-device_info = Apparaatinformatie
+settings-serial-factory_reset-confirm = { $tracker } terugzetten naar fabrieksinstellingen?
+settings-serial-factory_reset-loss = De Wi-Fi-gegevens en kalibratie van de tracker worden gewist.
+settings-serial-unavailable = Deze host biedt geen seriële console.
+settings-serial-waiting_output = Wachten op seriële uitvoer.
+settings-logs-level-all = Alle niveaus
+settings-logs-level-trace = Trace
+settings-logs-matches_empty = Geen logitems komen overeen met het geselecteerde niveau.
+settings-logs-unavailable = Logstreaming is niet beschikbaar op deze host.
+settings-config-title = Configuratie
+settings-config-description = Bekijk de huidige configuratie of open de map met de configuratiebestanden.
+settings-config-inspect = Ruwe JSON bekijken
+settings-config-refresh = Ruwe JSON vernieuwen
+settings-config-hide = JSON verbergen
+
+## Desktop tray, close guard, and Wave 8 UI
+tray-show = { -app-name } weergeven
+tray-quit = { -app-name } afsluiten
+tray-tooltip = { -app-name } Server
+exit_warning-title = Er zijn nog trackers verbonden
+exit_warning-description =
+    { $count ->
+    [one] Er is momenteel 1 tracker verbonden. Als je { -app-name } sluit, stopt de tracking.
+    *[other] Er zijn momenteel { $count } trackers verbonden. Als je { -app-name } sluit, stopt de tracking.
+    }
+exit_warning-confirm = Toch afsluiten
+exit_warning-minimize = Minimaliseren naar systeemvak
+exit_warning-cancel = Annuleren
+settings-stay_aligned-unavailable = Niet beschikbaar
+settings-stay_aligned-use_pose = Houding gebruiken
+settings-stay_aligned-reset_pose = Houding resetten
+settings-stay_aligned-hide_poses = Opties voor rusthoudingen verbergen
+settings-stay_aligned-loading = Instellingen voor Blijf in lijn laden…
+settings-stay_aligned-settings_unavailable = Instellingen voor Blijf in lijn zijn niet beschikbaar.
+settings-stay_aligned-save_error = Kan instellingen voor Blijf in lijn niet opslaan.
+settings-stay_aligned-debug-report = Diagnostisch rapport
+settings-stay_aligned-debug-copied = Gekopieerd
+settings-stay_aligned-debug-copy_requested = Kopiëren aangevraagd
+settings-stay_aligned-debug-copy_failed = Kan niet kopiëren. Selecteer het rapport om het handmatig te kopiëren.
+settings-stay_aligned-debug-no_corrections = Geen trackercorrecties gerapporteerd.
+settings-stay_aligned-recorder-get_into_position = Neem je positie in
+settings-stay_aligned-recorder-cancelled = Opname van houding is geannuleerd.
+settings-stay_aligned-recorder-unavailable = Opname van houding is niet beschikbaar.
+settings-stay_aligned-recorder-already_running = Er is al een houdingsopname bezig.
+settings-stay_aligned-recorder-start_error = Kan houdingsopname niet starten.
+settings-stay_aligned-recorder-cancel_error = Kan houdingsopname niet annuleren.
+tracking_checklist-checking = Trackingconfiguratie controleren…
+tracking_checklist-status-checking = Controleren
+tracking_checklist-status-clear = Geen actie vereist
+tracking_checklist-status-required = Vereist
+tracking_checklist-status-blocked = Geblokkeerd door een eerdere stap
+tracking_checklist-status-warning = Aanbevolen
+tracking_checklist-muted_session = Gedempt voor deze sessie
+tracking_checklist-muted_permanent = Permanent gedempt
+tracking_checklist-mute_session = Dempen voor deze sessie
+tracking_checklist-mute_permanent = Permanent dempen
+tracking_checklist-muted_steps = Gedempte stappen ({ $count })
+tracking_checklist-muted_empty = Geen gedempte stappen.
+tracking_checklist-permanent_unavailable = Permanent dempen is niet beschikbaar. Sessiedemping blijft actief totdat de sessie eindigt.
+tracking_checklist-error-open_network = Kan netwerkinstellingen niet openen.
+tracking_checklist-error-run_action = Kan deze actie niet uitvoeren.
+tracking_checklist-error-save_mute = Kan het dempen van dit checklistitem niet opslaan.
+vr_mode-unavailable_count = Niet beschikbaar: { $count }
+vr_mode-status_summary = Overzicht trackerstatus
+onboarding-assign_trackers-update_error = Kan de trackertoewijzingen niet bijwerken.
+onboarding-assign_trackers-stale = De tracker of het actieve profiel is gewijzigd. Selecteer de tracker opnieuw.
+onboarding-assign_trackers-replace_title = De aan { $part } toegewezen tracker vervangen?
+onboarding-assign_trackers-replace_desc = De toewijzing van { $tracker } wordt opgeheven.
+onboarding-assign_trackers-replace_confirm = Tracker vervangen
+onboarding-assign_trackers-changed = De toegewezen tracker is gewijzigd. Selecteer het lichaamsdeel opnieuw.
+onboarding-assign_trackers-reset_desc = De toewijzing van alle toegewezen trackers wordt opgeheven.
+onboarding-save_error = Kan de configuratie niet opslaan. Probeer het opnieuw.
+onboarding-confirm_error = Kan de bevestiging van de setup niet openen.
+onboarding-wifi-unavailable = Wi-Fi instellen via USB is niet beschikbaar in deze sessie.
+onboarding-wifi-generic_error = Kan de tracker niet via USB configureren.
+onboarding-wifi-password_min = Voer ten minste 8 bytes in, of laat het wachtwoord leeg voor een open netwerk.
+calibration-unit-metric = Metrisch (cm)
+calibration-unit-imperial = Imperiaal (ft, in)
+calibration-height-measure_vr = Meten in VR
+calibration-height-measure_instructions = Richt één controller omlaag en raak de vloer aan met de punt. Ga daarna rechtop staan, kijk recht vooruit en blijf stilstaan.
+calibration-height-measured = Lengte gemeten en toegepast.
+calibration-height-no_progress = Lengtekalibratie is aangevraagd. Er is nog geen live voortgang gemeld.
+calibration-height-manual = Lengte handmatig invoeren
+calibration-height-feet = Voet
+calibration-height-inches = Inch
+calibration-height-cm = Centimeters
+calibration-height-apply = Lengte toepassen
+calibration-height-unavailable = Het toepassen van een ingevoerde lengte is niet beschikbaar in deze sessie.
+calibration-height-replace_title = Aangepaste lichaamsverhoudingen vervangen?
+calibration-height-replace_desc = Schalen op basis van je lengte vervangt je aangepaste botlengtes door verhoudingen op basis van lengte.
+calibration-height-replace_confirm = Verhoudingen vervangen
+calibration-height-apply_error = Kan je lengte niet toepassen.
+calibration-height-start_error = Kan de lengtekalibratie niet starten.
+calibration-height-cancel_error = Kan de lengtekalibratie niet annuleren.
+calibration-proportions-grouped = Gegroepeerd / verhoudingen
+calibration-proportions-precise = Precieze lengtes
+calibration-proportions-apply = Toepassen
+calibration-proportions-adjust_ratios = Verhoudingen aanpassen: { $group }
+calibration-proportions-ratios_desc = Het wijzigen van een verhouding herverdeelt de overige lengtes in deze groep zonder de totale lengte te veranderen.
+calibration-proportions-reset_title = Lichaamsverhoudingen resetten?
+calibration-proportions-reset_desc = Je aangepaste botlengtes worden vervangen door de standaardwaarden voor je ingestelde lengte.
+calibration-proportions-reset_button = Standaardwaarden herstellen…
+calibration-proportions-import = JSON importeren…
+calibration-proportions-export = JSON exporteren…
+calibration-proportions-empty = Er zijn geen lichaamsafmetingen gemeld voor het actieve profiel.
+calibration-proportions-grouped_hint = Pas de totale lengte van een groep aan of hoe de afzonderlijke delen zijn verdeeld.
+calibration-proportions-precise_hint = Voer afzonderlijke afmetingen in centimeters in.
+calibration-proportions-editing_unavailable = Het bewerken van afmetingen is niet beschikbaar in deze sessie.
+calibration-proportions-save_error = Kan deze meting niet opslaan.
+calibration-proportions-reset_error = Kan de lichaamsverhoudingen niet resetten.
+calibration-proportions-import_error = Kan body-proportions.json niet importeren.
+calibration-proportions-export_error = Kan body-proportions.json niet exporteren.
+calibration-autobone-unavailable_desc = De compatibiliteitslaag van fase 1 van de server-rewrite kan de beschikbaarheid van AutoBone rapporteren, maar voert AutoBone niet uit. Houdingsopname en volledige multi-epoch-optimalisatie zijn gepland voor fase 2.
+calibration-autobone-alternative = Schaal het skelet op basis van je lengte of pas afzonderlijke afmetingen handmatig aan.
+calibration-autobone-scaled = Geschaalde verhoudingen
+calibration-autobone-readiness-title = Gereedheid van trackers
+calibration-autobone-readiness-ready = Alle vereiste trackers verzenden gegevens en zijn klaar om op te nemen.
+calibration-autobone-readiness-not_ready = AutoBone vereist een actieve VR-headset of hoofdtracker (Driver / OSC), een torsotracker en trackers voor zowel de boven- als onderbenen. VMC-skeletten zijn uitgesloten.
+calibration-autobone-readiness-head_pos = Hoofdpositie
+calibration-autobone-readiness-head_rot = Hoofdrotatie
+calibration-autobone-readiness-torso = Torsotracker
+calibration-autobone-readiness-legs = Boven- en onderbenen
+calibration-autobone-readiness-paused = Hervat tracking voordat je AutoBone start.
+calibration-autobone-readiness-busy = Wacht eerst tot de lengte- of montagekalibratie is voltooid.
+calibration-autobone-preserve_height-label = Huidige lichaamslengte behouden
+calibration-autobone-preserve_height-desc = Houd je ingestelde lengte standaard vast. Schakel dit uit om AutoBone ook je lengte te laten schatten wanneer de opgenomen beweging dit sterk genoeg vastlegt.
+calibration-autobone-guide-title = Opnamestappen (20 seconden)
+calibration-autobone-guide-step_1 = 1. Sta de eerste 2 seconden stil en kijk recht vooruit.
+calibration-autobone-guide-step_2 = 2. Hurk vloeiend, buig voorover, verplaats je gewicht van links naar rechts en leun naar voren en achteren terwijl je minstens één voet op de grond houdt.
+calibration-autobone-guide-step_3 = 3. Keer terug naar de neutrale beginhouding en blijf de laatste 1,5 seconde stilstaan (of klik op Eerder afronden zodra je klaar bent).
+calibration-autobone-start = Start opname
+calibration-autobone-recording-title = Beweging opnemen
+calibration-autobone-recording-phase-startNeutral = Neutrale houding aanhouden…
+calibration-autobone-recording-phase-moving = Hurk, beweeg zijwaarts en buig vloeiend
+calibration-autobone-recording-phase-endNeutral = Keer terug naar de neutrale houding en blijf stilstaan…
+calibration-autobone-recording-timer = { $elapsed } / { $total } s
+calibration-autobone-recording-frames = { $frames } gesynchroniseerde frames
+calibration-autobone-recording-coverage = Hoofd ΔY { $hmdCm } cm · Kniebuiging { $kneeDeg }°
+calibration-autobone-recording-finish_early = Eerder afronden
+calibration-autobone-processing-title = Lichaamsverhoudingen optimaliseren
+calibration-autobone-processing-step = Iteratie { $step } / { $total } · Enkel-RMS { $rmsCm } cm
+calibration-autobone-review-title = AutoBone-schattingen controleren
+calibration-autobone-review-subtitle = Controleer de geschatte botlengtes en bewegingsconsistentie voordat je ze toepast op je profiel.
+calibration-autobone-metric-fk_slide-label = Zuivere FK-voetslip (deze opname)
+calibration-autobone-metric-fk_slide-value = { $beforeCm } cm → { $afterCm } cm
+calibration-autobone-metric-ankle_shift-label = Geschatte enkelverschuiving (model met vaste enkelhoogte)
+calibration-autobone-metric-ankle_shift-value = { $beforeCm } cm → { $afterCm } cm (p90 { $p90Cm } cm)
+calibration-autobone-metric-samples-label = Opnamedekking
+calibration-autobone-metric-samples-value = { $usable } / { $total } frames · { $bands } wervelkolomsegmenten
+calibration-autobone-height-updated = Geschatte lichaamslengte: { $heightCm } cm (wordt opgeslagen bij toepassen).
+calibration-autobone-height-fallback = De lichaamslengte is ongewijzigd gebleven omdat deze opname de ooghoogte niet sterk genoeg vastlegde.
+calibration-autobone-support-dataDriven = Datagestuurd
+calibration-autobone-support-bandCoupled = Segmentgekoppeld
+calibration-autobone-support-priorGuided = Prior-gestuurd
+calibration-autobone-support-clamped = Begrensd
+calibration-autobone-estimate-delta = { $prevCm } cm → { $nextCm } cm ({ $deltaCm } cm)
+calibration-autobone-apply = Verhoudingen toepassen
+calibration-autobone-redo = Opnieuw opnemen
+calibration-autobone-discard = Verwerpen
+calibration-autobone-applied = AutoBone-verhoudingen toegepast op je profiel.
+calibration-autobone-retry = Opnieuw proberen
+calibration-autobone-dismiss = Sluiten
+calibration-autobone-action_error = Kan die AutoBone-actie niet voltooien.
+calibration-autobone-failure-title = AutoBone kon niet worden voltooid
+calibration-autobone-failure-WorkerUnavailable = Het achtergrondproces van AutoBone is niet beschikbaar.
+calibration-autobone-failure-MissingTrackers = Vereiste hoofd-, torso- of beentrackers zijn tijdens de opname gestopt met het verzenden van gegevens.
+calibration-autobone-failure-InterruptedByReset = De opname is onderbroken door een skeletreset.
+calibration-autobone-failure-InterruptedByPause = De opname is onderbroken omdat tracking is gepauzeerd.
+calibration-autobone-failure-InterruptedByConfigChange = AutoBone is onderbroken omdat profielinstellingen of toewijzingen zijn gewijzigd.
+calibration-autobone-failure-SourceChanged = Een of meer trackerbronnen zijn tijdens de opname gewijzigd of opnieuw verbonden.
+calibration-autobone-failure-HmdTrackingUnstable = De headsettracking versprong onverwacht; controleer de trackingstabiliteit en probeer het opnieuw.
+calibration-autobone-failure-InsufficientData = Er zijn niet genoeg gesynchroniseerde frames vastgelegd.
+calibration-autobone-failure-InsufficientMovement = Er is onvoldoende hurk-, kniebuig- of torsobeweging gedetecteerd.
+calibration-autobone-failure-ContactInconsistent = De controle op terugkeer naar de neutrale houding of een stabiele standvoet is mislukt.
+calibration-autobone-failure-HighResidual = De resterende voetslip bleef na optimalisatie te hoog.
+calibration-autobone-failure-FkRegression = De optimalisatie verslechterde de zuivere FK-voetslip bij deze opname en is afgewezen.
+calibration-autobone-failure-InfeasibleBounds = De opgenomen geometrie was in strijd met fysieke botlimieten.
+calibration-autobone-failure-NumericalFailure = Tijdens de optimalisatie zijn onstabiele numerieke waarden opgetreden.
+calibration-autobone-failure-Cancelled = AutoBone-kalibratie is geannuleerd.
+calibration-autobone-failure-WorkerFailed = Het achtergrondproces van AutoBone is onverwacht mislukt.
+calibration-mounting-blocker-full_reset = Ga rechtop staan, kijk recht vooruit en voer een volledige reset uit voordat je de montagekalibratie start.
+calibration-mounting-blocker-no_trackers = Verbind en wijs ten minste één actieve tracker toe voordat je de montage kalibreert.
+calibration-mounting-blocker-positional_head = Stapmontage vereist een headset of hoofdtracker met positionele tracking.
+calibration-mounting-auto_hint = Start het aftellen en houd de houding aan tot het voorbij is.
+calibration-mounting-step_hint = Blijf stilstaan en kijk vooruit voordat je begint. Zet één stap recht naar voren, stop en blijf stilstaan terwijl de oriëntaties van je trackers worden berekend.
+calibration-mounting-step_start = Stapmontage starten
+calibration-mounting-step_canceled = Stapmontage geannuleerd.
+calibration-mounting-step_no_progress = Stapmontage is aangevraagd. Er is nog geen live voortgang gemeld.
+calibration-mounting-manual-no_orientation = Geen oriëntatie gemeld
+calibration-mounting-manual-hint = Gebruik de pijltjestoetsen wanneer een richting gefocust is, of voer een aangepaste hoek in.
+calibration-mounting-manual-gamepad_hint = Gebruik de pijltjestoetsen of de D-pad om een richting te kiezen. Bevestig om toe te passen.
+calibration-mounting-manual-custom_yaw = Aangepaste yaw (graden)
+calibration-mounting-manual-apply = Oriëntatie toepassen
+calibration-mounting-manual-unavailable = Het wijzigen van de montageoriëntatie is niet beschikbaar in deze sessie.
+calibration-mounting-manual-save_error = Kan de montageoriëntatie niet opslaan.
+calibration-mounting-select_error = Kan de montagemethode niet selecteren.
+tracker-detail-unavailable = Tracker is niet meer beschikbaar
+tracker-detail-hardware_radio = Hardware en radio
+tracker-detail-voltage = Batterijspanning
+tracker-detail-charging = Opladen
+tracker-detail-rssi = RSSI
+tracker-detail-mcu = MCU
+tracker-detail-enable_mag_first = Schakel eerst het gebruik van de magnetometer in bij Trackerinstellingen.
+tracker-detail-save_offset = Verschuiving opslaan
+tracker-detail-forget_unavailable = Het vergeten van Wi-Fi-apparaten is niet beschikbaar.
+tracker-detail-extra_unavailable = Aanvullende trackerbediening is niet beschikbaar.
+tracker-detail-info_error = Kan trackerinformatie niet laden.
+tracker-detail-telemetry_error = Kan trackertelemetrie niet laden.
+dongle-detail-unavailable = Dongle is niet meer beschikbaar
+dongle-detail-save_name = Naam opslaan
+dongle-detail-rename_unavailable = Het hernoemen van deze dongle is niet beschikbaar.
+dongle-detail-info_error = Kan dongle-informatie niet laden.
+dongle-detail-paired_unavailable = Gegevens van gekoppelde trackers zijn niet beschikbaar.
+dongle-detail-telemetry_error = Kan ontvangertelemetrie niet laden.
+dongle-detail-tracker_details = Trackerdetails
+firmware-update-title = Firmware-update
+firmware-update-description = Werk compatibele trackers bij via Wi-Fi of USB. Houd ze ingeschakeld en verbonden totdat de update is voltooid.
+firmware-update-unavailable = Firmware-updates zijn niet beschikbaar op deze host.
+firmware-update-available = Beschikbare updates
+firmware-update-checking = Verbonden trackers controleren op compatibele versies…
+firmware-update-none = Er zijn geen compatibele updates beschikbaar voor verbonden trackers.
+firmware-update-local_file = Lokale firmware kiezen (.bin)…
+firmware-update-local_selected = Geselecteerde image: { $name }
+firmware-update-unknown_version = Onbekende versie
+firmware-update-version_change = { $current } naar { $available }
+firmware-update-queue_selected = Geselecteerde updates in wachtrij plaatsen
+firmware-update-queue_title = Updatewachtrij
+firmware-update-retry = Opnieuw proberen
+firmware-transport-ota = ESP OTA (TCP-poort { $port })
+firmware-transport-serial = Serieel ({ $port })
+firmware-stage-queued = In wachtrij
+firmware-stage-downloading = Firmware downloaden
+firmware-stage-connecting = Verbinding maken
+firmware-stage-authenticating = Verifiëren
+firmware-stage-waiting-for-bootloader = Wachten op bootloader
+firmware-stage-uploading = Uploaden
+firmware-stage-verifying = Firmware verifiëren
+firmware-stage-rebooting = Tracker opnieuw opstarten
+firmware-stage-provisioning = Wi-Fi instellen
+firmware-stage-complete = Voltooid
+firmware-stage-failed = Mislukt
+firmware-tool-intro = Bouw of selecteer firmware voor het bord en de IMU van je tracker en flash deze via een ondersteunde verbinding.
+firmware-tool-unavailable = Het bouwen en flashen van firmware is niet beschikbaar op deze host.
+firmware-tool-step-configure = Configureren
+firmware-tool-step-build = Bouwen
+firmware-tool-step-target = Apparaat kiezen
+firmware-tool-step-flash = Flashen
+firmware-tool-current = (huidig)
+firmware-tool-board_imu = Bord en IMU
+firmware-tool-loading_sources = Firmwarebronnen laden…
+firmware-tool-reload_sources = Firmwarebronnen opnieuw laden
+firmware-tool-no_sources = Er zijn geen firmwarebronnen beschikbaar.
+firmware-tool-choose_source = Kies een firmwarebron
+firmware-tool-choose_board = Kies je bord
+firmware-tool-choose_imu = Kies een IMU
+firmware-tool-build_button = Firmware bouwen
+firmware-tool-select_local_bin = Lokale .bin-image selecteren…
+firmware-tool-back_configure = Terug naar configuratie
+firmware-tool-retry_build = Opnieuw bouwen
+firmware-tool-choose_device = Kies een apparaat
+firmware-tool-built_image = Gebouwde image: { $label }
+firmware-tool-no_targets = Geen compatibel doelapparaat gevonden. Sluit je bord aan via USB of schakel een geschikte OTA-tracker in.
+firmware-tool-boot_button_hint = Zet het bord vóór het flashen in de bootloadermodus met de bootknop.
+firmware-tool-unknown_board_hint = Het bordtype kan via deze poort niet worden gedetecteerd. Controleer of het aangesloten bord overeenkomt met de image.
+firmware-tool-wifi_after_flash = Wi-Fi instellen na het flashen
+firmware-tool-wifi_usb_hint = Inloggegevens worden via USB naar de tracker verzonden, niet naar de buildservice.
+firmware-tool-keep_powered = Houd het apparaat ingeschakeld en verbonden tijdens het flashen.
+firmware-tool-change_config = Configuratie wijzigen
+firmware-tool-flash_wifi = Flashen via Wi-Fi
+firmware-tool-flash_usb = Flashen via USB
+firmware-tool-retry_flash = Opnieuw flashen
+firmware-tool-build_another = Nog een image bouwen
+
+# Diagnostic charts
+
+charts-history_window = Geschiedenisvenster
+charts-now = Nu
+charts-no_samples = Geen metingen in dit venster
+charts-latest_samples = Laatste metingen
+charts-seconds_ago = { $seconds } s geleden
+charts-telemetry_unavailable = Live telemetrie is niet beschikbaar
+charts-telemetry_waiting = Wachten op trackertelemetrie
+charts-receiver_unavailable = Ontvangertelemetrie is niet beschikbaar
+charts-receiver_waiting = Wachten op ontvangertelemetrie
+charts-rotation_euler = { $label } (Euler)
+charts-gyro_mag = Gyroscoop / magnetometer
+charts-radio_rssi_loss = Radio RSSI / verlies
+charts-min_max = Min/Max
+charts-series_loss = Verlies
+charts-column_gap = Onderbreking
+charts-packet_gaps = Pakketonderbrekingen en -verlies
+charts-no_receiver_history = Geen ontvangergeschiedenis
+charts-no_gaps = Geen waargenomen onderbrekingen in dit venster
+charts-gaps_summary =
+    { $count ->
+    [one] 1 onderbreking in dit venster · Korte balken: vertraagd · Hoge balken: verloren
+    *[other] { $count } onderbrekingen in dit venster · Korte balken: vertraagd · Hoge balken: verloren
+    }
+charts-packets_dropped = { $count } verloren
+charts-no_confirmed_loss = geen bevestigd pakketverlies
+charts-gap_timeline_label = Tijdlijn van pakketonderbrekingen. Gebruik de pijltjestoetsen om gebeurtenissen te inspecteren.
+charts-observed_outage = waargenomen uitval
+tracker-detail-assign_error = Kan de trackertoewijzing niet wijzigen.
+tracker-detail-mag_error = Kan het gebruik van de magnetometer niet wijzigen.
+tracker-detail-offset_error = Kan de botverschuiving niet opslaan.
+tracker-detail-forget_error = Kan de Wi-Fi-tracker niet vergeten.
+tracker-detail-mag_unsupported = Deze tracker heeft geen magnetometer.
+dongle-detail-rename_error = Kan de dongle niet hernoemen.
+calibration-mounting-calibrate_error = Kan de montage niet kalibreren.
+calibration-mounting-full_reset_error = Kan geen volledige reset uitvoeren.
+calibration-mounting-countdown = Aftellen voor montagekalibratie
+calibration-mounting-stand_upright_hint = Ga rechtop staan en kijk vooruit voordat je drukt.
+calibration-proportions-autobone = AutoBone
+settings-reset_default = Reset naar standaard
+preview-enable_render = Renderen inschakelen
+preview-hidden_click_to_enable = Klik om de 3D-voorvertoning opnieuw in te schakelen
+tracker-rotation-raw = Ruwe rotatie
+tracker-settings-model_preview-hide = Verbergen
+tracker-settings-model_preview-show = 3D-voorvertoning tonen
+widget-skeleton_visualizer-pause = Pauzeren
+widget-skeleton_visualizer-resume = Hervatten
+onboarding-assign_trackers-undo = Ongedaan maken
+onboarding-assign_trackers-reset_confirm_count = Alle { $count } toegewezen trackers worden ontkoppeld. Je kunt dit direct daarna ongedaan maken.
+onboarding-assign_trackers-reset_undone = Vorige toewijzingen hersteld.
+
+# Official Config Import & Serial Console Controls
+official-import-title = Importeren uit SlimeVR
+official-import-description = Neem lichaamsverhoudingen, trackertoewijzingen, montageoriëntaties, Stay Aligned-houdingen en OSC/VMC-uitvoer over uit Classic SlimeVR (vrconfig.yml) of SlimeVR v22.
+official-import-rescan = Opnieuw scannen
+official-import-choose_file = Bestand kiezen…
+official-import-mode-new_profile = Importeren in een nieuw profiel
+official-import-mode-new_profile_desc = Maak een afzonderlijk geïmporteerd profiel aan en schakel ernaar over in plaats van je actieve profiel te overschrijven.
+official-import-profile_name = Naam van nieuw profiel
+official-import-profile_name_placeholder = geïmporteerd
+official-import-detected_heading = Gedetecteerde SlimeVR-installaties
+official-import-detected_scanning = Standaard configuratiemappen van SlimeVR scannen…
+official-import-detected_empty = Er zijn geen SlimeVR-configuratiemappen gevonden op de standaardlocaties. Kies een vrconfig.yml- of v22 JSON-bestand, of voer hieronder een mappad in.
+official-import-badge-classic = Classic vrconfig.yml (v{ $version })
+official-import-badge-v22 = SlimeVR v22
+official-import-action = Importeren
+official-import-path_placeholder = Pad naar vrconfig.yml of SlimeVR v22-configuratiemap…
+official-import-import_path = Importpad
+official-import-summary-height = Lengte { $heightCm } cm ({ $bones } aangepaste botten)
+official-import-summary-bones_only = { $bones } aangepaste botten
+official-import-summary-trackers = { $assigned }/{ $total } trackers toegewezen
+official-import-result-title = Geïmporteerd in instellingen "{ $settingsProfile }" en gebruiker "{ $userProfile }"
+official-import-serial-autoscroll = Automatisch scrollen
+official-import-serial-copy = Kopiëren
+official-import-serial-copied = Gekopieerd
+official-import-serial-set_wifi = Wi-Fi instellen…
+official-import-serial-wifi_title = Wi-Fi voor tracker instellen
+official-import-serial-wifi_desc = Verzend Wi-Fi-netwerkgegevens via USB-serieel naar de aangesloten ESP-tracker.
+official-import-serial-wifi_ssid = Netwerk-SSID
+official-import-serial-wifi_password = Wachtwoord
+
+# First-close tray choice & desktop preferences
+tray_first_close-title = { -app-name } sluiten?
+tray_first_close-description = Kies wat er gebeurt wanneer je het venster van { -app-name } sluit. Je kunt dit later wijzigen via Instellingen → Gedrag → Sluitgedrag.
+tray_first_close-minimize = Minimaliseren naar systeemvak
+tray_first_close-quit = { -app-name } afsluiten
+settings-interface-behavior-close_behavior = Sluitgedrag
+settings-interface-behavior-close_behavior-description = Kies wat er gebeurt wanneer je op de sluitknop van het hoofdvenster klikt.
+settings-interface-behavior-close_behavior-ask = Elke keer vragen
+settings-interface-behavior-close_behavior-minimize = Minimaliseren naar systeemvak
+settings-interface-behavior-close_behavior-quit = Direct afsluiten
+settings-sidebar-about = Over
+settings-about-description = Projectgegevens, build-metadata, disclaimer en licenties.
+settings-about-project = Project
+settings-about-build_time = Buildtijd
+settings-about-git_sha = Build-commit (SHA)
+settings-about-disclaimer-title = Disclaimer
+settings-about-disclaimer-body = { -app-name } is een versie van SlimeVR Server die door een derde partij is herschreven, aangepast en onder een andere naam uitgebracht. Deze versie is niet gelieerd aan SlimeVR en wordt door SlimeVR niet onderschreven of ondersteund. SlimeVR is niet verantwoordelijk voor problemen met deze versie. Meld ze bij dit project. Alle namen en handelsmerken zijn eigendom van hun respectieve eigenaars.
+settings-interface-behavior-gamepad_navigation = Gamepadnavigatie
+settings-interface-behavior-gamepad_navigation-description = Sta toe dat aangesloten gamepads door de interface van { -app-name } navigeren.
+settings-sidebar-maintenance = Onderhoud
+settings-maintenance-description = Inspecteer en beheer SteamVR OpenVR-drivers, de SteamVR-bindingsprovider en externe hulpmiddelen voor systeemonderhoud.
+settings-maintenance-driver-title = SteamVR OpenVR-driver
+settings-maintenance-driver-description = Beheer de meegeleverde { -bundled-driver-name }-driver en schakel zonder beheerdersrechten tussen { -bundled-driver-name } en de SlimeVR-driver.
+settings-maintenance-steamvr-runtime = SteamVR-runtime
+settings-maintenance-driver-rust = Meegeleverde driver ({ -bundled-driver-name })
+settings-maintenance-driver-official = SlimeVR-driver
+settings-maintenance-driver-conflict = Zowel { -bundled-driver-name } als de SlimeVR-driver zijn ingeschakeld. Schakel over naar één van beide om dubbele virtuele trackers te voorkomen.
+settings-maintenance-driver-actions = Driveracties
+settings-maintenance-driver-actions-description = Wijzigingen worden van kracht nadat SteamVR opnieuw is opgestart als het momenteel actief is.
+settings-maintenance-driver-register = Registreren en inschakelen
+settings-maintenance-driver-unregister = Registratie opheffen
+settings-maintenance-driver-switch_rust = { -bundled-driver-name } gebruiken
+settings-maintenance-driver-switch_official = Overschakelen naar SlimeVR
+settings-maintenance-state-running = Actief
+settings-maintenance-state-not_running = Niet actief
+settings-maintenance-state-enabled = Ingeschakeld
+settings-maintenance-state-disabled = Uitgeschakeld
+settings-maintenance-state-blocked = Geblokkeerd
+settings-maintenance-state-not_installed = Niet geïnstalleerd
+settings-maintenance-bindings-title = Provider voor SteamVR-bindingen
+settings-maintenance-bindings-description = Beheert het begeleidende { -bindings-provider-name }-proces dat SteamVR Input-acties beschikbaar maakt.
+settings-maintenance-bindings-status = Processtatus
+settings-maintenance-bindings-autostart = Automatisch starten met SteamVR
+settings-maintenance-bindings-autostart-description = Start { -bindings-provider-name } automatisch wanneer SteamVR actief is.
+settings-maintenance-bindings-actions = Levenscyclusbeheer
+settings-maintenance-bindings-actions-description = Start, stop, herstart of schakel het begeleidende bindingsprovider-proces uit.
+settings-maintenance-bindings-start = Starten
+settings-maintenance-bindings-stop = Stoppen
+settings-maintenance-bindings-restart = Herstarten
+settings-maintenance-bindings-disable = Uitschakelen
+settings-maintenance-bindings-state-running = Actief
+settings-maintenance-bindings-state-waiting_for_steamvr = Wachten op SteamVR
+settings-maintenance-bindings-state-stopped = Gestopt
+settings-maintenance-bindings-state-disabled = Uitgeschakeld
+settings-maintenance-bindings-state-binary_missing = Programmabestand ontbreekt
+settings-maintenance-bindings-state-failed = Mislukt
+settings-maintenance-tools-title = Hulpmiddelen voor systeemonderhoud
+settings-maintenance-tools-description = Uitzonderingen voor Windows Firewall en ESP USB-naar-serieel-drivers vereisen beheerdersrechten en worden uitgevoerd in een afzonderlijk zichtbaar consolevenster om stille rechtenverhoging en onterechte antivirusmeldingen te voorkomen.
+settings-maintenance-tools-external = Externe hulpmiddelen
+settings-maintenance-tools-external-description = Start de meegeleverde interactieve hulpmiddelenconsole of open de toepassingsmap.
+settings-maintenance-tools-open_script = Hulpmiddelenconsole openen
+settings-maintenance-tools-open_app_dir = Toepassingsmap openen
+settings-shortcuts-registration_failed = Een of meer algemene sneltoetsen konden niet door het systeem worden geregistreerd.
+settings-interface-behavior-start_with_steamvr = Starten met SteamVR
+settings-interface-behavior-start_with_steamvr-description = Registreer { -app-name } als een SteamVR-opstartoverlay-app zodat deze automatisch wordt gestart wanneer SteamVR start.
+settings-interface-behavior-close_with_steamvr = Sluiten met SteamVR
+settings-interface-behavior-close_with_steamvr-description = Sluit { -app-name } automatisch af nadat SteamVR tijdens een sessie wordt afgesloten.

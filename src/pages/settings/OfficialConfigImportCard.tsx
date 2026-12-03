@@ -196,7 +196,7 @@ export function OfficialConfigImportCard(props: OfficialConfigImportCardProps) {
             size="sm"
             class="w-48"
             value={profileName()}
-            placeholder="imported"
+            placeholder={t("official-import-profile_name_placeholder")}
             accessibilityLabel={t("official-import-profile_name")}
             disabled={busy()}
             onChange={({ value }) => profileName.set(value)}

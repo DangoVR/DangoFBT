@@ -4,39 +4,66 @@
 # And also comment the string if it's something not easy to translate, so you help
 # translators on what it means
 
-
 ## Websocket (server) status
-
 websocket-connecting = מתחבר לשרת
 websocket-connection_lost = החיבור לשרת אבד. מנסה להתחבר מחדש
+websocket-connection_lost-desc = נראה ששרת { -app-name } קרס. יש לבדוק את קובצי היומן ולהפעיל את התוכנה מחדש.
+websocket-timedout = לא ניתן להתחבר לשרת
+websocket-timedout-desc = נראה ששרת { -app-name } קרס או שחרג מזמן ההמתנה. יש לבדוק את קובצי היומן ולהפעיל את התוכנה מחדש.
+websocket-report-question = עזרו לנו לתקן זאת על ידי שליחת דוח שגיאות.
+websocket-report-send = שליחת דוח
+websocket-report-sent = הדוח נשלח. תודה!
+websocket-error-close = יציאה מ-{ -app-name }
+websocket-error-logs = פתיחת תיקיית היומנים
 
 ## Update notification
-
+version_update-title = גרסה חדשה זמינה: { $version }
+version_update-description = לחיצה על "{ version_update-update }" תוריד עבורך את תוכנית ההתקנה של { -app-name }.
+version_update-update = עדכון
 version_update-close = סגור
 
 ## Tips
-
 tips-find_tracker = לא בטוח איזה חיישן אתה מחזיק? נער את החיישן והתוכנה תסמן לך אותו.
 tips-do_not_move_heels = אנא וודא שהעקבים שלך לא זזות בזמן הקלטה
+tips-file_select = גררו ושחררו קבצים לשימוש, או <u>עיון</u>.
+tips-failed_webgl = אתחול WebGL נכשל.
 
 ## Units
-
+unit-meter = מטר
+unit-foot = רגל
+unit-inch = אינץ'
+unit-cm = ס"מ
 
 ## Dropdown
-
+dropdown_select-all = בחירת הכול
+dropdown_unselect-all = ביטול בחירת הכול
 
 ## Text input
-
+# Accessible name for the eye button that reveals/hides a typed password
+input-password-show = הצגת סיסמה
+input-password-hide = הסתרת סיסמה
 
 ## File input
-
+# Accessible name and tooltip for the icon-only button that clears a picked path
+file_input-clear = ניקוי קובץ
+file_input-clear_folder = ניקוי תיקייה
 
 ## Window controls
-
+# Accessible names for the icon-only buttons in the title bar
+titlebar-docs = פתיחת תיעוד
+titlebar-search = חיפוש
+titlebar-settings = פתיחת הגדרות
+titlebar-update = הורדת עדכון
+titlebar-minimize = מזעור
+titlebar-maximize = הגדלה
 titlebar-close = סגור
+titlebar-profiles = פרופילים
+titlebar-profiles-tooltip = החלפת פרופילי הגדרות ומשתמש
+titlebar-profiles-settings = הגדרות
+titlebar-profiles-user = משתמש
+titlebar-profiles-manage = ניהול פרופילים
 
 ## Body parts
-
 body_part-NONE = לא שויך
 body_part-HEAD = ראש
 body_part-NECK = צוואר
@@ -47,6 +74,10 @@ body_part-RIGHT_HAND = יד ימין
 body_part-RIGHT_UPPER_LEG = ירך ימין
 body_part-RIGHT_LOWER_LEG = קרסול ימין
 body_part-RIGHT_FOOT = רגל ימין
+body_part-UPPER_CHEST = חזה עליון
+body_part-LOWER_CHEST = חזה תחתון
+body_part-UPPER_WAIST = מותן עליונה
+body_part-LOWER_WAIST = מותן תחתונה
 body_part-HIP = ירך
 body_part-LEFT_SHOULDER = כתף שמאל
 body_part-LEFT_UPPER_ARM = זרוע עליונה שמאלית
@@ -55,258 +86,1423 @@ body_part-LEFT_HAND = יד שמאל
 body_part-LEFT_UPPER_LEG = ירך שמאל
 body_part-LEFT_LOWER_LEG = קרסול שמאל
 body_part-LEFT_FOOT = רגל שמאל
+body_part-LEFT_THUMB_METACARPAL = אגודל שמאל - עצם המסרק
+body_part-LEFT_THUMB_PROXIMAL = אגודל שמאל - גליל מקורב
+body_part-LEFT_THUMB_DISTAL = אגודל שמאל - גליל מרוחק
+body_part-LEFT_INDEX_PROXIMAL = אצבע מורה שמאל - גליל מקורב
+body_part-LEFT_INDEX_INTERMEDIATE = אצבע מורה שמאל - גליל אמצעי
+body_part-LEFT_INDEX_DISTAL = אצבע מורה שמאל - גליל מרוחק
+body_part-LEFT_MIDDLE_PROXIMAL = אמה שמאל - גליל מקורב
+body_part-LEFT_MIDDLE_INTERMEDIATE = אמה שמאל - גליל אמצעי
+body_part-LEFT_MIDDLE_DISTAL = אמה שמאל - גליל מרוחק
+body_part-LEFT_RING_PROXIMAL = קמיצה שמאל - גליל מקורב
+body_part-LEFT_RING_INTERMEDIATE = קמיצה שמאל - גליל אמצעי
+body_part-LEFT_RING_DISTAL = קמיצה שמאל - גליל מרוחק
+body_part-LEFT_LITTLE_PROXIMAL = זרת שמאל - גליל מקורב
+body_part-LEFT_LITTLE_INTERMEDIATE = זרת שמאל - גליל אמצעי
+body_part-LEFT_LITTLE_DISTAL = זרת שמאל - גליל מרוחק
+body_part-RIGHT_THUMB_METACARPAL = אגודל ימין - עצם המסרק
+body_part-RIGHT_THUMB_PROXIMAL = אגודל ימין - גליל מקורב
+body_part-RIGHT_THUMB_DISTAL = אגודל ימין - גליל מרוחק
+body_part-RIGHT_INDEX_PROXIMAL = אצבע מורה ימין - גליל מקורב
+body_part-RIGHT_INDEX_INTERMEDIATE = אצבע מורה ימין - גליל אמצעי
+body_part-RIGHT_INDEX_DISTAL = אצבע מורה ימין - גליל מרוחק
+body_part-RIGHT_MIDDLE_PROXIMAL = אמה ימין - גליל מקורב
+body_part-RIGHT_MIDDLE_INTERMEDIATE = אמה ימין - גליל אמצעי
+body_part-RIGHT_MIDDLE_DISTAL = אמה ימין - גליל מרוחק
+body_part-RIGHT_RING_PROXIMAL = קמיצה ימין - גליל מקורב
+body_part-RIGHT_RING_INTERMEDIATE = קמיצה ימין - גליל אמצעי
+body_part-RIGHT_RING_DISTAL = קמיצה ימין - גליל מרוחק
+body_part-RIGHT_LITTLE_PROXIMAL = זרת ימין - גליל מקורב
+body_part-RIGHT_LITTLE_INTERMEDIATE = זרת ימין - גליל אמצעי
+body_part-RIGHT_LITTLE_DISTAL = זרת ימין - גליל מרוחק
+body_part-LEFT_BIG_TOE = בוהן רגל שמאל
+body_part-LEFT_INDEX_TOE = אצבע שנייה ברגל שמאל
+body_part-LEFT_MIDDLE_TOE = אצבע אמצעית ברגל שמאל
+body_part-LEFT_RING_TOE = אצבע רביעית ברגל שמאל
+body_part-LEFT_LITTLE_TOE = זרת רגל שמאל
+body_part-RIGHT_TOES = אצבעות רגל ימין
+body_part-RIGHT_BIG_TOE = בוהן רגל ימין
+body_part-RIGHT_INDEX_TOE = אצבע שנייה ברגל ימין
+body_part-RIGHT_MIDDLE_TOE = אצבע אמצעית ברגל ימין
+body_part-RIGHT_RING_TOE = אצבע רביעית ברגל ימין
+body_part-RIGHT_LITTLE_TOE = זרת רגל ימין
 
 ## Proportions
-
 skeleton_bone-NONE = לא נבחר
 skeleton_bone-NECK = אורך צוואר
+skeleton_bone-NECK-desc = זהו המרחק ממרכז הראש עד לבסיס הצוואר.
+    כדי לכוונן אותו, הניעו את הראש מעלה ומטה כמו בהנהון או הטו את הראש
+    שמאלה וימינה, ושנו את הערך עד שכל תנועה בגששים האחרים תהיה זניחה.
+skeleton_bone-torso_group = אורך פלג הגוף העליון
+skeleton_bone-torso_group-desc = זהו המרחק מבסיס הצוואר עד לאגן.
+    כדי לכוונן אותו, שנו את הערך בעמידה זקופה עד שהאגן הווירטואלי יתיישר
+    עם האגן האמיתי שלכם.
+skeleton_bone-UPPER_CHEST = אורך החזה העליון
+skeleton_bone-UPPER_CHEST-desc = זהו המרחק מבסיס הצוואר עד למרכז החזה.
+    כדי לכוונן אותו, כווננו תחילה את "{ skeleton_bone-torso_group }" כראוי, ולאחר מכן שנו את הערך בתנוחות שונות
+    (ישיבה, התכופפות, שכיבה וכו') עד שעמוד השדרה הווירטואלי יתאים לעמוד השדרה האמיתי שלכם.
+skeleton_bone-LOWER_CHEST = אורך החזה התחתון
+skeleton_bone-LOWER_CHEST-desc = זהו המרחק ממרכז החזה עד למרכז עמוד השדרה.
+    כדי לכוונן אותו, כווננו תחילה את "{ skeleton_bone-torso_group }" כראוי, ולאחר מכן שנו את הערך בתנוחות שונות
+    (ישיבה, התכופפות, שכיבה וכו') עד שעמוד השדרה הווירטואלי יתאים לעמוד השדרה האמיתי שלכם.
+skeleton_bone-UPPER_WAIST = אורך המותן העליונה
+skeleton_bone-UPPER_WAIST-desc = זהו המרחק ממרכז עמוד השדרה עד לנקודה מעט מעל הטבור.
+    כדי לכוונן אותו, כווננו תחילה את "{ skeleton_bone-torso_group }" כראוי, ולאחר מכן שנו את הערך בתנוחות שונות
+    (ישיבה, התכופפות, שכיבה וכו') עד שעמוד השדרה הווירטואלי יתאים לעמוד השדרה האמיתי שלכם.
+skeleton_bone-LOWER_WAIST = אורך המותן התחתונה
+skeleton_bone-LOWER_WAIST-desc = זהו המרחק מנקודה מעט מעל הטבור עד לנקודה מעט מתחתיו.
+    כדי לכוונן אותו, כווננו תחילה את "{ skeleton_bone-torso_group }" כראוי, ולאחר מכן שנו את הערך בתנוחות שונות
+    (ישיבה, התכופפות, שכיבה וכו') עד שעמוד השדרה הווירטואלי יתאים לעמוד השדרה האמיתי שלכם.
 skeleton_bone-HIP = אורך הירך
+skeleton_bone-HIP-desc = זהו המרחק מנקודה מעט מתחת לטבור עד לאגן.
+    כדי לכוונן אותו, הגדירו תחילה את "{ skeleton_bone-torso_group }" כראוי, ולאחר מכן שנו אותו בתנוחות שונות
+    (ישיבה, התכופפות, שכיבה וכו') עד שעמוד השדרה הווירטואלי יתאים לעמוד השדרה האמיתי שלכם.
 skeleton_bone-HIPS_WIDTH = רוחב הירכיים
+skeleton_bone-HIPS_WIDTH-desc = זהו המרחק בין נקודות ההתחלה של הרגליים.
+    כדי לכוונן אותו, בצעו איפוס מלא כשהרגליים ישרות ושנו את הערך עד
+    שהרגליים הווירטואליות יתיישרו אופקית עם הרגליים האמיתיות שלכם.
+skeleton_bone-leg_group = אורך הרגל
+skeleton_bone-leg_group-desc = זהו המרחק מהאגן עד לכפות הרגליים.
+    כדי לכוונן אותו, כווננו תחילה את "{ skeleton_bone-torso_group }" כראוי, ולאחר מכן שנו את הערך
+    עד שכפות הרגליים הווירטואליות יהיו באותו גובה כמו האמיתיות שלכם.
 skeleton_bone-UPPER_LEG = אורך הרגל העליונה
+skeleton_bone-UPPER_LEG-desc = זהו המרחק מהאגן עד לברכיים.
+    כדי לכוונן אותו, כווננו תחילה את "{ skeleton_bone-leg_group }" כראוי, ולאחר מכן שנו את הערך
+    עד שהברכיים הווירטואליות יהיו באותו גובה כמו האמיתיות שלכם.
 skeleton_bone-LOWER_LEG = אורך רגל תחתון
+skeleton_bone-LOWER_LEG-desc = זהו המרחק מהברכיים עד לקרסוליים.
+    כדי לכוונן אותו, כווננו תחילה את "{ skeleton_bone-leg_group }" כראוי, ולאחר מכן שנו את הערך
+    עד שהברכיים הווירטואליות יהיו באותו גובה כמו האמיתיות שלכם.
 skeleton_bone-FOOT_LENGTH = אורך כף הרגל
+skeleton_bone-FOOT_LENGTH-desc = זהו המרחק מהקרסוליים עד לאצבעות הרגליים.
+    כדי לכוונן אותו, עלו על קצות האצבעות ושנו את הערך עד שכפות הרגליים הווירטואליות יישארו במקום.
+skeleton_bone-FOOT_SHIFT = היסט כף הרגל
+skeleton_bone-FOOT_SHIFT-desc = ערך זה הוא המרחק האופקי מהברך עד לקרסול.
+    הוא מזיז את נקודת העיגון של כפות הרגליים כדי להתאים לשלדי אווטאר שונים.
+    כדי לכוונן אותו, הטו כף רגל אחת כלפי מטה לאחר כיול בתוך המשחק. אם הרגל יורדת כשאתם עושים זאת,
+    הגדילו את הערך; אם הרגל עולה, הקטינו אותו. הקפידו לכייל מחדש לאחר שינוי הערך.
 skeleton_bone-SHOULDERS_DISTANCE = מרחק כתפיים
+skeleton_bone-SHOULDERS_DISTANCE-desc = זהו המרחק האנכי מבסיס הצוואר עד לכתפיים.
+    כדי לכוונן אותו, הגדירו את "{ skeleton_bone-UPPER_ARM }" ל-0 ושנו את הערך עד שגששי המרפק הווירטואליים
+    יתיישרו אנכית עם הכתפיים האמיתיות שלכם.
 skeleton_bone-SHOULDERS_WIDTH = רוחב כתפיים
+skeleton_bone-SHOULDERS_WIDTH-desc = זהו המרחק האופקי בין הכתפיים.
+    כדי לכוונן אותו, הגדירו את "{ skeleton_bone-UPPER_ARM }" ל-0 ושנו את הערך עד שגששי המרפק הווירטואליים
+    יתיישרו אופקית עם הכתפיים האמיתיות שלכם.
+skeleton_bone-arm_group = אורך הזרוע
+skeleton_bone-arm_group-desc = זהו המרחק מהכתפיים עד לשורשי כפות הידיים.
+    כדי לכוונן אותו, כווננו תחילה את "{ skeleton_bone-SHOULDERS_DISTANCE }" כראוי, הגדירו את "{ skeleton_bone-HAND }"
+    ל-0 ואז שנו את הערך עד שגששי הידיים יתיישרו עם שורשי כפות הידיים שלכם.
 skeleton_bone-UPPER_ARM = אורך זרוע עליונה
+skeleton_bone-UPPER_ARM-desc = זהו המרחק מהכתפיים עד למרפקים.
+    כדי לכוונן אותו, כווננו תחילה את "{ skeleton_bone-arm_group }" כראוי, ולאחר מכן שנו את הערך עד
+    שגששי המרפק יתיישרו עם המרפקים האמיתיים שלכם.
 skeleton_bone-LOWER_ARM = אורך זרוע תחתונה
+skeleton_bone-LOWER_ARM-desc = זהו המרחק מהמרפקים עד לשורשי כפות הידיים.
+    כדי לכוונן אותו, כווננו תחילה את "{ skeleton_bone-arm_group }" כראוי, ולאחר מכן שנו את הערך עד
+    שגששי המרפק יתיישרו עם המרפקים האמיתיים שלכם.
+skeleton_bone-HAND = אורך כף היד
+skeleton_bone-HAND-desc = זהו המרחק משורשי כפות הידיים עד לפרקי האצבעות.
+    כדי לכוונן אותו, כווננו תחילה את "{ skeleton_bone-arm_group }" כראוי, ולאחר מכן שנו את הערך עד
+    שגששי הידיים יתיישרו אנכית עם פרקי האצבעות שלכם.
 
 ## Tracker reset buttons
-
 reset-reset_all = איפוס כל הפרופורציות
+reset-reset_all_warning-reset = איפוס פרופורציות
 reset-reset_all_warning-cancel = ביטול
 reset-full = איפוס
 reset-mounting = איפוס הרכבה
+reset-mounting-feet = כיול כפות רגליים
+reset-mounting-toes = כיול אצבעות רגליים
+reset-mounting-fingers = כיול אצבעות ידיים
+reset-yaw = איפוס ציר Yaw
+reset-error-mounting-need_full_reset = נדרש איפוס מלא לפני כיול ההצמדה
+reset-error-yaw-need_full_reset = נדרש איפוס מלא לפני איפוס ציר ה-Yaw
+reset-error-need_positional_head = כיול בצעד דורש משקפי VR או גשש עם מעקב מיקום
+reset-error-no_trackers = אין גשש זמין
+reset-error-no_feet_tracker = לא הוקצה או לא זמין גשש לכף רגל
 
 ## Navigation bar
-
 navbar-home = בית
 navbar-body_proportions = פרופורציות גוף
 navbar-trackers_assign = שיוך חיישנים
 navbar-mounting = כיול ההרכבה
 navbar-onboarding = אשף ההגדרה
 navbar-settings = הגדרות
+navbar-connect_trackers = חיבור גששים
 
 ## Biovision hierarchy recording
-
 bvh-start_recording = הקלטת BVH
+bvh-stop_recording = שמירת הקלטת BVH
 bvh-recording = מקליט...
+bvh-save_title = שמירת הקלטת BVH
 
 ## Tracking pause
-
+tracking-unpaused = השהיית מעקב
+tracking-paused = חידוש מעקב
 
 ## Widget: Developer settings
-
 widget-developer_mode = מצב מפתח
 widget-developer_mode-high_contrast = ניגודיות גבוהה
+widget-developer_mode-precise_rotation = סיבוב מדויק
 widget-developer_mode-fast_data_feed = פיד נתונים מהיר
+widget-developer_mode-raw_slime_rotation = סיבוב גולמי
 
 ## Widget: IMU Visualizer
-
 widget-imu_visualizer = סיבוב
+widget-imu_visualizer-preview = תצוגה מקדימה
+widget-imu_visualizer-hide = הסתרה
+widget-imu_visualizer-rotation_raw = סיבוב גולמי
 widget-imu_visualizer-rotation_preview = תצוגה מקדימה
+widget-imu_visualizer-acceleration = תאוצה
+widget-imu_visualizer-position = מיקום
+widget-imu_visualizer-stay_aligned = יישור מתמיד
 
 ## Tracker status
-
 tracker-status-none = אין סטטוס
 tracker-status-busy = עסוק
 tracker-status-error = שגיאה
 tracker-status-disconnected = מנותק
 tracker-status-occluded = מוסתר
 tracker-status-ok = אוקיי
+tracker-status-timed_out = פג זמן החיבור
+tracker-status-sleeping = במצב שינה
 
 ## Tracker status columns
-
 tracker-table-column-name = שם
 tracker-table-column-type = סוג
 tracker-table-column-battery = סוללה
 tracker-table-column-ping = פינג
+tracker-table-column-tps = TPS
 tracker-table-column-temperature = טמפ' °C
 tracker-table-column-linear-acceleration = תאוצה X/Y/Z
 tracker-table-column-rotation = סיבוב X/Y/Z
 tracker-table-column-position = מיקום X/Y/Z
+tracker-table-column-stay_aligned = יישור מתמיד
 tracker-table-column-url = כתובת URL
 
 ## Tracker rotation
-
 tracker-rotation-front = קדימה
+tracker-rotation-front_left = קדמי-שמאלי
+tracker-rotation-front_right = קדמי-ימני
 tracker-rotation-left = שמאל
 tracker-rotation-right = ימין
 tracker-rotation-back = אחורה
+tracker-rotation-back_left = אחורי-שמאלי
+tracker-rotation-back_right = אחורי-ימני
+tracker-rotation-custom = מותאם אישית
+tracker-rotation-mounting_reset = (באמצעות כיוון איפוס ההצמדה)
 
 ## Tracker information
-
 tracker-infos-manufacturer = יצרן
 tracker-infos-display_name = שם תצוגה
 tracker-infos-custom_name = שם מותאם אישית
+tracker-infos-url = כתובת URL של הגשש
+tracker-infos-hardware_identifier = מזהה חומרה
+tracker-infos-mac_address = כתובת MAC
+tracker-infos-imu = חיישן IMU
+tracker-infos-board_type = לוח ראשי
+tracker-infos-network_version = גרסת פרוטוקול
+tracker-infos-magnetometer = מגנטומטר
+tracker-infos-magnetometer-status-v1 =
+    { $status ->
+    *[NOT_SUPPORTED] לא נתמך
+    [DISABLED] מושבת
+    [ENABLED] מופעל
+    }
+tracker-infos-packet_loss = אובדן מנות
+tracker-infos-packets_lost = מנות שאבדו
+tracker-infos-packets_received = מנות שהתקבלו
 
 ## Tracker settings
-
+tracker-settings-back = חזרה לרשימת הגששים
+tracker-settings-title = הגדרות גשש
 tracker-settings-assignment_section = שיוך
 tracker-settings-assignment_section-description = לאיזה חלק בגוף החיישן משויך.
 tracker-settings-assignment_section-edit = ערוך שיוך
 tracker-settings-mounting_section = מיקום הרכבה
+tracker-settings-mounting_section-description = היכן הגשש מוצמד?
 tracker-settings-mounting_section-edit = עריכת הרכבה
+tracker-settings-use_mag = אפשר מגנטומטר בגשש זה
+
+# Multiline!
+tracker-settings-use_mag-description = האם גשש זה צריך להשתמש במגנטומטר שלו כדי להפחית סחיפה כאשר השימוש במגנטומטר מותר? <b>אין לכבות את הגשש בזמן החלפת הגדרה זו!</b>
+
+    יש לאפשר תחילה שימוש במגנטומטר, <magSetting>לחצו כאן כדי לעבור להגדרה</magSetting>.
+tracker-settings-use_mag-label = אפשר מגנטומטר
+
+# The .<name> means it's an attribute and it's related to the top key.
+# In this case that is the settings for the assignment section.
+tracker-settings-bone_offset_section = היסט עצם
+tracker-settings-bone_offset_section-description = היסט העצם מגשש זה, במטרים.
+tracker-settings-bone_offset_section-x = X
+tracker-settings-bone_offset_section-y = Y
+tracker-settings-bone_offset_section-z = Z
+tracker-settings-name_section = שם הגשש
 tracker-settings-name_section-description = תן לו כינוי חמוד :)
 tracker-settings-name_section-placeholder = רגל שמאלית של NightyBeast
+tracker-settings-name_section-label = שם הגשש
+tracker-settings-name_section-save_error = לא ניתן לשמור את שם הגשש.
+tracker-settings-forget = שכח גשש
+tracker-settings-forget-description = מנתק את הגשש ומסיר אותו מ-{ -app-name }, יחד עם ההגדרות השמורות שלו (איבר גוף, הצמדה, שם). אם הוא עדיין דולק, הוא יופיע תחת גששים חדשים בדף הבית כדי שתוכלו להוסיף אותו מחדש.
+tracker-settings-forget-label = שכח גשש
+tracker-settings-forget-modal-title = לשכוח את הגשש הזה?
+tracker-settings-forget-modal-cancel = ביטול
+tracker-settings-forget-modal-confirm = שכח גשש
+tracker-settings-imu_graphs-title = נתוני גשש בזמן אמת
+tracker-settings-imu_graphs-raw_accel = תאוצה גולמית
+tracker-settings-imu_graphs-linear_accel = תאוצה לינארית
+tracker-settings-imu_graphs-raw_rotation = סיבוב גולמי
+tracker-settings-imu_graphs-rotation = סיבוב
+tracker-settings-imu_graphs-live-pause = השהיית שידור חי
+tracker-settings-imu_graphs-live-resume = חידוש שידור חי
+tracker-settings-update-unavailable-v2 = לא נמצאו גרסאות
+tracker-settings-update-incompatible = לא ניתן לעדכן. לוח או גרסת קושחה לא תואמים
+tracker-settings-update-low-battery = לא ניתן לעדכן. הסוללה מתחת ל-50%
+tracker-settings-update-up_to_date = מעודכן
+tracker-settings-update-blocked = העדכון אינו זמין; אין גרסה אחרת זמינה.
+tracker-settings-update = עדכן עכשיו
+tracker-settings-update-title = גרסת קושחה
+tracker-settings-current-version = נוכחית
+tracker-settings-latest-version = עדכנית
+tracker-settings-build-date = תאריך בנייה
 
 ## Dongle settings
-
+dongle-infos-model = דגם
+dongle-infos-hardware_revision = גרסת חומרה
+dongle-status-connected = מחובר
 dongle-status-disconnected = מנותק
+dongle-settings-back = חזרה לרשימת הגששים
+dongle-settings-title = הגדרות דונגל
+dongle-settings-name_section = שם הדונגל
+dongle-settings-name_section-description = תנו לו כינוי חמוד :3
+dongle-settings-name_section-placeholder = גאדג'ט ה-USB של Futura
+dongle-settings-update = עדכן עכשיו
+dongle-settings-update-title = גרסת קושחה
+dongle-settings-paired_trackers = גששים מצומדים
+dongle-settings-paired_trackers-empty = עדיין לא צומדו גששים לדונגל זה.
+dongle-settings-pair = צימוד גשש
+dongle-settings-forget_tracker = שכח
+dongle-settings-forget_tracker_aria = שכח את { $name }
+dongle-settings-telemetry-title = טלמטריה בזמן אמת
+dongle-settings-telemetry-select_trackers = בחירת גששים
+dongle-settings-telemetry-select_trackers-summary = { $count } מתוך { $total } גששים
+dongle-settings-telemetry-show_min_max = מינימום/מקסימום
+dongle-settings-telemetry-chart_rssi = עוצמת אות (RSSI) · dBm
+dongle-settings-telemetry-chart_loss = אובדן חבילות · %
+dongle-settings-telemetry-chart_gaps = אירועי פערי אובדן · פערי חבילות ביחס ל-TPS
+dongle-settings-telemetry-footnote = אירועי פערי אובדן מסמנים אזורים שבהם עדכוני חבילות התעכבו ביחס לקצב ה-TPS של הגשש. סימונים כהים ורחבים יותר מציינים משכי ניתוק ארוכים יותר.
+
+# Accessible name and tooltip for the icon-only button that pauses/resumes the live telemetry feed
+dongle-settings-telemetry-live-pause = השהה עדכון חי
+dongle-settings-telemetry-live-resume = חדש עדכון חי
 
 ## Tracker part card info
-
 tracker-part_card-unassigned = לא הוקצה
 
 ## Body assignment menu
-
+body_assignment_menu = היכן תרצו למקם גשש זה?
+body_assignment_menu-description = בחרו את המיקום שאליו תרצו לשייך גשש זה. לחלופין, תוכלו לבחור לנהל את כל הגששים בבת אחת במקום אחד אחד.
+body_assignment_menu-manage_trackers = ניהול כל הגששים
+body_assignment_menu-unassign_tracker = ביטול שיוך גשש
 
 ## Tracker assignment menu
-
+# A -translation_key (with a dash in the front) means that it's a label.
+# It can only be used in the translation file, it's nice for reusing names and that kind of stuff.
+#
+# We are using it here because english doesn't require changing the text in each case but
+# maybe your language does.
+# This line cares about multilines.
+# <b>text</b> means that the text should be bold.
+tracker_selection_menu-neck_warning = <b>אזהרה:</b> גשש לצוואר עלול להיות קטלני אם מהדקים אותו חזק מדי;
+    הרצועה עלולה לחסום את זרימת הדם לראש!
 tracker_selection_menu-neck_warning-done = אני מבין את הסיכונים
 tracker_selection_menu-neck_warning-cancel = ביטול
 
 ## Mounting menu
-
+mounting_selection_menu = לאיזה כיוון פונה גשש זה?
 mounting_selection_menu-close = סגור
 
 ## Sidebar settings
-
+settings-advanced_section = הגדרות מתקדמות
+settings-sidebar-profiles = פרופילים
+settings-profiles-settings = פרופילי הגדרות
+settings-profiles-settings-description = התצורה שלך: גששים, פלטים, איפוסים, קיצורי מקשים וכל הגדרה אחרת. החלפה מחילה אותם מיד.
+settings-profiles-user = פרופילי משתמש
+settings-profiles-user-description = האדם הלובש את הגששים: גובה ופרופורציות גוף.
+settings-profiles-new_settings = פרופיל חדש
+settings-profiles-new_user = פרופיל חדש
+settings-profiles-default_name = פרופיל { $n }
+settings-profiles-start_from = התחל מ-
+settings-profiles-start_from-defaults = ברירות מחדל
+settings-profiles-start_from-copy = עותק של { $name }
+settings-profiles-name = שם הפרופיל
+settings-profiles-create = צור
+settings-profiles-save = שמור
+settings-profiles-cancel = ביטול
+settings-profiles-rename = שנה שם
+settings-profiles-duplicate = שכפל
+settings-profiles-delete = מחק
+settings-profiles-delete-active = בחרו פרופיל אחר כדי למחוק פרופיל זה
+settings-profiles-delete_action = מחק
+settings-profiles-delete_confirm = למחוק את "{ $name }"? לא ניתן לבטל פעולה זו.
+settings-profiles-copy_name = { $name } עותק
+settings-profiles-error-invalid_kind = סוג הפרופיל חסר.
+settings-profiles-error-invalid_name = שמות יכולים להכיל אותיות, ספרות, רווחים, - ו-_ בלבד, עד 64 תווים.
+settings-profiles-error-already_exists = כבר קיים פרופיל בשם זה.
+settings-profiles-error-not_found = פרופיל זה אינו קיים יותר.
+settings-profiles-error-is_active = לא ניתן למחוק את הפרופיל הנבחר. יש לבחור פרופיל אחר תחילה.
+settings-profiles-error-failed = השרת לא הצליח לשמור את קבצי הפרופיל.
+settings-sidebar-search = חיפוש הגדרות ודפים
+settings-sidebar-search-empty = אין תוצאות התואמות לחיפוש שלך
+settings-sidebar-search-hint = הקלידו כדי לחפש בכל ההגדרות והדפים
+settings-sidebar-search-navigate = ניווט
+settings-sidebar-search-open = פתיחה
+settings-sidebar-search-close = סגירה
+settings-search-section-page = דף
+settings-search-manual_proportions = פרופורציות ידניות
 settings-sidebar-general = כללי
+settings-sidebar-outputs = פלטים
+settings-sidebar-routing = ניתוב עצמות
+settings-sidebar-driver = מנהל התקן SteamVR / Monado
+settings-sidebar-resets = איפוסים
+settings-sidebar-stay_aligned = שמירה על יישור
+settings-sidebar-tracking = מעקב
+settings-sidebar-trackers = גששים
 settings-sidebar-interface = ממשק
+settings-sidebar-vrchat_osc = VRChat OSC
+settings-sidebar-osc_vmc = VMC
 settings-sidebar-utils = כלי שירות
 settings-sidebar-serial = טרמינל סידרתי
+settings-sidebar-logs = יומנים
+settings-sidebar-appearance = מראה
+settings-sidebar-home = מסך הבית
+settings-sidebar-checklist = רשימת בדיקות מעקב
+settings-sidebar-behavior = התנהגות
+settings-sidebar-firmware-tool = כלי קושחה לבנייה עצמית (DIY)
+settings-sidebar-vrc_warnings = אזהרות הגדרות VRChat
+settings-sidebar-advanced = מתקדם
 
 ## Bone routing settings
+settings-routing = ניתוב עצמות
+settings-routing-description = בחרו מה כל פלט שולח.
+    SteamVR/Monado, VRChat OSC ו-VMC יכולים לקבל כל אחד סט שונה של חלקי גוף.
+settings-routing-mode = מצב ניתוב
+settings-routing-automatic-label = ניתוב אוטומטי
+settings-routing-automatic-description = שולח כל עצם לפלט המתאים ביותר כך ששום דבר לא יישלח פעמיים. כבו אפשרות זו כדי לבחור את הפלטים עבור כל עצם בעצמכם.
+settings-routing-bone = עצם
+settings-routing-cell-required = חובה עבור פלט זה
+settings-routing-cell-unavailable = הפלט אינו זמין בפלטפורמה זו
+settings-routing-cell-duplicate = העצם מנותבת למספר פלטים, מה שעלול להציג גששים כפולים ביישומים
+settings-routing-duplicate-warning =
+    { $bones } { $boneCount ->
+    [one] מנותבת
+    *[other] מנותבות
+    } למספר פלטים ({ $outputs }), מה שעלול להציג גששים כפולים ביישומים.
+settings-routing-outputs = פלטים
+settings-routing-bones = עצמות
+settings-routing-bones-description = כבו את הניתוב האוטומטי כדי לבחור את העצמות עבור כל פלט בעצמכם.
+settings-routing-legend-sent = נשלח
+settings-routing-legend-not_sent = נתמך, לא נשלח
+settings-routing-legend-unsupported = לא נתמך
+settings-routing-legend-editable = ניתן להחלפה
+settings-routing-output-driver = מנהל התקן SteamVR / Monado
+settings-routing-output-vrc_osc = VRChat OSC
+settings-routing-output-vmc = VMC
+settings-routing-output-bone-count = { $routed } מתוך { $accepts } עצמות מנותבות
+settings-routing-output-badge-sending = שולח
+settings-routing-output-sending-description = מחובר ומקבל עצמות.
+settings-routing-output-badge-stopped = לא פועל
+settings-routing-output-stopped-description = מנהל ההתקן של SteamVR או Monado אינו מחובר.
+settings-routing-output-badge-idle = בהמתנה
+settings-routing-output-idle-description = מופעל, אך לא נמצאה נקודת קצה מרוחקת.
+settings-routing-output-badge-off = כבוי
+settings-routing-output-off-description = מושבת בהגדרות שלו.
+settings-routing-output-badge-empty = לא נותב דבר
+settings-routing-output-empty-description = מופעל, אך לא נותבו אליו עצמות.
+settings-routing-output-badge-unavailable = לא זמין
+settings-routing-output-unavailable-description = הפלט אינו זמין בפלטפורמה זו.
+settings-routing-group-spine = עמוד שדרה ופלג גוף עליון
+settings-routing-group-legs = רגליים
+settings-routing-group-arms = זרועות
+settings-routing-group-fingers = אצבעות
+settings-routing-row-left_fingers = אצבעות יד שמאל
+settings-routing-row-right_fingers = אצבעות יד ימין
+settings-routing-group-toes = בהונות
+settings-routing-row-left_toes = בהונות רגל שמאל
+settings-routing-row-right_toes = בהונות רגל ימין
+settings-routing-hands-warning = <b>אזהרה:</b> ניתוב הידיים ל-SteamVR/Monado מחליף את הקלט מהבקרים האמיתיים שלך.
+    עשו זאת רק אם ברצונכם שגששי { -app-name } יעקבו אחר הידיים שלכם.
 
+    לנתב לשם את הידיים בכל זאת?
 settings-routing-hands-warning-cancel = ביטול
+settings-routing-hands-warning-done = נתב ידיים
 
 ## SteamVR / Monado output settings
 
+settings-driver = מנהל התקן SteamVR / Monado
+settings-driver-description = הגדרות עבור מנהל ההתקן של SlimeVR, המשמש את SteamVR ו-Monado כאחד.
+settings-driver-output_group = פלט
+settings-driver-data_group = נתונים שנשלחים
+settings-driver-enable = הפעל
+settings-driver-enable-description = שליחה וקבלה של הגששים שלכם אל SteamVR או Monado ומהם דרך מנהל ההתקן של SlimeVR. אם אפשרות זו כבויה, הם לא יוכלו להתחבר ל-{ -app-name } כלל.
+settings-driver-status-title = מצב
+settings-driver-status-connection = חיבור מנהל התקן
+settings-driver-status-badge-connected = מחובר
+settings-driver-status-badge-waiting = ממתין
+settings-driver-status-badge-disabled = כבוי
+settings-driver-status-badge-unavailable = לא זמין
+settings-driver-status-connection-connected = מנהל התקן מחובר ומקבל את הגששים שלכם.
+settings-driver-status-connection-waiting = ממתין לחיבור של SteamVR או Monado דרך מנהל ההתקן של SlimeVR.
+settings-driver-status-connection-disabled = כבוי, ולכן דבר לא יכול להתחבר.
+settings-driver-status-connection-unavailable = פלט זה אינו קיים בפלטפורמה זו.
+settings-driver-bones = עצמות שנשלחות
+settings-driver-bones-description = אילו עצמות פלט זה שולח מוגדר תחת ניתוב עצמות.
+settings-driver-bones-link = פתח ניתוב עצמות
+settings-driver-velocity = שלח מהירות
+settings-driver-velocity-description = שליחת נתוני מהירות קווית וזוויתית למנהל ההתקן. מאפשר חיזוי תנוחת גששים ב-SteamVR/Monado ותאימות עם יישומים המצפים לנתונים אלו.
 
 ## Tracker mechanics
-
+settings-general-mounting_method = שיטת כיול הצמדה
+settings-general-mounting_method-pose_only = בשימוש רק עבור כיול הצמדה לפי תנוחה.
+settings-general-mounting_method-description = באיזו שיטת כיול הצמדה להשתמש כדי לכייל את כיווני ההצמדה של הגששים.
 settings-general-tracker_mechanics-filtering = סינון
-settings-general-tracker_mechanics-filtering-type-none = ללא סינון
-settings-general-tracker_mechanics-filtering-type-none-description = השתמש בערכי סיבוב כפי שהם. לא יעשה שום סינון.
-settings-general-tracker_mechanics-filtering-type-smoothing = החלקה
-settings-general-tracker_mechanics-filtering-type-smoothing-description = מחליק את התנועות אך מוסיף השהיה מסויימת.
-settings-general-tracker_mechanics-filtering-type-prediction = חיזוי
-settings-general-tracker_mechanics-filtering-amount = כמות
+settings-general-tracker_mechanics-filtering-smoothing-strength = עוצמת החלקה
+settings-general-tracker_mechanics-filtering-smoothing-strength-description = מחליק את התנועה. הגדירו ל-0 כדי להשבית.
+settings-general-tracker_mechanics-filtering-prediction-strength = עוצמת חיזוי
+settings-general-tracker_mechanics-filtering-prediction-strength-description = מפצה על השהיה. הגדירו ל-0 כדי להשבית.
+settings-general-fk_settings-reset_behaviour_group = התנהגות איפוס
+settings-general-tracker_mechanics-yaw-reset-smooth-time = זמן החלקת איפוס סבסוב (Yaw)
+settings-general-tracker_mechanics-yaw-reset-smooth-time-description = מחליק את סיבובי הגששים בעת ביצוע איפוס סבסוב (Yaw). 0s משבית החלקה.
+settings-general-tracker_mechanics-save_mounting_reset = שמור כיול הצמדה אוטומטי
+settings-general-tracker_mechanics-save_mounting_reset-description = שומר את כיול ההצמדה האוטומטי של הגששים בין הפעלות מחדש. שימושי
+    כאשר לובשים חליפה שבה הגששים אינם זזים בין הפעלות. <b>לא מומלץ למשתמשים רגילים!</b>
+settings-general-tracker_mechanics-magnetometer_group = מגנטומטר
+settings-general-tracker_mechanics-connection_group = חיבור
+settings-general-tracker_mechanics-use_mag_on_all_trackers = השתמש במגנטומטר בכל גששי ה-IMU התומכים בכך
+settings-general-tracker_mechanics-use_mag_on_all_trackers-description = משתמש במגנטומטר בכל הגששים שברשותם קושחה תואמת, ומפחית סחיפה בסביבות מגנטיות יציבות.
+    ניתן להשבית לכל גשש בנפרד בהגדרות הגשש. <b>נא לא לכבות אף אחד מהגששים בזמן החלפת הגדרה זו!</b>
+settings-general-tracker_mechanics-trackers_over_usb = גששים דרך USB
+settings-general-tracker_mechanics-trackers_over_usb-description = מאפשר קבלת נתוני גשש HID דרך USB. ודאו ש<b>חיבור דרך HID</b> מופעל בגששים המחוברים!
+settings-general-tracker_mechanics-timeout_delay = השהיית פסק זמן
+settings-general-tracker_mechanics-timeout_delay-description = כמה זמן עד שגשש יסומן כ-'{ tracker-status-disconnected }' כאשר החיבור אובד.
+settings-stay_aligned-description = שמירה על יישור מפחיתה את סחיפת ה-IMU של הגששים. גששים שנשארים ללא תנועה ננעלים במקומם, ללא צורך בהגדרה. כדי לתקן גששים גם בזמן תנועה, הקליטו את התנוחות שבהן אתם משתמשים איתם.
+settings-stay_aligned-enabled-label = הפעל שמירה על יישור
+settings-stay_aligned-enabled-label-description = הפעל או כבה את Stay Aligned עבור כל הגששים שלך.
+settings-stay_aligned-status_group = מצב
+settings-stay_aligned-status-correction = תיקון
+settings-stay_aligned-status-position = מנח נוכחי שזוהה
+settings-stay_aligned-position-unknown = לא זוהה
+settings-stay_aligned-position-standing = עמידה
+settings-stay_aligned-position-sitting = ישיבה
+settings-stay_aligned-position-flat = על הרצפה
+settings-stay_aligned-position-kneeling = כריעה
+settings-stay_aligned-trackers-missing = אין גשש עבור: { $parts }.
+settings-stay_aligned-status-badge-disabled = כבוי
+settings-stay_aligned-status-badge-correcting = מתקן
+settings-stay_aligned-status-badge-not_correcting = לא מתקן
+settings-stay_aligned-status-text-disabled = הפעל את Stay Aligned כדי לתקן את הגששים שלך.
+settings-stay_aligned-status-text-correcting = גששים בתנועה מתוקנים לפי התנוחה שבה אתה נמצא.
+settings-stay_aligned-status-text-pose_unusable = גששים בתנועה אינם מתוקנים בתנוחה זו.
+settings-stay_aligned-status-pose-name = { $pose }.
+settings-stay_aligned-status-badge-pose-ready = מוכן
+settings-stay_aligned-status-badge-pose-not_recorded = לא הוקלט
+settings-stay_aligned-status-badge-pose-disabled = כבוי
+settings-stay_aligned-status-badge-pose-unknown = לא מזוהה
+settings-stay_aligned-status-pose-ready = ניתן לתקן גששים בתנועה באמצעות תנוחה זו.
+settings-stay_aligned-status-pose-not_recorded = הקלט תנוחה זו כדי שניתן יהיה לתקן בה גששים בתנועה.
+settings-stay_aligned-status-pose-disabled = תנוחה זו כבויה, לכן גששים בתנועה אינם מתוקנים בה.
+settings-stay_aligned-status-pose-unknown = המנח שלך אינו תואם לאף תנוחה, לכן גששים בתנועה אינם מתוקנים.
+settings-stay_aligned-status-largest_correction = התיקון הגדול ביותר
+settings-stay_aligned-status-largest_correction-part = { $part }, מאז האיפוס האחרון שלך.
+settings-stay_aligned-status-largest_correction-none = לא תוקן אף גשש מאז האיפוס האחרון שלך.
+settings-stay_aligned-status-largest_correction-off = שום דבר אינו מתוקן בזמן ש-Stay Aligned כבוי.
+settings-stay_aligned-poses_group = תנוחות מנוחה
+settings-stay_aligned-poses_group-description = Stay Aligned צריך לדעת כיצד הרגליים שלך מונחות בכל תנוחה שבה אתה משחק. הקלט את התנוחות שבהן אתה משתמש. נעשה שימוש ברגליים ובפלג הגוף העליון בלבד; הזרועות והידיים יכולות להיות בכל מקום.
+settings-stay_aligned-pose-standing = עמידה
+settings-stay_aligned-pose-standing-description = עמוד בנינוחות כשהרגליים בעמידה הטבעית שלהן.
+settings-stay_aligned-pose-sitting = ישיבה על כיסא
+settings-stay_aligned-pose-sitting-description = שב בנינוחות על כיסא, כשכפות הרגליים נוגעות ברצפה.
+settings-stay_aligned-pose-flat = ישיבה על הרצפה או שכיבה על הגב
+settings-stay_aligned-pose-flat-description = שב בנינוחות על הרצפה כשהרגליים פשוטות לפניך.
+settings-stay_aligned-badge-recorded = הוקלט
+settings-stay_aligned-badge-not_recorded = לא הוקלט
+settings-stay_aligned-badge-default = ברירת מחדל
+settings-stay_aligned-record = הקלט
+settings-stay_aligned-record_again = הקלט שוב
+settings-stay_aligned-toggle-record_first = הקלט תנוחה זו תחילה
+settings-stay_aligned-debug-label = ניפוי שגיאות
+settings-stay_aligned-debug-description = נא לצרף את ההגדרות שלך בעת דיווח על בעיות ב-Stay Aligned.
+settings-stay_aligned-debug-copy-label = העתק הגדרות ללוח
+settings-stay_aligned-debug-copy-short = העתק
 
 ## Stay Aligned pose recorder
-
+settings-stay_aligned-recorder-close = ביטול
+settings-stay_aligned-recorder-step-trackers = גששים
+settings-stay_aligned-recorder-step-full_reset = איפוס מלא
+settings-stay_aligned-recorder-step-mounting = כיול הרכבה
+settings-stay_aligned-recorder-step-feet_mounting = כיול כפות רגליים
+settings-stay_aligned-recorder-step-record = הקלטת תנוחה
+settings-stay_aligned-recorder-trackers-intro = Stay Aligned דורש גשש חזה, מותניים או אגן, ובנוסף גששים לשתי הירכיים ולשני הקרסוליים.
+settings-stay_aligned-recorder-trackers-assign = שייך גששים
+settings-stay_aligned-recorder-full_reset-intro = תנוחות נמדדות מגששים מכוילים, לכן הגששים שלך זקוקים לאיפוס מלא תחילה.
+settings-stay_aligned-recorder-mounting-intro = כיווני הרגליים שלך נמדדים לפי אופן הרכבת הגששים, לכן יש לכייל אותם תחילה.
+settings-stay_aligned-recorder-feet_mounting-intro = זוויות כפות הרגליים שלך נמדדות לפי אופן הרכבת גששי כפות הרגליים, ולכפות הרגליים יש כיול משלהן.
+settings-stay_aligned-recorder-arms = הזרועות והידיים יכולות להיות בכל מקום.
+settings-stay_aligned-recorder-record-step-0 = 1. לחץ על "התחל", ולאחר מכן היכנס לתנוחה.
+settings-stay_aligned-recorder-record-step-1 = 2. הישאר ללא תנועה. התנוחה נשמרת ברגע שכל הגששים שלך יציבים.
+settings-stay_aligned-recorder-start = התחל
+settings-stay_aligned-recorder-start_over = התחל מחדש
+settings-stay_aligned-recorder-try_again = נסה שוב
+settings-stay_aligned-recorder-redo_preparation = בצע הכנה מחדש
+settings-stay_aligned-recorder-live-hold = החזק את התנוחה ושמור על הגששים ללא תנועה.
+settings-stay_aligned-recorder-live-wrong_pose = תנוחה שגויה.
+settings-stay_aligned-recorder-live-detected = זוהה: { $position }.
+settings-stay_aligned-recorder-live-not_still = חלק מהגששים לא נשארו ללא תנועה.
+settings-stay_aligned-recorder-live-missing = חלק מהגששים חסרים.
+settings-stay_aligned-recorder-live-not_calibrated = הגששים שלך זקוקים לאיפוס תחילה.
+settings-stay_aligned-recorder-part-upper_body = פלג גוף עליון
+settings-stay_aligned-recorder-state-still = ללא תנועה
+settings-stay_aligned-recorder-state-moving = בתנועה
 
 ## Keybinds Page
-
+settings-keybinds-description = שנה קיצורי מקשים עבור פעולות שונות
+keybind_config-keybind_name = קיצור מקשים
+keybind_config-keybind_value = צירוף מקשים
+keybind_config-keybind_delay = השהיה (שניות)
+settings-keybinds_full-reset = איפוס מלא
+settings-keybinds_yaw-reset = איפוס סבסוב
+settings-keybinds_mounting-reset = איפוס הרכבה
+settings-keybinds_feet-mounting-reset = איפוס הרכבת כפות רגליים
+settings-keybinds_pause-tracking = השהה מעקב
+settings-keybinds_reset-all-button = אפס הכול
+settings-keybinds-system-managed-description = סביבת העבודה שלך מנהלת קיצורי דרך גלובליים בעצמה, ולכן יש לשנות אותם בהגדרות המערכת.
+settings-keybinds-open-system-settings-button = פתח הגדרות מערכת
+settings-keybinds-system-managed-hint = מוגדר בהגדרות המערכת
+settings-keybinds-unsupported-description = קיצורי מקשים גלובליים אינם נתמכים בפלטפורמה זו.
+settings-sidebar-keybinds = קיצורי מקשים
+settings-keybinds-recorder-modal-title = הקצה קיצור מקשים עבור
+settings-keybinds-recorder-modal-unbind-button = בטל שיוך
+settings-keybinds-recorder-modal-done-button = סיום
 settings-keybinds-recorder-modal-cancel-button = ביטול
+settings-keybinds-recorder-modal-key-enter = Enter
+settings-keybinds-recorder-modal-key-backspace = Backspace
+settings-keybinds-recorder-modal-key-escape = Esc
+settings-keybinds-already-assigned = כבר בשימוש על ידי { $name }
+settings-keybinds-click-to-record = לחץ להקלטת קיצור
+settings-keybinds-change-shortcut = לחץ לשינוי קיצור
+settings-keybinds-reset-single = אפס קיצור מקשים לברירת מחדל
+settings-reset-single = אפס הגדרה זו לברירת המחדל
+settings-keybinds-recorder-hint-recording = החזק את המקשים הרצויים ואז שחרר אותם
+settings-keybinds-error-unsupported-key = לא ניתן להשתמש במקש זה בקיצור דרך
+settings-keybinds-error-add-modifier = החזק Ctrl, Alt או Super יחד עם מקש זה
 
 ## FK/Tracking settings
 
+# Floor clip:
+# Why the name: came from the idea of noclip in video games, but is the opposite where clipping to the floor is a desired feature
+# Definition: prevents the foot trackers from going lower than they were when a reset was performed
+settings-general-fk_settings-leg_tweak-floor_clip = מניעת חדירה לרצפה
+
+# Skating correction:
+# Why the name: without this enabled the feet will often slide across the ground as if you're skating across the ground.
+#  Since this largely prevents this, it corrects for it hence skating correction.
+# Definition: Guesses when each foot is in contact with the ground and uses that information to lock them in place.
+settings-general-fk_settings-leg_tweak-skating_correction = תיקון החלקה
+settings-general-fk_settings-leg_tweak-toe_snap = הצמדת בהונות
+settings-general-fk_settings-leg_tweak-foot_plant = הצמדת כפות רגליים
+settings-general-fk_settings-leg_tweak-skating_correction-amount = עוצמת תיקון החלקה
+settings-general-fk_settings-leg_tweak-skating_correction-amount-description = ערך גבוה יותר יגרום לתיקון אגרסיבי יותר על חשבון הדיוק במהלך תנועות מסוימות.
+settings-general-fk_settings-leg_tweak-skating_correction-description = מתקן החלקה של כפות הרגליים, אך עלול להפחית את הדיוק במהלך תנועות מסוימות.
+settings-general-fk_settings-leg_tweak-floor_clip-description = מונע מכפות הרגליים לחדור דרך הרצפה על ידי הזזתן כלפי מעלה כאשר הדבר קורה.
+settings-general-fk_settings-leg_tweak-toe_snap-description = כאשר לא משתמשים בגששי כפות רגליים, משער את סיבוב כפות הרגליים בעת עלייה על קצות האצבעות.
+settings-general-fk_settings-leg_tweak-foot_plant-description = כאשר לא משתמשים בגששי כפות רגליים, שומר על כפות הרגליים מקבילות לקרקע כשהן נוגעות בה.
+settings-general-fk_settings-leg_fk = מעקב רגליים
+settings-general-fk_settings-leg_fk-reset_mounting_feet-v1 = אלץ כיול הרכבת כפות רגליים
+settings-general-fk_settings-leg_fk-reset_mounting_feet-description-v1 = אלץ כיול הרכבת כפות רגליים במהלך כיול הרכבת הגוף.
+settings-general-fk_settings-constraints_group = מגבלות
+settings-general-fk_settings-enforce_joint_constraints = גבולות שלד
+settings-general-fk_settings-enforce_joint_constraints-enforce_constraints-description = מונע ממפרקים להסתובב מעבר למגבלה שלהם
+settings-general-fk_settings-position_group = מעקב מיקום
+settings-general-fk_settings-ik = נתוני מיקום
+settings-general-fk_settings-ik-use_position-description = משתמש בנתוני מיקום מגששים המספקים אותם עבור IK. בעת הפעלת אפשרות זו, הקפד לבצע איפוס מלא וכיול מחדש במשחק.
+settings-general-fk_settings-reset_settings-reset_reliable_reference_attitude = איפוס מנח HMD
+settings-general-fk_settings-reset_settings-reset_reliable_reference_attitude-description = אפס את הסיבוב האנכי של משקפי VR בעת ביצוע איפוס מלא. שימושי בעת ענידה על המצח עבור VTubing או לכידת תנועה. אין להפעיל עבור VR.
+settings-general-fk_settings-arms_mounting_reset_mode = מצב איפוס הרכבת זרועות
+settings-general-fk_settings-arms_mounting_reset_mode-description = שנה את תנוחת הזרועות הצפויה בעת איפוס הרכבה.
+settings-general-fk_settings-arms_mounting_reset_mode-back = אחורה
+settings-general-fk_settings-arms_mounting_reset_mode-back-description = מצפה שהזרועות העליונות יהיו מופנות אחורה והאמות קדימה. מומלץ עבור VR.
+settings-general-fk_settings-arms_mounting_reset_mode-t_pose = תנוחת T
+settings-general-fk_settings-arms_mounting_reset_mode-t_pose-description = מצפה שהזרועות יהיו מורמות לצדדים.
+settings-general-fk_settings-arms_mounting_reset_mode-forward = קדימה
+settings-general-fk_settings-arms_mounting_reset_mode-forward-description = מצפה שהזרועות יהיו מורמות קדימה. מומלץ עבור VTubing.
+settings-general-fk_settings-skeleton_settings-ratios = יחסי שלד
+settings-general-fk_settings-skeleton_settings-ratios-description = התאם את התנהגות השלד. ייתכן שתצטרך לכוונן את הפרופורציות שלך לאחר שינוי הגדרות אלה.
+settings-general-fk_settings-skeleton_settings-spine_curvature = עקמומיות עמוד השדרה
+settings-general-fk_settings-skeleton_settings-spine_curvature-description = עד כמה עמוד השדרה מתכופף בעת התכופפות במקום להישאר ישר. השתמש בערך נמוך לתנועות קשיחות יותר או בערך גבוה לתנועות גמישות יותר.
+settings-general-fk_settings-skeleton_settings-impute_spine_from_upper_to_lower = הערכת גששי עמוד שדרה חסרים מלמעלה למטה
+settings-general-fk_settings-skeleton_settings-impute_spine_from_upper_to_lower-description = עבור גששי עמוד שדרה חסרים, באיזו מידה להסתמך על הגששים התחתונים במקום על העליונים. השתמש בערך נמוך לבידוד אגן טוב יותר או בערך גבוה להגברת היציבות בשכיבה.
+settings-general-fk_settings-skeleton_settings-interpolate_upper_legs_twist_with_lower_legs = התאמת פיתול הירכיים לפי השוקיים
+settings-general-fk_settings-skeleton_settings-interpolate_upper_legs_twist_with_lower_legs-description = באיזו מידה הפיתול של הירכיים עוקב אחר השוקיים. השתמש בערך נמוך עבור לכידת תנועה או בערך גבוה עבור VR.
+settings-general-fk_settings-self_localization-title = מצב לכידת תנועה
+settings-general-fk_settings-self_localization-description = מצב לכידת תנועה מאפשר לשלד לעקוב בקירוב אחר מיקומו ללא כל גשש מיקום.
 
 ## Gesture control settings (tracker tapping)
+settings-general-gesture_control-subtitle = פעולות גשש
+settings-general-gesture_control-description = מאפשר להפעיל איפוסים על ידי הקשה חוזרת על גשש או לחיצה על הכפתור שלו.
 
+# This is a unit: 3 taps, 2 taps, 1 tap
+# $amount (Number) - Amount of taps (touches to the tracker's case)
+settings-general-gesture_control-taps =
+    { $amount ->
+    [one] הקשה אחת
+    *[other] { $amount } הקשות
+    }
+
+# This is a unit: 3 trackers, 2 trackers, 1 tracker
+# $amount (Number) - Amount of trackers
+settings-general-gesture_control-trackers =
+    { $amount ->
+    [one] גשש אחד
+    *[other] { $amount } גששים
+    }
+settings-general-gesture_control-BUTTON = כפתור
+settings-general-gesture_control-TAP = הקשה
+settings-general-gesture_control-BOTH = שניהם
+settings-general-gesture_control-column-action = פעולה
+settings-general-gesture_control-column-tracker = גשש
+settings-general-gesture_control-column-method = שיטה
+settings-general-gesture_control-column-taps = הקשות
+settings-general-gesture_control-column-delay = השהיה
+settings-general-gesture_control-yawReset-name = איפוס סבסוב
+settings-general-gesture_control-fullReset-name = איפוס מלא
+settings-general-gesture_control-mountingReset-name = כיול הרכבה
+
+# The number of trackers that can have higher acceleration before a tap is rejected
+settings-general-gesture_control-tapsTrackersOverThreshold = מספר גששים מעל סף ההקשה
+settings-general-gesture_control-numberTrackersOverThreshold-description = הגדל ערך זה אם זיהוי ההקשה אינו פועל. אל תגדיל אותו מעבר לנדרש כדי למנוע זיהויי שווא.
 
 ## Appearance settings
-
+settings-interface-appearance = מראה
+settings-interface-appearance-text_group = טקסט
+settings-interface-appearance-language_group = שפה
+settings-utils-advanced-developer_group = מפתח
+settings-general-interface-dev_mode = מצב מפתח
 settings-general-interface-dev_mode-description = This mode can be useful if you need in-depth data or need to interact with connected trackers on a more advanced level.
+settings-general-interface-theme = ערכת צבעים
+settings-general-interface-theme-description = הצבעים המשמשים בכל הממשק.
+settings-general-interface-lang = בחר שפה
+settings-general-interface-lang-description = שנה את שפת ברירת המחדל.
+settings-general-interface-lang-placeholder = בחר את השפה לשימוש
+
+# Keep the font name untranslated
+settings-interface-appearance-font = גופן ממשק
+settings-interface-appearance-font-description = פעולה זו משנה את הגופן המשמש את הממשק.
+settings-interface-appearance-font-placeholder = גופן ברירת מחדל
+settings-interface-appearance-font-os_font = גופן מערכת ההפעלה
+settings-interface-appearance-font-slime_font = גופן ברירת מחדל
+settings-interface-appearance-font_size = קנה מידה בסיסי של גופן
+settings-interface-appearance-font_size-description = פעולה זו משפיעה על גודל הגופן של כל הממשק מלבד חלונית הגדרות זו.
 
 ## Notification settings
-
+settings-general-interface-feedback_sound = צליל משוב
+settings-general-interface-feedback_sound-description = אפשרות זו משמיעה צליל בעת הפעלת איפוס.
+settings-general-interface-feedback_sound-volume = עוצמת צליל משוב
+settings-general-interface-feedback_sound-volume-description = כמה חזק נשמע צליל האיפוס.
+settings-general-interface-connected_trackers_warning = אזהרת גששים מחוברים
+settings-general-interface-connected_trackers_warning-description = אפשרות זו תציג חלון קופץ בכל פעם שתנסו לצאת מ-{ -app-name } כשגשש אחד או יותר עדיין מחוברים. היא מזכירה לכם לכבות את הגששים בסיום השימוש כדי לחסוך בסוללה.
 
 ## Behavior settings
-
+settings-interface-behavior = התנהגות
+settings-interface-notifications = התראות
+settings-interface-behavior-desktop_group = שולחן עבודה
+settings-interface-behavior-input_group = קלט
+settings-interface-behavior-privacy_group = פרטיות
+settings-general-interface-use_tray = מזעור למגש המערכת
+settings-general-interface-use_tray-description = מאפשר לסגור את החלון מבלי לסגור את שרת { -app-name }, כך שתוכלו להמשיך להשתמש בו בלי שממשק המשתמש יפריע.
+settings-general-interface-discord_presence = שיתוף פעילות ב-Discord
+settings-general-interface-discord_presence-description = מדווח ללקוח ה-Discord שלכם שאתם משתמשים ב-{ -app-name }, יחד עם מספר גששי ה-IMU שבשימוש.
+settings-general-interface-discord_presence-message =
+    { $amount ->
+    [0] שימוש ב-{ -app-name }
+    [one] שימוש בגשש אחד
+    *[other] שימוש ב-{ $amount } גששים
+    }
+settings-interface-behavior-error_tracking = איסוף שגיאות באמצעות Sentry.io
+settings-interface-behavior-error_tracking-label = שליחת שגיאות למפתחים
+settings-interface-behavior-error_tracking-summary = שיתוף דוחות שגיאות ונתוני אבחון כדי שניתן יהיה לאתר ולתקן באגים.
+settings-interface-behavior-error_tracking-unconfigured = לא הוגדרה כתובת לדיווח שגיאות. דוחות שגיאות אינם נשלחים ל-SlimeVR או לכל שרת חיצוני.
+settings-interface-behavior-error_tracking-no_personal_data = <b>איננו אוספים מידע אישי</b> כגון כתובת ה-IP שלכם או פרטי ההתחברות לרשת האלחוטית. { -app-name } מכבד את הפרטיות שלכם!
+settings-interface-behavior-error_tracking-collects = כדי לספק את חוויית המשתמש הטובה ביותר, אנו אוספים:
+settings-interface-behavior-error_tracking-collects-errors = דוחות שגיאות ומדדי ביצועים
+settings-interface-behavior-error_tracking-collects-system = מידע על מערכת ההפעלה וחומרת הגששים
+settings-interface-behavior-error_tracking-collects-recordings = הקלטות של ממשק { -app-name } (שדות טקסט מוסתרים)
+settings-interface-behavior-error_tracking-collects-usage = באילו תכונות אתם משתמשים
+settings-interface-behavior-error_tracking-collects-proportions = את פרופורציות הגוף שלכם, כדי לעזור לנו לשפר את המדידה האוטומטית
+settings-interface-behavior-error_tracking-footer = נתונים אלו מקושרים למזהה אקראי ולא לזהותכם האישית, והם עוזרים לנו לזהות באגים ותקלות ב-{ -app-name }. האיסוף מתבצע באמצעות Sentry.io.
+settings-interface-behavior-error_tracking-details = מה אנו אוספים
+settings-interface-behavior-bvh_directory = תיקייה לשמירת הקלטות BVH
+settings-interface-behavior-bvh_directory-description = בחרו תיקייה לשמירת הקלטות ה-BVH שלכם במקום לבחור מיקום שמירה בכל פעם מחדש.
+settings-interface-behavior-bvh_directory-label = תיקייה להקלטות BVH
+settings-interface-behavior-bvh_directory-browse = בחר תיקייה…
+settings-interface-behavior-bvh_directory-clear = נקה
+settings-interface-behavior-bvh_directory-placeholder = שאל היכן לשמור בכל פעם
+settings-interface-behavior-skeleton_mesh = סגנון תצוגה מקדימה של השלד
+settings-interface-behavior-skeleton_mesh-description = ציור תצוגת הגוף באמצעות צורות תלת-ממד מלאות במקום קווים פשוטים. מומלץ לכבות במחשבים חלשים.
+settings-interface-behavior-skeleton_mesh-label = שימוש בצורות תלת-ממד
+settings-interface-behavior-skeleton_mesh-lines = קווים
+settings-interface-behavior-skeleton_mesh-mesh = צורות תלת-ממד
+settings-interface-behavior-controller_nav = ניווט באמצעות בקר משחק
+settings-interface-behavior-controller_nav-description = הזזת המיקוד בממשק באמצעות בקר משחק: משטח הכיוונים (D-pad) או הסטיק השמאלי מעבירים בין פקדים, A מפעיל ו-B חוזר אחורה, רק כאשר בקר מחובר. החזקת Ctrl או Alt עם מקשי החצים תמיד מעבירה את המיקוד באותו אופן.
 
 ## Serial settings
-
 settings-serial = טרמינל סידרתי
+
+# This cares about multilines
+settings-serial-description = זהו זרם מידע חי לתקשורת טורית דרך USB.
+    עשוי להיות שימושי לניפוי שגיאות קושחה או חומרה.
+settings-serial-connection_lost = החיבור ליציאה הטורית אבד. מתחבר מחדש...
+settings-serial-busy = היציאה נמצאת בשימוש על ידי עדכון קושחה, המסוף יתחדש לאחר מכן
+settings-serial-opening = פותח את היציאה הטורית...
+settings-serial-open_failed = לא ניתן לפתוח את היציאה הטורית. בדקו שאף תוכנה אחרת אינה משתמשת בה ושיש לכם הרשאת גישה אליה.
+settings-serial-no_port = לא נבחר התקן טורי
+settings-serial-reboot = הפעלה מחדש
+settings-serial-factory_reset = איפוס להגדרות יצרן
+
+# This cares about multilines
+# <b>text</b> means that the text should be bold
+settings-serial-factory_reset-warning = <b>אזהרה:</b> פעולה זו תאפס את הגשש להגדרות היצרן.
+    משמעות הדבר היא שהגדרות ה-Wi-Fi והכיול <b>יאבדו לחלוטין!</b>
+settings-serial-factory_reset-warning-ok = אני יודע מה אני עושה
 settings-serial-factory_reset-warning-cancel = ביטול
+settings-serial-serial_select = בחירת יציאה טורית
+settings-serial-get_wifi_scan = סריקת רשתות Wi-Fi
+settings-serial-enter_pairing = כניסה למצב צימוד
+settings-serial-exit_pairing = יציאה ממצב צימוד
+settings-serial-calibrate = כיול
+settings-serial-six_side_calibrate = כיול 6 פאות
+settings-serial-dfu = כניסה למצב DFU
+settings-serial-meow = מיאו!
+settings-serial-save_logs = שמור לקובץ
+settings-serial-send_command = שלח
+settings-serial-send_command-placeholder = פקודה...
+settings-serial-disconnect = התנתק
+settings-serial-connect = התחבר
+settings-serial-send_command-warning = <b>אזהרה:</b> הרצת פקודות טוריות עלולה לגרום לאובדן נתונים או להשבתת הגששים.
+settings-serial-send_command-warning-ok = אני יודע מה אני עושה
 settings-serial-send_command-warning-cancel = ביטול
+settings-serial-search = חיפוש בפלט
+settings-serial-commands = פקודות
+settings-serial-module = מודול
+settings-serial-module-all = כל המודולים
 
 ## Logs settings
-
+settings-logs = יומנים
+settings-logs-description = עקבו אחר היומנים בזמן אמת. בעת בקשת עזרה, ייצאו אותם וצרפו את קובץ ה-.zip להודעה שלכם.
+settings-logs-tab-live = בזמן אמת
+settings-logs-tab-files = קבצים ({ $count })
+settings-logs-copy = העתק שורות מוצגות
+settings-logs-export_all = ייצא את כל היומנים (.zip)
+settings-logs-export-title = ייצוא יומנים
+settings-logs-export-all = כל קובצי היומן (.zip)
+settings-logs-export-all-description = כל קובצי היומן, לדיווח על באגים
+settings-logs-export-source = קובצי { $source } בלבד (.zip)
+settings-logs-export-selected =
+    { $count ->
+    [one] ייצוא קובץ נבחר אחד (.zip)
+    *[other] ייצוא { $count } קבצים נבחרים (.zip)
+    }
+settings-logs-sources = מקורות
+settings-logs-module = מודול
+settings-logs-module-all = כל המודולים
+settings-logs-source-all = הכול
+settings-logs-source-slimevr_server = שרת
+settings-logs-source-gui = ממשק משתמש
+settings-logs-source-openvr_driver = מנהל התקן OpenVR
+settings-logs-source-bindings_provider = ספק הקצאות
+settings-logs-level = רמה
+settings-logs-level-debug = ניפוי שגיאות
+settings-logs-level-info = מידע
+settings-logs-level-warn = אזהרה
+settings-logs-level-error = שגיאה
+settings-logs-logger = רשם
+settings-logs-logger-all = הכול
+settings-logs-search = חיפוש הודעות
+settings-logs-filters = מסננים
+settings-logs-details-show = הצג פרטים
+settings-logs-details-hide = הסתר פרטים
+settings-logs-new_lines =
+    { $count ->
+    [one] שורה חדשה אחת
+    *[other] { $count } שורות חדשות
+    }
+settings-logs-status-live = בזמן אמת
+settings-logs-status-paused = מושהה
+settings-logs-status-file = קובץ
+settings-logs-lines =
+    { $total ->
+    [one] שורה אחת
+    *[other] { $total } שורות
+    }
+settings-logs-lines-filtered = { $shown } מתוך { $total } שורות
+settings-logs-pause = השהה
+settings-logs-resume = המשך
+settings-logs-clear = נקה תצוגה
+settings-logs-open_folder = פתח תיקיית יומנים
+settings-logs-back = חזרה לקבצים
+settings-logs-viewing = צפייה ב-{ $name }
+settings-logs-files-empty = אין קובצי יומן עדיין.
+settings-logs-files-current = נוכחי
+settings-logs-files-part = חלק { $part }
+settings-logs-files-count =
+    { $count ->
+    [one] קובץ אחד
+    *[other] { $count } קבצים
+    }
+settings-logs-files-view = הצג
+settings-logs-files-save = שמור
 
 ## OSC VRChat settings
+settings-osc-vrchat = VRChat OSC
 
+# This cares about multilines
+settings-osc-vrchat-description-v1 = שנו הגדרות הייחודיות ל-VRChat OSC ולתקן OSC Trackers המשמש לשליחת
+    נתוני מעקב ליישומים ללא SteamVR (לדוגמה, Quest עצמאי).
+    ודאו שהפעלתם את OSC בתוך VRChat דרך תפריט הפעולות תחת OSC > Enabled.
+settings-osc-vrchat-output_group = פלט
+settings-osc-vrchat-network_group = רשת
+settings-osc-vrchat-enable = הפעל
+settings-osc-vrchat-enable-description = הפעלה או כיבוי של שליחת נתונים וקבלתם.
+settings-osc-vrchat-network = פורטים ברשת
+settings-osc-vrchat-network-port_in =
+    .label = פורט נכנס
+    .placeholder = פורט נכנס (ברירת מחדל: 9001)
+settings-osc-vrchat-network-port_out =
+    .label = פורט יוצא
+    .placeholder = פורט יוצא (ברירת מחדל: 9000)
+settings-osc-vrchat-network-address = כתובת רשת
+settings-osc-vrchat-network-address-description-v1 = בחרו לאיזו כתובת לשלוח נתונים. עבור VRChat ניתן להשאיר ללא שינוי.
+settings-osc-vrchat-network-address-placeholder = כתובת IP של VRChat
 
 ## VRChat OSC status
-
+settings-osc-vrchat-status-title = מצב
+settings-osc-vrchat-status-input = קלט
 settings-osc-vrchat-status-tracking = סיבוב
+settings-osc-vrchat-status-output = פלט
+settings-osc-vrchat-status-oscquery = OSCQuery
+settings-osc-vrchat-status-input-idle = לא מאזין
+settings-osc-vrchat-status-input-listening = מאזין בפורט {$port}
+settings-osc-vrchat-status-input-last-data = נתונים אחרונים מ-VRChat: {$elapsed}.
+settings-osc-vrchat-status-input-no-data = טרם התקבלו נתונים מ-VRChat.
+settings-osc-vrchat-status-tracking-received = תנוחה אחרונה שהתקבלה: {$elapsed}.
+settings-osc-vrchat-status-tracking-disabled = VRChat מחובר, אך אינו שולח נתוני מעקב של הראש או פרקי הידיים. הפעילו את מתג נתוני המעקב של OSC בהגדרות VRChat. <OscTrackingLink>ראו כיצד להפעיל זאת.</OscTrackingLink>
+settings-osc-vrchat-status-tracking-unknown = ממתין לחיבור של VRChat.
+settings-osc-vrchat-status-output-idle = אין יעד
+settings-osc-vrchat-status-output-waiting = יעד {$address}:{$port} ({$source})
+settings-osc-vrchat-status-output-sending = שולח אל {$address}:{$port} ({$source})
+settings-osc-vrchat-status-output-target = יעד {$address}:{$port} ({$source})
+settings-osc-vrchat-status-output-last-frame = פריים אחרון שנשלח: {$elapsed}
+settings-osc-vrchat-status-output-no-frame = טרם נשלח פריים.
+settings-osc-vrchat-status-source-manual = ידני
+settings-osc-vrchat-status-source-auto = זוהה אוטומטית
+settings-osc-vrchat-status-oscquery-disabled = OSCQuery כבוי
+settings-osc-vrchat-status-oscquery-advertising = מפרסם בפורט {$port}
+settings-osc-vrchat-status-oscquery-searching = טרם נמצאו לקוחות VRChat.
+settings-osc-vrchat-status-oscquery-manual = לא מחפש לקוחות VRChat; שולח לכתובת הידנית במקום זאת.
+settings-osc-vrchat-status-oscquery-discovered-title = לקוחות VRChat שזוהו:
+settings-osc-vrchat-status-oscquery-switch = החלף
+settings-osc-vrchat-status-oscquery-active = פעיל
+settings-osc-vrchat-status-network-mode = מצב רשת
+settings-osc-vrchat-status-network-mode-auto = אוטומטי
+settings-osc-vrchat-status-network-mode-manual = ידני
+settings-osc-vrchat-status-network-mode-manual_only = משמש רק כאשר מצב הרשת מוגדר לידני.
+settings-osc-vrchat-status-network-mode-description = מצב אוטומטי מגלה את VRChat באמצעות OSCQuery. מצב ידני משתמש בכתובת ובפורטים שהוגדרו.
+settings-osc-vrchat-status-network-manual-description = הגדרת פורט הקלט המקומי ויעד ה-VRChat OSC באופן ידני.
+settings-osc-vrchat-status-badge-idle = לא פעיל
+settings-osc-vrchat-status-badge-listening = מאזין
+settings-osc-vrchat-status-badge-ready = מוכן
+settings-osc-vrchat-status-badge-found = נמצא
+settings-osc-vrchat-status-badge-searching = מחפש
+settings-osc-vrchat-status-badge-disabled = מושבת
 settings-osc-vrchat-status-badge-error = שגיאה
+settings-osc-vrchat-status-badge-received = התקבל
+settings-osc-vrchat-status-badge-not-sent = לא נשלח
+settings-osc-vrchat-status-badge-unknown = לא ידוע
 
 ## VMC OSC settings
+settings-osc-vmc = לכידת תנועה וירטואלית (VMC)
 
+# This cares about multilines
+settings-osc-vmc-description = שנו הגדרות הייחודיות לפרוטוקול VMC (Virtual Motion Capture)
+    כדי לשלוח נתוני עצמות מ-{ -app-name } ולקבל נתוני עצמות מיישומים אחרים.
+settings-osc-vmc-output_group = פלט
+settings-osc-vmc-network_group = רשת
+settings-osc-vmc-enable = הפעל
+settings-osc-vmc-enable-description = הפעלה או כיבוי של שליחת נתונים וקבלתם.
+settings-osc-vmc-network = פורטים ברשת
+settings-osc-vmc-network-description = הגדרת הפורטים להאזנה ולשליחת נתונים באמצעות VMC.
+settings-osc-vmc-network-port_in =
+    .label = פורט נכנס
+    .placeholder = פורט נכנס (ברירת מחדל: 39540)
+settings-osc-vmc-network-port_out =
+    .label = פורט יציאה
+    .placeholder = פורט יציאה (ברירת מחדל: 39539)
+settings-osc-vmc-network-address = כתובת רשת
+settings-osc-vmc-network-address-description = בחר לאיזו כתובת לשלוח נתונים דרך VMC.
+settings-osc-vmc-network-address-placeholder = כתובת IPv4
+settings-osc-vmc-avatar_group = אווטאר
+settings-osc-vmc-vrm = מודל VRM
+settings-osc-vmc-vrm-description = טען מודל VRM כדי להשתמש בפרופורציות העצמות שלו ולאפשר תאימות טובה יותר עם יישומים אחרים.
+settings-osc-vmc-vrm-untitled_model = מודל ללא שם
+settings-osc-vmc-vrm-file_select = גרור ושחרר מודל לשימוש, או <u>עיין בקבצים</u>
+settings-osc-vmc-anchor_hip = עיגון בירכיים
+settings-osc-vmc-anchor_hip-description = כאשר אפשרות זו מופעלת, האווטאר נשאר מקובע בירכיים ונשלחים רק סיבובים — שימושי ל-VTubing בישיבה. כשהיא כבויה, האווטאר עוקב אחר הראש שלך ונע במרחב.
+settings-osc-vmc-mirror_tracking = שיקוף מעקב
+settings-osc-vmc-mirror_tracking-description = שקף את המעקב אופקית.
+settings-osc-vmc-status-input = קלט
+settings-osc-vmc-status-output = פלט
+settings-osc-vmc-status-vrm = מודל VRM
+settings-osc-vmc-status-input-idle = לא מאזין
+settings-osc-vmc-status-input-listening = מאזין בפורט { $port }
+settings-osc-vmc-status-input-last-data = נתונים אחרונים התקבלו: { $elapsed }.
+settings-osc-vmc-status-input-no-data = טרם התקבלו נתונים.
+settings-osc-vmc-status-output-idle = אין יעד
+settings-osc-vmc-status-output-waiting = יעד { $address }:{ $port }, טרם נשלח פריים
+settings-osc-vmc-status-output-sending = שולח אל { $address }:{ $port }
+settings-osc-vmc-status-output-target = יעד { $address }:{ $port }
+settings-osc-vmc-status-output-last-frame = פריים אחרון נשלח: { $elapsed }.
+settings-osc-vmc-status-output-no-frame = טרם נשלח פריים.
+settings-osc-vmc-status-vrm-none = לא נטען מודל, נעשה שימוש בהיסטי עצמות משוערים.
+settings-osc-vmc-status-vrm-loaded = המודל נטען, נעשה שימוש בהיסטי העצמות שלו.
+settings-osc-vmc-status-title = מצב
+settings-osc-vmc-status-badge-idle = לא פעיל
+settings-osc-vmc-status-badge-listening = מאזין
+settings-osc-vmc-status-badge-ready = מוכן
+settings-osc-vmc-status-badge-disabled = מושבת
 settings-osc-vmc-status-badge-error = שגיאה
 
 ## Common OSC settings
-
+settings-osc-common-network-ports_match_error-v2 = פורט הכניסה ופורט היציאה לא יכולים להיות זהים!
+settings-osc-common-network-port_banned_error = לא ניתן להשתמש בפורט { $port }!
 
 ## Advanced settings
-
+settings-utils-advanced = מתקדם
+settings-utils-advanced-danger_zone = אזור מסוכן
+settings-utils-advanced-danger_zone-description = פעולות אלו מוחקות את ההגדרות שלך ולא ניתנות לביטול.
+settings-utils-advanced-reset-gui = איפוס הגדרות ממשק
+settings-utils-advanced-reset-gui-description = שחזור הגדרות ברירת המחדל של הממשק.
+settings-utils-advanced-reset-gui-label = אפס ממשק
+settings-utils-advanced-reset-server = איפוס הגדרות מעקב
+settings-utils-advanced-reset-server-description = מעבר חזרה לפרופילי ברירת המחדל ושחזור הגדרות המעקב שלהם.
+settings-utils-advanced-reset-server-label = אפס מעקב
+settings-utils-advanced-reset-all = איפוס כל ההגדרות
+settings-utils-advanced-reset-all-description = שחזור הגדרות ברירת המחדל של הממשק, ומעבר חזרה לפרופילי ברירת המחדל עם הגדרות המעקב שלהם.
+settings-utils-advanced-reset-all-label = אפס הכול
+settings-utils-advanced-reset_warning = <b>אזהרה:</b> פעולה זו תאפס את { $type ->
+    [gui] הגדרות הממשק
+    [server] הגדרות המעקב
+    *[all] כל ההגדרות
+    } שלך לברירת המחדל.{ $type ->
+    [gui] {""}
+    *[other] {" "}המערכת תחזיר אותך להגדרות ולפרופילי המשתמש של ברירת המחדל.
+    }
+    האם ברצונך להמשיך?
+settings-utils-advanced-reset_warning-reset = אפס הגדרות
 settings-utils-advanced-reset_warning-cancel = ביטול
+settings-utils-advanced-folders_group = תיקיות
+settings-utils-advanced-open_data-v1 = תיקיית תצורה
+settings-utils-advanced-open_data-description-v1 = פתח את תיקיית התצורה של { -app-name } בסייר הקבצים, המכילה את קובצי ההגדרות
+settings-utils-advanced-open_data-label = פתח תיקייה
+settings-utils-advanced-open_logs = תיקיית יומנים
+settings-utils-advanced-open_logs-description = פתח את תיקיית היומנים של { -app-name } בסייר הקבצים, המכילה את קובצי היומן של היישום
+settings-utils-advanced-open_logs-label = פתח תיקייה
 
 ## Home Screen
-
+settings-home-list-layout = פריסת רשימת הגששים
+settings-home-list-layout-desc = בחר אחת מהפריסות האפשריות למסך הבית
+settings-home-list-layout-grid = רשת
+settings-home-list-layout-table = טבלה
+settings-home-table_columns = עמודות טבלה
+settings-home-table_columns-desc = בחר אילו עמודות יוצגו בטבלת הגששים
+settings-home-table_columns-move_up = הזז את { $column } שמאלה
+settings-home-table_columns-move_down = הזז את { $column } ימינה
+settings-home-display_group = תצוגה
+settings-home-tracker_display = פרטי גשש
+settings-home-tracker_display-desc = בחר אילו פרטים נוספים יוצגו על הגששים
+settings-home-tracker_display-battery_runtime_estimate = הערכת זמן פעולת סוללה
+settings-home-tracker_display-battery_voltage = מתח סוללה
+settings-home-tracker_display-numeric_signal = עוצמת אות מספרית
 
 ## Tracking Checklist
-
+settings-tracking_checklist-active_steps = שלבים פעילים
+settings-tracking_checklist-active_steps-desc = בחר אילו שלבים יופיעו ברשימת הבדיקה למעקב. כיבוי שלב מסתיר אותו עד שתפעיל אותו מחדש, בניגוד ל'התעלם' שתקף רק להפעלה הנוכחית.
 
 ## Setup/onboarding menu
-
+onboarding-skip = דלג על ההגדרה
+onboarding-continue = המשך
+onboarding-previous_step = השלב הקודם
+onboarding-setup_warning = <b>אזהרה:</b> ההגדרה הראשונית נדרשת למעקב איכותי,
+    היא נחוצה אם זו הפעם הראשונה שלך עם { -app-name }.
+onboarding-setup_warning-skip = דלג על ההגדרה
+onboarding-setup_warning-cancel = המשך בהגדרה
 
 ## Quiz
-
+onboarding-quiz_continue = המשך
 onboarding-quiz_back = אחורה
+onboarding-quiz-more_sets_modal-title = האם חיברת את כל הגששים שלך?
+onboarding-quiz-more_sets_modal-desc = אם יש לך ערכות מדגמים שונים, נוכל לחבר אותן כבר עכשיו!
+onboarding-quiz-more_sets_modal-confirm = חיברתי את כל הגששים שלי
+onboarding-quiz-more_sets_modal-cancel = אני רוצה לחבר גששים נוספים
+onboarding-quiz-slimeset-title = איזה סוג גששים ברצונך לחבר?
+onboarding-quiz-slimeset-description = אם יש לך מספר ערכות, תישאל שוב בהמשך התהליך
+onboarding-quiz-slimeset-official-sets = גששי SlimeVR
+onboarding-quiz-slimeset-thirdparty-sets = גששים מצד שלישי או בהרכבה עצמית (DIY)
+onboarding-quiz-slimeset-answer-regular = SlimeVR V1.0 ו-V1.2
+onboarding-quiz-slimeset-answer-butterfly = Butterfly
+onboarding-quiz-slimeset-answer-wifi = גשש מבוסס Wi-Fi
+onboarding-quiz-slimeset-answer-dongle = גשש מבוסס דונגל
+onboarding-quiz-usage-title = למה אתה משתמש בגששים שלך?
+onboarding-quiz-usage-description = אם בכוונתך להשתמש ב-{ -app-name } למספר מטרות, תוכל לשנות את ההגדרות הרלוונטיות מאוחר יותר.
+onboarding-quiz-usage-answer-VRC = משחקי VR (למשל VRChat)
+onboarding-quiz-usage-answer-mocap_vtubing = לכידת תנועה ו-VTubing
+onboarding-quiz-runtime-title = האם אתה מריץ משחקים דרך SteamVR, או ישירות על משקפי ה-VR (מצב עצמאי)?
+onboarding-quiz-runtime-answer-steamvr = SteamVR
+onboarding-quiz-runtime-answer-standalone = עצמאי (Standalone)
+onboarding-quiz-mocap_preferences-title = העדפות לכידת תנועה
+onboarding-quiz-mocap_preferences-desc = ציין כיצד בכוונתך להשתמש ב-{ -app-name } ללכידת תנועה או ל-VTubing
+onboarding-quiz-mocap_preferences-playspace-title = מהו מרחב הפעילות שלך?
+onboarding-quiz-mocap_preferences-playspace-desc = בעמידה, { -app-name } ינסה לעקוב אחר תנועת הליכה במקום לעגן אותך בנקודה אחת.
+onboarding-quiz-mocap_preferences-playspace-sitting = ישיבה
+onboarding-quiz-mocap_preferences-playspace-standing = עמידה
+onboarding-quiz-mocap_preferences-vrm_model-title = האם יש לך מודל VRM? (אופציונלי)
+onboarding-quiz-mocap_preferences-vrm_model-desc = טעינת מודל VRM תשפר את איכות המעקב ואת התאימות עם יישומים המשתמשים ב-VMC.
+onboarding-quiz-mocap_preferences-head_tracker-title = האם אתה חובש גשש או משקפי VR על ראשך?
+onboarding-quiz-mocap_preferences-head_tracker-yes = כן
+onboarding-quiz-mocap_preferences-head_tracker-no = לא
+onboarding-quiz-mocap_preferences-head_tracker_location-title = היכן ממוקם גשש הראש שלך?
+onboarding-quiz-mocap_preferences-head_tracker_location-forehead = מצח
+onboarding-quiz-mocap_preferences-head_tracker_location-face = פנים
 
 ## Wi-Fi setup
+onboarding-wifi_creds-back-v2 = חזור
+onboarding-wifi_creds-v2 = גששים המשתמשים ב-Wi-Fi
 
+# This cares about multilines
+onboarding-wifi_creds-description-v2 = רוב הגששים (כגון גששי SlimeVR 1.0, 1.1 ו-1.2) משתמשים ב-Wi-Fi כדי להתחבר לשרת.
+    השתמש בפרטי ההתחברות של רשת ה-Wi-Fi שאליה המכשיר שלך מחובר כעת.
+onboarding-wifi_creds-continue = המשך עם Wi-Fi
 onboarding-wifi_creds-submit = שלח!
+onboarding-wifi_creds-retry = נסה שוב
+onboarding-wifi_creds-ssid-label = שם רשת ה-Wi-Fi
+onboarding-wifi_creds-ssid =
+    .placeholder = הזן את שם רשת ה-Wi-Fi
+onboarding-wifi_creds-ssid-required = נדרש שם רשת Wi-Fi
+onboarding-wifi_creds-ssid-scan =
+    .placeholder = בחר רשת Wi-Fi
+onboarding-wifi_creds-network_band_tip = גששים יכולים להשתמש ברשתות Wi-Fi בתדר 2.4GHz בלבד. אם הרשת שלך אינה מופיעה ברשימה, ודא שתדר 2.4GHz מופעל בנתב שלך.
+onboarding-wifi_creds-scan_idle = חבר גשש דרך USB כדי לסרוק אחר רשתות Wi-Fi סמוכות.
+onboarding-wifi_creds-scanning = סורק רשתות Wi-Fi...
+onboarding-wifi_creds-scan_unsupported = סריקת Wi-Fi עדיין אינה נתמכת בקושחת גשש זה. הזן את שם הרשת שלך ידנית.
+onboarding-wifi_creds-scan_failed = סריקת ה-Wi-Fi בגשש נכשלה.
+onboarding-wifi_creds-scan_error_no_device = לא נמצא גשש בחיבור USB לצורך סריקת רשתות Wi-Fi.
+onboarding-wifi_creds-scan_error_no_logs = לא ניתן היה לקרוא יומנים טוריים מהגשש במהלך סריקת ה-Wi-Fi.
+onboarding-wifi_creds-rescan = סרוק שוב
+onboarding-wifi_creds-enter_manually = לא רואה את הרשת שלך? הזן אותה ידנית
+onboarding-wifi_creds-use_scanned = בחר מתוך הרשתות שנסרקו במקום זאת
+onboarding-wifi_creds-password =
+    .label = סיסמה
+    .placeholder = הזן את סיסמת ה-Wi-Fi שלך
+onboarding-wifi_creds-dongle-title = גששים המשתמשים בדונגל
+onboarding-wifi_creds-dongle-description = אם הגששים שלך הגיעו עם דונגל, חבר אותו למכשיר שלך ואתה מוכן לצאת לדרך!
+onboarding-wifi_creds-dongle-wip = חלק זה נמצא בפיתוח. דף ייעודי לניהול גששים המתחברים באמצעות דונגל יתווסף בקרוב.
+onboarding-wifi_creds-dongle-continue = המשך עם דונגל
 
 ## Install info
-
+install-info_udev-rules_modal_title = כללי הגישה לחומרה (udev) לא נמצאו
+install-info_udev-rules_warning = כללי גישה דרך udev נדרשים לגישה למסוף הטורי ולחיבור דונגל. הדבק את הפקודה הבאה במסוף שלך כדי להוסיף את כללי ה-udev.
 install-info_udev-rules_modal_button = סגור
+install-info_udev-rules_modal-dont-show-again_checkbox = אל תציג שוב
 
 ## Setup start
-
+onboarding-home = ברוכים הבאים אל { -app-name }
+onboarding-home-start = בוא נתחיל בהגדרה!
 
 ## Tracker connection setup
-
+onboarding-connect_tracker-title = בוא נחבר את הגששים שלך
+onboarding-connect_tracker-description = הזן את פרטי רשת ה-Wi-Fi שלך למטה ושלח פעם אחת. כל גשש שתחבר דרך USB, עכשיו או בהמשך, ישתמש בפרטים אלה באופן אוטומטי.
+onboarding-connect_tracker-learn_more = מידע נוסף
+onboarding-connect_tracker-issue-serial = אני נתקל בבעיה בהתחברות!
+onboarding-connect_tracker-usb = גשש USB
+onboarding-connect_tracker-tracker_mac_name = גשש Wi-Fi ({ $suffix })
+onboarding-connect_tracker-tracker_port_name = גשש USB ({ $port })
+onboarding-connect_tracker-network_profile-ignore = הגדרתי את חומת האש שלי ואני יודע מה אני עושה
+onboarding-connect_tracker-waiting_first_title = ממתין לגשש הראשון שלך
+onboarding-connect_tracker-waiting_first_desc = חבר גשש דרך USB כדי להתחיל.
+onboarding-connect_tracker-scan_results_title = בחר רשת והזן סיסמה
+onboarding-connect_tracker-scan_results_desc = הזן את פרטי ה-Wi-Fi שלך משמאל כדי לחבר את הגששים.
+onboarding-connect_tracker-all_caught_up = הכול מעודכן. ניתן לחבר גששים נוספים בכל עת
+onboarding-connect_tracker-shake_tip = לא בטוח איזה גשש הוא איזה? נער גשש כדי לראות אותו נדלק ברשימה.
 onboarding-connect_tracker-close = סגור
+onboarding-connect_tracker-connection_status-serial_init = מתחבר להתקן טורי
+onboarding-connect_tracker-connection_status-obtaining_mac_address = משיג את כתובת ה-MAC של הגשש
+onboarding-connect_tracker-connection_status-provisioning = שולח פרטי Wi-Fi
+onboarding-connect_tracker-connection_status-connecting = מנסה להתחבר ל-Wi-Fi
+onboarding-connect_tracker-connection_status-looking_for_server = מחפש שרת
+onboarding-connect_tracker-connection_status-connection_error = לא ניתן להתחבר ל-Wi-Fi
+onboarding-connect_tracker-connection_status-could_not_find_server = לא ניתן למצוא את השרת
+onboarding-connect_tracker-connection_status-done = מחובר לשרת
+onboarding-connect_tracker-connection_status-no_serial_log = לא ניתן לקבל יומנים מהגשש
+onboarding-connect_tracker-connection_status-no_serial_device_found = לא ניתן למצוא גשש בחיבור USB
+onboarding-connect_tracker-connection_error-desc = ודא ששם רשת ה-Wi-Fi (SSID) והסיסמה הוזנו כראוי ושרשת ה-2.4GHz שלך פעילה.
+onboarding-connect_tracker-could_not_find_server-desc = הגשש התחבר ל-Wi-Fi, אך לא מצא את השרת של { -app-name } ברשת המקומית שלך. בדוק את הגדרות חומת האש שלך.
+onboarding-connect_serial-error-modal-no_serial_log = האם הגשש דולק?
+onboarding-connect_serial-error-modal-no_serial_log-desc = ודא שהגשש דולק ומחובר למחשב שלך.
+
+# $amount (Number) - Amount of trackers connected (this is a number, but you can use CLDR plural rules for your language)
+# More info on https://www.unicode.org/cldr/cldr-aux/charts/22/supplemental/language_plural_rules.html
+# English in this case only has 2 plural rules, which are "one" and "other",
+# we use 0 in an explicit way because there is no plural rule in english for 0, so we directly say
+# if $amount is 0 then we say "No trackers connected"
+onboarding-connect_tracker-connected_trackers =
+    { $amount ->
+    [0] אין גששים מחוברים
+    [one] גשש אחד מחובר
+    *[other] { $amount } גששים מחוברים
+    }
+onboarding-connect_tracker-setting_up = מגדיר ({ $amount })
+onboarding-connect_tracker-next = חיברתי את כל הגששים שלי
 
 ## Tracker assignment setup
+onboarding-assign_trackers-title = הקצאת גששים
+onboarding-assign_trackers-description = בוא נבחר איזה גשש מיועד לאיזה מיקום. לחץ על המיקום שבו ברצונך למקם גשש.
+onboarding-assign_trackers-reset_assignments = אפס את כל ההקצאות
 
+# Look at translation of onboarding-connect_tracker-connected_trackers on how to use plurals
+# $assigned (Number) - Trackers that have been assigned a body part
+# $trackers (Number) - Trackers connected to the server
+onboarding-assign_trackers-assigned = הוקצו { $assigned } מתוך { $trackers ->
+    [one] גשש אחד
+    *[other] { $trackers } גששים
+    }
+onboarding-assign_trackers-all_assigned-title = כל הגששים הוקצו!
+onboarding-assign_trackers-all_assigned-description = אתה מוכן לעבור לשלב הבא
+onboarding-assign_trackers-no_trackers-title = אין עוקבים מחוברים
+onboarding-assign_trackers-no_trackers-description = חברו עוקב כדי להתחיל לשייך אותו לחלק בגוף
+onboarding-assign_trackers-no_trackers-connect = חיבור עוקבים
+onboarding-assign_trackers-show_all = הצגת כל חלקי הגוף
+onboarding-assign_trackers-show_all-short = הצגת כל החלקים
+onboarding-assign_trackers-tap_modal-title = הקישו לשיוך
+onboarding-assign_trackers-tap_modal-description = הקישו פעמיים על העוקב שברצונכם לשייך, או לחצו פעם אחת על הכפתור שלו. אפשר גם לגרור עוקב מהרשימה.
 onboarding-assign_trackers-tap_modal-cancel = ביטול
+onboarding-assign_trackers-mobile-idle_title =
+    { $remaining ->
+    [one] נותר עוקב אחד לשיוך
+    *[other] נותרו { $remaining } עוקבים לשיוך
+    }
+onboarding-assign_trackers-mobile-idle_hint = לחצו על נקודה בגוף, או פתחו את הרשימה למטה
+onboarding-assign_trackers-mobile-idle_hint-open = בחרו עוקב, ולאחר מכן לחצו על המקום שלו בגוף
+onboarding-assign_trackers-mobile-choose_tracker = בחרו עוקב עבור { $part }
+onboarding-assign_trackers-mobile-choose_tracker-hint = או הקישו עליו פעמיים על גופכם
+onboarding-assign_trackers-mobile-choose_tracker-current = כעת: { $tracker }
+onboarding-assign_trackers-mobile-choose_spot = בחרו מיקום עבור { $tracker }
+onboarding-assign_trackers-mobile-choose_spot-hint = לחצו על נקודה בגוף שלמעלה
+onboarding-assign_trackers-mobile-unassign = ביטול שיוך של { $part }
+onboarding-assign_trackers-tab-body = גוף
+onboarding-assign_trackers-tab-fingers = אצבעות
+onboarding-assign_trackers-tab-toes = בהונות
 onboarding-assign_trackers-side-right = ימין
 onboarding-assign_trackers-side-left = שמאל
 
-## Tracker assignment warnings
+# Accessible name for the left/right pill radiogroup in the assignment panel header
+onboarding-assign_trackers-side = צד גוף
 
+# Accessible name for the mirror-view pill toggle in the assignment panel header
+onboarding-assign_trackers-mirror = תצוגת מראה
+onboarding-assign_trackers-finger-thumb = אגודל
+onboarding-assign_trackers-finger-index = אצבע מורה
+onboarding-assign_trackers-finger-middle = אמה
+onboarding-assign_trackers-finger-ring = קמיצה
+onboarding-assign_trackers-finger-little = זרת
+onboarding-assign_trackers-toes-middle = בהונות אמצעיות
+onboarding-assign_trackers-toe-big = בוהן גדולה
+onboarding-assign_trackers-toe-index = בוהן שנייה
+onboarding-assign_trackers-toe-middle = בוהן אמצעית
+onboarding-assign_trackers-toe-ring = בוהן רביעית
+onboarding-assign_trackers-toe-little = בוהן קטנה
+onboarding-assign_trackers-joint-distal = דיסטלי
+onboarding-assign_trackers-joint-intermediate = אמצעי
+onboarding-assign_trackers-joint-proximal = פרוקסימלי
+onboarding-assign_trackers-joint-metacarpal = מטאקרפלי
+
+## Tracker assignment warnings
+# Note for devs, number is used for representing boolean states per bit.
+# $unassigned (Number) - Bits are based on BodyAssignment.ASSIGNMENT_RULES order
+# $part (String) - the body part a tracker is assigned to
+# $missing (String) - the body parts it still needs, already formatted as a list
+onboarding-assign_trackers-warning = החלק { $part } משויך, אך יש לשייך גם את { $missing }!
+
+# $parts (String) - the body parts still missing a tracker, formatted as a list
+# $count (Number) - how many of them there are
+onboarding-assign_trackers-warning-required =
+    { $count ->
+    [one] { $parts } עדיין דורש עוקב
+    *[other] { $parts } עדיין דורשים עוקבים
+    }
 
 ## Tracker mounting method choose
+onboarding-choose_mounting = באיזו שיטת כיול הרכבה להשתמש?
 
+# Multiline text
+onboarding-choose_mounting-description = כיוון ההרכבה מתקן את מיקום וזווית העוקבים על גופכם.
 
 ## Mounting method
+mounting_method_modal-title = איך תרצו לכייל את העוקבים שלכם?
+mounting_method_modal-description = כיוון ההרכבה מתקן את אופן מיקום העוקבים על גופכם. תוכלו לשנות זאת מאוחר יותר בהגדרות.
 
+# Italicized text
+mounting_method-recommended = מומלץ
+mounting_method-select = בחירה
+mounting_method-step = כיול הרכבה בצעד
+mounting_method-step-description = קחו צעד אחד קדימה כדי לכייל את העוקבים.
+mounting_method-step-needs_positional_head = מצריך משקפי VR או עוקב עם מעקב מיקום.
+mounting_method-pose = כיול הרכבה בתנוחה
+mounting_method-pose-description = החזיקו בתנוחת סקי כדי לכייל את העוקבים.
+mounting_method-manual = הרכבה ידנית
+mounting_method-manual-description = בחרו ידנית את כיוון ההרכבה עבור כל עוקב.
 
 ## Tracker step mounting setup
-
+onboarding-step_mounting-title = כיול הרכבה בצעד
+onboarding-step_mounting-description = כדי שהעוקבים יפעלו כראוי, עלינו להגדיר להם כיוון הרכבה שיתאים לאופן שבו הם מורכבים פיזית על גופכם.
+onboarding-step_mounting-step-title = כיול הרכבה בצעד
+onboarding-step_mounting-step-0 = 1. לחצו על הכפתור "כיול הרכבה".
+onboarding-step_mounting-step-1 = 2. קחו צעד אחד קדימה, עצרו והישארו ללא תנועה עד לסיום הכיול.
 
 ## Step mounting calibration
+step_mounting-title = כיול הרכבה בצעד
 
+# $status (String) - StepMountingStatus enum member name
+step_mounting-instructions-WAITING_FOR_MOVEMENT = קחו צעד קדימה ולאחר מכן עמדו ללא תנועה.
+step_mounting-instructions-RECORDING = הישארו ללא תנועה לאחר שעצרתם, ההקלטה עדיין נמשכת.
+step_mounting-instructions-NEED_MORE_MOVEMENT = רמת הביטחון נמוכה — קחו צעד נוסף או חזרו צעד אחד לנקודת ההתחלה, ולאחר מכן עמדו ללא תנועה.
+step_mounting-instructions-PROCESSING = רגע אחד, מחשב את היסט ההרכבה...
+step_mounting-status-WAITING_FOR_MOVEMENT = ממתין לתנועה...
+step_mounting-status-RECORDING = מקליט את הצעד שלכם...
+step_mounting-status-NEED_MORE_MOVEMENT = קחו צעד נוסף או חזרו לאחור...
+step_mounting-status-PROCESSING = מעבד...
+step_mounting-status-DONE = הושלם!
+step_mounting-status-ERROR_NO_DATA = לא ניתן היה לזהות תנועה. נסו שוב.
+step_mounting-status-ERROR_THRESHOLD_EXCEEDED = תאוצת העוקב לא הייתה תקינה. נסו שוב.
+step_mounting-status-ERROR_TIMEOUT = הזמן הקצוב להמתנה לתנועה פג. נסו שוב.
+step_mounting-cancel = ביטול
+step_mounting-close = סגירה
+step_mounting-next = השלב הבא
+step_mounting-retry = נסו שוב
+settings-general-step_mounting_algorithm = אלגוריתם כיול הרכבה בצעד
+settings-general-step_mounting_algorithm-description = בחרו כיצד כיול ההרכבה בצעד מעריך את כיוון העוקב מתוך הצעד שלכם.
+settings-general-step_mounting_algorithm-enhanced = משופר (מהירות + מסתגל)
+settings-general-step_mounting_algorithm-enhanced-description = משתמש בחוצץ מקדים של 600 אלפיות שנייה וביישור בתחום המהירות, ומבקש צעד נוסף או צעד לאחור אם רמת הביטחון נמוכה.
+settings-general-step_mounting_algorithm-classic = קלאסי
+settings-general-step_mounting_algorithm-classic-description = תואם ל-SlimeVR המקורי: מבצע אינטגרציה כפולה של התאוצה בחלון זמן מינימלי של 3 שניות ומשווה את העתק הקצוות.
+settings-general-fk_settings-constraint_mode = פרופיל מגבלות מפרקים
+settings-general-fk_settings-constraint_mode-description = בחרו בין מגבלות אנטומיות מופרדות לבין קונוסי המגבלות של SlimeVR המקורי לצורך השוואת A/B.
+settings-general-fk_settings-constraint_mode-anatomical = משופר (אנטומי)
+settings-general-fk_settings-constraint_mode-anatomical-description = מפריד את סבסוב הקרסול (±25°) מהטיה פנימה/החוצה, מקשר את פיתול הברך לכיפוף, מפריד את כיפוף המרפק הצדי מסיבוב האמה, ומגביל מחדש את כפות הרגליים לאחר IK.
+settings-general-fk_settings-constraint_mode-classic = קלאסי
+settings-general-fk_settings-constraint_mode-classic-description = תואם לקונוסי המגבלות של SlimeVR המקורי (קונוס קרסול 55°, קונוס ברך 65°, ללא הגבלה מחדש של הקרסול לאחר IK).
 
 ## Tracker manual mounting setup
-
+onboarding-manual_mounting = הרכבה ידנית
+onboarding-manual_mounting-description = לחצו על כל עוקב ובחרו באיזה כיוון הוא מורכב
+onboarding-manual_mounting-next = השלב הבא
+onboarding-manual_mounting-automatic-title = כוונו אוטומטית
+onboarding-manual_mounting-automatic-description = כיול הרכבה קבע את אלה. בחרו אחד כדי להגדיר את כיוונו ידנית.
+onboarding-manual_mounting-assign_link-title = חסר עוקב?
+onboarding-manual_mounting-assign_link-description = רק עוקבים המשויכים לחלק גוף מופיעים כאן
 
 ## Tracker automatic mounting setup
-
 onboarding-automatic_mounting-title = כיול ההרכבה
+onboarding-automatic_mounting-description = כדי שהעוקבים יפעלו כראוי, עלינו להגדיר להם כיוון הרכבה שיתאים לאופן שבו הם מורכבים פיזית על גופכם.
+onboarding-automatic_mounting-manual_mounting = הרכבה ידנית
+onboarding-automatic_mounting-next = השלב הבא
+onboarding-automatic_mounting-prev_step = השלב הקודם
+onboarding-automatic_mounting-done-title = כיווני ההרכבה כוילו.
+onboarding-automatic_mounting-done-description = כיול ההרכבה שלכם הושלם!
+onboarding-automatic_mounting-done-restart = נסו שוב
 onboarding-automatic_mounting-mounting_reset-title = כיול ההרכבה
+onboarding-automatic_mounting-mounting_reset-step-0 = 1. כופפו את הברכיים בתנוחת "סקי" והטו את פלג הגוף העליון קדימה{ $feet ->
+    [tiptoe] , תוך עמידה על קצות האצבעות
+    *[flat] { "" }
+    }. { $arms ->
+    [forward] מתחו את הזרועות ישר קדימה לפניכם.
+    [tpose_up] פרשו את הזרועות לצדדים בזווית של 90 מעלות.
+    [tpose_down] הניחו לזרועות להיתלות לצידי הגוף.
+    *[back] שמרו על הזרועות כפופות.
+    }
+onboarding-automatic_mounting-mounting_reset-step-1 = 2. לחצו על הכפתור "כיול הרכבה" והמתינו 3 שניות לפני שכיווני ההרכבה של העוקבים יתאפסו.
+onboarding-automatic_mounting-mounting_reset-feet-step-0 = 1. עמדו על קצות האצבעות כששתי כפות הרגליים מצביעות קדימה. לחלופין, תוכלו לעשות זאת בישיבה על כיסא.
+onboarding-automatic_mounting-mounting_reset-feet-step-1 = 2. לחצו על הכפתור "כיול כפות רגליים" והמתינו 3 שניות לפני שכיווני ההרכבה של העוקבים יתאפסו.
+onboarding-automatic_mounting-preparation-title = הכנה
+onboarding-automatic_mounting-preparation-v2-step-0 = 1. לחצו על הכפתור "איפוס מלא".
+onboarding-automatic_mounting-preparation-v2-step-1 = 2. עמדו זקוף עם הידיים לצידי הגוף. הקפידו להביט ישר קדימה.
+onboarding-automatic_mounting-preparation-v2-step-2 = 3. החזיקו בתנוחה עד שטיימר 3 השניות יסתיים.
+onboarding-automatic_mounting-preparation-v2-done = נראה שכבר ביצעתם איפוס מלא לאחרונה!
+onboarding-automatic_mounting-preparation-example-front = עמדו זקוף, רגליים מקבילות, ידיים לצידי הגוף, והביטו קדימה.
+onboarding-automatic_mounting-preparation-example-side = מהצד, שמרו על גב ישר ואל תישענו.
+onboarding-automatic_mounting-preparation-example-wrong = אל תפשקו רגליים ואל תפרשו ידיים.
+onboarding-automatic_mounting-return-home = סיום
 
 ## Tracker manual proportions setup
-
+onboarding-manual_proportions-back-scaled = חזרה לפרופורציות לפי קנה מידה
+onboarding-manual_proportions-fine_tuning_button = כוונון עדין אוטומטי של הפרופורציות
+onboarding-manual_proportions-fine_tuning_button-disabled-tooltip = אנא חברו משקפי VR כדי להשתמש בכוונון העדין האוטומטי
+onboarding-manual_proportions-export = ייצוא פרופורציות
+onboarding-manual_proportions-import = ייבוא פרופורציות
+onboarding-manual_proportions-normal_increment = מרווח רגיל
+onboarding-manual_proportions-precise_increment = מרווח מדויק
+onboarding-manual_proportions-grouped_proportions = פרופורציות מקובצות
+onboarding-manual_proportions-all_proportions = כל הפרופורציות
+onboarding-manual_proportions-estimated_height = גובה משתמש משוער
 
 ## Tracker automatic proportions setup
+onboarding-automatic_proportions-back = חזרה לפרופורציות ידניות
+onboarding-automatic_proportions-title = מדידת הגוף שלכם
+onboarding-automatic_proportions-description = כדי שהעוקבים יפעלו כראוי, עלינו לדעת את אורך העצמות שלכם. הכיול הקצר הזה ימדוד זאת עבורכם.
+onboarding-automatic_proportions-prev_step = השלב הקודם
+onboarding-automatic_proportions-put_trackers_on-title = ענדו את העוקבים שלכם
+onboarding-automatic_proportions-put_trackers_on-description = כדי לכייל את הפרופורציות שלכם, נשתמש בעוקבים ששייכתם זה עתה. ענדו את כל העוקבים; תוכלו לראות מהו כל עוקב באיור שמימין.
+onboarding-automatic_proportions-put_trackers_on-next = כל העוקבים עליי
+onboarding-automatic_proportions-requirements-title = דרישות
 
+# Each line of text is a different list item
+onboarding-automatic_proportions-requirements-descriptionv2 = יש לכם לפחות מספיק עוקבים כדי לעקוב אחר כפות הרגליים (בדרך כלל 5 עוקבים).
+    העוקבים ומשקפי ה-VR דולקים ונמצאים עליכם.
+    העוקבים ומשקפי ה-VR מחוברים לשרת { -app-name } ופועלים כראוי (למשל ללא קרטועים, ניתוקים וכו').
+    משקפי ה-VR מדווחים נתוני מיקום לשרת { -app-name } (בדרך כלל פירושו ש-SteamVR פועל ומחובר אל { -app-name } באמצעות מנהל ההתקן של SlimeVR ל-SteamVR).
+    המעקב פועל ומייצג את התנועות שלכם במדויק (למשל, ביצעתם איפוס מלא והעצמות נעות בכיוון הנכון בעת בעיטה, התכופפות, ישיבה וכו').
+onboarding-automatic_proportions-requirements-next = קראתי את הדרישות
+onboarding-automatic_proportions-start_recording-title = התכוננו לזוז
+onboarding-automatic_proportions-start_recording-description = כעת נקליט כמה תנוחות ותנועות מסוימות. ההנחיות יופיעו במסך הבא. היו מוכנים להתחיל מיד עם הלחיצה על הכפתור!
+onboarding-automatic_proportions-start_recording-next = התחלת הקלטה
+onboarding-automatic_proportions-recording-title = הקלטה
+onboarding-automatic_proportions-recording-description-p0 = ההקלטה מתבצעת...
+onboarding-automatic_proportions-recording-description-p1 = בצעו את התנועות המופיעות למטה:
+
+# Each line of text is a different list item
+onboarding-automatic_proportions-recording-steps = עמדו זקוף וסובבו את הראש במעגל.
+    כופפו את הגב קדימה ורדו לכריעה. בזמן הכריעה, הביטו שמאלה ולאחר מכן ימינה.
+    סובבו את פלג הגוף העליון שמאלה (נגד כיוון השעון), ואז הושיטו יד מטה לכיוון הרצפה.
+    סובבו את פלג הגוף העליון ימינה (בכיוון השעון), ואז הושיטו יד מטה לכיוון הרצפה.
+    סובבו את האגן בתנועה מעגלית כאילו אתם מסובבים חישוק הולה הופ.
+    אם נותר זמן בהקלטה, תוכלו לחזור על שלבים אלה עד לסיומה.
 onboarding-automatic_proportions-recording-processing = מעבד את התוצאה
+
+# $time (Number) - Seconds left for the automatic calibration recording to finish (max 20)
+onboarding-automatic_proportions-recording-timer =
+    { $time ->
+    [one] נותרה שנייה אחת
+    *[other] נותרו { $time } שניות
+    }
 onboarding-automatic_proportions-verify_results-title = אמת את התוצאות
 onboarding-automatic_proportions-verify_results-description = אנא בדוק את התוצאות, האם התוצאות נראות נכון?
 onboarding-automatic_proportions-verify_results-results = תוצאות הקלטה
@@ -315,51 +1511,838 @@ onboarding-automatic_proportions-verify_results-redo = הקלט מחדש
 onboarding-automatic_proportions-verify_results-confirm = הם נכונים
 onboarding-automatic_proportions-done-title = הגוף שלך נמדד ונשמר
 onboarding-automatic_proportions-done-description = תהליך כיול פרופורציות הגוף שלך הושלם!
+onboarding-automatic_proportions-error_modal-v2 = <b>אזהרה:</b> אירעה שגיאה בעת הערכת הפרופורציות!
+    סביר להניח שמדובר בבעיית כיול הרכבה. ודאו שהמעקב פועל כראוי לפני שתנסו שוב.
+    אנא <docs>עיינו בתיעוד</docs> או הצטרפו ל-<discord>Discord</discord> שלנו לקבלת עזרה ^_^
+onboarding-automatic_proportions-error_modal-confirm = הבנתי!
+onboarding-automatic_proportions-smol_warning = הגובה שהגדרתם ({ $height }) נמוך מהגובה המינימלי המותר ({ $minHeight }).
+    <b>אנא בצעו את המדידות מחדש וודאו שהן נכונות.</b>
+onboarding-automatic_proportions-smol_warning-cancel = חזרה
 
 ## User height calibration
-
+onboarding-user_height-title = מה הגובה שלכם?
+onboarding-user_height-need_head_tracker = נדרשים משקפי VR ובקרים עם מעקב מיקום כדי לבצע את הכיול.
+onboarding-user_height-calculate = חשב את הגובה שלי אוטומטית
+onboarding-user_height-error_bounds = הערך שהוזן גבוה או נמוך מדי
+onboarding-user_height-error_format = פורמט קלט שגוי
+onboarding-user_height-next_step = שמירה והמשך
+onboarding-user_height-manual-proportions = פרופורציות ידניות
+onboarding-user_height-calibration-title = התקדמות הכיול
+onboarding-user_height-calibration-RECORDING_FLOOR = געו ברצפה עם קצה הבקר
+onboarding-user_height-calibration-WAITING_FOR_RISE = חזרו לעמידה
+onboarding-user_height-calibration-WAITING_FOR_FW_LOOK = חזרו לעמידה והביטו קדימה
+onboarding-user_height-calibration-WAITING_FOR_FW_LOOK-ok = ודאו שהראש שלכם מאוזן
+onboarding-user_height-calibration-WAITING_FOR_FW_LOOK-low = אל תסתכלו לרצפה
+onboarding-user_height-calibration-WAITING_FOR_FW_LOOK-high = אל תסתכלו גבוה מדי
+onboarding-user_height-calibration-WAITING_FOR_CONTROLLER_PITCH = ודאו שהבקר מופנה כלפי מטה
+onboarding-user_height-calibration-RECORDING_HEIGHT = חזרו לעמידה ישרה ועמדו ללא תנועה!
+onboarding-user_height-calibration-DONE = הצלחה!
+onboarding-user_height-calibration-ERROR_TIMEOUT = הזמן הקצוב לכיול פג, נסו שוב.
+onboarding-user_height-calibration-ERROR_TOO_HIGH = גובה המשתמש שזוהה גבוה מדי, נסו שוב.
+onboarding-user_height-calibration-ERROR_TOO_SMALL = גובה המשתמש שזוהה נמוך מדי. הקפידו לעמוד זקוף ולהביט קדימה בסיום הכיול.
+onboarding-user_height-calibration-error = הכיול נכשל
+onboarding-user_height-manual-tip = בזמן התאמת הגובה, נסו תנוחות שונות ובדקו כיצד השלד תואם לגוף שלכם.
+onboarding-user_height-reset-warning = <b>אזהרה:</b> פעולה זו תאפס את הפרופורציות שלכם כך שיתבססו על הגובה שלכם.
+    האם אתם בטוחים שברצונכם לעשות זאת?
 
 ## Home
-
+home-settings = הגדרות דף הבית
 home-settings-close = סגור
+home-connection_group-wifi = עוקבי Wi-Fi
+home-connection_group-driver = התקני VR
+home-connection_group-vmc = עוקבי VMC
+home-connection_group-vrc = עוקבי VRChat OSC
+home-new_trackers-count =
+    { $count ->
+    [one] עוקב חדש אחד
+    *[other] { $count } עוקבים חדשים
+    }
+home-new_trackers-pill = { $count } חדשים
+home-new_trackers-add = הוספה
+home-new_trackers-add_all = הוספת הכול
+home-new_trackers-adding = מתחבר…
+home-new_trackers-ignore = התעלמו עד להפעלה מחדש של { -app-name }
+home-new_trackers-official_board = עוקב SlimeVR
+home-no_trackers-title = אין עוקבים מחוברים
+home-no_trackers-description = חבר גשש או הפעל את הגששים הקיימים שלך כדי להתחיל
+home-no_trackers-connect = חבר גששים
+home-no_trackers-guide = הצג מדריך הגדרה
+
+# Accessible names and tooltips for the icon-only buttons in a connection group's toolbox
+tracker-connection-metrics = טלמטריה חיה
+tracker-connection-dongle_settings = הגדרות דונגל
+tracker-connection-collapse = כווץ קבוצה
+tracker-connection-expand = הרחב קבוצה
 
 ## Trackers Still On notification
-
+trackers_still_on-modal-title = גששים עדיין פועלים
+trackers_still_on-modal-description = גשש אחד או יותר עדיין פועלים.
+    האם לצאת מ-{ -app-name } בכל זאת?
+trackers_still_on-modal-confirm = יציאה מ-{ -app-name }
+trackers_still_on-modal-cancel = רגע...
 
 ## Firmware tool globals
-
+firmware_tool-next_step = השלב הבא
+firmware_tool-previous_step = השלב הקודם
+firmware_tool-ok = נראה טוב
+firmware_tool-retry = נסה שוב
+firmware_tool-select_all = בחר את כל הגששים
 firmware_tool-loading = מתחבר לשרת
 
 ## Firmware tool Steps
+firmware_tool = כלי קושחה ל-DIY
+firmware_tool-description = מאפשר להגדיר ולצרוב קושחה לגששי ה-DIY שלך
+firmware_tool-not_available = אופס, כלי הקושחה אינו זמין כרגע. נסה שוב מאוחר יותר!
+firmware_tool-not_compatible = כלי הקושחה אינו תואם לגרסה זו של השרת. נא לעדכן את השרת!
+firmware_tool-select_source = בחר את הקושחה לצריבה
+firmware_tool-select_source-description = בחר את הקושחה שברצונך לצרוב על הלוח שלך
+firmware_tool-select_source-error = לא ניתן לטעון מקורות
+firmware_tool-select_source-board_type = סוג לוח
+firmware_tool-select_source-firmware = מקור קושחה
+firmware_tool-select_source-version = גרסת קושחה
+firmware_tool-select_source-official = SlimeVR
+firmware_tool-select_source-dev = פיתוח
+firmware_tool-select_source-latest = האחרונה
+firmware_tool-select_source-prerelease = קדם-הפצה
+firmware_tool-select_source-not_selected = לא נבחר מקור
+firmware_tool-select_source-no_boards = אין לוחות זמינים עבור מקור זה
+firmware_tool-select_source-no_versions = אין גרסאות זמינות עבור מקור זה
+firmware_tool-board_defaults = הגדר את הלוח שלך
+firmware_tool-board_defaults-description = הגדר את הפינים או ההגדרות המתאימות לחומרה שלך
+firmware_tool-board_defaults-add = הוסף
 
+# Accessible name for the trash icon that removes a component
+firmware_tool-board_defaults-remove = הסר
+firmware_tool-board_defaults-reset = אפס לברירת המחדל
+firmware_tool-board_defaults-error-required = שדה חובה
+firmware_tool-board_defaults-error-format = פורמט לא תקין
+firmware_tool-board_defaults-error-format-number = אינו מספר
+firmware_tool-flash_method_step = שיטת צריבה
+firmware_tool-flash_method_step-description = בחר את שיטת הצריבה שברצונך להשתמש בה
+firmware_tool-flash_method_step-ota-v2 =
+    .label = Wi-Fi
+    .description = השתמש בשיטת עדכון אלחוטי (OTA). הגשש ישתמש ב-Wi-Fi כדי לעדכן את הקושחה שלו. פועל רק בגששים שכבר הוגדרו.
+firmware_tool-flash_method_step-ota-info = אנו משתמשים בפרטי ה-Wi-Fi שלך כדי לצרוב את הגשש ולוודא שהכול עבד כשורה.
+    <b>איננו שומרים את פרטי ה-Wi-Fi שלך!</b>
+firmware_tool-flash_method_step-serial-v2 =
+    .label = USB
+    .description = השתמש בכבל USB כדי לעדכן את הגשש שלך.
+firmware_tool-flashbtn_step = לחץ על כפתור ה-Boot
+firmware_tool-flashbtn_step-description = לפני המעבר לשלב הבא, יש כמה דברים שעליך לעשות
+firmware_tool-flashbtn_step-board_SLIMEVR = כבה את הגשש, הסר את המארז (אם יש), חבר את כבל ה-USB למחשב שלך, ולאחר מכן בצע את השלבים המתאימים לגרסת לוח ה-SlimeVR שלך:
+firmware_tool-flashbtn_step-board_SLIMEVR-r11-v2 = הפעל את הגשש תוך כדי קיצור משטח ה-FLASH המלבני השני מהקצה בצד העליון של הלוח אל מגן המתכת של המיקרו-בקר. נורית ה-LED של הגשש אמורה להבהב הבהוב קצר.
+firmware_tool-flashbtn_step-board_SLIMEVR-r12-v2 = הפעל את הגשש תוך כדי קיצור משטח ה-FLASH העגול בצד העליון של הלוח אל מגן המתכת של המיקרו-בקר. נורית ה-LED של הגשש אמורה להבהב הבהוב קצר.
+firmware_tool-flashbtn_step-board_SLIMEVR-r14-v2 = הפעל את הגשש תוך כדי לחיצה על כפתור ה-FLASH בצד העליון של הלוח. נורית ה-LED של הגשש אמורה להבהב הבהוב קצר.
+firmware_tool-flashbtn_step-board_OTHER = לפני הצריבה, ככל הנראה יהיה עליך להעביר את הגשש למצב bootloader.
+    ברוב המקרים, משמעות הדבר היא לחיצה על כפתור ה-boot בלוח לפני תחילת תהליך הצריבה.
+    אם תהליך הצריבה נכשל עקב פסק זמן כבר בהתחלה, כנראה שהגשש לא היה במצב bootloader.
+    עיין בהוראות הצריבה של הלוח שלך כדי ללמוד כיצד להיכנס למצב bootloader.
+firmware_tool-flash_method_ota-title = צריבה דרך Wi-Fi
+firmware_tool-flash_method_ota-devices = התקני OTA שזוהו:
+firmware_tool-flash_method_ota-no_devices = אין לוחות שניתן לעדכן באמצעות OTA, ודא שבחרת את סוג הלוח הנכון
+firmware_tool-flash_method_serial-title = צריבה דרך USB
+firmware_tool-flash_method_serial-wifi = פרטי Wi-Fi:
+firmware_tool-flash_method_serial-devices-label = התקנים טוריים שזוהו:
+firmware_tool-flash_method_serial-devices-placeholder = בחר התקן טורי
+firmware_tool-flash_method_serial-unknown_device = { $name } (לא מזוהה)
+firmware_tool-flash_method_serial-no_devices = לא זוהו התקנים טוריים תואמים, ודא שהגשש מחובר
+firmware_tool-build_step = בנייה
+firmware_tool-build_step-description = הקושחה נבנית כעת, אנא המתן
+firmware_tool-flashing_step = צריבה
+firmware_tool-flashing_step-description = הגששים שלך נצרבים כעת, נא לפעול לפי ההוראות על המסך
+firmware_tool-flashing_step-warning-v2 = אל תנתק או תכבה את הגשש במהלך תהליך ההעלאה אלא אם נאמר לך לעשות זאת, הדבר עלול להפוך את הלוח ללא שמיש
+firmware_tool-flashing_step-flash_more = צרוב גששים נוספים
+firmware_tool-flashing_step-exit = יציאה
 
 ## firmware tool build status
-
+firmware_tool-build-QUEUED = ממתין לבנייה...
+firmware_tool-build-CREATING_BUILD_FOLDER = יוצר את תיקיית הבנייה
+firmware_tool-build-DOWNLOADING_SOURCE = מוריד את קוד המקור
+firmware_tool-build-EXTRACTING_SOURCE = מחלץ את קוד המקור
+firmware_tool-build-BUILDING = בונה את הקושחה
+firmware_tool-build-SAVING = שומר את הבנייה
+firmware_tool-build-DONE = הבנייה הושלמה
+firmware_tool-build-ERROR = לא ניתן לבנות את הקושחה
 
 ## Firmware update status
-
+firmware_update-status-DOWNLOADING = מוריד את הקושחה
+firmware_update-status-NEED_MANUAL_REBOOT-v2 = נא לכבות את הגשש ולהדליק אותו מחדש
+firmware_update-status-AUTHENTICATING = מאמת מול ה-MCU
+firmware_update-status-UPLOADING = מעלה את הקושחה
+firmware_update-status-SYNCING_WITH_MCU = מסנכרן מול ה-MCU
+firmware_update-status-REBOOTING = מחיל את העדכון
+firmware_update-status-PROVISIONING = מגדיר פרטי Wi-Fi
+firmware_update-status-DONE = העדכון הושלם!
+firmware_update-status-ERROR_DEVICE_NOT_FOUND = לא ניתן למצוא את ההתקן
+firmware_update-status-ERROR_TIMEOUT = תם הזמן הקצוב לתהליך העדכון
+firmware_update-status-ERROR_DOWNLOAD_FAILED = לא ניתן להוריד את הקושחה
+firmware_update-status-ERROR_AUTHENTICATION_FAILED = לא ניתן לאמת מול ה-MCU
+firmware_update-status-ERROR_UPLOAD_FAILED = לא ניתן להעלות את הקושחה
+firmware_update-status-ERROR_PROVISIONING_FAILED = לא ניתן להגדיר את פרטי ה-Wi-Fi
+firmware_update-status-ERROR_UNSUPPORTED_METHOD = שיטת העדכון אינה נתמכת
+firmware_update-status-ERROR_UNKNOWN = שגיאה לא ידועה
 
 ## Dedicated Firmware Update Page
-
+firmware_update-title = עדכון קושחה
+firmware_update-devices = התקנים זמינים
+firmware_update-devices-description = בחר את הגששים שברצונך לעדכן לגרסה האחרונה של קושחת SlimeVR.
+firmware_update-no_devices = ודא שהגששים שברצונך לעדכן דולקים ומחוברים ל-Wi-Fi!
+firmware_update-changelog-title = מעדכן לגרסה { $version }
+firmware_update-looking_for_devices = מחפש התקנים לעדכון...
+firmware_update-retry = נסה שוב
+firmware_update-update = עדכן גששים נבחרים
+firmware_update-exit = יציאה
 
 ## Tray Menu
-
+tray_menu-show = הצג
+tray_menu-hide = הסתר
+tray_menu-quit = יציאה
 
 ## First exit modal
+tray_or_exit_modal-title = מה כפתור הסגירה צריך לעשות?
 
+# Multiline text
+tray_or_exit_modal-description = בחר אם לצאת מהשרת או למזער אותו למגש המערכת בעת לחיצה על כפתור הסגירה.
+
+    תוכל לשנות זאת מאוחר יותר בהגדרות הממשק!
+tray_or_exit_modal-radio-exit = צא בסגירה
+tray_or_exit_modal-radio-tray = מזער למגש המערכת
+tray_or_exit_modal-submit = שמור
 tray_or_exit_modal-cancel = ביטול
 
 ## Unknown device modal
 
+# VRChat config warnings
+vrc_config-page-title = אזהרות תצורה של VRChat
+vrc_config-page-desc = דף זה מציג את מצב הגדרות ה-VRChat שלך ומראה אילו הגדרות אינן תואמות ל-{ -app-name }. מומלץ מאוד לתקן את כל האזהרות המופיעות כאן לחוויית המשתמש הטובה ביותר עם { -app-name }.
+vrc_config-page-help = לא מוצא את ההגדרות?
+vrc_config-page-help-desc = עיין <a>בתיעוד שלנו בנושא זה!</a>
+vrc_config-page-big_menu = מעקב ו-IK (תפריט גדול)
+vrc_config-page-big_menu-desc = הגדרות הקשורות ל-IK בתפריט ההגדרות הגדול
+vrc_config-page-wrist_menu = מעקב ו-IK (תפריט פרק כף היד)
+vrc_config-page-wrist_menu-desc = הגדרות הקשורות ל-IK בתפריט ההגדרות הקטן (תפריט פרק כף היד)
+vrc_config-on = מופעל
+vrc_config-off = כבוי
+vrc_config-setting_name = שם הגדרה ב-VRChat
+vrc_config-recommended_value = ערך מומלץ
+vrc_config-current_value = ערך נוכחי
+vrc_config-mute = השתק אזהרה
+vrc_config-mute-btn = השתק
+vrc_config-unmute-btn = בטל השתקה
+vrc_config-legacy_mode = השתמש בפתרון IK מדור קודם
+vrc_config-disable_shoulder_tracking = השבת מעקב כתפיים
+vrc_config-tracker_model = מודל גשש FBT
+vrc_config-avatar_measurement_type = מדידת אווטאר
+vrc_config-calibration_visuals = הצג עזרים חזותיים לכיול
+vrc_config-user_height = גובה אמיתי של המשתמש
+vrc_config-tracker_model-UNKNOWN = לא ידוע
+vrc_config-tracker_model-AXIS = ציר
+vrc_config-tracker_model-BOX = קופסה
+vrc_config-tracker_model-SPHERE = כדור
+vrc_config-tracker_model-SYSTEM = מערכת
+vrc_config-avatar_measurement_type-UNKNOWN = לא ידוע
+vrc_config-avatar_measurement_type-HEIGHT = גובה
+vrc_config-avatar_measurement_type-ARM_SPAN = מוטת זרועות
 
 ## Error collection consent modal
-
+error_collection_modal-title = האם נוכל לאסוף שגיאות?
+error_collection_modal-subtitle = שיתוף שגיאות עוזר לנו למצוא ולתקן באגים מהר יותר.
+error_collection_modal-change_later = תוכל לשנות הגדרה זו מאוחר יותר במקטע התנהגות בדף ההגדרות.
+error_collection_modal-confirm = אני מסכים
+error_collection_modal-cancel = איני מעוניין
 
 ## Crash screen
-
+crash_screen-title = משהו השתבש
+crash_screen-description = הממשק קרס. טעינה מחדש בדרך כלל פותרת זאת. אם תדווח על בעיה זו, כלול את מזהה השגיאה שלהלן.
+crash_screen-event_id = מזהה שגיאה: { $id }
+crash_screen-copy = העתק מזהה שגיאה
+crash_screen-reload = טען מחדש
 
 ## Tracking checklist section
-
+tracking_checklist = רשימת בדיקות למעקב
+tracking_checklist-settings = הגדרות רשימת הבדיקות למעקב
 tracking_checklist-settings-close = סגור
+
+# Accessible name and tooltip for the icon-only button that collapses/expands the checklist panel
+tracking_checklist-collapse = כווץ רשימת בדיקות
+tracking_checklist-expand = הרחב רשימת בדיקות
+tracking_checklist-status-incomplete = אינך מוכן לשימוש ב-{ -app-name }!
+tracking_checklist-status-partial =
+    { $count ->
+    [one] יש לך אזהרה אחת!
+    *[other] יש לך { $count } אזהרות!
+    }
+tracking_checklist-status-complete = אתה מוכן לשימוש ב-{ -app-name }!
+tracking_checklist-MOUNTING_METHOD = בחר שיטת כיול הצמדה
+tracking_checklist-MOUNTING_METHOD-desc = בחר כיצד הגששים שלך יכוילו בהתאם לאופן הצמדתם לגופך.
+tracking_checklist-MOUNTING_METHOD-settings_desc = מוצג כאשר לא בחרת שיטת כיול הצמדה.
+tracking_checklist-MOUNTING_CALIBRATION = בצע כיול הצמדה
+tracking_checklist-MOUNTING_CALIBRATION-settings_desc = מוצג כאשר הגששים שלך זקוקים לכיול הצמדה.
+tracking_checklist-FEET_MOUNTING_CALIBRATION = בצע כיול הצמדת רגליים
+tracking_checklist-FEET_MOUNTING_CALIBRATION-settings_desc = מוצג כאשר גששי הרגליים שלך זקוקים לכיול הצמדה.
+tracking_checklist-FULL_RESET = בצע איפוס מלא
+tracking_checklist-FULL_RESET-desc = חלק מהגששים זקוקים לביצוע איפוס.
+tracking_checklist-FULL_RESET-settings_desc = מוצג כאשר חלק מהגששים שלך זקוקים לאיפוס מלא.
+tracking_checklist-STEAMVR_DISCONNECTED = התחבר אל SteamVR
+tracking_checklist-STEAMVR_DISCONNECTED-desc = SteamVR אינו פועל, או שטרם חיברת את הקסדה שלך אל SteamVR.
+tracking_checklist-STEAMVR_DISCONNECTED-settings_desc = מוצג כאשר SteamVR אינו פועל או שמנהל ההתקן של SlimeVR אינו נטען.
+tracking_checklist-STEAMVR_DISCONNECTED-driver_blocked-desc = מנהל ההתקן נחסם על ידי SteamVR עקב קריסה קודמת של SteamVR.
+tracking_checklist-STEAMVR_DISCONNECTED-driver_disabled-desc = מנהל ההתקן מושבת בהגדרות SteamVR.
+tracking_checklist-STEAMVR_DISCONNECTED-driver_not_installed-desc = מנהל ההתקן אינו מותקן.
+tracking_checklist-STEAMVR_DISCONNECTED-open = הפעל את SteamVR
+tracking_checklist-STEAMVR_DISCONNECTED-enable = הפעל מנהל התקן
+tracking_checklist-STEAMVR_HANDS_ENABLED = גששי הידיים מופעלים
+tracking_checklist-STEAMVR_HANDS_ENABLED-desc = הפעלת את גששי הידיים הווירטואליים של SteamVR. הדבר יגרום לכך שקלט הכפתורים לא יעבוד ב-SteamVR ובמשחקים.
+tracking_checklist-STEAMVR_HANDS_ENABLED-settings_desc = מוצג כאשר הידיים שלך מנותבות אל SteamVR/Monado באופן שמחליף את הקלט מהבקרים האמיתיים שלך.
+tracking_checklist-STEAMVR_HANDS_ENABLED-go = השבת אותם
+tracking_checklist-STANDABLE_INSTALLED = Standable מותקן
+tracking_checklist-STANDABLE_INSTALLED-desc = Standable גורם לעיתים קרובות לבעיות מעקב בשימוש לצד { -app-name }. מומלץ להסיר את התקנת Standable לחלוטין ב-Steam כדי למנוע בעיות.
+    יש לסגור את SteamVR לפני הסרת Standable ב-Steam.
+tracking_checklist-STANDABLE_INSTALLED-settings_desc = מוצג כאשר Standable מותקן, מכיוון שהוא גורם לעיתים קרובות לבעיות מעקב עם { -app-name }.
+tracking_checklist-TRACKERS_REST_CALIBRATION = כיול הגששים
+tracking_checklist-TRACKERS_REST_CALIBRATION-desc = לא בוצע כיול לגששים. הנח את הגששים (המודגשים בצהוב) על משטח יציב למשך מספר שניות.
+tracking_checklist-TRACKERS_REST_CALIBRATION-settings_desc = מוצג כאשר הגששים עדיין צריכים לנוח על משטח יציב לצורך כיול.
+tracking_checklist-TRACKER_ERROR = גששים עם שגיאות
+tracking_checklist-TRACKER_ERROR-desc = בחלק מהגששים אירעה שגיאה. הפעל מחדש את הגששים המודגשים בצהוב.
+tracking_checklist-TRACKER_ERROR-settings_desc = מוצג כאשר גשש מדווח על שגיאה ויש להפעיל אותו מחדש.
+tracking_checklist-VRCHAT_SETTINGS = הגדרת אפשרויות VRChat
+tracking_checklist-VRCHAT_SETTINGS-desc = הגדרות ה-VRChat שלך אינן תקינות! הדבר עלול לפגוע באיכות המעקב.
+tracking_checklist-VRCHAT_SETTINGS-settings_desc = מוצג כאשר הגדרות VRChat עלולות לפגוע באיכות המעקב.
+tracking_checklist-VRCHAT_SETTINGS-open = עבור לאזהרות VRChat
+tracking_checklist-UNASSIGNED_HMD = קסדת ה-VR לא משויכת לראש
+tracking_checklist-UNASSIGNED_HMD-desc = יש לשייך את קסדת ה-VR כגשש ראש.
+tracking_checklist-UNASSIGNED_HMD-settings_desc = מוצג כאשר קסדת ה-VR אינה משויכת לראש.
+tracking_checklist-NETWORK_PROFILE_PUBLIC = שינוי פרופיל הרשת
+tracking_checklist-NETWORK_PROFILE_PUBLIC-desc =
+    { $count ->
+    [one] פרופיל הרשת שלך מוגדר כעת כציבורי ({ $adapters }).
+    הגדרה זו אינה מומלצת לתפקוד תקין של { -app-name }.
+    <PublicFixLink>צפה כאן כיצד לתקן זאת.</PublicFixLink>
+    *[other] חלק ממתאמי הרשת שלך מוגדרים כציבוריים:
+    { $adapters }
+    הגדרה זו אינה מומלצת לתפקוד תקין של { -app-name }.
+    <PublicFixLink>צפה כאן כיצד לתקן זאת.</PublicFixLink>
+    }
+tracking_checklist-NETWORK_PROFILE_PUBLIC-open = פתח את לוח הבקרה
+tracking_checklist-NETWORK_PROFILE_PUBLIC-settings_desc = מוצג כאשר מתאם רשת מוגדר כציבורי, מצב שעלול למנוע מהגששים להתחבר.
+tracking_checklist-STAY_ALIGNED_CONFIGURED = הגדרת Stay Aligned
+tracking_checklist-STAY_ALIGNED_CONFIGURED-desc = הקלט את תנוחות Stay Aligned כדי להפחית סחיפה
+tracking_checklist-STAY_ALIGNED_CONFIGURED-settings_desc = מוצג כאשר Stay Aligned אינו מופעל.
+tracking_checklist-STAY_ALIGNED_CONFIGURED-open = פתח את הגדרות Stay Aligned
+tracking_checklist-VRCHAT_OSC_TRACKING_DISABLED = הפעלת נתוני מעקב OSC של VRChat
+tracking_checklist-VRCHAT_OSC_TRACKING_DISABLED-desc = VRChat מחובר, אך אינו שולח חזרה את נתוני המעקב של הראש והידיים שלך. הפעל את מתג נתוני המעקב של OSC בהגדרות VRChat. <OscTrackingLink>צפה כיצד להפעיל זאת.</OscTrackingLink>
+tracking_checklist-VRCHAT_OSC_TRACKING_DISABLED-settings_desc = מוצג כאשר VRChat מחובר אך אינו שולח חזרה את נתוני המעקב של הראש והידיים.
+tracking_checklist-VRCHAT_OSC_TRACKING_DISABLED-open = עבור להגדרות OSC של VRChat
+tracking_checklist-ignore = התעלם
+preview-recenter_mocap = מרכז מחדש מצב לכידת תנועה
+preview-disable_render = השבת רינדור
+preview-disabled_render = הרינדור מושבת
+preview-render_mode = שנה מצב רינדור
+preview-reset_camera = אפס מצלמה
 toolbar-mounting_calibration = כיול ההרכבה
+toolbar-mounting_calibration-pick_method = בחר שיטת הרכבה
+toolbar-mounting_calibration-default = גוף
 toolbar-mounting_calibration-feet = רגל
+toolbar-mounting_calibration-toes = בהונות
+toolbar-mounting_calibration-fingers = אצבעות
+toolbar-drift_reset = איפוס סחיפה
+toolbar-assigned_trackers =
+    { $count ->
+    [one] גשש { $count } משויך
+    *[other] { $count } גששים משויכים
+    }
+toolbar-unassigned_trackers =
+    { $count ->
+    [one] גשש { $count } לא משויך
+    *[other] { $count } גששים לא משויכים
+    }
+
+## Native app
+titlebar-restore = שחזר חלון
+navbar-checklist = רשימת בדיקה
+navbar-more = עוד
+navbar-vr_mode = מצב VR
+sidebar-skeleton = שלד תלת-ממדי
+sidebar-skeleton-unavailable = תצוגה מקדימה של השלד אינה זמינה
+bvh-save_path = נתיב קובץ BVH
+home-connection_group-hid = גששי HID
+home-connection_group-dongle = דונגל #{ $id }
+home-no_assigned_trackers-title = אין גששים משויכים
+home-no_assigned_trackers-description = שייך את הגששים שלך כדי להציג אותם ברשימה זו.
+tracker-table-column-signal = פינג / RSSI
+tracker-connection-rssi_series = { $tracker } · RSSI
+tracker-connection-loss_series = { $tracker } · { tracker-infos-packet_loss }
+tracker-connection-metrics_empty = אין טלמטריית רדיו עדכנית
+tracker-stay_aligned-locked = Stay Aligned נעול
+tracking_checklist-FIRMWARE_UPDATE = עדכון קושחת הגששים
+
+## Native settings
+settings-section-select = מקטע הגדרות
+settings-host-feature_unavailable = { $feature } אינו זמין במארח זה.
+settings-host-service_unavailable = מארח זה אינו מספק שירות הגדרות.
+settings-profiles-active = פרופיל פעיל
+settings-profiles-active_badge = פעיל
+settings-profiles-no_active = אין פרופיל פעיל
+settings-interface-behavior-start_on_boot = הפעל בעת הכניסה למערכת
+settings-interface-behavior-performance = ביצועים
+settings-interface-behavior-fast_mode = מצב מהיר
+settings-interface-behavior-fast_mode-description = רענן את הממשק החי בתדירות גבוהה יותר.
+settings-home-trackers = הצג גששים
+settings-home-trackers-assigned = גששים משויכים
+settings-home-trackers-all = כל הגששים
+settings-keybinds-delay_ms = השהיה (אלפיות שנייה)
+settings-keybinds-edit = ערוך
+settings-keybinds-empty = אין פעולות קיצור רשומות.
+settings-keybinds-record = הקלט קיצור
+settings-keybinds-unbound = לא מוקצה
+settings-tracking-filtering-description = אזן בין הפחתת רעידות לבין השהיית מעקב.
+settings-tracking-position_constraints = מיקום ואילוצים
+settings-trackers-calibration_group = מגנטומטר וכיול
+settings-trackers-calibration_mode = מצב כיול
+settings-trackers-drift_compensation = פיצוי סחיפה
+settings-value-seconds = { $label } (שניות)
+settings-resets-delays = השהיות איפוס
+settings-resets-delays-description = זמן להתמקמות לפני כל איפוס.
+settings-resets-tap = הקשה לאיפוס
+settings-resets-tap-description = הפעל מחוות איפוס בגששים נתמכים.
+settings-routing-cell-fixed = קבוע
+settings-routing-cell-na = לא רלוונטי
+settings-routing-output-driver_short = דרייבר
+settings-routing-output-vrc_short = VRC
+settings-osc-vrchat-send_head = שלח ראש
+settings-osc-vrchat-send_toes = שלח בהונות
+settings-osc-vrchat-use_oscquery = גילוי באמצעות OSCQuery
+settings-osc-vmc-avatar-pick = בחר אווטאר (.vrm או .glb)…
+settings-osc-vmc-avatar-clear = נקה אווטאר
+settings-osc-vmc-avatar-none = לא נטען אווטאר VRM
+vrc_config-badge-matches = תואם
+vrc_config-badge-muted = מושתק
+vrc_config-badge-review = לבדיקה
+vrc_config-empty = אין הגדרות לבדיקה.
+settings-serial-auto = אוטומטי
+settings-serial-baud = { $baud } באוד
+settings-serial-connect_tracker = חבר גשש באמצעות USB ובחר את היציאה הטורית שלו.
+settings-serial-connection_failed = החיבור הטורי נכשל
+settings-serial-device_disconnected = הגשש שנבחר התנתק.
+settings-serial-device_info = פרטי מכשיר
+settings-serial-factory_reset-confirm = לאפס את { $tracker } להגדרות יצרן?
+settings-serial-factory_reset-loss = פרטי ה-Wi-Fi ונתוני הכיול של הגשש יימחקו.
+settings-serial-unavailable = מארח זה אינו מספק מסוף טורי.
+settings-serial-waiting_output = ממתין לפלט טורי.
+settings-logs-level-all = כל הרמות
+settings-logs-level-trace = מעקב
+settings-logs-matches_empty = אין רשומות יומן התואמות לרמה שנבחרה.
+settings-logs-unavailable = הזרמת יומנים אינה זמינה במארח זה.
+settings-config-title = תצורה
+settings-config-description = הצג את התצורה הנוכחית או פתח את התיקייה המכילה את קבציה.
+settings-config-inspect = הצג JSON גולמי
+settings-config-refresh = רענן JSON גולמי
+settings-config-hide = הסתר JSON
+
+## Desktop tray, close guard, and Wave 8 UI
+tray-show = הצג את { -app-name }
+tray-quit = צא מ-{ -app-name }
+tray-tooltip = שרת { -app-name }
+exit_warning-title = גששים עדיין מחוברים
+exit_warning-description =
+    { $count ->
+    [one] גשש אחד מחובר כעת. סגירת { -app-name } תעצור את המעקב.
+    *[other] { $count } גששים מחוברים כעת. סגירת { -app-name } תעצור את המעקב.
+    }
+exit_warning-confirm = צא בכל זאת
+exit_warning-minimize = מזער למגש המערכת
+exit_warning-cancel = ביטול
+settings-stay_aligned-unavailable = לא זמין
+settings-stay_aligned-use_pose = השתמש בתנוחה
+settings-stay_aligned-reset_pose = אפס תנוחה
+settings-stay_aligned-hide_poses = הסתר אפשרויות תנוחת מנוחה
+settings-stay_aligned-loading = טוען את הגדרות Stay Aligned…
+settings-stay_aligned-settings_unavailable = הגדרות Stay Aligned אינן זמינות.
+settings-stay_aligned-save_error = לא ניתן לשמור את הגדרות Stay Aligned.
+settings-stay_aligned-debug-report = דוח אבחון
+settings-stay_aligned-debug-copied = הועתק
+settings-stay_aligned-debug-copy_requested = העתקה התבקשה
+settings-stay_aligned-debug-copy_failed = לא ניתן להעתיק. סמן את הדוח כדי להעתיק אותו ידנית.
+settings-stay_aligned-debug-no_corrections = לא דווחו תיקוני גששים.
+settings-stay_aligned-recorder-get_into_position = התמקם בתנוחה
+settings-stay_aligned-recorder-cancelled = הקלטת התנוחה בוטלה.
+settings-stay_aligned-recorder-unavailable = הקלטת תנוחה אינה זמינה.
+settings-stay_aligned-recorder-already_running = הקלטת תנוחה כבר מתבצעת.
+settings-stay_aligned-recorder-start_error = לא ניתן להתחיל בהקלטת תנוחה.
+settings-stay_aligned-recorder-cancel_error = לא ניתן לבטל את הקלטת התנוחה.
+tracking_checklist-checking = בודק את הגדרת המעקב…
+tracking_checklist-status-checking = בודק
+tracking_checklist-status-clear = אין צורך בפעולה
+tracking_checklist-status-required = נדרש
+tracking_checklist-status-blocked = חסום על ידי שלב קודם
+tracking_checklist-status-warning = מומלץ
+tracking_checklist-muted_session = מושתק להפעלה זו
+tracking_checklist-muted_permanent = מושתק לצמיתות
+tracking_checklist-mute_session = השתק להפעלה זו
+tracking_checklist-mute_permanent = השתק לצמיתות
+tracking_checklist-muted_steps = שלבים מושתקים ({ $count })
+tracking_checklist-muted_empty = אין שלבים מושתקים.
+tracking_checklist-permanent_unavailable = השתקות קבועות אינן זמינות. השתקות זמניות נשמרות עד לסיום ההפעלה.
+tracking_checklist-error-open_network = לא ניתן לפתוח את הגדרות הרשת.
+tracking_checklist-error-run_action = לא ניתן להריץ פעולה זו.
+tracking_checklist-error-save_mute = לא ניתן לשמור השתקה זו ברשימת הבדיקה.
+vr_mode-unavailable_count = לא זמין: { $count }
+vr_mode-status_summary = סיכום מצב הגששים
+onboarding-assign_trackers-update_error = לא ניתן לעדכן את שיוכי הגששים.
+onboarding-assign_trackers-stale = הגשש או הפרופיל הפעיל השתנו. בחר את הגשש שוב.
+onboarding-assign_trackers-replace_title = להחליף את הגשש המשויך ל-{ $part }?
+onboarding-assign_trackers-replace_desc = השיוך של { $tracker } יבוטל.
+onboarding-assign_trackers-replace_confirm = החלף גשש
+onboarding-assign_trackers-changed = הגשש המשויך השתנה. בחר את חלק הגוף שוב.
+onboarding-assign_trackers-reset_desc = השיוך של כל הגששים המשויכים יבוטל.
+onboarding-save_error = לא ניתן לשמור את ההגדרה. נסה שוב.
+onboarding-confirm_error = לא ניתן לפתוח את אישור ההגדרה.
+onboarding-wifi-unavailable = הגדרת Wi-Fi דרך USB אינה זמינה בהפעלה זו.
+onboarding-wifi-generic_error = לא ניתן להגדיר את הגשש דרך USB.
+onboarding-wifi-password_min = הזן לפחות 8 בתים, או השאר את הסיסמה ריקה עבור רשת פתוחה.
+calibration-unit-metric = מטרי (ס"מ)
+calibration-unit-imperial = אימפריאלי (רגל, אינץ')
+calibration-height-measure_vr = מדידה ב-VR
+calibration-height-measure_instructions = כוון בקר אחד כלפי מטה וגע ברצפה עם הקצה שלו. לאחר מכן עמוד זקוף, הבט ישר קדימה והישאר ללא תנועה.
+calibration-height-measured = הגובה נמדד והוחל.
+calibration-height-no_progress = התבקש כיול גובה. לא דווחה התקדמות בזמן אמת.
+calibration-height-manual = הזן גובה ידנית
+calibration-height-feet = רגל
+calibration-height-inches = אינצ'ים
+calibration-height-cm = סנטימטרים
+calibration-height-apply = החל גובה
+calibration-height-unavailable = החלת גובה שהוזן אינה זמינה בהפעלה זו.
+calibration-height-replace_title = להחליף את פרופורציות הגוף המותאמות אישית?
+calibration-height-replace_desc = התאמת קנה מידה לפי גובה מחליפה את אורכי העצמות המותאמים אישית בפרופורציות המבוססות על הגובה שלך.
+calibration-height-replace_confirm = החלף פרופורציות
+calibration-height-apply_error = לא ניתן היה להחיל את הגובה שלך.
+calibration-height-start_error = לא ניתן היה להתחיל את כיול הגובה.
+calibration-height-cancel_error = לא ניתן היה לבטל את כיול הגובה.
+calibration-proportions-grouped = מקובץ / יחסים
+calibration-proportions-precise = אורכים מדויקים
+calibration-proportions-apply = החל
+calibration-proportions-adjust_ratios = התאמת יחסים: { $group }
+calibration-proportions-ratios_desc = שינוי יחס מחלק מחדש את האורכים האחרים בקבוצה זו מבלי לשנות את אורכה הכולל.
+calibration-proportions-reset_title = לאפס את פרופורציות הגוף?
+calibration-proportions-reset_desc = אורכי העצמות המותאמים אישית שלך יוחלפו בערכי ברירת המחדל עבור הגובה שהוגדר.
+calibration-proportions-reset_button = אפס לברירות מחדל…
+calibration-proportions-import = ייבא JSON…
+calibration-proportions-export = ייצא JSON…
+calibration-proportions-empty = לא דווחו מידות גוף עבור הפרופיל הפעיל.
+calibration-proportions-grouped_hint = התאם את האורך הכולל של קבוצה או את אופן החלוקה של חלקיה.
+calibration-proportions-precise_hint = הזן מידות בודדות בסנטימטרים.
+calibration-proportions-editing_unavailable = עריכת מידות אינה זמינה בהפעלה זו.
+calibration-proportions-save_error = לא ניתן היה לשמור מידה זו.
+calibration-proportions-reset_error = לא ניתן היה לאפס את פרופורציות הגוף.
+calibration-proportions-import_error = לא ניתן היה לייבא את body-proportions.json.
+calibration-proportions-export_error = לא ניתן היה לייצא את body-proportions.json.
+calibration-autobone-unavailable_desc = שכבת התאימות של שלב 1 בשכתוב השרת יכולה לדווח על זמינות AutoBone, אך אינה מריצה AutoBone. הקלטת תנוחות ואופטימיזציה מלאה מרובת מחזורים מתוכננות לשלב 2.
+calibration-autobone-alternative = התאם את קנה המידה של השלד באמצעות הגובה שלך, או כוונן מידות בודדות ידנית.
+calibration-autobone-scaled = פרופורציות מותאמות
+calibration-autobone-readiness-title = מוכנות העוקבים
+calibration-autobone-readiness-ready = כל העוקבים הנדרשים משדרים נתונים ומוכנים להקלטה.
+calibration-autobone-readiness-not_ready = AutoBone דורש קסדת VR פעילה או עוקב ראש (Driver / OSC), עוקב גו, ועוקבים לשתי הירכיים והשוקיים. שלדי VMC אינם נתמכים.
+calibration-autobone-readiness-head_pos = מיקום ראש
+calibration-autobone-readiness-head_rot = סיבוב ראש
+calibration-autobone-readiness-torso = עוקב גו
+calibration-autobone-readiness-legs = ירכיים ושוקיים
+calibration-autobone-readiness-paused = חדשו את המעקב לפני הפעלת AutoBone.
+calibration-autobone-readiness-busy = המתינו תחילה לסיום כיול הגובה או כיול ההצמדה.
+calibration-autobone-preserve_height-label = שמירה על גובה העמידה הנוכחי
+calibration-autobone-preserve_height-desc = שומר כברירת מחדל על הגובה שהוגדר ללא שינוי. כבו אפשרות זו כדי לתת ל-AutoBone להעריך גם את הגובה כשהתנועה המוקלטת מגבילה אותו במידה מספקת.
+calibration-autobone-guide-title = שלבי ההקלטה (20 שניות)
+calibration-autobone-guide-step_1 = 1. עמדו ללא תנועה והביטו ישר קדימה ב-2 השניות הראשונות.
+calibration-autobone-guide-step_2 = 2. בצעו כריעות (סקוואט) בצורה חלקה, התכופפו, העבירו משקל מצד לצד והישענו קדימה ואחורה תוך שמירה שלפחות כף רגל אחת נשארת יציבה על הרצפה.
+calibration-autobone-guide-step_3 = 3. חזרו לעמידה הניטרלית ההתחלתית והחזיקו ללא תנועה ב-1.5 השניות האחרונות (או לחצו על "סיום מוקדם" כשמוכנים).
+calibration-autobone-start = התחלת הקלטה
+calibration-autobone-recording-title = הקלטת תנועה
+calibration-autobone-recording-phase-startNeutral = שמרו על עמידה ניטרלית…
+calibration-autobone-recording-phase-moving = בצעו כריעות, התנועעו מצד לצד והתכופפו בצורה חלקה
+calibration-autobone-recording-phase-endNeutral = חזרו לעמידה ניטרלית והישארו ללא תנועה…
+calibration-autobone-recording-timer = { $elapsed } / { $total } שניות
+calibration-autobone-recording-frames = { $frames } פריימים מסונכרנים
+calibration-autobone-recording-coverage = שינוי גובה ראש { $hmdCm } ס״מ · כיפוף ברך { $kneeDeg }°
+calibration-autobone-recording-finish_early = סיום מוקדם
+calibration-autobone-processing-title = אופטימיזציה של פרופורציות הגוף
+calibration-autobone-processing-step = איטרציה { $step } / { $total } · RMS קרסול { $rmsCm } ס״מ
+calibration-autobone-review-title = סקירת אומדני AutoBone
+calibration-autobone-review-subtitle = בדקו את אורכי העצמות המוערכים ואת עקביות התנועה לפני החלתם על הפרופיל שלכם.
+calibration-autobone-metric-fk_slide-label = החלקת כף רגל ב-FK טהור (הקלטה זו)
+calibration-autobone-metric-fk_slide-value = מ-{ $beforeCm } ס״מ ל-{ $afterCm } ס״מ
+calibration-autobone-metric-ankle_shift-label = תזוזת קרסול משוערת (מודל גובה קרסול קבוע)
+calibration-autobone-metric-ankle_shift-value = מ-{ $beforeCm } ס״מ ל-{ $afterCm } ס״מ (p90 { $p90Cm } ס״מ)
+calibration-autobone-metric-samples-label = כיסוי ההקלטה
+calibration-autobone-metric-samples-value = { $usable } / { $total } פריימים · { $bands } מקטעי עמוד שדרה
+calibration-autobone-height-updated = גובה עמידה משוער: { $heightCm } ס״מ (יישמר בעת ההחלה).
+calibration-autobone-height-fallback = גובה העמידה נשמר ללא שינוי מכיוון שהקלטה זו לא הגבילה מספיק את גובה העיניים.
+calibration-autobone-support-dataDriven = מבוסס נתונים
+calibration-autobone-support-bandCoupled = מצומד מקטע
+calibration-autobone-support-priorGuided = מונחה ידע מוקדם
+calibration-autobone-support-clamped = מוגבל לטווח
+calibration-autobone-estimate-delta = מ-{ $prevCm } ס״מ ל-{ $nextCm } ס״מ ({ $deltaCm } ס״מ)
+calibration-autobone-apply = החלת פרופורציות
+calibration-autobone-redo = הקלטה מחדש
+calibration-autobone-discard = ויתור
+calibration-autobone-applied = פרופורציות AutoBone הוחלו על הפרופיל שלכם.
+calibration-autobone-retry = ניסיון חוזר
+calibration-autobone-dismiss = סגירה
+calibration-autobone-action_error = לא ניתן היה להשלים את פעולת ה-AutoBone.
+calibration-autobone-failure-title = תהליך AutoBone לא הושלם
+calibration-autobone-failure-WorkerUnavailable = תהליך הרקע של AutoBone אינו זמין.
+calibration-autobone-failure-MissingTrackers = עוקבי ראש, גו או רגליים נדרשים הפסיקו לשדר במהלך ההקלטה.
+calibration-autobone-failure-InterruptedByReset = ההקלטה הופסקה עקב איפוס שלד.
+calibration-autobone-failure-InterruptedByPause = ההקלטה הופסקה מכיוון שהמעקב הושהה.
+calibration-autobone-failure-InterruptedByConfigChange = AutoBone הופסק מכיוון שהגדרות הפרופיל או שיוך העוקבים השתנו.
+calibration-autobone-failure-SourceChanged = מקור עוקב אחד או יותר השתנה או התחבר מחדש במהלך ההקלטה.
+calibration-autobone-failure-HmdTrackingUnstable = מעקב קסדת ה-VR קפץ באופן בלתי צפוי; בדקו את יציבות המעקב ונסו שוב.
+calibration-autobone-failure-InsufficientData = לא נלכדו מספיק פריימים מסונכרנים.
+calibration-autobone-failure-InsufficientMovement = לא זוהתה מספיק תנועה של כריעה, כיפוף ברכיים או תזוזת גו.
+calibration-autobone-failure-ContactInconsistent = בדיקת החזרה לעמידה הניטרלית או יציבות כף הרגל על הרצפה נכשלה.
+calibration-autobone-failure-HighResidual = שארית החלקת כף הרגל נותרה גבוהה מדי לאחר האופטימיזציה.
+calibration-autobone-failure-FkRegression = האופטימיזציה החמירה את החלקת כף הרגל ב-FK טהור בהקלטה זו ולכן נדחתה.
+calibration-autobone-failure-InfeasibleBounds = הגאומטריה שהוקלטה התנגשה עם הגבולות הפיזיים של העצמות.
+calibration-autobone-failure-NumericalFailure = האופטימיזציה נתקלה בערכים נומריים לא יציבים.
+calibration-autobone-failure-Cancelled = כיול AutoBone בוטל.
+calibration-autobone-failure-WorkerFailed = תהליך הרקע של AutoBone נכשל באופן בלתי צפוי.
+calibration-mounting-blocker-full_reset = עמוד זקוף, הבט ישר קדימה ובצע איפוס מלא לפני תחילת כיול ההרכבה.
+calibration-mounting-blocker-no_trackers = חבר והקצה לפחות גשש פעיל אחד לפני כיול ההרכבה.
+calibration-mounting-blocker-positional_head = כיול הרכבה בצעד דורש משקפי VR או גשש ראש עם מעקב מיקום.
+calibration-mounting-auto_hint = התחל את הספירה לאחור והחזק את התנוחה עד לסיומה.
+calibration-mounting-step_hint = עמוד ללא תנועה עם הפנים קדימה לפני ההתחלה. צעד צעד אחד ישר קדימה, עצור והישאר ללא תנועה בזמן שכיווני הגששים שלך מחושבים.
+calibration-mounting-step_start = התחל כיול הרכבה בצעד
+calibration-mounting-step_canceled = כיול ההרכבה בצעד בוטל.
+calibration-mounting-step_no_progress = התבקש כיול הרכבה בצעד. לא דווחה התקדמות בזמן אמת.
+calibration-mounting-manual-no_orientation = לא דווח כיוון
+calibration-mounting-manual-hint = השתמש במקשי החצים כאשר כיוון ממוקד, או הזן זווית מותאמת אישית.
+calibration-mounting-manual-gamepad_hint = השתמש במקשי החצים או ב-D-pad כדי לבחור כיוון. אשר כדי להחיל.
+calibration-mounting-manual-custom_yaw = סבסוב מותאם אישית (מעלות)
+calibration-mounting-manual-apply = החל כיוון
+calibration-mounting-manual-unavailable = שינויים בכיוון ההרכבה אינם זמינים בהפעלה זו.
+calibration-mounting-manual-save_error = לא ניתן היה לשמור את כיוון ההרכבה.
+calibration-mounting-select_error = לא ניתן היה לבחור את שיטת ההרכבה.
+tracker-detail-unavailable = הגשש אינו זמין עוד
+tracker-detail-hardware_radio = חומרה ואלחוט
+tracker-detail-voltage = מתח סוללה
+tracker-detail-charging = בטעינה
+tracker-detail-rssi = RSSI
+tracker-detail-mcu = MCU
+tracker-detail-enable_mag_first = הפעל תחילה שימוש במגנטומטר בהגדרות הגשש.
+tracker-detail-save_offset = שמור היסט
+tracker-detail-forget_unavailable = שכחת התקני Wi-Fi אינה זמינה.
+tracker-detail-extra_unavailable = בקרות גשש נוספות אינן זמינות.
+tracker-detail-info_error = לא ניתן היה לטעון את פרטי הגשש.
+tracker-detail-telemetry_error = לא ניתן היה לטעון את נתוני הטלמטריה של הגשש.
+dongle-detail-unavailable = הדונגל אינו זמין עוד
+dongle-detail-save_name = שמור שם
+dongle-detail-rename_unavailable = שינוי השם של דונגל זה אינו זמין.
+dongle-detail-info_error = לא ניתן היה לטעון את פרטי הדונגל.
+dongle-detail-paired_unavailable = פרטי הגששים המותאמים אינם זמינים.
+dongle-detail-telemetry_error = לא ניתן היה לטעון את נתוני הטלמטריה של המקלט.
+dongle-detail-tracker_details = פרטי גשש
+firmware-update-title = עדכון קושחה
+firmware-update-description = עדכן גששים תואמים דרך Wi-Fi או USB. השאר אותם דולקים ומחוברים עד לסיום העדכון.
+firmware-update-unavailable = עדכוני קושחה אינם זמינים במחשב מארח זה.
+firmware-update-available = עדכונים זמינים
+firmware-update-checking = בודק גרסאות תואמות עבור גששים מחוברים…
+firmware-update-none = אין עדכונים תואמים זמינים עבור הגששים המחוברים.
+firmware-update-local_file = בחר קושחה מקומית (.bin)…
+firmware-update-local_selected = תמונת קושחה שנבחרה: { $name }
+firmware-update-unknown_version = גרסה לא ידועה
+firmware-update-version_change = { $current } אל { $available }
+firmware-update-queue_selected = הוסף עדכונים נבחרים לתור
+firmware-update-queue_title = תור עדכונים
+firmware-update-retry = נסה שוב
+firmware-transport-ota = ESP OTA (פורט TCP‏ { $port })
+firmware-transport-serial = טורי ({ $port })
+firmware-stage-queued = בתור
+firmware-stage-downloading = מוריד קושחה
+firmware-stage-connecting = מתחבר
+firmware-stage-authenticating = מאמת
+firmware-stage-waiting-for-bootloader = ממתין לטוען האתחול
+firmware-stage-uploading = מעלה
+firmware-stage-verifying = מאמת קושחה
+firmware-stage-rebooting = מפעיל מחדש את הגשש
+firmware-stage-provisioning = מגדיר Wi-Fi
+firmware-stage-complete = הושלם
+firmware-stage-failed = נכשל
+firmware-tool-intro = בנה או בחר קושחה עבור הלוח וה-IMU של הגשש שלך, ולאחר מכן צרוב אותה דרך חיבור נתמך.
+firmware-tool-unavailable = בנייה וצריבה של קושחה אינן זמינות במחשב מארח זה.
+firmware-tool-step-configure = הגדרה
+firmware-tool-step-build = בנייה
+firmware-tool-step-target = בחירת התקן
+firmware-tool-step-flash = צריבה
+firmware-tool-current = (נוכחי)
+firmware-tool-board_imu = לוח ו-IMU
+firmware-tool-loading_sources = טוען מקורות קושחה…
+firmware-tool-reload_sources = טען מחדש מקורות קושחה
+firmware-tool-no_sources = אין מקורות קושחה זמינים.
+firmware-tool-choose_source = בחר מקור קושחה
+firmware-tool-choose_board = בחר את הלוח שלך
+firmware-tool-choose_imu = בחר IMU
+firmware-tool-build_button = בנה קושחה
+firmware-tool-select_local_bin = בחר קובץ תמונה .bin מקומי…
+firmware-tool-back_configure = חזרה להגדרה
+firmware-tool-retry_build = נסה בנייה שוב
+firmware-tool-choose_device = בחר התקן
+firmware-tool-built_image = תמונה שנבנתה: { $label }
+firmware-tool-no_targets = לא נמצא יעד תואם. חבר את הלוח באמצעות USB או הפעל גשש התומך ב-OTA.
+firmware-tool-boot_button_hint = העבר את הלוח למצב טוען אתחול (bootloader) באמצעות כפתור האתחול שלו לפני הצריבה.
+firmware-tool-unknown_board_hint = לא ניתן לזהות את סוג הלוח דרך פורט זה. ודא שהלוח המחובר תואם לתמונת הקושחה.
+firmware-tool-wifi_after_flash = הגדר Wi-Fi לאחר הצריבה
+firmware-tool-wifi_usb_hint = פרטי ההתחברות נשלחים אל הגשש דרך USB, ולא אל שירות הבנייה.
+firmware-tool-keep_powered = השאר את ההתקן דולק ומחובר במהלך הצריבה.
+firmware-tool-change_config = שנה הגדרה
+firmware-tool-flash_wifi = צרוב דרך Wi-Fi
+firmware-tool-flash_usb = צרוב דרך USB
+firmware-tool-retry_flash = נסה צריבה שוב
+firmware-tool-build_another = בנה תמונת קושחה נוספת
+
+# Diagnostic charts
+
+charts-history_window = חלון היסטוריה
+charts-now = עכשיו
+charts-no_samples = אין דגימות בחלון זה
+charts-latest_samples = דגימות אחרונות
+charts-seconds_ago = לפני { $seconds } שנ'
+charts-telemetry_unavailable = טלמטריה בזמן אמת אינה זמינה
+charts-telemetry_waiting = ממתין לטלמטריה מהגשש
+charts-receiver_unavailable = טלמטריית המקלט אינה זמינה
+charts-receiver_waiting = ממתין לטלמטריה מהמקלט
+charts-rotation_euler = { $label } (אוילר)
+charts-gyro_mag = גירוסקופ / מגנטומטר
+charts-radio_rssi_loss = RSSI רדיו / איבוד מנות
+charts-min_max = מינ'/מקס'
+charts-series_loss = איבוד
+charts-column_gap = מרווח
+charts-packet_gaps = מרווחי מנות ואיבודים
+charts-no_receiver_history = אין היסטוריית מקלט
+charts-no_gaps = לא נצפו מרווחים בחלון זה
+charts-gaps_summary =
+    { $count ->
+    [one] מרווח אחד בחלון זה · עמודות קצרות: עיכוב · עמודות גבוהות: איבוד
+    *[other] { $count } מרווחים בחלון זה · עמודות קצרות: עיכוב · עמודות גבוהות: איבוד
+    }
+charts-packets_dropped = { $count } אבדו
+charts-no_confirmed_loss = ללא איבוד מנות מאומת
+charts-gap_timeline_label = ציר זמן של מרווחי מנות. השתמש במקשי החצים כדי לבחון אירועים.
+charts-observed_outage = הפסקה שנצפתה
+tracker-detail-assign_error = לא ניתן היה לשנות את הקצאת הגשש.
+tracker-detail-mag_error = לא ניתן היה לשנות את השימוש במגנטומטר.
+tracker-detail-offset_error = לא ניתן היה לשמור את היסט העצם.
+tracker-detail-forget_error = לא ניתן היה לשכוח את גשש ה-Wi-Fi.
+tracker-detail-mag_unsupported = לגשש זה אין מגנטומטר.
+dongle-detail-rename_error = לא ניתן היה לשנות את שם הדונגל.
+calibration-mounting-calibrate_error = לא ניתן היה לכייל את ההרכבה.
+calibration-mounting-full_reset_error = לא ניתן היה לבצע איפוס מלא.
+calibration-mounting-countdown = ספירה לאחור להרכבה
+calibration-mounting-stand_upright_hint = עמוד זקוף עם הפנים קדימה לפני הלחיצה.
+calibration-proportions-autobone = AutoBone
+settings-reset_default = אפס לברירת מחדל
+preview-enable_render = הפעל רינדור
+preview-hidden_click_to_enable = לחץ כדי להפעיל מחדש תצוגה מקדימה בתלת-ממד
+tracker-rotation-raw = סיבוב גולמי
+tracker-settings-model_preview-hide = הסתר
+tracker-settings-model_preview-show = הצג תצוגה מקדימה בתלת-ממד
+widget-skeleton_visualizer-pause = השהה
+widget-skeleton_visualizer-resume = המשך
+onboarding-assign_trackers-undo = בטל
+onboarding-assign_trackers-reset_confirm_count = כל { $count } הגששים שהוקצו יוסרו מהקצאתם. תוכל לבטל פעולה זו מיד לאחר מכן.
+onboarding-assign_trackers-reset_undone = ההקצאות הקודמות שוחזרו.
+
+# Official Config Import & Serial Console Controls
+official-import-title = ייבוא מ-SlimeVR
+official-import-description = העבר פרופורציות גוף, הקצאות גששים, כיווני הרכבה, תנוחות Stay Aligned ופלטי OSC/VMC מתוך SlimeVR קלאסי (vrconfig.yml) או SlimeVR v22.
+official-import-rescan = סרוק מחדש
+official-import-choose_file = בחר קובץ…
+official-import-mode-new_profile = ייבא לפרופיל חדש
+official-import-mode-new_profile_desc = צור פרופיל מיובא נפרד ועבור אליו במקום לדרוס את הפרופיל הפעיל שלך.
+official-import-profile_name = שם הפרופיל החדש
+official-import-profile_name_placeholder = מיובא
+official-import-detected_heading = התקנות SlimeVR שזוהו
+official-import-detected_scanning = סורק תיקיות תצורה תקניות של SlimeVR…
+official-import-detected_empty = לא זוהו תיקיות תצורה של SlimeVR במיקומים התקניים. בחר קובץ vrconfig.yml או JSON של v22, או הזן נתיב תיקייה למטה.
+official-import-badge-classic = vrconfig.yml קלאסי (v{ $version })
+official-import-badge-v22 = SlimeVR v22
+official-import-action = ייבוא
+official-import-path_placeholder = נתיב ל-vrconfig.yml או לתיקיית התצורה של SlimeVR v22…
+official-import-import_path = נתיב ייבוא
+official-import-summary-height = גובה { $heightCm } ס״מ ({ $bones } עצמות מותאמות אישית)
+official-import-summary-bones_only = { $bones } עצמות מותאמות אישית
+official-import-summary-trackers = { $assigned }/{ $total } גששים הוקצו
+official-import-result-title = יובא לפרופיל ההגדרות "{ $settingsProfile }" ולפרופיל המשתמש "{ $userProfile }"
+official-import-serial-autoscroll = גלילה אוטומטית
+official-import-serial-copy = העתק
+official-import-serial-copied = הועתק
+official-import-serial-set_wifi = הגדרת Wi-Fi…
+official-import-serial-wifi_title = הגדרת Wi-Fi לגשש
+official-import-serial-wifi_desc = שלח פרטי התחברות לרשת Wi-Fi דרך חיבור טורי ב-USB אל גשש ה-ESP המחובר.
+official-import-serial-wifi_ssid = שם רשת (SSID)
+official-import-serial-wifi_password = סיסמה
+
+# First-close tray choice & desktop preferences
+tray_first_close-title = לסגור את { -app-name }?
+tray_first_close-description = בחר מה יקרה בעת סגירת החלון של { -app-name }. ניתן לשנות זאת מאוחר יותר תחת הגדרות ← התנהגות ← התנהגות בסגירה.
+tray_first_close-minimize = מזעור למגש המערכת
+tray_first_close-quit = יציאה מ-{ -app-name }
+settings-interface-behavior-close_behavior = התנהגות בסגירה
+settings-interface-behavior-close_behavior-description = בחר מה יקרה בעת לחיצה על כפתור הסגירה של החלון הראשי.
+settings-interface-behavior-close_behavior-ask = שאל בכל פעם
+settings-interface-behavior-close_behavior-minimize = מזעור למגש המערכת
+settings-interface-behavior-close_behavior-quit = יציאה ישירה
+settings-sidebar-about = אודות
+settings-about-description = פרטי הפרויקט, פרטי הבנייה, הצהרת אי-אחריות ורישיונות.
+settings-about-project = פרויקט
+settings-about-build_time = זמן בנייה
+settings-about-git_sha = קומיט בנייה (SHA)
+settings-about-disclaimer-title = הצהרת אי-אחריות
+settings-about-disclaimer-body = { -app-name } הוא שכתוב של SlimeVR Server עם שינויים, המופץ בשם אחר. זוהי גרסה של צד שלישי שאינה קשורה ל-SlimeVR, אינה נתמכת על ידו ואינה זוכה לאישורו. SlimeVR אינו אחראי לבעיות בגרסה זו; יש לדווח עליהן לפרויקט זה. כל השמות והסימנים המסחריים הקשורים שייכים לבעליהם.
+settings-interface-behavior-gamepad_navigation = ניווט באמצעות בקר משחק
+settings-interface-behavior-gamepad_navigation-description = אפשר לבקרי משחק מחוברים לנווט בממשק של { -app-name }.
+settings-sidebar-maintenance = תחזוקה
+settings-maintenance-description = בדוק ונהל מנהלי התקן של SteamVR OpenVR, את ספק שיוך המקשים של SteamVR וכלי תחזוקת מערכת חיצוניים.
+settings-maintenance-driver-title = מנהל התקן SteamVR OpenVR
+settings-maintenance-driver-description = נהל את מנהל ההתקן המובנה { -bundled-driver-name } ועבור בין { -bundled-driver-name } לבין מנהל ההתקן של SlimeVR ללא הרשאות מנהל מערכת.
+settings-maintenance-steamvr-runtime = סביבת הריצה של SteamVR
+settings-maintenance-driver-rust = מנהל התקן מובנה ({ -bundled-driver-name })
+settings-maintenance-driver-official = מנהל ההתקן של SlimeVR
+settings-maintenance-driver-conflict = גם מנהל ההתקן { -bundled-driver-name } וגם מנהל ההתקן של SlimeVR מופעלים. עבור לאחד מהם כדי למנוע גששים וירטואליים כפולים.
+settings-maintenance-driver-actions = פעולות מנהל התקן
+settings-maintenance-driver-actions-description = השינויים ייכנסו לתוקף לאחר הפעלה מחדש של SteamVR אם הוא פועל כעת.
+settings-maintenance-driver-register = רישום והפעלה
+settings-maintenance-driver-unregister = ביטול רישום
+settings-maintenance-driver-switch_rust = שימוש ב-{ -bundled-driver-name }
+settings-maintenance-driver-switch_official = מעבר למנהל ההתקן של SlimeVR
+settings-maintenance-state-running = פועל
+settings-maintenance-state-not_running = לא פועל
+settings-maintenance-state-enabled = מופעל
+settings-maintenance-state-disabled = מושבת
+settings-maintenance-state-blocked = חסום
+settings-maintenance-state-not_installed = לא מותקן
+settings-maintenance-bindings-title = ספק שיוכי הקלט של SteamVR
+settings-maintenance-bindings-description = שולט בתהליך הנלווה { -bindings-provider-name } שחושף פעולות SteamVR Input.
+settings-maintenance-bindings-status = מצב תהליך
+settings-maintenance-bindings-autostart = הפעלה אוטומטית עם SteamVR
+settings-maintenance-bindings-autostart-description = הפעל אוטומטית את { -bindings-provider-name } כאשר SteamVR פועל.
+settings-maintenance-bindings-actions = בקרת מחזור חיים
+settings-maintenance-bindings-actions-description = הפעל, עצור, הפעל מחדש או השבת את התהליך הנלווה של ספק שיוכי הקלט.
+settings-maintenance-bindings-start = הפעל
+settings-maintenance-bindings-stop = עצור
+settings-maintenance-bindings-restart = הפעל מחדש
+settings-maintenance-bindings-disable = השבת
+settings-maintenance-bindings-state-running = פועל
+settings-maintenance-bindings-state-waiting_for_steamvr = ממתין ל-SteamVR
+settings-maintenance-bindings-state-stopped = נעצר
+settings-maintenance-bindings-state-disabled = מושבת
+settings-maintenance-bindings-state-binary_missing = קובץ הפעלה חסר
+settings-maintenance-bindings-state-failed = נכשל
+settings-maintenance-tools-title = כלי תחזוקת מערכת
+settings-maintenance-tools-description = חריגי חומת האש של Windows ומנהלי ההתקן של USB-to-Serial עבור ESP דורשים הרשאות מנהל מערכת ופועלים בחלון מסוף גלוי ונפרד כדי למנוע העלאת הרשאות שקטה והתראות שווא מאנטי-וירוס.
+settings-maintenance-tools-external = כלים חיצוניים
+settings-maintenance-tools-external-description = פתח את מסוף הכלים האינטראקטיבי המובנה או את תיקיית היישום.
+settings-maintenance-tools-open_script = פתיחת מסוף הכלים
+settings-maintenance-tools-open_app_dir = פתיחת תיקיית היישום
+settings-shortcuts-registration_failed = המערכת לא הצליחה לרשום קיצור דרך גלובלי אחד או יותר.
+settings-interface-behavior-start_with_steamvr = הפעלה עם SteamVR
+settings-interface-behavior-start_with_steamvr-description = רשום את { -app-name } כיישום שכבת-על להפעלה עם SteamVR כך שיופעל אוטומטית בעת הפעלת SteamVR.
+settings-interface-behavior-close_with_steamvr = סגירה עם SteamVR
+settings-interface-behavior-close_with_steamvr-description = צא אוטומטית מ-{ -app-name } לאחר ש-SteamVR נסגר במהלך הפעלה.

@@ -4,56 +4,51 @@
 # And also comment the string if it's something not easy to translate, so you help
 # translators on what it means
 
-
 ## Websocket (server) status
-
 websocket-connecting = 載入中…
 websocket-connection_lost = 伺服器當機了！
 websocket-connection_lost-desc = { -app-name } 伺服器程式似乎當機了。請檢查日誌並重新啟動程式
 websocket-timedout = 無法連接到伺服器
 websocket-timedout-desc = { -app-name } 伺服器程式似乎已當機或逾時。請檢查日誌並重新啟動程式
+websocket-report-question = 傳送錯誤報告以協助我們修正此問題。
+websocket-report-send = 傳送報告
+websocket-report-sent = 報告已傳送，謝謝！
 websocket-error-close = 退出 { -app-name }
+websocket-error-logs = 開啟日誌資料夾
 
 ## Update notification
-
 version_update-title = 有可用的新版本：{ $version }
 version_update-description = 按下「{ version_update-update }」將為你下載 { -app-name } 安裝程式。
 version_update-update = 更新
 version_update-close = 關閉
 
 ## Tips
-
 tips-find_tracker = 若你不確定手上的追蹤器是哪一個，搖一搖它，對應的項目會被高亮顯示出來。
 tips-do_not_move_heels = 測量過程中，請勿移動腳跟！
 tips-file_select = 拖曳檔案或 <u>瀏覽檔案</u> 以使用。
 tips-failed_webgl = 初始化 WebGL 失敗。
 
 ## Units
-
 unit-meter = 公尺
 unit-foot = 英尺
 unit-inch = 英吋
 unit-cm = 公分
 
 ## Dropdown
-
 dropdown_select-all = 全部選擇
 dropdown_unselect-all = 全部取消選擇
 
 ## Text input
-
 # Accessible name for the eye button that reveals/hides a typed password
 input-password-show = 顯示密碼
 input-password-hide = 隱藏密碼
 
 ## File input
-
 # Accessible name and tooltip for the icon-only button that clears a picked path
 file_input-clear = 取消選取檔案
 file_input-clear_folder = 取消選取資料夾
 
 ## Window controls
-
 # Accessible names for the icon-only buttons in the title bar
 titlebar-docs = 開啟文件
 titlebar-search = 搜尋
@@ -62,9 +57,13 @@ titlebar-update = 下載更新
 titlebar-minimize = 最小化
 titlebar-maximize = 最大化
 titlebar-close = 關閉
+titlebar-profiles = 設定檔
+titlebar-profiles-tooltip = 切換系統設定檔與使用者設定檔
+titlebar-profiles-settings = 設定
+titlebar-profiles-user = 使用者
+titlebar-profiles-manage = 管理設定檔
 
 ## Body parts
-
 body_part-NONE = 未分配
 body_part-HEAD = 頭部
 body_part-NECK = 頸部
@@ -130,40 +129,83 @@ body_part-RIGHT_RING_TOE = 右腳第四腳趾
 body_part-RIGHT_LITTLE_TOE = 右腳小腳趾
 
 ## Proportions
-
 skeleton_bone-NONE = 無
 skeleton_bone-NECK = 頸部長度
-skeleton_bone-NECK-desc =
-    這是從頭中央到脖子底部的距離。
+skeleton_bone-NECK-desc = 這是從頭中央到脖子底部的距離。
     若要調整，請上下點頭（如同意、肯定般的樣子），或將頭倒向兩側肩膀，檢查
     其他追蹤器的數值跳動並變更此參數，直到數值跳動小到可以忽略不計。
-skeleton_bone-torso_group-desc =
-    這是從脖子底部到臀部的距離。
+skeleton_bone-torso_group = 軀幹長度
+skeleton_bone-torso_group-desc = 這是從脖子底部到臀部的距離。
     若要調整，請站立並調整此參數，直到虛擬的臀部與實際臀部對齊。
 skeleton_bone-UPPER_CHEST = 上胸長度
+skeleton_bone-UPPER_CHEST-desc = 這是從脖子根部到胸部中央的距離。
+    調整時，請先正確調整「{ skeleton_bone-torso_group }」，然後在各種姿勢下
+    （坐下、彎腰、躺下等）修改此數值，直到您的虛擬脊椎與真實脊椎貼合。
 skeleton_bone-LOWER_CHEST = 下胸長度
+skeleton_bone-LOWER_CHEST-desc = 這是從胸部中央到脊椎中央的距離。
+    調整時，請先正確調整「{ skeleton_bone-torso_group }」，然後在各種姿勢下
+    （坐下、彎腰、躺下等）修改此數值，直到您的虛擬脊椎與真實脊椎貼合。
 skeleton_bone-UPPER_WAIST = 上腰長度
+skeleton_bone-UPPER_WAIST-desc = 這是從脊椎中央到肚臍略上方的距離。
+    調整時，請先正確調整「{ skeleton_bone-torso_group }」，然後在各種姿勢下
+    （坐下、彎腰、躺下等）修改此數值，直到您的虛擬脊椎與真實脊椎貼合。
 skeleton_bone-LOWER_WAIST = 下腰長度
+skeleton_bone-LOWER_WAIST-desc = 這是從肚臍略上方到肚臍略下方的距離。
+    調整時，請先正確調整「{ skeleton_bone-torso_group }」，然後在各種姿勢下
+    （坐下、彎腰、躺下等）修改此數值，直到您的虛擬脊椎與真實脊椎貼合。
 skeleton_bone-HIP = 臀部長度
+skeleton_bone-HIP-desc = 這是從肚臍略下方到髖部的距離。
+    調整時，請先正確設定「{ skeleton_bone-torso_group }」，然後在各種姿勢下
+    （坐下、彎腰、躺下等）修改此數值，直到您的虛擬脊椎與真實脊椎貼合。
 skeleton_bone-HIPS_WIDTH = 臀部寬度
-skeleton_bone-HIPS_WIDTH-desc =
-    這是兩腿之間的起始距離。
+skeleton_bone-HIPS_WIDTH-desc = 這是兩腿之間的起始距離。
     若要調整，請站直進行完整重置後，修改到虛擬的腿部與實際腿部對齊。
+skeleton_bone-leg_group = 腿部長度
+skeleton_bone-leg_group-desc = 這是從髖部到腳部的距離。
+    調整時，請先正確調整「{ skeleton_bone-torso_group }」，然後修改此數值，
+    直到您的虛擬腳部與真實腳部處於同一高度。
 skeleton_bone-UPPER_LEG = 大腿長度
+skeleton_bone-UPPER_LEG-desc = 這是從髖部到膝蓋的距離。
+    調整時，請先正確調整「{ skeleton_bone-leg_group }」，然後修改此數值，
+    直到您的虛擬膝蓋與真實膝蓋處於同一高度。
 skeleton_bone-LOWER_LEG = 小腿長度
+skeleton_bone-LOWER_LEG-desc = 這是從膝蓋到腳踝的距離。
+    調整時，請先正確調整「{ skeleton_bone-leg_group }」，然後修改此數值，
+    直到您的虛擬膝蓋與真實膝蓋處於同一高度。
 skeleton_bone-FOOT_LENGTH = 腳部長度
-skeleton_bone-FOOT_LENGTH-desc =
-    這是從腳踝到腳趾的距離。
+skeleton_bone-FOOT_LENGTH-desc = 這是從腳踝到腳趾的距離。
     若要調整，請踮起腳尖，修改此數值，直到虛擬的腳部與實際腳部對齊。
 skeleton_bone-FOOT_SHIFT = 腳部偏移
+skeleton_bone-FOOT_SHIFT-desc = 這是從膝蓋到腳踝的水平距離。
+    用於移動腳部錨點位置以適配不同的虛擬形象骨架。
+    調整時，在遊戲內校準後將腳尖向下壓。如果腿跟著下移，則調大此值；
+    如果腿向上抬，則調小此值。更改後請務必重新校準。
 skeleton_bone-SHOULDERS_DISTANCE = 肩膀距離
+skeleton_bone-SHOULDERS_DISTANCE-desc = 這是從脖子根部到肩膀的垂直距離。
+    調整時，請先將「{ skeleton_bone-UPPER_ARM }」設為 0，然後修改此數值，
+    直到您的虛擬手肘追蹤器在垂直方向上與真實肩膀對齊。
 skeleton_bone-SHOULDERS_WIDTH = 肩膀寬度
+skeleton_bone-SHOULDERS_WIDTH-desc = 這是雙肩之間的水平距離。
+    調整時，請先將「{ skeleton_bone-UPPER_ARM }」設為 0，然後修改此數值，
+    直到您的虛擬手肘追蹤器在水平方向上與真實肩膀對齊。
+skeleton_bone-arm_group = 手臂長度
+skeleton_bone-arm_group-desc = 這是從肩膀到手腕的距離。
+    調整時，請先正確調整「{ skeleton_bone-SHOULDERS_DISTANCE }」，將「{ skeleton_bone-HAND }」
+    設為 0，然後修改此數值直到您的手部追蹤器與手腕對齊。
 skeleton_bone-UPPER_ARM = 上臂長度
+skeleton_bone-UPPER_ARM-desc = 這是從肩膀到手肘的距離。
+    調整時，請先正確調整「{ skeleton_bone-arm_group }」，然後修改此數值，
+    直到您的手肘追蹤器與真實手肘對齊。
 skeleton_bone-LOWER_ARM = 前臂長度
+skeleton_bone-LOWER_ARM-desc = 這是從手肘到手腕的距離。
+    調整時，請先正確調整「{ skeleton_bone-arm_group }」，然後修改此數值，
+    直到您的手肘追蹤器與真實手肘對齊。
 skeleton_bone-HAND = 手部長度
+skeleton_bone-HAND-desc = 這是從手腕到指關節的距離。
+    調整時，請先正確調整「{ skeleton_bone-arm_group }」，然後修改此數值，
+    直到您的手部追蹤器在垂直方向上與真實指關節對齊。
 
 ## Tracker reset buttons
-
 reset-reset_all = 重置軀幹比例
 reset-reset_all_warning-reset = 重置軀幹比例
 reset-reset_all_warning-cancel = 取消
@@ -180,7 +222,6 @@ reset-error-no_trackers = 沒有可用的追蹤器
 reset-error-no_feet_tracker = 未指定/沒有腳部追蹤器
 
 ## Navigation bar
-
 navbar-home = 首頁
 navbar-body_proportions = 軀幹比例
 navbar-trackers_assign = 追蹤器分配
@@ -190,19 +231,16 @@ navbar-settings = 詳細設定
 navbar-connect_trackers = 連接追蹤器
 
 ## Biovision hierarchy recording
-
 bvh-start_recording = 錄製 BVH 檔案
 bvh-stop_recording = 儲存 BVH 紀錄
 bvh-recording = 錄製中…
 bvh-save_title = 儲存 BVH 紀錄
 
 ## Tracking pause
-
 tracking-unpaused = 暫停追蹤
 tracking-paused = 解除暫停追蹤
 
 ## Widget: Developer settings
-
 widget-developer_mode = 開發者選項
 widget-developer_mode-high_contrast = 高對比 UI
 widget-developer_mode-precise_rotation = 顯示精確旋轉
@@ -210,7 +248,6 @@ widget-developer_mode-fast_data_feed = 快速資料更新
 widget-developer_mode-raw_slime_rotation = 顯示原始旋轉
 
 ## Widget: IMU Visualizer
-
 widget-imu_visualizer = 旋轉
 widget-imu_visualizer-preview = 預覽
 widget-imu_visualizer-hide = 隱藏
@@ -221,7 +258,6 @@ widget-imu_visualizer-position = 位置
 widget-imu_visualizer-stay_aligned = 持續校正
 
 ## Tracker status
-
 tracker-status-none = 無
 tracker-status-busy = 忙碌
 tracker-status-error = 錯誤
@@ -232,7 +268,6 @@ tracker-status-timed_out = 已逾時
 tracker-status-sleeping = 睡眠中
 
 ## Tracker status columns
-
 tracker-table-column-name = 名稱
 tracker-table-column-type = 類型
 tracker-table-column-battery = 電量
@@ -246,7 +281,6 @@ tracker-table-column-stay_aligned = 持續校正
 tracker-table-column-url = URL
 
 ## Tracker rotation
-
 tracker-rotation-front = 前
 tracker-rotation-front_left = 左前方
 tracker-rotation-front_right = 右前方
@@ -259,29 +293,27 @@ tracker-rotation-custom = 自訂
 tracker-rotation-mounting_reset = （使用配戴校正的方位）
 
 ## Tracker information
-
 tracker-infos-manufacturer = 製造商
 tracker-infos-display_name = 顯示名稱
 tracker-infos-custom_name = 自訂名稱
 tracker-infos-url = 追蹤器 URL
 tracker-infos-hardware_identifier = 硬體 ID
-tracker-infos-data_type = 資料型態
+tracker-infos-mac_address = MAC 位址
 tracker-infos-imu = 慣性測量單元 (IMU)
 tracker-infos-board_type = 主板
 tracker-infos-network_version = 通訊協定版本
 tracker-infos-magnetometer = 磁力計
 tracker-infos-magnetometer-status-v1 =
     { $status ->
-        [DISABLED] 已停用
-        [ENABLED] 已啟用
-       *[NOT_SUPPORTED] 不支援
+    [DISABLED] 已停用
+    [ENABLED] 已啟用
+    *[NOT_SUPPORTED] 不支援
     }
 tracker-infos-packet_loss = 封包遺失
 tracker-infos-packets_lost = 已遺失封包
 tracker-infos-packets_received = 已接收封包
 
 ## Tracker settings
-
 tracker-settings-back = 返回追蹤器列表
 tracker-settings-title = 追蹤器設定
 tracker-settings-assignment_section = 分配追蹤器
@@ -291,10 +323,17 @@ tracker-settings-mounting_section = 配戴方式
 tracker-settings-mounting_section-description = 這個追蹤器要配戴在哪裡？
 tracker-settings-mounting_section-edit = 編輯配戴方式
 tracker-settings-use_mag = 允許使用這個追蹤器的磁力計
+
+# Multiline!
+tracker-settings-use_mag-description = 當允許使用磁力計時，此追蹤器是否應使用其磁力計來減少漂移？<b>切換此選項時請勿關閉追蹤器！</b>
+
+    您需要先允許使用磁力計，<magSetting>點此前往設定</magSetting>。
 tracker-settings-use_mag-label = 允許使用這個追蹤器的磁力計
+
 # The .<name> means it's an attribute and it's related to the top key.
 # In this case that is the settings for the assignment section.
 tracker-settings-bone_offset_section = 骨骼位移
+tracker-settings-bone_offset_section-description = 骨骼相對於此追蹤器的偏移量，單位為公尺。
 tracker-settings-bone_offset_section-x = X
 tracker-settings-bone_offset_section-y = Y
 tracker-settings-bone_offset_section-z = Z
@@ -302,12 +341,25 @@ tracker-settings-name_section = 追蹤器名稱
 tracker-settings-name_section-description = 給它起一個可愛的名字吧 owo
 tracker-settings-name_section-placeholder = ↖★煞氣a黑貓☆↘的美味右腿
 tracker-settings-name_section-label = 追蹤器名稱
+tracker-settings-name_section-save_error = 無法儲存追蹤器名稱。
 tracker-settings-forget = 忘記追蹤器
+tracker-settings-forget-description = 中斷追蹤器連線並將其從 { -app-name } 中移除，同時清除已儲存的設定（身體部位、穿戴方向、名稱）。若追蹤器仍處於開機狀態，它會出現在首頁的新追蹤器列表中以便重新新增。
 tracker-settings-forget-label = 忘記追蹤器
+tracker-settings-forget-modal-title = 要忘記此追蹤器嗎？
+tracker-settings-forget-modal-cancel = 取消
+tracker-settings-forget-modal-confirm = 忘記追蹤器
+tracker-settings-imu_graphs-title = 即時追蹤器資料
+tracker-settings-imu_graphs-raw_accel = 原始加速度
+tracker-settings-imu_graphs-linear_accel = 線性加速度
+tracker-settings-imu_graphs-raw_rotation = 原始旋轉
+tracker-settings-imu_graphs-rotation = 旋轉
+tracker-settings-imu_graphs-live-pause = 暫停即時更新
+tracker-settings-imu_graphs-live-resume = 繼續即時更新
 tracker-settings-update-unavailable-v2 = 未找到可用版本
 tracker-settings-update-incompatible = 電路板不相容，無法更新。
 tracker-settings-update-low-battery = 無法更新，電池電量低於 50%
 tracker-settings-update-up_to_date = 已為最新版本
+tracker-settings-update-blocked = 目前沒有可用的更新；沒有其他可用版本。
 tracker-settings-update = 立即更新
 tracker-settings-update-title = 韌體版本
 tracker-settings-current-version = 目前版本
@@ -315,7 +367,6 @@ tracker-settings-latest-version = 最新版本
 tracker-settings-build-date = 建置日期
 
 ## Dongle settings
-
 dongle-infos-model = 型號
 dongle-infos-hardware_revision = 硬體版本
 dongle-status-connected = 已連接
@@ -331,31 +382,30 @@ dongle-settings-paired_trackers = 已配對的追蹤器
 dongle-settings-paired_trackers-empty = 追蹤器尚未配對至此接收器。
 dongle-settings-pair = 配對追蹤器
 dongle-settings-forget_tracker = 忘記
+dongle-settings-forget_tracker_aria = 移除 { $name }
 dongle-settings-telemetry-title = 即時遙測
 dongle-settings-telemetry-select_trackers = 選擇追蹤器
 dongle-settings-telemetry-select_trackers-summary = { $count } / { $total } 個追蹤器
 dongle-settings-telemetry-show_min_max = 最小/最大
-dongle-settings-telemetry-chart_rssi = RSSI · dBm
+dongle-settings-telemetry-chart_rssi = 訊號強度 (RSSI) · dBm
 dongle-settings-telemetry-chart_loss = 封包遺失率 · %
 dongle-settings-telemetry-chart_gaps = 封包遺失間隔 · 相對於 TPS 的封包間隔
 dongle-settings-telemetry-footnote = 封包遺失間隔會顯示封包更新頻率晚於追蹤器的 TPS 的區間，越寬越深的標記表示更長的封包遺失間隔。
+
 # Accessible name and tooltip for the icon-only button that pauses/resumes the live telemetry feed
 dongle-settings-telemetry-live-pause = 暫停即時遙測
 dongle-settings-telemetry-live-resume = 恢復即時遙測
 
 ## Tracker part card info
-
 tracker-part_card-unassigned = 未分配
 
 ## Body assignment menu
-
 body_assignment_menu = 將這個追蹤器配戴在哪裡？
 body_assignment_menu-description = 選擇要將此追蹤器分配到的身體部位。除了逐個設定外，你也可以一次設定所有追蹤器。
 body_assignment_menu-manage_trackers = 管理所有追蹤器
 body_assignment_menu-unassign_tracker = 解除分配
 
 ## Tracker assignment menu
-
 # A -translation_key (with a dash in the front) means that it's a label.
 # It can only be used in the translation file, it's nice for reusing names and that kind of stuff.
 #
@@ -363,28 +413,57 @@ body_assignment_menu-unassign_tracker = 解除分配
 # maybe your language does.
 # This line cares about multilines.
 # <b>text</b> means that the text should be bold.
-tracker_selection_menu-neck_warning =
-    <b>警告：</b>將追蹤器戴在頸部有致命危險，綁太緊可能會阻礙頭部
+tracker_selection_menu-neck_warning = <b>警告：</b>將追蹤器戴在頸部有致命危險，綁太緊可能會阻礙頭部
     血液循環，進而導致窒息。
 tracker_selection_menu-neck_warning-done = 我已瞭解其風險
 tracker_selection_menu-neck_warning-cancel = 取消
 
 ## Mounting menu
-
 mounting_selection_menu = 你想將此追蹤器戴在哪裡？
 mounting_selection_menu-close = 關閉
 
 ## Sidebar settings
-
 settings-advanced_section = 進階設定
+settings-sidebar-profiles = 設定檔
+settings-profiles-settings = 系統設定檔
+settings-profiles-settings-description = 包含您的追蹤器、輸出、重設、快捷鍵與其他所有設定。切換後立即套用。
+settings-profiles-user = 使用者設定檔
+settings-profiles-user-description = 佩戴追蹤器的使用者資料：身高與身體比例。
+settings-profiles-new_settings = 新增設定檔
+settings-profiles-new_user = 新增設定檔
+settings-profiles-default_name = 設定檔 { $n }
+settings-profiles-start_from = 建立來源
+settings-profiles-start_from-defaults = 預設值
+settings-profiles-start_from-copy = { $name } 的複本
+settings-profiles-name = 設定檔名稱
+settings-profiles-create = 建立
+settings-profiles-save = 儲存
+settings-profiles-cancel = 取消
+settings-profiles-rename = 重新命名
+settings-profiles-duplicate = 複製
+settings-profiles-delete = 刪除
+settings-profiles-delete-active = 請先選擇其他設定檔，再刪除此設定檔
+settings-profiles-delete_action = 刪除
+settings-profiles-delete_confirm = 要刪除「{ $name }」嗎？此操作無法復原。
+settings-profiles-copy_name = { $name } 複本
+settings-profiles-error-invalid_kind = 缺少設定檔類型。
+settings-profiles-error-invalid_name = 名稱只能包含字母、數字、空格、- 與 _，且不得超過 64 個字元。
+settings-profiles-error-already_exists = 已有同名的設定檔。
+settings-profiles-error-not_found = 此設定檔已不存在。
+settings-profiles-error-is_active = 無法刪除目前正在使用的設定檔，請先切換至其他設定檔。
+settings-profiles-error-failed = 伺服器無法儲存設定檔。
 settings-sidebar-search = 搜尋設定與頁面
 settings-sidebar-search-empty = 找不到符合搜尋條件的項目
+settings-sidebar-search-hint = 輸入關鍵字以搜尋所有設定與頁面
+settings-sidebar-search-navigate = 導覽
+settings-sidebar-search-open = 開啟
+settings-sidebar-search-close = 關閉
 settings-search-section-page = 頁面
 settings-search-manual_proportions = 手動調整軀幹比例
 settings-sidebar-general = 一般設定
 settings-sidebar-outputs = 輸出
 settings-sidebar-routing = 骨骼路由
-settings-sidebar-driver = SteamVR / Monado
+settings-sidebar-driver = SteamVR / Monado 驅動程式
 settings-sidebar-resets = 重置
 settings-sidebar-stay_aligned = 持續校正
 settings-sidebar-tracking = 追蹤
@@ -394,6 +473,7 @@ settings-sidebar-vrchat_osc = VRChat OSC
 settings-sidebar-osc_vmc = VMC
 settings-sidebar-utils = 工具
 settings-sidebar-serial = 序列埠終端
+settings-sidebar-logs = 日誌
 settings-sidebar-appearance = 外觀
 settings-sidebar-home = 主畫面
 settings-sidebar-checklist = 追蹤清單
@@ -403,24 +483,28 @@ settings-sidebar-vrc_warnings = VRChat 配置警告
 settings-sidebar-advanced = 進階
 
 ## Bone routing settings
-
 settings-routing = 骨骼路由
-settings-routing-description =
-    選擇每個輸出方法要傳送哪些資料。
+settings-routing-description = 選擇每個輸出方法要傳送哪些資料。
     SteamVR/Monado、VRChat OSC、VMC 可以個別接收不同組合的身體部位。
 settings-routing-mode = 路由模式
 settings-routing-automatic-label = 自動調整路由
+settings-routing-automatic-description = 自動將每個骨骼傳送至最佳輸出，避免重複傳送。關閉後可手動為每個骨骼選擇輸出。
 settings-routing-bone = 骨骼
 settings-routing-cell-required = 此輸出方法為必要
 settings-routing-cell-unavailable = 在此平台無法使用此輸出方法
 settings-routing-cell-duplicate = 骨骼已被路由到多個輸出方法，可能導致應用程式出現重複的追蹤器
 settings-routing-duplicate-warning =
     { $bones } { $boneCount ->
-        *[other] 已
+    *[other] 已
     }被路由到多個輸出方法（{ $outputs }），可能導致應用程式出現重複的追蹤器。
 settings-routing-outputs = 輸出方法
 settings-routing-bones = 骨骼
-settings-routing-output-driver = SteamVR / Monado
+settings-routing-bones-description = 關閉自動路由後，可手動為各輸出選擇骨骼。
+settings-routing-legend-sent = 已傳送
+settings-routing-legend-not_sent = 支援但未傳送
+settings-routing-legend-unsupported = 不支援
+settings-routing-legend-editable = 可切換
+settings-routing-output-driver = SteamVR / Monado 驅動程式
 settings-routing-output-vrc_osc = VRChat OSC
 settings-routing-output-vmc = VMC
 settings-routing-output-bone-count = { $routed } / { $accepts } 骨骼已路由
@@ -445,22 +529,21 @@ settings-routing-row-right_fingers = 右手手指
 settings-routing-group-toes = 腳趾
 settings-routing-row-left_toes = 左腳腳趾
 settings-routing-row-right_toes = 右腳腳趾
-settings-routing-hands-warning =
-    <b>警告：</b>將手部追蹤器路由到 SteamVR/Monado 將會取代原本的控制器輸入。
-    僅在需要用 SlimeVR 追蹤器追蹤手部時使用。
-    
-    仍要路由手部追蹤器到 SteamVR/Monado？
+settings-routing-hands-warning = <b>警告：</b>將手部路由至 SteamVR / Monado 會取代真實控制器的輸入。
+    僅在您想使用 { -app-name } 追蹤器來追蹤手部時才這麼做。
+
+    仍要將手部路由至該處嗎？
 settings-routing-hands-warning-cancel = 取消
 settings-routing-hands-warning-done = 路由手部追蹤器
 
 ## SteamVR / Monado output settings
 
-settings-driver = SteamVR / Monado
+settings-driver = SteamVR / Monado 驅動程式
 settings-driver-description = SlimeVR 驅動程式的設定，用於 SteamVR 與 Monado 等。
 settings-driver-output_group = 輸出
 settings-driver-data_group = 送出的資料
 settings-driver-enable = 啟用
-settings-driver-enable-description = 透過 SlimeVR 驅動程式與 SteamVR 或 Monado 收發追蹤器資訊。關閉時上述環境將無法連接到 SlimeVR。
+settings-driver-enable-description = 透過 SlimeVR 驅動程式與 SteamVR 或 Monado 收發追蹤器資料。若關閉此選項，它們將完全無法連線至 { -app-name }。
 settings-driver-status-title = 狀態
 settings-driver-status-connection = 驅動程式連接狀態
 settings-driver-status-badge-connected = 已連接
@@ -478,46 +561,118 @@ settings-driver-velocity = 傳送速度
 settings-driver-velocity-description = 傳送直線速度與角速度到驅動程式，以允許 SteamVR/Monado 預測姿勢，與保持支援此資料類型的應用程式的相容性。
 
 ## Tracker mechanics
-
 settings-general-mounting_method = 配戴校正方法
 settings-general-mounting_method-pose_only = 僅用於姿勢型配戴校正。
 settings-general-mounting_method-description = 校正追蹤器的配戴方向時，要使用哪種校正方法來進行。
 settings-general-tracker_mechanics-filtering = 濾波
-settings-general-tracker_mechanics-filtering-type-none = 不進行濾波
-settings-general-tracker_mechanics-filtering-type-none-description = 使用原始資料，不進行濾波。
-settings-general-tracker_mechanics-filtering-type-smoothing = 平滑型
-settings-general-tracker_mechanics-filtering-type-smoothing-description = 讓運動更加平滑，但會增加一些延遲。
-settings-general-tracker_mechanics-filtering-type-prediction = 預測型
-settings-general-tracker_mechanics-filtering-amount = 濾波強度
-settings-general-tracker_mechanics-filtering-amount-no_filtering = 選擇一個濾波方法來設定強度。
+settings-general-tracker_mechanics-filtering-smoothing-strength = 平滑強度
+settings-general-tracker_mechanics-filtering-smoothing-strength-description = 平滑追蹤器運動。設為 0 可停用。
+settings-general-tracker_mechanics-filtering-prediction-strength = 預測強度
+settings-general-tracker_mechanics-filtering-prediction-strength-description = 補償延遲。設為 0 可停用。
 settings-general-fk_settings-reset_behaviour_group = 重置行為
 settings-general-tracker_mechanics-yaw-reset-smooth-time = 左右偏擺重置平滑過渡時間
 settings-general-tracker_mechanics-yaw-reset-smooth-time-description = 進行左右偏移重置時，平滑化追蹤器的旋轉角度。0 秒會關閉此選項。
 settings-general-tracker_mechanics-save_mounting_reset = 儲存自動配戴重置的校正
-settings-general-tracker_mechanics-save_mounting_reset-description =
-    儲存自動配戴重置的校正，重新啟動 { -app-name } 後不需要再進行校正。
+settings-general-tracker_mechanics-save_mounting_reset-description = 儲存自動配戴重置的校正，重新啟動 { -app-name } 後不需要再進行校正。
     本設定適用於動捕服，因為多次穿戴後追蹤器的位置不會變化。<b>不建議一般使用者使用！</b>
 settings-general-tracker_mechanics-magnetometer_group = 磁力計
 settings-general-tracker_mechanics-connection_group = 連線
 settings-general-tracker_mechanics-use_mag_on_all_trackers = 在有磁力計支援的 IMU 追蹤器上啟用磁力計
+settings-general-tracker_mechanics-use_mag_on_all_trackers-description = 在所有韌體支援的追蹤器上啟用磁力計，在磁場穩定的環境中可減少漂移。
+    也可在單一追蹤器的設定中單獨關閉。<b>切換此選項時請勿關閉任何追蹤器電源！</b>
 settings-general-tracker_mechanics-trackers_over_usb = 透過 USB 連接的追蹤器
 settings-general-tracker_mechanics-trackers_over_usb-description = 透過 USB 接收 HID 追蹤器的資料，請確保連接的追蹤器已啟用<b>「透過 HID 連接」</b>的功能。
 settings-general-tracker_mechanics-timeout_delay = 逾時延遲
 settings-general-tracker_mechanics-timeout_delay-description = 追蹤器離線時，標記成「{ tracker-status-disconnected }」的時間。
+settings-stay_aligned-description = 持續校準可減少追蹤器的 IMU 漂移。靜止不動的追蹤器無需設定即可自動鎖定位置；若想在移動時也持續校正，請錄製您常用的姿勢。
 settings-stay_aligned-enabled-label = 開啟保持對齊
+settings-stay_aligned-enabled-label-description = 為所有追蹤器開啟或關閉持續校準。
+settings-stay_aligned-status_group = 狀態
+settings-stay_aligned-status-correction = 校正狀態
+settings-stay_aligned-status-position = 目前偵測到的姿勢
+settings-stay_aligned-position-unknown = 未識別
+settings-stay_aligned-position-standing = 站立
+settings-stay_aligned-position-sitting = 坐姿
+settings-stay_aligned-position-flat = 在地上或平躺
+settings-stay_aligned-position-kneeling = 跪姿
+settings-stay_aligned-trackers-missing = 缺少以下部位的追蹤器：{ $parts }。
+settings-stay_aligned-status-badge-disabled = 已關閉
+settings-stay_aligned-status-badge-correcting = 校正中
+settings-stay_aligned-status-badge-not_correcting = 未校正
+settings-stay_aligned-status-text-disabled = 啟用持續校準以校正您的追蹤器。
+settings-stay_aligned-status-text-correcting = 正在根據您目前的姿勢校正移動中的追蹤器。
+settings-stay_aligned-status-text-pose_unusable = 在此姿勢下不會校正移動中的追蹤器。
+settings-stay_aligned-status-pose-name = { $pose }。
+settings-stay_aligned-status-badge-pose-ready = 就緒
+settings-stay_aligned-status-badge-pose-not_recorded = 未錄製
+settings-stay_aligned-status-badge-pose-disabled = 已關閉
+settings-stay_aligned-status-badge-pose-unknown = 未識別
+settings-stay_aligned-status-pose-ready = 可以使用此姿勢校正移動中的追蹤器。
+settings-stay_aligned-status-pose-not_recorded = 請先錄製此姿勢，以便在此姿勢下校正移動中的追蹤器。
+settings-stay_aligned-status-pose-disabled = 此姿勢已關閉，因此不會在該姿勢下校正移動中的追蹤器。
+settings-stay_aligned-status-pose-unknown = 您目前的姿勢不符合任何已錄製姿勢，因此不會校正移動中的追蹤器。
+settings-stay_aligned-status-largest_correction = 最大校正量
+settings-stay_aligned-status-largest_correction-part = { $part }（自上次重設以來）。
+settings-stay_aligned-status-largest_correction-none = 自上次重設以來尚未校正任何追蹤器。
+settings-stay_aligned-status-largest_correction-off = 持續校準關閉時不會進行任何校正。
+settings-stay_aligned-poses_group = 放鬆姿勢
+settings-stay_aligned-poses_group-description = 持續校準需要了解您在各種遊玩姿勢下雙腿自然放鬆時的狀態，請錄製您常用的姿勢。僅會使用腿部與軀幹資料，手臂和手可以隨意擺放。
+settings-stay_aligned-pose-standing = 站立
+settings-stay_aligned-pose-standing-description = 自然放鬆站立，雙腿保持平時站姿。
+settings-stay_aligned-pose-sitting = 坐在椅子上
+settings-stay_aligned-pose-sitting-description = 放鬆坐在椅子上，雙腳自然接觸地面。
+settings-stay_aligned-pose-flat = 坐在地上或仰臥
+settings-stay_aligned-pose-flat-description = 放鬆坐在地上，雙腿向前伸展。
+settings-stay_aligned-badge-recorded = 已錄製
+settings-stay_aligned-badge-not_recorded = 未錄製
+settings-stay_aligned-badge-default = 預設
+settings-stay_aligned-record = 錄製
+settings-stay_aligned-record_again = 重新錄製
+settings-stay_aligned-toggle-record_first = 請先錄製此姿勢
 settings-stay_aligned-debug-label = 除錯資訊
 settings-stay_aligned-debug-description = 在回報與持續校正相關的問題時，請附上以下設定參數。
 settings-stay_aligned-debug-copy-label = 複製設定參數進剪貼簿
 settings-stay_aligned-debug-copy-short = 複製
 
 ## Stay Aligned pose recorder
-
+settings-stay_aligned-recorder-close = 取消
+settings-stay_aligned-recorder-step-trackers = 追蹤器
+settings-stay_aligned-recorder-step-full_reset = 完整重設
+settings-stay_aligned-recorder-step-mounting = 穿戴方向校準
+settings-stay_aligned-recorder-step-feet_mounting = 腳部校準
+settings-stay_aligned-recorder-step-record = 錄製姿勢
+settings-stay_aligned-recorder-trackers-intro = 持續校準需要一個胸部、腰部或髖部追蹤器，加上雙大腿與雙腳踝追蹤器。
+settings-stay_aligned-recorder-trackers-assign = 指派追蹤器
+settings-stay_aligned-recorder-full_reset-intro = 姿勢需要基於已校準的追蹤器進行測量，因此請先執行完整重設。
+settings-stay_aligned-recorder-mounting-intro = 腿部朝向取決於追蹤器的穿戴方向，因此請先完成穿戴方向校準。
+settings-stay_aligned-recorder-feet_mounting-intro = 腳部角度取決於腳部追蹤器的穿戴方向，且腳部需要單獨進行校準。
+settings-stay_aligned-recorder-arms = 手臂和手可以隨意擺放。
+settings-stay_aligned-recorder-record-step-0 = 1. 點擊「開始」，然後擺好姿勢。
+settings-stay_aligned-recorder-record-step-1 = 2. 保持靜止，當所有追蹤器都穩定後即會自動儲存該姿勢。
+settings-stay_aligned-recorder-start = 開始
+settings-stay_aligned-recorder-start_over = 重新開始
+settings-stay_aligned-recorder-try_again = 重試
+settings-stay_aligned-recorder-redo_preparation = 重新準備
+settings-stay_aligned-recorder-live-hold = 請保持姿勢，讓追蹤器保持靜止。
+settings-stay_aligned-recorder-live-wrong_pose = 姿勢不正確。
+settings-stay_aligned-recorder-live-detected = 偵測到：{ $position }。
+settings-stay_aligned-recorder-live-not_still = 部分追蹤器未能保持靜止。
+settings-stay_aligned-recorder-live-missing = 缺少部分追蹤器。
+settings-stay_aligned-recorder-live-not_calibrated = 請先重設您的追蹤器。
+settings-stay_aligned-recorder-part-upper_body = 上半身
+settings-stay_aligned-recorder-state-still = 靜止
+settings-stay_aligned-recorder-state-moving = 移動中
 
 ## Keybinds Page
-
 settings-keybinds-description = 變更不同捷徑的快捷鍵
 keybind_config-keybind_name = 快捷鍵
 keybind_config-keybind_value = 組合鍵
+keybind_config-keybind_delay = 延遲（秒）
+settings-keybinds_full-reset = 完整重設
+settings-keybinds_yaw-reset = 偏航重設
+settings-keybinds_mounting-reset = 重設穿戴方向
+settings-keybinds_feet-mounting-reset = 重設腳部穿戴方向
+settings-keybinds_pause-tracking = 暫停追蹤
 settings-keybinds_reset-all-button = 重置全部設定
 settings-keybinds-system-managed-description = 你的桌面環境會管理全域快捷鍵，因此需要從系統設定中更改。
 settings-keybinds-open-system-settings-button = 開啟系統設定
@@ -546,6 +701,7 @@ settings-keybinds-error-add-modifier = 設定時請同時按住 Ctrl、Alt 或 S
 # Why the name: came from the idea of noclip in video games, but is the opposite where clipping to the floor is a desired feature
 # Definition: prevents the foot trackers from going lower than they were when a reset was performed
 settings-general-fk_settings-leg_tweak-floor_clip = 地板限制
+
 # Skating correction:
 # Why the name: without this enabled the feet will often slide across the ground as if you're skating across the ground.
 #  Since this largely prevents this, it corrects for it hence skating correction.
@@ -554,13 +710,20 @@ settings-general-fk_settings-leg_tweak-skating_correction = 腳滑補正
 settings-general-fk_settings-leg_tweak-toe_snap = 腳趾跟地
 settings-general-fk_settings-leg_tweak-foot_plant = 腳底貼地
 settings-general-fk_settings-leg_tweak-skating_correction-amount = 腳滑補正量
+settings-general-fk_settings-leg_tweak-skating_correction-amount-description = 數值越高修正力度越強，但在部分動作中可能會降低準確度。
+settings-general-fk_settings-leg_tweak-skating_correction-description = 修正腳部滑動現象，但在某些動作中可能會略微降低準確度。
+settings-general-fk_settings-leg_tweak-floor_clip-description = 當腳部穿透地面時自動將其抬升，防止穿模。
+settings-general-fk_settings-leg_tweak-toe_snap-description = 未使用腳部追蹤器時，在踮起腳尖時自動估算腳部旋轉。
+settings-general-fk_settings-leg_tweak-foot_plant-description = 未使用腳部追蹤器時，讓接觸地面的雙腳保持與地面平行。
 settings-general-fk_settings-leg_fk = 腿部追蹤
 settings-general-fk_settings-leg_fk-reset_mounting_feet-v1 = 強制重置腳部配戴
 settings-general-fk_settings-leg_fk-reset_mounting_feet-description-v1 = 使用普通的配戴重置時，強制重置腳部配戴。
 settings-general-fk_settings-constraints_group = 約束
+settings-general-fk_settings-enforce_joint_constraints = 限制關節轉動範圍
 settings-general-fk_settings-enforce_joint_constraints-enforce_constraints-description = 避免關節旋轉超出極限
 settings-general-fk_settings-position_group = 定位追蹤
 settings-general-fk_settings-ik = 定位資料
+settings-general-fk_settings-ik-use_position-description = 在逆向運動學 (IK) 中使用追蹤器提供的位置資料。啟用後請務必執行完整重設並在遊戲內重新校準。
 settings-general-fk_settings-reset_settings-reset_reliable_reference_attitude = 重置頭戴顯示器上下旋轉
 settings-general-fk_settings-reset_settings-reset_reliable_reference_attitude-description = 進行重置時將頭戴顯示器的上下旋轉一併重置，若將頭戴顯示器戴在額頭以進行虛擬直播或動作捕捉時可以使用，進行 VR 時請勿使用。
 settings-general-fk_settings-arms_mounting_reset_mode = 手臂配戴重置模式
@@ -572,61 +735,59 @@ settings-general-fk_settings-arms_mounting_reset_mode-t_pose-description = 重�
 settings-general-fk_settings-arms_mounting_reset_mode-forward = 向前伸平
 settings-general-fk_settings-arms_mounting_reset_mode-forward-description = 重置時雙臂向前伸展，建議在虛擬直播中使用。
 settings-general-fk_settings-skeleton_settings-ratios = 骨架比例
+settings-general-fk_settings-skeleton_settings-ratios-description = 微調骨架的運動行為。修改這些參數後可能需要重新調整身體比例。
+settings-general-fk_settings-skeleton_settings-spine_curvature = 脊椎彎曲度
+settings-general-fk_settings-skeleton_settings-spine_curvature-description = 彎腰時脊椎彎曲而非保持筆直的程度。數值較低時動作較硬挺，數值較高時動作較靈活。
 settings-general-fk_settings-skeleton_settings-impute_spine_from_upper_to_lower = 下脊椎無追蹤器時，從上脊椎推測其餘的脊椎追蹤器位置
+settings-general-fk_settings-skeleton_settings-impute_spine_from_upper_to_lower-description = 缺少脊椎追蹤器時，控制估算脊椎時依賴下方追蹤器而非上方追蹤器的程度。數值較低可增強髖部獨立性，數值較高可提升躺下時的穩定性。
 settings-general-fk_settings-skeleton_settings-interpolate_upper_legs_twist_with_lower_legs = 從上腿部的旋轉推測下腿部的旋轉
+settings-general-fk_settings-skeleton_settings-interpolate_upper_legs_twist_with_lower_legs-description = 大腿扭轉跟隨小腿的程度。動作捕捉建議設低，VR 遊玩建議設高。
 settings-general-fk_settings-self_localization-title = 動作捕捉模式
+settings-general-fk_settings-self_localization-description = 動捕模式可讓骨架在沒有任何空間定位追蹤器的情況下，粗略追蹤自身位置。
 
 ## Gesture control settings (tracker tapping)
-
+settings-general-gesture_control-subtitle = 追蹤器操作
 settings-general-gesture_control-description = 使用敲擊追蹤器的方法觸發重置。敲擊軀幹所配戴的最高的追蹤器會啟用左右偏擺重置，敲擊左腳配戴最高的追蹤器會觸發完整重置，敲擊右腳配戴最高的追蹤器會觸發配戴重置。請注意，需要在 0.3 秒內滿足敲擊次數才會觸發。
+
 # This is a unit: 3 taps, 2 taps, 1 tap
 # $amount (Number) - Amount of taps (touches to the tracker's case)
 settings-general-gesture_control-taps =
     { $amount ->
-       *[other] { $amount } 次敲擊
+    *[other] { $amount } 次敲擊
     }
+
 # This is a unit: 3 trackers, 2 trackers, 1 tracker
 # $amount (Number) - Amount of trackers
 settings-general-gesture_control-trackers = { $amount } 個追蹤器
-settings-general-gesture_control-column-reset = 重置
+settings-general-gesture_control-BUTTON = 按鍵
+settings-general-gesture_control-TAP = 輕拍
+settings-general-gesture_control-BOTH = 兩者皆可
+settings-general-gesture_control-column-action = 操作
 settings-general-gesture_control-column-tracker = 追蹤器
+settings-general-gesture_control-column-method = 觸發方式
 settings-general-gesture_control-column-taps = 敲擊次數
 settings-general-gesture_control-column-delay = 延遲
 settings-general-gesture_control-yawReset-name = 左右偏擺重置
 settings-general-gesture_control-fullReset-name = 完整重置
 settings-general-gesture_control-mountingReset-name = 配戴校正
-settings-general-gesture_control-yawResetEnabled = 敲擊以左右偏擺重置
-settings-general-gesture_control-yawResetDelay = 左右偏擺重置延遲
-settings-general-gesture_control-yawResetTaps = 左右偏擺重置敲擊次數
-settings-general-gesture_control-yawResetTracker = 左右偏擺重置的追蹤器
-settings-general-gesture_control-fullResetEnabled = 敲擊以完整重置
-settings-general-gesture_control-fullResetDelay = 完整重置延遲
-settings-general-gesture_control-fullResetTaps = 完整重置敲擊次數
-settings-general-gesture_control-fullResetTracker = 完整重置的追蹤器
-settings-general-gesture_control-mountingResetEnabled = 敲擊以配戴重置
-settings-general-gesture_control-mountingResetDelay = 重置配戴延遲
-settings-general-gesture_control-mountingResetTaps = 重置配戴敲擊次數
-settings-general-gesture_control-mountingResetTracker = 配戴重置的追蹤器
+
 # The number of trackers that can have higher acceleration before a tap is rejected
-settings-general-gesture_control-numberTrackersOverThreshold = 觸發敲擊判定的最多追蹤器數量
+settings-general-gesture_control-tapsTrackersOverThreshold = 超過輕拍閾值的追蹤器數量
+settings-general-gesture_control-numberTrackersOverThreshold-description = 如果輕拍偵測無法正常運作，請調高此數值。請勿調得比實際所需更高，以免造成誤觸。
 
 ## Appearance settings
-
 settings-interface-appearance = 外觀
 settings-interface-appearance-text_group = 文字
 settings-interface-appearance-language_group = 語言
 settings-utils-advanced-developer_group = 開發者
+settings-general-interface-dev_mode = 開發人員模式
 settings-general-interface-dev_mode-description = 本功能會提供更深入的資料，也能與已連線的追蹤器進行更進一步的控制。
 settings-general-interface-theme = 佈景主題色彩
+settings-general-interface-theme-description = 整個介面使用的配色方案。
 settings-general-interface-lang = 選擇語言
 settings-general-interface-lang-description = 更改所使用的介面語言。
 settings-general-interface-lang-placeholder = 選擇要使用的語言
-settings-general-interface-crowdin_in_context = 協助翻譯
-settings-general-interface-crowdin_in_context-description = 將本程式切換成文字可編輯的模式，每段文字會連結到 Crowdin In-Context 情境式翻譯編輯器。需要 Crowdin 帳號。
-settings-general-interface-crowdin_in_context-description-active = 情境式翻譯已啟用，請使用下面的按鈕關閉此功能。
-settings-general-interface-crowdin_in_context-failed = 無法連結 Crowdin，請檢查連線並再試一次。
-settings-general-interface-crowdin_in_context-enable = 開啟情境式翻譯
-settings-general-interface-crowdin_in_context-close = 關閉情境式翻譯
+
 # Keep the font name untranslated
 settings-interface-appearance-font = UI 字體
 settings-interface-appearance-font-description = 本設定會修改 UI 所使用的字體。
@@ -637,15 +798,14 @@ settings-interface-appearance-font_size = 文字縮放
 settings-interface-appearance-font_size-description = 本設定會影響整個 UI 的文字大小，除了本設定面板以外。
 
 ## Notification settings
-
 settings-general-interface-feedback_sound = 聲音回饋
 settings-general-interface-feedback_sound-description = 啟用本選項後，觸發重置時會發出提示音。
 settings-general-interface-feedback_sound-volume = 聲音回饋音量
+settings-general-interface-feedback_sound-volume-description = 重置提示音的音量大小。
 settings-general-interface-connected_trackers_warning = 已連接追蹤器警告
 settings-general-interface-connected_trackers_warning-description = 啟用本選項後，每次當退出 { -app-name } 時仍有追蹤器連接著會顯示通知，提醒你在使用完畢時關閉追蹤器電源來節省電池電量。
 
 ## Behavior settings
-
 settings-interface-behavior = 行為
 settings-interface-notifications = 通知
 settings-interface-behavior-desktop_group = 桌面
@@ -657,14 +817,28 @@ settings-general-interface-discord_presence = 在 Discord 上分享活動
 settings-general-interface-discord_presence-description = 在 Discord 上顯示你正在使用 { -app-name }，以及使用中的追蹤器的數量。
 settings-general-interface-discord_presence-message =
     { $amount ->
-        [0] 正在捕捉史萊姆
-       *[other] 正在使用 { $amount } 個追蹤器
+    [0] 正在使用 { -app-name }
+    *[other] 正在使用 { $amount } 個追蹤器
     }
 settings-interface-behavior-error_tracking = 透過 Sentry.io 收集錯誤資訊
 settings-interface-behavior-error_tracking-label = 向開發者傳送錯誤資訊
+settings-interface-behavior-error_tracking-summary = 分享錯誤報告和診斷資料，協助我們發現並修復問題。
+settings-interface-behavior-error_tracking-unconfigured = 未設定錯誤回報位址，不會將錯誤報告傳送至 SlimeVR 或任何外部伺服器。
+settings-interface-behavior-error_tracking-no_personal_data = <b>我們不會收集個人資訊</b>，例如您的 IP 位址或無線網路憑證。{ -app-name } 重視您的隱私！
+settings-interface-behavior-error_tracking-collects = 為了提供最佳的使用體驗，我們會收集：
+settings-interface-behavior-error_tracking-collects-errors = 錯誤報告與效能指標
+settings-interface-behavior-error_tracking-collects-system = 作業系統與追蹤器硬體資訊
+settings-interface-behavior-error_tracking-collects-recordings = { -app-name } 介面操作錄影（文字欄位會予以隱藏）
+settings-interface-behavior-error_tracking-collects-usage = 您使用了哪些功能
+settings-interface-behavior-error_tracking-collects-proportions = 您的身體比例資料，以協助我們改進自動身體比例功能
+settings-interface-behavior-error_tracking-footer = 這些資料僅會連結至隨機 ID，不會關聯到您的身分，並協助我們偵測 { -app-name } 的錯誤與問題。資料是透過 Sentry.io 收集。
+settings-interface-behavior-error_tracking-details = 我們收集的資料
 settings-interface-behavior-bvh_directory = BVH 紀錄儲存目錄
 settings-interface-behavior-bvh_directory-description = 選擇儲存 BVH 紀錄文件的目錄，如此每次錄製 BVH 時不需要選擇儲存位置。
 settings-interface-behavior-bvh_directory-label = 存放 BVH 紀錄的目錄
+settings-interface-behavior-bvh_directory-browse = 選擇資料夾…
+settings-interface-behavior-bvh_directory-clear = 清除
+settings-interface-behavior-bvh_directory-placeholder = 每次儲存時詢問位置
 settings-interface-behavior-skeleton_mesh = 骨骼預覽樣式
 settings-interface-behavior-skeleton_mesh-description = 繪製預覽圖時以 3D 造形取代線條，低階機器請關閉此選項。
 settings-interface-behavior-skeleton_mesh-label = 使用 3D 造形
@@ -674,20 +848,21 @@ settings-interface-behavior-controller_nav = 遊戲控制器操作
 settings-interface-behavior-controller_nav-description = 使用遊戲控制器選擇項目操作，十字鍵或左搖桿移動游標，A 鍵選擇，B 鍵返回，只有在連接控制器時才會使用。按住 Ctrl 或是 Alt 加上鍵盤方向鍵會以相同方式移動游標。
 
 ## Serial settings
-
 settings-serial = 序列埠終端
+
 # This cares about multilines
 settings-serial-description = 這裡用於顯示序列埠的即時資訊，可能有助於瞭解韌體是否發生問題。
+settings-serial-connection_lost = 序列埠連線已中斷，正在重新連線…
 settings-serial-busy = 該埠目前被韌體更新占用，終端機將會在韌體更新完成後恢復連線
 settings-serial-opening = 開啟序列埠中……
 settings-serial-open_failed = 無法開啟序列埠，請檢查沒有其他應用程式正在占用，並確認你持有存取序列埠裝置的權限。
 settings-serial-no_port = 偵測不到序列埠裝置
 settings-serial-reboot = 重新啟動
 settings-serial-factory_reset = 恢復出廠設定
+
 # This cares about multilines
 # <b>text</b> means that the text should be bold
-settings-serial-factory_reset-warning =
-    <b>警告：</b>本選項會將該追蹤器恢復出廠設定，
+settings-serial-factory_reset-warning = <b>警告：</b>本選項會將該追蹤器恢復出廠設定，
     亦即其 Wi-Fi 與追蹤器校正的設定<b>將會全部刪除</b>。
 settings-serial-factory_reset-warning-ok = 我已瞭解以上風險
 settings-serial-factory_reset-warning-cancel = 取消
@@ -702,19 +877,71 @@ settings-serial-meow = 喵～！
 settings-serial-save_logs = 儲存到檔案
 settings-serial-send_command = 傳送
 settings-serial-send_command-placeholder = 輸入指令…
+settings-serial-disconnect = 中斷連線
+settings-serial-connect = 連線
 settings-serial-send_command-warning = <b>警告：</b>執行序列埠指令可能會導致資料遺失或追蹤器變磚。
 settings-serial-send_command-warning-ok = 我已瞭解以上風險
 settings-serial-send_command-warning-cancel = 取消
+settings-serial-search = 搜尋輸出
+settings-serial-commands = 指令
+settings-serial-module = 模組
+settings-serial-module-all = 所有模組
 
 ## Logs settings
-
+settings-logs = 日誌
+settings-logs-description = 即時檢視日誌。當您尋求協助時，請匯出日誌並將 .zip 檔案附加到您的訊息中。
+settings-logs-tab-live = 即時
+settings-logs-tab-files = 檔案（{ $count }）
+settings-logs-copy = 複製顯示的日誌
+settings-logs-export_all = 匯出所有日誌 (.zip)
+settings-logs-export-title = 匯出日誌
+settings-logs-export-all = 所有日誌檔案 (.zip)
+settings-logs-export-all-description = 包含所有日誌檔案，用於回報問題
+settings-logs-export-source = 僅 { $source } 檔案 (.zip)
+settings-logs-export-selected = 匯出選取的 { $count } 個檔案 (.zip)
+settings-logs-sources = 來源
+settings-logs-module = 模組
+settings-logs-module-all = 所有模組
+settings-logs-source-all = 全部
+settings-logs-source-slimevr_server = 伺服器
+settings-logs-source-gui = 介面
+settings-logs-source-openvr_driver = OpenVR 驅動程式
+settings-logs-source-bindings_provider = 綁定提供程式
+settings-logs-level = 等級
+settings-logs-level-debug = 除錯
+settings-logs-level-info = 資訊
+settings-logs-level-warn = 警告
+settings-logs-level-error = 錯誤
+settings-logs-logger = 記錄器
+settings-logs-logger-all = 全部
+settings-logs-search = 搜尋訊息
+settings-logs-filters = 篩選條件
+settings-logs-details-show = 顯示詳細資料
+settings-logs-details-hide = 隱藏詳細資料
+settings-logs-new_lines = { $count } 筆新日誌
+settings-logs-status-live = 即時
+settings-logs-status-paused = 已暫停
+settings-logs-status-file = 檔案
+settings-logs-lines = 共 { $total } 行
+settings-logs-lines-filtered = 顯示 { $shown } / { $total } 行
+settings-logs-pause = 暫停
+settings-logs-resume = 繼續
+settings-logs-clear = 清除檢視
+settings-logs-open_folder = 開啟日誌資料夾
+settings-logs-back = 返回檔案列表
+settings-logs-viewing = 正在檢視 { $name }
+settings-logs-files-empty = 尚無日誌檔案。
+settings-logs-files-current = 目前
+settings-logs-files-part = 第 { $part } 部分
+settings-logs-files-count = { $count } 個檔案
+settings-logs-files-view = 檢視
+settings-logs-files-save = 儲存
 
 ## OSC VRChat settings
-
 settings-osc-vrchat = VRChat OSC
+
 # This cares about multilines
-settings-osc-vrchat-description-v1 =
-    變更 OSC 追蹤器標準的設定，該標準可用於傳送追蹤器資料到不使用 SteamVR 的應用程式（例如 Quest 單機版）。
+settings-osc-vrchat-description-v1 = 變更 OSC 追蹤器標準的設定，該標準可用於傳送追蹤器資料到不使用 SteamVR 的應用程式（例如 Quest 單機版）。
     請確保 VRChat 中的動作選單內，OSC 設定「選項→OSC→已啟用」已經開啟。
 settings-osc-vrchat-output_group = 輸出
 settings-osc-vrchat-network_group = 網路
@@ -729,9 +956,9 @@ settings-osc-vrchat-network-port_out =
     .placeholder = 輸出埠（預設：9000）
 settings-osc-vrchat-network-address = 網路位址
 settings-osc-vrchat-network-address-description-v1 = 設定收發追蹤器資料的 IP 位址，使用 VRChat 不須更改。
+settings-osc-vrchat-network-address-placeholder = VRChat IP 位址
 
 ## VRChat OSC status
-
 settings-osc-vrchat-status-title = 狀態
 settings-osc-vrchat-status-input = 輸入
 settings-osc-vrchat-status-tracking = 旋轉
@@ -742,8 +969,7 @@ settings-osc-vrchat-status-input-listening = 在 { $port } 埠上監聽
 settings-osc-vrchat-status-input-last-data = 最後從 VRChat 接收資料：{ $elapsed }。
 settings-osc-vrchat-status-input-no-data = 尚未從 VRChat 接收資料。
 settings-osc-vrchat-status-tracking-received = 最後接收姿勢：{ $elapsed }。
-settings-osc-vrchat-status-tracking-disabled =
-    VRChat 已連接，但沒有傳送頭部與手腕追蹤資料。請在 VRChat 設定中開啟 OSC 追蹤資料。
+settings-osc-vrchat-status-tracking-disabled = VRChat 已連接，但沒有傳送頭部與手腕追蹤資料。請在 VRChat 設定中開啟 OSC 追蹤資料。
     <OscTrackingLink>開啟方法看這裡。</OscTrackingLink>
 settings-osc-vrchat-status-tracking-unknown = 正在等待 VRChat 連接。
 settings-osc-vrchat-status-output-idle = 無目標
@@ -757,8 +983,10 @@ settings-osc-vrchat-status-source-auto = 自動偵測
 settings-osc-vrchat-status-oscquery-disabled = OSCQuery 已關閉（手動網路模式）
 settings-osc-vrchat-status-oscquery-advertising = 在 { $port } 埠廣播
 settings-osc-vrchat-status-oscquery-searching = 尚未找到 VRChat 客戶端。
+settings-osc-vrchat-status-oscquery-manual = 未搜尋 VRChat 用戶端，改為傳送至手動設定的位址。
 settings-osc-vrchat-status-oscquery-discovered-title = 已發現的 VRChat 客戶端：
 settings-osc-vrchat-status-oscquery-switch = 切換
+settings-osc-vrchat-status-oscquery-active = 使用中
 settings-osc-vrchat-status-network-mode = 網路模式
 settings-osc-vrchat-status-network-mode-auto = 自動
 settings-osc-vrchat-status-network-mode-manual = 手動
@@ -777,11 +1005,10 @@ settings-osc-vrchat-status-badge-not-sent = 未傳送
 settings-osc-vrchat-status-badge-unknown = 不明
 
 ## VMC OSC settings
+settings-osc-vmc = 虛擬動作捕捉 (VMC)
 
-settings-osc-vmc = Virtual Motion Capture
 # This cares about multilines
-settings-osc-vmc-description =
-    修改 VMC (Virtual Motion Capture) 協定的相關設定，
+settings-osc-vmc-description = 修改 VMC (Virtual Motion Capture) 協定的相關設定，
     以傳送 { -app-name } 的骨骼資料，並接收來自其他應用程式的骨骼資料。
 settings-osc-vmc-output_group = 輸出
 settings-osc-vmc-network_group = 網路
@@ -797,6 +1024,7 @@ settings-osc-vmc-network-port_out =
     .placeholder = 輸出埠（預設：39539）
 settings-osc-vmc-network-address = 網路地址
 settings-osc-vmc-network-address-description = 設定用來發送 VMC 資料的位址。
+settings-osc-vmc-network-address-placeholder = IPv4 位址
 settings-osc-vmc-avatar_group = 化身
 settings-osc-vmc-vrm = VRM 模型
 settings-osc-vmc-vrm-description = 載入 VRM 模型以允許頭部錨定，並與其他應用程式有更高的相容性。
@@ -829,12 +1057,10 @@ settings-osc-vmc-status-badge-disabled = 停用
 settings-osc-vmc-status-badge-error = 錯誤
 
 ## Common OSC settings
-
 settings-osc-common-network-ports_match_error-v2 = 輸入埠與輸出埠不能相同！
 settings-osc-common-network-port_banned_error = 無法使用 { $port } 連接埠！
 
 ## Advanced settings
-
 settings-utils-advanced = 進階
 settings-utils-advanced-danger_zone = 危險領域
 settings-utils-advanced-danger_zone-description = 這些行為將會刪除設定，且無法復原。
@@ -842,9 +1068,20 @@ settings-utils-advanced-reset-gui = 重置 UI 設定
 settings-utils-advanced-reset-gui-description = 將 UI 設定恢復成預設值。
 settings-utils-advanced-reset-gui-label = 重置 UI 設定
 settings-utils-advanced-reset-server = 重置追蹤設定
+settings-utils-advanced-reset-server-description = 切換回預設設定檔並還原其預設追蹤設定。
 settings-utils-advanced-reset-server-label = 重置追蹤設定
 settings-utils-advanced-reset-all = 重置全部設定
+settings-utils-advanced-reset-all-description = 還原介面的預設設定，並切換回預設設定檔及其預設追蹤設定。
 settings-utils-advanced-reset-all-label = 重置全部設定
+settings-utils-advanced-reset_warning = <b>警告：</b>這會將您的{ $type ->
+    [gui] 介面
+    [server] 追蹤
+    *[all] 所有
+    }設定重設為預設值。{ $type ->
+    [gui] {""}
+    *[other] 您將會被切換回預設設定與使用者設定檔。
+    }
+    確定要執行此操作嗎？
 settings-utils-advanced-reset_warning-reset = 重置設定
 settings-utils-advanced-reset_warning-cancel = 取消
 settings-utils-advanced-folders_group = 資料夾
@@ -856,35 +1093,35 @@ settings-utils-advanced-open_logs-description = 在檔案管理器中開啟 { -a
 settings-utils-advanced-open_logs-label = 打開資料夾
 
 ## Home Screen
-
 settings-home-list-layout = 追蹤器清單檢視方式
 settings-home-list-layout-desc = 請從以下選項選擇一個主畫面的檢視方式
 settings-home-list-layout-grid = 格狀
 settings-home-list-layout-table = 表格
 settings-home-table_columns = 表格欄位
 settings-home-table_columns-desc = 選擇哪些欄位要顯示在追蹤器表格上
+settings-home-table_columns-move_up = 將「{ $column }」左移
+settings-home-table_columns-move_down = 將「{ $column }」右移
 settings-home-display_group = 顯示
 settings-home-tracker_display = 追蹤器資訊
 settings-home-tracker_display-desc = 選擇哪些額外資訊要顯示在追蹤器上
+settings-home-tracker_display-battery_runtime_estimate = 預估電池續航時間
 settings-home-tracker_display-battery_voltage = 電池電壓
 settings-home-tracker_display-numeric_signal = 訊號強度數值
 
 ## Tracking Checklist
-
+settings-tracking_checklist-active_steps = 啟用的檢查項目
+settings-tracking_checklist-active_steps-desc = 選擇要在追蹤檢查清單中顯示的項目。關閉某個項目後會持續隱藏直到您重新開啟，不同於僅在本次工作階段有效的「略過」。
 
 ## Setup/onboarding menu
-
 onboarding-skip = 跳過設定
 onboarding-continue = 繼續
 onboarding-previous_step = 上一步
-onboarding-setup_warning =
-    <b>警告：</b>若要有良好的追蹤效果，必須進行初始設定，
+onboarding-setup_warning = <b>警告：</b>若要有良好的追蹤效果，必須進行初始設定，
     若是第一次使用 { -app-name }，請繼續進行設定。
 onboarding-setup_warning-skip = 跳過設定
 onboarding-setup_warning-cancel = 繼續設定
 
 ## Quiz
-
 onboarding-quiz_continue = 繼續
 onboarding-quiz_back = 向後彎折
 onboarding-quiz-more_sets_modal-title = 你連接完所有的追蹤器了嗎？
@@ -895,9 +1132,10 @@ onboarding-quiz-slimeset-title = 你要連接的追蹤器為哪種形式？
 onboarding-quiz-slimeset-description = 如果你有多個追蹤器套件，本次流程後會再次詢問
 onboarding-quiz-slimeset-official-sets = SlimeVR 追蹤器
 onboarding-quiz-slimeset-thirdparty-sets = 第三方或是 DIY 追蹤器
-onboarding-quiz-slimeset-answer-regular = SlimeVR V1.0 & V1.2
+onboarding-quiz-slimeset-answer-regular = SlimeVR V1.0 與 V1.2
 onboarding-quiz-slimeset-answer-butterfly = Butterfly
-onboarding-quiz-slimeset-answer-dongle = 使用接收器的 Slime 追蹤器
+onboarding-quiz-slimeset-answer-wifi = Wi-Fi 追蹤器
+onboarding-quiz-slimeset-answer-dongle = 使用接收器的追蹤器
 onboarding-quiz-usage-title = 你使用追蹤器的用途為何？
 onboarding-quiz-usage-description = 如果你計畫將 { -app-name } 用於多個用途，稍後可以在相關設定中調整。
 onboarding-quiz-usage-answer-VRC = VR 遊戲（如 VRChat）
@@ -921,9 +1159,12 @@ onboarding-quiz-mocap_preferences-head_tracker_location-forehead = 前額
 onboarding-quiz-mocap_preferences-head_tracker_location-face = 臉上
 
 ## Wi-Fi setup
-
 onboarding-wifi_creds-back-v2 = 返回
 onboarding-wifi_creds-v2 = 透過 Wi-Fi 連接
+
+# This cares about multilines
+onboarding-wifi_creds-description-v2 = 大多數追蹤器（例如 SlimeVR 1.0、1.1 與 1.2 追蹤器）都使用 Wi-Fi 連線至伺服器。
+    請輸入您裝置目前連線的 Wi-Fi 網路憑證。
 onboarding-wifi_creds-continue = 以 Wi-Fi 繼續
 onboarding-wifi_creds-submit = 送出！
 onboarding-wifi_creds-retry = 重試
@@ -945,31 +1186,29 @@ onboarding-wifi_creds-enter_manually = 看不到你的網路嗎？進行手動�
 onboarding-wifi_creds-use_scanned = 從已掃描的網路中選擇
 onboarding-wifi_creds-password =
     .label = 密碼
-    .placeholder = Enter your Wi-Fi password
+    .placeholder = 輸入您的 Wi-Fi 密碼
 onboarding-wifi_creds-dongle-title = 透過接收器連接
 onboarding-wifi_creds-dongle-description = 如果你的追蹤器有接收器，將其插入你的裝置即可開始使用。
 onboarding-wifi_creds-dongle-wip = 本部分目前仍在開發階段，將來會推出管理接收器連接追蹤器的專屬頁面。
 onboarding-wifi_creds-dongle-continue = 使用接收器繼續
 
 ## Install info
-
 install-info_udev-rules_modal_title = 找不到硬體的 udev 存取規則
 install-info_udev-rules_warning = 需要加入 udev 的存取規則才能存取追蹤器的序列埠以及連接接收器。請將以下指令複製貼上進終端機以新增 udev 存取規則。
 install-info_udev-rules_modal_button = 關閉
 install-info_udev-rules_modal-dont-show-again_checkbox = 不要再顯示
 
 ## Setup start
-
 onboarding-home = 歡迎來到 { -app-name }
 onboarding-home-start = 來開始設定吧！
 
 ## Tracker connection setup
-
 onboarding-connect_tracker-title = 連接追蹤器
+onboarding-connect_tracker-description = 在下方輸入您的 Wi-Fi 網路資訊並送出一次。之後您透過 USB 連接的每個追蹤器都會自動套用此憑證。
 onboarding-connect_tracker-learn_more = 了解更多資訊
 onboarding-connect_tracker-issue-serial = 我在連接時碰到問題了！
 onboarding-connect_tracker-usb = USB 追蹤器
-onboarding-connect_tracker-tracker_mac_name = SlimeVR 追蹤器 ({ $suffix })
+onboarding-connect_tracker-tracker_mac_name = Wi-Fi 追蹤器 ({ $suffix })
 onboarding-connect_tracker-tracker_port_name = USB 追蹤器 ({ $port })
 onboarding-connect_tracker-network_profile-ignore = 我已知曉，而且防火牆已配置好了
 onboarding-connect_tracker-waiting_first_title = 正在等待第一個追蹤器
@@ -980,6 +1219,7 @@ onboarding-connect_tracker-all_caught_up = 設定完成，你可隨時連接更�
 onboarding-connect_tracker-shake_tip = 不知道手上的追蹤器是哪一個嗎？搖一搖它就會在清單中顯示出來。
 onboarding-connect_tracker-close = 關閉
 onboarding-connect_tracker-connection_status-serial_init = 正在連線到序列埠裝置
+onboarding-connect_tracker-connection_status-obtaining_mac_address = 正在取得追蹤器的 MAC 位址
 onboarding-connect_tracker-connection_status-provisioning = 正在傳送 Wi-Fi 認證資訊
 onboarding-connect_tracker-connection_status-connecting = 正在傳送 Wi-Fi 資訊
 onboarding-connect_tracker-connection_status-looking_for_server = 正在尋找伺服器
@@ -992,6 +1232,7 @@ onboarding-connect_tracker-connection_error-desc = 請確保 Wi-Fi 的 SSID 與�
 onboarding-connect_tracker-could_not_find_server-desc = 追蹤器已連接到 Wi-Fi，但找不到本地網路的 { -app-name } 伺服器，請檢查防火牆設定。
 onboarding-connect_serial-error-modal-no_serial_log = 追蹤器電源開了嗎？
 onboarding-connect_serial-error-modal-no_serial_log-desc = 請確認追蹤器電源已開啟，並連接到這台電腦上
+
 # $amount (Number) - Amount of trackers connected (this is a number, but you can use CLDR plural rules for your language)
 # More info on https://www.unicode.org/cldr/cldr-aux/charts/22/supplemental/language_plural_rules.html
 # English in this case only has 2 plural rules, which are "one" and "other",
@@ -999,16 +1240,17 @@ onboarding-connect_serial-error-modal-no_serial_log-desc = 請確認追蹤器電
 # if $amount is 0 then we say "No trackers connected"
 onboarding-connect_tracker-connected_trackers =
     { $amount ->
-        [0] 沒有已連線的追蹤器
-       *[other] { $amount } 個追蹤器已連線
+    [0] 沒有已連線的追蹤器
+    *[other] { $amount } 個追蹤器已連線
     }
 onboarding-connect_tracker-setting_up = 設定 ({ $amount })
 onboarding-connect_tracker-next = 所有的追蹤器都連接好了
 
 ## Tracker assignment setup
-
 onboarding-assign_trackers-title = 分配追蹤器
+onboarding-assign_trackers-description = 讓我們選擇每個追蹤器的配戴位置。請點擊您想放置追蹤器的部位。
 onboarding-assign_trackers-reset_assignments = 重置所有分配
+
 # Look at translation of onboarding-connect_tracker-connected_trackers on how to use plurals
 # $assigned (Number) - Trackers that have been assigned a body part
 # $trackers (Number) - Trackers connected to the server
@@ -1037,8 +1279,10 @@ onboarding-assign_trackers-tab-fingers = 手指
 onboarding-assign_trackers-tab-toes = 腳趾
 onboarding-assign_trackers-side-right = 右
 onboarding-assign_trackers-side-left = 左
+
 # Accessible name for the left/right pill radiogroup in the assignment panel header
 onboarding-assign_trackers-side = 身體側邊
+
 # Accessible name for the mirror-view pill toggle in the assignment panel header
 onboarding-assign_trackers-mirror = 鏡像顯示
 onboarding-assign_trackers-finger-thumb = 大拇指
@@ -1046,6 +1290,7 @@ onboarding-assign_trackers-finger-index = 食指
 onboarding-assign_trackers-finger-middle = 中指
 onboarding-assign_trackers-finger-ring = 無名指
 onboarding-assign_trackers-finger-little = 小指
+onboarding-assign_trackers-toes-middle = 中間腳趾
 onboarding-assign_trackers-toe-big = 大腳趾
 onboarding-assign_trackers-toe-index = 第二腳趾
 onboarding-assign_trackers-toe-middle = 第三腳趾
@@ -1057,29 +1302,29 @@ onboarding-assign_trackers-joint-proximal = 近端指骨
 onboarding-assign_trackers-joint-metacarpal = 掌骨
 
 ## Tracker assignment warnings
-
 # Note for devs, number is used for representing boolean states per bit.
 # $unassigned (Number) - Bits are based on BodyAssignment.ASSIGNMENT_RULES order
 # $part (String) - the body part a tracker is assigned to
 # $missing (String) - the body parts it still needs, already formatted as a list
 onboarding-assign_trackers-warning = { $part }已經分配，但仍需要分配{ $missing }！
+
 # $parts (String) - the body parts still missing a tracker, formatted as a list
 # $count (Number) - how many of them there are
 onboarding-assign_trackers-warning-required =
     { $count ->
-       *[other] { $parts }仍需要追蹤器
+    *[other] { $parts }仍需要追蹤器
     }
 
 ## Tracker mounting method choose
-
 onboarding-choose_mounting = 要使用哪一種配戴校正方式？
+
 # Multiline text
 onboarding-choose_mounting-description = 配戴校正可以校正追蹤器放在身上的位置。
 
 ## Mounting method
-
 mounting_method_modal-title = 你要如何進行追蹤器的校正？
 mounting_method_modal-description = 配戴校正會校正追蹤器配戴在身上時的位置，這個設定之後可以在設定頁面中修改。
+
 # Italicized text
 mounting_method-recommended = 推薦使用
 mounting_method-select = 選擇
@@ -1092,16 +1337,15 @@ mounting_method-manual = 進行手動設定
 mounting_method-manual-description = 手動為每個追蹤器選擇配戴方位。
 
 ## Tracker step mounting setup
-
 onboarding-step_mounting-title = 踏步配戴校正
-onboarding-step_mounting-description = 為了讓 SlimeVR 追蹤器正常運作，我們需要為每個追蹤器設定配戴方向，以符合你實際的追蹤器配戴方式。
+onboarding-step_mounting-description = 為了讓您的追蹤器正常運作，我們需要為追蹤器指定穿戴方向，使其與您實際配戴追蹤器的方式對齊。
 onboarding-step_mounting-step-title = 踏步配戴校正
 onboarding-step_mounting-step-0 = 1. 點選「配戴校正」按鈕。
 onboarding-step_mounting-step-1 = 2. 往前踏一步並維持姿勢，直到校正結束。
 
 ## Step mounting calibration
-
 step_mounting-title = 踏步配戴校正
+
 # $status (String) - StepMountingStatus enum member name
 step_mounting-instructions-WAITING_FOR_MOVEMENT = 往前踏一步並維持姿勢。
 step_mounting-instructions-RECORDING = 停止後請保持姿勢，測量尚在進行中。
@@ -1133,7 +1377,6 @@ settings-general-fk_settings-constraint_mode-classic = 經典
 settings-general-fk_settings-constraint_mode-classic-description = 與上游 SlimeVR 約束錐角一致（腳踝 55°、膝蓋 65°、IK 後不再重約束腳踝）。
 
 ## Tracker manual mounting setup
-
 onboarding-manual_mounting = 手動配戴
 onboarding-manual_mounting-description = 點選每個追蹤器並選擇它們的配戴方式
 onboarding-manual_mounting-next = 下一步
@@ -1143,9 +1386,8 @@ onboarding-manual_mounting-assign_link-title = 看不到追蹤器嗎？
 onboarding-manual_mounting-assign_link-description = 只有分配到身體部位的追蹤器才會在此處顯示
 
 ## Tracker automatic mounting setup
-
 onboarding-automatic_mounting-title = 配戴校正
-onboarding-automatic_mounting-description = 為了讓 SlimeVR 追蹤器正常運作，我們需要為每個追蹤器設定配戴方向，以符合你實際的追蹤器配戴方式。
+onboarding-automatic_mounting-description = 為了讓您的追蹤器正常運作，我們需要為追蹤器指定穿戴方向，使其與您實際配戴追蹤器的方式對齊。
 onboarding-automatic_mounting-manual_mounting = 進行手動設定
 onboarding-automatic_mounting-next = 下一步
 onboarding-automatic_mounting-prev_step = 上一步
@@ -1153,15 +1395,14 @@ onboarding-automatic_mounting-done-title = 配戴方向已校正。
 onboarding-automatic_mounting-done-description = 你的配戴方向校準完成！
 onboarding-automatic_mounting-done-restart = 再試一次
 onboarding-automatic_mounting-mounting_reset-title = 配戴重置
-onboarding-automatic_mounting-mounting_reset-step-0 =
-    1. 雙腿彎曲以滑雪的姿勢蹲下，上身向前傾斜{ $feet ->
-        [tiptoe] ，以腳尖站立
-       *[flat] { "" }
+onboarding-automatic_mounting-mounting_reset-step-0 = 1. 雙腿彎曲以滑雪的姿勢蹲下，上身向前傾斜{ $feet ->
+    [tiptoe] ，以腳尖站立
+    *[flat] { "" }
     }，{ $arms ->
-        [forward] 手臂向前伸展。
-        [tpose_up] 手臂向兩側 90 度伸展。
-        [tpose_down] 保持手臂向下。
-       *[back] 手臂彎曲。
+    [forward] 手臂向前伸展。
+    [tpose_up] 手臂向兩側 90 度伸展。
+    [tpose_down] 保持手臂向下。
+    *[back] 手臂彎曲。
     }
 onboarding-automatic_mounting-mounting_reset-step-1 = 2. 按下「配戴重置」按鈕並等待 3 秒鐘，追蹤器的配戴方向將被重置。
 onboarding-automatic_mounting-mounting_reset-feet-step-0 = 1. 以腳尖站立，雙腳朝前。你也能坐在椅子上進行。
@@ -1170,13 +1411,13 @@ onboarding-automatic_mounting-preparation-title = 準備
 onboarding-automatic_mounting-preparation-v2-step-0 = 1. 請按下「完整重置」按鈕。
 onboarding-automatic_mounting-preparation-v2-step-1 = 2. 站直，雙臂放在身體兩側，確保向前直視。
 onboarding-automatic_mounting-preparation-v2-step-2 = 3. 保持姿勢直到 3 秒倒數結束。
+onboarding-automatic_mounting-preparation-v2-done = 看來您最近已經執行過一次完整重置了！
 onboarding-automatic_mounting-preparation-example-front = 身體打直，保持兩腿平行，雙臂向兩側伸展，並向前看。
 onboarding-automatic_mounting-preparation-example-side = 側面姿勢，保持直立不要頃斜。
 onboarding-automatic_mounting-preparation-example-wrong = 雙腿或雙臂請勿打開。
 onboarding-automatic_mounting-return-home = 完成
 
 ## Tracker manual proportions setup
-
 onboarding-manual_proportions-back-scaled = 返回使用縮放比例
 onboarding-manual_proportions-fine_tuning_button = 自動微調軀幹比例
 onboarding-manual_proportions-fine_tuning_button-disabled-tooltip = 請連接 VR 頭戴顯示器以使用此功能
@@ -1189,24 +1430,21 @@ onboarding-manual_proportions-all_proportions = 全部軀幹比例
 onboarding-manual_proportions-estimated_height = 預估的使用者身高
 
 ## Tracker automatic proportions setup
-
 onboarding-automatic_proportions-back = 返回重置教學
 onboarding-automatic_proportions-title = 測量你的身體比例
-onboarding-automatic_proportions-description = 為了讓 SlimeVR 追蹤器正常使用，我們需要知道你的骨頭長度。這個簡短的流程將會進行這方面的測量。
+onboarding-automatic_proportions-description = 為了讓您的追蹤器正常運作，我們需要知道您的骨骼長度。這個簡短的校準流程將會為您測量。
 onboarding-automatic_proportions-prev_step = 上一步
 onboarding-automatic_proportions-put_trackers_on-title = 請戴好追蹤器
 onboarding-automatic_proportions-put_trackers_on-description = 為了校準你的軀幹比例，我們將使用你剛才分配的追蹤器。戴上你所有的追蹤器，你可以在右邊的圖中看到追蹤器的對應部位。
 onboarding-automatic_proportions-put_trackers_on-next = 我所有的追蹤器都戴好了！
 onboarding-automatic_proportions-requirements-title = 使用需求
+
 # Each line of text is a different list item
-onboarding-automatic_proportions-requirements-descriptionv2 =
-    你需要足夠的追蹤器以進行足部追蹤（通常為 5 個）。
-    追蹤器的電源已經打開並已經穿著在身上。
-    你需要穿戴上追蹤器與頭戴顯示器。
-    追蹤器與頭戴顯示器都已經連接到 SlimeVR 伺服器，並且正常運作（亦即沒有卡頓或斷線等狀況）。
-    追蹤器與頭戴顯示器在 SlimeVR 伺服器中運作正常。
-    頭戴顯示器會回報定位資料給 SlimeVR 伺服器（通常為執行 SteamVR 並透過 SlimeVR 的 SteamVR 驅動程式來連接 SlimeVR）。
-    追蹤狀態正常且能反映你的移動姿態（例如，進行完全重置後，踢腿、彎曲、坐下時的肢體方向是正確的）。
+onboarding-automatic_proportions-requirements-descriptionv2 = 您至少有足夠的追蹤器來追蹤雙腳（通常需要 5 個追蹤器）。
+    您已開啟並穿戴好追蹤器與頭戴式裝置。
+    您的追蹤器與頭戴式裝置皆已連線至 { -app-name } 伺服器且運作正常（例如沒有卡頓、斷線等狀況）。
+    您的頭戴式裝置正將定位資料回報給 { -app-name } 伺服器（通常代表正在執行 SteamVR，並透過 SlimeVR 的 SteamVR 驅動程式連線至 { -app-name }）。
+    您的追蹤運作正常且能準確反映您的動作（例如您已執行過完整重置，且在踢腿、彎腰、坐下等動作時會朝正確方向移動）。
 onboarding-automatic_proportions-requirements-next = 我已閱讀使用需求
 onboarding-automatic_proportions-start_recording-title = 準備擺動作囉
 onboarding-automatic_proportions-start_recording-description = 我們現在要記錄一些特定的姿勢和動作，將會在下一個畫面中提示。當按鈕被按下時，準備好開始！
@@ -1214,15 +1452,16 @@ onboarding-automatic_proportions-start_recording-next = 開始錄製
 onboarding-automatic_proportions-recording-title = REC
 onboarding-automatic_proportions-recording-description-p0 = 正在錄製中……
 onboarding-automatic_proportions-recording-description-p1 = 請做出以下動作:
+
 # Each line of text is a different list item
-onboarding-automatic_proportions-recording-steps =
-    挺直身子站好，然後活動脖子，使頭部沿逆時針或順時針方向繞一圈；
+onboarding-automatic_proportions-recording-steps = 挺直身子站好，然後活動脖子，使頭部沿逆時針或順時針方向繞一圈；
     上半身前傾然後屈膝半蹲，保持住這個姿勢不動，然後轉頭看向左邊，再轉頭看向右邊；
     站直身體，沿逆時針方向扭腰，使你的上半身朝向左前方，然後彎下腰，使上半身傾向左前方的地面；
     站直身體，沿順時針方向扭腰，使你的上半身朝向右前方，然後彎下腰，使上半身傾向右前方的地面；
     扭扭腰轉圈圈，就如同你在轉呼啦圈一樣！
     如果進度條還沒走完，可以重複以上動作直到錄製結束。
 onboarding-automatic_proportions-recording-processing = 正在處理結果
+
 # $time (Number) - Seconds left for the automatic calibration recording to finish (max 20)
 onboarding-automatic_proportions-recording-timer = 倒數 { $time } 秒
 onboarding-automatic_proportions-verify_results-title = 檢查結果
@@ -1233,22 +1472,20 @@ onboarding-automatic_proportions-verify_results-redo = 重新錄製
 onboarding-automatic_proportions-verify_results-confirm = 看起來沒問題
 onboarding-automatic_proportions-done-title = 身體資料已測量並儲存。
 onboarding-automatic_proportions-done-description = 你的身體比例校正已完成！
-onboarding-automatic_proportions-error_modal-v2 =
-    <b>警告：</b>推算軀幹比例時發生錯誤！
+onboarding-automatic_proportions-error_modal-v2 = <b>警告：</b>推算軀幹比例時發生錯誤！
     這有可能是配戴校正的問題，請確保追蹤功能運作正常之後再試一次。
     <docs>請檢閱文件</docs>或加入我們的 <discord>Discord</discord> 以尋求幫助 ^_^
 onboarding-automatic_proportions-error_modal-confirm = 瞭解！
-onboarding-automatic_proportions-smol_warning =
-    你設定的身高 { $height } 小於可接受的最小身高 { $minHeight }。
+onboarding-automatic_proportions-smol_warning = 你設定的身高 { $height } 小於可接受的最小身高 { $minHeight }。
     <b>請重新進行測量，並確保數值是正確的。</b>
 onboarding-automatic_proportions-smol_warning-cancel = 返回
 
 ## User height calibration
-
 onboarding-user_height-title = 你的身高是多少？
 onboarding-user_height-need_head_tracker = 進行校正需要具備定位功能的頭戴顯示器與控制器。
 onboarding-user_height-calculate = 自動計算我的身高
 onboarding-user_height-error_bounds = 輸入數值太高或太低
+onboarding-user_height-error_format = 輸入格式錯誤
 onboarding-user_height-next_step = 繼續並儲存
 onboarding-user_height-manual-proportions = 手動調整軀幹比例
 onboarding-user_height-calibration-title = 校正進度
@@ -1266,20 +1503,28 @@ onboarding-user_height-calibration-ERROR_TOO_HIGH = 偵測到的使用者身高�
 onboarding-user_height-calibration-ERROR_TOO_SMALL = 偵測到的使用者身高太低，請確保在校正結尾時維持站直並向前看的姿勢。
 onboarding-user_height-calibration-error = 校正失敗
 onboarding-user_height-manual-tip = 調整身高時，請嘗試使用不同的姿勢來確保骨架與你的身體吻合。
-onboarding-user_height-reset-warning =
-    <b>警告：</b> 這會將軀幹比例重置為僅基於身高的比例。
+onboarding-user_height-reset-warning = <b>警告：</b> 這會將軀幹比例重置為僅基於身高的比例。
     你確定要執行此操作嗎？
 
 ## Home
-
 home-settings = 主畫面設定
 home-settings-close = 關閉
 home-connection_group-wifi = Wi-Fi 追蹤器
 home-connection_group-driver = VR 裝置
+home-connection_group-vmc = VMC 追蹤器
+home-connection_group-vrc = VRChat OSC 追蹤器
+home-new_trackers-count = { $count } 個新追蹤器
+home-new_trackers-pill = { $count } 個新裝置
+home-new_trackers-add = 新增
+home-new_trackers-add_all = 全部新增
+home-new_trackers-adding = 連線中…
+home-new_trackers-ignore = 略過直到 { -app-name } 重新啟動
+home-new_trackers-official_board = SlimeVR 追蹤器
 home-no_trackers-title = 追蹤器尚未連接
 home-no_trackers-description = 連接追蹤器或是打開既有的追蹤器來開始使用
 home-no_trackers-connect = 連接追蹤器
 home-no_trackers-guide = 閱讀設定指南
+
 # Accessible names and tooltips for the icon-only buttons in a connection group's toolbox
 tracker-connection-metrics = 即時遙測
 tracker-connection-dongle_settings = 接收器設定
@@ -1287,24 +1532,21 @@ tracker-connection-collapse = 收合群組
 tracker-connection-expand = 展開群組
 
 ## Trackers Still On notification
-
 trackers_still_on-modal-title = 有追蹤器的電源還開著
-trackers_still_on-modal-description =
-    至少有一個追蹤器的電源還開著。
+trackers_still_on-modal-description = 至少有一個追蹤器的電源還開著。
     確定要退出 { -app-name } 嗎？
 trackers_still_on-modal-confirm = 退出 { -app-name }
 trackers_still_on-modal-cancel = 先不要…
 
 ## Firmware tool globals
-
 firmware_tool-next_step = 下一步
 firmware_tool-previous_step = 上一步
 firmware_tool-ok = 看起來 OK
 firmware_tool-retry = 重試
+firmware_tool-select_all = 全選追蹤器
 firmware_tool-loading = 載入中…
 
 ## Firmware tool Steps
-
 firmware_tool = DIY 韌體工具
 firmware_tool-description = 本工具可以配置與燒錄 DIY 追蹤器
 firmware_tool-not_available = 唉呀，現在韌體工具無法使用。請稍後再來！
@@ -1318,12 +1560,14 @@ firmware_tool-select_source-version = 韌體版本
 firmware_tool-select_source-official = SlimeVR
 firmware_tool-select_source-dev = 開發版
 firmware_tool-select_source-latest = 最新版本
+firmware_tool-select_source-prerelease = 預先發行版
 firmware_tool-select_source-not_selected = 未選擇來源
 firmware_tool-select_source-no_boards = 此來源沒有可用的開發板
 firmware_tool-select_source-no_versions = 此來源沒有可用的版本
 firmware_tool-board_defaults = 設定電路板
 firmware_tool-board_defaults-description = 設定與硬體相關的腳位或配置
 firmware_tool-board_defaults-add = 新增
+
 # Accessible name for the trash icon that removes a component
 firmware_tool-board_defaults-remove = 移除
 firmware_tool-board_defaults-reset = 恢復預設值
@@ -1335,8 +1579,7 @@ firmware_tool-flash_method_step-description = 選擇要使用的燒錄方法
 firmware_tool-flash_method_step-ota-v2 =
     .label = Wi-Fi
     .description = 使用 OTA 線上更新。你的追蹤器會透過 Wi-Fi 來更新韌體，只支援已經設定好的追蹤器。
-firmware_tool-flash_method_step-ota-info =
-    即將使用你的 Wi-Fi 憑證來燒錄韌體，並確保一切正常。
+firmware_tool-flash_method_step-ota-info = 即將使用你的 Wi-Fi 憑證來燒錄韌體，並確保一切正常。
     <b>我們不會儲存你的 Wi-Fi 憑證！</b>
 firmware_tool-flash_method_step-serial-v2 =
     .label = USB
@@ -1347,8 +1590,7 @@ firmware_tool-flashbtn_step-board_SLIMEVR = 關閉追蹤器電源，移除外殼
 firmware_tool-flashbtn_step-board_SLIMEVR-r11-v2 = 將追蹤器上方第二個 FLASH 方形接點與微控制器的金屬遮罩短路，同時開啟追蹤器開關。追蹤器指示燈應該會短暫閃爍並熄滅。
 firmware_tool-flashbtn_step-board_SLIMEVR-r12-v2 = 將追蹤器上方的 FLASH 圓形接點與微控制器的金屬遮罩短路，同時開啟追蹤器開關。追蹤器指示燈應該會短暫閃爍並熄滅。
 firmware_tool-flashbtn_step-board_SLIMEVR-r14-v2 = 按住追蹤器上方的 FLASH 按鈕，同時開啟追蹤器開關。追蹤器指示燈應該會短暫閃爍並熄滅。
-firmware_tool-flashbtn_step-board_OTHER =
-    在燒錄前，你可能需要將追蹤器切換進 Bootloader（開機載入程式）。
+firmware_tool-flashbtn_step-board_OTHER = 在燒錄前，你可能需要將追蹤器切換進 Bootloader（開機載入程式）。
     多數狀況下，在燒錄開始前按下 BOOT 按鈕即可開始燒錄。
     如果燒錄進度開始時就已逾時，表示追蹤器未能進入 Bootloader 模式，
     請參考追蹤器主板燒錄韌體的說明文件，以得知進入 Bootloader 模式的方法。
@@ -1370,7 +1612,7 @@ firmware_tool-flashing_step-flash_more = 燒錄更多追蹤器
 firmware_tool-flashing_step-exit = 離開
 
 ## firmware tool build status
-
+firmware_tool-build-QUEUED = 等待建置中…
 firmware_tool-build-CREATING_BUILD_FOLDER = 正在建立建置資料夾
 firmware_tool-build-DOWNLOADING_SOURCE = 正在下載原始碼
 firmware_tool-build-EXTRACTING_SOURCE = 正在解壓縮原始碼
@@ -1380,23 +1622,24 @@ firmware_tool-build-DONE = 建置完成
 firmware_tool-build-ERROR = 無法建置韌體
 
 ## Firmware update status
-
 firmware_update-status-DOWNLOADING = 正在下載韌體
 firmware_update-status-NEED_MANUAL_REBOOT-v2 = 請關閉追蹤器的電源再打開
+firmware_update-status-AUTHENTICATING = 正在向 MCU 進行驗證
 firmware_update-status-UPLOADING = 正在上傳韌體
+firmware_update-status-SYNCING_WITH_MCU = 正在與 MCU 同步
 firmware_update-status-REBOOTING = 正在套用更新
 firmware_update-status-PROVISIONING = 正在設定 Wi-Fi 認證資訊
 firmware_update-status-DONE = 更新完成！
 firmware_update-status-ERROR_DEVICE_NOT_FOUND = 找不到裝置
 firmware_update-status-ERROR_TIMEOUT = 更新流程已逾時
 firmware_update-status-ERROR_DOWNLOAD_FAILED = 無法下載韌體
+firmware_update-status-ERROR_AUTHENTICATION_FAILED = 無法通過 MCU 驗證
 firmware_update-status-ERROR_UPLOAD_FAILED = 無法上傳韌體
 firmware_update-status-ERROR_PROVISIONING_FAILED = 無法設定 Wi-Fi 認證資訊
 firmware_update-status-ERROR_UNSUPPORTED_METHOD = 更新方法不支援
 firmware_update-status-ERROR_UNKNOWN = 發生不明錯誤
 
 ## Dedicated Firmware Update Page
-
 firmware_update-title = 韌體更新
 firmware_update-devices = 可用裝置
 firmware_update-devices-description = 請選擇要更新到最新版本 SlimeVR 韌體的追蹤器
@@ -1408,18 +1651,16 @@ firmware_update-update = 更新所選的追蹤器
 firmware_update-exit = 離開
 
 ## Tray Menu
-
 tray_menu-show = 顯示
 tray_menu-hide = 隱藏
 tray_menu-quit = 離開
 
 ## First exit modal
-
 tray_or_exit_modal-title = 關閉視窗的動作是什麼？
+
 # Multiline text
-tray_or_exit_modal-description =
-    你可以選擇在關閉視窗時，一併退出伺服器程式，或是將視窗最小化到系統列圖示中。
-    
+tray_or_exit_modal-description = 你可以選擇在關閉視窗時，一併退出伺服器程式，或是將視窗最小化到系統列圖示中。
+
     本設定之後也可以在使用者介面設定中更改。
 tray_or_exit_modal-radio-exit = 退出 { -app-name }
 tray_or_exit_modal-radio-tray = 最小化到系統列
@@ -1461,13 +1702,13 @@ vrc_config-avatar_measurement_type-HEIGHT = 身高
 vrc_config-avatar_measurement_type-ARM_SPAN = 臂展
 
 ## Error collection consent modal
-
 error_collection_modal-title = 我們可以蒐集錯誤資訊嗎？
+error_collection_modal-subtitle = 分享錯誤報告能協助我們更快發現並修復問題。
+error_collection_modal-change_later = 您稍後可以在設定頁面的「行為」區塊中變更此設定。
 error_collection_modal-confirm = 我同意
 error_collection_modal-cancel = 我不想要
 
 ## Crash screen
-
 crash_screen-title = 已發生問題
 crash_screen-description = 介面發生崩潰，重新載入通常可以修正問題。若您要回報此問題，請包含以下錯誤代碼。
 crash_screen-event_id = 錯誤代碼：{ $id }
@@ -1475,10 +1716,10 @@ crash_screen-copy = 複製錯誤代碼
 crash_screen-reload = 重新載入
 
 ## Tracking checklist section
-
 tracking_checklist = 追蹤清單
 tracking_checklist-settings = 追蹤清單設定
 tracking_checklist-settings-close = 關閉
+
 # Accessible name and tooltip for the icon-only button that collapses/expands the checklist panel
 tracking_checklist-collapse = 收合檢查清單
 tracking_checklist-expand = 展開檢查清單
@@ -1487,53 +1728,68 @@ tracking_checklist-status-partial = 你有 { $count } 項警告！
 tracking_checklist-status-complete = 已經準備好使用 { -app-name } 了！
 tracking_checklist-MOUNTING_METHOD = 選擇配戴校正的方法
 tracking_checklist-MOUNTING_METHOD-desc = 選擇追蹤器校正配戴在身上的位置的方法。
+tracking_checklist-MOUNTING_METHOD-settings_desc = 當您尚未選擇穿戴校準方式時顯示。
 tracking_checklist-MOUNTING_CALIBRATION = 進行配戴校正
+tracking_checklist-MOUNTING_CALIBRATION-settings_desc = 當您的追蹤器需要進行穿戴校準時顯示。
 tracking_checklist-FEET_MOUNTING_CALIBRATION = 進行腳部的配戴校正
+tracking_checklist-FEET_MOUNTING_CALIBRATION-settings_desc = 當您的腳部追蹤器需要進行穿戴校準時顯示。
 tracking_checklist-FULL_RESET = 進行完整重置
 tracking_checklist-FULL_RESET-desc = 有追蹤器需要進行重置
-tracking_checklist-STEAMVR_DISCONNECTED-driver_blocked-desc = 由於前次的 SteamVR 崩潰，SlimeVR 驅動程式已被 SteamVR 停用。
-tracking_checklist-STEAMVR_DISCONNECTED-driver_disabled-desc = SteamVR 設定中已停用 SlimeVR 驅動程式。
+tracking_checklist-FULL_RESET-settings_desc = 當部分追蹤器需要執行完整重置時顯示。
+tracking_checklist-STEAMVR_DISCONNECTED = 連線至 SteamVR
+tracking_checklist-STEAMVR_DISCONNECTED-desc = SteamVR 尚未執行，或您尚未將頭戴式裝置連線至 SteamVR。
+tracking_checklist-STEAMVR_DISCONNECTED-settings_desc = 當 SteamVR 未執行或 SlimeVR 驅動程式未載入時顯示。
+tracking_checklist-STEAMVR_DISCONNECTED-driver_blocked-desc = 由於先前的 SteamVR 當機，驅動程式已被 SteamVR 封鎖。
+tracking_checklist-STEAMVR_DISCONNECTED-driver_disabled-desc = SteamVR 設定中已停用該驅動程式。
 tracking_checklist-STEAMVR_DISCONNECTED-driver_not_installed-desc = 未安裝驅動程式。
 tracking_checklist-STEAMVR_DISCONNECTED-open = 啟動 SteamVR
 tracking_checklist-STEAMVR_DISCONNECTED-enable = 啟用驅動程式
 tracking_checklist-STEAMVR_HANDS_ENABLED = 手部追蹤器已開啟
 tracking_checklist-STEAMVR_HANDS_ENABLED-desc = 已開啟 SteamVR 的手部追蹤器，這會導致 VR 控制器按鍵的輸入無法在 SteamVR 與遊戲中使用。
+tracking_checklist-STEAMVR_HANDS_ENABLED-settings_desc = 當您的手部追蹤被導向至 SteamVR / Monado，並會取代實體控制器輸入時顯示。
 tracking_checklist-STEAMVR_HANDS_ENABLED-go = 關閉手部追蹤器
 tracking_checklist-STANDABLE_INSTALLED = 已安裝 Standable
 tracking_checklist-STANDABLE_INSTALLED-desc = Standable 與 { -app-name } 同時使用時會導致追蹤問題。為了確保沒有相關問題發生，請從 Steam 完整移除 Standable。必須先關閉 SteamVR 才能從 Steam 移除 Standable。
+tracking_checklist-STANDABLE_INSTALLED-settings_desc = 當偵測到已安裝 Standable 時顯示，因為它常會導致 { -app-name } 發生追蹤問題。
 tracking_checklist-TRACKERS_REST_CALIBRATION = 校正追蹤器
 tracking_checklist-TRACKERS_REST_CALIBRATION-desc = 追蹤器尚未進行校正。請將以黃色標記的追蹤器放置在平面上幾秒鐘。
+tracking_checklist-TRACKERS_REST_CALIBRATION-settings_desc = 當您的追蹤器仍須靜置於平穩表面進行校準時顯示。
 tracking_checklist-TRACKER_ERROR = 追蹤器出現錯誤
 tracking_checklist-TRACKER_ERROR-desc = 有追蹤器發生錯誤，請重啟黃色標記的追蹤器。
+tracking_checklist-TRACKER_ERROR-settings_desc = 當追蹤器回報錯誤且需要重新啟動時顯示。
 tracking_checklist-VRCHAT_SETTINGS = 調整 VRChat 設定
 tracking_checklist-VRCHAT_SETTINGS-desc = VRChat 的設定有問題，這會影響到在 VRChat 使用 { -app-name } 的體驗。
+tracking_checklist-VRCHAT_SETTINGS-settings_desc = 當您的 VRChat 設定可能會影響追蹤效果時顯示。
 tracking_checklist-VRCHAT_SETTINGS-open = 前往 VRChat 警告
 tracking_checklist-UNASSIGNED_HMD = VR 頭戴裝置尚未分配給頭部
 tracking_checklist-UNASSIGNED_HMD-desc = VR 頭戴顯示器應被分配為頭部追蹤器。
+tracking_checklist-UNASSIGNED_HMD-settings_desc = 當您的 VR 頭戴式裝置尚未指派至頭部時顯示。
 tracking_checklist-NETWORK_PROFILE_PUBLIC = 變更網路設定檔
 tracking_checklist-NETWORK_PROFILE_PUBLIC-desc =
     { $count ->
-        [one]
-            網路設定檔目前設定為「公開」({ $adapters })。
-            為了確保 { -app-name } 運作正常，不建議使用此設定。
-            <PublicFixLink>修正方法看這裡。</PublicFixLink>
-       *[many]
-            有多個網路卡的網路設定檔目前設定為「公開」：
-            { $adapters }
-            為了確保 { -app-name } 運作正常，不建議使用此設定。
-            <PublicFixLink>修正方法看這裡。</PublicFixLink>
-    
+    [one]
+    網路設定檔目前設定為「公開」({ $adapters })。
+    為了確保 { -app-name } 運作正常，不建議使用此設定。
+    <PublicFixLink>修正方法看這裡。</PublicFixLink>
+    *[many]
+    有多個網路卡的網路設定檔目前設定為「公開」：
+    { $adapters }
+    為了確保 { -app-name } 運作正常，不建議使用此設定。
+    <PublicFixLink>修正方法看這裡。</PublicFixLink>
+
     }
 tracking_checklist-NETWORK_PROFILE_PUBLIC-open = 開啟控制台
+tracking_checklist-NETWORK_PROFILE_PUBLIC-settings_desc = 當網路介面卡設為「公用」（可能會阻擋追蹤器連線）時顯示。
 tracking_checklist-STAY_ALIGNED_CONFIGURED = 調整持續校正設定
 tracking_checklist-STAY_ALIGNED_CONFIGURED-desc = 記錄持續校正所使用的姿勢以減緩飄移現象
+tracking_checklist-STAY_ALIGNED_CONFIGURED-settings_desc = 當尚未啟用持續校準時顯示。
+tracking_checklist-STAY_ALIGNED_CONFIGURED-open = 開啟持續校準設定
 tracking_checklist-VRCHAT_OSC_TRACKING_DISABLED = 啟用 VRChat OSC 追蹤資料
-tracking_checklist-VRCHAT_OSC_TRACKING_DISABLED-desc =
-    已經連接 VRChat，但 VRChat 沒有傳送頭部與手部的追蹤資料進 SlimeVR。請在 VRChat 開啟 OSC 追蹤資料設定。
-    <OscTrackingLink>開啟方法看這裡。</OscTrackingLink>
+tracking_checklist-VRCHAT_OSC_TRACKING_DISABLED-desc = 已連線至 VRChat，但未回傳您的頭部與手部追蹤資料。請在 VRChat 設定中開啟 OSC 追蹤資料開關。<OscTrackingLink>查看開啟方法。</OscTrackingLink>
+tracking_checklist-VRCHAT_OSC_TRACKING_DISABLED-settings_desc = 當已連線至 VRChat 但未回傳頭部與手部追蹤資料時顯示。
 tracking_checklist-VRCHAT_OSC_TRACKING_DISABLED-open = 開啟 VRChat OSC 設定
 tracking_checklist-ignore = 忽略
-preview-mocap_mode_soon = 動作捕捉模式（即將推出™）
+preview-recenter_mocap = 重設動捕中心
 preview-disable_render = 停用預覽
 preview-disabled_render = 預覽已停用
 preview-render_mode = 變更渲染模式
@@ -1547,3 +1803,485 @@ toolbar-mounting_calibration-fingers = 手指
 toolbar-drift_reset = 漂移重置
 toolbar-assigned_trackers = { $count } 個追蹤器已分配
 toolbar-unassigned_trackers = { $count } 個追蹤器尚未分配
+
+## Native app
+titlebar-restore = 還原視窗
+navbar-checklist = 檢查清單
+navbar-more = 更多
+navbar-vr_mode = VR 模式
+sidebar-skeleton = 3D 骨架
+sidebar-skeleton-unavailable = 無法使用骨架預覽
+bvh-save_path = BVH 檔案路徑
+home-connection_group-hid = HID 追蹤器
+home-connection_group-dongle = 接收器 #{ $id }
+home-no_assigned_trackers-title = 沒有已指派的追蹤器
+home-no_assigned_trackers-description = 指派追蹤器後，它們就會顯示在此列表中。
+tracker-table-column-signal = 延遲 / 訊號強度
+tracker-connection-rssi_series = { $tracker } · 訊號強度
+tracker-connection-loss_series = { $tracker } · { tracker-infos-packet_loss }
+tracker-connection-metrics_empty = 尚無近期無線遙測資料
+tracker-stay_aligned-locked = 持續校準已鎖定
+tracking_checklist-FIRMWARE_UPDATE = 更新追蹤器韌體
+
+## Native settings
+settings-section-select = 選擇設定區塊
+settings-host-feature_unavailable = 此主機不支援 { $feature }。
+settings-host-service_unavailable = 此主機未提供設定服務。
+settings-profiles-active = 目前設定檔
+settings-profiles-active_badge = 使用中
+settings-profiles-no_active = 未選擇設定檔
+settings-interface-behavior-start_on_boot = 登入時啟動
+settings-interface-behavior-performance = 效能
+settings-interface-behavior-fast_mode = 高更新率模式
+settings-interface-behavior-fast_mode-description = 更頻繁地更新即時介面。
+settings-home-trackers = 顯示追蹤器
+settings-home-trackers-assigned = 已指派的追蹤器
+settings-home-trackers-all = 全部追蹤器
+settings-keybinds-delay_ms = 延遲（毫秒）
+settings-keybinds-edit = 編輯
+settings-keybinds-empty = 目前沒有已註冊的快捷鍵動作。
+settings-keybinds-record = 錄製快捷鍵
+settings-keybinds-unbound = 未綁定
+settings-tracking-filtering-description = 在減少抖動與降低追蹤延遲之間取得平衡。
+settings-tracking-position_constraints = 位置與約束
+settings-trackers-calibration_group = 磁力計與校準
+settings-trackers-calibration_mode = 校準模式
+settings-trackers-drift_compensation = 漂移補償
+settings-value-seconds = { $label }（秒）
+settings-resets-delays = 重設延遲
+settings-resets-delays-description = 每次重設前留出擺好姿勢的時間。
+settings-resets-tap = 輕敲重設
+settings-resets-tap-description = 在支援的追蹤器上啟用重設手勢。
+settings-routing-cell-fixed = 固定
+settings-routing-cell-na = 不適用
+settings-routing-output-driver_short = 驅動
+settings-routing-output-vrc_short = VRC
+settings-osc-vrchat-send_head = 傳送頭部資料
+settings-osc-vrchat-send_toes = 傳送腳趾資料
+settings-osc-vrchat-use_oscquery = 使用 OSCQuery 探索
+settings-osc-vmc-avatar-pick = 選擇虛擬形象（.vrm 或 .glb）…
+settings-osc-vmc-avatar-clear = 清除虛擬形象
+settings-osc-vmc-avatar-none = 未載入 VRM 虛擬形象
+vrc_config-badge-matches = 符合建議
+vrc_config-badge-muted = 已忽略
+vrc_config-badge-review = 待檢查
+vrc_config-empty = 沒有需要檢查的設定。
+settings-serial-auto = 自動
+settings-serial-baud = { $baud } 波特
+settings-serial-connect_tracker = 透過 USB 連接追蹤器並選擇其序列埠。
+settings-serial-connection_failed = 序列埠連線失敗
+settings-serial-device_disconnected = 所選追蹤器已中斷連線。
+settings-serial-device_info = 裝置資訊
+settings-serial-factory_reset-confirm = 要將「{ $tracker }」恢復原廠設定嗎？
+settings-serial-factory_reset-loss = 追蹤器的 Wi-Fi 憑證與校準資料將會清除。
+settings-serial-unavailable = 此主機不提供序列埠主控台。
+settings-serial-waiting_output = 正在等待序列埠輸出。
+settings-logs-level-all = 所有等級
+settings-logs-level-trace = 追蹤 (Trace)
+settings-logs-matches_empty = 所選等級沒有符合的日誌項目。
+settings-logs-unavailable = 此主機不支援即時日誌串流。
+settings-config-title = 設定
+settings-config-description = 檢視目前設定，或開啟包含設定檔的資料夾。
+settings-config-inspect = 檢視原始 JSON
+settings-config-refresh = 重新整理原始 JSON
+settings-config-hide = 隱藏 JSON
+
+## Desktop tray, close guard, and Wave 8 UI
+tray-show = 顯示 { -app-name }
+tray-quit = 結束 { -app-name }
+tray-tooltip = { -app-name } 伺服器
+exit_warning-title = 仍有追蹤器處於連線狀態
+exit_warning-description = 目前有 { $count } 個追蹤器處於連線狀態。關閉 { -app-name } 將停止追蹤。
+exit_warning-confirm = 仍要結束
+exit_warning-minimize = 最小化至系統匣
+exit_warning-cancel = 取消
+settings-stay_aligned-unavailable = 不可用
+settings-stay_aligned-use_pose = 使用此姿勢
+settings-stay_aligned-reset_pose = 重設姿勢
+settings-stay_aligned-hide_poses = 隱藏靜止姿勢選項
+settings-stay_aligned-loading = 正在載入 Stay Aligned 設定…
+settings-stay_aligned-settings_unavailable = Stay Aligned 設定不可用。
+settings-stay_aligned-save_error = 無法儲存 Stay Aligned 設定。
+settings-stay_aligned-debug-report = 診斷報告
+settings-stay_aligned-debug-copied = 已複製
+settings-stay_aligned-debug-copy_requested = 已請求複製
+settings-stay_aligned-debug-copy_failed = 無法複製，請選取報告手動複製。
+settings-stay_aligned-debug-no_corrections = 尚未回報任何追蹤器校正資料。
+settings-stay_aligned-recorder-get_into_position = 請擺好姿勢
+settings-stay_aligned-recorder-cancelled = 已取消姿勢錄製。
+settings-stay_aligned-recorder-unavailable = 姿勢錄製不可用。
+settings-stay_aligned-recorder-already_running = 已有姿勢錄製正在進行中。
+settings-stay_aligned-recorder-start_error = 無法開始姿勢錄製。
+settings-stay_aligned-recorder-cancel_error = 無法取消姿勢錄製。
+tracking_checklist-checking = 正在檢查追蹤設定…
+tracking_checklist-status-checking = 檢查中
+tracking_checklist-status-clear = 無需操作
+tracking_checklist-status-required = 必要
+tracking_checklist-status-blocked = 受前置步驟阻擋
+tracking_checklist-status-warning = 建議
+tracking_checklist-muted_session = 本次工作階段已忽略
+tracking_checklist-muted_permanent = 已永久忽略
+tracking_checklist-mute_session = 本次工作階段忽略
+tracking_checklist-mute_permanent = 永久忽略
+tracking_checklist-muted_steps = 已忽略步驟（{ $count }）
+tracking_checklist-muted_empty = 沒有已忽略的步驟。
+tracking_checklist-permanent_unavailable = 永久忽略不可用。本次工作階段的忽略設定將在工作階段結束後失效。
+tracking_checklist-error-open_network = 無法開啟網路設定。
+tracking_checklist-error-run_action = 無法執行此操作。
+tracking_checklist-error-save_mute = 無法儲存此檢查清單的忽略設定。
+vr_mode-unavailable_count = 不可用：{ $count }
+vr_mode-status_summary = 追蹤器狀態摘要
+onboarding-assign_trackers-update_error = 無法更新追蹤器指派。
+onboarding-assign_trackers-stale = 追蹤器或使用中的設定檔已變更，請重新選擇追蹤器。
+onboarding-assign_trackers-replace_title = 要替換指派給「{ $part }」的追蹤器嗎？
+onboarding-assign_trackers-replace_desc = { $tracker } 將會取消指派。
+onboarding-assign_trackers-replace_confirm = 替換追蹤器
+onboarding-assign_trackers-changed = 已指派的追蹤器已變更，請重新選擇身體部位。
+onboarding-assign_trackers-reset_desc = 所有已指派的追蹤器都將變為未指派狀態。
+onboarding-save_error = 無法儲存設定，請再試一次。
+onboarding-confirm_error = 無法開啟設定確認畫面。
+onboarding-wifi-unavailable = 此工作階段不支援透過 USB 設定 Wi-Fi。
+onboarding-wifi-generic_error = 無法透過 USB 設定追蹤器。
+onboarding-wifi-password_min = 請輸入至少 8 個位元組，或將密碼留空以連線至開放式網路。
+calibration-unit-metric = 公制（公分）
+calibration-unit-imperial = 英制（英尺、英寸）
+calibration-height-measure_vr = 在 VR 中測量
+calibration-height-measure_instructions = 將一隻控制器朝下並用頂端輕觸地面，接著站直、目視前方並保持靜止。
+calibration-height-measured = 已測量並套用身高。
+calibration-height-no_progress = 已請求身高校準，目前尚未回報即時進度。
+calibration-height-manual = 手動輸入身高
+calibration-height-feet = 英尺
+calibration-height-inches = 英寸
+calibration-height-cm = 公分
+calibration-height-apply = 套用身高
+calibration-height-unavailable = 此工作階段無法套用輸入的身高。
+calibration-height-replace_title = 要替換自訂身體比例嗎？
+calibration-height-replace_desc = 依身高縮放將會以根據身高計算的比例替換您的自訂骨骼長度。
+calibration-height-replace_confirm = 替換身體比例
+calibration-height-apply_error = 無法套用您的身高。
+calibration-height-start_error = 無法開始身高校準。
+calibration-height-cancel_error = 無法取消身高校準。
+calibration-proportions-grouped = 分組與比例
+calibration-proportions-precise = 精確長度
+calibration-proportions-apply = 套用
+calibration-proportions-adjust_ratios = 調整比例：{ $group }
+calibration-proportions-ratios_desc = 調整某一項比例會在不改變該組總長度的情況下，重新分配組內其他骨骼的長度。
+calibration-proportions-reset_title = 要重設身體比例嗎？
+calibration-proportions-reset_desc = 您的自訂骨骼長度將被替換為依目前設定身高計算的預設值。
+calibration-proportions-reset_button = 重設為預設值…
+calibration-proportions-import = 匯入 JSON…
+calibration-proportions-export = 匯出 JSON…
+calibration-proportions-empty = 使用中的設定檔尚未回報任何身體測量資料。
+calibration-proportions-grouped_hint = 調整整組的總長度，或調整組內各部位的比例分配。
+calibration-proportions-precise_hint = 以公分為單位輸入各項測量數值。
+calibration-proportions-editing_unavailable = 此工作階段不支援編輯身體比例。
+calibration-proportions-save_error = 無法儲存此測量數值。
+calibration-proportions-reset_error = 無法重設身體比例。
+calibration-proportions-import_error = 無法匯入 body-proportions.json。
+calibration-proportions-export_error = 無法匯出 body-proportions.json。
+calibration-autobone-unavailable_desc = 第一階段伺服器重寫相容層可回報 AutoBone 可用性，但不會執行 AutoBone。姿勢錄製與完整多輪次最佳化預計於第二階段推出。
+calibration-autobone-alternative = 請使用身高縮放骨架，或手動調整各項測量數值。
+calibration-autobone-scaled = 依身高縮放比例
+calibration-autobone-readiness-title = 追蹤器就緒狀態
+calibration-autobone-readiness-ready = 所有必要追蹤器皆已穩定傳輸資料，可以開始錄製。
+calibration-autobone-readiness-not_ready = AutoBone 需要使用中的 VR 頭戴式顯示器或頭部追蹤器（Driver / OSC）、軀幹追蹤器，以及雙側大腿與小腿追蹤器。不支援 VMC 骨架。
+calibration-autobone-readiness-head_pos = 頭部位置
+calibration-autobone-readiness-head_rot = 頭部旋轉
+calibration-autobone-readiness-torso = 軀幹追蹤器
+calibration-autobone-readiness-legs = 大腿與小腿
+calibration-autobone-readiness-paused = 請先恢復追蹤，再開始 AutoBone。
+calibration-autobone-readiness-busy = 請先等待身高測量或穿戴校準完成。
+calibration-autobone-preserve_height-label = 維持目前站立身高
+calibration-autobone-preserve_height-desc = 預設固定您已設定的身高。關閉此選項後，當錄製的動作對身高有足夠強的約束時，AutoBone 將會一併估算身高。
+calibration-autobone-guide-title = 錄製步驟（20 秒）
+calibration-autobone-guide-step_1 = 1. 前 2 秒請直視前方並保持靜止站立。
+calibration-autobone-guide-step_2 = 2. 平穩地進行深蹲、彎腰、左右重心轉移與前後傾身，過程中請至少保持一隻腳踩穩地面。
+calibration-autobone-guide-step_3 = 3. 最後 1.5 秒回到起始中性站姿並保持靜止（準備就緒時也可點擊「提前結束」）。
+calibration-autobone-start = 開始錄製
+calibration-autobone-recording-title = 正在錄製動作
+calibration-autobone-recording-phase-startNeutral = 請保持中性站姿…
+calibration-autobone-recording-phase-moving = 請平穩地深蹲、左右擺動與彎腰
+calibration-autobone-recording-phase-endNeutral = 請回到中性站姿並保持靜止…
+calibration-autobone-recording-timer = { $elapsed } / { $total } 秒
+calibration-autobone-recording-frames = 已同步 { $frames } 幀
+calibration-autobone-recording-coverage = 頭部高度變化 { $hmdCm } cm · 屈膝幅度 { $kneeDeg }°
+calibration-autobone-recording-finish_early = 提前結束
+calibration-autobone-processing-title = 正在最佳化身體比例
+calibration-autobone-processing-step = 第 { $step } / { $total } 次迭代 · 腳踝 RMS { $rmsCm } cm
+calibration-autobone-review-title = 檢視 AutoBone 估算結果
+calibration-autobone-review-subtitle = 請確認估算的骨骼長度與動作一致性，再套用到您的設定檔。
+calibration-autobone-metric-fk_slide-label = 純 FK 腳部滑移（本次錄製）
+calibration-autobone-metric-fk_slide-value = { $beforeCm } cm → { $afterCm } cm
+calibration-autobone-metric-ankle_shift-label = 估算腳踝偏移（固定腳踝高度模型）
+calibration-autobone-metric-ankle_shift-value = { $beforeCm } cm → { $afterCm } cm（p90 { $p90Cm } cm）
+calibration-autobone-metric-samples-label = 錄製涵蓋範圍
+calibration-autobone-metric-samples-value = 可用 { $usable } / { $total } 幀 · { $bands } 個脊椎區段
+calibration-autobone-height-updated = 估算站立身高：{ $heightCm } cm（將於套用時一併儲存）。
+calibration-autobone-height-fallback = 由於本次錄製對視線高度的約束不足，站立身高維持不變。
+calibration-autobone-support-dataDriven = 資料驅動
+calibration-autobone-support-bandCoupled = 區段耦合
+calibration-autobone-support-priorGuided = 先驗引導
+calibration-autobone-support-clamped = 邊界限制
+calibration-autobone-estimate-delta = { $prevCm } cm → { $nextCm } cm（{ $deltaCm } cm）
+calibration-autobone-apply = 套用比例
+calibration-autobone-redo = 重新錄製
+calibration-autobone-discard = 捨棄
+calibration-autobone-applied = 已將 AutoBone 比例套用至您的設定檔。
+calibration-autobone-retry = 重試
+calibration-autobone-dismiss = 關閉
+calibration-autobone-action_error = 無法完成該 AutoBone 操作。
+calibration-autobone-failure-title = AutoBone 無法完成
+calibration-autobone-failure-WorkerUnavailable = AutoBone 背景工作程序無法使用。
+calibration-autobone-failure-MissingTrackers = 錄製期間必要的頭部、軀幹或腿部追蹤器中斷傳輸。
+calibration-autobone-failure-InterruptedByReset = 錄製因骨架重設而中斷。
+calibration-autobone-failure-InterruptedByPause = 錄製因追蹤暫停而中斷。
+calibration-autobone-failure-InterruptedByConfigChange = 由於設定檔設定或追蹤器指派變更，AutoBone 已中斷。
+calibration-autobone-failure-SourceChanged = 錄製期間有一個或多個追蹤器來源變更或重新連線。
+calibration-autobone-failure-HmdTrackingUnstable = 頭戴式顯示器追蹤出現異常跳動，請確認追蹤穩定後再試一次。
+calibration-autobone-failure-InsufficientData = 擷取到的同步幀數不足。
+calibration-autobone-failure-InsufficientMovement = 未偵測到足夠的深蹲、屈膝或軀幹動作幅度。
+calibration-autobone-failure-ContactInconsistent = 起始與結束的中性站姿一致性或支撐腳穩定性驗證失敗。
+calibration-autobone-failure-HighResidual = 最佳化後的殘留腳部滑移仍然過高。
+calibration-autobone-failure-FkRegression = 本次最佳化導致此錄製的純 FK 腳部滑移惡化，已拒絕套用。
+calibration-autobone-failure-InfeasibleBounds = 錄製的幾何結果與骨骼物理限制衝突。
+calibration-autobone-failure-NumericalFailure = 最佳化過程中出現不穩定的數值。
+calibration-autobone-failure-Cancelled = AutoBone 校準已取消。
+calibration-autobone-failure-WorkerFailed = AutoBone 背景工作程序發生未預期的失敗。
+calibration-mounting-blocker-full_reset = 在開始穿戴方向校準前，請先站直、目視前方並執行一次完整重設。
+calibration-mounting-blocker-no_trackers = 在進行穿戴方向校準前，請先連接並指派至少一個作用中的追蹤器。
+calibration-mounting-blocker-positional_head = 跨步穿戴校準需要支援位置追蹤的頭戴式裝置或頭部追蹤器。
+calibration-mounting-auto_hint = 開始倒數計時並保持姿勢，直到倒數結束。
+calibration-mounting-step_hint = 開始前請面朝前方站立不動。接著筆直向前邁出一步並停下保持靜止，系統將會計算您的追蹤器穿戴方向。
+calibration-mounting-step_start = 開始跨步穿戴校準
+calibration-mounting-step_canceled = 已取消跨步穿戴校準。
+calibration-mounting-step_no_progress = 已請求跨步穿戴校準，目前尚未回報即時進度。
+calibration-mounting-manual-no_orientation = 未回報方向
+calibration-mounting-manual-hint = 聚焦方向後可使用方向鍵選擇，或直接輸入自訂角度。
+calibration-mounting-manual-gamepad_hint = 使用方向鍵或十字鍵選擇方向，確認即可套用。
+calibration-mounting-manual-custom_yaw = 自訂偏航角（度）
+calibration-mounting-manual-apply = 套用方向
+calibration-mounting-manual-unavailable = 此工作階段不支援變更穿戴方向。
+calibration-mounting-manual-save_error = 無法儲存穿戴方向。
+calibration-mounting-select_error = 無法選擇穿戴校準方式。
+tracker-detail-unavailable = 追蹤器已不可用
+tracker-detail-hardware_radio = 硬體與無線資訊
+tracker-detail-voltage = 電池電壓
+tracker-detail-charging = 充電中
+tracker-detail-rssi = 訊號強度 (RSSI)
+tracker-detail-mcu = 微控制器 (MCU)
+tracker-detail-enable_mag_first = 請先在「追蹤器」設定中啟用磁力計。
+tracker-detail-save_offset = 儲存偏移
+tracker-detail-forget_unavailable = 不支援移除 Wi-Fi 裝置。
+tracker-detail-extra_unavailable = 其他追蹤器控制項不可用。
+tracker-detail-info_error = 無法載入追蹤器資訊。
+tracker-detail-telemetry_error = 無法載入追蹤器遙測資料。
+dongle-detail-unavailable = 接收器已不可用
+dongle-detail-save_name = 儲存名稱
+dongle-detail-rename_unavailable = 不支援重新命名此接收器。
+dongle-detail-info_error = 無法載入接收器資訊。
+dongle-detail-paired_unavailable = 已配對追蹤器詳細資訊不可用。
+dongle-detail-telemetry_error = 無法載入接收器遙測資料。
+dongle-detail-tracker_details = 追蹤器詳細資訊
+firmware-update-title = 韌體更新
+firmware-update-description = 透過 Wi-Fi 或 USB 更新相容的追蹤器。在更新完成前，請保持裝置供電並維持連線。
+firmware-update-unavailable = 此主機不支援韌體更新。
+firmware-update-available = 可用更新
+firmware-update-checking = 正在檢查已連線追蹤器的相容版本…
+firmware-update-none = 已連線的追蹤器沒有可用的相容更新。
+firmware-update-local_file = 選擇本機韌體 (.bin)…
+firmware-update-local_selected = 已選擇映像檔：{ $name }
+firmware-update-unknown_version = 未知版本
+firmware-update-version_change = { $current } → { $available }
+firmware-update-queue_selected = 加入更新佇列
+firmware-update-queue_title = 更新佇列
+firmware-update-retry = 重試
+firmware-transport-ota = ESP OTA（TCP 連接埠 { $port }）
+firmware-transport-serial = 序列埠（{ $port }）
+firmware-stage-queued = 排隊中
+firmware-stage-downloading = 正在下載韌體
+firmware-stage-connecting = 正在連線
+firmware-stage-authenticating = 正在驗證
+firmware-stage-waiting-for-bootloader = 正在等待啟動載入程式
+firmware-stage-uploading = 正在上傳
+firmware-stage-verifying = 正在驗證韌體
+firmware-stage-rebooting = 正在重新啟動追蹤器
+firmware-stage-provisioning = 正在設定 Wi-Fi
+firmware-stage-complete = 已完成
+firmware-stage-failed = 失敗
+firmware-tool-intro = 為您的追蹤器開發板和 IMU 建置或選擇韌體，然後透過支援的連線方式燒錄。
+firmware-tool-unavailable = 此主機不支援韌體建置與燒錄。
+firmware-tool-step-configure = 設定
+firmware-tool-step-build = 建置
+firmware-tool-step-target = 選擇裝置
+firmware-tool-step-flash = 燒錄
+firmware-tool-current = （目前）
+firmware-tool-board_imu = 開發板與 IMU
+firmware-tool-loading_sources = 正在載入韌體來源…
+firmware-tool-reload_sources = 重新載入韌體來源
+firmware-tool-no_sources = 沒有可用的韌體來源。
+firmware-tool-choose_source = 選擇韌體來源
+firmware-tool-choose_board = 選擇開發板
+firmware-tool-choose_imu = 選擇 IMU
+firmware-tool-build_button = 建置韌體
+firmware-tool-select_local_bin = 選擇本機 .bin 映像檔…
+firmware-tool-back_configure = 返回設定
+firmware-tool-retry_build = 重試建置
+firmware-tool-choose_device = 選擇裝置
+firmware-tool-built_image = 已建置映像檔：{ $label }
+firmware-tool-no_targets = 找不到相容的目標裝置。請透過 USB 連接開發板，或開啟支援 OTA 的追蹤器。
+firmware-tool-boot_button_hint = 燒錄前請使用開發板上的 Boot 按鈕進入啟動載入模式。
+firmware-tool-unknown_board_hint = 無法透過此連接埠偵測開發板型號。請確認已連接的開發板與映像檔相符。
+firmware-tool-wifi_after_flash = 燒錄後設定 Wi-Fi
+firmware-tool-wifi_usb_hint = 憑證僅透過 USB 傳送至追蹤器，不會傳送給建置服務。
+firmware-tool-keep_powered = 燒錄期間請保持裝置供電並維持連線。
+firmware-tool-change_config = 變更設定
+firmware-tool-flash_wifi = 透過 Wi-Fi 燒錄
+firmware-tool-flash_usb = 透過 USB 燒錄
+firmware-tool-retry_flash = 重試燒錄
+firmware-tool-build_another = 建置其他映像檔
+
+# Diagnostic charts
+
+charts-history_window = 歷史時間視窗
+charts-now = 現在
+charts-no_samples = 此時間視窗內無取樣資料
+charts-latest_samples = 最新取樣
+charts-seconds_ago = { $seconds } 秒前
+charts-telemetry_unavailable = 即時遙測不可用
+charts-telemetry_waiting = 正在等待追蹤器遙測資料
+charts-receiver_unavailable = 接收器遙測不可用
+charts-receiver_waiting = 正在等待接收器遙測資料
+charts-rotation_euler = { $label }（歐拉角）
+charts-gyro_mag = 陀螺儀 / 磁力計
+charts-radio_rssi_loss = 無線 RSSI / 掉包率
+charts-min_max = 最小/最大
+charts-series_loss = 遺失率
+charts-column_gap = 封包間隔
+charts-packet_gaps = 封包間隔與遺失
+charts-no_receiver_history = 無接收器歷史紀錄
+charts-no_gaps = 此時間視窗內未觀測到封包間隔
+charts-gaps_summary = 此視窗內共 { $count } 次間隔 · 短條：延遲 · 長條：遺失
+charts-packets_dropped = 遺失 { $count } 個
+charts-no_confirmed_loss = 無確認封包遺失
+charts-gap_timeline_label = 封包間隔時間軸。使用方向鍵檢視事件。
+charts-observed_outage = 觀測到中斷
+tracker-detail-assign_error = 無法變更追蹤器指派。
+tracker-detail-mag_error = 無法變更磁力計使用設定。
+tracker-detail-offset_error = 無法儲存骨骼偏移。
+tracker-detail-forget_error = 無法移除該 Wi-Fi 追蹤器。
+tracker-detail-mag_unsupported = 此追蹤器沒有磁力計。
+dongle-detail-rename_error = 無法重新命名接收器。
+calibration-mounting-calibrate_error = 無法校準穿戴方向。
+calibration-mounting-full_reset_error = 無法執行完整重設。
+calibration-mounting-countdown = 穿戴校準倒數計時
+calibration-mounting-stand_upright_hint = 按下前請保持直立並面向正前方。
+calibration-proportions-autobone = 自動微調 (AutoBone)
+settings-reset_default = 重設為預設值
+preview-enable_render = 啟用 3D 預覽
+preview-hidden_click_to_enable = 點擊以重新啟用 3D 預覽
+tracker-rotation-raw = 原始旋轉
+tracker-settings-model_preview-hide = 隱藏
+tracker-settings-model_preview-show = 顯示 3D 預覽
+widget-skeleton_visualizer-pause = 暫停
+widget-skeleton_visualizer-resume = 繼續
+onboarding-assign_trackers-undo = 復原
+onboarding-assign_trackers-reset_confirm_count = 將會取消指派全部 { $count } 個已指派的追蹤器。您可在重設後立即點擊「復原」來恢復。
+onboarding-assign_trackers-reset_undone = 已恢復先前的追蹤器指派。
+
+# Official Config Import & Serial Console Controls
+official-import-title = 從 SlimeVR 匯入
+official-import-description = 從經典版 SlimeVR（vrconfig.yml）或 SlimeVR v22 匯入身體比例、追蹤器指派、穿戴方向、Stay Aligned 姿勢以及 OSC/VMC 輸出設定。
+official-import-rescan = 重新掃描
+official-import-choose_file = 選擇檔案…
+official-import-mode-new_profile = 匯入至新設定檔
+official-import-mode-new_profile_desc = 建立並切換至獨立的匯入設定檔，而非覆蓋您目前使用中的設定檔。
+official-import-profile_name = 新設定檔名稱
+official-import-profile_name_placeholder = 已匯入
+official-import-detected_heading = 偵測到的 SlimeVR 設定
+official-import-detected_scanning = 正在掃描標準 SlimeVR 設定資料夾…
+official-import-detected_empty = 在標準位置未偵測到 SlimeVR 設定資料夾。請選擇 vrconfig.yml 或 v22 JSON 檔案，或在下方輸入資料夾路徑。
+official-import-badge-classic = 經典版 vrconfig.yml (v{ $version })
+official-import-badge-v22 = SlimeVR v22
+official-import-action = 匯入
+official-import-path_placeholder = 輸入 vrconfig.yml 或 SlimeVR v22 設定資料夾路徑…
+official-import-import_path = 匯入路徑
+official-import-summary-height = 身高 { $heightCm } cm（{ $bones } 個自訂骨骼）
+official-import-summary-bones_only = { $bones } 個自訂骨骼
+official-import-summary-trackers = 已指派 { $assigned }/{ $total } 個追蹤器
+official-import-result-title = 已匯入至設定檔「{ $settingsProfile }」與使用者「{ $userProfile }」
+official-import-serial-autoscroll = 自動捲動
+official-import-serial-copy = 複製
+official-import-serial-copied = 已複製
+official-import-serial-set_wifi = 設定 Wi-Fi…
+official-import-serial-wifi_title = 設定追蹤器 Wi-Fi
+official-import-serial-wifi_desc = 透過 USB 序列埠將 Wi-Fi 網路憑證傳送至已連接的 ESP 追蹤器。
+official-import-serial-wifi_ssid = 網路名稱 (SSID)
+official-import-serial-wifi_password = 密碼
+
+# First-close tray choice & desktop preferences
+tray_first_close-title = 關閉 { -app-name }？
+tray_first_close-description = 選擇關閉 { -app-name } 視窗時的行為。您之後可在「設定 → 行為 → 關閉行為」中變更。
+tray_first_close-minimize = 最小化至系統匣
+tray_first_close-quit = 結束 { -app-name }
+settings-interface-behavior-close_behavior = 關閉行為
+settings-interface-behavior-close_behavior-description = 選擇按下主視窗關閉按鈕時的動作。
+settings-interface-behavior-close_behavior-ask = 每次詢問
+settings-interface-behavior-close_behavior-minimize = 最小化至系統匣
+settings-interface-behavior-close_behavior-quit = 直接結束
+settings-sidebar-about = 關於
+settings-about-description = 專案資訊、建置資訊、免責聲明與開源授權。
+settings-about-project = 專案
+settings-about-build_time = 建置時間
+settings-about-git_sha = 建置提交 (SHA)
+settings-about-disclaimer-title = 免責聲明
+settings-about-disclaimer-body = { -app-name } 是基於 SlimeVR Server 重寫、修改並更名的第三方版本。本專案與 SlimeVR 無隸屬關係，也未獲其認可或支援。SlimeVR 不對本版本出現的問題負責。如遇問題，請向本專案回報。相關名稱及商標歸各自擁有者所有。
+settings-interface-behavior-gamepad_navigation = 遊戲手把導覽
+settings-interface-behavior-gamepad_navigation-description = 允許已連線的遊戲手把導覽 { -app-name } 介面。
+settings-sidebar-maintenance = 維護
+settings-maintenance-description = 檢視與管理 SteamVR OpenVR 驅動程式、SteamVR Bindings Provider 以及外部系統維護工具。
+settings-maintenance-driver-title = SteamVR OpenVR 驅動程式
+settings-maintenance-driver-description = 無需系統管理員權限，即可管理內建的 { -bundled-driver-name } 驅動程式，並在 { -bundled-driver-name } 與 SlimeVR 驅動程式之間切換。
+settings-maintenance-steamvr-runtime = SteamVR 執行階段
+settings-maintenance-driver-rust = 內建驅動程式（{ -bundled-driver-name }）
+settings-maintenance-driver-official = SlimeVR 驅動程式
+settings-maintenance-driver-conflict = 同時啟用了 { -bundled-driver-name } 與 SlimeVR 驅動程式。請切換為其中之一，以免產生重複的虛擬追蹤器。
+settings-maintenance-driver-actions = 驅動程式操作
+settings-maintenance-driver-actions-description = 若 SteamVR 目前正在執行，變更將於重新啟動 SteamVR 後生效。
+settings-maintenance-driver-register = 註冊並啟用
+settings-maintenance-driver-unregister = 取消註冊
+settings-maintenance-driver-switch_rust = 使用 { -bundled-driver-name }
+settings-maintenance-driver-switch_official = 切換至 SlimeVR 驅動程式
+settings-maintenance-state-running = 執行中
+settings-maintenance-state-not_running = 未執行
+settings-maintenance-state-enabled = 已啟用
+settings-maintenance-state-disabled = 已停用
+settings-maintenance-state-blocked = 已封鎖
+settings-maintenance-state-not_installed = 未安裝
+settings-maintenance-bindings-title = SteamVR 輸入綁定提供程式
+settings-maintenance-bindings-description = 控制用於公開 SteamVR Input 動作的伴隨 { -bindings-provider-name } 處理程序。
+settings-maintenance-bindings-status = 處理程序狀態
+settings-maintenance-bindings-autostart = 隨 SteamVR 自動啟動
+settings-maintenance-bindings-autostart-description = 當 SteamVR 執行時自動啟動 { -bindings-provider-name }。
+settings-maintenance-bindings-actions = 生命週期控制
+settings-maintenance-bindings-actions-description = 啟動、停止、重新啟動或停用綁定提供程式的伴隨處理程序。
+settings-maintenance-bindings-start = 啟動
+settings-maintenance-bindings-stop = 停止
+settings-maintenance-bindings-restart = 重新啟動
+settings-maintenance-bindings-disable = 停用
+settings-maintenance-bindings-state-running = 執行中
+settings-maintenance-bindings-state-waiting_for_steamvr = 等待 SteamVR
+settings-maintenance-bindings-state-stopped = 已停止
+settings-maintenance-bindings-state-disabled = 已停用
+settings-maintenance-bindings-state-binary_missing = 找不到執行檔
+settings-maintenance-bindings-state-failed = 失敗
+settings-maintenance-tools-title = 系統維護工具
+settings-maintenance-tools-description = Windows 防火牆例外與 ESP USB 轉序列埠驅動程式需要系統管理員權限，並會在獨立的可見主控台視窗中執行，以避免靜默提權與防毒軟體誤報。
+settings-maintenance-tools-external = 外部工具
+settings-maintenance-tools-external-description = 啟動隨附的互動式工具主控台，或開啟應用程式資料夾。
+settings-maintenance-tools-open_script = 開啟工具主控台
+settings-maintenance-tools-open_app_dir = 開啟應用程式資料夾
+settings-shortcuts-registration_failed = 系統無法註冊一或多個全域快捷鍵。
+settings-interface-behavior-start_with_steamvr = 隨 SteamVR 啟動
+settings-interface-behavior-start_with_steamvr-description = 將 { -app-name } 註冊為 SteamVR 啟動疊加層應用程式，以便在 SteamVR 啟動時自動啟動。
+settings-interface-behavior-close_with_steamvr = 隨 SteamVR 關閉
+settings-interface-behavior-close_with_steamvr-description = 在工作階段期間 SteamVR 關閉後，自動結束 { -app-name }。

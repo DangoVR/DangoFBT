@@ -4,50 +4,66 @@
 # And also comment the string if it's something not easy to translate, so you help
 # translators on what it means
 
-
 ## Websocket (server) status
-
 websocket-connecting = Připojování k serveru
 websocket-connection_lost = Ztraceno spojení se serverem. Pokouším se znovu připojit...
 websocket-connection_lost-desc = Vypadá to že { -app-name } server spadl. Zkontrolujte záznamy protokolů a restartuje aplikaci
 websocket-timedout = Nepodařilo se připojit k serveru
 websocket-timedout-desc = Vypadá to že buď vypršel časový limit { -app-name } serveru, a nebo došlo k zhroucení. Zkontrolujte záznamy protokolů a restartuje aplikaci
+websocket-report-question = Pomozte nám tento problém opravit odesláním hlášení o chybě.
+websocket-report-send = Odeslat hlášení
+websocket-report-sent = Hlášení odesláno. Děkujeme!
 websocket-error-close = Ukončit { -app-name }
+websocket-error-logs = Otevřít složku s logy
 
 ## Update notification
-
 version_update-title = K dispozici je nová verze: { $version }
 version_update-description = Kliknutím na "{ version_update-update }", stáhnete instalační program { -app-name }.
 version_update-update = Aktualizace
 version_update-close = Zavřít
 
 ## Tips
-
 tips-find_tracker = Nejste si jisti, který tracker je který? Zatřeste tracker a zvýrazní se odpovídající položka.
 tips-do_not_move_heels = Během nahrávání se ujistěte, že se vaše paty nepohybují!
 tips-file_select = Nahrajte soubory přetažením zde, nebo tlačítkem <u>procházet</u>
 tips-failed_webgl = Načtení WebGL selhalo.
 
 ## Units
-
 unit-meter = Metr
+unit-foot = Stopa
 unit-inch = Palec
+unit-cm = cm
 
 ## Dropdown
-
+dropdown_select-all = Vybrat vše
+dropdown_unselect-all = Zrušit výběr
 
 ## Text input
-
+# Accessible name for the eye button that reveals/hides a typed password
+input-password-show = Zobrazit heslo
+input-password-hide = Skrýt heslo
 
 ## File input
-
+# Accessible name and tooltip for the icon-only button that clears a picked path
+file_input-clear = Odebrat soubor
+file_input-clear_folder = Odebrat složku
 
 ## Window controls
-
+# Accessible names for the icon-only buttons in the title bar
+titlebar-docs = Otevřít dokumentaci
+titlebar-search = Hledat
+titlebar-settings = Otevřít nastavení
+titlebar-update = Stáhnout aktualizaci
+titlebar-minimize = Minimalizovat
+titlebar-maximize = Maximalizovat
 titlebar-close = Zavřít
+titlebar-profiles = Profily
+titlebar-profiles-tooltip = Přepnout profily nastavení a uživatele
+titlebar-profiles-settings = Nastavení
+titlebar-profiles-user = Uživatel
+titlebar-profiles-manage = Spravovat profily
 
 ## Body parts
-
 body_part-NONE = Nepřiřazeno
 body_part-HEAD = Hlava
 body_part-NECK = Krk
@@ -59,6 +75,9 @@ body_part-RIGHT_UPPER_LEG = Pravé stehno
 body_part-RIGHT_LOWER_LEG = Pravý kotník
 body_part-RIGHT_FOOT = Pravá noha
 body_part-UPPER_CHEST = Horní část hrudníku
+body_part-LOWER_CHEST = Dolní hrudník
+body_part-UPPER_WAIST = Horní pas
+body_part-LOWER_WAIST = Dolní pas
 body_part-HIP = Kyčel
 body_part-LEFT_SHOULDER = Levé rameno
 body_part-LEFT_UPPER_ARM = Levé nadloktí
@@ -67,44 +86,144 @@ body_part-LEFT_HAND = Levá ruka
 body_part-LEFT_UPPER_LEG = Levé stehno
 body_part-LEFT_LOWER_LEG = Levý kotník
 body_part-LEFT_FOOT = Levá noha
+body_part-LEFT_THUMB_METACARPAL = Levý palec – záprstní kost
+body_part-LEFT_THUMB_PROXIMAL = Levý palec – proximální článek
 body_part-LEFT_THUMB_DISTAL = Vzdálená falanga levého palce
+body_part-LEFT_INDEX_PROXIMAL = Levý ukazováček – proximální článek
+body_part-LEFT_INDEX_INTERMEDIATE = Levý ukazováček – střední článek
 body_part-LEFT_INDEX_DISTAL = Vzálená kůstka levého ukazováku
+body_part-LEFT_MIDDLE_PROXIMAL = Levý prostředníček – proximální článek
+body_part-LEFT_MIDDLE_INTERMEDIATE = Levý prostředníček – střední článek
 body_part-LEFT_MIDDLE_DISTAL = Vzálená kůstka levého prostředníku
+body_part-LEFT_RING_PROXIMAL = Levý prsteníček – proximální článek
+body_part-LEFT_RING_INTERMEDIATE = Levý prsteníček – střední článek
 body_part-LEFT_RING_DISTAL = Vzálená kůstka levého prsteníku
+body_part-LEFT_LITTLE_PROXIMAL = Levý malíček – proximální článek
+body_part-LEFT_LITTLE_INTERMEDIATE = Levý malíček – střední článek
+body_part-LEFT_LITTLE_DISTAL = Levý malíček – distální článek
+body_part-RIGHT_THUMB_METACARPAL = Pravý palec – záprstní kost
+body_part-RIGHT_THUMB_PROXIMAL = Pravý palec – proximální článek
 body_part-RIGHT_THUMB_DISTAL = Vzálená falanga pravého pacle
+body_part-RIGHT_INDEX_PROXIMAL = Pravý ukazováček – proximální článek
+body_part-RIGHT_INDEX_INTERMEDIATE = Pravý ukazováček – střední článek
+body_part-RIGHT_INDEX_DISTAL = Pravý ukazováček – distální článek
+body_part-RIGHT_MIDDLE_PROXIMAL = Pravý prostředníček – proximální článek
+body_part-RIGHT_MIDDLE_INTERMEDIATE = Pravý prostředníček – střední článek
+body_part-RIGHT_MIDDLE_DISTAL = Pravý prostředníček – distální článek
+body_part-RIGHT_RING_PROXIMAL = Pravý prsteníček – proximální článek
+body_part-RIGHT_RING_INTERMEDIATE = Pravý prsteníček – střední článek
+body_part-RIGHT_RING_DISTAL = Pravý prsteníček – distální článek
+body_part-RIGHT_LITTLE_PROXIMAL = Pravý malíček – proximální článek
+body_part-RIGHT_LITTLE_INTERMEDIATE = Pravý malíček – střední článek
+body_part-RIGHT_LITTLE_DISTAL = Pravý malíček – distální článek
+body_part-LEFT_BIG_TOE = Levý palec u nohy
+body_part-LEFT_INDEX_TOE = Levý druhý prst u nohy
+body_part-LEFT_MIDDLE_TOE = Levý prostřední prst u nohy
+body_part-LEFT_RING_TOE = Levý čtvrtý prst u nohy
+body_part-LEFT_LITTLE_TOE = Levý malíček u nohy
+body_part-RIGHT_TOES = Pravé prsty u nohy
+body_part-RIGHT_BIG_TOE = Pravý palec u nohy
+body_part-RIGHT_INDEX_TOE = Pravý druhý prst u nohy
+body_part-RIGHT_MIDDLE_TOE = Pravý prostřední prst u nohy
+body_part-RIGHT_RING_TOE = Pravý čtvrtý prst u nohy
+body_part-RIGHT_LITTLE_TOE = Pravý malíček u nohy
 
 ## Proportions
-
 skeleton_bone-NONE = Žádný
 skeleton_bone-NECK = Délka krku
+skeleton_bone-NECK-desc = Jedná se o vzdálenost od středu hlavy ke kořeni krku.
+    Pro nastavení kývejte hlavou nahoru a dolů nebo ji naklánějte doleva a doprava
+    a hodnotu upravujte, dokud nebude pohyb ostatních trackerů zanedbatelný.
+skeleton_bone-torso_group = Délka trupu
+skeleton_bone-torso_group-desc = Jedná se o vzdálenost od kořene krku k bokům.
+    Pro nastavení hodnotu upravujte ve vzpřímeném stoji, dokud se vaše virtuální boky
+    nesrovnají s těmi skutečnými.
 skeleton_bone-UPPER_CHEST = Horní délka hrudníku
+skeleton_bone-UPPER_CHEST-desc = Jedná se o vzdálenost od kořene krku ke středu hrudníku.
+    Pro nastavení nejprve správně nastavte parametr „{ skeleton_bone-torso_group }“ a poté hodnotu upravujte v různých polohách
+    (vsedě, v předklonu, vleže apod.), dokud se virtuální páteř neshoduje s vaší skutečnou.
+skeleton_bone-LOWER_CHEST = Délka dolního hrudníku
+skeleton_bone-LOWER_CHEST-desc = Jedná se o vzdálenost od středu hrudníku ke středu páteře.
+    Pro nastavení nejprve správně nastavte parametr „{ skeleton_bone-torso_group }“ a poté hodnotu upravujte v různých polohách
+    (vsedě, v předklonu, vleže apod.), dokud se virtuální páteř neshoduje s vaší skutečnou.
+skeleton_bone-UPPER_WAIST = Délka horního pasu
+skeleton_bone-UPPER_WAIST-desc = Jedná se o vzdálenost od středu páteře k místu kousek nad pupkem.
+    Pro nastavení nejprve správně nastavte parametr „{ skeleton_bone-torso_group }“ a poté hodnotu upravujte v různých polohách
+    (vsedě, v předklonu, vleže apod.), dokud se virtuální páteř neshoduje s vaší skutečnou.
+skeleton_bone-LOWER_WAIST = Délka dolního pasu
+skeleton_bone-LOWER_WAIST-desc = Jedná se o vzdálenost od místa kousek nad pupkem po místo kousek pod ním.
+    Pro nastavení nejprve správně nastavte parametr „{ skeleton_bone-torso_group }“ a poté hodnotu upravujte v různých polohách
+    (vsedě, v předklonu, vleže apod.), dokud se virtuální páteř neshoduje s vaší skutečnou.
 skeleton_bone-HIP = Délka kyčlí
+skeleton_bone-HIP-desc = Jedná se o vzdálenost od místa kousek pod pupkem k bokům.
+    Pro nastavení nejprve správně nastavte parametr „{ skeleton_bone-torso_group }“ a poté hodnotu upravujte v různých polohách
+    (vsedě, v předklonu, vleže apod.), dokud se virtuální páteř neshoduje s vaší skutečnou.
 skeleton_bone-HIPS_WIDTH = Šířka kyčlí
+skeleton_bone-HIPS_WIDTH-desc = Jedná se o vzdálenost mezi začátky vašich nohou.
+    Pro nastavení proveďte úplný reset s narovnanýma nohama a hodnotu upravujte,
+    dokud se virtuální nohy vodorovně nesrovnají s vašimi skutečnými.
+skeleton_bone-leg_group = Délka nohy
+skeleton_bone-leg_group-desc = Jedná se o vzdálenost od boků k chodidlům.
+    Pro nastavení nejprve správně nastavte parametr „{ skeleton_bone-torso_group }“ a poté hodnotu upravujte,
+    dokud nebudou virtuální chodidla ve stejné úrovni jako vaše skutečná.
 skeleton_bone-UPPER_LEG = Délka horní části nohy
+skeleton_bone-UPPER_LEG-desc = Jedná se o vzdálenost od boků ke kolenům.
+    Pro nastavení nejprve správně nastavte parametr „{ skeleton_bone-leg_group }“ a poté hodnotu upravujte,
+    dokud nebudou virtuální kolena ve stejné úrovni jako vaše skutečná.
 skeleton_bone-LOWER_LEG = Délka dolní části nohy
+skeleton_bone-LOWER_LEG-desc = Jedná se o vzdálenost od kolen ke kotníkům.
+    Pro nastavení nejprve správně nastavte parametr „{ skeleton_bone-leg_group }“ a poté hodnotu upravujte,
+    dokud nebudou virtuální kolena ve stejné úrovni jako vaše skutečná.
 skeleton_bone-FOOT_LENGTH = Délka chodidla
-skeleton_bone-FOOT_LENGTH-desc =
-    Toto je vzdálenost mezi vaši kotníky a prsty na nohou.
+skeleton_bone-FOOT_LENGTH-desc = Toto je vzdálenost mezi vaši kotníky a prsty na nohou.
     Pro upravení, Choďte po špičkách dokud vaše virtuální nohy nezůstanou na místě.
 skeleton_bone-FOOT_SHIFT = Odsazení chodidla
+skeleton_bone-FOOT_SHIFT-desc = Tato hodnota představuje vodorovnou vzdálenost od kolene ke kotníku.
+    Posouvá kotevní bod chodidel pro přizpůsobení různým kostrám avatarů.
+    Pro nastavení po kalibraci ve hře sklopte špičku chodidla dolů. Pokud při tom noha klesne,
+    hodnotu zvyšte; pokud se zvedne, hodnotu snižte. Po změně proveďte kalibraci znovu.
 skeleton_bone-SHOULDERS_DISTANCE = Vzdálenost ramen
+skeleton_bone-SHOULDERS_DISTANCE-desc = Jedná se o svislou vzdálenost od kořene krku k ramenům.
+    Pro nastavení nastavte parametr „{ skeleton_bone-UPPER_ARM }“ na 0 a hodnotu upravujte, dokud se virtuální loketní trackery
+    svisle nesrovnají s vašimi skutečnými rameny.
 skeleton_bone-SHOULDERS_WIDTH = Šířka ramen
+skeleton_bone-SHOULDERS_WIDTH-desc = Jedná se o vodorovnou vzdálenost mezi vašimi rameny.
+    Pro nastavení nastavte parametr „{ skeleton_bone-UPPER_ARM }“ na 0 a hodnotu upravujte, dokud se virtuální loketní trackery
+    vodorovně nesrovnají s vašimi skutečnými rameny.
+skeleton_bone-arm_group = Délka paže
+skeleton_bone-arm_group-desc = Jedná se o vzdálenost od ramen k zápěstím.
+    Pro nastavení nejprve správně nastavte parametr „{ skeleton_bone-SHOULDERS_DISTANCE }“, nastavte „{ skeleton_bone-HAND }“
+    na 0 a poté hodnotu upravujte, dokud se trackery rukou nesrovnají s vašimi zápěstími.
 skeleton_bone-UPPER_ARM = Délka nadloktí
+skeleton_bone-UPPER_ARM-desc = Jedná se o vzdálenost od ramen k loktům.
+    Pro nastavení nejprve správně nastavte parametr „{ skeleton_bone-arm_group }“ a poté hodnotu upravujte,
+    dokud se loketní trackery nesrovnají s vašimi skutečnými lokty.
 skeleton_bone-LOWER_ARM = Délka podloktí
+skeleton_bone-LOWER_ARM-desc = Jedná se o vzdálenost od loktů k zápěstím.
+    Pro nastavení nejprve správně nastavte parametr „{ skeleton_bone-arm_group }“ a poté hodnotu upravujte,
+    dokud se loketní trackery nesrovnají s vašimi skutečnými lokty.
+skeleton_bone-HAND = Délka ruky
+skeleton_bone-HAND-desc = Jedná se o vzdálenost od zápěstí ke kloubům prstů.
+    Pro nastavení nejprve správně nastavte parametr „{ skeleton_bone-arm_group }“ a poté hodnotu upravujte,
+    dokud se trackery rukou svisle nesrovnají s vašimi klouby prstů.
 
 ## Tracker reset buttons
-
 reset-reset_all = Obnovit nastavení proporcí
 reset-reset_all_warning-reset = Obnovit proporce
 reset-reset_all_warning-cancel = Zrušit
 reset-full = Plný Reset
 reset-mounting = Znovu nastavit nasazení
 reset-mounting-feet = Obnovit pozice nasazení nohou
+reset-mounting-toes = Kalibrace prstů u nohou
 reset-mounting-fingers = Obnovit pozice nasazení prstů
 reset-yaw = Rychlý reset
+reset-error-mounting-need_full_reset = Před kalibrací nasazení je nutný úplný reset
+reset-error-yaw-need_full_reset = Před resetem směru (yaw) je nutný úplný reset
+reset-error-need_positional_head = Kalibrace krokem vyžaduje VR headset nebo poziční tracker
+reset-error-no_trackers = Není k dispozici žádný tracker
+reset-error-no_feet_tracker = Není přiřazen ani dostupný žádný tracker chodidel
 
 ## Navigation bar
-
 navbar-home = Domů
 navbar-body_proportions = Tělesné proporce
 navbar-trackers_assign = Přiřazení trackerů
@@ -114,19 +233,16 @@ navbar-settings = Nastavení
 navbar-connect_trackers = Připojte Trackery
 
 ## Biovision hierarchy recording
-
 bvh-start_recording = Nahrát BVH
 bvh-stop_recording = Uložit BVH záznam
 bvh-recording = Nahrávání...
 bvh-save_title = Uložit BVH záznam
 
 ## Tracking pause
-
 tracking-unpaused = Pozastavit sledování
 tracking-paused = Pokračovat v sledování
 
 ## Widget: Developer settings
-
 widget-developer_mode = Vývojářský režim
 widget-developer_mode-high_contrast = Vysoký kontrast
 widget-developer_mode-precise_rotation = Přesná rotace
@@ -134,7 +250,6 @@ widget-developer_mode-fast_data_feed = Rychlý přenos dat
 widget-developer_mode-raw_slime_rotation = Nezpracovaná rotace
 
 ## Widget: IMU Visualizer
-
 widget-imu_visualizer = Rotace
 widget-imu_visualizer-preview = Náhled
 widget-imu_visualizer-hide = Skrýt
@@ -145,27 +260,29 @@ widget-imu_visualizer-position = Pozice
 widget-imu_visualizer-stay_aligned = Zůstaň Srovnaný (Stay Aligned)
 
 ## Tracker status
-
 tracker-status-none = Žádný stav
 tracker-status-busy = Zaneprázdněný
 tracker-status-error = Chyba
 tracker-status-disconnected = Odpojeno
 tracker-status-occluded = Zakrytý
+tracker-status-ok = OK
 tracker-status-timed_out = Spojení přerušeno
+tracker-status-sleeping = V režimu spánku
 
 ## Tracker status columns
-
 tracker-table-column-name = Název
 tracker-table-column-type = Typ
 tracker-table-column-battery = Baterie
+tracker-table-column-ping = Ping
+tracker-table-column-tps = TPS
 tracker-table-column-temperature = Teplota °C
 tracker-table-column-linear-acceleration = Akcel. X/Y/Z
 tracker-table-column-rotation = Rotace X/Y/Z
 tracker-table-column-position = Pozice X/Y/Z
 tracker-table-column-stay_aligned = Zůstaň Srovnaný (Stay Aligned)
+tracker-table-column-url = URL
 
 ## Tracker rotation
-
 tracker-rotation-front = Přední
 tracker-rotation-front_left = Vpředu vlevo
 tracker-rotation-front_right = Vpředu vpravo
@@ -175,30 +292,30 @@ tracker-rotation-back = Zadní
 tracker-rotation-back_left = Vzadu vlevo
 tracker-rotation-back_right = Vzadu vpravo
 tracker-rotation-custom = Vlastní nastavení
+tracker-rotation-mounting_reset = (používá se orientace z kalibrace nasazení)
 
 ## Tracker information
-
 tracker-infos-manufacturer = Výrobce
 tracker-infos-display_name = Zobrazený název
 tracker-infos-custom_name = Vlastní název
 tracker-infos-url = URL Trackeru
 tracker-infos-hardware_identifier = ID hardwaru
+tracker-infos-mac_address = MAC adresa
 tracker-infos-imu = Senzor IMU
 tracker-infos-board_type = Základní deska
 tracker-infos-network_version = Verze protokolu
 tracker-infos-magnetometer = Magnetometr
 tracker-infos-magnetometer-status-v1 =
     { $status ->
-        [DISABLED] Zakázáno
-        [ENABLED] Povoleno
-       *[NOT_SUPPORTED] Není podporováno
+    [DISABLED] Zakázáno
+    [ENABLED] Povoleno
+    *[NOT_SUPPORTED] Není podporováno
     }
 tracker-infos-packet_loss = Ztráta Paketů
 tracker-infos-packets_lost = Pakety Ztraceny
 tracker-infos-packets_received = Pakety Přijaty
 
 ## Tracker settings
-
 tracker-settings-back = Zpět na seznam trackerů
 tracker-settings-title = Nastavení trackeru
 tracker-settings-assignment_section = Přiřazení
@@ -208,17 +325,43 @@ tracker-settings-mounting_section = Poloha nasazení
 tracker-settings-mounting_section-description = Na jakou stranu je tracker nasazený?
 tracker-settings-mounting_section-edit = Upravit nasazení
 tracker-settings-use_mag = Povolit magnetometr na tomto trackeru
+
+# Multiline!
+tracker-settings-use_mag-description = Má tento tracker používat svůj magnetometr ke snížení driftu, pokud je používání magnetometru povoleno? <b>Při přepínání této možnosti tracker nevypínejte!</b>
+
+    Nejprve musíte povolit používání magnetometru, <magSetting>kliknutím sem přejdete do nastavení</magSetting>.
 tracker-settings-use_mag-label = Povolit magnetometr
+
+# The .<name> means it's an attribute and it's related to the top key.
+# In this case that is the settings for the assignment section.
+tracker-settings-bone_offset_section = Posun kosti
+tracker-settings-bone_offset_section-description = Posun kosti od tohoto trackeru v metrech.
+tracker-settings-bone_offset_section-x = X
+tracker-settings-bone_offset_section-y = Y
+tracker-settings-bone_offset_section-z = Z
 tracker-settings-name_section = Název trackeru
 tracker-settings-name_section-description = Třeba nějakou roztomilou přezdívku :)
 tracker-settings-name_section-placeholder = Erimelova levá tlapka
 tracker-settings-name_section-label = Název trackeru
+tracker-settings-name_section-save_error = Název trackeru se nepodařilo uložit.
 tracker-settings-forget = Zapomenout tracker
+tracker-settings-forget-description = Odpojí tracker a odebere ho z aplikace { -app-name } včetně uložených nastavení (část těla, nasazení, název). Pokud je stále zapnutý, zobrazí se na domovské stránce mezi novými trackery, takže ho můžete znovu přidat.
 tracker-settings-forget-label = Zapomenout tracker
+tracker-settings-forget-modal-title = Zapomenout tento tracker?
+tracker-settings-forget-modal-cancel = Zrušit
+tracker-settings-forget-modal-confirm = Zapomenout tracker
+tracker-settings-imu_graphs-title = Živá data trackeru
+tracker-settings-imu_graphs-raw_accel = Nezpracované zrychlení
+tracker-settings-imu_graphs-linear_accel = Lineární zrychlení
+tracker-settings-imu_graphs-raw_rotation = Nezpracovaná rotace
+tracker-settings-imu_graphs-rotation = Rotace
+tracker-settings-imu_graphs-live-pause = Pozastavit živý přenos
+tracker-settings-imu_graphs-live-resume = Obnovit živý přenos
 tracker-settings-update-unavailable-v2 = Žádné vydání nebyla nalezena
 tracker-settings-update-incompatible = Nelze aktualizovat. Nekompatibilní deska nebo verze firmwaru
 tracker-settings-update-low-battery = Nelze provést aktualizaci. Baterie má méně než 50%
 tracker-settings-update-up_to_date = Aktuální
+tracker-settings-update-blocked = Aktualizace není k dispozici; není dostupná žádná jiná verze.
 tracker-settings-update = Aktualizovat nyní
 tracker-settings-update-title = Verze Firmwareu
 tracker-settings-current-version = Současný
@@ -226,27 +369,51 @@ tracker-settings-latest-version = Nejnovější
 tracker-settings-build-date = Datum sestavení
 
 ## Dongle settings
-
+dongle-infos-model = Model
 dongle-infos-hardware_revision = Revize hardwaru
+dongle-status-connected = Připojeno
 dongle-status-disconnected = Odpojeno
 dongle-settings-back = Zpět na seznam trackerů
+dongle-settings-title = Nastavení přijímače
+dongle-settings-name_section = Název přijímače
 dongle-settings-name_section-description = Třeba nějakou roztomilou přezdívku :)
+dongle-settings-name_section-placeholder = Futurův USB bazmek
 dongle-settings-update = Aktualizovat nyní
 dongle-settings-update-title = Verze Firmwareu
+dongle-settings-paired_trackers = Spárované trackery
+dongle-settings-paired_trackers-empty = K tomuto přijímači zatím nejsou spárovány žádné trackery.
+dongle-settings-pair = Spárovat tracker
+dongle-settings-forget_tracker = Zapomenout
+dongle-settings-forget_tracker_aria = Zapomenout { $name }
+dongle-settings-telemetry-title = Živá telemetrie
+dongle-settings-telemetry-select_trackers = Vybrat trackery
+dongle-settings-telemetry-select_trackers-summary =
+    { $total ->
+    [one] { $count } z { $total } trackeru
+    [few] { $count } z { $total } trackerů
+    [many] { $count } z { $total } trackerů
+    *[other] { $count } z { $total } trackerů
+    }
+dongle-settings-telemetry-show_min_max = Min/Max
+dongle-settings-telemetry-chart_rssi = Síla signálu (RSSI) · dBm
+dongle-settings-telemetry-chart_loss = Ztráta paketů · %
+dongle-settings-telemetry-chart_gaps = Výpadky paketů · prodlevy paketů vzhledem k TPS
+dongle-settings-telemetry-footnote = Výpadky paketů označují úseky, kde byly aktualizace paketů zpožděny vzhledem ke frekvenci TPS trackeru. Tmavší a širší značky značí delší trvání výpadku.
+
+# Accessible name and tooltip for the icon-only button that pauses/resumes the live telemetry feed
+dongle-settings-telemetry-live-pause = Pozastavit živý přenos
+dongle-settings-telemetry-live-resume = Obnovit živý přenos
 
 ## Tracker part card info
-
 tracker-part_card-unassigned = Nepřiřazeno
 
 ## Body assignment menu
-
 body_assignment_menu = Kde chcete, aby tento tracker byl?
 body_assignment_menu-description = Vyberte, kam chcete tento tracker umístit. Nebo můžete spravovat všechny trackery najednou, místo jednoho po druhém.
 body_assignment_menu-manage_trackers = Spravovat všechny trackery
 body_assignment_menu-unassign_tracker = Zrušit přiřazení trackeru
 
 ## Tracker assignment menu
-
 # A -translation_key (with a dash in the front) means that it's a label.
 # It can only be used in the translation file, it's nice for reusing names and that kind of stuff.
 #
@@ -254,25 +421,67 @@ body_assignment_menu-unassign_tracker = Zrušit přiřazení trackeru
 # maybe your language does.
 # This line cares about multilines.
 # <b>text</b> means that the text should be bold.
-tracker_selection_menu-neck_warning =
-    <b>Varování:</b> Krční tracker může být smrtelný, pokud je popruh
+tracker_selection_menu-neck_warning = <b>Varování:</b> Krční tracker může být smrtelný, pokud je popruh
     utažen příliš těsně. Popruh by mohl přerušit krevní oběh do hlavy!
 tracker_selection_menu-neck_warning-done = Chápu riziko
 tracker_selection_menu-neck_warning-cancel = Zrušit
 
 ## Mounting menu
-
 mounting_selection_menu = Kde chcete, aby byl tento tracker umístěn?
 mounting_selection_menu-close = Zavřít
 
 ## Sidebar settings
-
+settings-advanced_section = Pokročilá nastavení
+settings-sidebar-profiles = Profily
+settings-profiles-settings = Profily nastavení
+settings-profiles-settings-description = Vaše konfigurace: trackery, výstupy, resety, klávesové zkratky a všechna ostatní nastavení. Přepnutí se projeví okamžitě.
+settings-profiles-user = Uživatelské profily
+settings-profiles-user-description = Osoba nosící trackery: výška a tělesné proporce.
+settings-profiles-new_settings = Nový profil
+settings-profiles-new_user = Nový profil
+settings-profiles-default_name = Profil { $n }
+settings-profiles-start_from = Vycházet z
+settings-profiles-start_from-defaults = Výchozí hodnoty
+settings-profiles-start_from-copy = Kopie profilu { $name }
+settings-profiles-name = Název profilu
+settings-profiles-create = Vytvořit
+settings-profiles-save = Uložit
+settings-profiles-cancel = Zrušit
+settings-profiles-rename = Přejmenovat
+settings-profiles-duplicate = Duplikovat
+settings-profiles-delete = Smazat
+settings-profiles-delete-active = Chcete-li tento profil smazat, vyberte nejprve jiný
+settings-profiles-delete_action = Smazat
+settings-profiles-delete_confirm = Smazat profil „{ $name }“? Tuto akci nelze vrátit zpět.
+settings-profiles-copy_name = { $name } kopie
+settings-profiles-error-invalid_kind = Chybí typ profilu.
+settings-profiles-error-invalid_name = Název může obsahovat pouze písmena, číslice, mezery, - a _, maximálně 64 znaků.
+settings-profiles-error-already_exists = Profil s tímto názvem již existuje.
+settings-profiles-error-not_found = Tento profil již neexistuje.
+settings-profiles-error-is_active = Vybraný profil nelze smazat. Nejprve vyberte jiný.
+settings-profiles-error-failed = Serveru se nepodařilo uložit soubory profilu.
+settings-sidebar-search = Hledat v nastaveních a stránkách
+settings-sidebar-search-empty = Hledání neodpovídají žádné výsledky
+settings-sidebar-search-hint = Začněte psát pro vyhledávání ve všech nastaveních a stránkách
+settings-sidebar-search-navigate = Navigovat
+settings-sidebar-search-open = Otevřít
+settings-sidebar-search-close = Zavřít
+settings-search-section-page = Stránka
+settings-search-manual_proportions = Ruční proporce
 settings-sidebar-general = Obecné
+settings-sidebar-outputs = Výstupy
+settings-sidebar-routing = Směrování kostí
+settings-sidebar-driver = SteamVR / Monado
+settings-sidebar-resets = Resety
 settings-sidebar-stay_aligned = Zůstaň Srovnaný (Stay Aligned)
+settings-sidebar-tracking = Sledování
 settings-sidebar-trackers = Trackery
 settings-sidebar-interface = Rozhraní
+settings-sidebar-vrchat_osc = VRChat OSC
+settings-sidebar-osc_vmc = VMC
 settings-sidebar-utils = Nástroje
 settings-sidebar-serial = Sériová konzole
+settings-sidebar-logs = Protokoly
 settings-sidebar-appearance = Vzhled
 settings-sidebar-home = Domovská obrazovka
 settings-sidebar-checklist = Přehled trackování
@@ -282,44 +491,220 @@ settings-sidebar-vrc_warnings = Varovaní VRChat konfigurace
 settings-sidebar-advanced = Pokročilé
 
 ## Bone routing settings
-
+settings-routing = Směrování kostí
+settings-routing-description = Vyberte, co jednotlivé výstupy odesílají.
+    SteamVR/Monado, VRChat OSC a VMC mohou dostávat různou sadu částí těla.
+settings-routing-mode = Režim směrování
+settings-routing-automatic-label = Automatické směrování
+settings-routing-automatic-description = Odešle každou kost do nejvhodnějšího výstupu, aby se nic neposílalo dvakrát. Vypnutím si výstupy pro každou kost vyberete sami.
+settings-routing-bone = Kost
+settings-routing-cell-required = Povinné pro tento výstup
+settings-routing-cell-unavailable = Výstup není na této platformě dostupný
+settings-routing-cell-duplicate = Kost je směrována na více výstupů, což může v aplikacích zobrazovat duplicitní trackery
+settings-routing-duplicate-warning =
+    { $bones } { $boneCount ->
+    [one] se směruje
+    [few] se směrují
+    [many] se směruje
+    *[other] se směrují
+    } na více výstupů ({ $outputs }), což může v aplikacích zobrazovat duplicitní trackery.
+settings-routing-outputs = Výstupy
+settings-routing-bones = Kosti
+settings-routing-bones-description = Vypněte automatické směrování, abyste si mohli vybrat kosti pro každý výstup sami.
+settings-routing-legend-sent = Odesílá se
+settings-routing-legend-not_sent = Podporováno, neodesílá se
+settings-routing-legend-unsupported = Nepodporováno
+settings-routing-legend-editable = Lze přepnout
+settings-routing-output-driver = SteamVR / Monado
+settings-routing-output-vrc_osc = VRChat OSC
+settings-routing-output-vmc = VMC
+settings-routing-output-bone-count = Směrováno { $routed } z { $accepts } kostí
+settings-routing-output-badge-sending = Odesílá
+settings-routing-output-sending-description = Připojeno a přijímá kosti.
+settings-routing-output-badge-stopped = Neběží
+settings-routing-output-stopped-description = Ovladač SteamVR nebo Monado není připojen.
+settings-routing-output-badge-idle = Nečinný
+settings-routing-output-idle-description = Povoleno, ale vzdálený koncový bod nebyl nalezen.
 settings-routing-output-badge-off = Vypnuto
+settings-routing-output-off-description = Zakázáno v příslušném nastavení.
+settings-routing-output-badge-empty = Nic nesměrováno
+settings-routing-output-empty-description = Povoleno, ale nejsou sem směrovány žádné kosti.
+settings-routing-output-badge-unavailable = Nedostupné
+settings-routing-output-unavailable-description = Výstup není na této platformě dostupný.
+settings-routing-group-spine = Páteř a trup
+settings-routing-group-legs = Nohy
+settings-routing-group-arms = Paže
 settings-routing-group-fingers = Prsty
+settings-routing-row-left_fingers = Prsty levé ruky
+settings-routing-row-right_fingers = Prsty pravé ruky
+settings-routing-group-toes = Prsty u nohou
+settings-routing-row-left_toes = Prsty levé nohy
+settings-routing-row-right_toes = Prsty pravé nohy
+settings-routing-hands-warning = <b>Upozornění:</b> Směrování rukou do SteamVR/Monado nahradí vstup z vašich skutečných ovladačů.
+    Použijte to pouze v případě, že chcete ruce sledovat pomocí trackerů { -app-name }.
+
+    Přesto tam ruce směrovat?
 settings-routing-hands-warning-cancel = Zrušit
+settings-routing-hands-warning-done = Směrovat ruce
 
 ## SteamVR / Monado output settings
 
+settings-driver = SteamVR / Monado
+settings-driver-description = Nastavení ovladače SlimeVR, který používají SteamVR i Monado.
+settings-driver-output_group = Výstup
+settings-driver-data_group = Odesílaná data
 settings-driver-enable = Zapnout
+settings-driver-enable-description = Odesílá vaše trackery do SteamVR nebo Monado a přijímá trackery z nich prostřednictvím ovladače SlimeVR. Pokud je tato volba vypnutá, nebudou se moci k { -app-name } vůbec připojit.
+settings-driver-status-title = Stav
+settings-driver-status-connection = Připojení ovladače
+settings-driver-status-badge-connected = Připojeno
+settings-driver-status-badge-waiting = Čekání
 settings-driver-status-badge-disabled = Vypnuto
+settings-driver-status-badge-unavailable = Nedostupné
+settings-driver-status-connection-connected = Ovladač je připojen a přijímá vaše trackery.
+settings-driver-status-connection-waiting = Čeká se na připojení SteamVR nebo Monado přes ovladač SlimeVR.
+settings-driver-status-connection-disabled = Vypnuto, takže se nic nemůže připojit.
+settings-driver-status-connection-unavailable = Tento výstup na této platformě neexistuje.
+settings-driver-bones = Odesílané kosti
+settings-driver-bones-description = Které kosti tento výstup odesílá, se nastavuje v sekci Směrování kostí.
+settings-driver-bones-link = Otevřít Směrování kostí
+settings-driver-velocity = Odesílat rychlost
+settings-driver-velocity-description = Odesílá ovladači údaje o lineární a úhlové rychlosti. Umožňuje predikci polohy trackerů ve SteamVR/Monado a kompatibilitu s aplikacemi, které tato data očekávají.
 
 ## Tracker mechanics
-
+settings-general-mounting_method = Metoda kalibrace upevnění
+settings-general-mounting_method-pose_only = Používá se pouze při kalibraci upevnění pomocí pózy.
+settings-general-mounting_method-description = Která metoda kalibrace upevnění se použije ke kalibraci orientace upevnění trackerů.
 settings-general-tracker_mechanics-filtering = Filtrování
-settings-general-tracker_mechanics-filtering-type-none = Žádné filtrování
-settings-general-tracker_mechanics-filtering-type-none-description = Použít rotace tak, jak jsou. Nebude provedeno žádné filtrování.
-settings-general-tracker_mechanics-filtering-type-smoothing = Vyhlazování
-settings-general-tracker_mechanics-filtering-type-smoothing-description = Vyhlazuje pohyby, ale přidává mírné zpoždění.
-settings-general-tracker_mechanics-filtering-type-prediction = Predikce
-settings-general-tracker_mechanics-filtering-amount = Množství
+settings-general-tracker_mechanics-filtering-smoothing-strength = Síla vyhlazování
+settings-general-tracker_mechanics-filtering-smoothing-strength-description = Vyhlazuje pohyb. Nastavte na 0 pro vypnutí.
+settings-general-tracker_mechanics-filtering-prediction-strength = Síla predikce
+settings-general-tracker_mechanics-filtering-prediction-strength-description = Kompenzuje latenci. Nastavte na 0 pro vypnutí.
+settings-general-fk_settings-reset_behaviour_group = Chování při resetu
 settings-general-tracker_mechanics-yaw-reset-smooth-time = Čas vyhlazení resetu svislé osy (0s pro vypnutí vyhlazení)
+settings-general-tracker_mechanics-yaw-reset-smooth-time-description = Vyhladí rotaci trackerů při resetu osy yaw. Hodnota 0 s vyhlazování vypne.
 settings-general-tracker_mechanics-save_mounting_reset = Uložit automatickou kalibraci obnovení připevnění
-settings-general-tracker_mechanics-save_mounting_reset-description =
-    Uloží automatické kalibrování resetování umístění pro trackery mezi restarty. Užitečné
+settings-general-tracker_mechanics-save_mounting_reset-description = Uloží automatické kalibrování resetování umístění pro trackery mezi restarty. Užitečné
     pokud máte oblek, na kterém se umístění trackeru nemění mezi relacemi. <b>Nedoporučováno pro uživatele s běžnou sestavou</b>
+settings-general-tracker_mechanics-magnetometer_group = Magnetometr
+settings-general-tracker_mechanics-connection_group = Připojení
 settings-general-tracker_mechanics-use_mag_on_all_trackers = Použít magnetometr na všech IMU trackerech, které jej podporují
+settings-general-tracker_mechanics-use_mag_on_all_trackers-description = Použije magnetometr u všech trackerů s kompatibilním firmwarem, což snižuje drift ve stabilním magnetickém prostředí.
+    Lze zakázat jednotlivě v nastavení trackeru. <b>Během přepínání tohoto nastavení žádný tracker nevypínejte!</b>
 settings-general-tracker_mechanics-trackers_over_usb = Trackery přes USB
+settings-general-tracker_mechanics-trackers_over_usb-description = Povolí příjem dat HID trackerů přes USB. Ujistěte se, že připojené trackery mají povolené <b>připojení přes HID</b>!
+settings-general-tracker_mechanics-timeout_delay = Časový limit odpojení
+settings-general-tracker_mechanics-timeout_delay-description = Jak dlouho trvá, než je tracker při ztrátě spojení označen jako „{ tracker-status-disconnected }“.
+settings-stay_aligned-description = Stay Aligned snižuje drift IMU trackerů. Trackery v klidu jsou uzamčeny na místě bez jakéhokoli nastavování. Chcete-li trackery korigovat i při pohybu, nahrajte pózy, které používáte.
+settings-stay_aligned-enabled-label = Povolit Stay Aligned
+settings-stay_aligned-enabled-label-description = Zapne nebo vypne Stay Aligned pro všechny vaše trackery.
+settings-stay_aligned-status_group = Stav
+settings-stay_aligned-status-correction = Korekce
+settings-stay_aligned-status-position = Aktuálně rozpoznaná poloha
+settings-stay_aligned-position-unknown = Nerozpoznáno
+settings-stay_aligned-position-standing = Vstoje
+settings-stay_aligned-position-sitting = Vsedě
+settings-stay_aligned-position-flat = Na podlaze
+settings-stay_aligned-position-kneeling = Vkleče
+settings-stay_aligned-trackers-missing = Chybí tracker pro: { $parts }.
+settings-stay_aligned-status-badge-disabled = Vypnuto
+settings-stay_aligned-status-badge-correcting = Koriguje
+settings-stay_aligned-status-badge-not_correcting = Nekoriguje
+settings-stay_aligned-status-text-disabled = Povolte Stay Aligned pro korekci trackerů.
+settings-stay_aligned-status-text-correcting = Pohybující se trackery jsou korigovány podle vaší aktuální pózy.
+settings-stay_aligned-status-text-pose_unusable = Pohybující se trackery se v této póze nekorigují.
+settings-stay_aligned-status-pose-name = { $pose }.
+settings-stay_aligned-status-badge-pose-ready = Připraveno
+settings-stay_aligned-status-badge-pose-not_recorded = Nenahráno
+settings-stay_aligned-status-badge-pose-disabled = Vypnuto
+settings-stay_aligned-status-badge-pose-unknown = Nerozpoznáno
+settings-stay_aligned-status-pose-ready = Pomocí této pózy lze korigovat pohybující se trackery.
+settings-stay_aligned-status-pose-not_recorded = Nahrajte tuto pózu, aby bylo možné v ní korigovat pohybující se trackery.
+settings-stay_aligned-status-pose-disabled = Tato póza je vypnutá, takže se v ní pohybující se trackery nekorigují.
+settings-stay_aligned-status-pose-unknown = Vaše poloha neodpovídá žádné póze, takže se pohybující se trackery nekorigují.
+settings-stay_aligned-status-largest_correction = Největší korekce
+settings-stay_aligned-status-largest_correction-part = { $part }, od posledního resetu.
+settings-stay_aligned-status-largest_correction-none = Od posledního resetu nebyl korigován žádný tracker.
+settings-stay_aligned-status-largest_correction-off = Když je Stay Aligned vypnuto, nic se nekoriguje.
+settings-stay_aligned-poses_group = Uvolněné pózy
+settings-stay_aligned-poses_group-description = Stay Aligned potřebuje vědět, jak máte uvolněné nohy v každé póze, ve které hrajete. Nahrajte ty, které používáte. Používají se jen nohy a trup; paže a ruce mohou být kdekoli.
+settings-stay_aligned-pose-standing = Stání
+settings-stay_aligned-pose-standing-description = Stůjte uvolněně s nohama v přirozeném postoji.
+settings-stay_aligned-pose-sitting = Sezení na židli
+settings-stay_aligned-pose-sitting-description = Seďte uvolněně na židli s chodidly na podlaze.
+settings-stay_aligned-pose-flat = Sezení na podlaze nebo ležení na zádech
+settings-stay_aligned-pose-flat-description = Seďte uvolněně na podlaze s nohama nataženýma před sebou.
+settings-stay_aligned-badge-recorded = Nahráno
+settings-stay_aligned-badge-not_recorded = Nenahráno
+settings-stay_aligned-badge-default = Výchozí
+settings-stay_aligned-record = Nahrát
+settings-stay_aligned-record_again = Nahrát znovu
+settings-stay_aligned-toggle-record_first = Nejprve tuto pózu nahrajte
 settings-stay_aligned-debug-label = Ladění
 settings-stay_aligned-debug-description = Při nahlašování problémů s Zůstaň Srovnaný, prosím zahrňte vaše nastavení.
 settings-stay_aligned-debug-copy-label = Zkopírovat nastavení do schránky
+settings-stay_aligned-debug-copy-short = Kopírovat
 
 ## Stay Aligned pose recorder
-
+settings-stay_aligned-recorder-close = Zrušit
+settings-stay_aligned-recorder-step-trackers = Trackery
+settings-stay_aligned-recorder-step-full_reset = Úplný reset
+settings-stay_aligned-recorder-step-mounting = Kalibrace upevnění
+settings-stay_aligned-recorder-step-feet_mounting = Kalibrace chodidel
+settings-stay_aligned-recorder-step-record = Nahrát pózu
+settings-stay_aligned-recorder-trackers-intro = Stay Aligned vyžaduje tracker na hrudi, v pase nebo na bocích a navíc oba stehenní a oba kotníkové trackery.
+settings-stay_aligned-recorder-trackers-assign = Přiřadit trackery
+settings-stay_aligned-recorder-full_reset-intro = Pózy se měří ze zkalibrovaných trackerů, takže vaše trackery nejprve potřebují úplný reset.
+settings-stay_aligned-recorder-mounting-intro = Směr nohou se měří podle toho, jak jsou trackery upevněny, takže je potřeba je nejprve zkalibrovat.
+settings-stay_aligned-recorder-feet_mounting-intro = Úhly chodidel se měří podle toho, jak jsou upevněny trackery na chodidlech, a chodidla mají vlastní kalibraci.
+settings-stay_aligned-recorder-arms = Paže a ruce mohou být kdekoli.
+settings-stay_aligned-recorder-record-step-0 = 1. Stiskněte „Spustit“ a zaujměte pózu.
+settings-stay_aligned-recorder-record-step-1 = 2. Zůstaňte v klidu. Póza se uloží, jakmile budou všechny trackery v klidu.
+settings-stay_aligned-recorder-start = Spustit
+settings-stay_aligned-recorder-start_over = Začít znovu
+settings-stay_aligned-recorder-try_again = Zkusit znovu
+settings-stay_aligned-recorder-redo_preparation = Zopakovat přípravu
+settings-stay_aligned-recorder-live-hold = Držte pózu a udržujte trackery v klidu.
+settings-stay_aligned-recorder-live-wrong_pose = Nesprávná póza.
+settings-stay_aligned-recorder-live-detected = Rozpoznáno: { $position }.
+settings-stay_aligned-recorder-live-not_still = Některé trackery nezůstaly v klidu.
+settings-stay_aligned-recorder-live-missing = Některé trackery chybí.
+settings-stay_aligned-recorder-live-not_calibrated = Vaše trackery nejprve potřebují reset.
+settings-stay_aligned-recorder-part-upper_body = Horní část těla
+settings-stay_aligned-recorder-state-still = V klidu
+settings-stay_aligned-recorder-state-moving = V pohybu
 
 ## Keybinds Page
-
+settings-keybinds-description = Změňte klávesové zkratky pro různé akce
+keybind_config-keybind_name = Klávesová zkratka
+keybind_config-keybind_value = Kombinace
+keybind_config-keybind_delay = Prodleva (sekundy)
+settings-keybinds_full-reset = Úplný reset
+settings-keybinds_yaw-reset = Reset osy yaw
+settings-keybinds_mounting-reset = Reset upevnění
+settings-keybinds_feet-mounting-reset = Reset upevnění chodidel
+settings-keybinds_pause-tracking = Pozastavit sledování
 settings-keybinds_reset-all-button = Obnovit vše
+settings-keybinds-system-managed-description = Vaše desktopové prostředí spravuje globální zkratky samo, proto je nutné je změnit v nastavení systému.
+settings-keybinds-open-system-settings-button = Otevřít nastavení systému
+settings-keybinds-system-managed-hint = Nastavit v nastavení systému
+settings-keybinds-unsupported-description = Globální klávesové zkratky nejsou na této platformě podporovány.
+settings-sidebar-keybinds = Klávesové zkratky
+settings-keybinds-recorder-modal-title = Přiřadit klávesovou zkratku pro
+settings-keybinds-recorder-modal-unbind-button = Zrušit přiřazení
 settings-keybinds-recorder-modal-done-button = Hotovo
 settings-keybinds-recorder-modal-cancel-button = Zrušit
+settings-keybinds-recorder-modal-key-enter = Enter
+settings-keybinds-recorder-modal-key-backspace = Backspace
+settings-keybinds-recorder-modal-key-escape = Esc
+settings-keybinds-already-assigned = Již použito pro { $name }
+settings-keybinds-click-to-record = Kliknutím nahrajete zkratku
+settings-keybinds-change-shortcut = Kliknutím změníte zkratku
+settings-keybinds-reset-single = Obnovit výchozí zkratku
+settings-reset-single = Obnovit výchozí hodnotu tohoto nastavení
+settings-keybinds-recorder-hint-recording = Podržte požadované klávesy a poté je uvolněte
+settings-keybinds-error-unsupported-key = Tuto klávesu nelze ve zkratce použít
+settings-keybinds-error-add-modifier = Podržte s touto klávesou Ctrl, Alt nebo Super
 
 ## FK/Tracking settings
 
@@ -327,6 +712,7 @@ settings-keybinds-recorder-modal-cancel-button = Zrušit
 # Why the name: came from the idea of noclip in video games, but is the opposite where clipping to the floor is a desired feature
 # Definition: prevents the foot trackers from going lower than they were when a reset was performed
 settings-general-fk_settings-leg_tweak-floor_clip = Clip podlahy
+
 # Skating correction:
 # Why the name: without this enabled the feet will often slide across the ground as if you're skating across the ground.
 #  Since this largely prevents this, it corrects for it hence skating correction.
@@ -335,53 +721,92 @@ settings-general-fk_settings-leg_tweak-skating_correction = Korekce bruslení
 settings-general-fk_settings-leg_tweak-toe_snap = Přichycení špiček
 settings-general-fk_settings-leg_tweak-foot_plant = Narovnání chodidla
 settings-general-fk_settings-leg_tweak-skating_correction-amount = Síla korekce "bruslení"
+settings-general-fk_settings-leg_tweak-skating_correction-amount-description = Vyšší hodnota povede k agresivnější korekci na úkor přesnosti při některých pohybech.
+settings-general-fk_settings-leg_tweak-skating_correction-description = Koriguje klouzání nohou, ale může snížit přesnost při některých pohybech.
+settings-general-fk_settings-leg_tweak-floor_clip-description = Zabraňuje propadání chodidel podlahou tím, že je v takovém případě posune nahoru.
+settings-general-fk_settings-leg_tweak-toe_snap-description = Pokud nepoužíváte trackery na nohy, odhaduje natočení chodidel při stoupnutí na špičky.
+settings-general-fk_settings-leg_tweak-foot_plant-description = Pokud nepoužíváte trackery na nohy, udržuje chodidla rovnoběžně se zemí, když se jí dotknou.
 settings-general-fk_settings-leg_fk = Sledování nohou
 settings-general-fk_settings-leg_fk-reset_mounting_feet-v1 = Vynutit kalibraci nasazení pro trackery nohou
+settings-general-fk_settings-leg_fk-reset_mounting_feet-description-v1 = Vynutit kalibraci nasazení na nohy během kalibrace nasazení na tělo.
+settings-general-fk_settings-constraints_group = Omezení
+settings-general-fk_settings-enforce_joint_constraints = Limity kostry
 settings-general-fk_settings-enforce_joint_constraints-enforce_constraints-description = Zabránit rotaci kloubům za jejich limit
+settings-general-fk_settings-position_group = Sledování polohy
 settings-general-fk_settings-ik = Data pozice
+settings-general-fk_settings-ik-use_position-description = Používá údaje o poloze z trackerů, které je poskytují, pro inverzní kinematiku (IK). Po zapnutí nezapomeňte provést úplný reset a znovu provést kalibraci ve hře.
+settings-general-fk_settings-reset_settings-reset_reliable_reference_attitude = Resetovat orientaci HMD
+settings-general-fk_settings-reset_settings-reset_reliable_reference_attitude-description = Resetuje vertikální rotaci VR headsetu při úplném resetu. Užitečné při nošení na čele pro VTubing nebo snímání pohybu (mocap). Pro běžné VR nezapínejte.
+settings-general-fk_settings-arms_mounting_reset_mode = Režim resetu nasazení paží
+settings-general-fk_settings-arms_mounting_reset_mode-description = Změňte, jaká poloha paží se očekává při resetu nasazení.
+settings-general-fk_settings-arms_mounting_reset_mode-back = Dozadu
+settings-general-fk_settings-arms_mounting_reset_mode-back-description = Očekává nadloktí směřující dozadu a předloktí dopředu. Doporučeno pro VR.
+settings-general-fk_settings-arms_mounting_reset_mode-t_pose = T-póza
+settings-general-fk_settings-arms_mounting_reset_mode-t_pose-description = Očekává paže upažené do stran.
+settings-general-fk_settings-arms_mounting_reset_mode-forward = Dopředu
+settings-general-fk_settings-arms_mounting_reset_mode-forward-description = Očekává paže předpažené dopředu. Doporučeno pro VTubing.
 settings-general-fk_settings-skeleton_settings-ratios = Poměry kostry
+settings-general-fk_settings-skeleton_settings-ratios-description = Upravte chování kostry. Po změně těchto hodnot může být nutné upravit vaše tělesné proporce.
+settings-general-fk_settings-skeleton_settings-spine_curvature = Zakřivení páteře
+settings-general-fk_settings-skeleton_settings-spine_curvature-description = Jak moc se páteř při ohýbání prohýbá místo toho, aby zůstala rovná. Nižší hodnota zajistí tužší pohyby, vyšší hodnota pružnější pohyby.
+settings-general-fk_settings-skeleton_settings-impute_spine_from_upper_to_lower = Odhadovat chybějící trackery páteře shora dolů
+settings-general-fk_settings-skeleton_settings-impute_spine_from_upper_to_lower-description = Určuje, jak moc se při chybějících trackerech páteře spoléhat na spodní trackery místo horních. Nižší hodnota lépe izoluje pohyb boků, vyšší zvyšuje stabilitu vleže.
+settings-general-fk_settings-skeleton_settings-interpolate_upper_legs_twist_with_lower_legs = Interpolovat otočení stehen podle lýtek
+settings-general-fk_settings-skeleton_settings-interpolate_upper_legs_twist_with_lower_legs-description = Jak moc otočení stehen sleduje pohyby lýtek. Použijte nižší hodnotu pro snímání pohybu nebo vyšší pro VR.
 settings-general-fk_settings-self_localization-title = Režim Mocap
+settings-general-fk_settings-self_localization-description = Režim mocap umožňuje kostře přibližně sledovat vlastní polohu bez jakéhokoli pozičního trackeru.
 
 ## Gesture control settings (tracker tapping)
-
+settings-general-gesture_control-subtitle = Akce trackerů
 settings-general-gesture_control-description = Umožňuje spouštět resetování klepnutím na tracker. Sledovací zařízení umístěné nejvýše na vašem hrudníku slouží k Rychlému-Resetování, tracker umístěný nejvýše na levé noze se používá pro Resetování, a tracker umístěný nejvýše na pravé noze se používá pro Resetování Montáže. Je třeba zmínit, že aby bylo klepnutí zaregistrováno, klepnutí musí být provedena do 0.6 vteřin.
+
 # This is a unit: 3 taps, 2 taps, 1 tap
 # $amount (Number) - Amount of taps (touches to the tracker's case)
 settings-general-gesture_control-taps =
     { $amount ->
-        [one] { $amount } klepnutí
-        [few] { $amount } klepnutí
-       *[other] { $amount } klepnutí
+    [one] { $amount } klepnutí
+    [few] { $amount } klepnutí
+    *[other] { $amount } klepnutí
     }
+
 # This is a unit: 3 trackers, 2 trackers, 1 tracker
 # $amount (Number) - Amount of trackers
 settings-general-gesture_control-trackers =
     { $amount ->
-        [one] 1 tracker
-        [few] { $amount } trackerů
-        [many] { $amount } trackerů
-       *[other] { $amount } trackerů
+    [one] 1 tracker
+    [few] { $amount } trackerů
+    [many] { $amount } trackerů
+    *[other] { $amount } trackerů
     }
-settings-general-gesture_control-yawResetEnabled = Povolit klepnutí pro reset odklonu
-settings-general-gesture_control-yawResetDelay = Zpoždění resetu vybočení
-settings-general-gesture_control-yawResetTaps = Klepnutí pro resetování rotace
-settings-general-gesture_control-fullResetEnabled = Povolit klepnutí pro úplné restartování
-settings-general-gesture_control-fullResetDelay = Zpoždění úplného obnovení
-settings-general-gesture_control-fullResetTaps = Klepnutí pro úplný reset
-settings-general-gesture_control-mountingResetEnabled = Povolit klepnutí pro resetování montáže
-settings-general-gesture_control-mountingResetDelay = Zpoždění resetování montáže
-settings-general-gesture_control-mountingResetTaps = Klepnutí pro resetování montáže
+settings-general-gesture_control-BUTTON = Tlačítko
+settings-general-gesture_control-TAP = Klepnutí
+settings-general-gesture_control-BOTH = Obojí
+settings-general-gesture_control-column-action = Akce
+settings-general-gesture_control-column-tracker = Tracker
+settings-general-gesture_control-column-method = Způsob
+settings-general-gesture_control-column-taps = Klepnutí
+settings-general-gesture_control-column-delay = Prodleva
+settings-general-gesture_control-yawReset-name = Reset natočení (Yaw)
+settings-general-gesture_control-fullReset-name = Úplný reset
+settings-general-gesture_control-mountingReset-name = Kalibrace nasazení
+
 # The number of trackers that can have higher acceleration before a tap is rejected
-settings-general-gesture_control-numberTrackersOverThreshold = Trackery překročily práh
+settings-general-gesture_control-tapsTrackersOverThreshold = Počet trackerů nad prahem klepnutí
+settings-general-gesture_control-numberTrackersOverThreshold-description = Zvyšte tuto hodnotu, pokud detekce klepnutí nefunguje. Nezvyšujte ji více, než je nutné, abyste předešli falešným spuštěním.
 
 ## Appearance settings
-
 settings-interface-appearance = Vzhled
+settings-interface-appearance-text_group = Text
+settings-interface-appearance-language_group = Jazyk
+settings-utils-advanced-developer_group = Vývojář
+settings-general-interface-dev_mode = Vývojářský režim
 settings-general-interface-dev_mode-description = Tento režim může být užitečný, pokud potřebujete podrobné údaje nebo omunikovat s trackerama na pokročilejší úrovni.
 settings-general-interface-theme = Barva tématu
+settings-general-interface-theme-description = Barvy použité v celém rozhraní.
 settings-general-interface-lang = Zvolte jazyk
 settings-general-interface-lang-description = Změňte výchozí jazyk, který chcete používat.
 settings-general-interface-lang-placeholder = Zvolte jazyk, který chcete používat.
+
 # Keep the font name untranslated
 settings-interface-appearance-font = Font rozhraní
 settings-interface-appearance-font-description = Tohle mění font který používá rozhraní
@@ -392,68 +817,182 @@ settings-interface-appearance-font_size = Výchozí velikost písma
 settings-interface-appearance-font_size-description = Toto ovlivňuje velikost písma celého rozhraní, s výjimkou panelu nastavení.
 
 ## Notification settings
-
 settings-general-interface-feedback_sound = Zvuk zpětné vazby
 settings-general-interface-feedback_sound-description = Tato možnost spustí zvuk, když je aktivován reset.
 settings-general-interface-feedback_sound-volume = Hlasitost zvuku zpětné vazby
+settings-general-interface-feedback_sound-volume-description = Hlasitost zvuku při resetu.
 settings-general-interface-connected_trackers_warning = Upozornění o připojených trackerů
 settings-general-interface-connected_trackers_warning-description = Tato možnost zobrazí vyskakovací okno pokaždé, když se pokusíte opustit { -app-name }, když máte připojen jeden nebo více trackerů. Připomene vám, abyste vypnuli své trackery, až budete hotovi, abyste prodloužili životnost baterie.
 
 ## Behavior settings
-
 settings-interface-behavior = Chování
+settings-interface-notifications = Oznámení
+settings-interface-behavior-desktop_group = Plocha
+settings-interface-behavior-input_group = Vstup
+settings-interface-behavior-privacy_group = Soukromí
 settings-general-interface-use_tray = Minimalizovat do oznamovací oblasti
 settings-general-interface-use_tray-description = Umožňuje vám zavřít okno, aniž byste zavřeli { -app-name } Server, takže ho můžete nadále používat bez rozhraní.
 settings-general-interface-discord_presence = Sdílet aktivitu na Discordu
 settings-general-interface-discord_presence-description = Sdělí Discord klientu, že používáte { -app-name } společně s počtem trackerů IMU, které používáte.
 settings-general-interface-discord_presence-message =
     { $amount ->
-        [0] Sliming around
-        [one] Používá 1 tracker
-        [few] Používá { $amount } trackery
-        [many] Používá { $amount } trackerů
-       *[other] Používá { $amount } trackerů
+    [0] Používá { -app-name }
+    [one] Používá 1 tracker
+    [few] Používá { $amount } trackery
+    [many] Používá { $amount } trackeru
+    *[other] Používá { $amount } trackerů
     }
 settings-interface-behavior-error_tracking = Sběr chyb prostřednictvím Sentry.io
 settings-interface-behavior-error_tracking-label = Odeslat chyby vývojářům
+settings-interface-behavior-error_tracking-summary = Sdílejte hlášení o chybách a diagnostická data, aby bylo možné najít a opravit chyby.
+settings-interface-behavior-error_tracking-unconfigured = Není nastaven cíl pro hlášení chyb. Hlášení se neodesílají na server SlimeVR ani na žádný externí server.
+settings-interface-behavior-error_tracking-no_personal_data = <b>Neshromažďujeme osobní údaje</b>, jako je vaše IP adresa nebo přihlašovací údaje k bezdrátové síti. { -app-name } si váží vašeho soukromí!
+settings-interface-behavior-error_tracking-collects = Abychom vám mohli poskytnout co nejlepší uživatelský zážitek, shromažďujeme:
+settings-interface-behavior-error_tracking-collects-errors = Hlášení o chybách a metriky výkonu
+settings-interface-behavior-error_tracking-collects-system = Informace o operačním systému a hardwaru trackerů
+settings-interface-behavior-error_tracking-collects-recordings = Záznamy rozhraní { -app-name } (textová pole jsou skryta)
+settings-interface-behavior-error_tracking-collects-usage = Které funkce používáte
+settings-interface-behavior-error_tracking-collects-proportions = Vaše tělesné proporce, které nám pomáhají vylepšovat automatické proporce
+settings-interface-behavior-error_tracking-footer = Tato data jsou propojena s náhodným ID, nikoli s vaší identitou, a pomáhají nám odhalovat chyby a problémy v { -app-name }. Shromažďují se prostřednictvím služby Sentry.io.
+settings-interface-behavior-error_tracking-details = Co shromažďujeme
 settings-interface-behavior-bvh_directory = Cesta pro uložení BVH záznamů
 settings-interface-behavior-bvh_directory-description = Vyberte cestu k uložení záznamů BHV. namísto toho, abyste pokaždé vybírali, kam je uložit.
 settings-interface-behavior-bvh_directory-label = Lokace pro BVH nahrávky
+settings-interface-behavior-bvh_directory-browse = Vybrat složku…
+settings-interface-behavior-bvh_directory-clear = Vymazat
+settings-interface-behavior-bvh_directory-placeholder = Pokaždé se zeptat, kam uložit
+settings-interface-behavior-skeleton_mesh = Styl náhledu kostry
+settings-interface-behavior-skeleton_mesh-description = Vykreslí náhled těla pomocí plných 3D tvarů namísto jednoduchých čar. Na slabších počítačích tuto možnost vypněte.
+settings-interface-behavior-skeleton_mesh-label = Použít 3D tvary
+settings-interface-behavior-skeleton_mesh-lines = Čáry
+settings-interface-behavior-skeleton_mesh-mesh = 3D tvary
+settings-interface-behavior-controller_nav = Navigace herním ovladačem
+settings-interface-behavior-controller_nav-description = Pohybujte se v rozhraní pomocí herního ovladače: směrový kříž (D-pad) nebo levá páčka přepínají mezi ovládacími prvky, tlačítko A potvrzuje, B vrací zpět (pouze když je ovladač připojen). Podržením Ctrl nebo Alt se šipkami posouváte výběr stejným způsobem kdykoli.
 
 ## Serial settings
-
 settings-serial = Sériová Konzole
+
 # This cares about multilines
-settings-serial-description =
-    Jedná se o přímý informační kanál pro sériovou komunikaci.
+settings-serial-description = Jedná se o přímý informační kanál pro sériovou komunikaci.
     Může být užitečné, pokud potřebujete zjistit, zda se firmware chová špatně.
+settings-serial-connection_lost = Sériové připojení bylo ztraceno. Opětovné připojování...
+settings-serial-busy = Port je používán aktualizací firmwaru, konzole bude poté obnovena
+settings-serial-opening = Otevírání sériového portu...
+settings-serial-open_failed = Nepodařilo se otevřít sériový port. Zkontrolujte, zda jej nepoužívá jiný program a zda k němu máte oprávnění.
+settings-serial-no_port = Není vybráno žádné sériové zařízení
 settings-serial-reboot = Restartovat
 settings-serial-factory_reset = Obnovení do továrního nastavení
+
 # This cares about multilines
 # <b>text</b> means that the text should be bold
-settings-serial-factory_reset-warning =
-    <b>Varování</b> Toto obnoví tovární nastavení trackeru.
+settings-serial-factory_reset-warning = <b>Varování</b> Toto obnoví tovární nastavení trackeru.
     To znamená, že nastavení Wi-Fi a kalibrace <b>budou ztracena!</b>
 settings-serial-factory_reset-warning-ok = Vím, co dělám
 settings-serial-factory_reset-warning-cancel = Zrušit
 settings-serial-serial_select = Vyberte sériový port
 settings-serial-get_wifi_scan = Skenovat WiFi
+settings-serial-enter_pairing = Spustit párování
+settings-serial-exit_pairing = Ukončit párování
+settings-serial-calibrate = Kalibrovat
+settings-serial-six_side_calibrate = Kalibrace ze 6 stran
+settings-serial-dfu = Přejít do DFU
+settings-serial-meow = Mňau!
 settings-serial-save_logs = Uložit jako soubor
 settings-serial-send_command = Odeslat
 settings-serial-send_command-placeholder = Příkaz...
+settings-serial-disconnect = Odpojit
+settings-serial-connect = Připojit
+settings-serial-send_command-warning = <b>Varování:</b> Spouštění sériových příkazů může vést ke ztrátě dat nebo znefunkčnění trackerů.
 settings-serial-send_command-warning-ok = Vím, co dělám!
 settings-serial-send_command-warning-cancel = Zrušit
+settings-serial-search = Prohledat výstup
+settings-serial-commands = Příkazy
+settings-serial-module = Modul
+settings-serial-module-all = Všechny moduly
 
 ## Logs settings
-
+settings-logs = Logy
+settings-logs-description = Sledujte logy v reálném čase. Když žádáte o pomoc, exportujte je a přiložte soubor .zip ke své zprávě.
+settings-logs-tab-live = Živě
+settings-logs-tab-files = Soubory ({ $count })
+settings-logs-copy = Kopírovat zobrazené řádky
+settings-logs-export_all = Exportovat všechny logy (.zip)
+settings-logs-export-title = Exportovat logy
+settings-logs-export-all = Všechny soubory logů (.zip)
+settings-logs-export-all-description = Všechny soubory logů pro hlášení chyb
+settings-logs-export-source = Pouze soubory { $source } (.zip)
+settings-logs-export-selected =
+    { $count ->
+    [one] Exportovat 1 vybraný soubor (.zip)
+    [few] Exportovat { $count } vybrané soubory (.zip)
+    [many] Exportovat { $count } vybraného souboru (.zip)
+    *[other] Exportovat { $count } vybraných souborů (.zip)
+    }
+settings-logs-sources = Zdroje
+settings-logs-module = Modul
+settings-logs-module-all = Všechny moduly
+settings-logs-source-all = Vše
+settings-logs-source-slimevr_server = Server
+settings-logs-source-gui = GUI
+settings-logs-source-openvr_driver = Ovladač OpenVR
+settings-logs-source-bindings_provider = Poskytovatel vazeb
+settings-logs-level = Úroveň
+settings-logs-level-debug = Ladění
+settings-logs-level-info = Info
+settings-logs-level-warn = Varování
+settings-logs-level-error = Chyba
+settings-logs-logger = Logger
+settings-logs-logger-all = Vše
+settings-logs-search = Hledat ve zprávách
+settings-logs-filters = Filtry
+settings-logs-details-show = Zobrazit podrobnosti
+settings-logs-details-hide = Skrýt podrobnosti
+settings-logs-new_lines =
+    { $count ->
+    [one] 1 nový řádek
+    [few] { $count } nové řádky
+    [many] { $count } nového řádku
+    *[other] { $count } nových řádků
+    }
+settings-logs-status-live = Živě
+settings-logs-status-paused = Pozastaveno
+settings-logs-status-file = Soubor
+settings-logs-lines =
+    { $total ->
+    [one] 1 řádek
+    [few] { $total } řádky
+    [many] { $total } řádku
+    *[other] { $total } řádků
+    }
+settings-logs-lines-filtered = { $shown } z { $total } řádků
+settings-logs-pause = Pozastavit
+settings-logs-resume = Pokračovat
+settings-logs-clear = Vymazat zobrazení
+settings-logs-open_folder = Otevřít složku logů
+settings-logs-back = Zpět na soubory
+settings-logs-viewing = Zobrazení { $name }
+settings-logs-files-empty = Zatím žádné soubory logů.
+settings-logs-files-current = aktuální
+settings-logs-files-part = Část { $part }
+settings-logs-files-count =
+    { $count ->
+    [one] 1 soubor
+    [few] { $count } soubory
+    [many] { $count } souboru
+    *[other] { $count } souborů
+    }
+settings-logs-files-view = Zobrazit
+settings-logs-files-save = Uložit
 
 ## OSC VRChat settings
+settings-osc-vrchat = VRChat OSC
 
 # This cares about multilines
-settings-osc-vrchat-description-v1 =
-    Pro změnu nastavení specifických pro standart OSC pro odesílání
+settings-osc-vrchat-description-v1 = Pro změnu nastavení specifických pro standart OSC pro odesílání
     sledovacích dat aplikacím bez SteamVR (např. Quest standalone).
     Ujistěte se že jste povolili OSC ve VRChat přes nabídku v menu Akcí pod OSC > Povoleno.
+settings-osc-vrchat-output_group = Výstup
+settings-osc-vrchat-network_group = Síť
 settings-osc-vrchat-enable = Zapnout
 settings-osc-vrchat-enable-description = Vypnutí a zapnutí odesílání a přijímání dat.
 settings-osc-vrchat-network = Síťové porty
@@ -465,19 +1004,61 @@ settings-osc-vrchat-network-port_out =
     .placeholder = Výstup portu (výchozí: 9000)
 settings-osc-vrchat-network-address = Síťová adresa
 settings-osc-vrchat-network-address-description-v1 = Zvolte na jakou adresu zasílat data, Může zůstat nezměneno pro Vrchat.
+settings-osc-vrchat-network-address-placeholder = IP adresa VRChat
 
 ## VRChat OSC status
-
+settings-osc-vrchat-status-title = Stav
+settings-osc-vrchat-status-input = Vstup
 settings-osc-vrchat-status-tracking = Rotace
+settings-osc-vrchat-status-output = Výstup
+settings-osc-vrchat-status-oscquery = OSCQuery
+settings-osc-vrchat-status-input-idle = Nenaslouchá
+settings-osc-vrchat-status-input-listening = Naslouchá na portu {$port}
+settings-osc-vrchat-status-input-last-data = Poslední data z VRChat: {$elapsed}.
+settings-osc-vrchat-status-input-no-data = Zatím nebyla přijata žádná data z VRChat.
+settings-osc-vrchat-status-tracking-received = Poslední přijatá póza: {$elapsed}.
+settings-osc-vrchat-status-tracking-disabled = VRChat je připojen, ale neodesílá data sledování hlavy/zápěstí. Zapněte přepínač dat sledování OSC v nastavení VRChat. <OscTrackingLink>Podívejte se, jak to zapnout.</OscTrackingLink>
+settings-osc-vrchat-status-tracking-unknown = Čekání na připojení k VRChat.
+settings-osc-vrchat-status-output-idle = Žádný cíl
+settings-osc-vrchat-status-output-waiting = Cíl {$address}:{$port} ({$source})
+settings-osc-vrchat-status-output-sending = Odesílání na {$address}:{$port} ({$source})
+settings-osc-vrchat-status-output-target = Cíl {$address}:{$port} ({$source})
+settings-osc-vrchat-status-output-last-frame = Poslední odeslaný snímek: {$elapsed}
+settings-osc-vrchat-status-output-no-frame = Zatím nebyl odeslán žádný snímek.
+settings-osc-vrchat-status-source-manual = ruční
+settings-osc-vrchat-status-source-auto = automaticky zjištěno
+settings-osc-vrchat-status-oscquery-disabled = OSCQuery vypnuto
+settings-osc-vrchat-status-oscquery-advertising = Oznamování na portu {$port}
+settings-osc-vrchat-status-oscquery-searching = Zatím nebyli nalezeni žádní klienti VRChat.
+settings-osc-vrchat-status-oscquery-manual = Klienti VRChat se nehledají, odesílá se na ručně zadanou adresu.
+settings-osc-vrchat-status-oscquery-discovered-title = Nalezení klienti VRChat:
+settings-osc-vrchat-status-oscquery-switch = Přepnout
+settings-osc-vrchat-status-oscquery-active = Aktivní
+settings-osc-vrchat-status-network-mode = Síťový režim
+settings-osc-vrchat-status-network-mode-auto = Automatický
+settings-osc-vrchat-status-network-mode-manual = Ruční
+settings-osc-vrchat-status-network-mode-manual_only = Použije se pouze tehdy, když je síťový režim nastaven na ruční.
+settings-osc-vrchat-status-network-mode-description = Automatický režim vyhledá VRChat prostřednictvím OSCQuery. Ruční režim používá nastavenou adresu a porty.
+settings-osc-vrchat-status-network-manual-description = Nastavte místní vstupní port a cíl VRChat OSC ručně.
+settings-osc-vrchat-status-badge-idle = Nečinný
+settings-osc-vrchat-status-badge-listening = Naslouchá
+settings-osc-vrchat-status-badge-ready = Připraveno
+settings-osc-vrchat-status-badge-found = Nalezeno
+settings-osc-vrchat-status-badge-searching = Vyhledávání
+settings-osc-vrchat-status-badge-disabled = Zakázáno
 settings-osc-vrchat-status-badge-error = Chyba
+settings-osc-vrchat-status-badge-received = Přijato
+settings-osc-vrchat-status-badge-not-sent = Neodesláno
 settings-osc-vrchat-status-badge-unknown = Neznýmý
 
 ## VMC OSC settings
+settings-osc-vmc = Virtuální snímání pohybu (VMC)
 
 # This cares about multilines
-settings-osc-vmc-description =
-    Změna nastavení specificky pro VCM (Virtual Motion Capture) protokol
-        odesílat data o kostech { -app-name } a přijímat data o kostech z jiných aplikací.
+settings-osc-vmc-description = Změna nastavení specificky pro VCM (Virtual Motion Capture) protokol
+    odesílat data o kostech { -app-name } a přijímat data o kostech z jiných aplikací.
+settings-osc-vmc-output_group = Výstup
+settings-osc-vmc-network_group = Síť
 settings-osc-vmc-enable = Zapnout
 settings-osc-vmc-enable-description = Vypnutí a zapnutí odesílání a přijímání dat.
 settings-osc-vmc-network = Síťové porty
@@ -490,6 +1071,9 @@ settings-osc-vmc-network-port_out =
     .placeholder = Port pro odesílání (výchozí: 39539)
 settings-osc-vmc-network-address = Síťová adresa
 settings-osc-vmc-network-address-description = Vyberte, na kterou adresu odesílat data pomocí VMC.
+settings-osc-vmc-network-address-placeholder = IPv4 adresa
+settings-osc-vmc-avatar_group = Avatar
+settings-osc-vmc-vrm = Model VRM
 settings-osc-vmc-vrm-description = Načtěte VRM model, k umožnení lepšímu sledování hlavy a zlepšení kompatibility s dalšími aplikacemi.
 settings-osc-vmc-vrm-untitled_model = Nepojmenovaný model
 settings-osc-vmc-vrm-file_select = Přetáhněte zde model, který chcete použít, nebo <u>procházejte</u>
@@ -497,24 +1081,57 @@ settings-osc-vmc-anchor_hip = Zakotvit v bocích
 settings-osc-vmc-anchor_hip-description = Zakotvit sledování u boků, užitečné pro VTubing kde sedíte. Pokud je deaktivováno, načíst VRM model.
 settings-osc-vmc-mirror_tracking = Zrcadlení sledování
 settings-osc-vmc-mirror_tracking-description = Zrcadlit trakování horizontálně.
+settings-osc-vmc-status-input = Vstup
+settings-osc-vmc-status-output = Výstup
+settings-osc-vmc-status-vrm = Model VRM
+settings-osc-vmc-status-input-idle = Nenaslouchá
+settings-osc-vmc-status-input-listening = Naslouchá na portu {$port}
+settings-osc-vmc-status-input-last-data = Poslední přijatá data: {$elapsed}.
+settings-osc-vmc-status-input-no-data = Zatím nebyla přijata žádná data.
+settings-osc-vmc-status-output-idle = Žádný cíl
+settings-osc-vmc-status-output-waiting = Cíl {$address}:{$port}, zatím nebyl odeslán žádný snímek
+settings-osc-vmc-status-output-sending = Odesílání na {$address}:{$port}
+settings-osc-vmc-status-output-target = Cíl {$address}:{$port}
+settings-osc-vmc-status-output-last-frame = Poslední odeslaný snímek: {$elapsed}.
+settings-osc-vmc-status-output-no-frame = Zatím nebyl odeslán žádný snímek.
+settings-osc-vmc-status-vrm-none = Není načten žádný model, používají se odhadnuté posuny kostí.
+settings-osc-vmc-status-vrm-loaded = Model načten, používají se jeho posuny kostí.
+settings-osc-vmc-status-title = Stav
+settings-osc-vmc-status-badge-idle = Nečinný
+settings-osc-vmc-status-badge-listening = Naslouchá
+settings-osc-vmc-status-badge-ready = Připraveno
+settings-osc-vmc-status-badge-disabled = Zakázáno
 settings-osc-vmc-status-badge-error = Chyba
 
 ## Common OSC settings
-
+settings-osc-common-network-ports_match_error-v2 = Vstupní a výstupní port nemohou být stejné!
 settings-osc-common-network-port_banned_error = Port { $port } nelze použít!
 
 ## Advanced settings
-
 settings-utils-advanced = Pokročilé
+settings-utils-advanced-danger_zone = Nebezpečná zóna
+settings-utils-advanced-danger_zone-description = Tyto akce smažou vaše nastavení a nelze je vrátit zpět.
 settings-utils-advanced-reset-gui = Obnovení GUI nastavení
 settings-utils-advanced-reset-gui-description = Obnovení výchozího nastavení pro rozhraní.
 settings-utils-advanced-reset-gui-label = Obnovit GUI
 settings-utils-advanced-reset-server = Obnovení nastavení sledování
+settings-utils-advanced-reset-server-description = Přepnout zpět na výchozí profily a obnovit jejich výchozí nastavení sledování.
 settings-utils-advanced-reset-server-label = Obnovení sledování
 settings-utils-advanced-reset-all = Obnovit všechna nastavení
+settings-utils-advanced-reset-all-description = Obnovit výchozí nastavení rozhraní a přepnout zpět na výchozí profily s jejich výchozím nastavením sledování.
 settings-utils-advanced-reset-all-label = Obnovit vše
+settings-utils-advanced-reset_warning = <b>Upozornění:</b> Tímto obnovíte { $type ->
+    [gui] nastavení rozhraní
+    [server] nastavení sledování
+    *[all] všechna vaše nastavení
+    } na výchozí hodnoty.{ $type ->
+    [gui] {""}
+    *[other] {" "}Budete přepnuti zpět na výchozí nastavení a uživatelské profily.
+    }
+    Opravdu to chcete udělat?
 settings-utils-advanced-reset_warning-reset = Obnovit nastavení
 settings-utils-advanced-reset_warning-cancel = Zrušit
+settings-utils-advanced-folders_group = Složky
 settings-utils-advanced-open_data-v1 = Složka s konfigurací
 settings-utils-advanced-open_data-description-v1 = Otevřít složku s konfiguračními soubory pro { -app-name } v průzkumníku souborů?
 settings-utils-advanced-open_data-label = Otevřít složku
@@ -523,63 +1140,133 @@ settings-utils-advanced-open_logs-description = Otevřít složku s konfiguračn
 settings-utils-advanced-open_logs-label = Otevřít složku
 
 ## Home Screen
-
 settings-home-list-layout = Uspořádání seznamu trackerů
 settings-home-list-layout-desc = Vyberte jedno z možných uspořádání domovské obrazovky.
 settings-home-list-layout-grid = Mřížka
 settings-home-list-layout-table = Tabulka
+settings-home-table_columns = Sloupce tabulky
+settings-home-table_columns-desc = Vyberte, které sloupce se mají zobrazit v tabulce trackerů
+settings-home-table_columns-move_up = Posunout { $column } doleva
+settings-home-table_columns-move_down = Posunout { $column } doprava
+settings-home-display_group = Zobrazení
+settings-home-tracker_display = Informace o trackeru
+settings-home-tracker_display-desc = Vyberte, které další podrobnosti se mají u trackerů zobrazovat
+settings-home-tracker_display-battery_runtime_estimate = Odhadovaná výdrž baterie
+settings-home-tracker_display-battery_voltage = Napětí baterie
+settings-home-tracker_display-numeric_signal = Číselná síla signálu
 
 ## Tracking Checklist
-
+settings-tracking_checklist-active_steps = Aktivní kroky
+settings-tracking_checklist-active_steps-desc = Vyberte, které kroky se zobrazují v kontrolním seznamu sledování. Vypnutím krok skryjete, dokud jej znovu nezapnete – na rozdíl od možnosti Ignorovat, která platí jen pro aktuální relaci.
 
 ## Setup/onboarding menu
-
 onboarding-skip = Přeskočit nastavení
 onboarding-continue = Pokračovat
 onboarding-previous_step = Předchozí krok
-onboarding-setup_warning =
-    <b>Varování:</b> Pro dobré trackování je vyžadována počáteční kalibrace a nastavení,
+onboarding-setup_warning = <b>Varování:</b> Pro dobré trackování je vyžadována počáteční kalibrace a nastavení,
     Je nutné, pokud používáte { -app-name } poprvé.
 onboarding-setup_warning-skip = Přeskočit nastavení
 onboarding-setup_warning-cancel = Pokračovat v nastavení
 
 ## Quiz
-
 onboarding-quiz_continue = Pokračovat
 onboarding-quiz_back = Paže dozadu
+onboarding-quiz-more_sets_modal-title = Připojili jste už všechny své trackery?
+onboarding-quiz-more_sets_modal-desc = Pokud máte sady různých modelů, můžeme je připojit rovnou teď!
+onboarding-quiz-more_sets_modal-confirm = Všechny své trackery mám připojené
+onboarding-quiz-more_sets_modal-cancel = Chci připojit další trackery
+onboarding-quiz-slimeset-title = Jaký typ trackerů připojujete?
+onboarding-quiz-slimeset-description = Pokud máte více sad, zeptáme se vás později v průběhu procesu znovu
+onboarding-quiz-slimeset-official-sets = Trackery SlimeVR
+onboarding-quiz-slimeset-thirdparty-sets = Trackery třetích stran nebo DIY
+onboarding-quiz-slimeset-answer-regular = SlimeVR V1.0 a V1.2
+onboarding-quiz-slimeset-answer-butterfly = Butterfly
+onboarding-quiz-slimeset-answer-wifi = Wi-Fi tracker
+onboarding-quiz-slimeset-answer-dongle = Tracker s přijímačem
+onboarding-quiz-usage-title = K čemu budete své trackery používat?
+onboarding-quiz-usage-description = Pokud plánujete { -app-name } používat k více účelům, můžete příslušná nastavení později změnit.
+onboarding-quiz-usage-answer-VRC = Hraní ve VR (např. VRChat)
+onboarding-quiz-usage-answer-mocap_vtubing = Mocap a VTubing
+onboarding-quiz-runtime-title = Spouštíte hry přes SteamVR, nebo přímo v samotném headsetu (samostatně)?
+onboarding-quiz-runtime-answer-steamvr = SteamVR
+onboarding-quiz-runtime-answer-standalone = Samostatně
+onboarding-quiz-mocap_preferences-title = Předvolby mocapu
+onboarding-quiz-mocap_preferences-desc = Určete, jak plánujete { -app-name } používat pro mocap nebo VTubing
+onboarding-quiz-mocap_preferences-playspace-title = Jaký je váš herní prostor?
+onboarding-quiz-mocap_preferences-playspace-desc = Pokud stojíte, { -app-name } se pokusí sledovat chůzi namísto ukotvení na jednom místě.
+onboarding-quiz-mocap_preferences-playspace-sitting = Vsedě
+onboarding-quiz-mocap_preferences-playspace-standing = Vstoje
+onboarding-quiz-mocap_preferences-vrm_model-title = Máte VRM model? (Volitelné)
+onboarding-quiz-mocap_preferences-vrm_model-desc = Načtení VRM modelu zlepší kvalitu sledování a kompatibilitu s aplikacemi využívajícími VMC.
+onboarding-quiz-mocap_preferences-head_tracker-title = Máte na hlavě tracker nebo VR headset?
 onboarding-quiz-mocap_preferences-head_tracker-yes = Ano
+onboarding-quiz-mocap_preferences-head_tracker-no = Ne
+onboarding-quiz-mocap_preferences-head_tracker_location-title = Kde je umístěn váš hlavový tracker?
+onboarding-quiz-mocap_preferences-head_tracker_location-forehead = Čelo
+onboarding-quiz-mocap_preferences-head_tracker_location-face = Obličej
 
 ## Wi-Fi setup
-
 onboarding-wifi_creds-back-v2 = Jít zpět
 onboarding-wifi_creds-v2 = Trackey používající Wi-Fi
+
+# This cares about multilines
+onboarding-wifi_creds-description-v2 = Většina trackerů (například trackery SlimeVR 1.0, 1.1 a 1.2) se k serveru připojuje přes Wi-Fi.
+    Použijte přihlašovací údaje Wi-Fi sítě, ke které je vaše zařízení aktuálně připojeno.
+onboarding-wifi_creds-continue = Pokračovat s Wi-Fi
 onboarding-wifi_creds-submit = Odeslat!
 onboarding-wifi_creds-retry = Opakovat
 onboarding-wifi_creds-ssid-label = Název Wi-Fi
 onboarding-wifi_creds-ssid =
     .placeholder = Zadejte název Wi-Fi
 onboarding-wifi_creds-ssid-required = Je vyžadován název sítě Wi-Fi
+onboarding-wifi_creds-ssid-scan =
+    .placeholder = Vyberte Wi-Fi síť
+onboarding-wifi_creds-network_band_tip = Trackery mohou používat pouze 2,4GHz Wi-Fi sítě. Pokud se vaše síť v seznamu nezobrazuje, zkontrolujte, zda máte na routeru zapnuté pásmo 2,4 GHz.
+onboarding-wifi_creds-scan_idle = Připojte tracker přes USB pro vyhledání okolních Wi-Fi sítí.
+onboarding-wifi_creds-scanning = Vyhledávání Wi-Fi sítí...
+onboarding-wifi_creds-scan_unsupported = Vyhledávání Wi-Fi sítí zatím firmware tohoto trackeru nepodporuje. Zadejte název sítě ručně.
+onboarding-wifi_creds-scan_failed = Vyhledávání Wi-Fi v trackeru selhalo.
+onboarding-wifi_creds-scan_error_no_device = Nepodařilo se najít žádný tracker připojený přes USB pro vyhledání Wi-Fi sítí.
+onboarding-wifi_creds-scan_error_no_logs = Během vyhledávání Wi-Fi se nepodařilo načíst sériové protokoly z trackeru.
+onboarding-wifi_creds-rescan = Znovu vyhledat
+onboarding-wifi_creds-enter_manually = Nevidíte svou síť? Zadejte ji ručně
+onboarding-wifi_creds-use_scanned = Raději vybrat z nalezených sítí
 onboarding-wifi_creds-password =
     .label = Heslo
-    .placeholder = Enter your Wi-Fi password
+    .placeholder = Zadejte heslo k Wi-Fi
 onboarding-wifi_creds-dongle-title = Trackery používající dongle
+onboarding-wifi_creds-dongle-description = Pokud jste k trackerům dostali přijímač (dongle), zapojte jej do zařízení a můžete rovnou začít!
+onboarding-wifi_creds-dongle-wip = Na této sekci se stále pracuje. Brzy přibude samostatná stránka pro správu trackerů připojovaných přes přijímač.
 onboarding-wifi_creds-dongle-continue = Pokračovat s donglem
 
 ## Install info
-
+install-info_udev-rules_modal_title = Přístupová pravidla udev pro hardware nebyla nalezena
+install-info_udev-rules_warning = Pro přístup k sériové konzoli a připojení přijímače jsou vyžadována přístupová pravidla udev. Pravidla udev přidáte vložením následujícího příkazu do terminálu.
 install-info_udev-rules_modal_button = Zavřít
+install-info_udev-rules_modal-dont-show-again_checkbox = Příště nezobrazovat
 
 ## Setup start
-
 onboarding-home = Vítejte ve { -app-name }
 onboarding-home-start = Pusťme se do toho!
 
 ## Tracker connection setup
-
 onboarding-connect_tracker-title = Připojení trackerů
+onboarding-connect_tracker-description = Zadejte níže svou Wi-Fi síť a jednou ji odešlete. Každý tracker, který nyní nebo později připojíte přes USB, tyto přihlašovací údaje automaticky použije.
+onboarding-connect_tracker-learn_more = Zjistit více
 onboarding-connect_tracker-issue-serial = Mám potíže s připojením!
+onboarding-connect_tracker-usb = USB tracker
+onboarding-connect_tracker-tracker_mac_name = Wi-Fi tracker ({ $suffix })
+onboarding-connect_tracker-tracker_port_name = USB tracker ({ $port })
+onboarding-connect_tracker-network_profile-ignore = Firewall mám nastavený a vím, co dělám
+onboarding-connect_tracker-waiting_first_title = Čekání na první tracker
+onboarding-connect_tracker-waiting_first_desc = Začněte připojením jednoho trackeru přes USB.
+onboarding-connect_tracker-scan_results_title = Vyberte síť a zadejte heslo
+onboarding-connect_tracker-scan_results_desc = Pro připojení trackerů zadejte vlevo přihlašovací údaje k Wi-Fi.
+onboarding-connect_tracker-all_caught_up = Vše je připraveno. Další můžete kdykoli připojit
+onboarding-connect_tracker-shake_tip = Nejste si jisti, který tracker je který? Zatřeste s ním a v seznamu se rozsvítí.
 onboarding-connect_tracker-close = Zavřít
 onboarding-connect_tracker-connection_status-serial_init = Připojuji se k sériovému zařízení
+onboarding-connect_tracker-connection_status-obtaining_mac_address = Získávání MAC adresy trackeru
 onboarding-connect_tracker-connection_status-provisioning = Odesílám přihlašovací údaje WiFi
 onboarding-connect_tracker-connection_status-connecting = Pokouším se připojit k WiFi
 onboarding-connect_tracker-connection_status-looking_for_server = Hledám server
@@ -588,8 +1275,11 @@ onboarding-connect_tracker-connection_status-could_not_find_server = Nelze nají
 onboarding-connect_tracker-connection_status-done = Připojeno k serveru
 onboarding-connect_tracker-connection_status-no_serial_log = Nepodařilo se získat protokoly z trackeru
 onboarding-connect_tracker-connection_status-no_serial_device_found = Nepodařilo se nalézt tracker přes USB
+onboarding-connect_tracker-connection_error-desc = Ujistěte se, že jste správně zadali název sítě (SSID) a heslo k Wi-Fi a že je vaše 2,4GHz síť aktivní.
+onboarding-connect_tracker-could_not_find_server-desc = Tracker se připojil k Wi-Fi, ale v místní síti se mu nepodařilo najít server { -app-name }. Zkontrolujte nastavení firewallu.
 onboarding-connect_serial-error-modal-no_serial_log = Je tracker zapnutý?
 onboarding-connect_serial-error-modal-no_serial_log-desc = Ujistěte se, že je tracker zapnutý a připojený k vašemu počátači
+
 # $amount (Number) - Amount of trackers connected (this is a number, but you can use CLDR plural rules for your language)
 # More info on https://www.unicode.org/cldr/cldr-aux/charts/22/supplemental/language_plural_rules.html
 # English in this case only has 2 plural rules, which are "one" and "other",
@@ -597,61 +1287,170 @@ onboarding-connect_serial-error-modal-no_serial_log-desc = Ujistěte se, že je 
 # if $amount is 0 then we say "No trackers connected"
 onboarding-connect_tracker-connected_trackers =
     { $amount ->
-        [0] Žádné připojené trackery
-        [one] 1 připojený tracker
-        [few] { $amount } připojené trackery
-       *[other] { $amount } připojených trackerů
+    [0] Žádné připojené trackery
+    [one] 1 připojený tracker
+    [few] { $amount } připojené trackery
+    *[other] { $amount } připojených trackerů
     }
+onboarding-connect_tracker-setting_up = Nastavování ({ $amount })
 onboarding-connect_tracker-next = Připojil jsem všechny své trackery
 
 ## Tracker assignment setup
-
 onboarding-assign_trackers-title = Přiřazení trackerů
+onboarding-assign_trackers-description = Vyberte, který tracker patří na které místo. Klikněte na část těla, kam chcete tracker umístit.
+onboarding-assign_trackers-reset_assignments = Resetovat všechna přiřazení
+
 # Look at translation of onboarding-connect_tracker-connected_trackers on how to use plurals
 # $assigned (Number) - Trackers that have been assigned a body part
 # $trackers (Number) - Trackers connected to the server
 onboarding-assign_trackers-assigned =
     { $trackers ->
-        [one] { $assigned } z { $trackers } trackerů bylo přiřazeno
-        [few] { $assigned } z { $trackers } trackerů bylo přiřazeno
-       *[other] { $assigned } z { $trackers } trackerů bylo přiřazeno
+    [one] { $assigned } z { $trackers } trackerů bylo přiřazeno
+    [few] { $assigned } z { $trackers } trackerů bylo přiřazeno
+    *[other] { $assigned } z { $trackers } trackerů bylo přiřazeno
     }
+onboarding-assign_trackers-all_assigned-title = Všechny trackery jsou přiřazeny!
+onboarding-assign_trackers-all_assigned-description = Jste připraveni přejít k dalšímu kroku
+onboarding-assign_trackers-no_trackers-title = Nejsou připojeny žádné trackery
+onboarding-assign_trackers-no_trackers-description = Připojte tracker, abyste jej mohli přiřadit k části těla
+onboarding-assign_trackers-no_trackers-connect = Připojit trackery
+onboarding-assign_trackers-show_all = Zobrazit všechny části těla
+onboarding-assign_trackers-show_all-short = Zobrazit všechny části
+onboarding-assign_trackers-tap_modal-title = Přiřadit poklepáním
+onboarding-assign_trackers-tap_modal-description = Dvakrát poklepejte na tracker, který chcete přiřadit, nebo jednou stiskněte jeho tlačítko. Tracker také můžete přetáhnout ze seznamu.
 onboarding-assign_trackers-tap_modal-cancel = Zrušit
+onboarding-assign_trackers-mobile-idle_title =
+    { $remaining ->
+    [one] Zbývá přiřadit 1 tracker
+    [few] Zbývají přiřadit { $remaining } trackery
+    [many] Zbývá přiřadit { $remaining } trackeru
+    *[other] Zbývá přiřadit { $remaining } trackerů
+    }
+onboarding-assign_trackers-mobile-idle_hint = Klepněte na místo na těle, nebo otevřete seznam níže
+onboarding-assign_trackers-mobile-idle_hint-open = Vyberte tracker a pak klepněte na příslušné místo na těle
+onboarding-assign_trackers-mobile-choose_tracker = Vyberte tracker pro { $part }
+onboarding-assign_trackers-mobile-choose_tracker-hint = Nebo na něj dvakrát poklepejte na těle
+onboarding-assign_trackers-mobile-choose_tracker-current = Aktuálně { $tracker }
+onboarding-assign_trackers-mobile-choose_spot = Vyberte místo pro { $tracker }
+onboarding-assign_trackers-mobile-choose_spot-hint = Klepněte na místo na těle výše
+onboarding-assign_trackers-mobile-unassign = Zrušit přiřazení: { $part }
 onboarding-assign_trackers-tab-body = Tělo
 onboarding-assign_trackers-tab-fingers = Prsty
+onboarding-assign_trackers-tab-toes = Prsty u nohou
 onboarding-assign_trackers-side-right = Pravá
 onboarding-assign_trackers-side-left = Levá
+
+# Accessible name for the left/right pill radiogroup in the assignment panel header
+onboarding-assign_trackers-side = Strana těla
+
 # Accessible name for the mirror-view pill toggle in the assignment panel header
 onboarding-assign_trackers-mirror = Zrcadlit náhled
+onboarding-assign_trackers-finger-thumb = Palec
+onboarding-assign_trackers-finger-index = Ukazováček
+onboarding-assign_trackers-finger-middle = Prostředníček
+onboarding-assign_trackers-finger-ring = Prsteníček
+onboarding-assign_trackers-finger-little = Malíček
+onboarding-assign_trackers-toes-middle = Prostřední prsty u nohou
+onboarding-assign_trackers-toe-big = Palec u nohy
+onboarding-assign_trackers-toe-index = Druhý prst u nohy
+onboarding-assign_trackers-toe-middle = Prostřední prst u nohy
+onboarding-assign_trackers-toe-ring = Čtvrtý prst u nohy
+onboarding-assign_trackers-toe-little = Malíček u nohy
+onboarding-assign_trackers-joint-distal = Distální
+onboarding-assign_trackers-joint-intermediate = Střední
+onboarding-assign_trackers-joint-proximal = Proximální
+onboarding-assign_trackers-joint-metacarpal = Záprstní
 
 ## Tracker assignment warnings
+# Note for devs, number is used for representing boolean states per bit.
+# $unassigned (Number) - Bits are based on BodyAssignment.ASSIGNMENT_RULES order
+# $part (String) - the body part a tracker is assigned to
+# $missing (String) - the body parts it still needs, already formatted as a list
+onboarding-assign_trackers-warning = Část { $part } je přiřazena, ale je potřeba přiřadit také { $missing }!
 
+# $parts (String) - the body parts still missing a tracker, formatted as a list
+# $count (Number) - how many of them there are
+onboarding-assign_trackers-warning-required =
+    { $count ->
+    [one] { $parts } stále potřebuje tracker
+    [few] { $parts } stále potřebují trackery
+    [many] { $parts } stále potřebují trackery
+    *[other] { $parts } stále potřebují trackery
+    }
 
 ## Tracker mounting method choose
-
 onboarding-choose_mounting = Jakou metodu nasazení trackerů chcete použít?
+
 # Multiline text
 onboarding-choose_mounting-description = Správná orientace nasazení zajistí přesné sledování trackerů na těle.
 
 ## Mounting method
+mounting_method_modal-title = Jak chcete nakalibrovat své trackery?
+mounting_method_modal-description = Orientace nasazení koriguje způsob umístění trackerů na vašem těle. Toto nastavení můžete později změnit.
 
+# Italicized text
+mounting_method-recommended = Doporučeno
+mounting_method-select = Vybrat
+mounting_method-step = Kalibrace krokem
+mounting_method-step-description = Udělejte krok vpřed a nakalibrujte své trackery.
+mounting_method-step-needs_positional_head = Vyžaduje headset nebo tracker se sledováním polohy.
+mounting_method-pose = Kalibrace pózou
+mounting_method-pose-description = Zaujměte lyžařský postoj a nakalibrujte své trackery.
+mounting_method-manual = Ruční nastavení nasazení
+mounting_method-manual-description = Vyberte orientaci nasazení pro každý tracker ručně.
 
 ## Tracker step mounting setup
-
+onboarding-step_mounting-title = Kalibrace nasazení krokem
+onboarding-step_mounting-description = Aby vaše trackery fungovaly správně, musíme jim přiřadit orientaci nasazení, která odpovídá jejich skutečnému umístění na těle.
+onboarding-step_mounting-step-title = Kalibrace nasazení krokem
+onboarding-step_mounting-step-0 = 1. Stiskněte tlačítko „Kalibrace nasazení“.
+onboarding-step_mounting-step-1 = 2. Udělejte jeden krok vpřed, zastavte se a zůstaňte v klidu, dokud se kalibrace nedokončí.
 
 ## Step mounting calibration
+step_mounting-title = Kalibrace nasazení krokem
 
+# $status (String) - StepMountingStatus enum member name
+step_mounting-instructions-WAITING_FOR_MOVEMENT = Udělejte krok vpřed a pak zůstaňte stát v klidu.
+step_mounting-instructions-RECORDING = Jakmile se zastavíte, nehýbejte se – stále nahráváme.
+step_mounting-instructions-NEED_MORE_MOVEMENT = Nízká jistota měření — udělejte další krok nebo se vraťte na výchozí místo a pak zůstaňte stát v klidu.
+step_mounting-instructions-PROCESSING = Chvilku počkejte, vypočítává se posun nasazení...
+step_mounting-status-WAITING_FOR_MOVEMENT = Čekání na pohyb...
+step_mounting-status-RECORDING = Zaznamenávání kroku...
+step_mounting-status-NEED_MORE_MOVEMENT = Udělejte další krok nebo ustupte zpět...
+step_mounting-status-PROCESSING = Zpracování...
+step_mounting-status-DONE = Hotovo!
+step_mounting-status-ERROR_NO_DATA = Nepodařilo se zachytit žádný pohyb. Zkuste to znovu.
+step_mounting-status-ERROR_THRESHOLD_EXCEEDED = Zrychlení trackeru bylo neplatné. Zkuste to znovu.
+step_mounting-status-ERROR_TIMEOUT = Vypršel časový limit při čekání na pohyb. Zkuste to znovu.
+step_mounting-cancel = Zrušit
+step_mounting-close = Zavřít
+step_mounting-next = Další krok
+step_mounting-retry = Zkusit znovu
+settings-general-step_mounting_algorithm = Algoritmus kalibrace nasazení krokem
+settings-general-step_mounting_algorithm-description = Vyberte, jak má kalibrace krokem odhadovat směr trackeru z vašeho kroku.
+settings-general-step_mounting_algorithm-enhanced = Vylepšený (rychlostní + adaptivní)
+settings-general-step_mounting_algorithm-enhanced-description = Používá 600ms předběžnou vyrovnávací paměť a zarovnání v oblasti rychlosti; při nízké spolehlivosti vyzve k dalšímu kroku nebo kroku zpět.
+settings-general-step_mounting_algorithm-classic = Klasický
+settings-general-step_mounting_algorithm-classic-description = Odpovídá původnímu SlimeVR: dvakrát integruje zrychlení v minimálním 3s okně a porovnává koncové posunutí.
+settings-general-fk_settings-constraint_mode = Profil omezení kloubů
+settings-general-fk_settings-constraint_mode-description = Vyberte mezi oddělenými anatomickými limity a kužely omezení z původního SlimeVR pro A/B srovnání.
+settings-general-fk_settings-constraint_mode-anatomical = Vylepšený (anatomický)
+settings-general-fk_settings-constraint_mode-anatomical-description = Odděluje vybočení kotníku (±25°) od inverze/everze, váže rotaci kolene na ohnutí, odděluje boční ohnutí lokte od rotace předloktí a po IK znovu omezuje chodidla.
+settings-general-fk_settings-constraint_mode-classic = Klasický
+settings-general-fk_settings-constraint_mode-classic-description = Odpovídá kuželům omezení z původního SlimeVR (55° kužel kotníku, 65° kužel kolene, bez opětovného omezení kotníku po IK).
 
 ## Tracker manual mounting setup
-
 onboarding-manual_mounting = Manuální nasazení trackerů
 onboarding-manual_mounting-description = Klikněte na každý tracker a vyberte, jakým směrem jsou nasazeny
 onboarding-manual_mounting-next = Další krok
+onboarding-manual_mounting-automatic-title = Automaticky nastaveno
+onboarding-manual_mounting-automatic-description = Těmto trackerům určila směr kalibrace nasazení. Vyberte jeden a nastavte jeho směr ručně.
+onboarding-manual_mounting-assign_link-title = Chybí vám tracker?
+onboarding-manual_mounting-assign_link-description = Zobrazují se zde pouze trackery přiřazené k části těla
 
 ## Tracker automatic mounting setup
-
 onboarding-automatic_mounting-title = Kalibrace nasazení
-onboarding-automatic_mounting-description = Pro správnou funkci trackerů SlimeVR jim musíme přiřadit orientaci.  Ta musí odpovídat tomu, jak jsou fyzicky nasměrovány na vašem těle.
+onboarding-automatic_mounting-description = Pro správnou funkci trackerů jim musíme přiřadit orientaci nasazení, aby odpovídala jejich fyzickému umístění na vašem těle.
 onboarding-automatic_mounting-manual_mounting = Manuální nasazení
 onboarding-automatic_mounting-next = Další krok
 onboarding-automatic_mounting-prev_step = Předchozí krok
@@ -659,14 +1458,29 @@ onboarding-automatic_mounting-done-title = Směr nasazení trackerů zkalibrová
 onboarding-automatic_mounting-done-description = Kalibrace nasazení trackerů je dokončena!
 onboarding-automatic_mounting-done-restart = Začít znovu
 onboarding-automatic_mounting-mounting_reset-title = Reset nasazení trackerů
+onboarding-automatic_mounting-mounting_reset-step-0 = 1. Podřepněte si do „lyžařského“ postoje s pokrčenýma nohama a horní částí těla nakloněnou dopředu{ $feet ->
+    [tiptoe] , přičemž zůstaňte na špičkách
+    *[flat] { "" }
+    }. { $arms ->
+    [forward] Natáhněte ruce rovně před sebe.
+    [tpose_up] Rozpažte ruce do stran v úhlu 90 stupňů.
+    [tpose_down] Nechte ruce volně podél těla.
+    *[back] Mějte ruce pokrčené.
+    }
 onboarding-automatic_mounting-mounting_reset-step-1 = 2. Stiskněte tlačítko "Resetovat nasazení trackerů" a  vyčkejte 3 sekundy. Orientace nasazení trackerů se nastaví na základní hodnoty.
+onboarding-automatic_mounting-mounting_reset-feet-step-0 = 1. Stoupněte si na špičky s oběma chodidly směřujícími dopředu. Případně to můžete provést vsedě na židli.
+onboarding-automatic_mounting-mounting_reset-feet-step-1 = 2. Stiskněte tlačítko „Kalibrace chodidel“ a počkejte 3 sekundy, než se orientace nasazení trackerů resetuje.
 onboarding-automatic_mounting-preparation-title = Příprava
 onboarding-automatic_mounting-preparation-v2-step-0 = 1. Stiskněte tlačítko pro "Plný Reset"
+onboarding-automatic_mounting-preparation-v2-step-1 = 2. Stůjte rovně s rukama podél těla a dívejte se dopředu.
 onboarding-automatic_mounting-preparation-v2-step-2 = 3. Zůstaňte v pozici, dokud 3s časovač neskončí.
+onboarding-automatic_mounting-preparation-v2-done = Vypadá to, že jste nedávno už provedli kompletní reset!
+onboarding-automatic_mounting-preparation-example-front = Stůjte rovně, nohy rovnoběžně, ruce podél těla a dívejte se dopředu.
+onboarding-automatic_mounting-preparation-example-side = Z boku stůjte rovně a nenaklánějte se.
+onboarding-automatic_mounting-preparation-example-wrong = Neroztahujte nohy ani ruce.
 onboarding-automatic_mounting-return-home = Hotovo
 
 ## Tracker manual proportions setup
-
 onboarding-manual_proportions-back-scaled = Jít zpět na Škálování Proporcí
 onboarding-manual_proportions-fine_tuning_button = Automatické jemné doladění proporcí
 onboarding-manual_proportions-fine_tuning_button-disabled-tooltip = Pro použití automatického jemného lazení, prosím připojte VR headset
@@ -679,22 +1493,21 @@ onboarding-manual_proportions-all_proportions = Všechny proporce
 onboarding-manual_proportions-estimated_height = Odhadovaná výška uživatele
 
 ## Tracker automatic proportions setup
-
 onboarding-automatic_proportions-back = Zpět na tutoriál
 onboarding-automatic_proportions-title = Změřte své tělo
-onboarding-automatic_proportions-description = Aby trackery SlimeVR fungovaly, potřebujeme znát délku vašich kostí. Tato krátká kalibrace vám to změří.
+onboarding-automatic_proportions-description = Aby vaše trackery fungovaly, potřebujeme znát délku vašich kostí. Tato krátká kalibrace je za vás změří.
 onboarding-automatic_proportions-prev_step = Předchozí krok
 onboarding-automatic_proportions-put_trackers_on-title = Nasaďte si trackery
 onboarding-automatic_proportions-put_trackers_on-description = Pro kalibraci proporcí použijeme trackery, které jste právě přiřadili. Nasaďte si všechny trackery a na obrázku vpravo zkontrolujte, jak je máte nasazené.
 onboarding-automatic_proportions-put_trackers_on-next = Mám nasazené všechny trackery
 onboarding-automatic_proportions-requirements-title = Požadavky
+
 # Each line of text is a different list item
-onboarding-automatic_proportions-requirements-descriptionv2 =
-    Minimálně 5 trackerů: Máte dostatečný počet trackerů pro sledování nohou.
-    Nasazené vybavení: Máte nasazené trackery a headset.
-    Připojení a funkčnost: Trackery a headset jsou připojeny k serveru SlimeVR a fungují správně (bez záseků, odpojování apod.).
-    SteamVR a SlimeVR: Headset odesílá pozici do serveru SlimeVR (obvykle je potřeba mít spuštěný SteamVR a připojený k SlimeVR pomocí ovladače SlimeVR pro SteamVR).
-    Přesné sledování: Sledování funguje a přesně zaznamenává vaše pohyby (například jste provedli kompletní reset a trackery se správně pohybují při kopání, předklonu, sezení apod.).
+onboarding-automatic_proportions-requirements-descriptionv2 = Máte alespoň tolik trackerů, abyste mohli sledovat chodidla (obvykle 5 trackerů).
+    Máte na sobě nasazené trackery a headset.
+    Vaše trackery a headset jsou připojeny k serveru { -app-name } a fungují správně (např. bez záseků, odpojování apod.).
+    Váš headset odesílá údaje o poloze na server { -app-name } (to obvykle znamená mít spuštěný SteamVR připojený k { -app-name } pomocí ovladače SlimeVR pro SteamVR).
+    Vaše sledování funguje a přesně odráží vaše pohyby (např. jste provedli kompletní reset a trackery se pohybují správným směrem při kopání, předklonu, sezení apod.).
 onboarding-automatic_proportions-requirements-next = Přečetl jsem si požadavky
 onboarding-automatic_proportions-start_recording-title = Připravte se hýbat
 onboarding-automatic_proportions-start_recording-description = Připravte se na nahrání několika póz a pohybů. Dostanete přesné instrukce na další obrazovce. Až budete připraveni, stiskněte tlačítko a začněte!
@@ -702,21 +1515,22 @@ onboarding-automatic_proportions-start_recording-next = Spustit nahrávání
 onboarding-automatic_proportions-recording-title = Nahrát
 onboarding-automatic_proportions-recording-description-p0 = Probíhá nahrávání...
 onboarding-automatic_proportions-recording-description-p1 = Proveďte níže uvedené pohyby:
+
 # Each line of text is a different list item
-onboarding-automatic_proportions-recording-steps =
-    Stůj rovně: Postavte se rovně a vzpřímeně.
+onboarding-automatic_proportions-recording-steps = Stůj rovně: Postavte se rovně a vzpřímeně.
     Kroužení hlavou: Udělejte hlavou kruh, jednou kolem dokola.
     Dřep s pohledem do stran: Předkloňte se a dřepněte. V dřepu se otočte pohled doleva a doprava.
     Otáčení horní části těla: S rovnými zády se otočte horní částí těla doleva (proti směru hodinových ručiček), jako byste chtěli rukou sáhnout k zemi. Pak se otočte doprava (po směru hodinových ručiček).
     Kroužení boky: Krouživým pohybem otáčejte boky, jako byste točili hula hoop kruhem.
     Pokud zbývá čas, můžete tyto pohyby opakovat až do konce nahrávání.
 onboarding-automatic_proportions-recording-processing = Zpracovávám výsledek
+
 # $time (Number) - Seconds left for the automatic calibration recording to finish (max 20)
 onboarding-automatic_proportions-recording-timer =
     { $time ->
-        [one] Zbývá 1 sekunda
-        [few] Zbývají { $time } sekundy
-       *[other] Zbývá { $time } sekund
+    [one] Zbývá 1 sekunda
+    [few] Zbývají { $time } sekundy
+    *[other] Zbývá { $time } sekund
     }
 onboarding-automatic_proportions-verify_results-title = Ověření výsledků
 onboarding-automatic_proportions-verify_results-description = Zkontrolujte výsledky níže, vypadají správně?
@@ -726,62 +1540,99 @@ onboarding-automatic_proportions-verify_results-redo = Znovu provést záznam
 onboarding-automatic_proportions-verify_results-confirm = Jsou správné
 onboarding-automatic_proportions-done-title = Tělo změřeno a uloženo.
 onboarding-automatic_proportions-done-description = Kalibrace proporcí vašeho těla je dokončena!
-onboarding-automatic_proportions-error_modal-v2 =
-    <b>Varování:</b> Nastala chyba při odhadu proporcí!
+onboarding-automatic_proportions-error_modal-v2 = <b>Varování:</b> Nastala chyba při odhadu proporcí!
     Pravděpodobně jde o nesprávnou kalibraci umístění trackerů. Ujistěte se že vaše sledování funguje správě než to zkusíte znovu.
     Prosím <docs>Zkontrolujte dokumentaci</docs> nebo se připojte na náš <discord>Discord server</discord> a požádejte o pomoc ^_^
 onboarding-automatic_proportions-error_modal-confirm = Rozumím!
-onboarding-automatic_proportions-smol_warning =
-    Vaše nakonfigurovaná výška { $height } je menší než minimální přijatelná výška { $minHeight }.
+onboarding-automatic_proportions-smol_warning = Vaše nakonfigurovaná výška { $height } je menší než minimální přijatelná výška { $minHeight }.
     <b>Proveďte prosím přeměření a ujistěte se, že jsou hodnoty správné.</b>
 onboarding-automatic_proportions-smol_warning-cancel = Jít zpět
 
 ## User height calibration
-
 onboarding-user_height-title = Jaká je vaše výška?
+onboarding-user_height-need_head_tracker = K provedení kalibrace je vyžadován headset a ovladače s prostorovým sledováním.
 onboarding-user_height-calculate = Vypočítejte mou výšku automaticky
+onboarding-user_height-error_bounds = Zadaná hodnota je příliš vysoká nebo příliš nízká
+onboarding-user_height-error_format = Chybný formát zadání
 onboarding-user_height-next_step = Uložit a pokračovat
 onboarding-user_height-manual-proportions = Manuální Proporce
 onboarding-user_height-calibration-title = Průběh kalibrace
+onboarding-user_height-calibration-RECORDING_FLOOR = Dotkněte se podlahy špičkou ovladače
 onboarding-user_height-calibration-WAITING_FOR_RISE = Postavte se zpátky
+onboarding-user_height-calibration-WAITING_FOR_FW_LOOK = Postavte se zpět a dívejte se dopředu
 onboarding-user_height-calibration-WAITING_FOR_FW_LOOK-ok = Ujistěte se, že je vaše hlava ve vodorovné pozici
 onboarding-user_height-calibration-WAITING_FOR_FW_LOOK-low = Nedívejte se na podlahu
 onboarding-user_height-calibration-WAITING_FOR_FW_LOOK-high = Nedívej se příliš vysoko
+onboarding-user_height-calibration-WAITING_FOR_CONTROLLER_PITCH = Ujistěte se, že ovladač směřuje dolů
 onboarding-user_height-calibration-RECORDING_HEIGHT = Znovu se postavte a nehýbejte se!
 onboarding-user_height-calibration-DONE = Úspěch!
 onboarding-user_height-calibration-ERROR_TIMEOUT = Časový limit kalibrace vypršel, zkuste to znovu.
+onboarding-user_height-calibration-ERROR_TOO_HIGH = Zjištěná výška uživatele je příliš vysoká, zkuste to znovu.
+onboarding-user_height-calibration-ERROR_TOO_SMALL = Zjištěná výška uživatele je příliš malá. Na konci kalibrace stůjte rovně a dívejte se dopředu.
 onboarding-user_height-calibration-error = Kalibrace selhala
+onboarding-user_height-manual-tip = Při úpravě výšky vyzkoušejte různé pózy a sledujte, jak kostra odpovídá vašemu tělu.
+onboarding-user_height-reset-warning = <b>Upozornění:</b> Tímto se vaše proporce resetují tak, aby vycházely z vaší výšky.
+    Opravdu to chcete udělat?
 
 ## Home
-
 home-settings = Nastavení domovské stránky
 home-settings-close = Zavřít
+home-connection_group-wifi = Wi-Fi trackery
+home-connection_group-driver = VR zařízení
+home-connection_group-vmc = VMC trackery
+home-connection_group-vrc = VRChat OSC trackery
+home-new_trackers-count =
+    { $count ->
+    [one] { $count } nový tracker
+    [few] { $count } nové trackery
+    [many] { $count } nového trackeru
+    *[other] { $count } nových trackerů
+    }
+home-new_trackers-pill =
+    { $count ->
+    [one] { $count } nový
+    [few] { $count } nové
+    [many] { $count } nového
+    *[other] { $count } nových
+    }
+home-new_trackers-add = Přidat
+home-new_trackers-add_all = Přidat vše
+home-new_trackers-adding = Připojování…
+home-new_trackers-ignore = Ignorovat do restartu { -app-name }
+home-new_trackers-official_board = SlimeVR Tracker
+home-no_trackers-title = Nejsou připojeny žádné trackery
+home-no_trackers-description = Začněte připojením trackeru nebo zapnutím svých stávajících trackerů
 home-no_trackers-connect = Připojení trackerů
+home-no_trackers-guide = Zobrazit průvodce nastavením
+
+# Accessible names and tooltips for the icon-only buttons in a connection group's toolbox
+tracker-connection-metrics = Živá telemetrie
+tracker-connection-dongle_settings = Nastavení přijímače
+tracker-connection-collapse = Sbalit skupinu
+tracker-connection-expand = Rozbalit skupinu
 
 ## Trackers Still On notification
-
 trackers_still_on-modal-title = Máte trackery stále zapnuté
-trackers_still_on-modal-description =
-    Jeden nebo více trackerů jsou stále zapnuty.
+trackers_still_on-modal-description = Jeden nebo více trackerů jsou stále zapnuty.
     Opravdu chcete ukončit { -app-name }?
 trackers_still_on-modal-confirm = Zavřít { -app-name }
 trackers_still_on-modal-cancel = Dejte my chvilku!
 
 ## Firmware tool globals
-
 firmware_tool-next_step = Další krok
 firmware_tool-previous_step = Předchozí krok
 firmware_tool-ok = Vypadá to dobře
 firmware_tool-retry = Zkusit znovu
+firmware_tool-select_all = Vybrat všechny trackery
 firmware_tool-loading = Načítání...
 
 ## Firmware tool Steps
-
 firmware_tool = Nástroj pro DIY firmwere
 firmware_tool-description = Umožní vám konfigurovat a flashovat vaše DIY trackery
 firmware_tool-not_available = Jejda, nástroj pro firmware není v momentální chvíli k dispozici, Vraťte se později!
 firmware_tool-not_compatible = Nástroj pro firmware není kompatibilní s touhle verzí serveru. Aktualizujte prosím svůj server.
 firmware_tool-select_source = Vyberte firmware k flashování
+firmware_tool-select_source-description = Vyberte firmware, který chcete nahrát na desku
 firmware_tool-select_source-error = Nelze načíst Zdroje
 firmware_tool-select_source-board_type = Typ desky
 firmware_tool-select_source-firmware = Zdrojový kód firmwaru
@@ -789,9 +1640,16 @@ firmware_tool-select_source-version = Verze firmwaru
 firmware_tool-select_source-official = SlimeVR
 firmware_tool-select_source-dev = Vývojářské
 firmware_tool-select_source-latest = Nejnovější
+firmware_tool-select_source-prerelease = Předběžné vydání
 firmware_tool-select_source-not_selected = Nebyl vybrán žádný zdroj
+firmware_tool-select_source-no_boards = Pro tento zdroj nejsou dostupné žádné desky
+firmware_tool-select_source-no_versions = Pro tento zdroj nejsou dostupné žádné verze
 firmware_tool-board_defaults = Nekonfigurujte vaší desku
+firmware_tool-board_defaults-description = Nastavte piny nebo volby odpovídající vašemu hardwaru
 firmware_tool-board_defaults-add = Přidat
+
+# Accessible name for the trash icon that removes a component
+firmware_tool-board_defaults-remove = Odebrat
 firmware_tool-board_defaults-reset = Restartovat do výchozího nastavení
 firmware_tool-board_defaults-error-required = Povinné pole
 firmware_tool-board_defaults-error-format = Neplatný formát
@@ -801,14 +1659,18 @@ firmware_tool-flash_method_step-description = Prosím zvolte metodu flashování
 firmware_tool-flash_method_step-ota-v2 =
     .label = Wi-Fi
     .description = Použijte "wireless" metodu. Vaše trackery budou používát Wi-Fi pro aktualizování jejich firmweru. Funguje pouze u trackerů, které již byly nastaveny.
+firmware_tool-flash_method_step-ota-info = Vaše přihlašovací údaje k Wi-Fi použijeme k nahrání firmwaru do trackeru a ověření, že vše proběhlo v pořádku.
+    <b>Vaše přihlašovací údaje k Wi-Fi neukládáme!</b>
 firmware_tool-flash_method_step-serial-v2 =
     .label = USB
     .description = Použíjte USB kabel k aktualizování vaších trackerů
 firmware_tool-flashbtn_step = Stiskněte tlačítko bootu btn
 firmware_tool-flashbtn_step-description = Než přejdeme na další krok, je tady pár věcí které musíte udělat
 firmware_tool-flashbtn_step-board_SLIMEVR = Vypněte tracker, vyndejte z obalu (jestli v nějakém je), Připojte USB kabel k tomuto počítači a poté následujte jeden z kroků revize odpovídající k vaší verzi desky trackeru SlimeVR:
-firmware_tool-flashbtn_step-board_OTHER =
-    Před flashováním, pravděpodobně budete muset přepnout tracker do bootloader režimu.
+firmware_tool-flashbtn_step-board_SLIMEVR-r11-v2 = Zapněte tracker a zároveň zkratujte druhou obdélníkovou plošku FLASH od okraje na horní straně desky s kovovým stíněním mikrokontroléru. LED na trackeru by měla krátce bliknout.
+firmware_tool-flashbtn_step-board_SLIMEVR-r12-v2 = Zapněte tracker a zároveň zkratujte kulatou plošku FLASH na horní straně desky s kovovým stíněním mikrokontroléru. LED na trackeru by měla krátce bliknout.
+firmware_tool-flashbtn_step-board_SLIMEVR-r14-v2 = Zapněte tracker a zároveň držte stisknuté tlačítko FLASH na horní straně desky. LED na trackeru by měla krátce bliknout.
+firmware_tool-flashbtn_step-board_OTHER = Před flashováním, pravděpodobně budete muset přepnout tracker do bootloader režimu.
     Ve většině případů to znamená stisknutí boot tlačítka na desce trakeru před tím než začne proces flashování.
     Pokud procesu flashování vyprší čas hned na začátku flashování, to nejspíš znamená že tracker nebyl v řežimu bootloaderu
     Podívejte se prosím na instrukce procesu flashování pro desku vašeho zařízení, aby jste zjistili jak se dostat do režimu bootloaderu
@@ -819,6 +1681,7 @@ firmware_tool-flash_method_serial-title = Flashování přes USB
 firmware_tool-flash_method_serial-wifi = Přihlašovací údaje Wi-Fi:
 firmware_tool-flash_method_serial-devices-label = Detekována Sériová Zařízení:
 firmware_tool-flash_method_serial-devices-placeholder = Vyberte sériové zařízení
+firmware_tool-flash_method_serial-unknown_device = { $name } (nerozpoznáno)
 firmware_tool-flash_method_serial-no_devices = Nebyla nalezena žádná kompatibilní seriová zařízení, prosím ujistěte se že trackery jsou připojeny
 firmware_tool-build_step = Sestavování
 firmware_tool-build_step-description = Firmwere se sestavuje, čekejte prosím
@@ -829,7 +1692,7 @@ firmware_tool-flashing_step-flash_more = Flashnout více trackerů
 firmware_tool-flashing_step-exit = Odejít
 
 ## firmware tool build status
-
+firmware_tool-build-QUEUED = Čeká na sestavení…
 firmware_tool-build-CREATING_BUILD_FOLDER = Vytváření složky pro sestavení
 firmware_tool-build-DOWNLOADING_SOURCE = Stahování zdrojového kódu
 firmware_tool-build-EXTRACTING_SOURCE = Extrahování zdrojového kódu
@@ -839,23 +1702,24 @@ firmware_tool-build-DONE = Sestavení dokončeno
 firmware_tool-build-ERROR = Nepodařilo se sestavit firmwere
 
 ## Firmware update status
-
 firmware_update-status-DOWNLOADING = Stahování firmwaru
 firmware_update-status-NEED_MANUAL_REBOOT-v2 = Vypněte a znovu zapněte tracker prosím
+firmware_update-status-AUTHENTICATING = Ověřování u MCU
 firmware_update-status-UPLOADING = Nahrávání firmwaru
+firmware_update-status-SYNCING_WITH_MCU = Synchronizace s MCU
 firmware_update-status-REBOOTING = Restartování trackeru
 firmware_update-status-PROVISIONING = Nastavování přihlašovacích údajů pro síť Wi-Fi
 firmware_update-status-DONE = Aktualizace byla dokončena!
 firmware_update-status-ERROR_DEVICE_NOT_FOUND = Zařízení se nepodařilo nalézt
 firmware_update-status-ERROR_TIMEOUT = Vypršel časový limit pro proces aktualizace
 firmware_update-status-ERROR_DOWNLOAD_FAILED = Nepodařilo se stáhnout firmware
+firmware_update-status-ERROR_AUTHENTICATION_FAILED = Nepodařilo se ověřit u MCU
 firmware_update-status-ERROR_UPLOAD_FAILED = Nepodařilo se nahrát firmware
 firmware_update-status-ERROR_PROVISIONING_FAILED = Nepodařilo se nastavit přihlašovací údaje pro Wi-Fi
 firmware_update-status-ERROR_UNSUPPORTED_METHOD = Metoda aktualizace není podporována
 firmware_update-status-ERROR_UNKNOWN = Neznámá chyba
 
 ## Dedicated Firmware Update Page
-
 firmware_update-title = Aktualizace firmwaru
 firmware_update-devices = Dostupná zařízení
 firmware_update-devices-description = Prosím zvolte tracker, který chcete aktualizovat na nejnovější verzi SlimeVR firmwaru
@@ -867,18 +1731,16 @@ firmware_update-update = Aktualizovat Zvolené Trackery
 firmware_update-exit = Odejít
 
 ## Tray Menu
-
 tray_menu-show = Zobrazit
 tray_menu-hide = Skrýt
 tray_menu-quit = Ukončit
 
 ## First exit modal
-
 tray_or_exit_modal-title = Co chcete aby "křížek" udělal?
+
 # Multiline text
-tray_or_exit_modal-description =
-    Tímto si zvolíte, zda chcete při stisknutí tlačítka pro zavření ukončit server, nebo jej pouze minimalizovat do systémové lišty.
-    
+tray_or_exit_modal-description = Tímto si zvolíte, zda chcete při stisknutí tlačítka pro zavření ukončit server, nebo jej pouze minimalizovat do systémové lišty.
+
     Toto nastavení můžete později změnit v nastavení aplikace.
 tray_or_exit_modal-radio-exit = Ukončit při zavření
 tray_or_exit_modal-radio-tray = Minimalizovat
@@ -912,6 +1774,7 @@ vrc_config-calibration_visuals = Zobrazit vizualizaci kalibrace
 vrc_config-user_height = Reálná výška uživatele
 vrc_config-tracker_model-UNKNOWN = Neznýmý
 vrc_config-tracker_model-AXIS = Osy
+vrc_config-tracker_model-BOX = Krabice
 vrc_config-tracker_model-SPHERE = Sféra
 vrc_config-tracker_model-SYSTEM = Systém
 vrc_config-avatar_measurement_type-UNKNOWN = Neznámý
@@ -919,36 +1782,626 @@ vrc_config-avatar_measurement_type-HEIGHT = Výška
 vrc_config-avatar_measurement_type-ARM_SPAN = Rozpětí paží
 
 ## Error collection consent modal
-
 error_collection_modal-title = Můžeme sbírat chyby?
+error_collection_modal-subtitle = Sdílení chyb nám pomáhá rychleji nacházet a opravovat problémy.
+error_collection_modal-change_later = Toto nastavení můžete kdykoli později změnit v sekci Chování na stránce nastavení.
 error_collection_modal-confirm = Souhlasím
 error_collection_modal-cancel = Nesouhlasím
 
 ## Crash screen
-
+crash_screen-title = Něco se pokazilo
+crash_screen-description = Rozhraní spadlo. Znovunačtení to obvykle vyřeší. Pokud tento problém nahlásíte, přiložte níže uvedené ID chyby.
+crash_screen-event_id = ID chyby: { $id }
+crash_screen-copy = Zkopírovat ID chyby
+crash_screen-reload = Znovu načíst
 
 ## Tracking checklist section
-
+tracking_checklist = Kontrolní seznam sledování
+tracking_checklist-settings = Nastavení kontrolního seznamu sledování
 tracking_checklist-settings-close = Zavřít
+
+# Accessible name and tooltip for the icon-only button that collapses/expands the checklist panel
+tracking_checklist-collapse = Sbalit kontrolní seznam
+tracking_checklist-expand = Rozbalit kontrolní seznam
 tracking_checklist-status-incomplete = Nejste připraveni používat { -app-name }!
+tracking_checklist-status-partial =
+    { $count ->
+    [one] Máte 1 varování!
+    [few] Máte { $count } varování!
+    [many] Máte { $count } varování!
+    *[other] Máte { $count } varování!
+    }
 tracking_checklist-status-complete = Jste připravení k použití { -app-name }
+tracking_checklist-MOUNTING_METHOD = Vyberte metodu kalibrace nasazení
+tracking_checklist-MOUNTING_METHOD-desc = Vyberte způsob kalibrace orientace trackerů podle toho, jak jsou nasazeny na vašem těle.
+tracking_checklist-MOUNTING_METHOD-settings_desc = Zobrazí se, když jste ještě nevybrali metodu kalibrace nasazení.
+tracking_checklist-MOUNTING_CALIBRATION = Proveďte kalibraci nasazení
+tracking_checklist-MOUNTING_CALIBRATION-settings_desc = Zobrazí se, když vaše trackery potřebují kalibraci nasazení.
+tracking_checklist-FEET_MOUNTING_CALIBRATION = Proveďte kalibraci nasazení chodidel
+tracking_checklist-FEET_MOUNTING_CALIBRATION-settings_desc = Zobrazí se, když trackery na chodidlech potřebují kalibraci nasazení.
 tracking_checklist-FULL_RESET = Proveďte plné obnovení
+tracking_checklist-FULL_RESET-desc = Některé trackery vyžadují provedení resetu.
+tracking_checklist-FULL_RESET-settings_desc = Zobrazí se, když některé z vašich trackerů vyžadují kompletní reset.
+tracking_checklist-STEAMVR_DISCONNECTED = Připojit ke SteamVR
+tracking_checklist-STEAMVR_DISCONNECTED-desc = SteamVR neběží, nebo jste ke SteamVR ještě nepřipojili svůj headset.
+tracking_checklist-STEAMVR_DISCONNECTED-settings_desc = Zobrazí se, když SteamVR neběží nebo není načten ovladač SlimeVR.
+tracking_checklist-STEAMVR_DISCONNECTED-driver_blocked-desc = Ovladač byl službou SteamVR zablokován kvůli předchozímu pádu SteamVR.
+tracking_checklist-STEAMVR_DISCONNECTED-driver_disabled-desc = Ovladač je v nastavení SteamVR zakázán.
+tracking_checklist-STEAMVR_DISCONNECTED-driver_not_installed-desc = Ovladač není nainstalován.
 tracking_checklist-STEAMVR_DISCONNECTED-open = Spusťte SteamVR
+tracking_checklist-STEAMVR_DISCONNECTED-enable = Povolit ovladač
+tracking_checklist-STEAMVR_HANDS_ENABLED = Trackery rukou zapnuty
+tracking_checklist-STEAMVR_HANDS_ENABLED-desc = Zapnuli jste virtuální trackery rukou ve SteamVR. To způsobí, že vstupy tlačítek nebudou ve SteamVR ani ve hrách fungovat.
+tracking_checklist-STEAMVR_HANDS_ENABLED-settings_desc = Zobrazí se, když jsou vaše ruce směrovány do SteamVR/Monado způsobem, který nahrazuje vstupy ze skutečných ovladačů.
+tracking_checklist-STEAMVR_HANDS_ENABLED-go = Zakázat je
+tracking_checklist-STANDABLE_INSTALLED = Standable je nainstalován
+tracking_checklist-STANDABLE_INSTALLED-desc = Standable při souběžném používání s { -app-name } často způsobuje problémy se sledováním. Aby k žádným problémům nedocházelo, měl by být Standable ve Steamu úplně odinstalován.
+    Před odinstalací Standable ve Steamu musíte SteamVR zavřít.
+tracking_checklist-STANDABLE_INSTALLED-settings_desc = Zobrazí se, když je nainstalován Standable, protože při používání s { -app-name } často způsobuje problémy se sledováním.
 tracking_checklist-TRACKERS_REST_CALIBRATION = Kalibrujte vaše trackery
+tracking_checklist-TRACKERS_REST_CALIBRATION-desc = Neprovedli jste kalibraci trackerů. Položte své trackery (zvýrazněné žlutě) na několik sekund na stabilní povrch.
+tracking_checklist-TRACKERS_REST_CALIBRATION-settings_desc = Zobrazí se, když vaše trackery ještě potřebují ležet v klidu na stabilním povrchu kvůli kalibraci.
 tracking_checklist-TRACKER_ERROR = Trackery s chybami
+tracking_checklist-TRACKER_ERROR-desc = Některé z vašich trackerů hlásí chybu. Restartujte prosím trackery zvýrazněné žlutě.
+tracking_checklist-TRACKER_ERROR-settings_desc = Zobrazí se, když tracker nahlásí chybu a je potřeba ho restartovat.
 tracking_checklist-VRCHAT_SETTINGS = Nakonfigurujte nastavení VRChat
+tracking_checklist-VRCHAT_SETTINGS-desc = Máte nesprávně nakonfigurované nastavení VRChatu! To může negativně ovlivnit vaše sledování.
+tracking_checklist-VRCHAT_SETTINGS-settings_desc = Zobrazí se, když by vaše nastavení VRChatu mohlo zhoršit sledování.
 tracking_checklist-VRCHAT_SETTINGS-open = Přejít k varování ve VRChat
+tracking_checklist-UNASSIGNED_HMD = VR headset není přiřazen k hlavě
+tracking_checklist-UNASSIGNED_HMD-desc = VR headset by měl být přiřazen jako tracker hlavy.
+tracking_checklist-UNASSIGNED_HMD-settings_desc = Zobrazí se, když váš VR headset není přiřazen k hlavě.
 tracking_checklist-NETWORK_PROFILE_PUBLIC = Změňte profil sítě
+tracking_checklist-NETWORK_PROFILE_PUBLIC-desc =
+    {$count ->
+    [one] Váš síťový profil je aktuálně nastaven jako Veřejný ({$adapters}).
+    Toto nastavení se pro správné fungování aplikace { -app-name } nedoporučuje.
+    <PublicFixLink>Zde se dozvíte, jak to opravit.</PublicFixLink>
+    *[other] Některé vaše síťové adaptéry jsou nastaveny jako veřejné:
+    {$adapters}
+    Toto nastavení se pro správné fungování aplikace { -app-name } nedoporučuje.
+    <PublicFixLink>Zde se dozvíte, jak to opravit.</PublicFixLink>
+    }
 tracking_checklist-NETWORK_PROFILE_PUBLIC-open = Otevřete Ovládací Panel
+tracking_checklist-NETWORK_PROFILE_PUBLIC-settings_desc = Zobrazí se, když je síťový adaptér nastaven jako Veřejný, což může bránit připojení trackerů.
 tracking_checklist-STAY_ALIGNED_CONFIGURED = Nakonfigurujte Zůstaň Srovnaný
+tracking_checklist-STAY_ALIGNED_CONFIGURED-desc = Zaznamenejte pózy Stay Aligned pro snížení driftu
+tracking_checklist-STAY_ALIGNED_CONFIGURED-settings_desc = Zobrazí se, když není povoleno Stay Aligned.
+tracking_checklist-STAY_ALIGNED_CONFIGURED-open = Otevřít nastavení Stay Aligned
+tracking_checklist-VRCHAT_OSC_TRACKING_DISABLED = Povolit data sledování VRChat OSC
+tracking_checklist-VRCHAT_OSC_TRACKING_DISABLED-desc = VRChat je připojen, ale neposílá zpět data o sledování hlavy a rukou. Zapněte přepínač OSC tracking data v nastavení VRChatu. <OscTrackingLink>Zobrazit návod k zapnutí.</OscTrackingLink>
+tracking_checklist-VRCHAT_OSC_TRACKING_DISABLED-settings_desc = Zobrazí se, když je VRChat připojen, ale neposílá zpět data o sledování vaší hlavy a rukou.
+tracking_checklist-VRCHAT_OSC_TRACKING_DISABLED-open = Přejít do nastavení VRChat OSC
 tracking_checklist-ignore = Ignorovat
-preview-mocap_mode_soon = Režim Mocap (brzy™)
+preview-recenter_mocap = Vycentrovat mocap režim
 preview-disable_render = Vypnout vykreslování
 preview-disabled_render = Vykreslování vypnuto
+preview-render_mode = Změnit režim vykreslování
+preview-reset_camera = Obnovit kameru
 toolbar-mounting_calibration = Kalibrace nasazení
+toolbar-mounting_calibration-pick_method = Vybrat metodu nasazení
 toolbar-mounting_calibration-default = Tělo
 toolbar-mounting_calibration-feet = Chodidla
+toolbar-mounting_calibration-toes = Prsty u nohou
 toolbar-mounting_calibration-fingers = Prsty
 toolbar-drift_reset = Restartování driftu
 toolbar-assigned_trackers = { $count } trackery/ů přiřazeno
 toolbar-unassigned_trackers = { $count } trackey/ů nepřiřazeno
+
+## Native app
+titlebar-restore = Obnovit okno
+navbar-checklist = Kontrolní seznam
+navbar-more = Více
+navbar-vr_mode = VR režim
+sidebar-skeleton = 3D kostra
+sidebar-skeleton-unavailable = Náhled kostry není k dispozici
+bvh-save_path = Cesta k souboru BVH
+home-connection_group-hid = HID trackery
+home-connection_group-dongle = Přijímač #{ $id }
+home-no_assigned_trackers-title = Žádné přiřazené trackery
+home-no_assigned_trackers-description = Přiřaďte své trackery, aby se zobrazily v tomto seznamu.
+tracker-table-column-signal = Odezva / síla signálu
+tracker-connection-rssi_series = { $tracker } · RSSI
+tracker-connection-loss_series = { $tracker } · { tracker-infos-packet_loss }
+tracker-connection-metrics_empty = Žádná nedávná rádiová telemetrie
+tracker-stay_aligned-locked = Stay Aligned uzamčeno
+tracking_checklist-FIRMWARE_UPDATE = Aktualizovat firmware trackerů
+
+## Native settings
+settings-section-select = Sekce nastavení
+settings-host-feature_unavailable = { $feature } není na tomto hostiteli k dispozici.
+settings-host-service_unavailable = Tento hostitel neposkytuje službu nastavení.
+settings-profiles-active = Aktivní profil
+settings-profiles-active_badge = Aktivní
+settings-profiles-no_active = Žádný aktivní profil
+settings-interface-behavior-start_on_boot = Spustit při přihlášení
+settings-interface-behavior-performance = Výkon
+settings-interface-behavior-fast_mode = Rychlý režim
+settings-interface-behavior-fast_mode-description = Častěji obnovovat živé rozhraní.
+settings-home-trackers = Zobrazit trackery
+settings-home-trackers-assigned = Přiřazené trackery
+settings-home-trackers-all = Všechny trackery
+settings-keybinds-delay_ms = Prodleva (milisekundy)
+settings-keybinds-edit = Upravit
+settings-keybinds-empty = Nejsou registrovány žádné akce zkratek.
+settings-keybinds-record = Zaznamenat zkratku
+settings-keybinds-unbound = Nepřiřazeno
+settings-tracking-filtering-description = Vyvažte snížení chvění oproti zpoždění sledování.
+settings-tracking-position_constraints = Pozice a omezení
+settings-trackers-calibration_group = Magnetometr a kalibrace
+settings-trackers-calibration_mode = Režim kalibrace
+settings-trackers-drift_compensation = Kompenzace driftu
+settings-value-seconds = { $label } (sekundy)
+settings-resets-delays = Prodlevy resetu
+settings-resets-delays-description = Čas na zaujetí pozice před každým resetem.
+settings-resets-tap = Reset poklepáním
+settings-resets-tap-description = Povolit gesta resetu na podporovaných trackerech.
+settings-routing-cell-fixed = Pevné
+settings-routing-cell-na = N/A
+settings-routing-output-driver_short = Ovladač
+settings-routing-output-vrc_short = VRC
+settings-osc-vrchat-send_head = Odesílat hlavu
+settings-osc-vrchat-send_toes = Odesílat prsty u nohou
+settings-osc-vrchat-use_oscquery = Vyhledat pomocí OSCQuery
+settings-osc-vmc-avatar-pick = Vybrat avatara (.vrm nebo .glb)…
+settings-osc-vmc-avatar-clear = Odebrat avatara
+settings-osc-vmc-avatar-none = Není načten žádný VRM avatar
+vrc_config-badge-matches = Odpovídá
+vrc_config-badge-muted = Ignorováno
+vrc_config-badge-review = Ke kontrole
+vrc_config-empty = Žádná nastavení ke kontrole.
+settings-serial-auto = Automaticky
+settings-serial-baud = { $baud } baud
+settings-serial-connect_tracker = Připojte tracker přes USB a vyberte jeho sériový port.
+settings-serial-connection_failed = Sériové připojení selhalo
+settings-serial-device_disconnected = Vybraný tracker se odpojil.
+settings-serial-device_info = Informace o zařízení
+settings-serial-factory_reset-confirm = Obnovit tovární nastavení pro { $tracker }?
+settings-serial-factory_reset-loss = Přihlašovací údaje k Wi-Fi a kalibrace trackeru budou vymazány.
+settings-serial-unavailable = Tento hostitel neposkytuje sériovou konzoli.
+settings-serial-waiting_output = Čekání na sériový výstup.
+settings-logs-level-all = Všechny úrovně
+settings-logs-level-trace = Trasování
+settings-logs-matches_empty = Vybrané úrovni neodpovídají žádné záznamy protokolu.
+settings-logs-unavailable = Streamování protokolů není na tomto hostiteli dostupné.
+settings-config-title = Konfigurace
+settings-config-description = Zobrazte aktuální konfiguraci nebo otevřete složku s jejími soubory.
+settings-config-inspect = Zobrazit surový JSON
+settings-config-refresh = Obnovit surový JSON
+settings-config-hide = Skrýt JSON
+
+## Desktop tray, close guard, and Wave 8 UI
+tray-show = Zobrazit { -app-name }
+tray-quit = Ukončit { -app-name }
+tray-tooltip = Server { -app-name }
+exit_warning-title = Trackery jsou stále připojeny
+exit_warning-description =
+    { $count ->
+    [one] Momentálně je připojen 1 tracker. Zavřením { -app-name } se sledování zastaví.
+    [few] Momentálně jsou připojeny { $count } trackery. Zavřením { -app-name } se sledování zastaví.
+    [many] Momentálně je připojeno { $count } trackeru. Zavřením { -app-name } se sledování zastaví.
+    *[other] Momentálně je připojeno { $count } trackerů. Zavřením { -app-name } se sledování zastaví.
+    }
+exit_warning-confirm = Přesto ukončit
+exit_warning-minimize = Minimalizovat do oznamovací oblasti
+exit_warning-cancel = Zrušit
+settings-stay_aligned-unavailable = Nedostupné
+settings-stay_aligned-use_pose = Použít pózu
+settings-stay_aligned-reset_pose = Resetovat pózu
+settings-stay_aligned-hide_poses = Skrýt možnosti klidových póz
+settings-stay_aligned-loading = Načítání nastavení Stay Aligned…
+settings-stay_aligned-settings_unavailable = Nastavení Stay Aligned nejsou dostupná.
+settings-stay_aligned-save_error = Nepodařilo se uložit nastavení Stay Aligned.
+settings-stay_aligned-debug-report = Diagnostická zpráva
+settings-stay_aligned-debug-copied = Zkopírováno
+settings-stay_aligned-debug-copy_requested = Kopírování vyžádáno
+settings-stay_aligned-debug-copy_failed = Nepodařilo se zkopírovat. Vyberte zprávu a zkopírujte ji ručně.
+settings-stay_aligned-debug-no_corrections = Nebyly hlášeny žádné korekce trackerů.
+settings-stay_aligned-recorder-get_into_position = Zaujměte pozici
+settings-stay_aligned-recorder-cancelled = Záznam pózy byl zrušen.
+settings-stay_aligned-recorder-unavailable = Záznam pózy není dostupný.
+settings-stay_aligned-recorder-already_running = Záznam pózy již probíhá.
+settings-stay_aligned-recorder-start_error = Nepodařilo se spustit záznam pózy.
+settings-stay_aligned-recorder-cancel_error = Nepodařilo se zrušit záznam pózy.
+tracking_checklist-checking = Kontrola nastavení sledování…
+tracking_checklist-status-checking = Kontroluje se
+tracking_checklist-status-clear = Není nutná žádná akce
+tracking_checklist-status-required = Vyžadováno
+tracking_checklist-status-blocked = Blokováno předchozím krokem
+tracking_checklist-status-warning = Doporučeno
+tracking_checklist-muted_session = Ignorováno pro tuto relaci
+tracking_checklist-muted_permanent = Trvale ignorováno
+tracking_checklist-mute_session = Ignorovat v této relaci
+tracking_checklist-mute_permanent = Ignorovat trvale
+tracking_checklist-muted_steps = Ignorované kroky ({ $count })
+tracking_checklist-muted_empty = Žádné ignorované kroky.
+tracking_checklist-permanent_unavailable = Trvalé ignorování není dostupné. Ignorování pro relaci platí do konce relace.
+tracking_checklist-error-open_network = Nepodařilo se otevřít nastavení sítě.
+tracking_checklist-error-run_action = Nepodařilo se provést tuto akci.
+tracking_checklist-error-save_mute = Nepodařilo se uložit ignorování tohoto kroku.
+vr_mode-unavailable_count = Nedostupné: { $count }
+vr_mode-status_summary = Přehled stavu trackerů
+onboarding-assign_trackers-update_error = Nepodařilo se aktualizovat přiřazení trackerů.
+onboarding-assign_trackers-stale = Tracker nebo aktivní profil se změnil. Vyberte tracker znovu.
+onboarding-assign_trackers-replace_title = Nahradit tracker přiřazený k části { $part }?
+onboarding-assign_trackers-replace_desc = Přiřazení trackeru { $tracker } bude zrušeno.
+onboarding-assign_trackers-replace_confirm = Nahradit tracker
+onboarding-assign_trackers-changed = Přiřazený tracker se změnil. Vyberte část těla znovu.
+onboarding-assign_trackers-reset_desc = U všech přiřazených trackerů bude zrušeno přiřazení.
+onboarding-save_error = Nepodařilo se uložit nastavení. Zkuste to znovu.
+onboarding-confirm_error = Nepodařilo se otevřít potvrzení nastavení.
+onboarding-wifi-unavailable = Nastavení Wi-Fi přes USB není v této relaci dostupné.
+onboarding-wifi-generic_error = Nepodařilo se nakonfigurovat tracker přes USB.
+onboarding-wifi-password_min = Zadejte alespoň 8 bajtů, nebo ponechte heslo prázdné pro otevřenou síť.
+calibration-unit-metric = Metrické (cm)
+calibration-unit-imperial = Imperiální (ft, in)
+calibration-height-measure_vr = Změřit ve VR
+calibration-height-measure_instructions = Namiřte jeden ovladač dolů a dotkněte se špičkou podlahy. Poté se postavte rovně, dívejte se přímo před sebe a zůstaňte v klidu.
+calibration-height-measured = Výška byla změřena a použita.
+calibration-height-no_progress = Kalibrace výšky byla vyžádána. Nebyl hlášen žádný průběžný stav.
+calibration-height-manual = Zadat výšku ručně
+calibration-height-feet = Stopy
+calibration-height-inches = Palce
+calibration-height-cm = Centimetry
+calibration-height-apply = Použít výšku
+calibration-height-unavailable = Použití zadané výšky není v této relaci dostupné.
+calibration-height-replace_title = Nahradit vlastní tělesné proporce?
+calibration-height-replace_desc = Změna měřítka podle výšky nahradí vaše vlastní délky kostí proporcemi odvozenými z výšky.
+calibration-height-replace_confirm = Nahradit proporce
+calibration-height-apply_error = Nepodařilo se použít vaši výšku.
+calibration-height-start_error = Nepodařilo se spustit kalibraci výšky.
+calibration-height-cancel_error = Nepodařilo se zrušit kalibraci výšky.
+calibration-proportions-grouped = Skupiny / poměry
+calibration-proportions-precise = Přesné délky
+calibration-proportions-apply = Použít
+calibration-proportions-adjust_ratios = Upravit poměry: { $group }
+calibration-proportions-ratios_desc = Změna poměru přerozdělí ostatní délky v této skupině bez změny její celkové délky.
+calibration-proportions-reset_title = Resetovat tělesné proporce?
+calibration-proportions-reset_desc = Vaše vlastní délky kostí budou nahrazeny výchozími hodnotami pro nastavenou výšku.
+calibration-proportions-reset_button = Obnovit výchozí…
+calibration-proportions-import = Importovat JSON…
+calibration-proportions-export = Exportovat JSON…
+calibration-proportions-empty = Pro aktivní profil nebyly hlášeny žádné tělesné míry.
+calibration-proportions-grouped_hint = Upravte celkovou délku skupiny nebo rozdělení jejích jednotlivých částí.
+calibration-proportions-precise_hint = Zadejte jednotlivé míry v centimetrech.
+calibration-proportions-editing_unavailable = Úprava měr není v této relaci dostupná.
+calibration-proportions-save_error = Nepodařilo se uložit tuto míru.
+calibration-proportions-reset_error = Nepodařilo se resetovat tělesné proporce.
+calibration-proportions-import_error = Nepodařilo se importovat body-proportions.json.
+calibration-proportions-export_error = Nepodařilo se exportovat body-proportions.json.
+calibration-autobone-unavailable_desc = Vrstva kompatibility přepisu serveru ve fázi 1 dokáže hlásit dostupnost AutoBone, ale AutoBone nespouští. Záznam póz a plná víceepochová optimalizace jsou plánovány pro fázi 2.
+calibration-autobone-alternative = Upravte měřítko kostry pomocí své výšky, nebo ručně upravte jednotlivé míry.
+calibration-autobone-scaled = Škálované proporce
+calibration-autobone-readiness-title = Připravenost trackerů
+calibration-autobone-readiness-ready = Všechny požadované trackery odesílají data a jsou připraveny k nahrávání.
+calibration-autobone-readiness-not_ready = AutoBone vyžaduje aktivní VR headset nebo tracker hlavy (ovladač / OSC), tracker trupu a trackery obou stehen i lýtek. Kostry VMC jsou vyloučeny.
+calibration-autobone-readiness-head_pos = Poloha hlavy
+calibration-autobone-readiness-head_rot = Rotace hlavy
+calibration-autobone-readiness-torso = Tracker trupu
+calibration-autobone-readiness-legs = Stehna a lýtka
+calibration-autobone-readiness-paused = Před spuštěním AutoBone nejprve obnovte sledování.
+calibration-autobone-readiness-busy = Nejprve vyčkejte na dokončení měření výšky nebo kalibrace upevnění.
+calibration-autobone-preserve_height-label = Zachovat aktuální výšku postavy
+calibration-autobone-preserve_height-desc = Ve výchozím nastavení ponechá nastavenou výšku beze změny. Vypnutím umožníte funkci AutoBone odhadnout i výšku postavy, pokud ji nahraný pohyb dostatečně jednoznačně určí.
+calibration-autobone-guide-title = Postup nahrávání (20 sekund)
+calibration-autobone-guide-step_1 = 1. První 2 sekundy stůjte klidně a dívejte se přímo před sebe.
+calibration-autobone-guide-step_2 = 2. Plynule dřepujte, předklánějte se, přenášejte váhu ze strany na stranu a naklánějte se dopředu i dozadu, přičemž mějte vždy alespoň jedno chodidlo pevně na zemi.
+calibration-autobone-guide-step_3 = 3. Na posledních 1,5 sekundy se vraťte do výchozího neutrálního postoje a zůstaňte v klidu (nebo po splnění klikněte na Ukončit dříve).
+calibration-autobone-start = Spustit nahrávání
+calibration-autobone-recording-title = Nahrávání pohybu
+calibration-autobone-recording-phase-startNeutral = Držte neutrální postoj…
+calibration-autobone-recording-phase-moving = Plynule dřepujte, pohupujte se a předklánějte
+calibration-autobone-recording-phase-endNeutral = Vraťte se do neutrálního postoje a zůstaňte v klidu…
+calibration-autobone-recording-timer = { $elapsed } / { $total } s
+calibration-autobone-recording-frames = { $frames -> [one] { $frames } synchronizovaný snímek [few] { $frames } synchronizované snímky [many] { $frames } synchronizovaného snímku *[other] { $frames } synchronizovaných snímků }
+calibration-autobone-recording-coverage = Hlava ΔY { $hmdCm } cm · Pokrčení kolen { $kneeDeg }°
+calibration-autobone-recording-finish_early = Ukončit dříve
+calibration-autobone-processing-title = Optimalizace tělesných proporcí
+calibration-autobone-processing-step = Iterace { $step } / { $total } · RMS kotníků { $rmsCm } cm
+calibration-autobone-review-title = Kontrola odhadů AutoBone
+calibration-autobone-review-subtitle = Před použitím v profilu zkontrolujte odhadnuté délky kostí a konzistenci pohybu.
+calibration-autobone-metric-fk_slide-label = Čistý FK skluz chodidel (tento záznam)
+calibration-autobone-metric-fk_slide-value = { $beforeCm } cm → { $afterCm } cm
+calibration-autobone-metric-ankle_shift-label = Odhadovaný posun kotníků (model s pevnou výškou kotníků)
+calibration-autobone-metric-ankle_shift-value = { $beforeCm } cm → { $afterCm } cm (p90 { $p90Cm } cm)
+calibration-autobone-metric-samples-label = Pokrytí záznamu
+calibration-autobone-metric-samples-value = { $total -> [one] { $usable } / { $total } snímek [few] { $usable } / { $total } snímky [many] { $usable } / { $total } snímku *[other] { $usable } / { $total } snímků } · { $bands -> [one] { $bands } úsek páteře [few] { $bands } úseky páteře [many] { $bands } úseku páteře *[other] { $bands } úseků páteře }
+calibration-autobone-height-updated = Odhadovaná výška postavy: { $heightCm } cm (uloží se po kliknutí na Použít proporce).
+calibration-autobone-height-fallback = Výška postavy zůstala beze změny, protože tento záznam dostatečně neurčil výšku očí.
+calibration-autobone-support-dataDriven = Řízeno daty
+calibration-autobone-support-bandCoupled = Vázáno v úseku
+calibration-autobone-support-priorGuided = Řízeno výchozím odhadem
+calibration-autobone-support-clamped = Omezeno limitem
+calibration-autobone-estimate-delta = { $prevCm } cm → { $nextCm } cm ({ $deltaCm } cm)
+calibration-autobone-apply = Použít proporce
+calibration-autobone-redo = Nahrát znovu
+calibration-autobone-discard = Zahodit
+calibration-autobone-applied = Proporce z AutoBone byly použity ve vašem profilu.
+calibration-autobone-retry = Zkusit znovu
+calibration-autobone-dismiss = Zavřít
+calibration-autobone-action_error = Tuto akci AutoBone se nepodařilo dokončit.
+calibration-autobone-failure-title = AutoBone se nepodařilo dokončit
+calibration-autobone-failure-WorkerUnavailable = Proces AutoBone na pozadí není dostupný.
+calibration-autobone-failure-MissingTrackers = Požadované trackery hlavy, trupu nebo nohou přestaly během nahrávání odesílat data.
+calibration-autobone-failure-InterruptedByReset = Nahrávání bylo přerušeno resetem kostry.
+calibration-autobone-failure-InterruptedByPause = Nahrávání bylo přerušeno, protože bylo pozastaveno sledování.
+calibration-autobone-failure-InterruptedByConfigChange = AutoBone byl přerušen, protože se změnilo nastavení profilu nebo přiřazení trackerů.
+calibration-autobone-failure-SourceChanged = Jeden nebo více zdrojů trackerů se během nahrávání změnilo nebo znovu připojilo.
+calibration-autobone-failure-HmdTrackingUnstable = Sledování headsetu nečekaně poskočilo; zkontrolujte stabilitu sledování a zkuste to znovu.
+calibration-autobone-failure-InsufficientData = Nebylo zachyceno dostatečné množství synchronizovaných snímků.
+calibration-autobone-failure-InsufficientMovement = Nebylo zaznamenáno dostatečné množství dřepů, pokrčení kolen ani pohybu trupu.
+calibration-autobone-failure-ContactInconsistent = Kontrola návratu do neutrálního postoje nebo stability opěrného chodidla selhala.
+calibration-autobone-failure-HighResidual = Zbytkový skluz chodidel zůstal po optimalizaci příliš vysoký.
+calibration-autobone-failure-FkRegression = Optimalizace u tohoto záznamu zhoršila čistý FK skluz chodidel a byla zamítnuta.
+calibration-autobone-failure-InfeasibleBounds = Nahraná geometrie byla v rozporu s fyzickými limity kostí.
+calibration-autobone-failure-NumericalFailure = Optimalizace narazila na nestabilní numerické hodnoty.
+calibration-autobone-failure-Cancelled = Kalibrace AutoBone byla zrušena.
+calibration-autobone-failure-WorkerFailed = Proces AutoBone na pozadí neočekávaně selhal.
+calibration-mounting-blocker-full_reset = Před zahájením kalibrace uchycení se postavte rovně, dívejte se přímo před sebe a spusťte úplný reset.
+calibration-mounting-blocker-no_trackers = Před kalibrací uchycení připojte a přiřaďte alespoň jeden aktivní tracker.
+calibration-mounting-blocker-positional_head = Kalibrace uchycení krokem vyžaduje headset nebo hlavový tracker se sledováním polohy.
+calibration-mounting-auto_hint = Spusťte odpočet a udržte pózu až do jeho konce.
+calibration-mounting-step_hint = Před spuštěním stůjte v klidu a dívejte se vpřed. Udělejte jeden krok přímo vpřed, zastavte se a zůstaňte v klidu, dokud se nevypočítá orientace trackerů.
+calibration-mounting-step_start = Spustit kalibraci krokem
+calibration-mounting-step_canceled = Kalibrace krokem zrušena.
+calibration-mounting-step_no_progress = Kalibrace krokem byla vyžádána. Nebyl hlášen žádný průběžný stav.
+calibration-mounting-manual-no_orientation = Orientace není hlášena
+calibration-mounting-manual-hint = Při zaměření směru použijte klávesy se šipkami, nebo zadejte vlastní úhel.
+calibration-mounting-manual-gamepad_hint = Pomocí šipek nebo směrového kříže (D-padu) vyberte směr. Potvrďte pro použití.
+calibration-mounting-manual-custom_yaw = Vlastní yaw (stupně)
+calibration-mounting-manual-apply = Použít orientaci
+calibration-mounting-manual-unavailable = Změny orientace uchycení nejsou v této relaci dostupné.
+calibration-mounting-manual-save_error = Nepodařilo se uložit orientaci uchycení.
+calibration-mounting-select_error = Nepodařilo se vybrat metodu kalibrace uchycení.
+tracker-detail-unavailable = Tracker již není dostupný
+tracker-detail-hardware_radio = Hardware a rádio
+tracker-detail-voltage = Napětí baterie
+tracker-detail-charging = Nabíjení
+tracker-detail-rssi = RSSI
+tracker-detail-mcu = MCU
+tracker-detail-enable_mag_first = Nejprve povolte používání magnetometru v nastavení trackerů.
+tracker-detail-save_offset = Uložit offset
+tracker-detail-forget_unavailable = Zapomenutí Wi-Fi zařízení není dostupné.
+tracker-detail-extra_unavailable = Další ovládací prvky trackeru nejsou dostupné.
+tracker-detail-info_error = Nepodařilo se načíst informace o trackeru.
+tracker-detail-telemetry_error = Nepodařilo se načíst telemetrii trackeru.
+dongle-detail-unavailable = Dongle již není dostupný
+dongle-detail-save_name = Uložit název
+dongle-detail-rename_unavailable = Přejmenování tohoto donglu není dostupné.
+dongle-detail-info_error = Nepodařilo se načíst informace o donglu.
+dongle-detail-paired_unavailable = Podrobnosti o spárovaných trackerech nejsou dostupné.
+dongle-detail-telemetry_error = Nepodařilo se načíst telemetrii přijímače.
+dongle-detail-tracker_details = Podrobnosti o trackeru
+firmware-update-title = Aktualizace firmwaru
+firmware-update-description = Aktualizujte kompatibilní trackery přes Wi-Fi nebo USB. Nechte je zapnuté a připojené, dokud aktualizace neskončí.
+firmware-update-unavailable = Aktualizace firmwaru nejsou na tomto hostiteli dostupné.
+firmware-update-available = Dostupné aktualizace
+firmware-update-checking = Kontrola kompatibilních vydání pro připojené trackery…
+firmware-update-none = Pro připojené trackery nejsou dostupné žádné kompatibilní aktualizace.
+firmware-update-local_file = Vybrat místní firmware (.bin)…
+firmware-update-local_selected = Vybraný obraz: { $name }
+firmware-update-unknown_version = Neznámá verze
+firmware-update-version_change = { $current } na { $available }
+firmware-update-queue_selected = Zařadit vybrané aktualizace do fronty
+firmware-update-queue_title = Fronta aktualizací
+firmware-update-retry = Zkusit znovu
+firmware-transport-ota = ESP OTA (TCP port { $port })
+firmware-transport-serial = Sériový port ({ $port })
+firmware-stage-queued = Ve frontě
+firmware-stage-downloading = Stahování firmwaru
+firmware-stage-connecting = Připojování
+firmware-stage-authenticating = Ověřování
+firmware-stage-waiting-for-bootloader = Čekání na bootloader
+firmware-stage-uploading = Nahrávání
+firmware-stage-verifying = Ověřování firmwaru
+firmware-stage-rebooting = Restartování trackeru
+firmware-stage-provisioning = Nastavování Wi-Fi
+firmware-stage-complete = Dokončeno
+firmware-stage-failed = Selhalo
+firmware-tool-intro = Sestavte nebo vyberte firmware pro desku a IMU vašeho trackeru a poté jej nahrajte přes podporované připojení.
+firmware-tool-unavailable = Sestavování a nahrávání firmwaru není na tomto hostiteli dostupné.
+firmware-tool-step-configure = Konfigurace
+firmware-tool-step-build = Sestavení
+firmware-tool-step-target = Výběr zařízení
+firmware-tool-step-flash = Nahrání
+firmware-tool-current = (aktuální)
+firmware-tool-board_imu = Deska a IMU
+firmware-tool-loading_sources = Načítání zdrojů firmwaru…
+firmware-tool-reload_sources = Znovu načíst zdroje firmwaru
+firmware-tool-no_sources = Nejsou dostupné žádné zdroje firmwaru.
+firmware-tool-choose_source = Vyberte zdroj firmwaru
+firmware-tool-choose_board = Vyberte desku
+firmware-tool-choose_imu = Vyberte IMU
+firmware-tool-build_button = Sestavit firmware
+firmware-tool-select_local_bin = Vybrat lokální obraz .bin…
+firmware-tool-back_configure = Zpět ke konfiguraci
+firmware-tool-retry_build = Opakovat sestavení
+firmware-tool-choose_device = Vyberte zařízení
+firmware-tool-built_image = Sestavený obraz: { $label }
+firmware-tool-no_targets = Nebyl nalezen žádný kompatibilní cíl. Připojte desku přes USB nebo zapněte tracker podporující OTA.
+firmware-tool-boot_button_hint = Před nahráváním uveďte desku do režimu bootloaderu pomocí tlačítka boot.
+firmware-tool-unknown_board_hint = Přes tento port nelze rozpoznat typ desky. Zkontrolujte, zda připojená deska odpovídá obrazu firmwaru.
+firmware-tool-wifi_after_flash = Nastavit Wi-Fi po nahrání
+firmware-tool-wifi_usb_hint = Přihlašovací údaje jsou odeslány do trackeru přes USB, nikoli do sestavovací služby.
+firmware-tool-keep_powered = Během nahrávání ponechte zařízení napájené a připojené.
+firmware-tool-change_config = Změnit konfiguraci
+firmware-tool-flash_wifi = Nahrát přes Wi-Fi
+firmware-tool-flash_usb = Nahrát přes USB
+firmware-tool-retry_flash = Zkusit nahrát znovu
+firmware-tool-build_another = Sestavit další obraz
+
+# Diagnostic charts
+
+charts-history_window = Časové okno historie
+charts-now = Nyní
+charts-no_samples = V tomto okně nejsou žádné vzorky
+charts-latest_samples = Nejnovější vzorky
+charts-seconds_ago = Před { $seconds } s
+charts-telemetry_unavailable = Živá telemetrie není k dispozici
+charts-telemetry_waiting = Čekání na telemetrii trackeru
+charts-receiver_unavailable = Telemetrie přijímače není k dispozici
+charts-receiver_waiting = Čekání na telemetrii přijímače
+charts-rotation_euler = { $label } (Eulerovy úhly)
+charts-gyro_mag = Gyroskop / magnetometr
+charts-radio_rssi_loss = Rádiový signál RSSI / ztráta paketů
+charts-min_max = Min/Max
+charts-series_loss = Ztráta
+charts-column_gap = Mezera
+charts-packet_gaps = Mezery a ztráty paketů
+charts-no_receiver_history = Žádná historie přijímače
+charts-no_gaps = V tomto okně nebyly zjištěny žádné mezery
+charts-gaps_summary =
+    { $count ->
+    [one] 1 mezera v tomto okně · Krátké sloupce: zpožděné · Vysoké sloupce: zahozené
+    [few] { $count } mezery v tomto okně · Krátké sloupce: zpožděné · Vysoké sloupce: zahozené
+    [many] { $count } mezery v tomto okně · Krátké sloupce: zpožděné · Vysoké sloupce: zahozené
+    *[other] { $count } mezer v tomto okně · Krátké sloupce: zpožděné · Vysoké sloupce: zahozené
+    }
+charts-packets_dropped =
+    { $count ->
+    [one] { $count } zahozený
+    [few] { $count } zahozené
+    [many] { $count } zahozeného
+    *[other] { $count } zahozených
+    }
+charts-no_confirmed_loss = bez potvrzené ztráty paketů
+charts-gap_timeline_label = Časová osa mezer mezi pakety. K prohlížení událostí použijte šipky.
+charts-observed_outage = zjištěný výpadek
+tracker-detail-assign_error = Nepodařilo se změnit přiřazení trackeru.
+tracker-detail-mag_error = Nepodařilo se změnit používání magnetometru.
+tracker-detail-offset_error = Nepodařilo se uložit posun kosti.
+tracker-detail-forget_error = Nepodařilo se zapomenout Wi-Fi tracker.
+tracker-detail-mag_unsupported = Tento tracker nemá magnetometr.
+dongle-detail-rename_error = Nepodařilo se přejmenovat dongle.
+calibration-mounting-calibrate_error = Nepodařilo se zkalibrovat upevnění.
+calibration-mounting-full_reset_error = Nepodařilo se provést úplný reset.
+calibration-mounting-countdown = Odpočet kalibrace upevnění
+calibration-mounting-stand_upright_hint = Před stisknutím se postavte rovně a dívejte se dopředu.
+calibration-proportions-autobone = AutoBone
+settings-reset_default = Obnovit výchozí
+preview-enable_render = Zapnout vykreslování
+preview-hidden_click_to_enable = Kliknutím znovu zapnete 3D náhled
+tracker-rotation-raw = Nezpracovaná rotace
+tracker-settings-model_preview-hide = Skrýt
+tracker-settings-model_preview-show = Zobrazit 3D náhled
+widget-skeleton_visualizer-pause = Pozastavit
+widget-skeleton_visualizer-resume = Pokračovat
+onboarding-assign_trackers-undo = Zpět
+onboarding-assign_trackers-reset_confirm_count =
+    { $count ->
+    [one] U { $count } přiřazeného trackeru bude zrušeno přiřazení. Tuto akci můžete ihned vrátit zpět.
+    [few] U všech { $count } přiřazených trackerů bude zrušeno přiřazení. Tuto akci můžete ihned vrátit zpět.
+    [many] U { $count } přiřazeného trackeru bude zrušeno přiřazení. Tuto akci můžete ihned vrátit zpět.
+    *[other] U všech { $count } přiřazených trackerů bude zrušeno přiřazení. Tuto akci můžete ihned vrátit zpět.
+    }
+onboarding-assign_trackers-reset_undone = Předchozí přiřazení byla obnovena.
+
+# Official Config Import & Serial Console Controls
+official-import-title = Importovat ze SlimeVR
+official-import-description = Přeneste tělesné proporce, přiřazení trackerů, orientace upevnění, pózy Stay Aligned a výstupy OSC/VMC z klasického SlimeVR (vrconfig.yml) nebo SlimeVR v22.
+official-import-rescan = Znovu prohledat
+official-import-choose_file = Vybrat soubor…
+official-import-mode-new_profile = Importovat do nového profilu
+official-import-mode-new_profile_desc = Vytvoří samostatný importovaný profil a přepne na něj, místo aby přepsal váš aktivní profil.
+official-import-profile_name = Název nového profilu
+official-import-profile_name_placeholder = importovaný
+official-import-detected_heading = Zjištěné instalace SlimeVR
+official-import-detected_scanning = Prohledávání standardních konfiguračních složek SlimeVR…
+official-import-detected_empty = Ve standardních umístěních nebyly nalezeny žádné konfigurační složky SlimeVR. Vyberte soubor vrconfig.yml nebo v22 JSON, případně zadejte cestu ke složce níže.
+official-import-badge-classic = Klasický vrconfig.yml (v{ $version })
+official-import-badge-v22 = SlimeVR v22
+official-import-action = Importovat
+official-import-path_placeholder = Cesta k vrconfig.yml nebo konfigurační složce SlimeVR v22…
+official-import-import_path = Importovat cestu
+official-import-summary-height =
+    { $bones ->
+    [one] Výška { $heightCm } cm ({ $bones } vlastní kost)
+    [few] Výška { $heightCm } cm ({ $bones } vlastní kosti)
+    [many] Výška { $heightCm } cm ({ $bones } vlastní kosti)
+    *[other] Výška { $heightCm } cm ({ $bones } vlastních kostí)
+    }
+official-import-summary-bones_only =
+    { $bones ->
+    [one] { $bones } vlastní kost
+    [few] { $bones } vlastní kosti
+    [many] { $bones } vlastní kosti
+    *[other] { $bones } vlastních kostí
+    }
+official-import-summary-trackers = Přiřazeno trackerů: { $assigned }/{ $total }
+official-import-result-title = Importováno do profilu nastavení „{ $settingsProfile }“ a uživatelského profilu „{ $userProfile }“
+official-import-serial-autoscroll = Automatické posouvání
+official-import-serial-copy = Kopírovat
+official-import-serial-copied = Zkopírováno
+official-import-serial-set_wifi = Nastavit Wi-Fi…
+official-import-serial-wifi_title = Nastavení Wi-Fi trackeru
+official-import-serial-wifi_desc = Odešle přihlašovací údaje k síti Wi-Fi přes sériové rozhraní USB do připojeného ESP trackeru.
+official-import-serial-wifi_ssid = Název sítě (SSID)
+official-import-serial-wifi_password = Heslo
+
+# First-close tray choice & desktop preferences
+tray_first_close-title = Zavřít { -app-name }?
+tray_first_close-description = Vyberte, co se má stát při zavření okna { -app-name }. Toto nastavení můžete kdykoli změnit v nabídce Nastavení → Chování → Chování při zavření.
+tray_first_close-minimize = Minimalizovat do systémové lišty
+tray_first_close-quit = Ukončit { -app-name }
+settings-interface-behavior-close_behavior = Chování při zavření
+settings-interface-behavior-close_behavior-description = Vyberte, co se má stát po kliknutí na tlačítko zavření hlavního okna.
+settings-interface-behavior-close_behavior-ask = Vždy se zeptat
+settings-interface-behavior-close_behavior-minimize = Minimalizovat do systémové lišty
+settings-interface-behavior-close_behavior-quit = Přímo ukončit
+settings-sidebar-about = O aplikaci
+settings-about-description = Informace o projektu a sestavení, vyloučení odpovědnosti a licence.
+settings-about-project = Projekt
+settings-about-build_time = Čas sestavení
+settings-about-git_sha = Commit sestavení (SHA)
+settings-about-disclaimer-title = Vyloučení odpovědnosti
+settings-about-disclaimer-body = Aplikace { -app-name } je upravený přepis programu SlimeVR Server vydaný pod jiným názvem. Jde o verzi třetí strany, která není spojena se SlimeVR a nemá její podporu ani schválení. SlimeVR neodpovídá za problémy s touto verzí; hlaste je tomuto projektu. Všechny související názvy a ochranné známky patří příslušným vlastníkům.
+settings-interface-behavior-gamepad_navigation = Navigace gamepadem
+settings-interface-behavior-gamepad_navigation-description = Umožní připojeným gamepadům ovládat rozhraní aplikace { -app-name }.
+settings-sidebar-maintenance = Údržba
+settings-maintenance-description = Zkontrolujte a spravujte ovladače SteamVR OpenVR, poskytovatele vazeb SteamVR a externí nástroje pro údržbu systému.
+settings-maintenance-driver-title = Ovladač SteamVR OpenVR
+settings-maintenance-driver-description = Spravujte přibalený ovladač { -bundled-driver-name } a přepínejte mezi ovladačem { -bundled-driver-name } a ovladačem SlimeVR bez oprávnění správce.
+settings-maintenance-steamvr-runtime = Běhové prostředí SteamVR
+settings-maintenance-driver-rust = Přibalený ovladač ({ -bundled-driver-name })
+settings-maintenance-driver-official = Ovladač SlimeVR
+settings-maintenance-driver-conflict = Jsou povoleny oba ovladače – { -bundled-driver-name } i ovladač SlimeVR. Přepněte na jeden z nich, abyste předešli duplicitním virtuálním trackerům.
+settings-maintenance-driver-actions = Akce ovladače
+settings-maintenance-driver-actions-description = Pokud SteamVR právě běží, změny se projeví po jeho restartování.
+settings-maintenance-driver-register = Registrovat a povolit
+settings-maintenance-driver-unregister = Zrušit registraci
+settings-maintenance-driver-switch_rust = Použít { -bundled-driver-name }
+settings-maintenance-driver-switch_official = Přepnout na ovladač SlimeVR
+settings-maintenance-state-running = Běží
+settings-maintenance-state-not_running = Neběží
+settings-maintenance-state-enabled = Povoleno
+settings-maintenance-state-disabled = Zakázáno
+settings-maintenance-state-blocked = Blokováno
+settings-maintenance-state-not_installed = Nenainstalováno
+settings-maintenance-bindings-title = Poskytovatel vazeb SteamVR
+settings-maintenance-bindings-description = Ovládá doprovodný proces { -bindings-provider-name }, který zpřístupňuje akce SteamVR Input.
+settings-maintenance-bindings-status = Stav procesu
+settings-maintenance-bindings-autostart = Automaticky spustit se SteamVR
+settings-maintenance-bindings-autostart-description = Automaticky spustí { -bindings-provider-name }, když běží SteamVR.
+settings-maintenance-bindings-actions = Řízení běhu
+settings-maintenance-bindings-actions-description = Spusťte, zastavte, restartujte nebo zakažte doprovodný proces poskytovatele vazeb.
+settings-maintenance-bindings-start = Spustit
+settings-maintenance-bindings-stop = Zastavit
+settings-maintenance-bindings-restart = Restartovat
+settings-maintenance-bindings-disable = Zakázat
+settings-maintenance-bindings-state-running = Běží
+settings-maintenance-bindings-state-waiting_for_steamvr = Čekání na SteamVR
+settings-maintenance-bindings-state-stopped = Zastaveno
+settings-maintenance-bindings-state-disabled = Zakázáno
+settings-maintenance-bindings-state-binary_missing = Chybí spustitelný soubor
+settings-maintenance-bindings-state-failed = Selhalo
+settings-maintenance-tools-title = Nástroje pro údržbu systému
+settings-maintenance-tools-description = Výjimky brány Windows Firewall a ovladače USB-na-sériový port pro ESP vyžadují oprávnění správce a spouštějí se v samostatném viditelném okně konzole, aby nedocházelo k tichému zvyšování oprávnění a falešným poplachům antivirů.
+settings-maintenance-tools-external = Externí nástroje
+settings-maintenance-tools-external-description = Spusťte přibalenou interaktivní konzoli nástrojů nebo otevřete složku aplikace.
+settings-maintenance-tools-open_script = Otevřít konzoli nástrojů
+settings-maintenance-tools-open_app_dir = Otevřít složku aplikace
+settings-shortcuts-registration_failed = Jednu nebo více globálních klávesových zkratek se systému nepodařilo zaregistrovat.
+settings-interface-behavior-start_with_steamvr = Spustit se SteamVR
+settings-interface-behavior-start_with_steamvr-description = Zaregistruje { -app-name } jako překryvnou aplikaci při spuštění SteamVR, takže se spustí automaticky při startu SteamVR.
+settings-interface-behavior-close_with_steamvr = Zavřít se SteamVR
+settings-interface-behavior-close_with_steamvr-description = Automaticky ukončit aplikaci { -app-name } poté, co se během relace zavře SteamVR.

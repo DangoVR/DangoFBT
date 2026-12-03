@@ -1,5 +1,7 @@
 import { expect, open, test } from "nsh/test";
 import { platform, token } from "nsh";
+import { NativeI18n } from "slimevr-native";
+import { APP_NAME } from "../brand";
 import { applySlimeTheme, scaledTypeTokens } from "../themes/presets";
 import { SLIMEVR_FONTS, WINDOWS_MONO_STACK } from "../themes/fonts";
 import defaultTheme from "../../theme.json";
@@ -578,7 +580,7 @@ test("Home Settings modal displays title and body controls, and Serial Console u
   await app.press("id:home-layout-toggle");
   await app.waitFor("id:home-layout-cards");
   expect(app.shows("home-settings-title")).toBe(false);
-  expect(app.shows("Home Page Settings") || app.shows("主界面设置")).toBe(true);
+  expect(["en", "zh-Hans", ...NativeI18n.locales()].some((loc) => app.shows(NativeI18n.format(loc, "home-settings")))).toBe(true);
   await app.press("id:home-settings-close");
 
   await app.press("id:nav-/settings");
@@ -591,7 +593,7 @@ test("Home Settings modal displays title and body controls, and Serial Console u
 test("MainLayout and App propagate active font-sans CJK font stack and align desktop shell margins", async () => {
   const app = await open("../test/fixtures/configuredApp.tsx", { width: 1280, height: 800, platform: "linux" });
   await app.waitFor("id:nav-/settings");
-  const titleStyle = app.spanStyle("id:top-bar >> text:SlimeVR-Rust");
+  const titleStyle = app.spanStyle(`id:top-bar >> text:${APP_NAME}`);
   expect(titleStyle.fontFamily).toBe("Noto Sans SC UI");
 
   const navbar = app.layout("id:desktop-navbar");

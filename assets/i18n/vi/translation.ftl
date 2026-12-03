@@ -4,47 +4,66 @@
 # And also comment the string if it's something not easy to translate, so you help
 # translators on what it means
 
-
 ## Websocket (server) status
-
 websocket-connecting = Đang kết nối với máy chủ
 websocket-connection_lost = Kết nối với máy chủ đã mất. Đang kết nối lại...
 websocket-connection_lost-desc = Máy chủ { -app-name } bị dừng. Hãy kiểm tra nhật ký logs và khởi động lại chương trình.
 websocket-timedout = Không thể tìm thấy máy chủ
 websocket-timedout-desc = Có vẻ như máy chủ { -app-name } đã bị sập hoặc hết thời gian chờ. Vui lòng kiểm tra nhật ký logs và khởi động lại chương trình.
+websocket-report-question = Hãy gửi báo cáo lỗi để giúp chúng tôi khắc phục sự cố này.
+websocket-report-send = Gửi báo cáo
+websocket-report-sent = Đã gửi báo cáo. Cảm ơn bạn!
 websocket-error-close = Thoát { -app-name }
+websocket-error-logs = Mở thư mục nhật ký
 
 ## Update notification
-
+version_update-title = Đã có phiên bản mới: { $version }
 version_update-description = Nhấp vào "{ version_update-update }" sẽ tải xuống trình cài đặt { -app-name } cho bạn.
 version_update-update = Cập nhật
 version_update-close = Đóng
 
 ## Tips
-
 tips-find_tracker = Không rõ tracker nào đang được chọn? Di chuyển nó và trong menu sẽ sáng lên tracker đó
 tips-do_not_move_heels = Không di chuyển gót chân trong khi đo
 tips-file_select = Kéo và thả tệp để sử dụng hoặc <u>duyệt</u>.
 tips-failed_webgl = Không thể khởi tạo WebGL.
 
 ## Units
-
+unit-meter = Mét
+unit-foot = Foot
+unit-inch = Inch
+unit-cm = cm
 
 ## Dropdown
-
+dropdown_select-all = Chọn tất cả
+dropdown_unselect-all = Bỏ chọn tất cả
 
 ## Text input
-
+# Accessible name for the eye button that reveals/hides a typed password
+input-password-show = Hiện mật khẩu
+input-password-hide = Ẩn mật khẩu
 
 ## File input
-
+# Accessible name and tooltip for the icon-only button that clears a picked path
+file_input-clear = Xóa tệp
+file_input-clear_folder = Xóa thư mục
 
 ## Window controls
-
+# Accessible names for the icon-only buttons in the title bar
+titlebar-docs = Mở tài liệu
+titlebar-search = Tìm kiếm
+titlebar-settings = Mở cài đặt
+titlebar-update = Tải bản cập nhật
+titlebar-minimize = Thu nhỏ
+titlebar-maximize = Phóng to
 titlebar-close = Đóng
+titlebar-profiles = Hồ sơ
+titlebar-profiles-tooltip = Chuyển đổi hồ sơ cài đặt và người dùng
+titlebar-profiles-settings = Cài đặt
+titlebar-profiles-user = Người dùng
+titlebar-profiles-manage = Quản lý hồ sơ
 
 ## Body parts
-
 body_part-NONE = Chưa được gán
 body_part-HEAD = Đầu
 body_part-NECK = Cổ
@@ -56,6 +75,9 @@ body_part-RIGHT_UPPER_LEG = Bắp chân phải
 body_part-RIGHT_LOWER_LEG = Cẳng chân phải
 body_part-RIGHT_FOOT = Bàn chân phải
 body_part-UPPER_CHEST = Ngực trên
+body_part-LOWER_CHEST = Ngực dưới
+body_part-UPPER_WAIST = Eo trên
+body_part-LOWER_WAIST = Eo dưới
 body_part-HIP = Hông
 body_part-LEFT_SHOULDER = Vai trái
 body_part-LEFT_UPPER_ARM = Bắp tay trái
@@ -64,53 +86,163 @@ body_part-LEFT_HAND = Tay trái
 body_part-LEFT_UPPER_LEG = Bắp chân trái
 body_part-LEFT_LOWER_LEG = Cẳng chân trái
 body_part-LEFT_FOOT = Bàn chân trái
+body_part-LEFT_THUMB_METACARPAL = Xương bàn ngón cái trái
+body_part-LEFT_THUMB_PROXIMAL = Đốt gần ngón cái trái
+body_part-LEFT_THUMB_DISTAL = Đốt xa ngón cái trái
+body_part-LEFT_INDEX_PROXIMAL = Đốt gần ngón trỏ trái
+body_part-LEFT_INDEX_INTERMEDIATE = Đốt giữa ngón trỏ trái
+body_part-LEFT_INDEX_DISTAL = Đốt xa ngón trỏ trái
+body_part-LEFT_MIDDLE_PROXIMAL = Đốt gần ngón giữa trái
+body_part-LEFT_MIDDLE_INTERMEDIATE = Đốt giữa ngón giữa trái
+body_part-LEFT_MIDDLE_DISTAL = Đốt xa ngón giữa trái
+body_part-LEFT_RING_PROXIMAL = Đốt gần ngón áp út trái
+body_part-LEFT_RING_INTERMEDIATE = Đốt giữa ngón áp út trái
+body_part-LEFT_RING_DISTAL = Đốt xa ngón áp út trái
+body_part-LEFT_LITTLE_PROXIMAL = Đốt gần ngón út trái
+body_part-LEFT_LITTLE_INTERMEDIATE = Đốt giữa ngón út trái
+body_part-LEFT_LITTLE_DISTAL = Đốt xa ngón út trái
+body_part-RIGHT_THUMB_METACARPAL = Xương bàn ngón cái phải
+body_part-RIGHT_THUMB_PROXIMAL = Đốt gần ngón cái phải
+body_part-RIGHT_THUMB_DISTAL = Đốt xa ngón cái phải
+body_part-RIGHT_INDEX_PROXIMAL = Đốt gần ngón trỏ phải
+body_part-RIGHT_INDEX_INTERMEDIATE = Đốt giữa ngón trỏ phải
+body_part-RIGHT_INDEX_DISTAL = Đốt xa ngón trỏ phải
+body_part-RIGHT_MIDDLE_PROXIMAL = Đốt gần ngón giữa phải
+body_part-RIGHT_MIDDLE_INTERMEDIATE = Đốt giữa ngón giữa phải
+body_part-RIGHT_MIDDLE_DISTAL = Đốt xa ngón giữa phải
+body_part-RIGHT_RING_PROXIMAL = Đốt gần ngón áp út phải
+body_part-RIGHT_RING_INTERMEDIATE = Đốt giữa ngón áp út phải
+body_part-RIGHT_RING_DISTAL = Đốt xa ngón áp út phải
+body_part-RIGHT_LITTLE_PROXIMAL = Đốt gần ngón út phải
+body_part-RIGHT_LITTLE_INTERMEDIATE = Đốt giữa ngón út phải
+body_part-RIGHT_LITTLE_DISTAL = Đốt xa ngón út phải
+body_part-LEFT_BIG_TOE = Ngón chân cái trái
+body_part-LEFT_INDEX_TOE = Ngón chân trỏ trái
+body_part-LEFT_MIDDLE_TOE = Ngón chân giữa trái
+body_part-LEFT_RING_TOE = Ngón chân áp út trái
+body_part-LEFT_LITTLE_TOE = Ngón chân út trái
+body_part-RIGHT_TOES = Các ngón chân phải
+body_part-RIGHT_BIG_TOE = Ngón chân cái phải
+body_part-RIGHT_INDEX_TOE = Ngón chân trỏ phải
+body_part-RIGHT_MIDDLE_TOE = Ngón chân giữa phải
+body_part-RIGHT_RING_TOE = Ngón chân áp út phải
+body_part-RIGHT_LITTLE_TOE = Ngón chân út phải
 
 ## Proportions
-
 skeleton_bone-NONE = Chưa được gán
 skeleton_bone-NECK = Chiều dài cổ
+skeleton_bone-NECK-desc = Đây là khoảng cách từ giữa đầu đến gốc cổ của bạn.
+    Để điều chỉnh, hãy gật đầu lên xuống hoặc nghiêng đầu sang trái và phải,
+    sau đó thay đổi giá trị cho đến khi các tracker khác gần như không bị dịch chuyển.
+skeleton_bone-torso_group = Chiều dài thân trên
+skeleton_bone-torso_group-desc = Đây là khoảng cách từ gốc cổ đến hông của bạn.
+    Để điều chỉnh, hãy đứng thẳng và thay đổi giá trị cho đến khi hông ảo
+    khớp với hông thật của bạn.
 skeleton_bone-UPPER_CHEST = Độ dài ngực trên
+skeleton_bone-UPPER_CHEST-desc = Đây là khoảng cách từ gốc cổ đến giữa ngực của bạn.
+    Để điều chỉnh, hãy chỉnh đúng "{ skeleton_bone-torso_group }" trước, sau đó thay đổi giá trị ở nhiều tư thế
+    (ngồi, cúi người, nằm, v.v.) cho đến khi cột sống ảo khớp với cột sống thật của bạn.
+skeleton_bone-LOWER_CHEST = Chiều dài ngực dưới
+skeleton_bone-LOWER_CHEST-desc = Đây là khoảng cách từ giữa ngực đến giữa cột sống của bạn.
+    Để điều chỉnh, hãy chỉnh đúng "{ skeleton_bone-torso_group }" trước, sau đó thay đổi giá trị ở nhiều tư thế
+    (ngồi, cúi người, nằm, v.v.) cho đến khi cột sống ảo khớp với cột sống thật của bạn.
+skeleton_bone-UPPER_WAIST = Chiều dài eo trên
+skeleton_bone-UPPER_WAIST-desc = Đây là khoảng cách từ giữa cột sống đến vị trí ngay trên rốn của bạn.
+    Để điều chỉnh, hãy chỉnh đúng "{ skeleton_bone-torso_group }" trước, sau đó thay đổi giá trị ở nhiều tư thế
+    (ngồi, cúi người, nằm, v.v.) cho đến khi cột sống ảo khớp với cột sống thật của bạn.
+skeleton_bone-LOWER_WAIST = Chiều dài eo dưới
+skeleton_bone-LOWER_WAIST-desc = Đây là khoảng cách từ ngay trên rốn đến ngay dưới rốn của bạn.
+    Để điều chỉnh, hãy chỉnh đúng "{ skeleton_bone-torso_group }" trước, sau đó thay đổi giá trị ở nhiều tư thế
+    (ngồi, cúi người, nằm, v.v.) cho đến khi cột sống ảo khớp với cột sống thật của bạn.
 skeleton_bone-HIP = Khoảng cách hông
+skeleton_bone-HIP-desc = Đây là khoảng cách từ ngay dưới rốn đến hông của bạn.
+    Để điều chỉnh, hãy đặt đúng "{ skeleton_bone-torso_group }" trước, sau đó thay đổi giá trị ở nhiều tư thế
+    (ngồi, cúi người, nằm, v.v.) cho đến khi cột sống ảo khớp với cột sống thật của bạn.
 skeleton_bone-HIPS_WIDTH = Chiều rộng hông
+skeleton_bone-HIPS_WIDTH-desc = Đây là khoảng cách giữa phần đầu hai chân của bạn.
+    Để điều chỉnh, hãy đứng thẳng chân và thực hiện đặt lại toàn bộ, sau đó thay đổi giá trị
+    cho đến khi hai chân ảo khớp với chân thật của bạn theo phương ngang.
+skeleton_bone-leg_group = Chiều dài chân
+skeleton_bone-leg_group-desc = Đây là khoảng cách từ hông đến bàn chân của bạn.
+    Để điều chỉnh, hãy chỉnh đúng "{ skeleton_bone-torso_group }" trước, sau đó thay đổi giá trị
+    cho đến khi bàn chân ảo ngang bằng với bàn chân thật của bạn.
 skeleton_bone-UPPER_LEG = Chiều dài bắp chân
+skeleton_bone-UPPER_LEG-desc = Đây là khoảng cách từ hông đến đầu gối của bạn.
+    Để điều chỉnh, hãy chỉnh đúng "{ skeleton_bone-leg_group }" trước, sau đó thay đổi giá trị
+    cho đến khi đầu gối ảo ngang bằng với đầu gối thật của bạn.
 skeleton_bone-LOWER_LEG = Chiều dài cẳng chân
+skeleton_bone-LOWER_LEG-desc = Đây là khoảng cách từ đầu gối đến mắt cá chân của bạn.
+    Để điều chỉnh, hãy chỉnh đúng "{ skeleton_bone-leg_group }" trước, sau đó thay đổi giá trị
+    cho đến khi đầu gối ảo ngang bằng với đầu gối thật của bạn.
 skeleton_bone-FOOT_LENGTH = Chiều dài bàn chân
+skeleton_bone-FOOT_LENGTH-desc = Đây là khoảng cách từ mắt cá chân đến đầu ngón chân của bạn.
+    Để điều chỉnh, hãy kiễng chân và thay đổi giá trị cho đến khi bàn chân ảo giữ nguyên vị trí.
 skeleton_bone-FOOT_SHIFT = Sai số bàn chân
+skeleton_bone-FOOT_SHIFT-desc = Giá trị này là khoảng cách ngang từ đầu gối đến mắt cá chân của bạn.
+    Nó dịch chuyển điểm neo của bàn chân để phù hợp với các khung xương khác nhau.
+    Để điều chỉnh, hãy chúc mũi chân xuống sau khi hiệu chỉnh trong game. Nếu chân bị hạ xuống,
+    hãy tăng giá trị này; nếu chân bị nâng lên, hãy giảm xuống. Nhớ hiệu chỉnh lại sau khi thay đổi.
 skeleton_bone-SHOULDERS_DISTANCE = Khoảng cách vai
+skeleton_bone-SHOULDERS_DISTANCE-desc = Đây là khoảng cách dọc từ gốc cổ đến vai của bạn.
+    Để điều chỉnh, hãy đặt "{ skeleton_bone-UPPER_ARM }" về 0 và thay đổi giá trị cho đến khi
+    tracker khuỷu tay ảo thẳng hàng theo chiều dọc với vai thật của bạn.
 skeleton_bone-SHOULDERS_WIDTH = Chiều rộng vai
+skeleton_bone-SHOULDERS_WIDTH-desc = Đây là khoảng cách ngang giữa hai vai của bạn.
+    Để điều chỉnh, hãy đặt "{ skeleton_bone-UPPER_ARM }" về 0 và thay đổi giá trị cho đến khi
+    tracker khuỷu tay ảo thẳng hàng theo chiều ngang với vai thật của bạn.
+skeleton_bone-arm_group = Chiều dài cánh tay
+skeleton_bone-arm_group-desc = Đây là khoảng cách từ vai đến cổ tay của bạn.
+    Để điều chỉnh, hãy chỉnh đúng "{ skeleton_bone-SHOULDERS_DISTANCE }" trước, đặt "{ skeleton_bone-HAND }"
+    về 0 rồi thay đổi giá trị cho đến khi tracker bàn tay khớp với cổ tay của bạn.
 skeleton_bone-UPPER_ARM = Chiều dài bắp tay
+skeleton_bone-UPPER_ARM-desc = Đây là khoảng cách từ vai đến khuỷu tay của bạn.
+    Để điều chỉnh, hãy chỉnh đúng "{ skeleton_bone-arm_group }" trước, sau đó thay đổi giá trị
+    cho đến khi tracker khuỷu tay khớp với khuỷu tay thật của bạn.
 skeleton_bone-LOWER_ARM = Chiều dài cẳng tay
+skeleton_bone-LOWER_ARM-desc = Đây là khoảng cách từ khuỷu tay đến cổ tay của bạn.
+    Để điều chỉnh, hãy chỉnh đúng "{ skeleton_bone-arm_group }" trước, sau đó thay đổi giá trị
+    cho đến khi tracker khuỷu tay khớp với khuỷu tay thật của bạn.
+skeleton_bone-HAND = Chiều dài bàn tay
+skeleton_bone-HAND-desc = Đây là khoảng cách từ cổ tay đến khớp ngón tay của bạn.
+    Để điều chỉnh, hãy chỉnh đúng "{ skeleton_bone-arm_group }" trước, sau đó thay đổi giá trị
+    cho đến khi tracker bàn tay thẳng hàng theo chiều dọc với khớp ngón tay của bạn.
 
 ## Tracker reset buttons
-
 reset-reset_all = Đặt lại tất cả bộ phận
 reset-reset_all_warning-reset = Đặt lại tỷ lệ
 reset-reset_all_warning-cancel = Hủy
 reset-full = Đặt lại
 reset-mounting = Đặt lại hướng gắn tracker
+reset-mounting-feet = Hiệu chỉnh bàn chân
+reset-mounting-toes = Hiệu chỉnh ngón chân
+reset-mounting-fingers = Hiệu chỉnh ngón tay
 reset-yaw = Đặt lại chiều quay lệch
+reset-error-mounting-need_full_reset = Cần đặt lại toàn bộ trước khi hiệu chỉnh hướng đeo
+reset-error-yaw-need_full_reset = Cần đặt lại toàn bộ trước khi đặt lại hướng yaw
+reset-error-need_positional_head = Hiệu chỉnh bước chân cần kính VR hoặc tracker có định vị vị trí
+reset-error-no_trackers = Không có tracker nào khả dụng
+reset-error-no_feet_tracker = Chưa gán hoặc không có tracker bàn chân nào khả dụng
 
 ## Navigation bar
-
 navbar-home = Trang chủ
 navbar-body_proportions = Tỉ lệ cơ thể
 navbar-trackers_assign = Phân bố tracker
 navbar-mounting = Cân chỉnh hướng gắn tracker
 navbar-onboarding = Trình thiết lập
 navbar-settings = Cài đặt
+navbar-connect_trackers = Kết nối tracker
 
 ## Biovision hierarchy recording
-
 bvh-start_recording = Ghi BVH
+bvh-stop_recording = Lưu bản ghi BVH
 bvh-recording = Đang ghi...
+bvh-save_title = Lưu bản ghi BVH
 
 ## Tracking pause
-
 tracking-unpaused = Tạm dừng tracking
 tracking-paused = Bỏ dừng theo dõi
 
 ## Widget: Developer settings
-
 widget-developer_mode = Chế độ nhà phát triển
 widget-developer_mode-high_contrast = Chế độ tương phản cao
 widget-developer_mode-precise_rotation = Hiển thị góc quay chính xác
@@ -118,7 +250,6 @@ widget-developer_mode-fast_data_feed = Tăng tốc độ gửi dữ liệu
 widget-developer_mode-raw_slime_rotation = Sử dụng giá trị góc quay thực cho tracker
 
 ## Widget: IMU Visualizer
-
 widget-imu_visualizer = Góc quay
 widget-imu_visualizer-preview = Xem trước
 widget-imu_visualizer-hide = Ẩn
@@ -126,9 +257,9 @@ widget-imu_visualizer-rotation_raw = Gốc
 widget-imu_visualizer-rotation_preview = Qua xử lí
 widget-imu_visualizer-acceleration = Gia tốc
 widget-imu_visualizer-position = Vị trí
+widget-imu_visualizer-stay_aligned = Giữ căn chỉnh
 
 ## Tracker status
-
 tracker-status-none = Không có trạng thái
 tracker-status-busy = Bận
 tracker-status-error = Lỗi
@@ -136,20 +267,22 @@ tracker-status-disconnected = Đã ngắt kết nối
 tracker-status-occluded = Nghẽn
 tracker-status-ok = Đã kết nối
 tracker-status-timed_out = Hết thời gian chờ
+tracker-status-sleeping = Đang ngủ
 
 ## Tracker status columns
-
 tracker-table-column-name = Tên
 tracker-table-column-type = Loại
 tracker-table-column-battery = Pin
+tracker-table-column-ping = Ping
+tracker-table-column-tps = TPS
 tracker-table-column-temperature = Nhiệt độ (°C)
 tracker-table-column-linear-acceleration = Tốc độ X/Y/Z
 tracker-table-column-rotation = Góc quay X/Y/Z
 tracker-table-column-position = Tọa độ X/Y/Z
+tracker-table-column-stay_aligned = Giữ căn chỉnh
 tracker-table-column-url = Đường dẫn
 
 ## Tracker rotation
-
 tracker-rotation-front = Trước
 tracker-rotation-front_left = Phía trước-Bên trái
 tracker-rotation-front_right = Phía trước-Bên phải
@@ -159,19 +292,30 @@ tracker-rotation-back = Sau
 tracker-rotation-back_left = Phía sau-Bên trái
 tracker-rotation-back_right = Phía sau-Bên phải
 tracker-rotation-custom = Tùy chọn
+tracker-rotation-mounting_reset = (đang dùng hướng đặt lại khi đeo)
 
 ## Tracker information
-
 tracker-infos-manufacturer = Nhà sản xuất
 tracker-infos-display_name = Tên hiển thị
 tracker-infos-custom_name = Tên gọi
 tracker-infos-url = Đường dẫn
+tracker-infos-hardware_identifier = ID phần cứng
+tracker-infos-mac_address = Địa chỉ MAC
 tracker-infos-imu = Cảm biến IMU (IMU Sensor)
 tracker-infos-board_type = Bảng mạch chính
 tracker-infos-network_version = Phiên bản giao thức
+tracker-infos-magnetometer = Từ kế
+tracker-infos-magnetometer-status-v1 =
+    { $status ->
+    *[NOT_SUPPORTED] Không hỗ trợ
+    [DISABLED] Đã tắt
+    [ENABLED] Đã bật
+    }
+tracker-infos-packet_loss = Mất gói tin
+tracker-infos-packets_lost = Gói tin bị mất
+tracker-infos-packets_received = Gói tin đã nhận
 
 ## Tracker settings
-
 tracker-settings-back = Quay lại danh sách tracker
 tracker-settings-title = Cài đặt
 tracker-settings-assignment_section = Vị trí
@@ -180,32 +324,90 @@ tracker-settings-assignment_section-edit = Thay đổi vị trí
 tracker-settings-mounting_section = Vị trí đặt
 tracker-settings-mounting_section-description = Tracker được đặt ở đâu?
 tracker-settings-mounting_section-edit = Thay đổi chỗ đặt
+tracker-settings-use_mag = Cho phép dùng từ kế trên tracker này
+
+# Multiline!
+tracker-settings-use_mag-description = Tracker này có nên dùng từ kế để giảm trôi khi được phép sử dụng từ kế không? <b>Không tắt nguồn tracker khi đang bật/tắt tùy chọn này!</b>
+
+    Bạn cần cho phép sử dụng từ kế trước, <magSetting>nhấn vào đây để đi tới cài đặt</magSetting>.
+tracker-settings-use_mag-label = Cho phép từ kế
+
+# The .<name> means it's an attribute and it's related to the top key.
+# In this case that is the settings for the assignment section.
+tracker-settings-bone_offset_section = Độ lệch xương
+tracker-settings-bone_offset_section-description = Độ lệch của xương tính từ tracker này, theo đơn vị mét.
+tracker-settings-bone_offset_section-x = X
+tracker-settings-bone_offset_section-y = Y
+tracker-settings-bone_offset_section-z = Z
 tracker-settings-name_section = Tên tracker
 tracker-settings-name_section-description = Đặt cho nó một cái tên đẹp :3
 tracker-settings-name_section-placeholder = Chân trái của JINODK
 tracker-settings-name_section-label = Tên tracker
+tracker-settings-name_section-save_error = Không thể lưu tên tracker.
 tracker-settings-forget = Quên thiết bị
+tracker-settings-forget-description = Ngắt kết nối tracker và xóa khỏi { -app-name }, cùng với các cài đặt đã lưu (bộ phận cơ thể, hướng đeo, tên). Nếu tracker vẫn đang bật, nó sẽ hiện lại trong mục tracker mới ở trang chủ để bạn có thể thêm lại.
 tracker-settings-forget-label = Quên thiết bị
+tracker-settings-forget-modal-title = Quên tracker này?
+tracker-settings-forget-modal-cancel = Hủy
+tracker-settings-forget-modal-confirm = Quên tracker
+tracker-settings-imu_graphs-title = Dữ liệu tracker trực tiếp
+tracker-settings-imu_graphs-raw_accel = Gia tốc thô
+tracker-settings-imu_graphs-linear_accel = Gia tốc tuyến tính
+tracker-settings-imu_graphs-raw_rotation = Góc xoay thô
+tracker-settings-imu_graphs-rotation = Góc xoay
+tracker-settings-imu_graphs-live-pause = Tạm dừng cập nhật trực tiếp
+tracker-settings-imu_graphs-live-resume = Tiếp tục cập nhật trực tiếp
+tracker-settings-update-unavailable-v2 = Không tìm thấy bản phát hành nào
+tracker-settings-update-incompatible = Không thể cập nhật. Bo mạch hoặc phiên bản firmware không tương thích
+tracker-settings-update-low-battery = Không thể cập nhật. Pin dưới 50%
+tracker-settings-update-up_to_date = Đã mới nhất
+tracker-settings-update-blocked = Không có bản cập nhật; không tìm thấy bản phát hành khác.
+tracker-settings-update = Cập nhật ngay
+tracker-settings-update-title = Phiên bản firmware
+tracker-settings-current-version = Hiện tại
+tracker-settings-latest-version = Mới nhất
+tracker-settings-build-date = Ngày biên dịch
 
 ## Dongle settings
-
+dongle-infos-model = Kiểu máy
 dongle-infos-hardware_revision = Revision phần cứng
+dongle-status-connected = Đã kết nối
 dongle-status-disconnected = Đã ngắt kết nối
 dongle-settings-back = Quay lại danh sách tracker
+dongle-settings-title = Cài đặt dongle
+dongle-settings-name_section = Tên dongle
+dongle-settings-name_section-description = Đặt cho nó một biệt danh dễ thương nào :3
+dongle-settings-name_section-placeholder = Cục USB của Futura
+dongle-settings-update = Cập nhật ngay
+dongle-settings-update-title = Phiên bản firmware
+dongle-settings-paired_trackers = Tracker đã ghép nối
+dongle-settings-paired_trackers-empty = Chưa có tracker nào được ghép nối với dongle này.
+dongle-settings-pair = Ghép nối tracker
+dongle-settings-forget_tracker = Quên
+dongle-settings-forget_tracker_aria = Quên { $name }
+dongle-settings-telemetry-title = Dữ liệu đo trực tiếp
+dongle-settings-telemetry-select_trackers = Chọn tracker
+dongle-settings-telemetry-select_trackers-summary = { $count } / { $total } tracker
+dongle-settings-telemetry-show_min_max = Tối thiểu/Tối đa
+dongle-settings-telemetry-chart_rssi = Cường độ tín hiệu (RSSI) · dBm
+dongle-settings-telemetry-chart_loss = Mất gói tin · %
+dongle-settings-telemetry-chart_gaps = Sự kiện gián đoạn gói · Khoảng trễ gói theo TPS
+dongle-settings-telemetry-footnote = Sự kiện gián đoạn gói đánh dấu các khoảng thời gian gói tin bị trễ so với tốc độ TPS của tracker. Vùng đánh dấu càng đậm và rộng thì thời gian gián đoạn càng lâu.
+
+# Accessible name and tooltip for the icon-only button that pauses/resumes the live telemetry feed
+dongle-settings-telemetry-live-pause = Tạm dừng cập nhật trực tiếp
+dongle-settings-telemetry-live-resume = Tiếp tục cập nhật trực tiếp
 
 ## Tracker part card info
-
 tracker-part_card-unassigned = Chưa gán vị trí
 
 ## Body assignment menu
-
 body_assignment_menu = Bạn muốn gán tracker này cho bộ phận nào?
 body_assignment_menu-description = Chọn vị trí bạn muốn gán tracker, ngoài ra bạn cũng có thể quản lí vị trí tất cả các tracker cùng một lúc
 body_assignment_menu-manage_trackers = Quản lí tất cả tracker
 body_assignment_menu-unassign_tracker = Bỏ gán tracker
 
 ## Tracker assignment menu
-
 # A -translation_key (with a dash in the front) means that it's a label.
 # It can only be used in the translation file, it's nice for reusing names and that kind of stuff.
 #
@@ -213,57 +415,284 @@ body_assignment_menu-unassign_tracker = Bỏ gán tracker
 # maybe your language does.
 # This line cares about multilines.
 # <b>text</b> means that the text should be bold.
-tracker_selection_menu-neck_warning =
-    <b>Cảnh báo:</b> Tracker ở cổ rất nguy hiểm và có thể gây tử vong nếu điều chỉnh quá chặt,
+tracker_selection_menu-neck_warning = <b>Cảnh báo:</b> Tracker ở cổ rất nguy hiểm và có thể gây tử vong nếu điều chỉnh quá chặt,
     Dây đeo có thể cắt lưu thông máu đến đầu của bạn!
 tracker_selection_menu-neck_warning-done = Tôi hiểu những rủi ro
 tracker_selection_menu-neck_warning-cancel = Hủy
 
 ## Mounting menu
-
 mounting_selection_menu = Bạn muốn gắn tracker này cho bộ phận nào?
 mounting_selection_menu-close = Đóng
 
 ## Sidebar settings
-
+settings-advanced_section = Cài đặt nâng cao
+settings-sidebar-profiles = Hồ sơ
+settings-profiles-settings = Hồ sơ cài đặt
+settings-profiles-settings-description = Thiết lập của bạn: tracker, đầu ra, đặt lại, phím tắt và mọi cài đặt khác. Chuyển đổi sẽ áp dụng ngay lập tức.
+settings-profiles-user = Hồ sơ người dùng
+settings-profiles-user-description = Người đeo tracker: chiều cao và tỉ lệ cơ thể.
+settings-profiles-new_settings = Hồ sơ mới
+settings-profiles-new_user = Hồ sơ mới
+settings-profiles-default_name = Hồ sơ { $n }
+settings-profiles-start_from = Bắt đầu từ
+settings-profiles-start_from-defaults = Mặc định
+settings-profiles-start_from-copy = Bản sao của { $name }
+settings-profiles-name = Tên hồ sơ
+settings-profiles-create = Tạo
+settings-profiles-save = Lưu
+settings-profiles-cancel = Hủy
+settings-profiles-rename = Đổi tên
+settings-profiles-duplicate = Nhân bản
+settings-profiles-delete = Xóa
+settings-profiles-delete-active = Hãy chọn hồ sơ khác để xóa hồ sơ này
+settings-profiles-delete_action = Xóa
+settings-profiles-delete_confirm = Xóa "{ $name }"? Thao tác này không thể hoàn tác.
+settings-profiles-copy_name = { $name } (bản sao)
+settings-profiles-error-invalid_kind = Thiếu loại hồ sơ.
+settings-profiles-error-invalid_name = Tên chỉ được chứa chữ cái, chữ số, dấu cách, dấu - và _, tối đa 64 ký tự.
+settings-profiles-error-already_exists = Đã tồn tại hồ sơ có tên này.
+settings-profiles-error-not_found = Hồ sơ này không còn tồn tại.
+settings-profiles-error-is_active = Không thể xóa hồ sơ đang chọn. Hãy chọn hồ sơ khác trước.
+settings-profiles-error-failed = Máy chủ không thể lưu các tệp hồ sơ.
+settings-sidebar-search = Tìm kiếm cài đặt và trang
+settings-sidebar-search-empty = Không có kết quả nào khớp với tìm kiếm của bạn
+settings-sidebar-search-hint = Nhập để tìm kiếm mọi cài đặt và trang
+settings-sidebar-search-navigate = Điều hướng
+settings-sidebar-search-open = Mở
+settings-sidebar-search-close = Đóng
+settings-search-section-page = Trang
+settings-search-manual_proportions = Tỷ lệ cơ thể thủ công
 settings-sidebar-general = Cài đặt chung
+settings-sidebar-outputs = Đầu ra
+settings-sidebar-routing = Định tuyến xương
+settings-sidebar-driver = SteamVR / Monado
+settings-sidebar-resets = Đặt lại
+settings-sidebar-stay_aligned = Giữ căn chỉnh
+settings-sidebar-tracking = Theo dõi
 settings-sidebar-trackers = Cấu hình Tracker
 settings-sidebar-interface = Giao diện
+settings-sidebar-vrchat_osc = VRChat OSC
+settings-sidebar-osc_vmc = VMC
 settings-sidebar-utils = Công cụ
 settings-sidebar-serial = Cổng Serial
+settings-sidebar-logs = Nhật ký
 settings-sidebar-appearance = Giao diện
+settings-sidebar-home = Màn hình chính
+settings-sidebar-checklist = Danh sách kiểm tra theo dõi
+settings-sidebar-behavior = Hành vi
+settings-sidebar-firmware-tool = Công cụ Firmware DIY
+settings-sidebar-vrc_warnings = Cảnh báo cấu hình VRChat
 settings-sidebar-advanced = Cài đặt mở rộng
 
 ## Bone routing settings
+settings-routing = Định tuyến xương
+settings-routing-description = Chọn dữ liệu mà mỗi đầu ra sẽ gửi.
+    SteamVR/Monado, VRChat OSC và VMC có thể nhận các nhóm bộ phận cơ thể khác nhau.
+settings-routing-mode = Chế độ định tuyến
+settings-routing-automatic-label = Định tuyến tự động
+settings-routing-automatic-description = Tự động gửi từng xương đến đầu ra phù hợp nhất để không có dữ liệu nào bị gửi hai lần. Tắt tùy chọn này để tự chọn đầu ra cho từng xương.
+settings-routing-bone = Xương
+settings-routing-cell-required = Bắt buộc đối với đầu ra này
+settings-routing-cell-unavailable = Đầu ra không khả dụng trên nền tảng này
+settings-routing-cell-duplicate = Xương đang được định tuyến đến nhiều đầu ra, điều này có thể khiến ứng dụng hiển thị bộ theo dõi trùng lặp
+settings-routing-duplicate-warning = { $bones } đang được định tuyến đến nhiều đầu ra ({ $outputs }), điều này có thể khiến ứng dụng hiển thị bộ theo dõi trùng lặp.
+settings-routing-outputs = Đầu ra
+settings-routing-bones = Xương
+settings-routing-bones-description = Tắt định tuyến tự động để tự chọn xương cho từng đầu ra.
+settings-routing-legend-sent = Đã gửi
+settings-routing-legend-not_sent = Có hỗ trợ, chưa gửi
+settings-routing-legend-unsupported = Không hỗ trợ
+settings-routing-legend-editable = Có thể bật/tắt
+settings-routing-output-driver = SteamVR / Monado
+settings-routing-output-vrc_osc = VRChat OSC
+settings-routing-output-vmc = VMC
+settings-routing-output-bone-count = Đã định tuyến { $routed } / { $accepts } xương
+settings-routing-output-badge-sending = Đang gửi
+settings-routing-output-sending-description = Đã kết nối và đang nhận dữ liệu xương.
+settings-routing-output-badge-stopped = Chưa chạy
+settings-routing-output-stopped-description = Trình điều khiển SteamVR hoặc Monado chưa kết nối.
+settings-routing-output-badge-idle = Nhàn rỗi
+settings-routing-output-idle-description = Đã bật, nhưng chưa tìm thấy điểm cuối từ xa.
+settings-routing-output-badge-off = Tắt
+settings-routing-output-off-description = Đã tắt trong cài đặt của đầu ra này.
+settings-routing-output-badge-empty = Chưa định tuyến gì
+settings-routing-output-empty-description = Đã bật, nhưng chưa có xương nào được định tuyến đến đầu ra này.
+settings-routing-output-badge-unavailable = Không khả dụng
+settings-routing-output-unavailable-description = Đầu ra này không khả dụng trên nền tảng này.
+settings-routing-group-spine = Cột sống & thân trên
+settings-routing-group-legs = Chân
+settings-routing-group-arms = Tay
+settings-routing-group-fingers = Ngón tay
+settings-routing-row-left_fingers = Ngón tay trái
+settings-routing-row-right_fingers = Ngón tay phải
+settings-routing-group-toes = Ngón chân
+settings-routing-row-left_toes = Ngón chân trái
+settings-routing-row-right_toes = Ngón chân phải
+settings-routing-hands-warning = <b>Cảnh báo:</b> Định tuyến bàn tay đến SteamVR/Monado sẽ thay thế tín hiệu từ tay cầm thật của bạn.
+    Chỉ làm điều này nếu bạn muốn bộ theo dõi { -app-name } theo dõi bàn tay của bạn.
 
+    Vẫn định tuyến bàn tay đến đó chứ?
 settings-routing-hands-warning-cancel = Hủy
+settings-routing-hands-warning-done = Định tuyến bàn tay
 
 ## SteamVR / Monado output settings
 
+settings-driver = SteamVR / Monado
+settings-driver-description = Cài đặt cho trình điều khiển SlimeVR, dùng chung cho cả SteamVR và Monado.
+settings-driver-output_group = Đầu ra
+settings-driver-data_group = Dữ liệu được gửi
 settings-driver-enable = Bật
+settings-driver-enable-description = Gửi các bộ theo dõi của bạn tới và nhận lại từ SteamVR hoặc Monado thông qua trình điều khiển SlimeVR. Nếu tắt, chúng sẽ không thể kết nối với { -app-name } được nữa.
+settings-driver-status-title = Trạng thái
+settings-driver-status-connection = Kết nối trình điều khiển
+settings-driver-status-badge-connected = Đã kết nối
+settings-driver-status-badge-waiting = Đang chờ
+settings-driver-status-badge-disabled = Tắt
+settings-driver-status-badge-unavailable = Không khả dụng
+settings-driver-status-connection-connected = Trình điều khiển đã kết nối và đang nhận dữ liệu bộ theo dõi của bạn.
+settings-driver-status-connection-waiting = Đang chờ SteamVR hoặc Monado kết nối thông qua trình điều khiển SlimeVR.
+settings-driver-status-connection-disabled = Đã tắt nên không thể thiết lập kết nối nào.
+settings-driver-status-connection-unavailable = Đầu ra này không tồn tại trên nền tảng này.
+settings-driver-bones = Các xương được gửi
+settings-driver-bones-description = Những xương mà đầu ra này gửi được cấu hình trong mục Định tuyến xương.
+settings-driver-bones-link = Mở Định tuyến xương
+settings-driver-velocity = Gửi vận tốc
+settings-driver-velocity-description = Gửi dữ liệu vận tốc tuyến tính và vận tốc góc đến trình điều khiển. Cho phép SteamVR/Monado dự đoán tư thế bộ theo dõi và tương thích với các ứng dụng yêu cầu dữ liệu này.
 
 ## Tracker mechanics
-
+settings-general-mounting_method = Phương pháp hiệu chỉnh hướng đeo
+settings-general-mounting_method-pose_only = Chỉ dùng khi hiệu chỉnh hướng đeo theo tư thế.
+settings-general-mounting_method-description = Chọn phương pháp hiệu chỉnh hướng đeo để hiệu chỉnh hướng gắn của các bộ theo dõi.
 settings-general-tracker_mechanics-filtering = Lọc nhiễu
-settings-general-tracker_mechanics-filtering-type-none = Không lọc
-settings-general-tracker_mechanics-filtering-type-none-description = Sử dụng giá trị thực, không áp dụng bất kì bộ lọc nào
-settings-general-tracker_mechanics-filtering-type-smoothing = Khử nhiễu
-settings-general-tracker_mechanics-filtering-type-smoothing-description = Làm chuyển động mềm mại hơn nhưng có thể tăng độ trễ
-settings-general-tracker_mechanics-filtering-type-prediction = Dự đoán
-settings-general-tracker_mechanics-filtering-amount = Mức độ lọc
+settings-general-tracker_mechanics-filtering-smoothing-strength = Mức độ làm mượt
+settings-general-tracker_mechanics-filtering-smoothing-strength-description = Làm mượt chuyển động. Đặt thành 0 để tắt.
+settings-general-tracker_mechanics-filtering-prediction-strength = Mức độ dự đoán
+settings-general-tracker_mechanics-filtering-prediction-strength-description = Bù độ trễ. Đặt thành 0 để tắt.
+settings-general-fk_settings-reset_behaviour_group = Hành vi đặt lại
 settings-general-tracker_mechanics-yaw-reset-smooth-time = Thời gian thiết lập lại chiều quay lệch (0s tắt làm mượt)
+settings-general-tracker_mechanics-yaw-reset-smooth-time-description = Làm mượt góc xoay của bộ theo dõi khi thực hiện đặt lại yaw. 0 giây để tắt làm mượt.
 settings-general-tracker_mechanics-save_mounting_reset = Lưu thiết bị đã giao tự động
-settings-general-tracker_mechanics-save_mounting_reset-description =
-    Lưu thiết bị đã giao tự động cho các thiết bị giữa các lần khởi động lại. Có ích
+settings-general-tracker_mechanics-save_mounting_reset-description = Lưu thiết bị đã giao tự động cho các thiết bị giữa các lần khởi động lại. Có ích
     khi mặc một bộ đồ { -app-name } mà trình theo dõi không di chuyển giữa các phiên. <b>Không được khuyến khích cho người dùng bình thường!</b>
+settings-general-tracker_mechanics-magnetometer_group = Từ kế
+settings-general-tracker_mechanics-connection_group = Kết nối
+settings-general-tracker_mechanics-use_mag_on_all_trackers = Dùng từ kế trên tất cả bộ theo dõi IMU hỗ trợ
+settings-general-tracker_mechanics-use_mag_on_all_trackers-description = Sử dụng từ kế trên tất cả các bộ theo dõi có firmware tương thích, giúp giảm trôi hướng trong môi trường từ trường ổn định.
+    Có thể tắt riêng cho từng bộ theo dõi trong phần cài đặt của nó. <b>Vui lòng không tắt nguồn bất kỳ bộ theo dõi nào khi đang bật/tắt tùy chọn này!</b>
+settings-general-tracker_mechanics-trackers_over_usb = Bộ theo dõi qua USB
+settings-general-tracker_mechanics-trackers_over_usb-description = Bật nhận dữ liệu bộ theo dõi HID qua USB. Hãy đảm bảo các bộ theo dõi đang kết nối đã bật <b>kết nối qua HID</b>!
+settings-general-tracker_mechanics-timeout_delay = Thời gian chờ ngắt kết nối
+settings-general-tracker_mechanics-timeout_delay-description = Khoảng thời gian chờ trước khi bộ theo dõi bị đánh dấu là '{ tracker-status-disconnected }' khi mất kết nối.
+settings-stay_aligned-description = Giữ căn chỉnh giúp giảm hiện tượng trôi IMU của các bộ theo dõi. Các bộ theo dõi đứng yên sẽ tự động được khóa vị trí mà không cần thiết lập. Để hiệu chỉnh cả khi bạn di chuyển, hãy ghi lại các tư thế bạn thường dùng.
+settings-stay_aligned-enabled-label = Bật Giữ căn chỉnh
+settings-stay_aligned-enabled-label-description = Bật hoặc tắt Giữ căn chỉnh cho tất cả các bộ theo dõi của bạn.
+settings-stay_aligned-status_group = Trạng thái
+settings-stay_aligned-status-correction = Hiệu chỉnh
+settings-stay_aligned-status-position = Tư thế hiện tại được nhận diện
+settings-stay_aligned-position-unknown = Không nhận diện được
+settings-stay_aligned-position-standing = Đứng
+settings-stay_aligned-position-sitting = Ngồi
+settings-stay_aligned-position-flat = Trên sàn
+settings-stay_aligned-position-kneeling = Quỳ
+settings-stay_aligned-trackers-missing = Không có bộ theo dõi cho: { $parts }.
+settings-stay_aligned-status-badge-disabled = Tắt
+settings-stay_aligned-status-badge-correcting = Đang hiệu chỉnh
+settings-stay_aligned-status-badge-not_correcting = Không hiệu chỉnh
+settings-stay_aligned-status-text-disabled = Hãy bật Giữ căn chỉnh để hiệu chỉnh các bộ theo dõi của bạn.
+settings-stay_aligned-status-text-correcting = Các bộ theo dõi đang di chuyển được hiệu chỉnh dựa trên tư thế hiện tại của bạn.
+settings-stay_aligned-status-text-pose_unusable = Các bộ theo dõi đang di chuyển sẽ không được hiệu chỉnh ở tư thế này.
+settings-stay_aligned-status-pose-name = { $pose }.
+settings-stay_aligned-status-badge-pose-ready = Sẵn sàng
+settings-stay_aligned-status-badge-pose-not_recorded = Chưa ghi
+settings-stay_aligned-status-badge-pose-disabled = Đã tắt
+settings-stay_aligned-status-badge-pose-unknown = Không nhận diện được
+settings-stay_aligned-status-pose-ready = Có thể hiệu chỉnh các bộ theo dõi đang di chuyển bằng tư thế này.
+settings-stay_aligned-status-pose-not_recorded = Hãy ghi lại tư thế này để có thể hiệu chỉnh các bộ theo dõi đang di chuyển khi ở tư thế đó.
+settings-stay_aligned-status-pose-disabled = Tư thế này đang tắt, nên các bộ theo dõi đang di chuyển sẽ không được hiệu chỉnh khi ở tư thế này.
+settings-stay_aligned-status-pose-unknown = Tư thế của bạn không khớp với tư thế nào đã lưu, nên các bộ theo dõi đang di chuyển không được hiệu chỉnh.
+settings-stay_aligned-status-largest_correction = Mức hiệu chỉnh lớn nhất
+settings-stay_aligned-status-largest_correction-part = { $part }, kể từ lần đặt lại gần nhất.
+settings-stay_aligned-status-largest_correction-none = Chưa có bộ theo dõi nào được hiệu chỉnh kể từ lần đặt lại gần nhất.
+settings-stay_aligned-status-largest_correction-off = Không có gì được hiệu chỉnh khi Giữ căn chỉnh đang tắt.
+settings-stay_aligned-poses_group = Tư thế thả lỏng
+settings-stay_aligned-poses_group-description = Giữ căn chỉnh cần biết tư thế tự nhiên của chân bạn trong từng tư thế bạn hay chơi. Hãy ghi lại những tư thế bạn sử dụng. Chỉ dữ liệu chân và thân trên được dùng; tay và bàn tay có thể đặt tùy ý.
+settings-stay_aligned-pose-standing = Đứng
+settings-stay_aligned-pose-standing-description = Đứng thả lỏng với hai chân ở tư thế tự nhiên.
+settings-stay_aligned-pose-sitting = Ngồi trên ghế
+settings-stay_aligned-pose-sitting-description = Ngồi thả lỏng trên ghế, hai bàn chân chạm sàn.
+settings-stay_aligned-pose-flat = Ngồi trên sàn hoặc nằm ngửa
+settings-stay_aligned-pose-flat-description = Ngồi thả lỏng trên sàn với hai chân duỗi về phía trước.
+settings-stay_aligned-badge-recorded = Đã ghi
+settings-stay_aligned-badge-not_recorded = Chưa ghi
+settings-stay_aligned-badge-default = Mặc định
+settings-stay_aligned-record = Ghi
+settings-stay_aligned-record_again = Ghi lại
+settings-stay_aligned-toggle-record_first = Hãy ghi tư thế này trước
+settings-stay_aligned-debug-label = Gỡ lỗi
+settings-stay_aligned-debug-description = Vui lòng gửi kèm cài đặt của bạn khi báo cáo sự cố liên quan đến Giữ căn chỉnh.
+settings-stay_aligned-debug-copy-label = Sao chép cài đặt vào bảng nhớ tạm
+settings-stay_aligned-debug-copy-short = Sao chép
 
 ## Stay Aligned pose recorder
-
+settings-stay_aligned-recorder-close = Hủy
+settings-stay_aligned-recorder-step-trackers = Bộ theo dõi
+settings-stay_aligned-recorder-step-full_reset = Đặt lại toàn bộ
+settings-stay_aligned-recorder-step-mounting = Hiệu chỉnh hướng đeo
+settings-stay_aligned-recorder-step-feet_mounting = Hiệu chỉnh bàn chân
+settings-stay_aligned-recorder-step-record = Ghi tư thế
+settings-stay_aligned-recorder-trackers-intro = Stay Aligned cần có bộ theo dõi ở ngực, eo hoặc hông cùng với cả hai đùi và cả hai mắt cá chân.
+settings-stay_aligned-recorder-trackers-assign = Gán bộ theo dõi
+settings-stay_aligned-recorder-full_reset-intro = Các tư thế được đo dựa trên bộ theo dõi đã hiệu chỉnh, vì vậy bạn cần đặt lại toàn bộ các bộ theo dõi trước.
+settings-stay_aligned-recorder-mounting-intro = Hướng chân của bạn được đo từ cách đeo các bộ theo dõi, vì vậy chúng cần được hiệu chỉnh hướng đeo trước.
+settings-stay_aligned-recorder-feet_mounting-intro = Góc bàn chân của bạn được đo từ cách đeo các bộ theo dõi bàn chân và bàn chân có bước hiệu chỉnh riêng.
+settings-stay_aligned-recorder-arms = Cánh tay và bàn tay có thể đặt ở bất kỳ vị trí nào.
+settings-stay_aligned-recorder-record-step-0 = 1. Nhấn "Bắt đầu", sau đó vào tư thế.
+settings-stay_aligned-recorder-record-step-1 = 2. Giữ yên. Tư thế sẽ được lưu ngay khi tất cả bộ theo dõi đứng yên.
+settings-stay_aligned-recorder-start = Bắt đầu
+settings-stay_aligned-recorder-start_over = Làm lại từ đầu
+settings-stay_aligned-recorder-try_again = Thử lại
+settings-stay_aligned-recorder-redo_preparation = Chuẩn bị lại
+settings-stay_aligned-recorder-live-hold = Giữ nguyên tư thế và giữ cho các bộ theo dõi đứng yên.
+settings-stay_aligned-recorder-live-wrong_pose = Sai tư thế.
+settings-stay_aligned-recorder-live-detected = Đã phát hiện: { $position }.
+settings-stay_aligned-recorder-live-not_still = Một số bộ theo dõi chưa đứng yên.
+settings-stay_aligned-recorder-live-missing = Thiếu một số bộ theo dõi.
+settings-stay_aligned-recorder-live-not_calibrated = Các bộ theo dõi cần được đặt lại trước.
+settings-stay_aligned-recorder-part-upper_body = Thân trên
+settings-stay_aligned-recorder-state-still = Đứng yên
+settings-stay_aligned-recorder-state-moving = Đang di chuyển
 
 ## Keybinds Page
-
+settings-keybinds-description = Thay đổi phím tắt cho các thao tác khác nhau
+keybind_config-keybind_name = Phím tắt
+keybind_config-keybind_value = Tổ hợp phím
+keybind_config-keybind_delay = Độ trễ (giây)
+settings-keybinds_full-reset = Đặt lại toàn bộ
+settings-keybinds_yaw-reset = Đặt lại hướng xoay (Yaw)
+settings-keybinds_mounting-reset = Đặt lại hướng đeo
+settings-keybinds_feet-mounting-reset = Đặt lại hướng đeo chân
+settings-keybinds_pause-tracking = Tạm dừng theo dõi
 settings-keybinds_reset-all-button = Đặt lại tất cả
+settings-keybinds-system-managed-description = Môi trường màn hình của bạn tự quản lý phím tắt toàn cục, vì vậy bạn phải thay đổi chúng trong cài đặt hệ thống.
+settings-keybinds-open-system-settings-button = Mở cài đặt hệ thống
+settings-keybinds-system-managed-hint = Thiết lập trong cài đặt hệ thống
+settings-keybinds-unsupported-description = Phím tắt toàn cục không được hỗ trợ trên nền tảng này.
+settings-sidebar-keybinds = Phím tắt
+settings-keybinds-recorder-modal-title = Gán phím tắt cho
+settings-keybinds-recorder-modal-unbind-button = Hủy gán
+settings-keybinds-recorder-modal-done-button = Xong
 settings-keybinds-recorder-modal-cancel-button = Hủy
+settings-keybinds-recorder-modal-key-enter = Enter
+settings-keybinds-recorder-modal-key-backspace = Backspace
+settings-keybinds-recorder-modal-key-escape = Esc
+settings-keybinds-already-assigned = Đã được dùng bởi { $name }
+settings-keybinds-click-to-record = Nhấp để ghi phím tắt
+settings-keybinds-change-shortcut = Nhấp để đổi phím tắt
+settings-keybinds-reset-single = Đặt lại phím tắt về mặc định
+settings-reset-single = Đặt lại cài đặt này về mặc định
+settings-keybinds-recorder-hint-recording = Nhấn giữ các phím bạn muốn, sau đó thả ra
+settings-keybinds-error-unsupported-key = Phím này không thể dùng trong phím tắt
+settings-keybinds-error-add-modifier = Hãy giữ phím Ctrl, Alt hoặc Super cùng với phím đó
 
 ## FK/Tracking settings
 
@@ -271,6 +700,7 @@ settings-keybinds-recorder-modal-cancel-button = Hủy
 # Why the name: came from the idea of noclip in video games, but is the opposite where clipping to the floor is a desired feature
 # Definition: prevents the foot trackers from going lower than they were when a reset was performed
 settings-general-fk_settings-leg_tweak-floor_clip = Ngăn xuyên sàn
+
 # Skating correction:
 # Why the name: without this enabled the feet will often slide across the ground as if you're skating across the ground.
 #  Since this largely prevents this, it corrects for it hence skating correction.
@@ -279,43 +709,85 @@ settings-general-fk_settings-leg_tweak-skating_correction = Sửa trượt
 settings-general-fk_settings-leg_tweak-toe_snap = Đoán hướng xoay chân
 settings-general-fk_settings-leg_tweak-foot_plant = Cân bằng chân
 settings-general-fk_settings-leg_tweak-skating_correction-amount = Mức độ sửa
+settings-general-fk_settings-leg_tweak-skating_correction-amount-description = Giá trị cao hơn sẽ hiệu chỉnh mạnh hơn nhưng có thể làm giảm độ chính xác trong một số chuyển động nhất định.
+settings-general-fk_settings-leg_tweak-skating_correction-description = Khắc phục hiện tượng trượt chân, nhưng có thể làm giảm độ chính xác trong một số chuyển động.
+settings-general-fk_settings-leg_tweak-floor_clip-description = Ngăn bàn chân xuyên qua sàn bằng cách nâng bàn chân lên khi xảy ra hiện tượng này.
+settings-general-fk_settings-leg_tweak-toe_snap-description = Khi không dùng bộ theo dõi bàn chân, hệ thống sẽ ước tính góc xoay của bàn chân khi bạn kiễng chân.
+settings-general-fk_settings-leg_tweak-foot_plant-description = Khi không dùng bộ theo dõi bàn chân, giữ cho bàn chân song song với mặt đất khi chạm đất.
 settings-general-fk_settings-leg_fk = Track chân
+settings-general-fk_settings-leg_fk-reset_mounting_feet-v1 = Bắt buộc hiệu chỉnh hướng đeo chân
+settings-general-fk_settings-leg_fk-reset_mounting_feet-description-v1 = Bắt buộc hiệu chỉnh hướng đeo chân khi thực hiện hiệu chỉnh hướng đeo toàn thân.
+settings-general-fk_settings-constraints_group = Ràng buộc
+settings-general-fk_settings-enforce_joint_constraints = Giới hạn khớp xương
+settings-general-fk_settings-enforce_joint_constraints-enforce_constraints-description = Ngăn các khớp xoay vượt quá giới hạn tự nhiên
+settings-general-fk_settings-position_group = Theo dõi vị trí
+settings-general-fk_settings-ik = Dữ liệu vị trí
+settings-general-fk_settings-ik-use_position-description = Sử dụng dữ liệu vị trí từ các bộ theo dõi hỗ trợ cho IK. Khi bật tùy chọn này, hãy nhớ đặt lại toàn bộ và hiệu chỉnh lại trong trò chơi.
+settings-general-fk_settings-reset_settings-reset_reliable_reference_attitude = Đặt lại tư thế kính VR
+settings-general-fk_settings-reset_settings-reset_reliable_reference_attitude-description = Đặt lại góc xoay dọc của kính VR khi thực hiện đặt lại toàn bộ. Hữu ích khi đeo kính trên trán để VTubing hoặc mocap. Không bật khi chơi VR thông thường.
+settings-general-fk_settings-arms_mounting_reset_mode = Chế độ đặt lại hướng đeo tay
+settings-general-fk_settings-arms_mounting_reset_mode-description = Thay đổi tư thế cánh tay dùng cho thao tác đặt lại hướng đeo.
+settings-general-fk_settings-arms_mounting_reset_mode-back = Ra sau
+settings-general-fk_settings-arms_mounting_reset_mode-back-description = Cánh tay trên hướng ra sau và cẳng tay hướng về trước. Khuyên dùng cho VR.
+settings-general-fk_settings-arms_mounting_reset_mode-t_pose = Tư thế chữ T
+settings-general-fk_settings-arms_mounting_reset_mode-t_pose-description = Hai cánh tay giang ngang sang hai bên.
+settings-general-fk_settings-arms_mounting_reset_mode-forward = Về trước
+settings-general-fk_settings-arms_mounting_reset_mode-forward-description = Hai cánh tay giơ thẳng về phía trước. Khuyên dùng cho VTubing.
 settings-general-fk_settings-skeleton_settings-ratios = Tỷ lệ khung xương
+settings-general-fk_settings-skeleton_settings-ratios-description = Tinh chỉnh cách hoạt động của bộ xương. Bạn có thể cần điều chỉnh lại tỷ lệ cơ thể sau khi thay đổi các thông số này.
+settings-general-fk_settings-skeleton_settings-spine_curvature = Độ cong cột sống
+settings-general-fk_settings-skeleton_settings-spine_curvature-description = Mức độ cong của cột sống khi cúi người thay vì giữ thẳng. Dùng giá trị thấp để chuyển động cứng cáp hơn hoặc giá trị cao để linh hoạt hơn.
+settings-general-fk_settings-skeleton_settings-impute_spine_from_upper_to_lower = Ước tính bộ theo dõi cột sống bị thiếu từ trên xuống dưới
+settings-general-fk_settings-skeleton_settings-impute_spine_from_upper_to_lower-description = Đối với các bộ theo dõi cột sống bị thiếu, mức độ ưu tiên dựa vào các bộ theo dõi phía dưới thay vì phía trên. Dùng giá trị thấp để tách biệt chuyển động hông tốt hơn hoặc giá trị cao để ổn định hơn khi nằm.
+settings-general-fk_settings-skeleton_settings-interpolate_upper_legs_twist_with_lower_legs = Nội suy độ xoắn đùi theo cẳng chân
+settings-general-fk_settings-skeleton_settings-interpolate_upper_legs_twist_with_lower_legs-description = Mức độ xoay xoắn của đùi đi theo chuyển động của cẳng chân. Dùng giá trị thấp cho ghi hình chuyển động (mocap) hoặc giá trị cao cho VR.
 settings-general-fk_settings-self_localization-title = Chế độ Mocap
+settings-general-fk_settings-self_localization-description = Chế độ Mocap cho phép bộ xương tự ước tính sơ bộ vị trí của mình mà không cần bất kỳ bộ theo dõi vị trí nào.
 
 ## Gesture control settings (tracker tapping)
-
+settings-general-gesture_control-subtitle = Thao tác trên bộ theo dõi
 settings-general-gesture_control-description = Cho phép chạm vào tracker để đặt lại vị trí, chạm hai lần vào tracker cao nhất ở thân để đặt lại nhanh, chạm hai lần vào tracker cao nhất ở chân trái để đặt lại, chạm hai lần vào tracker cao nhất ở chân phải để đặt lại vị trí gắn tracker. Cử chỉ chỉ được tiếp nhận khi thời gian giữa hai lần chạm ngắn hơn 0.6 giây.
+
 # This is a unit: 3 taps, 2 taps, 1 tap
 # $amount (Number) - Amount of taps (touches to the tracker's case)
 settings-general-gesture_control-taps =
     { $amount ->
-        [one] 1 tap
-       *[other] { $amount } lần
+    [one] 1 tap
+    *[other] { $amount } lần
     }
+
 # This is a unit: 3 trackers, 2 trackers, 1 tracker
 # $amount (Number) - Amount of trackers
 settings-general-gesture_control-trackers = { $amount } trackers
-settings-general-gesture_control-yawResetEnabled = Bật chạm để đặt lại chiều quay
-settings-general-gesture_control-yawResetDelay = Thời gian delay trước khi đặt lại
-settings-general-gesture_control-yawResetTaps = Số lần chạm để đặt lại chiều quay
-settings-general-gesture_control-fullResetEnabled = Bật chạm để đặt lại chiều quay
-settings-general-gesture_control-fullResetDelay = Thời gian delay trước khi đặt lại full
-settings-general-gesture_control-fullResetTaps = Số lần chạm để đặt lại full
-settings-general-gesture_control-mountingResetEnabled = Chạm để đặt lại hướng gắn tracker
-settings-general-gesture_control-mountingResetDelay = Thời gian delay trước khi đặt lại hướng gắn tracker
-settings-general-gesture_control-mountingResetTaps = Số lần chạm cho đặt lại hướng gắn tracker
+settings-general-gesture_control-BUTTON = Nút bấm
+settings-general-gesture_control-TAP = Chạm gõ
+settings-general-gesture_control-BOTH = Cả hai
+settings-general-gesture_control-column-action = Thao tác
+settings-general-gesture_control-column-tracker = Bộ theo dõi
+settings-general-gesture_control-column-method = Phương thức
+settings-general-gesture_control-column-taps = Số lần gõ
+settings-general-gesture_control-column-delay = Độ trễ
+settings-general-gesture_control-yawReset-name = Đặt lại hướng xoay (Yaw)
+settings-general-gesture_control-fullReset-name = Đặt lại toàn bộ
+settings-general-gesture_control-mountingReset-name = Hiệu chỉnh hướng đeo
+
 # The number of trackers that can have higher acceleration before a tap is rejected
-settings-general-gesture_control-numberTrackersOverThreshold = Số thiết bị có thể vượt phát hiện
+settings-general-gesture_control-tapsTrackersOverThreshold = Số bộ theo dõi vượt ngưỡng gõ
+settings-general-gesture_control-numberTrackersOverThreshold-description = Tăng giá trị này nếu tính năng phát hiện gõ không hoạt động. Không tăng cao hơn mức cần thiết để tránh kích hoạt nhầm.
 
 ## Appearance settings
-
 settings-interface-appearance = Giao diện
+settings-interface-appearance-text_group = Văn bản
+settings-interface-appearance-language_group = Ngôn ngữ
+settings-utils-advanced-developer_group = Nhà phát triển
+settings-general-interface-dev_mode = Chế độ nhà phát triển
 settings-general-interface-dev_mode-description = Hữu dụng nếu cần thêm thông tin chi tiết của tracker hay can thiệp sâu hơn vào tracker
 settings-general-interface-theme = Màu giao diện
+settings-general-interface-theme-description = Màu sắc được sử dụng trên toàn bộ giao diện.
 settings-general-interface-lang = Thay đổi ngôn ngữ (Change language)
 settings-general-interface-lang-description = Đổi ngôn ngữ hiển thị (Change the default language you want to use)
 settings-general-interface-lang-placeholder = Chọn ngôn ngữ để sử dụng (Select the language to use)
+
 # Keep the font name untranslated
 settings-interface-appearance-font = Phông chữ cho GUI
 settings-interface-appearance-font-description = Cài đặt này thay đổi phông chữ được sử dụng bởi giao diện.
@@ -326,59 +798,160 @@ settings-interface-appearance-font_size = Tỷ lệ phông chữ cơ bản
 settings-interface-appearance-font_size-description = Điều này ảnh hưởng đến kích thước phông chữ của toàn bộ giao diện ngoại trừ bảng cài đặt này.
 
 ## Notification settings
-
 settings-general-interface-feedback_sound = Âm thanh phản hồi
 settings-general-interface-feedback_sound-description = Tùy chọn này sẽ phát âm thanh khi thiết lập lại được kích hoạt.
 settings-general-interface-feedback_sound-volume = Âm lượng phản hồi
+settings-general-interface-feedback_sound-volume-description = Độ lớn của âm thanh báo đặt lại.
 settings-general-interface-connected_trackers_warning = Cảnh báo với thiết bị đã kết nối
 settings-general-interface-connected_trackers_warning-description = Tùy chọn này sẽ hiển thị cửa sổ bật lên mỗi khi bạn thử thoát khỏi { -app-name } trong khi có một hoặc nhiều thiết bị theo dõi được kết nối. Nó nhắc nhở bạn tắt trình theo dõi khi bạn hoàn tất để duy trì tuổi thọ pin.
 
 ## Behavior settings
-
+settings-interface-behavior = Hành vi
+settings-interface-notifications = Thông báo
+settings-interface-behavior-desktop_group = Máy tính
+settings-interface-behavior-input_group = Điều khiển
+settings-interface-behavior-privacy_group = Quyền riêng tư
 settings-general-interface-use_tray = Thu nhỏ vào khay hệ thống
 settings-general-interface-use_tray-description = Cho phép bạn đóng cửa sổ mà không cần đóng máy chủ { -app-name } để bạn có thể tiếp tục sử dụng nó mà không bị GUI làm phiền.
 settings-general-interface-discord_presence = Chia sẻ hoạt động trên Discord
 settings-general-interface-discord_presence-description = Cho Discord của bạn biết rằng bạn đang sử dụng { -app-name } cùng với số lượng trình theo dõi IMU bạn đang sử dụng.
 settings-general-interface-discord_presence-message =
     { $amount ->
-        [0] Đang quay trên Slime
-       *[other] Đang dùng { $amount } điểm full body
+    [0] Đang dùng { -app-name }
+    *[other] Đang dùng { $amount } bộ theo dõi
     }
+settings-interface-behavior-error_tracking = Thu thập lỗi qua Sentry.io
+settings-interface-behavior-error_tracking-label = Gửi báo cáo lỗi cho nhà phát triển
+settings-interface-behavior-error_tracking-summary = Chia sẻ báo cáo lỗi và dữ liệu chẩn đoán để giúp phát hiện và sửa lỗi.
+settings-interface-behavior-error_tracking-unconfigured = Chưa cấu hình máy chủ nhận báo cáo lỗi. Báo cáo lỗi không được gửi đến SlimeVR hay bất kỳ máy chủ bên ngoài nào.
+settings-interface-behavior-error_tracking-no_personal_data = <b>Chúng tôi không thu thập thông tin cá nhân</b> như địa chỉ IP hoặc thông tin đăng nhập mạng không dây của bạn. { -app-name } tôn trọng quyền riêng tư của bạn!
+settings-interface-behavior-error_tracking-collects = Để mang lại trải nghiệm tốt nhất, chúng tôi thu thập:
+settings-interface-behavior-error_tracking-collects-errors = Báo cáo lỗi và chỉ số hiệu năng
+settings-interface-behavior-error_tracking-collects-system = Thông tin hệ điều hành và phần cứng bộ theo dõi
+settings-interface-behavior-error_tracking-collects-recordings = Bản ghi giao diện { -app-name } (các ô nhập văn bản được ẩn)
+settings-interface-behavior-error_tracking-collects-usage = Các tính năng bạn sử dụng
+settings-interface-behavior-error_tracking-collects-proportions = Tỷ lệ cơ thể của bạn, để giúp cải thiện tính năng tự động đo tỷ lệ
+settings-interface-behavior-error_tracking-footer = Dữ liệu này được liên kết với một ID ngẫu nhiên chứ không phải danh tính của bạn, giúp chúng tôi phát hiện lỗi và sự cố của { -app-name }. Dữ liệu được thu thập qua Sentry.io.
+settings-interface-behavior-error_tracking-details = Dữ liệu chúng tôi thu thập
+settings-interface-behavior-bvh_directory = Thư mục lưu bản ghi BVH
+settings-interface-behavior-bvh_directory-description = Chọn một thư mục để lưu các bản ghi BVH thay vì phải chọn nơi lưu mỗi lần.
+settings-interface-behavior-bvh_directory-label = Thư mục cho bản ghi BVH
+settings-interface-behavior-bvh_directory-browse = Chọn thư mục…
+settings-interface-behavior-bvh_directory-clear = Xóa
+settings-interface-behavior-bvh_directory-placeholder = Hỏi nơi lưu mỗi lần
+settings-interface-behavior-skeleton_mesh = Kiểu xem trước bộ xương
+settings-interface-behavior-skeleton_mesh-description = Vẽ hình xem trước cơ thể bằng các khối 3D đặc thay vì đường nét đơn giản. Hãy tắt tùy chọn này trên máy cấu hình yếu.
+settings-interface-behavior-skeleton_mesh-label = Dùng khối 3D
+settings-interface-behavior-skeleton_mesh-lines = Đường nét
+settings-interface-behavior-skeleton_mesh-mesh = Khối 3D
+settings-interface-behavior-controller_nav = Điều hướng bằng tay cầm chơi game
+settings-interface-behavior-controller_nav-description = Di chuyển tiêu điểm trên giao diện bằng tay cầm chơi game: phím D-pad hoặc cần gạt trái di chuyển giữa các điều khiển, nút A để chọn, nút B để quay lại, chỉ hoạt động khi tay cầm đang được kết nối. Giữ Ctrl hoặc Alt cùng các phím mũi tên luôn điều hướng theo cách tương tự.
 
 ## Serial settings
-
 settings-serial = Cổng Serial
+
 # This cares about multilines
-settings-serial-description =
-    Đây là cổng giao tiếp Serial trực tiếp với tracker
+settings-serial-description = Đây là cổng giao tiếp Serial trực tiếp với tracker
     Hữu dụng nếu cần kiểm tra tracker có hoạt động như mong muốn hay không
+settings-serial-connection_lost = Mất kết nối cổng serial. Đang kết nối lại...
+settings-serial-busy = Cổng đang được sử dụng để cập nhật firmware, bảng điều khiển sẽ tiếp tục sau khi hoàn tất
+settings-serial-opening = Đang mở cổng serial...
+settings-serial-open_failed = Không thể mở cổng serial. Hãy kiểm tra xem có chương trình nào khác đang sử dụng cổng này không và bạn có quyền truy cập hay không.
+settings-serial-no_port = Chưa chọn thiết bị serial
 settings-serial-reboot = Khởi động lại
 settings-serial-factory_reset = Khôi phục cài đặt gốc
+
 # This cares about multilines
 # <b>text</b> means that the text should be bold
-settings-serial-factory_reset-warning =
-    <b>Lưu ý:</b> Thao tác này sẽ đặt lại trình theo dõi về cài đặt gốc.
+settings-serial-factory_reset-warning = <b>Lưu ý:</b> Thao tác này sẽ đặt lại trình theo dõi về cài đặt gốc.
     Đặt lại bao gồm tất cả các cài đặt Wi-Fi và hiệu chuẩn (Calibrate) <b>sẽ bị mất!</b>
 settings-serial-factory_reset-warning-ok = Tôi biết mình đang làm gì
 settings-serial-factory_reset-warning-cancel = Hủy
 settings-serial-serial_select = Chọn cổng Serial
 settings-serial-get_wifi_scan = Quét WiFi
+settings-serial-enter_pairing = Vào chế độ ghép đôi
+settings-serial-exit_pairing = Thoát chế độ ghép đôi
+settings-serial-calibrate = Hiệu chỉnh
+settings-serial-six_side_calibrate = Hiệu chỉnh 6 mặt
+settings-serial-dfu = Vào chế độ DFU
+settings-serial-meow = Meo!
 settings-serial-save_logs = Lưu vào tệp
+settings-serial-send_command = Gửi
+settings-serial-send_command-placeholder = Lệnh...
+settings-serial-disconnect = Ngắt kết nối
+settings-serial-connect = Kết nối
+settings-serial-send_command-warning = <b>Cảnh báo:</b> Chạy các lệnh serial có thể dẫn đến mất dữ liệu hoặc làm hỏng (brick) bộ theo dõi.
 settings-serial-send_command-warning-ok = Tôi biết mình đang làm gì
 settings-serial-send_command-warning-cancel = Hủy
+settings-serial-search = Tìm kiếm đầu ra
+settings-serial-commands = Lệnh
+settings-serial-module = Mô-đun
+settings-serial-module-all = Tất cả mô-đun
 
 ## Logs settings
-
+settings-logs = Nhật ký
+settings-logs-description = Theo dõi nhật ký trực tiếp. Khi cần hỗ trợ, hãy xuất nhật ký và đính kèm tệp .zip vào tin nhắn của bạn.
+settings-logs-tab-live = Trực tiếp
+settings-logs-tab-files = Tệp ({ $count })
+settings-logs-copy = Sao chép các dòng đang hiển thị
+settings-logs-export_all = Xuất toàn bộ nhật ký (.zip)
+settings-logs-export-title = Xuất nhật ký
+settings-logs-export-all = Tất cả tệp nhật ký (.zip)
+settings-logs-export-all-description = Mọi tệp nhật ký, dùng cho báo cáo lỗi
+settings-logs-export-source = Chỉ các tệp của { $source } (.zip)
+settings-logs-export-selected =
+    { $count ->
+    *[other] Xuất { $count } tệp đã chọn (.zip)
+    }
+settings-logs-sources = Nguồn
+settings-logs-module = Mô-đun
+settings-logs-module-all = Tất cả mô-đun
+settings-logs-source-all = Tất cả
+settings-logs-source-slimevr_server = Máy chủ
+settings-logs-source-gui = Giao diện (GUI)
+settings-logs-source-openvr_driver = Trình điều khiển OpenVR
+settings-logs-source-bindings_provider = Trình cung cấp liên kết phím
+settings-logs-level = Mức độ
+settings-logs-level-debug = Gỡ lỗi (Debug)
+settings-logs-level-info = Thông tin (Info)
+settings-logs-level-warn = Cảnh báo
+settings-logs-level-error = Lỗi
+settings-logs-logger = Trình ghi nhật ký
+settings-logs-logger-all = Tất cả
+settings-logs-search = Tìm kiếm thông báo
+settings-logs-filters = Bộ lọc
+settings-logs-details-show = Hiện chi tiết
+settings-logs-details-hide = Ẩn chi tiết
+settings-logs-new_lines = { $count } dòng mới
+settings-logs-status-live = Trực tiếp
+settings-logs-status-paused = Đã tạm dừng
+settings-logs-status-file = Tệp
+settings-logs-lines = { $total } dòng
+settings-logs-lines-filtered = { $shown } / { $total } dòng
+settings-logs-pause = Tạm dừng
+settings-logs-resume = Tiếp tục
+settings-logs-clear = Xóa hiển thị
+settings-logs-open_folder = Mở thư mục nhật ký
+settings-logs-back = Quay lại danh sách tệp
+settings-logs-viewing = Đang xem { $name }
+settings-logs-files-empty = Chưa có tệp nhật ký nào.
+settings-logs-files-current = hiện tại
+settings-logs-files-part = Phần { $part }
+settings-logs-files-count = { $count } tệp
+settings-logs-files-view = Xem
+settings-logs-files-save = Lưu
 
 ## OSC VRChat settings
+settings-osc-vrchat = VRChat OSC
 
 # This cares about multilines
-settings-osc-vrchat-description-v1 =
-    Thay đổi cài đặt cụ thể cho OSC Trackers được sử dụng để gửi
+settings-osc-vrchat-description-v1 = Thay đổi cài đặt cụ thể cho OSC Trackers được sử dụng để gửi
     dữ liệu đo đến các ứng dụng không có SteamVR (ví dụ: Quest Standalone).
     Hãy đảm bảo bật OSC trong VRChat thông qua Menu hành động trong OSC > Enabled.
     Để cho phép nhận kính thực tế ảo HMD và dữ liệu bộ điều khiển từ VRChat, hãy vào menu chính của bạn
     cài đặt trong Tracking & IK > Allow Sending Head and Wrist VR Tracking OSC Data.
+settings-osc-vrchat-output_group = Đầu ra
+settings-osc-vrchat-network_group = Mạng
 settings-osc-vrchat-enable = Dữ liệu OSC
 settings-osc-vrchat-enable-description = Cho phép nhận và gửi dữ liệu OSC
 settings-osc-vrchat-network = Cổng mạng
@@ -390,107 +963,282 @@ settings-osc-vrchat-network-port_out =
     .placeholder = Cổng ra (Mặc định: 9000)
 settings-osc-vrchat-network-address = Địa chỉ mạng
 settings-osc-vrchat-network-address-description-v1 = Chọn địa chỉ để gửi dữ liệu đến. Có thể giữ nguyên cho VRChat.
+settings-osc-vrchat-network-address-placeholder = Địa chỉ IP của VRChat
 
 ## VRChat OSC status
-
+settings-osc-vrchat-status-title = Trạng thái
+settings-osc-vrchat-status-input = Đầu vào
 settings-osc-vrchat-status-tracking = Góc quay
+settings-osc-vrchat-status-output = Đầu ra
+settings-osc-vrchat-status-oscquery = OSCQuery
+settings-osc-vrchat-status-input-idle = Không lắng nghe
+settings-osc-vrchat-status-input-listening = Đang lắng nghe trên cổng {$port}
+settings-osc-vrchat-status-input-last-data = Dữ liệu gần nhất từ VRChat: {$elapsed}.
+settings-osc-vrchat-status-input-no-data = Chưa nhận được dữ liệu từ VRChat.
+settings-osc-vrchat-status-tracking-received = Tư thế nhận được gần nhất: {$elapsed}.
+settings-osc-vrchat-status-tracking-disabled = Đã kết nối với VRChat, nhưng không nhận được dữ liệu theo dõi đầu/cổ tay. Hãy bật tùy chọn dữ liệu theo dõi OSC trong cài đặt của VRChat. <OscTrackingLink>Xem cách bật.</OscTrackingLink>
+settings-osc-vrchat-status-tracking-unknown = Đang chờ kết nối với VRChat.
+settings-osc-vrchat-status-output-idle = Không có mục tiêu
+settings-osc-vrchat-status-output-waiting = Mục tiêu {$address}:{$port} ({$source})
+settings-osc-vrchat-status-output-sending = Đang gửi tới {$address}:{$port} ({$source})
+settings-osc-vrchat-status-output-target = Mục tiêu {$address}:{$port} ({$source})
+settings-osc-vrchat-status-output-last-frame = Khung hình gửi gần nhất: {$elapsed}
+settings-osc-vrchat-status-output-no-frame = Chưa gửi khung hình nào.
+settings-osc-vrchat-status-source-manual = thủ công
+settings-osc-vrchat-status-source-auto = tự động phát hiện
+settings-osc-vrchat-status-oscquery-disabled = OSCQuery đã tắt
+settings-osc-vrchat-status-oscquery-advertising = Đang quảng bá trên cổng {$port}
+settings-osc-vrchat-status-oscquery-searching = Chưa tìm thấy ứng dụng VRChat nào.
+settings-osc-vrchat-status-oscquery-manual = Không tìm kiếm ứng dụng VRChat, sẽ gửi trực tiếp tới địa chỉ cấu hình thủ công.
+settings-osc-vrchat-status-oscquery-discovered-title = Các ứng dụng VRChat đã phát hiện:
+settings-osc-vrchat-status-oscquery-switch = Chuyển
+settings-osc-vrchat-status-oscquery-active = Đang dùng
+settings-osc-vrchat-status-network-mode = Chế độ mạng
+settings-osc-vrchat-status-network-mode-auto = Tự động
+settings-osc-vrchat-status-network-mode-manual = Thủ công
+settings-osc-vrchat-status-network-mode-manual_only = Chỉ áp dụng khi chế độ mạng là thủ công.
+settings-osc-vrchat-status-network-mode-description = Chế độ tự động phát hiện VRChat qua OSCQuery. Chế độ thủ công sử dụng địa chỉ và các cổng đã cấu hình.
+settings-osc-vrchat-status-network-manual-description = Cấu hình thủ công cổng đầu vào cục bộ và mục tiêu VRChat OSC.
+settings-osc-vrchat-status-badge-idle = Nhàn rỗi
+settings-osc-vrchat-status-badge-listening = Đang lắng nghe
+settings-osc-vrchat-status-badge-ready = Sẵn sàng
+settings-osc-vrchat-status-badge-found = Đã tìm thấy
+settings-osc-vrchat-status-badge-searching = Đang tìm kiếm
+settings-osc-vrchat-status-badge-disabled = Đã tắt
 settings-osc-vrchat-status-badge-error = Lỗi
+settings-osc-vrchat-status-badge-received = Đã nhận
+settings-osc-vrchat-status-badge-not-sent = Chưa gửi
 settings-osc-vrchat-status-badge-unknown = Không rõ
 
 ## VMC OSC settings
+settings-osc-vmc = Bắt chuyển động ảo (VMC)
 
 # This cares about multilines
-settings-osc-vmc-description =
-    Thay đổi cài đặt cụ thể cho giao thức VMC (Virtual Motion Capture)
-        để gửi dữ liệu thân của { -app-name } và nhận dữ liệu thân từ các ứng dụng khác.
+settings-osc-vmc-description = Thay đổi cài đặt cụ thể cho giao thức VMC (Virtual Motion Capture)
+    để gửi dữ liệu thân của { -app-name } và nhận dữ liệu thân từ các ứng dụng khác.
+settings-osc-vmc-output_group = Đầu ra
+settings-osc-vmc-network_group = Mạng
 settings-osc-vmc-enable = Bật
 settings-osc-vmc-enable-description = Cho phép nhận và gửi dữ liệu OSC
 settings-osc-vmc-network = Cổng mạng (Network ports)
 settings-osc-vmc-network-description = Đặt các cổng để nghe và gửi dữ liệu qua VMC.
 settings-osc-vmc-network-port_in =
     .label = Cổng vào (Port In)
-    .placeholder = Port in (default: 39540)
+    .placeholder = Cổng vào (mặc định: 39540)
 settings-osc-vmc-network-port_out =
     .label = Cổng ra (Port out)
-    .placeholder = Port out (default: 39539)
+    .placeholder = Cổng ra (mặc định: 39539)
 settings-osc-vmc-network-address = Địa chỉ mạng (Network address)
 settings-osc-vmc-network-address-description = Chọn địa chỉ để gửi dữ liệu qua VMC.
+settings-osc-vmc-network-address-placeholder = Địa chỉ IPv4
+settings-osc-vmc-avatar_group = Avatar
 settings-osc-vmc-vrm = Model VRM
 settings-osc-vmc-vrm-description = Tải mô hình VRM để cho phép neo đầu và cho phép khả năng tương thích cao hơn với các ứng dụng khác.
+settings-osc-vmc-vrm-untitled_model = Mô hình chưa đặt tên
 settings-osc-vmc-vrm-file_select = Kéo và thả mô hình để sử dụng hoặc <u>duyệt file</u>
 settings-osc-vmc-anchor_hip = Cố định ở hông
 settings-osc-vmc-anchor_hip-description = Cố định theo dõi ở hông, hữu ích cho VTubing ngồi. Nếu tắt, hãy tải mô hình VRM.
 settings-osc-vmc-mirror_tracking = Phản chiếu ngược theo dõi cơ thể
 settings-osc-vmc-mirror_tracking-description = Phản chiếu theo dõi theo chiều ngang.
+settings-osc-vmc-status-input = Đầu vào
+settings-osc-vmc-status-output = Đầu ra
+settings-osc-vmc-status-vrm = Mô hình VRM
+settings-osc-vmc-status-input-idle = Không lắng nghe
+settings-osc-vmc-status-input-listening = Đang lắng nghe trên cổng {$port}
+settings-osc-vmc-status-input-last-data = Dữ liệu nhận được gần nhất: {$elapsed}.
+settings-osc-vmc-status-input-no-data = Chưa nhận được dữ liệu nào.
+settings-osc-vmc-status-output-idle = Không có mục tiêu
+settings-osc-vmc-status-output-waiting = Mục tiêu {$address}:{$port}, chưa gửi khung hình nào
+settings-osc-vmc-status-output-sending = Đang gửi tới {$address}:{$port}
+settings-osc-vmc-status-output-target = Mục tiêu {$address}:{$port}
+settings-osc-vmc-status-output-last-frame = Khung hình gửi gần nhất: {$elapsed}.
+settings-osc-vmc-status-output-no-frame = Chưa gửi khung hình nào.
+settings-osc-vmc-status-vrm-none = Chưa tải mô hình, đang sử dụng độ lệch xương ước tính.
+settings-osc-vmc-status-vrm-loaded = Đã tải mô hình, đang sử dụng độ lệch xương của mô hình.
+settings-osc-vmc-status-title = Trạng thái
+settings-osc-vmc-status-badge-idle = Nhàn rỗi
+settings-osc-vmc-status-badge-listening = Đang lắng nghe
+settings-osc-vmc-status-badge-ready = Sẵn sàng
+settings-osc-vmc-status-badge-disabled = Đã tắt
 settings-osc-vmc-status-badge-error = Lỗi
 
 ## Common OSC settings
-
+settings-osc-common-network-ports_match_error-v2 = Cổng vào và cổng ra không được giống nhau!
+settings-osc-common-network-port_banned_error = Không thể sử dụng cổng { $port }!
 
 ## Advanced settings
-
 settings-utils-advanced = Cài đặt mở rộng
+settings-utils-advanced-danger_zone = Khu vực nguy hiểm
+settings-utils-advanced-danger_zone-description = Các thao tác này sẽ xóa cài đặt của bạn và không thể hoàn tác.
 settings-utils-advanced-reset-gui = Đặt lại cài đặt GUI
+settings-utils-advanced-reset-gui-description = Khôi phục cài đặt mặc định cho giao diện.
+settings-utils-advanced-reset-gui-label = Đặt lại GUI
+settings-utils-advanced-reset-server = Đặt lại cài đặt theo dõi
+settings-utils-advanced-reset-server-description = Chuyển về hồ sơ mặc định và khôi phục cài đặt theo dõi mặc định của chúng.
+settings-utils-advanced-reset-server-label = Đặt lại theo dõi
+settings-utils-advanced-reset-all = Đặt lại tất cả cài đặt
+settings-utils-advanced-reset-all-description = Khôi phục cài đặt mặc định cho giao diện, đồng thời chuyển về hồ sơ mặc định với các cài đặt theo dõi mặc định.
 settings-utils-advanced-reset-all-label = Đặt lại tất cả
+settings-utils-advanced-reset_warning = <b>Cảnh báo:</b> Thao tác này sẽ đặt lại { $type ->
+    [gui] cài đặt giao diện
+    [server] cài đặt theo dõi
+    *[all] tất cả cài đặt
+    } của bạn về mặc định.{ $type ->
+    [gui] {""}
+    *[other] {" "}Bạn sẽ được chuyển về hồ sơ cài đặt và hồ sơ người dùng mặc định.
+    }
+    Bạn có chắc chắn muốn thực hiện việc này không?
 settings-utils-advanced-reset_warning-reset = Đặt lại cài đặt
 settings-utils-advanced-reset_warning-cancel = Hủy
+settings-utils-advanced-folders_group = Thư mục
+settings-utils-advanced-open_data-v1 = Thư mục cấu hình
+settings-utils-advanced-open_data-description-v1 = Mở thư mục cấu hình của { -app-name } trong trình quản lý tệp, nơi chứa các tệp cấu hình
 settings-utils-advanced-open_data-label = Mở thư mục
+settings-utils-advanced-open_logs = Thư mục nhật ký
+settings-utils-advanced-open_logs-description = Mở thư mục nhật ký của { -app-name } trong trình quản lý tệp, nơi chứa các tệp nhật ký của ứng dụng
 settings-utils-advanced-open_logs-label = Mở thư mục
 
 ## Home Screen
-
+settings-home-list-layout = Bố cục danh sách bộ theo dõi
+settings-home-list-layout-desc = Chọn một trong các bố cục hiển thị cho màn hình chính
+settings-home-list-layout-grid = Lưới
+settings-home-list-layout-table = Bảng
+settings-home-table_columns = Các cột của bảng
+settings-home-table_columns-desc = Chọn các cột hiển thị trong bảng bộ theo dõi
+settings-home-table_columns-move_up = Chuyển { $column } sang trái
+settings-home-table_columns-move_down = Chuyển { $column } sang phải
+settings-home-display_group = Hiển thị
+settings-home-tracker_display = Thông tin bộ theo dõi
+settings-home-tracker_display-desc = Chọn các thông tin chi tiết bổ sung hiển thị trên bộ theo dõi
+settings-home-tracker_display-battery_runtime_estimate = Thời lượng pin ước tính
+settings-home-tracker_display-battery_voltage = Điện áp pin
+settings-home-tracker_display-numeric_signal = Cường độ tín hiệu dạng số
 
 ## Tracking Checklist
-
+settings-tracking_checklist-active_steps = Các bước đang bật
+settings-tracking_checklist-active_steps-desc = Chọn các bước sẽ xuất hiện trong danh sách kiểm tra theo dõi. Tắt một bước sẽ ẩn bước đó cho đến khi bạn bật lại, khác với Bỏ qua chỉ có hiệu lực trong phiên hiện tại.
 
 ## Setup/onboarding menu
-
 onboarding-skip = Bỏ qua cài đặt
 onboarding-continue = Tiếp tục
 onboarding-previous_step = Quay lại
-onboarding-setup_warning =
-    <b>Lưu ý:</b> Trình thiết lập ban đầu là cần thiết để theo dõi tốt,
+onboarding-setup_warning = <b>Lưu ý:</b> Trình thiết lập ban đầu là cần thiết để theo dõi tốt,
     bước này cần thiết nếu đây là lần đầu tiên bạn sử dụng { -app-name }.
 onboarding-setup_warning-skip = Bỏ qua cài đặt
 onboarding-setup_warning-cancel = Tiếp tục thiết lập
 
 ## Quiz
-
 onboarding-quiz_continue = Tiếp tục
 onboarding-quiz_back = Khuỷu tay ra sau
+onboarding-quiz-more_sets_modal-title = Bạn đã kết nối tất cả bộ theo dõi của mình chưa?
+onboarding-quiz-more_sets_modal-desc = Nếu bạn có nhiều bộ thuộc các mẫu khác nhau, chúng ta có thể kết nối chúng ngay bây giờ!
+onboarding-quiz-more_sets_modal-confirm = Tôi đã kết nối tất cả bộ theo dõi
+onboarding-quiz-more_sets_modal-cancel = Tôi muốn kết nối thêm bộ theo dõi
+onboarding-quiz-slimeset-title = Bạn đang kết nối loại bộ theo dõi nào?
+onboarding-quiz-slimeset-description = Nếu bạn có nhiều bộ, bạn sẽ được hỏi lại ở bước sau của quá trình thiết lập
+onboarding-quiz-slimeset-official-sets = Bộ theo dõi SlimeVR
+onboarding-quiz-slimeset-thirdparty-sets = Bộ theo dõi bên thứ ba hoặc tự chế (DIY)
+onboarding-quiz-slimeset-answer-regular = SlimeVR V1.0 và V1.2
+onboarding-quiz-slimeset-answer-butterfly = Butterfly
+onboarding-quiz-slimeset-answer-wifi = Bộ theo dõi kết nối Wi-Fi
+onboarding-quiz-slimeset-answer-dongle = Bộ theo dõi kết nối qua dongle
+onboarding-quiz-usage-title = Bạn sử dụng bộ theo dõi cho mục đích gì?
+onboarding-quiz-usage-description = Nếu bạn dự định sử dụng { -app-name } cho nhiều mục đích, bạn có thể thay đổi các cài đặt liên quan sau.
+onboarding-quiz-usage-answer-VRC = Chơi game VR (ví dụ: VRChat)
+onboarding-quiz-usage-answer-mocap_vtubing = Bắt chuyển động (Mocap) và VTubing
+onboarding-quiz-runtime-title = Bạn chạy trò chơi qua SteamVR hay trực tiếp trên kính VR (độc lập)?
+onboarding-quiz-runtime-answer-steamvr = SteamVR
+onboarding-quiz-runtime-answer-standalone = Độc lập (Standalone)
+onboarding-quiz-mocap_preferences-title = Tùy chọn Mocap
+onboarding-quiz-mocap_preferences-desc = Chọn cách bạn dự định sử dụng { -app-name } cho mocap hoặc VTubing
+onboarding-quiz-mocap_preferences-playspace-title = Tư thế sử dụng của bạn là gì?
+onboarding-quiz-mocap_preferences-playspace-desc = Nếu chọn đứng, { -app-name } sẽ cố gắng theo dõi chuyển động đi lại thay vì cố định bạn tại một chỗ.
+onboarding-quiz-mocap_preferences-playspace-sitting = Ngồi
+onboarding-quiz-mocap_preferences-playspace-standing = Đứng
+onboarding-quiz-mocap_preferences-vrm_model-title = Bạn có mô hình VRM không? (Tùy chọn)
+onboarding-quiz-mocap_preferences-vrm_model-desc = Tải mô hình VRM sẽ cải thiện chất lượng theo dõi và khả năng tương thích với các ứng dụng dùng VMC.
+onboarding-quiz-mocap_preferences-head_tracker-title = Bạn có đang đeo bộ theo dõi hoặc kính VR trên đầu không?
 onboarding-quiz-mocap_preferences-head_tracker-yes = Có
+onboarding-quiz-mocap_preferences-head_tracker-no = Không
+onboarding-quiz-mocap_preferences-head_tracker_location-title = Bộ theo dõi trên đầu của bạn được đặt ở đâu?
+onboarding-quiz-mocap_preferences-head_tracker_location-forehead = Trán
+onboarding-quiz-mocap_preferences-head_tracker_location-face = Mặt
 
 ## Wi-Fi setup
+onboarding-wifi_creds-back-v2 = Quay lại
+onboarding-wifi_creds-v2 = Bộ theo dõi dùng Wi-Fi
 
+# This cares about multilines
+onboarding-wifi_creds-description-v2 = Hầu hết các bộ theo dõi (như bộ theo dõi SlimeVR 1.0, 1.1 và 1.2) dùng Wi-Fi để kết nối với máy chủ.
+    Hãy nhập thông tin đăng nhập của mạng Wi-Fi mà thiết bị của bạn đang kết nối.
+onboarding-wifi_creds-continue = Tiếp tục với Wi-Fi
 onboarding-wifi_creds-submit = Gửi
+onboarding-wifi_creds-retry = Thử lại
 onboarding-wifi_creds-ssid-label = Tên hiển thị
 onboarding-wifi_creds-ssid =
     .placeholder = Nhập tên Wi-Fi
+onboarding-wifi_creds-ssid-required = Cần nhập tên Wi-Fi
+onboarding-wifi_creds-ssid-scan =
+    .placeholder = Chọn mạng Wi-Fi
+onboarding-wifi_creds-network_band_tip = Bộ theo dõi chỉ hỗ trợ mạng Wi-Fi 2.4GHz. Nếu mạng của bạn không xuất hiện trong danh sách, hãy đảm bảo bộ định tuyến đã bật băng tần 2.4GHz.
+onboarding-wifi_creds-scan_idle = Cắm một bộ theo dõi qua USB để quét các mạng Wi-Fi xung quanh.
+onboarding-wifi_creds-scanning = Đang quét mạng Wi-Fi...
+onboarding-wifi_creds-scan_unsupported = Firmware của bộ theo dõi này chưa hỗ trợ quét Wi-Fi. Hãy nhập tên mạng thủ công.
+onboarding-wifi_creds-scan_failed = Quét Wi-Fi trên bộ theo dõi thất bại.
+onboarding-wifi_creds-scan_error_no_device = Không tìm thấy bộ theo dõi nào qua USB để quét mạng Wi-Fi.
+onboarding-wifi_creds-scan_error_no_logs = Không thể đọc nhật ký cổng nối tiếp từ bộ theo dõi trong quá trình quét Wi-Fi.
+onboarding-wifi_creds-rescan = Quét lại
+onboarding-wifi_creds-enter_manually = Không thấy mạng của bạn? Nhập thủ công
+onboarding-wifi_creds-use_scanned = Chọn từ danh sách mạng đã quét
 onboarding-wifi_creds-password =
     .label = Mật khẩu
-    .placeholder = Enter your Wi-Fi password
+    .placeholder = Nhập mật khẩu Wi-Fi của bạn
+onboarding-wifi_creds-dongle-title = Bộ theo dõi dùng dongle
+onboarding-wifi_creds-dongle-description = Nếu bộ theo dõi của bạn đi kèm dongle, chỉ cần cắm nó vào thiết bị là bạn có thể bắt đầu sử dụng!
+onboarding-wifi_creds-dongle-wip = Phần này đang được phát triển. Một trang riêng để quản lý các bộ theo dõi kết nối qua dongle sẽ sớm được ra mắt.
+onboarding-wifi_creds-dongle-continue = Tiếp tục với dongle
 
 ## Install info
-
+install-info_udev-rules_modal_title = Không tìm thấy quy tắc truy cập phần cứng udev
+install-info_udev-rules_warning = Cần có quy tắc truy cập qua udev để truy cập serial console và kết nối dongle. Hãy dán lệnh sau vào terminal để thêm quy tắc udev.
 install-info_udev-rules_modal_button = Đóng
+install-info_udev-rules_modal-dont-show-again_checkbox = Không hiển thị lại
 
 ## Setup start
-
 onboarding-home = Chào mừng bạn đến với { -app-name }!
 onboarding-home-start = Bắt đầu thiết lập!
 
 ## Tracker connection setup
-
 onboarding-connect_tracker-title = Kết nối tracker
+onboarding-connect_tracker-description = Nhập thông tin mạng Wi-Fi bên dưới và gửi một lần. Mọi tracker bạn kết nối qua USB, dù bây giờ hay sau này, đều sẽ tự động dùng thông tin đó.
+onboarding-connect_tracker-learn_more = Tìm hiểu thêm
 onboarding-connect_tracker-issue-serial = Có vấn đề với việc kết nối? Kiểm tra thông tin qua cổng Serial
+onboarding-connect_tracker-usb = Tracker USB
+onboarding-connect_tracker-tracker_mac_name = Tracker Wi-Fi ({ $suffix })
+onboarding-connect_tracker-tracker_port_name = Tracker USB ({ $port })
+onboarding-connect_tracker-network_profile-ignore = Tôi đã cấu hình tường lửa và biết rõ mình đang làm gì
+onboarding-connect_tracker-waiting_first_title = Đang chờ tracker đầu tiên
+onboarding-connect_tracker-waiting_first_desc = Cắm một tracker qua USB để bắt đầu.
+onboarding-connect_tracker-scan_results_title = Chọn mạng và nhập mật khẩu
+onboarding-connect_tracker-scan_results_desc = Nhập thông tin Wi-Fi ở bên trái để kết nối tracker của bạn.
+onboarding-connect_tracker-all_caught_up = Đã thiết lập xong tất cả. Bạn có thể cắm thêm bất cứ lúc nào
+onboarding-connect_tracker-shake_tip = Không biết cái nào là cái nào? Lắc nhẹ một tracker để thấy nó sáng nổi bật trong danh sách.
 onboarding-connect_tracker-close = Đóng
 onboarding-connect_tracker-connection_status-serial_init = Kết nối với thiết bị nối tiếp serial
+onboarding-connect_tracker-connection_status-obtaining_mac_address = Đang lấy địa chỉ MAC của tracker
 onboarding-connect_tracker-connection_status-provisioning = Đang gửi thông tin Wi-Fi
 onboarding-connect_tracker-connection_status-connecting = Đang gửi thông tin Wi-Fi
 onboarding-connect_tracker-connection_status-looking_for_server = Đang tìm máy chủ
 onboarding-connect_tracker-connection_status-connection_error = Không thể kết nối đến Wi-Fi
 onboarding-connect_tracker-connection_status-could_not_find_server = Không thể tìm thấy máy chủ
-onboarding-connect_tracker-connection_status-done = Đã kết nối đến máy chủ SlimeVR
+onboarding-connect_tracker-connection_status-done = Đã kết nối đến máy chủ
+onboarding-connect_tracker-connection_status-no_serial_log = Không thể lấy nhật ký từ tracker
+onboarding-connect_tracker-connection_status-no_serial_device_found = Không tìm thấy tracker qua USB
+onboarding-connect_tracker-connection_error-desc = Hãy đảm bảo bạn đã nhập đúng tên Wi-Fi (SSID) và mật khẩu, đồng thời mạng 2.4GHz đang bật.
+onboarding-connect_tracker-could_not_find_server-desc = Tracker đã kết nối Wi-Fi nhưng không tìm thấy máy chủ { -app-name } trong mạng nội bộ. Hãy kiểm tra cài đặt tường lửa của bạn.
+onboarding-connect_serial-error-modal-no_serial_log = Tracker đã bật chưa?
+onboarding-connect_serial-error-modal-no_serial_log-desc = Hãy đảm bảo tracker đã được bật và kết nối với máy tính của bạn.
+
 # $amount (Number) - Amount of trackers connected (this is a number, but you can use CLDR plural rules for your language)
 # More info on https://www.unicode.org/cldr/cldr-aux/charts/22/supplemental/language_plural_rules.html
 # English in this case only has 2 plural rules, which are "one" and "other",
@@ -498,57 +1246,156 @@ onboarding-connect_tracker-connection_status-done = Đã kết nối đến máy
 # if $amount is 0 then we say "No trackers connected"
 onboarding-connect_tracker-connected_trackers =
     { $amount ->
-        [0] Không có tracker đã giao
-        [one] 1 tracker đã giao
-       *[other] { $amount } tracker đã giao
+    [0] Không có tracker đã giao
+    [one] 1 tracker đã giao
+    *[other] { $amount } tracker đã giao
     }
+onboarding-connect_tracker-setting_up = Đang thiết lập ({ $amount })
 onboarding-connect_tracker-next = Đã kết nối với tất cả tracker
 
 ## Tracker assignment setup
-
 onboarding-assign_trackers-title = Gán tracker
+onboarding-assign_trackers-description = Hãy chọn vị trí cho từng tracker. Nhấp vào vị trí trên cơ thể nơi bạn muốn gắn tracker.
+onboarding-assign_trackers-reset_assignments = Đặt lại tất cả vị trí gán
+
 # Look at translation of onboarding-connect_tracker-connected_trackers on how to use plurals
 # $assigned (Number) - Trackers that have been assigned a body part
 # $trackers (Number) - Trackers connected to the server
 onboarding-assign_trackers-assigned =
     { $trackers ->
-        [one] { $assigned } trên 1 tracker đã giao
-       *[other] { $assigned } trên { $trackers } tracker đã giao
+    [one] { $assigned } trên 1 tracker đã giao
+    *[other] { $assigned } trên { $trackers } tracker đã giao
     }
+onboarding-assign_trackers-all_assigned-title = Đã gán tất cả tracker!
+onboarding-assign_trackers-all_assigned-description = Bạn đã sẵn sàng chuyển sang bước tiếp theo
+onboarding-assign_trackers-no_trackers-title = Chưa kết nối tracker nào
+onboarding-assign_trackers-no_trackers-description = Kết nối một tracker để bắt đầu gán vào bộ phận cơ thể
+onboarding-assign_trackers-no_trackers-connect = Kết nối tracker
+onboarding-assign_trackers-show_all = Hiện tất cả bộ phận cơ thể
+onboarding-assign_trackers-show_all-short = Hiện tất cả bộ phận
+onboarding-assign_trackers-tap_modal-title = Gõ nhẹ để gán
+onboarding-assign_trackers-tap_modal-description = Gõ nhẹ hai lần vào tracker bạn muốn gán, hoặc nhấn nút trên tracker một lần. Bạn cũng có thể kéo thả tracker từ danh sách.
 onboarding-assign_trackers-tap_modal-cancel = Hủy
+onboarding-assign_trackers-mobile-idle_title = Còn { $remaining } tracker chưa gán
+onboarding-assign_trackers-mobile-idle_hint = Nhấn vào một vị trí trên cơ thể, hoặc mở danh sách bên dưới
+onboarding-assign_trackers-mobile-idle_hint-open = Chọn một tracker, rồi nhấn vào vị trí tương ứng trên cơ thể
+onboarding-assign_trackers-mobile-choose_tracker = Chọn tracker cho { $part }
+onboarding-assign_trackers-mobile-choose_tracker-hint = Hoặc gõ nhẹ hai lần vào tracker trên người bạn
+onboarding-assign_trackers-mobile-choose_tracker-current = Hiện tại: { $tracker }
+onboarding-assign_trackers-mobile-choose_spot = Chọn vị trí cho { $tracker }
+onboarding-assign_trackers-mobile-choose_spot-hint = Nhấn vào một vị trí trên hình cơ thể phía trên
+onboarding-assign_trackers-mobile-unassign = Bỏ gán { $part }
+onboarding-assign_trackers-tab-body = Cơ thể
+onboarding-assign_trackers-tab-fingers = Ngón tay
+onboarding-assign_trackers-tab-toes = Ngón chân
 onboarding-assign_trackers-side-right = Phải
 onboarding-assign_trackers-side-left = Trái
+
+# Accessible name for the left/right pill radiogroup in the assignment panel header
+onboarding-assign_trackers-side = Bên cơ thể
+
 # Accessible name for the mirror-view pill toggle in the assignment panel header
 onboarding-assign_trackers-mirror = Xem hình phản chiếu
+onboarding-assign_trackers-finger-thumb = Ngón cái
+onboarding-assign_trackers-finger-index = Ngón trỏ
+onboarding-assign_trackers-finger-middle = Ngón giữa
+onboarding-assign_trackers-finger-ring = Ngón áp út
+onboarding-assign_trackers-finger-little = Ngón út
+onboarding-assign_trackers-toes-middle = Các ngón chân giữa
+onboarding-assign_trackers-toe-big = Ngón chân cái
+onboarding-assign_trackers-toe-index = Ngón chân trỏ
+onboarding-assign_trackers-toe-middle = Ngón chân giữa
+onboarding-assign_trackers-toe-ring = Ngón chân áp út
+onboarding-assign_trackers-toe-little = Ngón chân út
+onboarding-assign_trackers-joint-distal = Đốt xa
+onboarding-assign_trackers-joint-intermediate = Đốt giữa
+onboarding-assign_trackers-joint-proximal = Đốt gần
+onboarding-assign_trackers-joint-metacarpal = Xương bàn tay
 
 ## Tracker assignment warnings
+# Note for devs, number is used for representing boolean states per bit.
+# $unassigned (Number) - Bits are based on BodyAssignment.ASSIGNMENT_RULES order
+# $part (String) - the body part a tracker is assigned to
+# $missing (String) - the body parts it still needs, already formatted as a list
+onboarding-assign_trackers-warning = { $part } đã được gán nhưng bạn cũng cần gán thêm { $missing }!
 
+# $parts (String) - the body parts still missing a tracker, formatted as a list
+# $count (Number) - how many of them there are
+onboarding-assign_trackers-warning-required = { $parts } vẫn cần được gán tracker
 
 ## Tracker mounting method choose
-
 onboarding-choose_mounting = Bạn muốn dùng phương pháp hiểu chuần nào?
+
 # Multiline text
 onboarding-choose_mounting-description = Hướng lắp đặt chính xác cho vị trí của thiết bị theo dõi trên cơ thể của bạn.
 
 ## Mounting method
+mounting_method_modal-title = Bạn muốn hiệu chỉnh hướng gắn tracker theo cách nào?
+mounting_method_modal-description = Hướng gắn giúp hiệu chỉnh lại chiều đặt của tracker trên cơ thể bạn. Bạn có thể thay đổi cách này sau trong phần cài đặt.
 
+# Italicized text
+mounting_method-recommended = Khuyên dùng
+mounting_method-select = Chọn
+mounting_method-step = Hiệu chỉnh bước đi
+mounting_method-step-description = Bước lên trước một bước để hiệu chỉnh tracker của bạn.
+mounting_method-step-needs_positional_head = Cần có headset hoặc tracker hỗ trợ theo dõi vị trí.
+mounting_method-pose = Hiệu chỉnh tư thế
+mounting_method-pose-description = Giữ tư thế trượt tuyết để hiệu chỉnh tracker của bạn.
+mounting_method-manual = Chọn hướng thủ công
+mounting_method-manual-description = Tự chọn hướng gắn thủ công cho từng tracker.
 
 ## Tracker step mounting setup
-
+onboarding-step_mounting-title = Hiệu chỉnh hướng gắn bằng bước đi
+onboarding-step_mounting-description = Để tracker hoạt động đúng, chúng tôi cần gán hướng gắn cho các tracker nhằm căn khớp với cách bạn đeo chúng trên thực tế.
+onboarding-step_mounting-step-title = Hiệu chỉnh hướng gắn bằng bước đi
+onboarding-step_mounting-step-0 = 1. Nhấn nút "Hiệu chỉnh hướng gắn".
+onboarding-step_mounting-step-1 = 2. Bước lên trước một bước, sau đó dừng lại và đứng yên cho đến khi hiệu chỉnh xong.
 
 ## Step mounting calibration
+step_mounting-title = Hiệu chỉnh hướng gắn bằng bước đi
 
+# $status (String) - StepMountingStatus enum member name
+step_mounting-instructions-WAITING_FOR_MOVEMENT = Bước lên trước một bước, rồi đứng yên.
+step_mounting-instructions-RECORDING = Giữ nguyên tư thế sau khi dừng lại, hệ thống vẫn đang ghi nhận.
+step_mounting-instructions-NEED_MORE_MOVEMENT = Độ tin cậy thấp — hãy bước thêm một bước hoặc bước lùi về vị trí ban đầu, rồi đứng yên.
+step_mounting-instructions-PROCESSING = Vui lòng đợi, đang tính toán độ lệch hướng gắn...
+step_mounting-status-WAITING_FOR_MOVEMENT = Đang chờ chuyển động...
+step_mounting-status-RECORDING = Đang ghi lại bước đi của bạn...
+step_mounting-status-NEED_MORE_MOVEMENT = Hãy bước thêm một bước hoặc bước lùi lại...
+step_mounting-status-PROCESSING = Đang xử lý...
+step_mounting-status-DONE = Xong!
+step_mounting-status-ERROR_NO_DATA = Không phát hiện thấy chuyển động nào. Hãy thử lại.
+step_mounting-status-ERROR_THRESHOLD_EXCEEDED = Gia tốc của tracker không hợp lệ. Hãy thử lại.
+step_mounting-status-ERROR_TIMEOUT = Hết thời gian chờ chuyển động. Hãy thử lại.
+step_mounting-cancel = Hủy
+step_mounting-close = Đóng
+step_mounting-next = Bước tiếp theo
+step_mounting-retry = Thử lại
+settings-general-step_mounting_algorithm = Thuật toán hiệu chỉnh bước đi
+settings-general-step_mounting_algorithm-description = Chọn cách hiệu chỉnh bước đi ước tính hướng của tracker từ bước chân của bạn.
+settings-general-step_mounting_algorithm-enhanced = Cải tiến (Vận tốc + Thích ứng)
+settings-general-step_mounting_algorithm-enhanced-description = Dùng bộ đệm trước 600 ms và căn chỉnh theo miền vận tốc, đồng thời nhắc bước thêm hoặc bước lùi nếu độ tin cậy thấp.
+settings-general-step_mounting_algorithm-classic = Cổ điển
+settings-general-step_mounting_algorithm-classic-description = Giống SlimeVR gốc: tích phân hai lần gia tốc trong khoảng tối thiểu 3 giây và so sánh độ dịch chuyển giữa hai điểm đầu cuối.
+settings-general-fk_settings-constraint_mode = Cấu hình giới hạn khớp
+settings-general-fk_settings-constraint_mode-description = Chọn giữa giới hạn giải phẫu tách trục và hình nón giới hạn của SlimeVR gốc để so sánh A/B.
+settings-general-fk_settings-constraint_mode-anatomical = Cải tiến (Giải phẫu)
+settings-general-fk_settings-constraint_mode-anatomical-description = Tách xoay ngang cổ chân (±25°) khỏi lật trong/ngoài, liên kết độ vặn gối với độ gập gối, tách gập ngang khuỷu tay khỏi xoay cẳng tay và giới hạn lại bàn chân sau IK.
+settings-general-fk_settings-constraint_mode-classic = Cổ điển
+settings-general-fk_settings-constraint_mode-classic-description = Giống hình nón giới hạn của SlimeVR gốc (nón cổ chân 55°, nón đầu gối 65°, không giới hạn lại cổ chân sau IK).
 
 ## Tracker manual mounting setup
-
 onboarding-manual_mounting = Cân chỉnh thủ công
 onboarding-manual_mounting-description = Chọn từng tracker và chọn hướng nó được gắn
 onboarding-manual_mounting-next = Tiếp tục
+onboarding-manual_mounting-automatic-title = Đã tự động căn hướng
+onboarding-manual_mounting-automatic-description = Các tracker này đã được đặt hướng qua hiệu chỉnh hướng gắn. Chọn một tracker để chỉnh hướng thủ công.
+onboarding-manual_mounting-assign_link-title = Thiếu tracker?
+onboarding-manual_mounting-assign_link-description = Chỉ những tracker đã gán vào bộ phận cơ thể mới hiển thị ở đây
 
 ## Tracker automatic mounting setup
-
 onboarding-automatic_mounting-title = Cân chỉnh hướng gắn
-onboarding-automatic_mounting-description = SlimeVR cần biết hướng gắn thực của tracker để hoạt động đúng, làm theo hướng dẫn để cân chỉnh hướng gắn tự động
+onboarding-automatic_mounting-description = Để tracker hoạt động đúng, chúng tôi cần gán hướng gắn cho các tracker nhằm căn khớp với cách bạn đeo chúng trên thực tế.
 onboarding-automatic_mounting-manual_mounting = Cân chỉnh thủ công
 onboarding-automatic_mounting-next = Tiếp tục
 onboarding-automatic_mounting-prev_step = Quay lại
@@ -556,49 +1403,78 @@ onboarding-automatic_mounting-done-title = Đã cân chỉnh hướng gắn
 onboarding-automatic_mounting-done-description = Cài đặt vị trí đã hoàn thành!
 onboarding-automatic_mounting-done-restart = Thử lại
 onboarding-automatic_mounting-mounting_reset-title = Đặt lại hướng gắn
+onboarding-automatic_mounting-mounting_reset-step-0 = 1. Khuỵu gối ở tư thế "trượt tuyết" với hai chân gập lại và thân trên nghiêng về phía trước{ $feet ->
+    [tiptoe] , đồng thời kiễng chân trên các đầu ngón chân
+    *[flat] { "" }
+    }. { $arms ->
+    [forward] Duỗi thẳng hai tay ra phía trước.
+    [tpose_up] Dang thẳng hai tay sang hai bên một góc 90 độ.
+    [tpose_down] Thả lỏng hai tay xuôi theo hai bên hông.
+    *[back] Giữ hai tay gập lại.
+    }
 onboarding-automatic_mounting-mounting_reset-step-1 = 2. Nhấn nút đặt lại và chờ 3 giây trước khi hệ thống cân chỉnh hướng gắn tracker
+onboarding-automatic_mounting-mounting_reset-feet-step-0 = 1. Kiễng chân trên các đầu ngón chân với cả hai bàn chân hướng thẳng về phía trước. Ngoài ra, bạn cũng có thể thực hiện động tác này khi ngồi trên ghế.
+onboarding-automatic_mounting-mounting_reset-feet-step-1 = 2. Nhấn nút "Hiệu chỉnh chân" và đợi 3 giây để đặt lại hướng gắn của các tracker.
 onboarding-automatic_mounting-preparation-title = Chuẩn bị tư thế
+onboarding-automatic_mounting-preparation-v2-step-0 = 1. Nhấn nút "Đặt lại hoàn toàn".
+onboarding-automatic_mounting-preparation-v2-step-1 = 2. Đứng thẳng với hai tay xuôi theo hai bên thân. Hãy nhìn thẳng về phía trước.
+onboarding-automatic_mounting-preparation-v2-step-2 = 3. Giữ nguyên tư thế cho đến khi bộ đếm 3 giây kết thúc.
+onboarding-automatic_mounting-preparation-v2-done = Có vẻ như bạn đã thực hiện đặt lại hoàn toàn gần đây rồi!
+onboarding-automatic_mounting-preparation-example-front = Đứng thẳng, hai chân song song, hai tay xuôi theo hai bên thân, nhìn thẳng về phía trước.
+onboarding-automatic_mounting-preparation-example-side = Nhìn từ bên cạnh, giữ người thẳng và không nghiêng ngả.
+onboarding-automatic_mounting-preparation-example-wrong = Không dang rộng chân hoặc tay.
+onboarding-automatic_mounting-return-home = Xong
 
 ## Tracker manual proportions setup
-
+onboarding-manual_proportions-back-scaled = Quay lại Tỷ lệ theo thang đo
+onboarding-manual_proportions-fine_tuning_button = Tự động tinh chỉnh tỷ lệ cơ thể
+onboarding-manual_proportions-fine_tuning_button-disabled-tooltip = Vui lòng kết nối headset VR để sử dụng tính năng tự động tinh chỉnh
+onboarding-manual_proportions-export = Xuất tỷ lệ cơ thể
+onboarding-manual_proportions-import = Nhập tỷ lệ cơ thể
+onboarding-manual_proportions-normal_increment = Mức tăng thông thường
+onboarding-manual_proportions-precise_increment = Mức tăng chi tiết
+onboarding-manual_proportions-grouped_proportions = Tỷ lệ theo nhóm
+onboarding-manual_proportions-all_proportions = Tất cả tỷ lệ
+onboarding-manual_proportions-estimated_height = Chiều cao người dùng ước tính
 
 ## Tracker automatic proportions setup
-
 onboarding-automatic_proportions-back = Quay lại cân chỉnh hướng gắn
 onboarding-automatic_proportions-title = Đo kích thước cơ thể
-onboarding-automatic_proportions-description = Để tracker có vị trí chính xác, SlimeVR cần biết các chỉ số kích thước cơ thể, làm theo hướng dẫn để đo kích thước cơ thể tự động
+onboarding-automatic_proportions-description = Để tracker hoạt động đúng, chúng tôi cần biết chiều dài xương của bạn. Quá trình hiệu chỉnh ngắn này sẽ đo giúp bạn.
 onboarding-automatic_proportions-prev_step = Quay lại
 onboarding-automatic_proportions-put_trackers_on-title = Đeo tracker lên người
-onboarding-automatic_proportions-put_trackers_on-description = Để đo kích thước cơ thể, SlimeVR sẽ sử dụng một thuật toán để dự đoán kích thước của các bộ phận, hãy đeo tracker theo đúng vị trí đã thiết lập như hình bên
+onboarding-automatic_proportions-put_trackers_on-description = Để hiệu chỉnh tỷ lệ cơ thể, chúng tôi sẽ sử dụng các tracker bạn vừa gán. Hãy đeo tất cả tracker vào, bạn có thể xem vị trí tương ứng của từng tracker trong hình bên phải.
 onboarding-automatic_proportions-put_trackers_on-next = Tiếp tục
 onboarding-automatic_proportions-requirements-title = Yêu cầu
+
 # Each line of text is a different list item
-onboarding-automatic_proportions-requirements-descriptionv2 =
-    Bạn có ít nhất đủ tracker để theo dõi bàn chân của mình (thường là 5 tracker).
+onboarding-automatic_proportions-requirements-descriptionv2 = Bạn có ít nhất đủ tracker để theo dõi bàn chân của mình (thường là 5 tracker).
     Bạn đã bật tracker và headset và đang đeo chúng.
-    Tracker và headset của bạn được kết nối với máy chủ SlimeVR và đang hoạt động bình thường (ví dụ: không bị lag, ngắt kết nối, v.v.).
-    Headset của bạn đang báo cáo dữ liệu vị trí cho máy chủ SlimeVR (điều này thường có nghĩa là SteamVR đang chạy và kết nối với SlimeVR bằng driver SteamVR của SlimeVR).
-    Tracking của bạn đang hoạt động và thể hiện chính xác các chuyển động của bạn (ví dụ: bạn đã thực hiện thiết đặt lại hoàn toàn và chúng di chuyển đúng hướng khi đá, cúi xuống, ngồi, v.v.).
+    Tracker và headset của bạn đã được kết nối với máy chủ { -app-name } và đang hoạt động bình thường (ví dụ: không bị giật lag, mất kết nối, v.v.).
+    Headset của bạn đang gửi dữ liệu vị trí đến máy chủ { -app-name } (thường có nghĩa là SteamVR đang chạy và kết nối với { -app-name } bằng driver SteamVR của SlimeVR).
+    Hệ thống theo dõi của bạn đang hoạt động và phản ánh chính xác các chuyển động (ví dụ: bạn đã thực hiện đặt lại hoàn toàn và chúng di chuyển đúng hướng khi đá chân, cúi người, ngồi, v.v.).
 onboarding-automatic_proportions-requirements-next = Tôi đã đọc các yêu cầu
 onboarding-automatic_proportions-start_recording-title = Chuẩn bị đo
 onboarding-automatic_proportions-start_recording-description = Phần mềm sẽ đo một số chuyển động, cử chỉ cụ thể, hãy chuẩn bị cho việc di chuyển theo yêu cầu trong phần tiếp theo
 onboarding-automatic_proportions-start_recording-next = Bắt đầu
+onboarding-automatic_proportions-recording-title = GHI
 onboarding-automatic_proportions-recording-description-p0 = Đang ghi...
 onboarding-automatic_proportions-recording-description-p1 = Thực hiện các thao tác sau:
+
 # Each line of text is a different list item
-onboarding-automatic_proportions-recording-steps =
-    Đứng thẳng, xoay đầu một vòng tròn.
+onboarding-automatic_proportions-recording-steps = Đứng thẳng, xoay đầu một vòng tròn.
     Cong lưng về phía trước và ngồi xổm. Trong khi ngồi xổm, nhìn sang trái, sau đó sang phải.
     Xoay phần thân trên của bạn sang trái (ngược chiều kim đồng hồ), sau đó đưa tay xuống đất.
     Xoay phần thân trên của bạn sang phải (theo chiều kim đồng hồ), sau đó với tay xuống đất.
     Xoay hông của bạn theo chuyển động tròn như thể bạn đang xoay vòng hula.
     Nếu còn thời gian, bạn có thể lặp lại các bước này cho đến khi kết thúc.
 onboarding-automatic_proportions-recording-processing = Đang xử lí kết quả...
+
 # $time (Number) - Seconds left for the automatic calibration recording to finish (max 20)
 onboarding-automatic_proportions-recording-timer =
     { $time ->
-        [one] 1 second
-       *[other] còn lại { $time } giây
+    [one] 1 second
+    *[other] còn lại { $time } giây
     }
 onboarding-automatic_proportions-verify_results-title = Kiểm tra kết quả
 onboarding-automatic_proportions-verify_results-description = So sánh kết quả với chỉ số thực, Lưu ý: kết quả chỉ mang tính tương đối
@@ -608,55 +1484,195 @@ onboarding-automatic_proportions-verify_results-redo = Thử lại
 onboarding-automatic_proportions-verify_results-confirm = Kết quả tương đối chính xác
 onboarding-automatic_proportions-done-title = Đã lưu chỉ số đo
 onboarding-automatic_proportions-done-description = Quá trình đo đã hoàn tất
+onboarding-automatic_proportions-error_modal-v2 = <b>Cảnh báo:</b> Đã xảy ra lỗi khi ước tính tỷ lệ cơ thể!
+    Đây có thể là lỗi hiệu chỉnh hướng gắn. Hãy đảm bảo hệ thống theo dõi hoạt động bình thường trước khi thử lại.
+    Vui lòng <docs>xem tài liệu</docs> hoặc tham gia <discord>Discord</discord> của chúng tôi để được hỗ trợ ^_^
 onboarding-automatic_proportions-error_modal-confirm = Đã hiểu!
+onboarding-automatic_proportions-smol_warning = Chiều cao { $height } bạn đã thiết lập nhỏ hơn chiều cao tối thiểu được chấp nhận là { $minHeight }.
+    <b>Vui lòng đo lại và đảm bảo các số đo đều chính xác.</b>
+onboarding-automatic_proportions-smol_warning-cancel = Quay lại
 
 ## User height calibration
-
+onboarding-user_height-title = Chiều cao của bạn là bao nhiêu?
+onboarding-user_height-need_head_tracker = Cần có headset và tay cầm hỗ trợ theo dõi vị trí để thực hiện hiệu chỉnh.
+onboarding-user_height-calculate = Tự động tính chiều cao của tôi
+onboarding-user_height-error_bounds = Giá trị nhập quá cao hoặc quá thấp
+onboarding-user_height-error_format = Sai định dạng nhập
+onboarding-user_height-next_step = Lưu và tiếp tục
+onboarding-user_height-manual-proportions = Tỷ lệ cơ thể thủ công
+onboarding-user_height-calibration-title = Tiến trình hiệu chỉnh
+onboarding-user_height-calibration-RECORDING_FLOOR = Chạm đầu tay cầm xuống sàn nhà
+onboarding-user_height-calibration-WAITING_FOR_RISE = Đứng thẳng dậy
+onboarding-user_height-calibration-WAITING_FOR_FW_LOOK = Đứng thẳng dậy và nhìn về phía trước
+onboarding-user_height-calibration-WAITING_FOR_FW_LOOK-ok = Đảm bảo đầu bạn giữ ngang bằng
+onboarding-user_height-calibration-WAITING_FOR_FW_LOOK-low = Đừng nhìn xuống sàn
+onboarding-user_height-calibration-WAITING_FOR_FW_LOOK-high = Đừng ngước nhìn quá cao
+onboarding-user_height-calibration-WAITING_FOR_CONTROLLER_PITCH = Đảm bảo tay cầm đang hướng xuống dưới
+onboarding-user_height-calibration-RECORDING_HEIGHT = Đứng thẳng dậy và giữ yên!
+onboarding-user_height-calibration-DONE = Thành công!
+onboarding-user_height-calibration-ERROR_TIMEOUT = Hiệu chỉnh hết thời gian chờ, hãy thử lại.
+onboarding-user_height-calibration-ERROR_TOO_HIGH = Chiều cao phát hiện được quá lớn, hãy thử lại.
+onboarding-user_height-calibration-ERROR_TOO_SMALL = Chiều cao phát hiện được quá nhỏ. Hãy đảm bảo bạn đứng thẳng và nhìn về phía trước khi kết thúc hiệu chỉnh.
+onboarding-user_height-calibration-error = Hiệu chỉnh thất bại
+onboarding-user_height-manual-tip = Khi điều chỉnh chiều cao, hãy thử các tư thế khác nhau để xem bộ xương khớp với cơ thể bạn như thế nào.
+onboarding-user_height-reset-warning = <b>Cảnh báo:</b> Thao tác này sẽ đặt lại tỷ lệ cơ thể của bạn dựa theo chiều cao.
+    Bạn có chắc chắn muốn thực hiện không?
 
 ## Home
-
+home-settings = Cài đặt trang chủ
 home-settings-close = Đóng
+home-connection_group-wifi = Tracker Wi-Fi
+home-connection_group-driver = Thiết bị VR
+home-connection_group-vmc = Tracker VMC
+home-connection_group-vrc = Tracker VRChat OSC
+home-new_trackers-count = { $count } tracker mới
+home-new_trackers-pill = { $count } mới
+home-new_trackers-add = Thêm
+home-new_trackers-add_all = Thêm tất cả
+home-new_trackers-adding = Đang kết nối…
+home-new_trackers-ignore = Bỏ qua cho đến khi { -app-name } khởi động lại
+home-new_trackers-official_board = Tracker SlimeVR
+home-no_trackers-title = Chưa kết nối tracker nào
+home-no_trackers-description = Kết nối tracker mới hoặc bật các tracker hiện có của bạn để bắt đầu
 home-no_trackers-connect = Kết nối tracker
+home-no_trackers-guide = Xem hướng dẫn thiết lập
+
+# Accessible names and tooltips for the icon-only buttons in a connection group's toolbox
+tracker-connection-metrics = Thông số đo từ xa trực tiếp
+tracker-connection-dongle_settings = Cài đặt đầu thu
+tracker-connection-collapse = Thu gọn nhóm
+tracker-connection-expand = Mở rộng nhóm
 
 ## Trackers Still On notification
-
 trackers_still_on-modal-title = Tracker vẫn còn bật
-trackers_still_on-modal-description =
-    Vẫn còn một hoặc nhiều tracker vẫn đang bật.
+trackers_still_on-modal-description = Vẫn còn một hoặc nhiều tracker vẫn đang bật.
     Bạn vẫn muốn thoát khỏi { -app-name }?
 trackers_still_on-modal-confirm = Thoát { -app-name }
 trackers_still_on-modal-cancel = Vui lòng đợi...
 
 ## Firmware tool globals
-
+firmware_tool-next_step = Bước tiếp theo
+firmware_tool-previous_step = Bước trước
+firmware_tool-ok = Ổn rồi
+firmware_tool-retry = Thử lại
+firmware_tool-select_all = Chọn tất cả bộ theo dõi
 firmware_tool-loading = Đang kết nối với máy chủ
 
 ## Firmware tool Steps
-
+firmware_tool = Công cụ Firmware DIY
+firmware_tool-description = Cho phép bạn cấu hình và nạp firmware cho các bộ theo dõi DIY của mình
+firmware_tool-not_available = Rất tiếc, công cụ firmware hiện không khả dụng. Vui lòng quay lại sau!
+firmware_tool-not_compatible = Công cụ firmware không tương thích với phiên bản máy chủ này. Vui lòng cập nhật máy chủ của bạn!
+firmware_tool-select_source = Chọn firmware để nạp
+firmware_tool-select_source-description = Chọn firmware bạn muốn nạp lên bo mạch
+firmware_tool-select_source-error = Không thể tải nguồn firmware
+firmware_tool-select_source-board_type = Loại bo mạch
+firmware_tool-select_source-firmware = Nguồn firmware
 firmware_tool-select_source-version = Phiên bản firmware
+firmware_tool-select_source-official = SlimeVR
+firmware_tool-select_source-dev = Phát triển (Dev)
+firmware_tool-select_source-latest = Mới nhất
+firmware_tool-select_source-prerelease = Tiền phát hành
+firmware_tool-select_source-not_selected = Chưa chọn nguồn
+firmware_tool-select_source-no_boards = Không có bo mạch nào khả dụng cho nguồn này
+firmware_tool-select_source-no_versions = Không có phiên bản nào khả dụng cho nguồn này
+firmware_tool-board_defaults = Cấu hình bo mạch của bạn
+firmware_tool-board_defaults-description = Thiết lập chân cắm hoặc các tùy chỉnh phù hợp với phần cứng của bạn
+firmware_tool-board_defaults-add = Thêm
+
+# Accessible name for the trash icon that removes a component
+firmware_tool-board_defaults-remove = Xóa
+firmware_tool-board_defaults-reset = Đặt lại về mặc định
+firmware_tool-board_defaults-error-required = Trường bắt buộc
+firmware_tool-board_defaults-error-format = Định dạng không hợp lệ
+firmware_tool-board_defaults-error-format-number = Không phải là số
+firmware_tool-flash_method_step = Phương thức nạp firmware
+firmware_tool-flash_method_step-description = Vui lòng chọn phương thức nạp firmware bạn muốn sử dụng
+firmware_tool-flash_method_step-ota-v2 =
+    .label = Wi-Fi
+    .description = Sử dụng phương thức không dây (OTA). Bộ theo dõi sẽ dùng Wi-Fi để cập nhật firmware. Chỉ hoạt động trên các bộ theo dõi đã được thiết lập.
+firmware_tool-flash_method_step-ota-info = Chúng tôi sử dụng thông tin Wi-Fi của bạn để nạp firmware cho bộ theo dõi và xác nhận mọi thứ hoạt động bình thường.
+    <b>Chúng tôi không lưu trữ thông tin Wi-Fi của bạn!</b>
+firmware_tool-flash_method_step-serial-v2 =
+    .label = USB
+    .description = Sử dụng cáp USB để cập nhật bộ theo dõi của bạn.
+firmware_tool-flashbtn_step = Nhấn nút boot
+firmware_tool-flashbtn_step-description = Trước khi sang bước tiếp theo, có vài việc bạn cần thực hiện
+firmware_tool-flashbtn_step-board_SLIMEVR = Tắt bộ theo dõi, tháo vỏ (nếu có), kết nối cáp USB với máy tính, sau đó làm theo các bước phù hợp với phiên bản bo mạch SlimeVR của bạn:
+firmware_tool-flashbtn_step-board_SLIMEVR-r11-v2 = Bật bộ theo dõi trong khi nối tắt chân hàn FLASH hình chữ nhật thứ hai tính từ mép ở mặt trên bo mạch với vỏ bọc kim loại của vi điều khiển. Đèn LED của bộ theo dõi sẽ nháy ngắn một lần.
+firmware_tool-flashbtn_step-board_SLIMEVR-r12-v2 = Bật bộ theo dõi trong khi nối tắt chân hàn FLASH hình tròn ở mặt trên bo mạch với vỏ bọc kim loại của vi điều khiển. Đèn LED của bộ theo dõi sẽ nháy ngắn một lần.
+firmware_tool-flashbtn_step-board_SLIMEVR-r14-v2 = Bật bộ theo dõi trong khi nhấn giữ nút FLASH ở mặt trên bo mạch. Đèn LED của bộ theo dõi sẽ nháy ngắn một lần.
+firmware_tool-flashbtn_step-board_OTHER = Trước khi nạp firmware, bạn có thể cần đưa bộ theo dõi vào chế độ bootloader.
+    Thông thường, điều này có nghĩa là nhấn nút boot trên bo mạch trước khi quá trình nạp bắt đầu.
+    Nếu quá trình nạp bị hết thời gian chờ ngay lúc đầu, rất có thể bộ theo dõi chưa ở chế độ bootloader.
+    Hãy tham khảo hướng dẫn nạp firmware của bo mạch để biết cách vào chế độ bootloader.
+firmware_tool-flash_method_ota-title = Nạp firmware qua Wi-Fi
+firmware_tool-flash_method_ota-devices = Thiết bị OTA được phát hiện:
+firmware_tool-flash_method_ota-no_devices = Không có bo mạch nào có thể cập nhật qua OTA, hãy đảm bảo bạn đã chọn đúng loại bo mạch
+firmware_tool-flash_method_serial-title = Nạp firmware qua USB
+firmware_tool-flash_method_serial-wifi = Thông tin Wi-Fi:
+firmware_tool-flash_method_serial-devices-label = Thiết bị nối tiếp được phát hiện:
+firmware_tool-flash_method_serial-devices-placeholder = Chọn thiết bị nối tiếp
+firmware_tool-flash_method_serial-unknown_device = { $name } (không xác định)
+firmware_tool-flash_method_serial-no_devices = Không phát hiện thiết bị nối tiếp tương thích nào, hãy đảm bảo bộ theo dõi đã được cắm vào
+firmware_tool-build_step = Đang biên dịch
+firmware_tool-build_step-description = Đang biên dịch firmware, vui lòng đợi
+firmware_tool-flashing_step = Đang nạp firmware
+firmware_tool-flashing_step-description = Các bộ theo dõi của bạn đang được nạp firmware, vui lòng làm theo hướng dẫn trên màn hình
+firmware_tool-flashing_step-warning-v2 = Không rút cáp hoặc tắt bộ theo dõi trong quá trình tải lên trừ khi được yêu cầu, nếu không bo mạch có thể bị hỏng
+firmware_tool-flashing_step-flash_more = Nạp thêm bộ theo dõi
+firmware_tool-flashing_step-exit = Thoát
 
 ## firmware tool build status
-
+firmware_tool-build-QUEUED = Đang chờ biên dịch...
+firmware_tool-build-CREATING_BUILD_FOLDER = Đang tạo thư mục biên dịch
+firmware_tool-build-DOWNLOADING_SOURCE = Đang tải mã nguồn
+firmware_tool-build-EXTRACTING_SOURCE = Đang giải nén mã nguồn
+firmware_tool-build-BUILDING = Đang biên dịch firmware
+firmware_tool-build-SAVING = Đang lưu bản biên dịch
+firmware_tool-build-DONE = Biên dịch hoàn tất
+firmware_tool-build-ERROR = Không thể biên dịch firmware
 
 ## Firmware update status
-
+firmware_update-status-DOWNLOADING = Đang tải firmware
+firmware_update-status-NEED_MANUAL_REBOOT-v2 = Vui lòng tắt rồi bật lại bộ theo dõi của bạn
+firmware_update-status-AUTHENTICATING = Đang xác thực với MCU
+firmware_update-status-UPLOADING = Đang tải lên firmware
+firmware_update-status-SYNCING_WITH_MCU = Đang đồng bộ với MCU
+firmware_update-status-REBOOTING = Đang áp dụng bản cập nhật
+firmware_update-status-PROVISIONING = Đang thiết lập thông tin Wi-Fi
+firmware_update-status-DONE = Cập nhật hoàn tất!
+firmware_update-status-ERROR_DEVICE_NOT_FOUND = Không tìm thấy thiết bị
+firmware_update-status-ERROR_TIMEOUT = Quá trình cập nhật đã hết thời gian chờ
+firmware_update-status-ERROR_DOWNLOAD_FAILED = Không thể tải firmware
+firmware_update-status-ERROR_AUTHENTICATION_FAILED = Không thể xác thực với MCU
+firmware_update-status-ERROR_UPLOAD_FAILED = Không thể tải lên firmware
+firmware_update-status-ERROR_PROVISIONING_FAILED = Không thể thiết lập thông tin Wi-Fi
+firmware_update-status-ERROR_UNSUPPORTED_METHOD = Phương thức cập nhật không được hỗ trợ
+firmware_update-status-ERROR_UNKNOWN = Lỗi không xác định
 
 ## Dedicated Firmware Update Page
-
+firmware_update-title = Cập nhật firmware
+firmware_update-devices = Thiết bị khả dụng
+firmware_update-devices-description = Vui lòng chọn các bộ theo dõi bạn muốn cập nhật lên phiên bản firmware SlimeVR mới nhất.
+firmware_update-no_devices = Hãy đảm bảo các bộ theo dõi bạn muốn cập nhật đang BẬT và đã kết nối Wi-Fi!
+firmware_update-changelog-title = Đang cập nhật lên { $version }
+firmware_update-looking_for_devices = Đang tìm thiết bị để cập nhật...
+firmware_update-retry = Thử lại
+firmware_update-update = Cập nhật bộ theo dõi đã chọn
+firmware_update-exit = Thoát
 
 ## Tray Menu
-
 tray_menu-show = Xem
 tray_menu-hide = Ẩn
 tray_menu-quit = Thoát
 
 ## First exit modal
-
 tray_or_exit_modal-title = Nút đóng nên làm gì?
+
 # Multiline text
-tray_or_exit_modal-description =
-    Điều này cho phép bạn chọn xem bạn muốn thoát khỏi chương trình hoặc thu nhỏ nó vào khay khi nhấn nút đóng.
-    
+tray_or_exit_modal-description = Điều này cho phép bạn chọn xem bạn muốn thoát khỏi chương trình hoặc thu nhỏ nó vào khay khi nhấn nút đóng.
+
     Bạn có thể thay đổi điều này sau trong cài đặt giao diện.
 tray_or_exit_modal-radio-exit = Thoát khi đóng
 tray_or_exit_modal-radio-tray = Thu nhỏ vào khay hệ thống
@@ -665,17 +1681,617 @@ tray_or_exit_modal-cancel = Hủy
 
 ## Unknown device modal
 
+# VRChat config warnings
+vrc_config-page-title = Cảnh báo cấu hình VRChat
+vrc_config-page-desc = Trang này hiển thị trạng thái cài đặt VRChat của bạn và cho biết những thiết lập nào không tương thích với { -app-name }. Bạn nên khắc phục tất cả các cảnh báo hiển thị tại đây để có trải nghiệm tốt nhất với { -app-name }.
+vrc_config-page-help = Không tìm thấy mục cài đặt?
+vrc_config-page-help-desc = Hãy xem <a>tài liệu hướng dẫn của chúng tôi về chủ đề này!</a>
+vrc_config-page-big_menu = Tracking & IK (Menu lớn)
+vrc_config-page-big_menu-desc = Các cài đặt liên quan đến IK trong menu cài đặt lớn
+vrc_config-page-wrist_menu = Tracking & IK (Menu cổ tay)
+vrc_config-page-wrist_menu-desc = Các cài đặt liên quan đến IK trong menu cài đặt nhỏ (menu cổ tay)
+vrc_config-on = Bật
+vrc_config-off = Tắt
+vrc_config-setting_name = Tên cài đặt VRChat
+vrc_config-recommended_value = Giá trị khuyến nghị
+vrc_config-current_value = Giá trị hiện tại
+vrc_config-mute = Tắt cảnh báo
+vrc_config-mute-btn = Tắt
+vrc_config-unmute-btn = Bật lại
+vrc_config-legacy_mode = Dùng giải thuật IK cũ
+vrc_config-disable_shoulder_tracking = Tắt theo dõi vai
+vrc_config-tracker_model = Mô hình bộ theo dõi FBT
+vrc_config-avatar_measurement_type = Đo lường avatar
+vrc_config-calibration_visuals = Hiển thị khung hiệu chuẩn
+vrc_config-user_height = Chiều cao thực của người dùng
 vrc_config-tracker_model-UNKNOWN = Không rõ
+vrc_config-tracker_model-AXIS = Trục tọa độ
+vrc_config-tracker_model-BOX = Hình hộp
+vrc_config-tracker_model-SPHERE = Hình cầu
+vrc_config-tracker_model-SYSTEM = Hệ thống
 vrc_config-avatar_measurement_type-UNKNOWN = Không rõ
+vrc_config-avatar_measurement_type-HEIGHT = Chiều cao
+vrc_config-avatar_measurement_type-ARM_SPAN = Sải tay
 
 ## Error collection consent modal
-
+error_collection_modal-title = Chúng tôi có thể thu thập dữ liệu lỗi không?
+error_collection_modal-subtitle = Chia sẻ báo cáo lỗi giúp chúng tôi phát hiện và sửa lỗi nhanh hơn.
+error_collection_modal-change_later = Bạn có thể thay đổi cài đặt này sau trong mục Hành vi của trang cài đặt.
+error_collection_modal-confirm = Tôi đồng ý
+error_collection_modal-cancel = Tôi không muốn
 
 ## Crash screen
-
+crash_screen-title = Đã xảy ra sự cố
+crash_screen-description = Giao diện đã gặp sự cố. Tải lại thường sẽ khắc phục được. Nếu bạn báo cáo lỗi này, hãy kèm theo mã lỗi bên dưới.
+crash_screen-event_id = Mã lỗi: { $id }
+crash_screen-copy = Sao chép mã lỗi
+crash_screen-reload = Tải lại
 
 ## Tracking checklist section
-
+tracking_checklist = Danh sách kiểm tra theo dõi
+tracking_checklist-settings = Cài đặt danh sách kiểm tra theo dõi
 tracking_checklist-settings-close = Đóng
+
+# Accessible name and tooltip for the icon-only button that collapses/expands the checklist panel
+tracking_checklist-collapse = Thu gọn danh sách
+tracking_checklist-expand = Mở rộng danh sách
+tracking_checklist-status-incomplete = Bạn chưa sẵn sàng để sử dụng { -app-name }!
+tracking_checklist-status-partial = Bạn có { $count } cảnh báo!
+tracking_checklist-status-complete = Bạn đã sẵn sàng sử dụng { -app-name }!
+tracking_checklist-MOUNTING_METHOD = Chọn phương pháp hiệu chuẩn cách đeo
+tracking_checklist-MOUNTING_METHOD-desc = Chọn cách hiệu chuẩn bộ theo dõi theo hướng đeo trên cơ thể bạn.
+tracking_checklist-MOUNTING_METHOD-settings_desc = Hiển thị khi bạn chưa chọn phương pháp hiệu chuẩn cách đeo.
+tracking_checklist-MOUNTING_CALIBRATION = Thực hiện hiệu chuẩn cách đeo
+tracking_checklist-MOUNTING_CALIBRATION-settings_desc = Hiển thị khi các bộ theo dõi của bạn cần hiệu chuẩn cách đeo.
+tracking_checklist-FEET_MOUNTING_CALIBRATION = Thực hiện hiệu chuẩn cách đeo cho chân
+tracking_checklist-FEET_MOUNTING_CALIBRATION-settings_desc = Hiển thị khi bộ theo dõi ở chân cần hiệu chuẩn cách đeo.
+tracking_checklist-FULL_RESET = Thực hiện đặt lại toàn bộ
+tracking_checklist-FULL_RESET-desc = Một số bộ theo dõi cần được đặt lại.
+tracking_checklist-FULL_RESET-settings_desc = Hiển thị khi một số bộ theo dõi của bạn cần đặt lại toàn bộ.
+tracking_checklist-STEAMVR_DISCONNECTED = Kết nối với SteamVR
+tracking_checklist-STEAMVR_DISCONNECTED-desc = SteamVR chưa chạy hoặc bạn chưa kết nối kính VR với SteamVR.
+tracking_checklist-STEAMVR_DISCONNECTED-settings_desc = Hiển thị khi SteamVR chưa chạy hoặc trình điều khiển SlimeVR chưa được tải.
+tracking_checklist-STEAMVR_DISCONNECTED-driver_blocked-desc = Trình điều khiển đã bị SteamVR chặn do sự cố SteamVR trước đó.
+tracking_checklist-STEAMVR_DISCONNECTED-driver_disabled-desc = Trình điều khiển đang bị tắt trong cài đặt SteamVR.
+tracking_checklist-STEAMVR_DISCONNECTED-driver_not_installed-desc = Trình điều khiển chưa được cài đặt.
+tracking_checklist-STEAMVR_DISCONNECTED-open = Khởi chạy SteamVR
+tracking_checklist-STEAMVR_DISCONNECTED-enable = Bật trình điều khiển
+tracking_checklist-STEAMVR_HANDS_ENABLED = Đã bật bộ theo dõi tay
+tracking_checklist-STEAMVR_HANDS_ENABLED-desc = Bạn đã bật bộ theo dõi tay ảo trong SteamVR. Điều này sẽ khiến các nút bấm không hoạt động trong SteamVR và trong trò chơi.
+tracking_checklist-STEAMVR_HANDS_ENABLED-settings_desc = Hiển thị khi dữ liệu tay được chuyển hướng sang SteamVR/Monado theo cách thay thế tín hiệu từ tay cầm thật.
+tracking_checklist-STEAMVR_HANDS_ENABLED-go = Tắt chúng
+tracking_checklist-STANDABLE_INSTALLED = Đã cài đặt Standable
+tracking_checklist-STANDABLE_INSTALLED-desc = Standable thường xuyên gây ra lỗi theo dõi khi sử dụng cùng với { -app-name }. Bạn nên gỡ cài đặt hoàn toàn Standable trong Steam để tránh gặp sự cố.
+    Bạn phải đóng SteamVR trước khi gỡ cài đặt Standable trong Steam.
+tracking_checklist-STANDABLE_INSTALLED-settings_desc = Hiển thị khi Standable đã được cài đặt, vì phần mềm này thường gây lỗi theo dõi với { -app-name }.
+tracking_checklist-TRACKERS_REST_CALIBRATION = Hiệu chuẩn bộ theo dõi
+tracking_checklist-TRACKERS_REST_CALIBRATION-desc = Bạn chưa thực hiện hiệu chuẩn bộ theo dõi. Vui lòng đặt các bộ theo dõi (được tô sáng màu vàng) nằm yên trên một bề mặt ổn định trong vài giây.
+tracking_checklist-TRACKERS_REST_CALIBRATION-settings_desc = Hiển thị khi các bộ theo dõi của bạn vẫn cần đặt yên trên bề mặt ổn định để hiệu chuẩn.
+tracking_checklist-TRACKER_ERROR = Bộ theo dõi gặp lỗi
+tracking_checklist-TRACKER_ERROR-desc = Một số bộ theo dõi của bạn đang gặp lỗi. Vui lòng khởi động lại các bộ theo dõi được tô sáng màu vàng.
+tracking_checklist-TRACKER_ERROR-settings_desc = Hiển thị khi một bộ theo dõi báo lỗi và cần được khởi động lại.
+tracking_checklist-VRCHAT_SETTINGS = Cấu hình cài đặt VRChat
+tracking_checklist-VRCHAT_SETTINGS-desc = Bạn đã cấu hình sai cài đặt VRChat! Điều này có thể ảnh hưởng xấu đến độ chính xác theo dõi.
+tracking_checklist-VRCHAT_SETTINGS-settings_desc = Hiển thị khi cài đặt VRChat của bạn có thể làm giảm chất lượng theo dõi.
+tracking_checklist-VRCHAT_SETTINGS-open = Đi tới Cảnh báo VRChat
+tracking_checklist-UNASSIGNED_HMD = Kính VR chưa được gán cho Đầu
+tracking_checklist-UNASSIGNED_HMD-desc = Kính VR cần được gán làm bộ theo dõi đầu.
+tracking_checklist-UNASSIGNED_HMD-settings_desc = Hiển thị khi kính VR của bạn chưa được gán vào vị trí đầu.
+tracking_checklist-NETWORK_PROFILE_PUBLIC = Thay đổi hồ sơ mạng
+tracking_checklist-NETWORK_PROFILE_PUBLIC-desc =
+    { $count ->
+    [1] Hồ sơ mạng của bạn hiện đang đặt ở chế độ Công khai ({ $adapters }).
+    Điều này không được khuyến nghị để { -app-name } hoạt động ổn định.
+    <PublicFixLink>Xem cách khắc phục tại đây.</PublicFixLink>
+    *[other] Một số bộ điều hợp mạng của bạn đang đặt ở chế độ công khai:
+    { $adapters }
+    Điều này không được khuyến nghị để { -app-name } hoạt động ổn định.
+    <PublicFixLink>Xem cách khắc phục tại đây.</PublicFixLink>
+    }
+tracking_checklist-NETWORK_PROFILE_PUBLIC-open = Mở Control Panel
+tracking_checklist-NETWORK_PROFILE_PUBLIC-settings_desc = Hiển thị khi một bộ điều hợp mạng được đặt ở chế độ Công khai, điều này có thể ngăn tracker kết nối.
+tracking_checklist-STAY_ALIGNED_CONFIGURED = Cấu hình Stay Aligned
+tracking_checklist-STAY_ALIGNED_CONFIGURED-desc = Ghi lại các tư thế Stay Aligned để giảm độ trôi
+tracking_checklist-STAY_ALIGNED_CONFIGURED-settings_desc = Hiển thị khi Stay Aligned chưa được bật.
+tracking_checklist-STAY_ALIGNED_CONFIGURED-open = Mở cài đặt Stay Aligned
+tracking_checklist-VRCHAT_OSC_TRACKING_DISABLED = Bật dữ liệu theo dõi OSC của VRChat
+tracking_checklist-VRCHAT_OSC_TRACKING_DISABLED-desc = Đã kết nối với VRChat, nhưng VRChat không gửi lại dữ liệu theo dõi đầu và tay của bạn. Hãy bật công tắc dữ liệu theo dõi OSC trong cài đặt của VRChat. <OscTrackingLink>Xem cách bật.</OscTrackingLink>
+tracking_checklist-VRCHAT_OSC_TRACKING_DISABLED-settings_desc = Hiển thị khi đã kết nối với VRChat nhưng không nhận được dữ liệu theo dõi đầu và tay gửi về.
+tracking_checklist-VRCHAT_OSC_TRACKING_DISABLED-open = Đi tới Cài đặt OSC của VRChat
+tracking_checklist-ignore = Bỏ qua
+preview-recenter_mocap = Đặt lại tâm chế độ Mocap
+preview-disable_render = Tắt kết xuất
+preview-disabled_render = Đã tắt kết xuất
+preview-render_mode = Đổi chế độ kết xuất
+preview-reset_camera = Đặt lại góc nhìn
 toolbar-mounting_calibration = Đặt lại hướng gắn
+toolbar-mounting_calibration-pick_method = Chọn kiểu hiệu chuẩn hướng đeo
+toolbar-mounting_calibration-default = Cơ thể
 toolbar-mounting_calibration-feet = Bàn chân
+toolbar-mounting_calibration-toes = Ngón chân
+toolbar-mounting_calibration-fingers = Ngón tay
+toolbar-drift_reset = Đặt lại độ trôi
+toolbar-assigned_trackers = { $count } tracker đã gán
+toolbar-unassigned_trackers = { $count } tracker chưa gán
+
+## Native app
+titlebar-restore = Khôi phục cửa sổ
+navbar-checklist = Danh sách kiểm tra
+navbar-more = Thêm
+navbar-vr_mode = Chế độ VR
+sidebar-skeleton = Khung xương 3D
+sidebar-skeleton-unavailable = Không thể xem trước khung xương
+bvh-save_path = Đường dẫn tệp BVH
+home-connection_group-hid = Tracker HID
+home-connection_group-dongle = Dongle #{ $id }
+home-no_assigned_trackers-title = Chưa có tracker nào được gán
+home-no_assigned_trackers-description = Hãy gán tracker của bạn để hiển thị chúng trong danh sách này.
+tracker-table-column-signal = Độ trễ / Tín hiệu
+tracker-connection-rssi_series = { $tracker } · RSSI
+tracker-connection-loss_series = { $tracker } · { tracker-infos-packet_loss }
+tracker-connection-metrics_empty = Chưa có dữ liệu sóng vô tuyến gần đây
+tracker-stay_aligned-locked = Stay Aligned đã khóa
+tracking_checklist-FIRMWARE_UPDATE = Cập nhật firmware tracker
+
+## Native settings
+settings-section-select = Mục cài đặt
+settings-host-feature_unavailable = { $feature } không khả dụng trên thiết bị này.
+settings-host-service_unavailable = Thiết bị này không cung cấp dịch vụ cài đặt.
+settings-profiles-active = Hồ sơ đang dùng
+settings-profiles-active_badge = Đang dùng
+settings-profiles-no_active = Chưa chọn hồ sơ nào
+settings-interface-behavior-start_on_boot = Khởi chạy khi đăng nhập
+settings-interface-behavior-performance = Hiệu năng
+settings-interface-behavior-fast_mode = Chế độ nhanh
+settings-interface-behavior-fast_mode-description = Làm mới giao diện trực tiếp thường xuyên hơn.
+settings-home-trackers = Hiển thị tracker
+settings-home-trackers-assigned = Tracker đã gán
+settings-home-trackers-all = Tất cả tracker
+settings-keybinds-delay_ms = Độ trễ (mili giây)
+settings-keybinds-edit = Chỉnh sửa
+settings-keybinds-empty = Chưa có thao tác phím tắt nào được đăng ký.
+settings-keybinds-record = Ghi phím tắt
+settings-keybinds-unbound = Chưa gán
+settings-tracking-filtering-description = Cân bằng giữa việc giảm rung nhiễu và độ trễ theo dõi.
+settings-tracking-position_constraints = Vị trí và ràng buộc
+settings-trackers-calibration_group = Từ kế và hiệu chuẩn
+settings-trackers-calibration_mode = Chế độ hiệu chuẩn
+settings-trackers-drift_compensation = Bù trôi
+settings-value-seconds = { $label } (giây)
+settings-resets-delays = Độ trễ khi đặt lại
+settings-resets-delays-description = Thời gian để vào tư thế trước mỗi lần đặt lại.
+settings-resets-tap = Chạm để đặt lại
+settings-resets-tap-description = Bật cử chỉ đặt lại trên các tracker được hỗ trợ.
+settings-routing-cell-fixed = Cố định
+settings-routing-cell-na = Không áp dụng
+settings-routing-output-driver_short = Driver
+settings-routing-output-vrc_short = VRC
+settings-osc-vrchat-send_head = Gửi dữ liệu đầu
+settings-osc-vrchat-send_toes = Gửi dữ liệu ngón chân
+settings-osc-vrchat-use_oscquery = Tự động tìm qua OSCQuery
+settings-osc-vmc-avatar-pick = Chọn avatar (.vrm hoặc .glb)…
+settings-osc-vmc-avatar-clear = Xóa avatar
+settings-osc-vmc-avatar-none = Chưa tải avatar VRM nào
+vrc_config-badge-matches = Phù hợp
+vrc_config-badge-muted = Đã ẩn
+vrc_config-badge-review = Cần kiểm tra
+vrc_config-empty = Không có cài đặt nào cần kiểm tra.
+settings-serial-auto = Tự động
+settings-serial-baud = { $baud } baud
+settings-serial-connect_tracker = Kết nối tracker qua USB và chọn cổng serial của thiết bị.
+settings-serial-connection_failed = Kết nối serial thất bại
+settings-serial-device_disconnected = Tracker đã chọn bị ngắt kết nối.
+settings-serial-device_info = Thông tin thiết bị
+settings-serial-factory_reset-confirm = Khôi phục cài đặt gốc cho { $tracker }?
+settings-serial-factory_reset-loss = Thông tin Wi-Fi và dữ liệu hiệu chuẩn của tracker sẽ bị xóa.
+settings-serial-unavailable = Thiết bị này không cung cấp bảng điều khiển serial.
+settings-serial-waiting_output = Đang chờ dữ liệu xuất ra từ cổng serial.
+settings-logs-level-all = Tất cả mức độ
+settings-logs-level-trace = Truy vết
+settings-logs-matches_empty = Không có mục nhật ký nào khớp với mức độ đã chọn.
+settings-logs-unavailable = Thiết bị này không hỗ trợ phát luồng nhật ký trực tiếp.
+settings-config-title = Cấu hình
+settings-config-description = Xem cấu hình hiện tại hoặc mở thư mục chứa các tệp cấu hình.
+settings-config-inspect = Xem JSON thô
+settings-config-refresh = Làm mới JSON thô
+settings-config-hide = Ẩn JSON
+
+## Desktop tray, close guard, and Wave 8 UI
+tray-show = Hiển thị { -app-name }
+tray-quit = Thoát { -app-name }
+tray-tooltip = Máy chủ { -app-name }
+exit_warning-title = Vẫn còn tracker đang kết nối
+exit_warning-description = Hiện có { $count } tracker đang kết nối. Đóng { -app-name } sẽ dừng theo dõi.
+exit_warning-confirm = Vẫn thoát
+exit_warning-minimize = Thu nhỏ xuống khay hệ thống
+exit_warning-cancel = Hủy
+settings-stay_aligned-unavailable = Không khả dụng
+settings-stay_aligned-use_pose = Dùng tư thế này
+settings-stay_aligned-reset_pose = Đặt lại tư thế
+settings-stay_aligned-hide_poses = Ẩn tùy chọn tư thế nghỉ
+settings-stay_aligned-loading = Đang tải cài đặt Stay Aligned…
+settings-stay_aligned-settings_unavailable = Cài đặt Stay Aligned không khả dụng.
+settings-stay_aligned-save_error = Không thể lưu cài đặt Stay Aligned.
+settings-stay_aligned-debug-report = Báo cáo chẩn đoán
+settings-stay_aligned-debug-copied = Đã sao chép
+settings-stay_aligned-debug-copy_requested = Đã yêu cầu sao chép
+settings-stay_aligned-debug-copy_failed = Không thể sao chép. Hãy chọn nội dung báo cáo để sao chép thủ công.
+settings-stay_aligned-debug-no_corrections = Chưa có dữ liệu hiệu chỉnh tracker nào được báo cáo.
+settings-stay_aligned-recorder-get_into_position = Hãy vào tư thế
+settings-stay_aligned-recorder-cancelled = Đã hủy ghi tư thế.
+settings-stay_aligned-recorder-unavailable = Tính năng ghi tư thế không khả dụng.
+settings-stay_aligned-recorder-already_running = Đang có một quá trình ghi tư thế diễn ra.
+settings-stay_aligned-recorder-start_error = Không thể bắt đầu ghi tư thế.
+settings-stay_aligned-recorder-cancel_error = Không thể hủy ghi tư thế.
+tracking_checklist-checking = Đang kiểm tra thiết lập theo dõi…
+tracking_checklist-status-checking = Đang kiểm tra
+tracking_checklist-status-clear = Không cần thao tác
+tracking_checklist-status-required = Bắt buộc
+tracking_checklist-status-blocked = Bị chặn bởi một bước trước đó
+tracking_checklist-status-warning = Khuyến nghị
+tracking_checklist-muted_session = Đã ẩn trong phiên này
+tracking_checklist-muted_permanent = Đã ẩn vĩnh viễn
+tracking_checklist-mute_session = Ẩn trong phiên này
+tracking_checklist-mute_permanent = Ẩn vĩnh viễn
+tracking_checklist-muted_steps = Các bước đã ẩn ({ $count })
+tracking_checklist-muted_empty = Không có bước nào bị ẩn.
+tracking_checklist-permanent_unavailable = Không thể ẩn vĩnh viễn. Tùy chọn ẩn trong phiên chỉ có hiệu lực đến khi phiên kết thúc.
+tracking_checklist-error-open_network = Không thể mở cài đặt mạng.
+tracking_checklist-error-run_action = Không thể thực hiện thao tác này.
+tracking_checklist-error-save_mute = Không thể lưu tùy chọn ẩn cho mục kiểm tra này.
+vr_mode-unavailable_count = Không khả dụng: { $count }
+vr_mode-status_summary = Tóm tắt trạng thái tracker
+onboarding-assign_trackers-update_error = Không thể cập nhật việc gán tracker.
+onboarding-assign_trackers-stale = Tracker hoặc hồ sơ đang dùng đã thay đổi. Hãy chọn lại tracker.
+onboarding-assign_trackers-replace_title = Thay thế tracker đã gán cho { $part }?
+onboarding-assign_trackers-replace_desc = { $tracker } sẽ bị bỏ gán.
+onboarding-assign_trackers-replace_confirm = Thay thế tracker
+onboarding-assign_trackers-changed = Tracker được gán đã thay đổi. Hãy chọn lại bộ phận cơ thể.
+onboarding-assign_trackers-reset_desc = Tất cả tracker đã gán sẽ bị bỏ gán.
+onboarding-save_error = Không thể lưu thiết lập. Vui lòng thử lại.
+onboarding-confirm_error = Không thể mở hộp thoại xác nhận thiết lập.
+onboarding-wifi-unavailable = Không thể cấu hình Wi-Fi qua USB trong phiên này.
+onboarding-wifi-generic_error = Không thể cấu hình tracker qua USB.
+onboarding-wifi-password_min = Nhập ít nhất 8 byte, hoặc để trống mật khẩu đối với mạng mở.
+calibration-unit-metric = Hệ mét (cm)
+calibration-unit-imperial = Hệ Anh (ft, in)
+calibration-height-measure_vr = Đo trong VR
+calibration-height-measure_instructions = Hướng một tay cầm xuống dưới sao cho đầu tay cầm chạm sàn. Sau đó đứng thẳng, nhìn thẳng về phía trước và giữ nguyên tư thế.
+calibration-height-measured = Đã đo và áp dụng chiều cao.
+calibration-height-no_progress = Đã yêu cầu hiệu chuẩn chiều cao. Chưa có tiến trình trực tiếp nào được báo cáo.
+calibration-height-manual = Nhập chiều cao thủ công
+calibration-height-feet = Feet
+calibration-height-inches = Inch
+calibration-height-cm = Centimet
+calibration-height-apply = Áp dụng chiều cao
+calibration-height-unavailable = Không thể áp dụng chiều cao đã nhập trong phiên này.
+calibration-height-replace_title = Thay thế tỷ lệ cơ thể tùy chỉnh?
+calibration-height-replace_desc = Co giãn theo chiều cao sẽ thay thế độ dài xương tùy chỉnh của bạn bằng tỷ lệ dựa trên chiều cao.
+calibration-height-replace_confirm = Thay thế tỷ lệ
+calibration-height-apply_error = Không thể áp dụng chiều cao của bạn.
+calibration-height-start_error = Không thể bắt đầu hiệu chuẩn chiều cao.
+calibration-height-cancel_error = Không thể hủy hiệu chuẩn chiều cao.
+calibration-proportions-grouped = Theo nhóm / tỷ lệ
+calibration-proportions-precise = Độ dài chính xác
+calibration-proportions-apply = Áp dụng
+calibration-proportions-adjust_ratios = Điều chỉnh tỷ lệ: { $group }
+calibration-proportions-ratios_desc = Khi thay đổi một tỷ lệ, các độ dài còn lại trong nhóm này sẽ được phân bổ lại mà không làm thay đổi tổng độ dài.
+calibration-proportions-reset_title = Đặt lại tỷ lệ cơ thể?
+calibration-proportions-reset_desc = Độ dài xương tùy chỉnh của bạn sẽ được thay thế bằng các giá trị mặc định theo chiều cao đã thiết lập.
+calibration-proportions-reset_button = Đặt lại về mặc định…
+calibration-proportions-import = Nhập JSON…
+calibration-proportions-export = Xuất JSON…
+calibration-proportions-empty = Chưa có số đo cơ thể nào được báo cáo cho hồ sơ đang hoạt động.
+calibration-proportions-grouped_hint = Điều chỉnh tổng độ dài của một nhóm hoặc cách chia tỷ lệ các phần bên trong.
+calibration-proportions-precise_hint = Nhập từng số đo theo đơn vị centimet.
+calibration-proportions-editing_unavailable = Không thể chỉnh sửa số đo trong phiên này.
+calibration-proportions-save_error = Không thể lưu số đo này.
+calibration-proportions-reset_error = Không thể đặt lại tỷ lệ cơ thể.
+calibration-proportions-import_error = Không thể nhập body-proportions.json.
+calibration-proportions-export_error = Không thể xuất body-proportions.json.
+calibration-autobone-unavailable_desc = Lớp tương thích của bản viết lại máy chủ Giai đoạn 1 có thể báo cáo trạng thái khả dụng của AutoBone, nhưng chưa chạy AutoBone. Tính năng ghi tư thế và tối ưu hóa đầy đủ qua nhiều vòng lặp được lên kế hoạch cho Giai đoạn 2.
+calibration-autobone-alternative = Co giãn bộ khung xương theo chiều cao của bạn hoặc tự điều chỉnh từng số đo.
+calibration-autobone-scaled = Tỷ lệ đã co giãn
+calibration-autobone-readiness-title = Trạng thái sẵn sàng của tracker
+calibration-autobone-readiness-ready = Tất cả tracker bắt buộc đều đang truyền dữ liệu ổn định và sẵn sàng để ghi.
+calibration-autobone-readiness-not_ready = AutoBone yêu cầu kính VR hoặc tracker đầu đang hoạt động (Driver / OSC), một tracker thân, cùng tracker đùi và cẳng chân ở cả hai bên. Không hỗ trợ bộ xương VMC.
+calibration-autobone-readiness-head_pos = Vị trí đầu
+calibration-autobone-readiness-head_rot = Hướng xoay đầu
+calibration-autobone-readiness-torso = Tracker thân
+calibration-autobone-readiness-legs = Đùi và cẳng chân hai bên
+calibration-autobone-readiness-paused = Hãy tiếp tục theo dõi trước khi bắt đầu AutoBone.
+calibration-autobone-readiness-busy = Vui lòng đợi quá trình đo chiều cao hoặc cân chỉnh hướng gắn hoàn tất trước.
+calibration-autobone-preserve_height-label = Giữ nguyên chiều cao đứng hiện tại
+calibration-autobone-preserve_height-desc = Mặc định giữ cố định chiều cao bạn đã thiết lập. Tắt tùy chọn này để AutoBone ước tính luôn chiều cao khi chuyển động ghi lại có đủ dữ liệu ràng buộc.
+calibration-autobone-guide-title = Các bước ghi chuyển động (20 giây)
+calibration-autobone-guide-step_1 = 1. Đứng yên nhìn thẳng về phía trước trong 2 giây đầu tiên.
+calibration-autobone-guide-step_2 = 2. Ngồi xổm nhẹ nhàng, cúi người, dồn trọng tâm sang hai bên và nghiêng người ra trước/sau trong khi giữ ít nhất một bàn chân đặt vững trên sàn.
+calibration-autobone-guide-step_3 = 3. Quay về tư thế đứng thẳng ban đầu và giữ yên trong 1,5 giây cuối (hoặc bấm Kết thúc sớm khi đã sẵn sàng).
+calibration-autobone-start = Bắt đầu ghi
+calibration-autobone-recording-title = Đang ghi chuyển động
+calibration-autobone-recording-phase-startNeutral = Giữ tư thế đứng yên…
+calibration-autobone-recording-phase-moving = Ngồi xổm, chuyển trọng tâm và cúi người nhẹ nhàng
+calibration-autobone-recording-phase-endNeutral = Quay lại tư thế đứng thẳng và giữ yên…
+calibration-autobone-recording-timer = { $elapsed } / { $total } giây
+calibration-autobone-recording-frames = Đã đồng bộ { $frames } khung hình
+calibration-autobone-recording-coverage = Đầu ΔY { $hmdCm } cm · Gập gối { $kneeDeg }°
+calibration-autobone-recording-finish_early = Kết thúc sớm
+calibration-autobone-processing-title = Đang tối ưu tỷ lệ cơ thể
+calibration-autobone-processing-step = Lần lặp { $step } / { $total } · RMS cổ chân { $rmsCm } cm
+calibration-autobone-review-title = Xem lại kết quả ước tính AutoBone
+calibration-autobone-review-subtitle = Kiểm tra chiều dài các đoạn xương ước tính và độ ổn định chuyển động trước khi áp dụng vào hồ sơ của bạn.
+calibration-autobone-metric-fk_slide-label = Độ trượt bàn chân FK thuần (bản ghi này)
+calibration-autobone-metric-fk_slide-value = { $beforeCm } cm → { $afterCm } cm
+calibration-autobone-metric-ankle_shift-label = Độ lệch cổ chân ước tính (mô hình chiều cao cổ chân cố định)
+calibration-autobone-metric-ankle_shift-value = { $beforeCm } cm → { $afterCm } cm (p90 { $p90Cm } cm)
+calibration-autobone-metric-samples-label = Độ phủ dữ liệu ghi
+calibration-autobone-metric-samples-value = { $usable } / { $total } khung hình khả dụng · { $bands } đoạn cột sống
+calibration-autobone-height-updated = Chiều cao đứng ước tính: { $heightCm } cm (sẽ được lưu khi bấm Áp dụng).
+calibration-autobone-height-fallback = Chiều cao đứng được giữ nguyên vì bản ghi này chưa đủ dữ liệu để xác định chính xác tầm mắt.
+calibration-autobone-support-dataDriven = Dựa trên dữ liệu
+calibration-autobone-support-bandCoupled = Liên kết theo đoạn
+calibration-autobone-support-priorGuided = Theo giá trị tiên nghiệm
+calibration-autobone-support-clamped = Giới hạn biên
+calibration-autobone-estimate-delta = { $prevCm } cm → { $nextCm } cm ({ $deltaCm } cm)
+calibration-autobone-apply = Áp dụng tỷ lệ
+calibration-autobone-redo = Ghi lại
+calibration-autobone-discard = Hủy bỏ
+calibration-autobone-applied = Đã áp dụng tỷ lệ từ AutoBone vào hồ sơ của bạn.
+calibration-autobone-retry = Thử lại
+calibration-autobone-dismiss = Đóng
+calibration-autobone-action_error = Không thể hoàn tất thao tác AutoBone này.
+calibration-autobone-failure-title = AutoBone không thể hoàn tất
+calibration-autobone-failure-WorkerUnavailable = Tiến trình xử lý nền của AutoBone hiện không khả dụng.
+calibration-autobone-failure-MissingTrackers = Tracker đầu, thân hoặc chân bắt buộc đã ngừng truyền dữ liệu trong khi ghi.
+calibration-autobone-failure-InterruptedByReset = Quá trình ghi bị gián đoạn do thao tác đặt lại bộ xương.
+calibration-autobone-failure-InterruptedByPause = Quá trình ghi bị gián đoạn do theo dõi đang tạm dừng.
+calibration-autobone-failure-InterruptedByConfigChange = AutoBone bị gián đoạn do cài đặt hồ sơ hoặc cấu hình gán tracker đã thay đổi.
+calibration-autobone-failure-SourceChanged = Một hoặc nhiều nguồn tracker đã thay đổi hoặc kết nối lại trong khi ghi.
+calibration-autobone-failure-HmdTrackingUnstable = Tín hiệu theo dõi của kính VR bị nhảy đột ngột; hãy kiểm tra độ ổn định theo dõi rồi thử lại.
+calibration-autobone-failure-InsufficientData = Chưa thu thập đủ số khung hình đồng bộ.
+calibration-autobone-failure-InsufficientMovement = Chưa phát hiện đủ chuyển động ngồi xổm, gập gối hoặc thân người.
+calibration-autobone-failure-ContactInconsistent = Kiểm tra độ khép kín của tư thế chuẩn hoặc độ ổn định của chân trụ không đạt.
+calibration-autobone-failure-HighResidual = Độ trượt bàn chân còn lại sau khi tối ưu vẫn quá cao.
+calibration-autobone-failure-FkRegression = Quá trình tối ưu làm độ trượt bàn chân FK thuần tệ hơn trên bản ghi này nên đã bị từ chối.
+calibration-autobone-failure-InfeasibleBounds = Dữ liệu hình học ghi được xung đột với giới hạn sinh lý của xương.
+calibration-autobone-failure-NumericalFailure = Quá trình tối ưu gặp giá trị số học không ổn định.
+calibration-autobone-failure-Cancelled = Quá trình hiệu chuẩn AutoBone đã bị hủy.
+calibration-autobone-failure-WorkerFailed = Tiến trình xử lý nền của AutoBone gặp lỗi ngoài ý muốn.
+calibration-mounting-blocker-full_reset = Đứng thẳng, nhìn thẳng về phía trước và thực hiện đặt lại toàn bộ trước khi bắt đầu hiệu chỉnh hướng đeo.
+calibration-mounting-blocker-no_trackers = Kết nối và gán ít nhất một bộ theo dõi đang hoạt động trước khi hiệu chỉnh hướng đeo.
+calibration-mounting-blocker-positional_head = Hiệu chỉnh hướng đeo theo bước yêu cầu kính VR hoặc bộ theo dõi đầu có hỗ trợ theo dõi vị trí.
+calibration-mounting-auto_hint = Bắt đầu đếm ngược và giữ nguyên tư thế cho đến khi kết thúc.
+calibration-mounting-step_hint = Đứng yên và quay mặt về phía trước trước khi bắt đầu. Bước thẳng về phía trước một bước, dừng lại và đứng yên trong khi hệ thống tính toán hướng của các bộ theo dõi.
+calibration-mounting-step_start = Bắt đầu hiệu chỉnh theo bước
+calibration-mounting-step_canceled = Đã hủy hiệu chỉnh hướng đeo theo bước.
+calibration-mounting-step_no_progress = Đã yêu cầu hiệu chỉnh hướng đeo theo bước. Chưa có tiến trình trực tiếp nào được báo cáo.
+calibration-mounting-manual-no_orientation = Chưa có hướng được báo cáo
+calibration-mounting-manual-hint = Dùng các phím mũi tên khi đang chọn một hướng, hoặc nhập góc tùy chỉnh.
+calibration-mounting-manual-gamepad_hint = Dùng các phím mũi tên hoặc phím điều hướng D-pad để chọn hướng. Xác nhận để áp dụng.
+calibration-mounting-manual-custom_yaw = Góc yaw tùy chỉnh (độ)
+calibration-mounting-manual-apply = Áp dụng hướng
+calibration-mounting-manual-unavailable = Không thể thay đổi hướng đeo trong phiên này.
+calibration-mounting-manual-save_error = Không thể lưu hướng đeo.
+calibration-mounting-select_error = Không thể chọn phương thức hiệu chỉnh hướng đeo.
+tracker-detail-unavailable = Bộ theo dõi không còn khả dụng
+tracker-detail-hardware_radio = Phần cứng và vô tuyến
+tracker-detail-voltage = Điện áp pin
+tracker-detail-charging = Đang sạc
+tracker-detail-rssi = RSSI
+tracker-detail-mcu = MCU
+tracker-detail-enable_mag_first = Hãy bật sử dụng từ kế trong phần cài đặt Bộ theo dõi trước.
+tracker-detail-save_offset = Lưu độ lệch
+tracker-detail-forget_unavailable = Không thể quên các thiết bị Wi-Fi.
+tracker-detail-extra_unavailable = Các điều khiển bộ theo dõi bổ sung hiện không khả dụng.
+tracker-detail-info_error = Không thể tải thông tin bộ theo dõi.
+tracker-detail-telemetry_error = Không thể tải dữ liệu đo từ xa của bộ theo dõi.
+dongle-detail-unavailable = Dongle không còn khả dụng
+dongle-detail-save_name = Lưu tên
+dongle-detail-rename_unavailable = Không thể đổi tên dongle này.
+dongle-detail-info_error = Không thể tải thông tin dongle.
+dongle-detail-paired_unavailable = Chi tiết bộ theo dõi đã ghép nối không khả dụng.
+dongle-detail-telemetry_error = Không thể tải dữ liệu đo từ xa của bộ thu.
+dongle-detail-tracker_details = Chi tiết bộ theo dõi
+firmware-update-title = Cập nhật firmware
+firmware-update-description = Cập nhật các bộ theo dõi tương thích qua Wi-Fi hoặc USB. Hãy giữ thiết bị luôn có nguồn và được kết nối cho đến khi cập nhật hoàn tất.
+firmware-update-unavailable = Cập nhật firmware không khả dụng trên máy này.
+firmware-update-available = Bản cập nhật khả dụng
+firmware-update-checking = Đang kiểm tra phiên bản tương thích cho các bộ theo dõi đã kết nối…
+firmware-update-none = Không có bản cập nhật tương thích nào cho các bộ theo dõi đã kết nối.
+firmware-update-local_file = Chọn firmware cục bộ (.bin)…
+firmware-update-local_selected = Ảnh firmware đã chọn: { $name }
+firmware-update-unknown_version = Phiên bản không xác định
+firmware-update-version_change = { $current } lên { $available }
+firmware-update-queue_selected = Xếp hàng các bản cập nhật đã chọn
+firmware-update-queue_title = Hàng đợi cập nhật
+firmware-update-retry = Thử lại
+firmware-transport-ota = ESP OTA (cổng TCP { $port })
+firmware-transport-serial = Serial ({ $port })
+firmware-stage-queued = Đang xếp hàng
+firmware-stage-downloading = Đang tải firmware
+firmware-stage-connecting = Đang kết nối
+firmware-stage-authenticating = Đang xác thực
+firmware-stage-waiting-for-bootloader = Đang chờ bootloader
+firmware-stage-uploading = Đang tải lên
+firmware-stage-verifying = Đang xác minh firmware
+firmware-stage-rebooting = Đang khởi động lại bộ theo dõi
+firmware-stage-provisioning = Đang thiết lập Wi-Fi
+firmware-stage-complete = Hoàn tất
+firmware-stage-failed = Thất bại
+firmware-tool-intro = Biên dịch hoặc chọn firmware cho bo mạch và IMU của bộ theo dõi, sau đó nạp qua kết nối được hỗ trợ.
+firmware-tool-unavailable = Tính năng biên dịch và nạp firmware không khả dụng trên máy này.
+firmware-tool-step-configure = Cấu hình
+firmware-tool-step-build = Biên dịch
+firmware-tool-step-target = Chọn thiết bị
+firmware-tool-step-flash = Nạp
+firmware-tool-current = (hiện tại)
+firmware-tool-board_imu = Bo mạch và IMU
+firmware-tool-loading_sources = Đang tải nguồn firmware…
+firmware-tool-reload_sources = Tải lại nguồn firmware
+firmware-tool-no_sources = Không có nguồn firmware nào khả dụng.
+firmware-tool-choose_source = Chọn nguồn firmware
+firmware-tool-choose_board = Chọn bo mạch
+firmware-tool-choose_imu = Chọn IMU
+firmware-tool-build_button = Biên dịch firmware
+firmware-tool-select_local_bin = Chọn tệp ảnh .bin cục bộ…
+firmware-tool-back_configure = Quay lại cấu hình
+firmware-tool-retry_build = Thử biên dịch lại
+firmware-tool-choose_device = Chọn thiết bị
+firmware-tool-built_image = Ảnh đã biên dịch: { $label }
+firmware-tool-no_targets = Không tìm thấy thiết bị đích tương thích. Hãy kết nối bo mạch qua USB hoặc bật một bộ theo dõi hỗ trợ OTA.
+firmware-tool-boot_button_hint = Đưa bo mạch vào chế độ bootloader bằng nút boot trước khi nạp.
+firmware-tool-unknown_board_hint = Không thể nhận diện loại bo mạch qua cổng này. Hãy kiểm tra để chắc chắn bo mạch đang kết nối khớp với ảnh firmware.
+firmware-tool-wifi_after_flash = Thiết lập Wi-Fi sau khi nạp
+firmware-tool-wifi_usb_hint = Thông tin đăng nhập Wi-Fi được gửi trực tiếp tới bộ theo dõi qua USB, không gửi tới dịch vụ biên dịch.
+firmware-tool-keep_powered = Giữ thiết bị luôn có nguồn và được kết nối trong suốt quá trình nạp.
+firmware-tool-change_config = Thay đổi cấu hình
+firmware-tool-flash_wifi = Nạp qua Wi-Fi
+firmware-tool-flash_usb = Nạp qua USB
+firmware-tool-retry_flash = Thử nạp lại
+firmware-tool-build_another = Biên dịch ảnh khác
+
+# Diagnostic charts
+
+charts-history_window = Cửa sổ lịch sử
+charts-now = Hiện tại
+charts-no_samples = Không có mẫu dữ liệu nào trong cửa sổ này
+charts-latest_samples = Mẫu mới nhất
+charts-seconds_ago = { $seconds } giây trước
+charts-telemetry_unavailable = Dữ liệu đo từ xa trực tiếp không khả dụng
+charts-telemetry_waiting = Đang chờ dữ liệu đo từ xa từ bộ theo dõi
+charts-receiver_unavailable = Dữ liệu đo từ xa của bộ thu không khả dụng
+charts-receiver_waiting = Đang chờ dữ liệu đo từ xa từ bộ thu
+charts-rotation_euler = { $label } (Euler)
+charts-gyro_mag = Con quay hồi chuyển / từ kế
+charts-radio_rssi_loss = RSSI vô tuyến / mất gói
+charts-min_max = Tối thiểu/Tối đa
+charts-series_loss = Mất gói
+charts-column_gap = Gián đoạn
+charts-packet_gaps = Gián đoạn và mất gói tin
+charts-no_receiver_history = Không có lịch sử bộ thu
+charts-no_gaps = Không ghi nhận gián đoạn nào trong cửa sổ này
+charts-gaps_summary = { $count } lần gián đoạn trong cửa sổ này · Cột ngắn: trễ · Cột dài: mất gói
+charts-packets_dropped = mất { $count } gói
+charts-no_confirmed_loss = không có mất gói được xác nhận
+charts-gap_timeline_label = Dòng thời gian gián đoạn gói tin. Dùng các phím mũi tên để kiểm tra sự kiện.
+charts-observed_outage = mất kết nối được ghi nhận
+tracker-detail-assign_error = Không thể thay đổi vị trí gán bộ theo dõi.
+tracker-detail-mag_error = Không thể thay đổi thiết lập sử dụng từ kế.
+tracker-detail-offset_error = Không thể lưu độ lệch xương.
+tracker-detail-forget_error = Không thể quên bộ theo dõi Wi-Fi.
+tracker-detail-mag_unsupported = Bộ theo dõi này không có từ kế.
+dongle-detail-rename_error = Không thể đổi tên dongle.
+calibration-mounting-calibrate_error = Không thể hiệu chỉnh hướng đeo.
+calibration-mounting-full_reset_error = Không thể thực hiện đặt lại toàn bộ.
+calibration-mounting-countdown = Đếm ngược hiệu chỉnh hướng đeo
+calibration-mounting-stand_upright_hint = Đứng thẳng và nhìn về phía trước trước khi nhấn.
+calibration-proportions-autobone = AutoBone
+settings-reset_default = Đặt lại về mặc định
+preview-enable_render = Bật hiển thị 3D
+preview-hidden_click_to_enable = Nhấp để bật lại xem trước 3D
+tracker-rotation-raw = Góc xoay thô
+tracker-settings-model_preview-hide = Ẩn
+tracker-settings-model_preview-show = Hiện xem trước 3D
+widget-skeleton_visualizer-pause = Tạm dừng
+widget-skeleton_visualizer-resume = Tiếp tục
+onboarding-assign_trackers-undo = Hoàn tác
+onboarding-assign_trackers-reset_confirm_count = Toàn bộ { $count } bộ theo dõi đã gán sẽ bị hủy gán. Bạn có thể hoàn tác ngay sau đó.
+onboarding-assign_trackers-reset_undone = Đã khôi phục các vị trí gán trước đó.
+
+# Official Config Import & Serial Console Controls
+official-import-title = Nhập từ SlimeVR
+official-import-description = Nhập tỷ lệ cơ thể, vị trí gán bộ theo dõi, hướng đeo, các tư thế Stay Aligned và đầu ra OSC/VMC từ SlimeVR Classic (vrconfig.yml) hoặc SlimeVR v22.
+official-import-rescan = Quét lại
+official-import-choose_file = Chọn tệp…
+official-import-mode-new_profile = Nhập vào hồ sơ mới
+official-import-mode-new_profile_desc = Tạo và chuyển sang một hồ sơ nhập riêng biệt thay vì ghi đè lên hồ sơ đang hoạt động của bạn.
+official-import-profile_name = Tên hồ sơ mới
+official-import-profile_name_placeholder = đã nhập
+official-import-detected_heading = Bản cài đặt SlimeVR đã phát hiện
+official-import-detected_scanning = Đang quét các thư mục cấu hình SlimeVR tiêu chuẩn…
+official-import-detected_empty = Không phát hiện thư mục cấu hình SlimeVR nào ở các vị trí tiêu chuẩn. Hãy chọn tệp vrconfig.yml hoặc tệp JSON v22, hoặc nhập đường dẫn thư mục bên dưới.
+official-import-badge-classic = vrconfig.yml Classic (v{ $version })
+official-import-badge-v22 = SlimeVR v22
+official-import-action = Nhập
+official-import-path_placeholder = Đường dẫn tới vrconfig.yml hoặc thư mục cấu hình SlimeVR v22…
+official-import-import_path = Đường dẫn nhập
+official-import-summary-height = Chiều cao { $heightCm } cm ({ $bones } xương tùy chỉnh)
+official-import-summary-bones_only = { $bones } xương tùy chỉnh
+official-import-summary-trackers = Đã gán { $assigned }/{ $total } bộ theo dõi
+official-import-result-title = Đã nhập vào hồ sơ cài đặt "{ $settingsProfile }" và hồ sơ người dùng "{ $userProfile }"
+official-import-serial-autoscroll = Tự động cuộn
+official-import-serial-copy = Sao chép
+official-import-serial-copied = Đã sao chép
+official-import-serial-set_wifi = Cài đặt Wi-Fi…
+official-import-serial-wifi_title = Cấu hình Wi-Fi cho bộ theo dõi
+official-import-serial-wifi_desc = Gửi thông tin mạng Wi-Fi qua cổng nối tiếp USB tới bộ theo dõi ESP đã kết nối.
+official-import-serial-wifi_ssid = SSID mạng
+official-import-serial-wifi_password = Mật khẩu
+
+# First-close tray choice & desktop preferences
+tray_first_close-title = Đóng { -app-name }?
+tray_first_close-description = Chọn hành động khi bạn đóng cửa sổ { -app-name }. Bạn có thể thay đổi tùy chọn này sau trong Cài đặt → Hành vi → Hành vi khi đóng.
+tray_first_close-minimize = Thu nhỏ xuống khay hệ thống
+tray_first_close-quit = Thoát { -app-name }
+settings-interface-behavior-close_behavior = Hành vi khi đóng
+settings-interface-behavior-close_behavior-description = Chọn hành động khi bạn nhấn nút đóng cửa sổ chính.
+settings-interface-behavior-close_behavior-ask = Hỏi mỗi lần
+settings-interface-behavior-close_behavior-minimize = Thu nhỏ xuống khay hệ thống
+settings-interface-behavior-close_behavior-quit = Thoát ngay
+settings-sidebar-about = Giới thiệu
+settings-about-description = Thông tin dự án, thông tin bản dựng, tuyên bố miễn trừ trách nhiệm và giấy phép.
+settings-about-project = Dự án
+settings-about-build_time = Thời gian dựng
+settings-about-git_sha = Commit bản dựng (SHA)
+settings-about-disclaimer-title = Miễn trừ trách nhiệm
+settings-about-disclaimer-body = { -app-name } là bản viết lại có sửa đổi của SlimeVR Server, được phát hành dưới tên khác. Đây là phiên bản do bên thứ ba phát triển, không liên kết với SlimeVR và không được SlimeVR hỗ trợ hay chứng thực. SlimeVR không chịu trách nhiệm về các vấn đề của phiên bản này; hãy báo cáo cho dự án này. Mọi tên gọi và nhãn hiệu liên quan đều thuộc về chủ sở hữu tương ứng.
+settings-interface-behavior-gamepad_navigation = Điều hướng bằng tay cầm
+settings-interface-behavior-gamepad_navigation-description = Cho phép tay cầm đã kết nối điều hướng giao diện { -app-name }.
+settings-sidebar-maintenance = Bảo trì
+settings-maintenance-description = Kiểm tra và quản lý trình điều khiển OpenVR của SteamVR, trình cung cấp gán nút SteamVR và các công cụ bảo trì hệ thống bên ngoài.
+settings-maintenance-driver-title = Trình điều khiển SteamVR OpenVR
+settings-maintenance-driver-description = Quản lý trình điều khiển { -bundled-driver-name } đi kèm và chuyển đổi giữa { -bundled-driver-name } và trình điều khiển SlimeVR mà không cần quyền quản trị viên.
+settings-maintenance-steamvr-runtime = Trạng thái chạy SteamVR
+settings-maintenance-driver-rust = Trình điều khiển đi kèm ({ -bundled-driver-name })
+settings-maintenance-driver-official = Trình điều khiển SlimeVR
+settings-maintenance-driver-conflict = Cả trình điều khiển { -bundled-driver-name } và trình điều khiển SlimeVR đều đang được bật. Hãy chuyển sang chỉ dùng một trình điều khiển để tránh trùng lặp tracker ảo.
+settings-maintenance-driver-actions = Thao tác trình điều khiển
+settings-maintenance-driver-actions-description = Các thay đổi sẽ có hiệu lực sau khi khởi động lại SteamVR nếu SteamVR đang chạy.
+settings-maintenance-driver-register = Đăng ký & Bật
+settings-maintenance-driver-unregister = Hủy đăng ký
+settings-maintenance-driver-switch_rust = Dùng { -bundled-driver-name }
+settings-maintenance-driver-switch_official = Chuyển sang trình điều khiển SlimeVR
+settings-maintenance-state-running = Đang chạy
+settings-maintenance-state-not_running = Không chạy
+settings-maintenance-state-enabled = Đã bật
+settings-maintenance-state-disabled = Đã tắt
+settings-maintenance-state-blocked = Bị chặn
+settings-maintenance-state-not_installed = Chưa cài đặt
+settings-maintenance-bindings-title = Trình cung cấp gán nút SteamVR
+settings-maintenance-bindings-description = Điều khiển tiến trình đồng hành { -bindings-provider-name } cung cấp các thao tác SteamVR Input.
+settings-maintenance-bindings-status = Trạng thái tiến trình
+settings-maintenance-bindings-autostart = Tự động khởi chạy cùng SteamVR
+settings-maintenance-bindings-autostart-description = Tự động khởi chạy { -bindings-provider-name } khi SteamVR đang chạy.
+settings-maintenance-bindings-actions = Điều khiển vòng đời
+settings-maintenance-bindings-actions-description = Khởi động, dừng, khởi động lại hoặc vô hiệu hóa tiến trình đồng hành cung cấp gán nút.
+settings-maintenance-bindings-start = Khởi động
+settings-maintenance-bindings-stop = Dừng
+settings-maintenance-bindings-restart = Khởi động lại
+settings-maintenance-bindings-disable = Vô hiệu hóa
+settings-maintenance-bindings-state-running = Đang chạy
+settings-maintenance-bindings-state-waiting_for_steamvr = Đang chờ SteamVR
+settings-maintenance-bindings-state-stopped = Đã dừng
+settings-maintenance-bindings-state-disabled = Đã vô hiệu hóa
+settings-maintenance-bindings-state-binary_missing = Thiếu tệp thực thi
+settings-maintenance-bindings-state-failed = Thất bại
+settings-maintenance-tools-title = Công cụ bảo trì hệ thống
+settings-maintenance-tools-description = Ngoại lệ Tường lửa Windows và trình điều khiển ESP USB-to-Serial yêu cầu quyền Quản trị viên và sẽ chạy trong cửa sổ dòng lệnh riêng biệt hiển thị rõ ràng để tránh nâng quyền ngầm và báo nhầm từ phần mềm diệt virus.
+settings-maintenance-tools-external = Công cụ bên ngoài
+settings-maintenance-tools-external-description = Mở bảng điều khiển công cụ tương tác đi kèm hoặc mở thư mục ứng dụng.
+settings-maintenance-tools-open_script = Mở bảng điều khiển công cụ
+settings-maintenance-tools-open_app_dir = Mở thư mục ứng dụng
+settings-shortcuts-registration_failed = Hệ thống không thể đăng ký một hoặc nhiều phím tắt toàn cục.
+settings-interface-behavior-start_with_steamvr = Khởi động cùng SteamVR
+settings-interface-behavior-start_with_steamvr-description = Đăng ký { -app-name } làm ứng dụng lớp phủ khởi động của SteamVR để tự động mở khi SteamVR khởi động.
+settings-interface-behavior-close_with_steamvr = Đóng cùng SteamVR
+settings-interface-behavior-close_with_steamvr-description = Tự động thoát { -app-name } sau khi SteamVR đóng trong phiên làm việc.

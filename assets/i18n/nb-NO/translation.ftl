@@ -4,48 +4,66 @@
 # And also comment the string if it's something not easy to translate, so you help
 # translators on what it means
 
-
 ## Websocket (server) status
-
 websocket-connecting = Laster...
 websocket-connection_lost = Mistet server-tilkobling. Vennligst vent mens koblingen gjenopprettes...
 websocket-connection_lost-desc = Det ser ut som at { -app-name } serveren har krasjet. Sjekk loggene og restart programmet.
 websocket-timedout = Klarte ikke å koble til serveren.
 websocket-timedout-desc = Det ser ut som at { -app-name } serveren har krasjet eller har brukt for lang til på å koble til. Sjekk loggene og restart programmet.
+websocket-report-question = Hjelp oss med å fikse dette ved å sende en feilrapport.
+websocket-report-send = Send rapport
+websocket-report-sent = Rapport sendt. Takk!
 websocket-error-close = Avslutt { -app-name }
+websocket-error-logs = Åpne loggmappen
 
 ## Update notification
-
 version_update-title = Ny versjon tilgjengelig: { $version }
 version_update-description = Å klikke "{ version_update-update }" laster ned { -app-name } installatøren for deg.
 version_update-update = Oppdater
 version_update-close = Lukk
 
 ## Tips
-
 tips-find_tracker = Usikker på hvilken tracker som er hvilken? Rist en av dem! Den ristede trackeren vil bli fremhevet.
 tips-do_not_move_heels = Sørg for at dine heler ikke beveger under opptaket!
 tips-file_select = Dra og slipp filene for å enten bruke eller <u>gå igjennom</u>.
 tips-failed_webgl = Feil ved initialisering av WebGL.
 
 ## Units
-
+unit-meter = Meter
+unit-foot = Fot
+unit-inch = Tomme
+unit-cm = cm
 
 ## Dropdown
-
+dropdown_select-all = Velg alle
+dropdown_unselect-all = Velg bort alle
 
 ## Text input
-
+# Accessible name for the eye button that reveals/hides a typed password
+input-password-show = Vis passord
+input-password-hide = Skjul passord
 
 ## File input
-
+# Accessible name and tooltip for the icon-only button that clears a picked path
+file_input-clear = Fjern fil
+file_input-clear_folder = Fjern mappe
 
 ## Window controls
-
+# Accessible names for the icon-only buttons in the title bar
+titlebar-docs = Åpne dokumentasjon
+titlebar-search = Søk
+titlebar-settings = Åpne innstillinger
+titlebar-update = Last ned oppdatering
+titlebar-minimize = Minimer
+titlebar-maximize = Maksimer
 titlebar-close = Lukk
+titlebar-profiles = Profiler
+titlebar-profiles-tooltip = Bytt innstillings- og brukerprofiler
+titlebar-profiles-settings = Innstillinger
+titlebar-profiles-user = Bruker
+titlebar-profiles-manage = Administrer profiler
 
 ## Body parts
-
 body_part-NONE = Ikke tildelt
 body_part-HEAD = Hode
 body_part-NECK = Hals
@@ -57,6 +75,9 @@ body_part-RIGHT_UPPER_LEG = Høyre lår
 body_part-RIGHT_LOWER_LEG = Høyre ankel
 body_part-RIGHT_FOOT = Høyre fot
 body_part-UPPER_CHEST = Øvre bryst
+body_part-LOWER_CHEST = Nedre bryst
+body_part-UPPER_WAIST = Øvre midje
+body_part-LOWER_WAIST = Nedre midje
 body_part-HIP = Hofte
 body_part-LEFT_SHOULDER = Venstre skulder
 body_part-LEFT_UPPER_ARM = Venstre overarm
@@ -75,48 +96,153 @@ body_part-LEFT_MIDDLE_PROXIMAL = Venstre innerste langfinger
 body_part-LEFT_MIDDLE_INTERMEDIATE = Venstre middels langfinger
 body_part-LEFT_MIDDLE_DISTAL = Venstre yterste langfinger
 body_part-LEFT_RING_PROXIMAL = Venstre innerste ring
+body_part-LEFT_RING_INTERMEDIATE = Venstre ringfinger midtre
+body_part-LEFT_RING_DISTAL = Venstre ringfinger distal
+body_part-LEFT_LITTLE_PROXIMAL = Venstre lillefinger proksimal
+body_part-LEFT_LITTLE_INTERMEDIATE = Venstre lillefinger midtre
+body_part-LEFT_LITTLE_DISTAL = Venstre lillefinger distal
+body_part-RIGHT_THUMB_METACARPAL = Høyre tommel metakarpal
+body_part-RIGHT_THUMB_PROXIMAL = Høyre tommel proksimal
+body_part-RIGHT_THUMB_DISTAL = Høyre tommel distal
+body_part-RIGHT_INDEX_PROXIMAL = Høyre pekefinger proksimal
+body_part-RIGHT_INDEX_INTERMEDIATE = Høyre pekefinger midtre
+body_part-RIGHT_INDEX_DISTAL = Høyre pekefinger distal
+body_part-RIGHT_MIDDLE_PROXIMAL = Høyre langefinger proksimal
+body_part-RIGHT_MIDDLE_INTERMEDIATE = Høyre langefinger midtre
+body_part-RIGHT_MIDDLE_DISTAL = Høyre langefinger distal
+body_part-RIGHT_RING_PROXIMAL = Høyre ringfinger proksimal
+body_part-RIGHT_RING_INTERMEDIATE = Høyre ringfinger midtre
+body_part-RIGHT_RING_DISTAL = Høyre ringfinger distal
+body_part-RIGHT_LITTLE_PROXIMAL = Høyre lillefinger proksimal
+body_part-RIGHT_LITTLE_INTERMEDIATE = Høyre lillefinger midtre
+body_part-RIGHT_LITTLE_DISTAL = Høyre lillefinger distal
+body_part-LEFT_BIG_TOE = Venstre storetå
+body_part-LEFT_INDEX_TOE = Venstre andre tå
+body_part-LEFT_MIDDLE_TOE = Venstre tredje tå
+body_part-LEFT_RING_TOE = Venstre fjerde tå
+body_part-LEFT_LITTLE_TOE = Venstre lilletå
+body_part-RIGHT_TOES = Høyre tær
+body_part-RIGHT_BIG_TOE = Høyre storetå
+body_part-RIGHT_INDEX_TOE = Høyre andre tå
+body_part-RIGHT_MIDDLE_TOE = Høyre tredje tå
+body_part-RIGHT_RING_TOE = Høyre fjerde tå
+body_part-RIGHT_LITTLE_TOE = Høyre lilletå
 
 ## Proportions
-
 skeleton_bone-NONE = Ingen
 skeleton_bone-NECK = Halslengde
+skeleton_bone-NECK-desc = Dette er avstanden fra midten av hodet til bunnen av nakken.
+    For å justere den, beveg hodet opp og ned som om du nikker, eller vipp hodet
+    til venstre og høyre, og juster verdien til bevegelsen i andre sporere er minimal.
+skeleton_bone-torso_group = Overkroppslengde
+skeleton_bone-torso_group-desc = Dette er avstanden fra bunnen av nakken til hoftene.
+    For å justere den, stå rett opp og ned og endre verdien til de virtuelle hoftene
+    stemmer overens med dine virkelige hofter.
+skeleton_bone-UPPER_CHEST = Øvre brystlengde
+skeleton_bone-UPPER_CHEST-desc = Dette er avstanden fra bunnen av nakken til midten av brystet.
+    For å justere den, må du først stille inn "{ skeleton_bone-torso_group }" riktig, og deretter endre verdien i ulike stillinger
+    (sittende, fremoverbøyd, liggende osv.) til den virtuelle ryggraden din samsvarer med din virkelige.
+skeleton_bone-LOWER_CHEST = Nedre brystlengde
+skeleton_bone-LOWER_CHEST-desc = Dette er avstanden fra midten av brystet til midten av ryggraden.
+    For å justere den, må du først stille inn "{ skeleton_bone-torso_group }" riktig, og deretter endre verdien i ulike stillinger
+    (sittende, fremoverbøyd, liggende osv.) til den virtuelle ryggraden din samsvarer med din virkelige.
+skeleton_bone-UPPER_WAIST = Øvre midjelengde
+skeleton_bone-UPPER_WAIST-desc = Dette er avstanden fra midten av ryggraden til litt over navlen.
+    For å justere den, må du først stille inn "{ skeleton_bone-torso_group }" riktig, og deretter endre verdien i ulike stillinger
+    (sittende, fremoverbøyd, liggende osv.) til den virtuelle ryggraden din samsvarer med din virkelige.
+skeleton_bone-LOWER_WAIST = Nedre midjelengde
+skeleton_bone-LOWER_WAIST-desc = Dette er avstanden fra litt over navlen til litt under den.
+    For å justere den, må du først stille inn "{ skeleton_bone-torso_group }" riktig, og deretter endre verdien i ulike stillinger
+    (sittende, fremoverbøyd, liggende osv.) til den virtuelle ryggraden din samsvarer med din virkelige.
 skeleton_bone-HIP = Hofte-lengde
+skeleton_bone-HIP-desc = Dette er avstanden fra litt under navlen til hoftene.
+    For å justere den, må du først stille inn "{ skeleton_bone-torso_group }" riktig, og deretter endre verdien i ulike stillinger
+    (sittende, fremoverbøyd, liggende osv.) til den virtuelle ryggraden din samsvarer med din virkelige.
 skeleton_bone-HIPS_WIDTH = Hofte-bredde
+skeleton_bone-HIPS_WIDTH-desc = Dette er avstanden mellom der beina begynner.
+    For å justere den, utfør en full tilbakestilling med rette bein og endre verdien til
+    de virtuelle beina dine stemmer overens med dine virkelige horisontalt.
+skeleton_bone-leg_group = Beinlengde
+skeleton_bone-leg_group-desc = Dette er avstanden fra hoftene til føttene.
+    For å justere den, må du først stille inn "{ skeleton_bone-torso_group }" riktig, og deretter endre verdien
+    til de virtuelle føttene dine er på samme nivå som dine virkelige.
 skeleton_bone-UPPER_LEG = Lår-lengde
+skeleton_bone-UPPER_LEG-desc = Dette er avstanden fra hoftene til knærne.
+    For å justere den, må du først stille inn "{ skeleton_bone-leg_group }" riktig, og deretter endre verdien
+    til de virtuelle knærne dine er på samme nivå som dine virkelige.
 skeleton_bone-LOWER_LEG = Leg-lengde
+skeleton_bone-LOWER_LEG-desc = Dette er avstanden fra knærne til anklene.
+    For å justere den, må du først stille inn "{ skeleton_bone-leg_group }" riktig, og deretter endre verdien
+    til de virtuelle knærne dine er på samme nivå som dine virkelige.
 skeleton_bone-FOOT_LENGTH = Fot-lengde
+skeleton_bone-FOOT_LENGTH-desc = Dette er avstanden fra anklene til tærne.
+    For å justere den, stå på tå og endre verdien til de virtuelle føttene dine holder seg på plass.
 skeleton_bone-FOOT_SHIFT = Fot-bytte
+skeleton_bone-FOOT_SHIFT-desc = Denne verdien er den horisontale avstanden fra kneet til ankelen.
+    Den flytter ankerpunktet for føttene for å ta hensyn til ulike skjeletter.
+    For å justere den, vipp en fot nedover etter kalibrering i spillet. Hvis beinet går nedover når du gjør det,
+    øk verdien; hvis beinet går oppover, reduser den. Husk å kalibrere på nytt etter at du har endret den.
 skeleton_bone-SHOULDERS_DISTANCE = Skulder-distanse
+skeleton_bone-SHOULDERS_DISTANCE-desc = Dette er den vertikale avstanden fra bunnen av nakken til skuldrene.
+    For å justere den, sett "{ skeleton_bone-UPPER_ARM }" til 0 og endre verdien til de virtuelle albuesporerne
+    stemmer overens vertikalt med dine virkelige skuldre.
 skeleton_bone-SHOULDERS_WIDTH = Skulder-bredde
+skeleton_bone-SHOULDERS_WIDTH-desc = Dette er den horisontale avstanden mellom skuldrene.
+    For å justere den, sett "{ skeleton_bone-UPPER_ARM }" til 0 og endre verdien til de virtuelle albuesporerne
+    stemmer overens horisontalt med dine virkelige skuldre.
+skeleton_bone-arm_group = Armlengde
+skeleton_bone-arm_group-desc = Dette er avstanden fra skuldrene til håndleddene.
+    For å justere den, må du først stille inn "{ skeleton_bone-SHOULDERS_DISTANCE }" riktig, sette "{ skeleton_bone-HAND }"
+    til 0 og deretter endre verdien til håndsporerne dine stemmer overens med håndleddene.
 skeleton_bone-UPPER_ARM = Overarms-lengde
+skeleton_bone-UPPER_ARM-desc = Dette er avstanden fra skuldrene til albuene.
+    For å justere den, må du først stille inn "{ skeleton_bone-arm_group }" riktig, og deretter endre verdien
+    til albuesporerne dine stemmer overens med dine virkelige albuer.
 skeleton_bone-LOWER_ARM = Nedre arm-lengde
+skeleton_bone-LOWER_ARM-desc = Dette er avstanden fra albuene til håndleddene.
+    For å justere den, må du først stille inn "{ skeleton_bone-arm_group }" riktig, og deretter endre verdien
+    til albuesporerne dine stemmer overens med dine virkelige albuer.
+skeleton_bone-HAND = Håndlengde
+skeleton_bone-HAND-desc = Dette er avstanden fra håndleddene til knokene.
+    For å justere den, må du først stille inn "{ skeleton_bone-arm_group }" riktig, og deretter endre verdien
+    til håndsporerne dine stemmer overens vertikalt med knokene.
 
 ## Tracker reset buttons
-
 reset-reset_all = Nullstill alle proporsjoner
+reset-reset_all_warning-reset = Tilbakestill proporsjoner
 reset-reset_all_warning-cancel = Avbryt
 reset-full = Nullstill
 reset-mounting = Nullstill montering
+reset-mounting-feet = Fotkalibrering
+reset-mounting-toes = Tåkalibrering
+reset-mounting-fingers = Fingerkalibrering
+reset-yaw = Yaw-tilbakestilling
+reset-error-mounting-need_full_reset = Full tilbakestilling kreves før monteringskalibrering
+reset-error-yaw-need_full_reset = Full tilbakestilling kreves før yaw-tilbakestilling
+reset-error-need_positional_head = Stegmontering krever et VR-headsett eller en posisjonssporer
+reset-error-no_trackers = Ingen sporer tilgjengelig
+reset-error-no_feet_tracker = Ingen fotsporer tildelt / tilgjengelig
 
 ## Navigation bar
-
 navbar-home = Hjem
 navbar-body_proportions = Kropps proporsjoner
 navbar-trackers_assign = Tracker tildeling
 navbar-mounting = Monterings kalibrering
 navbar-onboarding = Oppsetts veiviser
 navbar-settings = Innstillinger
+navbar-connect_trackers = Koble til sporere
 
 ## Biovision hierarchy recording
-
 bvh-start_recording = BVH-innspilling
+bvh-stop_recording = Lagre BVH-opptak
 bvh-recording = Spiller inn...
+bvh-save_title = Lagre BVH-opptak
 
 ## Tracking pause
-
+tracking-unpaused = Sett sporing på pause
+tracking-paused = Gjenoppta sporing
 
 ## Widget: Developer settings
-
 widget-developer_mode = Utvikler modus
 widget-developer_mode-high_contrast = Høy kontrast
 widget-developer_mode-precise_rotation = Nøyaktig rotering
@@ -124,42 +250,72 @@ widget-developer_mode-fast_data_feed = Rask data-feed
 widget-developer_mode-raw_slime_rotation = Rå rotering
 
 ## Widget: IMU Visualizer
-
 widget-imu_visualizer = Rotasjon
+widget-imu_visualizer-preview = Forhåndsvis
+widget-imu_visualizer-hide = Skjul
 widget-imu_visualizer-rotation_raw = Rå
 widget-imu_visualizer-rotation_preview = Forhåndsvisning
+widget-imu_visualizer-acceleration = Akselerasjon
+widget-imu_visualizer-position = Posisjon
+widget-imu_visualizer-stay_aligned = Hold justert
 
 ## Tracker status
-
 tracker-status-none = Ingen status
 tracker-status-busy = Opptatt
 tracker-status-error = Feilmelding
 tracker-status-disconnected = Frakoblet
 tracker-status-occluded = Okkludert
+tracker-status-ok = OK
+tracker-status-timed_out = Tidsavbrudd
+tracker-status-sleeping = Hviler
 
 ## Tracker status columns
-
 tracker-table-column-name = Navn
+tracker-table-column-type = Type
 tracker-table-column-battery = Batteri
+tracker-table-column-ping = Ping
+tracker-table-column-tps = TPS
+tracker-table-column-temperature = Temp. °C
 tracker-table-column-linear-acceleration = Aksel. X/Y/Z
 tracker-table-column-rotation = Rotasjon X/Y/Z
 tracker-table-column-position = Posisjon X/Y/Z
+tracker-table-column-stay_aligned = Hold justert
+tracker-table-column-url = URL
 
 ## Tracker rotation
-
+tracker-rotation-front = Foran
+tracker-rotation-front_left = Foran venstre
+tracker-rotation-front_right = Foran høyre
 tracker-rotation-left = Venstre
 tracker-rotation-right = Høyre
 tracker-rotation-back = Bak
+tracker-rotation-back_left = Bak venstre
+tracker-rotation-back_right = Bak høyre
 tracker-rotation-custom = Egendefinert
+tracker-rotation-mounting_reset = (bruker retning fra monteringskalibrering)
 
 ## Tracker information
-
 tracker-infos-manufacturer = Produsent
 tracker-infos-display_name = Vis navn
 tracker-infos-custom_name = Tilpasset navn
+tracker-infos-url = Sporer-URL
+tracker-infos-hardware_identifier = Maskinvare-ID
+tracker-infos-mac_address = MAC-adresse
+tracker-infos-imu = IMU-sensor
+tracker-infos-board_type = Hovedkort
+tracker-infos-network_version = Protokollversjon
+tracker-infos-magnetometer = Magnetometer
+tracker-infos-magnetometer-status-v1 =
+    { $status ->
+    *[NOT_SUPPORTED] Ikke støttet
+    [DISABLED] Deaktivert
+    [ENABLED] Aktivert
+    }
+tracker-infos-packet_loss = Pakketap
+tracker-infos-packets_lost = Tapte pakker
+tracker-infos-packets_received = Mottatte pakker
 
 ## Tracker settings
-
 tracker-settings-back = Gå tilbake til tracker-liste
 tracker-settings-title = Tracker innstillinger
 tracker-settings-assignment_section = Tildeling
@@ -168,29 +324,90 @@ tracker-settings-assignment_section-edit = Endre tildeling
 tracker-settings-mounting_section = Monterings posisjon
 tracker-settings-mounting_section-description = Hvor er trackeren montert?
 tracker-settings-mounting_section-edit = Endre montering
+tracker-settings-use_mag = Tillat magnetometer på denne sporeren
+
+# Multiline!
+tracker-settings-use_mag-description = Skal denne sporeren bruke magnetometeret sitt for å redusere drift når bruk av magnetometer er tillatt? <b>Ikke slå av sporeren mens du endrer dette!</b>
+
+    Du må tillate bruk av magnetometer først, <magSetting>klikk her for å gå til innstillingen</magSetting>.
+tracker-settings-use_mag-label = Tillat magnetometer
+
+# The .<name> means it's an attribute and it's related to the top key.
+# In this case that is the settings for the assignment section.
+tracker-settings-bone_offset_section = Knokkelforskyvning
+tracker-settings-bone_offset_section-description = Forskyvningen til knokkelen fra denne sporeren, i meter.
+tracker-settings-bone_offset_section-x = X
+tracker-settings-bone_offset_section-y = Y
+tracker-settings-bone_offset_section-z = Z
 tracker-settings-name_section = Tracker navn
 tracker-settings-name_section-description = Gi den et søtt kallenavn :)
 tracker-settings-name_section-placeholder = ~Thͭiͪaͥsͣˢ~ venstre ben
 tracker-settings-name_section-label = Tracker navn
+tracker-settings-name_section-save_error = Kunne ikke lagre sporernavnet.
+tracker-settings-forget = Glem sporer
+tracker-settings-forget-description = Kobler fra sporeren og fjerner den fra { -app-name }, sammen med de lagrede innstillingene (kroppsdel, montering, navn). Hvis den fortsatt er på, dukker den opp under nye sporere på startsiden slik at du kan legge den til igjen.
+tracker-settings-forget-label = Glem sporer
+tracker-settings-forget-modal-title = Glemme denne sporeren?
+tracker-settings-forget-modal-cancel = Avbryt
+tracker-settings-forget-modal-confirm = Glem sporer
+tracker-settings-imu_graphs-title = Sanntidsdata for sporer
+tracker-settings-imu_graphs-raw_accel = Rå akselerasjon
+tracker-settings-imu_graphs-linear_accel = Lineær akselerasjon
+tracker-settings-imu_graphs-raw_rotation = Rå rotasjon
+tracker-settings-imu_graphs-rotation = Rotasjon
+tracker-settings-imu_graphs-live-pause = Sett sanntidsstrøm på pause
+tracker-settings-imu_graphs-live-resume = Gjenoppta sanntidsstrøm
+tracker-settings-update-unavailable-v2 = Ingen utgivelser funnet
+tracker-settings-update-incompatible = Kan ikke oppdatere. Inkompatibelt kort eller fastvareversjon
+tracker-settings-update-low-battery = Kan ikke oppdatere. Batterinivået er under 50 %
+tracker-settings-update-up_to_date = Oppdatert
+tracker-settings-update-blocked = Oppdatering ikke tilgjengelig; ingen annen utgivelse tilgjengelig.
+tracker-settings-update = Oppdater nå
+tracker-settings-update-title = Fastvareversjon
+tracker-settings-current-version = Nåværende
+tracker-settings-latest-version = Nyeste
+tracker-settings-build-date = Byggedato
 
 ## Dongle settings
-
+dongle-infos-model = Modell
+dongle-infos-hardware_revision = Maskinvarerevisjon
+dongle-status-connected = Tilkoblet
 dongle-status-disconnected = Frakoblet
 dongle-settings-back = Gå tilbake til tracker-liste
+dongle-settings-title = Dongleinnstillinger
+dongle-settings-name_section = Donglenavn
+dongle-settings-name_section-description = Gi den et søtt kallenavn :3
+dongle-settings-name_section-placeholder = Futuras USB-dings
+dongle-settings-update = Oppdater nå
+dongle-settings-update-title = Fastvareversjon
+dongle-settings-paired_trackers = Parede sporere
+dongle-settings-paired_trackers-empty = Ingen sporere er paret med denne donglen ennå.
+dongle-settings-pair = Par sporer
+dongle-settings-forget_tracker = Glem
+dongle-settings-forget_tracker_aria = Glem { $name }
+dongle-settings-telemetry-title = Sanntidstelemetri
+dongle-settings-telemetry-select_trackers = Velg sporere
+dongle-settings-telemetry-select_trackers-summary = { $count } av { $total } trackere
+dongle-settings-telemetry-show_min_max = Min/Maks
+dongle-settings-telemetry-chart_rssi = Signalstyrke (RSSI) · dBm
+dongle-settings-telemetry-chart_loss = Pakketap · %
+dongle-settings-telemetry-chart_gaps = Tapshullhendelser · TPS-relative pakkeopphold
+dongle-settings-telemetry-footnote = Tapshullhendelser markerer områder der pakkeoppdateringer ble forsinket i forhold til trackerens TPS-rate. Mørkere og bredere markeringer indikerer lengre varighet på utfallet.
+
+# Accessible name and tooltip for the icon-only button that pauses/resumes the live telemetry feed
+dongle-settings-telemetry-live-pause = Pause sanntidsstrøm
+dongle-settings-telemetry-live-resume = Gjenoppta sanntidsstrøm
 
 ## Tracker part card info
-
 tracker-part_card-unassigned = Utilordnet
 
 ## Body assignment menu
-
 body_assignment_menu = Hvor vil du plassere denne trackeren?
 body_assignment_menu-description = Velg den plasseringen du vil tildele denne trackeren. Alternativt kan du velge å ordne alle trackere samtidig istedenfor å ordne dem én etter én.
 body_assignment_menu-manage_trackers = Ordne alle trackere
 body_assignment_menu-unassign_tracker = Fjern tracker-tildeling
 
 ## Tracker assignment menu
-
 # A -translation_key (with a dash in the front) means that it's a label.
 # It can only be used in the translation file, it's nice for reusing names and that kind of stuff.
 #
@@ -198,50 +415,288 @@ body_assignment_menu-unassign_tracker = Fjern tracker-tildeling
 # maybe your language does.
 # This line cares about multilines.
 # <b>text</b> means that the text should be bold.
-tracker_selection_menu-neck_warning =
-    <b>NB:</b> Hals-trackeren kan være helseskadelig dersom den sitter for stramt,
+tracker_selection_menu-neck_warning = <b>NB:</b> Hals-trackeren kan være helseskadelig dersom den sitter for stramt,
     festet kan blokkere blodtilførselen til hodet ditt!
 tracker_selection_menu-neck_warning-done = Jeg forstår risikoene
 tracker_selection_menu-neck_warning-cancel = Avbryt
 
 ## Mounting menu
-
 mounting_selection_menu = Hvor vil du at denne trackeren skal være?
 mounting_selection_menu-close = Lukk
 
 ## Sidebar settings
-
+settings-advanced_section = Avanserte innstillinger
+settings-sidebar-profiles = Profiler
+settings-profiles-settings = Innstillingsprofiler
+settings-profiles-settings-description = Oppsettet ditt: trackere, utganger, nullstillinger, hurtigtaster og alle andre innstillinger. Bytting trer i kraft umiddelbart.
+settings-profiles-user = Brukerprofiler
+settings-profiles-user-description = Personen som har på seg trackerne: høyde og kroppsproporsjoner.
+settings-profiles-new_settings = Ny profil
+settings-profiles-new_user = Ny profil
+settings-profiles-default_name = Profil { $n }
+settings-profiles-start_from = Start fra
+settings-profiles-start_from-defaults = Standardinnstillinger
+settings-profiles-start_from-copy = Kopi av { $name }
+settings-profiles-name = Profilnavn
+settings-profiles-create = Opprett
+settings-profiles-save = Lagre
+settings-profiles-cancel = Avbryt
+settings-profiles-rename = Gi nytt navn
+settings-profiles-duplicate = Dupliser
+settings-profiles-delete = Slett
+settings-profiles-delete-active = Velg en annen profil for å slette denne
+settings-profiles-delete_action = Slett
+settings-profiles-delete_confirm = Slette "{ $name }"? Dette kan ikke angres.
+settings-profiles-copy_name = { $name } kopi
+settings-profiles-error-invalid_kind = Profiltypen mangler.
+settings-profiles-error-invalid_name = Navn kan kun inneholde bokstaver, tall, mellomrom, - og _, opptil 64 tegn.
+settings-profiles-error-already_exists = Det finnes allerede en profil med dette navnet.
+settings-profiles-error-not_found = Denne profilen finnes ikke lenger.
+settings-profiles-error-is_active = Den valgte profilen kan ikke slettes. Velg en annen først.
+settings-profiles-error-failed = Serveren kunne ikke lagre profilfilene.
+settings-sidebar-search = Søk i innstillinger og sider
+settings-sidebar-search-empty = Ingen treff for søket ditt
+settings-sidebar-search-hint = Skriv for å søke gjennom alle innstillinger og sider
+settings-sidebar-search-navigate = Naviger
+settings-sidebar-search-open = Åpne
+settings-sidebar-search-close = Lukk
+settings-search-section-page = Side
+settings-search-manual_proportions = Manuelle proporsjoner
 settings-sidebar-general = Generelle
+settings-sidebar-outputs = Utganger
+settings-sidebar-routing = Knokkelruting
+settings-sidebar-driver = SteamVR- / Monado-driver
+settings-sidebar-resets = Nullstillinger
+settings-sidebar-stay_aligned = Kontinuerlig justering
+settings-sidebar-tracking = Sporing
 settings-sidebar-trackers = Trackere
 settings-sidebar-interface = Grensesnitt
+settings-sidebar-vrchat_osc = VRChat OSC
+settings-sidebar-osc_vmc = VMC
 settings-sidebar-utils = Verktøy
 settings-sidebar-serial = Seriell konsoll
+settings-sidebar-logs = Logger
+settings-sidebar-appearance = Utseende
+settings-sidebar-home = Hjemskjerm
+settings-sidebar-checklist = Sjekkliste for sporing
+settings-sidebar-behavior = Oppførsel
+settings-sidebar-firmware-tool = DIY-fastvareverktøy
+settings-sidebar-vrc_warnings = VRChat-konfigurasjonsadvarsler
+settings-sidebar-advanced = Avansert
 
 ## Bone routing settings
+settings-routing = Knokkelruting
+settings-routing-description = Velg hva hver utgang sender.
+    SteamVR/Monado, VRChat OSC og VMC kan hver få et forskjellig sett med kroppsdeler.
+settings-routing-mode = Rutingsmodus
+settings-routing-automatic-label = Automatisk ruting
+settings-routing-automatic-description = Sender hver knokkel til den beste utgangen slik at ingenting sendes to ganger. Slå av for å velge utganger for hver knokkel selv.
+settings-routing-bone = Knokkel
+settings-routing-cell-required = Påkrevd for denne utgangen
+settings-routing-cell-unavailable = Utgangen er ikke tilgjengelig på denne plattformen
+settings-routing-cell-duplicate = Knokkelen er rutet til flere utganger, noe som kan vise dupliserte trackere i programmer
+settings-routing-duplicate-warning =
+    { $bones } { $boneCount ->
+    [one] er
+    *[other] er
+    } rutet til flere utganger ({ $outputs }), noe som kan vise dupliserte trackere i programmer.
+settings-routing-outputs = Utganger
+settings-routing-bones = Knokler
+settings-routing-bones-description = Slå av Automatisk for å velge knoklene for hver utgang selv.
+settings-routing-legend-sent = Sendt
+settings-routing-legend-not_sent = Støttet, ikke sendt
+settings-routing-legend-unsupported = Ikke støttet
+settings-routing-legend-editable = Kan slås av/på
+settings-routing-output-driver = SteamVR- / Monado-driver
+settings-routing-output-vrc_osc = VRChat OSC
+settings-routing-output-vmc = VMC
+settings-routing-output-bone-count = { $routed } av { $accepts } knokler rutet
+settings-routing-output-badge-sending = Sender
+settings-routing-output-sending-description = Tilkoblet og mottar knokler.
+settings-routing-output-badge-stopped = Kjører ikke
+settings-routing-output-stopped-description = SteamVR- eller Monado-driver er ikke tilkoblet.
+settings-routing-output-badge-idle = Inaktiv
+settings-routing-output-idle-description = Aktivert, men et eksternt endepunkt er ikke funnet.
+settings-routing-output-badge-off = Av
+settings-routing-output-off-description = Deaktivert i innstillingene.
+settings-routing-output-badge-empty = Ingenting rutet
+settings-routing-output-empty-description = Aktivert, men ingen knokler er rutet til den.
+settings-routing-output-badge-unavailable = Utilgjengelig
+settings-routing-output-unavailable-description = Utgangen er ikke tilgjengelig på denne plattformen.
+settings-routing-group-spine = Ryggrad og overkropp
+settings-routing-group-legs = Ben
+settings-routing-group-arms = Armer
+settings-routing-group-fingers = Fingre
+settings-routing-row-left_fingers = Venstre fingre
+settings-routing-row-right_fingers = Høyre fingre
+settings-routing-group-toes = Tær
+settings-routing-row-left_toes = Venstre tær
+settings-routing-row-right_toes = Høyre tær
+settings-routing-hands-warning = <b>Advarsel:</b> Å rute hendene dine til SteamVR/Monado erstatter inndataene fra de ekte kontrollerne dine.
+    Gjør dette bare hvis du vil at { -app-name }-trackere skal spore hendene dine.
 
+    Rute hender dit likevel?
 settings-routing-hands-warning-cancel = Avslutt
+settings-routing-hands-warning-done = Rute hender
 
 ## SteamVR / Monado output settings
 
+settings-driver = SteamVR- / Monado-driver
+settings-driver-description = Innstillinger for SlimeVR-driveren, som brukes av både SteamVR og Monado.
+settings-driver-output_group = Utgang
+settings-driver-data_group = Sendte data
 settings-driver-enable = Aktiver
+settings-driver-enable-description = Send trackerne dine til og motta trackere fra SteamVR eller Monado gjennom SlimeVR-driveren. Hvis dette er av, vil de ikke kunne koble til { -app-name } i det hele tatt.
+settings-driver-status-title = Status
+settings-driver-status-connection = Drivertilkobling
+settings-driver-status-badge-connected = Tilkoblet
+settings-driver-status-badge-waiting = Venter
+settings-driver-status-badge-disabled = Av
+settings-driver-status-badge-unavailable = Utilgjengelig
+settings-driver-status-connection-connected = En driver er tilkoblet og mottar trackerne dine.
+settings-driver-status-connection-waiting = Venter på at SteamVR eller Monado skal koble til gjennom SlimeVR-driveren.
+settings-driver-status-connection-disabled = Slått av, så ingenting kan koble til.
+settings-driver-status-connection-unavailable = Denne utgangen finnes ikke på denne plattformen.
+settings-driver-bones = Sendte knokler
+settings-driver-bones-description = Hvilke knokler denne utgangen sender konfigureres i Knokkelruting.
+settings-driver-bones-link = Åpne Knokkelruting
+settings-driver-velocity = Send hastighet
+settings-driver-velocity-description = Send data for lineær hastighet og vinkelhastighet til driveren. Muliggjør posisjonsforutsigelse for SteamVR/Monado-trackere og kompatibilitet med programmer som forventer slike data.
 
 ## Tracker mechanics
-
+settings-general-mounting_method = Metode for monteringskalibrering
+settings-general-mounting_method-pose_only = Brukes kun ved positurbasert monteringskalibrering.
+settings-general-mounting_method-description = Hvilken metode for monteringskalibrering som skal brukes til å kalibrere trackernes monteringsretning.
 settings-general-tracker_mechanics-filtering = Filtrering
-settings-general-tracker_mechanics-filtering-type-none = Ingen filtrering
-settings-general-tracker_mechanics-filtering-type-none-description = Bruk rotasjoner som før. Altså ingen filtrering.
-settings-general-tracker_mechanics-filtering-type-smoothing = Utjevning
-settings-general-tracker_mechanics-filtering-type-smoothing-description = Jevner ut bevegelser men øker forsinkelsen litt.
-settings-general-tracker_mechanics-filtering-type-prediction = Forutsigelse
-settings-general-tracker_mechanics-filtering-amount = Mengde
+settings-general-tracker_mechanics-filtering-smoothing-strength = Utjevningsstyrke
+settings-general-tracker_mechanics-filtering-smoothing-strength-description = Jevner ut bevegelser. Sett til 0 for å deaktivere.
+settings-general-tracker_mechanics-filtering-prediction-strength = Forutsigelsesstyrke
+settings-general-tracker_mechanics-filtering-prediction-strength-description = Kompenserer for forsinkelse. Sett til 0 for å deaktivere.
+settings-general-fk_settings-reset_behaviour_group = Nullstillingsoppførsel
+settings-general-tracker_mechanics-yaw-reset-smooth-time = Utjevningstid ved yaw-nullstilling
+settings-general-tracker_mechanics-yaw-reset-smooth-time-description = Jevner ut trackernes rotasjon når du utfører en yaw-nullstilling. 0s deaktiverer utjevning.
+settings-general-tracker_mechanics-save_mounting_reset = Lagre automatisk monteringskalibrering
+settings-general-tracker_mechanics-save_mounting_reset-description = Lagrer den automatiske monteringskalibreringen for trackerne mellom omstarter. Nyttig
+    når du bruker en drakt der trackerne ikke flytter seg mellom økter. <b>Ikke anbefalt for vanlige brukere!</b>
+settings-general-tracker_mechanics-magnetometer_group = Magnetometer
+settings-general-tracker_mechanics-connection_group = Tilkobling
 settings-general-tracker_mechanics-use_mag_on_all_trackers = Bruk magnetometer på alle IMU-trackere som støtter det
+settings-general-tracker_mechanics-use_mag_on_all_trackers-description = Bruker magnetometeret på alle trackere som har kompatibel fastvare for det, noe som reduserer drift i stabile magnetiske miljøer.
+    Kan deaktiveres per tracker i trackerens innstillinger. <b>Vennligst ikke slå av noen av trackerne mens du endrer dette!</b>
+settings-general-tracker_mechanics-trackers_over_usb = Trackere over USB
+settings-general-tracker_mechanics-trackers_over_usb-description = Aktiverer mottak av HID-trackerdata over USB. Sørg for at tilkoblede trackere har <b>tilkobling over HID</b> aktivert!
+settings-general-tracker_mechanics-timeout_delay = Tidsavbrudd
+settings-general-tracker_mechanics-timeout_delay-description = Hvor lenge det tar før en tracker merkes som "{ tracker-status-disconnected }" når tilkoblingen mistes.
+settings-stay_aligned-description = Kontinuerlig justering reduserer IMU-drift på trackerne. Trackere som holdes i ro låses på plass uten noe oppsett. For å også korrigere trackere mens du beveger deg, må du ta opp positurene du bruker med dem.
+settings-stay_aligned-enabled-label = Aktiver kontinuerlig justering
+settings-stay_aligned-enabled-label-description = Slå kontinuerlig justering av eller på for alle trackerne dine.
+settings-stay_aligned-status_group = Status
+settings-stay_aligned-status-correction = Korrigering
+settings-stay_aligned-status-position = Nåværende oppdaget stilling
+settings-stay_aligned-position-unknown = Ikke gjenkjent
+settings-stay_aligned-position-standing = Stående
+settings-stay_aligned-position-sitting = Sittende
+settings-stay_aligned-position-flat = På gulvet
+settings-stay_aligned-position-kneeling = Knelende
+settings-stay_aligned-trackers-missing = Ingen tracker for: { $parts }.
+settings-stay_aligned-status-badge-disabled = Av
+settings-stay_aligned-status-badge-correcting = Korrigerer
+settings-stay_aligned-status-badge-not_correcting = Korrigerer ikke
+settings-stay_aligned-status-text-disabled = Aktiver kontinuerlig justering for å korrigere trackerne dine.
+settings-stay_aligned-status-text-correcting = Trackere i bevegelse korrigeres ved hjelp av posituren du er i.
+settings-stay_aligned-status-text-pose_unusable = Trackere i bevegelse korrigeres ikke i denne posituren.
+settings-stay_aligned-status-pose-name = { $pose }.
+settings-stay_aligned-status-badge-pose-ready = Klar
+settings-stay_aligned-status-badge-pose-not_recorded = Ikke tatt opp
+settings-stay_aligned-status-badge-pose-disabled = Slått av
+settings-stay_aligned-status-badge-pose-unknown = Ikke gjenkjent
+settings-stay_aligned-status-pose-ready = Trackere i bevegelse kan korrigeres med denne posituren.
+settings-stay_aligned-status-pose-not_recorded = Ta opp denne posituren slik at trackere i bevegelse kan korrigeres i den.
+settings-stay_aligned-status-pose-disabled = Denne posituren er slått av, så trackere i bevegelse korrigeres ikke i den.
+settings-stay_aligned-status-pose-unknown = Stillingen din samsvarer ikke med noen positur, så trackere i bevegelse korrigeres ikke.
+settings-stay_aligned-status-largest_correction = Største korrigering
+settings-stay_aligned-status-largest_correction-part = { $part }, siden din siste nullstilling.
+settings-stay_aligned-status-largest_correction-none = Ingen tracker ble korrigert siden din siste nullstilling.
+settings-stay_aligned-status-largest_correction-off = Ingenting korrigeres mens kontinuerlig justering er av.
+settings-stay_aligned-poses_group = Avslappede positurer
+settings-stay_aligned-poses_group-description = Kontinuerlig justering må vite hvordan bena dine hviler i hver positur du spiller i. Ta opp de du bruker. Bare bena og overkroppen brukes; armer og hender kan være hvor som helst.
+settings-stay_aligned-pose-standing = Stående
+settings-stay_aligned-pose-standing-description = Stå avslappet med bena i sin naturlige stilling.
+settings-stay_aligned-pose-sitting = Sittende i en stol
+settings-stay_aligned-pose-sitting-description = Sitt avslappet i en stol med føttene i gulvet.
+settings-stay_aligned-pose-flat = Sittende på gulvet eller liggende på ryggen
+settings-stay_aligned-pose-flat-description = Sitt avslappet på gulvet med bena foran deg.
+settings-stay_aligned-badge-recorded = Registrert
+settings-stay_aligned-badge-not_recorded = Ikke registrert
+settings-stay_aligned-badge-default = Standard
+settings-stay_aligned-record = Registrer
+settings-stay_aligned-record_again = Registrer på nytt
+settings-stay_aligned-toggle-record_first = Registrer denne posituren først
+settings-stay_aligned-debug-label = Feilsøking
+settings-stay_aligned-debug-description = Vennligst legg ved innstillingene dine når du rapporterer problemer med Stay Aligned.
+settings-stay_aligned-debug-copy-label = Kopier innstillinger til utklippstavlen
+settings-stay_aligned-debug-copy-short = Kopier
 
 ## Stay Aligned pose recorder
-
+settings-stay_aligned-recorder-close = Avbryt
+settings-stay_aligned-recorder-step-trackers = Sporere
+settings-stay_aligned-recorder-step-full_reset = Full tilbakestilling
+settings-stay_aligned-recorder-step-mounting = Monteringskalibrering
+settings-stay_aligned-recorder-step-feet_mounting = Fotkalibrering
+settings-stay_aligned-recorder-step-record = Registrer positur
+settings-stay_aligned-recorder-trackers-intro = Stay Aligned trenger en bryst-, midje- eller hoftesporer i tillegg til sporer på begge lår og begge ankler.
+settings-stay_aligned-recorder-trackers-assign = Tilordne sporere
+settings-stay_aligned-recorder-full_reset-intro = Positurer måles fra kalibrerte sporere, så sporerne dine må gjennom en full tilbakestilling først.
+settings-stay_aligned-recorder-mounting-intro = Retningen på bena måles ut fra hvordan sporerne er montert, så de må kalibreres først.
+settings-stay_aligned-recorder-feet_mounting-intro = Fotvinklene måles ut fra hvordan fotsporerne er montert, og føttene har sin egen kalibrering.
+settings-stay_aligned-recorder-arms = Armer og hender kan være hvor som helst.
+settings-stay_aligned-recorder-record-step-0 = 1. Trykk på «Start», og innta deretter posituren.
+settings-stay_aligned-recorder-record-step-1 = 2. Hold deg i ro. Posituren lagres så snart alle sporerne dine er i ro.
+settings-stay_aligned-recorder-start = Start
+settings-stay_aligned-recorder-start_over = Start på nytt
+settings-stay_aligned-recorder-try_again = Prøv igjen
+settings-stay_aligned-recorder-redo_preparation = Gjør forberedelsene på nytt
+settings-stay_aligned-recorder-live-hold = Hold posituren og hold sporerne i ro.
+settings-stay_aligned-recorder-live-wrong_pose = Feil positur.
+settings-stay_aligned-recorder-live-detected = Oppdaget: { $position }.
+settings-stay_aligned-recorder-live-not_still = Noen sporere holdt seg ikke i ro.
+settings-stay_aligned-recorder-live-missing = Noen sporere mangler.
+settings-stay_aligned-recorder-live-not_calibrated = Sporerne dine må tilbakestilles først.
+settings-stay_aligned-recorder-part-upper_body = Overkropp
+settings-stay_aligned-recorder-state-still = I ro
+settings-stay_aligned-recorder-state-moving = I bevegelse
 
 ## Keybinds Page
-
+settings-keybinds-description = Endre hurtigtaster for ulike snarveier
+keybind_config-keybind_name = Hurtigtast
+keybind_config-keybind_value = Kombinasjon
+keybind_config-keybind_delay = Forsinkelse (sekunder)
+settings-keybinds_full-reset = Full tilbakestilling
+settings-keybinds_yaw-reset = Yaw-tilbakestilling
+settings-keybinds_mounting-reset = Tilbakestilling av montering
+settings-keybinds_feet-mounting-reset = Tilbakestilling av fotmontering
+settings-keybinds_pause-tracking = Sett sporing på pause
+settings-keybinds_reset-all-button = Tilbakestill alle
+settings-keybinds-system-managed-description = Skrivebordsmiljøet ditt håndterer globale hurtigtaster selv, så de må endres i systeminnstillingene.
+settings-keybinds-open-system-settings-button = Åpne systeminnstillinger
+settings-keybinds-system-managed-hint = Angis i systeminnstillingene
+settings-keybinds-unsupported-description = Globale hurtigtaster støttes ikke på denne plattformen.
+settings-sidebar-keybinds = Hurtigtaster
+settings-keybinds-recorder-modal-title = Tilordne hurtigtast for
+settings-keybinds-recorder-modal-unbind-button = Fjern binding
+settings-keybinds-recorder-modal-done-button = Ferdig
 settings-keybinds-recorder-modal-cancel-button = Avslutt
+settings-keybinds-recorder-modal-key-enter = Enter
+settings-keybinds-recorder-modal-key-backspace = Backspace
+settings-keybinds-recorder-modal-key-escape = Esc
+settings-keybinds-already-assigned = Allerede i bruk av { $name }
+settings-keybinds-click-to-record = Klikk for å registrere hurtigtast
+settings-keybinds-change-shortcut = Klikk for å endre hurtigtast
+settings-keybinds-reset-single = Tilbakestill hurtigtast til standard
+settings-reset-single = Tilbakestill denne innstillingen til standard
+settings-keybinds-recorder-hint-recording = Hold inne tastene du ønsker, og slipp dem deretter
+settings-keybinds-error-unsupported-key = Den tasten kan ikke brukes i en hurtigtast
+settings-keybinds-error-add-modifier = Hold inne Ctrl, Alt eller Super sammen med den tasten
 
 ## FK/Tracking settings
 
@@ -249,66 +704,274 @@ settings-keybinds-recorder-modal-cancel-button = Avslutt
 # Why the name: came from the idea of noclip in video games, but is the opposite where clipping to the floor is a desired feature
 # Definition: prevents the foot trackers from going lower than they were when a reset was performed
 settings-general-fk_settings-leg_tweak-floor_clip = Gulv-clip
+
 # Skating correction:
 # Why the name: without this enabled the feet will often slide across the ground as if you're skating across the ground.
 #  Since this largely prevents this, it corrects for it hence skating correction.
 # Definition: Guesses when each foot is in contact with the ground and uses that information to lock them in place.
 settings-general-fk_settings-leg_tweak-skating_correction = Skating korreksjon
+settings-general-fk_settings-leg_tweak-toe_snap = Tåjustering
+settings-general-fk_settings-leg_tweak-foot_plant = Fotfeste
 settings-general-fk_settings-leg_tweak-skating_correction-amount = Skating-korreksjon styrke
+settings-general-fk_settings-leg_tweak-skating_correction-amount-description = En høyere verdi gir kraftigere korrigering på bekostning av nøyaktighet under visse bevegelser.
+settings-general-fk_settings-leg_tweak-skating_correction-description = Korrigerer for at føttene sklir, men kan redusere nøyaktigheten under visse bevegelser.
+settings-general-fk_settings-leg_tweak-floor_clip-description = Forhindrer at føttene går gjennom gulvet ved å flytte dem opp når det skjer.
+settings-general-fk_settings-leg_tweak-toe_snap-description = Når du ikke bruker fotsporere, gjetter den rotasjonen på føttene dine når du går opp på tærne.
+settings-general-fk_settings-leg_tweak-foot_plant-description = Når du ikke bruker fotsporere, holder den føttene parallelle med gulvet når de berører det.
+settings-general-fk_settings-leg_fk = Bensporing
+settings-general-fk_settings-leg_fk-reset_mounting_feet-v1 = Tving kalibrering av fotmontering
+settings-general-fk_settings-leg_fk-reset_mounting_feet-description-v1 = Tving kalibrering av fotmontering under kalibrering av kroppsmontering.
+settings-general-fk_settings-constraints_group = Begrensninger
+settings-general-fk_settings-enforce_joint_constraints = Skjelettbegrensninger
+settings-general-fk_settings-enforce_joint_constraints-enforce_constraints-description = Forhindrer at ledd roterer forbi grensen sin
+settings-general-fk_settings-position_group = Posisjonssporing
+settings-general-fk_settings-ik = Posisjonsdata
+settings-general-fk_settings-ik-use_position-description = Bruker posisjonsdata fra sporere som støtter det til IK. Når du aktiverer dette, må du huske å utføre en full tilbakestilling og kalibrere på nytt i spillet.
+settings-general-fk_settings-reset_settings-reset_reliable_reference_attitude = Tilbakestill HMD-orientering
+settings-general-fk_settings-reset_settings-reset_reliable_reference_attitude-description = Tilbakestill vertikal rotasjon på et VR-hodesett når du utfører en full tilbakestilling. Nyttig når du har det i pannen til VTubing eller mocap. Ikke aktiver for vanlig VR.
+settings-general-fk_settings-arms_mounting_reset_mode = Modus for tilbakestilling av armmontering
+settings-general-fk_settings-arms_mounting_reset_mode-description = Endre hvilken armpositur som forventes ved tilbakestilling av montering.
+settings-general-fk_settings-arms_mounting_reset_mode-back = Bakover
+settings-general-fk_settings-arms_mounting_reset_mode-back-description = Forventer at overarmene peker bakover og underarmene peker fremover. Anbefalt for VR.
+settings-general-fk_settings-arms_mounting_reset_mode-t_pose = T-positur
+settings-general-fk_settings-arms_mounting_reset_mode-t_pose-description = Forventer at armene holdes rett ut til sidene.
+settings-general-fk_settings-arms_mounting_reset_mode-forward = Fremover
+settings-general-fk_settings-arms_mounting_reset_mode-forward-description = Forventer at armene holdes rett fremover. Anbefalt for VTubing.
+settings-general-fk_settings-skeleton_settings-ratios = Skjelettforhold
+settings-general-fk_settings-skeleton_settings-ratios-description = Juster hvordan skjelettet oppfører seg. Du må kanskje justere proporsjonene dine etter å ha endret disse.
+settings-general-fk_settings-skeleton_settings-spine_curvature = Ryggradskrumning
+settings-general-fk_settings-skeleton_settings-spine_curvature-description = Hvor mye ryggraden krummer seg når du bøyer deg i stedet for å forbli rett. Bruk en lavere verdi for stivere bevegelser eller en høyere verdi for mer fleksible bevegelser.
+settings-general-fk_settings-skeleton_settings-impute_spine_from_upper_to_lower = Estimer manglende ryggradssporere fra øvre til nedre
+settings-general-fk_settings-skeleton_settings-impute_spine_from_upper_to_lower-description = For manglende ryggradssporere: hvor mye systemet skal stole på de nedre sporerne i stedet for de øvre. Bruk en lavere verdi for mer hofteisolasjon, eller en høyere verdi for økt stabilitet når du ligger nede.
+settings-general-fk_settings-skeleton_settings-interpolate_upper_legs_twist_with_lower_legs = Interpoler vridningen av lårene med leggene
+settings-general-fk_settings-skeleton_settings-interpolate_upper_legs_twist_with_lower_legs-description = Hvor mye vridningen i lårene dine følger leggene. Bruk en lavere verdi for motion capture eller en høyere verdi for VR.
+settings-general-fk_settings-self_localization-title = Mocap-modus
+settings-general-fk_settings-self_localization-description = Mocap-modus lar skjelettet grovt spore sin egen posisjon uten noen posisjonssporer.
 
 ## Gesture control settings (tracker tapping)
-
+settings-general-gesture_control-subtitle = Sporerhandlinger
 settings-general-gesture_control-description = Tillat at nullstillinger aktiveres ved å trykke på en sporer. Den høyeste sporeren på overkroppen blir da brukt til Rask Nullstilling, den høyeste sporeren på det venstre beinet blir brukt til Nullstilling og den høyeste sporeren på det høyre beinet blir brukt til Monterings Nullstilling. Vær obs på at trykking bør skje to ganger innen 0.6 sekunder for å bli registrert.
+
 # This is a unit: 3 taps, 2 taps, 1 tap
 # $amount (Number) - Amount of taps (touches to the tracker's case)
 settings-general-gesture_control-taps =
     { $amount ->
-        [one] 1 trykk
-       *[other] { $amount } trykk
+    [one] 1 trykk
+    *[other] { $amount } trykk
     }
-settings-general-gesture_control-mountingResetEnabled = Aktiver monterings-nullstilling ved trykking
-settings-general-gesture_control-mountingResetDelay = Monterings-nullstilling utsettelse
-settings-general-gesture_control-mountingResetTaps = Trykking for monterings-nullstilling
+
+# This is a unit: 3 trackers, 2 trackers, 1 tracker
+# $amount (Number) - Amount of trackers
+settings-general-gesture_control-trackers =
+    { $amount ->
+    [one] 1 sporer
+    *[other] { $amount } sporere
+    }
+settings-general-gesture_control-BUTTON = Knapp
+settings-general-gesture_control-TAP = Bank
+settings-general-gesture_control-BOTH = Begge
+settings-general-gesture_control-column-action = Handling
+settings-general-gesture_control-column-tracker = Sporer
+settings-general-gesture_control-column-method = Metode
+settings-general-gesture_control-column-taps = Bank
+settings-general-gesture_control-column-delay = Forsinkelse
+settings-general-gesture_control-yawReset-name = Yaw-tilbakestilling
+settings-general-gesture_control-fullReset-name = Full tilbakestilling
+settings-general-gesture_control-mountingReset-name = Monteringskalibrering
+
+# The number of trackers that can have higher acceleration before a tap is rejected
+settings-general-gesture_control-tapsTrackersOverThreshold = Sporere over banketerskel
+settings-general-gesture_control-numberTrackersOverThreshold-description = Øk denne verdien hvis bankedeteksjon ikke fungerer. Ikke øk den mer enn nødvendig for å få den til å fungere, slik at du unngår falske utslag.
 
 ## Appearance settings
-
+settings-interface-appearance = Utseende
+settings-interface-appearance-text_group = Tekst
+settings-interface-appearance-language_group = Språk
+settings-utils-advanced-developer_group = Utvikler
+settings-general-interface-dev_mode = Utviklermodus
 settings-general-interface-dev_mode-description = Denne modusen kan være hjelpsom dersom du trenger data som gir mer innsyn eller for å samhandle med tilkoblede sporere på et mer avansert nivå.
+settings-general-interface-theme = Fargetema
+settings-general-interface-theme-description = Fargene som brukes i hele grensesnittet.
 settings-general-interface-lang = Velg språk
 settings-general-interface-lang-description = Endre hovedspråket du vil bruke.
 settings-general-interface-lang-placeholder = Velg språket du vil bruke
 
-## Notification settings
+# Keep the font name untranslated
+settings-interface-appearance-font = Skrifttype for grensesnitt
+settings-interface-appearance-font-description = Dette endrer skrifttypen som brukes av grensesnittet.
+settings-interface-appearance-font-placeholder = Standardskrift
+settings-interface-appearance-font-os_font = OS-skrift
+settings-interface-appearance-font-slime_font = Standardskrift
+settings-interface-appearance-font_size = Grunnskalering for skrift
+settings-interface-appearance-font_size-description = Dette påvirker skriftstørrelsen i hele grensesnittet unntatt dette innstillingspanelet.
 
+## Notification settings
+settings-general-interface-feedback_sound = Tilbakemeldingslyd
+settings-general-interface-feedback_sound-description = Dette alternativet spiller av en lyd når en tilbakestilling utløses.
+settings-general-interface-feedback_sound-volume = Volum for tilbakemeldingslyd
+settings-general-interface-feedback_sound-volume-description = Hvor høy tilbakestillingslyden er.
+settings-general-interface-connected_trackers_warning = Advarsel om tilkoblede sporere
+settings-general-interface-connected_trackers_warning-description = Dette alternativet viser et sprettoppvindu hver gang du prøver å avslutte { -app-name } mens én eller flere sporere er tilkoblet. Det minner deg på å slå av sporerne når du er ferdig for å spare batteri.
 
 ## Behavior settings
-
+settings-interface-behavior = Oppførsel
+settings-interface-notifications = Varsler
+settings-interface-behavior-desktop_group = Skrivebord
+settings-interface-behavior-input_group = Inndata
+settings-interface-behavior-privacy_group = Personvern
+settings-general-interface-use_tray = Minimer til systemstatusfeltet
+settings-general-interface-use_tray-description = Lar deg lukke vinduet uten å avslutte { -app-name }-serveren, slik at du kan fortsette å bruke den uten at grensesnittet er i veien.
+settings-general-interface-discord_presence = Del aktivitet på Discord
+settings-general-interface-discord_presence-description = Informerer Discord-klienten din om at du bruker { -app-name }, sammen med antallet IMU-sporere du bruker.
+settings-general-interface-discord_presence-message =
+    { $amount ->
+    [0] Bruker { -app-name }
+    [one] Bruker 1 sporer
+    *[other] Bruker { $amount } sporere
+    }
+settings-interface-behavior-error_tracking = Feilinnsamling via Sentry.io
 settings-interface-behavior-error_tracking-label = Send feilmeldinger til utviklere
+settings-interface-behavior-error_tracking-summary = Del feilrapporter og diagnostikkdata slik at feil kan finnes og rettes.
+settings-interface-behavior-error_tracking-unconfigured = Det er ikke konfigurert noe endepunkt for feilrapportering. Feilrapporter sendes ikke til SlimeVR eller noen ekstern server.
+settings-interface-behavior-error_tracking-no_personal_data = <b>Vi samler ikke inn personopplysninger</b> som IP-adressen din eller trådløs påloggingsinformasjon. { -app-name } verdsetter personvernet ditt!
+settings-interface-behavior-error_tracking-collects = For å gi best mulig brukeropplevelse samler vi inn:
+settings-interface-behavior-error_tracking-collects-errors = Feilrapporter og ytelsesmålinger
+settings-interface-behavior-error_tracking-collects-system = Informasjon om operativsystem og sporermaskinvare
+settings-interface-behavior-error_tracking-collects-recordings = Opptak av { -app-name }-grensesnittet (tekstfelt er skjult)
+settings-interface-behavior-error_tracking-collects-usage = Hvilke funksjoner du bruker
+settings-interface-behavior-error_tracking-collects-proportions = Kroppsproporsjonene dine, for å hjelpe oss med å forbedre automatiske proporsjoner
+settings-interface-behavior-error_tracking-footer = Disse dataene er knyttet til en tilfeldig ID, ikke til identiteten din, og hjelper oss med å oppdage feil og problemer med { -app-name }. De samles inn via Sentry.io.
+settings-interface-behavior-error_tracking-details = Hva vi samler inn
+settings-interface-behavior-bvh_directory = Mappe for lagring av BVH-opptak
+settings-interface-behavior-bvh_directory-description = Velg en mappe for å lagre BVH-opptakene dine, slik at du slipper å velge hvor de skal lagres hver gang.
+settings-interface-behavior-bvh_directory-label = Mappe for BVH-opptak
+settings-interface-behavior-bvh_directory-browse = Velg mappe…
+settings-interface-behavior-bvh_directory-clear = Tøm
+settings-interface-behavior-bvh_directory-placeholder = Spør hvor det skal lagres hver gang
+settings-interface-behavior-skeleton_mesh = Stil for skjelettforhåndsvisning
+settings-interface-behavior-skeleton_mesh-description = Tegn kroppsforhåndsvisningen med solide 3D-former i stedet for enkle linjer. Slå av dette på svakere maskiner.
+settings-interface-behavior-skeleton_mesh-label = Bruk 3D-former
+settings-interface-behavior-skeleton_mesh-lines = Linjer
+settings-interface-behavior-skeleton_mesh-mesh = 3D-former
+settings-interface-behavior-controller_nav = Navigering med spillkontroller
+settings-interface-behavior-controller_nav-description = Flytt fokus rundt i grensesnittet med en spillkontroller: styrekorset eller venstre spak flytter mellom kontroller, A aktiverer og B går tilbake, kun mens en kontroller er tilkoblet. Å holde Ctrl eller Alt sammen med piltastene flytter alltid fokus på samme måte.
 
 ## Serial settings
-
 settings-serial = Seriell konsoll
+
 # This cares about multilines
-settings-serial-description =
-    Dette er en live informasjons-feed for seriell kommunikasjon.
+settings-serial-description = Dette er en live informasjons-feed for seriell kommunikasjon.
     Kan være hjelpsomt hvis du lurer på om det er problemer med fastvaren.
+settings-serial-connection_lost = Seriell tilkobling mistet. Kobler til på nytt...
+settings-serial-busy = Porten brukes av en fastvareoppdatering, konsollen fortsetter etterpå
+settings-serial-opening = Åpner den serielle porten...
+settings-serial-open_failed = Kunne ikke åpne den serielle porten. Kontroller at ingen andre programmer bruker den, og at du har tillatelse til å få tilgang til den.
+settings-serial-no_port = Ingen seriell enhet valgt
 settings-serial-reboot = Omstart
 settings-serial-factory_reset = Fabrikktilbakestilling
+
 # This cares about multilines
 # <b>text</b> means that the text should be bold
-settings-serial-factory_reset-warning =
-    <b>NB:</b> Dette nullstiller trackeren tilbake til fabrikkinstillinger.
-    Som betyr at Wi-Fi og kalibrerings innstillingene dine </b>vil bli tapt!</b>
+settings-serial-factory_reset-warning = <b>Advarsel:</b> Dette nullstiller trackeren tilbake til fabrikkinnstillinger.
+    Det betyr at Wi-Fi- og kalibreringsinnstillingene <b>vil gå tapt!</b>
 settings-serial-factory_reset-warning-ok = Jeg vet hva jeg driver med
 settings-serial-factory_reset-warning-cancel = Avslutt
 settings-serial-serial_select = Velg en serieport
+settings-serial-get_wifi_scan = Skann etter Wi-Fi
+settings-serial-enter_pairing = Start paring
+settings-serial-exit_pairing = Avslutt paring
+settings-serial-calibrate = Kalibrer
+settings-serial-six_side_calibrate = 6-sidig kalibrering
+settings-serial-dfu = Gå inn i DFU
+settings-serial-meow = Mjau!
+settings-serial-save_logs = Lagre til fil
+settings-serial-send_command = Send
+settings-serial-send_command-placeholder = Kommando...
+settings-serial-disconnect = Koble fra
+settings-serial-connect = Koble til
+settings-serial-send_command-warning = <b>Advarsel:</b> Kjøring av seriekommandoer kan føre til datatap eller gjøre trackerne ubrukelige.
 settings-serial-send_command-warning-ok = Jeg vet hva jeg driver med
 settings-serial-send_command-warning-cancel = Avslutt
+settings-serial-search = Søk i utdata
+settings-serial-commands = Kommandoer
+settings-serial-module = Modul
+settings-serial-module-all = Alle moduler
 
 ## Logs settings
-
+settings-logs = Logger
+settings-logs-description = Følg loggene i sanntid. Når du ber om hjelp, eksporter dem og legg ved .zip-filen i meldingen din.
+settings-logs-tab-live = Sanntid
+settings-logs-tab-files = Filer ({ $count })
+settings-logs-copy = Kopier viste linjer
+settings-logs-export_all = Eksporter alle logger (.zip)
+settings-logs-export-title = Eksporter logger
+settings-logs-export-all = Alle loggfiler (.zip)
+settings-logs-export-all-description = Alle loggfiler, for feilrapporter
+settings-logs-export-source = Kun { $source }-filer (.zip)
+settings-logs-export-selected =
+    { $count ->
+    [one] Eksporter 1 valgt fil (.zip)
+    *[other] Eksporter { $count } valgte filer (.zip)
+    }
+settings-logs-sources = Kilder
+settings-logs-module = Modul
+settings-logs-module-all = Alle moduler
+settings-logs-source-all = Alle
+settings-logs-source-slimevr_server = Server
+settings-logs-source-gui = GUI
+settings-logs-source-openvr_driver = OpenVR-driver
+settings-logs-source-bindings_provider = Bindingsleverandør
+settings-logs-level = Nivå
+settings-logs-level-debug = Feilsøking
+settings-logs-level-info = Info
+settings-logs-level-warn = Advarsel
+settings-logs-level-error = Feil
+settings-logs-logger = Loggfører
+settings-logs-logger-all = Alle
+settings-logs-search = Søk i meldinger
+settings-logs-filters = Filtre
+settings-logs-details-show = Vis detaljer
+settings-logs-details-hide = Skjul detaljer
+settings-logs-new_lines =
+    { $count ->
+    [one] 1 ny linje
+    *[other] { $count } nye linjer
+    }
+settings-logs-status-live = Sanntid
+settings-logs-status-paused = Pauset
+settings-logs-status-file = Fil
+settings-logs-lines =
+    { $total ->
+    [one] 1 linje
+    *[other] { $total } linjer
+    }
+settings-logs-lines-filtered = { $shown } av { $total } linjer
+settings-logs-pause = Pause
+settings-logs-resume = Fortsett
+settings-logs-clear = Tøm visning
+settings-logs-open_folder = Åpne loggmappe
+settings-logs-back = Tilbake til filer
+settings-logs-viewing = Viser { $name }
+settings-logs-files-empty = Ingen loggfiler ennå.
+settings-logs-files-current = gjeldende
+settings-logs-files-part = Del { $part }
+settings-logs-files-count =
+    { $count ->
+    [one] 1 fil
+    *[other] { $count } filer
+    }
+settings-logs-files-view = Vis
+settings-logs-files-save = Lagre
 
 ## OSC VRChat settings
+settings-osc-vrchat = VRChat OSC
 
+# This cares about multilines
+settings-osc-vrchat-description-v1 = Endre innstillinger for VRChat OSC og OSC Trackers-standarden som brukes til å sende
+    sporingsdata til applikasjoner uten SteamVR (f.eks. frittstående Quest).
+    Sørg for å aktivere OSC i VRChat via handlingsmenyen under OSC > Enabled.
+settings-osc-vrchat-output_group = Utdata
+settings-osc-vrchat-network_group = Nettverk
 settings-osc-vrchat-enable = Aktiver
 settings-osc-vrchat-enable-description = Skru av/på utsending og mottakelse av data.
 settings-osc-vrchat-network = Nettverks-porter
@@ -319,77 +982,283 @@ settings-osc-vrchat-network-port_out =
     .label = Port Ut
     .placeholder = Port ut (standardisering: 9000)
 settings-osc-vrchat-network-address = Nettverksadresse
+settings-osc-vrchat-network-address-description-v1 = Velg hvilken adresse data skal sendes til. Kan stå uendret for VRChat.
+settings-osc-vrchat-network-address-placeholder = VRChat IP-adresse
 
 ## VRChat OSC status
-
+settings-osc-vrchat-status-title = Status
+settings-osc-vrchat-status-input = Inndata
 settings-osc-vrchat-status-tracking = Rotasjon
+settings-osc-vrchat-status-output = Utdata
+settings-osc-vrchat-status-oscquery = OSCQuery
+settings-osc-vrchat-status-input-idle = Lytter ikke
+settings-osc-vrchat-status-input-listening = Lytter på port { $port }
+settings-osc-vrchat-status-input-last-data = Siste data fra VRChat: { $elapsed }.
+settings-osc-vrchat-status-input-no-data = Ingen data mottatt fra VRChat ennå.
+settings-osc-vrchat-status-tracking-received = Siste positur mottatt: { $elapsed }.
+settings-osc-vrchat-status-tracking-disabled = VRChat er tilkoblet, men sender ikke sporingsdata for hode/håndledd. Slå på bryteren for OSC-sporingsdata i VRChats innstillinger. <OscTrackingLink>Se hvordan du aktiverer det.</OscTrackingLink>
+settings-osc-vrchat-status-tracking-unknown = Venter på at VRChat skal koble til.
+settings-osc-vrchat-status-output-idle = Intet mål
+settings-osc-vrchat-status-output-waiting = Mål { $address }:{ $port } ({ $source })
+settings-osc-vrchat-status-output-sending = Sender til { $address }:{ $port } ({ $source })
+settings-osc-vrchat-status-output-target = Mål { $address }:{ $port } ({ $source })
+settings-osc-vrchat-status-output-last-frame = Siste frame sendt: { $elapsed }
+settings-osc-vrchat-status-output-no-frame = Ingen frame sendt ennå.
+settings-osc-vrchat-status-source-manual = manuell
+settings-osc-vrchat-status-source-auto = automatisk oppdaget
+settings-osc-vrchat-status-oscquery-disabled = OSCQuery av
+settings-osc-vrchat-status-oscquery-advertising = Annonserer på port { $port }
+settings-osc-vrchat-status-oscquery-searching = Ingen VRChat-klienter funnet ennå.
+settings-osc-vrchat-status-oscquery-manual = Søker ikke etter VRChat-klienter, sender til den manuelle adressen i stedet.
+settings-osc-vrchat-status-oscquery-discovered-title = Oppdagede VRChat-klienter:
+settings-osc-vrchat-status-oscquery-switch = Bytt
+settings-osc-vrchat-status-oscquery-active = Aktiv
+settings-osc-vrchat-status-network-mode = Nettverksmodus
+settings-osc-vrchat-status-network-mode-auto = Automatisk
+settings-osc-vrchat-status-network-mode-manual = Manuell
+settings-osc-vrchat-status-network-mode-manual_only = Brukes bare når nettverksmodusen er manuell.
+settings-osc-vrchat-status-network-mode-description = Automatisk modus oppdager VRChat via OSCQuery. Manuell modus bruker den angitte adressen og portene.
+settings-osc-vrchat-status-network-manual-description = Konfigurer den lokale inngangsporten og VRChat OSC-målet manuelt.
+settings-osc-vrchat-status-badge-idle = Inaktiv
+settings-osc-vrchat-status-badge-listening = Lytter
+settings-osc-vrchat-status-badge-ready = Klar
+settings-osc-vrchat-status-badge-found = Funnet
+settings-osc-vrchat-status-badge-searching = Søker
+settings-osc-vrchat-status-badge-disabled = Deaktivert
 settings-osc-vrchat-status-badge-error = Feilmelding
+settings-osc-vrchat-status-badge-received = Mottatt
+settings-osc-vrchat-status-badge-not-sent = Ikke sendt
 settings-osc-vrchat-status-badge-unknown = Ukjent
 
 ## VMC OSC settings
+settings-osc-vmc = Virtuell bevegelsesfangst (VMC)
 
+# This cares about multilines
+settings-osc-vmc-description = Endre innstillinger spesifikke for VMC-protokollen (Virtual Motion Capture)
+    for å sende skjelettdata fra { -app-name } og motta skjelettdata fra andre apper.
+settings-osc-vmc-output_group = Utdata
+settings-osc-vmc-network_group = Nettverk
 settings-osc-vmc-enable = Aktiver
 settings-osc-vmc-enable-description = Skru av/på utsending og mottakelse av data.
 settings-osc-vmc-network = Nettverks-porter
+settings-osc-vmc-network-description = Angi portene for å lytte til og sende data via VMC.
 settings-osc-vmc-network-port_in =
     .label = Port Inn
-    .placeholder = Port in (default: 39540)
+    .placeholder = Innport (standard: 39540)
 settings-osc-vmc-network-port_out =
     .label = Port Ut
-    .placeholder = Port out (default: 39539)
+    .placeholder = Utport (standard: 39539)
 settings-osc-vmc-network-address = Nettverksadresse
+settings-osc-vmc-network-address-description = Velg hvilken adresse data skal sendes til via VMC.
+settings-osc-vmc-network-address-placeholder = IPv4-adresse
+settings-osc-vmc-avatar_group = Avatar
+settings-osc-vmc-vrm = VRM-modell
+settings-osc-vmc-vrm-description = Last inn en VRM-modell for å bruke dens egne skjelettproporsjoner og gi bedre kompatibilitet med andre applikasjoner.
+settings-osc-vmc-vrm-untitled_model = Modell uten navn
+settings-osc-vmc-vrm-file_select = Dra og slipp en modell du vil bruke, eller <u>bla gjennom</u>
+settings-osc-vmc-anchor_hip = Forankre ved hoftene
+settings-osc-vmc-anchor_hip-description = Når aktivert, forblir avataren festet ved hoftene og bare rotasjoner sendes, noe som er nyttig for sittende VTubing. Når deaktivert, følger avataren hodet ditt og beveger seg rundt.
+settings-osc-vmc-mirror_tracking = Speil sporing
+settings-osc-vmc-mirror_tracking-description = Speil sporingen horisontalt.
+settings-osc-vmc-status-input = Inndata
+settings-osc-vmc-status-output = Utdata
+settings-osc-vmc-status-vrm = VRM-modell
+settings-osc-vmc-status-input-idle = Lytter ikke
+settings-osc-vmc-status-input-listening = Lytter på port { $port }
+settings-osc-vmc-status-input-last-data = Siste data mottatt: { $elapsed }.
+settings-osc-vmc-status-input-no-data = Ingen data mottatt ennå.
+settings-osc-vmc-status-output-idle = Intet mål
+settings-osc-vmc-status-output-waiting = Mål { $address }:{ $port }, ingen frame sendt ennå
+settings-osc-vmc-status-output-sending = Sender til { $address }:{ $port }
+settings-osc-vmc-status-output-target = Mål { $address }:{ $port }
+settings-osc-vmc-status-output-last-frame = Siste frame sendt: { $elapsed }.
+settings-osc-vmc-status-output-no-frame = Ingen frame sendt ennå.
+settings-osc-vmc-status-vrm-none = Ingen modell lastet inn, bruker estimerte skjelettforskyvninger.
+settings-osc-vmc-status-vrm-loaded = Modell lastet inn, bruker modellens skjelettforskyvninger.
+settings-osc-vmc-status-title = Status
+settings-osc-vmc-status-badge-idle = Inaktiv
+settings-osc-vmc-status-badge-listening = Lytter
+settings-osc-vmc-status-badge-ready = Klar
+settings-osc-vmc-status-badge-disabled = Deaktivert
 settings-osc-vmc-status-badge-error = Feilmelding
 
 ## Common OSC settings
-
+settings-osc-common-network-ports_match_error-v2 = Inn- og utportene kan ikke være like!
+settings-osc-common-network-port_banned_error = Porten { $port } kan ikke brukes!
 
 ## Advanced settings
-
+settings-utils-advanced = Avansert
+settings-utils-advanced-danger_zone = Faresone
+settings-utils-advanced-danger_zone-description = Disse handlingene sletter innstillingene dine og kan ikke angres.
+settings-utils-advanced-reset-gui = Tilbakestill GUI-innstillinger
+settings-utils-advanced-reset-gui-description = Gjenopprett standardinnstillingene for grensesnittet.
+settings-utils-advanced-reset-gui-label = Tilbakestill GUI
+settings-utils-advanced-reset-server = Tilbakestill sporingsinnstillinger
+settings-utils-advanced-reset-server-description = Bytt tilbake til standardprofilene og gjenopprett standard sporingsinnstillinger.
+settings-utils-advanced-reset-server-label = Tilbakestill sporing
+settings-utils-advanced-reset-all = Tilbakestill alle innstillinger
+settings-utils-advanced-reset-all-description = Gjenopprett standardinnstillingene for grensesnittet, og bytt tilbake til standardprofilene med deres standard sporingsinnstillinger.
+settings-utils-advanced-reset-all-label = Tilbakestill alt
+settings-utils-advanced-reset_warning = <b>Advarsel:</b> Dette vil tilbakestille { $type ->
+    [gui] GUI-innstillingene dine
+    [server] sporingsinnstillingene dine
+    *[all] alle innstillingene dine
+    } til standardverdiene.{ $type ->
+    [gui] {""}
+    *[other] {" "}Du vil bli byttet tilbake til standardinnstillingene og brukerprofilene.
+    }
+    Er du sikker på at du vil gjøre dette?
+settings-utils-advanced-reset_warning-reset = Tilbakestill innstillinger
 settings-utils-advanced-reset_warning-cancel = Avslutt
+settings-utils-advanced-folders_group = Mapper
+settings-utils-advanced-open_data-v1 = Konfigurasjonsmappe
+settings-utils-advanced-open_data-description-v1 = Åpne konfigurasjonsmappen til { -app-name } i filutforskeren, som inneholder konfigurasjonen
+settings-utils-advanced-open_data-label = Åpne mappe
+settings-utils-advanced-open_logs = Loggmappe
+settings-utils-advanced-open_logs-description = Åpne loggmappen til { -app-name } i filutforskeren, som inneholder appens logger
+settings-utils-advanced-open_logs-label = Åpne mappe
 
 ## Home Screen
-
+settings-home-list-layout = Oppsett for trackerliste
+settings-home-list-layout-desc = Velg et av de mulige oppsettene for startskjermen
+settings-home-list-layout-grid = Rutenett
+settings-home-list-layout-table = Tabell
+settings-home-table_columns = Tabellkolonner
+settings-home-table_columns-desc = Velg hvilke kolonner som vises i trackertabellen
+settings-home-table_columns-move_up = Flytt { $column } til venstre
+settings-home-table_columns-move_down = Flytt { $column } til høyre
+settings-home-display_group = Visning
+settings-home-tracker_display = Trackerinfo
+settings-home-tracker_display-desc = Velg hvilke ekstra detaljer som vises på trackere
+settings-home-tracker_display-battery_runtime_estimate = Estimert batteritid
+settings-home-tracker_display-battery_voltage = Batterispenning
+settings-home-tracker_display-numeric_signal = Numerisk signalstyrke
 
 ## Tracking Checklist
-
+settings-tracking_checklist-active_steps = Aktive steg
+settings-tracking_checklist-active_steps-desc = Velg hvilke steg som vises i sporingssjekklisten. Å slå av et steg skjuler det til du slår det på igjen, i motsetning til «Ignorer», som bare gjelder for gjeldende økt.
 
 ## Setup/onboarding menu
-
 onboarding-skip = Hopp over oppsett
 onboarding-continue = Fortsett
 onboarding-previous_step = Forrige steg
+onboarding-setup_warning = <b>Advarsel:</b> Førstegangsoppsettet kreves for god sporing,
+    det er nødvendig hvis dette er første gang du bruker { -app-name }.
 onboarding-setup_warning-skip = Hopp over oppsett
+onboarding-setup_warning-cancel = Fortsett oppsettet
 
 ## Quiz
-
 onboarding-quiz_continue = Fortsett
 onboarding-quiz_back = Bak
+onboarding-quiz-more_sets_modal-title = Har du koblet til alle trackerne dine?
+onboarding-quiz-more_sets_modal-desc = Hvis du har sett av ulike modeller, kan vi koble dem til med en gang!
+onboarding-quiz-more_sets_modal-confirm = Jeg har koblet til alle trackerne mine
+onboarding-quiz-more_sets_modal-cancel = Jeg vil koble til flere trackere
+onboarding-quiz-slimeset-title = Hvilken type trackere kobler du til?
+onboarding-quiz-slimeset-description = Hvis du har flere sett, blir du spurt på nytt senere i prosessen
+onboarding-quiz-slimeset-official-sets = SlimeVR-trackere
+onboarding-quiz-slimeset-thirdparty-sets = Tredjeparts- eller DIY-trackere
+onboarding-quiz-slimeset-answer-regular = SlimeVR V1.0 og V1.2
+onboarding-quiz-slimeset-answer-butterfly = Butterfly
+onboarding-quiz-slimeset-answer-wifi = Wi-Fi-basert tracker
+onboarding-quiz-slimeset-answer-dongle = Dongle-basert tracker
+onboarding-quiz-usage-title = Hva bruker du trackerne dine til?
+onboarding-quiz-usage-description = Hvis du planlegger å bruke { -app-name } til flere formål, kan du endre de aktuelle innstillingene senere.
+onboarding-quiz-usage-answer-VRC = VR-spilling (f.eks. VRChat)
+onboarding-quiz-usage-answer-mocap_vtubing = Mocap og VTubing
+onboarding-quiz-runtime-title = Kjører du spill via SteamVR, eller direkte på selve hodesettet (frittstående)?
+onboarding-quiz-runtime-answer-steamvr = SteamVR
+onboarding-quiz-runtime-answer-standalone = Frittstående
+onboarding-quiz-mocap_preferences-title = Mocap-innstillinger
+onboarding-quiz-mocap_preferences-desc = Angi hvordan du planlegger å bruke { -app-name } til mocap eller VTubing
+onboarding-quiz-mocap_preferences-playspace-title = Hva er spilleområdet ditt?
+onboarding-quiz-mocap_preferences-playspace-desc = Hvis du står, vil { -app-name } prøve å spore gåbevegelser i stedet for å forankre deg på ett sted.
+onboarding-quiz-mocap_preferences-playspace-sitting = Sittende
+onboarding-quiz-mocap_preferences-playspace-standing = Stående
+onboarding-quiz-mocap_preferences-vrm_model-title = Har du en VRM-modell? (Valgfritt)
+onboarding-quiz-mocap_preferences-vrm_model-desc = Å laste inn en VRM-modell vil forbedre sporingskvaliteten og kompatibiliteten med programmer som bruker VMC.
+onboarding-quiz-mocap_preferences-head_tracker-title = Har du en tracker eller et VR-hodesett på hodet?
+onboarding-quiz-mocap_preferences-head_tracker-yes = Ja
+onboarding-quiz-mocap_preferences-head_tracker-no = Nei
+onboarding-quiz-mocap_preferences-head_tracker_location-title = Hvor er hodetrackeren din plassert?
+onboarding-quiz-mocap_preferences-head_tracker_location-forehead = Panne
+onboarding-quiz-mocap_preferences-head_tracker_location-face = Ansikt
 
 ## Wi-Fi setup
+onboarding-wifi_creds-back-v2 = Gå tilbake
+onboarding-wifi_creds-v2 = Trackere via Wi-Fi
 
+# This cares about multilines
+onboarding-wifi_creds-description-v2 = De fleste trackere (som de SlimeVR 1.0-, 1.1- og 1.2-trackerne) bruker Wi-Fi for å koble til serveren.
+    Bruk påloggingsinformasjonen for Wi-Fi-nettverket enheten din er koblet til nå.
+onboarding-wifi_creds-continue = Fortsett med Wi-Fi
 onboarding-wifi_creds-submit = Send inn!
+onboarding-wifi_creds-retry = Prøv på nytt
 onboarding-wifi_creds-ssid-label = Wi-Fi navn
 onboarding-wifi_creds-ssid =
     .placeholder = Tast inn navnet på ditt Wi-Fi nettverk
+onboarding-wifi_creds-ssid-required = Wi-Fi-navn er påkrevd
+onboarding-wifi_creds-ssid-scan =
+    .placeholder = Velg Wi-Fi-nettverk
+onboarding-wifi_creds-network_band_tip = Trackere kan bare bruke 2,4 GHz Wi-Fi-nettverk. Hvis nettverket ditt ikke vises i listen, må du kontrollere at 2,4 GHz-båndet er aktivert på ruteren.
+onboarding-wifi_creds-scan_idle = Koble til en tracker via USB for å søke etter Wi-Fi-nettverk i nærheten.
+onboarding-wifi_creds-scanning = Søker etter Wi-Fi-nettverk...
+onboarding-wifi_creds-scan_unsupported = Wi-Fi-søk støttes ikke på denne trackerens fastvare ennå. Skriv inn nettverksnavnet manuelt.
+onboarding-wifi_creds-scan_failed = Wi-Fi-søk mislyktes på trackeren.
+onboarding-wifi_creds-scan_error_no_device = Fant ingen tracker via USB til å søke etter Wi-Fi-nettverk.
+onboarding-wifi_creds-scan_error_no_logs = Kunne ikke lese serielle logger fra trackeren under Wi-Fi-søket.
+onboarding-wifi_creds-rescan = Søk på nytt
+onboarding-wifi_creds-enter_manually = Ser du ikke nettverket ditt? Skriv det inn manuelt
+onboarding-wifi_creds-use_scanned = Velg fra skannede nettverk i stedet
 onboarding-wifi_creds-password =
     .label = Passord
-    .placeholder = Enter your Wi-Fi password
+    .placeholder = Skriv inn Wi-Fi-passordet ditt
+onboarding-wifi_creds-dongle-title = Trackere med dongle
+onboarding-wifi_creds-dongle-description = Hvis trackerne dine kom med en dongle, kobler du den til enheten din, så er du klar til å begynne!
+onboarding-wifi_creds-dongle-wip = Denne delen er under arbeid. En egen side for å administrere trackere som kobles til via dongle kommer snart.
+onboarding-wifi_creds-dongle-continue = Fortsett med dongle
 
 ## Install info
-
+install-info_udev-rules_modal_title = Fant ikke udev-tilgangsregler for maskinvare
+install-info_udev-rules_warning = Tilgangsregler via udev kreves for tilgang til seriell konsoll og dongle-tilkobling. Lim inn følgende kommando i terminalen for å legge til udev-reglene.
 install-info_udev-rules_modal_button = Lukk
+install-info_udev-rules_modal-dont-show-again_checkbox = Ikke vis igjen
 
 ## Setup start
-
 onboarding-home = Velkommen til { -app-name }
 onboarding-home-start = La oss sette i gang!
 
 ## Tracker connection setup
-
 onboarding-connect_tracker-title = Koble til trackere
+onboarding-connect_tracker-description = Skriv inn Wi-Fi-nettverket ditt nedenfor og send inn én gang. Hver tracker du kobler til via USB, nå eller senere, vil automatisk bruke denne påloggingsinformasjonen.
+onboarding-connect_tracker-learn_more = Les mer
 onboarding-connect_tracker-issue-serial = Jeg sliter med å koble til!
+onboarding-connect_tracker-usb = USB-tracker
+onboarding-connect_tracker-tracker_mac_name = Wi-Fi-tracker ({ $suffix })
+onboarding-connect_tracker-tracker_port_name = USB-tracker ({ $port })
+onboarding-connect_tracker-network_profile-ignore = Jeg har konfigurert brannmuren min og vet hva jeg gjør
+onboarding-connect_tracker-waiting_first_title = Venter på din første tracker
+onboarding-connect_tracker-waiting_first_desc = Koble til en via USB for å komme i gang.
+onboarding-connect_tracker-scan_results_title = Velg nettverk og skriv inn passord
+onboarding-connect_tracker-scan_results_desc = Skriv inn Wi-Fi-påloggingsinformasjonen din til venstre for å koble til trackerne.
+onboarding-connect_tracker-all_caught_up = Alt er klart. Koble til flere når som helst
+onboarding-connect_tracker-shake_tip = Usikker på hvilken tracker som er hvilken? Rist en tracker for å se den lyse opp i listen.
 onboarding-connect_tracker-close = Lukk
+onboarding-connect_tracker-connection_status-serial_init = Kobler til seriell enhet
+onboarding-connect_tracker-connection_status-obtaining_mac_address = Henter trackerens MAC-adresse
+onboarding-connect_tracker-connection_status-provisioning = Sender Wi-Fi-påloggingsinformasjon
 onboarding-connect_tracker-connection_status-connecting = Sender Wi-Fi legitimasjon
+onboarding-connect_tracker-connection_status-looking_for_server = Ser etter server
+onboarding-connect_tracker-connection_status-connection_error = Kunne ikke koble til Wi-Fi
+onboarding-connect_tracker-connection_status-could_not_find_server = Fant ikke serveren
+onboarding-connect_tracker-connection_status-done = Koblet til serveren
+onboarding-connect_tracker-connection_status-no_serial_log = Kunne ikke hente logger fra trackeren
+onboarding-connect_tracker-connection_status-no_serial_device_found = Fant ingen tracker via USB
+onboarding-connect_tracker-connection_error-desc = Kontroller at Wi-Fi-navnet (SSID) og passordet er skrevet inn riktig, og at 2,4 GHz-nettverket ditt er aktivt.
+onboarding-connect_tracker-could_not_find_server-desc = Trackeren koblet til Wi-Fi, men fant ikke { -app-name }-serveren på det lokale nettverket ditt. Sjekk brannmurinnstillingene dine.
+onboarding-connect_serial-error-modal-no_serial_log = Er trackeren slått på?
+onboarding-connect_serial-error-modal-no_serial_log-desc = Kontroller at trackeren er slått på og koblet til datamaskinen.
+
 # $amount (Number) - Amount of trackers connected (this is a number, but you can use CLDR plural rules for your language)
 # More info on https://www.unicode.org/cldr/cldr-aux/charts/22/supplemental/language_plural_rules.html
 # English in this case only has 2 plural rules, which are "one" and "other",
@@ -397,52 +1266,164 @@ onboarding-connect_tracker-connection_status-connecting = Sender Wi-Fi legitimas
 # if $amount is 0 then we say "No trackers connected"
 onboarding-connect_tracker-connected_trackers =
     { $amount ->
-        [0] Ingen trackere tilkoblet
-        [one] 1 tracker tilkoblet
-       *[other] { $amount } trackere tilkoblet
+    [0] Ingen trackere tilkoblet
+    [one] 1 tracker tilkoblet
+    *[other] { $amount } trackere tilkoblet
     }
+onboarding-connect_tracker-setting_up = Setter opp ({ $amount })
 onboarding-connect_tracker-next = Jeg har tilkoblet alle mine trackere
 
 ## Tracker assignment setup
-
 onboarding-assign_trackers-title = Tildel trackerne
+onboarding-assign_trackers-description = La oss velge hvilken tracker som skal hvor. Klikk på et sted der du vil plassere en tracker.
+onboarding-assign_trackers-reset_assignments = Nullstill alle tildelinger
+
 # Look at translation of onboarding-connect_tracker-connected_trackers on how to use plurals
 # $assigned (Number) - Trackers that have been assigned a body part
 # $trackers (Number) - Trackers connected to the server
 onboarding-assign_trackers-assigned =
     { $trackers ->
-        [one] { $assigned } av 1 tracker tildelt
-       *[other] { $assigned } av { $trackers } trackere tildelt
+    [one] { $assigned } av 1 tracker tildelt
+    *[other] { $assigned } av { $trackers } trackere tildelt
     }
+onboarding-assign_trackers-all_assigned-title = Alle trackere er tildelt!
+onboarding-assign_trackers-all_assigned-description = Du er klar til å gå videre til neste steg
+onboarding-assign_trackers-no_trackers-title = Ingen trackere tilkoblet
+onboarding-assign_trackers-no_trackers-description = Koble til en tracker for å begynne å tildele den til en kroppsdel
+onboarding-assign_trackers-no_trackers-connect = Koble til trackere
+onboarding-assign_trackers-show_all = Vis alle kroppsdeler
+onboarding-assign_trackers-show_all-short = Vis alle deler
+onboarding-assign_trackers-tap_modal-title = Trykk for å tildele
+onboarding-assign_trackers-tap_modal-description = Trykk to ganger på trackeren du vil tildele, eller trykk på knappen én gang. Du kan også dra en tracker fra listen i stedet.
 onboarding-assign_trackers-tap_modal-cancel = Avslutt
+onboarding-assign_trackers-mobile-idle_title =
+    { $remaining ->
+    [one] 1 tracker gjenstår å tildele
+    *[other] { $remaining } trackere gjenstår å tildele
+    }
+onboarding-assign_trackers-mobile-idle_hint = Trykk på et sted på kroppen, eller åpne listen nedenfor
+onboarding-assign_trackers-mobile-idle_hint-open = Velg en tracker, og trykk deretter på plassen dens på kroppen
+onboarding-assign_trackers-mobile-choose_tracker = Velg en tracker for { $part }
+onboarding-assign_trackers-mobile-choose_tracker-hint = Eller dobbelttrykk på den på kroppen din
+onboarding-assign_trackers-mobile-choose_tracker-current = Nåværende: { $tracker }
+onboarding-assign_trackers-mobile-choose_spot = Velg en plassering for { $tracker }
+onboarding-assign_trackers-mobile-choose_spot-hint = Trykk på et sted på kroppen ovenfor
+onboarding-assign_trackers-mobile-unassign = Fjern tildeling for { $part }
+onboarding-assign_trackers-tab-body = Kropp
+onboarding-assign_trackers-tab-fingers = Fingre
+onboarding-assign_trackers-tab-toes = Tær
 onboarding-assign_trackers-side-right = Høyre
 onboarding-assign_trackers-side-left = Venstre
 
-## Tracker assignment warnings
+# Accessible name for the left/right pill radiogroup in the assignment panel header
+onboarding-assign_trackers-side = Kroppsside
 
+# Accessible name for the mirror-view pill toggle in the assignment panel header
+onboarding-assign_trackers-mirror = Speilvendt visning
+onboarding-assign_trackers-finger-thumb = Tommel
+onboarding-assign_trackers-finger-index = Pekefinger
+onboarding-assign_trackers-finger-middle = Langfinger
+onboarding-assign_trackers-finger-ring = Ringfinger
+onboarding-assign_trackers-finger-little = Lillefinger
+onboarding-assign_trackers-toes-middle = Midtre tær
+onboarding-assign_trackers-toe-big = Stortå
+onboarding-assign_trackers-toe-index = Andre tå
+onboarding-assign_trackers-toe-middle = Midtre tå
+onboarding-assign_trackers-toe-ring = Ringtå
+onboarding-assign_trackers-toe-little = Lilletå
+onboarding-assign_trackers-joint-distal = Distal
+onboarding-assign_trackers-joint-intermediate = Medial
+onboarding-assign_trackers-joint-proximal = Proksimal
+onboarding-assign_trackers-joint-metacarpal = Metakarpal
+
+## Tracker assignment warnings
+# Note for devs, number is used for representing boolean states per bit.
+# $unassigned (Number) - Bits are based on BodyAssignment.ASSIGNMENT_RULES order
+# $part (String) - the body part a tracker is assigned to
+# $missing (String) - the body parts it still needs, already formatted as a list
+onboarding-assign_trackers-warning = { $part } er tildelt, men du må også tildele { $missing }!
+
+# $parts (String) - the body parts still missing a tracker, formatted as a list
+# $count (Number) - how many of them there are
+onboarding-assign_trackers-warning-required =
+    { $count ->
+    [one] { $parts } trenger fortsatt en tracker
+    *[other] { $parts } trenger fortsatt trackere
+    }
 
 ## Tracker mounting method choose
+onboarding-choose_mounting = Hvilken metode vil du bruke til monteringskalibrering?
 
+# Multiline text
+onboarding-choose_mounting-description = Monteringsretningen korrigerer for hvordan trackerne er plassert på kroppen din.
 
 ## Mounting method
+mounting_method_modal-title = Hvordan vil du kalibrere trackerne dine?
+mounting_method_modal-description = Monteringsretningen korrigerer for hvordan trackerne er plassert på kroppen din. Du kan endre dette senere i innstillingene.
 
+# Italicized text
+mounting_method-recommended = Anbefalt
+mounting_method-select = Velg
+mounting_method-step = Skrittmontering
+mounting_method-step-description = Ta et skritt fremover for å kalibrere trackerne dine.
+mounting_method-step-needs_positional_head = Krever et hodesett eller en tracker med posisjonssporing.
+mounting_method-pose = Poseringsmontering
+mounting_method-pose-description = Hold en skiposisjon for å kalibrere trackerne dine.
+mounting_method-manual = Manuell montering
+mounting_method-manual-description = Velg monteringsretningen manuelt for hver tracker.
 
 ## Tracker step mounting setup
-
+onboarding-step_mounting-title = Skrittbasert monteringskalibrering
+onboarding-step_mounting-description = For at trackerne skal fungere, må vi tildele dem en monteringsretning slik at den samsvarer med hvordan de er fysisk festet på kroppen.
+onboarding-step_mounting-step-title = Skrittbasert monteringskalibrering
+onboarding-step_mounting-step-0 = 1. Trykk på knappen «Monteringskalibrering».
+onboarding-step_mounting-step-1 = 2. Ta ett skritt fremover, stopp og stå helt i ro til kalibreringen er ferdig.
 
 ## Step mounting calibration
+step_mounting-title = Skrittbasert monteringskalibrering
 
+# $status (String) - StepMountingStatus enum member name
+step_mounting-instructions-WAITING_FOR_MOVEMENT = Ta et skritt fremover, og stå deretter stille.
+step_mounting-instructions-RECORDING = Stå stille når du har stoppet, vi spiller fortsatt inn.
+step_mounting-instructions-NEED_MORE_MOVEMENT = Lav sikkerhet – ta et nytt skritt eller gå tilbake til startpunktet, og stå deretter stille.
+step_mounting-instructions-PROCESSING = Vent litt, beregner monteringsforskyvningen din...
+step_mounting-status-WAITING_FOR_MOVEMENT = Venter på bevegelse...
+step_mounting-status-RECORDING = Registrerer skrittet ditt...
+step_mounting-status-NEED_MORE_MOVEMENT = Ta et nytt skritt eller gå tilbake...
+step_mounting-status-PROCESSING = Behandler...
+step_mounting-status-DONE = Ferdig!
+step_mounting-status-ERROR_NO_DATA = Kunne ikke oppdage noen bevegelse. Prøv igjen.
+step_mounting-status-ERROR_THRESHOLD_EXCEEDED = Akselerasjonen fra trackeren var ugyldig. Prøv igjen.
+step_mounting-status-ERROR_TIMEOUT = Tidsavbrudd under venting på bevegelse. Prøv igjen.
+step_mounting-cancel = Avbryt
+step_mounting-close = Lukk
+step_mounting-next = Neste steg
+step_mounting-retry = Prøv igjen
+settings-general-step_mounting_algorithm = Algoritme for skrittmontering
+settings-general-step_mounting_algorithm-description = Velg hvordan skrittmontering beregner trackerens retning ut fra skrittet ditt.
+settings-general-step_mounting_algorithm-enhanced = Forbedret (hastighet + adaptiv)
+settings-general-step_mounting_algorithm-enhanced-description = Bruker en 600 ms forbuffer og justering i hastighetsdomenet, og ber om et nytt skritt eller et skritt tilbake hvis sikkerheten er lav.
+settings-general-step_mounting_algorithm-classic = Klassisk
+settings-general-step_mounting_algorithm-classic-description = Samsvarer med oppstrøms SlimeVR: dobbeltintegrerer akselerasjon over et tidsvindu på minst 3 s og sammenligner forflytningen mellom start- og sluttpunkt.
+settings-general-fk_settings-constraint_mode = Profil for leddbegrensninger
+settings-general-fk_settings-constraint_mode-description = Velg mellom frakoblede anatomiske grenser og begrensningskjegler fra oppstrøms SlimeVR for A/B-sammenligning.
+settings-general-fk_settings-constraint_mode-anatomical = Forbedret (anatomisk)
+settings-general-fk_settings-constraint_mode-anatomical-description = Skiller ankelrotasjon sideveis (±25°) fra inversjon/eversjon, kobler knevridning til knebøy, skiller sideveis albuebøy fra underarmsrotasjon, og begrenser føttene på nytt etter IK.
+settings-general-fk_settings-constraint_mode-classic = Klassisk
+settings-general-fk_settings-constraint_mode-classic-description = Samsvarer med oppstrøms SlimeVR-begrensningskjegler (55° ankelkjegle, 65° knekjegle, ingen ny ankelbegrensning etter IK).
 
 ## Tracker manual mounting setup
-
 onboarding-manual_mounting = Manuell montering
 onboarding-manual_mounting-description = Trykk på en hver tracker og velg hvilken vei de er montert
 onboarding-manual_mounting-next = Neste steg
+onboarding-manual_mounting-automatic-title = Automatisk montert
+onboarding-manual_mounting-automatic-description = Disse ble stilt inn av en monteringskalibrering. Velg én for å angi retningen manuelt.
+onboarding-manual_mounting-assign_link-title = Mangler det en tracker?
+onboarding-manual_mounting-assign_link-description = Bare trackere som er tilordnet en kroppsdel, vises her
 
 ## Tracker automatic mounting setup
-
 onboarding-automatic_mounting-title = Monterings Kalibrering
-onboarding-automatic_mounting-description = For at SlimeVR trackere skal funke, må vi tildele en monterings-rotasjon til dine trackere for at de skal samstemme med din fysiske tracker-montering.
+onboarding-automatic_mounting-description = For at trackerne dine skal fungere, må vi tildele en monteringsretning til trackerne dine slik at de samsvarer med den fysiske monteringen av dem.
 onboarding-automatic_mounting-manual_mounting = Sett opp montering manuelt
 onboarding-automatic_mounting-next = Neste steg
 onboarding-automatic_mounting-prev_step = Forrige steg
@@ -450,32 +1431,78 @@ onboarding-automatic_mounting-done-title = Monterings-rotasjoner kalibrert.
 onboarding-automatic_mounting-done-description = Din monterings-kalibrasjon er fullført!
 onboarding-automatic_mounting-done-restart = Tilbake til start
 onboarding-automatic_mounting-mounting_reset-title = Monterings nullstilling
+onboarding-automatic_mounting-mounting_reset-step-0 = 1. Gå ned i en «skiposisjon» med bøyde knær og overkroppen lent forover{ $feet ->
+    [tiptoe] , mens du står på tærne
+    *[flat] { "" }
+    }. { $arms ->
+    [forward] Strekk armene rett frem foran deg.
+    [tpose_up] Strekk armene rett ut til sidene i 90 grader.
+    [tpose_down] La armene henge rett ned langs sidene.
+    *[back] Hold armene bøyd.
+    }
 onboarding-automatic_mounting-mounting_reset-step-1 = 2. Trykk på "Nullstill montering" knappen og vent 3 sekunder før trackernes monterings-rotasjon nullstilles.
+onboarding-automatic_mounting-mounting_reset-feet-step-0 = 1. Stå på tærne med begge føttene pekende rett frem. Alternativt kan du gjøre dette mens du sitter på en stol.
+onboarding-automatic_mounting-mounting_reset-feet-step-1 = 2. Trykk på knappen «Fotkalibrering» og vent i 3 sekunder før monteringsretningen til trackerne tilbakestilles.
 onboarding-automatic_mounting-preparation-title = Forberedning
+onboarding-automatic_mounting-preparation-v2-step-0 = 1. Trykk på knappen «Full tilbakestilling».
+onboarding-automatic_mounting-preparation-v2-step-1 = 2. Stå oppreist med armene langs sidene. Sørg for å se rett frem.
+onboarding-automatic_mounting-preparation-v2-step-2 = 3. Hold stillingen til nedtellingen på 3 sekunder er ferdig.
+onboarding-automatic_mounting-preparation-v2-done = Det ser ut til at du allerede har utført en full tilbakestilling nylig!
+onboarding-automatic_mounting-preparation-example-front = Stå oppreist med beina parallelt, armene langs sidene, og se rett frem.
+onboarding-automatic_mounting-preparation-example-side = Sett fra siden skal du stå rett og ikke lene deg.
+onboarding-automatic_mounting-preparation-example-wrong = Ikke sprik med bein eller armer.
+onboarding-automatic_mounting-return-home = Ferdig
 
 ## Tracker manual proportions setup
-
+onboarding-manual_proportions-back-scaled = Tilbake til skalerte proporsjoner
+onboarding-manual_proportions-fine_tuning_button = Finjuster proporsjoner automatisk
+onboarding-manual_proportions-fine_tuning_button-disabled-tooltip = Koble til et VR-headset for å bruke automatisk finjustering
+onboarding-manual_proportions-export = Eksporter proporsjoner
+onboarding-manual_proportions-import = Importer proporsjoner
+onboarding-manual_proportions-normal_increment = Normalt trinn
+onboarding-manual_proportions-precise_increment = Presist trinn
+onboarding-manual_proportions-grouped_proportions = Grupperte proporsjoner
+onboarding-manual_proportions-all_proportions = Alle proporsjoner
+onboarding-manual_proportions-estimated_height = Estimert brukerhøyde
 
 ## Tracker automatic proportions setup
-
 onboarding-automatic_proportions-back = Gå tilbake til Nullstillings opplæring
 onboarding-automatic_proportions-title = Mål opp kroppen din
-onboarding-automatic_proportions-description = For at SlimeVR trackere skal funke, må vi vite lengden på beinene dine. Denne korte kalibreringen kan måle det opp for deg.
+onboarding-automatic_proportions-description = For at trackerne dine skal fungere, må vi vite lengden på knoklene dine. Denne korte kalibreringen måler det for deg.
 onboarding-automatic_proportions-prev_step = Forrige steg
 onboarding-automatic_proportions-put_trackers_on-title = Ta på deg alle dine trackere
 onboarding-automatic_proportions-put_trackers_on-description = For å kalibrere dine proporsjoner, bruker vi trackerne du akkurat har tildelt. Ta på deg alle dine trackere, du kan se hvem som går hvor i figuren til høyre.
 onboarding-automatic_proportions-put_trackers_on-next = Jeg har alle mine trackere på
+onboarding-automatic_proportions-requirements-title = Krav
+
+# Each line of text is a different list item
+onboarding-automatic_proportions-requirements-descriptionv2 = Du har minst nok trackere til å spore føttene dine (vanligvis 5 trackere).
+    Du har slått på og tatt på deg trackerne og headsettet.
+    Trackerne og headsettet er koblet til { -app-name }-serveren og fungerer som de skal (f.eks. ingen hakking, frakobling osv.).
+    Headsettet sender posisjonsdata til { -app-name }-serveren (dette betyr vanligvis at SteamVR kjører og er koblet til { -app-name } via SlimeVRs SteamVR-driver).
+    Sporingen fungerer og gjengir bevegelsene dine nøyaktig (f.eks. har du utført en full tilbakestilling, og de beveger seg i riktig retning når du sparker, bøyer deg fremover, sitter osv.).
+onboarding-automatic_proportions-requirements-next = Jeg har lest kravene
 onboarding-automatic_proportions-start_recording-title = Gjør deg klar til å bevege deg
 onboarding-automatic_proportions-start_recording-description = Vi kommer nå til å spille inn noen spesifikke poseringer og bevegelser. Disse vil bli vist i den neste skjermen. Gjør deg klar til å starte når du trykker på knappen!
 onboarding-automatic_proportions-start_recording-next = Start Innspilling
+onboarding-automatic_proportions-recording-title = OPPTAK
 onboarding-automatic_proportions-recording-description-p0 = Innspilling pågår...
 onboarding-automatic_proportions-recording-description-p1 = Utfør bevegelsene vist nedenfor:
+
+# Each line of text is a different list item
+onboarding-automatic_proportions-recording-steps = Stå rett opp og ned og rull hodet i en sirkel.
+    Bøy ryggen fremover og sett deg på huk. Mens du sitter på huk, se til venstre, og deretter til høyre.
+    Vri overkroppen mot venstre (mot klokken), og strekk deg ned mot gulvet.
+    Vri overkroppen mot høyre (med klokken), og strekk deg ned mot gulvet.
+    Beveg hoftene i en sirkel som om du bruker en rockering.
+    Hvis det er tid igjen på opptaket, kan du gjenta disse trinnene til det er ferdig.
 onboarding-automatic_proportions-recording-processing = Jobber med resultatet
+
 # $time (Number) - Seconds left for the automatic calibration recording to finish (max 20)
 onboarding-automatic_proportions-recording-timer =
     { $time ->
-        [one] 1 sekund igjen
-       *[other] { $time } sekunder igjen
+    [one] 1 sekund igjen
+    *[other] { $time } sekunder igjen
     }
 onboarding-automatic_proportions-verify_results-title = Bekreft resultatene
 onboarding-automatic_proportions-verify_results-description = Sjekk resultatene under, ser de riktige ut?
@@ -485,55 +1512,838 @@ onboarding-automatic_proportions-verify_results-redo = Gjør om innspillingen
 onboarding-automatic_proportions-verify_results-confirm = De er riktige
 onboarding-automatic_proportions-done-title = Kropp målt og lagret.
 onboarding-automatic_proportions-done-description = Din kropps-proposisjons kalibrering er fullført!
+onboarding-automatic_proportions-error_modal-v2 = <b>Advarsel:</b> Det oppsto en feil under estimering av proporsjoner!
+    Dette skyldes sannsynligvis et problem med monteringskalibreringen. Sørg for at sporingen fungerer som den skal før du prøver på nytt.
+    Vennligst <docs>sjekk dokumentasjonen</docs> eller bli med på vår <discord>Discord</discord> for hjelp ^_^
+onboarding-automatic_proportions-error_modal-confirm = Forstått!
+onboarding-automatic_proportions-smol_warning = Den konfigurerte høyden din på { $height } er lavere enn minste godtatte høyde på { $minHeight }.
+    <b>Vennligst gjør målingene på nytt og sørg for at de er riktige.</b>
+onboarding-automatic_proportions-smol_warning-cancel = Gå tilbake
 
 ## User height calibration
-
+onboarding-user_height-title = Hvor høy er du?
+onboarding-user_height-need_head_tracker = Et headset og kontrollere med posisjonssporing kreves for å utføre kalibreringen.
+onboarding-user_height-calculate = Beregn høyden min automatisk
+onboarding-user_height-error_bounds = Verdien er for høy eller for lav
+onboarding-user_height-error_format = Feil format
+onboarding-user_height-next_step = Fortsett og lagre
+onboarding-user_height-manual-proportions = Manuelle proporsjoner
+onboarding-user_height-calibration-title = Kalibreringsfremdrift
+onboarding-user_height-calibration-RECORDING_FLOOR = Berør gulvet med spissen av kontrolleren
+onboarding-user_height-calibration-WAITING_FOR_RISE = Reis deg opp igjen
+onboarding-user_height-calibration-WAITING_FOR_FW_LOOK = Reis deg opp igjen og se rett frem
+onboarding-user_height-calibration-WAITING_FOR_FW_LOOK-ok = Sørg for at hodet er rett
+onboarding-user_height-calibration-WAITING_FOR_FW_LOOK-low = Ikke se ned i gulvet
+onboarding-user_height-calibration-WAITING_FOR_FW_LOOK-high = Ikke se for høyt opp
+onboarding-user_height-calibration-WAITING_FOR_CONTROLLER_PITCH = Sørg for at kontrolleren peker nedover
+onboarding-user_height-calibration-RECORDING_HEIGHT = Reis deg opp og stå helt i ro!
+onboarding-user_height-calibration-DONE = Vellykket!
+onboarding-user_height-calibration-ERROR_TIMEOUT = Kalibreringen fikk tidsavbrudd, prøv på nytt.
+onboarding-user_height-calibration-ERROR_TOO_HIGH = Den registrerte brukerhøyden er for høy, prøv på nytt.
+onboarding-user_height-calibration-ERROR_TOO_SMALL = Den registrerte brukerhøyden er for lav. Sørg for å stå rett og se rett frem på slutten av kalibreringen.
+onboarding-user_height-calibration-error = Kalibrering mislyktes
+onboarding-user_height-manual-tip = Mens du justerer høyden din, kan du prøve ulike stillinger og se hvordan skjelettet samsvarer med kroppen din.
+onboarding-user_height-reset-warning = <b>Advarsel:</b> Dette vil tilbakestille proporsjonene dine slik at de baseres på høyden din.
+    Er du sikker på at du vil gjøre dette?
 
 ## Home
-
+home-settings = Innstillinger for startsiden
 home-settings-close = Lukk
+home-connection_group-wifi = Wi-Fi-trackere
+home-connection_group-driver = VR-enheter
+home-connection_group-vmc = VMC-trackere
+home-connection_group-vrc = VRChat OSC-trackere
+home-new_trackers-count =
+    { $count ->
+    [one] { $count } ny tracker
+    *[other] { $count } nye trackere
+    }
+home-new_trackers-pill = { $count } nye
+home-new_trackers-add = Legg til
+home-new_trackers-add_all = Legg til alle
+home-new_trackers-adding = Kobler til…
+home-new_trackers-ignore = Ignorer til { -app-name } startes på nytt
+home-new_trackers-official_board = SlimeVR-tracker
+home-no_trackers-title = Ingen trackere tilkoblet
+home-no_trackers-description = Koble til en tracker eller slå på dine eksisterende trackere for å komme i gang
 home-no_trackers-connect = Koble til trackere
+home-no_trackers-guide = Vis oppsettveiledning
+
+# Accessible names and tooltips for the icon-only buttons in a connection group's toolbox
+tracker-connection-metrics = Sanntidstelemetri
+tracker-connection-dongle_settings = Dongle-innstillinger
+tracker-connection-collapse = Skjul gruppe
+tracker-connection-expand = Utvid gruppe
 
 ## Trackers Still On notification
-
+trackers_still_on-modal-title = Trackere er fortsatt på
+trackers_still_on-modal-description = Én eller flere trackere er fortsatt på.
+    Vil du likevel avslutte { -app-name }?
 trackers_still_on-modal-confirm = Avslutt { -app-name }
+trackers_still_on-modal-cancel = Vent litt...
 
 ## Firmware tool globals
-
+firmware_tool-next_step = Neste trinn
+firmware_tool-previous_step = Forrige trinn
+firmware_tool-ok = Ser bra ut
+firmware_tool-retry = Prøv på nytt
+firmware_tool-select_all = Velg alle trackere
 firmware_tool-loading = Laster...
 
 ## Firmware tool Steps
+firmware_tool = DIY-fastvareverktøy
+firmware_tool-description = Lar deg konfigurere og flashe dine DIY-trackere
+firmware_tool-not_available = Ops, fastvareverktøyet er ikke tilgjengelig for øyeblikket. Kom tilbake senere!
+firmware_tool-not_compatible = Fastvareverktøyet er ikke kompatibelt med denne versjonen av serveren. Vennligst oppdater serveren din!
+firmware_tool-select_source = Velg fastvaren du vil flashe
+firmware_tool-select_source-description = Velg fastvaren du vil flashe på kortet ditt
+firmware_tool-select_source-error = Kunne ikke laste kilder
+firmware_tool-select_source-board_type = Korttype
+firmware_tool-select_source-firmware = Fastvarekilde
+firmware_tool-select_source-version = Fastvareversjon
+firmware_tool-select_source-official = SlimeVR
+firmware_tool-select_source-dev = Utvikling
+firmware_tool-select_source-latest = Siste
+firmware_tool-select_source-prerelease = Forhåndsutgivelse
+firmware_tool-select_source-not_selected = Ingen kilde valgt
+firmware_tool-select_source-no_boards = Ingen tilgjengelige kort for denne kilden
+firmware_tool-select_source-no_versions = Ingen tilgjengelige versjoner for denne kilden
+firmware_tool-board_defaults = Konfigurer kortet ditt
+firmware_tool-board_defaults-description = Angi pinner eller innstillinger som samsvarer med maskinvaren din
+firmware_tool-board_defaults-add = Legg til
 
+# Accessible name for the trash icon that removes a component
+firmware_tool-board_defaults-remove = Fjern
+firmware_tool-board_defaults-reset = Tilbakestill til standard
+firmware_tool-board_defaults-error-required = Påkrevd felt
+firmware_tool-board_defaults-error-format = Ugyldig format
+firmware_tool-board_defaults-error-format-number = Ikke et tall
+firmware_tool-flash_method_step = Flashemetode
+firmware_tool-flash_method_step-description = Velg flashemetoden du vil bruke
+firmware_tool-flash_method_step-ota-v2 =
+    .label = Wi-Fi
+    .description = Bruk trådløs metode (OTA). Trackeren din bruker Wi-Fi til å oppdatere fastvaren. Fungerer bare på trackere som allerede er konfigurert.
+firmware_tool-flash_method_step-ota-info = Vi bruker Wi-Fi-påloggingsopplysningene dine til å flashe trackeren og bekrefte at alt fungerte som det skulle.
+    <b>Vi lagrer ikke Wi-Fi-påloggingsopplysningene dine!</b>
+firmware_tool-flash_method_step-serial-v2 =
+    .label = USB
+    .description = Bruk en USB-kabel til å oppdatere trackeren din.
+firmware_tool-flashbtn_step = Trykk på oppstartsknappen
+firmware_tool-flashbtn_step-description = Før du går videre til neste trinn, er det noen ting du må gjøre
+firmware_tool-flashbtn_step-board_SLIMEVR = Slå av trackeren, ta av dekselet (hvis det finnes), koble USB-kabelen til datamaskinen, og følg deretter trinnene for din SlimeVR-kortrevisjon:
+firmware_tool-flashbtn_step-board_SLIMEVR-r11-v2 = Slå på trackeren mens du kortslutter den andre rektangulære FLASH-kontaktflaten fra kanten på oversiden av kortet mot metallskjoldet på mikrokontrolleren. LED-lampen på trackeren skal blinke kort.
+firmware_tool-flashbtn_step-board_SLIMEVR-r12-v2 = Slå på trackeren mens du kortslutter den runde FLASH-kontaktflaten på oversiden av kortet mot metallskjoldet på mikrokontrolleren. LED-lampen på trackeren skal blinke kort.
+firmware_tool-flashbtn_step-board_SLIMEVR-r14-v2 = Slå på trackeren mens du holder inne FLASH-knappen på oversiden av kortet. LED-lampen på trackeren skal blinke kort.
+firmware_tool-flashbtn_step-board_OTHER = Før flashing må du sannsynligvis sette trackeren i oppstartslastermodus (bootloader).
+    Som regel betyr dette å trykke på oppstartsknappen på kortet før flasheprosessen starter.
+    Hvis flasheprosessen får tidsavbrudd i starten, betyr det sannsynligvis at trackeren ikke var i oppstartslastermodus.
+    Se flasheveiledningen for kortet ditt for å finne ut hvordan du går inn i oppstartslastermodus.
+firmware_tool-flash_method_ota-title = Flashing via Wi-Fi
+firmware_tool-flash_method_ota-devices = Oppdagede OTA-enheter:
+firmware_tool-flash_method_ota-no_devices = Det finnes ingen kort som kan oppdateres med OTA. Sørg for at du har valgt riktig korttype
+firmware_tool-flash_method_serial-title = Flashing via USB
+firmware_tool-flash_method_serial-wifi = Wi-Fi-påloggingsopplysninger:
+firmware_tool-flash_method_serial-devices-label = Oppdagede serieportenheter:
+firmware_tool-flash_method_serial-devices-placeholder = Velg en serieportenhet
+firmware_tool-flash_method_serial-unknown_device = { $name } (ukjent)
+firmware_tool-flash_method_serial-no_devices = Ingen kompatible serieportenheter ble oppdaget, sørg for at trackeren er koblet til
+firmware_tool-build_step = Bygger
+firmware_tool-build_step-description = Fastvaren bygges, vennligst vent
+firmware_tool-flashing_step = Flasher
+firmware_tool-flashing_step-description = Trackerne dine flashes, følg instruksjonene på skjermen
+firmware_tool-flashing_step-warning-v2 = Ikke koble fra eller slå av trackeren under opplastingen med mindre du får beskjed om det, da det kan gjøre kortet ubrukelig
+firmware_tool-flashing_step-flash_more = Flash flere trackere
+firmware_tool-flashing_step-exit = Avslutt
 
 ## firmware tool build status
-
+firmware_tool-build-QUEUED = Venter på bygging...
+firmware_tool-build-CREATING_BUILD_FOLDER = Oppretter byggemappe
+firmware_tool-build-DOWNLOADING_SOURCE = Laster ned kildekoden
+firmware_tool-build-EXTRACTING_SOURCE = Pakker ut kildekoden
+firmware_tool-build-BUILDING = Bygger fastvaren
+firmware_tool-build-SAVING = Lagrer bygget
+firmware_tool-build-DONE = Bygging fullført
+firmware_tool-build-ERROR = Kunne ikke bygge fastvaren
 
 ## Firmware update status
-
+firmware_update-status-DOWNLOADING = Laster ned fastvaren
+firmware_update-status-NEED_MANUAL_REBOOT-v2 = Slå trackeren av og på igjen
+firmware_update-status-AUTHENTICATING = Autentiserer med MCU-en
+firmware_update-status-UPLOADING = Laster opp fastvaren
+firmware_update-status-SYNCING_WITH_MCU = Synkroniserer med MCU-en
+firmware_update-status-REBOOTING = Installerer oppdateringen
+firmware_update-status-PROVISIONING = Angir Wi-Fi-påloggingsopplysninger
+firmware_update-status-DONE = Oppdatering fullført!
+firmware_update-status-ERROR_DEVICE_NOT_FOUND = Fant ikke enheten
+firmware_update-status-ERROR_TIMEOUT = Oppdateringsprosessen fikk tidsavbrudd
+firmware_update-status-ERROR_DOWNLOAD_FAILED = Kunne ikke laste ned fastvaren
+firmware_update-status-ERROR_AUTHENTICATION_FAILED = Kunne ikke autentisere med MCU-en
+firmware_update-status-ERROR_UPLOAD_FAILED = Kunne ikke laste opp fastvaren
+firmware_update-status-ERROR_PROVISIONING_FAILED = Kunne ikke angi Wi-Fi-påloggingsopplysninger
+firmware_update-status-ERROR_UNSUPPORTED_METHOD = Oppdateringsmetoden støttes ikke
+firmware_update-status-ERROR_UNKNOWN = Ukjent feil
 
 ## Dedicated Firmware Update Page
-
+firmware_update-title = Fastvareoppdatering
+firmware_update-devices = Tilgjengelige enheter
+firmware_update-devices-description = Velg trackerne du vil oppdatere til den nyeste versjonen av SlimeVR-fastvaren.
+firmware_update-no_devices = Sørg for at trackerne du vil oppdatere er PÅ og koblet til Wi-Fi!
+firmware_update-changelog-title = Oppdaterer til {$version}
+firmware_update-looking_for_devices = Ser etter enheter å oppdatere...
+firmware_update-retry = Prøv på nytt
+firmware_update-update = Oppdater valgte trackere
+firmware_update-exit = Avslutt
 
 ## Tray Menu
-
+tray_menu-show = Vis
+tray_menu-hide = Skjul
+tray_menu-quit = Avslutt
 
 ## First exit modal
+tray_or_exit_modal-title = Hva skal lukkeknappen gjøre?
 
+# Multiline text
+tray_or_exit_modal-description = Velg om du vil avslutte serveren eller minimere den til systemstatusfeltet når du klikker på lukkeknappen.
+
+    Du kan endre dette senere i innstillingene for grensesnittet!
+tray_or_exit_modal-radio-exit = Avslutt ved lukking
+tray_or_exit_modal-radio-tray = Minimer til systemstatusfeltet
+tray_or_exit_modal-submit = Lagre
 tray_or_exit_modal-cancel = Avbryt
 
 ## Unknown device modal
 
+# VRChat config warnings
+vrc_config-page-title = Advarsler for VRChat-konfigurasjon
+vrc_config-page-desc = Denne siden viser statusen for VRChat-innstillingene dine og hvilke innstillinger som ikke er kompatible med { -app-name }. Det anbefales på det sterkeste at du retter eventuelle advarsler som vises her, for å få den beste brukeropplevelsen med { -app-name }.
+vrc_config-page-help = Finner du ikke innstillingene?
+vrc_config-page-help-desc = Ta en titt på <a>dokumentasjonen vår om dette emnet!</a>
+vrc_config-page-big_menu = Sporing og IK (stor meny)
+vrc_config-page-big_menu-desc = Innstillinger knyttet til IK i den store innstillingsmenyen
+vrc_config-page-wrist_menu = Sporing og IK (håndleddsmeny)
+vrc_config-page-wrist_menu-desc = Innstillinger knyttet til IK i den lille innstillingsmenyen (håndleddsmenyen)
+vrc_config-on = På
+vrc_config-off = Av
+vrc_config-setting_name = Navn på VRChat-innstilling
+vrc_config-recommended_value = Anbefalt verdi
+vrc_config-current_value = Gjeldende verdi
+vrc_config-mute = Demp advarsel
+vrc_config-mute-btn = Demp
+vrc_config-unmute-btn = Opphev demping
+vrc_config-legacy_mode = Bruk eldre IK-løser
+vrc_config-disable_shoulder_tracking = Deaktiver skuldersporing
+vrc_config-tracker_model = FBT-sporermodell
+vrc_config-avatar_measurement_type = Avatarmåling
+vrc_config-calibration_visuals = Vis kalibreringsgrafikk
+vrc_config-user_height = Brukerens virkelige høyde
 vrc_config-tracker_model-UNKNOWN = Ukjent
+vrc_config-tracker_model-AXIS = Akse
+vrc_config-tracker_model-BOX = Boks
+vrc_config-tracker_model-SPHERE = Kule
+vrc_config-tracker_model-SYSTEM = System
 vrc_config-avatar_measurement_type-UNKNOWN = Ukjent
+vrc_config-avatar_measurement_type-HEIGHT = Høyde
+vrc_config-avatar_measurement_type-ARM_SPAN = Armspenn
 
 ## Error collection consent modal
-
+error_collection_modal-title = Kan vi samle inn feilrapporter?
+error_collection_modal-subtitle = Å dele feilrapporter hjelper oss med å finne og rette feil raskere.
+error_collection_modal-change_later = Du kan endre denne innstillingen senere i Atferd-delen på innstillingssiden.
+error_collection_modal-confirm = Jeg godtar
+error_collection_modal-cancel = Jeg vil ikke
 
 ## Crash screen
-
+crash_screen-title = Noe gikk galt
+crash_screen-description = Grensesnittet krasjet. Å laste inn på nytt løser det vanligvis. Hvis du rapporterer dette problemet, bør du legge ved feil-ID-en nedenfor.
+crash_screen-event_id = Feil-ID: { $id }
+crash_screen-copy = Kopier feil-ID
+crash_screen-reload = Last inn på nytt
 
 ## Tracking checklist section
-
+tracking_checklist = Sjekkliste for sporing
+tracking_checklist-settings = Innstillinger for sjekkliste for sporing
 tracking_checklist-settings-close = Lukk
+
+# Accessible name and tooltip for the icon-only button that collapses/expands the checklist panel
+tracking_checklist-collapse = Slå sammen sjekkliste
+tracking_checklist-expand = Utvid sjekkliste
+tracking_checklist-status-incomplete = Du er ikke klar til å bruke { -app-name }!
+tracking_checklist-status-partial =
+    { $count ->
+    [one] Du har 1 advarsel!
+    *[other] Du har { $count } advarsler!
+    }
+tracking_checklist-status-complete = Du er klar til å bruke { -app-name }!
+tracking_checklist-MOUNTING_METHOD = Velg en metode for monteringskalibrering
+tracking_checklist-MOUNTING_METHOD-desc = Velg hvordan sporerne skal kalibreres etter hvordan de er montert på kroppen din.
+tracking_checklist-MOUNTING_METHOD-settings_desc = Vises når du ikke har valgt en metode for monteringskalibrering.
+tracking_checklist-MOUNTING_CALIBRATION = Utfør en monteringskalibrering
+tracking_checklist-MOUNTING_CALIBRATION-settings_desc = Vises når sporerne dine trenger en monteringskalibrering.
+tracking_checklist-FEET_MOUNTING_CALIBRATION = Utfør en monteringskalibrering for føtter
+tracking_checklist-FEET_MOUNTING_CALIBRATION-settings_desc = Vises når fotsporerne dine trenger en monteringskalibrering.
+tracking_checklist-FULL_RESET = Utfør en full tilbakestilling
+tracking_checklist-FULL_RESET-desc = Noen sporere må tilbakestilles.
+tracking_checklist-FULL_RESET-settings_desc = Vises når noen av sporerne dine trenger en full tilbakestilling.
+tracking_checklist-STEAMVR_DISCONNECTED = Koble til SteamVR
+tracking_checklist-STEAMVR_DISCONNECTED-desc = SteamVR kjører ikke, eller du har ikke koblet hodesettet ditt til SteamVR ennå.
+tracking_checklist-STEAMVR_DISCONNECTED-settings_desc = Vises når SteamVR ikke kjører eller SlimeVR-driveren ikke lastes inn.
+tracking_checklist-STEAMVR_DISCONNECTED-driver_blocked-desc = Driveren har blitt blokkert av SteamVR på grunn av en tidligere SteamVR-krasj.
+tracking_checklist-STEAMVR_DISCONNECTED-driver_disabled-desc = Driveren er deaktivert i SteamVR-innstillingene.
+tracking_checklist-STEAMVR_DISCONNECTED-driver_not_installed-desc = Driveren er ikke installert.
+tracking_checklist-STEAMVR_DISCONNECTED-open = Start SteamVR
+tracking_checklist-STEAMVR_DISCONNECTED-enable = Aktiver driver
+tracking_checklist-STEAMVR_HANDS_ENABLED = Håndsporere er slått på
+tracking_checklist-STEAMVR_HANDS_ENABLED-desc = Du har aktivert de virtuelle håndsporerne i SteamVR. Dette vil føre til at knappetrykk ikke fungerer i SteamVR og i spill.
+tracking_checklist-STEAMVR_HANDS_ENABLED-settings_desc = Vises når hendene dine rutes til SteamVR/Monado på en måte som erstatter inndataene fra de fysiske kontrollerne dine.
+tracking_checklist-STEAMVR_HANDS_ENABLED-go = Deaktiver dem
+tracking_checklist-STANDABLE_INSTALLED = Standable er installert
+tracking_checklist-STANDABLE_INSTALLED-desc = Standable forårsaker ofte sporingsproblemer når det brukes sammen med { -app-name }. Standable bør avinstalleres fullstendig i Steam for å unngå problemer.
+    Du må lukke SteamVR før du avinstallerer Standable i Steam.
+tracking_checklist-STANDABLE_INSTALLED-settings_desc = Vises når Standable er installert, fordi det ofte forårsaker sporingsproblemer med { -app-name }.
+tracking_checklist-TRACKERS_REST_CALIBRATION = Kalibrer sporerne dine
+tracking_checklist-TRACKERS_REST_CALIBRATION-desc = Du har ikke utført sporerkalibrering. La sporerne (markert i gult) ligge i ro på en stabil overflate i noen sekunder.
+tracking_checklist-TRACKERS_REST_CALIBRATION-settings_desc = Vises når sporerne dine fortsatt må ligge i ro på en stabil overflate for å kalibreres.
+tracking_checklist-TRACKER_ERROR = Sporere med feil
+tracking_checklist-TRACKER_ERROR-desc = Noen av sporerne dine har en feil. Start sporerne som er markert i gult på nytt.
+tracking_checklist-TRACKER_ERROR-settings_desc = Vises når en sporer rapporterer en feil og må startes på nytt.
+tracking_checklist-VRCHAT_SETTINGS = Konfigurer VRChat-innstillinger
+tracking_checklist-VRCHAT_SETTINGS-desc = Du har feilkonfigurerte VRChat-innstillinger! Dette kan påvirke sporingen din negativt.
+tracking_checklist-VRCHAT_SETTINGS-settings_desc = Vises når VRChat-innstillingene dine kan svekke sporingen.
+tracking_checklist-VRCHAT_SETTINGS-open = Gå til VRChat-advarsler
+tracking_checklist-UNASSIGNED_HMD = VR-hodesettet er ikke tilordnet hode
+tracking_checklist-UNASSIGNED_HMD-desc = VR-hodesettet bør være tilordnet som hodesporer.
+tracking_checklist-UNASSIGNED_HMD-settings_desc = Vises når VR-hodesettet ikke er tilordnet hodet.
+tracking_checklist-NETWORK_PROFILE_PUBLIC = Endre nettverksprofilen din
+tracking_checklist-NETWORK_PROFILE_PUBLIC-desc =
+    { $count ->
+    [one] Nettverksprofilen din er for øyeblikket satt til Offentlig ({ $adapters }).
+    Dette anbefales ikke for at { -app-name } skal fungere som det skal.
+    <PublicFixLink>Se hvordan du fikser det her.</PublicFixLink>
+    *[other] Noen av nettverkskortene dine er satt til offentlig:
+    { $adapters }
+    Dette anbefales ikke for at { -app-name } skal fungere som det skal.
+    <PublicFixLink>Se hvordan du fikser det her.</PublicFixLink>
+    }
+tracking_checklist-NETWORK_PROFILE_PUBLIC-open = Åpne Kontrollpanel
+tracking_checklist-NETWORK_PROFILE_PUBLIC-settings_desc = Vises når et nettverkskort er satt til Offentlig, noe som kan hindre sporerne i å koble til.
+tracking_checklist-STAY_ALIGNED_CONFIGURED = Konfigurer Stay Aligned
+tracking_checklist-STAY_ALIGNED_CONFIGURED-desc = Registrer Stay Aligned-positurene for å redusere avdrift
+tracking_checklist-STAY_ALIGNED_CONFIGURED-settings_desc = Vises når Stay Aligned ikke er aktivert.
+tracking_checklist-STAY_ALIGNED_CONFIGURED-open = Åpne Stay Aligned-innstillinger
+tracking_checklist-VRCHAT_OSC_TRACKING_DISABLED = Aktiver OSC-sporingsdata i VRChat
+tracking_checklist-VRCHAT_OSC_TRACKING_DISABLED-desc = VRChat er tilkoblet, men sender ikke tilbake sporingsdata for hode og hender. Slå på bryteren for OSC-sporingsdata i VRChats innstillinger. <OscTrackingLink>Se hvordan du aktiverer det.</OscTrackingLink>
+tracking_checklist-VRCHAT_OSC_TRACKING_DISABLED-settings_desc = Vises når VRChat er tilkoblet, men ikke sender tilbake sporingsdata for hode og hender.
+tracking_checklist-VRCHAT_OSC_TRACKING_DISABLED-open = Gå til VRChat OSC-innstillinger
+tracking_checklist-ignore = Ignorer
+preview-recenter_mocap = Sentrer mocap-modus på nytt
+preview-disable_render = Deaktiver gjengivelse
+preview-disabled_render = Gjengivelse deaktivert
+preview-render_mode = Endre gjengivelsesmodus
+preview-reset_camera = Tilbakestill kamera
 toolbar-mounting_calibration = Monterings nullstilling
+toolbar-mounting_calibration-pick_method = Velg monteringsmetode
+toolbar-mounting_calibration-default = Kropp
 toolbar-mounting_calibration-feet = Føtter
+toolbar-mounting_calibration-toes = Tær
+toolbar-mounting_calibration-fingers = Fingre
+toolbar-drift_reset = Avdriftstilbakestilling
+toolbar-assigned_trackers =
+    { $count ->
+    [one] { $count } sporer tilordnet
+    *[other] { $count } sporere tilordnet
+    }
+toolbar-unassigned_trackers =
+    { $count ->
+    [one] { $count } sporer ikke tilordnet
+    *[other] { $count } sporere ikke tilordnet
+    }
+
+## Native app
+titlebar-restore = Gjenopprett vindu
+navbar-checklist = Sjekkliste
+navbar-more = Mer
+navbar-vr_mode = VR-modus
+sidebar-skeleton = 3D-skjelett
+sidebar-skeleton-unavailable = Skjelettforhåndsvisning utilgjengelig
+bvh-save_path = BVH-filbane
+home-connection_group-hid = HID-sporere
+home-connection_group-dongle = Dongle #{ $id }
+home-no_assigned_trackers-title = Ingen tilordnede sporere
+home-no_assigned_trackers-description = Tilordne sporerne dine for å vise dem i denne listen.
+tracker-table-column-signal = Ping / signalstyrke
+tracker-connection-rssi_series = { $tracker } · RSSI
+tracker-connection-loss_series = { $tracker } · { tracker-infos-packet_loss }
+tracker-connection-metrics_empty = Ingen nylig radiotelemetri
+tracker-stay_aligned-locked = Stay Aligned låst
+tracking_checklist-FIRMWARE_UPDATE = Oppdater sporerfastvare
+
+## Native settings
+settings-section-select = Innstillingsseksjon
+settings-host-feature_unavailable = { $feature } er utilgjengelig på denne verten.
+settings-host-service_unavailable = Denne verten tilbyr ikke en innstillingstjeneste.
+settings-profiles-active = Aktiv profil
+settings-profiles-active_badge = Aktiv
+settings-profiles-no_active = Ingen aktiv profil
+settings-interface-behavior-start_on_boot = Start når jeg logger inn
+settings-interface-behavior-performance = Ytelse
+settings-interface-behavior-fast_mode = Hurtigmodus
+settings-interface-behavior-fast_mode-description = Oppdater sanntidsgrensesnittet oftere.
+settings-home-trackers = Vis sporere
+settings-home-trackers-assigned = Tilordnede sporere
+settings-home-trackers-all = Alle sporere
+settings-keybinds-delay_ms = Forsinkelse (millisekunder)
+settings-keybinds-edit = Rediger
+settings-keybinds-empty = Ingen snarveishandlinger er registrert.
+settings-keybinds-record = Registrer snarvei
+settings-keybinds-unbound = Ikke bundet
+settings-tracking-filtering-description = Balanser redusert skjelving mot sporingsforsinkelse.
+settings-tracking-position_constraints = Posisjon og begrensninger
+settings-trackers-calibration_group = Magnetometer og kalibrering
+settings-trackers-calibration_mode = Kalibreringsmodus
+settings-trackers-drift_compensation = Avdriftskompensasjon
+settings-value-seconds = { $label } (sekunder)
+settings-resets-delays = Forsinkelser for tilbakestilling
+settings-resets-delays-description = Tid til å komme i posisjon før hver tilbakestilling.
+settings-resets-tap = Trykk for å tilbakestille
+settings-resets-tap-description = Aktiver tilbakestillingsbevegelser på støttede sporere.
+settings-routing-cell-fixed = Fast
+settings-routing-cell-na = I/T
+settings-routing-output-driver_short = Driver
+settings-routing-output-vrc_short = VRC
+settings-osc-vrchat-send_head = Send hode
+settings-osc-vrchat-send_toes = Send tær
+settings-osc-vrchat-use_oscquery = Oppdag med OSCQuery
+settings-osc-vmc-avatar-pick = Velg avatar (.vrm eller .glb)…
+settings-osc-vmc-avatar-clear = Fjern avatar
+settings-osc-vmc-avatar-none = Ingen VRM-avatar lastet inn
+vrc_config-badge-matches = Samsvarer
+vrc_config-badge-muted = Dempet
+vrc_config-badge-review = Gjennomgå
+vrc_config-empty = Ingen innstillinger å kontrollere.
+settings-serial-auto = Auto
+settings-serial-baud = { $baud } baud
+settings-serial-connect_tracker = Koble til en sporer via USB og velg serieporten dens.
+settings-serial-connection_failed = Seriell tilkobling mislyktes
+settings-serial-device_disconnected = Den valgte sporeren ble koblet fra.
+settings-serial-device_info = Enhetsinfo
+settings-serial-factory_reset-confirm = Tilbakestille { $tracker } til fabrikkinnstillinger?
+settings-serial-factory_reset-loss = Sporerens Wi-Fi-påloggingsinformasjon og kalibrering blir slettet.
+settings-serial-unavailable = Denne verten tilbyr ikke en seriell konsoll.
+settings-serial-waiting_output = Venter på seriell utdata.
+settings-logs-level-all = Alle nivåer
+settings-logs-level-trace = Sporing
+settings-logs-matches_empty = Ingen loggoppføringer samsvarer med det valgte nivået.
+settings-logs-unavailable = Loggstrømming er ikke tilgjengelig på denne verten.
+settings-config-title = Konfigurasjon
+settings-config-description = Vis gjeldende konfigurasjon, eller åpne mappen som inneholder filene.
+settings-config-inspect = Vis rå JSON
+settings-config-refresh = Oppdater rå JSON
+settings-config-hide = Skjul JSON
+
+## Desktop tray, close guard, and Wave 8 UI
+tray-show = Vis { -app-name }
+tray-quit = Avslutt { -app-name }
+tray-tooltip = { -app-name }-server
+exit_warning-title = Sporere er fortsatt tilkoblet
+exit_warning-description =
+    { $count ->
+    [one] 1 sporer er fortsatt tilkoblet. Hvis du lukker { -app-name }, stopper sporingen.
+    *[other] { $count } sporere er fortsatt tilkoblet. Hvis du lukker { -app-name }, stopper sporingen.
+    }
+exit_warning-confirm = Avslutt likevel
+exit_warning-minimize = Minimer til systemstatusfeltet
+exit_warning-cancel = Avbryt
+settings-stay_aligned-unavailable = Ikke tilgjengelig
+settings-stay_aligned-use_pose = Bruk stilling
+settings-stay_aligned-reset_pose = Tilbakestill stilling
+settings-stay_aligned-hide_poses = Skjul alternativer for hvilestilling
+settings-stay_aligned-loading = Laster inn Stay Aligned-innstillinger…
+settings-stay_aligned-settings_unavailable = Stay Aligned-innstillinger er ikke tilgjengelige.
+settings-stay_aligned-save_error = Kunne ikke lagre Stay Aligned-innstillingene.
+settings-stay_aligned-debug-report = Diagnoserapport
+settings-stay_aligned-debug-copied = Kopiert
+settings-stay_aligned-debug-copy_requested = Kopiering forespurt
+settings-stay_aligned-debug-copy_failed = Kunne ikke kopiere. Merk rapporten for å kopiere den manuelt.
+settings-stay_aligned-debug-no_corrections = Ingen sporerkorreksjoner rapportert.
+settings-stay_aligned-recorder-get_into_position = Innta posisjonen
+settings-stay_aligned-recorder-cancelled = Registrering av stilling ble avbrutt.
+settings-stay_aligned-recorder-unavailable = Registrering av stilling er ikke tilgjengelig.
+settings-stay_aligned-recorder-already_running = En registrering av stilling pågår allerede.
+settings-stay_aligned-recorder-start_error = Kunne ikke starte registrering av stilling.
+settings-stay_aligned-recorder-cancel_error = Kunne ikke avbryte registrering av stilling.
+tracking_checklist-checking = Kontrollerer sporingsoppsettet…
+tracking_checklist-status-checking = Kontrollerer
+tracking_checklist-status-clear = Ingen handling nødvendig
+tracking_checklist-status-required = Påkrevd
+tracking_checklist-status-blocked = Blokkert av et tidligere trinn
+tracking_checklist-status-warning = Anbefalt
+tracking_checklist-muted_session = Dempet for denne økten
+tracking_checklist-muted_permanent = Dempet permanent
+tracking_checklist-mute_session = Demp for denne økten
+tracking_checklist-mute_permanent = Demp permanent
+tracking_checklist-muted_steps = Dempede trinn ({ $count })
+tracking_checklist-muted_empty = Ingen dempede trinn.
+tracking_checklist-permanent_unavailable = Permanent demping er ikke tilgjengelig. Øktdemping varer til økten avsluttes.
+tracking_checklist-error-open_network = Kunne ikke åpne nettverksinnstillingene.
+tracking_checklist-error-run_action = Kunne ikke utføre denne handlingen.
+tracking_checklist-error-save_mute = Kunne ikke lagre dempingen for sjekklisten.
+vr_mode-unavailable_count = Ikke tilgjengelig: { $count }
+vr_mode-status_summary = Statussammendrag for sporere
+onboarding-assign_trackers-update_error = Kunne ikke oppdatere sporertilordningene.
+onboarding-assign_trackers-stale = Sporeren eller den aktive profilen ble endret. Velg sporeren på nytt.
+onboarding-assign_trackers-replace_title = Erstatte sporeren som er tilordnet { $part }?
+onboarding-assign_trackers-replace_desc = { $tracker } vil ikke lenger være tilordnet.
+onboarding-assign_trackers-replace_confirm = Erstatt sporer
+onboarding-assign_trackers-changed = Den tilordnede sporeren ble endret. Velg kroppsdelen på nytt.
+onboarding-assign_trackers-reset_desc = Tilordningen for alle tilordnede sporere blir fjernet.
+onboarding-save_error = Kunne ikke lagre oppsettet. Prøv igjen.
+onboarding-confirm_error = Kunne ikke åpne bekreftelsen for oppsettet.
+onboarding-wifi-unavailable = Wi-Fi-konfigurasjon via USB er ikke tilgjengelig i denne økten.
+onboarding-wifi-generic_error = Kunne ikke konfigurere sporeren via USB.
+onboarding-wifi-password_min = Skriv inn minst 8 byte, eller la passordet stå tomt for et åpent nettverk.
+calibration-unit-metric = Metrisk (cm)
+calibration-unit-imperial = Imperisk (ft, in)
+calibration-height-measure_vr = Mål i VR
+calibration-height-measure_instructions = Pek én kontroller nedover og berør gulvet med spissen. Stå deretter oppreist, se rett frem og hold deg i ro.
+calibration-height-measured = Høyden er målt og tatt i bruk.
+calibration-height-no_progress = Høydekalibrering ble forespurt. Ingen sanntidsfremdrift er rapportert.
+calibration-height-manual = Skriv inn høyde manuelt
+calibration-height-feet = Fot
+calibration-height-inches = Tommer
+calibration-height-cm = Centimeter
+calibration-height-apply = Bruk høyde
+calibration-height-unavailable = Bruk av manuelt angitt høyde er ikke tilgjengelig i denne økten.
+calibration-height-replace_title = Erstatte egendefinerte kroppsproporsjoner?
+calibration-height-replace_desc = Skalering etter høyde erstatter dine egendefinerte beinlengder med høydebaserte proporsjoner.
+calibration-height-replace_confirm = Erstatt proporsjoner
+calibration-height-apply_error = Kunne ikke bruke høyden din.
+calibration-height-start_error = Kunne ikke starte høydekalibrering.
+calibration-height-cancel_error = Kunne ikke avbryte høydekalibrering.
+calibration-proportions-grouped = Gruppert / forholdstall
+calibration-proportions-precise = Nøyaktige lengder
+calibration-proportions-apply = Bruk
+calibration-proportions-adjust_ratios = Juster forholdstall: { $group }
+calibration-proportions-ratios_desc = Endring av et forholdstall omfordeler de andre lengdene i denne gruppen uten å endre den totale lengden.
+calibration-proportions-reset_title = Tilbakestille kroppsproporsjoner?
+calibration-proportions-reset_desc = Dine egendefinerte beinlengder blir erstattet av standardverdiene for den angitte høyden din.
+calibration-proportions-reset_button = Tilbakestill til standard…
+calibration-proportions-import = Importer JSON…
+calibration-proportions-export = Eksporter JSON…
+calibration-proportions-empty = Ingen kroppsmål er rapportert for den aktive profilen.
+calibration-proportions-grouped_hint = Juster den totale lengden på en gruppe eller hvordan de enkelte delene er fordelt.
+calibration-proportions-precise_hint = Skriv inn individuelle mål i centimeter.
+calibration-proportions-editing_unavailable = Redigering av mål er ikke tilgjengelig i denne økten.
+calibration-proportions-save_error = Kunne ikke lagre dette målet.
+calibration-proportions-reset_error = Kunne ikke tilbakestille kroppsproporsjonene.
+calibration-proportions-import_error = Kunne ikke importere body-proportions.json.
+calibration-proportions-export_error = Kunne ikke eksportere body-proportions.json.
+calibration-autobone-unavailable_desc = Kompatibilitetslaget for fase 1 av serveromskrivingen kan rapportere om AutoBone er tilgjengelig, men det kjører ikke AutoBone. Stillingsopptak og full optimalisering over flere epoker er planlagt for fase 2.
+calibration-autobone-alternative = Skaler skjelettet ved hjelp av høyden din, eller juster individuelle mål manuelt.
+calibration-autobone-scaled = Skalerte proporsjoner
+calibration-autobone-readiness-title = Klarstatus for sporere
+calibration-autobone-readiness-ready = Alle nødvendige sporere sender data og er klare for opptak.
+calibration-autobone-readiness-not_ready = AutoBone krever et aktivt VR-hodesett eller en hodesporer (Driver / OSC), en overkroppssporer og sporere for både lår og legger. VMC-skjeletter er utelatt.
+calibration-autobone-readiness-head_pos = Hodeposisjon
+calibration-autobone-readiness-head_rot = Hoderotasjon
+calibration-autobone-readiness-torso = Overkroppssporer
+calibration-autobone-readiness-legs = Lår og legger
+calibration-autobone-readiness-paused = Gjenoppta sporingen før du starter AutoBone.
+calibration-autobone-readiness-busy = Vent til høyde- eller monteringskalibreringen er ferdig først.
+calibration-autobone-preserve_height-label = Behold nåværende stående høyde
+calibration-autobone-preserve_height-desc = Holder den angitte høyden din fast som standard. Slå av for å la AutoBone også estimere høyden når den registrerte bevegelsen gir tilstrekkelig sterke begrensninger.
+calibration-autobone-guide-title = Opptakstrinn (20 sekunder)
+calibration-autobone-guide-step_1 = 1. Stå i ro og se rett frem de første 2 sekundene.
+calibration-autobone-guide-step_2 = 2. Gå jevnt ned i knebøy, bøy deg ned, flytt vekten fra side til side og len deg forover/bakover mens minst én fot holdes godt plantet i gulvet.
+calibration-autobone-guide-step_3 = 3. Gå tilbake til den nøytrale utgangsstillingen og stå i ro de siste 1,5 sekundene (eller klikk på Avslutt tidlig når du er klar).
+calibration-autobone-start = Start opptak
+calibration-autobone-recording-title = Tar opp bevegelse
+calibration-autobone-recording-phase-startNeutral = Hold nøytral stilling…
+calibration-autobone-recording-phase-moving = Ta knebøy, flytt vekten og bøy deg med jevne bevegelser
+calibration-autobone-recording-phase-endNeutral = Gå tilbake til nøytral stilling og hold deg i ro…
+calibration-autobone-recording-timer = { $elapsed } / { $total } s
+calibration-autobone-recording-frames = { $frames } synkroniserte bilderammer
+calibration-autobone-recording-coverage = Hode ΔY { $hmdCm } cm · Knebøy { $kneeDeg }°
+calibration-autobone-recording-finish_early = Avslutt tidlig
+calibration-autobone-processing-title = Optimaliserer kroppsproporsjoner
+calibration-autobone-processing-step = Iterasjon { $step } / { $total } · Ankel-RMS { $rmsCm } cm
+calibration-autobone-review-title = Se gjennom AutoBone-estimater
+calibration-autobone-review-subtitle = Kontroller de estimerte knokkellengdene og bevegelseskonsistensen før du bruker dem på profilen din.
+calibration-autobone-metric-fk_slide-label = Ren FK-fotglidning (dette opptaket)
+calibration-autobone-metric-fk_slide-value = { $beforeCm } cm → { $afterCm } cm
+calibration-autobone-metric-ankle_shift-label = Estimert ankelforskyvning (modell med fast ankelhøyde)
+calibration-autobone-metric-ankle_shift-value = { $beforeCm } cm → { $afterCm } cm (p90 { $p90Cm } cm)
+calibration-autobone-metric-samples-label = Opptaksdekning
+calibration-autobone-metric-samples-value = { $usable } / { $total } bilderammer · { $bands } ryggradssegmenter
+calibration-autobone-height-updated = Estimert stående høyde: { $heightCm } cm (lagres når du velger Bruk).
+calibration-autobone-height-fallback = Stående høyde ble holdt uendret fordi dette opptaket ikke ga sterke nok begrensninger for øyehøyde.
+calibration-autobone-support-dataDriven = Datadrevet
+calibration-autobone-support-bandCoupled = Segmentkoblet
+calibration-autobone-support-priorGuided = Prior-veiledet
+calibration-autobone-support-clamped = Begrenset
+calibration-autobone-estimate-delta = { $prevCm } cm → { $nextCm } cm ({ $deltaCm } cm)
+calibration-autobone-apply = Bruk proporsjoner
+calibration-autobone-redo = Ta opp på nytt
+calibration-autobone-discard = Forkast
+calibration-autobone-applied = AutoBone-proporsjoner ble brukt på profilen din.
+calibration-autobone-retry = Prøv på nytt
+calibration-autobone-dismiss = Avvis
+calibration-autobone-action_error = Kunne ikke fullføre AutoBone-handlingen.
+calibration-autobone-failure-title = AutoBone kunne ikke fullføres
+calibration-autobone-failure-WorkerUnavailable = AutoBone-bakgrunnsprosessen er utilgjengelig.
+calibration-autobone-failure-MissingTrackers = Nødvendige hode-, overkropps- eller beinsporere sluttet å sende data under opptaket.
+calibration-autobone-failure-InterruptedByReset = Opptaket ble avbrutt av en skjelett-tilbakestilling.
+calibration-autobone-failure-InterruptedByPause = Opptaket ble avbrutt fordi sporingen ble satt på pause.
+calibration-autobone-failure-InterruptedByConfigChange = AutoBone ble avbrutt fordi profilinnstillinger eller tilordninger ble endret.
+calibration-autobone-failure-SourceChanged = Én eller flere sporerkilder ble endret eller koblet til på nytt under opptaket.
+calibration-autobone-failure-HmdTrackingUnstable = Sporingen av hodesettet hoppet uventet; kontroller sporingsstabiliteten og prøv på nytt.
+calibration-autobone-failure-InsufficientData = Det ble ikke samlet inn nok synkroniserte bilderammer.
+calibration-autobone-failure-InsufficientMovement = Det ble ikke registrert nok knebøy, bøyning i knærne eller bevegelse i overkroppen.
+calibration-autobone-failure-ContactInconsistent = Kontrollen for retur til nøytral stilling eller stabilitet for plantet fot mislyktes.
+calibration-autobone-failure-HighResidual = Gjenværende fotglidning forble for høy etter optimalisering.
+calibration-autobone-failure-FkRegression = Optimaliseringen forverret ren FK-fotglidning på dette opptaket og ble avvist.
+calibration-autobone-failure-InfeasibleBounds = Den registrerte geometrien var i konflikt med fysiske knokkelgrenser.
+calibration-autobone-failure-NumericalFailure = Optimaliseringen støtte på ustabile numeriske verdier.
+calibration-autobone-failure-Cancelled = AutoBone-kalibreringen ble avbrutt.
+calibration-autobone-failure-WorkerFailed = AutoBone-bakgrunnsprosessen feilet uventet.
+calibration-mounting-blocker-full_reset = Stå oppreist, se rett frem og kjør en full tilbakestilling før du starter monteringskalibrering.
+calibration-mounting-blocker-no_trackers = Koble til og tilordne minst én aktiv sporer før du kalibrerer montering.
+calibration-mounting-blocker-positional_head = Skrittmontering krever et hodesett eller en hodesporer med posisjonssporing.
+calibration-mounting-auto_hint = Start nedtellingen og hold stillingen til den er ferdig.
+calibration-mounting-step_hint = Stå i ro og se rett frem før du starter. Ta ett skritt rett frem, stopp og hold deg i ro mens sporerretningene beregnes.
+calibration-mounting-step_start = Start skrittmontering
+calibration-mounting-step_canceled = Skrittmontering ble avbrutt.
+calibration-mounting-step_no_progress = Skrittmontering ble forespurt. Ingen sanntidsfremdrift er rapportert.
+calibration-mounting-manual-no_orientation = Ingen retning rapportert
+calibration-mounting-manual-hint = Bruk piltastene når en retning er i fokus, eller skriv inn en egendefinert vinkel.
+calibration-mounting-manual-gamepad_hint = Bruk piltastene eller styrekorset for å velge en retning. Bekreft for å bruke.
+calibration-mounting-manual-custom_yaw = Egendefinert yaw (grader)
+calibration-mounting-manual-apply = Bruk retning
+calibration-mounting-manual-unavailable = Endringer i monteringsretning er ikke tilgjengelige i denne økten.
+calibration-mounting-manual-save_error = Kunne ikke lagre monteringsretningen.
+calibration-mounting-select_error = Kunne ikke velge monteringsmetode.
+tracker-detail-unavailable = Sporeren er ikke lenger tilgjengelig
+tracker-detail-hardware_radio = Maskinvare og radio
+tracker-detail-voltage = Batterispenning
+tracker-detail-charging = Lader
+tracker-detail-rssi = RSSI
+tracker-detail-mcu = MCU
+tracker-detail-enable_mag_first = Aktiver bruk av magnetometer i sporerinnstillingene først.
+tracker-detail-save_offset = Lagre forskyvning
+tracker-detail-forget_unavailable = Å glemme Wi-Fi-enheter er ikke tilgjengelig.
+tracker-detail-extra_unavailable = Flere sporerkontroller er ikke tilgjengelige.
+tracker-detail-info_error = Kunne ikke laste inn sporerinformasjon.
+tracker-detail-telemetry_error = Kunne ikke laste inn sporertelemetri.
+dongle-detail-unavailable = Dongelen er ikke lenger tilgjengelig
+dongle-detail-save_name = Lagre navn
+dongle-detail-rename_unavailable = Endring av navn på denne dongelen er ikke tilgjengelig.
+dongle-detail-info_error = Kunne ikke laste inn dongelinformasjon.
+dongle-detail-paired_unavailable = Detaljer om sammenkoblede sporere er ikke tilgjengelige.
+dongle-detail-telemetry_error = Kunne ikke laste inn mottakertelemetri.
+dongle-detail-tracker_details = Sporerdetaljer
+firmware-update-title = Fastvareoppdatering
+firmware-update-description = Oppdater kompatible sporere via Wi-Fi eller USB. Hold dem slått på og tilkoblet til oppdateringen er fullført.
+firmware-update-unavailable = Fastvareoppdateringer er ikke tilgjengelige på denne verten.
+firmware-update-available = Tilgjengelige oppdateringer
+firmware-update-checking = Ser etter kompatible utgivelser for tilkoblede sporere…
+firmware-update-none = Ingen kompatible oppdateringer er tilgjengelige for tilkoblede sporere.
+firmware-update-local_file = Velg lokal fastvare (.bin)…
+firmware-update-local_selected = Valgt bildefil: { $name }
+firmware-update-unknown_version = Ukjent versjon
+firmware-update-version_change = { $current } til { $available }
+firmware-update-queue_selected = Legg valgte oppdateringer i kø
+firmware-update-queue_title = Oppdateringskø
+firmware-update-retry = Prøv på nytt
+firmware-transport-ota = ESP OTA (TCP-port { $port })
+firmware-transport-serial = Seriell ({ $port })
+firmware-stage-queued = I kø
+firmware-stage-downloading = Laster ned fastvare
+firmware-stage-connecting = Kobler til
+firmware-stage-authenticating = Autentiserer
+firmware-stage-waiting-for-bootloader = Venter på oppstartslaster
+firmware-stage-uploading = Laster opp
+firmware-stage-verifying = Verifiserer fastvare
+firmware-stage-rebooting = Starter sporeren på nytt
+firmware-stage-provisioning = Konfigurerer Wi-Fi
+firmware-stage-complete = Fullført
+firmware-stage-failed = Mislyktes
+firmware-tool-intro = Bygg eller velg fastvare for sporerens kort og IMU, og flash den via en støttet tilkobling.
+firmware-tool-unavailable = Bygging og flashing av fastvare er ikke tilgjengelig på denne verten.
+firmware-tool-step-configure = Konfigurer
+firmware-tool-step-build = Bygg
+firmware-tool-step-target = Velg enhet
+firmware-tool-step-flash = Flash
+firmware-tool-current = (gjeldende)
+firmware-tool-board_imu = Kort og IMU
+firmware-tool-loading_sources = Laster inn fastvarekilder…
+firmware-tool-reload_sources = Last inn fastvarekilder på nytt
+firmware-tool-no_sources = Ingen fastvarekilder er tilgjengelige.
+firmware-tool-choose_source = Velg en fastvarekilde
+firmware-tool-choose_board = Velg kort
+firmware-tool-choose_imu = Velg en IMU
+firmware-tool-build_button = Bygg fastvare
+firmware-tool-select_local_bin = Velg lokalt .bin-bilde…
+firmware-tool-back_configure = Tilbake til konfigurasjon
+firmware-tool-retry_build = Prøv å bygge på nytt
+firmware-tool-choose_device = Velg en enhet
+firmware-tool-built_image = Bygget bilde: { $label }
+firmware-tool-no_targets = Fant ingen kompatible mål. Koble til kortet via USB eller slå på en OTA-kompatibel sporer.
+firmware-tool-boot_button_hint = Sett kortet i bootloader-modus ved hjelp av boot-knappen før flashing.
+firmware-tool-unknown_board_hint = Kan ikke gjenkjenne korttypen over denne porten. Kontroller at det tilkoblede kortet samsvarer med bildet.
+firmware-tool-wifi_after_flash = Konfigurer Wi-Fi etter flashing
+firmware-tool-wifi_usb_hint = Påloggingsinformasjonen sendes til sporeren via USB, ikke til byggetjenesten.
+firmware-tool-keep_powered = Hold enheten slått på og tilkoblet under flashing.
+firmware-tool-change_config = Endre konfigurasjon
+firmware-tool-flash_wifi = Flash via Wi-Fi
+firmware-tool-flash_usb = Flash via USB
+firmware-tool-retry_flash = Prøv flashing på nytt
+firmware-tool-build_another = Bygg et annet bilde
+
+# Diagnostic charts
+
+charts-history_window = Historikkvindu
+charts-now = Nå
+charts-no_samples = Ingen målinger i dette vinduet
+charts-latest_samples = Siste målinger
+charts-seconds_ago = { $seconds } s siden
+charts-telemetry_unavailable = Sanntidstelemetri er utilgjengelig
+charts-telemetry_waiting = Venter på telemetri fra sporer
+charts-receiver_unavailable = Mottakertelemetri er utilgjengelig
+charts-receiver_waiting = Venter på telemetri fra mottaker
+charts-rotation_euler = { $label } (Euler)
+charts-gyro_mag = Gyroskop / magnetometer
+charts-radio_rssi_loss = Radio-RSSI / pakketap
+charts-min_max = Min/Maks
+charts-series_loss = Pakketap
+charts-column_gap = Opphold
+charts-packet_gaps = Pakkeopphold og -tap
+charts-no_receiver_history = Ingen mottakerhistorikk
+charts-no_gaps = Ingen observerte opphold i dette vinduet
+charts-gaps_summary =
+    { $count ->
+    [one] 1 opphold i dette vinduet · Korte stolper: forsinket · Høye stolper: tapt
+    *[other] { $count } opphold i dette vinduet · Korte stolper: forsinket · Høye stolper: tapt
+    }
+charts-packets_dropped = { $count } tapt
+charts-no_confirmed_loss = intet bekreftet pakketap
+charts-gap_timeline_label = Tidslinje for pakkeopphold. Bruk piltastene for å inspisere hendelser.
+charts-observed_outage = observert brudd
+tracker-detail-assign_error = Kunne ikke endre tilordningen av sporeren.
+tracker-detail-mag_error = Kunne ikke endre bruk av magnetometer.
+tracker-detail-offset_error = Kunne ikke lagre beinforskyvningen.
+tracker-detail-forget_error = Kunne ikke glemme Wi-Fi-sporeren.
+tracker-detail-mag_unsupported = Denne sporeren har ikke magnetometer.
+dongle-detail-rename_error = Kunne ikke gi dongelen nytt navn.
+calibration-mounting-calibrate_error = Kunne ikke kalibrere montering.
+calibration-mounting-full_reset_error = Kunne ikke kjøre full tilbakestilling.
+calibration-mounting-countdown = Nedtelling for montering
+calibration-mounting-stand_upright_hint = Stå oppreist og se rett frem før du trykker.
+calibration-proportions-autobone = AutoBone
+settings-reset_default = Tilbakestill til standard
+preview-enable_render = Aktiver gjengivelse
+preview-hidden_click_to_enable = Klikk for å aktivere 3D-forhåndsvisning på nytt
+tracker-rotation-raw = Rå rotasjon
+tracker-settings-model_preview-hide = Skjul
+tracker-settings-model_preview-show = Vis 3D-forhåndsvisning
+widget-skeleton_visualizer-pause = Pause
+widget-skeleton_visualizer-resume = Fortsett
+onboarding-assign_trackers-undo = Angre
+onboarding-assign_trackers-reset_confirm_count = Tilordningen for alle { $count } sporere blir fjernet. Du kan angre dette rett etterpå.
+onboarding-assign_trackers-reset_undone = Tidligere tilordninger gjenopprettet.
+
+# Official Config Import & Serial Console Controls
+official-import-title = Importer fra SlimeVR
+official-import-description = Hent inn kroppsproporsjoner, sporertilordninger, monteringsretninger, Stay Aligned-positurer og OSC/VMC-utdata fra klassisk SlimeVR (vrconfig.yml) eller SlimeVR v22.
+official-import-rescan = Skann på nytt
+official-import-choose_file = Velg fil…
+official-import-mode-new_profile = Importer til en ny profil
+official-import-mode-new_profile_desc = Opprett og bytt til en egen importert profil i stedet for å overskrive den aktive profilen din.
+official-import-profile_name = Navn på ny profil
+official-import-profile_name_placeholder = importert
+official-import-detected_heading = Oppdagede SlimeVR-installasjoner
+official-import-detected_scanning = Skanner standard SlimeVR-konfigurasjonsmapper…
+official-import-detected_empty = Fant ingen SlimeVR-konfigurasjonsmapper på standardplasseringene. Velg en vrconfig.yml- eller v22 JSON-fil, eller skriv inn en mappesti nedenfor.
+official-import-badge-classic = Klassisk vrconfig.yml (v{ $version })
+official-import-badge-v22 = SlimeVR v22
+official-import-action = Importer
+official-import-path_placeholder = Sti til vrconfig.yml eller SlimeVR v22-konfigurasjonsmappe…
+official-import-import_path = Importer sti
+official-import-summary-height = Høyde { $heightCm } cm ({ $bones } tilpassede bein)
+official-import-summary-bones_only = { $bones } tilpassede bein
+official-import-summary-trackers = { $assigned }/{ $total } sporere tilordnet
+official-import-result-title = Importert til innstillinger «{ $settingsProfile }» og bruker «{ $userProfile }»
+official-import-serial-autoscroll = Autorulling
+official-import-serial-copy = Kopier
+official-import-serial-copied = Kopiert
+official-import-serial-set_wifi = Angi Wi-Fi…
+official-import-serial-wifi_title = Konfigurer Wi-Fi på sporer
+official-import-serial-wifi_desc = Send Wi-Fi-påloggingsinformasjon over USB-serieport til den tilkoblede ESP-sporeren.
+official-import-serial-wifi_ssid = Nettverks-SSID
+official-import-serial-wifi_password = Passord
+
+# First-close tray choice & desktop preferences
+tray_first_close-title = Lukke { -app-name }?
+tray_first_close-description = Velg hva som skjer når du lukker { -app-name }-vinduet. Du kan endre dette senere under Innstillinger → Oppførsel → Lukkeatferd.
+tray_first_close-minimize = Minimer til systemstatusfeltet
+tray_first_close-quit = Avslutt { -app-name }
+settings-interface-behavior-close_behavior = Lukkeatferd
+settings-interface-behavior-close_behavior-description = Velg hva som skal skje når du klikker på lukkeknappen i hovedvinduet.
+settings-interface-behavior-close_behavior-ask = Spør hver gang
+settings-interface-behavior-close_behavior-minimize = Minimer til systemstatusfeltet
+settings-interface-behavior-close_behavior-quit = Avslutt direkte
+settings-sidebar-about = Om
+settings-about-description = Prosjektdetaljer, byggmetadata, ansvarsfraskrivelse og lisenser.
+settings-about-project = Prosjekt
+settings-about-build_time = Byggetidspunkt
+settings-about-git_sha = Bygg-commit (SHA)
+settings-about-disclaimer-title = Ansvarsfraskrivelse
+settings-about-disclaimer-body = { -app-name } er en tredjepartsversjon av SlimeVR Server som er omskrevet, endret og utgitt under et annet navn. Denne versjonen er ikke tilknyttet SlimeVR og er verken godkjent eller støttet av SlimeVR. SlimeVR er ikke ansvarlig for problemer med denne versjonen. Meld dem til dette prosjektet. Alle navn og varemerker tilhører sine respektive eiere.
+settings-interface-behavior-gamepad_navigation = Spillkontrollernavigasjon
+settings-interface-behavior-gamepad_navigation-description = Tillat at tilkoblede spillkontrollere brukes til å navigere i { -app-name }-grensesnittet.
+settings-sidebar-maintenance = Vedlikehold
+settings-maintenance-description = Inspiser og administrer SteamVR OpenVR-drivere, SteamVR-bindingsleverandøren og eksterne verktøy for systemvedlikehold.
+settings-maintenance-driver-title = SteamVR OpenVR-driver
+settings-maintenance-driver-description = Administrer den inkluderte { -bundled-driver-name }-driveren og bytt mellom { -bundled-driver-name } og SlimeVR-driveren uten administratorrettigheter.
+settings-maintenance-steamvr-runtime = SteamVR-kjøretid
+settings-maintenance-driver-rust = Inkludert driver ({ -bundled-driver-name })
+settings-maintenance-driver-official = SlimeVR-driver
+settings-maintenance-driver-conflict = Både { -bundled-driver-name } og SlimeVR-driveren er aktivert. Bytt til én av dem for å unngå dupliserte virtuelle sporere.
+settings-maintenance-driver-actions = Driverhandlinger
+settings-maintenance-driver-actions-description = Endringer trer i kraft etter at SteamVR er startet på nytt hvis det kjører nå.
+settings-maintenance-driver-register = Registrer og aktiver
+settings-maintenance-driver-unregister = Avregistrer
+settings-maintenance-driver-switch_rust = Bruk { -bundled-driver-name }
+settings-maintenance-driver-switch_official = Bytt til SlimeVR
+settings-maintenance-state-running = Kjører
+settings-maintenance-state-not_running = Kjører ikke
+settings-maintenance-state-enabled = Aktivert
+settings-maintenance-state-disabled = Deaktivert
+settings-maintenance-state-blocked = Blokkert
+settings-maintenance-state-not_installed = Ikke installert
+settings-maintenance-bindings-title = SteamVR-bindingsleverandør
+settings-maintenance-bindings-description = Styrer den tilhørende { -bindings-provider-name }-prosessen som eksponerer SteamVR Input-handlinger.
+settings-maintenance-bindings-status = Prosessstatus
+settings-maintenance-bindings-autostart = Start automatisk med SteamVR
+settings-maintenance-bindings-autostart-description = Start { -bindings-provider-name } automatisk når SteamVR kjører.
+settings-maintenance-bindings-actions = Livssykluskontroller
+settings-maintenance-bindings-actions-description = Start, stopp, start på nytt eller deaktiver prosessen for bindingsleverandøren.
+settings-maintenance-bindings-start = Start
+settings-maintenance-bindings-stop = Stopp
+settings-maintenance-bindings-restart = Start på nytt
+settings-maintenance-bindings-disable = Deaktiver
+settings-maintenance-bindings-state-running = Kjører
+settings-maintenance-bindings-state-waiting_for_steamvr = Venter på SteamVR
+settings-maintenance-bindings-state-stopped = Stoppet
+settings-maintenance-bindings-state-disabled = Deaktivert
+settings-maintenance-bindings-state-binary_missing = Binærfil mangler
+settings-maintenance-bindings-state-failed = Mislyktes
+settings-maintenance-tools-title = Verktøy for systemvedlikehold
+settings-maintenance-tools-description = Unntak i Windows-brannmuren og ESP USB-til-serieport-drivere krever administratorrettigheter og kjøres i et eget synlig konsollvindu for å unngå stille rettighetsheving og falske positiver fra antivirus.
+settings-maintenance-tools-external = Eksterne verktøy
+settings-maintenance-tools-external-description = Start den inkluderte interaktive verktøykonsollen eller åpne programmappen.
+settings-maintenance-tools-open_script = Åpne verktøykonsoll
+settings-maintenance-tools-open_app_dir = Åpne programmappe
+settings-shortcuts-registration_failed = Én eller flere globale hurtigtaster kunne ikke registreres av systemet.
+settings-interface-behavior-start_with_steamvr = Start med SteamVR
+settings-interface-behavior-start_with_steamvr-description = Registrer { -app-name } som en oppstartsoverlegg-app i SteamVR slik at den starter automatisk når SteamVR starter.
+settings-interface-behavior-close_with_steamvr = Lukk med SteamVR
+settings-interface-behavior-close_with_steamvr-description = Avslutt { -app-name } automatisk etter at SteamVR lukkes i løpet av en økt.
