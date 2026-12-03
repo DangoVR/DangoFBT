@@ -1420,7 +1420,7 @@ impl SerialConsoleManager {
         self.snapshot(ports)
     }
 
-    /// Sends escaped credentials to an ESP provisioning console without echoing the command.
+    /// Sends UTF-8 base64 Wi-Fi credentials (`SET BWIFI`) to an ESP provisioning console without echoing the command.
     pub fn set_wifi(&mut self, port_id: &str, ssid: &str, password: &str) -> Result<(), String> {
         let open = self.opened(port_id)?;
         if open.info.kind != SerialDeviceKind::EspBridge {

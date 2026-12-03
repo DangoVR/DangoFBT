@@ -38,7 +38,7 @@ impl SerialDeviceKind {
 /// A line command accepted by the tracker provisioning console.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum SerialCommand<'a> {
-    /// Writes Wi-Fi credentials; use an empty password for an open network.
+    /// Writes Wi-Fi credentials via `SET BWIFI` (UTF-8 base64, `""` when password is empty).
     SetWifi {
         /// Network name.
         ssid: &'a str,
@@ -79,8 +79,47 @@ impl fmt::Display for InvalidWifiCredentials {
 
 impl std::error::Error for InvalidWifiCredentials {}
 
+const BASE64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+const fn encoded_wifi_arg_len(value: &str) -> usize {
+    if value.is_empty() {
+        2
+    } else {
+        value.len().div_ceil(3) * 4
+    }
+}
+
+fn push_wifi_arg(out: &mut String, value: &str) {
+    if value.is_empty() {
+        out.push_str("\"\"");
+        return;
+    }
+    for chunk in value.as_bytes().chunks(3) {
+        let a = chunk[0];
+        let b = chunk.get(1).copied().unwrap_or(0);
+        let c = chunk.get(2).copied().unwrap_or(0);
+        out.push(char::from(BASE64[usize::from(a >> 2)]));
+        out.push(char::from(
+            BASE64[usize::from(((a & 0b11) << 4) | (b >> 4))],
+        ));
+        out.push(if chunk.len() > 1 {
+            char::from(BASE64[usize::from(((b & 0b1111) << 2) | (c >> 6))])
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            char::from(BASE64[usize::from(c & 0b11_1111)])
+        } else {
+            '='
+        });
+    }
+}
+
 impl SerialCommand<'_> {
     /// Encodes the command with a single trailing newline.
+    ///
+    /// Wi-Fi credentials are emitted as `SET BWIFI <ssid-b64> <password-b64>`
+    /// using UTF-8 standard base64, with `""` for an empty argument.
     ///
     /// # Errors
     ///
@@ -88,26 +127,20 @@ impl SerialCommand<'_> {
     pub fn encode(self) -> Result<Cow<'static, str>, InvalidWifiCredentials> {
         Ok(Cow::Borrowed(match self {
             Self::SetWifi { ssid, password } => {
-                let mut escapes = 0;
-                for byte in ssid.bytes().chain(password.bytes()) {
-                    match byte {
-                        b'\r' | b'\n' | 0 => return Err(InvalidWifiCredentials),
-                        b'"' | b'\\' => escapes += 1,
-                        _ => (),
-                    }
+                if ssid
+                    .bytes()
+                    .chain(password.bytes())
+                    .any(|byte| matches!(byte, b'\r' | b'\n' | 0))
+                {
+                    return Err(InvalidWifiCredentials);
                 }
-                let mut line = String::with_capacity(15 + ssid.len() + password.len() + escapes);
-                line.push_str("SET WIFI");
-                for value in [ssid, password] {
-                    line.push_str(" \"");
-                    for ch in value.chars() {
-                        if matches!(ch, '"' | '\\') {
-                            line.push('\\');
-                        }
-                        line.push(ch);
-                    }
-                    line.push('"');
-                }
+                let mut line = String::with_capacity(
+                    12 + encoded_wifi_arg_len(ssid) + encoded_wifi_arg_len(password),
+                );
+                line.push_str("SET BWIFI ");
+                push_wifi_arg(&mut line, ssid);
+                line.push(' ');
+                push_wifi_arg(&mut line, password);
                 line.push('\n');
                 return Ok(Cow::Owned(line));
             }
@@ -256,16 +289,40 @@ mod tests {
     }
 
     #[test]
-    fn quotes_credentials_and_terminates_every_command() {
+    fn encodes_credentials_as_base64_and_terminates_every_command() {
         let wifi = SerialCommand::SetWifi {
             ssid: r#"München "lab""#,
             password: r"key\test",
         };
         assert_eq!(
             wifi.encode().unwrap(),
-            concat!(r#"SET WIFI "München \"lab\"" "key\\test""#, "\n")
+            "SET BWIFI TcO8bmNoZW4gImxhYiI= a2V5XHRlc3Q=\n"
         );
         assert!(!format!("{wifi:?}").contains("key"));
+
+        for (ssid, password, expected) in [
+            (
+                "ExampleSSID+Plus",
+                "ExamplePass@123",
+                "SET BWIFI RXhhbXBsZVNTSUQrUGx1cw== RXhhbXBsZVBhc3NAMTIz\n",
+            ),
+            ("OpenNet", "", "SET BWIFI T3Blbk5ldA== \"\"\n"),
+            (
+                "KT_GiGA_2G+한글",
+                "a",
+                "SET BWIFI S1RfR2lHQV8yRyvtlZzquIA= YQ==\n",
+            ),
+            ("a", "ab", "SET BWIFI YQ== YWI=\n"),
+            ("abc", "", "SET BWIFI YWJj \"\"\n"),
+            ("", "abc", "SET BWIFI \"\" YWJj\n"),
+        ] {
+            assert_eq!(
+                SerialCommand::SetWifi { ssid, password }.encode().unwrap(),
+                expected,
+                "{ssid:?}"
+            );
+        }
+
         for (command, bytes) in [
             (SerialCommand::GetInfo, "GET INFO\n"),
             (SerialCommand::Reboot, "REBOOT\n"),
@@ -274,14 +331,12 @@ mod tests {
         ] {
             assert_eq!(command.encode().unwrap(), bytes);
         }
-        assert_eq!(
-            SerialCommand::SetWifi {
-                ssid: "bad\nFRST",
-                password: "",
-            }
-            .encode(),
-            Err(InvalidWifiCredentials)
-        );
+        for (ssid, password) in [("bad\nFRST", ""), ("ok", "bad\r"), ("ok", "bad\0")] {
+            assert_eq!(
+                SerialCommand::SetWifi { ssid, password }.encode(),
+                Err(InvalidWifiCredentials)
+            );
+        }
     }
 
     #[test]
@@ -294,6 +349,10 @@ mod tests {
             ("Searching for the server", WifiConnected),
             ("can't connect from any credentials", WifiFailed),
             ("New WiFi credentials set", WifiCredentialsSet),
+            (
+                "CMD SET BWIFI OK: New wifi credentials set, reconnecting",
+                WifiCredentialsSet,
+            ),
             (
                 "[INFO] mac: aa:BB:cc:DD:ee:Ff\r\n",
                 Mac([0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff]),
