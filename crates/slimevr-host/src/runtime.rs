@@ -12,9 +12,9 @@ use std::time::{Duration, Instant};
 
 use slimevr_domain::{
     ActiveStatus, BONE_COUNT, BoneState, CaptureTime, Command, CommandError, CommandReceipt,
-    DongleId, HardwareTrackerId, IngressEvent, LiveChannel, MonoTime, PoseFrame, PoseTime,
-    Revision, SessionId, SkeletonProportions, TrackerIdentity, TrackerKey, TrackerStatus,
-    TransportOrigin,
+    DongleId, HardwareTrackerId, IngressEvent, JobId, LiveChannel, MonoTime, PoseFrame, PoseTime,
+    ProfileEpoch, Revision, SessionId, SkeletonProportions, TrackerIdentity, TrackerKey,
+    TrackerStatus, TransportOrigin,
 };
 use slimevr_engine::{
     Admission, AdmissionRing, AsyncOutcome, BridgeTopologyLog, CalibrationStatusSnapshot,
@@ -26,7 +26,10 @@ use slimevr_engine::{
 use slimevr_protocol::osc::vrchat;
 use slimevr_protocol::vmc::VrmOffsets;
 use slimevr_protocol::{DEFAULT_SOLARXR_WS_PORT, DEFAULT_UDP_TRACKER_PORT};
-use slimevr_solver::SkeletonSolver;
+use slimevr_solver::{
+    AutoBoneFailure, AutoBoneOptions, AutoBoneRecording, AutoBoneResult, SkeletonSolver,
+    run_autobone,
+};
 use slimevr_state::{
     BridgeTopology, ConfigStore, OscBridgeMode, OscBridgeSettings, OverviewSnapshot,
     PersistentSnapshot, ResetFeedbackKind, SettingsProfile, TrackerSummary, UserProfile,
@@ -215,6 +218,18 @@ pub struct EngineHandle {
 }
 
 #[derive(Debug)]
+enum AutoBoneWorkerMsg {
+    Run {
+        job: JobId,
+        epoch: ProfileEpoch,
+        recording: Box<AutoBoneRecording>,
+        options: AutoBoneOptions,
+        cancel: Arc<AtomicBool>,
+    },
+    Shutdown,
+}
+
+#[derive(Debug)]
 struct EngineShared {
     config_dir: PathBuf,
     control: Arc<Control>,
@@ -239,6 +254,8 @@ struct EngineShared {
     bindings_provider_clear_override: AtomicBool,
     steamvr_running: AtomicBool,
     steamvr_exit_generation: AtomicU64,
+    autobone_tx: Mutex<Option<Sender<AutoBoneWorkerMsg>>>,
+    autobone_active: Mutex<Option<(JobId, Arc<AtomicBool>)>>,
 }
 
 #[derive(Debug, Clone)]
@@ -585,6 +602,21 @@ impl Control {
                     state.waiting_capacity = state.waiting_capacity.saturating_sub(1);
                 }
             }
+        }
+    }
+
+    fn try_admit(&self, input: WorldInput) -> Result<(), IngressError> {
+        let mut state = self.admission.lock().expect("admission lock poisoned");
+        if !state.solver_running || self.is_stopping() {
+            return Err(IngressError::Closed);
+        }
+        match state.ring.admit(self.now(), input) {
+            Ok(Admission::Accepted(stamp)) => {
+                state.accepted(stamp.at);
+                self.ready.notify_one();
+                Ok(())
+            }
+            Ok(Admission::SampleDropped) | Err(_) => Err(IngressError::QueueFull),
         }
     }
 }
@@ -1772,13 +1804,13 @@ impl RunningServer {
             .transpose()?;
 
         let (overview, initial_checklist) = core.project_overview_and_checklist();
-        let calibration_status = core.calibration_status();
         let profile_catalog = core.profile_catalog();
         let logs = Arc::new(ServerLogBuffer::with_log_dir(&options.config_dir));
         logs.info(
             "runtime",
             format!(
-                "SlimeVR-Rust server starting (UDP {udp_addr}, config {})",
+                "{} server starting (UDP {udp_addr}, config {})",
+                crate::brand::APP_NAME,
                 options.config_dir.display()
             ),
         );
@@ -1841,6 +1873,23 @@ impl RunningServer {
             stop_cvar: Condvar::new(),
             observer_wake_gen: AtomicU64::new(0),
         });
+        let (autobone_tx_end, autobone_rx) = mpsc::channel();
+        let autobone_control = Arc::clone(&control);
+        let (autobone_tx, autobone_worker) = match thread::Builder::new()
+            .name("slimevr-autobone".into())
+            .spawn(move || run_autobone_worker(autobone_rx, autobone_control))
+        {
+            Ok(worker) => {
+                core.set_autobone_worker_available(true);
+                (Some(autobone_tx_end), Some(worker))
+            }
+            Err(err) => {
+                logs.warn("autobone", format!("AutoBone worker unavailable: {err}"));
+                core.set_autobone_worker_available(false);
+                (None, None)
+            }
+        };
+        let calibration_status = core.calibration_status();
         let handle = EngineHandle {
             inner: Arc::new(EngineShared {
                 config_dir: options.config_dir.clone(),
@@ -1870,6 +1919,8 @@ impl RunningServer {
                 bindings_provider_clear_override: AtomicBool::new(false),
                 steamvr_running: AtomicBool::new(false),
                 steamvr_exit_generation: AtomicU64::new(0),
+                autobone_tx: Mutex::new(autobone_tx),
+                autobone_active: Mutex::new(None),
             }),
         };
         let enable_hid = cfg!(feature = "hid") && options.enable_hid;
@@ -1878,8 +1929,11 @@ impl RunningServer {
             udp_addr,
             solarxr_ws_addr,
             ipc_path: ipc.as_ref().map(|ipc| ipc.path().to_owned()),
-            workers: Vec::with_capacity(8 + usize::from(enable_hid)),
+            workers: Vec::with_capacity(9 + usize::from(enable_hid)),
         };
+        if let Some(worker) = autobone_worker {
+            server.workers.push(worker);
+        }
         let (saves, jobs) = save_queue();
         let (forget_wifi, forgotten_devices) = mpsc::channel();
         let (bridge_changed, bridge_changes) = mpsc::sync_channel(1);
@@ -2090,12 +2144,32 @@ impl RunningServer {
         if self.workers.is_empty() {
             return Ok(());
         }
-        self.handle
-            .inner
-            .logs
-            .info("runtime", "SlimeVR-Rust server stopping");
+        self.handle.inner.logs.info(
+            "runtime",
+            format!("{} server stopping", crate::brand::APP_NAME),
+        );
         self.handle.inner.firmware.mark_stopping();
         self.handle.inner.control.stop();
+        if let Some((_, cancel)) = self
+            .handle
+            .inner
+            .autobone_active
+            .lock()
+            .expect("autobone active lock poisoned")
+            .take()
+        {
+            cancel.store(true, Ordering::Release);
+        }
+        if let Some(tx) = self
+            .handle
+            .inner
+            .autobone_tx
+            .lock()
+            .expect("autobone tx lock poisoned")
+            .take()
+        {
+            let _ = tx.send(AutoBoneWorkerMsg::Shutdown);
+        }
         let mut result = Ok(());
         for worker in self.workers.drain(..) {
             let name = worker
@@ -2692,6 +2766,63 @@ impl EngineSink for SolverSink {
                 .publish(topology),
             EngineEffect::BvhRecordingStarted { .. } => {}
             EngineEffect::BvhRecordingStopped => self.bvh.stop(),
+            EngineEffect::StartAutoBoneJob {
+                job,
+                epoch,
+                recording,
+                options,
+            } => {
+                let cancel = Arc::new(AtomicBool::new(false));
+                {
+                    let mut active = self
+                        .inner
+                        .autobone_active
+                        .lock()
+                        .expect("autobone active lock poisoned");
+                    if let Some((_, prev_cancel)) = active.take() {
+                        prev_cancel.store(true, Ordering::Release);
+                    }
+                    *active = Some((job, Arc::clone(&cancel)));
+                }
+                let sent = {
+                    let tx_guard = self
+                        .inner
+                        .autobone_tx
+                        .lock()
+                        .expect("autobone tx lock poisoned");
+                    tx_guard.as_ref().is_some_and(|tx| {
+                        tx.send(AutoBoneWorkerMsg::Run {
+                            job,
+                            epoch,
+                            recording,
+                            options,
+                            cancel,
+                        })
+                        .is_ok()
+                    })
+                };
+                if !sent {
+                    let _ = self.inner.control.try_admit(WorldInput::AsyncCompleted(
+                        AsyncOutcome::AutoBoneFinished {
+                            job,
+                            epoch,
+                            result: Err(AutoBoneFailure::WorkerFailed),
+                        },
+                    ));
+                }
+            }
+            EngineEffect::CancelAutoBoneJob { job } => {
+                let active = self
+                    .inner
+                    .autobone_active
+                    .lock()
+                    .expect("autobone active lock poisoned");
+                if let Some((active_job, cancel)) = active.as_ref()
+                    && *active_job == job
+                {
+                    cancel.store(true, Ordering::Release);
+                }
+            }
             _ => {}
         }
     }
@@ -2791,6 +2922,53 @@ fn log_overview_lifecycle(
             ),
         );
     }
+}
+
+fn run_autobone_job_safely(
+    work: impl FnOnce() -> Result<AutoBoneResult, AutoBoneFailure>,
+) -> Result<Box<AutoBoneResult>, AutoBoneFailure> {
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(work)) {
+        Ok(Ok(res)) => Ok(Box::new(res)),
+        Ok(Err(err)) => Err(err),
+        Err(_) => Err(AutoBoneFailure::WorkerFailed),
+    }
+}
+
+fn run_autobone_worker(rx: Receiver<AutoBoneWorkerMsg>, control: Arc<Control>) -> HostResult<()> {
+    while let Ok(msg) = rx.recv() {
+        match msg {
+            AutoBoneWorkerMsg::Shutdown => break,
+            AutoBoneWorkerMsg::Run {
+                job,
+                epoch,
+                recording,
+                options,
+                cancel,
+            } => {
+                let result = run_autobone_job_safely(|| {
+                    run_autobone(&recording, options, &cancel, &mut |progress| {
+                        let _ = control.try_admit(WorldInput::AsyncCompleted(
+                            AsyncOutcome::AutoBoneProgress { job, progress },
+                        ));
+                    })
+                });
+                if control
+                    .admit(
+                        WorldInput::AsyncCompleted(AsyncOutcome::AutoBoneFinished {
+                            job,
+                            epoch,
+                            result,
+                        }),
+                        false,
+                    )
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 fn run_solver(mut core: TrackingCore, mut sink: SolverSink) -> HostResult<()> {
@@ -3204,7 +3382,11 @@ fn run_host_checklist_observer(
                     conflict_warned = true;
                     engine.log_buffer().warn(
                         "steamvr",
-                        "Both bundled (slimevr_rust) and upstream (slimevr) SteamVR drivers are enabled; disable one to avoid duplicate virtual trackers",
+                        format!(
+                            "Both bundled ({}) and upstream ({}) SteamVR drivers are enabled; disable one to avoid duplicate virtual trackers",
+                            crate::brand::BUNDLED_DRIVER_ID,
+                            crate::steamvr_status::UPSTREAM_DRIVER_ID,
+                        ),
                     );
                 } else if !report.conflict_both_enabled {
                     conflict_warned = false;
@@ -3800,6 +3982,74 @@ mod osc_status_tests {
         assert_eq!(startup.stage, StartupStage::UdpTrackerBind);
         assert_eq!(startup.endpoint, format!("127.0.0.1:{port}"));
         assert!(startup.is_addr_in_use());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn autobone_worker_handles_availability_panic_and_nonblocking_full_ring() {
+        let (dir, server) = test_server();
+        let engine = server.handle();
+        assert_eq!(
+            engine.calibration_status().autobone.availability,
+            slimevr_solver::AutoBoneAvailability::Available
+        );
+
+        let panicked = run_autobone_job_safely(|| panic!("simulated solver panic"));
+        assert_eq!(panicked, Err(AutoBoneFailure::WorkerFailed));
+
+        // Fill admission ring completely while solver is stopped/paused? No: fill up to ADMISSION_CAPACITY
+        // and verify Control::try_admit returns Err(IngressError::QueueFull) immediately without blocking.
+        {
+            let control = &server.handle.inner.control;
+            let mut state = control.admission.lock().expect("admission lock poisoned");
+            state.ring = AdmissionRing::new(2, 1);
+            drop(state);
+            let dummy = || {
+                WorldInput::AsyncCompleted(AsyncOutcome::AutoBoneProgress {
+                    job: JobId(NonZeroU64::MIN),
+                    progress: slimevr_solver::AutoBoneProgress {
+                        step: 1,
+                        total_steps: 25,
+                        slide_rms_m: 0.02,
+                    },
+                })
+            };
+            assert!(control.try_admit(dummy()).is_ok());
+            assert!(control.try_admit(dummy()).is_ok());
+            assert_eq!(control.try_admit(dummy()), Err(IngressError::QueueFull));
+        }
+
+        // Send a real worker job into autobone_tx (insufficient empty recording -> Worker/Solver fails
+        // cleanly back into world / or shuts down cleanly mid-flight without deadlock).
+        let cancel = Arc::new(AtomicBool::new(false));
+        if let Some(tx) = server
+            .handle
+            .inner
+            .autobone_tx
+            .lock()
+            .expect("autobone tx lock poisoned")
+            .as_ref()
+            .cloned()
+        {
+            tx.send(AutoBoneWorkerMsg::Run {
+                job: JobId(NonZeroU64::MIN),
+                epoch: ProfileEpoch(0),
+                recording: Box::new(AutoBoneRecording {
+                    frames: Vec::new(),
+                    initial_proportions: SkeletonProportions::DEFAULT,
+                    head_offset_z: 0.0,
+                    stutter_count: 0,
+                    dropped_unsynced_slots: 0,
+                }),
+                options: AutoBoneOptions::default(),
+                cancel,
+            })
+            .expect("send autobone job");
+        }
+
+        server
+            .shutdown()
+            .expect("shutdown cleanly with active autobone worker");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -8,7 +8,11 @@ mod resets;
 mod skeleton;
 mod stay_aligned;
 
-pub use autobone::AutoBoneAvailability;
+pub use autobone::{
+    AutoBoneAppliedValues, AutoBoneAvailability, AutoBoneBoneEstimate, AutoBoneFailure,
+    AutoBoneFrame, AutoBoneOptions, AutoBoneProgress, AutoBoneReadiness, AutoBoneRecording,
+    AutoBoneRecordingSubPhase, AutoBoneResult, BoneSupport, autobone_bone_index, run_autobone,
+};
 pub use calibration::{
     AccelerationSample, HeightCalibration, HeightCalibrationStatus, HeightObservation,
     StepMounting, StepMountingAlgorithm, StepMountingResult, StepMountingStatus,
@@ -18,7 +22,9 @@ pub use resets::{
     ArmsMountingPose, ResetAvailability, ResetLifecycle, ResetOptions, ResetTracker, ResetsManager,
     TrackerCalibration, YawResetSmoothing,
 };
-pub use skeleton::{JointConstraintMode, SkeletonOptions, SkeletonSolver};
+pub use skeleton::{
+    AUTOBONE_BONES, JointConstraintMode, SkeletonOptions, SkeletonSolver, impute_autobone_frame,
+};
 pub use stay_aligned::{
     RelaxedPose, RelaxedPoses, StayAlignedTrackerState, YawMotion, YawNeighbor, YawObservation,
 };

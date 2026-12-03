@@ -1,5 +1,6 @@
 //! Deterministic session state and its projections onto solver inputs and subscribers.
 
+mod autobone;
 mod commands;
 mod relaxed_pose;
 mod tap_detection;
@@ -57,6 +58,8 @@ struct TrackerInput {
     transport_status: TrackerStatus,
     raw: Option<(PoseTime, RawRotation)>,
     last_rotation_at: Option<CaptureTime>,
+    last_raw_position_at: Option<CaptureTime>,
+    last_accel_at: Option<CaptureTime>,
     raw_position: Option<(PoseTime, Point<WorldSpace>)>,
     position: Option<(PoseTime, Point<WorldSpace>)>,
     bone_offsets: BTreeMap<Bone, [f32; 3]>,
@@ -94,6 +97,8 @@ impl TrackerInput {
             transport_status: OK,
             raw: None,
             last_rotation_at: None,
+            last_raw_position_at: None,
+            last_accel_at: None,
             raw_position: None,
             position: None,
             bone_offsets: BTreeMap::new(),
@@ -423,6 +428,12 @@ pub(crate) struct World {
     posture_facing: [Option<relaxed_pose::Facing>; BONE_COUNT],
     posture_dirty: bool,
     calibration_status_rev: u64,
+    autobone: autobone::AutoBoneWorldState,
+    autobone_worker_available: bool,
+    autobone_readiness_cache: Option<slimevr_solver::AutoBoneReadiness>,
+    autobone_idle_checked_at: Option<MonoTime>,
+    next_autobone_job_id: u64,
+    last_engine_at: MonoTime,
 }
 
 impl World {
@@ -490,6 +501,12 @@ impl World {
             posture_facing: [None; BONE_COUNT],
             posture_dirty: false,
             calibration_status_rev: 0,
+            autobone: autobone::AutoBoneWorldState::default(),
+            autobone_worker_available: true,
+            autobone_readiness_cache: None,
+            autobone_idle_checked_at: None,
+            next_autobone_job_id: 1,
+            last_engine_at: MonoTime::ZERO,
         }
     }
 
@@ -539,6 +556,7 @@ impl World {
         sink: &mut impl EngineSink,
     ) {
         let at = event.stamp.at;
+        self.last_engine_at = at;
         match &event.input {
             WorldInput::Ingress(ingress) => self.ingress(at, ingress, solver, sink),
             WorldInput::Command { ticket_id, command } => {
@@ -687,7 +705,7 @@ impl World {
             }
             IngressEvent::Sample { channel, sample } => {
                 if let Some(key) = self.channel_key(*channel) {
-                    self.sample(key, sample, solver, sink);
+                    self.sample(at, key, sample, solver, sink);
                 }
             }
             IngressEvent::WakeOnMotion {
@@ -850,6 +868,7 @@ impl World {
             IngressEvent::ContinuityGap {
                 session, channel, ..
             } => {
+                let mut session_keys = Vec::new();
                 if let Some(channel) = channel {
                     if let Some(key) = self.channel_key(*channel)
                         && let Some(tracker) = self.inputs.get_mut(&key)
@@ -858,11 +877,13 @@ impl World {
                     }
                 } else if let Some(state) = self.sessions.get(session) {
                     for key in state.channels.values() {
+                        session_keys.push(*key);
                         if let Some(tracker) = self.inputs.get_mut(key) {
                             tracker.yaw.on_continuity_gap();
                         }
                     }
                 }
+                self.on_autobone_continuity_gap(*channel, &session_keys);
             }
         }
     }
@@ -1299,6 +1320,7 @@ impl World {
 
     fn sample(
         &mut self,
+        at: MonoTime,
         key: TrackerKey,
         sample: &RawSample,
         solver: &mut SkeletonSolver,
@@ -1324,6 +1346,10 @@ impl World {
         }
         if let Some(position) = sample.position {
             tracker.raw_position = Some((sample.pose_time, position));
+            tracker.last_raw_position_at = Some(sample.captured_at);
+        }
+        if sample.accel_mps2.is_some() {
+            tracker.last_accel_at = Some(sample.captured_at);
         }
         let mut yaw = None;
         if let Some(raw) = sample.rotation {
@@ -1583,6 +1609,15 @@ impl World {
                 step_accel,
                 has_position,
             );
+            let ab_raw_pos = sample.position.map(|pos| (sample.pose_time, pos));
+            let ab_rot = calibrated
+                .filter(|_| sample.rotation.is_some())
+                .map(|r| (sample.pose_time, r));
+            let ab_accel_sq = sample.accel_mps2.and_then(|v| {
+                let sq = v.length_sq();
+                sq.is_finite().then_some((sample.pose_time, sq))
+            });
+            self.on_autobone_sample(at, key, Some(bone), ab_raw_pos, ab_rot, ab_accel_sq);
         } else if !has_position
             && status.active().is_some()
             && self.resets.step_mounting.has_selected_trackers()
@@ -1686,6 +1721,10 @@ impl World {
             },
             stay_aligned_missing_parts: self.stay_aligned_missing_parts(),
             last_tap_setup: self.tap_detector.last_setup_tap(),
+            autobone: self.autobone.snapshot(
+                self.autobone_worker_available,
+                self.autobone_readiness(self.last_engine_at),
+            ),
         }
     }
 

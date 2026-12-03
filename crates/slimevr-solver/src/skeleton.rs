@@ -83,6 +83,68 @@ impl Default for SkeletonOptions {
     }
 }
 
+/// The 13 spine and leg bones observed/imputed by the AutoBone pipeline.
+pub const AUTOBONE_BONES: [Bone; 13] = [
+    Bone::Head,
+    Bone::Neck,
+    Bone::UpperChest,
+    Bone::LowerChest,
+    Bone::UpperWaist,
+    Bone::LowerWaist,
+    Bone::Hip,
+    Bone::LeftUpperLeg,
+    Bone::LeftLowerLeg,
+    Bone::LeftFoot,
+    Bone::RightUpperLeg,
+    Bone::RightLowerLeg,
+    Bone::RightFoot,
+];
+
+/// Runs the production spine/neck/foot imputation and joint observation constraints on a single
+/// source-synchronized AutoBone frame without disturbing the live [`SkeletonSolver`] filter state.
+#[must_use]
+pub fn impute_autobone_frame(
+    raw_rotations: &[Option<Rotation<BoneSpace, WorldSpace>>; 13],
+    options: &SkeletonOptions,
+) -> [Rotation<BoneSpace, WorldSpace>; 13] {
+    let mut samples = [InputSample::default(); BONE_COUNT];
+    for (bone, rotation) in AUTOBONE_BONES
+        .into_iter()
+        .zip(raw_rotations.iter().copied())
+    {
+        if let Some(rotation) = rotation {
+            let sample = &mut samples[bone.index()];
+            sample.rotation = rotation;
+            sample.rotation_active = true;
+        }
+    }
+    input::impute(&mut samples, options);
+    std::array::from_fn(|i| samples[AUTOBONE_BONES[i].index()].rotation)
+}
+
+/// Evaluates production pure FK (`kinematics::build_all`, without IK or leg tweaks) and returns
+/// the resulting `[left_lower_leg.tail, right_lower_leg.tail]`.
+#[cfg(test)]
+pub(crate) fn pure_fk_lower_leg_tails(
+    proportions: SkeletonProportions,
+    head_position: Point<WorldSpace>,
+    rotations: &[Rotation<BoneSpace, WorldSpace>; 13],
+) -> [Point<WorldSpace>; 2] {
+    let geometry = Bone::ALL.map(|bone| Geometry::new(proportions, bone));
+    let mut samples = [InputSample::default(); BONE_COUNT];
+    for (bone, rotation) in AUTOBONE_BONES.into_iter().zip(rotations.iter().copied()) {
+        let sample = &mut samples[bone.index()];
+        sample.rotation = rotation;
+        sample.rotation_active = true;
+    }
+    let mut bones = [BoneState::DEFAULT; BONE_COUNT];
+    kinematics::build_all(&mut bones, &geometry, &samples, head_position);
+    [
+        bones[Bone::LeftLowerLeg.index()].tail,
+        bones[Bone::RightLowerLeg.index()].tail,
+    ]
+}
+
 const PAUSED_BODY_START: usize = Bone::UpperChest.index();
 
 /// Contiguous zero-allocation 61-bone forward/inverse kinematics solver.

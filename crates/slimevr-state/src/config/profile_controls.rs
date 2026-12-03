@@ -1,9 +1,24 @@
 use slimevr_domain::{Metres, SkeletonProportions};
 
 use super::{
-    ConfigError, SettingsProfile, StayAlignedPoseConfig, UserProfile, get_float, proportion_fields,
+    ConfigError, MIN_USER_HEIGHT, SettingsProfile, StayAlignedPoseConfig, UserProfile, get_float,
+    proportion_fields,
 };
 use crate::codec::Value;
+
+/// Fixed 9-bone proportion patch produced by AutoBone.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct AutoBoneProportionPatch {
+    pub neck: f32,
+    pub upper_chest: f32,
+    pub lower_chest: f32,
+    pub upper_waist: f32,
+    pub lower_waist: f32,
+    pub hip: f32,
+    pub hips_width: f32,
+    pub upper_leg: f32,
+    pub lower_leg: f32,
+}
 
 /// A settings profile keyboard shortcut. The persisted `delay` is in seconds.
 #[derive(Debug, Clone, PartialEq)]
@@ -161,6 +176,75 @@ impl UserProfile {
             changed = true;
         }
         Ok(changed)
+    }
+
+    /// Atomically validates and writes the 9 AutoBone-estimated measurements (plus optional updated
+    /// eye height in metres) while preserving the other 7 resolved measurements and any unknown
+    /// disk keys verbatim.
+    pub fn apply_autobone_proportions(
+        &mut self,
+        patch: AutoBoneProportionPatch,
+        new_eye_height: Option<f32>,
+    ) -> Result<bool, ConfigError> {
+        let updates = [
+            ("NECK", patch.neck),
+            ("UPPER_CHEST", patch.upper_chest),
+            ("LOWER_CHEST", patch.lower_chest),
+            ("UPPER_WAIST", patch.upper_waist),
+            ("LOWER_WAIST", patch.lower_waist),
+            ("HIP", patch.hip),
+            ("HIPS_WIDTH", patch.hips_width),
+            ("UPPER_LEG", patch.upper_leg),
+            ("LOWER_LEG", patch.lower_leg),
+        ];
+        for (_, metres) in updates {
+            if !metres.is_finite() || !(0.0..=2.5).contains(&metres) {
+                return Err(ConfigError::schema("bone proportion out of range"));
+            }
+        }
+        if let Some(eye_height) = new_eye_height
+            && (!eye_height.is_finite() || !(MIN_USER_HEIGHT..=2.5).contains(&eye_height))
+        {
+            return Err(ConfigError::schema("invalid eye height"));
+        }
+
+        // Snapshot all 7 non-AutoBone measurements BEFORE updating user_height so height-derived
+        // defaults on arms, shoulders, and feet do not shift unexpectedly.
+        let before = self.skeleton_proportions();
+        let preserved = [
+            ("FOOT_LENGTH", before.foot_length),
+            ("FOOT_SHIFT", before.foot_shift),
+            ("SHOULDERS_DISTANCE", before.shoulders_distance),
+            ("SHOULDERS_WIDTH", before.shoulders_width),
+            ("UPPER_ARM", before.upper_arm),
+            ("LOWER_ARM", before.lower_arm),
+            ("HAND", before.hand),
+        ];
+
+        let height_changed =
+            new_eye_height.is_some_and(|h| (h - self.user_height).abs() > f32::EPSILON);
+        let auto_changed = updates
+            .iter()
+            .any(|&(key, val)| self.proportions.get(key).copied() != Some(val));
+        let preserved_changed = height_changed
+            && preserved
+                .iter()
+                .any(|&(key, val)| self.proportions.get(key).copied() != Some(val));
+
+        if !height_changed && !auto_changed && !preserved_changed {
+            return Ok(false);
+        }
+
+        if height_changed {
+            self.user_height = new_eye_height.expect("checked height_changed");
+            for (key, val) in preserved {
+                self.proportions.insert(key.to_owned(), val);
+            }
+        }
+        for (key, val) in updates {
+            self.proportions.insert(key.to_owned(), val);
+        }
+        Ok(true)
     }
 
     pub fn set_stay_aligned_pose_enabled(

@@ -18,7 +18,11 @@ pub use coalescer::{OverviewCadence, OverviewCoalescer, OverviewDelta, OverviewH
 pub use core::TrackingCore;
 pub use pose_pool::{PosePin, PosePool, PoseReader};
 pub use replay::{ReplayBatch, ReplayJournal, ReplayRunner};
-pub use slimevr_solver::AutoBoneAvailability;
+pub use slimevr_solver::{
+    AutoBoneAppliedValues, AutoBoneAvailability, AutoBoneBoneEstimate, AutoBoneFailure,
+    AutoBoneOptions, AutoBoneProgress, AutoBoneReadiness, AutoBoneRecording,
+    AutoBoneRecordingSubPhase, AutoBoneResult, BoneSupport,
+};
 pub use topology::{BridgeTopologyLog, TopologyCursor, TopologyRead};
 
 use std::collections::BTreeMap;
@@ -27,8 +31,8 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use slimevr_domain::{
-    Bone, CaptureTime, Command, CommandError, CommandReceipt, IngressEvent, JobId, MonoTime,
-    PoseFrame, ProfileEpoch, Revision, Stamp, StayAlignedPreset, TrackerKey,
+    CaptureTime, Command, CommandError, CommandReceipt, IngressEvent, JobId, MonoTime, PoseFrame,
+    ProfileEpoch, Revision, Stamp, StayAlignedPreset, TrackerKey,
 };
 use slimevr_state::{
     BridgeTopology, ChecklistStep, DevicesConfig, GlobalConfig, PersistentSnapshot,
@@ -144,6 +148,42 @@ pub enum StayAlignedRecordingPhase {
     Failed(Option<String>),
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum AutoBonePhase {
+    #[default]
+    Idle,
+    Recording,
+    Processing,
+    Ready,
+    Failed,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct AutoBoneRecordingProgressSnapshot {
+    pub sub_phase: AutoBoneRecordingSubPhase,
+    pub elapsed_secs: f32,
+    pub total_secs: f32,
+    pub progress_ratio: f32,
+    pub hmd_excursion_m: f32,
+    pub knee_excursion_deg: f32,
+    pub can_finish_early: bool,
+    pub usable_frames: usize,
+    pub preserve_user_height: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct AutoBoneStatusSnapshot {
+    pub availability: AutoBoneAvailability,
+    pub phase: AutoBonePhase,
+    pub readiness: AutoBoneReadiness,
+    pub job_id: Option<JobId>,
+    pub epoch: Option<ProfileEpoch>,
+    pub recording: Option<AutoBoneRecordingProgressSnapshot>,
+    pub processing: Option<AutoBoneProgress>,
+    pub result: Option<AutoBoneResult>,
+    pub failure: Option<AutoBoneFailure>,
+}
+
 /// Calibration jobs and routing inputs at one point on the engine timeline.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CalibrationStatusSnapshot {
@@ -162,6 +202,7 @@ pub struct CalibrationStatusSnapshot {
     pub stay_aligned_missing_parts: u8,
     /// Monotonic tap/button setup-mode event `(seq, tracker_key)`.
     pub last_tap_setup: Option<(u64, slimevr_domain::TrackerKey)>,
+    pub autobone: AutoBoneStatusSnapshot,
 }
 
 /// Sorted, deduplicated settings and user profile names known to the engine.
@@ -267,10 +308,14 @@ pub enum AsyncOutcome {
         ticket_id: NonZeroU64,
         result: Result<(), ProfileIoFailure>,
     },
+    AutoBoneProgress {
+        job: JobId,
+        progress: AutoBoneProgress,
+    },
     AutoBoneFinished {
         job: JobId,
         epoch: ProfileEpoch,
-        result: Result<Box<[(Bone, f32)]>, &'static str>,
+        result: Result<Box<AutoBoneResult>, AutoBoneFailure>,
     },
     DeviceJobUpdated {
         job: JobId,
@@ -349,6 +394,15 @@ pub enum EngineEffect {
     AutoBoneAvailability {
         ticket_id: NonZeroU64,
         availability: AutoBoneAvailability,
+    },
+    StartAutoBoneJob {
+        job: JobId,
+        epoch: ProfileEpoch,
+        recording: Box<AutoBoneRecording>,
+        options: AutoBoneOptions,
+    },
+    CancelAutoBoneJob {
+        job: JobId,
     },
     DeviceJobUpdated {
         job: JobId,

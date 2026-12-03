@@ -16,7 +16,7 @@ use crate::PersistentSnapshot;
 use crate::codec::{self, Object, ParseError, Value};
 
 mod profile_controls;
-pub use profile_controls::KeybindConfig;
+pub use profile_controls::{AutoBoneProportionPatch, KeybindConfig};
 
 const GLOBAL_FILE: &str = "global.json";
 const DEVICES_FILE: &str = "devices.json";

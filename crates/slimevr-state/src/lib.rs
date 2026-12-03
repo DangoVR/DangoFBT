@@ -17,10 +17,10 @@ pub use checklist::{
     TrackingChecklist,
 };
 pub use config::{
-    ConfigError, ConfigStore, DevicesConfig, DongleConfig, ErrorReportingConfig, GlobalConfig,
-    KeybindConfig, MountingMethod, OscBridgeMode, OscBridgeSettings, SettingsProfile,
-    StayAlignedPoseConfig, TrackerActionConfig, TrackerActionEntry, TrackerActionMethod,
-    TrackerConfig, UiSettingValue, UserProfile,
+    AutoBoneProportionPatch, ConfigError, ConfigStore, DevicesConfig, DongleConfig,
+    ErrorReportingConfig, GlobalConfig, KeybindConfig, MountingMethod, OscBridgeMode,
+    OscBridgeSettings, SettingsProfile, StayAlignedPoseConfig, TrackerActionConfig,
+    TrackerActionEntry, TrackerActionMethod, TrackerConfig, UiSettingValue, UserProfile,
 };
 pub use legacy_import::{
     OfficialConfigBundle, OfficialConfigKind, OfficialImportError, OfficialImportSummary,

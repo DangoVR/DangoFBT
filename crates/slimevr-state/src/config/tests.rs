@@ -754,3 +754,60 @@ fn old_yaml_is_ignored_and_existing_split_files_take_precedence() {
     assert_eq!(imported.devices().trackers.len(), 3);
     assert!(partial.join(GLOBAL_FILE).exists());
 }
+
+#[test]
+fn apply_autobone_proportions_preserves_non_target_measurements_and_unknown_keys() {
+    let dir = TestDir::new();
+    let store = dir.store();
+    let snapshot = store.load().unwrap();
+    let mut user = snapshot.user().clone();
+    user.proportions.insert("CUSTOM_KEY".to_owned(), 0.321);
+    // Simulate a profile whose foot_length came from default height scaling rather than explicit map entry
+    user.proportions.remove("FOOT_LENGTH");
+    let before = user.skeleton_proportions();
+
+    let patch = AutoBoneProportionPatch {
+        neck: 0.11,
+        upper_chest: 0.17,
+        lower_chest: 0.16,
+        upper_waist: 0.11,
+        lower_waist: 0.0,
+        hip: 0.05,
+        hips_width: 0.24,
+        upper_leg: 0.44,
+        lower_leg: 0.52,
+    };
+    let expected_eye = 0.11 + 0.17 + 0.16 + 0.11 + 0.0 + 0.05 + 0.44 + 0.52;
+    assert!(
+        user.apply_autobone_proportions(patch, Some(expected_eye))
+            .unwrap()
+    );
+    // Re-applying exact same patch + height must be a no-op (Ok(false))
+    assert!(
+        !user
+            .apply_autobone_proportions(patch, Some(expected_eye))
+            .unwrap()
+    );
+
+    // Invalid value leaves profile untouched and returns error
+    let bad = AutoBoneProportionPatch {
+        upper_leg: f32::NAN,
+        ..patch
+    };
+    assert!(user.apply_autobone_proportions(bad, None).is_err());
+
+    store.save_user_profile("default", &user).unwrap();
+    let reloaded = store.load().unwrap();
+    let reloaded_user = reloaded.user();
+    assert!((reloaded_user.user_height - expected_eye).abs() < 1e-6);
+    assert_eq!(reloaded_user.proportions.get("CUSTOM_KEY"), Some(&0.321));
+    assert_eq!(reloaded_user.proportions.get("LOWER_WAIST"), Some(&0.0));
+    let resolved = reloaded_user.skeleton_proportions();
+    assert_eq!(resolved.foot_length, before.foot_length);
+    assert_eq!(resolved.foot_shift, before.foot_shift);
+    assert_eq!(resolved.shoulders_distance, before.shoulders_distance);
+    assert_eq!(resolved.shoulders_width, before.shoulders_width);
+    assert_eq!(resolved.upper_arm, before.upper_arm);
+    assert_eq!(resolved.lower_arm, before.lower_arm);
+    assert_eq!(resolved.hand, before.hand);
+}

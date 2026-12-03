@@ -53,6 +53,11 @@ impl TrackingCore {
         }
     }
 
+    /// Declares whether the host's persistent AutoBone background worker is available.
+    pub fn set_autobone_worker_available(&mut self, available: bool) {
+        self.world.set_autobone_worker_available(available);
+    }
+
     /// Installs a persisted alternate settings profile for subsequent profile switches.
     pub fn register_settings_profile(&mut self, id: String, profile: SettingsProfile) {
         self.world.register_settings_profile(id, profile);
@@ -167,13 +172,15 @@ impl TrackingCore {
             .and_then(|last| at.checked_since(last))
             .unwrap_or(self.interval);
         self.sequence += 1;
-        let bones = self.solver.step(PoseTime(at), dt);
+        let bones = *self.solver.step(PoseTime(at), dt);
+        self.world
+            .sample_autobone_slot(at, &self.solver.options, sink);
         let frame = PoseFrame {
             sequence: self.sequence,
             profile_epoch: self.world.profile_epoch(),
             topology_revision: self.world.topology().latest().topology_revision,
             solved_at: PoseTime(at),
-            bones: *bones,
+            bones,
             head_position: Some(bones[Bone::Head.index()].head),
         };
         sink.on_pose_solved(&frame);

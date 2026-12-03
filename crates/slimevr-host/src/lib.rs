@@ -3,6 +3,7 @@
 #![cfg_attr(not(windows), deny(unsafe_code))]
 
 pub mod bindings_provider;
+pub mod brand;
 mod bridges;
 pub mod config_import;
 pub mod discord_rpc;
@@ -57,7 +58,8 @@ pub use server_logs::{
     write_crash_report,
 };
 pub use slimevr_engine::{
-    ACTIVE_TICK, CHECKLIST_STANDABLE_INSTALLED_BIT, CHECKLIST_STEAMVR_DISCONNECTED_BIT,
+    ACTIVE_TICK, AutoBonePhase, AutoBoneRecordingProgressSnapshot, AutoBoneStatusSnapshot,
+    CHECKLIST_STANDABLE_INSTALLED_BIT, CHECKLIST_STEAMVR_DISCONNECTED_BIT,
     CalibrationStatusSnapshot, ChecklistSnapshot, IDLE_TICK, OverviewCadence,
     StayAlignedRecordingPhase, StayAlignedRecordingState,
 };

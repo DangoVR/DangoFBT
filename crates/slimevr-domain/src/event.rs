@@ -235,12 +235,24 @@ impl StayAlignedPreset {
     }
 }
 
-/// AutoBone commands matching current `server-rewrite` protocol reservation.
-/// Full pose recording + epoch optimizer is deferred to the Phase-2 AutoBone milestone.
+/// AutoBone calibration commands for recording, completion, cancellation, and applying proportions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AutoBoneCommand {
     QueryAvailability,
-    Cancel,
+    StartRecording {
+        preserve_user_height: bool,
+        epoch: ProfileEpoch,
+    },
+    FinishRecording {
+        job: JobId,
+    },
+    Cancel {
+        job: JobId,
+    },
+    Apply {
+        job: JobId,
+        epoch: ProfileEpoch,
+    },
 }
 
 #[derive(Debug, Clone)]

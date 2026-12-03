@@ -2,13 +2,12 @@ use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, PI};
 use std::num::NonZeroU64;
 
 use slimevr_domain::{
-    AutoBoneCommand, Bone, Command, CommandError, CommandReceipt, HardwareTrackerId, MonoTime,
-    ProfileEpoch, ResetKind, Revision, Rotation, TrackerIdentity, TrackerKey, TransportOrigin,
-    Vector,
+    Bone, Command, CommandError, CommandReceipt, HardwareTrackerId, JobId, MonoTime, ProfileEpoch,
+    ResetKind, Revision, Rotation, TrackerIdentity, TrackerKey, TransportOrigin, Vector,
 };
 use slimevr_solver::{
-    ArmsMountingPose, HeightCalibrationStatus, JointConstraintMode, ResetAvailability,
-    ResetLifecycle, ResetOptions, ResetTracker, SkeletonOptions, SkeletonSolver,
+    ArmsMountingPose, AutoBoneFailure, HeightCalibrationStatus, JointConstraintMode,
+    ResetAvailability, ResetLifecycle, ResetOptions, ResetTracker, SkeletonOptions, SkeletonSolver,
     StepMountingAlgorithm,
 };
 use slimevr_state::{
@@ -17,16 +16,14 @@ use slimevr_state::{
 };
 
 use super::{Mounting, TrackerMotion, World, configured_udp_disconnect, relaxed_pose};
-use crate::{
-    AsyncOutcome, AutoBoneAvailability, EngineEffect, EngineSink, ImportedConfigPayload,
-    ProfileEditOp,
-};
+use crate::{AsyncOutcome, EngineEffect, EngineSink, ImportedConfigPayload, ProfileEditOp};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Change {
+pub(super) enum Change {
     None,
     Transient,
     Persistent,
+    JobStarted(JobId),
     AwaitingProfileIo,
 }
 
@@ -191,6 +188,12 @@ impl World {
                     mac_or_host: mac_or_host.clone(),
                 });
             }
+            if let Change::JobStarted(job) = change {
+                return CommandReceipt::JobStarted {
+                    job,
+                    accepted_rev: self.accepted_revision,
+                };
+            }
             CommandReceipt::Applied {
                 accepted_rev: self.accepted_revision,
             }
@@ -213,13 +216,37 @@ impl World {
                 bone,
             } => {
                 self.check_epoch(*epoch)?;
-                self.assign(*tracker, *bone, solver)
+                let change = self.assign(*tracker, *bone, solver)?;
+                if change != Change::None {
+                    self.invalidate_autobone(
+                        AutoBoneFailure::InterruptedByConfigChange,
+                        false,
+                        sink,
+                    );
+                }
+                Ok(change)
             }
             Command::ResetTrackerAssignments { epoch } => {
-                self.reset_tracker_assignments(*epoch, solver)
+                let change = self.reset_tracker_assignments(*epoch, solver)?;
+                if change != Change::None {
+                    self.invalidate_autobone(
+                        AutoBoneFailure::InterruptedByConfigChange,
+                        false,
+                        sink,
+                    );
+                }
+                Ok(change)
             }
             Command::ManualMounting { tracker, mounting } => {
-                self.mount_manually(*tracker, *mounting, solver)
+                let change = self.mount_manually(*tracker, *mounting, solver)?;
+                if change != Change::None {
+                    self.invalidate_autobone(
+                        AutoBoneFailure::InterruptedByConfigChange,
+                        false,
+                        sink,
+                    );
+                }
+                Ok(change)
             }
             Command::ManualMountingAtEpoch {
                 tracker,
@@ -227,7 +254,15 @@ impl World {
                 mounting,
             } => {
                 self.check_epoch(*epoch)?;
-                self.mount_manually(*tracker, *mounting, solver)
+                let change = self.mount_manually(*tracker, *mounting, solver)?;
+                if change != Change::None {
+                    self.invalidate_autobone(
+                        AutoBoneFailure::InterruptedByConfigChange,
+                        false,
+                        sink,
+                    );
+                }
+                Ok(change)
             }
             Command::RecenterMocap => {
                 solver.recenter_mocap();
@@ -331,6 +366,11 @@ impl World {
                     }
                     if assigned_bone == Some(*bone) {
                         self.sync_bone(assigned_bone, solver);
+                        self.invalidate_autobone(
+                            AutoBoneFailure::InterruptedByConfigChange,
+                            false,
+                            sink,
+                        );
                     }
                 }
                 let durable = match identity {
@@ -364,6 +404,20 @@ impl World {
                     || key.starts_with("vrc")
                     || key.starts_with("vmc");
                 self.apply_settings(at, solver);
+                if matches!(
+                    key.as_ref(),
+                    "spineCurvature"
+                        | "imputeSpineFromUpperToLower"
+                        | "enforceConstraints"
+                        | "constraintMode"
+                ) || key.starts_with("stayAligned")
+                {
+                    self.invalidate_autobone(
+                        AutoBoneFailure::InterruptedByConfigChange,
+                        false,
+                        sink,
+                    );
+                }
                 Ok(Change::Persistent)
             }
             Command::SetBoneRouting {
@@ -452,14 +506,34 @@ impl World {
                 old_name,
                 new_name,
             } => self.rename_profile(ticket_id, *user, old_name, new_name, sink),
-            Command::Reset(kind) => self.reset(at, kind, solver),
+            Command::Reset(kind) => {
+                if matches!(kind, ResetKind::MountingStep) {
+                    if self.autobone_busy() {
+                        return Err(CommandError::Busy);
+                    }
+                    self.invalidate_autobone(AutoBoneFailure::Cancelled, false, sink);
+                }
+                let change = self.reset(at, kind, solver)?;
+                if matches!(
+                    kind,
+                    ResetKind::Full
+                        | ResetKind::Yaw
+                        | ResetKind::MountingPose { .. }
+                        | ResetKind::ClearMounting
+                ) {
+                    self.invalidate_autobone(AutoBoneFailure::InterruptedByReset, true, sink);
+                }
+                Ok(change)
+            }
             Command::SetPauseTracking(paused) => {
                 if self.paused == *paused {
                     return Ok(Change::None);
                 }
                 self.paused = *paused;
                 solver.set_paused(*paused);
-                if !paused {
+                if *paused {
+                    self.invalidate_autobone(AutoBoneFailure::InterruptedByPause, true, sink);
+                } else {
                     solver.reset_filters();
                     for bone in Bone::ALL {
                         if !matches!(bone, Bone::Head | Bone::Neck) {
@@ -490,6 +564,7 @@ impl World {
                 self.topology_dirty = true;
                 self.apply_settings(at, solver);
                 self.settings_profiles.insert(old, current);
+                self.invalidate_autobone(AutoBoneFailure::InterruptedByConfigChange, false, sink);
                 Ok(Change::Persistent)
             }
             Command::SwitchUserProfile(id) => {
@@ -510,6 +585,7 @@ impl World {
                 self.height.cancel();
                 self.height_in_progress = false;
                 self.cancel_recording(sink);
+                self.invalidate_autobone(AutoBoneFailure::InterruptedByConfigChange, false, sink);
                 self.relaxed = relaxed_pose::configured(&self.user);
                 solver.set_proportions(self.user.skeleton_proportions());
                 solver.reset_filters();
@@ -557,6 +633,7 @@ impl World {
                 self.height.cancel();
                 self.height_in_progress = false;
                 self.cancel_recording(sink);
+                self.invalidate_autobone(AutoBoneFailure::InterruptedByConfigChange, false, sink);
                 self.relaxed = relaxed_pose::configured(&self.user);
                 self.apply_settings(at, solver);
                 solver.set_proportions(self.user.skeleton_proportions());
@@ -577,6 +654,11 @@ impl World {
                     || before_proportions != self.user.proportions;
                 if changed {
                     solver.set_proportions(self.user.skeleton_proportions());
+                    self.invalidate_autobone(
+                        AutoBoneFailure::InterruptedByConfigChange,
+                        false,
+                        sink,
+                    );
                 }
                 Ok(Change::persistent(changed))
             }
@@ -597,6 +679,11 @@ impl World {
                     })?;
                 if changed {
                     solver.set_proportions(self.user.skeleton_proportions());
+                    self.invalidate_autobone(
+                        AutoBoneFailure::InterruptedByConfigChange,
+                        false,
+                        sink,
+                    );
                 }
                 Ok(Change::persistent(changed))
             }
@@ -632,9 +719,10 @@ impl World {
                 Ok(Change::Transient)
             }
             Command::StartHeightCalibration => {
-                if self.height_in_progress {
+                if self.height_in_progress || self.autobone_busy() {
                     return Err(CommandError::Busy);
                 }
+                self.invalidate_autobone(AutoBoneFailure::Cancelled, false, sink);
                 self.height.start(at);
                 self.height_in_progress = true;
                 Ok(Change::Transient)
@@ -675,14 +763,9 @@ impl World {
                 sink.on_effect(EngineEffect::BvhRecordingStopped);
                 Ok(Change::Transient)
             }
-            Command::AutoBone(AutoBoneCommand::QueryAvailability) => {
-                sink.on_effect(EngineEffect::AutoBoneAvailability {
-                    ticket_id,
-                    availability: AutoBoneAvailability::Unavailable,
-                });
-                Ok(Change::None)
+            Command::AutoBone(autobone_cmd) => {
+                self.execute_autobone_command(at, ticket_id, *autobone_cmd, solver, sink)
             }
-            Command::AutoBone(AutoBoneCommand::Cancel) => Ok(Change::None),
         }
     }
 
@@ -741,7 +824,7 @@ impl World {
         }
     }
 
-    fn check_epoch(&self, epoch: ProfileEpoch) -> Result<(), CommandError> {
+    pub(super) fn check_epoch(&self, epoch: ProfileEpoch) -> Result<(), CommandError> {
         if epoch == self.epoch {
             Ok(())
         } else {
@@ -1141,6 +1224,7 @@ impl World {
             self.height.cancel();
             self.height_in_progress = false;
             self.cancel_recording(sink);
+            self.invalidate_autobone(AutoBoneFailure::InterruptedByConfigChange, false, sink);
             self.relaxed = relaxed_pose::configured(&self.user);
             self.apply_settings(at, solver);
             solver.set_proportions(self.user.skeleton_proportions());
@@ -1715,6 +1799,9 @@ impl World {
         solver: &mut SkeletonSolver,
         sink: &mut impl EngineSink,
     ) {
+        self.last_engine_at = at;
+        self.verify_autobone_sources(sink);
+        self.advance_autobone_watchdogs(at, sink);
         let mut save = self.advance_recording(at, sink);
         if let Some(kind) = self.tap_detector.take_due_reset(at) {
             let reset = match kind {
@@ -1727,8 +1814,13 @@ impl World {
                     }
                 }
             };
-            if let Ok(Change::Persistent) = self.reset(at, &reset, solver) {
-                save = true;
+            if let Ok(change) = self.reset(at, &reset, solver) {
+                if change == Change::Persistent {
+                    save = true;
+                }
+                if !matches!(reset, ResetKind::MountingStep) {
+                    self.invalidate_autobone(AutoBoneFailure::InterruptedByReset, true, sink);
+                }
             }
         }
         if self.resets.lifecycle() == ResetLifecycle::Running {
@@ -1912,8 +2004,9 @@ impl World {
                     self.changed();
                 }
             }
-            // The current compatibility milestone never starts an AutoBone worker.
-            AsyncOutcome::AutoBoneFinished { .. } => {}
+            AsyncOutcome::AutoBoneProgress { .. } | AsyncOutcome::AutoBoneFinished { .. } => {
+                self.handle_autobone_async(outcome);
+            }
             AsyncOutcome::DeviceJobUpdated { job, status } => {
                 sink.on_effect(EngineEffect::DeviceJobUpdated {
                     job: *job,

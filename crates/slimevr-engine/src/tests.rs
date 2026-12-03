@@ -371,6 +371,21 @@ fn hid_watchdog_distinguishes_wom_sleep_from_timeout_and_resumes_on_capture() {
     assert!(out.effects.iter().any(|effect| matches!(
         effect,
         EngineEffect::AutoBoneAvailability {
+            availability: AutoBoneAvailability::Available,
+            ..
+        }
+    )));
+    core.set_autobone_worker_available(false);
+    out.effects.clear();
+    admit(
+        &mut ring,
+        2002,
+        command(4, Command::AutoBone(AutoBoneCommand::QueryAvailability)),
+    );
+    core.advance(ring.seal(ms(2002)), &mut out);
+    assert!(out.effects.iter().any(|effect| matches!(
+        effect,
+        EngineEffect::AutoBoneAvailability {
             availability: AutoBoneAvailability::Unavailable,
             ..
         }
@@ -4040,5 +4055,718 @@ fn height_calibration_ignores_stalled_lower_controller_on_other_hand_updates() {
         core.calibration_status().height_status,
         HeightCalibrationStatus::WaitingForRise,
         "stalled LeftHand sample was falsely stabilized using RightHand timestamps"
+    );
+}
+
+fn autobone_tracker_reg(
+    channel: LiveChannel,
+    id: u64,
+    origin: TransportOrigin,
+    bone: Bone,
+) -> Vec<WorldInput> {
+    let identity = match origin {
+        TransportOrigin::Driver | TransportOrigin::VrChatOsc => {
+            TrackerIdentity::Persistent(HardwareTrackerId::Driver {
+                hardware_id: format!("ab-{id}").into(),
+            })
+        }
+        TransportOrigin::Vmc => TrackerIdentity::Ephemeral {
+            origin: slimevr_domain::EphemeralOrigin::Vmc,
+            name: format!("vmc-{id}").into(),
+        },
+        _ => TrackerIdentity::Persistent(HardwareTrackerId::Udp {
+            device_mac_or_host: format!("aa:bb:cc:dd:ee:{:02x}", id & 0xff).into(),
+            sensor_index: (id & 0x7f) as u8,
+        }),
+    };
+    vec![
+        open(channel, origin),
+        WorldInput::Ingress(IngressEvent::TrackerRegistered {
+            channel,
+            identity,
+            meta: TrackerHardwareMeta {
+                imu_type: 3,
+                board_type: 0,
+                mcu_type: 0,
+                firmware: "test".into(),
+                intended_role: Some(bone),
+                reliable_reference: false,
+                has_mag: false,
+                ..TrackerHardwareMeta::default()
+            },
+        }),
+        WorldInput::Ingress(IngressEvent::TrackerStatusUpdated {
+            channel,
+            status: TrackerStatus::Active(ActiveStatus::Ok),
+            completed_rest_calibration: None,
+        }),
+    ]
+}
+
+fn setup_autobone_rig(
+    origin_head: TransportOrigin,
+    origin_body: TransportOrigin,
+) -> (TrackingCore, AdmissionRing, Collect, [LiveChannel; 6]) {
+    let mut core = engine();
+    let mut ring = AdmissionRing::new(256, 32);
+    let mut out = Collect::default();
+    let channels = [
+        channel(10, 0),
+        channel(11, 0),
+        channel(12, 0),
+        channel(13, 0),
+        channel(14, 0),
+        channel(15, 0),
+    ];
+    let bones = [
+        Bone::Head,
+        Bone::Hip,
+        Bone::LeftUpperLeg,
+        Bone::LeftLowerLeg,
+        Bone::RightUpperLeg,
+        Bone::RightLowerLeg,
+    ];
+    for (idx, (&ch, &bone)) in channels.iter().zip(bones.iter()).enumerate() {
+        let origin = if idx == 0 { origin_head } else { origin_body };
+        for ev in autobone_tracker_reg(ch, idx as u64 + 1, origin, bone) {
+            admit(&mut ring, 0, ev);
+        }
+    }
+    core.advance(ring.seal(ms(0)), &mut out);
+    let assign_epoch = core.project_overview().profile_epoch;
+    let trackers = core.project_overview().trackers;
+    for (idx, row) in trackers.iter().enumerate() {
+        admit(
+            &mut ring,
+            5,
+            command(
+                900 + idx as u64,
+                Command::AssignTracker {
+                    tracker: row.key,
+                    epoch: assign_epoch,
+                    bone: Some(bones[idx]),
+                },
+            ),
+        );
+    }
+    let rot = RawRotation::from_wire_xyzw([0.0, 0.0, 0.0, 1.0]);
+    for t in [10, 250] {
+        for (idx, &ch) in channels.iter().enumerate() {
+            admit(
+                &mut ring,
+                t,
+                WorldInput::Ingress(IngressEvent::Sample {
+                    channel: ch,
+                    sample: RawSample {
+                        captured_at: CaptureTime(ms(t)),
+                        pose_time: PoseTime(ms(t)),
+                        rotation: Some(rot),
+                        position: (idx == 0).then_some(slimevr_domain::Point::new(0.0, 1.65, 0.0)),
+                        accel_mps2: None,
+                        mag_ut: None,
+                    },
+                }),
+            );
+        }
+    }
+    // Past 250 ms idle readiness poll interval so readiness cache refreshes.
+    core.advance(ring.seal(ms(260)), &mut out);
+    (core, ring, out, channels)
+}
+
+fn feed_autobone_motion_step(
+    ring: &mut AdmissionRing,
+    t_ms: u64,
+    channels: &[LiveChannel; 6],
+    emit_imu: bool,
+) {
+    let t_sec = (t_ms as f32 - 300.0) / 1000.0;
+    let squat = if (2.5..18.0).contains(&t_sec) {
+        ((t_sec - 2.5) * 1.4).sin().max(0.0)
+    } else {
+        0.0
+    };
+    let head_y = 1.65 - 0.25 * squat;
+    let head_rot = RawRotation::from_wire_xyzw([0.0, 0.0, 0.0, 1.0]);
+    admit(
+        ring,
+        t_ms,
+        WorldInput::Ingress(IngressEvent::Sample {
+            channel: channels[0],
+            sample: RawSample {
+                captured_at: CaptureTime(ms(t_ms)),
+                pose_time: PoseTime(ms(t_ms)),
+                rotation: Some(head_rot),
+                position: Some(slimevr_domain::Point::new(0.0, head_y, 0.0)),
+                accel_mps2: None,
+                mag_ut: None,
+            },
+        }),
+    );
+    if emit_imu {
+        let thigh = Rotation::<WorldSpace, WorldSpace>::from_euler_yxz(0.60 * squat, 0.0, 0.0);
+        let shin = Rotation::<WorldSpace, WorldSpace>::from_euler_yxz(-0.70 * squat, 0.0, 0.0);
+        let rots = [
+            head_rot,
+            head_rot,
+            RawRotation::from_wire_xyzw(thigh.xyzw()),
+            RawRotation::from_wire_xyzw(shin.xyzw()),
+            RawRotation::from_wire_xyzw(thigh.xyzw()),
+            RawRotation::from_wire_xyzw(shin.xyzw()),
+        ];
+        for (idx, &ch) in channels.iter().enumerate().skip(1) {
+            admit(
+                ring,
+                t_ms,
+                WorldInput::Ingress(IngressEvent::Sample {
+                    channel: ch,
+                    sample: RawSample {
+                        captured_at: CaptureTime(ms(t_ms)),
+                        pose_time: PoseTime(ms(t_ms)),
+                        rotation: Some(rots[idx]),
+                        position: None,
+                        accel_mps2: Some(Vector::new(0.0, 9.81, 0.0)),
+                        mag_ut: None,
+                    },
+                }),
+            );
+        }
+    }
+}
+
+fn synthetic_autobone_result(
+    base: slimevr_domain::SkeletonProportions,
+) -> slimevr_solver::AutoBoneResult {
+    let applied = slimevr_solver::AutoBoneAppliedValues {
+        neck: 0.11,
+        upper_chest: 0.16,
+        lower_chest: 0.14,
+        upper_waist: 0.13,
+        lower_waist: 0.12,
+        hip: 0.15,
+        hips_width: 0.27,
+        upper_leg: 0.42,
+        lower_leg: 0.41,
+    };
+    let proposed = applied.apply_to(base);
+    let make_est =
+        |bone_key, previous_metres, estimated_metres| slimevr_solver::AutoBoneBoneEstimate {
+            bone_key,
+            previous_metres,
+            estimated_metres,
+            support: slimevr_solver::BoneSupport::DataDriven,
+        };
+    slimevr_solver::AutoBoneResult {
+        initial_proportions: base,
+        proposed_proportions: proposed,
+        applied_values: applied,
+        updated_eye_height: None,
+        height_estimation_fallback: false,
+        estimates: [
+            make_est("NECK", base.neck, applied.neck),
+            make_est("UPPER_CHEST", base.upper_chest, applied.upper_chest),
+            make_est("LOWER_CHEST", base.lower_chest, applied.lower_chest),
+            make_est("UPPER_WAIST", base.upper_waist, applied.upper_waist),
+            make_est("LOWER_WAIST", base.lower_waist, applied.lower_waist),
+            make_est("HIP", base.hip, applied.hip),
+            make_est("HIPS_WIDTH", base.hips_width, applied.hips_width),
+            make_est("UPPER_LEG", base.upper_leg, applied.upper_leg),
+            make_est("LOWER_LEG", base.lower_leg, applied.lower_leg),
+        ],
+        ankle_slide_rms_before_m: 0.042,
+        ankle_slide_rms_after_m: 0.011,
+        ankle_slide_p90_after_m: 0.018,
+        fk_slide_rms_before_m: 0.044,
+        fk_slide_rms_after_m: 0.012,
+        inlier_ratio_left: 0.96,
+        inlier_ratio_right: 0.95,
+        usable_frames: 650,
+        total_frames: 700,
+        spine_band_count: 3,
+    }
+}
+
+#[test]
+fn autobone_rejects_vmc_sources_for_readiness_and_recording() {
+    let (mut core, mut ring, mut out, _) =
+        setup_autobone_rig(TransportOrigin::Vmc, TransportOrigin::Vmc);
+    let readiness = core.calibration_status().autobone.readiness;
+    assert!(!readiness.has_head_position);
+    assert!(!readiness.has_head_rotation);
+    assert!(!readiness.has_torso);
+    assert!(!readiness.has_legs);
+    assert!(!readiness.is_ready());
+
+    let epoch = core.project_overview().profile_epoch;
+    admit(
+        &mut ring,
+        270,
+        command(
+            1,
+            Command::AutoBone(AutoBoneCommand::StartRecording {
+                preserve_user_height: true,
+                epoch,
+            }),
+        ),
+    );
+    out.effects.clear();
+    core.advance(ring.seal(ms(270)), &mut out);
+    assert!(out.effects.iter().any(|e| matches!(
+        e,
+        EngineEffect::CommandReply {
+            result: Err(CommandError::Precondition(_)),
+            ..
+        }
+    )));
+}
+
+#[test]
+fn autobone_records_500hz_hmd_and_50hz_imus_continuously_after_lag() {
+    let (mut core, mut ring, mut out, channels) =
+        setup_autobone_rig(TransportOrigin::Driver, TransportOrigin::Udp);
+    assert!(core.calibration_status().autobone.readiness.is_ready());
+
+    let epoch = core.project_overview().profile_epoch;
+    admit(
+        &mut ring,
+        300,
+        command(
+            1,
+            Command::AutoBone(AutoBoneCommand::StartRecording {
+                preserve_user_height: true,
+                epoch,
+            }),
+        ),
+    );
+    out.effects.clear();
+    core.advance(ring.seal(ms(300)), &mut out);
+    assert_eq!(
+        core.calibration_status().autobone.phase,
+        crate::AutoBonePhase::Recording
+    );
+
+    let mut started_rec = None;
+    for t in (302..=21_000).step_by(2) {
+        feed_autobone_motion_step(&mut ring, t, &channels, t % 20 == 0);
+        if t % 20 == 0 {
+            out.effects.clear();
+            core.advance(ring.seal(ms(t)), &mut out);
+            for eff in out.effects.drain(..) {
+                if let EngineEffect::StartAutoBoneJob { recording, .. } = eff {
+                    started_rec = Some(recording);
+                }
+            }
+            if started_rec.is_some() {
+                break;
+            }
+        }
+    }
+    let rec = started_rec.expect("20s recording should drain and emit StartAutoBoneJob");
+    assert_eq!(rec.dropped_unsynced_slots, 0);
+    assert!(
+        rec.frames.len() >= 950,
+        "expected ~1000 aligned frames, got {}",
+        rec.frames.len()
+    );
+    // Warmup lag means first recorded PoseTime equals start timestamp (300 ms).
+    assert_eq!(rec.frames[0].pose_time, PoseTime(ms(300)));
+}
+
+#[test]
+fn autobone_ab_interleaving_ignores_late_a_completion() {
+    let (mut core, mut ring, mut out, channels) =
+        setup_autobone_rig(TransportOrigin::Driver, TransportOrigin::Udp);
+    let epoch = core.project_overview().profile_epoch;
+
+    // Start job A and drive through 8s (past early-finish threshold) -> FinishRecording -> StartAutoBoneJob(A)
+    admit(
+        &mut ring,
+        300,
+        command(
+            1,
+            Command::AutoBone(AutoBoneCommand::StartRecording {
+                preserve_user_height: true,
+                epoch,
+            }),
+        ),
+    );
+    core.advance(ring.seal(ms(300)), &mut out);
+    let job_a = core.calibration_status().autobone.job_id.unwrap();
+    for t in (302..=7_000).step_by(2) {
+        feed_autobone_motion_step(&mut ring, t, &channels, t % 20 == 0);
+        if t % 20 == 0 {
+            core.advance(ring.seal(ms(t)), &mut out);
+        }
+    }
+    assert!(
+        core.calibration_status()
+            .autobone
+            .recording
+            .as_ref()
+            .is_some_and(|r| r.can_finish_early)
+    );
+    admit(
+        &mut ring,
+        7_020,
+        command(
+            2,
+            Command::AutoBone(AutoBoneCommand::FinishRecording { job: job_a }),
+        ),
+    );
+    let mut job_a_started = false;
+    for t in (7_022..=9_000).step_by(2) {
+        feed_autobone_motion_step(&mut ring, t, &channels, t % 20 == 0);
+        if t % 20 == 0 {
+            out.effects.clear();
+            core.advance(ring.seal(ms(t)), &mut out);
+            if out
+                .effects
+                .iter()
+                .any(|e| matches!(e, EngineEffect::StartAutoBoneJob { job, .. } if *job == job_a))
+            {
+                job_a_started = true;
+                break;
+            }
+        }
+    }
+    assert!(job_a_started);
+
+    // Cancel job A while Processing -> Idle
+    out.effects.clear();
+    admit(
+        &mut ring,
+        9_020,
+        command(3, Command::AutoBone(AutoBoneCommand::Cancel { job: job_a })),
+    );
+    core.advance(ring.seal(ms(9_020)), &mut out);
+    assert!(out.effects.iter().any(|e| matches!(
+        e,
+        EngineEffect::CancelAutoBoneJob { job } if *job == job_a
+    )));
+    assert_eq!(
+        core.calibration_status().autobone.phase,
+        crate::AutoBonePhase::Idle
+    );
+
+    // Refresh samples and start job B cleanly
+    for t in (9_022..=9_200).step_by(2) {
+        feed_autobone_motion_step(&mut ring, t, &channels, t % 20 == 0);
+        if t % 20 == 0 {
+            core.advance(ring.seal(ms(t)), &mut out);
+        }
+    }
+    admit(
+        &mut ring,
+        9_220,
+        command(
+            4,
+            Command::AutoBone(AutoBoneCommand::StartRecording {
+                preserve_user_height: true,
+                epoch,
+            }),
+        ),
+    );
+    core.advance(ring.seal(ms(9_220)), &mut out);
+    let job_b = core.calibration_status().autobone.job_id.unwrap();
+    assert_ne!(job_a, job_b);
+
+    // Drive job B to Processing (let 20s end at 29.22s)
+    let mut job_b_started = false;
+    for t in (9_222..=30_000).step_by(2) {
+        feed_autobone_motion_step(&mut ring, t, &channels, t % 20 == 0);
+        if t % 20 == 0 {
+            out.effects.clear();
+            core.advance(ring.seal(ms(t)), &mut out);
+            if out
+                .effects
+                .iter()
+                .any(|e| matches!(e, EngineEffect::StartAutoBoneJob { job, .. } if *job == job_b))
+            {
+                job_b_started = true;
+                break;
+            }
+        }
+    }
+    assert!(job_b_started);
+
+    let res_a = synthetic_autobone_result(core.skeleton_proportions());
+    admit(
+        &mut ring,
+        30_020,
+        WorldInput::AsyncCompleted(crate::AsyncOutcome::AutoBoneFinished {
+            job: job_a,
+            epoch,
+            result: Ok(Box::new(res_a.clone())),
+        }),
+    );
+    core.advance(ring.seal(ms(30_020)), &mut out);
+    assert_eq!(
+        core.calibration_status().autobone.phase,
+        crate::AutoBonePhase::Processing
+    );
+    assert_eq!(core.calibration_status().autobone.job_id, Some(job_b));
+
+    admit(
+        &mut ring,
+        30_040,
+        WorldInput::AsyncCompleted(crate::AsyncOutcome::AutoBoneFinished {
+            job: job_b,
+            epoch,
+            result: Ok(Box::new(res_a)),
+        }),
+    );
+    core.advance(ring.seal(ms(30_040)), &mut out);
+    assert_eq!(
+        core.calibration_status().autobone.phase,
+        crate::AutoBonePhase::Ready
+    );
+    assert_eq!(core.calibration_status().autobone.job_id, Some(job_b));
+}
+
+#[test]
+fn autobone_invalidations_and_apply_preserve_non_autobone_proportions() {
+    let (mut core, mut ring, mut out, channels) =
+        setup_autobone_rig(TransportOrigin::Driver, TransportOrigin::Udp);
+    let epoch = core.project_overview().profile_epoch;
+
+    // Set distinctive non-AutoBone proportions on the active user profile.
+    admit(
+        &mut ring,
+        300,
+        command(
+            1,
+            Command::SetBoneProportions {
+                updates: Box::new([
+                    ("SHOULDERS_DISTANCE".into(), 0.07),
+                    ("SHOULDERS_WIDTH".into(), 0.39),
+                    ("UPPER_ARM".into(), 0.29),
+                    ("LOWER_ARM".into(), 0.25),
+                    ("HAND".into(), 0.09),
+                    ("FOOT_LENGTH".into(), 0.26),
+                    ("FOOT_SHIFT".into(), -0.03),
+                ]),
+                reset_to_defaults: false,
+                epoch,
+            },
+        ),
+    );
+    core.advance(ring.seal(ms(300)), &mut out);
+    let base = core.skeleton_proportions();
+
+    let drive_to_ready = |core: &mut TrackingCore,
+                          ring: &mut AdmissionRing,
+                          out: &mut Collect,
+                          t_start: u64,
+                          ticket_base: u64|
+     -> (slimevr_domain::JobId, u64) {
+        let ep = core.project_overview().profile_epoch;
+        admit(
+            ring,
+            t_start,
+            command(
+                ticket_base,
+                Command::AutoBone(AutoBoneCommand::StartRecording {
+                    preserve_user_height: true,
+                    epoch: ep,
+                }),
+            ),
+        );
+        core.advance(ring.seal(ms(t_start)), out);
+        let job = core.calibration_status().autobone.job_id.unwrap();
+        let mut t_end = t_start + 21_000;
+        for t in ((t_start + 2)..=(t_start + 21_000)).step_by(2) {
+            feed_autobone_motion_step(ring, t, &channels, t % 20 == 0);
+            if t % 20 == 0 {
+                out.effects.clear();
+                core.advance(ring.seal(ms(t)), out);
+                if out.effects.iter().any(
+                    |e| matches!(e, EngineEffect::StartAutoBoneJob { job: j, .. } if *j == job),
+                ) {
+                    t_end = t;
+                    break;
+                }
+            }
+        }
+        let res = synthetic_autobone_result(core.skeleton_proportions());
+        admit(
+            ring,
+            t_end + 20,
+            WorldInput::AsyncCompleted(crate::AsyncOutcome::AutoBoneFinished {
+                job,
+                epoch: ep,
+                result: Ok(Box::new(res)),
+            }),
+        );
+        core.advance(ring.seal(ms(t_end + 20)), out);
+        assert_eq!(
+            core.calibration_status().autobone.phase,
+            crate::AutoBonePhase::Ready
+        );
+        (job, t_end + 40)
+    };
+
+    // Manual edit while Ready invalidates Ready -> Idle.
+    let (_job1, t2) = drive_to_ready(&mut core, &mut ring, &mut out, 320, 10);
+    let ep1 = core.project_overview().profile_epoch;
+    admit(
+        &mut ring,
+        t2,
+        command(
+            11,
+            Command::SetBoneProportions {
+                updates: Box::new([("NECK".into(), 0.095)]),
+                reset_to_defaults: false,
+                epoch: ep1,
+            },
+        ),
+    );
+    core.advance(ring.seal(ms(t2)), &mut out);
+    assert_eq!(
+        core.calibration_status().autobone.phase,
+        crate::AutoBonePhase::Idle
+    );
+
+    // Refresh samples then drive to Ready again -> Apply -> preserves non-AutoBone bones + rejects duplicate Apply.
+    for t in ((t2 + 2)..=(t2 + 200)).step_by(2) {
+        feed_autobone_motion_step(&mut ring, t, &channels, t % 20 == 0);
+        if t % 20 == 0 {
+            core.advance(ring.seal(ms(t)), &mut out);
+        }
+    }
+    let (job2, t3) = drive_to_ready(&mut core, &mut ring, &mut out, t2 + 220, 20);
+    let ep2 = core.project_overview().profile_epoch;
+    admit(
+        &mut ring,
+        t3,
+        command(
+            21,
+            Command::AutoBone(AutoBoneCommand::Apply {
+                job: job2,
+                epoch: ep2,
+            }),
+        ),
+    );
+    out.effects.clear();
+    core.advance(ring.seal(ms(t3)), &mut out);
+    assert!(
+        out.effects
+            .iter()
+            .any(|e| matches!(e, EngineEffect::CommandReply { result: Ok(_), .. }))
+    );
+    let after = core.skeleton_proportions();
+    assert!((after.neck - 0.11).abs() < 1e-6);
+    assert!((after.lower_leg - 0.41).abs() < 1e-6);
+    assert!((after.shoulders_distance - base.shoulders_distance).abs() < 1e-6);
+    assert!((after.shoulders_width - base.shoulders_width).abs() < 1e-6);
+    assert!((after.upper_arm - base.upper_arm).abs() < 1e-6);
+    assert!((after.lower_arm - base.lower_arm).abs() < 1e-6);
+    assert!((after.hand - base.hand).abs() < 1e-6);
+    assert!((after.foot_length - base.foot_length).abs() < 1e-6);
+    assert!((after.foot_shift - base.foot_shift).abs() < 1e-6);
+
+    // Duplicate Apply rejected.
+    let ep3 = core.project_overview().profile_epoch;
+    admit(
+        &mut ring,
+        t3 + 20,
+        command(
+            22,
+            Command::AutoBone(AutoBoneCommand::Apply {
+                job: job2,
+                epoch: ep3,
+            }),
+        ),
+    );
+    out.effects.clear();
+    core.advance(ring.seal(ms(t3 + 20)), &mut out);
+    assert!(out.effects.iter().any(|e| matches!(
+        e,
+        EngineEffect::CommandReply {
+            result: Err(CommandError::Precondition(_)),
+            ..
+        }
+    )));
+
+    // Reset & Pause during Recording abort cleanly.
+    for t in ((t3 + 22)..=(t3 + 200)).step_by(2) {
+        feed_autobone_motion_step(&mut ring, t, &channels, t % 20 == 0);
+        if t % 20 == 0 {
+            core.advance(ring.seal(ms(t)), &mut out);
+        }
+    }
+    let t_rec = t3 + 220;
+    admit(
+        &mut ring,
+        t_rec,
+        command(
+            30,
+            Command::AutoBone(AutoBoneCommand::StartRecording {
+                preserve_user_height: true,
+                epoch: ep3,
+            }),
+        ),
+    );
+    core.advance(ring.seal(ms(t_rec)), &mut out);
+    assert_eq!(
+        core.calibration_status().autobone.phase,
+        crate::AutoBonePhase::Recording
+    );
+    admit(
+        &mut ring,
+        t_rec + 20,
+        command(31, Command::Reset(ResetKind::Full)),
+    );
+    core.advance(ring.seal(ms(t_rec + 20)), &mut out);
+    assert_eq!(
+        core.calibration_status().autobone.phase,
+        crate::AutoBonePhase::Failed
+    );
+    assert_eq!(
+        core.calibration_status().autobone.failure,
+        Some(slimevr_solver::AutoBoneFailure::InterruptedByReset)
+    );
+
+    // Config reset invalidates Failed / Ready -> Idle.
+    admit(&mut ring, t_rec + 40, command(32, Command::ResetSettings));
+    core.advance(ring.seal(ms(t_rec + 40)), &mut out);
+    assert_eq!(
+        core.calibration_status().autobone.phase,
+        crate::AutoBonePhase::Idle
+    );
+
+    // Pause during Recording aborts to InterruptedByPause.
+    for t in ((t_rec + 42)..=(t_rec + 240)).step_by(2) {
+        feed_autobone_motion_step(&mut ring, t, &channels, t % 20 == 0);
+        if t % 20 == 0 {
+            core.advance(ring.seal(ms(t)), &mut out);
+        }
+    }
+    let ep4 = core.project_overview().profile_epoch;
+    let t_rec2 = t_rec + 260;
+    admit(
+        &mut ring,
+        t_rec2,
+        command(
+            33,
+            Command::AutoBone(AutoBoneCommand::StartRecording {
+                preserve_user_height: true,
+                epoch: ep4,
+            }),
+        ),
+    );
+    core.advance(ring.seal(ms(t_rec2)), &mut out);
+    admit(
+        &mut ring,
+        t_rec2 + 20,
+        command(34, Command::SetPauseTracking(true)),
+    );
+    core.advance(ring.seal(ms(t_rec2 + 20)), &mut out);
+    assert_eq!(
+        core.calibration_status().autobone.phase,
+        crate::AutoBonePhase::Failed
+    );
+    assert_eq!(
+        core.calibration_status().autobone.failure,
+        Some(slimevr_solver::AutoBoneFailure::InterruptedByPause)
     );
 }
