@@ -133,6 +133,8 @@ struct VirtualTrackerState {
 struct FeederDeviceSlot {
     blacklisted: bool,
     sent_add_message: bool,
+    needs_retry_backoff: bool,
+    retry_add_after: Option<Instant>,
     tracker_id: u16,
     status: TrackerStatus,
     last_battery_pct: Option<f32>,
@@ -144,6 +146,8 @@ impl Default for FeederDeviceSlot {
         Self {
             blacklisted: false,
             sent_add_message: false,
+            needs_retry_backoff: false,
+            retry_add_after: None,
             tracker_id: 0,
             status: TrackerStatus::Disconnected,
             last_battery_pct: None,
@@ -345,10 +349,16 @@ impl DriverCore {
                     DecodedDriverMessage::AddTrackerResponse { status, tracker_id } => {
                         if let Some(reply_to) = msg.reply_to
                             && let Some(slot) = self.feeder_devices.get_mut(reply_to as usize)
-                            && status != AddTrackerStatus::Error
-                            && tracker_id != 0
                         {
-                            slot.tracker_id = tracker_id;
+                            if status != AddTrackerStatus::Error && tracker_id != 0 {
+                                slot.tracker_id = tracker_id;
+                                slot.needs_retry_backoff = false;
+                                slot.retry_add_after = None;
+                            } else {
+                                slot.tracker_id = 0;
+                                slot.sent_add_message = false;
+                                slot.needs_retry_backoff = true;
+                            }
                         }
                     }
                     DecodedDriverMessage::SkeletonUpdate(bones) => {
@@ -493,6 +503,15 @@ impl DriverCore {
                 if !sample.device_is_connected {
                     continue;
                 }
+                if slot.needs_retry_backoff {
+                    slot.needs_retry_backoff = false;
+                    slot.retry_add_after = Some(now + Duration::from_millis(500));
+                    continue;
+                }
+                if slot.retry_add_after.is_some_and(|due| now < due) {
+                    continue;
+                }
+                slot.retry_add_after = None;
                 let Some(meta) = get_meta(sample.device_index) else {
                     continue;
                 };
@@ -578,9 +597,10 @@ impl DriverCore {
                 status_updates.push((tracker_id, TrackerStatus::Disconnected as u8));
             }
 
-            let battery_due = slot
-                .battery_sent_at
-                .is_none_or(|t| now.saturating_duration_since(t) > Duration::from_millis(100));
+            let battery_due = slot.status != TrackerStatus::Disconnected
+                && slot
+                    .battery_sent_at
+                    .is_none_or(|t| now.saturating_duration_since(t) > Duration::from_millis(100));
             if battery_due {
                 if sample.has_battery {
                     let changed = slot

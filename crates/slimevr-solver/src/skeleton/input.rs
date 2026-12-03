@@ -124,6 +124,10 @@ impl Input {
         self.dirty = true;
     }
 
+    pub(super) fn is_active(&self) -> (bool, bool) {
+        (self.source.rotation_active, self.source.position.is_some())
+    }
+
     pub(super) fn position(&self) -> Option<Position> {
         self.source.position
     }

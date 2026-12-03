@@ -5,7 +5,7 @@ mod commands;
 mod relaxed_pose;
 mod tap_detection;
 
-use std::collections::{BTreeMap, VecDeque, btree_map::Entry};
+use std::collections::{BTreeMap, BTreeSet, VecDeque, btree_map::Entry};
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::time::Duration;
@@ -386,6 +386,7 @@ pub(crate) struct World {
     dongles: DongleRegistry,
     sessions: BTreeMap<SessionId, Session>,
     inputs: BTreeMap<TrackerKey, TrackerInput>,
+    manually_unassigned_head: BTreeSet<TrackerKey>,
     overview_revision: Revision,
     urgent_overview_revision: Revision,
     accepted_revision: Revision,
@@ -507,6 +508,7 @@ impl World {
             autobone_idle_checked_at: None,
             next_autobone_job_id: 1,
             last_engine_at: MonoTime::ZERO,
+            manually_unassigned_head: BTreeSet::new(),
         }
     }
 
@@ -673,34 +675,25 @@ impl World {
                 if let Some(key) = self.channel_key(*channel)
                     && let Some(input) = self.inputs.get_mut(&key)
                 {
-                    input.transport_status = *status;
-                    input.last_seen = at;
-                    let resolved = input.status();
+                    if *status == TrackerStatus::Occluded {
+                        input.transport_status = OK;
+                        input.occluded = true;
+                    } else {
+                        input.transport_status = *status;
+                        input.occluded = false;
+                    }
+                    if status.is_present() {
+                        input.last_seen = input.last_seen.max(at);
+                    }
                     let deadline = input.watchdog_at(self.udp_disconnect_after);
                     self.note_watchdog(deadline);
-                    let row = self
-                        .trackers
-                        .get(key)
-                        .expect("registered status-updated tracker");
-                    let prev_status = row.status;
-                    let bone = row.assigned_bone;
-                    let active_changed =
-                        prev_status.active().is_some() != resolved.active().is_some();
-                    let revision = self.changed();
-                    self.trackers
-                        .set_status_and_rest_calibration(
-                            key,
-                            resolved,
-                            *completed_rest_calibration,
-                            revision,
-                        )
-                        .expect("registered status-updated tracker");
-                    if prev_status != resolved {
-                        self.topology_dirty = true;
+                    if let Some(completed) = completed_rest_calibration {
+                        self.trackers
+                            .set_rest_calibration(key, Some(*completed))
+                            .expect("registered status-updated tracker");
+                        self.changed();
                     }
-                    if active_changed {
-                        self.sync_bone(bone, solver);
-                    }
+                    self.sync_status(key, solver);
                 }
             }
             IngressEvent::Sample { channel, sample } => {
@@ -922,6 +915,9 @@ impl World {
         };
         let bone = row.assigned_bone;
         let remove = remove || matches!(row.identity, TrackerIdentity::Ephemeral { .. });
+        if remove {
+            self.manually_unassigned_head.remove(&key);
+        }
         let revision = self.changed();
         if remove {
             self.trackers.remove(key);
@@ -1027,12 +1023,7 @@ impl World {
             .and_then(|config| config.mounting_reset_orientation)
             .filter(|_| self.settings.save_mounting_reset())
             .and_then(|xyzw| Rotation::try_from_xyzw(xyzw).ok());
-        let bone = config.and_then(|config| config.body_part).or(match origin {
-            TransportOrigin::Driver | TransportOrigin::VrChatOsc | TransportOrigin::Vmc => {
-                meta.intended_role
-            }
-            _ => None,
-        });
+        let saved_body_part = config.and_then(|config| config.body_part);
         let method = if saved_alignment.is_some() {
             slimevr_state::MountingMethod::Pose
         } else {
@@ -1040,6 +1031,14 @@ impl World {
         };
         let revision = self.changed();
         let key = self.trackers.register(identity.clone(), revision);
+        let bone = saved_body_part.or_else(|| match origin {
+            TransportOrigin::Driver | TransportOrigin::VrChatOsc | TransportOrigin::Vmc => {
+                meta.intended_role.filter(|&role| {
+                    role != Bone::Head || !self.manually_unassigned_head.contains(&key)
+                })
+            }
+            _ => None,
+        });
         if let Some(previous) = self.inputs.get(&key).map(|input| input.channel) {
             self.detach(key, false, solver);
             self.update_session_dongle(previous.session);
@@ -1061,10 +1060,19 @@ impl World {
                 },
             )
             .expect("newly registered tracker");
-        if let Some(bone) = bone {
-            self.trackers
+        let prev_occupant = bone.and_then(|b| self.trackers.assigned_to(b));
+        if let Some(bone) = bone
+            && self
+                .trackers
                 .restore_placement(key, bone, method, revision)
-                .expect("registered tracker placement");
+                .expect("registered tracker placement")
+            && let Some(occ_key) = prev_occupant
+            && occ_key != key
+            && let Some(occ_input) = self.inputs.get_mut(&occ_key)
+        {
+            occ_input.sync_reliable_reference(None);
+            occ_input.clear_last_sent();
+            occ_input.position = occ_input.effective_position(None);
         }
         let mut tracker = TrackerInput::new(channel, origin, at, meta, mounting);
         tracker.sync_reliable_reference(bone);
@@ -1229,7 +1237,9 @@ impl World {
         if row.status == status {
             return;
         }
-        let present_changed = row.status.is_present() != status.is_present();
+        let prev_present = row.status.is_present();
+        let now_present = status.is_present();
+        let present_changed = prev_present != now_present;
         let active_changed = row.status.active().is_some() != status.active().is_some();
         let bone = row.assigned_bone;
         let revision = self.changed();
@@ -1237,14 +1247,87 @@ impl World {
             .set_status(key, status, revision)
             .expect("all active inputs have a tracker row");
         self.topology_dirty = true;
-        if !status.is_present()
-            && let Some(input) = self.inputs.get_mut(&key)
-        {
+        if !now_present && let Some(input) = self.inputs.get_mut(&key) {
             input.clear_last_sent();
+        }
+        if !now_present && let Some(telemetry) = self.trackers.telemetry_mut(key) {
+            *telemetry.tps = 0;
+            *telemetry.stay_aligned_locked = false;
+            *telemetry.stay_aligned_yaw_deg = None;
         }
         if present_changed || active_changed {
             self.sync_bone(bone, solver);
         }
+        if present_changed {
+            self.try_restore_head(solver);
+        }
+    }
+
+    fn try_restore_head(&mut self, solver: &mut SkeletonSolver) {
+        let head_occupied = self.trackers.assigned_to(Bone::Head).is_some_and(|key| {
+            self.trackers
+                .get(key)
+                .is_some_and(|row| row.status.is_present())
+        });
+        if head_occupied {
+            return;
+        }
+        let candidate = self
+            .trackers
+            .iter()
+            .filter(|row| row.status.is_present() && row.assigned_bone.is_none())
+            .filter_map(|row| {
+                let input = self.inputs.get(&row.key)?;
+                if input.intended_role != Some(Bone::Head)
+                    || self.manually_unassigned_head.contains(&row.key)
+                {
+                    return None;
+                }
+                let priority = match input.origin {
+                    TransportOrigin::Driver => 0_u8,
+                    TransportOrigin::VrChatOsc => 1_u8,
+                    TransportOrigin::Vmc => 2_u8,
+                    _ => 3_u8,
+                };
+                Some((priority, row.key.slot, row.key))
+            })
+            .min()
+            .map(|(_, _, key)| key);
+        let Some(cand_key) = candidate else {
+            return;
+        };
+        let prev_occupant = self.trackers.assigned_to(Bone::Head);
+        let method = self
+            .trackers
+            .calibration(cand_key)
+            .map_or(slimevr_state::MountingMethod::Manual, |cal| {
+                cal.last_mounting_method
+            });
+        let revision = self.changed();
+        if self
+            .trackers
+            .restore_placement(cand_key, Bone::Head, method, revision)
+            != Ok(true)
+        {
+            return;
+        }
+        if let Some(occ_key) = prev_occupant
+            && occ_key != cand_key
+            && let Some(occ_input) = self.inputs.get_mut(&occ_key)
+        {
+            occ_input.sync_reliable_reference(None);
+            occ_input.clear_last_sent();
+            occ_input.position = occ_input.effective_position(None);
+        }
+        let stay_aligned = self.stay_aligned_enabled;
+        if let Some(cand_input) = self.inputs.get_mut(&cand_key) {
+            cand_input.sync_reliable_reference(Some(Bone::Head));
+            cand_input.recalibrate(stay_aligned);
+            cand_input.clear_last_sent();
+            cand_input.position = cand_input.effective_position(Some(Bone::Head));
+        }
+        self.sync_bone(Some(Bone::Head), solver);
+        self.topology_dirty = true;
     }
 
     fn sync_bone(&mut self, bone: Option<Bone>, solver: &mut SkeletonSolver) {

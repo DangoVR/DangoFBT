@@ -216,7 +216,23 @@ impl World {
                 bone,
             } => {
                 self.check_epoch(*epoch)?;
+                let prev_bone = self
+                    .trackers
+                    .get(*tracker)
+                    .and_then(|row| row.assigned_bone);
+                let prev_head_owner = self.trackers.assigned_to(Bone::Head);
                 let change = self.assign(*tracker, *bone, solver)?;
+                if *bone == Some(Bone::Head) {
+                    self.manually_unassigned_head.remove(tracker);
+                    if let Some(displaced) = prev_head_owner
+                        && displaced != *tracker
+                    {
+                        self.manually_unassigned_head.insert(displaced);
+                    }
+                } else if prev_bone == Some(Bone::Head) {
+                    self.manually_unassigned_head.insert(*tracker);
+                    self.try_restore_head(solver);
+                }
                 if change != Change::None {
                     self.invalidate_autobone(
                         AutoBoneFailure::InterruptedByConfigChange,
@@ -228,6 +244,7 @@ impl World {
             }
             Command::ResetTrackerAssignments { epoch } => {
                 let change = self.reset_tracker_assignments(*epoch, solver)?;
+                self.manually_unassigned_head.clear();
                 if change != Change::None {
                     self.invalidate_autobone(
                         AutoBoneFailure::InterruptedByConfigChange,

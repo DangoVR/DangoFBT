@@ -446,3 +446,150 @@ fn hmd_driver_factory_exports_provider_and_rejects_unknown_interface() {
     assert!(!provider.is_null());
     assert_eq!(rc2, 0);
 }
+
+#[test]
+fn add_tracker_error_retries_after_backoff_and_disconnected_skips_battery() {
+    use slimevr_openvr_driver::core::DriverCore;
+    use slimevr_protocol::solarxr::{
+        AddTrackerStatus, DriverMessage, DriverOutgoing, DriverRequest, HandshakeStatus,
+        decode_requests, encode_driver_messages,
+    };
+
+    let mut core = DriverCore::new();
+    let hs = encode_driver_messages(&[DriverOutgoing {
+        reply_to: None,
+        message: DriverMessage::HandshakeResponse(HandshakeStatus::Accepted),
+    }]);
+    let _ = core.handle_server_bundle(&hs);
+
+    let t0 = Instant::now();
+    let sample = FeederPoseSample {
+        device_index: 0,
+        device_class: DEVICE_CLASS_HMD,
+        tracking_result: TRACKING_RESULT_RUNNING_OK,
+        device_is_connected: true,
+        pose_is_valid: true,
+        has_battery: true,
+        is_charging: false,
+        battery_percentage: 0.75,
+        matrix_3x4: [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 1.7, 0.0, 0.0, 1.0, 0.0],
+        velocity: [0.0; 3],
+        angular_velocity: [0.0; 3],
+    };
+    let meta = FeederDeviceMeta {
+        device_index: 0,
+        device_class: DEVICE_CLASS_HMD,
+        controller_role_hint: 0,
+        tracking_system: "lighthouse".into(),
+        serial: "LHR-RETRY-1".into(),
+        model: "Test HMD".into(),
+        manufacturer: "Valve".into(),
+        controller_type: String::new(),
+    };
+
+    // First pose queues AddTrackerRequest.
+    let out1 = core.process_feeder_poses(&[sample], t0, |_| Some(meta.clone()));
+    let req1 = decode_requests(&out1).unwrap();
+    assert!(
+        req1.driver.len() == 1
+            && matches!(
+                req1.driver[0].message,
+                DriverRequest::AddTrackerRequest { .. }
+            )
+    );
+
+    // 1) Simulate AddTrackerResponse::Error even with nonzero tracker_id -> arms 500ms backoff & retries AddTrackerRequest.
+    let err_resp = encode_driver_messages(&[DriverOutgoing {
+        reply_to: Some(0),
+        message: DriverMessage::AddTrackerResponse {
+            status: AddTrackerStatus::Error,
+            tracker_id: 7,
+        },
+    }]);
+    let _ = core.handle_server_bundle(&err_resp);
+
+    // Tick at t0+100ms arms backoff; at t0+200ms still in backoff; at t0+700ms retries AddTrackerRequest.
+    assert!(
+        core.process_feeder_poses(&[sample], t0 + Duration::from_millis(100), |_| Some(
+            meta.clone()
+        ))
+        .is_empty()
+    );
+    assert!(
+        core.process_feeder_poses(&[sample], t0 + Duration::from_millis(200), |_| Some(
+            meta.clone()
+        ))
+        .is_empty()
+    );
+    let retry_out = core.process_feeder_poses(&[sample], t0 + Duration::from_millis(700), |_| {
+        Some(meta.clone())
+    });
+    let req_retry = decode_requests(&retry_out).unwrap();
+    assert!(
+        req_retry.driver.len() == 1
+            && matches!(
+                req_retry.driver[0].message,
+                DriverRequest::AddTrackerRequest { .. }
+            )
+    );
+
+    // 2) Simulate AddTrackerResponse::Created with tracker_id == 0 -> also backs off & retries AddTrackerRequest.
+    let zero_id_resp = encode_driver_messages(&[DriverOutgoing {
+        reply_to: Some(0),
+        message: DriverMessage::AddTrackerResponse {
+            status: AddTrackerStatus::Created,
+            tracker_id: 0,
+        },
+    }]);
+    let _ = core.handle_server_bundle(&zero_id_resp);
+    assert!(
+        core.process_feeder_poses(&[sample], t0 + Duration::from_millis(750), |_| Some(
+            meta.clone()
+        ))
+        .is_empty()
+    );
+    let retry_out_zero =
+        core.process_feeder_poses(&[sample], t0 + Duration::from_millis(1350), |_| {
+            Some(meta.clone())
+        });
+    let req_zero = decode_requests(&retry_out_zero).unwrap();
+    assert!(
+        req_zero.driver.len() == 1
+            && matches!(
+                req_zero.driver[0].message,
+                DriverRequest::AddTrackerRequest { .. }
+            )
+    );
+
+    // Accept the retry, then verify disconnected feeder skips battery updates.
+    let ok_resp = encode_driver_messages(&[DriverOutgoing {
+        reply_to: Some(0),
+        message: DriverMessage::AddTrackerResponse {
+            status: AddTrackerStatus::Created,
+            tracker_id: 1,
+        },
+    }]);
+    let _ = core.handle_server_bundle(&ok_resp);
+    let _ = core.process_feeder_poses(&[sample], t0 + Duration::from_millis(1450), |_| {
+        Some(meta.clone())
+    });
+    let disconnected = FeederPoseSample {
+        device_is_connected: false,
+        pose_is_valid: false,
+        battery_percentage: 0.5,
+        ..sample
+    };
+    let out_disc =
+        core.process_feeder_poses(&[disconnected], t0 + Duration::from_millis(1600), |_| {
+            Some(meta.clone())
+        });
+    let reqs = decode_requests(&out_disc).unwrap().driver;
+    assert_eq!(reqs.len(), 1);
+    assert!(matches!(
+        reqs[0].message,
+        DriverRequest::UpdateTrackerStatus {
+            tracker_id: 1,
+            status: 1
+        }
+    ));
+}

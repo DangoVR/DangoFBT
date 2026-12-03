@@ -493,11 +493,17 @@ fn reset_feedback_sequence_tracks_full_yaw_and_mounting_completions() {
 
     // Yaw reset before a full reset is rejected and emits no completion event.
     let rejected = rig.advance(1, [command(1, Command::Reset(ResetKind::Yaw))]);
-    assert!(matches!(reply(&rejected, 1), Err(CommandError::Precondition(_))));
+    assert!(matches!(
+        reply(&rejected, 1),
+        Err(CommandError::Precondition(_))
+    ));
     assert_eq!(rig.core.project_overview().last_reset, None);
 
     let full = rig.advance(2, [command(2, Command::Reset(ResetKind::Full))]);
-    assert!(matches!(reply(&full, 2), Ok(CommandReceipt::Applied { .. })));
+    assert!(matches!(
+        reply(&full, 2),
+        Ok(CommandReceipt::Applied { .. })
+    ));
     assert_eq!(
         rig.core.project_overview().last_reset,
         Some(ResetFeedbackEvent {
@@ -518,9 +524,15 @@ fn reset_feedback_sequence_tracks_full_yaw_and_mounting_completions() {
 
     let mounting = rig.advance(
         4,
-        [command(4, Command::Reset(ResetKind::MountingPose { parts: None }))],
+        [command(
+            4,
+            Command::Reset(ResetKind::MountingPose { parts: None }),
+        )],
     );
-    assert!(matches!(reply(&mounting, 4), Ok(CommandReceipt::Applied { .. })));
+    assert!(matches!(
+        reply(&mounting, 4),
+        Ok(CommandReceipt::Applied { .. })
+    ));
     assert_eq!(
         rig.core.project_overview().last_reset,
         Some(ResetFeedbackEvent {

@@ -279,6 +279,11 @@ impl TrackingCore {
     }
 
     #[cfg(test)]
+    pub(crate) fn solver_input_active(&self, bone: Bone) -> (bool, bool) {
+        self.solver.has_active_input(bone)
+    }
+
+    #[cfg(test)]
     pub(crate) fn tracker_facts(
         &self,
         key: slimevr_domain::TrackerKey,

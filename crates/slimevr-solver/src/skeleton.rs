@@ -245,6 +245,12 @@ impl SkeletonSolver {
         self.inputs[bone.index()] = Input::default();
     }
 
+    /// Reports whether rotation and position inputs are currently active for `bone`.
+    #[must_use]
+    pub fn has_active_input(&self, bone: Bone) -> (bool, bool) {
+        self.inputs[bone.index()].is_active()
+    }
+
     /// Applies new proportions while retaining observations in their existing coordinate frame.
     pub fn set_proportions(&mut self, proportions: SkeletonProportions) {
         self.geometry = Bone::ALL.map(|bone| Geometry::new(proportions, bone));

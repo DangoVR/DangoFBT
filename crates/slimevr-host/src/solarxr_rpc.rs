@@ -452,6 +452,7 @@ struct DriverTrackerState {
     intended_bone_offset: Option<[f32; 3]>,
     rotation_offset: Rotation<WorldSpace, WorldSpace>,
     registered: bool,
+    online: bool,
     pending_battery_level: Option<u8>,
     velocity: DriverVelocityTracker,
 }
@@ -661,6 +662,7 @@ impl DriverPeer {
                         intended_bone_offset,
                         rotation_offset,
                         registered: false,
+                        online: false,
                         pending_battery_level: None,
                         velocity: DriverVelocityTracker::default(),
                     };
@@ -686,38 +688,57 @@ impl DriverPeer {
                         // NONE / DISCONNECTED
                         0 | 1 => {
                             state.velocity.reset();
+                            state.online = false;
                             if state.registered {
-                                let _ =
-                                    self.ingress.push_lifecycle(IngressEvent::TrackerUnpaired {
+                                let _ = self.ingress.push_lifecycle(
+                                    IngressEvent::TrackerStatusUpdated {
                                         channel: state.channel,
-                                    });
-                                state.registered = false;
+                                        status: slimevr_domain::TrackerStatus::Disconnected,
+                                        completed_rest_calibration: None,
+                                    },
+                                );
                             }
                         }
                         // OK
                         2 => {
+                            let was_online = state.online;
                             ensure_driver_tracker_registered(&self.ingress, state);
                             if state.registered {
-                                let _ =
-                                    self.ingress.push_lifecycle(IngressEvent::OcclusionChanged {
+                                state.online = true;
+                                let _ = self.ingress.push_lifecycle(
+                                    IngressEvent::TrackerStatusUpdated {
                                         channel: state.channel,
-                                        occluded: false,
-                                    });
+                                        status: slimevr_domain::TrackerStatus::Active(
+                                            slimevr_domain::ActiveStatus::Ok,
+                                        ),
+                                        completed_rest_calibration: None,
+                                    },
+                                );
+                                if !was_online && let Some(level) = state.pending_battery_level {
+                                    push_driver_battery(&self.ingress, state.channel, level);
+                                }
                             }
                         }
                         // OCCLUDED
                         5 => {
+                            let was_online = state.online;
                             ensure_driver_tracker_registered(&self.ingress, state);
                             if state.registered {
-                                let _ =
-                                    self.ingress.push_lifecycle(IngressEvent::OcclusionChanged {
+                                state.online = true;
+                                let _ = self.ingress.push_lifecycle(
+                                    IngressEvent::TrackerStatusUpdated {
                                         channel: state.channel,
-                                        occluded: true,
-                                    });
+                                        status: slimevr_domain::TrackerStatus::Occluded,
+                                        completed_rest_calibration: None,
+                                    },
+                                );
+                                if !was_online && let Some(level) = state.pending_battery_level {
+                                    push_driver_battery(&self.ingress, state.channel, level);
+                                }
                             }
                         }
                         // BUSY / ERROR / TIMED_OUT / SLEEPING / UPDATE_REQUIRED
-                        3 | 4 | 6..=8 if state.registered => {
+                        3 | 4 | 6..=8 if state.registered && state.online => {
                             let _ = self.ingress.push_lifecycle(IngressEvent::OcclusionChanged {
                                 channel: state.channel,
                                 occluded: true,
@@ -739,7 +760,7 @@ impl DriverPeer {
                     };
                     let clamped = battery_level.min(100);
                     state.pending_battery_level = Some(clamped);
-                    if !state.registered {
+                    if !state.registered || !state.online {
                         continue;
                     }
                     push_driver_battery(&self.ingress, state.channel, clamped);
@@ -757,10 +778,20 @@ impl DriverPeer {
                     let Some(state) = self.trackers.get_mut(&tracker_id) else {
                         continue;
                     };
-                    if !state.registered && (rotation.is_some() || position.is_some()) {
+                    if (rotation.is_some() || position.is_some()) && !state.registered {
                         ensure_driver_tracker_registered(&self.ingress, state);
                     }
                     if !state.registered {
+                        continue;
+                    }
+                    if rotation.is_some() || position.is_some() {
+                        if !state.online {
+                            state.online = true;
+                            if let Some(level) = state.pending_battery_level {
+                                push_driver_battery(&self.ingress, state.channel, level);
+                            }
+                        }
+                    } else if !state.online {
                         continue;
                     }
                     let captured_at = self.ingress.now();
@@ -949,10 +980,11 @@ fn ensure_driver_tracker_registered(ingress: &IngressPort, state: &mut DriverTra
         return;
     }
     state.registered = register_driver_tracker(ingress, state);
-    if state.registered
-        && let Some(level) = state.pending_battery_level
-    {
-        push_driver_battery(ingress, state.channel, level);
+    if state.registered {
+        state.online = true;
+        if let Some(level) = state.pending_battery_level {
+            push_driver_battery(ingress, state.channel, level);
+        }
     }
 }
 
@@ -1836,5 +1868,174 @@ mod tests {
                 std::env::temp_dir().join(slimevr_protocol::DESKTOP_IPC_SOCKET_NAME)
             );
         }
+    }
+
+    #[test]
+    fn driver_peer_disconnect_keeps_hmd_row_and_caches_battery_until_reconnect() {
+        use crate::{HostOptions, RunningServer};
+        use slimevr_domain::TransportOrigin;
+
+        let dir = std::env::temp_dir().join(format!(
+            "slimevr_drv_peer_test_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let server = RunningServer::start(HostOptions {
+            config_dir: dir.clone(),
+            udp_tracker_port: 0,
+            solarxr_ws_port: None,
+            enable_desktop_ipc: false,
+            enable_hid: false,
+            auto_allow_unknown_udp: false,
+            enable_oscquery: false,
+            bind_loopback_only: true,
+        })
+        .unwrap();
+        let engine = server.handle();
+        let registry = Arc::new(DriverRegistry::new());
+        let mut peer = DriverPeer::with_registry(
+            server.mint_ingress(TransportOrigin::Driver),
+            Arc::clone(&registry),
+        );
+
+        let hs = solarxr::encode_driver_requests(&[DriverIncoming {
+            tx_id: None,
+            message: DriverRequest::HandshakeRequest {
+                driver_name: "SteamVR",
+                bone_mask: None,
+            },
+        }]);
+        let _ = peer.handle_incoming(&hs, &engine, |_| false);
+
+        let add = solarxr::encode_driver_requests(&[DriverIncoming {
+            tx_id: Some(0),
+            message: DriverRequest::AddTrackerRequest {
+                hardware_identifier: "LHR-HMD-TEST",
+                display_name: Some("Test HMD"),
+                manufacturer: Some("Valve"),
+                body_part: 1, // HEAD
+            },
+        }]);
+        let _ = peer.handle_incoming(&add, &engine, |_| false);
+
+        let online_pose = solarxr::encode_driver_requests(&[
+            DriverIncoming {
+                tx_id: None,
+                message: DriverRequest::UpdateTrackerStatus {
+                    tracker_id: 1,
+                    status: 2, // OK
+                },
+            },
+            DriverIncoming {
+                tx_id: None,
+                message: DriverRequest::UpdateTrackerPosition {
+                    tracker_id: 1,
+                    rotation: Some([0.0, 0.0, 0.0, 1.0]),
+                    position: Some([0.0, 1.7, 0.0]),
+                    linear_velocity: None,
+                    angular_velocity: None,
+                },
+            },
+        ]);
+        let _ = peer.handle_incoming(&online_pose, &engine, |_| false);
+
+        let mut registered_head = false;
+        for _ in 0..50 {
+            let ov = engine.overview_snapshot();
+            if ov.trackers.iter().any(|t| {
+                t.assigned_bone == Some(Bone::Head)
+                    && t.status
+                        == slimevr_domain::TrackerStatus::Active(slimevr_domain::ActiveStatus::Ok)
+            }) {
+                registered_head = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(registered_head);
+
+        // Disconnect (status=1), then send battery 42% while offline -> must remain Disconnected.
+        let offline_then_batt = solarxr::encode_driver_requests(&[
+            DriverIncoming {
+                tx_id: None,
+                message: DriverRequest::UpdateTrackerStatus {
+                    tracker_id: 1,
+                    status: 1, // DISCONNECTED
+                },
+            },
+            DriverIncoming {
+                tx_id: None,
+                message: DriverRequest::UpdateTrackerBattery {
+                    tracker_id: 1,
+                    battery_level: 42,
+                    charging: false,
+                },
+            },
+        ]);
+        let _ = peer.handle_incoming(&offline_then_batt, &engine, |_| false);
+
+        // Velocity-only updates while offline must not wake the disconnected HMD row.
+        let velocity_only = solarxr::encode_driver_requests(&[DriverIncoming {
+            tx_id: None,
+            message: DriverRequest::UpdateTrackerPosition {
+                tracker_id: 1,
+                rotation: None,
+                position: None,
+                linear_velocity: Some([0.1, 0.0, 0.0]),
+                angular_velocity: None,
+            },
+        }]);
+        let _ = peer.handle_incoming(&velocity_only, &engine, |_| false);
+
+        let mut stayed_disconnected = false;
+        for _ in 0..50 {
+            let ov = engine.overview_snapshot();
+            if let Some(row) = ov.trackers.first()
+                && row.status == slimevr_domain::TrackerStatus::Disconnected
+                && row.assigned_bone == Some(Bone::Head)
+            {
+                assert!(
+                    row.battery_pct.is_none(),
+                    "offline battery must be cached until HMD comes back online"
+                );
+                stayed_disconnected = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(stayed_disconnected);
+
+        // Reconnect (status=2) -> cached battery 42% flushes and Head remains assigned.
+        let reconnect = solarxr::encode_driver_requests(&[DriverIncoming {
+            tx_id: None,
+            message: DriverRequest::UpdateTrackerStatus {
+                tracker_id: 1,
+                status: 2,
+            },
+        }]);
+        let _ = peer.handle_incoming(&reconnect, &engine, |_| false);
+
+        let mut restored_with_batt = false;
+        for _ in 0..50 {
+            let ov = engine.overview_snapshot();
+            if let Some(row) = ov.trackers.first()
+                && row.status
+                    == slimevr_domain::TrackerStatus::Active(slimevr_domain::ActiveStatus::Ok)
+                && row.assigned_bone == Some(Bone::Head)
+                && row.battery_pct.is_some_and(|b| (b - 0.42).abs() < 1e-3)
+            {
+                restored_with_batt = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(restored_with_batt);
+
+        drop(peer);
+        drop(server);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
