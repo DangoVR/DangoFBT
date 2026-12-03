@@ -887,20 +887,22 @@ export function VrchatOscSettings(props: IntegrationProps) {
 
 export function VmcSettings(props: IntegrationProps) {
   const form = createSettingsForm(props);
+  const vrmAction = createAction();
   const t = props.store.t;
   const loadedAvatar = () => props.settings?.vmcAvatar?.() ?? null;
   const savedAvatars = () => props.settings?.vmcAvatars?.() ?? [];
+  const vrmBusy = () => form.pending() || vrmAction.pending();
   function changeAvatar(pick: boolean) {
     const backend = props.settings;
     const epoch = props.store.profileEpoch();
     if (pick && backend?.addVmcAvatar) {
-      void form.run(async () => {
+      void vrmAction.run(async () => {
         await backend.addVmcAvatar!([".vrm", ".glb"], epoch);
       });
       return;
     }
     if (!backend?.setVmcAvatar || (pick && !backend.pickVmcAvatar)) return;
-    void form.run(async () => {
+    void vrmAction.run(async () => {
       const path = pick ? await backend.pickVmcAvatar!([".vrm", ".glb"]) : null;
       if (!pick || path !== null) await backend.setVmcAvatar!(path, epoch);
     });
@@ -909,13 +911,13 @@ export function VmcSettings(props: IntegrationProps) {
     const select = props.settings?.selectVmcAvatar;
     if (!select) return;
     const epoch = props.store.profileEpoch();
-    void form.run(() => select(id, epoch));
+    void vrmAction.run(() => select(id, epoch));
   }
   function removeSavedAvatar(id: string) {
     const remove = props.settings?.removeVmcAvatar;
     if (!remove) return;
     const epoch = props.store.profileEpoch();
-    void form.run(() => remove(id, epoch));
+    void vrmAction.run(() => remove(id, epoch));
   }
   return (
     <View class="gap-5 pb-6">
@@ -965,7 +967,7 @@ export function VmcSettings(props: IntegrationProps) {
                     size="sm"
                     variant="secondary"
                     label={t(savedAvatars().length > 0 ? "settings-osc-vmc-avatar-add" : "settings-osc-vmc-avatar-pick")}
-                    disabled={(!props.settings?.addVmcAvatar && (!props.settings?.pickVmcAvatar || !props.settings?.setVmcAvatar)) || form.pending()}
+                    disabled={(!props.settings?.addVmcAvatar && (!props.settings?.pickVmcAvatar || !props.settings?.setVmcAvatar)) || vrmBusy()}
                     onPress={() => changeAvatar(true)}
                   />
                   <If when={loadedAvatar() !== null}>
@@ -974,7 +976,7 @@ export function VmcSettings(props: IntegrationProps) {
                       size="sm"
                       variant="ghost"
                       label={t("settings-osc-vmc-avatar-clear")}
-                      disabled={!props.settings?.setVmcAvatar || form.pending()}
+                      disabled={!props.settings?.setVmcAvatar || vrmBusy()}
                       onPress={() => changeAvatar(false)}
                     />
                   </If>
@@ -992,7 +994,7 @@ export function VmcSettings(props: IntegrationProps) {
                           size="sm"
                           variant="ghost"
                           class="min-w-0 flex-1 justify-start px-1"
-                          disabled={item().active || !props.settings?.selectVmcAvatar || form.pending()}
+                          disabled={item().active || !props.settings?.selectVmcAvatar || vrmBusy()}
                           onPress={() => selectSavedAvatar(item().id)}
                         >
                           <Icon name={item().active ? "check" : "user"} size={14} tone={item().active ? "primary" : "muted-foreground"} />
@@ -1006,7 +1008,7 @@ export function VmcSettings(props: IntegrationProps) {
                             size="sm"
                             icon="trash"
                             accessibilityLabel={t("settings-osc-vmc-avatar-remove", { name: item().name })}
-                            disabled={form.pending()}
+                            disabled={vrmBusy()}
                             onPress={() => removeSavedAvatar(item().id)}
                           />
                         </If>
@@ -1015,6 +1017,7 @@ export function VmcSettings(props: IntegrationProps) {
                   </Each>
                 </View>
               </If>
+              <SettingsError message={vrmAction.error()} />
             </View>
           )}
         />

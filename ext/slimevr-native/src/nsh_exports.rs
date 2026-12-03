@@ -3085,6 +3085,12 @@ impl SlimeEngineSession {
         self.add_vmc_avatar_glb(name, bytes, epoch)
     }
 
+    fn log_vmc(&self, level: LogLevel, message: impl Into<Box<str>>) {
+        if let Some(engine) = self.overview.borrow().bridge.engine() {
+            engine.push_log(level, "vmc", message);
+        }
+    }
+
     /// Validates a `.vrm`/`.glb` (or JSON) avatar file, saves it to the model library,
     /// and selects it in the active settings profile.
     pub fn add_vmc_avatar_glb(
@@ -3093,20 +3099,49 @@ impl SlimeEngineSession {
         bytes: Vec<u8>,
         epoch: u64,
     ) -> Result<JsonValue, String> {
+        let label = if name.trim().is_empty() {
+            "<unnamed>"
+        } else {
+            name.trim()
+        };
+        match self.add_vmc_avatar_glb_inner(&name, &bytes, epoch) {
+            Ok((settings, display_name)) => {
+                self.log_vmc(
+                    LogLevel::Info,
+                    format!("Loaded VRM avatar '{display_name}' from '{label}'"),
+                );
+                Ok(settings)
+            }
+            Err(err) => {
+                self.log_vmc(
+                    LogLevel::Warn,
+                    format!("Failed to load VRM avatar '{label}': {err}"),
+                );
+                Err(err)
+            }
+        }
+    }
+
+    fn add_vmc_avatar_glb_inner(
+        &mut self,
+        name: &str,
+        bytes: &[u8],
+        epoch: u64,
+    ) -> Result<(JsonValue, String), String> {
         if bytes.is_empty() {
             return Err("selected VRM/GLB file is empty".into());
         }
         let json_str = if bytes.starts_with(b"glTF") {
-            glb_json(&bytes).map_err(|err| err.to_string())?
+            glb_json(bytes).map_err(|err| err.to_string())?
         } else {
-            std::str::from_utf8(&bytes).map_err(|_| {
+            std::str::from_utf8(bytes).map_err(|_| {
                 "avatar file must be a valid .vrm/.glb binary or glTF JSON".to_owned()
             })?
         };
         VrmOffsets::from_json(json_str)
             .map_err(|err| format!("invalid VRM humanoid data: {err}"))?;
         self.check_current_epoch(epoch)?;
-        let display_name = vrm_display_name(json_str, (!name.trim().is_empty()).then_some(&name));
+        let display_name = vrm_display_name(json_str, (!name.trim().is_empty()).then_some(name));
 
         let (entry_id, created_new) = {
             let _guard = VRM_LIBRARY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
@@ -3189,12 +3224,35 @@ impl SlimeEngineSession {
             }
             return Err(err);
         }
-        Ok(self.get_engine_settings())
+        Ok((self.get_engine_settings(), display_name))
     }
 
-    /// Selects a previously saved VRM model from the global library for the active settings profile.
+    /// Selects a previously saved VRM model from the saved library for the active settings profile.
     pub fn select_vmc_avatar(&mut self, id: String, epoch: u64) -> Result<JsonValue, String> {
-        if !is_safe_storage_id(&id) {
+        match self.select_vmc_avatar_inner(&id, epoch) {
+            Ok((settings, name)) => {
+                self.log_vmc(
+                    LogLevel::Info,
+                    format!("Selected VRM avatar '{name}' ({id})"),
+                );
+                Ok(settings)
+            }
+            Err(err) => {
+                self.log_vmc(
+                    LogLevel::Warn,
+                    format!("Failed to select VRM avatar '{id}': {err}"),
+                );
+                Err(err)
+            }
+        }
+    }
+
+    fn select_vmc_avatar_inner(
+        &mut self,
+        id: &str,
+        epoch: u64,
+    ) -> Result<(JsonValue, String), String> {
+        if !is_safe_storage_id(id) {
             return Err("invalid VRM model ID".into());
         }
         let (entry, json_str) = {
@@ -3226,12 +3284,28 @@ impl SlimeEngineSession {
             });
             return Err(err);
         }
-        Ok(self.get_engine_settings())
+        Ok((self.get_engine_settings(), entry.name))
     }
 
     /// Removes a VRM model from the saved library. If active in the current profile, clears it there too.
     pub fn remove_vmc_avatar(&mut self, id: String, epoch: u64) -> Result<JsonValue, String> {
-        if !is_safe_storage_id(&id) {
+        match self.remove_vmc_avatar_inner(&id, epoch) {
+            Ok(settings) => {
+                self.log_vmc(LogLevel::Info, format!("Removed VRM avatar '{id}'"));
+                Ok(settings)
+            }
+            Err(err) => {
+                self.log_vmc(
+                    LogLevel::Warn,
+                    format!("Failed to remove VRM avatar '{id}': {err}"),
+                );
+                Err(err)
+            }
+        }
+    }
+
+    fn remove_vmc_avatar_inner(&mut self, id: &str, epoch: u64) -> Result<JsonValue, String> {
+        if !is_safe_storage_id(id) {
             return Err("invalid VRM model ID".into());
         }
         self.check_current_epoch(epoch)?;
@@ -3278,12 +3352,19 @@ impl SlimeEngineSession {
 
     /// Clears the active settings profile's VMC avatar geometry.
     pub fn clear_vmc_avatar(&mut self, epoch: u64) -> Result<JsonValue, String> {
-        self.run_command_checked(Command::SetVmcVrmJson {
-            vrm_json: None,
-            epoch: ProfileEpoch(epoch),
-        })?;
-        self.set_active_vmc_avatar_prefs(None)?;
-        Ok(self.get_engine_settings())
+        let result = (|| -> Result<JsonValue, String> {
+            self.run_command_checked(Command::SetVmcVrmJson {
+                vrm_json: None,
+                epoch: ProfileEpoch(epoch),
+            })?;
+            self.set_active_vmc_avatar_prefs(None)?;
+            Ok(self.get_engine_settings())
+        })();
+        match &result {
+            Ok(_) => self.log_vmc(LogLevel::Info, "Cleared active VRM avatar"),
+            Err(err) => self.log_vmc(LogLevel::Warn, format!("Failed to clear VRM avatar: {err}")),
+        }
+        result
     }
 
     /// Validates and saves a custom audio file for a feedback sound slot.
@@ -5908,12 +5989,29 @@ mod tests {
             .unwrap();
         assert_eq!(routed["routing"]["Hip"]["vrchat"], json!("on"));
 
+        // Invalid non-VRM GLB must fail and append a warning entry under the `vmc` log source.
+        assert!(
+            session
+                .add_vmc_avatar_glb("not_vrm.glb".into(), br#"{"nodes":[]}"#.to_vec(), 0)
+                .is_err()
+        );
         // VMC VRM multi-model library: add, select, stale-epoch rejection, remove
         let vrm1 = br#"{"nodes":[{"translation":[0,0.9,0]}],"extensions":{"VRM":{"meta":{"title":"TestAvatar"},"humanoid":{"humanBones":[{"bone":"hips","node":0}]}}}}"#;
         let vrm2 = br#"{"nodes":[{"translation":[0,1.0,0]}],"extensions":{"VRM":{"meta":{"title":"SecondAvatar"},"humanoid":{"humanBones":[{"bone":"hips","node":0}]}}}}"#;
         let with_vrm = session
             .set_vmc_avatar_glb("test.vrm".into(), vrm1.to_vec(), 0)
             .unwrap();
+        let logs = server.handle().log_buffer().snapshot();
+        assert!(logs.iter().any(|entry| {
+            entry.source.as_ref() == "vmc"
+                && entry.level == LogLevel::Warn
+                && entry.message.contains("not_vrm.glb")
+        }));
+        assert!(logs.iter().any(|entry| {
+            entry.source.as_ref() == "vmc"
+                && entry.level == LogLevel::Info
+                && entry.message.contains("test.vrm")
+        }));
         assert_eq!(with_vrm["vmcAvatar"], json!("test.vrm"));
         assert_eq!(with_vrm["vmcAvatars"].as_array().unwrap().len(), 1);
         assert_eq!(with_vrm["vmcAvatars"][0]["active"], json!(true));
