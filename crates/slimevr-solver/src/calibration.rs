@@ -119,8 +119,8 @@ impl HeightCalibration {
             self.floor = Option::None;
             return;
         }
-        self.floor = Some(self.floor.map_or(y, |floor| floor.min(y)));
         if settled >= Duration::from_millis(300) {
+            self.floor = Some(self.stability.filtered.map_or(y, |point| point.0[1]));
             self.status = WaitingForRise;
             self.stability = Stability::default();
         }
@@ -1135,6 +1135,28 @@ mod tests {
             (cal.floor().expect("floor recorded").0 - 0.02).abs() < 1e-4,
             "stale low outlier poisoned floor: {:?}",
             cal.floor()
+        );
+    }
+
+    #[test]
+    fn height_window_uses_filtered_mean_rather_than_small_negative_noise() {
+        use HeightCalibrationStatus::*;
+        let mut cal = HeightCalibration::default();
+        cal.start(at(0));
+        // Zero floor with one small -3 mm noise dip that stays inside the stability threshold.
+        for ms in (16..=352).step_by(16) {
+            let y = if ms == 160 { -0.003 } else { 0.0 };
+            cal.observe_controller(at(ms), down(y));
+        }
+        assert_eq!(cal.status(), WaitingForRise);
+        for ms in (368..=1008).step_by(16) {
+            cal.observe_head(at(ms), head(1.70));
+        }
+        assert_eq!(cal.status(), Done);
+        let floor = cal.floor().expect("floor recorded").0;
+        assert!(
+            floor.abs() < 5e-4,
+            "expected filtered floor near 0.0 instead of raw min -0.003, got {floor}"
         );
     }
 

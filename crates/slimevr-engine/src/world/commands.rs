@@ -1494,12 +1494,17 @@ impl World {
             return Ok(self.clear_mounting(solver));
         }
         self.prepare_resets();
-        let pre_reset_head_rotation = self
+        let head_reset_orientation = self
             .reset_scratch
             .iter()
-            .find(|t| t.bone == Some(Bone::Head))
-            .map(|t| {
-                if t.is_hmd {
+            .zip(&self.reset_keys)
+            .find(|(t, _)| t.bone == Some(Bone::Head) && t.position.is_some())
+            .map(|(t, key)| {
+                let native_hmd = self
+                    .inputs
+                    .get(key)
+                    .is_some_and(|input| input.intended_role == Some(Bone::Head));
+                if native_hmd {
                     t.raw.attitude().into_space()
                 } else {
                     t.calibration.calibrated(t.raw, 0.0)
@@ -1526,7 +1531,9 @@ impl World {
         let saved = self.commit_resets(Some(kind), solver);
         if matches!(kind, ResetKind::Full) {
             self.last_full_reset = Some(at);
-            solver.reset_floor_level_if_standing(pre_reset_head_rotation);
+            if let Some(head_rot) = head_reset_orientation {
+                solver.reset_floor_level_if_standing(Some(head_rot));
+            }
         }
         match kind {
             ResetKind::Full => self.record_reset_feedback(slimevr_state::ResetFeedbackKind::Full),

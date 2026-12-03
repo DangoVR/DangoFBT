@@ -3849,3 +3849,180 @@ fn stay_aligned_dual_foot_recording_rejects_disconnect_downgrade_and_live_roll_d
             if snapshot.user().stay_aligned_poses.get("STANDING").is_some_and(|p| p.foot_angle_in_deg == 0.0)
     )));
 }
+
+#[test]
+fn occluded_hmd_full_reset_does_not_overwrite_floor_with_cached_head_position() {
+    let mut core = engine();
+    let mut out = Collect::default();
+    let mut ring = AdmissionRing::new(16, 4);
+    let head = channel(1, 0);
+    let chest = channel(1, 1);
+    let standing_eye_height = slimevr_domain::SkeletonProportions::DEFAULT.eye_height().0;
+
+    admit(&mut ring, 0, open(head, TransportOrigin::Driver));
+    admit(
+        &mut ring,
+        0,
+        registered(
+            head,
+            HardwareTrackerId::Driver {
+                hardware_id: "hmd-occ-floor".into(),
+            },
+            Some(Bone::Head),
+        ),
+    );
+    admit(
+        &mut ring,
+        0,
+        registered(
+            chest,
+            HardwareTrackerId::Driver {
+                hardware_id: "chest-occ-floor".into(),
+            },
+            Some(Bone::UpperChest),
+        ),
+    );
+    admit(
+        &mut ring,
+        0,
+        WorldInput::Ingress(IngressEvent::Sample {
+            channel: head,
+            sample: RawSample {
+                captured_at: CaptureTime(ms(0)),
+                pose_time: PoseTime(ms(0)),
+                rotation: Some(RawRotation::from_wire_xyzw([0.0, 0.0, 0.0, 1.0])),
+                accel_mps2: None,
+                mag_ut: None,
+                position: Some(slimevr_domain::Point::new(
+                    0.0,
+                    standing_eye_height + 0.10,
+                    0.0,
+                )),
+            },
+        }),
+    );
+    admit(&mut ring, 0, sample(chest, 0, 0.0));
+    admit(&mut ring, 0, command(1, Command::Reset(ResetKind::Full)));
+    core.advance(ring.seal(ms(0)), &mut out);
+    assert!((core.floor_level().0 - 0.10).abs() < 1e-4);
+
+    // Move HMD to +0.60 m before occluding it; full reset while Occluded must NOT promote
+    // cached +0.60 head position into the floor level.
+    admit(
+        &mut ring,
+        10,
+        WorldInput::Ingress(IngressEvent::Sample {
+            channel: head,
+            sample: RawSample {
+                captured_at: CaptureTime(ms(10)),
+                pose_time: PoseTime(ms(10)),
+                rotation: Some(RawRotation::from_wire_xyzw([0.0, 0.0, 0.0, 1.0])),
+                accel_mps2: None,
+                mag_ut: None,
+                position: Some(slimevr_domain::Point::new(
+                    0.0,
+                    standing_eye_height + 0.60,
+                    0.0,
+                )),
+            },
+        }),
+    );
+    admit(
+        &mut ring,
+        10,
+        WorldInput::Ingress(IngressEvent::OcclusionChanged {
+            channel: head,
+            occluded: true,
+        }),
+    );
+    admit(&mut ring, 10, command(2, Command::Reset(ResetKind::Full)));
+    core.advance(ring.seal(ms(10)), &mut out);
+    assert!(
+        (core.floor_level().0 - 0.10).abs() < 1e-4,
+        "occluded HMD reset mutated floor from 0.10 to {}",
+        core.floor_level().0
+    );
+}
+
+#[test]
+fn height_calibration_ignores_stalled_lower_controller_on_other_hand_updates() {
+    use slimevr_solver::HeightCalibrationStatus;
+
+    let mut core = engine();
+    let mut out = Collect::default();
+    let mut ring = AdmissionRing::new(64, 4);
+    let left = channel(1, 0);
+    let right = channel(1, 1);
+
+    admit(&mut ring, 0, open(left, TransportOrigin::Driver));
+    admit(
+        &mut ring,
+        0,
+        registered(
+            left,
+            HardwareTrackerId::Driver {
+                hardware_id: "height-left".into(),
+            },
+            Some(Bone::LeftHand),
+        ),
+    );
+    admit(
+        &mut ring,
+        0,
+        registered(
+            right,
+            HardwareTrackerId::Driver {
+                hardware_id: "height-right".into(),
+            },
+            Some(Bone::RightHand),
+        ),
+    );
+    admit(&mut ring, 0, command(1, Command::StartHeightCalibration));
+    core.advance(ring.seal(ms(0)), &mut out);
+
+    let down_rot =
+        Rotation::<WorldSpace, WorldSpace>::from_euler_yxz(-std::f32::consts::FRAC_PI_2, 0.0, 0.0);
+    // One stalled downward sample on LeftHand at y = -0.15 m.
+    admit(
+        &mut ring,
+        16,
+        WorldInput::Ingress(IngressEvent::Sample {
+            channel: left,
+            sample: RawSample {
+                captured_at: CaptureTime(ms(16)),
+                pose_time: PoseTime(ms(16)),
+                rotation: Some(RawRotation::from_wire_xyzw(down_rot.xyzw())),
+                accel_mps2: None,
+                mag_ut: None,
+                position: Some(slimevr_domain::Point::new(0.0, -0.15, 0.0)),
+            },
+        }),
+    );
+    core.advance(ring.seal(ms(16)), &mut out);
+
+    // Subsequent RightHand updates must not clock LeftHand's single stale sample through 300 ms stability.
+    for at in (32..=400).step_by(16) {
+        admit(
+            &mut ring,
+            at,
+            WorldInput::Ingress(IngressEvent::Sample {
+                channel: right,
+                sample: RawSample {
+                    captured_at: CaptureTime(ms(at)),
+                    pose_time: PoseTime(ms(at)),
+                    rotation: Some(RawRotation::from_wire_xyzw(down_rot.xyzw())),
+                    accel_mps2: None,
+                    mag_ut: None,
+                    position: Some(slimevr_domain::Point::new(0.0, 0.50, 0.0)),
+                },
+            }),
+        );
+        core.advance(ring.seal(ms(at)), &mut out);
+    }
+
+    assert_ne!(
+        core.calibration_status().height_status,
+        HeightCalibrationStatus::WaitingForRise,
+        "stalled LeftHand sample was falsely stabilized using RightHand timestamps"
+    );
+}

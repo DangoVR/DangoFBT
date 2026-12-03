@@ -10,6 +10,7 @@ const MIN_PREDICTION_DT_SECS: f32 = 0.004;
 const MAX_PREDICTION_ANGLE_RAD: f32 = 25.0_f32.to_radians();
 const PREDICTION_RETRACT_GRACE_SECS: f32 = 0.020;
 const PREDICTION_RETRACT_WINDOW_SECS: f32 = 0.120;
+const MAX_INTERPOLATION_INTERVAL_SECS: f32 = 0.25;
 
 #[derive(Debug, Clone, Copy)]
 pub(super) struct InputSample {
@@ -40,17 +41,46 @@ struct Filter {
     from: Option<InputSample>,
     target: InputSample,
     running: InputSample,
+    rot_source_at: Option<PoseTime>,
+    rot_start_at: PoseTime,
+    rot_initial_lead: f32,
+    rot_from: Option<Orientation>,
+    rot_target: Orientation,
     predicted: Orientation,
-    lead_scale: f32,
+    rot_interval: f32,
+    rot_remaining: f32,
     interval: f32,
     remaining: f32,
+}
+
+impl Filter {
+    fn remaining_lead_scale(&self, at: PoseTime, smoothing_strength: f32) -> f32 {
+        let rot_elapsed =
+            at.0.checked_since(self.rot_start_at.0)
+                .map_or(self.rot_initial_lead, |dt| {
+                    dt.as_secs_f32() + self.rot_initial_lead
+                });
+        let rot_interval = self.rot_interval + smoothing_strength * 0.05;
+        if rot_interval > 0.0 && rot_elapsed < rot_interval {
+            return 1.0;
+        }
+        let overdue = (rot_elapsed - rot_interval).max(0.0);
+        if overdue <= PREDICTION_RETRACT_GRACE_SECS {
+            1.0
+        } else {
+            (1.0 - (overdue - PREDICTION_RETRACT_GRACE_SECS) / PREDICTION_RETRACT_WINDOW_SECS)
+                .clamp(0.0, 1.0)
+        }
+    }
 }
 
 #[derive(Debug, Default)]
 pub(super) struct Input {
     source: InputSample,
     sample_time: Option<PoseTime>,
+    rotation_time: Option<PoseTime>,
     dirty: bool,
+    rotation_dirty: bool,
     filter: Option<Filter>,
 }
 
@@ -58,6 +88,8 @@ impl Input {
     pub(super) fn set_rotation(&mut self, at: PoseTime, rotation: Orientation) {
         self.source.rotation = rotation;
         self.source.rotation_active = true;
+        self.rotation_time = Some(at);
+        self.rotation_dirty = true;
         self.set_time(at);
     }
 
@@ -74,6 +106,16 @@ impl Input {
     pub(super) fn clear_position(&mut self) {
         self.source.position = None;
         self.dirty = true;
+        if let Some(filter) = &mut self.filter {
+            filter.target.position = None;
+            filter.running.position = None;
+            if let Some(from) = &mut filter.from {
+                from.position = None;
+            }
+            if !self.source.rotation_active && !self.source.acceleration_active {
+                self.filter = None;
+            }
+        }
     }
 
     pub(super) fn set_acceleration(&mut self, acceleration: Displacement) {
@@ -111,7 +153,7 @@ impl Input {
                 ..self.source
             };
         }
-        if self.dirty || self.filter.is_none() {
+        if self.dirty || self.rotation_dirty || self.filter.is_none() {
             let source_at = self.sample_time.take().unwrap_or(at);
             let target = InputSample {
                 rotation: if self.source.rotation_active {
@@ -126,40 +168,106 @@ impl Input {
                 .and_then(|p| source_at.0.checked_since(p.source_at.0))
                 .map_or(0.0, |dt| dt.as_secs_f32());
             let carryover = remap(options.smoothing_strength, 0.0, 1.0, 0.6, 0.92);
-            let interval =
-                (pose_dt + previous.map_or(0.0, |p| p.remaining.min(0.9) * carryover)).max(0.0);
+            let interval = (pose_dt.min(MAX_INTERPOLATION_INTERVAL_SECS)
+                + previous.map_or(0.0, |p| p.remaining.min(0.9) * carryover))
+            .max(0.0);
             let prediction =
                 options.prediction_strength * 0.03 * if is_fast_arm(bone) { 1.4 } else { 1.0 };
-            let predicted = if let Some(previous) =
-                previous.filter(|_| prediction > 0.0 && target.rotation_active)
-            {
-                let previous_delta = previous.target.rotation.inverse() * previous.predicted;
-                let base_carryover = if pose_dt > 0.0 {
-                    (PREDICTION_CARRYOVER_TIME_SECS / pose_dt).min(MAX_PREDICTION_CARRYOVER_RATIO)
-                } else {
-                    MAX_PREDICTION_CARRYOVER_RATIO
-                };
-                let carryover_ratio = base_carryover * previous.lead_scale;
-                let target_delta = previous.target.rotation.inverse() * target.rotation;
-                let extrapolated = if pose_dt > 0.0 {
-                    let effective_dt = pose_dt.max(MIN_PREDICTION_DT_SECS);
-                    extrapolate_bounded(
-                        target_delta,
-                        prediction / effective_dt,
-                        MAX_PREDICTION_ANGLE_RAD,
-                    )
-                } else {
-                    super::LocalRotation::IDENTITY
-                };
-                let delta = super::kinematics::limit_angle(
-                    extrapolate_bounded(previous_delta, carryover_ratio, MAX_PREDICTION_ANGLE_RAD)
-                        * extrapolated,
-                    MAX_PREDICTION_ANGLE_RAD,
-                );
-                target.rotation * delta
+
+            let (
+                rot_source_at,
+                rot_start_at,
+                rot_initial_lead,
+                rot_from,
+                rot_target,
+                predicted,
+                rot_interval,
+                rot_remaining,
+            ) = if let Some(prev) = previous.filter(|_| !self.rotation_dirty) {
+                let pending_rot = self.rotation_time.take();
+                let _ = pending_rot;
+                (
+                    prev.rot_source_at,
+                    prev.rot_start_at,
+                    prev.rot_initial_lead,
+                    prev.rot_from,
+                    if target.rotation_active {
+                        prev.rot_target
+                    } else {
+                        seed
+                    },
+                    if target.rotation_active {
+                        prev.predicted
+                    } else {
+                        seed
+                    },
+                    prev.rot_interval,
+                    prev.rot_remaining,
+                )
             } else {
-                target.rotation
+                let rot_source_at = if target.rotation_active {
+                    Some(self.rotation_time.take().unwrap_or(source_at))
+                } else {
+                    self.rotation_time = None;
+                    None
+                };
+                let rot_dt = previous
+                    .and_then(|p| p.rot_source_at)
+                    .zip(rot_source_at)
+                    .and_then(|(prev_t, cur_t)| cur_t.0.checked_since(prev_t.0))
+                    .map_or(0.0, |dt| dt.as_secs_f32());
+                let rot_interval = (rot_dt.min(MAX_INTERPOLATION_INTERVAL_SECS)
+                    + previous.map_or(0.0, |p| p.rot_remaining.min(0.9) * carryover))
+                .max(0.0);
+                let predicted = if let Some(prev) = previous.filter(|p| {
+                    p.rot_source_at.is_some() && prediction > 0.0 && target.rotation_active
+                }) {
+                    let previous_delta = prev.rot_target.inverse() * prev.predicted;
+                    let base_carryover = if rot_dt > 0.0 {
+                        (PREDICTION_CARRYOVER_TIME_SECS / rot_dt)
+                            .min(MAX_PREDICTION_CARRYOVER_RATIO)
+                    } else {
+                        MAX_PREDICTION_CARRYOVER_RATIO
+                    };
+                    let lead_scale = prev.remaining_lead_scale(at, options.smoothing_strength);
+                    let carryover_ratio = base_carryover * lead_scale;
+                    let target_delta = prev.rot_target.inverse() * target.rotation;
+                    let extrapolated = if rot_dt > 0.0 {
+                        let effective_dt = rot_dt.max(MIN_PREDICTION_DT_SECS);
+                        extrapolate_bounded(
+                            target_delta,
+                            prediction / effective_dt,
+                            MAX_PREDICTION_ANGLE_RAD,
+                        )
+                    } else {
+                        super::LocalRotation::IDENTITY
+                    };
+                    let delta = super::kinematics::limit_angle(
+                        extrapolate_bounded(
+                            previous_delta,
+                            carryover_ratio,
+                            MAX_PREDICTION_ANGLE_RAD,
+                        ) * extrapolated,
+                        MAX_PREDICTION_ANGLE_RAD,
+                    );
+                    target.rotation * delta
+                } else {
+                    target.rotation
+                };
+                (
+                    rot_source_at,
+                    at,
+                    frame_dt.max(0.0),
+                    previous
+                        .filter(|p| p.rot_source_at.is_some())
+                        .map(|p| p.running.rotation),
+                    target.rotation,
+                    predicted,
+                    rot_interval,
+                    0.0,
+                )
             };
+
             self.filter = Some(Filter {
                 source_at,
                 start_at: at,
@@ -167,23 +275,32 @@ impl Input {
                 from: previous.map(|p| p.running),
                 target,
                 running: target,
+                rot_source_at,
+                rot_start_at,
+                rot_initial_lead,
+                rot_from,
+                rot_target,
                 predicted,
-                lead_scale: 1.0,
+                rot_interval,
+                rot_remaining,
                 interval,
                 remaining: 0.0,
             });
             self.dirty = false;
+            self.rotation_dirty = false;
         }
         let Some(filter) = &mut self.filter else {
             return self.source;
-        };
-        let Some(from) = filter.from else {
-            return filter.target;
         };
         let elapsed =
             at.0.checked_since(filter.start_at.0)
                 .map_or(filter.initial_lead, |dt| {
                     dt.as_secs_f32() + filter.initial_lead
+                });
+        let rot_elapsed =
+            at.0.checked_since(filter.rot_start_at.0)
+                .map_or(filter.rot_initial_lead, |dt| {
+                    dt.as_secs_f32() + filter.rot_initial_lead
                 });
         let upsample = if filter.interval > 0.0 {
             (elapsed / filter.interval).clamp(0.0, 1.0)
@@ -192,32 +309,38 @@ impl Input {
         };
         let mut out = filter.target;
         if out.rotation_active {
-            let rot_interval = filter.interval + options.smoothing_strength * 0.05;
-            out.rotation = if rot_interval > 0.0 && elapsed < rot_interval {
-                filter.lead_scale = 1.0;
-                from.rotation
-                    .slerp(filter.predicted, elapsed / rot_interval)
-            } else {
-                let overdue = (elapsed - rot_interval).max(0.0);
-                if overdue <= PREDICTION_RETRACT_GRACE_SECS {
-                    filter.lead_scale = 1.0;
-                    filter.predicted
+            if let Some(rot_from) = filter.rot_from {
+                let total_rot_interval = filter.rot_interval + options.smoothing_strength * 0.05;
+                out.rotation = if total_rot_interval > 0.0 && rot_elapsed < total_rot_interval {
+                    rot_from.slerp(filter.predicted, rot_elapsed / total_rot_interval)
                 } else {
-                    let retract = ((overdue - PREDICTION_RETRACT_GRACE_SECS)
-                        / PREDICTION_RETRACT_WINDOW_SECS)
-                        .clamp(0.0, 1.0);
-                    filter.lead_scale = (1.0 - retract).clamp(0.0, 1.0);
-                    filter.predicted.slerp(filter.target.rotation, retract)
-                }
-            };
+                    let overdue = (rot_elapsed - total_rot_interval).max(0.0);
+                    if overdue <= PREDICTION_RETRACT_GRACE_SECS {
+                        filter.predicted
+                    } else {
+                        let retract = ((overdue - PREDICTION_RETRACT_GRACE_SECS)
+                            / PREDICTION_RETRACT_WINDOW_SECS)
+                            .clamp(0.0, 1.0);
+                        filter.predicted.slerp(filter.rot_target, retract)
+                    }
+                };
+                filter.rot_remaining = (filter.rot_interval - rot_elapsed).max(0.0);
+            } else {
+                out.rotation = filter.rot_target;
+                filter.rot_remaining = 0.0;
+            }
         }
-        if out.acceleration_active {
-            out.acceleration = from.acceleration.lerp(out.acceleration, upsample);
+        if let Some(from) = filter.from {
+            if out.acceleration_active {
+                out.acceleration = from.acceleration.lerp(out.acceleration, upsample);
+            }
+            if let Some((previous, target)) = from.position.zip(out.position) {
+                out.position = Some(previous.lerp(target, upsample));
+            }
+            filter.remaining = (filter.interval - elapsed).max(0.0);
+        } else {
+            filter.remaining = 0.0;
         }
-        if let Some((previous, target)) = from.position.zip(out.position) {
-            out.position = Some(previous.lerp(target, upsample));
-        }
-        filter.remaining = (filter.interval - elapsed).max(0.0);
         filter.running = out;
         out
     }
@@ -228,12 +351,9 @@ fn extrapolate_bounded(
     factor: f32,
     max_angle: f32,
 ) -> super::LocalRotation {
-    let [mut x, mut y, mut z, mut w] = delta.xyzw();
-    if w < 0.0 {
-        x = -x;
-        y = -y;
-        z = -z;
-        w = -w;
+    let [x, y, z, w] = canonicalize_local(delta).xyzw();
+    if w == 0.0 {
+        return super::LocalRotation::IDENTITY;
     }
     let sin_half = (x * x + y * y + z * z).sqrt();
     if sin_half <= 1e-6 || factor <= 0.0 {
@@ -762,7 +882,7 @@ mod tests {
         Orientation::from_axis_angle(Vector::Y, rad)
     }
 
-    fn carryover_angle_after(second_gap_ms: u64) -> f32 {
+    fn carryover_angle_after(second_gap_ms: u64, tick_intermediate: bool) -> f32 {
         let mut input = Input::default();
         let options = SkeletonOptions {
             smoothing_strength: 0.0,
@@ -788,6 +908,11 @@ mod tests {
             &options,
         );
 
+        if tick_intermediate {
+            let mid = pose_time(10 + second_gap_ms / 2);
+            input.resample(mid, 0.0, Bone::Hip, Orientation::IDENTITY, &options);
+        }
+
         let third = pose_time(10 + second_gap_ms);
         input.set_rotation(third, motion);
         input.resample(third, 0.0, Bone::Hip, Orientation::IDENTITY, &options);
@@ -798,16 +923,23 @@ mod tests {
 
     #[test]
     fn prediction_carryover_scales_with_pose_dt_and_caps_at_half() {
-        let fast = carryover_angle_after(10);
-        let boundary = carryover_angle_after(50);
-        let medium = carryover_angle_after(100);
-        let slow = carryover_angle_after(250);
+        let fast = carryover_angle_after(10, false);
+        let boundary = carryover_angle_after(25, false);
+        let medium = carryover_angle_after(80, false);
+        let stalled_no_ticks = carryover_angle_after(250, false);
+        let stalled_with_ticks = carryover_angle_after(250, true);
 
         assert!((fast - 0.15).abs() < 1e-4, "fast={fast}");
         assert!((boundary - 0.15).abs() < 1e-4, "boundary={boundary}");
-        assert!((medium - 0.075).abs() < 1e-4, "medium={medium}");
-        assert!((slow - 0.03).abs() < 1e-4, "slow={slow}");
-        assert!(medium > slow);
+        assert!(medium > 0.04 && medium < 0.10, "medium={medium}");
+        assert!(
+            stalled_no_ticks < 1e-5,
+            "stale carryover survived without ticks: {stalled_no_ticks}"
+        );
+        assert!(
+            stalled_with_ticks < 1e-5,
+            "stale carryover survived with ticks: {stalled_with_ticks}"
+        );
     }
 
     #[test]
@@ -975,6 +1107,111 @@ mod tests {
         );
         assert_eq!(delayed.position, Some(p1));
         assert_eq!(delayed.acceleration, Vector::new(0.0, 2.0, 0.0));
+    }
+
+    #[test]
+    fn accel_updates_during_rotation_stall_do_not_compress_rotation_dt() {
+        let mut input = Input::default();
+        let options = SkeletonOptions {
+            smoothing_strength: 0.0,
+            prediction_strength: 1.0,
+            ..SkeletonOptions::default()
+        };
+        input.set_rotation(pose_time(0), Orientation::IDENTITY);
+        input.resample(
+            pose_time(0),
+            0.0,
+            Bone::Hip,
+            Orientation::IDENTITY,
+            &options,
+        );
+        // Simulate 200 ms without rotation while acceleration updates arrive every frame.
+        input.set_acceleration(Vector::new(0.1, 0.0, 0.0));
+        input.resample(
+            pose_time(200),
+            0.004,
+            Bone::Hip,
+            Orientation::IDENTITY,
+            &options,
+        );
+        // Rotation resumes with a 2 deg step (true rot_dt = 204 ms, NOT 4 ms!).
+        let target = yaw(2.0_f32.to_radians());
+        input.set_rotation(pose_time(204), target);
+        input.resample(
+            pose_time(204),
+            0.004,
+            Bone::Hip,
+            Orientation::IDENTITY,
+            &options,
+        );
+        let lead_deg = input
+            .filter
+            .as_ref()
+            .unwrap()
+            .predicted
+            .angle_between(target)
+            .to_degrees();
+        assert!(
+            lead_deg < 1.0,
+            "accel clock compressed rot_dt and inflated prediction lead to {lead_deg} deg"
+        );
+    }
+
+    #[test]
+    fn exact_half_turn_twins_produce_identical_zero_extrapolation() {
+        let half_pos = Orientation::try_from_xyzw([1.0, 0.0, 0.0, 0.0]).unwrap();
+        let half_neg = Orientation::try_from_xyzw([-1.0, 0.0, 0.0, 0.0]).unwrap();
+        let out_pos = extrapolate_bounded(half_pos.into_space(), 5.0, MAX_PREDICTION_ANGLE_RAD);
+        let out_neg = extrapolate_bounded(half_neg.into_space(), 5.0, MAX_PREDICTION_ANGLE_RAD);
+        assert!(out_pos.angle_between(super::super::LocalRotation::IDENTITY) < 1e-6);
+        assert!(out_neg.angle_between(super::super::LocalRotation::IDENTITY) < 1e-6);
+    }
+
+    #[test]
+    fn clear_position_resets_filter_position_so_recovery_does_not_drag_from_old_point() {
+        let mut input = Input::default();
+        let options = SkeletonOptions {
+            smoothing_strength: 0.5,
+            prediction_strength: 0.0,
+            ..SkeletonOptions::default()
+        };
+        let point_a = Position::new(-0.2, 1.2, -0.3);
+        let point_b = Position::new(0.4, 1.5, -0.1);
+        input.set_position(point_a);
+        input.set_time(pose_time(0));
+        input.resample(
+            pose_time(0),
+            0.0,
+            Bone::LeftHand,
+            Orientation::IDENTITY,
+            &options,
+        );
+
+        // Clear position on occlusion, then recover at point_b 3 seconds later.
+        input.clear_position();
+        let cleared = input.resample(
+            pose_time(100),
+            0.01,
+            Bone::LeftHand,
+            Orientation::IDENTITY,
+            &options,
+        );
+        assert_eq!(cleared.position, None);
+
+        input.set_position(point_b);
+        input.set_time(pose_time(3000));
+        let recovered = input.resample(
+            pose_time(3000),
+            0.01,
+            Bone::LeftHand,
+            Orientation::IDENTITY,
+            &options,
+        );
+        assert_eq!(
+            recovered.position,
+            Some(point_b),
+            "first frame after clearing occlusion must snap to point_b rather than dragging from point_a"
+        );
     }
 
     #[test]

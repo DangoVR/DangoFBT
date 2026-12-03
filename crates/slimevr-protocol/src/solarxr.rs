@@ -2870,8 +2870,9 @@ mod tests {
 
     #[test]
     fn rest_foot_encodes_orientation_for_legacy_and_segment_rotation_for_rewrite() {
+        // Bone-aligned foot rest orientation rotates -Y down to -Z forward (+90 deg about +X).
         let foot_offset =
-            Rotation::from_axis_angle(slimevr_domain::Vector::X, -std::f32::consts::FRAC_PI_2);
+            Rotation::from_axis_angle(slimevr_domain::Vector::X, std::f32::consts::FRAC_PI_2);
         let mut pose = PoseFrame {
             sequence: 1,
             profile_epoch: ProfileEpoch::default(),
@@ -2899,6 +2900,16 @@ mod tests {
             .find(|b| b.bone == Bone::LeftFoot)
             .unwrap();
         assert_eq!(legacy_foot.rotation, Some(foot_offset.xyzw()));
+        let legacy_quat =
+            Rotation::<slimevr_domain::BoneSpace, slimevr_domain::WorldSpace>::try_from_xyzw(
+                legacy_foot.rotation.unwrap(),
+            )
+            .unwrap();
+        let legacy_dir = legacy_quat.rotate_vector(slimevr_domain::Vector::new(0.0, -1.0, 0.0));
+        assert!(
+            (legacy_dir - slimevr_domain::Vector::new(0.0, 0.0, -1.0)).length() < 1e-5,
+            "legacy_dir={legacy_dir:?}"
+        );
 
         let rewrite_payload = encode_responses(WireVersion::Rewrite, &[], &[1], [], Some(&pose));
         let rewrite_reply = decode_responses(&rewrite_payload, WireVersion::Rewrite).unwrap();
@@ -2923,9 +2934,17 @@ mod tests {
             .map(Result::unwrap)
             .find(|t| t.u8(0).ok() == Some(WireVersion::Rewrite.body_part(Bone::LeftFoot).unwrap()))
             .unwrap();
-        assert_eq!(
-            rewrite_bone.floats::<4>(3).unwrap(),
-            Some(foot_offset.xyzw())
+        let rewrite_orient = rewrite_bone.floats::<4>(3).unwrap().unwrap();
+        assert_eq!(rewrite_orient, foot_offset.xyzw());
+        let rewrite_quat =
+            Rotation::<slimevr_domain::BoneSpace, slimevr_domain::WorldSpace>::try_from_xyzw(
+                rewrite_orient,
+            )
+            .unwrap();
+        let rewrite_dir = rewrite_quat.rotate_vector(slimevr_domain::Vector::new(0.0, -1.0, 0.0));
+        assert!(
+            (rewrite_dir - slimevr_domain::Vector::new(0.0, 0.0, -1.0)).length() < 1e-5,
+            "rewrite_dir={rewrite_dir:?}"
         );
     }
 }

@@ -1819,7 +1819,7 @@ impl World {
         (overview, checklist)
     }
 
-    fn lowest_hand_observation(&self) -> Option<HeightObservation> {
+    fn lowest_hand_observation(&self) -> Option<(Bone, HeightObservation)> {
         [Bone::LeftHand, Bone::RightHand]
             .into_iter()
             .filter_map(|hand| {
@@ -1829,9 +1829,9 @@ impl World {
                 let input = self.inputs.get(&key)?;
                 let (_, position) = input.position?;
                 let rotation = input.calibrated?;
-                Some(HeightObservation { position, rotation })
+                Some((hand, HeightObservation { position, rotation }))
             })
-            .min_by(|a, b| a.position.0[1].total_cmp(&b.position.0[1]))
+            .min_by(|(_, a), (_, b)| a.position.0[1].total_cmp(&b.position.0[1]))
     }
 
     #[allow(
@@ -1857,7 +1857,8 @@ impl World {
                     .observe_head(sample.captured_at.0, position);
             }
         } else if matches!(bone, Bone::LeftHand | Bone::RightHand)
-            && let Some(observation) = self.lowest_hand_observation()
+            && let Some((lowest_bone, observation)) = self.lowest_hand_observation()
+            && lowest_bone == bone
         {
             self.height
                 .observe_controller(sample.captured_at.0, observation);
