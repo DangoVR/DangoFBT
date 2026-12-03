@@ -227,8 +227,7 @@ impl Ccd<'_> {
         if !self.constrained {
             return proposed;
         }
-        let parent = bone
-            .parent()
+        let parent = constraint_parent(bone)
             .map_or(Orientation::IDENTITY, |p| self.inputs[p.index()].rotation);
         constrain(bone, parent, proposed, self.constraint_mode)
     }
@@ -486,6 +485,15 @@ fn constrain(
     parent * result
 }
 
+fn constraint_parent(bone: Bone) -> Option<Bone> {
+    match bone {
+        // Keep topological attachment at Neck.tail (C7/T1) while constraining against UpperChest
+        // so turning the head does not drag active shoulder trackers.
+        Bone::LeftShoulder | Bone::RightShoulder => Some(Bone::UpperChest),
+        _ => bone.parent(),
+    }
+}
+
 pub(super) fn constrain_observations(
     inputs: &mut [InputSample; BONE_COUNT],
     mode: JointConstraintMode,
@@ -493,7 +501,7 @@ pub(super) fn constrain_observations(
     for bone in Bone::ALL {
         let index = bone.index();
         if inputs[index].rotation_active
-            && let Some(parent) = bone.parent()
+            && let Some(parent) = constraint_parent(bone)
         {
             inputs[index].rotation = constrain(
                 bone,
@@ -825,5 +833,33 @@ mod tests {
                 "{mode:?}"
             );
         }
+    }
+
+    #[test]
+    fn head_turn_does_not_drag_shoulder_constraint_against_upper_chest() {
+        let mut inputs = [InputSample::default(); BONE_COUNT];
+        inputs[Bone::UpperChest.index()].rotation = Orientation::IDENTITY;
+        inputs[Bone::Neck.index()].rotation =
+            Orientation::from_axis_angle(Vector::Y, 80.0_f32.to_radians());
+        inputs[Bone::LeftShoulder.index()].rotation = Orientation::IDENTITY;
+        inputs[Bone::LeftShoulder.index()].rotation_active = true;
+
+        constrain_observations(&mut inputs, JointConstraintMode::Anatomical);
+        assert!(
+            inputs[Bone::LeftShoulder.index()]
+                .rotation
+                .angle_between(Orientation::IDENTITY)
+                < 1e-5
+        );
+
+        // Extreme twist relative to UpperChest is still clamped to 60 deg.
+        inputs[Bone::LeftShoulder.index()].rotation =
+            Orientation::from_axis_angle(Vector::Y, 90.0_f32.to_radians());
+        constrain_observations(&mut inputs, JointConstraintMode::Anatomical);
+        let clamped_deg = inputs[Bone::LeftShoulder.index()]
+            .rotation
+            .angle_between(Orientation::IDENTITY)
+            .to_degrees();
+        assert!((clamped_deg - 60.0).abs() < 0.5, "clamped={clamped_deg}");
     }
 }
