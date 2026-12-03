@@ -1849,6 +1849,7 @@ impl World {
             }
         }
         self.step_yaw_smoothing(at, solver);
+        self.refresh_warmup_states(at);
         if self.height_in_progress {
             self.height.advance(at);
             if !height_running(self.height.status()) {

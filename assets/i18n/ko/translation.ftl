@@ -2295,3 +2295,13 @@ installer-task-firewall = Windows 방화벽 예외 추가 / 업데이트 (UDP 69
 installer-task-esp_ch340 = ESP USB 드라이버 설치: CH340 / CH341 (NodeMCU v3 / Wemos / SlimeVR)
 installer-task-esp_cp210x = ESP USB 드라이버 설치: CP210x (NodeMCU v2 / Silicon Labs UART)
 installer-task-esp_ch343 = ESP USB 드라이버 설치: CH343 / CH9102x (ESP32-C3/S3 / 최신 보드)
+
+tracker-warmup-label = Thermal readiness
+tracker-warmup-startup_hold-short = Keep still ({ $secs }s)
+tracker-warmup-startup_hold-detail = Keep the tracker still for { $secs } more seconds so gyro bias can settle after startup.
+tracker-warmup-cold_start-short = Cold start
+tracker-warmup-cold_start-detail = Cold start detected (BMI160 below 15 °C). Turn the tracker off, let it warm up to room temperature, then turn it on again.
+tracker-warmup-warming_up-short = Warming up ({ $mins }m)
+tracker-warmup-warming_up-detail = Temperature stability not yet confirmed (running for { $mins } min). Informational only; calibration does not wait for this.
+tracker-warmup-stable-short = Temperature stable
+tracker-warmup-stable-detail = IMU temperature has stabilized (< 0.5 °C change). Informational only.

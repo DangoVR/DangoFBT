@@ -1003,6 +1003,7 @@ mod tests {
             total_packets_lost: None,
             stay_aligned_yaw_deg: None,
             stay_aligned_locked: false,
+            warmup_state: slimevr_state::TrackerWarmupState::Unknown,
         }
     }
 

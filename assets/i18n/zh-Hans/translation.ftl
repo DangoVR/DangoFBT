@@ -2291,3 +2291,13 @@ installer-task-firewall = 添加 / 更新 Windows 防火墙例外（UDP 6969/359
 installer-task-esp_ch340 = 安装 ESP USB 驱动：CH340 / CH341（NodeMCU v3 / Wemos / SlimeVR）
 installer-task-esp_cp210x = 安装 ESP USB 驱动：CP210x（NodeMCU v2 / Silicon Labs 串口）
 installer-task-esp_ch343 = 安装 ESP USB 驱动：CH343 / CH9102x（ESP32-C3/S3 等新款开发板）
+
+tracker-warmup-label = 温度稳定状态
+tracker-warmup-startup_hold-short = 请保持静止 ({ $secs }s)
+tracker-warmup-startup_hold-detail = 请继续保持追踪器静止 { $secs } 秒，以便开机后陀螺仪零偏稳定。
+tracker-warmup-cold_start-short = 低温冷启动
+tracker-warmup-cold_start-detail = 检测到低温冷启动（BMI160 低于 15 °C）。请关闭追踪器，待其回温至室温后再重新开机。
+tracker-warmup-warming_up-short = 预热中 ({ $mins }分钟)
+tracker-warmup-warming_up-detail = 温度稳定性尚未确认（已运行 { $mins } 分钟）。仅供提示参考，不会阻塞追踪或校准。
+tracker-warmup-stable-short = 温度已稳定
+tracker-warmup-stable-detail = IMU 温度已趋于稳定（变化小于 0.5 °C），仅供提示参考。

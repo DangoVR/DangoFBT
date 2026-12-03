@@ -23,8 +23,9 @@ use slimevr_solver::{
 };
 use slimevr_state::{
     BridgeTopology, ChecklistContext, DevicesConfig, DongleRegistry, DongleSummary, GlobalConfig,
-    OverviewBuilder, OverviewSnapshot, PersistentSnapshot, ResetFeedbackEvent, ResetFeedbackKind,
-    SettingsProfile, TrackerFacts, TrackerRegistry, TrackingChecklist, UserProfile,
+    IMU_TYPE_BMI160, OverviewBuilder, OverviewSnapshot, PersistentSnapshot, ResetFeedbackEvent,
+    ResetFeedbackKind, SettingsProfile, TrackerFacts, TrackerRegistry, TrackerWarmupState,
+    TrackingChecklist, UserProfile,
 };
 
 use crate::topology::empty_topology;
@@ -37,6 +38,126 @@ const WOM_WINDOW: Duration = Duration::from_secs(3);
 const PACKET_LOSS_WINDOW: Duration = Duration::from_secs(5);
 const MAX_PACKET_LOSS_SAMPLES: usize = 512;
 const OK: TrackerStatus = TrackerStatus::Active(ActiveStatus::Ok);
+const TEMP_HISTORY_LEN: usize = 24;
+const TEMP_SAMPLE_MIN_INTERVAL: Duration = Duration::from_secs(10);
+const WARMUP_STARTUP_HOLD: Duration = Duration::from_secs(25);
+const WARMUP_COLD_START_BMI160_C: f32 = 15.0;
+const WARMUP_STABLE_WINDOW: Duration = Duration::from_secs(180);
+const WARMUP_MIN_SPAN: Duration = Duration::from_secs(120);
+const WARMUP_STALE_AFTER: Duration = Duration::from_secs(60);
+const WARMUP_MAX_SPREAD_C: f32 = 0.5;
+const WARMUP_EVAL_INTERVAL: Duration = Duration::from_secs(1);
+
+#[derive(Debug, Default)]
+struct TempWarmupHistory {
+    samples: [Option<(MonoTime, f32)>; TEMP_HISTORY_LEN],
+    head: usize,
+    last_recorded: Option<MonoTime>,
+    latest_genuine: Option<(MonoTime, f32)>,
+}
+
+impl TempWarmupHistory {
+    fn clear(&mut self) {
+        self.samples = [None; TEMP_HISTORY_LEN];
+        self.head = 0;
+        self.last_recorded = None;
+        self.latest_genuine = None;
+    }
+
+    fn record(&mut self, at: MonoTime, temp_c: f32) {
+        if !temp_c.is_finite() {
+            return;
+        }
+        // Break any pre-gap stability history when genuine readings resume after a stale pause.
+        if self.last_recorded.is_some_and(|last| {
+            at.checked_since(last)
+                .is_some_and(|dt| dt > WARMUP_STALE_AFTER)
+        }) {
+            self.samples = [None; TEMP_HISTORY_LEN];
+            self.head = 0;
+        }
+        // Keep every genuine reading for immediate threshold & freshness checks (before 10 s decimation).
+        self.latest_genuine = Some((at, temp_c));
+        if let Some(last) = self.last_recorded
+            && at
+                .checked_since(last)
+                .is_none_or(|dt| dt < TEMP_SAMPLE_MIN_INTERVAL)
+        {
+            return;
+        }
+        self.samples[self.head] = Some((at, temp_c));
+        self.head = (self.head + 1) % TEMP_HISTORY_LEN;
+        self.last_recorded = Some(at);
+    }
+
+    fn evaluate(
+        &self,
+        now: MonoTime,
+        first_seen: MonoTime,
+        present: bool,
+        reliable_reference: bool,
+        imu_type: Option<u16>,
+    ) -> TrackerWarmupState {
+        if !present || reliable_reference {
+            return TrackerWarmupState::Unknown;
+        }
+        let latest_temp = self.latest_genuine.filter(|&(sample_at, _)| {
+            now.checked_since(sample_at)
+                .is_some_and(|age| age <= WARMUP_STALE_AFTER)
+        });
+        let mut min_t = f32::INFINITY;
+        let mut max_t = f32::NEG_INFINITY;
+        let mut oldest_in_window: Option<MonoTime> = None;
+        let mut newest_in_window: Option<MonoTime> = None;
+
+        for (sample_at, temp_c) in self.samples.iter().flatten().copied() {
+            if let Some(age) = now.checked_since(sample_at)
+                && age <= WARMUP_STABLE_WINDOW
+            {
+                min_t = min_t.min(temp_c);
+                max_t = max_t.max(temp_c);
+                oldest_in_window = Some(oldest_in_window.map_or(sample_at, |o| o.min(sample_at)));
+                newest_in_window = Some(newest_in_window.map_or(sample_at, |n| n.max(sample_at)));
+            }
+        }
+
+        if imu_type == Some(IMU_TYPE_BMI160)
+            && latest_temp.is_some_and(|(_, t)| t < WARMUP_COLD_START_BMI160_C)
+        {
+            return TrackerWarmupState::ColdStart;
+        }
+
+        if let Some(elapsed) = now.checked_since(first_seen)
+            && elapsed < WARMUP_STARTUP_HOLD
+        {
+            let rem = WARMUP_STARTUP_HOLD
+                .saturating_sub(elapsed)
+                .as_secs()
+                .clamp(1, 25);
+            return TrackerWarmupState::StartupHold {
+                remaining_secs: rem as u8,
+            };
+        }
+
+        if latest_temp.is_none() {
+            return TrackerWarmupState::Unknown;
+        }
+
+        if let (Some(oldest), Some(newest)) = (oldest_in_window, newest_in_window)
+            && newest
+                .checked_since(oldest)
+                .is_some_and(|span| span >= WARMUP_MIN_SPAN)
+            && (max_t - min_t) < WARMUP_MAX_SPREAD_C
+        {
+            return TrackerWarmupState::Stable;
+        }
+
+        let elapsed_mins = now
+            .checked_since(first_seen)
+            .map_or(0, |d| u16::try_from(d.as_secs() / 60).unwrap_or(u16::MAX));
+        TrackerWarmupState::WarmingUp { elapsed_mins }
+    }
+}
 
 type Orientation = Rotation<BoneSpace, WorldSpace>;
 type Mounting = Rotation<SensorSpace, BoneSpace>;
@@ -52,10 +173,12 @@ struct Session {
 struct TrackerInput {
     channel: LiveChannel,
     origin: TransportOrigin,
+    first_seen: MonoTime,
     last_seen: MonoTime,
     wom_deadline: Option<MonoTime>,
     occluded: bool,
     transport_status: TrackerStatus,
+    temp_history: TempWarmupHistory,
     raw: Option<(PoseTime, RawRotation)>,
     last_rotation_at: Option<CaptureTime>,
     last_raw_position_at: Option<CaptureTime>,
@@ -91,10 +214,12 @@ impl TrackerInput {
         Self {
             channel,
             origin,
+            first_seen: at,
             last_seen: at,
             wom_deadline: None,
             occluded: false,
             transport_status: OK,
+            temp_history: TempWarmupHistory::default(),
             raw: None,
             last_rotation_at: None,
             last_raw_position_at: None,
@@ -435,6 +560,7 @@ pub(crate) struct World {
     autobone_idle_checked_at: Option<MonoTime>,
     next_autobone_job_id: u64,
     last_engine_at: MonoTime,
+    last_warmup_eval_at: Option<MonoTime>,
 }
 
 impl World {
@@ -508,6 +634,7 @@ impl World {
             autobone_idle_checked_at: None,
             next_autobone_job_id: 1,
             last_engine_at: MonoTime::ZERO,
+            last_warmup_eval_at: None,
             manually_unassigned_head: BTreeSet::new(),
         }
     }
@@ -735,6 +862,12 @@ impl World {
                 if let Some(key) = self.channel_key(*channel) {
                     self.touch(key, *captured_at);
                     self.sync_status(key, solver);
+                    if let Some(temp) = *temp_c
+                        && let Some(input) = self.inputs.get_mut(&key)
+                        && input.status().is_present()
+                    {
+                        input.temp_history.record(captured_at.0, temp);
+                    }
                     let row = self
                         .trackers
                         .get(key)
@@ -758,6 +891,9 @@ impl World {
                         *row.battery_volts = next_battery_volts;
                         *row.temp_c = next_temp_c;
                         *row.rssi_dbm = next_rssi_dbm;
+                    }
+                    if temp_c.is_some() {
+                        self.refresh_warmup_for(key, captured_at.0.max(self.last_engine_at));
                     }
                 }
             }
@@ -936,9 +1072,13 @@ impl World {
             *row.packets_lost = None;
             *row.stay_aligned_yaw_deg = None;
             *row.stay_aligned_locked = false;
+            *row.warmup_state = TrackerWarmupState::Unknown;
         }
         self.topology_dirty = true;
         self.sync_bone(bone, solver);
+        if bone == Some(Bone::Head) {
+            self.try_restore_head(solver);
+        }
     }
 
     fn register(
@@ -1105,6 +1245,7 @@ impl World {
         *row.stay_aligned_yaw_deg = Some(0.0);
         *row.stay_aligned_locked = false;
         self.sync_status(key, solver);
+        self.refresh_warmup_for(key, at);
         self.topology_dirty = true;
         self.update_session_dongle(channel.session);
     }
@@ -1209,6 +1350,9 @@ impl World {
                 }
                 let locked = keep_resting && input.stay_aligned_locked();
                 let disconnected = input.transport_status == TrackerStatus::Disconnected;
+                if disconnected {
+                    input.temp_history.clear();
+                }
                 let revision = self.changed();
                 let telemetry = self
                     .trackers
@@ -1220,6 +1364,7 @@ impl World {
                 if disconnected {
                     *telemetry.ping_ms = None;
                     *telemetry.stay_aligned_yaw_deg = None;
+                    *telemetry.warmup_state = TrackerWarmupState::Unknown;
                 }
                 self.sync_status(key, solver);
             }
@@ -1247,13 +1392,22 @@ impl World {
             .set_status(key, status, revision)
             .expect("all active inputs have a tracker row");
         self.topology_dirty = true;
-        if !now_present && let Some(input) = self.inputs.get_mut(&key) {
-            input.clear_last_sent();
+        if let Some(input) = self.inputs.get_mut(&key) {
+            if !now_present {
+                input.clear_last_sent();
+                input.temp_history.clear();
+            } else if !prev_present {
+                input.first_seen = self.last_engine_at;
+                input.temp_history.clear();
+            }
         }
         if !now_present && let Some(telemetry) = self.trackers.telemetry_mut(key) {
             *telemetry.tps = 0;
             *telemetry.stay_aligned_locked = false;
             *telemetry.stay_aligned_yaw_deg = None;
+            *telemetry.warmup_state = TrackerWarmupState::Unknown;
+        } else if present_changed {
+            self.refresh_warmup_for(key, self.last_engine_at);
         }
         if present_changed || active_changed {
             self.sync_bone(bone, solver);
@@ -1328,6 +1482,61 @@ impl World {
         }
         self.sync_bone(Some(Bone::Head), solver);
         self.topology_dirty = true;
+    }
+
+    fn refresh_warmup_for(&mut self, key: TrackerKey, now: MonoTime) {
+        let Some(input) = self.inputs.get(&key) else {
+            return;
+        };
+        let Some(row) = self.trackers.get(key) else {
+            return;
+        };
+        let imu_type = self.trackers.facts(key).and_then(|f| f.imu_type);
+        let next = input.temp_history.evaluate(
+            now,
+            input.first_seen,
+            row.status.is_present(),
+            input.is_reliable_reference,
+            imu_type,
+        );
+        if row.warmup_state != next {
+            let revision = self.telemetry_changed();
+            if let Some(telemetry) = self.trackers.telemetry_mut(key) {
+                *telemetry.warmup_state = next;
+                *telemetry.row_revision = revision;
+            }
+        }
+    }
+
+    pub(super) fn refresh_warmup_states(&mut self, at: MonoTime) {
+        if self.last_warmup_eval_at.is_some_and(|last| {
+            at.checked_since(last)
+                .is_none_or(|dt| dt < WARMUP_EVAL_INTERVAL)
+        }) {
+            return;
+        }
+        self.last_warmup_eval_at = Some(at);
+        for (&key, input) in &self.inputs {
+            let Some(row) = self.trackers.get(key) else {
+                continue;
+            };
+            let imu_type = self.trackers.facts(key).and_then(|f| f.imu_type);
+            let next = input.temp_history.evaluate(
+                at,
+                input.first_seen,
+                row.status.is_present(),
+                input.is_reliable_reference,
+                imu_type,
+            );
+            if row.warmup_state != next {
+                self.overview_revision.0 += 1;
+                let revision = self.overview_revision;
+                if let Some(telemetry) = self.trackers.telemetry_mut(key) {
+                    *telemetry.warmup_state = next;
+                    *telemetry.row_revision = revision;
+                }
+            }
+        }
     }
 
     fn sync_bone(&mut self, bone: Option<Bone>, solver: &mut SkeletonSolver) {

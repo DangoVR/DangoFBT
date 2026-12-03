@@ -116,6 +116,24 @@ impl PersistentSnapshot {
     }
 }
 
+/// Wire IMU type discriminant for `BMI160` (`slimevr_protocol` / `IMUS` table 1-based index).
+pub const IMU_TYPE_BMI160: u16 = 8;
+
+/// Informational thermal/startup readiness state computed per tracker.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TrackerWarmupState {
+    #[default]
+    Unknown,
+    StartupHold {
+        remaining_secs: u8,
+    },
+    ColdStart,
+    WarmingUp {
+        elapsed_mins: u16,
+    },
+    Stable,
+}
+
 #[derive(Debug, Clone)]
 pub struct TrackerSummary {
     pub key: TrackerKey,
@@ -158,6 +176,8 @@ pub struct TrackerSummary {
     pub stay_aligned_yaw_deg: Option<f32>,
     /// Whether Stay Aligned is enabled and this tracker is in its resting state.
     pub stay_aligned_locked: bool,
+    /// Informational thermal stability / startup hold indicator (never blocks tracking).
+    pub warmup_state: TrackerWarmupState,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

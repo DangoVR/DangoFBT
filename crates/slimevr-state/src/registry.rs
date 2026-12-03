@@ -208,6 +208,7 @@ pub struct TrackerTelemetryMut<'a> {
     pub total_packets_lost: &'a mut Option<u32>,
     pub stay_aligned_yaw_deg: &'a mut Option<f32>,
     pub stay_aligned_locked: &'a mut bool,
+    pub warmup_state: &'a mut crate::TrackerWarmupState,
 }
 
 /// The runtime key no longer identifies a registered tracker.
@@ -282,6 +283,7 @@ impl TrackerRegistry {
                 total_packets_lost: None,
                 stay_aligned_yaw_deg: None,
                 stay_aligned_locked: false,
+                warmup_state: crate::TrackerWarmupState::Unknown,
             },
             facts,
             calibration: CalibrationState::default(),
@@ -383,6 +385,7 @@ impl TrackerRegistry {
             total_packets_lost: &mut tracker.total_packets_lost,
             stay_aligned_yaw_deg: &mut tracker.stay_aligned_yaw_deg,
             stay_aligned_locked: &mut tracker.stay_aligned_locked,
+            warmup_state: &mut tracker.warmup_state,
         })
     }
 

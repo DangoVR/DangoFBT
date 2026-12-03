@@ -18,6 +18,7 @@ import {
   trackerBatteryPercent,
   trackerBoneLabel,
   trackerName,
+  warmupBadgeInfo,
   type TrackerCardProps,
   type TrackerDetailsLookup,
 } from "./TrackerCard";
@@ -350,6 +351,7 @@ function TrackerTableRow(props: TableRowProps) {
     return formatPacketLossSummary(row?.packetLossPct ?? details()?.packetLoss, row?.packetsLost, row?.packetsReceived);
   });
   const glow = computed(() => trackerGlowStyle(props.velocity?.() ?? 0));
+  const warmup = computed(() => warmupBadgeInfo(rowSignal()?.warmupState, props.store.t));
 
   return (
     <If when={rowSignal()}>
@@ -433,8 +435,29 @@ function TrackerTableRow(props: TableRowProps) {
               );
             case "temperature":
               return (
-                <If when={hasTemp()} else={<View style={colStyle("temperature")} />}>
-                  <Text style={{ ...colStyle("temperature"), numberOfLines: 1 }} class="text-center text-(length:--type-xs) tabular-nums">{row().tempC?.toFixed(1)}</Text>
+                <If when={hasTemp() || warmup() !== null} else={<View style={colStyle("temperature")} />}>
+                  <View style={colStyle("temperature")} class="flex-row items-center justify-center gap-1.5">
+                    <If when={warmup()}>
+                      {(info) => (
+                        <View
+                          testID={`tracker-warmup-${props.trackerKey}`}
+                          accessibilityLabel={info().detail}
+                          class={`size-2 shrink-0 rounded-full ${info().dot}`}
+                        />
+                      )}
+                    </If>
+                    <If when={hasTemp()} else={
+                      <If when={warmup()}>
+                        {(info) => (
+                          <Text style={{ numberOfLines: 1 }} class="truncate text-center text-(length:--type-xs) text-muted-foreground">
+                            {info().short}
+                          </Text>
+                        )}
+                      </If>
+                    }>
+                      <Text style={{ numberOfLines: 1 }} class="text-center text-(length:--type-xs) tabular-nums">{row().tempC?.toFixed(1)}</Text>
+                    </If>
+                  </View>
                 </If>
               );
             case "linearAcceleration":
@@ -487,7 +510,11 @@ function TrackerTableRow(props: TableRowProps) {
               warning() ? "border-warning/80" : "border-transparent"
             } ${tableInset}`}
             style={glow()}
-            tooltip={warning() ? <Tooltip label={props.store.t(warning()!.labelKey)} /> : undefined}
+            tooltip={warning()
+              ? <Tooltip label={props.store.t(warning()!.labelKey)} />
+              : warmup()
+                ? <Tooltip label={warmup()!.detail} />
+                : undefined}
             onPress={() => props.router.navigate(trackerRoute(row().key))}
           >
             <View style={colStyle("name")}>

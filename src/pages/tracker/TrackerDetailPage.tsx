@@ -2,7 +2,7 @@ import { computed, Scroll, signal, Text, View, type JSX } from "nsh";
 import { TrackerStatusBadge } from "../../components";
 import { trackerKeyId, type AppRouter, type Bone, type EngineStore, type ProfileEpoch, type Stop, type TrackerKey, type Translate } from "../../store";
 import { AlertDialog, Button, Card, CardDescription, CardTitle, Icon, Input, NumberInput, Select, Switch } from "../../ui";
-import { formatStayAlignedDegrees, formatTrackerVector } from "../home/TrackerCard";
+import { formatStayAlignedDegrees, formatTrackerVector, warmupBadgeInfo } from "../home/TrackerCard";
 import { boneLabel, detailAction, DetailMetric, hardwareIdentifier, measurement, observeDetail, percentage, trackerDisplayName, type DetailWindow, type DiagnosticSlot, type DiagnosticSlotProps } from "./detailState";
 
 export interface TrackerOffset {
@@ -317,6 +317,19 @@ function TrackerDetails<T>(props: TrackerDetailPageProps<T>) {
                       <DetailMetric label={t("tracker-table-column-battery")} value={percentage(entry().batteryPct)} />
                       <DetailMetric label={t("tracker-detail-voltage")} value={measurement(entry().batteryVolts, " V", 2)} />
                       <DetailMetric label={t("tracker-table-column-temperature")} value={measurement(entry().tempC, " °C", 1)} />
+                      <If when={warmupBadgeInfo(entry().warmupState, t)}>
+                        {(info) => (
+                          <View testID="tracker-detail-warmup" class="gap-1 pt-0.5">
+                            <View class="flex-row flex-wrap items-center justify-between gap-2">
+                              <Text class="text-(length:--type-xs) text-muted-foreground">{t("tracker-warmup-label")}</Text>
+                              <Badge label={info().short} status={info().tone === "destructive" ? "error" : info().tone === "warning" ? "warning" : info().tone === "success" ? "ok" : undefined} />
+                            </View>
+                            <Text class={`text-(length:--type-xs) ${info().tone === "destructive" ? "text-destructive" : "text-muted-foreground"}`}>
+                              {info().detail}
+                            </Text>
+                          </View>
+                        )}
+                      </If>
                       <DetailMetric label={t("tracker-detail-rssi")} value={measurement(entry().rssiDbm, " dBm")} />
                       <DetailMetric label={t("tracker-table-column-tps")} value={entry().tps} />
                       <DetailMetric label={t("tracker-table-column-ping")} value={measurement(entry().pingMs, " ms")} />

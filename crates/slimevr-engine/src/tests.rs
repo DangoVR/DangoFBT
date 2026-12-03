@@ -5516,3 +5516,176 @@ fn driver_hmd_reclaims_head_across_osc_takeover_and_release_without_fighting_man
         "moving active occupant off Head must wake waiting HMD"
     );
 }
+
+#[test]
+fn warmup_indicator_requires_genuine_temperature_samples_and_flags_bmi160_cold_start() {
+    use slimevr_state::{IMU_TYPE_BMI160, TrackerWarmupState};
+
+    let mut core = engine();
+    let mut out = Collect::default();
+    let mut ring = AdmissionRing::new(64, 4);
+
+    let udp_ch = channel(1, 0);
+    let bmi_ch = channel(2, 0);
+    admit(&mut ring, 0, open(udp_ch, TransportOrigin::Udp));
+    admit(&mut ring, 0, open(bmi_ch, TransportOrigin::Udp));
+    admit(
+        &mut ring,
+        0,
+        WorldInput::Ingress(IngressEvent::TrackerRegistered {
+            channel: udp_ch,
+            identity: TrackerIdentity::Persistent(HardwareTrackerId::Udp {
+                device_mac_or_host: "AA:BB:CC:DD:EE:01".into(),
+                sensor_index: 0,
+            }),
+            meta: TrackerHardwareMeta {
+                imu_type: 11, // BMI270
+                ..TrackerHardwareMeta::default()
+            },
+        }),
+    );
+    admit(
+        &mut ring,
+        0,
+        WorldInput::Ingress(IngressEvent::TrackerRegistered {
+            channel: bmi_ch,
+            identity: TrackerIdentity::Persistent(HardwareTrackerId::Udp {
+                device_mac_or_host: "AA:BB:CC:DD:EE:02".into(),
+                sensor_index: 0,
+            }),
+            meta: TrackerHardwareMeta {
+                imu_type: IMU_TYPE_BMI160,
+                ..TrackerHardwareMeta::default()
+            },
+        }),
+    );
+    core.advance(ring.seal(ms(0)), &mut out);
+
+    // At t=0: StartupHold for non-reliable IMU trackers.
+    let ov0 = core.project_overview();
+    assert_eq!(
+        ov0.trackers[0].warmup_state,
+        TrackerWarmupState::StartupHold { remaining_secs: 25 }
+    );
+
+    // BMI160 dropping below 15C only 2s after an initial warm sample (within 10s decimation) still flags ColdStart.
+    admit(
+        &mut ring,
+        1_000,
+        WorldInput::Ingress(IngressEvent::Telemetry {
+            channel: bmi_ch,
+            captured_at: CaptureTime(ms(1_000)),
+            battery_pct: None,
+            volts: None,
+            temp_c: Some(16.0),
+            rssi_dbm: None,
+        }),
+    );
+    core.advance(ring.seal(ms(1_000)), &mut out);
+    assert_ne!(
+        core.project_overview().trackers[1].warmup_state,
+        TrackerWarmupState::ColdStart
+    );
+    admit(
+        &mut ring,
+        3_000,
+        WorldInput::Ingress(IngressEvent::Telemetry {
+            channel: bmi_ch,
+            captured_at: CaptureTime(ms(3_000)),
+            battery_pct: None,
+            volts: None,
+            temp_c: Some(12.5),
+            rssi_dbm: None,
+        }),
+    );
+    // One genuine temperature on udp_ch at t=1s, followed only by RSSI for 3 minutes -> MUST NOT become Stable!
+    admit(
+        &mut ring,
+        1_000,
+        WorldInput::Ingress(IngressEvent::Telemetry {
+            channel: udp_ch,
+            captured_at: CaptureTime(ms(1_000)),
+            battery_pct: None,
+            volts: None,
+            temp_c: Some(28.0),
+            rssi_dbm: None,
+        }),
+    );
+    core.advance(ring.seal(ms(3_000)), &mut out);
+    assert_eq!(
+        core.project_overview().trackers[1].warmup_state,
+        TrackerWarmupState::ColdStart
+    );
+
+    for sec in (5_u64..=180).step_by(4) {
+        let t = sec * 1_000;
+        admit(
+            &mut ring,
+            t,
+            WorldInput::Ingress(IngressEvent::Telemetry {
+                channel: udp_ch,
+                captured_at: CaptureTime(ms(t)),
+                battery_pct: None,
+                volts: None,
+                temp_c: None,
+                rssi_dbm: Some(-55),
+            }),
+        );
+        core.advance(ring.seal(ms(t)), &mut out);
+    }
+    let after_rssi_only = core.project_overview();
+    assert_ne!(
+        after_rssi_only.trackers[0].warmup_state,
+        TrackerWarmupState::Stable,
+        "a single temp sample followed only by RSSI must never become Stable"
+    );
+    assert_eq!(
+        after_rssi_only.trackers[0].warmup_state,
+        TrackerWarmupState::Unknown
+    );
+
+    // Equal temperature returning after a >60s stale gap (28.0 at t=181s) must start WarmingUp, NOT jump straight to Stable.
+    admit(
+        &mut ring,
+        181_000,
+        WorldInput::Ingress(IngressEvent::Telemetry {
+            channel: udp_ch,
+            captured_at: CaptureTime(ms(181_000)),
+            battery_pct: None,
+            volts: None,
+            temp_c: Some(28.0),
+            rssi_dbm: None,
+        }),
+    );
+    core.advance(ring.seal(ms(181_000)), &mut out);
+    assert!(matches!(
+        core.project_overview().trackers[0].warmup_state,
+        TrackerWarmupState::WarmingUp { .. }
+    ));
+
+    // Genuine repeated identical temperature packets over >=120s must reach Stable once the 28.0C sample ages out.
+    let prev_rev = after_rssi_only.trackers[0].row_revision;
+    for sec in (184_u64..=380).step_by(4) {
+        let t = sec * 1_000;
+        let temp_c = (sec % 12 == 0).then_some(32.5);
+        admit(
+            &mut ring,
+            t,
+            WorldInput::Ingress(IngressEvent::Telemetry {
+                channel: udp_ch,
+                captured_at: CaptureTime(ms(t)),
+                battery_pct: None,
+                volts: None,
+                temp_c,
+                rssi_dbm: Some(-55),
+            }),
+        );
+        core.advance(ring.seal(ms(t)), &mut out);
+    }
+    let stable_ov = core.project_overview();
+    assert_eq!(
+        stable_ov.trackers[0].warmup_state,
+        TrackerWarmupState::Stable
+    );
+    assert!(stable_ov.trackers[0].row_revision > prev_rev);
+}

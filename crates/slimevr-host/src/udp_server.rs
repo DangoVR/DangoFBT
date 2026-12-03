@@ -755,8 +755,17 @@ impl Peer {
         let mut mag_dirty = false;
         match packet {
             Packet::Heartbeat => {
-                for (&sensor, data) in &self.sensors {
-                    data.publish(self.session, sensor, at, ingress)?;
+                for &sensor in self.sensors.keys() {
+                    SensorTelemetry::publish_fields(
+                        self.session,
+                        sensor,
+                        at,
+                        ingress,
+                        None,
+                        None,
+                        None,
+                        None,
+                    )?;
                 }
                 udp::encode(ServerPacket::Heartbeat, response);
             }
@@ -842,19 +851,46 @@ impl Peer {
                 for (&sensor, data) in &mut self.sensors {
                     data.battery_pct = Some(normalized);
                     data.volts = volts;
-                    data.publish(self.session, sensor, at, ingress)?;
+                    SensorTelemetry::publish_fields(
+                        self.session,
+                        sensor,
+                        at,
+                        ingress,
+                        Some(normalized),
+                        volts,
+                        None,
+                        None,
+                    )?;
                 }
             }
             Packet::SignalStrength { sensor, dbm } => {
                 if let Some(data) = self.sensors.get_mut(&sensor) {
                     data.rssi_dbm = Some(dbm);
-                    data.publish(self.session, sensor, at, ingress)?;
+                    SensorTelemetry::publish_fields(
+                        self.session,
+                        sensor,
+                        at,
+                        ingress,
+                        None,
+                        None,
+                        None,
+                        Some(dbm),
+                    )?;
                 }
             }
             Packet::Temperature { sensor, celsius } => {
                 if let Some(data) = self.sensors.get_mut(&sensor) {
                     data.temp_c = Some(celsius);
-                    data.publish(self.session, sensor, at, ingress)?;
+                    SensorTelemetry::publish_fields(
+                        self.session,
+                        sensor,
+                        at,
+                        ingress,
+                        None,
+                        None,
+                        Some(celsius),
+                        None,
+                    )?;
                 }
             }
             Packet::Tap { sensor, tap } => ingress.push_lifecycle(IngressEvent::ButtonAction {
@@ -894,24 +930,45 @@ impl Peer {
     }
 }
 
+#[cfg(test)]
+type TestTelemetryFields = (Option<f32>, Option<f32>, Option<f32>, Option<i8>);
+
+#[cfg(test)]
+thread_local! {
+    static TEST_TELEMETRY_LOG: std::cell::RefCell<Vec<TestTelemetryFields>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
 impl SensorTelemetry {
-    fn publish(
-        &self,
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "only emits fields carried by the triggering UDP packet so cached temperature cannot masquerade as fresh"
+    )]
+    fn publish_fields(
         session: SessionId,
         sensor: u8,
         captured_at: CaptureTime,
         ingress: &IngressPort,
+        battery_pct: Option<f32>,
+        volts: Option<f32>,
+        temp_c: Option<f32>,
+        rssi_dbm: Option<i8>,
     ) -> Result<(), IngressError> {
+        #[cfg(test)]
+        TEST_TELEMETRY_LOG.with(|log| {
+            log.borrow_mut()
+                .push((battery_pct, volts, temp_c, rssi_dbm))
+        });
         ingress.push_lifecycle(IngressEvent::Telemetry {
             channel: LiveChannel {
                 session,
                 channel: ChannelIndex(u16::from(sensor)),
             },
             captured_at,
-            battery_pct: self.battery_pct,
-            volts: self.volts,
-            temp_c: self.temp_c,
-            rssi_dbm: self.rssi_dbm,
+            battery_pct,
+            volts,
+            temp_c,
+            rssi_dbm,
         })
     }
 }
@@ -1253,6 +1310,136 @@ mod tests {
         assert_eq!(win_lost, Some(4));
         let expected = 4.0_f32 / 7.0_f32;
         assert!((loss_pct.unwrap() - expected).abs() < 1e-4);
+
+        drop(server);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn battery_rssi_and_heartbeat_merge_without_reemitting_temperature() {
+        let dir = std::env::temp_dir().join(format!(
+            "slimevr_udp_temp_test_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let server = RunningServer::start(HostOptions {
+            config_dir: dir.clone(),
+            udp_tracker_port: 0,
+            solarxr_ws_port: None,
+            enable_desktop_ipc: false,
+            enable_hid: false,
+            auto_allow_unknown_udp: true,
+            enable_oscquery: false,
+            bind_loopback_only: true,
+        })
+        .unwrap();
+        let engine = server.handle();
+        let control = engine.control().clone();
+        let ingress = server.mint_ingress(slimevr_domain::TransportOrigin::Udp);
+
+        let tracker_socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let server_socket = bind(0, true).unwrap();
+        let server_port = server_socket.local_addr().unwrap().port();
+        let tracker_addr = tracker_socket.local_addr().unwrap();
+
+        let mut listener = TrackerListener {
+            socket: Some(server_socket),
+            bound_port: Some(server_port),
+            rebind_retry: None,
+            last_bind_failed_port: None,
+            ingress,
+            control: &control,
+            peers: HashMap::new(),
+            response: Vec::with_capacity(16),
+            next_ping_due: None,
+            last_mag_gen: 0,
+            mag_dirty: false,
+            next_mag_retry_due: None,
+            pending_mag_sends: Vec::new(),
+        };
+
+        let hs_payload: &[u8] = &[
+            0, 0, 0, 1, // board
+            0, 0, 0, 1, // imu
+            0, 0, 0, 1, // mcu
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, // legacy imu
+            0, 0, 0, 8, // protocol_version < 9
+            3, b'0', b'.', b'6', // firmware
+            0x22, 0x33, 0x44, 0x55, 0x66, 0x78, // mac
+        ];
+        let hs = udp::decode_payload(3, hs_payload).unwrap();
+        TEST_TELEMETRY_LOG.with(|log| log.borrow_mut().clear());
+        listener
+            .receive(tracker_addr, listener.ingress.now(), 1, hs)
+            .unwrap();
+        listener
+            .receive(
+                tracker_addr,
+                listener.ingress.now(),
+                2,
+                Packet::Temperature {
+                    sensor: 0,
+                    celsius: 29.5,
+                },
+            )
+            .unwrap();
+        listener
+            .receive(
+                tracker_addr,
+                listener.ingress.now(),
+                3,
+                Packet::Battery {
+                    volts: Some(4.0),
+                    level: 85.0,
+                },
+            )
+            .unwrap();
+        listener
+            .receive(
+                tracker_addr,
+                listener.ingress.now(),
+                4,
+                Packet::SignalStrength {
+                    sensor: 0,
+                    dbm: -50,
+                },
+            )
+            .unwrap();
+        listener
+            .receive(tracker_addr, listener.ingress.now(), 5, Packet::Heartbeat)
+            .unwrap();
+
+        let emitted = TEST_TELEMETRY_LOG.with(|log| std::mem::take(&mut *log.borrow_mut()));
+        assert_eq!(emitted.len(), 4);
+        assert_eq!(emitted[0].2, Some(29.5), "Temperature emits temp_c");
+        assert!(
+            emitted[1].0.is_some() && emitted[1].2.is_none(),
+            "Battery must emit temp_c = None"
+        );
+        assert_eq!(emitted[2].3, Some(-50));
+        assert!(
+            emitted[2].2.is_none(),
+            "SignalStrength must emit temp_c = None"
+        );
+        assert!(emitted[3].2.is_none(), "Heartbeat must emit temp_c = None");
+
+        let mut matched = false;
+        for _ in 0..50 {
+            let overview = engine.overview_snapshot();
+            if let Some(row) = overview.trackers.first()
+                && row.temp_c == Some(29.5)
+                && row.battery_pct.is_some_and(|p| (p - 0.85).abs() < 1e-3)
+                && row.rssi_dbm == Some(-50)
+            {
+                matched = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(matched, "telemetry fields must merge across packets");
 
         drop(server);
         let _ = std::fs::remove_dir_all(&dir);

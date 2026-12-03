@@ -89,6 +89,13 @@ export type TrackerStatus =
   | { readonly kind: "Active"; readonly status: ActiveTrackerStatus }
   | { readonly kind: "Occluded" | "Disconnected" | "Busy" | "Error" };
 
+export type TrackerWarmupState =
+  | { readonly kind: "Unknown" }
+  | { readonly kind: "StartupHold"; readonly remainingSecs: number }
+  | { readonly kind: "ColdStart" }
+  | { readonly kind: "WarmingUp"; readonly elapsedMins: number }
+  | { readonly kind: "Stable" };
+
 export interface TrackerSummary {
   readonly key: TrackerKey;
   readonly rowRevision: Revision;
@@ -118,6 +125,7 @@ export interface TrackerSummary {
   readonly totalPacketsReceived?: number | null;
   readonly totalPacketsLost?: number | null;
   readonly stayAlignedLocked?: boolean;
+  readonly warmupState?: TrackerWarmupState;
 }
 
 export interface DongleSummary {

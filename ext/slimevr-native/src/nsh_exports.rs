@@ -38,7 +38,7 @@ use slimevr_solver::{
 use slimevr_state::{
     ChecklistStep, ConfigStore, DongleConfig, DongleSummary, OfficialConfigKind,
     OfficialImportSummary, PersistentSnapshot, ResetFeedbackEvent, ResetFeedbackKind, RoutingCell,
-    TrackerConfig, TrackerSummary, UiSettingValue,
+    TrackerConfig, TrackerSummary, TrackerWarmupState, UiSettingValue,
 };
 
 use crate::engine_bridge::{EngineBridge, OverviewDelta, OverviewRate, SubscriptionToken};
@@ -555,6 +555,30 @@ impl From<TrackerStatus> for WireStatus {
 }
 
 #[derive(Serialize)]
+#[serde(tag = "kind", rename_all_fields = "camelCase")]
+enum WireWarmupState {
+    Unknown,
+    StartupHold { remaining_secs: u8 },
+    ColdStart,
+    WarmingUp { elapsed_mins: u16 },
+    Stable,
+}
+
+impl From<TrackerWarmupState> for WireWarmupState {
+    fn from(state: TrackerWarmupState) -> Self {
+        match state {
+            TrackerWarmupState::Unknown => Self::Unknown,
+            TrackerWarmupState::StartupHold { remaining_secs } => {
+                Self::StartupHold { remaining_secs }
+            }
+            TrackerWarmupState::ColdStart => Self::ColdStart,
+            TrackerWarmupState::WarmingUp { elapsed_mins } => Self::WarmingUp { elapsed_mins },
+            TrackerWarmupState::Stable => Self::Stable,
+        }
+    }
+}
+
+#[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct WireTrackerSummary<'a> {
     key: WireTrackerKey,
@@ -583,6 +607,7 @@ struct WireTrackerSummary<'a> {
     total_packets_lost: Option<u32>,
     stay_aligned_yaw_deg: Option<f32>,
     stay_aligned_locked: bool,
+    warmup_state: WireWarmupState,
 }
 
 impl<'a> From<&'a TrackerSummary> for WireTrackerSummary<'a> {
@@ -614,6 +639,7 @@ impl<'a> From<&'a TrackerSummary> for WireTrackerSummary<'a> {
             total_packets_lost: row.total_packets_lost,
             stay_aligned_yaw_deg: row.stay_aligned_yaw_deg,
             stay_aligned_locked: row.stay_aligned_locked,
+            warmup_state: row.warmup_state.into(),
         }
     }
 }
@@ -4712,6 +4738,7 @@ mod tests {
             total_packets_lost: Some(4),
             stay_aligned_yaw_deg: Some(6.25),
             stay_aligned_locked: true,
+            warmup_state: slimevr_state::TrackerWarmupState::Unknown,
         };
         let dongles = [DongleSummary {
             id: DongleId("rx-1".into()),
@@ -4771,6 +4798,7 @@ mod tests {
                     "packetLossPct": 0.125, "packetsReceived": 60, "packetsLost": 1,
                     "totalPacketsReceived": 600, "totalPacketsLost": 4,
                     "stayAlignedLocked": true,
+                    "warmupState": { "kind": "Unknown" },
                 }],
                 "removedTrackers": [{ "slot": 8, "generation": 2 }],
                 "dongles": [{ "id": "rx-1", "connected": true, "pairedCount": 4 }],

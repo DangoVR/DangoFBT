@@ -7,6 +7,7 @@ import {
   type TrackerChecklistWarning,
   type TrackerKeyId,
   type TrackerSummary,
+  type TrackerWarmupState,
   type Translate,
 } from "../../store";
 import {
@@ -149,6 +150,52 @@ export function formatStayAlignedDegrees(yawDeg: number, locale = "en"): string 
   return compactSymbol ? `${normalized.toFixed(1)}°` : `${normalized.toFixed(1)} deg`;
 }
 
+export interface WarmupBadgeInfo {
+  readonly dot: string;
+  readonly tone: "primary" | "destructive" | "warning" | "success";
+  readonly short: string;
+  readonly detail: string;
+}
+
+export function warmupBadgeInfo(
+  state: TrackerWarmupState | undefined,
+  t: Translate,
+): WarmupBadgeInfo | null {
+  if (!state) return null;
+  switch (state.kind) {
+    case "Unknown":
+      return null;
+    case "StartupHold":
+      return {
+        dot: "bg-primary",
+        tone: "primary",
+        short: t("tracker-warmup-startup_hold-short", { secs: state.remainingSecs }),
+        detail: t("tracker-warmup-startup_hold-detail", { secs: state.remainingSecs }),
+      };
+    case "ColdStart":
+      return {
+        dot: "bg-destructive",
+        tone: "destructive",
+        short: t("tracker-warmup-cold_start-short"),
+        detail: t("tracker-warmup-cold_start-detail"),
+      };
+    case "WarmingUp":
+      return {
+        dot: "bg-warning",
+        tone: "warning",
+        short: t("tracker-warmup-warming_up-short", { mins: state.elapsedMins }),
+        detail: t("tracker-warmup-warming_up-detail", { mins: state.elapsedMins }),
+      };
+    case "Stable":
+      return {
+        dot: "bg-success",
+        tone: "success",
+        short: t("tracker-warmup-stable-short"),
+        detail: t("tracker-warmup-stable-detail"),
+      };
+  }
+}
+
 /** The shared name and live connection state rendered by both tracker layouts. */
 export function TrackerIdentityCell(props: {
   tracker: TrackerSummary;
@@ -212,6 +259,7 @@ export function TrackerCard(props: TrackerCardProps) {
   const details = computed(() => props.trackerDetails?.(props.trackerKey));
   const warning = () => props.warning?.();
   const glow = computed(() => trackerGlowStyle(props.velocity?.() ?? 0));
+  const warmup = computed(() => warmupBadgeInfo(tracker()?.warmupState, props.store.t));
 
   return (
     <If when={tracker()}>
@@ -224,14 +272,18 @@ export function TrackerCard(props: TrackerCardProps) {
             warning() ? "border-warning/80" : "border-transparent"
           }`}
           style={glow()}
-          tooltip={warning() ? <Tooltip label={props.store.t(warning()!.labelKey)} /> : undefined}
+          tooltip={warning()
+            ? <Tooltip label={props.store.t(warning()!.labelKey)} />
+            : warmup()
+              ? <Tooltip label={warmup()!.detail} />
+              : undefined}
           onPress={() => props.router.navigate(trackerRoute(row().key))}
         >
           <View class="flex-row items-center gap-2">
             <TrackerIdentityCell tracker={row()} details={details()} warning={warning()} t={props.store.t} />
             <Icon name="chevron-right" tone="muted-foreground" />
           </View>
-          <If when={row().batteryPct != null || row().batteryVolts != null || row().rssiDbm != null || row().pingMs != null || row().stayAlignedYawDeg != null || row().stayAlignedLocked}>
+          <If when={row().batteryPct != null || row().batteryVolts != null || row().rssiDbm != null || row().pingMs != null || row().stayAlignedYawDeg != null || row().stayAlignedLocked || warmup() !== null}>
             <View class="flex-row flex-wrap items-center gap-x-3 gap-y-1">
               <If when={row().batteryPct != null || row().batteryVolts != null}>
                 <View class="flex-row items-center gap-1">
@@ -272,6 +324,16 @@ export function TrackerCard(props: TrackerCardProps) {
                     {formatStayAlignedDegrees(row().stayAlignedYawDeg ?? 0, props.store.locale())}
                   </Text>
                 </View>
+              </If>
+              <If when={warmup()}>
+                {(info) => (
+                  <View testID={`tracker-card-warmup-${props.trackerKey}`} class="flex-row items-center gap-1">
+                    <View class={`size-1.5 shrink-0 rounded-full ${info().dot}`} />
+                    <Text style={{ numberOfLines: 1 }} class="text-(length:--type-xs) text-muted-foreground">
+                      {info().short}
+                    </Text>
+                  </View>
+                )}
               </If>
             </View>
           </If>
