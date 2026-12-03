@@ -24,10 +24,12 @@ use crate::{
 
 const ALIGN_LAG: Duration = Duration::from_millis(60);
 const RECORD_INTERVAL: Duration = Duration::from_millis(20);
-const MAX_BRACKET_SPAN: Duration = Duration::from_millis(80);
+const MAX_BRACKET_SPAN: Duration = Duration::from_millis(120);
+const MAX_STATIONARY_HOLD: Duration = Duration::from_millis(1500);
+const STATIONARY_MAX_ANGLE_DEG: f32 = 2.0;
 const HISTORY_PRUNE_AGE: Duration = Duration::from_millis(320);
 const MAX_HISTORY_SAMPLES: usize = 200;
-const FRESH_SOURCE_WINDOW: Duration = Duration::from_millis(250);
+const FRESH_SOURCE_WINDOW: Duration = Duration::from_millis(2000);
 const IDLE_READINESS_POLL_INTERVAL: Duration = Duration::from_millis(250);
 const RECORDING_STATUS_THROTTLE: Duration = Duration::from_millis(200);
 const START_NEUTRAL_SECS: u64 = 2;
@@ -142,6 +144,52 @@ impl<T: Copy> TimedHistory<T> {
         let elapsed = target.0.checked_since(t0.0)?;
         let alpha = (elapsed.as_secs_f32() / span.as_secs_f32()).clamp(0.0, 1.0);
         Some((v0, v1, alpha))
+    }
+}
+
+impl TimedHistory<Rotation<BoneSpace, WorldSpace>> {
+    fn sample_body_rotation(
+        &self,
+        target: PoseTime,
+        allow_stationary_hold: bool,
+    ) -> Option<Rotation<BoneSpace, WorldSpace>> {
+        let len = self.samples.len();
+        if len == 0 || target < self.samples[0].0 {
+            return None;
+        }
+        let (last_t, last_v) = self.samples[len - 1];
+        if target > last_t {
+            if allow_stationary_hold
+                && target
+                    .0
+                    .checked_since(last_t.0)
+                    .is_some_and(|age| age <= MAX_STATIONARY_HOLD)
+            {
+                return Some(last_v);
+            }
+            return None;
+        }
+        let upper = self.samples.partition_point(|(t, _)| *t < target);
+        if upper < len && self.samples[upper].0 == target {
+            return Some(self.samples[upper].1);
+        }
+        if upper == 0 || upper >= len {
+            return None;
+        }
+        let (t0, v0) = self.samples[upper - 1];
+        let (t1, v1) = self.samples[upper];
+        let span = t1.0.checked_since(t0.0)?;
+        if span.is_zero() {
+            return Some(v1);
+        }
+        let stationary_bracket = span <= MAX_STATIONARY_HOLD
+            && v0.angle_between(v1).to_degrees() <= STATIONARY_MAX_ANGLE_DEG;
+        if span > MAX_BRACKET_SPAN && !stationary_bracket {
+            return None;
+        }
+        let elapsed = target.0.checked_since(t0.0)?;
+        let alpha = (elapsed.as_secs_f32() / span.as_secs_f32()).clamp(0.0, 1.0);
+        Some(v0.slerp(v1, alpha))
     }
 }
 
@@ -278,7 +326,10 @@ impl World {
 
     pub(crate) fn autobone_readiness(&self, at: MonoTime) -> AutoBoneReadiness {
         let is_fresh = |cap_at: Option<slimevr_domain::CaptureTime>| -> bool {
-            cap_at.is_some_and(|t| at.checked_since(t.0) <= Some(FRESH_SOURCE_WINDOW))
+            cap_at.is_some_and(|t| {
+                at.checked_since(t.0)
+                    .is_none_or(|age| age <= FRESH_SOURCE_WINDOW)
+            })
         };
 
         let head_row = self
@@ -641,6 +692,22 @@ impl World {
             rec.head_pos_history.push(pose_time, raw_pos, prune_before);
         }
         if let Some((pose_time, rot)) = calibrated_rotation {
+            if let Some((prev_t, prev_rot)) = rec.rot_history[ab_idx].samples.back().copied()
+                && pose_time
+                    .0
+                    .checked_since(prev_t.0)
+                    .is_some_and(|span| span > MAX_BRACKET_SPAN)
+                && rot.angle_between(prev_rot).to_degrees() > STATIONARY_MAX_ANGLE_DEG
+            {
+                let before = rec.frames.len();
+                rec.frames
+                    .retain(|frame| frame.pose_time <= prev_t || frame.pose_time >= pose_time);
+                let purged = before.saturating_sub(rec.frames.len()) as u32;
+                if purged > 0 {
+                    rec.dropped_unsynced_slots = rec.dropped_unsynced_slots.saturating_add(purged);
+                    rec.refresh_snapshot(at);
+                }
+            }
             rec.rot_history[ab_idx].push(pose_time, rot, prune_before);
         }
         if let Some((pose_time, accel_sq)) = raw_accel_sq {
@@ -784,9 +851,21 @@ impl World {
         let mut raw_rots: [Option<Rotation<BoneSpace, WorldSpace>>; 13] = [None; 13];
         let mut fresh_mask: u16 = 0;
         for (ab_idx, hist) in rec.rot_history.iter().enumerate() {
-            if let Some((r0, r1, alpha)) = hist.bracket(t_align) {
-                raw_rots[ab_idx] = Some(r0.slerp(r1, alpha));
-                fresh_mask |= 1 << ab_idx;
+            if ab_idx == IDX_HEAD {
+                if let Some((r0, r1, alpha)) = hist.bracket(t_align) {
+                    raw_rots[ab_idx] = Some(r0.slerp(r1, alpha));
+                    fresh_mask |= 1 << ab_idx;
+                }
+            } else {
+                let allow_hold = rec.bone_locks[ab_idx].is_some_and(|(key, _)| {
+                    self.trackers
+                        .get(key)
+                        .is_some_and(|row| row.status == TrackerStatus::Active(ActiveStatus::Ok))
+                });
+                if let Some(rot) = hist.sample_body_rotation(t_align, allow_hold) {
+                    raw_rots[ab_idx] = Some(rot);
+                    fresh_mask |= 1 << ab_idx;
+                }
             }
         }
 

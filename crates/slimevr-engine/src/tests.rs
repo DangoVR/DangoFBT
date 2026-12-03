@@ -4770,3 +4770,250 @@ fn autobone_invalidations_and_apply_preserve_non_autobone_proportions() {
         Some(slimevr_solver::AutoBoneFailure::InterruptedByPause)
     );
 }
+
+#[test]
+fn autobone_readiness_stays_stable_for_1hz_stationary_trackers() {
+    let (mut core, mut ring, mut out, channels) =
+        setup_autobone_rig(TransportOrigin::Driver, TransportOrigin::HidV3);
+    assert!(core.calibration_status().autobone.readiness.is_ready());
+
+    let rot = RawRotation::from_wire_xyzw([0.0, 0.0, 0.0, 1.0]);
+    for t in (270..=4_200).step_by(20) {
+        // HMD keeps streaming at 50 Hz; stationary body IMUs heartbeat once per second (1 Hz).
+        admit(
+            &mut ring,
+            t,
+            WorldInput::Ingress(IngressEvent::Sample {
+                channel: channels[0],
+                sample: RawSample {
+                    captured_at: CaptureTime(ms(t)),
+                    pose_time: PoseTime(ms(t)),
+                    rotation: Some(rot),
+                    position: Some(slimevr_domain::Point::new(0.0, 1.65, 0.0)),
+                    accel_mps2: None,
+                    mag_ut: None,
+                },
+            }),
+        );
+        if (t - 270).is_multiple_of(1_000) {
+            for &ch in &channels[1..] {
+                admit(
+                    &mut ring,
+                    t,
+                    WorldInput::Ingress(IngressEvent::Sample {
+                        channel: ch,
+                        sample: RawSample {
+                            captured_at: CaptureTime(ms(t)),
+                            pose_time: PoseTime(ms(t)),
+                            rotation: Some(rot),
+                            position: None,
+                            accel_mps2: Some(Vector::new(0.0, 9.81, 0.0)),
+                            mag_ut: None,
+                        },
+                    }),
+                );
+            }
+        }
+        core.advance(ring.seal(ms(t)), &mut out);
+        if t.is_multiple_of(250) {
+            let r = core.calibration_status().autobone.readiness;
+            assert!(r.has_torso, "torso flickered false at t={t}");
+            assert!(r.has_legs, "legs flickered false at t={t}");
+            assert!(r.is_ready(), "readiness flickered false at t={t}");
+        }
+    }
+
+    // Once body packets stop for > 2000 ms (and tracker leaves fresh window), readiness clears.
+    for t in (4_220..=6_300).step_by(20) {
+        admit(
+            &mut ring,
+            t,
+            WorldInput::Ingress(IngressEvent::Sample {
+                channel: channels[0],
+                sample: RawSample {
+                    captured_at: CaptureTime(ms(t)),
+                    pose_time: PoseTime(ms(t)),
+                    rotation: Some(rot),
+                    position: Some(slimevr_domain::Point::new(0.0, 1.65, 0.0)),
+                    accel_mps2: None,
+                    mag_ut: None,
+                },
+            }),
+        );
+        core.advance(ring.seal(ms(t)), &mut out);
+    }
+    let after = core.calibration_status().autobone.readiness;
+    assert!(!after.has_torso);
+    assert!(!after.has_legs);
+    assert!(!after.is_ready());
+}
+
+#[test]
+fn autobone_recording_handles_1hz_stationary_neutral_and_rejects_moving_drop() {
+    let (mut core, mut ring, mut out, channels) =
+        setup_autobone_rig(TransportOrigin::Driver, TransportOrigin::HidV3);
+    let epoch = core.project_overview().profile_epoch;
+
+    admit(
+        &mut ring,
+        300,
+        command(
+            1,
+            Command::AutoBone(AutoBoneCommand::StartRecording {
+                preserve_user_height: true,
+                epoch,
+            }),
+        ),
+    );
+    core.advance(ring.seal(ms(300)), &mut out);
+    assert_eq!(
+        core.calibration_status().autobone.phase,
+        crate::AutoBonePhase::Recording
+    );
+
+    let neutral_rot = RawRotation::from_wire_xyzw([0.0, 0.0, 0.0, 1.0]);
+    let mut started_rec = None;
+    for t in (302..=21_000).step_by(2) {
+        let elapsed_ms = t - 300;
+        let is_moving = (2_000..=18_500).contains(&elapsed_ms);
+        if is_moving {
+            // Keep clean 50 Hz IMU cadence when moving, with a single 500 ms drop on channel 2 at 5000..5500
+            // Wait: test StartNeutral + Moving + EndNeutral completion cleanly here, and test moving drop below.
+            feed_autobone_motion_step(&mut ring, t, &channels, t % 20 == 0);
+        } else {
+            // 500 Hz HMD + 1 Hz stationary body IMUs during StartNeutral and EndNeutral.
+            admit(
+                &mut ring,
+                t,
+                WorldInput::Ingress(IngressEvent::Sample {
+                    channel: channels[0],
+                    sample: RawSample {
+                        captured_at: CaptureTime(ms(t)),
+                        pose_time: PoseTime(ms(t)),
+                        rotation: Some(neutral_rot),
+                        position: Some(slimevr_domain::Point::new(0.0, 1.65, 0.0)),
+                        accel_mps2: None,
+                        mag_ut: None,
+                    },
+                }),
+            );
+            if elapsed_ms.is_multiple_of(1_000) {
+                for &ch in &channels[1..] {
+                    admit(
+                        &mut ring,
+                        t,
+                        WorldInput::Ingress(IngressEvent::Sample {
+                            channel: ch,
+                            sample: RawSample {
+                                captured_at: CaptureTime(ms(t)),
+                                pose_time: PoseTime(ms(t)),
+                                rotation: Some(neutral_rot),
+                                position: None,
+                                accel_mps2: Some(Vector::new(0.0, 9.81, 0.0)),
+                                mag_ut: None,
+                            },
+                        }),
+                    );
+                }
+            }
+        }
+        if t % 20 == 0 {
+            out.effects.clear();
+            core.advance(ring.seal(ms(t)), &mut out);
+            for eff in out.effects.drain(..) {
+                if let EngineEffect::StartAutoBoneJob { recording, .. } = eff {
+                    started_rec = Some(recording);
+                }
+            }
+            if started_rec.is_some() {
+                break;
+            }
+        }
+    }
+    let rec = started_rec.expect("1 Hz stationary StartNeutral/EndNeutral should complete cleanly");
+    assert_ne!(
+        core.calibration_status().autobone.failure,
+        Some(slimevr_solver::AutoBoneFailure::MissingTrackers)
+    );
+    let has_start_neutral = rec
+        .frames
+        .iter()
+        .any(|f| f.sub_phase == slimevr_solver::AutoBoneRecordingSubPhase::StartNeutral);
+    let has_end_neutral = rec
+        .frames
+        .iter()
+        .any(|f| f.sub_phase == slimevr_solver::AutoBoneRecordingSubPhase::EndNeutral);
+    assert!(has_start_neutral);
+    assert!(has_end_neutral);
+
+    // Separate check: a 500 ms gap across a large (25 deg) rotation jump drops slots instead of smearing.
+    let (mut core2, mut ring2, mut out2, ch2) =
+        setup_autobone_rig(TransportOrigin::Driver, TransportOrigin::HidV3);
+    let ep2 = core2.project_overview().profile_epoch;
+    admit(
+        &mut ring2,
+        300,
+        command(
+            2,
+            Command::AutoBone(AutoBoneCommand::StartRecording {
+                preserve_user_height: true,
+                epoch: ep2,
+            }),
+        ),
+    );
+    core2.advance(ring2.seal(ms(300)), &mut out2);
+    let r0 = RawRotation::from_wire_xyzw([0.0, 0.0, 0.0, 1.0]);
+    let r25 = RawRotation::from_wire_xyzw(
+        Rotation::<WorldSpace, WorldSpace>::from_euler_yxz(25_f32.to_radians(), 0.0, 0.0).xyzw(),
+    );
+    for t in (302..=900).step_by(2) {
+        admit(
+            &mut ring2,
+            t,
+            WorldInput::Ingress(IngressEvent::Sample {
+                channel: ch2[0],
+                sample: RawSample {
+                    captured_at: CaptureTime(ms(t)),
+                    pose_time: PoseTime(ms(t)),
+                    rotation: Some(r0),
+                    position: Some(slimevr_domain::Point::new(0.0, 1.65, 0.0)),
+                    accel_mps2: None,
+                    mag_ut: None,
+                },
+            }),
+        );
+        if t == 320 || t == 820 {
+            for (idx, &ch) in ch2.iter().enumerate().skip(1) {
+                let r = if idx == 2 && t == 820 { r25 } else { r0 };
+                admit(
+                    &mut ring2,
+                    t,
+                    WorldInput::Ingress(IngressEvent::Sample {
+                        channel: ch,
+                        sample: RawSample {
+                            captured_at: CaptureTime(ms(t)),
+                            pose_time: PoseTime(ms(t)),
+                            rotation: Some(r),
+                            position: None,
+                            accel_mps2: Some(Vector::new(0.0, 9.81, 0.0)),
+                            mag_ut: None,
+                        },
+                    }),
+                );
+            }
+        }
+        if t % 20 == 0 {
+            core2.advance(ring2.seal(ms(t)), &mut out2);
+        }
+    }
+    let rec2 = core2
+        .calibration_status()
+        .autobone
+        .recording
+        .expect("recording active");
+    assert!(
+        rec2.usable_frames <= 4,
+        "500 ms + 25 deg gap must NOT be interpolated into moving frames, got {} usable",
+        rec2.usable_frames
+    );
+}
