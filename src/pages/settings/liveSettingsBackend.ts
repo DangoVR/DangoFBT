@@ -15,6 +15,7 @@ import {
   type SettingValues,
   type SettingsBackend,
   type Shortcut,
+  type VmcAvatarOption,
   type VmcStatus,
   type VrcOscStatus,
   type VrcWarning,
@@ -66,6 +67,9 @@ export interface NativeSettingsAdapter {
   onShortcutRecordingChange?(recording: boolean): void;
   setBoneRouting?(bones: readonly Bone[], output: RoutingOutput, enabled: boolean, epoch: number): unknown;
   setVmcAvatarGlb?(name: string, bytes: Uint8Array, epoch: number): unknown;
+  addVmcAvatarGlb?(name: string, bytes: Uint8Array, epoch: number): unknown;
+  selectVmcAvatar?(id: string, epoch: number): unknown;
+  removeVmcAvatar?(id: string, epoch: number): unknown;
   clearVmcAvatar?(epoch: number): unknown;
   pickVmcAvatarFile?(extensions: readonly [".vrm", ".glb"]): Promise<{ name: string; bytes: Uint8Array } | null>;
   pickDirectory?(title: string): Promise<string | null>;
@@ -147,6 +151,7 @@ interface EngineSettingsSnapshot {
   vrcOscStatus?: VrcOscStatus | null;
   vmcStatus?: VmcStatus | null;
   vmcAvatar?: string | null;
+  vmcAvatars?: readonly VmcAvatarOption[];
   errorReportingConfigured?: boolean;
 }
 
@@ -531,6 +536,7 @@ export function createNativeSettingsBackend(adapter: NativeSettingsAdapter): Set
     }),
     vmcStatus: () => engine().vmcStatus ?? null,
     vmcAvatar: () => engine().vmcAvatar ?? null,
+    vmcAvatars: () => engine().vmcAvatars ?? [],
     errorReportingConfigured: () => engine().errorReportingConfigured === true,
     pickBvhDirectory: adapter.pickDirectory && (() =>
       adapter.pickDirectory!(adapter.store.t("settings-interface-behavior-bvh_directory-label"))),
@@ -559,6 +565,28 @@ export function createNativeSettingsBackend(adapter: NativeSettingsAdapter): Set
         throw new Error("No VRM/GLB file selected.");
       }
       applySnapshot(await adapter.setVmcAvatarGlb(picked.name, picked.bytes, epoch), epoch);
+    }),
+    addVmcAvatar: (adapter.addVmcAvatarGlb || adapter.setVmcAvatarGlb) && (async (extensions, epoch) => {
+      if (epoch === null || epoch !== adapter.store.profileEpoch()) {
+        throw new Error("The active profile changed.");
+      }
+      const picked = await (adapter.pickVmcAvatarFile ?? defaultPickVmcFile)(extensions);
+      if (!picked) return false;
+      const fn = adapter.addVmcAvatarGlb ?? adapter.setVmcAvatarGlb!;
+      applySnapshot(await fn(picked.name, picked.bytes, epoch), epoch);
+      return true;
+    }),
+    selectVmcAvatar: adapter.selectVmcAvatar && (async (id, epoch) => {
+      if (epoch === null || epoch !== adapter.store.profileEpoch()) {
+        throw new Error("The active profile changed.");
+      }
+      applySnapshot(await adapter.selectVmcAvatar!(id, epoch), epoch);
+    }),
+    removeVmcAvatar: adapter.removeVmcAvatar && (async (id, epoch) => {
+      if (epoch === null || epoch !== adapter.store.profileEpoch()) {
+        throw new Error("The active profile changed.");
+      }
+      applySnapshot(await adapter.removeVmcAvatar!(id, epoch), epoch);
     }),
     vrcWarnings: adapter.getVrcWarnings ? vrcWarnings : undefined,
     setVrcWarningMuted: adapter.setVrcWarningMuted && (async (id, muted) => {

@@ -1859,6 +1859,53 @@ fn stay_aligned_preset_wire(pose: StayAlignedPreset) -> &'static str {
     }
 }
 
+const MAX_VRM_LIBRARY_ENTRIES: usize = 32;
+static VRM_LIBRARY_LOCK: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+struct VrmLibraryEntry {
+    id: String,
+    name: String,
+    added_unix_secs: u64,
+}
+
+fn is_safe_storage_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 64
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+}
+
+fn vrm_library_dir(config: &ConfigStore) -> PathBuf {
+    config.directory().join("vrm_models")
+}
+
+fn load_vrm_library(config: &ConfigStore) -> Vec<VrmLibraryEntry> {
+    let path = vrm_library_dir(config).join("index.json");
+    let Ok(raw) = fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    let Ok(entries) = serde_json::from_str::<Vec<VrmLibraryEntry>>(&raw) else {
+        return Vec::new();
+    };
+    entries
+        .into_iter()
+        .filter(|entry| is_safe_storage_id(&entry.id) && !entry.name.trim().is_empty())
+        .take(MAX_VRM_LIBRARY_ENTRIES)
+        .collect()
+}
+
+fn save_vrm_library(config: &ConfigStore, entries: &[VrmLibraryEntry]) -> Result<(), String> {
+    let dir = vrm_library_dir(config);
+    fs::create_dir_all(&dir).map_err(|err| err.to_string())?;
+    let json = serde_json::to_vec_pretty(entries).map_err(|err| err.to_string())?;
+    let path = dir.join("index.json");
+    let tmp = dir.join("index.json.tmp");
+    fs::write(&tmp, &json).map_err(|err| err.to_string())?;
+    fs::rename(&tmp, &path).map_err(|err| err.to_string())
+}
+
 fn vrm_display_name(vrm_json: &str, saved_name: Option<&str>) -> String {
     if let Some(name) = saved_name.map(str::trim).filter(|s| !s.is_empty()) {
         return name.to_owned();
@@ -2402,6 +2449,7 @@ pub struct SlimeEngineSession {
     gamepad: Mutex<GamepadPoller>,
     cleared_external_logs: RefCell<BTreeMap<PathBuf, u64>>,
     preferences: Map<String, JsonValue>,
+    vrm_library: Vec<VrmLibraryEntry>,
     ui_listeners: Rc<RefCell<BTreeMap<u64, Callback<JsonValue>>>>,
     next_listener: u64,
     bvh_revision: Option<Revision>,
@@ -2728,7 +2776,7 @@ impl SlimeEngineSession {
                 return json!({
                     "values": {}, "profiles": { "settings": settings, "user": user },
                     "mutedChecklist": [], "shortcuts": [], "routing": null,
-                    "driverBindings": "unavailable", "vmcAvatar": null,
+                    "driverBindings": "unavailable", "vmcAvatar": null, "vmcAvatars": [],
                     "vrcOscStatus": null, "vmcStatus": null,
                     "errorReportingConfigured": sentry_configured, "error": error,
                 });
@@ -2827,9 +2875,30 @@ impl SlimeEngineSession {
             .and_then(JsonValue::as_object)
             .and_then(|map| map.get(active_settings))
             .and_then(JsonValue::as_str);
+        let active_vmc_id = profile.vmc_vrm_json().and_then(|_| {
+            self.preferences
+                .get("vmcAvatarIds")
+                .and_then(JsonValue::as_object)
+                .and_then(|map| map.get(active_settings))
+                .and_then(JsonValue::as_str)
+        });
+        let vrm_entries = {
+            let _guard = VRM_LIBRARY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+            load_vrm_library(&self.config)
+        };
         let vmc_avatar = profile
             .vmc_vrm_json()
             .map(|raw| vrm_display_name(raw, saved_vmc_name));
+        let vmc_avatars: Vec<JsonValue> = vrm_entries
+            .iter()
+            .map(|entry| {
+                json!({
+                    "id": entry.id,
+                    "name": entry.name,
+                    "active": active_vmc_id == Some(entry.id.as_str()),
+                })
+            })
+            .collect();
         let (vrc_osc_status, vmc_status) = self
             .overview
             .borrow()
@@ -2896,6 +2965,7 @@ impl SlimeEngineSession {
             ("routing", JsonValue::Object(routing)),
             ("driverBindings", driver_bindings.into()),
             ("vmcAvatar", vmc_avatar.into()),
+            ("vmcAvatars", JsonValue::Array(vmc_avatars)),
             ("vrcOscStatus", vrc_osc_status),
             ("vmcStatus", vmc_status),
             (
@@ -2950,8 +3020,20 @@ impl SlimeEngineSession {
         Ok(self.get_engine_settings())
     }
 
-    /// Validates a `.vrm`/`.glb` (or JSON) avatar file and stores its glTF JSON in the active settings profile.
+    /// Validates a `.vrm`/`.glb` (or JSON) avatar file, saves it to the model library,
+    /// and selects it in the active settings profile.
     pub fn set_vmc_avatar_glb(
+        &mut self,
+        name: String,
+        bytes: Vec<u8>,
+        epoch: u64,
+    ) -> Result<JsonValue, String> {
+        self.add_vmc_avatar_glb(name, bytes, epoch)
+    }
+
+    /// Validates a `.vrm`/`.glb` (or JSON) avatar file, saves it to the model library,
+    /// and selects it in the active settings profile.
+    pub fn add_vmc_avatar_glb(
         &mut self,
         name: String,
         bytes: Vec<u8>,
@@ -2969,45 +3051,184 @@ impl SlimeEngineSession {
         };
         VrmOffsets::from_json(json_str)
             .map_err(|err| format!("invalid VRM humanoid data: {err}"))?;
-        self.run_command(Command::SetVmcVrmJson {
+        self.check_current_epoch(epoch)?;
+        let display_name = vrm_display_name(json_str, (!name.trim().is_empty()).then_some(&name));
+
+        let (entry_id, created_new) = {
+            let _guard = VRM_LIBRARY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+            let mut library = load_vrm_library(&self.config);
+            let existing_id = library.iter().find_map(|entry| {
+                if entry.name != display_name {
+                    return None;
+                }
+                let path = vrm_library_dir(&self.config).join(format!("{}.json", entry.id));
+                fs::read_to_string(path)
+                    .ok()
+                    .filter(|stored| stored == json_str)
+                    .map(|_| entry.id.clone())
+            });
+            if let Some(id) = existing_id {
+                self.vrm_library = library;
+                (id, false)
+            } else {
+                if library.len() >= MAX_VRM_LIBRARY_ENTRIES {
+                    return Err(format!(
+                        "saved VRM library limit ({MAX_VRM_LIBRARY_ENTRIES}) reached; remove an unused model first"
+                    ));
+                }
+                let now_secs = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_secs();
+                let mut suffix = 0_u32;
+                let id = loop {
+                    let candidate = format!("vrm_{now_secs}_{suffix}");
+                    if !library.iter().any(|e| e.id == candidate) {
+                        break candidate;
+                    }
+                    suffix += 1;
+                };
+                let dir = vrm_library_dir(&self.config);
+                fs::create_dir_all(&dir).map_err(|err| err.to_string())?;
+                let model_tmp = dir.join(format!("{id}.json.tmp"));
+                let model_path = dir.join(format!("{id}.json"));
+                fs::write(&model_tmp, json_str.as_bytes()).map_err(|err| err.to_string())?;
+                if let Err(err) = fs::rename(&model_tmp, &model_path) {
+                    let _ = fs::remove_file(&model_tmp);
+                    return Err(err.to_string());
+                }
+                library.push(VrmLibraryEntry {
+                    id: id.clone(),
+                    name: display_name.clone(),
+                    added_unix_secs: now_secs,
+                });
+                if let Err(err) = save_vrm_library(&self.config, &library) {
+                    let _ = fs::remove_file(&model_path);
+                    return Err(err);
+                }
+                self.vrm_library = library;
+                (id, true)
+            }
+        };
+
+        let prev_vrm_json = self
+            .config_snapshot()
+            .ok()
+            .and_then(|snap| snap.settings().vmc_vrm_json().map(str::to_owned));
+        if let Err(err) = self.run_command_checked(Command::SetVmcVrmJson {
+            vrm_json: Some(json_str.into()),
+            epoch: ProfileEpoch(epoch),
+        }) {
+            if created_new {
+                self.rollback_new_vrm_entry(&entry_id);
+            }
+            return Err(err);
+        }
+
+        if let Err(err) = self.set_active_vmc_avatar_prefs(Some((&entry_id, &display_name))) {
+            let _ = self.run_command_checked(Command::SetVmcVrmJson {
+                vrm_json: prev_vrm_json.map(Into::into),
+                epoch: ProfileEpoch(epoch),
+            });
+            if created_new {
+                self.rollback_new_vrm_entry(&entry_id);
+            }
+            return Err(err);
+        }
+        Ok(self.get_engine_settings())
+    }
+
+    /// Selects a previously saved VRM model from the global library for the active settings profile.
+    pub fn select_vmc_avatar(&mut self, id: String, epoch: u64) -> Result<JsonValue, String> {
+        if !is_safe_storage_id(&id) {
+            return Err("invalid VRM model ID".into());
+        }
+        let (entry, json_str) = {
+            let _guard = VRM_LIBRARY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+            let library = load_vrm_library(&self.config);
+            let Some(entry) = library.iter().find(|e| e.id == id).cloned() else {
+                return Err("saved VRM model not found".into());
+            };
+            self.vrm_library = library;
+            let path = vrm_library_dir(&self.config).join(format!("{id}.json"));
+            let json_str = fs::read_to_string(&path)
+                .map_err(|err| format!("failed to read saved VRM model: {err}"))?;
+            (entry, json_str)
+        };
+        VrmOffsets::from_json(&json_str)
+            .map_err(|err| format!("saved VRM model is invalid: {err}"))?;
+        let prev_vrm_json = self
+            .config_snapshot()
+            .ok()
+            .and_then(|snap| snap.settings().vmc_vrm_json().map(str::to_owned));
+        self.run_command_checked(Command::SetVmcVrmJson {
             vrm_json: Some(json_str.into()),
             epoch: ProfileEpoch(epoch),
         })?;
-        let display = name.trim();
-        if !display.is_empty()
-            && let Ok(snapshot) = self.config_snapshot()
+        if let Err(err) = self.set_active_vmc_avatar_prefs(Some((&entry.id, &entry.name))) {
+            let _ = self.run_command_checked(Command::SetVmcVrmJson {
+                vrm_json: prev_vrm_json.map(Into::into),
+                epoch: ProfileEpoch(epoch),
+            });
+            return Err(err);
+        }
+        Ok(self.get_engine_settings())
+    }
+
+    /// Removes a VRM model from the saved library. If active in the current profile, clears it there too.
+    pub fn remove_vmc_avatar(&mut self, id: String, epoch: u64) -> Result<JsonValue, String> {
+        if !is_safe_storage_id(&id) {
+            return Err("invalid VRM model ID".into());
+        }
+        self.check_current_epoch(epoch)?;
         {
-            let profile_name = snapshot.global().selected_settings_profile.clone();
-            let mut names = self
-                .preferences
-                .get("vmcAvatarNames")
-                .and_then(JsonValue::as_object)
-                .cloned()
-                .unwrap_or_default();
-            names.insert(profile_name, JsonValue::String(display.to_owned()));
-            let _ = self.set_preference("vmcAvatarNames".into(), JsonValue::Object(names));
+            let _guard = VRM_LIBRARY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+            let library = load_vrm_library(&self.config);
+            if !library.iter().any(|e| e.id == id) {
+                return Err("saved VRM model not found".into());
+            }
+            self.vrm_library = library;
+        }
+        let active_in_current = self
+            .config_snapshot()
+            .ok()
+            .and_then(|snap| {
+                let profile_name = snap.global().selected_settings_profile.as_str();
+                self.preferences
+                    .get("vmcAvatarIds")
+                    .and_then(JsonValue::as_object)
+                    .and_then(|map| map.get(profile_name))
+                    .and_then(JsonValue::as_str)
+                    .map(|active| active == id)
+            })
+            .unwrap_or(false);
+        if active_in_current {
+            self.run_command_checked(Command::SetVmcVrmJson {
+                vrm_json: None,
+                epoch: ProfileEpoch(epoch),
+            })?;
+            self.set_active_vmc_avatar_prefs(None)?;
+        }
+        {
+            let _guard = VRM_LIBRARY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+            let mut next_library = load_vrm_library(&self.config);
+            if let Some(pos) = next_library.iter().position(|e| e.id == id) {
+                next_library.remove(pos);
+                save_vrm_library(&self.config, &next_library)?;
+            }
+            self.vrm_library = next_library;
+            let _ = fs::remove_file(vrm_library_dir(&self.config).join(format!("{id}.json")));
         }
         Ok(self.get_engine_settings())
     }
 
     /// Clears the active settings profile's VMC avatar geometry.
     pub fn clear_vmc_avatar(&mut self, epoch: u64) -> Result<JsonValue, String> {
-        self.run_command(Command::SetVmcVrmJson {
+        self.run_command_checked(Command::SetVmcVrmJson {
             vrm_json: None,
             epoch: ProfileEpoch(epoch),
         })?;
-        if let Ok(snapshot) = self.config_snapshot() {
-            let profile_name = snapshot.global().selected_settings_profile.as_str();
-            if let Some(mut names) = self
-                .preferences
-                .get("vmcAvatarNames")
-                .and_then(JsonValue::as_object)
-                .cloned()
-                && names.remove(profile_name).is_some()
-            {
-                let _ = self.set_preference("vmcAvatarNames".into(), JsonValue::Object(names));
-            }
-        }
+        self.set_active_vmc_avatar_prefs(None)?;
         Ok(self.get_engine_settings())
     }
 
@@ -4000,11 +4221,15 @@ impl SlimeEngineSession {
         source: String,
         name: String,
     ) -> Result<JsonValue, String> {
+        let user = profile_is_user(&kind)?;
         self.run_command(Command::DuplicateProfile {
-            user: profile_is_user(&kind)?,
-            source: source.into_boxed_str(),
-            name: name.into_boxed_str(),
+            user,
+            source: source.clone().into_boxed_str(),
+            name: name.clone().into_boxed_str(),
         })?;
+        if !user {
+            self.copy_vmc_avatar_prefs(&source, &name, false)?;
+        }
         Ok(self.get_engine_settings())
     }
 
@@ -4015,20 +4240,28 @@ impl SlimeEngineSession {
         old_name: String,
         new_name: String,
     ) -> Result<JsonValue, String> {
+        let user = profile_is_user(&kind)?;
         self.run_command(Command::RenameProfile {
-            user: profile_is_user(&kind)?,
-            old_name: old_name.into_boxed_str(),
-            new_name: new_name.into_boxed_str(),
+            user,
+            old_name: old_name.clone().into_boxed_str(),
+            new_name: new_name.clone().into_boxed_str(),
         })?;
+        if !user {
+            self.copy_vmc_avatar_prefs(&old_name, &new_name, true)?;
+        }
         Ok(self.get_engine_settings())
     }
 
     /// Removes an inactive profile and its backup.
     pub fn delete_profile(&mut self, kind: String, name: String) -> Result<JsonValue, String> {
+        let user = profile_is_user(&kind)?;
         self.run_command(Command::DeleteProfile {
-            user: profile_is_user(&kind)?,
-            name: name.into_boxed_str(),
+            user,
+            name: name.clone().into_boxed_str(),
         })?;
+        if !user {
+            let _ = self.remove_vmc_avatar_prefs_for(&name);
+        }
         Ok(self.get_engine_settings())
     }
 
@@ -4544,6 +4777,7 @@ impl SlimeEngineSession {
         config: ConfigStore,
     ) -> Self {
         let preferences = load_preferences(&config);
+        let vrm_library = load_vrm_library(&config);
         let ui = Rc::new(RefCell::new(UiState::from_preferences(&preferences)));
         let ui_listeners = Rc::default();
         bridge.set_rate(overview_rate(ui.borrow().fast_mode, true, true));
@@ -4567,6 +4801,7 @@ impl SlimeEngineSession {
             gamepad: Mutex::new(GamepadPoller::new()),
             cleared_external_logs: RefCell::default(),
             preferences,
+            vrm_library,
             ui_listeners,
             next_listener: 0,
             bvh_revision: None,
@@ -4595,6 +4830,160 @@ impl SlimeEngineSession {
             .wait_blocking()
             .map(|_| ())
             .map_err(|err| err.to_string())
+    }
+
+    fn run_command_checked(&self, command: Command) -> Result<CommandReceipt, String> {
+        let ticket = self
+            .overview
+            .borrow()
+            .bridge
+            .dispatch_command(command)
+            .map_err(|err| err.to_string())?;
+        ticket.wait_blocking().map_err(|err| err.to_string())
+    }
+
+    fn check_current_epoch(&self, epoch: u64) -> Result<(), String> {
+        if let Some(engine) = self.overview.borrow().bridge.engine()
+            && engine.overview_snapshot().profile_epoch.0 != epoch
+        {
+            return Err("stale profile epoch".into());
+        }
+        Ok(())
+    }
+
+    fn rollback_new_vrm_entry(&mut self, id: &str) {
+        let _guard = VRM_LIBRARY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let mut library = load_vrm_library(&self.config);
+        if let Some(pos) = library.iter().position(|e| e.id == id) {
+            library.remove(pos);
+            let _ = save_vrm_library(&self.config, &library);
+        }
+        self.vrm_library = library;
+        let _ = fs::remove_file(vrm_library_dir(&self.config).join(format!("{id}.json")));
+    }
+
+    fn save_vmc_avatar_pref_maps(
+        &mut self,
+        names: Map<String, JsonValue>,
+        ids: Map<String, JsonValue>,
+    ) -> Result<(), String> {
+        let prev_names = self
+            .preferences
+            .insert("vmcAvatarNames".into(), JsonValue::Object(names));
+        let prev_ids = self
+            .preferences
+            .insert("vmcAvatarIds".into(), JsonValue::Object(ids));
+        let json = serde_json::to_vec_pretty(&self.preferences)
+            .expect("UI preferences contain only JSON values");
+        if let Err(error) = self.config.save_ui_preferences(&json) {
+            if let Some(prev) = prev_names {
+                self.preferences.insert("vmcAvatarNames".into(), prev);
+            } else {
+                self.preferences.remove("vmcAvatarNames");
+            }
+            if let Some(prev) = prev_ids {
+                self.preferences.insert("vmcAvatarIds".into(), prev);
+            } else {
+                self.preferences.remove("vmcAvatarIds");
+            }
+            return Err(error.to_string());
+        }
+        Ok(())
+    }
+
+    fn copy_vmc_avatar_prefs(
+        &mut self,
+        from_profile: &str,
+        to_profile: &str,
+        remove_source: bool,
+    ) -> Result<(), String> {
+        let mut names = self
+            .preferences
+            .get("vmcAvatarNames")
+            .and_then(JsonValue::as_object)
+            .cloned()
+            .unwrap_or_default();
+        let mut ids = self
+            .preferences
+            .get("vmcAvatarIds")
+            .and_then(JsonValue::as_object)
+            .cloned()
+            .unwrap_or_default();
+        let copied_name = if remove_source {
+            names.remove(from_profile)
+        } else {
+            names.get(from_profile).cloned()
+        };
+        let copied_id = if remove_source {
+            ids.remove(from_profile)
+        } else {
+            ids.get(from_profile).cloned()
+        };
+        match copied_name {
+            Some(v) => {
+                names.insert(to_profile.to_owned(), v);
+            }
+            None => {
+                names.remove(to_profile);
+            }
+        }
+        match copied_id {
+            Some(v) => {
+                ids.insert(to_profile.to_owned(), v);
+            }
+            None => {
+                ids.remove(to_profile);
+            }
+        }
+        self.save_vmc_avatar_pref_maps(names, ids)
+    }
+
+    fn remove_vmc_avatar_prefs_for(&mut self, profile: &str) -> Result<(), String> {
+        let mut names = self
+            .preferences
+            .get("vmcAvatarNames")
+            .and_then(JsonValue::as_object)
+            .cloned()
+            .unwrap_or_default();
+        let mut ids = self
+            .preferences
+            .get("vmcAvatarIds")
+            .and_then(JsonValue::as_object)
+            .cloned()
+            .unwrap_or_default();
+        let changed = names.remove(profile).is_some() | ids.remove(profile).is_some();
+        if changed {
+            self.save_vmc_avatar_pref_maps(names, ids)?;
+        }
+        Ok(())
+    }
+
+    fn set_active_vmc_avatar_prefs(&mut self, active: Option<(&str, &str)>) -> Result<(), String> {
+        let snapshot = self.config_snapshot()?;
+        let profile_name = snapshot.global().selected_settings_profile.clone();
+        let mut names = self
+            .preferences
+            .get("vmcAvatarNames")
+            .and_then(JsonValue::as_object)
+            .cloned()
+            .unwrap_or_default();
+        let mut ids = self
+            .preferences
+            .get("vmcAvatarIds")
+            .and_then(JsonValue::as_object)
+            .cloned()
+            .unwrap_or_default();
+        match active {
+            Some((id, name)) => {
+                names.insert(profile_name.clone(), JsonValue::String(name.to_owned()));
+                ids.insert(profile_name, JsonValue::String(id.to_owned()));
+            }
+            None => {
+                names.remove(&profile_name);
+                ids.remove(&profile_name);
+            }
+        }
+        self.save_vmc_avatar_pref_maps(names, ids)
     }
 
     fn apply_preferences(&mut self) {
@@ -5330,20 +5719,108 @@ mod tests {
             .unwrap();
         assert_eq!(routed["routing"]["Hip"]["vrchat"], json!("on"));
 
-        // VMC VRM JSON validation & clear
-        let vrm = br#"{"nodes":[{"translation":[0,0.9,0]}],"extensions":{"VRM":{"meta":{"title":"TestAvatar"},"humanoid":{"humanBones":[{"bone":"hips","node":0}]}}}}"#;
+        // VMC VRM multi-model library: add, select, stale-epoch rejection, remove
+        let vrm1 = br#"{"nodes":[{"translation":[0,0.9,0]}],"extensions":{"VRM":{"meta":{"title":"TestAvatar"},"humanoid":{"humanBones":[{"bone":"hips","node":0}]}}}}"#;
+        let vrm2 = br#"{"nodes":[{"translation":[0,1.0,0]}],"extensions":{"VRM":{"meta":{"title":"SecondAvatar"},"humanoid":{"humanBones":[{"bone":"hips","node":0}]}}}}"#;
         let with_vrm = session
-            .set_vmc_avatar_glb("test.vrm".into(), vrm.to_vec(), 0)
+            .set_vmc_avatar_glb("test.vrm".into(), vrm1.to_vec(), 0)
             .unwrap();
         assert_eq!(with_vrm["vmcAvatar"], json!("test.vrm"));
-        let cleared = session.clear_vmc_avatar(0).unwrap();
-        assert_eq!(cleared["vmcAvatar"], JsonValue::Null);
+        assert_eq!(with_vrm["vmcAvatars"].as_array().unwrap().len(), 1);
+        assert_eq!(with_vrm["vmcAvatars"][0]["active"], json!(true));
+        let first_id = with_vrm["vmcAvatars"][0]["id"].as_str().unwrap().to_owned();
+
+        let with_two = session
+            .add_vmc_avatar_glb("second.vrm".into(), vrm2.to_vec(), 0)
+            .unwrap();
+        assert_eq!(with_two["vmcAvatar"], json!("second.vrm"));
+        assert_eq!(with_two["vmcAvatars"].as_array().unwrap().len(), 2);
+        let second_id = with_two["vmcAvatars"][1]["id"].as_str().unwrap().to_owned();
+
+        let switched = session.select_vmc_avatar(first_id.clone(), 0).unwrap();
+        assert_eq!(switched["vmcAvatar"], json!("test.vrm"));
+        assert_eq!(switched["vmcAvatars"][0]["active"], json!(true));
+        assert_eq!(switched["vmcAvatars"][1]["active"], json!(false));
+
+        assert!(session.remove_vmc_avatar(second_id.clone(), 999).is_err());
+        let after_rm_inactive = session.remove_vmc_avatar(second_id, 0).unwrap();
+        assert_eq!(after_rm_inactive["vmcAvatars"].as_array().unwrap().len(), 1);
+        assert_eq!(after_rm_inactive["vmcAvatar"], json!("test.vrm"));
+
+        // Duplicating/renaming a settings profile carries the active library ID along with vrmJson.
+        let duped = session
+            .duplicate_profile("settings".into(), "default".into(), "copy".into())
+            .unwrap();
+        assert_eq!(duped["vmcAvatars"][0]["id"], json!(first_id));
+        let renamed = session
+            .rename_profile("settings".into(), "copy".into(), "renamed".into())
+            .unwrap();
+        assert_eq!(renamed["vmcAvatars"][0]["id"], json!(first_id));
+        session
+            .run_command(Command::SwitchSettingsProfile("renamed".into()))
+            .unwrap();
+        let switched_prof = session.get_engine_settings();
+        assert_eq!(switched_prof["vmcAvatars"][0]["active"], json!(true));
+        session
+            .run_command(Command::SwitchSettingsProfile("default".into()))
+            .unwrap();
+        let cur_epoch = server.handle().overview_snapshot().profile_epoch.0;
+        let _ = session
+            .delete_profile("settings".into(), "renamed".into())
+            .unwrap();
+
+        // Rejecting an over-capacity VRM add must leave active vmcAvatar & library untouched.
+        for idx in 2..=MAX_VRM_LIBRARY_ENTRIES {
+            let vrm_n = format!(
+                r#"{{"nodes":[{{"translation":[0,{:.2},0]}}],"extensions":{{"VRM":{{"meta":{{"title":"Av{idx}"}},"humanoid":{{"humanBones":[{{"bone":"hips","node":0}}]}}}}}}}}"#,
+                1.0 + idx as f32 * 0.01
+            );
+            session
+                .add_vmc_avatar_glb(format!("av{idx}.vrm"), vrm_n.into_bytes(), cur_epoch)
+                .unwrap();
+        }
+        session
+            .select_vmc_avatar(first_id.clone(), cur_epoch)
+            .unwrap();
+        let vrm_overflow = br#"{"nodes":[{"translation":[0,2.5,0]}],"extensions":{"VRM":{"meta":{"title":"Overflow"},"humanoid":{"humanBones":[{"bone":"hips","node":0}]}}}}"#;
+        assert!(
+            session
+                .add_vmc_avatar_glb("overflow.vrm".into(), vrm_overflow.to_vec(), cur_epoch)
+                .is_err()
+        );
+        let after_overflow = session.get_engine_settings();
+        assert_eq!(after_overflow["vmcAvatar"], json!("test.vrm"));
+        assert_eq!(
+            after_overflow["vmcAvatars"].as_array().unwrap().len(),
+            MAX_VRM_LIBRARY_ENTRIES
+        );
+        assert!(
+            after_overflow["vmcAvatars"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|e| e["id"] == json!(first_id) && e["active"] == json!(true))
+        );
+        for extra in after_overflow["vmcAvatars"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|e| e["id"].as_str().map(str::to_owned))
+            .filter(|id| id != &first_id)
+            .collect::<Vec<_>>()
+        {
+            session.remove_vmc_avatar(extra, cur_epoch).unwrap();
+        }
+
+        let after_rm_active = session.remove_vmc_avatar(first_id, cur_epoch).unwrap();
+        assert_eq!(after_rm_active["vmcAvatars"].as_array().unwrap().len(), 0);
+        assert_eq!(after_rm_active["vmcAvatar"], JsonValue::Null);
 
         // User height & bone proportions
-        let props = session.set_user_height(1.80, 0).unwrap();
+        let props = session.set_user_height(1.80, cur_epoch).unwrap();
         assert!((props["standingHeightMetres"].as_f64().unwrap() - 1.80).abs() < 1e-3);
         let edited = session
-            .set_bone_proportions(json!({ "NECK": 0.12 }), false, 0)
+            .set_bone_proportions(json!({ "NECK": 0.12 }), false, cur_epoch)
             .unwrap();
         assert_eq!(edited["customProportions"], json!(true));
         let export_path = session

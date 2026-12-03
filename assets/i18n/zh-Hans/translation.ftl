@@ -2309,3 +2309,5 @@ home-sort-default = 默认（按设备分组）
 home-sort-body_part = 身体部位
 home-sort-asc = 升序
 home-sort-desc = 降序
+settings-osc-vmc-avatar-add = 添加 VRM
+settings-osc-vmc-avatar-remove = 移除 { $name }

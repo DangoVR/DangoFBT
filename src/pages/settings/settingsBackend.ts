@@ -180,6 +180,12 @@ export interface VrcOscStatus {
   readonly discoveredTargets?: readonly VrcOscDiscoveredTarget[];
 }
 
+export interface VmcAvatarOption {
+  readonly id: string;
+  readonly name: string;
+  readonly active: boolean;
+}
+
 export interface VmcStatus {
   readonly enabled: boolean;
   readonly inputState: "idle" | "ready" | "listening" | "error";
@@ -225,9 +231,13 @@ export interface SettingsBackend {
   selectVrcOscTarget?: (targetId: string) => Promise<void>;
   vmcStatus?: () => VmcStatus | null;
   vmcAvatar?: () => string | null;
+  vmcAvatars?: () => readonly VmcAvatarOption[];
   errorReportingConfigured?: () => boolean;
   pickVmcAvatar?: (extensions: readonly [".vrm", ".glb"]) => Promise<string | null>;
   setVmcAvatar?: (path: string | null, epoch: ProfileEpoch | null) => Promise<void>;
+  addVmcAvatar?: (extensions: readonly [".vrm", ".glb"], epoch: ProfileEpoch | null) => Promise<boolean>;
+  selectVmcAvatar?: (id: string, epoch: ProfileEpoch | null) => Promise<void>;
+  removeVmcAvatar?: (id: string, epoch: ProfileEpoch | null) => Promise<void>;
   pickBvhDirectory?: () => Promise<string | null>;
   vrcWarnings?: () => readonly VrcWarning[] | null;
   setVrcWarningMuted?: (id: string, muted: boolean) => Promise<void>;

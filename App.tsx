@@ -334,6 +334,9 @@ export function App(props: AppProps) {
         setBoneRouting: (bones, output, enabled, epoch) =>
           nativeHandle.session.setBoneRouting([...bones], output, enabled, epoch),
         setVmcAvatarGlb: (name, bytes, epoch) => nativeHandle.session.setVmcAvatarGlb(name, bytes, epoch),
+        addVmcAvatarGlb: (name, bytes, epoch) => nativeHandle.session.addVmcAvatarGlb(name, bytes, epoch),
+        selectVmcAvatar: (id, epoch) => nativeHandle.session.selectVmcAvatar(id, epoch),
+        removeVmcAvatar: (id, epoch) => nativeHandle.session.removeVmcAvatar(id, epoch),
         clearVmcAvatar: (epoch) => nativeHandle.session.clearVmcAvatar(epoch),
         pickDirectory: (title) => nativeHandle.session.pickDirectory(title),
         selectVrcOscTarget: (targetId) => nativeHandle.session.selectVrcOscTarget(targetId),
@@ -958,10 +961,11 @@ export function App(props: AppProps) {
     const changeAvatar = async (pick: boolean) => {
       if (wizardVrmBusy()) return;
       wizardVrmBusy.set(true);
+      const epoch = store.profileEpoch();
       try {
         const path = pick ? await settings.pickVmcAvatar!([".vrm", ".glb"]) : null;
         if (!pick || path !== null) {
-          await settings.setVmcAvatar!(path, store.profileEpoch());
+          await settings.setVmcAvatar!(path, epoch);
         }
       } finally {
         wizardVrmBusy.set(false);

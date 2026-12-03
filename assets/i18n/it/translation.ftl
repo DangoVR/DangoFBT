@@ -2378,3 +2378,5 @@ home-sort-default = Default (by device)
 home-sort-body_part = Body Part
 home-sort-asc = Ascending
 home-sort-desc = Descending
+settings-osc-vmc-avatar-add = Add VRM
+settings-osc-vmc-avatar-remove = Remove { $name }
