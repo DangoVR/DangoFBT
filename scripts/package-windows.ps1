@@ -18,6 +18,29 @@ param(
 $ErrorActionPreference = "Stop"
 Set-Location (Resolve-Path (Join-Path $PSScriptRoot ".."))
 
+if ([string]::IsNullOrWhiteSpace($env:SLIMEVR_BUILD_TIME_UTC)) {
+    $env:SLIMEVR_BUILD_TIME_UTC = [DateTime]::UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ")
+}
+if ([string]::IsNullOrWhiteSpace($env:SLIMEVR_BUILD_GIT_SHA)) {
+    $resolvedSha = $null
+    if ((Test-Path -LiteralPath ".git") -and (Get-Command git -ErrorAction SilentlyContinue)) {
+        $gitOut = (& git rev-parse --short HEAD 2>$null)
+        if ($LASTEXITCODE -eq 0 -and -not [string]::IsNullOrWhiteSpace($gitOut)) {
+            $resolvedSha = $gitOut.Trim()
+        }
+    } elseif (Test-Path -LiteralPath ".slimevr-git-sha" -PathType Leaf) {
+        $fileSha = Get-Content -LiteralPath ".slimevr-git-sha" -Raw
+        if (-not [string]::IsNullOrWhiteSpace($fileSha)) {
+            $resolvedSha = $fileSha.Trim()
+        }
+    }
+    if (-not [string]::IsNullOrWhiteSpace($resolvedSha)) {
+        $env:SLIMEVR_BUILD_GIT_SHA = $resolvedSha
+    }
+}
+$displaySha = if ([string]::IsNullOrWhiteSpace($env:SLIMEVR_BUILD_GIT_SHA)) { "unknown" } else { $env:SLIMEVR_BUILD_GIT_SHA }
+Write-Host "build metadata: gitSha=$displaySha buildTime=$($env:SLIMEVR_BUILD_TIME_UTC)" -ForegroundColor DarkGray
+
 Write-Host "`n== $NshExe package . --target windows --out $OutDir" -ForegroundColor Cyan
 & $NshExe package . --target windows --out $OutDir
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

@@ -1,4 +1,5 @@
 .nsh/
+.slimevr-git-sha
 .codegraph/
 target/
 node_modules/

@@ -68,6 +68,22 @@ step() { printf '\n\033[1m== %s\033[0m\n' "$*"; }
 
 command -v nsh > /dev/null || { echo "nsh not on PATH" >&2; exit 1; }
 
+if [ -z "${SLIMEVR_BUILD_TIME_UTC:-}" ]; then
+  export SLIMEVR_BUILD_TIME_UTC="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+fi
+if [ -z "${SLIMEVR_BUILD_GIT_SHA:-}" ]; then
+  resolved_sha=""
+  if [ -e .git ] && command -v git > /dev/null; then
+    resolved_sha="$(git rev-parse --short HEAD 2>/dev/null || true)"
+  elif [ -f .slimevr-git-sha ]; then
+    resolved_sha="$(tr -d '[:space:]' < .slimevr-git-sha || true)"
+  fi
+  if [ -n "$resolved_sha" ]; then
+    export SLIMEVR_BUILD_GIT_SHA="$resolved_sha"
+  fi
+fi
+echo "build metadata: gitSha=${SLIMEVR_BUILD_GIT_SHA:-unknown} buildTime=${SLIMEVR_BUILD_TIME_UTC}"
+
 pkg_args=(. --target "$target" --out "$out_dir")
 if [ -n "$format" ] && [ "$format" != "tar" ]; then
   pkg_args+=(--format "$format")
