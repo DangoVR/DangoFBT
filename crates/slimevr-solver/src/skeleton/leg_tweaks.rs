@@ -1,8 +1,9 @@
 use std::time::Duration;
 
-use slimevr_domain::{BONE_COUNT, Bone, BoneState, MonoTime, Point, PoseTime, Vector};
+use slimevr_domain::{BONE_COUNT, Bone, BoneSpace, BoneState, MonoTime, Point, PoseTime, Vector};
 
 use super::input::InputSample;
+use super::kinematics::Geometry;
 use super::{
     Displacement, LEGS, LocalRotation, Orientation, Position, SPINE, SkeletonOptions, Targets,
     remap,
@@ -35,10 +36,17 @@ fn center_of_mass(bones: &[BoneState; BONE_COUNT]) -> Position {
     })
 }
 
+#[derive(Debug, Clone, Copy)]
+struct PlantedContact {
+    bone: Bone,
+    local_contact: Vector<BoneSpace>,
+    world_anchor: Position,
+}
+
 #[derive(Debug)]
 pub(super) struct Localizer {
     pub(super) root: Option<Position>,
-    planted: Option<(Bone, Position)>,
+    planted: Option<PlantedContact>,
     velocity: Displacement,
     sitting_since: Option<MonoTime>,
     hip_target: Option<Position>,
@@ -62,6 +70,7 @@ impl Localizer {
         at: PoseTime,
         dt: f32,
         floor: f32,
+        geometry: &[Geometry; BONE_COUNT],
         inputs: &[InputSample; BONE_COUNT],
         bones: &[BoneState; BONE_COUNT],
     ) -> Displacement {
@@ -73,17 +82,21 @@ impl Localizer {
                         | Bone::RightUpperLeg
                         | Bone::LeftLowerLeg
                         | Bone::RightLowerLeg
+                        | Bone::LeftFoot
+                        | Bone::RightFoot
                 )
         };
         let mut lowest = None::<(f32, Displacement)>;
-        let mut planted = None::<(Bone, Position, f32)>;
+        let mut planted = None::<(Bone, super::colliders::FloorContact, f32)>;
         for part in Bone::ALL {
             let i = part.index();
             if !inputs[i].rotation_active && !torso_and_legs(part) {
                 continue;
             }
-            let tail = bones[i].tail;
-            let height = tail.0[1] - floor;
+            let contact = geometry[i]
+                .collider
+                .lowest_contact(&bones[i], geometry[i].tail);
+            let height = contact.min_y - floor;
             let acceleration = inputs[i].acceleration;
             if lowest.is_none_or(|(previous, _)| height < previous) {
                 lowest = Some((height, acceleration));
@@ -91,7 +104,7 @@ impl Localizer {
             let strength = acceleration.length_sq();
             if grounded(height, acceleration) && planted.is_none_or(|(_, _, best)| strength < best)
             {
-                planted = Some((part, tail, strength));
+                planted = Some((part, contact, strength));
             }
         }
         let acceleration_h = MASSES.iter().fold(Vector::ZERO, |sum, &(part, mass)| {
@@ -106,10 +119,14 @@ impl Localizer {
             .fold((0.0, 0_u8), |(sum, count), y| (sum + y, count + 1));
         let acceleration =
             acceleration_h + Vector::Y.scale(acceleration_y / f32::from(count.max(1)));
-        let sitting = LEGS.into_iter().all(|[thigh, _, _]| {
-            let bone = &bones[thigh.index()];
-            (bone.tail - bone.head).normalize_or_zero().0[1] > -0.4
-        });
+        let torso_up = (bones[Bone::UpperChest.index()].head - bones[Bone::Hip.index()].tail)
+            .normalize_or_zero()
+            .0[1];
+        let sitting = torso_up > 0.5
+            && LEGS.into_iter().all(|[thigh, _, _]| {
+                let bone = &bones[thigh.index()];
+                (bone.tail - bone.head).normalize_or_zero().0[1] > -0.4
+            });
         let seated = if sitting {
             let since = *self.sitting_since.get_or_insert(at.0);
             at.0.checked_since(since) >= Some(Duration::from_millis(800))
@@ -123,6 +140,7 @@ impl Localizer {
         let use_velocity = !seated && !use_floor;
         let current_hip = bones[Bone::Hip.index()].tail;
         let travel = if seated {
+            self.planted = None;
             let target = self.hip_target.get_or_insert(current_hip);
             target.0[1] -= lowest.map_or(0.0, |(height, _)| height.min(0.0));
             *target - current_hip
@@ -130,16 +148,27 @@ impl Localizer {
             self.hip_target = Some(current_hip);
             let height = lowest.map_or(0.0, |(height, _)| height);
             if use_floor {
-                let horizontal = if let Some((part, tail, _)) = planted {
-                    let target = if let Some((previous, target)) =
-                        self.planted.filter(|(old, _)| *old == part)
-                    {
-                        (previous, target)
+                let horizontal = if let Some((part, contact, _)) = planted {
+                    if let Some(prev) = self.planted.filter(|old| old.bone == part) {
+                        let moved_prev = bones[part.index()].head
+                            + bones[part.index()]
+                                .rotation
+                                .rotate_vector(prev.local_contact);
+                        let horizontal = (prev.world_anchor - moved_prev).project_xz();
+                        self.planted = Some(PlantedContact {
+                            bone: part,
+                            local_contact: contact.local_contact,
+                            world_anchor: contact.world_contact + horizontal,
+                        });
+                        horizontal
                     } else {
-                        (part, tail)
-                    };
-                    self.planted = Some(target);
-                    (target.1 - tail).project_xz()
+                        self.planted = Some(PlantedContact {
+                            bone: part,
+                            local_contact: contact.local_contact,
+                            world_anchor: contact.world_contact,
+                        });
+                        Vector::ZERO
+                    }
                 } else {
                     self.planted = None;
                     Vector::ZERO
@@ -151,7 +180,7 @@ impl Localizer {
                 };
                 horizontal + Vector::Y.scale(vertical * (height.abs() * 15.0).max(0.6))
             } else {
-                self.planted = planted.map(|(part, point, _)| (part, point));
+                self.planted = None;
                 let vertical = if height > 0.0 {
                     (-1.95 * dt).max(-height)
                 } else {
@@ -182,6 +211,7 @@ fn grounded(height: f32, acceleration: Displacement) -> bool {
 }
 
 pub(super) fn foot_attitude(
+    geometry: &[Geometry; BONE_COUNT],
     inputs: &[InputSample; BONE_COUNT],
     bones: &[BoneState; BONE_COUNT],
     floor: f32,
@@ -193,21 +223,25 @@ pub(super) fn foot_attitude(
         return None;
     }
     let (ankle, foot_state) = (&bones[shin.index()], &bones[foot.index()]);
-    let ankle_height = foot_state.head.0[1] - floor;
+    let sole_height = geometry[foot.index()]
+        .collider
+        .lowest_contact(foot_state, geometry[foot.index()].tail)
+        .min_y
+        - floor;
     let ankle_down = -(ankle.tail - ankle.head).normalize_or_zero().0[1].min(0.0);
     let input = inputs[foot.index()].rotation;
     let mut rotation = input;
     if options.foot_plant {
         let ratio =
-            (1.0 - (ankle_height / 0.1).clamp(0.0, 1.0)) * remap(ankle_down, 0.35, 0.63, 0.0, 1.0);
+            (1.0 - (sole_height / 0.1).clamp(0.0, 1.0)) * remap(ankle_down, 0.35, 0.63, 0.0, 1.0);
         if ratio > 0.0 {
             rotation = rotation.slerp(rotation.euler_heading().into_space(), ratio);
         }
     }
     let length = foot_state.length.0;
     if options.toe_snap && length > 0.0 {
-        let floor_ratio = (ankle_height / length).clamp(0.0, 1.0);
-        let range_ratio = ((ankle_height - length) / (1.64 * length)).clamp(0.0, 1.0);
+        let floor_ratio = (sole_height / length).clamp(0.0, 1.0);
+        let range_ratio = ((sole_height - length) / (1.64 * length)).clamp(0.0, 1.0);
         let ratio = (1.0 - range_ratio) * floor_ratio * remap(ankle_down, 0.75, 0.94, 0.0, 1.0);
         if ratio > 0.0 {
             let pitch = LocalRotation::from_axis_angle(Vector::X, -0.8);
@@ -220,29 +254,47 @@ pub(super) fn foot_attitude(
 
 pub(super) fn floor_clip(
     targets: &mut Targets,
+    geometry: &[Geometry; BONE_COUNT],
     inputs: &[InputSample; BONE_COUNT],
     bones: &[BoneState; BONE_COUNT],
     floor: f32,
-) {
+    tolerance: f32,
+) -> bool {
+    let mut lifted = false;
     for [_, shin, foot] in LEGS {
         let index = shin.index();
-        let target = targets[index].unwrap_or(bones[index].tail);
-        let lowest = std::iter::once(foot)
-            .chain(foot.children().iter().copied())
-            .filter(|bone| inputs[bone.index()].rotation_active)
-            .fold(target.0[1], |y, bone| {
-                let i = bone.index();
-                y.min(targets[i].unwrap_or(bones[i].tail).0[1])
-            });
-        if lowest < floor {
+        let current_ankle = bones[index].tail;
+        let target = targets[index].unwrap_or(current_ankle);
+        let dy = target.0[1] - current_ankle.0[1];
+        let foot_geo = &geometry[foot.index()];
+        let foot_bone = &bones[foot.index()];
+        let fc = foot_geo.collider.lowest_contact(foot_bone, foot_geo.tail);
+        let foot_min_y = target.0[1] + foot_bone.rotation.rotate_vector(fc.local_contact).0[1];
+        let mut lowest = target.0[1].min(foot_min_y);
+        for &toe in foot.children() {
+            if inputs[toe.index()].rotation_active {
+                let toe_y =
+                    targets[toe.index()].map_or(bones[toe.index()].tail.0[1] + dy, |p| p.0[1]);
+                lowest = lowest.min(toe_y);
+            }
+        }
+        if lowest < floor - tolerance {
             targets[index] = Some(target + Vector::Y.scale(floor - lowest));
+            lifted = true;
         }
     }
+    lifted
+}
+
+#[derive(Debug, Clone, Copy)]
+struct LockedFootContact {
+    local_contact: Vector<BoneSpace>,
+    world_anchor: Position,
 }
 
 #[derive(Debug, Default)]
 struct SkateContact {
-    locked: Option<Position>,
+    locked: Option<LockedFootContact>,
     locking_since: Option<MonoTime>,
     unlocking_since: Option<MonoTime>,
     release: Option<(MonoTime, Displacement)>,
@@ -267,6 +319,7 @@ impl SkatingCorrection {
     pub(super) fn apply(
         &mut self,
         targets: &mut Targets,
+        geometry: &[Geometry; BONE_COUNT],
         inputs: &[InputSample; BONE_COUNT],
         bones: &[BoneState; BONE_COUNT],
         frame: SkatingFrame,
@@ -302,6 +355,13 @@ impl SkatingCorrection {
                 continue;
             }
             let foot_index = foot.index();
+            let foot_geo = &geometry[foot_index];
+            let foot_bone = &bones[foot_index];
+            let foot_contact = foot_geo.collider.lowest_contact(foot_bone, foot_geo.tail);
+            let current_world_contact =
+                position + foot_bone.rotation.rotate_vector(foot_contact.local_contact);
+            let sole_height = current_world_contact.0[1] - floor;
+
             let lift = remap(thigh_y, -0.85, 0.4, 1.0, 0.0);
             let distance_multiplier = if distances[side] > 0.0 {
                 ((1.0 + average) * (average / distances[side])).min(3.0)
@@ -316,20 +376,21 @@ impl SkatingCorrection {
             let threshold = accel_threshold * distance_multiplier * lift * ankle_multiplier;
             let hysteresis = if contact.locked.is_some() { 1.1 } else { 1.0 };
             let ang_speed = if inputs[foot_index].rotation_active {
-                bones[foot_index].angular_velocity.length()
+                foot_bone.angular_velocity.length()
             } else {
-                bones[shin.index()].angular_velocity.length()
+                shin_bone.angular_velocity.length()
             };
-            let should_lock = position.0[1] - floor <= 0.065 * hysteresis
+            let should_lock = sole_height <= 0.065 * hysteresis
                 && inputs[foot_index].acceleration.length() <= threshold * hysteresis
                 && ang_speed <= ANGULAR_VEL_LOCK_THRESHOLD * hysteresis;
 
-            if let Some(locked) = &mut contact.locked {
-                locked.0[1] = position.0[1];
-                let delta = position - *locked;
+            if let Some(lock) = &mut contact.locked {
+                let current_anchor =
+                    position + foot_bone.rotation.rotate_vector(lock.local_contact);
+                let delta = (current_anchor - lock.world_anchor).project_xz();
                 let d = delta.length();
                 if d > offset_limit {
-                    *locked = *locked + delta.scale((d - offset_limit) / d);
+                    lock.world_anchor = lock.world_anchor + delta.scale((d - offset_limit) / d);
                 }
             }
 
@@ -339,13 +400,16 @@ impl SkatingCorrection {
                     let started = *contact.locking_since.get_or_insert(time);
                     contact.unlocking_since = None;
                     if elapsed(time, started) > lock_warmup {
-                        contact.locked = Some(position);
+                        contact.locked = Some(LockedFootContact {
+                            local_contact: foot_contact.local_contact,
+                            world_anchor: current_world_contact,
+                        });
                         contact.locking_since = None;
                     }
                 } else {
                     let started = *contact.unlocking_since.get_or_insert(time);
                     contact.locking_since = None;
-                    let fast_release = position.0[1] - floor > 0.09
+                    let fast_release = sole_height > 0.09
                         || inputs[foot_index].acceleration.length() > threshold * 2.5
                         || ang_speed > ANGULAR_VEL_FAST_RELEASE;
                     let effective_warmup = if fast_release {
@@ -366,7 +430,7 @@ impl SkatingCorrection {
             if let Some((start, offset)) = &mut contact.release {
                 let length = offset.length();
                 let distance = remap(length, 0.01, 0.1, 0.05, 1.0);
-                let speed = bones[foot_index].linear_velocity.project_xz().length();
+                let speed = foot_bone.linear_velocity.project_xz().length();
                 let duration_speed = 2.0 * (elapsed(time, *start) / 0.7).min(1.0);
                 let remaining = length - (speed + duration_speed) * distance * dt.min(1.0);
                 if remaining > 0.001 {
@@ -376,13 +440,22 @@ impl SkatingCorrection {
                 }
             }
             if let Some(locked) = old_lock.filter(|_| contact.locked.is_none()) {
+                let current_anchor =
+                    position + foot_bone.rotation.rotate_vector(locked.local_contact);
+                let lock_shift = (locked.world_anchor - current_anchor).project_xz();
                 let existing_offset = contact.release.map_or(Vector::ZERO, |(_, offset)| offset);
-                contact.release = Some((time, (locked - position).project_xz() + existing_offset));
+                contact.release = Some((time, lock_shift + existing_offset));
             }
             let offset = contact.release.map(|(_, offset)| offset);
             if contact.locked.is_some() || offset.is_some() {
-                targets[shin.index()] =
-                    Some(contact.locked.unwrap_or(position) + offset.unwrap_or(Vector::ZERO));
+                let base_pos = if let Some(lock) = contact.locked {
+                    let current_anchor =
+                        position + foot_bone.rotation.rotate_vector(lock.local_contact);
+                    position + (lock.world_anchor - current_anchor).project_xz()
+                } else {
+                    position
+                };
+                targets[shin.index()] = Some(base_pos + offset.unwrap_or(Vector::ZERO));
             }
         }
     }
@@ -395,9 +468,14 @@ fn elapsed(now: MonoTime, earlier: MonoTime) -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use slimevr_domain::Rotation;
+    use slimevr_domain::{Rotation, SkeletonProportions};
 
+    use super::super::colliders::BoneCollider;
     use super::*;
+
+    fn default_geometry() -> [Geometry; BONE_COUNT] {
+        Bone::ALL.map(|b| Geometry::new(SkeletonProportions::DEFAULT, b))
+    }
 
     fn frame(ms: u64) -> SkatingFrame {
         SkatingFrame {
@@ -409,28 +487,73 @@ mod tests {
     }
 
     #[test]
-    fn floor_clip_raises_ankle_for_active_child_only() {
+    fn floor_clip_raises_ankle_for_foot_obb_and_active_toe() {
+        let geometry = default_geometry();
         let mut targets = [None; BONE_COUNT];
         let mut inputs = [InputSample::default(); BONE_COUNT];
         let mut pose = [BoneState::DEFAULT; BONE_COUNT];
         let [_, shin, foot] = LEGS[0];
         let toe = foot.children()[0];
-        pose[shin.index()].tail = Point::new(0.1, 0.05, 0.0);
-        pose[foot.index()].tail = Point::new(0.1, -0.08, -0.1);
+        let foot_dist = SkeletonProportions::DEFAULT.foot_distance;
+
+        // Flat feet resting cleanly at floor (ankle at foot_distance) ignore inactive toes.
+        for [_, leg_shin, leg_foot] in LEGS {
+            let ankle = Point::new(0.1, foot_dist, 0.0);
+            pose[leg_shin.index()].tail = ankle;
+            pose[leg_foot.index()] = BoneState::new(
+                ankle,
+                Point::new(0.1, 0.0, -SkeletonProportions::DEFAULT.foot_length),
+                Orientation::IDENTITY,
+            );
+        }
         pose[toe.index()].tail = Point::new(0.1, -0.1, -0.12);
-        floor_clip(&mut targets, &inputs, &pose, 0.0);
+        assert!(!floor_clip(
+            &mut targets,
+            &geometry,
+            &inputs,
+            &pose,
+            0.0,
+            0.0
+        ));
         assert_eq!(targets[shin.index()], None);
-        inputs[foot.index()].rotation_active = true;
-        floor_clip(&mut targets, &inputs, &pose, 0.0);
-        assert_eq!(targets[shin.index()], Some(Point::new(0.1, 0.13, 0.0)));
-        targets[shin.index()] = None;
+
+        // Activating the toe raises the ankle to keep the toe at floor height.
         inputs[toe.index()].rotation_active = true;
-        floor_clip(&mut targets, &inputs, &pose, 0.0);
-        assert_eq!(targets[shin.index()], Some(Point::new(0.1, 0.15, 0.0)));
+        assert!(floor_clip(
+            &mut targets,
+            &geometry,
+            &inputs,
+            &pose,
+            0.0,
+            0.0
+        ));
+        assert_eq!(
+            targets[shin.index()],
+            Some(Point::new(0.1, foot_dist + 0.1, 0.0))
+        );
+
+        // Even with inactive foot tracker, an ankle below foot_distance sinks the FootObb sole and lifts it.
+        targets[shin.index()] = None;
+        inputs[toe.index()].rotation_active = false;
+        pose[shin.index()].tail = Point::new(0.1, foot_dist - 0.02, 0.0);
+        assert!(floor_clip(
+            &mut targets,
+            &geometry,
+            &inputs,
+            &pose,
+            0.0,
+            0.0
+        ));
+        assert!(
+            (targets[shin.index()].unwrap().0[1] - foot_dist).abs() < 1e-5,
+            "got {:?}",
+            targets[shin.index()]
+        );
     }
 
     #[test]
     fn skating_uses_pose_time_warmup_and_eases_release() {
+        let geometry = default_geometry();
         let mut skating = SkatingCorrection::default();
         let mut inputs = [InputSample::default(); BONE_COUNT];
         let mut pose = [BoneState::DEFAULT; BONE_COUNT];
@@ -440,33 +563,34 @@ mod tests {
             Point::new(0.0, 0.4, 0.0),
             Rotation::IDENTITY,
         );
-        pose[shin.index()].tail = Point::new(0.0, 0.02, 0.0);
+        pose[shin.index()].tail = Point::new(0.0, 0.07, 0.0);
         let i = shin.index();
         let mut targets = [None; BONE_COUNT];
         for time in [0, 100] {
-            skating.apply(&mut targets, &inputs, &pose, frame(time));
+            skating.apply(&mut targets, &geometry, &inputs, &pose, frame(time));
             assert_eq!(targets[i], None);
         }
-        skating.apply(&mut targets, &inputs, &pose, frame(116));
+        skating.apply(&mut targets, &geometry, &inputs, &pose, frame(116));
         assert_eq!(targets[i], Some(pose[i].tail));
         pose[i].tail.0[0] = 0.075;
         targets[i] = None;
-        skating.apply(&mut targets, &inputs, &pose, frame(118));
-        assert_eq!(targets[i], Some(Point::new(0.0, 0.02, 0.0)));
+        skating.apply(&mut targets, &geometry, &inputs, &pose, frame(118));
+        assert!((targets[i].unwrap().0[0]).abs() < 1e-6);
         inputs[foot.index()].acceleration = Vector::X.scale(50.0);
         targets[i] = None;
-        skating.apply(&mut targets, &inputs, &pose, frame(120));
+        skating.apply(&mut targets, &geometry, &inputs, &pose, frame(120));
         targets[i] = None;
-        skating.apply(&mut targets, &inputs, &pose, frame(162));
+        skating.apply(&mut targets, &geometry, &inputs, &pose, frame(162));
         assert!(skating.0[0].locked.is_none());
         assert!((targets[i].expect("release starts from last lock").0[0]).abs() < 1e-6);
         targets[i] = None;
-        skating.apply(&mut targets, &inputs, &pose, frame(224));
+        skating.apply(&mut targets, &geometry, &inputs, &pose, frame(224));
         assert!(targets[i].expect("release still smoothing").0[0] > 0.0);
     }
 
     #[test]
     fn skating_does_not_lock_when_lying_flat() {
+        let geometry = default_geometry();
         let mut skating = SkatingCorrection::default();
         let inputs = [InputSample::default(); BONE_COUNT];
         let mut pose = [BoneState::DEFAULT; BONE_COUNT];
@@ -484,13 +608,14 @@ mod tests {
         );
         let mut targets = [None; BONE_COUNT];
         for time in [0, 100, 250] {
-            skating.apply(&mut targets, &inputs, &pose, frame(time));
+            skating.apply(&mut targets, &geometry, &inputs, &pose, frame(time));
             assert_eq!(targets[shin.index()], None);
         }
     }
 
     #[test]
     fn skating_uses_higher_threshold_without_foot_acceleration() {
+        let geometry = default_geometry();
         let mut inputs = [InputSample::default(); BONE_COUNT];
         let mut pose = [BoneState::DEFAULT; BONE_COUNT];
         let [thigh, shin, foot] = LEGS[0];
@@ -499,7 +624,7 @@ mod tests {
             Point::new(0.0, 0.4, 0.0),
             Rotation::IDENTITY,
         );
-        pose[shin.index()].tail = Point::new(0.0, 0.02, 0.0);
+        pose[shin.index()].tail = Point::new(0.0, 0.07, 0.0);
         inputs[foot.index()].acceleration = Vector::X.scale(1.15);
 
         let mut without_accel = SkatingCorrection::default();
@@ -507,9 +632,9 @@ mod tests {
         let mut targets = [None; BONE_COUNT];
         for time in [0, 116] {
             inputs[foot.index()].acceleration_active = false;
-            without_accel.apply(&mut targets, &inputs, &pose, frame(time));
+            without_accel.apply(&mut targets, &geometry, &inputs, &pose, frame(time));
             inputs[foot.index()].acceleration_active = true;
-            with_accel.apply(&mut targets, &inputs, &pose, frame(time));
+            with_accel.apply(&mut targets, &geometry, &inputs, &pose, frame(time));
         }
 
         assert!(without_accel.0[0].locked.is_some());
@@ -518,6 +643,7 @@ mod tests {
 
     #[test]
     fn skating_resets_debounce_timers_after_transient_glitches() {
+        let geometry = default_geometry();
         let mut skating = SkatingCorrection::default();
         let mut inputs = [InputSample::default(); BONE_COUNT];
         let mut pose = [BoneState::DEFAULT; BONE_COUNT];
@@ -530,32 +656,33 @@ mod tests {
         let mut targets = [None; BONE_COUNT];
 
         // Single near-floor frame at t=0 followed by airborne frames must clear locking_since.
-        pose[shin.index()].tail = Point::new(0.0, 0.02, 0.0);
-        skating.apply(&mut targets, &inputs, &pose, frame(0));
-        pose[shin.index()].tail = Point::new(0.0, 0.20, 0.0);
-        skating.apply(&mut targets, &inputs, &pose, frame(10));
+        pose[shin.index()].tail = Point::new(0.0, 0.07, 0.0);
+        skating.apply(&mut targets, &geometry, &inputs, &pose, frame(0));
+        pose[shin.index()].tail = Point::new(0.0, 0.25, 0.0);
+        skating.apply(&mut targets, &geometry, &inputs, &pose, frame(10));
         // Touching down at t=500ms for one frame must NOT bypass lock_warmup (115ms).
-        pose[shin.index()].tail = Point::new(0.0, 0.02, 0.0);
-        skating.apply(&mut targets, &inputs, &pose, frame(500));
+        pose[shin.index()].tail = Point::new(0.0, 0.07, 0.0);
+        skating.apply(&mut targets, &geometry, &inputs, &pose, frame(500));
         assert!(skating.0[0].locked.is_none());
 
         // Stay grounded past lock_warmup to lock.
-        skating.apply(&mut targets, &inputs, &pose, frame(620));
+        skating.apply(&mut targets, &geometry, &inputs, &pose, frame(620));
         assert!(skating.0[0].locked.is_some());
 
         // Single accel spike at t=700ms followed by rest must clear unlocking_since.
         inputs[foot.index()].acceleration = Vector::X.scale(10.0);
-        skating.apply(&mut targets, &inputs, &pose, frame(700));
+        skating.apply(&mut targets, &geometry, &inputs, &pose, frame(700));
         inputs[foot.index()].acceleration = Vector::ZERO;
-        skating.apply(&mut targets, &inputs, &pose, frame(710));
+        skating.apply(&mut targets, &geometry, &inputs, &pose, frame(710));
         // Another single-frame spike at t=1000ms must NOT instantly unlock.
         inputs[foot.index()].acceleration = Vector::X.scale(10.0);
-        skating.apply(&mut targets, &inputs, &pose, frame(1000));
+        skating.apply(&mut targets, &geometry, &inputs, &pose, frame(1000));
         assert!(skating.0[0].locked.is_some());
     }
 
     #[test]
     fn skating_clamps_com_distance_multiplier_when_support_foot_is_under_com() {
+        let geometry = default_geometry();
         let mut skating = SkatingCorrection::default();
         let mut inputs = [InputSample::default(); BONE_COUNT];
         let mut pose = [BoneState::DEFAULT; BONE_COUNT];
@@ -568,22 +695,23 @@ mod tests {
             inputs[foot.index()].acceleration_active = true;
         }
         // Left foot directly under COM (x=0.005m), right foot extended far (x=0.50m).
-        pose[LEGS[0][1].index()].tail = Point::new(0.005, 0.02, 0.0);
-        pose[LEGS[1][1].index()].tail = Point::new(0.50, 0.02, 0.0);
+        pose[LEGS[0][1].index()].tail = Point::new(0.005, 0.07, 0.0);
+        pose[LEGS[1][1].index()].tail = Point::new(0.50, 0.07, 0.0);
         let mut targets = [None; BONE_COUNT];
-        skating.apply(&mut targets, &inputs, &pose, frame(0));
-        skating.apply(&mut targets, &inputs, &pose, frame(120));
+        skating.apply(&mut targets, &geometry, &inputs, &pose, frame(0));
+        skating.apply(&mut targets, &geometry, &inputs, &pose, frame(120));
         assert!(skating.0[0].locked.is_some());
 
         // A 5.0 m/s^2 lift must unlock the support foot instead of being pinned by an unbounded multiplier.
         inputs[LEGS[0][2].index()].acceleration = Vector::X.scale(5.0);
-        skating.apply(&mut targets, &inputs, &pose, frame(130));
-        skating.apply(&mut targets, &inputs, &pose, frame(180));
+        skating.apply(&mut targets, &geometry, &inputs, &pose, frame(130));
+        skating.apply(&mut targets, &geometry, &inputs, &pose, frame(180));
         assert!(skating.0[0].locked.is_none());
     }
 
     #[test]
     fn skating_blocks_lock_and_speeds_release_under_high_angular_velocity() {
+        let geometry = default_geometry();
         let mut skating = SkatingCorrection::default();
         let mut inputs = [InputSample::default(); BONE_COUNT];
         let mut pose = [BoneState::DEFAULT; BONE_COUNT];
@@ -594,28 +722,29 @@ mod tests {
             Point::new(0.0, 0.4, 0.0),
             Rotation::IDENTITY,
         );
-        pose[shin.index()].tail = Point::new(0.0, 0.02, 0.0);
+        pose[shin.index()].tail = Point::new(0.0, 0.07, 0.0);
         pose[foot.index()].angular_velocity = Vector::Y.scale(3.0);
 
         let mut targets = [None; BONE_COUNT];
-        skating.apply(&mut targets, &inputs, &pose, frame(0));
-        skating.apply(&mut targets, &inputs, &pose, frame(140));
+        skating.apply(&mut targets, &geometry, &inputs, &pose, frame(0));
+        skating.apply(&mut targets, &geometry, &inputs, &pose, frame(140));
         assert!(skating.0[0].locked.is_none());
 
         // Stationary foot locks cleanly after warmup, then releases within ~25 ms at > 4.5 rad/s.
         pose[foot.index()].angular_velocity = Vector::ZERO;
-        skating.apply(&mut targets, &inputs, &pose, frame(200));
-        skating.apply(&mut targets, &inputs, &pose, frame(330));
+        skating.apply(&mut targets, &geometry, &inputs, &pose, frame(200));
+        skating.apply(&mut targets, &geometry, &inputs, &pose, frame(330));
         assert!(skating.0[0].locked.is_some());
 
         pose[foot.index()].angular_velocity = Vector::Y.scale(5.0);
-        skating.apply(&mut targets, &inputs, &pose, frame(340));
-        skating.apply(&mut targets, &inputs, &pose, frame(365));
+        skating.apply(&mut targets, &geometry, &inputs, &pose, frame(340));
+        skating.apply(&mut targets, &geometry, &inputs, &pose, frame(365));
         assert!(skating.0[0].locked.is_none());
     }
 
     #[test]
     fn planted_active_foot_ignores_high_shin_angular_velocity() {
+        let geometry = default_geometry();
         let mut skating = SkatingCorrection::default();
         let mut inputs = [InputSample::default(); BONE_COUNT];
         let mut pose = [BoneState::DEFAULT; BONE_COUNT];
@@ -626,54 +755,246 @@ mod tests {
             Point::new(0.0, 0.4, 0.0),
             Rotation::IDENTITY,
         );
-        pose[shin.index()].tail = Point::new(0.0, 0.02, 0.0);
+        pose[shin.index()].tail = Point::new(0.0, 0.07, 0.0);
         pose[shin.index()].angular_velocity = Vector::X.scale(3.5);
         pose[foot.index()].angular_velocity = Vector::ZERO;
 
         let mut targets = [None; BONE_COUNT];
-        skating.apply(&mut targets, &inputs, &pose, frame(0));
-        skating.apply(&mut targets, &inputs, &pose, frame(140));
+        skating.apply(&mut targets, &geometry, &inputs, &pose, frame(0));
+        skating.apply(&mut targets, &geometry, &inputs, &pose, frame(140));
         assert!(
             skating.0[0].locked.is_some(),
             "planted physical foot should lock despite shin angular velocity"
+        );
+    }
+
+    #[test]
+    fn skating_locked_heel_lift_anchors_planted_contact_point() {
+        let geometry = default_geometry();
+        let mut skating = SkatingCorrection::default();
+        let mut inputs = [InputSample::default(); BONE_COUNT];
+        let mut pose = [BoneState::DEFAULT; BONE_COUNT];
+        let [thigh, shin, foot] = LEGS[0];
+        inputs[foot.index()].rotation_active = true;
+        pose[thigh.index()] = BoneState::new(
+            Point::new(0.0, 1.0, 0.0),
+            Point::new(0.0, 0.4, 0.0),
+            Rotation::IDENTITY,
+        );
+        let ankle = Point::new(0.0, SkeletonProportions::DEFAULT.foot_distance, 0.0);
+        pose[shin.index()].tail = ankle;
+        pose[foot.index()] = BoneState::new(
+            ankle,
+            ankle + geometry[foot.index()].tail.into_space(),
+            Rotation::IDENTITY,
+        );
+
+        let mut targets = [None; BONE_COUNT];
+        skating.apply(&mut targets, &geometry, &inputs, &pose, frame(0));
+        skating.apply(&mut targets, &geometry, &inputs, &pose, frame(120));
+        let locked = skating.0[0].locked.expect("flat foot must lock");
+
+        // Pitch foot down (heel lift) with low angular velocity while ankle stays flat in world XZ.
+        let tilt = Rotation::from_axis_angle(Vector::X, -0.35);
+        pose[foot.index()] = BoneState::new(
+            ankle,
+            ankle + tilt.rotate_vector(geometry[foot.index()].tail),
+            tilt,
+        );
+        targets[shin.index()] = None;
+        skating.apply(&mut targets, &geometry, &inputs, &pose, frame(122));
+        let solved_ankle = targets[shin.index()].expect("locked ankle target");
+        let planted_world = solved_ankle + tilt.rotate_vector(locked.local_contact);
+        assert!(
+            (planted_world - locked.world_anchor).project_xz().length() < 1e-5,
+            "planted sole point skated during heel lift"
+        );
+        assert!(
+            (solved_ankle.0[2] - ankle.0[2]).abs() > 0.01,
+            "ankle target should arc to keep forefoot anchored"
+        );
+    }
+
+    #[test]
+    fn localizer_chair_sitting_triggers_seated_after_800ms() {
+        let geometry = default_geometry();
+        let mut localizer = Localizer::default();
+        let inputs = [InputSample::default(); BONE_COUNT];
+        let mut bones = [BoneState::DEFAULT; BONE_COUNT];
+        // Upright spine + horizontal thighs hovering above floor.
+        for bone in SPINE {
+            bones[bone.index()] = BoneState::new(
+                Point::new(0.0, 1.1, 0.0),
+                Point::new(0.0, 0.6, 0.0),
+                Rotation::IDENTITY,
+            );
+        }
+        bones[Bone::Hip.index()].tail = Point::new(0.0, 0.6, 0.0);
+        bones[Bone::UpperChest.index()].head = Point::new(0.0, 1.1, 0.0);
+        for [thigh, shin, foot] in LEGS {
+            bones[thigh.index()] = BoneState::new(
+                Point::new(0.0, 0.6, 0.0),
+                Point::new(0.0, 0.58, -0.4),
+                Rotation::IDENTITY,
+            );
+            bones[shin.index()] = BoneState::new(
+                Point::new(0.0, 0.58, -0.4),
+                Point::new(0.0, 0.15, -0.4),
+                Rotation::IDENTITY,
+            );
+            bones[foot.index()] = BoneState::new(
+                Point::new(0.0, 0.15, -0.4),
+                Point::new(0.0, 0.08, -0.5),
+                Rotation::IDENTITY,
+            );
+        }
+        let travel_0 = localizer.travel(frame(0).at, 0.002, 0.0, &geometry, &inputs, &bones);
+        assert!(localizer.sitting_since.is_some());
+        assert!(travel_0.0[1] <= 0.0);
+
+        // Shift pelvis artificially during seated hold: after 800ms localizer locks hip_target.
+        localizer.travel(frame(805).at, 0.002, 0.0, &geometry, &inputs, &bones);
+        assert!(localizer.hip_target.is_some());
+        bones[Bone::Hip.index()].tail = Point::new(0.0, 0.65, 0.25);
+        let travel_seated = localizer.travel(frame(810).at, 0.002, 0.0, &geometry, &inputs, &bones);
+        assert!((travel_seated.0[2] - (-0.25)).abs() < 1e-5);
+    }
+
+    #[test]
+    fn localizer_supine_lying_does_not_trigger_seated_and_rolls_continuously() {
+        let geometry = default_geometry();
+        let mut localizer = Localizer::default();
+        let mut inputs = [InputSample::default(); BONE_COUNT];
+        let mut bones = [BoneState::DEFAULT; BONE_COUNT];
+        let hip = Bone::Hip.index();
+        let BoneCollider::Capsule { radius } = geometry[hip].collider else {
+            panic!("expected capsule on hip");
+        };
+
+        // Lying supine along -Z at capsule height so Hip capsule sits horizontally on floor (y=0).
+        let set_supine_roll = |bones: &mut [BoneState; BONE_COUNT], roll_rad: f32, hip_x: f32| {
+            let supine_pitch: Orientation =
+                Rotation::from_axis_angle(Vector::X, std::f32::consts::FRAC_PI_2);
+            let rot: Orientation =
+                Rotation::<slimevr_domain::WorldSpace, slimevr_domain::WorldSpace>::from_axis_angle(
+                    Vector::Z,
+                    roll_rad,
+                ) * supine_pitch;
+            for bone in SPINE {
+                let y = radius + 0.05;
+                bones[bone.index()] = BoneState::new(
+                    Point::new(hip_x, y, 0.45),
+                    Point::new(hip_x, y, 0.05),
+                    Rotation::IDENTITY,
+                );
+            }
+            let hip_head = Point::new(hip_x, radius, 0.0);
+            let hip_tail = hip_head + rot.rotate_vector(geometry[hip].tail);
+            bones[hip] = BoneState::new(hip_head, hip_tail, rot);
+            bones[Bone::UpperChest.index()].head = Point::new(hip_x, radius + 0.05, 0.45);
+            for [thigh, shin, foot] in LEGS {
+                bones[thigh.index()] = BoneState::new(
+                    Point::new(hip_x, radius + 0.05, -0.1),
+                    Point::new(hip_x, radius + 0.05, -0.5),
+                    Rotation::IDENTITY,
+                );
+                bones[shin.index()] = BoneState::new(
+                    Point::new(hip_x, radius + 0.05, -0.5),
+                    Point::new(hip_x, radius + 0.05, -0.9),
+                    Rotation::IDENTITY,
+                );
+                bones[foot.index()] = BoneState::new(
+                    Point::new(hip_x, radius + 0.05, -0.9),
+                    Point::new(hip_x, radius + 0.05, -1.0),
+                    Rotation::IDENTITY,
+                );
+            }
+        };
+
+        for b in [Bone::Hip, Bone::UpperChest] {
+            inputs[b.index()].rotation_active = true;
+        }
+        let mut total_x = 0.0;
+        set_supine_roll(&mut bones, 0.0, total_x);
+        localizer.travel(frame(0).at, 0.01, 0.0, &geometry, &inputs, &bones);
+        assert!(localizer.sitting_since.is_none());
+
+        // Past 800 ms supine lying must NOT trigger sitting_since or seated mode.
+        let steps = 90;
+        let target_angle = std::f32::consts::PI;
+        for step in 1..=steps {
+            let ms = step as u64 * 10;
+            let theta = target_angle * (step as f32 / steps as f32);
+            set_supine_roll(&mut bones, theta, total_x);
+            let travel = localizer.travel(frame(ms).at, 0.01, 0.0, &geometry, &inputs, &bones);
+            assert!(localizer.sitting_since.is_none());
+            total_x += travel.0[0];
+        }
+        // Cumulative rolling displacement across 180 degrees matches r * pi in magnitude.
+        let expected = radius * target_angle;
+        assert!(
+            (total_x.abs() - expected).abs() < 0.015,
+            "expected cumulative rolling displacement ~{expected}, got {}",
+            total_x.abs()
         );
     }
 }
 
 #[cfg(test)]
 mod attitude_tests {
+    use slimevr_domain::SkeletonProportions;
+
     use super::*;
 
     #[test]
     fn foot_plant_and_toe_snap_adjust_only_an_untracked_foot() {
+        let geometry = Bone::ALL.map(|b| Geometry::new(SkeletonProportions::DEFAULT, b));
         let [_, shin, foot] = LEGS[0];
         let mut inputs = [InputSample::default(); BONE_COUNT];
         let mut bones = [BoneState::DEFAULT; BONE_COUNT];
         let i = foot.index();
-        let ankle = Point::ORIGIN;
+        let ankle = Point::new(0.0, SkeletonProportions::DEFAULT.foot_distance, 0.0);
         let slope = Orientation::from_axis_angle(Vector::X, 0.3);
         bones[shin.index()] =
             BoneState::new(ankle + Vector::Y.scale(0.5), ankle, Orientation::IDENTITY);
-        bones[i] = BoneState::new(ankle, ankle + Vector::Z.scale(-0.12), slope);
+        bones[i] = BoneState::new(ankle, ankle + slope.rotate_vector(geometry[i].tail), slope);
+        bones[i].length = geometry[i].length;
         inputs[i].rotation = slope;
         let mut options = SkeletonOptions {
             toe_snap: false,
             ..SkeletonOptions::default()
         };
-        let planted = foot_attitude(&inputs, &bones, 0.0, shin, foot, &options)
+        let planted = foot_attitude(&geometry, &inputs, &bones, 0.0, shin, foot, &options)
             .expect("near-floor foot plants");
         assert!(planted.angle_between(Orientation::IDENTITY) < 1e-6);
 
         options.foot_plant = false;
         options.toe_snap = true;
-        bones[i].head.0[1] = 0.12;
-        let tipped = foot_attitude(&inputs, &bones, 0.0, shin, foot, &options)
+        let sample_ankle = Point::new(0.0, 1.0, 0.0);
+        let sample_foot = BoneState::new(
+            sample_ankle,
+            sample_ankle + slope.rotate_vector(geometry[i].tail),
+            slope,
+        );
+        let sole_drop = sample_ankle.0[1]
+            - geometry[i]
+                .collider
+                .lowest_contact(&sample_foot, geometry[i].tail)
+                .min_y;
+        let raised_ankle = Point::new(0.0, sole_drop + geometry[i].length.0, 0.0);
+        bones[i] = BoneState::new(
+            raised_ankle,
+            raised_ankle + slope.rotate_vector(geometry[i].tail),
+            slope,
+        );
+        bones[i].length = geometry[i].length;
+        let tipped = foot_attitude(&geometry, &inputs, &bones, 0.0, shin, foot, &options)
             .expect("raised ankle tilts the foot");
         assert!(tipped.angle_between(Orientation::from_axis_angle(Vector::X, -0.8)) < 1e-6);
 
         inputs[i].rotation_active = true;
         assert_eq!(
-            foot_attitude(&inputs, &bones, 0.0, shin, foot, &options),
+            foot_attitude(&geometry, &inputs, &bones, 0.0, shin, foot, &options),
             None
         );
     }

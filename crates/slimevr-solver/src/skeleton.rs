@@ -1,3 +1,4 @@
+mod colliders;
 mod input;
 mod kinematics;
 mod leg_tweaks;
@@ -378,9 +379,14 @@ impl SkeletonSolver {
         self.fk_velocity.update(&mut self.published, dt);
 
         if self.options.mocap_mode && explicit_head.is_none() {
-            let travel = self
-                .localizer
-                .travel(at, dt, self.floor, &samples, &self.published);
+            let travel = self.localizer.travel(
+                at,
+                dt,
+                self.floor,
+                &self.geometry,
+                &samples,
+                &self.published,
+            );
             root = root + travel;
             self.localizer.root = Some(root);
             for bone in &mut self.published {
@@ -400,6 +406,7 @@ impl SkeletonSolver {
             if !self.leg_tweaks_suppressed {
                 for [_, shin, foot] in LEGS {
                     if let Some(rotation) = leg_tweaks::foot_attitude(
+                        &self.geometry,
                         &samples,
                         &self.published,
                         self.floor,
@@ -427,11 +434,23 @@ impl SkeletonSolver {
                     floor: self.floor,
                     strength: self.options.skating_strength,
                 };
-                self.skating
-                    .apply(&mut targets, &samples, &self.published, frame);
+                self.skating.apply(
+                    &mut targets,
+                    &self.geometry,
+                    &samples,
+                    &self.published,
+                    frame,
+                );
             }
             if !self.leg_tweaks_suppressed && self.options.floor_clip {
-                leg_tweaks::floor_clip(&mut targets, &samples, &self.published, self.floor);
+                leg_tweaks::floor_clip(
+                    &mut targets,
+                    &self.geometry,
+                    &samples,
+                    &self.published,
+                    self.floor,
+                    0.0,
+                );
             }
             kinematics::solve_targets(
                 &mut self.published,
@@ -454,6 +473,45 @@ impl SkeletonSolver {
                     root,
                     self.options.constraint_mode,
                 );
+            }
+            if !self.leg_tweaks_suppressed && self.options.floor_clip {
+                let mut post_targets = [None; BONE_COUNT];
+                if leg_tweaks::floor_clip(
+                    &mut post_targets,
+                    &self.geometry,
+                    &samples,
+                    &self.published,
+                    self.floor,
+                    1e-3,
+                ) {
+                    for [thigh, shin, _] in LEGS {
+                        if post_targets[shin.index()].is_some() {
+                            post_targets[thigh.index()] = targets[thigh.index()];
+                        }
+                    }
+                    kinematics::solve_targets(
+                        &mut self.published,
+                        &self.geometry,
+                        &mut samples,
+                        &post_targets,
+                        root,
+                        kinematics::IkState {
+                            constrained: true,
+                            constraint_mode: self.options.constraint_mode,
+                            last_poles: &mut self.last_poles,
+                            raw_hand_rotations,
+                        },
+                    );
+                    if self.options.constraint_mode == JointConstraintMode::Anatomical {
+                        kinematics::constrain_feet(
+                            &mut self.published,
+                            &self.geometry,
+                            &mut samples,
+                            root,
+                            self.options.constraint_mode,
+                        );
+                    }
+                }
             }
             if self.paused {
                 self.frozen_body = Some(std::array::from_fn(|i| {
@@ -865,6 +923,32 @@ mod tests {
         assert!(
             (finger_delta_deg - 0.15_f32.to_degrees()).abs() < 1.5,
             "untracked finger did not follow final 6DoF hand: delta={finger_delta_deg} deg"
+        );
+    }
+
+    #[test]
+    fn post_ik_floor_clip_lifts_tilted_foot_after_ankle_constraint() {
+        let mut solver = solver();
+        solver.set_floor_level(Metres(0.0));
+        solver.options.floor_clip = true;
+        solver.options.foot_plant = false;
+        solver.options.toe_snap = false;
+        solver.options.skating_correction = false;
+        let eye_height = solver.eye_height;
+        // Drop headset slightly so the ankle sits low enough that rolling the foot pushes
+        // the lateral OBB edge below floor, even after IK + anatomical constrain_feet.
+        solver.set_position(Bone::Head, Point::new(0.0, eye_height - 0.03, 0.0));
+        let rolled_foot = Rotation::from_axis_angle(Vector::Z, 75.0_f32.to_radians());
+        solver.set_rotation(Bone::LeftFoot, pose_time(0), rolled_foot);
+
+        let left_foot = solver.step(pose_time(0), Duration::from_millis(2))[Bone::LeftFoot.index()];
+        let contact = solver.geometry[Bone::LeftFoot.index()]
+            .collider
+            .lowest_contact(&left_foot, solver.geometry[Bone::LeftFoot.index()].tail);
+        assert!(
+            contact.min_y >= -1e-3,
+            "post-IK FootObb dipped below floor: min_y={}",
+            contact.min_y
         );
     }
 }

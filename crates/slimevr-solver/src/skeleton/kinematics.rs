@@ -3,6 +3,7 @@ use slimevr_domain::{
     SkeletonProportions, Vector, WorldSpace,
 };
 
+use super::colliders::BoneCollider;
 use super::input::InputSample;
 use super::{
     Displacement, JointConstraintMode, LocalRotation, Orientation, Position, Targets,
@@ -16,6 +17,7 @@ pub(super) struct Geometry {
     pub(super) length: Metres,
     pub(super) orientation_offset: LocalRotation,
     pub(super) output_orientation_offset: LocalRotation,
+    pub(super) collider: BoneCollider,
     preferred: Option<LocalRotation>,
 }
 
@@ -35,6 +37,7 @@ impl Geometry {
             length: Metres(tail.length()),
             orientation_offset,
             output_orientation_offset,
+            collider: BoneCollider::for_bone(bone, proportions),
             preferred: preferred_rotation(bone),
         }
     }
