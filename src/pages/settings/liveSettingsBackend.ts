@@ -126,6 +126,7 @@ const defaults = {
   colUrl: false,
   homeTableColumnWidths: "",
   homeTableColumnOrder: "",
+  homeTableSort: "",
   showBatteryVoltage: true,
   showNumericSignal: true,
   developerMode: false,
@@ -179,7 +180,7 @@ function readPreferences(json: unknown): UiPreferences {
       if (value === "assigned" || value === "all") merged.trackerDisplay = value;
     } else if (key === "closeBehavior") {
       if (value === "ask" || value === "minimize" || value === "quit") merged.closeBehavior = value;
-    } else if (key === "bvhDirectory" || key === "homeTableColumnWidths" || key === "homeTableColumnOrder") {
+    } else if (key === "bvhDirectory" || key === "homeTableColumnWidths" || key === "homeTableColumnOrder" || key === "homeTableSort") {
       if (typeof value === "string") merged[key] = value;
     } else if (key === "uiScalePercent" || key === "resetVolumePercent") {
       if (typeof value === "number") merged[key] = value;

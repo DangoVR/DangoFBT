@@ -1,9 +1,9 @@
 import { cleanup, computed, LayoutAnimation, reduceMotion, Scroll, signal, Text, View, type JSX } from "nsh";
 import type { ResetSoundType } from "../../desktop/audio";
 import type { AppRouter, Bone, EngineStore, TrackerKeyId, TrackerSummary } from "../../store";
-import { Badge, Button, Card, CardTitle, Dialog, Icon, IconButton, Tooltip, type IconName } from "../../ui";
+import { Badge, Button, Card, CardTitle, Dialog, Icon, IconButton, Select, Tooltip, type IconName } from "../../ui";
 import type { TrackerDetailsLookup } from "./TrackerCard";
-import { TrackerTable, type HomeTableColumns, type HomeTableColumnWidths, type HomeTableDataColumnId, type TrackerGroup, type TrackerLayout } from "./TrackerTable";
+import { TrackerTable, type HomeTableColumns, type HomeTableColumnWidths, type HomeTableDataColumnId, type SortKey, type SortState, type TrackerGroup, type TrackerLayout } from "./TrackerTable";
 import { createTrackerVelocityTracker } from "./trackerVelocity";
 
 const transports = ["hid", "wifi", "driver", "vrc", "vmc"] as const;
@@ -57,6 +57,10 @@ export interface HomePageProps {
   columnOrder?: MaybeAccessor<readonly HomeTableDataColumnId[] | undefined>;
   /** Persists user-reordered columns back to UI preferences. */
   onColumnOrderChange?: (order: readonly HomeTableDataColumnId[]) => void;
+  /** Controlled tracker list sort (`"bodyPart"`, column sort, or `null` for default). */
+  sort?: MaybeAccessor<SortState | undefined>;
+  /** Persists sort selection back to UI preferences. */
+  onSortChange?: (sort: SortState) => void;
   /** Whether to display battery voltage alongside battery percentage. */
   showBatteryVoltage?: MaybeAccessor<boolean | undefined>;
   /** Whether to display numeric RSSI/ping alongside packet loss. */
@@ -539,6 +543,25 @@ function ResetStrip(props: Pick<HomePageProps, "store" | "router" | "resetMounti
 
 export function HomePage(props: HomePageProps) {
   const layoutOverride = signal<TrackerLayout | null>(null);
+  const localSort = signal<SortState>(null);
+  const activeSort = () => (props.sort !== undefined ? (readProp(props.sort) ?? null) : localSort());
+  const setSort = (next: SortState) => {
+    if (props.onSortChange) {
+      props.onSortChange(next);
+    } else {
+      localSort.set(next);
+    }
+  };
+  const sortItems = computed(() => [
+    { value: "default", title: props.store.t("home-sort-default") },
+    { value: "bodyPart", title: props.store.t("home-sort-body_part") },
+    { value: "name", title: props.store.t("tracker-table-column-name") },
+    { value: "type", title: props.store.t("tracker-table-column-type") },
+    { value: "battery", title: props.store.t("tracker-table-column-battery") },
+    { value: "ping", title: props.store.t("tracker-table-column-ping") },
+    { value: "tps", title: props.store.t("tracker-table-column-tps") },
+    { value: "temperature", title: props.store.t("tracker-table-column-temperature") },
+  ]);
   const velocityTracker = createTrackerVelocityTracker(props.store, props.motionActive);
   const layout = () => layoutOverride() ?? readProp(props.defaultLayout) ?? "table";
   const nextLayoutLabel = () => props.store.t(layout() === "table" ? "settings-home-list-layout-grid" : "settings-home-list-layout-table");
@@ -564,6 +587,17 @@ export function HomePage(props: HomePageProps) {
     return next ?? (previous?.length === index ? previous : previous?.slice(0, index) ?? []);
   });
   const groups = computed(() => {
+    const currentSort = activeSort();
+    if (currentSort?.key === "bodyPart") {
+      const trackerKeys = placements().map((p) => p.key);
+      if (trackerKeys.length === 0) return [];
+      return [{
+        id: "body-order",
+        label: props.store.t("home-sort-body_part"),
+        icon: "tracker" as const,
+        trackerKeys,
+      }];
+    }
     const customNames = readProp(props.dongleNames);
     const dongles = new Map<string, TrackerGroup & { trackerKeys: TrackerKeyId[] }>();
     const customLabel = (id: string) => {
@@ -625,6 +659,39 @@ export function HomePage(props: HomePageProps) {
         <View class="flex-row items-center gap-2">
           <Text role="header" class="text-(length:--type-sm) font-medium text-muted-foreground">{props.store.t("toolbar-assigned_trackers", { count: assigned() })}</Text>
           <View class="h-px flex-1 bg-border" />
+          <View class="flex-row items-center gap-1">
+            <Select
+              testID="home-sort-select"
+              size="sm"
+              class="w-36"
+              items={sortItems()}
+              value={activeSort()?.key ?? "default"}
+              accessibilityLabel={props.store.t("home-sort-label")}
+              onChange={({ value }) => {
+                if (!value || value === "default") {
+                  setSort(null);
+                  return;
+                }
+                const prev = activeSort();
+                setSort({
+                  key: value as SortKey,
+                  dir: prev?.key === value ? prev.dir : "asc",
+                });
+              }}
+            />
+            <If when={activeSort()}>
+              {(current) => (
+                <IconButton
+                  testID="home-sort-direction"
+                  size="sm"
+                  icon={current().dir === "asc" ? "arrow-up" : "arrow-down"}
+                  accessibilityLabel={props.store.t(current().dir === "asc" ? "home-sort-asc" : "home-sort-desc")}
+                  tooltip={<Tooltip label={props.store.t(current().dir === "asc" ? "home-sort-asc" : "home-sort-desc")} />}
+                  onPress={() => setSort({ key: current().key, dir: current().dir === "asc" ? "desc" : "asc" })}
+                />
+              )}
+            </If>
+          </View>
           <IconButton
             testID="home-layout-toggle"
             size="sm" icon={props.homeSettingsSlot ? "layout-grid" : (layout() === "table" ? "layout-grid" : "table")}
@@ -654,6 +721,8 @@ export function HomePage(props: HomePageProps) {
             onColumnWidthsChange={props.onColumnWidthsChange}
             columnOrder={readProp(props.columnOrder)}
             onColumnOrderChange={props.onColumnOrderChange}
+            sort={activeSort()}
+            onSortChange={setSort}
             showBatteryVoltage={readProp(props.showBatteryVoltage)} showNumericSignal={readProp(props.showNumericSignal)}
             highContrast={readProp(props.highContrast)}
             preciseRotation={readProp(props.preciseRotation)}

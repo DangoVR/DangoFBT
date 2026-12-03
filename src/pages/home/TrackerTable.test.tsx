@@ -3,14 +3,17 @@ import { createEngineStore, type OverviewDelta, type SlimeNativeBridge } from ".
 import { createNativeSettingsBackend } from "../settings/liveSettingsBackend";
 import { batteryIcon, batteryTone, signalIcon, signalTone } from "./TrackerCard";
 import {
+  boneSortRank,
   clampColumnWidth,
   DEFAULT_HOME_COLUMN_ORDER,
   normalizeHomeTableColumnOrder,
   parseHomeTableColumnOrder,
   parseHomeTableColumnWidths,
+  parseHomeTableSort,
   reorderHomeTableColumns,
   serializeHomeTableColumnOrder,
   serializeHomeTableColumnWidths,
+  serializeHomeTableSort,
 } from "./TrackerTable";
 
 function createTestStore() {
@@ -206,4 +209,79 @@ test("TrackerTable widens battery column by default and supports drag, keyboard,
   await app.drag("id:tracker-col-header-battery", { x: 160, y: 0 });
   expect(app.layout("id:tracker-col-header-ping")!.x).toBeLessThan(app.layout("id:tracker-col-header-battery")!.x);
   expect(app.layout("text:-38 dBm")!.x).toBeLessThan(app.layout("text:27h 23m")!.x);
+});
+
+test("home table sort helpers, boneSortRank hierarchy, and homeTableSort/dateFormat persistence", async () => {
+  expect(parseHomeTableSort("")).toBeNull();
+  expect(parseHomeTableSort(null)).toBeNull();
+  expect(parseHomeTableSort("invalid")).toBeNull();
+  expect(parseHomeTableSort("unknown:asc")).toBeNull();
+  expect(parseHomeTableSort("bodyPart:sideways")).toBeNull();
+
+  const sort = { key: "bodyPart" as const, dir: "asc" as const };
+  const serialized = serializeHomeTableSort(sort);
+  expect(serialized).toBe("bodyPart:asc");
+  expect(parseHomeTableSort(serialized)).toEqual(sort);
+  expect(serializeHomeTableSort(null)).toBe("");
+
+  expect(boneSortRank("Head")).toBeLessThan(boneSortRank("Neck"));
+  expect(boneSortRank("Neck")).toBeLessThan(boneSortRank("UpperChest"));
+  expect(boneSortRank("UpperChest")).toBeLessThan(boneSortRank("LowerWaist"));
+  expect(boneSortRank("LowerWaist")).toBeLessThan(boneSortRank("Hip"));
+  expect(boneSortRank("Hip")).toBeLessThan(boneSortRank("LeftUpperLeg"));
+  expect(boneSortRank("LeftUpperLeg")).toBeLessThan(boneSortRank("RightFoot"));
+  expect(boneSortRank("RightFoot")).toBeLessThan(boneSortRank("LeftShoulder"));
+  expect(boneSortRank("LeftShoulder")).toBeLessThan(boneSortRank("RightThumbDistal"));
+  expect(boneSortRank("RightThumbDistal")).toBeLessThan(boneSortRank("RightLittleDistal"));
+  expect(boneSortRank("RightLittleDistal")).toBeLessThan(boneSortRank(null));
+  expect(boneSortRank(null)).toBe(boneSortRank(undefined));
+
+  const { store } = createTestStore();
+  const savedPrefs: Record<string, unknown> = {};
+  const backend = createNativeSettingsBackend({
+    store,
+    getPreferences: () => savedPrefs,
+    setPreference: (key, value) => { savedPrefs[key] = value; return { ...savedPrefs }; },
+    getEngineSettings: () => ({ values: {}, profiles: { settings: ["default"], user: ["default"] }, mutedChecklist: [] }),
+    setEngineSetting: () => ({ values: {}, profiles: { settings: ["default"], user: ["default"] }, mutedChecklist: [] }),
+    createProfile: () => ({}),
+    deleteProfile: () => ({}),
+    setChecklistMuted: () => ({}),
+    serialStart: () => ({ ports: [], selection: null, openedPort: null, lines: [] }),
+    serialPoll: () => ({ ports: [], selection: null, openedPort: null, lines: [] }),
+    serialSendCommand: () => {},
+    serialStop: () => {},
+    openConfigDirectory: () => {},
+    readRawConfig: () => "",
+  });
+
+  await backend.set?.("homeTableSort", serialized, 1);
+  expect(backend.values?.()?.homeTableSort).toBe(serialized);
+  expect(parseHomeTableSort(backend.values?.()?.homeTableSort)).toEqual(sort);
+
+  await backend.set?.("dateFormat", "DD.MM.YYYY", 1);
+  expect(backend.values?.()?.dateFormat).toBe("DD.MM.YYYY");
+  store.dispose();
+});
+
+test("TrackerTable renders flat body-order sorting across groups and reverses cleanly", async () => {
+  const app = await open("./TrackerTableSort.harness.tsx", { width: 1280, height: 800, platform: "linux" });
+  await app.waitFor("text:90%");
+
+  // Default grouped order places GroupA (RightFoot / 90%) above GroupB (Head / 20%).
+  expect(app.layout("text:90%")!.y).toBeLessThan(app.layout("text:20%")!.y);
+
+  // Body-part asc flattens groups and sorts Head (20%) before RightFoot (90%).
+  await app.press("id:sort-body-asc");
+  await app.waitUntil(() => app.layout("text:20%")!.y < app.layout("text:90%")!.y);
+  expect(app.layout("text:20%")!.y).toBeLessThan(app.layout("text:90%")!.y);
+
+  // Body-part desc reverses to RightFoot (90%) before Head (20%).
+  await app.press("id:sort-body-desc");
+  await app.waitUntil(() => app.layout("text:90%")!.y < app.layout("text:20%")!.y);
+  expect(app.layout("text:90%")!.y).toBeLessThan(app.layout("text:20%")!.y);
+
+  // Clearing sort restores original group ordering.
+  await app.press("id:sort-clear");
+  expect(app.layout("text:90%")!.y).toBeLessThan(app.layout("text:20%")!.y);
 });

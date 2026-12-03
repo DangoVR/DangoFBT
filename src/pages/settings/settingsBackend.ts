@@ -78,6 +78,7 @@ export interface SettingValues {
   colUrl: boolean;
   homeTableColumnWidths: string;
   homeTableColumnOrder: string;
+  homeTableSort: string;
   showBatteryVoltage: boolean;
   showNumericSignal: boolean;
   automaticRouting: boolean;

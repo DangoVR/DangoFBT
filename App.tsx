@@ -22,7 +22,7 @@ import {
 } from "./src/store";
 import { createAudioController, createResetFeedbackObserver, isWindowForeground, isWindowSurfaceVisible, readStartOnBoot, setupDesktopIntegrations, syncStartOnBoot, type SlimeAudioController } from "./src/desktop";
 import { MainLayout } from "./src/pages/shell";
-import { HomePage, parseHomeTableColumnOrder, parseHomeTableColumnWidths, serializeHomeTableColumnOrder, serializeHomeTableColumnWidths, type PendingWifiDevice, type TrackerDetailsLookup, type WifiDeviceDecision } from "./src/pages/home";
+import { HomePage, parseHomeTableColumnOrder, parseHomeTableColumnWidths, parseHomeTableSort, serializeHomeTableColumnOrder, serializeHomeTableColumnWidths, serializeHomeTableSort, type PendingWifiDevice, type TrackerDetailsLookup, type WifiDeviceDecision } from "./src/pages/home";
 import { VrModePage } from "./src/pages/vr-mode";
 import { ChecklistPage, ChecklistSidebarWidget, readChecklist } from "./src/pages/checklist";
 import { createLiveStayAlignedAdapter, StayAlignedPage } from "./src/pages/stay-aligned";
@@ -640,6 +640,9 @@ export function App(props: AppProps) {
   const homeColumnOrder = computed(() =>
     parseHomeTableColumnOrder(settings?.values?.()?.homeTableColumnOrder),
   );
+  const homeSort = computed(() =>
+    parseHomeTableSort(settings?.values?.()?.homeTableSort),
+  );
   const persistentMutedChecklist = computed(() => new Set(settings?.mutedChecklist?.() ?? []));
   const checklistDetails = computed<ChecklistDetails | null>(() => {
     if (!nativeHandle) return null;
@@ -1234,6 +1237,16 @@ export function App(props: AppProps) {
                   void settings.set!(
                     "homeTableColumnOrder",
                     serializeHomeTableColumnOrder(order),
+                    store.profileEpoch(),
+                  );
+                }
+              : undefined}
+            sort={settings?.set ? homeSort : undefined}
+            onSortChange={settings?.set
+              ? (nextSort) => {
+                  void settings.set!(
+                    "homeTableSort",
+                    serializeHomeTableSort(nextSort),
                     store.profileEpoch(),
                   );
                 }

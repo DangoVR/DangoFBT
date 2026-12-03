@@ -1,5 +1,5 @@
 import { cleanup, computed, effect, LayoutAnimation, PanResponder, reduceMotion, Scroll, signal, Text, View, type JSX, type ViewRef, type ViewStyle } from "nsh";
-import { dongleRoute, trackerRoute, type AppRouter, type EngineStore, type TrackerKeyId, type TrackerSummary } from "../../store";
+import { dongleRoute, trackerRoute, type AppRouter, type Bone, type EngineStore, type TrackerKeyId, type TrackerSummary } from "../../store";
 import type { ChartSample, DongleTelemetry, DongleTrackerSeries, GapEvent, GapLane } from "../../store/telemetry";
 import { Button, Dialog, Icon, IconButton, Tooltip, type IconName, type IconTone } from "../../ui";
 import { DongleDiagnosticScopes, type ChartWindow } from "../charts";
@@ -89,6 +89,8 @@ export interface TrackerTableProps {
   onColumnWidthsChange?: (widths: HomeTableColumnWidths) => void;
   columnOrder?: readonly HomeTableDataColumnId[];
   onColumnOrderChange?: (order: readonly HomeTableDataColumnId[]) => void;
+  sort?: SortState;
+  onSortChange?: (sort: SortState) => void;
   showBatteryVoltage?: boolean;
   showNumericSignal?: boolean;
   highContrast?: boolean;
@@ -99,8 +101,99 @@ export interface TrackerTableProps {
   active?: () => boolean;
 }
 
-type SortKey = "name" | "type" | "battery" | "ping" | "tps" | "temperature";
-type SortState = { readonly key: SortKey; readonly dir: "asc" | "desc" } | null;
+export type SortKey = "bodyPart" | "name" | "type" | "battery" | "ping" | "tps" | "temperature";
+export type SortState = { readonly key: SortKey; readonly dir: "asc" | "desc" } | null;
+
+const VALID_SORT_KEYS: ReadonlySet<string> = new Set([
+  "bodyPart",
+  "name",
+  "type",
+  "battery",
+  "ping",
+  "tps",
+  "temperature",
+]);
+
+export function parseHomeTableSort(raw: string | null | undefined): SortState {
+  if (!raw) return null;
+  const parts = raw.split(":");
+  if (parts.length !== 2) return null;
+  const [key, dir] = parts;
+  if (!VALID_SORT_KEYS.has(key!) || (dir !== "asc" && dir !== "desc")) return null;
+  return { key: key as SortKey, dir };
+}
+
+export function serializeHomeTableSort(sort: SortState): string {
+  return sort ? `${sort.key}:${sort.dir}` : "";
+}
+
+const BONE_SORT_RANK: Readonly<Record<Bone, number>> = {
+  Head: 0,
+  Neck: 1,
+  UpperChest: 2,
+  LowerChest: 3,
+  UpperWaist: 4,
+  LowerWaist: 5,
+  Hip: 6,
+  LeftUpperLeg: 10,
+  RightUpperLeg: 11,
+  LeftLowerLeg: 12,
+  RightLowerLeg: 13,
+  LeftFoot: 14,
+  RightFoot: 15,
+  LeftBigToe: 16,
+  LeftIndexToe: 17,
+  LeftMiddleToe: 18,
+  LeftRingToe: 19,
+  LeftLittleToe: 20,
+  RightBigToe: 21,
+  RightIndexToe: 22,
+  RightMiddleToe: 23,
+  RightRingToe: 24,
+  RightLittleToe: 25,
+  LeftShoulder: 30,
+  RightShoulder: 31,
+  LeftUpperArm: 32,
+  RightUpperArm: 33,
+  LeftLowerArm: 34,
+  RightLowerArm: 35,
+  LeftHand: 36,
+  RightHand: 37,
+  LeftThumbMetacarpal: 38,
+  LeftThumbProximal: 39,
+  LeftThumbDistal: 40,
+  LeftIndexProximal: 41,
+  LeftIndexIntermediate: 42,
+  LeftIndexDistal: 43,
+  LeftMiddleProximal: 44,
+  LeftMiddleIntermediate: 45,
+  LeftMiddleDistal: 46,
+  LeftRingProximal: 47,
+  LeftRingIntermediate: 48,
+  LeftRingDistal: 49,
+  LeftLittleProximal: 50,
+  LeftLittleIntermediate: 51,
+  LeftLittleDistal: 52,
+  RightThumbMetacarpal: 53,
+  RightThumbProximal: 54,
+  RightThumbDistal: 55,
+  RightIndexProximal: 56,
+  RightIndexIntermediate: 57,
+  RightIndexDistal: 58,
+  RightMiddleProximal: 59,
+  RightMiddleIntermediate: 60,
+  RightMiddleDistal: 61,
+  RightRingProximal: 62,
+  RightRingIntermediate: 63,
+  RightRingDistal: 64,
+  RightLittleProximal: 65,
+  RightLittleIntermediate: 66,
+  RightLittleDistal: 67,
+};
+
+export function boneSortRank(bone: Bone | null | undefined): number {
+  return bone ? BONE_SORT_RANK[bone] : 999;
+}
 
 interface ColumnSpec {
   readonly id: HomeTableColumnId;
@@ -279,6 +372,14 @@ function sortKeys(
     if (!a || !b) return 0;
     let cmp = 0;
     switch (sort.key) {
+      case "bodyPart": {
+        const ra = boneSortRank(a.assignedBone);
+        const rb = boneSortRank(b.assignedBone);
+        cmp = ra !== rb
+          ? ra - rb
+          : trackerName(a, details?.(ka)).localeCompare(trackerName(b, details?.(kb)));
+        break;
+      }
       case "name":
         cmp = trackerName(a, details?.(ka)).localeCompare(trackerName(b, details?.(kb)));
         break;
@@ -1047,7 +1148,8 @@ function ColumnHeaderCell(props: {
 export function TrackerTable(props: TrackerTableProps) {
   const collapsed = signal<ReadonlySet<string>>(new Set());
   const width = signal<number | undefined>(undefined);
-  const sort = signal<SortState>(null);
+  const localSort = signal<SortState>(null);
+  const activeSort = () => (props.sort !== undefined ? props.sort : localSort());
   const localWidths = signal<HomeTableColumnWidths>({});
   const localOrder = signal<readonly HomeTableDataColumnId[] | null>(null);
   const activeDrag = signal<{ readonly id: HomeTableColumnId; readonly width: number } | null>(null);
@@ -1167,11 +1269,17 @@ export function TrackerTable(props: TrackerTableProps) {
   }
 
   function cycleSort(key: SortKey) {
-    sort.update((current) => {
-      if (!current || current.key !== key) return { key, dir: "asc" };
-      if (current.dir === "asc") return { key, dir: "desc" };
-      return null;
-    });
+    const current = activeSort();
+    const next: SortState = !current || current.key !== key
+      ? { key, dir: "asc" }
+      : current.dir === "asc"
+        ? { key, dir: "desc" }
+        : null;
+    if (props.onSortChange) {
+      props.onSortChange(next);
+    } else {
+      localSort.set(next);
+    }
   }
 
   function Groups(): JSX.Element {
@@ -1180,7 +1288,7 @@ export function TrackerTable(props: TrackerTableProps) {
         {(group) => (
           <TrackerGroupSection
             group={group()} store={props.store} router={props.router} trackerDetails={props.trackerDetails}
-            table={props.layout === "table"} orderedColumns={activeDataColumns()} columnWidths={effectiveWidths()} sort={sort()}
+            table={props.layout === "table"} orderedColumns={activeDataColumns()} columnWidths={effectiveWidths()} sort={activeSort()}
             showBatteryVoltage={props.showBatteryVoltage} showNumericSignal={props.showNumericSignal}
             highContrast={props.highContrast} preciseRotation={props.preciseRotation} rawSlimeRotation={props.rawSlimeRotation}
             velocityFor={props.velocityFor} warningFor={props.warningFor}
@@ -1207,7 +1315,7 @@ export function TrackerTable(props: TrackerTableProps) {
                   <ColumnHeaderCell
                     column={column()}
                     label={props.store.t(column().label)}
-                    sortState={sort()}
+                    sortState={activeSort()}
                     dragState={reorderDrag()}
                     onSort={cycleSort}
                     onMeasureName={column().id === "name" ? (w) => { measuredNameWidth = w; } : undefined}
