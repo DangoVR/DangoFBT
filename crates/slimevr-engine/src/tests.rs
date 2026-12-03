@@ -3554,3 +3554,298 @@ fn occluded_hand_controller_clears_solver_position_target_until_active_again() {
         restored_wrist.distance(forward_target)
     );
 }
+
+#[test]
+fn stay_aligned_recording_succeeds_across_hid_wom_sleep_and_ignores_lone_stale_foot() {
+    use crate::StayAlignedRecordingPhase::Completed;
+    use slimevr_domain::StayAlignedPreset::Standing;
+
+    let mut settings = SettingsProfile::default();
+    settings.set_mounting_method(slimevr_state::MountingMethod::Manual);
+    let snapshot = slimevr_state::PersistentSnapshot::from_profiles(
+        slimevr_domain::Revision(0),
+        slimevr_state::GlobalConfig::default(),
+        settings,
+        slimevr_state::UserProfile::default(),
+        slimevr_state::DevicesConfig::default(),
+    );
+    let mut solver = SkeletonSolver::new([BoneState::DEFAULT; BONE_COUNT]);
+    solver.options.smoothing_strength = 0.0;
+    solver.options.prediction_strength = 0.0;
+    let mut core = TrackingCore::with_snapshot(solver, &snapshot);
+    let mut out = Collect::default();
+    let mut ring = AdmissionRing::new(64, 4);
+
+    // 5-point HID setup + one lone LeftFoot (which should not block 5-point recording if it goes stale).
+    let bones = [
+        Bone::Hip,
+        Bone::LeftUpperLeg,
+        Bone::RightUpperLeg,
+        Bone::LeftLowerLeg,
+        Bone::RightLowerLeg,
+        Bone::LeftFoot,
+    ];
+    admit(&mut ring, 0, open(channel(1, 0), TransportOrigin::HidV3));
+    admit(&mut ring, 0, open(channel(2, 0), TransportOrigin::Driver));
+    for (index, bone) in bones.into_iter().enumerate() {
+        let ch = if index < 5 {
+            channel(1, index as u16)
+        } else {
+            channel(2, 0)
+        };
+        let id = if index < 5 {
+            HardwareTrackerId::HidRadio {
+                wireless_addr: [0, 0, 0, 0, 0, (index + 1) as u8],
+            }
+        } else {
+            HardwareTrackerId::Driver {
+                hardware_id: "lone-foot".into(),
+            }
+        };
+        admit(&mut ring, 0, registered(ch, id, Some(bone)));
+        admit(&mut ring, 0, sample(ch, 0, 0.0));
+    }
+    core.advance(ring.seal(ms(0)), &mut out);
+    let epoch = core.project_overview().profile_epoch;
+    for row in core.project_overview().trackers {
+        if let TrackerIdentity::Persistent(HardwareTrackerId::HidRadio { wireless_addr }) =
+            row.identity
+        {
+            let bone = bones[usize::from(wireless_addr[5] - 1)];
+            admit(
+                &mut ring,
+                1,
+                command(
+                    10 + u64::from(wireless_addr[5]),
+                    Command::AssignTracker {
+                        tracker: row.key,
+                        epoch,
+                        bone: Some(bone),
+                    },
+                ),
+            );
+        }
+    }
+    admit(&mut ring, 1, command(1, Command::Reset(ResetKind::Full)));
+    core.advance(ring.seal(ms(1)), &mut out);
+
+    // Settle resting on all trackers, then put RightLowerLeg (HID) into WOM sleep window during countdown.
+    for at in [10, 1020] {
+        for index in 0..bones.len() {
+            let ch = if index < 5 {
+                channel(1, index as u16)
+            } else {
+                channel(2, 0)
+            };
+            admit(
+                &mut ring,
+                at,
+                sample(ch, at, 0.0002 * ((at % 7) as f32 + 1.0)),
+            );
+        }
+        core.advance(ring.seal(ms(at)), &mut out);
+    }
+    let sleeping_ch = channel(1, 4);
+    admit(
+        &mut ring,
+        1020,
+        WorldInput::Ingress(IngressEvent::WakeOnMotion {
+            channel: sleeping_ch,
+            captured_at: CaptureTime(ms(1020)),
+            deadline: Some(ms(3520)),
+        }),
+    );
+    admit(
+        &mut ring,
+        1030,
+        command(2, Command::StayAlignedRecordPose { pose: Standing }),
+    );
+    core.advance(ring.seal(ms(1030)), &mut out);
+
+    // Keep the other 4 core HID trackers fresh while RightLowerLeg enters WOM sleep (past 2s HID timeout)
+    // and the lone LeftFoot stops updating completely (stale past 2s).
+    for at in [2800, 3500] {
+        for index in 0..4 {
+            admit(
+                &mut ring,
+                at,
+                sample(
+                    channel(1, index as u16),
+                    at,
+                    0.0002 * ((at % 7) as f32 + 1.0),
+                ),
+            );
+        }
+        core.advance(ring.seal(ms(at)), &mut out);
+    }
+    core.advance(ring.seal(ms(4030)), &mut out);
+
+    let overview = core.project_overview();
+    let sleeping_row = overview
+        .trackers
+        .iter()
+        .find(|row| row.assigned_bone == Some(Bone::RightLowerLeg))
+        .unwrap();
+    assert_eq!(
+        sleeping_row.status,
+        TrackerStatus::Active(ActiveStatus::Sleeping)
+    );
+    assert!(sleeping_row.stay_aligned_locked);
+    assert_eq!(
+        core.calibration_status()
+            .stay_aligned_recording
+            .unwrap()
+            .phase,
+        Completed,
+        "HID WOM sleep or lone stale foot blocked 5-point recording: {:?}",
+        core.calibration_status().stay_aligned_recording.unwrap()
+    );
+}
+
+#[test]
+fn stay_aligned_dual_foot_recording_rejects_disconnect_downgrade_and_live_roll_drift() {
+    use crate::StayAlignedRecordingFailure::WrongPose;
+    use crate::StayAlignedRecordingPhase::{Failed, Running};
+    use slimevr_domain::StayAlignedPreset::Standing;
+
+    let mut settings = SettingsProfile::default();
+    settings.set_mounting_method(slimevr_state::MountingMethod::Manual);
+    let mut user = slimevr_state::UserProfile::default();
+    user.stay_aligned_poses.insert(
+        "STANDING".into(),
+        slimevr_state::StayAlignedPoseConfig {
+            recorded: true,
+            enabled: true,
+            upper_leg_angle_in_deg: 2.0,
+            lower_leg_angle_in_deg: 3.0,
+            foot_angle_in_deg: 14.5,
+        },
+    );
+    let snapshot = slimevr_state::PersistentSnapshot::from_profiles(
+        slimevr_domain::Revision(0),
+        slimevr_state::GlobalConfig::default(),
+        settings,
+        user,
+        slimevr_state::DevicesConfig::default(),
+    );
+    let mut solver = SkeletonSolver::new([BoneState::DEFAULT; BONE_COUNT]);
+    solver.options.smoothing_strength = 0.0;
+    solver.options.prediction_strength = 0.0;
+    let mut core = TrackingCore::with_snapshot(solver, &snapshot);
+    let mut out = Collect::default();
+    let mut ring = AdmissionRing::new(64, 4);
+    let bones = [
+        Bone::Hip,
+        Bone::LeftUpperLeg,
+        Bone::RightUpperLeg,
+        Bone::LeftLowerLeg,
+        Bone::RightLowerLeg,
+        Bone::LeftFoot,
+        Bone::RightFoot,
+    ];
+    admit(&mut ring, 0, open(channel(1, 0), TransportOrigin::Driver));
+    admit(&mut ring, 0, open(channel(2, 0), TransportOrigin::Driver));
+    for (index, bone) in bones.into_iter().enumerate() {
+        let ch = if index < 6 {
+            channel(1, index as u16)
+        } else {
+            channel(2, 0)
+        };
+        let id = HardwareTrackerId::Driver {
+            hardware_id: format!("sa-df-{bone:?}").into(),
+        };
+        admit(&mut ring, 0, registered(ch, id, Some(bone)));
+        admit(&mut ring, 0, sample(ch, 0, 0.0));
+    }
+    admit(&mut ring, 0, command(1, Command::Reset(ResetKind::Full)));
+    core.advance(ring.seal(ms(0)), &mut out);
+
+    let send_pose = |ring: &mut AdmissionRing, at: u64, roll_deg: f32| {
+        for (index, bone) in bones.into_iter().enumerate() {
+            let ch = if index < 6 {
+                channel(1, index as u16)
+            } else {
+                channel(2, 0)
+            };
+            let base = if bone == Bone::RightFoot {
+                Rotation::<WorldSpace, WorldSpace>::from_axis_angle(
+                    Vector::Z,
+                    roll_deg.to_radians(),
+                )
+            } else {
+                Rotation::IDENTITY
+            };
+            let jitter = Rotation::<WorldSpace, WorldSpace>::from_euler_yxz(
+                0.0,
+                0.0002 * ((at % 7) as f32 + 1.0),
+                0.0,
+            );
+            let rot = jitter * base;
+            admit(
+                ring,
+                at,
+                WorldInput::Ingress(IngressEvent::Sample {
+                    channel: ch,
+                    sample: RawSample {
+                        captured_at: CaptureTime(ms(at)),
+                        pose_time: PoseTime(ms(at)),
+                        rotation: Some(RawRotation::from_wire_xyzw(rot.xyzw())),
+                        position: None,
+                        accel_mps2: None,
+                        mag_ut: None,
+                    },
+                }),
+            );
+        }
+    };
+
+    // Case 1: settle Resting at 59.5 deg roll (still has_yaw), then drift slightly to 60.5 deg (< 2 deg
+    // motion threshold so Resting stays locked on 59.5 deg, while live calibrated orientation is 60.5 deg -> !has_yaw).
+    for at in [10, 1020] {
+        send_pose(&mut ring, at, 59.5);
+        core.advance(ring.seal(ms(at)), &mut out);
+    }
+    admit(
+        &mut ring,
+        1030,
+        command(2, Command::StayAlignedRecordPose { pose: Standing }),
+    );
+    core.advance(ring.seal(ms(1030)), &mut out);
+    for at in [3500, 7500, 11500, 13800] {
+        send_pose(&mut ring, at, 60.5);
+        core.advance(ring.seal(ms(at)), &mut out);
+    }
+    core.advance(ring.seal(ms(14030)), &mut out);
+    let drift_rec = core.calibration_status().stay_aligned_recording.unwrap();
+    assert_eq!(drift_rec.failure, Some(WrongPose));
+    assert!(matches!(drift_rec.phase, Failed(Some(_))));
+
+    // Case 2: start recording in valid dual-foot resting pose, then disconnect RightFoot mid-countdown.
+    // Must stay waiting / NOT downgrade and overwrite existing foot_angle_in_deg with 0.0.
+    out.effects.clear();
+    for at in [20_000, 21_020] {
+        send_pose(&mut ring, at, 0.0);
+        core.advance(ring.seal(ms(at)), &mut out);
+    }
+    admit(
+        &mut ring,
+        21_030,
+        command(3, Command::StayAlignedRecordPose { pose: Standing }),
+    );
+    core.advance(ring.seal(ms(21_030)), &mut out);
+    admit(&mut ring, 22_000, close(channel(2, 0)));
+    core.advance(ring.seal(ms(24_030)), &mut out);
+    assert_eq!(
+        core.calibration_status()
+            .stay_aligned_recording
+            .unwrap()
+            .phase,
+        Running,
+        "mid-countdown foot disconnect must not downgrade dual-foot recording to 0.0"
+    );
+    assert!(!out.effects.iter().any(|effect| matches!(
+        effect,
+        EngineEffect::ScheduleSave { snapshot, .. }
+            if snapshot.user().stay_aligned_poses.get("STANDING").is_some_and(|p| p.foot_angle_in_deg == 0.0)
+    )));
+}

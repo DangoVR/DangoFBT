@@ -494,12 +494,12 @@ impl MovingCost {
         };
         let mut average = CircularMean::default();
         let mut external_weight = 0.0_f32;
-        if let Some((head, freshness)) = first(Head).filter(|(q, _)| has_yaw(*q)) {
+        if let Some((head, freshness)) = first(Head).filter(|(q, _)| has_yaw(*q))
+            && bone != Head
+        {
             let w = center_weight(Head) * freshness;
             average.add(tracker_yaw(head), w);
-            if bone != Head {
-                external_weight += w;
-            }
+            external_weight += w;
         }
         let mut upper: [Option<(Angle, f32)>; UPPER.len()] = [None; UPPER.len()];
         for (i, part) in UPPER.into_iter().enumerate() {
@@ -514,9 +514,9 @@ impl MovingCost {
                 }
                 let yaw = tracker_yaw(q);
                 upper[i].get_or_insert((yaw, freshness));
-                let w = center_weight(part) * freshness;
-                average.add(yaw, w);
                 if part != bone {
+                    let w = center_weight(part) * freshness;
+                    average.add(yaw, w);
                     external_weight += w;
                 }
             }
@@ -526,9 +526,9 @@ impl MovingCost {
             let (q, freshness) = first(part).filter(|(q, _)| has_yaw(*q))?;
             let yaw = tracker_yaw(q);
             leg_yaw[i] = (yaw, freshness);
-            let w = center_weight(part) * freshness;
-            average.add(yaw, w);
             if part != bone {
+                let w = center_weight(part) * freshness;
+                average.add(yaw - pose_offset(part, pose), w);
                 external_weight += w;
             }
         }
@@ -1019,5 +1019,45 @@ mod tests {
             n
         });
         assert!(MovingCost::new(Bone::LeftUpperLeg, poses, &stale_neighbors).is_none());
+
+        // Unequal freshness with non-zero relaxed leg offsets must NOT pull a leg sitting at its exact target offset.
+        let splay_poses = RelaxedPoses {
+            standing: Some(RelaxedPose {
+                upper_leg: Angle::from_degrees(10.0),
+                ..RelaxedPose::default()
+            }),
+            ..RelaxedPoses::default()
+        };
+        let splay_neighbors = [
+            (Bone::Hip, 0.0_f32, Duration::from_millis(1750)),
+            (Bone::LeftUpperLeg, 10.0, Duration::ZERO),
+            (Bone::RightUpperLeg, -10.0, Duration::from_millis(1750)),
+            (Bone::LeftLowerLeg, 0.0, Duration::from_millis(1750)),
+            (Bone::RightLowerLeg, 0.0, Duration::from_millis(1750)),
+        ]
+        .map(|(bone, deg, age)| YawNeighbor {
+            bone,
+            status: ActiveStatus::Ok,
+            calibrated_world: yaw_rotation(deg.to_radians()).into_space(),
+            age,
+        });
+        let cost = MovingCost::new(Bone::LeftUpperLeg, splay_poses, &splay_neighbors)
+            .expect("sufficient external weight");
+        assert!(
+            (cost.center.degrees() - 10.0).abs() < 1e-3,
+            "external de-biased center drifted from +10 deg: {}",
+            cost.center.degrees()
+        );
+        let mut splay_state = StayAlignedTrackerState::new();
+        let splay_obs = YawObservation {
+            bone: Some(Bone::LeftUpperLeg),
+            motion: YawMotion::Rotating,
+            poses: splay_poses,
+            ..YawObservation::default()
+        };
+        splay_state.correct(raw(10.0_f32.to_radians()), 0.01, splay_obs, || {
+            &splay_neighbors
+        });
+        assert_eq!(splay_state.accumulated_yaw_rad(), 0.0);
     }
 }

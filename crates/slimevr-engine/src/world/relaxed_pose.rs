@@ -32,6 +32,7 @@ pub(super) struct Recording {
     id: u64,
     pose: StayAlignedPreset,
     started: MonoTime,
+    record_feet: bool,
     status: JobProgress,
     failure: Option<StayAlignedRecordingFailure>,
 }
@@ -98,6 +99,8 @@ impl World {
         self.cancel_recording(sink);
         let id = self.relaxed_recording.as_ref().map_or(1, |r| r.id + 1);
         let ready = self.recording_ready();
+        let record_feet = self.orientations[Bone::LeftFoot.index()].is_some()
+            && self.orientations[Bone::RightFoot.index()].is_some();
         let (status, failure) = match ready {
             Ok(()) => (JobProgress::Running { pct: 0 }, None),
             Err(reason) => (JobProgress::Failed(reason.message().into()), Some(reason)),
@@ -106,6 +109,7 @@ impl World {
             id,
             pose,
             started: at,
+            record_feet,
             status,
             failure,
         };
@@ -194,7 +198,8 @@ impl World {
         if elapsed < COUNTDOWN {
             return false;
         }
-        let (outcome, failure) = match self.measure_pose(at, recording.pose) {
+        let (outcome, failure) = match self.measure_pose(at, recording.pose, recording.record_feet)
+        {
             Ok(config) => {
                 self.user
                     .stay_aligned_poses
@@ -225,23 +230,28 @@ impl World {
         &self,
         at: MonoTime,
         target: StayAlignedPreset,
+        record_feet: bool,
     ) -> Result<StayAlignedPoseConfig, StayAlignedRecordingFailure> {
         const FRESH_ROTATION_WINDOW: Duration = Duration::from_millis(2000);
+        let feet_present = self.orientations[Bone::LeftFoot.index()].is_some()
+            && self.orientations[Bone::RightFoot.index()].is_some();
         if !LEGS
             .into_iter()
             .all(|bone| self.orientations[bone.index()].is_some())
             || !UPPER
                 .into_iter()
                 .any(|bone| self.orientations[bone.index()].is_some())
+            || (record_feet && !feet_present)
         {
             return Err(StayAlignedRecordingFailure::MissingTrackers);
         }
         let mut resting = [None; slimevr_domain::BONE_COUNT];
-        for bone in UPPER
-            .into_iter()
-            .chain(LEGS)
-            .chain([Bone::LeftFoot, Bone::RightFoot])
-        {
+        for bone in UPPER.into_iter().chain(LEGS).chain(
+            record_feet
+                .then_some([Bone::LeftFoot, Bone::RightFoot])
+                .into_iter()
+                .flatten(),
+        ) {
             if self.orientations[bone.index()].is_none() {
                 continue;
             }
@@ -275,7 +285,9 @@ impl World {
             return Err(StayAlignedRecordingFailure::WrongPose);
         }
         for bone in LEGS {
-            if resting[bone.index()].is_some_and(|rot| !has_yaw(rot)) {
+            if resting[bone.index()].is_some_and(|rot| !has_yaw(rot))
+                || self.orientations[bone.index()].is_some_and(|rot| !has_yaw(rot))
+            {
                 return Err(StayAlignedRecordingFailure::WrongPose);
             }
         }
@@ -286,17 +298,23 @@ impl World {
                     ((yaw(left) - yaw(right)) * 0.5).degrees()
                 })
         };
-        let foot_angle_in_deg = match (
-            resting[Bone::LeftFoot.index()],
-            resting[Bone::RightFoot.index()],
-        ) {
-            (Some(left), Some(right)) => {
-                if !has_yaw(left) || !has_yaw(right) {
-                    return Err(StayAlignedRecordingFailure::WrongPose);
-                }
-                ((yaw(left) - yaw(right)) * 0.5).degrees()
+        let foot_angle_in_deg = if record_feet {
+            let Some((left, right)) =
+                resting[Bone::LeftFoot.index()].zip(resting[Bone::RightFoot.index()])
+            else {
+                return Err(StayAlignedRecordingFailure::MissingTrackers);
+            };
+            let Some((live_left, live_right)) = self.orientations[Bone::LeftFoot.index()]
+                .zip(self.orientations[Bone::RightFoot.index()])
+            else {
+                return Err(StayAlignedRecordingFailure::MissingTrackers);
+            };
+            if !has_yaw(left) || !has_yaw(right) || !has_yaw(live_left) || !has_yaw(live_right) {
+                return Err(StayAlignedRecordingFailure::WrongPose);
             }
-            _ => 0.0,
+            ((yaw(left) - yaw(right)) * 0.5).degrees()
+        } else {
+            0.0
         };
         Ok(StayAlignedPoseConfig {
             recorded: true,

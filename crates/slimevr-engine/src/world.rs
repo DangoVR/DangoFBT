@@ -1172,7 +1172,13 @@ impl World {
                 expired = true;
             }
             if expired {
-                input.motion = TrackerMotion::default();
+                let keep_resting = input.transport_status
+                    == TrackerStatus::Active(ActiveStatus::Sleeping)
+                    && matches!(input.motion.motion, YawMotion::Resting(_));
+                if !keep_resting {
+                    input.motion = TrackerMotion::default();
+                }
+                let locked = keep_resting && input.stay_aligned_locked();
                 let disconnected = input.transport_status == TrackerStatus::Disconnected;
                 let revision = self.changed();
                 let telemetry = self
@@ -1181,7 +1187,7 @@ impl World {
                     .expect("watchdog tracker exists");
                 *telemetry.row_revision = revision;
                 *telemetry.tps = 0;
-                *telemetry.stay_aligned_locked = false;
+                *telemetry.stay_aligned_locked = locked;
                 if disconnected {
                     *telemetry.ping_ms = None;
                     *telemetry.stay_aligned_yaw_deg = None;
