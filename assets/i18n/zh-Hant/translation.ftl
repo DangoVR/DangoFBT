@@ -172,8 +172,8 @@ skeleton_bone-LOWER_LEG = 小腿長度
 skeleton_bone-LOWER_LEG-desc = 這是從膝蓋到腳踝的距離。
     調整時，請先正確調整「{ skeleton_bone-leg_group }」，然後修改此數值，
     直到您的虛擬膝蓋與真實膝蓋處於同一高度。
-skeleton_bone-FOOT_DISTANCE = Ankle Height
-skeleton_bone-FOOT_DISTANCE-desc = This is the vertical distance from your ankle pivot to the floor.
+skeleton_bone-FOOT_DISTANCE = 腳踝高度
+skeleton_bone-FOOT_DISTANCE-desc = 從腳踝樞軸到地面的垂直距離。
 skeleton_bone-FOOT_LENGTH = 腳部長度
 skeleton_bone-FOOT_LENGTH-desc = 這是從腳踝到腳趾的距離。
     若要調整，請踮起腳尖，修改此數值，直到虛擬的腳部與實際腳部對齊。
@@ -281,7 +281,7 @@ tracker-table-column-rotation = 旋轉 X/Y/Z
 tracker-table-column-position = 位置 X/Y/Z
 tracker-table-column-stay_aligned = 持續校正
 tracker-table-column-url = URL
-tracker-table-column-pairing_id = Pairing ID
+tracker-table-column-pairing_id = 配對序號
 
 ## Tracker rotation
 tracker-rotation-front = 前
@@ -305,7 +305,7 @@ tracker-infos-mac_address = MAC 位址
 tracker-infos-imu = 慣性測量單元 (IMU)
 tracker-infos-board_type = 主板
 tracker-infos-network_version = 通訊協定版本
-tracker-infos-pairing_id = Pairing ID
+tracker-infos-pairing_id = 配對序號
 tracker-infos-magnetometer = 磁力計
 tracker-infos-magnetometer-status-v1 =
     { $status ->
@@ -579,9 +579,9 @@ settings-general-tracker_mechanics-yaw-reset-smooth-time-description = 進行左
 settings-general-tracker_mechanics-save_mounting_reset = 儲存自動配戴重置的校正
 settings-general-tracker_mechanics-save_mounting_reset-description = 儲存自動配戴重置的校正，重新啟動 { -app-name } 後不需要再進行校正。
     本設定適用於動捕服，因為多次穿戴後追蹤器的位置不會變化。<b>不建議一般使用者使用！</b>
-settings-general-fk_settings-reset_settings-auto_lying_yaw_reset = Auto lying yaw reset
-settings-general-fk_settings-reset_settings-auto_lying_yaw_reset-description = Automatically align horizontal yaw using head and bone longitudinal axes when lying supine or on your side.
-    Keep your legs straight and chin neutral when resetting on your side.
+settings-general-fk_settings-reset_settings-auto_lying_yaw_reset = 躺姿自動偏擺重置
+settings-general-fk_settings-reset_settings-auto_lying_yaw_reset-description = 偵測到平躺或側躺時，自動改用頭頂與骨骼縱軸的水平方向執行偏擺重置。
+    側躺重置時請保持腿部伸直、頭部保持中立。
 settings-general-tracker_mechanics-magnetometer_group = 磁力計
 settings-general-tracker_mechanics-connection_group = 連線
 settings-general-tracker_mechanics-use_mag_on_all_trackers = 在有磁力計支援的 IMU 追蹤器上啟用磁力計
@@ -2320,38 +2320,38 @@ installer-task-esp_cp210x = 安裝 ESP USB 驅動程式：CP210x（NodeMCU v2 / 
 installer-task-esp_ch343 = 安裝 ESP USB 驅動程式：CH343 / CH9102x（ESP32-C3/S3 等新款開發板）
 
 ## Upstream parity & quality additions
-settings-serial-clear_pairing = Clear Pairing
-settings-serial-clear_pairing-confirm = Clear pairing on { $tracker }?
-settings-serial-clear_pairing-loss = Paired tracker bonds stored on this device will be erased.
-home-sort-label = Sort trackers
-home-sort-default = Default (by device)
-home-sort-body_part = Body Part
-home-sort-asc = Ascending
-home-sort-desc = Descending
-tracker-warmup-label = Thermal readiness
-tracker-warmup-startup_hold-short = Keep still ({ $secs }s)
-tracker-warmup-startup_hold-detail = Keep the tracker still for { $secs } more seconds so gyro bias can settle after startup.
-tracker-warmup-cold_start-short = Cold start
-tracker-warmup-cold_start-detail = Cold start detected (BMI160 below 15 °C). Turn the tracker off, let it warm up to room temperature, then turn it on again.
-tracker-warmup-warming_up-short = Warming up ({ $mins }m)
-tracker-warmup-warming_up-detail = Temperature stability not yet confirmed (running for { $mins } min). Informational only; calibration does not wait for this.
-tracker-warmup-stable-short = Temperature stable
-tracker-warmup-stable-detail = IMU temperature has stabilized (< 0.5 °C change). Informational only.
-settings-osc-vmc-avatar-add = Add VRM
-settings-osc-vmc-avatar-remove = Remove { $name }
-settings-interface-appearance-date_format = Date format
-settings-interface-appearance-date_format-description = Controls how dates are displayed in logs, About info, and firmware build dates.
-settings-interface-appearance-date_format-auto = Automatic ({ $sample })
-settings-interface-sounds-custom_title = Custom feedback sounds
-settings-interface-sounds-custom_description = Choose custom audio files (WAV, OGG, FLAC, or MP3) for individual feedback cues.
-settings-interface-sounds-default = Built-in default
-settings-interface-sounds-choose = Choose
-settings-interface-sounds-preview = Preview sound
-settings-interface-sounds-reset = Reset
-settings-interface-sounds-slot-full_reset = Full reset
-settings-interface-sounds-slot-yaw_reset = Yaw reset
-settings-interface-sounds-slot-mounting_reset = Mounting reset
-settings-interface-sounds-slot-countdown = Countdown tick
-settings-interface-sounds-slot-tracking_pause = Pause tracking
-settings-interface-sounds-slot-tracking_play = Resume tracking
-settings-interface-sounds-slot-mew = Reset chime (mew)
+settings-serial-clear_pairing = 清除配對
+settings-serial-clear_pairing-confirm = 確定要清除「{ $tracker }」上的配對嗎？
+settings-serial-clear_pairing-loss = 此裝置上儲存的配對追蹤器綁定將會被清除。
+home-sort-label = 排序方式
+home-sort-default = 預設（依裝置分組）
+home-sort-body_part = 身體部位
+home-sort-asc = 升序
+home-sort-desc = 降序
+tracker-warmup-label = 溫度穩定狀態
+tracker-warmup-startup_hold-short = 請保持靜止 ({ $secs }s)
+tracker-warmup-startup_hold-detail = 請繼續保持追蹤器靜止 { $secs } 秒，以便開機後陀螺儀零偏穩定。
+tracker-warmup-cold_start-short = 低溫冷啟動
+tracker-warmup-cold_start-detail = 偵測到低溫冷啟動（BMI160 低於 15 °C）。請關閉追蹤器，待其回溫至室溫後再重新開機。
+tracker-warmup-warming_up-short = 預熱中 ({ $mins }m)
+tracker-warmup-warming_up-detail = 溫度穩定性尚未確認（已執行 { $mins } 分鐘）。僅供參考提示，校準不會因此等待。
+tracker-warmup-stable-short = 溫度已穩定
+tracker-warmup-stable-detail = IMU 溫度已趨於穩定（變化小於 0.5 °C）。僅供參考提示。
+settings-osc-vmc-avatar-add = 新增 VRM
+settings-osc-vmc-avatar-remove = 移除 { $name }
+settings-interface-appearance-date_format = 日期格式
+settings-interface-appearance-date_format-description = 控制日誌檢視器、「關於」資訊與韌體建置日期的顯示格式。
+settings-interface-appearance-date_format-auto = 自動（{ $sample }）
+settings-interface-sounds-custom_title = 自訂提示音效
+settings-interface-sounds-custom_description = 為各項提示音效選擇自訂音訊檔案（WAV、OGG、FLAC 或 MP3）。
+settings-interface-sounds-default = 內建預設
+settings-interface-sounds-choose = 選擇
+settings-interface-sounds-preview = 試聽音效
+settings-interface-sounds-reset = 重置
+settings-interface-sounds-slot-full_reset = 完整重置
+settings-interface-sounds-slot-yaw_reset = 偏擺重置
+settings-interface-sounds-slot-mounting_reset = 配戴重置
+settings-interface-sounds-slot-countdown = 倒數計時提示音
+settings-interface-sounds-slot-tracking_pause = 暫停追蹤
+settings-interface-sounds-slot-tracking_play = 恢復追蹤
+settings-interface-sounds-slot-mew = 重置完成提示音（mew）
