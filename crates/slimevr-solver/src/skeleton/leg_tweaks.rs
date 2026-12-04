@@ -2,6 +2,7 @@ use std::time::Duration;
 
 use slimevr_domain::{BONE_COUNT, Bone, BoneSpace, BoneState, MonoTime, Point, PoseTime, Vector};
 
+use super::colliders::BoneCollider;
 use super::input::InputSample;
 use super::kinematics::Geometry;
 use super::{
@@ -250,6 +251,133 @@ pub(super) fn foot_attitude(
         }
     }
     (rotation != input).then_some(rotation)
+}
+
+pub(super) fn apply_bilateral_knee_adduction(
+    geometry: &[Geometry; BONE_COUNT],
+    inputs: &mut [InputSample; BONE_COUNT],
+) {
+    let left = Bone::LeftUpperLeg.index();
+    let right = Bone::RightUpperLeg.index();
+    if !inputs[left].rotation_active || !inputs[right].rotation_active {
+        return;
+    }
+    let hip_rot = inputs[Bone::Hip.index()].rotation;
+    let hip_inv = hip_rot.inverse();
+    let down = Vector::new(0.0, -1.0, 0.0);
+    let v_l = hip_inv.rotate_vector(inputs[left].rotation.rotate_vector(down));
+    let v_r = hip_inv.rotate_vector(inputs[right].rotation.rotate_vector(down));
+
+    let adduct_l = v_l.0[0].clamp(-1.0, 1.0).asin();
+    let adduct_r = (-v_r.0[0]).clamp(-1.0, 1.0).asin();
+    let common_adduct = adduct_l.min(adduct_r);
+    if common_adduct <= 1.0_f32.to_radians() {
+        return;
+    }
+
+    let hip_spacing = (geometry[right].head.0[0] - geometry[left].head.0[0]).abs();
+    let thigh_len = geometry[left].length.0.max(0.1);
+    let current_knee_sep = hip_spacing - thigh_len * (v_l.0[0] - v_r.0[0]);
+    let min_knee_sep = (0.095 * (thigh_len / 0.40).clamp(0.5, 2.0)).min(hip_spacing);
+    if current_knee_sep <= min_knee_sep {
+        return;
+    }
+
+    let desired_boost = remap(common_adduct.to_degrees(), 1.0, 6.0, 0.0, 5.5).to_radians();
+    let max_lateral_per_side = 0.5 * (current_knee_sep - min_knee_sep).max(0.0);
+    let max_boost = (max_lateral_per_side / thigh_len).clamp(0.0, 0.5).asin();
+    let boost = desired_boost.min(max_boost);
+    if boost <= 1e-4 {
+        return;
+    }
+
+    for (idx, v, axis) in [
+        (left, v_l, Vector::<slimevr_domain::BoneSpace>::X),
+        (
+            right,
+            v_r,
+            Vector::<slimevr_domain::BoneSpace>::X.scale(-1.0),
+        ),
+    ] {
+        let inward = axis - v.scale(v.dot(axis));
+        if inward.length_sq() > 1e-4 {
+            let target = v.scale(boost.cos()) + inward.normalize_or_zero().scale(boost.sin());
+            let delta_hip = LocalRotation::from_two_vectors(v, target);
+            inputs[idx].rotation = (hip_rot * delta_hip * hip_inv) * inputs[idx].rotation;
+        }
+    }
+}
+
+pub(super) fn separate_feet(
+    targets: &mut Targets,
+    positional_locked: [bool; 2],
+    geometry: &[Geometry; BONE_COUNT],
+    bones: &[BoneState; BONE_COUNT],
+) {
+    if positional_locked[0] || positional_locked[1] {
+        return;
+    }
+    for [thigh, shin, _] in LEGS {
+        let thigh_dir = (bones[thigh.index()].tail - bones[thigh.index()].head).normalize_or_zero();
+        let shin_dir = (bones[shin.index()].tail - bones[shin.index()].head).normalize_or_zero();
+        if thigh_dir.0[1] >= -0.5 || shin_dir.0[1] >= -0.5 {
+            return;
+        }
+    }
+    let hip_right = bones[Bone::Hip.index()]
+        .rotation
+        .rotate_vector(Vector::X)
+        .project_xz()
+        .normalize_or_zero();
+    if hip_right.length_sq() < 1e-4 {
+        return;
+    }
+    let hip_fwd = Vector::Y.cross(hip_right).normalize_or_zero();
+    let left_shin = Bone::LeftLowerLeg.index();
+    let right_shin = Bone::RightLowerLeg.index();
+    let left_ankle = targets[left_shin].unwrap_or(bones[left_shin].tail);
+    let right_ankle = targets[right_shin].unwrap_or(bones[right_shin].tail);
+    if (left_ankle.0[1] - right_ankle.0[1]).abs() > 0.12 {
+        return;
+    }
+    if (right_ankle - left_ankle).dot(hip_fwd).abs() > 0.14 {
+        return;
+    }
+
+    let (foot_half_x, center_z) = match geometry[Bone::LeftFoot.index()].collider {
+        BoneCollider::FootObb {
+            center_local,
+            half_extents,
+        } => (half_extents.0[0], center_local.0[2]),
+        _ => (0.043, -0.04),
+    };
+    let hip_spacing = bones[Bone::RightUpperLeg.index()]
+        .head
+        .distance(bones[Bone::LeftUpperLeg.index()].head);
+    let min_sep = (2.0 * foot_half_x).min(hip_spacing.max(0.04));
+
+    let ankle_sep = (right_ankle - left_ankle).dot(hip_right);
+    let mid_local = Vector::new(0.0, 0.0, center_z);
+    let mid_left = left_ankle
+        + bones[Bone::LeftFoot.index()]
+            .rotation
+            .rotate_vector(mid_local);
+    let mid_right = right_ankle
+        + bones[Bone::RightFoot.index()]
+            .rotation
+            .rotate_vector(mid_local);
+    let mid_sep = (mid_right - mid_left).dot(hip_right);
+    let sep = ankle_sep.min(mid_sep);
+    if sep <= -0.05 || sep >= min_sep {
+        return;
+    }
+
+    let fade = remap(sep, -0.05, -0.01, 0.0, 1.0);
+    let push = (0.5 * (min_sep - sep) * fade).min(0.05);
+    if push > 1e-4 {
+        targets[left_shin] = Some(left_ankle + hip_right.scale(-push));
+        targets[right_shin] = Some(right_ankle + hip_right.scale(push));
+    }
 }
 
 pub(super) fn floor_clip(
@@ -997,5 +1125,145 @@ mod attitude_tests {
             foot_attitude(&geometry, &inputs, &bones, 0.0, shin, foot, &options),
             None
         );
+    }
+
+    #[test]
+    fn bilateral_knee_adduction_is_neutral_on_straight_or_side_lean_and_converges_squeezed_knees() {
+        let geometry = Bone::ALL.map(|b| Geometry::new(SkeletonProportions::DEFAULT, b));
+        let mut neutral = [InputSample::default(); BONE_COUNT];
+        neutral[Bone::LeftUpperLeg.index()].rotation_active = true;
+        neutral[Bone::RightUpperLeg.index()].rotation_active = true;
+        let neutral_before = neutral;
+        apply_bilateral_knee_adduction(&geometry, &mut neutral);
+        assert_eq!(
+            neutral[Bone::LeftUpperLeg.index()].rotation,
+            neutral_before[Bone::LeftUpperLeg.index()].rotation
+        );
+        assert_eq!(
+            neutral[Bone::RightUpperLeg.index()].rotation,
+            neutral_before[Bone::RightUpperLeg.index()].rotation
+        );
+
+        // Side-lean: both thighs tilt +5 deg (+Z -> toward +X), so one adducts and the other abducts.
+        let mut side_lean = neutral_before;
+        let lean_rot = Orientation::from_axis_angle(Vector::Z, 5.0_f32.to_radians());
+        side_lean[Bone::LeftUpperLeg.index()].rotation = lean_rot;
+        side_lean[Bone::RightUpperLeg.index()].rotation = lean_rot;
+        apply_bilateral_knee_adduction(&geometry, &mut side_lean);
+        assert!(
+            side_lean[Bone::LeftUpperLeg.index()]
+                .rotation
+                .angle_between(lean_rot)
+                < 1e-6
+        );
+        assert!(
+            side_lean[Bone::RightUpperLeg.index()]
+                .rotation
+                .angle_between(lean_rot)
+                < 1e-6
+        );
+
+        // Bilateral inward squeeze (+5 deg each thigh).
+        let mut squeezed = neutral_before;
+        let l_in = Orientation::from_axis_angle(Vector::Z, 5.0_f32.to_radians());
+        let r_in = Orientation::from_axis_angle(Vector::Z, (-5.0_f32).to_radians());
+        let shin_rot = Orientation::IDENTITY;
+        squeezed[Bone::LeftUpperLeg.index()].rotation = l_in;
+        squeezed[Bone::RightUpperLeg.index()].rotation = r_in;
+        squeezed[Bone::LeftLowerLeg.index()].rotation = shin_rot;
+        squeezed[Bone::RightLowerLeg.index()].rotation = shin_rot;
+        apply_bilateral_knee_adduction(&geometry, &mut squeezed);
+
+        let down = Vector::new(0.0, -1.0, 0.0);
+        let l_knee_x = geometry[Bone::LeftUpperLeg.index()].head.0[0]
+            + geometry[Bone::LeftUpperLeg.index()].length.0
+                * squeezed[Bone::LeftUpperLeg.index()]
+                    .rotation
+                    .rotate_vector(down)
+                    .0[0];
+        let r_knee_x = geometry[Bone::RightUpperLeg.index()].head.0[0]
+            + geometry[Bone::RightUpperLeg.index()].length.0
+                * squeezed[Bone::RightUpperLeg.index()]
+                    .rotation
+                    .rotate_vector(down)
+                    .0[0];
+        let knee_sep = r_knee_x - l_knee_x;
+        assert!(
+            (0.094..=0.11).contains(&knee_sep),
+            "expected converged knee separation in [0.094, 0.11], got {knee_sep}"
+        );
+        assert_eq!(squeezed[Bone::LeftLowerLeg.index()].rotation, shin_rot);
+        assert_eq!(squeezed[Bone::RightLowerLeg.index()].rotation, shin_rot);
+    }
+
+    #[test]
+    fn separate_feet_pushes_overlapping_standing_feet_apart_and_skips_exceptions() {
+        let geometry = Bone::ALL.map(|b| Geometry::new(SkeletonProportions::DEFAULT, b));
+        let hip_yaw = Orientation::from_axis_angle(Vector::Y, 45.0_f32.to_radians());
+        let hip_right = hip_yaw.rotate_vector(Vector::X);
+        let hip_fwd = Vector::Y.cross(hip_right).normalize_or_zero();
+        let make_bones =
+            |sep: f32, forward_offset: f32, thigh_dir: Vector<slimevr_domain::WorldSpace>| {
+                let mut bones = [BoneState::DEFAULT; BONE_COUNT];
+                bones[Bone::Hip.index()].rotation = hip_yaw;
+                let l_hip = Point::ORIGIN + hip_right.scale(-0.115);
+                let r_hip = Point::ORIGIN + hip_right.scale(0.115);
+                bones[Bone::LeftUpperLeg.index()] =
+                    BoneState::new(l_hip, l_hip + thigh_dir.scale(0.4), hip_yaw);
+                bones[Bone::RightUpperLeg.index()] =
+                    BoneState::new(r_hip, r_hip + thigh_dir.scale(0.4), hip_yaw);
+                let l_ankle = Point::new(0.0, 0.07, 0.0) + hip_right.scale(-0.5 * sep);
+                let r_ankle = Point::new(0.0, 0.07, 0.0)
+                    + hip_right.scale(0.5 * sep)
+                    + hip_fwd.scale(forward_offset);
+                bones[Bone::LeftLowerLeg.index()] =
+                    BoneState::new(l_ankle + Vector::Y.scale(0.43), l_ankle, hip_yaw);
+                bones[Bone::RightLowerLeg.index()] =
+                    BoneState::new(r_ankle + Vector::Y.scale(0.43), r_ankle, hip_yaw);
+                bones[Bone::LeftFoot.index()] = BoneState::new(
+                    l_ankle,
+                    l_ankle + hip_yaw.rotate_vector(geometry[Bone::LeftFoot.index()].tail),
+                    hip_yaw,
+                );
+                bones[Bone::RightFoot.index()] = BoneState::new(
+                    r_ankle,
+                    r_ankle + hip_yaw.rotate_vector(geometry[Bone::RightFoot.index()].tail),
+                    hip_yaw,
+                );
+                bones
+            };
+
+        let foot_half_x = match geometry[Bone::LeftFoot.index()].collider {
+            BoneCollider::FootObb { half_extents, .. } => half_extents.0[0],
+            _ => panic!("expected FootObb"),
+        };
+
+        // Standing overlapping feet at 45 deg yaw separate to >= 2 * foot_half_x.
+        let down = Vector::new(0.0, -1.0, 0.0);
+        let bones = make_bones(0.02, 0.0, down);
+        let mut targets = [None; BONE_COUNT];
+        separate_feet(&mut targets, [false, false], &geometry, &bones);
+        let l_out = targets[Bone::LeftLowerLeg.index()].expect("left foot separated");
+        let r_out = targets[Bone::RightLowerLeg.index()].expect("right foot separated");
+        let sep_after = (r_out - l_out).dot(hip_right);
+        assert!(
+            sep_after >= 2.0 * foot_half_x - 1e-4,
+            "expected sep >= {}, got {sep_after}",
+            2.0 * foot_half_x
+        );
+
+        // Deep intentional crossing (sep = -0.08), sitting, stepped (dz = 0.20), and 6DoF locked stay untouched.
+        for (sep, fwd, thigh_dir, locked) in [
+            (-0.08, 0.0, down, [false, false]),
+            (0.02, 0.0, Vector::new(0.0, -0.2, -0.98), [false, false]),
+            (0.02, 0.20, down, [false, false]),
+            (0.02, 0.0, down, [true, false]),
+        ] {
+            let b = make_bones(sep, fwd, thigh_dir);
+            let mut t = [None; BONE_COUNT];
+            separate_feet(&mut t, locked, &geometry, &b);
+            assert_eq!(t[Bone::LeftLowerLeg.index()], None);
+            assert_eq!(t[Bone::RightLowerLeg.index()], None);
+        }
     }
 }
