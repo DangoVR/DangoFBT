@@ -2,7 +2,7 @@
 # `nsh test`, `nsh run`, and `nsh package` via `nsh.json` -> `dependencies.slimevr-native`.
 #
 # Run `nsh check` after installing the pinned `nsh` CLI so `nsh-core`
-# and `nsh-base` versions match the installed CLI (`0.8.0`).
+# and `nsh-base` versions match the installed CLI (`0.8.1`).
 [package]
 name = "slimevr-native"
 description = "In-process Native Shell (nshm) bridge exporting SlimeVR Rust engine, Fluent i18n, and native 3D viewport to TSX."
@@ -29,11 +29,11 @@ slimevr-solver = { path = "../../crates/slimevr-solver" }
 slimevr-state = { path = "../../crates/slimevr-state" }
 slimevr-host = { path = "../../crates/slimevr-host", features = ["hid", "serial"] }
 slimevr-viewport = { path = "../../crates/slimevr-viewport", features = ["gpu"] }
-nsh-core = "0.8.0"
+nsh-core = "0.8.1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 [target.'cfg(target_os = "windows")'.dependencies]
-nsh-platform-windows = { version = "0.8.0", default-features = false }
+nsh-platform-windows = { version = "0.8.1", default-features = false }
 windows = { version = "0.62", default-features = false, features = [
     "Win32_Foundation",
     "Win32_Graphics_Direct2D",
@@ -55,8 +55,8 @@ windows = { version = "0.62", default-features = false, features = [
     "Win32_Graphics_Direct3D",
 ] }
 [target.'cfg(target_os = "linux")'.dependencies]
-nsh-platform-linux = { version = "0.8.0", default-features = false }
+nsh-platform-linux = { version = "0.8.1", default-features = false }
 [target.'cfg(target_os = "macos")'.dependencies]
-nsh-platform-macos = { version = "0.8.0", default-features = false }
+nsh-platform-macos = { version = "0.8.1", default-features = false }
 # [target.'cfg(target_os = "android")'.dependencies]
-# nsh-platform-android = { version = "0.8.0", default-features = false }
+# nsh-platform-android = { version = "0.8.1", default-features = false }
