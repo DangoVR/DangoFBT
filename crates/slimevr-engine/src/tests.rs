@@ -844,6 +844,86 @@ fn relaxed_pose_recordings_keep_their_terminal_result_until_the_next_start() {
 }
 
 #[test]
+fn relaxed_pose_recording_clamps_excessive_inward_leg_angles() {
+    use crate::StayAlignedRecordingPhase::Completed;
+    use slimevr_domain::StayAlignedPreset::Standing;
+
+    let mut core = engine();
+    let mut out = Collect::default();
+    let mut ring = AdmissionRing::new(32, 4);
+    let bones = [
+        Bone::Hip,
+        Bone::LeftUpperLeg,
+        Bone::RightUpperLeg,
+        Bone::LeftLowerLeg,
+        Bone::RightLowerLeg,
+    ];
+    admit(&mut ring, 0, open(channel(1, 0), TransportOrigin::Driver));
+    for (index, bone) in bones.into_iter().enumerate() {
+        let ch = channel(1, index as u16);
+        let id = HardwareTrackerId::Driver {
+            hardware_id: format!("clamp-{bone:?}").into(),
+        };
+        admit(&mut ring, 0, registered(ch, id, Some(bone)));
+        admit(&mut ring, 0, sample(ch, 0, 0.0));
+    }
+    admit(&mut ring, 0, command(1, Command::Reset(ResetKind::Full)));
+    core.advance(ring.seal(ms(0)), &mut out);
+    // Pigeon-toed / crossed inward: Left -25 deg, Right +25 deg -> raw -25 deg, clamped to -5 deg.
+    let yaws = [
+        0.0_f32,
+        (-25.0_f32).to_radians(),
+        25.0_f32.to_radians(),
+        (-20.0_f32).to_radians(),
+        20.0_f32.to_radians(),
+    ];
+    for (at, eps) in [(1_u64, 0.0_f32), (1500, 0.001), (3500, 0.0015)] {
+        for (index, yaw) in yaws.into_iter().enumerate() {
+            admit(
+                &mut ring,
+                at,
+                sample(channel(1, index as u16), at, yaw + eps),
+            );
+        }
+        core.advance(ring.seal(ms(at)), &mut out);
+    }
+    admit(
+        &mut ring,
+        3501,
+        command(2, Command::StayAlignedRecordPose { pose: Standing }),
+    );
+    core.advance(ring.seal(ms(3501)), &mut out);
+    for (index, yaw) in yaws.into_iter().enumerate() {
+        admit(
+            &mut ring,
+            5500,
+            sample(channel(1, index as u16), 5500, yaw + 0.002),
+        );
+    }
+    core.advance(ring.seal(ms(5500)), &mut out);
+    core.advance(ring.seal(ms(6501)), &mut out);
+    assert_eq!(
+        core.calibration_status()
+            .stay_aligned_recording
+            .unwrap()
+            .phase,
+        Completed
+    );
+    let saved = out
+        .effects
+        .iter()
+        .find_map(|effect| match effect {
+            EngineEffect::ScheduleSave { snapshot, .. } => {
+                snapshot.user().stay_aligned_poses.get("STANDING")
+            }
+            _ => None,
+        })
+        .expect("saved STANDING pose");
+    assert!((saved.upper_leg_angle_in_deg - (-5.0)).abs() < 1e-2);
+    assert!((saved.lower_leg_angle_in_deg - (-5.0)).abs() < 1e-2);
+}
+
+#[test]
 fn relaxed_pose_recording_ignores_positional_hmd_and_controllers() {
     use crate::StayAlignedRecordingPhase::Running;
     use slimevr_domain::StayAlignedPreset::Standing;

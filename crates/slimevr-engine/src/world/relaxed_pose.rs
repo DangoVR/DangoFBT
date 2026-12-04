@@ -319,9 +319,11 @@ impl World {
         Ok(StayAlignedPoseConfig {
             recorded: true,
             enabled: true,
-            upper_leg_angle_in_deg: offset(Bone::LeftUpperLeg, Bone::RightUpperLeg),
-            lower_leg_angle_in_deg: offset(Bone::LeftLowerLeg, Bone::RightLowerLeg),
-            foot_angle_in_deg,
+            upper_leg_angle_in_deg: offset(Bone::LeftUpperLeg, Bone::RightUpperLeg)
+                .clamp(-5.0, 35.0),
+            lower_leg_angle_in_deg: offset(Bone::LeftLowerLeg, Bone::RightLowerLeg)
+                .clamp(-5.0, 35.0),
+            foot_angle_in_deg: foot_angle_in_deg.clamp(-5.0, 40.0),
         })
     }
 

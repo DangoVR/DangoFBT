@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use slimevr_domain::{
-    ActiveStatus, Angle, Bone, BoneSpace, CaptureTime, RawRotation, Rotation, WorldSpace,
+    ActiveStatus, Angle, Bone, BoneSide, BoneSpace, CaptureTime, RawRotation, Rotation, WorldSpace,
 };
 
 use crate::TrackerCalibration;
@@ -346,13 +346,18 @@ fn center_weight(bone: Bone) -> f32 {
 }
 
 fn pose_offset(bone: Bone, pose: RelaxedPose) -> Angle {
+    let clamp_deg =
+        |angle: Angle, min: f32, max: f32| Angle::from_degrees(angle.degrees().clamp(min, max));
+    let upper = clamp_deg(pose.upper_leg, -5.0, 35.0);
+    let lower = clamp_deg(pose.lower_leg, -5.0, 35.0);
+    let foot = clamp_deg(pose.foot, -5.0, 40.0);
     match bone {
-        Bone::LeftUpperLeg => pose.upper_leg,
-        Bone::RightUpperLeg => -pose.upper_leg,
-        Bone::LeftLowerLeg => pose.lower_leg,
-        Bone::RightLowerLeg => -pose.lower_leg,
-        Bone::LeftFoot => pose.foot,
-        Bone::RightFoot => -pose.foot,
+        Bone::LeftUpperLeg => upper,
+        Bone::RightUpperLeg => -upper,
+        Bone::LeftLowerLeg => lower,
+        Bone::RightLowerLeg => -lower,
+        Bone::LeftFoot => foot,
+        Bone::RightFoot => -foot,
         _ => Angle::ZERO,
     }
 }
@@ -459,6 +464,7 @@ fn detect_posture(observations: &[YawNeighbor]) -> Option<Posture> {
 struct MovingCost {
     center: Angle,
     neighbors: [Option<(Angle, f32)>; 3],
+    opposite_leg_bound: Option<(Angle, f32)>,
 }
 
 impl MovingCost {
@@ -494,13 +500,6 @@ impl MovingCost {
         };
         let mut average = CircularMean::default();
         let mut external_weight = 0.0_f32;
-        if let Some((head, freshness)) = first(Head).filter(|(q, _)| has_yaw(*q))
-            && bone != Head
-        {
-            let w = center_weight(Head) * freshness;
-            average.add(tracker_yaw(head), w);
-            external_weight += w;
-        }
         let mut upper: [Option<(Angle, f32)>; UPPER.len()] = [None; UPPER.len()];
         for (i, part) in UPPER.into_iter().enumerate() {
             for observation in observations.iter().filter(|it| it.bone == part) {
@@ -514,10 +513,53 @@ impl MovingCost {
                 }
                 let yaw = tracker_yaw(q);
                 upper[i].get_or_insert((yaw, freshness));
+            }
+        }
+        let is_lower_body = LEGS.contains(&bone) || matches!(bone, LeftFoot | RightFoot);
+        let last_upper_entry = upper
+            .iter()
+            .enumerate()
+            .rev()
+            .find_map(|(i, slot)| slot.map(|val| (i, val)));
+        let twist_attenuation = |yaw: Angle| -> f32 {
+            if !is_lower_body {
+                return 1.0;
+            }
+            let Some((_, (pelvis_yaw, _))) = last_upper_entry else {
+                return 1.0;
+            };
+            let twist_deg = residual(yaw - pelvis_yaw).to_degrees();
+            1.0 - ((twist_deg - 15.0) / 20.0).clamp(0.0, 1.0)
+        };
+        if let Some((head, freshness)) = first(Head).filter(|(q, _)| has_yaw(*q))
+            && bone != Head
+        {
+            let head_yaw = tracker_yaw(head);
+            let w = center_weight(Head) * freshness * twist_attenuation(head_yaw);
+            if w > 0.0 {
+                average.add(head_yaw, w);
+                external_weight += w;
+            }
+        }
+        for (i, part) in UPPER.into_iter().enumerate() {
+            for observation in observations.iter().filter(|it| it.bone == part) {
+                let freshness = neighbor_freshness(observation.status, observation.age);
+                if freshness <= 0.0 {
+                    continue;
+                }
+                let yaw = tracker_yaw(observation.calibrated_world);
                 if part != bone {
-                    let w = center_weight(part) * freshness;
-                    average.add(yaw, w);
-                    external_weight += w;
+                    let atten =
+                        if is_lower_body && last_upper_entry.is_some_and(|(idx, _)| idx != i) {
+                            twist_attenuation(yaw)
+                        } else {
+                            1.0
+                        };
+                    let w = center_weight(part) * freshness * atten;
+                    if w > 0.0 {
+                        average.add(yaw, w);
+                        external_weight += w;
+                    }
                 }
             }
         }
@@ -535,6 +577,44 @@ impl MovingCost {
         if external_weight < 0.25 {
             return None;
         }
+
+        let opposite_leg_bound = match bone {
+            LeftUpperLeg | RightUpperLeg => {
+                let sep = (leg_yaw[0].0 - leg_yaw[1].0).radians();
+                if sep < -10.0_f32.to_radians() {
+                    return None;
+                }
+                let other = if bone == LeftUpperLeg {
+                    leg_yaw[1].0
+                } else {
+                    leg_yaw[0].0
+                };
+                let sign = if bone.side() == BoneSide::Left {
+                    1.0
+                } else {
+                    -1.0
+                };
+                Some((other, sign))
+            }
+            LeftLowerLeg | RightLowerLeg => {
+                let sep = (leg_yaw[2].0 - leg_yaw[3].0).radians();
+                if sep < -10.0_f32.to_radians() {
+                    return None;
+                }
+                let other = if bone == LeftLowerLeg {
+                    leg_yaw[3].0
+                } else {
+                    leg_yaw[2].0
+                };
+                let sign = if bone.side() == BoneSide::Left {
+                    1.0
+                } else {
+                    -1.0
+                };
+                Some((other, sign))
+            }
+            _ => None,
+        };
 
         let own_offset = pose_offset(bone, pose);
         let center = average.angle()? + own_offset;
@@ -581,7 +661,11 @@ impl MovingCost {
                 }
             }
         };
-        Some(Self { center, neighbors })
+        Some(Self {
+            center,
+            neighbors,
+            opposite_leg_bound,
+        })
     }
 
     fn evaluate(&self, yaw: Angle) -> f32 {
@@ -595,7 +679,15 @@ impl MovingCost {
             })
             .sum::<f32>()
             .sqrt();
-        2.0 * residual(self.center - yaw) + neighbor_l2
+        let mut cost = 2.0 * residual(self.center - yaw) + neighbor_l2;
+        if let Some((other_yaw, side_sign)) = self.opposite_leg_bound {
+            const CROSS_MARGIN_RAD: f32 = -5.0_f32.to_radians();
+            let signed_sep = side_sign * (yaw - other_yaw).radians();
+            if signed_sep < CROSS_MARGIN_RAD {
+                cost += 4.0 * (CROSS_MARGIN_RAD - signed_sep);
+            }
+        }
+        cost
     }
 }
 
@@ -834,6 +926,7 @@ mod tests {
                 Some((Angle::from_degrees(110.0), 1.0)),
                 None,
             ],
+            opposite_leg_bound: None,
         };
         // Moving slightly toward +110 deg must reduce the neighbor L2 term rather than wrapping 220 deg -> -140 deg.
         let at_zero = cost.evaluate(Angle::ZERO);
@@ -1059,5 +1152,98 @@ mod tests {
             &splay_neighbors
         });
         assert_eq!(splay_state.accumulated_yaw_rad(), 0.0);
+    }
+
+    #[test]
+    fn torso_twist_is_decoupled_from_legs_and_crossing_is_guarded() {
+        let poses = RelaxedPoses {
+            standing: Some(RelaxedPose::default()),
+            ..RelaxedPoses::default()
+        };
+        // Turning Head and UpperChest -45 deg right while Hip is 0 deg must not pull LeftUpperLeg across RightUpperLeg.
+        let twisted_neighbors = [
+            (Bone::Head, -45.0_f32),
+            (Bone::UpperChest, -45.0),
+            (Bone::Hip, 0.0),
+            (Bone::LeftUpperLeg, 0.0),
+            (Bone::RightUpperLeg, 0.0),
+            (Bone::LeftLowerLeg, 0.0),
+            (Bone::RightLowerLeg, 0.0),
+        ]
+        .map(|(bone, deg)| YawNeighbor {
+            bone,
+            status: ActiveStatus::Ok,
+            calibrated_world: yaw_rotation(deg.to_radians()).into_space(),
+            age: Duration::ZERO,
+        });
+        let cost = MovingCost::new(Bone::LeftUpperLeg, poses, &twisted_neighbors)
+            .expect("standing with twisted upper body");
+        assert!(
+            cost.center.degrees().abs() < 1e-3,
+            "twisted head/chest dragged leg center to {} deg",
+            cost.center.degrees()
+        );
+        let mut twist_state = StayAlignedTrackerState::new();
+        let twist_obs = YawObservation {
+            bone: Some(Bone::LeftUpperLeg),
+            motion: YawMotion::Rotating,
+            poses,
+            ..YawObservation::default()
+        };
+        twist_state.correct(raw(0.0), 0.01, twist_obs, || &twisted_neighbors);
+        assert_eq!(twist_state.accumulated_yaw_rad(), 0.0);
+
+        // Already-crossed legs pause moving correction.
+        let crossed_neighbors = [
+            (Bone::Hip, 0.0_f32),
+            (Bone::LeftUpperLeg, -18.0),
+            (Bone::RightUpperLeg, 12.0),
+            (Bone::LeftLowerLeg, 0.0),
+            (Bone::RightLowerLeg, 0.0),
+        ]
+        .map(|(bone, deg)| YawNeighbor {
+            bone,
+            status: ActiveStatus::Ok,
+            calibrated_world: yaw_rotation(deg.to_radians()).into_space(),
+            age: Duration::ZERO,
+        });
+        assert!(MovingCost::new(Bone::LeftUpperLeg, poses, &crossed_neighbors).is_none());
+
+        // Extreme negative RelaxedPose is clamped to -5 deg and anti-crossing penalty prevents pulling past RightUpperLeg - 5 deg.
+        let negative_poses = RelaxedPoses {
+            standing: Some(RelaxedPose {
+                upper_leg: Angle::from_degrees(-25.0),
+                ..RelaxedPose::default()
+            }),
+            ..RelaxedPoses::default()
+        };
+        let close_neighbors = [
+            (Bone::Hip, 0.0_f32),
+            (Bone::LeftUpperLeg, -5.0),
+            (Bone::RightUpperLeg, 0.0),
+            (Bone::LeftLowerLeg, 0.0),
+            (Bone::RightLowerLeg, 0.0),
+        ]
+        .map(|(bone, deg)| YawNeighbor {
+            bone,
+            status: ActiveStatus::Ok,
+            calibrated_world: yaw_rotation(deg.to_radians()).into_space(),
+            age: Duration::ZERO,
+        });
+        let mut neg_state = StayAlignedTrackerState::new();
+        let neg_obs = YawObservation {
+            bone: Some(Bone::LeftUpperLeg),
+            motion: YawMotion::Rotating,
+            poses: negative_poses,
+            ..YawObservation::default()
+        };
+        neg_state.correct(raw((-5.0_f32).to_radians()), 0.01, neg_obs, || {
+            &close_neighbors
+        });
+        assert!(
+            neg_state.accumulated_yaw_rad() >= 0.0,
+            "negative relaxed pose pulled leg past anti-crossing margin: {}",
+            neg_state.accumulated_yaw_rad().to_degrees()
+        );
     }
 }
