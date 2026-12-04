@@ -176,6 +176,12 @@ pub struct TrackerSummary {
     pub stay_aligned_yaw_deg: Option<f32>,
     /// Whether Stay Aligned is enabled and this tracker is in its resting state.
     pub stay_aligned_locked: bool,
+    /// Observational yaw drift rate (deg/min) measured between resets, never driving correction.
+    pub drift_rate_deg_per_min: Option<f32>,
+    /// Population std-dev of recent observational drift samples (deg/min), once >= 2 samples exist.
+    pub drift_stability_deg_per_min: Option<f32>,
+    /// True when this offline tracker's torso/leg bone is kept alive via sibling fallback estimation.
+    pub fallback_active: bool,
     /// Informational thermal stability / startup hold indicator (never blocks tracking).
     pub warmup_state: TrackerWarmupState,
 }

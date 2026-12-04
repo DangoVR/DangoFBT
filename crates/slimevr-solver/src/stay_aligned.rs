@@ -61,6 +61,7 @@ pub struct YawObservation {
     pub motion: YawMotion,
     pub calibration: TrackerCalibration,
     pub poses: RelaxedPoses,
+    pub pause_centering_when_not_upright: bool,
 }
 
 /// Per-tracker Stay Aligned yaw correction, sampled on the capture clock.
@@ -203,6 +204,11 @@ impl StayAlignedTrackerState {
                     return;
                 };
                 let posture = self.stabilize_posture(captured_at, raw_posture);
+                if observation.pause_centering_when_not_upright
+                    && !matches!(posture, Posture::Standing | Posture::Sitting)
+                {
+                    return;
+                }
                 let Some(cost) =
                     MovingCost::with_posture(bone, posture, observation.poses, observations)
                 else {
@@ -280,7 +286,7 @@ fn yaw_rotation(rad: f32) -> Rotation<WorldSpace, WorldSpace> {
     Rotation::from_euler_yxz(0.0, rad, 0.0)
 }
 
-fn tracker_yaw(rotation: Orientation) -> Angle {
+pub fn tracker_yaw(rotation: Orientation) -> Angle {
     let [_, y, _, w] = rotation.euler_heading().xyzw();
     Angle::from_radians(2.0 * y.atan2(w))
 }
@@ -290,7 +296,7 @@ fn residual(angle: Angle) -> f32 {
 }
 
 // Both poles (+X within 30° of world ±Y) sit near the Euler YZX singularity.
-fn has_yaw(rotation: Orientation) -> bool {
+pub fn has_yaw(rotation: Orientation) -> bool {
     rotation.to_mat3()[1][0].abs() < 0.866_025_4
 }
 
@@ -717,7 +723,7 @@ impl Facing {
 
 #[cfg(test)]
 mod tests {
-    use slimevr_domain::MonoTime;
+    use slimevr_domain::{MonoTime, Vector};
 
     use super::*;
 
@@ -1245,5 +1251,66 @@ mod tests {
             "negative relaxed pose pulled leg past anti-crossing margin: {}",
             neg_state.accumulated_yaw_rad().to_degrees()
         );
+    }
+
+    #[test]
+    fn pause_centering_when_not_upright_skips_flat_and_kneeling_moving_but_keeps_resting() {
+        let poses = RelaxedPoses {
+            standing: Some(RelaxedPose::default()),
+            flat: Some(RelaxedPose::default()),
+            ..RelaxedPoses::default()
+        };
+        let flat_x = Orientation::from_axis_angle(Vector::X, 90.0_f32.to_radians());
+        let rotated =
+            (yaw_rotation(0.25) * flat_x).into_space::<slimevr_domain::SensorSpace, WorldSpace>();
+        let raw_rotated = RawRotation::from_wire_xyzw(rotated.xyzw());
+        let flat_neighbors = [
+            (Bone::UpperChest, flat_x),
+            (Bone::Hip, flat_x),
+            (Bone::LeftUpperLeg, rotated.into_space()),
+            (Bone::RightUpperLeg, flat_x),
+            (Bone::LeftLowerLeg, flat_x),
+            (Bone::RightLowerLeg, flat_x),
+        ]
+        .map(|(bone, calibrated_world)| YawNeighbor {
+            bone,
+            status: ActiveStatus::Ok,
+            calibrated_world,
+            age: Duration::ZERO,
+        });
+
+        // Control: when pause_centering_when_not_upright is false, Flat posture still centers.
+        let mut unpaused_state = StayAlignedTrackerState::new();
+        let unpaused_obs = YawObservation {
+            bone: Some(Bone::LeftUpperLeg),
+            motion: YawMotion::Rotating,
+            poses,
+            pause_centering_when_not_upright: false,
+            ..YawObservation::default()
+        };
+        unpaused_state.correct(raw_rotated, 0.05, unpaused_obs, || &flat_neighbors);
+        assert!(unpaused_state.accumulated_yaw_rad().abs() > 0.01);
+
+        let mut paused_state = StayAlignedTrackerState::new();
+        let paused_obs = YawObservation {
+            bone: Some(Bone::LeftUpperLeg),
+            motion: YawMotion::Rotating,
+            poses,
+            pause_centering_when_not_upright: true,
+            ..YawObservation::default()
+        };
+        paused_state.correct(raw_rotated, 0.05, paused_obs, || &flat_neighbors);
+        assert_eq!(paused_state.accumulated_yaw_rad(), 0.0);
+
+        // Resting lock still corrects even when flat and pause_centering_when_not_upright is true.
+        let rest_obs = YawObservation {
+            bone: Some(Bone::LeftUpperLeg),
+            motion: YawMotion::Resting(flat_x),
+            poses,
+            pause_centering_when_not_upright: true,
+            ..YawObservation::default()
+        };
+        paused_state.correct(raw_rotated, 0.05, rest_obs, || &[]);
+        assert!(paused_state.accumulated_yaw_rad().abs() > 0.01);
     }
 }

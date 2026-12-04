@@ -208,6 +208,9 @@ pub struct TrackerTelemetryMut<'a> {
     pub total_packets_lost: &'a mut Option<u32>,
     pub stay_aligned_yaw_deg: &'a mut Option<f32>,
     pub stay_aligned_locked: &'a mut bool,
+    pub drift_rate_deg_per_min: &'a mut Option<f32>,
+    pub drift_stability_deg_per_min: &'a mut Option<f32>,
+    pub fallback_active: &'a mut bool,
     pub warmup_state: &'a mut crate::TrackerWarmupState,
 }
 
@@ -283,6 +286,9 @@ impl TrackerRegistry {
                 total_packets_lost: None,
                 stay_aligned_yaw_deg: None,
                 stay_aligned_locked: false,
+                drift_rate_deg_per_min: None,
+                drift_stability_deg_per_min: None,
+                fallback_active: false,
                 warmup_state: crate::TrackerWarmupState::Unknown,
             },
             facts,
@@ -385,6 +391,9 @@ impl TrackerRegistry {
             total_packets_lost: &mut tracker.total_packets_lost,
             stay_aligned_yaw_deg: &mut tracker.stay_aligned_yaw_deg,
             stay_aligned_locked: &mut tracker.stay_aligned_locked,
+            drift_rate_deg_per_min: &mut tracker.drift_rate_deg_per_min,
+            drift_stability_deg_per_min: &mut tracker.drift_stability_deg_per_min,
+            fallback_active: &mut tracker.fallback_active,
             warmup_state: &mut tracker.warmup_state,
         })
     }

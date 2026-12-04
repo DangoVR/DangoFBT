@@ -12,6 +12,8 @@ const MAX_PREDICTION_ANGLE_RAD: f32 = 25.0_f32.to_radians();
 const PREDICTION_RETRACT_GRACE_SECS: f32 = 0.020;
 const PREDICTION_RETRACT_WINDOW_SECS: f32 = 0.120;
 const MAX_INTERPOLATION_INTERVAL_SECS: f32 = 0.25;
+const ADAPTIVE_SMOOTHING_VEL_TAU_SECS: f32 = 0.05;
+const ADAPTIVE_SMOOTHING_SPEED_GAIN: f32 = 0.4;
 
 #[derive(Debug, Clone, Copy)]
 pub(super) struct InputSample {
@@ -50,18 +52,28 @@ struct Filter {
     predicted: Orientation,
     rot_interval: f32,
     rot_remaining: f32,
+    rot_angular_speed: f32,
     interval: f32,
     remaining: f32,
 }
 
 impl Filter {
-    fn remaining_lead_scale(&self, at: PoseTime, smoothing_strength: f32) -> f32 {
+    fn effective_smoothing_lag(&self, options: &SkeletonOptions) -> f32 {
+        let base = options.smoothing_strength * 0.05;
+        if options.adaptive_smoothing && base > 0.0 {
+            base / (1.0 + ADAPTIVE_SMOOTHING_SPEED_GAIN * self.rot_angular_speed)
+        } else {
+            base
+        }
+    }
+
+    fn remaining_lead_scale(&self, at: PoseTime, options: &SkeletonOptions) -> f32 {
         let rot_elapsed =
             at.0.checked_since(self.rot_start_at.0)
                 .map_or(self.rot_initial_lead, |dt| {
                     dt.as_secs_f32() + self.rot_initial_lead
                 });
-        let rot_interval = self.rot_interval + smoothing_strength * 0.05;
+        let rot_interval = self.rot_interval + self.effective_smoothing_lag(options);
         if rot_interval > 0.0 && rot_elapsed < rot_interval {
             return 1.0;
         }
@@ -188,6 +200,7 @@ impl Input {
                 predicted,
                 rot_interval,
                 rot_remaining,
+                rot_angular_speed,
             ) = if let Some(prev) = previous.filter(|_| !self.rotation_dirty) {
                 let pending_rot = self.rotation_time.take();
                 let _ = pending_rot;
@@ -208,6 +221,7 @@ impl Input {
                     },
                     prev.rot_interval,
                     prev.rot_remaining,
+                    prev.rot_angular_speed,
                 )
             } else {
                 let rot_source_at = if target.rotation_active {
@@ -224,6 +238,20 @@ impl Input {
                 let rot_interval = (rot_dt.min(MAX_INTERPOLATION_INTERVAL_SECS)
                     + previous.map_or(0.0, |p| p.rot_remaining.min(0.9) * carryover))
                 .max(0.0);
+                let rot_angular_speed = if let Some(prev) =
+                    previous.filter(|p| p.rot_source_at.is_some() && target.rotation_active)
+                {
+                    if rot_dt > 0.0 && rot_dt <= MAX_INTERPOLATION_INTERVAL_SECS {
+                        let inst_speed = prev.rot_target.angle_between(target.rotation)
+                            / rot_dt.max(MIN_PREDICTION_DT_SECS);
+                        let alpha = (rot_dt / ADAPTIVE_SMOOTHING_VEL_TAU_SECS).min(1.0);
+                        prev.rot_angular_speed + (inst_speed - prev.rot_angular_speed) * alpha
+                    } else {
+                        0.0
+                    }
+                } else {
+                    0.0
+                };
                 let predicted = if let Some(prev) = previous.filter(|p| {
                     p.rot_source_at.is_some() && prediction > 0.0 && target.rotation_active
                 }) {
@@ -234,7 +262,7 @@ impl Input {
                     } else {
                         MAX_PREDICTION_CARRYOVER_RATIO
                     };
-                    let lead_scale = prev.remaining_lead_scale(at, options.smoothing_strength);
+                    let lead_scale = prev.remaining_lead_scale(at, options);
                     let carryover_ratio = base_carryover * lead_scale;
                     let target_delta = prev.rot_target.inverse() * target.rotation;
                     let extrapolated = if rot_dt > 0.0 {
@@ -270,6 +298,7 @@ impl Input {
                     predicted,
                     rot_interval,
                     0.0,
+                    rot_angular_speed,
                 )
             };
 
@@ -288,6 +317,7 @@ impl Input {
                 predicted,
                 rot_interval,
                 rot_remaining,
+                rot_angular_speed,
                 interval,
                 remaining: 0.0,
             });
@@ -315,7 +345,8 @@ impl Input {
         let mut out = filter.target;
         if out.rotation_active {
             if let Some(rot_from) = filter.rot_from {
-                let total_rot_interval = filter.rot_interval + options.smoothing_strength * 0.05;
+                let total_rot_interval =
+                    filter.rot_interval + filter.effective_smoothing_lag(options);
                 out.rotation = if total_rot_interval > 0.0 && rot_elapsed < total_rot_interval {
                     rot_from.slerp(filter.predicted, rot_elapsed / total_rot_interval)
                 } else {
@@ -1419,5 +1450,78 @@ mod tests {
             "expected -65 deg clamped neck pitch at -100 deg look-down, got {}",
             x100.to_degrees()
         );
+    }
+
+    #[test]
+    fn adaptive_smoothing_reduces_lag_on_fast_motion_and_preserves_legacy_when_disabled() {
+        let mut adaptive = Input::default();
+        let mut legacy = Input::default();
+        let adaptive_opts = SkeletonOptions {
+            smoothing_strength: 1.0,
+            prediction_strength: 0.0,
+            adaptive_smoothing: true,
+            ..SkeletonOptions::default()
+        };
+        let legacy_opts = SkeletonOptions {
+            adaptive_smoothing: false,
+            ..adaptive_opts
+        };
+
+        adaptive.set_rotation(pose_time(0), Orientation::IDENTITY);
+        legacy.set_rotation(pose_time(0), Orientation::IDENTITY);
+        adaptive.resample(
+            pose_time(0),
+            0.0,
+            Bone::LeftLowerArm,
+            Orientation::IDENTITY,
+            &adaptive_opts,
+        );
+        legacy.resample(
+            pose_time(0),
+            0.0,
+            Bone::LeftLowerArm,
+            Orientation::IDENTITY,
+            &legacy_opts,
+        );
+
+        // High-speed rotation: 40 deg in 10 ms (~70 rad/s).
+        let fast_target = yaw(40.0_f32.to_radians());
+        adaptive.set_rotation(pose_time(10), fast_target);
+        legacy.set_rotation(pose_time(10), fast_target);
+        let adaptive_out = adaptive
+            .resample(
+                pose_time(10),
+                0.010,
+                Bone::LeftLowerArm,
+                Orientation::IDENTITY,
+                &adaptive_opts,
+            )
+            .rotation;
+        let legacy_out = legacy
+            .resample(
+                pose_time(10),
+                0.010,
+                Bone::LeftLowerArm,
+                Orientation::IDENTITY,
+                &legacy_opts,
+            )
+            .rotation;
+
+        assert!(
+            adaptive_out.angle_between(fast_target) < legacy_out.angle_between(fast_target),
+            "adaptive smoothing should track fast target with less lag"
+        );
+        let adaptive_lag = adaptive
+            .filter
+            .as_ref()
+            .unwrap()
+            .effective_smoothing_lag(&adaptive_opts);
+        let legacy_lag = legacy
+            .filter
+            .as_ref()
+            .unwrap()
+            .effective_smoothing_lag(&legacy_opts);
+        assert!(adaptive_lag < legacy_lag * 0.25);
+        assert!((legacy_lag - 0.05).abs() < 1e-6);
     }
 }

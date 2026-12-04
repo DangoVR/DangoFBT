@@ -331,7 +331,7 @@ const SETTINGS_DEFAULTS: &str = r#"{
     "mutedChecklistSteps": [],
     "trackersConfig": {"trackerPort":6969,"globalMagEnabled":false,"timeoutDelay":15.0},
     "hidConfig": {"trackersOverHid":false},
-    "boneRoutingConfig": {"automatic":true,"manualRoutes":null},
+    "boneRoutingConfig": {"automatic":true,"fallbackTracking":true,"manualRoutes":null},
     "driverConfig": {"enabled":true,"sendVelocity":false},
     "trackerActionConfig": {
         "yawResetAction":{"enabled":true,"delay":0.2,"bodyPart":"UPPER_CHEST","method":"BOTH","taps":2},
@@ -348,14 +348,14 @@ const SETTINGS_DEFAULTS: &str = r#"{
         {"id":"PAUSE_TRACKING","binding":"CTRL+ALT+SHIFT+O","delay":0.0}
     ],
     "skeletonConfig": {
-        "toggles":{"floorClip":true,"skatingCorrection":true,"toeSnap":true,"footPlant":true,"mocapMode":false,"useTrackerPositions":true,"enforceConstraints":true},
+        "toggles":{"floorClip":true,"skatingCorrection":true,"toeSnap":true,"footPlant":true,"mocapMode":false,"useTrackerPositions":true,"enforceConstraints":true,"adaptiveSmoothing":true},
         "ratios":{"smoothingStrength":0.15,"predictionStrength":0.25,"spineCurvature":0.75,"imputeSpineFromUpperToLower":0.5,"interpolateUpperLegsTwistWithLowerLegs":0.85,"skatingCorrectionStrength":0.5},
         "kneeAlignment":{"standingLeftDeg":0.0,"standingRightDeg":0.0,"bentLeftDeg":0.0,"bentRightDeg":0.0},
         "constraintMode":"ANATOMICAL"
     },
     "vrcOscConfig": {"enabled":false,"useManualNetwork":false,"portIn":9001,"portOut":9000,"address":"127.0.0.1"},
     "vmcConfig": {"enabled":false,"portIn":39540,"portOut":39539,"address":"127.0.0.1","mirrorTracking":false,"anchorAtHips":true,"vrmJson":null},
-    "stayAlignedConfig": {"enabled":false}
+    "stayAlignedConfig": {"enabled":false,"pauseCenteringWhenNotUpright":false}
 }"#;
 
 static DEFAULT_SETTINGS: LazyLock<Object> = LazyLock::new(|| {
@@ -458,6 +458,11 @@ const UI_FIELDS: &[(&str, &str, UiField)] = {
             "smoothingStrength",
             "skeletonConfig.ratios.smoothingStrength",
             Decimal(0.0, 1.0),
+        ),
+        (
+            "adaptiveSmoothing",
+            "skeletonConfig.toggles.adaptiveSmoothing",
+            Flag,
         ),
         (
             "predictionStrength",
@@ -645,6 +650,11 @@ const UI_FIELDS: &[(&str, &str, UiField)] = {
             Integer(1, 20),
         ),
         ("automaticRouting", "boneRoutingConfig.automatic", Flag),
+        (
+            "fallbackTracking",
+            "boneRoutingConfig.fallbackTracking",
+            Flag,
+        ),
         ("driverEnabled", "driverConfig.enabled", Flag),
         ("driverSendVelocity", "driverConfig.sendVelocity", Flag),
         ("vrcEnabled", "vrcOscConfig.enabled", Flag),
@@ -659,6 +669,11 @@ const UI_FIELDS: &[(&str, &str, UiField)] = {
         ("vmcAnchorHip", "vmcConfig.anchorAtHips", Flag),
         ("vmcMirrorTracking", "vmcConfig.mirrorTracking", Flag),
         ("stayAlignedEnabled", "stayAlignedConfig.enabled", Flag),
+        (
+            "stayAlignedPauseNotUpright",
+            "stayAlignedConfig.pauseCenteringWhenNotUpright",
+            Flag,
+        ),
     ]
 };
 
@@ -768,6 +783,9 @@ impl SettingsProfile {
     pub fn stay_aligned_enabled(&self) -> bool {
         self.flag("stayAlignedConfig", "enabled")
     }
+    pub fn stay_aligned_pause_centering_when_not_upright(&self) -> bool {
+        self.flag("stayAlignedConfig", "pauseCenteringWhenNotUpright")
+    }
     pub fn global_mag_enabled(&self) -> bool {
         self.flag("trackersConfig", "globalMagEnabled")
     }
@@ -776,6 +794,13 @@ impl SettingsProfile {
     }
     pub fn set_stay_aligned_enabled(&mut self, enabled: bool) {
         self.set_field("stayAlignedConfig", "enabled", enabled.into());
+    }
+    pub fn set_stay_aligned_pause_centering_when_not_upright(&mut self, enabled: bool) {
+        self.set_field(
+            "stayAlignedConfig",
+            "pauseCenteringWhenNotUpright",
+            enabled.into(),
+        );
     }
     pub fn vrchat_osc_enabled(&self) -> bool {
         self.flag("vrcOscConfig", "enabled")

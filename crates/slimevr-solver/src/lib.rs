@@ -27,4 +27,5 @@ pub use skeleton::{
 };
 pub use stay_aligned::{
     RelaxedPose, RelaxedPoses, StayAlignedTrackerState, YawMotion, YawNeighbor, YawObservation,
+    has_yaw, tracker_yaw,
 };

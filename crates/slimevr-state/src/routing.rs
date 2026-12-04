@@ -150,6 +150,10 @@ impl SettingsProfile {
         self.flag("boneRoutingConfig", "automatic")
     }
 
+    pub fn fallback_tracking(&self) -> bool {
+        self.flag("boneRoutingConfig", "fallbackTracking")
+    }
+
     pub fn driver_enabled(&self) -> bool {
         self.flag("driverConfig", "enabled")
     }

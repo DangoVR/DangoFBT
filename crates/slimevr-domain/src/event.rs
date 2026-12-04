@@ -380,6 +380,7 @@ pub enum Command {
         pose: StayAlignedPreset,
     },
     CancelStayAlignedPoseRecording,
+    ClearConnectionEvents,
     StartBvhRecording {
         path: PathBuf,
     },

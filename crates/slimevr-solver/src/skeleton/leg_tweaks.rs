@@ -233,8 +233,9 @@ pub(super) fn foot_attitude(
     let input = inputs[foot.index()].rotation;
     let mut rotation = input;
     if options.foot_plant {
-        let ratio =
-            (1.0 - (sole_height / 0.1).clamp(0.0, 1.0)) * remap(ankle_down, 0.35, 0.63, 0.0, 1.0);
+        let t = (sole_height / 0.1).clamp(0.0, 1.0);
+        let height_weight = 1.0 - t * t * (3.0 - 2.0 * t);
+        let ratio = height_weight * remap(ankle_down, 0.35, 0.63, 0.0, 1.0);
         if ratio > 0.0 {
             rotation = rotation.slerp(rotation.euler_heading().into_space(), ratio);
         }
@@ -1125,6 +1126,51 @@ mod attitude_tests {
             foot_attitude(&geometry, &inputs, &bones, 0.0, shin, foot, &options),
             None
         );
+    }
+
+    #[test]
+    fn foot_plant_uses_smoothstep_height_falloff() {
+        let geometry = Bone::ALL.map(|b| Geometry::new(SkeletonProportions::DEFAULT, b));
+        let [_, shin, foot] = LEGS[0];
+        let mut inputs = [InputSample::default(); BONE_COUNT];
+        let mut bones = [BoneState::DEFAULT; BONE_COUNT];
+        let i = foot.index();
+        let slope = Orientation::from_axis_angle(Vector::X, 0.4);
+        inputs[i].rotation = slope;
+        let options = SkeletonOptions {
+            toe_snap: false,
+            ..SkeletonOptions::default()
+        };
+        let mut eval_at_sole_height = |sole_h: f32| {
+            let sample_ankle = Point::new(0.0, 1.0, 0.0);
+            let sample_foot = BoneState::new(
+                sample_ankle,
+                sample_ankle + slope.rotate_vector(geometry[i].tail),
+                slope,
+            );
+            let sole_drop = sample_ankle.0[1]
+                - geometry[i]
+                    .collider
+                    .lowest_contact(&sample_foot, geometry[i].tail)
+                    .min_y;
+            let ankle = Point::new(0.0, sole_drop + sole_h, 0.0);
+            bones[shin.index()] =
+                BoneState::new(ankle + Vector::Y.scale(0.5), ankle, Orientation::IDENTITY);
+            bones[i] = BoneState::new(ankle, ankle + slope.rotate_vector(geometry[i].tail), slope);
+            bones[i].length = geometry[i].length;
+            let out = foot_attitude(&geometry, &inputs, &bones, 0.0, shin, foot, &options);
+            out.map_or(0.4, |rot| rot.angle_between(Orientation::IDENTITY))
+        };
+
+        // At 0.02 m (t = 0.2), smoothstep keeps weight at 0.896 vs linear 0.8 -> closer to flat (0).
+        let rem_2cm = eval_at_sole_height(0.02);
+        assert!((rem_2cm - 0.4 * (1.0 - 0.896)).abs() < 1e-3);
+        // At 0.05 m (t = 0.5), smoothstep weight is 0.5.
+        let rem_5cm = eval_at_sole_height(0.05);
+        assert!((rem_5cm - 0.2).abs() < 1e-3);
+        // At 0.08 m (t = 0.8), smoothstep eases out faster (weight 0.104 vs linear 0.2).
+        let rem_8cm = eval_at_sole_height(0.08);
+        assert!((rem_8cm - 0.4 * (1.0 - 0.104)).abs() < 1e-3);
     }
 
     #[test]
