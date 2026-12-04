@@ -131,6 +131,68 @@ plural = { $amount ->
         reparsed, _ = i18n_tool.parse_ftl_text(serialized)
         self.assertEqual(reparsed, en_parsed)
 
+    def test_empty_stubs_serialize_empty_and_remain_untranslated(self) -> None:
+        en_src = """-app-name = SlimeVR-Rust
+
+## Section
+translated = Hello
+missing-msg = Untranslated English
+field =
+    .label = English label
+    .placeholder = English placeholder
+"""
+        template = i18n_tool.parse_en_template(en_src)
+        loc_patterns = {
+            "translated": "こんにちは",
+            "field.placeholder": "ポートを入力",
+        }
+        empty_stubs = {"missing-msg", "field.label"}
+        serialized = i18n_tool.serialize_catalog(
+            template,
+            loc_patterns,
+            include_terms=False,
+            empty_stubs=empty_stubs,
+        )
+        self.assertIn("missing-msg =\n", serialized)
+        self.assertNotIn("Untranslated English", serialized)
+        self.assertIn("    .label =\n", serialized)
+        self.assertNotIn("English label", serialized)
+
+        parsed, _ = i18n_tool.parse_ftl_text(serialized)
+        self.assertEqual(parsed, loc_patterns)
+        self.assertEqual(i18n_tool.parse_ftl_empty_stubs(serialized), empty_stubs)
+
+    def test_export_template_ftl_emits_empty_stubs_for_missing_keys(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            i18n_dir = root / "i18n"
+            (i18n_dir / "en").mkdir(parents=True)
+            (i18n_dir / "ja").mkdir(parents=True)
+            (i18n_dir / "zh-Hans").mkdir(parents=True)
+            (i18n_dir / "en" / "translation.ftl").write_text(
+                "hello = Hello\nmissing-key = Wait for SteamVR\n",
+                encoding="utf-8",
+            )
+            (i18n_dir / "ja" / "translation.ftl").write_text("hello = こんにちは\n", encoding="utf-8")
+            (i18n_dir / "zh-Hans" / "translation.ftl").write_text("hello = 你好\n", encoding="utf-8")
+            out_dir = root / "out"
+
+            orig_dir = i18n_tool.I18N_DIR
+            try:
+                i18n_tool.I18N_DIR = i18n_dir
+                rc = i18n_tool.cmd_export_template(
+                    i18n_tool.build_parser().parse_args(
+                        ["export-template", "--locale", "ja", "--missing-only", "--format", "ftl", "--out", str(out_dir)]
+                    )
+                )
+            finally:
+                i18n_tool.I18N_DIR = orig_dir
+
+            self.assertEqual(rc, 0)
+            ftl_out = (out_dir / "ja.ftl").read_text(encoding="utf-8")
+            self.assertIn("# EN: Wait for SteamVR\nmissing-key =", ftl_out)
+            self.assertNotIn("missing-key = Wait for SteamVR", ftl_out)
+
     def test_validate_isl_dir_checks_bom_and_placeholders(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             isl_dir = Path(tmp)

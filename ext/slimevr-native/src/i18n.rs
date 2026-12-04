@@ -930,4 +930,26 @@ example = { $amount ->
             );
         }
     }
+
+    #[test]
+    fn empty_stub_entries_fall_back_to_english_without_affecting_neighbors() {
+        let i18n = FluentI18n::new([
+            FluentCatalog::parse(
+                "en",
+                "foo = English fallback\nfield =\n    .label = English label\n    .placeholder = English placeholder\nafter = After English\n",
+            ),
+            FluentCatalog::parse(
+                "ja",
+                "foo =\nfield =\n    .label =\n    .placeholder = 日本語プレースホルダー\nafter = 日本語の続き\n",
+            ),
+        ]);
+
+        assert_eq!(i18n.format("ja", "foo", &[]), "English fallback");
+        assert_eq!(i18n.format("ja", "field.label", &[]), "English label");
+        assert_eq!(
+            i18n.format("ja", "field.placeholder", &[]),
+            "日本語プレースホルダー"
+        );
+        assert_eq!(i18n.format("ja", "after", &[]), "日本語の続き");
+    }
 }

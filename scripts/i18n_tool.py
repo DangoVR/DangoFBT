@@ -131,6 +131,71 @@ def parse_ftl_text(source: str) -> tuple[dict[str, str], list[str]]:
     return patterns, order
 
 
+def parse_ftl_empty_stubs(source: str) -> set[str]:
+    """Identifies message and attribute keys declared with an empty value (`key =`)."""
+    empty_stubs: set[str] = set()
+    entry: str | None = None
+    key = ""
+    pattern_parts: list[str] = []
+    blank_lines = 0
+
+    def store() -> None:
+        nonlocal key, pattern_parts
+        if key:
+            if pattern_parts:
+                empty_stubs.discard(key)
+            else:
+                empty_stubs.add(key)
+        key = ""
+        pattern_parts = []
+
+    def append_line(text: str, blanks: int) -> None:
+        if pattern_parts:
+            pattern_parts.append("\n" * (blanks + 1))
+        pattern_parts.append(text)
+
+    cleaned = source.lstrip("\ufeff")
+    for line in cleaned.splitlines():
+        text = line.strip()
+        if not text:
+            blank_lines += 1
+            continue
+        indented = line.startswith((" ", "\t"))
+        if text.startswith("#"):
+            store()
+            entry = None
+        elif indented and text.startswith("."):
+            attr = split_assignment(text.lstrip("."))
+            if entry is not None and attr is not None:
+                if key == entry and not pattern_parts:
+                    key = ""
+                store()
+                attr_name, attr_val = attr
+                key = f"{entry}.{attr_name}"
+                if attr_val:
+                    pattern_parts.append(attr_val)
+            elif key:
+                append_line(text, blank_lines)
+        elif indented or text.startswith("}"):
+            if key:
+                append_line(text, blank_lines)
+        else:
+            store()
+            assigned = split_assignment(text)
+            if assigned is not None:
+                msg_id, msg_val = assigned
+                key = msg_id
+                if msg_val:
+                    pattern_parts.append(msg_val)
+                entry = msg_id
+            else:
+                entry = None
+        blank_lines = 0
+
+    store()
+    return empty_stubs
+
+
 def parse_ftl_file(path: Path) -> tuple[dict[str, str], list[str]]:
     return parse_ftl_text(path.read_text(encoding="utf-8"))
 
@@ -186,6 +251,8 @@ def parse_en_template(source: str) -> list[TemplateItem]:
 
 def format_ftl_assignment(lhs: str, pattern: str, indent: str = "") -> list[str]:
     """Serializes one message or attribute pattern so ``parse_ftl_text`` round-trips identically."""
+    if pattern == "":
+        return [f"{indent}{lhs} ="]
     lines = pattern.split("\n")
     if len(lines) == 1 and not lines[0].startswith((".", "*", "[")):
         return [f"{indent}{lhs} = {lines[0]}"]
@@ -215,8 +282,10 @@ def serialize_catalog(
     template: list[TemplateItem],
     patterns: dict[str, str],
     include_terms: bool,
+    empty_stubs: set[str] | None = None,
 ) -> str:
     """Writes a catalog in exact canonical ``en`` section and message order."""
+    stubs = empty_stubs or set()
     out_lines: list[str] = []
     pending_comments: list[str] = []
     for item in template:
@@ -232,12 +301,15 @@ def serialize_catalog(
             continue
 
         msg_val = patterns.get(msg_id)
-        attr_vals = [
-            (attr, patterns[f"{msg_id}.{attr}"])
-            for attr in item.attributes
-            if f"{msg_id}.{attr}" in patterns
-        ]
-        if msg_val is None and not attr_vals:
+        msg_stub = msg_val is None and msg_id in stubs
+        attr_vals: list[tuple[str, str]] = []
+        for attr in item.attributes:
+            attr_key = f"{msg_id}.{attr}"
+            if attr_key in patterns:
+                attr_vals.append((attr, patterns[attr_key]))
+            elif attr_key in stubs:
+                attr_vals.append((attr, ""))
+        if msg_val is None and not msg_stub and not attr_vals:
             continue
 
         if pending_comments:
@@ -955,7 +1027,7 @@ def cmd_export_template(args: argparse.Namespace) -> int:
                 lines.append(f"# EN: {en_preview}")
                 if k in issues_by_key:
                     lines.append(f"# ISSUES: {'; '.join(issues_by_key[k])}")
-                val = loc_patterns.get(k, en_patterns[k])
+                val = loc_patterns.get(k, "")
                 lines.extend(format_ftl_assignment(k, val))
                 lines.append("")
             target_file = out_dir / f"{loc}.ftl"
@@ -1009,7 +1081,9 @@ def load_translation_updates(source_path: Path) -> dict[str, str]:
                 mapping = data.get("translations") if isinstance(data.get("translations"), dict) else data
                 for k, v in mapping.items():
                     if isinstance(k, str) and isinstance(v, str):
-                        updates[k] = normalize_pattern(v)
+                        norm = normalize_pattern(v)
+                        if norm:
+                            updates[k] = norm
     return updates
 
 
@@ -1045,7 +1119,13 @@ def cmd_sync(args: argparse.Namespace) -> int:
         if loc == "en":
             raise SystemExit("Use --sync-brand-terms for en; do not overwrite en via locale sync")
         loc_path = I18N_DIR / loc / CATALOG_NAME
-        loc_patterns, _ = parse_ftl_file(loc_path) if loc_path.is_file() else ({}, [])
+        if loc_path.is_file():
+            loc_source = loc_path.read_text(encoding="utf-8")
+            loc_patterns, _ = parse_ftl_text(loc_source)
+            empty_stubs = parse_ftl_empty_stubs(loc_source)
+        else:
+            loc_patterns = {}
+            empty_stubs = set()
 
         if args.from_path:
             from_p = Path(args.from_path)
@@ -1069,29 +1149,44 @@ def cmd_sync(args: argparse.Namespace) -> int:
                     print(line, file=sys.stderr)
                 return 1
 
+        empty_stubs -= set(loc_patterns)
+
         if args.add_missing_stubs:
             for k in en_order:
                 if not k.startswith("-") and k not in loc_patterns:
-                    loc_patterns[k] = en_patterns[k]
+                    empty_stubs.add(k)
 
         if args.prune_extra:
             loc_patterns = {k: v for k, v in loc_patterns.items() if k in en_patterns and not k.startswith("-")}
+            empty_stubs = {k for k in empty_stubs if k in en_patterns and not k.startswith("-")}
 
-        new_text = serialize_catalog(template, loc_patterns, include_terms=False)
+        new_text = serialize_catalog(
+            template,
+            loc_patterns,
+            include_terms=False,
+            empty_stubs=empty_stubs,
+        )
         # Verify round-trip parse fidelity before writing
         roundtrip, _ = parse_ftl_text(new_text)
+        roundtrip_stubs = parse_ftl_empty_stubs(new_text)
         expected_keys = {k: v for k, v in loc_patterns.items() if k in en_patterns and not k.startswith("-")}
-        if roundtrip != expected_keys:
+        expected_stubs = {
+            k for k in empty_stubs if k in en_patterns and not k.startswith("-") and k not in expected_keys
+        }
+        if roundtrip != expected_keys or roundtrip_stubs != expected_stubs:
             diff_missing = set(expected_keys) - set(roundtrip)
             diff_val = [k for k in expected_keys if roundtrip.get(k) != expected_keys[k]]
+            diff_stubs = expected_stubs ^ roundtrip_stubs
             raise RuntimeError(
-                f"Serialization round-trip mismatch for {loc}: missing={diff_missing}, changed={diff_val}"
+                f"Serialization round-trip mismatch for {loc}: missing={diff_missing}, changed={diff_val}, stubs={diff_stubs}"
             )
 
         if not args.dry_run:
             loc_path.parent.mkdir(parents=True, exist_ok=True)
             loc_path.write_text(new_text, encoding="utf-8")
-        print(f"Synced {loc}: {len(roundtrip)}/{len([k for k in en_order if not k.startswith('-')])} keys")
+        en_msg_total = len([k for k in en_order if not k.startswith("-")])
+        stub_note = f" (+{len(roundtrip_stubs)} empty stubs)" if roundtrip_stubs else ""
+        print(f"Synced {loc}: {len(roundtrip)}/{en_msg_total} keys{stub_note}")
 
     return 0
 
@@ -1180,7 +1275,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_sync.add_argument("--locale", help="Target locale code or 'all'")
     p_sync.add_argument("--from", dest="from_path", help="JSON or FTL file/directory of translations to merge")
     p_sync.add_argument("--prune-extra", action="store_true", help="Remove keys not present in English")
-    p_sync.add_argument("--add-missing-stubs", action="store_true", help="Fill missing keys with English fallback")
+    p_sync.add_argument("--add-missing-stubs", action="store_true", help="Add empty placeholder stubs (key =) for missing keys awaiting translation")
     p_sync.add_argument("--sync-brand-terms", action="store_true", help="Sync -app-name/-bundled-driver-name/-bindings-provider-name in en/translation.ftl")
     p_sync.add_argument("--dry-run", action="store_true")
 
