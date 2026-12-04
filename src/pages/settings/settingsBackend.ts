@@ -19,6 +19,10 @@ export interface SettingValues {
   imputeSpineFromUpperToLower: number;
   spineCurvature: number;
   interpolateUpperLegsTwistWithLowerLegs: number;
+  kneeValgusStandingLeftDeg: number;
+  kneeValgusStandingRightDeg: number;
+  kneeValgusBentLeftDeg: number;
+  kneeValgusBentRightDeg: number;
   stayAlignedEnabled: boolean;
   magnetometer: boolean;
   disconnectDelaySeconds: number;
@@ -31,6 +35,7 @@ export interface SettingValues {
   stepMountingAlgorithm: "enhanced" | "classic";
   armsMountingResetMode: "back" | "forward" | "side";
   resetMountingFeet: boolean;
+  mountingFootYawDeg: number;
   resetHmdAttitude: boolean;
   saveMountingReset: boolean;
   autoLyingYawReset: boolean;

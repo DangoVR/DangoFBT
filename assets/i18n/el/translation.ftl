@@ -728,6 +728,8 @@ settings-general-fk_settings-leg_tweak-foot_plant-description = Όταν δεν 
 settings-general-fk_settings-leg_fk = Παρακολούθηση ποδιών
 settings-general-fk_settings-leg_fk-reset_mounting_feet-v1 = Επιβολή βαθμονόμησης τοποθέτησης ποδιών
 settings-general-fk_settings-leg_fk-reset_mounting_feet-description-v1 = Επιβολή βαθμονόμησης τοποθέτησης ποδιών κατά τη βαθμονόμηση τοποθέτησης σώματος.
+settings-general-fk_settings-leg_fk-mounting_foot_yaw = Pose mounting foot outward angle
+settings-general-fk_settings-leg_fk-mounting_foot_yaw-description = Outward foot turn-out angle assumed during pose mounting calibration. Default is 15 degrees.
 settings-general-fk_settings-constraints_group = Περιορισμοί
 settings-general-fk_settings-enforce_joint_constraints = Όρια σκελετού
 settings-general-fk_settings-enforce_joint_constraints-enforce_constraints-description = Αποτρέπει την περιστροφή των αρθρώσεων πέρα από το όριό τους
@@ -752,6 +754,16 @@ settings-general-fk_settings-skeleton_settings-impute_spine_from_upper_to_lower 
 settings-general-fk_settings-skeleton_settings-impute_spine_from_upper_to_lower-description = Για ιχνηλάτες σπονδυλικής στήλης που λείπουν, σε ποιο βαθμό να βασίζεται στους κάτω ιχνηλάτες αντί για τους άνω. Χρησιμοποιήστε χαμηλότερη τιμή για μεγαλύτερη απομόνωση των γοφών ή υψηλότερη για αυξημένη σταθερότητα σε ξαπλωτή στάση.
 settings-general-fk_settings-skeleton_settings-interpolate_upper_legs_twist_with_lower_legs = Παρεμβολή στρέψης των μηρών με τις κνήμες
 settings-general-fk_settings-skeleton_settings-interpolate_upper_legs_twist_with_lower_legs-description = Πόσο ακολουθεί η στρέψη των μηρών σας αυτή των κνημών σας. Χρησιμοποιήστε χαμηλότερη τιμή για καταγραφή κίνησης (mocap) ή υψηλότερη για VR.
+settings-general-fk_settings-knee_alignment = Lower-leg alignment compensation
+settings-general-fk_settings-knee_alignment-description = Compensates knock-knee (valgus) or bow-leg (varus) lower-leg roll independently for standing and 90° bent knees. Positive tilts ankles outward; negative tilts inward.
+settings-general-fk_settings-knee_alignment-standing_left = Left lower leg (standing)
+settings-general-fk_settings-knee_alignment-standing_left-description = Outward (+) or inward (-) left shin roll offset when standing straight.
+settings-general-fk_settings-knee_alignment-standing_right = Right lower leg (standing)
+settings-general-fk_settings-knee_alignment-standing_right-description = Outward (+) or inward (-) right shin roll offset when standing straight.
+settings-general-fk_settings-knee_alignment-bent_left = Left lower leg (90° bent)
+settings-general-fk_settings-knee_alignment-bent_left-description = Outward (+) or inward (-) left shin tilt when the knee is bent 90° (such as sitting).
+settings-general-fk_settings-knee_alignment-bent_right = Right lower leg (90° bent)
+settings-general-fk_settings-knee_alignment-bent_right-description = Outward (+) or inward (-) right shin tilt when the knee is bent 90° (such as sitting).
 settings-general-fk_settings-self_localization-title = Λειτουργία καταγραφής κίνησης
 settings-general-fk_settings-self_localization-description = Η Λειτουργία καταγραφής κίνησης επιτρέπει στον σκελετό να παρακολουθεί κατά προσέγγιση τη θέση του χωρίς ιχνηλάτη θέσης.
 

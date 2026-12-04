@@ -730,6 +730,8 @@ settings-general-fk_settings-leg_tweak-foot_plant-description = When not using f
 settings-general-fk_settings-leg_fk = leg twacking
 settings-general-fk_settings-leg_fk-reset_mounting_feet-v1 = Fowce feet mounting cawibwation
 settings-general-fk_settings-leg_fk-reset_mounting_feet-description-v1 = Fowce feet mounting cawibwation duwing body mounting cawibwation.
+settings-general-fk_settings-leg_fk-mounting_foot_yaw = Pose mounting foot outward angle
+settings-general-fk_settings-leg_fk-mounting_foot_yaw-description = Outward foot turn-out angle assumed during pose mounting calibration. Default is 15 degrees.
 settings-general-fk_settings-constraints_group = Constwaints
 settings-general-fk_settings-enforce_joint_constraints = Skewetaw wimits
 settings-general-fk_settings-enforce_joint_constraints-enforce_constraints-description = pwevents da joins fwom wotating past da wimit
@@ -754,6 +756,16 @@ settings-general-fk_settings-skeleton_settings-impute_spine_from_upper_to_lower 
 settings-general-fk_settings-skeleton_settings-impute_spine_from_upper_to_lower-description = Fow missing spine twackews, how much to wewy on the wowew twackews instead of the uppew twackews. Use a wowew vawue fow mowe hip isowation ow a highew one to incwease stabiwity wying down.
 settings-general-fk_settings-skeleton_settings-interpolate_upper_legs_twist_with_lower_legs = Intewpowate the uppew wegs' twists with the wowew wegs'
 settings-general-fk_settings-skeleton_settings-interpolate_upper_legs_twist_with_lower_legs-description = How much the twist of youw uppew wegs fowwows youw wowew wegs. Use a wowew vawue fow motion captuwe ow a highew one fow VR.
+settings-general-fk_settings-knee_alignment = Lower-leg alignment compensation
+settings-general-fk_settings-knee_alignment-description = Compensates knock-knee (valgus) or bow-leg (varus) lower-leg roll independently for standing and 90° bent knees. Positive tilts ankles outward; negative tilts inward.
+settings-general-fk_settings-knee_alignment-standing_left = Left lower leg (standing)
+settings-general-fk_settings-knee_alignment-standing_left-description = Outward (+) or inward (-) left shin roll offset when standing straight.
+settings-general-fk_settings-knee_alignment-standing_right = Right lower leg (standing)
+settings-general-fk_settings-knee_alignment-standing_right-description = Outward (+) or inward (-) right shin roll offset when standing straight.
+settings-general-fk_settings-knee_alignment-bent_left = Left lower leg (90° bent)
+settings-general-fk_settings-knee_alignment-bent_left-description = Outward (+) or inward (-) left shin tilt when the knee is bent 90° (such as sitting).
+settings-general-fk_settings-knee_alignment-bent_right = Right lower leg (90° bent)
+settings-general-fk_settings-knee_alignment-bent_right-description = Outward (+) or inward (-) right shin tilt when the knee is bent 90° (such as sitting).
 settings-general-fk_settings-self_localization-title = mocap mowd
 settings-general-fk_settings-self_localization-description = Mocap Mode awwows the skeweton to woughwy twack its own position without any positionaw twackew.
 

@@ -41,6 +41,9 @@ const messages = {
       "settings-general-fk_settings-ik",
       "settings-general-fk_settings-self_localization-title",
       "settings-general-fk_settings-enforce_joint_constraints",
+      "settings-general-fk_settings-knee_alignment",
+      "settings-general-fk_settings-knee_alignment-standing_left",
+      "settings-general-fk_settings-knee_alignment-bent_left",
     ],
   ],
   "/settings/trackers": [
@@ -61,6 +64,7 @@ const messages = {
       "mounting_method-pose",
       "mounting_method-manual",
       "settings-general-fk_settings-leg_fk-reset_mounting_feet-v1",
+      "settings-general-fk_settings-leg_fk-mounting_foot_yaw",
       "settings-general-gesture_control-subtitle",
       "settings-general-tracker_mechanics-save_mounting_reset",
       "settings-general-fk_settings-reset_settings-auto_lying_yaw_reset",

@@ -725,6 +725,8 @@ settings-general-fk_settings-leg_tweak-foot_plant-description = 未使用腳部�
 settings-general-fk_settings-leg_fk = 腿部追蹤
 settings-general-fk_settings-leg_fk-reset_mounting_feet-v1 = 強制重置腳部配戴
 settings-general-fk_settings-leg_fk-reset_mounting_feet-description-v1 = 使用普通的配戴重置時，強制重置腳部配戴。
+settings-general-fk_settings-leg_fk-mounting_foot_yaw = 姿勢校準腳部外八角度
+settings-general-fk_settings-leg_fk-mounting_foot_yaw-description = 進行姿勢配戴重置時假設的雙腳外旋角度，預設值為 15 度。
 settings-general-fk_settings-constraints_group = 約束
 settings-general-fk_settings-enforce_joint_constraints = 限制關節轉動範圍
 settings-general-fk_settings-enforce_joint_constraints-enforce_constraints-description = 避免關節旋轉超出極限
@@ -749,6 +751,16 @@ settings-general-fk_settings-skeleton_settings-impute_spine_from_upper_to_lower 
 settings-general-fk_settings-skeleton_settings-impute_spine_from_upper_to_lower-description = 缺少脊椎追蹤器時，控制估算脊椎時依賴下方追蹤器而非上方追蹤器的程度。數值較低可增強髖部獨立性，數值較高可提升躺下時的穩定性。
 settings-general-fk_settings-skeleton_settings-interpolate_upper_legs_twist_with_lower_legs = 從上腿部的旋轉推測下腿部的旋轉
 settings-general-fk_settings-skeleton_settings-interpolate_upper_legs_twist_with_lower_legs-description = 大腿扭轉跟隨小腿的程度。動作捕捉建議設低，VR 遊玩建議設高。
+settings-general-fk_settings-knee_alignment = 小腿內外翻補償
+settings-general-fk_settings-knee_alignment-description = 針對站立與屈膝 90° 姿勢分別補償小腿外翻或內翻偏移。正值向外展開腳踝，負值向內收攏腳踝。
+settings-general-fk_settings-knee_alignment-standing_left = 左小腿補償（站立）
+settings-general-fk_settings-knee_alignment-standing_left-description = 站直時左小腿的向外 (+) 或向內 (-) 傾斜補償角度。
+settings-general-fk_settings-knee_alignment-standing_right = 右小腿補償（站立）
+settings-general-fk_settings-knee_alignment-standing_right-description = 站直時右小腿的向外 (+) 或向內 (-) 傾斜補償角度。
+settings-general-fk_settings-knee_alignment-bent_left = 左小腿補償（屈膝 90°）
+settings-general-fk_settings-knee_alignment-bent_left-description = 屈膝 90°（如坐姿）時左小腿的向外 (+) 或向內 (-) 偏移角度。
+settings-general-fk_settings-knee_alignment-bent_right = 右小腿補償（屈膝 90°）
+settings-general-fk_settings-knee_alignment-bent_right-description = 屈膝 90°（如坐姿）時右小腿的向外 (+) 或向內 (-) 偏移角度。
 settings-general-fk_settings-self_localization-title = 動作捕捉模式
 settings-general-fk_settings-self_localization-description = 動捕模式可讓骨架在沒有任何空間定位追蹤器的情況下，粗略追蹤自身位置。
 

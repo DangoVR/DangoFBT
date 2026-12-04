@@ -137,6 +137,35 @@ export function TrackingSettings(props: SettingsFormProps) {
             min={0} max={1} step={0.05}
           />
         </SettingsGroup>
+        <SettingsGroup
+          title={t("settings-general-fk_settings-knee_alignment")}
+          description={t("settings-general-fk_settings-knee_alignment-description")}
+        >
+          <SettingNumber
+            form={form} name="kneeValgusStandingLeftDeg" format="signedDegrees" defaultValue={0}
+            label={t("settings-general-fk_settings-knee_alignment-standing_left")}
+            description={t("settings-general-fk_settings-knee_alignment-standing_left-description")}
+            min={-20} max={20} step={0.5}
+          />
+          <SettingNumber
+            form={form} name="kneeValgusStandingRightDeg" format="signedDegrees" defaultValue={0}
+            label={t("settings-general-fk_settings-knee_alignment-standing_right")}
+            description={t("settings-general-fk_settings-knee_alignment-standing_right-description")}
+            min={-20} max={20} step={0.5}
+          />
+          <SettingNumber
+            form={form} name="kneeValgusBentLeftDeg" format="signedDegrees" defaultValue={0}
+            label={t("settings-general-fk_settings-knee_alignment-bent_left")}
+            description={t("settings-general-fk_settings-knee_alignment-bent_left-description")}
+            min={-20} max={20} step={0.5}
+          />
+          <SettingNumber
+            form={form} name="kneeValgusBentRightDeg" format="signedDegrees" defaultValue={0}
+            label={t("settings-general-fk_settings-knee_alignment-bent_right")}
+            description={t("settings-general-fk_settings-knee_alignment-bent_right-description")}
+            min={-20} max={20} step={0.5}
+          />
+        </SettingsGroup>
       </SettingsAdvancedBox>
       <SettingsError message={form.error()} />
     </View>
@@ -559,6 +588,18 @@ export function ResetsSettings(props: SettingsFormProps) {
             defaultValue={false}
             label={t("settings-general-fk_settings-leg_fk-reset_mounting_feet-v1")}
             description={t("settings-general-fk_settings-leg_fk-reset_mounting_feet-description-v1")}
+            disabled={!poseMounting()}
+          />
+          <SettingNumber
+            form={form}
+            name="mountingFootYawDeg"
+            format="degrees"
+            defaultValue={15}
+            label={t("settings-general-fk_settings-leg_fk-mounting_foot_yaw")}
+            description={t("settings-general-fk_settings-leg_fk-mounting_foot_yaw-description")}
+            min={0}
+            max={30}
+            step={1}
             disabled={!poseMounting()}
           />
         </View>

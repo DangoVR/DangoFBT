@@ -728,6 +728,8 @@ settings-general-fk_settings-leg_tweak-foot_plant-description = Cuando no usas r
 settings-general-fk_settings-leg_fk = Tracking de piernas
 settings-general-fk_settings-leg_fk-reset_mounting_feet-v1 = Forzar reinicio de montura de pies
 settings-general-fk_settings-leg_fk-reset_mounting_feet-description-v1 = Forzar el reinicio de la montura de los pies durante los reinicios generales del montaje.
+settings-general-fk_settings-leg_fk-mounting_foot_yaw = Pose mounting foot outward angle
+settings-general-fk_settings-leg_fk-mounting_foot_yaw-description = Outward foot turn-out angle assumed during pose mounting calibration. Default is 15 degrees.
 settings-general-fk_settings-constraints_group = Restricciones
 settings-general-fk_settings-enforce_joint_constraints = Límites esqueléticos
 settings-general-fk_settings-enforce_joint_constraints-enforce_constraints-description = Evita que las articulaciones giren más allá de su límite
@@ -752,6 +754,16 @@ settings-general-fk_settings-skeleton_settings-impute_spine_from_upper_to_lower 
 settings-general-fk_settings-skeleton_settings-impute_spine_from_upper_to_lower-description = Para los rastreadores de columna faltantes, cuánto depender de los rastreadores inferiores en lugar de los superiores. Usa un valor más bajo para mayor aislamiento de la cadera o uno más alto para mejorar la estabilidad al acostarse.
 settings-general-fk_settings-skeleton_settings-interpolate_upper_legs_twist_with_lower_legs = Interpolar la torsión de los muslos con la de las pantorrillas
 settings-general-fk_settings-skeleton_settings-interpolate_upper_legs_twist_with_lower_legs-description = Cuánto sigue la torsión de los muslos a la de las pantorrillas. Usa un valor más bajo para captura de movimiento o uno más alto para VR.
+settings-general-fk_settings-knee_alignment = Lower-leg alignment compensation
+settings-general-fk_settings-knee_alignment-description = Compensates knock-knee (valgus) or bow-leg (varus) lower-leg roll independently for standing and 90° bent knees. Positive tilts ankles outward; negative tilts inward.
+settings-general-fk_settings-knee_alignment-standing_left = Left lower leg (standing)
+settings-general-fk_settings-knee_alignment-standing_left-description = Outward (+) or inward (-) left shin roll offset when standing straight.
+settings-general-fk_settings-knee_alignment-standing_right = Right lower leg (standing)
+settings-general-fk_settings-knee_alignment-standing_right-description = Outward (+) or inward (-) right shin roll offset when standing straight.
+settings-general-fk_settings-knee_alignment-bent_left = Left lower leg (90° bent)
+settings-general-fk_settings-knee_alignment-bent_left-description = Outward (+) or inward (-) left shin tilt when the knee is bent 90° (such as sitting).
+settings-general-fk_settings-knee_alignment-bent_right = Right lower leg (90° bent)
+settings-general-fk_settings-knee_alignment-bent_right-description = Outward (+) or inward (-) right shin tilt when the knee is bent 90° (such as sitting).
 settings-general-fk_settings-self_localization-title = Modo mocap
 settings-general-fk_settings-self_localization-description = El modo Mocap permite que el esqueleto estime aproximadamente su propia posición sin ningún rastreador posicional.
 

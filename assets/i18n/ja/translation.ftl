@@ -705,6 +705,8 @@ settings-general-fk_settings-leg_tweak-foot_plant-description = 足トラッカ�
 settings-general-fk_settings-leg_fk = 足のトラッキング
 settings-general-fk_settings-leg_fk-reset_mounting_feet-v1 = 足の装着向きキャリブレーションを強制
 settings-general-fk_settings-leg_fk-reset_mounting_feet-description-v1 = 身体の装着向きキャリブレーション時に、足の装着向きキャリブレーションも強制的に実行します。
+settings-general-fk_settings-leg_fk-mounting_foot_yaw = Pose mounting foot outward angle
+settings-general-fk_settings-leg_fk-mounting_foot_yaw-description = Outward foot turn-out angle assumed during pose mounting calibration. Default is 15 degrees.
 settings-general-fk_settings-constraints_group = 制約
 settings-general-fk_settings-enforce_joint_constraints = 骨格の可動域制限
 settings-general-fk_settings-enforce_joint_constraints-enforce_constraints-description = 関節が可動域を超えて回転しないようにします
@@ -729,6 +731,16 @@ settings-general-fk_settings-skeleton_settings-impute_spine_from_upper_to_lower 
 settings-general-fk_settings-skeleton_settings-impute_spine_from_upper_to_lower-description = 脊椎トラッカーが不足している場合、上位トラッカーの代わりに下位トラッカーをどの程度参照するかを調整します。値を小さくすると腰の独立性が高まり、大きくすると横になった際の安定性が向上します。
 settings-general-fk_settings-skeleton_settings-interpolate_upper_legs_twist_with_lower_legs = 下腿のねじれに合わせて太もものねじれを補間
 settings-general-fk_settings-skeleton_settings-interpolate_upper_legs_twist_with_lower_legs-description = 太もものねじれを下腿にどの程度追従させるかを調整します。モーションキャプチャでは低い値、VR では高い値を推奨します。
+settings-general-fk_settings-knee_alignment = Lower-leg alignment compensation
+settings-general-fk_settings-knee_alignment-description = Compensates knock-knee (valgus) or bow-leg (varus) lower-leg roll independently for standing and 90° bent knees. Positive tilts ankles outward; negative tilts inward.
+settings-general-fk_settings-knee_alignment-standing_left = Left lower leg (standing)
+settings-general-fk_settings-knee_alignment-standing_left-description = Outward (+) or inward (-) left shin roll offset when standing straight.
+settings-general-fk_settings-knee_alignment-standing_right = Right lower leg (standing)
+settings-general-fk_settings-knee_alignment-standing_right-description = Outward (+) or inward (-) right shin roll offset when standing straight.
+settings-general-fk_settings-knee_alignment-bent_left = Left lower leg (90° bent)
+settings-general-fk_settings-knee_alignment-bent_left-description = Outward (+) or inward (-) left shin tilt when the knee is bent 90° (such as sitting).
+settings-general-fk_settings-knee_alignment-bent_right = Right lower leg (90° bent)
+settings-general-fk_settings-knee_alignment-bent_right-description = Outward (+) or inward (-) right shin tilt when the knee is bent 90° (such as sitting).
 settings-general-fk_settings-self_localization-title = モーションキャプチャモード
 settings-general-fk_settings-self_localization-description = モーションキャプチャモードでは、位置トラッカーがなくてもスケルトン自身の位置をおおまかに推定できます。
 

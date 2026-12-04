@@ -728,6 +728,8 @@ settings-general-fk_settings-leg_tweak-foot_plant-description = Kui jalajälgija
 settings-general-fk_settings-leg_fk = Jalgade jälgimine
 settings-general-fk_settings-leg_fk-reset_mounting_feet-v1 = Sunni jalgade paigalduse kalibreerimine
 settings-general-fk_settings-leg_fk-reset_mounting_feet-description-v1 = Sunni keha paigalduse kalibreerimise ajal ka jalgade paigalduse kalibreerimine.
+settings-general-fk_settings-leg_fk-mounting_foot_yaw = Pose mounting foot outward angle
+settings-general-fk_settings-leg_fk-mounting_foot_yaw-description = Outward foot turn-out angle assumed during pose mounting calibration. Default is 15 degrees.
 settings-general-fk_settings-constraints_group = Piirangud
 settings-general-fk_settings-enforce_joint_constraints = Skeleti piirangud
 settings-general-fk_settings-enforce_joint_constraints-enforce_constraints-description = Takistab liigeste pöördumist üle nende piiri
@@ -752,6 +754,16 @@ settings-general-fk_settings-skeleton_settings-impute_spine_from_upper_to_lower 
 settings-general-fk_settings-skeleton_settings-impute_spine_from_upper_to_lower-description = Puuduvate selgroojälgijate korral määrab, kui palju tugineda ülemiste jälgijate asemel alumistele. Väiksem väärtus annab suurema puusade iseseisvuse, suurem väärtus parandab stabiilsust pikali asendis.
 settings-general-fk_settings-skeleton_settings-interpolate_upper_legs_twist_with_lower_legs = Interpoleeri reite pööret säärte järgi
 settings-general-fk_settings-skeleton_settings-interpolate_upper_legs_twist_with_lower_legs-description = Kui palju järgib reite pööre säärte pööret. Liikumishõive (mocap) jaoks kasutage väiksemat väärtust, VR-i jaoks suuremat.
+settings-general-fk_settings-knee_alignment = Lower-leg alignment compensation
+settings-general-fk_settings-knee_alignment-description = Compensates knock-knee (valgus) or bow-leg (varus) lower-leg roll independently for standing and 90° bent knees. Positive tilts ankles outward; negative tilts inward.
+settings-general-fk_settings-knee_alignment-standing_left = Left lower leg (standing)
+settings-general-fk_settings-knee_alignment-standing_left-description = Outward (+) or inward (-) left shin roll offset when standing straight.
+settings-general-fk_settings-knee_alignment-standing_right = Right lower leg (standing)
+settings-general-fk_settings-knee_alignment-standing_right-description = Outward (+) or inward (-) right shin roll offset when standing straight.
+settings-general-fk_settings-knee_alignment-bent_left = Left lower leg (90° bent)
+settings-general-fk_settings-knee_alignment-bent_left-description = Outward (+) or inward (-) left shin tilt when the knee is bent 90° (such as sitting).
+settings-general-fk_settings-knee_alignment-bent_right = Right lower leg (90° bent)
+settings-general-fk_settings-knee_alignment-bent_right-description = Outward (+) or inward (-) right shin tilt when the knee is bent 90° (such as sitting).
 settings-general-fk_settings-self_localization-title = Mocapi režiim
 settings-general-fk_settings-self_localization-description = Mocapi režiim võimaldab skeletil ligikaudselt oma asukohta jälgida ilma positsioonijälgijata.
 

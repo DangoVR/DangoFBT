@@ -264,7 +264,7 @@ export function SettingNumber(props: {
   min: number;
   max: number;
   step?: number;
-  format?: "number" | "percent" | "pt";
+  format?: "number" | "percent" | "pt" | "degrees" | "signedDegrees";
   disabled?: boolean;
   placeholder?: string;
 }) {
@@ -296,6 +296,12 @@ export function SettingNumber(props: {
     if (val === undefined) return "—";
     if (props.format === "percent") return `${Math.round(val * 100)}%`;
     if (props.format === "pt") return `${Math.round(13 * val / 100)}pt (${Math.round(val)}%)`;
+    if (props.format === "degrees") return `${Number(val.toFixed(1))}°`;
+    if (props.format === "signedDegrees") {
+      const rounded = Number(val.toFixed(1));
+      if (Math.abs(rounded) < 1e-4) return "0°";
+      return `${rounded > 0 ? "+" : ""}${rounded}°`;
+    }
     return String(val);
   };
 
@@ -313,7 +319,7 @@ export function SettingNumber(props: {
         />
       ) : undefined}
     >
-      <If when={props.format === "percent" || props.format === "pt"} else={(
+      <If when={props.format === "percent" || props.format === "pt" || props.format === "degrees" || props.format === "signedDegrees"} else={(
         <NumberInput class="w-40" accessibilityLabel={props.label} accessibilityDescribedBy={descriptionRef()}
           value={draft() === undefined ? current() ?? null : draft() ?? null}
           min={props.min} max={props.max} step={step()} placeholder={props.placeholder}

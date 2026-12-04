@@ -728,6 +728,8 @@ settings-general-fk_settings-leg_tweak-foot_plant-description = כאשר לא מ
 settings-general-fk_settings-leg_fk = מעקב רגליים
 settings-general-fk_settings-leg_fk-reset_mounting_feet-v1 = אלץ כיול הרכבת כפות רגליים
 settings-general-fk_settings-leg_fk-reset_mounting_feet-description-v1 = אלץ כיול הרכבת כפות רגליים במהלך כיול הרכבת הגוף.
+settings-general-fk_settings-leg_fk-mounting_foot_yaw = Pose mounting foot outward angle
+settings-general-fk_settings-leg_fk-mounting_foot_yaw-description = Outward foot turn-out angle assumed during pose mounting calibration. Default is 15 degrees.
 settings-general-fk_settings-constraints_group = מגבלות
 settings-general-fk_settings-enforce_joint_constraints = גבולות שלד
 settings-general-fk_settings-enforce_joint_constraints-enforce_constraints-description = מונע ממפרקים להסתובב מעבר למגבלה שלהם
@@ -752,6 +754,16 @@ settings-general-fk_settings-skeleton_settings-impute_spine_from_upper_to_lower 
 settings-general-fk_settings-skeleton_settings-impute_spine_from_upper_to_lower-description = עבור גששי עמוד שדרה חסרים, באיזו מידה להסתמך על הגששים התחתונים במקום על העליונים. השתמש בערך נמוך לבידוד אגן טוב יותר או בערך גבוה להגברת היציבות בשכיבה.
 settings-general-fk_settings-skeleton_settings-interpolate_upper_legs_twist_with_lower_legs = התאמת פיתול הירכיים לפי השוקיים
 settings-general-fk_settings-skeleton_settings-interpolate_upper_legs_twist_with_lower_legs-description = באיזו מידה הפיתול של הירכיים עוקב אחר השוקיים. השתמש בערך נמוך עבור לכידת תנועה או בערך גבוה עבור VR.
+settings-general-fk_settings-knee_alignment = Lower-leg alignment compensation
+settings-general-fk_settings-knee_alignment-description = Compensates knock-knee (valgus) or bow-leg (varus) lower-leg roll independently for standing and 90° bent knees. Positive tilts ankles outward; negative tilts inward.
+settings-general-fk_settings-knee_alignment-standing_left = Left lower leg (standing)
+settings-general-fk_settings-knee_alignment-standing_left-description = Outward (+) or inward (-) left shin roll offset when standing straight.
+settings-general-fk_settings-knee_alignment-standing_right = Right lower leg (standing)
+settings-general-fk_settings-knee_alignment-standing_right-description = Outward (+) or inward (-) right shin roll offset when standing straight.
+settings-general-fk_settings-knee_alignment-bent_left = Left lower leg (90° bent)
+settings-general-fk_settings-knee_alignment-bent_left-description = Outward (+) or inward (-) left shin tilt when the knee is bent 90° (such as sitting).
+settings-general-fk_settings-knee_alignment-bent_right = Right lower leg (90° bent)
+settings-general-fk_settings-knee_alignment-bent_right-description = Outward (+) or inward (-) right shin tilt when the knee is bent 90° (such as sitting).
 settings-general-fk_settings-self_localization-title = מצב לכידת תנועה
 settings-general-fk_settings-self_localization-description = מצב לכידת תנועה מאפשר לשלד לעקוב בקירוב אחר מיקומו ללא כל גשש מיקום.
 

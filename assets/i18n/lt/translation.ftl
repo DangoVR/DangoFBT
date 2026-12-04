@@ -731,6 +731,8 @@ settings-general-fk_settings-leg_tweak-foot_plant-description = Kai nenaudojami 
 settings-general-fk_settings-leg_fk = Kojų sekimas
 settings-general-fk_settings-leg_fk-reset_mounting_feet-v1 = Priverstinis pėdų tvirtinimo kalibravimas
 settings-general-fk_settings-leg_fk-reset_mounting_feet-description-v1 = Priverstinai atlikti pėdų tvirtinimo kalibravimą kūno tvirtinimo kalibravimo metu.
+settings-general-fk_settings-leg_fk-mounting_foot_yaw = Pose mounting foot outward angle
+settings-general-fk_settings-leg_fk-mounting_foot_yaw-description = Outward foot turn-out angle assumed during pose mounting calibration. Default is 15 degrees.
 settings-general-fk_settings-constraints_group = Apribojimai
 settings-general-fk_settings-enforce_joint_constraints = Skeleto sąnarių ribos
 settings-general-fk_settings-enforce_joint_constraints-enforce_constraints-description = Neleidžia sąnariams pasisukti už jų fiziologinės ribos.
@@ -755,6 +757,16 @@ settings-general-fk_settings-skeleton_settings-impute_spine_from_upper_to_lower 
 settings-general-fk_settings-skeleton_settings-impute_spine_from_upper_to_lower-description = Kai trūksta stuburo sekiklių, kiek pasikliauti apatiniais sekikliais vietoj viršutinių. Naudokite mažesnę reikšmę didesnei klubų izoliacijai arba didesnę – didesniam stabilumui gulint.
 settings-general-fk_settings-skeleton_settings-interpolate_upper_legs_twist_with_lower_legs = Interpoliuoti šlaunų sukimąsi pagal blauzdas
 settings-general-fk_settings-skeleton_settings-interpolate_upper_legs_twist_with_lower_legs-description = Kiek šlaunų sukimasis seka blauzdų sukimąsi. Naudokite mažesnę reikšmę judesių fiksavimui arba didesnę – VR.
+settings-general-fk_settings-knee_alignment = Lower-leg alignment compensation
+settings-general-fk_settings-knee_alignment-description = Compensates knock-knee (valgus) or bow-leg (varus) lower-leg roll independently for standing and 90° bent knees. Positive tilts ankles outward; negative tilts inward.
+settings-general-fk_settings-knee_alignment-standing_left = Left lower leg (standing)
+settings-general-fk_settings-knee_alignment-standing_left-description = Outward (+) or inward (-) left shin roll offset when standing straight.
+settings-general-fk_settings-knee_alignment-standing_right = Right lower leg (standing)
+settings-general-fk_settings-knee_alignment-standing_right-description = Outward (+) or inward (-) right shin roll offset when standing straight.
+settings-general-fk_settings-knee_alignment-bent_left = Left lower leg (90° bent)
+settings-general-fk_settings-knee_alignment-bent_left-description = Outward (+) or inward (-) left shin tilt when the knee is bent 90° (such as sitting).
+settings-general-fk_settings-knee_alignment-bent_right = Right lower leg (90° bent)
+settings-general-fk_settings-knee_alignment-bent_right-description = Outward (+) or inward (-) right shin tilt when the knee is bent 90° (such as sitting).
 settings-general-fk_settings-self_localization-title = Judesio fiksavimo (Mocap) režimas
 settings-general-fk_settings-self_localization-description = Judesio fiksavimo režimas leidžia skeletui apytiksliai sekti savo padėtį be jokio padėties sekiklio.
 
