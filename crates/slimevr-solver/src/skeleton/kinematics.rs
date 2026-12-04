@@ -862,9 +862,23 @@ pub(super) fn constrain_observations(
 ) {
     for bone in Bone::ALL {
         let index = bone.index();
-        if inputs[index].rotation_active
-            && let Some(parent) = constraint_parent(bone)
-        {
+        if !inputs[index].rotation_active {
+            continue;
+        }
+        if bone == Bone::UpperChest && !inputs[Bone::Neck.index()].rotation_active {
+            if inputs[Bone::Head.index()].rotation_active {
+                // Without a physical Neck tracker, constrain UpperChest against Head using the
+                // full head-to-chest ROM so deep look-down never drags an upright chest forward.
+                inputs[index].rotation = constrain(
+                    bone,
+                    inputs[Bone::Head.index()].rotation,
+                    inputs[index].rotation,
+                    JointConstraintMode::Classic,
+                );
+            }
+            continue;
+        }
+        if let Some(parent) = constraint_parent(bone) {
             inputs[index].rotation = constrain(
                 bone,
                 inputs[parent.index()].rotation,
@@ -1646,5 +1660,25 @@ mod tests {
             }
             prev_elbow = Some(elbow);
         }
+    }
+
+    #[test]
+    fn deep_look_down_without_neck_tracker_keeps_physical_upper_chest_upright() {
+        let mut inputs = [InputSample::default(); BONE_COUNT];
+        inputs[Bone::Head.index()].rotation =
+            Orientation::from_axis_angle(Vector::X, (-80.0_f32).to_radians());
+        inputs[Bone::Head.index()].rotation_active = true;
+        inputs[Bone::UpperChest.index()].rotation = Orientation::IDENTITY;
+        inputs[Bone::UpperChest.index()].rotation_active = true;
+
+        constrain_observations(&mut inputs, JointConstraintMode::Anatomical);
+        let drift = inputs[Bone::UpperChest.index()]
+            .rotation
+            .angle_between(Orientation::IDENTITY);
+        assert!(
+            drift < 1e-4,
+            "deep look-down dragged physical UpperChest forward by {} deg",
+            drift.to_degrees()
+        );
     }
 }

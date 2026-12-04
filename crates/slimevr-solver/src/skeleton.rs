@@ -951,4 +951,47 @@ mod tests {
             contact.min_y
         );
     }
+
+    #[test]
+    fn standing_look_down_keeps_chest_upright_and_knees_straight() {
+        let mut solver = solver();
+        solver.set_floor_level(Metres(0.0));
+        let eye_height = solver.eye_height;
+        solver.set_position(Bone::Head, Point::new(0.0, eye_height, 0.0));
+        solver.set_rotation(
+            Bone::Head,
+            pose_time(0),
+            Orientation::from_axis_angle(Vector::X, (-75.0_f32).to_radians()),
+        );
+        for bone in [
+            Bone::UpperChest,
+            Bone::Hip,
+            Bone::LeftUpperLeg,
+            Bone::LeftLowerLeg,
+            Bone::RightUpperLeg,
+            Bone::RightLowerLeg,
+        ] {
+            solver.set_rotation(bone, pose_time(0), Orientation::IDENTITY);
+        }
+
+        let pose = solver.step(pose_time(0), Duration::from_millis(2));
+        let chest_tilt = pose[Bone::UpperChest.index()]
+            .rotation
+            .angle_between(Orientation::IDENTITY)
+            .to_degrees();
+        assert!(
+            chest_tilt < 1.0,
+            "look-down dragged UpperChest by {chest_tilt} deg"
+        );
+        for [thigh, shin, _] in LEGS {
+            let knee_angle = pose[thigh.index()]
+                .rotation
+                .angle_between(pose[shin.index()].rotation)
+                .to_degrees();
+            assert!(
+                knee_angle < 2.0,
+                "standing look-down bent {shin:?} by {knee_angle} deg"
+            );
+        }
+    }
 }

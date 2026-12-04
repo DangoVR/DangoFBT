@@ -737,10 +737,15 @@ fn impute_neck(inputs: &mut [InputSample; BONE_COUNT]) {
     if !inputs[Neck.index()].rotation_active {
         let chest = inputs[UpperChest.index()].rotation;
         let head = inputs[Head.index()].rotation;
-        let pitch = twist_about(canonicalize_local(chest.inverse() * head), Vector::X);
+        let local = canonicalize_local(chest.inverse() * head);
+        let pitch = twist_about(local, Vector::X);
         let [x, _, _, w] = pitch.xyzw();
-        let ratio = if x * w < 0.0 { 1.25 } else { 0.74 };
-        inputs[Neck.index()].rotation = blend_swing_twist(chest, head, Vector::X, ratio, 1.0);
+        let pitch_angle = 2.0 * x.atan2(w);
+        let ratio = if pitch_angle < 0.0 { 0.68 } else { 0.74 };
+        let neck_pitch = (pitch_angle * ratio).clamp(-65.0_f32.to_radians(), 55.0_f32.to_radians());
+        let swing = local * pitch.inverse();
+        inputs[Neck.index()].rotation =
+            chest * swing * super::LocalRotation::from_axis_angle(Vector::X, neck_pitch);
     }
 }
 
@@ -1348,5 +1353,34 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn impute_neck_scales_and_clamps_look_down_pitch() {
+        let mut sixty = [InputSample::default(); BONE_COUNT];
+        sixty[Bone::UpperChest.index()].rotation = Orientation::IDENTITY;
+        sixty[Bone::Head.index()].rotation =
+            Orientation::from_axis_angle(Vector::X, (-60.0_f32).to_radians());
+        sixty[Bone::Head.index()].rotation_active = true;
+        impute_neck(&mut sixty);
+        let [x60, _, _] = sixty[Bone::Neck.index()].rotation.to_euler_yxz();
+        assert!(
+            (x60.to_degrees() + 40.8).abs() < 0.2,
+            "expected -40.8 deg neck pitch at -60 deg look-down, got {}",
+            x60.to_degrees()
+        );
+
+        let mut hundred = [InputSample::default(); BONE_COUNT];
+        hundred[Bone::UpperChest.index()].rotation = Orientation::IDENTITY;
+        hundred[Bone::Head.index()].rotation =
+            Orientation::from_axis_angle(Vector::X, (-100.0_f32).to_radians());
+        hundred[Bone::Head.index()].rotation_active = true;
+        impute_neck(&mut hundred);
+        let [x100, _, _] = hundred[Bone::Neck.index()].rotation.to_euler_yxz();
+        assert!(
+            (x100.to_degrees() + 65.0).abs() < 0.2,
+            "expected -65 deg clamped neck pitch at -100 deg look-down, got {}",
+            x100.to_degrees()
+        );
     }
 }
