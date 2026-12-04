@@ -1,6 +1,6 @@
 //! NSH `#[module]` and `#[class]` exports bridging `ext/slimevr-native` into TSX (`slimevr-native`).
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::fs;
 use std::num::NonZeroU64;
@@ -26,8 +26,9 @@ use slimevr_host::{
     DiscoveredOfficialConfig, FirmwareJobSnapshot, FirmwareOtaTarget, FirmwareTargetInfo,
     FirmwareTargetMethod, FirmwareTransferStage, GamepadPoller, LogLevel, OfficialImportMode,
     OfficialImportResult, StayAlignedRecordingPhase, TelemetrySample, TelemetryTopic,
-    VrcWarningReport, VrcWarningValue, discover_official_configs, import_official_config_from_path,
-    import_official_config_from_str, install_local_crash_hook, list_log_files, read_log_file_full,
+    VrcWarningReport, VrcWarningValue, discover_official_configs, external_logs_fingerprint,
+    import_official_config_from_path, import_official_config_from_str, install_local_crash_hook,
+    list_external_log_files, list_log_files, merge_logs_chronologically, read_log_file_full,
     read_log_file_tail_since,
 };
 use slimevr_protocol::vmc::{VrmOffsets, glb_json};
@@ -2503,6 +2504,7 @@ pub struct SlimeEngineSession {
     discord: DiscordPresenceClient,
     gamepad: Mutex<GamepadPoller>,
     cleared_external_logs: RefCell<BTreeMap<PathBuf, u64>>,
+    logs_clear_generation: Cell<u64>,
     preferences: Map<String, JsonValue>,
     vrm_library: Vec<VrmLibraryEntry>,
     ui_listeners: Rc<RefCell<BTreeMap<u64, Callback<JsonValue>>>>,
@@ -3516,52 +3518,50 @@ impl SlimeEngineSession {
         Ok(self.get_vrc_warnings())
     }
 
-    /// Returns the bounded in-memory server log history merged with recent external driver logs.
+    /// Returns the bounded in-memory server log history merged chronologically with recent external driver logs.
     pub fn get_logs(&self) -> JsonValue {
         let overview = self.overview.borrow();
         let Some(engine) = overview.bridge.engine() else {
             return JsonValue::Array(Vec::new());
         };
-        let mut entries: Vec<JsonValue> = engine
-            .logs()
+        let server_entries = engine.logs();
+        let cleared_offsets = self.cleared_external_logs.borrow();
+        let mut external_streams = Vec::new();
+        for file in list_external_log_files(self.config.directory()) {
+            let min_offset = cleared_offsets.get(&file.path).copied().unwrap_or(0);
+            if let Ok(lines) = read_log_file_tail_since(&file.path, &file.source, min_offset, 120) {
+                external_streams.push((file, lines));
+            }
+        }
+        let merged = merge_logs_chronologically(server_entries, external_streams);
+        let entries: Vec<JsonValue> = merged
             .into_iter()
             .map(|entry| {
-                let origin = match entry.source.as_ref() {
-                    "bindings_provider" => "bindings_provider",
-                    "openvr_driver" => "openvr_driver",
-                    _ => "slimevr_server",
-                };
                 wire_object([
-                    ("id", entry.id.to_string().into()),
+                    ("id", entry.id.as_ref().into()),
                     ("timestamp", entry.timestamp.as_ref().into()),
                     ("source", entry.source.as_ref().into()),
-                    ("origin", origin.into()),
+                    ("origin", entry.origin.as_ref().into()),
                     ("level", entry.level.as_str().into()),
                     ("message", entry.message.as_ref().into()),
                 ])
             })
             .collect();
-
-        let cleared_offsets = self.cleared_external_logs.borrow();
-        for file in list_log_files(self.config.directory()) {
-            if file.source.as_ref() == "slimevr_server" {
-                continue;
-            }
-            let min_offset = cleared_offsets.get(&file.path).copied().unwrap_or(0);
-            if let Ok(lines) = read_log_file_tail_since(&file.path, &file.source, min_offset, 120) {
-                for line in lines {
-                    entries.push(wire_object([
-                        ("id", format!("ext:{}:{}", file.source, line.id).into()),
-                        ("timestamp", line.timestamp.as_ref().into()),
-                        ("source", line.source.as_ref().into()),
-                        ("origin", file.source.as_ref().into()),
-                        ("level", line.level.as_str().into()),
-                        ("message", line.message.as_ref().into()),
-                    ]));
-                }
-            }
-        }
         JsonValue::Array(entries)
+    }
+
+    /// Returns a lightweight metadata-only revision token for live server and external logs.
+    pub fn get_logs_revision(&self) -> String {
+        let server_rev = self
+            .overview
+            .borrow()
+            .bridge
+            .engine()
+            .map_or(0, |engine| engine.logs_revision());
+        let clear_gen = self.logs_clear_generation.get();
+        let cleared = self.cleared_external_logs.borrow();
+        let ext_fp = external_logs_fingerprint(self.config.directory(), &cleared);
+        format!("{server_rev}:{clear_gen}:{ext_fp}")
     }
 
     /// Clears the in-memory server log ring buffer and hides pre-existing external driver log lines.
@@ -3570,11 +3570,11 @@ impl SlimeEngineSession {
             engine.clear_logs();
         }
         let mut cleared = self.cleared_external_logs.borrow_mut();
-        for file in list_log_files(self.config.directory()) {
-            if file.source.as_ref() != "slimevr_server" {
-                cleared.insert(file.path, file.size_bytes);
-            }
+        for file in list_external_log_files(self.config.directory()) {
+            cleared.insert(file.path, file.size_bytes);
         }
+        self.logs_clear_generation
+            .set(self.logs_clear_generation.get().wrapping_add(1));
     }
 
     /// Lists exported server log files and external OpenVR driver / bindings-provider log files.
@@ -5071,6 +5071,7 @@ impl SlimeEngineSession {
             discord,
             gamepad: Mutex::new(GamepadPoller::new()),
             cleared_external_logs: RefCell::default(),
+            logs_clear_generation: Cell::new(0),
             preferences,
             vrm_library,
             ui_listeners,
@@ -6181,23 +6182,51 @@ mod tests {
         // Server + external OpenVR driver logs & clear_logs() watermark
         let ext_logs_dir = directory.0.join("logs");
         fs::create_dir_all(&ext_logs_dir).unwrap();
+        let ext_rust_driver = ext_logs_dir.join("slimevr-rust-openvr-driver.log");
+        fs::write(
+            &ext_rust_driver,
+            b"[2026-11-28 11:59:59.000Z] [INFO] rust driver early\n\
+              [2099-01-01 00:00:01.000Z] [INFO] rust driver future\n",
+        )
+        .unwrap();
         let ext_driver = ext_logs_dir.join("slimevr-openvr-driver.log");
         fs::write(
             &ext_driver,
             b"[2026-11-28 12:00:00.123456+0000] [WARN] driver initial line\n",
         )
         .unwrap();
+        let rev_before = session.get_logs_revision();
+        assert_eq!(rev_before, session.get_logs_revision());
         let logs = session.get_logs();
         let arr = logs.as_array().unwrap();
         let ext_entry = arr
             .iter()
-            .find(|e| e["origin"] == "openvr_driver")
+            .find(|e| e["message"] == "driver initial line")
             .expect("external OpenVR driver log line included");
+        assert_eq!(ext_entry["origin"], "openvr_driver");
         assert_eq!(ext_entry["timestamp"], "2026-11-28 12:00:00.123456+0000");
         assert_eq!(ext_entry["level"], "warn");
-        assert_eq!(ext_entry["message"], "driver initial line");
+        let early_idx = arr
+            .iter()
+            .position(|e| e["message"] == "rust driver early")
+            .unwrap();
+        let initial_idx = arr
+            .iter()
+            .position(|e| e["message"] == "driver initial line")
+            .unwrap();
+        let future_idx = arr
+            .iter()
+            .position(|e| e["message"] == "rust driver future")
+            .unwrap();
+        assert!(early_idx < initial_idx && initial_idx < future_idx);
+        let mut seen_ids = std::collections::HashSet::new();
+        for item in arr {
+            assert!(seen_ids.insert(item["id"].as_str().unwrap().to_owned()));
+        }
 
         session.clear_logs();
+        let rev_after_clear = session.get_logs_revision();
+        assert_ne!(rev_before, rev_after_clear);
         assert!(session.get_logs().as_array().unwrap().is_empty());
 
         // Appending a new line after clear_logs() surfaces only the newly appended line.
@@ -6210,6 +6239,8 @@ mod tests {
             f.write_all(b"[2026-11-28 12:00:05] [INFO] driver post-clear line\n")
                 .unwrap();
         }
+        let rev_after_append = session.get_logs_revision();
+        assert_ne!(rev_after_clear, rev_after_append);
         let after_append = session.get_logs();
         let after_arr = after_append.as_array().unwrap();
         assert_eq!(after_arr.len(), 1);

@@ -979,6 +979,9 @@ settings-logs-files-count =
     }
 settings-logs-files-view = Bekijken
 settings-logs-files-save = Opslaan
+settings-logs-order-oldest_first = Oudste eerst
+settings-logs-order-newest_first = Nieuwste eerst
+settings-logs-jump_latest = Ga naar nieuwste
 
 ## OSC VRChat settings
 settings-osc-vrchat = VRChat OSC Trackers

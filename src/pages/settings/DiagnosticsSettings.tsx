@@ -1,16 +1,17 @@
-import { cleanup, computed, effect, List, signal, Text, View } from "nsh";
+import { cleanup, computed, effect, List, signal, Text, untracked, View, type ListRef, type ScrollEvent } from "nsh";
 import { formatLocalTimestamp, type DateFormatPreference } from "../../lib/dateFormat";
 import { APP_NAME, APP_VERSION } from "../../brand";
 import { Badge, Button, Card, Dialog, Input, RichLocalizedText, Select, Tabs } from "../../ui";
 import { OfficialConfigImportCard } from "./OfficialConfigImportCard";
 import { createAction, createSettingsForm, SettingSwitch, SettingsError, SettingsField, SettingsGroup, type SettingsFormProps } from "./SettingsControls";
-import { LOG_LEVELS, type LogEntry, type LogFileItem, type LogLevel, type LogOrigin, type SettingsBackend } from "./settingsBackend";
+import { LOG_LEVELS, type LogEntry, type LogFileItem, type LogLevel, type LogOrigin, type LogSortOrder, type LogsViewState, type SettingsBackend } from "./settingsBackend";
 
 export { SerialSettings } from "./UtilitiesSettings";
 
 const emptyLogs: readonly LogEntry[] = [];
 const emptyLogFiles: readonly LogFileItem[] = [];
 const LOG_ORIGINS: readonly LogOrigin[] = ["slimevr_server", "openvr_driver", "bindings_provider"];
+const FOLLOW_EDGE_THRESHOLD = 72;
 
 function formatFileSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -101,6 +102,14 @@ export function LogsSettings(props: SettingsFormProps) {
   const pausedSnapshot = signal<readonly LogEntry[] | null>(null);
   const viewingFile = signal<{ file: LogFileItem; entries: readonly LogEntry[] } | null>(null);
   const exportedPath = signal<string | null>(null);
+  const localSortOrder = signal<LogSortOrder>(props.settings?.values?.()?.logSortOrder ?? "asc");
+  const sortOrder = computed<LogSortOrder>(() => props.settings?.values?.()?.logSortOrder ?? localSortOrder());
+  const followLatest = signal(true);
+  let listRef: ListRef | undefined;
+  let lastLatestId: string | null = null;
+  let lastLength = 0;
+  let autoScrollLockUntil = 0;
+  let deferredFollowTimer: ReturnType<typeof setTimeout> | null = null;
 
   const files = () => props.settings?.logFiles?.() ?? emptyLogFiles;
   const tabs = computed(() => [
@@ -145,7 +154,7 @@ export function LogsSettings(props: SettingsFormProps) {
     return availableModules().includes(selected) ? selected : "all";
   });
 
-  const entries = computed(() => {
+  const filteredEntries = computed(() => {
     const logs = baseEntries();
     const level = minimum();
     const src = sourceFilter();
@@ -162,6 +171,92 @@ export function LogsSettings(props: SettingsFormProps) {
       return true;
     });
   });
+
+  const entries = computed(() => (sortOrder() === "asc" ? filteredEntries() : [...filteredEntries()].reverse()));
+
+  function scrollToLatest(order: LogSortOrder) {
+    autoScrollLockUntil = Date.now() + 100;
+    if (order === "asc") {
+      listRef?.scrollToEnd({ animated: false });
+    } else {
+      listRef?.scrollToOffset({ offset: 0, animated: false });
+    }
+  }
+
+  function handleScroll(e: ScrollEvent) {
+    const order = sortOrder();
+    const atLatest = order === "asc"
+      ? Math.max(0, Math.max(0, e.contentSize.height - e.size.height) - e.offset.y) <= FOLLOW_EDGE_THRESHOLD
+      : e.offset.y <= FOLLOW_EDGE_THRESHOLD;
+    if (atLatest) {
+      followLatest.set(true);
+    } else if (Date.now() >= autoScrollLockUntil) {
+      followLatest.set(false);
+    }
+  }
+
+  effect(() => {
+    const state: LogsViewState = activeTab() === "files"
+      ? (viewingFile() !== null ? "files-view" : "files-list")
+      : (pausedSnapshot() !== null ? "live-paused" : "live");
+    props.settings?.setLogsViewState?.(state);
+  });
+
+  effect(() => {
+    const list = entries();
+    const order = sortOrder();
+    const isLiveStreaming = activeTab() === "live" && viewingFile() === null && pausedSnapshot() === null;
+    const latestId = list.length === 0 ? null : (order === "asc" ? list[list.length - 1]!.id : list[0]!.id);
+    const changed = latestId !== lastLatestId || list.length !== lastLength;
+    lastLatestId = latestId;
+    lastLength = list.length;
+
+    if (isLiveStreaming && changed && list.length > 0 && untracked(() => followLatest())) {
+      autoScrollLockUntil = Date.now() + 100;
+      scrollToLatest(order);
+      if (deferredFollowTimer !== null) clearTimeout(deferredFollowTimer);
+      deferredFollowTimer = setTimeout(() => {
+        deferredFollowTimer = null;
+        if (followLatest() && activeTab() === "live" && viewingFile() === null && pausedSnapshot() === null) {
+          scrollToLatest(sortOrder());
+        }
+      }, 0);
+    }
+  });
+
+  cleanup(() => {
+    if (deferredFollowTimer !== null) {
+      clearTimeout(deferredFollowTimer);
+      deferredFollowTimer = null;
+    }
+    props.settings?.setLogsViewState?.("inactive");
+  });
+
+  function toggleSortOrder() {
+    const next: LogSortOrder = sortOrder() === "asc" ? "desc" : "asc";
+    localSortOrder.set(next);
+    followLatest.set(true);
+    void props.settings?.set?.("logSortOrder", next, null)?.catch(() => {});
+  }
+
+  function renderLogRow(entry: () => LogEntry) {
+    return (
+      <View class="gap-1 border-b border-border py-2">
+        <View class="flex-row flex-wrap items-center gap-2">
+          <Badge label={t(`settings-logs-level-${entry().level}`)} status={entry().level === "error" ? "error" : entry().level === "warn" ? "warning" : undefined} />
+          <Text class="font-mono text-(length:--type-xs) text-muted-foreground">
+            {formatLocalLogTimestamp(entry().timestamp, true, props.settings?.values?.()?.dateFormat ?? "auto", props.store.locale())}
+          </Text>
+          <Text class="text-(length:--type-xs) font-medium text-muted-foreground">
+            {entry().origin && entry().origin !== "slimevr_server"
+              ? t(`settings-logs-source-${entry().origin}`)
+              : entry().source}
+          </Text>
+        </View>
+        <Text style={{ userSelect: "text" }} class="font-mono text-(length:--type-sm) text-foreground">{entry().message}</Text>
+      </View>
+    );
+  }
 
   function togglePause() {
     if (pausedSnapshot() !== null) {
@@ -190,7 +285,12 @@ export function LogsSettings(props: SettingsFormProps) {
             value={activeTab()}
             onChange={({ value }) => {
               activeTab.set(value);
-              if (value === "live") viewingFile.set(null);
+              if (value === "live") {
+                viewingFile.set(null);
+                followLatest.set(true);
+              } else {
+                pausedSnapshot.set(null);
+              }
             }}
           />
         </If>
@@ -279,6 +379,14 @@ export function LogsSettings(props: SettingsFormProps) {
             accessibilityLabel={t("settings-logs-search")}
             onChange={({ value }) => searchQuery.set(value)}
           />
+          <Button
+            testID="logs-sort-order"
+            size="sm"
+            variant="secondary"
+            icon={sortOrder() === "asc" ? "arrow-down" : "arrow-up"}
+            label={t(sortOrder() === "asc" ? "settings-logs-order-oldest_first" : "settings-logs-order-newest_first")}
+            onPress={toggleSortOrder}
+          />
           <If when={activeTab() === "live"}>
             <Button
               size="sm"
@@ -295,6 +403,7 @@ export function LogsSettings(props: SettingsFormProps) {
                 disabled={action.pending()}
                 onPress={() => {
                   pausedSnapshot.set(null);
+                  followLatest.set(true);
                   const clear = props.settings?.clearLogs;
                   if (clear) void action.run(async () => { await clear(); });
                 }}
@@ -304,12 +413,27 @@ export function LogsSettings(props: SettingsFormProps) {
         </View>
 
         <View class="flex-row items-center justify-between gap-2">
-          <Badge
-            label={viewingFile()
-              ? t("settings-logs-viewing", { name: viewingFile()!.file.name })
-              : t(pausedSnapshot() !== null ? "settings-logs-status-paused" : "settings-logs-status-live")}
-            status={pausedSnapshot() !== null ? "warning" : "ok"}
-          />
+          <View class="flex-row items-center gap-2">
+            <Badge
+              label={viewingFile()
+                ? t("settings-logs-viewing", { name: viewingFile()!.file.name })
+                : t(pausedSnapshot() !== null ? "settings-logs-status-paused" : "settings-logs-status-live")}
+              status={pausedSnapshot() !== null ? "warning" : "ok"}
+            />
+            <If when={activeTab() === "live" && viewingFile() === null && pausedSnapshot() === null && !followLatest() && entries().length > 0}>
+              <Button
+                testID="logs-jump-latest"
+                size="sm"
+                variant="ghost"
+                icon={sortOrder() === "asc" ? "arrow-down" : "arrow-up"}
+                label={t("settings-logs-jump_latest")}
+                onPress={() => {
+                  followLatest.set(true);
+                  scrollToLatest(sortOrder());
+                }}
+              />
+            </If>
+          </View>
           <Text class="text-(length:--type-xs) tabular-nums text-muted-foreground">
             {entries().length === baseEntries().length
               ? t("settings-logs-lines", { total: entries().length })
@@ -320,26 +444,37 @@ export function LogsSettings(props: SettingsFormProps) {
         <If when={entries().length > 0} else={(
           <Text class="text-(length:--type-sm) text-muted-foreground">{t(props.settings?.logs ? "settings-logs-matches_empty" : "settings-logs-unavailable")}</Text>
         )}>
-          <List each={entries()} keyExtractor={(entry) => entry.id} estimatedItemSize={58}
-            class="min-h-0 flex-1 border border-border" contentClass="px-2"
-            maintainVisibleContentPosition={{ autoscrollToBottomThreshold: 58 }}>
-            {(entry) => (
-              <View class="gap-1 border-b border-border py-2">
-                <View class="flex-row flex-wrap items-center gap-2">
-                  <Badge label={t(`settings-logs-level-${entry().level}`)} status={entry().level === "error" ? "error" : entry().level === "warn" ? "warning" : undefined} />
-                  <Text class="font-mono text-(length:--type-xs) text-muted-foreground">
-                    {formatLocalLogTimestamp(entry().timestamp, true, props.settings?.values?.()?.dateFormat ?? "auto", props.store.locale())}
-                  </Text>
-                  <Text class="text-(length:--type-xs) font-medium text-muted-foreground">
-                    {entry().origin && entry().origin !== "slimevr_server"
-                      ? t(`settings-logs-source-${entry().origin}`)
-                      : entry().source}
-                  </Text>
-                </View>
-                <Text style={{ userSelect: "text" }} class="font-mono text-(length:--type-sm) text-foreground">{entry().message}</Text>
-              </View>
-            )}
-          </List>
+          <If when={sortOrder() === "asc"} else={(
+            <List
+              testID="logs-list"
+              ref={(node) => { listRef = node; }}
+              each={entries()}
+              keyExtractor={(entry) => entry.id}
+              estimatedItemSize={58}
+              class="min-h-0 flex-1 border border-border"
+              contentClass="px-2"
+              scrollEventThrottle={50}
+              onScroll={handleScroll}
+            >
+              {(entry) => renderLogRow(entry)}
+            </List>
+          )}>
+            <List
+              testID="logs-list"
+              ref={(node) => { listRef = node; }}
+              each={entries()}
+              keyExtractor={(entry) => entry.id}
+              estimatedItemSize={58}
+              class="min-h-0 flex-1 border border-border"
+              contentClass="px-2"
+              initialScrollAtEnd={activeTab() === "live"}
+              maintainVisibleContentPosition={activeTab() === "live" ? { autoscrollToBottomThreshold: FOLLOW_EDGE_THRESHOLD } : undefined}
+              scrollEventThrottle={50}
+              onScroll={handleScroll}
+            >
+              {(entry) => renderLogRow(entry)}
+            </List>
+          </If>
         </If>
       </If>
 

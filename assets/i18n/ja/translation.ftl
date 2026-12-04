@@ -937,6 +937,9 @@ settings-logs-files-part = パート { $part }
 settings-logs-files-count = { $count } 件のファイル
 settings-logs-files-view = 表示
 settings-logs-files-save = 保存
+settings-logs-order-oldest_first = 古い順
+settings-logs-order-newest_first = 新しい順
+settings-logs-jump_latest = 最新へ移動
 
 ## OSC VRChat settings
 settings-osc-vrchat = VRChat OSC

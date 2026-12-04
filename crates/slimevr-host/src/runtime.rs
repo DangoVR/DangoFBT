@@ -1185,6 +1185,12 @@ impl EngineHandle {
         self.inner.logs.snapshot()
     }
 
+    /// Returns a monotonic revision counter for the server log ring buffer.
+    #[must_use]
+    pub fn logs_revision(&self) -> u64 {
+        self.inner.logs.revision()
+    }
+
     /// Returns the shared server log ring buffer.
     #[must_use]
     pub fn log_buffer(&self) -> Arc<ServerLogBuffer> {

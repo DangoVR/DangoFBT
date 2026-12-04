@@ -959,6 +959,9 @@ settings-logs-files-part = Phần { $part }
 settings-logs-files-count = { $count } tệp
 settings-logs-files-view = Xem
 settings-logs-files-save = Lưu
+settings-logs-order-oldest_first = Cũ nhất trước
+settings-logs-order-newest_first = Mới nhất trước
+settings-logs-jump_latest = Tới mới nhất
 
 ## OSC VRChat settings
 settings-osc-vrchat = VRChat OSC

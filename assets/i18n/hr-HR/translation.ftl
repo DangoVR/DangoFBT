@@ -989,6 +989,9 @@ settings-logs-files-count =
     }
 settings-logs-files-view = Prikaži
 settings-logs-files-save = Spremi
+settings-logs-order-oldest_first = Prvo najstarije
+settings-logs-order-newest_first = Prvo najnovije
+settings-logs-jump_latest = Skoči na najnovije
 
 ## OSC VRChat settings
 settings-osc-vrchat = VRChat OSC

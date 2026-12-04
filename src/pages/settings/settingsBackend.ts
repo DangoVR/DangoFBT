@@ -89,6 +89,7 @@ export interface SettingValues {
   homeTableColumnWidths: string;
   homeTableColumnOrder: string;
   homeTableSort: string;
+  logSortOrder: LogSortOrder;
   showBatteryVoltage: boolean;
   showNumericSignal: boolean;
   automaticRouting: boolean;
@@ -147,6 +148,8 @@ export interface SerialState {
 export const LOG_LEVELS = ["trace", "debug", "info", "warn", "error"] as const;
 export type LogLevel = (typeof LOG_LEVELS)[number];
 export type LogOrigin = "slimevr_server" | "openvr_driver" | "bindings_provider";
+export type LogSortOrder = "asc" | "desc";
+export type LogsViewState = "inactive" | "live" | "live-paused" | "files-list" | "files-view";
 export type CloseBehavior = "ask" | "minimize" | "quit";
 export interface LogEntry {
   id: string;
@@ -263,6 +266,7 @@ export interface SettingsBackend {
   sendSerialWifi?: (port: string, ssid: string, password: string) => Promise<void>;
   exportSerialLogs?: (content: string) => Promise<string>;
   logs?: () => readonly LogEntry[];
+  setLogsViewState?: (state: LogsViewState) => void;
   clearLogs?: () => Promise<void> | void;
   logFiles?: () => readonly LogFileItem[];
   readLogFile?: (fileId: string) => Promise<readonly LogEntry[]>;

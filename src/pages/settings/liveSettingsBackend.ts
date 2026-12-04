@@ -1,4 +1,4 @@
-import { cleanup, computed, effect, Picker, signal } from "nsh";
+import { cleanup, computed, effect, Picker, signal, untracked } from "nsh";
 import { CUSTOM_SOUND_SLOTS, type CustomSoundSlot } from "../../desktop/audio";
 import { isDateFormatPreference, type DateFormatPreference } from "../../lib/dateFormat";
 import type { Bone, ChecklistStepId, EngineStore, ProfileEpoch, Translate } from "../../store";
@@ -9,6 +9,8 @@ import {
   type LogFileItem,
   type LogLevel,
   type LogOrigin,
+  type LogSortOrder,
+  type LogsViewState,
   type ProfileKind,
   type RoutingMatrix,
   type RoutingOutput,
@@ -83,6 +85,7 @@ export interface NativeSettingsAdapter {
   getVrcWarnings?(): unknown;
   setVrcWarningMuted?(id: string, muted: boolean): unknown;
   getLogs?(): unknown;
+  getLogsRevision?(): string;
   clearLogs?(): void;
   listLogFiles?(): unknown;
   readLogFile?(fileId: string): unknown;
@@ -139,6 +142,7 @@ const defaults = {
   homeTableColumnWidths: "",
   homeTableColumnOrder: "",
   homeTableSort: "",
+  logSortOrder: "asc" as LogSortOrder,
   showBatteryVoltage: true,
   showNumericSignal: true,
   developerMode: false,
@@ -207,6 +211,8 @@ function readPreferences(json: unknown): UiPreferences {
       if (value === "cards" || value === "table") merged.homeLayout = value;
     } else if (key === "trackerDisplay") {
       if (value === "assigned" || value === "all") merged.trackerDisplay = value;
+    } else if (key === "logSortOrder") {
+      if (value === "asc" || value === "desc") merged.logSortOrder = value;
     } else if (key === "closeBehavior") {
       if (value === "ask" || value === "minimize" || value === "quit") merged.closeBehavior = value;
     } else if (key === "bvhDirectory" || key === "homeTableColumnWidths" || key === "homeTableColumnOrder" || key === "homeTableSort") {
@@ -315,6 +321,21 @@ function parseLogFiles(raw: unknown): readonly LogFileItem[] {
   return out;
 }
 
+function sameLogFiles(a: readonly LogFileItem[], b: readonly LogFileItem[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (
+      a[i]!.id !== b[i]!.id
+      || a[i]!.name !== b[i]!.name
+      || a[i]!.source !== b[i]!.source
+      || a[i]!.sizeBytes !== b[i]!.sizeBytes
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 async function defaultPickVmcFile(
   extensions: readonly [".vrm", ".glb"],
 ): Promise<{ name: string; bytes: Uint8Array } | null> {
@@ -350,9 +371,13 @@ export function createNativeSettingsBackend(adapter: NativeSettingsAdapter): Set
   const preferences = signal(readPreferences(initialPrefs));
   const customSounds = signal(readCustomSounds(initialPrefs));
   const updated = signal<{ epoch: ProfileEpoch | null; snapshot: EngineSettingsSnapshot } | null>(null);
-  const rawLogs = signal<readonly LogEntry[]>(adapter.getLogs ? parseLogs(adapter.getLogs()) : []);
-  const rawLogFiles = signal<readonly LogFileItem[]>(adapter.listLogFiles ? parseLogFiles(adapter.listLogFiles()) : []);
+  const eagerLogs = !adapter.logsActive || adapter.logsActive();
+  const rawLogs = signal<readonly LogEntry[]>(eagerLogs && adapter.getLogs ? parseLogs(adapter.getLogs()) : []);
+  const rawLogFiles = signal<readonly LogFileItem[]>(eagerLogs && adapter.listLogFiles ? parseLogFiles(adapter.listLogFiles()) : []);
+  const logsViewState = signal<LogsViewState | null>(null);
   const rawWarnings = signal<unknown>(adapter.getVrcWarnings ? adapter.getVrcWarnings() : undefined);
+  let lastLogsRevision: string | null = null;
+  let filesLoadedForVisit = false;
   let pendingVmcFile: { name: string; bytes: Uint8Array } | null = null;
   let startOnBootModified = false;
   let startWithSteamVrModified = false;
@@ -417,6 +442,24 @@ export function createNativeSettingsBackend(adapter: NativeSettingsAdapter): Set
     return parseVrcWarnings(rawWarnings(), adapter.store.t);
   });
 
+  const syncLogsIfChanged = (force = false) => {
+    if (!adapter.getLogs || disposed) return;
+    if (adapter.getLogsRevision) {
+      const rev = adapter.getLogsRevision();
+      if (!force && rev === lastLogsRevision) return;
+      lastLogsRevision = rev;
+    }
+    rawLogs.set(parseLogs(adapter.getLogs()));
+  };
+
+  const syncLogFilesIfChanged = () => {
+    if (!adapter.listLogFiles || disposed) return;
+    const next = parseLogFiles(adapter.listLogFiles());
+    if (!sameLogFiles(untracked(() => rawLogFiles()), next)) {
+      rawLogFiles.set(next);
+    }
+  };
+
   if (adapter.getLogs && adapter.logsActive) {
     let timer: ReturnType<typeof setInterval> | null = null;
     const stop = () => {
@@ -427,16 +470,44 @@ export function createNativeSettingsBackend(adapter: NativeSettingsAdapter): Set
     };
     effect(() => {
       const active = !disposed && adapter.logsActive!();
+      const mode: LogsViewState = !active ? "inactive" : (logsViewState() ?? "live");
       stop();
-      if (!active) return;
-      rawLogs.set(parseLogs(adapter.getLogs!()));
-      if (adapter.listLogFiles) rawLogFiles.set(parseLogFiles(adapter.listLogFiles()));
-      timer = setInterval(() => {
-        if (!disposed) {
-          rawLogs.set(parseLogs(adapter.getLogs!()));
-          if (adapter.listLogFiles) rawLogFiles.set(parseLogFiles(adapter.listLogFiles()));
-        }
-      }, 500);
+      switch (mode) {
+        case "inactive":
+          if (untracked(() => rawLogs().length > 0)) rawLogs.set([]);
+          if (untracked(() => rawLogFiles().length > 0)) rawLogFiles.set([]);
+          lastLogsRevision = null;
+          filesLoadedForVisit = false;
+          break;
+        case "live":
+          syncLogsIfChanged(untracked(() => rawLogs().length === 0));
+          if (adapter.listLogFiles && !filesLoadedForVisit) {
+            syncLogFilesIfChanged();
+            filesLoadedForVisit = true;
+          }
+          timer = setInterval(() => {
+            if (!disposed) syncLogsIfChanged(false);
+          }, 500);
+          break;
+        case "live-paused":
+          break;
+        case "files-list":
+          if (untracked(() => rawLogs().length > 0)) rawLogs.set([]);
+          lastLogsRevision = null;
+          if (adapter.listLogFiles) {
+            syncLogFilesIfChanged();
+            filesLoadedForVisit = true;
+            timer = setInterval(() => {
+              if (!disposed) syncLogFilesIfChanged();
+            }, 3000);
+          }
+          break;
+        case "files-view":
+          if (untracked(() => rawLogs().length > 0)) rawLogs.set([]);
+          lastLogsRevision = null;
+          break;
+      }
+      return stop;
     });
     cleanup(() => {
       disposed = true;
@@ -692,9 +763,15 @@ export function createNativeSettingsBackend(adapter: NativeSettingsAdapter): Set
       return await adapter.serialExportLogs!(content);
     }),
     logs: adapter.getLogs ? () => rawLogs() : undefined,
+    setLogsViewState: (state) => {
+      logsViewState.set(state);
+    },
     clearLogs: adapter.clearLogs && (async () => {
       adapter.clearLogs!();
-      if (!disposed && adapter.getLogs) rawLogs.set(parseLogs(adapter.getLogs()));
+      lastLogsRevision = null;
+      if (!disposed && (!adapter.logsActive || adapter.logsActive())) {
+        syncLogsIfChanged(true);
+      }
     }),
     logFiles: adapter.listLogFiles ? () => rawLogFiles() : undefined,
     readLogFile: adapter.readLogFile && (async (fileId) => parseLogs(await adapter.readLogFile!(fileId))),
@@ -704,8 +781,10 @@ export function createNativeSettingsBackend(adapter: NativeSettingsAdapter): Set
     exportLogs: adapter.exportLogs && (async (minimumLevel, options) => {
       const path = await adapter.exportLogs!(minimumLevel, options);
       if (!disposed) {
-        if (adapter.getLogs) rawLogs.set(parseLogs(adapter.getLogs()));
-        if (adapter.listLogFiles) rawLogFiles.set(parseLogFiles(adapter.listLogFiles()));
+        const active = !adapter.logsActive || adapter.logsActive();
+        const view = logsViewState() ?? "live";
+        if (active && view === "live") syncLogsIfChanged(true);
+        if (active) syncLogFilesIfChanged();
       }
       return path;
     }),

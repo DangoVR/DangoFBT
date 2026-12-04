@@ -346,6 +346,7 @@ export function App(props: AppProps) {
         getVrcWarnings: () => nativeHandle.session.getVrcWarnings(),
         setVrcWarningMuted: (id, muted) => nativeHandle.session.setVrcWarningMuted(id, muted),
         getLogs: () => nativeHandle.session.getLogs(),
+        getLogsRevision: () => nativeHandle.session.getLogsRevision(),
         clearLogs: () => nativeHandle.session.clearLogs(),
         listLogFiles: () => nativeHandle.session.listLogFiles(),
         readLogFile: (fileId) => nativeHandle.session.readLogFile(fileId),

@@ -979,6 +979,9 @@ settings-logs-files-count =
     }
 settings-logs-files-view = Anzeigen
 settings-logs-files-save = Speichern
+settings-logs-order-oldest_first = Älteste zuerst
+settings-logs-order-newest_first = Neueste zuerst
+settings-logs-jump_latest = Zum Neuesten springen
 
 ## OSC VRChat settings
 settings-osc-vrchat = VRChat OSC

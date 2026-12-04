@@ -1,0 +1,179 @@
+import { signal } from "nsh";
+import { expect, open, test } from "nsh/test";
+import type { EngineStore, TrackerKeyId, TrackerSummary } from "../../store";
+import { createNativeSettingsBackend } from "./liveSettingsBackend";
+
+function mockStore(): EngineStore {
+  const trackers = new Map<TrackerKeyId, TrackerSummary>();
+  return {
+    applyDelta: () => {},
+    tracker: (key) => trackers.get(typeof key === "string" ? key : `${key.slot}:${key.generation}`),
+    trackerKeys: () => [],
+    trackersByKey: () => trackers,
+    dongles: () => [],
+    activeSettingsProfile: () => "default",
+    activeUserProfile: () => "default",
+    profileEpoch: () => 1,
+    checklistBits: () => 0,
+    acceptedRevision: () => 1,
+    appliedRevision: () => 1,
+    durableRevision: () => 1,
+    revisions: () => ({ accepted: 1, applied: 1, durable: 1 }),
+    trackingPaused: () => false,
+    bvhRecording: () => false,
+    themeId: () => "slime",
+    locale: () => "en",
+    fastMode: () => false,
+    availableLocales: () => ["en", "zh-Hans"],
+    setThemeId: () => {},
+    setLocale: () => {},
+    setFastMode: () => {},
+    t: (key) => key,
+    tRich: (key) => [{ kind: "Text", text: key }],
+    requestReset: async () => ({ kind: "Applied", acceptedRev: 1 }),
+    assignTracker: async () => ({ kind: "Applied", acceptedRev: 1 }),
+    setPauseTracking: async () => ({ kind: "Applied", acceptedRev: 1 }),
+    switchSettingsProfile: async () => ({ kind: "Applied", acceptedRev: 1 }),
+    switchUserProfile: async () => ({ kind: "Applied", acceptedRev: 1 }),
+    toggleBvhRecording: async () => ({ kind: "Applied", acceptedRev: 1 }),
+    startHeightCalibration: async () => ({ kind: "Applied", acceptedRev: 1 }),
+    recenterMocap: async () => ({ kind: "Applied", acceptedRev: 1 }),
+    recordStayAlignedPose: async () => ({ kind: "Applied", acceptedRev: 1 }),
+    dispose: () => {},
+  };
+}
+
+test("LogsSettings toggles asc/desc time order, persists preference, and reports tab view state", async () => {
+  const app = await open("./fixtures/logsViewer.tsx", { width: 1200, height: 800 });
+  await app.waitFor("id:logs-sort-order");
+  await app.waitFor("text:first-entry");
+  await app.waitFor("text:third-entry");
+
+  expect(app.shows("text:sort:asc")).toBe(true);
+  expect(app.shows("text:view:live")).toBe(true);
+  expect(app.shows("id:logs-sort-order >> text:Oldest first")).toBe(true);
+
+  const firstAsc = app.layout("text:first-entry")!;
+  const thirdAsc = app.layout("text:third-entry")!;
+  expect(firstAsc.y).toBeLessThan(thirdAsc.y);
+
+  // Switch to newest-first (descending)
+  await app.press("id:logs-sort-order");
+  await app.waitFor("text:sort:desc");
+  expect(app.shows("id:logs-sort-order >> text:Newest first")).toBe(true);
+
+  const firstDesc = app.layout("text:first-entry")!;
+  const thirdDesc = app.layout("text:third-entry")!;
+  expect(thirdDesc.y).toBeLessThan(firstDesc.y);
+
+  // Switch back to oldest-first (ascending)
+  await app.press("id:logs-sort-order");
+  await app.waitFor("text:sort:asc");
+  expect(app.shows("id:logs-sort-order >> text:Oldest first")).toBe(true);
+
+  // Pause -> live-paused; switching to Files clears pause -> files-list; View -> files-view; back to Live -> live
+  await app.press("text:Pause");
+  await app.waitFor("text:view:live-paused");
+
+  await app.press("text:/Files \\(1\\)/");
+  await app.waitFor("text:view:files-list");
+
+  await app.press("text:View");
+  await app.waitFor("text:view:files-view");
+  await app.waitFor("text:file-entry");
+
+  await app.press("text:Live");
+  await app.waitFor("text:view:live");
+  expect(app.shows("text:Pause")).toBe(true);
+});
+
+test("createNativeSettingsBackend skips inactive log polling, gates by revision, and clears heap on tab/page exit", async () => {
+  const store = mockStore();
+  const active = signal(false);
+  let revision = "rev-1";
+  let getLogsCalls = 0;
+  let listFilesCalls = 0;
+
+  const backend = createNativeSettingsBackend({
+    store,
+    getPreferences: () => ({}),
+    setPreference: (key, value) => ({ [key]: value }),
+    getEngineSettings: () => ({ values: {}, profiles: { settings: ["default"], user: ["default"] }, mutedChecklist: [] }),
+    setEngineSetting: () => ({ values: {}, profiles: { settings: ["default"], user: ["default"] }, mutedChecklist: [] }),
+    createProfile: () => ({}),
+    deleteProfile: () => ({}),
+    setChecklistMuted: () => ({}),
+    serialStart: () => ({ ports: [], selection: null, openedPort: null, lines: [] }),
+    serialPoll: () => ({ ports: [], selection: null, openedPort: null, lines: [] }),
+    serialSendCommand: () => {},
+    serialStop: () => {},
+    openConfigDirectory: () => {},
+    readRawConfig: () => "",
+    logsActive: () => active(),
+    getLogsRevision: () => revision,
+    getLogs: () => {
+      getLogsCalls += 1;
+      return [
+        { id: "1", timestamp: "2026-11-28T12:00:00.000Z", source: "runtime", level: "info", message: `log-${revision}` },
+      ];
+    },
+    listLogFiles: () => {
+      listFilesCalls += 1;
+      return [
+        { id: "openvr_driver:slimevr-openvr-driver.log", name: "slimevr-openvr-driver.log", source: "openvr_driver", sizeBytes: 1024 },
+      ];
+    },
+  });
+
+  // Inactive on startup: zero eager fetches and empty mirrors.
+  expect(getLogsCalls).toBe(0);
+  expect(listFilesCalls).toBe(0);
+  expect(backend.logs?.()).toHaveLength(0);
+  expect(backend.logFiles?.()).toHaveLength(0);
+
+  // Opening Logs tab fetches logs + file list once.
+  active.set(true);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(getLogsCalls).toBe(1);
+  expect(listFilesCalls).toBe(1);
+  expect(backend.logs?.()).toHaveLength(1);
+  expect(backend.logFiles?.()).toHaveLength(1);
+
+  // Unchanged revision skips getLogs and listLogFiles across a 600ms interval tick.
+  await new Promise((resolve) => setTimeout(resolve, 620));
+  expect(getLogsCalls).toBe(1);
+  expect(listFilesCalls).toBe(1);
+
+  // Changing revision fetches updated logs without re-scanning logFiles.
+  revision = "rev-2";
+  await new Promise((resolve) => setTimeout(resolve, 620));
+  expect(getLogsCalls).toBe(2);
+  expect(listFilesCalls).toBe(1);
+  expect(backend.logs?.()[0]?.message).toBe("log-rev-2");
+
+  // Pausing stops polling even when revision changes.
+  backend.setLogsViewState?.("live-paused");
+  revision = "rev-3";
+  await new Promise((resolve) => setTimeout(resolve, 620));
+  expect(getLogsCalls).toBe(2);
+
+  // Switching to Files tab releases live log entries from heap and stops live polling.
+  backend.setLogsViewState?.("files-list");
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(backend.logs?.()).toHaveLength(0);
+  expect(listFilesCalls).toBe(2);
+
+  // Viewing a static file stops polling while keeping live logs empty.
+  backend.setLogsViewState?.("files-view");
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(backend.logs?.()).toHaveLength(0);
+  expect(getLogsCalls).toBe(2);
+
+  // Leaving Logs releases both logs and logFiles mirrors.
+  active.set(false);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(backend.logs?.()).toHaveLength(0);
+  expect(backend.logFiles?.()).toHaveLength(0);
+
+  store.dispose();
+});

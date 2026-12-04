@@ -1,6 +1,7 @@
 //! Bounded in-memory server log buffer and file exporter.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, HashSet, VecDeque};
+use std::fmt::Write as _;
 use std::fs::{self, File};
 use std::io::{self, BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -177,6 +178,7 @@ fn run_writer(file: File, rx: mpsc::Receiver<LogFileCmd>) {
 #[derive(Debug)]
 pub struct ServerLogBuffer {
     inner: Mutex<RingInner>,
+    revision: AtomicU64,
     writer: Option<LogWriter>,
 }
 
@@ -197,8 +199,15 @@ impl ServerLogBuffer {
                 capacity,
                 entries: VecDeque::with_capacity(capacity.min(256)),
             }),
+            revision: AtomicU64::new(0),
             writer: None,
         }
+    }
+
+    /// Returns a monotonic counter incremented whenever entries are pushed or cleared.
+    #[must_use]
+    pub fn revision(&self) -> u64 {
+        self.revision.load(Ordering::Acquire)
     }
 
     /// Creates a log buffer that also streams entries into `<config_dir>/logs/slimevr-session-<utc>.log`.
@@ -238,19 +247,23 @@ impl ServerLogBuffer {
 
     /// Appends a log entry with a monotonic ID and current UTC timestamp.
     pub fn push(&self, level: LogLevel, source: impl Into<Box<str>>, message: impl Into<Box<str>>) {
-        let timestamp = format_utc_iso_ms(SystemTime::now()).into_boxed_str();
         let source = source.into();
         let message = message.into();
-        let line = self
-            .writer
-            .as_ref()
-            .map(|_| format!("{timestamp} [{}] ({source}) {message}", level.tag()));
         {
             let mut inner = self.inner.lock().expect("server log buffer poisoned");
+            let timestamp = format_utc_iso_ms(SystemTime::now()).into_boxed_str();
             let id = inner.next_id;
             inner.next_id = inner.next_id.wrapping_add(1).max(1);
             if inner.entries.len() == inner.capacity {
                 inner.entries.pop_front();
+            }
+            if let Some(writer) = &self.writer {
+                let line = format!("{timestamp} [{}] ({source}) {message}", level.tag());
+                if let Err(mpsc::TrySendError::Full(_)) =
+                    writer.tx.try_send(LogFileCmd::Write(line))
+                {
+                    writer.dropped.fetch_add(1, Ordering::Relaxed);
+                }
             }
             inner.entries.push_back(LogEntry {
                 id,
@@ -259,11 +272,7 @@ impl ServerLogBuffer {
                 level,
                 message,
             });
-        }
-        if let (Some(writer), Some(line)) = (&self.writer, line)
-            && let Err(mpsc::TrySendError::Full(_)) = writer.tx.try_send(LogFileCmd::Write(line))
-        {
-            writer.dropped.fetch_add(1, Ordering::Relaxed);
+            self.revision.fetch_add(1, Ordering::Release);
         }
     }
 
@@ -289,6 +298,7 @@ impl ServerLogBuffer {
             .expect("server log buffer poisoned")
             .entries
             .clear();
+        self.revision.fetch_add(1, Ordering::Release);
     }
 
     /// Returns all currently retained log entries in chronological order.
@@ -481,29 +491,43 @@ fn candidate_external_log_dirs(config_dir: &Path) -> Vec<PathBuf> {
     dirs
 }
 
-/// Lists exported server log files and external driver/bindings-provider log files.
-#[must_use]
-pub fn list_log_files(config_dir: &Path) -> Vec<LogFileInfo> {
+const EXTERNAL_LOG_SPECS: [(&str, &str); 3] = [
+    ("slimevr-rust-openvr-driver.log", "openvr_driver"),
+    ("slimevr-openvr-driver.log", "openvr_driver"),
+    (
+        crate::brand::BINDINGS_PROVIDER_LOG_FILE,
+        "bindings_provider",
+    ),
+];
+
+fn list_external_log_files_in_dirs(dirs: &[PathBuf]) -> Vec<LogFileInfo> {
     let mut out = Vec::new();
     let mut seen_paths = Vec::new();
+    let mut used_ids = HashSet::new();
 
-    for dir in candidate_external_log_dirs(config_dir) {
-        for (filename, source) in [
-            ("slimevr-rust-openvr-driver.log", "openvr_driver"),
-            ("slimevr-openvr-driver.log", "openvr_driver"),
-            (
-                crate::brand::BINDINGS_PROVIDER_LOG_FILE,
-                "bindings_provider",
-            ),
-        ] {
+    for dir in dirs {
+        for (filename, source) in EXTERNAL_LOG_SPECS {
             let path = dir.join(filename);
             if let Ok(meta) = fs::metadata(&path)
                 && meta.is_file()
                 && !seen_paths.contains(&path)
             {
                 seen_paths.push(path.clone());
+                let base_id = format!("{source}:{filename}");
+                let id = if used_ids.insert(base_id.clone()) {
+                    base_id
+                } else {
+                    let mut suffix = 2u32;
+                    loop {
+                        let candidate = format!("{base_id}#{suffix}");
+                        if used_ids.insert(candidate.clone()) {
+                            break candidate;
+                        }
+                        suffix += 1;
+                    }
+                };
                 out.push(LogFileInfo {
-                    id: format!("{source}:{filename}").into_boxed_str(),
+                    id: id.into_boxed_str(),
                     name: filename.into(),
                     source: source.into(),
                     size_bytes: meta.len(),
@@ -512,6 +536,51 @@ pub fn list_log_files(config_dir: &Path) -> Vec<LogFileInfo> {
             }
         }
     }
+    out
+}
+
+/// Lists external OpenVR driver and bindings-provider log files across candidate log directories.
+#[must_use]
+pub fn list_external_log_files(config_dir: &Path) -> Vec<LogFileInfo> {
+    list_external_log_files_in_dirs(&candidate_external_log_dirs(config_dir))
+}
+
+/// Builds a lightweight metadata-only fingerprint covering external log files and clear watermarks.
+#[must_use]
+pub fn external_logs_fingerprint(
+    config_dir: &Path,
+    cleared_offsets: &BTreeMap<PathBuf, u64>,
+) -> String {
+    let mut out = String::new();
+    let mut idx = 0usize;
+    for dir in candidate_external_log_dirs(config_dir) {
+        for (filename, _) in EXTERNAL_LOG_SPECS {
+            let current_idx = idx;
+            idx += 1;
+            let path = dir.join(filename);
+            let Ok(meta) = fs::metadata(&path) else {
+                continue;
+            };
+            if !meta.is_file() {
+                continue;
+            }
+            let mtime_ns = meta
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                .map_or(0, |d| d.as_nanos());
+            let cleared = cleared_offsets.get(&path).copied().unwrap_or(0);
+            let _ = write!(out, "{current_idx}:{}:{mtime_ns}:{cleared};", meta.len());
+        }
+    }
+    out
+}
+
+/// Lists exported server log files and external driver/bindings-provider log files.
+#[must_use]
+pub fn list_log_files(config_dir: &Path) -> Vec<LogFileInfo> {
+    let mut out = list_external_log_files(config_dir);
+    let seen_paths: Vec<PathBuf> = out.iter().map(|info| info.path.clone()).collect();
 
     let logs_dir = config_dir.join("logs");
     if let Ok(entries) = fs::read_dir(&logs_dir) {
@@ -939,6 +1008,187 @@ fn parse_external_log_line(id: u64, default_source: &str, line: &str) -> LogEntr
     }
 }
 
+/// One chronologically merged log entry ready for UI consumption.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MergedLogEntry {
+    pub id: Box<str>,
+    pub timestamp: Box<str>,
+    pub source: Box<str>,
+    pub origin: Box<str>,
+    pub level: LogLevel,
+    pub message: Box<str>,
+}
+
+fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
+    let y = year - i64::from(month <= 2);
+    let era = y.div_euclid(400);
+    let yoe = y.rem_euclid(400) as u64;
+    let m = u64::from(month);
+    let d = u64::from(day);
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + (doe as i64) - 719_468
+}
+
+fn parse_ascii_u32(bytes: &[u8]) -> Option<u32> {
+    if bytes.is_empty() {
+        return None;
+    }
+    let mut val = 0u32;
+    for &b in bytes {
+        if !b.is_ascii_digit() {
+            return None;
+        }
+        val = val.checked_mul(10)?.checked_add(u32::from(b - b'0'))?;
+    }
+    Some(val)
+}
+
+/// Parses an ISO-8601 or space-separated log timestamp into UTC nanoseconds since Unix epoch.
+#[must_use]
+pub fn parse_log_timestamp_ns(raw: &str) -> Option<i128> {
+    let s = raw.trim();
+    let bytes = s.as_bytes();
+    if bytes.len() < 19
+        || bytes[4] != b'-'
+        || bytes[7] != b'-'
+        || (bytes[10] != b'T' && bytes[10] != b' ')
+        || bytes[13] != b':'
+        || bytes[16] != b':'
+    {
+        return None;
+    }
+    let year = i64::from(parse_ascii_u32(&bytes[0..4])?);
+    let month = parse_ascii_u32(&bytes[5..7])?;
+    let day = parse_ascii_u32(&bytes[8..10])?;
+    let hour = parse_ascii_u32(&bytes[11..13])?;
+    let minute = parse_ascii_u32(&bytes[14..16])?;
+    let second = parse_ascii_u32(&bytes[17..19])?;
+
+    if !(1..=12).contains(&month)
+        || !(1..=31).contains(&day)
+        || hour > 23
+        || minute > 59
+        || second > 60
+    {
+        return None;
+    }
+
+    let mut rest = &bytes[19..];
+    let mut nanos = 0u32;
+    if let Some(&b'.') = rest.first() {
+        rest = &rest[1..];
+        let frac_len = rest.iter().take_while(|b| b.is_ascii_digit()).count();
+        if frac_len == 0 {
+            return None;
+        }
+        let mut scale = 100_000_000u32;
+        for &b in &rest[..frac_len.min(9)] {
+            nanos += u32::from(b - b'0') * scale;
+            scale /= 10;
+        }
+        rest = &rest[frac_len..];
+    }
+
+    let offset_secs: i64 = match rest {
+        b"" | b"Z" | b"z" => 0,
+        [sign @ (b'+' | b'-'), tz @ ..] => {
+            let (tz_h, tz_m) = match tz {
+                [h1, h2, m1, m2] => (parse_ascii_u32(&[*h1, *h2])?, parse_ascii_u32(&[*m1, *m2])?),
+                [h1, h2, b':', m1, m2] => {
+                    (parse_ascii_u32(&[*h1, *h2])?, parse_ascii_u32(&[*m1, *m2])?)
+                }
+                _ => return None,
+            };
+            if tz_h > 23 || tz_m > 59 {
+                return None;
+            }
+            let abs_secs = i64::from(tz_h) * 3600 + i64::from(tz_m) * 60;
+            if *sign == b'+' { abs_secs } else { -abs_secs }
+        }
+        _ => return None,
+    };
+
+    let days = days_from_civil(year, month, day);
+    let local_secs =
+        days * 86_400 + i64::from(hour) * 3600 + i64::from(minute) * 60 + i64::from(second.min(59));
+    let utc_secs = local_secs - offset_secs;
+    Some(i128::from(utc_secs) * 1_000_000_000 + i128::from(nanos))
+}
+
+/// Merges in-memory server logs and external log streams into strictly monotonic ascending order.
+#[must_use]
+pub fn merge_logs_chronologically(
+    server_entries: Vec<LogEntry>,
+    external_streams: Vec<(LogFileInfo, Vec<LogEntry>)>,
+) -> Vec<MergedLogEntry> {
+    let total = server_entries.len()
+        + external_streams
+            .iter()
+            .map(|(_, lines)| lines.len())
+            .sum::<usize>();
+    let mut keyed: Vec<(i128, usize, usize, MergedLogEntry)> = Vec::with_capacity(total);
+
+    let mut last_server_ts: Option<i128> = None;
+    for (seq, entry) in server_entries.into_iter().enumerate() {
+        let sort_ts = match parse_log_timestamp_ns(&entry.timestamp) {
+            Some(ts) => {
+                last_server_ts = Some(ts);
+                ts
+            }
+            None => last_server_ts.unwrap_or(i128::MIN),
+        };
+        let origin: Box<str> = match entry.source.as_ref() {
+            "bindings_provider" => "bindings_provider".into(),
+            "openvr_driver" => "openvr_driver".into(),
+            _ => "slimevr_server".into(),
+        };
+        keyed.push((
+            sort_ts,
+            0,
+            seq,
+            MergedLogEntry {
+                id: entry.id.to_string().into_boxed_str(),
+                timestamp: entry.timestamp,
+                source: entry.source,
+                origin,
+                level: entry.level,
+                message: entry.message,
+            },
+        ));
+    }
+
+    for (stream_idx, (file, lines)) in external_streams.into_iter().enumerate() {
+        let stream_order = stream_idx + 1;
+        let mut last_ext_ts: Option<i128> = None;
+        for (seq, line) in lines.into_iter().enumerate() {
+            let sort_ts = match parse_log_timestamp_ns(&line.timestamp) {
+                Some(ts) => {
+                    last_ext_ts = Some(ts);
+                    ts
+                }
+                None => last_ext_ts.unwrap_or(i128::MIN),
+            };
+            keyed.push((
+                sort_ts,
+                stream_order,
+                seq,
+                MergedLogEntry {
+                    id: format!("ext:{}:{}", file.id, line.id).into_boxed_str(),
+                    timestamp: line.timestamp,
+                    source: line.source,
+                    origin: file.source.clone(),
+                    level: line.level,
+                    message: line.message,
+                },
+            ));
+        }
+    }
+
+    keyed.sort_by_key(|a| (a.0, a.1, a.2));
+    keyed.into_iter().map(|(_, _, _, entry)| entry).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1149,5 +1399,154 @@ mod tests {
         assert!(!all_body.contains(viewed_export.file_name().unwrap().to_str().unwrap()));
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn parses_mixed_log_timestamps_and_merges_chronologically() {
+        let known = UNIX_EPOCH + Duration::from_millis(1_700_000_000_123);
+        let iso = format_utc_iso_ms(known);
+        assert_eq!(
+            parse_log_timestamp_ns(&iso),
+            Some(1_700_000_000_123_000_000)
+        );
+        assert_eq!(
+            parse_log_timestamp_ns("2026-10-15 23:09:49.011753034+0000"),
+            Some(parse_log_timestamp_ns("2026-10-15T23:09:49Z").unwrap() + 11_753_034)
+        );
+        assert_eq!(
+            parse_log_timestamp_ns("2026-10-16 07:09:49.011753034+08:00"),
+            parse_log_timestamp_ns("2026-10-15 23:09:49.011753034+0000")
+        );
+        assert_eq!(
+            parse_log_timestamp_ns("2026-10-15 18:09:49-0500"),
+            parse_log_timestamp_ns("2026-10-15 23:09:49Z")
+        );
+        assert_eq!(parse_log_timestamp_ns("not-a-timestamp"), None);
+
+        let server = vec![
+            LogEntry {
+                id: 1,
+                timestamp: "2026-11-28T12:00:02.000Z".into(),
+                source: "runtime".into(),
+                level: LogLevel::Info,
+                message: "server middle".into(),
+            },
+            LogEntry {
+                id: 2,
+                timestamp: "".into(),
+                source: "runtime".into(),
+                level: LogLevel::Info,
+                message: "server continuation".into(),
+            },
+            LogEntry {
+                id: 3,
+                timestamp: "2026-11-28T12:00:05.000Z".into(),
+                source: "bindings_provider".into(),
+                level: LogLevel::Info,
+                message: "server late".into(),
+            },
+        ];
+        let driver_rust = LogFileInfo {
+            id: "openvr_driver:slimevr-rust-openvr-driver.log".into(),
+            name: "slimevr-rust-openvr-driver.log".into(),
+            source: "openvr_driver".into(),
+            size_bytes: 100,
+            path: PathBuf::from("rust-driver.log"),
+        };
+        let driver_legacy = LogFileInfo {
+            id: "openvr_driver:slimevr-openvr-driver.log".into(),
+            name: "slimevr-openvr-driver.log".into(),
+            source: "openvr_driver".into(),
+            size_bytes: 100,
+            path: PathBuf::from("legacy-driver.log"),
+        };
+        let merged = merge_logs_chronologically(
+            server,
+            vec![
+                (
+                    driver_rust,
+                    vec![
+                        LogEntry {
+                            id: 1,
+                            timestamp: "2026-11-28 12:00:01.000Z".into(),
+                            source: "openvr_driver".into(),
+                            level: LogLevel::Info,
+                            message: "rust driver early".into(),
+                        },
+                        LogEntry {
+                            id: 2,
+                            timestamp: "2026-11-28 12:00:04.000000000+0000".into(),
+                            source: "openvr_driver".into(),
+                            level: LogLevel::Warn,
+                            message: "rust driver mid-late".into(),
+                        },
+                    ],
+                ),
+                (
+                    driver_legacy,
+                    vec![LogEntry {
+                        id: 1,
+                        timestamp: "2026-11-28 12:00:03.500+00:00".into(),
+                        source: "openvr_driver".into(),
+                        level: LogLevel::Error,
+                        message: "legacy driver middle".into(),
+                    }],
+                ),
+            ],
+        );
+
+        let messages: Vec<&str> = merged.iter().map(|e| e.message.as_ref()).collect();
+        assert_eq!(
+            messages,
+            vec![
+                "rust driver early",
+                "server middle",
+                "server continuation",
+                "legacy driver middle",
+                "rust driver mid-late",
+                "server late",
+            ]
+        );
+        let ids: HashSet<&str> = merged.iter().map(|e| e.id.as_ref()).collect();
+        assert_eq!(ids.len(), merged.len());
+    }
+
+    #[test]
+    fn buffer_revision_and_external_file_id_dedup_work() {
+        let logs = ServerLogBuffer::with_capacity(4);
+        assert_eq!(logs.revision(), 0);
+        logs.info("runtime", "one");
+        assert_eq!(logs.revision(), 1);
+        logs.warn("runtime", "two");
+        assert_eq!(logs.revision(), 2);
+        logs.clear();
+        assert_eq!(logs.revision(), 3);
+
+        let root = std::env::temp_dir().join(format!(
+            "slimevr-ext-dedup-{}",
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        let dir_a = root.join("a");
+        let dir_b = root.join("b");
+        fs::create_dir_all(&dir_a).unwrap();
+        fs::create_dir_all(&dir_b).unwrap();
+        fs::write(dir_a.join("slimevr-openvr-driver.log"), b"a\n").unwrap();
+        fs::write(dir_b.join("slimevr-openvr-driver.log"), b"b\n").unwrap();
+
+        let listed = list_external_log_files_in_dirs(&[dir_a, dir_b]);
+        assert_eq!(listed.len(), 2);
+        assert_eq!(
+            listed[0].id.as_ref(),
+            "openvr_driver:slimevr-openvr-driver.log"
+        );
+        assert_eq!(
+            listed[1].id.as_ref(),
+            "openvr_driver:slimevr-openvr-driver.log#2"
+        );
+
+        let _ = fs::remove_dir_all(&root);
     }
 }

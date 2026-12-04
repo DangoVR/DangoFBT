@@ -981,6 +981,9 @@ settings-logs-files-count =
     }
 settings-logs-files-view = Vis
 settings-logs-files-save = Gem
+settings-logs-order-oldest_first = Ældste først
+settings-logs-order-newest_first = Nyeste først
+settings-logs-jump_latest = Gå til seneste
 
 ## OSC VRChat settings
 settings-osc-vrchat = VRChat OSC
