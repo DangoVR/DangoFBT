@@ -807,12 +807,12 @@ impl World {
             spine_upper_to_lower: settings.skeleton_ratio("imputeSpineFromUpperToLower"),
             upper_legs_twist: settings.skeleton_ratio("interpolateUpperLegsTwistWithLowerLegs"),
             skating_strength: settings.skeleton_ratio("skatingCorrectionStrength"),
-            knee_valgus_standing_deg: [0.0, 0.0],
-            knee_valgus_bent_deg: [0.0, 0.0],
+            knee_valgus_standing_deg: settings.knee_valgus_standing_deg(),
+            knee_valgus_bent_deg: settings.knee_valgus_bent_deg(),
         };
         self.resets.options = ResetOptions {
             mounting_feet: settings.reset_mounting_feet(),
-            mounting_foot_yaw_deg: 15.0,
+            mounting_foot_yaw_deg: settings.mounting_foot_yaw_deg(),
             reset_hmd_attitude: settings.reset_hmd_attitude(),
             arms_pose: match settings.arms_mounting_reset_mode() {
                 "SIDE" => ArmsMountingPose::Side,
@@ -2078,6 +2078,15 @@ mod tests {
         alternate
             .set_ui_value_json("smoothingStrength", "0.87")
             .unwrap();
+        alternate
+            .set_ui_value_json("kneeValgusStandingLeftDeg", "-6.5")
+            .unwrap();
+        alternate
+            .set_ui_value_json("kneeValgusBentRightDeg", "11.0")
+            .unwrap();
+        alternate
+            .set_ui_value_json("mountingFootYawDeg", "8.0")
+            .unwrap();
         world.register_settings_profile("alternate".to_owned(), alternate);
         let ticket = NonZeroU64::MIN;
         world.command(
@@ -2091,6 +2100,9 @@ mod tests {
         assert!(world.resets.options.reset_hmd_attitude);
         assert!(!solver.options.floor_clip);
         assert_eq!(solver.options.smoothing_strength, 0.87);
+        assert_eq!(solver.options.knee_valgus_standing_deg, [-6.5, 0.0]);
+        assert_eq!(solver.options.knee_valgus_bent_deg, [0.0, 11.0]);
+        assert_eq!(world.resets.options.mounting_foot_yaw_deg, 8.0);
         world.command(
             MonoTime::ZERO,
             ticket,

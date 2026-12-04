@@ -865,3 +865,43 @@ fn apply_autobone_proportions_preserves_non_target_measurements_and_unknown_keys
     assert_eq!(resolved.lower_arm, before.lower_arm);
     assert_eq!(resolved.hand, before.hand);
 }
+
+#[test]
+fn knee_alignment_and_mounting_foot_yaw_persist_and_validate_bounds() {
+    // Existing profile missing new sections/fields loads with default 0.0 / 15.0.
+    let mut profile =
+        SettingsProfile::from_json(r#"{"version":2,"resetsConfig":{"resetMountingFeet":true}}"#)
+            .unwrap();
+    assert_eq!(profile.knee_valgus_standing_deg(), [0.0, 0.0]);
+    assert_eq!(profile.knee_valgus_bent_deg(), [0.0, 0.0]);
+    assert_eq!(profile.mounting_foot_yaw_deg(), 15.0);
+
+    assert!(
+        profile
+            .set_ui_value_json("kneeValgusStandingLeftDeg", "-7.5")
+            .unwrap()
+    );
+    assert!(
+        profile
+            .set_ui_value_json("kneeValgusBentRightDeg", "12.5")
+            .unwrap()
+    );
+    assert!(
+        profile
+            .set_ui_value_json("mountingFootYawDeg", "22.0")
+            .unwrap()
+    );
+    let reloaded = SettingsProfile::from_json(&profile.to_json()).unwrap();
+    assert_eq!(reloaded.knee_valgus_standing_deg(), [-7.5, 0.0]);
+    assert_eq!(reloaded.knee_valgus_bent_deg(), [0.0, 12.5]);
+    assert_eq!(reloaded.mounting_foot_yaw_deg(), 22.0);
+
+    for (key, bad) in [
+        ("kneeValgusStandingLeftDeg", "-21.0"),
+        ("kneeValgusBentRightDeg", "21.0"),
+        ("mountingFootYawDeg", "-1.0"),
+        ("mountingFootYawDeg", "31.0"),
+    ] {
+        assert!(profile.set_ui_value_json(key, bad).is_err(), "{key}={bad}");
+    }
+}

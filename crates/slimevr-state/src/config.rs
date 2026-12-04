@@ -339,7 +339,7 @@ const SETTINGS_DEFAULTS: &str = r#"{
         "mountingResetAction":{"enabled":true,"delay":1.0,"bodyPart":"RIGHT_UPPER_LEG","method":"BOTH","taps":3},
         "tapsTrackersOverThreshold":1
     },
-    "resetsConfig": {"resetMountingFeet":false,"armsMountingResetMode":"BACK","yawResetSmoothTime":0.0,"saveMountingReset":false,"resetHmdAttitude":false,"autoLyingYawReset":true,"mountingMethod":"UNKNOWN","stepMountingAlgorithm":"ENHANCED"},
+    "resetsConfig": {"resetMountingFeet":false,"mountingFootYawDeg":15.0,"armsMountingResetMode":"BACK","yawResetSmoothTime":0.0,"saveMountingReset":false,"resetHmdAttitude":false,"autoLyingYawReset":true,"mountingMethod":"UNKNOWN","stepMountingAlgorithm":"ENHANCED"},
     "keybinds": [
         {"id":"FULL_RESET","binding":"CTRL+ALT+SHIFT+Y","delay":0.0},
         {"id":"YAW_RESET","binding":"CTRL+ALT+SHIFT+U","delay":0.0},
@@ -350,6 +350,7 @@ const SETTINGS_DEFAULTS: &str = r#"{
     "skeletonConfig": {
         "toggles":{"floorClip":true,"skatingCorrection":true,"toeSnap":true,"footPlant":true,"mocapMode":false,"useTrackerPositions":true,"enforceConstraints":true},
         "ratios":{"smoothingStrength":0.15,"predictionStrength":0.25,"spineCurvature":0.75,"imputeSpineFromUpperToLower":0.5,"interpolateUpperLegsTwistWithLowerLegs":0.85,"skatingCorrectionStrength":0.5},
+        "kneeAlignment":{"standingLeftDeg":0.0,"standingRightDeg":0.0,"bentLeftDeg":0.0,"bentRightDeg":0.0},
         "constraintMode":"ANATOMICAL"
     },
     "vrcOscConfig": {"enabled":false,"useManualNetwork":false,"portIn":9001,"portOut":9000,"address":"127.0.0.1"},
@@ -507,6 +508,26 @@ const UI_FIELDS: &[(&str, &str, UiField)] = {
             "skeletonConfig.ratios.interpolateUpperLegsTwistWithLowerLegs",
             Decimal(0.0, 1.0),
         ),
+        (
+            "kneeValgusStandingLeftDeg",
+            "skeletonConfig.kneeAlignment.standingLeftDeg",
+            Decimal(-20.0, 20.0),
+        ),
+        (
+            "kneeValgusStandingRightDeg",
+            "skeletonConfig.kneeAlignment.standingRightDeg",
+            Decimal(-20.0, 20.0),
+        ),
+        (
+            "kneeValgusBentLeftDeg",
+            "skeletonConfig.kneeAlignment.bentLeftDeg",
+            Decimal(-20.0, 20.0),
+        ),
+        (
+            "kneeValgusBentRightDeg",
+            "skeletonConfig.kneeAlignment.bentRightDeg",
+            Decimal(-20.0, 20.0),
+        ),
         ("magnetometer", "trackersConfig.globalMagEnabled", Flag),
         (
             "disconnectDelaySeconds",
@@ -550,6 +571,11 @@ const UI_FIELDS: &[(&str, &str, UiField)] = {
             Choice(&["back", "forward", "side"]),
         ),
         ("resetMountingFeet", "resetsConfig.resetMountingFeet", Flag),
+        (
+            "mountingFootYawDeg",
+            "resetsConfig.mountingFootYawDeg",
+            Decimal(0.0, 30.0),
+        ),
         ("resetHmdAttitude", "resetsConfig.resetHmdAttitude", Flag),
         ("saveMountingReset", "resetsConfig.saveMountingReset", Flag),
         ("autoLyingYawReset", "resetsConfig.autoLyingYawReset", Flag),
@@ -725,6 +751,13 @@ impl SettingsProfile {
     }
     pub fn set_reset_mounting_feet(&mut self, enabled: bool) {
         self.set_field("resetsConfig", "resetMountingFeet", enabled.into());
+    }
+    pub fn mounting_foot_yaw_deg(&self) -> f32 {
+        self.field("resetsConfig", "mountingFootYawDeg")
+            .as_f32()
+            .filter(|v| v.is_finite())
+            .unwrap_or(15.0)
+            .clamp(0.0, 30.0)
     }
     pub fn save_mounting_reset(&self) -> bool {
         self.flag("resetsConfig", "saveMountingReset")
@@ -941,6 +974,32 @@ impl SettingsProfile {
             .expect("validated ratios")[key]
             .as_f32()
             .expect("validated ratio")
+    }
+
+    fn knee_alignment_deg(&self, key: &str) -> f32 {
+        self.field("skeletonConfig", "kneeAlignment")
+            .as_object()
+            .and_then(|obj| obj.get(key))
+            .and_then(Value::as_f32)
+            .filter(|v| v.is_finite())
+            .unwrap_or(0.0)
+            .clamp(-20.0, 20.0)
+    }
+
+    /// Standing lower-leg valgus/varus compensation angles `[left, right]` in degrees.
+    pub fn knee_valgus_standing_deg(&self) -> [f32; 2] {
+        [
+            self.knee_alignment_deg("standingLeftDeg"),
+            self.knee_alignment_deg("standingRightDeg"),
+        ]
+    }
+
+    /// 90°-bent lower-leg valgus/varus compensation angles `[left, right]` in degrees.
+    pub fn knee_valgus_bent_deg(&self) -> [f32; 2] {
+        [
+            self.knee_alignment_deg("bentLeftDeg"),
+            self.knee_alignment_deg("bentRightDeg"),
+        ]
     }
 
     pub fn reset_hmd_attitude(&self) -> bool {
