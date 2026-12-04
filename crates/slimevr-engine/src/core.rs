@@ -260,6 +260,18 @@ impl TrackingCore {
         self.world.calibration_status_revision()
     }
 
+    /// Monotonic revision bumped whenever connection health state or event log changes.
+    #[must_use]
+    pub const fn connection_health_revision(&self) -> u64 {
+        self.world.connection_health_revision()
+    }
+
+    /// Current low-overhead connection health telemetry and bounded session event log.
+    #[must_use]
+    pub fn connection_health(&self) -> crate::ConnectionHealthSnapshot {
+        self.world.connection_health()
+    }
+
     /// Ordered external topology. Pose readers should read transitions before applying a pose.
     #[must_use]
     pub const fn topology_log(&self) -> &BridgeTopologyLog {

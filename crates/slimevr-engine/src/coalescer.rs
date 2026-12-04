@@ -265,6 +265,9 @@ mod tests {
             total_packets_lost: None,
             stay_aligned_yaw_deg: None,
             stay_aligned_locked: false,
+            drift_rate_deg_per_min: None,
+            drift_stability_deg_per_min: None,
+            fallback_active: false,
             warmup_state: slimevr_state::TrackerWarmupState::Unknown,
         }]);
         state.dongles = Box::new([DongleSummary {

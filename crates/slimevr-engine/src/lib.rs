@@ -96,6 +96,41 @@ pub struct ChecklistSnapshot {
 
 pub const ACTIVE_TICK: Duration = Duration::from_millis(2); // 500 Hz
 pub const IDLE_TICK: Duration = Duration::from_millis(100); // 10 Hz
+pub const MAX_CONNECTION_EVENTS: usize = 64;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConnectionEventReason {
+    Disconnected,
+    TimedOut,
+    Error,
+    Occluded,
+    Frozen,
+    Reconnected,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TrackerConnectionHealth {
+    pub key: TrackerKey,
+    pub is_frozen: bool,
+    pub drop_count: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConnectionEventSnapshot {
+    pub seq: u64,
+    pub at: MonoTime,
+    pub key: TrackerKey,
+    pub tracker_name: Box<str>,
+    pub reason: ConnectionEventReason,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ConnectionHealthSnapshot {
+    pub revision: u64,
+    pub session_started_at: MonoTime,
+    pub tracker_health: Box<[TrackerConnectionHealth]>,
+    pub events: Box<[ConnectionEventSnapshot]>,
+}
 
 /// Structured reason why a Stay Aligned relaxed-pose recording failed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

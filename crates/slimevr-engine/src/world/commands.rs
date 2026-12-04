@@ -728,6 +728,10 @@ impl World {
             } else {
                 Change::None
             }),
+            Command::ClearConnectionEvents => {
+                self.connection_health.clear(at);
+                Ok(Change::Transient)
+            }
             Command::CancelStepMounting => {
                 if self.resets.lifecycle() != ResetLifecycle::Running {
                     return Ok(Change::None);
@@ -801,6 +805,7 @@ impl World {
             } else {
                 JointConstraintMode::Anatomical
             },
+            adaptive_smoothing: settings.skeleton_toggle("adaptiveSmoothing"),
             smoothing_strength: settings.skeleton_ratio("smoothingStrength"),
             prediction_strength: settings.skeleton_ratio("predictionStrength"),
             spine_curvature: settings.skeleton_ratio("spineCurvature"),
@@ -834,6 +839,8 @@ impl World {
             auto_lying_yaw_reset: settings.auto_lying_yaw_reset(),
         };
         let stay_aligned = settings.stay_aligned_enabled();
+        self.stay_aligned_pause_not_upright =
+            settings.stay_aligned_pause_centering_when_not_upright();
         let disconnect_after = configured_udp_disconnect(settings);
         if disconnect_after != self.udp_disconnect_after {
             self.udp_disconnect_after = disconnect_after;
@@ -843,6 +850,7 @@ impl World {
             self.stay_aligned_enabled = stay_aligned;
             self.refresh_stay_aligned(solver);
         }
+        self.recompute_fallback(solver);
     }
 
     pub(super) fn check_epoch(&self, epoch: ProfileEpoch) -> Result<(), CommandError> {
@@ -1421,6 +1429,7 @@ impl World {
                 durable = true;
             }
         }
+        self.recompute_fallback(solver);
         self.sync_bone(prev, solver);
         self.sync_bone(bone, solver);
         self.topology_dirty = true;
@@ -1633,7 +1642,7 @@ impl World {
             return Ok(Change::Transient);
         }
         solver.reset_filters();
-        let saved = self.commit_resets(Some(kind), solver);
+        let saved = self.commit_resets(at, Some(kind), solver);
         if matches!(kind, ResetKind::Full) {
             self.last_full_reset = Some(at);
             if let Some(head_rot) = head_reset_orientation {
@@ -1747,17 +1756,41 @@ impl World {
         }
     }
 
-    fn commit_resets(&mut self, kind: Option<&ResetKind>, solver: &mut SkeletonSolver) -> bool {
+    fn commit_resets(
+        &mut self,
+        at: MonoTime,
+        kind: Option<&ResetKind>,
+        solver: &mut SkeletonSolver,
+    ) -> bool {
         let mut saved = false;
         let stay_aligned = self.stay_aligned_enabled;
         for index in 0..self.reset_keys.len() {
             let key = self.reset_keys[index];
             let reset = self.reset_scratch[index];
+            let mut drift_update = None;
             let clear_yaw = {
                 let input = self
                     .inputs
                     .get_mut(&key)
                     .expect("reset target remained registered");
+                if matches!(kind, Some(ResetKind::Full | ResetKind::Yaw))
+                    && !super::is_output_transport(input.origin)
+                    && !input.is_reliable_reference
+                {
+                    let before_raw = input.calibration.calibrated(reset.raw, 0.0);
+                    let after_raw = reset.calibration.calibrated(reset.raw, 0.0);
+                    if super::has_yaw(before_raw) && super::has_yaw(after_raw) {
+                        let delta = super::tracker_yaw(before_raw)
+                            .shortest_delta_to(super::tracker_yaw(after_raw));
+                        let delta_deg = delta.radians().abs().to_degrees();
+                        if let Some(drift) = self.drift_estimators.get_mut(&key)
+                            && drift.record(at, delta_deg)
+                        {
+                            drift_update =
+                                Some((drift.rate_deg_per_min(), drift.stability_deg_per_min()));
+                        }
+                    }
+                }
                 let mounting_changed =
                     input.calibration.heading_alignment != reset.calibration.heading_alignment;
                 let clear_yaw = matches!(kind, Some(ResetKind::Full | ResetKind::Yaw))
@@ -1767,6 +1800,15 @@ impl World {
                 input.yaw_smoothing = reset.yaw_smoothing;
                 clear_yaw
             };
+            if let Some((rate, stability)) = drift_update
+                && let Some(telemetry) = self.trackers.telemetry_mut(key)
+            {
+                let rev = Revision(self.overview_revision.0 + 1);
+                self.overview_revision = rev;
+                *telemetry.drift_rate_deg_per_min = rate;
+                *telemetry.drift_stability_deg_per_min = stability;
+                *telemetry.row_revision = rev;
+            }
             if clear_yaw {
                 self.invalidate_stay_aligned(key);
             } else if let Some(input) = self.inputs.get_mut(&key) {
@@ -1848,7 +1890,7 @@ impl World {
             self.prepare_resets();
             self.resets.advance(at, &mut self.reset_scratch);
             if self.resets.lifecycle() == ResetLifecycle::Done {
-                save |= self.commit_resets(None, solver);
+                save |= self.commit_resets(at, None, solver);
                 self.record_reset_feedback(slimevr_state::ResetFeedbackKind::Mounting);
             }
         }

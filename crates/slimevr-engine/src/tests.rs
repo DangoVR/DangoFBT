@@ -5769,3 +5769,541 @@ fn warmup_indicator_requires_genuine_temperature_samples_and_flags_bmi160_cold_s
     );
     assert!(stable_ov.trackers[0].row_revision > prev_rev);
 }
+
+#[test]
+fn fallback_routing_persists_torso_and_legs_only_excluding_arms_and_sole_trackers() {
+    let mut core = engine();
+    let mut ring = AdmissionRing::new(64, 8);
+    let mut out = Collect::default();
+
+    let drv = channel(1, 0);
+    start_driver(&mut ring, 0, drv);
+    let thigh_ch = channel(2, 0);
+    let shin_ch = channel(3, 0);
+    let upper_arm_ch = channel(4, 0);
+    let lower_arm_ch = channel(5, 0);
+    let right_leg_ch = channel(6, 0);
+
+    for (idx, (ch, mac)) in [
+        (thigh_ch, "aa:00:00:00:00:01"),
+        (shin_ch, "aa:00:00:00:00:02"),
+        (upper_arm_ch, "aa:00:00:00:00:03"),
+        (lower_arm_ch, "aa:00:00:00:00:04"),
+        (right_leg_ch, "aa:00:00:00:00:05"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        admit(&mut ring, idx as u64 + 1, open(ch, TransportOrigin::Udp));
+        admit(
+            &mut ring,
+            idx as u64 + 1,
+            registered(
+                ch,
+                HardwareTrackerId::Udp {
+                    device_mac_or_host: mac.into(),
+                    sensor_index: 0,
+                },
+                None,
+            ),
+        );
+        admit(&mut ring, idx as u64 + 1, sample(ch, idx as u64 + 1, 0.0));
+    }
+    core.advance(ring.seal(ms(10)), &mut out);
+
+    let ov = core.project_overview();
+    let epoch = ov.profile_epoch;
+    let bones = [
+        Bone::LeftUpperLeg,
+        Bone::LeftLowerLeg,
+        Bone::LeftUpperArm,
+        Bone::LeftLowerArm,
+        Bone::RightUpperLeg,
+    ];
+    for (idx, bone) in bones.into_iter().enumerate() {
+        let key = ov.trackers[idx + 1].key;
+        admit(
+            &mut ring,
+            20 + idx as u64,
+            command(
+                100 + idx as u64,
+                Command::AssignTracker {
+                    tracker: key,
+                    epoch,
+                    bone: Some(bone),
+                },
+            ),
+        );
+    }
+    core.advance(ring.seal(ms(30)), &mut out);
+
+    let thigh_key = ov.trackers[1].key;
+    let arm_key = ov.trackers[3].key;
+    let right_leg_key = ov.trackers[5].key;
+    assert_ne!(
+        core.topology_log().latest().active_routes[Bone::LeftUpperLeg.index()]
+            & slimevr_domain::ROUTE_DRIVER,
+        0
+    );
+    assert_ne!(
+        core.topology_log().latest().active_routes[Bone::LeftUpperArm.index()]
+            & slimevr_domain::ROUTE_DRIVER,
+        0
+    );
+    assert_ne!(
+        core.topology_log().latest().active_routes[Bone::RightUpperLeg.index()]
+            & slimevr_domain::ROUTE_DRIVER,
+        0
+    );
+
+    // Keep shin, lower arm alive at t=4_000 while thigh, upper arm, and sole right leg time out at t=5_500.
+    admit(&mut ring, 4_000, sample(shin_ch, 4_000, 0.1));
+    admit(&mut ring, 4_000, sample(lower_arm_ch, 4_000, 0.1));
+    core.advance(ring.seal(ms(5_500)), &mut out);
+
+    let ov_timeout = core.project_overview();
+    let find = |k| ov_timeout.trackers.iter().find(|t| t.key == k).unwrap();
+    assert!(
+        find(thigh_key).fallback_active,
+        "LeftUpperLeg should enter fallback while LeftLowerLeg is live"
+    );
+    assert!(
+        !find(arm_key).fallback_active,
+        "arms/elbows must never enter fallback"
+    );
+    assert!(
+        !find(right_leg_key).fallback_active,
+        "sole tracker on right leg has no live sibling"
+    );
+
+    // TimedOut tracker in fallback clears its solver input so input::fallback estimates it live.
+    assert!(!core.solver_input_active(Bone::LeftUpperLeg).0);
+
+    // Close thigh and right leg sessions -> Disconnected:
+    // LeftUpperLeg stays in fallback and routed, while sole RightUpperLeg drops its route.
+    admit(&mut ring, 6_000, close(thigh_ch));
+    admit(&mut ring, 6_000, close(right_leg_ch));
+    core.advance(ring.seal(ms(6_000)), &mut out);
+    let ov_disc = core.project_overview();
+    assert!(
+        ov_disc
+            .trackers
+            .iter()
+            .find(|t| t.key == thigh_key)
+            .unwrap()
+            .fallback_active
+    );
+    assert!(
+        !ov_disc
+            .trackers
+            .iter()
+            .find(|t| t.key == right_leg_key)
+            .unwrap()
+            .fallback_active
+    );
+    assert_ne!(
+        core.topology_log().latest().active_routes[Bone::LeftUpperLeg.index()]
+            & slimevr_domain::ROUTE_DRIVER,
+        0
+    );
+    assert_eq!(
+        core.topology_log().latest().active_routes[Bone::RightUpperLeg.index()]
+            & slimevr_domain::ROUTE_DRIVER,
+        0
+    );
+
+    // Turning fallbackTracking off drops the fallback route immediately.
+    admit(
+        &mut ring,
+        6_100,
+        command(
+            200,
+            Command::SetEngineSetting {
+                key: "fallbackTracking".into(),
+                json: "false".into(),
+            },
+        ),
+    );
+    core.advance(ring.seal(ms(6_100)), &mut out);
+    let ov_off = core.project_overview();
+    assert!(
+        !ov_off
+            .trackers
+            .iter()
+            .find(|t| t.key == thigh_key)
+            .unwrap()
+            .fallback_active
+    );
+    assert_eq!(
+        core.topology_log().latest().active_routes[Bone::LeftUpperLeg.index()]
+            & slimevr_domain::ROUTE_DRIVER,
+        0
+    );
+}
+
+#[test]
+fn connection_health_tracks_freeze_reconnect_ignores_wom_sleep_and_bounds_events() {
+    use crate::{ConnectionEventReason, MAX_CONNECTION_EVENTS};
+
+    let mut core = engine();
+    let mut ring = AdmissionRing::new(64, 8);
+    let mut out = Collect::default();
+
+    let hid_ch = channel(1, 0);
+    admit(&mut ring, 0, open(hid_ch, TransportOrigin::HidV3));
+    admit(
+        &mut ring,
+        0,
+        registered(
+            hid_ch,
+            HardwareTrackerId::HidRadioV3 {
+                hardware_id: [0x10, 0, 0, 0, 0, 0, 0, 1],
+            },
+            Some(Bone::Hip),
+        ),
+    );
+    admit(&mut ring, 0, sample(hid_ch, 0, 0.0));
+    core.advance(ring.seal(ms(0)), &mut out);
+    let key = core.project_overview().trackers[0].key;
+
+    // Ping keeps status Ok while rotation stops -> 1 Hz warmup/health pass flags Frozen after >= 2s.
+    admit(
+        &mut ring,
+        1_500,
+        WorldInput::Ingress(IngressEvent::PingRtt {
+            channel: hid_ch,
+            captured_at: CaptureTime(ms(1_500)),
+            rtt_ms: 8,
+        }),
+    );
+    core.advance(ring.seal(ms(2_100)), &mut out);
+    let h1 = core.connection_health();
+    assert_eq!(h1.tracker_health[0].drop_count, 1);
+    assert!(h1.tracker_health[0].is_frozen);
+    assert_eq!(
+        h1.events.last().unwrap().reason,
+        ConnectionEventReason::Frozen
+    );
+
+    // Rotation resumes -> clears Frozen and logs Reconnected without adding another drop.
+    admit(&mut ring, 2_500, sample(hid_ch, 2_500, 0.2));
+    core.advance(ring.seal(ms(2_500)), &mut out);
+    let h2 = core.connection_health();
+    assert_eq!(h2.tracker_health[0].drop_count, 1);
+    assert!(!h2.tracker_health[0].is_frozen);
+    assert_eq!(
+        h2.events.last().unwrap().reason,
+        ConnectionEventReason::Reconnected
+    );
+
+    // HID WOM sleep must NOT count as a drop.
+    admit(
+        &mut ring,
+        3_000,
+        WorldInput::Ingress(IngressEvent::WakeOnMotion {
+            channel: hid_ch,
+            captured_at: CaptureTime(ms(3_000)),
+            deadline: Some(ms(6_000)),
+        }),
+    );
+    core.advance(ring.seal(ms(5_500)), &mut out);
+    assert_eq!(
+        core.project_overview().trackers[0].status,
+        TrackerStatus::Active(ActiveStatus::Sleeping)
+    );
+    assert_eq!(core.connection_health().tracker_health[0].drop_count, 1);
+
+    // Clear command resets event list and drop counts.
+    admit(&mut ring, 6_000, command(1, Command::ClearConnectionEvents));
+    core.advance(ring.seal(ms(6_000)), &mut out);
+    let cleared = core.connection_health();
+    assert!(cleared.events.is_empty());
+    assert_eq!(cleared.tracker_health[0].drop_count, 0);
+
+    // Exceeding MAX_CONNECTION_EVENTS wraps cleanly at 64.
+    let mut t = 7_000u64;
+    for i in 0..40u64 {
+        admit(
+            &mut ring,
+            t,
+            WorldInput::Ingress(IngressEvent::TrackerStatusUpdated {
+                channel: hid_ch,
+                status: TrackerStatus::Active(ActiveStatus::TimedOut),
+                completed_rest_calibration: None,
+            }),
+        );
+        core.advance(ring.seal(ms(t)), &mut out);
+        t += 100;
+        admit(
+            &mut ring,
+            t,
+            WorldInput::Ingress(IngressEvent::TrackerStatusUpdated {
+                channel: hid_ch,
+                status: TrackerStatus::Active(ActiveStatus::Ok),
+                completed_rest_calibration: None,
+            }),
+        );
+        core.advance(ring.seal(ms(t)), &mut out);
+        t += 100;
+        let _ = i;
+    }
+    let wrapped = core.connection_health();
+    assert_eq!(wrapped.events.len(), MAX_CONNECTION_EVENTS);
+    assert_eq!(wrapped.tracker_health[0].key, key);
+    assert_eq!(wrapped.tracker_health[0].drop_count, 40);
+}
+
+#[test]
+fn observational_drift_measures_ema_rejects_one_off_slip_and_does_not_alter_stay_aligned() {
+    let mut core = engine();
+    let mut ring = AdmissionRing::new(64, 8);
+    let mut out = Collect::default();
+
+    let hmd = channel(1, 0);
+    admit(&mut ring, 0, open(hmd, TransportOrigin::Driver));
+    admit(
+        &mut ring,
+        0,
+        WorldInput::Ingress(IngressEvent::TrackerRegistered {
+            channel: hmd,
+            identity: TrackerIdentity::Persistent(HardwareTrackerId::Driver {
+                hardware_id: "HMD".into(),
+            }),
+            meta: TrackerHardwareMeta {
+                intended_role: Some(Bone::Head),
+                reliable_reference: true,
+                ..TrackerHardwareMeta::default()
+            },
+        }),
+    );
+    admit(
+        &mut ring,
+        0,
+        WorldInput::Ingress(IngressEvent::Sample {
+            channel: hmd,
+            sample: RawSample {
+                captured_at: CaptureTime(ms(0)),
+                pose_time: PoseTime(ms(0)),
+                rotation: Some(RawRotation::from_wire_xyzw([0.0, 0.0, 0.0, 1.0])),
+                position: Some(slimevr_domain::Point::new(0.0, 1.6, 0.0)),
+                accel_mps2: None,
+                mag_ut: None,
+            },
+        }),
+    );
+
+    let udp_ch = channel(2, 0);
+    admit(&mut ring, 10, open(udp_ch, TransportOrigin::Udp));
+    admit(
+        &mut ring,
+        10,
+        registered(
+            udp_ch,
+            HardwareTrackerId::Udp {
+                device_mac_or_host: "dd:00:00:00:00:01".into(),
+                sensor_index: 0,
+            },
+            Some(Bone::Hip),
+        ),
+    );
+    admit(&mut ring, 10, sample(udp_ch, 10, 0.0));
+    core.advance(ring.seal(ms(20)), &mut out);
+
+    let init_ov = core.project_overview();
+    let hip_key = init_ov
+        .trackers
+        .iter()
+        .find(|t| {
+            matches!(
+                t.identity,
+                TrackerIdentity::Persistent(HardwareTrackerId::Udp { .. })
+            )
+        })
+        .unwrap()
+        .key;
+    admit(
+        &mut ring,
+        30,
+        command(
+            10,
+            Command::AssignTracker {
+                tracker: hip_key,
+                epoch: init_ov.profile_epoch,
+                bone: Some(Bone::Hip),
+            },
+        ),
+    );
+    core.advance(ring.seal(ms(30)), &mut out);
+
+    // Initial full reset establishes t0 baseline (no drift sample yet).
+    admit(
+        &mut ring,
+        1_000,
+        command(1, Command::Reset(ResetKind::Full)),
+    );
+    core.advance(ring.seal(ms(1_000)), &mut out);
+    assert_eq!(
+        core.project_overview()
+            .trackers
+            .iter()
+            .find(|t| t.key == hip_key)
+            .unwrap()
+            .drift_rate_deg_per_min,
+        None
+    );
+
+    fn keep_alive(
+        core: &mut TrackingCore,
+        ring: &mut AdmissionRing,
+        out: &mut Collect,
+        udp_ch: LiveChannel,
+        from_ms: u64,
+        to_ms: u64,
+        yaw_rad: f32,
+    ) {
+        let mut t = from_ms + 4_000;
+        while t < to_ms {
+            admit(ring, t, sample(udp_ch, t, yaw_rad));
+            core.advance(ring.seal(ms(t)), out);
+            t += 4_000;
+        }
+    }
+
+    // 2 minutes later, raw drifted +4 deg -> 2.0 deg/min.
+    keep_alive(&mut core, &mut ring, &mut out, udp_ch, 1_000, 121_000, 0.0);
+    admit(
+        &mut ring,
+        121_000,
+        sample(udp_ch, 121_000, 4.0_f32.to_radians()),
+    );
+    admit(
+        &mut ring,
+        121_000,
+        command(2, Command::Reset(ResetKind::Yaw)),
+    );
+    core.advance(ring.seal(ms(121_000)), &mut out);
+    let r1 = core
+        .project_overview()
+        .trackers
+        .iter()
+        .find(|t| t.key == hip_key)
+        .unwrap()
+        .drift_rate_deg_per_min
+        .expect("first drift sample");
+    assert!((r1 - 2.0).abs() < 0.05, "expected ~2.0 deg/min, got {r1}");
+
+    // 2 minutes later, +40 deg jump (20 deg/min > 4x & > +5) -> rejected as one-off slip.
+    keep_alive(
+        &mut core,
+        &mut ring,
+        &mut out,
+        udp_ch,
+        121_000,
+        241_000,
+        4.0_f32.to_radians(),
+    );
+    admit(
+        &mut ring,
+        241_000,
+        sample(udp_ch, 241_000, 44.0_f32.to_radians()),
+    );
+    admit(
+        &mut ring,
+        241_000,
+        command(3, Command::Reset(ResetKind::Yaw)),
+    );
+    core.advance(ring.seal(ms(241_000)), &mut out);
+    let r_slip = core
+        .project_overview()
+        .trackers
+        .iter()
+        .find(|t| t.key == hip_key)
+        .unwrap()
+        .drift_rate_deg_per_min
+        .unwrap();
+    assert!(
+        (r_slip - r1).abs() < 1e-4,
+        "one-off slip should be rejected"
+    );
+
+    // 2 minutes later, normal +6 deg (3.0 deg/min) -> EMA = 2.0 + 0.3*(3-2) = 2.3 deg/min and stability becomes Some.
+    keep_alive(
+        &mut core,
+        &mut ring,
+        &mut out,
+        udp_ch,
+        241_000,
+        361_000,
+        44.0_f32.to_radians(),
+    );
+    admit(
+        &mut ring,
+        361_000,
+        sample(udp_ch, 361_000, 50.0_f32.to_radians()),
+    );
+    admit(
+        &mut ring,
+        361_000,
+        command(4, Command::Reset(ResetKind::Yaw)),
+    );
+    core.advance(ring.seal(ms(361_000)), &mut out);
+    let row = core
+        .project_overview()
+        .trackers
+        .into_vec()
+        .into_iter()
+        .find(|t| t.key == hip_key)
+        .unwrap();
+    assert!(
+        (row.drift_rate_deg_per_min.unwrap() - 2.3).abs() < 0.1,
+        "expected EMA ~2.3 deg/min, got {:?}",
+        row.drift_rate_deg_per_min
+    );
+    assert!(row.drift_stability_deg_per_min.is_some());
+}
+
+#[test]
+fn stay_aligned_resting_baseline_hysteresis_preserves_micro_shifts_and_relocks_large_turns() {
+    use super::world::TrackerMotionTestAccess;
+    let mut motion = TrackerMotionTestAccess::new();
+
+    let rot = |pitch_deg: f32, yaw_deg: f32| {
+        let q = Rotation::<WorldSpace, WorldSpace>::from_euler_yxz(
+            pitch_deg.to_radians(),
+            yaw_deg.to_radians(),
+            0.0,
+        );
+        (
+            RawRotation::from_wire_xyzw(q.xyzw()),
+            q.into_space::<slimevr_domain::BoneSpace, WorldSpace>(),
+        )
+    };
+
+    // Enter initial rest at 0 deg yaw.
+    let (r0, c0) = rot(0.0, 0.0);
+    motion.observe(CaptureTime(ms(0)), r0, c0);
+    motion.observe(CaptureTime(ms(1_100)), r0, c0);
+    let locked_initial = motion.locked_orientation().expect("entered rest");
+    assert!(locked_initial.angle_between(c0) < 1e-4);
+
+    // Brief 3 deg twitch (< 3s) then settle back -> must keep original 0 deg baseline.
+    let (r3, c3) = rot(0.0, 3.0);
+    motion.observe(CaptureTime(ms(1_500)), r3, c3);
+    assert!(motion.is_started_rotating());
+    motion.observe(CaptureTime(ms(2_600)), r3, c3);
+    let relocked = motion.locked_orientation().expect("re-entered rest");
+    assert!(
+        relocked.angle_between(c0) < 1e-4,
+        "expected preserved 0 deg baseline on 3 deg micro-shift"
+    );
+
+    // Large pitch tilt (15 deg, even with 0 deg yaw) must NOT reuse old baseline.
+    let (r15_pitch, c15_pitch) = rot(15.0, 0.0);
+    motion.observe(CaptureTime(ms(3_000)), r15_pitch, c15_pitch);
+    motion.observe(CaptureTime(ms(4_100)), r15_pitch, c15_pitch);
+    let relocked_pitch = motion.locked_orientation().expect("re-entered rest");
+    assert!(
+        relocked_pitch.angle_between(c15_pitch) < 1e-4,
+        "expected fresh baseline after 15 deg attitude shift"
+    );
+}

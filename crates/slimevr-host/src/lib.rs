@@ -61,8 +61,9 @@ pub use server_logs::{
 pub use slimevr_engine::{
     ACTIVE_TICK, AutoBonePhase, AutoBoneRecordingProgressSnapshot, AutoBoneStatusSnapshot,
     CHECKLIST_STANDABLE_INSTALLED_BIT, CHECKLIST_STEAMVR_DISCONNECTED_BIT,
-    CalibrationStatusSnapshot, ChecklistSnapshot, IDLE_TICK, OverviewCadence,
-    StayAlignedRecordingPhase, StayAlignedRecordingState,
+    CalibrationStatusSnapshot, ChecklistSnapshot, ConnectionEventReason, ConnectionEventSnapshot,
+    ConnectionHealthSnapshot, IDLE_TICK, MAX_CONNECTION_EVENTS, OverviewCadence,
+    StayAlignedRecordingPhase, StayAlignedRecordingState, TrackerConnectionHealth,
 };
 pub use vrc_warnings::{
     VrcAvatarMeasurementType, VrcConfigValues, VrcTrackerModel, VrcWarningKind, VrcWarningReport,

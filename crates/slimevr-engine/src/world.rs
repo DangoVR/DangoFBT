@@ -19,17 +19,21 @@ use slimevr_domain::{
 use slimevr_solver::{
     HeightCalibration, HeightObservation, RelaxedPoses, ResetTracker, ResetsManager,
     SkeletonSolver, StayAlignedTrackerState, TrackerCalibration, YawMotion, YawNeighbor,
-    YawObservation,
+    YawObservation, has_yaw, tracker_yaw,
 };
 use slimevr_state::{
     BridgeTopology, ChecklistContext, DevicesConfig, DongleRegistry, DongleSummary, GlobalConfig,
     IMU_TYPE_BMI160, OverviewBuilder, OverviewSnapshot, PersistentSnapshot, ResetFeedbackEvent,
-    ResetFeedbackKind, SettingsProfile, TrackerFacts, TrackerRegistry, TrackerWarmupState,
-    TrackingChecklist, UserProfile,
+    ResetFeedbackKind, SettingsProfile, TrackerFacts, TrackerRegistry, TrackerSummary,
+    TrackerWarmupState, TrackingChecklist, UserProfile,
 };
 
 use crate::topology::empty_topology;
-use crate::{BridgeTopologyLog, EngineEffect, EngineSink, StampedWorldInput, WorldInput};
+use crate::{
+    BridgeTopologyLog, ConnectionEventReason, ConnectionEventSnapshot, ConnectionHealthSnapshot,
+    EngineEffect, EngineSink, MAX_CONNECTION_EVENTS, StampedWorldInput, TrackerConnectionHealth,
+    WorldInput,
+};
 
 const TOPOLOGY_CAPACITY: NonZeroUsize = NonZeroUsize::new(128).expect("positive topology capacity");
 const UDP_TIMEOUT: Duration = Duration::from_secs(5);
@@ -47,6 +51,330 @@ const WARMUP_MIN_SPAN: Duration = Duration::from_secs(120);
 const WARMUP_STALE_AFTER: Duration = Duration::from_secs(60);
 const WARMUP_MAX_SPREAD_C: f32 = 0.5;
 const WARMUP_EVAL_INTERVAL: Duration = Duration::from_secs(1);
+const FREEZE_SILENCE_THRESHOLD: Duration = Duration::from_secs(2);
+const RELOCK_MAX_ATTITUDE_DELTA_RAD: f32 = 5.0_f32.to_radians();
+const DRIFT_MIN_INTERVAL: Duration = Duration::from_secs(60);
+const DRIFT_MAX_INTERVAL: Duration = Duration::from_secs(900);
+const DRIFT_EMA_ALPHA: f32 = 0.3;
+const DRIFT_SLIP_FACTOR: f32 = 4.0;
+const DRIFT_SLIP_MIN_ABS_DEG_PER_MIN: f32 = 5.0;
+const DRIFT_MAX_CONSECUTIVE_SLIPS: u8 = 2;
+const DRIFT_HISTORY_LEN: usize = 6;
+
+// Only torso and leg chains can stay routed via sibling fallback; arms/elbows hand back to game IK.
+const FALLBACK_GROUPS: [&[Bone]; 3] = [
+    &[
+        Bone::UpperChest,
+        Bone::LowerChest,
+        Bone::UpperWaist,
+        Bone::LowerWaist,
+        Bone::Hip,
+    ],
+    &[Bone::LeftUpperLeg, Bone::LeftLowerLeg, Bone::LeftFoot],
+    &[Bone::RightUpperLeg, Bone::RightLowerLeg, Bone::RightFoot],
+];
+
+fn fallback_group_index(bone: Bone) -> Option<usize> {
+    FALLBACK_GROUPS
+        .iter()
+        .position(|group| group.contains(&bone))
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+pub(super) struct DriftEstimator {
+    last_reset_at: Option<MonoTime>,
+    ema_deg_per_min: Option<f32>,
+    consecutive_slips: u8,
+    samples: [f32; DRIFT_HISTORY_LEN],
+    sample_count: u8,
+    sample_cursor: u8,
+}
+
+impl DriftEstimator {
+    fn on_disconnect(&mut self) {
+        self.last_reset_at = None;
+        self.consecutive_slips = 0;
+    }
+
+    fn record(&mut self, at: MonoTime, raw_delta_deg: f32) -> bool {
+        let prev = self.last_reset_at.replace(at);
+        let Some(prev) = prev else {
+            return false;
+        };
+        let Some(elapsed) = at.checked_since(prev) else {
+            return false;
+        };
+        if elapsed < DRIFT_MIN_INTERVAL || elapsed > DRIFT_MAX_INTERVAL {
+            return false;
+        }
+        let sample_rate = raw_delta_deg / (elapsed.as_secs_f32() / 60.0);
+        if !sample_rate.is_finite() || sample_rate < 0.0 {
+            return false;
+        }
+        if let Some(ema) = self.ema_deg_per_min {
+            let looks_like_slip = sample_rate - ema > DRIFT_SLIP_MIN_ABS_DEG_PER_MIN
+                && sample_rate > ema * DRIFT_SLIP_FACTOR;
+            if looks_like_slip && self.consecutive_slips < DRIFT_MAX_CONSECUTIVE_SLIPS {
+                self.consecutive_slips += 1;
+                return false;
+            }
+            self.ema_deg_per_min = Some(if looks_like_slip {
+                sample_rate
+            } else {
+                ema + (sample_rate - ema) * DRIFT_EMA_ALPHA
+            });
+        } else {
+            self.ema_deg_per_min = Some(sample_rate);
+        }
+        self.consecutive_slips = 0;
+        self.samples[self.sample_cursor as usize] = sample_rate;
+        self.sample_cursor = (self.sample_cursor + 1) % (DRIFT_HISTORY_LEN as u8);
+        if (self.sample_count as usize) < DRIFT_HISTORY_LEN {
+            self.sample_count += 1;
+        }
+        true
+    }
+
+    fn rate_deg_per_min(&self) -> Option<f32> {
+        self.ema_deg_per_min
+    }
+
+    fn stability_deg_per_min(&self) -> Option<f32> {
+        let n = self.sample_count as usize;
+        if n < 2 {
+            return None;
+        }
+        let slice = &self.samples[..n];
+        let mean = slice.iter().copied().sum::<f32>() / (n as f32);
+        let variance = slice
+            .iter()
+            .map(|&s| {
+                let d = s - mean;
+                d * d
+            })
+            .sum::<f32>()
+            / (n as f32);
+        Some(variance.sqrt())
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+struct ConnectionEventRecord {
+    seq: u64,
+    at: MonoTime,
+    key: TrackerKey,
+    reason: ConnectionEventReason,
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+struct TrackerConnectionState {
+    last_rotation_at: Option<MonoTime>,
+    is_frozen: bool,
+    was_down: bool,
+    drop_count: u32,
+    eligible: bool,
+}
+
+#[derive(Debug)]
+struct ConnectionHealthTracker {
+    events: [Option<ConnectionEventRecord>; MAX_CONNECTION_EVENTS],
+    head: usize,
+    len: usize,
+    next_seq: u64,
+    revision: u64,
+    session_started_at: MonoTime,
+    trackers: BTreeMap<TrackerKey, TrackerConnectionState>,
+}
+
+impl Default for ConnectionHealthTracker {
+    fn default() -> Self {
+        Self {
+            events: [None; MAX_CONNECTION_EVENTS],
+            head: 0,
+            len: 0,
+            next_seq: 1,
+            revision: 0,
+            session_started_at: MonoTime::ZERO,
+            trackers: BTreeMap::new(),
+        }
+    }
+}
+
+impl ConnectionHealthTracker {
+    fn register(&mut self, key: TrackerKey, eligible: bool) {
+        let entry = self.trackers.entry(key).or_default();
+        entry.eligible = eligible;
+        entry.last_rotation_at = None;
+        entry.is_frozen = false;
+        self.revision = self.revision.wrapping_add(1);
+    }
+
+    fn remove(&mut self, key: TrackerKey) {
+        if self.trackers.remove(&key).is_some() {
+            self.revision = self.revision.wrapping_add(1);
+        }
+    }
+
+    fn push_event(&mut self, at: MonoTime, key: TrackerKey, reason: ConnectionEventReason) {
+        let seq = self.next_seq;
+        self.next_seq = self.next_seq.saturating_add(1);
+        let idx = (self.head + self.len) % MAX_CONNECTION_EVENTS;
+        self.events[idx] = Some(ConnectionEventRecord {
+            seq,
+            at,
+            key,
+            reason,
+        });
+        if self.len < MAX_CONNECTION_EVENTS {
+            self.len += 1;
+        } else {
+            self.head = (self.head + 1) % MAX_CONNECTION_EVENTS;
+        }
+        self.revision = self.revision.wrapping_add(1);
+    }
+
+    fn note_rotation(&mut self, at: MonoTime, key: TrackerKey) {
+        let Some(state) = self.trackers.get_mut(&key) else {
+            return;
+        };
+        state.last_rotation_at = Some(at);
+        if state.is_frozen {
+            state.is_frozen = false;
+            state.was_down = false;
+            if state.eligible {
+                self.push_event(at, key, ConnectionEventReason::Reconnected);
+            } else {
+                self.revision = self.revision.wrapping_add(1);
+            }
+        }
+    }
+
+    fn on_status(&mut self, at: MonoTime, key: TrackerKey, status: TrackerStatus) {
+        let Some(state) = self.trackers.get_mut(&key) else {
+            return;
+        };
+        if !state.eligible {
+            return;
+        }
+        let down_reason = match status {
+            TrackerStatus::Disconnected => Some(ConnectionEventReason::Disconnected),
+            TrackerStatus::Active(ActiveStatus::TimedOut) => Some(ConnectionEventReason::TimedOut),
+            TrackerStatus::Error => Some(ConnectionEventReason::Error),
+            TrackerStatus::Occluded => Some(ConnectionEventReason::Occluded),
+            _ => None,
+        };
+        if let Some(reason) = down_reason {
+            state.is_frozen = false;
+            if !state.was_down {
+                state.was_down = true;
+                state.drop_count = state.drop_count.saturating_add(1);
+                self.push_event(at, key, reason);
+            }
+        } else if status == OK && state.was_down && !state.is_frozen {
+            state.was_down = false;
+            self.push_event(at, key, ConnectionEventReason::Reconnected);
+        }
+    }
+
+    fn check_freeze(&mut self, at: MonoTime, key: TrackerKey, status: TrackerStatus) {
+        let Some(state) = self.trackers.get_mut(&key) else {
+            return;
+        };
+        if !state.eligible || state.is_frozen || status != OK {
+            return;
+        }
+        let Some(last) = state.last_rotation_at else {
+            return;
+        };
+        if at
+            .checked_since(last)
+            .is_some_and(|dt| dt >= FREEZE_SILENCE_THRESHOLD)
+        {
+            state.is_frozen = true;
+            if !state.was_down {
+                state.was_down = true;
+                state.drop_count = state.drop_count.saturating_add(1);
+            }
+            self.push_event(at, key, ConnectionEventReason::Frozen);
+        }
+    }
+
+    fn clear(&mut self, at: MonoTime) {
+        self.events = [None; MAX_CONNECTION_EVENTS];
+        self.head = 0;
+        self.len = 0;
+        self.session_started_at = at;
+        for state in self.trackers.values_mut() {
+            state.drop_count = 0;
+            state.was_down = state.is_frozen;
+        }
+        self.revision = self.revision.wrapping_add(1);
+    }
+
+    fn snapshot(
+        &self,
+        trackers: &TrackerRegistry,
+        devices: &DevicesConfig,
+    ) -> ConnectionHealthSnapshot {
+        let tracker_health = self
+            .trackers
+            .iter()
+            .filter(|(_, state)| state.eligible)
+            .map(|(&key, state)| TrackerConnectionHealth {
+                key,
+                is_frozen: state.is_frozen,
+                drop_count: state.drop_count,
+            })
+            .collect();
+        let mut events = Vec::with_capacity(self.len);
+        for offset in 0..self.len {
+            let idx = (self.head + offset) % MAX_CONNECTION_EVENTS;
+            if let Some(record) = self.events[idx] {
+                let tracker_name = trackers.get(record.key).map_or_else(
+                    || format!("Tracker #{}", record.key.slot + 1).into_boxed_str(),
+                    |row| tracker_display_name(row, devices),
+                );
+                events.push(ConnectionEventSnapshot {
+                    seq: record.seq,
+                    at: record.at,
+                    key: record.key,
+                    tracker_name,
+                    reason: record.reason,
+                });
+            }
+        }
+        ConnectionHealthSnapshot {
+            revision: self.revision,
+            session_started_at: self.session_started_at,
+            tracker_health,
+            events: events.into_boxed_slice(),
+        }
+    }
+}
+
+fn tracker_display_name(row: &TrackerSummary, devices: &DevicesConfig) -> Box<str> {
+    if let TrackerIdentity::Persistent(id) = &row.identity
+        && let Some(custom) = devices
+            .tracker(id)
+            .and_then(|cfg| cfg.custom_name.as_deref())
+            .filter(|name| !name.trim().is_empty())
+    {
+        return custom.into();
+    }
+    match &row.identity {
+        TrackerIdentity::Ephemeral { name, .. } => name.clone(),
+        TrackerIdentity::Persistent(id) => match id {
+            slimevr_domain::HardwareTrackerId::Driver { hardware_id } => row
+                .hardware
+                .as_deref()
+                .and_then(|meta| meta.model.as_deref())
+                .filter(|m| !m.trim().is_empty())
+                .unwrap_or(hardware_id.as_ref())
+                .into(),
+            _ => format!("Tracker #{}", row.key.slot + 1).into_boxed_str(),
+        },
+    }
+}
 
 #[derive(Debug, Default)]
 struct TempWarmupHistory {
@@ -372,6 +700,7 @@ impl TrackerInput {
 struct TrackerMotion {
     anchor: Option<(CaptureTime, RawRotation)>,
     move_started: Option<CaptureTime>,
+    preserved_rest: Option<Orientation>,
     motion: YawMotion,
 }
 
@@ -385,7 +714,8 @@ impl TrackerMotion {
         if moving {
             self.anchor = Some((at, raw));
             match self.motion {
-                YawMotion::Resting(_) => {
+                YawMotion::Resting(locked) => {
+                    self.preserved_rest = Some(locked);
                     self.move_started = Some(at);
                     self.motion = YawMotion::StartedRotating;
                 }
@@ -394,6 +724,7 @@ impl TrackerMotion {
                         at.0.checked_since(start.0) > Some(Duration::from_secs(3))
                     }) =>
                 {
+                    self.preserved_rest = None;
                     self.motion = YawMotion::Rotating;
                 }
                 _ => {}
@@ -402,7 +733,12 @@ impl TrackerMotion {
             && at.0.checked_since(since.0) > Some(Duration::from_secs(1))
         {
             self.anchor = Some((at, raw));
-            self.motion = YawMotion::Resting(calibrated);
+            let baseline = self
+                .preserved_rest
+                .take()
+                .filter(|prev| prev.angle_between(calibrated) <= RELOCK_MAX_ATTITUDE_DELTA_RAD)
+                .unwrap_or(calibrated);
+            self.motion = YawMotion::Resting(baseline);
         }
     }
 }
@@ -521,6 +857,7 @@ pub(crate) struct World {
     global: GlobalConfig,
     settings: SettingsProfile,
     stay_aligned_enabled: bool,
+    stay_aligned_pause_not_upright: bool,
     udp_disconnect_after: Duration,
     user: UserProfile,
     devices: DevicesConfig,
@@ -531,6 +868,9 @@ pub(crate) struct World {
     topology_dirty: bool,
     active_inputs: u64,
     tracked_physical_bones: u64,
+    fallback_physical_bones: u64,
+    connection_health: ConnectionHealthTracker,
+    drift_estimators: BTreeMap<TrackerKey, DriftEstimator>,
     orientations: [Option<Orientation>; BONE_COUNT],
     last_rotation_at: [Option<CaptureTime>; BONE_COUNT],
     neighbor_scratch: [YawNeighbor; BONE_COUNT],
@@ -590,6 +930,9 @@ impl World {
             global: snapshot.global().clone(),
             settings: snapshot.settings().clone(),
             stay_aligned_enabled: snapshot.settings().stay_aligned_enabled(),
+            stay_aligned_pause_not_upright: snapshot
+                .settings()
+                .stay_aligned_pause_centering_when_not_upright(),
             udp_disconnect_after: configured_udp_disconnect(snapshot.settings()),
             user: snapshot.user().clone(),
             devices: snapshot.devices().clone(),
@@ -600,6 +943,9 @@ impl World {
             topology_dirty: false,
             active_inputs: 0,
             tracked_physical_bones: 0,
+            fallback_physical_bones: 0,
+            connection_health: ConnectionHealthTracker::default(),
+            drift_estimators: BTreeMap::new(),
             orientations: [None; BONE_COUNT],
             last_rotation_at: [None; BONE_COUNT],
             neighbor_scratch: [YawNeighbor {
@@ -662,6 +1008,13 @@ impl World {
     }
     pub(crate) const fn calibration_status_revision(&self) -> u64 {
         self.calibration_status_rev
+    }
+    pub(crate) const fn connection_health_revision(&self) -> u64 {
+        self.connection_health.revision
+    }
+    pub(crate) fn connection_health(&self) -> ConnectionHealthSnapshot {
+        self.connection_health
+            .snapshot(&self.trackers, &self.devices)
     }
 
     pub(crate) fn skeleton_proportions(&self) -> slimevr_domain::SkeletonProportions {
@@ -1053,6 +1406,14 @@ impl World {
         let remove = remove || matches!(row.identity, TrackerIdentity::Ephemeral { .. });
         if remove {
             self.manually_unassigned_head.remove(&key);
+            self.connection_health.remove(key);
+            self.drift_estimators.remove(&key);
+        } else {
+            self.connection_health
+                .on_status(self.last_engine_at, key, TrackerStatus::Disconnected);
+            if let Some(drift) = self.drift_estimators.get_mut(&key) {
+                drift.on_disconnect();
+            }
         }
         let revision = self.changed();
         if remove {
@@ -1075,6 +1436,7 @@ impl World {
             *row.warmup_state = TrackerWarmupState::Unknown;
         }
         self.topology_dirty = true;
+        self.recompute_fallback(solver);
         self.sync_bone(bone, solver);
         if bone == Some(Bone::Head) {
             self.try_restore_head(solver);
@@ -1232,6 +1594,11 @@ impl World {
         let deadline = tracker.watchdog_at(self.udp_disconnect_after);
         self.note_watchdog(deadline);
         self.inputs.insert(key, tracker);
+        self.connection_health.register(
+            key,
+            !is_output_transport(origin) && !meta.reliable_reference,
+        );
+        self.drift_estimators.entry(key).or_default();
         let session = self
             .sessions
             .get_mut(&channel.session)
@@ -1409,6 +1776,14 @@ impl World {
         } else if present_changed {
             self.refresh_warmup_for(key, self.last_engine_at);
         }
+        self.connection_health
+            .on_status(self.last_engine_at, key, status);
+        if let Some(drift) = self.drift_estimators.get_mut(&key)
+            && !status.is_present()
+        {
+            drift.on_disconnect();
+        }
+        self.recompute_fallback(solver);
         if present_changed || active_changed {
             self.sync_bone(bone, solver);
         }
@@ -1520,11 +1895,12 @@ impl World {
             let Some(row) = self.trackers.get(key) else {
                 continue;
             };
+            let status = row.status;
             let imu_type = self.trackers.facts(key).and_then(|f| f.imu_type);
             let next = input.temp_history.evaluate(
                 at,
                 input.first_seen,
-                row.status.is_present(),
+                status.is_present(),
                 input.is_reliable_reference,
                 imu_type,
             );
@@ -1534,6 +1910,85 @@ impl World {
                 if let Some(telemetry) = self.trackers.telemetry_mut(key) {
                     *telemetry.warmup_state = next;
                     *telemetry.row_revision = revision;
+                }
+            }
+            self.connection_health.check_freeze(at, key, status);
+        }
+    }
+
+    pub(super) fn recompute_fallback(&mut self, solver: &mut SkeletonSolver) {
+        let enabled = self.settings.fallback_tracking();
+        let mut live_in_group = [false; FALLBACK_GROUPS.len()];
+        let mut group_counts = [0u8; FALLBACK_GROUPS.len()];
+        for row in self.trackers.iter() {
+            let Some(bone) = row.assigned_bone else {
+                continue;
+            };
+            let Some(group_idx) = fallback_group_index(bone) else {
+                continue;
+            };
+            let Some(facts) = self.trackers.facts(row.key) else {
+                continue;
+            };
+            if is_output_transport(facts.origin) {
+                continue;
+            }
+            group_counts[group_idx] = group_counts[group_idx].saturating_add(1);
+            if matches!(
+                row.status,
+                TrackerStatus::Active(ActiveStatus::Ok | ActiveStatus::Sleeping)
+            ) {
+                live_in_group[group_idx] = true;
+            }
+        }
+
+        let mut next_fallback_bones = 0u64;
+        let mut updates: Vec<(TrackerKey, Option<Bone>, bool, bool)> = Vec::new();
+        for row in self.trackers.iter() {
+            let is_dead = matches!(
+                row.status,
+                TrackerStatus::Disconnected
+                    | TrackerStatus::Error
+                    | TrackerStatus::Active(ActiveStatus::TimedOut)
+            );
+            let is_physical = self
+                .trackers
+                .facts(row.key)
+                .is_some_and(|facts| !is_output_transport(facts.origin));
+            let active_fallback = enabled
+                && is_physical
+                && is_dead
+                && row.assigned_bone.is_some_and(|bone| {
+                    fallback_group_index(bone).is_some_and(|group_idx| {
+                        live_in_group[group_idx] && group_counts[group_idx] > 1
+                    })
+                });
+            if active_fallback && let Some(bone) = row.assigned_bone {
+                next_fallback_bones |= 1 << bone.index();
+            }
+            if row.fallback_active != active_fallback {
+                updates.push((
+                    row.key,
+                    row.assigned_bone,
+                    active_fallback,
+                    row.status.is_present(),
+                ));
+            }
+        }
+
+        if next_fallback_bones != self.fallback_physical_bones {
+            self.fallback_physical_bones = next_fallback_bones;
+            self.topology_dirty = true;
+        }
+        if !updates.is_empty() {
+            let revision = self.changed();
+            for (key, bone, active_fallback, is_present) in updates {
+                if let Some(telemetry) = self.trackers.telemetry_mut(key) {
+                    *telemetry.fallback_active = active_fallback;
+                    *telemetry.row_revision = revision;
+                }
+                if is_present {
+                    self.sync_bone(bone, solver);
                 }
             }
         }
@@ -1577,12 +2032,18 @@ impl World {
                 }
             }
         }
+        let is_fallback = assigned_key.is_some_and(|key| {
+            self.trackers
+                .get(key)
+                .is_some_and(|row| row.fallback_active)
+        });
         let is_active = assigned_key.is_some_and(|key| {
             self.trackers
                 .get(key)
-                .is_some_and(|row| row.status.active().is_some())
+                .is_some_and(|row| row.status.active().is_some() && !row.fallback_active)
         });
         if let Some(key) = assigned_key
+            && !is_fallback
             && let Some(input) = self.inputs.get_mut(&key)
         {
             if let (Some((at, _)), Some(rotation)) = (input.raw, input.calibrated)
@@ -1603,6 +2064,11 @@ impl World {
                 input.last_sent_position = None;
             }
         } else {
+            if let Some(key) = assigned_key
+                && let Some(input) = self.inputs.get_mut(&key)
+            {
+                input.clear_last_sent();
+            }
             solver.clear_input(bone);
         }
         if cal_changed {
@@ -1625,6 +2091,9 @@ impl World {
         let waking =
             self.inputs[&key].transport_status == TrackerStatus::Active(ActiveStatus::Sleeping);
         self.touch(key, sample.captured_at);
+        if sample.rotation.is_some() {
+            self.connection_health.note_rotation(at, key);
+        }
         let tracker = self
             .inputs
             .get_mut(&key)
@@ -1664,6 +2133,7 @@ impl World {
                 motion: tracker.motion.motion,
                 calibration: tracker.calibration,
                 poses: self.relaxed,
+                pause_centering_when_not_upright: self.stay_aligned_pause_not_upright,
             };
             // Only the sampled, moving branch gathers calibrated tracker observations.
             let neighbors = &mut self.neighbor_scratch;
@@ -2026,9 +2496,15 @@ impl World {
         }
         let driver_active =
             self.settings.driver_enabled() && self.connected(TransportOrigin::Driver);
+        let routing_bones = self.tracked_physical_bones
+            | if self.settings.fallback_tracking() {
+                self.fallback_physical_bones
+            } else {
+                0
+            };
         // The host can also explicitly start OSC bridges independently of the profile.
         let mut routes = self.settings.effective_routes(
-            self.tracked_physical_bones,
+            routing_bones,
             driver_active,
             self.settings.vrchat_osc_enabled() || self.connected(TransportOrigin::VrChatOsc),
             self.settings.vmc_enabled() || self.connected(TransportOrigin::Vmc),
@@ -2313,5 +2789,30 @@ fn quat_moved_past_euler_deadband(old: Option<[f32; 4]>, new: Option<[f32; 4]>) 
             (0..4).any(|i| (a[i] - sign * b[i]).abs() >= COMPONENT_EPS)
         }
         _ => true,
+    }
+}
+
+#[cfg(test)]
+pub(crate) struct TrackerMotionTestAccess(TrackerMotion);
+
+#[cfg(test)]
+impl TrackerMotionTestAccess {
+    pub(crate) fn new() -> Self {
+        Self(TrackerMotion::default())
+    }
+
+    pub(crate) fn observe(&mut self, at: CaptureTime, raw: RawRotation, calibrated: Orientation) {
+        self.0.observe(at, raw, calibrated);
+    }
+
+    pub(crate) fn locked_orientation(&self) -> Option<Orientation> {
+        match self.0.motion {
+            YawMotion::Resting(q) => Some(q),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn is_started_rotating(&self) -> bool {
+        matches!(self.0.motion, YawMotion::StartedRotating)
     }
 }

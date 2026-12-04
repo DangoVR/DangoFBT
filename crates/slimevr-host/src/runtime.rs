@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use slimevr_domain::{
     ActiveStatus, BONE_COUNT, BoneState, CaptureTime, Command, CommandError, CommandReceipt,
@@ -18,10 +18,10 @@ use slimevr_domain::{
 };
 use slimevr_engine::{
     Admission, AdmissionRing, AsyncOutcome, BridgeTopologyLog, CalibrationStatusSnapshot,
-    ChecklistSnapshot, EngineEffect, EngineSink, HostChecklistFacts, ImportedConfigPayload,
-    OverviewCadence, OverviewCoalescer, OverviewDelta, PosePool, PoseReader, ProfileCatalog,
-    ProfileEditOp, ProfileIoFailure, SealedAdvance, TopologyCursor, TopologyRead, TrackingCore,
-    WorldInput,
+    ChecklistSnapshot, ConnectionHealthSnapshot, EngineEffect, EngineSink, HostChecklistFacts,
+    ImportedConfigPayload, OverviewCadence, OverviewCoalescer, OverviewDelta, PosePool, PoseReader,
+    ProfileCatalog, ProfileEditOp, ProfileIoFailure, SealedAdvance, TopologyCursor, TopologyRead,
+    TrackingCore, WorldInput,
 };
 use slimevr_protocol::osc::vrchat;
 use slimevr_protocol::vmc::VrmOffsets;
@@ -243,6 +243,7 @@ struct EngineShared {
     overview: Mutex<(Revision, Arc<OverviewSnapshot>)>,
     checklist: Mutex<ChecklistSnapshot>,
     calibration_status: Mutex<CalibrationStatusSnapshot>,
+    connection_health: Mutex<ConnectionHealthSnapshot>,
     profile_catalog: Mutex<ProfileCatalog>,
     topology: Mutex<BridgeTopologyLog>,
     tickets: Mutex<BTreeMap<NonZeroU64, Sender<Reply>>>,
@@ -1179,6 +1180,22 @@ impl EngineHandle {
             .clone()
     }
 
+    /// Returns the cached connection health snapshot alongside the current monotonic and Unix clocks.
+    #[must_use]
+    pub fn connection_health_with_clock(&self) -> (ConnectionHealthSnapshot, MonoTime, u64) {
+        let snapshot = self
+            .inner
+            .connection_health
+            .lock()
+            .expect("connection health lock poisoned")
+            .clone();
+        let now_mono = self.inner.control.now();
+        let now_unix_ms = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
+        (snapshot, now_mono, now_unix_ms)
+    }
+
     /// Returns retained server log entries in chronological order.
     #[must_use]
     pub fn logs(&self) -> Vec<LogEntry> {
@@ -1929,6 +1946,7 @@ impl RunningServer {
             }
         };
         let calibration_status = core.calibration_status();
+        let connection_health = core.connection_health();
         let handle = EngineHandle {
             inner: Arc::new(EngineShared {
                 config_dir: options.config_dir.clone(),
@@ -1938,6 +1956,7 @@ impl RunningServer {
                 overview: Mutex::new((core.overview_revision(), Arc::new(overview))),
                 checklist: Mutex::new(initial_checklist),
                 calibration_status: Mutex::new(calibration_status),
+                connection_health: Mutex::new(connection_health),
                 profile_catalog: Mutex::new(profile_catalog),
                 topology: Mutex::new(BridgeTopologyLog::new(
                     TOPOLOGY_CAPACITY,
@@ -3021,6 +3040,7 @@ fn run_solver(mut core: TrackingCore, mut sink: SolverSink) -> HostResult<()> {
     let mut overview_revision = core.overview_revision();
     let mut last_urgent_revision = core.urgent_overview_revision();
     let mut last_cal_rev = core.calibration_status_revision();
+    let mut last_health_rev = core.connection_health_revision();
     let (mut prev_trackers, mut last_reset_seq, mut last_settings_profile, mut last_user_profile) = {
         let initial = inner.overview.lock().expect("overview lock poisoned");
         let trackers = initial
@@ -3080,6 +3100,15 @@ fn run_solver(mut core: TrackingCore, mut sink: SolverSink) -> HostResult<()> {
             if *slot != calibration {
                 *slot = calibration;
             }
+        }
+        let health_rev = core.connection_health_revision();
+        if health_rev != last_health_rev {
+            last_health_rev = health_rev;
+            let health = core.connection_health();
+            *inner
+                .connection_health
+                .lock()
+                .expect("connection health lock poisoned") = health;
         }
         wake_at = core.next_deadline();
         let urgent = core.urgent_overview_revision();
