@@ -71,8 +71,15 @@ pub fn build_skeleton_instances_into(
         let mirrored = is_right_side(bone);
         let bone_length = state.length.0.max(1e-4);
         let orientation = math::rotation_columns(state.output_orientation.xyzw());
-        let foot_drop = math::dot(math::sub(state.tail.0, state.head.0), orientation[2]).max(0.0);
-        let (size, offset) = profile.fit(bone_length, &proportions, mirrored, foot_drop);
+        let span_vec = math::sub(state.tail.0, state.head.0);
+        let foot_drop = math::dot(span_vec, orientation[2]).max(0.0);
+        let fit_length = if matches!(bone, Bone::LeftFoot | Bone::RightFoot) {
+            let horiz = math::dot(span_vec, math::scale(orientation[1], -1.0));
+            if horiz > 1e-4 { horiz } else { bone_length }
+        } else {
+            bone_length
+        };
+        let (size, offset) = profile.fit(fit_length, &proportions, mirrored, foot_drop);
         let translation = math::add(state.head.0, math::transform_direction(orientation, offset));
         let mut basis: [Vec3; 3] =
             std::array::from_fn(|axis| math::scale(orientation[axis], size[axis]));
@@ -510,6 +517,31 @@ mod tests {
         assert_eq!(
             lines[2 * Bone::RightBigToe.index()].color,
             [1.0, 0.527_115_1, 0.597_201_76, 1.0]
+        );
+    }
+
+    #[test]
+    fn foot_mesh_width_scales_from_horizontal_length_not_ankle_drop() {
+        let mut flat_pose = t_pose();
+        let foot_idx = Bone::LeftFoot.index();
+        let head = flat_pose.bones[foot_idx].head.0;
+        flat_pose.bones[foot_idx].tail.0 = [head[0], head[1], head[2] - 0.115];
+        flat_pose.bones[foot_idx].length = slimevr_domain::Metres(0.115);
+
+        let mut ankle_pose = flat_pose;
+        ankle_pose.bones[foot_idx].tail.0 = [head[0], head[1] - 0.07, head[2] - 0.115];
+        ankle_pose.bones[foot_idx].length = slimevr_domain::Metres(0.07_f32.hypot(0.115));
+
+        let flat_foot = &build_skeleton_instances(&flat_pose, REFERENCE_HEIGHT_M)[foot_idx];
+        let ankle_foot = &build_skeleton_instances(&ankle_pose, REFERENCE_HEIGHT_M)[foot_idx];
+
+        // Foot mesh X width and Y span must match the horizontal length, not the 17%-longer diagonal.
+        assert_near(ankle_foot.model_matrix[0][0], flat_foot.model_matrix[0][0]);
+        assert_near(ankle_foot.model_matrix[1][2], flat_foot.model_matrix[1][2]);
+        // Vertical position shifts downward by foot_drop (0.07 m along world -Y).
+        assert_near(
+            flat_foot.model_matrix[3][1] - ankle_foot.model_matrix[3][1],
+            0.07,
         );
     }
 }
