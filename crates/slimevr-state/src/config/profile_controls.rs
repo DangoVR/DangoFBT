@@ -1,9 +1,8 @@
 use slimevr_domain::{Metres, SkeletonProportions};
 
-use super::{
-    ConfigError, MIN_USER_HEIGHT, SettingsProfile, StayAlignedPoseConfig, UserProfile, get_float,
-    proportion_fields,
-};
+use super::json::get_float;
+use super::user::proportion_fields;
+use super::{ConfigError, MIN_USER_HEIGHT, SettingsProfile, StayAlignedPoseConfig, UserProfile};
 use crate::codec::Value;
 
 /// Fixed 9-bone proportion patch produced by AutoBone.

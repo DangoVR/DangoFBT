@@ -1,0 +1,389 @@
+use std::collections::{BTreeMap, BTreeSet};
+
+use slimevr_domain::{Bone, BoneSpace, DongleId, HardwareTrackerId, Rotation, SensorSpace};
+
+use crate::codec::{Object, Value};
+
+use super::error::ConfigError;
+use super::json::{
+    bone_name, coordinates, encode_object, get_opt, object, optional_string, parse_bone,
+    parse_object, read_version, string_array, take_object, vector,
+};
+
+/// Per-tracker preferences shared between profiles. Quaternions are stored in XYZW order.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TrackerConfig {
+    pub body_part: Option<Bone>,
+    pub custom_name: Option<String>,
+    pub mounting_orientation: [f32; 4],
+    pub mounting_reset_orientation: Option<[f32; 4]>,
+    pub mag_enabled: Option<bool>,
+    pub bone_offsets: BTreeMap<Bone, [f32; 3]>,
+}
+
+impl Default for TrackerConfig {
+    fn default() -> Self {
+        Self {
+            body_part: None,
+            custom_name: None,
+            mounting_orientation: [0.0, 0.0, 0.0, 1.0],
+            mounting_reset_orientation: None,
+            mag_enabled: None,
+            bone_offsets: BTreeMap::new(),
+        }
+    }
+}
+
+/// Durable preferences for one receiver.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct DongleConfig {
+    pub custom_name: Option<String>,
+}
+
+/// `devices.json`: the UDP allowlist and hardware preferences shared by all profiles.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DevicesConfig {
+    version: i32,
+    pub allowed_udp_devices: BTreeSet<String>,
+    // Strings preserve valid upstream IDs not represented by the live hardware enum.
+    pub trackers: BTreeMap<String, TrackerConfig>,
+    pub dongles: BTreeMap<String, DongleConfig>,
+}
+
+impl Default for DevicesConfig {
+    fn default() -> Self {
+        Self {
+            version: Self::VERSION,
+            allowed_udp_devices: BTreeSet::new(),
+            trackers: BTreeMap::new(),
+            dongles: BTreeMap::new(),
+        }
+    }
+}
+
+impl DevicesConfig {
+    pub const VERSION: i32 = 2;
+
+    pub fn version(&self) -> i32 {
+        self.version
+    }
+
+    pub fn tracker(&self, id: &HardwareTrackerId) -> Option<&TrackerConfig> {
+        self.trackers.get(&id.to_string())
+    }
+
+    pub fn tracker_by_key(&self, key: &str) -> Option<&TrackerConfig> {
+        self.trackers.get(key)
+    }
+
+    pub fn dongle(&self, id: &DongleId) -> Option<&DongleConfig> {
+        self.dongles.get(id.0.as_ref())
+    }
+
+    /// Unions `allowed_udp_devices` and merges `trackers` and `dongles` onto `self`,
+    /// preserving existing `bone_offsets` and `mounting_reset_orientation` when absent in `imported`.
+    pub fn merge_from(&mut self, imported: &DevicesConfig) {
+        self.allowed_udp_devices
+            .extend(imported.allowed_udp_devices.iter().cloned());
+        for (id, imp_tracker) in &imported.trackers {
+            merge_tracker(&mut self.trackers, id, imp_tracker);
+        }
+        for (id, imp_dongle) in &imported.dongles {
+            merge_dongle(&mut self.dongles, id, imp_dongle);
+        }
+    }
+
+    pub fn set_assignment(&mut self, id: &HardwareTrackerId, bone: Option<Bone>) {
+        let tracker = self.trackers.entry(id.to_string()).or_default();
+        if tracker.body_part != bone {
+            tracker.body_part = bone;
+            tracker.mounting_reset_orientation = None;
+        }
+    }
+
+    pub fn set_mounting(
+        &mut self,
+        id: &HardwareTrackerId,
+        mounting: Rotation<SensorSpace, BoneSpace>,
+    ) {
+        let tracker = self.trackers.entry(id.to_string()).or_default();
+        tracker.mounting_orientation = mounting.xyzw();
+        tracker.mounting_reset_orientation = None;
+    }
+
+    pub fn allow_udp_device(&mut self, mac_or_host: &str) -> bool {
+        self.allowed_udp_devices
+            .insert(mac_or_host.to_ascii_uppercase())
+    }
+
+    pub fn forget_tracker(&mut self, id: &HardwareTrackerId) -> bool {
+        self.trackers.remove(&id.to_string()).is_some()
+    }
+
+    pub fn from_json(raw: &str) -> Result<Self, ConfigError> {
+        let mut fields = parse_object(raw)?;
+        let input_version = fields
+            .get("version")
+            .map(|v| {
+                v.as_i32()
+                    .ok_or_else(|| ConfigError::schema("invalid version"))
+            })
+            .transpose()?
+            .unwrap_or(0);
+        let version = read_version(&mut fields, Self::VERSION)?;
+        let mut config = Self {
+            version,
+            ..Self::default()
+        };
+        if let Some(value) = fields.remove("allowedUdpDevices") {
+            config.allowed_udp_devices.extend(
+                string_array(&value)?
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_owned),
+            );
+        }
+        let mut explicit_canonical = BTreeSet::new();
+        for (name, value) in take_object(&mut fields, "trackers")? {
+            let name = if input_version < Self::VERSION {
+                prefix_device_v1(name)
+            } else {
+                name
+            };
+            let tracker = parse_tracker_entry(&value)?;
+            insert_tracker(&mut config.trackers, &mut explicit_canonical, name, tracker);
+        }
+        parse_dongles(&mut config.dongles, take_object(&mut fields, "dongles")?)?;
+        Ok(config)
+    }
+
+    pub fn to_json(&self) -> Result<String, ConfigError> {
+        let trackers = self
+            .trackers
+            .iter()
+            .map(|(name, tracker)| Ok((name.clone(), encode_tracker(tracker)?)))
+            .collect::<Result<Object, ConfigError>>()?;
+        let dongles = self
+            .dongles
+            .iter()
+            .map(|(name, config)| (name.clone(), encode_dongle(config)))
+            .collect();
+        Ok(encode_object(object([
+            ("version", self.version.into()),
+            (
+                "allowedUdpDevices",
+                Value::Array(
+                    self.allowed_udp_devices
+                        .iter()
+                        .map(|value| value.as_str().into())
+                        .collect(),
+                ),
+            ),
+            ("trackers", Value::Object(trackers)),
+            ("dongles", Value::Object(dongles)),
+        ])))
+    }
+}
+
+fn merge_tracker(
+    trackers: &mut BTreeMap<String, TrackerConfig>,
+    id: &str,
+    imp_tracker: &TrackerConfig,
+) {
+    let Some(existing) = trackers.get_mut(id) else {
+        trackers.insert(id.to_owned(), imp_tracker.clone());
+        return;
+    };
+    if imp_tracker.body_part.is_some() {
+        existing.body_part = imp_tracker.body_part;
+    }
+    if imp_tracker.custom_name.is_some() {
+        existing.custom_name = imp_tracker.custom_name.clone();
+    }
+    if imp_tracker.mounting_orientation != [0.0, 0.0, 0.0, 1.0] {
+        existing.mounting_orientation = imp_tracker.mounting_orientation;
+    }
+    if imp_tracker.mounting_reset_orientation.is_some() {
+        existing.mounting_reset_orientation = imp_tracker.mounting_reset_orientation;
+    }
+    if imp_tracker.mag_enabled.is_some() {
+        existing.mag_enabled = imp_tracker.mag_enabled;
+    }
+    for (&bone, &offset) in &imp_tracker.bone_offsets {
+        existing.bone_offsets.insert(bone, offset);
+    }
+}
+
+fn merge_dongle(dongles: &mut BTreeMap<String, DongleConfig>, id: &str, imp_dongle: &DongleConfig) {
+    match dongles.get_mut(id) {
+        None => {
+            dongles.insert(id.to_owned(), imp_dongle.clone());
+        }
+        Some(existing) => {
+            if imp_dongle.custom_name.is_some() {
+                existing.custom_name = imp_dongle.custom_name.clone();
+            }
+        }
+    }
+}
+
+fn parse_tracker_entry(value: &Value) -> Result<TrackerConfig, ConfigError> {
+    let fields = value
+        .as_object()
+        .ok_or_else(|| ConfigError::schema("invalid tracker config"))?;
+    let body_part = get_opt(fields, "bodyPart", Value::as_str)?.and_then(parse_bone);
+    let mounting_orientation = fields
+        .get("mountingOrientation")
+        .map(|value| coordinates(value, ["x", "y", "z", "w"]))
+        .transpose()?
+        .unwrap_or([0.0, 0.0, 0.0, 1.0]);
+    let mounting_reset_orientation = match fields.get("mountingResetOrientation") {
+        None | Some(Value::Null) => None,
+        Some(value) => Some(coordinates(value, ["x", "y", "z", "w"])?),
+    };
+    let mut bone_offsets = BTreeMap::new();
+    if let Some(value) = fields.get("boneOffsets") {
+        let fields = value
+            .as_object()
+            .ok_or_else(|| ConfigError::schema("invalid boneOffsets"))?;
+        for (bone, value) in fields {
+            if let Some(bone) = parse_bone(bone) {
+                bone_offsets.insert(bone, coordinates(value, ["x", "y", "z"])?);
+            }
+        }
+    }
+    Ok(TrackerConfig {
+        body_part,
+        mounting_orientation,
+        mounting_reset_orientation,
+        bone_offsets,
+        custom_name: get_opt(fields, "customName", Value::as_str)?.map(str::to_owned),
+        mag_enabled: get_opt(fields, "magEnabled", Value::as_bool)?,
+    })
+}
+
+fn insert_tracker(
+    trackers: &mut BTreeMap<String, TrackerConfig>,
+    explicit_canonical: &mut BTreeSet<String>,
+    name: String,
+    tracker: TrackerConfig,
+) {
+    if let Ok(parsed) = name.parse::<HardwareTrackerId>() {
+        let canonical = parsed.to_string();
+        if canonical == name {
+            explicit_canonical.insert(canonical.clone());
+            trackers.insert(canonical, tracker);
+        } else if !explicit_canonical.contains(&canonical) {
+            trackers.entry(canonical).or_insert(tracker);
+        }
+    } else {
+        trackers.insert(name, tracker);
+    }
+}
+
+fn parse_dongles(
+    dongles: &mut BTreeMap<String, DongleConfig>,
+    raw_dongles: Object,
+) -> Result<(), ConfigError> {
+    for (name, value) in raw_dongles {
+        let fields = value
+            .as_object()
+            .ok_or_else(|| ConfigError::schema("invalid dongle config"))?;
+        let custom_name = get_opt(fields, "customName", Value::as_str)?.map(str::to_owned);
+        dongles.insert(name, DongleConfig { custom_name });
+    }
+    Ok(())
+}
+
+fn encode_tracker(tracker: &TrackerConfig) -> Result<Value, ConfigError> {
+    let bone_offsets = tracker
+        .bone_offsets
+        .iter()
+        .map(|(&bone, offset)| {
+            Ok((
+                bone_name(bone).to_owned(),
+                vector(["x", "y", "z"], *offset)?,
+            ))
+        })
+        .collect::<Result<Object, ConfigError>>()?;
+    let mounting_reset = tracker
+        .mounting_reset_orientation
+        .map(|values| vector(["x", "y", "z", "w"], values))
+        .transpose()?
+        .unwrap_or(Value::Null);
+    Ok(Value::Object(object([
+        (
+            "bodyPart",
+            tracker
+                .body_part
+                .map_or(Value::Null, |bone| bone_name(bone).into()),
+        ),
+        (
+            "customName",
+            optional_string(tracker.custom_name.as_deref()),
+        ),
+        (
+            "mountingOrientation",
+            vector(["x", "y", "z", "w"], tracker.mounting_orientation)?,
+        ),
+        ("mountingResetOrientation", mounting_reset),
+        (
+            "magEnabled",
+            tracker.mag_enabled.map_or(Value::Null, Value::from),
+        ),
+        ("boneOffsets", Value::Object(bone_offsets)),
+    ])))
+}
+
+fn encode_dongle(config: &DongleConfig) -> Value {
+    Value::Object(object([(
+        "customName",
+        optional_string(config.custom_name.as_deref()),
+    )]))
+}
+
+fn prefix_device_v1(id: String) -> String {
+    if ["vmc:", "vrcosc:", "udp:", "hid:", "driver:"]
+        .into_iter()
+        .any(|prefix| id.starts_with(prefix))
+    {
+        return id;
+    }
+    if let Some((host, sensor)) = id.rsplit_once(':')
+        && (is_mac(host) || is_ipv4_shape(host))
+        && (1..=9).contains(&sensor.len())
+        && sensor.bytes().all(|value| value.is_ascii_digit())
+    {
+        let sensor = sensor.trim_start_matches('0');
+        return format!(
+            "udp:{host}:{}",
+            if sensor.is_empty() { "0" } else { sensor }
+        );
+    }
+    if matches!(id.len(), 12 | 16) && is_upper_hex(&id) {
+        return format!("hid:{id}");
+    }
+    format!("driver:{id}")
+}
+
+fn is_upper_hex(value: &str) -> bool {
+    value
+        .bytes()
+        .all(|byte| byte.is_ascii_digit() || matches!(byte, b'A'..=b'F'))
+}
+
+fn is_mac(value: &str) -> bool {
+    value.len() == 17
+        && value
+            .split(':')
+            .all(|part| part.len() == 2 && is_upper_hex(part))
+}
+
+fn is_ipv4_shape(value: &str) -> bool {
+    let mut parts = value.split('.');
+    (0..4).all(|_| {
+        parts.next().is_some_and(|part| {
+            (1..=3).contains(&part.len()) && part.bytes().all(|byte| byte.is_ascii_digit())
+        })
+    }) && parts.next().is_none()
+}
