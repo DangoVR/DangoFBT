@@ -1,0 +1,1162 @@
+use std::time::Duration;
+
+use slimevr_domain::{
+    ActiveStatus, Bone, MonoTime, Point, PoseTime, RawSample, Revision, Rotation, SensorSpace,
+    TrackerKey, TrackerStatus, TrackingSpace, TransportOrigin, Vector, WorldSpace,
+};
+use slimevr_solver::{HeightObservation, SkeletonSolver, YawMotion, YawNeighbor, YawObservation};
+#[cfg(test)]
+use slimevr_state::TrackerFacts;
+use slimevr_state::{
+    BridgeTopology, ChecklistContext, OverviewBuilder, OverviewSnapshot, TrackerWarmupState,
+};
+
+use super::telemetry::{FALLBACK_GROUPS, WARMUP_EVAL_INTERVAL, fallback_group_index};
+use super::tracker_input::{
+    TrackerMotion, opt_array_changed, opt_f32_changed, opt_quat_changed, orientation_to_deg,
+    quat_moved_past_euler_deadband,
+};
+use super::{Orientation, World, is_output_transport, relaxed_pose, tap_detection, tracker_key_id};
+use crate::{EngineEffect, EngineSink};
+
+struct ObservedSample {
+    position_updated: bool,
+    tps: Option<u16>,
+    status: TrackerStatus,
+    calibrated: Option<Orientation>,
+    resolved_position: Option<(PoseTime, Point<WorldSpace>)>,
+    prev_raw_xyzw: Option<[f32; 4]>,
+    latest_raw_attitude: Option<Rotation<SensorSpace, TrackingSpace>>,
+    stay_aligned_locked: bool,
+    stay_aligned_yaw_deg: Option<f32>,
+    origin: TransportOrigin,
+    linear_accel: Option<Vector<WorldSpace>>,
+    step_accel: Option<Vector<WorldSpace>>,
+}
+
+struct SampleDisplayFields {
+    rotation_xyzw: Option<[f32; 4]>,
+    raw_rotation_xyzw: Option<[f32; 4]>,
+    accel_mps2: Option<[f32; 3]>,
+    position_m: Option<[f32; 3]>,
+    mag_ut: Option<[f32; 3]>,
+    rotation_deg: Option<[f32; 3]>,
+    raw_rotation_deg: Option<[f32; 3]>,
+    raw_moved: bool,
+}
+
+impl World {
+    pub(crate) fn expire(&mut self, at: MonoTime, solver: &mut SkeletonSolver) {
+        let udp_disconnect = self.profiles.udp_disconnect_after;
+        self.next_watchdog = None;
+        // Each expired row is synchronized before deciding the next deadline.
+        // A single sensor can pass multiple watchdog boundaries during a host stall.
+        let mut after = None;
+        loop {
+            use std::ops::Bound::{Excluded, Unbounded};
+            let start = after.map_or(Unbounded, Excluded);
+            let Some((&key, input)) = self.inputs.range_mut((start, Unbounded)).next() else {
+                break;
+            };
+            after = Some(key);
+            let mut expired = false;
+            while input
+                .watchdog_at(udp_disconnect)
+                .is_some_and(|deadline| deadline <= at)
+            {
+                input.transport_status = input.watch_status();
+                expired = true;
+            }
+            if expired {
+                let keep_resting = input.transport_status
+                    == TrackerStatus::Active(ActiveStatus::Sleeping)
+                    && matches!(input.motion.motion, YawMotion::Resting(_));
+                if !keep_resting {
+                    input.motion = TrackerMotion::default();
+                }
+                let locked = keep_resting && input.stay_aligned_locked();
+                let disconnected = input.transport_status == TrackerStatus::Disconnected;
+                if disconnected {
+                    input.temp_history.clear();
+                }
+                let revision = self.changed();
+                let telemetry = self
+                    .trackers
+                    .telemetry_mut(key)
+                    .expect("watchdog tracker exists");
+                *telemetry.row_revision = revision;
+                *telemetry.tps = 0;
+                *telemetry.stay_aligned_locked = locked;
+                if disconnected {
+                    *telemetry.ping_ms = None;
+                    *telemetry.stay_aligned_yaw_deg = None;
+                    *telemetry.warmup_state = TrackerWarmupState::Unknown;
+                }
+                self.sync_status(key, solver);
+            }
+            let deadline = self.inputs[&key].watchdog_at(udp_disconnect);
+            if let Some(deadline) = deadline {
+                self.next_watchdog = Some(
+                    self.next_watchdog
+                        .map_or(deadline, |next| next.min(deadline)),
+                );
+            }
+        }
+    }
+
+    pub(super) fn sync_status(&mut self, key: TrackerKey, solver: &mut SkeletonSolver) {
+        let status = self.inputs[&key].status();
+        let row = self
+            .trackers
+            .get(key)
+            .expect("all active inputs have a tracker row");
+        if row.status == status {
+            return;
+        }
+        let prev_present = row.status.is_present();
+        let now_present = status.is_present();
+        let present_changed = prev_present != now_present;
+        let active_changed = row.status.active().is_some() != status.active().is_some();
+        let bone = row.assigned_bone;
+        let revision = self.changed();
+        self.trackers
+            .set_status(key, status, revision)
+            .expect("all active inputs have a tracker row");
+        self.topology_dirty = true;
+        if let Some(input) = self.inputs.get_mut(&key) {
+            if !now_present {
+                input.clear_last_sent();
+                input.temp_history.clear();
+            } else if !prev_present {
+                input.first_seen = self.last_engine_at;
+                input.temp_history.clear();
+            }
+        }
+        if !now_present && let Some(telemetry) = self.trackers.telemetry_mut(key) {
+            *telemetry.tps = 0;
+            *telemetry.stay_aligned_locked = false;
+            *telemetry.stay_aligned_yaw_deg = None;
+            *telemetry.warmup_state = TrackerWarmupState::Unknown;
+        } else if present_changed {
+            self.refresh_warmup_for(key, self.last_engine_at);
+        }
+        self.telemetry
+            .connection_health
+            .on_status(self.last_engine_at, key, status);
+        if let Some(drift) = self.telemetry.drift_estimators.get_mut(&key)
+            && !status.is_present()
+        {
+            drift.on_disconnect();
+        }
+        self.recompute_fallback(solver);
+        if present_changed || active_changed {
+            self.sync_bone(bone, solver);
+        }
+        if present_changed {
+            self.try_restore_head(solver);
+        }
+    }
+
+    pub(super) fn try_restore_head(&mut self, solver: &mut SkeletonSolver) {
+        let head_occupied = self.trackers.assigned_to(Bone::Head).is_some_and(|key| {
+            self.trackers
+                .get(key)
+                .is_some_and(|row| row.status.is_present())
+        });
+        if head_occupied {
+            return;
+        }
+        let candidate = self
+            .trackers
+            .iter()
+            .filter(|row| row.status.is_present() && row.assigned_bone.is_none())
+            .filter_map(|row| {
+                let input = self.inputs.get(&row.key)?;
+                if input.intended_role != Some(Bone::Head)
+                    || self.manually_unassigned_head.contains(&row.key)
+                {
+                    return None;
+                }
+                let priority = match input.origin {
+                    TransportOrigin::Driver => 0_u8,
+                    TransportOrigin::VrChatOsc => 1_u8,
+                    TransportOrigin::Vmc => 2_u8,
+                    _ => 3_u8,
+                };
+                Some((priority, row.key.slot, row.key))
+            })
+            .min()
+            .map(|(_, _, key)| key);
+        let Some(cand_key) = candidate else {
+            return;
+        };
+        let prev_occupant = self.trackers.assigned_to(Bone::Head);
+        let method = self
+            .trackers
+            .calibration(cand_key)
+            .map_or(slimevr_state::MountingMethod::Manual, |cal| {
+                cal.last_mounting_method
+            });
+        let revision = self.changed();
+        if self
+            .trackers
+            .restore_placement(cand_key, Bone::Head, method, revision)
+            != Ok(true)
+        {
+            return;
+        }
+        if let Some(occ_key) = prev_occupant
+            && occ_key != cand_key
+            && let Some(occ_input) = self.inputs.get_mut(&occ_key)
+        {
+            occ_input.sync_reliable_reference(None);
+            occ_input.clear_last_sent();
+            occ_input.position = occ_input.effective_position(None);
+        }
+        let stay_aligned = self.profiles.stay_aligned_enabled;
+        if let Some(cand_input) = self.inputs.get_mut(&cand_key) {
+            cand_input.sync_reliable_reference(Some(Bone::Head));
+            cand_input.recalibrate(stay_aligned);
+            cand_input.clear_last_sent();
+            cand_input.position = cand_input.effective_position(Some(Bone::Head));
+        }
+        self.sync_bone(Some(Bone::Head), solver);
+        self.topology_dirty = true;
+    }
+
+    pub(super) fn refresh_warmup_for(&mut self, key: TrackerKey, now: MonoTime) {
+        let Some(input) = self.inputs.get(&key) else {
+            return;
+        };
+        let Some(row) = self.trackers.get(key) else {
+            return;
+        };
+        let imu_type = self.trackers.facts(key).and_then(|f| f.imu_type);
+        let next = input.temp_history.evaluate(
+            now,
+            input.first_seen,
+            row.status.is_present(),
+            input.is_reliable_reference,
+            imu_type,
+        );
+        if row.warmup_state != next {
+            let revision = self.telemetry_changed();
+            if let Some(telemetry) = self.trackers.telemetry_mut(key) {
+                *telemetry.warmup_state = next;
+                *telemetry.row_revision = revision;
+            }
+        }
+    }
+
+    pub(super) fn refresh_warmup_states(&mut self, at: MonoTime) {
+        if self.telemetry.last_warmup_eval_at.is_some_and(|last| {
+            at.checked_since(last)
+                .is_none_or(|dt| dt < WARMUP_EVAL_INTERVAL)
+        }) {
+            return;
+        }
+        self.telemetry.last_warmup_eval_at = Some(at);
+        for (&key, input) in &self.inputs {
+            let Some(row) = self.trackers.get(key) else {
+                continue;
+            };
+            let status = row.status;
+            let imu_type = self.trackers.facts(key).and_then(|f| f.imu_type);
+            let next = input.temp_history.evaluate(
+                at,
+                input.first_seen,
+                status.is_present(),
+                input.is_reliable_reference,
+                imu_type,
+            );
+            if row.warmup_state != next {
+                let revision = self.revisions.advance_telemetry();
+                if let Some(telemetry) = self.trackers.telemetry_mut(key) {
+                    *telemetry.warmup_state = next;
+                    *telemetry.row_revision = revision;
+                }
+            }
+            self.telemetry
+                .connection_health
+                .check_freeze(at, key, status);
+        }
+    }
+
+    pub(super) fn recompute_fallback(&mut self, solver: &mut SkeletonSolver) {
+        let enabled = self.profiles.settings.fallback_tracking();
+        let mut live_in_group = [false; FALLBACK_GROUPS.len()];
+        let mut group_counts = [0u8; FALLBACK_GROUPS.len()];
+        for row in self.trackers.iter() {
+            let Some(bone) = row.assigned_bone else {
+                continue;
+            };
+            let Some(group_idx) = fallback_group_index(bone) else {
+                continue;
+            };
+            let Some(facts) = self.trackers.facts(row.key) else {
+                continue;
+            };
+            if is_output_transport(facts.origin) {
+                continue;
+            }
+            group_counts[group_idx] = group_counts[group_idx].saturating_add(1);
+            if matches!(
+                row.status,
+                TrackerStatus::Active(ActiveStatus::Ok | ActiveStatus::Sleeping)
+            ) {
+                live_in_group[group_idx] = true;
+            }
+        }
+
+        let mut next_fallback_bones = 0u64;
+        let mut updates: Vec<(TrackerKey, Option<Bone>, bool, bool)> = Vec::new();
+        for row in self.trackers.iter() {
+            let is_dead = matches!(
+                row.status,
+                TrackerStatus::Disconnected
+                    | TrackerStatus::Error
+                    | TrackerStatus::Active(ActiveStatus::TimedOut)
+            );
+            let is_physical = self
+                .trackers
+                .facts(row.key)
+                .is_some_and(|facts| !is_output_transport(facts.origin));
+            let active_fallback = enabled
+                && is_physical
+                && is_dead
+                && row.assigned_bone.is_some_and(|bone| {
+                    fallback_group_index(bone).is_some_and(|group_idx| {
+                        live_in_group[group_idx] && group_counts[group_idx] > 1
+                    })
+                });
+            if active_fallback && let Some(bone) = row.assigned_bone {
+                next_fallback_bones |= 1 << bone.index();
+            }
+            if row.fallback_active != active_fallback {
+                updates.push((
+                    row.key,
+                    row.assigned_bone,
+                    active_fallback,
+                    row.status.is_present(),
+                ));
+            }
+        }
+
+        if next_fallback_bones != self.telemetry.fallback_physical_bones {
+            self.telemetry.fallback_physical_bones = next_fallback_bones;
+            self.topology_dirty = true;
+        }
+        if !updates.is_empty() {
+            let revision = self.changed();
+            for (key, bone, active_fallback, is_present) in updates {
+                if let Some(telemetry) = self.trackers.telemetry_mut(key) {
+                    *telemetry.fallback_active = active_fallback;
+                    *telemetry.row_revision = revision;
+                }
+                if is_present {
+                    self.sync_bone(bone, solver);
+                }
+            }
+        }
+    }
+
+    pub(super) fn sync_bone(&mut self, bone: Option<Bone>, solver: &mut SkeletonSolver) {
+        let Some(bone) = bone else {
+            return;
+        };
+        let assigned_key = self.trackers.assigned_to(bone).filter(|&key| {
+            self.trackers
+                .get(key)
+                .is_some_and(|row| row.status.is_present())
+        });
+        let input = assigned_key.and_then(|key| self.inputs.get(&key));
+        let bit = 1 << bone.index();
+        let prev_physical = self.telemetry.tracked_physical_bones;
+        if input.is_some_and(|input| !is_output_transport(input.origin)) {
+            self.telemetry.tracked_physical_bones |= bit;
+        } else {
+            self.telemetry.tracked_physical_bones &= !bit;
+        }
+        let mut cal_changed = self.telemetry.tracked_physical_bones != prev_physical;
+        if input.is_some_and(|input| input.raw.is_some() || input.position.is_some()) {
+            self.telemetry.active_inputs |= bit;
+        } else {
+            self.telemetry.active_inputs &= !bit;
+        }
+        let next_orientation = input.and_then(|input| input.calibrated);
+        let next_rotation_at = input
+            .filter(|_| next_orientation.is_some())
+            .and_then(|input| input.last_rotation_at);
+        let prev_orientation = self.orientations[bone.index()];
+        self.last_rotation_at[bone.index()] = next_rotation_at;
+        if prev_orientation != next_orientation {
+            self.orientations[bone.index()] = next_orientation;
+            if relaxed_pose::is_posture_bone(bone) {
+                self.calibration.posture_dirty = true;
+                if prev_orientation.is_some() != next_orientation.is_some() {
+                    cal_changed = true;
+                }
+            }
+        }
+        let is_fallback = assigned_key.is_some_and(|key| {
+            self.trackers
+                .get(key)
+                .is_some_and(|row| row.fallback_active)
+        });
+        let is_active = assigned_key.is_some_and(|key| {
+            self.trackers
+                .get(key)
+                .is_some_and(|row| row.status.active().is_some() && !row.fallback_active)
+        });
+        if let Some(key) = assigned_key
+            && !is_fallback
+            && let Some(input) = self.inputs.get_mut(&key)
+        {
+            if let (Some((at, _)), Some(rotation)) = (input.raw, input.calibrated)
+                && input.last_sent_rotation != Some(rotation)
+            {
+                solver.set_rotation(bone, at, rotation);
+                input.last_sent_rotation = Some(rotation);
+            }
+            if is_active {
+                if let Some((at, position)) = input.position
+                    && input.last_sent_position != Some(position)
+                {
+                    solver.set_position_at(bone, at, position);
+                    input.last_sent_position = Some(position);
+                }
+            } else if bone != Bone::Head {
+                solver.clear_position(bone);
+                input.last_sent_position = None;
+            }
+        } else {
+            if let Some(key) = assigned_key
+                && let Some(input) = self.inputs.get_mut(&key)
+            {
+                input.clear_last_sent();
+            }
+            solver.clear_input(bone);
+        }
+        if cal_changed {
+            self.bump_calibration_status();
+        }
+    }
+
+    pub(super) fn sample(
+        &mut self,
+        at: MonoTime,
+        key: TrackerKey,
+        sample: &RawSample,
+        solver: &mut SkeletonSolver,
+        sink: &mut impl EngineSink,
+    ) {
+        let row = self.trackers.get(key).expect("registered sample tracker");
+        let assigned_bone = row.assigned_bone;
+        let old_status = row.status;
+        let was_active = old_status.active().is_some();
+        let waking =
+            self.inputs[&key].transport_status == TrackerStatus::Active(ActiveStatus::Sleeping);
+        self.touch(key, sample.captured_at);
+        if sample.rotation.is_some() {
+            self.telemetry.connection_health.note_rotation(at, key);
+        }
+        let obs = self.observe_sample_input(key, assigned_bone, waking, sample);
+        let active_bone = assigned_bone.filter(|_| obs.status.active().is_some());
+        let display = self.emit_sample_diagnostics_and_tap(key, active_bone, sample, &obs, sink);
+        if obs.status != old_status {
+            self.sync_status(key, solver);
+        }
+        let has_position = obs.resolved_position.is_some();
+        if let Some(bone) = active_bone {
+            self.apply_sample_to_bone(
+                at,
+                key,
+                bone,
+                was_active,
+                has_position,
+                sample,
+                &obs,
+                solver,
+            );
+        } else if !has_position
+            && obs.status.active().is_some()
+            && self
+                .calibration
+                .resets
+                .step_mounting
+                .has_selected_trackers()
+            && let Some(raw_accel) = sample.accel_mps2
+        {
+            let accel = self.inputs[&key].world_acceleration(raw_accel, false);
+            self.calibration
+                .resets
+                .step_mounting
+                .observe_tracker_acceleration(
+                    tracker_key_id(key),
+                    slimevr_solver::AccelerationSample {
+                        at: sample.captured_at.0,
+                        acceleration: accel,
+                    },
+                );
+        }
+        self.update_sample_telemetry(key, sample, &obs, &display);
+    }
+
+    fn observe_sample_input(
+        &mut self,
+        key: TrackerKey,
+        assigned_bone: Option<Bone>,
+        waking: bool,
+        sample: &RawSample,
+    ) -> ObservedSample {
+        let stay_aligned_enabled = self.profiles.stay_aligned_enabled;
+        let pause_not_upright = self.profiles.stay_aligned_pause_not_upright;
+        let relaxed = self.calibration.relaxed;
+        let tracker = self
+            .inputs
+            .get_mut(&key)
+            .expect("registered sample tracker");
+        if waking
+            || tracker
+                .wom_deadline
+                .is_some_and(|deadline| sample.captured_at.0 > deadline)
+        {
+            tracker.wom_deadline = None;
+        }
+        if let Some(position) = sample.position {
+            tracker.raw_position = Some((sample.pose_time, position));
+            tracker.last_raw_position_at = Some(sample.captured_at);
+        }
+        if sample.accel_mps2.is_some() {
+            tracker.last_accel_at = Some(sample.captured_at);
+        }
+        let mut yaw = None;
+        if let Some(raw) = sample.rotation {
+            let prior = tracker.yaw.accumulated_yaw_rad();
+            let calibration = tracker.calibration;
+            let rate = if stay_aligned_enabled {
+                tracker.yaw_rate
+            } else {
+                0.0
+            };
+            let unadjusted = calibration.calibrated(raw, if rate == 0.0 { 0.0 } else { prior });
+            if tracker
+                .raw
+                .is_none_or(|(_, previous)| raw.is_distinct_from(previous))
+            {
+                tracker.motion.observe(sample.captured_at, raw, unadjusted);
+            }
+            let observation = YawObservation {
+                bone: assigned_bone,
+                motion: tracker.motion.motion,
+                calibration: tracker.calibration,
+                poses: relaxed,
+                pause_centering_when_not_upright: pause_not_upright,
+            };
+            // Only the sampled, moving branch gathers calibrated tracker observations.
+            let neighbors = &mut self.neighbor_scratch;
+            let orientations = &self.orientations;
+            let rotation_times = &self.last_rotation_at;
+            let keys = &self.trackers;
+            let sample_time = sample.captured_at;
+            let current =
+                tracker
+                    .yaw
+                    .on_observation(sample.captured_at, raw, rate, observation, || {
+                        let mut len = 0;
+                        for row in keys.iter() {
+                            let (Some(other_bone), Some(status)) =
+                                (row.assigned_bone, row.status.active())
+                            else {
+                                continue;
+                            };
+                            let (calibrated, age) = if row.key == key {
+                                (Some(unadjusted), Duration::ZERO)
+                            } else {
+                                (
+                                    orientations[other_bone.index()],
+                                    rotation_times[other_bone.index()].map_or(Duration::MAX, |t| {
+                                        if let Some(age) = sample_time.0.checked_since(t.0) {
+                                            age
+                                        } else if t.0.checked_since(sample_time.0)
+                                            <= Some(Duration::from_millis(50))
+                                        {
+                                            Duration::ZERO
+                                        } else {
+                                            Duration::MAX
+                                        }
+                                    }),
+                                )
+                            };
+                            if let Some(calibrated_world) = calibrated {
+                                neighbors[len] = YawNeighbor {
+                                    bone: other_bone,
+                                    status,
+                                    calibrated_world,
+                                    age,
+                                };
+                                len += 1;
+                            }
+                        }
+                        &neighbors[..len]
+                    });
+            tracker.raw = Some((sample.pose_time, raw));
+            tracker.last_rotation_at = Some(sample.captured_at);
+            tracker.calibrated = Some(if current == prior || rate == 0.0 {
+                unadjusted
+            } else {
+                calibration.calibrated(raw, current)
+            });
+            yaw = (current != prior).then_some(current.to_degrees());
+        }
+        let position_updated = sample.position.is_some()
+            || (sample.rotation.is_some() && tracker.raw_position.is_some());
+        if position_updated {
+            tracker.position = tracker.effective_position(assigned_bone);
+        }
+        let tps = tracker.tps.sample(sample.captured_at.0);
+        let status = tracker.status();
+        let stay_aligned_locked = tracker.stay_aligned_locked();
+        let stay_aligned_yaw_deg =
+            match yaw.filter(|_| stay_aligned_enabled && tracker.yaw_rate != 0.0) {
+                Some(deg) => status
+                    .is_present()
+                    .then_some(if deg == 0.0 { 0.0 } else { deg }),
+                None => tracker.stay_aligned_yaw_deg(stay_aligned_enabled),
+            };
+        let linear_accel = sample
+            .accel_mps2
+            .map(|value| tracker.world_acceleration(value, stay_aligned_enabled));
+        let step_accel = sample
+            .accel_mps2
+            .map(|value| tracker.world_acceleration(value, false));
+        ObservedSample {
+            position_updated,
+            tps,
+            status,
+            calibrated: tracker.calibrated,
+            resolved_position: tracker.position,
+            prev_raw_xyzw: tracker.last_raw_rotation_xyzw,
+            latest_raw_attitude: tracker.raw.map(|(_, raw)| raw.attitude()),
+            stay_aligned_locked,
+            stay_aligned_yaw_deg,
+            origin: tracker.origin,
+            linear_accel,
+            step_accel,
+        }
+    }
+
+    fn emit_sample_diagnostics_and_tap(
+        &mut self,
+        key: TrackerKey,
+        active_bone: Option<Bone>,
+        sample: &RawSample,
+        obs: &ObservedSample,
+        sink: &mut impl EngineSink,
+    ) -> SampleDisplayFields {
+        let raw_orientation = sample.rotation.map(|raw| raw.attitude().into_space());
+        let row = self.trackers.get(key).expect("registered sample tracker");
+        let display_orientation = raw_orientation.map(|raw_orientation| {
+            if row.assigned_bone.is_some() {
+                obs.calibrated.unwrap_or(raw_orientation)
+            } else {
+                raw_orientation
+            }
+        });
+        let rotation_xyzw = display_orientation
+            .map(Rotation::xyzw)
+            .filter(|q| q.iter().all(|v| v.is_finite()));
+        let raw_rotation_xyzw = raw_orientation
+            .map(Rotation::xyzw)
+            .filter(|q| q.iter().all(|v| v.is_finite()));
+        let accel_mps2 = sample
+            .accel_mps2
+            .map(|vector| vector.0)
+            .filter(|axes| axes.iter().all(|axis| axis.is_finite()));
+        let position_m = obs
+            .resolved_position
+            .filter(|_| obs.position_updated)
+            .map(|(_, point)| point.0)
+            .filter(|axes| axes.iter().all(|axis| axis.is_finite()));
+        let mag_ut = sample
+            .mag_ut
+            .map(|vector| vector.0)
+            .filter(|axes| axes.iter().all(|axis| axis.is_finite()));
+        let linear_accel_mps2 = obs
+            .linear_accel
+            .map(|vector| vector.0)
+            .filter(|axes| axes.iter().all(|axis| axis.is_finite()));
+        let (diag_adjusted_rotation_deg, diag_raw_rotation_deg) =
+            match (display_orientation, raw_orientation) {
+                (Some(disp), Some(_)) if rotation_xyzw == raw_rotation_xyzw => {
+                    let deg = orientation_to_deg(disp);
+                    (deg, deg)
+                }
+                _ => (
+                    display_orientation.and_then(orientation_to_deg),
+                    raw_orientation.and_then(orientation_to_deg),
+                ),
+            };
+        if diag_raw_rotation_deg.is_some()
+            || diag_adjusted_rotation_deg.is_some()
+            || accel_mps2.is_some()
+            || linear_accel_mps2.is_some()
+        {
+            sink.on_tracker_imu(crate::TrackerImuSample {
+                key,
+                captured_at: sample.captured_at,
+                raw_rotation_deg: diag_raw_rotation_deg,
+                adjusted_rotation_deg: diag_adjusted_rotation_deg,
+                raw_accel_mps2: accel_mps2,
+                linear_accel_mps2,
+            });
+        }
+        let display_moved = row.rotation_deg.is_none()
+            || quat_moved_past_euler_deadband(row.rotation_xyzw, rotation_xyzw);
+        let raw_moved = row.raw_rotation_deg.is_none()
+            || quat_moved_past_euler_deadband(obs.prev_raw_xyzw, raw_rotation_xyzw);
+        let rotation_deg = if display_moved {
+            diag_adjusted_rotation_deg
+        } else {
+            None
+        };
+        let raw_rotation_deg = if raw_moved {
+            diag_raw_rotation_deg
+        } else {
+            None
+        };
+        if let Some(raw_accel) = accel_mps2 {
+            let config = self.profiles.settings.tracker_action_config();
+            let prev_tap = self.calibration.tap_detector.last_setup_tap();
+            self.calibration.tap_detector.on_accel(
+                tap_detection::TapContext {
+                    key,
+                    origin: obs.origin,
+                    bone: active_bone,
+                    active_bones: self.telemetry.tracked_physical_bones,
+                    rotation: obs.latest_raw_attitude,
+                },
+                sample.captured_at.0,
+                raw_accel,
+                config,
+            );
+            if self.calibration.tap_detector.last_setup_tap() != prev_tap {
+                self.bump_calibration_status();
+            }
+        }
+        SampleDisplayFields {
+            rotation_xyzw,
+            raw_rotation_xyzw,
+            accel_mps2,
+            position_m,
+            mag_ut,
+            rotation_deg,
+            raw_rotation_deg,
+            raw_moved,
+        }
+    }
+
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "applies precomputed sample state to a single bone without re-borrowing World"
+    )]
+    fn apply_sample_to_bone(
+        &mut self,
+        at: MonoTime,
+        key: TrackerKey,
+        bone: Bone,
+        was_active: bool,
+        has_position: bool,
+        sample: &RawSample,
+        obs: &ObservedSample,
+        solver: &mut SkeletonSolver,
+    ) {
+        if sample.rotation.is_some() {
+            self.last_rotation_at[bone.index()] = Some(sample.captured_at);
+        }
+        let prev_orientation = self.orientations[bone.index()];
+        if prev_orientation != obs.calibrated {
+            self.orientations[bone.index()] = obs.calibrated;
+            if relaxed_pose::is_posture_bone(bone) {
+                self.calibration.posture_dirty = true;
+                if prev_orientation.is_some() != obs.calibrated.is_some() {
+                    self.bump_calibration_status();
+                }
+            }
+        }
+        if sample.rotation.is_some() || sample.position.is_some() {
+            self.telemetry.active_inputs |= 1 << bone.index();
+        }
+        if was_active {
+            let input = self
+                .inputs
+                .get_mut(&key)
+                .expect("registered sample tracker");
+            if let Some(rotation) = obs.calibrated.filter(|_| sample.rotation.is_some())
+                && input.last_sent_rotation != Some(rotation)
+            {
+                solver.set_rotation(bone, sample.pose_time, rotation);
+                input.last_sent_rotation = Some(rotation);
+            }
+            if let Some((pose_time, position)) =
+                obs.resolved_position.filter(|_| obs.position_updated)
+                && input.last_sent_position != Some(position)
+            {
+                solver.set_position_at(bone, pose_time, position);
+                input.last_sent_position = Some(position);
+            }
+        }
+        let acceleration = obs.linear_accel;
+        if let Some(acceleration) = acceleration {
+            let input = self
+                .inputs
+                .get_mut(&key)
+                .expect("registered sample tracker");
+            if input.last_sent_acceleration != Some(acceleration) {
+                solver.set_acceleration(bone, acceleration);
+                input.last_sent_acceleration = Some(acceleration);
+            }
+        }
+        self.observe_calibration(
+            key,
+            bone,
+            sample,
+            obs.resolved_position.map(|(_, position)| position),
+            obs.calibrated,
+            obs.step_accel,
+            has_position,
+        );
+        let ab_raw_pos = sample.position.map(|pos| (sample.pose_time, pos));
+        let ab_rot = obs
+            .calibrated
+            .filter(|_| sample.rotation.is_some())
+            .map(|r| (sample.pose_time, r));
+        let ab_accel_sq = sample.accel_mps2.and_then(|v| {
+            let sq = v.length_sq();
+            sq.is_finite().then_some((sample.pose_time, sq))
+        });
+        self.on_autobone_sample(at, key, Some(bone), ab_raw_pos, ab_rot, ab_accel_sq);
+    }
+
+    fn update_sample_telemetry(
+        &mut self,
+        key: TrackerKey,
+        sample: &RawSample,
+        obs: &ObservedSample,
+        display: &SampleDisplayFields,
+    ) {
+        if sample.position.is_some() {
+            let mut facts = self
+                .trackers
+                .facts(key)
+                .expect("registered positional tracker");
+            if !facts.has_position {
+                facts.has_position = true;
+                self.trackers
+                    .set_facts(key, facts)
+                    .expect("registered positional tracker");
+                self.changed();
+            }
+        }
+        let row = self.trackers.get(key).expect("registered sample tracker");
+        let rotation_deg = display.rotation_deg.or(row.rotation_deg);
+        let raw_rotation_deg = display.raw_rotation_deg.or(row.raw_rotation_deg);
+        let rotation_xyzw = display.rotation_xyzw.or(row.rotation_xyzw);
+        let accel_mps2 = display.accel_mps2.or(row.accel_mps2);
+        let position_m = display.position_m.or(row.position_m);
+        let mag_ut = display.mag_ut.or(row.mag_ut);
+        // Apply sub-visual display deadbands before advancing overview/row revisions so
+        // stationary IMU noise does not churn UI snapshots hundreds of times per second.
+        if obs.tps.is_some_and(|rate| rate != row.tps)
+            || opt_f32_changed(row.stay_aligned_yaw_deg, obs.stay_aligned_yaw_deg, 0.05)
+            || opt_array_changed(row.rotation_deg, rotation_deg, 0.05)
+            || opt_array_changed(row.raw_rotation_deg, raw_rotation_deg, 0.05)
+            || opt_quat_changed(row.rotation_xyzw, rotation_xyzw, 5e-4)
+            || opt_array_changed(row.accel_mps2, accel_mps2, 0.05)
+            || opt_array_changed(row.position_m, position_m, 5e-4)
+            || opt_array_changed(row.mag_ut, mag_ut, 0.15)
+            || obs.stay_aligned_locked != row.stay_aligned_locked
+        {
+            let revision = self.telemetry_changed();
+            let row = self
+                .trackers
+                .telemetry_mut(key)
+                .expect("registered sample tracker");
+            *row.row_revision = revision;
+            *row.rotation_deg = rotation_deg;
+            *row.raw_rotation_deg = raw_rotation_deg;
+            *row.rotation_xyzw = rotation_xyzw;
+            *row.accel_mps2 = accel_mps2;
+            *row.position_m = position_m;
+            *row.mag_ut = mag_ut;
+            *row.stay_aligned_locked = obs.stay_aligned_locked;
+            *row.stay_aligned_yaw_deg = obs.stay_aligned_yaw_deg;
+            if let Some(rate) = obs.tps {
+                *row.tps = rate;
+            }
+            if display.raw_moved
+                && let Some(raw_xyzw) = display.raw_rotation_xyzw
+                && let Some(input) = self.inputs.get_mut(&key)
+            {
+                input.last_raw_rotation_xyzw = Some(raw_xyzw);
+            }
+        }
+    }
+
+    pub(super) fn connected(&self, origin: TransportOrigin) -> bool {
+        self.sessions
+            .values()
+            .any(|session| session.origin == origin)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn tracker_facts(&self, key: TrackerKey) -> Option<TrackerFacts> {
+        self.trackers.facts(key)
+    }
+
+    pub(crate) fn calibration_status(&self) -> crate::CalibrationStatusSnapshot {
+        crate::CalibrationStatusSnapshot {
+            mounting_available: self.calibration.mounting_available,
+            height_status: self.calibration.height.status(),
+            height_result_metres: self.calibration.height.result().map(|height| height.0),
+            step_mounting_lifecycle: self.calibration.resets.lifecycle(),
+            step_mounting_status: self.calibration.resets.step_mounting.status(),
+            driver_connected: self.connected(TransportOrigin::Driver),
+            tracked_physical_bones: self.telemetry.tracked_physical_bones,
+            stay_aligned_recording: self
+                .calibration
+                .relaxed_recording
+                .as_ref()
+                .map(relaxed_pose::Recording::snapshot),
+            stay_aligned_detected_pose: if self.calibration.posture_dirty {
+                self.detect_stay_aligned_posture()
+            } else {
+                self.calibration.cached_posture
+            },
+            stay_aligned_missing_parts: self.stay_aligned_missing_parts(),
+            last_tap_setup: self.calibration.tap_detector.last_setup_tap(),
+            autobone: self.autobone.autobone.snapshot(
+                self.autobone.autobone_worker_available,
+                self.autobone_readiness(self.last_engine_at),
+            ),
+        }
+    }
+
+    pub(crate) fn flush_topology(&mut self, sink: &mut impl EngineSink) {
+        if !std::mem::take(&mut self.topology_dirty) {
+            return;
+        }
+        let driver_active =
+            self.profiles.settings.driver_enabled() && self.connected(TransportOrigin::Driver);
+        let routing_bones = self.telemetry.tracked_physical_bones
+            | if self.profiles.settings.fallback_tracking() {
+                self.telemetry.fallback_physical_bones
+            } else {
+                0
+            };
+        // The host can also explicitly start OSC bridges independently of the profile.
+        let mut routes = self.profiles.settings.effective_routes(
+            routing_bones,
+            driver_active,
+            self.profiles.settings.vrchat_osc_enabled()
+                || self.connected(TransportOrigin::VrChatOsc),
+            self.profiles.settings.vmc_enabled() || self.connected(TransportOrigin::Vmc),
+        );
+        if driver_active
+            && let Some(key) = self.trackers.assigned_to(Bone::Head)
+            && self.inputs.get(&key).is_some_and(|input| {
+                input.origin == TransportOrigin::Driver && input.status().active().is_some()
+            })
+        {
+            routes[Bone::Head.index()] |= slimevr_domain::ROUTE_DRIVER;
+        }
+        let latest = self.topology.latest();
+        let rows = || {
+            self.trackers
+                .iter()
+                .map(|r| (r.key, r.assigned_bone, r.status))
+        };
+        if latest.active_routes == routes && rows().eq(latest.driver_trackers.iter().copied()) {
+            return;
+        }
+        let hand_route_mask = slimevr_domain::ROUTE_DRIVER;
+        let prev_hands_routed = (latest.active_routes[Bone::LeftHand.index()]
+            | latest.active_routes[Bone::RightHand.index()])
+            & hand_route_mask
+            != 0;
+        let next_hands_routed = (routes[Bone::LeftHand.index()] | routes[Bone::RightHand.index()])
+            & hand_route_mask
+            != 0;
+        let topology = BridgeTopology {
+            topology_revision: Revision(latest.topology_revision.0 + 1),
+            active_routes: routes,
+            driver_trackers: rows().collect(),
+        };
+        self.topology.publish(topology.clone());
+        if prev_hands_routed != next_hands_routed {
+            self.changed();
+        }
+        sink.on_effect(EngineEffect::TopologyChanged(topology));
+    }
+
+    pub(crate) fn evaluate_checklist(&self) -> crate::ChecklistSnapshot {
+        let driver_connected = self.connected(TransportOrigin::Driver);
+        let routes = &self.topology.latest().active_routes;
+        let public_refs: Option<Vec<Option<&str>>> = self
+            .host_checklist
+            .public_networks
+            .as_ref()
+            .map(|list| list.iter().map(|entry| entry.as_deref()).collect());
+        let context = ChecklistContext {
+            steamvr_driver_connected: driver_connected,
+            can_do_mounting_reset: self.calibration.mounting_available,
+            left_hand_routed_to_driver: routes[Bone::LeftHand.index()]
+                & slimevr_domain::ROUTE_DRIVER
+                != 0,
+            right_hand_routed_to_driver: routes[Bone::RightHand.index()]
+                & slimevr_domain::ROUTE_DRIVER
+                != 0,
+            osc_tracking_disabled_in_vrchat: self.host_checklist.osc_tracking_disabled_in_vrchat,
+            vrchat_settings_valid: self.host_checklist.vrchat_settings_valid,
+            public_networks: public_refs.as_deref(),
+        };
+        let report = self
+            .checklist
+            .evaluate(&self.trackers, &self.profiles.settings, context);
+        let mut enabled_bits = report
+            .steps
+            .iter()
+            .filter(|step| step.enabled)
+            .fold(0u32, |bits, step| bits | step.step.bit());
+        let mut pending_bits = report.pending_bits();
+        if self.host_checklist.desktop_steamvr_supported && self.profiles.settings.driver_enabled()
+        {
+            enabled_bits |= crate::CHECKLIST_STEAMVR_DISCONNECTED_BIT
+                | crate::CHECKLIST_STANDABLE_INSTALLED_BIT;
+            if !driver_connected
+                && !self
+                    .profiles
+                    .settings
+                    .checklist_step_muted("STEAMVR_DISCONNECTED")
+            {
+                pending_bits |= crate::CHECKLIST_STEAMVR_DISCONNECTED_BIT;
+            }
+            if self.host_checklist.standable_installed
+                && !self
+                    .profiles
+                    .settings
+                    .checklist_step_muted("STANDABLE_INSTALLED")
+            {
+                pending_bits |= crate::CHECKLIST_STANDABLE_INSTALLED_BIT;
+            }
+        }
+        let affected_trackers = report
+            .steps
+            .into_iter()
+            .filter(|step| !step.affected_trackers.is_empty())
+            .map(|step| (step.step, step.affected_trackers.into_boxed_slice()))
+            .collect();
+        crate::ChecklistSnapshot {
+            enabled_bits,
+            pending_bits,
+            public_adapters: report.public_adapters,
+            affected_trackers,
+            steamvr_driver_connected: driver_connected,
+            steamvr_driver_installed: self.host_checklist.steamvr_driver_installed,
+            steamvr_driver_blocked: self.host_checklist.steamvr_driver_blocked,
+            steamvr_driver_enabled_in_steamvr: self
+                .host_checklist
+                .steamvr_driver_enabled_in_steamvr,
+            standable_installed: self.host_checklist.standable_installed,
+        }
+    }
+
+    pub(crate) fn project_overview(&self) -> (OverviewSnapshot, crate::ChecklistSnapshot) {
+        let checklist = self.evaluate_checklist();
+        let overview = OverviewBuilder {
+            accepted_revision: self.revisions.accepted_revision,
+            applied_revision: self.revisions.accepted_revision,
+            durable_revision: self.revisions.durable_revision,
+            profile_epoch: self.profiles.epoch,
+            selected_settings_profile: &self.profiles.global.selected_settings_profile,
+            selected_user_profile: &self.profiles.global.selected_user_profile,
+            tracking_paused: self.paused,
+            checklist_bits: checklist.pending_bits,
+            last_reset: self.calibration.last_reset,
+        }
+        .build(&self.trackers, &self.dongles);
+        (overview, checklist)
+    }
+
+    fn lowest_hand_observation(&self) -> Option<(Bone, HeightObservation)> {
+        [Bone::LeftHand, Bone::RightHand]
+            .into_iter()
+            .filter_map(|hand| {
+                let key = self.trackers.assigned_to(hand)?;
+                let row = self.trackers.get(key)?;
+                row.status.active()?;
+                let input = self.inputs.get(&key)?;
+                let (_, position) = input.position?;
+                let rotation = input.calibrated?;
+                Some((hand, HeightObservation { position, rotation }))
+            })
+            .min_by(|(_, a), (_, b)| a.position.0[1].total_cmp(&b.position.0[1]))
+    }
+
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "forwards precomputed sample calibration inputs"
+    )]
+    fn observe_calibration(
+        &mut self,
+        key: TrackerKey,
+        bone: Bone,
+        sample: &RawSample,
+        adjusted_position: Option<Point<WorldSpace>>,
+        rotation: Option<Orientation>,
+        acceleration: Option<Vector<WorldSpace>>,
+        has_position: bool,
+    ) {
+        if bone == Bone::Head {
+            if let (Some(position), Some(rotation)) = (adjusted_position, rotation) {
+                let observation = HeightObservation { position, rotation };
+                self.calibration
+                    .height
+                    .observe_head(sample.captured_at.0, observation);
+                self.calibration
+                    .resets
+                    .step_mounting
+                    .observe_head(sample.captured_at.0, position);
+            }
+        } else if matches!(bone, Bone::LeftHand | Bone::RightHand)
+            && let Some((lowest_bone, observation)) = self.lowest_hand_observation()
+            && lowest_bone == bone
+        {
+            self.calibration
+                .height
+                .observe_controller(sample.captured_at.0, observation);
+        }
+        if !has_position && let Some(acceleration) = acceleration {
+            let accel_sample = slimevr_solver::AccelerationSample {
+                at: sample.captured_at.0,
+                acceleration,
+            };
+            if self
+                .calibration
+                .resets
+                .step_mounting
+                .has_selected_trackers()
+            {
+                self.calibration
+                    .resets
+                    .step_mounting
+                    .observe_tracker_acceleration(tracker_key_id(key), accel_sample);
+            } else {
+                self.calibration
+                    .resets
+                    .step_mounting
+                    .observe_acceleration(bone, accel_sample);
+            }
+        }
+    }
+}

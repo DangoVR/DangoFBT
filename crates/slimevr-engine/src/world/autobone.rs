@@ -317,9 +317,9 @@ impl AutoBoneWorldState {
 
 impl World {
     pub(crate) fn set_autobone_worker_available(&mut self, available: bool) {
-        if self.autobone_worker_available != available {
-            self.autobone_worker_available = available;
-            self.autobone_readiness_cache = None;
+        if self.autobone.autobone_worker_available != available {
+            self.autobone.autobone_worker_available = available;
+            self.autobone.autobone_readiness_cache = None;
             self.bump_calibration_status();
         }
     }
@@ -387,12 +387,12 @@ impl World {
         .into_iter()
         .all(body_bone_ready);
 
-        let busy_other_calibration = self.height_in_progress
-            || self.resets.lifecycle() == ResetLifecycle::Running
+        let busy_other_calibration = self.calibration.height_in_progress
+            || self.calibration.resets.lifecycle() == ResetLifecycle::Running
             || self.inputs.values().any(|i| i.yaw_smoothing.is_some());
 
         AutoBoneReadiness {
-            worker_available: self.autobone_worker_available,
+            worker_available: self.autobone.autobone_worker_available,
             has_head_position,
             has_head_rotation,
             has_torso,
@@ -404,7 +404,7 @@ impl World {
 
     pub(crate) fn autobone_busy(&self) -> bool {
         matches!(
-            self.autobone,
+            self.autobone.autobone,
             AutoBoneWorldState::Recording(_) | AutoBoneWorldState::Processing { .. }
         )
     }
@@ -421,7 +421,7 @@ impl World {
             AutoBoneCommand::QueryAvailability => {
                 sink.on_effect(EngineEffect::AutoBoneAvailability {
                     ticket_id,
-                    availability: if self.autobone_worker_available {
+                    availability: if self.autobone.autobone_worker_available {
                         AutoBoneAvailability::Available
                     } else {
                         AutoBoneAvailability::Unavailable
@@ -435,7 +435,7 @@ impl World {
             } => {
                 self.check_epoch(epoch)?;
                 let readiness = self.autobone_readiness(at);
-                self.autobone_readiness_cache = Some(readiness);
+                self.autobone.autobone_readiness_cache = Some(readiness);
                 if !readiness.worker_available {
                     return Err(CommandError::Precondition("AutoBone worker unavailable"));
                 }
@@ -454,12 +454,12 @@ impl World {
                 let job = self.allocate_job_id();
                 let recording =
                     self.build_active_recording(at, job, epoch, preserve_user_height)?;
-                self.autobone = AutoBoneWorldState::Recording(Box::new(recording));
+                self.autobone.autobone = AutoBoneWorldState::Recording(Box::new(recording));
                 self.bump_calibration_status();
                 Ok(Change::JobStarted(job))
             }
             AutoBoneCommand::FinishRecording { job } => {
-                let AutoBoneWorldState::Recording(rec) = &mut self.autobone else {
+                let AutoBoneWorldState::Recording(rec) = &mut self.autobone.autobone else {
                     return Err(CommandError::Precondition("no AutoBone recording active"));
                 };
                 if rec.job != job {
@@ -481,27 +481,27 @@ impl World {
                 }
                 Ok(Change::Transient)
             }
-            AutoBoneCommand::Cancel { job } => match &self.autobone {
+            AutoBoneCommand::Cancel { job } => match &self.autobone.autobone {
                 AutoBoneWorldState::Recording(rec) if rec.job == job => {
-                    self.autobone = AutoBoneWorldState::Idle;
+                    self.autobone.autobone = AutoBoneWorldState::Idle;
                     self.bump_calibration_status();
                     Ok(Change::Transient)
                 }
                 AutoBoneWorldState::Processing { job: active, .. } if *active == job => {
                     sink.on_effect(EngineEffect::CancelAutoBoneJob { job });
-                    self.autobone = AutoBoneWorldState::Idle;
+                    self.autobone.autobone = AutoBoneWorldState::Idle;
                     self.bump_calibration_status();
                     Ok(Change::Transient)
                 }
                 AutoBoneWorldState::Ready { job: active, .. } if *active == job => {
-                    self.autobone = AutoBoneWorldState::Idle;
+                    self.autobone.autobone = AutoBoneWorldState::Idle;
                     self.bump_calibration_status();
                     Ok(Change::Transient)
                 }
                 AutoBoneWorldState::Failed {
                     job: Some(active), ..
                 } if *active == job => {
-                    self.autobone = AutoBoneWorldState::Idle;
+                    self.autobone.autobone = AutoBoneWorldState::Idle;
                     self.bump_calibration_status();
                     Ok(Change::Transient)
                 }
@@ -509,14 +509,17 @@ impl World {
             },
             AutoBoneCommand::Apply { job, epoch } => {
                 self.check_epoch(epoch)?;
-                let ready = match std::mem::replace(&mut self.autobone, AutoBoneWorldState::Idle) {
+                let ready = match std::mem::replace(
+                    &mut self.autobone.autobone,
+                    AutoBoneWorldState::Idle,
+                ) {
                     AutoBoneWorldState::Ready {
                         job: active,
                         epoch: ready_epoch,
                         result,
                     } if active == job && ready_epoch == epoch => result,
                     other => {
-                        self.autobone = other;
+                        self.autobone.autobone = other;
                         return Err(CommandError::Precondition(
                             "no matching AutoBone result ready to apply",
                         ));
@@ -535,11 +538,12 @@ impl World {
                     lower_leg: applied.lower_leg,
                 };
                 let changed = self
+                    .profiles
                     .user
                     .apply_autobone_proportions(patch, ready.updated_eye_height)
                     .map_err(|_| CommandError::Precondition("invalid AutoBone proportions"))?;
                 if changed {
-                    solver.set_proportions(self.user.skeleton_proportions());
+                    solver.set_proportions(self.profiles.user.skeleton_proportions());
                     Ok(Change::Persistent)
                 } else {
                     self.bump_calibration_status();
@@ -555,12 +559,12 @@ impl World {
         recording_only: bool,
         sink: &mut impl EngineSink,
     ) {
-        match &self.autobone {
+        match &self.autobone.autobone {
             AutoBoneWorldState::Idle => {}
             AutoBoneWorldState::Recording(rec) => {
                 let job = rec.job;
                 let epoch = rec.epoch;
-                self.autobone = AutoBoneWorldState::Failed {
+                self.autobone.autobone = AutoBoneWorldState::Failed {
                     job: Some(job),
                     epoch,
                     failure: reason,
@@ -572,7 +576,7 @@ impl World {
                     let job = *job;
                     let epoch = *epoch;
                     sink.on_effect(EngineEffect::CancelAutoBoneJob { job });
-                    self.autobone = AutoBoneWorldState::Failed {
+                    self.autobone.autobone = AutoBoneWorldState::Failed {
                         job: Some(job),
                         epoch,
                         failure: reason,
@@ -582,7 +586,7 @@ impl World {
             }
             AutoBoneWorldState::Ready { .. } | AutoBoneWorldState::Failed { .. } => {
                 if !recording_only {
-                    self.autobone = AutoBoneWorldState::Idle;
+                    self.autobone.autobone = AutoBoneWorldState::Idle;
                     self.bump_calibration_status();
                 }
             }
@@ -596,7 +600,7 @@ impl World {
                     job: active,
                     progress: slot,
                     ..
-                } = &mut self.autobone
+                } = &mut self.autobone.autobone
                     && *active == *job
                     && *slot != *progress
                 {
@@ -606,7 +610,7 @@ impl World {
             }
             AsyncOutcome::AutoBoneFinished { job, epoch, result } => {
                 let matches = matches!(
-                    &self.autobone,
+                    &self.autobone.autobone,
                     AutoBoneWorldState::Processing {
                         job: active,
                         epoch: active_epoch,
@@ -616,7 +620,7 @@ impl World {
                 if !matches {
                     return;
                 }
-                self.autobone = match result {
+                self.autobone.autobone = match result {
                     Ok(res) => AutoBoneWorldState::Ready {
                         job: *job,
                         epoch: *epoch,
@@ -649,7 +653,7 @@ impl World {
         calibrated_rotation: Option<(PoseTime, Rotation<BoneSpace, WorldSpace>)>,
         raw_accel_sq: Option<(PoseTime, f32)>,
     ) {
-        let AutoBoneWorldState::Recording(rec) = &mut self.autobone else {
+        let AutoBoneWorldState::Recording(rec) = &mut self.autobone.autobone else {
             return;
         };
         let Some(bone) = bone else {
@@ -680,7 +684,7 @@ impl World {
             {
                 let job = rec.job;
                 let epoch = rec.epoch;
-                self.autobone = AutoBoneWorldState::Failed {
+                self.autobone.autobone = AutoBoneWorldState::Failed {
                     job: Some(job),
                     epoch,
                     failure: AutoBoneFailure::HmdTrackingUnstable,
@@ -720,7 +724,7 @@ impl World {
         channel: Option<LiveChannel>,
         session_keys: &[TrackerKey],
     ) {
-        let AutoBoneWorldState::Recording(rec) = &mut self.autobone else {
+        let AutoBoneWorldState::Recording(rec) = &mut self.autobone.autobone else {
             return;
         };
         if let Some(channel) = channel {
@@ -751,7 +755,7 @@ impl World {
     }
 
     pub(crate) fn verify_autobone_sources(&mut self, sink: &mut impl EngineSink) {
-        let AutoBoneWorldState::Recording(rec) = &mut self.autobone else {
+        let AutoBoneWorldState::Recording(rec) = &mut self.autobone.autobone else {
             return;
         };
         // Head and required torso/leg sources must stay bound to the exact locked (TrackerKey, LiveChannel)
@@ -808,7 +812,7 @@ impl World {
         solver_options: &SkeletonOptions,
         sink: &mut impl EngineSink,
     ) {
-        let AutoBoneWorldState::Recording(rec) = &mut self.autobone else {
+        let AutoBoneWorldState::Recording(rec) = &mut self.autobone.autobone else {
             return;
         };
 
@@ -962,26 +966,27 @@ impl World {
 
     pub(crate) fn advance_autobone_watchdogs(&mut self, at: MonoTime, sink: &mut impl EngineSink) {
         if matches!(
-            self.autobone,
+            self.autobone.autobone,
             AutoBoneWorldState::Idle
                 | AutoBoneWorldState::Ready { .. }
                 | AutoBoneWorldState::Failed { .. }
         ) {
             let should_check = self
+                .autobone
                 .autobone_idle_checked_at
                 .is_none_or(|prev| at.checked_since(prev) >= Some(IDLE_READINESS_POLL_INTERVAL));
             if should_check {
-                self.autobone_idle_checked_at = Some(at);
+                self.autobone.autobone_idle_checked_at = Some(at);
                 let next = self.autobone_readiness(at);
-                if self.autobone_readiness_cache != Some(next) {
-                    self.autobone_readiness_cache = Some(next);
+                if self.autobone.autobone_readiness_cache != Some(next) {
+                    self.autobone.autobone_readiness_cache = Some(next);
                     self.bump_calibration_status();
                 }
             }
             return;
         }
 
-        let action = match &mut self.autobone {
+        let action = match &mut self.autobone.autobone {
             AutoBoneWorldState::Recording(rec) => {
                 if let Some(elapsed) = at.checked_since(rec.last_valid_frame_at)
                     && elapsed >= DROPOUT_TIMEOUT
@@ -1019,7 +1024,7 @@ impl World {
 
     fn finish_autobone_recording(&mut self, sink: &mut impl EngineSink) {
         let AutoBoneWorldState::Recording(rec) =
-            std::mem::replace(&mut self.autobone, AutoBoneWorldState::Idle)
+            std::mem::replace(&mut self.autobone.autobone, AutoBoneWorldState::Idle)
         else {
             return;
         };
@@ -1037,7 +1042,7 @@ impl World {
             preserve_user_height,
             ..AutoBoneOptions::default()
         };
-        self.autobone = AutoBoneWorldState::Processing {
+        self.autobone.autobone = AutoBoneWorldState::Processing {
             job,
             epoch,
             progress: AutoBoneProgress {
@@ -1056,8 +1061,10 @@ impl World {
     }
 
     fn allocate_job_id(&mut self) -> JobId {
-        let id = NonZeroU64::new(self.next_autobone_job_id).expect("non-zero AutoBone JobId");
-        self.next_autobone_job_id = self.next_autobone_job_id.saturating_add(1).max(1);
+        let id =
+            NonZeroU64::new(self.autobone.next_autobone_job_id).expect("non-zero AutoBone JobId");
+        self.autobone.next_autobone_job_id =
+            self.autobone.next_autobone_job_id.saturating_add(1).max(1);
         JobId(id)
     }
 
@@ -1168,7 +1175,7 @@ impl World {
             max_stop_at,
             last_valid_frame_at: at,
             last_status_bump_at: at,
-            initial_proportions: self.user.skeleton_proportions(),
+            initial_proportions: self.profiles.user.skeleton_proportions(),
             head_offset_z,
             head_lock,
             bone_locks,

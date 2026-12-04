@@ -1,0 +1,864 @@
+use std::num::NonZeroU64;
+use std::path::Path;
+
+use slimevr_domain::{
+    Bone, CommandError, CommandReceipt, MonoTime, ProfileEpoch, Revision, RoutingOutput,
+    StayAlignedPreset,
+};
+use slimevr_solver::{
+    ArmsMountingPose, AutoBoneFailure, JointConstraintMode, ResetOptions, SkeletonOptions,
+    SkeletonSolver, StepMountingAlgorithm,
+};
+use slimevr_state::{
+    ChecklistStep, PersistentSnapshot, SettingsProfile, TrackingChecklist, UserProfile,
+};
+
+use super::Change;
+use crate::world::{World, configured_udp_disconnect, relaxed_pose};
+use crate::{EngineEffect, EngineSink, ImportedConfigPayload, ProfileEditOp};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ProfileScope {
+    Settings,
+    User,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ProfileMutation {
+    Create,
+    Delete,
+}
+
+#[derive(Debug)]
+pub(super) enum PendingProfileAction {
+    CreateSettings(Box<str>),
+    CreateUser(Box<str>),
+    DeleteSettings(Box<str>),
+    DeleteUser(Box<str>),
+    DuplicateSettings {
+        name: Box<str>,
+        profile: Box<SettingsProfile>,
+    },
+    DuplicateUser {
+        name: Box<str>,
+        profile: Box<UserProfile>,
+    },
+    RenameSettings {
+        old_name: Box<str>,
+        new_name: Box<str>,
+        is_active: bool,
+    },
+    RenameUser {
+        old_name: Box<str>,
+        new_name: Box<str>,
+        is_active: bool,
+    },
+    ImportConfig(Box<ImportedConfigPayload>),
+}
+
+#[derive(Debug)]
+pub(in crate::world) struct PendingProfileEdit {
+    pub(super) action: PendingProfileAction,
+    pub(super) revision: Revision,
+    pub(super) preceding_save: Revision,
+}
+
+impl PendingProfileEdit {
+    fn touches_profile(&self, user: bool, name: &str) -> bool {
+        match &self.action {
+            PendingProfileAction::CreateSettings(n) | PendingProfileAction::DeleteSettings(n) => {
+                !user && n.as_ref() == name
+            }
+            PendingProfileAction::CreateUser(n) | PendingProfileAction::DeleteUser(n) => {
+                user && n.as_ref() == name
+            }
+            PendingProfileAction::DuplicateSettings { name: n, .. } => !user && n.as_ref() == name,
+            PendingProfileAction::DuplicateUser { name: n, .. } => user && n.as_ref() == name,
+            PendingProfileAction::RenameSettings {
+                old_name, new_name, ..
+            } => !user && (old_name.as_ref() == name || new_name.as_ref() == name),
+            PendingProfileAction::RenameUser {
+                old_name, new_name, ..
+            } => user && (old_name.as_ref() == name || new_name.as_ref() == name),
+            PendingProfileAction::ImportConfig(_) => true,
+        }
+    }
+}
+
+impl World {
+    pub(crate) fn register_settings_profile(&mut self, id: String, profile: SettingsProfile) {
+        if self.profiles.global.selected_settings_profile != id {
+            self.profiles.settings_profiles.insert(id, profile);
+        }
+    }
+
+    pub(crate) fn register_user_profile(&mut self, id: String, profile: UserProfile) {
+        if self.profiles.global.selected_user_profile != id {
+            self.profiles.user_profiles.insert(id, profile);
+        }
+    }
+
+    pub(crate) fn apply_settings(&mut self, at: MonoTime, solver: &mut SkeletonSolver) {
+        let settings = &self.profiles.settings;
+        solver.options = SkeletonOptions {
+            floor_clip: settings.skeleton_toggle("floorClip"),
+            skating_correction: settings.skeleton_toggle("skatingCorrection"),
+            toe_snap: settings.skeleton_toggle("toeSnap"),
+            foot_plant: settings.skeleton_toggle("footPlant"),
+            mocap_mode: settings.skeleton_toggle("mocapMode"),
+            use_tracker_positions: settings.skeleton_toggle("useTrackerPositions"),
+            enforce_constraints: settings.skeleton_toggle("enforceConstraints"),
+            constraint_mode: if settings.constraint_mode().eq_ignore_ascii_case("classic") {
+                JointConstraintMode::Classic
+            } else {
+                JointConstraintMode::Anatomical
+            },
+            adaptive_smoothing: settings.skeleton_toggle("adaptiveSmoothing"),
+            smoothing_strength: settings.skeleton_ratio("smoothingStrength"),
+            prediction_strength: settings.skeleton_ratio("predictionStrength"),
+            spine_curvature: settings.skeleton_ratio("spineCurvature"),
+            spine_upper_to_lower: settings.skeleton_ratio("imputeSpineFromUpperToLower"),
+            upper_legs_twist: settings.skeleton_ratio("interpolateUpperLegsTwistWithLowerLegs"),
+            skating_strength: settings.skeleton_ratio("skatingCorrectionStrength"),
+            knee_valgus_standing_deg: settings.knee_valgus_standing_deg(),
+            knee_valgus_bent_deg: settings.knee_valgus_bent_deg(),
+        };
+        self.calibration.resets.options = ResetOptions {
+            mounting_feet: settings.reset_mounting_feet(),
+            mounting_foot_yaw_deg: settings.mounting_foot_yaw_deg(),
+            reset_hmd_attitude: settings.reset_hmd_attitude(),
+            arms_pose: match settings.arms_mounting_reset_mode() {
+                "SIDE" => ArmsMountingPose::Side,
+                "FORWARD" => ArmsMountingPose::Forward,
+                _ => ArmsMountingPose::Back,
+            },
+            yaw_reset_smooth_time: std::time::Duration::try_from_secs_f32(
+                settings.yaw_reset_smooth_time(),
+            )
+            .unwrap_or(std::time::Duration::ZERO),
+            step_mounting_algorithm: if settings
+                .step_mounting_algorithm()
+                .eq_ignore_ascii_case("classic")
+            {
+                StepMountingAlgorithm::Classic
+            } else {
+                StepMountingAlgorithm::Enhanced
+            },
+            auto_lying_yaw_reset: settings.auto_lying_yaw_reset(),
+        };
+        let stay_aligned = settings.stay_aligned_enabled();
+        self.profiles.stay_aligned_pause_not_upright =
+            settings.stay_aligned_pause_centering_when_not_upright();
+        let disconnect_after = configured_udp_disconnect(settings);
+        if disconnect_after != self.profiles.udp_disconnect_after {
+            self.profiles.udp_disconnect_after = disconnect_after;
+            self.expire(at, solver);
+        }
+        if stay_aligned != self.profiles.stay_aligned_enabled {
+            self.profiles.stay_aligned_enabled = stay_aligned;
+            self.refresh_stay_aligned(solver);
+        }
+        self.recompute_fallback(solver);
+    }
+
+    pub(in crate::world) fn check_epoch(&self, epoch: ProfileEpoch) -> Result<(), CommandError> {
+        if epoch == self.profiles.epoch {
+            Ok(())
+        } else {
+            Err(CommandError::StaleEpoch)
+        }
+    }
+
+    fn ensure_profile_idle(&self, user: bool, name: &str) -> Result<(), CommandError> {
+        if self
+            .profiles
+            .profile_edits
+            .values()
+            .any(|edit| edit.touches_profile(user, name))
+        {
+            return Err(CommandError::Busy);
+        }
+        Ok(())
+    }
+
+    fn profile_exists(&self, user: bool, name: &str) -> bool {
+        if user {
+            name == self.profiles.global.selected_user_profile
+                || self.profiles.user_profiles.contains_key(name)
+        } else {
+            name == self.profiles.global.selected_settings_profile
+                || self.profiles.settings_profiles.contains_key(name)
+        }
+    }
+
+    pub(super) fn cmd_set_engine_setting(
+        &mut self,
+        at: MonoTime,
+        key: &str,
+        json: &str,
+        solver: &mut SkeletonSolver,
+        sink: &mut impl EngineSink,
+    ) -> Result<Change, CommandError> {
+        if !self
+            .profiles
+            .settings
+            .set_ui_value_json(key, json)
+            .map_err(|_| CommandError::Precondition("unknown setting or invalid setting value"))?
+        {
+            return Ok(Change::None);
+        }
+        self.topology_dirty |= key == "automaticRouting"
+            || key.starts_with("driver")
+            || key.starts_with("vrc")
+            || key.starts_with("vmc");
+        self.apply_settings(at, solver);
+        if matches!(
+            key,
+            "spineCurvature"
+                | "imputeSpineFromUpperToLower"
+                | "enforceConstraints"
+                | "constraintMode"
+        ) || key.starts_with("stayAligned")
+        {
+            self.invalidate_autobone(AutoBoneFailure::InterruptedByConfigChange, false, sink);
+        }
+        Ok(Change::Persistent)
+    }
+
+    pub(super) fn cmd_set_bone_routing(
+        &mut self,
+        bones: &[Bone],
+        output: RoutingOutput,
+        enabled: bool,
+        epoch: ProfileEpoch,
+    ) -> Result<Change, CommandError> {
+        self.check_epoch(epoch)?;
+        let changed = self
+            .profiles
+            .settings
+            .set_manual_routing(bones, output, enabled);
+        self.topology_dirty |= changed;
+        Ok(Change::persistent(changed))
+    }
+
+    pub(super) fn cmd_set_keybind(
+        &mut self,
+        id: &str,
+        binding: &str,
+        delay_secs: f32,
+    ) -> Result<Change, CommandError> {
+        let changed = self
+            .profiles
+            .settings
+            .set_keybind(id, binding, delay_secs)
+            .map_err(|_| CommandError::Precondition("unknown keybind or invalid delay"))?;
+        Ok(Change::persistent(changed))
+    }
+
+    pub(super) fn cmd_set_vmc_vrm_json(
+        &mut self,
+        vrm_json: Option<&str>,
+        epoch: ProfileEpoch,
+    ) -> Result<Change, CommandError> {
+        self.check_epoch(epoch)?;
+        if self.profiles.settings.vmc_vrm_json() == vrm_json {
+            return Ok(Change::None);
+        }
+        self.profiles
+            .settings
+            .set_vmc_vrm_json(vrm_json.map(str::to_owned));
+        Ok(Change::Persistent)
+    }
+
+    pub(super) fn cmd_set_checklist_muted(
+        &mut self,
+        step: &str,
+        muted: bool,
+    ) -> Result<Change, CommandError> {
+        let known = ChecklistStep::ALL.into_iter().find(|s| s.name() == step);
+        // These SolarXR checks are evaluated by platform integrations, not by the solver.
+        if known.is_none()
+            && !matches!(
+                step,
+                "STEAMVR_DISCONNECTED" | "STANDABLE_INSTALLED" | "FIRMWARE_UPDATE"
+            )
+        {
+            return Err(CommandError::NotFound);
+        }
+        if self.profiles.settings.checklist_step_muted(step) == muted {
+            return Ok(Change::None);
+        }
+        if !muted {
+            self.profiles.settings.unmute_checklist_step(step);
+        } else if let Some(known) = known {
+            TrackingChecklist::mute_persistently(&mut self.profiles.settings, known);
+            if !self.profiles.settings.checklist_step_muted(step) {
+                return Err(CommandError::Precondition("checklist step cannot be muted"));
+            }
+        } else {
+            self.profiles.settings.mute_checklist_step(step);
+        }
+        Ok(Change::Persistent)
+    }
+
+    pub(super) fn cmd_switch_settings_profile(
+        &mut self,
+        at: MonoTime,
+        id: &str,
+        solver: &mut SkeletonSolver,
+        sink: &mut impl EngineSink,
+    ) -> Result<Change, CommandError> {
+        if self.profiles.global.selected_settings_profile == id {
+            return Ok(Change::None);
+        }
+        self.ensure_profile_idle(false, &self.profiles.global.selected_settings_profile)?;
+        self.ensure_profile_idle(false, id)?;
+        let next = self
+            .profiles
+            .settings_profiles
+            .remove(id)
+            .ok_or(CommandError::NotFound)?;
+        let current = std::mem::replace(&mut self.profiles.settings, next);
+        let old = std::mem::replace(
+            &mut self.profiles.global.selected_settings_profile,
+            id.to_string(),
+        );
+        self.profiles.epoch.0 += 1;
+        self.topology_dirty = true;
+        self.apply_settings(at, solver);
+        self.profiles.settings_profiles.insert(old, current);
+        self.invalidate_autobone(AutoBoneFailure::InterruptedByConfigChange, false, sink);
+        Ok(Change::Persistent)
+    }
+
+    pub(super) fn cmd_switch_user_profile(
+        &mut self,
+        id: &str,
+        solver: &mut SkeletonSolver,
+        sink: &mut impl EngineSink,
+    ) -> Result<Change, CommandError> {
+        if self.profiles.global.selected_user_profile == id {
+            return Ok(Change::None);
+        }
+        self.ensure_profile_idle(true, &self.profiles.global.selected_user_profile)?;
+        self.ensure_profile_idle(true, id)?;
+        let next = self
+            .profiles
+            .user_profiles
+            .remove(id)
+            .ok_or(CommandError::NotFound)?;
+        let current = std::mem::replace(&mut self.profiles.user, next);
+        let old = std::mem::replace(
+            &mut self.profiles.global.selected_user_profile,
+            id.to_string(),
+        );
+        self.profiles.user_profiles.insert(old, current);
+        self.profiles.epoch.0 += 1;
+        self.calibration.resets.cancel();
+        self.calibration.height.cancel();
+        self.calibration.height_in_progress = false;
+        self.cancel_recording(sink);
+        self.invalidate_autobone(AutoBoneFailure::InterruptedByConfigChange, false, sink);
+        self.calibration.relaxed = relaxed_pose::configured(&self.profiles.user);
+        solver.set_proportions(self.profiles.user.skeleton_proportions());
+        solver.reset_filters();
+        Ok(Change::Persistent)
+    }
+
+    pub(super) fn cmd_set_error_reporting_consent(
+        &mut self,
+        allowed: bool,
+    ) -> Result<Change, CommandError> {
+        let next = if allowed { "ALLOWED" } else { "DENIED" };
+        if self.profiles.global.error_reporting.consent == next {
+            return Ok(Change::None);
+        }
+        self.profiles.global.error_reporting.consent = next.to_owned();
+        self.profiles.global.error_reporting.consent_version =
+            self.profiles.global.error_reporting.consent_version.max(1);
+        Ok(Change::Persistent)
+    }
+
+    pub(super) fn cmd_reset_settings(
+        &mut self,
+        at: MonoTime,
+        solver: &mut SkeletonSolver,
+        sink: &mut impl EngineSink,
+    ) -> Result<Change, CommandError> {
+        self.ensure_profile_idle(false, &self.profiles.global.selected_settings_profile)?;
+        self.ensure_profile_idle(true, &self.profiles.global.selected_user_profile)?;
+        let default_name = "default";
+        if self.profiles.global.selected_settings_profile != default_name {
+            let prev_settings = std::mem::take(&mut self.profiles.settings);
+            let old_name = std::mem::replace(
+                &mut self.profiles.global.selected_settings_profile,
+                default_name.to_owned(),
+            );
+            self.profiles
+                .settings_profiles
+                .insert(old_name, prev_settings);
+            self.profiles.settings_profiles.remove(default_name);
+        } else {
+            self.profiles.settings = SettingsProfile::default();
+        }
+        if self.profiles.global.selected_user_profile != default_name {
+            let prev_user = std::mem::take(&mut self.profiles.user);
+            let old_name = std::mem::replace(
+                &mut self.profiles.global.selected_user_profile,
+                default_name.to_owned(),
+            );
+            self.profiles.user_profiles.insert(old_name, prev_user);
+            self.profiles.user_profiles.remove(default_name);
+        } else {
+            self.profiles.user = UserProfile::default();
+        }
+        self.profiles.epoch.0 += 1;
+        self.topology_dirty = true;
+        self.calibration.resets.cancel();
+        self.calibration.height.cancel();
+        self.calibration.height_in_progress = false;
+        self.cancel_recording(sink);
+        self.invalidate_autobone(AutoBoneFailure::InterruptedByConfigChange, false, sink);
+        self.calibration.relaxed = relaxed_pose::configured(&self.profiles.user);
+        self.apply_settings(at, solver);
+        solver.set_proportions(self.profiles.user.skeleton_proportions());
+        solver.reset_filters();
+        Ok(Change::Persistent)
+    }
+
+    pub(super) fn cmd_set_user_eye_height(
+        &mut self,
+        eye_height_metres: f32,
+        epoch: ProfileEpoch,
+        solver: &mut SkeletonSolver,
+        sink: &mut impl EngineSink,
+    ) -> Result<Change, CommandError> {
+        self.check_epoch(epoch)?;
+        let before_height = self.profiles.user.user_height;
+        let before_proportions = self.profiles.user.proportions.clone();
+        self.profiles
+            .user
+            .set_user_height(eye_height_metres)
+            .map_err(|_| CommandError::Precondition("invalid eye height"))?;
+        let changed = before_height != self.profiles.user.user_height
+            || before_proportions != self.profiles.user.proportions;
+        if changed {
+            solver.set_proportions(self.profiles.user.skeleton_proportions());
+            self.invalidate_autobone(AutoBoneFailure::InterruptedByConfigChange, false, sink);
+        }
+        Ok(Change::persistent(changed))
+    }
+
+    pub(super) fn cmd_set_bone_proportions(
+        &mut self,
+        updates: &[(Box<str>, f32)],
+        reset_to_defaults: bool,
+        epoch: ProfileEpoch,
+        solver: &mut SkeletonSolver,
+        sink: &mut impl EngineSink,
+    ) -> Result<Change, CommandError> {
+        self.check_epoch(epoch)?;
+        let changed = self
+            .profiles
+            .user
+            .set_proportions_iter(
+                updates.iter().map(|(key, value)| (key.as_ref(), *value)),
+                reset_to_defaults,
+            )
+            .map_err(|_| CommandError::Precondition("unknown proportion or invalid length"))?;
+        if changed {
+            solver.set_proportions(self.profiles.user.skeleton_proportions());
+            self.invalidate_autobone(AutoBoneFailure::InterruptedByConfigChange, false, sink);
+        }
+        Ok(Change::persistent(changed))
+    }
+
+    pub(super) fn cmd_set_stay_aligned_pose_enabled(
+        &mut self,
+        pose: StayAlignedPreset,
+        enabled: bool,
+    ) -> Result<Change, CommandError> {
+        let changed = self
+            .profiles
+            .user
+            .set_stay_aligned_pose_enabled(pose.config_key(), enabled)
+            .map_err(|_| {
+                CommandError::Precondition("record this relaxed pose before enabling it")
+            })?;
+        if changed {
+            self.calibration.relaxed = relaxed_pose::configured(&self.profiles.user);
+        }
+        Ok(Change::persistent(changed))
+    }
+
+    pub(super) fn cmd_reset_stay_aligned_pose(
+        &mut self,
+        pose: StayAlignedPreset,
+    ) -> Result<Change, CommandError> {
+        let changed = self
+            .profiles
+            .user
+            .reset_stay_aligned_pose(pose.config_key());
+        if changed {
+            self.calibration.relaxed = relaxed_pose::configured(&self.profiles.user);
+        }
+        Ok(Change::persistent(changed))
+    }
+
+    pub(super) fn cmd_start_bvh_recording(
+        &mut self,
+        path: &Path,
+        sink: &mut impl EngineSink,
+    ) -> Result<Change, CommandError> {
+        if self.bvh_active {
+            return Err(CommandError::Busy);
+        }
+        if path.as_os_str().is_empty() {
+            return Err(CommandError::Precondition("BVH recording path is empty"));
+        }
+        let proportions = self.profiles.user.skeleton_proportions();
+        sink.on_bvh_start(path, proportions)
+            .map_err(CommandError::Precondition)?;
+        self.bvh_active = true;
+        sink.on_effect(EngineEffect::BvhRecordingStarted {
+            path: path.to_path_buf(),
+            proportions,
+        });
+        Ok(Change::Transient)
+    }
+
+    pub(super) fn cmd_stop_bvh_recording(
+        &mut self,
+        sink: &mut impl EngineSink,
+    ) -> Result<Change, CommandError> {
+        if !std::mem::take(&mut self.bvh_active) {
+            return Ok(Change::None);
+        }
+        sink.on_effect(EngineEffect::BvhRecordingStopped);
+        Ok(Change::Transient)
+    }
+
+    pub(super) fn edit_profile(
+        &mut self,
+        ticket_id: NonZeroU64,
+        scope: ProfileScope,
+        mutation: ProfileMutation,
+        name: &str,
+        sink: &mut impl EngineSink,
+    ) -> Result<Change, CommandError> {
+        let user = matches!(scope, ProfileScope::User);
+        let (active, exists) = match scope {
+            ProfileScope::User => (
+                &self.profiles.global.selected_user_profile,
+                self.profiles.user_profiles.contains_key(name),
+            ),
+            ProfileScope::Settings => (
+                &self.profiles.global.selected_settings_profile,
+                self.profiles.settings_profiles.contains_key(name),
+            ),
+        };
+        if name == active {
+            return Err(CommandError::Precondition("profile is active"));
+        }
+        self.ensure_profile_idle(user, name)?;
+        match mutation {
+            ProfileMutation::Create if exists => {
+                return Err(CommandError::Precondition("profile already exists"));
+            }
+            ProfileMutation::Delete if !exists => {
+                return Err(CommandError::NotFound);
+            }
+            _ => {}
+        }
+        let owned: Box<str> = name.into();
+        let (action, op) = match (scope, mutation) {
+            (ProfileScope::Settings, ProfileMutation::Create) => (
+                PendingProfileAction::CreateSettings(owned.clone()),
+                ProfileEditOp::CreateSettings(owned),
+            ),
+            (ProfileScope::User, ProfileMutation::Create) => (
+                PendingProfileAction::CreateUser(owned.clone()),
+                ProfileEditOp::CreateUser(owned),
+            ),
+            (ProfileScope::Settings, ProfileMutation::Delete) => (
+                PendingProfileAction::DeleteSettings(owned.clone()),
+                ProfileEditOp::DeleteSettings(owned),
+            ),
+            (ProfileScope::User, ProfileMutation::Delete) => (
+                PendingProfileAction::DeleteUser(owned.clone()),
+                ProfileEditOp::DeleteUser(owned),
+            ),
+        };
+        let edit = PendingProfileEdit {
+            action,
+            revision: self.changed(),
+            preceding_save: self.revisions.save_revision,
+        };
+        self.profiles.profile_edits.insert(ticket_id, edit);
+        sink.on_effect(EngineEffect::EditProfile { ticket_id, op });
+        Ok(Change::AwaitingProfileIo)
+    }
+
+    pub(super) fn duplicate_profile(
+        &mut self,
+        ticket_id: NonZeroU64,
+        user: bool,
+        source: &str,
+        name: &str,
+        sink: &mut impl EngineSink,
+    ) -> Result<Change, CommandError> {
+        self.ensure_profile_idle(user, source)?;
+        self.ensure_profile_idle(user, name)?;
+        if self.profile_exists(user, name) {
+            return Err(CommandError::Precondition("profile already exists"));
+        }
+        let owned_name: Box<str> = name.into();
+        let (action, op) = if user {
+            let profile = if source == self.profiles.global.selected_user_profile {
+                self.profiles.user.clone()
+            } else {
+                self.profiles
+                    .user_profiles
+                    .get(source)
+                    .cloned()
+                    .ok_or(CommandError::NotFound)?
+            };
+            let boxed = Box::new(profile);
+            (
+                PendingProfileAction::DuplicateUser {
+                    name: owned_name.clone(),
+                    profile: boxed.clone(),
+                },
+                ProfileEditOp::DuplicateUser {
+                    name: owned_name,
+                    profile: boxed,
+                },
+            )
+        } else {
+            let profile = if source == self.profiles.global.selected_settings_profile {
+                self.profiles.settings.clone()
+            } else {
+                self.profiles
+                    .settings_profiles
+                    .get(source)
+                    .cloned()
+                    .ok_or(CommandError::NotFound)?
+            };
+            let boxed = Box::new(profile);
+            (
+                PendingProfileAction::DuplicateSettings {
+                    name: owned_name.clone(),
+                    profile: boxed.clone(),
+                },
+                ProfileEditOp::DuplicateSettings {
+                    name: owned_name,
+                    profile: boxed,
+                },
+            )
+        };
+        let edit = PendingProfileEdit {
+            action,
+            revision: self.changed(),
+            preceding_save: self.revisions.save_revision,
+        };
+        self.profiles.profile_edits.insert(ticket_id, edit);
+        sink.on_effect(EngineEffect::EditProfile { ticket_id, op });
+        Ok(Change::AwaitingProfileIo)
+    }
+
+    pub(super) fn rename_profile(
+        &mut self,
+        ticket_id: NonZeroU64,
+        user: bool,
+        old_name: &str,
+        new_name: &str,
+        sink: &mut impl EngineSink,
+    ) -> Result<Change, CommandError> {
+        if !self.profile_exists(user, old_name) {
+            return Err(CommandError::NotFound);
+        }
+        if old_name == new_name {
+            return Ok(Change::None);
+        }
+        self.ensure_profile_idle(user, old_name)?;
+        self.ensure_profile_idle(user, new_name)?;
+        if self.profile_exists(user, new_name) {
+            return Err(CommandError::Precondition("profile already exists"));
+        }
+        let owned_old: Box<str> = old_name.into();
+        let owned_new: Box<str> = new_name.into();
+        let (action, op) = if user {
+            let is_active = old_name == self.profiles.global.selected_user_profile;
+            let (active_global, active_profile) = if is_active {
+                let mut next_global = self.profiles.global.clone();
+                next_global.selected_user_profile = new_name.to_owned();
+                (
+                    Some(next_global),
+                    Some(Box::new(self.profiles.user.clone())),
+                )
+            } else {
+                (None, None)
+            };
+            (
+                PendingProfileAction::RenameUser {
+                    old_name: owned_old.clone(),
+                    new_name: owned_new.clone(),
+                    is_active,
+                },
+                ProfileEditOp::RenameUser {
+                    old_name: owned_old,
+                    new_name: owned_new,
+                    active_global,
+                    active_profile,
+                },
+            )
+        } else {
+            let is_active = old_name == self.profiles.global.selected_settings_profile;
+            let (active_global, active_profile) = if is_active {
+                let mut next_global = self.profiles.global.clone();
+                next_global.selected_settings_profile = new_name.to_owned();
+                (
+                    Some(next_global),
+                    Some(Box::new(self.profiles.settings.clone())),
+                )
+            } else {
+                (None, None)
+            };
+            (
+                PendingProfileAction::RenameSettings {
+                    old_name: owned_old.clone(),
+                    new_name: owned_new.clone(),
+                    is_active,
+                },
+                ProfileEditOp::RenameSettings {
+                    old_name: owned_old,
+                    new_name: owned_new,
+                    active_global,
+                    active_profile,
+                },
+            )
+        };
+        let edit = PendingProfileEdit {
+            action,
+            revision: self.changed(),
+            preceding_save: self.revisions.save_revision,
+        };
+        self.profiles.profile_edits.insert(ticket_id, edit);
+        sink.on_effect(EngineEffect::EditProfile { ticket_id, op });
+        Ok(Change::AwaitingProfileIo)
+    }
+
+    pub(super) fn profile_edited(
+        &mut self,
+        ticket_id: NonZeroU64,
+        io_result: Result<(), crate::ProfileIoFailure>,
+        sink: &mut impl EngineSink,
+    ) {
+        let Some(edit) = self.profiles.profile_edits.remove(&ticket_id) else {
+            return;
+        };
+        let result = match io_result {
+            Ok(()) => {
+                let mut sync_persistent = false;
+                match edit.action {
+                    PendingProfileAction::CreateUser(name) => {
+                        self.profiles
+                            .user_profiles
+                            .insert(name.into_string(), UserProfile::default());
+                    }
+                    PendingProfileAction::CreateSettings(name) => {
+                        self.profiles
+                            .settings_profiles
+                            .insert(name.into_string(), SettingsProfile::default());
+                    }
+                    PendingProfileAction::DeleteUser(name) => {
+                        self.profiles.user_profiles.remove(name.as_ref());
+                    }
+                    PendingProfileAction::DeleteSettings(name) => {
+                        self.profiles.settings_profiles.remove(name.as_ref());
+                    }
+                    PendingProfileAction::DuplicateSettings { name, profile } => {
+                        self.profiles
+                            .settings_profiles
+                            .insert(name.into_string(), *profile);
+                    }
+                    PendingProfileAction::DuplicateUser { name, profile } => {
+                        self.profiles
+                            .user_profiles
+                            .insert(name.into_string(), *profile);
+                    }
+                    PendingProfileAction::RenameSettings {
+                        old_name,
+                        new_name,
+                        is_active,
+                    } => {
+                        if is_active {
+                            self.profiles.global.selected_settings_profile = new_name.into_string();
+                            sync_persistent = true;
+                        } else if let Some(profile) =
+                            self.profiles.settings_profiles.remove(old_name.as_ref())
+                        {
+                            self.profiles
+                                .settings_profiles
+                                .insert(new_name.into_string(), profile);
+                        }
+                    }
+                    PendingProfileAction::RenameUser {
+                        old_name,
+                        new_name,
+                        is_active,
+                    } => {
+                        if is_active {
+                            self.profiles.global.selected_user_profile = new_name.into_string();
+                            sync_persistent = true;
+                        } else if let Some(profile) =
+                            self.profiles.user_profiles.remove(old_name.as_ref())
+                        {
+                            self.profiles
+                                .user_profiles
+                                .insert(new_name.into_string(), profile);
+                        }
+                    }
+                    PendingProfileAction::ImportConfig(_) => {}
+                }
+                self.revisions.accepted_revision =
+                    self.revisions.accepted_revision.max(edit.revision);
+                if self.revisions.durable_revision >= edit.preceding_save {
+                    self.revisions.durable_revision =
+                        self.revisions.durable_revision.max(edit.revision);
+                }
+                self.changed();
+                if sync_persistent {
+                    sink.on_effect(EngineEffect::PersistentSynced {
+                        snapshot: Box::new(PersistentSnapshot::from_profiles(
+                            self.revisions.accepted_revision,
+                            self.profiles.global.clone(),
+                            self.profiles.settings.clone(),
+                            self.profiles.user.clone(),
+                            self.profiles.devices.clone(),
+                        )),
+                    });
+                }
+                Ok(CommandReceipt::Applied {
+                    accepted_rev: edit.revision,
+                })
+            }
+            Err(failure) => Err(CommandError::Precondition(failure.as_message())),
+        };
+        sink.on_effect(EngineEffect::CommandReply { ticket_id, result });
+    }
+
+    pub(super) fn schedule_save(&mut self, revision: Revision, sink: &mut impl EngineSink) {
+        self.revisions.save_revision = revision;
+        sink.on_effect(EngineEffect::ScheduleSave {
+            revision,
+            snapshot: PersistentSnapshot::from_profiles(
+                revision,
+                self.profiles.global.clone(),
+                self.profiles.settings.clone(),
+                self.profiles.user.clone(),
+                self.profiles.devices.clone(),
+            ),
+        });
+    }
+}

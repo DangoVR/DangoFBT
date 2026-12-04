@@ -97,7 +97,11 @@ impl World {
         sink: &mut impl EngineSink,
     ) -> Result<(), CommandError> {
         self.cancel_recording(sink);
-        let id = self.relaxed_recording.as_ref().map_or(1, |r| r.id + 1);
+        let id = self
+            .calibration
+            .relaxed_recording
+            .as_ref()
+            .map_or(1, |r| r.id + 1);
         let ready = self.recording_ready();
         let record_feet = self.orientations[Bone::LeftFoot.index()].is_some()
             && self.orientations[Bone::RightFoot.index()].is_some();
@@ -114,7 +118,7 @@ impl World {
             failure,
         };
         recording.publish(sink);
-        self.relaxed_recording = Some(recording);
+        self.calibration.relaxed_recording = Some(recording);
         if ready.is_err() {
             self.changed();
         } else {
@@ -134,7 +138,7 @@ impl World {
             return Err(StayAlignedRecordingFailure::MissingTrackers);
         }
         let requires_mounting = matches!(
-            self.settings.mounting_method(),
+            self.profiles.settings.mounting_method(),
             slimevr_state::MountingMethod::Step | slimevr_state::MountingMethod::Pose
         );
         if self
@@ -175,7 +179,12 @@ impl World {
     }
 
     pub(super) fn cancel_recording(&mut self, sink: &mut impl EngineSink) -> bool {
-        let Some(recording) = self.relaxed_recording.as_mut().filter(|r| r.running()) else {
+        let Some(recording) = self
+            .calibration
+            .relaxed_recording
+            .as_mut()
+            .filter(|r| r.running())
+        else {
             return false;
         };
         recording.status = JobProgress::Cancelled;
@@ -186,12 +195,17 @@ impl World {
 
     pub(super) fn advance_recording(&mut self, at: MonoTime, sink: &mut impl EngineSink) -> bool {
         self.refresh_posture();
-        if self.height_in_progress
-            || self.resets.lifecycle() == slimevr_solver::ResetLifecycle::Running
+        if self.calibration.height_in_progress
+            || self.calibration.resets.lifecycle() == slimevr_solver::ResetLifecycle::Running
         {
             self.bump_calibration_status();
         }
-        let Some(recording) = self.relaxed_recording.as_ref().filter(|r| r.running()) else {
+        let Some(recording) = self
+            .calibration
+            .relaxed_recording
+            .as_ref()
+            .filter(|r| r.running())
+        else {
             return false;
         };
         let elapsed = at.checked_since(recording.started).unwrap_or_default();
@@ -201,10 +215,11 @@ impl World {
         let (outcome, failure) = match self.measure_pose(at, recording.pose, recording.record_feet)
         {
             Ok(config) => {
-                self.user
+                self.profiles
+                    .user
                     .stay_aligned_poses
                     .insert(recording.pose.config_key().into(), config);
-                self.relaxed = configured(&self.user);
+                self.calibration.relaxed = configured(&self.profiles.user);
                 (JobProgress::Completed, None)
             }
             Err(reason) if elapsed >= TIMEOUT => {
@@ -214,6 +229,7 @@ impl World {
         };
         let saved = matches!(outcome, JobProgress::Completed);
         let recording = self
+            .calibration
             .relaxed_recording
             .as_mut()
             .expect("recording is running");
@@ -359,14 +375,17 @@ impl World {
         for (slot, bone) in next_leg_facing.iter_mut().zip(LEGS) {
             let idx = bone.index();
             let Some(rot) = self.orientations[idx] else {
-                self.posture_facing[idx] = None;
+                self.calibration.posture_facing[idx] = None;
                 return None;
             };
-            let dir = facing_with_hysteresis(rot, self.posture_facing[idx]);
-            self.posture_facing[idx] = Some(dir);
+            let dir = facing_with_hysteresis(rot, self.calibration.posture_facing[idx]);
+            self.calibration.posture_facing[idx] = Some(dir);
             *slot = dir;
         }
-        let upper = summarize_upper(&self.orientations, Some(&mut self.posture_facing))?;
+        let upper = summarize_upper(
+            &self.orientations,
+            Some(&mut self.calibration.posture_facing),
+        )?;
         classify_posture(next_leg_facing, upper)
     }
 }

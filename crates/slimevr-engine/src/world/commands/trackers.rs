@@ -1,0 +1,489 @@
+use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, PI};
+
+use slimevr_domain::{
+    Bone, CommandError, HardwareTrackerId, ProfileEpoch, Rotation, TrackerIdentity, TrackerKey,
+    Vector,
+};
+use slimevr_solver::{AutoBoneFailure, SkeletonSolver};
+use slimevr_state::MountingMethod;
+
+use super::Change;
+use crate::EngineSink;
+use crate::world::{Mounting, World};
+
+fn default_manual_mounting(bone: Bone) -> Mounting {
+    match bone {
+        Bone::LowerChest | Bone::UpperWaist | Bone::LowerWaist | Bone::Hip => Mounting::IDENTITY,
+        Bone::LeftLowerArm
+        | Bone::LeftHand
+        | Bone::LeftIndexProximal
+        | Bone::LeftIndexIntermediate
+        | Bone::LeftIndexDistal
+        | Bone::LeftMiddleProximal
+        | Bone::LeftMiddleIntermediate
+        | Bone::LeftMiddleDistal
+        | Bone::LeftRingProximal
+        | Bone::LeftRingIntermediate
+        | Bone::LeftRingDistal
+        | Bone::LeftLittleProximal
+        | Bone::LeftLittleIntermediate
+        | Bone::LeftLittleDistal
+        | Bone::LeftShoulder => Rotation::from_axis_angle(Vector::Y, FRAC_PI_2),
+        Bone::RightLowerArm
+        | Bone::RightHand
+        | Bone::RightIndexProximal
+        | Bone::RightIndexIntermediate
+        | Bone::RightIndexDistal
+        | Bone::RightMiddleProximal
+        | Bone::RightMiddleIntermediate
+        | Bone::RightMiddleDistal
+        | Bone::RightRingProximal
+        | Bone::RightRingIntermediate
+        | Bone::RightRingDistal
+        | Bone::RightLittleProximal
+        | Bone::RightLittleIntermediate
+        | Bone::RightLittleDistal
+        | Bone::RightShoulder => Rotation::from_axis_angle(Vector::Y, -FRAC_PI_2),
+        Bone::LeftUpperArm | Bone::LeftLowerLeg => {
+            Rotation::from_axis_angle(Vector::Y, 3.0 * FRAC_PI_4)
+        }
+        Bone::RightUpperArm | Bone::RightLowerLeg => {
+            Rotation::from_axis_angle(Vector::Y, -3.0 * FRAC_PI_4)
+        }
+        _ => Rotation::from_axis_angle(Vector::Y, PI),
+    }
+}
+
+impl World {
+    pub(super) fn cmd_assign_tracker(
+        &mut self,
+        tracker: TrackerKey,
+        epoch: ProfileEpoch,
+        bone: Option<Bone>,
+        solver: &mut SkeletonSolver,
+        sink: &mut impl EngineSink,
+    ) -> Result<Change, CommandError> {
+        self.check_epoch(epoch)?;
+        let prev_bone = self.trackers.get(tracker).and_then(|row| row.assigned_bone);
+        let prev_head_owner = self.trackers.assigned_to(Bone::Head);
+        let change = self.assign(tracker, bone, solver)?;
+        if bone == Some(Bone::Head) {
+            self.manually_unassigned_head.remove(&tracker);
+            if let Some(displaced) = prev_head_owner
+                && displaced != tracker
+            {
+                self.manually_unassigned_head.insert(displaced);
+            }
+        } else if prev_bone == Some(Bone::Head) {
+            self.manually_unassigned_head.insert(tracker);
+            self.try_restore_head(solver);
+        }
+        if change != Change::None {
+            self.invalidate_autobone(AutoBoneFailure::InterruptedByConfigChange, false, sink);
+        }
+        Ok(change)
+    }
+
+    pub(super) fn cmd_reset_tracker_assignments(
+        &mut self,
+        epoch: ProfileEpoch,
+        solver: &mut SkeletonSolver,
+        sink: &mut impl EngineSink,
+    ) -> Result<Change, CommandError> {
+        let change = self.reset_tracker_assignments(epoch, solver)?;
+        self.manually_unassigned_head.clear();
+        if change != Change::None {
+            self.invalidate_autobone(AutoBoneFailure::InterruptedByConfigChange, false, sink);
+        }
+        Ok(change)
+    }
+
+    pub(super) fn cmd_manual_mounting(
+        &mut self,
+        tracker: TrackerKey,
+        mounting: Mounting,
+        solver: &mut SkeletonSolver,
+        sink: &mut impl EngineSink,
+    ) -> Result<Change, CommandError> {
+        let change = self.mount_manually(tracker, mounting, solver)?;
+        if change != Change::None {
+            self.invalidate_autobone(AutoBoneFailure::InterruptedByConfigChange, false, sink);
+        }
+        Ok(change)
+    }
+
+    pub(super) fn cmd_manual_mounting_at_epoch(
+        &mut self,
+        tracker: TrackerKey,
+        epoch: ProfileEpoch,
+        mounting: Mounting,
+        solver: &mut SkeletonSolver,
+        sink: &mut impl EngineSink,
+    ) -> Result<Change, CommandError> {
+        self.check_epoch(epoch)?;
+        self.cmd_manual_mounting(tracker, mounting, solver, sink)
+    }
+
+    pub(super) fn cmd_rename_dongle(
+        &mut self,
+        id: &str,
+        name: Option<&str>,
+    ) -> Result<Change, CommandError> {
+        let current = self.profiles.devices.dongles.get(id);
+        if current.is_none() && !self.dongles.iter().any(|row| row.id.0.as_ref() == id) {
+            return Err(CommandError::NotFound);
+        }
+        if current.and_then(|config| config.custom_name.as_deref()) == name {
+            return Ok(Change::None);
+        }
+        self.profiles
+            .devices
+            .dongles
+            .entry(id.to_owned())
+            .or_default()
+            .custom_name = name.map(str::to_owned);
+        Ok(Change::Persistent)
+    }
+
+    pub(super) fn cmd_rename_tracker(
+        &mut self,
+        id: &str,
+        name: Option<&str>,
+    ) -> Result<Change, CommandError> {
+        let config = if let Some(config) = self.profiles.devices.trackers.get_mut(id) {
+            config
+        } else {
+            let hardware_id = id.parse().map_err(|_| CommandError::NotFound)?;
+            if self.trackers.by_hardware_id(&hardware_id).is_none() {
+                return Err(CommandError::NotFound);
+            }
+            if name.is_none() {
+                return Ok(Change::None);
+            }
+            self.profiles
+                .devices
+                .trackers
+                .entry(hardware_id.to_string())
+                .or_default()
+        };
+        if config.custom_name.as_deref() == name {
+            return Ok(Change::None);
+        }
+        config.custom_name = name.map(str::to_owned);
+        Ok(Change::Persistent)
+    }
+
+    pub(super) fn cmd_set_tracker_magnetometer(
+        &mut self,
+        id: &str,
+        enabled: bool,
+    ) -> Result<Change, CommandError> {
+        if let Some(config) = self.profiles.devices.trackers.get_mut(id) {
+            if config.mag_enabled == Some(enabled) {
+                return Ok(Change::None);
+            }
+            config.mag_enabled = Some(enabled);
+        } else {
+            let hardware_id = id.parse().map_err(|_| CommandError::NotFound)?;
+            if self.trackers.by_hardware_id(&hardware_id).is_none() {
+                return Err(CommandError::NotFound);
+            }
+            self.profiles
+                .devices
+                .trackers
+                .entry(hardware_id.to_string())
+                .or_default()
+                .mag_enabled = Some(enabled);
+        }
+        Ok(Change::Persistent)
+    }
+
+    pub(super) fn cmd_set_tracker_bone_offset(
+        &mut self,
+        tracker: TrackerKey,
+        epoch: ProfileEpoch,
+        bone: Bone,
+        offset: [f32; 3],
+        solver: &mut SkeletonSolver,
+        sink: &mut impl EngineSink,
+    ) -> Result<Change, CommandError> {
+        self.check_epoch(epoch)?;
+        if !offset.iter().all(|v| v.is_finite()) {
+            return Err(CommandError::Precondition("invalid bone offset"));
+        }
+        let row = self.trackers.get(tracker).ok_or(CommandError::NotFound)?;
+        let assigned_bone = row.assigned_bone;
+        let identity = row.identity.clone();
+        let mut changed = false;
+        let mut updated_pos = None;
+        if let Some(input) = self.inputs.get_mut(&tracker)
+            && input.bone_offsets.get(&bone).copied() != Some(offset)
+        {
+            input.bone_offsets.insert(bone, offset);
+            input.position = input.effective_position(assigned_bone);
+            updated_pos = input.position.map(|(_, p)| p.0);
+            changed = true;
+        }
+        if changed {
+            let revision = self.changed();
+            if let Some(telemetry) = self.trackers.telemetry_mut(tracker) {
+                *telemetry.position_m = updated_pos;
+                *telemetry.row_revision = revision;
+            }
+            if assigned_bone == Some(bone) {
+                self.sync_bone(assigned_bone, solver);
+                self.invalidate_autobone(AutoBoneFailure::InterruptedByConfigChange, false, sink);
+            }
+        }
+        let durable = match identity {
+            TrackerIdentity::Persistent(id) => {
+                let entry = self
+                    .profiles
+                    .devices
+                    .trackers
+                    .entry(id.to_string())
+                    .or_default();
+                if entry.bone_offsets.get(&bone).copied() == Some(offset) {
+                    false
+                } else {
+                    entry.bone_offsets.insert(bone, offset);
+                    true
+                }
+            }
+            TrackerIdentity::Ephemeral { .. } => false,
+        };
+        Ok(if durable {
+            Change::Persistent
+        } else if changed {
+            Change::Transient
+        } else {
+            Change::None
+        })
+    }
+
+    fn assign(
+        &mut self,
+        tracker: TrackerKey,
+        bone: Option<Bone>,
+        solver: &mut SkeletonSolver,
+    ) -> Result<Change, CommandError> {
+        let prev = self
+            .trackers
+            .get(tracker)
+            .ok_or(CommandError::NotFound)?
+            .assigned_bone;
+        if prev == bone {
+            return Ok(Change::None);
+        }
+        let revision = self.changed();
+        let displaced = self
+            .trackers
+            .assign(tracker, bone, revision)
+            .expect("assignment target is registered");
+        let mut durable = false;
+        for (key, role) in std::iter::once((tracker, bone)).chain(displaced.map(|key| (key, None)))
+        {
+            let default_mounting = role.and_then(|bone| {
+                self.trackers
+                    .calibration(key)
+                    .filter(|cal| cal.last_mounting_method == MountingMethod::Manual)
+                    .map(|_| default_manual_mounting(bone))
+            });
+            if let Some(mounting) = default_mounting {
+                if let Some(input) = self.inputs.get_mut(&key) {
+                    let alignment = mounting.into_space();
+                    input.manual_mounting = mounting;
+                    input.calibration.heading_alignment = alignment;
+                    if input.position.is_some() {
+                        input.calibration.heading_correction = alignment;
+                    }
+                    input.yaw_smoothing = None;
+                }
+                self.invalidate_stay_aligned(key);
+            }
+            if let Some(input) = self.inputs.get_mut(&key) {
+                input.sync_reliable_reference(role);
+                input.clear_last_sent();
+                input.position = input.effective_position(role);
+            }
+            let row = self
+                .trackers
+                .get(key)
+                .expect("assigned or displaced tracker remains registered");
+            if let TrackerIdentity::Persistent(id) = &row.identity {
+                self.profiles.devices.set_assignment(id, role);
+                if let Some(mounting) = default_mounting {
+                    self.profiles.devices.set_mounting(id, mounting);
+                }
+                durable = true;
+            }
+        }
+        self.recompute_fallback(solver);
+        self.sync_bone(prev, solver);
+        self.sync_bone(bone, solver);
+        self.topology_dirty = true;
+        Ok(if durable {
+            Change::Persistent
+        } else {
+            Change::Transient
+        })
+    }
+
+    fn reset_tracker_assignments(
+        &mut self,
+        epoch: ProfileEpoch,
+        solver: &mut SkeletonSolver,
+    ) -> Result<Change, CommandError> {
+        self.check_epoch(epoch)?;
+        let mut assigned_keys = Vec::new();
+        let mut intended: [Option<(TrackerKey, bool)>; slimevr_domain::BONE_COUNT] =
+            [None; slimevr_domain::BONE_COUNT];
+        for row in self.trackers.iter() {
+            if row.assigned_bone.is_some() {
+                assigned_keys.push(row.key);
+            }
+            let intended_bone = self
+                .trackers
+                .facts(row.key)
+                .and_then(|facts| facts.intended_bone)
+                .or_else(|| row.hardware.as_deref().and_then(|meta| meta.intended_role));
+            if let Some(bone) = intended_bone {
+                let present = row.status.is_present();
+                let slot = &mut intended[bone.index()];
+                match *slot {
+                    None => *slot = Some((row.key, present)),
+                    Some((_, false)) if present => *slot = Some((row.key, true)),
+                    _ => {}
+                }
+            }
+        }
+        let mut change = Change::None;
+        let mut merge = |next: Change| {
+            change = match (change, next) {
+                (Change::Persistent, _) | (_, Change::Persistent) => Change::Persistent,
+                (Change::Transient, _) | (_, Change::Transient) => Change::Transient,
+                _ => change,
+            };
+        };
+        for key in assigned_keys {
+            merge(self.assign(key, None, solver)?);
+        }
+        for bone in Bone::ALL {
+            if let Some((key, _)) = intended[bone.index()] {
+                merge(self.assign(key, Some(bone), solver)?);
+            }
+        }
+        Ok(change)
+    }
+
+    fn mount_manually(
+        &mut self,
+        tracker: TrackerKey,
+        mounting: Mounting,
+        solver: &mut SkeletonSolver,
+    ) -> Result<Change, CommandError> {
+        let row = self.trackers.get(tracker).ok_or(CommandError::NotFound)?;
+        let bone = row.assigned_bone;
+        let identity = row.identity.clone();
+        let cal = self
+            .trackers
+            .calibration(tracker)
+            .ok_or(CommandError::NotFound)?;
+        let alignment = mounting.into_space();
+        if let Some(input) = self.inputs.get_mut(&tracker) {
+            if input.manual_mounting == mounting
+                && input.calibration.heading_alignment == alignment
+                && !cal.needs_mounting_reset
+                && cal.last_mounting_method == MountingMethod::Manual
+            {
+                return Ok(Change::None);
+            }
+            input.manual_mounting = mounting;
+            input.calibration.heading_alignment = alignment;
+            if input.position.is_some() {
+                input.calibration.heading_correction = alignment;
+            }
+            input.yaw_smoothing = None;
+            self.invalidate_stay_aligned(tracker);
+            if let Some(input) = self.inputs.get_mut(&tracker) {
+                input.position = input.effective_position(bone);
+            }
+        } else if !matches!(identity, TrackerIdentity::Persistent(_)) {
+            return Err(CommandError::NotFound);
+        }
+        let change = if let TrackerIdentity::Persistent(id) = &identity {
+            self.profiles.devices.set_mounting(id, mounting);
+            Change::Persistent
+        } else {
+            Change::Transient
+        };
+        self.trackers
+            .complete_mounting_reset(tracker, MountingMethod::Manual)
+            .expect("mounting target is registered");
+        self.sync_bone(bone, solver);
+        Ok(change)
+    }
+
+    pub(super) fn forget_device(
+        &mut self,
+        hardware_id: &HardwareTrackerId,
+        solver: &mut SkeletonSolver,
+    ) -> Result<Change, CommandError> {
+        let durable = self.profiles.devices.forget_tracker(hardware_id);
+        if let Some(key) = self.trackers.by_hardware_id(hardware_id) {
+            let session = self.inputs.get(&key).map(|input| input.channel.session);
+            self.detach(key, true, solver);
+            if let Some(session) = session {
+                self.update_session_dongle(session);
+            }
+        } else if !durable {
+            return Err(CommandError::NotFound);
+        }
+        Ok(if durable {
+            Change::Persistent
+        } else {
+            Change::Transient
+        })
+    }
+
+    pub(super) fn forget_wifi_device(
+        &mut self,
+        device: &str,
+        solver: &mut SkeletonSolver,
+    ) -> Result<Change, CommandError> {
+        let before = self.profiles.devices.trackers.len();
+        self.profiles.devices.trackers.retain(|id, _| {
+            !id.strip_prefix("udp:")
+                .and_then(|rest| rest.rsplit_once(':'))
+                .is_some_and(|(host, _)| host.eq_ignore_ascii_case(device))
+        });
+        let mut durable = self.profiles.devices.trackers.len() != before;
+        let allowed = self.profiles.devices.allowed_udp_devices.len();
+        self.profiles
+            .devices
+            .allowed_udp_devices
+            .retain(|id| !id.eq_ignore_ascii_case(device));
+        durable |= self.profiles.devices.allowed_udp_devices.len() != allowed;
+        let keys: Vec<_> = self
+            .trackers
+            .iter()
+            .filter_map(|row| {
+                matches!(&row.identity, TrackerIdentity::Persistent(HardwareTrackerId::Udp {
+                device_mac_or_host, ..
+            }) if device_mac_or_host.eq_ignore_ascii_case(device))
+                .then_some(row.key)
+            })
+            .collect();
+        if keys.is_empty() && !durable {
+            return Err(CommandError::NotFound);
+        }
+        for key in keys {
+            self.detach(key, true, solver);
+        }
+        Ok(if durable {
+            Change::Persistent
+        } else {
+            Change::Transient
+        })
+    }
+}
