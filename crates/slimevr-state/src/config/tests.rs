@@ -1,5 +1,3 @@
-use std::collections::BTreeSet;
-use std::ffi::OsString;
 use std::fs;
 use std::io;
 use std::path::PathBuf;
@@ -588,6 +586,8 @@ fn user_and_settings_selectors_switch_independently() {
 #[cfg(unix)]
 #[test]
 fn atomic_replace_preserves_open_reader_and_previous_contents() {
+    use std::collections::BTreeSet;
+    use std::ffi::OsString;
     use std::io::Read;
 
     let dir = TestDir::new();
