@@ -61,6 +61,10 @@ pub struct SkeletonOptions {
     pub spine_upper_to_lower: f32,
     pub upper_legs_twist: f32,
     pub skating_strength: f32,
+    /// Standing lower-leg valgus(+)/varus(-) compensation in degrees `[left, right]`.
+    pub knee_valgus_standing_deg: [f32; 2],
+    /// 90°-bent-knee lower-leg valgus(+)/varus(-) compensation in degrees `[left, right]`.
+    pub knee_valgus_bent_deg: [f32; 2],
 }
 
 impl Default for SkeletonOptions {
@@ -80,6 +84,8 @@ impl Default for SkeletonOptions {
             spine_upper_to_lower: 0.5,
             upper_legs_twist: 0.85,
             skating_strength: 0.5,
+            knee_valgus_standing_deg: [0.0, 0.0],
+            knee_valgus_bent_deg: [0.0, 0.0],
         }
     }
 }
@@ -1080,6 +1086,237 @@ mod tests {
         assert!(
             ankle_sep >= 0.085,
             "feet still overlapped when standing with legs together: ankle_sep={ankle_sep}"
+        );
+    }
+
+    #[test]
+    fn knee_alignment_zero_offsets_are_bit_for_bit_identical() {
+        let mut a = solver();
+        let mut b = solver();
+        b.options.knee_valgus_standing_deg = [0.0, 0.0];
+        b.options.knee_valgus_bent_deg = [0.0, 0.0];
+        let thigh_sit = Orientation::from_axis_angle(Vector::X, 90.0_f32.to_radians());
+        for s in [&mut a, &mut b] {
+            let eye_height = s.eye_height;
+            s.set_position(Bone::Head, Point::new(0.0, eye_height, 0.0));
+            s.set_rotation(Bone::UpperChest, pose_time(0), Orientation::IDENTITY);
+            s.set_rotation(Bone::Hip, pose_time(0), Orientation::IDENTITY);
+            s.set_rotation(Bone::LeftUpperLeg, pose_time(0), thigh_sit);
+            s.set_rotation(Bone::RightUpperLeg, pose_time(0), thigh_sit);
+            s.set_rotation(Bone::LeftLowerLeg, pose_time(0), Orientation::IDENTITY);
+            s.set_rotation(Bone::RightLowerLeg, pose_time(0), Orientation::IDENTITY);
+        }
+        let pose_a = a.step(pose_time(0), Duration::from_millis(2));
+        let pose_b = b.step(pose_time(0), Duration::from_millis(2));
+        for (ba, bb) in pose_a.iter().zip(pose_b.iter()) {
+            assert_eq!(ba.head.0, bb.head.0);
+            assert_eq!(ba.tail.0, bb.tail.0);
+            assert_eq!(ba.rotation.xyzw(), bb.rotation.xyzw());
+        }
+
+        let mut raw_rots = [None; 13];
+        raw_rots[2] = Some(Orientation::IDENTITY);
+        raw_rots[6] = Some(Orientation::IDENTITY);
+        raw_rots[7] = Some(thigh_sit);
+        raw_rots[8] = Some(Orientation::IDENTITY);
+        raw_rots[10] = Some(thigh_sit);
+        raw_rots[11] = Some(Orientation::IDENTITY);
+        let ab_a = impute_autobone_frame(&raw_rots, &SkeletonOptions::default());
+        let ab_b = impute_autobone_frame(&raw_rots, &b.options);
+        for (ra, rb) in ab_a.iter().zip(ab_b.iter()) {
+            assert_eq!(ra.xyzw(), rb.xyzw());
+        }
+    }
+
+    #[test]
+    fn knee_alignment_standing_moves_ankles_outward_for_positive_and_inward_for_negative() {
+        let setup = |standing: [f32; 2]| {
+            let mut s = solver();
+            s.set_floor_level(Metres(0.0));
+            s.options.skating_correction = false;
+            s.options.floor_clip = false;
+            s.options.knee_valgus_standing_deg = standing;
+            let eye_height = s.eye_height;
+            s.set_position(Bone::Head, Point::new(0.0, eye_height, 0.0));
+            for bone in [
+                Bone::UpperChest,
+                Bone::Hip,
+                Bone::LeftUpperLeg,
+                Bone::LeftLowerLeg,
+                Bone::RightUpperLeg,
+                Bone::RightLowerLeg,
+            ] {
+                s.set_rotation(bone, pose_time(0), Orientation::IDENTITY);
+            }
+            s.step(pose_time(0), Duration::from_millis(2)).to_owned()
+        };
+
+        let neutral = setup([0.0, 0.0]);
+        let outward = setup([8.0, 8.0]);
+        let inward = setup([-5.0, 0.0]);
+
+        let neutral_sep = neutral[Bone::RightLowerLeg.index()].tail.0[0]
+            - neutral[Bone::LeftLowerLeg.index()].tail.0[0];
+        let outward_sep = outward[Bone::RightLowerLeg.index()].tail.0[0]
+            - outward[Bone::LeftLowerLeg.index()].tail.0[0];
+        let lower_len = (neutral[Bone::RightLowerLeg.index()].head.0[1]
+            - neutral[Bone::RightLowerLeg.index()].tail.0[1])
+            .abs();
+        let expected_delta = 2.0 * lower_len * 8.0_f32.to_radians().sin();
+        assert!(
+            ((outward_sep - neutral_sep) - expected_delta).abs() < 1e-4,
+            "standing +8 deg valgus ankle widening mismatch: got {}, expected {expected_delta}",
+            outward_sep - neutral_sep
+        );
+        // Knee centers remain fixed while shins tilt outward.
+        assert!(
+            (outward[Bone::LeftUpperLeg.index()].tail.0[0]
+                - neutral[Bone::LeftUpperLeg.index()].tail.0[0])
+                .abs()
+                < 1e-5
+        );
+        // Independent left-only inward (-5 deg) moves left ankle toward +X midline and leaves right untouched.
+        assert!(
+            inward[Bone::LeftLowerLeg.index()].tail.0[0]
+                > neutral[Bone::LeftLowerLeg.index()].tail.0[0] + 0.03
+        );
+        assert!(
+            (inward[Bone::RightLowerLeg.index()].tail.0[0]
+                - neutral[Bone::RightLowerLeg.index()].tail.0[0])
+                .abs()
+                < 1e-5
+        );
+    }
+
+    #[test]
+    fn knee_alignment_bent_90_separates_ankles_while_keeping_knee_centers_fixed() {
+        let run_pose = |thigh_deg: f32, shin_deg: f32, standing: [f32; 2], bent: [f32; 2]| {
+            let mut s = solver();
+            s.options.skating_correction = false;
+            s.options.floor_clip = false;
+            s.options.foot_plant = false;
+            s.options.toe_snap = false;
+            s.options.knee_valgus_standing_deg = standing;
+            s.options.knee_valgus_bent_deg = bent;
+            let eye_height = s.eye_height;
+            s.set_position(Bone::Head, Point::new(0.0, eye_height, 0.0));
+            s.set_rotation(Bone::UpperChest, pose_time(0), Orientation::IDENTITY);
+            s.set_rotation(Bone::Hip, pose_time(0), Orientation::IDENTITY);
+            let thigh_rot = Orientation::from_axis_angle(Vector::X, thigh_deg.to_radians());
+            let shin_rot = Orientation::from_axis_angle(Vector::X, shin_deg.to_radians());
+            s.set_rotation(Bone::LeftUpperLeg, pose_time(0), thigh_rot);
+            s.set_rotation(Bone::RightUpperLeg, pose_time(0), thigh_rot);
+            s.set_rotation(Bone::LeftLowerLeg, pose_time(0), shin_rot);
+            s.set_rotation(Bone::RightLowerLeg, pose_time(0), shin_rot);
+            s.step(pose_time(0), Duration::from_millis(2)).to_owned()
+        };
+
+        // 1. Seated 90 deg knee flexion: thighs horizontal forward (+90 X), shins vertical down (0 X).
+        let sit_neutral = run_pose(90.0, 0.0, [0.0, 0.0], [0.0, 0.0]);
+        let sit_wide = run_pose(90.0, 0.0, [0.0, 0.0], [10.0, 10.0]);
+        let sit_knee_neutral = sit_neutral[Bone::RightUpperLeg.index()].tail.0[0]
+            - sit_neutral[Bone::LeftUpperLeg.index()].tail.0[0];
+        let sit_knee_wide = sit_wide[Bone::RightUpperLeg.index()].tail.0[0]
+            - sit_wide[Bone::LeftUpperLeg.index()].tail.0[0];
+        assert!(
+            (sit_knee_wide - sit_knee_neutral).abs() < 1e-5,
+            "shin alignment must not move knee centers: {sit_knee_neutral} -> {sit_knee_wide}"
+        );
+        let sit_ankle_neutral = sit_neutral[Bone::RightLowerLeg.index()].tail.0[0]
+            - sit_neutral[Bone::LeftLowerLeg.index()].tail.0[0];
+        let sit_ankle_wide = sit_wide[Bone::RightLowerLeg.index()].tail.0[0]
+            - sit_wide[Bone::LeftLowerLeg.index()].tail.0[0];
+        let lower_len = (sit_neutral[Bone::RightLowerLeg.index()].head.0[1]
+            - sit_neutral[Bone::RightLowerLeg.index()].tail.0[1])
+            .abs();
+        let expected_delta = 2.0 * lower_len * 10.0_f32.to_radians().sin();
+        assert!(
+            ((sit_ankle_wide - sit_ankle_neutral) - expected_delta).abs() < 1e-4,
+            "seated 90 deg ankle separation mismatch: got {}, expected {expected_delta}",
+            sit_ankle_wide - sit_ankle_neutral
+        );
+
+        // 2. Standing 90 deg heel kick (thigh vertical, shin -90 X back): post-multiply still widens ankles laterally.
+        let kick_neutral = run_pose(0.0, -90.0, [0.0, 0.0], [0.0, 0.0]);
+        let kick_wide = run_pose(0.0, -90.0, [0.0, 0.0], [10.0, 10.0]);
+        let kick_ankle_neutral = kick_neutral[Bone::RightLowerLeg.index()].tail.0[0]
+            - kick_neutral[Bone::LeftLowerLeg.index()].tail.0[0];
+        let kick_ankle_wide = kick_wide[Bone::RightLowerLeg.index()].tail.0[0]
+            - kick_wide[Bone::LeftLowerLeg.index()].tail.0[0];
+        assert!(
+            ((kick_ankle_wide - kick_ankle_neutral) - expected_delta).abs() < 1e-4,
+            "heel-kick 90 deg post-multiply ankle separation mismatch: got {}, expected {expected_delta}",
+            kick_ankle_wide - kick_ankle_neutral
+        );
+
+        // 3. Opposite standing (-6 deg) and bent (+10 deg) blend cleanly through smoothstep midpoint (+2 deg) at 45 deg flexion.
+        let mid_neutral = run_pose(45.0, 0.0, [0.0, 0.0], [0.0, 0.0]);
+        let mid_blended = run_pose(45.0, 0.0, [-6.0, -6.0], [10.0, 10.0]);
+        let mid_delta = (mid_blended[Bone::RightLowerLeg.index()].tail.0[0]
+            - mid_blended[Bone::LeftLowerLeg.index()].tail.0[0])
+            - (mid_neutral[Bone::RightLowerLeg.index()].tail.0[0]
+                - mid_neutral[Bone::LeftLowerLeg.index()].tail.0[0]);
+        let expected_mid = 2.0 * lower_len * 2.0_f32.to_radians().sin();
+        assert!(
+            (mid_delta - expected_mid).abs() < 1e-4,
+            "45 deg midpoint interpolation mismatch: got {mid_delta}, expected {expected_mid}"
+        );
+    }
+
+    #[test]
+    fn knee_alignment_untracked_foot_inherits_compensated_shin_and_autobone_matches() {
+        // Untracked LeftFoot inherits compensated LeftLowerLeg; tracked RightFoot retains its own observation.
+        let mut raw_rots = [None; 13];
+        raw_rots[2] = Some(Orientation::IDENTITY); // UpperChest
+        raw_rots[6] = Some(Orientation::IDENTITY); // Hip
+        raw_rots[7] = Some(Orientation::IDENTITY); // LeftUpperLeg
+        raw_rots[8] = Some(Orientation::IDENTITY); // LeftLowerLeg (untracked LeftFoot)
+        raw_rots[10] = Some(Orientation::IDENTITY); // RightUpperLeg
+        raw_rots[11] = Some(Orientation::IDENTITY); // RightLowerLeg
+        raw_rots[12] = Some(Orientation::IDENTITY); // RightFoot (tracked)
+
+        let options = SkeletonOptions {
+            knee_valgus_standing_deg: [9.0, 9.0],
+            knee_valgus_bent_deg: [0.0, 0.0],
+            enforce_constraints: true,
+            ..SkeletonOptions::default()
+        };
+        let imputed = impute_autobone_frame(&raw_rots, &options);
+        // AUTOBONE_BONES: [7]=LeftUpperLeg, [8]=LeftLowerLeg, [9]=LeftFoot, [10]=RightUpperLeg, [11]=RightLowerLeg, [12]=RightFoot
+        assert!(
+            imputed[8].angle_between(imputed[9]) < 1e-5,
+            "untracked LeftFoot must inherit compensated LeftLowerLeg rotation"
+        );
+        assert!(
+            imputed[8].angle_between(Orientation::IDENTITY).to_degrees() > 8.5,
+            "compensated LeftLowerLeg should rotate by ~9 deg"
+        );
+        assert!(
+            imputed[12]
+                .angle_between(Orientation::IDENTITY)
+                .to_degrees()
+                < 0.1,
+            "tracked RightFoot must retain its independent observation"
+        );
+
+        let mut live = solver();
+        live.options = options;
+        let eye_height = live.eye_height;
+        live.set_position(Bone::Head, Point::new(0.0, eye_height, 0.0));
+        live.set_rotation(Bone::UpperChest, pose_time(0), Orientation::IDENTITY);
+        live.set_rotation(Bone::Hip, pose_time(0), Orientation::IDENTITY);
+        live.set_rotation(Bone::LeftUpperLeg, pose_time(0), Orientation::IDENTITY);
+        live.set_rotation(Bone::LeftLowerLeg, pose_time(0), Orientation::IDENTITY);
+        live.set_rotation(Bone::RightUpperLeg, pose_time(0), Orientation::IDENTITY);
+        live.set_rotation(Bone::RightLowerLeg, pose_time(0), Orientation::IDENTITY);
+        live.set_rotation(Bone::RightFoot, pose_time(0), Orientation::IDENTITY);
+        let pose = live.step(pose_time(0), Duration::from_millis(2));
+        assert!(
+            pose[Bone::LeftLowerLeg.index()]
+                .rotation
+                .angle_between(imputed[8])
+                < 1e-4,
+            "live solver and impute_autobone_frame must apply identical LeftLowerLeg compensation"
         );
     }
 }

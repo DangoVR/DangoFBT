@@ -1,7 +1,8 @@
-use slimevr_domain::{BONE_COUNT, Bone, BoneSpace, PoseTime, Vector};
+use slimevr_domain::{Angle, BONE_COUNT, Bone, BoneSpace, PoseTime, Vector};
 
 use super::{
-    Displacement, LEGS, Orientation, Position, SkeletonOptions, remap, scale_rotation, twist_about,
+    Displacement, LEGS, LocalRotation, Orientation, Position, SkeletonOptions, remap,
+    scale_rotation, twist_about,
 };
 
 const PREDICTION_CARRYOVER_TIME_SECS: f32 = 0.025;
@@ -383,6 +384,7 @@ pub(super) fn impute(inputs: &mut [InputSample; BONE_COUNT], options: &SkeletonO
     fallback(inputs);
     impute_spine(inputs, options);
     impute_neck(inputs);
+    apply_knee_alignment_compensation(inputs, options);
     for (bone, source) in [
         (Bone::Head, Bone::Neck),
         (Bone::LeftFoot, Bone::LeftLowerLeg),
@@ -395,6 +397,41 @@ pub(super) fn impute(inputs: &mut [InputSample; BONE_COUNT], options: &SkeletonO
     impute_toes(inputs);
     if options.enforce_constraints {
         super::kinematics::constrain_observations(inputs, options.constraint_mode);
+    }
+}
+
+/// Compensates systematic varus/valgus lower-leg alignment offset on active shins before foot
+/// inheritance and joint constraint enforcement so both live solving and AutoBone share the same
+/// compensated neutral frame.
+fn apply_knee_alignment_compensation(
+    inputs: &mut [InputSample; BONE_COUNT],
+    options: &SkeletonOptions,
+) {
+    for (side_idx, [upper, lower, _]) in LEGS.into_iter().enumerate() {
+        let standing = options.knee_valgus_standing_deg[side_idx];
+        let bent = options.knee_valgus_bent_deg[side_idx];
+        if !inputs[lower.index()].rotation_active || (standing == 0.0 && bent == 0.0) {
+            continue;
+        }
+        let upper_rot = inputs[upper.index()].rotation;
+        let lower_rot = inputs[lower.index()].rotation;
+        let local = upper_rot.inverse() * lower_rot;
+        let (swing_xz, _) = local.swing_twist_y();
+        let flex = twist_about(swing_xz, Vector::X);
+        let [x, y, z, w] = flex.xyzw();
+        let flex_rad = 2.0 * Vector::<BoneSpace>::new(x, y, z).dot(Vector::X).atan2(w);
+        let angle = Angle::from_radians(flex_rad);
+        let t = (-angle.radians().to_degrees()).clamp(0.0, 90.0) / 90.0;
+        let blend = t * t * (3.0 - 2.0 * t);
+        let delta_deg = standing + (bent - standing) * blend;
+        if !delta_deg.is_finite() || delta_deg == 0.0 {
+            continue;
+        }
+        // Post-multiply in the shin-local frame (`+Z` tilts Left inward / Right outward) so both
+        // standing and 90°-bent poses displace ankles laterally along the user's sagittal normal.
+        let side_outward = if side_idx == 0 { -1.0 } else { 1.0 };
+        inputs[lower.index()].rotation = lower_rot
+            * LocalRotation::from_axis_angle(Vector::Z, side_outward * delta_deg.to_radians());
     }
 }
 

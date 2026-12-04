@@ -807,9 +807,12 @@ impl World {
             spine_upper_to_lower: settings.skeleton_ratio("imputeSpineFromUpperToLower"),
             upper_legs_twist: settings.skeleton_ratio("interpolateUpperLegsTwistWithLowerLegs"),
             skating_strength: settings.skeleton_ratio("skatingCorrectionStrength"),
+            knee_valgus_standing_deg: [0.0, 0.0],
+            knee_valgus_bent_deg: [0.0, 0.0],
         };
         self.resets.options = ResetOptions {
             mounting_feet: settings.reset_mounting_feet(),
+            mounting_foot_yaw_deg: 15.0,
             reset_hmd_attitude: settings.reset_hmd_attitude(),
             arms_pose: match settings.arms_mounting_reset_mode() {
                 "SIDE" => ArmsMountingPose::Side,

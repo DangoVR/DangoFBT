@@ -99,10 +99,12 @@ pub enum ArmsMountingPose {
 }
 
 /// Pose mounting, lying yaw reset, and HMD attitude options.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ResetOptions {
     pub reset_hmd_attitude: bool,
     pub mounting_feet: bool,
+    /// Assumed outward foot turn-out angle during Pose Mounting, in degrees (`0.0..=30.0`).
+    pub mounting_foot_yaw_deg: f32,
     pub arms_pose: ArmsMountingPose,
     pub yaw_reset_smooth_time: Duration,
     pub step_mounting_algorithm: StepMountingAlgorithm,
@@ -114,6 +116,7 @@ impl Default for ResetOptions {
         Self {
             reset_hmd_attitude: false,
             mounting_feet: false,
+            mounting_foot_yaw_deg: 15.0,
             arms_pose: ArmsMountingPose::default(),
             yaw_reset_smooth_time: Duration::ZERO,
             step_mounting_algorithm: StepMountingAlgorithm::default(),
@@ -770,7 +773,11 @@ fn reset_tracker(
                     * raw
                     * calibration.attitude_alignment)
                     .rotate_vector(Vector::Y);
-                let offset = pose_yaw_offset(tracker.bone, options.arms_pose);
+                let offset = pose_yaw_offset(
+                    tracker.bone,
+                    options.arms_pose,
+                    options.mounting_foot_yaw_deg,
+                );
                 calibration.heading_alignment = yaw(up.0[0].atan2(up.0[2]) + offset);
                 if positional && reference.is_none() {
                     calibration.heading_correction = calibration.heading_alignment;
@@ -782,7 +789,7 @@ fn reset_tracker(
     }
 }
 
-fn pose_yaw_offset(bone: Option<Bone>, arms: ArmsMountingPose) -> f32 {
+fn pose_yaw_offset(bone: Option<Bone>, arms: ArmsMountingPose, mounting_foot_yaw_deg: f32) -> f32 {
     let Some(bone) = bone else { return PI };
     match bone {
         Bone::LeftUpperLeg | Bone::RightUpperLeg => return 0.0,
@@ -793,8 +800,13 @@ fn pose_yaw_offset(bone: Option<Bone>, arms: ArmsMountingPose) -> f32 {
     } else {
         1.0
     };
+    let foot_yaw_rad = if mounting_foot_yaw_deg.is_finite() {
+        mounting_foot_yaw_deg.clamp(0.0, 30.0).to_radians()
+    } else {
+        15.0_f32.to_radians()
+    };
     match bone.region() {
-        BoneRegion::Feet | BoneRegion::Toes => PI + side * 15.0_f32.to_radians(),
+        BoneRegion::Feet | BoneRegion::Toes => PI + side * foot_yaw_rad,
         BoneRegion::LeftArm
         | BoneRegion::RightArm
         | BoneRegion::LeftHand
@@ -1349,5 +1361,56 @@ mod tests {
                 err.to_degrees()
             );
         }
+    }
+
+    #[test]
+    fn mounting_pose_uses_configured_foot_yaw_angle() {
+        let mut results = [0.0_f32; 3];
+        for (i, deg) in [0.0_f32, 15.0, 25.0].into_iter().enumerate() {
+            let mut manager = ResetsManager {
+                last_full: Some(at(0)),
+                options: ResetOptions {
+                    mounting_feet: true,
+                    mounting_foot_yaw_deg: deg,
+                    ..ResetOptions::default()
+                },
+                ..Default::default()
+            };
+            let mut trackers = [
+                tracker(Bone::Head, Basis::IDENTITY),
+                tracker(Bone::LeftFoot, Basis::IDENTITY),
+                tracker(Bone::RightFoot, Basis::IDENTITY),
+                tracker(Bone::LeftLowerLeg, Basis::IDENTITY),
+            ];
+            assert_eq!(
+                manager.apply(
+                    at(1),
+                    &ResetKind::MountingPose { parts: None },
+                    &mut trackers
+                ),
+                ResetAvailability::Available
+            );
+            let left_yaw = trackers[1].calibration.heading_alignment.to_euler_yxz()[1];
+            let right_yaw = trackers[2].calibration.heading_alignment.to_euler_yxz()[1];
+            let lower_yaw = trackers[3].calibration.heading_alignment.to_euler_yxz()[1];
+            // Left and right feet remain symmetric, shifted from straight back (PI) by +-deg.
+            let expected_left = wrap_signed_pi(PI - deg.to_radians());
+            let expected_right = wrap_signed_pi(PI + deg.to_radians());
+            assert!(
+                wrap_signed_pi(left_yaw - expected_left).abs() < 1e-4,
+                "deg={deg}: left_yaw={left_yaw}, expected={expected_left}"
+            );
+            assert!(
+                wrap_signed_pi(right_yaw - expected_right).abs() < 1e-4,
+                "deg={deg}: right_yaw={right_yaw}, expected={expected_right}"
+            );
+            assert!(
+                wrap_signed_pi(lower_yaw - PI).abs() < 1e-4,
+                "lower leg mounting offset must stay PI, got {lower_yaw}"
+            );
+            results[i] = right_yaw;
+        }
+        assert!(wrap_signed_pi(results[1] - results[0] - 15.0_f32.to_radians()).abs() < 1e-4);
+        assert!(wrap_signed_pi(results[2] - results[1] - 10.0_f32.to_radians()).abs() < 1e-4);
     }
 }
