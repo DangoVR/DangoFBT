@@ -1,0 +1,385 @@
+use super::*;
+
+#[test]
+fn device_preferences_apply_to_live_hardware_without_an_existing_config() {
+    let mut core = engine();
+    let mut out = Collect::default();
+    let mut ring = AdmissionRing::new(16, 4);
+    let channel = channel(1, 0);
+    let id = HardwareTrackerId::HidRadio {
+        wireless_addr: [1; 6],
+    };
+    let dongle = DongleId("serial-1".into());
+    admit(&mut ring, 0, open(channel, TransportOrigin::HidLegacy));
+    admit(
+        &mut ring,
+        0,
+        WorldInput::Ingress(IngressEvent::DongleAttached {
+            session: channel.session,
+            dongle: dongle.clone(),
+            meta: Default::default(),
+        }),
+    );
+    admit(&mut ring, 0, registered(channel, id.clone(), None));
+    let rename = Command::RenameDongle {
+        id: dongle.0.clone(),
+        name: Some("waist".into()),
+    };
+    let mag = Command::SetTrackerMagnetometer {
+        id: id.to_string().into(),
+        enabled: false,
+    };
+    for (i, cmd) in [rename.clone(), mag.clone(), rename, mag]
+        .into_iter()
+        .enumerate()
+    {
+        admit(&mut ring, 0, command(i as u64 + 1, cmd));
+    }
+    core.advance(ring.seal(ms(0)), &mut out);
+    let saves: Vec<_> = out
+        .effects
+        .iter()
+        .filter_map(|effect| match effect {
+            EngineEffect::ScheduleSave { snapshot, .. } => Some(snapshot),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(saves.len(), 2);
+    assert_eq!(
+        saves[1]
+            .devices()
+            .dongle(&dongle)
+            .unwrap()
+            .custom_name
+            .as_deref(),
+        Some("waist")
+    );
+    assert_eq!(
+        saves[1].devices().tracker(&id).unwrap().mag_enabled,
+        Some(false)
+    );
+}
+
+#[test]
+fn host_checklist_facts_and_hand_driver_routing_drive_checklist_snapshot() {
+    use crate::{
+        AsyncOutcome, CHECKLIST_STANDABLE_INSTALLED_BIT, CHECKLIST_STEAMVR_DISCONNECTED_BIT,
+        HostChecklistFacts,
+    };
+    use slimevr_domain::RoutingOutput;
+    use slimevr_state::ChecklistStep;
+
+    let mut core = engine();
+    let mut out = Collect::default();
+    let mut ring = AdmissionRing::new(32, 8);
+
+    // Enable VRChat OSC so VRCHAT_OSC_TRACKING_DISABLED becomes eligible.
+    admit(
+        &mut ring,
+        1,
+        command(
+            1,
+            Command::SetEngineSetting {
+                key: "vrcEnabled".into(),
+                json: "true".into(),
+            },
+        ),
+    );
+    admit(
+        &mut ring,
+        2,
+        command(
+            2,
+            Command::SetEngineSetting {
+                key: "automaticRouting".into(),
+                json: "false".into(),
+            },
+        ),
+    );
+    core.advance(ring.seal(ms(2)), &mut out);
+    let epoch = core.project_overview().profile_epoch;
+
+    let facts = HostChecklistFacts {
+        public_networks: Some(Box::new([Some("Airport Wi-Fi".into()), None])),
+        vrchat_settings_valid: Some(false),
+        osc_tracking_disabled_in_vrchat: true,
+        desktop_steamvr_supported: true,
+        steamvr_driver_installed: true,
+        steamvr_driver_blocked: true,
+        steamvr_driver_enabled_in_steamvr: false,
+        standable_installed: true,
+    };
+    admit(
+        &mut ring,
+        3,
+        WorldInput::AsyncCompleted(AsyncOutcome::HostChecklistUpdated(facts.clone())),
+    );
+    core.advance(ring.seal(ms(3)), &mut out);
+
+    let (overview, checklist) = core.project_overview_and_checklist();
+    assert_eq!(overview.checklist_bits, checklist.pending_bits);
+    assert_ne!(
+        checklist.pending_bits & ChecklistStep::NetworkProfilePublic.bit(),
+        0
+    );
+    assert_ne!(
+        checklist.pending_bits & ChecklistStep::VrChatSettings.bit(),
+        0
+    );
+    assert_ne!(
+        checklist.pending_bits & ChecklistStep::VrChatOscTrackingDisabled.bit(),
+        0
+    );
+    assert_ne!(
+        checklist.pending_bits & CHECKLIST_STEAMVR_DISCONNECTED_BIT,
+        0
+    );
+    assert_ne!(
+        checklist.pending_bits & CHECKLIST_STANDABLE_INSTALLED_BIT,
+        0
+    );
+    assert!(checklist.steamvr_driver_blocked);
+    assert!(checklist.standable_installed);
+    assert_eq!(
+        checklist.public_adapters.as_ref(),
+        &[Box::<str>::from("Airport Wi-Fi"), "[no name]".into()]
+    );
+
+    // Duplicate HostChecklistUpdated must be a no-op on overview_revision.
+    let rev_before = core.overview_revision();
+    admit(
+        &mut ring,
+        4,
+        WorldInput::AsyncCompleted(AsyncOutcome::HostChecklistUpdated(facts)),
+    );
+    core.advance(ring.seal(ms(4)), &mut out);
+    assert_eq!(core.overview_revision(), rev_before);
+
+    // Connect SteamVR driver + controller on RightHand + route LeftHand to Driver -> STEAMVR_HANDS_ENABLED pending.
+    let drv = channel(2, 0);
+    admit(&mut ring, 5, open(drv, TransportOrigin::Driver));
+    admit(
+        &mut ring,
+        5,
+        registered(
+            drv,
+            HardwareTrackerId::Driver {
+                hardware_id: "controller-r".into(),
+            },
+            None,
+        ),
+    );
+    core.advance(ring.seal(ms(5)), &mut out);
+    let drv_key = core.project_overview().trackers[0].key;
+    admit(
+        &mut ring,
+        6,
+        command(
+            3,
+            Command::AssignTracker {
+                tracker: drv_key,
+                epoch,
+                bone: Some(Bone::RightHand),
+            },
+        ),
+    );
+    admit(
+        &mut ring,
+        6,
+        command(
+            4,
+            Command::SetBoneRouting {
+                bones: Box::new([Bone::LeftHand]),
+                output: RoutingOutput::Driver,
+                enabled: true,
+                epoch,
+            },
+        ),
+    );
+    core.advance(ring.seal(ms(6)), &mut out);
+    let (_, after_driver) = core.project_overview_and_checklist();
+    assert_eq!(
+        after_driver.pending_bits & CHECKLIST_STEAMVR_DISCONNECTED_BIT,
+        0
+    );
+    assert_ne!(
+        after_driver.pending_bits & ChecklistStep::SteamVrHandsEnabled.bit(),
+        0
+    );
+}
+
+#[test]
+fn reset_settings_restores_default_profiles_and_values() {
+    let mut core = engine();
+    let mut out = Collect::default();
+    let mut ring = AdmissionRing::new(16, 4);
+    let mut custom = SettingsProfile::default();
+    custom.set_stay_aligned_enabled(true);
+    core.register_settings_profile("custom".into(), custom);
+    admit(
+        &mut ring,
+        0,
+        command(1, Command::SwitchSettingsProfile("custom".into())),
+    );
+    admit(
+        &mut ring,
+        0,
+        command(
+            2,
+            Command::SetEngineSetting {
+                key: "magnetometer".into(),
+                json: "true".into(),
+            },
+        ),
+    );
+    admit(&mut ring, 1, command(3, Command::ResetSettings));
+    core.advance(ring.seal(ms(1)), &mut out);
+
+    let overview = core.project_overview();
+    assert_eq!(overview.active_settings_profile.as_ref(), "default");
+    assert_eq!(overview.active_user_profile.as_ref(), "default");
+    let latest_save = out
+        .effects
+        .iter()
+        .rev()
+        .find_map(|effect| match effect {
+            EngineEffect::ScheduleSave { snapshot, .. } => Some(snapshot),
+            _ => None,
+        })
+        .unwrap();
+    assert!(!latest_save.settings().global_mag_enabled());
+    assert!(!latest_save.settings().stay_aligned_enabled());
+}
+
+#[test]
+fn set_error_reporting_consent_updates_global_snapshot_and_receipts() {
+    let mut core = engine();
+    let mut out = Collect::default();
+    let mut ring = AdmissionRing::new(16, 4);
+
+    let reply_for = |effects: &[EngineEffect], ticket: u64| {
+        effects
+            .iter()
+            .rev()
+            .find_map(|effect| match effect {
+                EngineEffect::CommandReply { ticket_id, result } if ticket_id.get() == ticket => {
+                    Some(*result)
+                }
+                _ => None,
+            })
+            .expect("missing command reply")
+    };
+    let save_count = |effects: &[EngineEffect]| {
+        effects
+            .iter()
+            .filter(|effect| matches!(effect, EngineEffect::ScheduleSave { .. }))
+            .count()
+    };
+    let latest_save = |effects: &[EngineEffect]| {
+        effects
+            .iter()
+            .rev()
+            .find_map(|effect| match effect {
+                EngineEffect::ScheduleSave { snapshot, .. } => Some(snapshot.clone()),
+                _ => None,
+            })
+            .expect("missing scheduled save")
+    };
+
+    admit(
+        &mut ring,
+        0,
+        command(1, Command::SetErrorReportingConsent { allowed: true }),
+    );
+    core.advance(ring.seal(ms(0)), &mut out);
+    let rev1 = match reply_for(&out.effects, 1).unwrap() {
+        CommandReceipt::Applied { accepted_rev } => accepted_rev,
+        other => panic!("expected Applied receipt, got {other:?}"),
+    };
+    assert_eq!(save_count(&out.effects), 1);
+    let snap1 = latest_save(&out.effects);
+    assert_eq!(snap1.global().error_reporting.consent, "ALLOWED");
+    assert!(snap1.global().error_reporting.consent_version >= 1);
+
+    admit(
+        &mut ring,
+        1,
+        command(2, Command::SetErrorReportingConsent { allowed: true }),
+    );
+    core.advance(ring.seal(ms(1)), &mut out);
+    assert_eq!(
+        reply_for(&out.effects, 2).unwrap(),
+        CommandReceipt::Unchanged { current_rev: rev1 }
+    );
+    assert_eq!(save_count(&out.effects), 1);
+
+    admit(
+        &mut ring,
+        2,
+        command(3, Command::SetErrorReportingConsent { allowed: false }),
+    );
+    core.advance(ring.seal(ms(2)), &mut out);
+    let rev2 = match reply_for(&out.effects, 3).unwrap() {
+        CommandReceipt::Applied { accepted_rev } => accepted_rev,
+        other => panic!("expected Applied receipt, got {other:?}"),
+    };
+    assert!(rev2 > rev1);
+    assert_eq!(save_count(&out.effects), 2);
+    let snap2 = latest_save(&out.effects);
+    assert_eq!(snap2.global().error_reporting.consent, "DENIED");
+    assert!(snap2.global().error_reporting.consent_version >= 1);
+
+    admit(
+        &mut ring,
+        3,
+        command(4, Command::SetErrorReportingConsent { allowed: false }),
+    );
+    core.advance(ring.seal(ms(3)), &mut out);
+    assert_eq!(
+        reply_for(&out.effects, 4).unwrap(),
+        CommandReceipt::Unchanged { current_rev: rev2 }
+    );
+    assert_eq!(save_count(&out.effects), 2);
+}
+
+#[test]
+fn profile_catalog_returns_sorted_deduplicated_active_and_inactive_profiles() {
+    use crate::ProfileCatalog;
+    use slimevr_state::UserProfile;
+
+    let mut core = engine();
+    assert_eq!(
+        core.profile_catalog(),
+        ProfileCatalog {
+            settings: vec!["default".to_owned()],
+            user: vec!["default".to_owned()],
+        }
+    );
+
+    core.register_settings_profile("zebra".to_owned(), SettingsProfile::default());
+    core.register_settings_profile("alpha".to_owned(), SettingsProfile::default());
+    core.register_settings_profile("default".to_owned(), SettingsProfile::default());
+    core.register_user_profile("tall".to_owned(), UserProfile::default());
+    core.register_user_profile("short".to_owned(), UserProfile::default());
+
+    assert_eq!(
+        core.profile_catalog(),
+        ProfileCatalog {
+            settings: vec!["alpha".to_owned(), "default".to_owned(), "zebra".to_owned()],
+            user: vec!["default".to_owned(), "short".to_owned(), "tall".to_owned()],
+        }
+    );
+
+    let mut out = Collect::default();
+    let mut ring = AdmissionRing::new(16, 4);
+    admit(
+        &mut ring,
+        0,
+        command(1, Command::SwitchSettingsProfile("zebra".into())),
+    );
+    core.advance(ring.seal(ms(0)), &mut out);
+    assert_eq!(
+        core.profile_catalog().settings,
+        vec!["alpha".to_owned(), "default".to_owned(), "zebra".to_owned()]
+    );
+}

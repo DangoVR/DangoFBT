@@ -1,0 +1,627 @@
+use super::*;
+
+#[test]
+fn same_time_reset_and_sample_apply_in_global_sequence_order() {
+    fn solve(reset_first: bool) -> PoseFrame {
+        let channel = channel(1, 0);
+        let mut ring = AdmissionRing::new(16, 4);
+        let mut core = engine();
+        let mut out = Collect::default();
+        start_driver(&mut ring, 0, channel);
+        admit(&mut ring, 0, sample(channel, 0, 0.0));
+        core.advance(ring.seal(ms(0)), &mut out);
+        assert_eq!(core.next_deadline().as_duration(), ACTIVE_TICK);
+        let reset = command(1, Command::Reset(ResetKind::Full));
+        let sample = sample(channel, 2, 0.8);
+        let [first, second] = if reset_first {
+            [reset, sample]
+        } else {
+            [sample, reset]
+        };
+        admit(&mut ring, 2, first);
+        admit(&mut ring, 2, second);
+        core.advance(ring.seal(ms(2)), &mut out);
+        assert!(out.effects.iter().any(|effect| matches!(
+            effect,
+            EngineEffect::CommandReply {
+                result: Ok(CommandReceipt::Applied { .. }),
+                ..
+            }
+        )));
+        assert_eq!(out.poses.len(), 2);
+        out.poses[1]
+    }
+
+    let reset_first = solve(true);
+    let sample_first = solve(false);
+    assert_frame_bits(&reset_first, &solve(true));
+    assert_frame_bits(&sample_first, &solve(false));
+    let bone = Bone::UpperChest.index();
+    assert!(
+        reset_first.bones[bone]
+            .geometric_orientation
+            .angle_between(sample_first.bones[bone].geometric_orientation)
+            > 0.1
+    );
+}
+
+#[test]
+fn raw_rotation_deg_keeps_raw_attitude_under_mounting_and_full_reset() {
+    let mut core = engine();
+    let mut out = Collect::default();
+    let mut ring = AdmissionRing::new(16, 4);
+    let ch = channel(1, 0);
+    let id = HardwareTrackerId::HidRadioV3 {
+        hardware_id: [9; 8],
+    };
+    admit(&mut ring, 0, open(ch, TransportOrigin::HidV3));
+    admit(&mut ring, 0, registered(ch, id, None));
+    let sample_yxz = |at: u64, pitch_deg: f32, yaw_deg: f32, roll_deg: f32| {
+        let orientation = Rotation::<WorldSpace, WorldSpace>::from_euler_yxz(
+            pitch_deg.to_radians(),
+            yaw_deg.to_radians(),
+            roll_deg.to_radians(),
+        );
+        WorldInput::Ingress(IngressEvent::Sample {
+            channel: ch,
+            sample: RawSample {
+                captured_at: CaptureTime(ms(at)),
+                pose_time: PoseTime(ms(at)),
+                rotation: Some(RawRotation::from_wire_xyzw(orientation.xyzw())),
+                position: None,
+                accel_mps2: None,
+                mag_ut: None,
+            },
+        })
+    };
+    admit(&mut ring, 0, sample_yxz(0, 15.0, 30.0, -10.0));
+    core.advance(ring.seal(ms(0)), &mut out);
+
+    let unassigned = &core.project_overview().trackers[0];
+    assert_eq!(unassigned.raw_rotation_deg, Some([15.0, 30.0, -10.0]));
+    assert_eq!(unassigned.rotation_deg, Some([15.0, 30.0, -10.0]));
+
+    let tracker = unassigned.key;
+    admit(
+        &mut ring,
+        10,
+        command(
+            1,
+            Command::AssignTracker {
+                tracker,
+                epoch: ProfileEpoch(0),
+                bone: Some(Bone::Hip),
+            },
+        ),
+    );
+    admit(
+        &mut ring,
+        10,
+        command(
+            2,
+            Command::ManualMounting {
+                tracker,
+                mounting: Rotation::from_euler_yxz(0.0, 45.0_f32.to_radians(), 0.0),
+            },
+        ),
+    );
+    admit(&mut ring, 20, sample_yxz(20, 0.0, 30.0, 0.0));
+    admit(&mut ring, 20, command(3, Command::Reset(ResetKind::Full)));
+    admit(&mut ring, 30, sample_yxz(30, 0.0, 30.0, 0.0));
+    core.advance(ring.seal(ms(30)), &mut out);
+
+    let reset_row = &core.project_overview().trackers[0];
+    assert_eq!(reset_row.raw_rotation_deg, Some([0.0, 30.0, 0.0]));
+    let calibrated = reset_row.rotation_deg.expect("calibrated rotation");
+    assert!(
+        calibrated.iter().all(|angle| angle.abs() < 0.05),
+        "expected calibrated orientation near zero after full reset, got {calibrated:?}"
+    );
+
+    admit(&mut ring, 40, sample_yxz(40, 10.0, 50.0, -5.0));
+    core.advance(ring.seal(ms(40)), &mut out);
+
+    let moved_row = &core.project_overview().trackers[0];
+    assert_eq!(moved_row.raw_rotation_deg, Some([10.0, 50.0, -5.0]));
+    assert_ne!(moved_row.rotation_deg, moved_row.raw_rotation_deg);
+}
+
+#[test]
+fn yaw_reset_smooth_time_steps_quadratic_ease_and_completes() {
+    let mut core = engine();
+    let mut out = Collect::default();
+    let mut ring = AdmissionRing::new(32, 4);
+
+    let smooth =
+        SettingsProfile::from_json(r#"{"resetsConfig": {"yawResetSmoothTime": 0.4}}"#).unwrap();
+    core.register_settings_profile("smooth".into(), smooth);
+    admit(
+        &mut ring,
+        0,
+        command(1, Command::SwitchSettingsProfile("smooth".into())),
+    );
+
+    let ref_ch = channel(1, 0);
+    let hip_ch = channel(2, 0);
+    admit(&mut ring, 0, open(ref_ch, TransportOrigin::Driver));
+    admit(
+        &mut ring,
+        0,
+        WorldInput::Ingress(IngressEvent::TrackerRegistered {
+            channel: ref_ch,
+            identity: TrackerIdentity::Persistent(HardwareTrackerId::Driver {
+                hardware_id: "hmd".into(),
+            }),
+            meta: TrackerHardwareMeta {
+                intended_role: Some(Bone::Head),
+                reliable_reference: true,
+                ..TrackerHardwareMeta::default()
+            },
+        }),
+    );
+    admit(&mut ring, 0, open(hip_ch, TransportOrigin::HidV3));
+    let hip_id = HardwareTrackerId::HidRadioV3 {
+        hardware_id: [7; 8],
+    };
+    admit(&mut ring, 0, registered(hip_ch, hip_id.clone(), None));
+    core.advance(ring.seal(ms(0)), &mut out);
+    let hip_key = core
+        .project_overview()
+        .trackers
+        .iter()
+        .find(|r| r.identity == TrackerIdentity::Persistent(hip_id.clone()))
+        .unwrap()
+        .key;
+    admit(
+        &mut ring,
+        2,
+        command(
+            2,
+            Command::AssignTracker {
+                tracker: hip_key,
+                epoch: core.project_overview().profile_epoch,
+                bone: Some(Bone::Hip),
+            },
+        ),
+    );
+    let hip_sample = |at: u64, yaw_deg: f32| yaw_sample(hip_ch, at, yaw_deg);
+    let hmd_sample = |at: u64| {
+        WorldInput::Ingress(IngressEvent::Sample {
+            channel: ref_ch,
+            sample: RawSample {
+                captured_at: CaptureTime(ms(at)),
+                pose_time: PoseTime(ms(at)),
+                rotation: Some(RawRotation::from_wire_xyzw([0.0, 0.0, 0.0, 1.0])),
+                position: Some(slimevr_domain::Point::new(0.0, 1.65, 0.0)),
+                accel_mps2: None,
+                mag_ut: None,
+            },
+        })
+    };
+
+    admit(&mut ring, 4, hmd_sample(4));
+    admit(&mut ring, 4, hip_sample(4, 0.0));
+    core.advance(ring.seal(ms(4)), &mut out);
+
+    // Full reset, then first Yaw reset (heading_correction transitions from IDENTITY -> non-identity).
+    admit(&mut ring, 10, command(3, Command::Reset(ResetKind::Full)));
+    admit(&mut ring, 20, hip_sample(20, 40.0));
+    admit(&mut ring, 20, command(4, Command::Reset(ResetKind::Yaw)));
+    core.advance(ring.seal(ms(20)), &mut out);
+
+    // Second Yaw reset from non-identity (40 deg rotated -> 90 deg rotated) starts smoothing at t=100ms.
+    admit(&mut ring, 100, hip_sample(100, 130.0));
+    admit(&mut ring, 100, command(5, Command::Reset(ResetKind::Yaw)));
+    core.advance(ring.seal(ms(100)), &mut out);
+
+    let at_start = core
+        .project_overview()
+        .trackers
+        .iter()
+        .find(|r| r.key == hip_key)
+        .unwrap()
+        .clone();
+    // At t = 0, calibrated yaw is still ~90° (40° offset from 130°).
+    let start_yaw = at_start.rotation_deg.unwrap()[1];
+    assert!(
+        (start_yaw - 90.0).abs() < 0.5,
+        "expected yaw near 90 deg at smoothing start, got {start_yaw}"
+    );
+
+    // At t = 0.5 (300ms = 100ms + 200ms), t^2 = 0.25 -> 25% of the way from 90° to 0° (~67.5°).
+    core.advance(
+        SealedAdvance {
+            horizon: ms(300),
+            events: &[],
+        },
+        &mut out,
+    );
+    let at_mid = core
+        .project_overview()
+        .trackers
+        .iter()
+        .find(|r| r.key == hip_key)
+        .unwrap()
+        .clone();
+    assert!(at_mid.row_revision > at_start.row_revision);
+    let mid_yaw = at_mid.rotation_deg.unwrap()[1];
+    assert!(
+        (mid_yaw - 67.5).abs() < 1.0,
+        "expected quadratic ease midpoint near 67.5 deg (t^2 = 0.25), got {mid_yaw}"
+    );
+
+    // At t >= 1.0 (500ms = 100ms + 400ms), smoothing completes to 0°.
+    core.advance(
+        SealedAdvance {
+            horizon: ms(500),
+            events: &[],
+        },
+        &mut out,
+    );
+    let at_end = core
+        .project_overview()
+        .trackers
+        .iter()
+        .find(|r| r.key == hip_key)
+        .unwrap()
+        .clone();
+    assert!(at_end.row_revision > at_mid.row_revision);
+    let end_yaw = at_end.rotation_deg.unwrap()[1];
+    assert!(
+        end_yaw.abs() < 0.5,
+        "expected yaw near 0 deg at smoothing completion, got {end_yaw}"
+    );
+}
+
+#[test]
+fn height_calibration_uses_lowest_positional_hand_across_both_controllers() {
+    let mut core = engine();
+    let mut out = Collect::default();
+    let mut ring = AdmissionRing::new(64, 4);
+    let head_ch = channel(1, 0);
+    let left_ch = channel(1, 1);
+    let right_ch = channel(1, 2);
+    admit(&mut ring, 0, open(head_ch, TransportOrigin::Driver));
+    admit(
+        &mut ring,
+        0,
+        registered(
+            head_ch,
+            HardwareTrackerId::Driver {
+                hardware_id: "hmd".into(),
+            },
+            Some(Bone::Head),
+        ),
+    );
+    admit(
+        &mut ring,
+        0,
+        registered(
+            left_ch,
+            HardwareTrackerId::Driver {
+                hardware_id: "left".into(),
+            },
+            Some(Bone::LeftHand),
+        ),
+    );
+    admit(
+        &mut ring,
+        0,
+        registered(
+            right_ch,
+            HardwareTrackerId::Driver {
+                hardware_id: "right".into(),
+            },
+            Some(Bone::RightHand),
+        ),
+    );
+    admit(&mut ring, 0, command(1, Command::StartHeightCalibration));
+    core.advance(ring.seal(ms(0)), &mut out);
+
+    let down =
+        Rotation::<WorldSpace, WorldSpace>::from_euler_yxz(-std::f32::consts::FRAC_PI_2, 0.0, 0.0);
+    for t in (16..=400).step_by(16) {
+        // Left hand is held high (y = 1.1), right hand is on the floor (y = 0.02, pointing down).
+        admit(
+            &mut ring,
+            t,
+            sample_pose(
+                left_ch,
+                t,
+                Some(Rotation::IDENTITY),
+                Some(slimevr_domain::Point::new(-0.3, 1.1, 0.0)),
+            ),
+        );
+        admit(
+            &mut ring,
+            t,
+            sample_pose(
+                right_ch,
+                t,
+                Some(down),
+                Some(slimevr_domain::Point::new(0.3, 0.02, 0.0)),
+            ),
+        );
+        core.advance(ring.seal(ms(t)), &mut out);
+    }
+    assert_eq!(
+        core.calibration_status().height_status,
+        slimevr_solver::HeightCalibrationStatus::WaitingForRise
+    );
+}
+
+#[test]
+fn full_reset_while_seated_preserves_prior_floor_level() {
+    let mut core = engine();
+    let mut out = Collect::default();
+    let mut ring = AdmissionRing::new(16, 4);
+    let head = channel(1, 0);
+    let standing_eye_height = slimevr_domain::SkeletonProportions::DEFAULT.eye_height().0;
+
+    admit(&mut ring, 0, open(head, TransportOrigin::Driver));
+    admit(
+        &mut ring,
+        0,
+        registered(
+            head,
+            HardwareTrackerId::Driver {
+                hardware_id: "hmd-floor-guard".into(),
+            },
+            Some(Bone::Head),
+        ),
+    );
+    // Standing Full Reset sets floor near +0.10 m.
+    admit(
+        &mut ring,
+        0,
+        WorldInput::Ingress(IngressEvent::Sample {
+            channel: head,
+            sample: RawSample {
+                captured_at: CaptureTime(ms(0)),
+                pose_time: PoseTime(ms(0)),
+                rotation: Some(RawRotation::from_wire_xyzw([0.0, 0.0, 0.0, 1.0])),
+                accel_mps2: None,
+                mag_ut: None,
+                position: Some(slimevr_domain::Point::new(
+                    0.0,
+                    standing_eye_height + 0.10,
+                    0.0,
+                )),
+            },
+        }),
+    );
+    admit(&mut ring, 0, command(1, Command::Reset(ResetKind::Full)));
+    core.advance(ring.seal(ms(0)), &mut out);
+    let calibrated_floor = core.floor_level().0;
+    assert!((calibrated_floor - 0.10).abs() < 1e-4);
+
+    // Seated Full Reset (45 cm lower) must preserve the +0.10 m floor rather than dragging it to -0.35 m.
+    admit(
+        &mut ring,
+        10,
+        WorldInput::Ingress(IngressEvent::Sample {
+            channel: head,
+            sample: RawSample {
+                captured_at: CaptureTime(ms(10)),
+                pose_time: PoseTime(ms(10)),
+                rotation: Some(RawRotation::from_wire_xyzw([0.0, 0.0, 0.0, 1.0])),
+                accel_mps2: None,
+                mag_ut: None,
+                position: Some(slimevr_domain::Point::new(
+                    0.0,
+                    standing_eye_height - 0.35,
+                    0.0,
+                )),
+            },
+        }),
+    );
+    admit(&mut ring, 10, command(2, Command::Reset(ResetKind::Full)));
+    core.advance(ring.seal(ms(10)), &mut out);
+    assert!((core.floor_level().0 - calibrated_floor).abs() < 1e-6);
+
+    // Lying/tilted head full reset near standing height: pre-reset physical tilt must preserve floor
+    // even when ResetKind::Full levels virtual attitude.
+    let lying = slimevr_domain::Rotation::<slimevr_domain::BoneSpace, slimevr_domain::WorldSpace>::from_axis_angle(
+        slimevr_domain::Vector::Z,
+        90.0_f32.to_radians(),
+    );
+    admit(
+        &mut ring,
+        20,
+        WorldInput::Ingress(IngressEvent::Sample {
+            channel: head,
+            sample: RawSample {
+                captured_at: CaptureTime(ms(20)),
+                pose_time: PoseTime(ms(20)),
+                rotation: Some(RawRotation::from_wire_xyzw(lying.xyzw())),
+                accel_mps2: None,
+                mag_ut: None,
+                position: Some(slimevr_domain::Point::new(
+                    0.0,
+                    standing_eye_height + 0.45,
+                    0.0,
+                )),
+            },
+        }),
+    );
+    admit(&mut ring, 20, command(3, Command::Reset(ResetKind::Full)));
+    core.advance(ring.seal(ms(20)), &mut out);
+    assert!((core.floor_level().0 - calibrated_floor).abs() < 1e-6);
+}
+
+#[test]
+fn occluded_hmd_full_reset_does_not_overwrite_floor_with_cached_head_position() {
+    let mut core = engine();
+    let mut out = Collect::default();
+    let mut ring = AdmissionRing::new(16, 4);
+    let head = channel(1, 0);
+    let chest = channel(1, 1);
+    let standing_eye_height = slimevr_domain::SkeletonProportions::DEFAULT.eye_height().0;
+
+    admit(&mut ring, 0, open(head, TransportOrigin::Driver));
+    admit(
+        &mut ring,
+        0,
+        registered(
+            head,
+            HardwareTrackerId::Driver {
+                hardware_id: "hmd-occ-floor".into(),
+            },
+            Some(Bone::Head),
+        ),
+    );
+    admit(
+        &mut ring,
+        0,
+        registered(
+            chest,
+            HardwareTrackerId::Driver {
+                hardware_id: "chest-occ-floor".into(),
+            },
+            Some(Bone::UpperChest),
+        ),
+    );
+    admit(
+        &mut ring,
+        0,
+        WorldInput::Ingress(IngressEvent::Sample {
+            channel: head,
+            sample: RawSample {
+                captured_at: CaptureTime(ms(0)),
+                pose_time: PoseTime(ms(0)),
+                rotation: Some(RawRotation::from_wire_xyzw([0.0, 0.0, 0.0, 1.0])),
+                accel_mps2: None,
+                mag_ut: None,
+                position: Some(slimevr_domain::Point::new(
+                    0.0,
+                    standing_eye_height + 0.10,
+                    0.0,
+                )),
+            },
+        }),
+    );
+    admit(&mut ring, 0, sample(chest, 0, 0.0));
+    admit(&mut ring, 0, command(1, Command::Reset(ResetKind::Full)));
+    core.advance(ring.seal(ms(0)), &mut out);
+    assert!((core.floor_level().0 - 0.10).abs() < 1e-4);
+
+    // Move HMD to +0.60 m before occluding it; full reset while Occluded must NOT promote
+    // cached +0.60 head position into the floor level.
+    admit(
+        &mut ring,
+        10,
+        WorldInput::Ingress(IngressEvent::Sample {
+            channel: head,
+            sample: RawSample {
+                captured_at: CaptureTime(ms(10)),
+                pose_time: PoseTime(ms(10)),
+                rotation: Some(RawRotation::from_wire_xyzw([0.0, 0.0, 0.0, 1.0])),
+                accel_mps2: None,
+                mag_ut: None,
+                position: Some(slimevr_domain::Point::new(
+                    0.0,
+                    standing_eye_height + 0.60,
+                    0.0,
+                )),
+            },
+        }),
+    );
+    admit(
+        &mut ring,
+        10,
+        WorldInput::Ingress(IngressEvent::OcclusionChanged {
+            channel: head,
+            occluded: true,
+        }),
+    );
+    admit(&mut ring, 10, command(2, Command::Reset(ResetKind::Full)));
+    core.advance(ring.seal(ms(10)), &mut out);
+    assert!(
+        (core.floor_level().0 - 0.10).abs() < 1e-4,
+        "occluded HMD reset mutated floor from 0.10 to {}",
+        core.floor_level().0
+    );
+}
+
+#[test]
+fn height_calibration_ignores_stalled_lower_controller_on_other_hand_updates() {
+    use slimevr_solver::HeightCalibrationStatus;
+
+    let mut core = engine();
+    let mut out = Collect::default();
+    let mut ring = AdmissionRing::new(64, 4);
+    let left = channel(1, 0);
+    let right = channel(1, 1);
+
+    admit(&mut ring, 0, open(left, TransportOrigin::Driver));
+    admit(
+        &mut ring,
+        0,
+        registered(
+            left,
+            HardwareTrackerId::Driver {
+                hardware_id: "height-left".into(),
+            },
+            Some(Bone::LeftHand),
+        ),
+    );
+    admit(
+        &mut ring,
+        0,
+        registered(
+            right,
+            HardwareTrackerId::Driver {
+                hardware_id: "height-right".into(),
+            },
+            Some(Bone::RightHand),
+        ),
+    );
+    admit(&mut ring, 0, command(1, Command::StartHeightCalibration));
+    core.advance(ring.seal(ms(0)), &mut out);
+
+    let down_rot =
+        Rotation::<WorldSpace, WorldSpace>::from_euler_yxz(-std::f32::consts::FRAC_PI_2, 0.0, 0.0);
+    // One stalled downward sample on LeftHand at y = -0.15 m.
+    admit(
+        &mut ring,
+        16,
+        WorldInput::Ingress(IngressEvent::Sample {
+            channel: left,
+            sample: RawSample {
+                captured_at: CaptureTime(ms(16)),
+                pose_time: PoseTime(ms(16)),
+                rotation: Some(RawRotation::from_wire_xyzw(down_rot.xyzw())),
+                accel_mps2: None,
+                mag_ut: None,
+                position: Some(slimevr_domain::Point::new(0.0, -0.15, 0.0)),
+            },
+        }),
+    );
+    core.advance(ring.seal(ms(16)), &mut out);
+
+    // Subsequent RightHand updates must not clock LeftHand's single stale sample through 300 ms stability.
+    for at in (32..=400).step_by(16) {
+        admit(
+            &mut ring,
+            at,
+            WorldInput::Ingress(IngressEvent::Sample {
+                channel: right,
+                sample: RawSample {
+                    captured_at: CaptureTime(ms(at)),
+                    pose_time: PoseTime(ms(at)),
+                    rotation: Some(RawRotation::from_wire_xyzw(down_rot.xyzw())),
+                    accel_mps2: None,
+                    mag_ut: None,
+                    position: Some(slimevr_domain::Point::new(0.0, 0.50, 0.0)),
+                },
+            }),
+        );
+        core.advance(ring.seal(ms(at)), &mut out);
+    }
+
+    assert_ne!(
+        core.calibration_status().height_status,
+        HeightCalibrationStatus::WaitingForRise,
+        "stalled LeftHand sample was falsely stabilized using RightHand timestamps"
+    );
+}

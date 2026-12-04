@@ -1,0 +1,1195 @@
+use super::*;
+
+#[test]
+fn tracker_status_updated_sets_error_without_unpairing_and_updates_rest_calibration() {
+    let mut core = engine();
+    let mut out = Collect::default();
+    let mut ring = AdmissionRing::new(16, 4);
+    let ch = channel(1, 0);
+    let id = HardwareTrackerId::Udp {
+        device_mac_or_host: "AA:BB:CC:DD:EE:01".into(),
+        sensor_index: 0,
+    };
+    admit(&mut ring, 0, open(ch, TransportOrigin::Udp));
+    admit(&mut ring, 0, registered(ch, id, None));
+    core.advance(ring.seal(ms(0)), &mut out);
+
+    let key = core.project_overview().trackers[0].key;
+    admit(
+        &mut ring,
+        2,
+        command(
+            1,
+            Command::AssignTracker {
+                tracker: key,
+                epoch: core.project_overview().profile_epoch,
+                bone: Some(Bone::Hip),
+            },
+        ),
+    );
+    admit(&mut ring, 2, sample(ch, 2, 0.2));
+    core.advance(ring.seal(ms(2)), &mut out);
+    assert_eq!(
+        core.calibration_status().tracked_physical_bones,
+        1 << Bone::Hip.index()
+    );
+    assert_eq!(
+        core.tracker_facts(key).unwrap().completed_rest_calibration,
+        None
+    );
+
+    admit(
+        &mut ring,
+        100,
+        WorldInput::Ingress(IngressEvent::TrackerStatusUpdated {
+            channel: ch,
+            status: TrackerStatus::Error,
+            completed_rest_calibration: Some(false),
+        }),
+    );
+    core.advance(ring.seal(ms(100)), &mut out);
+
+    let error_overview = core.project_overview();
+    assert_eq!(error_overview.trackers.len(), 1);
+    assert_eq!(error_overview.trackers[0].key, key);
+    assert_eq!(error_overview.trackers[0].status, TrackerStatus::Error);
+    assert_eq!(
+        core.tracker_facts(key).unwrap().completed_rest_calibration,
+        Some(false)
+    );
+    assert_eq!(core.calibration_status().tracked_physical_bones, 0);
+
+    admit(
+        &mut ring,
+        200,
+        WorldInput::Ingress(IngressEvent::TrackerStatusUpdated {
+            channel: ch,
+            status: TrackerStatus::Active(ActiveStatus::Ok),
+            completed_rest_calibration: Some(true),
+        }),
+    );
+    core.advance(ring.seal(ms(200)), &mut out);
+
+    let ok_overview = core.project_overview();
+    assert_eq!(
+        ok_overview.trackers[0].status,
+        TrackerStatus::Active(ActiveStatus::Ok)
+    );
+    assert_eq!(
+        core.tracker_facts(key).unwrap().completed_rest_calibration,
+        Some(true)
+    );
+    assert_eq!(
+        core.calibration_status().tracked_physical_bones,
+        1 << Bone::Hip.index()
+    );
+}
+
+#[test]
+fn occluded_input_holds_last_valid_pose_until_disconnected() {
+    let mut core = engine();
+    let mut out = Collect::default();
+    let mut ring = AdmissionRing::new(32, 4);
+    let ch = channel(1, 0);
+    let head_ch = channel(2, 0);
+    let id = HardwareTrackerId::Driver {
+        hardware_id: "vr-hip".into(),
+    };
+    admit(&mut ring, 0, open(head_ch, TransportOrigin::Driver));
+    admit(
+        &mut ring,
+        0,
+        registered(
+            head_ch,
+            HardwareTrackerId::Driver {
+                hardware_id: "vr-head".into(),
+            },
+            Some(Bone::Head),
+        ),
+    );
+    admit(&mut ring, 0, open(ch, TransportOrigin::Driver));
+    admit(&mut ring, 0, registered(ch, id, Some(Bone::Hip)));
+    let turned = Rotation::<WorldSpace, WorldSpace>::from_euler_yxz(0.0, 0.6, 0.0);
+    admit(
+        &mut ring,
+        2,
+        sample_pose(head_ch, 2, Some(Rotation::IDENTITY), None),
+    );
+    admit(&mut ring, 2, sample_pose(ch, 2, Some(turned), None));
+    core.advance(ring.seal(ms(2)), &mut out);
+    let before = out.poses.last().unwrap().bones[Bone::Hip.index()].geometric_orientation;
+    assert!(before.angle_between(Rotation::IDENTITY) > 0.3);
+
+    admit(
+        &mut ring,
+        4,
+        WorldInput::Ingress(IngressEvent::OcclusionChanged {
+            channel: ch,
+            occluded: true,
+        }),
+    );
+    core.advance(ring.seal(ms(4)), &mut out);
+    let occluded_pose = out.poses.last().unwrap().bones[Bone::Hip.index()].geometric_orientation;
+    assert!(
+        occluded_pose.angle_between(before) < 1e-4,
+        "occluded tracker should hold last valid pose"
+    );
+
+    admit(&mut ring, 6, close(ch));
+    core.advance(ring.seal(ms(6)), &mut out);
+    let cleared = out.poses.last().unwrap().bones[Bone::Hip.index()].geometric_orientation;
+    assert!(
+        cleared.angle_between(before) > 0.3,
+        "disconnected tracker should clear bone input"
+    );
+}
+
+#[test]
+fn occluded_hand_controller_clears_solver_position_target_until_active_again() {
+    let mut core = engine();
+    let mut out = Collect::default();
+    let mut ring = AdmissionRing::new(16, 4);
+    let hand = channel(1, 0);
+    admit(&mut ring, 0, open(hand, TransportOrigin::Driver));
+    admit(
+        &mut ring,
+        0,
+        registered(
+            hand,
+            HardwareTrackerId::Driver {
+                hardware_id: "left-hand-occ".into(),
+            },
+            Some(Bone::LeftHand),
+        ),
+    );
+    let forward_target = slimevr_domain::Point::new(-0.20, 1.35, -0.45);
+    admit(
+        &mut ring,
+        0,
+        WorldInput::Ingress(IngressEvent::Sample {
+            channel: hand,
+            sample: RawSample {
+                captured_at: CaptureTime(ms(0)),
+                pose_time: PoseTime(ms(0)),
+                rotation: None,
+                accel_mps2: None,
+                mag_ut: None,
+                position: Some(forward_target),
+            },
+        }),
+    );
+    core.advance(ring.seal(ms(10)), &mut out);
+    let reached_wrist = out.poses.last().unwrap().bones[Bone::LeftLowerArm.index()].tail;
+    assert!(
+        reached_wrist.distance(forward_target) < 0.02,
+        "expected active controller to pull wrist near target, got dist={}",
+        reached_wrist.distance(forward_target)
+    );
+
+    // Transitioning LeftHand to Occluded via real driver OcclusionChanged must clear its
+    // positional IK target so the arm relaxes back to rest.
+    admit(
+        &mut ring,
+        20,
+        WorldInput::Ingress(IngressEvent::OcclusionChanged {
+            channel: hand,
+            occluded: true,
+        }),
+    );
+    core.advance(ring.seal(ms(250)), &mut out);
+    let relaxed_wrist = out.poses.last().unwrap().bones[Bone::LeftLowerArm.index()].tail;
+    assert!(
+        relaxed_wrist.distance(forward_target) > 0.25,
+        "expected occluded hand target to clear so arm relaxes from forward target, got z={}",
+        relaxed_wrist.0[2]
+    );
+
+    // Recovering several seconds later at a DIFFERENT point B must snap cleanly to B on the first frame
+    // rather than interpolating slowly from the old pre-occlusion point A.
+    let target_b = slimevr_domain::Point::new(-0.35, 1.50, -0.35);
+    admit(
+        &mut ring,
+        3250,
+        WorldInput::Ingress(IngressEvent::OcclusionChanged {
+            channel: hand,
+            occluded: false,
+        }),
+    );
+    admit(
+        &mut ring,
+        3250,
+        WorldInput::Ingress(IngressEvent::Sample {
+            channel: hand,
+            sample: RawSample {
+                captured_at: CaptureTime(ms(3250)),
+                pose_time: PoseTime(ms(3250)),
+                rotation: None,
+                accel_mps2: None,
+                mag_ut: None,
+                position: Some(target_b),
+            },
+        }),
+    );
+    core.advance(ring.seal(ms(3250)), &mut out);
+    let restored_wrist = out.poses.last().unwrap().bones[Bone::LeftLowerArm.index()].tail;
+    assert!(
+        restored_wrist.distance(target_b) < 0.02,
+        "expected active recovery at new point B to reach target_b on first frame without dragging from point A, got dist={}",
+        restored_wrist.distance(target_b)
+    );
+}
+
+#[test]
+fn driver_hmd_disconnect_with_battery_stays_disconnected_and_clears_solver_head() {
+    let mut core = engine();
+    let mut out = Collect::default();
+    let mut ring = AdmissionRing::new(32, 4);
+
+    let driver_ch = channel(1, 1);
+    admit(&mut ring, 0, open(driver_ch, TransportOrigin::Driver));
+    admit(
+        &mut ring,
+        0,
+        WorldInput::Ingress(IngressEvent::TrackerRegistered {
+            channel: driver_ch,
+            identity: TrackerIdentity::Persistent(HardwareTrackerId::Driver {
+                hardware_id: "hmd-1".into(),
+            }),
+            meta: TrackerHardwareMeta {
+                intended_role: Some(Bone::Head),
+                reliable_reference: true,
+                ..TrackerHardwareMeta::default()
+            },
+        }),
+    );
+    let head_rot = RawRotation::from_wire_xyzw(
+        Rotation::<slimevr_domain::SensorSpace, WorldSpace>::from_axis_angle(Vector::Y, 0.4).xyzw(),
+    );
+    admit(
+        &mut ring,
+        20,
+        WorldInput::Ingress(IngressEvent::Sample {
+            channel: driver_ch,
+            sample: RawSample {
+                captured_at: CaptureTime(ms(20)),
+                pose_time: PoseTime(ms(20)),
+                rotation: Some(head_rot),
+                position: Some(slimevr_domain::Point::new(0.0, 1.7, 0.0)),
+                accel_mps2: None,
+                mag_ut: None,
+            },
+        }),
+    );
+    core.advance(ring.seal(ms(20)), &mut out);
+    assert_eq!(core.solver_input_active(Bone::Head), (true, true));
+
+    // Occluded Head retains its last head position; Disconnected clears solver Head input completely.
+    admit(
+        &mut ring,
+        40,
+        WorldInput::Ingress(IngressEvent::TrackerStatusUpdated {
+            channel: driver_ch,
+            status: TrackerStatus::Occluded,
+            completed_rest_calibration: None,
+        }),
+    );
+    core.advance(ring.seal(ms(40)), &mut out);
+    assert_eq!(core.solver_input_active(Bone::Head), (true, true));
+
+    // Recovering directly from Occluded -> Ok must clear occlusion and apply updated Head positions.
+    admit(
+        &mut ring,
+        50,
+        WorldInput::Ingress(IngressEvent::TrackerStatusUpdated {
+            channel: driver_ch,
+            status: TrackerStatus::Active(ActiveStatus::Ok),
+            completed_rest_calibration: None,
+        }),
+    );
+    admit(
+        &mut ring,
+        50,
+        WorldInput::Ingress(IngressEvent::Sample {
+            channel: driver_ch,
+            sample: RawSample {
+                captured_at: CaptureTime(ms(50)),
+                pose_time: PoseTime(ms(50)),
+                rotation: Some(head_rot),
+                position: Some(slimevr_domain::Point::new(0.25, 1.82, -0.1)),
+                accel_mps2: None,
+                mag_ut: None,
+            },
+        }),
+    );
+    core.advance(ring.seal(ms(50)), &mut out);
+    // Advance one 2ms solver tick with another pose sample so the solver steps cleanly to t=52ms.
+    admit(
+        &mut ring,
+        52,
+        WorldInput::Ingress(IngressEvent::Sample {
+            channel: driver_ch,
+            sample: RawSample {
+                captured_at: CaptureTime(ms(52)),
+                pose_time: PoseTime(ms(52)),
+                rotation: Some(head_rot),
+                position: Some(slimevr_domain::Point::new(0.25, 1.82, -0.1)),
+                accel_mps2: None,
+                mag_ut: None,
+            },
+        }),
+    );
+    core.advance(ring.seal(ms(52)), &mut out);
+    let head_pos = out.poses.last().unwrap().bones[Bone::Head.index()].head.0;
+    assert!(
+        head_pos[0] > 0.05 && head_pos[1] > 1.72 && (head_pos[2]) < -0.02,
+        "Occluded -> Ok must deliver updated Head positions to solver (got {head_pos:?})"
+    );
+    assert_eq!(
+        core.project_overview().trackers[0].status,
+        TrackerStatus::Active(ActiveStatus::Ok)
+    );
+
+    admit(
+        &mut ring,
+        60,
+        WorldInput::Ingress(IngressEvent::TrackerStatusUpdated {
+            channel: driver_ch,
+            status: TrackerStatus::Disconnected,
+            completed_rest_calibration: None,
+        }),
+    );
+    core.advance(ring.seal(ms(60)), &mut out);
+    let after_disc = core.project_overview();
+    assert_eq!(after_disc.trackers[0].status, TrackerStatus::Disconnected);
+    assert_eq!(after_disc.trackers[0].assigned_bone, Some(Bone::Head));
+    assert_eq!(core.solver_input_active(Bone::Head), (false, false));
+
+    // Reconnect with identical pre-disconnect pose -> solver Head input resumes.
+    admit(
+        &mut ring,
+        80,
+        WorldInput::Ingress(IngressEvent::TrackerStatusUpdated {
+            channel: driver_ch,
+            status: TrackerStatus::Active(ActiveStatus::Ok),
+            completed_rest_calibration: None,
+        }),
+    );
+    admit(
+        &mut ring,
+        80,
+        WorldInput::Ingress(IngressEvent::Sample {
+            channel: driver_ch,
+            sample: RawSample {
+                captured_at: CaptureTime(ms(80)),
+                pose_time: PoseTime(ms(80)),
+                rotation: Some(head_rot),
+                position: Some(slimevr_domain::Point::new(0.0, 1.7, 0.0)),
+                accel_mps2: None,
+                mag_ut: None,
+            },
+        }),
+    );
+    core.advance(ring.seal(ms(80)), &mut out);
+    assert_eq!(core.solver_input_active(Bone::Head), (true, true));
+}
+
+#[test]
+fn driver_hmd_reclaims_head_across_osc_takeover_and_release_without_fighting_manual_unassign() {
+    let mut core = engine();
+    let mut out = Collect::default();
+    let mut ring = AdmissionRing::new(64, 4);
+
+    let driver_ch = channel(1, 1);
+    let osc_ch = channel(2, 1);
+    admit(&mut ring, 0, open(driver_ch, TransportOrigin::Driver));
+    admit(&mut ring, 0, open(osc_ch, TransportOrigin::VrChatOsc));
+    admit(
+        &mut ring,
+        0,
+        WorldInput::Ingress(IngressEvent::TrackerRegistered {
+            channel: driver_ch,
+            identity: TrackerIdentity::Persistent(HardwareTrackerId::Driver {
+                hardware_id: "hmd-main".into(),
+            }),
+            meta: TrackerHardwareMeta {
+                intended_role: Some(Bone::Head),
+                reliable_reference: true,
+                ..TrackerHardwareMeta::default()
+            },
+        }),
+    );
+    core.advance(ring.seal(ms(0)), &mut out);
+    let hmd_key = core.project_overview().trackers[0].key;
+
+    // 1) HMD goes Disconnected -> OSC Head claims Bone::Head -> OSC leaves -> HMD returns online.
+    admit(
+        &mut ring,
+        20,
+        WorldInput::Ingress(IngressEvent::TrackerStatusUpdated {
+            channel: driver_ch,
+            status: TrackerStatus::Disconnected,
+            completed_rest_calibration: None,
+        }),
+    );
+    admit(
+        &mut ring,
+        20,
+        WorldInput::Ingress(IngressEvent::TrackerRegistered {
+            channel: osc_ch,
+            identity: TrackerIdentity::Ephemeral {
+                origin: slimevr_domain::EphemeralOrigin::VrChatOsc,
+                name: "osc-head".into(),
+            },
+            meta: TrackerHardwareMeta {
+                intended_role: Some(Bone::Head),
+                ..TrackerHardwareMeta::default()
+            },
+        }),
+    );
+    core.advance(ring.seal(ms(20)), &mut out);
+    let osc_key = core
+        .project_overview()
+        .trackers
+        .iter()
+        .find(|r| r.key != hmd_key)
+        .unwrap()
+        .key;
+    assert_eq!(
+        core.project_overview()
+            .trackers
+            .iter()
+            .find(|r| r.key == osc_key)
+            .unwrap()
+            .assigned_bone,
+        Some(Bone::Head)
+    );
+    assert_eq!(
+        core.project_overview()
+            .trackers
+            .iter()
+            .find(|r| r.key == hmd_key)
+            .unwrap()
+            .assigned_bone,
+        None
+    );
+
+    // OSC leaves while HMD is still offline, then HMD returns -> HMD reclaims Bone::Head.
+    admit(
+        &mut ring,
+        40,
+        WorldInput::Ingress(IngressEvent::TrackerUnpaired { channel: osc_ch }),
+    );
+    core.advance(ring.seal(ms(40)), &mut out);
+    admit(
+        &mut ring,
+        60,
+        WorldInput::Ingress(IngressEvent::TrackerStatusUpdated {
+            channel: driver_ch,
+            status: TrackerStatus::Active(ActiveStatus::Ok),
+            completed_rest_calibration: None,
+        }),
+    );
+    core.advance(ring.seal(ms(60)), &mut out);
+    assert_eq!(
+        core.project_overview()
+            .trackers
+            .iter()
+            .find(|r| r.key == hmd_key)
+            .unwrap()
+            .assigned_bone,
+        Some(Bone::Head)
+    );
+
+    // 2) HMD offline -> OSC takes Head -> HMD returns while OSC is still present (must NOT steal!)
+    // -> OSC leaves -> HMD reclaims Head on occupant-leave edge.
+    admit(
+        &mut ring,
+        80,
+        WorldInput::Ingress(IngressEvent::TrackerStatusUpdated {
+            channel: driver_ch,
+            status: TrackerStatus::Disconnected,
+            completed_rest_calibration: None,
+        }),
+    );
+    admit(
+        &mut ring,
+        80,
+        WorldInput::Ingress(IngressEvent::TrackerRegistered {
+            channel: osc_ch,
+            identity: TrackerIdentity::Ephemeral {
+                origin: slimevr_domain::EphemeralOrigin::VrChatOsc,
+                name: "osc-head-2".into(),
+            },
+            meta: TrackerHardwareMeta {
+                intended_role: Some(Bone::Head),
+                ..TrackerHardwareMeta::default()
+            },
+        }),
+    );
+    core.advance(ring.seal(ms(80)), &mut out);
+    admit(
+        &mut ring,
+        100,
+        WorldInput::Ingress(IngressEvent::TrackerStatusUpdated {
+            channel: driver_ch,
+            status: TrackerStatus::Active(ActiveStatus::Ok),
+            completed_rest_calibration: None,
+        }),
+    );
+    core.advance(ring.seal(ms(100)), &mut out);
+    assert_eq!(
+        core.project_overview()
+            .trackers
+            .iter()
+            .find(|r| r.key == hmd_key)
+            .unwrap()
+            .assigned_bone,
+        None,
+        "returning HMD must not steal Head from an active occupant"
+    );
+
+    admit(
+        &mut ring,
+        120,
+        WorldInput::Ingress(IngressEvent::TrackerUnpaired { channel: osc_ch }),
+    );
+    core.advance(ring.seal(ms(120)), &mut out);
+    assert_eq!(
+        core.project_overview()
+            .trackers
+            .iter()
+            .find(|r| r.key == hmd_key)
+            .unwrap()
+            .assigned_bone,
+        Some(Bone::Head),
+        "HMD must reclaim Head when competing occupant leaves"
+    );
+
+    // 3) Explicit user unassign from Head sets manual opt-out; disconnect+reconnect does NOT reclaim
+    // until ResetTrackerAssignments.
+    let epoch = core.project_overview().profile_epoch;
+    admit(
+        &mut ring,
+        140,
+        command(
+            1,
+            Command::AssignTracker {
+                tracker: hmd_key,
+                epoch,
+                bone: None,
+            },
+        ),
+    );
+    core.advance(ring.seal(ms(140)), &mut out);
+    admit(
+        &mut ring,
+        160,
+        WorldInput::Ingress(IngressEvent::TrackerStatusUpdated {
+            channel: driver_ch,
+            status: TrackerStatus::Disconnected,
+            completed_rest_calibration: None,
+        }),
+    );
+    core.advance(ring.seal(ms(160)), &mut out);
+    admit(
+        &mut ring,
+        180,
+        WorldInput::Ingress(IngressEvent::TrackerStatusUpdated {
+            channel: driver_ch,
+            status: TrackerStatus::Active(ActiveStatus::Ok),
+            completed_rest_calibration: None,
+        }),
+    );
+    core.advance(ring.seal(ms(180)), &mut out);
+    assert_eq!(
+        core.project_overview()
+            .trackers
+            .iter()
+            .find(|r| r.key == hmd_key)
+            .unwrap()
+            .assigned_bone,
+        None,
+        "manually unassigned HMD must stay unassigned across status reconnect"
+    );
+
+    // 4) Closing driver session and opening a new session with the same hardware ID keeps manual opt-out
+    // until ResetTrackerAssignments; and manually moving OSC off Head wakes a waiting present HMD.
+    admit(
+        &mut ring,
+        200,
+        WorldInput::Ingress(IngressEvent::SessionClosed {
+            session: driver_ch.session,
+        }),
+    );
+    core.advance(ring.seal(ms(200)), &mut out);
+    let driver_ch2 = channel(3, 1);
+    admit(&mut ring, 220, open(driver_ch2, TransportOrigin::Driver));
+    admit(
+        &mut ring,
+        220,
+        WorldInput::Ingress(IngressEvent::TrackerRegistered {
+            channel: driver_ch2,
+            identity: TrackerIdentity::Persistent(HardwareTrackerId::Driver {
+                hardware_id: "hmd-main".into(),
+            }),
+            meta: TrackerHardwareMeta {
+                intended_role: Some(Bone::Head),
+                reliable_reference: true,
+                ..TrackerHardwareMeta::default()
+            },
+        }),
+    );
+    core.advance(ring.seal(ms(220)), &mut out);
+    assert_eq!(
+        core.project_overview()
+            .trackers
+            .iter()
+            .find(|r| r.key == hmd_key)
+            .unwrap()
+            .assigned_bone,
+        None,
+        "manually unassigned HMD must stay unassigned across SessionClosed reconnect"
+    );
+
+    let epoch = core.project_overview().profile_epoch;
+    admit(
+        &mut ring,
+        240,
+        command(2, Command::ResetTrackerAssignments { epoch }),
+    );
+    core.advance(ring.seal(ms(240)), &mut out);
+    assert_eq!(
+        core.project_overview()
+            .trackers
+            .iter()
+            .find(|r| r.key == hmd_key)
+            .unwrap()
+            .assigned_bone,
+        Some(Bone::Head),
+        "ResetTrackerAssignments restores Head role after explicit unassign"
+    );
+
+    // OSC steals Head while HMD is offline -> HMD returns online -> manually moving OSC to Chest wakes HMD.
+    admit(
+        &mut ring,
+        260,
+        WorldInput::Ingress(IngressEvent::TrackerStatusUpdated {
+            channel: driver_ch2,
+            status: TrackerStatus::Disconnected,
+            completed_rest_calibration: None,
+        }),
+    );
+    admit(
+        &mut ring,
+        260,
+        WorldInput::Ingress(IngressEvent::TrackerRegistered {
+            channel: osc_ch,
+            identity: TrackerIdentity::Ephemeral {
+                origin: slimevr_domain::EphemeralOrigin::VrChatOsc,
+                name: "osc-head-3".into(),
+            },
+            meta: TrackerHardwareMeta {
+                intended_role: Some(Bone::Head),
+                ..TrackerHardwareMeta::default()
+            },
+        }),
+    );
+    core.advance(ring.seal(ms(260)), &mut out);
+    let osc_key3 = core
+        .project_overview()
+        .trackers
+        .iter()
+        .find(|r| r.key != hmd_key)
+        .unwrap()
+        .key;
+    admit(
+        &mut ring,
+        280,
+        WorldInput::Ingress(IngressEvent::TrackerStatusUpdated {
+            channel: driver_ch2,
+            status: TrackerStatus::Active(ActiveStatus::Ok),
+            completed_rest_calibration: None,
+        }),
+    );
+    core.advance(ring.seal(ms(280)), &mut out);
+    let epoch = core.project_overview().profile_epoch;
+    admit(
+        &mut ring,
+        300,
+        command(
+            3,
+            Command::AssignTracker {
+                tracker: osc_key3,
+                epoch,
+                bone: Some(Bone::UpperChest),
+            },
+        ),
+    );
+    core.advance(ring.seal(ms(300)), &mut out);
+    assert_eq!(
+        core.project_overview()
+            .trackers
+            .iter()
+            .find(|r| r.key == hmd_key)
+            .unwrap()
+            .assigned_bone,
+        Some(Bone::Head),
+        "moving active occupant off Head must wake waiting HMD"
+    );
+}
+
+#[test]
+fn warmup_indicator_requires_genuine_temperature_samples_and_flags_bmi160_cold_start() {
+    use slimevr_state::{IMU_TYPE_BMI160, TrackerWarmupState};
+
+    let mut core = engine();
+    let mut out = Collect::default();
+    let mut ring = AdmissionRing::new(64, 4);
+
+    let udp_ch = channel(1, 0);
+    let bmi_ch = channel(2, 0);
+    admit(&mut ring, 0, open(udp_ch, TransportOrigin::Udp));
+    admit(&mut ring, 0, open(bmi_ch, TransportOrigin::Udp));
+    admit(
+        &mut ring,
+        0,
+        WorldInput::Ingress(IngressEvent::TrackerRegistered {
+            channel: udp_ch,
+            identity: TrackerIdentity::Persistent(HardwareTrackerId::Udp {
+                device_mac_or_host: "AA:BB:CC:DD:EE:01".into(),
+                sensor_index: 0,
+            }),
+            meta: TrackerHardwareMeta {
+                imu_type: 11, // BMI270
+                ..TrackerHardwareMeta::default()
+            },
+        }),
+    );
+    admit(
+        &mut ring,
+        0,
+        WorldInput::Ingress(IngressEvent::TrackerRegistered {
+            channel: bmi_ch,
+            identity: TrackerIdentity::Persistent(HardwareTrackerId::Udp {
+                device_mac_or_host: "AA:BB:CC:DD:EE:02".into(),
+                sensor_index: 0,
+            }),
+            meta: TrackerHardwareMeta {
+                imu_type: IMU_TYPE_BMI160,
+                ..TrackerHardwareMeta::default()
+            },
+        }),
+    );
+    core.advance(ring.seal(ms(0)), &mut out);
+
+    // At t=0: StartupHold for non-reliable IMU trackers.
+    let ov0 = core.project_overview();
+    assert_eq!(
+        ov0.trackers[0].warmup_state,
+        TrackerWarmupState::StartupHold { remaining_secs: 25 }
+    );
+
+    // BMI160 dropping below 15C only 2s after an initial warm sample (within 10s decimation) still flags ColdStart.
+    admit(
+        &mut ring,
+        1_000,
+        WorldInput::Ingress(IngressEvent::Telemetry {
+            channel: bmi_ch,
+            captured_at: CaptureTime(ms(1_000)),
+            battery_pct: None,
+            volts: None,
+            temp_c: Some(16.0),
+            rssi_dbm: None,
+        }),
+    );
+    core.advance(ring.seal(ms(1_000)), &mut out);
+    assert_ne!(
+        core.project_overview().trackers[1].warmup_state,
+        TrackerWarmupState::ColdStart
+    );
+    admit(
+        &mut ring,
+        3_000,
+        WorldInput::Ingress(IngressEvent::Telemetry {
+            channel: bmi_ch,
+            captured_at: CaptureTime(ms(3_000)),
+            battery_pct: None,
+            volts: None,
+            temp_c: Some(12.5),
+            rssi_dbm: None,
+        }),
+    );
+    // One genuine temperature on udp_ch at t=1s, followed only by RSSI for 3 minutes -> MUST NOT become Stable!
+    admit(
+        &mut ring,
+        1_000,
+        WorldInput::Ingress(IngressEvent::Telemetry {
+            channel: udp_ch,
+            captured_at: CaptureTime(ms(1_000)),
+            battery_pct: None,
+            volts: None,
+            temp_c: Some(28.0),
+            rssi_dbm: None,
+        }),
+    );
+    core.advance(ring.seal(ms(3_000)), &mut out);
+    assert_eq!(
+        core.project_overview().trackers[1].warmup_state,
+        TrackerWarmupState::ColdStart
+    );
+
+    for sec in (5_u64..=180).step_by(4) {
+        let t = sec * 1_000;
+        admit(
+            &mut ring,
+            t,
+            WorldInput::Ingress(IngressEvent::Telemetry {
+                channel: udp_ch,
+                captured_at: CaptureTime(ms(t)),
+                battery_pct: None,
+                volts: None,
+                temp_c: None,
+                rssi_dbm: Some(-55),
+            }),
+        );
+        core.advance(ring.seal(ms(t)), &mut out);
+    }
+    let after_rssi_only = core.project_overview();
+    assert_ne!(
+        after_rssi_only.trackers[0].warmup_state,
+        TrackerWarmupState::Stable,
+        "a single temp sample followed only by RSSI must never become Stable"
+    );
+    assert_eq!(
+        after_rssi_only.trackers[0].warmup_state,
+        TrackerWarmupState::Unknown
+    );
+
+    // Equal temperature returning after a >60s stale gap (28.0 at t=181s) must start WarmingUp, NOT jump straight to Stable.
+    admit(
+        &mut ring,
+        181_000,
+        WorldInput::Ingress(IngressEvent::Telemetry {
+            channel: udp_ch,
+            captured_at: CaptureTime(ms(181_000)),
+            battery_pct: None,
+            volts: None,
+            temp_c: Some(28.0),
+            rssi_dbm: None,
+        }),
+    );
+    core.advance(ring.seal(ms(181_000)), &mut out);
+    assert!(matches!(
+        core.project_overview().trackers[0].warmup_state,
+        TrackerWarmupState::WarmingUp { .. }
+    ));
+
+    // Genuine repeated identical temperature packets over >=120s must reach Stable once the 28.0C sample ages out.
+    let prev_rev = after_rssi_only.trackers[0].row_revision;
+    for sec in (184_u64..=380).step_by(4) {
+        let t = sec * 1_000;
+        let temp_c = (sec % 12 == 0).then_some(32.5);
+        admit(
+            &mut ring,
+            t,
+            WorldInput::Ingress(IngressEvent::Telemetry {
+                channel: udp_ch,
+                captured_at: CaptureTime(ms(t)),
+                battery_pct: None,
+                volts: None,
+                temp_c,
+                rssi_dbm: Some(-55),
+            }),
+        );
+        core.advance(ring.seal(ms(t)), &mut out);
+    }
+    let stable_ov = core.project_overview();
+    assert_eq!(
+        stable_ov.trackers[0].warmup_state,
+        TrackerWarmupState::Stable
+    );
+    assert!(stable_ov.trackers[0].row_revision > prev_rev);
+}
+
+#[test]
+fn fallback_routing_persists_torso_and_legs_only_excluding_arms_and_sole_trackers() {
+    let mut core = engine();
+    let mut ring = AdmissionRing::new(64, 8);
+    let mut out = Collect::default();
+
+    let drv = channel(1, 0);
+    start_driver(&mut ring, 0, drv);
+    let thigh_ch = channel(2, 0);
+    let shin_ch = channel(3, 0);
+    let upper_arm_ch = channel(4, 0);
+    let lower_arm_ch = channel(5, 0);
+    let right_leg_ch = channel(6, 0);
+
+    for (idx, (ch, mac)) in [
+        (thigh_ch, "aa:00:00:00:00:01"),
+        (shin_ch, "aa:00:00:00:00:02"),
+        (upper_arm_ch, "aa:00:00:00:00:03"),
+        (lower_arm_ch, "aa:00:00:00:00:04"),
+        (right_leg_ch, "aa:00:00:00:00:05"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        admit(&mut ring, idx as u64 + 1, open(ch, TransportOrigin::Udp));
+        admit(
+            &mut ring,
+            idx as u64 + 1,
+            registered(
+                ch,
+                HardwareTrackerId::Udp {
+                    device_mac_or_host: mac.into(),
+                    sensor_index: 0,
+                },
+                None,
+            ),
+        );
+        admit(&mut ring, idx as u64 + 1, sample(ch, idx as u64 + 1, 0.0));
+    }
+    core.advance(ring.seal(ms(10)), &mut out);
+
+    let ov = core.project_overview();
+    let epoch = ov.profile_epoch;
+    let bones = [
+        Bone::LeftUpperLeg,
+        Bone::LeftLowerLeg,
+        Bone::LeftUpperArm,
+        Bone::LeftLowerArm,
+        Bone::RightUpperLeg,
+    ];
+    for (idx, bone) in bones.into_iter().enumerate() {
+        let key = ov.trackers[idx + 1].key;
+        admit(
+            &mut ring,
+            20 + idx as u64,
+            command(
+                100 + idx as u64,
+                Command::AssignTracker {
+                    tracker: key,
+                    epoch,
+                    bone: Some(bone),
+                },
+            ),
+        );
+    }
+    core.advance(ring.seal(ms(30)), &mut out);
+
+    let thigh_key = ov.trackers[1].key;
+    let arm_key = ov.trackers[3].key;
+    let right_leg_key = ov.trackers[5].key;
+    assert_ne!(
+        core.topology_log().latest().active_routes[Bone::LeftUpperLeg.index()]
+            & slimevr_domain::ROUTE_DRIVER,
+        0
+    );
+    assert_ne!(
+        core.topology_log().latest().active_routes[Bone::LeftUpperArm.index()]
+            & slimevr_domain::ROUTE_DRIVER,
+        0
+    );
+    assert_ne!(
+        core.topology_log().latest().active_routes[Bone::RightUpperLeg.index()]
+            & slimevr_domain::ROUTE_DRIVER,
+        0
+    );
+
+    // Keep shin, lower arm alive at t=4_000 while thigh, upper arm, and sole right leg time out at t=5_500.
+    admit(&mut ring, 4_000, sample(shin_ch, 4_000, 0.1));
+    admit(&mut ring, 4_000, sample(lower_arm_ch, 4_000, 0.1));
+    core.advance(ring.seal(ms(5_500)), &mut out);
+
+    let ov_timeout = core.project_overview();
+    let find = |k| ov_timeout.trackers.iter().find(|t| t.key == k).unwrap();
+    assert!(
+        find(thigh_key).fallback_active,
+        "LeftUpperLeg should enter fallback while LeftLowerLeg is live"
+    );
+    assert!(
+        !find(arm_key).fallback_active,
+        "arms/elbows must never enter fallback"
+    );
+    assert!(
+        !find(right_leg_key).fallback_active,
+        "sole tracker on right leg has no live sibling"
+    );
+
+    // TimedOut tracker in fallback clears its solver input so input::fallback estimates it live.
+    assert!(!core.solver_input_active(Bone::LeftUpperLeg).0);
+
+    // Close thigh and right leg sessions -> Disconnected:
+    // LeftUpperLeg stays in fallback and routed, while sole RightUpperLeg drops its route.
+    admit(&mut ring, 6_000, close(thigh_ch));
+    admit(&mut ring, 6_000, close(right_leg_ch));
+    core.advance(ring.seal(ms(6_000)), &mut out);
+    let ov_disc = core.project_overview();
+    assert!(
+        ov_disc
+            .trackers
+            .iter()
+            .find(|t| t.key == thigh_key)
+            .unwrap()
+            .fallback_active
+    );
+    assert!(
+        !ov_disc
+            .trackers
+            .iter()
+            .find(|t| t.key == right_leg_key)
+            .unwrap()
+            .fallback_active
+    );
+    assert_ne!(
+        core.topology_log().latest().active_routes[Bone::LeftUpperLeg.index()]
+            & slimevr_domain::ROUTE_DRIVER,
+        0
+    );
+    assert_eq!(
+        core.topology_log().latest().active_routes[Bone::RightUpperLeg.index()]
+            & slimevr_domain::ROUTE_DRIVER,
+        0
+    );
+
+    // Turning fallbackTracking off drops the fallback route immediately.
+    admit(
+        &mut ring,
+        6_100,
+        command(
+            200,
+            Command::SetEngineSetting {
+                key: "fallbackTracking".into(),
+                json: "false".into(),
+            },
+        ),
+    );
+    core.advance(ring.seal(ms(6_100)), &mut out);
+    let ov_off = core.project_overview();
+    assert!(
+        !ov_off
+            .trackers
+            .iter()
+            .find(|t| t.key == thigh_key)
+            .unwrap()
+            .fallback_active
+    );
+    assert_eq!(
+        core.topology_log().latest().active_routes[Bone::LeftUpperLeg.index()]
+            & slimevr_domain::ROUTE_DRIVER,
+        0
+    );
+}
+
+#[test]
+fn connection_health_tracks_freeze_reconnect_ignores_wom_sleep_and_bounds_events() {
+    use crate::{ConnectionEventReason, MAX_CONNECTION_EVENTS};
+
+    let mut core = engine();
+    let mut ring = AdmissionRing::new(64, 8);
+    let mut out = Collect::default();
+
+    let hid_ch = channel(1, 0);
+    admit(&mut ring, 0, open(hid_ch, TransportOrigin::HidV3));
+    admit(
+        &mut ring,
+        0,
+        registered(
+            hid_ch,
+            HardwareTrackerId::HidRadioV3 {
+                hardware_id: [0x10, 0, 0, 0, 0, 0, 0, 1],
+            },
+            Some(Bone::Hip),
+        ),
+    );
+    admit(&mut ring, 0, sample(hid_ch, 0, 0.0));
+    core.advance(ring.seal(ms(0)), &mut out);
+    let key = core.project_overview().trackers[0].key;
+
+    // Ping keeps status Ok while rotation stops -> 1 Hz warmup/health pass flags Frozen after >= 2s.
+    admit(
+        &mut ring,
+        1_500,
+        WorldInput::Ingress(IngressEvent::PingRtt {
+            channel: hid_ch,
+            captured_at: CaptureTime(ms(1_500)),
+            rtt_ms: 8,
+        }),
+    );
+    core.advance(ring.seal(ms(2_100)), &mut out);
+    let h1 = core.connection_health();
+    assert_eq!(h1.tracker_health[0].drop_count, 1);
+    assert!(h1.tracker_health[0].is_frozen);
+    assert_eq!(
+        h1.events.last().unwrap().reason,
+        ConnectionEventReason::Frozen
+    );
+
+    // Rotation resumes -> clears Frozen and logs Reconnected without adding another drop.
+    admit(&mut ring, 2_500, sample(hid_ch, 2_500, 0.2));
+    core.advance(ring.seal(ms(2_500)), &mut out);
+    let h2 = core.connection_health();
+    assert_eq!(h2.tracker_health[0].drop_count, 1);
+    assert!(!h2.tracker_health[0].is_frozen);
+    assert_eq!(
+        h2.events.last().unwrap().reason,
+        ConnectionEventReason::Reconnected
+    );
+
+    // HID WOM sleep must NOT count as a drop.
+    admit(
+        &mut ring,
+        3_000,
+        WorldInput::Ingress(IngressEvent::WakeOnMotion {
+            channel: hid_ch,
+            captured_at: CaptureTime(ms(3_000)),
+            deadline: Some(ms(6_000)),
+        }),
+    );
+    core.advance(ring.seal(ms(5_500)), &mut out);
+    assert_eq!(
+        core.project_overview().trackers[0].status,
+        TrackerStatus::Active(ActiveStatus::Sleeping)
+    );
+    assert_eq!(core.connection_health().tracker_health[0].drop_count, 1);
+
+    // Clear command resets event list and drop counts.
+    admit(&mut ring, 6_000, command(1, Command::ClearConnectionEvents));
+    core.advance(ring.seal(ms(6_000)), &mut out);
+    let cleared = core.connection_health();
+    assert!(cleared.events.is_empty());
+    assert_eq!(cleared.tracker_health[0].drop_count, 0);
+
+    // Exceeding MAX_CONNECTION_EVENTS wraps cleanly at 64.
+    let mut t = 7_000u64;
+    for i in 0..40u64 {
+        admit(
+            &mut ring,
+            t,
+            WorldInput::Ingress(IngressEvent::TrackerStatusUpdated {
+                channel: hid_ch,
+                status: TrackerStatus::Active(ActiveStatus::TimedOut),
+                completed_rest_calibration: None,
+            }),
+        );
+        core.advance(ring.seal(ms(t)), &mut out);
+        t += 100;
+        admit(
+            &mut ring,
+            t,
+            WorldInput::Ingress(IngressEvent::TrackerStatusUpdated {
+                channel: hid_ch,
+                status: TrackerStatus::Active(ActiveStatus::Ok),
+                completed_rest_calibration: None,
+            }),
+        );
+        core.advance(ring.seal(ms(t)), &mut out);
+        t += 100;
+        let _ = i;
+    }
+    let wrapped = core.connection_health();
+    assert_eq!(wrapped.events.len(), MAX_CONNECTION_EVENTS);
+    assert_eq!(wrapped.tracker_health[0].key, key);
+    assert_eq!(wrapped.tracker_health[0].drop_count, 40);
+}
