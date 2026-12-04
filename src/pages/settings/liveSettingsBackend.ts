@@ -1,10 +1,13 @@
 import { cleanup, computed, effect, Picker, signal, untracked } from "nsh";
 import { CUSTOM_SOUND_SLOTS, type CustomSoundSlot } from "../../desktop/audio";
 import { isDateFormatPreference, type DateFormatPreference } from "../../lib/dateFormat";
-import type { Bone, ChecklistStepId, EngineStore, ProfileEpoch, Translate } from "../../store";
+import type { Bone, ChecklistStepId, EngineStore, ProfileEpoch, TrackerKey, Translate } from "../../store";
 import { SLIMEVR_FONTS, type SlimeFontId } from "../../themes/fonts";
 import {
   LOG_LEVELS,
+  type ConnectionEventItem,
+  type ConnectionEventReason,
+  type ConnectionHealthSnapshot,
   type LogEntry,
   type LogFileItem,
   type LogLevel,
@@ -19,6 +22,7 @@ import {
   type SettingValues,
   type SettingsBackend,
   type Shortcut,
+  type TrackerConnectionHealth,
   type VmcAvatarOption,
   type VmcStatus,
   type VrcOscStatus,
@@ -87,6 +91,9 @@ export interface NativeSettingsAdapter {
   getLogs?(): unknown;
   getLogsRevision?(): string;
   clearLogs?(): void;
+  getConnectionHealth?(): unknown;
+  clearConnectionEvents?(): void;
+  diagnosticsActive?: () => boolean;
   listLogFiles?(): unknown;
   readLogFile?(fileId: string): unknown;
   openLogsDirectory?(): void | Promise<void>;
@@ -321,6 +328,78 @@ function parseLogFiles(raw: unknown): readonly LogFileItem[] {
   return out;
 }
 
+const CONNECTION_EVENT_REASONS: readonly ConnectionEventReason[] = [
+  "disconnected",
+  "timed_out",
+  "error",
+  "occluded",
+  "frozen",
+  "reconnected",
+];
+
+function parseTrackerKey(raw: unknown): TrackerKey | null {
+  if (!raw || typeof raw !== "object") return null;
+  const obj = raw as Record<string, unknown>;
+  if (
+    typeof obj.slot !== "number"
+    || !Number.isFinite(obj.slot)
+    || typeof obj.generation !== "number"
+    || !Number.isFinite(obj.generation)
+  ) {
+    return null;
+  }
+  return { slot: obj.slot, generation: obj.generation };
+}
+
+function parseConnectionHealth(raw: unknown): ConnectionHealthSnapshot | null {
+  if (!raw || typeof raw !== "object") return null;
+  const obj = raw as Record<string, unknown>;
+  if (typeof obj.revision !== "number" || !Number.isFinite(obj.revision)) return null;
+  const sessionDurationMs = typeof obj.sessionDurationMs === "number" && Number.isFinite(obj.sessionDurationMs)
+    ? Math.max(0, obj.sessionDurationMs)
+    : 0;
+  const trackerHealth: TrackerConnectionHealth[] = [];
+  if (Array.isArray(obj.trackerHealth)) {
+    for (const entry of obj.trackerHealth) {
+      if (!entry || typeof entry !== "object") continue;
+      const row = entry as Record<string, unknown>;
+      const key = parseTrackerKey(row.key);
+      if (!key) continue;
+      trackerHealth.push({
+        key,
+        isFrozen: row.isFrozen === true,
+        dropCount: typeof row.dropCount === "number" && Number.isFinite(row.dropCount) ? Math.max(0, row.dropCount) : 0,
+      });
+    }
+  }
+  const events: ConnectionEventItem[] = [];
+  if (Array.isArray(obj.events)) {
+    for (const entry of obj.events) {
+      if (!entry || typeof entry !== "object") continue;
+      const row = entry as Record<string, unknown>;
+      const key = parseTrackerKey(row.key);
+      if (!key || typeof row.seq !== "number" || typeof row.trackerName !== "string") continue;
+      const reason = typeof row.reason === "string" && CONNECTION_EVENT_REASONS.includes(row.reason as ConnectionEventReason)
+        ? row.reason as ConnectionEventReason
+        : "disconnected";
+      events.push({
+        seq: row.seq,
+        trackerName: row.trackerName,
+        key,
+        reason,
+        unixMs: typeof row.unixMs === "number" && Number.isFinite(row.unixMs) ? row.unixMs : 0,
+        elapsedMs: typeof row.elapsedMs === "number" && Number.isFinite(row.elapsedMs) ? row.elapsedMs : 0,
+      });
+    }
+  }
+  return {
+    revision: obj.revision,
+    sessionDurationMs,
+    trackerHealth,
+    events,
+  };
+}
+
 function sameLogFiles(a: readonly LogFileItem[], b: readonly LogFileItem[]): boolean {
   if (a.length !== b.length) return false;
   for (let i = 0; i < a.length; i++) {
@@ -374,6 +453,10 @@ export function createNativeSettingsBackend(adapter: NativeSettingsAdapter): Set
   const eagerLogs = !adapter.logsActive || adapter.logsActive();
   const rawLogs = signal<readonly LogEntry[]>(eagerLogs && adapter.getLogs ? parseLogs(adapter.getLogs()) : []);
   const rawLogFiles = signal<readonly LogFileItem[]>(eagerLogs && adapter.listLogFiles ? parseLogFiles(adapter.listLogFiles()) : []);
+  const eagerDiagnostics = !adapter.diagnosticsActive || adapter.diagnosticsActive();
+  const rawConnectionHealth = signal<ConnectionHealthSnapshot | null>(
+    eagerDiagnostics && adapter.getConnectionHealth ? parseConnectionHealth(adapter.getConnectionHealth()) : null,
+  );
   const logsViewState = signal<LogsViewState | null>(null);
   const rawWarnings = signal<unknown>(adapter.getVrcWarnings ? adapter.getVrcWarnings() : undefined);
   let lastLogsRevision: string | null = null;
@@ -507,6 +590,36 @@ export function createNativeSettingsBackend(adapter: NativeSettingsAdapter): Set
           lastLogsRevision = null;
           break;
       }
+      return stop;
+    });
+    cleanup(() => {
+      disposed = true;
+      stop();
+    });
+  }
+
+  const syncConnectionHealth = () => {
+    if (!adapter.getConnectionHealth || disposed) return;
+    rawConnectionHealth.set(parseConnectionHealth(adapter.getConnectionHealth()));
+  };
+
+  if (adapter.getConnectionHealth && adapter.diagnosticsActive) {
+    let timer: ReturnType<typeof setInterval> | null = null;
+    const stop = () => {
+      if (timer !== null) {
+        clearInterval(timer);
+        timer = null;
+      }
+    };
+    effect(() => {
+      const active = !disposed && adapter.diagnosticsActive!();
+      stop();
+      if (!active) {
+        if (untracked(() => rawConnectionHealth() !== null)) rawConnectionHealth.set(null);
+        return;
+      }
+      syncConnectionHealth();
+      timer = setInterval(syncConnectionHealth, 1000);
       return stop;
     });
     cleanup(() => {
@@ -771,6 +884,13 @@ export function createNativeSettingsBackend(adapter: NativeSettingsAdapter): Set
       lastLogsRevision = null;
       if (!disposed && (!adapter.logsActive || adapter.logsActive())) {
         syncLogsIfChanged(true);
+      }
+    }),
+    connectionHealth: adapter.getConnectionHealth ? () => rawConnectionHealth() : undefined,
+    clearConnectionEvents: adapter.clearConnectionEvents && (async () => {
+      await adapter.clearConnectionEvents!();
+      if (!disposed && (!adapter.diagnosticsActive || adapter.diagnosticsActive())) {
+        syncConnectionHealth();
       }
     }),
     logFiles: adapter.listLogFiles ? () => rawLogFiles() : undefined,

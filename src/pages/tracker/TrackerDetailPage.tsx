@@ -12,6 +12,16 @@ export interface TrackerOffset {
   readonly z: number;
 }
 
+function formatDriftRate(
+  rate: number | null | undefined,
+  stability: number | null | undefined,
+): string {
+  if (rate == null || !Number.isFinite(rate)) return "--";
+  const sign = rate >= 0 ? "+" : "";
+  const stab = stability != null && Number.isFinite(stability) ? ` (±${stability.toFixed(2)})` : "";
+  return `${sign}${rate.toFixed(2)} °/min${stab}`;
+}
+
 export interface TrackerDetailSnapshot {
   readonly displayName?: string;
   readonly customName?: string | null;
@@ -371,6 +381,10 @@ function TrackerDetails<T>(props: TrackerDetailPageProps<T>) {
                         value={entry().stayAlignedYawDeg != null || entry().stayAlignedLocked || entry().status.kind === "Active"
                           ? formatStayAlignedDegrees(entry().stayAlignedYawDeg ?? 0, props.store.locale())
                           : "--"}
+                      />
+                      <DetailMetric
+                        label={t("tracker-detail-drift_rate")}
+                        value={formatDriftRate(entry().driftRateDegPerMin, entry().driftStabilityDegPerMin)}
                       />
                     </View>
                     <If when={props.imuViewportSlot}>

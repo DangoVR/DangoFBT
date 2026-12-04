@@ -268,6 +268,14 @@ export function RoutingSettings(props: SettingsFormProps) {
           label={t("settings-routing-automatic-label")}
           description={t("settings-routing-automatic-description")}
         />
+        <SettingSwitch
+          form={form}
+          name="fallbackTracking"
+          defaultValue={true}
+          label={t("settings-routing-fallback-label")}
+          description={t("settings-routing-fallback-description")}
+          disabled={!automatic()}
+        />
       </SettingsGroup>
 
       <SettingsGroup title={t("settings-routing-outputs")}>

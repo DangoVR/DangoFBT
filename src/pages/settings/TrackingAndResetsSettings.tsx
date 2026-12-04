@@ -25,6 +25,12 @@ export function TrackingSettings(props: SettingsFormProps) {
           description={t("settings-general-tracker_mechanics-filtering-smoothing-strength-description")}
           min={0} max={1} step={0.05}
         />
+        <SettingSwitch
+          form={form} name="adaptiveSmoothing" defaultValue={true}
+          label={t("settings-general-tracker_mechanics-filtering-adaptive_smoothing")}
+          description={t("settings-general-tracker_mechanics-filtering-adaptive_smoothing-description")}
+          disabled={(form.value("smoothingStrength") ?? 0.15) <= 0}
+        />
         <SettingNumber
           form={form} name="predictionStrength" format="percent" defaultValue={0.25}
           label={t("settings-general-tracker_mechanics-filtering-prediction-strength")}

@@ -8,6 +8,7 @@ export interface NativeStayAlignedAdapter {
   active?: () => boolean;
   getStayAlignedState(): unknown;
   setStayAlignedEnabled(enabled: boolean): unknown;
+  setStayAlignedPauseNotUpright?(enabled: boolean): unknown;
   setStayAlignedPoseEnabled(pose: StayAlignedPreset, enabled: boolean): unknown;
   resetStayAlignedPose(pose: StayAlignedPreset): unknown;
   cancelStayAlignedPoseRecording(): unknown;
@@ -86,6 +87,7 @@ export function parseStayAlignedState(raw: unknown): StayAlignedUiState | null {
     : [];
   return {
     enabled: obj.enabled,
+    pauseCenteringWhenNotUpright: obj.pauseCenteringWhenNotUpright === true,
     poses,
     recording: parseRecording(obj.recording),
     detectedPose,
@@ -141,6 +143,11 @@ export function createLiveStayAlignedAdapter(adapter: NativeStayAlignedAdapter):
       switch (update.kind) {
         case "enabled":
           result = await adapter.setStayAlignedEnabled(update.enabled);
+          break;
+        case "pauseNotUpright":
+          result = adapter.setStayAlignedPauseNotUpright
+            ? await adapter.setStayAlignedPauseNotUpright(update.enabled)
+            : adapter.getStayAlignedState();
           break;
         case "poseEnabled":
           result = await adapter.setStayAlignedPoseEnabled(update.pose, update.enabled);

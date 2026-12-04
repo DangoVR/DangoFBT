@@ -1,11 +1,12 @@
 import type { CustomSoundSlot } from "../../desktop/audio";
 import type { DateFormatPreference } from "../../lib/dateFormat";
-import type { Bone, ChecklistStepId, ProfileEpoch } from "../../store";
+import type { Bone, ChecklistStepId, ProfileEpoch, TrackerKey } from "../../store";
 import type { SlimeFontId } from "../../themes/fonts";
 import type { SlimeThemeId } from "../../themes/presets";
 
 export interface SettingValues {
   smoothingStrength: number;
+  adaptiveSmoothing: boolean;
   predictionStrength: number;
   skatingCorrection: boolean;
   skatingCorrectionStrength: number;
@@ -24,6 +25,7 @@ export interface SettingValues {
   kneeValgusBentLeftDeg: number;
   kneeValgusBentRightDeg: number;
   stayAlignedEnabled: boolean;
+  stayAlignedPauseNotUpright: boolean;
   magnetometer: boolean;
   disconnectDelaySeconds: number;
   trackersOverUsb: boolean;
@@ -93,6 +95,7 @@ export interface SettingValues {
   showBatteryVoltage: boolean;
   showNumericSignal: boolean;
   automaticRouting: boolean;
+  fallbackTracking: boolean;
   driverEnabled: boolean;
   driverSendVelocity: boolean;
   bindingsProviderAutoStart: boolean;
@@ -165,6 +168,36 @@ export interface LogFileItem {
   readonly name: string;
   readonly source: LogOrigin;
   readonly sizeBytes: number;
+}
+
+export type ConnectionEventReason =
+  | "disconnected"
+  | "timed_out"
+  | "error"
+  | "occluded"
+  | "frozen"
+  | "reconnected";
+
+export interface TrackerConnectionHealth {
+  readonly key: TrackerKey;
+  readonly isFrozen: boolean;
+  readonly dropCount: number;
+}
+
+export interface ConnectionEventItem {
+  readonly seq: number;
+  readonly trackerName: string;
+  readonly key: TrackerKey;
+  readonly reason: ConnectionEventReason;
+  readonly unixMs: number;
+  readonly elapsedMs: number;
+}
+
+export interface ConnectionHealthSnapshot {
+  readonly revision: number;
+  readonly sessionDurationMs: number;
+  readonly trackerHealth: readonly TrackerConnectionHealth[];
+  readonly events: readonly ConnectionEventItem[];
 }
 
 export interface VrcOscDiscoveredTarget {
@@ -268,6 +301,8 @@ export interface SettingsBackend {
   logs?: () => readonly LogEntry[];
   setLogsViewState?: (state: LogsViewState) => void;
   clearLogs?: () => Promise<void> | void;
+  connectionHealth?: () => ConnectionHealthSnapshot | null;
+  clearConnectionEvents?: () => Promise<void> | void;
   logFiles?: () => readonly LogFileItem[];
   readLogFile?: (fileId: string) => Promise<readonly LogEntry[]>;
   openLogsDirectory?: () => Promise<void>;

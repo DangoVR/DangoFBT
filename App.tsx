@@ -356,6 +356,9 @@ export function App(props: AppProps) {
             ? nativeHandle.session.exportLogsFiltered(minimumLevel, options?.source ?? null, options?.fileId ?? null)
             : nativeHandle.session.exportLogs(minimumLevel),
         logsActive: () => windowVisible() && currentRoute() === "/settings/logs",
+        getConnectionHealth: () => nativeHandle.session.getConnectionHealth(),
+        clearConnectionEvents: () => nativeHandle.session.clearConnectionEvents(),
+        diagnosticsActive: () => windowVisible() && currentRoute() === "/settings/diagnostics",
         warningsActive: () => windowVisible() && currentRoute() === "/settings/vrc-warnings",
         routingOrDriverActive: () =>
           windowVisible()
@@ -468,6 +471,7 @@ export function App(props: AppProps) {
         active: () => windowVisible() && currentRoute() === "/settings/stay-aligned",
         getStayAlignedState: () => nativeHandle.session.getStayAlignedState(),
         setStayAlignedEnabled: (enabled) => nativeHandle.session.setStayAlignedEnabled(enabled),
+        setStayAlignedPauseNotUpright: (enabled) => nativeHandle.session.setStayAlignedPauseNotUpright(enabled),
         setStayAlignedPoseEnabled: (pose, enabled) => nativeHandle.session.setStayAlignedPoseEnabled(pose, enabled),
         resetStayAlignedPose: (pose) => nativeHandle.session.resetStayAlignedPose(pose),
         cancelStayAlignedPoseRecording: () => nativeHandle.session.cancelStayAlignedPoseRecording(),

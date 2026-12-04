@@ -22,14 +22,14 @@ use slimevr_domain::{
 };
 use slimevr_host::serial_console::{SerialConsoleManager, SerialConsoleSnapshot, SerialPortInfo};
 use slimevr_host::{
-    AutoBonePhase, AutoBoneStatusSnapshot, DiscordActivity, DiscordPresenceClient,
-    DiscoveredOfficialConfig, FirmwareJobSnapshot, FirmwareOtaTarget, FirmwareTargetInfo,
-    FirmwareTargetMethod, FirmwareTransferStage, GamepadPoller, LogLevel, OfficialImportMode,
-    OfficialImportResult, StayAlignedRecordingPhase, TelemetrySample, TelemetryTopic,
-    VrcWarningReport, VrcWarningValue, discover_official_configs, external_logs_fingerprint,
-    import_official_config_from_path, import_official_config_from_str, install_local_crash_hook,
-    list_external_log_files, list_log_files, merge_logs_chronologically, read_log_file_full,
-    read_log_file_tail_since,
+    AutoBonePhase, AutoBoneStatusSnapshot, ConnectionEventReason, DiscordActivity,
+    DiscordPresenceClient, DiscoveredOfficialConfig, FirmwareJobSnapshot, FirmwareOtaTarget,
+    FirmwareTargetInfo, FirmwareTargetMethod, FirmwareTransferStage, GamepadPoller, LogLevel,
+    OfficialImportMode, OfficialImportResult, StayAlignedRecordingPhase, TelemetrySample,
+    TelemetryTopic, VrcWarningReport, VrcWarningValue, discover_official_configs,
+    external_logs_fingerprint, import_official_config_from_path, import_official_config_from_str,
+    install_local_crash_hook, list_external_log_files, list_log_files, merge_logs_chronologically,
+    read_log_file_full, read_log_file_tail_since,
 };
 use slimevr_protocol::vmc::{VrmOffsets, glb_json};
 use slimevr_solver::{
@@ -609,6 +609,9 @@ struct WireTrackerSummary<'a> {
     stay_aligned_yaw_deg: Option<f32>,
     stay_aligned_locked: bool,
     warmup_state: WireWarmupState,
+    drift_rate_deg_per_min: Option<f32>,
+    drift_stability_deg_per_min: Option<f32>,
+    fallback_active: bool,
 }
 
 impl<'a> From<&'a TrackerSummary> for WireTrackerSummary<'a> {
@@ -641,6 +644,9 @@ impl<'a> From<&'a TrackerSummary> for WireTrackerSummary<'a> {
             stay_aligned_yaw_deg: row.stay_aligned_yaw_deg,
             stay_aligned_locked: row.stay_aligned_locked,
             warmup_state: row.warmup_state.into(),
+            drift_rate_deg_per_min: row.drift_rate_deg_per_min,
+            drift_stability_deg_per_min: row.drift_stability_deg_per_min,
+            fallback_active: row.fallback_active,
         }
     }
 }
@@ -3577,6 +3583,66 @@ impl SlimeEngineSession {
             .set(self.logs_clear_generation.get().wrapping_add(1));
     }
 
+    /// Returns per-tracker connection health metrics and the bounded session event log.
+    pub fn get_connection_health(&self) -> JsonValue {
+        let overview = self.overview.borrow();
+        let Some(engine) = overview.bridge.engine() else {
+            return JsonValue::Null;
+        };
+        let (snapshot, now_mono, now_unix_ms) = engine.connection_health_with_clock();
+        let session_duration_ms = now_mono
+            .checked_since(snapshot.session_started_at)
+            .map_or(0_u64, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
+        let tracker_health: Vec<JsonValue> = snapshot
+            .tracker_health
+            .iter()
+            .map(|entry| {
+                json!({
+                    "key": { "slot": entry.key.slot, "generation": entry.key.generation.get() },
+                    "isFrozen": entry.is_frozen,
+                    "dropCount": entry.drop_count,
+                })
+            })
+            .collect();
+        let events: Vec<JsonValue> = snapshot
+            .events
+            .iter()
+            .map(|event| {
+                let elapsed_ms = now_mono
+                    .checked_since(event.at)
+                    .map_or(0_u64, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
+                let unix_ms = now_unix_ms.saturating_sub(elapsed_ms);
+                let reason = match event.reason {
+                    ConnectionEventReason::Disconnected => "disconnected",
+                    ConnectionEventReason::TimedOut => "timed_out",
+                    ConnectionEventReason::Error => "error",
+                    ConnectionEventReason::Occluded => "occluded",
+                    ConnectionEventReason::Frozen => "frozen",
+                    ConnectionEventReason::Reconnected => "reconnected",
+                };
+                json!({
+                    "seq": event.seq,
+                    "trackerName": event.tracker_name.as_ref(),
+                    "key": { "slot": event.key.slot, "generation": event.key.generation.get() },
+                    "reason": reason,
+                    "unixMs": unix_ms,
+                    "elapsedMs": elapsed_ms,
+                })
+            })
+            .collect();
+        wire_object([
+            ("revision", snapshot.revision.into()),
+            ("sessionDurationMs", session_duration_ms.into()),
+            ("trackerHealth", JsonValue::Array(tracker_health)),
+            ("events", JsonValue::Array(events)),
+        ])
+    }
+
+    /// Clears the recorded session connection event log while retaining active tracker drop counts.
+    pub fn clear_connection_events(&self) -> Result<(), String> {
+        self.run_command(Command::ClearConnectionEvents)
+    }
+
     /// Lists exported server log files and external OpenVR driver / bindings-provider log files.
     pub fn list_log_files(&self) -> JsonValue {
         JsonValue::Array(
@@ -3959,6 +4025,9 @@ impl SlimeEngineSession {
             return JsonValue::Null;
         };
         let enabled = snapshot.settings().stay_aligned_enabled();
+        let pause_centering_when_not_upright = snapshot
+            .settings()
+            .stay_aligned_pause_centering_when_not_upright();
         let user_poses = &snapshot.user().stay_aligned_poses;
         let mut poses = Map::new();
         for preset in [
@@ -4037,6 +4106,10 @@ impl SlimeEngineSession {
         }
         wire_object([
             ("enabled", enabled.into()),
+            (
+                "pauseCenteringWhenNotUpright",
+                pause_centering_when_not_upright.into(),
+            ),
             ("poses", JsonValue::Object(poses)),
             ("recording", recording.into()),
             ("detectedPose", detected_pose.into()),
@@ -4070,6 +4143,18 @@ impl SlimeEngineSession {
     pub fn set_stay_aligned_enabled(&mut self, enabled: bool) -> Result<JsonValue, String> {
         self.run_command(Command::SetEngineSetting {
             key: "stayAlignedEnabled".into(),
+            json: enabled.to_string().into_boxed_str(),
+        })?;
+        Ok(self.get_stay_aligned_state())
+    }
+
+    /// Toggles whether Stay Aligned pauses moving yaw centering outside Standing/Sitting poses.
+    pub fn set_stay_aligned_pause_not_upright(
+        &mut self,
+        enabled: bool,
+    ) -> Result<JsonValue, String> {
+        self.run_command(Command::SetEngineSetting {
+            key: "stayAlignedPauseNotUpright".into(),
             json: enabled.to_string().into_boxed_str(),
         })?;
         Ok(self.get_stay_aligned_state())
@@ -5401,6 +5486,9 @@ mod tests {
             stay_aligned_yaw_deg: Some(6.25),
             stay_aligned_locked: true,
             warmup_state: slimevr_state::TrackerWarmupState::Unknown,
+            drift_rate_deg_per_min: Some(-1.25),
+            drift_stability_deg_per_min: Some(0.25),
+            fallback_active: true,
         };
         let dongles = [DongleSummary {
             id: DongleId("rx-1".into()),
@@ -5461,6 +5549,9 @@ mod tests {
                     "totalPacketsReceived": 600, "totalPacketsLost": 4,
                     "stayAlignedLocked": true,
                     "warmupState": { "kind": "Unknown" },
+                    "driftRateDegPerMin": -1.25,
+                    "driftStabilityDegPerMin": 0.25,
+                    "fallbackActive": true,
                 }],
                 "removedTrackers": [{ "slot": 8, "generation": 2 }],
                 "dongles": [{ "id": "rx-1", "connected": true, "pairedCount": 4 }],
@@ -6175,9 +6266,16 @@ mod tests {
             .unwrap();
         assert!(std::path::Path::new(&export_path).is_file());
 
-        // Stay Aligned toggle
+        // Stay Aligned toggle + pause-not-upright + connection health smoke check
         let sa = session.set_stay_aligned_enabled(true).unwrap();
         assert_eq!(sa["enabled"], json!(true));
+        assert_eq!(sa["pauseCenteringWhenNotUpright"], json!(false));
+        let sa_paused = session.set_stay_aligned_pause_not_upright(true).unwrap();
+        assert_eq!(sa_paused["pauseCenteringWhenNotUpright"], json!(true));
+        let health = session.get_connection_health();
+        assert!(health["trackerHealth"].is_array());
+        assert!(health["events"].is_array());
+        session.clear_connection_events().unwrap();
 
         // Server + external OpenVR driver logs & clear_logs() watermark
         let ext_logs_dir = directory.0.join("logs");

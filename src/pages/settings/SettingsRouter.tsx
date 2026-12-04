@@ -2,7 +2,7 @@ import { Scroll, Text, type JSX } from "nsh";
 import type { CustomSoundSlot } from "../../desktop/audio";
 import { SETTINGS_SECTIONS, type AppRouter, type EngineStore, type SettingsRoute } from "../../store";
 import { AppearanceSettings, BehaviorSettings, ChecklistSettings, HomeSettings, KeybindSettings, ProfilesSettings } from "./AppAndProfilesSettings";
-import { AboutSettings, AdvancedSettings, LogsSettings, type AppBuildInfo } from "./DiagnosticsSettings";
+import { AboutSettings, AdvancedSettings, ConnectionDiagnosticsSettings, LogsSettings, type AppBuildInfo } from "./DiagnosticsSettings";
 import { MaintenanceSettings } from "./MaintenanceSettings";
 import { DriverSettings, RoutingSettings, VmcSettings, VrchatOscSettings, VrcWarningsSettings } from "./IntegrationsSettings";
 import { SettingsLayout } from "./SettingsLayout";
@@ -51,6 +51,7 @@ function page(section: Section, props: SettingsRouterProps) {
     case "advanced": return <AdvancedSettings store={props.store} settings={props.settings} />;
     case "serial": return <SerialSettings store={props.store} settings={props.settings} />;
     case "logs": return <LogsSettings store={props.store} settings={props.settings} />;
+    case "diagnostics": return <ConnectionDiagnosticsSettings store={props.store} settings={props.settings} />;
     case "about": return <AboutSettings store={props.store} settings={props.settings} buildInfo={props.buildInfo} />;
     case "stay-aligned": return props.stayAlignedSlot?.() ?? <Text class="text-muted-foreground">{props.store.t("settings-host-feature_unavailable", { feature: props.store.t("settings-sidebar-stay_aligned") })}</Text>;
     case "firmware-tool": return props.firmwareToolSlot?.() ?? <Text class="text-muted-foreground">{props.store.t("settings-host-feature_unavailable", { feature: props.store.t("settings-sidebar-firmware-tool") })}</Text>;

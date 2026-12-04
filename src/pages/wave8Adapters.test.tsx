@@ -248,10 +248,12 @@ test("liveProportions resolves length, groupLength, groupRatio, and validated im
 
 test("liveStayAligned forwards toggle, pose enable, reset, and cancel", async () => {
   let enabled = false;
+  let pauseCenteringWhenNotUpright = false;
   let standingEnabled = false;
   const calls: string[] = [];
   const snapshot = () => ({
     enabled,
+    pauseCenteringWhenNotUpright,
     poses: {
       Standing: { source: "recorded", enabled: standingEnabled, angles: { upperLeg: 1, lowerLeg: 2, foot: 3 } },
       SittingChair: { source: "unrecorded", enabled: false },
@@ -263,6 +265,11 @@ test("liveStayAligned forwards toggle, pose enable, reset, and cancel", async ()
     store: mockStore(),
     getStayAlignedState: snapshot,
     setStayAlignedEnabled: (next) => { calls.push(`enabled:${next}`); enabled = next; return snapshot(); },
+    setStayAlignedPauseNotUpright: (next) => {
+      calls.push(`pauseNotUpright:${next}`);
+      pauseCenteringWhenNotUpright = next;
+      return snapshot();
+    },
     setStayAlignedPoseEnabled: (pose, next) => { calls.push(`pose:${pose}:${next}`); standingEnabled = next; return snapshot(); },
     resetStayAlignedPose: (pose) => { calls.push(`reset:${pose}`); standingEnabled = false; return snapshot(); },
     cancelStayAlignedPoseRecording: () => { calls.push("cancel"); return snapshot(); },
@@ -271,11 +278,13 @@ test("liveStayAligned forwards toggle, pose enable, reset, and cancel", async ()
   expect(handle.state()?.enabled).toBe(false);
   await handle.onUpdateStayAligned({ kind: "enabled", enabled: true });
   expect(handle.state()?.enabled).toBe(true);
+  await handle.onUpdateStayAligned({ kind: "pauseNotUpright", enabled: true });
+  expect(handle.state()?.pauseCenteringWhenNotUpright).toBe(true);
   await handle.onUpdateStayAligned({ kind: "poseEnabled", pose: "Standing", enabled: true });
   expect(handle.state()?.poses.Standing?.enabled).toBe(true);
   await handle.onUpdateStayAligned({ kind: "resetPose", pose: "Standing" });
   await handle.onCancelPoseRecording("Standing");
-  expect(calls).toEqual(["enabled:true", "pose:Standing:true", "reset:Standing", "cancel"]);
+  expect(calls).toEqual(["enabled:true", "pauseNotUpright:true", "pose:Standing:true", "reset:Standing", "cancel"]);
   handle.dispose();
 });
 

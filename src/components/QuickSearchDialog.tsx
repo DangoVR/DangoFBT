@@ -32,6 +32,7 @@ const messages = {
     [
       "settings-general-tracker_mechanics-filtering",
       "settings-general-tracker_mechanics-filtering-smoothing-strength",
+      "settings-general-tracker_mechanics-filtering-adaptive_smoothing",
       "settings-general-tracker_mechanics-filtering-prediction-strength",
       "settings-general-fk_settings-leg_fk",
       "settings-general-fk_settings-leg_tweak-skating_correction",
@@ -158,6 +159,7 @@ const messages = {
     [
       "settings-routing-mode",
       "settings-routing-automatic-label",
+      "settings-routing-fallback-label",
       "settings-routing-outputs",
       "settings-routing-bones",
     ],
@@ -207,6 +209,15 @@ const messages = {
       "settings-logs-export-title",
       "settings-logs-open_folder",
       "settings-logs-search",
+    ],
+  ],
+  "/settings/diagnostics": [
+    "settings-sidebar-diagnostics",
+    "settings-diagnostics-description",
+    [
+      "settings-diagnostics-summary-title",
+      "settings-diagnostics-trackers-title",
+      "settings-diagnostics-events-title",
     ],
   ],
   "/settings/firmware-tool": [

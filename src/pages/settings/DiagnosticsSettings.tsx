@@ -1,10 +1,23 @@
 import { cleanup, computed, effect, List, signal, Text, untracked, View, type ListRef, type ScrollEvent } from "nsh";
 import { formatLocalTimestamp, type DateFormatPreference } from "../../lib/dateFormat";
 import { APP_NAME, APP_VERSION } from "../../brand";
-import { Badge, Button, Card, Dialog, Input, RichLocalizedText, Select, Tabs } from "../../ui";
+import { trackerKeyId, type TrackerSummary } from "../../store";
+import { Badge, Button, Card, CardDescription, CardTitle, Dialog, Input, RichLocalizedText, Select, Tabs, type Status } from "../../ui";
+import { trackerBoneLabel, trackerName } from "../home/TrackerCard";
 import { OfficialConfigImportCard } from "./OfficialConfigImportCard";
 import { createAction, createSettingsForm, SettingSwitch, SettingsError, SettingsField, SettingsGroup, type SettingsFormProps } from "./SettingsControls";
-import { LOG_LEVELS, type LogEntry, type LogFileItem, type LogLevel, type LogOrigin, type LogSortOrder, type LogsViewState, type SettingsBackend } from "./settingsBackend";
+import {
+  LOG_LEVELS,
+  type ConnectionEventReason,
+  type LogEntry,
+  type LogFileItem,
+  type LogLevel,
+  type LogOrigin,
+  type LogSortOrder,
+  type LogsViewState,
+  type SettingsBackend,
+  type TrackerConnectionHealth,
+} from "./settingsBackend";
 
 export { SerialSettings } from "./UtilitiesSettings";
 
@@ -722,6 +735,238 @@ export function AdvancedSettings(props: SettingsFormProps) {
         </View>
       </Dialog>
       <SettingsError message={files.error()} />
+    </View>
+  );
+}
+
+function formatSessionDuration(ms: number): string {
+  const totalSec = Math.max(0, Math.floor(ms / 1000));
+  const hours = Math.floor(totalSec / 3600);
+  const mins = Math.floor((totalSec % 3600) / 60);
+  const secs = totalSec % 60;
+  return `${pad2(hours)}:${pad2(mins)}:${pad2(secs)}`;
+}
+
+function formatEventClock(unixMs: number): string {
+  if (!Number.isFinite(unixMs) || unixMs <= 0) return "--";
+  const date = new Date(unixMs);
+  return `${pad2(date.getHours())}:${pad2(date.getMinutes())}:${pad2(date.getSeconds())}`;
+}
+
+function trackerStatusBadge(status: TrackerSummary["status"]): { status: Status; labelKey: string } {
+  switch (status.kind) {
+    case "Active":
+      if (status.status === "Ok") return { status: "ok", labelKey: "tracker-status-ok" };
+      if (status.status === "Sleeping") return { status: "sleeping", labelKey: "tracker-status-sleeping" };
+      return { status: "timed-out", labelKey: "tracker-status-timed_out" };
+    case "Disconnected":
+      return { status: "disconnected", labelKey: "tracker-status-disconnected" };
+    case "Occluded":
+      return { status: "occluded", labelKey: "tracker-status-occluded" };
+    case "Busy":
+      return { status: "info", labelKey: "tracker-status-busy" };
+    case "Error":
+      return { status: "error", labelKey: "tracker-status-error" };
+  }
+}
+
+function reasonBadgeStatus(reason: ConnectionEventReason): Status {
+  switch (reason) {
+    case "reconnected":
+      return "ok";
+    case "frozen":
+    case "error":
+      return "error";
+    case "timed_out":
+      return "timed-out";
+    case "occluded":
+      return "occluded";
+    case "disconnected":
+      return "disconnected";
+  }
+}
+
+export function ConnectionDiagnosticsSettings(props: SettingsFormProps) {
+  const t = props.store.t;
+  const clearAction = createAction();
+  const health = () => props.settings?.connectionHealth?.() ?? null;
+  const trackers = computed(() =>
+    props.store
+      .trackerKeys()
+      .map((key) => props.store.tracker(key))
+      .filter((row): row is TrackerSummary => row !== undefined),
+  );
+  const healthByKey = computed(() => {
+    const map = new Map<string, TrackerConnectionHealth>();
+    const snap = health();
+    if (!snap) return map;
+    for (const item of snap.trackerHealth) {
+      map.set(trackerKeyId(item.key), item);
+    }
+    return map;
+  });
+  const activeCount = computed(() =>
+    trackers().filter((row) => row.status.kind === "Active" && (row.status.status === "Ok" || row.status.status === "Sleeping")).length,
+  );
+  const fallbackCount = computed(() => trackers().filter((row) => row.fallbackActive).length);
+  const issueCount = computed(() => {
+    const map = healthByKey();
+    return trackers().filter((row) => {
+      const h = map.get(trackerKeyId(row.key));
+      if (h?.isFrozen) return true;
+      return !(row.status.kind === "Active" && (row.status.status === "Ok" || row.status.status === "Sleeping"));
+    }).length;
+  });
+  const totalDrops = computed(() => {
+    const snap = health();
+    if (!snap) return 0;
+    return snap.trackerHealth.reduce((acc, item) => acc + item.dropCount, 0);
+  });
+  const eventsNewestFirst = computed(() => {
+    const snap = health();
+    return snap ? [...snap.events].reverse() : [];
+  });
+
+  return (
+    <View testID="connection-diagnostics-page" class="gap-5 pb-6">
+      <Text class="max-w-3xl text-(length:--type-sm) leading-relaxed text-muted-foreground">
+        {t("settings-diagnostics-description")}
+      </Text>
+
+      <SettingsGroup title={t("settings-diagnostics-summary-title")}>
+        <View class="flex-row flex-wrap gap-3 p-4">
+          <View class="min-w-36 flex-1 gap-1 rounded-lg border border-border bg-muted/40 p-3">
+            <Text class="text-(length:--type-xs) text-muted-foreground">{t("settings-diagnostics-uptime")}</Text>
+            <Text testID="diagnostics-uptime" class="text-(length:--type-lg) font-bold tabular-nums text-foreground">
+              {formatSessionDuration(health()?.sessionDurationMs ?? 0)}
+            </Text>
+          </View>
+          <View class="min-w-36 flex-1 gap-1 rounded-lg border border-border bg-muted/40 p-3">
+            <Text class="text-(length:--type-xs) text-muted-foreground">{t("settings-diagnostics-active")}</Text>
+            <Text testID="diagnostics-active-count" class="text-(length:--type-lg) font-bold tabular-nums text-foreground">
+              {`${activeCount()} / ${trackers().length}`}
+            </Text>
+          </View>
+          <View class="min-w-36 flex-1 gap-1 rounded-lg border border-border bg-muted/40 p-3">
+            <Text class="text-(length:--type-xs) text-muted-foreground">{t("settings-diagnostics-fallback")}</Text>
+            <Text testID="diagnostics-fallback-count" class="text-(length:--type-lg) font-bold tabular-nums text-foreground">
+              {String(fallbackCount())}
+            </Text>
+          </View>
+          <View class="min-w-36 flex-1 gap-1 rounded-lg border border-border bg-muted/40 p-3">
+            <Text class="text-(length:--type-xs) text-muted-foreground">{t("settings-diagnostics-drops")}</Text>
+            <Text testID="diagnostics-drop-count" class="text-(length:--type-lg) font-bold tabular-nums text-foreground">
+              {`${totalDrops()}${issueCount() > 0 ? ` (${issueCount()})` : ""}`}
+            </Text>
+          </View>
+        </View>
+      </SettingsGroup>
+
+      <SettingsGroup title={t("settings-diagnostics-trackers-title")}>
+        <If
+          when={trackers().length > 0}
+          else={(
+            <Text class="px-4 py-3 text-(length:--type-sm) text-muted-foreground">
+              {t(props.settings?.connectionHealth ? "settings-diagnostics-trackers-empty" : "settings-diagnostics-unavailable")}
+            </Text>
+          )}
+        >
+          <View>
+            <Each of={trackers()} key={(row) => trackerKeyId(row.key)}>
+              {(row, idx) => {
+                const keyId = () => trackerKeyId(row().key);
+                const itemHealth = () => healthByKey().get(keyId());
+                const badge = () => trackerStatusBadge(row().status);
+                const displayName = () => row().assignedBone
+                  ? trackerBoneLabel(t, row().assignedBone)
+                  : trackerName(row());
+                const metricsLine = () => {
+                  const r = row();
+                  return [
+                    t("settings-diagnostics-metric-rssi", { value: r.rssiDbm != null ? `${r.rssiDbm} dBm` : "--" }),
+                    t("settings-diagnostics-metric-ping", { value: r.pingMs != null ? `${r.pingMs} ms` : "--" }),
+                    t("settings-diagnostics-metric-tps", { value: r.tps }),
+                    t("settings-diagnostics-metric-loss", { value: r.packetLossPct != null ? `${(r.packetLossPct * 100).toFixed(1)}%` : "--" }),
+                    r.tempC != null ? `${r.tempC.toFixed(1)} °C` : null,
+                    r.batteryPct != null ? `${Math.round(r.batteryPct * 100)}%` : null,
+                    r.driftRateDegPerMin != null
+                      ? `${r.driftRateDegPerMin >= 0 ? "+" : ""}${r.driftRateDegPerMin.toFixed(2)} °/min`
+                      : null,
+                    t("settings-diagnostics-tracker-drops", { count: itemHealth()?.dropCount ?? 0 }),
+                  ].filter(Boolean).join(" · ");
+                };
+                return (
+                  <View testID={`diagnostics-tracker-${keyId()}`} class={`gap-1.5 px-4 py-3 ${idx() > 0 ? "border-t border-border" : ""}`}>
+                    <View class="flex-row flex-wrap items-center justify-between gap-2">
+                      <View class="min-w-0 flex-1 flex-row items-center gap-2">
+                        <Text class="truncate text-(length:--type-sm) font-semibold text-foreground">{displayName()}</Text>
+                        <If when={row().assignedBone}>
+                          <Text class="truncate text-(length:--type-xs) text-muted-foreground">{trackerName(row())}</Text>
+                        </If>
+                      </View>
+                      <View class="flex-row flex-wrap items-center gap-1.5">
+                        <Badge status={badge().status} label={t(badge().labelKey)} />
+                        <If when={itemHealth()?.isFrozen}>
+                          <Badge status="error" label={t("settings-diagnostics-frozen")} />
+                        </If>
+                        <If when={row().fallbackActive}>
+                          <Badge status="warning" label={t("tracker-status-fallback")} />
+                        </If>
+                      </View>
+                    </View>
+                    <Text class="text-(length:--type-xs) tabular-nums text-muted-foreground">{metricsLine()}</Text>
+                  </View>
+                );
+              }}
+            </Each>
+          </View>
+        </If>
+      </SettingsGroup>
+
+      <Card class="gap-3">
+        <View class="flex-row flex-wrap items-center justify-between gap-2">
+          <View class="min-w-0 flex-1 gap-0.5">
+            <CardTitle class="text-(length:--type-sm) font-semibold">{t("settings-diagnostics-events-title")}</CardTitle>
+            <CardDescription>{t("settings-diagnostics-events-count", { count: eventsNewestFirst().length })}</CardDescription>
+          </View>
+          <Button
+            testID="diagnostics-clear-events"
+            size="sm"
+            variant="secondary"
+            label={t("settings-diagnostics-clear_events")}
+            disabled={!props.settings?.clearConnectionEvents || eventsNewestFirst().length === 0 || clearAction.pending()}
+            onPress={() => {
+              const clear = props.settings?.clearConnectionEvents;
+              if (clear) void clearAction.run(async () => { await clear(); });
+            }}
+          />
+        </View>
+        <If
+          when={eventsNewestFirst().length > 0}
+          else={(
+            <Text class="text-(length:--type-sm) text-muted-foreground">
+              {t(props.settings?.connectionHealth ? "settings-diagnostics-events-empty" : "settings-diagnostics-unavailable")}
+            </Text>
+          )}
+        >
+          <View class="rounded-lg border border-border">
+            <Each of={eventsNewestFirst()} key={(event) => event.seq}>
+              {(event, idx) => (
+                <View testID={`diagnostics-event-${event().seq}`} class={`flex-row flex-wrap items-center justify-between gap-2 px-3 py-2 ${idx() > 0 ? "border-t border-border" : ""}`}>
+                  <View class="min-w-0 flex-1 flex-row items-center gap-3">
+                    <Text class="shrink-0 font-mono text-(length:--type-xs) tabular-nums text-muted-foreground">
+                      {formatEventClock(event().unixMs)}
+                    </Text>
+                    <Text class="truncate text-(length:--type-sm) text-foreground">{event().trackerName}</Text>
+                  </View>
+                  <Badge status={reasonBadgeStatus(event().reason)} label={t(`settings-diagnostics-reason-${event().reason}`)} />
+                </View>
+              )}
+            </Each>
+          </View>
+        </If>
+        <SettingsError message={clearAction.error()} />
+      </Card>
     </View>
   );
 }

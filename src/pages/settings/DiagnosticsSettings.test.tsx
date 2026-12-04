@@ -177,3 +177,106 @@ test("createNativeSettingsBackend skips inactive log polling, gates by revision,
 
   store.dispose();
 });
+
+test("createNativeSettingsBackend skips inactive diagnostics polling, clears events, and releases snapshot on exit", async () => {
+  const store = mockStore();
+  const active = signal(false);
+  let revision = 1;
+  let durationMs = 1500;
+  let healthCalls = 0;
+  let clearCalls = 0;
+  let events = [
+    {
+      seq: 1,
+      trackerName: "Left Foot",
+      key: { slot: 2, generation: 1 },
+      reason: "frozen",
+      unixMs: 1_700_000_000_000,
+      elapsedMs: 500,
+    },
+  ];
+
+  const backend = createNativeSettingsBackend({
+    store,
+    getPreferences: () => ({}),
+    setPreference: (key, value) => ({ [key]: value }),
+    getEngineSettings: () => ({ values: {}, profiles: { settings: ["default"], user: ["default"] }, mutedChecklist: [] }),
+    setEngineSetting: () => ({ values: {}, profiles: { settings: ["default"], user: ["default"] }, mutedChecklist: [] }),
+    createProfile: () => ({}),
+    deleteProfile: () => ({}),
+    setChecklistMuted: () => ({}),
+    serialStart: () => ({ ports: [], selection: null, openedPort: null, lines: [] }),
+    serialPoll: () => ({ ports: [], selection: null, openedPort: null, lines: [] }),
+    serialSendCommand: () => {},
+    serialStop: () => {},
+    openConfigDirectory: () => {},
+    readRawConfig: () => "",
+    diagnosticsActive: () => active(),
+    getConnectionHealth: () => {
+      healthCalls += 1;
+      return {
+        revision,
+        sessionDurationMs: durationMs,
+        trackerHealth: [{ key: { slot: 2, generation: 1 }, isFrozen: true, dropCount: 1 }],
+        events,
+      };
+    },
+    clearConnectionEvents: () => {
+      clearCalls += 1;
+      revision += 1;
+      events = [];
+    },
+  });
+
+  // Inactive on startup: zero eager fetches and null snapshot.
+  expect(healthCalls).toBe(0);
+  expect(backend.connectionHealth?.()).toBeNull();
+
+  // Opening Connection Diagnostics starts 1 Hz polling.
+  active.set(true);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(healthCalls).toBe(1);
+  expect(backend.connectionHealth?.()?.events).toHaveLength(1);
+  expect(backend.connectionHealth?.()?.trackerHealth[0]?.isFrozen).toBe(true);
+
+  durationMs = 2500;
+  await new Promise((resolve) => setTimeout(resolve, 1080));
+  expect(healthCalls).toBeGreaterThanOrEqual(2);
+  expect(backend.connectionHealth?.()?.sessionDurationMs).toBe(2500);
+
+  await backend.clearConnectionEvents?.();
+  expect(clearCalls).toBe(1);
+  expect(backend.connectionHealth?.()?.events).toHaveLength(0);
+
+  // Leaving Connection Diagnostics releases the snapshot and stops polling.
+  const callsBeforeLeave = healthCalls;
+  active.set(false);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(backend.connectionHealth?.()).toBeNull();
+
+  await new Promise((resolve) => setTimeout(resolve, 1080));
+  expect(healthCalls).toBe(callsBeforeLeave);
+
+  store.dispose();
+});
+
+test("ConnectionDiagnosticsSettings renders via Settings sidebar without errors", async () => {
+  const app = await open("../../test/fixtures/configuredApp.tsx", {
+    width: 1100,
+    height: 760,
+    platform: "linux",
+  });
+  await app.waitFor("id:nav-/settings");
+  await app.press("id:nav-/settings");
+  const nav = "id:settings-nav--settings-diagnostics";
+  await app.waitFor(nav);
+  await app.press(nav);
+  await app.waitFor("id:connection-diagnostics-page");
+
+  expect(app.shows("id:diagnostics-uptime")).toBe(true);
+  expect(app.shows("id:diagnostics-active-count")).toBe(true);
+  expect(app.shows("id:diagnostics-fallback-count")).toBe(true);
+  expect(app.shows("id:diagnostics-drop-count")).toBe(true);
+  expect(app.shows("id:diagnostics-clear-events")).toBe(true);
+});
+

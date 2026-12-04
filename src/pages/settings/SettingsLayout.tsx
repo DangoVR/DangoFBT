@@ -55,6 +55,7 @@ const SIDEBAR_GROUPS: readonly SettingsNavGroup[] = [
     items: [
       { route: "/settings/serial", titleKey: "settings-serial", icon: "usb" },
       { route: "/settings/logs", titleKey: "settings-logs", icon: "info" },
+      { route: "/settings/diagnostics", titleKey: "settings-sidebar-diagnostics", icon: "activity" },
       { route: "/settings/firmware-tool", titleKey: "settings-sidebar-firmware-tool", icon: "wrench" },
       { route: "/settings/vrc-warnings", titleKey: "settings-sidebar-vrc_warnings", icon: "alert-triangle" },
       { route: "/settings/maintenance", titleKey: "settings-sidebar-maintenance", icon: "wrench" },

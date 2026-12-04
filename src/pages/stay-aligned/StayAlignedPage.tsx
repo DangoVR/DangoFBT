@@ -275,6 +275,7 @@ export function StayAlignedPage(props: StayAlignedPageProps) {
     return [
       "Stay Aligned debug info:", "", "GENERAL",
       `Enabled: ${current?.enabled ?? "unavailable"}`,
+      `Pause centering when not upright: ${current?.pauseCenteringWhenNotUpright ?? "unavailable"}`,
       `Detected position: ${current?.detectedPose ?? "unknown"}`, "",
       "RELAXED POSES", ...settings, "",
       "TRACKERS", ...(corrections.length ? corrections : ["No tracker corrections reported."]),
@@ -327,6 +328,32 @@ export function StayAlignedPage(props: StayAlignedPageProps) {
                 checked={state()?.enabled ?? false}
                 disabled={!settingsEditable() || saving()}
                 onChange={(event) => update({ kind: "enabled", enabled: event.checked })}
+              />
+            </View>
+            <View class="flex-row items-center justify-between gap-3 border-t border-border pt-2">
+              <View class="min-w-0 flex-1 flex-row items-start gap-2">
+                <View class="size-7 shrink-0 items-center justify-center">
+                  <IconButton
+                    size="sm"
+                    icon="rotate-ccw"
+                    disabled={!settingsEditable() || saving() || !(state()?.pauseCenteringWhenNotUpright ?? false)}
+                    class={state()?.pauseCenteringWhenNotUpright ? "opacity-90" : "opacity-25"}
+                    accessibilityLabel={props.store.t("settings-reset_default")}
+                    tooltip={<Tooltip label={props.store.t("settings-reset_default")} />}
+                    onPress={() => update({ kind: "pauseNotUpright", enabled: false })}
+                  />
+                </View>
+                <View class="min-w-0 flex-1 gap-0.5">
+                  <Text class="text-(length:--type-sm) font-semibold text-foreground">{props.store.t("settings-stay_aligned-pause_not_upright-label")}</Text>
+                  <Text class="text-(length:--type-xs) text-muted-foreground">{props.store.t("settings-stay_aligned-pause_not_upright-description")}</Text>
+                </View>
+              </View>
+              <Switch
+                testID="stay-aligned-pause-not-upright"
+                accessibilityLabel={props.store.t("settings-stay_aligned-pause_not_upright-label")}
+                checked={state()?.pauseCenteringWhenNotUpright ?? false}
+                disabled={!settingsEditable() || saving() || !(state()?.enabled ?? false)}
+                onChange={(event) => update({ kind: "pauseNotUpright", enabled: event.checked })}
               />
             </View>
             <If when={state() === null}>

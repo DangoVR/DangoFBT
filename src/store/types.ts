@@ -127,6 +127,9 @@ export interface TrackerSummary {
   readonly totalPacketsLost?: number | null;
   readonly stayAlignedLocked?: boolean;
   readonly warmupState?: TrackerWarmupState;
+  readonly driftRateDegPerMin?: number | null;
+  readonly driftStabilityDegPerMin?: number | null;
+  readonly fallbackActive?: boolean;
 }
 
 export interface DongleSummary {
@@ -273,7 +276,7 @@ export interface SlimeNativeBridge {
 
 export const SETTINGS_SECTIONS = [
   "tracking", "trackers", "resets", "stay-aligned", "profiles", "appearance", "behavior", "home",
-  "checklist", "keybinds", "routing", "driver", "osc/vrchat", "osc/vmc", "serial", "logs", "firmware-tool",
+  "checklist", "keybinds", "routing", "driver", "osc/vrchat", "osc/vmc", "serial", "logs", "diagnostics", "firmware-tool",
   "vrc-warnings", "maintenance", "advanced", "about",
 ] as const;
 export type SettingsRoute = `/settings/${typeof SETTINGS_SECTIONS[number]}`;

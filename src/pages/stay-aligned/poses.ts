@@ -38,6 +38,7 @@ export type StayAlignedPosition = StayAlignedPreset | "Kneeling";
 
 export interface StayAlignedUiState {
   readonly enabled: boolean;
+  readonly pauseCenteringWhenNotUpright?: boolean;
   readonly poses: Readonly<Partial<Record<StayAlignedPreset, StayAlignedPoseState>>>;
   readonly recording: StayAlignedRecording | null;
   readonly detectedPose?: StayAlignedPosition | null;
@@ -46,5 +47,6 @@ export interface StayAlignedUiState {
 
 export type StayAlignedUpdate =
   | { kind: "enabled"; enabled: boolean }
+  | { kind: "pauseNotUpright"; enabled: boolean }
   | { kind: "poseEnabled"; pose: StayAlignedPreset; enabled: boolean }
   | { kind: "resetPose"; pose: StayAlignedPreset };

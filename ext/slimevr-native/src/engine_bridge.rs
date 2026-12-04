@@ -653,6 +653,9 @@ mod tests {
             stay_aligned_yaw_deg: None,
             stay_aligned_locked: false,
             warmup_state: slimevr_state::TrackerWarmupState::Unknown,
+            drift_rate_deg_per_min: None,
+            drift_stability_deg_per_min: None,
+            fallback_active: false,
         }
     }
 
