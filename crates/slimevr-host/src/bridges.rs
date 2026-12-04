@@ -1857,6 +1857,9 @@ pub(super) fn run_desktop_ipc<S: Read + Write>(
                         "desktop-ipc",
                         format!("Desktop IPC client disconnected ({driver_name})"),
                     );
+                    if driver_name == "SteamVR" {
+                        control.wake_observer();
+                    }
                 } else {
                     control
                         .logs()

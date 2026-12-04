@@ -3679,7 +3679,7 @@ impl SlimeEngineSession {
     }
 
     /// Returns a live maintenance snapshot for SteamVR drivers, bindings provider, and tools.
-    pub fn maintenance_status(&self) -> JsonValue {
+    pub async fn maintenance_status(this: Instance<Self>) -> Result<JsonValue, String> {
         use slimevr_host::BindingsProviderState;
         use slimevr_host::steamvr_driver::inspect_steamvr_driver_paths;
         use slimevr_host::steamvr_status::{
@@ -3687,106 +3687,109 @@ impl SlimeEngineSession {
             is_steamvr_process_running,
         };
 
-        let platform = if cfg!(target_os = "windows") {
-            "windows"
-        } else if cfg!(target_os = "macos") {
-            "macos"
-        } else {
-            "linux"
-        };
+        let engine = this.with(|session| session.overview.borrow().bridge.engine().cloned());
+        blocking(move || {
+            let platform = if cfg!(target_os = "windows") {
+                "windows"
+            } else if cfg!(target_os = "macos") {
+                "macos"
+            } else {
+                "linux"
+            };
 
-        let paths = inspect_steamvr_driver_paths();
-        let steamvr_running = is_steamvr_process_running();
-        let live_report = if steamvr_running {
-            fetch_steamvr_drivers().ok()
-        } else {
-            None
-        };
-        let (bundled_disk_en, bundled_disk_blocked) = paths
-            .steamvr_settings_file
-            .as_deref()
-            .map(|p| read_steamvr_settings_driver_state(p, BUNDLED_DRIVER_ID))
-            .unwrap_or((None, false));
-        let (official_disk_en, official_disk_blocked) = paths
-            .steamvr_settings_file
-            .as_deref()
-            .map(|p| read_steamvr_settings_driver_state(p, UPSTREAM_DRIVER_ID))
-            .unwrap_or((None, false));
+            let paths = inspect_steamvr_driver_paths();
+            let steamvr_running = is_steamvr_process_running();
+            let live_report = if steamvr_running {
+                fetch_steamvr_drivers().ok()
+            } else {
+                None
+            };
+            let (bundled_disk_en, bundled_disk_blocked) = paths
+                .steamvr_settings_file
+                .as_deref()
+                .map(|p| read_steamvr_settings_driver_state(p, BUNDLED_DRIVER_ID))
+                .unwrap_or((None, false));
+            let (official_disk_en, official_disk_blocked) = paths
+                .steamvr_settings_file
+                .as_deref()
+                .map(|p| read_steamvr_settings_driver_state(p, UPSTREAM_DRIVER_ID))
+                .unwrap_or((None, false));
 
-        let bundled_registered = !paths.bundled_registered_paths.is_empty()
-            || live_report.is_some_and(|r| r.bundled_installed);
-        let official_detected = !paths.official_detected_paths.is_empty()
-            || live_report.is_some_and(|r| r.upstream_installed);
-        let bundled_enabled = live_report.map(|r| r.bundled_enabled).or(bundled_disk_en);
-        let bundled_blocked =
-            live_report.map_or(bundled_disk_blocked, |r| r.bundled_blocked_by_safe_mode);
-        let official_enabled = live_report.map(|r| r.upstream_enabled).or(official_disk_en);
-        let official_blocked =
-            live_report.map_or(official_disk_blocked, |r| r.upstream_blocked_by_safe_mode);
-        let conflict_both_enabled = live_report.map_or(
-            bundled_registered
-                && official_detected
-                && bundled_enabled.unwrap_or(true)
-                && official_enabled.unwrap_or(true),
-            |r| r.conflict_both_enabled,
-        );
+            let bundled_registered = !paths.bundled_registered_paths.is_empty()
+                || live_report.is_some_and(|r| r.bundled_installed);
+            let official_detected = !paths.official_detected_paths.is_empty()
+                || live_report.is_some_and(|r| r.upstream_installed);
+            let bundled_enabled = live_report.map(|r| r.bundled_enabled).or(bundled_disk_en);
+            let bundled_blocked =
+                live_report.map_or(bundled_disk_blocked, |r| r.bundled_blocked_by_safe_mode);
+            let official_enabled = live_report.map(|r| r.upstream_enabled).or(official_disk_en);
+            let official_blocked =
+                live_report.map_or(official_disk_blocked, |r| r.upstream_blocked_by_safe_mode);
+            let conflict_both_enabled = live_report.map_or(
+                bundled_registered
+                    && official_detected
+                    && bundled_enabled.unwrap_or(true)
+                    && official_enabled.unwrap_or(true),
+                |r| r.conflict_both_enabled,
+            );
 
-        let overview = self.overview.borrow();
-        let engine = overview.bridge.engine();
-        let driver_connected = engine
-            .as_ref()
-            .is_some_and(|e| e.calibration_status().driver_connected);
-        let bp_health = engine
-            .as_ref()
-            .map(|e| e.bindings_provider_health())
-            .unwrap_or_default();
-        let bp_auto_start = engine
-            .as_ref()
-            .is_none_or(|e| e.bindings_provider_auto_start());
-        let (bp_state, bp_pid) = match &bp_health.state {
-            BindingsProviderState::Disabled => ("disabled", None),
-            BindingsProviderState::Stopped => ("stopped", None),
-            BindingsProviderState::WaitingForSteamVr => ("waiting_for_steamvr", None),
-            BindingsProviderState::BinaryMissing => ("binary_missing", None),
-            BindingsProviderState::Running { pid } => ("running", Some(*pid)),
-            BindingsProviderState::Failed { .. } => ("failed", None),
-        };
-        let bp_bin = slimevr_host::discover_bindings_provider_binary();
-        let app_dir = discover_app_directory();
-        let tools_launcher = discover_maintenance_tools_launcher();
+            let driver_connected = engine
+                .as_ref()
+                .is_some_and(|e| e.calibration_status().driver_connected);
+            let bp_health = engine
+                .as_ref()
+                .map(|e| e.bindings_provider_health())
+                .unwrap_or_default();
+            let bp_auto_start = engine
+                .as_ref()
+                .is_none_or(|e| e.bindings_provider_auto_start());
+            let (bp_state, bp_pid) = match &bp_health.state {
+                BindingsProviderState::Disabled => ("disabled", None),
+                BindingsProviderState::Stopped => ("stopped", None),
+                BindingsProviderState::WaitingForSteamVr => ("waiting_for_steamvr", None),
+                BindingsProviderState::BinaryMissing => ("binary_missing", None),
+                BindingsProviderState::Running { pid } => ("running", Some(*pid)),
+                BindingsProviderState::Failed { .. } => ("failed", None),
+            };
+            let bp_bin = slimevr_host::discover_bindings_provider_binary();
+            let app_dir = discover_app_directory();
+            let tools_launcher = discover_maintenance_tools_launcher();
 
-        json!({
-            "platform": platform,
-            "steamvr": {
-                "running": steamvr_running,
-                "openvrFound": paths.openvr_paths_file.is_some(),
-                "bundledDirFound": paths.bundled_dir.is_some(),
-                "bundledRegistered": bundled_registered,
-                "bundledPaths": paths.bundled_registered_paths.iter().map(|p| p.display().to_string()).collect::<Vec<_>>(),
-                "bundledEnabled": bundled_enabled,
-                "bundledBlocked": bundled_blocked,
-                "officialDetected": official_detected,
-                "officialPaths": paths.official_detected_paths.iter().map(|p| p.display().to_string()).collect::<Vec<_>>(),
-                "officialEnabled": official_enabled,
-                "officialBlocked": official_blocked,
-                "driverConnected": driver_connected,
-                "conflictBothEnabled": conflict_both_enabled,
-            },
-            "bindingsProvider": {
-                "state": bp_state,
-                "pid": bp_pid,
-                "launchCount": bp_health.launch_count,
-                "lastError": bp_health.last_error,
-                "autoStart": bp_auto_start,
-                "binaryFound": bp_bin.is_some(),
-                "binaryPath": bp_bin.map(|p| p.display().to_string()),
-            },
-            "tools": {
-                "appDir": app_dir.map(|p| p.display().to_string()),
-                "toolsLauncherFound": tools_launcher.is_some(),
-                "toolsLauncherPath": tools_launcher.map(|p| p.display().to_string()),
-            },
+            json!({
+                "platform": platform,
+                "steamvr": {
+                    "running": steamvr_running,
+                    "openvrFound": paths.openvr_paths_file.is_some(),
+                    "bundledDirFound": paths.bundled_dir.is_some(),
+                    "bundledRegistered": bundled_registered,
+                    "bundledPaths": paths.bundled_registered_paths.iter().map(|p| p.display().to_string()).collect::<Vec<_>>(),
+                    "bundledEnabled": bundled_enabled,
+                    "bundledBlocked": bundled_blocked,
+                    "officialDetected": official_detected,
+                    "officialPaths": paths.official_detected_paths.iter().map(|p| p.display().to_string()).collect::<Vec<_>>(),
+                    "officialEnabled": official_enabled,
+                    "officialBlocked": official_blocked,
+                    "driverConnected": driver_connected,
+                    "conflictBothEnabled": conflict_both_enabled,
+                },
+                "bindingsProvider": {
+                    "state": bp_state,
+                    "pid": bp_pid,
+                    "launchCount": bp_health.launch_count,
+                    "lastError": bp_health.last_error,
+                    "autoStart": bp_auto_start,
+                    "binaryFound": bp_bin.is_some(),
+                    "binaryPath": bp_bin.map(|p| p.display().to_string()),
+                },
+                "tools": {
+                    "appDir": app_dir.map(|p| p.display().to_string()),
+                    "toolsLauncherFound": tools_launcher.is_some(),
+                    "toolsLauncherPath": tools_launcher.map(|p| p.display().to_string()),
+                },
+            })
         })
+        .await
+        .map_err(|err| err.to_string())
     }
 
     /// Executes a SteamVR OpenVR driver maintenance action (`register`, `unregister`,
@@ -3845,7 +3848,10 @@ impl SlimeEngineSession {
     }
 
     /// Sends a manual lifecycle command (`start`, `stop`, `restart`, `disable`) to the bindings provider.
-    pub fn bindings_provider_action(&self, action: String) -> Result<(), String> {
+    pub async fn bindings_provider_action(
+        this: Instance<Self>,
+        action: String,
+    ) -> Result<(), String> {
         use slimevr_host::BindingsProviderCommand;
         let cmd = match action.as_str() {
             "start" => BindingsProviderCommand::Start,
@@ -3854,13 +3860,15 @@ impl SlimeEngineSession {
             "disable" => BindingsProviderCommand::Disable,
             other => return Err(format!("unknown bindings provider action: {other}")),
         };
-        let overview = self.overview.borrow();
-        let engine = overview
-            .bridge
-            .engine()
+        let engine = this
+            .with(|session| session.overview.borrow().bridge.engine().cloned())
             .ok_or_else(|| "engine not attached".to_owned())?;
-        engine.control_bindings_provider(cmd);
-        Ok(())
+        blocking(move || {
+            let _ =
+                engine.control_bindings_provider_and_wait(cmd, std::time::Duration::from_secs(2));
+        })
+        .await
+        .map_err(|err| err.to_string())
     }
 
     /// Opens the application installation/portable directory in the OS file manager.

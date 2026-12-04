@@ -1,4 +1,4 @@
-import { cleanup, signal, Text, View } from "nsh";
+import { cleanup, effect, signal, Text, View } from "nsh";
 import { Button, Card } from "../../ui";
 import { createAction, createSettingsForm, SettingSwitch, SettingsError, SettingsField, SettingsGroup, SettingsStatusPill, type SettingsFormProps, type StatusPillTone } from "./SettingsControls";
 import type { BindingsProviderAction, BindingsProviderLifecycleState, MaintenanceStatus, SteamVrDriverAction } from "./settingsBackend";
@@ -32,7 +32,9 @@ export function MaintenanceSettings(props: SettingsFormProps) {
   const busy = createAction();
 
   let disposed = false;
-  cleanup(() => { disposed = true; });
+  let refreshing = false;
+  let autoStartFollowUpTimer: ReturnType<typeof setTimeout> | null = null;
+  let lastAutoStart: boolean | undefined;
 
   async function refresh() {
     const fetchStatus = props.settings?.maintenanceStatus;
@@ -41,7 +43,47 @@ export function MaintenanceSettings(props: SettingsFormProps) {
     if (!disposed) status.set(next);
   }
 
+  async function refreshQuiet() {
+    if (disposed || refreshing) return;
+    refreshing = true;
+    try {
+      await refresh();
+    } catch {
+      // Keep the last snapshot when a background poll fails transiently.
+    } finally {
+      refreshing = false;
+    }
+  }
+
   void busy.run(refresh);
+
+  effect(() => {
+    props.store.steamvrRunning?.();
+    props.store.steamvrExitSeq?.();
+    const autoStart = form.value("bindingsProviderAutoStart");
+    void refreshQuiet();
+    if (lastAutoStart !== undefined && autoStart !== lastAutoStart) {
+      if (autoStartFollowUpTimer !== null) clearTimeout(autoStartFollowUpTimer);
+      autoStartFollowUpTimer = setTimeout(() => {
+        autoStartFollowUpTimer = null;
+        void refreshQuiet();
+      }, 150);
+    }
+    lastAutoStart = autoStart;
+  });
+
+  const pollTimer = setInterval(() => {
+    void refreshQuiet();
+  }, 2000);
+
+  cleanup(() => {
+    disposed = true;
+    clearInterval(pollTimer);
+    if (autoStartFollowUpTimer !== null) {
+      clearTimeout(autoStartFollowUpTimer);
+      autoStartFollowUpTimer = null;
+    }
+  });
 
   const runDriver = (action: SteamVrDriverAction) => {
     const fn = props.settings?.steamvrDriverAction;
@@ -60,8 +102,16 @@ export function MaintenanceSettings(props: SettingsFormProps) {
     feedback.set(null);
     void busy.run(async () => {
       await fn(action);
-      await new Promise((resolve) => setTimeout(resolve, 150));
       await refresh();
+      if (!disposed && (action === "start" || action === "restart") && !snap()?.steamvr.running) {
+        feedback.set(
+          t(
+            snap()?.bindingsProvider.autoStart
+              ? "settings-maintenance-bindings-feedback-waiting_steamvr"
+              : "settings-maintenance-bindings-feedback-steamvr_required",
+          ),
+        );
+      }
     });
   };
 
@@ -197,7 +247,7 @@ export function MaintenanceSettings(props: SettingsFormProps) {
               variant="secondary"
               size="sm"
               label={t("settings-maintenance-bindings-start")}
-              disabled={busy.pending() || !props.settings?.bindingsProviderAction || !snap()?.steamvr.running}
+              disabled={busy.pending() || !props.settings?.bindingsProviderAction || bpState() === "running"}
               onPress={() => runBindings("start")}
             />
             <Button
@@ -205,7 +255,7 @@ export function MaintenanceSettings(props: SettingsFormProps) {
               variant="secondary"
               size="sm"
               label={t("settings-maintenance-bindings-stop")}
-              disabled={busy.pending() || !props.settings?.bindingsProviderAction}
+              disabled={busy.pending() || !props.settings?.bindingsProviderAction || bpState() !== "running"}
               onPress={() => runBindings("stop")}
             />
             <Button
@@ -213,7 +263,7 @@ export function MaintenanceSettings(props: SettingsFormProps) {
               variant="secondary"
               size="sm"
               label={t("settings-maintenance-bindings-restart")}
-              disabled={busy.pending() || !props.settings?.bindingsProviderAction || !snap()?.steamvr.running}
+              disabled={busy.pending() || !props.settings?.bindingsProviderAction}
               onPress={() => runBindings("restart")}
             />
             <Button
@@ -221,7 +271,7 @@ export function MaintenanceSettings(props: SettingsFormProps) {
               variant="ghost"
               size="sm"
               label={t("settings-maintenance-bindings-disable")}
-              disabled={busy.pending() || !props.settings?.bindingsProviderAction}
+              disabled={busy.pending() || !props.settings?.bindingsProviderAction || (bpState() === "disabled" && form.value("bindingsProviderAutoStart") === false)}
               onPress={() => runBindings("disable")}
             />
           </View>

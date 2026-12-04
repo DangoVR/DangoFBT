@@ -229,6 +229,11 @@ enum AutoBoneWorkerMsg {
     Shutdown,
 }
 
+type BindingsProviderCommandSlot = Option<(
+    crate::bindings_provider::BindingsProviderCommand,
+    Option<mpsc::SyncSender<crate::bindings_provider::BindingsProviderHealth>>,
+)>;
+
 #[derive(Debug)]
 struct EngineShared {
     config_dir: PathBuf,
@@ -250,8 +255,9 @@ struct EngineShared {
     bindings_provider_health:
         Arc<std::sync::RwLock<crate::bindings_provider::BindingsProviderHealth>>,
     bindings_provider_auto_start: AtomicBool,
-    bindings_provider_cmd: Mutex<Option<crate::bindings_provider::BindingsProviderCommand>>,
+    bindings_provider_cmd: Mutex<BindingsProviderCommandSlot>,
     bindings_provider_clear_override: AtomicBool,
+    observer_running: AtomicBool,
     steamvr_running: AtomicBool,
     steamvr_exit_generation: AtomicU64,
     autobone_tx: Mutex<Option<Sender<AutoBoneWorkerMsg>>>,
@@ -535,7 +541,7 @@ impl Control {
         self.stop_cvar.notify_all();
     }
 
-    fn wake_observer(&self) {
+    pub(crate) fn wake_observer(&self) {
         let _guard = self.stop_mutex.lock().expect("stop lock poisoned");
         self.observer_wake_gen.fetch_add(1, Ordering::AcqRel);
         self.stop_cvar.notify_all();
@@ -1059,9 +1065,33 @@ impl EngineHandle {
                 .store(false, Ordering::Release);
         }
         if let Ok(mut slot) = self.inner.bindings_provider_cmd.lock() {
-            *slot = Some(cmd);
+            *slot = Some((cmd, None));
         }
         self.inner.control.wake_observer();
+    }
+
+    /// Sends a manual bindings provider command and waits up to `timeout` for the observer
+    /// thread to apply and reconcile it.
+    pub fn control_bindings_provider_and_wait(
+        &self,
+        cmd: crate::bindings_provider::BindingsProviderCommand,
+        timeout: Duration,
+    ) -> crate::bindings_provider::BindingsProviderHealth {
+        if cmd == crate::bindings_provider::BindingsProviderCommand::Disable {
+            self.inner
+                .bindings_provider_auto_start
+                .store(false, Ordering::Release);
+        }
+        if !self.inner.observer_running.load(Ordering::Acquire) {
+            return self.bindings_provider_health();
+        }
+        let (tx, rx) = mpsc::sync_channel(1);
+        if let Ok(mut slot) = self.inner.bindings_provider_cmd.lock() {
+            *slot = Some((cmd, Some(tx)));
+        }
+        self.inner.control.wake_observer();
+        rx.recv_timeout(timeout)
+            .unwrap_or_else(|_| self.bindings_provider_health())
     }
 
     #[must_use]
@@ -1920,6 +1950,7 @@ impl RunningServer {
                 bindings_provider_auto_start: AtomicBool::new(options.bindings_provider_auto_start),
                 bindings_provider_cmd: Mutex::new(None),
                 bindings_provider_clear_override: AtomicBool::new(false),
+                observer_running: AtomicBool::new(false),
                 steamvr_running: AtomicBool::new(false),
                 steamvr_exit_generation: AtomicU64::new(0),
                 autobone_tx: Mutex::new(autobone_tx),
@@ -3352,6 +3383,14 @@ fn run_host_checklist_observer(
         Arc::clone(&engine.inner.bindings_provider_health),
         Some(Arc::clone(&engine.inner.logs)),
     );
+    struct ObserverRunningGuard<'a>(&'a AtomicBool);
+    impl Drop for ObserverRunningGuard<'_> {
+        fn drop(&mut self) {
+            self.0.store(false, Ordering::Release);
+        }
+    }
+    engine.inner.observer_running.store(true, Ordering::Release);
+    let _observer_guard = ObserverRunningGuard(&engine.inner.observer_running);
     let mut wake_gen = control.observer_wake_gen.load(Ordering::Acquire);
 
     loop {
@@ -3360,8 +3399,10 @@ fn run_host_checklist_observer(
         }
         let driver_enabled = engine.driver_enabled();
         let driver_connected = engine.calibration_status().driver_connected;
-        let steamvr_process_running =
-            desktop_steamvr_supported && crate::steamvr_status::is_steamvr_process_running();
+        let steamvr_pid = desktop_steamvr_supported
+            .then(crate::steamvr_status::steamvr_process_pid)
+            .flatten();
+        let steamvr_process_running = steamvr_pid.is_some();
         engine
             .inner
             .steamvr_running
@@ -3411,16 +3452,27 @@ fn run_host_checklist_observer(
         {
             bindings_supervisor.clear_manual_override();
         }
-        if let Ok(mut slot) = engine.inner.bindings_provider_cmd.lock()
-            && let Some(cmd) = slot.take()
-        {
-            bindings_supervisor.apply_command(cmd);
-        }
-        bindings_supervisor.reconcile_with_policy(
+        let pending_cmd = engine
+            .inner
+            .bindings_provider_cmd
+            .lock()
+            .ok()
+            .and_then(|mut slot| slot.take());
+        let ack = match pending_cmd {
+            Some((cmd, ack)) => {
+                bindings_supervisor.apply_command(cmd);
+                ack
+            }
+            None => None,
+        };
+        bindings_supervisor.reconcile_with_session(
             desktop_steamvr_supported && driver_enabled,
             engine.bindings_provider_auto_start(),
-            steamvr_running,
+            steamvr_running.then_some(steamvr_pid).flatten(),
         );
+        if let Some(tx) = ack {
+            let _ = tx.try_send(bindings_supervisor.health());
+        }
 
         let public_networks = crate::network_profile::query_public_networks();
         let vrchat_settings_valid = engine

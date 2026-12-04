@@ -131,37 +131,41 @@ impl SteamVrExitTracker {
     }
 }
 
-/// Checks whether the SteamVR server process (`vrserver` / `vrserver.exe`) is currently running.
+/// Returns the PID of the running SteamVR server process (`vrserver` / `vrserver.exe`), if any.
 #[must_use]
-pub fn is_steamvr_process_running() -> bool {
+pub fn steamvr_process_pid() -> Option<u32> {
     #[cfg(target_os = "linux")]
     {
-        linux_vrserver_running()
+        linux_vrserver_pid()
     }
     #[cfg(windows)]
     {
-        windows_impl::vrserver_running()
+        windows_impl::vrserver_pid()
     }
     #[cfg(not(any(target_os = "linux", windows)))]
     {
-        false
+        None
     }
 }
 
+/// Checks whether the SteamVR server process (`vrserver` / `vrserver.exe`) is currently running.
+#[must_use]
+pub fn is_steamvr_process_running() -> bool {
+    steamvr_process_pid().is_some()
+}
+
 #[cfg(target_os = "linux")]
-fn linux_vrserver_running() -> bool {
-    let Ok(entries) = std::fs::read_dir("/proc") else {
-        return false;
-    };
+fn linux_vrserver_pid() -> Option<u32> {
+    let entries = std::fs::read_dir("/proc").ok()?;
     let mut buf = [0u8; 32];
     for entry in entries.flatten() {
         let name = entry.file_name();
         let Some(name_str) = name.to_str() else {
             continue;
         };
-        if !name_str.bytes().all(|b| b.is_ascii_digit()) {
+        let Ok(pid) = name_str.parse::<u32>() else {
             continue;
-        }
+        };
         let comm_path = entry.path().join("comm");
         let Ok(mut file) = std::fs::File::open(comm_path) else {
             continue;
@@ -170,10 +174,10 @@ fn linux_vrserver_running() -> bool {
             continue;
         };
         if buf[..n].trim_ascii() == b"vrserver" {
-            return true;
+            return Some(pid);
         }
     }
-    false
+    None
 }
 
 #[cfg(windows)]
@@ -206,11 +210,11 @@ mod windows_impl {
         fn CloseHandle(object: *mut c_void) -> i32;
     }
 
-    pub(super) fn vrserver_running() -> bool {
+    pub(super) fn vrserver_pid() -> Option<u32> {
         // SAFETY: CreateToolhelp32Snapshot with TH32CS_SNAPPROCESS takes no pointers.
         let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
         if snapshot.is_null() || snapshot == INVALID_HANDLE_VALUE {
-            return false;
+            return None;
         }
         let mut entry = ProcessEntry32W {
             dw_size: std::mem::size_of::<ProcessEntry32W>() as u32,
@@ -224,7 +228,7 @@ mod windows_impl {
             dw_flags: 0,
             sz_exe_file: [0; MAX_PATH],
         };
-        let mut found = false;
+        let mut found = None;
         // SAFETY: `snapshot` is a valid toolhelp handle and `entry.dw_size` is initialized.
         let mut ok = unsafe { Process32FirstW(snapshot, &mut entry) };
         while ok != 0 {
@@ -236,7 +240,7 @@ mod windows_impl {
             if let Ok(name) = String::from_utf16(&entry.sz_exe_file[..nul])
                 && name.eq_ignore_ascii_case("vrserver.exe")
             {
-                found = true;
+                found = Some(entry.th32_process_id);
                 break;
             }
             // SAFETY: `snapshot` and `entry` remain valid for iteration.

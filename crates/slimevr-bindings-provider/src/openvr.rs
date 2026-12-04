@@ -13,9 +13,10 @@ use crate::{ACTION_SET_PATH, BindingAction, DigitalActionState, OpenVrBackend, V
 const VR_APPLICATION_BACKGROUND: c_int = 3;
 const VR_APPLICATION_UTILITY: c_int = 4;
 const VR_INIT_ERROR_NONE: c_int = 0;
+const VR_INIT_ERROR_INIT_RETRY: c_int = 115;
 const VR_INIT_ERROR_DRIVER_WIRELESS_HMD_NOT_CONNECTED: c_int = 213;
 const VR_INPUT_ERROR_NONE: c_int = 0;
-const VR_INPUT_ERROR_IPC_ERROR: c_int = 9;
+const VR_INPUT_ERROR_IPC_ERROR: c_int = 7;
 const VR_EVENT_QUIT: u32 = 700;
 const INVALID_HANDLE: u64 = 0;
 
@@ -117,12 +118,17 @@ impl DynamicOpenVr {
 
         let mut err = VR_INIT_ERROR_DRIVER_WIRELESS_HMD_NOT_CONNECTED;
         let mut retries = 0u32;
-        while err == VR_INIT_ERROR_DRIVER_WIRELESS_HMD_NOT_CONNECTED && retries < 60 {
+        while (err == VR_INIT_ERROR_DRIVER_WIRELESS_HMD_NOT_CONNECTED
+            || err == VR_INIT_ERROR_INIT_RETRY)
+            && retries < 60
+        {
             // SAFETY: `err` is a valid out-pointer; `VR_InitInternal` initializes OpenVR.
             unsafe {
                 let _ = init(&mut err, VR_APPLICATION_BACKGROUND);
             }
-            if err == VR_INIT_ERROR_DRIVER_WIRELESS_HMD_NOT_CONNECTED {
+            if err == VR_INIT_ERROR_DRIVER_WIRELESS_HMD_NOT_CONNECTED
+                || err == VR_INIT_ERROR_INIT_RETRY
+            {
                 retries += 1;
                 thread::sleep(Duration::from_millis(500));
             }
@@ -327,12 +333,12 @@ impl OpenVrBackend for DynamicOpenVr {
             .map_err(|_| "action manifest path contains NUL byte".to_string())?;
         let mut err = VR_INPUT_ERROR_IPC_ERROR;
         let mut tries = 0;
-        while err == VR_INPUT_ERROR_IPC_ERROR && tries < 5 {
+        while err == VR_INPUT_ERROR_IPC_ERROR && tries < 30 {
             // SAFETY: `self.input` is a valid `FnTable:IVRInput_010` pointer and `c_path` is NUL-terminated.
             err = unsafe { ((*self.input).set_action_manifest_path)(c_path.as_ptr()) };
             if err == VR_INPUT_ERROR_IPC_ERROR {
                 tries += 1;
-                thread::sleep(Duration::from_millis(20));
+                thread::sleep(Duration::from_millis(100));
             }
         }
         if err != VR_INPUT_ERROR_NONE {
@@ -574,5 +580,16 @@ impl Drop for DynamicLibrary {
                 FreeLibrary(self.handle);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn openvr_retry_error_codes_match_openvr_headers() {
+        assert_eq!(VR_INPUT_ERROR_IPC_ERROR, 7);
+        assert_eq!(VR_INIT_ERROR_INIT_RETRY, 115);
     }
 }
