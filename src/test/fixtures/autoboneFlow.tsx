@@ -43,7 +43,6 @@ function fixtureStore(): EngineStore {
     toggleBvhRecording: async () => ({ kind: "Applied", acceptedRev: 1 }),
     startHeightCalibration: async () => ({ kind: "Applied", acceptedRev: 1 }),
     recenterMocap: async () => ({ kind: "Applied", acceptedRev: 1 }),
-    recordStayAlignedPose: async () => ({ kind: "Applied", acceptedRev: 1 }),
     dispose: () => {},
   };
 }

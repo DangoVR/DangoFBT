@@ -2,27 +2,25 @@
 
 mod autobone;
 mod commands;
+mod heading;
 mod ingress;
-mod relaxed_pose;
 mod sample;
 mod tap_detection;
 mod telemetry;
+mod timed_history;
 mod tracker_input;
-
-#[cfg(test)]
-pub(crate) use tracker_input::TrackerMotionTestAccess;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroUsize;
 use std::time::Duration;
 
 use slimevr_domain::{
-    ActiveStatus, BONE_COUNT, Bone, BoneSpace, CaptureTime, MonoTime, ProfileEpoch, Revision,
-    Rotation, SensorSpace, SessionId, StayAlignedPreset, TrackerKey, TrackerStatus,
-    TransportOrigin, WorldSpace,
+    ActiveStatus, BONE_COUNT, BoneSpace, CaptureTime, MonoTime, ProfileEpoch, Revision, Rotation,
+    SensorSpace, SessionId, TrackerKey, TrackerStatus, TransportOrigin, WorldSpace,
 };
 use slimevr_solver::{
-    HeightCalibration, RelaxedPoses, ResetTracker, ResetsManager, SkeletonSolver, YawNeighbor,
+    HeadingEstimator, HeadingTrackerSnapshot, HeightCalibration, ResetTracker, ResetsManager,
+    SkeletonSolver,
 };
 use slimevr_state::{
     BridgeTopology, DevicesConfig, DongleRegistry, GlobalConfig, PersistentSnapshot,
@@ -81,7 +79,6 @@ struct ProfileState {
     global: GlobalConfig,
     settings: SettingsProfile,
     stay_aligned_enabled: bool,
-    stay_aligned_pause_not_upright: bool,
     udp_disconnect_after: Duration,
     user: UserProfile,
     devices: DevicesConfig,
@@ -98,8 +95,6 @@ impl ProfileState {
             global: snapshot.global().clone(),
             settings: settings.clone(),
             stay_aligned_enabled: settings.stay_aligned_enabled(),
-            stay_aligned_pause_not_upright: settings
-                .stay_aligned_pause_centering_when_not_upright(),
             udp_disconnect_after: configured_udp_disconnect(settings),
             user: snapshot.user().clone(),
             devices: snapshot.devices().clone(),
@@ -130,17 +125,12 @@ struct CalibrationState {
     reset_keys: Vec<TrackerKey>,
     height: HeightCalibration,
     height_in_progress: bool,
-    relaxed: RelaxedPoses,
-    relaxed_recording: Option<relaxed_pose::Recording>,
     tap_detector: tap_detection::TapDetector,
-    cached_posture: Option<StayAlignedPreset>,
-    posture_facing: [Option<relaxed_pose::Facing>; BONE_COUNT],
-    posture_dirty: bool,
     calibration_status_rev: u64,
 }
 
 impl CalibrationState {
-    fn from_snapshot(snapshot: &PersistentSnapshot) -> Self {
+    fn from_snapshot(_snapshot: &PersistentSnapshot) -> Self {
         Self {
             resets: ResetsManager::default(),
             last_full_reset: None,
@@ -150,12 +140,7 @@ impl CalibrationState {
             reset_keys: Vec::new(),
             height: HeightCalibration::default(),
             height_in_progress: false,
-            relaxed: relaxed_pose::configured(snapshot.user()),
-            relaxed_recording: None,
             tap_detector: tap_detection::TapDetector::default(),
-            cached_posture: None,
-            posture_facing: [None; BONE_COUNT],
-            posture_dirty: false,
             calibration_status_rev: 0,
         }
     }
@@ -196,7 +181,9 @@ pub(crate) struct World {
     telemetry: TelemetryState,
     orientations: [Option<Orientation>; BONE_COUNT],
     last_rotation_at: [Option<CaptureTime>; BONE_COUNT],
-    neighbor_scratch: [YawNeighbor; BONE_COUNT],
+    heading: Box<HeadingEstimator>,
+    heading_scratch: Vec<HeadingTrackerSnapshot>,
+    last_heading_slot_at: Option<MonoTime>,
     paused: bool,
     bvh_active: bool,
     next_watchdog: Option<MonoTime>,
@@ -233,12 +220,9 @@ impl World {
             telemetry: TelemetryState::default(),
             orientations: [None; BONE_COUNT],
             last_rotation_at: [None; BONE_COUNT],
-            neighbor_scratch: [YawNeighbor {
-                bone: Bone::Head,
-                status: ActiveStatus::Ok,
-                calibrated_world: Rotation::IDENTITY,
-                age: Duration::ZERO,
-            }; BONE_COUNT],
+            heading: Box::new(HeadingEstimator::new()),
+            heading_scratch: Vec::with_capacity(BONE_COUNT),
+            last_heading_slot_at: None,
             paused: false,
             bvh_active: false,
             next_watchdog: None,
@@ -332,18 +316,6 @@ impl World {
     fn bump_calibration_status(&mut self) {
         self.calibration.calibration_status_rev =
             self.calibration.calibration_status_rev.wrapping_add(1);
-    }
-
-    fn refresh_posture(&mut self) {
-        if !self.calibration.posture_dirty {
-            return;
-        }
-        let next = self.detect_stay_aligned_posture_stable();
-        self.calibration.posture_dirty = false;
-        if self.calibration.cached_posture != next {
-            self.calibration.cached_posture = next;
-            self.bump_calibration_status();
-        }
     }
 
     fn record_reset_feedback(&mut self, kind: ResetFeedbackKind) {

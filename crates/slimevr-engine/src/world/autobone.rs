@@ -1,4 +1,3 @@
-use std::collections::VecDeque;
 use std::num::NonZeroU64;
 use std::time::Duration;
 
@@ -17,18 +16,14 @@ use slimevr_state::AutoBoneProportionPatch;
 
 use super::World;
 use super::commands::Change;
+use super::timed_history::{ALIGN_LAG, MAX_BRACKET_SPAN, STATIONARY_MAX_ANGLE_DEG, TimedHistory};
 use crate::{
     AsyncOutcome, AutoBonePhase, AutoBoneRecordingProgressSnapshot, AutoBoneStatusSnapshot,
     CommandError, EngineEffect, EngineSink,
 };
 
-const ALIGN_LAG: Duration = Duration::from_millis(60);
 const RECORD_INTERVAL: Duration = Duration::from_millis(20);
-const MAX_BRACKET_SPAN: Duration = Duration::from_millis(120);
-const MAX_STATIONARY_HOLD: Duration = Duration::from_millis(1500);
-const STATIONARY_MAX_ANGLE_DEG: f32 = 2.0;
 const HISTORY_PRUNE_AGE: Duration = Duration::from_millis(320);
-const MAX_HISTORY_SAMPLES: usize = 200;
 const FRESH_SOURCE_WINDOW: Duration = Duration::from_millis(2000);
 const IDLE_READINESS_POLL_INTERVAL: Duration = Duration::from_millis(250);
 const RECORDING_STATUS_THROTTLE: Duration = Duration::from_millis(200);
@@ -65,132 +60,6 @@ pub(super) const fn is_valid_body_origin(origin: TransportOrigin) -> bool {
             | TransportOrigin::HidV3
             | TransportOrigin::Driver
     )
-}
-
-#[derive(Debug, Clone)]
-struct TimedHistory<T: Copy> {
-    samples: VecDeque<(PoseTime, T)>,
-}
-
-impl<T: Copy> Default for TimedHistory<T> {
-    fn default() -> Self {
-        Self {
-            samples: VecDeque::new(),
-        }
-    }
-}
-
-impl<T: Copy> TimedHistory<T> {
-    fn clear(&mut self) {
-        self.samples.clear();
-    }
-
-    fn push(&mut self, pose_time: PoseTime, value: T, prune_before: Option<MonoTime>) {
-        if let Some(back) = self.samples.back_mut() {
-            if back.0 == pose_time {
-                back.1 = value;
-                return;
-            }
-            if pose_time > back.0 {
-                self.samples.push_back((pose_time, value));
-            } else {
-                // Out-of-order insertion near tail: keep monotonic PoseTime order.
-                let pos = self.samples.partition_point(|(t, _)| *t < pose_time);
-                if pos < self.samples.len() && self.samples[pos].0 == pose_time {
-                    self.samples[pos].1 = value;
-                } else {
-                    self.samples.insert(pos, (pose_time, value));
-                }
-            }
-        } else {
-            self.samples.push_back((pose_time, value));
-        }
-
-        if let Some(cutoff) = prune_before {
-            while self.samples.len() > 2 && self.samples[1].0.0 < cutoff {
-                self.samples.pop_front();
-            }
-        }
-        while self.samples.len() > MAX_HISTORY_SAMPLES {
-            self.samples.pop_front();
-        }
-    }
-
-    fn bracket(&self, target: PoseTime) -> Option<(T, T, f32)> {
-        let len = self.samples.len();
-        if len == 0 {
-            return None;
-        }
-        if target < self.samples[0].0 || target > self.samples[len - 1].0 {
-            return None;
-        }
-        let upper = self.samples.partition_point(|(t, _)| *t < target);
-        if upper < len && self.samples[upper].0 == target {
-            let v = self.samples[upper].1;
-            return Some((v, v, 0.0));
-        }
-        if upper == 0 || upper >= len {
-            return None;
-        }
-        let (t0, v0) = self.samples[upper - 1];
-        let (t1, v1) = self.samples[upper];
-        let span = t1.0.checked_since(t0.0)?;
-        if span > MAX_BRACKET_SPAN {
-            return None;
-        }
-        if span.is_zero() {
-            return Some((v1, v1, 0.0));
-        }
-        let elapsed = target.0.checked_since(t0.0)?;
-        let alpha = (elapsed.as_secs_f32() / span.as_secs_f32()).clamp(0.0, 1.0);
-        Some((v0, v1, alpha))
-    }
-}
-
-impl TimedHistory<Rotation<BoneSpace, WorldSpace>> {
-    fn sample_body_rotation(
-        &self,
-        target: PoseTime,
-        allow_stationary_hold: bool,
-    ) -> Option<Rotation<BoneSpace, WorldSpace>> {
-        let len = self.samples.len();
-        if len == 0 || target < self.samples[0].0 {
-            return None;
-        }
-        let (last_t, last_v) = self.samples[len - 1];
-        if target > last_t {
-            if allow_stationary_hold
-                && target
-                    .0
-                    .checked_since(last_t.0)
-                    .is_some_and(|age| age <= MAX_STATIONARY_HOLD)
-            {
-                return Some(last_v);
-            }
-            return None;
-        }
-        let upper = self.samples.partition_point(|(t, _)| *t < target);
-        if upper < len && self.samples[upper].0 == target {
-            return Some(self.samples[upper].1);
-        }
-        if upper == 0 || upper >= len {
-            return None;
-        }
-        let (t0, v0) = self.samples[upper - 1];
-        let (t1, v1) = self.samples[upper];
-        let span = t1.0.checked_since(t0.0)?;
-        if span.is_zero() {
-            return Some(v1);
-        }
-        let stationary_bracket = span <= MAX_STATIONARY_HOLD
-            && v0.angle_between(v1).to_degrees() <= STATIONARY_MAX_ANGLE_DEG;
-        if span > MAX_BRACKET_SPAN && !stationary_bracket {
-            return None;
-        }
-        let elapsed = target.0.checked_since(t0.0)?;
-        let alpha = (elapsed.as_secs_f32() / span.as_secs_f32()).clamp(0.0, 1.0);
-        Some(v0.slerp(v1, alpha))
-    }
 }
 
 #[derive(Debug)]

@@ -6,18 +6,16 @@ use super::error::ConfigError;
 use super::json::{
     encode_object, float, get_float, object, parse_object, read_version, take_object,
 };
-use super::stay_aligned::{StayAlignedPoseConfig, encode_poses, parse_poses};
 
 const DEFAULT_USER_HEIGHT: f32 = 1.6;
 pub(crate) const MIN_USER_HEIGHT: f32 = 0.9;
 
-/// Height, measurements, and relaxed poses (`user/<name>.json`).
+/// Height and measurements (`user/<name>.json`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct UserProfile {
     pub(super) version: i32,
     pub user_height: f32,
     pub proportions: BTreeMap<String, f32>,
-    pub stay_aligned_poses: BTreeMap<String, StayAlignedPoseConfig>,
 }
 
 impl Default for UserProfile {
@@ -26,7 +24,6 @@ impl Default for UserProfile {
             version: Self::VERSION,
             user_height: DEFAULT_USER_HEIGHT,
             proportions: proportions_at(DEFAULT_USER_HEIGHT),
-            stay_aligned_poses: BTreeMap::new(),
         }
     }
 }
@@ -78,12 +75,10 @@ impl UserProfile {
             migrate_legacy_foot_distance(&mut explicit, user_height);
         }
         proportions.extend(explicit);
-        let stay_aligned_poses = parse_poses(take_object(&mut fields, "stayAlignedPoses")?)?;
         Ok(Self {
             version,
             user_height,
             proportions,
-            stay_aligned_poses,
         })
     }
 
@@ -93,17 +88,15 @@ impl UserProfile {
             .iter()
             .map(|(name, &value)| Ok((name.clone(), float(value)?)))
             .collect::<Result<crate::codec::Object, ConfigError>>()?;
-        let poses = encode_poses(&self.stay_aligned_poses)?;
         Ok(encode_object(object([
             ("version", self.version.into()),
             ("userHeight", float(self.user_height)?),
             ("proportions", crate::codec::Value::Object(proportions)),
-            ("stayAlignedPoses", crate::codec::Value::Object(poses)),
         ])))
     }
 
-    /// Merges height, proportions, and Stay Aligned poses onto `self` without wiping existing
-    /// entries absent from `imported`.
+    /// Merges height and proportions onto `self` without wiping existing entries absent from
+    /// `imported`.
     pub fn merge_from(&mut self, imported: &UserProfile) {
         if imported.user_height.is_finite() && imported.user_height >= MIN_USER_HEIGHT {
             self.user_height = imported.user_height;
@@ -112,9 +105,6 @@ impl UserProfile {
             if value.is_finite() {
                 self.proportions.insert(key.clone(), value);
             }
-        }
-        for (pose, &config) in &imported.stay_aligned_poses {
-            self.stay_aligned_poses.insert(pose.clone(), config);
         }
     }
 }

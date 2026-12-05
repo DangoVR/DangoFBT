@@ -215,7 +215,6 @@ export interface AppProps {
 export function App(props: AppProps) {
   let audioDispatchGuard = 0;
   let audioRef: SlimeAudioController | null = null;
-  let stayAlignedRef: ReturnType<typeof createLiveStayAlignedAdapter> | undefined;
   let proportionsRef: ReturnType<typeof createLiveProportionsAdapter> | undefined;
   const observeResetFeedback = createResetFeedbackObserver({
     playResetEnd: (kind) => audioRef?.playResetEnd(kind),
@@ -228,8 +227,6 @@ export function App(props: AppProps) {
           proportionsRef?.refresh();
         } else if (command.kind === "Reset" && command.reset.kind === "MountingStep") {
           proportionsRef?.refresh();
-        } else if (command.kind === "StayAlignedRecordPose") {
-          stayAlignedRef?.refresh();
         }
         if (audioDispatchGuard > 0 || !audioRef || receipt.kind !== "Applied") return;
         if (command.kind === "SetPauseTracking") {
@@ -471,13 +468,8 @@ export function App(props: AppProps) {
         active: () => windowVisible() && currentRoute() === "/settings/stay-aligned",
         getStayAlignedState: () => nativeHandle.session.getStayAlignedState(),
         setStayAlignedEnabled: (enabled) => nativeHandle.session.setStayAlignedEnabled(enabled),
-        setStayAlignedPauseNotUpright: (enabled) => nativeHandle.session.setStayAlignedPauseNotUpright(enabled),
-        setStayAlignedPoseEnabled: (pose, enabled) => nativeHandle.session.setStayAlignedPoseEnabled(pose, enabled),
-        resetStayAlignedPose: (pose) => nativeHandle.session.resetStayAlignedPose(pose),
-        cancelStayAlignedPoseRecording: () => nativeHandle.session.cancelStayAlignedPoseRecording(),
       })
     : undefined;
-  stayAlignedRef = stayAligned;
 
   const proportions = nativeHandle
     ? createLiveProportionsAdapter({
@@ -1177,7 +1169,6 @@ export function App(props: AppProps) {
               store={store}
               stayAlignedState={stayAligned?.state}
               onUpdateStayAligned={stayAligned?.onUpdateStayAligned}
-              onCancelPoseRecording={stayAligned?.onCancelPoseRecording}
             />
           )}
           firmwareToolSlot={() => <FirmwareToolPage backend={firmware?.toolBackend} t={store.t} />}

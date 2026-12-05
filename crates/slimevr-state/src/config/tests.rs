@@ -263,66 +263,6 @@ fn v1_user_profile_migrates_legacy_lower_leg_once_and_round_trips_foot_distance(
 }
 
 #[test]
-fn pose_edits_store_only_changes_and_reset_to_implicit_defaults() {
-    let mut user = UserProfile::default();
-    for pose in ["STANDING", "SITTING", "FLAT"] {
-        assert!(user.set_stay_aligned_pose_enabled(pose, true).is_err());
-        assert!(!user.set_stay_aligned_pose_enabled(pose, false).unwrap());
-    }
-    assert!(
-        user.set_stay_aligned_pose_enabled("UNKNOWN", false)
-            .is_err()
-    );
-    assert!(!user.reset_stay_aligned_pose("UNKNOWN"));
-    assert!(
-        !user
-            .set_stay_aligned_pose_enabled("KNEELING", true)
-            .unwrap()
-    );
-    assert!(user.stay_aligned_poses.is_empty());
-    assert!(
-        user.set_stay_aligned_pose_enabled("KNEELING", false)
-            .unwrap()
-    );
-    assert!(
-        !user
-            .set_stay_aligned_pose_enabled("KNEELING", false)
-            .unwrap()
-    );
-    let recorded = StayAlignedPoseConfig {
-        recorded: true,
-        upper_leg_angle_in_deg: 21.5,
-        lower_leg_angle_in_deg: -4.5,
-        foot_angle_in_deg: 7.0,
-        ..Default::default()
-    };
-    user.stay_aligned_poses.insert("FLAT".into(), recorded);
-    assert!(user.set_stay_aligned_pose_enabled("FLAT", true).unwrap());
-    let mut loaded = UserProfile::from_json(&user.to_json().unwrap()).unwrap();
-    assert_eq!(
-        loaded.stay_aligned_poses["KNEELING"],
-        StayAlignedPoseConfig::default()
-    );
-    assert_eq!(
-        loaded.stay_aligned_poses["FLAT"],
-        StayAlignedPoseConfig {
-            enabled: true,
-            ..recorded
-        }
-    );
-    assert!(loaded.reset_stay_aligned_pose("FLAT"));
-    assert!(loaded.set_stay_aligned_pose_enabled("FLAT", true).is_err());
-    assert!(loaded.reset_stay_aligned_pose("KNEELING"));
-    assert!(!loaded.reset_stay_aligned_pose("KNEELING"));
-    assert!(
-        !loaded
-            .set_stay_aligned_pose_enabled("KNEELING", true)
-            .unwrap()
-    );
-    assert!(loaded.stay_aligned_poses.is_empty());
-}
-
-#[test]
 fn profile_catalogue_is_sorted_and_protects_active_documents() {
     let dir = TestDir::new();
     let store = dir.store();
@@ -771,11 +711,6 @@ fn legacy_v14_imports_rewrite_fields_once_and_does_not_change_yaml() {
     let devices = imported.devices();
     assert!((user.user_height - 1.70).abs() < 1e-6);
     assert_eq!(user.proportions, proportions_at(user.user_height));
-    assert_eq!(user.stay_aligned_poses.len(), 1);
-    assert_eq!(
-        user.stay_aligned_poses["STANDING"].lower_leg_angle_in_deg,
-        -2.0
-    );
     assert_eq!(devices.trackers.len(), 3);
     let chest = &devices.trackers["udp:AA:BB:CC:DD:EE:01:0"];
     assert_eq!(chest.body_part, Some(Bone::UpperChest));

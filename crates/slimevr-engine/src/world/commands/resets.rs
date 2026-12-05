@@ -1,6 +1,4 @@
-use slimevr_domain::{
-    Bone, CommandError, MonoTime, ResetKind, Rotation, TrackerIdentity, TrackerKey,
-};
+use slimevr_domain::{Bone, CommandError, MonoTime, ResetKind, Rotation, TrackerIdentity};
 use slimevr_solver::{
     AutoBoneFailure, HeightCalibrationStatus, ResetAvailability, ResetLifecycle, ResetTracker,
     SkeletonSolver, has_yaw, tracker_yaw,
@@ -9,7 +7,7 @@ use slimevr_state::MountingMethod;
 
 use super::Change;
 use crate::EngineSink;
-use crate::world::tracker_input::{TrackerMotion, orientation_to_deg};
+use crate::world::tracker_input::orientation_to_deg;
 use crate::world::{World, is_output_transport, tracker_key_id};
 
 pub(super) fn height_running(status: HeightCalibrationStatus) -> bool {
@@ -158,6 +156,7 @@ impl World {
         solver.reset_filters();
         let saved = self.commit_resets(at, Some(kind), solver);
         if matches!(kind, ResetKind::Full) {
+            self.heading.reset_all();
             self.calibration.last_full_reset = Some(at);
             if let Some(head_rot) = head_reset_orientation {
                 solver.reset_floor_level_if_standing(Some(head_rot));
@@ -216,29 +215,6 @@ impl World {
             Change::Persistent
         } else {
             Change::Transient
-        }
-    }
-
-    pub(in crate::world) fn invalidate_stay_aligned(&mut self, key: TrackerKey) {
-        let stay_aligned = self.profiles.stay_aligned_enabled;
-        let Some(input) = self.inputs.get_mut(&key) else {
-            return;
-        };
-        input.yaw.reset_calibration();
-        input.motion = TrackerMotion::default();
-        input.recalibrate(stay_aligned);
-        let next_yaw_deg = input.stay_aligned_yaw_deg(stay_aligned);
-        if self
-            .trackers
-            .get(key)
-            .is_some_and(|row| row.stay_aligned_yaw_deg != next_yaw_deg || row.stay_aligned_locked)
-        {
-            let revision = self.changed();
-            if let Some(row) = self.trackers.telemetry_mut(key) {
-                *row.row_revision = revision;
-                *row.stay_aligned_yaw_deg = next_yaw_deg;
-                *row.stay_aligned_locked = false;
-            }
         }
     }
 
@@ -453,37 +429,6 @@ impl World {
         if completed_any {
             solver.reset_filters();
             self.changed();
-        }
-    }
-
-    pub(super) fn refresh_stay_aligned(&mut self, solver: &mut SkeletonSolver) {
-        let mut bumped = false;
-        let stay_aligned = self.profiles.stay_aligned_enabled;
-        let next_rev = slimevr_domain::Revision(self.revisions.overview_revision.0 + 1);
-        for (&key, input) in &mut self.inputs {
-            input.yaw.on_continuity_gap();
-            input.recalibrate(stay_aligned);
-            let locked = input.stay_aligned_locked();
-            let yaw_deg = input.stay_aligned_yaw_deg(stay_aligned);
-            let row = self
-                .trackers
-                .telemetry_mut(key)
-                .expect("registered Stay Aligned tracker");
-            if *row.stay_aligned_locked != locked || *row.stay_aligned_yaw_deg != yaw_deg {
-                *row.stay_aligned_locked = locked;
-                *row.stay_aligned_yaw_deg = yaw_deg;
-                *row.row_revision = next_rev;
-                bumped = true;
-            }
-        }
-        if bumped {
-            self.revisions.overview_revision = next_rev;
-            self.revisions.urgent_overview_revision = next_rev;
-        }
-        for bone in Bone::ALL {
-            if self.trackers.assigned_to(bone).is_some() {
-                self.sync_bone(Some(bone), solver);
-            }
         }
     }
 }

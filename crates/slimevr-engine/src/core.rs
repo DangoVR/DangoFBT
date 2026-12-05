@@ -173,6 +173,7 @@ impl TrackingCore {
             .unwrap_or(self.interval);
         self.sequence += 1;
         let bones = *self.solver.step(PoseTime(at), dt);
+        self.world.step_heading_slot(at, &mut self.solver);
         self.world
             .sample_autobone_slot(at, &self.solver.options, sink);
         let frame = PoseFrame {

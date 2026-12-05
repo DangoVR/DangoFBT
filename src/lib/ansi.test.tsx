@@ -213,7 +213,6 @@ test("EngineStore and OfficialConfigImportCard discover and import SlimeVR confi
         assignedTrackerCount: 6,
         totalTrackerCount: 6,
         allowedUdpCount: 2,
-        stayAlignedPoseCount: 2,
         settingsProfileNames: ["default"],
         userProfileNames: ["default"],
         vrcOscEnabled: true,

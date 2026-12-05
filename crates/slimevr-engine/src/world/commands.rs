@@ -199,15 +199,6 @@ impl World {
                 reset_to_defaults,
                 epoch,
             } => self.cmd_set_bone_proportions(updates, *reset_to_defaults, *epoch, solver, sink),
-            Command::SetStayAlignedPoseEnabled { pose, enabled } => {
-                self.cmd_set_stay_aligned_pose_enabled(*pose, *enabled)
-            }
-            Command::ResetStayAlignedPose { pose } => self.cmd_reset_stay_aligned_pose(*pose),
-            Command::CancelStayAlignedPoseRecording => Ok(if self.cancel_recording(sink) {
-                Change::Transient
-            } else {
-                Change::None
-            }),
             Command::ClearConnectionEvents => {
                 self.telemetry.connection_health.clear(at);
                 Ok(Change::Transient)
@@ -215,10 +206,6 @@ impl World {
             Command::CancelStepMounting => self.cmd_cancel_step_mounting(),
             Command::StartHeightCalibration => self.cmd_start_height_calibration(at, sink),
             Command::CancelHeightCalibration => self.cmd_cancel_height_calibration(),
-            Command::StayAlignedRecordPose { pose } => {
-                self.start_recording(at, *pose, sink)?;
-                Ok(Change::Transient)
-            }
             Command::StartBvhRecording { path } => self.cmd_start_bvh_recording(path, sink),
             Command::StopBvhRecording => self.cmd_stop_bvh_recording(sink),
             Command::AutoBone(autobone_cmd) => {
@@ -236,7 +223,7 @@ impl World {
         self.last_engine_at = at;
         self.verify_autobone_sources(sink);
         self.advance_autobone_watchdogs(at, sink);
-        let mut save = self.advance_recording(at, sink);
+        let mut save = false;
         if let Some(kind) = self.calibration.tap_detector.take_due_reset(at) {
             let reset = match kind {
                 super::tap_detection::TapResetKind::Yaw => ResetKind::Yaw,

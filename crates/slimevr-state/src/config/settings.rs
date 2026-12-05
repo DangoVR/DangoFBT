@@ -40,7 +40,7 @@ const SETTINGS_DEFAULTS: &str = r#"{
     },
     "vrcOscConfig": {"enabled":false,"useManualNetwork":false,"portIn":9001,"portOut":9000,"address":"127.0.0.1"},
     "vmcConfig": {"enabled":false,"portIn":39540,"portOut":39539,"address":"127.0.0.1","mirrorTracking":false,"anchorAtHips":true,"vrmJson":null},
-    "stayAlignedConfig": {"enabled":false,"pauseCenteringWhenNotUpright":false}
+    "stayAlignedConfig": {"enabled":false}
 }"#;
 
 static DEFAULT_SETTINGS: LazyLock<Object> = LazyLock::new(|| {
@@ -116,9 +116,6 @@ impl SettingsProfile {
     pub fn stay_aligned_enabled(&self) -> bool {
         self.flag("stayAlignedConfig", "enabled")
     }
-    pub fn stay_aligned_pause_centering_when_not_upright(&self) -> bool {
-        self.flag("stayAlignedConfig", "pauseCenteringWhenNotUpright")
-    }
     pub fn global_mag_enabled(&self) -> bool {
         self.flag("trackersConfig", "globalMagEnabled")
     }
@@ -127,13 +124,6 @@ impl SettingsProfile {
     }
     pub fn set_stay_aligned_enabled(&mut self, enabled: bool) {
         self.set_field("stayAlignedConfig", "enabled", enabled.into());
-    }
-    pub fn set_stay_aligned_pause_centering_when_not_upright(&mut self, enabled: bool) {
-        self.set_field(
-            "stayAlignedConfig",
-            "pauseCenteringWhenNotUpright",
-            enabled.into(),
-        );
     }
     pub fn vrchat_osc_enabled(&self) -> bool {
         self.flag("vrcOscConfig", "enabled")

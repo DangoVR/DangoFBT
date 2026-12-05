@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize, Serializer};
 use serde_json::json;
 use slimevr_domain::{
     ActiveStatus, Bone, Command, CommandReceipt, EphemeralOrigin, HardwareTrackerId, ProfileEpoch,
-    ResetKind, StayAlignedPreset, TrackerIdentity, TrackerKey, TrackerStatus,
+    ResetKind, TrackerIdentity, TrackerKey, TrackerStatus,
 };
 use slimevr_state::{
     DongleSummary, ResetFeedbackEvent, ResetFeedbackKind, TrackerSummary, TrackerWarmupState,
@@ -121,14 +121,6 @@ impl From<WireReset> for ResetKind {
 }
 
 #[derive(Deserialize)]
-#[serde(remote = "StayAlignedPreset")]
-enum StayAlignedPresetDef {
-    Standing,
-    SittingChair,
-    FlatGround,
-}
-
-#[derive(Deserialize)]
 #[serde(tag = "kind")]
 enum WireCommand {
     Reset {
@@ -163,10 +155,6 @@ enum WireCommand {
     RecenterMocap,
     SetTapSetupMode {
         enabled: bool,
-    },
-    StayAlignedRecordPose {
-        #[serde(with = "StayAlignedPresetDef")]
-        pose: StayAlignedPreset,
     },
     ResetTrackerAssignments {
         epoch: u64,
@@ -205,7 +193,6 @@ pub(super) fn parse_command(value: JsonValue) -> Result<Command, String> {
         WireCommand::StartHeightCalibration => Command::StartHeightCalibration,
         WireCommand::RecenterMocap => Command::RecenterMocap,
         WireCommand::SetTapSetupMode { enabled } => Command::SetTapSetupMode(enabled),
-        WireCommand::StayAlignedRecordPose { pose } => Command::StayAlignedRecordPose { pose },
         WireCommand::ResetTrackerAssignments { epoch } => Command::ResetTrackerAssignments {
             epoch: ProfileEpoch(epoch),
         },
@@ -366,6 +353,7 @@ struct WireTrackerSummary<'a> {
     total_packets_received: Option<u32>,
     total_packets_lost: Option<u32>,
     stay_aligned_yaw_deg: Option<f32>,
+    stay_aligned_sigma_deg: Option<f32>,
     stay_aligned_locked: bool,
     warmup_state: WireWarmupState,
     drift_rate_deg_per_min: Option<f32>,
@@ -401,6 +389,7 @@ impl<'a> From<&'a TrackerSummary> for WireTrackerSummary<'a> {
             total_packets_received: row.total_packets_received,
             total_packets_lost: row.total_packets_lost,
             stay_aligned_yaw_deg: row.stay_aligned_yaw_deg,
+            stay_aligned_sigma_deg: row.stay_aligned_sigma_deg,
             stay_aligned_locked: row.stay_aligned_locked,
             warmup_state: row.warmup_state.into(),
             drift_rate_deg_per_min: row.drift_rate_deg_per_min,

@@ -313,7 +313,6 @@ fn load_v22_directory(dir: &Path) -> Result<OfficialConfigBundle, String> {
             assigned_tracker_count: 0,
             total_tracker_count: 0,
             allowed_udp_count: 0,
-            stay_aligned_pose_count: 0,
             settings_profile_names: Vec::new(),
             user_profile_names: Vec::new(),
             vrc_osc_enabled: false,
@@ -714,11 +713,6 @@ skeleton:
     lowerLegLength: 0.51
 stayAlignedConfig:
   enabled: true
-  standingRelaxedPose:
-    enabled: true
-    upperLegAngleInDeg: 5.0
-    lowerLegAngleInDeg: -3.0
-    footAngleInDeg: 11.0
 trackers:
   udp://AA:BB:CC:DD:EE:11/0:
     customName: "Live Chest"
@@ -849,7 +843,7 @@ knownDevices:
         assert_eq!(reloaded.global().selected_settings_profile, "classic");
         assert_eq!(reloaded.global().selected_user_profile, "classic");
         assert!((reloaded.user().proportions["NECK"] - 0.12).abs() < 1e-4);
-        assert!(reloaded.user().stay_aligned_poses["STANDING"].recorded);
+        assert!(reloaded.settings().stay_aligned_enabled());
         assert_eq!(
             reloaded.devices().trackers["hid:AABBCCDDEEFF"].body_part,
             Some(Bone::LeftFoot)
@@ -935,17 +929,7 @@ knownDevices:
         let mut settings = base.settings().clone();
         settings.set_vmc_vrm_json(Some("{\"vrm\":\"existing\"}".to_owned()));
         settings.set_vrc_warning_muted("existingWarn", true);
-        let mut user = base.user().clone();
-        user.stay_aligned_poses.insert(
-            "SITTING".to_owned(),
-            slimevr_state::StayAlignedPoseConfig {
-                recorded: true,
-                enabled: true,
-                upper_leg_angle_in_deg: 88.0,
-                lower_leg_angle_in_deg: 0.0,
-                foot_angle_in_deg: 0.0,
-            },
-        );
+        let user = base.user().clone();
         let mut devices = base.devices().clone();
         devices.trackers.insert(
             "udp:AA:BB:CC:DD:EE:11:0".to_owned(),
@@ -983,8 +967,7 @@ knownDevices:
             Some("{\"vrm\":\"existing\"}")
         );
         assert!(reloaded.settings().vrc_warning_muted("existingWarn"));
-        assert!(reloaded.user().stay_aligned_poses["SITTING"].recorded);
-        assert!(reloaded.user().stay_aligned_poses["STANDING"].recorded);
+        assert!(reloaded.settings().stay_aligned_enabled());
         let t = &reloaded.devices().trackers["udp:AA:BB:CC:DD:EE:11:0"];
         assert_eq!(t.body_part, Some(Bone::UpperChest));
         assert_eq!(t.custom_name.as_deref(), Some("Live Chest"));

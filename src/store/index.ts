@@ -18,7 +18,6 @@ export interface OfficialImportSummary {
   readonly assignedTrackerCount: number;
   readonly totalTrackerCount: number;
   readonly allowedUdpCount: number;
-  readonly stayAlignedPoseCount: number;
   readonly settingsProfileNames: readonly string[];
   readonly userProfileNames: readonly string[];
   readonly vrcOscEnabled: boolean;
@@ -90,7 +89,6 @@ function parseOfficialSummary(raw: unknown): OfficialImportSummary {
     assignedTrackerCount: typeof obj.assignedTrackerCount === "number" ? obj.assignedTrackerCount : 0,
     totalTrackerCount: typeof obj.totalTrackerCount === "number" ? obj.totalTrackerCount : 0,
     allowedUdpCount: typeof obj.allowedUdpCount === "number" ? obj.allowedUdpCount : 0,
-    stayAlignedPoseCount: typeof obj.stayAlignedPoseCount === "number" ? obj.stayAlignedPoseCount : 0,
     settingsProfileNames: parseStringList(obj.settingsProfileNames),
     userProfileNames: parseStringList(obj.userProfileNames),
     vrcOscEnabled: obj.vrcOscEnabled === true,

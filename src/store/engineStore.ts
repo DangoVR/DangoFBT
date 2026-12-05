@@ -4,7 +4,7 @@ import {
   trackerKeyId,
   type Bone, type CommandReceipt, type DongleSummary, type FluentArgs, type OverviewDelta,
   type OverviewRevisions, type ProfileEpoch, type ResetKind, type Revision, type SlimeNativeBridge,
-  type StayAlignedPreset, type Stop, type TrackerKey, type TrackerKeyId, type TrackerSummary,
+  type Stop, type TrackerKey, type TrackerKeyId, type TrackerSummary,
   type ThemeId, type Translate, type UiLocaleSpan, type UiState,
 } from "./types";
 
@@ -52,7 +52,6 @@ export interface EngineStore {
   toggleBvhRecording: (path?: string) => Promise<CommandReceipt>;
   startHeightCalibration: () => Promise<CommandReceipt>;
   recenterMocap: () => Promise<CommandReceipt>;
-  recordStayAlignedPose: (pose: StayAlignedPreset) => Promise<CommandReceipt>;
   dispose: () => void;
 }
 
@@ -200,7 +199,6 @@ export function createEngineStore(bridge: SlimeNativeBridge): EngineStore {
     },
     startHeightCalibration: () => bridge.dispatchCommand({ kind: "StartHeightCalibration" }),
     recenterMocap: () => bridge.dispatchCommand({ kind: "RecenterMocap" }),
-    recordStayAlignedPose: (pose: StayAlignedPreset) => bridge.dispatchCommand({ kind: "StayAlignedRecordPose", pose }),
 
     dispose() {
       if (disposed) return;

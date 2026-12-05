@@ -215,27 +215,6 @@ pub enum ResetKind {
     ClearMounting,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StayAlignedPreset {
-    Standing,
-    SittingChair,
-    FlatGround,
-    Kneeling,
-}
-
-impl StayAlignedPreset {
-    /// Profile key used for this Stay Aligned pose.
-    #[must_use]
-    pub const fn config_key(self) -> &'static str {
-        match self {
-            Self::Standing => "STANDING",
-            Self::SittingChair => "SITTING",
-            Self::FlatGround => "FLAT",
-            Self::Kneeling => "KNEELING",
-        }
-    }
-}
-
 /// AutoBone calibration commands for recording, completion, cancellation, and applying proportions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AutoBoneCommand {
@@ -369,17 +348,6 @@ pub enum Command {
     ResetSettings,
     StartHeightCalibration,
     CancelHeightCalibration,
-    StayAlignedRecordPose {
-        pose: StayAlignedPreset,
-    },
-    SetStayAlignedPoseEnabled {
-        pose: StayAlignedPreset,
-        enabled: bool,
-    },
-    ResetStayAlignedPose {
-        pose: StayAlignedPreset,
-    },
-    CancelStayAlignedPoseRecording,
     ClearConnectionEvents,
     StartBvhRecording {
         path: PathBuf,
@@ -421,16 +389,6 @@ impl std::error::Error for CommandError {}
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn stay_aligned_presets_use_profile_keys() {
-        use StayAlignedPreset::*;
-
-        assert_eq!(
-            [Standing, SittingChair, FlatGround, Kneeling].map(StayAlignedPreset::config_key),
-            ["STANDING", "SITTING", "FLAT", "KNEELING"]
-        );
-    }
 
     #[test]
     fn routing_outputs_select_independent_mask_bits() {

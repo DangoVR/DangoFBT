@@ -32,7 +32,7 @@ use std::time::Duration;
 
 use slimevr_domain::{
     CaptureTime, Command, CommandError, CommandReceipt, IngressEvent, JobId, MonoTime, PoseFrame,
-    ProfileEpoch, Revision, Stamp, StayAlignedPreset, TrackerKey,
+    ProfileEpoch, Revision, Stamp, TrackerKey,
 };
 use slimevr_state::{
     BridgeTopology, ChecklistStep, DevicesConfig, GlobalConfig, PersistentSnapshot,
@@ -132,57 +132,6 @@ pub struct ConnectionHealthSnapshot {
     pub events: Box<[ConnectionEventSnapshot]>,
 }
 
-/// Structured reason why a Stay Aligned relaxed-pose recording failed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StayAlignedRecordingFailure {
-    MissingTrackers,
-    NotCalibrated,
-    NotStill,
-    PositionUnknown,
-    WrongPose,
-}
-
-impl StayAlignedRecordingFailure {
-    #[must_use]
-    pub const fn wire_code(self) -> &'static str {
-        match self {
-            Self::MissingTrackers => "missing_trackers",
-            Self::NotCalibrated => "not_calibrated",
-            Self::NotStill => "not_still",
-            Self::PositionUnknown => "position_unknown",
-            Self::WrongPose => "wrong_pose",
-        }
-    }
-
-    #[must_use]
-    pub const fn message(self) -> &'static str {
-        match self {
-            Self::MissingTrackers => "upper body and all four leg trackers are required",
-            Self::NotCalibrated => "trackers must be calibrated before recording a relaxed pose",
-            Self::NotStill => "some trackers did not stay still",
-            Self::PositionUnknown => "could not recognize the current posture",
-            Self::WrongPose => "detected posture did not match the requested pose",
-        }
-    }
-}
-
-/// Latest Stay Aligned recording attempt, including its terminal result until the next start.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct StayAlignedRecordingState {
-    pub id: u64,
-    pub pose: StayAlignedPreset,
-    pub phase: StayAlignedRecordingPhase,
-    pub failure: Option<StayAlignedRecordingFailure>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum StayAlignedRecordingPhase {
-    Running,
-    Completed,
-    Cancelled,
-    Failed(Option<String>),
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum AutoBonePhase {
     #[default]
@@ -230,11 +179,6 @@ pub struct CalibrationStatusSnapshot {
     pub driver_connected: bool,
     /// Active, assigned UDP/HID trackers, indexed by `Bone::index()`.
     pub tracked_physical_bones: u64,
-    pub stay_aligned_recording: Option<StayAlignedRecordingState>,
-    pub stay_aligned_detected_pose: Option<StayAlignedPreset>,
-    /// Bitmask of missing Stay Aligned tracker groups:
-    /// bit 0 = UpperBody, 1 = LeftUpperLeg, 2 = RightUpperLeg, 3 = LeftLowerLeg, 4 = RightLowerLeg.
-    pub stay_aligned_missing_parts: u8,
     /// Monotonic tap/button setup-mode event `(seq, tracker_key)`.
     pub last_tap_setup: Option<(u64, slimevr_domain::TrackerKey)>,
     pub autobone: AutoBoneStatusSnapshot,
@@ -441,10 +385,6 @@ pub enum EngineEffect {
     },
     DeviceJobUpdated {
         job: JobId,
-        status: JobProgress,
-    },
-    RelaxedPoseRecording {
-        pose: StayAlignedPreset,
         status: JobProgress,
     },
 }

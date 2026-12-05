@@ -3,7 +3,6 @@ use std::path::Path;
 
 use slimevr_domain::{
     Bone, CommandError, CommandReceipt, MonoTime, ProfileEpoch, Revision, RoutingOutput,
-    StayAlignedPreset,
 };
 use slimevr_solver::{
     ArmsMountingPose, AutoBoneFailure, JointConstraintMode, ResetOptions, SkeletonOptions,
@@ -14,7 +13,7 @@ use slimevr_state::{
 };
 
 use super::Change;
-use crate::world::{World, configured_udp_disconnect, relaxed_pose};
+use crate::world::{World, configured_udp_disconnect};
 use crate::{EngineEffect, EngineSink, ImportedConfigPayload, ProfileEditOp};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -147,8 +146,6 @@ impl World {
             auto_lying_yaw_reset: settings.auto_lying_yaw_reset(),
         };
         let stay_aligned = settings.stay_aligned_enabled();
-        self.profiles.stay_aligned_pause_not_upright =
-            settings.stay_aligned_pause_centering_when_not_upright();
         let disconnect_after = configured_udp_disconnect(settings);
         if disconnect_after != self.profiles.udp_disconnect_after {
             self.profiles.udp_disconnect_after = disconnect_after;
@@ -357,9 +354,8 @@ impl World {
         self.calibration.resets.cancel();
         self.calibration.height.cancel();
         self.calibration.height_in_progress = false;
-        self.cancel_recording(sink);
         self.invalidate_autobone(AutoBoneFailure::InterruptedByConfigChange, false, sink);
-        self.calibration.relaxed = relaxed_pose::configured(&self.profiles.user);
+        self.heading.reset_all();
         solver.set_proportions(self.profiles.user.skeleton_proportions());
         solver.reset_filters();
         Ok(Change::Persistent)
@@ -417,9 +413,8 @@ impl World {
         self.calibration.resets.cancel();
         self.calibration.height.cancel();
         self.calibration.height_in_progress = false;
-        self.cancel_recording(sink);
         self.invalidate_autobone(AutoBoneFailure::InterruptedByConfigChange, false, sink);
-        self.calibration.relaxed = relaxed_pose::configured(&self.profiles.user);
+        self.heading.reset_all();
         self.apply_settings(at, solver);
         solver.set_proportions(self.profiles.user.skeleton_proportions());
         solver.reset_filters();
@@ -469,38 +464,6 @@ impl World {
         if changed {
             solver.set_proportions(self.profiles.user.skeleton_proportions());
             self.invalidate_autobone(AutoBoneFailure::InterruptedByConfigChange, false, sink);
-        }
-        Ok(Change::persistent(changed))
-    }
-
-    pub(super) fn cmd_set_stay_aligned_pose_enabled(
-        &mut self,
-        pose: StayAlignedPreset,
-        enabled: bool,
-    ) -> Result<Change, CommandError> {
-        let changed = self
-            .profiles
-            .user
-            .set_stay_aligned_pose_enabled(pose.config_key(), enabled)
-            .map_err(|_| {
-                CommandError::Precondition("record this relaxed pose before enabling it")
-            })?;
-        if changed {
-            self.calibration.relaxed = relaxed_pose::configured(&self.profiles.user);
-        }
-        Ok(Change::persistent(changed))
-    }
-
-    pub(super) fn cmd_reset_stay_aligned_pose(
-        &mut self,
-        pose: StayAlignedPreset,
-    ) -> Result<Change, CommandError> {
-        let changed = self
-            .profiles
-            .user
-            .reset_stay_aligned_pose(pose.config_key());
-        if changed {
-            self.calibration.relaxed = relaxed_pose::configured(&self.profiles.user);
         }
         Ok(Change::persistent(changed))
     }

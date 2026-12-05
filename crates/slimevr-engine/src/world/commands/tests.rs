@@ -8,7 +8,7 @@ use slimevr_domain::{
 use slimevr_solver::{ArmsMountingPose, ResetOptions, SkeletonOptions, SkeletonSolver};
 use slimevr_state::{MountingMethod, PersistentSnapshot, SettingsProfile, UserProfile};
 
-use crate::world::{Mounting, World, relaxed_pose};
+use crate::world::{Mounting, World};
 use crate::{AsyncOutcome, EngineEffect, EngineSink, ImportedConfigPayload};
 
 #[derive(Default)]
@@ -90,8 +90,7 @@ fn active_settings_drive_solver_and_resets_across_edits_and_switches() {
 }
 
 #[test]
-fn duplicate_and_rename_preserve_poses_vmc_vrc_mutes_and_active_selection() {
-    use slimevr_state::StayAlignedPoseConfig;
+fn duplicate_and_rename_preserve_vmc_vrc_mutes_and_active_selection() {
     use std::collections::BTreeMap;
 
     let mut world = World::new(&PersistentSnapshot::new(Revision(0)));
@@ -106,17 +105,7 @@ fn duplicate_and_rename_preserve_poses_vmc_vrc_mutes_and_active_selection() {
         .profiles
         .settings
         .set_vrc_warning_muted("shoulderTrackingOk", true);
-    world.profiles.user.stay_aligned_poses.insert(
-        "STANDING".to_owned(),
-        StayAlignedPoseConfig {
-            recorded: true,
-            enabled: true,
-            upper_leg_angle_in_deg: 6.0,
-            lower_leg_angle_in_deg: -4.0,
-            foot_angle_in_deg: 12.0,
-        },
-    );
-    world.calibration.relaxed = relaxed_pose::configured(&world.profiles.user);
+    world.profiles.user.user_height = 1.79;
 
     let initial_epoch = world.profiles.epoch;
     let t1 = NonZeroU64::new(1).unwrap();
@@ -165,7 +154,7 @@ fn duplicate_and_rename_preserve_poses_vmc_vrc_mutes_and_active_selection() {
         },
         &mut out,
     );
-    assert!(world.profiles.user_profiles["user-copy"].stay_aligned_poses["STANDING"].recorded);
+    assert!((world.profiles.user_profiles["user-copy"].user_height - 1.79).abs() < 1e-5);
     assert_eq!(world.profiles.global.selected_user_profile, "default");
     assert_eq!(world.profiles.epoch, initial_epoch);
 
@@ -191,7 +180,7 @@ fn duplicate_and_rename_preserve_poses_vmc_vrc_mutes_and_active_selection() {
     );
     assert_eq!(world.profiles.global.selected_user_profile, "main-user");
     assert_eq!(world.profiles.epoch, initial_epoch);
-    assert!(world.profiles.user.stay_aligned_poses["STANDING"].recorded);
+    assert!((world.profiles.user.user_height - 1.79).abs() < 1e-5);
 
     // Rename inactive settings profile.
     let t4 = NonZeroU64::new(4).unwrap();
@@ -229,7 +218,7 @@ fn duplicate_and_rename_preserve_poses_vmc_vrc_mutes_and_active_selection() {
 #[test]
 fn import_config_applies_atomically_and_survives_save_and_profile_switch() {
     use slimevr_domain::{ChannelIndex, IngressEvent, LiveChannel, SessionId, TrackerHardwareMeta};
-    use slimevr_state::{DevicesConfig, GlobalConfig, StayAlignedPoseConfig, TrackerConfig};
+    use slimevr_state::{DevicesConfig, GlobalConfig, TrackerConfig};
     use std::collections::BTreeMap;
 
     let mut world = World::new(&PersistentSnapshot::new(Revision(0)));
@@ -277,16 +266,6 @@ fn import_config_applies_atomically_and_survives_save_and_profile_switch() {
 
     let mut active_user = UserProfile::default();
     active_user.set_user_height(1.81).unwrap();
-    active_user.stay_aligned_poses.insert(
-        "STANDING".to_owned(),
-        StayAlignedPoseConfig {
-            recorded: true,
-            enabled: true,
-            upper_leg_angle_in_deg: 4.0,
-            lower_leg_angle_in_deg: -2.0,
-            foot_angle_in_deg: 8.0,
-        },
-    );
 
     let mut devices = DevicesConfig::default();
     devices.trackers.insert(
@@ -367,7 +346,7 @@ fn import_config_applies_atomically_and_survives_save_and_profile_switch() {
         })
         .unwrap();
     assert_eq!(saved_snap.settings().vmc_vrm_json(), Some("{\"vrm\":true}"));
-    assert!(saved_snap.user().stay_aligned_poses["STANDING"].recorded);
+    assert!((saved_snap.user().user_height - 1.81).abs() < 1e-5);
     assert_eq!(
         saved_snap
             .devices()
@@ -395,7 +374,6 @@ fn import_config_applies_atomically_and_survives_save_and_profile_switch() {
         &mut out,
     );
     assert!((world.profiles.user.user_height - 1.81).abs() < 1e-5);
-    assert!(world.profiles.user.stay_aligned_poses["STANDING"].recorded);
 }
 
 #[test]

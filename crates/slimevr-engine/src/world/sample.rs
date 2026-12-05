@@ -4,7 +4,7 @@ use slimevr_domain::{
     ActiveStatus, Bone, MonoTime, Point, PoseTime, RawSample, Revision, Rotation, SensorSpace,
     TrackerKey, TrackerStatus, TrackingSpace, TransportOrigin, Vector, WorldSpace,
 };
-use slimevr_solver::{HeightObservation, SkeletonSolver, YawMotion, YawNeighbor, YawObservation};
+use slimevr_solver::{HeightObservation, SkeletonSolver};
 #[cfg(test)]
 use slimevr_state::TrackerFacts;
 use slimevr_state::{
@@ -13,10 +13,10 @@ use slimevr_state::{
 
 use super::telemetry::{FALLBACK_GROUPS, WARMUP_EVAL_INTERVAL, fallback_group_index};
 use super::tracker_input::{
-    TrackerMotion, opt_array_changed, opt_f32_changed, opt_quat_changed, orientation_to_deg,
+    opt_array_changed, opt_f32_changed, opt_quat_changed, orientation_to_deg,
     quat_moved_past_euler_deadband,
 };
-use super::{Orientation, World, is_output_transport, relaxed_pose, tap_detection, tracker_key_id};
+use super::{Orientation, World, is_output_transport, tap_detection, tracker_key_id};
 use crate::{EngineEffect, EngineSink};
 
 struct ObservedSample {
@@ -29,6 +29,7 @@ struct ObservedSample {
     latest_raw_attitude: Option<Rotation<SensorSpace, TrackingSpace>>,
     stay_aligned_locked: bool,
     stay_aligned_yaw_deg: Option<f32>,
+    stay_aligned_sigma_deg: Option<f32>,
     origin: TransportOrigin,
     linear_accel: Option<Vector<WorldSpace>>,
     step_accel: Option<Vector<WorldSpace>>,
@@ -68,16 +69,25 @@ impl World {
                 expired = true;
             }
             if expired {
+                let bone = self.trackers.get(key).and_then(|row| row.assigned_bone);
                 let keep_resting = input.transport_status
                     == TrackerStatus::Active(ActiveStatus::Sleeping)
-                    && matches!(input.motion.motion, YawMotion::Resting(_));
+                    && input.heading_locked;
                 if !keep_resting {
-                    input.motion = TrackerMotion::default();
+                    input.heading_locked = false;
                 }
-                let locked = keep_resting && input.stay_aligned_locked();
+                let locked = keep_resting;
                 let disconnected = input.transport_status == TrackerStatus::Disconnected;
                 if disconnected {
                     input.temp_history.clear();
+                    input.clear_heading_histories();
+                    if let Some(bone) = bone {
+                        self.heading.invalidate_bone(bone);
+                    }
+                } else if input.transport_status == TrackerStatus::Active(ActiveStatus::TimedOut)
+                    && let Some(bone) = bone
+                {
+                    self.heading.on_continuity_gap(bone);
                 }
                 let revision = self.changed();
                 let telemetry = self
@@ -90,6 +100,7 @@ impl World {
                 if disconnected {
                     *telemetry.ping_ms = None;
                     *telemetry.stay_aligned_yaw_deg = None;
+                    *telemetry.stay_aligned_sigma_deg = None;
                     *telemetry.warmup_state = TrackerWarmupState::Unknown;
                 }
                 self.sync_status(key, solver);
@@ -127,15 +138,24 @@ impl World {
             if !now_present {
                 input.clear_last_sent();
                 input.temp_history.clear();
+                input.clear_heading_histories();
             } else if !prev_present {
                 input.first_seen = self.last_engine_at;
                 input.temp_history.clear();
             }
         }
+        if !now_present {
+            if let Some(bone) = bone {
+                self.heading.invalidate_bone(bone);
+            }
+        } else if !prev_present && let Some(bone) = bone {
+            self.heading.on_continuity_gap(bone);
+        }
         if !now_present && let Some(telemetry) = self.trackers.telemetry_mut(key) {
             *telemetry.tps = 0;
             *telemetry.stay_aligned_locked = false;
             *telemetry.stay_aligned_yaw_deg = None;
+            *telemetry.stay_aligned_sigma_deg = None;
             *telemetry.warmup_state = TrackerWarmupState::Unknown;
         } else if present_changed {
             self.refresh_warmup_for(key, self.last_engine_at);
@@ -377,7 +397,7 @@ impl World {
         } else {
             self.telemetry.tracked_physical_bones &= !bit;
         }
-        let mut cal_changed = self.telemetry.tracked_physical_bones != prev_physical;
+        let cal_changed = self.telemetry.tracked_physical_bones != prev_physical;
         if input.is_some_and(|input| input.raw.is_some() || input.position.is_some()) {
             self.telemetry.active_inputs |= bit;
         } else {
@@ -391,12 +411,6 @@ impl World {
         self.last_rotation_at[bone.index()] = next_rotation_at;
         if prev_orientation != next_orientation {
             self.orientations[bone.index()] = next_orientation;
-            if relaxed_pose::is_posture_bone(bone) {
-                self.calibration.posture_dirty = true;
-                if prev_orientation.is_some() != next_orientation.is_some() {
-                    cal_changed = true;
-                }
-            }
         }
         let is_fallback = assigned_key.is_some_and(|key| {
             self.trackers
@@ -460,6 +474,9 @@ impl World {
         if sample.rotation.is_some() {
             self.telemetry.connection_health.note_rotation(at, key);
         }
+        if waking && let Some(bone) = assigned_bone {
+            self.heading.on_continuity_gap(bone);
+        }
         let obs = self.observe_sample_input(key, assigned_bone, waking, sample);
         let active_bone = assigned_bone.filter(|_| obs.status.active().is_some());
         let display = self.emit_sample_diagnostics_and_tap(key, active_bone, sample, &obs, sink);
@@ -510,8 +527,6 @@ impl World {
         sample: &RawSample,
     ) -> ObservedSample {
         let stay_aligned_enabled = self.profiles.stay_aligned_enabled;
-        let pause_not_upright = self.profiles.stay_aligned_pause_not_upright;
-        let relaxed = self.calibration.relaxed;
         let tracker = self
             .inputs
             .get_mut(&key)
@@ -523,107 +538,45 @@ impl World {
         {
             tracker.wom_deadline = None;
         }
+        let prune_cutoff = Some(MonoTime::from_elapsed(
+            sample
+                .pose_time
+                .0
+                .as_duration()
+                .saturating_sub(Duration::from_millis(500)),
+        ));
         if let Some(position) = sample.position {
             tracker.raw_position = Some((sample.pose_time, position));
             tracker.last_raw_position_at = Some(sample.captured_at);
         }
-        if sample.accel_mps2.is_some() {
+        if let Some(accel) = sample.accel_mps2 {
             tracker.last_accel_at = Some(sample.captured_at);
+            tracker
+                .accel_history
+                .push(sample.pose_time, accel, prune_cutoff);
         }
-        let mut yaw = None;
         if let Some(raw) = sample.rotation {
-            let prior = tracker.yaw.accumulated_yaw_rad();
-            let calibration = tracker.calibration;
-            let rate = if stay_aligned_enabled {
-                tracker.yaw_rate
-            } else {
-                0.0
-            };
-            let unadjusted = calibration.calibrated(raw, if rate == 0.0 { 0.0 } else { prior });
-            if tracker
-                .raw
-                .is_none_or(|(_, previous)| raw.is_distinct_from(previous))
-            {
-                tracker.motion.observe(sample.captured_at, raw, unadjusted);
-            }
-            let observation = YawObservation {
-                bone: assigned_bone,
-                motion: tracker.motion.motion,
-                calibration: tracker.calibration,
-                poses: relaxed,
-                pause_centering_when_not_upright: pause_not_upright,
-            };
-            // Only the sampled, moving branch gathers calibrated tracker observations.
-            let neighbors = &mut self.neighbor_scratch;
-            let orientations = &self.orientations;
-            let rotation_times = &self.last_rotation_at;
-            let keys = &self.trackers;
-            let sample_time = sample.captured_at;
-            let current =
-                tracker
-                    .yaw
-                    .on_observation(sample.captured_at, raw, rate, observation, || {
-                        let mut len = 0;
-                        for row in keys.iter() {
-                            let (Some(other_bone), Some(status)) =
-                                (row.assigned_bone, row.status.active())
-                            else {
-                                continue;
-                            };
-                            let (calibrated, age) = if row.key == key {
-                                (Some(unadjusted), Duration::ZERO)
-                            } else {
-                                (
-                                    orientations[other_bone.index()],
-                                    rotation_times[other_bone.index()].map_or(Duration::MAX, |t| {
-                                        if let Some(age) = sample_time.0.checked_since(t.0) {
-                                            age
-                                        } else if t.0.checked_since(sample_time.0)
-                                            <= Some(Duration::from_millis(50))
-                                        {
-                                            Duration::ZERO
-                                        } else {
-                                            Duration::MAX
-                                        }
-                                    }),
-                                )
-                            };
-                            if let Some(calibrated_world) = calibrated {
-                                neighbors[len] = YawNeighbor {
-                                    bone: other_bone,
-                                    status,
-                                    calibrated_world,
-                                    age,
-                                };
-                                len += 1;
-                            }
-                        }
-                        &neighbors[..len]
-                    });
+            tracker
+                .raw_rot_history
+                .push(sample.pose_time, raw, prune_cutoff);
             tracker.raw = Some((sample.pose_time, raw));
             tracker.last_rotation_at = Some(sample.captured_at);
-            tracker.calibrated = Some(if current == prior || rate == 0.0 {
-                unadjusted
-            } else {
-                calibration.calibrated(raw, current)
-            });
-            yaw = (current != prior).then_some(current.to_degrees());
+            let yaw = tracker.yaw_correction(stay_aligned_enabled);
+            tracker.calibrated = Some(tracker.calibration.calibrated(raw, yaw));
         }
         let position_updated = sample.position.is_some()
             || (sample.rotation.is_some() && tracker.raw_position.is_some());
         if position_updated {
             tracker.position = tracker.effective_position(assigned_bone);
+            if let Some((pos_at, pos)) = tracker.position {
+                tracker.pos_history.push(pos_at, pos, prune_cutoff);
+            }
         }
         let tps = tracker.tps.sample(sample.captured_at.0);
         let status = tracker.status();
         let stay_aligned_locked = tracker.stay_aligned_locked();
-        let stay_aligned_yaw_deg =
-            match yaw.filter(|_| stay_aligned_enabled && tracker.yaw_rate != 0.0) {
-                Some(deg) => status
-                    .is_present()
-                    .then_some(if deg == 0.0 { 0.0 } else { deg }),
-                None => tracker.stay_aligned_yaw_deg(stay_aligned_enabled),
-            };
+        let stay_aligned_yaw_deg = tracker.stay_aligned_yaw_deg(stay_aligned_enabled);
+        let stay_aligned_sigma_deg = tracker.stay_aligned_sigma_deg(stay_aligned_enabled);
         let linear_accel = sample
             .accel_mps2
             .map(|value| tracker.world_acceleration(value, stay_aligned_enabled));
@@ -640,6 +593,7 @@ impl World {
             latest_raw_attitude: tracker.raw.map(|(_, raw)| raw.attitude()),
             stay_aligned_locked,
             stay_aligned_yaw_deg,
+            stay_aligned_sigma_deg,
             origin: tracker.origin,
             linear_accel,
             step_accel,
@@ -777,12 +731,6 @@ impl World {
         let prev_orientation = self.orientations[bone.index()];
         if prev_orientation != obs.calibrated {
             self.orientations[bone.index()] = obs.calibrated;
-            if relaxed_pose::is_posture_bone(bone) {
-                self.calibration.posture_dirty = true;
-                if prev_orientation.is_some() != obs.calibrated.is_some() {
-                    self.bump_calibration_status();
-                }
-            }
         }
         if sample.rotation.is_some() || sample.position.is_some() {
             self.telemetry.active_inputs |= 1 << bone.index();
@@ -868,7 +816,8 @@ impl World {
         // Apply sub-visual display deadbands before advancing overview/row revisions so
         // stationary IMU noise does not churn UI snapshots hundreds of times per second.
         if obs.tps.is_some_and(|rate| rate != row.tps)
-            || opt_f32_changed(row.stay_aligned_yaw_deg, obs.stay_aligned_yaw_deg, 0.05)
+            || opt_f32_changed(row.stay_aligned_yaw_deg, obs.stay_aligned_yaw_deg, 0.1)
+            || opt_f32_changed(row.stay_aligned_sigma_deg, obs.stay_aligned_sigma_deg, 0.1)
             || opt_array_changed(row.rotation_deg, rotation_deg, 0.05)
             || opt_array_changed(row.raw_rotation_deg, raw_rotation_deg, 0.05)
             || opt_quat_changed(row.rotation_xyzw, rotation_xyzw, 5e-4)
@@ -891,6 +840,7 @@ impl World {
             *row.mag_ut = mag_ut;
             *row.stay_aligned_locked = obs.stay_aligned_locked;
             *row.stay_aligned_yaw_deg = obs.stay_aligned_yaw_deg;
+            *row.stay_aligned_sigma_deg = obs.stay_aligned_sigma_deg;
             if let Some(rate) = obs.tps {
                 *row.tps = rate;
             }
@@ -923,17 +873,6 @@ impl World {
             step_mounting_status: self.calibration.resets.step_mounting.status(),
             driver_connected: self.connected(TransportOrigin::Driver),
             tracked_physical_bones: self.telemetry.tracked_physical_bones,
-            stay_aligned_recording: self
-                .calibration
-                .relaxed_recording
-                .as_ref()
-                .map(relaxed_pose::Recording::snapshot),
-            stay_aligned_detected_pose: if self.calibration.posture_dirty {
-                self.detect_stay_aligned_posture()
-            } else {
-                self.calibration.cached_posture
-            },
-            stay_aligned_missing_parts: self.stay_aligned_missing_parts(),
             last_tap_setup: self.calibration.tap_detector.last_setup_tap(),
             autobone: self.autobone.autobone.snapshot(
                 self.autobone.autobone_worker_available,

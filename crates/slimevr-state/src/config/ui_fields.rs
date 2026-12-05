@@ -328,11 +328,6 @@ pub(super) const UI_FIELDS: &[(&str, &str, UiField)] = {
         ("vmcAnchorHip", "vmcConfig.anchorAtHips", Flag),
         ("vmcMirrorTracking", "vmcConfig.mirrorTracking", Flag),
         ("stayAlignedEnabled", "stayAlignedConfig.enabled", Flag),
-        (
-            "stayAlignedPauseNotUpright",
-            "stayAlignedConfig.pauseCenteringWhenNotUpright",
-            Flag,
-        ),
     ]
 };
 

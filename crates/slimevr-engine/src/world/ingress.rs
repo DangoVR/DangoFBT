@@ -383,15 +383,15 @@ impl World {
         let mut session_keys = Vec::new();
         if let Some(channel) = channel {
             if let Some(key) = self.channel_key(channel)
-                && let Some(tracker) = self.inputs.get_mut(&key)
+                && let Some(bone) = self.trackers.get(key).and_then(|row| row.assigned_bone)
             {
-                tracker.yaw.on_continuity_gap();
+                self.heading.on_continuity_gap(bone);
             }
         } else if let Some(state) = self.sessions.get(&session) {
-            for key in state.channels.values() {
-                session_keys.push(*key);
-                if let Some(tracker) = self.inputs.get_mut(key) {
-                    tracker.yaw.on_continuity_gap();
+            for &key in state.channels.values() {
+                session_keys.push(key);
+                if let Some(bone) = self.trackers.get(key).and_then(|row| row.assigned_bone) {
+                    self.heading.on_continuity_gap(bone);
                 }
             }
         }
@@ -431,6 +431,9 @@ impl World {
             return;
         };
         let bone = row.assigned_bone;
+        if let Some(bone) = bone {
+            self.heading.invalidate_bone(bone);
+        }
         let remove = remove || matches!(row.identity, TrackerIdentity::Ephemeral { .. });
         if remove {
             self.manually_unassigned_head.remove(&key);
@@ -463,6 +466,7 @@ impl World {
             *row.packets_received = None;
             *row.packets_lost = None;
             *row.stay_aligned_yaw_deg = None;
+            *row.stay_aligned_sigma_deg = None;
             *row.stay_aligned_locked = false;
             *row.warmup_state = TrackerWarmupState::Unknown;
         }
@@ -582,21 +586,31 @@ impl World {
             {
                 input.yaw_rate = new_rate;
                 if new_rate == 0.0 {
-                    input.yaw.reset_calibration();
-                } else {
-                    input.yaw.on_continuity_gap();
+                    input.heading_yaw_rad = 0.0;
+                    input.heading_sigma_deg = None;
+                    input.heading_locked = false;
+                    if let Some(bone) = assigned_bone {
+                        self.heading.invalidate_bone(bone);
+                    }
+                } else if let Some(bone) = assigned_bone {
+                    self.heading.on_continuity_gap(bone);
                 }
                 input.recalibrate(stay_aligned);
                 let locked = input.stay_aligned_locked();
                 let yaw_deg = input.stay_aligned_yaw_deg(stay_aligned);
+                let sigma_deg = input.stay_aligned_sigma_deg(stay_aligned);
                 let row = self
                     .trackers
                     .telemetry_mut(old_key)
                     .expect("registered tracker");
-                if *row.stay_aligned_locked != locked || *row.stay_aligned_yaw_deg != yaw_deg {
+                if *row.stay_aligned_locked != locked
+                    || *row.stay_aligned_yaw_deg != yaw_deg
+                    || *row.stay_aligned_sigma_deg != sigma_deg
+                {
                     let revision = self.revisions.advance_urgent();
                     *row.stay_aligned_locked = locked;
                     *row.stay_aligned_yaw_deg = yaw_deg;
+                    *row.stay_aligned_sigma_deg = sigma_deg;
                     *row.row_revision = revision;
                 }
                 self.sync_bone(assigned_bone, solver);
@@ -718,6 +732,7 @@ impl World {
             .expect("registered tracker");
         row.dongle_id.clone_from(&session.dongle);
         *row.stay_aligned_yaw_deg = Some(0.0);
+        *row.stay_aligned_sigma_deg = None;
         *row.stay_aligned_locked = false;
         self.sync_status(key, solver);
         self.refresh_warmup_for(key, at);

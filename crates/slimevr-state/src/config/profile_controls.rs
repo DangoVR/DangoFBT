@@ -2,7 +2,7 @@ use slimevr_domain::{Metres, SkeletonProportions};
 
 use super::json::get_float;
 use super::user::proportion_fields;
-use super::{ConfigError, MIN_USER_HEIGHT, SettingsProfile, StayAlignedPoseConfig, UserProfile};
+use super::{ConfigError, MIN_USER_HEIGHT, SettingsProfile, UserProfile};
 use crate::codec::Value;
 
 /// Fixed 9-bone proportion patch produced by AutoBone.
@@ -245,49 +245,5 @@ impl UserProfile {
             self.proportions.insert(key.to_owned(), val);
         }
         Ok(true)
-    }
-
-    pub fn set_stay_aligned_pose_enabled(
-        &mut self,
-        key: &str,
-        enabled: bool,
-    ) -> Result<bool, ConfigError> {
-        let has_default = has_pose_default(key)
-            .ok_or_else(|| ConfigError::schema("unknown Stay Aligned pose"))?;
-        let pose = self.stay_aligned_poses.get_mut(key);
-        let (was_enabled, recorded) = pose
-            .as_ref()
-            .map_or((has_default, false), |p| (p.enabled, p.recorded));
-        if was_enabled == enabled {
-            return Ok(false);
-        }
-        if enabled && !recorded && !has_default {
-            return Err(ConfigError::schema("Stay Aligned pose is not recorded"));
-        }
-        if let Some(pose) = pose {
-            pose.enabled = enabled;
-        } else {
-            self.stay_aligned_poses.insert(
-                key.to_owned(),
-                StayAlignedPoseConfig {
-                    enabled,
-                    ..Default::default()
-                },
-            );
-        }
-        Ok(true)
-    }
-
-    /// Removing the stored pose restores its implicit default (enabled only for kneeling).
-    pub fn reset_stay_aligned_pose(&mut self, key: &str) -> bool {
-        has_pose_default(key).is_some() && self.stay_aligned_poses.remove(key).is_some()
-    }
-}
-
-fn has_pose_default(key: &str) -> Option<bool> {
-    match key {
-        "KNEELING" => Some(true),
-        "STANDING" | "SITTING" | "FLAT" => Some(false),
-        _ => None,
     }
 }

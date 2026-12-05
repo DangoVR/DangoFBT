@@ -55,7 +55,6 @@ function mockStore(overrides: Partial<EngineStore> = {}): EngineStore {
     toggleBvhRecording: async () => ({ kind: "Applied", acceptedRev: 1 }),
     startHeightCalibration: async () => ({ kind: "Applied", acceptedRev: 1 }),
     recenterMocap: async () => ({ kind: "Applied", acceptedRev: 1 }),
-    recordStayAlignedPose: async () => ({ kind: "Applied", acceptedRev: 1 }),
     dispose: () => {},
     ...overrides,
   };
@@ -246,45 +245,36 @@ test("liveProportions resolves length, groupLength, groupRatio, and validated im
   handle.dispose();
 });
 
-test("liveStayAligned forwards toggle, pose enable, reset, and cancel", async () => {
+test("liveStayAligned forwards toggle and parses tracker uncertainty state", async () => {
   let enabled = false;
-  let pauseCenteringWhenNotUpright = false;
-  let standingEnabled = false;
   const calls: string[] = [];
   const snapshot = () => ({
     enabled,
-    pauseCenteringWhenNotUpright,
-    poses: {
-      Standing: { source: "recorded", enabled: standingEnabled, angles: { upperLeg: 1, lowerLeg: 2, foot: 3 } },
-      SittingChair: { source: "unrecorded", enabled: false },
-      FlatGround: { source: "unrecorded", enabled: false },
-    },
-    recording: null,
+    trackers: [
+      {
+        id: { slot: 0, generation: 1 },
+        name: "Hip IMU",
+        bone: "Hip",
+        status: "Ok",
+        locked: true,
+        yawCorrectionDeg: -2.4,
+        sigmaDeg: 0.4,
+        magEnabled: false,
+        reliableReference: false,
+      },
+    ],
   });
   const handle = createLiveStayAlignedAdapter({
     store: mockStore(),
     getStayAlignedState: snapshot,
     setStayAlignedEnabled: (next) => { calls.push(`enabled:${next}`); enabled = next; return snapshot(); },
-    setStayAlignedPauseNotUpright: (next) => {
-      calls.push(`pauseNotUpright:${next}`);
-      pauseCenteringWhenNotUpright = next;
-      return snapshot();
-    },
-    setStayAlignedPoseEnabled: (pose, next) => { calls.push(`pose:${pose}:${next}`); standingEnabled = next; return snapshot(); },
-    resetStayAlignedPose: (pose) => { calls.push(`reset:${pose}`); standingEnabled = false; return snapshot(); },
-    cancelStayAlignedPoseRecording: () => { calls.push("cancel"); return snapshot(); },
   });
 
   expect(handle.state()?.enabled).toBe(false);
+  expect(handle.state()?.trackers?.[0]?.sigmaDeg).toBe(0.4);
   await handle.onUpdateStayAligned({ kind: "enabled", enabled: true });
   expect(handle.state()?.enabled).toBe(true);
-  await handle.onUpdateStayAligned({ kind: "pauseNotUpright", enabled: true });
-  expect(handle.state()?.pauseCenteringWhenNotUpright).toBe(true);
-  await handle.onUpdateStayAligned({ kind: "poseEnabled", pose: "Standing", enabled: true });
-  expect(handle.state()?.poses.Standing?.enabled).toBe(true);
-  await handle.onUpdateStayAligned({ kind: "resetPose", pose: "Standing" });
-  await handle.onCancelPoseRecording("Standing");
-  expect(calls).toEqual(["enabled:true", "pauseNotUpright:true", "pose:Standing:true", "reset:Standing", "cancel"]);
+  expect(calls).toEqual(["enabled:true"]);
   handle.dispose();
 });
 

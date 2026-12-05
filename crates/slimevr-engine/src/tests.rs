@@ -1,5 +1,6 @@
 mod autobone;
 mod fallback_and_health;
+mod heading_drift;
 mod ingress;
 mod mounting;
 mod profile_controls;

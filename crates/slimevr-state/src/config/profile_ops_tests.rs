@@ -8,8 +8,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use slimevr_domain::Bone;
 
 use super::{
-    ConfigStore, DevicesConfig, DongleConfig, SettingsProfile, StayAlignedPoseConfig,
-    TrackerConfig, UserProfile,
+    ConfigStore, DevicesConfig, DongleConfig, SettingsProfile, TrackerConfig, UserProfile,
 };
 
 struct TempDir(PathBuf);
@@ -74,16 +73,7 @@ fn duplicate_and_rename_preserve_contents_and_clean_up_old_files() {
 
     // Rename active user profile and verify global.json updates.
     let mut active_user = initial.user().clone();
-    active_user.stay_aligned_poses.insert(
-        "STANDING".to_owned(),
-        StayAlignedPoseConfig {
-            recorded: true,
-            enabled: true,
-            upper_leg_angle_in_deg: 5.0,
-            lower_leg_angle_in_deg: -2.0,
-            foot_angle_in_deg: 10.0,
-        },
-    );
+    active_user.user_height = 1.77;
     store
         .rename_user_profile(
             "default",
@@ -95,7 +85,7 @@ fn duplicate_and_rename_preserve_contents_and_clean_up_old_files() {
     assert!(!dir.0.join("user/default.json").exists());
     let reloaded = store.load().unwrap();
     assert_eq!(reloaded.global().selected_user_profile, "main-user");
-    assert!(reloaded.user().stay_aligned_poses["STANDING"].recorded);
+    assert!((reloaded.user().user_height - 1.77).abs() < 1e-6);
 
     // Switching to renamed inactive settings profile loads the preserved fields.
     let mut current = reloaded;
@@ -167,37 +157,15 @@ fn merge_from_preserves_existing_fields_across_settings_user_and_devices() {
 
     let mut base_user = UserProfile::default();
     base_user.proportions.insert("CUSTOM_PROP".to_owned(), 0.77);
-    base_user.stay_aligned_poses.insert(
-        "SITTING".to_owned(),
-        StayAlignedPoseConfig {
-            recorded: true,
-            enabled: true,
-            upper_leg_angle_in_deg: 90.0,
-            lower_leg_angle_in_deg: 0.0,
-            foot_angle_in_deg: 0.0,
-        },
-    );
-    let mut imp_user = UserProfile {
+    let imp_user = UserProfile {
         user_height: 1.85,
         proportions: BTreeMap::from([("HIP".to_owned(), 0.14)]),
         ..Default::default()
     };
-    imp_user.stay_aligned_poses.insert(
-        "STANDING".to_owned(),
-        StayAlignedPoseConfig {
-            recorded: true,
-            enabled: true,
-            upper_leg_angle_in_deg: 3.0,
-            lower_leg_angle_in_deg: -1.0,
-            foot_angle_in_deg: 7.0,
-        },
-    );
     base_user.merge_from(&imp_user);
     assert!((base_user.user_height - 1.85).abs() < 1e-6);
     assert_eq!(base_user.proportions.get("CUSTOM_PROP"), Some(&0.77));
     assert_eq!(base_user.proportions.get("HIP"), Some(&0.14));
-    assert!(base_user.stay_aligned_poses["SITTING"].recorded);
-    assert!(base_user.stay_aligned_poses["STANDING"].recorded);
 
     let mut base_devices = DevicesConfig::default();
     base_devices.allow_udp_device("AA:BB:CC:DD:EE:01");

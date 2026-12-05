@@ -431,6 +431,23 @@ pub(super) fn impute(inputs: &mut [InputSample; BONE_COUNT], options: &SkeletonO
     }
 }
 
+pub(crate) fn knee_alignment_delta_deg(
+    upper_rot: super::Orientation,
+    lower_rot: super::Orientation,
+    standing_deg: f32,
+    bent_deg: f32,
+) -> f32 {
+    let local = upper_rot.inverse() * lower_rot;
+    let (swing_xz, _) = local.swing_twist_y();
+    let flex = twist_about(swing_xz, Vector::X);
+    let [x, y, z, w] = flex.xyzw();
+    let flex_rad = 2.0 * Vector::<BoneSpace>::new(x, y, z).dot(Vector::X).atan2(w);
+    let angle = Angle::from_radians(flex_rad);
+    let t = (-angle.radians().to_degrees()).clamp(0.0, 90.0) / 90.0;
+    let blend = t * t * (3.0 - 2.0 * t);
+    standing_deg + (bent_deg - standing_deg) * blend
+}
+
 /// Compensates systematic varus/valgus lower-leg alignment offset on active shins before foot
 /// inheritance and joint constraint enforcement so both live solving and AutoBone share the same
 /// compensated neutral frame.
@@ -446,15 +463,7 @@ fn apply_knee_alignment_compensation(
         }
         let upper_rot = inputs[upper.index()].rotation;
         let lower_rot = inputs[lower.index()].rotation;
-        let local = upper_rot.inverse() * lower_rot;
-        let (swing_xz, _) = local.swing_twist_y();
-        let flex = twist_about(swing_xz, Vector::X);
-        let [x, y, z, w] = flex.xyzw();
-        let flex_rad = 2.0 * Vector::<BoneSpace>::new(x, y, z).dot(Vector::X).atan2(w);
-        let angle = Angle::from_radians(flex_rad);
-        let t = (-angle.radians().to_degrees()).clamp(0.0, 90.0) / 90.0;
-        let blend = t * t * (3.0 - 2.0 * t);
-        let delta_deg = standing + (bent - standing) * blend;
+        let delta_deg = knee_alignment_delta_deg(upper_rot, lower_rot, standing, bent);
         if !delta_deg.is_finite() || delta_deg == 0.0 {
             continue;
         }

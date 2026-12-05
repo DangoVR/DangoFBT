@@ -8,7 +8,7 @@ use slimevr_solver::{AutoBoneFailure, SkeletonSolver};
 use slimevr_state::{MountingMethod, PersistentSnapshot};
 
 use super::profiles::{PendingProfileAction, PendingProfileEdit};
-use crate::world::{Mounting, World, relaxed_pose};
+use crate::world::{Mounting, World};
 use crate::{EngineEffect, EngineSink, ImportedConfigPayload};
 
 impl World {
@@ -142,9 +142,8 @@ impl World {
         self.calibration.resets.cancel();
         self.calibration.height.cancel();
         self.calibration.height_in_progress = false;
-        self.cancel_recording(sink);
         self.invalidate_autobone(AutoBoneFailure::InterruptedByConfigChange, false, sink);
-        self.calibration.relaxed = relaxed_pose::configured(&self.profiles.user);
+        self.heading.reset_all();
         self.apply_settings(at, solver);
         solver.set_proportions(self.profiles.user.skeleton_proportions());
         solver.reset_filters();

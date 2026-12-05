@@ -63,7 +63,7 @@ pub use slimevr_engine::{
     CHECKLIST_STANDABLE_INSTALLED_BIT, CHECKLIST_STEAMVR_DISCONNECTED_BIT,
     CalibrationStatusSnapshot, ChecklistSnapshot, ConnectionEventReason, ConnectionEventSnapshot,
     ConnectionHealthSnapshot, IDLE_TICK, MAX_CONNECTION_EVENTS, OverviewCadence,
-    StayAlignedRecordingPhase, StayAlignedRecordingState, TrackerConnectionHealth,
+    TrackerConnectionHealth,
 };
 pub use vrc_warnings::{
     VrcAvatarMeasurementType, VrcConfigValues, VrcTrackerModel, VrcWarningKind, VrcWarningReport,

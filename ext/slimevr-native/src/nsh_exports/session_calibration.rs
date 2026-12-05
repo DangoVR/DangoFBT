@@ -2,16 +2,17 @@ use std::fs;
 use std::num::NonZeroU64;
 
 use nsh_core::JsonValue;
-use serde_json::{Map, json};
+use serde_json::json;
 use slimevr_domain::{
-    AutoBoneCommand, Command, JobId, Metres, ProfileEpoch, SkeletonProportions, StayAlignedPreset,
+    AutoBoneCommand, Command, JobId, Metres, ProfileEpoch, SkeletonProportions, TrackerIdentity,
+    TrackerStatus,
 };
-use slimevr_host::{LogLevel, StayAlignedRecordingPhase};
+use slimevr_host::LogLevel;
 
 use super::SlimeEngineSession;
 use super::formatters::{
-    EYE_HEIGHT_RATIO, autobone_status_json, height_status_str, parse_stay_aligned_preset,
-    proportion_entries, stay_aligned_preset_wire, step_mounting_status_str,
+    EYE_HEIGHT_RATIO, autobone_status_json, height_status_str, proportion_entries,
+    step_mounting_status_str,
 };
 use super::wire::wire_object;
 
@@ -21,95 +22,90 @@ impl SlimeEngineSession {
             return JsonValue::Null;
         };
         let enabled = snapshot.settings().stay_aligned_enabled();
-        let pause_centering_when_not_upright = snapshot
-            .settings()
-            .stay_aligned_pause_centering_when_not_upright();
-        let user_poses = &snapshot.user().stay_aligned_poses;
-        let mut poses = Map::new();
-        for preset in [
-            StayAlignedPreset::Standing,
-            StayAlignedPreset::SittingChair,
-            StayAlignedPreset::FlatGround,
-        ] {
-            let saved = user_poses.get(preset.config_key());
-            let entry = match saved {
-                Some(cfg) if cfg.recorded => json!({
-                    "source": "recorded",
-                    "enabled": cfg.enabled,
-                    "angles": {
-                        "upperLeg": cfg.upper_leg_angle_in_deg,
-                        "lowerLeg": cfg.lower_leg_angle_in_deg,
-                        "foot": cfg.foot_angle_in_deg,
-                    }
-                }),
-                Some(cfg) => json!({
-                    "source": "unrecorded",
-                    "enabled": cfg.enabled,
-                }),
-                None => json!({
-                    "source": "unrecorded",
-                    "enabled": false,
-                }),
-            };
-            poses.insert(stay_aligned_preset_wire(preset).to_owned(), entry);
-        }
-        let cal = self
+        let devices = snapshot.devices();
+        let trackers = self
             .overview
             .borrow()
             .bridge
             .engine()
-            .map(|engine| engine.calibration_status());
-        let recording = cal
-            .as_ref()
-            .and_then(|status| status.stay_aligned_recording.as_ref())
-            .map(|rec| {
-                let (phase, message) = match &rec.phase {
-                    StayAlignedRecordingPhase::Running => ("running", None),
-                    StayAlignedRecordingPhase::Completed => ("completed", None),
-                    StayAlignedRecordingPhase::Cancelled => ("cancelled", None),
-                    StayAlignedRecordingPhase::Failed(msg) => ("failed", msg.as_deref()),
-                };
-                let mut obj = Map::new();
-                obj.insert("id".into(), rec.id.into());
-                obj.insert("pose".into(), stay_aligned_preset_wire(rec.pose).into());
-                obj.insert("phase".into(), phase.into());
-                if let Some(msg) = message {
-                    obj.insert("message".into(), msg.into());
-                }
-                if let Some(reason) = rec.failure {
-                    obj.insert("reason".into(), reason.wire_code().into());
-                }
-                JsonValue::Object(obj)
-            });
-        let detected_pose = cal
-            .as_ref()
-            .and_then(|status| status.stay_aligned_detected_pose)
-            .map(stay_aligned_preset_wire);
-        let missing_mask = cal
-            .as_ref()
-            .map_or(0, |status| status.stay_aligned_missing_parts);
-        let mut missing_parts = Vec::new();
-        for (bit, name) in [
-            (0_u8, "UPPER_BODY"),
-            (1, "LEFT_UPPER_LEG"),
-            (2, "RIGHT_UPPER_LEG"),
-            (3, "LEFT_LOWER_LEG"),
-            (4, "RIGHT_LOWER_LEG"),
-        ] {
-            if (missing_mask & (1 << bit)) != 0 {
-                missing_parts.push(JsonValue::String(name.to_owned()));
-            }
-        }
+            .map(|engine| {
+                engine
+                    .overview_snapshot()
+                    .trackers
+                    .iter()
+                    .map(|row| {
+                        let custom_name = match &row.identity {
+                            TrackerIdentity::Persistent(id) => devices
+                                .tracker(id)
+                                .and_then(|cfg| cfg.custom_name.as_deref())
+                                .filter(|name| !name.trim().is_empty()),
+                            TrackerIdentity::Ephemeral { .. } => None,
+                        };
+                        let name = custom_name
+                            .map(str::to_owned)
+                            .or_else(|| match &row.identity {
+                                TrackerIdentity::Ephemeral { name, .. } => Some(name.to_string()),
+                                TrackerIdentity::Persistent(_) => row
+                                    .hardware
+                                    .as_deref()
+                                    .and_then(|hw| hw.model.as_deref())
+                                    .filter(|m| !m.trim().is_empty())
+                                    .map(str::to_owned),
+                            })
+                            .unwrap_or_else(|| format!("Tracker #{}", row.key.slot + 1));
+                        let status = match row.status {
+                            TrackerStatus::Active(s) => format!("{s:?}"),
+                            other => format!("{other:?}"),
+                        };
+                        wire_object([
+                            (
+                                "id",
+                                json!({
+                                    "slot": row.key.slot,
+                                    "generation": row.key.generation.get(),
+                                }),
+                            ),
+                            ("name", name.into()),
+                            (
+                                "bone",
+                                row.assigned_bone
+                                    .map(|b| JsonValue::String(format!("{b:?}")))
+                                    .into(),
+                            ),
+                            ("status", status.into()),
+                            ("locked", row.stay_aligned_locked.into()),
+                            (
+                                "yawCorrectionDeg",
+                                row.stay_aligned_yaw_deg
+                                    .map_or(JsonValue::Null, |v| json!(v)),
+                            ),
+                            (
+                                "sigmaDeg",
+                                row.stay_aligned_sigma_deg
+                                    .map_or(JsonValue::Null, |v| json!(v)),
+                            ),
+                            (
+                                "magEnabled",
+                                row.hardware
+                                    .as_deref()
+                                    .is_some_and(|hw| hw.mag_enabled)
+                                    .into(),
+                            ),
+                            (
+                                "reliableReference",
+                                row.hardware
+                                    .as_deref()
+                                    .is_some_and(|hw| hw.reliable_reference)
+                                    .into(),
+                            ),
+                        ])
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
         wire_object([
             ("enabled", enabled.into()),
-            (
-                "pauseCenteringWhenNotUpright",
-                pause_centering_when_not_upright.into(),
-            ),
-            ("poses", JsonValue::Object(poses)),
-            ("recording", recording.into()),
-            ("detectedPose", detected_pose.into()),
-            ("missingParts", JsonValue::Array(missing_parts)),
+            ("trackers", JsonValue::Array(trackers)),
         ])
     }
 
@@ -141,44 +137,6 @@ impl SlimeEngineSession {
             key: "stayAlignedEnabled".into(),
             json: enabled.to_string().into_boxed_str(),
         })?;
-        Ok(self.get_stay_aligned_state_impl())
-    }
-
-    pub(super) fn set_stay_aligned_pause_not_upright_impl(
-        &mut self,
-        enabled: bool,
-    ) -> Result<JsonValue, String> {
-        self.run_command(Command::SetEngineSetting {
-            key: "stayAlignedPauseNotUpright".into(),
-            json: enabled.to_string().into_boxed_str(),
-        })?;
-        Ok(self.get_stay_aligned_state_impl())
-    }
-
-    pub(super) fn set_stay_aligned_pose_enabled_impl(
-        &mut self,
-        pose: String,
-        enabled: bool,
-    ) -> Result<JsonValue, String> {
-        self.run_command(Command::SetStayAlignedPoseEnabled {
-            pose: parse_stay_aligned_preset(&pose)?,
-            enabled,
-        })?;
-        Ok(self.get_stay_aligned_state_impl())
-    }
-
-    pub(super) fn reset_stay_aligned_pose_impl(
-        &mut self,
-        pose: String,
-    ) -> Result<JsonValue, String> {
-        self.run_command(Command::ResetStayAlignedPose {
-            pose: parse_stay_aligned_preset(&pose)?,
-        })?;
-        Ok(self.get_stay_aligned_state_impl())
-    }
-
-    pub(super) fn cancel_stay_aligned_pose_recording_impl(&mut self) -> Result<JsonValue, String> {
-        self.run_command(Command::CancelStayAlignedPoseRecording)?;
         Ok(self.get_stay_aligned_state_impl())
     }
 

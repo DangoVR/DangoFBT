@@ -1,8 +1,7 @@
 use super::*;
-use crate::StayAlignedRecordingPhase;
 use slimevr_domain::{
     EphemeralOrigin, Metres, Point, ROUTE_DRIVER, ROUTE_VMC, ROUTE_VRCHAT, RoutingOutput,
-    SkeletonProportions, StayAlignedPreset,
+    SkeletonProportions,
 };
 use slimevr_solver::{HeightCalibrationStatus, ResetLifecycle, StepMountingStatus};
 use slimevr_state::PersistentSnapshot;
@@ -327,28 +326,6 @@ fn late_profile_edits_cannot_overwrite_a_newly_selected_profile() {
     );
 }
 
-#[test]
-fn kneeling_toggle_and_reset_persist_without_recording_the_default() {
-    let mut rig = Rig::new();
-    let pose = StayAlignedPreset::Kneeling;
-    let out = rig.edit(
-        1,
-        Command::SetStayAlignedPoseEnabled {
-            pose,
-            enabled: false,
-        },
-    );
-    let config = saved(&out).user().stay_aligned_poses["KNEELING"];
-    assert!(!config.enabled && !config.recorded);
-    let out = rig.edit(2, Command::ResetStayAlignedPose { pose });
-    assert!(
-        !saved(&out)
-            .user()
-            .stay_aligned_poses
-            .contains_key("KNEELING")
-    );
-}
-
 fn driver_tracker(ch: LiveChannel, name: &str, bone: Bone) -> WorldInput {
     registered(
         ch,
@@ -442,37 +419,6 @@ fn step_mounting_can_be_cancelled_during_the_wait_for_movement() {
     let status = rig.core.calibration_status();
     assert_eq!(status.step_mounting_lifecycle, ResetLifecycle::Canceled);
     assert_eq!(status.step_mounting_status, StepMountingStatus::None);
-}
-
-#[test]
-fn rejected_recordings_publish_a_distinct_failed_attempt() {
-    let mut rig = Rig::new();
-    assert!(
-        rig.core
-            .calibration_status()
-            .stay_aligned_recording
-            .is_none()
-    );
-    let mut previous = None;
-    for (at, pose) in [
-        (1, StayAlignedPreset::Standing),
-        (2, StayAlignedPreset::SittingChair),
-    ] {
-        let out = rig.advance(at, [command(at, Command::StayAlignedRecordPose { pose })]);
-        assert!(matches!(
-            reply(&out, at),
-            Err(CommandError::Precondition(_))
-        ));
-        let state = rig
-            .core
-            .calibration_status()
-            .stay_aligned_recording
-            .unwrap();
-        assert_eq!(state.pose, pose);
-        assert!(matches!(state.phase, StayAlignedRecordingPhase::Failed(_)));
-        assert!(previous.is_none_or(|id| id < state.id));
-        previous = Some(state.id);
-    }
 }
 
 #[test]

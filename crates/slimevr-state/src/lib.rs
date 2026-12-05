@@ -19,8 +19,8 @@ pub use checklist::{
 pub use config::{
     AutoBoneProportionPatch, ConfigError, ConfigStore, DevicesConfig, DongleConfig,
     ErrorReportingConfig, GlobalConfig, KeybindConfig, MountingMethod, OscBridgeMode,
-    OscBridgeSettings, SettingsProfile, StayAlignedPoseConfig, TrackerActionConfig,
-    TrackerActionEntry, TrackerActionMethod, TrackerConfig, UiSettingValue, UserProfile,
+    OscBridgeSettings, SettingsProfile, TrackerActionConfig, TrackerActionEntry,
+    TrackerActionMethod, TrackerConfig, UiSettingValue, UserProfile,
 };
 pub use legacy_import::{
     OfficialConfigBundle, OfficialConfigKind, OfficialImportError, OfficialImportSummary,
@@ -174,6 +174,8 @@ pub struct TrackerSummary {
     /// Monotonic cumulative packets lost across the tracker's session.
     pub total_packets_lost: Option<u32>,
     pub stay_aligned_yaw_deg: Option<f32>,
+    /// Posterior heading uncertainty (1-sigma, degrees) from the 6-axis heading estimator.
+    pub stay_aligned_sigma_deg: Option<f32>,
     /// Whether Stay Aligned is enabled and this tracker is in its resting state.
     pub stay_aligned_locked: bool,
     /// Observational yaw drift rate (deg/min) measured between resets, never driving correction.

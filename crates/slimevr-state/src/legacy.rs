@@ -2,9 +2,7 @@ use slimevr_domain::Bone;
 
 use crate::codec::{self, Object, Value};
 use crate::config::{self, MIN_USER_HEIGHT, bone_name, parse_bone};
-use crate::{
-    ConfigError, DevicesConfig, SettingsProfile, StayAlignedPoseConfig, TrackerConfig, UserProfile,
-};
+use crate::{ConfigError, DevicesConfig, SettingsProfile, TrackerConfig, UserProfile};
 
 const MIN_LEGACY_VERSION: i32 = 14;
 
@@ -232,35 +230,6 @@ fn user(root: &Object) -> Result<UserProfile, ConfigError> {
             .unwrap_or_default();
     if height.is_finite() && height >= MIN_USER_HEIGHT {
         user.set_user_height(height)?;
-    }
-    for (pose, key) in [
-        ("STANDING", "standingRelaxedPose"),
-        ("SITTING", "sittingRelaxedPose"),
-        ("FLAT", "flatRelaxedPose"),
-    ] {
-        let Some(pose_data) = at(root, &["stayAlignedConfig", key]).and_then(Value::as_object)
-        else {
-            continue;
-        };
-        if pose_data.get("enabled").and_then(legacy_bool) != Some(true) {
-            continue;
-        }
-        let angle = |name| {
-            pose_data
-                .get(name)
-                .and_then(legacy_float)
-                .unwrap_or_default()
-        };
-        user.stay_aligned_poses.insert(
-            pose.to_owned(),
-            StayAlignedPoseConfig {
-                enabled: true,
-                recorded: true,
-                upper_leg_angle_in_deg: angle("upperLegAngleInDeg"),
-                lower_leg_angle_in_deg: angle("lowerLegAngleInDeg"),
-                foot_angle_in_deg: angle("footAngleInDeg"),
-            },
-        );
     }
     Ok(user)
 }

@@ -379,7 +379,9 @@ function TrackerDetails<T>(props: TrackerDetailPageProps<T>) {
                           <Icon name="lock" size={13} tone="lock" accessibilityLabel={t("tracker-stay_aligned-locked")} />
                         ) : undefined}
                         value={entry().stayAlignedYawDeg != null || entry().stayAlignedLocked || entry().status.kind === "Active"
-                          ? formatStayAlignedDegrees(entry().stayAlignedYawDeg ?? 0, props.store.locale())
+                          ? entry().stayAlignedSigmaDeg != null
+                            ? `${formatStayAlignedDegrees(entry().stayAlignedYawDeg ?? 0, props.store.locale())} (±${formatStayAlignedDegrees(entry().stayAlignedSigmaDeg ?? 0, props.store.locale())})`
+                            : formatStayAlignedDegrees(entry().stayAlignedYawDeg ?? 0, props.store.locale())
                           : "--"}
                       />
                       <DetailMetric

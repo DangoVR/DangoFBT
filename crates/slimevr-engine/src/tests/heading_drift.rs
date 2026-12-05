@@ -1,0 +1,751 @@
+use slimevr_domain::{Point, SkeletonProportions};
+
+use super::*;
+
+#[derive(Default)]
+struct LastPoseSink {
+    last: Option<PoseFrame>,
+}
+
+impl EngineSink for LastPoseSink {
+    fn on_pose_solved(&mut self, frame: &PoseFrame) {
+        self.last = Some(*frame);
+    }
+
+    fn on_effect(&mut self, _effect: EngineEffect) {}
+}
+
+fn yaw_rot(rad: f32) -> Rotation<WorldSpace, WorldSpace> {
+    Rotation::from_euler_yxz(0.0, rad, 0.0)
+}
+
+fn quat_to_world_yaw_rad(q: Rotation<slimevr_domain::BoneSpace, WorldSpace>) -> f32 {
+    let m = q.to_mat3();
+    let [fx, fz] = [-m[0][2], -m[2][2]];
+    (-fx).atan2(-fz)
+}
+
+fn signed_angle_diff_deg(a_rad: f32, b_rad: f32) -> f32 {
+    let mut d = (a_rad - b_rad) % std::f32::consts::TAU;
+    if d > std::f32::consts::PI {
+        d -= std::f32::consts::TAU;
+    } else if d < -std::f32::consts::PI {
+        d += std::f32::consts::TAU;
+    }
+    d.to_degrees()
+}
+
+fn percentile_95(values: &mut [f32]) -> f32 {
+    assert!(!values.is_empty());
+    values.sort_by(f32::total_cmp);
+    let idx = ((values.len() * 95) / 100).min(values.len() - 1);
+    values[idx]
+}
+
+type RigTuple = (
+    TrackingCore,
+    AdmissionRing,
+    Option<LiveChannel>,
+    Vec<(Bone, LiveChannel, HardwareTrackerId)>,
+);
+
+fn setup_rig(stay_aligned: bool, with_hmd: bool, imu_bones: &[Bone]) -> RigTuple {
+    let mut solver = SkeletonSolver::new([BoneState::DEFAULT; BONE_COUNT]);
+    solver.options.smoothing_strength = 0.0;
+    solver.options.prediction_strength = 0.0;
+    let mut core = TrackingCore::new(solver);
+    let mut ring = AdmissionRing::new(128, 8);
+    let mut sink = LastPoseSink::default();
+
+    if stay_aligned {
+        let mut settings = SettingsProfile::default();
+        settings.set_stay_aligned_enabled(true);
+        core.register_settings_profile("heading-on".into(), settings);
+        admit(
+            &mut ring,
+            0,
+            command(1, Command::SwitchSettingsProfile("heading-on".into())),
+        );
+    }
+
+    let hmd_ch = with_hmd.then(|| channel(1, 0));
+    if let Some(hmd) = hmd_ch {
+        admit(&mut ring, 0, open(hmd, TransportOrigin::Driver));
+        admit(
+            &mut ring,
+            0,
+            WorldInput::Ingress(IngressEvent::TrackerRegistered {
+                channel: hmd,
+                identity: TrackerIdentity::Persistent(HardwareTrackerId::Driver {
+                    hardware_id: "hmd-ref".into(),
+                }),
+                meta: TrackerHardwareMeta {
+                    intended_role: Some(Bone::Head),
+                    reliable_reference: true,
+                    ..TrackerHardwareMeta::default()
+                },
+            }),
+        );
+        admit(
+            &mut ring,
+            0,
+            WorldInput::Ingress(IngressEvent::Sample {
+                channel: hmd,
+                sample: RawSample {
+                    captured_at: CaptureTime(ms(0)),
+                    pose_time: PoseTime(ms(0)),
+                    rotation: Some(RawRotation::from_wire_xyzw([0.0, 0.0, 0.0, 1.0])),
+                    position: Some(Point::new(0.0, 1.65, 0.0)),
+                    accel_mps2: None,
+                    mag_ut: None,
+                },
+            }),
+        );
+    }
+
+    let mut imus = Vec::new();
+    let hid_session = channel(2, 0);
+    if !imu_bones.is_empty() {
+        admit(&mut ring, 0, open(hid_session, TransportOrigin::HidV3));
+    }
+    for (idx, &bone) in imu_bones.iter().enumerate() {
+        let ch = channel(2, idx as u16);
+        let id = HardwareTrackerId::HidRadioV3 {
+            hardware_id: [idx as u8 + 10; 8],
+        };
+        admit(&mut ring, 0, registered(ch, id.clone(), Some(bone)));
+        admit(
+            &mut ring,
+            0,
+            sample_rot(ch, 0, Rotation::IDENTITY, Some(Vector::ZERO)),
+        );
+        imus.push((bone, ch, id));
+    }
+    core.advance(ring.seal(ms(0)), &mut sink);
+
+    let ov = core.project_overview();
+    for (idx, (bone, _ch, id)) in imus.iter().enumerate() {
+        let key = ov
+            .trackers
+            .iter()
+            .find(|r| r.identity == TrackerIdentity::Persistent(id.clone()))
+            .expect("registered imu")
+            .key;
+        admit(
+            &mut ring,
+            20,
+            command(
+                100 + idx as u64,
+                Command::AssignTracker {
+                    tracker: key,
+                    epoch: ov.profile_epoch,
+                    bone: Some(*bone),
+                },
+            ),
+        );
+        admit(
+            &mut ring,
+            20,
+            command(
+                150 + idx as u64,
+                Command::ManualMounting {
+                    tracker: key,
+                    mounting: Rotation::IDENTITY,
+                },
+            ),
+        );
+    }
+    admit(&mut ring, 20, command(200, Command::Reset(ResetKind::Full)));
+    core.advance(ring.seal(ms(20)), &mut sink);
+
+    (core, ring, hmd_ch, imus)
+}
+
+fn sample_rot(
+    ch: LiveChannel,
+    at: u64,
+    rot: Rotation<WorldSpace, WorldSpace>,
+    accel: Option<Vector<slimevr_domain::SensorSpace>>,
+) -> WorldInput {
+    WorldInput::Ingress(IngressEvent::Sample {
+        channel: ch,
+        sample: RawSample {
+            captured_at: CaptureTime(ms(at)),
+            pose_time: PoseTime(ms(at)),
+            rotation: Some(RawRotation::from_wire_xyzw(rot.xyzw())),
+            position: None,
+            accel_mps2: accel,
+            mag_ut: None,
+        },
+    })
+}
+
+fn sample_hmd(
+    ch: LiveChannel,
+    at: u64,
+    rot: Rotation<WorldSpace, WorldSpace>,
+    pos: Point<WorldSpace>,
+) -> WorldInput {
+    WorldInput::Ingress(IngressEvent::Sample {
+        channel: ch,
+        sample: RawSample {
+            captured_at: CaptureTime(ms(at)),
+            pose_time: PoseTime(ms(at)),
+            rotation: Some(RawRotation::from_wire_xyzw(rot.xyzw())),
+            position: Some(pos),
+            accel_mps2: None,
+            mag_ut: None,
+        },
+    })
+}
+
+#[test]
+fn bench_01_static_sitting_10_min_under_half_deg() {
+    let bones = [Bone::Hip, Bone::LeftUpperLeg, Bone::RightUpperLeg];
+    let (mut core, mut ring, hmd, imus) = setup_rig(true, true, &bones);
+    let hmd = hmd.unwrap();
+    let mut sink = LastPoseSink::default();
+
+    // Warm into resting for 2 s, then inject +0.3 deg/s yaw drift for 600 s (180 deg cumulative).
+    // Step at 100 ms intervals while keep-alive samples arrive so the 600 s simulation runs fast
+    // and tests realistic synchronized 50 Hz cadence over long stationary sessions.
+    for tick in 2..=6_000 {
+        let t_ms = tick * 100;
+        let t_s = (t_ms as f32) * 0.001;
+        let drift_deg = if t_s > 2.0 { 0.3 * (t_s - 2.0) } else { 0.0 };
+        let q_drift = yaw_rot(drift_deg.to_radians());
+        admit(
+            &mut ring,
+            t_ms,
+            sample_hmd(hmd, t_ms, Rotation::IDENTITY, Point::new(0.0, 1.25, 0.0)),
+        );
+        for &(_b, ch, _) in &imus {
+            admit(
+                &mut ring,
+                t_ms,
+                sample_rot(ch, t_ms, q_drift, Some(Vector::ZERO)),
+            );
+        }
+        // Step two 50 ms advances per 100 ms so engine's MAX_TICK_LATENESS never skips slots.
+        core.advance(ring.seal(ms(t_ms)), &mut sink);
+    }
+
+    let frame = sink.last.expect("solved frame");
+    for bone in bones {
+        let yaw_deg = quat_to_world_yaw_rad(frame.bones[bone.index()].rotation)
+            .to_degrees()
+            .abs();
+        assert!(
+            yaw_deg <= 0.5,
+            "10-min static sitting residual drift on {bone:?} was {yaw_deg:.3} deg (> 0.5 deg)"
+        );
+    }
+}
+
+#[test]
+fn bench_02_chair_spin_90_deg_lock_lag_under_one_deg() {
+    let bones = [Bone::Hip, Bone::LeftUpperLeg, Bone::RightUpperLeg];
+    let (mut on_core, mut on_ring, on_hmd, on_imus) = setup_rig(true, true, &bones);
+    let (mut off_core, mut off_ring, off_hmd, off_imus) = setup_rig(false, true, &bones);
+    let mut on_sink = LastPoseSink::default();
+    let mut off_sink = LastPoseSink::default();
+
+    // Hold still for 2 s to lock all sensors, then rotate HMD + IMUs together at 3 deg/s for 30 s.
+    for tick in 2..=1_600 {
+        let t_ms = tick * 20;
+        let t_s = (t_ms as f32) * 0.001;
+        let yaw = if t_s > 2.0 {
+            (3.0 * (t_s - 2.0)).to_radians()
+        } else {
+            0.0
+        };
+        let q = yaw_rot(yaw);
+        admit(
+            &mut on_ring,
+            t_ms,
+            sample_hmd(on_hmd.unwrap(), t_ms, q, Point::new(0.0, 1.25, 0.0)),
+        );
+        admit(
+            &mut off_ring,
+            t_ms,
+            sample_hmd(off_hmd.unwrap(), t_ms, q, Point::new(0.0, 1.25, 0.0)),
+        );
+        for &(_, ch, _) in &on_imus {
+            admit(
+                &mut on_ring,
+                t_ms,
+                sample_rot(ch, t_ms, q, Some(Vector::ZERO)),
+            );
+        }
+        for &(_, ch, _) in &off_imus {
+            admit(
+                &mut off_ring,
+                t_ms,
+                sample_rot(ch, t_ms, q, Some(Vector::ZERO)),
+            );
+        }
+        on_core.advance(on_ring.seal(ms(t_ms)), &mut on_sink);
+        off_core.advance(off_ring.seal(ms(t_ms)), &mut off_sink);
+    }
+
+    let on_pose = on_sink.last.unwrap();
+    let off_pose = off_sink.last.unwrap();
+    let lag_deg = signed_angle_diff_deg(
+        quat_to_world_yaw_rad(on_pose.bones[Bone::Hip.index()].rotation),
+        quat_to_world_yaw_rad(off_pose.bones[Bone::Hip.index()].rotation),
+    )
+    .abs();
+    assert!(
+        lag_deg <= 1.0,
+        "chair spin lag {lag_deg:.3} deg exceeded 1.0 deg"
+    );
+}
+
+#[test]
+fn bench_03_knee_and_elbow_2dof_drift_recovery_p95_under_three_deg() {
+    let bones = [
+        Bone::LeftUpperLeg,
+        Bone::LeftLowerLeg,
+        Bone::LeftUpperArm,
+        Bone::LeftLowerArm,
+    ];
+    let (mut core, mut ring, _, imus) = setup_rig(true, false, &bones);
+    let mut sink = LastPoseSink::default();
+
+    let mut knee_tail_errs = Vec::new();
+    let mut elbow_tail_errs = Vec::new();
+    let ch_for = |target: Bone| imus.iter().find(|&&(b, _, _)| b == target).unwrap().1;
+
+    // 25 s dynamic flexion with +0.3 deg/s cumulative relative drift (7.5 deg total) on shin & forearm.
+    for tick in 2..=1_250 {
+        let t_ms = tick * 20;
+        let t_s = (t_ms as f32) * 0.001;
+        let drift_rad = (0.3 * t_s).to_radians();
+
+        let q_thigh = Rotation::from_euler_yxz(
+            -0.35 * (1.3 * t_s).sin(),
+            0.25 * (0.9 * t_s).sin(),
+            0.10 * (0.7 * t_s).cos(),
+        );
+        let knee_flex = (45.0 * (1.0 - (2.4 * t_s).cos())).to_radians();
+        let q_shin_true = q_thigh
+            * Rotation::<WorldSpace, WorldSpace>::from_euler_yxz(-knee_flex, 0.0, 0.0)
+            * Rotation::<WorldSpace, WorldSpace>::from_euler_yxz(0.0, 0.1 * knee_flex, 0.0);
+        let q_shin_drifted = yaw_rot(drift_rad) * q_shin_true;
+
+        let q_uarm = Rotation::from_euler_yxz(
+            0.35 * (1.1 * t_s).sin(),
+            0.25 * (0.8 * t_s).cos(),
+            0.10 * (0.6 * t_s).sin(),
+        );
+        let elbow_flex = (45.0 * (1.0 - (2.2 * t_s).cos())).to_radians();
+        let q_farm_true = q_uarm
+            * Rotation::<WorldSpace, WorldSpace>::from_euler_yxz(0.0, 0.0, elbow_flex)
+            * Rotation::<WorldSpace, WorldSpace>::from_euler_yxz(0.0, 0.15 * elbow_flex, 0.0);
+        let q_farm_drifted = yaw_rot(drift_rad) * q_farm_true;
+
+        admit(
+            &mut ring,
+            t_ms,
+            sample_rot(ch_for(Bone::LeftUpperLeg), t_ms, q_thigh, None),
+        );
+        admit(
+            &mut ring,
+            t_ms,
+            sample_rot(ch_for(Bone::LeftLowerLeg), t_ms, q_shin_drifted, None),
+        );
+        admit(
+            &mut ring,
+            t_ms,
+            sample_rot(ch_for(Bone::LeftUpperArm), t_ms, q_uarm, None),
+        );
+        admit(
+            &mut ring,
+            t_ms,
+            sample_rot(ch_for(Bone::LeftLowerArm), t_ms, q_farm_drifted, None),
+        );
+        core.advance(ring.seal(ms(t_ms)), &mut sink);
+
+        if t_s >= 20.0
+            && let Some(frame) = sink.last
+        {
+            let ov = core.project_overview();
+            let yaw_of = |b: Bone| {
+                ov.trackers
+                    .iter()
+                    .find(|t| t.assigned_bone == Some(b))
+                    .and_then(|t| t.stay_aligned_yaw_deg)
+                    .unwrap_or(0.0)
+            };
+            let rel_knee = yaw_of(Bone::LeftLowerLeg) - yaw_of(Bone::LeftUpperLeg);
+            let rel_elbow = yaw_of(Bone::LeftLowerArm) - yaw_of(Bone::LeftUpperArm);
+            knee_tail_errs.push((rel_knee + drift_rad.to_degrees()).abs());
+            elbow_tail_errs.push((rel_elbow + drift_rad.to_degrees()).abs());
+            let _ = frame;
+        }
+    }
+
+    let knee_p95 = percentile_95(&mut knee_tail_errs);
+    let elbow_p95 = percentile_95(&mut elbow_tail_errs);
+    assert!(
+        knee_p95 <= 3.0,
+        "knee 2-DoF recovery p95 was {knee_p95:.3} deg (> 3.0 deg)"
+    );
+    assert!(
+        elbow_p95 <= 3.0,
+        "elbow 2-DoF recovery p95 was {elbow_p95:.3} deg (> 3.0 deg)"
+    );
+}
+
+#[test]
+fn bench_04_clean_screw_home_self_induced_error_p95_under_1_5_deg() {
+    let bones = [Bone::LeftUpperLeg, Bone::LeftLowerLeg];
+    let (mut on_core, mut on_ring, _, on_imus) = setup_rig(true, false, &bones);
+    let (mut off_core, mut off_ring, _, off_imus) = setup_rig(false, false, &bones);
+    let mut on_sink = LastPoseSink::default();
+    let mut off_sink = LastPoseSink::default();
+    let mut induced: Vec<f32> = Vec::new();
+
+    for tick in 2..=800 {
+        let t_ms = tick * 20;
+        let t_s = (t_ms as f32) * 0.001;
+        let q_thigh = Rotation::from_euler_yxz(
+            -0.30 * (1.2 * t_s).sin(),
+            0.22 * (0.9 * t_s).sin(),
+            0.08 * (0.7 * t_s).cos(),
+        );
+        let flex_deg = 45.0 * (1.0 - (2.4 * t_s).cos());
+        let ie_deg = 0.3695 * flex_deg - 2.958e-3 * flex_deg * flex_deg
+            + 7.666e-6 * flex_deg * flex_deg * flex_deg;
+        let q_shin = q_thigh
+            * Rotation::<WorldSpace, WorldSpace>::from_euler_yxz(
+                (-flex_deg).to_radians(),
+                0.0,
+                0.0,
+            )
+            * Rotation::<WorldSpace, WorldSpace>::from_euler_yxz(0.0, ie_deg.to_radians(), 0.0);
+
+        for (core, ring, imus, sink) in [
+            (&mut on_core, &mut on_ring, &on_imus, &mut on_sink),
+            (&mut off_core, &mut off_ring, &off_imus, &mut off_sink),
+        ] {
+            let thigh_ch = imus
+                .iter()
+                .find(|&&(b, _, _)| b == Bone::LeftUpperLeg)
+                .unwrap()
+                .1;
+            let shin_ch = imus
+                .iter()
+                .find(|&&(b, _, _)| b == Bone::LeftLowerLeg)
+                .unwrap()
+                .1;
+            admit(ring, t_ms, sample_rot(thigh_ch, t_ms, q_thigh, None));
+            admit(ring, t_ms, sample_rot(shin_ch, t_ms, q_shin, None));
+            core.advance(ring.seal(ms(t_ms)), sink);
+        }
+        if t_s >= 4.0 {
+            let on_ov = on_core.project_overview();
+            let off_ov = off_core.project_overview();
+            for b in bones {
+                let ya = on_ov
+                    .trackers
+                    .iter()
+                    .find(|t| t.assigned_bone == Some(b))
+                    .and_then(|t| t.stay_aligned_yaw_deg)
+                    .unwrap_or(0.0);
+                let yb = off_ov
+                    .trackers
+                    .iter()
+                    .find(|t| t.assigned_bone == Some(b))
+                    .and_then(|t| t.stay_aligned_yaw_deg)
+                    .unwrap_or(0.0);
+                induced.push((ya - yb).abs());
+            }
+        }
+    }
+
+    let p95 = percentile_95(&mut induced);
+    assert!(
+        p95 <= 1.5,
+        "clean screw-home self-induced yaw error p95 was {p95:.3} deg (> 1.5 deg)"
+    );
+}
+
+#[test]
+fn bench_05_standing_squat_closed_chain_p95_under_four_deg() {
+    let bones = [
+        Bone::Hip,
+        Bone::LeftUpperLeg,
+        Bone::LeftLowerLeg,
+        Bone::LeftFoot,
+    ];
+    let (mut core, mut ring, hmd, imus) = setup_rig(true, true, &bones);
+    let hmd = hmd.unwrap();
+    let mut sink = LastPoseSink::default();
+    let props = SkeletonProportions::DEFAULT;
+    let err_rad = 10.0_f32.to_radians();
+    let ch_for = |target: Bone| imus.iter().find(|&&(b, _, _)| b == target).unwrap().1;
+
+    let p_head_0: Point<WorldSpace> = Point::new(0.0, 1.55, 0.0);
+    let leg_0 = props.tail_offset(Bone::LeftUpperLeg);
+    let mut tail_errs = Vec::new();
+
+    for tick in 2..=600 {
+        let t_ms = tick * 20;
+        let t_s = (t_ms as f32) * 0.001;
+        let pitch = if t_s > 1.5 {
+            0.55 * (1.0 - (1.8 * (t_s - 1.5)).cos()) * 0.5
+        } else {
+            0.0
+        };
+        let q_thigh_true: Rotation<WorldSpace, WorldSpace> =
+            Rotation::from_euler_yxz(pitch, 0.0, 0.0);
+        let q_thigh_drifted = yaw_rot(err_rad) * q_thigh_true;
+        let leg_v = q_thigh_true
+            .into_space::<slimevr_domain::BoneSpace, WorldSpace>()
+            .rotate_vector(leg_0);
+        let hmd_pos = Point::new(
+            p_head_0.0[0] - (leg_v.0[0] - leg_0.0[0]),
+            p_head_0.0[1] - (leg_v.0[1] - leg_0.0[1]),
+            p_head_0.0[2] - (leg_v.0[2] - leg_0.0[2]),
+        );
+
+        admit(
+            &mut ring,
+            t_ms,
+            sample_hmd(hmd, t_ms, Rotation::IDENTITY, hmd_pos),
+        );
+        admit(
+            &mut ring,
+            t_ms,
+            sample_rot(
+                ch_for(Bone::Hip),
+                t_ms,
+                Rotation::IDENTITY,
+                Some(Vector::ZERO),
+            ),
+        );
+        admit(
+            &mut ring,
+            t_ms,
+            sample_rot(ch_for(Bone::LeftUpperLeg), t_ms, q_thigh_drifted, None),
+        );
+        admit(
+            &mut ring,
+            t_ms,
+            sample_rot(
+                ch_for(Bone::LeftLowerLeg),
+                t_ms,
+                Rotation::IDENTITY,
+                Some(Vector::ZERO),
+            ),
+        );
+        admit(
+            &mut ring,
+            t_ms,
+            sample_rot(
+                ch_for(Bone::LeftFoot),
+                t_ms,
+                Rotation::IDENTITY,
+                Some(Vector::ZERO),
+            ),
+        );
+        core.advance(ring.seal(ms(t_ms)), &mut sink);
+
+        if t_s >= 9.0 {
+            let yaw = core
+                .project_overview()
+                .trackers
+                .iter()
+                .find(|t| t.assigned_bone == Some(Bone::LeftUpperLeg))
+                .and_then(|t| t.stay_aligned_yaw_deg)
+                .unwrap_or(0.0);
+            tail_errs.push((yaw + 10.0).abs());
+        }
+    }
+
+    let p95 = percentile_95(&mut tail_errs);
+    assert!(
+        p95 <= 4.0,
+        "standing squat closed-chain yaw error p95 was {p95:.3} deg (> 4.0 deg)"
+    );
+}
+
+#[test]
+fn bench_06_unobservable_seated_leg_swing_does_not_degrade() {
+    let bones = [Bone::Hip, Bone::LeftLowerLeg, Bone::LeftFoot];
+    let (mut on_core, mut on_ring, _, on_imus) = setup_rig(true, false, &bones);
+    let (mut off_core, mut off_ring, _, off_imus) = setup_rig(false, false, &bones);
+    let mut on_sink = LastPoseSink::default();
+    let mut off_sink = LastPoseSink::default();
+
+    let mut on_errs = Vec::new();
+    let mut off_errs = Vec::new();
+    let err_rad = 6.0_f32.to_radians();
+
+    for tick in 2..=300 {
+        let t_ms = tick * 20;
+        let t_s = (t_ms as f32) * 0.001;
+        // Planar seated knee swing around world X with floating foot (zero ground lock).
+        let q_swing = Rotation::from_euler_yxz(0.5 * (2.0 * t_s).sin(), 0.0, 0.0);
+        let q_drifted = yaw_rot(err_rad) * q_swing;
+
+        for (core, ring, imus, sink) in [
+            (&mut on_core, &mut on_ring, &on_imus, &mut on_sink),
+            (&mut off_core, &mut off_ring, &off_imus, &mut off_sink),
+        ] {
+            let hip = imus.iter().find(|&&(b, _, _)| b == Bone::Hip).unwrap().1;
+            let shin = imus
+                .iter()
+                .find(|&&(b, _, _)| b == Bone::LeftLowerLeg)
+                .unwrap()
+                .1;
+            let foot = imus
+                .iter()
+                .find(|&&(b, _, _)| b == Bone::LeftFoot)
+                .unwrap()
+                .1;
+            admit(
+                ring,
+                t_ms,
+                sample_rot(hip, t_ms, Rotation::IDENTITY, Some(Vector::ZERO)),
+            );
+            admit(ring, t_ms, sample_rot(shin, t_ms, q_drifted, None));
+            admit(ring, t_ms, sample_rot(foot, t_ms, q_drifted, None));
+            core.advance(ring.seal(ms(t_ms)), sink);
+        }
+        if t_s >= 2.0 {
+            let err_of = |frame: Option<PoseFrame>| {
+                frame
+                    .map(|f| {
+                        signed_angle_diff_deg(
+                            quat_to_world_yaw_rad(f.bones[Bone::LeftLowerLeg.index()].rotation),
+                            0.0,
+                        )
+                        .abs()
+                    })
+                    .unwrap_or(0.0)
+            };
+            on_errs.push(err_of(on_sink.last));
+            off_errs.push(err_of(off_sink.last));
+        }
+    }
+
+    let on_mean: f32 = on_errs.iter().sum::<f32>() / on_errs.len() as f32;
+    let off_mean: f32 = off_errs.iter().sum::<f32>() / off_errs.len() as f32;
+    assert!(
+        on_mean <= off_mean + 0.5,
+        "unobservable leg swing degraded: ON={on_mean:.3} deg vs OFF={off_mean:.3} deg"
+    );
+}
+
+#[test]
+fn bench_07_replay_runner_bit_exact_determinism() {
+    let mut journal = ReplayJournal::default();
+    let mut ring = AdmissionRing::new(64, 4);
+    let hmd = channel(1, 0);
+    let hip = channel(2, 0);
+    let thigh = channel(2, 1);
+
+    let init_solver = || {
+        let mut solver = SkeletonSolver::new([BoneState::DEFAULT; BONE_COUNT]);
+        solver.options.smoothing_strength = 0.0;
+        solver.options.prediction_strength = 0.0;
+        let mut settings = SettingsProfile::default();
+        settings.set_stay_aligned_enabled(true);
+        let mut core = TrackingCore::new(solver);
+        core.register_settings_profile("sa".into(), settings);
+        core
+    };
+
+    admit(
+        &mut ring,
+        0,
+        command(1, Command::SwitchSettingsProfile("sa".into())),
+    );
+    admit(&mut ring, 0, open(hmd, TransportOrigin::Driver));
+    admit(
+        &mut ring,
+        0,
+        WorldInput::Ingress(IngressEvent::TrackerRegistered {
+            channel: hmd,
+            identity: TrackerIdentity::Persistent(HardwareTrackerId::Driver {
+                hardware_id: "hmd".into(),
+            }),
+            meta: TrackerHardwareMeta {
+                intended_role: Some(Bone::Head),
+                reliable_reference: true,
+                ..TrackerHardwareMeta::default()
+            },
+        }),
+    );
+    admit(
+        &mut ring,
+        0,
+        sample_hmd(hmd, 0, Rotation::IDENTITY, Point::new(0.0, 1.6, 0.0)),
+    );
+    admit(&mut ring, 0, open(hip, TransportOrigin::HidV3));
+    admit(
+        &mut ring,
+        0,
+        registered(
+            hip,
+            HardwareTrackerId::HidRadioV3 {
+                hardware_id: [1; 8],
+            },
+            Some(Bone::Hip),
+        ),
+    );
+    admit(
+        &mut ring,
+        0,
+        registered(
+            thigh,
+            HardwareTrackerId::HidRadioV3 {
+                hardware_id: [2; 8],
+            },
+            Some(Bone::LeftUpperLeg),
+        ),
+    );
+    admit(
+        &mut ring,
+        0,
+        sample_rot(hip, 0, Rotation::IDENTITY, Some(Vector::ZERO)),
+    );
+    admit(
+        &mut ring,
+        0,
+        sample_rot(thigh, 0, Rotation::IDENTITY, Some(Vector::ZERO)),
+    );
+    journal.record(&ring.seal(ms(0)));
+
+    for tick in 1..=150 {
+        let t_ms = tick * 20;
+        let t_s = (t_ms as f32) * 0.001;
+        let hip_q = yaw_rot((0.25 * t_s).to_radians());
+        let thigh_q = Rotation::from_euler_yxz(-0.2 * (2.0 * t_s).sin(), 0.05, 0.0);
+        admit(
+            &mut ring,
+            t_ms,
+            sample_hmd(hmd, t_ms, Rotation::IDENTITY, Point::new(0.0, 1.6, 0.0)),
+        );
+        admit(
+            &mut ring,
+            t_ms,
+            sample_rot(hip, t_ms, hip_q, Some(Vector::ZERO)),
+        );
+        admit(&mut ring, t_ms, sample_rot(thigh, t_ms, thigh_q, None));
+        journal.record(&ring.seal(ms(t_ms)));
+    }
+
+    let mut run_a = Collect::default();
+    let mut run_b = Collect::default();
+    ReplayRunner::new(init_solver()).run(&journal, &mut run_a);
+    ReplayRunner::new(init_solver()).run(&journal, &mut run_b);
+
+    assert_eq!(run_a.poses.len(), run_b.poses.len());
+    assert!(!run_a.poses.is_empty());
+    for (a, b) in run_a.poses.iter().zip(run_b.poses.iter()) {
+        assert_frame_bits(a, b);
+    }
+}

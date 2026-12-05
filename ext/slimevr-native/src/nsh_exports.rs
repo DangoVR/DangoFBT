@@ -407,7 +407,7 @@ impl SlimeEngineSession {
         self.export_logs_filtered_impl(min_level, source_filter, file_id)
     }
 
-    /// Returns Stay Aligned enabled state, recorded poses, and active recording status.
+    /// Returns Stay Aligned enabled state and per-tracker heading estimator telemetry.
     pub fn get_stay_aligned_state(&self) -> JsonValue {
         self.get_stay_aligned_state_impl()
     }
@@ -425,33 +425,6 @@ impl SlimeEngineSession {
     /// Toggles Stay Aligned globally and returns the updated Stay Aligned state.
     pub fn set_stay_aligned_enabled(&mut self, enabled: bool) -> Result<JsonValue, String> {
         self.set_stay_aligned_enabled_impl(enabled)
-    }
-
-    /// Toggles whether Stay Aligned pauses moving yaw centering outside Standing/Sitting poses.
-    pub fn set_stay_aligned_pause_not_upright(
-        &mut self,
-        enabled: bool,
-    ) -> Result<JsonValue, String> {
-        self.set_stay_aligned_pause_not_upright_impl(enabled)
-    }
-
-    /// Toggles a recorded Stay Aligned pose and returns the updated Stay Aligned state.
-    pub fn set_stay_aligned_pose_enabled(
-        &mut self,
-        pose: String,
-        enabled: bool,
-    ) -> Result<JsonValue, String> {
-        self.set_stay_aligned_pose_enabled_impl(pose, enabled)
-    }
-
-    /// Clears a recorded Stay Aligned pose and returns the updated Stay Aligned state.
-    pub fn reset_stay_aligned_pose(&mut self, pose: String) -> Result<JsonValue, String> {
-        self.reset_stay_aligned_pose_impl(pose)
-    }
-
-    /// Cancels an active Stay Aligned pose recording.
-    pub fn cancel_stay_aligned_pose_recording(&mut self) -> Result<JsonValue, String> {
-        self.cancel_stay_aligned_pose_recording_impl()
     }
 
     /// Returns user eye/standing height, bone proportion measurements, and calibration job status.

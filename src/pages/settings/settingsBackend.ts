@@ -25,7 +25,6 @@ export interface SettingValues {
   kneeValgusBentLeftDeg: number;
   kneeValgusBentRightDeg: number;
   stayAlignedEnabled: boolean;
-  stayAlignedPauseNotUpright: boolean;
   magnetometer: boolean;
   disconnectDelaySeconds: number;
   trackersOverUsb: boolean;

@@ -651,6 +651,7 @@ mod tests {
             total_packets_received: None,
             total_packets_lost: None,
             stay_aligned_yaw_deg: None,
+            stay_aligned_sigma_deg: None,
             stay_aligned_locked: false,
             warmup_state: slimevr_state::TrackerWarmupState::Unknown,
             drift_rate_deg_per_min: None,

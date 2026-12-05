@@ -9,8 +9,8 @@ use slimevr_domain::{Bone, RoutingOutput};
 use crate::codec::{self, Object, Value};
 use crate::config::{self, MIN_USER_HEIGHT, bone_name, parse_bone};
 use crate::{
-    ConfigError, DevicesConfig, GlobalConfig, MountingMethod, SettingsProfile,
-    StayAlignedPoseConfig, TrackerConfig, UserProfile,
+    ConfigError, DevicesConfig, GlobalConfig, MountingMethod, SettingsProfile, TrackerConfig,
+    UserProfile,
 };
 
 /// Minimum supported Classic SlimeVR `vrconfig.yml` `modelVersion`.
@@ -87,7 +87,6 @@ pub struct OfficialImportSummary {
     pub assigned_tracker_count: usize,
     pub total_tracker_count: usize,
     pub allowed_udp_count: usize,
-    pub stay_aligned_pose_count: usize,
     pub settings_profile_names: Vec<String>,
     pub user_profile_names: Vec<String>,
     pub vrc_osc_enabled: bool,
@@ -122,22 +121,16 @@ impl OfficialConfigBundle {
             .or_else(|| self.user_profiles.get("default"))
             .or_else(|| self.user_profiles.values().next());
 
-        let (user_height_m, default_custom_bones, stay_aligned_pose_count) =
-            if let Some(user) = active_user {
-                let mut default_user = user.clone();
-                default_user.proportions.clear();
-                let defaults = default_user.skeleton_proportions();
-                let resolved = user.skeleton_proportions();
-                let custom = count_custom_proportions(&resolved, &defaults);
-                let poses = user
-                    .stay_aligned_poses
-                    .values()
-                    .filter(|p| p.recorded || p.enabled)
-                    .count();
-                (Some(user.user_height), custom, poses)
-            } else {
-                (None, 0, 0)
-            };
+        let (user_height_m, default_custom_bones) = if let Some(user) = active_user {
+            let mut default_user = user.clone();
+            default_user.proportions.clear();
+            let defaults = default_user.skeleton_proportions();
+            let resolved = user.skeleton_proportions();
+            let custom = count_custom_proportions(&resolved, &defaults);
+            (Some(user.user_height), custom)
+        } else {
+            (None, 0)
+        };
 
         let (assigned_tracker_count, total_tracker_count, allowed_udp_count) =
             if let Some(devices) = &self.devices {
@@ -162,7 +155,6 @@ impl OfficialConfigBundle {
             assigned_tracker_count,
             total_tracker_count,
             allowed_udp_count,
-            stay_aligned_pose_count,
             settings_profile_names: self.settings_profiles.keys().cloned().collect(),
             user_profile_names: self.user_profiles.keys().cloned().collect(),
             vrc_osc_enabled: active_settings.is_some_and(SettingsProfile::vrchat_osc_enabled),
@@ -247,7 +239,6 @@ pub fn parse_official_json_file(
             assigned_tracker_count: 0,
             total_tracker_count: 0,
             allowed_udp_count: 0,
-            stay_aligned_pose_count: 0,
             settings_profile_names: Vec::new(),
             user_profile_names: Vec::new(),
             vrc_osc_enabled: false,
@@ -435,7 +426,6 @@ pub fn parse_classic_vrconfig_yaml(raw: &str) -> Result<OfficialConfigBundle, Of
             assigned_tracker_count: 0,
             total_tracker_count: 0,
             allowed_udp_count: 0,
-            stay_aligned_pose_count: 0,
             settings_profile_names: Vec::new(),
             user_profile_names: Vec::new(),
             vrc_osc_enabled: false,
@@ -980,41 +970,6 @@ fn migrate_user(root: &Object) -> Result<(UserProfile, usize), ConfigError> {
         user.set_proportions(&migrated, false)?;
     }
 
-    for (pose, key) in [
-        ("STANDING", "standingRelaxedPose"),
-        ("SITTING", "sittingRelaxedPose"),
-        ("FLAT", "flatRelaxedPose"),
-    ] {
-        let Some(pose_data) = at(root, &["stayAlignedConfig", key]).and_then(Value::as_object)
-        else {
-            continue;
-        };
-        let enabled = pose_data.get("enabled").and_then(legacy_bool) == Some(true);
-        let angle = |name| {
-            pose_data
-                .get(name)
-                .and_then(legacy_float)
-                .unwrap_or_default()
-        };
-        let upper = angle("upperLegAngleInDeg");
-        let lower = angle("lowerLegAngleInDeg");
-        let foot = angle("footAngleInDeg");
-        let has_angles = upper.abs() > 1e-4 || lower.abs() > 1e-4 || foot.abs() > 1e-4;
-        if !enabled && !has_angles {
-            continue;
-        }
-        user.stay_aligned_poses.insert(
-            pose.to_owned(),
-            StayAlignedPoseConfig {
-                recorded: true,
-                enabled,
-                upper_leg_angle_in_deg: upper,
-                lower_leg_angle_in_deg: lower,
-                foot_angle_in_deg: foot,
-            },
-        );
-    }
-
     Ok((user, custom_bone_count))
 }
 
@@ -1391,7 +1346,6 @@ knownDevices:
         assert_eq!(bundle.summary.assigned_tracker_count, 3);
         assert_eq!(bundle.summary.total_tracker_count, 3);
         assert_eq!(bundle.summary.allowed_udp_count, 2);
-        assert_eq!(bundle.summary.stay_aligned_pose_count, 2);
         assert!(bundle.summary.vrc_osc_enabled);
         assert!(bundle.summary.vmc_enabled);
         assert!(bundle.summary.stay_aligned_enabled);
@@ -1416,13 +1370,6 @@ knownDevices:
         assert!((p.upper_arm - 0.30).abs() < 1e-4);
         assert!((p.lower_arm - 0.27).abs() < 1e-4);
         assert!((p.hand - 0.08).abs() < 1e-4);
-
-        let standing = user.stay_aligned_poses["STANDING"];
-        assert!(standing.recorded && standing.enabled);
-        assert!((standing.upper_leg_angle_in_deg - 4.5).abs() < 1e-4);
-        assert!((standing.lower_leg_angle_in_deg - (-2.0)).abs() < 1e-4);
-        assert!((standing.foot_angle_in_deg - 10.0).abs() < 1e-4);
-        assert!(!user.stay_aligned_poses.contains_key("FLAT"));
 
         let settings = &bundle.settings_profiles["default"];
         assert!(settings.vrchat_osc_enabled());

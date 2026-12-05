@@ -112,6 +112,7 @@ export interface TrackerSummary {
   readonly rssiDbm?: number | null;
   readonly pingMs?: number | null;
   readonly stayAlignedYawDeg?: number | null;
+  readonly stayAlignedSigmaDeg?: number | null;
   readonly dongleId?: string | null;
   readonly rotationDeg?: readonly [number, number, number] | null;
   readonly rawRotationDeg?: readonly [number, number, number] | null;
@@ -227,8 +228,6 @@ export type ResetKind =
   | { readonly kind: "MountingStep" }
   | { readonly kind: "ClearMounting" };
 
-export type StayAlignedPreset = "Standing" | "SittingChair" | "FlatGround";
-
 export type EngineCommand =
   | { readonly kind: "Reset"; readonly reset: ResetKind }
   | { readonly kind: "AssignTracker"; readonly tracker: TrackerKey; readonly epoch: ProfileEpoch; readonly bone: Bone | null }
@@ -241,8 +240,7 @@ export type EngineCommand =
   | { readonly kind: "StopBvhRecording" }
   | { readonly kind: "StartHeightCalibration" }
   | { readonly kind: "RecenterMocap" }
-  | { readonly kind: "SetTapSetupMode"; readonly enabled: boolean }
-  | { readonly kind: "StayAlignedRecordPose"; readonly pose: StayAlignedPreset };
+  | { readonly kind: "SetTapSetupMode"; readonly enabled: boolean };
 
 export type CommandReceipt =
   | { readonly kind: "Applied"; readonly acceptedRev: Revision }

@@ -9,7 +9,7 @@ use serde_json::json;
 use slimevr_domain::{
     ActiveStatus, Bone, Command, CommandReceipt, DongleHardwareMeta, DongleId, EphemeralOrigin,
     HardwareTrackerId, JobId, ProfileEpoch, ResetKind, Revision, SkeletonProportions,
-    StayAlignedPreset, TrackerHardwareMeta, TrackerIdentity, TrackerKey, TrackerStatus,
+    TrackerHardwareMeta, TrackerIdentity, TrackerKey, TrackerStatus,
 };
 use slimevr_host::{AutoBonePhase, AutoBoneStatusSnapshot, LogLevel, TelemetrySample};
 use slimevr_solver::{
@@ -94,6 +94,7 @@ fn overview_json_round_trip() {
         total_packets_received: Some(600),
         total_packets_lost: Some(4),
         stay_aligned_yaw_deg: Some(6.25),
+        stay_aligned_sigma_deg: Some(1.75),
         stay_aligned_locked: true,
         warmup_state: slimevr_state::TrackerWarmupState::Unknown,
         drift_rate_deg_per_min: Some(-1.25),
@@ -150,7 +151,7 @@ fn overview_json_round_trip() {
                 "assignedBone": "LeftUpperLeg",
                 "status": { "kind": "Active", "status": "TimedOut" },
                 "tps": 61, "batteryPct": 0.75, "batteryVolts": 3.75, "batteryRuntimeUs": 91_560_000_000_i64, "tempC": null,
-                "rssiDbm": -44, "pingMs": 8, "stayAlignedYawDeg": 6.25,
+                "rssiDbm": -44, "pingMs": 8, "stayAlignedYawDeg": 6.25, "stayAlignedSigmaDeg": 1.75,
                 "rotationDeg": [1.0, -2.5, 3.25], "rawRotationDeg": [1.5, -2.0, 3.0],
                 "rotationXyzw": [0.0, 0.0, 0.0, 1.0],
                 "accelMps2": [0.25, 1.0, -4.0], "positionM": [0.5, 1.25, -0.75],
@@ -296,15 +297,6 @@ fn parses_all_engine_commands() {
         parse(json!({ "kind": "RecenterMocap" })),
         Command::RecenterMocap
     ));
-    for (wire, expected) in [
-        ("Standing", StayAlignedPreset::Standing),
-        ("SittingChair", StayAlignedPreset::SittingChair),
-        ("FlatGround", StayAlignedPreset::FlatGround),
-    ] {
-        assert!(
-            matches!(parse(json!({ "kind": "StayAlignedRecordPose", "pose": wire })), Command::StayAlignedRecordPose { pose } if pose == expected)
-        );
-    }
 }
 
 #[test]
@@ -876,12 +868,10 @@ fn wave8_exports_round_trip_routing_keybinds_vrm_proportions_logs_and_ota() {
         .unwrap();
     assert!(std::path::Path::new(&export_path).is_file());
 
-    // Stay Aligned toggle + pause-not-upright + connection health smoke check
+    // Stay Aligned toggle + connection health smoke check
     let sa = session.set_stay_aligned_enabled(true).unwrap();
     assert_eq!(sa["enabled"], json!(true));
-    assert_eq!(sa["pauseCenteringWhenNotUpright"], json!(false));
-    let sa_paused = session.set_stay_aligned_pause_not_upright(true).unwrap();
-    assert_eq!(sa_paused["pauseCenteringWhenNotUpright"], json!(true));
+    assert!(sa["trackers"].is_array());
     let health = session.get_connection_health();
     assert!(health["trackerHealth"].is_array());
     assert!(health["events"].is_array());

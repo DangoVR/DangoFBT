@@ -3,8 +3,7 @@ use std::collections::BTreeMap;
 use nsh_core::JsonValue;
 use serde_json::{Map, json};
 use slimevr_domain::{
-    DongleHardwareMeta, HardwareTrackerId, RoutingOutput, SkeletonProportions, StayAlignedPreset,
-    TrackerHardwareMeta,
+    DongleHardwareMeta, HardwareTrackerId, RoutingOutput, SkeletonProportions, TrackerHardwareMeta,
 };
 use slimevr_host::serial_console::{SerialConsoleSnapshot, SerialPortInfo};
 use slimevr_host::{
@@ -102,10 +101,6 @@ fn official_summary_json(summary: &OfficialImportSummary) -> JsonValue {
         ("totalTrackerCount", summary.total_tracker_count.into()),
         ("allowedUdpCount", summary.allowed_udp_count.into()),
         (
-            "stayAlignedPoseCount",
-            summary.stay_aligned_pose_count.into(),
-        ),
-        (
             "settingsProfileNames",
             summary.settings_profile_names.clone().into(),
         ),
@@ -188,25 +183,6 @@ pub(super) fn parse_routing_output(value: &str) -> Result<RoutingOutput, String>
         "vrchat" => Ok(RoutingOutput::VrChat),
         "vmc" => Ok(RoutingOutput::Vmc),
         _ => Err(format!("unknown routing output: {value}")),
-    }
-}
-
-pub(super) fn parse_stay_aligned_preset(value: &str) -> Result<StayAlignedPreset, String> {
-    match value {
-        "Standing" => Ok(StayAlignedPreset::Standing),
-        "SittingChair" => Ok(StayAlignedPreset::SittingChair),
-        "FlatGround" => Ok(StayAlignedPreset::FlatGround),
-        "Kneeling" => Ok(StayAlignedPreset::Kneeling),
-        _ => Err(format!("unknown Stay Aligned preset: {value}")),
-    }
-}
-
-pub(super) fn stay_aligned_preset_wire(pose: StayAlignedPreset) -> &'static str {
-    match pose {
-        StayAlignedPreset::Standing => "Standing",
-        StayAlignedPreset::SittingChair => "SittingChair",
-        StayAlignedPreset::FlatGround => "FlatGround",
-        StayAlignedPreset::Kneeling => "Kneeling",
     }
 }
 

@@ -15,7 +15,7 @@ pub use clock::{CaptureTime, JobId, MonoTime, PoseTime, ProfileEpoch, Revision, 
 pub use event::{
     ActiveStatus, AutoBoneCommand, Command, CommandError, CommandReceipt, DongleHardwareMeta,
     IngressEvent, PoseFrame, ROUTE_DRIVER, ROUTE_VMC, ROUTE_VRCHAT, RawSample, ResetKind,
-    RoutingOutput, StayAlignedPreset, TrackerHardwareMeta, TrackerStatus, TransportOrigin,
+    RoutingOutput, TrackerHardwareMeta, TrackerStatus, TransportOrigin,
 };
 pub use identity::{
     ChannelIndex, DongleId, EphemeralOrigin, HardwareTrackerId, LiveChannel,

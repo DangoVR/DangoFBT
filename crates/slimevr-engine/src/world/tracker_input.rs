@@ -6,15 +6,15 @@ use slimevr_domain::{
     Point, PoseTime, RawRotation, Rotation, SensorSpace, TrackerHardwareMeta, TrackerKey,
     TrackerStatus, TransportOrigin, Vector, WorldSpace,
 };
-use slimevr_solver::{StayAlignedTrackerState, TrackerCalibration, YawMotion};
+use slimevr_solver::TrackerCalibration;
 
 use super::telemetry::{PacketLossHistory, PacketRate, TempWarmupHistory};
+use super::timed_history::TimedHistory;
 use super::{Mounting, OK, Orientation};
 
 pub(super) const UDP_TIMEOUT: Duration = Duration::from_secs(5);
 const HID_TIMEOUT: Duration = Duration::from_secs(2);
 const WOM_WINDOW: Duration = Duration::from_secs(3);
-const RELOCK_MAX_ATTITUDE_DELTA_RAD: f32 = 5.0_f32.to_radians();
 
 #[derive(Debug)]
 pub(super) struct Session {
@@ -46,8 +46,12 @@ pub(super) struct TrackerInput {
     pub(super) calibration: TrackerCalibration,
     pub(super) yaw_smoothing: Option<slimevr_solver::YawResetSmoothing>,
     pub(super) manual_mounting: Mounting,
-    pub(super) yaw: StayAlignedTrackerState,
-    pub(super) motion: TrackerMotion,
+    pub(super) raw_rot_history: TimedHistory<RawRotation>,
+    pub(super) accel_history: TimedHistory<Vector<SensorSpace>>,
+    pub(super) pos_history: TimedHistory<Point<WorldSpace>>,
+    pub(super) heading_yaw_rad: f32,
+    pub(super) heading_sigma_deg: Option<f32>,
+    pub(super) heading_locked: bool,
     pub(super) yaw_rate: f32,
     pub(super) tps: PacketRate,
     pub(super) packet_loss: PacketLossHistory,
@@ -91,8 +95,12 @@ impl TrackerInput {
             },
             yaw_smoothing: None,
             manual_mounting: mounting,
-            yaw: StayAlignedTrackerState::default(),
-            motion: TrackerMotion::default(),
+            raw_rot_history: TimedHistory::default(),
+            accel_history: TimedHistory::default(),
+            pos_history: TimedHistory::default(),
+            heading_yaw_rad: 0.0,
+            heading_sigma_deg: None,
+            heading_locked: false,
             yaw_rate: effective_yaw_rate(meta),
             tps: PacketRate {
                 since: at,
@@ -173,16 +181,25 @@ impl TrackerInput {
         TrackerStatus::Active(ActiveStatus::TimedOut)
     }
 
+    pub(super) fn clear_heading_histories(&mut self) {
+        self.raw_rot_history.clear();
+        self.accel_history.clear();
+        self.pos_history.clear();
+        self.heading_yaw_rad = 0.0;
+        self.heading_sigma_deg = None;
+        self.heading_locked = false;
+    }
+
     pub(super) fn yaw_correction(&self, enabled: bool) -> f32 {
-        if enabled && self.yaw_rate != 0.0 {
-            self.yaw.accumulated_yaw_rad()
+        if enabled && !self.calibration.reliable_reference && self.yaw_rate != 0.0 {
+            self.heading_yaw_rad
         } else {
             0.0
         }
     }
 
     pub(super) fn stay_aligned_locked(&self) -> bool {
-        self.status().is_present() && matches!(self.motion.motion, YawMotion::Resting(_))
+        self.status().is_present() && self.heading_locked
     }
 
     pub(super) fn stay_aligned_yaw_deg(&self, enabled: bool) -> Option<f32> {
@@ -190,6 +207,15 @@ impl TrackerInput {
             let deg = self.yaw_correction(enabled).to_degrees();
             if deg == 0.0 { 0.0 } else { deg }
         })
+    }
+
+    pub(super) fn stay_aligned_sigma_deg(&self, enabled: bool) -> Option<f32> {
+        (enabled
+            && self.status().is_present()
+            && !self.calibration.reliable_reference
+            && self.yaw_rate != 0.0)
+            .then_some(self.heading_sigma_deg)
+            .flatten()
     }
 
     pub(super) fn recalibrate(&mut self, stay_aligned: bool) {
@@ -222,53 +248,6 @@ impl TrackerInput {
         let calibration = self.calibration;
         (calibration.heading_alignment.inverse() * calibration.heading_correction * corrected)
             .rotate_vector(acceleration)
-    }
-}
-
-#[derive(Debug, Default)]
-pub(super) struct TrackerMotion {
-    anchor: Option<(CaptureTime, RawRotation)>,
-    move_started: Option<CaptureTime>,
-    preserved_rest: Option<Orientation>,
-    pub(super) motion: YawMotion,
-}
-
-impl TrackerMotion {
-    pub(super) fn observe(&mut self, at: CaptureTime, raw: RawRotation, calibrated: Orientation) {
-        let Some((since, anchor)) = self.anchor else {
-            self.anchor = Some((at, raw));
-            return;
-        };
-        let moving = anchor.attitude().angle_between(raw.attitude()) > 2_f32.to_radians();
-        if moving {
-            self.anchor = Some((at, raw));
-            match self.motion {
-                YawMotion::Resting(locked) => {
-                    self.preserved_rest = Some(locked);
-                    self.move_started = Some(at);
-                    self.motion = YawMotion::StartedRotating;
-                }
-                YawMotion::StartedRotating
-                    if self.move_started.is_some_and(|start| {
-                        at.0.checked_since(start.0) > Some(Duration::from_secs(3))
-                    }) =>
-                {
-                    self.preserved_rest = None;
-                    self.motion = YawMotion::Rotating;
-                }
-                _ => {}
-            }
-        } else if !matches!(self.motion, YawMotion::Resting(_))
-            && at.0.checked_since(since.0) > Some(Duration::from_secs(1))
-        {
-            self.anchor = Some((at, raw));
-            let baseline = self
-                .preserved_rest
-                .take()
-                .filter(|prev| prev.angle_between(calibrated) <= RELOCK_MAX_ATTITUDE_DELTA_RAD)
-                .unwrap_or(calibrated);
-            self.motion = YawMotion::Resting(baseline);
-        }
     }
 }
 
@@ -366,30 +345,5 @@ pub(super) fn quat_moved_past_euler_deadband(old: Option<[f32; 4]>, new: Option<
             (0..4).any(|i| (a[i] - sign * b[i]).abs() >= COMPONENT_EPS)
         }
         _ => true,
-    }
-}
-
-#[cfg(test)]
-pub(crate) struct TrackerMotionTestAccess(TrackerMotion);
-
-#[cfg(test)]
-impl TrackerMotionTestAccess {
-    pub(crate) fn new() -> Self {
-        Self(TrackerMotion::default())
-    }
-
-    pub(crate) fn observe(&mut self, at: CaptureTime, raw: RawRotation, calibrated: Orientation) {
-        self.0.observe(at, raw, calibrated);
-    }
-
-    pub(crate) fn locked_orientation(&self) -> Option<Orientation> {
-        match self.0.motion {
-            YawMotion::Resting(q) => Some(q),
-            _ => None,
-        }
-    }
-
-    pub(crate) fn is_started_rotating(&self) -> bool {
-        matches!(self.0.motion, YawMotion::StartedRotating)
     }
 }

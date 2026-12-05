@@ -1,101 +1,66 @@
 import { cleanup, computed, effect, signal } from "nsh";
-import type { EngineStore, ProfileEpoch, StayAlignedPreset } from "../../store";
-import type { StayAlignedPoseState, StayAlignedPosition, StayAlignedRecording, StayAlignedUiState, StayAlignedUpdate } from "./poses";
+import type { EngineStore, ProfileEpoch } from "../../store";
+import type { StayAlignedTrackerEntry, StayAlignedUiState, StayAlignedUpdate } from "./poses";
 
 export interface NativeStayAlignedAdapter {
   store: Pick<EngineStore, "profileEpoch">;
-  /** Reactive predicate; when true (or while recording), polls recording status. */
+  /** Reactive predicate; when true, periodically refreshes native heading diagnostics. */
   active?: () => boolean;
   getStayAlignedState(): unknown;
   setStayAlignedEnabled(enabled: boolean): unknown;
-  setStayAlignedPauseNotUpright?(enabled: boolean): unknown;
-  setStayAlignedPoseEnabled(pose: StayAlignedPreset, enabled: boolean): unknown;
-  resetStayAlignedPose(pose: StayAlignedPreset): unknown;
-  cancelStayAlignedPoseRecording(): unknown;
 }
 
 export interface LiveStayAlignedHandle {
   state: () => StayAlignedUiState | null;
   onUpdateStayAligned: (update: StayAlignedUpdate) => Promise<void>;
-  onCancelPoseRecording: (pose: StayAlignedPreset) => Promise<void>;
   refresh: () => void;
   dispose: () => void;
 }
 
-const POSES: readonly StayAlignedPreset[] = ["Standing", "SittingChair", "FlatGround"];
-
-function parsePose(raw: unknown): StayAlignedPoseState | undefined {
-  if (!raw || typeof raw !== "object") return undefined;
-  const obj = raw as Record<string, unknown>;
-  const source = obj.source === "recorded" || obj.source === "default" || obj.source === "unrecorded"
-    ? obj.source
-    : "unrecorded";
-  const enabled = obj.enabled === true;
-  let angles: StayAlignedPoseState["angles"];
-  if (obj.angles && typeof obj.angles === "object") {
-    const a = obj.angles as Record<string, unknown>;
-    if (typeof a.upperLeg === "number" && typeof a.lowerLeg === "number" && typeof a.foot === "number") {
-      angles = { upperLeg: a.upperLeg, lowerLeg: a.lowerLeg, foot: a.foot };
-    }
-  }
-  return { source, enabled, angles };
-}
-
-function parseRecording(raw: unknown): StayAlignedRecording | null {
+function parseTrackerEntry(raw: unknown): StayAlignedTrackerEntry | null {
   if (!raw || typeof raw !== "object") return null;
   const obj = raw as Record<string, unknown>;
-  if (typeof obj.id !== "number") return null;
-  const pose = POSES.find((p) => p === obj.pose);
-  if (!pose) return null;
-  if (obj.phase === "running" || obj.phase === "completed" || obj.phase === "cancelled") {
-    return { id: obj.id, pose, phase: obj.phase };
+  if (typeof obj.name !== "string") return null;
+  let id: StayAlignedTrackerEntry["id"];
+  if (obj.id && typeof obj.id === "object") {
+    const rawId = obj.id as Record<string, unknown>;
+    if (typeof rawId.slot === "number" && typeof rawId.generation === "number") {
+      id = { slot: rawId.slot, generation: rawId.generation };
+    }
   }
-  if (obj.phase === "failed") {
-    const reason = obj.reason === "missing_trackers"
-      || obj.reason === "not_calibrated"
-      || obj.reason === "not_still"
-      || obj.reason === "position_unknown"
-      || obj.reason === "wrong_pose"
-      ? obj.reason
-      : undefined;
-    return {
-      id: obj.id,
-      pose,
-      phase: "failed",
-      message: typeof obj.message === "string" ? obj.message : undefined,
-      reason,
-    };
-  }
-  return null;
+  return {
+    id,
+    name: obj.name,
+    bone: typeof obj.bone === "string" ? obj.bone : null,
+    status: typeof obj.status === "string" ? obj.status : "Ok",
+    locked: obj.locked === true,
+    yawCorrectionDeg:
+      typeof obj.yawCorrectionDeg === "number" && Number.isFinite(obj.yawCorrectionDeg)
+        ? obj.yawCorrectionDeg
+        : null,
+    sigmaDeg:
+      typeof obj.sigmaDeg === "number" && Number.isFinite(obj.sigmaDeg)
+        ? obj.sigmaDeg
+        : null,
+    magEnabled: obj.magEnabled === true,
+    reliableReference: obj.reliableReference === true,
+  };
 }
-
-const ALL_POSES: readonly StayAlignedPosition[] = ["Standing", "SittingChair", "FlatGround", "Kneeling"];
 
 export function parseStayAlignedState(raw: unknown): StayAlignedUiState | null {
   if (!raw || typeof raw !== "object") return null;
   const obj = raw as Record<string, unknown>;
   if (typeof obj.enabled !== "boolean") return null;
-  const rawPoses = obj.poses && typeof obj.poses === "object" ? obj.poses as Record<string, unknown> : {};
-  const poses: Partial<Record<StayAlignedPreset, StayAlignedPoseState>> = {};
-  for (const pose of POSES) {
-    const parsed = parsePose(rawPoses[pose]);
-    if (parsed) poses[pose] = parsed;
-  }
-  const detectedPose = ALL_POSES.find((p) => p === obj.detectedPose) ?? null;
-  const missingParts = Array.isArray(obj.missingParts)
-    ? obj.missingParts.filter((entry): entry is string => typeof entry === "string")
-    : [];
+  const trackers = Array.isArray(obj.trackers)
+    ? obj.trackers.map(parseTrackerEntry).filter((item): item is StayAlignedTrackerEntry => item !== null)
+    : undefined;
   return {
     enabled: obj.enabled,
-    pauseCenteringWhenNotUpright: obj.pauseCenteringWhenNotUpright === true,
-    poses,
-    recording: parseRecording(obj.recording),
-    detectedPose,
-    missingParts,
+    trackers,
   };
 }
 
-/** Reactive Stay Aligned state and command adapter backed by the native session. */
+/** Reactive Stay Aligned state and toggle adapter backed by the native session. */
 export function createLiveStayAlignedAdapter(adapter: NativeStayAlignedAdapter): LiveStayAlignedHandle {
   const snapshot = signal<{ epoch: ProfileEpoch | null; state: StayAlignedUiState | null } | null>(null);
   let disposed = false;
@@ -127,10 +92,10 @@ export function createLiveStayAlignedAdapter(adapter: NativeStayAlignedAdapter):
 
   if (adapter.active) {
     effect(() => {
-      const shouldPoll = !disposed && (adapter.active!() || state()?.recording?.phase === "running");
+      const shouldPoll = !disposed && adapter.active!();
       stopTimer();
       if (!shouldPoll) return;
-      timer = setInterval(refresh, 250);
+      timer = setInterval(refresh, 500);
     });
     cleanup(dispose);
   }
@@ -139,30 +104,7 @@ export function createLiveStayAlignedAdapter(adapter: NativeStayAlignedAdapter):
     state,
     async onUpdateStayAligned(update) {
       const epoch = adapter.store.profileEpoch();
-      let result: unknown;
-      switch (update.kind) {
-        case "enabled":
-          result = await adapter.setStayAlignedEnabled(update.enabled);
-          break;
-        case "pauseNotUpright":
-          result = adapter.setStayAlignedPauseNotUpright
-            ? await adapter.setStayAlignedPauseNotUpright(update.enabled)
-            : adapter.getStayAlignedState();
-          break;
-        case "poseEnabled":
-          result = await adapter.setStayAlignedPoseEnabled(update.pose, update.enabled);
-          break;
-        case "resetPose":
-          result = await adapter.resetStayAlignedPose(update.pose);
-          break;
-      }
-      if (!disposed) {
-        snapshot.set({ epoch, state: parseStayAlignedState(result) });
-      }
-    },
-    async onCancelPoseRecording() {
-      const epoch = adapter.store.profileEpoch();
-      const result = await adapter.cancelStayAlignedPoseRecording();
+      const result = await adapter.setStayAlignedEnabled(update.enabled);
       if (!disposed) {
         snapshot.set({ epoch, state: parseStayAlignedState(result) });
       }

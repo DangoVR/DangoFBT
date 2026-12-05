@@ -151,16 +151,6 @@ pub(super) fn get_float(
     })
 }
 
-pub(super) fn get_bool(
-    fields: &Object,
-    key: &'static str,
-    default: bool,
-) -> Result<bool, ConfigError> {
-    fields.get(key).map_or(Ok(default), |value| {
-        value.as_bool().ok_or_else(|| ConfigError::schema(key))
-    })
-}
-
 pub(super) fn get_opt<'a, T>(
     fields: &'a Object,
     key: &'static str,

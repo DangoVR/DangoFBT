@@ -1,14 +1,13 @@
-import { Clipboard, computed, Image, Scroll, signal, Text, View } from "nsh";
-import type { EngineStore, StayAlignedPreset, TrackerSummary } from "../../store";
+import { Clipboard, computed, Scroll, signal, Text, View } from "nsh";
+import { trackerKeyId, type EngineStore, type TrackerSummary } from "../../store";
 import { Button, Card, Collapsible, IconButton, RichLocalizedText, Switch, Tooltip } from "../../ui";
-import { PoseRecorderDialog } from "./PoseRecorderDialog";
-import { poseOrder, poses, type StayAlignedPoseState, type StayAlignedPosition, type StayAlignedUiState, type StayAlignedUpdate } from "./poses";
+import { formatStayAlignedDegrees, trackerName } from "../home/TrackerCard";
+import type { StayAlignedTrackerEntry, StayAlignedUiState, StayAlignedUpdate } from "./poses";
 
 export interface StayAlignedPageProps {
   store: EngineStore;
   stayAlignedState?: () => StayAlignedUiState | null;
   onUpdateStayAligned?: (update: StayAlignedUpdate) => Promise<void>;
-  onCancelPoseRecording?: (pose: StayAlignedPreset) => Promise<void>;
 }
 
 type PillTone = "success" | "warning" | "neutral";
@@ -32,107 +31,23 @@ function StatusPill(props: { label: string; tone: PillTone }) {
   );
 }
 
-function positionLabelKey(pose: StayAlignedPosition): string {
-  switch (pose) {
-    case "Standing": return "settings-stay_aligned-position-standing";
-    case "SittingChair": return "settings-stay_aligned-position-sitting";
-    case "FlatGround": return "settings-stay_aligned-position-flat";
-    case "Kneeling": return "settings-stay_aligned-position-kneeling";
-  }
+function boneLabel(store: EngineStore, bone: string | null | undefined): string {
+  return store.t(`body_part-${bone?.replace(/([a-z])([A-Z])/g, "$1_$2").toUpperCase() ?? "NONE"}`);
 }
 
-function missingPartLabelKey(code: string): string {
-  switch (code) {
-    case "UPPER_BODY": return "settings-stay_aligned-recorder-part-upper_body";
-    case "LEFT_UPPER_LEG": return "body_part-LEFT_UPPER_LEG";
-    case "RIGHT_UPPER_LEG": return "body_part-RIGHT_UPPER_LEG";
-    case "LEFT_LOWER_LEG": return "body_part-LEFT_LOWER_LEG";
-    case "RIGHT_LOWER_LEG": return "body_part-RIGHT_LOWER_LEG";
-    default: return code;
-  }
-}
-
-function trackerLabel(store: EngineStore, tracker: TrackerSummary) {
-  return store.t(`body_part-${tracker.assignedBone?.replace(/([a-z])([A-Z])/g, "$1_$2").toUpperCase() ?? "NONE"}`);
-}
-
-interface TrackerCorrection {
-  tracker: TrackerSummary;
+interface TrackerRowView {
+  key: string;
+  label: string;
+  bone: string;
+  locked: boolean;
   yaw: number;
+  sigmaDeg: number | null;
+  magEnabled: boolean;
+  reliableReference: boolean;
 }
 
-function PosePresetRow(props: {
-  store: EngineStore;
-  pose: StayAlignedPreset;
-  state: StayAlignedPoseState | null | undefined;
-  saving: boolean;
-  recording: boolean;
-  editing: boolean;
-  divider: boolean;
-  onRecord: () => void;
-  onUpdate: (update: StayAlignedUpdate) => void;
-}) {
-  const preset = () => poses[props.pose];
-  const label = () => props.store.t(preset().key);
-  const recorded = () => props.state?.source === "recorded";
-  const pillLabel = () =>
-    props.state === undefined
-      ? props.store.t("settings-stay_aligned-unavailable")
-      : props.store.t(recorded() ? "settings-stay_aligned-badge-recorded" : "settings-stay_aligned-badge-not_recorded");
-  const pillTone = (): PillTone => (props.state === undefined ? "neutral" : recorded() ? "success" : "warning");
-  const recordLabel = () => props.store.t(recorded() ? "settings-stay_aligned-record_again" : "settings-stay_aligned-record");
-
-  return (
-    <View
-      testID={`stay-aligned-pose-${props.pose}`}
-      class={`flex-row flex-wrap items-center justify-between gap-3 py-3 ${props.divider ? "border-t border-border" : ""}`}
-    >
-      <View class="min-w-0 flex-1 flex-row items-center gap-3">
-        <View class="size-7 shrink-0 items-center justify-center">
-          <IconButton
-            size="sm"
-            icon="rotate-ccw"
-            disabled={!recorded() || !props.editing || props.saving || props.recording}
-            class={recorded() ? "opacity-90" : "opacity-25"}
-            accessibilityLabel={`${props.store.t("settings-stay_aligned-reset_pose")}: ${label()}`}
-            tooltip={<Tooltip label={props.store.t("settings-stay_aligned-reset_pose")} />}
-            onPress={() => props.onUpdate({ kind: "resetPose", pose: props.pose })}
-          />
-        </View>
-        <Image src={preset().image} class="size-14 shrink-0 object-contain" accessible={false} />
-        <View class="min-w-0 flex-1 gap-1">
-          <View class="flex-row flex-wrap items-center gap-2">
-            <Text class="text-(length:--type-sm) font-semibold text-foreground">{label()}</Text>
-            <StatusPill label={pillLabel()} tone={pillTone()} />
-          </View>
-          <RichLocalizedText spans={props.store.tRich(`${preset().key}-description`)} class="text-(length:--type-xs) text-muted-foreground" />
-        </View>
-      </View>
-      <View class="shrink-0 flex-row items-center gap-3">
-        <Button
-          testID={`stay-aligned-record-${props.pose}`}
-          size="sm"
-          variant="secondary"
-          label={recordLabel()}
-          accessibilityLabel={`${recordLabel()}: ${label()}`}
-          disabled={props.saving || props.recording}
-          onPress={props.onRecord}
-        />
-        <Switch
-          size="sm"
-          accessibilityLabel={`${props.store.t("settings-stay_aligned-use_pose")}: ${label()}`}
-          checked={props.state?.enabled ?? false}
-          disabled={!props.editing || props.saving || props.recording || !props.state || !recorded()}
-          onChange={(event) => props.onUpdate({ kind: "poseEnabled", pose: props.pose, enabled: event.checked })}
-        />
-      </View>
-    </View>
-  );
-}
-
-/** Stay Aligned settings, live status telemetry, guided preset recording, and diagnostics. */
+/** Stay Aligned automatic 6-axis drift stabilization settings and live filter telemetry. */
 export function StayAlignedPage(props: StayAlignedPageProps) {
-  const selectedPose = signal<StayAlignedPreset | null>(null);
   const saving = signal(false);
   const error = signal<string | null>(null);
   const detailsOpen = signal(false);
@@ -141,33 +56,44 @@ export function StayAlignedPage(props: StayAlignedPageProps) {
   const feedback = signal<"written" | "requested" | "failed" | null>(null);
 
   const state = () => props.stayAlignedState?.() ?? null;
-  const recording = () => state()?.recording ?? null;
   const settingsEditable = () => props.onUpdateStayAligned !== undefined && state() !== null;
 
-  const trackers = computed(() => {
-    const rows: TrackerCorrection[] = [];
+  const metaByKey = computed(() => {
+    const map = new Map<string, StayAlignedTrackerEntry>();
+    for (const item of state()?.trackers ?? []) {
+      if (item.id) map.set(`${item.id.slot}:${item.id.generation}`, item);
+    }
+    return map;
+  });
+
+  const trackers = computed((): readonly TrackerRowView[] => {
+    const metaMap = metaByKey();
+    const rows: TrackerRowView[] = [];
     for (const key of props.store.trackerKeys()) {
-      const tracker = props.store.tracker(key);
-      if (tracker?.stayAlignedYawDeg != null) rows.push({ tracker, yaw: tracker.stayAlignedYawDeg });
+      const tracker: TrackerSummary | undefined = props.store.tracker(key);
+      if (!tracker || tracker.status.kind === "Disconnected") continue;
+      const meta = metaMap.get(trackerKeyId(tracker.key));
+      if (tracker.assignedBone == null && tracker.stayAlignedYawDeg == null) continue;
+      rows.push({
+        key,
+        label: meta?.name ?? trackerName(tracker),
+        bone: boneLabel(props.store, tracker.assignedBone),
+        locked: tracker.stayAlignedLocked === true,
+        yaw: tracker.stayAlignedYawDeg ?? meta?.yawCorrectionDeg ?? 0,
+        sigmaDeg: tracker.stayAlignedSigmaDeg ?? meta?.sigmaDeg ?? null,
+        magEnabled: meta?.magEnabled === true,
+        reliableReference: meta?.reliableReference === true,
+      });
     }
     return rows;
   });
 
   const largest = computed(() =>
-    trackers().reduce<TrackerCorrection | null>(
-      (highest, row) => !highest || Math.abs(row.yaw) > Math.abs(highest.yaw) ? row : highest,
+    trackers().reduce<TrackerRowView | null>(
+      (highest, row) => (!highest || Math.abs(row.yaw) > Math.abs(highest.yaw) ? row : highest),
       null,
     ),
   );
-
-  const detectedPoseState = computed((): "ready" | "not_recorded" | "disabled" | "unknown" => {
-    const detected = state()?.detectedPose;
-    if (!detected) return "unknown";
-    if (detected === "Kneeling") return "ready";
-    const pose = state()?.poses[detected];
-    if (!pose || pose.source === "unrecorded") return "not_recorded";
-    return pose.enabled ? "ready" : "disabled";
-  });
 
   const correctionStatus = computed((): { tone: PillTone; badge: string; text: string } => {
     const current = state();
@@ -178,23 +104,6 @@ export function StayAlignedPage(props: StayAlignedPageProps) {
         text: props.store.t("settings-stay_aligned-status-text-disabled"),
       };
     }
-    const missing = current.missingParts ?? [];
-    if (missing.length > 0) {
-      return {
-        tone: "warning",
-        badge: props.store.t("settings-stay_aligned-status-badge-not_correcting"),
-        text: props.store.t("settings-stay_aligned-trackers-missing", {
-          parts: missing.map((part) => props.store.t(missingPartLabelKey(part))).join(", "),
-        }),
-      };
-    }
-    if (detectedPoseState() !== "ready") {
-      return {
-        tone: "neutral",
-        badge: props.store.t("settings-stay_aligned-status-badge-not_correcting"),
-        text: props.store.t("settings-stay_aligned-status-text-pose_unusable"),
-      };
-    }
     return {
       tone: "success",
       badge: props.store.t("settings-stay_aligned-status-badge-correcting"),
@@ -202,52 +111,29 @@ export function StayAlignedPage(props: StayAlignedPageProps) {
     };
   });
 
-  const positionStatus = computed((): { tone: PillTone; badge: string; poseName: string | null; text: string } => {
-    const current = state();
-    const enabled = current?.enabled === true;
-    const detected = current?.detectedPose ?? null;
-    const poseState = detectedPoseState();
-    const poseName = detected ? props.store.t("settings-stay_aligned-status-pose-name", { pose: props.store.t(positionLabelKey(detected)) }) : null;
-    if (poseState === "ready") {
-      return {
-        tone: enabled ? "success" : "neutral",
-        badge: props.store.t("settings-stay_aligned-status-badge-pose-ready"),
-        poseName,
-        text: props.store.t("settings-stay_aligned-status-pose-ready"),
-      };
-    }
-    if (poseState === "not_recorded") {
-      return {
-        tone: enabled ? "warning" : "neutral",
-        badge: props.store.t("settings-stay_aligned-status-badge-pose-not_recorded"),
-        poseName,
-        text: props.store.t("settings-stay_aligned-status-pose-not_recorded"),
-      };
-    }
-    if (poseState === "disabled") {
-      return {
-        tone: "neutral",
-        badge: props.store.t("settings-stay_aligned-status-badge-pose-disabled"),
-        poseName,
-        text: props.store.t("settings-stay_aligned-status-pose-disabled"),
-      };
-    }
-    return {
-      tone: enabled ? "warning" : "neutral",
-      badge: props.store.t("settings-stay_aligned-status-badge-pose-unknown"),
-      poseName: null,
-      text: props.store.t("settings-stay_aligned-status-pose-unknown"),
-    };
-  });
-
   const largestDescription = computed(() => {
     if (!state()?.enabled) return props.store.t("settings-stay_aligned-status-largest_correction-off");
     const top = largest();
-    if (!top) return props.store.t("settings-stay_aligned-status-largest_correction-none");
+    if (!top || Math.abs(top.yaw) < 0.05) {
+      return props.store.t("settings-stay_aligned-status-largest_correction-none");
+    }
     return props.store.t("settings-stay_aligned-status-largest_correction-part", {
-      part: trackerLabel(props.store, top.tracker),
+      part: top.bone,
     });
   });
+
+  function rowStatusBadge(row: TrackerRowView): { label: string; tone: PillTone } {
+    if (row.reliableReference) {
+      return { label: props.store.t("settings-stay_aligned-tracker-bypass-ref"), tone: "neutral" };
+    }
+    if (row.magEnabled) {
+      return { label: props.store.t("settings-stay_aligned-tracker-bypass-mag"), tone: "neutral" };
+    }
+    if (row.locked) {
+      return { label: props.store.t("tracker-stay_aligned-locked"), tone: "success" };
+    }
+    return { label: props.store.t("settings-stay_aligned-tracker-tracking"), tone: "success" };
+  }
 
   async function update(change: StayAlignedUpdate) {
     const apply = props.onUpdateStayAligned;
@@ -265,20 +151,15 @@ export function StayAlignedPage(props: StayAlignedPageProps) {
 
   function formatReport() {
     const current = state();
-    const settings = poseOrder.map((id) => {
-      const pose = current?.poses[id];
-      const angles = pose?.angles;
-      const measures = angles ? ` (upper_leg=${angles.upperLeg.toFixed(1)}, lower_leg=${angles.lowerLeg.toFixed(1)}, foot=${angles.foot.toFixed(1)})` : "";
-      return `${id}: ${current ? `${pose?.enabled ? "enabled" : "disabled"}, ${pose?.source ?? "unrecorded"}${measures}` : "unavailable"}`;
+    const corrections = trackers().map((row) => {
+      const sigma = row.sigmaDeg == null ? "n/a" : `${row.sigmaDeg.toFixed(1)}°`;
+      const bypass = row.reliableReference ? " ref" : row.magEnabled ? " mag" : "";
+      return `${row.bone} (${row.label}): correction=${row.yaw.toFixed(1)}° sigma=±${sigma} locked=${row.locked}${bypass}`;
     });
-    const corrections = trackers().map((row) => `${trackerLabel(props.store, row.tracker)}: correction=${row.yaw.toFixed(1)}° locked=${row.tracker.stayAlignedLocked === true}`);
     return [
-      "Stay Aligned debug info:", "", "GENERAL",
-      `Enabled: ${current?.enabled ?? "unavailable"}`,
-      `Pause centering when not upright: ${current?.pauseCenteringWhenNotUpright ?? "unavailable"}`,
-      `Detected position: ${current?.detectedPose ?? "unknown"}`, "",
-      "RELAXED POSES", ...settings, "",
-      "TRACKERS", ...(corrections.length ? corrections : ["No tracker corrections reported."]),
+      "Stay Aligned 6-axis heading estimator debug info:", "", "GENERAL",
+      `Enabled: ${current?.enabled ?? "unavailable"}`, "",
+      "TRACKERS", ...(corrections.length ? corrections : ["No active assigned trackers reported."]),
     ].join("\n");
   }
 
@@ -330,38 +211,12 @@ export function StayAlignedPage(props: StayAlignedPageProps) {
                 onChange={(event) => update({ kind: "enabled", enabled: event.checked })}
               />
             </View>
-            <View class="flex-row items-center justify-between gap-3 border-t border-border pt-2">
-              <View class="min-w-0 flex-1 flex-row items-start gap-2">
-                <View class="size-7 shrink-0 items-center justify-center">
-                  <IconButton
-                    size="sm"
-                    icon="rotate-ccw"
-                    disabled={!settingsEditable() || saving() || !(state()?.pauseCenteringWhenNotUpright ?? false)}
-                    class={state()?.pauseCenteringWhenNotUpright ? "opacity-90" : "opacity-25"}
-                    accessibilityLabel={props.store.t("settings-reset_default")}
-                    tooltip={<Tooltip label={props.store.t("settings-reset_default")} />}
-                    onPress={() => update({ kind: "pauseNotUpright", enabled: false })}
-                  />
-                </View>
-                <View class="min-w-0 flex-1 gap-0.5">
-                  <Text class="text-(length:--type-sm) font-semibold text-foreground">{props.store.t("settings-stay_aligned-pause_not_upright-label")}</Text>
-                  <Text class="text-(length:--type-xs) text-muted-foreground">{props.store.t("settings-stay_aligned-pause_not_upright-description")}</Text>
-                </View>
-              </View>
-              <Switch
-                testID="stay-aligned-pause-not-upright"
-                accessibilityLabel={props.store.t("settings-stay_aligned-pause_not_upright-label")}
-                checked={state()?.pauseCenteringWhenNotUpright ?? false}
-                disabled={!settingsEditable() || saving() || !(state()?.enabled ?? false)}
-                onChange={(event) => update({ kind: "pauseNotUpright", enabled: event.checked })}
-              />
-            </View>
             <If when={state() === null}>
               <Text class="pl-9 text-(length:--type-xs) text-muted-foreground">
                 {props.store.t(props.stayAlignedState ? "settings-stay_aligned-loading" : "settings-stay_aligned-settings_unavailable")}
               </Text>
             </If>
-            <If when={error()}>{(message) => <Text class="pl-9 text-(length:--type-xs) text-destructive">{message()}</Text>}</If>
+            <If when={error()}>{(message: () => string) => <Text class="pl-9 text-(length:--type-xs) text-destructive">{message()}</Text>}</If>
           </Card>
 
           <View class="gap-2">
@@ -381,20 +236,11 @@ export function StayAlignedPage(props: StayAlignedPageProps) {
               </View>
               <View class="flex-row items-center justify-between gap-3 border-t border-border py-3">
                 <View class="min-w-0 flex-1 gap-0.5">
-                  <Text class="text-(length:--type-sm) font-semibold text-foreground">{props.store.t("settings-stay_aligned-status-position")}</Text>
-                  <Text class="text-(length:--type-xs) text-muted-foreground">
-                    {positionStatus().poseName ? `${positionStatus().poseName} ${positionStatus().text}` : positionStatus().text}
-                  </Text>
-                </View>
-                <StatusPill label={positionStatus().badge} tone={positionStatus().tone} />
-              </View>
-              <View class="flex-row items-center justify-between gap-3 border-t border-border py-3">
-                <View class="min-w-0 flex-1 gap-0.5">
                   <Text class="text-(length:--type-sm) font-semibold text-foreground">{props.store.t("settings-stay_aligned-status-largest_correction")}</Text>
                   <Text class="text-(length:--type-xs) text-muted-foreground">{largestDescription()}</Text>
                 </View>
                 <Text class="shrink-0 px-2 text-(length:--type-sm) font-bold tabular-nums text-foreground">
-                  {(largest()?.yaw ?? 0).toFixed(1)}°
+                  {formatStayAlignedDegrees(largest()?.yaw ?? 0, props.store.locale())}
                 </Text>
               </View>
             </Card>
@@ -403,27 +249,45 @@ export function StayAlignedPage(props: StayAlignedPageProps) {
           <View class="gap-2">
             <View class="flex-row items-center gap-3">
               <Text class="text-(length:--type-xs) font-bold uppercase tracking-wider text-muted-foreground">
-                {props.store.t("settings-stay_aligned-poses_group")}
+                {props.store.t("settings-stay_aligned-trackers_group")}
               </Text>
               <View class="h-px flex-1 bg-border" />
             </View>
-            <RichLocalizedText spans={props.store.tRich("settings-stay_aligned-poses_group-description")} class="max-w-3xl text-(length:--type-xs) text-muted-foreground" />
-            <Card class="gap-0 py-1">
-              <Each of={poseOrder}>
-                {(pose, idx) => (
-                  <PosePresetRow
-                    store={props.store}
-                    pose={pose()}
-                    state={state() ? state()?.poses[pose()] ?? null : undefined}
-                    saving={saving()}
-                    editing={settingsEditable()}
-                    recording={recording()?.phase === "running"}
-                    divider={idx() > 0}
-                    onRecord={() => selectedPose.set(pose())}
-                    onUpdate={update}
-                  />
-                )}
-              </Each>
+            <Card testID="stay-aligned-trackers" class="gap-0 py-1">
+              <If
+                when={trackers().length > 0}
+                else={
+                  <Text class="py-3 text-(length:--type-xs) text-muted-foreground">
+                    {props.store.t("settings-stay_aligned-tracker-none")}
+                  </Text>
+                }
+              >
+                <Each of={trackers()}>
+                  {(row, idx) => (
+                    <View class={`flex-row flex-wrap items-center justify-between gap-3 py-2.5 ${idx() > 0 ? "border-t border-border" : ""}`}>
+                      <View class="min-w-0 flex-1 gap-0.5">
+                        <Text class="truncate text-(length:--type-sm) font-semibold text-foreground">{row().bone}</Text>
+                        <Text class="truncate text-(length:--type-xs) text-muted-foreground">{row().label}</Text>
+                      </View>
+                      <View class="shrink-0 flex-row items-center gap-3">
+                        <StatusPill label={rowStatusBadge(row()).label} tone={rowStatusBadge(row()).tone} />
+                        <View class="items-end gap-0.5">
+                          <Text class="text-(length:--type-sm) font-semibold tabular-nums text-foreground">
+                            {formatStayAlignedDegrees(row().yaw, props.store.locale())}
+                          </Text>
+                          <If when={row().sigmaDeg != null}>
+                            <Text class="text-(length:--type-xs) tabular-nums text-muted-foreground">
+                              {props.store.t("settings-stay_aligned-tracker-sigma", {
+                                sigma: formatStayAlignedDegrees(row().sigmaDeg ?? 0, props.store.locale()),
+                              })}
+                            </Text>
+                          </If>
+                        </View>
+                      </View>
+                    </View>
+                  )}
+                </Each>
+              </If>
             </Card>
           </View>
 
@@ -451,11 +315,15 @@ export function StayAlignedPage(props: StayAlignedPageProps) {
                 />
               </View>
               <If when={feedback()}>
-                {(value) => <Text class="text-(length:--type-xs) text-muted-foreground">{props.store.t(
-                  value() === "written" ? "settings-stay_aligned-debug-copied"
-                    : value() === "requested" ? "settings-stay_aligned-debug-copy_requested"
-                      : "settings-stay_aligned-debug-copy_failed",
-                )}</Text>}
+                {(value: () => "written" | "requested" | "failed") => (
+                  <Text class="text-(length:--type-xs) text-muted-foreground">
+                    {props.store.t(
+                      value() === "written" ? "settings-stay_aligned-debug-copied"
+                        : value() === "requested" ? "settings-stay_aligned-debug-copy_requested"
+                          : "settings-stay_aligned-debug-copy_failed",
+                    )}
+                  </Text>
+                )}
               </If>
               <Collapsible
                 open={detailsOpen()}
@@ -471,19 +339,6 @@ export function StayAlignedPage(props: StayAlignedPageProps) {
           </View>
         </View>
       </Scroll>
-      <If when={selectedPose()}>
-        {(pose) => (
-          <PoseRecorderDialog
-            store={props.store}
-            pose={pose()}
-            recording={state() !== null ? recording : undefined}
-            detectedPose={() => state()?.detectedPose ?? null}
-            missingParts={() => state()?.missingParts ?? []}
-            onCancelPoseRecording={props.onCancelPoseRecording}
-            onClose={() => selectedPose.set(null)}
-          />
-        )}
-      </If>
     </View>
   );
 }
