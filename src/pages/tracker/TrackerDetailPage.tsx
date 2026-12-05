@@ -388,6 +388,12 @@ function TrackerDetails<T>(props: TrackerDetailPageProps<T>) {
                         label={t("tracker-detail-drift_rate")}
                         value={formatDriftRate(entry().driftRateDegPerMin, entry().driftStabilityDegPerMin)}
                       />
+                      <DetailMetric
+                        label={t("tracker-detail-mounting_axis_offset")}
+                        value={entry().mountingMismatchDeg != null
+                          ? formatStayAlignedDegrees(entry().mountingMismatchDeg ?? 0, props.store.locale())
+                          : "--"}
+                      />
                     </View>
                     <If when={props.imuViewportSlot}>
                       <Button

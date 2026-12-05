@@ -110,15 +110,21 @@ impl World {
             };
             let bone = Bone::ALL[idx];
             let out = outputs[idx];
-            let (yaw_rad, sigma_deg, locked) = if tracker_enabled {
-                (out.yaw_rad, out.sigma_deg, out.resting)
+            let (yaw_rad, sigma_deg, mounting_mismatch_deg, locked) = if tracker_enabled {
+                (
+                    out.yaw_rad,
+                    out.sigma_deg,
+                    out.mounting_mismatch_deg,
+                    out.resting,
+                )
             } else {
-                (0.0, None, false)
+                (0.0, None, None, false)
             };
 
             let updated_rot = if let Some(input) = self.inputs.get_mut(&key) {
                 input.heading_yaw_rad = yaw_rad;
                 input.heading_sigma_deg = sigma_deg;
+                input.heading_mounting_mismatch_deg = mounting_mismatch_deg;
                 input.heading_locked = locked;
                 input.recalibrate(global_enabled);
                 let calibrated = input.calibrated;
@@ -148,12 +154,14 @@ impl World {
             if let Some(row) = self.trackers.get(key)
                 && (row.stay_aligned_locked != locked
                     || opt_f32_changed(row.stay_aligned_yaw_deg, next_yaw_deg, 0.1)
-                    || opt_f32_changed(row.stay_aligned_sigma_deg, sigma_deg, 0.1))
+                    || opt_f32_changed(row.stay_aligned_sigma_deg, sigma_deg, 0.1)
+                    || opt_f32_changed(row.mounting_mismatch_deg, mounting_mismatch_deg, 0.5))
                 && let Some(telemetry) = self.trackers.telemetry_mut(key)
             {
                 *telemetry.stay_aligned_locked = locked;
                 *telemetry.stay_aligned_yaw_deg = next_yaw_deg;
                 *telemetry.stay_aligned_sigma_deg = sigma_deg;
+                *telemetry.mounting_mismatch_deg = mounting_mismatch_deg;
                 *telemetry.row_revision = next_rev;
                 any_telemetry_changed = true;
             }
@@ -177,12 +185,14 @@ impl World {
         };
         input.heading_yaw_rad = 0.0;
         input.heading_sigma_deg = None;
+        input.heading_mounting_mismatch_deg = None;
         input.heading_locked = false;
         input.recalibrate(global_enabled);
         let next_yaw_deg = input.stay_aligned_yaw_deg(global_enabled);
         if let Some(row) = self.trackers.get(key)
             && (row.stay_aligned_yaw_deg != next_yaw_deg
                 || row.stay_aligned_sigma_deg.is_some()
+                || row.mounting_mismatch_deg.is_some()
                 || row.stay_aligned_locked)
         {
             let revision = self.changed();
@@ -190,6 +200,7 @@ impl World {
                 *row.row_revision = revision;
                 *row.stay_aligned_yaw_deg = next_yaw_deg;
                 *row.stay_aligned_sigma_deg = None;
+                *row.mounting_mismatch_deg = None;
                 *row.stay_aligned_locked = false;
             }
         }
@@ -206,6 +217,7 @@ impl World {
             if !stay_aligned {
                 input.heading_yaw_rad = 0.0;
                 input.heading_sigma_deg = None;
+                input.heading_mounting_mismatch_deg = None;
                 input.heading_locked = false;
             } else if let Some(bone) = self.trackers.get(key).and_then(|row| row.assigned_bone) {
                 self.heading.on_continuity_gap(bone);
@@ -214,6 +226,7 @@ impl World {
             let locked = input.stay_aligned_locked();
             let yaw_deg = input.stay_aligned_yaw_deg(stay_aligned);
             let sigma_deg = input.stay_aligned_sigma_deg(stay_aligned);
+            let mounting_mismatch_deg = input.stay_aligned_mounting_mismatch_deg(stay_aligned);
             let row = self
                 .trackers
                 .telemetry_mut(key)
@@ -221,10 +234,12 @@ impl World {
             if *row.stay_aligned_locked != locked
                 || *row.stay_aligned_yaw_deg != yaw_deg
                 || *row.stay_aligned_sigma_deg != sigma_deg
+                || *row.mounting_mismatch_deg != mounting_mismatch_deg
             {
                 *row.stay_aligned_locked = locked;
                 *row.stay_aligned_yaw_deg = yaw_deg;
                 *row.stay_aligned_sigma_deg = sigma_deg;
+                *row.mounting_mismatch_deg = mounting_mismatch_deg;
                 *row.row_revision = next_rev;
                 bumped = true;
             }

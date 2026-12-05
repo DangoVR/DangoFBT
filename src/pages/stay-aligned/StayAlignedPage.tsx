@@ -42,6 +42,7 @@ interface TrackerRowView {
   locked: boolean;
   yaw: number;
   sigmaDeg: number | null;
+  mountingMismatchDeg: number | null;
   magEnabled: boolean;
   reliableReference: boolean;
 }
@@ -81,6 +82,7 @@ export function StayAlignedPage(props: StayAlignedPageProps) {
         locked: tracker.stayAlignedLocked === true,
         yaw: tracker.stayAlignedYawDeg ?? meta?.yawCorrectionDeg ?? 0,
         sigmaDeg: tracker.stayAlignedSigmaDeg ?? meta?.sigmaDeg ?? null,
+        mountingMismatchDeg: tracker.mountingMismatchDeg ?? meta?.mountingMismatchDeg ?? null,
         magEnabled: meta?.magEnabled === true,
         reliableReference: meta?.reliableReference === true,
       });
@@ -153,8 +155,9 @@ export function StayAlignedPage(props: StayAlignedPageProps) {
     const current = state();
     const corrections = trackers().map((row) => {
       const sigma = row.sigmaDeg == null ? "n/a" : `${row.sigmaDeg.toFixed(1)}°`;
+      const mountErr = row.mountingMismatchDeg == null ? "" : ` mountErr=${row.mountingMismatchDeg.toFixed(1)}°`;
       const bypass = row.reliableReference ? " ref" : row.magEnabled ? " mag" : "";
-      return `${row.bone} (${row.label}): correction=${row.yaw.toFixed(1)}° sigma=±${sigma} locked=${row.locked}${bypass}`;
+      return `${row.bone} (${row.label}): correction=${row.yaw.toFixed(1)}° sigma=±${sigma}${mountErr} locked=${row.locked}${bypass}`;
     });
     return [
       "Stay Aligned 6-axis heading estimator debug info:", "", "GENERAL",
@@ -270,6 +273,14 @@ export function StayAlignedPage(props: StayAlignedPageProps) {
                         <Text class="truncate text-(length:--type-xs) text-muted-foreground">{row().label}</Text>
                       </View>
                       <View class="shrink-0 flex-row items-center gap-3">
+                        <If when={row().mountingMismatchDeg != null && (row().mountingMismatchDeg ?? 0) >= 8.0}>
+                          <StatusPill
+                            tone="warning"
+                            label={props.store.t("settings-stay_aligned-tracker-mount_warn", {
+                              deg: formatStayAlignedDegrees(row().mountingMismatchDeg ?? 0, props.store.locale()),
+                            })}
+                          />
+                        </If>
                         <StatusPill label={rowStatusBadge(row()).label} tone={rowStatusBadge(row()).tone} />
                         <View class="items-end gap-0.5">
                           <Text class="text-(length:--type-sm) font-semibold tabular-nums text-foreground">

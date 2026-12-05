@@ -467,6 +467,7 @@ impl World {
             *row.packets_lost = None;
             *row.stay_aligned_yaw_deg = None;
             *row.stay_aligned_sigma_deg = None;
+            *row.mounting_mismatch_deg = None;
             *row.stay_aligned_locked = false;
             *row.warmup_state = TrackerWarmupState::Unknown;
         }
@@ -599,6 +600,7 @@ impl World {
                 let locked = input.stay_aligned_locked();
                 let yaw_deg = input.stay_aligned_yaw_deg(stay_aligned);
                 let sigma_deg = input.stay_aligned_sigma_deg(stay_aligned);
+                let mounting_mismatch_deg = input.stay_aligned_mounting_mismatch_deg(stay_aligned);
                 let row = self
                     .trackers
                     .telemetry_mut(old_key)
@@ -606,11 +608,13 @@ impl World {
                 if *row.stay_aligned_locked != locked
                     || *row.stay_aligned_yaw_deg != yaw_deg
                     || *row.stay_aligned_sigma_deg != sigma_deg
+                    || *row.mounting_mismatch_deg != mounting_mismatch_deg
                 {
                     let revision = self.revisions.advance_urgent();
                     *row.stay_aligned_locked = locked;
                     *row.stay_aligned_yaw_deg = yaw_deg;
                     *row.stay_aligned_sigma_deg = sigma_deg;
+                    *row.mounting_mismatch_deg = mounting_mismatch_deg;
                     *row.row_revision = revision;
                 }
                 self.sync_bone(assigned_bone, solver);
@@ -733,6 +737,7 @@ impl World {
         row.dongle_id.clone_from(&session.dongle);
         *row.stay_aligned_yaw_deg = Some(0.0);
         *row.stay_aligned_sigma_deg = None;
+        *row.mounting_mismatch_deg = None;
         *row.stay_aligned_locked = false;
         self.sync_status(key, solver);
         self.refresh_warmup_for(key, at);

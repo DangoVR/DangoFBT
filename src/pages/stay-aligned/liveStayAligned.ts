@@ -42,6 +42,10 @@ function parseTrackerEntry(raw: unknown): StayAlignedTrackerEntry | null {
       typeof obj.sigmaDeg === "number" && Number.isFinite(obj.sigmaDeg)
         ? obj.sigmaDeg
         : null,
+    mountingMismatchDeg:
+      typeof obj.mountingMismatchDeg === "number" && Number.isFinite(obj.mountingMismatchDeg)
+        ? obj.mountingMismatchDeg
+        : null,
     magEnabled: obj.magEnabled === true,
     reliableReference: obj.reliableReference === true,
   };

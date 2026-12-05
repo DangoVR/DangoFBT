@@ -30,6 +30,7 @@ struct ObservedSample {
     stay_aligned_locked: bool,
     stay_aligned_yaw_deg: Option<f32>,
     stay_aligned_sigma_deg: Option<f32>,
+    mounting_mismatch_deg: Option<f32>,
     origin: TransportOrigin,
     linear_accel: Option<Vector<WorldSpace>>,
     step_accel: Option<Vector<WorldSpace>>,
@@ -101,6 +102,7 @@ impl World {
                     *telemetry.ping_ms = None;
                     *telemetry.stay_aligned_yaw_deg = None;
                     *telemetry.stay_aligned_sigma_deg = None;
+                    *telemetry.mounting_mismatch_deg = None;
                     *telemetry.warmup_state = TrackerWarmupState::Unknown;
                 }
                 self.sync_status(key, solver);
@@ -156,6 +158,7 @@ impl World {
             *telemetry.stay_aligned_locked = false;
             *telemetry.stay_aligned_yaw_deg = None;
             *telemetry.stay_aligned_sigma_deg = None;
+            *telemetry.mounting_mismatch_deg = None;
             *telemetry.warmup_state = TrackerWarmupState::Unknown;
         } else if present_changed {
             self.refresh_warmup_for(key, self.last_engine_at);
@@ -577,6 +580,8 @@ impl World {
         let stay_aligned_locked = tracker.stay_aligned_locked();
         let stay_aligned_yaw_deg = tracker.stay_aligned_yaw_deg(stay_aligned_enabled);
         let stay_aligned_sigma_deg = tracker.stay_aligned_sigma_deg(stay_aligned_enabled);
+        let mounting_mismatch_deg =
+            tracker.stay_aligned_mounting_mismatch_deg(stay_aligned_enabled);
         let linear_accel = sample
             .accel_mps2
             .map(|value| tracker.world_acceleration(value, stay_aligned_enabled));
@@ -594,6 +599,7 @@ impl World {
             stay_aligned_locked,
             stay_aligned_yaw_deg,
             stay_aligned_sigma_deg,
+            mounting_mismatch_deg,
             origin: tracker.origin,
             linear_accel,
             step_accel,
@@ -818,6 +824,7 @@ impl World {
         if obs.tps.is_some_and(|rate| rate != row.tps)
             || opt_f32_changed(row.stay_aligned_yaw_deg, obs.stay_aligned_yaw_deg, 0.1)
             || opt_f32_changed(row.stay_aligned_sigma_deg, obs.stay_aligned_sigma_deg, 0.1)
+            || opt_f32_changed(row.mounting_mismatch_deg, obs.mounting_mismatch_deg, 0.5)
             || opt_array_changed(row.rotation_deg, rotation_deg, 0.05)
             || opt_array_changed(row.raw_rotation_deg, raw_rotation_deg, 0.05)
             || opt_quat_changed(row.rotation_xyzw, rotation_xyzw, 5e-4)
@@ -841,6 +848,7 @@ impl World {
             *row.stay_aligned_locked = obs.stay_aligned_locked;
             *row.stay_aligned_yaw_deg = obs.stay_aligned_yaw_deg;
             *row.stay_aligned_sigma_deg = obs.stay_aligned_sigma_deg;
+            *row.mounting_mismatch_deg = obs.mounting_mismatch_deg;
             if let Some(rate) = obs.tps {
                 *row.tps = rate;
             }

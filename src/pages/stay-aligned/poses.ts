@@ -6,6 +6,7 @@ export interface StayAlignedTrackerEntry {
   readonly locked: boolean;
   readonly yawCorrectionDeg: number | null;
   readonly sigmaDeg: number | null;
+  readonly mountingMismatchDeg?: number | null;
   readonly magEnabled: boolean;
   readonly reliableReference: boolean;
 }

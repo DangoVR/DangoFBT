@@ -3,8 +3,8 @@ use std::time::Duration;
 
 use slimevr_domain::{
     ActiveStatus, Bone, BoneSpace, CaptureTime, ChannelIndex, DongleId, LiveChannel, MonoTime,
-    Point, PoseTime, RawRotation, Rotation, SensorSpace, TrackerHardwareMeta, TrackerKey,
-    TrackerStatus, TransportOrigin, Vector, WorldSpace,
+    Point, PoseTime, RawRotation, SensorSpace, TrackerHardwareMeta, TrackerKey, TrackerStatus,
+    TransportOrigin, Vector, WorldSpace,
 };
 use slimevr_solver::TrackerCalibration;
 
@@ -51,6 +51,7 @@ pub(super) struct TrackerInput {
     pub(super) pos_history: TimedHistory<Point<WorldSpace>>,
     pub(super) heading_yaw_rad: f32,
     pub(super) heading_sigma_deg: Option<f32>,
+    pub(super) heading_mounting_mismatch_deg: Option<f32>,
     pub(super) heading_locked: bool,
     pub(super) yaw_rate: f32,
     pub(super) tps: PacketRate,
@@ -100,6 +101,7 @@ impl TrackerInput {
             pos_history: TimedHistory::default(),
             heading_yaw_rad: 0.0,
             heading_sigma_deg: None,
+            heading_mounting_mismatch_deg: None,
             heading_locked: false,
             yaw_rate: effective_yaw_rate(meta),
             tps: PacketRate {
@@ -187,6 +189,7 @@ impl TrackerInput {
         self.pos_history.clear();
         self.heading_yaw_rad = 0.0;
         self.heading_sigma_deg = None;
+        self.heading_mounting_mismatch_deg = None;
         self.heading_locked = false;
     }
 
@@ -218,6 +221,15 @@ impl TrackerInput {
             .flatten()
     }
 
+    pub(super) fn stay_aligned_mounting_mismatch_deg(&self, enabled: bool) -> Option<f32> {
+        (enabled
+            && self.status().is_present()
+            && !self.calibration.reliable_reference
+            && self.yaw_rate != 0.0)
+            .then_some(self.heading_mounting_mismatch_deg)
+            .flatten()
+    }
+
     pub(super) fn recalibrate(&mut self, stay_aligned: bool) {
         self.calibrated = self.raw.map(|(_, raw)| {
             self.calibration
@@ -236,18 +248,12 @@ impl TrackerInput {
         ) {
             return acceleration.into_space();
         }
-        let raw: Rotation<SensorSpace, WorldSpace> = self
-            .raw
-            .map_or(Rotation::IDENTITY, |(_, raw)| raw.attitude().into_space());
+        let raw = self.raw.map_or(
+            RawRotation::from_wire_xyzw([0.0, 0.0, 0.0, 1.0]),
+            |(_, raw)| raw,
+        );
         let yaw = self.yaw_correction(stay_aligned);
-        let corrected = if yaw == 0.0 {
-            raw
-        } else {
-            Rotation::from_euler_yxz(0.0, yaw, 0.0) * raw
-        };
-        let calibration = self.calibration;
-        (calibration.heading_alignment.inverse() * calibration.heading_correction * corrected)
-            .rotate_vector(acceleration)
+        self.calibration.world_acceleration(raw, yaw, acceleration)
     }
 }
 

@@ -85,6 +85,11 @@ impl SlimeEngineSession {
                                     .map_or(JsonValue::Null, |v| json!(v)),
                             ),
                             (
+                                "mountingMismatchDeg",
+                                row.mounting_mismatch_deg
+                                    .map_or(JsonValue::Null, |v| json!(v)),
+                            ),
+                            (
                                 "magEnabled",
                                 row.hardware
                                     .as_deref()

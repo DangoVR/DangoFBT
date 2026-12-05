@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use slimevr_domain::{
     Bone, BoneRegion, BoneSide, BoneSpace, MonoTime, Point, RawRotation, ResetKind, Rotation,
-    TrackerStatus, Vector, WorldSpace,
+    SensorSpace, TrackerStatus, Vector, WorldSpace,
 };
 
 use crate::{StepMounting, StepMountingAlgorithm, StepMountingStatus};
@@ -53,6 +53,24 @@ impl TrackerCalibration {
             * raw
             * self.attitude_alignment
             * self.heading_alignment
+    }
+
+    /// Rotates a sensor-frame linear acceleration sample into `WorldSpace` using this
+    /// calibration and an optional raw-space yaw correction `yaw_rad`.
+    pub fn world_acceleration(
+        self,
+        raw: RawRotation,
+        yaw_rad: f32,
+        accel_sensor: Vector<SensorSpace>,
+    ) -> Vector<WorldSpace> {
+        let raw_rot: Rotation<SensorSpace, WorldSpace> = raw.attitude().into_space();
+        let corrected = if yaw_rad != 0.0 {
+            yaw(yaw_rad) * raw_rot
+        } else {
+            raw_rot
+        };
+        (self.heading_alignment.inverse() * self.heading_correction * corrected)
+            .rotate_vector(accel_sensor)
     }
 }
 

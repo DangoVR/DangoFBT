@@ -259,6 +259,7 @@ test("liveStayAligned forwards toggle and parses tracker uncertainty state", asy
         locked: true,
         yawCorrectionDeg: -2.4,
         sigmaDeg: 0.4,
+        mountingMismatchDeg: 11.2,
         magEnabled: false,
         reliableReference: false,
       },
@@ -272,6 +273,7 @@ test("liveStayAligned forwards toggle and parses tracker uncertainty state", asy
 
   expect(handle.state()?.enabled).toBe(false);
   expect(handle.state()?.trackers?.[0]?.sigmaDeg).toBe(0.4);
+  expect(handle.state()?.trackers?.[0]?.mountingMismatchDeg).toBe(11.2);
   await handle.onUpdateStayAligned({ kind: "enabled", enabled: true });
   expect(handle.state()?.enabled).toBe(true);
   expect(calls).toEqual(["enabled:true"]);

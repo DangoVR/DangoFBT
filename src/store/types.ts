@@ -113,6 +113,7 @@ export interface TrackerSummary {
   readonly pingMs?: number | null;
   readonly stayAlignedYawDeg?: number | null;
   readonly stayAlignedSigmaDeg?: number | null;
+  readonly mountingMismatchDeg?: number | null;
   readonly dongleId?: string | null;
   readonly rotationDeg?: readonly [number, number, number] | null;
   readonly rawRotationDeg?: readonly [number, number, number] | null;

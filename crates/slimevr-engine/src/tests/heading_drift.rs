@@ -749,3 +749,365 @@ fn bench_07_replay_runner_bit_exact_determinism() {
         assert_frame_bits(a, b);
     }
 }
+
+#[test]
+fn bench_08_factor_d_room_walk_recovers_torso_drift_and_rejects_head_whip() {
+    let bones = [Bone::UpperChest, Bone::Hip];
+    let (mut on_core, mut on_ring, on_hmd, on_imus) = setup_rig(true, true, &bones);
+    let (mut off_core, mut off_ring, off_hmd, off_imus) = setup_rig(false, true, &bones);
+    let mut on_sink = LastPoseSink::default();
+    let mut off_sink = LastPoseSink::default();
+
+    let drift_rad = 18.0_f32.to_radians();
+    let q_drifted = yaw_rot(drift_rad);
+    let omega = std::f32::consts::TAU * 0.75;
+    let mut on_errs = Vec::new();
+    let mut off_errs = Vec::new();
+
+    for tick in 2..=360 {
+        let t_ms = tick * 20;
+        let t = t_ms as f32 * 0.001;
+        let px = 0.40 * (omega * t).sin();
+        let pz = 0.30 * (omega * t).cos();
+        let ax = -0.40 * omega * omega * (omega * t).sin();
+        let az = -0.30 * omega * omega * (omega * t).cos();
+        let head_pos = Point::new(px, 1.60, pz);
+        let accel_sensor = Vector::new(ax, 0.0, az);
+
+        for (core, ring, hmd, imus, sink) in [
+            (
+                &mut on_core,
+                &mut on_ring,
+                on_hmd.unwrap(),
+                &on_imus,
+                &mut on_sink,
+            ),
+            (
+                &mut off_core,
+                &mut off_ring,
+                off_hmd.unwrap(),
+                &off_imus,
+                &mut off_sink,
+            ),
+        ] {
+            admit(
+                ring,
+                t_ms,
+                sample_hmd(hmd, t_ms, Rotation::IDENTITY, head_pos),
+            );
+            for &(_, ch, _) in imus {
+                admit(
+                    ring,
+                    t_ms,
+                    sample_rot(ch, t_ms, q_drifted, Some(accel_sensor)),
+                );
+            }
+            core.advance(ring.seal(ms(t_ms)), sink);
+        }
+
+        if tick >= 240 {
+            for b in bones {
+                let on_yaw = quat_to_world_yaw_rad(on_sink.last.unwrap().bones[b.index()].rotation);
+                let off_yaw =
+                    quat_to_world_yaw_rad(off_sink.last.unwrap().bones[b.index()].rotation);
+                on_errs.push(signed_angle_diff_deg(on_yaw, 0.0).abs());
+                off_errs.push(signed_angle_diff_deg(off_yaw, 0.0).abs());
+            }
+        }
+    }
+
+    let on_p95 = percentile_95(&mut on_errs);
+    let off_p95 = percentile_95(&mut off_errs);
+    assert!(
+        on_p95 <= 4.0,
+        "Factor D room-walk torso p95 should be <= 4.0 deg, got on={on_p95:.2} deg (off={off_p95:.2} deg)"
+    );
+    assert!(
+        off_p95 >= 15.0,
+        "OFF baseline should retain injected 18 deg torso drift, got {off_p95:.2} deg"
+    );
+
+    // Negative control: stationary torso with rapid HMD head-whip & nod around neck base.
+    let (mut whip_core, mut whip_ring, whip_hmd, whip_imus) = setup_rig(true, true, &bones);
+    let mut whip_sink = LastPoseSink::default();
+    let props = SkeletonProportions::DEFAULT;
+    let neck_base = Point::<WorldSpace>::new(0.0, 1.48, 0.0);
+    let mut max_err_deg = 0.0_f32;
+
+    for tick in 2..=220 {
+        let t_ms = tick * 20;
+        let t = t_ms as f32 * 0.001;
+        let pitch = 0.60 * (std::f32::consts::TAU * 0.85 * t).sin();
+        let yaw = 0.78 * (std::f32::consts::TAU * 0.65 * t).cos();
+        let head_rot = Rotation::<WorldSpace, WorldSpace>::from_euler_yxz(pitch, yaw, 0.0);
+        let neck_vec = head_rot.rotate_vector(Vector::new(0.0, -props.neck, 0.0));
+        let head_pos = Point::new(
+            neck_base.0[0] - neck_vec.0[0],
+            neck_base.0[1] - neck_vec.0[1],
+            neck_base.0[2] - neck_vec.0[2],
+        );
+        admit(
+            &mut whip_ring,
+            t_ms,
+            sample_hmd(whip_hmd.unwrap(), t_ms, head_rot, head_pos),
+        );
+        for &(_, ch, _) in &whip_imus {
+            admit(
+                &mut whip_ring,
+                t_ms,
+                sample_rot(ch, t_ms, Rotation::IDENTITY, Some(Vector::ZERO)),
+            );
+        }
+        whip_core.advance(whip_ring.seal(ms(t_ms)), &mut whip_sink);
+        for b in bones {
+            let y = quat_to_world_yaw_rad(whip_sink.last.unwrap().bones[b.index()].rotation);
+            max_err_deg = max_err_deg.max(signed_angle_diff_deg(y, 0.0).abs());
+        }
+    }
+    assert!(
+        max_err_deg <= 1.0,
+        "stationary head whip should not induce torso yaw error, got {max_err_deg:.2} deg"
+    );
+}
+
+#[test]
+fn bench_09_factor_b_ankle_2dof_recovers_foot_drift_without_inversion_bias() {
+    let bones = [Bone::LeftLowerLeg, Bone::LeftFoot];
+    let (mut on_core, mut on_ring, _, on_imus) = setup_rig(true, false, &bones);
+    let mut on_sink = LastPoseSink::default();
+
+    let drift_rate = 0.3_f32.to_radians();
+    let mut on_errs = Vec::new();
+    let mut off_errs = Vec::new();
+
+    for tick in 2..=1_250 {
+        let t_ms = tick * 20;
+        let t = t_ms as f32 * 0.001;
+        let q_shin = Rotation::<WorldSpace, WorldSpace>::from_euler_yxz(
+            0.40 * (std::f32::consts::TAU * 0.45 * t).sin(),
+            0.0,
+            0.0,
+        );
+        let plantar = 0.50 * (std::f32::consts::TAU * 0.65 * t).sin();
+        let invert = 0.25 * (std::f32::consts::TAU * 0.40 * t + 0.5).sin();
+        let q_foot_true = q_shin
+            * Rotation::<WorldSpace, WorldSpace>::from_euler_yxz(plantar, 0.0, 0.0)
+            * Rotation::<WorldSpace, WorldSpace>::from_euler_yxz(0.0, 0.0, invert);
+        let drift_rad = drift_rate * t;
+        let q_foot_drifted = yaw_rot(drift_rad) * q_foot_true;
+
+        let shin_ch = on_imus
+            .iter()
+            .find(|&&(b, _, _)| b == Bone::LeftLowerLeg)
+            .unwrap()
+            .1;
+        let foot_ch = on_imus
+            .iter()
+            .find(|&&(b, _, _)| b == Bone::LeftFoot)
+            .unwrap()
+            .1;
+        admit(&mut on_ring, t_ms, sample_rot(shin_ch, t_ms, q_shin, None));
+        admit(
+            &mut on_ring,
+            t_ms,
+            sample_rot(foot_ch, t_ms, q_foot_drifted, None),
+        );
+        on_core.advance(on_ring.seal(ms(t_ms)), &mut on_sink);
+
+        if t >= 20.0 {
+            let ov = on_core.project_overview();
+            let yaw_of = |b: Bone| {
+                ov.trackers
+                    .iter()
+                    .find(|tr| tr.assigned_bone == Some(b))
+                    .and_then(|tr| tr.stay_aligned_yaw_deg)
+                    .unwrap_or(0.0)
+            };
+            let rel_ankle = yaw_of(Bone::LeftFoot) - yaw_of(Bone::LeftLowerLeg);
+            on_errs.push((rel_ankle + drift_rad.to_degrees()).abs());
+            off_errs.push(drift_rad.to_degrees().abs());
+        }
+    }
+
+    let on_p95 = percentile_95(&mut on_errs);
+    let off_p95 = percentile_95(&mut off_errs);
+    assert!(
+        on_p95 <= 3.0,
+        "ankle 2-DoF drifted p95 should be <= 3.0 deg, got on={on_p95:.2} deg (off={off_p95:.2} deg)"
+    );
+    assert!(
+        on_p95 < off_p95 * 0.6,
+        "ankle 2-DoF should outperform OFF baseline (on={on_p95:.2}, off={off_p95:.2})"
+    );
+
+    // Clean inversion/eversion + plantarflexion with 0 drift must stay <= 1.5 deg p95.
+    let (mut clean_core, mut clean_ring, _, clean_imus) = setup_rig(true, false, &bones);
+    let mut clean_sink = LastPoseSink::default();
+    let mut clean_errs = Vec::new();
+    for tick in 2..=400 {
+        let t_ms = tick * 20;
+        let t = t_ms as f32 * 0.001;
+        let q_shin = Rotation::<WorldSpace, WorldSpace>::from_euler_yxz(
+            0.35 * (std::f32::consts::TAU * 0.40 * t).sin(),
+            0.0,
+            0.0,
+        );
+        let plantar = 0.50 * (std::f32::consts::TAU * 0.60 * t).sin();
+        let invert = 0.43 * (std::f32::consts::TAU * 0.50 * t + 0.5).sin();
+        let q_foot = q_shin
+            * Rotation::<WorldSpace, WorldSpace>::from_euler_yxz(plantar, 0.0, 0.0)
+            * Rotation::<WorldSpace, WorldSpace>::from_euler_yxz(0.0, 0.0, invert);
+        let shin_ch = clean_imus
+            .iter()
+            .find(|&&(b, _, _)| b == Bone::LeftLowerLeg)
+            .unwrap()
+            .1;
+        let foot_ch = clean_imus
+            .iter()
+            .find(|&&(b, _, _)| b == Bone::LeftFoot)
+            .unwrap()
+            .1;
+        admit(
+            &mut clean_ring,
+            t_ms,
+            sample_rot(shin_ch, t_ms, q_shin, None),
+        );
+        admit(
+            &mut clean_ring,
+            t_ms,
+            sample_rot(foot_ch, t_ms, q_foot, None),
+        );
+        clean_core.advance(clean_ring.seal(ms(t_ms)), &mut clean_sink);
+        if tick >= 50 {
+            let ov = clean_core.project_overview();
+            let yaw_of = |b: Bone| {
+                ov.trackers
+                    .iter()
+                    .find(|tr| tr.assigned_bone == Some(b))
+                    .and_then(|tr| tr.stay_aligned_yaw_deg)
+                    .unwrap_or(0.0)
+            };
+            clean_errs.push((yaw_of(Bone::LeftFoot) - yaw_of(Bone::LeftLowerLeg)).abs());
+        }
+    }
+    let clean_p95 = percentile_95(&mut clean_errs);
+    assert!(
+        clean_p95 <= 1.5,
+        "clean ankle inversion/plantarflexion self-induced p95 should be <= 1.5 deg, got {clean_p95:.2} deg"
+    );
+}
+
+#[test]
+fn bench_10_laidig_5d_axis_mounting_mismatch_diagnostic() {
+    let bones = [Bone::LeftUpperLeg, Bone::LeftLowerLeg];
+    let (mut bad_core, mut bad_ring, _, bad_imus) = setup_rig(true, false, &bones);
+    let (mut clean_core, mut clean_ring, _, clean_imus) = setup_rig(true, false, &bones);
+    let mut bad_sink = LastPoseSink::default();
+    let mut clean_sink = LastPoseSink::default();
+
+    let mount_offset = 18.0_f32.to_radians();
+
+    for tick in 2..=400 {
+        let t_ms = tick * 20;
+        let t = t_ms as f32 * 0.001;
+        let hip_pitch = 0.55 * (std::f32::consts::TAU * 0.35 * t).sin();
+        let hip_yaw = 0.40 * (std::f32::consts::TAU * 0.22 * t).cos();
+        let q_thigh_true = yaw_rot(hip_yaw) * Rotation::from_euler_yxz(hip_pitch, 0.0, 0.0);
+        let flex = -0.90 * (0.5 - 0.5 * (std::f32::consts::TAU * 0.55 * t).cos());
+        let ie = 0.22 * (std::f32::consts::TAU * 0.80 * t).sin();
+        let q_shin_true = q_thigh_true * Rotation::from_euler_yxz(flex, 0.0, 0.0) * yaw_rot(ie);
+        let q_thigh_bad = q_thigh_true * yaw_rot(mount_offset);
+
+        let bad_thigh = bad_imus
+            .iter()
+            .find(|&&(b, _, _)| b == Bone::LeftUpperLeg)
+            .unwrap()
+            .1;
+        let bad_shin = bad_imus
+            .iter()
+            .find(|&&(b, _, _)| b == Bone::LeftLowerLeg)
+            .unwrap()
+            .1;
+        admit(
+            &mut bad_ring,
+            t_ms,
+            sample_rot(bad_thigh, t_ms, q_thigh_bad, None),
+        );
+        admit(
+            &mut bad_ring,
+            t_ms,
+            sample_rot(bad_shin, t_ms, q_shin_true, None),
+        );
+        bad_core.advance(bad_ring.seal(ms(t_ms)), &mut bad_sink);
+
+        let clean_thigh = clean_imus
+            .iter()
+            .find(|&&(b, _, _)| b == Bone::LeftUpperLeg)
+            .unwrap()
+            .1;
+        let clean_shin = clean_imus
+            .iter()
+            .find(|&&(b, _, _)| b == Bone::LeftLowerLeg)
+            .unwrap()
+            .1;
+        admit(
+            &mut clean_ring,
+            t_ms,
+            sample_rot(clean_thigh, t_ms, q_thigh_true, None),
+        );
+        admit(
+            &mut clean_ring,
+            t_ms,
+            sample_rot(clean_shin, t_ms, q_shin_true, None),
+        );
+        clean_core.advance(clean_ring.seal(ms(t_ms)), &mut clean_sink);
+    }
+
+    let bad_row = bad_core
+        .project_overview_and_checklist()
+        .0
+        .trackers
+        .iter()
+        .find(|t| t.assigned_bone == Some(Bone::LeftUpperLeg))
+        .cloned()
+        .expect("thigh row");
+    let bad_deg = bad_row
+        .mounting_mismatch_deg
+        .expect("misaligned thigh should expose mounting_mismatch_deg");
+    assert!(
+        bad_deg >= 12.0,
+        "expected >= 12 deg mounting mismatch on 18 deg misaligned thigh, got {bad_deg:.2} deg"
+    );
+
+    let clean_row = clean_core
+        .project_overview_and_checklist()
+        .0
+        .trackers
+        .iter()
+        .find(|t| t.assigned_bone == Some(Bone::LeftUpperLeg))
+        .cloned()
+        .expect("clean thigh row");
+    if let Some(clean_deg) = clean_row.mounting_mismatch_deg {
+        assert!(
+            clean_deg < 4.0,
+            "clean mount should stay < 4 deg, got {clean_deg:.2} deg"
+        );
+    }
+
+    // Full reset invalidates heading state and clears mounting_mismatch_deg.
+    admit(
+        &mut bad_ring,
+        8100,
+        command(999, Command::Reset(ResetKind::Full)),
+    );
+    bad_core.advance(bad_ring.seal(ms(8100)), &mut bad_sink);
+    let after_reset = bad_core
+        .project_overview_and_checklist()
+        .0
+        .trackers
+        .iter()
+        .find(|t| t.assigned_bone == Some(Bone::LeftUpperLeg))
+        .cloned()
+        .expect("thigh row after reset");
+    assert_eq!(after_reset.mounting_mismatch_deg, None);
+}

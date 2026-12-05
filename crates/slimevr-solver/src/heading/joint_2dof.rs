@@ -8,6 +8,7 @@ const MIN_CROSS_NORM: f64 = 0.25;
 const MIN_REL_OMEGA_RAD_S: f64 = 0.25;
 const MAX_OMEGA_JUMP_RAD_S: f64 = 15.0;
 const SIGMA_OMEGA_RAD_S: f64 = 0.20;
+const ANKLE_SIGMA_OMEGA_RAD_S: f64 = 0.30;
 const MIN_J_DELTA: f64 = 0.15;
 const HUBER_C: f64 = 2.0;
 
@@ -15,6 +16,7 @@ const AXIS_BUF_CAP: usize = 120;
 const AXIS_MIN_SAMPLES: usize = 80;
 const AXIS_MIN_SPREAD_RAD: f64 = 20.0_f64.to_radians();
 const AXIS_MAX_OFFSET_RAD: f64 = 15.0_f64.to_radians();
+const DIAG_MAX_OFFSET_RAD: f64 = 45.0_f64.to_radians();
 const AXIS_MAX_COND: f64 = 500.0;
 const AXIS_MIN_NOMINAL_RMS: f64 = 0.08;
 const AXIS_REFINE_IMPROVE_RATIO: f64 = 0.65;
@@ -25,14 +27,18 @@ pub(super) enum JointKind {
     RightKnee,
     LeftElbow,
     RightElbow,
+    LeftAnkle,
+    RightAnkle,
 }
 
 impl JointKind {
-    pub(super) const ALL: [Self; 4] = [
+    pub(super) const ALL: [Self; 6] = [
         Self::LeftKnee,
         Self::RightKnee,
         Self::LeftElbow,
         Self::RightElbow,
+        Self::LeftAnkle,
+        Self::RightAnkle,
     ];
 
     pub(super) const fn index(self) -> usize {
@@ -45,6 +51,8 @@ impl JointKind {
             Self::RightKnee => (Bone::RightUpperLeg, Bone::RightLowerLeg),
             Self::LeftElbow => (Bone::LeftUpperArm, Bone::LeftLowerArm),
             Self::RightElbow => (Bone::RightUpperArm, Bone::RightLowerArm),
+            Self::LeftAnkle => (Bone::LeftLowerLeg, Bone::LeftFoot),
+            Self::RightAnkle => (Bone::RightLowerLeg, Bone::RightFoot),
         }
     }
 
@@ -53,6 +61,15 @@ impl JointKind {
             Self::LeftKnee | Self::RightKnee => ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0]),
             Self::LeftElbow => ([0.0, 0.0, -1.0], [0.0, 1.0, 0.0]),
             Self::RightElbow => ([0.0, 0.0, 1.0], [0.0, 1.0, 0.0]),
+            // Talocrural pitch (+X) + subtalar inversion/eversion (+Z); j1 x j2 = -Y blocks horizontal yaw twist.
+            Self::LeftAnkle | Self::RightAnkle => ([1.0, 0.0, 0.0], [0.0, 0.0, 1.0]),
+        }
+    }
+
+    const fn sigma_omega_rad_s(self) -> f64 {
+        match self {
+            Self::LeftAnkle | Self::RightAnkle => ANKLE_SIGMA_OMEGA_RAD_S,
+            _ => SIGMA_OMEGA_RAD_S,
         }
     }
 }
@@ -144,6 +161,9 @@ struct JointTracker {
     axis_buf: Box<[AxisSample]>,
     axis_len: usize,
     axis_cursor: usize,
+    diag_parent_deg: Option<f32>,
+    diag_child_deg: Option<f32>,
+    diag_done: bool,
 }
 
 impl JointTracker {
@@ -170,6 +190,9 @@ impl JointTracker {
             axis_buf: vec![AxisSample::default(); AXIS_BUF_CAP].into_boxed_slice(),
             axis_len: 0,
             axis_cursor: 0,
+            diag_parent_deg: None,
+            diag_child_deg: None,
+            diag_done: false,
         }
     }
 
@@ -193,6 +216,9 @@ impl JointTracker {
         self.max_spread2 = 0.0;
         self.axis_len = 0;
         self.axis_cursor = 0;
+        self.diag_parent_deg = None;
+        self.diag_child_deg = None;
+        self.diag_done = false;
     }
 
     fn step(
@@ -248,7 +274,7 @@ impl JointTracker {
         let delta_c = child_slot.map_or(0.0, |s| f64::from(filter.delta_rad(s)));
         let d_delta = delta_c - delta_p;
 
-        if !self.refined {
+        if !self.refined || !self.diag_done {
             self.record_axis_sample(q1_aligned, q2_aligned, w1, w2, d_delta);
         }
 
@@ -259,7 +285,8 @@ impl JointTracker {
             return;
         };
 
-        let fisher_sample = (j_delta * j_delta) / (SIGMA_OMEGA_RAD_S * SIGMA_OMEGA_RAD_S);
+        let sigma_omega = self.kind.sigma_omega_rad_s();
+        let fisher_sample = (j_delta * j_delta) / (sigma_omega * sigma_omega);
         self.fisher_acc = 0.985 * self.fisher_acc + fisher_sample;
 
         if j_delta.abs() < MIN_J_DELTA {
@@ -276,7 +303,7 @@ impl JointTracker {
         filter.update_scalar(
             &h,
             res,
-            SIGMA_OMEGA_RAD_S * SIGMA_OMEGA_RAD_S,
+            sigma_omega * sigma_omega,
             HUBER_C,
             CONTINUOUS_MAX_STEP_RAD,
         );
@@ -319,7 +346,7 @@ impl JointTracker {
         // corrupted axes appear artificially better than nominal anatomy.
         let nom_delta = optimize_nominal_delta(samples, nom1, nom2, initial_d_delta);
         let baseline_rms = rms_residual(samples, nom1, nom2, nom_delta);
-        if !baseline_rms.is_finite() || baseline_rms < AXIS_MIN_NOMINAL_RMS {
+        if !baseline_rms.is_finite() {
             return;
         }
 
@@ -396,13 +423,39 @@ impl JointTracker {
 
         let cand1 = ensure_positive_sign(p1.to_vec(), nom1);
         let cand2 = ensure_positive_sign(p2.to_vec(), nom2);
+        let diag1 = clamp_axis_offset(cand1, nom1, DIAG_MAX_OFFSET_RAD);
+        let diag2 = clamp_axis_offset(cand2, nom2, DIAG_MAX_OFFSET_RAD);
         let clamped1 = clamp_axis_offset(cand1, nom1, AXIS_MAX_OFFSET_RAD);
         let clamped2 = clamp_axis_offset(cand2, nom2, AXIS_MAX_OFFSET_RAD);
 
+        let diag_rms = rms_residual(samples, diag1, diag2, delta);
         let refined_rms = rms_residual(samples, clamped1, clamped2, delta);
-        if refined_rms.is_finite() && refined_rms <= baseline_rms * AXIS_REFINE_IMPROVE_RATIO {
-            self.j1 = clamped1;
-            self.j2 = clamped2;
+
+        if baseline_rms >= AXIS_MIN_NOMINAL_RMS {
+            if diag_rms.is_finite() && diag_rms <= baseline_rms * AXIS_REFINE_IMPROVE_RATIO {
+                self.diag_parent_deg = Some(axis_angle_deg(diag1, nom1));
+                self.diag_child_deg = Some(axis_angle_deg(diag2, nom2));
+                self.diag_done = true;
+            }
+            if refined_rms.is_finite() && refined_rms <= baseline_rms * AXIS_REFINE_IMPROVE_RATIO {
+                self.j1 = clamped1;
+                self.j2 = clamped2;
+                self.refined = true;
+            }
+        } else {
+            let parent_deg = if diag_rms.is_finite() && diag_rms <= baseline_rms * 0.85 {
+                axis_angle_deg(diag1, nom1).min(5.0)
+            } else {
+                0.0
+            };
+            let child_deg = if diag_rms.is_finite() && diag_rms <= baseline_rms * 0.85 {
+                axis_angle_deg(diag2, nom2).min(5.0)
+            } else {
+                0.0
+            };
+            self.diag_parent_deg = Some(parent_deg);
+            self.diag_child_deg = Some(child_deg);
+            self.diag_done = true;
             self.refined = true;
         }
     }
@@ -469,10 +522,10 @@ impl AxisChart {
     }
 }
 
-/// Manages 2-DoF kinematic constraints for Left/Right Knee and Elbow.
+/// Manages 2-DoF kinematic constraints for Left/Right Knee, Elbow, and Ankle.
 #[derive(Debug, Clone)]
 pub(super) struct Joint2DofManager {
-    joints: [JointTracker; 4],
+    joints: [JointTracker; 6],
 }
 
 impl Default for Joint2DofManager {
@@ -520,6 +573,24 @@ impl Joint2DofManager {
             return;
         }
         tracker.step(q1, q2, parent_slot, child_slot, filter);
+    }
+
+    pub(super) fn bone_mounting_mismatch_deg(&self, bone: Bone) -> Option<f32> {
+        let mut worst: Option<f32> = None;
+        for j in &self.joints {
+            let (p, c) = j.kind.bones();
+            if p == bone
+                && let Some(deg) = j.diag_parent_deg
+            {
+                worst = Some(worst.map_or(deg, |w| w.max(deg)));
+            }
+            if c == bone
+                && let Some(deg) = j.diag_child_deg
+            {
+                worst = Some(worst.map_or(deg, |w| w.max(deg)));
+            }
+        }
+        worst
     }
 
     #[cfg(test)]
@@ -613,6 +684,13 @@ fn rms_residual(samples: &[AxisSample], j1: [f64; 3], j2: [f64; 3], delta: f64) 
     } else {
         (sum_sq / count as f64).sqrt()
     }
+}
+
+fn axis_angle_deg(a: [f64; 3], b: [f64; 3]) -> f32 {
+    dot3(normalize3(a), normalize3(b))
+        .clamp(-1.0, 1.0)
+        .acos()
+        .to_degrees() as f32
 }
 
 fn ensure_positive_sign(v: [f64; 3], nominal: [f64; 3]) -> [f64; 3] {
@@ -827,5 +905,150 @@ fn normalize3(a: [f64; 3]) -> [f64; 3] {
         scale3(a, 1.0 / n)
     } else {
         [1.0, 0.0, 0.0]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::f32::consts::TAU;
+
+    use slimevr_domain::{Rotation, WorldSpace};
+
+    use super::*;
+
+    type Basis = Rotation<WorldSpace, WorldSpace>;
+
+    fn rot_x(rad: f32) -> Basis {
+        Basis::from_euler_yxz(rad, 0.0, 0.0)
+    }
+
+    fn rot_y(rad: f32) -> Basis {
+        Basis::from_euler_yxz(0.0, rad, 0.0)
+    }
+
+    fn rot_z(rad: f32) -> Basis {
+        Basis::from_euler_yxz(0.0, 0.0, rad)
+    }
+
+    #[test]
+    fn ankle_2dof_recovers_drifted_foot_and_tolerates_clean_inversion() {
+        let mut mgr = Joint2DofManager::default();
+        let mut filter = HeadingFilter::default();
+        filter.ensure_slot(0, true);
+        filter.ensure_slot(1, true);
+        let drift = 16.0_f32.to_radians();
+
+        for tick in 0..450 {
+            let t = tick as f32 * 0.02;
+            let q_shin = rot_x(0.45 * (TAU * 0.45 * t).sin());
+            let plantar = 0.48 * (TAU * 0.65 * t).sin();
+            let invert = 0.28 * (TAU * 0.4 * t + 0.6).sin();
+            // Anatomical 2-DoF ankle: talocrural pitch (X) followed by subtalar roll (Z).
+            let q_foot_true = q_shin * rot_x(plantar) * rot_z(invert);
+            let q_foot_drifted = rot_y(drift) * q_foot_true;
+            mgr.step_joint(
+                JointKind::LeftAnkle,
+                Some(q_shin.into_space()),
+                Some(q_foot_drifted.into_space()),
+                Some(0),
+                Some(1),
+                &mut filter,
+            );
+        }
+
+        let rel_delta = filter.delta_rad(1) - filter.delta_rad(0);
+        let err_deg = (rel_delta + drift).to_degrees().abs();
+        assert!(
+            err_deg < 3.0,
+            "ankle 2-DoF should recover 16 deg foot drift, residual={err_deg:.2} deg"
+        );
+
+        // Clean inversion + plantarflexion with 0 drift must not self-induce > 1.5 deg bias.
+        let mut clean_mgr = Joint2DofManager::default();
+        let mut clean_filter = HeadingFilter::default();
+        clean_filter.ensure_slot(0, true);
+        clean_filter.ensure_slot(1, true);
+        let mut max_err_deg = 0.0_f32;
+        for tick in 0..400 {
+            let t = tick as f32 * 0.02;
+            let q_shin = rot_x(0.35 * (TAU * 0.4 * t).sin());
+            let plantar = 0.45 * (TAU * 0.6 * t).sin();
+            let invert = 0.40 * (TAU * 0.5 * t + 0.5).sin();
+            let q_foot = q_shin * rot_x(plantar) * rot_z(invert);
+            clean_mgr.step_joint(
+                JointKind::LeftAnkle,
+                Some(q_shin.into_space()),
+                Some(q_foot.into_space()),
+                Some(0),
+                Some(1),
+                &mut clean_filter,
+            );
+            let rel = (clean_filter.delta_rad(1) - clean_filter.delta_rad(0))
+                .to_degrees()
+                .abs();
+            max_err_deg = max_err_deg.max(rel);
+        }
+        assert!(
+            max_err_deg < 1.5,
+            "clean ankle inversion/plantarflexion induced {max_err_deg:.2} deg"
+        );
+    }
+
+    #[test]
+    fn laidig_5d_diagnoses_mounting_mismatch_and_clears_on_clean_mount() {
+        let mut bad_mgr = Joint2DofManager::default();
+        let mut bad_filter = HeadingFilter::default();
+        bad_filter.ensure_slot(0, true);
+        bad_filter.ensure_slot(1, true);
+        let mount_offset = 18.0_f32.to_radians();
+
+        let mut clean_mgr = Joint2DofManager::default();
+        let mut clean_filter = HeadingFilter::default();
+        clean_filter.ensure_slot(0, true);
+        clean_filter.ensure_slot(1, true);
+
+        for tick in 0..400 {
+            let t = tick as f32 * 0.02;
+            let hip_pitch = 0.55 * (TAU * 0.35 * t).sin();
+            let hip_yaw = 0.40 * (TAU * 0.22 * t).cos();
+            let q_thigh_true = rot_y(hip_yaw) * rot_x(hip_pitch);
+            let flex = -0.9 * (0.5 - 0.5 * (TAU * 0.55 * t).cos());
+            let ie = 0.22 * (TAU * 0.8 * t).sin();
+            let q_shin_true = q_thigh_true * rot_x(flex) * rot_y(ie);
+            // Misaligned thigh mount rotates the bone's local frame by `mount_offset` around +Y.
+            let q_thigh_misaligned = q_thigh_true * rot_y(mount_offset);
+
+            bad_mgr.step_joint(
+                JointKind::LeftKnee,
+                Some(q_thigh_misaligned.into_space()),
+                Some(q_shin_true.into_space()),
+                Some(0),
+                Some(1),
+                &mut bad_filter,
+            );
+            clean_mgr.step_joint(
+                JointKind::LeftKnee,
+                Some(q_thigh_true.into_space()),
+                Some(q_shin_true.into_space()),
+                Some(0),
+                Some(1),
+                &mut clean_filter,
+            );
+        }
+
+        let bad_deg = bad_mgr
+            .bone_mounting_mismatch_deg(Bone::LeftUpperLeg)
+            .expect("misaligned thigh should complete 5D diagnosis");
+        assert!(
+            (12.0..=24.0).contains(&bad_deg),
+            "expected ~18 deg mounting mismatch, got {bad_deg:.2} deg"
+        );
+        let clean_deg = clean_mgr
+            .bone_mounting_mismatch_deg(Bone::LeftUpperLeg)
+            .expect("clean thigh should complete 5D diagnosis");
+        assert!(
+            clean_deg < 4.0,
+            "clean mount should diagnose < 4 deg, got {clean_deg:.2} deg"
+        );
     }
 }

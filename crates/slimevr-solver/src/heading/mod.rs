@@ -1,3 +1,4 @@
+mod accel_procrustes;
 mod closed_chain;
 mod filter;
 mod guards;
@@ -9,6 +10,7 @@ use slimevr_domain::{
     SkeletonProportions, Vector, WorldSpace,
 };
 
+use self::accel_procrustes::AccelProcrustesManager;
 use self::closed_chain::ClosedChainManager;
 use self::filter::{HeadingFilter, MAX_SLOTS};
 use self::joint_2dof::{Joint2DofManager, JointKind};
@@ -38,11 +40,13 @@ pub struct HeadingOutput {
     pub yaw_rad: f32,
     pub sigma_deg: Option<f32>,
     pub resting: bool,
+    pub mounting_mismatch_deg: Option<f32>,
 }
 
 /// Synchronized 6-axis magnetometer-free heading estimator combining:
 /// - Factor A: hardened relative rest lock with common-mode spin guard & drift-envelope relock
-/// - Factor B: Laidig 2022 2-DoF kinematic constraint (knee & elbow) with 50 Hz LPF + 25 Hz update
+/// - Factor B: Laidig 2022 2-DoF kinematic constraint (knee, elbow, ankle) with 50 Hz LPF + 25 Hz update & 5D axis diagnostic
+/// - Factor D: neck-compensated `[0.5 Hz, 3.0 Hz]` velocity-domain 2D Procrustes for torso translation
 /// - Factor E: stationary-endpoint closed-chain anchoring against 6DoF optical HMD position
 /// - Factor C: hard-ROM & upright leg anti-crossing inequality guards
 #[derive(Debug, Clone)]
@@ -51,6 +55,7 @@ pub struct HeadingEstimator {
     rest: [RestDetector; BONE_COUNT],
     joints: Joint2DofManager,
     closed_chain: ClosedChainManager,
+    accel_procrustes: AccelProcrustesManager,
     bone_slot: [Option<usize>; BONE_COUNT],
     prev_raw_yaw: [Option<f32>; BONE_COUNT],
     prev_cal_world: [Option<Orientation>; BONE_COUNT],
@@ -64,6 +69,7 @@ impl Default for HeadingEstimator {
             rest: std::array::from_fn(|_| RestDetector::default()),
             joints: Joint2DofManager::default(),
             closed_chain: ClosedChainManager::default(),
+            accel_procrustes: AccelProcrustesManager::default(),
             bone_slot: [None; BONE_COUNT],
             prev_raw_yaw: [None; BONE_COUNT],
             prev_cal_world: [None; BONE_COUNT],
@@ -85,6 +91,7 @@ impl HeadingEstimator {
         }
         self.joints.reset_all();
         self.closed_chain.reset_all();
+        self.accel_procrustes.reset_all();
         self.bone_slot = [None; BONE_COUNT];
         self.prev_raw_yaw = [None; BONE_COUNT];
         self.prev_cal_world = [None; BONE_COUNT];
@@ -102,6 +109,7 @@ impl HeadingEstimator {
         self.prev_cal_world[idx] = None;
         self.joints.reset_bone(bone);
         self.closed_chain.reset_bone(bone);
+        self.accel_procrustes.reset_bone(bone);
     }
 
     /// Preserves `Resting` status across brief HID WOM / continuity gaps while dropping
@@ -113,6 +121,7 @@ impl HeadingEstimator {
         self.prev_cal_world[idx] = None;
         self.joints.reset_bone(bone);
         self.closed_chain.reset_bone(bone);
+        self.accel_procrustes.reset_bone(bone);
     }
 
     /// Steps the synchronized heading estimator at timestamp `at` and returns outputs
@@ -290,7 +299,20 @@ impl HeadingEstimator {
             &mut self.filter,
         );
 
-        // 4. Factor C: Hard-ROM & leg anti-crossing inequality guards.
+        // 4. Factor D: Velocity-domain 2D Procrustes alignment for translating torso trackers.
+        self.accel_procrustes.step(
+            dt_s,
+            head_pos,
+            head_rot,
+            proportions,
+            &snap_by_bone,
+            &base_rots,
+            &self.bone_slot,
+            &resting_bones,
+            &mut self.filter,
+        );
+
+        // 5. Factor C: Hard-ROM & leg anti-crossing inequality guards.
         guards::apply_guards(
             &base_rots,
             &self.bone_slot,
@@ -299,7 +321,7 @@ impl HeadingEstimator {
             &mut self.filter,
         );
 
-        // 5. Collect outputs.
+        // 6. Collect outputs.
         for bone in Bone::ALL {
             let idx = bone.index();
             if let Some(slot) = self.bone_slot[idx] {
@@ -307,6 +329,7 @@ impl HeadingEstimator {
                     yaw_rad: self.filter.delta_rad(slot),
                     sigma_deg: self.filter.sigma_deg(slot),
                     resting: resting_bones[idx],
+                    mounting_mismatch_deg: self.joints.bone_mounting_mismatch_deg(bone),
                 };
             }
         }
