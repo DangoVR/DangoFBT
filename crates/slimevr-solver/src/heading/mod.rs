@@ -60,6 +60,7 @@ pub struct HeadingEstimator {
     prev_raw_yaw: [Option<f32>; BONE_COUNT],
     prev_cal_world: [Option<Orientation>; BONE_COUNT],
     last_step_at: Option<MonoTime>,
+    guard_tick: u8,
 }
 
 impl Default for HeadingEstimator {
@@ -74,6 +75,7 @@ impl Default for HeadingEstimator {
             prev_raw_yaw: [None; BONE_COUNT],
             prev_cal_world: [None; BONE_COUNT],
             last_step_at: None,
+            guard_tick: 0,
         }
     }
 }
@@ -96,6 +98,7 @@ impl HeadingEstimator {
         self.prev_raw_yaw = [None; BONE_COUNT];
         self.prev_cal_world = [None; BONE_COUNT];
         self.last_step_at = None;
+        self.guard_tick = 0;
     }
 
     /// Invalidates all estimator state associated with `bone` (on reset, mounting, or detach).
@@ -312,14 +315,19 @@ impl HeadingEstimator {
             &mut self.filter,
         );
 
-        // 5. Factor C: Hard-ROM & leg anti-crossing inequality guards.
-        guards::apply_guards(
-            &base_rots,
-            &self.bone_slot,
-            knee_valgus_standing_deg,
-            knee_valgus_bent_deg,
-            &mut self.filter,
-        );
+        // 5. Factor C: Hard-ROM & leg anti-crossing inequality guards (decimated to 5 Hz).
+        let run_guards = self.guard_tick == 0;
+        self.guard_tick = (self.guard_tick + 1) % 10;
+        if run_guards {
+            guards::apply_guards(
+                &base_rots,
+                &self.bone_slot,
+                &resting_bones,
+                knee_valgus_standing_deg,
+                knee_valgus_bent_deg,
+                &mut self.filter,
+            );
+        }
 
         // 6. Collect outputs.
         for bone in Bone::ALL {
@@ -505,6 +513,94 @@ mod tests {
     }
 
     #[test]
+    fn rest_exits_on_slow_single_limb_turn_and_never_eats_motion() {
+        let mut est = HeadingEstimator::new();
+        let props = SkeletonProportions::DEFAULT;
+        let q0: Orientation = Rotation::IDENTITY;
+
+        // Warm into resting for 1.5 s.
+        for tick in 0..=75 {
+            let snaps = [
+                snap(Bone::Head, q0, 0.0, true),
+                snap(Bone::Hip, q0, 0.2, false),
+                snap(Bone::LeftUpperLeg, q0, 0.2, false),
+            ];
+            let out = est.step(ms(tick * 20), &snaps, props, [0.0; 2], [0.0; 2], true);
+            if tick == 75 {
+                assert!(out[Bone::LeftUpperLeg.index()].resting);
+            }
+        }
+
+        // Slowly turn ONLY LeftUpperLeg at 10 deg/s for 2.5 s (25 deg total).
+        // RestDetector must unlock quickly and never eat the turn into correction.
+        let mut unlocked_by_300ms = false;
+        let mut final_corr_deg = 0.0_f32;
+        for step_i in 1..=125 {
+            let t = ms((75 + step_i) * 20);
+            let yaw = (10.0_f32 * (step_i as f32 * 0.02)).to_radians();
+            let q_leg: Orientation = yaw_rotation(yaw).into_space();
+            let snaps = [
+                snap(Bone::Head, q0, 0.0, true),
+                snap(Bone::Hip, q0, 0.2, false),
+                snap(Bone::LeftUpperLeg, q_leg, 0.2, false),
+            ];
+            let out = est.step(t, &snaps, props, [0.0; 2], [0.0; 2], true);
+            if step_i == 15 {
+                unlocked_by_300ms = !out[Bone::LeftUpperLeg.index()].resting;
+            }
+            final_corr_deg = out[Bone::LeftUpperLeg.index()].yaw_rad.to_degrees().abs();
+        }
+        assert!(
+            unlocked_by_300ms,
+            "single-limb 10 deg/s turn must exit Resting within 300 ms"
+        );
+        assert!(
+            final_corr_deg < 1.5,
+            "slow single-limb turn must not be eaten into yaw correction, got {final_corr_deg:.2} deg"
+        );
+    }
+
+    #[test]
+    fn seated_knees_together_never_shoves_thigh_left() {
+        let mut est = HeadingEstimator::new();
+        let props = SkeletonProportions::DEFAULT;
+        let q0: Orientation = Rotation::IDENTITY;
+        // Seated thighs pitched 65 deg forward with knees turned slightly inward (-10 deg sep).
+        let q_left: Orientation = Rotation::<WorldSpace, WorldSpace>::from_euler_yxz(
+            65.0_f32.to_radians(),
+            (-5.0_f32).to_radians(),
+            0.0,
+        )
+        .into_space();
+        let q_right: Orientation = Rotation::<WorldSpace, WorldSpace>::from_euler_yxz(
+            65.0_f32.to_radians(),
+            5.0_f32.to_radians(),
+            0.0,
+        )
+        .into_space();
+
+        let mut max_left_deg = 0.0_f32;
+        let mut max_right_deg = 0.0_f32;
+        for tick in 0..=500 {
+            let snaps = [
+                snap(Bone::Head, q0, 0.0, true),
+                snap(Bone::Hip, q0, 0.2, false),
+                snap(Bone::LeftUpperLeg, q_left, 0.2, false),
+                snap(Bone::RightUpperLeg, q_right, 0.2, false),
+            ];
+            let out = est.step(ms(tick * 20), &snaps, props, [0.0; 2], [0.0; 2], true);
+            max_left_deg =
+                max_left_deg.max(out[Bone::LeftUpperLeg.index()].yaw_rad.to_degrees().abs());
+            max_right_deg =
+                max_right_deg.max(out[Bone::RightUpperLeg.index()].yaw_rad.to_degrees().abs());
+        }
+        assert!(
+            max_left_deg < 1.5 && max_right_deg < 1.5,
+            "seated knees together must not shove thighs, got L={max_left_deg:.2} deg R={max_right_deg:.2} deg"
+        );
+    }
+
+    #[test]
     fn knee_2dof_recovers_injected_heading_error_without_screw_home_bias() {
         let mut est = HeadingEstimator::new();
         let props = SkeletonProportions::DEFAULT;
@@ -589,7 +685,7 @@ mod tests {
         // Now feet remain planted/resting while user leans/squats forward and back, producing
         // HMD horizontal excursion consistent with TRUE thigh orientation (without the 10 deg error).
         let mut final_err = 10.0_f32;
-        for k in 61..=460 {
+        for k in 61..=1_400 {
             let t_s = (k - 60) as f32 * 0.02;
             let pitch = 0.55 * (1.0 - (1.8 * t_s).cos()) * 0.5;
             let q_thigh_true: Orientation =

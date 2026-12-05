@@ -5,12 +5,13 @@ use super::filter::{CONTINUOUS_MAX_STEP_RAD, HeadingFilter, MAX_SLOTS};
 
 const DT_50HZ_S: f64 = 0.02;
 const MIN_CROSS_NORM: f64 = 0.25;
-const MIN_REL_OMEGA_RAD_S: f64 = 0.25;
+const MIN_REL_OMEGA_RAD_S: f64 = 0.50;
 const MAX_OMEGA_JUMP_RAD_S: f64 = 15.0;
-const SIGMA_OMEGA_RAD_S: f64 = 0.20;
-const ANKLE_SIGMA_OMEGA_RAD_S: f64 = 0.30;
-const MIN_J_DELTA: f64 = 0.15;
-const HUBER_C: f64 = 2.0;
+const SIGMA_OMEGA_RAD_S: f64 = 0.45;
+const ANKLE_SIGMA_OMEGA_RAD_S: f64 = 0.60;
+const MIN_J_DELTA: f64 = 0.22;
+const MIN_FISHER_ACC: f64 = 0.45;
+const HUBER_C: f64 = 1.5;
 
 const AXIS_BUF_CAP: usize = 120;
 const AXIS_MIN_SAMPLES: usize = 80;
@@ -285,11 +286,20 @@ impl JointTracker {
             return;
         };
 
-        let sigma_omega = self.kind.sigma_omega_rad_s();
+        let mut sigma_omega = self.kind.sigma_omega_rad_s();
+        if self.diag_done {
+            let max_mismatch = self
+                .diag_parent_deg
+                .unwrap_or(0.0)
+                .max(self.diag_child_deg.unwrap_or(0.0));
+            if max_mismatch > 15.0 {
+                sigma_omega *= f64::from(max_mismatch / 15.0).clamp(1.0, 3.0);
+            }
+        }
         let fisher_sample = (j_delta * j_delta) / (sigma_omega * sigma_omega);
         self.fisher_acc = 0.985 * self.fisher_acc + fisher_sample;
 
-        if j_delta.abs() < MIN_J_DELTA {
+        if j_delta.abs() < MIN_J_DELTA || self.fisher_acc < MIN_FISHER_ACC {
             return;
         }
 

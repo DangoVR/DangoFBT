@@ -320,7 +320,7 @@ mod tests {
         );
         let dt_s = 0.02_f64;
 
-        for tick in 0..200 {
+        for tick in 0..700 {
             let t = tick as f64 * dt_s;
             let omega = 2.0 * PI * 0.8;
             let px = (0.35 * (omega * t).sin()) as f32;

@@ -11,6 +11,11 @@ const ENTRY_ATTITUDE_DELTA_RAD: f32 = 2.0_f32.to_radians();
 const ENTRY_MAX_ACCEL_MPS2: f32 = 0.35;
 const ENTRY_DWELL: Duration = Duration::from_secs(1);
 const MAX_ABSORB_DT: Duration = Duration::from_millis(500);
+const REST_EXIT_ACCEL_MPS2: f32 = 0.45;
+const REST_EXIT_TILT_RAD: f32 = 2.0_f32.to_radians();
+const REST_RATE_WINDOW_MIN_S: f32 = 0.16;
+const REST_MIN_EXIT_RATE_RAD_S: f32 = 1.5_f32.to_radians();
+const REST_MAX_ABSORB_RATE_RAD_S: f32 = 1.5_f32.to_radians();
 const RELOCK_MAX_TILT_RAD: f32 = 5.0_f32.to_radians();
 const RELOCK_BRIEF_WINDOW: Duration = Duration::from_secs(3);
 const KEYFRAME_COUNT: usize = 8;
@@ -41,6 +46,8 @@ pub(super) struct RestDetector {
     resting_axis: usize,
     last_raw_heading_rad: f32,
     last_absorb_at: Option<MonoTime>,
+    rest_tilt_ref: Option<Orientation>,
+    rate_window_anchor: Option<(MonoTime, f32)>,
     move_started_at: Option<MonoTime>,
     keyframes: [Option<RestKeyframe>; KEYFRAME_COUNT],
     keyframe_cursor: usize,
@@ -54,6 +61,8 @@ impl Default for RestDetector {
             resting_axis: 0,
             last_raw_heading_rad: 0.0,
             last_absorb_at: None,
+            rest_tilt_ref: None,
+            rate_window_anchor: None,
             move_started_at: None,
             keyframes: [None; KEYFRAME_COUNT],
             keyframe_cursor: 0,
@@ -67,8 +76,10 @@ impl RestDetector {
     }
 
     pub(super) fn on_continuity_gap(&mut self) {
-        // Keep Resting classification across brief continuity gaps/WOM, but drop timing anchors.
+        // Keep Resting classification and tilt ref across brief continuity gaps/WOM,
+        // but drop timing anchors so resumed samples never absorb a stale gap.
         self.last_absorb_at = None;
+        self.rate_window_anchor = None;
         self.anchor = None;
     }
 
@@ -120,51 +131,51 @@ impl RestDetector {
                 let self_dyaw = tracker_yaw(prev_cal).signed_radians_to(tracker_yaw(calibrated));
                 if (self_dyaw - cm_delta).abs() <= COMMON_MODE_MATCH_TOL_RAD {
                     if self.is_resting() {
-                        self.push_keyframe(at, base_world, calibrated);
-                        self.motion = RestMotion::Moving;
-                        self.move_started_at = Some(at);
-                        self.last_absorb_at = None;
+                        self.exit_resting(at, raw, base_world, calibrated);
+                    } else {
+                        self.anchor = Some((at, raw));
                     }
-                    self.anchor = Some((at, raw));
                     return 0.0;
                 }
             }
         }
 
-        let Some((since, anchor_raw)) = self.anchor else {
-            self.anchor = Some((at, raw));
-            return 0.0;
-        };
-
-        let delta_angle = anchor_raw.attitude().angle_between(raw.attitude());
-        let moving = delta_angle > ENTRY_ATTITUDE_DELTA_RAD || (!self.is_resting() && !low_accel);
-
-        if moving {
-            self.anchor = Some((at, raw));
-            if self.is_resting() {
-                self.push_keyframe(at, base_world, calibrated);
-                self.motion = RestMotion::Moving;
-                self.move_started_at = Some(at);
-                self.last_absorb_at = None;
-            }
-            return 0.0;
-        }
-
         if !self.is_resting() {
+            let Some((since, anchor_raw)) = self.anchor else {
+                self.anchor = Some((at, raw));
+                return 0.0;
+            };
+            let delta_angle = anchor_raw.attitude().angle_between(raw.attitude());
+            if delta_angle > ENTRY_ATTITUDE_DELTA_RAD || !low_accel {
+                self.anchor = Some((at, raw));
+                return 0.0;
+            }
             let held = at.checked_since(since).unwrap_or_default();
             if held >= ENTRY_DWELL && low_accel {
-                self.enter_resting(at, raw, base_world, calibrated, prior_rate_rad_s);
+                return self.enter_resting(at, raw, base_world, calibrated, prior_rate_rad_s);
             }
             return 0.0;
         }
 
-        // Incremental raw-heading absorption while resting.
+        // Resting exit checks: never slide the tilt reference or absorb genuine human motion.
+        let high_accel = accel_mps2.is_some_and(|a| a.length() > REST_EXIT_ACCEL_MPS2);
+        let tilted = self
+            .rest_tilt_ref
+            .is_some_and(|tref| tilt_angle_between(tref, calibrated) > REST_EXIT_TILT_RAD);
+        if high_accel || tilted {
+            self.exit_resting(at, raw, base_world, calibrated);
+            return 0.0;
+        }
+
+        // Keep `anchor` updated only for common-mode chair-spin comparison; motion exit is
+        // governed by fixed `rest_tilt_ref`, `high_accel`, and bounded yaw-rate checks below.
         self.anchor = Some((at, raw));
         let heading = planar_angle(base_world.to_mat3(), self.resting_axis);
         let prev_heading = Angle::from_radians(self.last_raw_heading_rad);
         self.last_raw_heading_rad = heading.radians();
 
         let Some(prev_at) = self.last_absorb_at.replace(at) else {
+            self.rate_window_anchor = Some((at, heading.radians()));
             return 0.0;
         };
         let dt = at
@@ -174,12 +185,51 @@ impl RestDetector {
         if dt.is_zero() {
             return 0.0;
         }
+        let dt_s = dt.as_secs_f32();
         let d_raw = prev_heading.signed_radians_to(heading);
-        let max_step = 5.0_f32.to_radians();
-        if d_raw.abs() > max_step {
+        let exit_rate = (3.5 * prior_rate_rad_s).max(REST_MIN_EXIT_RATE_RAD_S);
+        if (d_raw.abs() / dt_s) > exit_rate * 1.5 {
+            self.exit_resting(at, raw, base_world, calibrated);
             return 0.0;
         }
-        -d_raw
+
+        if let Some((win_at, win_heading)) = self.rate_window_anchor {
+            if let Some(win_dur) = at.checked_since(win_at) {
+                let win_dt = win_dur.as_secs_f32();
+                if win_dt >= REST_RATE_WINDOW_MIN_S {
+                    let win_dyaw = Angle::from_radians(win_heading)
+                        .signed_radians_to(heading)
+                        .abs();
+                    if win_dyaw > exit_rate * win_dt + 0.35_f32.to_radians() {
+                        self.exit_resting(at, raw, base_world, calibrated);
+                        return 0.0;
+                    }
+                    self.rate_window_anchor = Some((at, heading.radians()));
+                }
+            }
+        } else {
+            self.rate_window_anchor = Some((at, heading.radians()));
+        }
+
+        let max_absorb =
+            (3.0 * prior_rate_rad_s).clamp(0.4_f32.to_radians(), REST_MAX_ABSORB_RATE_RAD_S) * dt_s;
+        -d_raw.clamp(-max_absorb, max_absorb)
+    }
+
+    fn exit_resting(
+        &mut self,
+        at: MonoTime,
+        raw: RawRotation,
+        base_world: Orientation,
+        calibrated: Orientation,
+    ) {
+        self.push_keyframe(at, base_world, calibrated);
+        self.motion = RestMotion::Moving;
+        self.move_started_at = Some(at);
+        self.last_absorb_at = None;
+        self.rest_tilt_ref = None;
+        self.rate_window_anchor = None;
+        self.anchor = Some((at, raw));
     }
 
     fn enter_resting(
@@ -189,10 +239,10 @@ impl RestDetector {
         base_world: Orientation,
         calibrated: Orientation,
         prior_rate_rad_s: f32,
-    ) {
+    ) -> f32 {
         let axis = least_vertical_axis(base_world);
         let current_heading = planar_angle(base_world.to_mat3(), axis);
-        let mut target_heading = current_heading.radians();
+        let mut relock_d_delta = 0.0_f32;
 
         // Drift-envelope relock: only snap back to a recent stationary keyframe when the brief
         // excursion (< 3s) stayed within tilt tolerance and the yaw change falls inside the
@@ -215,14 +265,13 @@ impl RestDetector {
                 if tilt_angle_between(kf.tilt_ref, calibrated) > RELOCK_MAX_TILT_RAD {
                     continue;
                 }
-                let dyaw = Angle::from_radians(kf.raw_heading_rad)
-                    .signed_radians_to(current_heading)
-                    .abs();
+                let signed_dyaw =
+                    Angle::from_radians(kf.raw_heading_rad).signed_radians_to(current_heading);
                 let envelope =
                     2.5 * prior_rate_rad_s.max(0.10_f32.to_radians()) * elapsed.as_secs_f32()
                         + 0.5_f32.to_radians();
-                if dyaw <= envelope {
-                    target_heading = kf.raw_heading_rad;
+                if signed_dyaw.abs() <= envelope {
+                    relock_d_delta = -signed_dyaw;
                     break;
                 }
             }
@@ -231,9 +280,12 @@ impl RestDetector {
         self.anchor = Some((at, raw));
         self.motion = RestMotion::Resting;
         self.resting_axis = axis;
-        self.last_raw_heading_rad = target_heading;
+        self.last_raw_heading_rad = current_heading.radians();
         self.last_absorb_at = Some(at);
+        self.rest_tilt_ref = Some(calibrated);
+        self.rate_window_anchor = Some((at, current_heading.radians()));
         self.move_started_at = None;
+        relock_d_delta
     }
 
     fn push_keyframe(&mut self, at: MonoTime, base_world: Orientation, calibrated: Orientation) {

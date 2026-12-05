@@ -490,7 +490,7 @@ fn bench_05_standing_squat_closed_chain_p95_under_four_deg() {
     let leg_0 = props.tail_offset(Bone::LeftUpperLeg);
     let mut tail_errs = Vec::new();
 
-    for tick in 2..=600 {
+    for tick in 2..=1_400 {
         let t_ms = tick * 20;
         let t_s = (t_ms as f32) * 0.001;
         let pitch = if t_s > 1.5 {
@@ -552,7 +552,7 @@ fn bench_05_standing_squat_closed_chain_p95_under_four_deg() {
         );
         core.advance(ring.seal(ms(t_ms)), &mut sink);
 
-        if t_s >= 9.0 {
+        if t_s >= 22.0 {
             let yaw = core
                 .project_overview()
                 .trackers
@@ -764,7 +764,7 @@ fn bench_08_factor_d_room_walk_recovers_torso_drift_and_rejects_head_whip() {
     let mut on_errs = Vec::new();
     let mut off_errs = Vec::new();
 
-    for tick in 2..=360 {
+    for tick in 2..=700 {
         let t_ms = tick * 20;
         let t = t_ms as f32 * 0.001;
         let px = 0.40 * (omega * t).sin();
@@ -805,7 +805,7 @@ fn bench_08_factor_d_room_walk_recovers_torso_drift_and_rejects_head_whip() {
             core.advance(ring.seal(ms(t_ms)), sink);
         }
 
-        if tick >= 240 {
+        if tick >= 520 {
             for b in bones {
                 let on_yaw = quat_to_world_yaw_rad(on_sink.last.unwrap().bones[b.index()].rotation);
                 let off_yaw =

@@ -3,8 +3,8 @@ use slimevr_domain::{Bone, Point, SkeletonProportions, Vector, WorldSpace};
 use super::Orientation;
 use super::filter::{HeadingFilter, MAX_SLOTS, SPARSE_MAX_STEP_RAD};
 
-const MIN_HEAD_DISPLACEMENT_M: f64 = 0.07;
-const PEAK_EMIT_DISPLACEMENT_M: f64 = 0.14;
+const MIN_HEAD_DISPLACEMENT_M: f64 = 0.12;
+const PEAK_EMIT_DISPLACEMENT_M: f64 = 0.20;
 const MAX_HEAD_OMEGA_RAD_S: f64 = 1.5;
 const MIN_H_NORM_M_PER_RAD: f64 = 0.05;
 const HUBER_C: f64 = 2.0;
@@ -124,8 +124,18 @@ impl ClosedChainManager {
                 EndpointKind::Pelvis => pelvis_resting
                     .then_some(Bone::Hip)
                     .filter(|b| base_rots[b.index()].is_some()),
-                EndpointKind::LeftFoot if !pelvis_updated => left_ep,
-                EndpointKind::RightFoot if !pelvis_updated => right_ep,
+                EndpointKind::LeftFoot
+                    if !pelvis_updated
+                        && !(pelvis_resting && resting_bones[Bone::LeftUpperLeg.index()]) =>
+                {
+                    left_ep
+                }
+                EndpointKind::RightFoot
+                    if !pelvis_updated
+                        && !(pelvis_resting && resting_bones[Bone::RightUpperLeg.index()]) =>
+                {
+                    right_ep
+                }
                 _ => None,
             };
 
@@ -208,7 +218,7 @@ impl ClosedChainManager {
                 continue;
             }
 
-            let sigma_pos = 0.025 + 0.08 * dp_norm;
+            let sigma_pos = 0.05 + 0.14 * dp_norm;
             let foot_scale = if kind == EndpointKind::Pelvis || active_foot_count <= 1 {
                 1.0
             } else {

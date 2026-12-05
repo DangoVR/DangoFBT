@@ -6,9 +6,9 @@ use super::filter::{GUARD_MAX_STEP_RAD, HeadingFilter, MAX_SLOTS};
 use super::{Orientation, has_yaw, tracker_yaw, yaw_rotation};
 use crate::skeleton::knee_alignment_delta_deg;
 
-const CROSS_MARGIN_RAD: f32 = -5.0_f32.to_radians();
-const CROSS_SIGMA_RAD: f64 = 8.0_f64.to_radians();
-const ROM_SIGMA_RAD: f64 = 10.0_f64.to_radians();
+const CROSS_MARGIN_RAD: f32 = -15.0_f32.to_radians();
+const CROSS_SIGMA_RAD: f64 = 18.0_f64.to_radians();
+const ROM_SIGMA_RAD: f64 = 20.0_f64.to_radians();
 const MIN_ROM_SENSITIVITY: f64 = 0.25;
 const HUBER_C: f64 = 2.0;
 
@@ -17,6 +17,7 @@ const HUBER_C: f64 = 2.0;
 pub(super) fn apply_guards(
     base_rots: &[Option<Orientation>; slimevr_domain::BONE_COUNT],
     bone_slots: &[Option<usize>; slimevr_domain::BONE_COUNT],
+    resting_bones: &[bool; slimevr_domain::BONE_COUNT],
     knee_valgus_standing_deg: [f32; 2],
     knee_valgus_bent_deg: [f32; 2],
     filter: &mut HeadingFilter,
@@ -40,7 +41,8 @@ pub(super) fn apply_guards(
         (Bone::LeftUpperLeg, Bone::RightUpperLeg),
         (Bone::LeftLowerLeg, Bone::RightLowerLeg),
     ] {
-        if let (Some((ql, sl)), Some((qr, sr))) = (cal_of(left, filter), cal_of(right, filter))
+        if !(resting_bones[left.index()] && resting_bones[right.index()])
+            && let (Some((ql, sl)), Some((qr, sr))) = (cal_of(left, filter), cal_of(right, filter))
             && (sl.is_some() || sr.is_some())
             && is_upright_leg(ql)
             && is_upright_leg(qr)
@@ -81,6 +83,9 @@ pub(super) fn apply_guards(
     ];
 
     for (parent, child) in PAIRS {
+        if resting_bones[parent.index()] && resting_bones[child.index()] {
+            continue;
+        }
         let (Some(qp_base), Some(qc_base)) = (base_rots[parent.index()], base_rots[child.index()])
         else {
             continue;
@@ -156,7 +161,8 @@ pub(super) fn apply_guards(
 }
 
 fn is_upright_leg(rot: Orientation) -> bool {
-    rot.to_mat3()[1][1] > 0.35
+    // Strictly standing upright (< 38 deg from vertical) so seated legs never trigger anti-crossing.
+    rot.to_mat3()[1][1] > 0.78
 }
 
 fn hard_rom_excess(child: Bone, local: LocalRotation) -> f32 {
@@ -172,8 +178,8 @@ fn hard_rom_excess(child: Bone, local: LocalRotation) -> f32 {
             let varus = swing_xz * flex.inverse();
             let flex_angle = axis_twist_angle(flex, Vector::X);
             let flex_deg = (-flex_angle.radians().to_degrees()).clamp(0.0, 90.0);
-            let max_yaw = (20.0 + 25.0 * (flex_deg / 90.0) + 5.0).to_radians();
-            let varus_excess = (quat_angle(varus) - 22.0_f32.to_radians()).max(0.0);
+            let max_yaw = (20.0 + 25.0 * (flex_deg / 90.0) + 15.0).to_radians();
+            let varus_excess = (quat_angle(varus) - 30.0_f32.to_radians()).max(0.0);
             let yaw_excess = (quat_angle(twist_y) - max_yaw).max(0.0);
             varus_excess.hypot(yaw_excess)
         }
@@ -182,18 +188,18 @@ fn hard_rom_excess(child: Bone, local: LocalRotation) -> f32 {
             let flex_axis = Vector::Z.scale(-side);
             let flex = twist_about(swing_xz, flex_axis);
             let sideways = swing_xz * flex.inverse();
-            let sideways_excess = (quat_angle(sideways) - 22.0_f32.to_radians()).max(0.0);
-            let twist_excess = (quat_angle(twist_y) - 100.0_f32.to_radians()).max(0.0);
+            let sideways_excess = (quat_angle(sideways) - 30.0_f32.to_radians()).max(0.0);
+            let twist_excess = (quat_angle(twist_y) - 110.0_f32.to_radians()).max(0.0);
             sideways_excess.hypot(twist_excess)
         }
         Bone::LeftFoot | Bone::RightFoot => {
             let [_, y, _] = local.to_euler_yxz();
-            (y.abs() - 25.0_f32.to_radians()).max(0.0)
+            (y.abs() - 35.0_f32.to_radians()).max(0.0)
         }
         Bone::LeftUpperLeg | Bone::RightUpperLeg => {
             let (_, twist_y) = local.swing_twist_y();
-            let twist_excess = (quat_angle(twist_y) - 65.0_f32.to_radians()).max(0.0);
-            let total_excess = (quat_angle(local) - 125.0_f32.to_radians()).max(0.0);
+            let twist_excess = (quat_angle(twist_y) - 75.0_f32.to_radians()).max(0.0);
+            let total_excess = (quat_angle(local) - 135.0_f32.to_radians()).max(0.0);
             twist_excess.hypot(total_excess)
         }
         _ => 0.0,
