@@ -1083,6 +1083,154 @@ fn fallback_routing_persists_torso_and_legs_only_excluding_arms_and_sole_tracker
 }
 
 #[test]
+fn hid_trackers_never_enter_fallback_on_timeout_sleep_or_disconnect() {
+    let mut core = engine();
+    let mut ring = AdmissionRing::new(64, 8);
+    let mut out = Collect::default();
+
+    // Driver HMD so automatic SteamVR routing is active.
+    let head_ch = channel(1, 0);
+    admit(&mut ring, 0, open(head_ch, TransportOrigin::Driver));
+    admit(
+        &mut ring,
+        0,
+        registered(
+            head_ch,
+            HardwareTrackerId::Driver {
+                hardware_id: "hmd".into(),
+            },
+            Some(Bone::Head),
+        ),
+    );
+    admit(&mut ring, 0, sample(head_ch, 0, 0.0));
+
+    let thigh_ch = channel(2, 0);
+    let shin_ch = channel(3, 0);
+    admit(&mut ring, 1, open(thigh_ch, TransportOrigin::HidV3));
+    admit(&mut ring, 1, open(shin_ch, TransportOrigin::HidV3));
+    admit(
+        &mut ring,
+        2,
+        registered(
+            thigh_ch,
+            HardwareTrackerId::HidRadioV3 {
+                hardware_id: [0x20, 0, 0, 0, 0, 0, 0, 1],
+            },
+            None,
+        ),
+    );
+    admit(
+        &mut ring,
+        2,
+        registered(
+            shin_ch,
+            HardwareTrackerId::HidRadioV3 {
+                hardware_id: [0x20, 0, 0, 0, 0, 0, 0, 2],
+            },
+            None,
+        ),
+    );
+    admit(&mut ring, 3, sample(thigh_ch, 3, 0.25));
+    admit(&mut ring, 3, sample(shin_ch, 3, 0.05));
+    core.advance(ring.seal(ms(10)), &mut out);
+
+    let ov = core.project_overview();
+    let epoch = ov.profile_epoch;
+    let thigh_key = ov.trackers[1].key;
+    let shin_key = ov.trackers[2].key;
+    admit(
+        &mut ring,
+        20,
+        command(
+            100,
+            Command::AssignTracker {
+                tracker: thigh_key,
+                epoch,
+                bone: Some(Bone::LeftUpperLeg),
+            },
+        ),
+    );
+    admit(
+        &mut ring,
+        21,
+        command(
+            101,
+            Command::AssignTracker {
+                tracker: shin_key,
+                epoch,
+                bone: Some(Bone::LeftLowerLeg),
+            },
+        ),
+    );
+    core.advance(ring.seal(ms(30)), &mut out);
+    assert!(core.solver_input_active(Bone::LeftUpperLeg).0);
+
+    // 1. HID_TIMEOUT (2 s) without WOM packet -> Active(TimedOut):
+    //    HID tracker must NOT enter fallback and must preserve its last solver orientation.
+    admit(&mut ring, 1_500, sample(shin_ch, 1_500, 0.1));
+    core.advance(ring.seal(ms(2_500)), &mut out);
+    let ov_to = core.project_overview();
+    let thigh_to = ov_to.trackers.iter().find(|t| t.key == thigh_key).unwrap();
+    assert_eq!(
+        thigh_to.status,
+        TrackerStatus::Active(ActiveStatus::TimedOut)
+    );
+    assert!(
+        !thigh_to.fallback_active,
+        "HID tracker must never enter fallback on TimedOut"
+    );
+    assert!(
+        core.solver_input_active(Bone::LeftUpperLeg).0,
+        "TimedOut HID tracker must preserve its last real solver orientation"
+    );
+
+    // 2. Wake + WOM sleep -> Active(Sleeping): still no fallback, solver input preserved.
+    admit(&mut ring, 3_000, sample(thigh_ch, 3_000, 0.3));
+    admit(&mut ring, 3_000, sample(shin_ch, 3_000, 0.1));
+    admit(
+        &mut ring,
+        3_100,
+        WorldInput::Ingress(IngressEvent::WakeOnMotion {
+            channel: thigh_ch,
+            captured_at: CaptureTime(ms(3_100)),
+            deadline: Some(ms(6_100)),
+        }),
+    );
+    admit(&mut ring, 4_500, sample(shin_ch, 4_500, 0.15));
+    core.advance(ring.seal(ms(5_500)), &mut out);
+    let ov_sleep = core.project_overview();
+    let thigh_sleep = ov_sleep
+        .trackers
+        .iter()
+        .find(|t| t.key == thigh_key)
+        .unwrap();
+    assert_eq!(
+        thigh_sleep.status,
+        TrackerStatus::Active(ActiveStatus::Sleeping)
+    );
+    assert!(!thigh_sleep.fallback_active);
+    assert!(core.solver_input_active(Bone::LeftUpperLeg).0);
+
+    // 3. Disconnect -> Disconnected: no zombie fallback route, solver input & route drop cleanly.
+    admit(&mut ring, 6_000, close(thigh_ch));
+    core.advance(ring.seal(ms(6_000)), &mut out);
+    let ov_disc = core.project_overview();
+    let thigh_disc = ov_disc
+        .trackers
+        .iter()
+        .find(|t| t.key == thigh_key)
+        .unwrap();
+    assert_eq!(thigh_disc.status, TrackerStatus::Disconnected);
+    assert!(!thigh_disc.fallback_active);
+    assert!(!core.solver_input_active(Bone::LeftUpperLeg).0);
+    assert_eq!(
+        core.topology_log().latest().active_routes[Bone::LeftUpperLeg.index()]
+            & slimevr_domain::ROUTE_DRIVER,
+        0
+    );
+}
+
+#[test]
 fn connection_health_tracks_freeze_reconnect_ignores_wom_sleep_and_bounds_events() {
     use crate::{ConnectionEventReason, MAX_CONNECTION_EVENTS};
 

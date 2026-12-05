@@ -340,12 +340,19 @@ impl World {
                     | TrackerStatus::Error
                     | TrackerStatus::Active(ActiveStatus::TimedOut)
             );
-            let is_physical = self
-                .trackers
-                .facts(row.key)
-                .is_some_and(|facts| !is_output_transport(facts.origin));
+            // HID trackers use Wake-on-Motion (WOM); a missed WOM packet trips the 2 s HID
+            // timeout (`Active(TimedOut)`), where clearing solver input to a guessed fallback
+            // pose would snap stationary limbs and drop heading state instead of holding the
+            // last real orientation. Restrict offline fallback persistence to non-HID origins.
+            let is_fallback_eligible = self.trackers.facts(row.key).is_some_and(|facts| {
+                !is_output_transport(facts.origin)
+                    && !matches!(
+                        facts.origin,
+                        TransportOrigin::HidLegacy | TransportOrigin::HidV3
+                    )
+            });
             let active_fallback = enabled
-                && is_physical
+                && is_fallback_eligible
                 && is_dead
                 && row.assigned_bone.is_some_and(|bone| {
                     fallback_group_index(bone).is_some_and(|group_idx| {
