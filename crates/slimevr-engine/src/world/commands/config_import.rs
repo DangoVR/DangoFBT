@@ -226,8 +226,16 @@ impl World {
                     for (&bone, &offset) in &config.bone_offsets {
                         input.bone_offsets.insert(bone, offset);
                     }
+                    input.joint_axes = if save_mounting {
+                        slimevr_solver::JointSensorAxes {
+                            proximal: config.joint_axes.proximal,
+                            distal: config.joint_axes.distal,
+                        }
+                    } else {
+                        slimevr_solver::JointSensorAxes::default()
+                    };
                 }
-                self.invalidate_stay_aligned(key);
+                self.invalidate_stay_aligned_drift(key);
                 let mut updated_pos = None;
                 let mut has_raw_pos = false;
                 if let Some(input) = self.inputs.get_mut(&key) {

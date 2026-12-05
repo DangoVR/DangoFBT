@@ -83,7 +83,7 @@ impl World {
                     input.temp_history.clear();
                     input.clear_heading_histories();
                     if let Some(bone) = bone {
-                        self.heading.invalidate_bone(bone);
+                        self.heading.invalidate_bone_drift(bone);
                     }
                 } else if input.transport_status == TrackerStatus::Active(ActiveStatus::TimedOut)
                     && let Some(bone) = bone
@@ -148,7 +148,7 @@ impl World {
         }
         if !now_present {
             if let Some(bone) = bone {
-                self.heading.invalidate_bone(bone);
+                self.heading.invalidate_bone_drift(bone);
             }
         } else if !prev_present && let Some(bone) = bone {
             self.heading.on_continuity_gap(bone);

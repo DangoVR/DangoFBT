@@ -19,7 +19,8 @@ pub use calibration::{
     estimate_step_mounting,
 };
 pub use heading::{
-    HeadingEstimator, HeadingOutput, HeadingTrackerSnapshot, has_yaw, tracker_yaw, yaw_rotation,
+    HeadingEstimator, HeadingOutput, HeadingTrackerSnapshot, JointSensorAxes, has_yaw, tracker_yaw,
+    yaw_rotation,
 };
 pub use resets::{
     ArmsMountingPose, ResetAvailability, ResetLifecycle, ResetOptions, ResetTracker, ResetsManager,

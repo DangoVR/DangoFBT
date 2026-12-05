@@ -10,6 +10,22 @@ use super::json::{
     parse_object, read_version, string_array, take_object, vector,
 };
 
+/// Persisted 2-DoF functional joint axes in the tracker's sensor PCB frame.
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+pub struct JointAxesConfig {
+    /// Axis used when this tracker is the child of a 2-DoF joint (Knee child, Ankle child, Elbow child).
+    pub proximal: Option<[f32; 3]>,
+    /// Axis used when this tracker is the parent of a 2-DoF joint (Knee parent, Ankle parent, Elbow parent).
+    pub distal: Option<[f32; 3]>,
+}
+
+impl JointAxesConfig {
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.proximal.is_none() && self.distal.is_none()
+    }
+}
+
 /// Per-tracker preferences shared between profiles. Quaternions are stored in XYZW order.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TrackerConfig {
@@ -17,6 +33,7 @@ pub struct TrackerConfig {
     pub custom_name: Option<String>,
     pub mounting_orientation: [f32; 4],
     pub mounting_reset_orientation: Option<[f32; 4]>,
+    pub joint_axes: JointAxesConfig,
     pub mag_enabled: Option<bool>,
     pub bone_offsets: BTreeMap<Bone, [f32; 3]>,
 }
@@ -28,6 +45,7 @@ impl Default for TrackerConfig {
             custom_name: None,
             mounting_orientation: [0.0, 0.0, 0.0, 1.0],
             mounting_reset_orientation: None,
+            joint_axes: JointAxesConfig::default(),
             mag_enabled: None,
             bone_offsets: BTreeMap::new(),
         }
@@ -98,6 +116,7 @@ impl DevicesConfig {
         if tracker.body_part != bone {
             tracker.body_part = bone;
             tracker.mounting_reset_orientation = None;
+            tracker.joint_axes = JointAxesConfig::default();
         }
     }
 
@@ -109,6 +128,7 @@ impl DevicesConfig {
         let tracker = self.trackers.entry(id.to_string()).or_default();
         tracker.mounting_orientation = mounting.xyzw();
         tracker.mounting_reset_orientation = None;
+        tracker.joint_axes = JointAxesConfig::default();
     }
 
     pub fn allow_udp_device(&mut self, mac_or_host: &str) -> bool {
@@ -206,6 +226,12 @@ fn merge_tracker(
     if imp_tracker.mounting_reset_orientation.is_some() {
         existing.mounting_reset_orientation = imp_tracker.mounting_reset_orientation;
     }
+    if imp_tracker.joint_axes.proximal.is_some() {
+        existing.joint_axes.proximal = imp_tracker.joint_axes.proximal;
+    }
+    if imp_tracker.joint_axes.distal.is_some() {
+        existing.joint_axes.distal = imp_tracker.joint_axes.distal;
+    }
     if imp_tracker.mag_enabled.is_some() {
         existing.mag_enabled = imp_tracker.mag_enabled;
     }
@@ -241,6 +267,28 @@ fn parse_tracker_entry(value: &Value) -> Result<TrackerConfig, ConfigError> {
         None | Some(Value::Null) => None,
         Some(value) => Some(coordinates(value, ["x", "y", "z", "w"])?),
     };
+    let joint_axes = match fields.get("jointAxes") {
+        None | Some(Value::Null) => JointAxesConfig::default(),
+        Some(value) => {
+            let axes = value
+                .as_object()
+                .ok_or_else(|| ConfigError::schema("invalid jointAxes"))?;
+            let parse_axis = |key: &str| -> Result<Option<[f32; 3]>, ConfigError> {
+                match axes.get(key) {
+                    None | Some(Value::Null) => Ok(None),
+                    Some(val) => {
+                        let v = coordinates(val, ["x", "y", "z"])?;
+                        let n2 = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
+                        Ok((n2.is_finite() && n2 >= 0.25).then_some(v))
+                    }
+                }
+            };
+            JointAxesConfig {
+                proximal: parse_axis("proximal")?,
+                distal: parse_axis("distal")?,
+            }
+        }
+    };
     let mut bone_offsets = BTreeMap::new();
     if let Some(value) = fields.get("boneOffsets") {
         let fields = value
@@ -256,6 +304,7 @@ fn parse_tracker_entry(value: &Value) -> Result<TrackerConfig, ConfigError> {
         body_part,
         mounting_orientation,
         mounting_reset_orientation,
+        joint_axes,
         bone_offsets,
         custom_name: get_opt(fields, "customName", Value::as_str)?.map(str::to_owned),
         mag_enabled: get_opt(fields, "magEnabled", Value::as_bool)?,
@@ -311,7 +360,7 @@ fn encode_tracker(tracker: &TrackerConfig) -> Result<Value, ConfigError> {
         .map(|values| vector(["x", "y", "z", "w"], values))
         .transpose()?
         .unwrap_or(Value::Null);
-    Ok(Value::Object(object([
+    let mut encoded = object([
         (
             "bodyPart",
             tracker
@@ -332,7 +381,18 @@ fn encode_tracker(tracker: &TrackerConfig) -> Result<Value, ConfigError> {
             tracker.mag_enabled.map_or(Value::Null, Value::from),
         ),
         ("boneOffsets", Value::Object(bone_offsets)),
-    ])))
+    ]);
+    if !tracker.joint_axes.is_empty() {
+        let mut axes = Object::new();
+        if let Some(proximal) = tracker.joint_axes.proximal {
+            axes.insert("proximal".to_owned(), vector(["x", "y", "z"], proximal)?);
+        }
+        if let Some(distal) = tracker.joint_axes.distal {
+            axes.insert("distal".to_owned(), vector(["x", "y", "z"], distal)?);
+        }
+        encoded.insert("jointAxes".to_owned(), Value::Object(axes));
+    }
+    Ok(Value::Object(encoded))
 }
 
 fn encode_dongle(config: &DongleConfig) -> Value {

@@ -47,6 +47,17 @@ impl TrackerCalibration {
         }
     }
 
+    /// Right-side rotation mapping `BoneSpace` vectors into `SensorSpace` (`A * H`, or `A` for
+    /// reliable references) such that `calibrated(raw, 0) * v_bone == (H^-1 * C * raw) * (M * v_bone)`.
+    #[must_use]
+    pub fn bone_to_sensor_basis(self) -> Basis {
+        if self.reliable_reference {
+            self.attitude_alignment
+        } else {
+            self.attitude_alignment * self.heading_alignment
+        }
+    }
+
     fn align(self, raw: Basis) -> Basis {
         self.heading_alignment.inverse()
             * self.heading_correction

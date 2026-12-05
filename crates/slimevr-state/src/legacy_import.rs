@@ -1029,6 +1029,7 @@ fn migrate_devices(root: &Object) -> DevicesConfig {
                     custom_name,
                     mounting_orientation,
                     mounting_reset_orientation,
+                    joint_axes: Default::default(),
                     mag_enabled,
                     bone_offsets: BTreeMap::new(),
                 },

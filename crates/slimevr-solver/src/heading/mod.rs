@@ -13,13 +13,29 @@ use slimevr_domain::{
 use self::accel_procrustes::AccelProcrustesManager;
 use self::closed_chain::ClosedChainManager;
 use self::filter::{HeadingFilter, MAX_SLOTS};
-use self::joint_2dof::{Joint2DofManager, JointKind};
+use self::joint_2dof::{Joint2DofManager, JointKind, JointStepInput};
 use self::rest::{RestDetector, detect_common_mode_yaw_delta};
 use crate::TrackerCalibration;
 
 pub(crate) type Orientation = Rotation<slimevr_domain::BoneSpace, WorldSpace>;
 
 const NOMINAL_STEP_DT_S: f64 = 0.02;
+
+/// Calibrated 2-DoF functional joint axes in a tracker's sensor PCB frame.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct JointSensorAxes {
+    /// Axis used when this bone is the child of a 2-DoF joint (Knee child, Ankle child, Elbow child).
+    pub proximal: Option<[f32; 3]>,
+    /// Axis used when this bone is the parent of a 2-DoF joint (Knee parent, Ankle parent, Elbow parent).
+    pub distal: Option<[f32; 3]>,
+}
+
+impl JointSensorAxes {
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.proximal.is_none() && self.distal.is_none()
+    }
+}
 
 /// Synchronized 50 Hz snapshot for one physical tracker or optical reference.
 #[derive(Debug, Clone, Copy)]
@@ -32,6 +48,7 @@ pub struct HeadingTrackerSnapshot {
     pub position: Option<Point<WorldSpace>>,
     pub prior_rate_rad_s: f32,
     pub enabled: bool,
+    pub joint_axes: JointSensorAxes,
 }
 
 /// Output state written back to each tracker by [`HeadingEstimator::step`].
@@ -41,6 +58,9 @@ pub struct HeadingOutput {
     pub sigma_deg: Option<f32>,
     pub resting: bool,
     pub mounting_mismatch_deg: Option<f32>,
+    pub calibrated_joint_axes: JointSensorAxes,
+    pub cleared_stale_proximal: bool,
+    pub cleared_stale_distal: bool,
 }
 
 /// Synchronized 6-axis magnetometer-free heading estimator combining:
@@ -101,8 +121,32 @@ impl HeadingEstimator {
         self.guard_tick = 0;
     }
 
-    /// Invalidates all estimator state associated with `bone` (on reset, mounting, or detach).
-    pub fn invalidate_bone(&mut self, bone: Bone) {
+    /// Resets transient drift state across all bones while preserving calibrated sensor-frame joint axes.
+    pub fn reset_drift_all(&mut self, clear_raw_ring: bool) {
+        self.filter.reset_all();
+        for detector in &mut self.rest {
+            detector.reset();
+        }
+        self.joints.reset_runtime_all(clear_raw_ring);
+        self.closed_chain.reset_all();
+        self.accel_procrustes.reset_all();
+        self.bone_slot = [None; BONE_COUNT];
+        self.prev_raw_yaw = [None; BONE_COUNT];
+        self.prev_cal_world = [None; BONE_COUNT];
+        self.last_step_at = None;
+        self.guard_tick = 0;
+    }
+
+    /// Resets transient drift state on Full Reset while keeping calibrated sensor-frame joint axes
+    /// (arming residual verification for persisted axes loaded from disk).
+    pub fn on_full_reset(&mut self) {
+        self.reset_drift_all(true);
+        self.joints.on_full_reset();
+    }
+
+    /// Invalidates transient drift state for `bone` (on Yaw Reset, temporary disconnect, or mag toggle)
+    /// while preserving calibrated sensor-frame joint axes.
+    pub fn invalidate_bone_drift(&mut self, bone: Bone) {
         let idx = bone.index();
         if let Some(slot) = self.bone_slot[idx].take() {
             self.filter.clear_slot(slot);
@@ -110,19 +154,43 @@ impl HeadingEstimator {
         self.rest[idx].reset();
         self.prev_raw_yaw[idx] = None;
         self.prev_cal_world[idx] = None;
-        self.joints.reset_bone(bone);
+        self.joints.reset_bone_runtime(bone, true);
         self.closed_chain.reset_bone(bone);
         self.accel_procrustes.reset_bone(bone);
     }
 
-    /// Preserves `Resting` status across brief HID WOM / continuity gaps while dropping
-    /// derivative and closed-chain windows referencing `bone`.
+    /// Invalidates all estimator state AND calibrated joint axes for `bone` (on Mounting Reset,
+    /// Clear Mounting, Manual Mounting, bone reassignment, or permanent detach).
+    pub fn invalidate_bone_mounting(&mut self, bone: Bone, clear_raw_ring: bool) {
+        let idx = bone.index();
+        if let Some(slot) = self.bone_slot[idx].take() {
+            self.filter.clear_slot(slot);
+        }
+        self.rest[idx].reset();
+        self.prev_raw_yaw[idx] = None;
+        self.prev_cal_world[idx] = None;
+        self.joints.reset_bone_mounting(bone, clear_raw_ring);
+        self.closed_chain.reset_bone(bone);
+        self.accel_procrustes.reset_bone(bone);
+    }
+
+    /// Replays buffered pre-mounting raw quaternion pairs with newly solved mounting calibrations
+    /// so `MountingStep` / `MountingPose` can calibrate sensor-frame joint axes immediately.
+    pub fn calibrate_joints_from_raw_history(
+        &mut self,
+        cals: &[Option<TrackerCalibration>; BONE_COUNT],
+    ) -> [JointSensorAxes; BONE_COUNT] {
+        self.joints.calibrate_from_raw_history(cals)
+    }
+
+    /// Preserves `Resting` status and calibrated joint axes across brief HID WOM / continuity gaps
+    /// while dropping derivative and closed-chain windows referencing `bone`.
     pub fn on_continuity_gap(&mut self, bone: Bone) {
         let idx = bone.index();
         self.rest[idx].on_continuity_gap();
         self.prev_raw_yaw[idx] = None;
         self.prev_cal_world[idx] = None;
-        self.joints.reset_bone(bone);
+        self.joints.reset_bone_runtime(bone, true);
         self.closed_chain.reset_bone(bone);
         self.accel_procrustes.reset_bone(bone);
     }
@@ -206,6 +274,8 @@ impl HeadingEstimator {
         }
 
         if !global_enabled {
+            self.step_joints(dt_s, &snap_by_bone, &base_rots, false);
+            self.populate_joint_outputs(&mut out);
             return out;
         }
 
@@ -264,27 +334,8 @@ impl HeadingEstimator {
             );
         }
 
-        // 2. Factor B: 2-DoF Laidig kinematic constraints (knee & elbow).
-        for kind in JointKind::ALL {
-            let (parent, child) = kind.bones();
-            let p_idx = parent.index();
-            let c_idx = child.index();
-            let p_ok = snap_by_bone[p_idx].is_some_and(|s| s.status == ActiveStatus::Ok);
-            let c_ok = snap_by_bone[c_idx].is_some_and(|s| s.status == ActiveStatus::Ok);
-            if p_ok && c_ok {
-                self.joints.step_joint(
-                    kind,
-                    base_rots[p_idx],
-                    base_rots[c_idx],
-                    self.bone_slot[p_idx],
-                    self.bone_slot[c_idx],
-                    &mut self.filter,
-                );
-            } else {
-                self.joints
-                    .step_joint(kind, None, None, None, None, &mut self.filter);
-            }
-        }
+        // 2. Factor B: 2-DoF Laidig kinematic constraints (knee, elbow, ankle).
+        self.step_joints(dt_s, &snap_by_bone, &base_rots, true);
 
         // 3. Factor E: Stationary-endpoint closed-chain anchoring against 6DoF HMD.
         let head_snap = snap_by_bone[Bone::Head.index()]
@@ -338,10 +389,61 @@ impl HeadingEstimator {
                     sigma_deg: self.filter.sigma_deg(slot),
                     resting: resting_bones[idx],
                     mounting_mismatch_deg: self.joints.bone_mounting_mismatch_deg(bone),
+                    ..HeadingOutput::default()
                 };
             }
         }
+        self.populate_joint_outputs(&mut out);
         out
+    }
+
+    fn step_joints(
+        &mut self,
+        dt_s: f64,
+        snap_by_bone: &[Option<&HeadingTrackerSnapshot>; BONE_COUNT],
+        base_rots: &[Option<Orientation>; BONE_COUNT],
+        global_enabled: bool,
+    ) {
+        for kind in JointKind::ALL {
+            let (parent, child) = kind.bones();
+            let p_idx = parent.index();
+            let c_idx = child.index();
+            let input = match (
+                snap_by_bone[p_idx].filter(|s| s.status == ActiveStatus::Ok),
+                snap_by_bone[c_idx].filter(|s| s.status == ActiveStatus::Ok),
+                base_rots[p_idx],
+                base_rots[c_idx],
+            ) {
+                (Some(p_snap), Some(c_snap), Some(q1_base), Some(q2_base)) => {
+                    Some(JointStepInput {
+                        q1_base,
+                        q2_base,
+                        raw1: p_snap.raw,
+                        raw2: c_snap.raw,
+                        cal1: p_snap.calibration,
+                        cal2: c_snap.calibration,
+                        persisted_j1: p_snap.joint_axes.distal,
+                        persisted_j2: c_snap.joint_axes.proximal,
+                        parent_slot: self.bone_slot[p_idx],
+                        child_slot: self.bone_slot[c_idx],
+                        dt_s,
+                        global_enabled,
+                    })
+                }
+                _ => None,
+            };
+            self.joints.step_joint(kind, input, &mut self.filter);
+        }
+    }
+
+    fn populate_joint_outputs(&mut self, out: &mut [HeadingOutput; BONE_COUNT]) {
+        let stale_flags = self.joints.take_stale_cleared_flags();
+        for bone in Bone::ALL {
+            let idx = bone.index();
+            out[idx].calibrated_joint_axes = self.joints.bone_sensor_axes(bone);
+            out[idx].cleared_stale_proximal = stale_flags[idx].0;
+            out[idx].cleared_stale_distal = stale_flags[idx].1;
+        }
     }
 
     fn allocate_slot_for(&mut self, bone: Bone) -> Option<usize> {
@@ -417,6 +519,7 @@ mod tests {
             position: None,
             prior_rate_rad_s: prior_rate_deg_s.to_radians(),
             enabled: true,
+            joint_axes: JointSensorAxes::default(),
         }
     }
 

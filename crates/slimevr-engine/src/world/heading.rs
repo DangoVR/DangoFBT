@@ -1,11 +1,15 @@
 use std::time::Duration;
 
-use slimevr_domain::{BONE_COUNT, Bone, MonoTime, PoseTime, RawRotation, TrackerKey};
-use slimevr_solver::{HeadingTrackerSnapshot, SkeletonSolver};
+use slimevr_domain::{
+    BONE_COUNT, Bone, MonoTime, PoseTime, RawRotation, TrackerIdentity, TrackerKey,
+};
+use slimevr_solver::{HeadingTrackerSnapshot, JointSensorAxes, SkeletonSolver};
+use slimevr_state::JointAxesConfig;
 
 use super::timed_history::ALIGN_LAG;
 use super::tracker_input::{TrackerInput, opt_f32_changed};
 use super::{World, is_output_transport};
+use crate::EngineSink;
 
 const HEADING_SLOT_INTERVAL: Duration = Duration::from_millis(20);
 const HISTORY_HOLD_MAX: Duration = Duration::from_millis(500);
@@ -14,7 +18,12 @@ const MIN_PRIOR_RATE_RAD_S: f32 = 0.05_f32.to_radians();
 impl World {
     /// Steps the synchronized 50 Hz (`PoseTime`) 6-axis heading estimator across all active
     /// bone-assigned trackers and feeds drift-corrected rotations back into `solver`.
-    pub(crate) fn step_heading_slot(&mut self, at: MonoTime, solver: &mut SkeletonSolver) {
+    pub(crate) fn step_heading_slot(
+        &mut self,
+        at: MonoTime,
+        solver: &mut SkeletonSolver,
+        sink: &mut impl EngineSink,
+    ) {
         if self.last_heading_slot_at.is_some_and(|prev| {
             at.checked_since(prev)
                 .is_some_and(|dt| dt < HEADING_SLOT_INTERVAL)
@@ -87,6 +96,7 @@ impl World {
                 position,
                 prior_rate_rad_s,
                 enabled: tracker_enabled,
+                joint_axes: input.joint_axes,
             });
             slot_keys[bone.index()] = Some((row.key, tracker_enabled));
         }
@@ -102,7 +112,9 @@ impl World {
         );
 
         let mut any_telemetry_changed = false;
+        let mut any_joint_axes_saved = false;
         let next_rev = slimevr_domain::Revision(self.revisions.overview_revision.0 + 1);
+        let save_mounting = self.profiles.settings.save_mounting_reset();
 
         for (idx, slot) in slot_keys.into_iter().enumerate() {
             let Some((key, tracker_enabled)) = slot else {
@@ -121,7 +133,24 @@ impl World {
                 (0.0, None, None, false)
             };
 
+            let mut updated_axes = None;
             let updated_rot = if let Some(input) = self.inputs.get_mut(&key) {
+                let mut next_axes = input.joint_axes;
+                if out.cleared_stale_proximal {
+                    next_axes.proximal = None;
+                } else if let Some(p) = out.calibrated_joint_axes.proximal {
+                    next_axes.proximal = Some(p);
+                }
+                if out.cleared_stale_distal {
+                    next_axes.distal = None;
+                } else if let Some(d) = out.calibrated_joint_axes.distal {
+                    next_axes.distal = Some(d);
+                }
+                if joint_axes_changed(input.joint_axes, next_axes) {
+                    input.joint_axes = next_axes;
+                    updated_axes = Some(next_axes);
+                }
+
                 input.heading_yaw_rad = yaw_rad;
                 input.heading_sigma_deg = sigma_deg;
                 input.heading_mounting_mismatch_deg = mounting_mismatch_deg;
@@ -141,6 +170,26 @@ impl World {
             } else {
                 None
             };
+            if let Some(axes) = updated_axes
+                && save_mounting
+                && let Some(row) = self.trackers.get(key)
+                && let TrackerIdentity::Persistent(id) = &row.identity
+            {
+                let entry = self
+                    .profiles
+                    .devices
+                    .trackers
+                    .entry(id.to_string())
+                    .or_default();
+                let next_cfg = JointAxesConfig {
+                    proximal: axes.proximal,
+                    distal: axes.distal,
+                };
+                if entry.joint_axes != next_cfg {
+                    entry.joint_axes = next_cfg;
+                    any_joint_axes_saved = true;
+                }
+            }
             if let Some((rot_at, rot)) = updated_rot {
                 solver.set_rotation(bone, rot_at, rot);
             }
@@ -170,29 +219,55 @@ impl World {
         if any_telemetry_changed {
             self.revisions.overview_revision = next_rev;
         }
+        if any_joint_axes_saved {
+            self.revisions.accepted_revision = self.changed();
+            self.schedule_save(self.revisions.accepted_revision, sink);
+        }
     }
 
-    /// Invalidates all heading state associated with `key` (and its bone), clearing cached
-    /// output fields and updating telemetry when needed.
-    pub(in crate::world) fn invalidate_stay_aligned(&mut self, key: TrackerKey) {
+    /// Invalidates transient heading drift for `key` (Yaw/Full reset) while preserving calibrated
+    /// sensor-frame joint axes.
+    pub(in crate::world) fn invalidate_stay_aligned_drift(&mut self, key: TrackerKey) {
         let bone = self.trackers.get(key).and_then(|row| row.assigned_bone);
         if let Some(bone) = bone {
-            self.heading.invalidate_bone(bone);
+            self.heading.invalidate_bone_drift(bone);
         }
+        self.clear_stay_aligned_cached_output(key, false);
+    }
+
+    /// Invalidates all heading state AND calibrated joint axes for `key` (Mounting Reset,
+    /// Clear Mounting, Manual Mounting, or bone reassignment).
+    pub(in crate::world) fn invalidate_stay_aligned_mounting(
+        &mut self,
+        key: TrackerKey,
+        clear_raw_ring: bool,
+    ) {
+        let bone = self.trackers.get(key).and_then(|row| row.assigned_bone);
+        if let Some(bone) = bone {
+            self.heading.invalidate_bone_mounting(bone, clear_raw_ring);
+        }
+        self.clear_stay_aligned_cached_output(key, true);
+    }
+
+    fn clear_stay_aligned_cached_output(&mut self, key: TrackerKey, clear_joint_axes: bool) {
         let global_enabled = self.profiles.stay_aligned_enabled;
         let Some(input) = self.inputs.get_mut(&key) else {
             return;
         };
+        if clear_joint_axes {
+            input.joint_axes = JointSensorAxes::default();
+            input.heading_mounting_mismatch_deg = None;
+        }
         input.heading_yaw_rad = 0.0;
         input.heading_sigma_deg = None;
-        input.heading_mounting_mismatch_deg = None;
         input.heading_locked = false;
         input.recalibrate(global_enabled);
         let next_yaw_deg = input.stay_aligned_yaw_deg(global_enabled);
+        let next_mismatch = input.stay_aligned_mounting_mismatch_deg(global_enabled);
         if let Some(row) = self.trackers.get(key)
             && (row.stay_aligned_yaw_deg != next_yaw_deg
                 || row.stay_aligned_sigma_deg.is_some()
-                || row.mounting_mismatch_deg.is_some()
+                || row.mounting_mismatch_deg != next_mismatch
                 || row.stay_aligned_locked)
         {
             let revision = self.changed();
@@ -200,7 +275,7 @@ impl World {
                 *row.row_revision = revision;
                 *row.stay_aligned_yaw_deg = next_yaw_deg;
                 *row.stay_aligned_sigma_deg = None;
-                *row.mounting_mismatch_deg = None;
+                *row.mounting_mismatch_deg = next_mismatch;
                 *row.stay_aligned_locked = false;
             }
         }
@@ -210,7 +285,7 @@ impl World {
         let mut bumped = false;
         let stay_aligned = self.profiles.stay_aligned_enabled;
         if !stay_aligned {
-            self.heading.reset_all();
+            self.heading.reset_drift_all(false);
         }
         let next_rev = slimevr_domain::Revision(self.revisions.overview_revision.0 + 1);
         for (&key, input) in &mut self.inputs {
@@ -269,6 +344,18 @@ impl World {
             .map(|deg_per_min| (deg_per_min / 60.0).to_radians().max(MIN_PRIOR_RATE_RAD_S))
             .unwrap_or(input.yaw_rate)
     }
+}
+
+fn axis_opt_changed(a: Option<[f32; 3]>, b: Option<[f32; 3]>) -> bool {
+    match (a, b) {
+        (None, None) => false,
+        (Some(va), Some(vb)) => (0..3).any(|i| (va[i] - vb[i]).abs() > 1e-4),
+        _ => true,
+    }
+}
+
+pub(in crate::world) fn joint_axes_changed(a: JointSensorAxes, b: JointSensorAxes) -> bool {
+    axis_opt_changed(a.proximal, b.proximal) || axis_opt_changed(a.distal, b.distal)
 }
 
 fn sampled_raw_for_heading(input: &TrackerInput, target: PoseTime) -> Option<RawRotation> {

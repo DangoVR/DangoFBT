@@ -6,7 +6,7 @@ use slimevr_domain::{
     Point, PoseTime, RawRotation, SensorSpace, TrackerHardwareMeta, TrackerKey, TrackerStatus,
     TransportOrigin, Vector, WorldSpace,
 };
-use slimevr_solver::TrackerCalibration;
+use slimevr_solver::{JointSensorAxes, TrackerCalibration};
 
 use super::telemetry::{PacketLossHistory, PacketRate, TempWarmupHistory};
 use super::timed_history::TimedHistory;
@@ -53,6 +53,7 @@ pub(super) struct TrackerInput {
     pub(super) heading_sigma_deg: Option<f32>,
     pub(super) heading_mounting_mismatch_deg: Option<f32>,
     pub(super) heading_locked: bool,
+    pub(super) joint_axes: JointSensorAxes,
     pub(super) yaw_rate: f32,
     pub(super) tps: PacketRate,
     pub(super) packet_loss: PacketLossHistory,
@@ -103,6 +104,7 @@ impl TrackerInput {
             heading_sigma_deg: None,
             heading_mounting_mismatch_deg: None,
             heading_locked: false,
+            joint_axes: JointSensorAxes::default(),
             yaw_rate: effective_yaw_rate(meta),
             tps: PacketRate {
                 since: at,

@@ -281,10 +281,10 @@ impl World {
             .assign(tracker, bone, revision)
             .expect("assignment target is registered");
         if let Some(prev_bone) = prev {
-            self.heading.invalidate_bone(prev_bone);
+            self.heading.invalidate_bone_mounting(prev_bone, true);
         }
         if let Some(next_bone) = bone {
-            self.heading.invalidate_bone(next_bone);
+            self.heading.invalidate_bone_mounting(next_bone, true);
         }
         let mut durable = false;
         for (key, role) in std::iter::once((tracker, bone)).chain(displaced.map(|key| (key, None)))
@@ -306,7 +306,7 @@ impl World {
                 }
                 input.yaw_smoothing = None;
             }
-            self.invalidate_stay_aligned(key);
+            self.invalidate_stay_aligned_mounting(key, true);
             if let Some(input) = self.inputs.get_mut(&key) {
                 input.sync_reliable_reference(role);
                 input.clear_last_sent();
@@ -410,7 +410,7 @@ impl World {
                 input.calibration.heading_correction = alignment;
             }
             input.yaw_smoothing = None;
-            self.invalidate_stay_aligned(tracker);
+            self.invalidate_stay_aligned_mounting(tracker, true);
             if let Some(input) = self.inputs.get_mut(&tracker) {
                 input.position = input.effective_position(bone);
             }

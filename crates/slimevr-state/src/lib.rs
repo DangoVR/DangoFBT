@@ -18,8 +18,8 @@ pub use checklist::{
 };
 pub use config::{
     AutoBoneProportionPatch, ConfigError, ConfigStore, DevicesConfig, DongleConfig,
-    ErrorReportingConfig, GlobalConfig, KeybindConfig, MountingMethod, OscBridgeMode,
-    OscBridgeSettings, SettingsProfile, TrackerActionConfig, TrackerActionEntry,
+    ErrorReportingConfig, GlobalConfig, JointAxesConfig, KeybindConfig, MountingMethod,
+    OscBridgeMode, OscBridgeSettings, SettingsProfile, TrackerActionConfig, TrackerActionEntry,
     TrackerActionMethod, TrackerConfig, UiSettingValue, UserProfile,
 };
 pub use legacy_import::{

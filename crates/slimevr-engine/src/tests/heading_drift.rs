@@ -1,4 +1,5 @@
-use slimevr_domain::{Point, SkeletonProportions};
+use slimevr_domain::{Point, Revision, SkeletonProportions};
+use slimevr_state::PersistentSnapshot;
 
 use super::*;
 
@@ -1094,22 +1095,42 @@ fn bench_10_laidig_5d_axis_mounting_mismatch_diagnostic() {
         );
     }
 
-    // Full reset invalidates heading state and clears mounting_mismatch_deg.
+    // Full reset preserves calibrated sensor-frame joint axes and mounting_mismatch_deg,
+    // while ClearMounting clears them.
     admit(
         &mut bad_ring,
         8100,
         command(999, Command::Reset(ResetKind::Full)),
     );
     bad_core.advance(bad_ring.seal(ms(8100)), &mut bad_sink);
-    let after_reset = bad_core
+    let after_full = bad_core
         .project_overview_and_checklist()
         .0
         .trackers
         .iter()
         .find(|t| t.assigned_bone == Some(Bone::LeftUpperLeg))
         .cloned()
-        .expect("thigh row after reset");
-    assert_eq!(after_reset.mounting_mismatch_deg, None);
+        .expect("thigh row after full reset");
+    assert!(
+        after_full.mounting_mismatch_deg.is_some(),
+        "Full reset must preserve calibrated mounting_mismatch_deg"
+    );
+
+    admit(
+        &mut bad_ring,
+        8120,
+        command(1000, Command::Reset(ResetKind::ClearMounting)),
+    );
+    bad_core.advance(bad_ring.seal(ms(8120)), &mut bad_sink);
+    let after_clear = bad_core
+        .project_overview_and_checklist()
+        .0
+        .trackers
+        .iter()
+        .find(|t| t.assigned_bone == Some(Bone::LeftUpperLeg))
+        .cloned()
+        .expect("thigh row after clear mounting");
+    assert_eq!(after_clear.mounting_mismatch_deg, None);
 }
 
 #[test]
@@ -1231,5 +1252,317 @@ fn bench_11_misaligned_thigh_strap_zero_false_pull_and_recovers_drift() {
     assert!(
         p95 <= 3.0,
         "drift recovery on 18 deg misaligned thigh strap p95 should be <= 3.0 deg, got {p95:.2} deg"
+    );
+}
+
+#[derive(Default)]
+struct CaptureSaveSink {
+    latest_save: Option<PersistentSnapshot>,
+}
+
+impl EngineSink for CaptureSaveSink {
+    fn on_pose_solved(&mut self, _frame: &PoseFrame) {}
+
+    fn on_effect(&mut self, effect: EngineEffect) {
+        if let EngineEffect::ScheduleSave { snapshot, .. } = effect {
+            self.latest_save = Some(snapshot);
+        }
+    }
+}
+
+#[test]
+fn bench_12_mounting_calibration_persists_joint_axes_across_toggles_resets_and_restart() {
+    let bones = [Bone::LeftUpperLeg, Bone::LeftLowerLeg];
+    // Start with Stay Aligned OFF, HMD reference present, and saveMountingReset enabled.
+    let (mut core, mut ring, hmd_ch, imus) = setup_rig(false, true, &bones);
+    let hmd_ch = hmd_ch.expect("hmd channel");
+    let mut settings_on = SettingsProfile::default();
+    settings_on
+        .set_ui_value_json("saveMountingReset", "true")
+        .unwrap();
+    settings_on.set_stay_aligned_enabled(true);
+    core.register_settings_profile("sa-on".into(), settings_on);
+    let mut settings_off = SettingsProfile::default();
+    settings_off
+        .set_ui_value_json("saveMountingReset", "true")
+        .unwrap();
+    settings_off.set_stay_aligned_enabled(false);
+    core.register_settings_profile("sa-off".into(), settings_off);
+
+    let mut sink = CaptureSaveSink::default();
+    admit(
+        &mut ring,
+        30,
+        command(201, Command::SwitchSettingsProfile("sa-off".into())),
+    );
+    core.advance(ring.seal(ms(30)), &mut sink);
+    sink.latest_save = None;
+
+    let (thigh_ch, thigh_hw) = imus
+        .iter()
+        .find(|&&(b, _, _)| b == Bone::LeftUpperLeg)
+        .map(|(_, ch, hw)| (*ch, hw.clone()))
+        .unwrap();
+    let (shin_ch, shin_hw) = imus
+        .iter()
+        .find(|&&(b, _, _)| b == Bone::LeftLowerLeg)
+        .map(|(_, ch, hw)| (*ch, hw.clone()))
+        .unwrap();
+    let mount_offset = 18.0_f32.to_radians();
+
+    // 1. Flex knees for 5 s while Stay Aligned is OFF, then run MountingPose so raw_ring replays
+    //    and persists calibrated sensor-frame joint_axes immediately.
+    for tick in 2..=250 {
+        let t_ms = tick * 20;
+        let t = t_ms as f32 * 0.001;
+        let q_thigh_true = yaw_rot(0.30 * (std::f32::consts::TAU * 0.22 * t).cos())
+            * Rotation::from_euler_yxz(0.45 * (std::f32::consts::TAU * 0.35 * t).sin(), 0.0, 0.0);
+        let flex = -0.90 * (0.5 - 0.5 * (std::f32::consts::TAU * 0.55 * t).cos());
+        let ie = 0.18 * (std::f32::consts::TAU * 0.75 * t).sin();
+        let q_shin_true = q_thigh_true * Rotation::from_euler_yxz(flex, 0.0, 0.0) * yaw_rot(ie);
+        let q_thigh_mis = q_thigh_true * yaw_rot(mount_offset);
+        admit(
+            &mut ring,
+            t_ms,
+            sample_hmd(hmd_ch, t_ms, Rotation::IDENTITY, Point::new(0.0, 1.65, 0.0)),
+        );
+        admit(
+            &mut ring,
+            t_ms,
+            sample_rot(thigh_ch, t_ms, q_thigh_mis, None),
+        );
+        admit(
+            &mut ring,
+            t_ms,
+            sample_rot(shin_ch, t_ms, q_shin_true, None),
+        );
+        core.advance(ring.seal(ms(t_ms)), &mut sink);
+    }
+    // End in ski pose (thigh pitched +X so +Y tilts +Z; shin pitched -X so +Y tilts -Z)
+    // when MountingPose fires, matching real Pose Mounting.
+    let ski_thigh = Rotation::from_euler_yxz(0.55, 0.0, 0.0) * yaw_rot(mount_offset);
+    let ski_shin = Rotation::from_euler_yxz(-0.35, 0.0, 0.0);
+    admit(
+        &mut ring,
+        5_020,
+        sample_hmd(
+            hmd_ch,
+            5_020,
+            Rotation::IDENTITY,
+            Point::new(0.0, 1.65, 0.0),
+        ),
+    );
+    admit(
+        &mut ring,
+        5_020,
+        sample_rot(thigh_ch, 5_020, ski_thigh, None),
+    );
+    admit(&mut ring, 5_020, sample_rot(shin_ch, 5_020, ski_shin, None));
+    admit(
+        &mut ring,
+        5_020,
+        command(202, Command::Reset(ResetKind::MountingPose { parts: None })),
+    );
+    core.advance(ring.seal(ms(5_020)), &mut sink);
+
+    let saved_after_mount = sink
+        .latest_save
+        .clone()
+        .expect("MountingPose should persist devices.json with joint_axes");
+    let thigh_cfg = saved_after_mount
+        .devices()
+        .tracker(&thigh_hw)
+        .expect("thigh persisted config");
+    let shin_cfg = saved_after_mount
+        .devices()
+        .tracker(&shin_hw)
+        .expect("shin persisted config");
+    assert!(
+        thigh_cfg.joint_axes.distal.is_some(),
+        "LeftUpperLeg distal joint axis should be saved during MountingPose even with Stay Aligned OFF"
+    );
+    assert!(
+        shin_cfg.joint_axes.proximal.is_some(),
+        "LeftLowerLeg proximal joint axis should be saved during MountingPose even with Stay Aligned OFF"
+    );
+
+    // 2. Toggle Stay Aligned ON -> OFF -> ON, plus Yaw Reset and Full Reset:
+    //    joint_axes must remain intact in persisted config.
+    for (seq, (t_ms, cmd)) in [
+        (5_040, Command::SwitchSettingsProfile("sa-on".into())),
+        (5_060, Command::SwitchSettingsProfile("sa-off".into())),
+        (5_080, Command::SwitchSettingsProfile("sa-on".into())),
+        (5_100, Command::Reset(ResetKind::Yaw)),
+        (5_120, Command::Reset(ResetKind::Full)),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        admit(&mut ring, t_ms, command(300 + seq as u64, cmd));
+        core.advance(ring.seal(ms(t_ms)), &mut sink);
+    }
+    let after_toggles = sink.latest_save.as_ref().unwrap();
+    assert_eq!(
+        after_toggles
+            .devices()
+            .tracker(&thigh_hw)
+            .unwrap()
+            .joint_axes
+            .distal,
+        thigh_cfg.joint_axes.distal
+    );
+    assert_eq!(
+        after_toggles
+            .devices()
+            .tracker(&shin_hw)
+            .unwrap()
+            .joint_axes
+            .proximal,
+        shin_cfg.joint_axes.proximal
+    );
+
+    // 3. Simulate app restart from saved snapshot (with Stay Aligned ON), perform Full Reset,
+    //    and verify persisted joint_axes pass verification and recover 0.3 deg/s drift.
+    let mut restart_settings = saved_after_mount.settings().clone();
+    restart_settings.set_stay_aligned_enabled(true);
+    let restart_snap = PersistentSnapshot::from_profiles(
+        Revision(10),
+        saved_after_mount.global().clone(),
+        restart_settings,
+        saved_after_mount.user().clone(),
+        saved_after_mount.devices().clone(),
+    );
+    let mut r_solver = SkeletonSolver::new([BoneState::DEFAULT; BONE_COUNT]);
+    r_solver.options.smoothing_strength = 0.0;
+    r_solver.options.prediction_strength = 0.0;
+    let mut r_core = TrackingCore::with_snapshot(r_solver, &restart_snap);
+    let mut r_ring = AdmissionRing::new(128, 8);
+    let mut r_sink = CaptureSaveSink::default();
+
+    admit(&mut r_ring, 0, open(hmd_ch, TransportOrigin::Driver));
+    admit(
+        &mut r_ring,
+        0,
+        WorldInput::Ingress(IngressEvent::TrackerRegistered {
+            channel: hmd_ch,
+            identity: TrackerIdentity::Persistent(HardwareTrackerId::Driver {
+                hardware_id: "hmd-ref".into(),
+            }),
+            meta: TrackerHardwareMeta {
+                intended_role: Some(Bone::Head),
+                reliable_reference: true,
+                ..TrackerHardwareMeta::default()
+            },
+        }),
+    );
+    admit(
+        &mut r_ring,
+        0,
+        sample_hmd(hmd_ch, 0, Rotation::IDENTITY, Point::new(0.0, 1.65, 0.0)),
+    );
+    admit(&mut r_ring, 0, open(thigh_ch, TransportOrigin::HidV3));
+    admit(
+        &mut r_ring,
+        0,
+        WorldInput::Ingress(IngressEvent::TrackerRegistered {
+            channel: thigh_ch,
+            identity: TrackerIdentity::Persistent(thigh_hw.clone()),
+            meta: TrackerHardwareMeta::default(),
+        }),
+    );
+    admit(
+        &mut r_ring,
+        0,
+        WorldInput::Ingress(IngressEvent::TrackerRegistered {
+            channel: shin_ch,
+            identity: TrackerIdentity::Persistent(shin_hw.clone()),
+            meta: TrackerHardwareMeta::default(),
+        }),
+    );
+    admit(
+        &mut r_ring,
+        0,
+        sample_rot(thigh_ch, 0, Rotation::IDENTITY, None),
+    );
+    admit(
+        &mut r_ring,
+        0,
+        sample_rot(shin_ch, 0, Rotation::IDENTITY, None),
+    );
+    admit(&mut r_ring, 0, command(1, Command::Reset(ResetKind::Full)));
+    r_core.advance(r_ring.seal(ms(0)), &mut r_sink);
+
+    // Run 30 s: first 3 s at 0 drift verifies loaded axes, then 0.3 deg/s ramp drift recovers.
+    let mut errs = Vec::new();
+    for tick in 1..=1_500 {
+        let t_ms = tick * 20;
+        let t = t_ms as f32 * 0.001;
+        let drift_s = (t - 3.0).max(0.0);
+        let drift_rad = (0.3 * drift_s).to_radians();
+        let q_thigh_true = yaw_rot(0.30 * (std::f32::consts::TAU * 0.22 * t).cos())
+            * Rotation::from_euler_yxz(0.45 * (std::f32::consts::TAU * 0.35 * t).sin(), 0.0, 0.0);
+        let flex = -0.90 * (0.5 - 0.5 * (std::f32::consts::TAU * 0.55 * t).cos());
+        let ie = 0.18 * (std::f32::consts::TAU * 0.75 * t).sin();
+        let q_shin_true = q_thigh_true * Rotation::from_euler_yxz(flex, 0.0, 0.0) * yaw_rot(ie);
+        let q_thigh_mis = q_thigh_true * yaw_rot(mount_offset);
+        let q_shin_drifted = yaw_rot(drift_rad) * q_shin_true;
+        admit(
+            &mut r_ring,
+            t_ms,
+            sample_hmd(hmd_ch, t_ms, Rotation::IDENTITY, Point::new(0.0, 1.65, 0.0)),
+        );
+        admit(
+            &mut r_ring,
+            t_ms,
+            sample_rot(thigh_ch, t_ms, q_thigh_mis, None),
+        );
+        admit(
+            &mut r_ring,
+            t_ms,
+            sample_rot(shin_ch, t_ms, q_shin_drifted, None),
+        );
+        r_core.advance(r_ring.seal(ms(t_ms)), &mut r_sink);
+        if drift_s >= 20.0 {
+            let ov = r_core.project_overview();
+            let yaw_of = |b: Bone| {
+                ov.trackers
+                    .iter()
+                    .find(|tr| tr.assigned_bone == Some(b))
+                    .and_then(|tr| tr.stay_aligned_yaw_deg)
+                    .unwrap_or(0.0)
+            };
+            let rel = yaw_of(Bone::LeftLowerLeg) - yaw_of(Bone::LeftUpperLeg);
+            errs.push((rel + drift_rad.to_degrees()).abs());
+        }
+    }
+    let p95 = percentile_95(&mut errs);
+    assert!(
+        p95 <= 3.5,
+        "restarted engine with persisted joint_axes should recover drift, p95={p95:.2} deg"
+    );
+
+    // 4. ClearMounting clears persisted joint_axes in devices.json.
+    admit(
+        &mut r_ring,
+        30_020,
+        command(999, Command::Reset(ResetKind::ClearMounting)),
+    );
+    r_core.advance(r_ring.seal(ms(30_020)), &mut r_sink);
+    let after_clear = r_sink.latest_save.expect("ClearMounting should save");
+    assert!(
+        after_clear
+            .devices()
+            .tracker(&thigh_hw)
+            .unwrap()
+            .joint_axes
+            .is_empty()
+    );
+    assert!(
+        after_clear
+            .devices()
+            .tracker(&shin_hw)
+            .unwrap()
+            .joint_axes
+            .is_empty()
     );
 }

@@ -16,7 +16,7 @@ mod profile_ops_tests;
 mod tests;
 
 pub use actions::{MountingMethod, TrackerActionConfig, TrackerActionEntry, TrackerActionMethod};
-pub use devices::{DevicesConfig, DongleConfig, TrackerConfig};
+pub use devices::{DevicesConfig, DongleConfig, JointAxesConfig, TrackerConfig};
 pub use error::ConfigError;
 pub use global::{ErrorReportingConfig, GlobalConfig};
 pub use profile_controls::{AutoBoneProportionPatch, KeybindConfig};

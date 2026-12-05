@@ -431,10 +431,14 @@ impl World {
             return;
         };
         let bone = row.assigned_bone;
-        if let Some(bone) = bone {
-            self.heading.invalidate_bone(bone);
-        }
         let remove = remove || matches!(row.identity, TrackerIdentity::Ephemeral { .. });
+        if let Some(bone) = bone {
+            if remove {
+                self.heading.invalidate_bone_mounting(bone, true);
+            } else {
+                self.heading.invalidate_bone_drift(bone);
+            }
+        }
         if remove {
             self.manually_unassigned_head.remove(&key);
             self.telemetry.connection_health.remove(key);
@@ -591,7 +595,7 @@ impl World {
                     input.heading_sigma_deg = None;
                     input.heading_locked = false;
                     if let Some(bone) = assigned_bone {
-                        self.heading.invalidate_bone(bone);
+                        self.heading.invalidate_bone_drift(bone);
                     }
                 } else if let Some(bone) = assigned_bone {
                     self.heading.on_continuity_gap(bone);
@@ -695,6 +699,12 @@ impl World {
         {
             for (&bone, &offset) in &config.bone_offsets {
                 tracker.bone_offsets.insert(bone, offset);
+            }
+            if self.profiles.settings.save_mounting_reset() {
+                tracker.joint_axes = slimevr_solver::JointSensorAxes {
+                    proximal: config.joint_axes.proximal,
+                    distal: config.joint_axes.distal,
+                };
             }
         }
         if let Some(alignment) = saved_alignment {

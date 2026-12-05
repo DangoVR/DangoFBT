@@ -275,6 +275,7 @@ fn import_config_applies_atomically_and_survives_save_and_profile_switch() {
             custom_name: Some("Hip Puck".to_owned()),
             mounting_orientation: [0.0, 0.0, 0.0, 1.0],
             mounting_reset_orientation: Some([0.0, 1.0, 0.0, 0.0]),
+            joint_axes: Default::default(),
             mag_enabled: Some(true),
             bone_offsets: BTreeMap::from([(Bone::Hip, [0.02, -0.01, 0.03])]),
         },

@@ -338,6 +338,7 @@ mod tests {
                 position: None,
                 prior_rate_rad_s: 0.2_f32.to_radians(),
                 enabled: true,
+                joint_axes: Default::default(),
             };
             let mut snap_by_bone: [Option<&HeadingTrackerSnapshot>; BONE_COUNT] =
                 [None; BONE_COUNT];
@@ -399,6 +400,7 @@ mod tests {
                 position: None,
                 prior_rate_rad_s: 0.2_f32.to_radians(),
                 enabled: true,
+                joint_axes: Default::default(),
             };
             let mut snap_by_bone: [Option<&HeadingTrackerSnapshot>; BONE_COUNT] =
                 [None; BONE_COUNT];

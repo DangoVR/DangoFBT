@@ -853,3 +853,41 @@ fn knee_alignment_and_mounting_foot_yaw_persist_and_validate_bounds() {
         assert!(profile.set_ui_value_json(key, bad).is_err(), "{key}={bad}");
     }
 }
+
+#[test]
+fn joint_axes_persist_merge_and_clear_on_mounting_or_assignment_change() {
+    let hw: slimevr_domain::HardwareTrackerId = "hid:01AA10BB02CC".parse().unwrap();
+    let mut devices = DevicesConfig::default();
+    devices.set_assignment(&hw, Some(Bone::LeftLowerLeg));
+    let entry = devices.trackers.get_mut(&hw.to_string()).unwrap();
+    entry.mounting_reset_orientation = Some([0.0, 0.0, 0.0, 1.0]);
+    entry.joint_axes = JointAxesConfig {
+        proximal: Some([0.0, 1.0, 0.0]),
+        distal: Some([0.95, 0.0, 0.31225]),
+    };
+
+    let json = devices.to_json().unwrap();
+    assert!(json.contains("\"jointAxes\""));
+    let reloaded = DevicesConfig::from_json(&json).unwrap();
+    assert_eq!(reloaded, devices);
+
+    // Merging an imported device without joint_axes preserves existing calibrated axes.
+    let mut imported = DevicesConfig::default();
+    imported.set_assignment(&hw, Some(Bone::LeftLowerLeg));
+    let mut merged = reloaded.clone();
+    merged.merge_from(&imported);
+    assert_eq!(
+        merged.tracker(&hw).unwrap().joint_axes,
+        reloaded.tracker(&hw).unwrap().joint_axes
+    );
+
+    // Changing manual mounting or bone assignment clears joint_axes alongside mounting_reset_orientation.
+    let mut cleared_mount = reloaded.clone();
+    cleared_mount.set_mounting(&hw, slimevr_domain::Rotation::IDENTITY);
+    assert!(cleared_mount.tracker(&hw).unwrap().joint_axes.is_empty());
+    assert!(!cleared_mount.to_json().unwrap().contains("\"jointAxes\""));
+
+    let mut cleared_assign = reloaded;
+    cleared_assign.set_assignment(&hw, Some(Bone::RightLowerLeg));
+    assert!(cleared_assign.tracker(&hw).unwrap().joint_axes.is_empty());
+}

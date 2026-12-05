@@ -1,9 +1,11 @@
-use slimevr_domain::{Bone, CommandError, MonoTime, ResetKind, Rotation, TrackerIdentity};
+use slimevr_domain::{
+    BONE_COUNT, Bone, CommandError, MonoTime, ResetKind, Rotation, TrackerIdentity,
+};
 use slimevr_solver::{
     AutoBoneFailure, HeightCalibrationStatus, ResetAvailability, ResetLifecycle, ResetTracker,
-    SkeletonSolver, has_yaw, tracker_yaw,
+    SkeletonSolver, TrackerCalibration, has_yaw, tracker_yaw,
 };
-use slimevr_state::MountingMethod;
+use slimevr_state::{JointAxesConfig, MountingMethod};
 
 use super::Change;
 use crate::EngineSink;
@@ -156,7 +158,7 @@ impl World {
         solver.reset_filters();
         let saved = self.commit_resets(at, Some(kind), solver);
         if matches!(kind, ResetKind::Full) {
-            self.heading.reset_all();
+            self.heading.on_full_reset();
             self.calibration.last_full_reset = Some(at);
             if let Some(head_rot) = head_reset_orientation {
                 solver.reset_floor_level_if_standing(Some(head_rot));
@@ -194,7 +196,7 @@ impl World {
                 input.calibration.heading_alignment = input.manual_mounting.into_space();
                 input.yaw_smoothing = None;
             }
-            self.invalidate_stay_aligned(key);
+            self.invalidate_stay_aligned_mounting(key, true);
             if let Some(input) = self.inputs.get_mut(&key) {
                 input.position = input.effective_position(bone);
             }
@@ -203,9 +205,10 @@ impl World {
                 .expect("clear mounting target remained registered");
             if let TrackerIdentity::Persistent(id) = &identity
                 && let Some(config) = self.profiles.devices.trackers.get_mut(&id.to_string())
-                && config.mounting_reset_orientation.is_some()
+                && (config.mounting_reset_orientation.is_some() || !config.joint_axes.is_empty())
             {
                 config.mounting_reset_orientation = None;
+                config.joint_axes = JointAxesConfig::default();
                 saved = true;
             }
             self.sync_bone(bone, solver);
@@ -254,12 +257,13 @@ impl World {
         solver: &mut SkeletonSolver,
     ) -> bool {
         let mut saved = false;
+        let mut any_mounting_applied = false;
         let stay_aligned = self.profiles.stay_aligned_enabled;
         for index in 0..self.calibration.reset_keys.len() {
             let key = self.calibration.reset_keys[index];
             let reset = self.calibration.reset_scratch[index];
             let mut drift_update = None;
-            let clear_yaw = {
+            let (mounting_invalidated, drift_only) = {
                 let input = self
                     .inputs
                     .get_mut(&key)
@@ -284,13 +288,13 @@ impl World {
                 }
                 let mounting_changed =
                     input.calibration.heading_alignment != reset.calibration.heading_alignment;
-                let clear_yaw = matches!(kind, Some(ResetKind::Full | ResetKind::Yaw))
-                    || reset.mounting_applied
-                    || mounting_changed;
+                let mounting_invalidated = reset.mounting_applied || mounting_changed;
+                let drift_only = matches!(kind, Some(ResetKind::Full | ResetKind::Yaw));
                 input.calibration = reset.calibration;
                 input.yaw_smoothing = reset.yaw_smoothing;
-                clear_yaw
+                (mounting_invalidated, drift_only)
             };
+            any_mounting_applied |= reset.mounting_applied;
             if let Some((rate, stability)) = drift_update
                 && let Some(telemetry) = self.trackers.telemetry_mut(key)
             {
@@ -299,8 +303,10 @@ impl World {
                 *telemetry.drift_stability_deg_per_min = stability;
                 *telemetry.row_revision = rev;
             }
-            if clear_yaw {
-                self.invalidate_stay_aligned(key);
+            if mounting_invalidated {
+                self.invalidate_stay_aligned_mounting(key, !reset.mounting_applied);
+            } else if drift_only {
+                self.invalidate_stay_aligned_drift(key);
             } else if let Some(input) = self.inputs.get_mut(&key) {
                 input.recalibrate(stay_aligned);
             }
@@ -340,8 +346,67 @@ impl World {
                     config.mounting_reset_orientation = orientation;
                     saved = true;
                 }
+                if !config.joint_axes.is_empty() {
+                    config.joint_axes = JointAxesConfig::default();
+                    saved = true;
+                }
             }
             self.sync_bone(reset.bone, solver);
+        }
+        if any_mounting_applied {
+            let mut cals: [Option<TrackerCalibration>; BONE_COUNT] = [None; BONE_COUNT];
+            let mut keys_by_bone: [Option<slimevr_domain::TrackerKey>; BONE_COUNT] =
+                [None; BONE_COUNT];
+            for row in self.trackers.iter() {
+                if let Some(bone) = row.assigned_bone
+                    && row.status.active().is_some()
+                    && let Some(input) = self.inputs.get(&row.key)
+                {
+                    cals[bone.index()] = Some(input.calibration);
+                    keys_by_bone[bone.index()] = Some(row.key);
+                }
+            }
+            let calibrated_axes = self.heading.calibrate_joints_from_raw_history(&cals);
+            let save_mounting = self.profiles.settings.save_mounting_reset();
+            for bone in Bone::ALL {
+                let axes = calibrated_axes[bone.index()];
+                if axes.is_empty() {
+                    continue;
+                }
+                let Some(key) = keys_by_bone[bone.index()] else {
+                    continue;
+                };
+                let next_axes = if let Some(input) = self.inputs.get_mut(&key) {
+                    if let Some(p) = axes.proximal {
+                        input.joint_axes.proximal = Some(p);
+                    }
+                    if let Some(d) = axes.distal {
+                        input.joint_axes.distal = Some(d);
+                    }
+                    input.joint_axes
+                } else {
+                    continue;
+                };
+                if save_mounting
+                    && let Some(row) = self.trackers.get(key)
+                    && let TrackerIdentity::Persistent(id) = &row.identity
+                {
+                    let entry = self
+                        .profiles
+                        .devices
+                        .trackers
+                        .entry(id.to_string())
+                        .or_default();
+                    let next_cfg = JointAxesConfig {
+                        proximal: next_axes.proximal,
+                        distal: next_axes.distal,
+                    };
+                    if entry.joint_axes != next_cfg {
+                        entry.joint_axes = next_cfg;
+                        saved = true;
+                    }
+                }
+            }
         }
         saved
     }

@@ -355,7 +355,7 @@ impl World {
         self.calibration.height.cancel();
         self.calibration.height_in_progress = false;
         self.invalidate_autobone(AutoBoneFailure::InterruptedByConfigChange, false, sink);
-        self.heading.reset_all();
+        self.heading.reset_drift_all(true);
         solver.set_proportions(self.profiles.user.skeleton_proportions());
         solver.reset_filters();
         Ok(Change::Persistent)
@@ -414,7 +414,7 @@ impl World {
         self.calibration.height.cancel();
         self.calibration.height_in_progress = false;
         self.invalidate_autobone(AutoBoneFailure::InterruptedByConfigChange, false, sink);
-        self.heading.reset_all();
+        self.heading.reset_drift_all(true);
         self.apply_settings(at, solver);
         solver.set_proportions(self.profiles.user.skeleton_proportions());
         solver.reset_filters();
@@ -811,7 +811,11 @@ impl World {
         sink.on_effect(EngineEffect::CommandReply { ticket_id, result });
     }
 
-    pub(super) fn schedule_save(&mut self, revision: Revision, sink: &mut impl EngineSink) {
+    pub(in crate::world) fn schedule_save(
+        &mut self,
+        revision: Revision,
+        sink: &mut impl EngineSink,
+    ) {
         self.revisions.save_revision = revision;
         sink.on_effect(EngineEffect::ScheduleSave {
             revision,
