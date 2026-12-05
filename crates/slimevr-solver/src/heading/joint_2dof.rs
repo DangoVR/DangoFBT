@@ -4,23 +4,24 @@ use super::Orientation;
 use super::filter::{CONTINUOUS_MAX_STEP_RAD, HeadingFilter, MAX_SLOTS};
 
 const DT_50HZ_S: f64 = 0.02;
+const DT_25HZ_S: f64 = 0.04;
 const MIN_CROSS_NORM: f64 = 0.25;
 const MIN_REL_OMEGA_RAD_S: f64 = 0.50;
 const MAX_OMEGA_JUMP_RAD_S: f64 = 15.0;
-const SIGMA_OMEGA_RAD_S: f64 = 0.45;
-const ANKLE_SIGMA_OMEGA_RAD_S: f64 = 0.60;
+const SIGMA_OMEGA_RAD_S: f64 = 0.50;
+const ANKLE_SIGMA_OMEGA_RAD_S: f64 = 0.65;
 const MIN_J_DELTA: f64 = 0.22;
 const MIN_FISHER_ACC: f64 = 0.45;
 const HUBER_C: f64 = 1.5;
 
 const AXIS_BUF_CAP: usize = 120;
-const AXIS_MIN_SAMPLES: usize = 80;
-const AXIS_MIN_SPREAD_RAD: f64 = 20.0_f64.to_radians();
-const AXIS_MAX_OFFSET_RAD: f64 = 15.0_f64.to_radians();
+const AXIS_MIN_SAMPLES: usize = 75;
+const AXIS_MIN_REL_SPREAD_RAD: f64 = 25.0_f64.to_radians();
+const AXIS_MAX_OFFSET_RAD: f64 = 25.0_f64.to_radians();
 const DIAG_MAX_OFFSET_RAD: f64 = 45.0_f64.to_radians();
-const AXIS_MAX_COND: f64 = 500.0;
-const AXIS_MIN_NOMINAL_RMS: f64 = 0.08;
-const AXIS_REFINE_IMPROVE_RATIO: f64 = 0.65;
+const AXIS_MAX_MOVING_WINDOW_S: f64 = 25.0;
+const AXIS_PRIOR_REG: f64 = 0.02;
+const AXIS_MAX_FIT_RMS: f64 = 0.18;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum JointKind {
@@ -145,7 +146,9 @@ struct JointTracker {
     kind: JointKind,
     j1: [f64; 3],
     j2: [f64; 3],
-    refined: bool,
+    axes_calibrated: bool,
+    cal_failed_permanent: bool,
+    moving_time_s: f64,
     prev_q1: Option<[f64; 4]>,
     prev_q2: Option<[f64; 4]>,
     q1_delay: [[f64; 4]; 2],
@@ -155,10 +158,8 @@ struct JointTracker {
     lpf2: BiquadVec3,
     tick_phase: u8,
     fisher_acc: f64,
-    first_q1: Option<[f64; 4]>,
-    first_q2: Option<[f64; 4]>,
-    max_spread1: f64,
-    max_spread2: f64,
+    first_rel_q: Option<[f64; 4]>,
+    max_rel_spread: f64,
     axis_buf: Box<[AxisSample]>,
     axis_len: usize,
     axis_cursor: usize,
@@ -174,7 +175,9 @@ impl JointTracker {
             kind,
             j1,
             j2,
-            refined: false,
+            axes_calibrated: false,
+            cal_failed_permanent: false,
+            moving_time_s: 0.0,
             prev_q1: None,
             prev_q2: None,
             q1_delay: [[0.0, 0.0, 0.0, 1.0]; 2],
@@ -184,10 +187,8 @@ impl JointTracker {
             lpf2: BiquadVec3::default(),
             tick_phase: 0,
             fisher_acc: 0.0,
-            first_q1: None,
-            first_q2: None,
-            max_spread1: 0.0,
-            max_spread2: 0.0,
+            first_rel_q: None,
+            max_rel_spread: 0.0,
             axis_buf: vec![AxisSample::default(); AXIS_BUF_CAP].into_boxed_slice(),
             axis_len: 0,
             axis_cursor: 0,
@@ -201,7 +202,9 @@ impl JointTracker {
         let (j1, j2) = self.kind.nominal_axes();
         self.j1 = j1;
         self.j2 = j2;
-        self.refined = false;
+        self.axes_calibrated = false;
+        self.cal_failed_permanent = false;
+        self.moving_time_s = 0.0;
         self.prev_q1 = None;
         self.prev_q2 = None;
         self.q1_delay = [[0.0, 0.0, 0.0, 1.0]; 2];
@@ -211,10 +214,8 @@ impl JointTracker {
         self.lpf2.reset();
         self.tick_phase = 0;
         self.fisher_acc = 0.0;
-        self.first_q1 = None;
-        self.first_q2 = None;
-        self.max_spread1 = 0.0;
-        self.max_spread2 = 0.0;
+        self.first_rel_q = None;
+        self.max_rel_spread = 0.0;
         self.axis_len = 0;
         self.axis_cursor = 0;
         self.diag_parent_deg = None;
@@ -271,13 +272,22 @@ impl JointTracker {
             return;
         }
 
+        // Phase 1: Learn the user's true functional joint axes at `delta = 0` immediately after
+        // reset without pulling `delta`. Never run Factor B on uncalibrated nominal axes.
+        if !self.axes_calibrated {
+            if !self.cal_failed_permanent {
+                self.record_axis_sample(q1_aligned, q2_aligned, w1, w2);
+                if !self.axes_calibrated && self.moving_time_s > AXIS_MAX_MOVING_WINDOW_S {
+                    self.cal_failed_permanent = true;
+                }
+            }
+            return;
+        }
+
+        // Phase 2: Track heading drift relative to the calibrated joint axes.
         let delta_p = parent_slot.map_or(0.0, |s| f64::from(filter.delta_rad(s)));
         let delta_c = child_slot.map_or(0.0, |s| f64::from(filter.delta_rad(s)));
         let d_delta = delta_c - delta_p;
-
-        if !self.refined || !self.diag_done {
-            self.record_axis_sample(q1_aligned, q2_aligned, w1, w2, d_delta);
-        }
 
         let Some((res, j_delta)) =
             eval_constraint_2dof(q1_aligned, q2_aligned, w1, w2, self.j1, self.j2, d_delta)
@@ -286,16 +296,7 @@ impl JointTracker {
             return;
         };
 
-        let mut sigma_omega = self.kind.sigma_omega_rad_s();
-        if self.diag_done {
-            let max_mismatch = self
-                .diag_parent_deg
-                .unwrap_or(0.0)
-                .max(self.diag_child_deg.unwrap_or(0.0));
-            if max_mismatch > 15.0 {
-                sigma_omega *= f64::from(max_mismatch / 15.0).clamp(1.0, 3.0);
-            }
-        }
+        let sigma_omega = self.kind.sigma_omega_rad_s();
         let fisher_sample = (j_delta * j_delta) / (sigma_omega * sigma_omega);
         self.fisher_acc = 0.985 * self.fisher_acc + fisher_sample;
 
@@ -319,84 +320,68 @@ impl JointTracker {
         );
     }
 
-    fn record_axis_sample(
-        &mut self,
-        q1: [f64; 4],
-        q2: [f64; 4],
-        w1: [f64; 3],
-        w2: [f64; 3],
-        current_d_delta: f64,
-    ) {
-        let fq1 = *self.first_q1.get_or_insert(q1);
-        let fq2 = *self.first_q2.get_or_insert(q2);
-        self.max_spread1 = self.max_spread1.max(quat_angle(fq1, q1));
-        self.max_spread2 = self.max_spread2.max(quat_angle(fq2, q2));
-
+    fn record_axis_sample(&mut self, q1: [f64; 4], q2: [f64; 4], w1: [f64; 3], w2: [f64; 3]) {
         // Store only samples with meaningful relative excitation so the 120-slot buffer is informative.
         let rel_speed = norm3(sub3(w1, w2));
         if rel_speed < 0.35 {
             return;
         }
+        self.moving_time_s += DT_25HZ_S;
+        let rel_q = mul_quat([-q1[0], -q1[1], -q1[2], q1[3]], q2);
+        let first_rel = *self.first_rel_q.get_or_insert(rel_q);
+        self.max_rel_spread = self.max_rel_spread.max(quat_angle(first_rel, rel_q));
+
         self.axis_buf[self.axis_cursor] = AxisSample { q1, q2, w1, w2 };
         self.axis_cursor = (self.axis_cursor + 1) % AXIS_BUF_CAP;
         self.axis_len = (self.axis_len + 1).min(AXIS_BUF_CAP);
 
-        if self.axis_len >= AXIS_MIN_SAMPLES
-            && self.max_spread1 >= AXIS_MIN_SPREAD_RAD
-            && self.max_spread2 >= AXIS_MIN_SPREAD_RAD
-        {
-            self.try_refine_axes(current_d_delta);
+        if self.axis_len >= AXIS_MIN_SAMPLES && self.max_rel_spread >= AXIS_MIN_REL_SPREAD_RAD {
+            self.try_calibrate_axes_4d();
         }
     }
 
-    fn try_refine_axes(&mut self, initial_d_delta: f64) {
+    fn try_calibrate_axes_4d(&mut self) {
         let samples = &self.axis_buf[..self.axis_len];
         let (nom1, nom2) = self.kind.nominal_axes();
-        // Optimize 1D relative delta under nominal axes first so unconverged d_delta never makes
-        // corrupted axes appear artificially better than nominal anatomy.
-        let nom_delta = optimize_nominal_delta(samples, nom1, nom2, initial_d_delta);
-        let baseline_rms = rms_residual(samples, nom1, nom2, nom_delta);
-        if !baseline_rms.is_finite() {
+        let nom_rms = rms_residual(samples, nom1, nom2, 0.0);
+        if !nom_rms.is_finite() {
             return;
         }
 
         let mut p1 = AxisChart::from_vec(nom1);
         let mut p2 = AxisChart::from_vec(nom2);
-        let mut delta = nom_delta;
 
-        // Check condition number and iterate damped 5D Gauss-Newton (Laidig 2022 Fig. 4 + App. B.1).
-        for _ in 0..8 {
+        // 4D damped Gauss-Newton with `delta = 0.0` fixed (eliminates gauge ambiguity with yaw
+        // drift during normal planar walking/squatting) and mild prior toward nominal anatomy.
+        for _ in 0..10 {
             p1.recenter_if_singular();
             p2.recenter_if_singular();
             let j1 = p1.to_vec();
             let j2 = p2.to_vec();
+            let (dj1_t, dj1_p) = p1.partials();
+            let (dj2_t, dj2_p) = p2.partials();
 
-            let mut jtj = [[0.0_f64; 5]; 5];
-            let mut jte = [0.0_f64; 5];
+            let mut jtj = [[0.0_f64; 4]; 4];
+            let mut jte = [0.0_f64; 4];
             let mut valid_rows = 0_usize;
 
             for s in samples {
-                let Some((e, j_delta)) =
-                    eval_constraint_2dof(s.q1, s.q2, s.w1, s.w2, j1, j2, delta)
-                else {
+                let Some((e, _)) = eval_constraint_2dof(s.q1, s.q2, s.w1, s.w2, j1, j2, 0.0) else {
                     continue;
                 };
-                let (dj1_t, dj1_p) = p1.partials();
-                let (dj2_t, dj2_p) = p2.partials();
-                let [Some(r0), Some(r1), Some(r2), Some(r3), Some(r4)] = [
-                    eval_axis_deriv(s, j1, j2, delta, true, dj1_t),
-                    eval_axis_deriv(s, j1, j2, delta, true, dj1_p),
-                    eval_axis_deriv(s, j1, j2, delta, false, dj2_t),
-                    eval_axis_deriv(s, j1, j2, delta, false, dj2_p),
-                    Some(j_delta),
+                let [Some(r0), Some(r1), Some(r2), Some(r3)] = [
+                    eval_axis_deriv(s, j1, j2, 0.0, true, dj1_t),
+                    eval_axis_deriv(s, j1, j2, 0.0, true, dj1_p),
+                    eval_axis_deriv(s, j1, j2, 0.0, false, dj2_t),
+                    eval_axis_deriv(s, j1, j2, 0.0, false, dj2_p),
                 ] else {
                     continue;
                 };
-                let row = [r0, r1, r2, r3, r4];
+                let row = [r0, r1, r2, r3];
                 valid_rows += 1;
-                for r in 0..5 {
+                for r in 0..4 {
                     jte[r] += row[r] * e;
-                    for c in r..5 {
+                    for c in r..4 {
                         jtj[r][c] += row[r] * row[c];
                     }
                 }
@@ -404,29 +389,32 @@ impl JointTracker {
             if valid_rows < AXIS_MIN_SAMPLES / 2 {
                 return;
             }
-            for r in 0..5 {
+            for r in 0..4 {
                 for c in 0..r {
                     jtj[r][c] = jtj[c][r];
                 }
             }
 
-            // Add Levenberg-Marquardt damping for safe step and check conditioning.
-            if !well_conditioned_5x5(&jtj, AXIS_MAX_COND) {
-                return;
-            }
+            // Gentle Tikhonov regularization toward nominal axes keeps unexcited DoFs anchored.
+            let err1 = sub3(j1, nom1);
+            let err2 = sub3(j2, nom2);
+            jte[0] += AXIS_PRIOR_REG * dot3(err1, dj1_t);
+            jte[1] += AXIS_PRIOR_REG * dot3(err1, dj1_p);
+            jte[2] += AXIS_PRIOR_REG * dot3(err2, dj2_t);
+            jte[3] += AXIS_PRIOR_REG * dot3(err2, dj2_p);
             for (i, row) in jtj.iter_mut().enumerate() {
-                row[i] += 1e-3;
+                row[i] += AXIS_PRIOR_REG;
             }
-            let Some(step) = solve_5x5(jtj, jte.map(|v| -v)) else {
+
+            let Some(step) = solve_4x4(jtj, jte.map(|v| -v)) else {
                 return;
             };
-            p1.theta += step[0].clamp(-0.2, 0.2);
-            p1.phi += step[1].clamp(-0.2, 0.2);
-            p2.theta += step[2].clamp(-0.2, 0.2);
-            p2.phi += step[3].clamp(-0.2, 0.2);
-            delta += step[4].clamp(-0.2, 0.2);
+            p1.theta += step[0].clamp(-0.25, 0.25);
+            p1.phi += step[1].clamp(-0.25, 0.25);
+            p2.theta += step[2].clamp(-0.25, 0.25);
+            p2.phi += step[3].clamp(-0.25, 0.25);
 
-            if norm5(step) < 1e-4 {
+            if norm4(step) < 1e-4 {
                 break;
             }
         }
@@ -435,38 +423,37 @@ impl JointTracker {
         let cand2 = ensure_positive_sign(p2.to_vec(), nom2);
         let diag1 = clamp_axis_offset(cand1, nom1, DIAG_MAX_OFFSET_RAD);
         let diag2 = clamp_axis_offset(cand2, nom2, DIAG_MAX_OFFSET_RAD);
-        let clamped1 = clamp_axis_offset(cand1, nom1, AXIS_MAX_OFFSET_RAD);
-        let clamped2 = clamp_axis_offset(cand2, nom2, AXIS_MAX_OFFSET_RAD);
+        let diag_rms = rms_residual(samples, diag1, diag2, 0.0);
+        if !diag_rms.is_finite() || diag_rms > AXIS_MAX_FIT_RMS {
+            return;
+        }
 
-        let diag_rms = rms_residual(samples, diag1, diag2, delta);
-        let refined_rms = rms_residual(samples, clamped1, clamped2, delta);
+        let parent_err_deg = axis_angle_deg(diag1, nom1);
+        let child_err_deg = axis_angle_deg(diag2, nom2);
 
-        if baseline_rms >= AXIS_MIN_NOMINAL_RMS {
-            if diag_rms.is_finite() && diag_rms <= baseline_rms * AXIS_REFINE_IMPROVE_RATIO {
-                self.diag_parent_deg = Some(axis_angle_deg(diag1, nom1));
-                self.diag_child_deg = Some(axis_angle_deg(diag2, nom2));
-                self.diag_done = true;
-            }
-            if refined_rms.is_finite() && refined_rms <= baseline_rms * AXIS_REFINE_IMPROVE_RATIO {
-                self.j1 = clamped1;
-                self.j2 = clamped2;
-                self.refined = true;
-            }
-        } else {
-            let parent_deg = if diag_rms.is_finite() && diag_rms <= baseline_rms * 0.85 {
-                axis_angle_deg(diag1, nom1).min(5.0)
-            } else {
-                0.0
-            };
-            let child_deg = if diag_rms.is_finite() && diag_rms <= baseline_rms * 0.85 {
-                axis_angle_deg(diag2, nom2).min(5.0)
-            } else {
-                0.0
-            };
-            self.diag_parent_deg = Some(parent_deg);
-            self.diag_child_deg = Some(child_deg);
+        if nom_rms < 0.05 && diag_rms > nom_rms * 0.85 {
+            self.j1 = nom1;
+            self.j2 = nom2;
+            self.diag_parent_deg = Some(0.0);
+            self.diag_child_deg = Some(0.0);
             self.diag_done = true;
-            self.refined = true;
+            self.axes_calibrated = true;
+            return;
+        }
+
+        self.diag_parent_deg = Some(parent_err_deg);
+        self.diag_child_deg = Some(child_err_deg);
+        self.diag_done = true;
+
+        if parent_err_deg <= AXIS_MAX_OFFSET_RAD.to_degrees() as f32
+            && child_err_deg <= AXIS_MAX_OFFSET_RAD.to_degrees() as f32
+        {
+            self.j1 = clamp_axis_offset(cand1, nom1, AXIS_MAX_OFFSET_RAD);
+            self.j2 = clamp_axis_offset(cand2, nom2, AXIS_MAX_OFFSET_RAD);
+            self.axes_calibrated = true;
+        } else {
+            // Severely misaligned strap (> 25 deg): surface diagnostic warning, stay silent.
+            self.cal_failed_permanent = true;
         }
     }
 }
@@ -606,7 +593,7 @@ impl Joint2DofManager {
     #[cfg(test)]
     pub(crate) fn joint_axes(&self, kind: JointKind) -> ([f64; 3], [f64; 3], bool) {
         let j = &self.joints[kind.index()];
-        (j.j1, j.j2, j.refined)
+        (j.j1, j.j2, j.axes_calibrated)
     }
 }
 
@@ -724,35 +711,8 @@ fn clamp_axis_offset(v: [f64; 3], nominal: [f64; 3], max_rad: f64) -> [f64; 3] {
     normalize3(add3(scale3(nom, c), scale3(ortho, s)))
 }
 
-fn well_conditioned_5x5(a: &[[f64; 5]; 5], max_cond: f64) -> bool {
-    let mut l = [[0.0_f64; 5]; 5];
-    let mut min_d = f64::INFINITY;
-    let mut max_d = 0.0_f64;
-    for i in 0..5 {
-        let mut sum = a[i][i];
-        for &val in l[i].iter().take(i) {
-            sum -= val * val;
-        }
-        if sum <= 1e-12 || !sum.is_finite() {
-            return false;
-        }
-        let diag = sum.sqrt();
-        l[i][i] = diag;
-        min_d = min_d.min(diag * diag);
-        max_d = max_d.max(a[i][i]);
-        for j in (i + 1)..5 {
-            let mut s = a[j][i];
-            for k in 0..i {
-                s -= l[j][k] * l[i][k];
-            }
-            l[j][i] = s / diag;
-        }
-    }
-    min_d > 0.0 && (max_d / min_d) <= max_cond
-}
-
-fn solve_5x5(mut a: [[f64; 5]; 5], mut b: [f64; 5]) -> Option<[f64; 5]> {
-    for col in 0..5 {
+fn solve_4x4(mut a: [[f64; 4]; 4], mut b: [f64; 4]) -> Option<[f64; 4]> {
+    for col in 0..4 {
         let mut best_row = col;
         let mut best_val = a[col][col].abs();
         for (r, row) in a.iter().enumerate().skip(col + 1) {
@@ -769,18 +729,18 @@ fn solve_5x5(mut a: [[f64; 5]; 5], mut b: [f64; 5]) -> Option<[f64; 5]> {
             b.swap(col, best_row);
         }
         let inv = 1.0 / a[col][col];
-        for r in (col + 1)..5 {
+        for r in (col + 1)..4 {
             let factor = a[r][col] * inv;
-            for c in col..5 {
+            for c in col..4 {
                 a[r][c] -= factor * a[col][c];
             }
             b[r] -= factor * b[col];
         }
     }
-    let mut x = [0.0_f64; 5];
-    for r in (0..5).rev() {
+    let mut x = [0.0_f64; 4];
+    for r in (0..4).rev() {
         let mut sum = b[r];
-        for c in (r + 1)..5 {
+        for c in (r + 1)..4 {
             sum -= a[r][c] * x[c];
         }
         x[r] = sum / a[r][r];
@@ -806,31 +766,6 @@ fn world_omega_from_quats(q_prev: [f64; 4], q_curr: [f64; 4], dt_s: f64) -> [f64
     let angle = 2.0 * v_norm.atan2(dq[3]);
     let scale = (angle / dt_s) / v_norm;
     [dq[0] * scale, dq[1] * scale, dq[2] * scale]
-}
-
-fn optimize_nominal_delta(
-    samples: &[AxisSample],
-    j1: [f64; 3],
-    j2: [f64; 3],
-    init_delta: f64,
-) -> f64 {
-    let mut delta = init_delta;
-    for _ in 0..8 {
-        let mut sum_jj = 1e-4_f64;
-        let mut sum_je = 0.0_f64;
-        for s in samples {
-            if let Some((e, jd)) = eval_constraint_2dof(s.q1, s.q2, s.w1, s.w2, j1, j2, delta) {
-                sum_jj += jd * jd;
-                sum_je += jd * e;
-            }
-        }
-        let step = (-sum_je / sum_jj).clamp(-0.3, 0.3);
-        delta += step;
-        if step.abs() < 1e-4 {
-            break;
-        }
-    }
-    delta
 }
 
 fn midpoint_quat(a: [f64; 4], b: [f64; 4]) -> [f64; 4] {
@@ -905,7 +840,7 @@ fn norm3(a: [f64; 3]) -> f64 {
     dot3(a, a).sqrt()
 }
 
-fn norm5(a: [f64; 5]) -> f64 {
+fn norm4(a: [f64; 4]) -> f64 {
     a.iter().map(|v| v * v).sum::<f64>().sqrt()
 }
 
@@ -948,18 +883,24 @@ mod tests {
         filter.ensure_slot(1, true);
         let drift = 16.0_f32.to_radians();
 
-        for tick in 0..450 {
+        // Phase 1 (0..4 s): clean post-reset motion calibrates ankle axes at delta = 0.
+        // Phase 2 (4..24 s): inject 16 deg foot drift and verify Factor B recovers it.
+        for tick in 0..1_200 {
             let t = tick as f32 * 0.02;
             let q_shin = rot_x(0.45 * (TAU * 0.45 * t).sin());
             let plantar = 0.48 * (TAU * 0.65 * t).sin();
             let invert = 0.28 * (TAU * 0.4 * t + 0.6).sin();
             // Anatomical 2-DoF ankle: talocrural pitch (X) followed by subtalar roll (Z).
             let q_foot_true = q_shin * rot_x(plantar) * rot_z(invert);
-            let q_foot_drifted = rot_y(drift) * q_foot_true;
+            let q_foot = if tick < 200 {
+                q_foot_true
+            } else {
+                rot_y(drift) * q_foot_true
+            };
             mgr.step_joint(
                 JointKind::LeftAnkle,
                 Some(q_shin.into_space()),
-                Some(q_foot_drifted.into_space()),
+                Some(q_foot.into_space()),
                 Some(0),
                 Some(1),
                 &mut filter,
@@ -1005,7 +946,7 @@ mod tests {
     }
 
     #[test]
-    fn laidig_5d_diagnoses_mounting_mismatch_and_clears_on_clean_mount() {
+    fn laidig_4d_diagnoses_mounting_mismatch_without_false_yaw_pull() {
         let mut bad_mgr = Joint2DofManager::default();
         let mut bad_filter = HeadingFilter::default();
         bad_filter.ensure_slot(0, true);
@@ -1017,7 +958,7 @@ mod tests {
         clean_filter.ensure_slot(0, true);
         clean_filter.ensure_slot(1, true);
 
-        for tick in 0..400 {
+        for tick in 0..500 {
             let t = tick as f32 * 0.02;
             let hip_pitch = 0.55 * (TAU * 0.35 * t).sin();
             let hip_yaw = 0.40 * (TAU * 0.22 * t).cos();
@@ -1048,14 +989,21 @@ mod tests {
 
         let bad_deg = bad_mgr
             .bone_mounting_mismatch_deg(Bone::LeftUpperLeg)
-            .expect("misaligned thigh should complete 5D diagnosis");
+            .expect("misaligned thigh should complete 4D diagnosis");
         assert!(
-            (12.0..=24.0).contains(&bad_deg),
+            (14.0..=22.0).contains(&bad_deg),
             "expected ~18 deg mounting mismatch, got {bad_deg:.2} deg"
+        );
+        let false_pull_deg = (bad_filter.delta_rad(1) - bad_filter.delta_rad(0))
+            .to_degrees()
+            .abs();
+        assert!(
+            false_pull_deg < 1.5,
+            "18 deg misaligned strap with 0 drift must not pull yaw, got {false_pull_deg:.2} deg"
         );
         let clean_deg = clean_mgr
             .bone_mounting_mismatch_deg(Bone::LeftUpperLeg)
-            .expect("clean thigh should complete 5D diagnosis");
+            .expect("clean thigh should complete 4D diagnosis");
         assert!(
             clean_deg < 4.0,
             "clean mount should diagnose < 4 deg, got {clean_deg:.2} deg"

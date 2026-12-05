@@ -315,9 +315,9 @@ impl HeadingEstimator {
             &mut self.filter,
         );
 
-        // 5. Factor C: Hard-ROM & leg anti-crossing inequality guards (decimated to 5 Hz).
+        // 5. Factor C: Hard-ROM & leg anti-crossing inequality guards (decimated to 2 Hz).
         let run_guards = self.guard_tick == 0;
-        self.guard_tick = (self.guard_tick + 1) % 10;
+        self.guard_tick = (self.guard_tick + 1) % 25;
         if run_guards {
             guards::apply_guards(
                 &base_rots,
@@ -605,11 +605,11 @@ mod tests {
         let mut est = HeadingEstimator::new();
         let props = SkeletonProportions::DEFAULT;
 
-        // Simulate 16 s of dynamic knee flexion (0..90 deg) WITH realistic screw-home tibial IE
-        // coupling (15 deg at 90 deg flexion), plus a fixed +12 deg heading error on LeftLowerLeg.
+        // Phase 1 (0..4 s): clean post-reset flexion calibrates joint axes at delta = 0.
+        // Phase 2 (4..24 s): inject +12 deg heading error on LeftLowerLeg and verify recovery.
         let injected_err_rad = 12.0_f32.to_radians();
         let mut last_rel_err_deg = 12.0_f32;
-        for k in 0..=800 {
+        for k in 0..=1_200 {
             let t_s = k as f32 * 0.02;
             let thigh_yaw = 0.25 * (0.9 * t_s).sin();
             let thigh_pitch = -0.35 * (1.3 * t_s).sin();
@@ -636,13 +636,17 @@ mod tests {
             let q_shin_true: Orientation = (q_thigh.into_space::<WorldSpace, WorldSpace>()
                 * q_local.into_space::<WorldSpace, WorldSpace>())
             .into_space();
-            let q_shin_drifted: Orientation = (yaw_rotation(injected_err_rad)
-                * q_shin_true.into_space::<WorldSpace, WorldSpace>())
-            .into_space();
+            let q_shin: Orientation = if k < 200 {
+                q_shin_true
+            } else {
+                (yaw_rotation(injected_err_rad)
+                    * q_shin_true.into_space::<WorldSpace, WorldSpace>())
+                .into_space()
+            };
 
             let snaps = [
                 snap(Bone::LeftUpperLeg, q_thigh, 0.2, false),
-                snap(Bone::LeftLowerLeg, q_shin_drifted, 0.2, false),
+                snap(Bone::LeftLowerLeg, q_shin, 0.2, false),
             ];
             let out = est.step(ms(k * 20), &snaps, props, [0.0; 2], [0.0; 2], true);
             let est_rel =

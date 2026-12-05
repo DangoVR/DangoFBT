@@ -6,7 +6,7 @@ use super::filter::{GUARD_MAX_STEP_RAD, HeadingFilter, MAX_SLOTS};
 use super::{Orientation, has_yaw, tracker_yaw, yaw_rotation};
 use crate::skeleton::knee_alignment_delta_deg;
 
-const CROSS_MARGIN_RAD: f32 = -15.0_f32.to_radians();
+const CROSS_MARGIN_RAD: f32 = -20.0_f32.to_radians();
 const CROSS_SIGMA_RAD: f64 = 18.0_f64.to_radians();
 const ROM_SIGMA_RAD: f64 = 20.0_f64.to_radians();
 const MIN_ROM_SENSITIVITY: f64 = 0.25;
@@ -161,8 +161,8 @@ pub(super) fn apply_guards(
 }
 
 fn is_upright_leg(rot: Orientation) -> bool {
-    // Strictly standing upright (< 38 deg from vertical) so seated legs never trigger anti-crossing.
-    rot.to_mat3()[1][1] > 0.78
+    // Strictly standing upright (< 31 deg from vertical) so seated legs never trigger anti-crossing.
+    rot.to_mat3()[1][1] > 0.85
 }
 
 fn hard_rom_excess(child: Bone, local: LocalRotation) -> f32 {

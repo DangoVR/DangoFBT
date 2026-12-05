@@ -10,9 +10,9 @@ const REST_DRIFT_SIGMA_RAD_S: f64 = 0.01_f64.to_radians();
 // tracks 0.3 deg/s ramp drift smoothly without overreacting to soft-tissue noise.
 const DRIFT_CORR_SQRT_S: f64 = 6.0;
 const SCALE_FACTOR_SIGMA: f64 = 0.005;
-pub(super) const CONTINUOUS_MAX_STEP_RAD: f64 = 0.12_f64.to_radians();
+pub(super) const CONTINUOUS_MAX_STEP_RAD: f64 = 0.08_f64.to_radians();
 pub(super) const SPARSE_MAX_STEP_RAD: f64 = 1.2_f64.to_radians();
-pub(super) const GUARD_MAX_STEP_RAD: f64 = 0.25_f64.to_radians();
+pub(super) const GUARD_MAX_STEP_RAD: f64 = 0.15_f64.to_radians();
 
 /// Fixed-capacity (`MAX_SLOTS = 16`) 1-state recursive EKF / Joseph-form SPD heading filter.
 #[derive(Debug, Clone)]

@@ -1111,3 +1111,125 @@ fn bench_10_laidig_5d_axis_mounting_mismatch_diagnostic() {
         .expect("thigh row after reset");
     assert_eq!(after_reset.mounting_mismatch_deg, None);
 }
+
+#[test]
+fn bench_11_misaligned_thigh_strap_zero_false_pull_and_recovers_drift() {
+    let bones = [Bone::LeftUpperLeg, Bone::LeftLowerLeg];
+    let (mut core, mut ring, _, imus) = setup_rig(true, false, &bones);
+    let mut sink = LastPoseSink::default();
+
+    let thigh_ch = imus
+        .iter()
+        .find(|&&(b, _, _)| b == Bone::LeftUpperLeg)
+        .unwrap()
+        .1;
+    let shin_ch = imus
+        .iter()
+        .find(|&&(b, _, _)| b == Bone::LeftLowerLeg)
+        .unwrap()
+        .1;
+    let mount_offset = 18.0_f32.to_radians();
+
+    // Phase A (0..12 s): 18 deg static thigh strap offset with 0 deg gyro drift.
+    // Must learn the 18 deg axis, report mounting_mismatch_deg, and NEVER falsely pull yaw.
+    let mut max_false_pull_deg = 0.0_f32;
+    for tick in 2..=600 {
+        let t_ms = tick * 20;
+        let t = t_ms as f32 * 0.001;
+        let hip_pitch = 0.45 * (std::f32::consts::TAU * 0.35 * t).sin();
+        let hip_yaw = 0.30 * (std::f32::consts::TAU * 0.22 * t).cos();
+        let q_thigh_true = yaw_rot(hip_yaw) * Rotation::from_euler_yxz(hip_pitch, 0.0, 0.0);
+        let flex = -0.90 * (0.5 - 0.5 * (std::f32::consts::TAU * 0.55 * t).cos());
+        let ie = 0.18 * (std::f32::consts::TAU * 0.75 * t).sin();
+        let q_shin_true = q_thigh_true * Rotation::from_euler_yxz(flex, 0.0, 0.0) * yaw_rot(ie);
+        let q_thigh_misaligned = q_thigh_true * yaw_rot(mount_offset);
+
+        admit(
+            &mut ring,
+            t_ms,
+            sample_rot(thigh_ch, t_ms, q_thigh_misaligned, None),
+        );
+        admit(
+            &mut ring,
+            t_ms,
+            sample_rot(shin_ch, t_ms, q_shin_true, None),
+        );
+        core.advance(ring.seal(ms(t_ms)), &mut sink);
+
+        let ov = core.project_overview();
+        for b in bones {
+            let yaw = ov
+                .trackers
+                .iter()
+                .find(|tr| tr.assigned_bone == Some(b))
+                .and_then(|tr| tr.stay_aligned_yaw_deg)
+                .unwrap_or(0.0);
+            max_false_pull_deg = max_false_pull_deg.max(yaw.abs());
+        }
+    }
+
+    let ov_a = core.project_overview();
+    let mount_deg = ov_a
+        .trackers
+        .iter()
+        .find(|tr| tr.assigned_bone == Some(Bone::LeftUpperLeg))
+        .and_then(|tr| tr.mounting_mismatch_deg)
+        .expect("misaligned thigh should report mounting_mismatch_deg");
+    assert!(
+        (14.0..=22.0).contains(&mount_deg),
+        "expected ~18 deg diagnosed mounting offset, got {mount_deg:.2} deg"
+    );
+    assert!(
+        max_false_pull_deg <= 1.5,
+        "18 deg misaligned strap with 0 drift must not falsely pull yaw, got {max_false_pull_deg:.2} deg"
+    );
+
+    // Phase B (12..37 s): inject +0.3 deg/s ramp drift (7.5 deg total) on LeftLowerLeg on top of
+    // the 18 deg misaligned thigh strap; Factor B must track and cancel the drift cleanly.
+    let mut drift_errs = Vec::new();
+    for tick in 601..=1_850 {
+        let t_ms = tick * 20;
+        let t = t_ms as f32 * 0.001;
+        let drift_s = (t - 12.0).max(0.0);
+        let drift_rad = (0.3 * drift_s).to_radians();
+
+        let hip_pitch = 0.45 * (std::f32::consts::TAU * 0.35 * t).sin();
+        let hip_yaw = 0.30 * (std::f32::consts::TAU * 0.22 * t).cos();
+        let q_thigh_true = yaw_rot(hip_yaw) * Rotation::from_euler_yxz(hip_pitch, 0.0, 0.0);
+        let flex = -0.90 * (0.5 - 0.5 * (std::f32::consts::TAU * 0.55 * t).cos());
+        let ie = 0.18 * (std::f32::consts::TAU * 0.75 * t).sin();
+        let q_shin_true = q_thigh_true * Rotation::from_euler_yxz(flex, 0.0, 0.0) * yaw_rot(ie);
+        let q_thigh_misaligned = q_thigh_true * yaw_rot(mount_offset);
+        let q_shin_drifted = yaw_rot(drift_rad) * q_shin_true;
+
+        admit(
+            &mut ring,
+            t_ms,
+            sample_rot(thigh_ch, t_ms, q_thigh_misaligned, None),
+        );
+        admit(
+            &mut ring,
+            t_ms,
+            sample_rot(shin_ch, t_ms, q_shin_drifted, None),
+        );
+        core.advance(ring.seal(ms(t_ms)), &mut sink);
+
+        if drift_s >= 18.0 {
+            let ov = core.project_overview();
+            let yaw_of = |b: Bone| {
+                ov.trackers
+                    .iter()
+                    .find(|tr| tr.assigned_bone == Some(b))
+                    .and_then(|tr| tr.stay_aligned_yaw_deg)
+                    .unwrap_or(0.0)
+            };
+            let rel = yaw_of(Bone::LeftLowerLeg) - yaw_of(Bone::LeftUpperLeg);
+            drift_errs.push((rel + drift_rad.to_degrees()).abs());
+        }
+    }
+    let p95 = percentile_95(&mut drift_errs);
+    assert!(
+        p95 <= 3.0,
+        "drift recovery on 18 deg misaligned thigh strap p95 should be <= 3.0 deg, got {p95:.2} deg"
+    );
+}

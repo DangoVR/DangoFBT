@@ -218,6 +218,23 @@ impl ClosedChainManager {
                 continue;
             }
 
+            // Length & direction consistency gate: a pure yaw rotation preserves horizontal
+            // chain displacement length (`||dv_chain|| ≈ ||dp_hmd||`). Reject proportion mismatch,
+            // untracked spine slouch, or chair-support artifacts instead of converting them into yaw.
+            let dv_sum_x = rx - dp_x;
+            let dv_sum_z = rz - dp_z;
+            let dv_norm = dv_sum_x.hypot(dv_sum_z);
+            let length_ok = dv_norm >= 0.75 * dp_norm && dv_norm <= 1.33 * dp_norm;
+            let cos_align = if dv_norm > 1e-6 && dp_norm > 1e-6 {
+                -(dp_x * dv_sum_x + dp_z * dv_sum_z) / (dp_norm * dv_norm)
+            } else {
+                0.0
+            };
+            if !length_ok || cos_align < 0.50 {
+                self.anchors[kind.index()] = Some(current);
+                continue;
+            }
+
             let sigma_pos = 0.05 + 0.14 * dp_norm;
             let foot_scale = if kind == EndpointKind::Pelvis || active_foot_count <= 1 {
                 1.0

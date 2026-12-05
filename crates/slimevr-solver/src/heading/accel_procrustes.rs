@@ -19,14 +19,14 @@ const HP_FC_HZ: f64 = 0.5;
 const MAX_STEP_DT_S: f64 = 0.10;
 const MAX_HEAD_OMEGA_RAD_S: f64 = 1.2;
 const MIN_UPRIGHT_Y: f32 = 0.5;
-const MIN_HMD_SPEED_MPS: f64 = 0.25;
-const MIN_IMU_SPEED_MPS: f64 = 0.15;
+const MIN_HMD_SPEED_MPS: f64 = 0.40;
+const MIN_IMU_SPEED_MPS: f64 = 0.25;
 const MIN_WINDOW_SAMPLES: u32 = 25;
 const MAX_REJECT_SAMPLES: u32 = 40;
 const MIN_HMD_ENERGY: f64 = 2.0;
-const MIN_CORRELATION: f64 = 0.80;
-const MIN_AMP_RATIO: f64 = 0.45;
-const MAX_AMP_RATIO: f64 = 2.2;
+const MIN_CORRELATION: f64 = 0.88;
+const MIN_AMP_RATIO: f64 = 0.60;
+const MAX_AMP_RATIO: f64 = 1.65;
 const STALE_ACCUM_S: f64 = 0.6;
 const HUBER_C: f64 = 2.0;
 
@@ -257,7 +257,7 @@ impl AccelProcrustesManager {
                 let theta_obs = st.s_acc.atan2(st.c_acc);
                 let cur_delta = f64::from(filter.delta_rad(slot));
                 let residual = wrap_pi(cur_delta - theta_obs);
-                let sigma_rad = (3.5 + 12.0 * (1.0 - rho)).to_radians();
+                let sigma_rad = (5.0 + 15.0 * (1.0 - rho)).to_radians();
                 let mut h = [0.0_f64; MAX_SLOTS];
                 h[slot] = 1.0;
                 filter.update_scalar(
