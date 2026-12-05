@@ -34,7 +34,7 @@ slimevr-rust/
 │   └── slimevr-native/            # `#[native_module("slimevr-native")]` + `#[native_components(...)]`
 └── crates/
     ├── slimevr-domain/            # Leaf: 61-bone topology, typed spaces, IDs, clocks, commands (`#![forbid(unsafe_code)]`)
-    ├── slimevr-solver/            # Stay Aligned, Filtering, 61-bone FK/CCD-IK, StepMounting, HeightCal (`#![forbid(unsafe_code)]`)
+    ├── slimevr-solver/            # HeadingEstimator (6-axis drift stabilization), Filtering, 61-bone FK/CCD-IK, StepMounting, HeightCal (`#![forbid(unsafe_code)]`)
     ├── slimevr-state/             # Registries, WOM/timeout watchdogs, Checklist, JSON/YAML migrations (`#![forbid(unsafe_code)]`)
     ├── slimevr-engine/            # Deterministic Sans-I/O `TrackingCore`, replay journal and 3-slot `PosePool` (`#![forbid(unsafe_code)]`)
     ├── slimevr-protocol/          # Sans-I/O codecs: UDP 6969, HID v2/v3, SolarXR FlatBuffers, OSC/OSCQuery, VMC/VRM, BVH
@@ -52,9 +52,7 @@ slimevr-rust/
 ## 3. Core Domain, Clocks & Subtle Behavioral Invariants
 
 ### 3.1 Four Strictly Decoupled Clocks
-1. **Hardware Arrival Clock (`CaptureTime`)**: Stamped as soon as a UDP datagram or 64-byte USB HID report arrives, *before* channel queuing. Drives:
-   - **Stay Aligned clock**: Evaluates every **distinct `RawRotation`** (raw wire quaternion before twin-polarity sign flip) and caps per-update elapsed time at **`500 ms`** so sleep gaps do not accumulate into large jumps. After a `ContinuityGap`, rebases the timing anchor with **0 yaw budget** on the resumed sample while preserving `accumulated_yaw_rad`. Candidate yaw steps (`0`, `+budget`, `-budget`) are scored on each candidate's own calibrated quaternion using **non-periodic scalar weighted absolute angular residuals** (`10.0 * rest + 2.0 * center + 1.0 * neighbor`; never wrap weighted cost into `Angle`!).
-   - **Transport Liveness & WOM**:
+1. **Hardware Arrival Clock (`CaptureTime`)**: Stamped as soon as a UDP datagram or 64-byte USB HID report arrives, *before* channel queuing. Drives **Transport Liveness & WOM**:
      - UDP (`6969` big-endian): `5 s` silence → `TimedOut`; `15 s` configurable → `Disconnected`.
      - SlimeNRF HID (`1209:7690`, `4E76:D2xx`; `SERVER_HELLO` `00 CC 03 01 00`; byte 1 == `205` selects v3 variable bundle, else legacy 16B×4): after `2 s` packet silence, classify as `Sleeping` iff last packet arrived within `[wom_deadline - 3 s, ∞)`, else `TimedOut`.
 2. **Skeleton Solver Clock (`PoseTime`, 500 Hz Active / 10 Hz Idle)**:
@@ -66,6 +64,7 @@ slimevr-rust/
      4. *Target passes*: `PositionalTracker` → `SkatingCorrection` → `FloorClip`.
      5. *IK*: Constrained CCD IK (`2 mm` stop or `100` iterations).
      6. *Post-IK*: `UpperLegsTwist` (**updates `output_orientation` only; `head`/`tail` endpoints stay untouched!**) → `PostIkVelocity`.
+   - **Synchronized 6-Axis Heading Pass (`50 Hz`, `ALIGN_LAG = 60 ms`)**: Every 10 solver ticks, `step_heading_slot` samples raw tracker orientations from `TimedHistory::sample_raw` at `PoseTime - 60 ms` (admitting reliable 6DoF `Driver` HMD trackers into scratch as an optical reference) and runs `HeadingEstimator` after `solver.step`, updating `TrackerCalibration::accumulated_yaw_rad` and `stay_aligned_sigma_deg` outside the single-yaw injection site.
 3. **3D Viewport Clock (Demand Rendering / Up to 40 Hz Pose Staging)**:
    - A skeleton presenter briefly borrows the latest pose through `EngineHandle::with_latest_pose` and copies the bones into `StagedSkeletonPose` only if they changed visually. A 25 ms minimum interval limits staging; it does not guarantee a frame rate. [`PosePool`](../crates/slimevr-engine/src/pose_pool.rs#L22) uses three `RwLock<PoseFrame>` slots with atomic reservations and permits at most two reader pins.
    - Mounted previews check for visual changes about every 33 ms, with direct redraw requests for interactions. The desktop unmounts previews when the window is hidden or minimized. Debug fast mode changes overview cadence, not viewport cadence.
