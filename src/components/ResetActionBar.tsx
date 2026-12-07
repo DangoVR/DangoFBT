@@ -60,19 +60,29 @@ export function ResetActionBar(props: ResetActionBarProps) {
     <View class="gap-2">
       <View class="flex-row flex-wrap items-center gap-2">
         <Each of={actionIds}>
-          {(id) => (
-            <Button
-              testID={`reset-${id()}`}
-              size={props.largeTargets ? "lg" : "sm"}
-              class={props.largeTargets ? "min-h-12 min-w-12" : undefined}
-              variant={id() === "full" ? "primary" : "secondary"}
-              label={props.t(actions[id()].label)}
-              icon={actions[id()].icon}
-              disabled={props.disabled || props.countdown != null || props.disabledActions?.includes(id())}
-              onPress={() => props.onReset(id() === "mounting" && props.mountingKind === "MountingStep"
-                ? stepMounting : actions[id()].reset)}
-            />
-          )}
+          {(id) => {
+            const isCounting = () => props.countdown?.action === id();
+            const label = () => {
+              const active = progress();
+              return active && active.action === id()
+                ? `${active.seconds}s`
+                : props.t(actions[id()].label);
+            };
+            return (
+              <Button
+                testID={`reset-${id()}`}
+                size={props.largeTargets ? "lg" : "sm"}
+                class={`${props.largeTargets ? "min-h-12 min-w-12" : ""} ${isCounting() ? "border-2 border-ring" : ""}`.trim() || undefined}
+                variant={id() === "full" ? "primary" : "secondary"}
+                accessibilityLabel={props.t(actions[id()].label)}
+                label={label()}
+                icon={isCounting() ? undefined : actions[id()].icon}
+                disabled={props.disabled || (props.countdown != null && !isCounting()) || props.disabledActions?.includes(id())}
+                onPress={() => props.onReset(id() === "mounting" && props.mountingKind === "MountingStep"
+                  ? stepMounting : actions[id()].reset)}
+              />
+            );
+          }}
         </Each>
       </View>
       <If when={progress()}>

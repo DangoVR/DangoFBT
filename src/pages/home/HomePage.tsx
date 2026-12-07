@@ -5,6 +5,7 @@ import { Badge, Button, Card, CardTitle, Dialog, Icon, IconButton, Select, Toolt
 import type { TrackerDetailsLookup } from "./TrackerCard";
 import { TrackerTable, type HomeTableColumns, type HomeTableColumnWidths, type HomeTableDataColumnId, type SortKey, type SortState, type TrackerGroup, type TrackerLayout } from "./TrackerTable";
 import { createTrackerVelocityTracker } from "../../lib/trackerVelocity";
+import { createResetCountdown } from "../../lib/resetCountdown";
 
 const transports = ["hid", "wifi", "driver", "vrc", "vmc"] as const;
 type Transport = typeof transports[number];
@@ -187,13 +188,13 @@ function resetSoundOf(kind: HomeReset): ResetSoundType | null {
 
 function ResetStrip(props: Pick<HomePageProps, "store" | "router" | "resetMountingFeet" | "mountingMethod" | "onSelectMountingMethod" | "audio" | "resetDelaysMs">) {
   const pending = signal<HomeReset | null>(null);
-  const counting = signal<{ kind: HomeReset; secondsLeft: number } | null>(null);
+  const countdown = createResetCountdown<HomeReset>();
+  const counting = countdown.counting;
   const finished = signal<HomeReset | null>(null);
   const error = signal<string | null>(null);
   const methodModalOpen = signal(false);
   const triggerAfterPick = signal(false);
   const localMethod = signal<MountingChoice | null>(null);
-  let countdownTimer: ReturnType<typeof setInterval> | null = null;
   let finishTimer: ReturnType<typeof setTimeout> | null = null;
   let disposed = false;
 
@@ -214,14 +215,6 @@ function ResetStrip(props: Pick<HomePageProps, "store" | "router" | "resetMounti
   });
   const showFeetButton = () => activeMethod() === "pose" && !readProp(props.resetMountingFeet) && hasFeetTrackers();
 
-  function clearCountdown() {
-    if (countdownTimer !== null) {
-      clearInterval(countdownTimer);
-      countdownTimer = null;
-    }
-    counting.set(null);
-  }
-
   function markFinished(kind: HomeReset) {
     if (finishTimer !== null) clearTimeout(finishTimer);
     finished.set(kind);
@@ -233,7 +226,7 @@ function ResetStrip(props: Pick<HomePageProps, "store" | "router" | "resetMounti
 
   cleanup(() => {
     disposed = true;
-    clearCountdown();
+    countdown.cancel();
     if (finishTimer !== null) {
       clearTimeout(finishTimer);
       finishTimer = null;
@@ -286,40 +279,21 @@ function ResetStrip(props: Pick<HomePageProps, "store" | "router" | "resetMounti
   function reset(kind: HomeReset) {
     if (pending() !== null) return;
     if (counting()?.kind === kind) {
-      clearCountdown();
+      countdown.cancel();
       return;
     }
-    clearCountdown();
+    countdown.cancel();
     if (!hasAssignedTrackers()) {
       error.set(props.store.t("reset-error-no_trackers"));
       return;
     }
-    const soundType = resetSoundOf(kind);
-    const delayMs = delayMsFor(kind);
-    if (delayMs > 0) {
-      const totalSeconds = Math.max(1, Math.ceil(delayMs / 1000));
-      error.set(null);
-      counting.set({ kind, secondsLeft: totalSeconds });
-      if (soundType) props.audio?.playResetInit(soundType);
-      let elapsedSec = 0;
-      countdownTimer = setInterval(() => {
-        if (disposed) {
-          clearCountdown();
-          return;
-        }
-        elapsedSec += 1;
-        const remainingSec = totalSeconds - elapsedSec;
-        if (remainingSec > 0) {
-          if (soundType) props.audio?.playResetTick(soundType, elapsedSec);
-          counting.set({ kind, secondsLeft: remainingSec });
-        } else {
-          clearCountdown();
-          void executeReset(kind);
-        }
-      }, 1000);
-      return;
-    }
-    void executeReset(kind);
+    error.set(null);
+    countdown.start(
+      kind,
+      delayMsFor(kind),
+      () => { void executeReset(kind); },
+      { audio: props.audio, soundType: resetSoundOf(kind) },
+    );
   }
 
   function runMounting(method: MountingChoice) {
@@ -414,12 +388,15 @@ function ResetStrip(props: Pick<HomePageProps, "store" | "router" | "resetMounti
                   tooltip={!hasAssignedTrackers() ? <Tooltip label={props.store.t("reset-error-no_trackers")} /> : undefined}
                   onPress={() => reset(action().kind)}
                 >
-                  <If
-                    when={counting()?.kind === action().kind}
-                    else={<Text class="text-center text-(length:--type-sm) font-semibold">{props.store.t(action().label)}</Text>}
+                  <Text
+                    class={counting()?.kind === action().kind
+                      ? "text-center text-(length:--type-base) font-bold tabular-nums text-foreground"
+                      : "text-center text-(length:--type-sm) font-semibold"}
                   >
-                    <Text class="text-center text-(length:--type-base) font-bold tabular-nums text-foreground">{`${counting()?.secondsLeft ?? 0}s`}</Text>
-                  </If>
+                    {counting()?.kind === action().kind
+                      ? `${counting()!.secondsLeft}s`
+                      : props.store.t(action().label)}
+                  </Text>
                 </Button>
               )}
             </Each>
@@ -451,12 +428,15 @@ function ResetStrip(props: Pick<HomePageProps, "store" | "router" | "resetMounti
                 : undefined}
               onPress={onPrimaryMountingPress}
             >
-              <If
-                when={counting()?.kind === primaryMountingKind()}
-                else={<Text class="text-center text-(length:--type-sm) font-semibold">{primaryMountingLabel()}</Text>}
+              <Text
+                class={counting()?.kind === primaryMountingKind()
+                  ? "text-center text-(length:--type-base) font-bold tabular-nums text-foreground"
+                  : "text-center text-(length:--type-sm) font-semibold"}
               >
-                <Text class="text-center text-(length:--type-base) font-bold tabular-nums text-foreground">{`${counting()?.secondsLeft ?? 0}s`}</Text>
-              </If>
+                {counting()?.kind === primaryMountingKind()
+                  ? `${counting()!.secondsLeft}s`
+                  : primaryMountingLabel()}
+              </Text>
             </Button>
             <If when={showFeetButton()}>
               <Button
@@ -469,12 +449,15 @@ function ResetStrip(props: Pick<HomePageProps, "store" | "router" | "resetMounti
                 tooltip={!hasAssignedTrackers() ? <Tooltip label={props.store.t("reset-error-no_trackers")} /> : undefined}
                 onPress={() => reset("MountingFeet")}
               >
-                <If
-                  when={counting()?.kind === "MountingFeet"}
-                  else={<Text class="text-center text-(length:--type-sm) font-semibold">{props.store.t("toolbar-mounting_calibration-feet")}</Text>}
+                <Text
+                  class={counting()?.kind === "MountingFeet"
+                    ? "text-center text-(length:--type-base) font-bold tabular-nums text-foreground"
+                    : "text-center text-(length:--type-sm) font-semibold"}
                 >
-                  <Text class="text-center text-(length:--type-base) font-bold tabular-nums text-foreground">{`${counting()?.secondsLeft ?? 0}s`}</Text>
-                </If>
+                  {counting()?.kind === "MountingFeet"
+                    ? `${counting()!.secondsLeft}s`
+                    : props.store.t("toolbar-mounting_calibration-feet")}
+                </Text>
               </Button>
             </If>
           </View>

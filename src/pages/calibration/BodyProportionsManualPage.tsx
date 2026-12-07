@@ -1,4 +1,5 @@
 import { computed, Scroll, signal, Text, View, type JSX } from "nsh";
+import { createResetCountdown, type ResetCountdownAudio } from "../../lib/resetCountdown";
 import type { ProfileEpoch, Translate } from "../../store";
 import { AlertDialog, Button, Collapsible, IconButton, Tooltip } from "../../ui";
 import { CalibrationError, createCalibrationAction, goBack, goNext, type CalibrationPageProps } from "./CalibrationLayout";
@@ -41,6 +42,10 @@ export interface BodyProportionsManualPageProps extends CalibrationPageProps {
   onImport?: (options: ProportionsFileOptions) => void | Promise<void>;
   /** Save a versioned body-proportions JSON file for the active profile. */
   onExport?: (options: ProportionsFileOptions) => void | Promise<void>;
+  /** Full reset countdown delay in milliseconds (defaults to 3000 ms). */
+  fullResetDelayMs?: number | (() => number | undefined);
+  /** Desktop audio cue player for reset countdowns. */
+  audio?: ResetCountdownAudio;
 }
 
 const groups = [
@@ -266,7 +271,9 @@ export function BodyProportionsManualPage(props: BodyProportionsManualPageProps)
       t(direction === "import" ? "calibration-proportions-import_error" : "calibration-proportions-export_error"));
   }
 
-  async function runFullReset() {
+  const fullResetCountdown = createResetCountdown<"Full">();
+
+  async function executeFullReset() {
     if (fullResetPending()) return;
     fullResetPending.set(true);
     try {
@@ -276,6 +283,20 @@ export function BodyProportionsManualPage(props: BodyProportionsManualPageProps)
     } finally {
       fullResetPending.set(false);
     }
+  }
+
+  function runFullReset() {
+    if (fullResetPending()) return;
+    action.error.set(null);
+    const delayMs = typeof props.fullResetDelayMs === "function"
+      ? (props.fullResetDelayMs() ?? 3_000)
+      : (props.fullResetDelayMs ?? 3_000);
+    fullResetCountdown.start(
+      "Full",
+      delayMs,
+      () => { void executeFullReset(); },
+      { audio: props.audio, soundType: "full" },
+    );
   }
 
   return (
@@ -358,11 +379,14 @@ export function BodyProportionsManualPage(props: BodyProportionsManualPageProps)
           <View class="shrink-0 flex-row items-center gap-2 p-3">
             <Button
               testID="manual-full-reset"
-              variant="secondary" icon="reset" class="min-h-12 flex-1 rounded-lg"
-              label={t("reset-full")}
+              variant="secondary"
+              icon={fullResetCountdown.counting() ? undefined : "reset"}
+              class={`min-h-12 flex-1 rounded-lg ${fullResetCountdown.counting() ? "border-2 border-ring" : ""}`.trim()}
+              accessibilityLabel={t("reset-full")}
+              label={fullResetCountdown.counting() ? `${fullResetCountdown.counting()!.secondsLeft}s` : t("reset-full")}
               busy={fullResetPending()}
               disabled={fullResetPending()}
-              onPress={() => { void runFullReset(); }}
+              onPress={runFullReset}
             />
             <View class="min-h-12 items-center justify-center rounded-lg bg-secondary/80 px-4 py-2">
               <Text style={{ numberOfLines: 1 }} class="text-(length:--type-base) font-bold tabular-nums text-foreground">{heightReadout()}</Text>

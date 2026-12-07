@@ -85,8 +85,10 @@ export function MountingPreparation(props: {
   store: EngineStore;
   availability?: MountingAvailability;
   disabled?: boolean;
+  fullResetCountdownSeconds?: number | null;
   onFullReset: () => void;
 }) {
+  const counting = () => props.fullResetCountdownSeconds != null && props.fullResetCountdownSeconds > 0;
   return (
     <View class="gap-2">
       <If when={mountingBlocker(props.availability, props.store.t)}>
@@ -94,9 +96,11 @@ export function MountingPreparation(props: {
       </If>
       <If when={props.availability === undefined || props.availability === "NeedsFullReset"}>
         <Button
-          class="self-start"
-          label={props.store.t("reset-full")}
-          icon="reset"
+          testID="mounting-prep-full-reset"
+          class={`self-start ${counting() ? "border-2 border-ring" : ""}`.trim()}
+          label={counting() ? `${props.fullResetCountdownSeconds}s` : props.store.t("reset-full")}
+          accessibilityLabel={props.store.t("reset-full")}
+          icon={counting() ? undefined : "reset"}
           disabled={props.disabled}
           accessibilityHint={props.store.t("calibration-mounting-stand_upright_hint")}
           onPress={props.onFullReset}

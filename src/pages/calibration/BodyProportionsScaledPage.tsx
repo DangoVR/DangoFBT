@@ -1,4 +1,5 @@
 import { batch, computed, Image, signal, Text, View, type JSX } from "nsh";
+import { createResetCountdown, type ResetCountdownAudio } from "../../lib/resetCountdown";
 import floorPose from "../../../assets/images/user-height/touch-floor.webp";
 import controllerPose from "../../../assets/images/user-height/controller-ok.webp";
 import risePose from "../../../assets/images/user-height/stand-still.webp";
@@ -26,6 +27,10 @@ export interface BodyProportionsScaledPageProps extends CalibrationPageProps {
   /** Apply standing height and rescale the current user's proportions. */
   onApplyHeight?: (event: { heightMetres: number; epoch?: ProfileEpoch | null }) => void | Promise<void>;
   onCancelHeightCalibration?: () => void | Promise<void>;
+  /** Full reset countdown delay in milliseconds (defaults to 3000 ms). */
+  fullResetDelayMs?: number | (() => number | undefined);
+  /** Desktop audio cue player for reset countdowns. */
+  audio?: ResetCountdownAudio;
 }
 
 type Unit = "metric" | "imperial";
@@ -136,7 +141,9 @@ export function BodyProportionsScaledPage(props: BodyProportionsScaledPageProps)
     }, t("calibration-height-start_error"));
   }
 
-  async function runFullReset() {
+  const fullResetCountdown = createResetCountdown<"Full">();
+
+  async function executeFullReset() {
     if (fullResetPending()) return;
     fullResetPending.set(true);
     try {
@@ -146,6 +153,20 @@ export function BodyProportionsScaledPage(props: BodyProportionsScaledPageProps)
     } finally {
       fullResetPending.set(false);
     }
+  }
+
+  function runFullReset() {
+    if (fullResetPending()) return;
+    action.error.set(null);
+    const delayMs = typeof props.fullResetDelayMs === "function"
+      ? (props.fullResetDelayMs() ?? 3_000)
+      : (props.fullResetDelayMs ?? 3_000);
+    fullResetCountdown.start(
+      "Full",
+      delayMs,
+      () => { void executeFullReset(); },
+      { audio: props.audio, soundType: "full" },
+    );
   }
 
   const bigDelta = () => unit() === "metric" ? 0.1 : 12 * metrePerInch;
@@ -316,11 +337,14 @@ export function BodyProportionsScaledPage(props: BodyProportionsScaledPageProps)
             <View class="flex-row items-center gap-2">
               <Button
                 testID="scaled-full-reset"
-                size="sm" variant="secondary" icon="reset"
-                label={t("reset-full")}
+                size="sm" variant="secondary"
+                icon={fullResetCountdown.counting() ? undefined : "reset"}
+                class={fullResetCountdown.counting() ? "border-2 border-ring" : undefined}
+                accessibilityLabel={t("reset-full")}
+                label={fullResetCountdown.counting() ? `${fullResetCountdown.counting()!.secondsLeft}s` : t("reset-full")}
                 busy={fullResetPending()}
                 disabled={fullResetPending()}
-                onPress={() => { void runFullReset(); }}
+                onPress={runFullReset}
               />
               <If when={props.onNext}>
                 <Button size="sm" variant="primary" label={t("onboarding-continue")} onPress={() => goNext(props, "/onboarding/quiz/usage")} />

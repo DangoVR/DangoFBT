@@ -1,4 +1,5 @@
 import { computed, Scroll, signal, Text, View, type JSX } from "nsh";
+import { createResetCountdown, type ResetCountdownAudio } from "../../lib/resetCountdown";
 import { Badge, Button, Card, Icon, Progress, Switch, type Status } from "../../ui";
 import type { ProfileEpoch } from "../../store";
 import { CalibrationError, CalibrationLayout, createCalibrationAction, goBack, goNext, type CalibrationPageProps } from "./CalibrationLayout";
@@ -15,6 +16,10 @@ export interface BodyProportionsAutoPageProps extends CalibrationPageProps {
   onFinishAutoBone?: (jobId: number) => void | Promise<void>;
   onCancelAutoBone?: (jobId: number) => void | Promise<void>;
   onApplyAutoBone?: (event: { jobId: number; epoch: ProfileEpoch | null }) => void | Promise<void>;
+  /** Full reset countdown delay in milliseconds (defaults to 3000 ms). */
+  fullResetDelayMs?: number | (() => number | undefined);
+  /** Desktop audio cue player for reset countdowns. */
+  audio?: ResetCountdownAudio;
 }
 
 const SUPPORT_STATUS: Readonly<Record<AutoBoneBoneSupport, Status>> = {
@@ -132,7 +137,9 @@ export function BodyProportionsAutoPage(props: BodyProportionsAutoPageProps) {
     if (ok) appliedFeedback.set(true);
   }
 
-  async function runFullReset() {
+  const fullResetCountdown = createResetCountdown<"Full">();
+
+  async function executeFullReset() {
     if (fullResetPending()) return;
     fullResetPending.set(true);
     try {
@@ -142,6 +149,20 @@ export function BodyProportionsAutoPage(props: BodyProportionsAutoPageProps) {
     } finally {
       fullResetPending.set(false);
     }
+  }
+
+  function runFullReset() {
+    if (fullResetPending()) return;
+    action.error.set(null);
+    const delayMs = typeof props.fullResetDelayMs === "function"
+      ? (props.fullResetDelayMs() ?? 3_000)
+      : (props.fullResetDelayMs ?? 3_000);
+    fullResetCountdown.start(
+      "Full",
+      delayMs,
+      () => { void executeFullReset(); },
+      { audio: props.audio, soundType: "full" },
+    );
   }
 
   const content = (
@@ -248,11 +269,13 @@ export function BodyProportionsAutoPage(props: BodyProportionsAutoPageProps) {
               testID="autobone-full-reset"
               size="sm"
               variant="secondary"
-              icon="reset"
-              label={t("reset-full")}
+              icon={fullResetCountdown.counting() ? undefined : "reset"}
+              class={fullResetCountdown.counting() ? "border-2 border-ring" : undefined}
+              accessibilityLabel={t("reset-full")}
+              label={fullResetCountdown.counting() ? `${fullResetCountdown.counting()!.secondsLeft}s` : t("reset-full")}
               busy={fullResetPending()}
               disabled={fullResetPending()}
-              onPress={() => { void runFullReset(); }}
+              onPress={runFullReset}
             />
           </View>
         </Card>

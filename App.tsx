@@ -410,9 +410,9 @@ export function App(props: AppProps) {
   const resetDelaysMs = () => {
     const vals = settings?.values?.();
     return {
-      full: (vals?.fullResetDelaySeconds ?? 0) * 1000,
+      full: (vals?.fullResetDelaySeconds ?? 3) * 1000,
       yaw: (vals?.yawResetDelaySeconds ?? 0) * 1000,
-      mounting: (vals?.mountingResetDelaySeconds ?? 0) * 1000,
+      mounting: (vals?.mountingResetDelaySeconds ?? 3) * 1000,
     };
   };
 
@@ -853,6 +853,7 @@ export function App(props: AppProps) {
             armsPose={mapArmsPose(settings?.values?.()?.armsMountingResetMode)}
             mountingFeet={settings?.values?.()?.resetMountingFeet === true}
             countdownMs={(settings?.values?.()?.mountingResetDelaySeconds ?? 3) * 1000}
+            fullResetDelayMs={() => resetDelaysMs().full}
             audio={audio}
             skeletonSlot={() => renderSkeleton("default")}
             onBack={handoff.back}
@@ -866,6 +867,8 @@ export function App(props: AppProps) {
             router={router}
             stepMounting={proportions?.stepMounting() ?? null}
             onCancelStepMounting={proportions?.onCancelStepMounting}
+            fullResetDelayMs={() => resetDelaysMs().full}
+            audio={audio}
             skeletonSlot={() => renderSkeleton("default")}
             onBack={handoff.back}
             onNext={handoff.next}
@@ -893,6 +896,8 @@ export function App(props: AppProps) {
             onFinishAutoBone={proportions?.onFinishAutoBone}
             onCancelAutoBone={proportions?.onCancelAutoBone}
             onApplyAutoBone={proportions?.onApplyAutoBone}
+            fullResetDelayMs={() => resetDelaysMs().full}
+            audio={audio}
             skeletonSlot={() => renderSkeleton("default")}
             onBack={handoff.back}
             onNext={handoff.next}
@@ -913,6 +918,8 @@ export function App(props: AppProps) {
             onResetDefaults={proportions?.onResetDefaults}
             onImport={proportions?.onImport}
             onExport={proportions?.onExport}
+            fullResetDelayMs={() => resetDelaysMs().full}
+            audio={audio}
             onBack={handoff.back}
             onNext={handoff.next}
           />
@@ -931,6 +938,8 @@ export function App(props: AppProps) {
             skeletonMesh={settings?.values?.()?.skeletonMesh !== false}
             onResetCamera={() => scaledViewportRef?.command("resetCamera")}
             onToggleSkeletonMesh={toggleSkeletonMesh}
+            fullResetDelayMs={() => resetDelaysMs().full}
+            audio={audio}
             onBack={handoff.back}
             onNext={handoff.next}
           />
@@ -1298,6 +1307,8 @@ export function App(props: AppProps) {
               ? () => nativeHandle.session.pickSaveFile(store.t("bvh-save_title"), "slimevr-recording.bvh", "bvh")
               : undefined}
             defaultBvhDirectory={() => settings?.values?.()?.bvhDirectory || undefined}
+            resetDelaysMs={resetDelaysMs}
+            audio={audio}
             skeletonSlot={() => renderSkeleton("vr-mode")}
           />
         );

@@ -1,4 +1,5 @@
 import { computed, effect, signal, Text, View, type JSX } from "nsh";
+import { createResetCountdown, type ResetCountdownAudio } from "../../lib/resetCountdown";
 import type { Translate } from "../../store";
 import { Button, Card, Dialog, Progress } from "../../ui";
 import { CalibrationError, CalibrationLayout, createCalibrationAction, goBack, goNext, MountingPreparation, mountingBlocker, type CalibrationPageProps, type MountingAvailability } from "./CalibrationLayout";
@@ -15,6 +16,8 @@ export interface StepMountingPageProps extends CalibrationPageProps {
   /** Latest native status, including runs initiated outside this page. */
   stepMounting?: StepMountingState | null;
   onCancelStepMounting?: () => void | Promise<void>;
+  fullResetDelayMs?: number | (() => number | undefined);
+  audio?: ResetCountdownAudio;
   skeletonSlot?: JSX.Element | (() => JSX.Element);
 }
 
@@ -79,6 +82,22 @@ export function StepMountingPage(props: StepMountingPageProps) {
     await action.run(props.onCancelStepMounting, "Couldn't cancel step mounting.");
   }
 
+  const fullResetCountdown = createResetCountdown<"Full">();
+
+  function triggerFullReset() {
+    if (running() || action.busy()) return;
+    action.error.set(null);
+    const delayMs = typeof props.fullResetDelayMs === "function"
+      ? (props.fullResetDelayMs() ?? 3_000)
+      : (props.fullResetDelayMs ?? 3_000);
+    fullResetCountdown.start(
+      "Full",
+      delayMs,
+      () => { void action.run(() => props.store.requestReset({ kind: "Full" }), "Couldn't run a full reset."); },
+      { audio: props.audio, soundType: "full" },
+    );
+  }
+
   return (
     <CalibrationLayout title={t("onboarding-step_mounting-title")} description={t("mounting_method-step-description")}>
       <Card>
@@ -86,7 +105,8 @@ export function StepMountingPage(props: StepMountingPageProps) {
           store={props.store}
           availability={props.mountingAvailability}
           disabled={running() || action.busy()}
-          onFullReset={() => { void action.run(() => props.store.requestReset({ kind: "Full" }), "Couldn't run a full reset."); }}
+          fullResetCountdownSeconds={fullResetCountdown.counting()?.secondsLeft ?? null}
+          onFullReset={triggerFullReset}
         />
         <If when={status() !== undefined && status() !== "None" ? props.stepMounting : null} else={
           <View class="gap-2">

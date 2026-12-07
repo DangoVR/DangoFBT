@@ -1,6 +1,7 @@
 import { computed, Scroll, signal, Text, View, type JSX } from "nsh";
-import { ResetActionBar } from "../../components";
-import type { AppRouter, EngineStore } from "../../store";
+import { ResetActionBar, type ResetActionId, type ResetCountdown } from "../../components";
+import { createResetCountdown, type ResetCountdownAudio, type ResetDelaysMs } from "../../lib/resetCountdown";
+import type { AppRouter, EngineStore, ResetKind } from "../../store";
 import { Badge, Button, Dialog, Input } from "../../ui";
 
 export interface VrModePageProps {
@@ -12,6 +13,10 @@ export interface VrModePageProps {
   chooseBvhPath?: () => Promise<string | null>;
   /** Configured BVH directory (string or reactive getter); skips the save dialog when non-empty. */
   defaultBvhDirectory?: (() => string | undefined) | string;
+  /** Optional countdown duration overrides in milliseconds. */
+  resetDelaysMs?: () => ResetDelaysMs;
+  /** Desktop audio cue player for reset countdowns. */
+  audio?: ResetCountdownAudio;
 }
 
 type Action = "reset" | "pause" | "bvh" | "recenter" | "height";
@@ -28,6 +33,7 @@ function countBits(mask: number): number {
 
 export function VrModePage(props: VrModePageProps) {
   const activeAction = signal<Action | null>(null);
+  const resetCountdown = createResetCountdown<ResetActionId>();
   const error = signal<string | null>(null);
   const pathDialog = signal(false);
   const bvhPath = signal("");
@@ -92,6 +98,52 @@ export function VrModePage(props: VrModePageProps) {
     });
   }
 
+  function actionIdFor(reset: ResetKind): ResetActionId {
+    switch (reset.kind) {
+      case "Full": return "full";
+      case "Yaw": return "yaw";
+      case "MountingStep": return "mounting";
+      case "MountingPose":
+        if (!reset.parts) return "mounting";
+        if (reset.parts.length === 2 && reset.parts.includes("LeftFoot") && reset.parts.includes("RightFoot")) return "feet";
+        return "fingers";
+      default: return "mounting";
+    }
+  }
+
+  function delayMsFor(reset: ResetKind): number {
+    const overrides = props.resetDelaysMs?.();
+    if (!overrides) return 0;
+    switch (reset.kind) {
+      case "Full": return Math.max(0, overrides.full ?? 3_000);
+      case "Yaw": return Math.max(0, overrides.yaw ?? 0);
+      case "MountingPose": return Math.max(0, overrides.mounting ?? 3_000);
+      default: return 0;
+    }
+  }
+
+  function triggerReset(reset: ResetKind) {
+    if (activeAction() != null) return;
+    const actionId = actionIdFor(reset);
+    const soundType = reset.kind === "Full" ? "full" : reset.kind === "Yaw" ? "yaw" : reset.kind === "MountingPose" ? "mounting" : null;
+    resetCountdown.start(
+      actionId,
+      delayMsFor(reset),
+      () => { void run("reset", () => props.store.requestReset(reset)); },
+      { audio: props.audio, soundType },
+    );
+  }
+
+  const barCountdown = (): ResetCountdown | null => {
+    const active = resetCountdown.counting();
+    if (!active) return null;
+    return {
+      action: active.kind,
+      durationMs: active.durationMs,
+      elapsedMs: Math.max(0, active.durationMs - active.secondsLeft * 1000),
+    };
+  };
+
   return (
     <View testID="vr-mode-page" class="min-h-0 flex-1">
       <Scroll class="min-h-0 flex-1" contentClass="min-h-full gap-3 p-3">
@@ -125,8 +177,9 @@ export function VrModePage(props: VrModePageProps) {
         <ResetActionBar
           t={props.store.t}
           largeTargets
+          countdown={barCountdown()}
           disabled={activeAction() != null}
-          onReset={(reset) => { void run("reset", () => props.store.requestReset(reset)); }}
+          onReset={triggerReset}
         />
         <View class="flex-row flex-wrap gap-2">
           <Button
