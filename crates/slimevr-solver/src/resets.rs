@@ -32,18 +32,18 @@ impl Default for TrackerCalibration {
 }
 
 impl TrackerCalibration {
-    /// Applies the raw-space yaw candidate before the full session calibration.
+    /// Applies session calibration and an optional world-space `+Y` heading correction `yaw_rad`.
     pub fn calibrated(self, raw: RawRotation, yaw_rad: f32) -> Orientation {
         let raw = raw.attitude().into_space();
-        let corrected = if yaw_rad != 0.0 {
-            yaw(yaw_rad) * raw
+        let base = if self.reliable_reference {
+            raw * self.attitude_alignment
         } else {
-            raw
+            self.align(raw)
         };
-        if self.reliable_reference {
-            (corrected * self.attitude_alignment).into_space()
+        if yaw_rad != 0.0 {
+            (yaw(yaw_rad) * base).into_space()
         } else {
-            self.align(corrected).into_space()
+            base.into_space()
         }
     }
 
@@ -67,7 +67,7 @@ impl TrackerCalibration {
     }
 
     /// Rotates a sensor-frame linear acceleration sample into `WorldSpace` using this
-    /// calibration and an optional raw-space yaw correction `yaw_rad`.
+    /// calibration and an optional world-space `+Y` heading correction `yaw_rad`.
     pub fn world_acceleration(
         self,
         raw: RawRotation,
@@ -75,13 +75,13 @@ impl TrackerCalibration {
         accel_sensor: Vector<SensorSpace>,
     ) -> Vector<WorldSpace> {
         let raw_rot: Rotation<SensorSpace, WorldSpace> = raw.attitude().into_space();
-        let corrected = if yaw_rad != 0.0 {
-            yaw(yaw_rad) * raw_rot
+        let world = (self.heading_alignment.inverse() * self.heading_correction * raw_rot)
+            .rotate_vector(accel_sensor);
+        if yaw_rad != 0.0 {
+            yaw(yaw_rad).rotate_vector(world)
         } else {
-            raw_rot
-        };
-        (self.heading_alignment.inverse() * self.heading_correction * corrected)
-            .rotate_vector(accel_sensor)
+            world
+        }
     }
 }
 
@@ -1452,5 +1452,40 @@ mod tests {
         }
         assert!(wrap_signed_pi(results[1] - results[0] - 15.0_f32.to_radians()).abs() < 1e-4);
         assert!(wrap_signed_pi(results[2] - results[1] - 10.0_f32.to_radians()).abs() < 1e-4);
+    }
+
+    #[test]
+    fn calibrated_and_world_acceleration_apply_world_yaw_with_non_yaw_heading_alignment() {
+        let cal = TrackerCalibration {
+            heading_alignment: Basis::from_euler_yxz(0.25, 0.8, -0.3),
+            attitude_alignment: Basis::from_euler_yxz(-0.05, 0.1, 0.08),
+            heading_correction: Basis::from_euler_yxz(0.0, -0.35, 0.0),
+            reliable_reference: false,
+        };
+        let raw_rot = Basis::from_euler_yxz(0.4, -0.6, 0.2);
+        let raw = RawRotation::from_wire_xyzw(raw_rot.xyzw());
+        let delta = 0.45_f32;
+
+        let base = cal.calibrated(raw, 0.0);
+        let corrected = cal.calibrated(raw, delta);
+        let expected_rot: Orientation =
+            (yaw(delta) * base.into_space::<WorldSpace, WorldSpace>()).into_space();
+        assert!(
+            corrected.angle_between(expected_rot) < 1e-5,
+            "calibrated(raw, delta) must equal R_y(delta) * calibrated(raw, 0) even with tilted H"
+        );
+        // World-space tilt (`+Y` component of bone axis) must be invariant to `delta`.
+        let up_base = base.rotate_vector(Vector::Y);
+        let up_corr = corrected.rotate_vector(Vector::Y);
+        assert!((up_base.0[1] - up_corr.0[1]).abs() < 1e-5);
+
+        let accel_sensor = Vector::<SensorSpace>::new(1.2, -0.5, 0.8);
+        let accel_base = cal.world_acceleration(raw, 0.0, accel_sensor);
+        let accel_corr = cal.world_acceleration(raw, delta, accel_sensor);
+        let expected_accel = yaw(delta).rotate_vector(accel_base);
+        assert!(
+            (accel_corr - expected_accel).length() < 1e-5,
+            "world_acceleration(raw, delta, a) must equal R_y(delta) * world_acceleration(raw, 0, a)"
+        );
     }
 }

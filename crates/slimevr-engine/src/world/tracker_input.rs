@@ -53,6 +53,7 @@ pub(super) struct TrackerInput {
     pub(super) heading_sigma_deg: Option<f32>,
     pub(super) heading_mounting_mismatch_deg: Option<f32>,
     pub(super) heading_locked: bool,
+    pub(super) heading_gap_pending: bool,
     pub(super) joint_axes: JointSensorAxes,
     pub(super) yaw_rate: f32,
     pub(super) tps: PacketRate,
@@ -104,6 +105,7 @@ impl TrackerInput {
             heading_sigma_deg: None,
             heading_mounting_mismatch_deg: None,
             heading_locked: false,
+            heading_gap_pending: false,
             joint_axes: JointSensorAxes::default(),
             yaw_rate: effective_yaw_rate(meta),
             tps: PacketRate {
@@ -193,6 +195,7 @@ impl TrackerInput {
         self.heading_sigma_deg = None;
         self.heading_mounting_mismatch_deg = None;
         self.heading_locked = false;
+        self.heading_gap_pending = false;
     }
 
     pub(super) fn yaw_correction(&self, enabled: bool) -> f32 {

@@ -8,6 +8,7 @@ const PEAK_EMIT_DISPLACEMENT_M: f64 = 0.20;
 const MAX_HEAD_OMEGA_RAD_S: f64 = 1.5;
 const MIN_H_NORM_M_PER_RAD: f64 = 0.05;
 const HUBER_C: f64 = 2.0;
+const TORSO_LYING_MAX_UP_Y: f32 = 0.50;
 
 const CHAIN_MAX: usize = 9;
 
@@ -89,6 +90,7 @@ impl ClosedChainManager {
         proportions: SkeletonProportions,
         base_rots: &[Option<Orientation>; slimevr_domain::BONE_COUNT],
         bone_slots: &[Option<usize>; slimevr_domain::BONE_COUNT],
+        obs_fresh: &[bool; slimevr_domain::BONE_COUNT],
         resting_bones: &[bool; slimevr_domain::BONE_COUNT],
         filter: &mut HeadingFilter,
     ) {
@@ -96,6 +98,10 @@ impl ClosedChainManager {
             self.reset_all();
             return;
         };
+        if !obs_fresh[Bone::Head.index()] || is_torso_lying(base_rots, obs_fresh) {
+            self.reset_all();
+            return;
+        }
 
         let head_q = head_rot.xyzw().map(f64::from);
         let head_omega = self
@@ -104,13 +110,19 @@ impl ClosedChainManager {
         self.prev_head_rot = Some(head_q);
         let head_xyz = head_pos.0.map(f64::from);
 
-        let pelvis_resting = resting_bones[Bone::Hip.index()];
-        let left_ep =
-            resolve_leg_endpoint(Bone::LeftFoot, Bone::LeftLowerLeg, base_rots, resting_bones);
+        let pelvis_resting = obs_fresh[Bone::Hip.index()] && resting_bones[Bone::Hip.index()];
+        let left_ep = resolve_leg_endpoint(
+            Bone::LeftFoot,
+            Bone::LeftLowerLeg,
+            base_rots,
+            obs_fresh,
+            resting_bones,
+        );
         let right_ep = resolve_leg_endpoint(
             Bone::RightFoot,
             Bone::RightLowerLeg,
             base_rots,
+            obs_fresh,
             resting_bones,
         );
 
@@ -152,6 +164,7 @@ impl ClosedChainManager {
                 proportions,
                 base_rots,
                 bone_slots,
+                obs_fresh,
             ) else {
                 self.anchors[kind.index()] = None;
                 continue;
@@ -190,28 +203,7 @@ impl ClosedChainManager {
                 continue;
             }
 
-            let mut rx = dp_x;
-            let mut rz = dp_z;
-            let mut hx = [0.0_f64; MAX_SLOTS];
-            let mut hz = [0.0_f64; MAX_SLOTS];
-
-            for i in 0..current.len {
-                let dv = [
-                    current.bone_vecs_base[i][0] - anchor.bone_vecs_base[i][0],
-                    current.bone_vecs_base[i][1] - anchor.bone_vecs_base[i][1],
-                    current.bone_vecs_base[i][2] - anchor.bone_vecs_base[i][2],
-                ];
-                let slot = current.owner_slots[i];
-                let delta = slot.map_or(0.0, |s| f64::from(filter.delta_rad(s)));
-                let u = rotate_y(delta, dv);
-                rx += u[0];
-                rz += u[2];
-                if let Some(s) = slot {
-                    // d(R_y(delta) * dv) / d(delta) = y_hat x u = [u_z, 0, -u_x]
-                    hx[s] += u[2];
-                    hz[s] -= u[0];
-                }
-            }
+            let (rx, rz, hx, hz) = eval_chain_xz(dp_x, dp_z, anchor, &current, filter);
 
             let h_frob_sq: f64 = hx.iter().zip(hz.iter()).map(|(a, b)| a * a + b * b).sum();
             if h_frob_sq.sqrt() < MIN_H_NORM_M_PER_RAD {
@@ -244,7 +236,15 @@ impl ClosedChainManager {
             let meas_var = sigma_pos * sigma_pos * foot_scale;
 
             let ux = filter.update_scalar(&hx, rx, meas_var, HUBER_C, SPARSE_MAX_STEP_RAD);
-            let uz = filter.update_scalar(&hz, rz, meas_var, HUBER_C, SPARSE_MAX_STEP_RAD);
+            // Re-linearize Z residual & Jacobian after the X scalar update so sequential 2D
+            // updates stay consistent across correlated slots.
+            let (_, rz_post, _, hz_post) = if ux {
+                eval_chain_xz(dp_x, dp_z, anchor, &current, filter)
+            } else {
+                (rx, rz, hx, hz)
+            };
+            let uz =
+                filter.update_scalar(&hz_post, rz_post, meas_var, HUBER_C, SPARSE_MAX_STEP_RAD);
             if kind == EndpointKind::Pelvis && (ux || uz) {
                 pelvis_updated = true;
             }
@@ -255,15 +255,77 @@ impl ClosedChainManager {
     }
 }
 
+fn eval_chain_xz(
+    dp_x: f64,
+    dp_z: f64,
+    anchor: &EndpointAnchor,
+    current: &EndpointAnchor,
+    filter: &HeadingFilter,
+) -> (f64, f64, [f64; MAX_SLOTS], [f64; MAX_SLOTS]) {
+    let mut rx = dp_x;
+    let mut rz = dp_z;
+    let mut hx = [0.0_f64; MAX_SLOTS];
+    let mut hz = [0.0_f64; MAX_SLOTS];
+
+    for i in 0..current.len {
+        let dv = [
+            current.bone_vecs_base[i][0] - anchor.bone_vecs_base[i][0],
+            current.bone_vecs_base[i][1] - anchor.bone_vecs_base[i][1],
+            current.bone_vecs_base[i][2] - anchor.bone_vecs_base[i][2],
+        ];
+        let slot = current.owner_slots[i];
+        let delta = slot.map_or(0.0, |s| f64::from(filter.delta_rad(s)));
+        let u = rotate_y(delta, dv);
+        rx += u[0];
+        rz += u[2];
+        if let Some(s) = slot {
+            // d(R_y(delta) * dv) / d(delta) = y_hat x u = [u_z, 0, -u_x]
+            hx[s] += u[2];
+            hz[s] -= u[0];
+        }
+    }
+    (rx, rz, hx, hz)
+}
+
+fn is_torso_lying(
+    base_rots: &[Option<Orientation>; slimevr_domain::BONE_COUNT],
+    obs_fresh: &[bool; slimevr_domain::BONE_COUNT],
+) -> bool {
+    const TORSO: [Bone; 5] = [
+        Bone::UpperChest,
+        Bone::LowerChest,
+        Bone::UpperWaist,
+        Bone::LowerWaist,
+        Bone::Hip,
+    ];
+    let mut saw_torso = false;
+    for bone in TORSO {
+        let idx = bone.index();
+        if obs_fresh[idx]
+            && let Some(rot) = base_rots[idx]
+        {
+            saw_torso = true;
+            if rot.to_mat3()[1][1].abs() >= TORSO_LYING_MAX_UP_Y {
+                return false;
+            }
+        }
+    }
+    saw_torso
+}
+
 fn resolve_leg_endpoint(
     foot: Bone,
     shin: Bone,
     base_rots: &[Option<Orientation>; slimevr_domain::BONE_COUNT],
+    obs_fresh: &[bool; slimevr_domain::BONE_COUNT],
     resting_bones: &[bool; slimevr_domain::BONE_COUNT],
 ) -> Option<Bone> {
-    if base_rots[foot.index()].is_some() && resting_bones[foot.index()] {
+    if obs_fresh[foot.index()] && base_rots[foot.index()].is_some() && resting_bones[foot.index()] {
         Some(foot)
-    } else if base_rots[shin.index()].is_some() && resting_bones[shin.index()] {
+    } else if obs_fresh[shin.index()]
+        && base_rots[shin.index()].is_some()
+        && resting_bones[shin.index()]
+    {
         Some(shin)
     } else {
         None
@@ -282,6 +344,10 @@ fn is_torso_bone(bone: Bone) -> bool {
     )
 }
 
+#[allow(
+    clippy::too_many_arguments,
+    reason = "builds zero-allocation closed-chain snapshot from pre-built solver slices"
+)]
 fn build_snapshot(
     kind: EndpointKind,
     endpoint_bone: Bone,
@@ -290,6 +356,7 @@ fn build_snapshot(
     proportions: SkeletonProportions,
     base_rots: &[Option<Orientation>; slimevr_domain::BONE_COUNT],
     bone_slots: &[Option<usize>; slimevr_domain::BONE_COUNT],
+    obs_fresh: &[bool; slimevr_domain::BONE_COUNT],
 ) -> Option<EndpointAnchor> {
     const TORSO: [Bone; 6] = [
         Bone::Neck,
@@ -334,7 +401,7 @@ fn build_snapshot(
 
     for i in 0..len {
         let bone = chain[i];
-        let (rot, slot) = resolve_chain_bone(bone, head_rot, base_rots, bone_slots)?;
+        let (rot, slot) = resolve_chain_bone(bone, head_rot, base_rots, bone_slots, obs_fresh)?;
         let mut local_vec = proportions.tail_offset(bone);
         if bone == Bone::Hip && i + 1 < len {
             let next_leg = chain[i + 1];
@@ -361,8 +428,11 @@ fn resolve_chain_bone(
     head_rot: Orientation,
     base_rots: &[Option<Orientation>; slimevr_domain::BONE_COUNT],
     bone_slots: &[Option<usize>; slimevr_domain::BONE_COUNT],
+    obs_fresh: &[bool; slimevr_domain::BONE_COUNT],
 ) -> Option<(Orientation, Option<usize>)> {
-    if let Some(rot) = base_rots[bone.index()] {
+    if obs_fresh[bone.index()]
+        && let Some(rot) = base_rots[bone.index()]
+    {
         return Some((rot, bone_slots[bone.index()]));
     }
     match bone {
@@ -378,11 +448,13 @@ fn resolve_chain_bone(
             let idx = SPINE.iter().position(|&b| b == bone)?;
             for dist in 1..SPINE.len() {
                 if let Some(below) = idx.checked_add(dist).and_then(|j| SPINE.get(j))
+                    && obs_fresh[below.index()]
                     && let Some(rot) = base_rots[below.index()]
                 {
                     return Some((rot, bone_slots[below.index()]));
                 }
                 if let Some(above) = idx.checked_sub(dist).and_then(|j| SPINE.get(j))
+                    && obs_fresh[above.index()]
                     && let Some(rot) = base_rots[above.index()]
                 {
                     return Some((rot, bone_slots[above.index()]));
@@ -390,10 +462,12 @@ fn resolve_chain_bone(
             }
             Some((head_rot, None))
         }
-        Bone::LeftFoot => base_rots[Bone::LeftLowerLeg.index()]
-            .map(|rot| (rot, bone_slots[Bone::LeftLowerLeg.index()])),
-        Bone::RightFoot => base_rots[Bone::RightLowerLeg.index()]
-            .map(|rot| (rot, bone_slots[Bone::RightLowerLeg.index()])),
+        Bone::LeftFoot => obs_fresh[Bone::LeftLowerLeg.index()]
+            .then_some(Bone::LeftLowerLeg.index())
+            .and_then(|i| base_rots[i].map(|rot| (rot, bone_slots[i]))),
+        Bone::RightFoot => obs_fresh[Bone::RightLowerLeg.index()]
+            .then_some(Bone::RightLowerLeg.index())
+            .and_then(|i| base_rots[i].map(|rot| (rot, bone_slots[i]))),
         _ => None,
     }
 }

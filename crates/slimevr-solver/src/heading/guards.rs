@@ -3,7 +3,7 @@ use slimevr_domain::{Angle, Bone, BoneSide, BoneSpace, Rotation, Vector};
 type LocalRotation = Rotation<BoneSpace, BoneSpace>;
 
 use super::filter::{GUARD_MAX_STEP_RAD, HeadingFilter, MAX_SLOTS};
-use super::{Orientation, has_yaw, tracker_yaw, yaw_rotation};
+use super::{BoneMotionState, Orientation, has_yaw, tracker_yaw, yaw_rotation};
 use crate::skeleton::knee_alignment_delta_deg;
 
 const CROSS_MARGIN_RAD: f32 = -20.0_f32.to_radians();
@@ -11,18 +11,23 @@ const CROSS_SIGMA_RAD: f64 = 18.0_f64.to_radians();
 const ROM_SIGMA_RAD: f64 = 20.0_f64.to_radians();
 const MIN_ROM_SENSITIVITY: f64 = 0.25;
 const HUBER_C: f64 = 2.0;
+const TORSO_UPRIGHT_MIN_Y: f32 = 0.65;
 
 /// Factor C: Hard anatomical ROM guard and upright leg anti-crossing inequality on raw
 /// calibrated active trackers (never on post-constraint `PoseFrame`).
 pub(super) fn apply_guards(
     base_rots: &[Option<Orientation>; slimevr_domain::BONE_COUNT],
     bone_slots: &[Option<usize>; slimevr_domain::BONE_COUNT],
-    resting_bones: &[bool; slimevr_domain::BONE_COUNT],
+    obs_fresh: &[bool; slimevr_domain::BONE_COUNT],
+    motion_states: &[BoneMotionState; slimevr_domain::BONE_COUNT],
     knee_valgus_standing_deg: [f32; 2],
     knee_valgus_bent_deg: [f32; 2],
     filter: &mut HeadingFilter,
 ) {
     let cal_of = |bone: Bone, filter: &HeadingFilter| -> Option<(Orientation, Option<usize>)> {
+        if !obs_fresh[bone.index()] {
+            return None;
+        }
         let base = base_rots[bone.index()]?;
         let slot = bone_slots[bone.index()];
         let delta = slot.map_or(0.0, |s| filter.delta_rad(s));
@@ -36,41 +41,51 @@ pub(super) fn apply_guards(
         Some((rot, slot))
     };
 
-    // 1. Leg anti-crossing inequality (thighs and shins when upright).
-    for (left, right) in [
-        (Bone::LeftUpperLeg, Bone::RightUpperLeg),
-        (Bone::LeftLowerLeg, Bone::RightLowerLeg),
-    ] {
-        if !(resting_bones[left.index()] && resting_bones[right.index()])
-            && let (Some((ql, sl)), Some((qr, sr))) = (cal_of(left, filter), cal_of(right, filter))
-            && (sl.is_some() || sr.is_some())
-            && is_upright_leg(ql)
-            && is_upright_leg(qr)
-            && has_yaw(ql)
-            && has_yaw(qr)
-        {
-            let sep = (tracker_yaw(ql) - tracker_yaw(qr)).radians();
-            if sep < CROSS_MARGIN_RAD {
-                let residual = f64::from(sep - CROSS_MARGIN_RAD);
-                let mut h = [0.0_f64; MAX_SLOTS];
-                if let Some(s) = sl {
-                    h[s] = 1.0;
+    let has_moving_free_side = |a: Bone, b: Bone| -> bool {
+        (bone_slots[a.index()].is_some() && motion_states[a.index()] == BoneMotionState::Moving)
+            || (bone_slots[b.index()].is_some()
+                && motion_states[b.index()] == BoneMotionState::Moving)
+    };
+
+    // 1. Leg anti-crossing inequality (thighs and shins when upright AND torso is upright).
+    let torso_upright = is_torso_upright_or_absent(base_rots, obs_fresh);
+    if torso_upright {
+        for (left, right) in [
+            (Bone::LeftUpperLeg, Bone::RightUpperLeg),
+            (Bone::LeftLowerLeg, Bone::RightLowerLeg),
+        ] {
+            if has_moving_free_side(left, right)
+                && let (Some((ql, sl)), Some((qr, sr))) =
+                    (cal_of(left, filter), cal_of(right, filter))
+                && (sl.is_some() || sr.is_some())
+                && is_upright_leg(ql)
+                && is_upright_leg(qr)
+                && has_yaw(ql)
+                && has_yaw(qr)
+            {
+                let sep = (tracker_yaw(ql) - tracker_yaw(qr)).radians();
+                if sep < CROSS_MARGIN_RAD {
+                    let residual = f64::from(sep - CROSS_MARGIN_RAD);
+                    let mut h = [0.0_f64; MAX_SLOTS];
+                    if let Some(s) = sl {
+                        h[s] = 1.0;
+                    }
+                    if let Some(s) = sr {
+                        h[s] = -1.0;
+                    }
+                    filter.update_scalar(
+                        &h,
+                        residual,
+                        CROSS_SIGMA_RAD * CROSS_SIGMA_RAD,
+                        HUBER_C,
+                        GUARD_MAX_STEP_RAD,
+                    );
                 }
-                if let Some(s) = sr {
-                    h[s] = -1.0;
-                }
-                filter.update_scalar(
-                    &h,
-                    residual,
-                    CROSS_SIGMA_RAD * CROSS_SIGMA_RAD,
-                    HUBER_C,
-                    GUARD_MAX_STEP_RAD,
-                );
             }
         }
     }
 
-    // 2. Hard-ROM excess drain across anatomical joints with active parent & child trackers.
+    // 2. Hard-ROM excess drain across anatomical joints with active fresh parent & child trackers.
     const PAIRS: [(Bone, Bone); 8] = [
         (Bone::LeftUpperLeg, Bone::LeftLowerLeg),
         (Bone::RightUpperLeg, Bone::RightLowerLeg),
@@ -83,7 +98,10 @@ pub(super) fn apply_guards(
     ];
 
     for (parent, child) in PAIRS {
-        if resting_bones[parent.index()] && resting_bones[child.index()] {
+        if !obs_fresh[parent.index()] || !obs_fresh[child.index()] {
+            continue;
+        }
+        if !has_moving_free_side(parent, child) {
             continue;
         }
         let (Some(qp_base), Some(qc_base)) = (base_rots[parent.index()], base_rots[child.index()])
@@ -165,6 +183,32 @@ fn is_upright_leg(rot: Orientation) -> bool {
     rot.to_mat3()[1][1] > 0.85
 }
 
+fn is_torso_upright_or_absent(
+    base_rots: &[Option<Orientation>; slimevr_domain::BONE_COUNT],
+    obs_fresh: &[bool; slimevr_domain::BONE_COUNT],
+) -> bool {
+    const TORSO: [Bone; 5] = [
+        Bone::Hip,
+        Bone::LowerWaist,
+        Bone::UpperWaist,
+        Bone::LowerChest,
+        Bone::UpperChest,
+    ];
+    let mut saw_torso = false;
+    for bone in TORSO {
+        let idx = bone.index();
+        if obs_fresh[idx]
+            && let Some(rot) = base_rots[idx]
+        {
+            saw_torso = true;
+            if rot.to_mat3()[1][1] >= TORSO_UPRIGHT_MIN_Y {
+                return true;
+            }
+        }
+    }
+    !saw_torso
+}
+
 fn hard_rom_excess(child: Bone, local: LocalRotation) -> f32 {
     let side = if child.side() == BoneSide::Left {
         1.0
@@ -197,10 +241,21 @@ fn hard_rom_excess(child: Bone, local: LocalRotation) -> f32 {
             (y.abs() - 35.0_f32.to_radians()).max(0.0)
         }
         Bone::LeftUpperLeg | Bone::RightUpperLeg => {
-            let (_, twist_y) = local.swing_twist_y();
+            let (swing_xz, twist_y) = local.swing_twist_y();
+            let flex = twist_about(swing_xz, Vector::X);
+            let side = swing_xz * flex.inverse();
+            let flex_rad = axis_twist_angle(flex, Vector::X).radians();
+            // Align with downstream Hip -> UpperLeg hinge bounds: X in [-50°, +165°], side <= 90°.
+            let flex_excess = if flex_rad > 165.0_f32.to_radians() {
+                flex_rad - 165.0_f32.to_radians()
+            } else if flex_rad < (-50.0_f32).to_radians() {
+                (-50.0_f32).to_radians() - flex_rad
+            } else {
+                0.0
+            };
+            let side_excess = (quat_angle(side) - 90.0_f32.to_radians()).max(0.0);
             let twist_excess = (quat_angle(twist_y) - 75.0_f32.to_radians()).max(0.0);
-            let total_excess = (quat_angle(local) - 135.0_f32.to_radians()).max(0.0);
-            twist_excess.hypot(total_excess)
+            twist_excess.hypot(flex_excess.hypot(side_excess))
         }
         _ => 0.0,
     }

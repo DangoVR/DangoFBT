@@ -139,6 +139,7 @@ impl AccelProcrustesManager {
         snap_by_bone: &[Option<&HeadingTrackerSnapshot>; BONE_COUNT],
         base_rots: &[Option<Orientation>; BONE_COUNT],
         bone_slots: &[Option<usize>; BONE_COUNT],
+        obs_fresh: &[bool; BONE_COUNT],
         resting_bones: &[bool; BONE_COUNT],
         filter: &mut HeadingFilter,
     ) {
@@ -146,6 +147,10 @@ impl AccelProcrustesManager {
             self.reset_all();
             return;
         };
+        if !obs_fresh[Bone::Head.index()] {
+            self.reset_all();
+            return;
+        }
 
         let head_q = head_rot.xyzw().map(f64::from);
         let neck_offset = head_rot.rotate_vector(Vector::new(0.0, -proportions.neck, 0.0));
@@ -195,7 +200,7 @@ impl AccelProcrustesManager {
                 self.torso[t_idx].reset_all();
                 continue;
             };
-            if snap.status != ActiveStatus::Ok {
+            if snap.status != ActiveStatus::Ok || !obs_fresh[b_idx] {
                 self.torso[t_idx].reset_all();
                 continue;
             }
@@ -338,16 +343,20 @@ mod tests {
                 position: None,
                 prior_rate_rad_s: 0.2_f32.to_radians(),
                 enabled: true,
+                rotation_fresh: true,
                 joint_axes: Default::default(),
             };
             let mut snap_by_bone: [Option<&HeadingTrackerSnapshot>; BONE_COUNT] =
                 [None; BONE_COUNT];
             let mut base_rots: [Option<Orientation>; BONE_COUNT] = [None; BONE_COUNT];
             let mut bone_slots: [Option<usize>; BONE_COUNT] = [None; BONE_COUNT];
+            let mut obs_fresh = [false; BONE_COUNT];
             let resting = [false; BONE_COUNT];
             snap_by_bone[Bone::UpperChest.index()] = Some(&snap);
             base_rots[Bone::UpperChest.index()] = Some(snap.calibration.calibrated(snap.raw, 0.0));
             bone_slots[Bone::UpperChest.index()] = Some(0);
+            obs_fresh[Bone::Head.index()] = true;
+            obs_fresh[Bone::UpperChest.index()] = true;
 
             mgr.step(
                 dt_s,
@@ -357,6 +366,7 @@ mod tests {
                 &snap_by_bone,
                 &base_rots,
                 &bone_slots,
+                &obs_fresh,
                 &resting,
                 &mut filter,
             );
@@ -400,16 +410,20 @@ mod tests {
                 position: None,
                 prior_rate_rad_s: 0.2_f32.to_radians(),
                 enabled: true,
+                rotation_fresh: true,
                 joint_axes: Default::default(),
             };
             let mut snap_by_bone: [Option<&HeadingTrackerSnapshot>; BONE_COUNT] =
                 [None; BONE_COUNT];
             let mut base_rots: [Option<Orientation>; BONE_COUNT] = [None; BONE_COUNT];
             let mut bone_slots: [Option<usize>; BONE_COUNT] = [None; BONE_COUNT];
+            let mut obs_fresh = [false; BONE_COUNT];
             let resting = [false; BONE_COUNT];
             snap_by_bone[Bone::UpperChest.index()] = Some(&snap);
             base_rots[Bone::UpperChest.index()] = Some(Orientation::IDENTITY);
             bone_slots[Bone::UpperChest.index()] = Some(0);
+            obs_fresh[Bone::Head.index()] = true;
+            obs_fresh[Bone::UpperChest.index()] = true;
 
             mgr.step(
                 dt_s,
@@ -419,6 +433,7 @@ mod tests {
                 &snap_by_bone,
                 &base_rots,
                 &bone_slots,
+                &obs_fresh,
                 &resting,
                 &mut filter,
             );

@@ -1,10 +1,8 @@
 use std::time::Duration;
 
-use slimevr_domain::{
-    ActiveStatus, Angle, Bone, MonoTime, RawRotation, SensorSpace, Vector, WorldSpace,
-};
+use slimevr_domain::{ActiveStatus, Angle, Bone, MonoTime, RawRotation, SensorSpace, Vector};
 
-use super::{Orientation, has_yaw, tracker_yaw, yaw_rotation};
+use super::Orientation;
 use crate::TrackerCalibration;
 
 const ENTRY_ATTITUDE_DELTA_RAD: f32 = 2.0_f32.to_radians();
@@ -20,7 +18,8 @@ const RELOCK_MAX_TILT_RAD: f32 = 5.0_f32.to_radians();
 const RELOCK_BRIEF_WINDOW: Duration = Duration::from_secs(3);
 const KEYFRAME_COUNT: usize = 8;
 const COMMON_MODE_MIN_RATE_RAD_S: f32 = 1.5_f32.to_radians();
-const COMMON_MODE_MATCH_TOL_RAD: f32 = 1.0_f32.to_radians();
+const COMMON_MODE_MIN_RATE_TOL_RAD_S: f32 = 1.0_f32.to_radians();
+const COMMON_MODE_REL_RATE_TOL: f32 = 0.45;
 
 #[derive(Debug, Clone, Copy)]
 struct RestKeyframe {
@@ -42,11 +41,13 @@ pub(super) enum RestMotion {
 #[derive(Debug, Clone)]
 pub(super) struct RestDetector {
     anchor: Option<(MonoTime, RawRotation)>,
+    prev_step_base: Option<Orientation>,
     motion: RestMotion,
     resting_axis: usize,
     last_raw_heading_rad: f32,
     last_absorb_at: Option<MonoTime>,
     rest_tilt_ref: Option<Orientation>,
+    last_resting_frame: Option<(MonoTime, Orientation, Orientation)>,
     rate_window_anchor: Option<(MonoTime, f32)>,
     move_started_at: Option<MonoTime>,
     keyframes: [Option<RestKeyframe>; KEYFRAME_COUNT],
@@ -57,11 +58,13 @@ impl Default for RestDetector {
     fn default() -> Self {
         Self {
             anchor: None,
+            prev_step_base: None,
             motion: RestMotion::Moving,
             resting_axis: 0,
             last_raw_heading_rad: 0.0,
             last_absorb_at: None,
             rest_tilt_ref: None,
+            last_resting_frame: None,
             rate_window_anchor: None,
             move_started_at: None,
             keyframes: [None; KEYFRAME_COUNT],
@@ -77,10 +80,13 @@ impl RestDetector {
 
     pub(super) fn on_continuity_gap(&mut self) {
         // Keep Resting classification and tilt ref across brief continuity gaps/WOM,
-        // but drop timing anchors so resumed samples never absorb a stale gap.
+        // but drop timing/keyframe anchors so resumed samples never absorb or relock across a gap.
         self.last_absorb_at = None;
         self.rate_window_anchor = None;
         self.anchor = None;
+        self.prev_step_base = None;
+        self.last_resting_frame = None;
+        self.move_started_at = None;
     }
 
     #[inline]
@@ -101,42 +107,47 @@ impl RestDetector {
         calibration: TrackerCalibration,
         accel_mps2: Option<Vector<SensorSpace>>,
         status: ActiveStatus,
+        rotation_fresh: bool,
         prior_rate_rad_s: f32,
-        common_mode_yaw_delta_rad: Option<f32>,
-        common_mode_dt_s: f32,
+        common_mode_yaw_rate_rad_s: Option<f32>,
+        step_dt_s: f32,
         current_delta_rad: f32,
     ) -> f32 {
         // HID WOM Sleeping keeps the tracker locked without advancing absorption.
         if status == ActiveStatus::Sleeping {
+            self.last_absorb_at = None;
+            self.rate_window_anchor = None;
+            self.prev_step_base = None;
             return 0.0;
         }
-        if status == ActiveStatus::TimedOut {
-            self.last_absorb_at = None;
+        if status == ActiveStatus::TimedOut || !rotation_fresh {
+            self.on_continuity_gap();
             return 0.0;
         }
 
         let base_world = calibration.calibrated(raw, 0.0);
         let calibrated = calibration.calibrated(raw, current_delta_rad);
+        let prev_base = self.prev_step_base.replace(base_world);
         let low_accel = accel_mps2.is_none_or(|a| a.length() <= ENTRY_MAX_ACCEL_MPS2);
 
-        // Common-mode chair-spin guard: if Head + multiple trackers rotate cohesively in yaw,
-        // treat matching yaw motion as genuine body/chair rotation rather than drift.
-        if let Some(cm_delta) = common_mode_yaw_delta_rad
-            && common_mode_dt_s > 0.0
-            && (cm_delta.abs() / common_mode_dt_s) >= COMMON_MODE_MIN_RATE_RAD_S
-            && let Some((_, prev_raw)) = self.anchor
+        // Common-mode chair-spin guard: if multiple fresh devices rotate cohesively in yaw
+        // angular velocity, treat matching yaw motion as genuine body/chair rotation rather than drift.
+        if let Some(cm_rate) = common_mode_yaw_rate_rad_s
+            && step_dt_s > 0.0
+            && cm_rate.abs() >= COMMON_MODE_MIN_RATE_RAD_S
+            && let Some(prev_base) = prev_base
+            && let Some(self_dyaw) = planar_yaw_delta(prev_base, base_world)
         {
-            let prev_cal = calibration.calibrated(prev_raw, current_delta_rad);
-            if has_yaw(prev_cal) && has_yaw(calibrated) {
-                let self_dyaw = tracker_yaw(prev_cal).signed_radians_to(tracker_yaw(calibrated));
-                if (self_dyaw - cm_delta).abs() <= COMMON_MODE_MATCH_TOL_RAD {
-                    if self.is_resting() {
-                        self.exit_resting(at, raw, base_world, calibrated);
-                    } else {
-                        self.anchor = Some((at, raw));
-                    }
-                    return 0.0;
+            let self_rate = self_dyaw / step_dt_s;
+            let rate_tol =
+                (cm_rate.abs() * COMMON_MODE_REL_RATE_TOL).max(COMMON_MODE_MIN_RATE_TOL_RAD_S);
+            if (self_rate - cm_rate).abs() <= rate_tol {
+                if self.is_resting() {
+                    self.exit_resting(at, raw, base_world, calibrated);
+                } else {
+                    self.anchor = Some((at, raw));
                 }
+                return 0.0;
             }
         }
 
@@ -167,8 +178,6 @@ impl RestDetector {
             return 0.0;
         }
 
-        // Keep `anchor` updated only for common-mode chair-spin comparison; motion exit is
-        // governed by fixed `rest_tilt_ref`, `high_accel`, and bounded yaw-rate checks below.
         self.anchor = Some((at, raw));
         let heading = planar_angle(base_world.to_mat3(), self.resting_axis);
         let prev_heading = Angle::from_radians(self.last_raw_heading_rad);
@@ -176,6 +185,7 @@ impl RestDetector {
 
         let Some(prev_at) = self.last_absorb_at.replace(at) else {
             self.rate_window_anchor = Some((at, heading.radians()));
+            self.last_resting_frame = Some((at, base_world, calibrated));
             return 0.0;
         };
         let dt = at
@@ -211,6 +221,7 @@ impl RestDetector {
             self.rate_window_anchor = Some((at, heading.radians()));
         }
 
+        self.last_resting_frame = Some((at, base_world, calibrated));
         let max_absorb =
             (3.0 * prior_rate_rad_s).clamp(0.4_f32.to_radians(), REST_MAX_ABSORB_RATE_RAD_S) * dt_s;
         -d_raw.clamp(-max_absorb, max_absorb)
@@ -223,7 +234,11 @@ impl RestDetector {
         base_world: Orientation,
         calibrated: Orientation,
     ) {
-        self.push_keyframe(at, base_world, calibrated);
+        if let Some((kf_at, kf_base, kf_cal)) = self.last_resting_frame.take() {
+            self.push_keyframe(kf_at, kf_base, kf_cal);
+        } else {
+            self.push_keyframe(at, base_world, calibrated);
+        }
         self.motion = RestMotion::Moving;
         self.move_started_at = Some(at);
         self.last_absorb_at = None;
@@ -283,6 +298,7 @@ impl RestDetector {
         self.last_raw_heading_rad = current_heading.radians();
         self.last_absorb_at = Some(at);
         self.rest_tilt_ref = Some(calibrated);
+        self.last_resting_frame = Some((at, base_world, calibrated));
         self.rate_window_anchor = Some((at, current_heading.radians()));
         self.move_started_at = None;
         relock_d_delta
@@ -301,36 +317,65 @@ impl RestDetector {
     }
 }
 
-/// Estimates cohesive common-mode world yaw delta across active devices (`Head` + free trackers)
-/// to distinguish turning in a swivel chair from single-tracker gyro drift.
-pub(super) fn detect_common_mode_yaw_delta(
+/// Estimates cohesive common-mode world yaw angular velocity (`rad/s`) across fresh active
+/// devices (`Head` + free trackers) using uncorrected base orientations, requiring at least two
+/// distinct devices to agree within velocity tolerance.
+pub(super) fn detect_common_mode_yaw_rate(
     samples: &[(Bone, Orientation, Orientation)],
+    dt_s: f32,
 ) -> Option<f32> {
-    if samples.len() < 2 {
+    if samples.len() < 2 || dt_s <= 0.0 {
         return None;
     }
-    let mut deltas = [0.0_f32; 24];
-    let mut count = 0_usize;
+    let mut device_rates = [0.0_f32; 24];
+    let mut device_count = 0_usize;
+    let mut votes = [0.0_f32; 25];
+    let mut vote_count = 0_usize;
     for &(bone, prev, curr) in samples {
-        if count >= deltas.len() {
+        if device_count >= device_rates.len() {
             break;
         }
-        if has_yaw(prev) && has_yaw(curr) {
-            let d = tracker_yaw(prev).signed_radians_to(tracker_yaw(curr));
-            deltas[count] = d;
-            count += 1;
+        if let Some(d) = planar_yaw_delta(prev, curr) {
+            let rate = d / dt_s;
+            device_rates[device_count] = rate;
+            device_count += 1;
+            votes[vote_count] = rate;
+            vote_count += 1;
             // Give Head slightly stronger vote without unbounded allocation.
-            if bone == Bone::Head && count < deltas.len() {
-                deltas[count] = d;
-                count += 1;
+            if bone == Bone::Head && vote_count < votes.len() {
+                votes[vote_count] = rate;
+                vote_count += 1;
             }
         }
     }
-    if count < 2 {
+    if device_count < 2 {
         return None;
     }
-    deltas[..count].sort_by(f32::total_cmp);
-    Some(deltas[count / 2])
+    votes[..vote_count].sort_by(f32::total_cmp);
+    let median = votes[vote_count / 2];
+    if median.abs() < COMMON_MODE_MIN_RATE_RAD_S {
+        return None;
+    }
+    let rate_tol = (median.abs() * COMMON_MODE_REL_RATE_TOL).max(COMMON_MODE_MIN_RATE_TOL_RAD_S);
+    let agreeing = device_rates[..device_count]
+        .iter()
+        .filter(|&&r| (r - median).abs() <= rate_tol)
+        .count();
+    (agreeing >= 2).then_some(median)
+}
+
+fn planar_yaw_delta(prev: Orientation, curr: Orientation) -> Option<f32> {
+    let axis = least_vertical_axis(prev);
+    let m_prev = prev.to_mat3();
+    let m_curr = curr.to_mat3();
+    let horiz_prev = m_prev[0][axis].hypot(m_prev[2][axis]);
+    let horiz_curr = m_curr[0][axis].hypot(m_curr[2][axis]);
+    if horiz_prev < 0.25 || horiz_curr < 0.25 {
+        return None;
+    }
+    let a = planar_angle(m_prev, axis);
+    let b = planar_angle(m_curr, axis);
+    Some(a.signed_radians_to(b))
 }
 
 fn least_vertical_axis(rot: Orientation) -> usize {
@@ -350,15 +395,9 @@ fn planar_angle(matrix: [[f32; 3]; 3], axis: usize) -> Angle {
 }
 
 fn tilt_angle_between(a: Orientation, b: Orientation) -> f32 {
-    // Compare gravity-up alignment (+Y of world mapped into local or world +Y components)
-    // plus full pitch/roll by stripping world +Y yaw from both before angle_between.
-    let strip_yaw = |q: Orientation| -> Orientation {
-        if has_yaw(q) {
-            let y = tracker_yaw(q).radians();
-            (yaw_rotation(-y) * q.into_space::<WorldSpace, WorldSpace>()).into_space()
-        } else {
-            q
-        }
-    };
-    strip_yaw(a).angle_between(strip_yaw(b))
+    // Express world +Y in each bone's local frame (`q^-1 * Y_world`); strictly invariant to any
+    // left-multiplied world-Y yaw rotation and free of Euler/pole discontinuities during side-lying.
+    let ga = a.inverse().rotate_vector(Vector::Y);
+    let gb = b.inverse().rotate_vector(Vector::Y);
+    ga.cross(gb).length().atan2(ga.dot(gb))
 }

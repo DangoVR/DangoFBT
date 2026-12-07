@@ -1566,3 +1566,154 @@ fn bench_12_mounting_calibration_persists_joint_axes_across_toggles_resets_and_r
             .is_empty()
     );
 }
+
+#[test]
+fn bench_13_wom_sleep_telemetry_wake_and_stale_samples_never_falsely_lock_or_absorb_jump() {
+    let bones = [Bone::Hip, Bone::LeftUpperLeg];
+    let (mut core, mut ring, _, imus) = setup_rig(true, false, &bones);
+    let mut sink = LastPoseSink::default();
+    let hip_ch = imus.iter().find(|&&(b, _, _)| b == Bone::Hip).unwrap().1;
+    let thigh_ch = imus
+        .iter()
+        .find(|&&(b, _, _)| b == Bone::LeftUpperLeg)
+        .unwrap()
+        .1;
+
+    // 1. Freeze both trackers with NO new samples for 1.5 s (< 2 s HID timeout):
+    //    stale cached quaternions must NOT satisfy 1 s dwell and falsely lock.
+    for tick in 2..=75 {
+        let t_ms = tick * 20;
+        core.advance(ring.seal(ms(t_ms)), &mut sink);
+    }
+    let ov_stale = core.project_overview();
+    for b in bones {
+        let row = ov_stale
+            .trackers
+            .iter()
+            .find(|t| t.assigned_bone == Some(b))
+            .unwrap();
+        assert!(
+            !row.stay_aligned_locked,
+            "{b:?} must not lock from a single stale cached quaternion"
+        );
+    }
+
+    // 2. Stream fresh stationary samples for 1.2 s so LeftUpperLeg locks cleanly.
+    for tick in 76..=140 {
+        let t_ms = tick * 20;
+        admit(
+            &mut ring,
+            t_ms,
+            sample_rot(hip_ch, t_ms, Rotation::IDENTITY, Some(Vector::ZERO)),
+        );
+        admit(
+            &mut ring,
+            t_ms,
+            sample_rot(thigh_ch, t_ms, Rotation::IDENTITY, Some(Vector::ZERO)),
+        );
+        core.advance(ring.seal(ms(t_ms)), &mut sink);
+    }
+    let thigh_before_sleep = core
+        .project_overview()
+        .trackers
+        .iter()
+        .find(|t| t.assigned_bone == Some(Bone::LeftUpperLeg))
+        .unwrap()
+        .clone();
+    assert!(thigh_before_sleep.stay_aligned_locked);
+
+    // 3. Arm HID WOM on LeftUpperLeg and let the 2 s watchdog transition it into Sleeping.
+    admit(
+        &mut ring,
+        2_820,
+        WorldInput::Ingress(IngressEvent::WakeOnMotion {
+            channel: thigh_ch,
+            captured_at: CaptureTime(ms(2_820)),
+            deadline: Some(ms(5_500)),
+        }),
+    );
+    for tick in 141..=260 {
+        let t_ms = tick * 20;
+        admit(
+            &mut ring,
+            t_ms,
+            sample_rot(hip_ch, t_ms, Rotation::IDENTITY, Some(Vector::ZERO)),
+        );
+        core.advance(ring.seal(ms(t_ms)), &mut sink);
+    }
+    let thigh_sleeping = core
+        .project_overview()
+        .trackers
+        .iter()
+        .find(|t| t.assigned_bone == Some(Bone::LeftUpperLeg))
+        .unwrap()
+        .clone();
+    assert_eq!(
+        thigh_sleeping.status,
+        TrackerStatus::Active(ActiveStatus::Sleeping)
+    );
+    assert!(thigh_sleeping.stay_aligned_locked);
+
+    // 4. Send a Telemetry-only packet (restores link Ok WITHOUT a rotation), wait 500 ms,
+    //    then send the first post-sleep rotation shifted by +0.8 deg. Because heading_gap_pending
+    //    was preserved until a real rotation arrived, the jump must re-baseline without being absorbed.
+    admit(
+        &mut ring,
+        5_220,
+        WorldInput::Ingress(IngressEvent::Telemetry {
+            channel: thigh_ch,
+            captured_at: CaptureTime(ms(5_220)),
+            battery_pct: Some(0.85),
+            volts: Some(4.0),
+            temp_c: Some(32.0),
+            rssi_dbm: Some(-55),
+        }),
+    );
+    for tick in 261..=285 {
+        let t_ms = tick * 20;
+        admit(
+            &mut ring,
+            t_ms,
+            sample_rot(hip_ch, t_ms, Rotation::IDENTITY, Some(Vector::ZERO)),
+        );
+        core.advance(ring.seal(ms(t_ms)), &mut sink);
+    }
+    let sigma_before_wake_rot = core
+        .project_overview()
+        .trackers
+        .iter()
+        .find(|t| t.assigned_bone == Some(Bone::LeftUpperLeg))
+        .unwrap()
+        .stay_aligned_sigma_deg
+        .unwrap();
+    assert!(
+        (sigma_before_wake_rot - thigh_before_sleep.stay_aligned_sigma_deg.unwrap()).abs() < 0.2,
+        "telemetry wake without new rotation must not inflate sigma"
+    );
+
+    // First real post-sleep rotation arrives with +0.8 deg step: must re-baseline cleanly.
+    let wake_rot = yaw_rot(0.8_f32.to_radians());
+    admit(
+        &mut ring,
+        5_720,
+        sample_rot(hip_ch, 5_720, Rotation::IDENTITY, Some(Vector::ZERO)),
+    );
+    admit(
+        &mut ring,
+        5_720,
+        sample_rot(thigh_ch, 5_720, wake_rot, Some(Vector::ZERO)),
+    );
+    core.advance(ring.seal(ms(5_720)), &mut sink);
+    let after_wake_yaw = core
+        .project_overview()
+        .trackers
+        .iter()
+        .find(|t| t.assigned_bone == Some(Bone::LeftUpperLeg))
+        .unwrap()
+        .stay_aligned_yaw_deg
+        .unwrap();
+    assert!(
+        after_wake_yaw.abs() < 0.05,
+        "first rotation after telemetry-preceded WOM wake must re-baseline without absorbing cross-sleep jump, got {after_wake_yaw:.3} deg"
+    );
+}

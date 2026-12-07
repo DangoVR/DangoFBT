@@ -5,7 +5,8 @@ use super::{JointSensorAxes, Orientation};
 use crate::TrackerCalibration;
 
 const DT_50HZ_S: f64 = 0.02;
-const DT_25HZ_S: f64 = 0.04;
+const MIN_KINEMATICS_DT_S: f64 = 0.005;
+const MAX_KINEMATICS_DT_S: f64 = 0.10;
 const MIN_CROSS_NORM: f64 = 0.25;
 const MIN_REL_OMEGA_RAD_S: f64 = 0.50;
 const MAX_OMEGA_JUMP_RAD_S: f64 = 15.0;
@@ -150,12 +151,17 @@ impl Default for AxisSample {
 struct RawPairSample {
     raw1: RawRotation,
     raw2: RawRotation,
+    dt_s: f64,
 }
 
 impl Default for RawPairSample {
     fn default() -> Self {
         let id = RawRotation::from_wire_xyzw([0.0, 0.0, 0.0, 1.0]);
-        Self { raw1: id, raw2: id }
+        Self {
+            raw1: id,
+            raw2: id,
+            dt_s: DT_50HZ_S,
+        }
     }
 }
 
@@ -312,11 +318,11 @@ impl JointTracker {
     }
 
     fn record_raw_pair(&mut self, raw1: RawRotation, raw2: RawRotation, dt_s: f64) {
-        if dt_s > 0.1 {
+        if dt_s > MAX_KINEMATICS_DT_S {
             self.raw_ring_len = 0;
             self.raw_ring_cursor = 0;
         }
-        self.raw_ring[self.raw_ring_cursor] = RawPairSample { raw1, raw2 };
+        self.raw_ring[self.raw_ring_cursor] = RawPairSample { raw1, raw2, dt_s };
         self.raw_ring_cursor = (self.raw_ring_cursor + 1) % RAW_RING_CAP;
         self.raw_ring_len = (self.raw_ring_len + 1).min(RAW_RING_CAP);
     }
@@ -366,6 +372,7 @@ impl JointTracker {
         &mut self,
         q1_base: Orientation,
         q2_base: Orientation,
+        dt_s: f64,
     ) -> Option<AxisSample> {
         let q1 = q1_base.xyzw().map(f64::from);
         let q2 = q2_base.xyzw().map(f64::from);
@@ -378,8 +385,16 @@ impl JointTracker {
         self.prev_q1 = Some(q1);
         self.prev_q2 = Some(q2);
 
-        let w1_raw = world_omega_from_quats(pq1, q1, DT_50HZ_S);
-        let w2_raw = world_omega_from_quats(pq2, q2, DT_50HZ_S);
+        if !(MIN_KINEMATICS_DT_S..=MAX_KINEMATICS_DT_S).contains(&dt_s) {
+            self.lpf1.reset();
+            self.lpf2.reset();
+            self.delay_count = 0;
+            self.tick_phase = 0;
+            return None;
+        }
+
+        let w1_raw = world_omega_from_quats(pq1, q1, dt_s);
+        let w2_raw = world_omega_from_quats(pq2, q2, dt_s);
         if norm3(w1_raw) > MAX_OMEGA_JUMP_RAD_S || norm3(w2_raw) > MAX_OMEGA_JUMP_RAD_S {
             self.lpf1.reset();
             self.lpf2.reset();
@@ -387,8 +402,8 @@ impl JointTracker {
             return None;
         }
 
-        // Anti-aliasing order: compute angular rate and 5 Hz LPF on every 50 Hz tick first,
-        // and pair against 2-tick (40 ms) delayed midpoint orientations to match the ~45 ms LPF lag.
+        // Anti-aliasing order: compute angular rate and 5 Hz LPF on every tick first,
+        // and pair against 2-tick delayed midpoint orientations to match the LPF lag.
         let w1 = self.lpf1.filter(w1_raw);
         let w2 = self.lpf2.filter(w2_raw);
         let q1_mid = midpoint_quat(pq1, q1);
@@ -402,7 +417,7 @@ impl JointTracker {
             return None;
         }
 
-        // Decimate to 25 Hz (every 2nd 50 Hz tick = 40 ms) so each sample is linearized once.
+        // Decimate to every 2nd tick so each sample is linearized once.
         self.tick_phase ^= 1;
         if self.tick_phase != 0 {
             return None;
@@ -421,14 +436,23 @@ impl JointTracker {
         q2_base: Orientation,
         cal1: TrackerCalibration,
         cal2: TrackerCalibration,
+        dt_s: f64,
     ) {
         if self.is_calibrated() || self.cal_failed_permanent {
             return;
         }
-        let Some(sample) = self.advance_kinematics(q1_base, q2_base) else {
+        let Some(sample) = self.advance_kinematics(q1_base, q2_base, dt_s) else {
             return;
         };
-        self.record_axis_sample(sample.q1, sample.q2, sample.w1, sample.w2, cal1, cal2);
+        self.record_axis_sample(
+            sample.q1,
+            sample.q2,
+            sample.w1,
+            sample.w2,
+            cal1,
+            cal2,
+            (dt_s * 2.0).min(0.20),
+        );
         if !self.is_calibrated() && self.moving_time_s > AXIS_MAX_MOVING_WINDOW_S {
             self.cal_failed_permanent = true;
             self.armed_after_mounting = false;
@@ -454,7 +478,7 @@ impl JointTracker {
             let sample = self.raw_ring[(start + offset) % RAW_RING_CAP];
             let q1_base = cal1.calibrated(sample.raw1, 0.0);
             let q2_base = cal2.calibrated(sample.raw2, 0.0);
-            self.step_phase1_only(q1_base, q2_base, cal1, cal2);
+            self.step_phase1_only(q1_base, q2_base, cal1, cal2, sample.dt_s);
             if self.is_calibrated() || self.cal_failed_permanent {
                 break;
             }
@@ -475,7 +499,13 @@ impl JointTracker {
 
         if !self.is_calibrated() {
             if !self.cal_failed_permanent && (input.global_enabled || self.armed_after_mounting) {
-                self.step_phase1_only(input.q1_base, input.q2_base, input.cal1, input.cal2);
+                self.step_phase1_only(
+                    input.q1_base,
+                    input.q2_base,
+                    input.cal1,
+                    input.cal2,
+                    input.dt_s,
+                );
             }
             return;
         }
@@ -503,7 +533,7 @@ impl JointTracker {
             return;
         }
 
-        let Some(sample) = self.advance_kinematics(input.q1_base, input.q2_base) else {
+        let Some(sample) = self.advance_kinematics(input.q1_base, input.q2_base, input.dt_s) else {
             return;
         };
         let (q1_aligned, q2_aligned, w1, w2) = (sample.q1, sample.q2, sample.w1, sample.w2);
@@ -574,6 +604,10 @@ impl JointTracker {
         );
     }
 
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "records a single 25 Hz axis calibration sample from pre-filtered kinematics"
+    )]
     fn record_axis_sample(
         &mut self,
         q1: [f64; 4],
@@ -582,13 +616,14 @@ impl JointTracker {
         w2: [f64; 3],
         cal1: TrackerCalibration,
         cal2: TrackerCalibration,
+        moving_dt_s: f64,
     ) {
         // Store only samples with meaningful relative excitation so the 120-slot buffer is informative.
         let rel_speed = norm3(sub3(w1, w2));
         if rel_speed < 0.35 {
             return;
         }
-        self.moving_time_s += DT_25HZ_S;
+        self.moving_time_s += moving_dt_s;
         let rel_q = mul_quat([-q1[0], -q1[1], -q1[2], q1[3]], q2);
         let first_rel = *self.first_rel_q.get_or_insert(rel_q);
         self.max_rel_spread = self.max_rel_spread.max(quat_angle(first_rel, rel_q));

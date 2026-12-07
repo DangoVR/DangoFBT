@@ -164,6 +164,14 @@ impl World {
         } else {
             input.transport_status = status;
             input.occluded = false;
+            if matches!(
+                status,
+                TrackerStatus::Active(
+                    slimevr_domain::ActiveStatus::Sleeping | slimevr_domain::ActiveStatus::TimedOut
+                )
+            ) {
+                input.heading_gap_pending = true;
+            }
         }
         if status.is_present() {
             input.last_seen = input.last_seen.max(at);
@@ -382,14 +390,20 @@ impl World {
     fn on_continuity_gap(&mut self, session: SessionId, channel: Option<LiveChannel>) {
         let mut session_keys = Vec::new();
         if let Some(channel) = channel {
-            if let Some(key) = self.channel_key(channel)
-                && let Some(bone) = self.trackers.get(key).and_then(|row| row.assigned_bone)
-            {
-                self.heading.on_continuity_gap(bone);
+            if let Some(key) = self.channel_key(channel) {
+                if let Some(input) = self.inputs.get_mut(&key) {
+                    input.heading_gap_pending = true;
+                }
+                if let Some(bone) = self.trackers.get(key).and_then(|row| row.assigned_bone) {
+                    self.heading.on_continuity_gap(bone);
+                }
             }
         } else if let Some(state) = self.sessions.get(&session) {
             for &key in state.channels.values() {
                 session_keys.push(key);
+                if let Some(input) = self.inputs.get_mut(&key) {
+                    input.heading_gap_pending = true;
+                }
                 if let Some(bone) = self.trackers.get(key).and_then(|row| row.assigned_bone) {
                     self.heading.on_continuity_gap(bone);
                 }

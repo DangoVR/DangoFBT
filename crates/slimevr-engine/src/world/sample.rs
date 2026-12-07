@@ -79,6 +79,12 @@ impl World {
                 }
                 let locked = keep_resting;
                 let disconnected = input.transport_status == TrackerStatus::Disconnected;
+                if matches!(
+                    input.transport_status,
+                    TrackerStatus::Active(ActiveStatus::Sleeping | ActiveStatus::TimedOut)
+                ) {
+                    input.heading_gap_pending = true;
+                }
                 if disconnected {
                     input.temp_history.clear();
                     input.clear_heading_histories();
@@ -480,12 +486,24 @@ impl World {
         let was_active = old_status.active().is_some();
         let waking =
             self.inputs[&key].transport_status == TrackerStatus::Active(ActiveStatus::Sleeping);
+        let gap_pending = waking || self.inputs[&key].heading_gap_pending;
         self.touch_with_recovery(key, sample.captured_at, sample.rotation.is_some());
         if sample.rotation.is_some() {
             self.telemetry.connection_health.note_rotation(at, key);
-        }
-        if waking && let Some(bone) = assigned_bone {
-            self.heading.on_continuity_gap(bone);
+            if gap_pending {
+                self.inputs
+                    .get_mut(&key)
+                    .expect("registered sample tracker")
+                    .heading_gap_pending = false;
+                if let Some(bone) = assigned_bone {
+                    self.heading.on_continuity_gap(bone);
+                }
+            }
+        } else if waking {
+            self.inputs
+                .get_mut(&key)
+                .expect("registered sample tracker")
+                .heading_gap_pending = true;
         }
         let obs = self.observe_sample_input(key, assigned_bone, waking, sample);
         let active_bone = assigned_bone.filter(|_| obs.status.active().is_some());

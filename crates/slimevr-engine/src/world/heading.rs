@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use slimevr_domain::{
-    BONE_COUNT, Bone, MonoTime, PoseTime, RawRotation, TrackerIdentity, TrackerKey,
+    ActiveStatus, BONE_COUNT, Bone, MonoTime, PoseTime, RawRotation, TrackerIdentity, TrackerKey,
 };
 use slimevr_solver::{HeadingTrackerSnapshot, JointSensorAxes, SkeletonSolver};
 use slimevr_state::JointAxesConfig;
@@ -13,6 +13,8 @@ use crate::EngineSink;
 
 const HEADING_SLOT_INTERVAL: Duration = Duration::from_millis(20);
 const HISTORY_HOLD_MAX: Duration = Duration::from_millis(500);
+const ROTATION_FRESH_HOLD_MAX: Duration = Duration::from_millis(250);
+const ROTATION_FRESH_LEAD_MAX: Duration = Duration::from_millis(100);
 const MIN_PRIOR_RATE_RAD_S: f32 = 0.05_f32.to_radians();
 
 impl World {
@@ -38,7 +40,8 @@ impl World {
         ));
 
         self.heading_scratch.clear();
-        let mut slot_keys: [Option<(TrackerKey, bool)>; BONE_COUNT] = [None; BONE_COUNT];
+        let mut slot_keys: [Option<(TrackerKey, bool, ActiveStatus)>; BONE_COUNT] =
+            [None; BONE_COUNT];
 
         for row in self.trackers.iter() {
             let Some(bone) = row.assigned_bone else {
@@ -56,9 +59,10 @@ impl World {
             if is_output_transport(input.origin) && !input.calibration.reliable_reference {
                 continue;
             }
-            let Some(raw) = sampled_raw_for_heading(input, target) else {
+            let Some((raw, raw_fresh)) = sampled_raw_for_heading(input, target) else {
                 continue;
             };
+            let rotation_fresh = raw_fresh && !input.heading_gap_pending;
             let accel_mps2 = input.accel_history.sample_vector(target).or_else(|| {
                 input
                     .accel_history
@@ -96,9 +100,10 @@ impl World {
                 position,
                 prior_rate_rad_s,
                 enabled: tracker_enabled,
+                rotation_fresh,
                 joint_axes: input.joint_axes,
             });
-            slot_keys[bone.index()] = Some((row.key, tracker_enabled));
+            slot_keys[bone.index()] = Some((row.key, tracker_enabled, status));
         }
 
         let props = self.profiles.user.skeleton_proportions();
@@ -117,7 +122,7 @@ impl World {
         let save_mounting = self.profiles.settings.save_mounting_reset();
 
         for (idx, slot) in slot_keys.into_iter().enumerate() {
-            let Some((key, tracker_enabled)) = slot else {
+            let Some((key, tracker_enabled, status)) = slot else {
                 continue;
             };
             let bone = Bone::ALL[idx];
@@ -127,7 +132,7 @@ impl World {
                     out.yaw_rad,
                     out.sigma_deg,
                     out.mounting_mismatch_deg,
-                    out.resting,
+                    out.resting && status != ActiveStatus::TimedOut,
                 )
             } else {
                 (0.0, None, None, false)
@@ -358,10 +363,21 @@ pub(in crate::world) fn joint_axes_changed(a: JointSensorAxes, b: JointSensorAxe
     axis_opt_changed(a.proximal, b.proximal) || axis_opt_changed(a.distal, b.distal)
 }
 
-fn sampled_raw_for_heading(input: &TrackerInput, target: PoseTime) -> Option<RawRotation> {
-    input
-        .raw_rot_history
-        .sample_raw(target, true)
-        .or_else(|| input.raw_rot_history.latest().map(|(_, r)| r))
-        .or_else(|| input.raw.map(|(_, r)| r))
+fn sampled_raw_for_heading(input: &TrackerInput, target: PoseTime) -> Option<(RawRotation, bool)> {
+    if let Some(raw) = input.raw_rot_history.sample_raw(target, false) {
+        return Some((raw, true));
+    }
+    let (last_t, last_r) = input.raw_rot_history.latest().or(input.raw)?;
+    let fresh = if target.0 >= last_t.0 {
+        target
+            .0
+            .checked_since(last_t.0)
+            .is_some_and(|age| age <= ROTATION_FRESH_HOLD_MAX)
+    } else {
+        last_t
+            .0
+            .checked_since(target.0)
+            .is_some_and(|lead| lead <= ROTATION_FRESH_LEAD_MAX)
+    };
+    Some((last_r, fresh))
 }
