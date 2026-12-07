@@ -1,5 +1,6 @@
 import { Scroll, Text, type JSX } from "nsh";
 import type { CustomSoundSlot } from "../../desktop/audio";
+import { getPlatformCapabilities, isSettingsRouteSupported } from "../../lib/platformCapabilities";
 import { SETTINGS_SECTIONS, type AppRouter, type EngineStore, type SettingsRoute } from "../../store";
 import { AppearanceSettings, BehaviorSettings, ChecklistSettings, HomeSettings, KeybindSettings, ProfilesSettings } from "./AppAndProfilesSettings";
 import { AboutSettings, AdvancedSettings, ConnectionDiagnosticsSettings, LogsSettings, type AppBuildInfo } from "./DiagnosticsSettings";
@@ -59,14 +60,24 @@ function page(section: Section, props: SettingsRouterProps) {
 }
 
 function SettingsContent(props: SettingsRouterProps & { section: Section }) {
-  const ownsScroll = () => props.section === "serial" || props.section === "logs" || props.section === "stay-aligned" || props.section === "firmware-tool";
+  const route = (): SettingsRoute => `/settings/${props.section}`;
+  const supported = () => isSettingsRouteSupported(route(), getPlatformCapabilities());
+  const ownsScroll = () => supported() && (props.section === "serial" || props.section === "logs" || props.section === "stay-aligned" || props.section === "firmware-tool");
   return (
     <If when={ownsScroll()} else={(
       <Scroll class="min-h-0 flex-1" contentClass="gap-3 pb-3">
-        <If when={!props.settings}>
-          <Text class="text-(length:--type-sm) text-muted-foreground">{props.store.t("settings-host-service_unavailable")}</Text>
+        <If when={!supported()} else={(
+          <>
+            <If when={!props.settings}>
+              <Text class="text-(length:--type-sm) text-muted-foreground">{props.store.t("settings-host-service_unavailable")}</Text>
+            </If>
+            {page(props.section, props)}
+          </>
+        )}>
+          <Text testID="settings-section-unavailable" class="text-(length:--type-sm) text-muted-foreground">
+            {props.store.t("settings-host-feature_unavailable", { feature: props.section })}
+          </Text>
         </If>
-        {page(props.section, props)}
       </Scroll>
     )}>
       {page(props.section, props)}

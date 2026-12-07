@@ -210,10 +210,18 @@ function ProfileQuickSwitch(props: ProfileProps) {
 
 /** Window caption and actions; native caption buttons keep their OS behavior. */
 export function TopBar(props: TopBarProps) {
-  const surface = currentWindow();
-  if (isAvailable) surface.set({ titleBar: { style: "hidden", height: TITLEBAR_HEIGHT } });
-  const needsCaptionButtons = () => isAvailable && surface.titleBar().left === 0 && surface.titleBar().right === 0;
-  const maximized = () => surface.state()?.mode === "maximized";
+  let surface: ReturnType<typeof currentWindow> | null = null;
+  if (isAvailable) {
+    try {
+      surface = currentWindow();
+      surface.set({ titleBar: { style: "hidden", height: TITLEBAR_HEIGHT } });
+    } catch {
+      surface = null;
+    }
+  }
+  const titleBarInsets = () => surface?.titleBar() ?? { left: 0, right: 0 };
+  const needsCaptionButtons = () => isAvailable && surface !== null && titleBarInsets().left === 0 && titleBarInsets().right === 0;
+  const maximized = () => surface?.state()?.mode === "maximized";
   const goHome = async () => {
     if (!props.wizardMode) {
       props.router.navigate("/");
@@ -236,12 +244,12 @@ export function TopBar(props: TopBarProps) {
     <View>
       <View
         testID="top-bar"
-        desktop={{ windowDrag: true }}
+        desktop={isAvailable ? { windowDrag: true } : undefined}
         class="shrink-0 flex-row items-center gap-2 bg-background"
         style={{
           height: isAvailable ? TITLEBAR_HEIGHT : 48,
-          paddingLeft: surface.titleBar().left + 8,
-          paddingRight: surface.titleBar().right + 8,
+          paddingLeft: titleBarInsets().left + 8,
+          paddingRight: titleBarInsets().right + 8,
         }}
       >
         <View class="min-w-0 flex-1 flex-row items-center gap-2">
@@ -320,15 +328,15 @@ export function TopBar(props: TopBarProps) {
           <If when={needsCaptionButtons()}>
             <IconButton
               size="sm" icon="minus" accessibilityLabel={props.store.t("titlebar-minimize")}
-              onPress={() => surface.minimize()}
+              onPress={() => surface?.minimize()}
             />
             <IconButton
               size="sm" icon="maximize" accessibilityLabel={props.store.t(maximized() ? "titlebar-restore" : "titlebar-maximize")}
-              onPress={() => surface.setMode(maximized() ? "normal" : "maximized")}
+              onPress={() => surface?.setMode(maximized() ? "normal" : "maximized")}
             />
             <IconButton
               size="sm" icon="close" accessibilityLabel={props.store.t("titlebar-close")}
-              onPress={() => surface.close()}
+              onPress={() => surface?.close()}
             />
           </If>
         </View>

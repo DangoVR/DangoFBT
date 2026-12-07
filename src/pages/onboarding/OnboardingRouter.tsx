@@ -8,6 +8,7 @@ import foreheadTracker from "../../../assets/images/quiz/quiz_mocap-pos_forehead
 import faceTracker from "../../../assets/images/quiz/quiz_mocap-pos_face.webp";
 import { LocaleSelect } from "../../components/LocaleSelect";
 import { confirmWizardSkip } from "../../lib/confirmWizardSkip";
+import { getPlatformCapabilities } from "../../lib/platformCapabilities";
 import type { AppRouter, EngineStore, OnboardingRoute, Translate } from "../../store";
 import { AlertDialog, Button, Card, CardDescription, CardHeader, CardTitle, Icon, RadioGroup, type IconName } from "../../ui";
 import { OnboardingStepper } from "./OnboardingStepper";
@@ -108,7 +109,7 @@ const mountingOptions = [
 function WizardContent(props: { children?: JSX.Element; centered?: boolean }) {
   return (
     <Scroll class="flex-1 min-h-0" contentClass={props.centered ? "min-h-full justify-center" : undefined}>
-      <View class={`w-full max-w-3xl self-center gap-5 p-6 ${props.centered ? "items-center" : ""}`}>{props.children}</View>
+      <View class={`w-full max-w-3xl self-center gap-4 p-4 sm:gap-5 sm:p-6 ${props.centered ? "items-center" : ""}`}>{props.children}</View>
     </Scroll>
   );
 }
@@ -297,11 +298,11 @@ export function OnboardingRouter(props: OnboardingRouterProps) {
               {(group) => (
                 <View class="gap-2">
                   <Text role="header" class="font-semibold text-foreground">{t(`onboarding-quiz-slimeset-${group().label}`)}</Text>
-                  <View class="flex-row gap-3">
+                  <View class="flex-row flex-wrap gap-3">
                     <Each of={group().options} key={(option) => option.value}>
                       {(option) => (
                         <Button
-                          class="min-w-0 flex-1 flex-col"
+                          class="min-w-36 flex-1 flex-col"
                           size="lg"
                           variant={slimeSet() === option().value ? "primary" : "secondary"}
                           accessibilityLabel={t(`onboarding-quiz-slimeset-answer-${option().label}`)}
@@ -409,7 +410,12 @@ export function OnboardingRouter(props: OnboardingRouterProps) {
             <View class="flex-row flex-wrap gap-3">
               <Button label={t("onboarding-quiz-usage-answer-VRC")} icon="tracker" size="lg" variant={usage() === "vr-gaming" ? "primary" : "secondary"} onPress={() => {
                 usage.set("vr-gaming");
-                navigate(platform.os === "android" ? "/onboarding/done" : "/onboarding/quiz/runtime");
+                if (platform.os === "android" || !getPlatformCapabilities().steamvr) {
+                  runtime.set("standalone");
+                  navigate("/onboarding/done");
+                } else {
+                  navigate("/onboarding/quiz/runtime");
+                }
               }} />
               <Button label={t("onboarding-quiz-usage-answer-mocap_vtubing")} icon="activity" size="lg" variant={usage() === "mocap" ? "primary" : "secondary"} onPress={() => {
                 usage.set("mocap");
@@ -466,13 +472,13 @@ export function OnboardingRouter(props: OnboardingRouterProps) {
             />
             <If when={hasHeadTracker()}>
               <Text role="header" class="font-semibold text-foreground">{t("onboarding-quiz-mocap_preferences-head_tracker_location-title")}</Text>
-              <View class="flex-row gap-3">
+              <View class="flex-row flex-wrap gap-3">
                 <Each of={[
                   { value: "forehead", image: foreheadTracker }, { value: "face", image: faceTracker },
                 ] as const} key={(choice) => choice.value}>
                   {(choice) => (
                     <Button variant={headPlacement() === choice().value ? "primary" : "secondary"}
-                      class="flex-1 min-w-0 flex-col" size="lg"
+                      class="min-w-36 flex-1 flex-col" size="lg"
                       accessibilityLabel={t(`onboarding-quiz-mocap_preferences-head_tracker_location-${choice().value}`)}
                       selected={headPlacement() === choice().value}
                       onPress={() => headPlacement.set(choice().value)}>

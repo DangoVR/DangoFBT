@@ -180,26 +180,27 @@ export function AboutSettings(props: { store: SettingsFormProps["store"]; settin
             ))}
           </View>
           <Text class="pt-1 text-(length:--type-xs) font-semibold text-muted-foreground">{t("settings-about-licenses-group-upstream")}</Text>
-          <View class="flex-row flex-wrap gap-1.5">
+          <View class="min-w-0 max-w-full flex-row flex-wrap gap-1.5">
             {upstreamLicenses.map((item) => (
               <Button
                 testID={`about-license-tab-${item.id}`}
                 variant={selectedLicenseId() === item.id ? "primary" : "secondary"}
                 size="sm"
                 selected={selectedLicenseId() === item.id}
-                label={item.name}
+                accessibilityLabel={item.name}
+                label={item.shortName}
                 onPress={() => selectLicense(item.id)}
               />
             ))}
           </View>
         </View>
-        <View testID="about-license-detail" class="gap-1.5 rounded-md border border-border/70 bg-muted/30 p-3">
+        <View testID="about-license-detail" class="min-w-0 gap-1.5 rounded-md border border-border/70 bg-muted/30 p-3">
           <View class="flex-row flex-wrap items-center justify-between gap-2">
-            <Text class="text-(length:--type-sm) font-semibold text-foreground">{activeLicense().name}</Text>
+            <Text class="min-w-0 flex-1 text-(length:--type-sm) font-semibold text-foreground">{activeLicense().name}</Text>
             <Badge label={activeLicense().spdx} />
           </View>
           <Text class="text-(length:--type-xs) text-muted-foreground">{activeLicense().copyright}</Text>
-          <Scroll testID="about-license-scroll" class="mt-1 max-h-72 rounded border border-border/60 bg-background/80" contentClass="p-3">
+          <Scroll testID="about-license-scroll" class="mt-1 max-h-56 sm:max-h-72 rounded border border-border/60 bg-background/80" contentClass="p-3">
             <View selectable>
               <Text class="font-mono text-(length:--type-xs) leading-relaxed text-foreground">{activeLicense().body}</Text>
             </View>

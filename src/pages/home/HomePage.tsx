@@ -366,12 +366,12 @@ function ResetStrip(props: Pick<HomePageProps, "store" | "router" | "resetMounti
     return buttonDisabled(primaryMountingKind());
   };
 
-  const compactModal = () => props.router.breakpoints().compactShell;
+  const compactLayout = () => props.router.breakpoints().compactShell;
 
   return (
     <View testID="home-reset-strip" class="gap-2">
-      <View class="flex-row items-end gap-2">
-        <View class="min-w-0 gap-1" style={{ flexGrow: 2, flexBasis: 0 }}>
+      <View class={compactLayout() ? "flex-col gap-2.5" : "flex-row items-end gap-2"}>
+        <View class="min-w-0 gap-1" style={compactLayout() ? undefined : { flexGrow: 2, flexBasis: 0 }}>
           <View class="min-h-7 justify-center">
             <Text role="header" class="text-(length:--type-sm) font-semibold text-foreground">{drift()}</Text>
           </View>
@@ -402,7 +402,7 @@ function ResetStrip(props: Pick<HomePageProps, "store" | "router" | "resetMounti
             </Each>
           </View>
         </View>
-        <View class="min-w-0 gap-1" style={{ flexGrow: showFeetButton() ? 1.5 : 1, flexBasis: 0 }}>
+        <View class="min-w-0 gap-1" style={compactLayout() ? undefined : { flexGrow: showFeetButton() ? 1.5 : 1, flexBasis: 0 }}>
           <View class="min-h-7 flex-row items-center gap-1">
             <Text role="header" class="min-w-0 flex-1 text-(length:--type-sm) font-semibold text-foreground">{props.store.t("navbar-mounting")}</Text>
             <IconButton
@@ -481,7 +481,8 @@ function ResetStrip(props: Pick<HomePageProps, "store" | "router" | "resetMounti
               {props.store.t("onboarding-choose_mounting-description")}
             </Text>
           </View>
-          <View class={compactModal() ? "flex-col gap-3" : "flex-row gap-4"}>
+          <Scroll class={compactLayout() ? "max-h-96" : undefined} contentClass={compactLayout() ? "gap-3" : undefined}>
+          <View class={compactLayout() ? "flex-col gap-3" : "flex-row gap-4"}>
             <Each of={MOUNTING_CARDS} key={(card) => card.id}>
               {(card) => {
                 const selected = () => activeMethod() === card().id || (activeMethod() === "unknown" && !!card().recommended);
@@ -518,6 +519,7 @@ function ResetStrip(props: Pick<HomePageProps, "store" | "router" | "resetMounti
               }}
             </Each>
           </View>
+          </Scroll>
         </View>
       </Dialog>
     </View>
@@ -639,9 +641,9 @@ export function HomePage(props: HomePageProps) {
           audio={props.audio}
           resetDelaysMs={props.resetDelaysMs}
         />
-        <View class="flex-row items-center gap-2">
+        <View class="flex-row flex-wrap items-center gap-2">
           <Text role="header" class="text-(length:--type-sm) font-medium text-muted-foreground">{props.store.t("toolbar-assigned_trackers", { count: assigned() })}</Text>
-          <View class="h-px flex-1 bg-border" />
+          <View class="h-px min-w-4 flex-1 bg-border" />
           <View class="flex-row items-center gap-1">
             <Select
               testID="home-sort-select"

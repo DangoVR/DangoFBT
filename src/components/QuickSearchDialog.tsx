@@ -1,4 +1,5 @@
 import { batch, cleanup, computed, effect, keymap, List, platform, reduceMotion, signal, Text, View, type InputRef, type JSX, type ListRef } from "nsh";
+import { getPlatformCapabilities, isDestinationRouteSupported } from "../lib/platformCapabilities";
 import { SETTINGS_SECTIONS, type RouteId, type SettingsRoute, type Translate } from "../store/types";
 import { Button, IconButton } from "../ui/Button";
 import { Input } from "../ui/Controls";
@@ -359,8 +360,12 @@ export function QuickSearchDialog(props: QuickSearchDialogProps) {
   let input: InputRef | undefined;
   let list: ListRef | undefined;
 
+  const defaultDestinations = computed(() => {
+    const caps = getPlatformCapabilities();
+    return SETTINGS_SEARCH_DESTINATIONS.filter((destination) => isDestinationRouteSupported(destination.route, caps));
+  });
   const indexed = computed(() =>
-    buildSearchDestinationsIndex(props.destinations ?? SETTINGS_SEARCH_DESTINATIONS, props.t),
+    buildSearchDestinationsIndex(props.destinations ?? defaultDestinations(), props.t),
   );
   const results = computed(() => filterIndexedDestinations(indexed(), query()));
   const selectedIndex = computed(() => Math.max(0, results().findIndex((result) => result.id === selected())));

@@ -206,7 +206,7 @@ export function Select(props: SelectProps) {
             <Icon name="chevron-down" tone="muted-foreground" />
           </View>
         )}
-        popupClass={`${popupSurface} ${popupMotion} max-h-72 p-1`}
+        popupClass={`${popupSurface} ${popupMotion} max-h-72 p-1 pb-[calc(env(safe-area-inset-bottom)+4px)]`}
         margin={8}
         popupStartingClass={popupEnter}
         popupEndingClass={popupExit}

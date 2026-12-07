@@ -1,5 +1,6 @@
 import { signal } from "nsh";
 import { DOCS_LINKS } from "../../brand";
+import { getPlatformCapabilities } from "../../lib/platformCapabilities";
 import {
   CHECKLIST_STEPS,
   trackerKeyId,
@@ -243,7 +244,17 @@ export function readChecklist(props: ChecklistProps) {
   let warning: ChecklistStepView | undefined;
   let remaining = 0;
 
+  const capabilities = getPlatformCapabilities();
   for (const baseStep of checklistSteps) {
+    if (!capabilities.steamvr && (
+      baseStep.id === CHECKLIST_STEPS.STEAMVR_DISCONNECTED
+      || baseStep.id === CHECKLIST_STEPS.STANDABLE_INSTALLED
+      || baseStep.id === CHECKLIST_STEPS.STEAMVR_HANDS_ENABLED
+      || baseStep.id === CHECKLIST_STEPS.NETWORK_PROFILE_PUBLIC
+      || baseStep.id === CHECKLIST_STEPS.VRCHAT_SETTINGS
+    )) {
+      continue;
+    }
     const mute = !baseStep.ignorable ? null : persistent?.has(baseStep.id) ? "persistent" : session & baseStep.bit ? "session" : null;
     const pending = (bits & baseStep.bit) !== 0;
     const enabled = details

@@ -47,7 +47,7 @@ export function Sheet(props: SheetProps) {
   return (
     <BaseSheet
       {...rest}
-      popupClass={`gap-3 p-4 ${popupSurface} ${own.popupClass ?? ""}`}
+      popupClass={`gap-3 p-4 pb-[calc(env(safe-area-inset-bottom)+16px)] ${popupSurface} ${own.popupClass ?? ""}`}
       backdropClass={backdrop}
       grabberClass="h-1 w-9 self-center rounded-full bg-muted-foreground"
       footerClass="flex-row flex-wrap items-center justify-end gap-2 border-t border-border pt-3"

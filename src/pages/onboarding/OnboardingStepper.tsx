@@ -27,7 +27,7 @@ export function OnboardingStepper(props: OnboardingStepperProps) {
       </If>
       <View class="flex-1 min-h-0">{props.children}</View>
       <If when={!props.alonePage && (props.back !== undefined || props.next !== undefined || props.skip !== undefined)}>
-        <View class="shrink-0 flex-row flex-wrap items-center gap-2 border-t border-border px-4 py-3">
+        <View class="shrink-0 flex-row flex-wrap items-center gap-2 border-t border-border px-4 pt-3 pb-[calc(env(safe-area-inset-bottom)+12px)]">
           <If when={props.back !== undefined}>
             <Button variant="secondary" icon="arrow-left" label={props.t("onboarding-quiz_back")} onPress={props.back} disabled={props.busy} />
           </If>

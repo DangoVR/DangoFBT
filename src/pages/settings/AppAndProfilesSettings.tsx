@@ -1,6 +1,7 @@
 import { batch, cleanup, computed, effect, platform, signal, Text, untracked, View, type ViewRef } from "nsh";
 import { CUSTOM_SOUND_SLOTS, type CustomSoundSlot } from "../../desktop/audio";
 import { DATE_FORMATS, formatCalendarParts, type DateFormatPreference } from "../../lib/dateFormat";
+import { getPlatformCapabilities } from "../../lib/platformCapabilities";
 import { LocaleSelect } from "../../components/LocaleSelect";
 import { CHECKLIST_STEPS } from "../../store";
 import { SLIMEVR_FONTS, type SlimeFontId } from "../../themes/fonts";
@@ -609,6 +610,7 @@ export function BehaviorSettings(
 ) {
   const form = createSettingsForm(props);
   const t = props.store.t;
+  const capabilities = getPlatformCapabilities();
   const bvhDraft = signal<string | null>(null);
   const errorDetailsOpen = signal(false);
   const errorReportingConfigured = () => props.settings?.errorReportingConfigured?.() === true;
@@ -746,104 +748,149 @@ export function BehaviorSettings(
           />
         </If>
       </SettingsGroup>
-      <SettingsGroup title={t("settings-interface-behavior-desktop_group")}>
-        <SettingSelect
-          form={form}
-          name="closeBehavior"
-          defaultValue="ask"
-          label={t("settings-interface-behavior-close_behavior")}
-          description={t("settings-interface-behavior-close_behavior-description")}
-          items={[
-            { value: "ask", title: t("settings-interface-behavior-close_behavior-ask") },
-            { value: "minimize", title: t("settings-interface-behavior-close_behavior-minimize") },
-            { value: "quit", title: t("settings-interface-behavior-close_behavior-quit") },
-          ]}
-        />
-        <SettingSwitch
-          form={form}
-          name="gamepadNavigation"
-          defaultValue={true}
-          label={t("settings-interface-behavior-gamepad_navigation")}
-          description={t("settings-interface-behavior-gamepad_navigation-description")}
-        />
-        <SettingSwitch
-          form={form}
-          name="startOnBoot"
-          defaultValue={false}
-          label={t("settings-interface-behavior-start_on_boot")}
-        />
-        <If when={props.settings?.steamvrLifecycleSupported?.() !== false}>
-          <SettingSwitch
-            form={form}
-            name="startWithSteamVr"
-            defaultValue={false}
-            label={t("settings-interface-behavior-start_with_steamvr")}
-            description={t("settings-interface-behavior-start_with_steamvr-description")}
-          />
-          <SettingSwitch
-            form={form}
-            name="closeWithSteamVr"
-            defaultValue={false}
-            label={t("settings-interface-behavior-close_with_steamvr")}
-            description={t("settings-interface-behavior-close_with_steamvr-description")}
-          />
-        </If>
-        <SettingSwitch
-          form={form}
-          name="discordPresence"
-          defaultValue={false}
-          label={t("settings-general-interface-discord_presence")}
-          description={t("settings-general-interface-discord_presence-description")}
-        />
-        <SettingsField
-          label={t("settings-interface-behavior-bvh_directory")}
-          description={t("settings-interface-behavior-bvh_directory-description")}
-          resetControl={(
-            <SettingResetButton
-              modified={Boolean(form.value("bvhDirectory"))}
-              disabled={form.disabled("bvhDirectory")}
-              label={form.resetLabel()}
-              onReset={clearBvhDirectory}
-            />
-          )}
-          below={(
-            <View class="flex-row flex-wrap items-center gap-2 pt-1">
-              <Input
-                testID="behavior-bvh-directory-input"
-                class="min-w-48 flex-1"
-                value={bvhValue()}
-                placeholder={t("settings-interface-behavior-bvh_directory-placeholder")}
-                accessibilityLabel={t("settings-interface-behavior-bvh_directory-label")}
-                autoCapitalize="none"
-                autoCorrect={false}
-                returnKeyType="done"
+      <If when={capabilities.desktopLifecycle} else={(
+        <SettingsGroup title={t("settings-interface-behavior-bvh_directory")}>
+          <SettingsField
+            label={t("settings-interface-behavior-bvh_directory")}
+            description={t("settings-interface-behavior-bvh_directory-description")}
+            resetControl={(
+              <SettingResetButton
+                modified={Boolean(form.value("bvhDirectory"))}
                 disabled={form.disabled("bvhDirectory")}
-                onChange={({ value }) => bvhDraft.set(value)}
-                onSubmit={commitBvhDirectory}
-                onBlur={commitBvhDirectory}
+                label={form.resetLabel()}
+                onReset={clearBvhDirectory}
               />
-              <Button
-                testID="behavior-bvh-directory-browse"
-                variant="secondary"
-                size="sm"
-                label={t("settings-interface-behavior-bvh_directory-browse")}
-                disabled={!props.settings?.pickBvhDirectory || form.disabled("bvhDirectory")}
-                onPress={() => { void browseBvhDirectory(); }}
-              />
-              <If when={Boolean(bvhValue())}>
-                <Button
-                  testID="behavior-bvh-directory-clear"
-                  variant="ghost"
-                  size="sm"
-                  label={t("settings-interface-behavior-bvh_directory-clear")}
+            )}
+            below={(
+              <View class="flex-row flex-wrap items-center gap-2 pt-1">
+                <Input
+                  testID="behavior-bvh-directory-input"
+                  class="min-w-48 flex-1"
+                  value={bvhValue()}
+                  placeholder={t("settings-interface-behavior-bvh_directory-placeholder")}
+                  accessibilityLabel={t("settings-interface-behavior-bvh_directory-label")}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  returnKeyType="done"
                   disabled={form.disabled("bvhDirectory")}
-                  onPress={clearBvhDirectory}
+                  onChange={({ value }) => bvhDraft.set(value)}
+                  onSubmit={commitBvhDirectory}
+                  onBlur={commitBvhDirectory}
                 />
-              </If>
-            </View>
-          )}
-        />
-      </SettingsGroup>
+                <If when={Boolean(bvhValue())}>
+                  <Button
+                    testID="behavior-bvh-directory-clear"
+                    variant="ghost"
+                    size="sm"
+                    label={t("settings-interface-behavior-bvh_directory-clear")}
+                    disabled={form.disabled("bvhDirectory")}
+                    onPress={clearBvhDirectory}
+                  />
+                </If>
+              </View>
+            )}
+          />
+        </SettingsGroup>
+      )}>
+        <SettingsGroup title={t("settings-interface-behavior-desktop_group")}>
+          <SettingSelect
+            form={form}
+            name="closeBehavior"
+            defaultValue="ask"
+            label={t("settings-interface-behavior-close_behavior")}
+            description={t("settings-interface-behavior-close_behavior-description")}
+            items={[
+              { value: "ask", title: t("settings-interface-behavior-close_behavior-ask") },
+              { value: "minimize", title: t("settings-interface-behavior-close_behavior-minimize") },
+              { value: "quit", title: t("settings-interface-behavior-close_behavior-quit") },
+            ]}
+          />
+          <SettingSwitch
+            form={form}
+            name="gamepadNavigation"
+            defaultValue={true}
+            label={t("settings-interface-behavior-gamepad_navigation")}
+            description={t("settings-interface-behavior-gamepad_navigation-description")}
+          />
+          <SettingSwitch
+            form={form}
+            name="startOnBoot"
+            defaultValue={false}
+            label={t("settings-interface-behavior-start_on_boot")}
+          />
+          <If when={props.settings?.steamvrLifecycleSupported?.() !== false}>
+            <SettingSwitch
+              form={form}
+              name="startWithSteamVr"
+              defaultValue={false}
+              label={t("settings-interface-behavior-start_with_steamvr")}
+              description={t("settings-interface-behavior-start_with_steamvr-description")}
+            />
+            <SettingSwitch
+              form={form}
+              name="closeWithSteamVr"
+              defaultValue={false}
+              label={t("settings-interface-behavior-close_with_steamvr")}
+              description={t("settings-interface-behavior-close_with_steamvr-description")}
+            />
+          </If>
+          <SettingSwitch
+            form={form}
+            name="discordPresence"
+            defaultValue={false}
+            label={t("settings-general-interface-discord_presence")}
+            description={t("settings-general-interface-discord_presence-description")}
+          />
+          <SettingsField
+            label={t("settings-interface-behavior-bvh_directory")}
+            description={t("settings-interface-behavior-bvh_directory-description")}
+            resetControl={(
+              <SettingResetButton
+                modified={Boolean(form.value("bvhDirectory"))}
+                disabled={form.disabled("bvhDirectory")}
+                label={form.resetLabel()}
+                onReset={clearBvhDirectory}
+              />
+            )}
+            below={(
+              <View class="flex-row flex-wrap items-center gap-2 pt-1">
+                <Input
+                  testID="behavior-bvh-directory-input"
+                  class="min-w-48 flex-1"
+                  value={bvhValue()}
+                  placeholder={t("settings-interface-behavior-bvh_directory-placeholder")}
+                  accessibilityLabel={t("settings-interface-behavior-bvh_directory-label")}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  returnKeyType="done"
+                  disabled={form.disabled("bvhDirectory")}
+                  onChange={({ value }) => bvhDraft.set(value)}
+                  onSubmit={commitBvhDirectory}
+                  onBlur={commitBvhDirectory}
+                />
+                <Button
+                  testID="behavior-bvh-directory-browse"
+                  variant="secondary"
+                  size="sm"
+                  label={t("settings-interface-behavior-bvh_directory-browse")}
+                  disabled={!props.settings?.pickBvhDirectory || form.disabled("bvhDirectory")}
+                  onPress={() => { void browseBvhDirectory(); }}
+                />
+                <If when={Boolean(bvhValue())}>
+                  <Button
+                    testID="behavior-bvh-directory-clear"
+                    variant="ghost"
+                    size="sm"
+                    label={t("settings-interface-behavior-bvh_directory-clear")}
+                    disabled={form.disabled("bvhDirectory")}
+                    onPress={clearBvhDirectory}
+                  />
+                </If>
+              </View>
+            )}
+          />
+        </SettingsGroup>
+      </If>
       <SettingsGroup title={t("settings-interface-behavior-performance")}>
         <SettingsField
           label={t("settings-interface-behavior-fast_mode")}
@@ -1030,8 +1077,8 @@ export function HomeSettings(props: SettingsFormProps) {
                 disabled={form.disabled("homeLayout")}
                 accessibilityLabel={t("settings-home-list-layout-grid")}
                 class={layout() === "cards"
-                  ? "w-44 flex-col items-stretch gap-2 rounded-xl border-2 border-ring bg-accent/25 p-3"
-                  : "w-44 flex-col items-stretch gap-2 rounded-xl border border-border bg-background/40 p-3"}
+                  ? "min-w-36 flex-1 max-w-48 flex-col items-stretch gap-2 rounded-xl border-2 border-ring bg-accent/25 p-3"
+                  : "min-w-36 flex-1 max-w-48 flex-col items-stretch gap-2 rounded-xl border border-border bg-background/40 p-3"}
                 onPress={() => form.set("homeLayout", "cards")}
               >
                 <Text class="text-(length:--type-sm) font-medium text-foreground">{t("settings-home-list-layout-grid")}</Text>
@@ -1054,8 +1101,8 @@ export function HomeSettings(props: SettingsFormProps) {
                 disabled={form.disabled("homeLayout")}
                 accessibilityLabel={t("settings-home-list-layout-table")}
                 class={layout() === "table"
-                  ? "w-44 flex-col items-stretch gap-2 rounded-xl border-2 border-ring bg-accent/25 p-3"
-                  : "w-44 flex-col items-stretch gap-2 rounded-xl border border-border bg-background/40 p-3"}
+                  ? "min-w-36 flex-1 max-w-48 flex-col items-stretch gap-2 rounded-xl border-2 border-ring bg-accent/25 p-3"
+                  : "min-w-36 flex-1 max-w-48 flex-col items-stretch gap-2 rounded-xl border border-border bg-background/40 p-3"}
                 onPress={() => form.set("homeLayout", "table")}
               >
                 <Text class="text-(length:--type-sm) font-medium text-foreground">{t("settings-home-list-layout-table")}</Text>

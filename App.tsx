@@ -1,5 +1,6 @@
-import { Clipboard, cleanup, computed, effect, lifecycle, mount, nativeComponent, openUrl, platform, signal, Text, View, type NativeComponentRef } from "nsh";
+import { Clipboard, cleanup, computed, effect, lifecycle, mount, nativeComponent, openUrl, platform, signal, Text, View, windowSize, type NativeComponentRef } from "nsh";
 import { currentWindow, isAvailable as isDesktopAvailable, Window, type WindowRef } from "nsh/desktop";
+import { BackHandler } from "nsh/mobile";
 import { NativeI18n, SlimeEngineSession } from "slimevr-native";
 import {
   createEngineStore,
@@ -48,6 +49,7 @@ import { createLiveFirmwareBackend, FirmwareToolPage, FirmwareUpdatePage } from 
 import { applySlimeTheme } from "./src/themes/presets";
 import { Badge, Button, Card, CardDescription, CardHeader, CardTitle, Icon } from "./src/ui";
 import { dispatchGamepadAction, isGamepadAction } from "./src/lib/gamepadNav";
+import { getPlatformCapabilities } from "./src/lib/platformCapabilities";
 import { APP_NAME, APP_VERSION } from "./src/brand";
 import "./src/themes/fonts";
 
@@ -251,8 +253,11 @@ export function App(props: AppProps) {
   const retryingStartup = signal(false);
   const wizardVrmBusy = signal(false);
   const consentBusy = signal(false);
+  const capabilities = getPlatformCapabilities();
   const setupWizardHandled = () =>
     (nativeHandle?.session.getPreferences() as { setupWizardHandled?: boolean } | undefined)?.setupWizardHandled === true;
+  const resolvedInitialWidth = props.initialWidth
+    ?? (capabilities.isMobile ? Math.min(windowSize().width || 390, 799) : undefined);
   const router = createRouter(
     props.initialRoute
       ?? (startupError()
@@ -260,8 +265,18 @@ export function App(props: AppProps) {
         : nativeHandle && !setupWizardHandled()
           ? "/onboarding/home"
           : "/"),
-    props.initialWidth,
+    resolvedInitialWidth,
   );
+  if (!props.bridge && capabilities.isAndroid) {
+    cleanup(BackHandler.on("press", () => {
+      if (router.goBack()) return true;
+      if (router.route() !== "/") {
+        router.navigate("/", { replace: true });
+        return true;
+      }
+      return false;
+    }));
+  }
   const markOnboardingHandled = () => {
     if (nativeHandle && !setupWizardHandled()) nativeHandle.session.setPreference("setupWizardHandled", true);
   };
@@ -338,7 +353,9 @@ export function App(props: AppProps) {
         setCustomSound: (slot, fileName, bytes) => nativeHandle.session.setCustomSound(slot, fileName, bytes),
         clearCustomSound: (slot) => nativeHandle.session.clearCustomSound(slot),
         onCustomSoundChanged: (slot) => audioRef?.invalidateSlot(slot),
-        pickDirectory: (title) => nativeHandle.session.pickDirectory(title),
+        pickDirectory: capabilities.desktopFileDialogs
+          ? (title) => nativeHandle.session.pickDirectory(title)
+          : undefined,
         selectVrcOscTarget: (targetId) => nativeHandle.session.selectVrcOscTarget(targetId),
         getVrcWarnings: () => nativeHandle.session.getVrcWarnings(),
         setVrcWarningMuted: (id, muted) => nativeHandle.session.setVrcWarningMuted(id, muted),
@@ -347,7 +364,9 @@ export function App(props: AppProps) {
         clearLogs: () => nativeHandle.session.clearLogs(),
         listLogFiles: () => nativeHandle.session.listLogFiles(),
         readLogFile: (fileId) => nativeHandle.session.readLogFile(fileId),
-        openLogsDirectory: () => nativeHandle.session.openLogsDirectory(),
+        openLogsDirectory: capabilities.desktopFileDialogs
+          ? () => nativeHandle.session.openLogsDirectory()
+          : undefined,
         exportLogs: async (minimumLevel, options) =>
           typeof nativeHandle.session.exportLogsFiltered === "function"
             ? nativeHandle.session.exportLogsFiltered(minimumLevel, options?.source ?? null, options?.fileId ?? null)
@@ -363,26 +382,60 @@ export function App(props: AppProps) {
             || currentRoute() === "/settings/routing"
             || currentRoute() === "/settings/osc/vrchat"
             || currentRoute() === "/settings/osc/vmc"),
-        syncStartOnBoot,
-        readStartOnBoot,
-        steamvrLifecycleSupported: () => nativeHandle.session.steamvrLifecycleSupported(),
-        syncStartWithSteamVr: (enabled) => nativeHandle.session.syncStartWithSteamvr(enabled),
-        readStartWithSteamVr: () => nativeHandle.session.readStartWithSteamvr(),
-        serialStart: (selection, baud) => nativeHandle.session.serialStart(selection, baud),
-        serialPoll: () => nativeHandle.session.serialPoll(),
-        serialDisconnect: () => nativeHandle.session.serialDisconnect(),
-        serialSendCommand: (port, command) => nativeHandle.session.serialSendCommand(port, command),
-        serialSendRawCommand: (port, command) => nativeHandle.session.serialSendRawCommand(port, command),
-        serialSetWifi: (port, ssid, password) => nativeHandle.session.serialSetWifi(port, ssid, password),
-        serialExportLogs: (content) => nativeHandle.session.serialExportLogs(content),
-        serialStop: () => nativeHandle.session.serialStop(),
-        openConfigDirectory: () => nativeHandle.session.openConfigDirectory(),
-        maintenanceStatus: () => nativeHandle.session.maintenanceStatus(),
-        steamvrDriverAction: (action) => nativeHandle.session.steamvrDriverAction(action),
-        setBindingsProviderAutoStart: (enabled) => nativeHandle.session.setBindingsProviderAutoStart(enabled),
-        bindingsProviderAction: (action) => nativeHandle.session.bindingsProviderAction(action),
-        openAppDirectory: () => nativeHandle.session.openAppDirectory(),
-        openMaintenanceTools: () => nativeHandle.session.openMaintenanceTools(),
+        syncStartOnBoot: capabilities.desktopLifecycle ? syncStartOnBoot : undefined,
+        readStartOnBoot: capabilities.desktopLifecycle ? readStartOnBoot : undefined,
+        steamvrLifecycleSupported: () => capabilities.steamvr && nativeHandle.session.steamvrLifecycleSupported(),
+        syncStartWithSteamVr: capabilities.steamvr
+          ? (enabled) => nativeHandle.session.syncStartWithSteamvr(enabled)
+          : undefined,
+        readStartWithSteamVr: capabilities.steamvr
+          ? () => nativeHandle.session.readStartWithSteamvr()
+          : undefined,
+        serialStart: capabilities.desktopSerialAndFlash
+          ? (selection, baud) => nativeHandle.session.serialStart(selection, baud)
+          : undefined,
+        serialPoll: capabilities.desktopSerialAndFlash
+          ? () => nativeHandle.session.serialPoll()
+          : undefined,
+        serialDisconnect: capabilities.desktopSerialAndFlash
+          ? () => nativeHandle.session.serialDisconnect()
+          : undefined,
+        serialSendCommand: capabilities.desktopSerialAndFlash
+          ? (port, command) => nativeHandle.session.serialSendCommand(port, command)
+          : undefined,
+        serialSendRawCommand: capabilities.desktopSerialAndFlash
+          ? (port, command) => nativeHandle.session.serialSendRawCommand(port, command)
+          : undefined,
+        serialSetWifi: capabilities.desktopSerialAndFlash
+          ? (port, ssid, password) => nativeHandle.session.serialSetWifi(port, ssid, password)
+          : undefined,
+        serialExportLogs: capabilities.desktopSerialAndFlash
+          ? (content) => nativeHandle.session.serialExportLogs(content)
+          : undefined,
+        serialStop: capabilities.desktopSerialAndFlash
+          ? () => nativeHandle.session.serialStop()
+          : undefined,
+        openConfigDirectory: capabilities.desktopFileDialogs
+          ? () => nativeHandle.session.openConfigDirectory()
+          : undefined,
+        maintenanceStatus: capabilities.steamvr
+          ? () => nativeHandle.session.maintenanceStatus()
+          : undefined,
+        steamvrDriverAction: capabilities.steamvr
+          ? (action) => nativeHandle.session.steamvrDriverAction(action)
+          : undefined,
+        setBindingsProviderAutoStart: capabilities.steamvr
+          ? (enabled) => nativeHandle.session.setBindingsProviderAutoStart(enabled)
+          : undefined,
+        bindingsProviderAction: capabilities.steamvr
+          ? (action) => nativeHandle.session.bindingsProviderAction(action)
+          : undefined,
+        openAppDirectory: capabilities.desktopFileDialogs
+          ? () => nativeHandle.session.openAppDirectory()
+          : undefined,
+        openMaintenanceTools: capabilities.desktopFileDialogs && capabilities.steamvr
+          ? () => nativeHandle.session.openMaintenanceTools()
+          : undefined,
         readRawConfig: () => nativeHandle.session.readRawConfig(),
         resetSettings: (scope) => nativeHandle.session.resetSettings(scope),
         getUserProportions: () => nativeHandle.session.getUserProportions(),
@@ -664,7 +717,7 @@ export function App(props: AppProps) {
     const raw = nativeHandle.session.getChecklistDetails();
     return raw && typeof raw === "object" ? (raw as ChecklistDetails) : null;
   });
-  const enableSteamVrDriver = nativeHandle
+  const enableSteamVrDriver = nativeHandle && capabilities.steamvr
     ? async () => {
         await nativeHandle.session.enableSteamvrDriver();
         await openUrl("vrmonitor://restartsystem");
@@ -697,7 +750,7 @@ export function App(props: AppProps) {
     }
     return count;
   });
-  if (nativeHandle) {
+  if (nativeHandle && capabilities.desktopLifecycle) {
     effect(() => {
       const enabled = settings?.values?.()?.discordPresence === true;
       const amount = connectedImuCount();
@@ -742,7 +795,7 @@ export function App(props: AppProps) {
     });
   });
 
-  if (nativeHandle) {
+  if (nativeHandle && capabilities.desktopLifecycle) {
     const primaryRoutes: readonly RouteId[] = [
       "/",
       "/onboarding/trackers-assign",
@@ -1260,7 +1313,7 @@ export function App(props: AppProps) {
             store={store}
             router={router}
             motionActive={() => windowVisible()}
-            defaultLayout={() => settings?.values?.()?.homeLayout}
+            defaultLayout={() => settings?.values?.()?.homeLayout ?? (capabilities.isMobile ? "cards" : "table")}
             onLayoutChange={settings?.set
               ? (layout) => { void settings.set!("homeLayout", layout, store.profileEpoch()); }
               : undefined}
@@ -1324,7 +1377,7 @@ export function App(props: AppProps) {
           <VrModePage
             store={store}
             router={router}
-            chooseBvhPath={nativeHandle?.session && typeof nativeHandle.session.pickSaveFile === "function"
+            chooseBvhPath={capabilities.desktopFileDialogs && nativeHandle?.session && typeof nativeHandle.session.pickSaveFile === "function"
               ? () => nativeHandle.session.pickSaveFile(store.t("bvh-save_title"), "slimevr-recording.bvh", "bvh")
               : undefined}
             defaultBvhDirectory={() => settings?.values?.()?.bvhDirectory || undefined}
@@ -1417,7 +1470,7 @@ export function App(props: AppProps) {
         onResetCamera={() => sidebarViewportRef?.command("resetCamera")}
         onToggleSkeletonMesh={toggleSkeletonMesh}
         onToggleSkeletonPreview={toggleSkeletonPreview}
-        chooseBvhPath={nativeHandle?.session && typeof nativeHandle.session.pickSaveFile === "function"
+        chooseBvhPath={capabilities.desktopFileDialogs && nativeHandle?.session && typeof nativeHandle.session.pickSaveFile === "function"
           ? () => nativeHandle.session.pickSaveFile(store.t("bvh-save_title"), "slimevr-recording.bvh", "bvh")
           : undefined}
         defaultBvhDirectory={() => settings?.values?.()?.bvhDirectory || undefined}

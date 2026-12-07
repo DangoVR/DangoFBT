@@ -375,7 +375,7 @@ export function BodyProportionsManualPage(props: BodyProportionsManualPageProps)
       </View>
 
       <If when={props.skeletonSlot}>
-        <View class="relative h-72 w-full shrink-0 flex-col border-t border-border bg-background lg:h-auto lg:w-96 lg:border-l lg:border-t-0">
+        <View class="relative h-52 w-full shrink-0 flex-col border-t border-border bg-background sm:h-72 lg:h-auto lg:w-96 lg:border-l lg:border-t-0">
           <View class="shrink-0 flex-row items-center gap-2 p-3">
             <Button
               testID="manual-full-reset"

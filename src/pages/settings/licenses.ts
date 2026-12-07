@@ -6,6 +6,7 @@ export interface LicenseNotice {
   readonly id: string;
   readonly category: LicenseCategory;
   readonly name: string;
+  readonly shortName: string;
   readonly spdx: string;
   readonly copyright: string;
   readonly body: string;
@@ -18,6 +19,7 @@ export const OPEN_SOURCE_LICENSES: readonly LicenseNotice[] = [
     id: "project-mit",
     category: "project",
     name: `${APP_NAME} — MIT License`,
+    shortName: "MIT",
     spdx: "MIT",
     copyright: `${APP_NAME} Contributors`,
     body: [
@@ -49,6 +51,7 @@ export const OPEN_SOURCE_LICENSES: readonly LicenseNotice[] = [
     id: "project-apache",
     category: "project",
     name: `${APP_NAME} — Apache License 2.0`,
+    shortName: "Apache-2.0",
     spdx: "Apache-2.0",
     copyright: `${APP_NAME} Contributors`,
     body: [
@@ -78,6 +81,7 @@ export const OPEN_SOURCE_LICENSES: readonly LicenseNotice[] = [
     id: "upstream-slimevr",
     category: "upstream",
     name: "SlimeVR/SlimeVR-Server (Upstream Reference)",
+    shortName: "SlimeVR-Server",
     spdx: "MIT OR Apache-2.0",
     copyright: "Copyright (c) 2020 Eiren Rain and SlimeVR Contributors",
     body: [
@@ -119,6 +123,7 @@ export const OPEN_SOURCE_LICENSES: readonly LicenseNotice[] = [
     id: "fonts-ofl",
     category: "upstream",
     name: "Bundled Fonts — Noto Sans SC UI, Lexend, OpenDyslexic",
+    shortName: "Fonts (OFL-1.1)",
     spdx: "OFL-1.1",
     copyright: "Google LLC / Lexend Project / Abbie Gonzalez",
     body: [
@@ -135,6 +140,7 @@ export const OPEN_SOURCE_LICENSES: readonly LicenseNotice[] = [
     id: "font-ubuntu",
     category: "upstream",
     name: "Bundled Font — Ubuntu",
+    shortName: "Ubuntu Font",
     spdx: "Ubuntu-Font-1.0",
     copyright: "Copyright 2010–2011 Canonical Ltd.",
     body: [
@@ -149,6 +155,7 @@ export const OPEN_SOURCE_LICENSES: readonly LicenseNotice[] = [
     id: "openvr-sdk",
     category: "upstream",
     name: "Valve OpenVR SDK (Bundled SteamVR Components)",
+    shortName: "OpenVR SDK",
     spdx: "BSD-3-Clause",
     copyright: "Copyright (c) 2015, Valve Corporation",
     body: [

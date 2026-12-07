@@ -1,5 +1,6 @@
 import { computed, Scroll, Text, View, type JSX } from "nsh";
 import { QuickSearchDialog, SETTINGS_SEARCH_DESTINATIONS, type SettingsDestinationRoute } from "../../components/QuickSearchDialog";
+import { getPlatformCapabilities, isSettingsRouteSupported } from "../../lib/platformCapabilities";
 import type { AppRouter, SettingsRoute, Translate } from "../../store";
 import { Button, Icon, Select, SidebarLink, type IconName } from "../../ui";
 
@@ -74,8 +75,15 @@ const ROUTE_META = new Map([
 /** Keep the content mounted while the 800px desktopShell breakpoint switches between dropdown and sidebar. */
 export function SettingsLayout(props: SettingsLayoutProps) {
   const wide = () => !props.router.breakpoints().compactShell;
+  const capabilities = getPlatformCapabilities();
+  const visibleGroups = SIDEBAR_GROUPS
+    .map((group) => ({
+      ...group,
+      items: group.items.filter((item) => isSettingsRouteSupported(item.route, capabilities)),
+    }))
+    .filter((group) => group.items.length > 0);
   const sectionItems = computed(() => [
-    ...SIDEBAR_GROUPS.flatMap((group) => group.items.map((item) => ({
+    ...visibleGroups.flatMap((group) => group.items.map((item) => ({
       value: item.route as SettingsDestinationRoute,
       title: props.t(item.titleKey),
     }))),
@@ -125,7 +133,7 @@ export function SettingsLayout(props: SettingsLayoutProps) {
             />
           </View>
           <Scroll class="min-h-0 flex-1" contentClass="gap-4 px-3 pb-3">
-            <Each of={SIDEBAR_GROUPS} key={(group) => group.id}>
+            <Each of={visibleGroups} key={(group) => group.id}>
               {(group) => (
                 <View class="gap-1">
                   <Text class="px-2 pt-1 text-(length:--type-xs) font-semibold text-foreground/85">{props.t(group().labelKey)}</Text>
@@ -160,7 +168,7 @@ export function SettingsLayout(props: SettingsLayoutProps) {
           </Scroll>
         </View>
       </If>
-      <View class="min-h-0 min-w-0 flex-1 gap-3 p-4">
+      <View class="min-h-0 min-w-0 flex-1 gap-3 p-3 sm:p-4">
         <View class="flex-row items-center gap-3">
           <If when={currentMeta()}>
             {(meta) => (

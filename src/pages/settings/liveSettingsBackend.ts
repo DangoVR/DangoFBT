@@ -57,15 +57,15 @@ export interface NativeSettingsAdapter {
   renameProfile?(kind: ProfileKind, oldName: string, newName: string): unknown;
   deleteProfile(kind: ProfileKind, name: string): unknown;
   setChecklistMuted(step: ChecklistStepId, muted: boolean): unknown;
-  serialStart(selection: string | null, baud: number): unknown;
-  serialPoll(): unknown;
+  serialStart?(selection: string | null, baud: number): unknown;
+  serialPoll?(): unknown;
   serialDisconnect?(): unknown;
-  serialSendCommand(port: string, command: SerialCommand): void | Promise<void>;
+  serialSendCommand?(port: string, command: SerialCommand): void | Promise<void>;
   serialSendRawCommand?(port: string, command: string): void | Promise<void>;
   serialSetWifi?(port: string, ssid: string, password: string): void | Promise<void>;
   serialExportLogs?(content: string): string | Promise<string>;
-  serialStop(): void;
-  openConfigDirectory(): void | Promise<void>;
+  serialStop?(): void;
+  openConfigDirectory?(): void | Promise<void>;
   readRawConfig(): string | Promise<string>;
   resetSettings?(scope: "gui" | "server" | "all"): unknown;
   getUserProportions?(): unknown;
@@ -837,38 +837,40 @@ export function createNativeSettingsBackend(adapter: NativeSettingsAdapter): Set
       if (next !== undefined) rawWarnings.set(next);
       else if (adapter.getVrcWarnings) rawWarnings.set(adapter.getVrcWarnings());
     }),
-    observeSerial(listener, baud) {
-      if (serialListener) throw new Error("The serial console is already open.");
-      const initial = adapter.serialStart(null, baud) as SerialState;
-      try {
-        listener(initial);
-      } catch (err) {
-        adapter.serialStop();
-        throw err;
-      }
-      serialListener = listener;
-      const timer = setInterval(() => listener(adapter.serialPoll() as SerialState), 250);
-      return () => {
-        if (serialListener !== listener) return;
-        clearInterval(timer);
-        serialListener = null;
-        adapter.serialStop();
-      };
-    },
-    async selectSerialPort(port) {
+    observeSerial: adapter.serialStart && adapter.serialPoll && adapter.serialStop
+      ? (listener, baud) => {
+          if (serialListener) throw new Error("The serial console is already open.");
+          const initial = adapter.serialStart!(null, baud) as SerialState;
+          try {
+            listener(initial);
+          } catch (err) {
+            adapter.serialStop!();
+            throw err;
+          }
+          serialListener = listener;
+          const timer = setInterval(() => listener(adapter.serialPoll!() as SerialState), 250);
+          return () => {
+            if (serialListener !== listener) return;
+            clearInterval(timer);
+            serialListener = null;
+            adapter.serialStop!();
+          };
+        }
+      : undefined,
+    selectSerialPort: adapter.serialStart && (async (port) => {
       if (!serialListener) throw new Error("The serial console is not open.");
-      serialListener(adapter.serialStart(port, 115200) as SerialState);
-    },
+      serialListener(adapter.serialStart!(port, 115200) as SerialState);
+    }),
     disconnectSerial: adapter.serialDisconnect && (async () => {
       if (!serialListener) throw new Error("The serial console is not open.");
       serialListener(adapter.serialDisconnect!() as SerialState);
     }),
-    async sendSerialCommand(port, command) {
-      await adapter.serialSendCommand(port, command);
-    },
-    sendSerialRawCommand: adapter.serialSendRawCommand && (async (port, command) => {
+    sendSerialCommand: adapter.serialSendCommand && (async (port, command) => {
+      await adapter.serialSendCommand!(port, command);
+    }),
+    sendSerialRawCommand: adapter.serialSendRawCommand && adapter.serialPoll && (async (port, command) => {
       await adapter.serialSendRawCommand!(port, command);
-      if (serialListener) serialListener(adapter.serialPoll() as SerialState);
+      if (serialListener) serialListener(adapter.serialPoll!() as SerialState);
     }),
     sendSerialWifi: adapter.serialSetWifi && (async (port, ssid, password) => {
       await adapter.serialSetWifi!(port, ssid, password);
@@ -909,9 +911,9 @@ export function createNativeSettingsBackend(adapter: NativeSettingsAdapter): Set
       }
       return path;
     }),
-    async openConfigDirectory() {
-      await adapter.openConfigDirectory();
-    },
+    openConfigDirectory: adapter.openConfigDirectory && (async () => {
+      await adapter.openConfigDirectory!();
+    }),
     maintenanceStatus: adapter.maintenanceStatus && (async () => {
       return (await adapter.maintenanceStatus!()) as import("./settingsBackend").MaintenanceStatus;
     }),

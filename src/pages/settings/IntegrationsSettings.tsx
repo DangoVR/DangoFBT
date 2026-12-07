@@ -1,5 +1,6 @@
 import { computed, Scroll, signal, Text, View } from "nsh";
 import { DOCS_LINKS } from "../../brand";
+import { getPlatformCapabilities } from "../../lib/platformCapabilities";
 import type { AppRouter, Bone, Translate } from "../../store";
 import { Button, Card, Checkbox, Dialog, Icon, IconButton, RichLocalizedText, Select, Switch, Tooltip, type IconName } from "../../ui";
 import {
@@ -204,6 +205,10 @@ function MatrixCell(props: {
 export function RoutingSettings(props: SettingsFormProps) {
   const form = createSettingsForm(props);
   const t = props.store.t;
+  const capabilities = getPlatformCapabilities();
+  const visibleOutputs = capabilities.steamvr
+    ? ROUTING_OUTPUTS
+    : ROUTING_OUTPUTS.filter((output) => output.id !== "driver");
   const openGroups = signal<ReadonlySet<string>>(new Set(["spine", "legs", "arms"]));
   const pendingHands = signal<{ bones: readonly Bone[]; output: RoutingOutput } | null>(null);
   const automatic = () => form.value("automaticRouting") !== false;
@@ -279,7 +284,7 @@ export function RoutingSettings(props: SettingsFormProps) {
       </SettingsGroup>
 
       <SettingsGroup title={t("settings-routing-outputs")}>
-        <Each of={ROUTING_OUTPUTS} key={(output) => output.id}>
+        <Each of={visibleOutputs} key={(output) => output.id}>
           {(output, idx) => {
             const counts = () => outputCounts()[output().id];
             const summary = () => resolveOutputSummary(output().id, form, props.settings, counts().routed, counts().accepts);
@@ -322,12 +327,12 @@ export function RoutingSettings(props: SettingsFormProps) {
         )}>
           {(matrix) => (
             <Scroll horizontal class="min-w-0" contentClass="min-w-full">
-              <View class="min-w-[560px] flex-1">
+              <View class={visibleOutputs.length < 3 ? "min-w-[400px] flex-1" : "min-w-[560px] flex-1"}>
                 <View class="flex-row items-center border-b border-border px-4 py-3">
                   <Text class="min-w-44 flex-1 text-(length:--type-xs) font-bold uppercase tracking-wider text-muted-foreground">
                     {t("settings-routing-bone")}
                   </Text>
-                  <Each of={ROUTING_OUTPUTS} key={(output) => output.id}>
+                  <Each of={visibleOutputs} key={(output) => output.id}>
                     {(output) => (
                       <Text style={{ numberOfLines: 1 }} class="w-32 shrink-0 text-center text-(length:--type-xs) font-bold uppercase tracking-wider text-muted-foreground">
                         {t(output().labelKey)}
@@ -362,7 +367,7 @@ export function RoutingSettings(props: SettingsFormProps) {
                                 <Text style={{ numberOfLines: 1 }} class="min-w-44 flex-1 truncate text-(length:--type-sm) text-foreground">
                                   {t(row().labelKey)}
                                 </Text>
-                                <Each of={ROUTING_OUTPUTS} key={(output) => output.id}>
+                                <Each of={visibleOutputs} key={(output) => output.id}>
                                   {(output) => (
                                     <MatrixCell
                                       row={row()}
