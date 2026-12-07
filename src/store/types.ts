@@ -97,6 +97,52 @@ export type TrackerWarmupState =
   | { readonly kind: "WarmingUp"; readonly elapsedMins: number }
   | { readonly kind: "Stable" };
 
+export type TrackerRestState = "not_rest" | "rest" | "unknown";
+export type TrackerRestDetail = "observed" | "reset" | "suspended" | "no_fresh_frame" | "initializing";
+export type FusionRestState = "not_rest_detected" | "rest_detected" | "unknown" | "unavailable";
+export type FusionBackend = "unknown" | "vqf" | "eqf";
+export type TrackerPowerPhase =
+  | "will_wom"
+  | "will_wom_forced"
+  | "will_shutdown"
+  | "boot"
+  | "wake"
+  | "will_reboot"
+  | "wom_cancelled"
+  | "watchdog_reset";
+export type TrackerCalibrationKind =
+  | "imu_zro"
+  | "accel_poses"
+  | "mag_manual"
+  | "mag_online"
+  | "gyro_sens"
+  | "tcal_boot"
+  | "tcal_runtime";
+export type TrackerCalibrationEvent = "accepted" | "begin" | "step" | "end" | "rejected";
+export type TrackerCalibrationOutcome = "none" | "success" | "failed" | "cancelled" | "skipped" | "unknown";
+
+export interface TrackerFirmwareState {
+  readonly trackerRest?: {
+    readonly state: TrackerRestState;
+    readonly detail: TrackerRestDetail;
+  } | null;
+  readonly fusionRest?: {
+    readonly state: FusionRestState;
+    readonly backend: FusionBackend;
+  } | null;
+  readonly powerPhase?: TrackerPowerPhase | null;
+  readonly calibration?: {
+    readonly kind: TrackerCalibrationKind;
+    readonly autoOrigin: boolean;
+    readonly event: TrackerCalibrationEvent;
+    readonly outcome: TrackerCalibrationOutcome;
+    readonly operationId: number;
+    readonly phase: number;
+    readonly detail: number;
+    readonly active: boolean;
+  } | null;
+}
+
 export interface TrackerSummary {
   readonly key: TrackerKey;
   readonly rowRevision: Revision;
@@ -129,6 +175,7 @@ export interface TrackerSummary {
   readonly totalPacketsLost?: number | null;
   readonly stayAlignedLocked?: boolean;
   readonly warmupState?: TrackerWarmupState;
+  readonly firmwareState?: TrackerFirmwareState | null;
   readonly driftRateDegPerMin?: number | null;
   readonly driftStabilityDegPerMin?: number | null;
   readonly fallbackActive?: boolean;

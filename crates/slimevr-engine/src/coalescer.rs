@@ -271,6 +271,7 @@ mod tests {
             drift_stability_deg_per_min: None,
             fallback_active: false,
             warmup_state: slimevr_state::TrackerWarmupState::Unknown,
+            firmware_state: slimevr_state::TrackerFirmwareState::default(),
         }]);
         state.dongles = Box::new([DongleSummary {
             id: id.clone(),

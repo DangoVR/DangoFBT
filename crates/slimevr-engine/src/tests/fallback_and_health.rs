@@ -1341,3 +1341,83 @@ fn connection_health_tracks_freeze_reconnect_ignores_wom_sleep_and_bounds_events
     assert_eq!(wrapped.tracker_health[0].key, key);
     assert_eq!(wrapped.tracker_health[0].drop_count, 40);
 }
+
+#[test]
+fn hid_wom_sleep_and_telemetry_wake_never_flag_frozen() {
+    let mut core = engine();
+    let mut out = Collect::default();
+    let mut ring = AdmissionRing::new(64, 8);
+    let hid_ch = channel(2, 0);
+    admit(&mut ring, 0, open(hid_ch, TransportOrigin::HidLegacy));
+    admit(
+        &mut ring,
+        0,
+        registered(
+            hid_ch,
+            HardwareTrackerId::HidRadio {
+                wireless_addr: [9, 8, 7, 6, 5, 4],
+            },
+            Some(Bone::LeftUpperLeg),
+        ),
+    );
+    admit(&mut ring, 0, sample(hid_ch, 0, 0.0));
+    core.advance(ring.seal(ms(0)), &mut out);
+
+    // Arm WOM (+5s) at t=500ms while last rotation stops at t=2000ms and a final telemetry packet
+    // arrives at t=3500ms, causing 1 Hz warmup/freeze checks to run across >2s rotation silence
+    // before the 2s HID watchdog transitions to Sleeping.
+    admit(&mut ring, 500, sample(hid_ch, 500, 0.0));
+    admit(
+        &mut ring,
+        500,
+        WorldInput::Ingress(IngressEvent::WakeOnMotion {
+            channel: hid_ch,
+            captured_at: CaptureTime(ms(500)),
+            deadline: Some(ms(5_500)),
+        }),
+    );
+    admit(&mut ring, 2_000, sample(hid_ch, 2_000, 0.0));
+    admit(
+        &mut ring,
+        3_500,
+        WorldInput::Ingress(IngressEvent::Telemetry {
+            channel: hid_ch,
+            captured_at: CaptureTime(ms(3_500)),
+            battery_pct: Some(0.8),
+            volts: Some(4.0),
+            temp_c: Some(23.0),
+            rssi_dbm: Some(-30),
+        }),
+    );
+    for t_ms in (1_000..=7_000).step_by(500) {
+        core.advance(ring.seal(ms(t_ms)), &mut out);
+    }
+    assert_eq!(
+        core.project_overview().trackers[0].status,
+        TrackerStatus::Active(ActiveStatus::Sleeping)
+    );
+    let health_sleeping = core.connection_health();
+    assert!(!health_sleeping.tracker_health[0].is_frozen);
+    assert_eq!(health_sleeping.tracker_health[0].drop_count, 0);
+    assert!(health_sleeping.events.is_empty());
+
+    // Waking 10s later with a Telemetry-only packet before first rotation must NOT compare
+    // against the pre-sleep last_rotation_at and falsely flag Frozen.
+    admit(
+        &mut ring,
+        17_000,
+        WorldInput::Ingress(IngressEvent::Telemetry {
+            channel: hid_ch,
+            captured_at: CaptureTime(ms(17_000)),
+            battery_pct: Some(0.79),
+            volts: Some(3.98),
+            temp_c: Some(22.5),
+            rssi_dbm: Some(-29),
+        }),
+    );
+    core.advance(ring.seal(ms(17_000)), &mut out);
+    core.advance(ring.seal(ms(18_100)), &mut out);
+    let health_waking = core.connection_health();
+    assert!(!health_waking.tracker_health[0].is_frozen);
+    assert_eq!(health_waking.tracker_health[0].drop_count, 0);
+}

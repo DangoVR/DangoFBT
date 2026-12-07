@@ -236,10 +236,20 @@ impl ConnectionHealthTracker {
         };
         if let Some(reason) = down_reason {
             state.is_frozen = false;
+            state.last_rotation_at = None;
             if !state.was_down {
                 state.was_down = true;
                 state.drop_count = state.drop_count.saturating_add(1);
                 self.push_event(at, key, reason);
+            }
+        } else if status == TrackerStatus::Active(ActiveStatus::Sleeping) {
+            // HID WOM sleep intentionally stops RF transmission; never treat as frozen or dropped.
+            let was_frozen = state.is_frozen;
+            state.is_frozen = false;
+            state.was_down = false;
+            state.last_rotation_at = None;
+            if was_frozen {
+                self.revision = self.revision.wrapping_add(1);
             }
         } else if status == OK && state.was_down && !state.is_frozen {
             state.was_down = false;
@@ -247,11 +257,17 @@ impl ConnectionHealthTracker {
         }
     }
 
-    pub(super) fn check_freeze(&mut self, at: MonoTime, key: TrackerKey, status: TrackerStatus) {
+    pub(super) fn check_freeze(
+        &mut self,
+        at: MonoTime,
+        key: TrackerKey,
+        status: TrackerStatus,
+        wom_armed: bool,
+    ) {
         let Some(state) = self.trackers.get_mut(&key) else {
             return;
         };
-        if !state.eligible || state.is_frozen || status != OK {
+        if !state.eligible || state.is_frozen || status != OK || wom_armed {
             return;
         }
         let Some(last) = state.last_rotation_at else {

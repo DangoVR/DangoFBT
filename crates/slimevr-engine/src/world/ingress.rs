@@ -106,7 +106,7 @@ impl World {
                 channel,
                 captured_at,
                 event,
-            } => self.on_tracker_event(*channel, *captured_at, *event, solver),
+            } => self.on_tracker_event(*channel, *captured_at, *event, solver, sink),
             IngressEvent::ContinuityGap {
                 session, channel, ..
             } => self.on_continuity_gap(*session, *channel),
@@ -401,15 +401,23 @@ impl World {
         captured_at: CaptureTime,
         event: TrackerFirmwareEvent,
         solver: &mut SkeletonSolver,
+        sink: &mut impl EngineSink,
     ) {
         let Some(key) = self.channel_key(channel) else {
             return;
         };
-        let assigned_bone = self.trackers.get(key).and_then(|row| row.assigned_bone);
+        let (assigned_bone, prev_fw) = match self.trackers.get(key) {
+            Some(row) => (row.assigned_bone, row.firmware_state),
+            None => return,
+        };
+        let mut next_fw = prev_fw;
+        let mut should_log = false;
         match event.kind {
             TrackerFirmwareEventKind::Power(phase)
                 if event.source == TrackerEventSource::Tracker =>
             {
+                next_fw.power_phase = Some(phase);
+                should_log = true;
                 match phase {
                     TrackerPowerPhase::WillWom { .. } | TrackerPowerPhase::WomCancelled { .. } => {
                         // WakeOnMotion event is already emitted by the HID decoder.
@@ -438,6 +446,8 @@ impl World {
                             input.heading_gap_pending = true;
                             input.firmware_rest = None;
                         }
+                        next_fw.tracker_rest = None;
+                        next_fw.fusion_rest = None;
                         self.invalidate_stay_aligned_drift(key);
                         self.touch(key, captured_at);
                         self.sync_status(key, solver);
@@ -445,6 +455,8 @@ impl World {
                 }
             }
             TrackerFirmwareEventKind::TrackerRest { state, detail } => {
+                next_fw.tracker_rest = Some((state, detail));
+                should_log = prev_fw.tracker_rest != next_fw.tracker_rest;
                 if let Some(input) = self.inputs.get_mut(&key) {
                     if event.source == TrackerEventSource::Tracker
                         && detail == TrackerRestDetail::Observed
@@ -457,7 +469,9 @@ impl World {
                     }
                 }
             }
-            TrackerFirmwareEventKind::FusionRest { backend, .. } => {
+            TrackerFirmwareEventKind::FusionRest { state, backend } => {
+                next_fw.fusion_rest = Some((state, backend));
+                should_log = prev_fw.fusion_rest != next_fw.fusion_rest;
                 if backend != FusionBackend::Unknown
                     && let Some(input) = self.inputs.get_mut(&key)
                 {
@@ -466,54 +480,79 @@ impl World {
             }
             TrackerFirmwareEventKind::Calibration {
                 kind,
+                auto_origin,
                 event: cal_event,
                 outcome,
-                ..
-            } if event.source == TrackerEventSource::Tracker => {
-                if matches!(
+                operation_id,
+                phase,
+                detail,
+            } => {
+                next_fw.calibration = Some(slimevr_state::TrackerCalibrationSummary {
                     kind,
-                    TrackerCalibrationKind::ImuZro | TrackerCalibrationKind::TcalBoot
-                ) {
-                    let completed = match (cal_event, outcome) {
-                        (TrackerCalibrationEvent::End, TrackerCalibrationOutcome::Success) => {
-                            Some(true)
-                        }
-                        (TrackerCalibrationEvent::Accepted | TrackerCalibrationEvent::Begin, _)
-                            if kind == TrackerCalibrationKind::ImuZro =>
-                        {
-                            Some(false)
-                        }
-                        _ => None,
-                    };
-                    if let Some(completed) = completed {
-                        self.trackers
-                            .set_rest_calibration(key, Some(completed))
-                            .expect("registered calibration tracker");
-                        self.changed();
-                    }
-                }
-                if cal_event == TrackerCalibrationEvent::End
-                    && outcome == TrackerCalibrationOutcome::Success
-                    && matches!(
+                    auto_origin,
+                    event: cal_event,
+                    outcome,
+                    operation_id,
+                    phase,
+                    detail,
+                });
+                should_log = prev_fw.calibration != next_fw.calibration;
+                if event.source == TrackerEventSource::Tracker {
+                    if matches!(
                         kind,
-                        TrackerCalibrationKind::ImuZro
-                            | TrackerCalibrationKind::TcalBoot
-                            | TrackerCalibrationKind::TcalRuntime
-                            | TrackerCalibrationKind::MagManual
-                            | TrackerCalibrationKind::MagOnline
-                    )
-                {
-                    if let Some(input) = self.inputs.get_mut(&key) {
-                        input.heading_gap_pending = true;
+                        TrackerCalibrationKind::ImuZro | TrackerCalibrationKind::TcalBoot
+                    ) {
+                        let completed = match (cal_event, outcome) {
+                            (TrackerCalibrationEvent::End, TrackerCalibrationOutcome::Success) => {
+                                Some(true)
+                            }
+                            (
+                                TrackerCalibrationEvent::Accepted | TrackerCalibrationEvent::Begin,
+                                _,
+                            ) if kind == TrackerCalibrationKind::ImuZro => Some(false),
+                            _ => None,
+                        };
+                        if let Some(completed) = completed {
+                            self.trackers
+                                .set_rest_calibration(key, Some(completed))
+                                .expect("registered calibration tracker");
+                            self.changed();
+                        }
                     }
-                    if let Some(bone) = assigned_bone {
-                        self.heading.on_continuity_gap(bone);
+                    if cal_event == TrackerCalibrationEvent::End
+                        && outcome == TrackerCalibrationOutcome::Success
+                        && matches!(
+                            kind,
+                            TrackerCalibrationKind::ImuZro
+                                | TrackerCalibrationKind::TcalBoot
+                                | TrackerCalibrationKind::TcalRuntime
+                                | TrackerCalibrationKind::MagManual
+                                | TrackerCalibrationKind::MagOnline
+                        )
+                    {
+                        if let Some(input) = self.inputs.get_mut(&key) {
+                            input.heading_gap_pending = true;
+                        }
+                        if let Some(bone) = assigned_bone {
+                            self.heading.on_continuity_gap(bone);
+                        }
                     }
                 }
             }
-            TrackerFirmwareEventKind::Power(_)
-            | TrackerFirmwareEventKind::Calibration { .. }
-            | TrackerFirmwareEventKind::ButtonClickGroup { .. } => (),
+            TrackerFirmwareEventKind::ButtonClickGroup { .. } => {
+                should_log = event.source == TrackerEventSource::Tracker;
+            }
+            TrackerFirmwareEventKind::Power(_) => (),
+        }
+        if next_fw != prev_fw {
+            let revision = self.telemetry_changed();
+            if let Some(telemetry) = self.trackers.telemetry_mut(key) {
+                *telemetry.firmware_state = next_fw;
+                *telemetry.row_revision = revision;
+            }
+        }
+        if should_log {
+            sink.on_effect(crate::EngineEffect::TrackerFirmwareEvent { key, event });
         }
     }
 

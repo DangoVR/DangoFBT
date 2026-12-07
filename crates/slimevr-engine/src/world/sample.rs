@@ -166,6 +166,7 @@ impl World {
             *telemetry.stay_aligned_sigma_deg = None;
             *telemetry.mounting_mismatch_deg = None;
             *telemetry.warmup_state = TrackerWarmupState::Unknown;
+            *telemetry.firmware_state = slimevr_state::TrackerFirmwareState::default();
         } else if present_changed {
             self.refresh_warmup_for(key, self.last_engine_at);
         }
@@ -305,9 +306,12 @@ impl World {
                     *telemetry.row_revision = revision;
                 }
             }
+            let wom_armed = input.wom_deadline.is_some_and(|deadline| {
+                at.as_duration() <= deadline.as_duration() + super::tracker_input::WOM_WINDOW
+            });
             self.telemetry
                 .connection_health
-                .check_freeze(at, key, status);
+                .check_freeze(at, key, status, wom_armed);
         }
     }
 
@@ -559,14 +563,35 @@ impl World {
             .inputs
             .get_mut(&key)
             .expect("registered sample tracker");
-        if waking
+        let cleared_wom = waking
             || tracker.wom_deadline.is_some_and(|deadline| {
                 sample.captured_at.0.as_duration()
                     > deadline.as_duration() + super::tracker_input::WOM_WINDOW
-            })
-        {
+            });
+        if cleared_wom {
             tracker.wom_deadline = None;
         }
+        if cleared_wom
+            && self.trackers.get(key).is_some_and(|row| {
+                matches!(
+                    row.firmware_state.power_phase,
+                    Some(
+                        slimevr_domain::TrackerPowerPhase::WillWom { .. }
+                            | slimevr_domain::TrackerPowerPhase::WomCancelled { .. }
+                    )
+                )
+            })
+        {
+            let revision = self.revisions.advance_telemetry();
+            if let Some(telemetry) = self.trackers.telemetry_mut(key) {
+                telemetry.firmware_state.power_phase = None;
+                *telemetry.row_revision = revision;
+            }
+        }
+        let tracker = self
+            .inputs
+            .get_mut(&key)
+            .expect("registered sample tracker");
         let prune_cutoff = Some(MonoTime::from_elapsed(
             sample
                 .pose_time

@@ -3,7 +3,12 @@ import { formatLocalTimestamp, type DateFormatPreference } from "../../lib/dateF
 import { APP_NAME, APP_VERSION } from "../../brand";
 import { trackerKeyId, type TrackerSummary } from "../../store";
 import { Badge, Button, Card, CardDescription, CardTitle, Dialog, Input, RichLocalizedText, Select, Tabs, type Status } from "../../ui";
-import { trackerBoneLabel, trackerName } from "../../lib/trackerDisplay";
+import {
+  formatDeveloperFirmwareSummary,
+  trackerBoneLabel,
+  trackerName,
+  trackerPrimaryStatusInfo,
+} from "../../lib/trackerDisplay";
 import { OfficialConfigImportCard } from "./OfficialConfigImportCard";
 import { OPEN_SOURCE_LICENSES, PROJECT_LICENSE_SPDX } from "./licenses";
 import { createAction, createSettingsForm, SettingSwitch, SettingsError, SettingsField, SettingsGroup, type ScrollableSettingsFormProps, type SettingsFormProps } from "./SettingsControls";
@@ -942,20 +947,27 @@ function formatEventClock(unixMs: number): string {
   return `${pad2(date.getHours())}:${pad2(date.getMinutes())}:${pad2(date.getSeconds())}`;
 }
 
-function trackerStatusBadge(status: TrackerSummary["status"]): { status: Status; labelKey: string } {
+function trackerStatusBadge(tracker: TrackerSummary): { status: Status; labelKey: string } {
+  const status = tracker.status;
+  const labelKey = trackerPrimaryStatusInfo(tracker).labelKey;
   switch (status.kind) {
     case "Active":
-      if (status.status === "Ok") return { status: "ok", labelKey: "tracker-status-ok" };
-      if (status.status === "Sleeping") return { status: "sleeping", labelKey: "tracker-status-sleeping" };
-      return { status: "timed-out", labelKey: "tracker-status-timed_out" };
+      if (status.status === "Ok") {
+        return {
+          status: tracker.firmwareState?.calibration?.active ? "info" : "ok",
+          labelKey,
+        };
+      }
+      if (status.status === "Sleeping") return { status: "sleeping", labelKey };
+      return { status: "timed-out", labelKey };
     case "Disconnected":
-      return { status: "disconnected", labelKey: "tracker-status-disconnected" };
+      return { status: "disconnected", labelKey };
     case "Occluded":
-      return { status: "occluded", labelKey: "tracker-status-occluded" };
+      return { status: "occluded", labelKey };
     case "Busy":
-      return { status: "info", labelKey: "tracker-status-busy" };
+      return { status: "info", labelKey };
     case "Error":
-      return { status: "error", labelKey: "tracker-status-error" };
+      return { status: "error", labelKey };
   }
 }
 
@@ -978,6 +990,7 @@ function reasonBadgeStatus(reason: ConnectionEventReason): Status {
 export function ConnectionDiagnosticsSettings(props: SettingsFormProps) {
   const t = props.store.t;
   const clearAction = createAction();
+  const developerMode = () => props.settings?.values?.()?.developerMode === true;
   const health = () => props.settings?.connectionHealth?.() ?? null;
   const trackers = computed(() =>
     props.store
@@ -1065,7 +1078,9 @@ export function ConnectionDiagnosticsSettings(props: SettingsFormProps) {
               {(row, idx) => {
                 const keyId = () => trackerKeyId(row().key);
                 const itemHealth = () => healthByKey().get(keyId());
-                const badge = () => trackerStatusBadge(row().status);
+                const badge = () => trackerStatusBadge(row());
+                const devFirmwareLine = () =>
+                  developerMode() ? formatDeveloperFirmwareSummary(row().firmwareState, t) : null;
                 const displayName = () => row().assignedBone
                   ? trackerBoneLabel(t, row().assignedBone)
                   : trackerName(row());
@@ -1104,6 +1119,11 @@ export function ConnectionDiagnosticsSettings(props: SettingsFormProps) {
                       </View>
                     </View>
                     <Text class="text-(length:--type-xs) tabular-nums text-muted-foreground">{metricsLine()}</Text>
+                    <If when={devFirmwareLine()}>
+                      {(line) => (
+                        <Text class="font-mono text-(length:--type-xs) text-muted-foreground">{line()}</Text>
+                      )}
+                    </If>
                   </View>
                 );
               }}

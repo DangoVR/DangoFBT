@@ -98,6 +98,7 @@ fn overview_json_round_trip() {
         mounting_mismatch_deg: Some(11.5),
         stay_aligned_locked: true,
         warmup_state: slimevr_state::TrackerWarmupState::Unknown,
+        firmware_state: slimevr_state::TrackerFirmwareState::default(),
         drift_rate_deg_per_min: Some(-1.25),
         drift_stability_deg_per_min: Some(0.25),
         fallback_active: true,

@@ -13,6 +13,7 @@ import {
   batteryIcon,
   batteryTone,
   formatBatteryRuntime,
+  formatDeveloperFirmwareSummary,
   formatPacketLoss,
   formatPacketLossSummary,
   formatStayAlignedDegrees,
@@ -24,6 +25,7 @@ import {
   trackerBoneLabel,
   trackerGlyphIcon,
   trackerName,
+  trackerPrimaryStatusInfo,
   warmupBadgeInfo,
   type TrackerDetails,
   type TrackerDetailsLookup,
@@ -62,6 +64,7 @@ export interface TrackerCardProps {
   showBatteryVoltage?: boolean;
   showNumericSignal?: boolean;
   showPairingId?: boolean;
+  developerMode?: boolean;
 }
 
 /** The shared name and live connection state rendered by both tracker layouts. */
@@ -69,23 +72,15 @@ export function TrackerIdentityCell(props: {
   tracker: TrackerSummary;
   details?: TrackerDetails;
   warning?: TrackerChecklistWarning;
+  developerMode?: boolean;
   t: Translate;
 }) {
   const name = computed(() => props.details?.name || (props.tracker.assignedBone
     ? trackerBoneLabel(props.t, props.tracker.assignedBone) : trackerName(props.tracker, props.details)));
-  const status = computed(() => {
-    const status = props.tracker.status;
-    switch (status.kind) {
-      case "Active":
-        if (status.status === "Ok") return { label: "tracker-status-ok", dot: "bg-success" };
-        if (status.status === "Sleeping") return { label: "tracker-status-sleeping", dot: "bg-warning" };
-        return { label: "tracker-status-timed_out", dot: "bg-warning" };
-      case "Disconnected": return { label: "tracker-status-disconnected", dot: "bg-warning" };
-      case "Occluded": return { label: "tracker-status-occluded", dot: "bg-warning" };
-      case "Busy": return { label: "tracker-status-busy", dot: "bg-special" };
-      case "Error": return { label: "tracker-status-error", dot: "bg-destructive" };
-    }
-  });
+  const status = computed(() => trackerPrimaryStatusInfo(props.tracker));
+  const devSummary = computed(() =>
+    props.developerMode ? formatDeveloperFirmwareSummary(props.tracker.firmwareState, props.t) : null
+  );
 
   return (
     <View class="min-w-0 flex-1 flex-row items-center gap-2">
@@ -110,11 +105,18 @@ export function TrackerIdentityCell(props: {
         <Text style={{ numberOfLines: 1 }} class="truncate text-(length:--type-sm) font-semibold text-foreground">{name()}</Text>
         <View class="flex-row items-center gap-1.5">
           <View class={`size-1.5 shrink-0 rounded-full ${status().dot}`} />
-          <Text style={{ numberOfLines: 1 }} class="min-w-0 shrink truncate text-(length:--type-xs) text-muted-foreground">{props.t(status().label)}</Text>
+          <Text style={{ numberOfLines: 1 }} class="min-w-0 shrink truncate text-(length:--type-xs) text-muted-foreground">{props.t(status().labelKey)}</Text>
           <If when={props.tracker.fallbackActive}>
             <Badge status="warning" label={props.t("tracker-status-fallback")} class="min-h-5 shrink-0 px-1.5 py-0" />
           </If>
         </View>
+        <If when={devSummary()}>
+          {(summary) => (
+            <Text style={{ numberOfLines: 1 }} class="truncate font-mono text-(length:--type-xs) text-muted-foreground">
+              {summary()}
+            </Text>
+          )}
+        </If>
       </View>
     </View>
   );
@@ -151,7 +153,7 @@ export function TrackerCard(props: TrackerCardProps) {
           onPress={() => props.router.navigate(trackerRoute(row().key))}
         >
           <View class="flex-row items-center gap-2">
-            <TrackerIdentityCell tracker={row()} details={details()} warning={warning()} t={props.store.t} />
+            <TrackerIdentityCell tracker={row()} details={details()} warning={warning()} developerMode={props.developerMode} t={props.store.t} />
             <Icon name="chevron-right" tone="muted-foreground" />
           </View>
           <If when={row().batteryPct != null || row().batteryVolts != null || row().rssiDbm != null || row().pingMs != null || row().stayAlignedYawDeg != null || row().stayAlignedLocked || warmup() !== null || (props.showPairingId && details()?.pairingId != null)}>

@@ -214,6 +214,7 @@ pub struct TrackerTelemetryMut<'a> {
     pub drift_stability_deg_per_min: &'a mut Option<f32>,
     pub fallback_active: &'a mut bool,
     pub warmup_state: &'a mut crate::TrackerWarmupState,
+    pub firmware_state: &'a mut crate::TrackerFirmwareState,
 }
 
 /// The runtime key no longer identifies a registered tracker.
@@ -294,6 +295,7 @@ impl TrackerRegistry {
                 drift_stability_deg_per_min: None,
                 fallback_active: false,
                 warmup_state: crate::TrackerWarmupState::Unknown,
+                firmware_state: crate::TrackerFirmwareState::default(),
             },
             facts,
             calibration: CalibrationState::default(),
@@ -401,6 +403,7 @@ impl TrackerRegistry {
             drift_stability_deg_per_min: &mut tracker.drift_stability_deg_per_min,
             fallback_active: &mut tracker.fallback_active,
             warmup_state: &mut tracker.warmup_state,
+            firmware_state: &mut tracker.firmware_state,
         })
     }
 

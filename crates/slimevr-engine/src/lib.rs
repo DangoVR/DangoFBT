@@ -370,6 +370,11 @@ pub enum EngineEffect {
         proportions: slimevr_domain::SkeletonProportions,
     },
     BvhRecordingStopped,
+    /// Deduplicated SlimeNRF firmware tracker event forwarded for session logging.
+    TrackerFirmwareEvent {
+        key: TrackerKey,
+        event: slimevr_domain::TrackerFirmwareEvent,
+    },
     AutoBoneAvailability {
         ticket_id: NonZeroU64,
         availability: AutoBoneAvailability,

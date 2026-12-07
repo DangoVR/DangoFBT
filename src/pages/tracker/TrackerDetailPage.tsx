@@ -3,7 +3,14 @@ import { TrackerStatusBadge } from "../../components";
 import { formatCalendarDate, type DateFormatPreference } from "../../lib/dateFormat";
 import { trackerKeyId, type AppRouter, type Bone, type EngineStore, type ProfileEpoch, type Stop, type TrackerKey, type Translate } from "../../store";
 import { AlertDialog, Badge, Button, Card, CardDescription, CardTitle, Icon, Input, NumberInput, Select, Switch } from "../../ui";
-import { formatStayAlignedDegrees, formatTrackerVector, warmupBadgeInfo } from "../../lib/trackerDisplay";
+import {
+  formatFirmwareCalibration,
+  formatFirmwareFusionRest,
+  formatFirmwareTrackerRest,
+  formatStayAlignedDegrees,
+  formatTrackerVector,
+  warmupBadgeInfo,
+} from "../../lib/trackerDisplay";
 import { boneLabel, detailAction, DetailMetric, hardwareIdentifier, measurement, observeDetail, percentage, trackerDisplayName, type DetailWindow, type DiagnosticSlot, type DiagnosticSlotProps } from "./detailState";
 
 export interface TrackerOffset {
@@ -71,6 +78,7 @@ export interface TrackerDetailPageProps<T> {
   imuViewportSlot?: JSX.Element | (() => JSX.Element);
   onManualMounting?: (key: TrackerKey) => void;
   dateFormat?: () => DateFormatPreference | undefined;
+  developerMode?: () => boolean | undefined;
 }
 
 const SIDES = ["Left", "Right"] as const;
@@ -410,6 +418,49 @@ function TrackerDetails<T>(props: TrackerDetailPageProps<T>) {
                       </If>
                     </If>
                   </Card>
+                  <If when={props.developerMode?.() && entry().firmwareState}>
+                    {(fw) => (
+                      <Card testID="tracker-detail-firmware" class="gap-2">
+                        <CardTitle class="text-(length:--type-sm) font-semibold">
+                          {t("tracker-firmware-section-title")}
+                        </CardTitle>
+                        <View class="gap-1">
+                          <If when={fw().trackerRest}>
+                            {(rest) => (
+                              <DetailMetric
+                                label={t("tracker-firmware-tracker_rest")}
+                                value={formatFirmwareTrackerRest(rest(), t)}
+                              />
+                            )}
+                          </If>
+                          <If when={fw().fusionRest}>
+                            {(fusion) => (
+                              <DetailMetric
+                                label={t("tracker-firmware-fusion_rest")}
+                                value={formatFirmwareFusionRest(fusion(), t)}
+                              />
+                            )}
+                          </If>
+                          <If when={fw().calibration}>
+                            {(cal) => (
+                              <DetailMetric
+                                label={t("tracker-firmware-calibration")}
+                                value={formatFirmwareCalibration(cal(), t)}
+                              />
+                            )}
+                          </If>
+                          <If when={fw().powerPhase}>
+                            {(phase) => (
+                              <DetailMetric
+                                label={t("tracker-firmware-power")}
+                                value={t(`tracker-firmware-power-${phase()}`)}
+                              />
+                            )}
+                          </If>
+                        </View>
+                      </Card>
+                    )}
+                  </If>
                 </View>
 
                 <View class="min-w-0 flex-1 gap-4">

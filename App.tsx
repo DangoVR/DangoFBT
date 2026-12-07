@@ -1353,6 +1353,7 @@ export function App(props: AppProps) {
           source={trackerDetailSource}
           charts={TrackerDiagnosticScopes}
           dateFormat={() => settings?.values?.()?.dateFormat}
+          developerMode={() => settings?.values?.()?.developerMode === true}
           imuViewportSlot={() => (
             <If when={windowVisible()}>
               <Viewport3D
@@ -1435,6 +1436,7 @@ export function App(props: AppProps) {
               : undefined}
             showBatteryVoltage={() => settings?.values?.()?.showBatteryVoltage !== false}
             showNumericSignal={() => settings?.values?.()?.showNumericSignal !== false}
+            developerMode={() => settings?.values?.()?.developerMode === true}
             highContrast={() => settings?.values?.()?.developerMode === true && settings?.values?.()?.highContrast === true}
             preciseRotation={() => settings?.values?.()?.developerMode === true && settings?.values?.()?.preciseRotation === true}
             rawSlimeRotation={() => settings?.values?.()?.developerMode === true && settings?.values?.()?.rawSlimeRotation === true}

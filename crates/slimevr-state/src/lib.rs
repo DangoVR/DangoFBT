@@ -38,8 +38,10 @@ pub use routing::{
 use std::sync::Arc;
 
 use slimevr_domain::{
-    BONE_COUNT, Bone, DongleHardwareMeta, DongleId, ProfileEpoch, Revision, TrackerHardwareMeta,
-    TrackerIdentity, TrackerKey, TrackerStatus,
+    BONE_COUNT, Bone, DongleHardwareMeta, DongleId, FusionBackend, FusionRestState, ProfileEpoch,
+    Revision, TrackerCalibrationEvent, TrackerCalibrationKind, TrackerCalibrationOutcome,
+    TrackerHardwareMeta, TrackerIdentity, TrackerKey, TrackerPowerPhase, TrackerRestDetail,
+    TrackerRestState, TrackerStatus,
 };
 
 /// Opaque persistence bundle owned exclusively by `slimevr-state` so on-disk document
@@ -188,6 +190,51 @@ pub struct TrackerSummary {
     pub fallback_active: bool,
     /// Informational thermal stability / startup hold indicator (never blocks tracking).
     pub warmup_state: TrackerWarmupState,
+    /// Latest firmware rest, fusion-rest, power, and calibration telemetry (SlimeNRF tracker events).
+    pub firmware_state: TrackerFirmwareState,
+}
+
+/// Snapshot of the latest on-tracker calibration operation reported via firmware tracker events.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TrackerCalibrationSummary {
+    pub kind: TrackerCalibrationKind,
+    pub auto_origin: bool,
+    pub event: TrackerCalibrationEvent,
+    pub outcome: TrackerCalibrationOutcome,
+    pub operation_id: u16,
+    pub phase: u8,
+    pub detail: u8,
+}
+
+impl TrackerCalibrationSummary {
+    #[must_use]
+    pub const fn is_active(self) -> bool {
+        matches!(
+            self.event,
+            TrackerCalibrationEvent::Accepted
+                | TrackerCalibrationEvent::Begin
+                | TrackerCalibrationEvent::Step
+        )
+    }
+}
+
+/// Latest firmware-reported lifecycle, rest, and calibration states for a tracker.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct TrackerFirmwareState {
+    pub tracker_rest: Option<(TrackerRestState, TrackerRestDetail)>,
+    pub fusion_rest: Option<(FusionRestState, FusionBackend)>,
+    pub power_phase: Option<TrackerPowerPhase>,
+    pub calibration: Option<TrackerCalibrationSummary>,
+}
+
+impl TrackerFirmwareState {
+    #[must_use]
+    pub const fn is_empty(self) -> bool {
+        self.tracker_rest.is_none()
+            && self.fusion_rest.is_none()
+            && self.power_phase.is_none()
+            && self.calibration.is_none()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

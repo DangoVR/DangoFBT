@@ -7,8 +7,11 @@ use std::sync::mpsc::{Receiver, Sender, SyncSender};
 use std::time::Instant;
 
 use slimevr_domain::{
-    ActiveStatus, CommandError, JobId, MonoTime, PoseFrame, ProfileEpoch, SkeletonProportions,
-    TrackerIdentity, TrackerKey, TrackerStatus,
+    ActiveStatus, CommandError, FusionBackend, FusionRestState, JobId, MonoTime, PoseFrame,
+    ProfileEpoch, SkeletonProportions, TrackerCalibrationEvent, TrackerCalibrationKind,
+    TrackerCalibrationOutcome, TrackerEventSource, TrackerFirmwareEvent, TrackerFirmwareEventKind,
+    TrackerIdentity, TrackerKey, TrackerPowerPhase, TrackerRestDetail, TrackerRestState,
+    TrackerStatus,
 };
 use slimevr_engine::{
     AsyncOutcome, EngineEffect, EngineSink, OverviewCadence, PosePool, SealedAdvance,
@@ -251,6 +254,21 @@ impl EngineSink for SolverSink {
                 .publish(topology),
             EngineEffect::BvhRecordingStarted { .. } => {}
             EngineEffect::BvhRecordingStopped => self.bvh.stop(),
+            EngineEffect::TrackerFirmwareEvent { key, event } => {
+                let label = {
+                    let overview = self.inner.overview.lock().expect("overview lock poisoned");
+                    overview
+                        .1
+                        .trackers
+                        .iter()
+                        .find(|row| row.key == key)
+                        .map_or_else(
+                            || format!("Tracker #{}", key.slot + 1),
+                            format_tracker_label,
+                        )
+                };
+                log_tracker_firmware_event(&self.inner.logs, &label, event);
+            }
             EngineEffect::StartAutoBoneJob {
                 job,
                 epoch,
@@ -286,6 +304,195 @@ fn format_tracker_label(row: &TrackerSummary) -> String {
     }
 }
 
+fn calibration_phase_name(phase: u8) -> &'static str {
+    match phase {
+        0 => "none",
+        1 => "identify",
+        2 => "wait_still",
+        3 => "sensor_retrim",
+        4 => "collect",
+        5 => "wait_pose",
+        6 => "capture_pose",
+        7 => "pose_done",
+        8 => "retry",
+        9 => "wait_rotation",
+        10 => "record_rotation",
+        11 => "fit",
+        12 => "freeze",
+        13 => "validate",
+        14 => "probation",
+        15 => "apply_pending",
+        16 => "applied",
+        17 => "confirm",
+        18 => "storage",
+        19 => "coverage",
+        _ => "other",
+    }
+}
+
+fn calibration_reason_name(detail: u8) -> &'static str {
+    match detail {
+        0 => "none",
+        1 => "busy",
+        2 => "unsupported",
+        3 => "invalid_argument",
+        4 => "sensor_unavailable",
+        5 => "motion",
+        6 => "sample_timeout",
+        7 => "insufficient_samples",
+        8 => "pose_timeout",
+        9 => "fit_error",
+        10 => "invalid_model",
+        11 => "quality",
+        12 => "no_benefit",
+        13 => "environment_only",
+        14 => "disabled",
+        15 => "replaced",
+        16 => "power_down",
+        17 => "reset",
+        18 => "storage_error",
+        19 => "candidate_rejected",
+        20 => "no_tcal_coverage",
+        21 => "start_timeout",
+        22 => "record_timeout",
+        23 => "temperature",
+        24 => "radial",
+        25 => "dip",
+        26 => "coverage",
+        27 => "expired",
+        28 => "invalid_sample",
+        29 => "overflow",
+        30 => "transport_silence",
+        31 => "session_changed",
+        32 => "partial",
+        _ => "other",
+    }
+}
+
+fn log_tracker_firmware_event(logs: &ServerLogBuffer, label: &str, event: TrackerFirmwareEvent) {
+    let origin_tag = match event.source {
+        TrackerEventSource::Tracker => "",
+        TrackerEventSource::Receiver => " (receiver)",
+    };
+    match event.kind {
+        TrackerFirmwareEventKind::Power(phase) => {
+            let (warn, text) = match phase {
+                TrackerPowerPhase::WillWom { forced: true } => (false, "will_wom (forced)"),
+                TrackerPowerPhase::WillWom { forced: false } => (false, "will_wom"),
+                TrackerPowerPhase::WillShutdown => (false, "will_shutdown"),
+                TrackerPowerPhase::Boot => (false, "boot"),
+                TrackerPowerPhase::Wake => (false, "wake"),
+                TrackerPowerPhase::WillReboot => (false, "will_reboot"),
+                TrackerPowerPhase::WomCancelled { forced: true } => {
+                    (false, "wom_cancelled (forced)")
+                }
+                TrackerPowerPhase::WomCancelled { forced: false } => (false, "wom_cancelled"),
+                TrackerPowerPhase::WatchdogReset => (true, "watchdog_reset"),
+            };
+            let msg = format!("Tracker {label} power: {text}{origin_tag}");
+            if warn {
+                logs.warn("tracker", msg);
+            } else {
+                logs.info("tracker", msg);
+            }
+        }
+        TrackerFirmwareEventKind::TrackerRest { state, detail } => {
+            let state_str = match state {
+                TrackerRestState::NotRest => "moving",
+                TrackerRestState::Rest => "rest",
+                TrackerRestState::Unknown => "unknown",
+            };
+            let detail_str = match detail {
+                TrackerRestDetail::Observed => "observed",
+                TrackerRestDetail::Reset => "reset",
+                TrackerRestDetail::Suspended => "suspended",
+                TrackerRestDetail::NoFreshFrame => "no_fresh_frame",
+                TrackerRestDetail::Initializing => "initializing",
+            };
+            logs.debug(
+                "tracker",
+                format!("Tracker {label} tracker_rest: {state_str} ({detail_str}){origin_tag}"),
+            );
+        }
+        TrackerFirmwareEventKind::FusionRest { state, backend } => {
+            let state_str = match state {
+                FusionRestState::NotRestDetected => "not_rest",
+                FusionRestState::RestDetected => "rest",
+                FusionRestState::Unknown => "unknown",
+                FusionRestState::Unavailable => "unavailable",
+            };
+            let backend_str = match backend {
+                FusionBackend::Unknown => "unknown",
+                FusionBackend::Vqf => "vqf",
+                FusionBackend::Eqf => "eqf",
+            };
+            logs.debug(
+                "tracker",
+                format!("Tracker {label} fusion_rest: {state_str} ({backend_str}){origin_tag}"),
+            );
+        }
+        TrackerFirmwareEventKind::Calibration {
+            kind,
+            auto_origin,
+            event: cal_event,
+            outcome,
+            operation_id,
+            phase,
+            detail,
+        } => {
+            let kind_str = match kind {
+                TrackerCalibrationKind::ImuZro => "imu_zro",
+                TrackerCalibrationKind::AccelPoses => "accel_poses",
+                TrackerCalibrationKind::MagManual => "mag_manual",
+                TrackerCalibrationKind::MagOnline => "mag_online",
+                TrackerCalibrationKind::GyroSens => "gyro_sens",
+                TrackerCalibrationKind::TcalBoot => "tcal_boot",
+                TrackerCalibrationKind::TcalRuntime => "tcal_runtime",
+            };
+            let event_str = match cal_event {
+                TrackerCalibrationEvent::Accepted => "accepted",
+                TrackerCalibrationEvent::Begin => "begin",
+                TrackerCalibrationEvent::Step => "step",
+                TrackerCalibrationEvent::End => "end",
+                TrackerCalibrationEvent::Rejected => "rejected",
+            };
+            let outcome_str = match outcome {
+                TrackerCalibrationOutcome::None => "none",
+                TrackerCalibrationOutcome::Success => "success",
+                TrackerCalibrationOutcome::Failed => "failed",
+                TrackerCalibrationOutcome::Cancelled => "cancelled",
+                TrackerCalibrationOutcome::Skipped => "skipped",
+                TrackerCalibrationOutcome::Unknown => "unknown",
+            };
+            let trigger = if auto_origin { "auto" } else { "manual" };
+            let phase_str = calibration_phase_name(phase);
+            let reason_suffix = if detail != 0 {
+                format!(" reason={}", calibration_reason_name(detail))
+            } else {
+                String::new()
+            };
+            let msg = format!(
+                "Tracker {label} calibration: {kind_str} ({trigger}) op={operation_id} {event_str} phase={phase_str} outcome={outcome_str}{reason_suffix}{origin_tag}"
+            );
+            if cal_event == TrackerCalibrationEvent::Rejected
+                || outcome == TrackerCalibrationOutcome::Failed
+            {
+                logs.warn("tracker", msg);
+            } else if cal_event == TrackerCalibrationEvent::Step {
+                logs.debug("tracker", msg);
+            } else {
+                logs.info("tracker", msg);
+            }
+        }
+        TrackerFirmwareEventKind::ButtonClickGroup { count } => {
+            logs.info(
+                "tracker",
+                format!("Tracker {label} button: {count} click(s){origin_tag}"),
+            );
+        }
+    }
+}
+
 fn log_overview_lifecycle(
     logs: &ServerLogBuffer,
     prev_trackers: &mut BTreeMap<TrackerKey, TrackerStatus>,
@@ -310,6 +517,19 @@ fn log_overview_lifecycle(
             ) => {
                 let label = format_tracker_label(row);
                 logs.info("tracker", format!("Tracker {label} active"));
+            }
+            (
+                Some(TrackerStatus::Active(ActiveStatus::Sleeping)),
+                TrackerStatus::Active(ActiveStatus::Ok),
+            ) => {
+                let label = format_tracker_label(row);
+                logs.info("tracker", format!("Tracker {label} woke up"));
+            }
+            (Some(old_status), TrackerStatus::Active(ActiveStatus::Sleeping))
+                if old_status != TrackerStatus::Active(ActiveStatus::Sleeping) =>
+            {
+                let label = format_tracker_label(row);
+                logs.info("tracker", format!("Tracker {label} entered sleep (WOM)"));
             }
             (Some(old_status), TrackerStatus::Active(ActiveStatus::TimedOut))
                 if old_status != TrackerStatus::Active(ActiveStatus::TimedOut) =>

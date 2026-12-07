@@ -357,9 +357,133 @@ struct WireTrackerSummary<'a> {
     mounting_mismatch_deg: Option<f32>,
     stay_aligned_locked: bool,
     warmup_state: WireWarmupState,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    firmware_state: Option<WireTrackerFirmwareState>,
     drift_rate_deg_per_min: Option<f32>,
     drift_stability_deg_per_min: Option<f32>,
     fallback_active: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct WireTrackerRestState {
+    state: &'static str,
+    detail: &'static str,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct WireFusionRestState {
+    state: &'static str,
+    backend: &'static str,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct WireTrackerCalibrationState {
+    kind: &'static str,
+    auto_origin: bool,
+    event: &'static str,
+    outcome: &'static str,
+    operation_id: u16,
+    phase: u8,
+    detail: u8,
+    active: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct WireTrackerFirmwareState {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tracker_rest: Option<WireTrackerRestState>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    fusion_rest: Option<WireFusionRestState>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    power_phase: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    calibration: Option<WireTrackerCalibrationState>,
+}
+
+impl WireTrackerFirmwareState {
+    fn from_state(fw: slimevr_state::TrackerFirmwareState) -> Option<Self> {
+        use slimevr_domain::{
+            FusionBackend, FusionRestState, TrackerCalibrationEvent, TrackerCalibrationKind,
+            TrackerCalibrationOutcome, TrackerPowerPhase, TrackerRestDetail, TrackerRestState,
+        };
+        if fw.is_empty() {
+            return None;
+        }
+        Some(Self {
+            tracker_rest: fw.tracker_rest.map(|(state, detail)| WireTrackerRestState {
+                state: match state {
+                    TrackerRestState::NotRest => "not_rest",
+                    TrackerRestState::Rest => "rest",
+                    TrackerRestState::Unknown => "unknown",
+                },
+                detail: match detail {
+                    TrackerRestDetail::Observed => "observed",
+                    TrackerRestDetail::Reset => "reset",
+                    TrackerRestDetail::Suspended => "suspended",
+                    TrackerRestDetail::NoFreshFrame => "no_fresh_frame",
+                    TrackerRestDetail::Initializing => "initializing",
+                },
+            }),
+            fusion_rest: fw.fusion_rest.map(|(state, backend)| WireFusionRestState {
+                state: match state {
+                    FusionRestState::NotRestDetected => "not_rest_detected",
+                    FusionRestState::RestDetected => "rest_detected",
+                    FusionRestState::Unknown => "unknown",
+                    FusionRestState::Unavailable => "unavailable",
+                },
+                backend: match backend {
+                    FusionBackend::Unknown => "unknown",
+                    FusionBackend::Vqf => "vqf",
+                    FusionBackend::Eqf => "eqf",
+                },
+            }),
+            power_phase: fw.power_phase.map(|phase| match phase {
+                TrackerPowerPhase::WillWom { forced: true } => "will_wom_forced",
+                TrackerPowerPhase::WillWom { forced: false } => "will_wom",
+                TrackerPowerPhase::WillShutdown => "will_shutdown",
+                TrackerPowerPhase::Boot => "boot",
+                TrackerPowerPhase::Wake => "wake",
+                TrackerPowerPhase::WillReboot => "will_reboot",
+                TrackerPowerPhase::WomCancelled { .. } => "wom_cancelled",
+                TrackerPowerPhase::WatchdogReset => "watchdog_reset",
+            }),
+            calibration: fw.calibration.map(|cal| WireTrackerCalibrationState {
+                kind: match cal.kind {
+                    TrackerCalibrationKind::ImuZro => "imu_zro",
+                    TrackerCalibrationKind::AccelPoses => "accel_poses",
+                    TrackerCalibrationKind::MagManual => "mag_manual",
+                    TrackerCalibrationKind::MagOnline => "mag_online",
+                    TrackerCalibrationKind::GyroSens => "gyro_sens",
+                    TrackerCalibrationKind::TcalBoot => "tcal_boot",
+                    TrackerCalibrationKind::TcalRuntime => "tcal_runtime",
+                },
+                auto_origin: cal.auto_origin,
+                event: match cal.event {
+                    TrackerCalibrationEvent::Accepted => "accepted",
+                    TrackerCalibrationEvent::Begin => "begin",
+                    TrackerCalibrationEvent::Step => "step",
+                    TrackerCalibrationEvent::End => "end",
+                    TrackerCalibrationEvent::Rejected => "rejected",
+                },
+                outcome: match cal.outcome {
+                    TrackerCalibrationOutcome::None => "none",
+                    TrackerCalibrationOutcome::Success => "success",
+                    TrackerCalibrationOutcome::Failed => "failed",
+                    TrackerCalibrationOutcome::Cancelled => "cancelled",
+                    TrackerCalibrationOutcome::Skipped => "skipped",
+                    TrackerCalibrationOutcome::Unknown => "unknown",
+                },
+                operation_id: cal.operation_id,
+                phase: cal.phase,
+                detail: cal.detail,
+                active: cal.is_active(),
+            }),
+        })
+    }
 }
 
 impl<'a> From<&'a TrackerSummary> for WireTrackerSummary<'a> {
@@ -394,6 +518,7 @@ impl<'a> From<&'a TrackerSummary> for WireTrackerSummary<'a> {
             mounting_mismatch_deg: row.mounting_mismatch_deg,
             stay_aligned_locked: row.stay_aligned_locked,
             warmup_state: row.warmup_state.into(),
+            firmware_state: WireTrackerFirmwareState::from_state(row.firmware_state),
             drift_rate_deg_per_min: row.drift_rate_deg_per_min,
             drift_stability_deg_per_min: row.drift_stability_deg_per_min,
             fallback_active: row.fallback_active,

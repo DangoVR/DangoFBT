@@ -276,6 +276,11 @@ impl ServerLogBuffer {
         }
     }
 
+    /// Convenience helper for `LogLevel::Debug`.
+    pub fn debug(&self, source: impl Into<Box<str>>, message: impl Into<Box<str>>) {
+        self.push(LogLevel::Debug, source, message);
+    }
+
     /// Convenience helper for `LogLevel::Info`.
     pub fn info(&self, source: impl Into<Box<str>>, message: impl Into<Box<str>>) {
         self.push(LogLevel::Info, source, message);

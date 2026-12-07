@@ -1,5 +1,6 @@
 import type {
   Bone,
+  TrackerFirmwareState,
   TrackerKeyId,
   TrackerSummary,
   TrackerWarmupState,
@@ -175,4 +176,130 @@ export function warmupBadgeInfo(
         detail: t("tracker-warmup-stable-detail"),
       };
   }
+}
+
+const CALIBRATION_PHASE_NAMES: readonly string[] = [
+  "none",
+  "identify",
+  "wait_still",
+  "sensor_retrim",
+  "collect",
+  "wait_pose",
+  "capture_pose",
+  "pose_done",
+  "retry",
+  "wait_rotation",
+  "record_rotation",
+  "fit",
+  "freeze",
+  "validate",
+  "probation",
+  "apply_pending",
+  "applied",
+  "confirm",
+  "storage",
+  "coverage",
+];
+
+export function calibrationPhaseName(phase: number): string {
+  return CALIBRATION_PHASE_NAMES[phase] ?? `#${phase}`;
+}
+
+export interface TrackerStatusSummaryInfo {
+  readonly labelKey: string;
+  readonly dot: string;
+}
+
+/**
+ * Primary user-facing status label for Home cards/rows: keeps normal users focused on
+ * simple states (Connected, Connected (Resting), Connected (Entering Sleep),
+ * Connected (Calibrating), Sleeping) without exposing raw firmware protocol fields.
+ */
+export function trackerPrimaryStatusInfo(tracker: TrackerSummary): TrackerStatusSummaryInfo {
+  const status = tracker.status;
+  switch (status.kind) {
+    case "Active":
+      if (status.status === "Sleeping") {
+        return { labelKey: "tracker-status-sleeping", dot: "bg-muted-foreground" };
+      }
+      if (status.status === "TimedOut") {
+        return { labelKey: "tracker-status-timed_out", dot: "bg-warning" };
+      }
+      if (tracker.firmwareState?.calibration?.active) {
+        return { labelKey: "tracker-status-ok-calibrating", dot: "bg-special" };
+      }
+      if (
+        tracker.firmwareState?.powerPhase === "will_wom"
+        || tracker.firmwareState?.powerPhase === "will_wom_forced"
+      ) {
+        return { labelKey: "tracker-status-ok-entering_sleep", dot: "bg-success" };
+      }
+      if (
+        tracker.firmwareState?.trackerRest?.state === "rest"
+        || (tracker.stayAlignedLocked && tracker.firmwareState?.trackerRest?.state !== "not_rest")
+      ) {
+        return { labelKey: "tracker-status-ok-resting", dot: "bg-success" };
+      }
+      return { labelKey: "tracker-status-ok", dot: "bg-success" };
+    case "Disconnected":
+      return { labelKey: "tracker-status-disconnected", dot: "bg-muted-foreground" };
+    case "Occluded":
+      return { labelKey: "tracker-status-occluded", dot: "bg-warning" };
+    case "Busy":
+      return { labelKey: "tracker-status-busy", dot: "bg-special" };
+    case "Error":
+      return { labelKey: "tracker-status-error", dot: "bg-destructive" };
+  }
+}
+
+export function formatFirmwareTrackerRest(
+  rest: NonNullable<TrackerFirmwareState["trackerRest"]>,
+  t: Translate,
+): string {
+  const stateLabel = t(`tracker-firmware-rest-${rest.state}`);
+  return rest.detail === "observed" ? stateLabel : `${stateLabel} (${rest.detail})`;
+}
+
+export function formatFirmwareFusionRest(
+  fusion: NonNullable<TrackerFirmwareState["fusionRest"]>,
+  t: Translate,
+): string {
+  const stateLabel = t(`tracker-firmware-fusion_rest-${fusion.state}`);
+  if (fusion.backend === "vqf") return `VQF: ${stateLabel}`;
+  if (fusion.backend === "eqf") return `EQF: ${stateLabel}`;
+  return stateLabel;
+}
+
+export function formatFirmwareCalibration(
+  cal: NonNullable<TrackerFirmwareState["calibration"]>,
+  t: Translate,
+): string {
+  const kindLabel = t(`tracker-firmware-cal-kind-${cal.kind}`);
+  const stageLabel = cal.outcome !== "none"
+    ? t(`tracker-firmware-cal-outcome-${cal.outcome}`)
+    : t(`tracker-firmware-cal-event-${cal.event}`);
+  const phaseLabel = cal.phase > 0 ? ` · ${calibrationPhaseName(cal.phase)}` : "";
+  return `${kindLabel}: ${stageLabel}${phaseLabel}`;
+}
+
+/** Compact one-line firmware telemetry summary shown only when Developer Mode is enabled. */
+export function formatDeveloperFirmwareSummary(
+  fw: TrackerFirmwareState | null | undefined,
+  t: Translate,
+): string | null {
+  if (!fw) return null;
+  const parts: string[] = [];
+  if (fw.trackerRest) {
+    parts.push(`${t("tracker-firmware-tracker_rest")}: ${formatFirmwareTrackerRest(fw.trackerRest, t)}`);
+  }
+  if (fw.fusionRest) {
+    parts.push(formatFirmwareFusionRest(fw.fusionRest, t));
+  }
+  if (fw.calibration) {
+    parts.push(formatFirmwareCalibration(fw.calibration, t));
+  }
+  if (fw.powerPhase) {
+    parts.push(t(`tracker-firmware-power-${fw.powerPhase}`));
+  }
+  return parts.length > 0 ? parts.join(" · ") : null;
 }
