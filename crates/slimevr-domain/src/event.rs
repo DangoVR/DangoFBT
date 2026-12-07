@@ -127,6 +127,130 @@ pub struct DongleHardwareMeta {
     pub hardware_revision: Option<Box<str>>,
 }
 
+/// Origin of a firmware tracker event record forwarded by a SlimeNRF receiver.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum TrackerEventSource {
+    /// Emitted by the tracker itself over ESB (`RCV_HID_OP_TRACKER_EVENT`).
+    Tracker,
+    /// Synthesized by the receiver (e.g., silence/staleness observation, `RCV_HID_OP_TRACKER_OBSERVATION`).
+    Receiver,
+}
+
+/// Power lifecycle phase reported by SlimeNRF tracker events (`kind = 0x30`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum TrackerPowerPhase {
+    WillWom { forced: bool },
+    WillShutdown,
+    Boot,
+    Wake,
+    WillReboot,
+    WomCancelled { forced: bool },
+    WatchdogReset,
+}
+
+/// On-tracker rest detector state (`kind = 0x20`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum TrackerRestState {
+    NotRest,
+    Rest,
+    Unknown,
+}
+
+/// Qualifier for an on-tracker rest detector state update.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum TrackerRestDetail {
+    Observed,
+    Reset,
+    Suspended,
+    NoFreshFrame,
+    Initializing,
+}
+
+/// On-tracker sensor fusion rest detector state (`kind = 0x21`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum FusionRestState {
+    NotRestDetected,
+    RestDetected,
+    Unknown,
+    Unavailable,
+}
+
+/// Sensor fusion algorithm reported by a fusion-rest event.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum FusionBackend {
+    Unknown,
+    Vqf,
+    Eqf,
+}
+
+/// On-tracker calibration kind (`kind & 0x7F` in `1..=7`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum TrackerCalibrationKind {
+    ImuZro,
+    AccelPoses,
+    MagManual,
+    MagOnline,
+    GyroSens,
+    TcalBoot,
+    TcalRuntime,
+}
+
+/// Lifecycle stage of an on-tracker calibration operation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum TrackerCalibrationEvent {
+    Accepted,
+    Begin,
+    Step,
+    End,
+    Rejected,
+}
+
+/// Terminal or intermediate outcome of an on-tracker calibration operation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum TrackerCalibrationOutcome {
+    None,
+    Success,
+    Failed,
+    Cancelled,
+    Skipped,
+    Unknown,
+}
+
+/// Typed payload of a SlimeNRF firmware tracker event.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum TrackerFirmwareEventKind {
+    Power(TrackerPowerPhase),
+    TrackerRest {
+        state: TrackerRestState,
+        detail: TrackerRestDetail,
+    },
+    FusionRest {
+        state: FusionRestState,
+        backend: FusionBackend,
+    },
+    Calibration {
+        kind: TrackerCalibrationKind,
+        auto_origin: bool,
+        event: TrackerCalibrationEvent,
+        outcome: TrackerCalibrationOutcome,
+        operation_id: u16,
+        phase: u8,
+        detail: u8,
+    },
+    ButtonClickGroup {
+        count: u8,
+    },
+}
+
+/// Decoded SlimeNRF tracker event record forwarded over receiver HID.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct TrackerFirmwareEvent {
+    pub source: TrackerEventSource,
+    pub boot_nonce: u32,
+    pub event_seq: u16,
+    pub kind: TrackerFirmwareEventKind,
+}
+
 #[derive(Debug, Clone)]
 pub enum IngressEvent {
     SessionOpened {
@@ -198,6 +322,12 @@ pub enum IngressEvent {
         channel: LiveChannel,
         captured_at: CaptureTime,
         button_id: u8,
+    },
+    /// Firmware tracker lifecycle, rest, or calibration event forwarded by a receiver.
+    TrackerEvent {
+        channel: LiveChannel,
+        captured_at: CaptureTime,
+        event: TrackerFirmwareEvent,
     },
     ContinuityGap {
         session: SessionId,

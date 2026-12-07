@@ -5,18 +5,35 @@ use std::num::NonZeroU16;
 use std::time::Duration;
 
 use slimevr_domain::{
-    ActiveStatus, Bone, CaptureTime, ChannelIndex, DongleHardwareMeta, DongleId, HardwareTrackerId,
-    IngressEvent, LiveChannel, MonoTime, PoseTime, RawRotation, RawSample, SessionId,
-    TrackerHardwareMeta, TrackerIdentity, TrackerStatus, TransportOrigin, Vector,
+    ActiveStatus, Bone, CaptureTime, ChannelIndex, DongleHardwareMeta, DongleId, FusionBackend,
+    FusionRestState, HardwareTrackerId, IngressEvent, LiveChannel, MonoTime, PoseTime, RawRotation,
+    RawSample, SessionId, TrackerCalibrationEvent, TrackerCalibrationKind,
+    TrackerCalibrationOutcome, TrackerEventSource, TrackerFirmwareEvent, TrackerFirmwareEventKind,
+    TrackerHardwareMeta, TrackerIdentity, TrackerPowerPhase, TrackerRestDetail, TrackerRestState,
+    TrackerStatus, TransportOrigin, Vector,
 };
 
 use crate::{DecodeError, tracker_axes};
 
 pub const HID_REPORT_SIZE: usize = 64;
 pub const SLIME_HID_SERVER_HELLO: [u8; 5] = [0, 204, 3, 1, 0];
+pub const RCV_HID_TYPE_CMD: u8 = 254;
+pub const RCV_HID_TYPE_CMD_ACK: u8 = 251;
+pub const RCV_HID_OP_TRACKER_EVENTS: u8 = 224;
+pub const RCV_HID_OP_TRACKER_EVENT: u8 = 225;
+pub const RCV_HID_OP_TRACKER_OBSERVATION: u8 = 226;
+pub const TRACKER_EVENT_VERSION: u8 = 1;
+pub const TRACKER_EVENT_ACTION_QUERY: u8 = 0;
+pub const TRACKER_EVENT_ACTION_SUBSCRIBE: u8 = 1;
+pub const TRACKER_EVENT_ACTION_RENEW: u8 = 2;
+pub const TRACKER_EVENT_ACTION_UNSUBSCRIBE: u8 = 3;
+pub const TRACKER_EVENT_MASK_ALL: u8 = 0x1f;
+pub const TRACKER_EVENT_STATUS_OK: u8 = 0;
+pub const TRACKER_EVENT_STATUS_ENOENT: u8 = 4;
 const LEGACY_PACKET_SIZE: usize = 16;
 const ALL_TRACKERS: u8 = 255;
 const PACKET_LOSS_WINDOW: Duration = Duration::from_secs(1);
+const TRACKER_EVENT_WOM_ADVANCE: Duration = Duration::from_secs(5);
 
 /// Negotiation is decided by byte 1 of the first nonempty report.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -31,10 +48,58 @@ pub enum HidProtocolVersion {
 pub enum Command {
     ServerHello,
     SendTrackersList,
-    ClearPairing { tracker: Option<u8> },
+    ClearPairing {
+        tracker: Option<u8>,
+    },
+    TrackerEventsControl {
+        seq: u8,
+        action: u8,
+        target: u8,
+        mask: u8,
+    },
 }
 
 impl Command {
+    #[must_use]
+    pub const fn query_tracker_events(seq: u8) -> Self {
+        Self::TrackerEventsControl {
+            seq,
+            action: TRACKER_EVENT_ACTION_QUERY,
+            target: ALL_TRACKERS,
+            mask: 0,
+        }
+    }
+
+    #[must_use]
+    pub const fn subscribe_tracker_events(seq: u8, mask: u8) -> Self {
+        Self::TrackerEventsControl {
+            seq,
+            action: TRACKER_EVENT_ACTION_SUBSCRIBE,
+            target: ALL_TRACKERS,
+            mask,
+        }
+    }
+
+    #[must_use]
+    pub const fn renew_tracker_events(seq: u8, mask: u8) -> Self {
+        Self::TrackerEventsControl {
+            seq,
+            action: TRACKER_EVENT_ACTION_RENEW,
+            target: ALL_TRACKERS,
+            mask,
+        }
+    }
+
+    #[must_use]
+    pub const fn unsubscribe_tracker_events(seq: u8) -> Self {
+        Self::TrackerEventsControl {
+            seq,
+            action: TRACKER_EVENT_ACTION_UNSUBSCRIBE,
+            target: ALL_TRACKERS,
+            mask: 0,
+        }
+    }
+
     #[must_use]
     pub fn encode(self) -> [u8; HID_REPORT_SIZE] {
         let mut bytes = [0; HID_REPORT_SIZE];
@@ -45,8 +110,45 @@ impl Command {
                 bytes[1] = 206;
                 bytes[2] = tracker.unwrap_or(ALL_TRACKERS);
             }
+            Self::TrackerEventsControl {
+                seq,
+                action,
+                target,
+                mask,
+            } => {
+                bytes[1] = RCV_HID_TYPE_CMD;
+                bytes[2] = seq;
+                bytes[3] = RCV_HID_OP_TRACKER_EVENTS;
+                bytes[4] = 0;
+                bytes[5] = TRACKER_EVENT_VERSION;
+                bytes[6] = action;
+                bytes[7] = target;
+                bytes[8] = mask;
+            }
         }
         bytes
+    }
+}
+
+/// Control-channel ACK returned by a SlimeNRF receiver for `RCV_HID_OP_TRACKER_EVENTS`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TrackerEventsAck {
+    pub seq: u8,
+    pub status: u8,
+    pub version: u8,
+    pub capabilities: u8,
+    pub lease_ms: u16,
+    pub filter: u8,
+    pub active: bool,
+    pub kind_mask: u8,
+}
+
+impl TrackerEventsAck {
+    #[must_use]
+    pub const fn supports_tracker_events(self) -> bool {
+        self.status == TRACKER_EVENT_STATUS_OK
+            && self.version == TRACKER_EVENT_VERSION
+            && (self.capabilities & 0x01) != 0
     }
 }
 
@@ -149,6 +251,7 @@ pub enum TrackerData<'a> {
         action: LegacyAction,
         rssi_dbm: i16,
     },
+    LegacyTrackerEvent(TrackerFirmwareEvent),
     Motion(Motion),
     Rssi(i16),
     DeviceInfo {
@@ -196,6 +299,7 @@ pub enum Packet<'a> {
         sequence: u8,
         info: DongleInfo<'a>,
     },
+    DongleEventsAck(TrackerEventsAck),
 }
 
 fn read_i16(bytes: &[u8]) -> i16 {
@@ -245,6 +349,159 @@ fn legacy_telemetry(raw: &[u8]) -> Telemetry {
         sensor_temp_c: (raw[4] != 0).then(|| (f32::from(raw[4]) - 128.0) * 0.5 + 25.0),
         rssi_dbm: Some(-i16::from(raw[15])),
     }
+}
+
+fn decode_tracker_events_ack(raw: &[u8]) -> Option<TrackerEventsAck> {
+    if raw[0] != RCV_HID_TYPE_CMD_ACK || raw[1] == 0 || raw[2] != RCV_HID_OP_TRACKER_EVENTS {
+        return None;
+    }
+    Some(TrackerEventsAck {
+        seq: raw[1],
+        status: raw[3],
+        version: raw[4],
+        capabilities: raw[5],
+        lease_ms: u16::from_le_bytes([raw[12], raw[13]]),
+        filter: raw[14],
+        active: (raw[15] & 0x01) != 0,
+        kind_mask: raw[15] >> 1,
+    })
+}
+
+fn decode_legacy_tracker_event(raw: &[u8]) -> Option<(u8, TrackerFirmwareEvent)> {
+    if raw[0] != RCV_HID_TYPE_CMD_ACK || raw[1] != 0 {
+        return None;
+    }
+    let source = match raw[2] {
+        RCV_HID_OP_TRACKER_EVENT => TrackerEventSource::Tracker,
+        RCV_HID_OP_TRACKER_OBSERVATION => TrackerEventSource::Receiver,
+        _ => return None,
+    };
+    let event_code = raw[3] & 0x0f;
+    let outcome_code = raw[3] >> 4;
+    let tracker_id = raw[4];
+    let boot_nonce = read_u32(&raw[5..]);
+    if boot_nonce == 0 || tracker_id >= 16 {
+        return None;
+    }
+    let event_seq = u16::from_le_bytes([raw[9], raw[10]]);
+    let operation_id = u16::from_le_bytes([raw[11], raw[12]]);
+    let raw_kind = raw[13];
+    let phase = raw[14];
+    let detail = raw[15];
+
+    let base_kind = raw_kind & 0x7f;
+    let kind = if (1..=7).contains(&base_kind) {
+        if operation_id == 0 {
+            return None;
+        }
+        let cal_kind = match base_kind {
+            1 => TrackerCalibrationKind::ImuZro,
+            2 => TrackerCalibrationKind::AccelPoses,
+            3 => TrackerCalibrationKind::MagManual,
+            4 => TrackerCalibrationKind::MagOnline,
+            5 => TrackerCalibrationKind::GyroSens,
+            6 => TrackerCalibrationKind::TcalBoot,
+            7 => TrackerCalibrationKind::TcalRuntime,
+            _ => unreachable!(),
+        };
+        let event = match event_code {
+            1 => TrackerCalibrationEvent::Accepted,
+            2 => TrackerCalibrationEvent::Begin,
+            3 => TrackerCalibrationEvent::Step,
+            4 => TrackerCalibrationEvent::End,
+            5 => TrackerCalibrationEvent::Rejected,
+            _ => return None,
+        };
+        let outcome = match outcome_code {
+            0 => TrackerCalibrationOutcome::None,
+            1 => TrackerCalibrationOutcome::Success,
+            2 => TrackerCalibrationOutcome::Failed,
+            3 => TrackerCalibrationOutcome::Cancelled,
+            4 => TrackerCalibrationOutcome::Skipped,
+            5 => TrackerCalibrationOutcome::Unknown,
+            _ => return None,
+        };
+        TrackerFirmwareEventKind::Calibration {
+            kind: cal_kind,
+            auto_origin: (raw_kind & 0x80) != 0,
+            event,
+            outcome,
+            operation_id,
+            phase,
+            detail,
+        }
+    } else {
+        let valid_outcome =
+            outcome_code == 0 || (source == TrackerEventSource::Receiver && outcome_code == 5);
+        if operation_id != 0 || !valid_outcome {
+            return None;
+        }
+        match raw_kind {
+            0x20 if event_code == 6 => {
+                let state = match phase {
+                    0 => TrackerRestState::NotRest,
+                    1 => TrackerRestState::Rest,
+                    2 => TrackerRestState::Unknown,
+                    _ => return None,
+                };
+                let detail = match detail {
+                    0 => TrackerRestDetail::Observed,
+                    1 => TrackerRestDetail::Reset,
+                    2 => TrackerRestDetail::Suspended,
+                    3 => TrackerRestDetail::NoFreshFrame,
+                    4 => TrackerRestDetail::Initializing,
+                    _ => return None,
+                };
+                TrackerFirmwareEventKind::TrackerRest { state, detail }
+            }
+            0x21 if event_code == 6 => {
+                let state = match phase {
+                    0 => FusionRestState::NotRestDetected,
+                    1 => FusionRestState::RestDetected,
+                    2 => FusionRestState::Unknown,
+                    3 => FusionRestState::Unavailable,
+                    _ => return None,
+                };
+                let backend = match detail {
+                    0 => FusionBackend::Unknown,
+                    1 => FusionBackend::Vqf,
+                    2 => FusionBackend::Eqf,
+                    _ => return None,
+                };
+                TrackerFirmwareEventKind::FusionRest { state, backend }
+            }
+            0x30 if event_code == 7 => {
+                let power = match phase {
+                    1 if detail <= 2 => TrackerPowerPhase::WillWom {
+                        forced: detail == 2,
+                    },
+                    2 if detail == 0 => TrackerPowerPhase::WillShutdown,
+                    3 if detail == 0 => TrackerPowerPhase::Boot,
+                    4 if detail == 0 => TrackerPowerPhase::Wake,
+                    5 if detail == 0 => TrackerPowerPhase::WillReboot,
+                    6 if detail <= 2 => TrackerPowerPhase::WomCancelled {
+                        forced: detail == 2,
+                    },
+                    7 if detail == 0 => TrackerPowerPhase::WatchdogReset,
+                    _ => return None,
+                };
+                TrackerFirmwareEventKind::Power(power)
+            }
+            0x31 if event_code == 7 && phase == 1 && detail != 0 => {
+                TrackerFirmwareEventKind::ButtonClickGroup { count: detail }
+            }
+            _ => return None,
+        }
+    };
+    Some((
+        tracker_id,
+        TrackerFirmwareEvent {
+            source,
+            boot_nonce,
+            event_seq,
+            kind,
+        },
+    ))
 }
 
 fn legacy_data(raw: &[u8]) -> Option<TrackerData<'_>> {
@@ -488,7 +745,18 @@ impl<'a> Iterator for ReportPackets<'a> {
             if self.version == HidProtocolVersion::LegacyV2 {
                 let (raw, rest) = self.bytes.split_at(LEGACY_PACKET_SIZE);
                 self.bytes = rest;
-                if let Some(data) = legacy_data(raw) {
+                if raw[0] == RCV_HID_TYPE_CMD_ACK {
+                    if let Some(ack) = decode_tracker_events_ack(raw) {
+                        return Some(Packet::DongleEventsAck(ack));
+                    }
+                    if let Some((slot, event)) = decode_legacy_tracker_event(raw) {
+                        return Some(Packet::Tracker {
+                            slot,
+                            sequence: 0,
+                            data: TrackerData::LegacyTrackerEvent(event),
+                        });
+                    }
+                } else if let Some(data) = legacy_data(raw) {
                     return Some(Packet::Tracker {
                         slot: raw[1],
                         sequence: 0,
@@ -677,6 +945,7 @@ pub struct SlimeHidDecoder {
     model: Option<Box<str>>,
     manufacturer: Option<Box<str>>,
     firmware_date_unix: Option<i64>,
+    last_events_ack: Option<TrackerEventsAck>,
 }
 
 impl SlimeHidDecoder {
@@ -711,7 +980,13 @@ impl SlimeHidDecoder {
             model: None,
             manufacturer: None,
             firmware_date_unix: None,
+            last_events_ack: None,
         }
+    }
+
+    #[must_use]
+    pub const fn take_events_ack(&mut self) -> Option<TrackerEventsAck> {
+        self.last_events_ack.take()
     }
 
     #[must_use]
@@ -765,6 +1040,9 @@ impl SlimeHidDecoder {
                     data,
                 } => self.tracker_packet(slot, sequence, data, captured_at, &mut emit),
                 Packet::Dongle { info, .. } => self.dongle_packet(info, &mut emit),
+                Packet::DongleEventsAck(ack) => {
+                    self.last_events_ack = Some(ack);
+                }
             }
         }
         Ok(())
@@ -885,7 +1163,9 @@ impl SlimeHidDecoder {
         }
         let is_data_packet = !matches!(
             data,
-            TrackerData::LegacyRegister { .. } | TrackerData::TrackerList { .. }
+            TrackerData::LegacyRegister { .. }
+                | TrackerData::TrackerList { .. }
+                | TrackerData::LegacyTrackerEvent(_)
         );
         if is_data_packet {
             slot.seen_data = true;
@@ -982,6 +1262,30 @@ impl SlimeHidDecoder {
                     },
                 ));
                 legacy_action(slot, action, channel, captured_at, emit);
+            }
+            TrackerData::LegacyTrackerEvent(event) => {
+                if event.source == TrackerEventSource::Tracker {
+                    match event.kind {
+                        TrackerFirmwareEventKind::Power(TrackerPowerPhase::WillWom { .. }) => {
+                            emit(sleep_event(
+                                channel,
+                                captured_at,
+                                Some(TRACKER_EVENT_WOM_ADVANCE),
+                            ));
+                        }
+                        TrackerFirmwareEventKind::Power(TrackerPowerPhase::WomCancelled {
+                            ..
+                        }) => {
+                            emit(sleep_event(channel, captured_at, None));
+                        }
+                        _ => (),
+                    }
+                }
+                emit(IngressEvent::TrackerEvent {
+                    channel,
+                    captured_at,
+                    event,
+                });
             }
             TrackerData::Motion(motion) if motion.sensor.is_none() => {
                 emit(sample_event(channel, captured_at, motion))
@@ -1532,5 +1836,324 @@ mod tests {
             })
             .expect("error status");
         assert!(err_pos > reg_pos);
+    }
+
+    #[test]
+    fn encodes_tracker_events_control_commands() {
+        let query = Command::query_tracker_events(1).encode();
+        assert_eq!(
+            &query[..10],
+            &[
+                0,
+                RCV_HID_TYPE_CMD,
+                1,
+                RCV_HID_OP_TRACKER_EVENTS,
+                0,
+                TRACKER_EVENT_VERSION,
+                TRACKER_EVENT_ACTION_QUERY,
+                ALL_TRACKERS,
+                0,
+                0,
+            ]
+        );
+        assert!(query[10..].iter().all(|&b| b == 0));
+
+        let sub = Command::subscribe_tracker_events(2, TRACKER_EVENT_MASK_ALL).encode();
+        assert_eq!(
+            &sub[..9],
+            &[
+                0,
+                RCV_HID_TYPE_CMD,
+                2,
+                RCV_HID_OP_TRACKER_EVENTS,
+                0,
+                TRACKER_EVENT_VERSION,
+                TRACKER_EVENT_ACTION_SUBSCRIBE,
+                ALL_TRACKERS,
+                TRACKER_EVENT_MASK_ALL,
+            ]
+        );
+
+        let renew = Command::renew_tracker_events(3, TRACKER_EVENT_MASK_ALL).encode();
+        assert_eq!(renew[6], TRACKER_EVENT_ACTION_RENEW);
+        assert_eq!(renew[8], TRACKER_EVENT_MASK_ALL);
+
+        let unsub = Command::unsubscribe_tracker_events(4).encode();
+        assert_eq!(unsub[6], TRACKER_EVENT_ACTION_UNSUBSCRIBE);
+        assert_eq!(unsub[8], 0);
+    }
+
+    #[test]
+    fn decodes_tracker_events_ack_and_all_event_kinds() {
+        let mut codec = decoder();
+        let at = CaptureTime(MonoTime::from_elapsed(Duration::from_secs(10)));
+
+        // Record 0: ACK for query/subscribe (seq=1, op=224, status=OK, ver=1, caps=0x3f, lease=15000ms, active=1, mask=0x1f)
+        // Record 1: Power WILL_WOM (normal) for tracker 3
+        // Record 2: TrackerRest (NotRest, Observed) for tracker 3
+        // Record 3: Calibration (ImuZro, auto, End, Success, op_id=42, phase=16 APPLIED, detail=0) for tracker 3
+        let mut report = [0u8; HID_REPORT_SIZE];
+        let lease = 15_000u16.to_le_bytes();
+        report[0..16].copy_from_slice(&[
+            RCV_HID_TYPE_CMD_ACK,
+            1,
+            RCV_HID_OP_TRACKER_EVENTS,
+            TRACKER_EVENT_STATUS_OK,
+            TRACKER_EVENT_VERSION,
+            0x3f,
+            3,
+            10,
+            0xd0,
+            0x07,
+            0x10,
+            0x27,
+            lease[0],
+            lease[1],
+            ALL_TRACKERS,
+            0x01 | (TRACKER_EVENT_MASK_ALL << 1),
+        ]);
+        report[16..32].copy_from_slice(&[
+            RCV_HID_TYPE_CMD_ACK,
+            0,
+            RCV_HID_OP_TRACKER_EVENT,
+            7, // NOTICE, outcome=NONE
+            3, // tracker_id
+            0x11,
+            0x22,
+            0x33,
+            0x44, // nonce
+            1,
+            0, // seq=1
+            0,
+            0,    // op_id=0
+            0x30, // POWER
+            1,    // WILL_WOM
+            1,    // WOM_NORMAL
+        ]);
+        report[32..48].copy_from_slice(&[
+            RCV_HID_TYPE_CMD_ACK,
+            0,
+            RCV_HID_OP_TRACKER_EVENT,
+            6, // STATE, outcome=NONE
+            3,
+            0x11,
+            0x22,
+            0x33,
+            0x44,
+            2,
+            0,
+            0,
+            0,
+            0x20, // TRACKER_REST
+            0,    // NOT_REST
+            0,    // OBSERVED
+        ]);
+        report[48..64].copy_from_slice(&[
+            RCV_HID_TYPE_CMD_ACK,
+            0,
+            RCV_HID_OP_TRACKER_EVENT,
+            4 | (1 << 4), // END | SUCCESS
+            3,
+            0x11,
+            0x22,
+            0x33,
+            0x44,
+            3,
+            0,
+            42,
+            0,        // op_id=42
+            1 | 0x80, // IMU_ZRO | AUTO
+            16,       // APPLIED
+            0,        // REASON_NONE
+        ]);
+
+        let mut events = Vec::new();
+        codec
+            .decode_report(&report, at, |event| events.push(event))
+            .unwrap();
+
+        let ack = codec.take_events_ack().expect("events ACK decoded");
+        assert!(ack.supports_tracker_events());
+        assert_eq!(ack.seq, 1);
+        assert_eq!(ack.lease_ms, 15_000);
+        assert!(ack.active);
+        assert_eq!(ack.kind_mask, TRACKER_EVENT_MASK_ALL);
+
+        // No TrackerRegistered should be emitted from tracker events alone.
+        assert!(
+            !events
+                .iter()
+                .any(|e| matches!(e, IngressEvent::TrackerRegistered { .. }))
+        );
+        // WILL_WOM projects to a +5s WakeOnMotion deadline AND emits TrackerEvent.
+        assert!(events.iter().any(|e| matches!(
+            e,
+            IngressEvent::WakeOnMotion {
+                channel: LiveChannel {
+                    channel: ChannelIndex(3),
+                    ..
+                },
+                deadline: Some(d),
+                ..
+            } if *d == MonoTime::from_elapsed(Duration::from_secs(15))
+        )));
+        assert!(events.iter().any(|e| matches!(
+            e,
+            IngressEvent::TrackerEvent {
+                channel: LiveChannel {
+                    channel: ChannelIndex(3),
+                    ..
+                },
+                event: TrackerFirmwareEvent {
+                    source: TrackerEventSource::Tracker,
+                    boot_nonce: 0x4433_2211,
+                    event_seq: 2,
+                    kind: TrackerFirmwareEventKind::TrackerRest {
+                        state: TrackerRestState::NotRest,
+                        detail: TrackerRestDetail::Observed,
+                    },
+                },
+                ..
+            }
+        )));
+        assert!(events.iter().any(|e| matches!(
+            e,
+            IngressEvent::TrackerEvent {
+                event: TrackerFirmwareEvent {
+                    kind: TrackerFirmwareEventKind::Calibration {
+                        kind: TrackerCalibrationKind::ImuZro,
+                        auto_origin: true,
+                        event: TrackerCalibrationEvent::End,
+                        outcome: TrackerCalibrationOutcome::Success,
+                        operation_id: 42,
+                        phase: 16,
+                        detail: 0,
+                    },
+                    ..
+                },
+                ..
+            }
+        )));
+
+        // Receiver observation (op=226, outcome=UNKNOWN) + WOM_CANCELLED + FusionRest + ButtonClickGroup.
+        let mut report2 = [254u8; HID_REPORT_SIZE];
+        report2[0..16].copy_from_slice(&[
+            RCV_HID_TYPE_CMD_ACK,
+            0,
+            RCV_HID_OP_TRACKER_OBSERVATION,
+            6 | (5 << 4), // STATE | UNKNOWN
+            3,
+            0x11,
+            0x22,
+            0x33,
+            0x44,
+            4,
+            0,
+            0,
+            0,
+            0x20, // TRACKER_REST
+            2,    // UNKNOWN
+            3,    // NO_FRESH_FRAME
+        ]);
+        report2[16..32].copy_from_slice(&[
+            RCV_HID_TYPE_CMD_ACK,
+            0,
+            RCV_HID_OP_TRACKER_EVENT,
+            7, // NOTICE | NONE
+            3,
+            0x11,
+            0x22,
+            0x33,
+            0x44,
+            5,
+            0,
+            0,
+            0,
+            0x30, // POWER
+            6,    // WOM_CANCELLED
+            2,    // FORCED
+        ]);
+        report2[32..48].copy_from_slice(&[
+            RCV_HID_TYPE_CMD_ACK,
+            0,
+            RCV_HID_OP_TRACKER_EVENT,
+            6,
+            3,
+            0x11,
+            0x22,
+            0x33,
+            0x44,
+            6,
+            0,
+            0,
+            0,
+            0x21, // FUSION_REST
+            1,    // REST_DETECTED
+            2,    // EQF
+        ]);
+        report2[48..64].copy_from_slice(&[
+            RCV_HID_TYPE_CMD_ACK,
+            0,
+            RCV_HID_OP_TRACKER_EVENT,
+            7,
+            3,
+            0x11,
+            0x22,
+            0x33,
+            0x44,
+            7,
+            0,
+            0,
+            0,
+            0x31, // BUTTON
+            1,    // CLICK_GROUP
+            3,    // 3 clicks
+        ]);
+        events.clear();
+        codec
+            .decode_report(&report2, at, |event| events.push(event))
+            .unwrap();
+        assert!(events.iter().any(|e| matches!(
+            e,
+            IngressEvent::TrackerEvent {
+                event: TrackerFirmwareEvent {
+                    source: TrackerEventSource::Receiver,
+                    kind: TrackerFirmwareEventKind::TrackerRest {
+                        state: TrackerRestState::Unknown,
+                        detail: TrackerRestDetail::NoFreshFrame,
+                    },
+                    ..
+                },
+                ..
+            }
+        )));
+        assert!(
+            events
+                .iter()
+                .any(|e| matches!(e, IngressEvent::WakeOnMotion { deadline: None, .. }))
+        );
+        assert!(events.iter().any(|e| matches!(
+            e,
+            IngressEvent::TrackerEvent {
+                event: TrackerFirmwareEvent {
+                    kind: TrackerFirmwareEventKind::FusionRest {
+                        state: FusionRestState::RestDetected,
+                        backend: FusionBackend::Eqf,
+                    },
+                    ..
+                },
+                ..
+            }
+        )));
+        assert!(events.iter().any(|e| matches!(
+            e,
+            IngressEvent::TrackerEvent {
+                event: TrackerFirmwareEvent {
+                    kind: TrackerFirmwareEventKind::ButtonClickGroup { count: 3 },
+                    ..
+                },
+                ..
+            }
+        )));
     }
 }

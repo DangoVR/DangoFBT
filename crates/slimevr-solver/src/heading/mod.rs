@@ -59,6 +59,8 @@ pub struct HeadingTrackerSnapshot {
     /// True only when `raw` reflects a fresh rotation observation at this step rather than a
     /// stale/held fallback from an earlier sample.
     pub rotation_fresh: bool,
+    /// True when on-tracker hardware rest telemetry explicitly reports active motion.
+    pub firmware_moving: bool,
     pub joint_axes: JointSensorAxes,
 }
 
@@ -317,6 +319,7 @@ impl HeadingEstimator {
                 snap.accel_mps2,
                 snap.status,
                 snap.rotation_fresh,
+                snap.firmware_moving,
                 snap.prior_rate_rad_s,
                 common_mode_yaw_rate,
                 dt_s as f32,
@@ -553,6 +556,7 @@ mod tests {
             prior_rate_rad_s: prior_rate_deg_s.to_radians(),
             enabled: true,
             rotation_fresh: true,
+            firmware_moving: false,
             joint_axes: JointSensorAxes::default(),
         }
     }

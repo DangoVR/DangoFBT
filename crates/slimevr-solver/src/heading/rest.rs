@@ -108,6 +108,7 @@ impl RestDetector {
         accel_mps2: Option<Vector<SensorSpace>>,
         status: ActiveStatus,
         rotation_fresh: bool,
+        firmware_moving: bool,
         prior_rate_rad_s: f32,
         common_mode_yaw_rate_rad_s: Option<f32>,
         step_dt_s: f32,
@@ -128,7 +129,8 @@ impl RestDetector {
         let base_world = calibration.calibrated(raw, 0.0);
         let calibrated = calibration.calibrated(raw, current_delta_rad);
         let prev_base = self.prev_step_base.replace(base_world);
-        let low_accel = accel_mps2.is_none_or(|a| a.length() <= ENTRY_MAX_ACCEL_MPS2);
+        let low_accel =
+            !firmware_moving && accel_mps2.is_none_or(|a| a.length() <= ENTRY_MAX_ACCEL_MPS2);
 
         // Common-mode chair-spin guard: if multiple fresh devices rotate cohesively in yaw
         // angular velocity, treat matching yaw motion as genuine body/chair rotation rather than drift.
@@ -173,7 +175,7 @@ impl RestDetector {
         let tilted = self
             .rest_tilt_ref
             .is_some_and(|tref| tilt_angle_between(tref, calibrated) > REST_EXIT_TILT_RAD);
-        if high_accel || tilted {
+        if firmware_moving || high_accel || tilted {
             self.exit_resting(at, raw, base_world, calibrated);
             return 0.0;
         }

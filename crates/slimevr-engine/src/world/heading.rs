@@ -101,6 +101,7 @@ impl World {
                 prior_rate_rad_s,
                 enabled: tracker_enabled,
                 rotation_fresh,
+                firmware_moving: input.firmware_moving_at(at),
                 joint_axes: input.joint_axes,
             });
             slot_keys[bone.index()] = Some((row.key, tracker_enabled, status));

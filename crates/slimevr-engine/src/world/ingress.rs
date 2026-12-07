@@ -1,8 +1,11 @@
 use std::collections::btree_map::Entry;
 
 use slimevr_domain::{
-    Bone, CaptureTime, DongleId, IngressEvent, LiveChannel, MonoTime, Rotation, SessionId,
-    TrackerHardwareMeta, TrackerIdentity, TrackerKey, TrackerStatus, TransportOrigin,
+    Bone, CaptureTime, DongleId, FusionBackend, IngressEvent, LiveChannel, MonoTime, Rotation,
+    SessionId, TrackerCalibrationEvent, TrackerCalibrationKind, TrackerCalibrationOutcome,
+    TrackerEventSource, TrackerFirmwareEvent, TrackerFirmwareEventKind, TrackerHardwareMeta,
+    TrackerIdentity, TrackerKey, TrackerPowerPhase, TrackerRestDetail, TrackerRestState,
+    TrackerStatus, TransportOrigin,
 };
 use slimevr_solver::SkeletonSolver;
 use slimevr_state::{DongleSummary, TrackerFacts, TrackerWarmupState};
@@ -99,6 +102,11 @@ impl World {
                 captured_at,
                 ..
             } => self.on_button_action(*channel, *captured_at, solver),
+            IngressEvent::TrackerEvent {
+                channel,
+                captured_at,
+                event,
+            } => self.on_tracker_event(*channel, *captured_at, *event, solver),
             IngressEvent::ContinuityGap {
                 session, channel, ..
             } => self.on_continuity_gap(*session, *channel),
@@ -384,6 +392,128 @@ impl World {
         );
         if self.calibration.tap_detector.last_setup_tap() != prev_tap {
             self.bump_calibration_status();
+        }
+    }
+
+    fn on_tracker_event(
+        &mut self,
+        channel: LiveChannel,
+        captured_at: CaptureTime,
+        event: TrackerFirmwareEvent,
+        solver: &mut SkeletonSolver,
+    ) {
+        let Some(key) = self.channel_key(channel) else {
+            return;
+        };
+        let assigned_bone = self.trackers.get(key).and_then(|row| row.assigned_bone);
+        match event.kind {
+            TrackerFirmwareEventKind::Power(phase)
+                if event.source == TrackerEventSource::Tracker =>
+            {
+                match phase {
+                    TrackerPowerPhase::WillWom { .. } | TrackerPowerPhase::WomCancelled { .. } => {
+                        // WakeOnMotion event is already emitted by the HID decoder.
+                    }
+                    TrackerPowerPhase::WillShutdown | TrackerPowerPhase::WillReboot => {
+                        if let Some(input) = self.inputs.get_mut(&key) {
+                            input.wom_deadline = None;
+                            input.heading_gap_pending = true;
+                        }
+                    }
+                    TrackerPowerPhase::Wake => {
+                        if let Some(input) = self.inputs.get_mut(&key) {
+                            input.wom_deadline = None;
+                            input.heading_gap_pending = true;
+                            input.firmware_rest = None;
+                        }
+                        if let Some(bone) = assigned_bone {
+                            self.heading.on_continuity_gap(bone);
+                        }
+                        self.touch(key, captured_at);
+                        self.sync_status(key, solver);
+                    }
+                    TrackerPowerPhase::Boot | TrackerPowerPhase::WatchdogReset => {
+                        if let Some(input) = self.inputs.get_mut(&key) {
+                            input.wom_deadline = None;
+                            input.heading_gap_pending = true;
+                            input.firmware_rest = None;
+                        }
+                        self.invalidate_stay_aligned_drift(key);
+                        self.touch(key, captured_at);
+                        self.sync_status(key, solver);
+                    }
+                }
+            }
+            TrackerFirmwareEventKind::TrackerRest { state, detail } => {
+                if let Some(input) = self.inputs.get_mut(&key) {
+                    if event.source == TrackerEventSource::Tracker
+                        && detail == TrackerRestDetail::Observed
+                        && matches!(state, TrackerRestState::Rest | TrackerRestState::NotRest)
+                    {
+                        input.firmware_rest =
+                            Some((captured_at.0, state == TrackerRestState::Rest));
+                    } else {
+                        input.firmware_rest = None;
+                    }
+                }
+            }
+            TrackerFirmwareEventKind::FusionRest { backend, .. } => {
+                if backend != FusionBackend::Unknown
+                    && let Some(input) = self.inputs.get_mut(&key)
+                {
+                    input.fusion_backend = Some(backend);
+                }
+            }
+            TrackerFirmwareEventKind::Calibration {
+                kind,
+                event: cal_event,
+                outcome,
+                ..
+            } if event.source == TrackerEventSource::Tracker => {
+                if matches!(
+                    kind,
+                    TrackerCalibrationKind::ImuZro | TrackerCalibrationKind::TcalBoot
+                ) {
+                    let completed = match (cal_event, outcome) {
+                        (TrackerCalibrationEvent::End, TrackerCalibrationOutcome::Success) => {
+                            Some(true)
+                        }
+                        (TrackerCalibrationEvent::Accepted | TrackerCalibrationEvent::Begin, _)
+                            if kind == TrackerCalibrationKind::ImuZro =>
+                        {
+                            Some(false)
+                        }
+                        _ => None,
+                    };
+                    if let Some(completed) = completed {
+                        self.trackers
+                            .set_rest_calibration(key, Some(completed))
+                            .expect("registered calibration tracker");
+                        self.changed();
+                    }
+                }
+                if cal_event == TrackerCalibrationEvent::End
+                    && outcome == TrackerCalibrationOutcome::Success
+                    && matches!(
+                        kind,
+                        TrackerCalibrationKind::ImuZro
+                            | TrackerCalibrationKind::TcalBoot
+                            | TrackerCalibrationKind::TcalRuntime
+                            | TrackerCalibrationKind::MagManual
+                            | TrackerCalibrationKind::MagOnline
+                    )
+                {
+                    if let Some(input) = self.inputs.get_mut(&key) {
+                        input.heading_gap_pending = true;
+                    }
+                    if let Some(bone) = assigned_bone {
+                        self.heading.on_continuity_gap(bone);
+                    }
+                }
+            }
+            TrackerFirmwareEventKind::Power(_)
+            | TrackerFirmwareEventKind::Calibration { .. }
+            | TrackerFirmwareEventKind::ButtonClickGroup { .. } => (),
         }
     }
 

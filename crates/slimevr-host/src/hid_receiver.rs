@@ -4,9 +4,10 @@ use std::fmt;
 use std::io;
 use std::time::Duration;
 
-use slimevr_domain::{DongleHardwareMeta, DongleId, IngressEvent, TransportOrigin};
+use slimevr_domain::{DongleHardwareMeta, DongleId, IngressEvent, MonoTime, TransportOrigin};
 use slimevr_protocol::hid::{
     Command, HID_REPORT_SIZE, HidProtocolVersion, ReportPackets, SlimeHidDecoder,
+    TRACKER_EVENT_MASK_ALL, TRACKER_EVENT_STATUS_ENOENT, TRACKER_EVENT_STATUS_OK, TrackerEventsAck,
 };
 
 use crate::{IngressError, IngressPort, RunningServer};
@@ -14,8 +15,195 @@ use crate::{IngressError, IngressPort, RunningServer};
 /// Number of consecutive empty reads before the receiver must be reopened.
 pub const REOPEN_EMPTY_READ_THRESHOLD: u8 = 30;
 const READ_TIMEOUT: Duration = Duration::from_millis(100);
+const TRACKER_EVENTS_PROBE_TIMEOUT: Duration = Duration::from_millis(1500);
+const TRACKER_EVENTS_DEFAULT_LEASE_MS: u16 = 15_000;
+const TRACKER_EVENTS_RESUBSCRIBE_BACKOFF: Duration = Duration::from_secs(2);
 
 type DecoderSession<'a> = (SlimeHidDecoder, &'a IngressPort);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LegacyEventsState {
+    Inactive,
+    Probing {
+        sent_at: MonoTime,
+        seq: u8,
+    },
+    Subscribing {
+        sent_at: MonoTime,
+        seq: u8,
+        interval: Duration,
+    },
+    Subscribed {
+        next_renew: MonoTime,
+        interval: Duration,
+    },
+    RetrySubscribe {
+        at: MonoTime,
+        interval: Duration,
+    },
+    Unsupported,
+}
+
+#[derive(Debug)]
+struct LegacyEventsClient {
+    state: LegacyEventsState,
+    next_seq: u8,
+}
+
+impl LegacyEventsClient {
+    const fn new() -> Self {
+        Self {
+            state: LegacyEventsState::Inactive,
+            next_seq: 1,
+        }
+    }
+
+    fn alloc_seq(&mut self) -> u8 {
+        let seq = self.next_seq;
+        self.next_seq = seq.wrapping_add(1).max(1);
+        seq
+    }
+
+    fn renew_interval(lease_ms: u16) -> Duration {
+        let effective = if lease_ms == 0 {
+            TRACKER_EVENTS_DEFAULT_LEASE_MS
+        } else {
+            lease_ms
+        };
+        let third_ms = u64::from(effective) / 3;
+        Duration::from_millis(third_ms.clamp(2_000, 10_000))
+    }
+
+    fn start_probe(
+        &mut self,
+        device: &mut impl HidDeviceTransport,
+        now: MonoTime,
+    ) -> io::Result<()> {
+        let seq = self.alloc_seq();
+        send_command(device, Command::query_tracker_events(seq))?;
+        self.state = LegacyEventsState::Probing { sent_at: now, seq };
+        Ok(())
+    }
+
+    fn on_ack(
+        &mut self,
+        device: &mut impl HidDeviceTransport,
+        ack: TrackerEventsAck,
+        now: MonoTime,
+    ) -> io::Result<()> {
+        match self.state {
+            LegacyEventsState::Probing { seq, .. } if ack.seq == seq => {
+                if ack.supports_tracker_events() {
+                    let interval = Self::renew_interval(ack.lease_ms);
+                    let sub_seq = self.alloc_seq();
+                    send_command(
+                        device,
+                        Command::subscribe_tracker_events(sub_seq, TRACKER_EVENT_MASK_ALL),
+                    )?;
+                    self.state = LegacyEventsState::Subscribing {
+                        sent_at: now,
+                        seq: sub_seq,
+                        interval,
+                    };
+                } else {
+                    self.state = LegacyEventsState::Unsupported;
+                }
+            }
+            LegacyEventsState::Subscribing { seq, interval, .. } if ack.seq == seq => {
+                if ack.supports_tracker_events() && ack.active {
+                    let interval = if ack.lease_ms > 0 {
+                        Self::renew_interval(ack.lease_ms)
+                    } else {
+                        interval
+                    };
+                    self.state = LegacyEventsState::Subscribed {
+                        next_renew: MonoTime::from_elapsed(now.as_duration() + interval),
+                        interval,
+                    };
+                } else {
+                    self.state = LegacyEventsState::Unsupported;
+                }
+            }
+            LegacyEventsState::Subscribed { interval, .. } => {
+                if ack.status == TRACKER_EVENT_STATUS_OK && ack.active {
+                    let interval = if ack.lease_ms > 0 {
+                        Self::renew_interval(ack.lease_ms)
+                    } else {
+                        interval
+                    };
+                    self.state = LegacyEventsState::Subscribed {
+                        next_renew: MonoTime::from_elapsed(now.as_duration() + interval),
+                        interval,
+                    };
+                } else if ack.status == TRACKER_EVENT_STATUS_ENOENT || !ack.active {
+                    self.state = LegacyEventsState::RetrySubscribe {
+                        at: MonoTime::from_elapsed(
+                            now.as_duration() + TRACKER_EVENTS_RESUBSCRIBE_BACKOFF,
+                        ),
+                        interval,
+                    };
+                } else {
+                    self.state = LegacyEventsState::Unsupported;
+                }
+            }
+            _ => (),
+        }
+        Ok(())
+    }
+
+    fn tick(&mut self, device: &mut impl HidDeviceTransport, now: MonoTime) -> io::Result<()> {
+        match self.state {
+            LegacyEventsState::Probing { sent_at, .. }
+            | LegacyEventsState::Subscribing { sent_at, .. } => {
+                if now
+                    .checked_since(sent_at)
+                    .is_some_and(|dt| dt >= TRACKER_EVENTS_PROBE_TIMEOUT)
+                {
+                    self.state = LegacyEventsState::Unsupported;
+                }
+            }
+            LegacyEventsState::Subscribed {
+                next_renew,
+                interval,
+            } if now >= next_renew => {
+                let seq = self.alloc_seq();
+                send_command(
+                    device,
+                    Command::renew_tracker_events(seq, TRACKER_EVENT_MASK_ALL),
+                )?;
+                self.state = LegacyEventsState::Subscribed {
+                    next_renew: MonoTime::from_elapsed(now.as_duration() + interval),
+                    interval,
+                };
+            }
+            LegacyEventsState::RetrySubscribe { at, interval } if now >= at => {
+                let seq = self.alloc_seq();
+                send_command(
+                    device,
+                    Command::subscribe_tracker_events(seq, TRACKER_EVENT_MASK_ALL),
+                )?;
+                self.state = LegacyEventsState::Subscribing {
+                    sent_at: now,
+                    seq,
+                    interval,
+                };
+            }
+            _ => (),
+        }
+        Ok(())
+    }
+
+    fn unsubscribe_best_effort(&mut self, device: &mut impl HidDeviceTransport) {
+        if matches!(
+            self.state,
+            LegacyEventsState::Subscribed { .. } | LegacyEventsState::Subscribing { .. }
+        ) {
+            let seq = self.alloc_seq();
+            let _ = send_command(device, Command::unsubscribe_tracker_events(seq));
+        }
+        self.state = LegacyEventsState::Inactive;
+    }
+}
 
 /// One open HID receiver. Report sizes are the bytes seen by the protocol codec.
 pub trait HidDeviceTransport {
@@ -178,6 +366,7 @@ impl HidReceiverLoop {
         send_command(device, Command::ServerHello)?;
         let mut buf = [0; HID_REPORT_SIZE];
         let mut empty_reads: u8 = 0;
+        let mut events_client = LegacyEventsClient::new();
         while !should_stop() {
             let len = match device.read_report(&mut buf, READ_TIMEOUT) {
                 Ok(len) => len,
@@ -200,6 +389,7 @@ impl HidReceiverLoop {
                 {
                     return Ok(HidReceiverExit::Reopen);
                 }
+                events_client.tick(device, self.legacy_ingress.now().0)?;
                 continue;
             }
             let captured_at = self.legacy_ingress.now();
@@ -225,18 +415,21 @@ impl HidReceiverLoop {
                 *session = Some((SlimeHidDecoder::new(id), ingress));
                 if is_v3 {
                     send_command(device, Command::SendTrackersList)?;
-                } else if let Some(serial) = device.serial_number() {
-                    ingress.push_lifecycle(IngressEvent::DongleAttached {
-                        session: id,
-                        dongle: DongleId(serial.into()),
-                        meta: with_usb_descriptors(
-                            device,
-                            DongleHardwareMeta {
-                                protocol_version: Some(2),
-                                ..Default::default()
-                            },
-                        ),
-                    })?;
+                } else {
+                    if let Some(serial) = device.serial_number() {
+                        ingress.push_lifecycle(IngressEvent::DongleAttached {
+                            session: id,
+                            dongle: DongleId(serial.into()),
+                            meta: with_usb_descriptors(
+                                device,
+                                DongleHardwareMeta {
+                                    protocol_version: Some(2),
+                                    ..Default::default()
+                                },
+                            ),
+                        })?;
+                    }
+                    events_client.start_probe(device, captured_at.0)?;
                 }
             }
             let Some((decoder, ingress)) = session else {
@@ -268,7 +461,12 @@ impl HidReceiverLoop {
                 }
             });
             result?;
+            if let Some(ack) = decoder.take_events_ack() {
+                events_client.on_ack(device, ack, captured_at.0)?;
+            }
+            events_client.tick(device, captured_at.0)?;
         }
+        events_client.unsubscribe_best_effort(device);
         Ok(HidReceiverExit::Stopped)
     }
 }
@@ -384,10 +582,11 @@ mod tests {
             HidReceiverExit::Reopen
         );
         assert_eq!(reads, 60);
-        assert_eq!(writes.len(), 1);
+        assert_eq!(writes.len(), 2);
         assert_eq!(&writes[0][..5], &SLIME_HID_SERVER_HELLO);
         assert_eq!(writes[0].len(), HID_REPORT_SIZE);
         assert!(writes[0][5..].iter().all(|&byte| byte == 0));
+        assert_eq!(&writes[1], &Command::query_tracker_events(1).encode());
     }
 
     #[test]
@@ -436,7 +635,13 @@ mod tests {
         ];
         let legacy_reports = [&legacy[..]];
         let v3_reports = [&v3[..], &details[..]];
-        for (reports, expected_writes) in [(&legacy_reports[..], 1), (&v3_reports[..], 2)] {
+        for (reports, second_write) in [
+            (
+                &legacy_reports[..],
+                Command::query_tracker_events(1).encode(),
+            ),
+            (&v3_reports[..], Command::SendTrackersList.encode()),
+        ] {
             let next = std::cell::Cell::new(0);
             let mut writes = Vec::new();
             let device = MockDevice {
@@ -452,11 +657,9 @@ mod tests {
                 runtime.run(device, || next.get() == reports.len()).unwrap(),
                 HidReceiverExit::Stopped
             );
-            assert_eq!(writes.len(), expected_writes);
+            assert_eq!(writes.len(), 2);
             assert_eq!(&writes[0][..5], &SLIME_HID_SERVER_HELLO);
-            if expected_writes == 2 {
-                assert_eq!(&writes[1], &Command::SendTrackersList.encode());
-            }
+            assert_eq!(&writes[1], &second_write);
         }
 
         let engine = server.handle();
@@ -516,5 +719,170 @@ mod tests {
             );
             thread::sleep(Duration::from_millis(2));
         }
+    }
+
+    #[test]
+    fn legacy_receiver_probes_subscribes_and_unsubscribes_cleanly() {
+        use slimevr_protocol::hid::{
+            RCV_HID_OP_TRACKER_EVENTS, RCV_HID_TYPE_CMD_ACK, TRACKER_EVENT_VERSION,
+        };
+
+        let (_dir, server) = test_server("events-sub");
+        let runtime = HidReceiverLoop::new(&server);
+
+        let mut keepalive = [254u8; HID_REPORT_SIZE];
+        keepalive[..8].copy_from_slice(&[255, 0, 1, 2, 3, 4, 5, 6]);
+
+        let make_ack = |seq: u8, active: bool| {
+            let mut report = [254u8; HID_REPORT_SIZE];
+            let lease = 15_000u16.to_le_bytes();
+            report[..16].copy_from_slice(&[
+                RCV_HID_TYPE_CMD_ACK,
+                seq,
+                RCV_HID_OP_TRACKER_EVENTS,
+                TRACKER_EVENT_STATUS_OK,
+                TRACKER_EVENT_VERSION,
+                0x3f,
+                3,
+                10,
+                0xd0,
+                0x07,
+                0x10,
+                0x27,
+                lease[0],
+                lease[1],
+                255,
+                u8::from(active) | (TRACKER_EVENT_MASK_ALL << 1),
+            ]);
+            report
+        };
+
+        let probe_ack = make_ack(1, false);
+        let sub_ack = make_ack(2, true);
+        let reports = [&keepalive[..], &probe_ack[..], &sub_ack[..]];
+        let next = std::cell::Cell::new(0);
+        let mut writes = Vec::new();
+        let device = MockDevice {
+            writes: &mut writes,
+            read: |buf: &mut [u8; HID_REPORT_SIZE]| {
+                let report = reports[next.get()];
+                next.set(next.get() + 1);
+                buf[..report.len()].copy_from_slice(report);
+                Ok(report.len())
+            },
+        };
+        assert_eq!(
+            runtime.run(device, || next.get() == reports.len()).unwrap(),
+            HidReceiverExit::Stopped
+        );
+        assert_eq!(writes.len(), 4);
+        assert_eq!(&writes[0][..5], &SLIME_HID_SERVER_HELLO);
+        assert_eq!(&writes[1], &Command::query_tracker_events(1).encode());
+        assert_eq!(
+            &writes[2],
+            &Command::subscribe_tracker_events(2, TRACKER_EVENT_MASK_ALL).encode()
+        );
+        assert_eq!(&writes[3], &Command::unsubscribe_tracker_events(3).encode());
+    }
+
+    #[test]
+    fn legacy_events_client_renews_and_handles_stock_timeout() {
+        let mut writes = Vec::new();
+        let mut device = MockDevice {
+            writes: &mut writes,
+            read: |_: &mut [u8; HID_REPORT_SIZE]| Ok(0),
+        };
+        let t0 = MonoTime::from_elapsed(Duration::from_secs(1));
+        let mut client = LegacyEventsClient::new();
+        client.start_probe(&mut device, t0).unwrap();
+        assert_eq!(device.writes.len(), 1);
+
+        // Stock receiver never ACKs -> after 1.5s it transitions to Unsupported and stops sending.
+        client
+            .tick(
+                &mut device,
+                MonoTime::from_elapsed(Duration::from_millis(2_600)),
+            )
+            .unwrap();
+        assert_eq!(client.state, LegacyEventsState::Unsupported);
+        assert_eq!(device.writes.len(), 1);
+
+        // Fork receiver ACKs -> subscribes -> renews after lease/3 (5s) -> re-subscribes after ENOENT.
+        let mut client = LegacyEventsClient::new();
+        device.writes.clear();
+        client.start_probe(&mut device, t0).unwrap();
+        client
+            .on_ack(
+                &mut device,
+                TrackerEventsAck {
+                    seq: 1,
+                    status: TRACKER_EVENT_STATUS_OK,
+                    version: 1,
+                    capabilities: 0x3f,
+                    lease_ms: 15_000,
+                    filter: 255,
+                    active: false,
+                    kind_mask: 0,
+                },
+                MonoTime::from_elapsed(Duration::from_millis(1_100)),
+            )
+            .unwrap();
+        assert_eq!(
+            device.writes[1],
+            Command::subscribe_tracker_events(2, TRACKER_EVENT_MASK_ALL).encode()
+        );
+        client
+            .on_ack(
+                &mut device,
+                TrackerEventsAck {
+                    seq: 2,
+                    status: TRACKER_EVENT_STATUS_OK,
+                    version: 1,
+                    capabilities: 0x3f,
+                    lease_ms: 15_000,
+                    filter: 255,
+                    active: true,
+                    kind_mask: TRACKER_EVENT_MASK_ALL,
+                },
+                MonoTime::from_elapsed(Duration::from_millis(1_200)),
+            )
+            .unwrap();
+        client
+            .tick(
+                &mut device,
+                MonoTime::from_elapsed(Duration::from_millis(6_200)),
+            )
+            .unwrap();
+        assert_eq!(
+            device.writes[2],
+            Command::renew_tracker_events(3, TRACKER_EVENT_MASK_ALL).encode()
+        );
+        // ENOENT triggers re-subscribe after backoff.
+        client
+            .on_ack(
+                &mut device,
+                TrackerEventsAck {
+                    seq: 3,
+                    status: TRACKER_EVENT_STATUS_ENOENT,
+                    version: 1,
+                    capabilities: 0x3f,
+                    lease_ms: 15_000,
+                    filter: 255,
+                    active: false,
+                    kind_mask: 0,
+                },
+                MonoTime::from_elapsed(Duration::from_millis(6_300)),
+            )
+            .unwrap();
+        client
+            .tick(
+                &mut device,
+                MonoTime::from_elapsed(Duration::from_millis(8_300)),
+            )
+            .unwrap();
+        assert_eq!(
+            device.writes[3],
+            Command::subscribe_tracker_events(4, TRACKER_EVENT_MASK_ALL).encode()
+        );
     }
 }

@@ -1717,3 +1717,343 @@ fn bench_13_wom_sleep_telemetry_wake_and_stale_samples_never_falsely_lock_or_abs
         "first rotation after telemetry-preceded WOM wake must re-baseline without absorbing cross-sleep jump, got {after_wake_yaw:.3} deg"
     );
 }
+
+#[test]
+fn legacy_hid_tracker_events_drive_wom_sleep_boot_reset_firmware_rest_and_calibration() {
+    use slimevr_domain::{
+        TrackerCalibrationEvent, TrackerCalibrationKind, TrackerCalibrationOutcome,
+        TrackerEventSource, TrackerFirmwareEvent, TrackerFirmwareEventKind, TrackerPowerPhase,
+        TrackerRestDetail, TrackerRestState,
+    };
+
+    let bones = [Bone::Hip, Bone::LeftUpperLeg];
+    let (mut core, mut ring, _head_ch, imus) = setup_rig(true, false, &bones);
+    let mut sink = LastPoseSink::default();
+    let hip_ch = imus.iter().find(|&&(b, _, _)| b == Bone::Hip).unwrap().1;
+    let thigh_ch = imus
+        .iter()
+        .find(|&&(b, _, _)| b == Bone::LeftUpperLeg)
+        .unwrap()
+        .1;
+
+    let tracker_event = |ch, t_ms: u64, seq: u16, kind: TrackerFirmwareEventKind| {
+        WorldInput::Ingress(IngressEvent::TrackerEvent {
+            channel: ch,
+            captured_at: CaptureTime(ms(t_ms)),
+            event: TrackerFirmwareEvent {
+                source: TrackerEventSource::Tracker,
+                boot_nonce: 0x1234_5678,
+                event_seq: seq,
+                kind,
+            },
+        })
+    };
+
+    // 1. Warm up into Resting lock, then absorb +1.0 deg of slow drift so delta is nonzero.
+    for tick in 2..=180 {
+        let t_ms = tick * 20;
+        let drift_rad = if tick > 65 {
+            ((tick - 65) as f32 / 115.0) * 1.0_f32.to_radians()
+        } else {
+            0.0
+        };
+        admit(
+            &mut ring,
+            t_ms,
+            sample_rot(hip_ch, t_ms, Rotation::IDENTITY, Some(Vector::ZERO)),
+        );
+        admit(
+            &mut ring,
+            t_ms,
+            sample_rot(thigh_ch, t_ms, yaw_rot(drift_rad), Some(Vector::ZERO)),
+        );
+        core.advance(ring.seal(ms(t_ms)), &mut sink);
+    }
+    let thigh_locked = core
+        .project_overview()
+        .trackers
+        .iter()
+        .find(|t| t.assigned_bone == Some(Bone::LeftUpperLeg))
+        .unwrap()
+        .clone();
+    assert!(thigh_locked.stay_aligned_locked);
+    let absorbed_before_rest_evt = thigh_locked.stay_aligned_yaw_deg.unwrap();
+    assert!(
+        absorbed_before_rest_evt.abs() > 0.5,
+        "expected absorbed yaw drift before firmware rest check, got {absorbed_before_rest_evt:.3} deg"
+    );
+
+    // 2. Firmware TRACKER_REST(NotRest, Observed) exits Resting lock immediately even with 0 accel.
+    admit(
+        &mut ring,
+        3_620,
+        tracker_event(
+            thigh_ch,
+            3_620,
+            1,
+            TrackerFirmwareEventKind::TrackerRest {
+                state: TrackerRestState::NotRest,
+                detail: TrackerRestDetail::Observed,
+            },
+        ),
+    );
+    admit(
+        &mut ring,
+        3_620,
+        sample_rot(hip_ch, 3_620, Rotation::IDENTITY, Some(Vector::ZERO)),
+    );
+    admit(
+        &mut ring,
+        3_620,
+        sample_rot(
+            thigh_ch,
+            3_620,
+            yaw_rot(1.0_f32.to_radians()),
+            Some(Vector::ZERO),
+        ),
+    );
+    core.advance(ring.seal(ms(3_620)), &mut sink);
+    let thigh_moving = core
+        .project_overview()
+        .trackers
+        .iter()
+        .find(|t| t.assigned_bone == Some(Bone::LeftUpperLeg))
+        .unwrap()
+        .clone();
+    assert!(
+        !thigh_moving.stay_aligned_locked,
+        "TRACKER_REST(NotRest, Observed) must exit Factor A resting lock"
+    );
+
+    // 3. Re-enable resting via TRACKER_REST(Rest, Observed) and arm WILL_WOM (+5s).
+    //    Samples keep arriving until +5.2s (+200ms jitter past deadline), then stop -> Sleeping.
+    admit(
+        &mut ring,
+        3_640,
+        tracker_event(
+            thigh_ch,
+            3_640,
+            2,
+            TrackerFirmwareEventKind::TrackerRest {
+                state: TrackerRestState::Rest,
+                detail: TrackerRestDetail::Observed,
+            },
+        ),
+    );
+    admit(
+        &mut ring,
+        3_640,
+        WorldInput::Ingress(IngressEvent::WakeOnMotion {
+            channel: thigh_ch,
+            captured_at: CaptureTime(ms(3_640)),
+            deadline: Some(ms(8_640)),
+        }),
+    );
+    for tick in 182..=442 {
+        let t_ms = tick * 20; // up to 8_840ms (+200ms past 8_640ms deadline)
+        admit(
+            &mut ring,
+            t_ms,
+            sample_rot(hip_ch, t_ms, Rotation::IDENTITY, Some(Vector::ZERO)),
+        );
+        admit(
+            &mut ring,
+            t_ms,
+            sample_rot(
+                thigh_ch,
+                t_ms,
+                yaw_rot(1.0_f32.to_radians()),
+                Some(Vector::ZERO),
+            ),
+        );
+        core.advance(ring.seal(ms(t_ms)), &mut sink);
+    }
+    // Silence for 2.1s -> watchdog must mark Sleeping despite the +200ms post-deadline sample.
+    for tick in 443..=550 {
+        let t_ms = tick * 20;
+        admit(
+            &mut ring,
+            t_ms,
+            sample_rot(hip_ch, t_ms, Rotation::IDENTITY, Some(Vector::ZERO)),
+        );
+        core.advance(ring.seal(ms(t_ms)), &mut sink);
+    }
+    let thigh_sleeping = core
+        .project_overview()
+        .trackers
+        .iter()
+        .find(|t| t.assigned_bone == Some(Bone::LeftUpperLeg))
+        .unwrap()
+        .clone();
+    assert_eq!(
+        thigh_sleeping.status,
+        TrackerStatus::Active(ActiveStatus::Sleeping)
+    );
+    let delta_before_wake = thigh_sleeping.stay_aligned_yaw_deg.unwrap();
+
+    // 4. POWER_WAKE preserves heading delta across sleep gap.
+    admit(
+        &mut ring,
+        11_020,
+        tracker_event(
+            thigh_ch,
+            11_020,
+            3,
+            TrackerFirmwareEventKind::Power(TrackerPowerPhase::Wake),
+        ),
+    );
+    admit(
+        &mut ring,
+        11_020,
+        sample_rot(hip_ch, 11_020, Rotation::IDENTITY, Some(Vector::ZERO)),
+    );
+    admit(
+        &mut ring,
+        11_020,
+        sample_rot(
+            thigh_ch,
+            11_020,
+            yaw_rot(1.0_f32.to_radians()),
+            Some(Vector::ZERO),
+        ),
+    );
+    core.advance(ring.seal(ms(11_020)), &mut sink);
+    let thigh_after_wake = core
+        .project_overview()
+        .trackers
+        .iter()
+        .find(|t| t.assigned_bone == Some(Bone::LeftUpperLeg))
+        .unwrap()
+        .clone();
+    assert_eq!(
+        thigh_after_wake.status,
+        TrackerStatus::Active(ActiveStatus::Ok)
+    );
+    assert!(
+        (thigh_after_wake.stay_aligned_yaw_deg.unwrap() - delta_before_wake).abs() < 0.1,
+        "POWER_WAKE must preserve accumulated heading delta"
+    );
+
+    // 5. POWER_BOOT invalidates stay-aligned drift back to 0 deg.
+    admit(
+        &mut ring,
+        11_040,
+        tracker_event(
+            thigh_ch,
+            11_040,
+            4,
+            TrackerFirmwareEventKind::Power(TrackerPowerPhase::Boot),
+        ),
+    );
+    core.advance(ring.seal(ms(11_040)), &mut sink);
+    let thigh_after_boot = core
+        .project_overview()
+        .trackers
+        .iter()
+        .find(|t| t.assigned_bone == Some(Bone::LeftUpperLeg))
+        .unwrap()
+        .clone();
+    assert!(
+        thigh_after_boot.stay_aligned_yaw_deg.unwrap().abs() < 1e-3,
+        "POWER_BOOT must invalidate stay-aligned drift, got {:?}",
+        thigh_after_boot.stay_aligned_yaw_deg
+    );
+
+    // 6. Calibration IMU_ZRO Begin -> End(Success) updates completed_rest_calibration.
+    admit(
+        &mut ring,
+        11_060,
+        tracker_event(
+            thigh_ch,
+            11_060,
+            5,
+            TrackerFirmwareEventKind::Calibration {
+                kind: TrackerCalibrationKind::ImuZro,
+                auto_origin: true,
+                event: TrackerCalibrationEvent::Begin,
+                outcome: TrackerCalibrationOutcome::None,
+                operation_id: 7,
+                phase: 4,
+                detail: 0,
+            },
+        ),
+    );
+    core.advance(ring.seal(ms(11_060)), &mut sink);
+    let thigh_key = core
+        .project_overview()
+        .trackers
+        .iter()
+        .find(|t| t.assigned_bone == Some(Bone::LeftUpperLeg))
+        .unwrap()
+        .key;
+    let cal_in_progress = core
+        .tracker_facts(thigh_key)
+        .unwrap()
+        .completed_rest_calibration;
+    assert_eq!(cal_in_progress, Some(false));
+
+    admit(
+        &mut ring,
+        11_080,
+        tracker_event(
+            thigh_ch,
+            11_080,
+            6,
+            TrackerFirmwareEventKind::Calibration {
+                kind: TrackerCalibrationKind::ImuZro,
+                auto_origin: true,
+                event: TrackerCalibrationEvent::End,
+                outcome: TrackerCalibrationOutcome::Success,
+                operation_id: 7,
+                phase: 16,
+                detail: 0,
+            },
+        ),
+    );
+    core.advance(ring.seal(ms(11_080)), &mut sink);
+    let cal_done = core
+        .tracker_facts(thigh_key)
+        .unwrap()
+        .completed_rest_calibration;
+    assert_eq!(cal_done, Some(true));
+
+    // 7. Arm WOM then cancel via WakeOnMotion(None) -> silence transitions to TimedOut.
+    admit(
+        &mut ring,
+        11_100,
+        WorldInput::Ingress(IngressEvent::WakeOnMotion {
+            channel: thigh_ch,
+            captured_at: CaptureTime(ms(11_100)),
+            deadline: Some(ms(16_100)),
+        }),
+    );
+    admit(
+        &mut ring,
+        11_120,
+        WorldInput::Ingress(IngressEvent::WakeOnMotion {
+            channel: thigh_ch,
+            captured_at: CaptureTime(ms(11_120)),
+            deadline: None,
+        }),
+    );
+    for tick in 557..=670 {
+        let t_ms = tick * 20;
+        admit(
+            &mut ring,
+            t_ms,
+            sample_rot(hip_ch, t_ms, Rotation::IDENTITY, Some(Vector::ZERO)),
+        );
+        core.advance(ring.seal(ms(t_ms)), &mut sink);
+    }
+    let thigh_timed_out = core
+        .project_overview()
+        .trackers
+        .iter()
+        .find(|t| t.assigned_bone == Some(Bone::LeftUpperLeg))
+        .unwrap()
+        .clone();
+    assert_eq!(
+        thigh_timed_out.status,
+        TrackerStatus::Active(ActiveStatus::TimedOut)
+    );
+}

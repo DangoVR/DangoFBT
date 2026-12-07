@@ -560,9 +560,10 @@ impl World {
             .get_mut(&key)
             .expect("registered sample tracker");
         if waking
-            || tracker
-                .wom_deadline
-                .is_some_and(|deadline| sample.captured_at.0 > deadline)
+            || tracker.wom_deadline.is_some_and(|deadline| {
+                sample.captured_at.0.as_duration()
+                    > deadline.as_duration() + super::tracker_input::WOM_WINDOW
+            })
         {
             tracker.wom_deadline = None;
         }

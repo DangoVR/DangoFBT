@@ -2,9 +2,9 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use slimevr_domain::{
-    ActiveStatus, Bone, BoneSpace, CaptureTime, ChannelIndex, DongleId, LiveChannel, MonoTime,
-    Point, PoseTime, RawRotation, SensorSpace, TrackerHardwareMeta, TrackerKey, TrackerStatus,
-    TransportOrigin, Vector, WorldSpace,
+    ActiveStatus, Bone, BoneSpace, CaptureTime, ChannelIndex, DongleId, FusionBackend, LiveChannel,
+    MonoTime, Point, PoseTime, RawRotation, SensorSpace, TrackerHardwareMeta, TrackerKey,
+    TrackerStatus, TransportOrigin, Vector, WorldSpace,
 };
 use slimevr_solver::{JointSensorAxes, TrackerCalibration};
 
@@ -14,7 +14,8 @@ use super::{Mounting, OK, Orientation};
 
 pub(super) const UDP_TIMEOUT: Duration = Duration::from_secs(5);
 const HID_TIMEOUT: Duration = Duration::from_secs(2);
-const WOM_WINDOW: Duration = Duration::from_secs(3);
+pub(super) const WOM_WINDOW: Duration = Duration::from_secs(3);
+const FIRMWARE_REST_STALE_AFTER: Duration = Duration::from_secs(15);
 
 #[derive(Debug)]
 pub(super) struct Session {
@@ -54,6 +55,8 @@ pub(super) struct TrackerInput {
     pub(super) heading_mounting_mismatch_deg: Option<f32>,
     pub(super) heading_locked: bool,
     pub(super) heading_gap_pending: bool,
+    pub(super) firmware_rest: Option<(MonoTime, bool)>,
+    pub(super) fusion_backend: Option<FusionBackend>,
     pub(super) joint_axes: JointSensorAxes,
     pub(super) yaw_rate: f32,
     pub(super) tps: PacketRate,
@@ -106,6 +109,8 @@ impl TrackerInput {
             heading_mounting_mismatch_deg: None,
             heading_locked: false,
             heading_gap_pending: false,
+            firmware_rest: None,
+            fusion_backend: None,
             joint_axes: JointSensorAxes::default(),
             yaw_rate: effective_yaw_rate(meta),
             tps: PacketRate {
@@ -179,12 +184,23 @@ impl TrackerInput {
         }
         if self.origin != TransportOrigin::Udp
             && self.wom_deadline.is_some_and(|deadline| {
-                self.last_seen.as_duration() >= deadline.as_duration().saturating_sub(WOM_WINDOW)
+                let last = self.last_seen.as_duration();
+                let target = deadline.as_duration();
+                last >= target.saturating_sub(WOM_WINDOW) && last <= target + WOM_WINDOW
             })
         {
             return TrackerStatus::Active(ActiveStatus::Sleeping);
         }
         TrackerStatus::Active(ActiveStatus::TimedOut)
+    }
+
+    pub(super) fn firmware_moving_at(&self, at: MonoTime) -> bool {
+        self.firmware_rest.is_some_and(|(ts, resting)| {
+            !resting
+                && at
+                    .checked_since(ts)
+                    .is_none_or(|age| age <= FIRMWARE_REST_STALE_AFTER)
+        })
     }
 
     pub(super) fn clear_heading_histories(&mut self) {
