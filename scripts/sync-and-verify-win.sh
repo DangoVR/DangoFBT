@@ -1,0 +1,101 @@
+#!/usr/bin/env bash
+# Syncs the Linux repo to the Windows mirror, stamps
+# .slimevr-git-sha, and sequentially runs Windows clippy, tests, isolated nsh
+# checks/tests, and package-windows.ps1 from WSL.
+#
+#   scripts/sync-and-verify-win.sh                sync + verify + package
+#   scripts/sync-and-verify-win.sh --sync-only    sync + stamp SHA only (doc-only updates)
+#   scripts/sync-and-verify-win.sh --clear-ffi    also clear target/*/nsh-app-* before building
+#   scripts/sync-and-verify-win.sh --no-package   sync + verify without package-windows.ps1
+set -euo pipefail
+
+repo_root="$(cd "$(dirname "$0")/.." && pwd)"
+win_mirror="${SLIMEVR_WIN_MIRROR:?Set a dedicated Windows mirror directory}"
+win_mirror_ps="${SLIMEVR_WIN_MIRROR_PS:-$(wslpath -w "$win_mirror")}"
+rustup_toolchain="${SLIMEVR_WIN_RUSTUP_TOOLCHAIN:-1.100.0-x86_64-pc-windows-msvc}"
+
+sync_only=0
+clear_ffi=0
+run_package=1
+
+for arg in "$@"; do
+  case "$arg" in
+    --sync-only) sync_only=1 ;;
+    --clear-ffi) clear_ffi=1 ;;
+    --no-package) run_package=0 ;;
+    -h | --help) sed -n '2,10p' "$0"; exit 0 ;;
+    *) echo "unknown flag: $arg" >&2; exit 2 ;;
+  esac
+done
+
+step() { printf '\n\033[1m== %s\033[0m\n' "$*"; }
+
+step "rsync -> $win_mirror"
+rsync -a --delete \
+  --exclude "target" \
+  --exclude ".nsh" \
+  --exclude ".git" \
+  --exclude "node_modules" \
+  "$repo_root/" "$win_mirror/"
+
+git -C "$repo_root" rev-parse --short HEAD > "$win_mirror/.slimevr-git-sha"
+echo "Stamped .slimevr-git-sha: $(cat "$win_mirror/.slimevr-git-sha")"
+
+if [ "$clear_ffi" = 1 ]; then
+  step "clear FFI build cache ($win_mirror/target/*/nsh-app-*)"
+  rm -rf "$win_mirror"/target/*/nsh-app-*
+fi
+
+if [ "$sync_only" = 1 ]; then
+  step "sync complete (--sync-only)"
+  exit 0
+fi
+
+run_ps() {
+  local seconds="$1"
+  local body="$2"
+  timeout "${seconds}s" powershell.exe -NoLogo -NoProfile -NonInteractive -Command "
+    \$ErrorActionPreference = 'Stop'
+    \$env:Path = [Environment]::GetEnvironmentVariable('Path','Machine') + ';' +
+                [Environment]::GetEnvironmentVariable('Path','User') + ';' +
+                \"\$env:USERPROFILE\\.cargo\\bin\"
+    \$env:RUSTUP_TOOLCHAIN = '$rustup_toolchain'
+    Set-Location '$win_mirror_ps'
+    $body
+  " < /dev/null
+}
+
+step "Windows cargo clippy & test (sequential)"
+run_ps 600 "
+  cargo.exe clippy --workspace --all-targets -- -D warnings
+  cargo.exe clippy --manifest-path ext\\slimevr-native\\Cargo.toml --all-targets -- -D warnings
+  cargo.exe test --workspace
+  cargo.exe test --manifest-path ext\\slimevr-native\\Cargo.toml
+"
+
+step "Windows nsh check & isolated nsh test"
+run_ps 300 "
+  nsh.exe check .
+  \$tmp = Join-Path \$env:TEMP ('slimevr-nsh-test-' + [Guid]::NewGuid().ToString('N'))
+  \$appData = Join-Path \$tmp 'appdata'
+  \$localAppData = Join-Path \$tmp 'localappdata'
+  New-Item -ItemType Directory -Force -Path \$appData, \$localAppData | Out-Null
+  try {
+    \$env:APPDATA = \$appData
+    \$env:LOCALAPPDATA = \$localAppData
+    \$env:SLIMEVR_BIND_LOOPBACK = '1'
+    \$env:SLIMEVR_DISABLE_IPC = '1'
+    \$env:SLIMEVR_DISABLE_HID = '1'
+    \$env:SLIMEVR_UDP_PORT = '0'
+    nsh.exe test .
+  } finally {
+    Remove-Item -Recurse -Force -ErrorAction SilentlyContinue \$tmp
+  }
+"
+
+if [ "$run_package" = 1 ]; then
+  step "Windows package (scripts/package-windows.ps1)"
+  run_ps 600 ".\\scripts\\package-windows.ps1"
+fi
+
+step "Windows mirror verification complete"

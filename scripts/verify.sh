@@ -52,6 +52,10 @@ step "cargo test ext/slimevr-native"
 cargo test --manifest-path ext/slimevr-native/Cargo.toml
 
 if command -v python3 > /dev/null; then
+  step "boundary checks (scripts/check_boundaries.py)"
+  python3 -m unittest scripts/test_check_boundaries.py
+  python3 scripts/check_boundaries.py
+
   step "i18n checks (scripts/i18n_tool.py)"
   python3 -m unittest scripts/test_i18n_tool.py
   python3 scripts/i18n_tool.py check --strict
