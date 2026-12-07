@@ -5,9 +5,9 @@ use std::num::NonZeroU16;
 use std::time::Duration;
 
 use slimevr_domain::{
-    Bone, CaptureTime, ChannelIndex, DongleHardwareMeta, DongleId, HardwareTrackerId, IngressEvent,
-    LiveChannel, MonoTime, PoseTime, RawRotation, RawSample, SessionId, TrackerHardwareMeta,
-    TrackerIdentity, TransportOrigin, Vector,
+    ActiveStatus, Bone, CaptureTime, ChannelIndex, DongleHardwareMeta, DongleId, HardwareTrackerId,
+    IngressEvent, LiveChannel, MonoTime, PoseTime, RawRotation, RawSample, SessionId,
+    TrackerHardwareMeta, TrackerIdentity, TrackerStatus, TransportOrigin, Vector,
 };
 
 use crate::{DecodeError, tracker_axes};
@@ -880,10 +880,10 @@ impl SlimeHidDecoder {
             }
         }
         let mut registration_changed = false;
+        let mut status_update: Option<TrackerStatus> = None;
         match data {
             TrackerData::LegacyRegister { address } => {
-                registration_changed =
-                    slot.attach(HardwareId::Legacy(address)) && slot.info.is_some();
+                registration_changed = slot.attach(HardwareId::Legacy(address));
             }
             TrackerData::LegacyInfo {
                 tracker,
@@ -902,10 +902,10 @@ impl SlimeHidDecoder {
                 return;
             }
             TrackerData::LegacyStatus {
+                status,
                 rssi_dbm,
                 received,
                 lost,
-                ..
             } => {
                 emit(telemetry_event(
                     channel,
@@ -921,6 +921,7 @@ impl SlimeHidDecoder {
                     received: u32::from(received),
                     lost: u32::from(lost),
                 });
+                status_update = svr_status_to_tracker_status(status);
             }
             TrackerData::Rssi(rssi_dbm) => {
                 emit(telemetry_event(
@@ -980,6 +981,7 @@ impl SlimeHidDecoder {
             TrackerData::SensorInfo { sensor: 0, info } => {
                 registration_changed = slot.sensor != info;
                 slot.sensor = info;
+                status_update = svr_status_to_tracker_status(info.state);
             }
             TrackerData::DeviceState {
                 telemetry,
@@ -1020,6 +1022,24 @@ impl SlimeHidDecoder {
         if registration_changed && let Some(event) = slot.registration(channel, self.version) {
             emit(event);
         }
+        if let Some(status) = status_update {
+            emit(IngressEvent::TrackerStatusUpdated {
+                channel,
+                status,
+                completed_rest_calibration: None,
+            });
+        }
+    }
+}
+
+const fn svr_status_to_tracker_status(code: u8) -> Option<TrackerStatus> {
+    match code {
+        1 => Some(TrackerStatus::Active(ActiveStatus::Ok)),
+        2 => Some(TrackerStatus::Busy),
+        3 => Some(TrackerStatus::Error),
+        4 => Some(TrackerStatus::Occluded),
+        5 => Some(TrackerStatus::Active(ActiveStatus::TimedOut)),
+        _ => None,
     }
 }
 
@@ -1364,5 +1384,95 @@ mod tests {
             .expect("v2 registration");
         assert_eq!(v2_reg.manufacturer, None);
         assert_eq!(v2_reg.pairing_id, Some(3));
+    }
+
+    #[test]
+    fn legacy_register_without_info_registers_tracker_and_status_reports_error() {
+        let mut codec = decoder();
+        let at = CaptureTime(MonoTime::from_elapsed(Duration::from_secs(1)));
+        let mut report = [254_u8; HID_REPORT_SIZE];
+        // Subpacket 0: LegacyRegister (type 255, slot 2, reversed 6-byte address)
+        report[0] = 255;
+        report[1] = 2;
+        report[2..8].copy_from_slice(&[0x67, 0x43, 0x3E, 0x60, 0x61, 0x3B]);
+        // Subpacket 1: LegacyStatus (type 3, slot 2, status=3 Error, received=10, lost=1, rssi=-52)
+        report[16] = 3;
+        report[17] = 2;
+        report[18] = 3;
+        report[20] = 10;
+        report[21] = 1;
+        report[31] = 52;
+
+        let mut events = Vec::new();
+        codec
+            .decode_report(&report, at, |event| events.push(event))
+            .unwrap();
+
+        assert!(events.iter().any(|event| matches!(
+            event,
+            IngressEvent::TrackerRegistered {
+                channel: LiveChannel {
+                    channel: ChannelIndex(2),
+                    ..
+                },
+                meta,
+                ..
+            } if meta.imu_type == 0
+        )));
+        assert!(events.iter().any(|event| matches!(
+            event,
+            IngressEvent::Telemetry {
+                channel: LiveChannel {
+                    channel: ChannelIndex(2),
+                    ..
+                },
+                rssi_dbm: Some(-52),
+                ..
+            }
+        )));
+        assert!(events.iter().any(|event| matches!(
+            event,
+            IngressEvent::TrackerStatusUpdated {
+                channel: LiveChannel {
+                    channel: ChannelIndex(2),
+                    ..
+                },
+                status: TrackerStatus::Error,
+                completed_rest_calibration: None,
+            }
+        )));
+    }
+
+    #[test]
+    fn v3_sensor_info_emits_error_status_after_registration() {
+        let mut codec = decoder();
+        let at = CaptureTime(MonoTime::ZERO);
+        let raw = [
+            0, 205, 2, 1, b'R', // Dongle Model negotiates V3
+            1, 15, 2, 1, 2, 3, 4, 5, 6, 7, 8, 3, 24, 9, 1, 0, 0, 0, 1, 0, 0, // DeviceInfo
+            2, 17, 2, 0, 0, 0, 3, 0, 0, // SensorInfo: imu=0, state=3 (Error)
+        ];
+        let mut events = Vec::new();
+        codec
+            .decode_report_bytes(&raw, at, |event| events.push(event))
+            .unwrap();
+
+        let reg_pos = events
+            .iter()
+            .position(|e| matches!(e, IngressEvent::TrackerRegistered { .. }))
+            .expect("registered");
+        let err_pos = events
+            .iter()
+            .position(|e| {
+                matches!(
+                    e,
+                    IngressEvent::TrackerStatusUpdated {
+                        status: TrackerStatus::Error,
+                        ..
+                    }
+                )
+            })
+            .expect("error status");
+        assert!(err_pos > reg_pos);
     }
 }

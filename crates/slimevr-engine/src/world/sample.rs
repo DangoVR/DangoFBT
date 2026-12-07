@@ -480,7 +480,7 @@ impl World {
         let was_active = old_status.active().is_some();
         let waking =
             self.inputs[&key].transport_status == TrackerStatus::Active(ActiveStatus::Sleeping);
-        self.touch(key, sample.captured_at);
+        self.touch_with_recovery(key, sample.captured_at, sample.rotation.is_some());
         if sample.rotation.is_some() {
             self.telemetry.connection_health.note_rotation(at, key);
         }

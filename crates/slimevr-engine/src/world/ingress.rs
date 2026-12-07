@@ -806,12 +806,28 @@ impl World {
     }
 
     pub(super) fn touch(&mut self, key: TrackerKey, at: CaptureTime) {
+        self.touch_with_recovery(key, at, false);
+    }
+
+    pub(super) fn touch_with_recovery(
+        &mut self,
+        key: TrackerKey,
+        at: CaptureTime,
+        clear_error: bool,
+    ) {
         let input = self.inputs.get_mut(&key).expect("known channel");
         if at.0 < input.last_seen && input.transport_status != OK {
             return;
         }
         input.last_seen = input.last_seen.max(at.0);
-        input.transport_status = OK;
+        if clear_error
+            || !matches!(
+                input.transport_status,
+                TrackerStatus::Error | TrackerStatus::Busy
+            )
+        {
+            input.transport_status = OK;
+        }
         let deadline = input.watchdog_at(self.profiles.udp_disconnect_after);
         self.note_watchdog(deadline);
     }

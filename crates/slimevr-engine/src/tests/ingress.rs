@@ -474,3 +474,54 @@ fn tracker_imu_diagnostics_emit_distinct_raw_and_adjusted_streams_at_source_time
     assert_eq!(raw_acc, [2.0, 0.0, 0.0]);
     assert_ne!(raw_acc, lin_acc);
 }
+
+#[test]
+fn hid_tracker_without_imu_or_rotation_keeps_error_status_across_rssi_telemetry() {
+    let mut core = engine();
+    let mut out = Collect::default();
+    let mut ring = AdmissionRing::new(16, 4);
+    let ch = channel(1, 2);
+
+    admit(&mut ring, 0, open(ch, TransportOrigin::HidLegacy));
+    admit(
+        &mut ring,
+        0,
+        WorldInput::Ingress(IngressEvent::TrackerRegistered {
+            channel: ch,
+            identity: TrackerIdentity::Persistent(HardwareTrackerId::HidRadio {
+                wireless_addr: [0x3B, 0x61, 0x60, 0x3E, 0x43, 0x67],
+            }),
+            meta: TrackerHardwareMeta::default(),
+        }),
+    );
+    admit(
+        &mut ring,
+        10,
+        WorldInput::Ingress(IngressEvent::TrackerStatusUpdated {
+            channel: ch,
+            status: TrackerStatus::Error,
+            completed_rest_calibration: None,
+        }),
+    );
+    admit(
+        &mut ring,
+        20,
+        WorldInput::Ingress(IngressEvent::Telemetry {
+            channel: ch,
+            captured_at: CaptureTime(ms(20)),
+            battery_pct: Some(0.8),
+            volts: Some(3.9),
+            temp_c: None,
+            rssi_dbm: Some(-55),
+        }),
+    );
+    core.advance(ring.seal(ms(20)), &mut out);
+
+    let overview = core.project_overview();
+    assert_eq!(overview.trackers.len(), 1);
+    let row = &overview.trackers[0];
+    assert_eq!(row.status, TrackerStatus::Error);
+    assert_eq!(row.rssi_dbm, Some(-55));
+    assert_eq!(row.rotation_deg, None);
+    assert_eq!(row.hardware.as_ref().map(|h| h.imu_type), Some(0));
+}
