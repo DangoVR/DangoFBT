@@ -24,6 +24,7 @@ use nsh_core::JsonValue;
 use nsh_core::element::{CallCx, Callback, Instance, Stop, class, module};
 use serde_json::Map;
 use slimevr_domain::Revision;
+#[cfg(not(target_os = "android"))]
 use slimevr_host::serial_console::SerialConsoleManager;
 use slimevr_host::{DiscordPresenceClient, GamepadPoller};
 use slimevr_state::ConfigStore;
@@ -64,6 +65,7 @@ pub struct SlimeEngineSession {
     pub(super) overview: Rc<RefCell<OverviewListeners>>,
     pub(super) ui: Rc<RefCell<UiState>>,
     pub(super) config: ConfigStore,
+    #[cfg(not(target_os = "android"))]
     pub(super) serial: SerialConsoleManager,
     pub(super) discord: DiscordPresenceClient,
     pub(super) gamepad: Mutex<GamepadPoller>,

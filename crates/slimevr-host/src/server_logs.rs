@@ -445,6 +445,13 @@ pub struct LogFileInfo {
 }
 
 fn candidate_external_log_dirs(config_dir: &Path) -> Vec<PathBuf> {
+    #[cfg_attr(
+        not(any(windows, target_os = "macos", target_os = "linux")),
+        allow(
+            unused_mut,
+            reason = "platform-specific external log directories are only appended on desktop targets"
+        )
+    )]
     let mut dirs = vec![config_dir.join("logs")];
     #[cfg(windows)]
     if let Some(app_data) = std::env::var_os("APPDATA").filter(|v| !v.is_empty()) {

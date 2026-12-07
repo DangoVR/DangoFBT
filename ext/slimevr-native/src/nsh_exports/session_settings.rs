@@ -8,6 +8,7 @@ use nsh_core::JsonValue;
 use nsh_core::element::{Instance, blocking};
 use serde_json::{Map, json};
 use slimevr_domain::{Bone, Command, CommandReceipt, ProfileEpoch, Revision};
+#[cfg(not(target_os = "android"))]
 use slimevr_host::serial_console::SerialConsoleManager;
 use slimevr_host::{
     DiscordPresenceClient, GamepadPoller, LogLevel, discover_official_configs,
@@ -65,6 +66,7 @@ impl SlimeEngineSession {
             overview,
             ui,
             config,
+            #[cfg(not(target_os = "android"))]
             serial: SerialConsoleManager::default(),
             discord,
             gamepad: Mutex::new(GamepadPoller::new()),

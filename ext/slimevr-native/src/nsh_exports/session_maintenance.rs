@@ -537,6 +537,8 @@ impl SlimeEngineSession {
                 "windows"
             } else if cfg!(target_os = "macos") {
                 "macos"
+            } else if cfg!(target_os = "android") {
+                "android"
             } else {
                 "linux"
             };

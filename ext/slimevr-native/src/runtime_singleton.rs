@@ -64,12 +64,33 @@ impl StartupFailure {
 }
 
 enum ServerState {
-    Running(RunningServer),
+    Running {
+        server: RunningServer,
+        #[cfg(target_os = "android")]
+        usb_otg: crate::android_platform::AndroidUsbOtgSupervisor,
+    },
     Failed(StartupFailure),
     ShuttingDown,
 }
 
 static SERVER: Mutex<Option<ServerState>> = Mutex::new(None);
+
+fn start_state() -> ServerState {
+    match start() {
+        Ok(server) => {
+            #[cfg(target_os = "android")]
+            crate::android_platform::start_foreground_service();
+            #[cfg(target_os = "android")]
+            let usb_otg = crate::android_platform::AndroidUsbOtgSupervisor::start(&server);
+            ServerState::Running {
+                server,
+                #[cfg(target_os = "android")]
+                usb_otg,
+            }
+        }
+        Err(err) => ServerState::Failed(err),
+    }
+}
 
 /// Starts the in-process server on demand and returns a handle to its engine.
 ///
@@ -78,13 +99,10 @@ static SERVER: Mutex<Option<ServerState>> = Mutex::new(None);
 pub fn shared_engine_handle() -> Result<EngineHandle, StartupFailure> {
     let mut guard = SERVER.lock().expect("runtime server lock poisoned");
     if guard.is_none() {
-        *guard = Some(match start() {
-            Ok(server) => ServerState::Running(server),
-            Err(err) => ServerState::Failed(err),
-        });
+        *guard = Some(start_state());
     }
     match guard.as_ref().expect("server state initialized") {
-        ServerState::Running(server) => Ok(server.handle()),
+        ServerState::Running { server, .. } => Ok(server.handle()),
         ServerState::Failed(error) => Err(error.clone()),
         ServerState::ShuttingDown => Err(StartupFailure::shutting_down()),
     }
@@ -97,13 +115,10 @@ pub fn shared_engine_handle() -> Result<EngineHandle, StartupFailure> {
 pub fn retry_shared_engine_handle() -> Result<EngineHandle, StartupFailure> {
     let mut guard = SERVER.lock().expect("runtime server lock poisoned");
     if matches!(guard.as_ref(), Some(ServerState::Failed(_)) | None) {
-        *guard = Some(match start() {
-            Ok(server) => ServerState::Running(server),
-            Err(err) => ServerState::Failed(err),
-        });
+        *guard = Some(start_state());
     }
     match guard.as_ref().expect("server state initialized") {
-        ServerState::Running(server) => Ok(server.handle()),
+        ServerState::Running { server, .. } => Ok(server.handle()),
         ServerState::Failed(error) => Err(error.clone()),
         ServerState::ShuttingDown => Err(StartupFailure::shutting_down()),
     }
@@ -113,7 +128,7 @@ pub fn retry_shared_engine_handle() -> Result<EngineHandle, StartupFailure> {
 pub fn try_shared_engine_handle() -> Option<EngineHandle> {
     let guard = SERVER.lock().ok()?;
     match guard.as_ref()? {
-        ServerState::Running(server) => Some(server.handle()),
+        ServerState::Running { server, .. } => Some(server.handle()),
         ServerState::Failed(_) | ServerState::ShuttingDown => None,
     }
 }
@@ -123,12 +138,20 @@ pub fn try_shared_engine_handle() -> Option<EngineHandle> {
 /// # Errors
 /// Returns any worker or configuration flush error surfaced by `RunningServer::shutdown`.
 pub fn shutdown_runtime() -> Result<(), String> {
-    let server = {
+    let taken = {
         let mut guard = SERVER.lock().expect("runtime server lock poisoned");
         match guard.take() {
-            Some(ServerState::Running(server)) => {
+            Some(ServerState::Running {
+                server,
+                #[cfg(target_os = "android")]
+                usb_otg,
+            }) => {
                 *guard = Some(ServerState::ShuttingDown);
-                Some(server)
+                #[cfg(target_os = "android")]
+                let out = Some((server, usb_otg));
+                #[cfg(not(target_os = "android"))]
+                let out = Some(server);
+                out
             }
             other => {
                 *guard = other;
@@ -136,7 +159,16 @@ pub fn shutdown_runtime() -> Result<(), String> {
             }
         }
     };
-    if let Some(server) = server {
+    if let Some(running) = taken {
+        #[cfg(target_os = "android")]
+        let server = {
+            let (server, usb_otg) = running;
+            usb_otg.stop();
+            crate::android_platform::stop_foreground_service();
+            server
+        };
+        #[cfg(not(target_os = "android"))]
+        let server = running;
         let out = server.shutdown().map_err(|error| error.to_string());
         let mut guard = SERVER.lock().expect("runtime server lock poisoned");
         if matches!(guard.as_ref(), Some(ServerState::ShuttingDown)) {
@@ -162,14 +194,16 @@ fn start() -> Result<RunningServer, StartupFailure> {
     };
     let config_dir = config_dir();
     let options = HostOptions {
-        bindings_provider_auto_start: saved_bindings_provider_auto_start(&config_dir),
+        bindings_provider_auto_start: !cfg!(target_os = "android")
+            && saved_bindings_provider_auto_start(&config_dir),
         config_dir,
         udp_tracker_port,
         auto_allow_unknown_udp: env::var_os("SLIMEVR_STRICT_UDP_PAIRING").is_none(),
         solarxr_ws_port: None,
-        enable_desktop_ipc: env::var_os("SLIMEVR_DISABLE_IPC").is_none(),
+        enable_desktop_ipc: !cfg!(target_os = "android")
+            && env::var_os("SLIMEVR_DISABLE_IPC").is_none(),
         enable_oscquery: env::var_os("SLIMEVR_ENABLE_OSCQUERY").is_some(),
-        enable_hid: env::var_os("SLIMEVR_DISABLE_HID").is_none(),
+        enable_hid: !cfg!(target_os = "android") && env::var_os("SLIMEVR_DISABLE_HID").is_none(),
         bind_loopback_only: env::var_os("SLIMEVR_BIND_LOOPBACK").is_some(),
     };
     RunningServer::start(options).map_err(StartupFailure::from_host_error)
@@ -188,6 +222,12 @@ fn saved_bindings_provider_auto_start(config_dir: &std::path::Path) -> bool {
 pub(crate) fn config_dir() -> PathBuf {
     if let Some(dir) = env::var_os("SLIMEVR_CONFIG_DIR") {
         return PathBuf::from(dir);
+    }
+    #[cfg(target_os = "android")]
+    {
+        if let Some(dir) = crate::android_platform::files_dir() {
+            return dir.join("slimevr-rust");
+        }
     }
     let nonempty_path = |name| {
         env::var_os(name)

@@ -1,0 +1,521 @@
+//! Android runtime services: foreground service, wake/multicast locks, app data path,
+//! and USB Host (OTG) SlimeNRF HID receiver bridge.
+
+#![cfg(target_os = "android")]
+
+use std::collections::HashMap;
+use std::io;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread::{self, JoinHandle};
+use std::time::Duration;
+
+use nsh_platform_android::jni::{
+    JNIEnv,
+    objects::{GlobalRef, JByteArray, JClass, JObject, JObjectArray, JString, JValue},
+};
+use slimevr_host::hid_receiver::{
+    HidDeviceTransport, HidReceiverError, HidReceiverExit, HidReceiverLoop,
+};
+use slimevr_host::{EngineHandle, RunningServer};
+use slimevr_protocol::hid::HID_REPORT_SIZE;
+
+const SERVICE_CLASS: &str = "io.slimevrrust.android.TrackingForegroundService";
+const USB_BRIDGE_CLASS: &str = "io.slimevrrust.android.UsbOtgBridge";
+const USB_SCAN_INTERVAL: Duration = Duration::from_secs(1);
+
+/// Returns a local reference to the Android application `Context` registered by NSH in `ndk-context`.
+pub(crate) fn app_context<'local>(
+    env: &mut JNIEnv<'local>,
+) -> nsh_platform_android::jni::errors::Result<JObject<'local>> {
+    let raw = ndk_context::android_context().context();
+    if raw.is_null() {
+        return Err(nsh_platform_android::jni::errors::Error::NullPtr(
+            "ndk-context Android application Context is null",
+        ));
+    }
+    // SAFETY: NSH registers a process-lived global `android.content.Context` reference via `ndk-context`.
+    let borrowed = unsafe { JObject::from_raw(raw.cast()) };
+    let local = env.new_local_ref(&borrowed)?;
+    // Do not drop `borrowed` as a local ref since it wraps the global reference pointer.
+    std::mem::forget(borrowed);
+    Ok(local)
+}
+
+/// Loads an app-bundled Java class through `Context.getClassLoader().loadClass(...)`,
+/// which succeeds from both the Android UI thread and Rust-spawned worker threads.
+pub(crate) fn load_app_class<'local>(
+    env: &mut JNIEnv<'local>,
+    context: &JObject<'_>,
+    binary_name: &str,
+) -> nsh_platform_android::jni::errors::Result<JClass<'local>> {
+    let loader = env
+        .call_method(context, "getClassLoader", "()Ljava/lang/ClassLoader;", &[])?
+        .l()?;
+    let class_name = env.new_string(binary_name)?;
+    let loaded = env
+        .call_method(
+            &loader,
+            "loadClass",
+            "(Ljava/lang/String;)Ljava/lang/Class;",
+            &[JValue::Object(&class_name)],
+        )?
+        .l()?;
+    Ok(JClass::from(loaded))
+}
+
+/// Returns Android's app-private files directory (`Context.getFilesDir()`) as a fallback
+/// when `nsh_core::data_dir()` is not yet populated.
+pub(crate) fn files_dir() -> Option<PathBuf> {
+    nsh_platform_android::with_env(|env| {
+        let context = app_context(env)?;
+        let dir = env
+            .call_method(&context, "getFilesDir", "()Ljava/io/File;", &[])?
+            .l()?;
+        if dir.is_null() {
+            return Ok(None);
+        }
+        let abs = env
+            .call_method(&dir, "getAbsolutePath", "()Ljava/lang/String;", &[])?
+            .l()?;
+        if abs.is_null() {
+            return Ok(None);
+        }
+        let text = String::from(env.get_string(&JString::from(abs))?);
+        Ok((!text.is_empty()).then(|| PathBuf::from(text)))
+    })
+    .ok()
+    .flatten()
+}
+
+/// Starts the same-process Android `TrackingForegroundService` (CPU wake lock + Wi-Fi multicast lock).
+pub(crate) fn start_foreground_service() {
+    let result = nsh_platform_android::with_env(|env| {
+        let context = app_context(env)?;
+        let class = load_app_class(env, &context, SERVICE_CLASS)?;
+        env.call_static_method(
+            class,
+            "start",
+            "(Landroid/content/Context;)Z",
+            &[JValue::Object(&context)],
+        )?;
+        Ok(())
+    });
+    if let Err(err) = result {
+        log::warn!("android: failed to start TrackingForegroundService: {err}");
+    }
+}
+
+/// Stops the Android `TrackingForegroundService` and releases its locks.
+pub(crate) fn stop_foreground_service() {
+    let result = nsh_platform_android::with_env(|env| {
+        let context = app_context(env)?;
+        let class = load_app_class(env, &context, SERVICE_CLASS)?;
+        env.call_static_method(
+            class,
+            "stop",
+            "(Landroid/content/Context;)V",
+            &[JValue::Object(&context)],
+        )?;
+        Ok(())
+    });
+    if let Err(err) = result {
+        log::warn!("android: failed to stop TrackingForegroundService: {err}");
+    }
+}
+
+#[derive(Debug, Clone)]
+struct UsbDeviceEntry {
+    device_name: String,
+    vid: u16,
+    pid: u16,
+    serial: Option<String>,
+    product: Option<String>,
+    manufacturer: Option<String>,
+    has_permission: bool,
+}
+
+impl UsbDeviceEntry {
+    fn is_direct_tracker(&self) -> bool {
+        self.vid == 0x1209 && self.pid == 0x7692
+    }
+}
+
+struct UsbWorkerEntry {
+    is_direct_tracker: bool,
+    stop: Arc<AtomicBool>,
+    handle: JoinHandle<()>,
+}
+
+/// Background USB OTG SlimeNRF HID supervisor feeding permitted receivers into `RunningServer`.
+pub(crate) struct AndroidUsbOtgSupervisor {
+    stop: Arc<AtomicBool>,
+    scanner: Option<JoinHandle<()>>,
+}
+
+impl std::fmt::Debug for AndroidUsbOtgSupervisor {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AndroidUsbOtgSupervisor")
+            .field("running", &self.scanner.is_some())
+            .finish()
+    }
+}
+
+impl AndroidUsbOtgSupervisor {
+    pub(crate) fn start(server: &RunningServer) -> Self {
+        let stop = Arc::new(AtomicBool::new(false));
+        let engine = server.handle();
+        let receiver_loop = Arc::new(HidReceiverLoop::new(server));
+        let direct_tracker_loop =
+            Arc::new(HidReceiverLoop::new(server).with_empty_read_limit(None));
+        let thread_stop = Arc::clone(&stop);
+        let scanner = thread::Builder::new()
+            .name("slimevr-android-usb-otg".into())
+            .spawn(move || {
+                run_usb_otg_scanner(engine, receiver_loop, direct_tracker_loop, thread_stop);
+            })
+            .ok();
+        Self { stop, scanner }
+    }
+
+    pub(crate) fn stop(mut self) {
+        self.stop.store(true, Ordering::Release);
+        if let Some(handle) = self.scanner.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
+impl Drop for AndroidUsbOtgSupervisor {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Release);
+        if let Some(handle) = self.scanner.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
+fn run_usb_otg_scanner(
+    engine: EngineHandle,
+    receiver_loop: Arc<HidReceiverLoop>,
+    direct_tracker_loop: Arc<HidReceiverLoop>,
+    stop: Arc<AtomicBool>,
+) {
+    let mut active: HashMap<String, UsbWorkerEntry> = HashMap::new();
+    while !stop.load(Ordering::Acquire) {
+        let trackers_over_hid = engine.persistent_snapshot().settings().trackers_over_hid();
+        active.retain(|_, entry| {
+            if entry.handle.is_finished() {
+                false
+            } else if !trackers_over_hid && entry.is_direct_tracker {
+                entry.stop.store(true, Ordering::Release);
+                false
+            } else {
+                true
+            }
+        });
+
+        let devices = list_supported_usb_devices(trackers_over_hid);
+        for dev in devices {
+            if active.contains_key(&dev.device_name) {
+                continue;
+            }
+            if !dev.has_permission {
+                request_usb_permission(&dev.device_name);
+                continue;
+            }
+            let worker_stop = Arc::new(AtomicBool::new(false));
+            let thread_stop = Arc::clone(&worker_stop);
+            let global_stop = Arc::clone(&stop);
+            let is_direct = dev.is_direct_tracker();
+            let receiver = if is_direct {
+                Arc::clone(&direct_tracker_loop)
+            } else {
+                Arc::clone(&receiver_loop)
+            };
+            let key = dev.device_name.clone();
+            if let Ok(handle) = thread::Builder::new()
+                .name("slimevr-android-hid".into())
+                .spawn(move || {
+                    run_usb_hid_worker(dev, receiver, thread_stop, global_stop);
+                })
+            {
+                active.insert(
+                    key,
+                    UsbWorkerEntry {
+                        is_direct_tracker: is_direct,
+                        stop: worker_stop,
+                        handle,
+                    },
+                );
+            }
+        }
+
+        for _ in 0..10 {
+            if stop.load(Ordering::Acquire) {
+                break;
+            }
+            thread::sleep(USB_SCAN_INTERVAL / 10);
+        }
+    }
+
+    for (_, entry) in active {
+        entry.stop.store(true, Ordering::Release);
+        let _ = entry.handle.join();
+    }
+}
+
+fn run_usb_hid_worker(
+    device: UsbDeviceEntry,
+    receiver: Arc<HidReceiverLoop>,
+    worker_stop: Arc<AtomicBool>,
+    global_stop: Arc<AtomicBool>,
+) {
+    let Ok(transport) = UsbOtgHidTransport::open(&device) else {
+        return;
+    };
+    match receiver.run(transport, || {
+        worker_stop.load(Ordering::Acquire) || global_stop.load(Ordering::Acquire)
+    }) {
+        Ok(HidReceiverExit::Stopped | HidReceiverExit::Reopen) => {}
+        Err(HidReceiverError::Io(err)) => {
+            log::info!("android usb-otg HID {} closed: {err}", device.device_name);
+        }
+        Err(HidReceiverError::Ingress(err)) => {
+            log::warn!("android usb-otg HID ingress stopped: {err}");
+        }
+        Err(err) => {
+            log::warn!("android usb-otg HID {} error: {err}", device.device_name);
+        }
+    }
+}
+
+fn list_supported_usb_devices(trackers_over_hid: bool) -> Vec<UsbDeviceEntry> {
+    let result = nsh_platform_android::with_env(|env| {
+        let context = app_context(env)?;
+        let class = load_app_class(env, &context, USB_BRIDGE_CLASS)?;
+        let raw = env
+            .call_static_method(
+                class,
+                "listSupportedDevices",
+                "(Landroid/content/Context;Z)[Ljava/lang/String;",
+                &[
+                    JValue::Object(&context),
+                    JValue::Bool(u8::from(trackers_over_hid)),
+                ],
+            )?
+            .l()?;
+        if raw.is_null() {
+            return Ok(Vec::new());
+        }
+        let array = JObjectArray::from(raw);
+        let len = env.get_array_length(&array)?;
+        let mut out = Vec::with_capacity(len.max(0) as usize);
+        for index in 0..len {
+            let elem = env.get_object_array_element(&array, index)?;
+            if elem.is_null() {
+                continue;
+            }
+            let row = String::from(env.get_string(&JString::from(elem))?);
+            if let Some(parsed) = parse_usb_row(&row) {
+                out.push(parsed);
+            }
+        }
+        Ok(out)
+    });
+    result.unwrap_or_default()
+}
+
+fn parse_usb_row(row: &str) -> Option<UsbDeviceEntry> {
+    let mut parts = row.split('\t');
+    let device_name = parts.next()?.trim().to_owned();
+    if device_name.is_empty() {
+        return None;
+    }
+    let vid = parts.next()?.parse::<u16>().ok()?;
+    let pid = parts.next()?.parse::<u16>().ok()?;
+    let non_empty = |s: Option<&str>| {
+        s.map(str::trim)
+            .filter(|v| !v.is_empty())
+            .map(str::to_owned)
+    };
+    let serial = non_empty(parts.next());
+    let product = non_empty(parts.next());
+    let manufacturer = non_empty(parts.next());
+    let has_permission = parts.next() == Some("1");
+    Some(UsbDeviceEntry {
+        device_name,
+        vid,
+        pid,
+        serial,
+        product,
+        manufacturer,
+        has_permission,
+    })
+}
+
+fn request_usb_permission(device_name: &str) {
+    let _ = nsh_platform_android::with_env(|env| {
+        let context = app_context(env)?;
+        let class = load_app_class(env, &context, USB_BRIDGE_CLASS)?;
+        let name = env.new_string(device_name)?;
+        env.call_static_method(
+            class,
+            "requestPermissionIfNeeded",
+            "(Landroid/content/Context;Ljava/lang/String;)V",
+            &[JValue::Object(&context), JValue::Object(&name)],
+        )?;
+        Ok(())
+    });
+}
+
+struct UsbOtgHidTransport {
+    handle: i32,
+    serial: Option<String>,
+    product: Option<String>,
+    manufacturer: Option<String>,
+    bridge_class: GlobalRef,
+    app_ctx: GlobalRef,
+}
+
+impl UsbOtgHidTransport {
+    fn open(device: &UsbDeviceEntry) -> io::Result<Self> {
+        let opened = nsh_platform_android::with_env(|env| {
+            let context = app_context(env)?;
+            let class = load_app_class(env, &context, USB_BRIDGE_CLASS)?;
+            let name = env.new_string(&device.device_name)?;
+            let handle = env
+                .call_static_method(
+                    &class,
+                    "openDevice",
+                    "(Landroid/content/Context;Ljava/lang/String;)I",
+                    &[JValue::Object(&context), JValue::Object(&name)],
+                )?
+                .i()?;
+            if handle <= 0 {
+                return Ok(None);
+            }
+            let bridge_class = env.new_global_ref(class)?;
+            let app_ctx = env.new_global_ref(context)?;
+            Ok(Some((handle, bridge_class, app_ctx)))
+        })
+        .map_err(|err| io::Error::other(format!("JNI openDevice failed: {err}")))?;
+
+        let Some((handle, bridge_class, app_ctx)) = opened else {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "could not open USB OTG HID device",
+            ));
+        };
+        Ok(Self {
+            handle,
+            serial: device.serial.clone(),
+            product: device.product.clone(),
+            manufacturer: device.manufacturer.clone(),
+            bridge_class,
+            app_ctx,
+        })
+    }
+}
+
+impl Drop for UsbOtgHidTransport {
+    fn drop(&mut self) {
+        let handle = self.handle;
+        let class_ref = &self.bridge_class;
+        let _ = nsh_platform_android::with_env(|env| {
+            env.call_static_method(
+                <&JClass<'_>>::from(class_ref.as_obj()),
+                "closeDevice",
+                "(I)V",
+                &[JValue::Int(handle)],
+            )?;
+            Ok(())
+        });
+    }
+}
+
+impl HidDeviceTransport for UsbOtgHidTransport {
+    fn read_report(
+        &mut self,
+        buf: &mut [u8; HID_REPORT_SIZE],
+        timeout: Duration,
+    ) -> io::Result<usize> {
+        let timeout_ms = i32::try_from(timeout.as_millis()).unwrap_or(100).max(1);
+        let handle = self.handle;
+        let class_ref = &self.bridge_class;
+        let ctx_ref = &self.app_ctx;
+        let read_res = nsh_platform_android::with_env(|env| {
+            let jbuf: JByteArray<'_> = env.new_byte_array(HID_REPORT_SIZE as i32)?;
+            let count = env
+                .call_static_method(
+                    <&JClass<'_>>::from(class_ref.as_obj()),
+                    "readReport",
+                    "(Landroid/content/Context;I[BI)I",
+                    &[
+                        JValue::Object(ctx_ref.as_obj()),
+                        JValue::Int(handle),
+                        JValue::Object(&jbuf),
+                        JValue::Int(timeout_ms),
+                    ],
+                )?
+                .i()?;
+            if count > 0 {
+                let copy_len = (count as usize).min(HID_REPORT_SIZE);
+                let mut signed = [0_i8; HID_REPORT_SIZE];
+                env.get_byte_array_region(&jbuf, 0, &mut signed[..copy_len])?;
+                for (dst, src) in buf[..copy_len].iter_mut().zip(&signed[..copy_len]) {
+                    *dst = *src as u8;
+                }
+            }
+            Ok(count)
+        })
+        .map_err(|err| io::Error::other(format!("JNI readReport failed: {err}")))?;
+
+        if read_res < 0 {
+            Err(io::Error::new(
+                io::ErrorKind::BrokenPipe,
+                "USB OTG HID device disconnected",
+            ))
+        } else {
+            Ok((read_res as usize).min(HID_REPORT_SIZE))
+        }
+    }
+
+    fn write_report(&mut self, buf: &[u8]) -> io::Result<usize> {
+        let handle = self.handle;
+        let class_ref = &self.bridge_class;
+        let written = nsh_platform_android::with_env(|env| {
+            let jbuf = env.byte_array_from_slice(buf)?;
+            env.call_static_method(
+                <&JClass<'_>>::from(class_ref.as_obj()),
+                "writeReport",
+                "(I[B)I",
+                &[JValue::Int(handle), JValue::Object(&jbuf)],
+            )?
+            .i()
+        })
+        .map_err(|err| io::Error::other(format!("JNI writeReport failed: {err}")))?;
+
+        if written < 0 {
+            Err(io::Error::new(
+                io::ErrorKind::BrokenPipe,
+                "USB OTG HID write failed",
+            ))
+        } else {
+            Ok(written as usize)
+        }
+    }
+
+    fn serial_number(&self) -> Option<&str> {
+        self.serial.as_deref()
+    }
+
+    fn product_string(&self) -> Option<&str> {
+        self.product.as_deref()
+    }
+
+    fn manufacturer_string(&self) -> Option<&str> {
+        self.manufacturer.as_deref()
+    }
+}

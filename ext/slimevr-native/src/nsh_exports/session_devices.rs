@@ -7,8 +7,10 @@ use slimevr_domain::{Command, ProfileEpoch, TrackerIdentity, TrackerKey};
 use slimevr_host::{FirmwareOtaTarget, TelemetryTopic};
 
 use super::SlimeEngineSession;
+#[cfg(not(target_os = "android"))]
+use super::formatters::serial_json;
 use super::formatters::{
-    dongle_metadata, firmware_job_json, firmware_target_json, serial_json, tracker_metadata,
+    dongle_metadata, firmware_job_json, firmware_target_json, tracker_metadata,
     tracker_network_addresses,
 };
 use super::ui_state::decimate_imu_samples;
@@ -151,18 +153,51 @@ impl SlimeEngineSession {
         ))
     }
 
+    #[cfg(target_os = "android")]
+    fn empty_serial_json() -> JsonValue {
+        wire_object([
+            ("ports", JsonValue::Array(Vec::new())),
+            ("selection", JsonValue::Null),
+            ("openedPort", JsonValue::Null),
+            ("lines", JsonValue::Array(Vec::new())),
+            (
+                "wifiScan",
+                wire_object([
+                    ("status", "idle".into()),
+                    ("networks", JsonValue::Array(Vec::new())),
+                ]),
+            ),
+            ("error", JsonValue::Null),
+        ])
+    }
+
     pub(super) fn serial_start_impl(
         &mut self,
         selection: Option<String>,
         baud: u32,
     ) -> Result<JsonValue, String> {
-        self.serial
-            .start(selection.as_deref(), baud)
-            .map(serial_json)
+        #[cfg(not(target_os = "android"))]
+        {
+            self.serial
+                .start(selection.as_deref(), baud)
+                .map(serial_json)
+        }
+        #[cfg(target_os = "android")]
+        {
+            let _ = (selection, baud);
+            Err("USB serial console is not supported on Android".into())
+        }
     }
 
     pub(super) fn serial_poll_impl(&mut self) -> JsonValue {
-        serial_json(self.serial.poll())
+        #[cfg(not(target_os = "android"))]
+        {
+            serial_json(self.serial.poll())
+        }
+        #[cfg(target_os = "android")]
+        {
+            Self::empty_serial_json()
+        }
     }
 
     pub(super) fn serial_send_command_impl(
@@ -170,7 +205,15 @@ impl SlimeEngineSession {
         port: String,
         command: String,
     ) -> Result<(), String> {
-        self.serial.send_command(&port, &command)
+        #[cfg(not(target_os = "android"))]
+        {
+            self.serial.send_command(&port, &command)
+        }
+        #[cfg(target_os = "android")]
+        {
+            let _ = (port, command);
+            Err("USB serial console is not supported on Android".into())
+        }
     }
 
     pub(super) fn serial_send_raw_command_impl(
@@ -178,11 +221,26 @@ impl SlimeEngineSession {
         port: String,
         command: String,
     ) -> Result<(), String> {
-        self.serial.send_raw_command(&port, &command)
+        #[cfg(not(target_os = "android"))]
+        {
+            self.serial.send_raw_command(&port, &command)
+        }
+        #[cfg(target_os = "android")]
+        {
+            let _ = (port, command);
+            Err("USB serial console is not supported on Android".into())
+        }
     }
 
     pub(super) fn serial_disconnect_impl(&mut self) -> JsonValue {
-        serial_json(self.serial.disconnect())
+        #[cfg(not(target_os = "android"))]
+        {
+            serial_json(self.serial.disconnect())
+        }
+        #[cfg(target_os = "android")]
+        {
+            Self::empty_serial_json()
+        }
     }
 
     pub(super) fn serial_export_logs_impl(&self, content: String) -> Result<String, String> {
@@ -203,14 +261,24 @@ impl SlimeEngineSession {
         ssid: String,
         password: String,
     ) -> Result<(), String> {
-        self.serial.set_wifi(&port, &ssid, &password)
+        #[cfg(not(target_os = "android"))]
+        {
+            self.serial.set_wifi(&port, &ssid, &password)
+        }
+        #[cfg(target_os = "android")]
+        {
+            let _ = (port, ssid, password);
+            Err("USB serial provisioning is not supported on Android".into())
+        }
     }
 
     pub(super) fn serial_clear_impl(&self) {
+        #[cfg(not(target_os = "android"))]
         self.serial.clear();
     }
 
     pub(super) fn serial_stop_impl(&mut self) {
+        #[cfg(not(target_os = "android"))]
         self.serial.stop();
     }
 

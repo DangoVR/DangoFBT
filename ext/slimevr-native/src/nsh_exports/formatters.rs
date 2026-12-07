@@ -5,6 +5,7 @@ use serde_json::{Map, json};
 use slimevr_domain::{
     DongleHardwareMeta, HardwareTrackerId, RoutingOutput, SkeletonProportions, TrackerHardwareMeta,
 };
+#[cfg(not(target_os = "android"))]
 use slimevr_host::serial_console::{SerialConsoleSnapshot, SerialPortInfo};
 use slimevr_host::{
     AutoBonePhase, AutoBoneStatusSnapshot, DiscoveredOfficialConfig, FirmwareJobSnapshot,
@@ -21,6 +22,7 @@ use slimevr_state::{
 
 use super::wire::wire_object;
 
+#[cfg(not(target_os = "android"))]
 fn port_json(port: SerialPortInfo) -> JsonValue {
     wire_object([
         ("id", port.id.into()),
@@ -29,6 +31,7 @@ fn port_json(port: SerialPortInfo) -> JsonValue {
     ])
 }
 
+#[cfg(not(target_os = "android"))]
 pub(super) fn serial_json(snapshot: SerialConsoleSnapshot) -> JsonValue {
     wire_object([
         (

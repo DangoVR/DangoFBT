@@ -10,6 +10,24 @@
   "window": {
     "restoreBounds": true
   },
+  "android": {
+    "targetSdk": 37,
+    "usesCleartextTraffic": true,
+    "permissions": [
+      "WAKE_LOCK",
+      "CHANGE_WIFI_MULTICAST_STATE",
+      "ACCESS_WIFI_STATE",
+      "FOREGROUND_SERVICE",
+      "FOREGROUND_SERVICE_DATA_SYNC",
+      "POST_NOTIFICATIONS"
+    ],
+    "libraries": [
+      "android/libs/slimevr-android-glue.jar"
+    ],
+    "application": [
+      "<service android:name=\"io.slimevrrust.android.TrackingForegroundService\" android:exported=\"false\" android:foregroundServiceType=\"dataSync\"/>"
+    ]
+  },
   "dependencies": {
     "slimevr-native": { "path": "ext/slimevr-native" }
   }

@@ -3,6 +3,10 @@
 //! Overview callbacks carry only low-rate UI state. Native viewport presenters read
 //! and stage pose frames in Rust; joint transforms never cross QuickJS.
 
+#[cfg(target_os = "android")]
+pub mod android_platform;
+#[cfg(target_os = "android")]
+pub mod android_viewport;
 pub mod engine_bridge;
 pub mod i18n;
 #[cfg(target_os = "linux")]
@@ -48,4 +52,11 @@ fn windows_components(components: &nsh_platform_windows::Components) {
 #[nsh_core::element::native_components(macos)]
 fn macos_components(components: &nsh_platform_macos::Components) {
     macos_viewport::register(components);
+}
+
+/// Registers the Android `"slimevr.viewport3d"` native component.
+#[cfg(target_os = "android")]
+#[nsh_core::element::native_components(android)]
+fn android_components(components: &nsh_platform_android::Components) {
+    android_viewport::register(components);
 }
