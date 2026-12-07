@@ -1,21 +1,30 @@
+import { APP_NAME } from "../../brand";
+
+export type LicenseCategory = "project" | "upstream";
+
 export interface LicenseNotice {
   readonly id: string;
+  readonly category: LicenseCategory;
   readonly name: string;
   readonly spdx: string;
   readonly copyright: string;
   readonly body: string;
 }
 
+export const PROJECT_LICENSE_SPDX = "MIT / Apache-2.0";
+
 export const OPEN_SOURCE_LICENSES: readonly LicenseNotice[] = [
   {
-    id: "mit",
-    name: "Dual License — MIT (Project & SlimeVR-Server Upstream)",
+    id: "project-mit",
+    category: "project",
+    name: `${APP_NAME} — MIT License`,
     spdx: "MIT",
-    copyright: "Copyright (c) 2020 Eiren Rain and SlimeVR Contributors",
+    copyright: `${APP_NAME} Contributors`,
     body: [
-      "MIT License",
+      `${APP_NAME} — MIT License`,
       "",
-      "Copyright (c) 2020 Eiren Rain and SlimeVR Contributors",
+      `This independent Rust / NSH implementation (${APP_NAME}) is dual-licensed`,
+      "under the MIT License and the Apache License, Version 2.0, at your option.",
       "",
       "Permission is hereby granted, free of charge, to any person obtaining a copy",
       "of this software and associated documentation files (the \"Software\"), to deal",
@@ -37,13 +46,17 @@ export const OPEN_SOURCE_LICENSES: readonly LicenseNotice[] = [
     ].join("\n"),
   },
   {
-    id: "apache-2.0",
-    name: "Dual License — Apache 2.0 (Project & SlimeVR-Server Upstream)",
+    id: "project-apache",
+    category: "project",
+    name: `${APP_NAME} — Apache License 2.0`,
     spdx: "Apache-2.0",
-    copyright: "Copyright (c) 2020 Eiren Rain and SlimeVR Contributors",
+    copyright: `${APP_NAME} Contributors`,
     body: [
-      "Apache License, Version 2.0, January 2004",
+      `${APP_NAME} — Apache License, Version 2.0`,
       "http://www.apache.org/licenses/LICENSE-2.0",
+      "",
+      `This independent Rust / NSH implementation (${APP_NAME}) is dual-licensed`,
+      "under the MIT License and the Apache License, Version 2.0, at your option.",
       "",
       "Licensed under the Apache License, Version 2.0 (the \"License\");",
       "you may not use this file except in compliance with the License.",
@@ -62,7 +75,49 @@ export const OPEN_SOURCE_LICENSES: readonly LicenseNotice[] = [
     ].join("\n"),
   },
   {
+    id: "upstream-slimevr",
+    category: "upstream",
+    name: "SlimeVR/SlimeVR-Server (Upstream Reference)",
+    spdx: "MIT OR Apache-2.0",
+    copyright: "Copyright (c) 2020 Eiren Rain and SlimeVR Contributors",
+    body: [
+      "Upstream Reference Notice — SlimeVR/SlimeVR-Server",
+      "https://github.com/SlimeVR/SlimeVR-Server",
+      "",
+      "Protocol design, reference behavior, and upstream compatibility originate from",
+      "SlimeVR-Server by Eiren Rain and SlimeVR Contributors, dual-licensed under",
+      "MIT and Apache-2.0. The original upstream MIT notice is preserved below:",
+      "",
+      "MIT License",
+      "",
+      "Copyright (c) 2020 Eiren Rain and SlimeVR Contributors",
+      "",
+      "Permission is hereby granted, free of charge, to any person obtaining a copy",
+      "of this software and associated documentation files (the \"Software\"), to deal",
+      "in the Software without restriction, including without limitation the rights",
+      "to use, copy, modify, merge, publish, distribute, sublicense, and/or sell",
+      "copies of the Software, and to permit persons to whom the Software is",
+      "furnished to do so, subject to the following conditions:",
+      "",
+      "The above copyright notice and this permission notice shall be included in all",
+      "copies or substantial portions of the Software.",
+      "",
+      "THE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR",
+      "IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,",
+      "FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE",
+      "AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER",
+      "LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,",
+      "OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE",
+      "SOFTWARE.",
+      "",
+      "Upstream Apache-2.0 terms (including Section 6 Trademarks) also apply.",
+      "\"SlimeVR\" is a trademark of SlimeVR B.V. and is used strictly for factual",
+      "compatibility descriptions.",
+    ].join("\n"),
+  },
+  {
     id: "fonts-ofl",
+    category: "upstream",
     name: "Bundled Fonts — Noto Sans SC UI, Lexend, OpenDyslexic",
     spdx: "OFL-1.1",
     copyright: "Google LLC / Lexend Project / Abbie Gonzalez",
@@ -78,6 +133,7 @@ export const OPEN_SOURCE_LICENSES: readonly LicenseNotice[] = [
   },
   {
     id: "font-ubuntu",
+    category: "upstream",
     name: "Bundled Font — Ubuntu",
     spdx: "Ubuntu-Font-1.0",
     copyright: "Copyright 2010–2011 Canonical Ltd.",
@@ -91,6 +147,7 @@ export const OPEN_SOURCE_LICENSES: readonly LicenseNotice[] = [
   },
   {
     id: "openvr-sdk",
+    category: "upstream",
     name: "Valve OpenVR SDK (Bundled SteamVR Components)",
     spdx: "BSD-3-Clause",
     copyright: "Copyright (c) 2015, Valve Corporation",

@@ -1,4 +1,4 @@
-import { cleanup, computed, effect, lifecycle, mount, nativeComponent, openUrl, signal, Text, View, type NativeComponentRef } from "nsh";
+import { Clipboard, cleanup, computed, effect, lifecycle, mount, nativeComponent, openUrl, platform, signal, Text, View, type NativeComponentRef } from "nsh";
 import { currentWindow, isAvailable as isDesktopAvailable, Window, type WindowRef } from "nsh/desktop";
 import { NativeI18n, SlimeEngineSession } from "slimevr-native";
 import {
@@ -715,6 +715,23 @@ export function App(props: AppProps) {
 
   const udevBannerDismissed = signal(false);
   const udevDetailsExpanded = signal(false);
+  const udevCommandCopied = signal(false);
+  let udevCopyTimer: ReturnType<typeof setTimeout> | null = null;
+  cleanup(() => {
+    if (udevCopyTimer !== null) clearTimeout(udevCopyTimer);
+  });
+  const UDEV_INSTALL_COMMAND =
+    `echo 'KERNEL=="hidraw*", ATTRS{idVendor}=="1209", ATTRS{idProduct}=="7690", MODE="0666"\nKERNEL=="hidraw*", ATTRS{idVendor}=="1209", ATTRS{idProduct}=="7692", MODE="0666"' | sudo tee /etc/udev/rules.d/99-slimevr.rules && sudo udevadm control --reload-rules && sudo udevadm trigger`;
+
+  async function copyUdevInstallCommand() {
+    await Clipboard.writeText(UDEV_INSTALL_COMMAND);
+    udevCommandCopied.set(true);
+    if (udevCopyTimer !== null) clearTimeout(udevCopyTimer);
+    udevCopyTimer = setTimeout(() => {
+      udevCommandCopied.set(false);
+      udevCopyTimer = null;
+    }, 1500);
+  }
 
   effect(() => {
     applySlimeTheme(store.themeId(), {
@@ -1349,7 +1366,7 @@ export function App(props: AppProps) {
         settingsProfiles={settings?.profiles?.()?.settings}
         userProfiles={settings?.profiles?.()?.user}
         updateBanner={(
-          <If when={() => store.linuxUdevRulesMissing?.() === true && !udevBannerDismissed()}>
+          <If when={platform.os === "linux" && store.linuxUdevRulesMissing?.() === true && !udevBannerDismissed()}>
             <View testID="linux-udev-banner" class="gap-2 border-t border-warning/40 bg-warning/10 px-3 py-2">
               <View class="flex-row flex-wrap items-center justify-between gap-2">
                 <View class="min-w-0 flex-1 gap-0.5">
@@ -1373,11 +1390,22 @@ export function App(props: AppProps) {
                   />
                 </View>
               </View>
-              <If when={udevDetailsExpanded}>
-                <View class="rounded bg-background/85 px-2.5 py-2">
-                  <Text class="font-mono text-(length:--type-xs) text-foreground">
-                    {`echo 'KERNEL=="hidraw*", ATTRS{idVendor}=="1209", ATTRS{idProduct}=="7690", MODE="0666"\nKERNEL=="hidraw*", ATTRS{idVendor}=="1209", ATTRS{idProduct}=="7692", MODE="0666"' | sudo tee /etc/udev/rules.d/99-slimevr.rules && sudo udevadm control --reload-rules && sudo udevadm trigger`}
-                  </Text>
+              <If when={udevDetailsExpanded()}>
+                <View testID="linux-udev-banner-command" class="gap-2 rounded bg-background/85 px-2.5 py-2">
+                  <View selectable>
+                    <Text class="font-mono text-(length:--type-xs) text-foreground">
+                      {UDEV_INSTALL_COMMAND}
+                    </Text>
+                  </View>
+                  <View class="flex-row justify-end">
+                    <Button
+                      testID="linux-udev-banner-copy"
+                      variant="secondary"
+                      size="sm"
+                      label={store.t(udevCommandCopied() ? "settings-about-licenses-copied" : "settings-about-licenses-copy")}
+                      onPress={() => { void copyUdevInstallCommand(); }}
+                    />
+                  </View>
                 </View>
               </If>
             </View>

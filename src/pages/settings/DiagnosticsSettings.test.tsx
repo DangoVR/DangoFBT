@@ -279,3 +279,33 @@ test("ConnectionDiagnosticsSettings renders via Settings sidebar without errors"
   expect(app.shows("id:diagnostics-clear-events")).toBe(true);
 });
 
+test("AboutSettings shows compact licenses card, opens scrollable dialog separating project and upstream licenses, and hides Linux udev banner on Windows", async () => {
+  const winApp = await open("../../test/fixtures/configuredApp.tsx", {
+    width: 1100,
+    height: 760,
+    platform: "windows",
+  });
+  await winApp.waitFor("id:nav-/settings");
+  expect(winApp.shows("id:linux-udev-banner")).toBe(false);
+
+  await winApp.press("id:nav-/settings");
+  await winApp.waitFor("id:settings-nav--settings-about");
+  await winApp.press("id:settings-nav--settings-about");
+  await winApp.waitFor("id:about-settings-page");
+
+  expect(winApp.shows("id:about-licenses-card")).toBe(true);
+  expect(winApp.shows("id:about-licenses-dialog")).toBe(false);
+
+  await winApp.press("id:about-licenses-open");
+  await winApp.waitFor("id:about-licenses-dialog");
+  expect(winApp.shows("id:about-license-tab-project-mit")).toBe(true);
+  expect(winApp.shows("id:about-license-tab-project-apache")).toBe(true);
+  expect(winApp.shows("id:about-license-tab-upstream-slimevr")).toBe(true);
+  expect(winApp.shows("id:about-license-scroll")).toBe(true);
+  expect(winApp.shows("id:about-license-copy")).toBe(true);
+
+  await winApp.press("id:about-license-tab-upstream-slimevr");
+  await winApp.press("id:about-license-close");
+  expect(winApp.shows("id:about-licenses-dialog")).toBe(false);
+});
+
