@@ -45,6 +45,10 @@ Both desktop IPC (`AF_UNIX` `SlimeVRRpc`, little-endian `u32` total-length frami
 | `StatusSystemRequest` | Legacy | Replies `StatusSystemResponse`. |
 | `BoneRoutingSettingsRequest` | Rewrite | Replies `BoneRoutingSettingsResponse` and subscribes the session to live routing broadcasts whenever routing or output states change. |
 | `StartTelemetryRequest` / `StopTelemetryRequest` | Rewrite | Toggles session telemetry and emits `TelemetryUpdateResponse` with live tracker counts. |
+| `AutoBoneProcessRequest` (`RECORD` / `PROCESS`) | Rewrite | Starts AutoBone recording or advances recording to optimization, subscribing the session to live `AutoBoneProcessStatusResponse` progress and final `AutoBoneEpochResponse` proportion estimates (`SAVE`/`NONE` complete immediately with `success = false`). |
+| `AutoBoneStopRecordingRequest` | Rewrite | Finishes an active AutoBone recording early and starts optimization. |
+| `AutoBoneCancelRecordingRequest` | Rewrite | Cancels the active AutoBone job and replies `AutoBoneProcessStatusResponse` (`completed = true`, `success = false`). |
+| `AutoBoneApplyRequest` | Rewrite | Atomically applies the ready AutoBone proportion estimates to the active user profile epoch. |
 
 Decoded-but-unsupported legacy/GUI-only requests (`SettingsRequest`, `ChangeSettingsRequest`, `StartWifiProvisioningRequest`, `StopWifiProvisioningRequest`) are safely ignored without closing the session.
 
