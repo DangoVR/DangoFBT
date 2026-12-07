@@ -5,6 +5,7 @@ import { trackerKeyId, type TrackerSummary } from "../../store";
 import { Badge, Button, Card, CardDescription, CardTitle, Dialog, Input, RichLocalizedText, Select, Tabs, type Status } from "../../ui";
 import { trackerBoneLabel, trackerName } from "../../lib/trackerDisplay";
 import { OfficialConfigImportCard } from "./OfficialConfigImportCard";
+import { OPEN_SOURCE_LICENSES } from "./licenses";
 import { createAction, createSettingsForm, SettingSwitch, SettingsError, SettingsField, SettingsGroup, type SettingsFormProps } from "./SettingsControls";
 import {
   LOG_LEVELS,
@@ -62,6 +63,7 @@ export interface AppBuildInfo {
 
 export function AboutSettings(props: { store: SettingsFormProps["store"]; settings?: SettingsBackend; buildInfo?: AppBuildInfo }) {
   const t = props.store.t;
+  const expandedLicenseId = signal<string | null>(null);
   const info = () => props.buildInfo ?? {
     name: APP_NAME,
     version: APP_VERSION,
@@ -99,6 +101,42 @@ export function AboutSettings(props: { store: SettingsFormProps["store"]; settin
       <Card class="gap-1.5">
         <Text class="text-(length:--type-sm) font-semibold text-foreground">{t("settings-about-disclaimer-title")}</Text>
         <Text class="text-(length:--type-xs) leading-relaxed text-muted-foreground">{t("settings-about-disclaimer-body")}</Text>
+      </Card>
+      <Card testID="about-licenses-card" class="gap-3">
+        <View class="gap-1">
+          <Text class="text-(length:--type-sm) font-semibold text-foreground">{t("settings-about-licenses-title")}</Text>
+          <Text class="text-(length:--type-xs) leading-relaxed text-muted-foreground">{t("settings-about-licenses-description")}</Text>
+        </View>
+        <View class="gap-2 border-t border-border pt-3">
+          {OPEN_SOURCE_LICENSES.map((item) => {
+            const isExpanded = () => expandedLicenseId() === item.id;
+            return (
+              <View testID={`about-license-${item.id}`} class="gap-2 rounded-md border border-border/70 bg-muted/40 p-3">
+                <View class="flex-row flex-wrap items-center justify-between gap-2">
+                  <View class="min-w-0 flex-1 gap-0.5">
+                    <View class="flex-row flex-wrap items-center gap-2">
+                      <Text class="text-(length:--type-sm) font-medium text-foreground">{item.name}</Text>
+                      <Badge label={item.spdx} />
+                    </View>
+                    <Text class="text-(length:--type-xs) text-muted-foreground">{item.copyright}</Text>
+                  </View>
+                  <Button
+                    testID={`about-license-toggle-${item.id}`}
+                    variant="secondary"
+                    size="sm"
+                    label={isExpanded() ? t("settings-about-licenses-hide") : t("settings-about-licenses-show")}
+                    onPress={() => expandedLicenseId.set(isExpanded() ? null : item.id)}
+                  />
+                </View>
+                <If when={isExpanded}>
+                  <View class="rounded bg-background/80 p-2.5">
+                    <Text class="font-mono text-(length:--type-xs) leading-relaxed text-muted-foreground">{item.body}</Text>
+                  </View>
+                </If>
+              </View>
+            );
+          })}
+        </View>
       </Card>
     </View>
   );

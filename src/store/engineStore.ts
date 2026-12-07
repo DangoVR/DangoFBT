@@ -31,6 +31,7 @@ export interface EngineStore {
   bvhError?: () => string | null;
   steamvrRunning?: () => boolean;
   steamvrExitSeq?: () => number;
+  linuxUdevRulesMissing?: () => boolean;
   themeId: () => UiState["themeId"];
   locale: () => string;
   fastMode: () => boolean;
@@ -88,6 +89,7 @@ export function createEngineStore(bridge: SlimeNativeBridge): EngineStore {
   const bvhError = signal<string | null>(null);
   const steamvrRunning = signal(false);
   const steamvrExitSeq = signal(0);
+  const linuxUdevRulesMissing = signal(false);
   const themeId = signal<UiState["themeId"]>("slime");
   const locale = signal("en");
   const fastMode = signal(false);
@@ -137,6 +139,7 @@ export function createEngineStore(bridge: SlimeNativeBridge): EngineStore {
       bvhError.set(state.bvhError ?? null);
       if (typeof state.steamvrRunning === "boolean") steamvrRunning.set(state.steamvrRunning);
       if (typeof state.steamvrExitSeq === "number") steamvrExitSeq.set(state.steamvrExitSeq);
+      if (typeof state.linuxUdevRulesMissing === "boolean") linuxUdevRulesMissing.set(state.linuxUdevRulesMissing);
       themeId.set(Object.hasOwn(SLIMEVR_THEMES, state.themeId) ? state.themeId : "slime");
       locale.set(state.locale);
       fastMode.set(state.fastMode);
@@ -171,6 +174,7 @@ export function createEngineStore(bridge: SlimeNativeBridge): EngineStore {
     bvhError: () => bvhError(),
     steamvrRunning: () => steamvrRunning(),
     steamvrExitSeq: () => steamvrExitSeq(),
+    linuxUdevRulesMissing: () => linuxUdevRulesMissing(),
     themeId: () => themeId(),
     locale: () => locale(),
     fastMode: () => fastMode(),

@@ -5,16 +5,19 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use slimevr_domain::{
-    ActiveStatus, BONE_COUNT, Bone, BoneSpace, ChannelIndex, Command, HardwareTrackerId,
-    IngressEvent, LiveChannel, Point, PoseTime, ROUTE_DRIVER, ROUTE_VMC, ROUTE_VRCHAT, RawRotation,
-    RawSample, ResetKind, Rotation, RoutingOutput as StateRoutingOutput, SensorSpace, SessionId,
-    TrackerHardwareMeta, TrackerIdentity, TrackerStatus, Vector, WorldSpace,
+    ActiveStatus, AutoBoneCommand, BONE_COUNT, Bone, BoneSpace, ChannelIndex, Command,
+    HardwareTrackerId, IngressEvent, JobId, LiveChannel, Point, PoseTime, ROUTE_DRIVER, ROUTE_VMC,
+    ROUTE_VRCHAT, RawRotation, RawSample, ResetKind, Rotation, RoutingOutput as StateRoutingOutput,
+    SensorSpace, SessionId, TrackerHardwareMeta, TrackerIdentity, TrackerStatus, Vector,
+    WorldSpace,
 };
+use slimevr_engine::{AutoBonePhase, AutoBoneStatusSnapshot};
 use slimevr_protocol::solarxr::{
-    self, AddTrackerStatus, BoneMask, BoneRouteData, BoneRoutingSettingsData, DataFeedConfig,
-    DriverIncoming, DriverMessage, DriverOutgoing, DriverRequest, FeedRequest, HandshakeStatus,
-    Request, Requests, ResetStatus, ResetType, Response, RoutingOutput, RoutingOutputState,
-    RoutingOutputStatusData, RpcResponse, TrackerData, WireVersion,
+    self, AddTrackerStatus, AutoBoneProcessType, BoneMask, BoneRouteData, BoneRoutingSettingsData,
+    DataFeedConfig, DriverIncoming, DriverMessage, DriverOutgoing, DriverRequest, FeedRequest,
+    HandshakeStatus, Request, Requests, ResetStatus, ResetType, Response, RoutingOutput,
+    RoutingOutputState, RoutingOutputStatusData, RpcResponse, SkeletonPartData, TrackerData,
+    WireVersion,
 };
 use slimevr_state::{
     DRIVER_SUPPORTED_BONES, MountingMethod, OVERRIDABLE_BONES, VMC_SUPPORTED_BONES,
@@ -25,6 +28,7 @@ use crate::{EngineHandle, IngressPort};
 
 const MIN_FEED_INTERVAL: Duration = Duration::from_millis(16);
 const MAX_RESET_DELAY: Duration = Duration::from_secs(30);
+const AUTOBONE_POLL_INTERVAL: Duration = Duration::from_millis(100);
 
 /// Shared registry enforcing unique driver names and hardware-ID ownership across
 /// all driver sessions (both `AF_UNIX` desktop IPC and WebSocket).
@@ -109,6 +113,23 @@ struct PendingReset {
     due_at: Instant,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct AutoBoneStatusKey {
+    process_type: AutoBoneProcessType,
+    current: u32,
+    total: u32,
+    completed: bool,
+    success: bool,
+}
+
+#[derive(Default)]
+struct AutoBoneRpcState {
+    watching: bool,
+    next_poll: Option<Instant>,
+    last_status: Option<AutoBoneStatusKey>,
+    last_epoch_job: Option<JobId>,
+}
+
 /// Remembers the schema, active streaming feeds, pending delayed resets,
 /// and live routing subscriptions for subsequent bundles.
 #[derive(Default)]
@@ -119,6 +140,7 @@ pub(crate) struct Session {
     subscribe_routing: bool,
     last_routing: Option<OwnedBoneRouting>,
     telemetry_active: bool,
+    autobone: AutoBoneRpcState,
 }
 
 impl Session {
@@ -169,11 +191,16 @@ impl Session {
             .pending_reset
             .as_ref()
             .map(|pending| pending.due_at.saturating_duration_since(now));
-        match (feed_wait, reset_wait) {
-            (Some(a), Some(b)) => Some(a.min(b)),
-            (Some(a), None) | (None, Some(a)) => Some(a),
-            (None, None) => None,
-        }
+        let autobone_wait =
+            (self.autobone.watching && self.version == WireVersion::Rewrite).then(|| {
+                self.autobone
+                    .next_poll
+                    .map_or(Duration::ZERO, |due| due.saturating_duration_since(now))
+            });
+        [feed_wait, reset_wait, autobone_wait]
+            .into_iter()
+            .flatten()
+            .min()
     }
 
     #[cfg(test)]
@@ -227,6 +254,44 @@ impl Session {
             .unwrap_or_default();
         let routing_outputs = routing_update.as_ref().map(OwnedBoneRouting::outputs);
 
+        let mut autobone_parts: Vec<SkeletonPartData> = Vec::new();
+        let mut autobone_status_reply: Option<(AutoBoneProcessType, u32, u32, bool, bool, f32)> =
+            None;
+        let mut autobone_epoch_reply: Option<(u32, u32, f32)> = None;
+        if self.autobone.watching
+            && self.version == WireVersion::Rewrite
+            && self.autobone.next_poll.is_none_or(|due| now >= due)
+        {
+            self.autobone.next_poll = Some(now + AUTOBONE_POLL_INTERVAL);
+            let ab = engine.calibration_status().autobone;
+            let (status_tuple, epoch_data) = snapshot_to_autobone_rpc(&ab);
+            let key = AutoBoneStatusKey {
+                process_type: status_tuple.0,
+                current: status_tuple.1,
+                total: status_tuple.2,
+                completed: status_tuple.3,
+                success: status_tuple.4,
+            };
+            if self.autobone.last_status.as_ref() != Some(&key) {
+                self.autobone.last_status = Some(key);
+                autobone_status_reply = Some(status_tuple);
+            }
+            if let Some((cur, tot, err, parts)) = epoch_data
+                && self.autobone.last_epoch_job != ab.job_id
+            {
+                self.autobone.last_epoch_job = ab.job_id;
+                autobone_parts = parts;
+                autobone_epoch_reply = Some((cur, tot, err));
+            }
+            if matches!(
+                ab.phase,
+                AutoBonePhase::Idle | AutoBonePhase::Ready | AutoBonePhase::Failed
+            ) {
+                self.autobone.watching = false;
+                self.autobone.next_poll = None;
+            }
+        }
+
         let mut replies = Vec::new();
         if let Some((ref pending, status)) = completed_reset {
             replies.push(RpcResponse {
@@ -235,6 +300,31 @@ impl Session {
                     kind: pending.kind,
                     status,
                     body_parts: &pending.body_parts,
+                },
+            });
+        }
+        if let Some((current_epoch, total_epochs, epoch_error)) = autobone_epoch_reply {
+            replies.push(RpcResponse {
+                reply_to: None,
+                message: Response::AutoBoneEpoch {
+                    current_epoch,
+                    total_epochs,
+                    epoch_error,
+                    adjusted_skeleton_parts: &autobone_parts,
+                },
+            });
+        }
+        if let Some((process_type, current, total, completed, success, eta)) = autobone_status_reply
+        {
+            replies.push(RpcResponse {
+                reply_to: None,
+                message: Response::AutoBoneProcessStatus {
+                    process_type,
+                    current,
+                    total,
+                    completed,
+                    success,
+                    eta,
                 },
             });
         }
@@ -260,6 +350,92 @@ impl Session {
 
     pub(crate) fn has_routing_subscription(&self) -> bool {
         self.subscribe_routing && self.version == WireVersion::Rewrite
+    }
+}
+
+/// Maps an `AutoBoneBoneEstimate::bone_key` to its SolarXR `SkeletonBone` enum value.
+fn skeleton_bone_id(bone_key: &str) -> Option<u8> {
+    match bone_key {
+        "NECK" => Some(1),
+        "UPPER_CHEST" => Some(2),
+        "LOWER_CHEST" => Some(3),
+        "UPPER_WAIST" => Some(4),
+        "LOWER_WAIST" => Some(5),
+        "HIP" => Some(6),
+        "HIPS_WIDTH" => Some(7),
+        "UPPER_LEG" => Some(8),
+        "LOWER_LEG" => Some(9),
+        _ => None,
+    }
+}
+
+type AutoBoneStatusTuple = (AutoBoneProcessType, u32, u32, bool, bool, f32);
+type AutoBoneEpochTuple = (u32, u32, f32, Vec<SkeletonPartData>);
+
+fn snapshot_to_autobone_rpc(
+    snapshot: &AutoBoneStatusSnapshot,
+) -> (AutoBoneStatusTuple, Option<AutoBoneEpochTuple>) {
+    match snapshot.phase {
+        AutoBonePhase::Recording => {
+            let (cur, tot, eta) = snapshot.recording.as_ref().map_or((0, 100, -1.0), |rec| {
+                let cur = (rec.progress_ratio.clamp(0.0, 1.0) * 100.0).round() as u32;
+                let eta = (rec.total_secs - rec.elapsed_secs).max(0.0);
+                (cur, 100, eta)
+            });
+            (
+                (AutoBoneProcessType::Record, cur, tot, false, true, eta),
+                None,
+            )
+        }
+        AutoBonePhase::Processing => {
+            let (cur, tot) = snapshot.processing.map_or((0, 100), |p| {
+                (u32::from(p.step), u32::from(p.total_steps.max(1)))
+            });
+            (
+                (AutoBoneProcessType::Process, cur, tot, false, true, -1.0),
+                None,
+            )
+        }
+        AutoBonePhase::Ready => {
+            let epoch = snapshot.result.as_ref().map(|res| {
+                let parts = res
+                    .estimates
+                    .iter()
+                    .filter_map(|est| {
+                        Some(SkeletonPartData {
+                            bone: skeleton_bone_id(est.bone_key)?,
+                            value: est.estimated_metres,
+                            min_value: 0.0,
+                            max_value: 0.0,
+                        })
+                    })
+                    .collect();
+                (1, 1, res.ankle_slide_rms_after_m, parts)
+            });
+            ((AutoBoneProcessType::Process, 1, 1, true, true, 0.0), epoch)
+        }
+        AutoBonePhase::Failed => (
+            (
+                AutoBoneProcessType::Process,
+                u32::MAX,
+                u32::MAX,
+                true,
+                false,
+                -1.0,
+            ),
+            None,
+        ),
+        AutoBonePhase::Idle => (
+            (
+                AutoBoneProcessType::None,
+                u32::MAX,
+                u32::MAX,
+                true,
+                false,
+                -1.0,
+            ),
+            None,
+        ),
     }
 }
 
@@ -1419,6 +1595,168 @@ impl Session {
                     self.telemetry_active = false;
                     continue;
                 }
+                Request::AutoBoneProcess { process_type } => match process_type {
+                    AutoBoneProcessType::Record => {
+                        let epoch = engine.overview_snapshot().profile_epoch;
+                        let accepted = engine
+                            .submit_command(Command::AutoBone(AutoBoneCommand::StartRecording {
+                                preserve_user_height: true,
+                                epoch,
+                            }))
+                            .is_ok();
+                        if accepted {
+                            self.autobone.watching = true;
+                            self.autobone.next_poll = Some(now + AUTOBONE_POLL_INTERVAL);
+                            self.autobone.last_status = None;
+                            self.autobone.last_epoch_job = None;
+                            Response::AutoBoneProcessStatus {
+                                process_type: AutoBoneProcessType::Record,
+                                current: 0,
+                                total: 100,
+                                completed: false,
+                                success: true,
+                                eta: -1.0,
+                            }
+                        } else {
+                            Response::AutoBoneProcessStatus {
+                                process_type: AutoBoneProcessType::Record,
+                                current: u32::MAX,
+                                total: u32::MAX,
+                                completed: true,
+                                success: false,
+                                eta: -1.0,
+                            }
+                        }
+                    }
+                    AutoBoneProcessType::Process => {
+                        let ab = engine.calibration_status().autobone;
+                        match ab.phase {
+                            AutoBonePhase::Recording => {
+                                let accepted = ab.job_id.is_some_and(|job| {
+                                    engine
+                                        .submit_command(Command::AutoBone(
+                                            AutoBoneCommand::FinishRecording { job },
+                                        ))
+                                        .is_ok()
+                                });
+                                if accepted {
+                                    self.autobone.watching = true;
+                                    self.autobone.next_poll = Some(now + AUTOBONE_POLL_INTERVAL);
+                                    Response::AutoBoneProcessStatus {
+                                        process_type: AutoBoneProcessType::Process,
+                                        current: 0,
+                                        total: 100,
+                                        completed: false,
+                                        success: true,
+                                        eta: -1.0,
+                                    }
+                                } else {
+                                    Response::AutoBoneProcessStatus {
+                                        process_type: AutoBoneProcessType::Process,
+                                        current: u32::MAX,
+                                        total: u32::MAX,
+                                        completed: true,
+                                        success: false,
+                                        eta: -1.0,
+                                    }
+                                }
+                            }
+                            AutoBonePhase::Processing => {
+                                self.autobone.watching = true;
+                                self.autobone.next_poll = Some(now + AUTOBONE_POLL_INTERVAL);
+                                let (cur, tot) = ab.processing.map_or((0, 100), |p| {
+                                    (u32::from(p.step), u32::from(p.total_steps.max(1)))
+                                });
+                                Response::AutoBoneProcessStatus {
+                                    process_type: AutoBoneProcessType::Process,
+                                    current: cur,
+                                    total: tot,
+                                    completed: false,
+                                    success: true,
+                                    eta: -1.0,
+                                }
+                            }
+                            AutoBonePhase::Ready => {
+                                self.autobone.watching = true;
+                                self.autobone.next_poll = Some(now);
+                                self.autobone.last_epoch_job = None;
+                                Response::AutoBoneProcessStatus {
+                                    process_type: AutoBoneProcessType::Process,
+                                    current: 1,
+                                    total: 1,
+                                    completed: true,
+                                    success: true,
+                                    eta: 0.0,
+                                }
+                            }
+                            AutoBonePhase::Idle | AutoBonePhase::Failed => {
+                                Response::AutoBoneProcessStatus {
+                                    process_type: AutoBoneProcessType::Process,
+                                    current: u32::MAX,
+                                    total: u32::MAX,
+                                    completed: true,
+                                    success: false,
+                                    eta: -1.0,
+                                }
+                            }
+                        }
+                    }
+                    AutoBoneProcessType::Save | AutoBoneProcessType::None => {
+                        Response::AutoBoneProcessStatus {
+                            process_type,
+                            current: u32::MAX,
+                            total: u32::MAX,
+                            completed: true,
+                            success: false,
+                            eta: -1.0,
+                        }
+                    }
+                },
+                Request::AutoBoneStopRecording => {
+                    let ab = engine.calibration_status().autobone;
+                    if ab.phase == AutoBonePhase::Recording
+                        && let Some(job) = ab.job_id
+                        && engine
+                            .submit_command(Command::AutoBone(AutoBoneCommand::FinishRecording {
+                                job,
+                            }))
+                            .is_ok()
+                    {
+                        self.autobone.watching = true;
+                        self.autobone.next_poll = Some(now + AUTOBONE_POLL_INTERVAL);
+                    }
+                    continue;
+                }
+                Request::AutoBoneCancelRecording => {
+                    let ab = engine.calibration_status().autobone;
+                    if let Some(job) = ab.job_id {
+                        let _ = engine
+                            .submit_command(Command::AutoBone(AutoBoneCommand::Cancel { job }));
+                    }
+                    self.autobone.watching = false;
+                    self.autobone.next_poll = None;
+                    Response::AutoBoneProcessStatus {
+                        process_type: AutoBoneProcessType::Record,
+                        current: u32::MAX,
+                        total: u32::MAX,
+                        completed: true,
+                        success: false,
+                        eta: -1.0,
+                    }
+                }
+                Request::AutoBoneApply => {
+                    let ab = engine.calibration_status().autobone;
+                    if ab.phase == AutoBonePhase::Ready
+                        && let Some(job) = ab.job_id
+                    {
+                        let epoch = engine.overview_snapshot().profile_epoch;
+                        let _ = engine.submit_command(Command::AutoBone(AutoBoneCommand::Apply {
+                            job,
+                            epoch,
+                        }));
+                    }
+                    continue;
+                }
                 Request::Settings
                 | Request::ChangeSettings
                 | Request::StartWifiProvisioning { .. }
@@ -2039,6 +2377,90 @@ mod tests {
         assert!(restored_with_batt);
 
         drop(peer);
+        drop(server);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn autobone_rpc_session_handles_record_cancel_and_unsupported_save() {
+        let dir = std::env::temp_dir().join(format!(
+            "slimevr-autobone-rpc-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let server = crate::RunningServer::start(crate::HostOptions {
+            config_dir: dir.clone(),
+            udp_tracker_port: 0,
+            solarxr_ws_port: None,
+            enable_desktop_ipc: false,
+            enable_hid: false,
+            auto_allow_unknown_udp: false,
+            enable_oscquery: false,
+            bindings_provider_auto_start: false,
+            bind_loopback_only: true,
+        })
+        .unwrap();
+        let engine = server.handle();
+        let mut session = Session::default();
+
+        // Save is unsupported -> completes immediately with success = false.
+        let save_req = solarxr::encode_autobone_process_request(Some(1), AutoBoneProcessType::Save);
+        let save_reply = session.handle_bundle(&save_req, &engine);
+        let save_decoded = solarxr::decode_autobone_responses(&save_reply).unwrap();
+        assert_eq!(
+            save_decoded,
+            vec![(
+                Some(1),
+                solarxr::DecodedAutoBoneResponse::ProcessStatus {
+                    process_type: AutoBoneProcessType::Save,
+                    current: u32::MAX,
+                    total: u32::MAX,
+                    completed: true,
+                    success: false,
+                    eta: -1.0,
+                }
+            )]
+        );
+
+        // Record starts watching and replies in-progress status.
+        let rec_req =
+            solarxr::encode_autobone_process_request(Some(2), AutoBoneProcessType::Record);
+        let rec_reply = session.handle_bundle(&rec_req, &engine);
+        let rec_decoded = solarxr::decode_autobone_responses(&rec_reply).unwrap();
+        assert_eq!(rec_decoded.len(), 1);
+        assert_eq!(rec_decoded[0].0, Some(2));
+        assert!(matches!(
+            rec_decoded[0].1,
+            solarxr::DecodedAutoBoneResponse::ProcessStatus {
+                process_type: AutoBoneProcessType::Record,
+                completed: false,
+                success: true,
+                ..
+            }
+        ));
+
+        // Cancel stops watching and emits completed=true, success=false.
+        let cancel_req = solarxr::encode_autobone_cancel_recording_request(Some(3));
+        let cancel_reply = session.handle_bundle(&cancel_req, &engine);
+        let cancel_decoded = solarxr::decode_autobone_responses(&cancel_reply).unwrap();
+        assert_eq!(
+            cancel_decoded,
+            vec![(
+                Some(3),
+                solarxr::DecodedAutoBoneResponse::ProcessStatus {
+                    process_type: AutoBoneProcessType::Record,
+                    current: u32::MAX,
+                    total: u32::MAX,
+                    completed: true,
+                    success: false,
+                    eta: -1.0,
+                }
+            )]
+        );
+        assert!(session.next_feed_wait(Instant::now()).is_none());
+
         drop(server);
         let _ = std::fs::remove_dir_all(&dir);
     }

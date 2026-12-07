@@ -3,7 +3,7 @@ import { platform, token } from "nsh";
 import { NativeI18n } from "slimevr-native";
 import { APP_NAME } from "../brand";
 import { applySlimeTheme, scaledTypeTokens } from "../themes/presets";
-import { SLIMEVR_FONTS, WINDOWS_MONO_STACK } from "../themes/fonts";
+import { resolveSansFontStack, SLIMEVR_FONTS, WINDOWS_MONO_STACK } from "../themes/fonts";
 import defaultTheme from "../../theme.json";
 import { createResetFeedbackObserver, type ResetSoundType } from "../desktop";
 import { createEngineStore, type OverviewDelta, type SlimeNativeBridge, type TrackerSummary } from "../store";
@@ -491,6 +491,10 @@ test("scaledTypeTokens and applySlimeTheme round scaled font tokens and apply CJ
 
   applySlimeTheme("slime", { uiScalePercent: 100, locale: "en" });
   expect(token("type-sm")).toBe(14);
+
+  expect(resolveSansFontStack("Lexend", "Sarasa Gothic SC, Inter")).toContain('"Sarasa Gothic SC", Inter');
+  expect(resolveSansFontStack("poppins", "  ")).toBe(SLIMEVR_FONTS.poppins);
+  expect(resolveSansFontStack("ui-sans-serif", "My Custom Font")).toBe('"My Custom Font", system-ui, sans-serif');
 });
 
 test("liveSettingsBackend resetSettings refreshes preferences and engine snapshot for gui, server, and all", async () => {

@@ -270,6 +270,7 @@ const messages = {
       "settings-about-build_time",
       "settings-about-git_sha",
       "settings-about-disclaimer-title",
+      "settings-about-licenses-title",
     ],
   ],
 } as const satisfies Record<SettingsRoute, readonly [string, string, readonly string[]]>;

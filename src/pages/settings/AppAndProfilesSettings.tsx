@@ -430,6 +430,7 @@ export function AppearanceSettings(props: SettingsFormProps) {
   const form = createSettingsForm(props);
   const t = props.store.t;
   const localFont = signal<SlimeFontId | undefined>(undefined);
+  const localFallbackFont = signal<string | undefined>(undefined);
   const fontOptions = computed(() => (Object.keys(SLIMEVR_FONTS) as SlimeFontId[]).map((value) => ({
     value,
     title: value === "ui-sans-serif"
@@ -440,9 +441,11 @@ export function AppearanceSettings(props: SettingsFormProps) {
   })));
   effect(() => {
     const font = localFont();
-    if (font !== undefined && !form.editable("font")) {
+    const fallbackFont = localFallbackFont();
+    if ((font !== undefined && !form.editable("font")) || (fallbackFont !== undefined && !form.editable("fallbackFont"))) {
       applySlimeTheme(props.store.themeId(), {
-        font,
+        font: font ?? form.value("font"),
+        fallbackFont: fallbackFont ?? form.value("fallbackFont"),
         uiScalePercent: form.value("uiScalePercent"),
         locale: props.store.locale(),
       });
@@ -517,6 +520,34 @@ export function AppearanceSettings(props: SettingsFormProps) {
               if (form.editable("font")) form.set("font", selected.value);
               else localFont.set(selected.value);
             }} />
+        </SettingsField>
+        <SettingsField
+          label={t("settings-interface-appearance-fallback_font")}
+          description={t("settings-interface-appearance-fallback_font-description")}
+          resetControl={(
+            <SettingResetButton
+              modified={(localFallbackFont() ?? form.value("fallbackFont") ?? "").trim().length > 0}
+              disabled={form.pending()}
+              label={form.resetLabel()}
+              onReset={() => {
+                if (form.editable("fallbackFont")) form.set("fallbackFont", "");
+                else localFallbackFont.set("");
+              }}
+            />
+          )}
+        >
+          <Input
+            testID="appearance-fallback-font-input"
+            class="w-60"
+            value={localFallbackFont() ?? form.value("fallbackFont") ?? ""}
+            placeholder={t("settings-interface-appearance-fallback_font-placeholder")}
+            accessibilityLabel={t("settings-interface-appearance-fallback_font")}
+            disabled={form.pending()}
+            onChange={({ value }) => {
+              if (form.editable("fallbackFont")) form.set("fallbackFont", value);
+              else localFallbackFont.set(value);
+            }}
+          />
         </SettingsField>
         <SettingNumber
           form={form} name="uiScalePercent" format="pt" defaultValue={100}

@@ -57,6 +57,7 @@ export interface SettingValues {
   locale: string;
   dateFormat: DateFormatPreference;
   font: SlimeFontId;
+  fallbackFont: string;
   uiScalePercent: number;
   minimizeToTray: boolean;
   trayBehaviorConfigured: boolean;

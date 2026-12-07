@@ -1,6 +1,6 @@
 import { batch, platform, setColorScheme, setTheme } from "nsh";
 import defaultTheme from "../../theme.json";
-import { SLIMEVR_FONTS, WINDOWS_MONO_STACK, type SlimeFontId } from "./fonts";
+import { resolveSansFontStack, WINDOWS_MONO_STACK, type SlimeFontId } from "./fonts";
 
 // index.scss owns the shipped RGB values, not the older Tailwind palette samples.
 // Use its main page (70), card/modal (60), raised button (50), and inset (80)
@@ -215,7 +215,7 @@ export function scaledTypeTokens(uiScalePercent?: number, locale?: string): Reco
 /** Applies the selected palette, font, and text scale to app tokens and native chrome. */
 export function applySlimeTheme(
   themeId: SlimeThemeId,
-  options?: { font?: SlimeFontId; uiScalePercent?: number; locale?: string },
+  options?: { font?: SlimeFontId; fallbackFont?: string; uiScalePercent?: number; locale?: string },
 ) {
   const preset = SLIMEVR_THEMES[themeId];
   const theme: Record<string, string | number> = {
@@ -226,7 +226,7 @@ export function applySlimeTheme(
   // monospace generic outside Windows rather than falling back to system sans.
   if (platform.os === "windows") theme["font-mono"] = WINDOWS_MONO_STACK;
 
-  const family = SLIMEVR_FONTS[options?.font ?? "poppins"];
+  const family = resolveSansFontStack(options?.font ?? "poppins", options?.fallbackFont);
   if (family === undefined) delete theme["font-sans"];
   else theme["font-sans"] = family;
 

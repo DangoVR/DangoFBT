@@ -28,3 +28,33 @@ export const SLIMEVR_FONTS = {
 } as const;
 
 export type SlimeFontId = keyof typeof SLIMEVR_FONTS;
+
+/** Parses a comma-separated user fallback font list into a CSS-safe family string. */
+export function parseFallbackFonts(raw?: string): string {
+  if (!raw) return "";
+  return raw
+    .split(",")
+    .map((entry) => entry.trim().replace(/^["']+|["']+$/g, "").trim())
+    .filter((entry) => entry.length > 0)
+    .map(quoteFamily)
+    .join(", ");
+}
+
+/** Resolves the effective `font-sans` stack with optional user fallback families. */
+export function resolveSansFontStack(font: SlimeFontId, fallbackFont?: string): string | undefined {
+  const custom = parseFallbackFonts(fallbackFont);
+  if (!custom) return SLIMEVR_FONTS[font];
+  switch (font) {
+    case "ui-sans-serif":
+      return `${custom}, system-ui, sans-serif`;
+    case "OpenDyslexic":
+      return `${quoteFamily(openDyslexic)}, ${custom}, ${SLIMEVR_SANS_FALLBACK}`;
+    case "Lexend":
+      return `${quoteFamily(lexend)}, ${custom}, ${SLIMEVR_SANS_FALLBACK}`;
+    case "Ubuntu":
+      return `${quoteFamily(ubuntu)}, ${custom}, ${SLIMEVR_SANS_FALLBACK}`;
+    case "poppins":
+    case "Noto Sans":
+      return `${quoteFamily(notoSansScUi)}, ${custom}, "Noto Sans CJK SC", "Segoe UI", "Microsoft YaHei UI", "PingFang SC", system-ui, sans-serif`;
+  }
+}

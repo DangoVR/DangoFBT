@@ -338,6 +338,7 @@ fn serializes_tracker_statuses_and_initial_ui_state() {
             "bvhRecording": false,
             "steamvrRunning": false,
             "steamvrExitSeq": 0,
+            "linuxUdevRulesMissing": state.linux_udev_rules_missing,
             "themeId": "slime",
             "locale": state.locale,
             "fastMode": false,
@@ -1440,4 +1441,30 @@ fn autobone_status_json_serializes_ready_recording_and_failure_states() {
         .as_f64()
         .unwrap();
     assert!((standing - 1.8).abs() < 1e-4);
+}
+
+#[test]
+fn linux_udev_rule_detection_checks_filename_and_slimenrf_vid_pid() {
+    use super::ui_state::has_slimevr_udev_rules_in_dirs;
+
+    let dir = TestConfigDir::new();
+    assert!(!has_slimevr_udev_rules_in_dirs(&[dir.0.as_path()]));
+
+    fs::write(
+        dir.0.join("99-unrelated.rules"),
+        r#"KERNEL=="hidraw*", ATTRS{idVendor}=="046d", MODE="0666""#,
+    )
+    .unwrap();
+    assert!(!has_slimevr_udev_rules_in_dirs(&[dir.0.as_path()]));
+
+    fs::write(
+        dir.0.join("99-custom.rules"),
+        r#"KERNEL=="hidraw*", ATTRS{idVendor}=="1209", ATTRS{idProduct}=="7690", MODE="0666""#,
+    )
+    .unwrap();
+    assert!(has_slimevr_udev_rules_in_dirs(&[dir.0.as_path()]));
+
+    let dir_by_name = TestConfigDir::new();
+    fs::write(dir_by_name.0.join("60-slimevr.rules"), "# slimevr").unwrap();
+    assert!(has_slimevr_udev_rules_in_dirs(&[dir_by_name.0.as_path()]));
 }

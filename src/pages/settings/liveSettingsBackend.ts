@@ -117,6 +117,7 @@ export interface NativeSettingsAdapter {
 const defaults = {
   dateFormat: "auto" as DateFormatPreference,
   font: "poppins" as SlimeFontId,
+  fallbackFont: "",
   uiScalePercent: 100,
   minimizeToTray: false,
   trayBehaviorConfigured: false,
@@ -222,7 +223,7 @@ function readPreferences(json: unknown): UiPreferences {
       if (value === "asc" || value === "desc") merged.logSortOrder = value;
     } else if (key === "closeBehavior") {
       if (value === "ask" || value === "minimize" || value === "quit") merged.closeBehavior = value;
-    } else if (key === "bvhDirectory" || key === "homeTableColumnWidths" || key === "homeTableColumnOrder" || key === "homeTableSort") {
+    } else if (key === "fallbackFont" || key === "bvhDirectory" || key === "homeTableColumnWidths" || key === "homeTableColumnOrder" || key === "homeTableSort") {
       if (typeof value === "string") merged[key] = value;
     } else if (key === "uiScalePercent" || key === "resetVolumePercent") {
       if (typeof value === "number") merged[key] = value;

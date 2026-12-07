@@ -427,6 +427,37 @@ pub enum ResetStatus {
     Failed = 3,
 }
 
+/// SolarXR `AutoBoneProcessType` enum (`rpc/autobone.fbs`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum AutoBoneProcessType {
+    None = 0,
+    Record = 1,
+    Save = 2,
+    Process = 3,
+}
+
+impl AutoBoneProcessType {
+    fn decode(byte: u8) -> Result<Self, DecodeError> {
+        match byte {
+            0 => Ok(Self::None),
+            1 => Ok(Self::Record),
+            2 => Ok(Self::Save),
+            3 => Ok(Self::Process),
+            _ => Err(INVALID),
+        }
+    }
+}
+
+/// One estimated skeleton proportion entry for `AutoBoneEpochResponse` (`rpc/skeleton.fbs`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SkeletonPartData {
+    pub bone: u8,
+    pub value: f32,
+    pub min_value: f32,
+    pub max_value: f32,
+}
+
 /// Incoming RPC operations understood by either schema.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Request<'a> {
@@ -469,6 +500,12 @@ pub enum Request<'a> {
     BoneRoutingSettings,
     StartTelemetry,
     StopTelemetry,
+    AutoBoneProcess {
+        process_type: AutoBoneProcessType,
+    },
+    AutoBoneApply,
+    AutoBoneStopRecording,
+    AutoBoneCancelRecording,
 }
 
 /// A decoded request and the peer's optional transaction identifier.
@@ -857,6 +894,12 @@ pub fn decode_requests(payload: &[u8]) -> Result<Requests<'_>, DecodeError> {
             (WireVersion::Rewrite, 125) => Request::StartTelemetry,
             (WireVersion::Rewrite, 126) => Request::StopTelemetry,
             (WireVersion::Rewrite, 132) => Request::CancelReset,
+            (WireVersion::Rewrite, 44) => Request::AutoBoneProcess {
+                process_type: AutoBoneProcessType::decode(message.u8(0)?)?,
+            },
+            (WireVersion::Rewrite, 68) => Request::AutoBoneApply,
+            (WireVersion::Rewrite, 69) => Request::AutoBoneStopRecording,
+            (WireVersion::Rewrite, 70) => Request::AutoBoneCancelRecording,
             _ => continue,
         };
         requests.rpc.push(RpcRequest {
@@ -1048,6 +1091,20 @@ pub enum Response<'a> {
         tracker_count: u16,
         active_trackers: u16,
     },
+    AutoBoneProcessStatus {
+        process_type: AutoBoneProcessType,
+        current: u32,
+        total: u32,
+        completed: bool,
+        success: bool,
+        eta: f32,
+    },
+    AutoBoneEpoch {
+        current_epoch: u32,
+        total_epochs: u32,
+        epoch_error: f32,
+        adjusted_skeleton_parts: &'a [SkeletonPartData],
+    },
 }
 
 /// An RPC response correlated with the incoming transaction identifier.
@@ -1224,6 +1281,60 @@ fn encode_rpc_headers(
                         return None;
                     }
                     (127, b.table([Short(tracker_count), Short(active_trackers)]))
+                }
+                Response::AutoBoneProcessStatus {
+                    process_type,
+                    current,
+                    total,
+                    completed,
+                    success,
+                    eta,
+                } => {
+                    if version != WireVersion::Rewrite {
+                        return None;
+                    }
+                    (
+                        45,
+                        b.table([
+                            Byte(process_type as u8),
+                            Word(current),
+                            Word(total),
+                            Byte(u8::from(completed)),
+                            Byte(u8::from(success)),
+                            Word(eta.to_bits()),
+                        ]),
+                    )
+                }
+                Response::AutoBoneEpoch {
+                    current_epoch,
+                    total_epochs,
+                    epoch_error,
+                    adjusted_skeleton_parts,
+                } => {
+                    if version != WireVersion::Rewrite {
+                        return None;
+                    }
+                    let part_tables: Vec<_> = adjusted_skeleton_parts
+                        .iter()
+                        .map(|part| {
+                            b.table([
+                                Byte(part.bone),
+                                Word(part.value.to_bits()),
+                                Word(part.min_value.to_bits()),
+                                Word(part.max_value.to_bits()),
+                            ])
+                        })
+                        .collect();
+                    let parts_ref = Ref(b.vector(&part_tables));
+                    (
+                        46,
+                        b.table([
+                            Word(current_epoch),
+                            Word(total_epochs),
+                            Word(epoch_error.to_bits()),
+                            parts_ref,
+                        ]),
+                    )
                 }
             };
             Some(version.header(b, response.reply_to, kind, table, true))
@@ -1676,6 +1787,130 @@ pub fn encode_tracking_pause_state_request(tx_id: Option<u32>) -> Vec<u8> {
     let table = b.table([]);
     let hdr = WireVersion::Rewrite.header(&mut b, tx_id, 72, table, false);
     b.finish(&[], &[hdr])
+}
+
+/// Encodes a client `RpcMessage::AutoBoneProcessRequest` bundle (rewrite schema).
+#[must_use]
+pub fn encode_autobone_process_request(
+    tx_id: Option<u32>,
+    process_type: AutoBoneProcessType,
+) -> Vec<u8> {
+    let mut b = FbBuilder::new();
+    let table = b.table([Byte(process_type as u8)]);
+    let hdr = WireVersion::Rewrite.header(&mut b, tx_id, 44, table, false);
+    b.finish(&[], &[hdr])
+}
+
+/// Encodes a client `RpcMessage::AutoBoneApplyRequest` bundle (rewrite schema).
+#[must_use]
+pub fn encode_autobone_apply_request(tx_id: Option<u32>) -> Vec<u8> {
+    let mut b = FbBuilder::new();
+    let table = b.table([]);
+    let hdr = WireVersion::Rewrite.header(&mut b, tx_id, 68, table, false);
+    b.finish(&[], &[hdr])
+}
+
+/// Encodes a client `RpcMessage::AutoBoneStopRecordingRequest` bundle (rewrite schema).
+#[must_use]
+pub fn encode_autobone_stop_recording_request(tx_id: Option<u32>) -> Vec<u8> {
+    let mut b = FbBuilder::new();
+    let table = b.table([]);
+    let hdr = WireVersion::Rewrite.header(&mut b, tx_id, 69, table, false);
+    b.finish(&[], &[hdr])
+}
+
+/// Encodes a client `RpcMessage::AutoBoneCancelRecordingRequest` bundle (rewrite schema).
+#[must_use]
+pub fn encode_autobone_cancel_recording_request(tx_id: Option<u32>) -> Vec<u8> {
+    let mut b = FbBuilder::new();
+    let table = b.table([]);
+    let hdr = WireVersion::Rewrite.header(&mut b, tx_id, 70, table, false);
+    b.finish(&[], &[hdr])
+}
+
+/// Decoded outgoing AutoBone RPC responses for clients and integration tests.
+#[derive(Debug, Clone, PartialEq)]
+pub enum DecodedAutoBoneResponse {
+    ProcessStatus {
+        process_type: AutoBoneProcessType,
+        current: u32,
+        total: u32,
+        completed: bool,
+        success: bool,
+        eta: f32,
+    },
+    Epoch {
+        current_epoch: u32,
+        total_epochs: u32,
+        epoch_error: f32,
+        adjusted_skeleton_parts: Vec<SkeletonPartData>,
+    },
+}
+
+/// Decodes all `AutoBoneProcessStatusResponse` and `AutoBoneEpochResponse` entries from a rewrite bundle.
+pub fn decode_autobone_responses(
+    payload: &[u8],
+) -> Result<Vec<(Option<u32>, DecodedAutoBoneResponse)>, DecodeError> {
+    let root = Table::root(payload)?;
+    let mut out = Vec::new();
+    for entry in root.tables(1)? {
+        let header = entry?;
+        if header_version(header)? != WireVersion::Rewrite {
+            continue;
+        }
+        let kind = header.u8(2)?;
+        let Some(table) = header.table(3)? else {
+            continue;
+        };
+        let reply_to = header.u32(1)?;
+        match kind {
+            45 => {
+                let process_type = AutoBoneProcessType::decode(table.u8(0)?)?;
+                let current = table.u32(1)?.unwrap_or(0);
+                let total = table.u32(2)?.unwrap_or(0);
+                let completed = table.u8(3)? != 0;
+                let success = table.u8(4)? != 0;
+                let eta = table.floats::<1>(5)?.map_or(0.0, |[v]| v);
+                out.push((
+                    reply_to,
+                    DecodedAutoBoneResponse::ProcessStatus {
+                        process_type,
+                        current,
+                        total,
+                        completed,
+                        success,
+                        eta,
+                    },
+                ));
+            }
+            46 => {
+                let current_epoch = table.u32(0)?.unwrap_or(0);
+                let total_epochs = table.u32(1)?.unwrap_or(0);
+                let epoch_error = table.floats::<1>(2)?.map_or(0.0, |[v]| v);
+                let mut parts = Vec::new();
+                for part_entry in table.tables(3)? {
+                    let part = part_entry?;
+                    parts.push(SkeletonPartData {
+                        bone: part.u8(0)?,
+                        value: part.floats::<1>(1)?.map_or(0.0, |[v]| v),
+                        min_value: part.floats::<1>(2)?.map_or(0.0, |[v]| v),
+                        max_value: part.floats::<1>(3)?.map_or(0.0, |[v]| v),
+                    });
+                }
+                out.push((
+                    reply_to,
+                    DecodedAutoBoneResponse::Epoch {
+                        current_epoch,
+                        total_epochs,
+                        epoch_error,
+                        adjusted_skeleton_parts: parts,
+                    },
+                ));
+            }
+            _ => {}
+        }
+    }
+    Ok(out)
 }
 
 /// Decodes all `RpcMessage::BoneRoutingSettingsResponse` entries from a rewrite `MessageBundle`.
@@ -3024,5 +3259,107 @@ mod tests {
             .unwrap();
         assert_eq!(rewrite_foot.head, Some(head.0));
         assert_eq!(rewrite_foot.tail, Some(tail.0));
+    }
+
+    #[test]
+    fn autobone_rpc_requests_and_responses_roundtrip() {
+        let req_record = encode_autobone_process_request(Some(11), AutoBoneProcessType::Record);
+        let decoded = decode_requests(&req_record).unwrap();
+        assert_eq!(decoded.version, Some(WireVersion::Rewrite));
+        assert_eq!(decoded.rpc.len(), 1);
+        assert_eq!(decoded.rpc[0].tx_id, Some(11));
+        assert_eq!(
+            decoded.rpc[0].message,
+            Request::AutoBoneProcess {
+                process_type: AutoBoneProcessType::Record,
+            }
+        );
+
+        let req_apply = encode_autobone_apply_request(Some(12));
+        assert_eq!(
+            decode_requests(&req_apply).unwrap().rpc[0].message,
+            Request::AutoBoneApply
+        );
+        let req_stop = encode_autobone_stop_recording_request(Some(13));
+        assert_eq!(
+            decode_requests(&req_stop).unwrap().rpc[0].message,
+            Request::AutoBoneStopRecording
+        );
+        let req_cancel = encode_autobone_cancel_recording_request(Some(14));
+        assert_eq!(
+            decode_requests(&req_cancel).unwrap().rpc[0].message,
+            Request::AutoBoneCancelRecording
+        );
+
+        let parts = [
+            SkeletonPartData {
+                bone: 8,
+                value: 0.42,
+                min_value: 0.0,
+                max_value: 0.0,
+            },
+            SkeletonPartData {
+                bone: 9,
+                value: 0.43,
+                min_value: 0.0,
+                max_value: 0.0,
+            },
+        ];
+        let payload = encode_responses(
+            WireVersion::Rewrite,
+            &[
+                RpcResponse {
+                    reply_to: Some(21),
+                    message: Response::AutoBoneProcessStatus {
+                        process_type: AutoBoneProcessType::Record,
+                        current: 35,
+                        total: 100,
+                        completed: false,
+                        success: true,
+                        eta: 6.5,
+                    },
+                },
+                RpcResponse {
+                    reply_to: None,
+                    message: Response::AutoBoneEpoch {
+                        current_epoch: 1,
+                        total_epochs: 1,
+                        epoch_error: 0.012,
+                        adjusted_skeleton_parts: &parts,
+                    },
+                },
+            ],
+            &[],
+            [],
+            None,
+        );
+        let responses = decode_autobone_responses(&payload).unwrap();
+        assert_eq!(responses.len(), 2);
+        assert_eq!(
+            responses[0],
+            (
+                Some(21),
+                DecodedAutoBoneResponse::ProcessStatus {
+                    process_type: AutoBoneProcessType::Record,
+                    current: 35,
+                    total: 100,
+                    completed: false,
+                    success: true,
+                    eta: 6.5,
+                }
+            )
+        );
+        assert_eq!(
+            responses[1],
+            (
+                None,
+                DecodedAutoBoneResponse::Epoch {
+                    current_epoch: 1,
+                    total_epochs: 1,
+                    epoch_error: 0.012,
+                    adjusted_skeleton_parts: parts.to_vec(),
+                }
+            )
+        );
     }
 }

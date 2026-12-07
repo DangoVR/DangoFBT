@@ -170,9 +170,54 @@ pub(crate) struct UiState {
     pub(super) bvh_error: Option<String>,
     pub(super) steamvr_running: bool,
     pub(super) steamvr_exit_seq: u64,
+    pub(super) linux_udev_rules_missing: bool,
     pub(super) theme_id: String,
     pub(super) locale: String,
     pub(super) fast_mode: bool,
+}
+
+#[cfg(any(target_os = "linux", test))]
+pub(super) fn has_slimevr_udev_rules_in_dirs(dirs: &[&std::path::Path]) -> bool {
+    for dir in dirs {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.extension().and_then(|ext| ext.to_str()) != Some("rules") {
+                continue;
+            }
+            if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+                let lower = name.to_ascii_lowercase();
+                if lower.contains("slimevr") || lower.contains("slimenrf") {
+                    return true;
+                }
+            }
+            let Ok(content) = std::fs::read_to_string(&path) else {
+                continue;
+            };
+            let lower = content.to_ascii_lowercase();
+            if lower.contains("1209") && (lower.contains("7690") || lower.contains("7692")) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+#[cfg(target_os = "linux")]
+fn linux_udev_rules_missing() -> bool {
+    use std::path::Path;
+    !has_slimevr_udev_rules_in_dirs(&[
+        Path::new("/etc/udev/rules.d"),
+        Path::new("/usr/lib/udev/rules.d"),
+        Path::new("/lib/udev/rules.d"),
+    ])
+}
+
+#[cfg(not(target_os = "linux"))]
+fn linux_udev_rules_missing() -> bool {
+    false
 }
 
 impl UiState {
@@ -182,6 +227,7 @@ impl UiState {
             bvh_error: None,
             steamvr_running: false,
             steamvr_exit_seq: 0,
+            linux_udev_rules_missing: linux_udev_rules_missing(),
             theme_id: preferences["themeId"]
                 .as_str()
                 .expect("normalized theme")
