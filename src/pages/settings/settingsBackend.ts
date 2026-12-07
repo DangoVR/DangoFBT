@@ -97,6 +97,7 @@ export interface SettingValues {
   fallbackTracking: boolean;
   driverEnabled: boolean;
   driverSendVelocity: boolean;
+  driverKeepOutputOnExit: boolean;
   bindingsProviderAutoStart: boolean;
   vrcEnabled: boolean;
   vrcOscQuery: boolean;

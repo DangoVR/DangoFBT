@@ -562,6 +562,8 @@ settings-driver-bones-description = 此输出发送哪些骨骼可在“骨骼�
 settings-driver-bones-link = 打开骨骼路由
 settings-driver-velocity = 发送速度数据
 settings-driver-velocity-description = 向驱动发送线速度和角速度数据，以支持 SteamVR / Monado 姿态预测并兼容需要速度数据的应用。
+settings-driver-keep_output_on_exit = 退出时保持 SteamVR 追踪器输出
+settings-driver-keep_output_on_exit-description = 退出或升级重启应用时，在 SteamVR 中保持虚拟追踪器连接与最后姿态，避免游戏内追踪器断开重置。仅对内置的 { -app-name } OpenVR 驱动生效。
 
 ## Tracker mechanics
 settings-general-mounting_method = 佩戴校准方式

@@ -566,6 +566,8 @@ settings-driver-bones-description = Selle väljundi saadetavad luud seadistataks
 settings-driver-bones-link = Ava Luude suunamine
 settings-driver-velocity = Saada kiirus
 settings-driver-velocity-description = Saada draiverile lineaar- ja nurkkiiruse andmed. Võimaldab SteamVR-i/Monado jälgijate asendi ennustamist ning ühilduvust rakendustega, mis neid andmeid eeldavad.
+settings-driver-keep_output_on_exit = Keep SteamVR tracker output on exit
+settings-driver-keep_output_on_exit-description = Hold the last virtual tracker poses in SteamVR instead of disconnecting them when the app exits or restarts for an update. Applies to the bundled { -app-name } OpenVR driver.
 
 ## Tracker mechanics
 settings-general-mounting_method = Paigaldusasendi kalibreerimismeetod

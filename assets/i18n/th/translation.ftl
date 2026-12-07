@@ -561,6 +561,8 @@ settings-driver-bones-description = สามารถตั้งค่าก�
 settings-driver-bones-link = เปิดการกำหนดเส้นทางกระดูก
 settings-driver-velocity = ส่งข้อมูลความเร็ว
 settings-driver-velocity-description = ส่งข้อมูลความเร็วเชิงเส้นและความเร็วเชิงมุมไปยังไดรเวอร์ ช่วยให้ SteamVR/Monado คาดการณ์ท่าทางของแทร็กเกอร์ได้และเข้ากันได้กับแอปพลิเคชันที่ต้องการข้อมูลนี้
+settings-driver-keep_output_on_exit = Keep SteamVR tracker output on exit
+settings-driver-keep_output_on_exit-description = Hold the last virtual tracker poses in SteamVR instead of disconnecting them when the app exits or restarts for an update. Applies to the bundled { -app-name } OpenVR driver.
 
 ## Tracker mechanics
 settings-general-mounting_method = วิธีการปรับเทียบการสวมใส่

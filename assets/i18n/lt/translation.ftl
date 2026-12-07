@@ -569,6 +569,8 @@ settings-driver-bones-description = Kurie kaulai siunčiami šia išvestimi, kon
 settings-driver-bones-link = Atidaryti kaulų nukreipimą
 settings-driver-velocity = Siųsti greitį
 settings-driver-velocity-description = Siųsti linijinio ir kampinio greičio duomenis tvarkyklei. Tai leidžia SteamVR / Monado numatyti sekiklių pozas ir užtikrina suderinamumą su programomis, kurioms šių duomenų reikia.
+settings-driver-keep_output_on_exit = Keep SteamVR tracker output on exit
+settings-driver-keep_output_on_exit-description = Hold the last virtual tracker poses in SteamVR instead of disconnecting them when the app exits or restarts for an update. Applies to the bundled { -app-name } OpenVR driver.
 
 ## Tracker mechanics
 settings-general-mounting_method = Tvirtinimo kalibravimo būdas

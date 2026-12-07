@@ -316,6 +316,11 @@ pub(super) const UI_FIELDS: &[(&str, &str, UiField)] = {
         ),
         ("driverEnabled", "driverConfig.enabled", Flag),
         ("driverSendVelocity", "driverConfig.sendVelocity", Flag),
+        (
+            "driverKeepOutputOnExit",
+            "driverConfig.keepOutputOnExit",
+            Flag,
+        ),
         ("vrcEnabled", "vrcOscConfig.enabled", Flag),
         ("vrcOscQuery", "vrcOscConfig.useManualNetwork", InvertedFlag),
         ("vrcHost", "vrcOscConfig.address", Address),

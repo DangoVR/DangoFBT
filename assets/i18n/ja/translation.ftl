@@ -543,6 +543,8 @@ settings-driver-bones-description = この出力が送信するボーンは「�
 settings-driver-bones-link = ボーンルーティングを開く
 settings-driver-velocity = 速度を送信
 settings-driver-velocity-description = 線速度と角速度のデータをドライバーに送信します。SteamVR / Monado でのトラッカー姿勢予測や、このデータを必要とするアプリケーションとの互換性を有効にします。
+settings-driver-keep_output_on_exit = Keep SteamVR tracker output on exit
+settings-driver-keep_output_on_exit-description = Hold the last virtual tracker poses in SteamVR instead of disconnecting them when the app exits or restarts for an update. Applies to the bundled { -app-name } OpenVR driver.
 
 ## Tracker mechanics
 settings-general-mounting_method = 装着向きのキャリブレーション方法

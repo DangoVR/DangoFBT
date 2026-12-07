@@ -566,6 +566,8 @@ settings-driver-bones-description = Vilka ben den här utgången skickar konfigu
 settings-driver-bones-link = Öppna Bendirigering
 settings-driver-velocity = Skicka hastighet
 settings-driver-velocity-description = Skicka linjär hastighet och vinkelhastighet till drivrutinen. Möjliggör positionsförutsägelse för spårare i SteamVR/Monado samt kompatibilitet med program som förväntar sig dessa data.
+settings-driver-keep_output_on_exit = Keep SteamVR tracker output on exit
+settings-driver-keep_output_on_exit-description = Hold the last virtual tracker poses in SteamVR instead of disconnecting them when the app exits or restarts for an update. Applies to the bundled { -app-name } OpenVR driver.
 
 ## Tracker mechanics
 settings-general-mounting_method = Metod för monteringskalibrering

@@ -312,10 +312,17 @@ fn run_ipc_loop(shared: Arc<SharedState>) {
         if let Ok(mut q) = shared.outbound_queue.lock() {
             q.clear();
         }
+        let keep_output = connected_path.with_extension("keep_output").exists();
+        if keep_output {
+            shared.log(
+                LOG_INFO,
+                "keeping SteamVR virtual tracker poses across server disconnect",
+            );
+        }
         let disconnect_actions = shared
             .core
             .lock()
-            .map(|mut core| core.on_disconnected())
+            .map(|mut core| core.on_disconnected_with_hold(keep_output))
             .unwrap_or_default();
         shared.dispatch_actions(disconnect_actions, None);
 

@@ -483,6 +483,14 @@ export function DriverSettings(props: IntegrationProps) {
             description={t("settings-driver-velocity-description")}
             disabled={!form.value("driverEnabled")}
           />
+          <SettingSwitch
+            form={form}
+            name="driverKeepOutputOnExit"
+            defaultValue={false}
+            label={t("settings-driver-keep_output_on_exit")}
+            description={t("settings-driver-keep_output_on_exit-description")}
+            disabled={!form.value("driverEnabled")}
+          />
         </SettingsGroup>
       </SettingsAdvancedBox>
 

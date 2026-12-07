@@ -162,6 +162,10 @@ impl SettingsProfile {
         self.flag("driverConfig", "sendVelocity")
     }
 
+    pub fn driver_keep_output_on_exit(&self) -> bool {
+        self.flag("driverConfig", "keepOutputOnExit")
+    }
+
     pub fn vmc_enabled(&self) -> bool {
         self.flag("vmcConfig", "enabled")
     }

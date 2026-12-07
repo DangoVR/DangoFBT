@@ -375,6 +375,7 @@ impl DesktopIpc {
         driver_registry: std::sync::Arc<crate::solarxr_rpc::DriverRegistry>,
     ) -> io::Result<()> {
         run_desktop_ipc(
+            self.path(),
             control,
             engine,
             driver_ingress,

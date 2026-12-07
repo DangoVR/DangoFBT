@@ -17,7 +17,7 @@ const SETTINGS_DEFAULTS: &str = r#"{
     "trackersConfig": {"trackerPort":6969,"globalMagEnabled":false,"timeoutDelay":15.0},
     "hidConfig": {"trackersOverHid":false},
     "boneRoutingConfig": {"automatic":true,"fallbackTracking":true,"manualRoutes":null},
-    "driverConfig": {"enabled":true,"sendVelocity":false},
+    "driverConfig": {"enabled":true,"sendVelocity":false,"keepOutputOnExit":false},
     "trackerActionConfig": {
         "yawResetAction":{"enabled":true,"delay":0.2,"bodyPart":"UPPER_CHEST","method":"BOTH","taps":2},
         "fullResetAction":{"enabled":true,"delay":1.4,"bodyPart":"LEFT_UPPER_LEG","method":"BOTH","taps":3},

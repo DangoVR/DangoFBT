@@ -562,6 +562,8 @@ settings-driver-bones-description = 이 출력에서 전송할 본은 본 라우
 settings-driver-bones-link = 본 라우팅 열기
 settings-driver-velocity = 속도 데이터 전송
 settings-driver-velocity-description = 드라이버에 선속도 및 각속도 데이터를 전송합니다. SteamVR/Monado 트래커 포즈 예측과 이 데이터를 필요로 하는 애플리케이션과의 호환성을 지원합니다.
+settings-driver-keep_output_on_exit = Keep SteamVR tracker output on exit
+settings-driver-keep_output_on_exit-description = Hold the last virtual tracker poses in SteamVR instead of disconnecting them when the app exits or restarts for an update. Applies to the bundled { -app-name } OpenVR driver.
 
 ## Tracker mechanics
 settings-general-mounting_method = 장착 방향 캘리브레이션 방식

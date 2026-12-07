@@ -260,6 +260,13 @@ impl DriverCore {
     /// Handles a disconnect from `SlimeVRRpc`: resets handshake/routing/feeder state and
     /// marks all virtual trackers disconnected.
     pub fn on_disconnected(&mut self) -> CoreActions {
+        self.on_disconnected_with_hold(false)
+    }
+
+    /// Handles a disconnect from `SlimeVRRpc`. When `keep_output` is true, virtual trackers
+    /// remain connected at their last valid pose with zeroed velocities so SteamVR games do
+    /// not drop FBT calibration across an app restart.
+    pub fn on_disconnected_with_hold(&mut self, keep_output: bool) -> CoreActions {
         self.handshake_accepted = false;
         self.pending_handshake_available = false;
         self.body_part_mask = 0;
@@ -267,9 +274,23 @@ impl DriverCore {
             *slot = FeederDeviceSlot::default();
         }
         let mut actions = CoreActions::default();
-        for (&bone, state) in &mut self.virtual_trackers {
-            if apply_tracker_status(state, TrackerStatus::Disconnected) && state.activated {
-                actions.pose_updates.push((bone, state.staged_pose));
+        if keep_output {
+            for (&bone, state) in &mut self.virtual_trackers {
+                if state.staged_pose.device_is_connected
+                    && (state.staged_pose.vel != [0.0; 3] || state.staged_pose.ang_vel != [0.0; 3])
+                {
+                    state.staged_pose.vel = [0.0; 3];
+                    state.staged_pose.ang_vel = [0.0; 3];
+                    if state.activated {
+                        actions.pose_updates.push((bone, state.staged_pose));
+                    }
+                }
+            }
+        } else {
+            for (&bone, state) in &mut self.virtual_trackers {
+                if apply_tracker_status(state, TrackerStatus::Disconnected) && state.activated {
+                    actions.pose_updates.push((bone, state.staged_pose));
+                }
             }
         }
         actions
@@ -724,4 +745,50 @@ fn apply_tracker_status(state: &mut VirtualTrackerState, status: TrackerStatus) 
         }
     }
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn on_disconnected_with_hold_keeps_connected_pose_and_zeroes_velocities() {
+        let mut core = DriverCore::new();
+        let pose = DriverPose {
+            pos: [0.1, 1.0, -0.2],
+            rot_wxyz: [1.0, 0.0, 0.0, 0.0],
+            vel: [0.5, -0.2, 0.1],
+            ang_vel: [0.3, 0.4, -0.1],
+            tracking_result: TRACKING_RESULT_RUNNING_OK,
+            pose_is_valid: true,
+            device_is_connected: true,
+            ..DriverPose::default()
+        };
+        core.virtual_trackers.insert(
+            Bone::Hip,
+            VirtualTrackerState {
+                activated: true,
+                status: TrackerStatus::Ok,
+                staged_pose: pose,
+                pending_battery: None,
+            },
+        );
+
+        let actions = core.on_disconnected_with_hold(true);
+        assert_eq!(actions.pose_updates.len(), 1);
+        let (bone, updated) = actions.pose_updates[0];
+        assert_eq!(bone, Bone::Hip);
+        assert!(updated.device_is_connected);
+        assert!(updated.pose_is_valid);
+        assert_eq!(updated.tracking_result, TRACKING_RESULT_RUNNING_OK);
+        assert_eq!(updated.pos, [0.1, 1.0, -0.2]);
+        assert_eq!(updated.vel, [0.0; 3]);
+        assert_eq!(updated.ang_vel, [0.0; 3]);
+
+        // Standard disconnect still marks the virtual tracker disconnected.
+        let off = core.on_disconnected();
+        assert_eq!(off.pose_updates.len(), 1);
+        assert!(!off.pose_updates[0].1.device_is_connected);
+        assert!(!off.pose_updates[0].1.pose_is_valid);
+    }
 }

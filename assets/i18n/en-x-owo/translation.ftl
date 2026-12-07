@@ -568,6 +568,8 @@ settings-driver-bones-description = Which bones this output sends is configuwed 
 settings-driver-bones-link = Open Bone Wouting
 settings-driver-velocity = Send vewocity
 settings-driver-velocity-description = Send wineaw and anguwaw vewocity data to the dwivew. Awwows SteamVR/Monado twackew pose pwediction and compatibiwity with appwications that expect this data.
+settings-driver-keep_output_on_exit = Keep SteamVR tracker output on exit
+settings-driver-keep_output_on_exit-description = Hold the last virtual tracker poses in SteamVR instead of disconnecting them when the app exits or restarts for an update. Applies to the bundled { -app-name } OpenVR driver.
 
 ## Tracker mechanics
 settings-general-mounting_method = Mounting cawibwation method

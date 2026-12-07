@@ -339,16 +339,28 @@ impl World {
             if (clear_mounting || save_mounting)
                 && let Some(row) = self.trackers.get(key)
                 && let TrackerIdentity::Persistent(id) = &row.identity
-                && let Some(config) = self.profiles.devices.trackers.get_mut(&id.to_string())
             {
                 let orientation = save_mounting.then(|| reset.calibration.heading_alignment.xyzw());
-                if config.mounting_reset_orientation != orientation {
-                    config.mounting_reset_orientation = orientation;
-                    saved = true;
-                }
-                if !config.joint_axes.is_empty() {
-                    config.joint_axes = JointAxesConfig::default();
-                    saved = true;
+                let config = if save_mounting {
+                    Some(
+                        self.profiles
+                            .devices
+                            .trackers
+                            .entry(id.to_string())
+                            .or_default(),
+                    )
+                } else {
+                    self.profiles.devices.trackers.get_mut(&id.to_string())
+                };
+                if let Some(config) = config {
+                    if config.mounting_reset_orientation != orientation {
+                        config.mounting_reset_orientation = orientation;
+                        saved = true;
+                    }
+                    if !config.joint_axes.is_empty() {
+                        config.joint_axes = JointAxesConfig::default();
+                        saved = true;
+                    }
                 }
             }
             self.sync_bone(reset.bone, solver);

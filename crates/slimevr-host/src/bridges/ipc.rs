@@ -59,7 +59,17 @@ pub fn desktop_ipc_socket_path(config_dir: &std::path::Path) -> std::path::PathB
     directory.join(slimevr_protocol::DESKTOP_IPC_SOCKET_NAME)
 }
 
+fn sync_keep_output_marker(socket_path: &std::path::Path, keep_output: bool) {
+    let marker = socket_path.with_extension("keep_output");
+    if keep_output {
+        let _ = std::fs::write(&marker, b"1");
+    } else {
+        let _ = std::fs::remove_file(&marker);
+    }
+}
+
 pub(crate) fn run_desktop_ipc<S: Read + Write>(
+    socket_path: &std::path::Path,
     control: &Control,
     engine: &EngineHandle,
     driver_ingress: IngressPort,
@@ -73,7 +83,16 @@ pub(crate) fn run_desktop_ipc<S: Read + Write>(
     let mut active_names: Vec<String> = Vec::new();
     let mut want_write: Vec<bool> = Vec::new();
     let mut scratch = [0; 8192];
+    let mut last_keep_output: Option<bool> = None;
     while !control.is_stopping() {
+        let keep_output = engine
+            .persistent_snapshot()
+            .settings()
+            .driver_keep_output_on_exit();
+        if last_keep_output != Some(keep_output) {
+            sync_keep_output_marker(socket_path, keep_output);
+            last_keep_output = Some(keep_output);
+        }
         loop {
             match accept() {
                 Ok(stream) => {
@@ -384,6 +403,7 @@ mod desktop_ipc {
             driver_registry: std::sync::Arc<crate::solarxr_rpc::DriverRegistry>,
         ) -> io::Result<()> {
             run_desktop_ipc(
+                self.path(),
                 control,
                 engine,
                 driver_ingress,

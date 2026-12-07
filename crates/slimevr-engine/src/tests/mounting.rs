@@ -471,3 +471,168 @@ fn reset_tracker_assignments_restores_intended_roles_and_prefers_present_tracker
     assert_eq!(bone_of(plain), None);
     assert_eq!(bone_of(hip_intended), Some(Bone::Hip));
 }
+
+#[test]
+fn save_mounting_reset_persists_per_tracker_id_across_restart() {
+    let settings =
+        SettingsProfile::from_json(r#"{"resetsConfig":{"saveMountingReset":true}}"#).unwrap();
+    let initial = slimevr_state::PersistentSnapshot::from_profiles(
+        slimevr_domain::Revision(1),
+        slimevr_state::GlobalConfig::default(),
+        settings,
+        slimevr_state::UserProfile::default(),
+        slimevr_state::DevicesConfig::default(),
+    );
+    let mut core = TrackingCore::with_snapshot(
+        SkeletonSolver::new([BoneState::DEFAULT; BONE_COUNT]),
+        &initial,
+    );
+    let mut out = Collect::default();
+    let mut ring = AdmissionRing::new(32, 4);
+
+    let ch_head = channel(1, 0);
+    let ch_hip = channel(2, 0);
+    let hip_id = HardwareTrackerId::HidRadio {
+        wireless_addr: [0x11, 0x22, 0x33, 0x44, 0x55, 0x66],
+    };
+    admit(&mut ring, 0, open(ch_head, TransportOrigin::Driver));
+    admit(&mut ring, 0, open(ch_hip, TransportOrigin::HidLegacy));
+    admit(
+        &mut ring,
+        0,
+        registered(
+            ch_head,
+            HardwareTrackerId::Driver {
+                hardware_id: "hmd".into(),
+            },
+            Some(Bone::Head),
+        ),
+    );
+    admit(&mut ring, 0, registered(ch_hip, hip_id.clone(), None));
+    core.advance(ring.seal(ms(0)), &mut out);
+
+    let overview = core.project_overview();
+    let epoch = overview.profile_epoch;
+    let hip_key = overview
+        .trackers
+        .iter()
+        .find(|row| row.identity == TrackerIdentity::Persistent(hip_id.clone()))
+        .unwrap()
+        .key;
+    admit(
+        &mut ring,
+        10,
+        command(
+            1,
+            Command::AssignTracker {
+                tracker: hip_key,
+                bone: Some(Bone::Hip),
+                epoch,
+            },
+        ),
+    );
+    core.advance(ring.seal(ms(10)), &mut out);
+
+    let raw_sample = |ch, at_ms, q: [f32; 4], pos: Option<[f32; 3]>| {
+        WorldInput::Ingress(IngressEvent::Sample {
+            channel: ch,
+            sample: RawSample {
+                captured_at: CaptureTime(ms(at_ms)),
+                pose_time: PoseTime(ms(at_ms)),
+                rotation: Some(RawRotation::from_wire_xyzw(q)),
+                position: pos.map(|[x, y, z]| slimevr_domain::Point::new(x, y, z)),
+                accel_mps2: None,
+                mag_ut: None,
+            },
+        })
+    };
+
+    // Standing pose + Full reset, then tilted forward pose + MountingPose reset.
+    let hip_standing =
+        Rotation::<WorldSpace, WorldSpace>::from_axis_angle(Vector::Y, std::f32::consts::FRAC_PI_4);
+    admit(
+        &mut ring,
+        20,
+        raw_sample(ch_head, 20, [0.0, 0.0, 0.0, 1.0], Some([0.0, 1.7, 0.0])),
+    );
+    admit(
+        &mut ring,
+        20,
+        raw_sample(ch_hip, 20, hip_standing.xyzw(), None),
+    );
+    admit(&mut ring, 20, command(2, Command::Reset(ResetKind::Full)));
+    core.advance(ring.seal(ms(20)), &mut out);
+
+    // Pitch forward around tracker-local axis to produce a non-identity mounting alignment.
+    let hip_ski =
+        hip_standing * Rotation::<WorldSpace, WorldSpace>::from_axis_angle(Vector::X, 0.55);
+    admit(&mut ring, 40, raw_sample(ch_hip, 40, hip_ski.xyzw(), None));
+    admit(
+        &mut ring,
+        40,
+        command(3, Command::Reset(ResetKind::MountingPose { parts: None })),
+    );
+    core.advance(ring.seal(ms(40)), &mut out);
+
+    let saved_snapshot = out
+        .effects
+        .iter()
+        .rev()
+        .find_map(|effect| match effect {
+            EngineEffect::ScheduleSave { snapshot, .. } => Some(snapshot.clone()),
+            _ => None,
+        })
+        .expect("mounting reset should emit ScheduleSave when saveMountingReset is enabled");
+    let saved_rot = saved_snapshot
+        .devices()
+        .tracker(&hip_id)
+        .and_then(|cfg| cfg.mounting_reset_orientation)
+        .expect("mounting_reset_orientation should be persisted when saveMountingReset is enabled");
+
+    // Restart with the saved snapshot: same tracker ID restores mounting_reset_orientation.
+    let mut restarted = TrackingCore::with_snapshot(
+        SkeletonSolver::new([BoneState::DEFAULT; BONE_COUNT]),
+        &saved_snapshot,
+    );
+    let mut out2 = Collect::default();
+    let mut ring2 = AdmissionRing::new(32, 4);
+    let ch_same = channel(3, 0);
+    let ch_other = channel(3, 1);
+    let other_id = HardwareTrackerId::HidRadio {
+        wireless_addr: [0x66, 0x55, 0x44, 0x33, 0x22, 0x11],
+    };
+    admit(&mut ring2, 0, open(ch_same, TransportOrigin::HidLegacy));
+    admit(&mut ring2, 0, registered(ch_same, hip_id.clone(), None));
+    admit(&mut ring2, 0, registered(ch_other, other_id.clone(), None));
+    // Feed the same tilted sample to both trackers; only `hip_id` has the restored mounting alignment.
+    admit(
+        &mut ring2,
+        10,
+        raw_sample(ch_same, 10, hip_ski.xyzw(), None),
+    );
+    admit(
+        &mut ring2,
+        10,
+        raw_sample(ch_other, 10, hip_ski.xyzw(), None),
+    );
+    restarted.advance(ring2.seal(ms(10)), &mut out2);
+
+    let restarted_overview = restarted.project_overview();
+    let same_row = restarted_overview
+        .trackers
+        .iter()
+        .find(|row| row.identity == TrackerIdentity::Persistent(hip_id.clone()))
+        .unwrap();
+    let other_row = restarted_overview
+        .trackers
+        .iter()
+        .find(|row| row.identity == TrackerIdentity::Persistent(other_id.clone()))
+        .unwrap();
+    assert_eq!(same_row.assigned_bone, Some(Bone::Hip));
+    assert_eq!(other_row.assigned_bone, None);
+    assert_ne!(saved_rot, [0.0, 0.0, 0.0, 1.0]);
+    assert_ne!(
+        same_row.rotation_deg, other_row.rotation_deg,
+        "restored mounting_reset_orientation should distinguish same tracker ID from a new tracker ID"
+    );
+}
