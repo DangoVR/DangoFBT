@@ -8,9 +8,9 @@ SlimeVR (`server-rewrite`) has two halves with radically different workloads:
 - **UI Presentation (~54.5k LoC across 304 `.tsx` files)**: 17 onboarding screens, 19 settings pages, searchable preferences, tracker cards/tables, wizards, checklists, and 10 Tailwind themes.
 
 We adopt **NSH Mixed Mode (`App.tsx` + `ext/slimevr-native` linking the pure-Rust workspace)** with a **Rust-Heavy Core / Thin TSX View** split:
-1. **Single-Process Direct Engine**: NSH desktop widgets and QuickJS share a process with the Rust engine; the app has no internal WebSocket or FlatBuffers hop. Android is a planned target.
+1. **Single-Process Direct Engine**: NSH desktop/mobile widgets and QuickJS share a process with the Rust engine; the app has no internal WebSocket or FlatBuffers hop.
 2. **Zero High-Frequency JS Crossing**:
-   - **3D Skeleton & IMU Viewports (`slimevr.viewport3d`)** run in Rust on Windows, Linux and macOS. Skeleton views read the latest solved pose through `PosePool`; IMU views read native tracker data. Bone transforms do not enter QuickJS.
+   - **3D Skeleton & IMU Viewports (`slimevr.viewport3d`)** run in Rust on Windows, Linux, macOS, and Android. Skeleton views read the latest solved pose through `PosePool`; IMU views read native tracker data. Bone transforms do not enter QuickJS.
    - **Overview & Settings State** crosses to TSX as subscriber-relative deltas, with upserts and removals keyed by tracker or dongle ID. Unchanged snapshots emit no delta; subscribers still check for changes.
    - **2D Diagnostics** stream source-timestamped Raw Rotation, Adjusted Rotation, Raw Acceleration, and Linear Acceleration IMU samples decimated at the native boundary, plus display-density receiver RSSI/loss/gap series (`sampleVisibleSeries`) backed by full retained history.
 3. **Native TSX Presentation**: NSH signals and retained views preserve the separation between screen composition and Rust domain state. Shared components use the semantic tokens in `theme.json`.
@@ -32,6 +32,7 @@ slimevr-rust/
 │   └── pages/                     # Disjoint page slices: home, onboarding, calibration, tracker, settings, checklist
 ├── ext/
 │   └── slimevr-native/            # `#[native_module("slimevr-native")]` + `#[native_components(...)]`
+├── android/                       # Android Java runtime glue (`TrackingForegroundService`, `UsbOtgBridge`, `ViewportCanvasView`) + JAR
 └── crates/
     ├── slimevr-domain/            # Leaf: 61-bone topology, typed spaces, IDs, clocks, commands (`#![forbid(unsafe_code)]`)
     ├── slimevr-solver/            # HeadingEstimator (6-axis drift stabilization), Filtering, 61-bone FK/CCD-IK, StepMounting, HeightCal (`#![forbid(unsafe_code)]`)
@@ -82,10 +83,10 @@ slimevr-rust/
   - **Windows (Tier 1)**: Offscreen `wgpu` renders into shared DXGI textures on the DX12 path synchronized by dual `render_ready`/`present_release` fences (`DxgiRingSync`), with readback when sharing is unavailable. Direct2D presents without a child `HWND`, so popovers and dialogs can overlay the viewport.
   - **Linux (Tier 1)**: GTK4 `NativeComponent` presents `GdkMemoryTexture` from offscreen `wgpu`. Device initialization is asynchronous; each rendered frame is read back synchronously and moved into a GTK texture using a bounded three-buffer CPU pool.
   - **macOS (Apple silicon verified)**: An AppKit `NSView` draws from an `NSBitmapImageRep` after offscreen `wgpu` readback; builds, tests, ad hoc packaging, and on-screen checks pass on Apple silicon (signing/notarization and gesture polish is pending).
-  - **Android (planned)**: A same-process `ForegroundService` will own `RunningServer`, USB permissions and Wi-Fi/CPU wake locks. The planned viewport mounts a `TextureView`, with a `Bitmap` fallback.
+  - **Android (emulator-verified)**: `TrackingForegroundService` (`dataSync`) runs in-process alongside `RunningServer` with a partial `WakeLock` and `MulticastLock`, `AndroidUsbOtgSupervisor` + `UsbOtgBridge` feed USB OTG SlimeNRF HID receivers into `HidReceiverLoop`, and `ViewportCanvasView` presents `slimevr.viewport3d` via `Bitmap` (`ARGB_8888`) backed by offscreen `wgpu` readback with software projection fallback and multi-touch camera gestures. Physical-device OTG verification is pending.
 - GPU initialization starts on the first preview request, which can occur during desktop startup. After the last renderer drops, the pool holds the shared device, pipelines and assets for a three-second reuse window. Driver memory reclamation has no fixed deadline.
 
 ### 3.3 Localization & Persistence Compatibility
 - **Fluent `.ftl` in Rust**: `ext/slimevr-native` embeds `fluent-bundle` + `unic-langid` over upstream `gui/app/public/i18n/*/translation.ftl` (25+ locales + optional `override.ftl`), returning structured `UiLocaleSpan[]` so plural rules, selectors, `.label`/`.placeholder` attributes, and `<docs>`/`<discord>` rich links work identically without duplicating FTL parsers in QuickJS.
 - **Persistence**: The app writes versioned split JSON and supports explicit atomic import of classic `vrconfig.yml` (`modelVersion >= 14`) and v22 directories into both the running engine and disk store with rollback on failure. Writes coalesce adjacent same-profile snapshots in `SaveQueue` and use per-document atomic replacement with `500 ms` debounce and a `2 s` max dirty window.
-- **Local AutoBone (`AutoBone` optimizer)**: Runs locally via `ext/slimevr-native` and NSH UI (`BodyProportionsAutoPage`), backed by `slimevr-solver::autobone` and `slimevr-host`'s persistent worker. SolarXR WebSocket `AutoBone*` RPCs remain unexposed in v1.
+- **Local AutoBone (`AutoBone` optimizer)**: Runs locally via `ext/slimevr-native` and NSH UI (`BodyProportionsAutoPage`), backed by `slimevr-solver::autobone` and `slimevr-host`'s persistent worker, and is also exposed over SolarXR WebSocket RPC (`AutoBoneProcessRequest` / `AutoBoneApplyRequest` / `AutoBoneCancelRecordingRequest` / `AutoBoneEpochResponse`).

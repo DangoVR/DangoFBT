@@ -7,7 +7,7 @@ Normative UI specification for `slimevr-rust`. Semantic tokens live in `theme.js
 | Target Family | Platforms | Layout & Interaction Rules |
 |---|---|---|
 | **Desktop (Tier 1: Windows, Linux; compile-verified: macOS)** | Win32/Direct2D, GTK 4, AppKit | Custom hidden titlebar (`42px`, `windowDrag`, native window control insets, profile quick-switch), persistent left `Navbar`, right `Sidebar` (`Checklist` ↔ `3D Skeleton` toggle + reset/BVH/pause bar). Breakpoints: **`800px`** (desktop vs compact shell), **`900px`** (settings two-column vs stacked), **`1100px`** (body-part drag/drop vs tap-sheet assignment). |
-| **Mobile (planned: Android)** | Android Views (`API 26+`) | Safe-area insets, `48dp` minimum touch targets, bottom navigation, system back, sheets instead of hover popovers, no desktop-only SteamVR runtime quiz or global keybinds. Compact desktop layout does not imply Android runtime support. |
+| **Mobile (Android, emulator-verified)** | Android Views (`API 26+`, `targetSdk 37`) | Safe-area insets (top/bottom/landscape, wizard footer, bottom sheets and select menus), `48dp` minimum touch targets, bottom navigation, system `BackHandler`, sheets instead of hover popovers, platform capability gating (`src/lib/platformCapabilities.ts`) hiding desktop-only SteamVR/serial/tray/shortcuts/file-dialog controls, standalone OSC onboarding, and narrow-viewport adaptations across Home, Proportions, and About/Licenses. |
 
 ## 2. Typography & Iconography Rules
 
